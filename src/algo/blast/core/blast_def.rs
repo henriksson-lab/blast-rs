@@ -18,6 +18,12 @@ pub const NUM_STRANDS: i32 = 2;
 
 pub const GENCODE_STRLEN: i32 = 64;
 
+/// Compare two values, for use in sorting functions.
+#[inline(always)]
+pub fn BLAST_CMP<T: PartialOrd>(a: T, b: T) -> i32 {
+    if a > b { 1 } else if a < b { -1 } else { 0 }
+}
+
 /// Safe free a pointer: belongs to a higher level header.
 macro_rules! sfree {
     ($x:expr) => {

@@ -8,6 +8,8 @@ unsafe extern "C" {
     pub fn exp(x: f64) -> f64;
     pub fn log(x: f64) -> f64;
     pub fn sin(x: f64) -> f64;
+    pub fn pow(x: f64, y: f64) -> f64;
+    pub fn log10(x: f64) -> f64;
     // Prefixed because boost_erf.c has functions of nearly the same name.
     #[link_name = "erf"]
     pub fn libm_erf(x: f64) -> f64;
@@ -27,3 +29,36 @@ pub fn fmuladd(a: f64, b: f64, c: f64) -> f64 {
     #[cfg(not(target_arch = "aarch64"))]
     return a * b + c;
 }
+
+/// C's `++` and `--` inside a larger expression, for integers and pointers.
+pub trait Step: Copy {
+    fn step(self, n: isize) -> Self;
+}
+macro_rules! step_int {
+    ($($t:ty)*) => { $(impl Step for $t {
+        #[inline(always)]
+        fn step(self, n: isize) -> Self { self.wrapping_add(n as $t) }
+    })* };
+}
+step_int!(i8 u8 i16 u16 i32 u32 i64 u64 isize usize);
+impl<T> Step for *mut T {
+    #[inline(always)]
+    fn step(self, n: isize) -> Self { self.wrapping_offset(n) }
+}
+impl<T> Step for *const T {
+    #[inline(always)]
+    fn step(self, n: isize) -> Self { self.wrapping_offset(n) }
+}
+macro_rules! post_inc {
+    ($x:expr) => {{ let p = &raw mut $x; let v = *p; *p = crate::c_compat::Step::step(v, 1); v }};
+}
+macro_rules! post_dec {
+    ($x:expr) => {{ let p = &raw mut $x; let v = *p; *p = crate::c_compat::Step::step(v, -1); v }};
+}
+macro_rules! pre_inc {
+    ($x:expr) => {{ let p = &raw mut $x; *p = crate::c_compat::Step::step(*p, 1); *p }};
+}
+macro_rules! pre_dec {
+    ($x:expr) => {{ let p = &raw mut $x; *p = crate::c_compat::Step::step(*p, -1); *p }};
+}
+pub(crate) use {post_dec, post_inc, pre_dec, pre_inc};
