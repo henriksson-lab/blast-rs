@@ -4377,8 +4377,7 @@ pub unsafe extern "C" fn blast_get_gapped_score(
                     (*(*init_hsp).ungapped_data).s_start as u32,
                     (*(*init_hsp).ungapped_data).length as u32,
                 );
-                (*init_hsp).offsets.qs_offsets.s_off +=
-                    max_offset as u32 - (*init_hsp).offsets.qs_offsets.q_off;
+                (*init_hsp).offsets.qs_offsets.s_off = (*init_hsp).offsets.qs_offsets.s_off.wrapping_add((max_offset as u32).wrapping_sub((*init_hsp).offsets.qs_offsets.q_off));
                 (*init_hsp).offsets.qs_offsets.q_off = max_offset as u32;
             }
 

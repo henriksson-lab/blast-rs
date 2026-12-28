@@ -380,8 +380,8 @@ pub unsafe extern "C" fn s_translate_hs_ps_to_dnap_coord(
                     (*(*init_hsp).ungapped_data).s_start * CODON_LENGTH + subject_frame as i32 - 1;
             } else {
                 (*init_hsp).offsets.qs_offsets.s_off =
-                    (*init_hsp).offsets.qs_offsets.s_off * CODON_LENGTH as u32 + subject_length as u32
-                        - subject_frame as u32;
+                    ((*init_hsp).offsets.qs_offsets.s_off * CODON_LENGTH as u32 + subject_length as u32)
+                        .wrapping_sub(subject_frame as u32);
                 (*(*init_hsp).ungapped_data).s_start = (*(*init_hsp).ungapped_data).s_start * CODON_LENGTH
                     + subject_length
                     - subject_frame as i32;

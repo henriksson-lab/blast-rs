@@ -442,7 +442,7 @@ pub unsafe extern "C" fn s_blast_diag_hash_retrieve(
 ) -> i32 {
     /* see http://lxr.linux.no/source/include/linux/hash.h */
     /* mod operator will be strength-reduced to an and by the compiler */
-    let bucket: u32 = diag as u32 * 0x9E370001 % DIAGHASH_NUM_BUCKETS as u32;
+    let bucket: u32 = (diag as u32).wrapping_mul(0x9E370001) % DIAGHASH_NUM_BUCKETS as u32;
     let mut index: u32 = *(*table).backbone.add(bucket as usize);
 
     while index != 0 {
@@ -478,7 +478,7 @@ pub unsafe extern "C" fn s_blast_diag_hash_insert(
     s_off: i32,
     window_size: i32,
 ) -> i32 {
-    let bucket: u32 = diag as u32 * 0x9E370001 % DIAGHASH_NUM_BUCKETS as u32;
+    let bucket: u32 = (diag as u32).wrapping_mul(0x9E370001) % DIAGHASH_NUM_BUCKETS as u32;
     let mut index: u32 = *(*table).backbone.add(bucket as usize);
     let mut cell: *mut DiagHashCell = null_mut();
 
@@ -657,8 +657,8 @@ pub unsafe extern "C" fn s_type_of_word(
             if s_is_seed_masked(lookup_wrap, subject, s_pos, lut_word_length as i32, q_pos) != 0 {
                 return 0;
             }
-            s_pos = (s_pos as u32 - lut_word_length) as i32;
-            q_pos = (q_pos as u32 - lut_word_length) as i32;
+            s_pos = ((s_pos as u32).wrapping_sub(lut_word_length)) as i32;
+            q_pos = ((q_pos as u32).wrapping_sub(lut_word_length)) as i32;
         }
 
         *extended = ext_to;

@@ -1346,7 +1346,7 @@ pub unsafe extern "C" fn s_fwd_compare_linked_hsp_sets(v1: *const c_void, v2: *c
 
     /* check to see if hsp are within the same context */
     if (**hp1).query_id != (**hp2).query_id {
-        return ((**hp1).query_id - (**hp2).query_id) as i32;
+        return (**hp1).query_id.wrapping_sub((**hp2).query_id) as i32;
     }
 
     hsp1 = (**hp1).hsp;

@@ -1282,7 +1282,7 @@ pub unsafe extern "C" fn blast_affine_greedy_align(
                 so a new row must be allocated */
                 *last_seq2_off.offset(d as isize) =
                     s_get_mb_space(mem_pool, curr_diag_upper - curr_diag_lower + 1)
-                        .offset(-(curr_diag_lower as isize));
+                        .wrapping_offset(-(curr_diag_lower as isize));
             }
         }
     } /* end loop over distances */
