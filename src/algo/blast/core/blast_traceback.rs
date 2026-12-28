@@ -30,7 +30,7 @@ use crate::algo::blast::core::link_hsps::blast_link_hsps;
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT4_MIN, MAX, MIN, TRUE, blast_mem_dup};
 use crate::algo::blast::core::pattern::SPHIPatternSearchBlk;
 use crate::algo::blast::core::phi_gapalign::phi_gapped_alignment_with_traceback;
-use crate::c_compat::{fmuladd, log};
+use crate::c_compat::log;
 
 // ===== src/algo/blast/core/blast_traceback.c =====
 
@@ -81,7 +81,7 @@ pub unsafe extern "C" fn s_hsp_list_rescale_scores(hsp_list: *mut BlastHSPList, 
         let hsp: *mut BlastHSP = *(*hsp_list).hsp_array.offset(index as isize);
 
         /* Remove any scaling of the calculated score */
-        (*hsp).score = (fmuladd(0.5, scale_factor, (*hsp).score as f64) / scale_factor) as i32;
+        (*hsp).score = (((*hsp).score as f64 + 0.5 * scale_factor) / scale_factor) as i32;
         index += 1;
     }
 
@@ -403,7 +403,7 @@ pub unsafe extern "C" fn blast_traceback_from_hsp_list(
             let mut start_shift: i32 = 0;
             let mut adjusted_s_length: i32;
             let mut adjusted_subject: *const u8;
-            let cutoff: i32;
+            let mut cutoff: i32;
             let mut delete_hsp: Boolean = FALSE;
 
             if k_translate_subject != 0 {
@@ -597,14 +597,13 @@ pub unsafe extern "C" fn blast_traceback_from_hsp_list(
                         && log(*(*(*sbp).matrix).freqs.offset(ridx as isize)) != 0.0
                     {
                         count = matcounts[ridx as usize];
-                        t_factor = fmuladd(count as f64, log(count as f64), t_factor);
-                        t_sum =
-                            fmuladd(count as f64, log(*(*(*sbp).matrix).freqs.offset(ridx as isize)), t_sum);
+                        t_factor += count as f64 * log(count as f64);
+                        t_sum += count as f64 * log(*(*(*sbp).matrix).freqs.offset(ridx as isize));
                         t_counts += count;
                     }
                     ridx += 1;
                 }
-                t_factor = fmuladd(-(t_counts as f64), log(t_counts as f64), t_factor);
+                t_factor -= t_counts as f64 * log(t_counts as f64);
                 t_sum -= t_factor;
                 adj_score = (*gap_align).score as f64 + t_sum / (*(*sbp).matrix).lambda + 0.999;
 

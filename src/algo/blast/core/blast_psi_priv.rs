@@ -15,7 +15,7 @@ use crate::algo::blast::core::blast_util::blast_get_standard_aa_probabilities;
 use crate::algo::blast::core::matrix_freq_ratios::{SFreqRatios, _psi_matrix_frequency_ratios_free, _psi_matrix_frequency_ratios_new};
 use crate::algo::blast::core::ncbi_math::blast_nint;
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT2_MAX, INT2_MIN, MAX, MIN, NCBIMATH_LN2, TRUE};
-use crate::c_compat::{exp, fmuladd, log, pow};
+use crate::c_compat::{exp, log, pow};
 
 // ===== src/algo/blast/core/blast_psi_priv.h =====
 
@@ -1812,13 +1812,11 @@ pub unsafe extern "C" fn _psi_compute_frequencies_from_c_ds(
             number of independent observations for the CD */
             residue = 0;
             while residue < (*sbp).alphabet_size as u32 {
-                *sum_weights.add(residue as usize) = fmuladd(
+                *sum_weights.add(residue as usize) +=
                     *(*(*(*(*cd_msa).msa.add(msa_index as usize)).add(pos as usize)).data)
                         .wfreqs
-                        .add(residue as usize),
-                    (*(*(*(*cd_msa).msa.add(msa_index as usize)).add(pos as usize)).data).iobsr,
-                    *sum_weights.add(residue as usize),
-                );
+                        .add(residue as usize)
+                        * (*(*(*(*cd_msa).msa.add(msa_index as usize)).add(pos as usize)).data).iobsr;
                 residue += 1;
             }
             msa_index += 1;
@@ -2070,11 +2068,9 @@ pub unsafe extern "C" fn _psi_spread_gap_weights(
         res = 0;
         while res < (*msa).alphabet_size {
             if *(*seq_weights).std_prob.add(res as usize) > kEpsilon {
-                *(*(*seq_weights).match_weights.add(pos as usize)).add(res as usize) = fmuladd(
-                    *(*(*seq_weights).match_weights.add(pos as usize)).add(k_gap_residue as usize),
-                    *(*seq_weights).std_prob.add(res as usize),
-                    *(*(*seq_weights).match_weights.add(pos as usize)).add(res as usize),
-                );
+                *(*(*seq_weights).match_weights.add(pos as usize)).add(res as usize) +=
+                    *(*(*seq_weights).match_weights.add(pos as usize)).add(k_gap_residue as usize)
+                        * *(*seq_weights).std_prob.add(res as usize);
             }
             res += 1;
         }
@@ -2183,7 +2179,7 @@ pub unsafe extern "C" fn _psi_compute_freq_ratios(
     while p < (*(*msa).dimensions).query_length {
         let mut column_counts: f64 = 0.0; /*column-specific pseudocounts*/
         let mut observations: f64 = 0.0;
-        let pseudo_weight: f64; /*multiplier for pseudocounts term*/
+        let mut pseudo_weight: f64; /*multiplier for pseudocounts term*/
         if (*(*(*msa).cell.add(kQueryIndex as usize)).add(p as usize)).letter() as i32 != k_x_residue as i32 {
             observations = s_effective_observations(
                 aligned_blocks,
@@ -2243,11 +2239,8 @@ pub unsafe extern "C" fn _psi_compute_freq_ratios(
                 i = 0;
                 while i < (*msa).alphabet_size {
                     if *(*(*(*sbp).matrix).data.add(r as usize)).add(i as usize) != BLAST_SCORE_MIN {
-                        pseudo = fmuladd(
-                            *(*(*seq_weights).match_weights.add(p as usize)).add(i as usize),
-                            *(*(*freq_ratios).data.add(r as usize)).add(i as usize),
-                            pseudo,
-                        );
+                        pseudo += *(*(*seq_weights).match_weights.add(p as usize)).add(i as usize)
+                            * *(*(*freq_ratios).data.add(r as usize)).add(i as usize);
                     }
                     i += 1;
                 }
@@ -2329,7 +2322,7 @@ pub unsafe extern "C" fn _psi_compute_freq_ratios_from_c_ds(
     while p < (*(*cd_msa).dimensions).query_length {
         let mut column_counts: f64 = 0.0; /*column-specific pseudocounts*/
         let mut observations: f64 = 0.0;
-        let pseudo_weight: f64; /*multiplier for pseudocounts term*/
+        let mut pseudo_weight: f64; /*multiplier for pseudocounts term*/
 
         if *(*cd_msa).query.add(p as usize) != k_x_residue {
             /* observations will be used as alpha in equation 2 in the 2001
@@ -2379,11 +2372,8 @@ pub unsafe extern "C" fn _psi_compute_freq_ratios_from_c_ds(
                 i = 0;
                 while i < (*sbp).alphabet_size as u32 {
                     if *(*(*(*sbp).matrix).data.add(r as usize)).add(i as usize) != BLAST_SCORE_MIN {
-                        pseudo = fmuladd(
-                            *(*(*seq_weights).match_weights.add(p as usize)).add(i as usize),
-                            *(*(*freq_ratios).data.add(r as usize)).add(i as usize),
-                            pseudo,
-                        );
+                        pseudo += *(*(*seq_weights).match_weights.add(p as usize)).add(i as usize)
+                            * *(*(*freq_ratios).data.add(r as usize)).add(i as usize);
                     }
                     i += 1;
                 }
@@ -2911,8 +2901,7 @@ pub unsafe extern "C" fn _psi_compute_score_probabilities(
     debug_assert!((*score_freqs).score_avg == 0.0);
     s = min_score;
     while s <= max_score {
-        (*score_freqs).score_avg =
-            fmuladd(s as f64, *(*score_freqs).sprob.offset(s as isize), (*score_freqs).score_avg);
+        (*score_freqs).score_avg += s as f64 * *(*score_freqs).sprob.offset(s as isize);
         s += 1;
     }
 
@@ -3292,11 +3281,8 @@ pub unsafe extern "C" fn s_adjust_column_probabilities(
     overall_sum = 0.0;
     c = 0;
     while c < EFFECTIVE_ALPHABET {
-        intermediate_sums[c as usize] = fmuladd(
-            *initial_probabilities.offset(c as isize),
-            observations,
-            *standard_probabilities.offset(c as isize) * standard_weight,
-        );
+        intermediate_sums[c as usize] = *initial_probabilities.offset(c as isize) * observations
+            + *standard_probabilities.offset(c as isize) * standard_weight;
         overall_sum += intermediate_sums[c as usize];
         c += 1;
     }
@@ -3326,11 +3312,8 @@ pub unsafe extern "C" fn s_compute_relative_entropy(
     c = 0;
     while c < EFFECTIVE_ALPHABET {
         if *new_distribution.offset(c as isize) > kPosEpsilon {
-            return_value = fmuladd(
-                *new_distribution.offset(c as isize),
-                log(*new_distribution.offset(c as isize) / *background_probabilities.offset(c as isize)),
-                return_value,
-            );
+            return_value += *new_distribution.offset(c as isize)
+                * log(*new_distribution.offset(c as isize) / *background_probabilities.offset(c as isize));
         }
         c += 1;
     }

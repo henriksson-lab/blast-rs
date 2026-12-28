@@ -385,37 +385,6 @@ class Draft:
             return all(self.const_expr(c) for c in n['inner']) and not (k == 'UnaryOperator' and n['opcode'] == '*')
         return False
 
-    def fuse(self, l, r, sub, t):
-        """clang's rule for contracting a product and a sum in one expression."""
-        def mul(n):
-            n = self.bare(n)
-            neg = False
-            if n['kind'] == 'UnaryOperator' and n['opcode'] == '-':
-                n, neg = self.bare(n['inner'][0]), True
-            if n['kind'] == 'BinaryOperator' and n['opcode'] == '*' and not self.const_expr(n):
-                return n['inner'][0], n['inner'][1], neg
-            return None
-        val = lambda n: self.conv(self.ex(n), t) if isinstance(n, dict) else n
-        neg = lambda x: X('-' + par(x, 90), 90, x.t)
-        lm, rm = isinstance(l, dict) and mul(l), mul(r)
-        if lm and not lm[2] or lm and not (rm and not rm[2]):
-            a, b, nm = lm
-            a, b, c = val(a), val(b), val(r)
-            if nm:
-                a = neg(a)
-            if sub:
-                c = neg(c)
-        elif rm:
-            a, b, nm = rm
-            a, b, c = val(a), val(b), val(l)
-            if nm != sub:
-                a = neg(a)
-        else:
-            return None
-        self.use('crate::c_compat', 'fmuladd')
-        self.fused += 1
-        return X(f'fmuladd({a.s}, {b.s}, {c.s})', 100, t)
-
     def ex(self, n):
         k = n['kind']
         if k not in ('ImplicitCastExpr', 'CStyleCastExpr', 'ConstantExpr') and '_hoisted' not in n:
@@ -785,10 +754,6 @@ class Draft:
         if self.is_ptr(rt_):
             x = self.ex(r)
             return X(self.at(x, self.ex(l), l), 100, x.t)
-        if o in '+-' and w in FLT:
-            x = self.fuse(l, r, o == '-', w)
-            if x:
-                return x
         return self.arith(o, self.ex(l), self.ex(r), t)
 
     def arith(self, o, a, b, t):
@@ -949,10 +914,6 @@ class Draft:
             return f'{x.s} = {self.at(x, self.ex(r), r, o == "-")};'
         ct = self.rt(n['computeResultType'].get('desugaredQualType', n['computeResultType']['qualType']))
         w = self.canon(ct)
-        if o in '+-' and w in FLT and x.t == w:
-            f = self.fuse(x, r, o == '-', w)
-            if f:
-                return f'{x.s} = {f.s};'
         y = self.ex(r)
         if o in ('<<', '>>') and x.t == w:
             return f'{x.s} {o}= {(y.base or y).s};'
@@ -1433,7 +1394,7 @@ class Draft:
         self.uses = set()
         self.e.uses[mod] = set()
         self.names, self.orig, self.vtypes, self.labels = {}, {}, {}, {}
-        self.ro, self.modified, self.ctx, self.nl, self.fused, self.active = set(), set(), [], 0, 0, set()
+        self.ro, self.modified, self.ctx, self.nl, self.active = set(), set(), [], 0, set()
         self.recs = {n for _, n in self.m.records}
         x = self.m.functions[(mod, name)]
         self.src = text(x['file'])
@@ -1486,11 +1447,14 @@ class Draft:
         s = f'pub unsafe extern "C" fn {ident(name)}({", ".join(ps)}){" -> " + self.ret if self.ret else ""} {{\n' + '\n'.join(out) + '\n}\n'
         inline = '#[inline]\n' if re.search(r'NCBI_INLINE|\binline\b|NCBI_FORCEINLINE', self.src[max(0, x['off'] - 120):x['off']].split('}')[-1]) else ''
         uses = set(self.uses) | {('core::ffi' if p == ('core', 'ffi') else 'crate::' + '::'.join(p), n) for p, n in self.e.uses[mod]}
-        return inline + s, uses, self.fused
+        return inline + s, uses
 
 
 def rustfmt(s):
-    r = subprocess.run(['rustfmt', '--edition', '2024', '--config', 'max_width=110,use_small_heuristics=Max'], input=s, capture_output=True, text=True)
+    try:
+        r = subprocess.run(['rustfmt', '--edition', '2024', '--config', 'max_width=110,use_small_heuristics=Max'], input=s, capture_output=True, text=True, timeout=5)
+    except subprocess.TimeoutExpired:           # deeply nested expressions
+        return s, 'gave up after 5 s'
     return (r.stdout, '') if r.returncode == 0 else (s, r.stderr[:600])
 
 
@@ -1536,7 +1500,7 @@ def main():
             if every and (md, ident(n)) in d.have or args[1:] and n not in args[1:]:
                 continue
             try:
-                s, u, _ = d.function(md, n, by[(md, n)])
+                s, u = d.function(md, n, by[(md, n)])
             except Exception as ex:
                 if '--trace' in sys.argv:
                     raise

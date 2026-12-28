@@ -10,7 +10,7 @@ use crate::algo::blast::core::blast_options::{BlastHSPBestHitOptions, BlastHitSa
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_program_is_rps_blast};
 use crate::algo::blast::core::blast_query_info::{BlastQueryInfo, blast_get_query_index_from_context, blast_query_info_get_query_length};
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, TRUE};
-use crate::c_compat::{fmuladd, pre_inc};
+use crate::c_compat::pre_inc;
 
 // ===== include/algo/blast/core/hspfilter_besthit.h =====
 
@@ -289,8 +289,8 @@ pub unsafe extern "C" fn s_blast_hsp_best_hit_run(data: *mut c_void, hsp_list: *
     let mut den_a: f64;
     let mut evalue_a: f64;
     let mut evalue_b: f64;
-    let param_overhang: f64;
-    let param_s: f64;
+    let mut param_overhang: f64;
+    let mut param_s: f64;
     let mut hsp: *mut BlastHSP;
     let mut p: *mut LinkedHSP_BH;
     let mut q: *mut LinkedHSP_BH;
@@ -352,7 +352,7 @@ pub unsafe extern "C" fn s_blast_hsp_best_hit_run(data: *mut c_void, hsp_list: *
         }
 
         /* See if new hit A makes some old hits bad */
-        overhang = (2.0 * len_a as f64 * param_overhang / fmuladd(-2.0, param_overhang, 1.0)) as i32;
+        overhang = (2.0 * len_a as f64 * param_overhang / (1.0 - 2.0 * param_overhang)) as i32;
         allowed_begin = begin - overhang;
         allowed_end = end + overhang;
         overhang = (len_a as f64 * param_overhang) as i32;
@@ -451,8 +451,8 @@ pub unsafe extern "C" fn s_blast_hsp_best_hit_run_rps(data: *mut c_void, hsp_lis
     let mut den_a: f64;
     let mut evalue_a: f64;
     let mut evalue_b: f64;
-    let param_overhang: f64;
-    let param_s: f64;
+    let mut param_overhang: f64;
+    let mut param_s: f64;
     let mut hsp: *mut BlastHSP;
     let mut p: *mut LinkedHSP_BH;
     let mut q: *mut LinkedHSP_BH;
@@ -507,7 +507,7 @@ pub unsafe extern "C" fn s_blast_hsp_best_hit_run_rps(data: *mut c_void, hsp_lis
         }
 
         /* See if new hit A makes some old hits bad */
-        overhang = (2.0 * len_a as f64 * param_overhang / fmuladd(-2.0, param_overhang, 1.0)) as i32;
+        overhang = (2.0 * len_a as f64 * param_overhang / (1.0 - 2.0 * param_overhang)) as i32;
         allowed_begin = begin - overhang;
         allowed_end = end + overhang;
         overhang = (len_a as f64 * param_overhang) as i32;

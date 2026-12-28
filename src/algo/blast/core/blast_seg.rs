@@ -7,7 +7,7 @@ use crate::algo::blast::core::blast_def::{BlastSeqLoc, SSeqRange, sfree};
 use crate::algo::blast::core::blast_filter::blast_seq_loc_free;
 use crate::algo::blast::core::blast_util::FENCE_SENTRY;
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT4_MIN, MIN, NCBIMATH_LN2, TRUE};
-use crate::c_compat::{fmuladd, log, post_dec, post_inc, pre_inc};
+use crate::c_compat::{log, post_dec, post_inc, pre_inc};
 
 // ===== include/algo/blast/core/blast_seg.h =====
 
@@ -1808,7 +1808,7 @@ pub unsafe extern "C" fn s_lnfact(n: i32) -> f64 {
     if (n as usize) < size_of_val(&lnfact) / size_of::<f64>() {
         return lnfact[n as usize];
     } else {
-        return fmuladd(n as f64 + 0.5, log(n as f64), -(n as f64)) + 0.9189385332;
+        return (n as f64 + 0.5) * log(n as f64) - n as f64 + 0.9189385332;
     }
 }
 

@@ -176,6 +176,8 @@ for f, fs in cs.items():
     if not os.path.exists(p) or open(p, 'rb').read() != s:
         open(p, 'wb').write(s)
 
+s = open(f'{OUT}/oracle/build.rs').read()             # unset locals are 0, as in the port
+open(f'{OUT}/oracle/build.rs', 'w').write(s.replace('b.flag("-ffp-contract=off")', 'b.flag("-ftrivial-auto-var-init=zero").flag("-ffp-contract=off")'))
 H = '''#include <stdlib.h>
 #include <string.h>
 typedef unsigned long long trace_u64;

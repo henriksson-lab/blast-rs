@@ -2,7 +2,6 @@
 
 use core::ptr::null_mut;
 use libc::{calloc, free, malloc};
-use crate::c_compat::fmuladd;
 
 /// Documented in nlm_linear_algebra.h.
 pub unsafe extern "C" fn nlm_dense_matrix_new(nrows: i32, ncols: i32) -> *mut *mut f64 {
@@ -108,11 +107,8 @@ pub unsafe extern "C" fn nlm_factor_ltriang_pos_def(a: *mut *mut f64, n: i32) {
             temp = *(*a.offset(i as isize)).offset(j as isize);
             k = 0;
             while k < j {
-                temp = fmuladd(
-                    -*(*a.offset(i as isize)).offset(k as isize),
-                    *(*a.offset(j as isize)).offset(k as isize),
-                    temp,
-                );
+                temp -=
+                    *(*a.offset(i as isize)).offset(k as isize) * *(*a.offset(j as isize)).offset(k as isize);
                 k += 1;
             }
             *(*a.offset(i as isize)).offset(j as isize) = temp / *(*a.offset(j as isize)).offset(j as isize);
@@ -121,11 +117,7 @@ pub unsafe extern "C" fn nlm_factor_ltriang_pos_def(a: *mut *mut f64, n: i32) {
         temp = *(*a.offset(i as isize)).offset(i as isize);
         k = 0;
         while k < i {
-            temp = fmuladd(
-                -*(*a.offset(i as isize)).offset(k as isize),
-                *(*a.offset(i as isize)).offset(k as isize),
-                temp,
-            );
+            temp -= *(*a.offset(i as isize)).offset(k as isize) * *(*a.offset(i as isize)).offset(k as isize);
             k += 1;
         }
         *(*a.offset(i as isize)).offset(i as isize) = temp.sqrt();
@@ -148,7 +140,7 @@ pub unsafe extern "C" fn nlm_solve_ltriang_pos_def(x: *mut f64, n: i32, l: *mut 
         temp = *x.offset(i as isize);
         j = 0;
         while j < i {
-            temp = fmuladd(-*(*l.offset(i as isize)).offset(j as isize), *x.offset(j as isize), temp);
+            temp -= *(*l.offset(i as isize)).offset(j as isize) * *x.offset(j as isize);
             j += 1;
         }
         *x.offset(i as isize) = temp / *(*l.offset(i as isize)).offset(i as isize);
@@ -160,11 +152,7 @@ pub unsafe extern "C" fn nlm_solve_ltriang_pos_def(x: *mut f64, n: i32, l: *mut 
         *x.offset(j as isize) /= *(*l.offset(j as isize)).offset(j as isize);
         i = 0;
         while i < j {
-            *x.offset(i as isize) = fmuladd(
-                -*(*l.offset(j as isize)).offset(i as isize),
-                *x.offset(j as isize),
-                *x.offset(i as isize),
-            );
+            *x.offset(i as isize) -= *(*l.offset(j as isize)).offset(i as isize) * *x.offset(j as isize);
             i += 1;
         }
         j -= 1;
@@ -183,10 +171,10 @@ pub unsafe extern "C" fn nlm_euclidean_norm(v: *const f64, n: i32) -> f64 {
         if *v.offset(i as isize) != 0.0 {
             let absvi: f64 = (*v.offset(i as isize)).abs();
             if scale < absvi {
-                sum = fmuladd(sum * (scale / absvi), scale / absvi, 1.0);
+                sum = 1.0 + sum * (scale / absvi) * (scale / absvi);
                 scale = absvi;
             } else {
-                sum = fmuladd(absvi / scale, absvi / scale, sum);
+                sum += absvi / scale * (absvi / scale);
             }
         }
         i += 1;
@@ -200,7 +188,7 @@ pub unsafe extern "C" fn nlm_add_vectors(y: *mut f64, n: i32, alpha: f64, x: *co
 
     i = 0;
     while i < n {
-        *y.offset(i as isize) = fmuladd(alpha, *x.offset(i as isize), *y.offset(i as isize));
+        *y.offset(i as isize) += alpha * *x.offset(i as isize);
         i += 1;
     }
 }

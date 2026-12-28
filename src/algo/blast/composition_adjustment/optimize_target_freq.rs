@@ -3,7 +3,7 @@
 use core::ptr::null_mut;
 use libc::{calloc, free, malloc, memcpy};
 use crate::algo::blast::composition_adjustment::nlm_linear_algebra::{nlm_add_vectors, nlm_dense_matrix_free, nlm_dense_matrix_new, nlm_euclidean_norm, nlm_factor_ltriang_pos_def, nlm_ltriang_matrix_new, nlm_solve_ltriang_pos_def, nlm_step_bound};
-use crate::c_compat::{fmuladd, log, pre_inc};
+use crate::c_compat::{log, pre_inc};
 
 // ===== src/algo/blast/composition_adjustment/optimize_target_freq.c =====
 
@@ -92,8 +92,7 @@ pub unsafe extern "C" fn multiply_by_a(beta: f64, y: *mut f64, alphsize: i32, al
     while i < alphsize {
         j = 0;
         while j < alphsize {
-            *y.offset(j as isize) =
-                fmuladd(alpha, *x.offset((i * alphsize + j) as isize), *y.offset(j as isize));
+            *y.offset(j as isize) += alpha * *x.offset((i * alphsize + j) as isize);
             j += 1;
         }
         i += 1;
@@ -102,11 +101,7 @@ pub unsafe extern "C" fn multiply_by_a(beta: f64, y: *mut f64, alphsize: i32, al
     while i < alphsize {
         j = 0;
         while j < alphsize {
-            *y.offset((i + alphsize - 1) as isize) = fmuladd(
-                alpha,
-                *x.offset((i * alphsize + j) as isize),
-                *y.offset((i + alphsize - 1) as isize),
-            );
+            *y.offset((i + alphsize - 1) as isize) += alpha * *x.offset((i * alphsize + j) as isize);
             j += 1;
         }
         i += 1;
@@ -157,10 +152,9 @@ pub unsafe extern "C" fn multiply_by_atranspose(
         while j < alphsize {
             k = i * alphsize + j;
 
-            *y.offset(k as isize) = fmuladd(alpha, *x.offset(j as isize), *y.offset(k as isize));
+            *y.offset(k as isize) += alpha * *x.offset(j as isize);
             if i > 0 {
-                *y.offset(k as isize) =
-                    fmuladd(alpha, *x.offset((i + alphsize - 1) as isize), *y.offset(k as isize));
+                *y.offset(k as isize) += alpha * *x.offset((i + alphsize - 1) as isize);
             }
             j += 1;
         }
@@ -223,12 +217,12 @@ pub unsafe extern "C" fn dual_residuals(
     if constrain_rel_entropy != 0 {
         /* dual variable for the relative
         entropy constraint */
-        let eta: f64;
+        let mut eta: f64;
         eta = *z.offset((2 * alphsize - 1) as isize);
         i = 0;
         while i < n {
             *resids_x.offset(i as isize) =
-                fmuladd(eta, *(*grads.add(1)).offset(i as isize), -*(*grads.add(0)).offset(i as isize));
+                -*(*grads.add(0)).offset(i as isize) + eta * *(*grads.add(1)).offset(i as isize);
             i += 1;
         }
     } else {
@@ -277,8 +271,8 @@ pub unsafe extern "C" fn calculate_residuals(
     relative_entropy: f64,
 ) {
     /* Euclidean norms of the primal and dual residuals */
-    let norm_resids_z: f64;
-    let norm_resids_x: f64;
+    let mut norm_resids_z: f64;
+    let mut norm_resids_x: f64;
 
     dual_residuals(resids_x, alphsize, grads, z, constrain_rel_entropy);
     norm_resids_x = nlm_euclidean_norm(resids_x, alphsize * alphsize);
@@ -292,7 +286,7 @@ pub unsafe extern "C" fn calculate_residuals(
     } else {
         norm_resids_z = nlm_euclidean_norm(resids_z, 2 * alphsize - 1);
     }
-    *rnorm = fmuladd(norm_resids_x, norm_resids_x, norm_resids_z * norm_resids_z).sqrt();
+    *rnorm = (norm_resids_x * norm_resids_x + norm_resids_z * norm_resids_z).sqrt();
 }
 
 /// Represents the inverse of the matrix of the linear system that must
@@ -419,8 +413,8 @@ pub unsafe extern "C" fn factor_re_newton_system(
     workspace: *mut f64,
 ) {
     let mut i: i32; /* iteration index */
-    let n: i32; /* the length of x */
-    let m: i32; /* the length of z */
+    let mut n: i32; /* the length of x */
+    let mut m: i32; /* the length of z */
 
     /* Pointers to fields in newton_systems; the names of the local
      * variables match the names of the fields. */
@@ -448,7 +442,7 @@ pub unsafe extern "C" fn factor_re_newton_system(
     if constrain_rel_entropy != 0 {
         /* dual variable for the relative
         entropy constraint */
-        let eta: f64;
+        let mut eta: f64;
         eta = *z.offset((m - 1) as isize);
         i = 0;
         while i < n {
@@ -474,11 +468,8 @@ pub unsafe extern "C" fn factor_re_newton_system(
         while i < n {
             *workspace.offset(i as isize) = *dinv.offset(i as isize) * *grad_re.offset(i as isize);
 
-            *(*w.offset((m - 1) as isize)).offset((m - 1) as isize) = fmuladd(
-                *grad_re.offset(i as isize),
-                *workspace.offset(i as isize),
-                *(*w.offset((m - 1) as isize)).offset((m - 1) as isize),
-            );
+            *(*w.offset((m - 1) as isize)).offset((m - 1) as isize) +=
+                *grad_re.offset(i as isize) * *workspace.offset(i as isize);
             i += 1;
         }
         multiply_by_a(0.0, (*w.offset((m - 1) as isize)).add(0), alphsize, 1.0, workspace);
@@ -504,9 +495,9 @@ pub unsafe extern "C" fn solve_re_newton_system(
     workspace: *mut f64,
 ) {
     let mut i: i32; /* iteration index */
-    let n: i32; /* the size of x */
-    let m_a: i32; /* the number of linear constraints */
-    let m: i32; /* the size of z */
+    let mut n: i32; /* the size of x */
+    let mut m_a: i32; /* the number of linear constraints */
+    let mut m: i32; /* the size of z */
 
     /* Local variables that represent fields of newton_system */
     let w: *mut *mut f64 = (*newton_system).w;
@@ -534,11 +525,7 @@ pub unsafe extern "C" fn solve_re_newton_system(
     if constrain_rel_entropy != 0 {
         i = 0;
         while i < n {
-            *z.offset((m - 1) as isize) = fmuladd(
-                -*grad_re.offset(i as isize),
-                *workspace.offset(i as isize),
-                *z.offset((m - 1) as isize),
-            );
+            *z.offset((m - 1) as isize) -= *grad_re.offset(i as isize) * *workspace.offset(i as isize);
             i += 1;
         }
     }
@@ -553,8 +540,7 @@ pub unsafe extern "C" fn solve_re_newton_system(
     if constrain_rel_entropy != 0 {
         i = 0;
         while i < n {
-            *x.offset(i as isize) =
-                fmuladd(*grad_re.offset(i as isize), *z.offset((m - 1) as isize), *x.offset(i as isize));
+            *x.offset(i as isize) += *grad_re.offset(i as isize) * *z.offset((m - 1) as isize);
             i += 1;
         }
     }
@@ -602,13 +588,13 @@ pub unsafe extern "C" fn evaluate_re_functions(
     while k < alphsize * alphsize {
         temp = log(*x.offset(k as isize) / *q.offset(k as isize));
 
-        *values.add(0) = fmuladd(*x.offset(k as isize), temp, *values.add(0));
+        *values.add(0) += *x.offset(k as isize) * temp;
         *(*grads.add(0)).offset(k as isize) = temp + 1.0;
 
         if constrain_rel_entropy != 0 {
             temp += *scores.offset(k as isize);
 
-            *values.add(1) = fmuladd(*x.offset(k as isize), temp, *values.add(1));
+            *values.add(1) += *x.offset(k as isize) * temp;
             *(*grads.add(1)).offset(k as isize) = temp + 1.0;
         }
         k += 1;

@@ -1,7 +1,7 @@
 //! Port of `src/algo/blast/core/boost_erf.c` and `src/algo/blast/core/boost_erf.h` (NCBI BLAST+ 2.17.0).
 
 use crate::algo::blast::core::ncbi_std::Boolean;
-use crate::c_compat::{exp, fmuladd};
+use crate::c_compat::exp;
 
 // ===== src/algo/blast/core/boost_erf.c =====
 
@@ -32,7 +32,7 @@ pub unsafe extern "C" fn erf_impl(z: f64, mut invert: i32) -> f64 {
                 result = 0.0;
             } else {
                 static c: f64 = 0.003379167095512573896158903121545171688;
-                result = fmuladd(z, 1.125, z * c);
+                result = z * 1.125 + z * c;
             }
         } else {
             /* Maximum Deviation Found:                     1.561e-17
@@ -58,8 +58,8 @@ pub unsafe extern "C" fn erf_impl(z: f64, mut invert: i32) -> f64 {
 
             let zz: f64 = z * z;
 
-            let p_: f64 = fmuladd(fmuladd(fmuladd(fmuladd(p[4], zz, p[3]), zz, p[2]), zz, p[1]), zz, p[0]);
-            let q_: f64 = fmuladd(fmuladd(fmuladd(fmuladd(q[4], zz, q[3]), zz, q[2]), zz, q[1]), zz, q[0]);
+            let p_: f64 = (((p[4] * zz + p[3]) * zz + p[2]) * zz + p[1]) * zz + p[0];
+            let q_: f64 = (((q[4] * zz + q[3]) * zz + q[2]) * zz + q[1]) * zz + q[0];
 
             result = z * (y + p_ / q_);
         }
@@ -93,16 +93,8 @@ pub unsafe extern "C" fn erf_impl(z: f64, mut invert: i32) -> f64 {
             ];
 
             let x: f64 = z - 0.5;
-            let p_: f64 = fmuladd(
-                fmuladd(fmuladd(fmuladd(fmuladd(p[5], x, p[4]), x, p[3]), x, p[2]), x, p[1]),
-                x,
-                p[0],
-            );
-            let q_: f64 = fmuladd(
-                fmuladd(fmuladd(fmuladd(fmuladd(q[5], x, q[4]), x, q[3]), x, q[2]), x, q[1]),
-                x,
-                q[0],
-            );
+            let p_: f64 = ((((p[5] * x + p[4]) * x + p[3]) * x + p[2]) * x + p[1]) * x + p[0];
+            let q_: f64 = ((((q[5] * x + q[4]) * x + q[3]) * x + q[2]) * x + q[1]) * x + q[0];
 
             result = y + p_ / q_;
             result *= exp(-z * z) / z;
@@ -131,16 +123,8 @@ pub unsafe extern "C" fn erf_impl(z: f64, mut invert: i32) -> f64 {
             ];
 
             let x: f64 = z - 1.5;
-            let p_: f64 = fmuladd(
-                fmuladd(fmuladd(fmuladd(fmuladd(p[5], x, p[4]), x, p[3]), x, p[2]), x, p[1]),
-                x,
-                p[0],
-            );
-            let q_: f64 = fmuladd(
-                fmuladd(fmuladd(fmuladd(fmuladd(q[5], x, q[4]), x, q[3]), x, q[2]), x, q[1]),
-                x,
-                q[0],
-            );
+            let p_: f64 = ((((p[5] * x + p[4]) * x + p[3]) * x + p[2]) * x + p[1]) * x + p[0];
+            let q_: f64 = ((((q[5] * x + q[4]) * x + q[3]) * x + q[2]) * x + q[1]) * x + q[0];
 
             result = y + p_ / q_;
             result *= exp(-z * z) / z;
@@ -169,16 +153,8 @@ pub unsafe extern "C" fn erf_impl(z: f64, mut invert: i32) -> f64 {
             ];
 
             let x: f64 = z - 3.5;
-            let p_: f64 = fmuladd(
-                fmuladd(fmuladd(fmuladd(fmuladd(p[5], x, p[4]), x, p[3]), x, p[2]), x, p[1]),
-                x,
-                p[0],
-            );
-            let q_: f64 = fmuladd(
-                fmuladd(fmuladd(fmuladd(fmuladd(q[5], x, q[4]), x, q[3]), x, q[2]), x, q[1]),
-                x,
-                q[0],
-            );
+            let p_: f64 = ((((p[5] * x + p[4]) * x + p[3]) * x + p[2]) * x + p[1]) * x + p[0];
+            let q_: f64 = ((((q[5] * x + q[4]) * x + q[3]) * x + q[2]) * x + q[1]) * x + q[0];
 
             result = y + p_ / q_;
             result *= exp(-z * z) / z;
@@ -209,24 +185,8 @@ pub unsafe extern "C" fn erf_impl(z: f64, mut invert: i32) -> f64 {
             ];
 
             let x: f64 = 1.0 / z;
-            let p_: f64 = fmuladd(
-                fmuladd(
-                    fmuladd(fmuladd(fmuladd(fmuladd(p[6], x, p[5]), x, p[4]), x, p[3]), x, p[2]),
-                    x,
-                    p[1],
-                ),
-                x,
-                p[0],
-            );
-            let q_: f64 = fmuladd(
-                fmuladd(
-                    fmuladd(fmuladd(fmuladd(fmuladd(q[6], x, q[5]), x, q[4]), x, q[3]), x, q[2]),
-                    x,
-                    q[1],
-                ),
-                x,
-                q[0],
-            );
+            let p_: f64 = (((((p[6] * x + p[5]) * x + p[4]) * x + p[3]) * x + p[2]) * x + p[1]) * x + p[0];
+            let q_: f64 = (((((q[6] * x + q[5]) * x + q[4]) * x + q[3]) * x + q[2]) * x + q[1]) * x + q[0];
 
             result = y + p_ / q_;
             result *= exp(-z * z) / z;

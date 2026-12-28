@@ -10,7 +10,7 @@ use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_query_is_
 use crate::algo::blast::core::blast_query_info::BlastQueryInfo;
 use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_KarlinBlk, blast_gap_decay_divisor, blast_large_gap_sum_e, blast_small_gap_sum_e, blast_uneven_gap_sum_e};
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT4_MAX, MAX, MIN, SIGN, TRUE};
-use crate::c_compat::{fmuladd, pre_inc};
+use crate::c_compat::pre_inc;
 
 // ===== src/algo/blast/core/link_hsps.c =====
 
@@ -454,14 +454,14 @@ pub unsafe extern "C" fn s_blast_even_gap_link_hs_ps(
     let mut hp_frame_start: *mut *mut LinkHSPStruct;
     let mut hp_start: *mut LinkHSPStruct = null_mut();
     let mut hsp: *mut BlastHSP;
-    let hsp_array: *mut *mut BlastHSP;
-    let kbp: *mut *mut Blast_KarlinBlk;
+    let mut hsp_array: *mut *mut BlastHSP;
+    let mut kbp: *mut *mut Blast_KarlinBlk;
     let mut maxscore: i32;
     let mut cutoff: [i32; 2] = [0; 2];
     let mut linked_set: Boolean;
-    let ignore_small_gaps: Boolean;
-    let gap_decay_rate: f64;
-    let gap_prob: f64;
+    let mut ignore_small_gaps: Boolean;
+    let mut gap_decay_rate: f64;
+    let mut gap_prob: f64;
     let mut prob: [f64; 2] = [0.0; 2];
     let mut index: i32;
     let mut index1: i32;
@@ -469,12 +469,12 @@ pub unsafe extern "C" fn s_blast_even_gap_link_hs_ps(
     let mut frame_index: i32;
     let mut ordering_method: ELinkOrderingMethod;
     let mut num_query_frames: i32;
-    let num_subject_frames: i32;
+    let mut num_subject_frames: i32;
     let mut hp_frame_number: *mut i32;
-    let window_size: i32;
-    let trim_size: i32;
+    let mut window_size: i32;
+    let mut trim_size: i32;
     let mut number_of_hsps: i32;
-    let total_number_of_hsps: i32;
+    let mut total_number_of_hsps: i32;
     let mut query_length: i32;
     let mut length_adjustment: i32;
     let subject_length_orig: i32 = subject_length;
@@ -486,7 +486,7 @@ pub unsafe extern "C" fn s_blast_even_gap_link_hs_ps(
     let mut first_pass: i32;
     let mut use_current_max: i32;
     let mut lh_helper: *mut LinkHelpStruct = null_mut();
-    let lh_helper_size: i32;
+    let mut lh_helper_size: i32;
     let mut query_context: i32; /* AM: to support query concatenation. */
     let k_translated_query: Boolean = blast_query_is_translated(program_number);
     let mut link_hsp_array: *mut *mut LinkHSPStruct;
@@ -604,8 +604,8 @@ pub unsafe extern "C" fn s_blast_even_gap_link_hs_ps(
     /* This is used to break out of H2 loop early */
     index = 0;
     while index < number_of_hsps {
-        let q_length: i32;
-        let s_length: i32;
+        let mut q_length: i32;
+        let mut s_length: i32;
         h = *link_hsp_array.offset(index as isize);
         hsp = (*h).hsp;
         q_length = ((*hsp).query.end - (*hsp).query.offset) / 4;
@@ -798,13 +798,13 @@ pub unsafe extern "C" fn s_blast_even_gap_link_hs_ps(
                             /* for (H2=H->prev; H2!=NULL; H2=H2->prev,H2_index--) */
                             h2_index = h_index - 1;
                             while h2_index > 1 {
-                                let b1: i32;
-                                let b2: i32;
-                                let b4: i32;
-                                let b5: i32;
-                                let q_off_t: i32;
-                                let s_off_t: i32;
-                                let sum: i32;
+                                let mut b1: i32;
+                                let mut b2: i32;
+                                let mut b4: i32;
+                                let mut b5: i32;
+                                let mut q_off_t: i32;
+                                let mut s_off_t: i32;
+                                let mut sum: i32;
 
                                 /* s_frame = lh_helper[H2_index].s_frame; */
                                 q_off_t = (*lh_helper.offset(h2_index as isize)).q_off_trim;
@@ -844,11 +844,9 @@ pub unsafe extern "C" fn s_blast_even_gap_link_hs_ps(
                         }
                         {
                             let score: i32 = (*(*h).hsp).score;
-                            let new_xsum: f64 = fmuladd(
-                                score as f64,
-                                (**kbp.offset((*(*h).hsp).context as isize)).lambda,
-                                h_hsp_xsum,
-                            ) - (**kbp.offset((*(*h).hsp).context as isize)).log_k;
+                            let new_xsum: f64 = h_hsp_xsum
+                                + score as f64 * (**kbp.offset((*(*h).hsp).context as isize)).lambda
+                                - (**kbp.offset((*(*h).hsp).context as isize)).log_k;
                             let new_sum: i32 = h_hsp_sum + (score - cutoff[index as usize]);
 
                             (*h).hsp_link.sum[index as usize] = new_sum;
@@ -923,13 +921,13 @@ pub unsafe extern "C" fn s_blast_even_gap_link_hs_ps(
                         /* for (H2=H->prev; H2!=NULL; H2=H2->prev,H2_index--) */
                         h2_index = h_index - 1;
                         while h2_index > 1 {
-                            let b0: i32;
-                            let b1: i32;
-                            let b2: i32;
-                            let q_off_t: i32;
-                            let s_off_t: i32;
-                            let sum: i32;
-                            let next_larger: i32;
+                            let mut b0: i32;
+                            let mut b1: i32;
+                            let mut b2: i32;
+                            let mut q_off_t: i32;
+                            let mut s_off_t: i32;
+                            let mut sum: i32;
+                            let mut next_larger: i32;
                             let h2_helper: *mut LinkHelpStruct = lh_helper.offset(h2_index as isize);
                             sum = (*h2_helper).sum[index as usize];
                             next_larger = (*h2_helper).next_larger;
@@ -968,11 +966,9 @@ pub unsafe extern "C" fn s_blast_even_gap_link_hs_ps(
                     } /* end if(H->score>cuttof[]) */
                     {
                         let score: i32 = (*(*h).hsp).score;
-                        let new_xsum: f64 = fmuladd(
-                            score as f64,
-                            (**kbp.offset((*(*h).hsp).context as isize)).lambda,
-                            h_hsp_xsum,
-                        ) - (**kbp.offset((*(*h).hsp).context as isize)).log_k;
+                        let new_xsum: f64 = h_hsp_xsum
+                            + score as f64 * (**kbp.offset((*(*h).hsp).context as isize)).lambda
+                            - (**kbp.offset((*(*h).hsp).context as isize)).log_k;
                         let new_sum: i32 = h_hsp_sum + (score - cutoff[index as usize]);
 
                         (*h).hsp_link.sum[index as usize] = new_sum;
@@ -1730,11 +1726,9 @@ pub unsafe extern "C" fn s_linked_hsp_set_array_set_up(
         *link_hsp_array.offset(index as isize) = calloc(1, size_of::<BlastLinkedHSPSet>()).cast();
 
         (**link_hsp_array.offset(index as isize)).hsp = hsp;
-        (**link_hsp_array.offset(index as isize)).sum_score = fmuladd(
-            (**kbp_array.offset((*hsp).context as isize)).lambda,
-            (*hsp).score as f64,
-            -(**kbp_array.offset((*hsp).context as isize)).log_k,
-        );
+        (**link_hsp_array.offset(index as isize)).sum_score =
+            (**kbp_array.offset((*hsp).context as isize)).lambda * (*hsp).score as f64
+                - (**kbp_array.offset((*hsp).context as isize)).log_k;
         (**link_hsp_array.offset(index as isize)).query_id =
             (if program == eBlastTypeBlastx { (*hsp).context / 3 } else { (*hsp).context }) as u32;
 

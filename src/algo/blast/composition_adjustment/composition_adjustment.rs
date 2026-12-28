@@ -10,7 +10,7 @@ use crate::algo::blast::composition_adjustment::nlm_linear_algebra::{nlm_add_vec
 use crate::algo::blast::composition_adjustment::optimize_target_freq::blast_optimize_target_frequencies;
 use crate::algo::blast::composition_adjustment::unified_pvalues::{COMPO_MIN_LAMBDA, blast_composition_pvalue};
 use crate::algo::blast::core::ncbi_std::{MAX, MIN};
-use crate::c_compat::{__stderrp, exp, fmuladd, fprintf, log};
+use crate::c_compat::{__stderrp, exp, fprintf, log};
 
 // ===== include/algo/blast/composition_adjustment/composition_adjustment.h =====
 
@@ -153,7 +153,7 @@ pub unsafe extern "C" fn blast_apply_pseudocounts(
     pseudocounts: i32,
 ) {
     let mut i: i32; /* loop index */
-    let weight: f64; /* weight assigned to pseudocounts */
+    let mut weight: f64; /* weight assigned to pseudocounts */
     let mut sum: f64; /* sum of the observed frequencies */
     /* pseudocounts as a double */
     let dpseudocounts: f64 = pseudocounts as f64;
@@ -172,11 +172,8 @@ pub unsafe extern "C" fn blast_apply_pseudocounts(
     weight = dpseudocounts / (number_of_observations as f64 + dpseudocounts);
     i = 0;
     while i < COMPO_NUM_TRUE_AA {
-        *probs20.offset(i as isize) = fmuladd(
-            weight,
-            *background_probs20.offset(i as isize),
-            (1.0 - weight) * *probs20.offset(i as isize) / sum,
-        );
+        *probs20.offset(i as isize) = (1.0 - weight) * *probs20.offset(i as isize) / sum
+            + weight * *background_probs20.offset(i as isize);
         i += 1;
     }
 }
@@ -311,11 +308,9 @@ pub unsafe extern "C" fn blast_calc_lambda_full_precision(
             if max_score < *(*score.offset(i as isize)).offset(j as isize) {
                 max_score = *(*score.offset(i as isize)).offset(j as isize);
             }
-            avg_score = fmuladd(
-                *row_prob.offset(i as isize) * *col_prob.offset(j as isize),
-                *(*score.offset(i as isize)).offset(j as isize),
-                avg_score,
-            );
+            avg_score += *row_prob.offset(i as isize)
+                * *col_prob.offset(j as isize)
+                * *(*score.offset(i as isize)).offset(j as isize);
             j += 1;
         }
         i += 1;
@@ -331,7 +326,7 @@ pub unsafe extern "C" fn blast_calc_lambda_full_precision(
     while k < max_iterations {
         let mut slope: f64; /* slope of f at x */
         let fold: f64 = f; /* previous value of f */
-        let x_pow_max_score: f64; /* x raised to the power max_score */
+        let mut x_pow_max_score: f64; /* x raised to the power max_score */
         let lambda: f64 = -log(x); /* the iterate lambda, see above */
         /* true if the previous iteration
         was a Newton step; instead of a
@@ -349,7 +344,7 @@ pub unsafe extern "C" fn blast_calc_lambda_full_precision(
             }
             j = 0;
             while j < alphsize {
-                let ff: f64; /* a term in the sum used to compute f */
+                let mut ff: f64; /* a term in the sum used to compute f */
 
                 if *col_prob.offset(j as isize) == 0.0 {
                     j += 1;
@@ -433,11 +428,8 @@ pub unsafe extern "C" fn blast_matrix_entropy(
         while j < alphsize {
             /* the score at (i,j), rescaled to nats */
             let nat_score: f64 = lambda * *(*matrix.offset(i as isize)).offset(j as isize);
-            entropy = fmuladd(
-                nat_score * exp(nat_score) * *row_prob.offset(i as isize),
-                *col_prob.offset(j as isize),
-                entropy,
-            );
+            entropy +=
+                nat_score * exp(nat_score) * *row_prob.offset(i as isize) * *col_prob.offset(j as isize);
             j += 1;
         }
         i += 1;
@@ -451,8 +443,8 @@ pub unsafe extern "C" fn blast_target_freq_entropy(target_freq: *mut *mut f64) -
     let mut j: i32; /* iteration indices */
     let mut entropy: f64; /* the entropy to be returned */
     /* Row probabilities consistent with the target frequencies */
-    let mut row_prob: [f64; COMPO_NUM_TRUE_AA as usize] = [0.0; COMPO_NUM_TRUE_AA as usize];
-    let mut col_prob: [f64; COMPO_NUM_TRUE_AA as usize] = [0.0; COMPO_NUM_TRUE_AA as usize];
+    let mut row_prob: [f64; COMPO_NUM_TRUE_AA as usize] = [0.0; 20];
+    let mut col_prob: [f64; COMPO_NUM_TRUE_AA as usize] = [0.0; 20];
 
     i = 0;
     while i < COMPO_NUM_TRUE_AA {
@@ -470,7 +462,7 @@ pub unsafe extern "C" fn blast_target_freq_entropy(target_freq: *mut *mut f64) -
         j = 0;
         while j < COMPO_NUM_TRUE_AA {
             let freq: f64 = *(*target_freq.offset(i as isize)).offset(j as isize);
-            entropy = fmuladd(freq, log(freq / row_prob[i as usize] / col_prob[j as usize]), entropy);
+            entropy += freq * log(freq / row_prob[i as usize] / col_prob[j as usize]);
             j += 1;
         }
         i += 1;
@@ -771,7 +763,7 @@ pub unsafe extern "C" fn s_calc_avg_score(m: *mut f64, alphsize: i32, inc_m: i32
     while j < alphsize {
         if alphaConvert[j as usize] >= 0 {
             /* If the column corresponds to a true amino acid */
-            score_i_x = fmuladd(*m.offset((j * inc_m) as isize), *probs.offset(j as isize), score_i_x);
+            score_i_x += *m.offset((j * inc_m) as isize) * *probs.offset(j as isize);
         }
         j += 1;
     }
@@ -817,7 +809,7 @@ pub unsafe extern "C" fn s_set_xuo_scores(
         if alphaConvert[i as usize] >= 0 {
             let avg_i_x: f64 = s_calc_avg_score(*m.offset(i as isize), alphsize, 1, col_probs);
             *(*m.offset(i as isize)).offset(eXchar as isize) = MIN(avg_i_x, kMaximumXscore);
-            score_xx = fmuladd(avg_i_x, *row_probs.offset(i as isize), score_xx);
+            score_xx += avg_i_x * *row_probs.offset(i as isize);
 
             *(*m.offset(eXchar as isize)).offset(i as isize) =
                 s_calc_x_score((*m.add(0)).offset(i as isize), alphsize, cols, row_probs);
@@ -1048,11 +1040,11 @@ pub unsafe extern "C" fn s_get_matrix_score_probs(
     /* a pointer to the element of the score
     probabilities array that represents the
     probability of the score 0*/
-    let sprob: *mut f64;
+    let mut sprob: *mut f64;
     /* smallest score in matrix; the same value as
     (*obs_min). */
-    let min_score: i32;
-    let range: i32; /* the range of scores in the matrix */
+    let mut min_score: i32;
+    let mut range: i32; /* the range of scores in the matrix */
 
     s_get_score_range(obs_min, obs_max, matrix, alphsize);
     min_score = *obs_min;
@@ -1068,11 +1060,8 @@ pub unsafe extern "C" fn s_get_matrix_score_probs(
         while aa < COMPO_NUM_TRUE_AA {
             jcol = trueCharPositions[aa as usize];
             if *(*matrix.offset(irow as isize)).offset(jcol as isize) >= min_score {
-                *sprob.offset(*(*matrix.offset(irow as isize)).offset(jcol as isize) as isize) = fmuladd(
-                    *query_prob_array.offset(irow as isize),
-                    *subject_prob_array.offset(jcol as isize),
-                    *sprob.offset(*(*matrix.offset(irow as isize)).offset(jcol as isize) as isize),
-                );
+                *sprob.offset(*(*matrix.offset(irow as isize)).offset(jcol as isize) as isize) +=
+                    *query_prob_array.offset(irow as isize) * *subject_prob_array.offset(jcol as isize);
             }
             aa += 1;
         }
@@ -1108,15 +1097,15 @@ pub unsafe extern "C" fn s_get_pssm_score_probs(
     let mut aa: i32;
     let mut irow: i32;
     let mut jcol: i32; /* matrix row and column indices */
-    let one_pos_frac: f64; /* matrix length as a double*/
+    let mut one_pos_frac: f64; /* matrix length as a double*/
     /* pointer to the element of the score
      * probabilities array the represents the
      * probability of zero */
-    let sprob: *mut f64;
+    let mut sprob: *mut f64;
     /* smallest score in matrix; the same value as
     (*obs_min). */
-    let min_score: i32;
-    let range: i32; /* the range of scores in the matrix */
+    let mut min_score: i32;
+    let mut range: i32; /* the range of scores in the matrix */
 
     s_get_score_range(obs_min, obs_max, matrix, rows);
     min_score = *obs_min;
@@ -1133,11 +1122,8 @@ pub unsafe extern "C" fn s_get_pssm_score_probs(
         while aa < COMPO_NUM_TRUE_AA {
             jcol = trueCharPositions[aa as usize];
             if *(*matrix.offset(irow as isize)).offset(jcol as isize) >= min_score {
-                *sprob.offset(*(*matrix.offset(irow as isize)).offset(jcol as isize) as isize) = fmuladd(
-                    one_pos_frac,
-                    *subject_prob_array.offset(jcol as isize),
-                    *sprob.offset(*(*matrix.offset(irow as isize)).offset(jcol as isize) as isize),
-                );
+                *sprob.offset(*(*matrix.offset(irow as isize)).offset(jcol as isize) as isize) +=
+                    one_pos_frac * *subject_prob_array.offset(jcol as isize);
             }
             aa += 1;
         }

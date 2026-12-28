@@ -18,7 +18,7 @@ use crate::algo::blast::core::hspfilter_mapper::find_partialy_covered_queries;
 use crate::algo::blast::core::lookup_wrap::LookupTableWrap;
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, MAX, MIN, TRUE};
 use crate::algo::blast::core::spliced_hits::{HSPChain, HSPContainer, hsp_chain_free};
-use crate::c_compat::{fmuladd, log, post_dec, post_inc, pre_inc};
+use crate::c_compat::{log, post_dec, post_inc, pre_inc};
 use crate::connect::ncbi_core::{eMT_Lock, eMT_Unlock, mt_lock_do_internal};
 
 // ===== src/algo/blast/core/jumper.h =====
@@ -4929,12 +4929,12 @@ pub unsafe extern "C" fn s_find_dimer_entropy(sequence: *mut u8, length: i32) ->
     i = 0;
     while i < NUM_DIMERS {
         if counts[i as usize] != 0 {
-            sum = fmuladd(counts[i as usize] as f64, log(counts[i as usize] as f64 / num as f64), sum);
+            sum += counts[i as usize] as f64 * log(counts[i as usize] as f64 / num as f64);
         }
         i += 1;
     }
 
-    fmuladd(-sum, 1.0 / log(16.0), 0.5) as i32
+    (-sum * (1.0 / log(16.0)) + 0.5) as i32
 }
 
 pub unsafe extern "C" fn s_mask_sequence(offset: i32, length: i32, seq_locs: *mut *mut BlastSeqLoc) -> i16 {

@@ -1,6 +1,6 @@
 //! Port of `include/algo/blast/composition_adjustment/unified_pvalues.h` and `src/algo/blast/composition_adjustment/unified_pvalues.c` (NCBI BLAST+ 2.17.0).
 
-use crate::c_compat::{fmuladd, log};
+use crate::c_compat::log;
 
 // ===== include/algo/blast/composition_adjustment/unified_pvalues.h =====
 
@@ -203,11 +203,7 @@ pub unsafe extern "C" fn blast_composition_pvalue(lambda: f64) -> f64 {
              * difference between the discrete table bin and the
              * actual desired value */
             let delta: f64 = initial_u_score - bin as f64;
-            return fmuladd(
-                1.0 - delta,
-                P_lambda_table[bin as usize],
-                delta * P_lambda_table[(bin + 1) as usize],
-            );
+            return (1.0 - delta) * P_lambda_table[bin as usize] + delta * P_lambda_table[(bin + 1) as usize];
         }
     }
 }

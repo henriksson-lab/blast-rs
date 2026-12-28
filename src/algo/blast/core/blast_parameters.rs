@@ -12,7 +12,7 @@ use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_KarlinBlk, blast
 use crate::algo::blast::core::lookup_wrap::LookupTableWrap;
 use crate::algo::blast::core::ncbi_math::blast_nint;
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT4_MAX, MAX, MIN, NCBIMATH_LN2, TRUE};
-use crate::c_compat::{exp, fmuladd, log};
+use crate::c_compat::{exp, log};
 
 // ===== include/algo/blast/core/blast_parameters.h =====
 
@@ -549,7 +549,7 @@ pub unsafe extern "C" fn blast_initial_word_parameters_update(
     subj_length: u32,
     parameters: *mut BlastInitialWordParameters,
 ) -> i16 {
-    let kbp_array: *mut *mut Blast_KarlinBlk;
+    let mut kbp_array: *mut *mut Blast_KarlinBlk;
     let mut gapped_calculation: Boolean = TRUE;
     let mut gap_decay_rate: f64 = 0.0;
     let mut cutoff_min: i32 = INT4_MAX;
@@ -606,7 +606,7 @@ pub unsafe extern "C" fn blast_initial_word_parameters_update(
             kbp = *(*sbp).kbp_std.offset(context as isize);
             if s_blast_karlin_blk_is_valid(kbp) != 0 {
                 gap_trigger =
-                    (fmuladd((*k_options).gap_trigger, NCBIMATH_LN2, (*kbp).log_k) / (*kbp).lambda) as i32;
+                    (((*k_options).gap_trigger * NCBIMATH_LN2 + (*kbp).log_k) / (*kbp).lambda) as i32;
             }
         }
 
@@ -963,10 +963,10 @@ pub unsafe extern "C" fn s_get_estimated_phi_expect(
     sbp: *const BlastScoreBlk,
     eff_num_patterns: i32,
 ) -> f64 {
-    let param_c: f64;
-    let lambda: f64;
-    let evalue: f64;
-    let pattern_space: i64;
+    let mut param_c: f64;
+    let mut lambda: f64;
+    let mut evalue: f64;
+    let mut pattern_space: i64;
 
     param_c = (**(*sbp).kbp.add(0)).param_c;
     lambda = (**(*sbp).kbp.add(0)).lambda;
@@ -976,7 +976,7 @@ pub unsafe extern "C" fn s_get_estimated_phi_expect(
     /* We estimate the number of times pattern will occur. */
     evalue = pattern_space as f64
         * param_c
-        * fmuladd(lambda, score as f64, 1.0)
+        * (1.0 + lambda * score as f64)
         * eff_num_patterns as f64
         * (*(*query_info).pattern_info).probability
         * exp(-lambda * score as f64);

@@ -8,7 +8,7 @@ use crate::algo::blast::composition_adjustment::composition_adjustment::{Blast_A
 use crate::algo::blast::composition_adjustment::composition_constants::{ECompoAdjustModes, EMatrixAdjustRule, eDontAdjustMatrix, eNoCompositionBasedStats};
 use crate::algo::blast::composition_adjustment::smith_waterman::{Blast_ForbiddenRanges, blast_forbidden_ranges_clear, blast_forbidden_ranges_push, blast_smith_waterman_find_start, blast_smith_waterman_score_only};
 use crate::algo::blast::core::ncbi_std::{ABS, Boolean, FALSE, MAX, MIN, TRUE};
-use crate::c_compat::{exp, fmuladd};
+use crate::c_compat::exp;
 
 // ===== include/algo/blast/composition_adjustment/redo_alignment.h =====
 
@@ -1246,7 +1246,7 @@ pub unsafe extern "C" fn s_get_composition(
 
 /// Compute an e-value from a score and a set of statistical parameters
 pub unsafe extern "C" fn s_evalue_from_score(score: i32, lambda: f64, log_k: f64, searchsp: f64) -> f64 {
-    searchsp * exp(fmuladd(-lambda, score as f64, log_k))
+    searchsp * exp(-(lambda * score as f64) + log_k)
 }
 
 /// The number of bits by which the score of a previously computed

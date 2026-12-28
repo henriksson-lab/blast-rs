@@ -11,7 +11,6 @@ use crate::algo::blast::core::blast_util::blast_get_standard_aa_probabilities;
 use crate::algo::blast::core::matrix_freq_ratios::{SFreqRatios, _psi_matrix_frequency_ratios_free, _psi_matrix_frequency_ratios_new};
 use crate::algo::blast::core::ncbi_math::blast_nint;
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT2_MAX, INT2_MIN, TRUE};
-use crate::c_compat::fmuladd;
 
 // ===== src/algo/blast/core/blast_posit.h =====
 
@@ -233,7 +232,7 @@ pub unsafe extern "C" fn fill_sfp(
     let mut i: i32;
     let mut j: i32;
     let mut k: i32; /* indices */
-    let one_pos_frac: f64; /* 1/matrix length as a double */
+    let mut one_pos_frac: f64; /* 1/matrix length as a double */
 
     min_score = BLAST_SCORE_MAX;
     max_score = BLAST_SCORE_MIN;
@@ -276,14 +275,8 @@ pub unsafe extern "C" fn fill_sfp(
         while j < PRO_TRUE_ALPHABET_SIZE {
             k = trueCharPositions[j as usize];
             if *(*matrix.offset(i as isize)).offset(k as isize) >= min_score {
-                *(*return_sfp).sprob.offset(*(*matrix.offset(i as isize)).offset(k as isize) as isize) =
-                    fmuladd(
-                        one_pos_frac,
-                        *query_prob_array.offset(k as isize),
-                        *(*return_sfp)
-                            .sprob
-                            .offset(*(*matrix.offset(i as isize)).offset(k as isize) as isize),
-                    );
+                *(*return_sfp).sprob.offset(*(*matrix.offset(i as isize)).offset(k as isize) as isize) +=
+                    one_pos_frac * *query_prob_array.offset(k as isize);
             }
             j += 1;
         }
@@ -292,8 +285,7 @@ pub unsafe extern "C" fn fill_sfp(
     (*return_sfp).score_avg = 0.0;
     i = min_score;
     while i <= max_score {
-        (*return_sfp).score_avg =
-            fmuladd(i as f64, *(*return_sfp).sprob.offset(i as isize), (*return_sfp).score_avg);
+        (*return_sfp).score_avg += i as f64 * *(*return_sfp).sprob.offset(i as isize);
         i += 1;
     }
     return_sfp

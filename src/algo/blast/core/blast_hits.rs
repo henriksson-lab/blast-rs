@@ -20,7 +20,7 @@ use crate::algo::blast::core::gapinfo::{GapEditScript, eGapAlignDel, eGapAlignDe
 use crate::algo::blast::core::jumper::{JumperEditsBlock, SequenceOverhangs, jumper_edits_block_dup, jumper_edits_block_free, sequence_overhangs_free};
 use crate::algo::blast::core::ncbi_std::{ABS, Boolean, FALSE, INT4_MAX, MAX, MIN, NCBIMATH_LN2, TRUE, blast_mem_dup};
 use crate::algo::blast::core::pattern::SPHIPatternSearchBlk;
-use crate::c_compat::{exp, fmuladd, log, post_inc, pre_dec};
+use crate::c_compat::{exp, log, post_inc, pre_dec};
 
 // ===== include/algo/blast/core/blast_hits.h =====
 
@@ -569,8 +569,8 @@ pub unsafe extern "C" fn s_hspphi_get_evalue(
     query_info: *const BlastQueryInfo,
     pattern_blk: *const SPHIPatternSearchBlk,
 ) {
-    let param_c: f64;
-    let lambda: f64;
+    let mut param_c: f64;
+    let mut lambda: f64;
 
     debug_assert!(!query_info.is_null() && !hsp.is_null() && !sbp.is_null() && !pattern_blk.is_null());
 
@@ -579,7 +579,7 @@ pub unsafe extern "C" fn s_hspphi_get_evalue(
 
     /* We have the actual number of occurrences of pattern in db. */
     (*hsp).evalue = param_c
-        * fmuladd(lambda, (*hsp).score as f64, 1.0)
+        * (1.0 + lambda * (*hsp).score as f64)
         * phi_blast_get_effective_number_of_patterns(query_info) as f64
         * (*pattern_blk).num_patterns_db as f64
         * exp(-lambda * (*hsp).score as f64);
@@ -2437,7 +2437,7 @@ pub unsafe extern "C" fn blast_hsp_list_get_bit_scores(
     sbp: *const BlastScoreBlk,
 ) -> i16 {
     let mut hsp: *mut BlastHSP;
-    let kbp: *mut *mut Blast_KarlinBlk;
+    let mut kbp: *mut *mut Blast_KarlinBlk;
     let mut index: i32;
 
     if hsp_list.is_null() {
@@ -2450,11 +2450,9 @@ pub unsafe extern "C" fn blast_hsp_list_get_bit_scores(
     while index < (*hsp_list).hspcnt {
         hsp = *(*hsp_list).hsp_array.offset(index as isize);
         debug_assert!(!hsp.is_null());
-        (*hsp).bit_score = fmuladd(
-            (*hsp).score as f64,
-            (**kbp.offset((*hsp).context as isize)).lambda,
-            -(**kbp.offset((*hsp).context as isize)).log_k,
-        ) / NCBIMATH_LN2;
+        (*hsp).bit_score = ((*hsp).score as f64 * (**kbp.offset((*hsp).context as isize)).lambda
+            - (**kbp.offset((*hsp).context as isize)).log_k)
+            / NCBIMATH_LN2;
         index += 1;
     }
 
@@ -2470,8 +2468,8 @@ pub unsafe extern "C" fn blast_hsp_list_phi_get_bit_scores(
 ) {
     let mut index: i32;
 
-    let lambda: f64;
-    let log_c: f64;
+    let mut lambda: f64;
+    let mut log_c: f64;
 
     debug_assert!(!sbp.is_null() && !(*sbp).kbp_gap.is_null() && !(*(*sbp).kbp_gap.add(0)).is_null());
 
@@ -2482,9 +2480,8 @@ pub unsafe extern "C" fn blast_hsp_list_phi_get_bit_scores(
     while index < (*hsp_list).hspcnt {
         let hsp: *mut BlastHSP = *(*hsp_list).hsp_array.offset(index as isize);
         debug_assert!(!hsp.is_null());
-        (*hsp).bit_score = (fmuladd((*hsp).score as f64, lambda, -log_c)
-            - log(fmuladd((*hsp).score as f64, lambda, 1.0)))
-            / NCBIMATH_LN2;
+        (*hsp).bit_score =
+            ((*hsp).score as f64 * lambda - log_c - log(1.0 + (*hsp).score as f64 * lambda)) / NCBIMATH_LN2;
         index += 1;
     }
 }

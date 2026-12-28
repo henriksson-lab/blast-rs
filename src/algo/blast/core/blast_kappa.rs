@@ -36,7 +36,7 @@ use crate::algo::blast::core::link_hsps::blast_link_hsps;
 use crate::algo::blast::core::matrix_freq_ratios::{SFreqRatios, _psi_matrix_frequency_ratios_free, _psi_matrix_frequency_ratios_new};
 use crate::algo::blast::core::ncbi_math::blast_nint;
 use crate::algo::blast::core::ncbi_std::{ABS, Boolean, FALSE, MAX, MIN, NCBIMATH_LN2, TRUE};
-use crate::c_compat::{fmuladd, log, post_inc};
+use crate::c_compat::{log, post_inc};
 
 // ===== src/algo/blast/core/blast_kappa.c =====
 
@@ -67,7 +67,7 @@ pub unsafe extern "C" fn s_hsp_list_normalize_scores(
 
         (*hsp).score = blast_nint((*hsp).score as f64 / score_divisor) as i32;
         /* Compute the bit score using the newly computed scaled score. */
-        (*hsp).bit_score = fmuladd((*hsp).score as f64 * lambda, score_divisor, -log_k) / NCBIMATH_LN2;
+        (*hsp).bit_score = ((*hsp).score as f64 * lambda * score_divisor - log_k) / NCBIMATH_LN2;
         hsp_index += 1;
     }
 }
@@ -543,7 +543,7 @@ pub unsafe extern "C" fn s_compute_num_identities(
 /// (@sa calc_lambda_type).
 pub unsafe extern "C" fn s_calc_lambda(probs: *mut f64, min_score: i32, max_score: i32, lambda0: f64) -> f64 {
     let mut i: i32; /* loop index */
-    let score_range: i32; /* range of possible scores */
+    let mut score_range: i32; /* range of possible scores */
     let mut avg: f64; /* expected score of aligning two characters */
     let mut freq: Blast_ScoreFreq = core::mem::zeroed(); /* score frequency data */
 
@@ -551,7 +551,7 @@ pub unsafe extern "C" fn s_calc_lambda(probs: *mut f64, min_score: i32, max_scor
     avg = 0.0;
     i = 0;
     while i < score_range {
-        avg = fmuladd((min_score + i) as f64, *probs.offset(i as isize), avg);
+        avg += (min_score + i) as f64 * *probs.offset(i as isize);
         i += 1;
     }
     freq.score_min = min_score;

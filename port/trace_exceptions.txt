@@ -1,1 +1,10 @@
 # function | parameter, `return` or `function` | why tools/trace.py leaves it out
+s_BlastHSPCollectorRun | hsp_list | freed or handed over by the function
+s_CalcAvgScore | function | the macro MIN evaluates this call twice in C, the port once; it has no side effects
+s_CloseWin | win | freed by the function
+s_RetNode | node | freed by the function
+s_BlastHSPCullingRun | hsp_list | freed by the function
+s_BlastHSPBestHitRun | hsp_list | freed by the function
+Blast_HitListUpdate | hsp_list | freed by the function when it is not good enough
+Blast_HSPResultsInsertHSPList | hsp_list | freed by the function when it is not good enough
+s_Trim | seq | freed by the function

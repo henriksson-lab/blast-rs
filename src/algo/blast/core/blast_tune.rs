@@ -3,7 +3,6 @@
 use libc::{memset, realloc};
 use crate::algo::blast::core::blast_def::sfree;
 use crate::algo::blast::core::ncbi_std::MIN;
-use crate::c_compat::fmuladd;
 
 // ===== src/algo/blast/core/blast_tune.c =====
 
@@ -212,24 +211,15 @@ pub unsafe extern "C" fn s_matrix_square(a: *mut f64, prod: *mut f64, dim: i32) 
             let mut accum: f64 = 0.0;
             k = 0;
             while k < full_entries {
-                accum += fmuladd(
-                    *a_row.offset((k + 3) as isize),
-                    *a_col.offset((3 * dim) as isize),
-                    fmuladd(
-                        *a_row.offset((k + 2) as isize),
-                        *a_col.offset((2 * dim) as isize),
-                        fmuladd(
-                            *a_row.offset(k as isize),
-                            *a_col.add(0),
-                            *a_row.offset((k + 1) as isize) * *a_col.offset(dim as isize),
-                        ),
-                    ),
-                );
+                accum += *a_row.offset(k as isize) * *a_col.add(0)
+                    + *a_row.offset((k + 1) as isize) * *a_col.offset(dim as isize)
+                    + *a_row.offset((k + 2) as isize) * *a_col.offset((2 * dim) as isize)
+                    + *a_row.offset((k + 3) as isize) * *a_col.offset((3 * dim) as isize);
                 k += 4;
                 a_col = a_col.offset((4 * dim) as isize);
             }
             while k < dim {
-                accum = fmuladd(*a_row.offset(k as isize), *a_col.add(0), accum);
+                accum += *a_row.offset(k as isize) * *a_col.add(0);
                 k += 1;
                 a_col = a_col.offset(dim as isize);
             }

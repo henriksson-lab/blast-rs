@@ -2,7 +2,7 @@
 
 use core::ffi::{c_long, c_void};
 use crate::algo::blast::core::ncbi_std::{ABS, MAX, MIN};
-use crate::c_compat::{HUGE_VAL, exp, fmuladd, log, sin};
+use crate::c_compat::{HUGE_VAL, exp, log, pre_dec, sin};
 
 // ===== include/algo/blast/core/ncbi_math.h =====
 
@@ -28,41 +28,31 @@ pub const NCBIMATH_LNPI: f64 = 1.1447298858494001741434273513531;
 /// Exponentional with base e
 ///  @param x input operand
 ///  @return exp(x) - 1
+#[rustfmt::skip] // rustfmt never finishes on this nesting
 pub unsafe extern "C" fn blast_expm1(x: f64) -> f64 {
     let absx: f64 = ABS(x);
 
     if absx > 0.33 {
-        return exp(x) - 1.;
+        return exp(x) - 1.0;
     }
 
     if absx < 1.0e-16 {
         return x;
     }
 
-    x * fmuladd(x,
-        fmuladd(x,
-        fmuladd(x,
-        fmuladd(x,
-        fmuladd(x,
-        fmuladd(x,
-        fmuladd(x,
-        fmuladd(x,
-        fmuladd(x,
-        fmuladd(x,
-        fmuladd(x,
-         1. / 479001600. +
-         x / 6227020800.,
-         1. / 39916800.),
-         1. / 3628800.),
-         1. / 362880.),
-         1. / 40320.),
-         1. / 5040.),
-         1. / 720.),
-         1. / 120.),
-         1. / 24.),
-         1. / 6.),
-         1. / 2.),
-         1.)
+    x * (1.0 + x *
+        (1.0 / 2.0 + x *
+        (1.0 / 6.0 + x *
+        (1.0 / 24.0 + x *
+        (1.0 / 120.0 + x *
+        (1.0 / 720.0 + x *
+        (1.0 / 5040.0 + x *
+        (1.0 / 40320.0 + x *
+        (1.0 / 362880.0 + x *
+        (1.0 / 3628800.0 + x *
+        (1.0 / 39916800.0 + x *
+        (1.0 / 479001600.0 +
+            x / 6227020800.0))))))))))))
 }
 
 pub const DBL_EPSILON: f64 = 2.2204460492503131e-16;
@@ -108,24 +98,27 @@ pub unsafe extern "C" fn blast_log1p(x: f64) -> f64 {
 /// @return 'order'-th derivative of ln(f(x)) or HUGE_VAL if
 ///          order is out of range or u[0] is zero
 pub unsafe extern "C" fn s_log_derivative(order: i32, u: *mut f64) -> f64 {
-    let mut y = [0f64; LOGDERIV_ORDER_MAX as usize + 1];
+    let mut i: i32;
+    let mut y: [f64; (LOGDERIV_ORDER_MAX + 1) as usize] = [0.0; (LOGDERIV_ORDER_MAX + 1) as usize];
     let mut value: f64;
-    let tmp: f64;
+    let mut tmp: f64;
 
     if order < 0 || order > LOGDERIV_ORDER_MAX {
         return HUGE_VAL;
     }
 
-    if order > 0 && *u.add(0) == 0. {
+    if order > 0 && *u.add(0) == 0.0 {
         return HUGE_VAL;
     }
-    for i in 1..=order as usize {
-        y[i] = *u.add(i) / *u.add(0);
+    i = 1;
+    while i <= order {
+        y[i as usize] = *u.offset(i as isize) / *u.add(0);
+        i += 1;
     }
 
     match order {
         0 => {
-            if *u.add(0) > 0. {
+            if *u.add(0) > 0.0 {
                 value = log(*u.add(0));
             } else {
                 return HUGE_VAL;
@@ -135,18 +128,24 @@ pub unsafe extern "C" fn s_log_derivative(order: i32, u: *mut f64) -> f64 {
             value = y[1];
         }
         2 => {
-            value = fmuladd(-y[1], y[1], y[2]);
+            value = y[2] - y[1] * y[1];
         }
         3 => {
-            value = fmuladd(2. * y[1] * y[1], y[1], fmuladd(-(3. * y[2]), y[1], y[3]));
+            value = y[3] - 3.0 * y[2] * y[1] + 2.0 * y[1] * y[1] * y[1];
         }
         4 => {
-            value = fmuladd(-(3. * y[2]), y[2], fmuladd(-(4. * y[3]), y[1], y[4]));
-            tmp = y[1] * y[1];
-            value = fmuladd(12. * y[2], tmp, value);
-            value = fmuladd(-(6. * tmp), tmp, value);
+            value = y[4] - 4.0 * y[3] * y[1] - 3.0 * y[2] * y[2]
+                + 12.0
+                    * y[2]
+                    * ({
+                        tmp = y[1] * y[1];
+                        tmp
+                    });
+            value -= 6.0 * tmp * tmp;
         }
-        _ => return HUGE_VAL,
+        _ => {
+            return HUGE_VAL;
+        }
     }
     value
 }
@@ -173,48 +172,44 @@ pub static _default_gamma_coef: [f64; 11] = [
 ///  @return 'order'-th derivative of ln(gamma(x)) at specified x.
 ///          Accuracy is to 10 digits for x >= 1
 pub unsafe extern "C" fn s_general_ln_gamma(x: f64, order: i32) -> f64 {
-    let xx: f64;
-    let tx: f64;
-    let mut y = [0f64; POLYGAMMA_ORDER_MAX as usize + 1];
+    let mut i: i32;
+    let mut xx: f64;
+    let mut tx: f64;
+    let mut y: [f64; (POLYGAMMA_ORDER_MAX + 1) as usize] = [0.0; (POLYGAMMA_ORDER_MAX + 1) as usize];
     let mut tmp: f64;
     let mut value: f64;
-    let mut coef: *const f64;
-    const xgamma_dim: i32 = _default_gamma_coef.len() as i32;
-    let gamma_coef: *const f64 = (&raw const _default_gamma_coef).cast();
+    let mut coef: *mut f64;
+    let xgamma_dim: i32 = (size_of_val(&_default_gamma_coef) / size_of::<f64>()) as i32;
 
-    xx = x - 1.; /* normalize from gamma(x + 1) to xx! */
+    xx = x - 1.0; /* normalize from gamma(x + 1) to xx! */
     tx = xx + xgamma_dim as f64;
-    for i in 0..=order {
+    i = 0;
+    while i <= order {
         tmp = tx;
         /* sum the least significant terms first */
-        coef = gamma_coef.add(xgamma_dim as usize);
+        coef = _default_gamma_coef.as_ptr().add(xgamma_dim as usize).cast_mut();
         if i == 0 {
-            coef = coef.sub(1);
-            value = *coef / tmp;
-            while coef > gamma_coef {
-                coef = coef.sub(1);
-                tmp -= 1.;
-                value += *coef / tmp;
+            value = *pre_dec!(coef) / tmp;
+            while coef.cast_const() > _default_gamma_coef.as_ptr() {
+                value += *pre_dec!(coef) / pre_dec!(tmp);
             }
         } else {
-            coef = coef.sub(1);
-            value = *coef / blast_powi(tmp, i + 1);
-            while coef > gamma_coef {
-                coef = coef.sub(1);
-                tmp -= 1.;
-                value += *coef / blast_powi(tmp, i + 1);
+            value = *pre_dec!(coef) / blast_powi(tmp, i + 1);
+            while coef.cast_const() > _default_gamma_coef.as_ptr() {
+                value += *pre_dec!(coef) / blast_powi(pre_dec!(tmp), i + 1);
             }
             tmp = blast_factorial(i);
             value *= if i % 2 == 0 { tmp } else { -tmp };
         }
         y[i as usize] = value;
+        i += 1;
     }
-    y[0] += 1.;
+    y[0] += 1.0;
     value = s_log_derivative(order, y.as_mut_ptr());
     tmp = tx + 0.5;
     match order {
         0 => {
-            value += fmuladd(xx + 0.5, log(tmp), (NCBIMATH_LNPI + NCBIMATH_LN2) / 2.) - tmp;
+            value += (NCBIMATH_LNPI + NCBIMATH_LN2) / 2.0 + (xx + 0.5) * log(tmp) - tmp;
         }
         1 => {
             value += log(tmp) - xgamma_dim as f64 / tmp;
@@ -223,14 +218,15 @@ pub unsafe extern "C" fn s_general_ln_gamma(x: f64, order: i32) -> f64 {
             value += (tmp + xgamma_dim as f64) / (tmp * tmp);
         }
         3 => {
-            value -= (1. + 2. * xgamma_dim as f64 / tmp) / (tmp * tmp);
+            value -= (1.0 + 2.0 * xgamma_dim as f64 / tmp) / (tmp * tmp);
         }
         4 => {
-            value += 2. * (1. + 3. * xgamma_dim as f64 / tmp) / (tmp * tmp * tmp);
+            value += 2.0 * (1.0 + 3.0 * xgamma_dim as f64 / tmp) / (tmp * tmp * tmp);
         }
         _ => {
-            tmp = blast_factorial(order - 2) * blast_powi(tmp, 1 - order)
-                * (1. + ((order - 1) * xgamma_dim) as f64 / tmp);
+            tmp = blast_factorial(order - 2)
+                * blast_powi(tmp, 1 - order)
+                * (1.0 + ((order - 1) * xgamma_dim) as f64 / tmp);
             if order % 2 == 0 {
                 value += tmp;
             } else {
@@ -372,15 +368,16 @@ pub const MAX_DIAGS: i32 = 20;
 ///  @param itmin The minimum number of diagnonal Romberg entries that
 ///               will be computed
 ///  @return The computed integral of f() between p and q
-pub unsafe extern "C" fn blast_romberg_integrate(f: Option<unsafe extern "C" fn(f64, *mut c_void) -> f64>, fargs: *mut c_void, p: f64, q: f64, eps: f64, mut epsit: i32, mut itmin: i32) -> f64 {
-    let f = f.unwrap_unchecked();
-    /* Make a parametrized function appear to have only one variable */
-    macro_rules! F {
-        ($x:expr) => {
-            f($x, fargs)
-        };
-    }
-    let mut romb = [0f64; MAX_DIAGS as usize]; /* present list of Romberg values */
+pub unsafe extern "C" fn blast_romberg_integrate(
+    f: Option<unsafe extern "C" fn(f64, *mut c_void) -> f64>,
+    fargs: *mut c_void,
+    p: f64,
+    q: f64,
+    eps: f64,
+    mut epsit: i32,
+    mut itmin: i32,
+) -> f64 {
+    let mut romb: [f64; MAX_DIAGS as usize] = [0.0; MAX_DIAGS as usize]; /* present list of Romberg values */
     let mut h: f64; /* mesh-size */
     let mut i: i32;
     let mut j: i32;
@@ -388,7 +385,7 @@ pub unsafe extern "C" fn blast_romberg_integrate(f: Option<unsafe extern "C" fn(
     let mut npts: i32;
     let mut n: c_long; /* 4^(error order in romb[i]) */
     let mut epsit_cnt: i32 = 0;
-    let epsck: i32;
+    let mut epsck: i32;
     let mut y: f64;
     let mut x: f64;
     let mut sum: f64;
@@ -398,30 +395,32 @@ pub unsafe extern "C" fn blast_romberg_integrate(f: Option<unsafe extern "C" fn(
     itmin = MIN(itmin, MAX_DIAGS - 1);
 
     /* epsit = min. no. of consecutive iterations that must satisfy epsilon */
-    epsit = MAX(epsit, 1); /* default = 1 */
-    epsit = MIN(epsit, 3); /* if > 3, the problem needs more prior analysis */
-
+    epsit = MAX(epsit, 1);
+    /* default = 1 */
+    epsit = MIN(epsit, 3);
+    /* if > 3, the problem needs more prior analysis */
     epsck = itmin - epsit;
 
     npts = 1;
     h = q - p;
-    x = F!(p);
+    x = (f.unwrap_unchecked())(p, fargs);
     if ABS(x) == HUGE_VAL {
         return x;
     }
-    y = F!(q);
+    y = (f.unwrap_unchecked())(q, fargs);
     if ABS(y) == HUGE_VAL {
         return y;
     }
     romb[0] = 0.5 * h * (x + y); /* trapezoidal rule */
     i = 1;
     while i < MAX_DIAGS {
-        sum = 0.; /* sum of ordinates for
-                     x = p+0.5*h, p+1.5*h, ..., q-0.5*h */
+        /* sum of ordinates for
+        x = p+0.5*h, p+1.5*h, ..., q-0.5*h */
+        sum = 0.0;
         k = 0;
-        x = fmuladd(0.5, h, p);
+        x = p + 0.5 * h;
         while k < npts {
-            y = F!(x);
+            y = (f.unwrap_unchecked())(x, fargs);
             if ABS(y) == HUGE_VAL {
                 return y;
             }
@@ -429,27 +428,28 @@ pub unsafe extern "C" fn blast_romberg_integrate(f: Option<unsafe extern "C" fn(
             k += 1;
             x += h;
         }
-        romb[i as usize] = 0.5 * fmuladd(h, sum, romb[i as usize - 1]); /* new trapezoidal estimate */
+        romb[i as usize] = 0.5 * (romb[(i - 1) as usize] + h * sum); /* new trapezoidal estimate */
 
         /* Update Romberg array with new column */
         n = 4;
         j = i - 1;
         while j >= 0 {
-            romb[j as usize] = fmuladd(n as f64, romb[j as usize + 1], -romb[j as usize]) / (n - 1) as f64;
+            romb[j as usize] = (n as f64 * romb[(j + 1) as usize] - romb[j as usize]) / (n - 1) as f64;
             n *= 4;
             j -= 1;
         }
 
-        'next: {
-            if i > epsck {
-                if ABS(romb[1] - romb[0]) > eps * ABS(romb[0]) {
-                    epsit_cnt = 0;
-                    break 'next;
-                }
-                epsit_cnt += 1;
-                if i >= itmin && epsit_cnt >= epsit {
-                    return romb[0];
-                }
+        if i > epsck {
+            if ABS(romb[1] - romb[0]) > eps * ABS(romb[0]) {
+                epsit_cnt = 0;
+                i += 1;
+                npts *= 2;
+                h *= 0.5;
+                continue;
+            }
+            epsit_cnt += 1;
+            if i >= itmin && epsit_cnt >= epsit {
+                return romb[0];
             }
         }
         i += 1;

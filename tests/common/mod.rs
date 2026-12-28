@@ -59,15 +59,27 @@ pub fn traced<T>(what: &str, c: impl Fn() -> T, r: impl Fn() -> T) -> (T, T) {
         run(0..0); // fills one-time tables on both sides
         let out = run(0..0);
         let l = &mut *(&raw mut LOG);
-        let at = (0..l.events[0].len().max(l.events[1].len())).find(|&i| l.events[0].get(i) != l.events[1].get(i));
-        if let Some(i) = at {
-            run(i.saturating_sub(4)..i + 2);
-            let l = &*(&raw const LOG);
-            let near: Vec<String> = l.text[0].iter().map(|x| x.split(':').next().unwrap().to_string()).collect();
-            let here = |s: usize| l.text[s].iter().find(|x| x.starts_with(&format!("{i} "))).cloned().unwrap_or_default();
-            let (a, b) = (here(0), here(1));
-            let d: Vec<String> = a.split(' ').zip(b.split(' ')).filter(|(x, y)| x != y).take(8).map(|(x, y)| format!("C {x}  Rust {y}")).collect();
-            panic!("{what}: traces differ at call event {i} of {}\n{}\n{}", l.events[0].len(), near.join(" | "), d.join("\n"));
+        // First mismatch of each function, up to the first event where the calls themselves differ.
+        let (mut seen, mut at) = (std::collections::BTreeSet::new(), vec![]);
+        for i in 0..l.events[0].len().max(l.events[1].len()) {
+            let (a, b) = (l.events[0].get(i), l.events[1].get(i));
+            if a == b { continue }
+            let (a, b) = (a.map(|x| x.0), b.map(|x| x.0));
+            if a != b || seen.insert(a) { at.push(i) }
+            if a != b || at.len() == 6 { break }
+        }
+        if !at.is_empty() {
+            let mut t = String::new();
+            for i in at {
+                run(i.saturating_sub(4)..i + 2);
+                let l = &*(&raw const LOG);
+                let near: Vec<String> = l.text[0].iter().map(|x| x.split(':').next().unwrap().to_string()).collect();
+                let here = |s: usize| l.text[s].iter().find(|x| x.starts_with(&format!("{i} "))).cloned().unwrap_or_default();
+                let (a, b) = (here(0), here(1));
+                let d: Vec<String> = a.split(' ').zip(b.split(' ')).filter(|(x, y)| x != y).take(8).map(|(x, y)| format!("   C {x}  Rust {y}")).collect();
+                t += &format!("DIFF at {i}: {}\n{}\n", near.join(" | "), d.join("\n"));
+            }
+            panic!("{what}: traces differ, {} events\n{t}", l.events[0].len());
         }
         let mut n = std::collections::BTreeMap::<u32, usize>::new();
         for e in &l.events[0] { if e.0 & 1 == 0 { *n.entry(e.0 >> 1).or_default() += 1 } }

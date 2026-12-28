@@ -5,7 +5,7 @@ use crate::algo::blast::composition_adjustment::composition_adjustment::blast_ge
 use crate::algo::blast::composition_adjustment::composition_constants::{COMPO_NUM_TRUE_AA, ECompoAdjustModes, EMatrixAdjustRule, eCompoScaleOldMatrix, eDontAdjustMatrix, eUserSpecifiedRelEntropy};
 use crate::algo::blast::composition_adjustment::matrix_frequency_data::blast_get_matrix_background_freq;
 use crate::algo::blast::core::ncbi_std::FALSE;
-use crate::c_compat::{acos, fmuladd};
+use crate::c_compat::acos;
 
 // ===== src/algo/blast/composition_adjustment/compo_mode_condition.c =====
 
@@ -143,7 +143,7 @@ pub unsafe extern "C" fn s_test_to_apply_re_adjustment_conditional(
 ) -> EMatrixAdjustRule {
     /* which relative entropy mode to
     return */
-    let which_rule: EMatrixAdjustRule;
+    let mut which_rule: EMatrixAdjustRule;
     let mut i: i32; /* loop indices */
     let mut p_query_: [f64; COMPO_NUM_TRUE_AA as usize] = [0.0; COMPO_NUM_TRUE_AA as usize];
     /*letter probabilities
@@ -151,26 +151,26 @@ pub unsafe extern "C" fn s_test_to_apply_re_adjustment_conditional(
     let mut p_match_: [f64; COMPO_NUM_TRUE_AA as usize] = [0.0; COMPO_NUM_TRUE_AA as usize];
     /* letter probabilities used in
     constructing matrix name*/
-    let p_matrix: *const f64;
-    let d_m_mat: f64;
-    let d_q_mat: f64;
+    let mut p_matrix: *const f64;
+    let mut d_m_mat: f64;
+    let mut d_q_mat: f64;
     /* distances between match and
     original between query and
     original between match and
     query*/
-    let d_m_q: f64;
+    let mut d_m_q: f64;
     /* correlation between how p_query
     and p_match deviate from p_matrix
     */
     let mut corr_factor: f64 = 0.0;
-    let len_q: f64;
+    let mut len_q: f64;
     /* lengths of query and matching
     sequence in floating point */
-    let len_m: f64;
-    let len_large: f64;
+    let mut len_m: f64;
+    let mut len_large: f64;
     /* store the larger and smaller of
     len_q and len_m */
-    let len_small: f64;
+    let mut len_small: f64;
     /* angle between query and match
     probabilities */
     let mut angle: f64;
@@ -181,19 +181,15 @@ pub unsafe extern "C" fn s_test_to_apply_re_adjustment_conditional(
     while i < COMPO_NUM_TRUE_AA {
         p_query_[i as usize] = *p_query.offset(i as isize);
         p_match_[i as usize] = *p_match.offset(i as isize);
-        corr_factor = fmuladd(
-            p_query_[i as usize] - *p_matrix.offset(i as isize),
-            p_match_[i as usize] - *p_matrix.offset(i as isize),
-            corr_factor,
-        );
+        corr_factor += (p_query_[i as usize] - *p_matrix.offset(i as isize))
+            * (p_match_[i as usize] - *p_matrix.offset(i as isize));
         i += 1;
     }
     d_m_mat = blast_get_relative_entropy(p_match_.as_mut_ptr(), p_matrix);
     d_q_mat = blast_get_relative_entropy(p_query_.as_mut_ptr(), p_matrix);
     d_m_q = blast_get_relative_entropy(p_match_.as_mut_ptr(), p_query_.as_mut_ptr());
 
-    angle =
-        acos(fmuladd(-d_m_q, d_m_q, fmuladd(d_m_mat, d_m_mat, d_q_mat * d_q_mat)) / 2.0 / d_m_mat / d_q_mat);
+    angle = acos((d_m_mat * d_m_mat + d_q_mat * d_q_mat - d_m_q * d_m_q) / 2.0 / d_m_mat / d_q_mat);
     /* convert from radians to degrees */
     angle = angle * HALF_CIRCLE_DEGREES as f64 / PI;
 
