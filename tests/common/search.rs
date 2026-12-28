@@ -40,18 +40,24 @@ pub fn fasta(text: &str, protein: bool) -> Vec<Vec<u8>> {
 }
 
 /// A database in memory. Sequences are ncbistdaa or blastna, without sentinels.
-pub struct Db { pub seqs: Vec<Vec<u8>>, pub protein: bool, side: Side }
+pub struct Db { pub seqs: Vec<Vec<u8>>, pub protein: bool, pub side: Side, pub source: Source }
+/// What a sequence source may do beyond handing out whole sequences.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Source { Plain, /// that many foreign bases before each packed sequence, as from SRA
+    Sra(u8), Masked(ESubjectMaskingType), /// only the ranges asked for
+    Partial, /// a single subject, not a database
+    Subjects }
 
 unsafe extern "C" fn num(h: *mut c_void, _: *mut c_void) -> i32 { unsafe { (&*(h as *mut Db)).seqs.len() as i32 } }
 unsafe extern "C" fn zero(_: *mut c_void, _: *mut c_void) -> i32 { 0 }
 unsafe extern "C" fn zero8(_: *mut c_void, _: *mut c_void) -> i64 { 0 }
 unsafe extern "C" fn maxlen(h: *mut c_void, _: *mut c_void) -> i32 { unsafe { (&*(h as *mut Db)).seqs.iter().map(|s| s.len()).max().unwrap() as i32 } }
 unsafe extern "C" fn minlen(h: *mut c_void, _: *mut c_void) -> i32 { unsafe { (&*(h as *mut Db)).seqs.iter().map(|s| s.len()).min().unwrap() as i32 } }
-unsafe extern "C" fn total(h: *mut c_void, _: *mut c_void) -> i64 { unsafe { (&*(h as *mut Db)).seqs.iter().map(|s| s.len() as i64).sum() } }
+unsafe extern "C" fn total(h: *mut c_void, _: *mut c_void) -> i64 { unsafe { if (*(h as *mut Db)).source == Source::Subjects { return 0 } (&*(h as *mut Db)).seqs.iter().map(|s| s.len() as i64).sum() } }
 unsafe extern "C" fn avglen(h: *mut c_void, x: *mut c_void) -> i32 { unsafe { (total(h, x) / num(h, x) as i64) as i32 } }
 unsafe extern "C" fn name(_: *mut c_void, _: *mut c_void) -> *const std::ffi::c_char { c"mem".as_ptr() }
 unsafe extern "C" fn is_prot(h: *mut c_void, _: *mut c_void) -> u8 { unsafe { (*(h as *mut Db)).protein as u8 } }
-unsafe extern "C" fn no(_: *mut c_void, _: *mut c_void) -> u8 { 0 }
+unsafe extern "C" fn partial(h: *mut c_void, _: *mut c_void) -> u8 { unsafe { ((*(h as *mut Db)).source == Source::Partial) as u8 } }
 unsafe extern "C" fn seqlen(h: *mut c_void, oid: *mut c_void) -> i32 { unsafe { (&*(h as *mut Db)).seqs[*(oid as *mut i32) as usize].len() as i32 } }
 unsafe extern "C" fn get(h: *mut c_void, a: *mut BlastSeqSrcGetSeqArg) -> i16 {
     unsafe {
@@ -61,6 +67,8 @@ unsafe extern "C" fn get(h: *mut c_void, a: *mut BlastSeqSrcGetSeqArg) -> i16 {
         else { f!(db.side, blast_util::blast_sequence_blk_clean, oracle_blast_util__BlastSequenceBlkClean, (_))(a.seq); }
         // "Protein" asks for the form the database stores: packed for nucleotides.
         if !db.protein && (a.encoding == eBlastEncodingNcbi2na || a.encoding == eBlastEncodingProtein) {
+            let extra = if let Source::Sra(n) = db.source { n as usize } else { 0 };
+            let s: Vec<u8> = std::iter::repeat_n(2, extra).chain(s.iter().copied()).collect();
             let plain: Vec<u8> = s.iter().map(|&b| if b < 4 { b } else { b & 3 }).collect();
             let mut p: *mut u8 = null_mut();
             f!(db.side, blast_util::blast_pack_dna, oracle_blast_util__BLAST_PackDNA, (_, _, _, _))(plain.as_ptr(), s.len() as i32, eBlastEncodingNucleotide, &mut p);
@@ -68,21 +76,42 @@ unsafe extern "C" fn get(h: *mut c_void, a: *mut BlastSeqSrcGetSeqArg) -> i16 {
             (*a.seq).length = s.len() as i32;
         } else if a.encoding == eBlastEncodingNcbi4na {
             // As s_SeqDbGetSequence does: no sentinels, `sequence` is the start of the buffer.
-            let v: Vec<u8> = s.iter().map(|&b| TO_4NA[b as usize]).chain([0]).collect();
+            let mut v: Vec<u8> = s.iter().map(|&b| TO_4NA[b as usize]).chain([0]).collect();
+            fence(a, &mut v, s.len());
             let p = libc::malloc(v.len()) as *mut u8;
             std::ptr::copy_nonoverlapping(v.as_ptr(), p, v.len());
             f!(db.side, blast_util::blast_set_up_seq_blk_new, oracle_blast_util__BlastSetUp_SeqBlkNew, (_, _, _, _))(p, s.len() as i32, &mut a.seq, 1);
             (*a.seq).sequence = (*a.seq).sequence_start;
         } else {
             let edge = if a.encoding == eBlastEncodingNucleotide { 15 } else { 0 };
-            let v = s.clone();
+            let mut v = s.clone();
+            fence(a, &mut v, s.len());
             f!(db.side, blast_util::blast_seq_blk_set_sequence, oracle_blast_util__BlastSeqBlkSetSequence, (_, _, _))(a.seq, buffer(&v, edge), s.len() as i32);
         }
         (*a.seq).oid = a.oid;
         (*a.seq).bases_offset = 0;
+        if a.encoding == eBlastEncodingNcbi2na || a.encoding == eBlastEncodingProtein {
+            if let Source::Sra(n) = db.source { (*a.seq).bases_offset = n }
+            if let Source::Masked(kind) = db.source {
+                // What the masks leave: three pieces, each long enough for a word.
+                let n = s.len() as i32;
+                let (p, q) = (n / 3, 2 * n / 3);
+                let mut r = [SSeqRange { left: 0, right: p }, SSeqRange { left: p + 21, right: q }, SSeqRange { left: q + 7, right: n }];
+                f!(db.side, blast_util::blast_seq_blk_set_seq_ranges, oracle_blast_util__BlastSeqBlkSetSeqRanges, (_, _, _, _, _))(a.seq, r.as_mut_ptr(), 3, 1, kind);
+            }
+        }
         BLAST_SEQSRC_SUCCESS as i16
     }
 }
+/// Outside the ranges asked for the buffer holds the fence value, as CSeqDB leaves it.
+unsafe fn fence(a: &BlastSeqSrcGetSeqArg, v: &mut [u8], n: usize) {
+    unsafe {
+        if a.ranges.is_null() || a.reset_ranges != 0 { return }
+        let r = std::slice::from_raw_parts((*a.ranges).ranges, 2 * (*a.ranges).num_ranges as usize);
+        for i in 0..n { if !r.chunks(2).any(|x| i as i32 >= x[0] && (i as i32) < x[1]) { v[i] = 201 } }
+    }
+}
+unsafe extern "C" fn set_ranges(_: *mut c_void, _: *mut BlastSeqSrcSetRangesArg) {}
 unsafe extern "C" fn release(h: *mut c_void, a: *mut BlastSeqSrcGetSeqArg) {
     unsafe { f!((*(h as *mut Db)).side, blast_util::blast_sequence_blk_clean, oracle_blast_util__BlastSequenceBlkClean, (_))((*a).seq); }
 }
@@ -108,7 +137,8 @@ unsafe extern "C" fn construct(s: *mut BlastSeqSrc, arg: *mut c_void) -> *mut Bl
         x.get_tot_len_stats = Some(zero8);
         x.get_name = Some(name);
         x.get_is_prot = Some(is_prot);
-        x.get_supports_partial_fetching = Some(no);
+        x.get_supports_partial_fetching = Some(partial);
+        x.set_seq_range = Some(set_ranges);
         x.get_sequence = Some(get);
         x.get_seq_len = Some(seqlen);
         x.release_sequence = Some(release);
@@ -134,9 +164,9 @@ pub struct Opts {
     pub score: *mut BlastScoringOptions, pub eff: *mut BlastEffectiveLengthsOptions, pub psi: *mut PSIBlastOptions, pub db: *mut BlastDatabaseOptions, pub side: Side, pub program: EBlastProgramType,
 }
 #[derive(Clone)]
-pub struct Spec { pub program: EBlastProgramType, pub queries: Vec<Vec<u8>>, pub db: Vec<Vec<u8>>, pub filter: &'static str, pub tune: fn(&mut Opts), pub from: From }
+pub struct Spec { pub program: EBlastProgramType, pub queries: Vec<Vec<u8>>, pub db: Vec<Vec<u8>>, pub filter: &'static str, pub tune: fn(&mut Opts), pub from: From, pub source: Source }
 impl Spec {
-    pub fn new(program: EBlastProgramType, queries: Vec<Vec<u8>>, db: Vec<Vec<u8>>, filter: &'static str, tune: fn(&mut Opts)) -> Self { Spec { program, queries, db, filter, tune, from: From::Msa } }
+    pub fn new(program: EBlastProgramType, queries: Vec<Vec<u8>>, db: Vec<Vec<u8>>, filter: &'static str, tune: fn(&mut Opts)) -> Self { Spec { program, queries, db, filter, tune, from: From::Msa, source: Source::Plain } }
 }
 
 const GENCODE1: &str = "FFLLSSSSYY**CC*WLLLLPPPPHHQQRRRRIIIMTTTTNNKKSSRRVVVVAAAADDEEGGGG";
@@ -237,6 +267,7 @@ unsafe fn show_stats(o: &mut String, sbp: *mut BlastScoreBlk, info: *mut BlastQu
     }
 }
 
+unsafe extern "C" fn matrix_dir(_: *const std::ffi::c_char, _: u8) -> *mut std::ffi::c_char { unsafe { libc::strdup(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/\0").as_ptr().cast()) } }
 pub fn search(side: Side, spec: &Spec) -> String {
     let mut o = String::new();
     let p = spec.program;
@@ -253,7 +284,7 @@ pub fn search(side: Side, spec: &Spec) -> String {
         let mut msg: *mut blast_message::Blast_Message = null_mut();
         let st = f!(side, blast_options::blast_validate_options, oracle_blast_options__BLAST_ValidateOptions, (_, _, _, _, _, _, _))(p, x.ext, x.score, x.lut, x.word, x.hit, &mut msg);
         writeln!(o, "validate {st}").unwrap();
-        let mut db = Db { seqs: spec.db.clone(), protein: p & 2 != 0, side };
+        let mut db = Db { seqs: spec.db.clone(), protein: p & 2 != 0, side, source: spec.source };
         let src_info = BlastSeqSrcNewInfo { constructor: Some(construct), ctor_argument: (&raw mut db).cast() };
         let src = f!(side, blast_seqsrc::blast_seq_src_new, oracle_blast_seqsrc__BlastSeqSrcNew, (_))(&src_info);
         let (blk, info) = setup_queries(side, p, &spec.queries);
@@ -264,7 +295,7 @@ pub fn search(side: Side, spec: &Spec) -> String {
         let rps = (p & 128 != 0).then(|| rps_database(side, &spec.db, 100.));
         let rps_info = rps.as_ref().map_or(null(), |r| &raw const r.info);
         let (mut segs, mut mask, mut sbp, mut lut) = (null_mut(), null_mut(), null_mut(), null_mut::<lookup_wrap::LookupTableWrap>());
-        let st0 = f!(side, blast_setup::blast_main_set_up, oracle_blast_setup__BLAST_MainSetUp, (_, _, _, _, _, _, _, _, _, _, _))(p, x.qsup, x.score, blk, info, if rps.is_some() { 100. } else { 1.0 }, &mut segs, &mut mask, &mut sbp, &mut msg, None);
+        let st0 = f!(side, blast_setup::blast_main_set_up, oracle_blast_setup__BLAST_MainSetUp, (_, _, _, _, _, _, _, _, _, _, _))(p, x.qsup, x.score, blk, info, if rps.is_some() { 100. } else { 1.0 }, &mut segs, &mut mask, &mut sbp, &mut msg, Some(matrix_dir));
         writeln!(o, "setup {st0}").unwrap();
         let mut m = msg;
         while !m.is_null() { writeln!(o, "message {} {} {:?}", (*m).severity, (*m).context, std::ffi::CStr::from_ptr((*m).message)).unwrap(); m = (*m).next; }
@@ -293,13 +324,14 @@ pub fn search(side: Side, spec: &Spec) -> String {
             }
             let gapped = (*x.score).gapped_calculation;
             let filt = (*x.hit).hsp_filt_opt;
+            let stage = |s: EBlastStage| s & if filt.is_null() { 0 } else if (*filt).best_hit.is_null() { (*filt).culling_stage } else { (*filt).best_hit_stage };
             let mut wi = if mapping {
                 let q = f!(side, hspfilter_mapper::blast_hsp_mapper_params_new, oracle_hspfilter_mapper__BlastHSPMapperParamsNew, (_, _))(x.hit, x.score);
                 f!(side, hspfilter_mapper::blast_hsp_mapper_info_new, oracle_hspfilter_mapper__BlastHSPMapperInfoNew, (_))(q)
-            } else if !filt.is_null() && !(*filt).best_hit.is_null() {
+            } else if !filt.is_null() && !(*filt).best_hit.is_null() && stage(ePrelimSearch) != 0 {
                 let q = f!(side, hspfilter_besthit::blast_hsp_best_hit_params_new, oracle_hspfilter_besthit__BlastHSPBestHitParamsNew, (_, _, _, _))(x.hit, (*filt).best_hit, (*x.ext).composition_based_stats, gapped);
                 f!(side, hspfilter_besthit::blast_hsp_best_hit_info_new, oracle_hspfilter_besthit__BlastHSPBestHitInfoNew, (_))(q)
-            } else if !filt.is_null() && !(*filt).culling_opts.is_null() {
+            } else if !filt.is_null() && !(*filt).culling_opts.is_null() && stage(ePrelimSearch) != 0 {
                 let q = f!(side, hspfilter_culling::blast_hsp_culling_params_new, oracle_hspfilter_culling__BlastHSPCullingParamsNew, (_, _, _, _))(x.hit, (*filt).culling_opts, (*x.ext).composition_based_stats, gapped);
                 f!(side, hspfilter_culling::blast_hsp_culling_info_new, oracle_hspfilter_culling__BlastHSPCullingInfoNew, (_))(q)
             } else {
@@ -308,6 +340,20 @@ pub fn search(side: Side, spec: &Spec) -> String {
             };
             let writer = f!(side, blast_hspstream::blast_hsp_writer_new, oracle_blast_hspstream__BlastHSPWriterNew, (_, _, _))(&mut wi, info, blk);
             let stream = f!(side, blast_hspstream::blast_hsp_stream_new, oracle_blast_hspstream__BlastHSPStreamNew, (_, _, _, _, _))(p, x.ext, 1, spec.queries.len() as i32, writer);
+            if stage(eTracebackSearch) != 0 {
+                let mut pi = if (*filt).best_hit.is_null() {
+                    let q = f!(side, hspfilter_culling::blast_hsp_culling_params_new, oracle_hspfilter_culling__BlastHSPCullingParamsNew, (_, _, _, _))(x.hit, (*filt).culling_opts, (*x.ext).composition_based_stats, gapped);
+                    f!(side, hspfilter_culling::blast_hsp_culling_pipe_info_new, oracle_hspfilter_culling__BlastHSPCullingPipeInfoNew, (_))(q)
+                } else {
+                    let q = f!(side, hspfilter_besthit::blast_hsp_best_hit_params_new, oracle_hspfilter_besthit__BlastHSPBestHitParamsNew, (_, _, _, _))(x.hit, (*filt).best_hit, (*x.ext).composition_based_stats, gapped);
+                    f!(side, hspfilter_besthit::blast_hsp_best_hit_pipe_info_new, oracle_hspfilter_besthit__BlastHSPBestHitPipeInfoNew, (_))(q)
+                };
+                let mut chain = null_mut();
+                f!(side, blast_hspstream::blast_hsp_pipe_info_add, oracle_blast_hspstream__BlastHSPPipeInfo_Add, (_, _))(&mut chain, pi);
+                pi = chain;
+                let pipe = f!(side, blast_hspstream::blast_hsp_pipe_new, oracle_blast_hspstream__BlastHSPPipeNew, (_, _))(&mut pi, info);
+                f!(side, blast_hspstream::blast_hsp_stream_register_pipe, oracle_blast_hspstream__BlastHSPStreamRegisterPipe, (_, _, _))(stream, pipe, eTracebackSearch);
+            }
             let diag = f!(side, blast_diagnostics::blast_diagnostics_init, oracle_blast_diagnostics__Blast_DiagnosticsInit, ())();
             let mut res = null_mut();
             let map = if mapping { f!(side, spliced_hits::blast_mapping_results_new, oracle_spliced_hits__Blast_MappingResultsNew, ())() } else { null_mut() };

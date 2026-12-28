@@ -11,3 +11,4 @@ s_Trim | seq | freed by the function
 s_BlastHSPMapperSplicedPairedRun | hsp_list | freed by the function
 s_BlastHSPCollectorRun_RPS | hsplist_in | freed by the function
 Blast_SemiGappedAlign | a? | RPS searches pass NULL plus an offset, which a C compiler may fold to NULL; position-based scoring never reads it
+s_HSPChainListInsertOne | chain | freed by the function when it is not good enough

@@ -1008,11 +1008,11 @@ pub unsafe extern "C" fn s_find_adapter_in_sequence(
     adptr_idx = 0;
     while found == 0 && adptr_idx < NUM_ADAPTERS {
         let adapter: *mut u8 = (&raw mut adapters_tab[adptr_idx as usize]).cast();
-        let word: u32 = *adapter.cast();
+        let word: u32 = adapter.cast::<u32>().read_unaligned();
         let mut q: i32 = MAX(to - lengths[adptr_idx as usize], from);
         let mut i: i32 = 0;
         while q < query_len - 4 && q + i < query_len && i < lengths[adptr_idx as usize] {
-            while q < query_len - 4 && *query.offset(q as isize).cast::<u32>() != word {
+            while q < query_len - 4 && query.offset(q as isize).cast::<u32>().read_unaligned() != word {
                 q += 1;
             }
             if q < query_len - 4 {
