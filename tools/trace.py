@@ -76,7 +76,7 @@ rows = list(csv.DictReader(open(f'{ROOT}/port/manifest.csv')))
 trees = {}
 for f in glob.glob(f'{CACHE}/*.fns.pickle'):
     trees.update(pickle.load(open(f, 'rb')))
-skip_dump = re.compile(r'Free|Clean|Realloc|Delete|Fini|Destr')
+skip_dump = re.compile(r'Free|Clean|Realloc|Delete|Fini|[Dd]estr')
 exclude = {}
 for l in open(f'{ROOT}/port/trace_exceptions.txt'):
     p = [x.strip() for x in l.split('|')]

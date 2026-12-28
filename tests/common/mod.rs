@@ -1,5 +1,7 @@
 //! Shared by the comparison tests and benchmarks.
 #![allow(dead_code)]
+#[macro_use]
+pub mod calls;
 pub mod profiles;
 pub mod search;
 

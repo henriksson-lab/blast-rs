@@ -148,6 +148,11 @@ unsafe extern "C" fn construct(s: *mut BlastSeqSrc, arg: *mut c_void) -> *mut Bl
     }
 }
 
+pub unsafe fn source(side: Side, db: *mut Db) -> *mut BlastSeqSrc {
+    let info = BlastSeqSrcNewInfo { constructor: Some(construct), ctor_argument: db.cast() };
+    unsafe { f!(side, blast_seqsrc::blast_seq_src_new, oracle_blast_seqsrc__BlastSeqSrcNew, (_))(&info) }
+}
+
 /// malloc'ed copy with sentinels at both ends; the core frees it.
 pub unsafe fn buffer(s: &[u8], edge: u8) -> *mut u8 {
     unsafe {
@@ -285,8 +290,7 @@ pub fn search(side: Side, spec: &Spec) -> String {
         let st = f!(side, blast_options::blast_validate_options, oracle_blast_options__BLAST_ValidateOptions, (_, _, _, _, _, _, _))(p, x.ext, x.score, x.lut, x.word, x.hit, &mut msg);
         writeln!(o, "validate {st}").unwrap();
         let mut db = Db { seqs: spec.db.clone(), protein: p & 2 != 0, side, source: spec.source };
-        let src_info = BlastSeqSrcNewInfo { constructor: Some(construct), ctor_argument: (&raw mut db).cast() };
-        let src = f!(side, blast_seqsrc::blast_seq_src_new, oracle_blast_seqsrc__BlastSeqSrcNew, (_))(&src_info);
+        let src = source(side, &mut db);
         let (blk, info) = setup_queries(side, p, &spec.queries);
         let mapping = p == eBlastTypeMapping;
         if mapping && (*x.hit).paired != 0 {

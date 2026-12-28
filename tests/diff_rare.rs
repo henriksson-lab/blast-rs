@@ -146,7 +146,7 @@ fn filters_after_traceback() {
 fn base(x: &mut Opts) -> &mut Opts { if x.program == eBlastTypeBlastn { x.blastn() } else { x } }
 #[test]
 fn long_protein_query() {
-    run(eBlastTypeBlastp, 1, 34000, Source::Plain, &[("thick backbone", "F", |_| {}), ("one hit", "F", |x| unsafe { (*x.word).window_size = 0 }), ("words of 6", "F", |x| { x.lookup(false, 21., 6); })]);
+    run(eBlastTypeBlastp, 1, 66000, Source::Plain, &[("thick backbone", "F", |_| {}), ("one hit", "F", |x| unsafe { (*x.word).window_size = 0 }), ("words of 6", "F", |x| { x.lookup(false, 21., 6); })]);
 }
 #[test]
 fn split_subjects() {

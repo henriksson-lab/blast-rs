@@ -12,3 +12,5 @@ s_BlastHSPMapperSplicedPairedRun | hsp_list | freed by the function
 s_BlastHSPCollectorRun_RPS | hsplist_in | freed by the function
 Blast_SemiGappedAlign | a? | RPS searches pass NULL plus an offset, which a C compiler may fold to NULL; position-based scoring never reads it
 s_HSPChainListInsertOne | chain | freed by the function when it is not good enough
+BlastSeqSrcGetNumSeqs | function | the macro MAX evaluates this call twice in C, the port once; it has no side effects. Compared in tests/diff_direct.rs
+s_Popcount | function | called for each of 268 million cells of the hash table, which swamps the trace. Compared in tests/diff_direct.rs

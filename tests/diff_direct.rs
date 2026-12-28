@@ -1,0 +1,673 @@
+//! Direct comparisons of functions that no search reaches: utilities, options, messages,
+//! tables. Each closure runs once against C and once against Rust and returns what it saw.
+#![allow(clippy::missing_transmute_annotations)]
+#[macro_use]
+mod common;
+use blast_rs::algo::blast::composition_adjustment::{compo_heap::*, redo_alignment::*};
+use blast_rs::algo::blast::core::{blast_def::*, blast_dynarray::*, blast_extend::*, blast_hits::*, blast_message::*, blast_options::*, blast_program::*, blast_psi_priv::*, blast_query_info::*, blast_seqsrc::*, blast_stat::*, blast_tune::*, pattern::*, blast_seg::*};
+use blast_rs::algo::blast::core::blast_encoding::*;
+use blast_rs::util::tables::raw_scoremat::*;
+use common::{Rng, search::*};
+use std::ffi::{CStr, CString, c_char, c_void};
+use std::fmt::Write;
+use std::ptr::{null, null_mut};
+
+#[track_caller]
+fn both(name: &str, f: impl Fn(Side, &mut String)) {
+    let run = |s: Side| { let mut o = String::new(); f(s, &mut o); o };
+    let (c, r) = common::traced(name, || run(Side::C), || run(Side::Rust));
+    for (i, (a, b)) in c.lines().zip(r.lines()).enumerate() { assert_eq!(a, b, "{name}: line {i}") }
+    assert_eq!(c.len(), r.len(), "{name}");
+    assert!(!c.is_empty(), "{name}: nothing compared");
+}
+macro_rules! say { ($o:expr, $($t:tt)*) => { writeln!($o, $($t)*).unwrap() } }
+unsafe fn text(p: *const c_char) -> String { if p.is_null() { "NULL".into() } else { unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned() } }
+unsafe fn take(p: *mut c_char) -> String { unsafe { let t = text(p); libc::free(p.cast()); t } }
+unsafe fn messages(mut m: *mut Blast_Message) -> String {
+    let mut o = String::new();
+    unsafe { while !m.is_null() {
+        write!(o, "[{} {} {}", (*m).severity, (*m).context, text((*m).message)).unwrap();
+        if !(*m).origin.is_null() { write!(o, " {}:{}", text((*(*m).origin).filename), (*(*m).origin).lineno).unwrap() }
+        o.push(']');
+        m = (*m).next;
+    } }
+    o
+}
+unsafe fn loc(side: Side, r: &[(i32, i32)]) -> *mut BlastSeqLoc {
+    let mut h = null_mut();
+    for &(a, b) in r { unsafe { k!(side, blast_seq_loc_new(&mut h, a, b)); } }
+    h
+}
+unsafe fn show_loc(mut l: *mut BlastSeqLoc) -> String {
+    let mut o = String::new();
+    unsafe { while !l.is_null() { if (*l).ssr.is_null() { o += "null " } else { write!(o, "{}-{} ", (*(*l).ssr).left, (*(*l).ssr).right).unwrap() } l = (*l).next } }
+    o
+}
+const PROGRAMS: [u32; 15] = [eBlastTypeBlastp, eBlastTypeBlastn, eBlastTypeBlastx, eBlastTypeTblastn, eBlastTypeTblastx, eBlastTypePsiBlast, eBlastTypePsiTblastn, eBlastTypeRpsBlast, eBlastTypeRpsTblastn, eBlastTypePhiBlastp, eBlastTypePhiBlastn, eBlastTypeMapping, eBlastTypeUndefined, 1, 77];
+const MATRICES: [&CStr; 12] = [c"BLOSUM62", c"BLOSUM45", c"BLOSUM50", c"BLOSUM80", c"BLOSUM90", c"PAM30", c"PAM70", c"PAM250", c"IDENTITY", c"blosum62", c"NOSUCH", c""];
+
+#[test]
+fn dynamic_arrays() {
+    both("Int4 and Uint4 arrays", |s, o| unsafe {
+        let a = k!(s, dynamic_int4_array_new());
+        for i in 0..100 { say!(o, "{} {} {}", k!(s, dynamic_int4_array_append(a, i * 7 - 50)), (*a).num_used, (*a).num_allocated) }
+        say!(o, "{:?}", std::slice::from_raw_parts((*a).data, 100));
+        say!(o, "{}", k!(s, dynamic_int4_array_free(a)).is_null());
+        let (a, b) = (k!(s, dynamic_uint4_array_new()), k!(s, dynamic_uint4_array_new()));
+        for i in 0..40u32 {
+            say!(o, "{}", k!(s, dynamic_uint4_array_are_equal(a, b)));
+            k!(s, dynamic_uint4_array_append(a, i));
+            say!(o, "{}", k!(s, dynamic_uint4_array_are_equal(a, b)));
+            k!(s, dynamic_uint4_array_append(b, if i == 30 { 5 } else { i }));
+        }
+        k!(s, dynamic_uint4_array_free(a)); k!(s, dynamic_uint4_array_free(b));
+    });
+    both("genetic code nodes", |s, o| unsafe {
+        let a = k!(s, dynamic_s_gen_code_node_array_new());
+        let mut g = Rng(5);
+        for i in 0..70u32 {
+            let id = [1, 11, 4, 11, 90, 3][i as usize % 6] + i / 6 * 100;
+            let code: Vec<u8> = (0..64).map(|_| g.below(26) as u8).collect();
+            say!(o, "{} {} {}", k!(s, dynamic_s_gen_code_node_array_append(a, SGenCodeNode { gc_id: id, gc_str: code.as_ptr().cast_mut() })), (*a).num_used, (*a).num_allocated);
+        }
+        for i in 0..(*a).num_used as usize { let n = &*(*a).data.add(i); say!(o, "{} {:?}", n.gc_id, std::slice::from_raw_parts(n.gc_str, 64)) }
+        for id in [1, 2, 11, 111, 999, 1190] { let p = k!(s, dynamic_s_gen_code_node_array_find(a, id)); say!(o, "{id} {}", if p.is_null() { 99 } else { *p }) }
+        say!(o, "{}", k!(s, dynamic_s_gen_code_node_array_free(a)).is_null());
+    });
+}
+#[test]
+fn genetic_code_singleton() {
+    both("singleton", |s, o| unsafe {
+        k!(s, gen_code_singleton_fini());
+        k!(s, gen_code_singleton_init());
+        let code: Vec<u8> = (0..64).collect();
+        say!(o, "{} {}", k!(s, gen_code_singleton_add(1, code.as_ptr())), k!(s, gen_code_singleton_add(1, code.as_ptr())));
+        for id in [1, 2] { let p = k!(s, gen_code_singleton_find(id)); say!(o, "{}", if p.is_null() { -1 } else { *p.add(63) as i32 }) }
+        k!(s, gen_code_singleton_fini());
+    });
+}
+#[test]
+fn mathematics() {
+    both("erf, factorial, popcount", |s, o| unsafe {
+        let mut g = Rng(9);
+        let mut xs = vec![0., -0., 1., -1., 0.5, 1e-11, 1e-9, 2.5, 4.49, 4.5, 5.8, 6.6, 27., 28., 30., 110., 300., f64::INFINITY, f64::NEG_INFINITY, f64::NAN];
+        for _ in 0..20000 { xs.push(g.unit() * 14. - 7.); xs.push(g.real()) }
+        for x in xs { say!(o, "{x} {} {} {}", hex(k!(s, blast_erf(x))), hex(k!(s, blast_erf_c(x))), hex(k!(s, erf(x)))) }
+        for n in -2..200 { say!(o, "{n} {}", hex(k!(s, blast_factorial(n)))) }
+        for i in 0..5000u64 { let x = if i < 33 { ((1u64 << i) - 1) as u32 } else { g.next() as u32 }; say!(o, "{}", k!(s, s_popcount(x))) }
+    });
+}
+#[test]
+fn programs_and_ranges() {
+    both("programs", |s, o| unsafe {
+        for p in PROGRAMS {
+            say!(o, "{p} {} {}", k!(s, blast_program_is_psi_blast(p)), k!(s, blast_subject_is_pssm(p)));
+            let mut n: *mut c_char = null_mut();
+            say!(o, "{} {}", k!(s, blast_number2_program(p, &mut n)), text(n));
+            let mut back = 0;
+            say!(o, "{} {back}", k!(s, blast_program2_number(n, &mut back)));
+            say!(o, "{back}");
+        }
+        say!(o, "{}", k!(s, blast_number2_program(1, null_mut())));
+        for t in [c"BLASTP", c"blastn", c"phiblastp", c"nonsense", c"mapper", c"rpstblastn"] { let mut n = 7; say!(o, "{} {n}", k!(s, blast_program2_number(t.as_ptr(), &mut n))); say!(o, "{n}") }
+        for (n, c) in [(0, 0), (1, 0), (100, 0), (100, 1), (100, 2), (100, 3), (100, 4), (101, 5), (3, 2)] { say!(o, "{}", k!(s, blast_get_translated_protein_length(n, c))) }
+        let mut a = [1, 5, 9, 9, 30, 77];
+        for n in -1..90 { if n >= 1 { say!(o, "{}", k!(s, b_search_int4(n, a.as_mut_ptr(), 6))) } }
+    });
+    both("ranges", |s, o| unsafe {
+        let mut g = Rng(1);
+        for _ in 0..3000 {
+            let (a, b) = (g.range(0, 30), g.range(0, 30));
+            let r = |g: &mut Rng, x: i32| { let n = g.range(0, 15); k!(s, s_seq_range_new(x, x + n)) };
+            let (x, y) = (r(&mut g, a), r(&mut g, b));
+            say!(o, "{} {} {} {} {}", x.left, x.right, y.left, y.right, k!(s, s_seq_range_intersects_with(&x, &y)));
+        }
+        let r: Vec<SSeqRange> = (0..20).map(|i| SSeqRange { left: 10 * i, right: 10 * i + 6 }).collect();
+        for t in -3..215 { say!(o, "{} {}", k!(s, s_seq_range_array_less_than_or_equal(r.as_ptr(), 20, t)), k!(s, s_seq_range_array_less_than_or_equal(r.as_ptr(), 1, t))) }
+        say!(o, "{} {}", k!(s, s_seq_range_array_less_than_or_equal(null(), 3, 4)), k!(s, s_seq_range_array_less_than_or_equal(r.as_ptr(), 0, 4)));
+    });
+    both("progress", |s, o| unsafe {
+        let mut x = 5i32;
+        let p = k!(s, s_blast_progress_new((&raw mut x).cast()));
+        say!(o, "{} {}", (*p).stage, (*p).user_data == (&raw mut x).cast());
+        (*p).stage = eTracebackSearch;
+        k!(s, s_blast_progress_reset(p));
+        say!(o, "{}", (*p).stage);
+        say!(o, "{}", k!(s, s_blast_progress_free(p)).is_null());
+    });
+}
+#[test]
+fn sequence_locations() {
+    both("lists and masks", |s, o| unsafe {
+        let mut g = Rng(12);
+        for n in 0..6 {
+            let r: Vec<(i32, i32)> = (0..n).map(|_| { let a = g.range(0, 200); (a, a + g.range(0, 40)) }).collect();
+            let mut l = loc(s, &r);
+            let d = k!(s, blast_seq_loc_list_dup(l));
+            say!(o, "{} {}| {}", k!(s, s_blast_seq_loc_len(l)), show_loc(l), show_loc(d));
+            k!(s, blast_seq_loc_list_reverse(&mut l));
+            say!(o, "{}", show_loc(l));
+            for (a, b) in [(0, 0), (50, 120), (0, 100), (100, 500), (60, 61)] {
+                let mut e = k!(s, blast_seq_loc_list_dup(l));
+                k!(s, blast_seq_loc_restrict_to_interval(&mut e, a, b));
+                say!(o, "{a} {b}: {}", show_loc(e));
+                k!(s, blast_seq_loc_free(e));
+            }
+            k!(s, blast_seq_loc_free(l)); k!(s, blast_seq_loc_free(d));
+        }
+        let (a, b) = (loc(s, &[(3, 9)]), loc(s, &[(3, 7)]));
+        let c = loc(s, &[(5, 7)]);
+        for (x, y) in [(a, b), (b, a), (a, c), (c, a), (a, a)] { say!(o, "{}", k!(s, s_seq_range_sort_by_start_position((&raw const x).cast(), (&raw const y).cast()))) }
+        for x in [a, b, c] { k!(s, blast_seq_loc_free(x)); }
+    });
+    both("masks of translated queries", |s, o| unsafe {
+        let mut g = Rng(31);
+        for len in [299, 300, 301] {
+            let info = k!(s, blast_query_info_new(eBlastTypeBlastx, 2));
+            let q: Vec<Vec<u8>> = (0..2).map(|_| random(&mut g, len, false)).collect();
+            let (blk, info2) = setup_queries(s, eBlastTypeBlastx, &q);
+            let m = k!(s, blast_mask_loc_new(12));
+            for i in 0..2usize { *(*m).seqloc_array.add(6 * i) = loc(s, &[(0, 14), (30, 95), (150, 151), (290, len as i32 - 1)]); }
+            let d = k!(s, blast_mask_loc_dup(m));
+            say!(o, "{}", k!(s, blast_mask_loc_dna_to_protein(m, info2)));
+            for x in [m, d] { for i in 0..(*x).total_size as usize { say!(o, "{i}: {}", show_loc(*(*x).seqloc_array.add(i))) } }
+            say!(o, "{}", k!(s, blast_mask_loc_protein_to_dna(m, info2)));
+            for i in 0..12 { say!(o, "{i}: {}", show_loc(*(*m).seqloc_array.add(i))) }
+            k!(s, blast_mask_loc_free(m)); k!(s, blast_mask_loc_free(d));
+            k!(s, blast_query_info_free(info)); k!(s, blast_query_info_free(info2)); k!(s, blast_sequence_blk_free(blk));
+        }
+        say!(o, "{}", k!(s, blast_mask_loc_dup(null())).is_null());
+    });
+}
+#[test]
+fn filter_strings() {
+    both("parsing", |s, o| unsafe {
+        for t in [c"", c" 20 64 1", c"20 64 1 ", c" 20", c"20 64", c"1 2 3 4", c"x", c" -d repeats", c"-d some/db ", c" -t 9606", c"-t 9606 ", c" -d 9606/wmasker.obinary", c"-t", c"-d", c" -x 7"] {
+            let (mut a, mut b, mut c) = (-1, -1, -1);
+            // Text that is no number leaves a variable unset in C.
+            if t.to_bytes().iter().all(|c| b" 0123456789".contains(c)) && !t.is_empty() && t.to_bytes()[0] != b' ' { say!(o, "{t:?} {}", k!(s, s_parse_dust_options(t.as_ptr(), &mut a, &mut b, &mut c))); }
+            say!(o, "{a} {b} {c}");
+            let mut d: *mut c_char = null_mut();
+            say!(o, "{}", k!(s, s_parse_repeat_options(t.as_ptr(), &mut d)));
+            say!(o, "{}", take(d));
+            let (mut d, mut x): (*mut c_char, i32) = (null_mut(), -5);
+            say!(o, "{}", k!(s, s_parse_window_masker_options(t.as_ptr(), &mut d, &mut x)));
+            say!(o, "{} {x}", take(d));
+        }
+    });
+    let strings: [&CStr; 24] = [c"F", c"T", c"L", c"D", c"m", c"m L;", c"D 20 64 1;", c"D 15 60 2", c"S 12 2.2 2.5;", c"S 10 1.8 2.1", c"R", c"R -d repeat/repeat_9606;", c"W -t 9606;", c"W -d some/path/db;", c"L;R;W -t 10090;m;", c"D;m;R -d a;W -d b", c"m F", c"mL", c"", c"X", c"S;D;", c"D 1 2 3;S 1 2 3;", c"C", c"S 10 1.8 2.1;m;"];
+    both("filter strings", |s, o| unsafe {
+        let mut kept = vec![];
+        for p in [eBlastTypeBlastp, eBlastTypeBlastn] { for t in strings {
+            let (mut f, mut msg): (*mut SBlastFilterOptions, *mut Blast_Message) = (null_mut(), null_mut());
+            let st = k!(s, blast_filtering_options_from_string(p, t.as_ptr(), &mut f, &mut msg));
+            say!(o, "{t:?} {st} {} -> {}", messages(msg), if f.is_null() { "none".into() } else { take(k!(s, blast_filtering_options_to_string(f))) });
+            say!(o, "{} {}", k!(s, s_blast_filter_options_no_filtering(f)), k!(s, s_blast_filter_options_validate(p, f, &mut msg)));
+            k!(s, blast_message_free(msg));
+            if !f.is_null() { kept.push(f) }
+        } }
+        say!(o, "{}", take(k!(s, blast_filtering_options_to_string(null()))));
+        // Every pair merged.
+        for &a in kept.iter().chain([&null_mut()]) { for &b in kept.iter().chain([&null_mut()]) {
+            let mut c = null_mut();
+            say!(o, "{}", k!(s, s_blast_filter_options_merge(&mut c, a, b)));
+            say!(o, "{}", take(k!(s, blast_filtering_options_to_string(c))));
+            k!(s, s_blast_filter_options_free(c));
+        } }
+        for f in kept { k!(s, s_blast_filter_options_free(f)); }
+    });
+    both("filter option structures", |s, o| unsafe {
+        let mut d = null_mut();
+        say!(o, "{}", k!(s, s_dust_options_new(&mut d)));
+        say!(o, "{} {} {}", (*d).level, (*d).window, (*d).linker);
+        k!(s, s_dust_options_free(d));
+        let mut r = null_mut();
+        say!(o, "{}", k!(s, s_repeat_filter_options_new(&mut r)));
+        say!(o, "{}", text((*r).database));
+        for t in [c"one", c"another/longer/path", c""] { say!(o, "{}", k!(s, s_repeat_filter_options_reset_db(&mut r, t.as_ptr()))); say!(o, "{}", text((*r).database)) }
+        k!(s, s_repeat_filter_options_free(r));
+        let mut w = null_mut();
+        say!(o, "{}", k!(s, s_window_masker_options_new(&mut w)));
+        say!(o, "{} {}", (*w).taxid, text((*w).database));
+        for t in [c"one".as_ptr(), c"two".as_ptr(), null()] { say!(o, "{}", k!(s, s_window_masker_options_reset_db(&mut w, t))); say!(o, "{}", text((*w).database)) }
+        k!(s, s_window_masker_options_free(w));
+        let mut q = null_mut();
+        say!(o, "{}", k!(s, s_read_quality_options_new(&mut q)));
+        say!(o, "{} {}", (*q).frac_ambig, (*q).entropy);
+        k!(s, s_read_quality_options_free(q));
+        say!(o, "{} {} {} {}", k!(s, s_dust_options_new(null_mut())), k!(s, s_repeat_filter_options_new(null_mut())), k!(s, s_window_masker_options_new(null_mut())), k!(s, s_read_quality_options_new(null_mut())));
+        let mut p = libc::calloc(8, 1) as *mut c_char;
+        let mut n = 8u32;
+        for t in ["abc", "def", "0123456789", "", &"x".repeat(300)] { let c = CString::new(t).unwrap(); say!(o, "{}", text(k!(s, s_safe_str_cat(&mut p, &mut n, c.as_ptr())))); say!(o, "{n}") }
+        libc::free(p.cast());
+    });
+}
+#[test]
+fn search_options() {
+    both("options of every program", |s, o| unsafe {
+        for p in PROGRAMS {
+            if p == 77 || p == 0 || p == 1 { continue }
+            let mut x = Opts { lut: null_mut(), qsup: null_mut(), word: null_mut(), ext: null_mut(), hit: null_mut(), score: null_mut(), eff: null_mut(), psi: null_mut(), db: null_mut(), side: s, program: p };
+            say!(o, "{p}: {}", k!(s, blast_init_default_options(p, &mut x.lut, &mut x.qsup, &mut x.word, &mut x.ext, &mut x.hit, &mut x.score, &mut x.eff, &mut x.psi, &mut x.db)));
+            for (f, strand) in [(null(), 0), (c"T".as_ptr(), 1), (c"L;m;".as_ptr(), 2), (c"D".as_ptr(), 3), (c"F".as_ptr(), 9)] {
+                say!(o, "{}", k!(s, blast_fill_query_set_up_options(x.qsup, p, f, strand)));
+                say!(o, "{} {}", text((*x.qsup).filter_string), (*x.qsup).strand_option);
+            }
+            let mut sp = [7i64, 9];
+            say!(o, "{}", k!(s, blast_effective_lengths_options_is_search_space_set(x.eff)));
+            say!(o, "{}", k!(s, blast_fill_effective_lengths_options(x.eff, 5, 1000, sp.as_mut_ptr(), 2)));
+            let e = &*x.eff;
+            say!(o, "{} {} {} {:?}", e.db_length, e.dbseq_num, e.num_searchspaces, std::slice::from_raw_parts(e.searchsp_eff, e.num_searchspaces as usize));
+            say!(o, "{}", k!(s, blast_effective_lengths_options_is_search_space_set(x.eff)));
+            say!(o, "{}", k!(s, blast_fill_effective_lengths_options(null_mut(), 5, 1000, sp.as_mut_ptr(), 2)));
+            x.culling(3).best_hit(0.1, 0.2).subject_best_hit();
+            say!(o, "{}", k!(s, blast_hsp_subject_best_hit_options_validate((*x.hit).hsp_filt_opt)));
+            for (i, bad) in [(0, 0.), (1, -1.), (2, 0.)] {
+                let mut m = null_mut();
+                if i == 1 { (*x.psi).pseudo_count = -3 }
+                if i == 2 { (*x.psi).pseudo_count = 0; (*x.psi).inclusion_ethresh = bad }
+                say!(o, "{} {}", k!(s, psi_blast_options_validate(x.psi, &mut m)), messages(m));
+                k!(s, blast_message_free(m));
+            }
+            say!(o, "{}", k!(s, psi_blast_options_validate(null(), null_mut())));
+            say!(o, "{}", [k!(s, blast_query_set_up_options_free(x.qsup)).is_null(), k!(s, blast_effective_lengths_options_free(x.eff)).is_null(), k!(s, blast_hit_saving_options_free(x.hit)).is_null(), k!(s, blast_extension_options_free(x.ext)).is_null(), k!(s, blast_initial_word_options_free(x.word)).is_null(), k!(s, blast_database_options_free(x.db)).is_null(), k!(s, lookup_table_options_free(x.lut)).is_null(), k!(s, blast_scoring_options_free(x.score)).is_null(), k!(s, psi_blast_options_free(x.psi)).is_null()].iter().all(|&x| x));
+        }
+        for p in PROGRAMS { for m in MATRICES {
+            let (mut w, mut t) = (-1, -1.);
+            say!(o, "{p} {m:?} {} {}", k!(s, blast_get_suggested_window_size(p, m.as_ptr(), &mut w)), k!(s, blast_get_suggested_threshold(p, m.as_ptr(), &mut t)));
+            say!(o, "{w} {t}");
+        } }
+        say!(o, "{}", k!(s, blast_get_suggested_threshold(eBlastTypeBlastp, null(), &mut 0.)));
+    });
+    both("filters freed", |s, o| unsafe {
+        say!(o, "{}", k!(s, blast_hsp_culling_options_free(k!(s, blast_hsp_culling_options_new(3)))).is_null());
+        say!(o, "{}", k!(s, blast_hsp_best_hit_options_free(k!(s, blast_hsp_best_hit_options_new(0.1, 0.1)))).is_null());
+        say!(o, "{}", k!(s, blast_hsp_subject_best_hit_options_free(k!(s, blast_hsp_subject_best_hit_options_new(1)))).is_null());
+        say!(o, "{}", k!(s, blast_hsp_filtering_options_free(k!(s, blast_hsp_filtering_options_new()))).is_null());
+        say!(o, "{}", k!(s, blast_hsp_filtering_options_free(null_mut())).is_null());
+    });
+}
+#[test]
+fn error_messages() {
+    both("messages", |s, o| unsafe {
+        let mut m = null_mut();
+        for i in 0..4 { say!(o, "{}", k!(s, blast_message_write(&mut m, i, i as i32 - 1, c"something happened".as_ptr()))) }
+        say!(o, "{}", k!(s, blast_message_write(null_mut(), 1, 0, c"x".as_ptr())));
+        for code in -5..260i16 { k!(s, blast_perror_ex(&mut m, code, if code % 2 == 0 { null() } else { c"file.c".as_ptr() }, 12, code as i32)); }
+        for code in [0, 50, 75, 101, 102, 201, 202] { k!(s, blast_perror(&mut m, code, 3)); }
+        say!(o, "{}", messages(m));
+        say!(o, "{}", k!(s, blast_message_post(null_mut())));
+        k!(s, blast_message_free(m));
+        let g = k!(s, s_message_origin_new(c"a.c".as_ptr(), 44));
+        say!(o, "{} {}", text((*g).filename), (*g).lineno);
+        say!(o, "{}", k!(s, s_message_origin_free(g)).is_null());
+        say!(o, "{} {}", k!(s, s_message_origin_new(null(), 44)).is_null(), k!(s, s_message_origin_new(c"".as_ptr(), 44)).is_null());
+    });
+}
+#[test]
+fn matrix_reports() {
+    both("allowed values", |s, o| unsafe {
+        for m in MATRICES {
+            say!(o, "{m:?} {}", take(k!(s, blast_print_allowed_values(m.as_ptr(), 11, 1))));
+            for std in [0, 1] { say!(o, "{}", take(k!(s, blast_print_matrix_message(m.as_ptr(), std)))) }
+            let mut e = null_mut();
+            say!(o, "{} {}", k!(s, blast_karlin_report_allowed_values(m.as_ptr(), &mut e)), messages(e));
+            k!(s, blast_message_free(e));
+            let (mut a, mut b) = (-1, -1);
+            say!(o, "{} {a} {b}", k!(s, blast_get_protein_gap_existence_extend_params(m.as_ptr(), &mut a, &mut b)));
+            say!(o, "{a} {b}");
+        }
+        for r in -1..12 { for p in -12..2 {
+            if r == 0 && p == 0 { continue }                   // division by zero in both
+            say!(o, "{r} {p} {}", k!(s, blast_check_reward_penalty_scores(r, p)));
+            for start in [(-1, -1), (0, 0), (5, 2), (100, 100)] { let (mut a, mut b) = start; say!(o, "{}", k!(s, blast_get_nucleotide_gap_existence_extend_params(r, p, &mut a, &mut b))); say!(o, "{a} {b}") }
+        } }
+    });
+    both("matrix files", |s, o| unsafe {
+        let dir = std::env::temp_dir().join(format!("blast-direct-{}-{s:?}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // A protein matrix as NCBI's data files have it, whole and damaged.
+        let letters = "ARNDCQEGHILKMFPSTWYVBZX*";
+        let mut good = String::from("# comment one\n# comment two\n   ");
+        for c in letters.chars() { write!(good, "  {c}").unwrap() }
+        good.push('\n');
+        let mut g = Rng(4);
+        for (i, c) in letters.chars().enumerate() { write!(good, "{c} ").unwrap(); for j in 0..24 { write!(good, "{:3}", if i == j { 7 } else { g.range(-5, 2) }).unwrap() } good.push('\n') }
+        for (i, t) in [good.clone(), good.replace("  7", " 7.6"), good.lines().take(9).collect::<Vec<_>>().join("\n") + "\n", String::new(), good.replace("R ", "1 ")].iter().enumerate() {
+            let f = dir.join(format!("m{i}"));
+            std::fs::write(&f, t).unwrap();
+            let sbp = k!(s, blast_score_blk_new(BLASTAA_SEQ_CODE as u8, 1));
+            let fp = libc::fopen(CString::new(f.to_str().unwrap()).unwrap().as_ptr(), c"r".as_ptr());
+            say!(o, "{i} {}", k!(s, blast_score_blk_protein_matrix_read(sbp, fp.cast())));
+            libc::fclose(fp);
+            if i < 2 { for r in 0..28 { say!(o, "{:?}", std::slice::from_raw_parts(*(*(*sbp).matrix).data.add(r), 28)) } }
+            say!(o, "{}", k!(s, blast_score_blk_check(sbp)));
+            k!(s, blast_score_blk_free(sbp));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        say!(o, "{}", k!(s, blast_score_blk_check(null_mut())));
+        let sbp = k!(s, blast_score_blk_new(BLASTAA_SEQ_CODE as u8, 1));
+        let mut f = std::array::from_fn::<f64, 28, _>(|i| i as f64);
+        let mut rf = Blast_ResFreq { alphabet_code: BLASTAA_SEQ_CODE as u8, prob: f.as_mut_ptr(), prob0: f.as_mut_ptr() };
+        say!(o, "{} {:?}", k!(s, blast_res_freq_clr(sbp, &mut rf)), f);
+        say!(o, "{f:?}");
+        k!(s, blast_score_blk_free(sbp));
+    });
+    both("packed matrix", |s, o| unsafe {
+        for n in MATRICES {
+            let p = k!(s, ncbism_get_standard_matrix(n.as_ptr()));
+            if p.is_null() { say!(o, "{n:?} none"); continue }
+            let mut m: Box<SNCBIFullScoreMatrix> = Box::new(std::mem::zeroed());
+            k!(s, ncbism_unpack(p, &mut *m));
+            for r in m.s { say!(o, "{r:?}") }
+        }
+    });
+}
+#[test]
+fn best_word_size() {
+    both("word sizes", |s, o| unsafe {
+        for p in [0.59, 0.6, 0.65, 0.7, 0.77, 0.8, 0.85, 0.9, 0.95, 0.99, 1.] { for l in [-1, 5, 8, 16, 20, 50, 100, 1000, 20000] { say!(o, "{p} {l} {}", k!(s, blast_find_best_nucleotide_word_size(p, l))) } }
+        let mut m: MatrixData = std::mem::zeroed();
+        say!(o, "{}", k!(s, s_matrix_data_init(&mut m)));
+        for w in [4, 11, 28] { say!(o, "{}", k!(s, s_matrix_data_reset(&mut m, w, 0.83))); say!(o, "{} {}", m.matrix_dim, hex(m.percent_identity)); say!(o, "{}", k!(s, s_find_hit_probability(&mut m, w, 0.83, 60))); say!(o, "{}", hex(m.hit_probability)) }
+        k!(s, s_matrix_data_free(&mut m));
+    });
+}
+#[test]
+fn words_and_sequences() {
+    both("de Bruijn", |s, o| unsafe {
+        for (n, k) in [(2, 4), (3, 4), (4, 4), (2, 20), (3, 5), (8, 2), (6, 4)] {
+            let mut out = vec![0u8; (k as usize).pow(n as u32) + n as usize + 5];
+            let mut alphabet: Vec<u8> = (b'a'..b'a' + k as u8).collect();
+            k!(s, debruijn(n, k, out.as_mut_ptr(), alphabet.as_mut_ptr()));
+            say!(o, "{n} {k} {}", String::from_utf8_lossy(&out));
+            k!(s, debruijn(n, k, out.as_mut_ptr(), null_mut()));
+            say!(o, "{out:?}");
+        }
+    });
+    both("read filters", |s, o| unsafe {
+        let mut g = Rng(2);
+        for i in 0..400 {
+            let n = g.range(15, 300) as usize;
+            let mut q = match i % 4 { 0 => random(&mut g, n, false), 1 => vec![(i % 3) as u8; n], 2 => (0..n).map(|j| [0, 3][j % 2]).collect(), _ => { let u = random(&mut g, 5, false); (0..n).map(|j| u[j % 5]).collect() } };
+            for _ in 0..(i % 30) { let at = g.below(n as u64) as usize; q[at] = 14 }
+            say!(o, "{}", k!(s, s_find_dimer_entropy(q.as_mut_ptr(), n as i32)));
+            for (f, e) in [(0.5, 16), (0.1, 20), (0.0, 0), (0.05, 28)] {
+                let mut l = null_mut();
+                let q_opt = SReadQualityOptions { frac_ambig: f, entropy: e };
+                say!(o, "{} {}", k!(s, filter_queries_for_mapping(q.as_mut_ptr(), n as i32, 7, &q_opt, &mut l)), show_loc(l));
+                k!(s, blast_seq_loc_free(l));
+            }
+        }
+    });
+    both("unsupported letters and copies", |s, o| unsafe {
+        let mut g = Rng(3);
+        let q: Vec<u8> = (0..200).map(|_| g.below(28) as u8).collect();
+        let (blk, info) = setup_queries(s, eBlastTypeBlastp, &[q]);
+        let mut c = null_mut();
+        k!(s, blast_sequence_blk_copy(&mut c, blk));
+        k!(s, blast_mask_unsupported_aa(blk, 26));
+        for b in [blk, c] { say!(o, "{:?} {} {} {}", std::slice::from_raw_parts((*b).sequence, 200), (*b).length, (*b).sequence_allocated, (*b).sequence_start_allocated) }
+        libc::free(c.cast());
+        for (i, p) in [(0, eBlastTypeBlastp)] { k!(s, blast_query_info_set_eff_search_space(info, p, i, 123456789012)); say!(o, "{} {}", k!(s, blast_query_info_get_eff_search_space(info, p, i)), (*(*info).contexts).eff_searchsp) }
+        k!(s, blast_sequence_blk_free(blk)); k!(s, blast_query_info_free(info));
+        for p in [eBlastTypeBlastn, eBlastTypeBlastx] {
+            let i = k!(s, blast_query_info_new(p, 3));
+            for n in 0..=(*i).last_context as usize { (*(*i).contexts.add(n)).is_valid = (n % 4 != 0) as u8 }
+            k!(s, blast_query_info_set_eff_search_space(i, p, 1, 55));
+            for n in 0..3 { say!(o, "{}", k!(s, blast_query_info_get_eff_search_space(i, p, n))) }
+            for n in 0..=(*i).last_context as usize { say!(o, "{}", (*(*i).contexts.add(n)).eff_searchsp) }
+            k!(s, blast_query_info_free(i));
+        }
+    });
+    both("dashes and windows", |s, o| unsafe {
+        for t in [&b"ACDEF"[..], b"AC-DE", b"-", b"ACDE-"] {
+            let mut w: SSequence = std::mem::zeroed();
+            (w.seq, w.length) = (t.as_ptr().cast_mut().cast(), t.len() as i32);
+            say!(o, "{}", k!(s, s_has_dash(&mut w)));
+        }
+        for (a, b, c) in [(11, 1, 3), (0, 2, 7), (5, 0, 0)] { say!(o, "{}", k!(s, s_gap_cost(a, b, c))) }
+    });
+}
+#[test]
+fn composition_helpers() {
+    both("entropies", |s, o| unsafe {
+        let mut g = Rng(21);
+        for round in 0..20 {
+            let mut v: Vec<Vec<f64>> = (0..20).map(|_| (0..20).map(|_| if round % 2 == 0 { g.unit() / 200. } else { g.range(-4, 6) as f64 }).collect()).collect();
+            let mut p: Vec<*mut f64> = v.iter_mut().map(|r| r.as_mut_ptr()).collect();
+            let mut freq = |g: &mut Rng| { let f: Vec<f64> = (0..20).map(|_| 0.01 + g.unit()).collect(); let t: f64 = f.iter().sum(); f.iter().map(|x| x / t).collect::<Vec<_>>() };
+            let (a, b) = (freq(&mut g), freq(&mut g));
+            say!(o, "{}", hex(k!(s, blast_matrix_entropy(p.as_mut_ptr(), 20, a.as_ptr(), b.as_ptr(), 0.3176))));
+            if round % 2 == 0 { say!(o, "{}", hex(k!(s, blast_target_freq_entropy(p.as_mut_ptr())))) }
+            say!(o, "{}", hex(k!(s, s_calc_avg_score(v[0].as_mut_ptr(), 20, 1, a.as_ptr()))));
+            say!(o, "{} {}", k!(s, s_just_scale_old_matrix(200, 300, a.as_ptr(), b.as_ptr(), c"BLOSUM62".as_ptr())), k!(s, s_never_adjust_matrix(200, 300, a.as_ptr(), b.as_ptr(), c"BLOSUM62".as_ptr())));
+            // Joint frequencies of a real matrix, contexts further and further away.
+            let mut t: Vec<Vec<f64>> = (0..20).map(|_| vec![0.; 20]).collect();
+            let mut tp: Vec<*mut f64> = t.iter_mut().map(|r| r.as_mut_ptr()).collect();
+            let (mut ra, mut rb) = (vec![0.; 20], vec![0.; 20]);
+            say!(o, "{}", k!(s, blast_get_joint_probs_for_matrix(tp.as_mut_ptr(), ra.as_mut_ptr(), rb.as_mut_ptr(), c"BLOSUM62".as_ptr())));
+            let w = round as f64 / 20.;
+            let mix = |x: &[f64], y: &[f64]| x.iter().zip(y).map(|(x, y)| (1. - w) * x + w * y).collect::<Vec<_>>();
+            let (qa, qb) = (mix(&ra, &a), mix(&rb, &b));
+            let (mut e, mut l, mut n) = (0., 0., 0);
+            say!(o, "{}", k!(s, blast_entropy_old_freq_new_context(&mut e, &mut l, &mut n, tp.as_mut_ptr(), qa.as_ptr(), qb.as_ptr())));
+            say!(o, "{} {} {n}", hex(e), hex(l));
+        }
+    });
+    both("alignment lists and heaps", |s, o| unsafe {
+        let mut g = Rng(6);
+        for n in 1..40 {
+            let mut v: Vec<BlastCompo_Alignment> = (0..n).map(|_| { let mut a: BlastCompo_Alignment = std::mem::zeroed(); a.score = g.range(1, 9); a.query_start = g.range(0, 5); a.query_end = a.query_start + g.range(5, 9); a.match_start = g.range(0, 5); a.match_end = 20; a }).collect();
+            if n % 2 == 0 { v.sort_by_key(|a| -a.score) }
+            for i in 0..n - 1 { v[i].next = &raw mut v[i + 1] }
+            say!(o, "{} {}", k!(s, s_alignments_are_sorted(&mut v[0])), k!(s, s_distinct_alignments_length(&mut v[0])));
+            let mut h: Vec<BlastCompo_HeapRecord> = (0..n + 1).map(|_| BlastCompo_HeapRecord { best_evalue: g.below(6) as f64, best_score: g.range(0, 5), subject_index: g.range(0, 99), these_alignments: null_mut() }).collect();
+            for i in 1..=n as i32 { say!(o, "{}", k!(s, s_compo_heap_is_valid(h.as_mut_ptr(), i, n as i32))) }
+        }
+    });
+    both("PSSM helpers", |s, o| unsafe {
+        let mut g = Rng(8);
+        let mut st: _EPSIPurgeFsmState = 0;
+        for start in 0..2 { let mut t: _PSIAlignmentTraits = std::mem::zeroed(); st = start; for _ in 0..3 { k!(s, _handle_either_aligned_either_x(&mut t, &mut st)); say!(o, "{} {} {} {} {}", t.start, t.effective_length, t.n_x_residues, t.n_identical, st) } }
+        let sbp = k!(s, blast_score_blk_new(BLASTAA_SEQ_CODE as u8, 1));
+        (*sbp).name = libc::strdup(c"BLOSUM62".as_ptr());
+        say!(o, "{}", k!(s, blast_score_blk_matrix_fill(sbp, None)));
+        let std = k!(s, blast_get_matrix_background_freq(c"BLOSUM62".as_ptr()));
+        let q = random(&mut g, 60, true);
+        let mut rows: Vec<*mut i32> = q.iter().map(|&c| *(*(*sbp).matrix).data.add(c as usize)).collect();
+        let bg: Vec<f64> = (0..28).map(|i| if std.is_null() { 0.05 } else { 0.03 + 0.001 * i as f64 }).collect();
+        let r = k!(s, _psi_calculate_information_content_from_score_matrix(rows.as_mut_ptr(), bg.as_ptr(), q.as_ptr(), 60, 28, 0.3176));
+        for i in 0..60 { say!(o, "{}", hex(*r.add(i))) }
+        libc::free(r.cast());
+        k!(s, blast_score_blk_free(sbp));
+    });
+}
+/// Nucleotide patterns: NCBI never allocates `dna_items`, so whole searches crash in C. With
+/// the memory in place the functions themselves work.
+#[test]
+fn nucleotide_patterns() {
+    both("patterns", |s, o| unsafe {
+        let mut g = Rng(14);
+        for (n, t) in [c"A-C-G-T-T-G", c"A-C-x(3)-G", c"[AC]-G-T-x-A-A-C", c"T-T-[AG]-A"].into_iter().enumerate() {
+            let mut sbp = k!(s, blast_score_blk_new(BLASTNA_SEQ_CODE as u8, 1));
+            (*sbp).reward = 1; (*sbp).penalty = -3;
+            let rf = k!(s, blast_res_freq_new(sbp));
+            k!(s, blast_res_freq_std_comp(sbp, rf));
+            let mut short: SShortPatternItems = std::mem::zeroed();
+            let mut items: SDNAShortPatternItems = std::mem::zeroed();
+            // whichPositionPtr as s_ParsePattern leaves it: for each letter, bits of the positions it fits.
+            let text = t.to_str().unwrap();
+            let mut sets: Vec<u32> = vec![];
+            for e in text.split('-') {
+                let set = |c: char| match c { 'A' => 1, 'C' => 2, 'G' => 4, 'T' => 8, _ => 15 };
+                if let Some(x) = e.strip_prefix("x(") { for _ in 0..x[..1].parse::<i32>().unwrap() { sets.push(15) } }
+                else if e.starts_with('[') { sets.push(e.trim_matches(['[', ']']).chars().map(set).sum()) } else { sets.push(set(e.chars().next().unwrap())) }
+            }
+            let mut which = vec![0i32; 256];
+            for c in 0..4 { for (i, &p) in sets.iter().enumerate() { if p >> c & 1 != 0 { which[c] |= 1 << i } } }
+            short.match_mask = 1 << (sets.len() - 1);
+            short.which_position_ptr = which.as_mut_ptr();
+            short.dna_items = &mut items;
+            let mut blk: SPHIPatternSearchBlk = std::mem::zeroed();
+            (blk.flag_pattern_length, blk.one_word_items, blk.min_pattern_match_length) = (eOneWord, &mut short, sets.len() as i32);
+            k!(s, s_init_dna_pattern(&mut blk));
+            for i in 0..256 { say!(o, "{:x} {:x}", items.dn_awhich_prefix_positions[i], items.dn_awhich_suffix_positions[i]) }
+            let mut total = 0;
+            for _ in 0..60 {
+                let len = g.range(24, 400);
+                let packed: Vec<u8> = (0..len / 4 + 4).map(|_| g.below(256) as u8).collect();
+                let mut hits = vec![0i32; 4000];
+                for pos in [0, 1] {
+                    let k = k!(s, s_find_hits_short_dna(hits.as_mut_ptr(), packed.as_ptr(), pos, len, &blk));
+                    say!(o, "{k} {:?}", &hits[..k as usize]);
+                    total += k;
+                }
+            }
+            assert!(total > 0, "{t:?}");
+            let _ = n;
+            k!(s, blast_res_freq_free(rf));
+            sbp = k!(s, blast_score_blk_free(sbp));
+            assert!(sbp.is_null());
+        }
+        // Several words: prefixes and suffixes of each.
+        let mut long: Box<SLongPatternItems> = Box::new(std::mem::zeroed());
+        let mut items: Box<SDNALongPatternItems> = Box::new(std::mem::zeroed());
+        long.num_words = 3;
+        long.dna_items = &mut *items;
+        for w in 0..3 { long.match_mask_l[w] = 1 << (5 + w); for c in 0..256 { long.sll[w][c] = (g.next() & 0x3ff) as i32 } }
+        let mut blk: SPHIPatternSearchBlk = std::mem::zeroed();
+        (blk.flag_pattern_length, blk.multi_word_items) = (eMultiWord, &mut *long);
+        k!(s, s_init_dna_pattern(&mut blk));
+        for w in 0..3 { say!(o, "{:?} {:?}", items.dn_aprefix_sll[w], items.dn_asuffix_sll[w]) }
+    });
+}
+#[test]
+fn sequence_source() {
+    both("wrapper", |s, o| unsafe {
+        let mut g = Rng(1);
+        let mut db = Db { seqs: (0..150).map(|i| random(&mut g, 20 + i, true)).collect(), protein: true, side: s, source: Source::Plain };
+        let src = open(s, &mut db);
+        say!(o, "{} {} {} {}", k!(s, blast_seq_src_get_num_seqs(src)), k!(s, blast_seq_src_get_num_seqs_stats(src)), k!(s, blast_seq_src_get_is_prot(src)), text(k!(s, blast_seq_src_get_name(src))));
+        say!(o, "{}", k!(s, blast_seq_src_get_init_error(src)).is_null());
+        k!(s, blast_seq_src_set_number_of_threads(src, 4));
+        k!(s, blast_seq_src_set_number_of_threads(null_mut(), 4));
+        let (mut t, mut n) = (-1, -1);
+        k!(s, blast_get_subject_totals(src, &mut t, &mut n));
+        say!(o, "{t} {n}");
+        k!(s, blast_get_subject_totals(null(), &mut t, &mut n));
+        say!(o, "{t} {n}");
+        let a = k!(s, blast_seq_src_set_ranges_arg_new(3));
+        for (b, e) in [(100, 200), (5000, 5100), (9000, 9100), (0, 10), (150, 3000), (20000, 20001)] { say!(o, "{} {} {}", k!(s, blast_seq_src_set_ranges_arg_add_range(a, b, e, 50000)), (*a).num_ranges, (*a).capacity) }
+        k!(s, blast_seq_src_set_ranges_arg_build(a));
+        say!(o, "{:?}", std::slice::from_raw_parts((*a).ranges, 2 * (*a).num_ranges as usize));
+        k!(s, blast_seq_src_set_seq_ranges(src, a));
+        say!(o, "{}", k!(s, blast_seq_src_set_ranges_arg_free(a)).is_null());
+        let i = k!(s, blast_seq_src_iterator_new());
+        say!(o, "{} {}", (*i).chunk_sz, (*i).itr_type);
+        let mut c = 0; while k!(s, blast_seq_src_iterator_next(src, i)) != BLAST_SEQSRC_EOF { c += 1 }
+        say!(o, "{c}");
+        k!(s, blast_seq_src_iterator_free(i));
+        let copy = k!(s, blast_seq_src_copy(src));
+        say!(o, "{}", copy.is_null());
+        k!(s, blast_seq_src_free(src));
+    });
+}
+#[test]
+fn diagonal_tables_and_hits() {
+    both("diagonals", |s, o| unsafe {
+        let mut words: BlastInitialWordParameters_ = std::mem::zeroed();
+        let mut opt: BlastInitialWordOptions = std::mem::zeroed();
+        opt.window_size = 40;
+        words.options = &mut opt;
+        words.container_type = 0;
+        let mut e = null_mut();
+        say!(o, "{}", k!(s, blast_extend_word_new(3000, &words, &mut e)));
+        let d = (*e).diag_table;
+        for i in 0..(*d).diag_array_length as usize { (*(*d).hit_level_array.add(i)).set_last_hit(i as i32); (*(*d).hit_level_array.add(i)).set_flag((i % 2) as u32) }
+        for off in [100, i32::MAX / 4 + 5] {
+            (*d).offset = off;
+            say!(o, "{} {}", k!(s, blast_extend_word_exit(e, 777)), (*d).offset);
+            for i in [0, 1, 2, 777] { say!(o, "{} {}", (*(*d).hit_level_array.add(i)).last_hit(), (*(*d).hit_level_array.add(i)).flag()) }
+        }
+        say!(o, "{}", k!(s, blast_extend_word_exit(null_mut(), 777)));
+        k!(s, blast_extend_word_free(e));
+        let (a, b) = (k!(s, blast_init_hit_list_new()), k!(s, blast_init_hit_list_new()));
+        let mut g = Rng(3);
+        for _ in 0..300 { let (q, t, n) = (g.range(0, 900), g.range(0, 900), g.range(10, 90)); k!(s, blast_save_init_hsp(a, q, t, q + 3, t + 3, n, g.range(20, 60))); }
+        say!(o, "{}", k!(s, blast_init_hit_list_is_sorted_by_score(a)));
+        k!(s, blast_init_hit_list_sort_by_score(a));
+        say!(o, "{}", k!(s, blast_init_hit_list_is_sorted_by_score(a)));
+        k!(s, blast_init_hit_list_move(b, a));
+        for i in 0..(*b).total as usize { let h = &*(*b).init_hsp_array.add(i); say!(o, "{} {} {}", h.offsets.qs_offsets.q_off, h.offsets.qs_offsets.s_off, (*h.ungapped_data).score) }
+        say!(o, "{} {}", (*a).total, (*b).total);
+        k!(s, blast_init_hit_list_free(b));
+    });
+    both("diagonal hash of the index search", |s, o| unsafe {
+        let h = k!(s, ir_hash_create());
+        let mut g = Rng(3);
+        for i in 0..30000u32 {
+            let diag = (g.below(3000) * 64) as u32;
+            let e = k!(s, ir_locate(h, diag, diag & 0xff));
+            say!(o, "{} {}", (*e).diag_data.diag, (*e).diag_data.qend);
+            (*e).diag_data.qend = i;
+        }
+        say!(o, "{}", k!(s, ir_hash_destroy(h)).is_null());
+        let e = k!(s, ir_fp_entry_create());
+        say!(o, "{} {}", e.is_null(), k!(s, ir_fp_entry_destroy(e)).is_null());
+    });
+}
+type BlastInitialWordParameters_ = blast_rs::algo::blast::core::blast_parameters::BlastInitialWordParameters;
+unsafe fn open(s: Side, db: &mut Db) -> *mut BlastSeqSrc { unsafe { source(s, db) } }
+#[test]
+fn printed_parameters() {
+    // The functions write to stdout or stderr: both are sent to a file while they run.
+    both("parameters", |s, o| unsafe {
+        use blast_rs::algo::blast::core::blast_parameters::*;
+        let mut g = Rng(1);
+        let q = vec![random(&mut g, 100, true), random(&mut g, 80, true)];
+        let (blk, info) = setup_queries(s, eBlastTypeBlastp, &q);
+        let path = std::env::temp_dir().join(format!("blast-print-{}-{s:?}", std::process::id()));
+        let c = CString::new(path.to_str().unwrap()).unwrap();
+        let mut x = Opts { lut: null_mut(), qsup: null_mut(), word: null_mut(), ext: null_mut(), hit: null_mut(), score: null_mut(), eff: null_mut(), psi: null_mut(), db: null_mut(), side: s, program: 3 };
+        k!(s, blast_init_default_options(3, &mut x.lut, &mut x.qsup, &mut x.word, &mut x.ext, &mut x.hit, &mut x.score, &mut x.eff, &mut x.psi, &mut x.db));
+        let mut cut: Vec<BlastUngappedCutoffs> = (0..2).map(|i| { let mut c: BlastUngappedCutoffs = std::mem::zeroed(); c.cutoff_score = 40 + i; c.x_dropoff = 16; c }).collect();
+        let mut gc: Vec<BlastGappedCutoffs> = (0..2).map(|i| BlastGappedCutoffs { cutoff_score: 50 + i, cutoff_score_max: 60 }).collect();
+        let mut w: BlastInitialWordParameters = std::mem::zeroed(); w.options = x.word; w.cutoffs = cut.as_mut_ptr(); w.x_dropoff_max = 16; w.cutoff_score_min = 40;
+        let mut h: BlastHitSavingParameters = std::mem::zeroed(); h.options = x.hit; h.cutoffs = gc.as_mut_ptr(); h.cutoff_score_min = 50; h.link_hsp_params = libc::calloc(1, size_of::<BlastLinkHSPParameters>()).cast();
+        let mut e: BlastExtensionParameters = std::mem::zeroed(); e.options = x.ext; e.gap_x_dropoff = 38; e.gap_x_dropoff_final = 64;
+        let mut p: BlastScoringParameters = std::mem::zeroed(); p.options = x.score; p.gap_open = 11; p.gap_extend = 1; p.scale_factor = 1.5;
+        libc::fflush(null_mut());
+        let fd = libc::open(c.as_ptr(), libc::O_CREAT | libc::O_TRUNC | libc::O_RDWR, 0o600);
+        let kept = [libc::dup(1), libc::dup(2)];
+        libc::dup2(fd, 1); libc::dup2(fd, 2);
+        k!(s, print_blast_scoring_parameters(&mut p));
+        k!(s, print_all_parameters(&mut h, &mut e, &mut w, info));
+        libc::fflush(null_mut());
+        libc::dup2(kept[0], 1); libc::dup2(kept[1], 2);
+        for f in [fd, kept[0], kept[1]] { libc::close(f); }
+        let t = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        say!(o, "{}", t.lines().filter(|l| l.contains("lambda") || !l.contains("0x")).collect::<Vec<_>>().join("\n"));
+        say!(o, "{}", k!(s, blast_link_hsp_parameters_free(h.link_hsp_params)).is_null());
+        k!(s, blast_sequence_blk_free(blk)); k!(s, blast_query_info_free(info));
+    });
+}
+#[test]
+fn diagnostics_and_batches() {
+    both("diagnostics", |s, o| unsafe {
+        let d = k!(s, blast_diagnostics_init_mt(null_mut()));
+        (*(*d).ungapped_stat).lookup_hits = 5; (*(*d).gapped_stat).extensions = 7; (*(*d).cutoffs).cutoff_score = 9;
+        let c = k!(s, blast_diagnostics_copy(d));
+        say!(o, "{} {} {} {}", (*(*c).ungapped_stat).lookup_hits, (*(*c).gapped_stat).extensions, (*(*c).cutoffs).cutoff_score, (*c).mt_lock.is_null());
+        k!(s, blast_diagnostics_free(d)); k!(s, blast_diagnostics_free(c));
+        let a = k!(s, s_thread_local_data_array_new(6));
+        k!(s, s_thread_local_data_array_trim(a, 2));
+        say!(o, "{}", (*a).num_elems);
+        k!(s, s_thread_local_data_array_trim(null_mut(), 2));
+        k!(s, s_thread_local_data_array_free(a));
+        let b = k!(s, blast_hsp_stream_results_batch_new());
+        say!(o, "{} {} {}", b.is_null(), (*b).num_batches, (*b).num_allocated);
+        k!(s, blast_hsp_stream_results_batch_array_free(b));
+    });
+}
