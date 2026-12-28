@@ -1,0 +1,197 @@
+"""Builds target/trace: a copy of the port, the original C and the tests in which every
+function reports its calls. For each call both sides give the scalar arguments, then the
+return value and the scalar fields of everything the pointer arguments point to.
+tests/common/trace.rs compares the two streams, so one search checks every function it
+reaches, call by call. Neither original is touched; only the copies are.
+"""
+import csv, os, pickle, re, shutil, subprocess, glob
+from cmodel import CXX, ROOT, CACHE
+
+OUT = f'{ROOT}/target/trace'
+CCXX = f'{OUT}/reference/src/ncbi-blast-2.17.0+-src/c++'
+SCALAR = {'u8', 'i8', 'u16', 'i16', 'u32', 'i32', 'u64', 'i64', 'usize', 'isize', 'f64', 'f32', 'c_char', 'c_int', 'c_long', 'Boolean', 'bool'}
+
+
+def sh(*a):
+    subprocess.run(a, check=True)
+
+
+def split(s):
+    s = s.replace('->', '=>').replace('=>', '\0')        # its `>` closes nothing
+    r, d, cur = [], 0, ''
+    for c in s:
+        d += (c in '(<[') - (c in ')>]')
+        if c == ',' and not d:
+            r.append(cur); cur = ''
+        else:
+            cur += c
+    return [x.strip().replace('\0', '->') for x in r + [cur] if x.strip()]
+
+
+src = {f: open(f, encoding='utf-8').read() for f in glob.glob(f'{ROOT}/src/**/*.rs', recursive=True)}
+alias = {}
+structs = {}
+for f, s in src.items():
+    mod = 'crate::' + os.path.relpath(f, f'{ROOT}/src')[:-3].replace('/', '::').removesuffix('::mod')
+    for n, t in re.findall(r'(?m)^pub type (\w+) = (\w+);', s):
+        alias[n] = t
+    for k in re.finditer(r'(?ms)^pub (struct|union) (\w+) \{\n(.*?)^\}', s):
+        if k.group(1) == 'struct':
+            structs[k.group(2)] = (mod, [(a, t.strip()) for a, t in re.findall(r'(?m)^    pub (\w+): (.*),$', k.group(3))])
+
+
+def base(t):
+    while t in alias and t not in SCALAR:
+        t = alias[t]
+    return t
+
+
+def bits(e, t):
+    t = base(t)
+    return f'{e}.to_bits() as u64' if t in ('f64', 'f32') else f'{e} as i64 as u64'
+
+
+TYPES = {n: i for i, n in enumerate(sorted(structs))}
+PRIMS = {t: 1000 + i for i, t in enumerate(['i32', 'f64', 'i16', 'i64', 'u32', 'usize'])}
+dump = ['#[allow(unused_variables, unused_unsafe)]', 'pub unsafe fn dump(ty: u32, p: *const c_void, o: &mut dyn FnMut(&str, u64)) {', '    unsafe { match ty {']
+for n, i in TYPES.items():
+    mod, fs = structs[n]
+    dump.append(f'        {i} => {{ let p = p as *const {mod}::{n};')
+    for a, t in fs:
+        b = base(t)
+        if b in SCALAR:
+            dump.append(f'            o("{n}.{a}", {bits(f"(*p).{a}", t)});')
+        elif t.startswith('*') or t.startswith('Option<') or b.startswith('Option<'):
+            dump.append(f'            o("{n}.{a}?", (*(&raw const (*p).{a} as *const usize) != 0) as u64);')
+        elif b in structs:
+            dump.append(f'            dump({TYPES[b]}, (&raw const (*p).{a}).cast(), o);')
+        elif (k := re.match(r'\[(\w+); .*\]$', t)) and base(k.group(1)) in SCALAR:
+            dump.append(f'            for x in 0..(*p).{a}.len() {{ o("{n}.{a}[]", {bits(f"(*p).{a}[x]", k.group(1))}) }}')
+    dump.append('        }')
+for t, i in PRIMS.items():
+    dump.append(f'        {i} => o("*", {bits(f"(*(p as *const {t}))", t)}),')
+dump += ['        _ => {} } }', '}']
+
+rows = list(csv.DictReader(open(f'{ROOT}/port/manifest.csv')))
+trees = {}
+for f in glob.glob(f'{CACHE}/*.fns.pickle'):
+    trees.update(pickle.load(open(f, 'rb')))
+skip_dump = re.compile(r'Free|Clean|Realloc|Delete|Fini|Destr')
+exclude = {}
+for l in open(f'{ROOT}/port/trace_exceptions.txt'):
+    p = [x.strip() for x in l.split('|')]
+    if len(p) == 3:
+        exclude.setdefault(p[0], set()).add(p[1])
+
+rs, cs, names, untraced = {}, {}, [], []
+for i, r in enumerate(rows):
+    names.append(r['c_name'])
+    f = f"{ROOT}/{r['rust_file']}"
+    n = trees[(r['c_file'], r['c_name'])]
+    body = next(c for c in n['inner'] if c['kind'] == 'CompoundStmt')
+    k = re.search(r'(?ms)^pub unsafe extern "C" fn ' + r['rust_name'] + r'\(((?:[^()]|\([^()]*\))*)\)(?: -> ([^{]*?))? \{\n', src[f])
+    if n['loc'][2] or body['b'][2] or not k or 'function' in exclude.get(r['c_name'], ()):
+        untraced.append(r['c_name'])
+        continue
+    ps = [re.match(r'(?:mut )?(\w+): (.*)', p, re.S).groups() for p in split(k.group(1))]
+    ps = [(a, re.sub(r'\s+', ' ', t)) for a, t in ps]
+    cps = [c.get('name') for c in n['inner'] if c['kind'] == 'ParmVarDecl']
+    assert len(ps) == len(cps), r['c_name']
+    ret = (k.group(2) or '').strip()
+    rv, cv, rp, cp = [], [], [], []
+
+    def add(a, c, t, dst_r, dst_c):
+        if base(t) in SCALAR:
+            dst_r.append(bits(a, t)); dst_c.append(f'TB({c})')
+        elif t.startswith('*'):
+            dst_r.append(f'!{a}.is_null() as u64'); dst_c.append(f'({c}) != 0')
+        elif t.startswith('Option<') or base(t).startswith('Option<'):
+            dst_r.append(f'{a}.is_some() as u64'); dst_c.append(f'({c}) != 0')
+
+    dead = bool(skip_dump.search(r['c_name']))
+
+    def ptr(a, c, t):
+        m = re.match(r'\*(?:mut|const) (\w+)$', t)
+        if not m or dead or a in exclude.get(r['c_name'], ()):
+            return
+        b = base(m.group(1))
+        ty = TYPES.get(b, PRIMS.get(b) if t.startswith('*mut') else None)
+        if ty is not None:
+            rp.append(f'({ty}, {a} as *const c_void)'); cp.append((ty, c))
+
+    for (a, t), c in zip(ps, cps):
+        if c:
+            add(a, c, t, rv, cv)
+            ptr(a, c, t)
+    rr, cr = [], []
+    if ret and ret != '!':
+        if 'return' not in exclude.get(r['c_name'], ()):
+            add('trace_r', 'trace_r', ret, rr, cr)
+            ptr('trace_r', 'trace_r', ret)
+    # Rust: the body becomes a closure
+    e = src[f].index('\n}\n', k.end() - 1)
+    rs.setdefault(f, []).append((k.end(), f'    crate::trace::event(1, {i}, 0, &[{", ".join(rv)}], &[]);\n    let trace_r{": " + ret if ret else ""} = (move || {("-> " + ret) if ret else ""} {{\n'))
+    rs[f].append((e + 1, f'    }})();\n    crate::trace::event(1, {i}, 1, &[{", ".join(rr)}], &[{", ".join(rp)}]);\n    trace_r\n'))
+    # C: the body becomes a function of its own
+    a, b, z = n['b'][0][1], body['b'][0][1], body['e'][0][1] + 1
+    cs.setdefault(r['c_file'], []).append((a, b, z, i, r['c_name'], [c for c in cps], ret, cv, cr, cp))
+
+shutil.rmtree(OUT + '/src', ignore_errors=True)
+for d in ('tests', 'oracle', 'port'):
+    shutil.rmtree(f'{OUT}/{d}', ignore_errors=True)
+    shutil.copytree(f'{ROOT}/{d}', f'{OUT}/{d}')
+shutil.copytree(f'{ROOT}/src', f'{OUT}/src')
+if not os.path.exists(CCXX):
+    for d in ('include', 'src/algo/blast', 'src/util/tables'):
+        os.makedirs(os.path.dirname(f'{CCXX}/{d}'), exist_ok=True)
+        sh('cp', '-cR', f'{CXX}/{d}', f'{CCXX}/{d}')
+s = open(f'{ROOT}/Cargo.toml').read()
+open(f'{OUT}/Cargo.toml', 'w').write(re.sub(r'\[\[bench\]\].*?\n\n', '', s, flags=re.S))
+
+for f, ed in rs.items():
+    s = src[f]
+    for at, t in sorted(ed, reverse=True):
+        s = s[:at] + t + s[at:]
+    s = re.sub(r'(?m)^use libc::\{(.*?)\bmalloc\b,? ?(.*?)\};', r'use crate::trace::malloc;\nuse libc::{\1\2};', s)
+    s = s.replace('use libc::malloc;', 'use crate::trace::malloc;').replace('libc::malloc(', 'crate::trace::malloc(')
+    if 'use core::ffi::c_void' not in s and not re.search(r'use (core|std)::ffi::\{[^}]*\bc_void\b', s):
+        s = s.replace('as *const c_void)', 'as *const core::ffi::c_void)')
+    open(f.replace(ROOT, OUT, 1), 'w').write(s)
+
+for f, fs in cs.items():
+    s = open(f'{CXX}/{f}', 'rb').read()
+    for a, b, z, i, n, ps, ret, cv, cr, cp in sorted(fs, reverse=True):
+        head = s[a:b].decode('latin-1')
+        plain = re.sub(r'/\*.*?\*/|//[^\n]*', ' ', head, flags=re.S)
+        assert len(re.findall(rf'\b{n}\b\s*\(', plain)) == 1, (n, plain)
+        inner = re.sub(rf'\b{n}\b(?=\s*\()', n + '__b', plain, count=1)
+        call = f'{n}__b({", ".join(p or "0" for p in ps)})'
+        arr = lambda x: f'(trace_u64[]){{{", ".join(x) or "0"}}}, {len(x)}'
+        w = f'{plain}{{ trace_event({i}, 0, {arr(cv)}, 0, 0, 0); '
+        w += f'__typeof__({call}) trace_r = {call}; ' if ret else f'{call}; '
+        w += f'trace_event({i}, 1, {arr(cr)}, (const unsigned[]){{{", ".join(str(t) for t, _ in cp) or "0"}}}, (const void*[]){{{", ".join("(const void*)" + c for _, c in cp) or "0"}}}, {len(cp)}); '
+        w += ('return trace_r; ' if ret else '') + '}\n'
+        s = s[:a] + (plain.rstrip() + ';\n' + inner).encode('latin-1') + s[b:z] + b'\n' + w.encode('latin-1') + s[z:]
+    p = f'{CCXX}/{f}'
+    if not os.path.exists(p) or open(p, 'rb').read() != s:
+        open(p, 'wb').write(s)
+
+H = '''#include <stdlib.h>
+#include <string.h>
+typedef unsigned long long trace_u64;
+extern void trace_event(unsigned id, int phase, const trace_u64* v, int n, const unsigned* t, const void* const* p, int np);
+static inline trace_u64 trace_d(double x) { trace_u64 r; memcpy(&r, &x, 8); return r; }
+static inline trace_u64 trace_f(float x) { unsigned r; memcpy(&r, &x, 4); return r; }
+#define TB(x) __builtin_choose_expr(__builtin_types_compatible_p(__typeof__(x), double), trace_d((double)(x)), \\
+    __builtin_choose_expr(__builtin_types_compatible_p(__typeof__(x), float), trace_f((float)(x)), (trace_u64)(long long)(x)))
+#define malloc(n) calloc(1, (n))
+'''
+open(f'{OUT}/oracle/trace.h', 'w').write(H)
+for f in glob.glob(f'{OUT}/oracle/generated/*.c'):
+    s = open(f).read()
+    open(f, 'w').write('#include "trace.h"\n' + s)
+RUNTIME = open(f'{ROOT}/tests/common/trace_runtime.rs').read()
+open(f'{OUT}/src/trace.rs', 'w').write(RUNTIME + '\n' + '\n'.join(dump) + f'\n\npub static NAMES: [&str; {len(names)}] = [' + ', '.join(f'"{n}"' for n in names) + '];\n')
+s = open(f'{OUT}/src/lib.rs').read()
+open(f'{OUT}/src/lib.rs', 'w').write(s + '\npub mod trace;\n')
+print(len(names) - len(untraced), 'functions traced; not:', ' '.join(untraced)[:3000])

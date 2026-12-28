@@ -1,0 +1,328 @@
+//! Runs a complete search, database scan to traceback, on the C or the Rust core and
+//! writes everything that comes out as text, floating point numbers as their bits.
+#![allow(dead_code)]
+use super::Rng;
+use blast_rs::algo::blast::core::*;
+use blast_rs::algo::blast::core::{blast_def::*, blast_diagnostics::*, blast_encoding::*, blast_hits::*, blast_options::*, blast_program::*, blast_query_info::*, blast_seqsrc::*, blast_seqsrc_impl::*, blast_stat::*};
+use std::ffi::{CString, c_void};
+use std::fmt::Write;
+use std::ptr::{null, null_mut};
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Side { C, Rust }
+
+/// `f!(side, module::rust_name, oracle_symbol, (_, _))`: that function of one side.
+#[macro_export]
+macro_rules! f {
+    ($side:expr, $($p:ident)::+, $sym:ident, ($($a:tt),*)) => {{
+        let r: unsafe extern "C" fn($($a),*) -> _ = blast_rs::algo::blast::core::$($p)::+;
+        if $side == $crate::common::search::Side::C {
+            #[allow(unused_unsafe)]
+            unsafe { $crate::common::search::same_type(r, blast_oracle::generated::$sym as *const std::ffi::c_void) }
+        } else { r }
+    }};
+}
+pub unsafe fn same_type<T: Copy>(_: T, p: *const c_void) -> T {
+    assert_eq!(size_of::<T>(), size_of_val(&p));
+    unsafe { std::mem::transmute_copy(&p) }
+}
+
+pub const AA: &[u8; 28] = b"-ABCDEFGHIKLMNPQRSTVWXYZU*OJ";
+pub const NA: &[u8; 16] = b"ACGTRYMKWSBDHVN-";
+const TO_4NA: [u8; 16] = [1, 2, 4, 8, 5, 10, 3, 12, 9, 6, 14, 13, 11, 7, 15, 0];
+pub fn encode(s: &str, protein: bool) -> Vec<u8> {
+    let t: &[u8] = if protein { AA } else { NA };
+    s.bytes().filter(|b| !b.is_ascii_whitespace()).map(|b| t.iter().position(|&x| x == b.to_ascii_uppercase()).unwrap_or_else(|| panic!("letter {}", b as char)) as u8).collect()
+}
+/// Records of a FASTA text.
+pub fn fasta(text: &str, protein: bool) -> Vec<Vec<u8>> {
+    text.split('>').skip(1).map(|r| encode(r.split_once('\n').unwrap().1, protein)).collect()
+}
+
+/// A database in memory. Sequences are ncbistdaa or blastna, without sentinels.
+pub struct Db { pub seqs: Vec<Vec<u8>>, pub protein: bool, side: Side }
+
+unsafe extern "C" fn num(h: *mut c_void, _: *mut c_void) -> i32 { unsafe { (&*(h as *mut Db)).seqs.len() as i32 } }
+unsafe extern "C" fn zero(_: *mut c_void, _: *mut c_void) -> i32 { 0 }
+unsafe extern "C" fn zero8(_: *mut c_void, _: *mut c_void) -> i64 { 0 }
+unsafe extern "C" fn maxlen(h: *mut c_void, _: *mut c_void) -> i32 { unsafe { (&*(h as *mut Db)).seqs.iter().map(|s| s.len()).max().unwrap() as i32 } }
+unsafe extern "C" fn minlen(h: *mut c_void, _: *mut c_void) -> i32 { unsafe { (&*(h as *mut Db)).seqs.iter().map(|s| s.len()).min().unwrap() as i32 } }
+unsafe extern "C" fn total(h: *mut c_void, _: *mut c_void) -> i64 { unsafe { (&*(h as *mut Db)).seqs.iter().map(|s| s.len() as i64).sum() } }
+unsafe extern "C" fn avglen(h: *mut c_void, x: *mut c_void) -> i32 { unsafe { (total(h, x) / num(h, x) as i64) as i32 } }
+unsafe extern "C" fn name(_: *mut c_void, _: *mut c_void) -> *const std::ffi::c_char { c"mem".as_ptr() }
+unsafe extern "C" fn is_prot(h: *mut c_void, _: *mut c_void) -> u8 { unsafe { (*(h as *mut Db)).protein as u8 } }
+unsafe extern "C" fn no(_: *mut c_void, _: *mut c_void) -> u8 { 0 }
+unsafe extern "C" fn seqlen(h: *mut c_void, oid: *mut c_void) -> i32 { unsafe { (&*(h as *mut Db)).seqs[*(oid as *mut i32) as usize].len() as i32 } }
+unsafe extern "C" fn get(h: *mut c_void, a: *mut BlastSeqSrcGetSeqArg) -> i16 {
+    unsafe {
+        let (db, a) = (&*(h as *mut Db), &mut *a);
+        let Some(s) = db.seqs.get(a.oid as usize) else { return BLAST_SEQSRC_EOF as i16 };
+        if a.seq.is_null() { f!(db.side, blast_util::blast_seq_blk_new, oracle_blast_util__BlastSeqBlkNew, (_))(&mut a.seq); }
+        if a.encoding == eBlastEncodingNcbi2na {
+            let plain: Vec<u8> = s.iter().map(|&b| if b < 4 { b } else { b & 3 }).collect();
+            let mut p: *mut u8 = null_mut();
+            f!(db.side, blast_util::blast_pack_dna, oracle_blast_util__BLAST_PackDNA, (_, _, _, _))(plain.as_ptr(), s.len() as i32, eBlastEncodingNucleotide, &mut p);
+            f!(db.side, blast_util::blast_seq_blk_set_compressed_sequence, oracle_blast_util__BlastSeqBlkSetCompressedSequence, (_, _))(a.seq, p);
+            (*a.seq).length = s.len() as i32;
+        } else {
+            let edge = if a.encoding == eBlastEncodingNucleotide { 15 } else { 0 };
+            let v: Vec<u8> = s.iter().map(|&b| if a.encoding == eBlastEncodingNcbi4na { TO_4NA[b as usize] } else { b }).collect();
+            f!(db.side, blast_util::blast_seq_blk_set_sequence, oracle_blast_util__BlastSeqBlkSetSequence, (_, _, _))(a.seq, buffer(&v, edge), s.len() as i32);
+        }
+        (*a.seq).oid = a.oid;
+        (*a.seq).bases_offset = 0;
+        BLAST_SEQSRC_SUCCESS as i16
+    }
+}
+unsafe extern "C" fn release(h: *mut c_void, a: *mut BlastSeqSrcGetSeqArg) {
+    unsafe { f!((*(h as *mut Db)).side, blast_util::blast_sequence_blk_clean, oracle_blast_util__BlastSequenceBlkClean, (_))((*a).seq); }
+}
+unsafe extern "C" fn next(h: *mut c_void, i: *mut BlastSeqSrcIterator) -> i32 {
+    unsafe {
+        let (n, i) = (num(h, null_mut()) as u32, &mut *i);
+        if i.current_pos == u32::MAX { i.current_pos = 0 }
+        i.current_pos += 1;
+        if i.current_pos > n { BLAST_SEQSRC_EOF } else { i.current_pos as i32 - 1 }
+    }
+}
+unsafe extern "C" fn reset(_: *mut c_void) {}
+unsafe extern "C" fn construct(s: *mut BlastSeqSrc, arg: *mut c_void) -> *mut BlastSeqSrc {
+    unsafe {
+        let x = &mut *s;
+        x.data_structure = arg;
+        x.get_num_seqs = Some(num);
+        x.get_num_seqs_stats = Some(zero);
+        x.get_max_seq_len = Some(maxlen);
+        x.get_min_seq_len = Some(minlen);
+        x.get_avg_seq_len = Some(avglen);
+        x.get_tot_len = Some(total);
+        x.get_tot_len_stats = Some(zero8);
+        x.get_name = Some(name);
+        x.get_is_prot = Some(is_prot);
+        x.get_supports_partial_fetching = Some(no);
+        x.get_sequence = Some(get);
+        x.get_seq_len = Some(seqlen);
+        x.release_sequence = Some(release);
+        x.iter_next = Some(next);
+        x.reset_chunk_iterator = Some(reset);
+        s
+    }
+}
+
+/// malloc'ed copy with sentinels at both ends; the core frees it.
+pub unsafe fn buffer(s: &[u8], edge: u8) -> *mut u8 {
+    unsafe {
+        let p = libc::malloc(s.len() + 2) as *mut u8;
+        *p = edge;
+        std::ptr::copy_nonoverlapping(s.as_ptr(), p.add(1), s.len());
+        *p.add(s.len() + 1) = edge;
+        p
+    }
+}
+
+pub struct Opts {
+    pub lut: *mut LookupTableOptions, pub qsup: *mut QuerySetUpOptions, pub word: *mut BlastInitialWordOptions, pub ext: *mut BlastExtensionOptions, pub hit: *mut BlastHitSavingOptions,
+    pub score: *mut BlastScoringOptions, pub eff: *mut BlastEffectiveLengthsOptions, pub psi: *mut PSIBlastOptions, pub db: *mut BlastDatabaseOptions, pub side: Side, pub program: EBlastProgramType,
+}
+#[derive(Clone)]
+pub struct Spec { pub program: EBlastProgramType, pub queries: Vec<Vec<u8>>, pub db: Vec<Vec<u8>>, pub filter: &'static str, pub tune: fn(&mut Opts) }
+
+const GENCODE1: &str = "FFLLSSSSYY**CC*WLLLLPPPPHHQQRRRRIIIMTTTTNNKKSSRRVVVVAAAADDEEGGGG";
+unsafe fn genetic_code(side: Side) -> *mut u8 {
+    static ONCE: [std::sync::Once; 2] = [const { std::sync::Once::new() }; 2];
+    unsafe {
+        ONCE[side as usize].call_once(|| {
+            f!(side, gencode_singleton::gen_code_singleton_init, oracle_gencode_singleton__GenCodeSingletonInit, ())();
+            f!(side, gencode_singleton::gen_code_singleton_add, oracle_gencode_singleton__GenCodeSingletonAdd, (_, _))(1, encode(GENCODE1, true).as_ptr());
+        });
+        f!(side, gencode_singleton::gen_code_singleton_find, oracle_gencode_singleton__GenCodeSingletonFind, (_))(1)
+    }
+}
+
+/// Query block and query info as setup_queries in blast_setup_cxx.cpp makes them.
+pub unsafe fn setup_queries(side: Side, program: EBlastProgramType, queries: &[Vec<u8>]) -> (*mut BLAST_SequenceBlk, *mut BlastQueryInfo) {
+    unsafe {
+        let info = f!(side, blast_query_info::blast_query_info_new, oracle_blast_query_info__BlastQueryInfoNew, (_, _))(program, queries.len() as i32);
+        let translated = f!(side, blast_program::blast_query_is_translated, oracle_blast_program__Blast_QueryIsTranslated, (_))(program) != 0;
+        let protein = program & 1 != 0;
+        let mut frames: Vec<Vec<u8>> = vec![];
+        for q in queries {
+            if translated {
+                let na4 = buffer(&q.iter().map(|&b| TO_4NA[b as usize]).collect::<Vec<_>>(), 0);
+                let (mut out, mut off): (*mut u8, *mut u32) = (null_mut(), null_mut());
+                f!(side, blast_util::blast_get_all_translations, oracle_blast_util__BLAST_GetAllTranslations, (_, _, _, _, _, _, _))(na4.add(1), eBlastEncodingNcbi4na, q.len() as i32, genetic_code(side), &mut out, &mut off, null_mut());
+                for i in 0..6 {
+                    let (a, b) = (*off.add(i) as usize, *off.add(i + 1) as usize);
+                    frames.push(std::slice::from_raw_parts(out.add(a + 1), b - a - 1).to_vec());
+                }
+                for p in [na4 as *mut c_void, out.cast(), off.cast()] { libc::free(p) }
+            } else {
+                frames.push(q.clone());
+                if !protein { frames.push(q.iter().rev().map(|&b| [3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 13, 12, 11, 10, 14, 15][b as usize]).collect()) }
+            }
+        }
+        let edge = if protein || translated { 0 } else { 15 };
+        let mut all = vec![];
+        for (i, s) in frames.iter().enumerate() {
+            let c = &mut *(*info).contexts.add(i);
+            if i > 0 { all.push(edge) }
+            (c.query_offset, c.query_length, c.is_valid) = (all.len() as i32, s.len() as i32, (!s.is_empty()) as u8);
+            all.extend_from_slice(s);
+        }
+        (*info).max_length = frames.iter().map(|s| s.len()).max().unwrap() as u32;
+        (*info).min_length = frames.iter().map(|s| s.len()).min().unwrap() as u32;
+        let mut blk = null_mut();
+        f!(side, blast_util::blast_seq_blk_new, oracle_blast_util__BlastSeqBlkNew, (_))(&mut blk);
+        f!(side, blast_util::blast_seq_blk_set_sequence, oracle_blast_util__BlastSeqBlkSetSequence, (_, _, _))(blk, buffer(&all, edge), all.len() as i32);
+        (blk, info)
+    }
+}
+
+pub fn hex(x: f64) -> String { format!("{x:e}/{:x}", x.to_bits()) }
+
+pub unsafe fn show_hsp(o: &mut String, h: *mut BlastHSP) {
+    unsafe {
+        let h = &*h;
+        let seg = |s: &BlastSeg| (s.frame, s.offset, s.end, s.gapped_start);
+        write!(o, "  hsp {} id {} pos {} bits {} e {} ctx {} num {} adj {} q{:?} s{:?}", h.score, h.num_ident, h.num_positives, hex(h.bit_score), hex(h.evalue), h.context, h.num, h.comp_adjustment_method, seg(&h.query), seg(&h.subject)).unwrap();
+        if !h.gap_info.is_null() { let g = &*h.gap_info; for i in 0..g.size as usize { write!(o, " {}x{}", *g.op_type.add(i), *g.num.add(i)).unwrap(); } }
+        if !h.pat_info.is_null() { write!(o, " pat {} {}", (*h.pat_info).index, (*h.pat_info).length).unwrap(); }
+        o.push('\n');
+    }
+}
+pub unsafe fn show_results(o: &mut String, r: *mut BlastHSPResults) {
+    unsafe {
+        if r.is_null() { o.push_str("no results\n"); return }
+        for q in 0..(*r).num_queries as usize {
+            let l = *(*r).hitlist_array.add(q);
+            if l.is_null() { writeln!(o, "query {q}: -").unwrap(); continue }
+            writeln!(o, "query {q}: {} lists, worst {} low {} heap {}", (*l).hsplist_count, hex((*l).worst_evalue), (*l).low_score, (*l).heapified).unwrap();
+            for i in 0..(*l).hsplist_count as usize {
+                let h = &**(*l).hsplist_array.add(i);
+                writeln!(o, " oid {} q {} n {} best {}", h.oid, h.query_index, h.hspcnt, hex(h.best_evalue)).unwrap();
+                for j in 0..h.hspcnt as usize { show_hsp(o, *h.hsp_array.add(j)) }
+            }
+        }
+    }
+}
+unsafe fn show_stats(o: &mut String, sbp: *mut BlastScoreBlk, info: *mut BlastQueryInfo) {
+    unsafe {
+        for i in 0..=(*info).last_context as usize {
+            let c = &*(*info).contexts.add(i);
+            write!(o, "ctx {i}: valid {} len {} space {} adj {}", c.is_valid, c.query_length, c.eff_searchsp, c.length_adjustment).unwrap();
+            for t in [(*sbp).kbp_std, (*sbp).kbp_gap_std, (*sbp).kbp_psi, (*sbp).kbp_gap_psi] {
+                if t.is_null() || (*t.add(i)).is_null() { o.push_str(" -"); continue }
+                let k = &**t.add(i);
+                write!(o, " [{} {} {} {} {}]", hex(k.lambda), hex(k.k), hex(k.log_k), hex(k.h), hex(k.param_c)).unwrap();
+            }
+            o.push('\n');
+        }
+        writeln!(o, "scores {}..{} letters {}", (*sbp).loscore, (*sbp).hiscore, (*sbp).alphabet_size).unwrap();
+    }
+}
+
+pub fn search(side: Side, spec: &Spec) -> String {
+    let mut o = String::new();
+    let p = spec.program;
+    unsafe {
+        let code = genetic_code(side);
+        let mut x = Opts { lut: null_mut(), qsup: null_mut(), word: null_mut(), ext: null_mut(), hit: null_mut(), score: null_mut(), eff: null_mut(), psi: null_mut(), db: null_mut(), side, program: p };
+        f!(side, blast_options::blast_init_default_options, oracle_blast_options__BLAST_InitDefaultOptions, (_, _, _, _, _, _, _, _, _, _))(p, &mut x.lut, &mut x.qsup, &mut x.word, &mut x.ext, &mut x.hit, &mut x.score, &mut x.eff, &mut x.psi, &mut x.db);
+        (*x.db).genetic_code = 1;
+        libc::free((*x.qsup).filter_string.cast());
+        (*x.qsup).filter_string = libc::strdup(CString::new(spec.filter).unwrap().as_ptr());
+        (spec.tune)(&mut x);
+        let mut msg: *mut blast_message::Blast_Message = null_mut();
+        let st = f!(side, blast_options::blast_validate_options, oracle_blast_options__BLAST_ValidateOptions, (_, _, _, _, _, _, _))(p, x.ext, x.score, x.lut, x.word, x.hit, &mut msg);
+        writeln!(o, "validate {st}").unwrap();
+        let mut db = Db { seqs: spec.db.clone(), protein: p & 2 != 0, side };
+        let src_info = BlastSeqSrcNewInfo { constructor: Some(construct), ctor_argument: (&raw mut db).cast() };
+        let src = f!(side, blast_seqsrc::blast_seq_src_new, oracle_blast_seqsrc__BlastSeqSrcNew, (_))(&src_info);
+        let (blk, info) = setup_queries(side, p, &spec.queries);
+        let (mut segs, mut mask, mut sbp, mut lut) = (null_mut(), null_mut(), null_mut(), null_mut::<lookup_wrap::LookupTableWrap>());
+        let st0 = f!(side, blast_setup::blast_main_set_up, oracle_blast_setup__BLAST_MainSetUp, (_, _, _, _, _, _, _, _, _, _, _))(p, x.qsup, x.score, blk, info, 1.0, &mut segs, &mut mask, &mut sbp, &mut msg, None);
+        writeln!(o, "setup {st0}").unwrap();
+        let mut m = msg;
+        while !m.is_null() { writeln!(o, "message {} {} {:?}", (*m).severity, (*m).context, std::ffi::CStr::from_ptr((*m).message)).unwrap(); m = (*m).next; }
+        if st == 0 && st0 == 0 {
+            let st = f!(side, lookup_wrap::lookup_table_wrap_init, oracle_lookup_wrap__LookupTableWrapInit, (_, _, _, _, _, _, _, _, _))(blk, x.lut, x.qsup, segs, sbp, &mut lut, null(), &mut msg, null_mut());
+            writeln!(o, "lookup {st} type {}", if lut.is_null() { 99 } else { (*lut).lut_type }).unwrap();
+            let gapped = (*x.score).gapped_calculation;
+            let filt = (*x.hit).hsp_filt_opt;
+            let mut wi = if !filt.is_null() && !(*filt).best_hit.is_null() {
+                let q = f!(side, hspfilter_besthit::blast_hsp_best_hit_params_new, oracle_hspfilter_besthit__BlastHSPBestHitParamsNew, (_, _, _, _))(x.hit, (*filt).best_hit, (*x.ext).composition_based_stats, gapped);
+                f!(side, hspfilter_besthit::blast_hsp_best_hit_info_new, oracle_hspfilter_besthit__BlastHSPBestHitInfoNew, (_))(q)
+            } else if !filt.is_null() && !(*filt).culling_opts.is_null() {
+                let q = f!(side, hspfilter_culling::blast_hsp_culling_params_new, oracle_hspfilter_culling__BlastHSPCullingParamsNew, (_, _, _, _))(x.hit, (*filt).culling_opts, (*x.ext).composition_based_stats, gapped);
+                f!(side, hspfilter_culling::blast_hsp_culling_info_new, oracle_hspfilter_culling__BlastHSPCullingInfoNew, (_))(q)
+            } else {
+                let q = f!(side, hspfilter_collector::blast_hsp_collector_params_new, oracle_hspfilter_collector__BlastHSPCollectorParamsNew, (_, _, _))(x.hit, (*x.ext).composition_based_stats, gapped);
+                f!(side, hspfilter_collector::blast_hsp_collector_info_new, oracle_hspfilter_collector__BlastHSPCollectorInfoNew, (_))(q)
+            };
+            let writer = f!(side, blast_hspstream::blast_hsp_writer_new, oracle_blast_hspstream__BlastHSPWriterNew, (_, _, _))(&mut wi, info, blk);
+            let stream = f!(side, blast_hspstream::blast_hsp_stream_new, oracle_blast_hspstream__BlastHSPStreamNew, (_, _, _, _, _))(p, x.ext, 1, spec.queries.len() as i32, writer);
+            let diag = f!(side, blast_diagnostics::blast_diagnostics_init, oracle_blast_diagnostics__Blast_DiagnosticsInit, ())();
+            let mut res = null_mut();
+            let st = f!(side, blast_engine::blast_run_full_search, oracle_blast_engine__Blast_RunFullSearch, (_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _))(
+                p, blk, info, src, sbp, x.score, lut, x.word, x.ext, x.hit, x.eff, x.psi, x.db, stream, null(), diag, &mut res, None, null_mut());
+            writeln!(o, "search {st}").unwrap();
+            show_stats(&mut o, sbp, info);
+            let (u, g, c) = (&*(*diag).ungapped_stat, &*(*diag).gapped_stat, &*(*diag).cutoffs);
+            writeln!(o, "ungapped {} {} {} {} {}", u.lookup_hits, u.num_seqs_lookup_hits, u.init_extends, u.good_init_extends, u.num_seqs_passed).unwrap();
+            writeln!(o, "gapped {} {} {} {}", g.seqs_ungapped_passed, g.extensions, g.good_extensions, g.num_seqs_passed).unwrap();
+            writeln!(o, "cutoffs {} {} {} {} {}", c.x_drop_ungapped, c.x_drop_gap, c.x_drop_gap_final, c.ungapped_cutoff, c.cutoff_score).unwrap();
+            show_results(&mut o, res);
+            f!(side, blast_hits::blast_hsp_results_free, oracle_blast_hits__Blast_HSPResultsFree, (_))(res);
+            f!(side, blast_hspstream::blast_hsp_stream_free, oracle_blast_hspstream__BlastHSPStreamFree, (_))(stream);
+            f!(side, blast_diagnostics::blast_diagnostics_free, oracle_blast_diagnostics__Blast_DiagnosticsFree, (_))(diag);
+            f!(side, lookup_wrap::lookup_table_wrap_free, oracle_lookup_wrap__LookupTableWrapFree, (_))(lut);
+        }
+        let _ = code;
+        f!(side, blast_filter::blast_seq_loc_free, oracle_blast_filter__BlastSeqLocFree, (_))(segs);
+        f!(side, blast_filter::blast_mask_loc_free, oracle_blast_filter__BlastMaskLocFree, (_))(mask);
+        f!(side, blast_stat::blast_score_blk_free, oracle_blast_stat__BlastScoreBlkFree, (_))(sbp);
+        f!(side, blast_util::blast_sequence_blk_free, oracle_blast_util__BlastSequenceBlkFree, (_))(blk);
+        f!(side, blast_query_info::blast_query_info_free, oracle_blast_query_info__BlastQueryInfoFree, (_))(info);
+        f!(side, blast_seqsrc::blast_seq_src_free, oracle_blast_seqsrc__BlastSeqSrcFree, (_))(src);
+        f!(side, blast_message::blast_message_free, oracle_blast_message__Blast_MessageFree, (_))(msg);
+    }
+    o
+}
+
+const FREQ: [(u8, u32); 20] = [(b'A', 78), (b'C', 19), (b'D', 54), (b'E', 63), (b'F', 39), (b'G', 74), (b'H', 22), (b'I', 52), (b'K', 57), (b'L', 90), (b'M', 22), (b'N', 45), (b'P', 52), (b'Q', 43), (b'R', 51), (b'S', 71), (b'T', 59), (b'V', 64), (b'W', 13), (b'Y', 32)];
+pub fn random(g: &mut Rng, n: usize, protein: bool) -> Vec<u8> {
+    (0..n).map(|_| {
+        if !protein { return g.below(4) as u8 }
+        let mut k = g.below(1000) as i64;
+        for (c, w) in FREQ { k -= w as i64; if k < 0 { return AA.iter().position(|&x| x == c).unwrap() as u8 } }
+        1
+    }).collect()
+}
+/// A relative: `sub` and `indel` are rates per letter.
+pub fn mutate(g: &mut Rng, s: &[u8], sub: f64, indel: f64, protein: bool) -> Vec<u8> {
+    let mut o = vec![];
+    for &c in s {
+        let u = g.unit();
+        if u < indel / 2. { continue }
+        if u < indel { let n = g.range(1, 6) as usize; o.extend(random(g, n, protein)) }
+        if g.unit() < sub { o.extend(random(g, 1, protein)) } else { o.push(c) }
+    }
+    o
+}
+/// Reverse translation, codons picked from the standard code.
+pub fn to_dna(g: &mut Rng, s: &[u8]) -> Vec<u8> {
+    let code = encode(GENCODE1, true);
+    let tcag = [3u8, 1, 0, 2];
+    s.iter().flat_map(|&a| {
+        let c: Vec<usize> = (0..64).filter(|&i| code[i] == a).collect();
+        let i = if c.is_empty() { 0 } else { c[g.below(c.len() as u64) as usize] };
+        [tcag[i / 16], tcag[i / 4 % 4], tcag[i % 4]]
+    }).collect()
+}
+#[track_caller]
+pub fn compare(what: &str, spec: &Spec) -> String {
+    let (c, r) = super::traced(what, || search(Side::C, spec), || search(Side::Rust, spec));
+    for (i, (a, b)) in c.lines().zip(r.lines()).enumerate() { assert_eq!(a, b, "{what}: line {i}") }
+    assert_eq!(c.lines().count(), r.lines().count(), "{what}");
+    c
+}
