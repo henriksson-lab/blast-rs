@@ -1,5 +1,6 @@
 //! Shared by the comparison tests and benchmarks.
 #![allow(dead_code)]
+pub mod profiles;
 pub mod search;
 
 /// The original C function behind an oracle symbol, with the port's own type.
@@ -76,7 +77,7 @@ pub fn traced<T>(what: &str, c: impl Fn() -> T, r: impl Fn() -> T) -> (T, T) {
                 let near: Vec<String> = l.text[0].iter().map(|x| x.split(':').next().unwrap().to_string()).collect();
                 let here = |s: usize| l.text[s].iter().find(|x| x.starts_with(&format!("{i} "))).cloned().unwrap_or_default();
                 let (a, b) = (here(0), here(1));
-                let d: Vec<String> = a.split(' ').zip(b.split(' ')).filter(|(x, y)| x != y).take(8).map(|(x, y)| format!("   C {x}  Rust {y}")).collect();
+                let d: Vec<String> = a.split(' ').zip(b.split(' ')).enumerate().filter(|(_, (x, y))| x != y).take(8).map(|(i, (x, y))| format!("   [{i}] C {x}  Rust {y}")).collect();
                 t += &format!("DIFF at {i}: {}\n{}\n", near.join(" | "), d.join("\n"));
             }
             panic!("{what}: traces differ, {} events\n{t}", l.events[0].len());

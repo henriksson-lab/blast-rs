@@ -220,7 +220,7 @@ pub unsafe extern "C" fn s_blast_rps_word_finder_two_hit(
 
                 /* calculate the diagonal associated with this query-subject
                 pair */
-                diag_coord = (query_offset - subject_offset & diag_mask as u32) as i32;
+                diag_coord = (query_offset.wrapping_sub(subject_offset) & diag_mask as u32) as i32;
 
                 /* If the reset bit is set, an extension just happened. */
                 if (*diag_array.offset(diag_coord as isize)).flag() != 0 {
@@ -240,7 +240,7 @@ pub unsafe extern "C" fn s_blast_rps_word_finder_two_hit(
                     /* If the reset bit is cleared, try to start an extension. */
                     /* find the distance to the last hit on this diagonal */
                     last_hit = (*diag_array.offset(diag_coord as isize)).last_hit() - diag_offset;
-                    diff = (subject_offset - last_hit as u32) as i32;
+                    diff = (subject_offset.wrapping_sub(last_hit as u32)) as i32;
 
                     if diff >= window {
                         /* We are beyond the window for this diagonal; start

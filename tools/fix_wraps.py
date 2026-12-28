@@ -59,7 +59,7 @@ for f, l, c, op in sorted(seen, reverse=True):
         continue
     fn_text = s[s.rfind('\npub unsafe extern', 0, a):a]
     unsigned = any(re.search(rf'\b{n}: u(8|16|32|64|size)\b', fn_text) for n in re.findall(r'(?<![\w.])[a-z_]\w*(?![\w(])', s[a:e]))
-    if not unsigned and not re.search(r'\bu(8|16|32|64|size)\b', s[a:e]):
+    if not unsigned and not re.search(r'qs_offsets|\bu(8|16|32|64|size)\b', s[a:e]):
         print('SIGNED?', f, l, c, op, lines[l - 1].strip())
         continue
     print(f'{f}:{l}: {" ".join(s[a:e].split())}  ->  {" ".join(new.split())}')

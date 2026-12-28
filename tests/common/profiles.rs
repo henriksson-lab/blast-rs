@@ -1,0 +1,224 @@
+//! Position-specific matrices, RPS databases and the output of the mapper, for the search driver.
+#![allow(dead_code)]
+use super::{Rng, search::*};
+use crate::f;
+use blast_rs::algo::blast::core::*;
+use blast_rs::algo::blast::core::{blast_aalookup::*, blast_options::*, blast_program::*, blast_psi::*, blast_rps::*, blast_stat::*, spliced_hits::*};
+use std::fmt::Write;
+use std::ptr::null_mut;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum From { Msa, Cdd, Ratios }
+
+/// `rows` relatives of `q`, column by column: (letter, aligned). Row 0 is the query.
+fn alignment(g: &mut Rng, q: &[u8], rows: usize) -> Vec<Vec<(u8, bool)>> {
+    let mut v = vec![q.iter().map(|&c| (c, true)).collect::<Vec<_>>()];
+    for k in 1..=rows {
+        let (a, b) = if k % 3 == 0 { (g.below(q.len() as u64 / 3) as usize, q.len() - g.below(q.len() as u64 / 3) as usize) } else { (0, q.len()) };
+        let sub = 0.8 * k as f64 / rows as f64;
+        let mut gap = 0;
+        v.push(q.iter().enumerate().map(|(i, &c)| {
+            if i < a || i >= b { return (0, false) }
+            if gap == 0 && i > a && i + 10 < b && g.unit() < 0.01 { gap = g.range(1, 9) }
+            if gap > 0 { gap -= 1; return (0, true) }
+            (if g.unit() < sub { random(g, 1, true)[0] } else { c }, true)
+        }).collect());
+    }
+    if rows > 4 { v[4] = v[0].clone() }                              // a duplicate to purge
+    v
+}
+
+pub struct Profile { pub pssm: Vec<Vec<i32>>, pub ratios: Vec<Vec<f64>>, pub kappa: f64, pub text: String }
+
+/// Makes the matrix of `q` from generated relatives by one of the three routes.
+pub unsafe fn profile(side: Side, q: &[u8], seed: u64, rows: usize, from: From, sbp: *mut BlastScoreBlk, opt: *mut PSIBlastOptions) -> Profile {
+    unsafe {
+        let mut g = Rng(seed);
+        let al = alignment(&mut g, q, rows);
+        let n = q.len();
+        let aa = (*sbp).alphabet_size as usize;
+        let mut o = String::new();
+        let (mut m, mut d): (*mut PSIMatrix, *mut PSIDiagnosticsResponse) = (null_mut(), null_mut());
+        let req = f!(side, blast_psi::psi_diagnostics_request_new_ex, oracle_blast_psi__PSIDiagnosticsRequestNewEx, (_))(1);
+        (*req).residue_frequencies = (from == From::Msa) as u8;
+        (*req).frequency_ratios = 1;
+        let mut dims = PSIMsaDimensions { query_length: n as u32, num_seqs: rows as u32 };
+        let st = if from == From::Cdd {
+            let mut freq: Vec<Vec<f64>> = vec![];
+            for r in &al[1..] {
+                for &(c, _) in r {
+                    let mut v = vec![0.; aa];
+                    v[if c == 0 { 1 } else { c as usize }] += 0.75;
+                    for _ in 0..5 { v[random(&mut g, 1, true)[0] as usize] += 0.05 }
+                    freq.push(v)
+                }
+            }
+            let mut data: Vec<PSICdMsaCellData> = freq.iter_mut().map(|v| PSICdMsaCellData { wfreqs: v.as_mut_ptr(), iobsr: 1. + 12. * g.unit() }).collect();
+            let mut cells: Vec<PSICdMsaCell> = data.iter_mut().enumerate().map(|(i, x)| { let (c, a) = al[1 + i / n][i % n]; PSICdMsaCell { is_aligned: (a && c != 0) as u8, data: x } }).collect();
+            let mut msa: Vec<*mut PSICdMsaCell> = (0..rows).map(|k| cells.as_mut_ptr().add(k * n)).collect();
+            let mut query = q.to_vec();
+            let cd = PSICdMsa { query: query.as_mut_ptr(), dimensions: &mut dims, msa: msa.as_mut_ptr() };
+            f!(side, blast_psi::psi_create_pssm_from_cdd, oracle_blast_psi__PSICreatePssmFromCDD, (_, _, _, _, _, _))(&cd, opt, sbp, req, &mut m, &mut d)
+        } else {
+            let msa = f!(side, blast_psi::psi_msa_new, oracle_blast_psi__PSIMsaNew, (_))(&dims);
+            for (k, r) in al.iter().enumerate() { for (i, &(c, a)) in r.iter().enumerate() { *(*(*msa).data.add(k)).add(i) = PSIMsaCell { letter: c, is_aligned: a as u8 } } }
+            let st = f!(side, blast_psi::psi_create_pssm_with_diagnostics, oracle_blast_psi__PSICreatePssmWithDiagnostics, (_, _, _, _, _, _))(msa, opt, sbp, req, &mut m, &mut d);
+            f!(side, blast_psi::psi_msa_free, oracle_blast_psi__PSIMsaFree, (_))(msa);
+            st
+        };
+        writeln!(o, "pssm {st}").unwrap();
+        assert_eq!(st, 0, "{o}");
+        let rows_of = |p: *mut *mut f64| -> Vec<Vec<f64>> { (0..n).map(|i| std::slice::from_raw_parts(*p.add(i), aa).to_vec()).collect() };
+        let ratios = rows_of((*d).frequency_ratios);
+        if from == From::Ratios {
+            f!(side, blast_psi::psi_matrix_free, oracle_blast_psi__PSIMatrixFree, (_))(m);
+            m = null_mut();
+            let st = f!(side, blast_psi::psi_create_pssm_from_frequency_ratios, oracle_blast_psi__PSICreatePssmFromFrequencyRatios, (_, _, _, _, _, _))(q.as_ptr(), n as u32, sbp, (*d).frequency_ratios, (*opt).impala_scaling_factor, &mut m);
+            writeln!(o, "from ratios {st}").unwrap();
+        }
+        let x = &*m;
+        let pssm: Vec<Vec<i32>> = (0..n).map(|i| std::slice::from_raw_parts(*x.pssm.add(i), aa).to_vec()).collect();
+        for v in &pssm { writeln!(o, "{v:?}").unwrap() }
+        writeln!(o, "{:?}", [x.lambda, x.kappa, x.h, x.ung_lambda, x.ung_kappa, x.ung_h].map(hex)).unwrap();
+        let y = &*d;
+        for p in [y.information_content, y.gapless_column_weights, y.sigma, y.independent_observations] {
+            if p.is_null() { o.push_str("-\n") } else { writeln!(o, "{:?}", std::slice::from_raw_parts(p, n).iter().map(|&v| hex(v)).collect::<Vec<_>>()).unwrap() }
+        }
+        for p in [y.interval_sizes, y.num_matching_seqs] { if p.is_null() { o.push_str("-\n") } else { writeln!(o, "{:?}", std::slice::from_raw_parts(p, n)).unwrap() } }
+        if !y.residue_freqs.is_null() { for i in 0..n { writeln!(o, "{:?}", std::slice::from_raw_parts(*y.residue_freqs.add(i), aa)).unwrap() } }
+        if !y.weighted_residue_freqs.is_null() { for v in rows_of(y.weighted_residue_freqs) { writeln!(o, "{:?}", v.into_iter().map(hex).collect::<Vec<_>>()).unwrap() } }
+        for v in &ratios { writeln!(o, "{:?}", v.iter().map(|&v| hex(v)).collect::<Vec<_>>()).unwrap() }
+        let kappa = x.kappa;
+        f!(side, blast_psi::psi_matrix_free, oracle_blast_psi__PSIMatrixFree, (_))(m);
+        f!(side, blast_psi::psi_diagnostics_response_free, oracle_blast_psi__PSIDiagnosticsResponseFree, (_))(d);
+        f!(side, blast_psi::psi_diagnostics_request_free, oracle_blast_psi__PSIDiagnosticsRequestFree, (_))(req);
+        Profile { pssm, ratios, kappa, text: o }
+    }
+}
+
+/// As PsiBlastSetupScoreBlock does; the statistics of the setup are kept.
+pub unsafe fn use_profile(side: Side, p: &Profile, sbp: *mut BlastScoreBlk) {
+    unsafe {
+        let m = f!(side, blast_stat::s_psi_blast_score_matrix_new, oracle_blast_stat__SPsiBlastScoreMatrixNew, (_))(p.pssm.len());
+        for (i, r) in p.pssm.iter().enumerate() {
+            for (j, &v) in r.iter().enumerate() {
+                *(*(*(*m).pssm).data.add(i)).add(j) = v;
+                *(*(*m).freq_ratios.add(i)).add(j) = p.ratios[i][j];
+            }
+        }
+        (*sbp).psi_matrix = m;
+        for (to, of) in [((*sbp).kbp_psi, (*sbp).kbp_std), ((*sbp).kbp_gap_psi, (*sbp).kbp_gap_std)] {
+            if to.is_null() || (*to).is_null() || (*of).is_null() { continue }          // ungapped searches have no gapped block
+            f!(side, blast_stat::blast_karlin_blk_copy, oracle_blast_stat__Blast_KarlinBlkCopy, (_, _))(*to, *of);
+        }
+    }
+}
+
+/// An RPS database in memory, made as makeprofiledb.cpp makes the files.
+pub struct Rps { pub info: BlastRPSInfo, lookup: Vec<i32>, pssm: Vec<i32>, freq: Vec<i32>, karlin: Vec<f64> }
+pub unsafe fn rps_database(side: Side, domains: &[Vec<u8>], scale: f64) -> Box<Rps> {
+    unsafe {
+        let n = domains.len();
+        let mut opt = null_mut();
+        f!(side, blast_options::psi_blast_options_new, oracle_blast_options__PSIBlastOptionsNew, (_))(&mut opt);
+        (*opt).impala_scaling_factor = scale;
+        let mut lo = null_mut();
+        f!(side, blast_options::lookup_table_options_new, oracle_blast_options__LookupTableOptionsNew, (_, _))(eBlastTypeBlastp, &mut lo);
+        f!(side, blast_options::blast_fill_lookup_table_options, oracle_blast_options__BLAST_FillLookupTableOptions, (_, _, _, _, _))(lo, eBlastTypePsiBlast, 0, 11. * scale, 3);
+        let mut lut: *mut BlastAaLookupTable = null_mut();
+        f!(side, blast_aalookup::blast_aa_lookup_table_new, oracle_blast_aalookup__BlastAaLookupTableNew, (_, _))(lo, &mut lut);
+        (*lut).use_pssm = 1;
+        let (mut offsets, mut pssm, mut freq, mut karlin) = (vec![0i32], vec![], vec![], vec![]);
+        for (k, d) in domains.iter().enumerate() {
+            let (blk, info) = setup_queries(side, eBlastTypePsiBlast, std::slice::from_ref(d));
+            let mut so = null_mut();
+            f!(side, blast_options::blast_scoring_options_new, oracle_blast_options__BlastScoringOptionsNew, (_, _))(eBlastTypePsiBlast, &mut so);
+            let (mut sbp, mut msg) = (null_mut(), null_mut());
+            let st = f!(side, blast_setup::blast_setup_score_blk_init, oracle_blast_setup__BlastSetup_ScoreBlkInit, (_, _, _, _, _, _, _, _))(blk, info, so, eBlastTypePsiBlast, &mut sbp, 1.0, &mut msg, None);
+            assert_eq!(st, 0);
+            let p = profile(side, d, 77 + k as u64, 12, From::Msa, sbp, opt);
+            karlin.push(p.kappa);
+            let mut rows: Vec<Vec<i32>> = p.pssm.clone();
+            rows.push(vec![-BLAST_SCORE_MAX; 28]);
+            let mut ptrs: Vec<*mut i32> = rows.iter_mut().map(|r| r.as_mut_ptr()).collect();
+            let mut loc = null_mut();
+            f!(side, blast_filter::blast_seq_loc_new, oracle_blast_filter__BlastSeqLocNew, (_, _, _))(&mut loc, 0, d.len() as i32 - 1);
+            f!(side, blast_aalookup::blast_aa_lookup_index_query, oracle_blast_aalookup__BlastAaLookupIndexQuery, (_, _, _, _, _))(lut, ptrs.as_mut_ptr(), null_mut(), loc, *offsets.last().unwrap());
+            f!(side, blast_filter::blast_seq_loc_free, oracle_blast_filter__BlastSeqLocFree, (_))(loc);
+            pssm.extend(rows.concat());
+            for r in &p.ratios { freq.extend(r.iter().map(|&v| (v * 1e9).round() as i32)) }
+            freq.extend([0; 28]);
+            offsets.push(offsets.last().unwrap() + d.len() as i32 + 1);
+            f!(side, blast_stat::blast_score_blk_free, oracle_blast_stat__BlastScoreBlkFree, (_))(sbp);
+            f!(side, blast_options::blast_scoring_options_free, oracle_blast_options__BlastScoringOptionsFree, (_))(so);
+            f!(side, blast_util::blast_sequence_blk_free, oracle_blast_util__BlastSequenceBlkFree, (_))(blk);
+            f!(side, blast_query_info::blast_query_info_free, oracle_blast_query_info__BlastQueryInfoFree, (_))(info);
+        }
+        f!(side, blast_aalookup::blast_aa_lookup_finalize, oracle_blast_aalookup__BlastAaLookupFinalize, (_, _))(lut, eBackbone);
+        // The legacy layout: hits point at the end of the word, holes in the overflow array closed.
+        let cells = std::slice::from_raw_parts((*lut).thick_backbone as *const [i32; 4], (*lut).backbone_size as usize);
+        let over = (*lut).overflow as *const i32;
+        let (mut backbone, mut overflow) = (vec![], vec![]);
+        for c in cells {
+            let mut c = *c;
+            if c[0] > 3 {
+                let at = c[1] as usize;
+                c[1] = *over.add(at) + 2;
+                c[2] = overflow.len() as i32 * 4;
+                for i in 1..c[0] as usize { overflow.push(*over.add(at + i) + 2) }
+            } else { for i in 0..c[0] as usize { c[1 + i] += 2 } }
+            backbone.extend(c);
+        }
+        backbone.resize((32768 + 1) * 4, 0);
+        let h = size_of::<BlastRPSLookupFileHeader>() / 4;
+        let mut lookup = vec![0i32; h];
+        lookup[0] = RPS_MAGIC_NUM_28 as i32;
+        lookup[h - 2] = 4 * h as i32;
+        lookup[h - 1] = 4 * (h + backbone.len() + overflow.len()) as i32;
+        lookup.extend(backbone);
+        lookup.extend(overflow);
+        let head = [vec![RPS_MAGIC_NUM_28 as i32, n as i32], offsets].concat();
+        f!(side, blast_aalookup::blast_aa_lookup_table_destruct, oracle_blast_aalookup__BlastAaLookupTableDestruct, (_))(lut);
+        f!(side, blast_options::lookup_table_options_free, oracle_blast_options__LookupTableOptionsFree, (_))(lo);
+        f!(side, blast_options::psi_blast_options_free, oracle_blast_options__PSIBlastOptionsFree, (_))(opt);
+        let mut r = Box::new(Rps { info: std::mem::zeroed(), lookup, pssm: [head.clone(), pssm].concat(), freq: [head, freq].concat(), karlin });
+        r.info.lookup_header = r.lookup.as_mut_ptr().cast();
+        r.info.profile_header = r.pssm.as_mut_ptr().cast();
+        r.info.freq_ratios_header = r.freq.as_mut_ptr().cast();
+        let a = &mut r.info.aux_info;
+        a.orig_score_matrix = c"BLOSUM62".as_ptr().cast_mut();
+        (a.gap_open_penalty, a.gap_extend_penalty, a.scale_factor) = (11, 1, scale);
+        a.karlin_k = r.karlin.as_mut_ptr();
+        r
+    }
+}
+
+pub unsafe fn show_mapping(o: &mut String, r: *mut BlastMappingResults) {
+    unsafe {
+        for q in 0..(*r).num_queries as usize {
+            let mut c = *(*r).chain_array.add(q);
+            writeln!(o, "read {q}").unwrap();
+            while !c.is_null() {
+                let x = &*c;
+                writeln!(o, " chain ctx {} oid {} score {} count {} conf {} adapter {} polyA {} pair {}", x.context, x.oid, x.score, x.count, x.pair_conf, x.adapter, x.poly_a, if x.pair.is_null() { -1 } else { (*x.pair).score }).unwrap();
+                let mut h = x.hsps;
+                while !h.is_null() {
+                    show_hsp(o, (*h).hsp);
+                    let i = (*(*h).hsp).map_info;
+                    if !i.is_null() {
+                        let i = &*i;
+                        write!(o, "    edges {} {} flags {}", i.left_edge, i.right_edge, i.flags).unwrap();
+                        if !i.edits.is_null() { for k in 0..(*i.edits).num_edits as usize { let e = &*(*i.edits).edits.add(k); write!(o, " {}:{}>{}", e.query_pos, e.query_base, e.subject_base).unwrap() } }
+                        if !i.subject_overhangs.is_null() {
+                            let v = &*i.subject_overhangs;
+                            for (p, n) in [(v.left, v.left_len), (v.right, v.right_len)] { write!(o, " {:?}", if p.is_null() { &[][..] } else { std::slice::from_raw_parts(p, n as usize) }).unwrap() }
+                        }
+                        o.push('\n');
+                    }
+                    h = (*h).next;
+                }
+                c = x.next;
+            }
+        }
+    }
+}

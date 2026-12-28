@@ -33,7 +33,7 @@ fn data(seed: u64, protein_q: bool, protein_db: bool, big: bool) -> (Vec<Vec<u8>
 fn run(program: EBlastProgramType, big: bool, cases: &[(&str, &'static str, Tune)]) {
     for (i, &(name, filter, tune)) in cases.iter().enumerate() {
         let (queries, db) = data(100 * program as u64 + i as u64 + 1, program & 1 != 0, program & 2 != 0, big);
-        let o = compare(name, &Spec { program, queries, db, filter, tune });
+        let o = compare(name, &Spec::new(program, queries, db, filter, tune));
         // Both sides agreed; a search without alignments would prove little.
         let (hits, gaps) = (o.matches("  hsp ").count(), o.lines().filter(|l| l.starts_with("  hsp") && (l.contains(" 0x") || l.contains(" 6x"))).count());
         println!("  {name}: {hits} alignments, {gaps} with gaps");

@@ -1084,7 +1084,7 @@ pub unsafe extern "C" fn s_rps_gap_align_data_prepare(
         eBlastTypeRpsBlast,
     );
 
-    num_pssm_rows = (*profile_header).start_offsets[num_profiles as usize];
+    num_pssm_rows = *(&raw const (*profile_header).start_offsets).cast::<i32>().offset(num_profiles as isize);
     rps_pssm = malloc((num_pssm_rows + 1) as usize * size_of::<*mut i32>()).cast();
     pssm_start =
         (&raw mut (*profile_header).start_offsets).cast::<i32>().offset(num_profiles as isize).add(1);

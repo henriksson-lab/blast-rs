@@ -121,7 +121,8 @@ for i, r in enumerate(rows):
 
     for (a, t), c in zip(ps, cps):
         if c:
-            add(a, c, t, rv, cv)
+            if a + '?' not in exclude.get(r['c_name'], ()):          # `name?`: not even whether it is null
+                add(a, c, t, rv, cv)
             ptr(a, c, t)
     rr, cr = [], []
     if ret and ret != '!':

@@ -926,7 +926,7 @@ pub unsafe extern "C" fn jumper_extend_right_compressed(
 
     while cp < cpmax && cq < cqmax && num_mismatches < max_mismatches {
         if cq & 3 == 0 && cp < cpmax4 && cq < cqmax4 {
-            if *table.add(*subject.offset((cq / 4) as isize) as usize) == *cp.cast_mut().cast::<u32>() {
+            if *table.add(*subject.offset((cq / 4) as isize) as usize) == cp.cast::<u32>().read_unaligned() {
                 cp = cp.add(4);
                 cq += 4;
                 new_matches += 4;
@@ -1118,7 +1118,7 @@ pub unsafe extern "C" fn jumper_extend_right_compressed_with_traceback(
 
     while cp < cpmax && cq < cqmax && num_mismatches < max_mismatches {
         if cq & 3 == 0 && cp < cpmax4 && cq < cqmax4 {
-            if *table.add(*subject.offset((cq / 4) as isize) as usize) == *cp.cast_mut().cast::<u32>() {
+            if *table.add(*subject.offset((cq / 4) as isize) as usize) == cp.cast::<u32>().read_unaligned() {
                 cp = cp.add(4);
                 cq += 4;
                 new_matches += 4;
@@ -1352,7 +1352,7 @@ pub unsafe extern "C" fn jumper_extend_right_compressed_with_traceback_optimal(
 
     while cp < cpmax && cq < cqmax && num_mismatches < max_mismatches {
         if cq & 3 == 0 && cp < cpmax4 && cq < cqmax4 {
-            if *table.add(*subject.offset((cq / 4) as isize) as usize) == *cp.cast_mut().cast::<u32>() {
+            if *table.add(*subject.offset((cq / 4) as isize) as usize) == cp.cast::<u32>().read_unaligned() {
                 cp = cp.add(4);
                 cq += 4;
                 new_matches += 4;
@@ -1994,7 +1994,7 @@ pub unsafe extern "C" fn jumper_extend_left_compressed(
 
     while cp >= cpmin && cq >= cqmin && num_mismatches < max_mismatches {
         if cq & 3 == 3 && cp >= cpmin4 && cq >= cqmin4 {
-            if *table.add(*subject.offset((cq / 4) as isize) as usize) == *cp.sub(3).cast_mut().cast::<u32>()
+            if *table.add(*subject.offset((cq / 4) as isize) as usize) == cp.sub(3).cast::<u32>().read_unaligned()
             {
                 cp = cp.sub(4);
                 cq -= 4;
@@ -2168,7 +2168,7 @@ pub unsafe extern "C" fn jumper_extend_left_compressed_with_traceback(
 
     while cp >= cpmin && cq >= cqmin && num_mismatches < max_mismatches {
         if cq & 3 == 3 && cp >= cpmin4 && cq >= cqmin4 {
-            if *table.add(*subject.offset((cq / 4) as isize) as usize) == *cp.sub(3).cast_mut().cast::<u32>()
+            if *table.add(*subject.offset((cq / 4) as isize) as usize) == cp.sub(3).cast::<u32>().read_unaligned()
             {
                 cp = cp.sub(4);
                 cq -= 4;
@@ -2384,7 +2384,7 @@ pub unsafe extern "C" fn jumper_extend_left_compressed_with_traceback_optimal(
 
     while cp >= cpmin && cq >= cqmin && num_mismatches < max_mismatches {
         if cq & 3 == 3 && cp >= cpmin4 && cq >= cqmin4 {
-            if *table.add(*subject.offset((cq / 4) as isize) as usize) == *cp.sub(3).cast_mut().cast::<u32>()
+            if *table.add(*subject.offset((cq / 4) as isize) as usize) == cp.sub(3).cast::<u32>().read_unaligned()
             {
                 cp = cp.sub(4);
                 cq -= 4;
@@ -3314,8 +3314,8 @@ pub unsafe extern "C" fn s_compare_offset_pairs_by_diag_query(a: *const c_void, 
     let first: *mut BlastOffsetPair = a.cast_mut().cast();
     let second: *mut BlastOffsetPair = b.cast_mut().cast();
 
-    let first_diag: i32 = ((*first).qs_offsets.s_off - (*first).qs_offsets.q_off) as i32;
-    let second_diag: i32 = ((*second).qs_offsets.s_off - (*second).qs_offsets.q_off) as i32;
+    let first_diag: i32 = ((*first).qs_offsets.s_off.wrapping_sub((*first).qs_offsets.q_off)) as i32;
+    let second_diag: i32 = ((*second).qs_offsets.s_off.wrapping_sub((*second).qs_offsets.q_off)) as i32;
 
     if first_diag < second_diag {
         return -1;

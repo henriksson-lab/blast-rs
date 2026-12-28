@@ -1923,7 +1923,7 @@ pub unsafe extern "C" fn fnv_hash(seq: *mut u8, mask: u32) -> u32 {
     hash = fnv_offset_basis;
     i = 0;
     while i < 4 {
-        hash *= fnv_prime;
+        hash = hash.wrapping_mul(fnv_prime);
         hash ^= *seq.offset(i as isize) as u32;
         i += 1;
     }
@@ -2011,7 +2011,7 @@ pub unsafe extern "C" fn s_popcount(mut v: u32) -> u32 {
     v = v - (v >> 1 & 0x55555555);
     v = (v & 0x33333333) + (v >> 2 & 0x33333333);
     v = v + (v >> 4) & 0xF0F0F0F;
-    v = v * 0x1010101;
+    v = v.wrapping_mul(0x1010101);
 
     return v >> 24; // count
 }
@@ -2117,7 +2117,7 @@ pub unsafe extern "C" fn blast_sparse_uint1_array_get_index(
 
     /* add number of bits set up to bit number in the cell */
     bit_count = (bit_count as u32
-        + s_popcount(*(*array).bitfield.offset(idx as isize) & ((1i32 << bit_number) - 1) as u32))
+        + s_popcount(*(*array).bitfield.offset(idx as isize) & (1i32 << bit_number).wrapping_sub(1) as u32))
         as i32;
     bit_count += 1;
 

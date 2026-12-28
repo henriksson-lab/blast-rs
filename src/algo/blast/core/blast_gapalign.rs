@@ -4866,7 +4866,7 @@ pub unsafe extern "C" fn s_blast_prot_gapped_alignment(
                 );
             } else {
                 score_right = blast_semi_gapped_align(
-                    query.add((*init_hsp).offsets.qs_offsets.q_off as usize),
+                    query.wrapping_add((*init_hsp).offsets.qs_offsets.q_off as usize),
                     subject.add((*init_hsp).offsets.qs_offsets.s_off as usize),
                     query_length - q_length,
                     subject_length - s_length,

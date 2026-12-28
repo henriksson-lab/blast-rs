@@ -1690,7 +1690,7 @@ pub unsafe extern "C" fn _psi_compute_sequence_weights(
         }
         last_calc_pos = pos;
 
-        if last_calc_pos != pos - 1 || dynamic_uint4_array_are_equal(aligned_seqs, prev_pos_aligned_seqs) == 0
+        if last_calc_pos != pos.wrapping_sub(1) || dynamic_uint4_array_are_equal(aligned_seqs, prev_pos_aligned_seqs) == 0
         {
             memset(
                 (*seq_weights).norm_seq_weights.cast(),
