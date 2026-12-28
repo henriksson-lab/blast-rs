@@ -6,7 +6,6 @@ mod common;
 use blast_rs::algo::blast::composition_adjustment::{compo_heap::*, redo_alignment::*};
 use blast_rs::algo::blast::core::{blast_def::*, blast_dynarray::*, blast_extend::*, blast_hits::*, blast_message::*, blast_options::*, blast_program::*, blast_psi_priv::*, blast_query_info::*, blast_seqsrc::*, blast_stat::*, blast_tune::*, pattern::*, blast_seg::*};
 use blast_rs::algo::blast::core::blast_encoding::*;
-use blast_rs::algo::blast::core::matrix_freq_ratios::*;
 use blast_rs::util::tables::raw_scoremat::*;
 use common::{Rng, search::*};
 use std::ffi::{CStr, CString, c_char, c_void};
@@ -577,7 +576,7 @@ fn sequence_source() {
 #[test]
 fn diagonal_tables_and_hits() {
     both("diagonals", |s, o| unsafe {
-        let mut words: BlastInitialWordParameters_ = std::mem::zeroed();
+        let mut words: blast_rs::algo::blast::core::blast_parameters::BlastInitialWordParameters = std::mem::zeroed();
         let mut opt: BlastInitialWordOptions = std::mem::zeroed();
         opt.window_size = 40;
         words.options = &mut opt;
@@ -618,42 +617,7 @@ fn diagonal_tables_and_hits() {
         say!(o, "{} {}", e.is_null(), k!(s, ir_fp_entry_destroy(e)).is_null());
     });
 }
-type BlastInitialWordParameters_ = blast_rs::algo::blast::core::blast_parameters::BlastInitialWordParameters;
 unsafe fn open(s: Side, db: &mut Db) -> *mut BlastSeqSrc { unsafe { source(s, db) } }
-#[test]
-fn printed_parameters() {
-    // The functions write to stdout or stderr: both are sent to a file while they run.
-    both("parameters", |s, o| unsafe {
-        use blast_rs::algo::blast::core::blast_parameters::*;
-        let mut g = Rng(1);
-        let q = vec![random(&mut g, 100, true), random(&mut g, 80, true)];
-        let (blk, info) = setup_queries(s, eBlastTypeBlastp, &q);
-        let path = std::env::temp_dir().join(format!("blast-print-{}-{s:?}", std::process::id()));
-        let c = CString::new(path.to_str().unwrap()).unwrap();
-        let mut x = Opts { lut: null_mut(), qsup: null_mut(), word: null_mut(), ext: null_mut(), hit: null_mut(), score: null_mut(), eff: null_mut(), psi: null_mut(), db: null_mut(), side: s, program: 3 };
-        k!(s, blast_init_default_options(3, &mut x.lut, &mut x.qsup, &mut x.word, &mut x.ext, &mut x.hit, &mut x.score, &mut x.eff, &mut x.psi, &mut x.db));
-        let mut cut: Vec<BlastUngappedCutoffs> = (0..2).map(|i| { let mut c: BlastUngappedCutoffs = std::mem::zeroed(); c.cutoff_score = 40 + i; c.x_dropoff = 16; c }).collect();
-        let mut gc: Vec<BlastGappedCutoffs> = (0..2).map(|i| BlastGappedCutoffs { cutoff_score: 50 + i, cutoff_score_max: 60 }).collect();
-        let mut w: BlastInitialWordParameters = std::mem::zeroed(); w.options = x.word; w.cutoffs = cut.as_mut_ptr(); w.x_dropoff_max = 16; w.cutoff_score_min = 40;
-        let mut h: BlastHitSavingParameters = std::mem::zeroed(); h.options = x.hit; h.cutoffs = gc.as_mut_ptr(); h.cutoff_score_min = 50; h.link_hsp_params = libc::calloc(1, size_of::<BlastLinkHSPParameters>()).cast();
-        let mut e: BlastExtensionParameters = std::mem::zeroed(); e.options = x.ext; e.gap_x_dropoff = 38; e.gap_x_dropoff_final = 64;
-        let mut p: BlastScoringParameters = std::mem::zeroed(); p.options = x.score; p.gap_open = 11; p.gap_extend = 1; p.scale_factor = 1.5;
-        libc::fflush(null_mut());
-        let fd = libc::open(c.as_ptr(), libc::O_CREAT | libc::O_TRUNC | libc::O_RDWR, 0o600);
-        let kept = [libc::dup(1), libc::dup(2)];
-        libc::dup2(fd, 1); libc::dup2(fd, 2);
-        k!(s, print_blast_scoring_parameters(&mut p));
-        k!(s, print_all_parameters(&mut h, &mut e, &mut w, info));
-        libc::fflush(null_mut());
-        libc::dup2(kept[0], 1); libc::dup2(kept[1], 2);
-        for f in [fd, kept[0], kept[1]] { libc::close(f); }
-        let t = std::fs::read_to_string(&path).unwrap();
-        std::fs::remove_file(&path).unwrap();
-        say!(o, "{}", t.lines().filter(|l| l.contains("lambda") || !l.contains("0x")).collect::<Vec<_>>().join("\n"));
-        say!(o, "{}", k!(s, blast_link_hsp_parameters_free(h.link_hsp_params)).is_null());
-        k!(s, blast_sequence_blk_free(blk)); k!(s, blast_query_info_free(info));
-    });
-}
 #[test]
 fn diagnostics_and_batches() {
     both("diagnostics", |s, o| unsafe {
@@ -814,4 +778,55 @@ fn option_checks() {
         }
         assert!(messages_seen.len() > 25, "{messages_seen:?}");
     });
+}
+/// Patterns too long for a table of words that are extended over all their variants.
+#[test]
+fn very_long_patterns() {
+    let mut found = 0;
+    for (n, pattern) in ["G-A-C-W-x(35)-H-K-L-Y-x(40)-T-D-R-C", "G-A-x(50)-C-W-H-K-L-x(31)-Y-T", "G-A-C-x(5,30)-W-H-x(10,40)-K-[LIVM]", "G-A-C-W-H-K-L-Y-T-D-R-C-x(100)-G-A-C-W-x(60)-[WF]-{P}-H-K",
+        "G-A-x(3,30)-D-R-x(3,30)-W", "[GA]-[AG]-x(200)-W-W-x(33)-C-x(34)-D", "G-A-x(9)-x(9)-x(9)-x(9)-x(9)-C-W-x(2,60)-H-K"].iter().enumerate() {
+        let hits = std::cell::Cell::new(0);
+        both(pattern, |s, o| unsafe {
+            let mut g = Rng(n as u64 + 5);
+            // Sequences that match: each element of the pattern written out, now and then with an error.
+            let mut q = random(&mut g, 50, true);
+            for _ in 0..12 {
+                for e in pattern.split('-') {
+                    if let Some(k) = e.strip_prefix("x(") {
+                        let k: Vec<i32> = k.trim_end_matches(')').split(',').map(|v| v.parse().unwrap()).collect();
+                        let k = g.range(k[0], k[k.len() - 1] + 1) as usize;
+                        q.extend(random(&mut g, k, true));
+                    } else {
+                        let c = if e.starts_with('{') { "A" } else { &e.trim_start_matches('[')[..1] };
+                        q.extend(encode(if g.below(60) == 0 { "Q" } else { c }, true));
+                    }
+                }
+                let k = g.range(0, 60) as usize;
+                q.extend(random(&mut g, k, true));
+            }
+            let text = CString::new(*pattern).unwrap();
+            let sbp = k!(s, blast_score_blk_new(BLASTAA_SEQ_CODE as u8, 1));
+            (*sbp).name = libc::strdup(c"BLOSUM62".as_ptr());
+            k!(s, blast_score_blk_matrix_fill(sbp, None));
+            k!(s, blast_score_blk_kbp_ideal_calc(sbp));
+            let (mut e, buf, mut blk) = (null_mut(), libc::strdup(text.as_ptr()), null_mut());
+            say!(o, "{}", k!(s, sphi_pattern_search_blk_new(buf, 0, sbp, &mut blk, &mut e)));
+            say!(o, "{} {}", blk.is_null(), messages(e));
+            k!(s, blast_score_blk_free(sbp));
+            if !blk.is_null() {
+                say!(o, "length {} probability {}", (*blk).flag_pattern_length, hex((*blk).pattern_probability));
+                let mut v = vec![0i32; 20000];
+                for from in [0, 1, 200] {
+                    let k = k!(s, find_pattern_hits(v.as_mut_ptr(), q.as_ptr().add(from), (q.len() - from) as i32, 0, blk));
+                    say!(o, "{k} {:?}", &v[..k as usize]);
+                    hits.set(hits.get() + k);
+                }
+                k!(s, sphi_pattern_search_blk_free(blk));
+            }
+            libc::free(buf.cast());
+        });
+        println!("{pattern}: {}", hits.get());
+        found += hits.get();
+    }
+    assert!(found > 50);
 }

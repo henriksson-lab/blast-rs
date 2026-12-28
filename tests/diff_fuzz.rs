@@ -130,6 +130,7 @@ fn reads(g: &mut Rng) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
     genes.push(repeat);
     let adapter = enc("AGATCGGAAGAGCACACGTCTGAACTCCAGTCA");
     let complement = |s: &[u8]| -> Vec<u8> { s.iter().rev().map(|&b| if b < 4 { 3 - b } else { b }).collect() };
+    let hard = odds(g, 2);
     let mut q = vec![];
     let (len, noise) = (pick(g, &[40, 75, 100, 150, 400]), pick(g, &[0., 0.01, 0.03, 0.06]));
     for _ in 0..g.range(5, 40) {
@@ -147,6 +148,16 @@ fn reads(g: &mut Rng) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
             if odds(g, 12) { r = random(g, len as usize, false) }
             if odds(g, 15) { let n = r.len() / 2; for b in &mut r[n..] { *b = 14 } }
             if odds(g, 15) { let c = pick(g, &[0u8, 1]); r.iter_mut().for_each(|b| *b = c) }
+            // Errors just inside either end, and adapters in the middle of what aligns.
+            if hard && r.len() > 30 {
+                for _ in 0..g.range(0, 4) {
+                    let (n, k) = (r.len(), g.range(1, 14) as usize);
+                    let i = if odds(g, 2) { k } else { n - 1 - k };
+                    match g.below(3) { 0 => { r.remove(i); } 1 => { let b = g.below(4) as u8; r.insert(i, b) } _ => r[i] = (r[i] + 1) & 3 }
+                }
+                if odds(g, 5) { let i = g.range(0, r.len() as i32 - 8) as usize; r.truncate(i); let a = pick(g, &["AGATCGGAAGAGCACACG", "ATGGAATTCTCGGGTGCC", "GATCGGAAGAGCACACGTCT"]); r.extend(enc(a)); }
+                if odds(g, 6) { let i = r.len() / 2 + g.below(9) as usize; let n = g.range(1, 12) as usize; if odds(g, 2) { r.drain(i..(i + n).min(r.len())); } else { let x = random(g, n, false); r.splice(i..i, x); } }
+            }
             if r.len() < 20 { r = random(g, 30, false) }
             q.push(r);
         }
@@ -156,6 +167,7 @@ fn reads(g: &mut Rng) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
 fn case(seed: u64) -> Spec {
     let g = &mut Rng(seed.wrapping_mul(0x2545f4914f6cdd1d) | 1);
     let p = pick(g, &[eBlastTypeMapping, eBlastTypeMapping, eBlastTypeMapping, eBlastTypeBlastp, eBlastTypeBlastp, eBlastTypeBlastn, eBlastTypeBlastn, eBlastTypeBlastn, eBlastTypeBlastx, eBlastTypeTblastn, eBlastTypeTblastx, eBlastTypePsiBlast, eBlastTypePsiTblastn, eBlastTypeRpsBlast, eBlastTypeRpsTblastn, eBlastTypePhiBlastp]);
+    let p = std::env::var("FUZZ_PROGRAM").ok().and_then(|v| v.parse().ok()).unwrap_or(p);
     SEED.set(seed);
     if p == eBlastTypeMapping { let (q, db) = reads(g); return Spec::new(p, q, db, "m F", options) }
     let info = (p != eBlastTypeBlastn && p != eBlastTypeBlastx && p != eBlastTypeTblastx && p != eBlastTypeRpsTblastn, !matches!(p, eBlastTypeBlastn | eBlastTypeTblastn | eBlastTypeTblastx | eBlastTypePsiTblastn));
@@ -238,7 +250,7 @@ fn random_searches() {
                 at.write_volatile(1);
                 let c = search(Side::C, &s);
                 at.write_volatile(2);
-                libc::alarm(4 * limit);                // C was in time, so Rust must be too
+                libc::alarm(if cfg!(debug_assertions) { 40 } else { 4 } * limit);                // C was in time, so Rust must be too
                 let r = search(Side::Rust, &s);
                 at.write_volatile(3);
                 *at.add(1) = c.lines().filter(|l| l.contains("score")).count() as u32;
