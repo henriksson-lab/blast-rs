@@ -4988,7 +4988,7 @@ pub unsafe extern "C" fn s_blast_oof_traceback_to_gap_edit_script(
                 gap_prelim_edit_block_add(tmp_prelim_tback, (*new_script).op_type, (*new_script).num);
             } else {
                 /* merge with the first letter of new_script */
-                last_op += (*new_script).op_type - eGapAlignSub;
+                last_op = last_op.wrapping_add((*new_script).op_type.wrapping_sub(eGapAlignSub));
                 gap_prelim_edit_block_add(tmp_prelim_tback, last_op, 1);
 
                 /* borrow one letter from new_script to complete the

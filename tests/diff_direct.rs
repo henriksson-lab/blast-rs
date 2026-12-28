@@ -784,7 +784,7 @@ fn option_checks() {
 fn very_long_patterns() {
     let mut found = 0;
     for (n, pattern) in ["G-A-C-W-x(35)-H-K-L-Y-x(40)-T-D-R-C", "G-A-x(50)-C-W-H-K-L-x(31)-Y-T", "G-A-C-x(5,30)-W-H-x(10,40)-K-[LIVM]", "G-A-C-W-H-K-L-Y-T-D-R-C-x(100)-G-A-C-W-x(60)-[WF]-{P}-H-K",
-        "G-A-x(3,30)-D-R-x(3,30)-W", "[GA]-[AG]-x(200)-W-W-x(33)-C-x(34)-D", "G-A-x(9)-x(9)-x(9)-x(9)-x(9)-C-W-x(2,60)-H-K"].iter().enumerate() {
+        "G-A-x(3,30)-D-R-x(3,30)-W", "G-A-x(3,30)-G-A-C-W-H-K-L-Y-x(3,30)-D-R", "D-R-x(2,40)-G-A-x(5,30)-W-W-C-H-K-L-Y-x(35)-C-D", "[GA]-[AG]-x(200)-W-W-x(33)-C-x(34)-D", "G-A-x(9)-x(9)-x(9)-x(9)-x(9)-C-W-x(2,60)-H-K"].iter().enumerate() {
         let hits = std::cell::Cell::new(0);
         both(pattern, |s, o| unsafe {
             let mut g = Rng(n as u64 + 5);

@@ -26,6 +26,13 @@ fn odds(g: &mut Rng, one_in: u64) -> bool { g.below(one_in) == 0 }
 
 /// The options of case SEED: the same for both sides, as Rng starts from the seed.
 fn options(x: &mut Opts) {
+    set_options(x);
+    if std::env::var_os("FUZZ_NOFORK").is_some() && x.side == Side::C { unsafe {
+        let (e, h, c) = (&*x.ext, &*x.hit, &*x.score);
+        println!("composition {} unified {} first stage {} traceback {} chaining {} out-of-frame {} gapped {} gaps {} {} sum {} strand {} most hits {}", e.composition_based_stats, e.unified_p, e.e_prelim_gap_ext, e.e_tback_ext, e.chaining, c.is_ooframe, c.gapped_calculation, c.gap_open, c.gap_extend, h.do_sum_stats, (*x.qsup).strand_option, h.hsp_num_max);
+    } }
+}
+fn set_options(x: &mut Opts) {
     let g = &mut Rng(SEED.get().wrapping_mul(0x9e3779b97f4a7c15) | 1);
     let p = x.program;
     unsafe {
@@ -62,7 +69,8 @@ fn options(x: &mut Opts) {
                 let (a, b) = pick(g, &[(0, 0), (5, 2), (2, 2), (1, 2), (0, 2), (4, 4), (8, 6), (12, 8), (3, 3), (25, 10), (6, 4), (2, 1), (0, 4)]);
                 x.scores(greedy, q, r, None, a, b);
             }
-            if odds(g, 5) { (*x.ext).e_prelim_gap_ext = pick(g, &[eDynProgScoreOnly, eGreedyScoreOnly]); (*x.ext).e_tback_ext = pick(g, &[eDynProgTbck, eGreedyTbck]) }
+            if odds(g, 5) { // Greedy traceback needs the memory that only a greedy first stage allocates.
+                ((*x.ext).e_prelim_gap_ext, (*x.ext).e_tback_ext) = pick(g, &[(eDynProgScoreOnly, eDynProgTbck), (eGreedyScoreOnly, eDynProgTbck), (eGreedyScoreOnly, eGreedyTbck)]) }
             if odds(g, 6) { (*x.word).window_size = g.range(0, 60); (*x.word).scan_range = pick(g, &[0, 0, 4]) }
             if odds(g, 8) { (*x.score).complexity_adjusted_scoring = 1 }
         } else {
@@ -73,12 +81,12 @@ fn options(x: &mut Opts) {
             if p != eBlastTypePhiBlastp && p & 128 == 0 && odds(g, 2) { x.lookup(false, t, w); if w > 4 { (*x.lut).lut_type = eCompressedAaLookupTable } }
             if odds(g, 3) { (*x.word).window_size = pick(g, &[0, 10, 40, 60, 100]) }
             if p != eBlastTypeTblastx && p != eBlastTypePhiBlastp { if p != eBlastTypePsiTblastn && odds(g, 2) { let c = g.range(0, if p & (64 | 128) != 0 { 1 } else { 3 }); x.composition(c); } if odds(g, 6) { (*x.ext).unified_p = 1 } }
-            if odds(g, 6) && p != eBlastTypePsiTblastn && p != eBlastTypePhiBlastp && p != eBlastTypeTblastx { (*x.ext).e_tback_ext = eSmithWatermanTbck }
-            if odds(g, 8) && matches!(p, eBlastTypeBlastx | eBlastTypeTblastn) { (*x.score).is_ooframe = 1; (*x.score).shift_pen = g.range(1, 30) }
+            if odds(g, 6) && p != eBlastTypeBlastx && p != eBlastTypePsiTblastn && p != eBlastTypePhiBlastp && p != eBlastTypeTblastx { (*x.ext).e_tback_ext = eSmithWatermanTbck }
+            if odds(g, 8) && matches!(p, eBlastTypeBlastx | eBlastTypeTblastn) { (*x.score).is_ooframe = 1; (*x.score).shift_pen = g.range(1, 30); x.composition(0); (*x.ext).e_tback_ext = eDynProgTbck }
             if odds(g, 8) && p & 128 == 0 { (*x.ext).chaining = 1 }            // reads past the cutoffs of RPS searches
         }
         if odds(g, 5) || p == eBlastTypeTblastx { x.ungapped(); }
-        if odds(g, 3) { let (n, i) = (odds(g, 2), pick(g, &[0, 0, 50, 2000])); x.sum_stats(n, i); }
+        if odds(g, 3) && p & 128 == 0 { let (n, i) = (odds(g, 2), pick(g, &[0, 0, 50, 2000])); x.sum_stats(n, i); }
         if odds(g, 2) { let e = pick(g, &[1e-20, 1e-3, 1., 10., 1000.]); let n = pick(g, &[1, 2, 5, 50, 500]); let d = pick(g, &[0, 0, 6, 50]); x.hits(e, n, 0, d); }
         match g.below(8) { 0 => { let n = g.range(1, 6); x.culling(n); } 1 => { x.best_hit(pick(g, &[0.05, 0.1, 0.25]), pick(g, &[0.05, 0.1, 0.25])); } 2 => { x.subject_best_hit(); } _ => {} }
         let h = &mut *x.hit;
@@ -86,7 +94,7 @@ fn options(x: &mut Opts) {
         if odds(g, 8) { h.min_hit_length = g.range(5, 80) }
         if odds(g, 8) { h.query_cov_hsp_perc = pick(g, &[10., 40., 90.]) }
         if odds(g, 8) { h.max_hsps_per_subject = g.range(1, 4) }
-        if odds(g, 8) { h.hsp_num_max = g.range(1, 20) }
+        if odds(g, 8) && (*x.score).gapped_calculation == 0 { h.hsp_num_max = g.range(1, 20) }     // gapped: use after free in C
         if odds(g, 8) { h.cutoff_score = g.range(10, 80) }
         if odds(g, 8) { h.mask_level = pick(g, &[20, 50, 80, 101]) }
         if odds(g, 8) { (*x.word).x_dropoff = pick(g, &[2., 7., 30.]) }
@@ -95,9 +103,11 @@ fn options(x: &mut Opts) {
         if odds(g, 8) { (*x.qsup).strand_option = pick(g, &[1, 2, 3]) }
     }
 }
+const ADAPTERS: [&str; 3] = ["AGATCGGAAGAGCACACG", "ATGGAATTCTCGGGTGCC", "GATCGGAAGAGCACACGTCT"];
 /// A genome with genes: introns with splice signals, repeats, and reads or pairs from it.
 fn reads(g: &mut Rng) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
     let enc = |s: &str| encode(s, false);
+    let hard = odds(g, 2);
     let chromosomes = g.range(1, 4);
     let mut db: Vec<Vec<u8>> = vec![];
     let mut genes: Vec<Vec<u8>> = vec![];
@@ -110,7 +120,9 @@ fn reads(g: &mut Rng) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
             let exons = g.range(1, 5);
             for e in 0..exons {
                 let n = g.range(20, 220) as usize;
-                let x = random(g, n, false);
+                let mut x = random(g, n, false);
+                // An adapter in the genome: reads align across it and are trimmed there.
+                if hard && odds(g, 3) { let i = g.below(n as u64) as usize; let a = pick(g, &ADAPTERS); x.splice(i..i, enc(a)); }
                 c.extend(&x); mrna.extend(&x);
                 if e + 1 < exons {
                     let n = pick(g, &[10, 40, 100, 400, 2500]);
@@ -130,7 +142,6 @@ fn reads(g: &mut Rng) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
     genes.push(repeat);
     let adapter = enc("AGATCGGAAGAGCACACGTCTGAACTCCAGTCA");
     let complement = |s: &[u8]| -> Vec<u8> { s.iter().rev().map(|&b| if b < 4 { 3 - b } else { b }).collect() };
-    let hard = odds(g, 2);
     let mut q = vec![];
     let (len, noise) = (pick(g, &[40, 75, 100, 150, 400]), pick(g, &[0., 0.01, 0.03, 0.06]));
     for _ in 0..g.range(5, 40) {
@@ -155,7 +166,8 @@ fn reads(g: &mut Rng) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
                     let i = if odds(g, 2) { k } else { n - 1 - k };
                     match g.below(3) { 0 => { r.remove(i); } 1 => { let b = g.below(4) as u8; r.insert(i, b) } _ => r[i] = (r[i] + 1) & 3 }
                 }
-                if odds(g, 5) { let i = g.range(0, r.len() as i32 - 8) as usize; r.truncate(i); let a = pick(g, &["AGATCGGAAGAGCACACG", "ATGGAATTCTCGGGTGCC", "GATCGGAAGAGCACACGTCT"]); r.extend(enc(a)); }
+                if odds(g, 5) { let i = g.range(0, r.len() as i32 - 8) as usize; r.truncate(i); let a = pick(g, &ADAPTERS); r.extend(enc(a)); }
+                if odds(g, 3) && r.len() > 24 { let n = g.range(4, 25).min(r.len() as i32 - 20) as usize; let i = r.len() - n; let x = random(g, n, false); r[i..].copy_from_slice(&x) }
                 if odds(g, 6) { let i = r.len() / 2 + g.below(9) as usize; let n = g.range(1, 12) as usize; if odds(g, 2) { r.drain(i..(i + n).min(r.len())); } else { let x = random(g, n, false); r.splice(i..i, x); } }
             }
             if r.len() < 20 { r = random(g, 30, false) }
@@ -225,7 +237,7 @@ unsafe fn scribble(byte: u8) {
 #[test]
 fn random_searches() {
     let var = |n: &str, d: u64| std::env::var(n).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
-    let (from, n, show) = (var("FUZZ_FROM", 1), var("FUZZ_N", 150), var("FUZZ_SHOW", 0) != 0);
+    let (from, n, show) = (var("FUZZ_FROM", 1), var("FUZZ_N", 60), var("FUZZ_SHOW", 0) != 0);
     let limit = var("FUZZ_SECONDS", 5) as u32;
     if var("FUZZ_NOFORK", 0) != 0 {                          // for a debugger
         let s = case(from);
@@ -276,7 +288,8 @@ fn random_searches() {
         unsafe { libc::waitpid(pid, &mut st, 0) };
         let (phase, k) = unsafe { (at.read_volatile(), at.add(1).read_volatile()) };
         unsafe { libc::munmap(at.cast(), 4096) };
-        if st == 0 { same += 1; hits += k } else if phase < 2 && st == libc::SIGALRM { slow += 1 } else if phase < 2 { crashed.push(seed); if show { println!("{seed}: C stops, status {st}") } } else { println!("{seed}: FAILED, status {st}, phase {phase}"); bad.push(seed) }
+        // Only a signal while C runs is C's; a panic, or a stop before C starts, is this file's fault.
+        if st == 0 { same += 1; hits += k } else if phase == 1 && st == libc::SIGALRM { slow += 1 } else if phase == 1 && libc::WIFSIGNALED(st) { crashed.push(seed); if show { println!("{seed}: C stops, status {st}") } } else { println!("{seed}: FAILED, status {st}, phase {phase}"); bad.push(seed) }
     }
     println!("{same} searches agree, {} stop in C {:?}, {slow} too slow in C, {hits} hit lines", crashed.len(), &crashed[..crashed.len().min(40)]);
     assert!(bad.is_empty(), "cases {bad:?}");

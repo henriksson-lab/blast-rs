@@ -9,7 +9,7 @@ mkdir -p $copy/.cargo; rm -rf $logs; mkdir -p $logs
 printf '[build]\nrustflags = ["--cfg", "blast_trace", "--check-cfg", "cfg(blast_trace)"]\n' > $copy/.cargo/config.toml
 cd $copy || exit 1
 cargo test --release --no-run > $logs/build 2>&1 || { grep -A9 '^error' $logs/build; exit 1 }
-for t in search programs rare env direct direct_hits; do
+for t in search programs rare env direct direct_hits printed; do
   bin=$(sed -nE "s/.*tests\/diff_$t.rs \((target[^)]*)\).*/\1/p" $logs/build)
   [[ -x $bin ]] || { echo "no test program diff_$t"; exit 1 }
   $bin --list 2>/dev/null | sed -n "s/: test$//p" | while read n; do echo "$bin $n $logs/$t.$n"; done
