@@ -1,0 +1,268 @@
+//! Port of `include/algo/blast/core/blast_def.h` (NCBI BLAST+ 2.17.0).
+
+use core::ffi::{c_char, c_void};
+use crate::algo::blast::core::blast_program::EBlastProgramType;
+use crate::algo::blast::core::ncbi_std::Boolean;
+
+// ===== include/algo/blast/core/blast_def.h =====
+
+pub const CODON_LENGTH: i32 = 3;
+
+pub const DEFAULT_LONGEST_INTRON: i32 = 122;
+
+pub const COMPRESSION_RATIO: i32 = 4;
+
+pub const NUM_FRAMES: i32 = 6;
+
+pub const NUM_STRANDS: i32 = 2;
+
+pub const GENCODE_STRLEN: i32 = 64;
+
+/// Safe free a pointer: belongs to a higher level header.
+macro_rules! sfree {
+    ($x:expr) => {
+        crate::algo::blast::core::blast_util::_sfree((&raw mut $x).cast())
+    };
+}
+pub(crate) use sfree;
+
+/// Structure holding a pair of offsets. Used for storing offsets for the
+/// initial seeds. In most programs the offsets are query offset and subject
+/// offset of an initial word match. For PHI BLAST, the offsets are start and
+/// end of the pattern occurrence in subject, with no query information,
+/// because all pattern occurrences in subjects are aligned to all pattern
+/// occurrences in query.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union BlastOffsetPair {
+    /// Query/subject offset pair
+    pub qs_offsets: BlastOffsetPair_qs_offsets,
+    /// Pattern offsets in subject (PHI BLAST only)
+    pub phi_offsets: BlastOffsetPair_phi_offsets,
+}
+
+/// Unnamed struct inside the C type.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct BlastOffsetPair_qs_offsets {
+    /// Query offset
+    pub q_off: u32,
+    /// Subject offset
+    pub s_off: u32,
+}
+/// Unnamed struct inside the C type.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct BlastOffsetPair_phi_offsets {
+    /// Start offset of pattern in subject
+    pub s_start: u32,
+    /// End offset of pattern in subject
+    pub s_end: u32,
+}
+
+/// A structure containing two integers, used e.g. for locations for the
+/// lookup table.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SSeqRange {
+    /// left endpoint of range (zero based)
+    pub left: i32,
+    /// right endpoint of range (zero based)
+    pub right: i32,
+}
+
+/// Used to hold a set of positions, mostly used for filtering.
+/// oid holds the index of the query sequence.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct BlastSeqLoc {
+    /// next in linked list
+    pub next: *mut BlastSeqLoc,
+    /// location data on the sequence.
+    pub ssr: *mut SSeqRange,
+}
+
+/// Structure for keeping the query masking information
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct BlastMaskLoc {
+    /// Total size of the BlastSeqLoc array below. This is always the number
+    /// of queries times the number of contexts. Note that in the case of
+    /// translated query searches, these locations must be provided in protein
+    /// coordinates to BLAST_MainSetUp.
+    /// @sa BLAST_GetNumberOfContexts
+    /// @sa BlastMaskLocDNAToProtein
+    pub total_size: i32,
+    /// Array of masked locations.
+    /// Every query is allocated the number of contexts associated with the
+    /// program. In the case of nucleotide searches, the strand(s) to search
+    /// dictatate which elements of the array for a given query are filled. For
+    /// translated searches, this should also be the same (by design) but the
+    /// C toolkit API does NOT implement this, it rather fills all elements
+    /// for all queries with masked locations in protein coordinates (if any).
+    /// The C++ API does follow the convention which populates each element, only
+    /// if so dictated by the strand(s) to search for each query.
+    /// @sa BLAST_GetNumberOfContexts
+    pub seqloc_array: *mut *mut BlastSeqLoc,
+}
+
+/// Define the possible subject masking types
+pub type ESubjectMaskingType = u32;
+pub const eNoSubjMasking: ESubjectMaskingType = 0;
+pub const eSoftSubjMasking: ESubjectMaskingType = eNoSubjMasking + 1;
+pub const eHardSubjMasking: ESubjectMaskingType = eSoftSubjMasking + 1;
+
+/// Structure to hold a sequence.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct BLAST_SequenceBlk {
+    /// Sequence used for search (could be translation).
+    pub sequence: *mut u8,
+    /// Start of sequence, usually one byte before
+    /// sequence as that byte is a NULL sentinel byte.
+    pub sequence_start: *mut u8,
+    /// Length of sequence.
+    pub length: i32,
+    /// Frame of the query, needed for translated searches
+    pub frame: i16,
+    /// Strand of the subject sequence for translated searches.
+    /// Uses the same values as ENa_strand.
+    pub subject_strand: i16,
+    /// The ordinal id of the current sequence
+    pub oid: i32,
+    /// TRUE if memory has been allocated for
+    /// sequence
+    pub sequence_allocated: Boolean,
+    /// TRUE if memory has been allocated
+    /// for sequence_start
+    pub sequence_start_allocated: Boolean,
+    /// Query sequence without masking.
+    pub sequence_start_nomask: *mut u8,
+    /// Start of query sequence without masking.
+    pub sequence_nomask: *mut u8,
+    /// If false the two above are just pointers to
+    /// sequence and sequence_start.
+    pub nomask_allocated: Boolean,
+    /// Mixed-frame protein representation of a
+    /// nucleotide sequence for out-of-frame alignment
+    pub oof_sequence: *mut u8,
+    /// TRUE if memory has been allocated
+    /// for oof_sequence
+    pub oof_sequence_allocated: Boolean,
+    /// 4-to-1 compressed version of sequence
+    pub compressed_nuc_seq: *mut u8,
+    /// start of compressed_nuc_seq
+    pub compressed_nuc_seq_start: *mut u8,
+    /// Locations to be masked from operations on
+    /// this sequence: lookup table for query;
+    /// scanning for subject.
+    pub lcase_mask: *mut BlastMaskLoc,
+    /// TRUE if memory has been allocated for
+    /// lcase_mask
+    pub lcase_mask_allocated: Boolean,
+    /// Used for indexing only: the chunk number within the
+    /// subject sequence.
+    pub chunk: i32,
+    /// for nucleotide subject sequences (tblast[nx]),
+    /// the genetic code used to create a translated
+    /// protein sequence (NULL if not applicable). This
+    /// field is NOT owned by this data structure, it's
+    /// owned by the genetic code singleton.
+    /// @sa gencode_singleton.h
+    pub gen_code_string: *mut u8,
+    /// BEGIN: Data members needed for masking subjects from a BLAST database
+    /// Ranges of the sequence to search
+    pub seq_ranges: *mut SSeqRange,
+    /// Number of elements in seq_ranges
+    pub num_seq_ranges: u32,
+    /// TRUE if memory has been allocated for
+    /// seq_ranges
+    pub seq_ranges_allocated: Boolean,
+    /// type of subject masking
+    pub mask_type: ESubjectMaskingType,
+    /// END: Data members needed for masking subjects from a BLAST database
+    /// Bases offset in first byte for SRA seq
+    pub bases_offset: u8,
+}
+
+/// Information about a single pattern occurence in the query.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SPHIPatternInfo {
+    /// Starting offset of this pattern occurrence.
+    pub offset: i32,
+    /// Length of this pattern occurrence.
+    pub length: i32,
+}
+
+/// In PHI BLAST, structure containing information about all pattern
+/// occurrences in query.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SPHIQueryInfo {
+    /// Number of pattern occurrences in query.
+    pub num_patterns: i32,
+    /// Array of pattern occurrence information
+    /// structures.
+    pub occurrences: *mut SPHIPatternInfo,
+    /// Allocated size of the occurrences array.
+    pub allocated_size: i32,
+    /// Estimated probability of the pattern
+    pub probability: f64,
+    /// Pattern used, saved here for formatting purposes.
+    pub pattern: *mut c_char,
+}
+
+/// Information about target translations.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SBlastTargetTranslation {
+    /// Program being run.
+    pub program_number: EBlastProgramType,
+    /// Genetic code string for translation.
+    pub gen_code_string: *const u8,
+    /// two dimensional array for translations.
+    pub translations: *mut *mut u8,
+    /// specifies that nucleotide sequence is too long to translated.
+    pub partial: Boolean,
+    /// how many frames, one dimension of translation_buffer.
+    pub num_frames: i32,
+    /// start and stop of translated sequences.
+    pub range: *mut i32,
+    /// target sequence being translated.
+    pub subject_blk: *mut BLAST_SequenceBlk,
+}
+
+/// Enumeration for the stages in the BLAST search
+pub type EBlastStage = u32;
+/// None specified
+pub const eNone: EBlastStage = 0x0;
+/// Preliminary stage
+pub const ePrelimSearch: EBlastStage = 0x1 << 0;
+/// Traceback stage
+pub const eTracebackSearch: EBlastStage = 0x1 << 1;
+/// Both preliminary and traceback stages
+pub const eBoth: EBlastStage = ePrelimSearch | eTracebackSearch;
+
+/// Progress monitoring structure. This is updated by the engine to provided to
+/// the user as an argument to the user-supplied callback function
+/// (TInterruptFnPtr). This function then can assess whether the search
+/// should proceed or exit prematurely.
+/// @sa TInterruptFnPtr
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SBlastProgress {
+    /// Stage of the BLAST search currently in
+    /// progress
+    pub stage: EBlastStage,
+    /// Pointer to user-provided data
+    pub user_data: *mut c_void,
+}
+
+/// Prototype for function pointer to determine whether the BLAST search
+/// should proceed or be interrupted. If this function returns true, all
+/// processing must stop and the search must discard all interim results
+/// @note In order to avoid undue overhead, this function should not perform any
+/// time consuming operations and should always return (i.e.: it should never
+/// block)
+pub type TInterruptFnPtr = Option<unsafe extern "C" fn(*mut SBlastProgress) -> Boolean>;

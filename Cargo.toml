@@ -1,0 +1,28 @@
+[package]
+name = "blast-rs"
+version = "0.0.1"
+edition = "2024"
+publish = false
+
+[lib]
+# NCBI's comments contain indented tables that rustdoc would run as code.
+doctest = false
+
+[workspace]
+members = ["oracle"]
+exclude = ["target"]
+
+[dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+blast-oracle = { path = "oracle" }
+
+[[bench]]
+name = "pilot"
+harness = false
+
+[profile.release]
+debug = 1
+# One unit per crate, so inlining does not depend on how rustc splits the code.
+codegen-units = 1

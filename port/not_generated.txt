@@ -1,0 +1,93 @@
+Declarations the generator deliberately left for hand translation.
+
+include/algo/blast/composition_adjustment/redo_alignment.h: GET_NUCL_LENGTH: function-like macro: l) ((l-5)/2 +2)
+include/algo/blast/composition_adjustment/redo_alignment.h: GET_SEQ_FRAME: function-like macro: f) ((f<0)?ABS(f)+2: f-1)
+include/algo/blast/composition_adjustment/redo_alignment.h: GET_TRANSLATED_LENGTH: function-like macro: l,f) ((l-f% 3)/3)
+include/algo/blast/core/blast_def.h: BLAST_CMP: function-like macro: a,b) ((a)>(b) ? 1 : ((a)<(b) ? -1 : 0))
+include/algo/blast/core/blast_def.h: KAPPA_PRINT_DIAGNOSTICS: not defined in our configuration: 1
+include/algo/blast/core/blast_def.h: _BLAST_DEBUG: not defined in our configuration: 1
+include/algo/blast/core/blast_def.h: sfree: function-like macro: x) __sfree((void**)(void*)&(x))
+include/algo/blast/core/blast_export.h: NCBI_XBLAST_EXPORT: compiler shim or alias: __attribute__((visibility("default")))
+include/algo/blast/core/blast_export.h: NCBI_XBLAST_EXPORT: compiler shim or alias: __declspec(dllexport)
+include/algo/blast/core/blast_export.h: NCBI_XBLAST_EXPORT: compiler shim or alias: __declspec(dllimport)
+include/algo/blast/core/blast_lookup.h: PV_ARRAY_TYPE: compiler shim or alias: Uint4
+include/algo/blast/core/blast_lookup.h: PV_SET: function-like macro: lookup, index, shift)         lookup[(index) >> (shift)] |= (PV_ARRAY_TYPE)1 << ((index) & PV_ARRAY_
+include/algo/blast/core/blast_lookup.h: PV_TEST: function-like macro: lookup, index, shift)                          ( lookup[(index) >> (shift)] &                       
+include/algo/blast/core/blast_message.h: Blast_PerrorWithLocation: function-like macro: msg, error_code, context)  Blast_PerrorEx(msg, error_code, __FILE__, __LINE__, context)
+include/algo/blast/core/blast_seqsrc_impl.h: DECLARE_BLAST_SEQ_SRC_ACCESSOR: function-like macro: member_type, member)  NCBI_XBLAST_EXPORT  member_type _BlastSeqSrcImpl_Get##member(const BlastSeqSrc
+include/algo/blast/core/blast_seqsrc_impl.h: DECLARE_BLAST_SEQ_SRC_MEMBER_FUNCTIONS: function-like macro: member_type, member)  DECLARE_BLAST_SEQ_SRC_ACCESSOR(member_type, member);  DECLARE_BLAST_SEQ_SRC_MU
+include/algo/blast/core/blast_seqsrc_impl.h: DECLARE_BLAST_SEQ_SRC_MUTATOR: function-like macro: member_type, member)  NCBI_XBLAST_EXPORT  void _BlastSeqSrcImpl_Set##member(BlastSeqSrc* var, member
+include/algo/blast/core/blast_util.h: IS_residue: function-like macro: x) (x <= 250)
+include/algo/blast/core/blast_util.h: NCBI2NA_UNPACK_BASE: function-like macro: x, N) (((x)>>(2*(N))) & NCBI2NA_MASK)
+include/algo/blast/core/ncbi_std.h: ABS: function-like macro: a)	((a)>=0?(a):-(a))
+include/algo/blast/core/ncbi_std.h: ASSERT: compiler shim or alias: assert
+include/algo/blast/core/ncbi_std.h: DIM: function-like macro: A) (sizeof(A)/sizeof((A)[0]))
+include/algo/blast/core/ncbi_std.h: MAX: function-like macro: a,b)	((a)>=(b)?(a):(b))
+include/algo/blast/core/ncbi_std.h: MIN: function-like macro: a,b)	((a)>(b)?(b):(a))
+include/algo/blast/core/ncbi_std.h: NCBI_CONST_INT8: function-like macro: v)   INT64_C(v)
+include/algo/blast/core/ncbi_std.h: NCBI_CONST_INT8: function-like macro: v)   v##LL
+include/algo/blast/core/ncbi_std.h: NCBI_CONST_INT8: function-like macro: v)   v##i64
+include/algo/blast/core/ncbi_std.h: NCBI_CONST_UINT8: function-like macro: v)  UINT64_C(v)
+include/algo/blast/core/ncbi_std.h: NCBI_CONST_UINT8: function-like macro: v)  v##ULL
+include/algo/blast/core/ncbi_std.h: NCBI_CONST_UINT8: function-like macro: v)  v##ui64
+include/algo/blast/core/ncbi_std.h: NCBI_INLINE: compiler shim or alias: __inline
+include/algo/blast/core/ncbi_std.h: NCBI_INLINE: compiler shim or alias: __inline__
+include/algo/blast/core/ncbi_std.h: NCBI_INLINE: compiler shim or alias: inline
+include/algo/blast/core/ncbi_std.h: NCBI_INLINE: compiler shim or alias: inline
+include/algo/blast/core/ncbi_std.h: NCBI_RESTRICT: compiler shim or alias: __restrict
+include/algo/blast/core/ncbi_std.h: NCBI_RESTRICT: compiler shim or alias: restrict
+include/algo/blast/core/ncbi_std.h: SIGN: function-like macro: a)	((a)>0?1:((a)<0?-1:0))
+include/algo/blast/core/ncbi_std.h: snprintf: compiler shim or alias: _snprintf
+include/algo/blast/core/ncbi_std.h: strcasecmp: compiler shim or alias: _stricmp
+include/algo/blast/core/ncbi_std.h: strdup: compiler shim or alias: _strdup
+include/util/tables/tables_export.h: NCBI_TABLES_EXPORT: compiler shim or alias: __attribute__((visibility("default")))
+include/util/tables/tables_export.h: NCBI_TABLES_EXPORT: compiler shim or alias: __declspec(dllexport)
+include/util/tables/tables_export.h: NCBI_TABLES_EXPORT: compiler shim or alias: __declspec(dllimport)
+src/algo/blast/composition_adjustment/compo_heap.c: CMP: function-like macro: a,b) ((a)>(b) ? 1 : ((a)<(b) ? -1 : 0))
+src/algo/blast/composition_adjustment/compo_mode_condition.c: Cond_func: table of functions
+src/algo/blast/composition_adjustment/matrix_frequency_data.c: MATRIX_DATA: function-like macro: MAT)      { #MAT, MAT##_JOINT_PROBS, MAT##_bg }
+src/algo/blast/composition_adjustment/matrix_frequency_data.c: s_FrequencyData: built by the MATRIX_DATA macro
+src/algo/blast/composition_adjustment/redo_alignment.c: CMP: function-like macro: a,b) ((a)>(b) ? 1 : ((a)<(b) ? -1 : 0))
+src/algo/blast/composition_adjustment/redo_alignment.c: KAPPA_CONTAINED_IN_HSP: function-like macro: a,b,c,d,e,f)  ((a <= c && b >= c) && (d <= f && e >= f))
+src/algo/blast/composition_adjustment/redo_alignment.c: KAPPA_SIGN: function-like macro: a) (((a) > 0) ? 1 : (((a) < 0) ? -1 : 0))
+src/algo/blast/core/blast_aalookup.c: HISTSIZE: not defined in our configuration: 30
+src/algo/blast/core/blast_engine.c: CONV_NUCL2PROT_COORDINATES: function-like macro: length) (length) / CODON_LENGTH
+src/algo/blast/core/blast_gapalign_priv.h: MB_HSP_CLOSE: function-like macro: q1, s1, q2, s2, c)  (ABS(((q1)-(s1)) - ((q2)-(s2))) < c)
+src/algo/blast/core/blast_hits_priv.h: CONTAINED_IN_HSP: function-like macro: a,b,c,d,e,f)      (((a <= c && b >= c) && (d <= f && e >= f)) ? TRUE : FALSE)
+src/algo/blast/core/blast_kappa.c: STDERR_COMMA: compiler shim or alias: stderr,
+src/algo/blast/core/blast_kappa.c: redo_align_callbacks: table of functions
+src/algo/blast/core/blast_nascan.c: MB_ACCESS_HITS: function-like macro: )                                    if (s_BlastMBLookupHasHits(mb_lt, index)) {                  if
+src/algo/blast/core/blast_nascan.c: MB_ACCESS_HITS2: function-like macro: )                                   if (total_hits >= max_hits)                                  bre
+src/algo/blast/core/blast_nascan.c: SMALL_NA_ACCESS_HITS: function-like macro: x)                                      if (index != -1) {                                          
+src/algo/blast/core/blast_program.c: SAFE_CAST_INT_TO_BOOLEAN: function-like macro: p) (((p) != 0) ? TRUE : FALSE)
+src/algo/blast/core/blast_psi_priv.c: DEFINE_COPY_MATRIX_FUNCTION: function-like macro: type)                            void _PSICopyMatrix_##type(type** dest, type** src,                
+src/algo/blast/core/blast_seqsrc.c: DEFINE_BLAST_SEQ_SRC_ACCESSOR: function-like macro: member_type, member)  member_type  _BlastSeqSrcImpl_Get##member(const BlastSeqSrc* var)  {      if (
+src/algo/blast/core/blast_seqsrc.c: DEFINE_BLAST_SEQ_SRC_MEMBER_FUNCTIONS: function-like macro: member_type, member)  DEFINE_BLAST_SEQ_SRC_ACCESSOR(member_type, member)  DEFINE_BLAST_SEQ_SRC_MUTAT
+src/algo/blast/core/blast_seqsrc.c: DEFINE_BLAST_SEQ_SRC_MUTATOR: function-like macro: member_type, member)  void  _BlastSeqSrcImpl_Set##member(BlastSeqSrc* var, member_type arg)  { if (v
+src/algo/blast/core/blast_stat.c: BLOSUM62_20_VALUES_MAX: not defined in our configuration: 65
+src/algo/blast/core/blast_stat.c: STD_AMINO_ACID_FREQS: compiler shim or alias: Robinson_prob
+src/algo/blast/core/blast_stat.c: TESTMATRIX_VALUES_MAX: not defined in our configuration: 14
+src/algo/blast/core/blast_sw.c: SWAP_INT: function-like macro: A, B) {Int4 tmp = (A); (A) = (B); (B) = tmp; }
+src/algo/blast/core/blast_sw.c: SWAP_SEQS: function-like macro: A, B) {const Uint1 *tmp = (A); (A) = (B); (B) = tmp; }
+src/algo/blast/core/blast_tune.c: SWAP_MATRIX: function-like macro: a,b) {               double *tmp = (a);               (a) = (b);                       (b) = tmp;   
+src/algo/blast/core/index_ungapped.h: IR_DIAG: function-like macro: qoff,soff) (0x10000000 + (soff) - (qoff))
+src/algo/blast/core/index_ungapped.h: IR_KEY: function-like macro: diag)       ((diag)%IR_HASH_SIZE)
+src/algo/blast/core/index_ungapped.h: IR_LOCATE: function-like macro: hash,diag,key) (                                               ((hash)->entries[(key)].diag_data.qen
+src/algo/blast/core/jumper.c: GET_BASE: function-like macro: seq, pos, compressed) (compressed ? NCBI2NA_UNPACK_BASE(seq[pos >> 2], 3 - (pos & 3)) : seq[pos])
+src/algo/blast/core/jumper.c: JOP_TO_NUM: function-like macro: op) (op > 0 ? op : 1)
+src/algo/blast/core/jumper.c: JOP_TO_OP: function-like macro: op) (op >= 0 ? eGapAlignSub : (op == JUMPER_INSERTION ? eGapAlignIns : eGapAlignDel))
+src/algo/blast/core/jumper.c: JUMPER_EDIT_BLOCK_ADD: function-like macro: block, op) ((block)->edit_ops[(block)->num_ops++] = op)
+src/algo/blast/core/jumper.c: UNPACK_BASE: function-like macro: seq, pos) (NCBI2NA_UNPACK_BASE((seq)[(pos) / 4], 3 - ((pos) & 3)))
+src/algo/blast/core/jumper.c: UNPACK_BASE_OLD: function-like macro: seq, pos) ((((seq)[(pos) >> 2] << (2 * ((pos) & 3))) & 0xC0) >> 6)
+src/algo/blast/core/ncbi_erf.c: __HI: function-like macro: x) *(1+(int*)&x)
+src/algo/blast/core/ncbi_erf.c: __HI: function-like macro: x) *(int*)&x
+src/algo/blast/core/ncbi_erf.c: __HIp: function-like macro: x) *(1+(int*)x)
+src/algo/blast/core/ncbi_erf.c: __HIp: function-like macro: x) *(int*)x
+src/algo/blast/core/ncbi_erf.c: __LO: function-like macro: x) *(1+(int*)&x)
+src/algo/blast/core/ncbi_erf.c: __LO: function-like macro: x) *(int*)&x
+src/algo/blast/core/ncbi_erf.c: __LOp: function-like macro: x) *(1+(int*)x)
+src/algo/blast/core/ncbi_erf.c: __LOp: function-like macro: x) *(int*)x
+src/algo/blast/core/ncbi_math.c: F: function-like macro: x)  ((*f)((x), fargs))
+src/algo/blast/core/ncbi_math.c: NCBI_Erf: compiler shim or alias: BLAST_Erf
+src/algo/blast/core/ncbi_math.c: NCBI_ErfC: compiler shim or alias: BLAST_ErfC
+src/algo/blast/core/ncbi_math.c: WORDS_BIGENDIAN: not defined in our configuration: 1

@@ -1,0 +1,3 @@
+# function | check | reason. Used by tools/check_port.py.
+BLAST_Erf | numbers | C body has a second branch for systems without erf(); it is not compiled (HAVE_ERF)
+BLAST_ErfC | numbers | same as BLAST_Erf

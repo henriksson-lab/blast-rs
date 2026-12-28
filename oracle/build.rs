@@ -1,0 +1,25 @@
+//! Compiles the original C core, one wrapper per source file, with the same
+//! language flags and optimisation NCBI uses. OpenMP is off, as in NCBI's Mac build.
+use std::path::Path;
+
+fn main() {
+    let here = std::env::var("CARGO_MANIFEST_DIR").unwrap();
+    let cxx = format!("{here}/../reference/src/ncbi-blast-2.17.0+-src/c++");
+    assert!(Path::new(&cxx).exists(), "BLAST+ source missing at {cxx}");
+    let mut b = cc::Build::new();
+    for f in std::fs::read_dir(format!("{here}/generated")).unwrap() {
+        let p = f.unwrap().path();
+        if p.extension().is_some_and(|e| e == "c") {
+            b.file(p);
+        }
+    }
+    b.file(format!("{here}/support.c"));
+    b.include(&here).include(format!("{here}/config")).include(format!("{cxx}/include")).include(&cxx);
+    b.flag("-std=gnu18").flag("-fgnu89-inline").opt_level(3);
+    b.define("NDEBUG", None).define("_MT", None).define("_REENTRANT", None).define("_THREAD_SAFE", None);
+    b.warnings(false).compile("blast_oracle");
+    println!("cargo:rustc-link-lib=pthread");
+    for p in ["generated", "support.c", "oracle.h", "config", "build.rs"] {
+        println!("cargo:rerun-if-changed={here}/{p}");
+    }
+}
