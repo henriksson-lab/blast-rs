@@ -511,7 +511,7 @@ pub unsafe extern "C" fn psi_create_pssm_from_frequency_ratios(
 pub unsafe extern "C" fn _psi_create_and_scale_pssm_from_frequency_ratios(
     internal_pssm: *mut _PSIInternalPssmData,
     query: *const u8,
-    query_length: u32,
+    _query_length: u32,
     std_prob: *mut f64,
     sbp: *mut BlastScoreBlk,
     impala_scaling_factor: f64,

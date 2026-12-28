@@ -115,8 +115,8 @@ pub unsafe extern "C" fn s_adjust_evalues_for_composition(
     hsp_index = 0;
     while hsp_index < (*hsp_list).hspcnt {
         /* for all HSPs */
-        let mut align_p_value: f64; /* P-value for the alignment score */
-        let mut combined_p_value: f64; /* combination of two P-values */
+        let align_p_value: f64; /* P-value for the alignment score */
+        let combined_p_value: f64; /* combination of two P-values */
 
         /* HSP for this iteration */
         let hsp: *mut BlastHSP = *(*hsp_list).hsp_array.offset(hsp_index as isize);
@@ -156,7 +156,7 @@ pub unsafe extern "C" fn s_adjust_evalues_for_composition(
 pub unsafe extern "C" fn s_hitlist_reap_contained(hsp_array: *mut *mut BlastHSP, hspcnt: *mut i32) {
     let mut iread: i32; /* iteration index used to read the hitlist */
     let mut iwrite: i32; /* iteration index used to write to the hitlist */
-    let mut old_hspcnt: i32; /* number of HSPs in the hitlist on entry */
+    let old_hspcnt: i32; /* number of HSPs in the hitlist on entry */
 
     old_hspcnt = *hspcnt;
 
@@ -173,7 +173,7 @@ pub unsafe extern "C" fn s_hitlist_reap_contained(hsp_array: *mut *mut BlastHSP,
              * has not been deleted */
             /* an HSP that occurs earlier in hsp_array
              * than hsp1 */
-            let mut hsp2: *mut BlastHSP;
+            let hsp2: *mut BlastHSP;
             hsp2 = *hsp_array.offset(iread_back as isize);
 
             if hsp2.is_null() {
@@ -251,7 +251,7 @@ pub unsafe extern "C" fn s_hsp_list_from_distinct_alignments(
     mut hsp_list: *mut BlastHSPList,
     alignments: *mut *mut BlastCompo_Alignment,
     oid: i32,
-    query_info: *const BlastQueryInfo,
+    _query_info: *const BlastQueryInfo,
     frame: i32,
 ) -> i32 {
     let mut status: i32 = 0; /* return code for any routine called */
@@ -543,7 +543,7 @@ pub unsafe extern "C" fn s_compute_num_identities(
 /// (@sa calc_lambda_type).
 pub unsafe extern "C" fn s_calc_lambda(probs: *mut f64, min_score: i32, max_score: i32, lambda0: f64) -> f64 {
     let mut i: i32; /* loop index */
-    let mut score_range: i32; /* range of possible scores */
+    let score_range: i32; /* range of possible scores */
     let mut avg: f64; /* expected score of aligning two characters */
     let mut freq: Blast_ScoreFreq = core::mem::zeroed(); /* score frequency data */
 
@@ -793,7 +793,7 @@ pub unsafe extern "C" fn s_result_hsp_to_distinct_align(
     hsp_array: *mut *mut BlastHSP,
     hspcnt: i32,
     init_context: i32,
-    query_info: *const BlastQueryInfo,
+    _query_info: *const BlastQueryInfo,
     local_scaling_factor: f64,
 ) -> i32 {
     let mut tail: [*mut BlastCompo_Alignment; 6] = core::mem::zeroed(); /* last element in aligns */
@@ -810,7 +810,7 @@ pub unsafe extern "C" fn s_result_hsp_to_distinct_align(
     hsp_index = 0;
     while hsp_index < hspcnt {
         let hsp: *mut BlastHSP = *hsp_array.offset(hsp_index as isize); /* current HSP */
-        let mut new_align: *mut BlastCompo_Alignment; /* newly-created alignment */
+        let new_align: *mut BlastCompo_Alignment; /* newly-created alignment */
         frame_index = (*hsp).context - init_context;
         debug_assert!(frame_index < 6 && frame_index >= 0);
         /* Incoming alignments will have coordinates of the query
@@ -1349,7 +1349,7 @@ pub unsafe extern "C" fn s_test_near_identical(
     let mut align_left_len: i32 = 0;
     let mut align_right_len: i32 = 0;
 
-    let mut fraction_identical: f64;
+    let fraction_identical: f64;
 
     /* first find number of identies going from the beginning of the query
     and subject ranges */
@@ -1434,7 +1434,7 @@ pub unsafe extern "C" fn s_matching_sequence_initialize(
 ) -> i32 {
     /* BLAST-specific sequence
     information */
-    let mut seq_info: *mut BlastKappa_SequenceInfo;
+    let seq_info: *mut BlastKappa_SequenceInfo;
     (*self_).length = 0;
     (*self_).local_data = null_mut();
 
@@ -1556,24 +1556,24 @@ pub unsafe extern "C" fn s_sequence_get_translated_range(
     align: *const BlastCompo_Alignment,
     should_test_identical: Boolean,
     compo_adjust_mode: ECompoAdjustModes,
-    is_smith_waterman: Boolean,
+    _is_smith_waterman: Boolean,
     subject_maybe_biased: *mut Boolean,
 ) -> i32 {
     let mut status: i32 = 0;
     /* BLAST-specific
     information associated
     with the sequence */
-    let mut local_data: *mut BlastKappa_SequenceInfo;
+    let local_data: *mut BlastKappa_SequenceInfo;
     /* a buffer for the translated,
     amino-acid sequence */
     let mut translation_buffer: *mut u8 = core::ptr::null_mut();
     let mut translated_length: i32 = 0; /* length of the translated sequence */
-    let mut translation_frame: i32; /* frame in which to translate */
-    let mut na_sequence: *mut u8; /* the nucleotide sequence */
+    let translation_frame: i32; /* frame in which to translate */
+    let na_sequence: *mut u8; /* the nucleotide sequence */
     /* location in na_sequence to start
     translating */
-    let mut translation_start: i32;
-    let mut num_nucleotides: i32; /* the number of nucleotides to be translated */
+    let translation_start: i32;
+    let num_nucleotides: i32; /* the number of nucleotides to be translated */
 
     local_data = (*self_).local_data.cast();
     na_sequence = (*(*local_data).seq_arg.seq).sequence_start;
@@ -1656,7 +1656,7 @@ pub unsafe extern "C" fn s_sequence_get_protein_range(
     align: *const BlastCompo_Alignment,
     should_test_identical: Boolean,
     compo_adjust_mode: ECompoAdjustModes,
-    is_smith_waterman: Boolean,
+    _is_smith_waterman: Boolean,
     subject_maybe_biased: *mut Boolean,
 ) -> i32 {
     let mut status: i32 = 0; /* return status */
@@ -1847,13 +1847,13 @@ pub unsafe extern "C" fn s_new_alignment_from_gap_align(
     matrix_adjust_rule: EMatrixAdjustRule,
 ) -> *mut BlastCompo_Alignment {
     /* parameters to BlastCompo_AlignmentNew */
-    let mut query_start: i32;
-    let mut query_end: i32;
-    let mut query_index: i32;
-    let mut match_start: i32;
-    let mut match_end: i32;
-    let mut frame: i32;
-    let mut obj: *mut BlastCompo_Alignment; /* the new alignment */
+    let query_start: i32;
+    let query_end: i32;
+    let query_index: i32;
+    let match_start: i32;
+    let match_end: i32;
+    let frame: i32;
+    let obj: *mut BlastCompo_Alignment; /* the new alignment */
 
     /* In the composition_adjustment library, the query start/end are
     indices into the concatenated query, and so must be shifted.  */
@@ -2028,9 +2028,9 @@ pub unsafe extern "C" fn s_redo_one_alignment(
     full_subject_length: i32,
     gapping_params: *mut BlastCompo_GappingParams,
 ) -> *mut BlastCompo_Alignment {
-    let mut status: i32; /* return code */
-    let mut q_start: i32;
-    let mut s_start: i32; /* starting point in query and subject */
+    let status: i32; /* return code */
+    let q_start: i32;
+    let s_start: i32; /* starting point in query and subject */
     /* BLAST-specific parameters needed to compute a gapped alignment */
     let context: *mut BlastKappa_GappingParamsContext = (*gapping_params).context.cast();
     /* Auxiliary structure for computing gapped alignments */
@@ -2219,9 +2219,9 @@ pub unsafe extern "C" fn s_record_initial_search(
     }
 
     if compo_adjust_mode != eNoCompositionBasedStats {
-        let mut matrix: *mut *mut i32; /* scoring matrix */
+        let matrix: *mut *mut i32; /* scoring matrix */
         let mut j: i32; /* iteration index */
-        let mut rows: i32; /* number of rows in matrix */
+        let rows: i32; /* number of rows in matrix */
         if position_based != 0 {
             matrix = (*(*(*sbp).psi_matrix).pssm).data;
             rows = query_length;
@@ -2307,8 +2307,8 @@ pub unsafe extern "C" fn s_restore_search(
     }
     if compo_adjust_mode != eNoCompositionBasedStats {
         let mut j: i32; /* iteration index */
-        let mut matrix: *mut *mut i32; /* matrix to be restored */
-        let mut rows: i32; /* number of rows in the matrix */
+        let matrix: *mut *mut i32; /* matrix to be restored */
+        let rows: i32; /* number of rows in the matrix */
 
         if position_based != 0 {
             matrix = (*(*(*sbp).psi_matrix).pssm).data;
@@ -2346,7 +2346,7 @@ pub unsafe extern "C" fn s_matrix_info_init(
     matrix_name: *const c_char,
 ) -> i32 {
     let mut status: i32 = 0; /* return status */
-    let mut len_name: usize; /* length of matrixName as a string */
+    let len_name: usize; /* length of matrixName as a string */
 
     /* copy the matrix name (strdup is not standard C) */
     len_name = strlen(matrix_name);
@@ -2399,7 +2399,7 @@ pub unsafe extern "C" fn s_matrix_info_init(
 /// is the same as its position in the query
 pub unsafe extern "C" fn s_create_word_array(seq_data: *const u8, seq_len: i32, words: *mut *mut u64) -> i32 {
     let word_size: i32 = 8; /* word size for k-mer matching */
-    let mut query_hashes: *mut u64; /* list of hashes for query words */
+    let query_hashes: *mut u64; /* list of hashes for query words */
     /* mask for computing hash
     values */
     let mask: u64 = 1099511627775;
@@ -2467,10 +2467,10 @@ pub unsafe extern "C" fn s_get_query_info(
     skip: Boolean,
 ) -> *mut BlastCompo_QueryInfo {
     let mut i: i32; /* loop index */
-    let mut compo_query_info: *mut BlastCompo_QueryInfo; /* the new array */
+    let compo_query_info: *mut BlastCompo_QueryInfo; /* the new array */
     /* the number of queries/elements in
     compo_query_info */
-    let mut num_queries: i32;
+    let num_queries: i32;
 
     num_queries = (*blast_query_info).last_context + 1;
     compo_query_info = calloc(num_queries as usize, size_of::<BlastCompo_QueryInfo>()).cast();
@@ -2583,9 +2583,9 @@ pub unsafe extern "C" fn s_get_align_params(
     extend_params: *const BlastExtensionParameters,
 ) -> *mut Blast_RedoAlignParams {
     let mut status: i32 = 0; /* status code */
-    let mut rows: i32; /* number of rows in the scoring matrix */
-    let mut cutoff_s: i32; /* cutoff score for saving an alignment */
-    let mut cutoff_e: f64; /* cutoff evalue for saving an alignment */
+    let rows: i32; /* number of rows in the scoring matrix */
+    let cutoff_s: i32; /* cutoff score for saving an alignment */
+    let cutoff_e: f64; /* cutoff evalue for saving an alignment */
     /* parameters needed to compute a gapped
     alignment */
     let mut gapping_params: *mut BlastCompo_GappingParams = null_mut();
@@ -2671,13 +2671,13 @@ pub unsafe extern "C" fn s_fill_results_from_compo_heaps(
     hitlist_size: i32,
 ) {
     let mut query_index: i32; /* loop index */
-    let mut num_queries: i32; /* Number of queries in this search */
+    let num_queries: i32; /* Number of queries in this search */
 
     num_queries = (*results).num_queries;
     query_index = 0;
     while query_index < num_queries {
         let mut hsp_list: *mut BlastHSPList;
-        let mut hitlist: *mut BlastHitList;
+        let hitlist: *mut BlastHitList;
         let heap: *mut BlastCompo_Heap = heaps.offset(query_index as isize);
 
         *(*results).hitlist_array.offset(query_index as isize) = blast_hit_list_new(hitlist_size);
@@ -2919,8 +2919,8 @@ pub unsafe extern "C" fn s_blast_score_blk_free(copy: *mut *mut BlastScoreBlk) {
 pub unsafe extern "C" fn s_blast_score_blk_copy(
     program: EBlastProgramType,
     orig: *mut BlastScoreBlk,
-    alphabet_code: u8,
-    number_of_contexts: i32,
+    _alphabet_code: u8,
+    _number_of_contexts: i32,
 ) -> *mut BlastScoreBlk {
     let copy: *mut BlastScoreBlk = blast_score_blk_new((*orig).alphabet_code, (*orig).number_of_contexts);
     if copy.is_null() {
@@ -3145,7 +3145,7 @@ pub unsafe extern "C" fn blast_redo_alignment_core(
 ///  algorithm.
 pub unsafe extern "C" fn blast_redo_alignment_core_mt(
     program_number: EBlastProgramType,
-    num_threads: u32,
+    _num_threads: u32,
     query_blk: *mut BLAST_SequenceBlk,
     query_info: *const BlastQueryInfo,
     sbp: *mut BlastScoreBlk,
@@ -3163,10 +3163,10 @@ pub unsafe extern "C" fn blast_redo_alignment_core_mt(
     let mut status_code: i32 = 0; /* return value code */
     /* the factor by which to scale the scoring system in order to
      * obtain greater precision */
-    let mut local_scaling_factor: f64;
+    let local_scaling_factor: f64;
     /* forbidden ranges for each database position (used in
      * Smith-Waterman alignments) */
-    let forbidden: Blast_ForbiddenRanges = core::mem::zeroed();
+    let _forbidden: Blast_ForbiddenRanges = core::mem::zeroed();
     /* a collection of alignments for each query sequence with
      * sequences from the database */
     let mut redone_matches: *mut BlastCompo_Heap = null_mut();
@@ -3188,7 +3188,7 @@ pub unsafe extern "C" fn blast_redo_alignment_core_mt(
      * the routine exits. */
     let mut saved_params: *mut BlastKappa_SavedParameters = null_mut();
     /* All alignments above this value will be reported, no matter how many. */
-    let mut inclusion_ethresh: f64;
+    let inclusion_ethresh: f64;
 
     let mut local_results: *mut BlastHSPResults = null_mut();
 
@@ -3207,7 +3207,7 @@ pub unsafe extern "C" fn blast_redo_alignment_core_mt(
     p-value is desired; value needs to be passed in eventually*/
     let composition_test_index: i32 = (*(*extend_params).options).unified_p;
     let genetic_code_string: *mut u8 = gen_code_singleton_find(default_db_genetic_code as u32);
-    let mut actual_num_threads: i32;
+    let actual_num_threads: i32;
     let mut redone_matches_tld: *mut *mut BlastCompo_Heap = core::ptr::null_mut();
     let mut alignments_tld: *mut *mut *mut BlastCompo_Alignment = core::ptr::null_mut();
     let mut incoming_align_set_tld: *mut *mut *mut BlastCompo_Alignment = core::ptr::null_mut();
@@ -3551,25 +3551,25 @@ pub unsafe extern "C" fn blast_redo_alignment_core_mt(
                     let mut matching_seq: BlastCompo_MatchingSequence = core::mem::zeroed();
                     let mut hsp_list: *mut BlastHSPList = null_mut();
                     let mut incoming_aligns: *mut BlastCompo_Alignment = null_mut();
-                    let mut redo_align_params: *mut Blast_RedoAlignParams;
+                    let redo_align_params: *mut Blast_RedoAlignParams;
                     let mut best_evalue: f64 = 0.0;
                     let mut best_score: i32 = 0;
-                    let mut query_index: i32;
+                    let query_index: i32;
                     let mut context_index: i32;
                     let mut frame_index: i32;
                     let mut discarded_aligns: *mut c_void = null_mut();
-                    let mut seq_src: *mut BlastSeqSrc;
-                    let mut scoring_params: *mut BlastScoringParameters;
-                    let mut hit_params: *mut BlastHitSavingParameters;
-                    let mut redone_matches: *mut BlastCompo_Heap;
-                    let mut sbp: *mut BlastScoreBlk;
-                    let mut subject_blk: *mut BLAST_SequenceBlk;
-                    let mut num_contexts: i32;
-                    let mut num_queries: i32;
-                    let mut composition_test_index: i32;
+                    let seq_src: *mut BlastSeqSrc;
+                    let scoring_params: *mut BlastScoringParameters;
+                    let hit_params: *mut BlastHitSavingParameters;
+                    let redone_matches: *mut BlastCompo_Heap;
+                    let sbp: *mut BlastScoreBlk;
+                    let subject_blk: *mut BLAST_SequenceBlk;
+                    let num_contexts: i32;
+                    let num_queries: i32;
+                    let composition_test_index: i32;
                     /* existing alignments for a match */
-                    let mut matrix: *mut *mut i32; /* score matrix */
-                    let mut p_status_code: *mut i32;
+                    let matrix: *mut *mut i32; /* score matrix */
+                    let p_status_code: *mut i32;
                     let mut forbidden: *mut Blast_ForbiddenRanges = null_mut();
 
                     /* p-value for this match

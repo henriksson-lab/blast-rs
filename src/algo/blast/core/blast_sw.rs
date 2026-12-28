@@ -40,14 +40,14 @@ pub unsafe extern "C" fn s_smith_waterman_score_only(
 ) -> i32 {
     let mut i: i32;
     let mut j: i32;
-    let mut matrix: *mut *mut i32;
+    let matrix: *mut *mut i32;
     let mut matrix_row: *mut i32;
 
     let mut final_best_score: i32;
     let mut best_score: i32;
     let mut insert_score: i32;
     let mut row_score: i32;
-    let mut scores: *mut BlastGapDP;
+    let scores: *mut BlastGapDP;
 
     let is_pssm: Boolean = (*gap_align).position_based;
     let gap_open_extend: i32 = gap_open + gap_extend;
@@ -166,14 +166,14 @@ pub unsafe extern "C" fn s_nucl_smith_waterman(
 ) -> i32 {
     let mut i: i32;
     let mut j: i32;
-    let mut matrix: *mut *mut i32;
+    let matrix: *mut *mut i32;
     let mut matrix_row: *mut i32;
 
     let mut final_best_score: i32;
     let mut best_score: i32;
     let mut insert_score: i32;
     let mut row_score: i32;
-    let mut scores: *mut BlastGapDP;
+    let scores: *mut BlastGapDP;
 
     let gap_open_extend: i32 = gap_open + gap_extend;
 
@@ -307,7 +307,7 @@ pub unsafe extern "C" fn s_get_traceback(
     let mut traceback_row: *mut u8;
     let mut a_start: i32;
     let mut b_start: i32;
-    let mut matrix: *mut *mut i32;
+    let matrix: *mut *mut i32;
     let mut curr_score: i32 = -best_score;
     let is_pssm: Boolean = (*gap_align).position_based;
     let prelim_tback: *mut GapPrelimEditBlock = (*gap_align).fwd_prelim_tback;
@@ -477,7 +477,7 @@ pub unsafe extern "C" fn smith_waterman_score_with_traceback(
     let mut i: i32;
     let mut j: i32;
     let mut matrix_row: *mut i32;
-    let mut matrix: *mut *mut i32;
+    let matrix: *mut *mut i32;
     let mut swapped: Boolean = FALSE;
 
     let mut best_score: i32;
@@ -489,14 +489,14 @@ pub unsafe extern "C" fn smith_waterman_score_with_traceback(
     let mut new_path_score: i32;
     let mut new_path_stop_i: i32;
     let mut new_path_stop_j: i32;
-    let mut scores: *mut BlastGapSW;
+    let scores: *mut BlastGapSW;
 
     let is_pssm: Boolean = (*gap_align).position_based;
     let gap_open: i32 = (*score_params).gap_open;
     let gap_extend: i32 = (*score_params).gap_extend;
     let gap_open_extend: i32 = gap_open + gap_extend;
 
-    let mut traceback_array: *mut u8;
+    let traceback_array: *mut u8;
     let mut traceback_row: *mut u8;
     let mut script: u8;
 
@@ -737,13 +737,13 @@ pub unsafe extern "C" fn blast_smith_waterman_get_gapped_score(
     score_params: *const BlastScoringParameters,
     ext_params: *const BlastExtensionParameters,
     hit_params: *const BlastHitSavingParameters,
-    word_params: *const BlastInitialWordParameters,
+    _word_params: *const BlastInitialWordParameters,
     init_hitlist: *mut BlastInitHitList,
     hsp_list_ptr: *mut *mut BlastHSPList,
-    gapped_stats: *mut BlastGappedStats,
-    fence_hit: *mut Boolean,
+    _gapped_stats: *mut BlastGappedStats,
+    _fence_hit: *mut Boolean,
 ) -> i16 {
-    let mut is_prot: Boolean;
+    let is_prot: Boolean;
     let mut hsp_list: *mut BlastHSPList = null_mut();
     let hit_options: *const BlastHitSavingOptions = (*hit_params).options;
     let mut cutoff_score: i32 = 0;
@@ -792,7 +792,7 @@ pub unsafe extern "C" fn blast_smith_waterman_get_gapped_score(
     context = (*query_info).first_context;
     while context <= (*query_info).last_context {
         let curr_ctx: *mut BlastContextInfo = (*query_info).contexts.offset(context as isize);
-        let mut score: i32;
+        let score: i32;
         let mut new_hsp: *mut BlastHSP = core::ptr::null_mut();
 
         if (*curr_ctx).is_valid == 0 {

@@ -400,7 +400,7 @@ pub unsafe extern "C" fn s_find_word_size(
     /* bisect the initial range until the bounds have
     converged to each other */
     while (w1 - w0).abs() > 1.0 {
-        let mut p2: f64;
+        let p2: f64;
         let w2: f64 = (w0 + w1) / 2.0;
 
         if s_find_hit_probability(m, (w2 + 0.5) as i32, min_percent_identity, min_align_length) != 0 {
@@ -428,7 +428,7 @@ pub unsafe extern "C" fn blast_find_best_nucleotide_word_size(
     mut min_align_length: i32,
 ) -> i32 {
     let mut m: MatrixData = core::mem::zeroed();
-    let mut retval: i32;
+    let retval: i32;
 
     /* perform sanity checks */
     if min_percent_identity >= 1.0 || min_percent_identity < 0.6 {

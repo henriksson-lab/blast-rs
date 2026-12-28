@@ -41,11 +41,11 @@ pub unsafe extern "C" fn s_blast_aa_scan_subject(
     offset */
     let mut numhits: i32 = 0;
     let mut totalhits: i32 = 0; /* cumulative number of hits found */
-    let mut pv: *mut u32;
-    let mut lookup: *mut BlastAaLookupTable;
-    let mut bbc: *mut AaLookupBackboneCell;
-    let mut ovfl: *mut i32;
-    let mut word_length: i32;
+    let pv: *mut u32;
+    let lookup: *mut BlastAaLookupTable;
+    let bbc: *mut AaLookupBackboneCell;
+    let ovfl: *mut i32;
+    let word_length: i32;
 
     debug_assert!((*lookup_wrap).lut_type == eAaLookupTable);
     lookup = (*lookup_wrap).lut.cast();
@@ -77,7 +77,7 @@ pub unsafe extern "C" fn s_blast_aa_scan_subject(
                 /* ...and there is enough space in the destination array, */
                 if numhits <= array_size - totalhits {
                     /* ...then copy the hits to the destination */
-                    let mut src: *mut i32;
+                    let src: *mut i32;
                     if numhits <= AA_HITS_PER_CELL {
                         /* hits live in thick_backbone */
                         src = (&raw mut (*bbc.offset(index as isize)).payload.entries).cast();
@@ -131,11 +131,11 @@ pub unsafe extern "C" fn s_blast_small_aa_scan_subject(
     offset */
     let mut numhits: i32 = 0;
     let mut totalhits: i32 = 0; /* cumulative number of hits found */
-    let mut pv: *mut u32;
-    let mut lookup: *mut BlastAaLookupTable;
-    let mut bbc: *mut AaLookupSmallboneCell;
-    let mut ovfl: *mut u16;
-    let mut word_length: i32;
+    let pv: *mut u32;
+    let lookup: *mut BlastAaLookupTable;
+    let bbc: *mut AaLookupSmallboneCell;
+    let ovfl: *mut u16;
+    let word_length: i32;
 
     debug_assert!((*lookup_wrap).lut_type == eAaLookupTable);
     lookup = (*lookup_wrap).lut.cast();
@@ -167,7 +167,7 @@ pub unsafe extern "C" fn s_blast_small_aa_scan_subject(
                 /* ...and there is enough space in the destination array, */
                 if numhits <= array_size - totalhits {
                     /* ...then copy the hits to the destination */
-                    let mut src: *mut u16;
+                    let src: *mut u16;
                     if numhits <= AA_HITS_PER_CELL {
                         /* hits live in thick_backbone */
                         src = (&raw mut (*bbc.offset(index as isize)).payload.entries).cast();
@@ -233,9 +233,9 @@ pub unsafe extern "C" fn s_blast_compressed_aa_scan_subject(
     let mut totalhits: i32 = 0; /* cumulative number of hits found */
     let mut pv: *mut u32;
     let mut pv_array_bts: i32;
-    let mut lookup: *mut BlastCompressedAaLookupTable;
+    let lookup: *mut BlastCompressedAaLookupTable;
 
-    let mut word_length: i32;
+    let word_length: i32;
     let mut recip: i32; /* reciprocal of compressed word size */
     let mut scaled_compress_table: *mut i32;
     let mut skip: i32 = 0; /* skip counter - how many letters left to skip*/
@@ -451,7 +451,7 @@ pub unsafe extern "C" fn blast_rps_scan_subject(
     offset: *mut i32,
 ) -> i32 {
     let mut index: i32;
-    let mut table_correction: i32;
+    let table_correction: i32;
     let mut s: *mut u8 = null_mut();
     let abs_start: *mut u8 = (*sequence).sequence;
     let mut s_first: *mut u8 = null_mut();
@@ -460,10 +460,10 @@ pub unsafe extern "C" fn blast_rps_scan_subject(
     offset */
     let mut numhits: i32 = 0;
     let mut totalhits: i32 = 0; /* cumulative number of hits found */
-    let mut lookup: *mut BlastRPSLookupTable;
+    let lookup: *mut BlastRPSLookupTable;
     let mut cell: *mut RPSBackboneCell;
-    let mut bucket_array: *mut RPSBucket;
-    let mut pv: *mut u32;
+    let bucket_array: *mut RPSBucket;
+    let pv: *mut u32;
     /* Buffer a large number of hits at once. The number of hits is
     independent of the search, because the structures that will contain
     them grow dynamically. A large number is needed because cache reuse
@@ -509,7 +509,7 @@ pub unsafe extern "C" fn blast_rps_scan_subject(
             debug_assert!(numhits != 0);
 
             if numhits <= max_hits - totalhits {
-                let mut src: *mut i32;
+                let src: *mut i32;
                 let mut i: i32;
                 let mut q_off: u32;
                 let s_off: u32 = s.offset_from(abs_start) as u32;

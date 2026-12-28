@@ -9,10 +9,11 @@
 
 Accepted differences need a written reason in port/exceptions.txt.
 """
-import collections, csv, glob, os, re, subprocess, sys
+import collections, csv, glob, os, pickle, re, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gen_types as g
-from cmodel import load, ROOT, ident, text
+from concurrent.futures import ThreadPoolExecutor
+from cmodel import load, CACHE, CFLAGS, ROOT, ident, rel, text, translation_units
 
 if '--no-test' not in sys.argv:
     r = subprocess.run(['cargo', 'test', '--release', '-q'], cwd=ROOT, capture_output=True, text=True)
@@ -33,7 +34,7 @@ tests = '\n'.join(open(f).read() for f in glob.glob(f'{ROOT}/tests/diff_*.rs'))
 
 def strip(s):
     """Blank out comments and strings, but keep the "C" of extern "C"."""
-    return re.sub(r'/\*.*?\*/|//[^\n]*|"(?:[^"\\\n]|\\.)*"', lambda k: k.group() if k.group() == '"C"' else ' ', s, flags=re.S)
+    return re.sub(r'/\*.*?\*/|//[^\n]*|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)\'', lambda k: k.group() if k.group() == '"C"' else ' ', s, flags=re.S)
 
 
 def body(s, p):
@@ -71,6 +72,32 @@ for f in glob.glob(f'{ROOT}/src/**/*.rs', recursive=True):
 raw = sum(len(re.findall(r'(?m)^pub unsafe extern "C" fn ', open(f, encoding='utf-8').read())) for f in glob.glob(f'{ROOT}/src/**/*.rs', recursive=True))
 if raw != len(seen) and not bad:
     sys.exit(f'checker lost track: {raw} functions in src/, {len(seen)} matched to C')
+active = collections.defaultdict(set)               # source lines that reach the compiler
+
+
+def lines(tu):
+    out = subprocess.run(['clang', *CFLAGS, '-E', tu], capture_output=True, text=True, errors='replace').stdout
+    f, n, r = '', 0, collections.defaultdict(set)
+    for l in out.splitlines():
+        k = re.match(r'# (\d+) "(.*?)"', l)
+        if k:
+            n, f = int(k.group(1)), rel(k.group(2))
+            continue
+        if l.strip():
+            r[f].add(n)
+        n += 1
+    return r
+
+
+with ThreadPoolExecutor(5) as pool:
+    for r in pool.map(lines, translation_units()):
+        for f, v in r.items():
+            active[f] |= v
+c_body = {}
+for f in glob.glob(f'{CACHE}/*.fns.pickle'):
+    for k_, n_ in pickle.load(open(f, 'rb')).items():
+        b_ = next(c for c in n_['inner'] if c['kind'] == 'CompoundStmt')
+        c_body[k_] = (b_['b'][0][1], b_['e'][0][1] + 1, b_['b'][2])
 for key, (s, p, rf) in seen.items():
     r = rows[key]
     n, cn = r['rust_name'], r['c_name']
@@ -83,7 +110,7 @@ for key, (s, p, rf) in seen.items():
     ps = ', '.join(f'{ident(a) if a else "_"}: {e.rs(g.parse_type(t), mod)}' for a, t in fn['params'])
     rt = '' if ret == 'void' else ' -> ' + e.rs(g.parse_type(ret), mod)
     want = f'fn {n}({ps}){rt}'
-    if sig != want:
+    if re.sub(r'(?<=[(, ])_(?=\w)', '', sig) != re.sub(r'(?<=[(, ])_(?=\w)', '', want):        # _x: unused parameter
         why.append(('signature', f'{sig}  expected  {want}'))
     if not re.search(r'pub unsafe extern "C" $', s[:p]):
         why.append(('signature', 'not pub unsafe extern "C"'))
@@ -93,22 +120,32 @@ for key, (s, p, rf) in seen.items():
         if k and q + '!' not in MACROS.values() and f'macro_rules! {q} ' not in b:
             b += body(s, k.start())
     ct = text(fn['file'])
-    blank = re.sub(r'/\*.*?\*/|//[^\n]*|"(?:[^"\\\n]|\\.)*"', lambda k: re.sub(r'[^\n]', ' ', k.group()), ct, flags=re.S)
-    c = body(blank, fn['off'])
-    if len(c) > 60000 or not re.match(r'[^;{]*\{', blank[fn['off']:]):
-        c = None                                    # defined by a macro
+    blank = re.sub(r'/\*.*?\*/|//[^\n]*|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)\'', lambda k: re.sub(r'[^\n]', ' ', k.group()), ct, flags=re.S)
+    a, z, macro = c_body[(fn['file'], cn)]           # range known to clang
+    c = None if macro else blank[a:z]
     want_calls = {rows[k]['rust_name']: x for x in set(r['calls'].split() + r['takes_address_of'].split())
                   for k in rows if k.startswith(x + '@')}
     for rn, x in want_calls.items():
         tok = MACROS.get(x, rn)
         if tok not in b if tok.endswith('!') else not re.search(rf'\b{rn}\b', b):
             why.append(('calls', f'{x} missing'))
-    for x in set(re.findall(r'\b(\w+)\s*\(', b)) & rust_names - set(want_calls):
+    noassert = b
+    while 'debug_assert!(' in noassert:             # C compiled with NDEBUG has no assertions
+        q = noassert.index('debug_assert!(')
+        d, i = 0, q + 13
+        while True:
+            d += {'(': 1, ')': -1}.get(noassert[i], 0)
+            i += 1
+            if not d:
+                break
+        noassert = noassert[:q] + noassert[i:]
+    for x in set(re.findall(r'\b(\w+)\s*\(', noassert)) & rust_names - set(want_calls):
         why.append(('calls', f'{x} not called in C'))
     if c:
-        a, z = numbers(c), numbers(b)
-        if a != z:
-            why.append(('numbers', f'only in C {sorted(a - z)}, only in Rust {sorted(z - a)}'))
+        live = ''.join(l for i, l in enumerate(c.splitlines(True), blank.count('\n', 0, a) + 1) if i in active[fn['file']])
+        lost, extra = numbers(live) - numbers(b), numbers(b) - numbers(c)      # `live`: without disabled #if parts
+        if lost or extra:
+            why.append(('numbers', f'only in C {sorted(lost)}, only in Rust {sorted(extra)}'))
     if re.search(r'\b(todo|unimplemented|unreachable)!', b):
         why.append(('complete', 'placeholder macro'))
     if not re.search(rf'__{cn}\b', tests):

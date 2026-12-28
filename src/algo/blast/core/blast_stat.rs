@@ -1060,8 +1060,8 @@ pub unsafe extern "C" fn blast_score_blk_check(sbp: *mut BlastScoreBlk) -> i32 {
 
 /// Allocates memory for the BlastScoreBlk*.
 pub unsafe extern "C" fn blast_score_blk_new(alphabet: u8, number_of_contexts: i32) -> *mut BlastScoreBlk {
-    let mut sbp: *mut BlastScoreBlk;
-    let mut use_old_fsc: *mut c_char;
+    let sbp: *mut BlastScoreBlk;
+    let use_old_fsc: *mut c_char;
 
     sbp = calloc(1, size_of::<BlastScoreBlk>()).cast();
 
@@ -1189,7 +1189,7 @@ pub unsafe extern "C" fn blast_score_blk_free(mut sbp: *mut BlastScoreBlk) -> *m
 /// Convert from ncbieaa to sbp->alphabet_code (i.e., ncbistdaa) first.
 pub unsafe extern "C" fn blast_score_set_ambig_res(sbp: *mut BlastScoreBlk, ambiguous_res: c_char) -> i16 {
     let mut index: i16;
-    let mut ambig_buffer: *mut u8;
+    let ambig_buffer: *mut u8;
 
     if sbp.is_null() {
         return 1;
@@ -1235,9 +1235,9 @@ pub unsafe extern "C" fn blast_score_blk_nucl_matrix_create(sbp: *mut BlastScore
     let mut index2: i16;
     let mut degen: i16;
     let mut degeneracy: [i16; (BLASTNA_SIZE + 1) as usize] = [0; (BLASTNA_SIZE + 1) as usize];
-    let mut reward: i32; /* reward for match of bases. */
-    let mut penalty: i32; /* cost for mismatch of bases. */
-    let mut matrix: *mut *mut i32; /* matrix to be populated. */
+    let reward: i32; /* reward for match of bases. */
+    let penalty: i32; /* cost for mismatch of bases. */
+    let matrix: *mut *mut i32; /* matrix to be populated. */
     /* How many of the first bases are ambiguous (four, of course). */
     let k_number_non_ambig_bp: i32 = 4;
 
@@ -1344,8 +1344,8 @@ pub unsafe extern "C" fn blast_score_blk_nucleotide_matrix_read(
     sbp: *mut BlastScoreBlk,
     fp: *mut c_void,
 ) -> i16 {
-    let mut matrix: *mut *mut i32;
-    let mut freqs: *mut f64;
+    let matrix: *mut *mut i32;
+    let freqs: *mut f64;
     let mut i: i32 = 0;
     let mut j: i32 = 0;
     let mut row_idx: i32;
@@ -1357,7 +1357,7 @@ pub unsafe extern "C" fn blast_score_blk_nucleotide_matrix_read(
     let mut fval: f64 = 0.0;
     let mut index1: i32;
     let mut index2: i32;
-    let mut fbuf: [c_char; 515] = [0; 515];
+    let mut fbuf: [c_char; 512 + 3] = [0; 512 + 3];
     let mut alphabet: [c_char; 24] = [0; 24];
     let mut cp: *mut c_char;
     let mut ncp: *mut c_char;
@@ -1587,12 +1587,12 @@ pub unsafe extern "C" fn blast_score_blk_protein_matrix_read(
     sbp: *mut BlastScoreBlk,
     fp: *mut c_void,
 ) -> i16 {
-    let mut buf: [c_char; 515] = [0; 515];
+    let mut buf: [c_char; 512 + 3] = [0; 512 + 3];
     let mut temp: [c_char; 512] = [0; 512];
     let mut cp: *mut c_char;
     let mut lp: *mut c_char;
     let mut ch: c_char;
-    let mut matrix: *mut *mut i32;
+    let matrix: *mut *mut i32;
     let mut m: *mut i32;
     let mut score: i32;
     let mut a1cnt: u32 = 0;
@@ -1603,10 +1603,10 @@ pub unsafe extern "C" fn blast_score_blk_protein_matrix_read(
     let mut xscore: f64 = 0.0;
     let mut index1: i32;
     let mut index2: i32;
-    let mut x_index: i32;
-    let mut u_index: i32;
-    let mut o_index: i32;
-    let mut c_index: i32;
+    let x_index: i32;
+    let u_index: i32;
+    let o_index: i32;
+    let c_index: i32;
     let k_comment_char: c_char = b'#' as c_char;
     let k_token_str: *const c_char = c" \t\n\r".as_ptr();
 
@@ -1762,7 +1762,7 @@ pub unsafe extern "C" fn blast_score_blk_protein_matrix_read(
 /// @return zero on success
 pub unsafe extern "C" fn blast_score_blk_max_score_set(sbp: *mut BlastScoreBlk) -> i16 {
     let mut score: i32;
-    let mut matrix: *mut *mut i32;
+    let matrix: *mut *mut i32;
     let mut index1: i16;
     let mut index2: i16;
 
@@ -1809,11 +1809,11 @@ pub unsafe extern "C" fn blast_score_blk_protein_matrix_load(sbp: *mut BlastScor
     let mut matrix: *mut *mut i32 = null_mut();
     let mut i: i32;
     let mut j: i32; /* loop indices */
-    let mut x_index: i32;
-    let mut u_index: i32;
-    let mut o_index: i32;
-    let mut c_index: i32;
-    let mut psm: *const SNCBIPackedScoreMatrix;
+    let x_index: i32;
+    let u_index: i32;
+    let o_index: i32;
+    let c_index: i32;
+    let psm: *const SNCBIPackedScoreMatrix;
 
     debug_assert!(!sbp.is_null());
     psm = ncbism_get_standard_matrix((*sbp).name);
@@ -2074,7 +2074,7 @@ pub unsafe extern "C" fn blast_res_freq_normalize(
     rfp: *mut Blast_ResFreq,
     norm: f64,
 ) -> i16 {
-    let mut alphabet_stop: i16;
+    let alphabet_stop: i16;
     let mut index: i16;
     let mut sum: f64 = 0.0;
     let mut p: f64;
@@ -2146,7 +2146,7 @@ pub unsafe extern "C" fn blast_res_freq_std_comp(sbp: *const BlastScoreBlk, rfp:
     let mut index: u32;
 
     if (*sbp).protein_alphabet == TRUE {
-        let mut retval: i16;
+        let retval: i16;
         let mut residues: *mut u8 =
             calloc(size_of_val(&Robinson_prob) / size_of::<BLAST_LetterProb>(), size_of::<u8>()).cast();
         retval = blast_get_std_alphabet(
@@ -2248,9 +2248,9 @@ pub unsafe extern "C" fn blast_res_comp_str(
     length: i32,
 ) -> i16 {
     let mut lp: *mut c_char;
-    let mut lpmax: *mut c_char;
+    let lpmax: *mut c_char;
     let mut index: i16;
-    let mut mask: u8;
+    let mask: u8;
 
     if sbp.is_null() || rcp.is_null() || str.is_null() {
         return 1;
@@ -2293,7 +2293,7 @@ pub unsafe extern "C" fn blast_res_comp_str(
 /// @param rfp contains elements to be zeroed [in|out]
 /// @return zero on success.
 pub unsafe extern "C" fn blast_res_freq_clr(sbp: *const BlastScoreBlk, rfp: *mut Blast_ResFreq) -> i16 {
-    let mut alphabet_max: i16;
+    let alphabet_max: i16;
     let mut index: i16;
 
     alphabet_max = ((*sbp).alphabet_start as i32 + (*sbp).alphabet_size as i32) as i16;
@@ -2318,7 +2318,7 @@ pub unsafe extern "C" fn blast_res_freq_res_comp(
     rfp: *mut Blast_ResFreq,
     rcp: *const Blast_ResComp,
 ) -> i16 {
-    let mut alphabet_max: i16;
+    let alphabet_max: i16;
     let mut index: i16;
     let mut sum: f64 = 0.0;
 
@@ -2397,8 +2397,8 @@ pub unsafe extern "C" fn blast_score_chk(lo: i32, hi: i32) -> i16 {
 /// @param score_max Maximum score [in]
 /// @return allocated and initialized pointer to Blast_ScoreFreq
 pub unsafe extern "C" fn blast_score_freq_new(score_min: i32, score_max: i32) -> *mut Blast_ScoreFreq {
-    let mut sfp: *mut Blast_ScoreFreq;
-    let mut range: i32;
+    let sfp: *mut Blast_ScoreFreq;
+    let range: i32;
 
     if blast_score_chk(score_min, score_max) != 0 {
         return null_mut();
@@ -2439,14 +2439,14 @@ pub unsafe extern "C" fn blast_score_freq_calc(
     rfp1: *mut Blast_ResFreq,
     rfp2: *mut Blast_ResFreq,
 ) -> i16 {
-    let mut matrix: *mut *mut i32;
+    let matrix: *mut *mut i32;
     let mut score: i32;
     let mut obs_min: i32;
     let mut obs_max: i32;
     let mut score_sum: f64;
     let mut score_avg: f64;
-    let mut alphabet_start: i16;
-    let mut alphabet_end: i16;
+    let alphabet_start: i16;
+    let alphabet_end: i16;
     let mut index1: i16;
     let mut index2: i16;
 
@@ -2555,7 +2555,7 @@ pub unsafe extern "C" fn blast_karlin_l_hto_k(sfp: *mut Blast_ScoreFreq, mut lam
     let mut low: i32; /* Lowest score (must be negative) */
     let mut high: i32; /* Highest score (must be positive) */
     let mut range: i32; /* range of scores, computed as high - low*/
-    let mut k: f64; /* local copy of K  to return*/
+    let k: f64; /* local copy of K  to return*/
     let mut i: i32; /*loop index*/
     let mut iter_counter: i32; /*counter on iterations*/
     /*candidate divisor of all scores with
@@ -2575,24 +2575,24 @@ pub unsafe extern "C" fn blast_karlin_l_hto_k(sfp: *mut Blast_ScoreFreq, mut lam
     for iteration j/j)*/
     let mut outer_sum: f64;
 
-    let mut score_avg: f64; /*average score*/
+    let score_avg: f64; /*average score*/
     /*first term to use in the closed form for the case where
     high == 1 or low == -1, but not both*/
     let mut first_term_closed_form: f64; /*usually store H/lambda*/
-    let mut iterlimit: i32; /*upper limit on iterations*/
+    let iterlimit: i32; /*upper limit on iterations*/
     /*lower limit on contributions
     to sum over scores*/
-    let mut sumlimit: f64;
+    let sumlimit: f64;
 
     /*array of score probabilities reindexed so that low is at index 0*/
-    let mut prob_array_start_low: *mut f64;
+    let prob_array_start_low: *mut f64;
 
     /*pointers used in dynamic program*/
     let mut ptr_p: *mut f64;
     let mut ptr1: *mut f64;
     let mut ptr2: *mut f64;
     let mut ptr1e: *mut f64;
-    let mut exp_minus_lambda: f64; /*e^^(-Lambda) */
+    let exp_minus_lambda: f64; /*e^^(-Lambda) */
 
     if lambda <= 0.0 || h <= 0.0 {
         /* Theory dictates that H and lambda must be positive, so
@@ -2808,7 +2808,7 @@ pub unsafe extern "C" fn nlm_karlin_lambda_nr(
     itn: *mut i32,
 ) -> f64 {
     let mut k: i32;
-    let mut x0: f64;
+    let x0: f64;
     let mut x: f64;
     let mut a: f64 = 0.0;
     let mut b: f64 = 1.0;
@@ -2894,13 +2894,13 @@ pub unsafe extern "C" fn nlm_karlin_lambda_nr(
 
 /// Calculates the parameter Lambda given an initial guess for its value
 pub unsafe extern "C" fn blast_karlin_lambda_nr(sfp: *mut Blast_ScoreFreq, initial_lambda_guess: f64) -> f64 {
-    let mut low: i32; /* Lowest score (must be negative)  */
-    let mut high: i32; /* Highest score (must be positive) */
+    let low: i32; /* Lowest score (must be negative)  */
+    let high: i32; /* Highest score (must be positive) */
     let mut itn: i32 = 0;
     let mut i: i32;
     let mut d: i32;
-    let mut sprob: *mut f64;
-    let mut return_value: f64;
+    let sprob: *mut f64;
+    let return_value: f64;
 
     low = (*sfp).obs_min;
     high = (*sfp).obs_max;
@@ -2944,10 +2944,10 @@ pub unsafe extern "C" fn blast_karlin_lambda_nr(sfp: *mut Blast_ScoreFreq, initi
 /// @return H, a Karlin-Altschul parameter
 pub unsafe extern "C" fn blast_karlin_lto_h(sfp: *mut Blast_ScoreFreq, lambda: f64) -> f64 {
     let mut score: i32;
-    let mut h: f64;
-    let mut etonlam: f64;
+    let h: f64;
+    let etonlam: f64;
     let mut sum: f64;
-    let mut scale: f64;
+    let scale: f64;
 
     let probs: *mut f64 = (*sfp).sprob;
     let low: i32 = (*sfp).obs_min;
@@ -3119,10 +3119,10 @@ pub unsafe extern "C" fn blast_score_blk_kbp_ungapped_calc(
 
     context = (*query_info).first_context;
     while context <= (*query_info).last_context {
-        let mut context_offset: i32;
-        let mut query_length: i32;
-        let mut buffer: *mut u8; /* holds sequence */
-        let mut kbp: *mut Blast_KarlinBlk;
+        let context_offset: i32;
+        let query_length: i32;
+        let buffer: *mut u8; /* holds sequence */
+        let kbp: *mut Blast_KarlinBlk;
         let mut loop_status: i16; /* status flag for functions in this loop. */
 
         if (*contexts.offset(context as isize)).is_valid == 0 {
@@ -3239,7 +3239,7 @@ pub unsafe extern "C" fn blast_score_blk_kbp_ideal_calc(sbp: *mut BlastScoreBlk)
 
 /// Creates the Karlin Block.
 pub unsafe extern "C" fn blast_karlin_blk_new() -> *mut Blast_KarlinBlk {
-    let mut kbp: *mut Blast_KarlinBlk;
+    let kbp: *mut Blast_KarlinBlk;
 
     kbp = calloc(1, size_of::<Blast_KarlinBlk>()).cast();
 
@@ -3292,7 +3292,7 @@ pub unsafe extern "C" fn matrix_info_new(
     prefs: *mut i32,
     max_number: i32,
 ) -> *mut MatrixInfo {
-    let mut matrix_info: *mut MatrixInfo;
+    let matrix_info: *mut MatrixInfo;
 
     matrix_info = calloc(1, size_of::<MatrixInfo>()).cast();
     (*matrix_info).name = strdup(name);
@@ -3443,7 +3443,7 @@ pub unsafe extern "C" fn blast_get_matrix_values(
     let mut beta_array: *mut f64 = null_mut();
     let mut matrix_info: *mut MatrixInfo;
     let mut vnp: *mut ListNode;
-    let mut head: *mut ListNode;
+    let head: *mut ListNode;
 
     if matrix.is_null() {
         return 0;
@@ -3550,7 +3550,7 @@ pub unsafe extern "C" fn blast_get_alpha_beta(
     let mut pref_flags: *mut i32 = core::ptr::null_mut();
     let mut alpha_arr: *mut f64 = core::ptr::null_mut();
     let mut beta_arr: *mut f64 = core::ptr::null_mut();
-    let mut num_values: i16;
+    let num_values: i16;
     let mut i: i32; /*loop index*/
 
     num_values = blast_get_matrix_values(
@@ -4098,7 +4098,7 @@ pub unsafe extern "C" fn blast_karlin_report_allowed_values(
     let mut found_matrix: Boolean = FALSE;
     let mut max_number_values: i32 = 0;
     let mut vnp: *mut ListNode;
-    let mut head: *mut ListNode;
+    let head: *mut ListNode;
     let mut matrix_info: *mut MatrixInfo;
 
     head = blast_load_matrix_values(FALSE);
@@ -4166,7 +4166,7 @@ pub unsafe extern "C" fn blast_karlin_blk_gapped_calc(
         if status == 1 {
             let mut matrix_info: *mut MatrixInfo;
             let mut vnp: *mut ListNode;
-            let mut head: *mut ListNode;
+            let head: *mut ListNode;
 
             head = blast_load_matrix_values(FALSE);
             vnp = head;
@@ -4233,7 +4233,7 @@ pub unsafe extern "C" fn blast_karlin_blk_gapped_load_from_tables(
     let mut max_number_values: i32 = 0;
     let mut matrix_info: *mut MatrixInfo;
     let mut vnp: *mut ListNode;
-    let mut head: *mut ListNode;
+    let head: *mut ListNode;
 
     if matrix_name.is_null() {
         return -1;
@@ -4303,7 +4303,7 @@ pub unsafe extern "C" fn blast_gumbel_blk_calc(
         if status == 1 {
             let mut matrix_info: *mut MatrixInfo;
             let mut vnp: *mut ListNode;
-            let mut head: *mut ListNode;
+            let head: *mut ListNode;
 
             head = blast_load_matrix_values(FALSE);
             vnp = head;
@@ -4369,7 +4369,7 @@ pub unsafe extern "C" fn blast_gumbel_blk_load_from_tables(
     let mut max_number_values: i32 = 0;
     let mut matrix_info: *mut MatrixInfo;
     let mut vnp: *mut ListNode;
-    let mut head: *mut ListNode;
+    let head: *mut ListNode;
 
     if matrix_name.is_null() {
         return -1;
@@ -4438,7 +4438,7 @@ pub unsafe extern "C" fn blast_print_matrix_message(
     let mut ptr: *mut c_char;
     let mut matrix_info: *mut MatrixInfo;
     let mut vnp: *mut ListNode;
-    let mut head: *mut ListNode;
+    let head: *mut ListNode;
 
     ptr = buffer;
     out_sz = snprintf(
@@ -4481,13 +4481,13 @@ pub unsafe extern "C" fn blast_print_allowed_values(
 ) -> *mut c_char {
     let mut values: *mut array_of_8 = null_mut();
     let mut found_matrix: Boolean = FALSE;
-    let mut buffer: *mut c_char;
+    let buffer: *mut c_char;
     let mut ptr: *mut c_char;
     let mut index: i32;
     let mut max_number_values: i32 = 0;
     let mut matrix_info: *mut MatrixInfo;
     let mut vnp: *mut ListNode;
-    let mut head: *mut ListNode;
+    let head: *mut ListNode;
     let mut buffer_sz: i32 = BUF_SZ_2048;
     let mut out_sz: i32 = 0;
 
@@ -4824,10 +4824,10 @@ pub unsafe extern "C" fn blast_karlin_eto_s_simple(
     kbp: *const Blast_KarlinBlk,
     searchsp: i64,
 ) -> i32 {
-    let mut lambda: f64;
-    let mut k: f64;
-    let mut h: f64; /* parameters for Karlin statistics */
-    let mut s: i32;
+    let lambda: f64;
+    let k: f64;
+    let h: f64; /* parameters for Karlin statistics */
+    let s: i32;
     /* Smallest float that might not cause a floating point exception in
     S = (Int4) (ceil( log((double)(K * searchsp / E)) / Lambda )); below.  */
     let k_small_float: f64 = 1.0e-297;
@@ -4874,7 +4874,7 @@ pub unsafe extern "C" fn blast_cutoffs(
     let mut s_: i32 = *s;
     let mut es: i32;
     let mut e_: f64 = *e;
-    let mut esave: f64;
+    let esave: f64;
     let mut s_changed: Boolean = FALSE;
 
     if (*kbp).lambda == -1.0 || (*kbp).k == -1.0 || (*kbp).h == -1.0 {
@@ -4931,9 +4931,9 @@ pub unsafe extern "C" fn blast_cutoffs(
 ///
 /// Error return value is -1.
 pub unsafe extern "C" fn blast_karlin_sto_e_simple(s: i32, kbp: *mut Blast_KarlinBlk, searchsp: i64) -> f64 {
-    let mut lambda: f64;
-    let mut k: f64;
-    let mut h: f64; /* parameters for Karlin statistics */
+    let lambda: f64;
+    let k: f64;
+    let h: f64; /* parameters for Karlin statistics */
 
     lambda = (*kbp).lambda;
     k = (*kbp).k;
@@ -5015,7 +5015,7 @@ pub unsafe extern "C" fn s_outer_integral_cback(x: f64, vp: *mut c_void) -> f64 
 /// @param vp pointer to parameters [in]
 /// @return value of integrand
 pub unsafe extern "C" fn s_inner_integral_cback(s: f64, vp: *mut c_void) -> f64 {
-    let mut mx: f64;
+    let mx: f64;
     let callback_args: *mut SRombergCbackArgs = vp.cast();
 
     (*callback_args).adj2 = (*callback_args).adj1 - s;
@@ -5037,14 +5037,14 @@ pub unsafe extern "C" fn s_inner_integral_cback(s: f64, vp: *mut c_void) -> f64 
 /// @param s adjusted score in nats
 /// @return P value
 pub unsafe extern "C" fn s_blast_sum_p_calc(r: i32, s: f64) -> f64 {
-    let mut r1: i32;
+    let r1: i32;
     let mut itmin: i32;
-    let mut t: f64;
+    let t: f64;
     let mut d: f64;
-    let mut mean: f64;
-    let mut stddev: f64;
-    let mut stddev4: f64;
-    let mut logr: f64;
+    let mean: f64;
+    let stddev: f64;
+    let stddev4: f64;
+    let logr: f64;
     let mut callback_args: SRombergCbackArgs = core::mem::zeroed();
     let k_sump_epsilon: f64 = 0.002;
 
@@ -5164,8 +5164,8 @@ pub unsafe extern "C" fn s_blast_sum_p(r: i32, s: f64) -> f64 {
         0.2157, 0.2669, 0.3254, 0.3906, 0.4612, 0.5355, 0.6110, 0.6849, 0.7544, 0.8168, 0.8699, 0.9127,
         0.9451, 0.9679, 0.9827, 0.9915, 0.9963,
     ];
-    let mut k_table: [*const f64; 3] = [k_tab2.as_ptr(), k_tab3.as_ptr(), k_tab4.as_ptr()];
-    let mut k_tabsize: [i32; 3] = [
+    let k_table: [*const f64; 3] = [k_tab2.as_ptr(), k_tab3.as_ptr(), k_tab4.as_ptr()];
+    let k_tabsize: [i32; 3] = [
         (size_of_val(&k_tab2) / size_of::<f64>() - 1) as i32,
         (size_of_val(&k_tab3) / size_of::<f64>() - 1) as i32,
         (size_of_val(&k_tab4) / size_of::<f64>() - 1) as i32,
@@ -5176,7 +5176,7 @@ pub unsafe extern "C" fn s_blast_sum_p(r: i32, s: f64) -> f64 {
     }
 
     if r <= 4 {
-        let mut r1: i32;
+        let r1: i32;
         let mut a: f64;
 
         if r < 1 {
@@ -5189,7 +5189,7 @@ pub unsafe extern "C" fn s_blast_sum_p(r: i32, s: f64) -> f64 {
         }
         if s > (-2 * r) as f64 {
             let mut i: i32;
-            let mut r2: i32;
+            let r2: i32;
             /* interpolate */
             a = s + s + (4 * r) as f64;
             i = a as i32;
@@ -5229,8 +5229,8 @@ pub unsafe extern "C" fn blast_small_gap_sum_e(
     } else {
         /* The effective size of the search
          * space, for this query-subject pair */
-        let mut pair_search_space: f64;
-        let mut sum_p: f64; /* The p-value of this set of alignments */
+        let pair_search_space: f64;
+        let sum_p: f64; /* The p-value of this set of alignments */
 
         pair_search_space = subject_length as f64 * query_length as f64;
 
@@ -5291,11 +5291,11 @@ pub unsafe extern "C" fn blast_uneven_gap_sum_e(
     if num == 1 {
         sum_e = searchsp_eff as f64 * exp(-xsum);
     } else {
-        let mut sum_p: f64; /* The p-value of this set of alignments */
+        let sum_p: f64; /* The p-value of this set of alignments */
 
         /* The effective size of the search
          * space, for this query-subject pair */
-        let mut pair_search_space: f64;
+        let pair_search_space: f64;
         pair_search_space = subject_length as f64 * query_length as f64;
 
         xsum -= fmuladd(
@@ -5330,12 +5330,12 @@ pub unsafe extern "C" fn blast_large_gap_sum_e(
     searchsp_eff: i64,
     weight_divisor: f64,
 ) -> f64 {
-    let mut sum_p: f64; /* The p-value of this set of alignments */
+    let sum_p: f64; /* The p-value of this set of alignments */
     let mut sum_e: f64; /* The e-value of this set of alignments */
 
     /* The next two variables are for compatability with Warren's code. */
-    let mut lcl_subject_length: f64; /* query_length as a float */
-    let mut lcl_query_length: f64; /* subject_length as a float */
+    let lcl_subject_length: f64; /* query_length as a float */
+    let lcl_query_length: f64; /* subject_length as a float */
 
     lcl_query_length = query_length as f64;
     lcl_subject_length = subject_length as f64;
@@ -5452,14 +5452,14 @@ pub unsafe extern "C" fn rps_fill_scores(
     query_prob_array: *mut f64,
     score_array: *mut f64,
     return_sfp: *mut Blast_ScoreFreq,
-    range: i32,
+    _range: i32,
     alphabet_size: i32,
 ) {
     let mut min_score: i32;
     let mut max_score: i32; /*observed minimum and maximum scores */
     let mut i: i32;
     let mut j: i32; /* indices */
-    let mut recip_length: f64; /* 1/matrix length as a double */
+    let recip_length: f64; /* 1/matrix length as a double */
 
     max_score = 0;
     min_score = max_score;
@@ -5533,15 +5533,15 @@ pub unsafe extern "C" fn rps_rescale_pssm(
     let mut score_array: *mut f64; /*array of score probabilities*/
     let mut res_prob: *mut f64; /*array of probabilities for each residue*/
     let mut return_sfp: *mut Blast_ScoreFreq; /*score frequency pointers to compute lambda*/
-    let mut return_matrix: *mut *mut i32; /*the PSSM to return */
-    let mut initial_ungapped_lambda: f64;
-    let mut scaled_initial_ungapped_lambda: f64;
-    let mut correct_ungapped_lambda: f64;
-    let mut final_lambda: f64;
+    let return_matrix: *mut *mut i32; /*the PSSM to return */
+    let initial_ungapped_lambda: f64;
+    let scaled_initial_ungapped_lambda: f64;
+    let correct_ungapped_lambda: f64;
+    let final_lambda: f64;
     let mut temp: f64; /*intermediate variable for adjusting matrix*/
     let mut index: i32;
     let mut inner_index: i32;
-    let mut alphabet_size: i32;
+    let alphabet_size: i32;
 
     res_prob = malloc(BLASTAA_SIZE as usize * size_of::<f64>()).cast();
     score_array = malloc(BLAST_SCORE_RANGE_MAX as usize * size_of::<f64>()).cast();
@@ -5673,7 +5673,7 @@ pub unsafe extern "C" fn s_get_compressed_probs(
 ) -> i16 {
     let mut i: i32;
     let mut letter: i32;
-    let mut rfp: *mut Blast_ResFreq;
+    let rfp: *mut Blast_ResFreq;
 
     rfp = blast_res_freq_new(sbp);
     if rfp.is_null() {
@@ -5740,9 +5740,9 @@ pub unsafe extern "C" fn s_build_compressed_score_matrix(
     rev_table: *mut [i8; 29],
 ) -> i16 {
     let mut compressed_prob: [f64; BLASTAA_SIZE as usize] = [0.0; BLASTAA_SIZE as usize];
-    let mut lambda: f64;
-    let mut std_freqs: *mut SFreqRatios;
-    let mut new_matrix: *mut SBlastScoreMatrix;
+    let lambda: f64;
+    let std_freqs: *mut SFreqRatios;
+    let new_matrix: *mut SBlastScoreMatrix;
     let compressed_alphabet_size: i32 = (*new_alphabet).compressed_alphabet_size;
 
     /* get the ungapped lambda for the protein score matrix */
@@ -5828,7 +5828,7 @@ pub unsafe extern "C" fn s_compressed_alphabet_new(
     compressed_alphabet_size: i32,
     matrix_scale_factor: f64,
 ) -> *mut SCompressedAlphabet {
-    let mut new_alphabet: *mut SCompressedAlphabet;
+    let new_alphabet: *mut SCompressedAlphabet;
     let mut rev_table: CompressedReverseLookup = core::mem::zeroed();
     let alphabet_string: *const c_char =
         if compressed_alphabet_size == 10 { s_alphabet10 } else { s_alphabet15 };
@@ -5956,7 +5956,7 @@ pub unsafe extern "C" fn blast_compute_length_adjustment(
     i = 1;
     while i <= k_max_iterations {
         /* for all iteration indices */
-        let mut ell_bar: f64; /* proposed next value of ell */
+        let ell_bar: f64; /* proposed next value of ell */
         ell = ell_next;
         ss = (m - ell) * fmuladd(-n_, ell, n);
         ell_bar = fmuladd(alpha_d_lambda, log_k + log(ss), beta);
@@ -6044,21 +6044,21 @@ pub unsafe extern "C" fn blast_spouge_sto_e(
     /* this is 1/sqrt(2.0*PI) */
     static const_val: f64 = 0.39894228040143267793994605993438;
 
-    let mut m_li_y: f64;
-    let mut vi_y: f64;
-    let mut sqrt_vi_y: f64;
-    let mut m_f: f64;
-    let mut p_m_f: f64;
-    let mut n_lj_y: f64;
-    let mut vj_y: f64;
-    let mut sqrt_vj_y: f64;
-    let mut n_f: f64;
-    let mut p_n_f: f64;
-    let mut c_y: f64;
-    let mut p1: f64;
-    let mut p2: f64;
-    let mut area: f64;
-    let mut e_value: f64;
+    let m_li_y: f64;
+    let vi_y: f64;
+    let sqrt_vi_y: f64;
+    let m_f: f64;
+    let p_m_f: f64;
+    let n_lj_y: f64;
+    let vj_y: f64;
+    let sqrt_vj_y: f64;
+    let n_f: f64;
+    let p_n_f: f64;
+    let c_y: f64;
+    let p1: f64;
+    let p2: f64;
+    let area: f64;
+    let e_value: f64;
 
     m_li_y = m_ as f64 - fmuladd(ai_hat_, y_ as f64, bi_hat_);
     vi_y = MAX(2.0 * alphai_hat_ / lambda_, fmuladd(alphai_hat_, y_ as f64, betai_hat_));

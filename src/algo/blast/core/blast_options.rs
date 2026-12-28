@@ -1393,7 +1393,7 @@ pub unsafe extern "C" fn blast_initial_word_options_validate(
 /// @param xdrop_ungapped The value of the X-dropoff for ungapped extensions [in]
 pub unsafe extern "C" fn blast_fill_initial_word_options(
     options: *mut BlastInitialWordOptions,
-    program: EBlastProgramType,
+    _program: EBlastProgramType,
     window_size: i32,
     xdrop_ungapped: f64,
 ) -> i16 {
@@ -2501,7 +2501,7 @@ pub unsafe extern "C" fn blast_fill_hit_saving_options(
     options: *mut BlastHitSavingOptions,
     evalue: f64,
     hitlist_size: i32,
-    is_gapped: Boolean,
+    _is_gapped: Boolean,
     culling_limit: i32,
     min_diag_separation: i32,
 ) -> i16 {

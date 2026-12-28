@@ -1,6 +1,6 @@
 //! Port of `include/algo/blast/core/blast_parameters.h` and `src/algo/blast/core/blast_parameters.c` (NCBI BLAST+ 2.17.0).
 
-use core::ptr::{null, null_mut};
+use core::ptr::null_mut;
 use libc::{abort, calloc, printf};
 use crate::algo::blast::core::blast_def::{CODON_LENGTH, DEFAULT_LONGEST_INTRON, NUM_FRAMES, sfree};
 use crate::algo::blast::core::blast_hits::phi_blast_get_effective_number_of_patterns;
@@ -392,13 +392,13 @@ pub unsafe extern "C" fn blast_initial_word_parameters_new(
     program_number: EBlastProgramType,
     word_options: *const BlastInitialWordOptions,
     hit_params: *const BlastHitSavingParameters,
-    lookup_wrap: *const LookupTableWrap,
+    _lookup_wrap: *const LookupTableWrap,
     sbp: *const BlastScoreBlk,
     query_info: *mut BlastQueryInfo,
     subject_length: u32,
     parameters: *mut *mut BlastInitialWordParameters,
 ) -> i16 {
-    let mut p: *mut BlastInitialWordParameters;
+    let p: *mut BlastInitialWordParameters;
     let mut kbp: *mut Blast_KarlinBlk = core::ptr::null_mut();
     let mut status: i16 = 0;
     let mut context: i32;
@@ -549,7 +549,7 @@ pub unsafe extern "C" fn blast_initial_word_parameters_update(
     subj_length: u32,
     parameters: *mut BlastInitialWordParameters,
 ) -> i16 {
-    let mut kbp_array: *mut *mut Blast_KarlinBlk;
+    let kbp_array: *mut *mut Blast_KarlinBlk;
     let mut gapped_calculation: Boolean = TRUE;
     let mut gap_decay_rate: f64 = 0.0;
     let mut cutoff_min: i32 = INT4_MAX;
@@ -700,7 +700,7 @@ pub unsafe extern "C" fn blast_extension_parameters_new(
     query_info: *mut BlastQueryInfo,
     parameters: *mut *mut BlastExtensionParameters,
 ) -> i16 {
-    let mut params: *mut BlastExtensionParameters;
+    let params: *mut BlastExtensionParameters;
 
     /* If parameters pointer is NULL, there is nothing to fill,
     so don't do anything */
@@ -827,8 +827,8 @@ pub unsafe extern "C" fn blast_scoring_parameters_new(
     sbp: *mut BlastScoreBlk,
     parameters: *mut *mut BlastScoringParameters,
 ) -> i16 {
-    let mut params: *mut BlastScoringParameters;
-    let mut scale_factor: f64;
+    let params: *mut BlastScoringParameters;
+    let scale_factor: f64;
 
     if score_options.is_null() {
         return 1;
@@ -897,7 +897,7 @@ pub unsafe extern "C" fn blast_link_hsp_parameters_new(
     gapped_calculation: Boolean,
     link_hsp_params: *mut *mut BlastLinkHSPParameters,
 ) -> i16 {
-    let mut params: *mut BlastLinkHSPParameters;
+    let params: *mut BlastLinkHSPParameters;
 
     if link_hsp_params.is_null() {
         return -1;
@@ -963,10 +963,10 @@ pub unsafe extern "C" fn s_get_estimated_phi_expect(
     sbp: *const BlastScoreBlk,
     eff_num_patterns: i32,
 ) -> f64 {
-    let mut param_c: f64;
-    let mut lambda: f64;
-    let mut evalue: f64;
-    let mut pattern_space: i64;
+    let param_c: f64;
+    let lambda: f64;
+    let evalue: f64;
+    let pattern_space: i64;
 
     param_c = (**(*sbp).kbp.add(0)).param_c;
     lambda = (**(*sbp).kbp.add(0)).lambda;
@@ -1064,7 +1064,7 @@ pub unsafe extern "C" fn blast_hit_saving_parameters_new(
 ) -> i16 {
     let mut gapped_calculation: Boolean = TRUE;
     let mut status: i16 = 0;
-    let mut params: *mut BlastHitSavingParameters;
+    let params: *mut BlastHitSavingParameters;
 
     /* If parameters pointer is NULL, there is nothing to fill,
     so don't do anything */
@@ -1114,7 +1114,7 @@ pub unsafe extern "C" fn blast_hit_saving_parameters_new(
             collections of distinct alignments */
             /* the largest gap permitted in the
              * translated sequence */
-            let mut max_protein_gap: i32;
+            let max_protein_gap: i32;
 
             max_protein_gap = ((*options).longest_intron - 2) / 3;
             if gapped_calculation != 0 {
@@ -1177,8 +1177,8 @@ pub unsafe extern "C" fn blast_hit_saving_parameters_update(
     composition_based_stats: i32,
     params: *mut BlastHitSavingParameters,
 ) -> i16 {
-    let mut options: *mut BlastHitSavingOptions;
-    let mut kbp_array: *mut *mut Blast_KarlinBlk;
+    let options: *mut BlastHitSavingOptions;
+    let kbp_array: *mut *mut Blast_KarlinBlk;
     let scale_factor: f64 = (*sbp).scale_factor;
     let mut gapped_calculation: Boolean = TRUE;
     let mut context: i32;
@@ -1362,14 +1362,14 @@ pub unsafe extern "C" fn calculate_link_hsp_cutoffs(
     mut subject_length: i32,
 ) {
     let mut kbp: *mut Blast_KarlinBlk = null_mut();
-    let mut gap_prob: f64;
-    let mut gap_decay_rate: f64;
+    let gap_prob: f64;
+    let gap_decay_rate: f64;
     let mut x_variable: f64;
-    let mut y_variable: f64;
-    let mut expected_length: i32;
-    let mut window_size: i32;
+    let y_variable: f64;
+    let expected_length: i32;
+    let window_size: i32;
     let mut query_length: i32;
-    let mut search_sp: i64;
+    let search_sp: i64;
     let k_epsilon: f64 = 1.0e-9;
 
     if link_hsp_params.is_null() {

@@ -1,3 +1,23 @@
 # function | check | reason. Used by tools/check_port.py.
 BLAST_Erf | numbers | C body has a second branch for systems without erf(); it is not compiled (HAVE_ERF)
 BLAST_ErfC | numbers | same as BLAST_Erf
+BLAST_MainSetUp | numbers | line number that __LINE__ gives in the C file
+BlastSetup_ScoreBlkInit | numbers | line number that __LINE__ gives in the C file
+Blast_ScoreBlkKbpGappedCalc | numbers | line number that __LINE__ gives in the C file
+ErfImpl | numbers | array size that C counts from the initialiser
+s_BlastSumP | numbers | array size that C counts from the initialiser
+s_ExtendAlignment | numbers | array size that C counts from the initialiser
+LookupTableOptionsNew | numbers | numbers of the fall-through cases
+s_UpdateEditScript | numbers | numbers of the fall-through cases
+BLAST_GetTranslation | numbers | 250 comes from the macro IS_residue
+_PSIMsaNew | numbers | 250 comes from the macro IS_residue
+s_GetSubjectLength | numbers | 5 comes from the macro GET_NUCL_LENGTH
+s_GetTranslatedLength | numbers | 5 comes from the macro GET_NUCL_LENGTH
+s_SequenceGetProteinRange | numbers | 3 and 5 come from GET_NUCL_LENGTH and GET_TRANSLATED_LENGTH
+Blast_ChooseMatrixAdjustRule | calls | called through the table Cond_func
+s_GetAlignParams | calls | referenced by the table redo_align_callbacks
+MB_IndexedWordFinder | calls | ir_locate is called by the macro IR_LOCATE
+ShortRead_IndexedWordFinder | calls | ir_locate is called by the macro IR_LOCATE
+s_CompoHeapIsValid | calls | C compiles its body only in debug builds
+mt_lock_delete | place | from src/connect/ncbi_core.c, which the core links against
+mt_lock_do_internal | place | from src/connect/ncbi_core.c, which the core links against

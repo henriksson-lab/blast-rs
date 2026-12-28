@@ -52,7 +52,7 @@ pub unsafe extern "C" fn s_blast_hsp_collector_init(data: *mut c_void, hsp_resul
 /// Perform post-run clean-ups
 /// @param data The buffered data structure [in]
 /// @param results The HSP results to propagate [in][out]
-pub unsafe extern "C" fn s_blast_hsp_collector_final(data: *mut c_void, results: *mut c_void) -> i32 {
+pub unsafe extern "C" fn s_blast_hsp_collector_final(data: *mut c_void, _results: *mut c_void) -> i32 {
     let col_data: *mut BlastHSPCollectorData = data.cast();
     /* results already stored during run, no action needed */
     (*col_data).results = null_mut();
@@ -95,7 +95,7 @@ pub unsafe extern "C" fn s_blast_hsp_collector_run(data: *mut c_void, hsp_list: 
 
         index = 0;
         while index < (*hsp_list).hspcnt {
-            let mut query_index: i32;
+            let query_index: i32;
             hsp = *(*hsp_list).hsp_array.offset(index as isize);
             query_index = blast_get_query_index_from_context((*hsp).context, program);
 
@@ -155,8 +155,8 @@ pub unsafe extern "C" fn s_blast_hsp_collector_run(data: *mut c_void, hsp_list: 
 /// Callback used for sorting HSPs by score, with HSPs
 ///  from different contexts segregated from each other
 pub unsafe extern "C" fn s_score_compare_hsp_with_context(h1: *const c_void, h2: *const c_void) -> i32 {
-    let mut hsp1: *mut BlastHSP;
-    let mut hsp2: *mut BlastHSP; /* the HSPs to be compared */
+    let hsp1: *mut BlastHSP;
+    let hsp2: *mut BlastHSP; /* the HSPs to be compared */
     let mut result: i32 = 0; /* the result of the comparison */
 
     hsp1 = *h1.cast_mut().cast();
@@ -229,9 +229,9 @@ pub unsafe extern "C" fn s_blast_hsp_collector_run_rps(
 
     index = 0;
     while index < (*hsplist_in).hspcnt {
-        let mut hsp_list: *mut BlastHSPList;
+        let hsp_list: *mut BlastHSPList;
         let oid: i32 = (**(*hsplist_in).hsp_array.offset(index as isize)).context;
-        let mut hspcnt: i32;
+        let hspcnt: i32;
         /* Find the first HSP that corresponds to a different subject.
         At the same time, set all HSP contexts to 0, since this is what
         traceback code expects. */
@@ -285,8 +285,8 @@ pub unsafe extern "C" fn s_blast_hsp_collector_free(mut writer: *mut BlastHSPWri
 /// @return writer
 pub unsafe extern "C" fn s_blast_hsp_collector_new(
     params: *mut c_void,
-    query_info: *mut BlastQueryInfo,
-    sequence: *mut BLAST_SequenceBlk,
+    _query_info: *mut BlastQueryInfo,
+    _sequence: *mut BLAST_SequenceBlk,
 ) -> *mut BlastHSPWriter {
     let mut writer: *mut BlastHSPWriter = null_mut();
     let mut data: *mut BlastHSPCollectorData = null_mut();

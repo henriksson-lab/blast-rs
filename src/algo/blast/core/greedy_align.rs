@@ -136,7 +136,7 @@ pub unsafe extern "C" fn mb_space_free(mut space: *mut SMBSpace) {
 /// @param num_alloc The number of structures to allocate [in]
 /// @return Pointer to the allocated memory, or NULL in case of error
 pub unsafe extern "C" fn s_get_mb_space(mut pool: *mut SMBSpace, num_alloc: i32) -> *mut SGreedyOffset {
-    let mut out_ptr: *mut SGreedyOffset;
+    let out_ptr: *mut SGreedyOffset;
     if num_alloc < 0 {
         return null_mut();
     }
@@ -187,7 +187,7 @@ pub unsafe extern "C" fn s_get_next_affine_tback_from_match(
     op_cost: i32,
     seq2_index: *mut i32,
 ) -> EGapAlignOpType {
-    let mut new_seq2_index: i32;
+    let new_seq2_index: i32;
 
     /* the goal here is to choose the largest seq2 offset
     that leads to the current distance. There are three
@@ -244,8 +244,8 @@ pub unsafe extern "C" fn s_get_next_affine_tback_from_indel(
     gap_extend: i32,
     ior_d: EGapAlignOpType,
 ) -> EGapAlignOpType {
-    let mut new_diag: i32;
-    let mut new_seq2_index: i32;
+    let new_diag: i32;
+    let new_seq2_index: i32;
     let gap_open_extend: i32 = gap_open + gap_extend;
     let mut last_d: i32;
 
@@ -476,13 +476,13 @@ pub unsafe extern "C" fn blast_greedy_align(
     let mut k: i32;
     let mut diag_lower: i32;
     let mut diag_upper: i32;
-    let mut max_dist: i32;
-    let mut diag_origin: i32;
+    let max_dist: i32;
+    let diag_origin: i32;
     let mut best_dist: i32;
     let mut best_diag: i32;
-    let mut last_seq2_off: *mut *mut i32;
-    let mut max_score: *mut i32;
-    let mut xdrop_offset: i32;
+    let last_seq2_off: *mut *mut i32;
+    let max_score: *mut i32;
+    let xdrop_offset: i32;
     let mut longest_match_run: i32;
     let mut end1_reached: Boolean;
     let mut end2_reached: Boolean;
@@ -586,7 +586,7 @@ pub unsafe extern "C" fn blast_greedy_align(
         d = 1;
         while d <= max_dist {
             let mut xdrop_score: i32;
-            let mut curr_score: i32;
+            let curr_score: i32;
             let mut curr_extent: i32 = 0;
             let mut curr_seq2_index: i32 = 0;
             let mut curr_diag: i32 = 0;
@@ -762,7 +762,7 @@ pub unsafe extern "C" fn blast_greedy_align(
         }
 
         while d > 0 {
-            let mut new_diag: i32;
+            let new_diag: i32;
             let mut new_seq2_index: i32 = 0;
 
             /* retrieve the value of the diagonal after the next
@@ -851,15 +851,15 @@ pub unsafe extern "C" fn blast_affine_greedy_align(
     let mut index: i32;
     let mut d: i32;
     let mut k: i32;
-    let mut max_dist: i32;
-    let mut scaled_max_dist: i32;
-    let mut diag_origin: i32;
+    let max_dist: i32;
+    let scaled_max_dist: i32;
+    let diag_origin: i32;
     let mut best_dist: i32;
     let mut best_diag: i32;
     let mut longest_match_run: i32;
-    let mut last_seq2_off: *mut *mut SGreedyOffset;
-    let mut max_score: *mut i32;
-    let mut xdrop_offset: i32;
+    let last_seq2_off: *mut *mut SGreedyOffset;
+    let max_score: *mut i32;
+    let xdrop_offset: i32;
     let mut end1_diag: i32;
     let mut end2_diag: i32;
     let mut mem_pool: *mut SMBSpace;
@@ -867,10 +867,10 @@ pub unsafe extern "C" fn blast_affine_greedy_align(
     let mut op_cost: i32;
     let mut gap_open: i32;
     let mut gap_extend: i32;
-    let mut gap_open_extend: i32;
-    let mut max_penalty: i32;
-    let mut score_common_factor: i32;
-    let mut match_score_half: i32;
+    let gap_open_extend: i32;
+    let max_penalty: i32;
+    let score_common_factor: i32;
+    let match_score_half: i32;
 
     let mut diag_lower: *mut i32;
     let mut diag_upper: *mut i32;
@@ -1049,7 +1049,7 @@ pub unsafe extern "C" fn blast_affine_greedy_align(
     /* for each distance */
     while d <= scaled_max_dist {
         let mut xdrop_score: i32;
-        let mut curr_score: i32;
+        let curr_score: i32;
         let mut curr_extent: i32 = 0;
         let mut curr_seq2_index: i32 = 0;
         let mut curr_diag: i32 = 0;

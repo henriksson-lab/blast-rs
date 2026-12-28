@@ -153,7 +153,7 @@ pub unsafe extern "C" fn blast_apply_pseudocounts(
     pseudocounts: i32,
 ) {
     let mut i: i32; /* loop index */
-    let mut weight: f64; /* weight assigned to pseudocounts */
+    let weight: f64; /* weight assigned to pseudocounts */
     let mut sum: f64; /* sum of the observed frequencies */
     /* pseudocounts as a double */
     let dpseudocounts: f64 = pseudocounts as f64;
@@ -331,7 +331,7 @@ pub unsafe extern "C" fn blast_calc_lambda_full_precision(
     while k < max_iterations {
         let mut slope: f64; /* slope of f at x */
         let fold: f64 = f; /* previous value of f */
-        let mut x_pow_max_score: f64; /* x raised to the power max_score */
+        let x_pow_max_score: f64; /* x raised to the power max_score */
         let lambda: f64 = -log(x); /* the iterate lambda, see above */
         /* true if the previous iteration
         was a Newton step; instead of a
@@ -349,7 +349,7 @@ pub unsafe extern "C" fn blast_calc_lambda_full_precision(
             }
             j = 0;
             while j < alphsize {
-                let mut ff: f64; /* a term in the sum used to compute f */
+                let ff: f64; /* a term in the sum used to compute f */
 
                 if *col_prob.offset(j as isize) == 0.0 {
                     j += 1;
@@ -451,8 +451,8 @@ pub unsafe extern "C" fn blast_target_freq_entropy(target_freq: *mut *mut f64) -
     let mut j: i32; /* iteration indices */
     let mut entropy: f64; /* the entropy to be returned */
     /* Row probabilities consistent with the target frequencies */
-    let mut row_prob: [f64; COMPO_NUM_TRUE_AA as usize] = [0.0; 20];
-    let mut col_prob: [f64; COMPO_NUM_TRUE_AA as usize] = [0.0; 20];
+    let mut row_prob: [f64; COMPO_NUM_TRUE_AA as usize] = [0.0; COMPO_NUM_TRUE_AA as usize];
+    let mut col_prob: [f64; COMPO_NUM_TRUE_AA as usize] = [0.0; COMPO_NUM_TRUE_AA as usize];
 
     i = 0;
     while i < COMPO_NUM_TRUE_AA {
@@ -1048,11 +1048,11 @@ pub unsafe extern "C" fn s_get_matrix_score_probs(
     /* a pointer to the element of the score
     probabilities array that represents the
     probability of the score 0*/
-    let mut sprob: *mut f64;
+    let sprob: *mut f64;
     /* smallest score in matrix; the same value as
     (*obs_min). */
-    let mut min_score: i32;
-    let mut range: i32; /* the range of scores in the matrix */
+    let min_score: i32;
+    let range: i32; /* the range of scores in the matrix */
 
     s_get_score_range(obs_min, obs_max, matrix, alphsize);
     min_score = *obs_min;
@@ -1108,15 +1108,15 @@ pub unsafe extern "C" fn s_get_pssm_score_probs(
     let mut aa: i32;
     let mut irow: i32;
     let mut jcol: i32; /* matrix row and column indices */
-    let mut one_pos_frac: f64; /* matrix length as a double*/
+    let one_pos_frac: f64; /* matrix length as a double*/
     /* pointer to the element of the score
      * probabilities array the represents the
      * probability of zero */
-    let mut sprob: *mut f64;
+    let sprob: *mut f64;
     /* smallest score in matrix; the same value as
     (*obs_min). */
-    let mut min_score: i32;
-    let mut range: i32; /* the range of scores in the matrix */
+    let min_score: i32;
+    let range: i32; /* the range of scores in the matrix */
 
     s_get_score_range(obs_min, obs_max, matrix, rows);
     min_score = *obs_min;
@@ -1252,7 +1252,7 @@ pub unsafe extern "C" fn s_scale_pssm(
 
     p = 0;
     while p < rows {
-        let mut xscore: f64;
+        let xscore: f64;
         memcpy(
             row.as_mut_ptr().cast(),
             (*freq_ratios.offset(p as isize)).cast(),
@@ -1345,13 +1345,13 @@ pub unsafe extern "C" fn blast_composition_based_stats(
     calc_lambda: Option<unsafe extern "C" fn(*mut f64, i32, i32, f64) -> f64>,
     p_value_adjustment: i32,
 ) -> i32 {
-    let mut correct_ungapped_lambda: f64; /* new value of ungapped lambda */
+    let correct_ungapped_lambda: f64; /* new value of ungapped lambda */
     let mut obs_min: i32 = 0;
     /* smallest and largest score in the
     unscaled matrix */
     let mut obs_max: i32 = 0;
     let mut score_array: *mut f64 = core::ptr::null_mut(); /* an array of score probabilities */
-    let mut out_of_memory: i32; /* status flag to indicate out of memory */
+    let out_of_memory: i32; /* status flag to indicate out of memory */
 
     if (*ss).position_based != 0 {
         out_of_memory = s_get_pssm_score_probs(

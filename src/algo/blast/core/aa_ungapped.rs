@@ -93,18 +93,18 @@ pub unsafe extern "C" fn blast_aa_word_finder(
 pub unsafe extern "C" fn blast_rps_word_finder(
     subject: *mut BLAST_SequenceBlk,
     query: *mut BLAST_SequenceBlk,
-    query_info: *mut BlastQueryInfo,
+    _query_info: *mut BlastQueryInfo,
     lut_wrap: *mut LookupTableWrap,
     matrix: *mut *mut i32,
     word_params: *const BlastInitialWordParameters,
     ewp: *mut Blast_ExtendWord,
-    offset_pairs: *mut BlastOffsetPair,
-    offset_array_size: i32,
+    _offset_pairs: *mut BlastOffsetPair,
+    _offset_array_size: i32,
     init_hitlist: *mut BlastInitHitList,
     ungapped_stats: *mut BlastUngappedStats,
 ) -> i16 {
     let mut status: i16 = 0;
-    let mut cutoffs: *mut BlastUngappedCutoffs;
+    let cutoffs: *mut BlastUngappedCutoffs;
     let mut context: i32 = (*subject).oid;
 
     /* for rpsblast, query contains the concatenated database
@@ -158,26 +158,26 @@ pub unsafe extern "C" fn s_blast_rps_word_finder_two_hit(
     ungapped_hsps: *mut BlastInitHitList,
     ungapped_stats: *mut BlastUngappedStats,
 ) -> i16 {
-    let mut lookup: *mut BlastRPSLookupTable;
-    let mut wordsize: i32;
+    let lookup: *mut BlastRPSLookupTable;
+    let wordsize: i32;
     let mut i: i32;
     let mut j: i32;
     let mut hits: i32 = 0;
     let mut totalhits: i32 = 0;
     let mut first_offset: i32 = 0;
-    let mut last_offset: i32;
+    let last_offset: i32;
     let mut score: i32;
     let mut hsp_q: i32 = 0;
     let mut hsp_s: i32 = 0;
     let mut hsp_len: i32 = 0;
-    let mut window: i32;
+    let window: i32;
     let mut last_hit: i32;
     let mut s_last_off: i32 = 0;
     let mut diff: i32;
-    let mut diag_offset: i32;
+    let diag_offset: i32;
     let mut diag_coord: i32;
-    let mut diag_mask: i32;
-    let mut diag_array: *mut DiagStruct;
+    let diag_mask: i32;
+    let diag_array: *mut DiagStruct;
     let mut right_extend: Boolean = 0;
     let mut hits_extended: i32 = 0;
     let diag: *mut BLAST_DiagTable = (*ewp).diag_table;
@@ -338,7 +338,7 @@ pub unsafe extern "C" fn s_blast_aa_word_finder_two_hit(
     ungapped_stats: *mut BlastUngappedStats,
 ) -> i16 {
     let mut use_pssm: Boolean = FALSE;
-    let mut wordsize: i32;
+    let wordsize: i32;
     let mut i: i32;
     let mut hits: i32 = 0;
     let mut totalhits: i32 = 0;
@@ -346,20 +346,20 @@ pub unsafe extern "C" fn s_blast_aa_word_finder_two_hit(
     let mut hsp_q: i32 = 0;
     let mut hsp_s: i32 = 0;
     let mut hsp_len: i32 = 0;
-    let mut window: i32;
+    let window: i32;
     let mut last_hit: i32;
     let mut s_last_off: i32 = 0;
     let mut diff: i32;
-    let mut diag_offset: i32;
+    let diag_offset: i32;
     let mut diag_coord: i32;
-    let mut diag_mask: i32;
-    let mut diag_array: *mut DiagStruct;
+    let diag_mask: i32;
+    let diag_array: *mut DiagStruct;
     let mut right_extend: Boolean = 0;
     let mut hits_extended: i32 = 0;
     let mut curr_context: i32;
     let mut cutoffs: *mut BlastUngappedCutoffs;
     let diag: *mut BLAST_DiagTable = (*ewp).diag_table;
-    let mut scansub: TAaScanSubjectFunction;
+    let scansub: TAaScanSubjectFunction;
     let mut scan_range: [i32; 3] = [0; 3];
 
     debug_assert!(!diag.is_null());
@@ -542,11 +542,11 @@ pub unsafe extern "C" fn s_blast_rps_word_finder_one_hit(
     ungapped_stats: *mut BlastUngappedStats,
 ) -> i16 {
     let mut lookup: *mut BlastRPSLookupTable = null_mut();
-    let mut wordsize: i32;
+    let wordsize: i32;
     let mut hits: i32 = 0;
     let mut totalhits: i32 = 0;
     let mut first_offset: i32 = 0;
-    let mut last_offset: i32;
+    let last_offset: i32;
     let mut hsp_q: i32 = 0;
     let mut hsp_s: i32 = 0;
     let mut hsp_len: i32 = 0;
@@ -554,11 +554,11 @@ pub unsafe extern "C" fn s_blast_rps_word_finder_one_hit(
     let mut i: i32;
     let mut j: i32;
     let mut score: i32;
-    let mut diag_offset: i32;
+    let diag_offset: i32;
     let mut diag_coord: i32;
-    let mut diag_mask: i32;
+    let diag_mask: i32;
     let mut diff: i32;
-    let mut diag_array: *mut DiagStruct;
+    let diag_array: *mut DiagStruct;
     let mut hits_extended: i32 = 0;
     let diag: *mut BLAST_DiagTable = (*ewp).diag_table;
 
@@ -660,7 +660,7 @@ pub unsafe extern "C" fn s_blast_aa_word_finder_one_hit(
     ungapped_stats: *mut BlastUngappedStats,
 ) -> i16 {
     let mut use_pssm: Boolean = FALSE;
-    let mut wordsize: i32;
+    let wordsize: i32;
     let mut hits: i32 = 0;
     let mut totalhits: i32 = 0;
     let mut hsp_q: i32 = 0;
@@ -669,14 +669,14 @@ pub unsafe extern "C" fn s_blast_aa_word_finder_one_hit(
     let mut s_last_off: i32 = 0;
     let mut i: i32;
     let mut score: i32;
-    let mut diag_offset: i32;
+    let diag_offset: i32;
     let mut diag_coord: i32;
-    let mut diag_mask: i32;
+    let diag_mask: i32;
     let mut diff: i32;
-    let mut diag_array: *mut DiagStruct;
+    let diag_array: *mut DiagStruct;
     let mut hits_extended: i32 = 0;
     let diag: *mut BLAST_DiagTable = (*ewp).diag_table;
-    let mut scansub: TAaScanSubjectFunction;
+    let scansub: TAaScanSubjectFunction;
     let mut scan_range: [i32; 3] = [0; 3];
 
     debug_assert!(!diag.is_null());
@@ -797,12 +797,12 @@ pub unsafe extern "C" fn s_blast_aa_extend_right(
     s_last_off: *mut i32,
 ) -> i32 {
     let mut i: i32;
-    let mut n: i32;
+    let n: i32;
     let mut best_i: i32 = -1;
     let mut score: i32 = maxscore;
 
-    let mut s: *mut u8;
-    let mut q: *mut u8;
+    let s: *mut u8;
+    let q: *mut u8;
     n = MIN((*subject).length - s_off, (*query).length - q_off);
 
     s = (*subject).sequence.offset(s_off as isize);
@@ -859,12 +859,12 @@ pub unsafe extern "C" fn s_blast_aa_extend_left(
     mut maxscore: i32,
 ) -> i32 {
     let mut i: i32;
-    let mut n: i32;
+    let n: i32;
     let mut best_i: i32;
     let mut score: i32 = maxscore;
 
-    let mut s: *mut u8;
-    let mut q: *mut u8;
+    let s: *mut u8;
+    let q: *mut u8;
 
     n = MIN(s_off, q_off);
     best_i = n + 1;
@@ -920,10 +920,10 @@ pub unsafe extern "C" fn s_blast_pssm_extend_right(
     s_last_off: *mut i32,
 ) -> i32 {
     let mut i: i32;
-    let mut n: i32;
+    let n: i32;
     let mut best_i: i32 = -1;
     let mut score: i32 = maxscore;
-    let mut s: *mut u8;
+    let s: *mut u8;
 
     n = MIN((*subject).length - s_off, query_size - q_off);
     s = (*subject).sequence.offset(s_off as isize);
@@ -974,10 +974,10 @@ pub unsafe extern "C" fn s_blast_pssm_extend_left(
     mut maxscore: i32,
 ) -> i32 {
     let mut i: i32;
-    let mut n: i32;
+    let n: i32;
     let mut best_i: i32;
     let mut score: i32 = maxscore;
-    let mut s: *mut u8;
+    let s: *mut u8;
 
     n = MIN(s_off, q_off);
     best_i = n + 1;
@@ -1021,16 +1021,16 @@ pub unsafe extern "C" fn s_blast_aa_extend_one_hit(
     s_last_off: *mut i32,
 ) -> i32 {
     let mut score: i32 = 0;
-    let mut left_score: i32;
-    let mut total_score: i32;
+    let left_score: i32;
+    let total_score: i32;
     let mut sum: i32 = 0;
     let mut left_disp: i32 = 0;
     let mut right_disp: i32 = 0;
     let mut q_left_off: i32 = q_off;
     let mut q_right_off: i32 = q_off + word_size;
     let mut q_best_left_off: i32 = q_off;
-    let mut s_left_off: i32;
-    let mut s_right_off: i32;
+    let s_left_off: i32;
+    let s_right_off: i32;
     let mut init_hit_width: i32 = 0;
     let mut i: i32; /* loop variable. */
     let q: *mut u8 = (*query).sequence;

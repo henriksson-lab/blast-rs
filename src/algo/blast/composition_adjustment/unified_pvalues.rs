@@ -214,7 +214,7 @@ pub unsafe extern "C" fn blast_composition_pvalue(lambda: f64) -> f64 {
 
 /// Documented in unified_pvalues.h
 pub unsafe extern "C" fn blast_overall_p_value(p_comp: f64, p_alignment: f64) -> f64 {
-    let mut product: f64; /* the product of the two input p-values */
+    let product: f64; /* the product of the two input p-values */
 
     product = p_comp * p_alignment;
     if product > 0.0 {

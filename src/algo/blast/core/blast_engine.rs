@@ -222,8 +222,8 @@ pub unsafe extern "C" fn s_get_next_subject_chunk(
     let mut start: i32;
     let mut len: i32;
     let mut i: i32;
-    let mut residual: i32;
-    let mut dbseq_chunk_overlap: i32;
+    let residual: i32;
+    let dbseq_chunk_overlap: i32;
 
     if chunk_overlap > 0 {
         dbseq_chunk_overlap = chunk_overlap;
@@ -462,7 +462,7 @@ pub unsafe extern "C" fn s_blast_search_engine_one_context(
     let k_nucleotide: Boolean = blast_program_is_nucleotide(program_number);
     let k_hsp_num_max: i32 = blast_hsp_num_max((*score_options).gapped_calculation, (*hit_params).options);
     let k_scan_subject_offset_array_size: i32 = get_offset_array_size(lookup);
-    let mut dbseq_chunk_overlap: i32;
+    let dbseq_chunk_overlap: i32;
     let mut overlap: i32;
 
     let mut backup: SubjectSplitStruct = core::mem::zeroed();
@@ -703,10 +703,10 @@ pub unsafe extern "C" fn s_blast_hsp_list_reap_by_prelim_evalue(
     hit_params: *const BlastHitSavingParameters,
 ) -> i16 {
     let mut hsp: *mut BlastHSP;
-    let mut hsp_array: *mut *mut BlastHSP;
+    let hsp_array: *mut *mut BlastHSP;
     let mut hsp_cnt: i32 = 0;
     let mut index: i32;
-    let mut cutoff: f64;
+    let cutoff: f64;
 
     if hsp_list.is_null() {
         return 0;
@@ -772,7 +772,7 @@ pub unsafe extern "C" fn s_blast_search_engine_core(
     word_params: *const BlastInitialWordParameters,
     ext_params: *const BlastExtensionParameters,
     hit_params: *const BlastHitSavingParameters,
-    db_options: *const BlastDatabaseOptions,
+    _db_options: *const BlastDatabaseOptions,
     diagnostics: *mut BlastDiagnostics,
     aux_struct: *mut BlastCoreAuxStruct,
     hsp_list_out_ptr: *mut *mut BlastHSPList,
@@ -1097,13 +1097,13 @@ pub unsafe extern "C" fn s_blast_set_up_aux_structures(
     lookup_wrap: *mut LookupTableWrap,
     word_params: *const BlastInitialWordParameters,
     ext_options: *const BlastExtensionOptions,
-    hit_options: *const BlastHitSavingOptions,
+    _hit_options: *const BlastHitSavingOptions,
     query: *mut BLAST_SequenceBlk,
     query_info: *const BlastQueryInfo,
     aux_struct_ptr: *mut *mut BlastCoreAuxStruct,
 ) -> i16 {
     let mut status: i16 = 0;
-    let mut aux_struct: *mut BlastCoreAuxStruct;
+    let aux_struct: *mut BlastCoreAuxStruct;
     let blastp: Boolean = ((*lookup_wrap).lut_type == eAaLookupTable
         || (*lookup_wrap).lut_type == eCompressedAaLookupTable) as Boolean;
     let rpsblast: Boolean = ((*lookup_wrap).lut_type == eRPSLookupTable) as Boolean;
@@ -1233,8 +1233,8 @@ pub unsafe extern "C" fn s_rps_preliminary_search_engine(
 ) -> i16 {
     let mut hsp_list: *mut BlastHSPList = null_mut();
     let mut status: i16 = 0;
-    let mut dbsize: i64;
-    let mut num_db_seqs: i32;
+    let dbsize: i64;
+    let num_db_seqs: i32;
     let lookup: *mut BlastRPSLookupTable = (*lookup_wrap).lut.cast();
     let mut concat_db: BLAST_SequenceBlk = core::mem::zeroed();
     let mut one_query_info: *mut BlastQueryInfo = null_mut();
@@ -1446,11 +1446,11 @@ pub unsafe extern "C" fn s_adjust_subject_for_sra_search(hsp_list: *mut BlastHSP
 pub unsafe extern "C" fn s_get_minimum_subj_seq_len(lookup_wrap: *mut LookupTableWrap) -> i32 {
     let mut word_length: i32 = 1;
     if (*lookup_wrap).lut_type == eAaLookupTable {
-        let mut lut: *mut BlastAaLookupTable;
+        let lut: *mut BlastAaLookupTable;
         lut = (*lookup_wrap).lut.cast();
         word_length = (*lut).word_length;
     } else if (*lookup_wrap).lut_type == eCompressedAaLookupTable {
-        let mut lut: *mut BlastCompressedAaLookupTable;
+        let lut: *mut BlastCompressedAaLookupTable;
         lut = (*lookup_wrap).lut.cast();
         word_length = (*lut).word_length;
     }
@@ -1492,7 +1492,7 @@ pub unsafe extern "C" fn blast_preliminary_search_engine(
     ext_params: *mut BlastExtensionParameters,
     hit_params: *mut BlastHitSavingParameters,
     eff_len_params: *mut BlastEffectiveLengthsParameters,
-    psi_options: *const PSIBlastOptions,
+    _psi_options: *const PSIBlastOptions,
     db_options: *const BlastDatabaseOptions,
     hsp_stream: *mut BlastHSPStream,
     diagnostics: *mut BlastDiagnostics,

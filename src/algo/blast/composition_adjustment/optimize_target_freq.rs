@@ -28,7 +28,7 @@ pub unsafe extern "C" fn scaled_symmetric_product_a(w: *mut *mut f64, diagonal: 
     let mut col_w: i32; /* iteration indices over the rows and columns of W */
     let mut i: i32;
     let mut j: i32; /* iteration indices over characters in the alphabet */
-    let mut m: i32; /* The number of rows in A; also the size of W */
+    let m: i32; /* The number of rows in A; also the size of W */
 
     m = 2 * alphsize - 1;
 
@@ -45,7 +45,7 @@ pub unsafe extern "C" fn scaled_symmetric_product_a(w: *mut *mut f64, diagonal: 
     while i < alphsize {
         j = 0;
         while j < alphsize {
-            let mut dd: f64; /* an individual diagonal element */
+            let dd: f64; /* an individual diagonal element */
 
             dd = *diagonal.offset((i * alphsize + j) as isize);
 
@@ -223,7 +223,7 @@ pub unsafe extern "C" fn dual_residuals(
     if constrain_rel_entropy != 0 {
         /* dual variable for the relative
         entropy constraint */
-        let mut eta: f64;
+        let eta: f64;
         eta = *z.offset((2 * alphsize - 1) as isize);
         i = 0;
         while i < n {
@@ -277,8 +277,8 @@ pub unsafe extern "C" fn calculate_residuals(
     relative_entropy: f64,
 ) {
     /* Euclidean norms of the primal and dual residuals */
-    let mut norm_resids_z: f64;
-    let mut norm_resids_x: f64;
+    let norm_resids_z: f64;
+    let norm_resids_x: f64;
 
     dual_residuals(resids_x, alphsize, grads, z, constrain_rel_entropy);
     norm_resids_x = nlm_euclidean_norm(resids_x, alphsize * alphsize);
@@ -419,8 +419,8 @@ pub unsafe extern "C" fn factor_re_newton_system(
     workspace: *mut f64,
 ) {
     let mut i: i32; /* iteration index */
-    let mut n: i32; /* the length of x */
-    let mut m: i32; /* the length of z */
+    let n: i32; /* the length of x */
+    let m: i32; /* the length of z */
 
     /* Pointers to fields in newton_systems; the names of the local
      * variables match the names of the fields. */
@@ -448,7 +448,7 @@ pub unsafe extern "C" fn factor_re_newton_system(
     if constrain_rel_entropy != 0 {
         /* dual variable for the relative
         entropy constraint */
-        let mut eta: f64;
+        let eta: f64;
         eta = *z.offset((m - 1) as isize);
         i = 0;
         while i < n {
@@ -504,9 +504,9 @@ pub unsafe extern "C" fn solve_re_newton_system(
     workspace: *mut f64,
 ) {
     let mut i: i32; /* iteration index */
-    let mut n: i32; /* the size of x */
-    let mut m_a: i32; /* the number of linear constraints */
-    let mut m: i32; /* the size of z */
+    let n: i32; /* the size of x */
+    let m_a: i32; /* the number of linear constraints */
+    let m: i32; /* the size of z */
 
     /* Local variables that represent fields of newton_system */
     let w: *mut *mut f64 = (*newton_system).w;
@@ -666,9 +666,9 @@ pub unsafe extern "C" fn blast_optimize_target_frequencies(
     maxits: i32,
 ) -> i32 {
     let mut its: i32; /* number of iterations that have been performed */
-    let mut n: i32; /* number of target frequencies; the size of x */
-    let mut m_a: i32; /* number of linear constraints */
-    let mut m: i32; /* total number of constraints */
+    let n: i32; /* number of target frequencies; the size of x */
+    let m_a: i32; /* number of linear constraints */
+    let m: i32; /* total number of constraints */
 
     /* values of the nonlinear functions
     at this iterate */
@@ -696,7 +696,7 @@ pub unsafe extern "C" fn blast_optimize_target_frequencies(
     to a *minimizer* (strong
     second-order point) */
     let mut converged: i32;
-    let mut status: i32; /* the return status */
+    let status: i32; /* the return status */
     'normal_return: {
         'error_return: {
             n = alphsize * alphsize;

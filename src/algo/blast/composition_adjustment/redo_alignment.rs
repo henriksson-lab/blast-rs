@@ -459,8 +459,8 @@ pub unsafe extern "C" fn s_distinct_alignments_sort(plist: *mut *mut BlastCompo_
         let mut rightlist: *mut BlastCompo_Alignment;
         let mut tail: *mut *mut BlastCompo_Alignment;
         let mut i: i32;
-        let mut leftcnt: i32;
-        let mut rightcnt: i32;
+        let leftcnt: i32;
+        let rightcnt: i32;
 
         /* Split the list in half */
         leftcnt = hspcnt / 2;
@@ -502,7 +502,7 @@ pub unsafe extern "C" fn s_distinct_alignments_sort(plist: *mut *mut BlastCompo_
                 *tail = leftlist;
                 leftlist = null_mut();
             } else {
-                let mut elt: *mut BlastCompo_Alignment;
+                let elt: *mut BlastCompo_Alignment;
                 if s_alignment_cmp(leftlist, rightlist) < 0 {
                     elt = leftlist;
                     leftlist = (*leftlist).next;
@@ -712,7 +712,7 @@ pub unsafe extern "C" fn s_window_info_new(
     query_index: i32,
     mut align: *mut BlastCompo_Alignment,
 ) -> *mut s_WindowInfo {
-    let mut window: *mut s_WindowInfo; /* new window to be returned */
+    let window: *mut s_WindowInfo; /* new window to be returned */
 
     window = malloc(size_of::<s_WindowInfo>()).cast();
     if !window.is_null() {
@@ -900,7 +900,7 @@ pub unsafe extern "C" fn s_windows_from_translated_aligns(
     is_pos_based: i32,
 ) -> i32 {
     let mut k: i32; /* iteration index */
-    let mut windows: *mut *mut s_WindowInfo; /* the output list of windows */
+    let windows: *mut *mut s_WindowInfo; /* the output list of windows */
     /* the current length of the
     list of joined windows */
     let mut length_joined: i32;
@@ -919,18 +919,18 @@ pub unsafe extern "C" fn s_windows_from_translated_aligns(
         align = alignments;
         k = 0;
         while !align.is_null() {
-            let mut frame: i32; /* translation frame */
+            let frame: i32; /* translation frame */
             /* index of the query contained in the
             current HSP */
-            let mut query_index: i32;
-            let mut query_length: i32; /* length of the current query */
+            let query_index: i32;
+            let query_length: i32; /* length of the current query */
             /* length of the translation of the entire
             nucleotide sequence in this frame */
-            let mut translated_length: i32;
-            let mut begin: i32;
+            let translated_length: i32;
+            let begin: i32;
             /* interval in amino acid coordinates of
             the translated window */
-            let mut end: i32;
+            let end: i32;
             /* copy of the current alignment to add to the window */
             let mut align_copy: *mut BlastCompo_Alignment;
             frame = (*align).frame;
@@ -975,12 +975,12 @@ pub unsafe extern "C" fn s_windows_from_translated_aligns(
         while k < hspcnt {
             /* for all windows in the
             original list */
-            let mut window: *mut s_WindowInfo; /* window at this value of k */
+            let window: *mut s_WindowInfo; /* window at this value of k */
             /* window at the next
             value of k, or NULL if
             no such window
             exists */
-            let mut next_window: *mut s_WindowInfo;
+            let next_window: *mut s_WindowInfo;
             window = *windows.offset(k as isize);
             next_window = if k + 1 < hspcnt { *windows.offset((k + 1) as isize) } else { null_mut() };
 
@@ -1077,7 +1077,7 @@ pub unsafe extern "C" fn s_windows_from_protein_aligns(
         *n_windows = num_queries;
         align = alignments;
         while !align.is_null() {
-            let mut copied_align: *mut BlastCompo_Alignment;
+            let copied_align: *mut BlastCompo_Alignment;
 
             query_index = (*align).query_index;
             query_length = (*query_info.offset(query_index as isize)).seq.length;
@@ -1218,8 +1218,8 @@ pub unsafe extern "C" fn s_get_composition(
     query_is_translated: Boolean,
     subject_is_translated: Boolean,
 ) {
-    let mut data: *mut u8; /* sequence data for the subject */
-    let mut length: i32; /* length of the subject portion of the alignment */
+    let data: *mut u8; /* sequence data for the subject */
+    let length: i32; /* length of the subject portion of the alignment */
     /* [left, right) is the interval of the subject to use when
      * computing composition. The endpoints are offsets into the
      * subject_range. */
@@ -1229,8 +1229,8 @@ pub unsafe extern "C" fn s_get_composition(
     data = (*seq).data;
     length = (*range).end - (*range).begin;
     if query_is_translated != 0 || subject_is_translated != 0 {
-        let mut start: i32;
-        let mut end: i32;
+        let start: i32;
+        let end: i32;
         start = (if query_is_translated != 0 { (*align).query_start } else { (*align).match_start })
             - (*range).begin;
         end =
@@ -1386,9 +1386,9 @@ pub unsafe extern "C" fn s_preliminary_test_near_identical(
     align: *mut BlastCompo_Alignment,
     cutoff: f64,
 ) -> Boolean {
-    let mut query_index: i32;
-    let mut query_length: i32;
-    let mut align_len: i32;
+    let query_index: i32;
+    let query_length: i32;
+    let align_len: i32;
 
     /* if cutoff > 0, use the more flexible test that allows for multiple HSPs,
     and gaps in the alignments */
@@ -1486,14 +1486,14 @@ pub unsafe extern "C" fn blast_redo_one_match(
         /* for all windows */
         window_index = 0;
         while window_index < n_windows {
-            let mut window: *mut s_WindowInfo; /* the current window */
+            let window: *mut s_WindowInfo; /* the current window */
             let mut in_align: *mut BlastCompo_Alignment; /* the current alignment */
             let mut hsp_index: i32; /* index of the current alignment */
             /* data for the current window */
             let mut subject: BlastCompo_SequenceData = core::mem::zeroed();
             let mut query: BlastCompo_SequenceData = core::mem::zeroed();
             /* the composition of this query */
-            let mut query_composition: *mut Blast_AminoAcidComposition;
+            let query_composition: *mut Blast_AminoAcidComposition;
             /* are query and subject nearly
             identical in the aligned part?*/
             let mut near_identical_status: Boolean = TRUE;
@@ -1759,11 +1759,11 @@ pub unsafe extern "C" fn blast_redo_one_match_smith_waterman(
             let mut subject: BlastCompo_SequenceData = core::mem::zeroed();
             /* subject data for this window */
             let mut query: BlastCompo_SequenceData = core::mem::zeroed(); /* query data for this window */
-            let mut query_composition: *mut Blast_AminoAcidComposition;
-            let mut searchsp: f64; /* effective search space */
+            let query_composition: *mut Blast_AminoAcidComposition;
+            let searchsp: f64; /* effective search space */
             /*are query and subject nearly
             identical in the aligned part?*/
-            let mut near_identical_status: Boolean;
+            let near_identical_status: Boolean;
             /* adjust_search_failed is true only if Blast_AdjustScores
              * is called and returns a nonzero value */
             let mut adjust_search_failed: i32 = FALSE as i32;
@@ -1887,7 +1887,7 @@ pub unsafe extern "C" fn blast_redo_one_match_smith_waterman(
                         } else {
                             /* evalue as computed by the
                              * Smith-Waterman algorithm */
-                            let mut new_sw_evalue: f64;
+                            let new_sw_evalue: f64;
                             new_sw_evalue = s_evalue_from_score(a_sw_score, lambda, log_k, searchsp);
 
                             alignment_is_significant = (new_sw_evalue < (*params).cutoff_e) as i32;

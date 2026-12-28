@@ -1899,7 +1899,7 @@ pub unsafe extern "C" fn _psi_calculate_normalized_sequence_weights(
     while i <= (*(*aligned_blocks).pos_extnt.add(position as usize)).right as u32 {
         /* Keeps track of how many occurrences of each residue are found in a
          * column of the alignment extent corresponding to a query position */
-        let mut residue_counts_for_column: [u32; BLASTAA_SIZE as usize] = [0; 28];
+        let mut residue_counts_for_column: [u32; BLASTAA_SIZE as usize] = [0; BLASTAA_SIZE as usize];
 
         /* number of distinct residues found in a column of the alignment
          * extent correspoding to a query position */
@@ -2183,7 +2183,7 @@ pub unsafe extern "C" fn _psi_compute_freq_ratios(
     while p < (*(*msa).dimensions).query_length {
         let mut column_counts: f64 = 0.0; /*column-specific pseudocounts*/
         let mut observations: f64 = 0.0;
-        let mut pseudo_weight: f64; /*multiplier for pseudocounts term*/
+        let pseudo_weight: f64; /*multiplier for pseudocounts term*/
         if (*(*(*msa).cell.add(kQueryIndex as usize)).add(p as usize)).letter() as i32 != k_x_residue as i32 {
             observations = s_effective_observations(
                 aligned_blocks,
@@ -2329,7 +2329,7 @@ pub unsafe extern "C" fn _psi_compute_freq_ratios_from_c_ds(
     while p < (*(*cd_msa).dimensions).query_length {
         let mut column_counts: f64 = 0.0; /*column-specific pseudocounts*/
         let mut observations: f64 = 0.0;
-        let mut pseudo_weight: f64; /*multiplier for pseudocounts term*/
+        let pseudo_weight: f64; /*multiplier for pseudocounts term*/
 
         if *(*cd_msa).query.add(p as usize) != k_x_residue {
             /* observations will be used as alpha in equation 2 in the 2001
@@ -2750,7 +2750,7 @@ pub unsafe extern "C" fn _psi_scale_matrix(
 /// @todo remove std_probs as it's not used
 pub unsafe extern "C" fn _impala_scale_matrix(
     query: *const u8,
-    std_probs: *const f64,
+    _std_probs: *const f64,
     internal_pssm: *mut _PSIInternalPssmData,
     sbp: *mut BlastScoreBlk,
     scaling_factor: f64,
@@ -3379,10 +3379,10 @@ pub unsafe extern "C" fn s_column_specific_pseudocounts(
         [0.0; EFFECTIVE_ALPHABET as usize];
     let mut column_probabilities_adjusted: [f64; EFFECTIVE_ALPHABET as usize] =
         [0.0; EFFECTIVE_ALPHABET as usize];
-    let mut relative_entropy: f64; /*relative entropy of this column to background probs.*/
-    let mut alpha: f64; /*intermediate term*/
-    let mut pseudo_denominator: f64; /*intermediate term*/
-    let mut return_value: f64;
+    let relative_entropy: f64; /*relative entropy of this column to background probs.*/
+    let alpha: f64; /*intermediate term*/
+    let pseudo_denominator: f64; /*intermediate term*/
+    let return_value: f64;
     /* Constant values, were #defines in posit.c */
     let k_pseudo_mult: f64 = 500.0; /* Was PSEUDO_MULTIPLIER */
     let k_pseudo_numerator: f64 = 0.0457; /*numerator of entropy-based method, was PSEUDO_NUMERATOR */
@@ -3424,11 +3424,11 @@ pub unsafe extern "C" fn s_effective_observations(
     let mut indep: f64; /*number of independent observations to return*/
     /*half the number of columns in the interval, rounded
     down*/
-    let mut half_num_columns: i32;
+    let half_num_columns: i32;
     /*total number of distinct letters in columns
     used*/
     let mut total_distinct_counts: i32;
-    let mut ave_distinct_aa: f64; /*average number of distinct letters in columns used*/
+    let ave_distinct_aa: f64; /*average number of distinct letters in columns used*/
     /*how many of the columns had their
     distinct count totaled so far*/
     let mut columns_accounted_for: i32;

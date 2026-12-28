@@ -122,7 +122,7 @@ pub unsafe extern "C" fn s_blast_hsprps_update(hsp: *mut BlastHSP) {
 /// @param hsplist List of HSPs [in] [out]
 pub unsafe extern "C" fn s_blast_hsp_list_rps_update(program: EBlastProgramType, hsplist: *mut BlastHSPList) {
     let mut i: i32;
-    let mut hsp: *mut *mut BlastHSP;
+    let hsp: *mut *mut BlastHSP;
     let mut tmp: BlastSeg = core::mem::zeroed();
 
     /* If this is not an RPS BLAST search, do not do anything. */
@@ -403,7 +403,7 @@ pub unsafe extern "C" fn blast_traceback_from_hsp_list(
             let mut start_shift: i32 = 0;
             let mut adjusted_s_length: i32;
             let mut adjusted_subject: *const u8;
-            let mut cutoff: i32;
+            let cutoff: i32;
             let mut delete_hsp: Boolean = FALSE;
 
             if k_translate_subject != 0 {
@@ -828,11 +828,11 @@ pub unsafe extern "C" fn s_phi_traceback_from_hsp_list(
 ) -> i16 {
     let mut index: i32;
     let mut hsp: *mut BlastHSP;
-    let mut query: *mut u8;
-    let mut subject: *mut u8;
-    let mut query_length: i32;
+    let query: *mut u8;
+    let subject: *mut u8;
+    let query_length: i32;
     let mut subject_length: i32 = 0;
-    let mut hsp_array: *mut *mut BlastHSP;
+    let hsp_array: *mut *mut BlastHSP;
     let mut q_start: i32;
     let mut s_start: i32;
     let mut pattern_info: *mut SPHIQueryInfo = null_mut();
@@ -871,7 +871,7 @@ pub unsafe extern "C" fn s_phi_traceback_from_hsp_list(
 
     index = 0;
     while index < (*hsp_list).hspcnt {
-        let mut query_pattern_length: i32;
+        let query_pattern_length: i32;
         hsp = *hsp_array.offset(index as isize);
 
         q_start = (*hsp).query.gapped_start;
@@ -1051,14 +1051,14 @@ pub unsafe extern "C" fn s_rps_gap_align_data_prepare(
     rps_freq: *mut *mut *mut i32,
 ) -> i16 {
     let mut rps_pssm: *mut *mut i32 = null_mut();
-    let mut num_profiles: i32;
-    let mut num_pssm_rows: i32;
+    let num_profiles: i32;
+    let num_pssm_rows: i32;
     let mut pssm_start: *mut i32;
     let mut freq_start: *mut i32 = null_mut();
-    let mut profile_header: *mut BlastRPSProfileHeader;
-    let mut freq_header: *mut BlastRPSFreqRatiosHeader;
+    let profile_header: *mut BlastRPSProfileHeader;
+    let freq_header: *mut BlastRPSFreqRatiosHeader;
     let mut index: i32;
-    let mut alphabet_size: i32;
+    let alphabet_size: i32;
 
     if rps_info.is_null() {
         return -1;
@@ -1192,11 +1192,11 @@ pub unsafe extern "C" fn s_rps_compute_traceback(
 ) -> i16 {
     let mut status: i16 = 0;
     let mut hsp_list: *mut BlastHSPList = core::ptr::null_mut();
-    let mut sbp: *mut BlastScoreBlk;
+    let sbp: *mut BlastScoreBlk;
     let mut rpsblast_pssms: *mut *mut i32 = null_mut();
     let mut rpsblast_freqs: *mut *mut i32 = null_mut();
     let mut db_seq_start: i32;
-    let mut encoding: EBlastEncoding;
+    let encoding: EBlastEncoding;
     let mut seq_arg: BlastSeqSrcGetSeqArg = core::mem::zeroed();
     let mut one_query_info: *mut BlastQueryInfo = null_mut();
     let mut one_query: *mut BLAST_SequenceBlk = null_mut();
@@ -1386,7 +1386,7 @@ pub unsafe extern "C" fn s_rps_compute_traceback(
         for all HSPs in the list */
         if (*(*ext_params).options).composition_based_stats > 0 {
             let mut offsets: [i32; 2] = [0; 2];
-            let mut query_index: i32;
+            let query_index: i32;
             s_rps_fill_freq_ratios_in_psi_matrix(
                 (*sbp).psi_matrix,
                 rpsblast_freqs.offset(db_seq_start as isize),

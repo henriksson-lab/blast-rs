@@ -781,7 +781,7 @@ pub unsafe extern "C" fn s_blast_seq_loc_list_to_array_of_pointers(
     count: *mut i32,
 ) -> *mut *mut BlastSeqLoc {
     let mut tmp: *mut BlastSeqLoc;
-    let mut retval: *mut *mut BlastSeqLoc;
+    let retval: *mut *mut BlastSeqLoc;
     let mut i: i32;
     *count = 0;
 
@@ -1217,8 +1217,8 @@ pub unsafe extern "C" fn blast_complement_mask_locations(
     while context <= (*query_info).last_context {
         let mut first: Boolean = TRUE; /* Specifies beginning of query. */
         let mut last_interval_open: Boolean = TRUE; /* if TRUE last interval needs to be closed. */
-        let mut start_offset: i32;
-        let mut end_offset: i32;
+        let start_offset: i32;
+        let end_offset: i32;
         let mut filter_start: i32;
         let mut filter_end: i32;
         let mut left: i32 = 0;
@@ -1409,8 +1409,8 @@ pub unsafe extern "C" fn s_get_filtering_locations_for_one_context(
 ) -> i16 {
     let mut status: i16 = 0;
     let mut query_length: i32 = 0; /* Length of query described by SeqLocPtr. */
-    let mut context_offset: i32;
-    let mut buffer: *mut u8; /* holds sequence for plus strand or protein. */
+    let context_offset: i32;
+    let buffer: *mut u8; /* holds sequence for plus strand or protein. */
 
     let k_is_nucl: Boolean =
         (program_number == eBlastTypeBlastn || program_number == eBlastTypeMapping) as Boolean;
@@ -1610,7 +1610,7 @@ pub unsafe extern "C" fn blast_set_up_mask_query(
     let k_is_nucl: Boolean =
         (program_number == eBlastTypeBlastn || program_number == eBlastTypeMapping) as Boolean;
     let mut context: i32; /* loop variable. */
-    let mut total_length: i32;
+    let total_length: i32;
     let mut has_mask: Boolean = FALSE; /* Check for whether filter_maskloc is empty. */
     let mut index: i32; /* loop variable. */
 

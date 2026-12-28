@@ -222,7 +222,7 @@ pub const eRight: ECTreeChild = eLeft + 1;
 
 /// Allocate and return a new node for use
 pub unsafe extern "C" fn s_c_tree_node_new(parent: *mut CTreeNode, dir: ECTreeChild) -> *mut CTreeNode {
-    let mut midpt: i32;
+    let midpt: i32;
     let node: *mut CTreeNode = s_get_node();
 
     (*node).left = null_mut();
@@ -258,7 +258,7 @@ pub unsafe extern "C" fn s_fork_children(node: *mut CTreeNode) {
     let mut p: *mut LinkedHSP;
     let mut q: *mut LinkedHSP;
     let mut r: *mut LinkedHSP;
-    let mut midpt: i32;
+    let midpt: i32;
 
     debug_assert!(!node.is_null());
     debug_assert!((*node).left.is_null());
@@ -319,7 +319,7 @@ pub unsafe extern "C" fn s_mark_down_c_tree(node: *mut *mut CTreeNode) {
 /// recursively search and update merit hsps in culling tree
 /// due to addition of hsp x
 pub unsafe extern "C" fn s_process_c_tree(node: *mut *mut CTreeNode, x: *mut LinkedHSP) {
-    let mut midpt: i32;
+    let midpt: i32;
 
     if (*node).is_null() {
         return;
@@ -424,7 +424,7 @@ pub unsafe extern "C" fn s_rip_hsp_off_c_tree(tree: *mut CTreeNode) -> *mut Link
 pub unsafe extern "C" fn s_save_hsp(mut tree: *mut CTreeNode, a: *mut LinkedHSP) -> Boolean {
     let mut midpt: i32;
 
-    let mut x: *mut LinkedHSP;
+    let x: *mut LinkedHSP;
     let mut node: *mut CTreeNode = core::ptr::null_mut();
     let k_num_hs_pto_fork: i32 = 20; /* number of HSP to trig forking children */
 
@@ -486,7 +486,7 @@ pub struct BlastHSPCullingData {
 /// Perform pre-run stage-specific initialization
 /// @param data The internal data structure [in][out]
 /// @param results The HSP results to operate on  [in]
-pub unsafe extern "C" fn s_blast_hsp_culling_init(data: *mut c_void, results: *mut c_void) -> i32 {
+pub unsafe extern "C" fn s_blast_hsp_culling_init(data: *mut c_void, _results: *mut c_void) -> i32 {
     let cull_data: *mut BlastHSPCullingData = data.cast();
     (*cull_data).c_tree = calloc((*cull_data).num_contexts as usize, size_of::<*mut CTreeNode>()).cast();
     0
@@ -680,7 +680,7 @@ pub unsafe extern "C" fn s_blast_hsp_culling_free(mut writer: *mut BlastHSPWrite
 pub unsafe extern "C" fn s_blast_hsp_culling_new(
     params: *mut c_void,
     query_info: *mut BlastQueryInfo,
-    sequence: *mut BLAST_SequenceBlk,
+    _sequence: *mut BLAST_SequenceBlk,
 ) -> *mut BlastHSPWriter {
     let mut writer: *mut BlastHSPWriter = null_mut();
     let mut data: BlastHSPCullingData = core::mem::zeroed();

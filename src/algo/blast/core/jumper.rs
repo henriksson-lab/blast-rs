@@ -739,7 +739,7 @@ pub unsafe extern "C" fn jumper_prelim_edit_block_to_gap_edit_script(
     let mut size: i32 = 0;
     let mut i: i32;
     let mut index: i32;
-    let mut retval: *mut GapEditScript;
+    let retval: *mut GapEditScript;
     let mut last_op: EGapAlignOpType;
 
     if (*rev_prelim_block).num_ops == 0 && (*fwd_prelim_block).num_ops == 0 {
@@ -874,8 +874,8 @@ pub unsafe extern "C" fn jumper_extend_right_compressed(
     subject_length: i32,
     match_score: i32,
     mismatch_score: i32,
-    gap_open_score: i32,
-    gap_extend_score: i32,
+    _gap_open_score: i32,
+    _gap_extend_score: i32,
     max_mismatches: i32,
     window: i32,
     table: *mut u32,
@@ -886,13 +886,13 @@ pub unsafe extern "C" fn jumper_extend_right_compressed(
 ) -> i32 {
     let mut cp: *const u8;
     let mut cp1: *const u8;
-    let mut cpmax: *const u8;
-    let mut cpmax4: *const u8;
+    let cpmax: *const u8;
+    let cpmax4: *const u8;
     let mut cpstop: *const u8 = null();
     let mut cq: i32;
     let mut cq1: i32;
-    let mut cqmax: i32;
-    let mut cqmax4: i32;
+    let cqmax: i32;
+    let cqmax4: i32;
     let mut cqstop: i32 = 0;
     let mut i: i32;
     let mut n: i32;
@@ -1080,12 +1080,12 @@ pub unsafe extern "C" fn jumper_extend_right_compressed_with_traceback(
 ) -> i32 {
     let mut cp: *const u8;
     let mut cp1: *const u8;
-    let mut cpmax: *const u8;
-    let mut cpmax4: *const u8;
+    let cpmax: *const u8;
+    let cpmax4: *const u8;
     let mut cq: i32;
     let mut cq1: i32;
-    let mut cqmax: i32;
-    let mut cqmax4: i32;
+    let cqmax: i32;
+    let cqmax4: i32;
     let mut i: i32;
     let mut n: i32;
     let mut jp: *mut JUMP;
@@ -1303,13 +1303,13 @@ pub unsafe extern "C" fn jumper_extend_right_compressed_with_traceback_optimal(
 ) -> i32 {
     let mut cp: *const u8;
     let mut cp1: *const u8;
-    let mut cpmax: *const u8;
-    let mut cpmax4: *const u8;
+    let cpmax: *const u8;
+    let cpmax4: *const u8;
     let mut cpstop: *const u8 = null();
     let mut cq: i32;
     let mut cq1: i32;
-    let mut cqmax: i32;
-    let mut cqmax4: i32;
+    let cqmax: i32;
+    let cqmax4: i32;
     let mut cqstop: i32 = 0;
     let mut i: i32;
     let mut n: i32;
@@ -1579,10 +1579,10 @@ pub unsafe extern "C" fn jumper_extend_right(
 ) -> i32 {
     let mut cp: *const u8;
     let mut cp1: *const u8;
-    let mut cpmax: *const u8;
+    let cpmax: *const u8;
     let mut cq: i32;
     let mut cq1: i32;
-    let mut cqmax: i32;
+    let cqmax: i32;
     let mut i: i32;
     let mut n: i32;
     let mut jp: *mut JUMP;
@@ -1755,10 +1755,10 @@ pub unsafe extern "C" fn jumper_extend_right_with_traceback(
 ) -> i32 {
     let mut cp: *const u8;
     let mut cp1: *const u8;
-    let mut cpmax: *const u8;
+    let cpmax: *const u8;
     let mut cq: i32;
     let mut cq1: i32;
-    let mut cqmax: i32;
+    let cqmax: i32;
     let mut i: i32;
     let mut n: i32;
     let mut jp: *mut JUMP;
@@ -1948,8 +1948,8 @@ pub unsafe extern "C" fn jumper_extend_left_compressed(
     subject_offset: i32,
     match_score: i32,
     mismatch_score: i32,
-    gap_open_score: i32,
-    gap_extend_score: i32,
+    _gap_open_score: i32,
+    _gap_extend_score: i32,
     max_mismatches: i32,
     window: i32,
     table: *mut u32,
@@ -1959,13 +1959,13 @@ pub unsafe extern "C" fn jumper_extend_left_compressed(
 ) -> i32 {
     let mut cp: *const u8;
     let mut cp1: *const u8;
-    let mut cpmin: *const u8;
-    let mut cpmin4: *const u8;
+    let cpmin: *const u8;
+    let cpmin4: *const u8;
     let mut cpstop: *const u8 = null();
     let mut cq: i32;
     let mut cq1: i32;
-    let mut cqmin: i32;
-    let mut cqmin4: i32;
+    let cqmin: i32;
+    let cqmin4: i32;
     let mut cqstop: i32 = 0;
     let mut i: i32;
     let mut n: i32;
@@ -2138,12 +2138,12 @@ pub unsafe extern "C" fn jumper_extend_left_compressed_with_traceback(
 ) -> i32 {
     let mut cp: *const u8;
     let mut cp1: *const u8;
-    let mut cpmin: *const u8;
-    let mut cpmin4: *const u8;
+    let cpmin: *const u8;
+    let cpmin4: *const u8;
     let mut cq: i32;
     let mut cq1: i32;
-    let mut cqmin: i32;
-    let mut cqmin4: i32;
+    let cqmin: i32;
+    let cqmin4: i32;
     let mut i: i32;
     let mut n: i32;
     let mut jp: *mut JUMP;
@@ -2343,13 +2343,13 @@ pub unsafe extern "C" fn jumper_extend_left_compressed_with_traceback_optimal(
 ) -> i32 {
     let mut cp: *const u8;
     let mut cp1: *const u8;
-    let mut cpmin: *const u8;
-    let mut cpmin4: *const u8;
+    let cpmin: *const u8;
+    let cpmin4: *const u8;
     let mut cpstop: *const u8 = null();
     let mut cq: i32;
     let mut cq1: i32;
-    let mut cqmin: i32;
-    let mut cqmin4: i32;
+    let cqmin: i32;
+    let cqmin4: i32;
     let mut cqstop: i32 = 0;
     let mut i: i32;
     let mut n: i32;
@@ -2603,10 +2603,10 @@ pub unsafe extern "C" fn jumper_extend_left(
 ) -> i32 {
     let mut cp: *const u8;
     let mut cp1: *const u8;
-    let mut cpmin: *const u8;
+    let cpmin: *const u8;
     let mut cq: i32;
     let mut cq1: i32;
-    let mut cqmin: i32;
+    let cqmin: i32;
     let mut i: i32;
     let mut n: i32;
     let mut jp: *mut JUMP;
@@ -2765,9 +2765,9 @@ pub unsafe extern "C" fn jumper_gapped_alignment_compressed_with_traceback(
     let mut score_right: i32 = 0;
     let mut q_ext_len: i32 = 0;
     let mut s_ext_len: i32 = 0;
-    let mut q_length: i32;
-    let mut s_length: i32;
-    let mut offset_adjustment: i32;
+    let q_length: i32;
+    let s_length: i32;
+    let offset_adjustment: i32;
     let mut left_ext_done: Boolean = FALSE;
     let k_base_n: u8 = 14;
     let mut i: i32;
@@ -2896,9 +2896,9 @@ pub unsafe extern "C" fn jumper_good_align(
     num_identical: i32,
     context_info: *mut BlastContextInfo,
 ) -> Boolean {
-    let mut align_len: i32;
+    let align_len: i32;
     let mut cutoff_score: i32;
-    let mut edit_dist: i32;
+    let edit_dist: i32;
     let score: i32 = (*gap_align).score;
 
     align_len = MAX(
@@ -3281,7 +3281,7 @@ pub unsafe extern "C" fn s_save_subject_overhangs(
 
     if (*hsp).query.end <= query_len - k_min_overhang_length {
         let mut i: i32;
-        let mut len: i32;
+        let len: i32;
         /* right side overhangs are used to populate SAM MD tag, so we need
         to save a long overhang, unless very few query bases are left and
         we are not expecting to find another local alignment */
@@ -3354,7 +3354,7 @@ pub unsafe extern "C" fn s_create_hsp_for_word_hit(
 ) -> *mut BlastHSP {
     let mut retval: *mut BlastHSP = null_mut();
     let mut edit_script: *mut GapEditScript = null_mut();
-    let mut status: i16;
+    let status: i16;
     let mut i: i32;
     let mut num_ns: i32 = 0;
 
@@ -3450,7 +3450,7 @@ pub unsafe extern "C" fn s_create_hsp(
     hit_params: *const BlastHitSavingParameters,
 ) -> *mut BlastHSP {
     let mut num_identical: i32 = 0;
-    let mut status: i32;
+    let status: i32;
     let mut new_hsp: *mut BlastHSP = null_mut();
 
     if getenv(c"MAPPER_NO_GAP_SHIFT".as_ptr()).is_null() {
@@ -3513,7 +3513,7 @@ pub unsafe extern "C" fn s_create_hsp(
 pub unsafe extern "C" fn blast_na_extend_jumper(
     offset_pairs: *mut BlastOffsetPair,
     num_hits: i32,
-    word_params: *const BlastInitialWordParameters,
+    _word_params: *const BlastInitialWordParameters,
     score_params: *const BlastScoringParameters,
     hit_params: *const BlastHitSavingParameters,
     lookup_wrap: *mut LookupTableWrap,
@@ -3527,9 +3527,9 @@ pub unsafe extern "C" fn blast_na_extend_jumper(
 ) -> i32 {
     let mut index: i32 = 0;
     let mut hits_extended: i32 = 0;
-    let mut word_length: i32;
-    let mut lut_word_length: i32;
-    let mut ext_to: i32;
+    let word_length: i32;
+    let lut_word_length: i32;
+    let ext_to: i32;
     let mut context: i32;
     let mut status: i32;
     let mut num_identical: i32 = 0;
@@ -3568,7 +3568,7 @@ pub unsafe extern "C" fn blast_na_extend_jumper(
     while index < num_hits {
         let mut s_offset: i32 = (*offset_pairs.offset(index as isize)).qs_offsets.s_off as i32;
         let mut q_offset: i32 = (*offset_pairs.offset(index as isize)).qs_offsets.q_off as i32;
-        let mut query_start: i32;
+        let query_start: i32;
         /* FIXME: this may need to be Int8 for 10M queries or long reads */
         let diag: i32 = s_offset - q_offset;
 
@@ -3801,7 +3801,7 @@ pub unsafe extern "C" fn blast_na_extend_jumper(
 
                 while found == 0 && q + SUBJECT_INDEX_WORD_LENGTH <= query_len && round < 2 {
                     let mut word: i32;
-                    let mut from: i32;
+                    let from: i32;
                     let mut s_pos: i32;
                     let mut it: *mut SubjectIndexIterator = null_mut();
                     let mut i: i32;
@@ -3995,7 +3995,7 @@ pub unsafe extern "C" fn blast_na_extend_jumper(
 
                 while found == 0 && q >= 0 && round < 2 {
                     let mut word: i32;
-                    let mut from: i32;
+                    let from: i32;
                     let mut s_pos: i32;
                     let mut it: *mut SubjectIndexIterator = null_mut();
                     let mut i: i32;
@@ -4380,7 +4380,7 @@ pub unsafe extern "C" fn subject_index_iterator_new(
 
 /// Return current position of a word and move iterator to the next position
 pub unsafe extern "C" fn subject_index_iterator_next(it: *mut SubjectIndexIterator) -> i32 {
-    let mut pos: i32;
+    let pos: i32;
 
     if it.is_null() {
         return -1;
@@ -4429,7 +4429,7 @@ pub unsafe extern "C" fn subject_index_iterator_next(it: *mut SubjectIndexIterat
 /// Return current position of a word and move iterator to the previous
 /// position
 pub unsafe extern "C" fn subject_index_iterator_prev(it: *mut SubjectIndexIterator) -> i32 {
-    let mut pos: i32;
+    let pos: i32;
 
     if it.is_null() {
         return -1;
@@ -4493,7 +4493,7 @@ pub unsafe extern "C" fn do_anchored_scan(
     let mut num_extensions: i32 = 0;
     let word_size: i32 = 12;
     let mut big_word_size: i32 = 0;
-    let mut scan_step: i32;
+    let scan_step: i32;
 
     let mut word: [u32; MAX_NUM_MATCHES as usize] = [0; MAX_NUM_MATCHES as usize];
     let mut query_pos: [i32; MAX_NUM_MATCHES as usize] = [0; MAX_NUM_MATCHES as usize];
@@ -4633,12 +4633,12 @@ pub unsafe extern "C" fn do_anchored_scan(
     i = scan_from;
     while scan_from < scan_to && i < scan_to || scan_from > scan_to && i > scan_to {
         let mut local_ungapped_ext: i32 = 0;
-        let mut shift: i32;
+        let shift: i32;
         /* subject word */
-        let mut index: u32;
+        let index: u32;
 
-        let mut q_offset: i32;
-        let mut s_offset: i32;
+        let q_offset: i32;
+        let s_offset: i32;
         let mut num_identical: i32;
         let mut k: i32;
 
@@ -4797,14 +4797,10 @@ pub unsafe extern "C" fn do_anchored_search(
     /* Collect HSPs for HSP chains with that cover queries partially */
     if !(*hsp_stream).x_lock.is_null() {
         mt_lock_do_internal((*hsp_stream).x_lock, eMT_Lock);
-    } else {
-        -1;
     }
     chains = find_partialy_covered_queries((*(*hsp_stream).writer).data, (*hsp_list).oid, word_size);
     if !(*hsp_stream).x_lock.is_null() {
         mt_lock_do_internal((*hsp_stream).x_lock, eMT_Unlock);
-    } else {
-        -1;
     }
 
     /* Search uncovered parts of the queries */
@@ -4968,7 +4964,7 @@ pub unsafe extern "C" fn filter_queries_for_mapping(
     let k_max_fraction_of_ambiguous_bases: f64 = (*options).frac_ambig;
     let mut i: i32;
     let mut num: i32 = 0;
-    let mut entropy: i32;
+    let entropy: i32;
     let mut status: i16 = 0;
 
     i = 0;

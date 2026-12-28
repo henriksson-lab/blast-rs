@@ -175,7 +175,7 @@ pub unsafe extern "C" fn blast_hsp_stream_close(hsp_stream: *mut BlastHSPStream)
     let mut j: i32;
     let mut k: i32;
     let mut num_hsplists: i32;
-    let mut results: *mut BlastHSPResults;
+    let results: *mut BlastHSPResults;
 
     if hsp_stream.is_null() || (*hsp_stream).results.is_null() || (*hsp_stream).results_sorted != 0 {
         return;
@@ -417,8 +417,6 @@ pub unsafe extern "C" fn blast_hsp_stream_write(
     /* Lock the mutex, if necessary */
     if !(*hsp_stream).x_lock.is_null() {
         mt_lock_do_internal((*hsp_stream).x_lock, eMT_Lock);
-    } else {
-        -1;
     }
 
     /* Prohibit writing after reading has already started. This prohibition
@@ -429,8 +427,6 @@ pub unsafe extern "C" fn blast_hsp_stream_write(
     if (*hsp_stream).results_sorted != 0 {
         if !(*hsp_stream).x_lock.is_null() {
             mt_lock_do_internal((*hsp_stream).x_lock, eMT_Unlock);
-        } else {
-            -1;
         }
         return kBlastHSPStream_Error;
     }
@@ -454,8 +450,6 @@ pub unsafe extern "C" fn blast_hsp_stream_write(
     if status != 0 {
         if !(*hsp_stream).x_lock.is_null() {
             mt_lock_do_internal((*hsp_stream).x_lock, eMT_Unlock);
-        } else {
-            -1;
         }
         return kBlastHSPStream_Error;
     }
@@ -470,8 +464,6 @@ pub unsafe extern "C" fn blast_hsp_stream_write(
     /* Unlock the mutex */
     if !(*hsp_stream).x_lock.is_null() {
         mt_lock_do_internal((*hsp_stream).x_lock, eMT_Unlock);
-    } else {
-        -1;
     }
 
     kBlastHSPStream_Success
@@ -627,8 +619,8 @@ pub unsafe extern "C" fn blast_hsp_stream_batch_read(
     batch: *mut BlastHSPStreamResultBatch,
 ) -> i32 {
     let mut i: i32;
-    let mut num_hsplists: i32;
-    let mut target_oid: i32;
+    let num_hsplists: i32;
+    let target_oid: i32;
     let mut hsplist: *mut BlastHSPList;
 
     if hsp_stream.is_null() || batch.is_null() {
@@ -892,7 +884,7 @@ pub unsafe extern "C" fn s_trim_hit_list(hitlist: *mut BlastHitList, count: i32)
 
 pub unsafe extern "C" fn blast_hspcbs_stream_close(hsp_stream: *mut BlastHSPStream, hitlist_size: i32) {
     let mut hit_list: *mut BlastHitList;
-    let mut results: *mut BlastHSPResults;
+    let results: *mut BlastHSPResults;
     let mut index: i32 = 0;
 
     if hsp_stream.is_null() || (*hsp_stream).results.is_null() || (*hsp_stream).results_sorted != 0 {

@@ -141,10 +141,10 @@ pub unsafe extern "C" fn s_compo_heap_record_swap(
 ) {
     /* bestEvalue, bestScore, theseAlignments and subject_index are temporary
      * variables used to perform the swap. */
-    let mut best_evalue: f64;
-    let mut best_score: i32;
-    let mut subject_index: i32;
-    let mut these_alignments: *mut c_void;
+    let best_evalue: f64;
+    let best_score: i32;
+    let subject_index: i32;
+    let these_alignments: *mut c_void;
 
     best_evalue = (*record1).best_evalue;
     (*record1).best_evalue = (*record2).best_evalue;
@@ -266,7 +266,7 @@ pub unsafe extern "C" fn s_convert_to_heap(self_: *mut BlastCompo_Heap) {
     if !(*self_).array.is_null() {
         /* If we aren't already a heap */
         let mut i: i32; /* heap node index */
-        let mut n: i32; /* number of elements in the heap */
+        let n: i32; /* number of elements in the heap */
         (*self_).heap_array = (*self_).array;
         (*self_).array = null_mut();
 
@@ -334,11 +334,11 @@ pub unsafe extern "C" fn s_comp_heap_record_insert_at_end(
 ) -> i32 {
     /* destination for the new
     alignments */
-    let mut heap_record: *mut BlastCompo_HeapRecord;
+    let heap_record: *mut BlastCompo_HeapRecord;
     if *length >= *capacity {
         /* The destination array must be resized */
-        let mut new_capacity: i32; /* capacity the resized heap */
-        let mut new_array: *mut BlastCompo_HeapRecord;
+        let new_capacity: i32; /* capacity the resized heap */
+        let new_array: *mut BlastCompo_HeapRecord;
 
         new_capacity = MAX(HEAP_MIN_RESIZE + *capacity, (HEAP_RESIZE_FACTOR * *capacity as f64) as i32);
         new_array =
@@ -492,12 +492,12 @@ pub unsafe extern "C" fn blast_compo_heap_pop(self_: *mut BlastCompo_Heap) -> *m
     s_convert_to_heap(self_);
     if (*self_).n > 0 {
         /* The heap is not empty */
-        let mut first: *mut BlastCompo_HeapRecord;
+        let first: *mut BlastCompo_HeapRecord;
         /* The first and last
         elements of the array
         that represents the
         heap.  */
-        let mut last: *mut BlastCompo_HeapRecord;
+        let last: *mut BlastCompo_HeapRecord;
         first = (*self_).heap_array.add(1);
         last = (*self_).heap_array.offset((*self_).n as isize);
 

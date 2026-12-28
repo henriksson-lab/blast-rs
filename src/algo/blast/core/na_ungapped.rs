@@ -143,9 +143,9 @@ pub unsafe extern "C" fn s_na_lookup(
 ) -> Boolean {
     let lookup: *mut BlastNaLookupTable = (*lookup_wrap).lut.cast();
     let pv: *mut u32 = (*lookup).pv;
-    let mut num_hits: i32;
+    let num_hits: i32;
     let mut i: i32;
-    let mut lookup_pos: *mut i32;
+    let lookup_pos: *mut i32;
 
     index &= (*lookup).mask;
 
@@ -196,16 +196,16 @@ pub unsafe extern "C" fn s_nucl_ungapped_extend_exact(
     let mut sum: i32;
     let mut score: i32;
     let mut ch: u8;
-    let mut subject0: *mut u8;
-    let mut sf: *mut u8;
+    let subject0: *mut u8;
+    let sf: *mut u8;
     let mut q_beg: *mut u8;
     let mut q_end: *mut u8;
     let mut s: *mut u8;
-    let mut start: *mut u8;
+    let start: *mut u8;
     let mut remainder: i16;
     let mut base: i16;
-    let mut q_avail: i32;
-    let mut s_avail: i32;
+    let q_avail: i32;
+    let s_avail: i32;
 
     base = (3 - s_off % 4) as i16;
 
@@ -340,8 +340,8 @@ pub unsafe extern "C" fn s_nucl_ungapped_extend(
     let mut i: i32;
     let mut len: i32;
     let mut new_q: *mut u8;
-    let mut q_ext: i32;
-    let mut s_ext: i32;
+    let q_ext: i32;
+    let s_ext: i32;
 
     /* The left extension begins behind (q_ext,s_ext); this is the first
     4-base boundary after s_off. */
@@ -541,7 +541,7 @@ pub unsafe extern "C" fn s_is_seed_masked(
 ) -> Boolean {
     let s: *mut u8 = (*subject).sequence.offset((s_off / COMPRESSION_RATIO) as isize);
     let shift: i32 = 2 * (16 - s_off % COMPRESSION_RATIO - lut_word_length);
-    let mut index: i32;
+    let index: i32;
     match shift {
         8 | 10 | 12 | 14 => {
             index = ((*s.add(0) as i32) << 24 | (*s.add(1) as i32) << 16 | (*s.add(2) as i32) << 8) >> shift;
@@ -580,7 +580,7 @@ pub unsafe extern "C" fn s_is_seed_masked(
 /// @param extended if successful, the actual bases extended [out]
 /// @return 0,1,2  for non-word, single word, and double word
 pub unsafe extern "C" fn s_type_of_word(
-    query: *mut BLAST_SequenceBlk,
+    _query: *mut BLAST_SequenceBlk,
     subject: *mut BLAST_SequenceBlk,
     q_off: *mut i32,
     s_off: *mut i32,
@@ -593,8 +593,8 @@ pub unsafe extern "C" fn s_type_of_word(
     check_double: Boolean,
     extended: *mut i32,
 ) -> i32 {
-    let mut context: i32;
-    let mut q_range: i32;
+    let context: i32;
+    let q_range: i32;
     let mut ext_to: i32;
     let mut ext_max: i32;
     let mut q_end: i32 = (*q_off as u32 + word_length) as i32;
@@ -740,20 +740,20 @@ pub unsafe extern "C" fn s_blastn_diag_table_extend_initial_hit(
     init_hitlist: *mut BlastInitHitList,
     check_masks: Boolean,
 ) -> i32 {
-    let mut diag: i32;
-    let mut real_diag: i32;
+    let diag: i32;
+    let real_diag: i32;
     let mut s_end: i32;
-    let mut s_off_pos: i32;
+    let s_off_pos: i32;
     let mut s_end_pos: i32;
     let mut word_type: i32 = 0;
     let mut extended: i32 = 0;
-    let mut ungapped_data: *mut BlastUngappedData;
+    let ungapped_data: *mut BlastUngappedData;
     let mut dummy_ungapped_data: BlastUngappedData = core::mem::zeroed();
     let window_size: i32 = (*(*word_params).options).window_size;
     let mut hit_ready: i32 = 1;
-    let mut last_hit: i32;
-    let mut hit_saved: i32;
-    let mut hit_level_array: *mut DiagStruct;
+    let last_hit: i32;
+    let hit_saved: i32;
+    let hit_level_array: *mut DiagStruct;
     let mut cutoffs: *mut BlastUngappedCutoffs = null_mut();
     let two_hits: Boolean = (window_size > 0) as Boolean;
     let mut off_found: Boolean = FALSE;
@@ -956,14 +956,14 @@ pub unsafe extern "C" fn s_blastn_diag_hash_extend_initial_hit(
     init_hitlist: *mut BlastInitHitList,
     check_masks: Boolean,
 ) -> i32 {
-    let mut diag: i32;
+    let diag: i32;
     let mut s_end: i32;
-    let mut s_off_pos: i32;
+    let s_off_pos: i32;
     let mut s_end_pos: i32;
     let mut s_l: i32 = 0;
     let mut word_type: i32 = 0;
     let mut extended: i32 = 0;
-    let mut ungapped_data: *mut BlastUngappedData;
+    let ungapped_data: *mut BlastUngappedData;
     let mut dummy_ungapped_data: BlastUngappedData = core::mem::zeroed();
     let window_size: i32 = (*(*word_params).options).window_size;
     let mut hit_ready: i32 = 1;
@@ -973,7 +973,7 @@ pub unsafe extern "C" fn s_blastn_diag_hash_extend_initial_hit(
     let two_hits: Boolean = (window_size > 0) as Boolean;
     let mut off_found: Boolean = FALSE;
     let mut delta: i32 = MIN((*(*word_params).options).scan_range, window_size - word_length);
-    let mut rc: i32;
+    let rc: i32;
 
     diag = s_off - q_off;
     s_end = s_off + word_length;
@@ -1181,7 +1181,7 @@ pub unsafe extern "C" fn s_blast_na_extend_direct(
 ) -> i32 {
     let mut index: i32 = 0;
     let mut hits_extended: i32 = 0;
-    let mut word_length: i32;
+    let word_length: i32;
     let mut check_masks: Boolean = TRUE;
 
     if (*lookup_wrap).lut_type == eMBLookupTable {
@@ -1282,9 +1282,9 @@ pub unsafe extern "C" fn s_blast_na_extend(
 ) -> i32 {
     let mut index: i32 = 0;
     let mut hits_extended: i32 = 0;
-    let mut word_length: i32;
-    let mut lut_word_length: i32;
-    let mut ext_to: i32;
+    let word_length: i32;
+    let lut_word_length: i32;
+    let ext_to: i32;
     let mut masked_locations: *mut BlastSeqLoc = null_mut();
     let mut check_masks: Boolean = TRUE;
 
@@ -1447,9 +1447,9 @@ pub unsafe extern "C" fn s_blast_na_extend_aligned(
 ) -> i32 {
     let mut index: i32 = 0;
     let mut hits_extended: i32 = 0;
-    let mut word_length: i32;
-    let mut lut_word_length: i32;
-    let mut ext_to: i32;
+    let word_length: i32;
+    let lut_word_length: i32;
+    let ext_to: i32;
     let mut masked_locations: *mut BlastSeqLoc = null_mut();
     let mut check_masks: Boolean = TRUE;
 
@@ -1924,8 +1924,8 @@ pub unsafe extern "C" fn blast_na_word_finder(
     let mut scansub: TNaScanSubjectFunction = None;
     let mut extend: TNaExtendFunction = None;
     let mut scan_range: [i32; 3] = [0; 3];
-    let mut word_length: i32;
-    let mut lut_word_length: i32;
+    let word_length: i32;
+    let lut_word_length: i32;
 
     if (*lookup_wrap).lut_type == eSmallNaLookupTable {
         let lookup: *mut BlastSmallNaLookupTable = (*lookup_wrap).lut.cast();
@@ -2037,12 +2037,12 @@ pub unsafe extern "C" fn mb_indexed_word_finder(
 ) -> i16 {
     let mut hsp: *mut BlastInitHSP;
     let mut new_hsp: *mut BlastInitHSP;
-    let mut hsp_end: *mut BlastInitHSP;
+    let hsp_end: *mut BlastInitHSP;
     let mut dummy_ungapped_data: BlastUngappedData = core::mem::zeroed();
     let mut ungapped_data: *mut BlastUngappedData = null_mut();
     let mut hash: *mut ir_diag_hash = null_mut();
     let mut e: *mut ir_hash_entry = null_mut();
-    let mut word_size: u32;
+    let word_size: u32;
     let mut q_off: u32;
     let mut s_off: u32;
     let mut diag: u32;
@@ -2149,7 +2149,7 @@ pub unsafe extern "C" fn mb_indexed_word_finder(
 /// @param lookup_wrap Lookup table that influences routine choice [in][out]
 pub unsafe extern "C" fn blast_choose_na_extend(lookup_wrap: *mut LookupTableWrap) {
     if (*lookup_wrap).lut_type == eMBLookupTable {
-        let mut lut: *mut BlastMBLookupTable;
+        let lut: *mut BlastMBLookupTable;
         (*lookup_wrap).lookup_callback = s_mb_lookup as *const () as *mut c_void;
         lut = (*lookup_wrap).lut.cast();
 
@@ -2162,7 +2162,7 @@ pub unsafe extern "C" fn blast_choose_na_extend(lookup_wrap: *mut LookupTableWra
             (*lut).extend_callback = s_blast_na_extend as *const () as *mut c_void;
         }
     } else if (*lookup_wrap).lut_type == eSmallNaLookupTable {
-        let mut lut: *mut BlastSmallNaLookupTable;
+        let lut: *mut BlastSmallNaLookupTable;
         (*lookup_wrap).lookup_callback = s_small_na_lookup as *const () as *mut c_void;
         lut = (*lookup_wrap).lut.cast();
 
@@ -2179,7 +2179,7 @@ pub unsafe extern "C" fn blast_choose_na_extend(lookup_wrap: *mut LookupTableWra
     } else if (*lookup_wrap).lut_type == eNaHashLookupTable {
         (*lookup_wrap).lookup_callback = null_mut();
     } else {
-        let mut lut: *mut BlastNaLookupTable;
+        let lut: *mut BlastNaLookupTable;
         (*lookup_wrap).lookup_callback = s_na_lookup as *const () as *mut c_void;
         lut = (*lookup_wrap).lut.cast();
 
@@ -2226,8 +2226,8 @@ pub unsafe extern "C" fn mapper_word_hits_new(
     query_info: *const BlastQueryInfo,
 ) -> *mut MapperWordHits {
     let mut wh: *mut MapperWordHits = null_mut();
-    let mut num_arrays: i32;
-    let mut array_size: i32;
+    let num_arrays: i32;
+    let array_size: i32;
     let mut i: i32;
 
     num_arrays = MAX((*query_info).num_queries / 100, 1);
@@ -2299,7 +2299,7 @@ pub unsafe extern "C" fn jumper_na_word_finder(
     word_hits: *mut MapperWordHits,
     max_hits: i32,
     gap_align: *mut BlastGapAlignStruct,
-    init_hitlist: *mut BlastInitHitList,
+    _init_hitlist: *mut BlastInitHitList,
     hsp_list_ptr: *mut *mut BlastHSPList,
     ungapped_stats: *mut BlastUngappedStats,
     gapped_stats: *mut BlastGappedStats,
@@ -2309,8 +2309,8 @@ pub unsafe extern "C" fn jumper_na_word_finder(
     let mut hits_extended: i32 = 0;
     let mut scansub: TNaScanSubjectFunction = None;
     let mut scan_range: [i32; 3] = [0; 3];
-    let mut word_length: i32;
-    let mut lut_word_length: i32;
+    let word_length: i32;
+    let lut_word_length: i32;
     let mut hsp_list: *mut BlastHSPList = null_mut();
     let read_is_query: Boolean = ((*query_info).max_length < (*subject).length as u32) as Boolean;
     let mut s_index: *mut SubjectIndex = null_mut();
@@ -2542,10 +2542,10 @@ pub unsafe extern "C" fn short_read_indexed_word_finder(
 ) -> i16 {
     /* *new_hsp,*/
     let mut hsp: *mut BlastInitHSP;
-    let mut hsp_end: *mut BlastInitHSP;
+    let hsp_end: *mut BlastInitHSP;
     let mut hash: *mut ir_diag_hash = null_mut();
     let mut e: *mut ir_hash_entry = null_mut();
-    let mut word_size: u32;
+    let word_size: u32;
     let mut q_off: u32;
     let mut s_off: u32;
     let mut diag: u32;

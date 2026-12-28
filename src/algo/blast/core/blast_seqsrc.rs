@@ -168,7 +168,7 @@ pub unsafe extern "C" fn blast_seq_src_new(bssn_info: *const BlastSeqSrcNewInfo)
 
 pub unsafe extern "C" fn blast_seq_src_free(mut seq_src: *mut BlastSeqSrc) -> *mut BlastSeqSrc {
     let mut destructor_fnptr: BlastSeqSrcDestructor = None;
-    let mut retval: *mut BlastSeqSrc;
+    let retval: *mut BlastSeqSrc;
 
     if seq_src.is_null() {
         return null_mut();

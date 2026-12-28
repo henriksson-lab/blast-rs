@@ -181,8 +181,6 @@ pub unsafe extern "C" fn blast_diagnostics_update(
     if !(*global).mt_lock.is_null() {
         if !(*global).mt_lock.is_null() {
             mt_lock_do_internal((*global).mt_lock, eMT_Lock);
-        } else {
-            -1;
         }
     }
 
@@ -212,8 +210,6 @@ pub unsafe extern "C" fn blast_diagnostics_update(
     if !(*global).mt_lock.is_null() {
         if !(*global).mt_lock.is_null() {
             mt_lock_do_internal((*global).mt_lock, eMT_Unlock);
-        } else {
-            -1;
         }
     }
 }

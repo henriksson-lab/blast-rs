@@ -114,10 +114,10 @@ pub struct LinkHelpStruct {
 ///  @param v2 second HSP in list [in]
 ///  @return -1, 0, or 1 depending on HSPs
 pub unsafe extern "C" fn s_fwd_compare_hs_ps(v1: *const c_void, v2: *const c_void) -> i32 {
-    let mut hp1: *mut *mut LinkHSPStruct;
-    let mut hp2: *mut *mut LinkHSPStruct;
-    let mut h1: *mut BlastHSP;
-    let mut h2: *mut BlastHSP;
+    let hp1: *mut *mut LinkHSPStruct;
+    let hp2: *mut *mut LinkHSPStruct;
+    let h1: *mut BlastHSP;
+    let h2: *mut BlastHSP;
 
     hp1 = v1.cast_mut().cast();
     hp2 = v2.cast_mut().cast();
@@ -156,12 +156,12 @@ pub unsafe extern "C" fn s_fwd_compare_hs_ps(v1: *const c_void, v2: *const c_voi
 ///  @param v2 second HSP in list [in]
 ///  @return -1, 0, or 1 depending on HSPs
 pub unsafe extern "C" fn s_fwd_compare_hs_ps_transl(v1: *const c_void, v2: *const c_void) -> i32 {
-    let mut h1: *mut BlastHSP;
-    let mut h2: *mut BlastHSP;
-    let mut hp1: *mut *mut LinkHSPStruct;
-    let mut hp2: *mut *mut LinkHSPStruct;
-    let mut context1: i32;
-    let mut context2: i32;
+    let h1: *mut BlastHSP;
+    let h2: *mut BlastHSP;
+    let hp1: *mut *mut LinkHSPStruct;
+    let hp2: *mut *mut LinkHSPStruct;
+    let context1: i32;
+    let context2: i32;
 
     hp1 = v1.cast_mut().cast();
     hp2 = v2.cast_mut().cast();
@@ -202,10 +202,10 @@ pub unsafe extern "C" fn s_fwd_compare_hs_ps_transl(v1: *const c_void, v2: *cons
 ///  @param v2 second HSP in list [in]
 ///  @return -1, 0, or 1 depending on HSPs
 pub unsafe extern "C" fn s_rev_compare_hs_ps(v1: *const c_void, v2: *const c_void) -> i32 {
-    let mut h1: *mut BlastHSP;
-    let mut h2: *mut BlastHSP;
-    let mut hp1: *mut *mut LinkHSPStruct;
-    let mut hp2: *mut *mut LinkHSPStruct;
+    let h1: *mut BlastHSP;
+    let h2: *mut BlastHSP;
+    let hp1: *mut *mut LinkHSPStruct;
+    let hp2: *mut *mut LinkHSPStruct;
 
     hp1 = v1.cast_mut().cast();
     hp2 = v2.cast_mut().cast();
@@ -241,12 +241,12 @@ pub unsafe extern "C" fn s_rev_compare_hs_ps(v1: *const c_void, v2: *const c_voi
 ///  @param v2 second HSP in list [in]
 ///  @return -1, 0, or 1 depending on HSPs
 pub unsafe extern "C" fn s_rev_compare_hs_ps_transl(v1: *const c_void, v2: *const c_void) -> i32 {
-    let mut h1: *mut BlastHSP;
-    let mut h2: *mut BlastHSP;
-    let mut hp1: *mut *mut LinkHSPStruct;
-    let mut hp2: *mut *mut LinkHSPStruct;
-    let mut context1: i32;
-    let mut context2: i32;
+    let h1: *mut BlastHSP;
+    let h2: *mut BlastHSP;
+    let hp1: *mut *mut LinkHSPStruct;
+    let hp2: *mut *mut LinkHSPStruct;
+    let context1: i32;
+    let context2: i32;
 
     hp1 = v1.cast_mut().cast();
     hp2 = v2.cast_mut().cast();
@@ -288,10 +288,10 @@ pub unsafe extern "C" fn s_rev_compare_hs_ps_transl(v1: *const c_void, v2: *cons
 ///  @param v2 second HSP in list [in]
 ///  @return -1, 0, or 1 depending on HSPs
 pub unsafe extern "C" fn s_rev_compare_hs_ps_tbn(v1: *const c_void, v2: *const c_void) -> i32 {
-    let mut h1: *mut BlastHSP;
-    let mut h2: *mut BlastHSP;
-    let mut hp1: *mut *mut LinkHSPStruct;
-    let mut hp2: *mut *mut LinkHSPStruct;
+    let h1: *mut BlastHSP;
+    let h2: *mut BlastHSP;
+    let hp1: *mut *mut LinkHSPStruct;
+    let hp2: *mut *mut LinkHSPStruct;
 
     hp1 = v1.cast_mut().cast();
     hp2 = v2.cast_mut().cast();
@@ -349,12 +349,12 @@ pub unsafe extern "C" fn s_rev_compare_hs_ps_tbn(v1: *const c_void, v2: *const c
 ///  @param v2 second HSP in list [in]
 ///  @return -1, 0, or 1 depending on HSPs
 pub unsafe extern "C" fn s_rev_compare_hs_ps_tbx(v1: *const c_void, v2: *const c_void) -> i32 {
-    let mut h1: *mut BlastHSP;
-    let mut h2: *mut BlastHSP;
-    let mut hp1: *mut *mut LinkHSPStruct;
-    let mut hp2: *mut *mut LinkHSPStruct;
-    let mut context1: i32;
-    let mut context2: i32;
+    let h1: *mut BlastHSP;
+    let h2: *mut BlastHSP;
+    let hp1: *mut *mut LinkHSPStruct;
+    let hp2: *mut *mut LinkHSPStruct;
+    let context1: i32;
+    let context2: i32;
 
     hp1 = v1.cast_mut().cast();
     hp2 = v2.cast_mut().cast();
@@ -410,7 +410,7 @@ pub unsafe extern "C" fn s_rev_compare_hs_ps_tbx(v1: *const c_void, v2: *const c
 ///              allocated and then initialized [in/modified]
 /// @return Pointer to initialized struct
 pub unsafe extern "C" fn s_link_hsp_struct_reset(mut lhsp: *mut LinkHSPStruct) -> *mut LinkHSPStruct {
-    let mut hsp: *mut BlastHSP;
+    let hsp: *mut BlastHSP;
 
     if lhsp.is_null() {
         lhsp = calloc(1, size_of::<LinkHSPStruct>()).cast();
@@ -454,14 +454,14 @@ pub unsafe extern "C" fn s_blast_even_gap_link_hs_ps(
     let mut hp_frame_start: *mut *mut LinkHSPStruct;
     let mut hp_start: *mut LinkHSPStruct = null_mut();
     let mut hsp: *mut BlastHSP;
-    let mut hsp_array: *mut *mut BlastHSP;
-    let mut kbp: *mut *mut Blast_KarlinBlk;
+    let hsp_array: *mut *mut BlastHSP;
+    let kbp: *mut *mut Blast_KarlinBlk;
     let mut maxscore: i32;
     let mut cutoff: [i32; 2] = [0; 2];
     let mut linked_set: Boolean;
-    let mut ignore_small_gaps: Boolean;
-    let mut gap_decay_rate: f64;
-    let mut gap_prob: f64;
+    let ignore_small_gaps: Boolean;
+    let gap_decay_rate: f64;
+    let gap_prob: f64;
     let mut prob: [f64; 2] = [0.0; 2];
     let mut index: i32;
     let mut index1: i32;
@@ -469,12 +469,12 @@ pub unsafe extern "C" fn s_blast_even_gap_link_hs_ps(
     let mut frame_index: i32;
     let mut ordering_method: ELinkOrderingMethod;
     let mut num_query_frames: i32;
-    let mut num_subject_frames: i32;
+    let num_subject_frames: i32;
     let mut hp_frame_number: *mut i32;
-    let mut window_size: i32;
-    let mut trim_size: i32;
+    let window_size: i32;
+    let trim_size: i32;
     let mut number_of_hsps: i32;
-    let mut total_number_of_hsps: i32;
+    let total_number_of_hsps: i32;
     let mut query_length: i32;
     let mut length_adjustment: i32;
     let subject_length_orig: i32 = subject_length;
@@ -486,7 +486,7 @@ pub unsafe extern "C" fn s_blast_even_gap_link_hs_ps(
     let mut first_pass: i32;
     let mut use_current_max: i32;
     let mut lh_helper: *mut LinkHelpStruct = null_mut();
-    let mut lh_helper_size: i32;
+    let lh_helper_size: i32;
     let mut query_context: i32; /* AM: to support query concatenation. */
     let k_translated_query: Boolean = blast_query_is_translated(program_number);
     let mut link_hsp_array: *mut *mut LinkHSPStruct;
@@ -604,8 +604,8 @@ pub unsafe extern "C" fn s_blast_even_gap_link_hs_ps(
     /* This is used to break out of H2 loop early */
     index = 0;
     while index < number_of_hsps {
-        let mut q_length: i32;
-        let mut s_length: i32;
+        let q_length: i32;
+        let s_length: i32;
         h = *link_hsp_array.offset(index as isize);
         hsp = (*h).hsp;
         q_length = ((*hsp).query.end - (*hsp).query.offset) / 4;
@@ -798,13 +798,13 @@ pub unsafe extern "C" fn s_blast_even_gap_link_hs_ps(
                             /* for (H2=H->prev; H2!=NULL; H2=H2->prev,H2_index--) */
                             h2_index = h_index - 1;
                             while h2_index > 1 {
-                                let mut b1: i32;
-                                let mut b2: i32;
-                                let mut b4: i32;
-                                let mut b5: i32;
-                                let mut q_off_t: i32;
-                                let mut s_off_t: i32;
-                                let mut sum: i32;
+                                let b1: i32;
+                                let b2: i32;
+                                let b4: i32;
+                                let b5: i32;
+                                let q_off_t: i32;
+                                let s_off_t: i32;
+                                let sum: i32;
 
                                 /* s_frame = lh_helper[H2_index].s_frame; */
                                 q_off_t = (*lh_helper.offset(h2_index as isize)).q_off_trim;
@@ -923,13 +923,13 @@ pub unsafe extern "C" fn s_blast_even_gap_link_hs_ps(
                         /* for (H2=H->prev; H2!=NULL; H2=H2->prev,H2_index--) */
                         h2_index = h_index - 1;
                         while h2_index > 1 {
-                            let mut b0: i32;
-                            let mut b1: i32;
-                            let mut b2: i32;
-                            let mut q_off_t: i32;
-                            let mut s_off_t: i32;
-                            let mut sum: i32;
-                            let mut next_larger: i32;
+                            let b0: i32;
+                            let b1: i32;
+                            let b2: i32;
+                            let q_off_t: i32;
+                            let s_off_t: i32;
+                            let sum: i32;
+                            let next_larger: i32;
                             let h2_helper: *mut LinkHelpStruct = lh_helper.offset(h2_index as isize);
                             sum = (*h2_helper).sum[index as usize];
                             next_larger = (*h2_helper).next_larger;
@@ -1287,15 +1287,15 @@ pub unsafe extern "C" fn s_sum_hsp_evalue(
     new_hsp: *mut BlastLinkedHSPSet,
     sum_score: *mut f64,
 ) -> f64 {
-    let mut gap_decay_rate: f64;
-    let mut sum_evalue: f64;
-    let mut num: i16;
+    let gap_decay_rate: f64;
+    let sum_evalue: f64;
+    let num: i16;
     let mut subject_eff_length: i32;
-    let mut query_eff_length: i32;
-    let mut len_adj: i32;
+    let query_eff_length: i32;
+    let len_adj: i32;
     let context: i32 = (*(*head_hsp).hsp).context;
-    let mut query_window_size: i32;
-    let mut subject_window_size: i32;
+    let query_window_size: i32;
+    let subject_window_size: i32;
 
     debug_assert!(program_number != eBlastTypeTblastx);
 
@@ -1340,10 +1340,10 @@ pub unsafe extern "C" fn s_sum_hsp_evalue(
 /// @param v2 second HSP in list [in]
 /// @return -1, 0, or 1 depending on HSPs
 pub unsafe extern "C" fn s_fwd_compare_linked_hsp_sets(v1: *const c_void, v2: *const c_void) -> i32 {
-    let mut hp1: *mut *mut BlastLinkedHSPSet;
-    let mut hp2: *mut *mut BlastLinkedHSPSet;
-    let mut hsp1: *mut BlastHSP;
-    let mut hsp2: *mut BlastHSP;
+    let hp1: *mut *mut BlastLinkedHSPSet;
+    let hp2: *mut *mut BlastLinkedHSPSet;
+    let hsp1: *mut BlastHSP;
+    let hsp2: *mut BlastHSP;
 
     hp1 = v1.cast_mut().cast();
     hp2 = v2.cast_mut().cast();
@@ -1379,10 +1379,10 @@ pub unsafe extern "C" fn s_fwd_compare_linked_hsp_sets(v1: *const c_void, v2: *c
 ///  @param v2 second HSP in list [in]
 ///  @return -1, 0, or 1 depending on HSPs
 pub unsafe extern "C" fn s_sum_score_compare_linked_hsp_sets(v1: *const c_void, v2: *const c_void) -> i32 {
-    let mut h1: *mut BlastLinkedHSPSet;
-    let mut h2: *mut BlastLinkedHSPSet;
-    let mut hp1: *mut *mut BlastLinkedHSPSet;
-    let mut hp2: *mut *mut BlastLinkedHSPSet;
+    let h1: *mut BlastLinkedHSPSet;
+    let h2: *mut BlastLinkedHSPSet;
+    let hp1: *mut *mut BlastLinkedHSPSet;
+    let hp2: *mut *mut BlastLinkedHSPSet;
 
     hp1 = v1.cast_mut().cast();
     hp2 = v2.cast_mut().cast();
@@ -1503,8 +1503,8 @@ pub unsafe extern "C" fn s_merge_linked_hsp_sets(
     merged_size: *mut i32,
 ) -> *mut *mut BlastLinkedHSPSet {
     let mut index: i32;
-    let mut length: i32;
-    let mut merged_hsps: *mut *mut BlastLinkedHSPSet;
+    let length: i32;
+    let merged_hsps: *mut *mut BlastLinkedHSPSet;
 
     /* Find the first link of the old HSP chain. */
     while !(*hsp_set1).prev.is_null() {
@@ -1552,7 +1552,7 @@ pub unsafe extern "C" fn s_combine_linked_hsp_sets(
     evalue: f64,
 ) -> *mut BlastLinkedHSPSet {
     let mut merged_hsps: *mut *mut BlastLinkedHSPSet;
-    let mut head_hsp: *mut BlastLinkedHSPSet;
+    let head_hsp: *mut BlastLinkedHSPSet;
     let mut index: i32;
     let mut new_num: i32 = 0;
 
@@ -1606,7 +1606,7 @@ pub unsafe extern "C" fn s_linked_hsp_sets_admissible(
 ) -> Boolean {
     let mut gap_s: i32;
     let mut gap_q: i32;
-    let mut overlap: i32;
+    let overlap: i32;
     let mut merged_hsps: *mut *mut BlastLinkedHSPSet;
     let mut combined_size: i32 = 0;
     let mut index: i32;
@@ -1837,8 +1837,8 @@ pub unsafe extern "C" fn s_blast_uneven_gap_link_hs_ps(
     link_hsp_params: *const BlastLinkHSPParameters,
     gapped_calculation: Boolean,
 ) -> i16 {
-    let mut hsp_array: *mut *mut BlastHSP;
-    let mut link_hsp_array: *mut *mut BlastLinkedHSPSet;
+    let hsp_array: *mut *mut BlastHSP;
+    let link_hsp_array: *mut *mut BlastLinkedHSPSet;
     /* an array of HSPs sorted by decreasing
     score */
     let mut score_hsp_array: *mut *mut BlastLinkedHSPSet;
@@ -1846,11 +1846,11 @@ pub unsafe extern "C" fn s_blast_uneven_gap_link_hs_ps(
     query offset */
     let mut offset_hsp_array: *mut *mut BlastLinkedHSPSet;
     let mut head_hsp: *mut BlastLinkedHSPSet;
-    let mut hspcnt: i32;
+    let hspcnt: i32;
     let mut index: i32;
     let mut index1: i32;
-    let mut gap_size: i32;
-    let mut kbp_array: *mut *mut Blast_KarlinBlk;
+    let gap_size: i32;
+    let kbp_array: *mut *mut Blast_KarlinBlk;
     let mut qend_index_array: *mut i32 = null_mut();
 
     /* Check input arguments. */
@@ -1919,9 +1919,9 @@ pub unsafe extern "C" fn s_blast_uneven_gap_link_hs_ps(
         let mut best_sum_score: f64 = 0.0;
         let mut best_hsp: *mut BlastLinkedHSPSet = null_mut();
         let mut tail_hsp: *mut BlastLinkedHSPSet = null_mut();
-        let mut hsp_index_left: i32;
-        let mut hsp_index_right: i32;
-        let mut left_offset: i32;
+        let hsp_index_left: i32;
+        let hsp_index_right: i32;
+        let left_offset: i32;
 
         if head_hsp.is_null() {
             /* Find the highest scoring HSP that is not yet part of a linked set.
@@ -1983,7 +1983,7 @@ pub unsafe extern "C" fn s_blast_uneven_gap_link_hs_ps(
             }
 
             if s_linked_hsp_sets_admissible(head_hsp, lhsp, link_hsp_params, program) != 0 {
-                let mut evalue: f64;
+                let evalue: f64;
                 let mut sum_score: f64 = 0.0;
                 /* Check if the e-value for the new combined HSP set is better
                 than for the previously obtained set. */

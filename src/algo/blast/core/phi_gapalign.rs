@@ -53,10 +53,10 @@ pub unsafe extern "C" fn s_align(
     align_script: *mut GapPrelimEditBlock,
 ) -> i32 {
     let mut next_state: i32; /*stores code for next entry in state*/
-    let mut score: i32; /*score to return*/
+    let score: i32; /*score to return*/
     /*number of diagonals between highDiag and lowDiag
     inclusive*/
-    let mut band: i32;
+    let band: i32;
     let mut diag_index: i32; /*loop index over diagonals*/
     let mut leftd: i32;
     let mut rightd: i32; /* diagonal indices for CC, DD, CP and DP */
@@ -356,8 +356,8 @@ pub unsafe extern "C" fn s_phi_get_short_pattern(
 ) -> i16 {
     /*mask of input pattern positions after which
     a match can be declared*/
-    let mut mask: i32;
-    let mut mask_shift_plus1: i32; /*mask shifted left plus 1*/
+    let mask: i32;
+    let mask_shift_plus1: i32; /*mask shifted left plus 1*/
     /*indicates where pattern aligns
     with seq; e.g., if value is 9 = 0101 then
     last 3 chars of seq match first 3 positions in pattern
@@ -602,8 +602,8 @@ pub unsafe extern "C" fn s_phi_blast_align_patterns(
     let mut place_index: i32; /*index over places in pattern*/
     let mut hit_array1: *mut i32 = null_mut();
     let mut hit_array2: *mut i32 = null_mut();
-    let mut gap_open: i32; /*gap opening penalty*/
-    let mut gap_extend: i32; /*gap extension penalty*/
+    let gap_open: i32; /*gap opening penalty*/
+    let gap_extend: i32; /*gap extension penalty*/
     let matrix: *mut *mut i32 = (*score_matrix).data;
     let multiword_items: *mut SLongPatternItems = (*pattern_blk).multi_word_items;
 
@@ -815,8 +815,8 @@ pub unsafe extern "C" fn s_phi_gapped_alignment(
     let mut score_left: i32;
     let mut private_q_start: i32 = 0;
     let mut private_s_start: i32 = 0;
-    let mut query: *mut u8;
-    let mut subject: *mut u8;
+    let query: *mut u8;
+    let subject: *mut u8;
 
     if gap_align.is_null() {
         return -1;
@@ -918,27 +918,27 @@ pub unsafe extern "C" fn s_phi_gapped_alignment(
 ///   overrun was detected. [out]
 /// @return Status, 0 on success, -1 on failure.
 pub unsafe extern "C" fn phi_get_gapped_score(
-    program_number: EBlastProgramType,
+    _program_number: EBlastProgramType,
     query: *mut BLAST_SequenceBlk,
     query_info: *mut BlastQueryInfo,
     subject: *mut BLAST_SequenceBlk,
     gap_align: *mut BlastGapAlignStruct,
     score_params: *const BlastScoringParameters,
-    ext_params: *const BlastExtensionParameters,
+    _ext_params: *const BlastExtensionParameters,
     hit_params: *const BlastHitSavingParameters,
-    word_params: *const BlastInitialWordParameters,
+    _word_params: *const BlastInitialWordParameters,
     init_hitlist: *mut BlastInitHitList,
     hsp_list_ptr: *mut *mut BlastHSPList,
     gapped_stats: *mut BlastGappedStats,
     fence_hit: *mut Boolean,
 ) -> i16 {
-    let mut hsp_list: *mut BlastHSPList;
+    let hsp_list: *mut BlastHSPList;
     let mut init_hsp: *mut BlastInitHSP;
     let mut index: i32;
     let mut status: i16 = 0;
-    let mut hit_options: *mut BlastHitSavingOptions;
+    let hit_options: *mut BlastHitSavingOptions;
     let mut pattern_index: i32;
-    let mut num_patterns: i32;
+    let num_patterns: i32;
     let mut hsp_num_max: i32 = 0;
 
     /* PHI does not support partial fetching at the moment. */
@@ -981,8 +981,8 @@ pub unsafe extern "C" fn phi_get_gapped_score(
         index = 0;
         while index < (*init_hitlist).total {
             let mut new_hsp: *mut BlastHSP = core::ptr::null_mut();
-            let mut s_pat_offset: i32;
-            let mut s_pat_length: i32;
+            let s_pat_offset: i32;
+            let s_pat_length: i32;
 
             init_hsp = (*init_hitlist).init_hsp_array.offset(index as isize);
             s_pat_offset = (*init_hsp).offsets.phi_offsets.s_start as i32;
@@ -1074,12 +1074,12 @@ pub unsafe extern "C" fn phi_gapped_alignment_with_traceback(
 ) -> i16 {
     let mut found_end: Boolean;
     let mut score_right: i32;
-    let mut score_left: i32;
+    let score_left: i32;
     let mut private_q_length: i32 = 0;
     let mut private_s_length: i32 = 0;
     let status: i16 = 0;
-    let mut fwd_prelim_tback: *mut GapPrelimEditBlock;
-    let mut rev_prelim_tback: *mut GapPrelimEditBlock;
+    let fwd_prelim_tback: *mut GapPrelimEditBlock;
+    let rev_prelim_tback: *mut GapPrelimEditBlock;
     let pat_prelim_tback: *mut GapPrelimEditBlock = gap_prelim_edit_block_new();
 
     if gap_align.is_null() || score_params.is_null() || pattern_blk.is_null() {

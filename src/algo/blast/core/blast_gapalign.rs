@@ -202,13 +202,13 @@ pub unsafe extern "C" fn s_blast_greedy_align_mem_alloc(
     mut xdrop: i32,
 ) -> *mut SGreedyAlignMem {
     let mut gamp: *mut SGreedyAlignMem;
-    let mut max_d_1: i32;
-    let mut d_diff: i32;
-    let mut max_cost: i32;
-    let mut gd: i32;
+    let max_d_1: i32;
+    let d_diff: i32;
+    let max_cost: i32;
+    let gd: i32;
     let mut i: i32;
-    let mut reward: i32;
-    let mut penalty: i32;
+    let reward: i32;
+    let penalty: i32;
     let mut gap_open: i32;
     let mut gap_extend: i32;
     let mut mis_cost: i32;
@@ -439,14 +439,14 @@ pub unsafe extern "C" fn align_ex(
     let mut b_size: i32;
     let mut first_b_index: i32;
     let mut last_b_index: i32;
-    let mut b_increment: i32;
+    let b_increment: i32;
     let mut b_ptr: *const u8;
 
     let mut score_array: *mut BlastGapDP;
 
-    let mut gap_open: i32;
-    let mut gap_extend: i32;
-    let mut gap_open_extend: i32;
+    let gap_open: i32;
+    let gap_extend: i32;
+    let gap_open_extend: i32;
     let mut x_dropoff: i32;
     let mut best_score: i32;
 
@@ -469,7 +469,7 @@ pub unsafe extern "C" fn align_ex(
     let mut next_script: u8;
     let mut script_row: u8;
     let mut script_col: u8;
-    let mut num_extra_cells: i32;
+    let num_extra_cells: i32;
     'done: {
         matrix = (*(*(*gap_align).sbp).matrix).data;
         if (*gap_align).position_based != 0 {
@@ -808,14 +808,14 @@ pub unsafe extern "C" fn blast_semi_gapped_align(
     let mut b_size: i32;
     let mut first_b_index: i32;
     let mut last_b_index: i32;
-    let mut b_increment: i32;
+    let b_increment: i32;
     let mut b_ptr: *const u8;
 
     let mut score_array: *mut BlastGapDP;
 
-    let mut gap_open: i32; /* alignment penalty variables */
-    let mut gap_extend: i32;
-    let mut gap_open_extend: i32;
+    let gap_open: i32; /* alignment penalty variables */
+    let gap_extend: i32;
+    let gap_open_extend: i32;
     let mut x_dropoff: i32;
 
     let mut matrix: *mut *mut i32 = null_mut(); /* pointers to the score matrix */
@@ -827,7 +827,7 @@ pub unsafe extern "C" fn blast_semi_gapped_align(
     let mut score_gap_col: i32;
     let mut next_score: i32;
     let mut best_score: i32;
-    let mut num_extra_cells: i32;
+    let num_extra_cells: i32;
 
     if score_only == 0 {
         return align_ex(
@@ -1083,15 +1083,15 @@ pub unsafe extern "C" fn s_restricted_gapped_align(
     let mut b_size: i32;
     let mut first_b_index: i32;
     let mut last_b_index: i32;
-    let mut b_increment: i32;
+    let b_increment: i32;
     let mut b_ptr: *const u8;
     let mut b_gap: i32;
 
     let mut score_array: *mut BlastGapDP;
 
-    let mut gap_open: i32;
-    let mut gap_extend: i32;
-    let mut gap_open_extend: i32;
+    let gap_open: i32;
+    let gap_extend: i32;
+    let gap_open_extend: i32;
     let mut x_dropoff: i32;
 
     let mut matrix: *mut *mut i32 = null_mut();
@@ -1103,7 +1103,7 @@ pub unsafe extern "C" fn s_restricted_gapped_align(
     let mut score_gap_col: i32;
     let mut next_score: i32;
     let mut best_score: i32;
-    let mut num_extra_cells: i32;
+    let num_extra_cells: i32;
 
     matrix = (*(*(*gap_align).sbp).matrix).data;
     if (*gap_align).position_based != 0 {
@@ -1424,7 +1424,7 @@ pub unsafe extern "C" fn s_out_of_frame_align_with_traceback(
     reversed: Boolean,
 ) -> i32 {
     let mut i: i32;
-    let mut increment: i32; /* sequence pointers and indices */
+    let increment: i32; /* sequence pointers and indices */
     let mut a_index: i32;
     let mut b_index: i32;
     let mut b_size: i32;
@@ -1433,10 +1433,10 @@ pub unsafe extern "C" fn s_out_of_frame_align_with_traceback(
 
     let mut score_array: *mut BlastGapDP;
 
-    let mut gap_open: i32; /* alignment penalty variables */
-    let mut gap_extend: i32;
-    let mut gap_open_extend: i32;
-    let mut shift_penalty: i32;
+    let gap_open: i32; /* alignment penalty variables */
+    let gap_extend: i32;
+    let gap_open_extend: i32;
+    let shift_penalty: i32;
     let mut x_dropoff: i32;
 
     let mut matrix: *mut *mut i32 = null_mut(); /* pointers to the score matrix */
@@ -1463,7 +1463,7 @@ pub unsafe extern "C" fn s_out_of_frame_align_with_traceback(
     let mut orig_b_index: i32;
     let mut script: i8;
     let mut next_script: i8;
-    let mut num_extra_cells: i32;
+    let num_extra_cells: i32;
 
     /* do initialization and sanity-checking */
     matrix = (*(*(*gap_align).sbp).matrix).data;
@@ -2033,21 +2033,21 @@ pub unsafe extern "C" fn s_out_of_frame_gapped_align(
     reversed: Boolean,
 ) -> i32 {
     let mut i: i32;
-    let mut increment: i32; /* sequence pointers and indices */
+    let increment: i32; /* sequence pointers and indices */
     let mut a_index: i32;
     let mut b_index: i32;
     let mut b_size: i32;
     let mut first_b_index: i32;
     let mut last_b_index: i32;
 
-    let mut gap_open: i32; /* alignment penalty variables */
-    let mut gap_extend: i32;
-    let mut gap_open_extend: i32;
-    let mut shift_penalty: i32;
+    let gap_open: i32; /* alignment penalty variables */
+    let gap_extend: i32;
+    let gap_open_extend: i32;
+    let shift_penalty: i32;
     let mut x_dropoff: i32;
 
     let mut score_array: *mut BlastGapDP;
-    let mut num_extra_cells: i32;
+    let num_extra_cells: i32;
 
     let mut matrix: *mut *mut i32 = null_mut(); /* pointers to the score matrix */
     let mut pssm: *mut *mut i32 = null_mut();
@@ -2542,7 +2542,7 @@ pub unsafe extern "C" fn blast_prelim_edit_block_to_gap_edit_script(
     fwd_prelim_tback: *mut GapPrelimEditBlock,
 ) -> *mut GapEditScript {
     let mut merge_ops: Boolean = FALSE;
-    let mut esp: *mut GapEditScript;
+    let esp: *mut GapEditScript;
     let mut op: *mut GapPrelimEditScript;
     let mut i: i32;
     let mut index: i32 = 0;
@@ -2956,12 +2956,12 @@ pub unsafe extern "C" fn blast_greedy_gapped_alignment(
     do_traceback: Boolean,
     fence_hit: *mut Boolean,
 ) -> i16 {
-    let mut q: *const u8;
-    let mut s: *const u8;
+    let q: *const u8;
+    let s: *const u8;
     let mut score: i32 = 0;
-    let mut x: i32;
-    let mut q_avail: i32;
-    let mut s_avail: i32;
+    let x: i32;
+    let q_avail: i32;
+    let s_avail: i32;
     let mut q_ext_l: i32 = 0;
     let mut q_ext_r: i32 = 0;
     let mut s_ext_l: i32 = 0;
@@ -3000,8 +3000,8 @@ pub unsafe extern "C" fn blast_greedy_gapped_alignment(
 
     /* extend to the right */
     while TRUE != 0 {
-        let mut new_dist: i32;
-        let mut xdrop: i32;
+        let new_dist: i32;
+        let xdrop: i32;
         score = blast_affine_greedy_align(
             q,
             q_avail,
@@ -3048,9 +3048,9 @@ pub unsafe extern "C" fn blast_greedy_gapped_alignment(
 
     /* extend to the left */
     while TRUE != 0 {
-        let mut new_dist: i32;
-        let mut xdrop: i32;
-        let mut score1: i32;
+        let new_dist: i32;
+        let xdrop: i32;
+        let score1: i32;
         score1 = blast_affine_greedy_align(
             query,
             q_off,
@@ -3188,7 +3188,7 @@ pub unsafe extern "C" fn s_blast_dyn_prog_nt_gapped_alignment(
     let mut private_s_start: i32 = 0;
     let mut score_right: i32 = 0;
     let mut score_left: i32 = 0;
-    let mut offset_adjustment: u8;
+    let offset_adjustment: u8;
     let query: *mut u8 = (*query_blk).sequence;
     let subject: *mut u8 = (*subject_blk).sequence;
     let mut x_dropoff: i32 = (*gap_align).gap_x_dropoff;
@@ -3296,17 +3296,17 @@ pub unsafe extern "C" fn s_blast_align_packed_nucl(
     let mut b_size: i32;
     let mut first_b_index: i32;
     let mut last_b_index: i32;
-    let mut b_increment: i32;
+    let b_increment: i32;
     let mut b_ptr: *mut u8;
 
     let mut score_array: *mut BlastGapDP;
-    let mut num_extra_cells: i32;
+    let num_extra_cells: i32;
 
-    let mut gap_open: i32; /* alignment penalty variables */
-    let mut gap_extend: i32;
-    let mut gap_open_extend: i32;
+    let gap_open: i32; /* alignment penalty variables */
+    let gap_extend: i32;
+    let gap_open_extend: i32;
 
-    let mut matrix: *mut *mut i32; /* pointers to the score matrix */
+    let matrix: *mut *mut i32; /* pointers to the score matrix */
     let mut matrix_row: *mut i32;
 
     let mut score: i32; /* score tracking variables */
@@ -3877,7 +3877,7 @@ pub unsafe extern "C" fn s_chaining_alignment(
     );
 
     while i < (*init_hitlist).total {
-        let mut pctx: *const BlastContextInfo;
+        let pctx: *const BlastContextInfo;
         let init_array: *mut BlastInitHSP = (*init_hitlist).init_hsp_array;
         let mut num_nodes: i32 = 0;
 
@@ -3907,7 +3907,7 @@ pub unsafe extern "C" fn s_chaining_alignment(
                 < ((*pctx).query_offset + (*pctx).query_length) as u32
         {
             if num_nodes as u32 >= (*(*gap_align).chaining).num_allocated {
-                let mut new_nodes: *mut BlastInitHSPNode;
+                let new_nodes: *mut BlastInitHSPNode;
                 (*(*gap_align).chaining).num_allocated *= 2;
                 new_nodes =
                     calloc((*(*gap_align).chaining).num_allocated as usize, size_of::<BlastInitHSPNode>())
@@ -4071,16 +4071,16 @@ pub unsafe extern "C" fn blast_get_gapped_score(
 ) -> i16 {
     let mut index: i32;
     let mut init_hsp: *mut BlastInitHSP = null_mut();
-    let mut init_hsp_array: *mut BlastInitHSP;
+    let init_hsp_array: *mut BlastInitHSP;
     let mut q_start: i32;
     let mut s_start: i32;
     let mut q_end: i32;
     let mut s_end: i32;
-    let mut is_prot: Boolean;
+    let is_prot: Boolean;
     /* if allocated, restricted
     alignment option per query */
     let mut restricted_align_array: *mut Boolean = null_mut();
-    let mut is_greedy: Boolean;
+    let is_greedy: Boolean;
     let is_rpsblast: Boolean = blast_program_is_rps_blast(program_number);
     let mut max_offset: i32;
     let mut rps_cutoff_index: i32 = 0;
@@ -4160,7 +4160,7 @@ pub unsafe extern "C" fn blast_get_gapped_score(
         while i < (*init_hitlist).total {
             let mut contxt: i32; /* context */
             let mut query_index: i32 = -1;
-            let mut q_off: i32;
+            let q_off: i32;
 
             init_hsp = (*init_hitlist).init_hsp_array.offset(i as isize);
             /* find query index */
@@ -4350,7 +4350,7 @@ pub unsafe extern "C" fn blast_get_gapped_score(
         ) == 0
         {
             let mut new_hsp: *mut BlastHSP = core::ptr::null_mut();
-            let mut cutoff: i32;
+            let cutoff: i32;
             let mut restricted_cutoff: i32 = 0;
 
             if is_rpsblast != 0 {
@@ -4662,10 +4662,10 @@ pub unsafe extern "C" fn adjust_subject_range(
     query_length: i32,
     start_shift: *mut i32,
 ) {
-    let mut s_offset: i32;
+    let s_offset: i32;
     let subject_length: i32 = *subject_length_ptr;
-    let mut max_extension_left: i32;
-    let mut max_extension_right: i32;
+    let max_extension_left: i32;
+    let max_extension_right: i32;
 
     /* If subject sequence is not too long, leave everything as is */
     if subject_length < MAX_SUBJECT_OFFSET {
@@ -4925,7 +4925,7 @@ pub unsafe extern "C" fn s_blast_oof_traceback_to_gap_edit_script(
     let mut e_script: *mut GapEditScript;
     let mut last_op: EGapAlignOpType;
     let mut last_num: i32;
-    let mut tmp_prelim_tback: *mut GapPrelimEditBlock;
+    let tmp_prelim_tback: *mut GapPrelimEditBlock;
     let mut i: i32;
     let mut num_nuc: i32;
     let mut extra_needed: i32 = 0;
@@ -5126,8 +5126,8 @@ pub unsafe extern "C" fn blast_gapped_alignment_with_traceback(
     let is_ooframe: Boolean = (*(*score_params).options).is_ooframe;
     let mut status: i16 = 0;
     let mut switch_seq: Boolean = FALSE;
-    let mut fwd_prelim_tback: *mut GapPrelimEditBlock;
-    let mut rev_prelim_tback: *mut GapPrelimEditBlock;
+    let fwd_prelim_tback: *mut GapPrelimEditBlock;
+    let rev_prelim_tback: *mut GapPrelimEditBlock;
 
     if gap_align.is_null() {
         return -1;
@@ -5260,7 +5260,7 @@ pub unsafe extern "C" fn blast_gapped_alignment_with_traceback(
     }
 
     if is_ooframe != 0 {
-        let mut nucl_align_length: i32;
+        let nucl_align_length: i32;
         if program == eBlastTypeBlastx {
             nucl_align_length = (*gap_align).query_stop - (*gap_align).query_start;
         } else {

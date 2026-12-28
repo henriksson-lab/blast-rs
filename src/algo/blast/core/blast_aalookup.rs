@@ -415,13 +415,13 @@ pub unsafe extern "C" fn rps_lookup_table_new(
     lut: *mut *mut BlastRPSLookupTable,
 ) -> i16 {
     let mut i: i32;
-    let mut lookup_header: *mut BlastRPSLookupFileHeader;
-    let mut profile_header: *mut BlastRPSProfileHeader;
+    let lookup_header: *mut BlastRPSLookupFileHeader;
+    let profile_header: *mut BlastRPSProfileHeader;
     *lut = calloc(1, size_of::<BlastRPSLookupTable>()).cast();
     let lookup: *mut BlastRPSLookupTable = *lut;
     let mut pssm_start: *mut i32;
-    let mut num_pssm_rows: i32;
-    let mut pv: *mut u32;
+    let num_pssm_rows: i32;
+    let pv: *mut u32;
 
     debug_assert!(!info.is_null());
 
@@ -582,9 +582,9 @@ pub unsafe extern "C" fn blast_aa_lookup_finalize(
     let mut overflow_cells_needed: i32 = 0;
     let mut overflow_cursor: i32 = 0;
     let mut longest_chain: i32 = 0;
-    let mut pv: *mut u32;
-    let mut bbc: *mut AaLookupBackboneCell;
-    let mut sbc: *mut AaLookupSmallboneCell;
+    let pv: *mut u32;
+    let bbc: *mut AaLookupBackboneCell;
+    let sbc: *mut AaLookupSmallboneCell;
 
     /* find out how many cells need the overflow array */
     i = 0;
@@ -807,7 +807,7 @@ pub unsafe extern "C" fn s_add_word_hits(
     query_bias: i32,
     row_max: *mut i32,
 ) {
-    let mut w: *mut u8;
+    let w: *mut u8;
     let mut s: [u8; 32] = [0; 32]; /* larger than any possible wordsize */
     let mut score: i32;
     let mut i: i32;
@@ -882,7 +882,7 @@ pub unsafe extern "C" fn s_add_word_hits_core(info: *mut NeighborInfo, mut score
     let threshold: i32 = (*info).threshold;
     let query_word: *mut u8 = (*info).query_word;
     let subject_word: *mut u8 = (*info).subject_word;
-    let mut row: *mut i32;
+    let row: *mut i32;
     let mut i: i32;
 
     /* remove the maximum score of letters that align with the query letter
@@ -1057,7 +1057,7 @@ pub unsafe extern "C" fn s_add_pssm_word_hits_core(
     let alphabet_size: i32 = (*info).alphabet_size;
     let threshold: i32 = (*info).threshold;
     let subject_word: *mut u8 = (*info).subject_word;
-    let mut row: *mut i32;
+    let row: *mut i32;
     let mut i: i32;
 
     /* remove the maximum score of letters that align with the query letter
@@ -1208,7 +1208,7 @@ pub unsafe extern "C" fn s_compressed_lookup_add_encoded(
     w: *mut u8,
     query_offset: i32,
 ) {
-    let mut index: i32;
+    let index: i32;
 
     static w7p1: [i32; 10] = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90];
     static w7p2: [i32; 10] = [0, 100, 200, 300, 400, 500, 600, 700, 800, 900];
@@ -1390,8 +1390,8 @@ pub unsafe extern "C" fn s_compressed_add_word_hits_core(
     let query_word: *mut u8 = (*info).query_word;
     let subject_word: *mut u8 = (*info).subject_word;
     let mut i: i32;
-    let mut row_sorted: *mut i32;
-    let mut char_sorted: *mut u8;
+    let row_sorted: *mut i32;
+    let char_sorted: *mut u8;
     let curr_query_char: i32 = *query_word.offset(current_pos as isize) as i32;
 
     /* remove the maximum score of letters that align with the query letter
@@ -1564,7 +1564,7 @@ pub unsafe extern "C" fn s_compressed_lookup_finalize(lookup: *mut BlastCompress
     let mut i: i32;
     let mut longest_chain: i32 = 0;
     let mut count: i32;
-    let mut pv: *mut u32;
+    let pv: *mut u32;
     let mut pv_array_bts: i32;
     let k_target_pv_bytes: i32 = 262144;
 
@@ -1629,10 +1629,10 @@ pub unsafe extern "C" fn blast_compressed_aa_lookup_table_new(
     sbp: *mut BlastScoreBlk,
 ) -> i32 {
     let mut i: i32;
-    let mut new_alphabet: *mut SCompressedAlphabet;
+    let new_alphabet: *mut SCompressedAlphabet;
     let k_matrix_scale: f64 = 100.0;
     let word_size: i32 = (*opt).word_size;
-    let mut table_scale: i32;
+    let table_scale: i32;
     *lut = calloc(1, size_of::<BlastCompressedAaLookupTable>()).cast();
     let lookup: *mut BlastCompressedAaLookupTable = *lut;
 

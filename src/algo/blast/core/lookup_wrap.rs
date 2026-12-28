@@ -111,8 +111,8 @@ pub unsafe extern "C" fn lookup_table_wrap_init_mt(
     num_threads: u32,
 ) -> i16 {
     let mut status: i16 = 0;
-    let mut lookup_wrap: *mut LookupTableWrap;
-    let mut bone_type: EBoneType;
+    let lookup_wrap: *mut LookupTableWrap;
+    let bone_type: EBoneType;
 
     if !error_msg.is_null() {
         *error_msg = null_mut();
@@ -162,7 +162,7 @@ pub unsafe extern "C" fn lookup_table_wrap_init_mt(
             {
                 let mut lut_width: i32 = 0;
                 let mut max_q_off: i32 = 0;
-                let mut num_table_entries: i32;
+                let num_table_entries: i32;
 
                 num_table_entries = estimate_num_table_entries(lookup_segments, &raw mut max_q_off);
                 (*lookup_wrap).lut_type = blast_choose_na_lookup_table(
@@ -238,8 +238,8 @@ pub unsafe extern "C" fn lookup_table_wrap_init_mt(
         }
         eRPSLookupTable => {
             {
-                let mut lookup: *mut BlastRPSLookupTable;
-                let mut alphabet_size: i32;
+                let lookup: *mut BlastRPSLookupTable;
+                let alphabet_size: i32;
                 rps_lookup_table_new(rps_info, (&raw mut (*lookup_wrap).lut).cast());
 
                 /* if the alphabet size from the RPS database is too
@@ -300,7 +300,7 @@ pub unsafe extern "C" fn lookup_table_wrap_free(mut lookup: *mut LookupTableWrap
 /// Determine the size of the offsets arrays to be filled by
 /// the ScanSubject function.
 pub unsafe extern "C" fn get_offset_array_size(lookup: *mut LookupTableWrap) -> i32 {
-    let mut offset_array_size: i32;
+    let offset_array_size: i32;
 
     match (*lookup).lut_type {
         eMBLookupTable => {

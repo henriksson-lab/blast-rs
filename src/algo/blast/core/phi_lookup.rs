@@ -41,7 +41,7 @@ pub unsafe extern "C" fn s_find_prefix_and_suffix_pos(
     let mut tmp: i32; /*holds different mask combinations*/
     /*mask shifted left 1 plus 1; guarantees 1
     1 character match effectively */
-    let mut mask_left_plus_one: i32;
+    let mask_left_plus_one: i32;
     let mut a1: u8;
     let mut a2: u8;
     let mut a3: u8;
@@ -329,7 +329,7 @@ pub unsafe extern "C" fn s_pack_very_long_pattern(
     let mut most_specific: f64; /*lowest probability of a word in the pattern*/
     let mut one_word_sll: *mut i32; /*holds pattern_blk->SLL for one word*/
     let multiword_items: *mut SLongPatternItems = (*pattern_blk).multi_word_items;
-    let mut extra_items: *mut SExtraLongPatternItems;
+    let extra_items: *mut SExtraLongPatternItems;
 
     /* Allocate the extra long pattern items structure. */
     extra_items = calloc(1, size_of::<SExtraLongPatternItems>()).cast();
@@ -487,9 +487,9 @@ pub unsafe extern "C" fn sphi_pattern_search_blk_new(
     let mut wildcard_product: i32; /* Maximal product of wildcard lengths. */
     /* Which positions can a character occur in for short patterns*/
     let mut which_positions_by_character: *mut i32 = null_mut();
-    let mut pattern_blk: *mut SPHIPatternSearchBlk;
-    let mut one_word_items: *mut SShortPatternItems;
-    let mut multiword_items: *mut SLongPatternItems;
+    let pattern_blk: *mut SPHIPatternSearchBlk;
+    let one_word_items: *mut SShortPatternItems;
+    let multiword_items: *mut SLongPatternItems;
     let k_order: *const u8 =
         if is_dna != 0 { IUPACNA_TO_NCBI4NA.as_ptr() } else { AMINOACID_TO_NCBISTDAA.as_ptr() };
     let mut rfp: *mut Blast_ResFreq = null_mut();
@@ -869,17 +869,17 @@ pub unsafe extern "C" fn sphi_pattern_search_blk_free(
 /// @return Number of pattern occurrences found.
 pub unsafe extern "C" fn phi_blast_scan_subject(
     lookup_wrap: *const LookupTableWrap,
-    query_blk: *const BLAST_SequenceBlk,
+    _query_blk: *const BLAST_SequenceBlk,
     subject_blk: *const BLAST_SequenceBlk,
     offset_ptr: *mut i32,
     offset_pairs: *mut BlastOffsetPair,
-    array_size: i32,
+    _array_size: i32,
 ) -> i32 {
-    let mut subject: *mut u8;
-    let mut pattern_blk: *mut SPHIPatternSearchBlk;
+    let subject: *mut u8;
+    let pattern_blk: *mut SPHIPatternSearchBlk;
     let mut index: i32;
     let mut count: i32 = 0;
-    let mut twice_num_hits: i32;
+    let twice_num_hits: i32;
     let mut hit_array: [i32; PHI_MAX_HIT as usize] = [0; PHI_MAX_HIT as usize];
     let k_is_dna: Boolean = ((*lookup_wrap).lut_type == ePhiNaLookupTable) as Boolean;
 

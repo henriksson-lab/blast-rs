@@ -464,7 +464,7 @@ pub unsafe extern "C" fn discontig_index_12_21_optimal(accum: u64) -> i32 {
 /// @return The lookup table index of the discontiguous word
 #[inline]
 pub unsafe extern "C" fn compute_discontiguous_index(accum: u64, template_type: EDiscTemplateType) -> i32 {
-    let mut index: i32;
+    let index: i32;
 
     match template_type {
         eDiscTemplate_11_16_Coding => {
@@ -794,7 +794,7 @@ pub unsafe extern "C" fn s_blast_small_na_lookup_finalize(
     i = 0;
     while i < (*lookup).backbone_size {
         let mut j: i32;
-        let mut num_hits: i32;
+        let num_hits: i32;
 
         /* skip if there are no hits in cell i */
         if (*thin_backbone.offset(i as isize)).is_null() {
@@ -909,7 +909,7 @@ pub unsafe extern "C" fn blast_small_na_lookup_table_new(
     locations: *mut BlastSeqLoc,
     lut: *mut *mut BlastSmallNaLookupTable,
     opt: *const LookupTableOptions,
-    query_options: *const QuerySetUpOptions,
+    _query_options: *const QuerySetUpOptions,
     lut_width: i32,
 ) -> i32 {
     let mut status: i32 = 0;
@@ -975,7 +975,7 @@ pub unsafe extern "C" fn s_blast_na_lookup_finalize(
     let mut overflow_cells_needed: i32 = 0;
     let mut overflow_cursor: i32 = 0;
     let mut longest_chain: i32 = 0;
-    let mut pv: *mut u32;
+    let pv: *mut u32;
 
     /* allocate the new lookup table */
     (*lookup).thick_backbone =
@@ -1012,7 +1012,7 @@ pub unsafe extern "C" fn s_blast_na_lookup_finalize(
     i = 0;
     while i < (*lookup).backbone_size {
         let mut j: i32;
-        let mut num_hits: i32;
+        let num_hits: i32;
 
         /* skip if there are no hits in cell i */
         if (*thin_backbone.offset(i as isize)).is_null() {
@@ -1186,14 +1186,14 @@ pub unsafe extern "C" fn s_fill_disc_mb_table(
     lookup_options: *const LookupTableOptions,
 ) -> i16 {
     let mut loc: *mut BlastSeqLoc;
-    let mut template_type: EDiscTemplateType;
+    let template_type: EDiscTemplateType;
     let mut second_template_type: EDiscTemplateType = eDiscTemplateContiguous;
     let k_two_templates: Boolean =
         ((*lookup_options).mb_template_type == eMBWordTwoTemplates as i32) as Boolean;
     let mut pv_array: *mut u32 = null_mut();
-    let mut pv_array_bts: i32;
+    let pv_array_bts: i32;
     let mut index: i32;
-    let mut template_length: i32;
+    let template_length: i32;
     /* The calculation of the longest chain can be cpu intensive for
     long queries or sets of queries. So we use a helper_array to
     keep track of this, but compress it by kCompressionFactor so
@@ -1259,8 +1259,8 @@ pub unsafe extern "C" fn s_fill_disc_mb_table(
 
     loc = location;
     while !loc.is_null() {
-        let mut from: i32;
-        let mut to: i32;
+        let from: i32;
+        let to: i32;
         let mut accum: u64 = 0;
         let mut ecode1: i32 = 0;
         let mut ecode2: i32 = 0;
@@ -1356,7 +1356,7 @@ pub unsafe extern "C" fn s_fill_pv(
     query: *mut BLAST_SequenceBlk,
     location: *mut BlastSeqLoc,
     mb_lt: *mut BlastMBLookupTable,
-    lookup_options: *const LookupTableOptions,
+    _lookup_options: *const LookupTableOptions,
 ) -> i16 {
     let mut loc: *mut BlastSeqLoc;
     /* 12-mers (or perhaps 8-mers) are used to build the lookup table
@@ -1367,8 +1367,8 @@ pub unsafe extern "C" fn s_fill_pv(
     and this is what full_word_size is. */
     let full_word_size: i32 = (*mb_lt).word_length;
     let mut index: i32;
-    let mut pv_array: *mut u32;
-    let mut pv_array_bts: i32;
+    let pv_array: *mut u32;
+    let pv_array_bts: i32;
 
     debug_assert!(!mb_lt.is_null());
 
@@ -1383,7 +1383,7 @@ pub unsafe extern "C" fn s_fill_pv(
         let mut from: i32 = (*(*loc).ssr).left;
         let to: i32 = (*(*loc).ssr).right - k_lut_word_length;
         let mut ecode: i64 = 0;
-        let mut last_offset: i32;
+        let last_offset: i32;
         let mut pos: *mut u8;
         let mut seq: *mut u8;
         let mut val: u8;
@@ -1499,8 +1499,8 @@ pub unsafe extern "C" fn s_fill_contig_mb_table(
     and this is what full_word_size is. */
     let full_word_size: i32 = (*mb_lt).word_length;
     let mut index: i32;
-    let mut pv_array: *mut u32;
-    let mut pv_array_bts: i32;
+    let pv_array: *mut u32;
+    let pv_array_bts: i32;
     /* The calculation of the longest chain can be cpu intensive for
     long queries or sets of queries. So we use a helper_array to
     keep track of this, but compress it by kCompressionFactor so
@@ -1546,7 +1546,7 @@ pub unsafe extern "C" fn s_fill_contig_mb_table(
         let mut from: i32 = (*(*loc).ssr).left;
         let to: i32 = (*(*loc).ssr).right - k_lut_word_length;
         let mut ecode: i64 = 0;
-        let mut last_offset: i32;
+        let last_offset: i32;
         let mut pos: *mut u8;
         let mut seq: *mut u8;
         let mut val: u8;
@@ -1666,7 +1666,7 @@ pub unsafe extern "C" fn s_mb_count_words_in_subject_16_1(
     counts: *mut u8,
     max_word_count: u8,
 ) -> i16 {
-    let mut s: *mut u8;
+    let s: *mut u8;
     let mut i: i32;
     let mask: i64 = (*mb_lt).hashsize - 1;
     let mut word: i64;
@@ -1735,7 +1735,7 @@ pub unsafe extern "C" fn s_scan_subject_for_word_counts(
     counts: *mut u8,
     max_word_count: u8,
 ) -> i16 {
-    let mut itr: *mut BlastSeqSrcIterator;
+    let itr: *mut BlastSeqSrcIterator;
     let mut seq_arg: BlastSeqSrcGetSeqArg = core::mem::zeroed();
     let pv: *mut u32 = (*mb_lt).pv_array;
 
@@ -1777,7 +1777,7 @@ pub unsafe extern "C" fn blast_mb_lookup_table_new(
 ) -> i16 {
     let mut pv_size: i32;
     let mut status: i16 = 0;
-    let mut mb_lt: *mut BlastMBLookupTable;
+    let mb_lt: *mut BlastMBLookupTable;
     let k_target_pv_size: i32 = 131072;
     let k_small_query_cutoff: i32 = 15000;
     let k_large_query_cutoff: i32 = 800000;
@@ -1937,8 +1937,8 @@ pub unsafe extern "C" fn s_na_hash_lookup_fill_pv(
     lookup: *mut BlastNaHashLookupTable,
 ) -> i16 {
     let mut loc: *mut BlastSeqLoc;
-    let mut word_length: i32;
-    let mut lut_word_length: i32;
+    let word_length: i32;
+    let lut_word_length: i32;
     let mut pv: *mut u32 = null_mut();
     let pv_array_bts: i32 = (*lookup).pv_array_bts;
 
@@ -1959,7 +1959,7 @@ pub unsafe extern "C" fn s_na_hash_lookup_fill_pv(
         let mut ecode: u32 = 0;
         let mut pos: *mut u8;
         let mut seq: *mut u8;
-        let mut end: *mut u8;
+        let end: *mut u8;
         let mut base: u8;
 
         /* case of unmasked region >=  kLutWordLength but < full_word_size,
@@ -2130,7 +2130,7 @@ pub unsafe extern "C" fn blast_sparse_uint1_array_get_element(
     array: *mut BlastSparseUint1Array,
     index: i64,
 ) -> *mut u8 {
-    let mut sparse_index: i32;
+    let sparse_index: i32;
 
     if array.is_null() {
         return null_mut();
@@ -2157,7 +2157,7 @@ pub unsafe extern "C" fn s_na_hash_lookup_count_words_in_subject_16_1(
     counts: *mut BlastSparseUint1Array,
     max_word_count: u8,
 ) -> i16 {
-    let mut s: *mut u8;
+    let s: *mut u8;
     let mut i: i32;
     let mask: i64 = ((1u64 << 16 * BITS_PER_NUC) - 1) as i64;
     let mut word: i64;
@@ -2394,10 +2394,10 @@ pub unsafe extern "C" fn s_na_hash_lookup_scan_subject_for_word_counts(
     let mut i: i64;
     let mut k: i32;
     let mut b: i32;
-    let mut num_db_seqs: i32;
-    let mut th_batch: i32;
+    let num_db_seqs: i32;
+    let th_batch: i32;
     let mut th_data: *mut NaHashLookupThreadData = null_mut();
-    let mut num_threads: u32;
+    let num_threads: u32;
 
     if seq_src.is_null() || lookup.is_null() || (*lookup).pv.is_null() {
         return -1;
@@ -2525,11 +2525,11 @@ pub unsafe extern "C" fn s_na_hash_lookup_scan_subject_for_word_counts(
 
 pub unsafe extern "C" fn s_na_hash_lookup_remove_poly_a_words(lookup: *mut BlastNaHashLookupTable) -> i16 {
     let mut word: i64;
-    let mut word_size: i32;
+    let word_size: i32;
     let mut i: i32;
     let mut k: i32;
     let mut pv: *mut u32 = null_mut();
-    let mut pv_array_bts: i32;
+    let pv_array_bts: i32;
 
     if lookup.is_null() {
         return -1;
@@ -2589,7 +2589,7 @@ pub unsafe extern "C" fn s_blast_na_hash_lookup_finalize(
     let mut overflow_cells_needed: i32 = 0;
     let mut overflow_cursor: i32 = 0;
     let mut longest_chain: i32 = 0;
-    let mut pv: *mut u32;
+    let pv: *mut u32;
     let pv_array_bts: i32 = (*lookup).pv_array_bts;
     let k_num_words: i64 = 1i64 << 2 * (*lookup).lut_word_length;
 
@@ -2775,7 +2775,7 @@ pub unsafe extern "C" fn blast_na_hash_lookup_table_new(
     *lut = calloc(1, size_of::<BlastNaHashLookupTable>()).cast();
     let lookup: *mut BlastNaHashLookupTable = *lut;
     /* Number of possible 16-base words */
-    let k_num_words: i64 = (1 << 32) as i64;
+    let k_num_words: i64 = 1i64 << 32;
     let mut num_hash_bits: i32 = 8;
     let mut i: i32;
     let mut num_unique_words: i32 = 0;

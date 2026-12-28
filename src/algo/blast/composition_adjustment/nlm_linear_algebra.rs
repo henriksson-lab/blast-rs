@@ -32,7 +32,7 @@ pub unsafe extern "C" fn nlm_ltriang_matrix_new(n: i32) -> *mut *mut f64 {
     let mut l: *mut *mut f64; /* the new, lower triangular matrix */
     /* the number of elements in
     the matrix */
-    let mut nelts: usize;
+    let nelts: usize;
     nelts = n as usize * (n + 1) as usize / 2;
 
     l = calloc(n as usize, size_of::<*mut f64>()).cast();
@@ -212,7 +212,7 @@ pub unsafe extern "C" fn nlm_step_bound(x: *const f64, n: i32, step_x: *const f6
 
     i = 0;
     while i < n {
-        let mut alpha_i: f64; /* a step to the boundary for the current i */
+        let alpha_i: f64; /* a step to the boundary for the current i */
 
         alpha_i = -*x.offset(i as isize) / *step_x.offset(i as isize);
         if alpha_i >= 0.0 && alpha_i < alpha {

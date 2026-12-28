@@ -198,7 +198,7 @@ pub unsafe extern "C" fn s_blast_diag_table_new(
     multiple_hits: Boolean,
     window_size: i32,
 ) -> *mut BLAST_DiagTable {
-    let mut diag_table: *mut BLAST_DiagTable;
+    let diag_table: *mut BLAST_DiagTable;
     let mut diag_array_length: i32;
 
     diag_table = calloc(1, size_of::<BLAST_DiagTable>()).cast();
@@ -238,8 +238,8 @@ pub unsafe extern "C" fn s_blast_diag_table_free(
 /// @param diag pointer to the diagonal array structure [in]
 pub unsafe extern "C" fn s_blast_diag_clear(diag: *mut BLAST_DiagTable) -> i32 {
     let mut i: i32;
-    let mut n: i32;
-    let mut diag_struct_array: *mut DiagStruct;
+    let n: i32;
+    let diag_struct_array: *mut DiagStruct;
 
     if diag.is_null() {
         return 0;
@@ -293,7 +293,7 @@ pub unsafe extern "C" fn blast_extend_word_new(
     } else {
         /* container_type == eDiagArray */
         let multiple_hits: Boolean = ((*(*word_params).options).window_size > 0) as Boolean;
-        let mut diag_table: *mut BLAST_DiagTable;
+        let diag_table: *mut BLAST_DiagTable;
 
         diag_table =
             s_blast_diag_table_new(query_length as i32, multiple_hits, (*(*word_params).options).window_size);
@@ -433,8 +433,8 @@ pub unsafe extern "C" fn blast_init_hit_list_free(
 /// Callback for sorting an array of initial HSP structures (not pointers to
 /// structures!) by score.
 pub unsafe extern "C" fn score_compare_match(v1: *const c_void, v2: *const c_void) -> i32 {
-    let mut h1: *mut BlastInitHSP;
-    let mut h2: *mut BlastInitHSP;
+    let h1: *mut BlastInitHSP;
+    let h2: *mut BlastInitHSP;
     let mut result: i32 = 0;
 
     h1 = v1.cast_mut().cast();
@@ -521,7 +521,7 @@ pub unsafe extern "C" fn blast_save_initial_hit(
     ungapped_data: *mut BlastUngappedData,
 ) -> Boolean {
     let mut match_array: *mut BlastInitHSP;
-    let mut num: i32;
+    let num: i32;
     let mut num_avail: i32;
 
     num = (*init_hitlist).total;

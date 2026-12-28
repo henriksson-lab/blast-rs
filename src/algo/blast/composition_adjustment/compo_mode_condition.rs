@@ -65,8 +65,8 @@ pub unsafe extern "C" fn s_high_pair_either_seq(
     p_match: *const f64,
     length2: i32,
 ) -> i32 {
-    let mut result1: i32;
-    let mut result2: i32;
+    let result1: i32;
+    let result2: i32;
 
     result1 = s_high_pair_frequencies(p_query, length1);
     result2 = s_high_pair_frequencies(p_match, length2);
@@ -143,7 +143,7 @@ pub unsafe extern "C" fn s_test_to_apply_re_adjustment_conditional(
 ) -> EMatrixAdjustRule {
     /* which relative entropy mode to
     return */
-    let mut which_rule: EMatrixAdjustRule;
+    let which_rule: EMatrixAdjustRule;
     let mut i: i32; /* loop indices */
     let mut p_query_: [f64; COMPO_NUM_TRUE_AA as usize] = [0.0; COMPO_NUM_TRUE_AA as usize];
     /*letter probabilities
@@ -151,26 +151,26 @@ pub unsafe extern "C" fn s_test_to_apply_re_adjustment_conditional(
     let mut p_match_: [f64; COMPO_NUM_TRUE_AA as usize] = [0.0; COMPO_NUM_TRUE_AA as usize];
     /* letter probabilities used in
     constructing matrix name*/
-    let mut p_matrix: *const f64;
-    let mut d_m_mat: f64;
-    let mut d_q_mat: f64;
+    let p_matrix: *const f64;
+    let d_m_mat: f64;
+    let d_q_mat: f64;
     /* distances between match and
     original between query and
     original between match and
     query*/
-    let mut d_m_q: f64;
+    let d_m_q: f64;
     /* correlation between how p_query
     and p_match deviate from p_matrix
     */
     let mut corr_factor: f64 = 0.0;
-    let mut len_q: f64;
+    let len_q: f64;
     /* lengths of query and matching
     sequence in floating point */
-    let mut len_m: f64;
-    let mut len_large: f64;
+    let len_m: f64;
+    let len_large: f64;
     /* store the larger and smaller of
     len_q and len_m */
-    let mut len_small: f64;
+    let len_small: f64;
     /* angle between query and match
     probabilities */
     let mut angle: f64;

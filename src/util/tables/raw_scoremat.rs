@@ -57,7 +57,7 @@ pub static kNCBIstdaa: [c_char; 29] = [45, 65, 66, 67, 68, 69, 70, 71, 72, 73, 7
 /// @return
 ///   The corresponding index into sm, or -1 if it doesn't cover AA.
 pub unsafe extern "C" fn ncbism_get_index(sm: *const SNCBIPackedScoreMatrix, mut aa: i32) -> i32 {
-    let mut p: *const c_char;
+    let p: *const c_char;
 
     /* Translate to NCBIeaa */
     if aa >= 0 && (aa as usize) < size_of_val(&kNCBIstdaa) {
@@ -87,8 +87,8 @@ pub unsafe extern "C" fn ncbism_get_score(
     aa1: i32,
     aa2: i32,
 ) -> TNCBIScore {
-    let mut i1: i32;
-    let mut i2: i32;
+    let i1: i32;
+    let i2: i32;
     i1 = ncbism_get_index(sm, aa1);
     i2 = ncbism_get_index(sm, aa2);
     if i1 >= 0 && i2 >= 0 {
@@ -108,8 +108,8 @@ pub unsafe extern "C" fn ncbism_get_score(
 /// @param fsm
 ///   Storage for the resulting full score matrix.
 pub unsafe extern "C" fn ncbism_unpack(psm: *const SNCBIPackedScoreMatrix, fsm: *mut SNCBIFullScoreMatrix) {
-    let mut sym: *const c_char;
-    let mut dim: i32;
+    let sym: *const c_char;
+    let dim: i32;
     let mut i: i32;
     let mut j: i32;
     let mut aa1: i32;

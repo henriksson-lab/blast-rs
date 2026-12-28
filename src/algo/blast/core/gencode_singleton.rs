@@ -1,6 +1,5 @@
 //! Port of `include/algo/blast/core/gencode_singleton.h` and `src/algo/blast/core/gencode_singleton.c` (NCBI BLAST+ 2.17.0).
 
-use core::ptr::null_mut;
 use crate::algo::blast::core::blast_dynarray::{SDynamicSGenCodeNodeArray, SGenCodeNode, dynamic_s_gen_code_node_array_append, dynamic_s_gen_code_node_array_find, dynamic_s_gen_code_node_array_free, dynamic_s_gen_code_node_array_new};
 
 // ===== src/algo/blast/core/gencode_singleton.c =====

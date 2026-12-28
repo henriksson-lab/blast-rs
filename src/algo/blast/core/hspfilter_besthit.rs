@@ -289,8 +289,8 @@ pub unsafe extern "C" fn s_blast_hsp_best_hit_run(data: *mut c_void, hsp_list: *
     let mut den_a: f64;
     let mut evalue_a: f64;
     let mut evalue_b: f64;
-    let mut param_overhang: f64;
-    let mut param_s: f64;
+    let param_overhang: f64;
+    let param_s: f64;
     let mut hsp: *mut BlastHSP;
     let mut p: *mut LinkedHSP_BH;
     let mut q: *mut LinkedHSP_BH;
@@ -451,8 +451,8 @@ pub unsafe extern "C" fn s_blast_hsp_best_hit_run_rps(data: *mut c_void, hsp_lis
     let mut den_a: f64;
     let mut evalue_a: f64;
     let mut evalue_b: f64;
-    let mut param_overhang: f64;
-    let mut param_s: f64;
+    let param_overhang: f64;
+    let param_s: f64;
     let mut hsp: *mut BlastHSP;
     let mut p: *mut LinkedHSP_BH;
     let mut q: *mut LinkedHSP_BH;
@@ -599,7 +599,7 @@ pub unsafe extern "C" fn s_blast_hsp_best_hit_free(mut writer: *mut BlastHSPWrit
 pub unsafe extern "C" fn s_blast_hsp_best_hit_new(
     params: *mut c_void,
     query_info: *mut BlastQueryInfo,
-    sequence: *mut BLAST_SequenceBlk,
+    _sequence: *mut BLAST_SequenceBlk,
 ) -> *mut BlastHSPWriter {
     let mut writer: *mut BlastHSPWriter = null_mut();
     let mut data: BlastHSPBestHitData = core::mem::zeroed();

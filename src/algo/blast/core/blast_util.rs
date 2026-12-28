@@ -216,7 +216,7 @@ pub unsafe extern "C" fn blast_seq_blk_set_seq_ranges(
     copy_seq_ranges: Boolean,
     mask_type: ESubjectMaskingType,
 ) -> i16 {
-    let mut tmp: *mut SSeqRange;
+    let tmp: *mut SSeqRange;
 
     if seq_blk.is_null() || seq_ranges.is_null() {
         return -1;
@@ -509,7 +509,7 @@ pub unsafe extern "C" fn blast_get_translation(
     let mut index: i32;
     let mut index_prot: i32;
     let mut residue: u8;
-    let mut nucl_seq: *mut u8;
+    let nucl_seq: *mut u8;
 
     nucl_seq = if frame >= 0 { query_seq.cast_mut() } else { query_seq_rev.add(1).cast_mut() };
 
@@ -544,7 +544,7 @@ pub unsafe extern "C" fn blast_compress_blastna_sequence(seq_blk: *mut BLAST_Seq
     let mut max_start: i32;
     let len: i32 = (*seq_blk).length;
     let old_seq: *mut u8 = (*seq_blk).sequence;
-    let mut new_seq: *mut u8;
+    let new_seq: *mut u8;
 
     (*seq_blk).compressed_nuc_seq_start = malloc((len + 3) as usize * size_of::<u8>()).cast();
     (*seq_blk).compressed_nuc_seq = (*seq_blk).compressed_nuc_seq_start.add(3);
@@ -598,16 +598,16 @@ pub unsafe extern "C" fn blast_translate_compressed_sequence(
     mut prot_seq: *mut u8,
 ) -> i32 {
     let mut state: i32;
-    let mut total_remainder: i16;
-    let mut prot_length: i32;
+    let total_remainder: i16;
+    let prot_length: i32;
     let mut byte_value: i32;
     let mut codon: i32 = -1;
-    let mut last_remainder: u8;
-    let mut last_byte: u8;
-    let mut remainder: u8;
-    let mut nt_seq_end: *mut u8;
-    let mut nt_seq_start: *mut u8;
-    let mut prot_seq_start: *mut u8;
+    let last_remainder: u8;
+    let last_byte: u8;
+    let remainder: u8;
+    let nt_seq_end: *mut u8;
+    let nt_seq_start: *mut u8;
+    let prot_seq_start: *mut u8;
     let mut byte_value1: i32;
     let mut byte_value2: i32;
     let mut byte_value3: i32;
@@ -925,11 +925,11 @@ pub unsafe extern "C" fn get_reverse_nucl_sequence(
     length: i32,
     rev_sequence_ptr: *mut *mut u8,
 ) -> i16 {
-    let mut rev_sequence: *mut u8;
+    let rev_sequence: *mut u8;
     let mut index: i32;
     /* Conversion table from forward to reverse strand residue in the blastna
     encoding */
-    let mut conversion_table: [u8; 16] = [0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15];
+    let conversion_table: [u8; 16] = [0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15];
 
     if rev_sequence_ptr.is_null() {
         return -1;
@@ -1124,7 +1124,7 @@ pub unsafe extern "C" fn blast_create_mixed_frame_dna_translation(
     query_blk: *mut BLAST_SequenceBlk,
     query_info: *const BlastQueryInfo,
 ) -> i16 {
-    let mut buffer: *mut u8;
+    let buffer: *mut u8;
     let mut seq: *mut u8 = null_mut();
     let mut index: i32;
     let mut length: [i32; CODON_LENGTH as usize] = [0; CODON_LENGTH as usize];
@@ -1157,7 +1157,7 @@ pub unsafe extern "C" fn blast_create_mixed_frame_dna_translation(
 
         i = 0;
         loop {
-            let mut tmp_seq: *mut u8;
+            let tmp_seq: *mut u8;
             let context: i32 = i % 3;
             let offset: i32 = i / 3;
             if offset >= length[context as usize] {
@@ -1202,7 +1202,7 @@ pub unsafe extern "C" fn s_blast_get_translation_table(
     let mut bp2: i16;
     let mut bp3: i16;
     let mut codon: i16;
-    let mut translation: *mut u8;
+    let translation: *mut u8;
     /* The next array translate between the ncbi2na rep's and
     the rep's used by the genetic_code tables.  The rep used by the
     genetic code arrays is in mapping: T=0, C=1, A=2, G=3 */
@@ -1283,7 +1283,7 @@ pub unsafe extern "C" fn blast_get_all_translations(
     mixed_seq_ptr: *mut *mut u8,
 ) -> i16 {
     let mut translation_buffer: *mut u8;
-    let mut mixed_seq: *mut u8;
+    let mixed_seq: *mut u8;
     let mut translation_table: *mut u8 = null_mut();
     let mut translation_table_rc: *mut u8 = null_mut();
     let mut nucl_seq_rev: *mut u8 = core::ptr::null_mut();

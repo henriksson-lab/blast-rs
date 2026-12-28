@@ -8,7 +8,7 @@ use crate::algo::blast::core::blast_hits::BlastHSP;
 use crate::algo::blast::core::blast_hits_priv::CONTAINED_IN_HSP;
 use crate::algo::blast::core::blast_message::BLASTERR_MEMORY;
 use crate::algo::blast::core::blast_query_info::BlastQueryInfo;
-use crate::algo::blast::core::ncbi_std::{ABS, Boolean, FALSE, SIGN, TRUE};
+use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, SIGN, TRUE};
 use crate::c_compat::post_inc;
 
 // ===== src/algo/blast/core/blast_itree.h =====
@@ -104,10 +104,10 @@ pub unsafe extern "C" fn s_interval_node_init(
     dir: EIntervalDirection,
     ret_status: *mut i16,
 ) -> i32 {
-    let mut new_index: i32;
-    let mut midpt: i64;
-    let mut new_node: *mut SIntervalNode;
-    let mut parent_node: *mut SIntervalNode;
+    let new_index: i32;
+    let midpt: i64;
+    let new_node: *mut SIntervalNode;
+    let parent_node: *mut SIntervalNode;
 
     *ret_status = 0;
 
@@ -166,8 +166,8 @@ pub unsafe extern "C" fn s_interval_root_node_init(
     region_end: i32,
     retval: *mut i16,
 ) -> i32 {
-    let mut new_index: i32;
-    let mut new_node: *mut SIntervalNode;
+    let new_index: i32;
+    let new_node: *mut SIntervalNode;
 
     new_index = s_interval_node_init(tree, 0, eIntervalTreeNeither, retval);
     if *retval != 0 {
@@ -290,7 +290,7 @@ pub unsafe extern "C" fn s_hs_ps_have_common_endpoint(
     tree_q_start: i32,
     which_end: EIntervalDirection,
 ) -> *const BlastHSP {
-    let mut match_: Boolean;
+    let match_: Boolean;
 
     /* check if alignments are from different query sequences
     or query strands */
@@ -312,10 +312,10 @@ pub unsafe extern "C" fn s_hs_ps_have_common_endpoint(
     }
 
     if match_ != 0 {
-        let mut in_q_length: i32;
-        let mut tree_q_length: i32;
-        let mut in_s_length: i32;
-        let mut tree_s_length: i32;
+        let in_q_length: i32;
+        let tree_q_length: i32;
+        let in_s_length: i32;
+        let tree_s_length: i32;
 
         /* keep the higher scoring HSP */
         if (*in_hsp).score > (*tree_hsp).score {
@@ -376,7 +376,7 @@ pub unsafe extern "C" fn s_midpoint_tree_has_hsp_endpoint(
     let mut list_node: *mut SIntervalNode;
     let mut next_node: *mut SIntervalNode;
     let mut tmp_index: i32;
-    let mut target_offset: i32;
+    let target_offset: i32;
     let mut midpt: i64;
 
     if which_end == eIntervalTreeLeft {
@@ -489,7 +489,7 @@ pub unsafe extern "C" fn s_interval_tree_has_hsp_endpoint(
     let mut root_node: *mut SIntervalNode = (*tree).nodes;
     let mut next_node: *mut SIntervalNode;
     let mut tmp_index: i32;
-    let mut target_offset: i32;
+    let target_offset: i32;
     let mut midpt: i64;
 
     if which_end == eIntervalTreeLeft {
@@ -579,7 +579,7 @@ pub unsafe extern "C" fn blast_interval_tree_add_hsp(
     let mut nodes: *mut SIntervalNode;
     let mut old_hsp: *mut BlastHSP;
     let mut root_index: i32;
-    let mut new_index: i32;
+    let new_index: i32;
     let mut mid_index: i32;
     let mut old_index: i32;
     let mut middle: i64;
@@ -1110,11 +1110,11 @@ pub unsafe extern "C" fn s_hsp_query_range_is_masklevel_contained(
     query_info: *const BlastQueryInfo,
     masklevel: i32,
 ) -> i32 {
-    let mut tree_hsp_offset: i32;
-    let mut tree_hsp_end: i32;
+    let tree_hsp_offset: i32;
+    let tree_hsp_end: i32;
     let mut overlap_start: i32;
     let mut overlap_end: i32;
-    let mut perc_overlap: i32;
+    let perc_overlap: i32;
 
     /* check if alignments are from different query sequences
     or query strands. Also check if tree_hsp has score strictly
@@ -1157,8 +1157,8 @@ pub unsafe extern "C" fn blast_interval_tree_masks_hsp(
     subtree_index: i32,
     masklevel: i32,
 ) -> i32 {
-    let mut region_start: i32;
-    let mut region_end: i32;
+    let region_start: i32;
+    let region_end: i32;
     let mut in_query_start: i32;
     let mut middle: i64;
     let mut tmp_index: i32 = 0;

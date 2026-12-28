@@ -365,7 +365,7 @@ pub unsafe extern "C" fn blast_hsp_mapping_info_new() -> *mut BlastHSPMappingInf
 /// @param options HitSavingoptions object [in]
 /// @return number of HSPs to save.
 pub unsafe extern "C" fn blast_hsp_num_max(
-    gapped_calculation: Boolean,
+    _gapped_calculation: Boolean,
     options: *const BlastHitSavingOptions,
 ) -> i32 {
     let mut retval: i32 = 0;
@@ -526,8 +526,8 @@ pub unsafe extern "C" fn phi_blast_get_effective_number_of_patterns(
     let mut index: i32; /*loop index*/
     let mut last_effective_occurrence: i32; /*last nonoverlapping occurrence*/
     let mut count: i32; /* Count of effective (nonoverlapping) occurrences */
-    let mut min_pattern_length: i32;
-    let mut pat_info: *mut SPHIQueryInfo;
+    let min_pattern_length: i32;
+    let pat_info: *mut SPHIQueryInfo;
 
     debug_assert!(
         !query_info.is_null() && !(*query_info).pattern_info.is_null() && !(*query_info).contexts.is_null()
@@ -569,8 +569,8 @@ pub unsafe extern "C" fn s_hspphi_get_evalue(
     query_info: *const BlastQueryInfo,
     pattern_blk: *const SPHIPatternSearchBlk,
 ) {
-    let mut param_c: f64;
-    let mut lambda: f64;
+    let param_c: f64;
+    let lambda: f64;
 
     debug_assert!(!query_info.is_null() && !hsp.is_null() && !sbp.is_null() && !pattern_blk.is_null());
 
@@ -683,8 +683,8 @@ pub unsafe extern "C" fn blast_hsp_reevaluate_with_ambiguities_gapped(
 ) -> Boolean {
     let mut sum: i32;
     let mut score: i32;
-    let mut gap_open: i32;
-    let mut gap_extend: i32;
+    let gap_open: i32;
+    let gap_extend: i32;
     let mut index: i32; /* loop index */
     let mut qp: i32;
     let mut sp: i32;
@@ -694,7 +694,7 @@ pub unsafe extern "C" fn blast_hsp_reevaluate_with_ambiguities_gapped(
     let mut best_end_esp_index: i32 = 0;
     let mut current_start_esp_index: i32 = 0;
     let mut best_end_esp_num: i32 = 0;
-    let mut esp: *mut GapEditScript; /* Used to hold GapEditScript of hsp->gap_info */
+    let esp: *mut GapEditScript; /* Used to hold GapEditScript of hsp->gap_info */
 
     let mut best_q_start: *const u8; /* Start of the best scoring part in query. */
     let mut best_s_start: *const u8; /* Start of the best scoring part in subject. */
@@ -710,7 +710,7 @@ pub unsafe extern "C" fn blast_hsp_reevaluate_with_ambiguities_gapped(
 
     let mut query: *const u8;
     let mut subject: *const u8;
-    let mut matrix: *mut *mut i32;
+    let matrix: *mut *mut i32;
     let mut factor: i16 = 1;
     let k_residue_mask: u8 = 0x0f;
     let cutoff_score: i32 = (*(*hit_params).cutoffs.offset((*hsp).context as isize)).cutoff_score;
@@ -943,7 +943,7 @@ pub unsafe extern "C" fn blast_hsp_reevaluate_with_ambiguities_ungapped(
 ) -> Boolean {
     let mut sum: i32;
     let mut score: i32;
-    let mut matrix: *mut *mut i32;
+    let matrix: *mut *mut i32;
     let mut query: *const u8;
     let mut subject: *const u8;
     let mut best_q_start: *const u8;
@@ -1038,8 +1038,8 @@ pub unsafe extern "C" fn s_blast_hsp_get_num_identities_and_positives(
     let mut i: i32;
     let mut num_ident: i32;
     let mut align_length: i32;
-    let mut q_off: i32;
-    let mut s_off: i32;
+    let q_off: i32;
+    let s_off: i32;
     let mut q: *mut u8;
     let mut s: *mut u8;
     let q_length: i32 = (*hsp).query.end - (*hsp).query.offset;
@@ -1160,7 +1160,7 @@ pub unsafe extern "C" fn s_blast_hsp_get_oof_num_identities_and_positives(
     let mut index: i32;
     let mut q: *mut u8;
     let mut s: *mut u8;
-    let mut esp: *mut GapEditScript;
+    let esp: *mut GapEditScript;
     let mut matrix: *mut *mut i32 = null_mut();
     let mut num_pos: i32 = 0;
 
@@ -1368,7 +1368,7 @@ pub unsafe extern "C" fn s_hsp_test(
 ///                    HSP length thresholds.
 /// @return FALSE if HSP passes the test, TRUE if it should be deleted.
 pub unsafe extern "C" fn blast_hsp_test_identity_and_length(
-    program_number: EBlastProgramType,
+    _program_number: EBlastProgramType,
     hsp: *mut BlastHSP,
     query: *const u8,
     subject: *const u8,
@@ -1568,8 +1568,8 @@ pub unsafe extern "C" fn blast_hsp_get_target_translation(
     translated_length: *mut i32,
 ) -> *const u8 {
     let mut context: i32 = -1;
-    let mut start: i32;
-    let mut stop: i32;
+    let start: i32;
+    let stop: i32;
 
     debug_assert!(!target_t.is_null());
 
@@ -1689,11 +1689,11 @@ pub unsafe extern "C" fn blast_hsp_get_partial_subject_translation(
     subject_length_ptr: *mut i32,
     start_shift_ptr: *mut i32,
 ) -> i16 {
-    let mut translation_length: i32;
+    let translation_length: i32;
     let mut translation_buffer: *mut u8;
-    let mut subject: *mut u8;
+    let subject: *mut u8;
     let mut start_shift: i32;
-    let mut nucl_shift: i32;
+    let nucl_shift: i32;
     let mut status: i16 = 0;
 
     debug_assert!(
@@ -1731,7 +1731,7 @@ pub unsafe extern "C" fn blast_hsp_get_partial_subject_translation(
         coordinates, so need to divide it by 3 */
         start_shift /= CODON_LENGTH;
     } else {
-        let mut oof_end: i32;
+        let oof_end: i32;
         oof_end = (*subject_blk).length;
 
         start_shift = MAX(0, (*hsp).subject.offset - MAX_FULL_TRANSLATION);
@@ -1781,8 +1781,8 @@ pub unsafe extern "C" fn blast_hsp_adjust_subject_offset(hsp: *mut BlastHSP, sta
 }
 
 pub unsafe extern "C" fn score_compare_hs_ps(h1: *const c_void, h2: *const c_void) -> i32 {
-    let mut hsp1: *mut BlastHSP;
-    let mut hsp2: *mut BlastHSP; /* the HSPs to be compared */
+    let hsp1: *mut BlastHSP;
+    let hsp2: *mut BlastHSP; /* the HSPs to be compared */
     let mut result: i32 = 0; /* the result of the comparison */
 
     hsp1 = *h1.cast_mut().cast();
@@ -1893,8 +1893,8 @@ pub unsafe extern "C" fn s_evalue_comp(evalue1: f64, evalue2: f64) -> i32 {
 /// @param v1 Pointer to first HSP [in]
 /// @param v2 Pointer to second HSP [in]
 pub unsafe extern "C" fn s_evalue_compare_hs_ps(v1: *const c_void, v2: *const c_void) -> i32 {
-    let mut h1: *mut BlastHSP;
-    let mut h2: *mut BlastHSP;
+    let h1: *mut BlastHSP;
+    let h2: *mut BlastHSP;
     let mut retval: i32 = 0;
 
     h1 = *v1.cast_mut().cast();
@@ -2175,8 +2175,8 @@ pub unsafe extern "C" fn s_create_heap(
     let mut base: *mut c_char = b.cast();
     let mut i: usize;
     let base0: *mut c_char = base;
-    let mut lim: *mut c_char;
-    let mut basef: *mut c_char;
+    let lim: *mut c_char;
+    let basef: *mut c_char;
 
     if nel < 2 {
         return;
@@ -2246,7 +2246,7 @@ pub unsafe extern "C" fn blast_hsp_list_save_hsp(
     mut new_hsp: *mut BlastHSP,
 ) -> i16 {
     let mut hsp_array: *mut *mut BlastHSP;
-    let mut hspcnt: i32;
+    let hspcnt: i32;
     let mut hsp_allocated: i32; /* how many hsps are in the array. */
     let mut status: i16 = 0;
 
@@ -2328,9 +2328,9 @@ pub unsafe extern "C" fn blast_hsp_list_get_evalues(
     scaling_factor: f64,
 ) -> i16 {
     let mut hsp: *mut BlastHSP;
-    let mut hsp_array: *mut *mut BlastHSP;
-    let mut kbp: *mut *mut Blast_KarlinBlk;
-    let mut hsp_cnt: i32;
+    let hsp_array: *mut *mut BlastHSP;
+    let kbp: *mut *mut Blast_KarlinBlk;
+    let hsp_cnt: i32;
     let mut index: i32;
     let mut kbp_context: i32;
     let mut score: i32;
@@ -2437,7 +2437,7 @@ pub unsafe extern "C" fn blast_hsp_list_get_bit_scores(
     sbp: *const BlastScoreBlk,
 ) -> i16 {
     let mut hsp: *mut BlastHSP;
-    let mut kbp: *mut *mut Blast_KarlinBlk;
+    let kbp: *mut *mut Blast_KarlinBlk;
     let mut index: i32;
 
     if hsp_list.is_null() {
@@ -2470,8 +2470,8 @@ pub unsafe extern "C" fn blast_hsp_list_phi_get_bit_scores(
 ) {
     let mut index: i32;
 
-    let mut lambda: f64;
-    let mut log_c: f64;
+    let lambda: f64;
+    let log_c: f64;
 
     debug_assert!(!sbp.is_null() && !(*sbp).kbp_gap.is_null() && !(*(*sbp).kbp_gap.add(0)).is_null());
 
@@ -2528,10 +2528,10 @@ pub unsafe extern "C" fn blast_hsp_list_reap_by_evalue(
     hit_options: *const BlastHitSavingOptions,
 ) -> i16 {
     let mut hsp: *mut BlastHSP;
-    let mut hsp_array: *mut *mut BlastHSP;
+    let hsp_array: *mut *mut BlastHSP;
     let mut hsp_cnt: i32 = 0;
     let mut index: i32;
-    let mut cutoff: f64;
+    let cutoff: f64;
 
     if hsp_list.is_null() {
         return 0;
@@ -2571,10 +2571,10 @@ pub unsafe extern "C" fn blast_hsp_list_reap_by_query_coverage(
     hsp_list: *mut BlastHSPList,
     hit_options: *const BlastHitSavingOptions,
     query_info: *const BlastQueryInfo,
-    program_number: EBlastProgramType,
+    _program_number: EBlastProgramType,
 ) -> i16 {
     let mut hsp: *mut BlastHSP;
-    let mut hsp_array: *mut *mut BlastHSP;
+    let hsp_array: *mut *mut BlastHSP;
     let mut hsp_cnt: i32 = 0;
     let mut index: i32;
     let mut removed: Boolean = FALSE;
@@ -2618,9 +2618,9 @@ pub unsafe extern "C" fn blast_trim_hsp_list_by_max_hsps(
     hsp_list: *mut BlastHSPList,
     hit_options: *const BlastHitSavingOptions,
 ) -> i16 {
-    let mut hsp_array: *mut *mut BlastHSP;
+    let hsp_array: *mut *mut BlastHSP;
     let mut index: i32;
-    let mut hsp_max: i32;
+    let hsp_max: i32;
 
     if hsp_list.is_null()
         || (*hit_options).max_hsps_per_subject == 0
@@ -2649,7 +2649,7 @@ pub unsafe extern "C" fn blast_hsp_list_reap_by_raw_score(
     hit_options: *const BlastHitSavingOptions,
 ) -> i16 {
     let mut hsp: *mut BlastHSP;
-    let mut hsp_array: *mut *mut BlastHSP;
+    let hsp_array: *mut *mut BlastHSP;
     let mut hsp_cnt: i32 = 0;
     let mut index: i32;
 
@@ -2718,9 +2718,9 @@ pub unsafe extern "C" fn blast_hit_list_merge(
     let mut query_is_split: Boolean;
     let hitlist1: *mut BlastHitList = *old_hit_list_ptr;
     let hitlist2: *mut BlastHitList = *combined_hit_list_ptr;
-    let mut new_hitlist: *mut BlastHitList;
-    let mut num_hsplists1: i32;
-    let mut num_hsplists2: i32;
+    let new_hitlist: *mut BlastHitList;
+    let num_hsplists1: i32;
+    let num_hsplists2: i32;
 
     if hitlist1.is_null() {
         return 0;
@@ -2828,8 +2828,8 @@ pub unsafe extern "C" fn blast_hit_list_merge(
 pub unsafe extern "C" fn blast_hsp_list_purge_null_hs_ps(hsp_list: *mut BlastHSPList) -> i16 {
     let mut index: i32;
     let mut index1: i32; /* loop indices. */
-    let mut hspcnt: i32; /* total number of HSP's to iterate over. */
-    let mut hsp_array: *mut *mut BlastHSP; /* hsp_array to purge. */
+    let hspcnt: i32; /* total number of HSP's to iterate over. */
+    let hsp_array: *mut *mut BlastHSP; /* hsp_array to purge. */
 
     if hsp_list.is_null() || (*hsp_list).hspcnt == 0 {
         return 0;
@@ -2868,10 +2868,10 @@ pub unsafe extern "C" fn blast_hsp_list_purge_null_hs_ps(hsp_list: *mut BlastHSP
 /// @param v2 pointer to second HSP [in]
 /// @return Result of comparison.
 pub unsafe extern "C" fn s_query_offset_compare_hs_ps(v1: *const c_void, v2: *const c_void) -> i32 {
-    let mut h1: *mut BlastHSP;
-    let mut h2: *mut BlastHSP;
-    let mut hp1: *mut *mut BlastHSP;
-    let mut hp2: *mut *mut BlastHSP;
+    let h1: *mut BlastHSP;
+    let h2: *mut BlastHSP;
+    let hp1: *mut *mut BlastHSP;
+    let hp2: *mut *mut BlastHSP;
 
     hp1 = v1.cast_mut().cast();
     hp2 = v2.cast_mut().cast();
@@ -2944,10 +2944,10 @@ pub unsafe extern "C" fn s_query_offset_compare_hs_ps(v1: *const c_void, v2: *co
 /// @param v2 pointer to second HSP [in]
 /// @return Result of comparison.
 pub unsafe extern "C" fn s_query_end_compare_hs_ps(v1: *const c_void, v2: *const c_void) -> i32 {
-    let mut h1: *mut BlastHSP;
-    let mut h2: *mut BlastHSP;
-    let mut hp1: *mut *mut BlastHSP;
-    let mut hp2: *mut *mut BlastHSP;
+    let h1: *mut BlastHSP;
+    let h2: *mut BlastHSP;
+    let hp1: *mut *mut BlastHSP;
+    let hp2: *mut *mut BlastHSP;
 
     hp1 = v1.cast_mut().cast();
     hp2 = v2.cast_mut().cast();
@@ -3107,7 +3107,7 @@ pub unsafe extern "C" fn blast_hsp_list_purge_hs_ps_with_common_endpoints(
     hsp_list: *mut BlastHSPList,
     mut purge: Boolean,
 ) -> i32 {
-    let mut hsp_array: *mut *mut BlastHSP; /* hsp_array to purge. */
+    let hsp_array: *mut *mut BlastHSP; /* hsp_array to purge. */
     let mut hsp: *mut BlastHSP;
     let mut i: i32;
     let mut j: i32;
@@ -3220,7 +3220,7 @@ pub unsafe extern "C" fn blast_hsp_list_subject_best_hit(
     query_info: *const BlastQueryInfo,
     hsp_list: *mut BlastHSPList,
 ) -> i32 {
-    let mut hsp_array: *mut *mut BlastHSP; /* hsp_array to purge. */
+    let hsp_array: *mut *mut BlastHSP; /* hsp_array to purge. */
     let range_diff: i32 = (*subject_besthit_opts).max_range_diff as i32;
     let is_blastn: Boolean = (program == eBlastTypeBlastn) as Boolean;
     let mut i: u32;
@@ -3341,13 +3341,13 @@ pub unsafe extern "C" fn blast_hsp_list_reevaluate_ungapped(
     seq_src: *const BlastSeqSrc,
     gen_code_string: *const u8,
 ) -> i16 {
-    let mut hsp_array: *mut *mut BlastHSP;
+    let hsp_array: *mut *mut BlastHSP;
     let mut hsp: *mut BlastHSP;
     let mut subject_start: *const u8 = null();
     let mut query_start: *mut u8;
     let mut index: i32;
     let mut context: i32;
-    let mut hspcnt: i32;
+    let hspcnt: i32;
     let mut purge: Boolean;
     let status: i16 = 0;
     let k_translate_subject: Boolean = blast_subject_is_translated(program);
@@ -3511,7 +3511,7 @@ pub unsafe extern "C" fn s_blast_hsp_lists_combine_by_score(
     let mut index: i32;
     let mut index1: i32;
     let mut index2: i32;
-    let mut new_hsp_array: *mut *mut BlastHSP;
+    let new_hsp_array: *mut *mut BlastHSP;
 
     debug_assert!(new_hspcnt <= (*combined_hsp_list).allocated);
 
@@ -3610,7 +3610,7 @@ pub unsafe extern "C" fn blast_hsp_list_append(
     new_hspcnt = MIN((*combined_hsp_list).hspcnt + (*hsp_list).hspcnt, hsp_num_max);
     if new_hspcnt > (*combined_hsp_list).allocated && (*combined_hsp_list).do_not_reallocate == 0 {
         let new_allocated: i32 = MIN(2 * new_hspcnt, hsp_num_max);
-        let mut new_hsp_array: *mut *mut BlastHSP;
+        let new_hsp_array: *mut *mut BlastHSP;
         new_hsp_array = realloc(
             (*combined_hsp_list).hsp_array.cast(),
             new_allocated as usize * size_of::<*mut BlastHSP>(),
@@ -3669,8 +3669,8 @@ pub unsafe extern "C" fn blast_hsp_lists_merge(
     let mut hsp1: *mut BlastHSP;
     let mut hsp2: *mut BlastHSP;
     let mut hsp_var: *mut BlastHSP;
-    let mut hspp1: *mut *mut BlastHSP;
-    let mut hspp2: *mut *mut BlastHSP;
+    let hspp1: *mut *mut BlastHSP;
+    let hspp2: *mut *mut BlastHSP;
     let mut index1: i32;
     let mut index2: i32;
     let mut hspcnt1: i32;
@@ -3679,7 +3679,7 @@ pub unsafe extern "C" fn blast_hsp_lists_merge(
     let mut start_diag: i32;
     let mut end_diag: i32;
     let mut offset_idx: i32;
-    let mut new_hsp_array: *mut *mut BlastHSP;
+    let new_hsp_array: *mut *mut BlastHSP;
 
     if hsp_list.is_null() || (*hsp_list).hspcnt == 0 {
         return 0;
@@ -3923,8 +3923,8 @@ pub unsafe extern "C" fn blast_hsp_list_adjust_odd_blastn_scores(
 /// It is assumed that the HSP arrays in each hit list are already sorted by
 /// e-value/score.
 pub unsafe extern "C" fn s_evalue_compare_hsp_lists(v1: *const c_void, v2: *const c_void) -> i32 {
-    let mut h1: *mut BlastHSPList;
-    let mut h2: *mut BlastHSPList;
+    let h1: *mut BlastHSPList;
+    let h2: *mut BlastHSPList;
     let mut retval: i32 = 0;
 
     h1 = *v1.cast_mut().cast();
@@ -4010,7 +4010,7 @@ pub unsafe extern "C" fn blast_hit_list_hsp_lists_free(hitlist: *mut BlastHitLis
 /// @param hit_list BLAST hit list structure. [in] [out]
 pub unsafe extern "C" fn s_blast_hit_list_purge(hit_list: *mut BlastHitList) {
     let mut index: i32;
-    let mut hsplist_count: i32;
+    let hsplist_count: i32;
 
     if hit_list.is_null() {
         return;
@@ -4162,8 +4162,8 @@ pub unsafe extern "C" fn blast_hit_list_update(
 pub unsafe extern "C" fn blast_hit_list_purge_null_hsp_lists(hit_list: *mut BlastHitList) -> i16 {
     let mut index: i32;
     let mut index1: i32; /* loop indices. */
-    let mut hsplist_count: i32; /* total number of HSPList's to iterate over. */
-    let mut hsplist_array: *mut *mut BlastHSPList; /* hsplist_array to purge. */
+    let hsplist_count: i32; /* total number of HSPList's to iterate over. */
+    let hsplist_array: *mut *mut BlastHSPList; /* hsplist_array to purge. */
 
     if hit_list.is_null() || (*hit_list).hsplist_count == 0 {
         return 0;
@@ -4488,7 +4488,7 @@ pub unsafe extern "C" fn phi_blast_hsp_results_split(
     let mut phi_results: *mut *mut BlastHSPResults = null_mut();
     let mut pattern_index: i32;
     let mut hit_index: i32;
-    let mut num_patterns: i32;
+    let num_patterns: i32;
     let mut hit_list: *mut BlastHitList = null_mut();
     let mut hsplist_array: *mut *mut BlastHSPList; /* Temporary per-pattern HSP lists. */
 
@@ -4752,7 +4752,7 @@ pub unsafe extern "C" fn s_trim_results_by_total_hsp_limit_ex(
             subj_index = 0;
             while subj_index < hsplist_count {
                 let mut subj_hsp: i32;
-                let mut hsps_per_subj: *mut *mut BlastHSP;
+                let hsps_per_subj: *mut *mut BlastHSP;
                 subj_list = *(*hit_list).hsplist_array.offset(subj_index as isize);
                 hsps_per_subj = (*subj_list).hsp_array;
                 subj_hsp = 0;
@@ -4793,7 +4793,7 @@ pub unsafe extern "C" fn s_trim_results_by_total_hsp_limit_ex(
             while (hsp_counter as u32) < total_hsp_limit {
                 let hsp_counter_start: i32 = hsp_counter;
                 let mut hspcnt: i32;
-                let mut num_hsp: i32;
+                let num_hsp: i32;
 
                 while (*everything_list.offset(hsp_counter as isize)).oid
                     == (*everything_list.offset((hsp_counter + 1) as isize)).oid

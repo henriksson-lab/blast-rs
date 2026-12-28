@@ -431,10 +431,10 @@ pub unsafe extern "C" fn blast_get_one_query_structs(
     query: *mut BLAST_SequenceBlk,
     query_index: i32,
 ) -> i16 {
-    let mut num_frames: i32;
+    let num_frames: i32;
     let mut index: i32;
-    let mut first_context: i32;
-    let mut query_offset: i32;
+    let first_context: i32;
+    let query_offset: i32;
     let mut one_query_info: *mut BlastQueryInfo = null_mut();
     let mut one_query: *mut BLAST_SequenceBlk = null_mut();
 

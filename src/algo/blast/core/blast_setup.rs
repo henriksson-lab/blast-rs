@@ -140,7 +140,7 @@ pub unsafe extern "C" fn s_phi_score_blk_fill(
     blast_message: *mut *mut Blast_Message,
     get_path: GET_MATRIX_PATH,
 ) -> i16 {
-    let mut kbp: *mut Blast_KarlinBlk;
+    let kbp: *mut Blast_KarlinBlk;
     let mut buffer: [c_char; 1024] = [0; 1024];
     let mut status: i16 = 0;
     let mut index: i32;
@@ -419,7 +419,7 @@ pub unsafe extern "C" fn s_jumper_score_blk_fill(
     error_return: *mut *mut Blast_Message,
 ) -> i16 {
     let mut context: i32;
-    let mut kbp: *mut Blast_KarlinBlk;
+    let kbp: *mut Blast_KarlinBlk;
     let mut status: i16;
 
     /* Create ungapped block */
@@ -499,7 +499,7 @@ pub unsafe extern "C" fn blast_setup_score_blk_init(
     blast_message: *mut *mut Blast_Message,
     get_path: GET_MATRIX_PATH,
 ) -> i16 {
-    let mut sbp: *mut BlastScoreBlk;
+    let sbp: *mut BlastScoreBlk;
     let mut status: i16 = 0; /* return value. */
     debug_assert!(!blast_message.is_null());
 
@@ -795,9 +795,9 @@ pub unsafe extern "C" fn blast_calc_eff_lengths(
     let mut alpha: f64 = 0.0;
     let mut beta: f64 = 0.0; /*alpha and beta for new scoring system */
     let mut index: i32; /* loop index. */
-    let mut db_num_seqs: i32; /* number of sequences in database. */
+    let db_num_seqs: i32; /* number of sequences in database. */
     let mut db_length: i64; /* total length of database. */
-    let mut kbp_ptr: *mut *mut Blast_KarlinBlk; /* Array of Karlin block pointers */
+    let kbp_ptr: *mut *mut Blast_KarlinBlk; /* Array of Karlin block pointers */
     let eff_len_options: *const BlastEffectiveLengthsOptions = (*eff_len_params).options;
 
     if query_info.is_null() || sbp.is_null() {
@@ -862,9 +862,9 @@ pub unsafe extern "C" fn blast_calc_eff_lengths(
 
     index = (*query_info).first_context;
     while index <= (*query_info).last_context {
-        let mut kbp: *mut Blast_KarlinBlk; /* statistical parameters for the current context */
+        let kbp: *mut Blast_KarlinBlk; /* statistical parameters for the current context */
         let mut length_adjustment: i32 = 0; /* length adjustment for current iteration. */
-        let mut query_length: i32; /* length of an individual query sequence */
+        let query_length: i32; /* length of an individual query sequence */
 
         /* Effective search space for a given sequence/strand/frame */
         let mut effective_search_space: i64 =
@@ -1031,7 +1031,7 @@ pub unsafe extern "C" fn blast_gap_align_set_up(
     gap_align: *mut *mut BlastGapAlignStruct,
 ) -> i16 {
     let mut status: i16 = 0;
-    let mut max_subject_length: u32;
+    let max_subject_length: u32;
     let mut min_subject_length: u32;
     let mut total_length: i64 = -1;
     let mut num_seqs: i32 = -1;

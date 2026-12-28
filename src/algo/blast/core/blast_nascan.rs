@@ -42,7 +42,7 @@ pub unsafe extern "C" fn s_blast_lookup_retrieve(
     offset_pairs: *mut BlastOffsetPair,
     s_off: i32,
 ) {
-    let mut lookup_pos: *mut i32;
+    let lookup_pos: *mut i32;
     let num_hits: i32 = (*(*lookup).thick_backbone.offset(index as isize)).num_used;
     let mut i: i32;
 
@@ -82,9 +82,9 @@ pub unsafe extern "C" fn s_blast_na_scan_subject_8_4(
     scan_range: *mut i32,
 ) -> i32 {
     let mut s: *mut u8;
-    let mut abs_start: *mut u8;
-    let mut s_end: *mut u8;
-    let mut lookup: *mut BlastNaLookupTable;
+    let abs_start: *mut u8;
+    let s_end: *mut u8;
+    let lookup: *mut BlastNaLookupTable;
     let mut num_hits: i32;
     let mut total_hits: i32 = 0;
 
@@ -140,15 +140,15 @@ pub unsafe extern "C" fn s_blast_na_scan_subject_any(
     max_hits: i32,
     scan_range: *mut i32,
 ) -> i32 {
-    let mut lookup: *mut BlastNaLookupTable;
+    let lookup: *mut BlastNaLookupTable;
     let mut s: *mut u8;
-    let mut abs_start: *mut u8;
+    let abs_start: *mut u8;
     let mut num_hits: i32;
     let mut index: i32;
     let mut total_hits: i32 = 0;
     let mut scan_step: i32;
-    let mut mask: i32;
-    let mut lut_word_length: i32;
+    let mask: i32;
+    let lut_word_length: i32;
 
     debug_assert!((*lookup_wrap).lut_type == eNaLookupTable);
     lookup = (*lookup_wrap).lut.cast();
@@ -2258,8 +2258,8 @@ pub unsafe extern "C" fn s_mb_scan_subject_11_2_mod4(
     let mut s: *mut u8 = (*subject).sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
     let scan_step: i32 = (*mb_lt).scan_step;
     let scan_step_byte: i32 = scan_step / COMPRESSION_RATIO;
-    let mut top_shift: i32;
-    let mut bottom_shift: i32;
+    let top_shift: i32;
+    let bottom_shift: i32;
     /* C jumps into the unrolled loop; `entry` is the label to start from */
     let mut entry: i32 = 0;
     'enter: {
@@ -2977,9 +2977,9 @@ pub unsafe extern "C" fn s_blast_na_hash_lookup_retieve_hits(
     mut index: u32,
     s_off: i32,
     offset_pairs: *mut BlastOffsetPair,
-    diags: *mut SNaHashLookupScanDiags,
+    _diags: *mut SNaHashLookupScanDiags,
 ) -> i32 {
-    let mut hashed_index: i64;
+    let hashed_index: i64;
     let pv_array_bts: i32 = (*lookup).pv_array_bts;
     let k_mask: u32 = (*lookup).mask as u32;
     let mut num_hits: i32 = 0;
@@ -3104,7 +3104,7 @@ pub unsafe extern "C" fn s_blast_na_hash_scan_subject_any(
     let lookup: *mut BlastNaHashLookupTable = (*lookup_wrap).lut.cast();
     let mut s: *mut u8;
     let abs_start: *mut u8 = (*subject).sequence;
-    let mask: i64 = ((1 << 32) as u64 - 1) as i64;
+    let mask: i64 = ((1u64 << 32) - 1) as i64;
     let mut total_hits: i32 = 0;
     let lut_word_length: i32 = (*lookup).lut_word_length;
     let scan_step: i32 = (*lookup).scan_step;

@@ -1359,7 +1359,7 @@ pub struct SSeg {
 
 /// Initializes SSequence structure
 pub unsafe extern "C" fn s_s_sequence_new() -> *mut SSequence {
-    let mut seq: *mut SSequence;
+    let seq: *mut SSequence;
 
     seq = calloc(1, size_of::<SSequence>()).cast();
     if seq.is_null() {
@@ -1424,7 +1424,7 @@ pub unsafe extern "C" fn s_seg_free(mut seg: *mut SSeg) {
 /// @return TRUE if dash is found in the sequence, otherwise FALSE [in]
 pub unsafe extern "C" fn s_has_dash(win: *mut SSequence) -> Boolean {
     let mut seq: *mut c_char;
-    let mut seqmax: *mut c_char;
+    let seqmax: *mut c_char;
 
     seq = (*win).seq;
     seqmax = seq.offset((*win).length as isize);
@@ -1439,8 +1439,8 @@ pub unsafe extern "C" fn s_has_dash(win: *mut SSequence) -> Boolean {
 
 /// State comparison function
 pub unsafe extern "C" fn s_state_cmp(s1: *const c_void, s2: *const c_void) -> i32 {
-    let mut np1: *mut i32;
-    let mut np2: *mut i32;
+    let np1: *mut i32;
+    let np2: *mut i32;
 
     np1 = s1.cast_mut().cast();
     np2 = s2.cast_mut().cast();
@@ -1451,13 +1451,13 @@ pub unsafe extern "C" fn s_state_cmp(s1: *const c_void, s2: *const c_void) -> i3
 /// Calculates sequence composition array values.
 /// @param win the object to be analyzed [in]
 pub unsafe extern "C" fn s_comp_on(win: *mut SSequence) {
-    let mut comp: *mut i32;
+    let comp: *mut i32;
     let mut letter: i32;
     let mut seq: *mut c_char;
-    let mut seqmax: *mut c_char;
-    let mut alphaindex: *mut i32;
-    let mut alphaflag: *mut u8;
-    let mut alphasize: i32;
+    let seqmax: *mut c_char;
+    let alphaindex: *mut i32;
+    let alphaflag: *mut u8;
+    let alphasize: i32;
 
     alphasize = (*(*win).palpha).alphasize;
     alphaindex = (*(*win).palpha).alphaindex;
@@ -1484,7 +1484,7 @@ pub unsafe extern "C" fn s_state_on(win: *mut SSequence) {
     let mut letter: i32;
     let mut nel: i32;
     let mut c: i32;
-    let mut alphasize: i32;
+    let alphasize: i32;
 
     alphasize = (*(*win).palpha).alphasize;
 
@@ -1521,7 +1521,7 @@ pub unsafe extern "C" fn s_state_on(win: *mut SSequence) {
 /// @param length Window length in parent [in]
 /// @return Pointer to the resulting SSequence structure.
 pub unsafe extern "C" fn s_open_win(parent: *mut SSequence, start: i32, length: i32) -> *mut SSequence {
-    let mut win: *mut SSequence;
+    let win: *mut SSequence;
 
     if start < 0 || length < 0 || start + length > (*parent).length {
         return null_mut();
@@ -1626,10 +1626,10 @@ pub unsafe extern "C" fn s_increment_sv(mut sv: *mut i32, class: i32) {
 /// @return FALSE if nothing done, TRUE otherwise
 pub unsafe extern "C" fn s_shift_win1(win: *mut SSequence) -> Boolean {
     let mut j: u32;
-    let mut length: u32;
-    let mut comp: *mut i32;
-    let mut alphaindex: *mut i32;
-    let mut alphaflag: *mut u8;
+    let length: u32;
+    let comp: *mut i32;
+    let alphaindex: *mut i32;
+    let alphaflag: *mut u8;
 
     length = (*win).length as u32;
     comp = (*win).composition;
@@ -1703,13 +1703,13 @@ pub unsafe extern "C" fn s_entropy_on(win: *mut SSequence) {
 /// @param maxbogus limit on non-allowed (e.g., X) characters [in]
 /// @return calculated entropy
 pub unsafe extern "C" fn s_seq_entropy(seq: *mut SSequence, window: i32, maxbogus: i32) -> *mut f64 {
-    let mut win: *mut SSequence;
-    let mut h: *mut f64;
+    let win: *mut SSequence;
+    let h: *mut f64;
     let mut i: i32;
-    let mut first: i32;
-    let mut last: i32;
-    let mut downset: i32;
-    let mut upset: i32;
+    let first: i32;
+    let last: i32;
+    let downset: i32;
+    let upset: i32;
 
     downset = (window + 1) / 2 - 1;
     upset = window - downset;
@@ -1892,10 +1892,10 @@ pub unsafe extern "C" fn s_ln_ass(mut sv: *const i32, alphasize: i32) -> f64 {
 /// @param palpha structure for alphabet information [in]
 /// @return log of P sub 0 as mentioned above
 pub unsafe extern "C" fn s_get_prob(sv: *const i32, total: i32, palpha: *const Alpha) -> f64 {
-    let mut ans: f64;
-    let mut ans1: f64;
+    let ans: f64;
+    let ans1: f64;
     let mut ans2: f64 = 0.0;
-    let mut totseq: f64;
+    let totseq: f64;
 
     totseq = total as f64 * (*palpha).lnalphasize;
 
@@ -1926,7 +1926,7 @@ pub unsafe extern "C" fn s_trim(
     let mut lend: i32;
     let mut rend: i32;
     let mut minlen: i32;
-    let mut maxtrim: i32;
+    let maxtrim: i32;
     let status: i16 = 0;
 
     lend = 0;
@@ -1980,13 +1980,13 @@ pub unsafe extern "C" fn s_seg_seq(
     offset: i32,
 ) -> i16 {
     let mut seg: *mut SSeg = null_mut();
-    let mut window: i32;
-    let mut locut: f64;
-    let mut hicut: f64;
-    let mut downset: i32;
-    let mut upset: i32;
-    let mut first: i32;
-    let mut last: i32;
+    let window: i32;
+    let locut: f64;
+    let hicut: f64;
+    let downset: i32;
+    let upset: i32;
+    let first: i32;
+    let last: i32;
     let mut lowlim: i32;
     let mut i: i32;
     let mut leftend: i32;
@@ -2080,7 +2080,7 @@ pub unsafe extern "C" fn s_seg_seq(
 pub unsafe extern "C" fn s_merge_segs(seq: *mut SSequence, segs: *mut SSeg) {
     let mut seg: *mut SSeg;
     let mut nextseg: *mut SSeg;
-    let mut hilenmin: i32; /* hilenmin yet unset */
+    let hilenmin: i32; /* hilenmin yet unset */
 
     hilenmin = 0; /* hilenmin - temporary default */
 
@@ -2149,9 +2149,9 @@ pub unsafe extern "C" fn s_segs_to_blast_seq_loc(
 /// Creats the Alphabet structure for standard protein alphabet.
 /// @return pointer to the alphabet structure.
 pub unsafe extern "C" fn s_aa20alpha_std() -> *mut Alpha {
-    let mut palpha: *mut Alpha;
-    let mut alphaindex: *mut i32;
-    let mut alphaflag: *mut u8;
+    let palpha: *mut Alpha;
+    let alphaindex: *mut i32;
+    let alphaflag: *mut u8;
     let mut c: u8;
     let mut i: u8;
     let k_char_set: i32 = 128;
@@ -2188,7 +2188,7 @@ pub unsafe extern "C" fn s_aa20alpha_std() -> *mut Alpha {
 
 /// Comments in blast_seg.h
 pub unsafe extern "C" fn seg_parameters_new_aa() -> *mut SegParameters {
-    let mut sparamsp: *mut SegParameters;
+    let sparamsp: *mut SegParameters;
 
     sparamsp = calloc(1, size_of::<SegParameters>()).cast();
 
@@ -2258,7 +2258,7 @@ pub unsafe extern "C" fn seq_buffer_seg(
     mut sparamsp: *mut SegParameters,
     seg_locs: *mut *mut BlastSeqLoc,
 ) -> i16 {
-    let mut seqwin: *mut SSequence;
+    let seqwin: *mut SSequence;
     let mut segs: *mut SSeg;
     let mut params_allocated: Boolean = FALSE;
     let mut status: i16 = 0;

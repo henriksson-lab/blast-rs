@@ -796,18 +796,18 @@ class Draft:
         p = PREC[o]
         if o in ('<<', '>>'):
             a = self.conv(a, t)
-            if a.lit is not None and b.lit is None:
+            if a.lit is not None and (b.lit is None or w != 'i32'):
                 a = X(f'{a.s}{w}' if a.lit >= 0 else f'({a.s}{w})', 100, w)
             if b.base is not None and b.base.t in INT:
                 b = b.base
-            r = X(f'{par(a, p)} {o} {par(b, p + 1)}', p, w if a.lit is None else 'i32')
+            r = X(f'{par(a, p)} {o} {par(b, p + 1)}', p, w)
         elif o in ('&', '|', '^') and self.narrow(a, b):
             a, b, w = self.narrow(a, b)
             r = X(f'{par(a, p)} {o} {par(b, p + 1)}', p, w)
         else:
             a, b = self.conv(a, t), self.conv(b, t)
             if a.lit is not None and b.lit is not None:
-                a = X(a.s, a.p, 'lit')
+                a = X(a.s + ('' if w == 'i32' else w), a.p, 'lit')
             r = X(f'{par(a, p)} {o} {par(b, p + 1)}', p, w)
         if re.search(r'\bas \w+$', par(a, p)) and o == '<<':
             r.s = f'({a.s}) {o} {par(b, p + 1)}'

@@ -94,7 +94,7 @@ pub unsafe extern "C" fn blast_lookup_add_word_hit(
     seq: *mut u8,
     query_offset: i32,
 ) {
-    let mut index: i32;
+    let index: i32;
     let mut chain: *mut i32 = null_mut();
     let mut chain_size: i32 = 0; /* total number of elements in the chain */
     /* number of occupied elements in the chain,
@@ -262,7 +262,7 @@ pub unsafe extern "C" fn s_add_word_hit(
     pv_array: *mut u32,
 ) -> i16 {
     let mut large_index: u32;
-    let mut index: i64;
+    let index: i64;
     let mut i: i32;
 
     /* convert a sequence from 4NA to 2NA */

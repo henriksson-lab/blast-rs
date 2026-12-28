@@ -192,8 +192,8 @@ pub unsafe extern "C" fn s_hsp_chain_list_insert_one(
     mut chain: *mut HSPChain,
     check_for_duplicates: Boolean,
 ) -> i32 {
-    let mut list_score: i32;
-    let mut chain_score: i32;
+    let list_score: i32;
+    let chain_score: i32;
 
     if list.is_null() || chain.is_null() {
         return -1;
@@ -262,7 +262,7 @@ pub unsafe extern "C" fn hsp_chain_list_insert(
     list: *mut *mut HSPChain,
     chain: *mut *mut HSPChain,
     cutoff_score: i32,
-    cutoff_edit_dist: i32,
+    _cutoff_edit_dist: i32,
     check_for_duplicates: Boolean,
 ) -> i32 {
     let mut ch: *mut HSPChain = null_mut();
@@ -299,7 +299,7 @@ pub unsafe extern "C" fn hsp_chain_list_insert(
 /// the given margin. The list must be sorted in descending order of scores.
 pub unsafe extern "C" fn hsp_chain_list_trim(list: *mut HSPChain, margin: i32) -> i32 {
     let mut ch: *mut HSPChain = null_mut();
-    let mut best_score: i32;
+    let best_score: i32;
 
     if list.is_null() {
         return -1;
@@ -417,7 +417,7 @@ pub unsafe extern "C" fn s_blast_hsp_mapper_paired_init(data: *mut c_void, resul
 
 /// Get subject start position
 pub unsafe extern "C" fn s_find_fragment_start(chain: *mut HSPChain) -> i32 {
-    let mut frame: i16;
+    let frame: i16;
     let mut hc: *mut HSPContainer = null_mut();
     debug_assert!(!chain.is_null());
     debug_assert!(!(*chain).hsps.is_null());
@@ -476,8 +476,8 @@ pub unsafe extern "C" fn s_compute_gap_score(
 pub unsafe extern "C" fn s_compute_alignment_score(
     hsp: *mut BlastHSP,
     mismatch_score: i32,
-    gap_open_score: i32,
-    gap_extend_score: i32,
+    _gap_open_score: i32,
+    _gap_extend_score: i32,
 ) -> i32 {
     let mut i: i32;
     let mut last_pos: i32 = (*hsp).query.offset;
@@ -553,8 +553,8 @@ pub unsafe extern "C" fn s_get_overlap_cost(
     let mut i: i32;
     let mut overlap_f: i32;
     let mut overlap_s: i32;
-    let mut f: *const BlastHSP;
-    let mut s: *const BlastHSP;
+    let f: *const BlastHSP;
+    let s: *const BlastHSP;
 
     /* if one HSP in contained within the other on the query, return the
     smaller score */
@@ -609,7 +609,7 @@ pub unsafe extern "C" fn s_get_overlap_cost(
 pub unsafe extern "C" fn s_compute_chain_score(
     chain: *mut HSPChain,
     score_options: *const ScoringOptions,
-    query_len: i32,
+    _query_len: i32,
     comp_hsp_score: Boolean,
 ) -> i32 {
     let mut retval: i32;
@@ -991,7 +991,7 @@ pub unsafe extern "C" fn s_find_adapter_in_sequence(
         [2, 0, 3, 1, 2, 2, 0, 0, 2, 0, 2, 1, 0, 1, 0, 1, 2, 3, 1, 3],
     ];
 
-    let mut lengths: [i32; NUM_ADAPTERS as usize] = [12, 12, 12, 20];
+    let lengths: [i32; NUM_ADAPTERS as usize] = [12, 12, 12, 20];
     let mut found: Boolean = FALSE;
     let mut adapter_start: i32 = -1;
     let mut adptr_idx: i32;
@@ -1259,7 +1259,7 @@ pub unsafe extern "C" fn s_find_adapters(
         let mut chain: *mut HSPChain = null_mut();
         let mut ch: *mut HSPChain = null_mut();
         let mut query: *mut u8 = null_mut();
-        let mut query_len: i32;
+        let query_len: i32;
         let mut from: i32 = -1;
         let mut to: i32 = -1;
         let mut hsp: *mut BlastHSP = null_mut();
@@ -1475,11 +1475,11 @@ pub unsafe extern "C" fn s_find_poly_a_tails(
         let mut chain: *mut HSPChain = null_mut();
         let mut ch: *mut HSPChain = null_mut();
         let mut query: *mut u8 = null_mut();
-        let mut query_len: i32;
+        let query_len: i32;
         let mut from: i32 = -1;
         let mut to: i32 = -1;
-        let mut positive_start: i32;
-        let mut negative_start: i32;
+        let positive_start: i32;
+        let negative_start: i32;
 
         /* skip queries with no results and those with adapters */
         if (*saved.offset(query_idx as isize)).is_null() || (**saved.offset(query_idx as isize)).adapter >= 0
@@ -1561,8 +1561,8 @@ pub unsafe extern "C" fn s_merge_hs_ps(
     let mut query_gap: i32;
     let mut subject_gap: i32;
     let mut mismatches: i32 = 0;
-    let mut gap_info_size: i32;
-    let mut edits_size: i32;
+    let gap_info_size: i32;
+    let edits_size: i32;
     let mut k: i32;
     let mut offset: i32;
     let k_gap: u8 = 15;
@@ -1702,7 +1702,7 @@ pub unsafe extern "C" fn s_merge_hs_ps(
     if mismatches > 0 {
         k = 0;
         while k < mismatches {
-            let mut subject_pos: i32;
+            let subject_pos: i32;
             let edit: *mut JumperEdit = (*(*(*merged_hsp).map_info).edits)
                 .edits
                 .offset(post_inc!((*(*(*merged_hsp).map_info).edits).num_edits) as isize);
@@ -1732,7 +1732,7 @@ pub unsafe extern "C" fn s_merge_hs_ps(
     if query_gap > 0 {
         k = 0;
         while k < query_gap {
-            let mut subject_pos: i32;
+            let subject_pos: i32;
             let edit: *mut JumperEdit = (*(*(*merged_hsp).map_info).edits)
                 .edits
                 .offset(post_inc!((*(*(*merged_hsp).map_info).edits).num_edits) as isize);
@@ -2291,7 +2291,7 @@ pub unsafe extern "C" fn s_finalize(
     query_info: *const BlastQueryInfo,
     query_blk: *const BLAST_SequenceBlk,
     score_opts: *const ScoringOptions,
-    is_paired: Boolean,
+    _is_paired: Boolean,
     cutoff_score: i32,
     cutoff_edit_dist: i32,
 ) -> i32 {
@@ -2322,7 +2322,7 @@ pub unsafe extern "C" fn s_finalize(
         query_idx = 0;
         while query_idx < (*query_info).num_queries {
             let mut chain: *mut HSPChain = *saved.offset(query_idx as isize);
-            let mut query_len: i32;
+            let query_len: i32;
 
             if chain.is_null() {
                 query_idx += 1;
@@ -2531,14 +2531,14 @@ pub unsafe extern "C" fn s_find_splice_junctions_for_overlaps(
     /* ATAT (revese complemented is self) */
     /* ATAA */
     /* TTAT */
-    let mut signals: [u8; NUM_SIGNALS as usize] = [
+    let signals: [u8; NUM_SIGNALS as usize] = [
         0xb2, 0x71, 0x92, 0x79, 0x31, 0xb3, 0xbe, 0x41, 0xba, 0x51, 0xb0, 0xf1, 0x82, 0x7d, 0xf2, 0x70, 0x32,
         0x73, 0xa2, 0x75, 0x33, 0x30, 0xf3,
     ];
 
     let mut found: Boolean = FALSE;
     let mut subject: *mut u8 = null_mut();
-    let mut overlap_len: i32;
+    let overlap_len: i32;
     let k_gap: u8 = 15;
     let num_signals: i32 = if consensus_only != 0 { NUM_SIGNALS_CONSENSUS } else { NUM_SIGNALS };
 
@@ -2834,7 +2834,7 @@ pub unsafe extern "C" fn s_extend_alignment(
     score_options: *const ScoringOptions,
     is_left: Boolean,
 ) -> i32 {
-    let mut o_len: i32;
+    let o_len: i32;
     let mut o_seq: *mut u8 = null_mut();
     let mut subject: *mut u8 = null_mut();
     let mut gap_align: *mut BlastGapAlignStruct = null_mut();
@@ -3076,12 +3076,12 @@ pub unsafe extern "C" fn s_find_splice_junctions_for_gap(
     first: *mut BlastHSP,
     second: *mut BlastHSP,
     query: *mut u8,
-    query_len: i32,
+    _query_len: i32,
     score_options: *const ScoringOptions,
 ) -> i32 {
-    let mut query_gap: i32;
-    let mut first_len: i32;
-    let mut second_len: i32;
+    let query_gap: i32;
+    let first_len: i32;
+    let second_len: i32;
     let mut found: Boolean = FALSE;
     let mut k: i32;
     let mut q: i32;
@@ -3097,7 +3097,7 @@ pub unsafe extern "C" fn s_find_splice_junctions_for_gap(
     would lead to finding wrong splice sites. */
     /* GTAG */
     /* CTAC */
-    let mut signals: [u8; NUM_SIGNALS_CONSENSUS as usize] = [0xb2, 0x71];
+    let signals: [u8; NUM_SIGNALS_CONSENSUS as usize] = [0xb2, 0x71];
 
     if first.is_null() || second.is_null() {
         return -1;
@@ -3137,7 +3137,7 @@ pub unsafe extern "C" fn s_find_splice_junctions_for_gap(
         while k < NUM_SIGNALS_CONSENSUS && found == 0 {
             let mut i: i32;
             let mut status: i32 = 0;
-            let mut start: i32;
+            let start: i32;
             let mut seq: u8;
 
             if q == 0 {
@@ -3233,7 +3233,7 @@ pub unsafe extern "C" fn s_find_splice_junctions_for_gap(
         k = 0;
         while k < NUM_SIGNALS_CONSENSUS && found == 0 {
             let mut i: i32;
-            let mut end: i32;
+            let end: i32;
             let mut seq: u8;
             if q == 0 {
                 seq = ((*(*(*(*second).map_info).subject_overhangs).left.offset((second_len - 2) as isize)
@@ -3604,8 +3604,8 @@ pub unsafe extern "C" fn s_find_splice_junctions(
     while !ch.is_null() {
         let mut h: *mut HSPContainer = (*ch).hsps;
         let mut query: *mut u8 = null_mut();
-        let mut context: i32;
-        let mut query_len: i32;
+        let context: i32;
+        let query_len: i32;
         debug_assert!(!h.is_null());
 
         context = (*(*h).hsp).context;
@@ -3972,10 +3972,10 @@ pub unsafe extern "C" fn s_find_best_path(
 
 /// Compare HSPs by context (accending), and score (descending).
 pub unsafe extern "C" fn s_compare_hs_ps_by_context_score(v1: *const c_void, v2: *const c_void) -> i32 {
-    let mut h1: *mut BlastHSP;
-    let mut h2: *mut BlastHSP;
-    let mut hp1: *mut *mut BlastHSP;
-    let mut hp2: *mut *mut BlastHSP;
+    let h1: *mut BlastHSP;
+    let h2: *mut BlastHSP;
+    let hp1: *mut *mut BlastHSP;
+    let hp2: *mut *mut BlastHSP;
 
     hp1 = v1.cast_mut().cast();
     hp2 = v2.cast_mut().cast();
@@ -4011,10 +4011,10 @@ pub unsafe extern "C" fn s_compare_hs_ps_by_context_subject_offset(
     v1: *const c_void,
     v2: *const c_void,
 ) -> i32 {
-    let mut h1: *mut BlastHSP;
-    let mut h2: *mut BlastHSP;
-    let mut hp1: *mut *mut BlastHSP;
-    let mut hp2: *mut *mut BlastHSP;
+    let h1: *mut BlastHSP;
+    let h2: *mut BlastHSP;
+    let hp1: *mut *mut BlastHSP;
+    let hp2: *mut *mut BlastHSP;
 
     hp1 = v1.cast_mut().cast();
     hp2 = v2.cast_mut().cast();
@@ -4153,8 +4153,8 @@ pub unsafe extern "C" fn s_trim_chain_start_to_subj_pos(
     let mut h: *mut HSPContainer = null_mut();
     let mut hsp: *mut BlastHSP = null_mut();
     let mut next_hsp: *mut BlastHSP = null_mut();
-    let mut num_left: i32;
-    let mut old_score: i32;
+    let num_left: i32;
+    let old_score: i32;
     let mut query: *mut u8 = null_mut();
 
     debug_assert!(!chain.is_null());
@@ -4230,8 +4230,8 @@ pub unsafe extern "C" fn s_trim_chain_end_to_subj_pos(
 ) -> i32 {
     let mut h: *mut HSPContainer = null_mut();
     let mut hsp: *mut BlastHSP = null_mut();
-    let mut num_left: i32;
-    let mut old_score: i32;
+    let num_left: i32;
+    let old_score: i32;
     let mut query: *mut u8 = null_mut();
 
     debug_assert!(!chain.is_null());
@@ -4364,8 +4364,8 @@ pub unsafe extern "C" fn s_find_best_pairs(
             if SIGN(first_frame as i32) != SIGN(second_frame as i32) {
                 let mut plus: *mut HSPChain = null_mut();
                 let mut minus: *mut HSPChain = null_mut();
-                let mut plus_start: i32;
-                let mut minus_start: i32;
+                let plus_start: i32;
+                let minus_start: i32;
                 let mut hsp: *mut HSPContainer = null_mut();
                 let mut distance: i32 = 0;
 
@@ -4401,8 +4401,8 @@ pub unsafe extern "C" fn s_find_best_pairs(
 
                 /* distance > 0 indicates a convergent pair (typical) */
                 if distance > 0 && distance < k_max_insert_size {
-                    let mut plus_end: i32;
-                    let mut minus_end: i32;
+                    let plus_end: i32;
+                    let minus_end: i32;
                     hsp = (*plus).hsps;
                     while !(*hsp).next.is_null() {
                         hsp = (*hsp).next;
@@ -4770,7 +4770,7 @@ pub unsafe extern "C" fn s_blast_hsp_mapper_spliced_paired_run(
     let mut max_hsps: i32 = k_default_max_hsps;
     let mut nodes: *mut HSPNode = calloc(max_hsps as usize, size_of::<HSPNode>()).cast();
     let mut path: *mut HSPPath = null_mut();
-    let mut hsp_array: *mut *mut BlastHSP;
+    let hsp_array: *mut *mut BlastHSP;
     let mut num_hsps: i32 = 0;
     let mut i: i32;
 

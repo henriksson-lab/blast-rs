@@ -235,8 +235,8 @@ pub unsafe extern "C" fn _phi_blast_find_hits_short(
     let mut num_matches: i32 = 0; /*number of matches found*/
     /*mask of input pattern positions after which
     a match can be declared*/
-    let mut mask: i32;
-    let mut mask_shift_plus1: i32; /*mask shifted left 1 plus 1 */
+    let mask: i32;
+    let mask_shift_plus1: i32; /*mask shifted left 1 plus 1 */
     let pattern_items: *const SShortPatternItems = (*pattern_blk).one_word_items;
 
     mask = (*pattern_items).match_mask;
@@ -286,8 +286,8 @@ pub unsafe extern "C" fn s_find_hits_short_dna(
     let mut prefix_matched_bit_pattern: u32;
     let mut tmp: u32; /*intermediate result of masked comparisons*/
     let mut i: i32; /*index on seq*/
-    let mut end: i32; /*count of number of 4-mer iterations needed*/
-    let mut remain: i32; /*0,1,2,3 DNA letters left over*/
+    let end: i32; /*count of number of 4-mer iterations needed*/
+    let remain: i32; /*0,1,2,3 DNA letters left over*/
     let mut j: i32; /*index on suffixRemnant*/
     let mut twice_num_hits: i32 = 0; /*twice the number of hits*/
     let pattern_items: *const SShortPatternItems = (*pattern_blk).one_word_items;
@@ -699,7 +699,7 @@ pub unsafe extern "C" fn find_pattern_hits(
 }
 
 pub unsafe extern "C" fn sphi_query_info_new() -> *mut SPHIQueryInfo {
-    let mut pattern_info: *mut SPHIQueryInfo;
+    let pattern_info: *mut SPHIQueryInfo;
     /* Minimal allocation size for the array
     of pattern occurrences. */
     let k_min_phi_lookup_size: i32 = 8;
@@ -757,7 +757,7 @@ pub unsafe extern "C" fn s_phi_blast_add_pattern_hit(
     offset: i32,
     length: i32,
 ) -> i16 {
-    let mut occurrence_array: *mut SPHIPatternInfo;
+    let occurrence_array: *mut SPHIPatternInfo;
     let pat_index: i32 = (*pattern_info).num_patterns;
 
     if pat_index >= (*pattern_info).allocated_size {
@@ -813,11 +813,11 @@ pub unsafe extern "C" fn phi_get_pattern_occurrences(
     loc = location;
     while !loc.is_null() {
         let mut i: i32;
-        let mut twice_num_hits: i32;
-        let mut from: i32;
-        let mut to: i32;
-        let mut loc_length: i32;
-        let mut sequence: *mut u8;
+        let twice_num_hits: i32;
+        let from: i32;
+        let to: i32;
+        let loc_length: i32;
+        let sequence: *mut u8;
 
         from = (*(*loc).ssr).left;
         to = (*(*loc).ssr).right;

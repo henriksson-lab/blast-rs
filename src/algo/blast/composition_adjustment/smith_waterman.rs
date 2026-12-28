@@ -65,9 +65,9 @@ pub unsafe extern "C" fn b_lbasic_smith_waterman_score_only(
     /* keeps one row of the
     Smith-Waterman matrix overwrite
     old row with new row */
-    let mut score_vector: *mut SwGapInfo;
+    let score_vector: *mut SwGapInfo;
     let mut matrix_row: *mut i32; /* one row of score matrix */
-    let mut new_gap_cost: i32; /* cost to have a gap of one character */
+    let new_gap_cost: i32; /* cost to have a gap of one character */
     /* score one row and column up with
     no gaps */
     let mut prev_score_no_gap_match_seq: i32;
@@ -191,9 +191,9 @@ pub unsafe extern "C" fn bl_smith_waterman_find_start(
     let mut best_query_pos: i32;
     /* keeps one row of the Smith-Waterman
     matrix overwrite old row with new row */
-    let mut score_vector: *mut SwGapInfo;
+    let score_vector: *mut SwGapInfo;
     let mut matrix_row: *mut i32; /* one row of score matrix */
-    let mut new_gap_cost: i32; /* cost to have a gap of one character */
+    let new_gap_cost: i32; /* cost to have a gap of one character */
     /* score one row and column up
     with no gaps*/
     let mut prev_score_no_gap_match_seq: i32;
@@ -324,9 +324,9 @@ pub unsafe extern "C" fn b_lspecial_smith_waterman_score_only(
     let mut best_query_pos: i32;
     /* keeps one row of the Smith-Waterman
     matrix overwrite old row with new row */
-    let mut score_vector: *mut SwGapInfo;
+    let score_vector: *mut SwGapInfo;
     let mut matrix_row: *mut i32; /* one row of score matrix */
-    let mut new_gap_cost: i32; /* cost to have a gap of one character */
+    let new_gap_cost: i32; /* cost to have a gap of one character */
     /* score one row and column up
     with no gaps*/
     let mut prev_score_no_gap_match_seq: i32;
@@ -472,9 +472,9 @@ pub unsafe extern "C" fn b_lspecial_smith_waterman_find_start(
     /* keeps one row of the
     Smith-Waterman matrix; overwrite
     old row with new row*/
-    let mut score_vector: *mut SwGapInfo;
+    let score_vector: *mut SwGapInfo;
     let mut matrix_row: *mut i32; /* one row of score matrix */
-    let mut new_gap_cost: i32; /* cost to have a gap of one character */
+    let new_gap_cost: i32; /* cost to have a gap of one character */
     /* score one row and column up
     with no gaps*/
     let mut prev_score_no_gap_match_seq: i32;

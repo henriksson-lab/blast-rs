@@ -233,7 +233,7 @@ pub unsafe extern "C" fn fill_sfp(
     let mut i: i32;
     let mut j: i32;
     let mut k: i32; /* indices */
-    let mut one_pos_frac: f64; /* 1/matrix length as a double */
+    let one_pos_frac: f64; /* 1/matrix length as a double */
 
     min_score = BLAST_SCORE_MAX;
     max_score = BLAST_SCORE_MIN;
@@ -316,12 +316,12 @@ pub unsafe extern "C" fn impala_scale_matrix(
     do_binary_search: Boolean,
     sbp: *mut BlastScoreBlk,
 ) -> Boolean {
-    let mut dim1: i32;
-    let mut dim2: i32; /* number of rows and number of columns */
+    let dim1: i32;
+    let dim2: i32; /* number of rows and number of columns */
     let mut a: i32;
     let mut c: i32; /* loop indices */
     let mut too_high: Boolean = TRUE;
-    let mut done: Boolean;
+    let done: Boolean;
     /* control variables for
     binary search */
     let mut first_time: Boolean;
@@ -329,19 +329,19 @@ pub unsafe extern "C" fn impala_scale_matrix(
     let mut factor: f64;
     let mut factor_low: f64 = 1.0;
     let mut factor_high: f64 = 1.0;
-    let mut lambda: f64;
+    let lambda: f64;
     let mut new_lambda: f64; /* Karlin-Altschul parameter */
     let mut index: u32; /* loop index for binary search */
     /* pointer to locally manipulated version of
     the matrix */
-    let mut private_matrix: *mut *mut i32;
-    let mut matrix: *mut *mut i32;
-    let mut scalefactor: f64; /* local version of amount of scaling */
-    let mut div_factor: f64; /* 1/scalefacor */
+    let private_matrix: *mut *mut i32;
+    let matrix: *mut *mut i32;
+    let scalefactor: f64; /* local version of amount of scaling */
+    let div_factor: f64; /* 1/scalefacor */
     let mut this_sfp: *mut Blast_ScoreFreq;
     /* score frequency pointers
     to compute lambda */
-    let mut return_sfp: *mut Blast_ScoreFreq;
+    let return_sfp: *mut Blast_ScoreFreq;
     let mut score_array: *mut f64; /* array of score probabilities */
 
     score_array = calloc(kScoreMatrixScoreRange as usize, size_of::<f64>()).cast();
