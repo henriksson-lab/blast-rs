@@ -19,6 +19,10 @@ fn main() {
     // depends on which loops this version of clang happens to vectorise.
     b.flag("-ffp-contract=off").flag("-std=gnu18").flag("-fgnu89-inline").opt_level(3);
     b.define("NDEBUG", None).define("_MT", None).define("_REENTRANT", None).define("_THREAD_SAFE", None);
+    println!("cargo:rerun-if-env-changed=BLAST_COVERAGE");
+    if std::env::var_os("BLAST_COVERAGE").is_some() {       // tools/coverage.sh
+        b.flag("-fprofile-instr-generate").flag("-fcoverage-mapping");
+    }
     b.warnings(false).compile("blast_oracle");
     println!("cargo:rustc-link-lib=pthread");
     for p in ["generated", "support.c", "oracle.h", "config", "build.rs"] {

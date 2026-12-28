@@ -22,6 +22,10 @@ blast-oracle = { path = "oracle" }
 name = "pilot"
 harness = false
 
+[[bench]]
+name = "searches"
+harness = false
+
 [profile.release]
 debug = 1
 # One unit per crate, so inlining does not depend on how rustc splits the code.
