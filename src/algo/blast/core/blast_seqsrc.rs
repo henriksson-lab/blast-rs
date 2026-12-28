@@ -523,345 +523,57 @@ pub unsafe extern "C" fn blast_seq_src_set_ranges_arg_build(arg: *mut BlastSeqSr
     (*arg).num_ranges = i + 1;
 }
 
-/// Note there's no ; after these macros!
-pub unsafe extern "C" fn _blast_seq_src_impl_get_new_fn_ptr(
-    var: *const BlastSeqSrc,
-) -> BlastSeqSrcConstructor {
-    if !var.is_null() {
-        return (*var).new_fn_ptr;
-    } else {
-        return None;
-    }
+/// Defines the two functions that read and set one member. C makes the names with `##`; stable
+/// Rust cannot join identifiers, so they are given.
+macro_rules! DEFINE_BLAST_SEQ_SRC_MEMBER_FUNCTIONS {
+    ($member_type:ty, $member:ident, $get:ident, $set:ident) => {
+        DEFINE_BLAST_SEQ_SRC_ACCESSOR!($member_type, $member, $get);
+        DEFINE_BLAST_SEQ_SRC_MUTATOR!($member_type, $member, $set);
+    };
 }
 
-/// Note there's no ; after these macros!
-pub unsafe extern "C" fn _blast_seq_src_impl_set_new_fn_ptr(
-    var: *mut BlastSeqSrc,
-    arg: BlastSeqSrcConstructor,
-) {
-    if !var.is_null() {
-        (*var).new_fn_ptr = arg;
-    }
+macro_rules! DEFINE_BLAST_SEQ_SRC_ACCESSOR {
+    ($member_type:ty, $member:ident, $get:ident) => {
+        pub unsafe extern "C" fn $get(var: *const BlastSeqSrc) -> $member_type {
+            if !var.is_null() {
+                return (*var).$member;
+            } else {
+                return core::mem::zeroed(); // (member_type) NULL
+            }
+        }
+    };
 }
 
-pub unsafe extern "C" fn _blast_seq_src_impl_get_delete_fn_ptr(
-    var: *const BlastSeqSrc,
-) -> BlastSeqSrcDestructor {
-    if !var.is_null() {
-        return (*var).delete_fn_ptr;
-    } else {
-        return None;
-    }
+macro_rules! DEFINE_BLAST_SEQ_SRC_MUTATOR {
+    ($member_type:ty, $member:ident, $set:ident) => {
+        pub unsafe extern "C" fn $set(var: *mut BlastSeqSrc, arg: $member_type) {
+            if !var.is_null() {
+                (*var).$member = arg;
+            }
+        }
+    };
 }
 
-pub unsafe extern "C" fn _blast_seq_src_impl_set_delete_fn_ptr(
-    var: *mut BlastSeqSrc,
-    arg: BlastSeqSrcDestructor,
-) {
-    if !var.is_null() {
-        (*var).delete_fn_ptr = arg;
-    }
-}
+DEFINE_BLAST_SEQ_SRC_MEMBER_FUNCTIONS!(BlastSeqSrcConstructor, new_fn_ptr, _blast_seq_src_impl_get_new_fn_ptr, _blast_seq_src_impl_set_new_fn_ptr);
+DEFINE_BLAST_SEQ_SRC_MEMBER_FUNCTIONS!(BlastSeqSrcDestructor, delete_fn_ptr, _blast_seq_src_impl_get_delete_fn_ptr, _blast_seq_src_impl_set_delete_fn_ptr);
+DEFINE_BLAST_SEQ_SRC_MEMBER_FUNCTIONS!(BlastSeqSrcCopier, copy_fn_ptr, _blast_seq_src_impl_get_copy_fn_ptr, _blast_seq_src_impl_set_copy_fn_ptr);
+DEFINE_BLAST_SEQ_SRC_MEMBER_FUNCTIONS!(*mut c_void, data_structure, _blast_seq_src_impl_get_data_structure, _blast_seq_src_impl_set_data_structure);
+DEFINE_BLAST_SEQ_SRC_MEMBER_FUNCTIONS!(*mut c_char, init_error_str, _blast_seq_src_impl_get_init_error_str, _blast_seq_src_impl_set_init_error_str);
+DEFINE_BLAST_SEQ_SRC_MEMBER_FUNCTIONS!(SetInt4FnPtr, set_number_of_threads, _blast_seq_src_impl_get_set_number_of_threads, _blast_seq_src_impl_set_set_number_of_threads);
+DEFINE_BLAST_SEQ_SRC_MEMBER_FUNCTIONS!(GetInt4FnPtr, get_num_seqs, _blast_seq_src_impl_get_get_num_seqs, _blast_seq_src_impl_set_get_num_seqs);
+DEFINE_BLAST_SEQ_SRC_MEMBER_FUNCTIONS!(GetInt4FnPtr, get_num_seqs_stats, _blast_seq_src_impl_get_get_num_seqs_stats, _blast_seq_src_impl_set_get_num_seqs_stats);
+DEFINE_BLAST_SEQ_SRC_MEMBER_FUNCTIONS!(GetInt4FnPtr, get_max_seq_len, _blast_seq_src_impl_get_get_max_seq_len, _blast_seq_src_impl_set_get_max_seq_len);
+DEFINE_BLAST_SEQ_SRC_MEMBER_FUNCTIONS!(GetInt4FnPtr, get_min_seq_len, _blast_seq_src_impl_get_get_min_seq_len, _blast_seq_src_impl_set_get_min_seq_len);
+DEFINE_BLAST_SEQ_SRC_MEMBER_FUNCTIONS!(GetInt4FnPtr, get_avg_seq_len, _blast_seq_src_impl_get_get_avg_seq_len, _blast_seq_src_impl_set_get_avg_seq_len);
+DEFINE_BLAST_SEQ_SRC_MEMBER_FUNCTIONS!(GetInt8FnPtr, get_tot_len, _blast_seq_src_impl_get_get_tot_len, _blast_seq_src_impl_set_get_tot_len);
+DEFINE_BLAST_SEQ_SRC_MEMBER_FUNCTIONS!(GetInt8FnPtr, get_tot_len_stats, _blast_seq_src_impl_get_get_tot_len_stats, _blast_seq_src_impl_set_get_tot_len_stats);
+DEFINE_BLAST_SEQ_SRC_MEMBER_FUNCTIONS!(GetStrFnPtr, get_name, _blast_seq_src_impl_get_get_name, _blast_seq_src_impl_set_get_name);
+DEFINE_BLAST_SEQ_SRC_MEMBER_FUNCTIONS!(GetBoolFnPtr, get_is_prot, _blast_seq_src_impl_get_get_is_prot, _blast_seq_src_impl_set_get_is_prot);
+DEFINE_BLAST_SEQ_SRC_MEMBER_FUNCTIONS!(GetBoolFnPtr, get_supports_partial_fetching, _blast_seq_src_impl_get_get_supports_partial_fetching, _blast_seq_src_impl_set_get_supports_partial_fetching);
+DEFINE_BLAST_SEQ_SRC_MEMBER_FUNCTIONS!(SetSeqRangeFnPtr, set_seq_range, _blast_seq_src_impl_get_set_seq_range, _blast_seq_src_impl_set_set_seq_range);
+DEFINE_BLAST_SEQ_SRC_MEMBER_FUNCTIONS!(GetSeqBlkFnPtr, get_sequence, _blast_seq_src_impl_get_get_sequence, _blast_seq_src_impl_set_get_sequence);
+DEFINE_BLAST_SEQ_SRC_MEMBER_FUNCTIONS!(GetInt4FnPtr, get_seq_len, _blast_seq_src_impl_get_get_seq_len, _blast_seq_src_impl_set_get_seq_len);
+DEFINE_BLAST_SEQ_SRC_MEMBER_FUNCTIONS!(ReleaseSeqBlkFnPtr, release_sequence, _blast_seq_src_impl_get_release_sequence, _blast_seq_src_impl_set_release_sequence);
+DEFINE_BLAST_SEQ_SRC_MEMBER_FUNCTIONS!(AdvanceIteratorFnPtr, iter_next, _blast_seq_src_impl_get_iter_next, _blast_seq_src_impl_set_iter_next);
+DEFINE_BLAST_SEQ_SRC_MEMBER_FUNCTIONS!(ResetChunkIteratorFnPtr, reset_chunk_iterator, _blast_seq_src_impl_get_reset_chunk_iterator, _blast_seq_src_impl_set_reset_chunk_iterator);
 
-pub unsafe extern "C" fn _blast_seq_src_impl_get_copy_fn_ptr(var: *const BlastSeqSrc) -> BlastSeqSrcCopier {
-    if !var.is_null() {
-        return (*var).copy_fn_ptr;
-    } else {
-        return None;
-    }
-}
-
-pub unsafe extern "C" fn _blast_seq_src_impl_set_copy_fn_ptr(var: *mut BlastSeqSrc, arg: BlastSeqSrcCopier) {
-    if !var.is_null() {
-        (*var).copy_fn_ptr = arg;
-    }
-}
-
-pub unsafe extern "C" fn _blast_seq_src_impl_get_data_structure(var: *const BlastSeqSrc) -> *mut c_void {
-    if !var.is_null() {
-        return (*var).data_structure;
-    } else {
-        return null_mut();
-    }
-}
-
-pub unsafe extern "C" fn _blast_seq_src_impl_set_data_structure(var: *mut BlastSeqSrc, arg: *mut c_void) {
-    if !var.is_null() {
-        (*var).data_structure = arg;
-    }
-}
-
-pub unsafe extern "C" fn _blast_seq_src_impl_get_init_error_str(var: *const BlastSeqSrc) -> *mut c_char {
-    if !var.is_null() {
-        return (*var).init_error_str;
-    } else {
-        return null_mut();
-    }
-}
-
-pub unsafe extern "C" fn _blast_seq_src_impl_set_init_error_str(var: *mut BlastSeqSrc, arg: *mut c_char) {
-    if !var.is_null() {
-        (*var).init_error_str = arg;
-    }
-}
-
-pub unsafe extern "C" fn _blast_seq_src_impl_get_set_number_of_threads(
-    var: *const BlastSeqSrc,
-) -> SetInt4FnPtr {
-    if !var.is_null() {
-        return (*var).set_number_of_threads;
-    } else {
-        return None;
-    }
-}
-
-pub unsafe extern "C" fn _blast_seq_src_impl_set_set_number_of_threads(
-    var: *mut BlastSeqSrc,
-    arg: SetInt4FnPtr,
-) {
-    if !var.is_null() {
-        (*var).set_number_of_threads = arg;
-    }
-}
-
-pub unsafe extern "C" fn _blast_seq_src_impl_get_get_num_seqs(var: *const BlastSeqSrc) -> GetInt4FnPtr {
-    if !var.is_null() {
-        return (*var).get_num_seqs;
-    } else {
-        return None;
-    }
-}
-
-pub unsafe extern "C" fn _blast_seq_src_impl_set_get_num_seqs(var: *mut BlastSeqSrc, arg: GetInt4FnPtr) {
-    if !var.is_null() {
-        (*var).get_num_seqs = arg;
-    }
-}
-
-pub unsafe extern "C" fn _blast_seq_src_impl_get_get_num_seqs_stats(var: *const BlastSeqSrc) -> GetInt4FnPtr {
-    if !var.is_null() {
-        return (*var).get_num_seqs_stats;
-    } else {
-        return None;
-    }
-}
-
-pub unsafe extern "C" fn _blast_seq_src_impl_set_get_num_seqs_stats(
-    var: *mut BlastSeqSrc,
-    arg: GetInt4FnPtr,
-) {
-    if !var.is_null() {
-        (*var).get_num_seqs_stats = arg;
-    }
-}
-
-pub unsafe extern "C" fn _blast_seq_src_impl_get_get_max_seq_len(var: *const BlastSeqSrc) -> GetInt4FnPtr {
-    if !var.is_null() {
-        return (*var).get_max_seq_len;
-    } else {
-        return None;
-    }
-}
-
-pub unsafe extern "C" fn _blast_seq_src_impl_set_get_max_seq_len(var: *mut BlastSeqSrc, arg: GetInt4FnPtr) {
-    if !var.is_null() {
-        (*var).get_max_seq_len = arg;
-    }
-}
-
-pub unsafe extern "C" fn _blast_seq_src_impl_get_get_min_seq_len(var: *const BlastSeqSrc) -> GetInt4FnPtr {
-    if !var.is_null() {
-        return (*var).get_min_seq_len;
-    } else {
-        return None;
-    }
-}
-
-pub unsafe extern "C" fn _blast_seq_src_impl_set_get_min_seq_len(var: *mut BlastSeqSrc, arg: GetInt4FnPtr) {
-    if !var.is_null() {
-        (*var).get_min_seq_len = arg;
-    }
-}
-
-pub unsafe extern "C" fn _blast_seq_src_impl_get_get_avg_seq_len(var: *const BlastSeqSrc) -> GetInt4FnPtr {
-    if !var.is_null() {
-        return (*var).get_avg_seq_len;
-    } else {
-        return None;
-    }
-}
-
-pub unsafe extern "C" fn _blast_seq_src_impl_set_get_avg_seq_len(var: *mut BlastSeqSrc, arg: GetInt4FnPtr) {
-    if !var.is_null() {
-        (*var).get_avg_seq_len = arg;
-    }
-}
-
-pub unsafe extern "C" fn _blast_seq_src_impl_get_get_tot_len(var: *const BlastSeqSrc) -> GetInt8FnPtr {
-    if !var.is_null() {
-        return (*var).get_tot_len;
-    } else {
-        return None;
-    }
-}
-
-pub unsafe extern "C" fn _blast_seq_src_impl_set_get_tot_len(var: *mut BlastSeqSrc, arg: GetInt8FnPtr) {
-    if !var.is_null() {
-        (*var).get_tot_len = arg;
-    }
-}
-
-pub unsafe extern "C" fn _blast_seq_src_impl_get_get_tot_len_stats(var: *const BlastSeqSrc) -> GetInt8FnPtr {
-    if !var.is_null() {
-        return (*var).get_tot_len_stats;
-    } else {
-        return None;
-    }
-}
-
-pub unsafe extern "C" fn _blast_seq_src_impl_set_get_tot_len_stats(var: *mut BlastSeqSrc, arg: GetInt8FnPtr) {
-    if !var.is_null() {
-        (*var).get_tot_len_stats = arg;
-    }
-}
-
-pub unsafe extern "C" fn _blast_seq_src_impl_get_get_name(var: *const BlastSeqSrc) -> GetStrFnPtr {
-    if !var.is_null() {
-        return (*var).get_name;
-    } else {
-        return None;
-    }
-}
-
-pub unsafe extern "C" fn _blast_seq_src_impl_set_get_name(var: *mut BlastSeqSrc, arg: GetStrFnPtr) {
-    if !var.is_null() {
-        (*var).get_name = arg;
-    }
-}
-
-pub unsafe extern "C" fn _blast_seq_src_impl_get_get_is_prot(var: *const BlastSeqSrc) -> GetBoolFnPtr {
-    if !var.is_null() {
-        return (*var).get_is_prot;
-    } else {
-        return None;
-    }
-}
-
-pub unsafe extern "C" fn _blast_seq_src_impl_set_get_is_prot(var: *mut BlastSeqSrc, arg: GetBoolFnPtr) {
-    if !var.is_null() {
-        (*var).get_is_prot = arg;
-    }
-}
-
-pub unsafe extern "C" fn _blast_seq_src_impl_get_get_supports_partial_fetching(
-    var: *const BlastSeqSrc,
-) -> GetBoolFnPtr {
-    if !var.is_null() {
-        return (*var).get_supports_partial_fetching;
-    } else {
-        return None;
-    }
-}
-
-pub unsafe extern "C" fn _blast_seq_src_impl_set_get_supports_partial_fetching(
-    var: *mut BlastSeqSrc,
-    arg: GetBoolFnPtr,
-) {
-    if !var.is_null() {
-        (*var).get_supports_partial_fetching = arg;
-    }
-}
-
-pub unsafe extern "C" fn _blast_seq_src_impl_get_set_seq_range(var: *const BlastSeqSrc) -> SetSeqRangeFnPtr {
-    if !var.is_null() {
-        return (*var).set_seq_range;
-    } else {
-        return None;
-    }
-}
-
-pub unsafe extern "C" fn _blast_seq_src_impl_set_set_seq_range(var: *mut BlastSeqSrc, arg: SetSeqRangeFnPtr) {
-    if !var.is_null() {
-        (*var).set_seq_range = arg;
-    }
-}
-
-pub unsafe extern "C" fn _blast_seq_src_impl_get_get_sequence(var: *const BlastSeqSrc) -> GetSeqBlkFnPtr {
-    if !var.is_null() {
-        return (*var).get_sequence;
-    } else {
-        return None;
-    }
-}
-
-pub unsafe extern "C" fn _blast_seq_src_impl_set_get_sequence(var: *mut BlastSeqSrc, arg: GetSeqBlkFnPtr) {
-    if !var.is_null() {
-        (*var).get_sequence = arg;
-    }
-}
-
-pub unsafe extern "C" fn _blast_seq_src_impl_get_get_seq_len(var: *const BlastSeqSrc) -> GetInt4FnPtr {
-    if !var.is_null() {
-        return (*var).get_seq_len;
-    } else {
-        return None;
-    }
-}
-
-pub unsafe extern "C" fn _blast_seq_src_impl_set_get_seq_len(var: *mut BlastSeqSrc, arg: GetInt4FnPtr) {
-    if !var.is_null() {
-        (*var).get_seq_len = arg;
-    }
-}
-
-pub unsafe extern "C" fn _blast_seq_src_impl_get_release_sequence(
-    var: *const BlastSeqSrc,
-) -> ReleaseSeqBlkFnPtr {
-    if !var.is_null() {
-        return (*var).release_sequence;
-    } else {
-        return None;
-    }
-}
-
-pub unsafe extern "C" fn _blast_seq_src_impl_set_release_sequence(
-    var: *mut BlastSeqSrc,
-    arg: ReleaseSeqBlkFnPtr,
-) {
-    if !var.is_null() {
-        (*var).release_sequence = arg;
-    }
-}
-
-pub unsafe extern "C" fn _blast_seq_src_impl_get_iter_next(var: *const BlastSeqSrc) -> AdvanceIteratorFnPtr {
-    if !var.is_null() {
-        return (*var).iter_next;
-    } else {
-        return None;
-    }
-}
-
-pub unsafe extern "C" fn _blast_seq_src_impl_set_iter_next(var: *mut BlastSeqSrc, arg: AdvanceIteratorFnPtr) {
-    if !var.is_null() {
-        (*var).iter_next = arg;
-    }
-}
-
-pub unsafe extern "C" fn _blast_seq_src_impl_get_reset_chunk_iterator(
-    var: *const BlastSeqSrc,
-) -> ResetChunkIteratorFnPtr {
-    if !var.is_null() {
-        return (*var).reset_chunk_iterator;
-    } else {
-        return None;
-    }
-}
-
-pub unsafe extern "C" fn _blast_seq_src_impl_set_reset_chunk_iterator(
-    var: *mut BlastSeqSrc,
-    arg: ResetChunkIteratorFnPtr,
-) {
-    if !var.is_null() {
-        (*var).reset_chunk_iterator = arg;
-    }
-}

@@ -671,3 +671,55 @@ fn diagnostics_and_batches() {
         k!(s, blast_hsp_stream_results_batch_array_free(b));
     });
 }
+/// The functions that C makes with macros.
+#[test]
+fn macro_made_functions() {
+    both("members of the sequence source", |s, o| unsafe {
+        let mut src: BlastSeqSrc = std::mem::zeroed();
+        let mut n = 0x1000usize;
+        // Any address will do: nothing is called.
+        macro_rules! member { ($($get:ident $set:ident)*) => { $(
+            n += 16;
+            k!(s, $set(&mut src, std::mem::transmute(n)));
+            k!(s, $set(null_mut(), std::mem::transmute(n)));
+            say!(o, "{} {:x} {:x}", stringify!($get), std::mem::transmute::<_, usize>(k!(s, $get(&src))), std::mem::transmute::<_, usize>(k!(s, $get(null()))));
+        )* } }
+        member!(
+            _blast_seq_src_impl_get_new_fn_ptr _blast_seq_src_impl_set_new_fn_ptr
+            _blast_seq_src_impl_get_delete_fn_ptr _blast_seq_src_impl_set_delete_fn_ptr
+            _blast_seq_src_impl_get_copy_fn_ptr _blast_seq_src_impl_set_copy_fn_ptr
+            _blast_seq_src_impl_get_data_structure _blast_seq_src_impl_set_data_structure
+            _blast_seq_src_impl_get_init_error_str _blast_seq_src_impl_set_init_error_str
+            _blast_seq_src_impl_get_set_number_of_threads _blast_seq_src_impl_set_set_number_of_threads
+            _blast_seq_src_impl_get_get_num_seqs _blast_seq_src_impl_set_get_num_seqs
+            _blast_seq_src_impl_get_get_num_seqs_stats _blast_seq_src_impl_set_get_num_seqs_stats
+            _blast_seq_src_impl_get_get_max_seq_len _blast_seq_src_impl_set_get_max_seq_len
+            _blast_seq_src_impl_get_get_min_seq_len _blast_seq_src_impl_set_get_min_seq_len
+            _blast_seq_src_impl_get_get_avg_seq_len _blast_seq_src_impl_set_get_avg_seq_len
+            _blast_seq_src_impl_get_get_tot_len _blast_seq_src_impl_set_get_tot_len
+            _blast_seq_src_impl_get_get_tot_len_stats _blast_seq_src_impl_set_get_tot_len_stats
+            _blast_seq_src_impl_get_get_name _blast_seq_src_impl_set_get_name
+            _blast_seq_src_impl_get_get_is_prot _blast_seq_src_impl_set_get_is_prot
+            _blast_seq_src_impl_get_get_supports_partial_fetching _blast_seq_src_impl_set_get_supports_partial_fetching
+            _blast_seq_src_impl_get_set_seq_range _blast_seq_src_impl_set_set_seq_range
+            _blast_seq_src_impl_get_get_sequence _blast_seq_src_impl_set_get_sequence
+            _blast_seq_src_impl_get_get_seq_len _blast_seq_src_impl_set_get_seq_len
+            _blast_seq_src_impl_get_release_sequence _blast_seq_src_impl_set_release_sequence
+            _blast_seq_src_impl_get_iter_next _blast_seq_src_impl_set_iter_next
+            _blast_seq_src_impl_get_reset_chunk_iterator _blast_seq_src_impl_set_reset_chunk_iterator
+        );
+        say!(o, "{:x?}", std::mem::transmute::<BlastSeqSrc, [usize; size_of::<BlastSeqSrc>() / 8]>(src));
+    });
+    both("matrix copies", |s, o| unsafe {
+        let mut a: Vec<Vec<i32>> = (0..5).map(|i| (0..7).map(|j| i * 10 + j).collect()).collect();
+        let mut b = vec![vec![-1; 8]; 5];
+        let ptrs = |m: &mut Vec<Vec<i32>>| m.iter_mut().map(|r| r.as_mut_ptr()).collect::<Vec<_>>();
+        k!(s, _psi_copy_matrix_int(ptrs(&mut b).as_mut_ptr(), ptrs(&mut a).as_mut_ptr(), 4, 7));
+        say!(o, "{b:?}");
+        let mut a: Vec<Vec<f64>> = (0..5).map(|i| (0..7).map(|j| (i * 10 + j) as f64 / 3.).collect()).collect();
+        let mut b = vec![vec![-1.; 8]; 5];
+        let ptrs = |m: &mut Vec<Vec<f64>>| m.iter_mut().map(|r| r.as_mut_ptr()).collect::<Vec<_>>();
+        k!(s, _psi_copy_matrix_double(ptrs(&mut b).as_mut_ptr(), ptrs(&mut a).as_mut_ptr(), 5, 6));
+        say!(o, "{b:?}");
+    });
+}

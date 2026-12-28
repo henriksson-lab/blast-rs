@@ -232,7 +232,7 @@ pub unsafe extern "C" fn fill_sfp(
     let mut i: i32;
     let mut j: i32;
     let mut k: i32; /* indices */
-    let mut one_pos_frac: f64; /* 1/matrix length as a double */
+    let one_pos_frac: f64; /* 1/matrix length as a double */
 
     min_score = BLAST_SCORE_MAX;
     max_score = BLAST_SCORE_MIN;

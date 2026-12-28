@@ -21,3 +21,4 @@ ShortRead_IndexedWordFinder | calls | ir_locate is called by the macro IR_LOCATE
 s_CompoHeapIsValid | calls | C compiles its body only in debug builds
 mt_lock_delete | place | from src/connect/ncbi_core.c, which the core links against
 mt_lock_do_internal | place | from src/connect/ncbi_core.c, which the core links against
+BlastScoringOptionsValidate | calls | the C has these two calls behind `if (0 && ...)`, and so has the port; the compiler drops them

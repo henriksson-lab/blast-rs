@@ -5,17 +5,20 @@
   calls      the same project functions are called or referenced
   numbers    the same numeric literals appear (0, 1 and 2 excepted)
   complete   no todo!/unimplemented!/unreachable!, and every callee is ported
-  compared   a test in tests/diff_*.rs runs it against the C original
+  compared   a test in tests/diff_*.rs calls it and the C original directly, or
+             port/compared.txt lists it: tools/trace_all.sh ran the tests with every
+             call traced, and arguments and results were the same bits on both sides.
+             The list holds a hash of each Rust function; once that changes, the entry is void
 
 Accepted differences need a written reason in port/exceptions.txt.
 """
-import collections, csv, glob, os, pickle, re, subprocess, sys
+import collections, csv, glob, hashlib, os, pickle, re, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gen_types as g
 from concurrent.futures import ThreadPoolExecutor
 from cmodel import load, CACHE, CFLAGS, ROOT, ident, rel, text, translation_units
 
-if '--no-test' not in sys.argv:
+if '--no-test' not in sys.argv and '--record' not in sys.argv:
     r = subprocess.run(['cargo', 'test', '--release', '-q'], cwd=ROOT, capture_output=True, text=True)
     if r.returncode:
         sys.exit('comparison tests fail, so nothing counts as ported:\n' + (r.stdout + r.stderr)[-3000:])
@@ -35,6 +38,20 @@ tests = '\n'.join(open(f).read() for f in glob.glob(f'{ROOT}/tests/diff_*.rs'))
 def strip(s):
     """Blank out comments and strings, but keep the "C" of extern "C"."""
     return re.sub(r'/\*.*?\*/|//[^\n]*|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)\'', lambda k: k.group() if k.group() == '"C"' else ' ', s, flags=re.S)
+
+
+def expand(s):
+    """Write out the macros that make whole functions (DEFINE_*, as in C)."""
+    defs = {}
+    for k in reversed(list(re.finditer(r'^macro_rules! (DEFINE_\w+) \{\s*\(([^)]*)\) => \{(.*?)\n    \};\n\}\n', s, re.M | re.S))):
+        defs[k.group(1)] = (re.findall(r'\$(\w+):', k.group(2)), re.sub(r'(?m)^        ', '', k.group(3)))
+        s = s[:k.start()] + s[k.end():]
+    while (k := re.search(r'^(DEFINE_\w+)!\(([^;]*)\);', s, re.M)):
+        ps, b = defs[k.group(1)]
+        args = [x.strip() for x in k.group(2).split(',')]
+        assert len(args) == len(ps), k.group()
+        s = s[:k.start()] + re.sub(r'\$(\w+)', lambda x: args[ps.index(x.group(1))], b) + s[k.end():]
+    return s
 
 
 def body(s, p):
@@ -57,9 +74,11 @@ def numbers(s, macros=()):
 
 MACROS = {'__sfree': 'sfree!'}
 c_macros = {(md, n) for _, md, n, _, _, _ in e.macro_defs}
+raw = 0
 bad, ok, seen, files = [], set(), {}, collections.defaultdict(list)
 for f in glob.glob(f'{ROOT}/src/**/*.rs', recursive=True):
-    s = strip(open(f, encoding='utf-8').read())
+    s = strip(expand(open(f, encoding='utf-8').read()))
+    raw += len(re.findall(r'(?m)^pub unsafe extern "C" fn ', s)) if not f.endswith('/c_compat.rs') else 0
     rf = os.path.relpath(f, ROOT)
     for k in re.finditer(r'\bfn (\w+)\s*(?:<[^(]*>)?\s*\(', s):
         n = k.group(1)
@@ -67,11 +86,28 @@ for f in glob.glob(f'{ROOT}/src/**/*.rs', recursive=True):
         if r:
             seen[r['c_name'] + '@' + rf] = (s, k.start(), rf)
             files[rf].append(n)
+        elif n in exc:
+            raw -= 1                                # accepted by name, with a reason
         elif rf != 'src/c_compat.rs' and n not in exc and (tuple(rf[4:-3].split('/')), n) not in c_macros and s.rfind('impl ', 0, k.start()) <= s.rfind('\n}\n', 0, k.start()):
             bad.append((rf + ':' + n, 'has no C counterpart'))
-raw = sum(len(re.findall(r'(?m)^pub unsafe extern "C" fn ', open(f, encoding='utf-8').read())) for f in glob.glob(f'{ROOT}/src/**/*.rs', recursive=True))
 if raw != len(seen) and not bad:
     sys.exit(f'checker lost track: {raw} functions in src/, {len(seen)} matched to C')
+
+
+def digest(key):
+    s_, p_, _ = seen[key]
+    return hashlib.sha256(re.sub(r'\s+', ' ', s_[p_:s_.index('{', p_)] + body(s_, p_)).encode()).hexdigest()[:16]
+
+
+if '--record' in sys.argv:                          # names of traced functions on standard input
+    traced = set(sys.stdin.read().split())
+    keys = sorted(k for k in seen if rows[k]['c_name'] in traced)
+    with open(f'{ROOT}/port/compared.txt', 'w') as out:
+        out.write('# Functions whose calls were identical in traced tests, and a hash of the Rust code. Written by tools/trace_all.sh.\n')
+        out.writelines(f'{k} {digest(k)}\n' for k in keys)
+    print(f'{len(keys)} functions recorded')
+    sys.exit()
+record = dict(l.split() for l in open(f'{ROOT}/port/compared.txt') if not l.startswith('#')) if os.path.exists(f'{ROOT}/port/compared.txt') else {}
 active = collections.defaultdict(set)               # source lines that reach the compiler
 
 
@@ -148,8 +184,8 @@ for key, (s, p, rf) in seen.items():
             why.append(('numbers', f'only in C {sorted(lost)}, only in Rust {sorted(extra)}'))
     if re.search(r'\b(todo|unimplemented|unreachable)!', b):
         why.append(('complete', 'placeholder macro'))
-    if not re.search(rf'__{cn}\b', tests):
-        why.append(('compared', 'no comparison test names it'))
+    if record.get(key) != digest(key) and not re.search(rf'__{cn}\b|\bk!\(\w+, {n}\(', tests) and not (cn.startswith('_BlastSeqSrcImpl_') and re.search(rf'(?m)\b{n}\b', tests)):
+        why.append(('compared', 'changed since the traced comparison' if key in record else 'no test compares it'))
     why = [w for w in why if w[0] not in exc[cn]]
     if why:
         bad += [(cn, f'{a}: {b_}') for a, b_ in why]

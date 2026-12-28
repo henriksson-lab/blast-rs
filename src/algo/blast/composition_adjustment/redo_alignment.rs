@@ -367,7 +367,7 @@ pub unsafe extern "C" fn blast_compo_alignments_free(
         /* Save the value of align->next, because align is to be deleted. */
         let align_next: *mut BlastCompo_Alignment = (*align).next;
 
-        if free_context != None && !(*align).context.is_null() {
+        if free_context.is_some() && !(*align).context.is_null() {
             (free_context.unwrap_unchecked())((*align).context);
         }
         free(align.cast());

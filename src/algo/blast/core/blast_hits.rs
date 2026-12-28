@@ -569,8 +569,8 @@ pub unsafe extern "C" fn s_hspphi_get_evalue(
     query_info: *const BlastQueryInfo,
     pattern_blk: *const SPHIPatternSearchBlk,
 ) {
-    let mut param_c: f64;
-    let mut lambda: f64;
+    let param_c: f64;
+    let lambda: f64;
 
     debug_assert!(!query_info.is_null() && !hsp.is_null() && !sbp.is_null() && !pattern_blk.is_null());
 
@@ -2437,7 +2437,7 @@ pub unsafe extern "C" fn blast_hsp_list_get_bit_scores(
     sbp: *const BlastScoreBlk,
 ) -> i16 {
     let mut hsp: *mut BlastHSP;
-    let mut kbp: *mut *mut Blast_KarlinBlk;
+    let kbp: *mut *mut Blast_KarlinBlk;
     let mut index: i32;
 
     if hsp_list.is_null() {
@@ -2468,8 +2468,8 @@ pub unsafe extern "C" fn blast_hsp_list_phi_get_bit_scores(
 ) {
     let mut index: i32;
 
-    let mut lambda: f64;
-    let mut log_c: f64;
+    let lambda: f64;
+    let log_c: f64;
 
     debug_assert!(!sbp.is_null() && !(*sbp).kbp_gap.is_null() && !(*(*sbp).kbp_gap.add(0)).is_null());
 

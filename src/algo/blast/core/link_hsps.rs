@@ -454,14 +454,14 @@ pub unsafe extern "C" fn s_blast_even_gap_link_hs_ps(
     let mut hp_frame_start: *mut *mut LinkHSPStruct;
     let mut hp_start: *mut LinkHSPStruct = null_mut();
     let mut hsp: *mut BlastHSP;
-    let mut hsp_array: *mut *mut BlastHSP;
-    let mut kbp: *mut *mut Blast_KarlinBlk;
+    let hsp_array: *mut *mut BlastHSP;
+    let kbp: *mut *mut Blast_KarlinBlk;
     let mut maxscore: i32;
     let mut cutoff: [i32; 2] = [0; 2];
     let mut linked_set: Boolean;
-    let mut ignore_small_gaps: Boolean;
-    let mut gap_decay_rate: f64;
-    let mut gap_prob: f64;
+    let ignore_small_gaps: Boolean;
+    let gap_decay_rate: f64;
+    let gap_prob: f64;
     let mut prob: [f64; 2] = [0.0; 2];
     let mut index: i32;
     let mut index1: i32;
@@ -469,12 +469,12 @@ pub unsafe extern "C" fn s_blast_even_gap_link_hs_ps(
     let mut frame_index: i32;
     let mut ordering_method: ELinkOrderingMethod;
     let mut num_query_frames: i32;
-    let mut num_subject_frames: i32;
+    let num_subject_frames: i32;
     let mut hp_frame_number: *mut i32;
-    let mut window_size: i32;
-    let mut trim_size: i32;
+    let window_size: i32;
+    let trim_size: i32;
     let mut number_of_hsps: i32;
-    let mut total_number_of_hsps: i32;
+    let total_number_of_hsps: i32;
     let mut query_length: i32;
     let mut length_adjustment: i32;
     let subject_length_orig: i32 = subject_length;
@@ -486,7 +486,7 @@ pub unsafe extern "C" fn s_blast_even_gap_link_hs_ps(
     let mut first_pass: i32;
     let mut use_current_max: i32;
     let mut lh_helper: *mut LinkHelpStruct = null_mut();
-    let mut lh_helper_size: i32;
+    let lh_helper_size: i32;
     let mut query_context: i32; /* AM: to support query concatenation. */
     let k_translated_query: Boolean = blast_query_is_translated(program_number);
     let mut link_hsp_array: *mut *mut LinkHSPStruct;
@@ -604,8 +604,8 @@ pub unsafe extern "C" fn s_blast_even_gap_link_hs_ps(
     /* This is used to break out of H2 loop early */
     index = 0;
     while index < number_of_hsps {
-        let mut q_length: i32;
-        let mut s_length: i32;
+        let q_length: i32;
+        let s_length: i32;
         h = *link_hsp_array.offset(index as isize);
         hsp = (*h).hsp;
         q_length = ((*hsp).query.end - (*hsp).query.offset) / 4;
@@ -798,13 +798,13 @@ pub unsafe extern "C" fn s_blast_even_gap_link_hs_ps(
                             /* for (H2=H->prev; H2!=NULL; H2=H2->prev,H2_index--) */
                             h2_index = h_index - 1;
                             while h2_index > 1 {
-                                let mut b1: i32;
-                                let mut b2: i32;
-                                let mut b4: i32;
-                                let mut b5: i32;
-                                let mut q_off_t: i32;
-                                let mut s_off_t: i32;
-                                let mut sum: i32;
+                                let b1: i32;
+                                let b2: i32;
+                                let b4: i32;
+                                let b5: i32;
+                                let q_off_t: i32;
+                                let s_off_t: i32;
+                                let sum: i32;
 
                                 /* s_frame = lh_helper[H2_index].s_frame; */
                                 q_off_t = (*lh_helper.offset(h2_index as isize)).q_off_trim;
@@ -921,13 +921,13 @@ pub unsafe extern "C" fn s_blast_even_gap_link_hs_ps(
                         /* for (H2=H->prev; H2!=NULL; H2=H2->prev,H2_index--) */
                         h2_index = h_index - 1;
                         while h2_index > 1 {
-                            let mut b0: i32;
-                            let mut b1: i32;
-                            let mut b2: i32;
-                            let mut q_off_t: i32;
-                            let mut s_off_t: i32;
-                            let mut sum: i32;
-                            let mut next_larger: i32;
+                            let b0: i32;
+                            let b1: i32;
+                            let b2: i32;
+                            let q_off_t: i32;
+                            let s_off_t: i32;
+                            let sum: i32;
+                            let next_larger: i32;
                             let h2_helper: *mut LinkHelpStruct = lh_helper.offset(h2_index as isize);
                             sum = (*h2_helper).sum[index as usize];
                             next_larger = (*h2_helper).next_larger;

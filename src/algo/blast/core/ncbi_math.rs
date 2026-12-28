@@ -101,7 +101,7 @@ pub unsafe extern "C" fn s_log_derivative(order: i32, u: *mut f64) -> f64 {
     let mut i: i32;
     let mut y: [f64; (LOGDERIV_ORDER_MAX + 1) as usize] = [0.0; (LOGDERIV_ORDER_MAX + 1) as usize];
     let mut value: f64;
-    let mut tmp: f64;
+    let tmp: f64;
 
     if order < 0 || order > LOGDERIV_ORDER_MAX {
         return HUGE_VAL;
@@ -173,8 +173,8 @@ pub static _default_gamma_coef: [f64; 11] = [
 ///          Accuracy is to 10 digits for x >= 1
 pub unsafe extern "C" fn s_general_ln_gamma(x: f64, order: i32) -> f64 {
     let mut i: i32;
-    let mut xx: f64;
-    let mut tx: f64;
+    let xx: f64;
+    let tx: f64;
     let mut y: [f64; (POLYGAMMA_ORDER_MAX + 1) as usize] = [0.0; (POLYGAMMA_ORDER_MAX + 1) as usize];
     let mut tmp: f64;
     let mut value: f64;
@@ -385,7 +385,7 @@ pub unsafe extern "C" fn blast_romberg_integrate(
     let mut npts: i32;
     let mut n: c_long; /* 4^(error order in romb[i]) */
     let mut epsit_cnt: i32 = 0;
-    let mut epsck: i32;
+    let epsck: i32;
     let mut y: f64;
     let mut x: f64;
     let mut sum: f64;

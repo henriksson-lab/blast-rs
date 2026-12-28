@@ -549,7 +549,7 @@ pub unsafe extern "C" fn blast_initial_word_parameters_update(
     subj_length: u32,
     parameters: *mut BlastInitialWordParameters,
 ) -> i16 {
-    let mut kbp_array: *mut *mut Blast_KarlinBlk;
+    let kbp_array: *mut *mut Blast_KarlinBlk;
     let mut gapped_calculation: Boolean = TRUE;
     let mut gap_decay_rate: f64 = 0.0;
     let mut cutoff_min: i32 = INT4_MAX;
@@ -963,10 +963,10 @@ pub unsafe extern "C" fn s_get_estimated_phi_expect(
     sbp: *const BlastScoreBlk,
     eff_num_patterns: i32,
 ) -> f64 {
-    let mut param_c: f64;
-    let mut lambda: f64;
-    let mut evalue: f64;
-    let mut pattern_space: i64;
+    let param_c: f64;
+    let lambda: f64;
+    let evalue: f64;
+    let pattern_space: i64;
 
     param_c = (**(*sbp).kbp.add(0)).param_c;
     lambda = (**(*sbp).kbp.add(0)).lambda;

@@ -543,7 +543,7 @@ pub unsafe extern "C" fn s_compute_num_identities(
 /// (@sa calc_lambda_type).
 pub unsafe extern "C" fn s_calc_lambda(probs: *mut f64, min_score: i32, max_score: i32, lambda0: f64) -> f64 {
     let mut i: i32; /* loop index */
-    let mut score_range: i32; /* range of possible scores */
+    let score_range: i32; /* range of possible scores */
     let mut avg: f64; /* expected score of aligning two characters */
     let mut freq: Blast_ScoreFreq = core::mem::zeroed(); /* score frequency data */
 

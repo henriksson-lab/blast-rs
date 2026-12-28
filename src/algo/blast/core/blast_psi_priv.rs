@@ -310,63 +310,34 @@ pub unsafe extern "C" fn _psi_deallocate_matrix(
     null_mut()
 }
 
-/// Copies src matrix into dest matrix, both of which must be int matrices with
+/// Copies src matrix into dest matrix, both of which must be matrices of this type with
 /// dimensions ncols by nrows
 /// @param dest Destination matrix           [out]
 /// @param src Source matrix                 [in]
 /// @param ncols Number of columns to copy   [in]
 /// @param nrows Number of rows to copy      [in]
-pub unsafe extern "C" fn _psi_copy_matrix_int(
-    dest: *mut *mut i32,
-    src: *mut *mut i32,
-    ncols: u32,
-    nrows: u32,
-) {
-    let mut i: u32 = 0;
-
-    let mut j: u32 = 0;
-
-    debug_assert!(!dest.is_null());
-
-    debug_assert!(!src.is_null());
-
-    i = 0;
-    while i < ncols {
-        j = 0;
-        while j < nrows {
-            *(*dest.add(i as usize)).add(j as usize) = *(*src.add(i as usize)).add(j as usize);
-            j += 1;
+macro_rules! DEFINE_COPY_MATRIX_FUNCTION {
+    ($type:ty, $name:ident) => {
+        pub unsafe extern "C" fn $name(dest: *mut *mut $type, src: *mut *mut $type, ncols: u32, nrows: u32) {
+            let mut i: u32 = 0;
+            let mut j: u32 = 0;
+            debug_assert!(!dest.is_null());
+            debug_assert!(!src.is_null());
+            i = 0;
+            while i < ncols {
+                j = 0;
+                while j < nrows {
+                    *(*dest.add(i as usize)).add(j as usize) = *(*src.add(i as usize)).add(j as usize);
+                    j += 1;
+                }
+                i += 1;
+            }
         }
-        i += 1;
-    }
+    };
 }
 
-/// Copies src matrix into dest matrix, both of which must be double matrices
-/// with dimensions ncols by nrows
-/// @param dest Destination matrix           [out]
-/// @param src Source matrix                 [in]
-/// @param ncols Number of columns to copy   [in]
-/// @param nrows Number of rows to copy      [in]
-pub unsafe extern "C" fn _psi_copy_matrix_double(
-    dest: *mut *mut f64,
-    src: *mut *mut f64,
-    ncols: u32,
-    nrows: u32,
-) {
-    let mut i: u32 = 0;
-    let mut j: u32 = 0;
-    debug_assert!(!dest.is_null());
-    debug_assert!(!src.is_null());
-    i = 0;
-    while i < ncols {
-        j = 0;
-        while j < nrows {
-            *(*dest.add(i as usize)).add(j as usize) = *(*src.add(i as usize)).add(j as usize);
-            j += 1;
-        }
-        i += 1;
-    }
-}
+DEFINE_COPY_MATRIX_FUNCTION!(i32, _psi_copy_matrix_int);
+DEFINE_COPY_MATRIX_FUNCTION!(f64, _psi_copy_matrix_double);
 
 /// /
 pub unsafe extern "C" fn _psi_packed_msa_new(msa: *const PSIMsa) -> *mut _PSIPackedMsa {
@@ -2179,7 +2150,7 @@ pub unsafe extern "C" fn _psi_compute_freq_ratios(
     while p < (*(*msa).dimensions).query_length {
         let mut column_counts: f64 = 0.0; /*column-specific pseudocounts*/
         let mut observations: f64 = 0.0;
-        let mut pseudo_weight: f64; /*multiplier for pseudocounts term*/
+        let pseudo_weight: f64; /*multiplier for pseudocounts term*/
         if (*(*(*msa).cell.add(kQueryIndex as usize)).add(p as usize)).letter() as i32 != k_x_residue as i32 {
             observations = s_effective_observations(
                 aligned_blocks,
@@ -2322,7 +2293,7 @@ pub unsafe extern "C" fn _psi_compute_freq_ratios_from_c_ds(
     while p < (*(*cd_msa).dimensions).query_length {
         let mut column_counts: f64 = 0.0; /*column-specific pseudocounts*/
         let mut observations: f64 = 0.0;
-        let mut pseudo_weight: f64; /*multiplier for pseudocounts term*/
+        let pseudo_weight: f64; /*multiplier for pseudocounts term*/
 
         if *(*cd_msa).query.add(p as usize) != k_x_residue {
             /* observations will be used as alpha in equation 2 in the 2001

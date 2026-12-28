@@ -403,7 +403,7 @@ pub unsafe extern "C" fn blast_traceback_from_hsp_list(
             let mut start_shift: i32 = 0;
             let mut adjusted_s_length: i32;
             let mut adjusted_subject: *const u8;
-            let mut cutoff: i32;
+            let cutoff: i32;
             let mut delete_hsp: Boolean = FALSE;
 
             if k_translate_subject != 0 {

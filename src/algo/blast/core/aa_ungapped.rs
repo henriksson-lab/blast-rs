@@ -594,9 +594,8 @@ pub unsafe extern "C" fn s_blast_rps_word_finder_one_hit(
             while j < hits {
                 let query_offset: u32 = (*offset_pairs.offset(j as isize)).qs_offsets.q_off;
                 let subject_offset: u32 = (*offset_pairs.offset(j as isize)).qs_offsets.s_off;
-                diag_coord = (subject_offset - query_offset & diag_mask as u32) as i32;
-                diff = (subject_offset
-                    - ((*diag_array.offset(diag_coord as isize)).last_hit() - diag_offset) as u32)
+                diag_coord = (subject_offset.wrapping_sub(query_offset) & diag_mask as u32) as i32;
+                diff = (subject_offset.wrapping_sub(((*diag_array.offset(diag_coord as isize)).last_hit() - diag_offset) as u32))
                     as i32;
 
                 /* do an extension, but only if we have not already extended
