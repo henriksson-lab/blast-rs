@@ -452,6 +452,15 @@ fn best_hits_of_profiles() {
                 for b in best { let mut p = b; while !p.is_null() { let x = &*p; say!(o, "{} {} {} {}", x.sid, x.begin, x.end, x.len); show_hsp(o, x.hsp); p = x.next } say!(o, "-") }
             } }
         }
+        // Results that exist already are taken over.
+        let t = setup(s, eBlastTypeBlastp, 2, 300);
+        let mut p = BlastHSPBestHitParams { program: eBlastTypeBlastp, prelim_hitlist_size: 500, hsp_num_max: 100, overhang: 0.1, score_edge: 0.1 };
+        let (mut best, mut num, mut max) = ([null_mut::<LinkedHSP_BH>(); 2], [0; 2], [0; 2]);
+        let mut d = BlastHSPBestHitData { params: &mut p, query_info: t.info, best_list: best.as_mut_ptr(), num_hsps: num.as_mut_ptr(), max_hsps: max.as_mut_ptr() };
+        let r = results(s, 61, 2, 1, 20, 100);
+        for q in 0..2 { say!(o, "{}", k!(s, s_import_from_hitlist(q, &mut d, *(*r).hitlist_array.add(q as usize)))) }
+        say!(o, "{num:?} {max:?}");
+        for b in best { let mut p = b; while !p.is_null() { let x = &*p; say!(o, "{} {} {} {}", x.sid, x.begin, x.end, x.len); show_hsp(o, x.hsp); p = x.next } say!(o, "-") }
         let t = setup(s, eBlastTypeBlastp, 2, 300);
         let b = BlastHSPBestHitOptions { overhang: 0.1, score_edge: 0.2 };
         say!(o, "{}", k!(s, blast_hsp_best_hit_params_free(k!(s, blast_hsp_best_hit_params_new(t.x.hit, &b, 0, 1)))).is_null());
@@ -489,6 +498,8 @@ fn jumper_extensions() {
             let left = (t.len() / 4 * 4 - 1) as i32;
             (a, b, id) = (0, 0, 0);
             say!(o, "{}", k!(s, jumper_extend_left_compressed(qp, packed.as_ptr(), ql - 1, left, 1, -4, -4, -4, mism, win, table.as_mut_ptr(), &mut a, &mut b, &mut id)));
+            // Nothing found: C subtracts a null pointer and returns part of an address.
+            if a.abs() > 1000 { a = -1 }
             say!(o, "{a} {b} {id}");
             for right in [true, false] {
                 let e = k!(s, jumper_prelim_edit_block_new(200));
@@ -531,5 +542,42 @@ fn word_counts() {
         for max in [2, 5] { say!(o, "{}", k!(s, s_scan_subject_for_word_counts(src, &mut lt, counts.as_mut_ptr(), max))); say!(o, "{:?}", words.iter().map(|&w| counts[w / 2]).filter(|&c| c > 0).collect::<Vec<_>>()) }
         say!(o, "{}", k!(s, s_scan_subject_for_word_counts(null_mut(), &mut lt, counts.as_mut_ptr(), 3)));
         k!(s, blast_seq_src_free(src));
+    });
+}
+/// BlastChooseNucleotideScanSubject lacks an `else`, so no search ever gets this scanner; here it is called directly.
+#[test]
+fn unreachable_scanner() {
+    use blast_rs::algo::blast::core::{blast_nascan::*, lookup_wrap::*};
+    both("words of 9, every position", |s, o| unsafe {
+        let mut g = Rng(90);
+        let mut t = setup(s, eBlastTypeBlastn, 1, 14000);
+        t.x.blastn().lookup(false, 0., 9);
+        let (mut segs, mut mask, mut sbp, mut lut, mut msg) = (null_mut(), null_mut(), null_mut(), null_mut::<LookupTableWrap>(), null_mut());
+        libc::free((*t.x.qsup).filter_string.cast());
+        (*t.x.qsup).filter_string = libc::strdup(c"F".as_ptr());
+        say!(o, "{}", k!(s, blast_main_set_up(eBlastTypeBlastn, t.x.qsup, t.x.score, t.blk, t.info, 1.0, &mut segs, &mut mask, &mut sbp, &mut msg, None)));
+        say!(o, "{}", k!(s, lookup_table_wrap_init(t.blk, t.x.lut, t.x.qsup, segs, sbp, &mut lut, null(), &mut msg, null_mut())));
+        let m = &mut *(*lut).lut.cast::<BlastMBLookupTable>();
+        say!(o, "{} {} {} {}", (*lut).lut_type, m.lut_word_length, m.scan_step, m.longest_chain);
+        k!(s, blast_choose_nucleotide_scan_subject(lut));
+        let any = if let Side::C = s { blast_oracle::generated::oracle_blast_nascan__s_MBScanSubject_Any } else { s_mb_scan_subject_any as *const () as *const c_void };
+        assert!(std::ptr::eq(m.scansub_callback, any));
+        let packed: Vec<u8> = (0..600).map(|_| g.below(256) as u8).collect();
+        let mut b: BLAST_SequenceBlk = std::mem::zeroed();
+        (b.sequence, b.length) = (packed.as_ptr().cast_mut(), 2360);
+        let mut total = 0;
+        for n in 0..200 {
+            let start = g.range(0, 2300);
+            let mut range = [start, g.range(start, 2351)];
+            let max = m.longest_chain + if n % 2 == 0 { 5000 } else { g.range(0, 50) };
+            let mut v = vec![BlastOffsetPair { qs_offsets: BlastOffsetPair_qs_offsets { q_off: 7, s_off: 7 } }; (max + m.longest_chain + 9) as usize];
+            loop {
+                let k = k!(s, s_mb_scan_subject_9_1(lut, &b, v.as_mut_ptr(), max, range.as_mut_ptr()));
+                say!(o, "{k} {range:?} {:?}", v[..k as usize].iter().map(|p| (p.qs_offsets.q_off, p.qs_offsets.s_off)).collect::<Vec<_>>());
+                total += k;
+                if k == 0 || range[0] > range[1] { break }
+            }
+        }
+        assert!(total > 1000);
     });
 }

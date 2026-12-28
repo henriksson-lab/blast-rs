@@ -80,6 +80,8 @@ fn long_masked_query() {
         s.filter = "F";
         s.lower = Some((1000, 40999));
         check(&format!("{name}, masked"), &s, 5);
+        s.filter = "m";                                  // masked for the lookup table only
+        check(&format!("{name}, soft masked"), &s, 5);
     }
 }
 #[test]
