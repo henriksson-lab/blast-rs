@@ -63,6 +63,10 @@ pub unsafe fn profile(side: Side, q: &[u8], seed: u64, rows: usize, from: From, 
             let msa = f!(side, blast_psi::psi_msa_new, oracle_blast_psi__PSIMsaNew, (_))(&dims);
             for (k, r) in al.iter().enumerate() { for (i, &(c, a)) in r.iter().enumerate() { *(*(*msa).data.add(k)).add(i) = PSIMsaCell { letter: c, is_aligned: a as u8 } } }
             let st = f!(side, blast_psi::psi_create_pssm_with_diagnostics, oracle_blast_psi__PSICreatePssmWithDiagnostics, (_, _, _, _, _, _))(msa, opt, sbp, req, &mut m, &mut d);
+            let mut again: *mut PSIMatrix = null_mut();
+            writeln!(o, "pssm alone {}", k!(side, psi_create_pssm(msa, opt, sbp, &mut again))).unwrap();
+            for i in 0..n { for j in 0..aa { assert_eq!(*(*(*again).pssm.add(i)).add(j), *(*(*m).pssm.add(i)).add(j)) } }
+            k!(side, psi_matrix_free(again));
             f!(side, blast_psi::psi_msa_free, oracle_blast_psi__PSIMsaFree, (_))(msa);
             st
         };

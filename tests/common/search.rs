@@ -153,6 +153,25 @@ pub unsafe fn source(side: Side, db: *mut Db) -> *mut BlastSeqSrc {
     unsafe { f!(side, blast_seqsrc::blast_seq_src_new, oracle_blast_seqsrc__BlastSeqSrcNew, (_))(&info) }
 }
 
+thread_local! { static INDEX: std::cell::RefCell<(Vec<u8>, Vec<Vec<u8>>, Side, bool)> = const { std::cell::RefCell::new((vec![], vec![], Side::C, false)) }; }
+/// Every fourth sequence counts as outside the index (eNotIndexed).
+unsafe extern "C" fn index_check(oid: i32, last: *mut i32) -> i32 { unsafe { *last = 0; if oid % 4 == 3 { 2 } else { 1 } } }
+unsafe extern "C" fn index_end(_last: i32) {}
+unsafe extern "C" fn index_seeds(oid: i32, _chunk: i32, list: *mut blast_extend::BlastInitHitList) -> std::ffi::c_ulong {
+    INDEX.with(|i| unsafe {
+        let (q, db, side, once) = &*i.borrow();
+        let s = &db[oid as usize];
+        let mut at = std::collections::HashMap::<&[u8], Vec<usize>>::new();
+        for (k, w) in q.windows(16).enumerate() { if w.iter().all(|&c| c < 4) { at.entry(w).or_default().push(k) } }
+        for (k, w) in s.windows(16).enumerate() { for &a in at.get(w).into_iter().flatten() {
+            // For reads one seed on a byte edge for each stretch.
+            if *once && (k % 4 != 0 || k >= 4 && a >= 4 && q.get(a - 4..a) == Some(&s[k - 4..k])) { continue }
+            f!(*side, blast_extend::blast_save_initial_hit, oracle_blast_extend__BLAST_SaveInitialHit, (_, _, _, _))(list, a as i32, k as i32, null_mut());
+        } }
+        16
+    })
+}
+
 /// malloc'ed copy with sentinels at both ends; the core frees it.
 pub unsafe fn buffer(s: &[u8], edge: u8) -> *mut u8 {
     unsafe {
@@ -169,9 +188,16 @@ pub struct Opts {
     pub score: *mut BlastScoringOptions, pub eff: *mut BlastEffectiveLengthsOptions, pub psi: *mut PSIBlastOptions, pub db: *mut BlastDatabaseOptions, pub side: Side, pub program: EBlastProgramType,
 }
 #[derive(Clone)]
-pub struct Spec { pub program: EBlastProgramType, pub queries: Vec<Vec<u8>>, pub db: Vec<Vec<u8>>, pub filter: &'static str, pub tune: fn(&mut Opts), pub from: From, pub source: Source }
+pub struct Spec { pub program: EBlastProgramType, pub queries: Vec<Vec<u8>>, pub db: Vec<Vec<u8>>, pub filter: &'static str, pub tune: fn(&mut Opts), pub from: From, pub source: Source, pub steps: Steps,
+    /// lower-case stretch in every context
+    pub lower: Option<(i32, i32)> }
+/// How the engine is called.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Steps { Full, /// preliminary search and traceback as separate calls, as the C++ layer does
+    Two, /// seeds from a database index, here found by comparing all 16-mers
+    Index }
 impl Spec {
-    pub fn new(program: EBlastProgramType, queries: Vec<Vec<u8>>, db: Vec<Vec<u8>>, filter: &'static str, tune: fn(&mut Opts)) -> Self { Spec { program, queries, db, filter, tune, from: From::Msa, source: Source::Plain } }
+    pub fn new(program: EBlastProgramType, queries: Vec<Vec<u8>>, db: Vec<Vec<u8>>, filter: &'static str, tune: fn(&mut Opts)) -> Self { Spec { program, queries, db, filter, tune, from: From::Msa, source: Source::Plain, steps: Steps::Full, lower: None } }
 }
 
 const GENCODE1: &str = "FFLLSSSSYY**CC*WLLLLPPPPHHQQRRRRIIIMTTTTNNKKSSRRVVVVAAAADDEEGGGG";
@@ -292,6 +318,11 @@ pub fn search(side: Side, spec: &Spec) -> String {
         let mut db = Db { seqs: spec.db.clone(), protein: p & 2 != 0, side, source: spec.source };
         let src = source(side, &mut db);
         let (blk, info) = setup_queries(side, p, &spec.queries);
+        if let Some((a, b)) = spec.lower {
+            let m = k!(side, blast_mask_loc_new((*info).last_context + 1));
+            for i in 0..(*m).total_size as usize { k!(side, blast_seq_loc_new((*m).seqloc_array.add(i), a, b)); }
+            ((*blk).lcase_mask, (*blk).lcase_mask_allocated) = (m, 1);
+        }
         let mapping = p == eBlastTypeMapping;
         if mapping && (*x.hit).paired != 0 {
             for i in 0..=(*info).last_context as usize { (*(*info).contexts.add(i)).segment_flags = if i / 2 % 2 == 0 { eFirstSegment } else { eLastSegment } as i32 }
@@ -325,6 +356,12 @@ pub fn search(side: Side, spec: &Spec) -> String {
                 let i = &*(*info).pattern_info;
                 writeln!(o, "pattern {st} {} {}", i.num_patterns, hex(i.probability)).unwrap();
                 for k in 0..i.num_patterns as usize { writeln!(o, "  at {} {}", (*i.occurrences.add(k)).offset, (*i.occurrences.add(k)).length).unwrap() }
+            }
+            if spec.steps == Steps::Index {
+                (*lut).check_index_oid = index_check as *mut c_void;
+                (*lut).read_indexed_db = index_seeds as *mut c_void;
+                (*lut).end_search_indication = index_end as *mut c_void;
+                INDEX.with(|i| *i.borrow_mut() = (std::slice::from_raw_parts((*blk).sequence, (*blk).length as usize).to_vec(), spec.db.clone(), side, mapping));
             }
             let gapped = (*x.score).gapped_calculation;
             let filt = (*x.hit).hsp_filt_opt;
@@ -366,6 +403,12 @@ pub fn search(side: Side, spec: &Spec) -> String {
                     p, blk, info, src, x.score, sbp, lut, x.word, x.ext, x.hit, x.eff, x.psi, x.db, stream, diag);
                 f!(side, blast_hspstream::blast_hsp_stream_mapping_close, oracle_blast_hspstream__BlastHSPStreamMappingClose, (_, _))(stream, map);
                 st
+            } else if spec.steps == Steps::Two {
+                let a = f!(side, blast_engine::blast_run_preliminary_search, oracle_blast_engine__Blast_RunPreliminarySearch, (_, _, _, _, _, _, _, _, _, _, _, _, _, _, _))(
+                    p, blk, info, src, x.score, sbp, lut, x.word, x.ext, x.hit, x.eff, x.psi, x.db, stream, diag);
+                writeln!(o, "preliminary {a}").unwrap();
+                f!(side, blast_traceback::blast_run_traceback_search, oracle_blast_traceback__Blast_RunTracebackSearch, (_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _))(
+                    p, blk, info, src, x.score, x.ext, x.hit, x.eff, x.db, x.psi, sbp, stream, rps_info, null_mut(), &mut res, 1)
             } else { f!(side, blast_engine::blast_run_full_search, oracle_blast_engine__Blast_RunFullSearch, (_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _))(
                 p, blk, info, src, sbp, x.score, lut, x.word, x.ext, x.hit, x.eff, x.psi, x.db, stream, rps_info, diag, &mut res, None, null_mut()) as i16 };
             writeln!(o, "search {st}").unwrap();

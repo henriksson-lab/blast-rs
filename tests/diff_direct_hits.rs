@@ -1,0 +1,535 @@
+//! Direct comparisons of functions on alignments that no search reaches: lists and streams of
+//! hits, query chunks, chains of mapped reads, ungapped jumper extensions, word counting.
+#[macro_use]
+mod common;
+use blast_rs::algo::blast::core::{blast_def::*, blast_encoding::*, blast_hits::*, blast_hspfilter::*, blast_itree::*, blast_nalookup::*, blast_options::*, blast_program::*, blast_query_info::*, blast_stat::*, gapinfo::*, hspfilter_besthit::*, hspfilter_mapper::*, jumper::*, spliced_hits::*, split_query::*};
+use common::{Rng, search::*};
+use std::ffi::c_void;
+use std::fmt::Write;
+use std::ptr::{null, null_mut};
+
+#[track_caller]
+fn both(name: &str, f: impl Fn(Side, &mut String)) {
+    let run = |s: Side| { let mut o = String::new(); f(s, &mut o); o };
+    let (c, r) = common::traced(name, || run(Side::C), || run(Side::Rust));
+    for (i, (a, b)) in c.lines().zip(r.lines()).enumerate() { assert_eq!(a, b, "{name}: line {i}") }
+    assert_eq!(c.len(), r.len(), "{name}");
+    assert!(!c.is_empty(), "{name}: nothing compared");
+}
+macro_rules! say { ($o:expr, $($t:tt)*) => { writeln!($o, $($t)*).unwrap() } }
+
+/// An alignment without gaps.
+unsafe fn hit(s: Side, context: i32, score: i32, q: i32, t: i32, len: i32, evalue: f64) -> *mut BlastHSP {
+    unsafe {
+        let h = k!(s, blast_hsp_new());
+        (*h).context = context; (*h).score = score; (*h).evalue = evalue; (*h).num = 1;
+        (*h).query = BlastSeg { frame: 0, offset: q, end: q + len, gapped_start: q + len / 2 };
+        (*h).subject = BlastSeg { frame: 0, offset: t, end: t + len, gapped_start: t + len / 2 };
+        h
+    }
+}
+unsafe fn list(s: Side, oid: i32, query: i32, hits: &[*mut BlastHSP]) -> *mut BlastHSPList {
+    unsafe {
+        let l = k!(s, blast_hsp_list_new(0));
+        (*l).oid = oid; (*l).query_index = query;
+        for &h in hits { k!(s, blast_hsp_list_save_hsp(l, h)); }
+        (*l).best_evalue = hits.iter().map(|&h| (*h).evalue).fold(f64::INFINITY, f64::min);
+        l
+    }
+}
+unsafe fn show_list(o: &mut String, l: *mut BlastHSPList) {
+    unsafe {
+        if l.is_null() { say!(o, "no list"); return }
+        say!(o, "oid {} query {} n {} best {}", (*l).oid, (*l).query_index, (*l).hspcnt, hex((*l).best_evalue));
+        for i in 0..(*l).hspcnt as usize { show_hsp(o, *(*l).hsp_array.add(i)) }
+    }
+}
+/// Hits of `queries` queries (`contexts` each) to many sequences, ties included.
+unsafe fn results(s: Side, seed: u64, queries: i32, contexts: i32, subjects: i32, size: i32) -> *mut BlastHSPResults {
+    let mut g = Rng(seed);
+    unsafe {
+        let r = k!(s, blast_hsp_results_new(queries));
+        for q in 0..queries { for oid in 0..subjects {
+            let v = some_hits(s, &mut g, q, contexts);
+            if v.is_empty() { continue }
+            k!(s, blast_hsp_results_insert_hsp_list(r, list(s, oid, q, &v), size));
+        } }
+        r
+    }
+}
+unsafe fn some_hits(s: Side, g: &mut Rng, q: i32, contexts: i32) -> Vec<*mut BlastHSP> {
+    (0..g.range(0, 7)).map(|_| { let score = g.range(30, 60); let (c, a, b, n) = (g.range(0, contexts - 1), g.range(0, 200), g.range(0, 300), g.range(10, 90)); unsafe { hit(s, q * contexts + c, score, a, b, n, 10f64.powi(5 - score / 3)) } }).collect()
+}
+struct Setup { x: Opts, info: *mut BlastQueryInfo, blk: *mut BLAST_SequenceBlk }
+unsafe fn setup(s: Side, p: EBlastProgramType, queries: usize, len: usize) -> Setup {
+    unsafe {
+        let mut g = Rng(77);
+        let q: Vec<Vec<u8>> = (0..queries).map(|_| random(&mut g, len, p & 1 != 0)).collect();
+        let (blk, info) = setup_queries(s, p, &q);
+        let mut x = Opts { lut: null_mut(), qsup: null_mut(), word: null_mut(), ext: null_mut(), hit: null_mut(), score: null_mut(), eff: null_mut(), psi: null_mut(), db: null_mut(), side: s, program: p };
+        k!(s, blast_init_default_options(p, &mut x.lut, &mut x.qsup, &mut x.word, &mut x.ext, &mut x.hit, &mut x.score, &mut x.eff, &mut x.psi, &mut x.db));
+        Setup { x, info, blk }
+    }
+}
+unsafe fn stream(s: Side, t: &Setup, queries: i32) -> *mut blast_rs::algo::blast::core::blast_hspstream::BlastHSPStream {
+    unsafe {
+        let q = k!(s, blast_hsp_collector_params_new(t.x.hit, 0, 1));
+        let mut w = k!(s, blast_hsp_collector_info_new(q));
+        let w = k!(s, blast_hsp_writer_new(&mut w, t.info, t.blk));
+        k!(s, blast_hsp_stream_new(t.x.program, t.x.ext, 1, queries, w))
+    }
+}
+
+#[test]
+fn single_alignments() {
+    both("offsets, lengths, copies", |s, o| unsafe {
+        let mut g = Rng(1);
+        for n in 0..400 {
+            let h = hit(s, 0, g.range(20, 90), g.range(0, 60), g.range(0, 60), g.range(5, 60), 0.1);
+            (*h).query.frame = g.range(-3, 3) as i16;
+            (*h).subject.frame = if n % 4 == 0 { (*h).query.frame } else { g.range(-3, 3) as i16 };
+            say!(o, "{} {}", k!(s, s_hsp_start_diag(h)), k!(s, s_hsp_end_diag(h)));
+            for _ in 0..2 {
+                let (mut l, mut a, mut b) = (0, 0, 0);
+                k!(s, blast_hsp_calc_length_and_gaps(h, &mut l, &mut a, &mut b));
+                say!(o, "{l} {a} {b}");
+                for p in [eBlastTypeBlastp, eBlastTypeBlastn, eBlastTypeBlastx, eBlastTypeTblastn, eBlastTypeTblastx] {
+                    let mut v = [0; 4];
+                    let v2 = v.as_mut_ptr();
+                    k!(s, blast_hsp_get_adjusted_offsets(p, h, 400, 500, v2, v2.add(1), v2.add(2), v2.add(3)));
+                    say!(o, "{v:?}");
+                }
+                if (*h).gap_info.is_null() {
+                    let e = k!(s, gap_edit_script_new(5));
+                    for i in 0..5 { *(*e).op_type.add(i) = [eGapAlignSub, eGapAlignIns, eGapAlignSub, eGapAlignDel, eGapAlignSub][i]; *(*e).num.add(i) = g.range(1, 9) }
+                    (*h).gap_info = e;
+                }
+            }
+            if n % 2 == 0 { (*h).pat_info = libc::calloc(1, size_of::<SPHIHspInfo>()).cast(); (*(*h).pat_info).index = n }
+            let c = k!(s, s_blast_hsp_copy(h));
+            show_hsp(o, c);
+            say!(o, "{}", if (*c).pat_info.is_null() { -1 } else { (*(*c).pat_info).index });
+            k!(s, blast_hsp_free(c)); k!(s, blast_hsp_free(h));
+        }
+    });
+    both("comparators and merging", |s, o| unsafe {
+        let mut g = Rng(2);
+        for _ in 0..3000 {
+            let mk = |g: &mut Rng| { let h = hit(s, 0, g.range(20, 24), g.range(0, 20), g.range(0, 20), g.range(5, 25), 0.1); (*h).subject.frame = (g.below(5) == 0) as i16; h };
+            let (a, b) = (mk(&mut g), mk(&mut g));
+            let (mut x, mut y) = (BlastHSPwOid { hsp: a, oid: g.range(0, 2) }, BlastHSPwOid { hsp: b, oid: g.range(0, 2) });
+            let (p, q) = ((&raw mut x).cast::<c_void>(), (&raw mut y).cast::<c_void>());
+            say!(o, "{} {}", k!(s, s_compare_oid_hs_pw_oid(p, q)), k!(s, s_compare_score_hs_pw_oid(p, q)));
+            let (mut l, mut m): (BlastHSPList, BlastHSPList) = (std::mem::zeroed(), std::mem::zeroed());
+            (l.hspcnt, m.hspcnt) = (g.range(1, 3), g.range(1, 3));
+            let (lp, mp) = (&raw mut l, &raw mut m);
+            say!(o, "{}", k!(s, s_compare_hsplist_hspcnt((&raw const lp).cast(), (&raw const mp).cast())));
+            say!(o, "{}", k!(s, s_blast_merge_two_hs_ps(a, b, (g.below(2)) as u8)));
+            show_hsp(o, a);
+            k!(s, blast_hsp_free(a)); k!(s, blast_hsp_free(b));
+        }
+    });
+    both("partial translation", |s, o| unsafe {
+        let mut g = Rng(3);
+        let code: Vec<u8> = (0..64).map(|i| 1 + (i * 7 % 24) as u8).collect();
+        let raw: Vec<u8> = (0..9000).map(|_| 1 << g.below(4)).collect();
+        for n in 0..120 {
+            let mut b: BLAST_SequenceBlk = std::mem::zeroed();
+            let len = g.range(600, 8998);
+            (b.sequence_start, b.length) = (raw.as_ptr().add(1).cast_mut(), len);
+            b.sequence = b.sequence_start;
+            let oof = n % 3 == 0;
+            let unit = if oof { 1 } else { 3 };
+            let at = g.range(0, len / unit - 60);
+            let h = hit(s, 0, 50, 0, at, 50, 0.);
+            (*h).subject.frame = [1, 2, 3, -1, -2, -3][n % 6];
+            let (mut buf, mut sub, mut l, mut sh) = (null_mut(), null_mut(), 0, 0);
+            say!(o, "{}", k!(s, blast_hsp_get_partial_subject_translation(&mut b, h, oof as u8, code.as_ptr(), &mut buf, &mut sub, &mut l, &mut sh)));
+            say!(o, "{l} {sh} {} {:?}", sub.offset_from(buf), std::slice::from_raw_parts(sub, l as usize - if oof { 2 } else { 0 }));
+            show_hsp(o, h);
+            libc::free(buf.cast()); k!(s, blast_hsp_free(h));
+        }
+    });
+}
+#[test]
+fn lists_of_hits() {
+    both("heap and score cutoff", |s, o| unsafe {
+        let mut g = Rng(5);
+        let t = setup(s, eBlastTypeBlastp, 1, 100);
+        for size in [1, 2, 5, 30] {
+            // A list that is a heap with the worst hit on top.
+            let mut v: Vec<*mut BlastHSP> = (0..size).map(|_| hit(s, 0, g.range(30, 60), g.range(0, 90), g.range(0, 90), 20, 0.1)).collect();
+            v.sort_by_key(|&h| ((*h).score, -(*h).subject.offset, -(*h).query.offset));
+            let l = list(s, 3, 0, &v);
+            for _ in 0..60 { let mut h = hit(s, 0, g.range(30, 70), g.range(0, 90), g.range(0, 90), 20, 0.1); k!(s, s_blast_hsp_list_insert_hsp_in_heap(l, &mut h)); show_list(o, l) }
+            for c in [0, 62, 65, 99] { (*t.x.hit).cutoff_score = c; say!(o, "{}", k!(s, blast_hsp_list_reap_by_raw_score(l, t.x.hit))); show_list(o, l) }
+            k!(s, blast_hsp_list_free(l));
+        }
+        say!(o, "{}", k!(s, blast_hsp_list_reap_by_raw_score(null_mut(), t.x.hit)));
+        let mut b = null_mut();
+        for gapped in [0, 1] { for comp in [0, 2] {
+            (*t.x.score).gapped_calculation = gapped; (*t.x.ext).composition_based_stats = comp;
+            say!(o, "{}", k!(s, s_blast_hits_parameters_new(t.x.hit, t.x.ext, t.x.score, &mut b)));
+            let d = k!(s, s_blast_hits_parameters_dup(b));
+            say!(o, "{} {}", (*d).prelim_hitlist_size, (*d).hsp_num_max);
+            say!(o, "{} {}", k!(s, s_blast_hits_parameters_free(b)).is_null(), k!(s, s_blast_hits_parameters_free(d)).is_null());
+        } }
+    });
+    both("limits on the number of hits", |s, o| unsafe {
+        for limit in [0, 1, 7, 20, 60, 100, 100000] {
+            let r = results(s, 8, 3, 1, 25, 100);
+            say!(o, "{}", k!(s, s_trim_results_by_total_hsp_limit(r, limit)));
+            show_results(o, r);
+            k!(s, blast_hsp_results_free(r));
+            let r = results(s, 8, 3, 1, 25, 100);
+            let mut over = [0u8; 3];
+            say!(o, "{}", k!(s, s_trim_results_by_total_hsp_limit_ex(r, if limit == 0 { 5 } else { limit }, over.as_mut_ptr())));
+            say!(o, "{over:?}");
+            show_results(o, r);
+            k!(s, blast_hsp_results_free(r));
+        }
+    });
+    both("query coverage by better hits", |s, o| unsafe {
+        for p in [eBlastTypeBlastp, eBlastTypeBlastn] { for level in [10, 50, 80, 101] {
+            let n = if p == eBlastTypeBlastn { 2 } else { 1 };
+            let t = setup(s, p, 3, 300);
+            for i in 0..3 * n { (*(*t.info).contexts.add(i as usize)).frame = if n == 2 && i % 2 == 1 { -1 } else { n as i8 - 1 } as _ }
+            let r = results(s, 9, 3, n, 25, 100);
+            say!(o, "{}", k!(s, blast_hsp_results_apply_masklevel(r, t.info, level, 2000)));
+            show_results(o, r);
+            k!(s, blast_hsp_results_free(r));
+        } }
+    });
+    both("redundant hits", |s, o| unsafe {
+        let mut g = Rng(10);
+        let t = setup(s, eBlastTypeBlastp, 3, 300);
+        let tree = k!(s, blast_interval_tree_init(0, 903, 0, 700));
+        let mut kept = vec![];
+        for _ in 0..400 {
+            let h = hit(s, g.range(0, 2), g.range(20, 90), g.range(0, 200), g.range(0, 300), g.range(5, 95), 0.);
+            say!(o, "{}", k!(s, blast_interval_tree_num_redundant(tree, h, t.info)));
+            say!(o, "{}", k!(s, blast_interval_tree_add_hsp(h, tree, t.info, eQueryOnly)));
+            kept.push(h);
+        }
+        k!(s, blast_interval_tree_free(tree));
+        for h in kept { k!(s, blast_hsp_free(h)); }
+    });
+    both("patterns apart", |s, o| unsafe {
+        let r = results(s, 12, 1, 1, 30, 100);
+        let l = &**(*r).hitlist_array;
+        let mut n = 0;
+        for i in 0..l.hsplist_count as usize { let h = &**l.hsplist_array.add(i); for j in 0..h.hspcnt as usize { let p: *mut SPHIHspInfo = libc::calloc(1, size_of::<SPHIHspInfo>()).cast(); (*p).index = n % 4; n += 3; (**h.hsp_array.add(j)).pat_info = p } }
+        let mut q: SPHIQueryInfo = std::mem::zeroed();
+        say!(o, "{} {}", k!(s, phi_blast_hsp_results_split(r, null())).is_null(), k!(s, phi_blast_hsp_results_split(r, &q)).is_null());
+        q.num_patterns = 5;
+        let v = k!(s, phi_blast_hsp_results_split(r, &q));
+        for i in 0..5 { let p = *v.add(i); if p.is_null() { say!(o, "{i} none") } else { show_results(o, p); k!(s, blast_hsp_results_free(p)); } }
+        libc::free(v.cast());
+        let v = k!(s, phi_blast_hsp_results_split(null(), &q));
+        say!(o, "{}", (0..5).all(|i| (*v.add(i)).is_null()));
+        libc::free(v.cast());
+        k!(s, blast_hsp_results_free(r));
+    });
+    both("hit lists merged", |s, o| unsafe {
+        for (split, gap) in [([-1, -1], 1), ([120, -1], 1), ([120, 90], 0), ([60, 60], 1)] {
+            let (a, b) = (results(s, 20, 1, 2, 40, 100), results(s, 21, 1, 2, 30, 100));
+            let mut sp = split;
+            say!(o, "{}", k!(s, blast_hit_list_merge((*a).hitlist_array, (*b).hitlist_array, 2, sp.as_mut_ptr(), 40, gap)));
+            say!(o, "{}", (*(*a).hitlist_array).is_null());
+            show_results(o, b);
+            say!(o, "{}", k!(s, blast_hit_list_merge((*a).hitlist_array, (*b).hitlist_array, 2, sp.as_mut_ptr(), 40, gap)));
+            say!(o, "{}", k!(s, blast_hit_list_merge((*b).hitlist_array, (*a).hitlist_array, 2, sp.as_mut_ptr(), 40, gap)));
+            show_results(o, a);
+            k!(s, blast_hsp_results_free(a)); k!(s, blast_hsp_results_free(b));
+        }
+    });
+}
+#[test]
+fn streams() {
+    both("results from streams", |s, o| unsafe {
+        let mut b = null_mut();
+        for limit in [0, 1, 40, 100000] { for ex in [false, true] {
+            let t = setup(s, eBlastTypeBlastp, 3, 300);
+            say!(o, "{}", k!(s, s_blast_hits_parameters_new(t.x.hit, t.x.ext, t.x.score, &mut b)));
+            let st = stream(s, &t, 3);
+            say!(o, "{} {}", k!(s, blast_hsp_stream_register_mt_lock(st, null_mut())), k!(s, blast_hsp_stream_register_mt_lock(null_mut(), null_mut())));
+            let mut g = Rng(30);
+            for oid in 0..40 { for q in 0..3 { let v = some_hits(s, &mut g, q, 1); if v.is_empty() { continue } let mut l = list(s, oid, q, &v); say!(o, "{}", k!(s, blast_hsp_stream_write(st, &mut l))) } }
+            let mut over = [9u8; 3];
+            let r = if limit == 0 { k!(s, blast_hsp_results_from_hsp_stream(st, 3, b)) }
+                else if ex { k!(s, blast_hsp_results_from_hsp_stream_with_limit_ex(st, 3, b, limit, over.as_mut_ptr())) }
+                else { k!(s, blast_hsp_results_from_hsp_stream_with_limit(st, 3, b, limit, over.as_mut_ptr())) };
+            say!(o, "{over:?}");
+            show_results(o, r);
+            k!(s, blast_hsp_results_free(r)); k!(s, blast_hsp_stream_free(st));
+        } }
+    });
+    both("closing", |s, o| unsafe {
+        k!(s, blast_hsp_stream_simple_close(null_mut())); k!(s, blast_hspcbs_stream_close(null_mut(), 5));
+        for (worst, step) in [(-10, 0.01), (-60, 0.05), (-170, 0.1), (3, 0.004)] {
+            let mut t = setup(s, eBlastTypeBlastp, 2, 300);
+            t.x.hits(1e9, 5000, 0, 0);
+            let st = stream(s, &t, 2);
+            for oid in 0..2400 { for q in 0..=(oid % 5 == 0) as i32 {
+                let e = if worst == 3 && oid < 700 { 0. } else { 10f64.powf(worst as f64 + step * oid as f64) };
+                let mut l = list(s, oid, q, &[hit(s, q, 90 - oid / 100, 5, 5, 30, e)]);
+                k!(s, blast_hsp_stream_write(st, &mut l));
+            } }
+            if step == 0.004 { k!(s, blast_hsp_stream_simple_close(st)) }
+            k!(s, blast_hspcbs_stream_close(st, 500));
+            for i in 0..2 { let h = &**(*(*st).results).hitlist_array.add(i); say!(o, "{}", h.hsplist_count) }
+            loop { let mut l = null_mut(); let r = k!(s, blast_hsp_stream_read(st, &mut l)); if r != 0 && l.is_null() { say!(o, "end {r}"); break } say!(o, "{r} {} {}", (*l).oid, (*l).query_index); k!(s, blast_hsp_list_free(l)); if r == 0 { say!(o, "eof"); break } }
+            k!(s, blast_hsp_stream_free(st));
+        }
+    });
+}
+#[test]
+fn query_chunks() {
+    both("bookkeeping and merging", |s, o| unsafe {
+        for (p, n) in [(eBlastTypeBlastp, 1u32), (eBlastTypeBlastx, 6)] {
+            // Three queries, the second one running on into the second chunk.
+            let b = k!(s, split_query_blk_new(2, 1));
+            say!(o, "{}", k!(s, split_query_blk_set_chunk_overlap_size(b, 60)));
+            say!(o, "{} {}", k!(s, split_query_blk_get_chunk_overlap_size(b)), k!(s, split_query_blk_allow_gap(b)));
+            for (chunk, q, from) in [(0, 0, 0), (0, 1, 0), (1, 1, 140), (1, 2, 0)] {
+                say!(o, "{}", k!(s, split_query_blk_add_query_to_chunk(b, q, chunk)));
+                for c in 0..n { say!(o, "{} {}", k!(s, split_query_blk_add_context_to_chunk(b, (q * n + c) as i32, chunk)), k!(s, split_query_blk_add_context_offset_to_chunk(b, if c < 3 { from } else { 0 }, chunk))) }
+            }
+            for (c, lo, hi) in [(0, 0, 500), (1, 440, 900)] { say!(o, "{}", k!(s, split_query_blk_set_chunk_bounds(b, c, lo, hi))) }
+            for c in 0..2 {
+                let (mut x, mut y, mut m) = (0, 0, 0);
+                say!(o, "{} {}", k!(s, split_query_blk_get_chunk_bounds(b, c, &mut x, &mut y)), k!(s, split_query_blk_get_num_queries_for_chunk(b, c, &mut m)));
+                say!(o, "{x} {y} {m}");
+                let (mut q, mut v, mut w, mut k) = (null_mut(), null_mut(), null_mut(), 0);
+                say!(o, "{} {} {}", k!(s, split_query_blk_get_query_indices_for_chunk(b, c, &mut q)), k!(s, split_query_blk_get_query_contexts_for_chunk(b, c, &mut v, &mut k)), k!(s, split_query_blk_get_context_offsets_for_chunk(b, c, &mut w)));
+                say!(o, "{:?} {:?} {:?}", std::slice::from_raw_parts(q, 3), std::slice::from_raw_parts(v, k as usize), std::slice::from_raw_parts(w, k as usize + 1));
+                for p in [q.cast::<c_void>(), v.cast(), w.cast()] { libc::free(p) }
+            }
+            let mut all = setup(s, p, 3, 900);
+            all.x.hits(1e9, 100, 0, 0);
+            let whole = stream(s, &all, 3);
+            for c in 0..2 {
+                let mut t = setup(s, p, 2, 900);
+                t.x.hits(1e9, 100, 0, 0);
+                let part = stream(s, &t, 2);
+                let mut g = Rng(40);
+                for oid in 0..30 { for q in 0..2 { let v = some_hits(s, &mut g, q, n as i32); if v.is_empty() { continue } let mut l = list(s, oid, q, &v); k!(s, blast_hsp_stream_write(part, &mut l)); } }
+                say!(o, "{}", k!(s, blast_hsp_stream_merge(b, c, part, whole)));
+                k!(s, blast_hsp_stream_free(part));
+                show_results(o, (*whole).results);
+            }
+            say!(o, "{}", k!(s, blast_hsp_stream_merge(b, 0, null_mut(), whole)));
+            k!(s, blast_hsp_stream_free(whole));
+            say!(o, "{}", k!(s, split_query_blk_free(b)).is_null());
+        }
+    });
+}
+/// A mapped stretch without gaps; the letters at `bad` differ.
+unsafe fn mapped(s: Side, query: &[u8], q: i32, t: i32, len: i32, bad: &[i32]) -> *mut BlastHSP {
+    unsafe {
+        let h = hit(s, 0, len - 5 * bad.len() as i32, q, t, len, 0.);
+        (*h).query.frame = 1;
+        let e = k!(s, gap_edit_script_new(1));
+        *(*e).op_type = eGapAlignSub; *(*e).num = len;
+        (*h).gap_info = e;
+        let m = k!(s, blast_hsp_mapping_info_new());
+        let d = k!(s, jumper_edits_block_new(bad.len() as i32 + 1));
+        for (i, &b) in bad.iter().enumerate() { let c = query[(q + b) as usize]; *(*d).edits.add(i) = JumperEdit { query_pos: q + b, query_base: c, subject_base: c ^ 1 } }
+        (*d).num_edits = bad.len() as i32;
+        (*m).edits = d;
+        ((*m).left_edge, (*m).right_edge) = (0xb3, 0xc7);
+        let v: *mut SequenceOverhangs = libc::calloc(1, size_of::<SequenceOverhangs>()).cast();
+        for (p, n) in [(&raw mut (*v).left, &raw mut (*v).left_len), (&raw mut (*v).right, &raw mut (*v).right_len)] { *n = 40; *p = libc::malloc(40).cast(); for i in 0..40 { *(*p).add(i) = (i as u8 % 9 * 7 + 1) % 4 } }
+        (*m).subject_overhangs = v;
+        (*h).map_info = m;
+        h
+    }
+}
+unsafe fn chain(s: Side, context: i32, oid: i32, hits: &[*mut BlastHSP]) -> *mut HSPChain {
+    unsafe {
+        let c = k!(s, hsp_chain_new(context));
+        (*c).oid = oid;
+        (*c).score = hits.iter().map(|&h| (*h).score).sum();
+        let mut at = &raw mut (*c).hsps;
+        for &h in hits { let mut h = h; *at = k!(s, hsp_container_new(&mut h)); at = &raw mut (**at).next }
+        c
+    }
+}
+unsafe fn show_chain(o: &mut String, mut c: *mut HSPChain) {
+    unsafe { while !c.is_null() {
+        say!(o, "chain {} {} {}", (*c).context, (*c).oid, (*c).score);
+        let mut h = (*c).hsps;
+        while !h.is_null() { show_mapped(o, (*h).hsp); h = (*h).next }
+        c = (*c).next;
+    } }
+}
+unsafe fn show_mapped(o: &mut String, h: *mut BlastHSP) {
+    unsafe {
+        show_hsp(o, h);
+        let m = &*(*h).map_info;
+        say!(o, "  edges {:x} {:x} edits {:?}", m.left_edge, m.right_edge, (0..(*m.edits).num_edits as usize).map(|i| { let e = &*(*m.edits).edits.add(i); (e.query_pos, e.query_base, e.subject_base) }).collect::<Vec<_>>());
+        if !m.subject_overhangs.is_null() { let v = &*m.subject_overhangs; say!(o, "  overhangs {} {}", v.left_len, v.right_len) }
+    }
+}
+#[test]
+fn mapped_chains() {
+    both("trimming", |s, o| unsafe {
+        let t = setup(s, eBlastTypeMapping, 1, 300);
+        let q = std::slice::from_raw_parts((*t.blk).sequence, 300);
+        for pos in [1, 1005, 1010, 1039, 1040, 1041, 2015, 2031, 2060, 2100, 3020, 3044, 3050, 5000] { for close in [false, true] {
+            let mk = || chain(s, 0, 4, &[mapped(s, q, 10, 1000, 40, &[4, 9]), mapped(s, q, 50, 2000, 60, &[31]), mapped(s, q, if close { 100 } else { 110 }, 3000, if close { 10 } else { 50 }, &[5])]);
+            let c = mk();
+            say!(o, "{pos} {}", k!(s, s_find_fragment_start(c)));
+            (*(*(*c).hsps).hsp).query.frame = -1;
+            say!(o, "{}", k!(s, s_find_fragment_start(c)));
+            if pos > 1000 { say!(o, "{}", k!(s, s_trim_chain_end_to_subj_pos(c, pos, -4, -4, -4, t.blk, t.info))); show_chain(o, c) }
+            k!(s, hsp_chain_free(c));
+            let c = mk();
+            if pos < 3040 && !(close && pos > 3000) { say!(o, "{}", k!(s, s_trim_chain_start_to_subj_pos(c, pos, -4, -4, -4, t.blk, t.info))); show_chain(o, c) }
+            k!(s, hsp_chain_free(c));
+        } }
+    });
+    both("introns closed", |s, o| unsafe {
+        let t = setup(s, eBlastTypeMapping, 1, 300);
+        let q = std::slice::from_raw_parts((*t.blk).sequence, 300);
+        let so = ScoringOptions { reward: 1, penalty: -4, gap_open: 0, gap_extend: 4, no_splice_signal: -2 };
+        for (dq, dt) in [(0, 0), (0, 12), (2, 2), (3, 1), (1, 3), (5, 0), (0, 29), (-4, 10), (-4, -4), (3, -3), (10, 25)] { for third in [false, true] {
+            let mut v = vec![mapped(s, q, 10, 1000, 40, &[4, 9]), mapped(s, q, 50 + dq, 1040 + dt, 60, &[31])];
+            if third { v.push(mapped(s, q, 130, 3000, 50, &[])) }
+            let c = chain(s, 0, 4, &v);
+            let h = (*c).hsps;
+            say!(o, "{dq} {dt} {}", k!(s, s_intron_to_gap(h, (*h).next, q.as_ptr(), &so)));
+            show_chain(o, c);
+            k!(s, hsp_chain_free(c));
+        } }
+    });
+    both("lists of chains", |s, o| unsafe {
+        let mut g = Rng(50);
+        let q = random(&mut g, 300, false);
+        for duplicates in [0, 1] {
+            let mut l: *mut HSPChain = null_mut();
+            for _ in 0..60 {
+                let c = chain(s, 0, g.range(0, 3), &[mapped(s, &q, 10, g.range(100, 102), g.range(20, 25), &[])]);
+                if !l.is_null() {
+                    let (a, b) = (&raw const c, &raw const l);
+                    say!(o, "{} {}", k!(s, s_compare_chains_by_oid(a.cast(), b.cast())), k!(s, s_compare_chains_by_score(a.cast(), b.cast())));
+                }
+                say!(o, "{}", k!(s, s_hsp_chain_list_insert_one_old(&mut l, c, duplicates)));
+                show_chain(o, l);
+            }
+            k!(s, hsp_chain_free(l));
+        }
+        say!(o, "{}", k!(s, s_hsp_chain_list_insert_one_old(null_mut(), null_mut(), 0)));
+        for _ in 0..500 {
+            let mut p = || { let mut p: Pairinfo = std::mem::zeroed(); (p.score, p.conf, p.distance) = (g.range(0, 2), g.range(0, 2), g.range(0, 2)); p };
+            let (a, b) = (p(), p());
+            say!(o, "{}", k!(s, s_compare_pairs((&raw const a).cast(), (&raw const b).cast())));
+        }
+        let mut n: Vec<HSPNode> = (0..9).map(|i| HSPNode { hsp: null_mut(), best_score: i * 3, path_next: null_mut() }).collect();
+        for i in 0..6 { n[i].path_next = &raw mut n[(i * 5 + 1) % 9] }
+        let mut m: Vec<HSPNode> = (0..9).map(|_| HSPNode { hsp: null_mut(), best_score: 0, path_next: null_mut() }).collect();
+        say!(o, "{} {}", k!(s, s_hsp_node_array_copy(m.as_mut_ptr(), n.as_mut_ptr(), 9)), k!(s, s_hsp_node_array_copy(null_mut(), n.as_mut_ptr(), 9)));
+        for x in &m { say!(o, "{} {}", x.best_score, if x.path_next.is_null() { -1 } else { x.path_next.offset_from(m.as_ptr()) }) }
+        k!(s, s_extend_alignment_cleanup(libc::malloc(9).cast(), null_mut(), k!(s, gap_edit_script_new(3)), k!(s, jumper_edits_block_new(3))));
+        let t = setup(s, eBlastTypeMapping, 1, 100);
+        say!(o, "{}", k!(s, blast_hsp_mapper_params_free(k!(s, blast_hsp_mapper_params_new(t.x.hit, t.x.score)))).is_null());
+    });
+}
+#[test]
+fn best_hits_of_profiles() {
+    both("writer for profile searches", |s, o| unsafe {
+        for (overhang, edge) in [(0.1, 0.1), (0.25, 0.05), (0.4, 0.3)] {
+            let t = setup(s, eBlastTypeRpsBlast, 2, 300);
+            let mut p = BlastHSPBestHitParams { program: eBlastTypeRpsBlast, prelim_hitlist_size: 500, hsp_num_max: 100, overhang, score_edge: edge };
+            let mut best = [null_mut::<LinkedHSP_BH>(); 2];
+            let mut d = BlastHSPBestHitData { params: &mut p, query_info: t.info, best_list: best.as_mut_ptr(), num_hsps: null_mut(), max_hsps: null_mut() };
+            let mut g = Rng(60);
+            say!(o, "{}", k!(s, s_blast_hsp_best_hit_run_rps((&raw mut d).cast(), null_mut())));
+            for oid in 0..60 { for q in 0..2 {
+                let v = some_hits(s, &mut g, 0, 1);
+                if v.is_empty() { continue }
+                say!(o, "{}", k!(s, s_blast_hsp_best_hit_run_rps((&raw mut d).cast(), list(s, oid, q, &v))));
+                for b in best { let mut p = b; while !p.is_null() { let x = &*p; say!(o, "{} {} {} {}", x.sid, x.begin, x.end, x.len); show_hsp(o, x.hsp); p = x.next } say!(o, "-") }
+            } }
+        }
+        let t = setup(s, eBlastTypeBlastp, 2, 300);
+        let b = BlastHSPBestHitOptions { overhang: 0.1, score_edge: 0.2 };
+        say!(o, "{}", k!(s, blast_hsp_best_hit_params_free(k!(s, blast_hsp_best_hit_params_new(t.x.hit, &b, 0, 1)))).is_null());
+        let c = BlastHSPCullingOptions { max_hits: 4 };
+        say!(o, "{}", k!(s, blast_hsp_culling_params_free(k!(s, blast_hsp_culling_params_new(t.x.hit, &c, 0, 1)))).is_null());
+    });
+}
+type BlastHSPBestHitOptions = blast_rs::algo::blast::core::blast_options::BlastHSPBestHitOptions;
+#[test]
+fn jumper_extensions() {
+    both("extensions", |s, o| unsafe {
+        let mut g = Rng(70);
+        let mut table = vec![0u32; 256];
+        k!(s, s_create_table(table.as_mut_ptr()));
+        say!(o, "{table:?}");
+        for n in 0..1500 {
+            let len = g.range(40, 260) as usize;
+            let core = random(&mut g, len, false);
+            let (sub, indel) = ([0., 0.02, 0.06, 0.15][n % 4], [0., 0.01, 0.03][n % 3]);
+            // Both ends agree, as seeds do; the sentinels are ambiguity codes.
+            let other = mutate(&mut g, &core, sub, indel, false);
+            let w = random(&mut g, 8, false);
+            let q = [&w[..], &core, &w[..]].concat();
+            let mut t = [&w[..], &other, &w[..]].concat();
+            while t.len() % 4 != 0 { t.push(0) }
+            let packed: Vec<u8> = t.chunks(4).map(|c| c[0] << 6 | c[1] << 4 | c[2] << 2 | c[3]).chain([0; 16]).collect();
+            let mut pad = vec![15u8; 16]; pad.extend(&q); pad.extend([15; 16]);
+            let mut pt = vec![14u8; 16]; pt.extend(&t); pt.extend([14; 16]);
+            let (qp, tp) = (pad.as_ptr().add(16), pt.as_ptr().add(16));
+            let (ql, tl) = (q.len() as i32, t.len() as i32);
+            let (mism, win) = ([5, 3, 9][n % 3], [10, 8][n % 2]);
+            let (mut a, mut b, mut id, mut un) = (0, 0, 0, 0);
+            say!(o, "{}", k!(s, jumper_extend_right_compressed(qp, packed.as_ptr(), ql, tl, 1, -4, -4, -4, mism, win, table.as_mut_ptr(), &mut a, &mut b, &mut id, &mut un)));
+            say!(o, "{a} {b} {id} {un}");
+            let left = (t.len() / 4 * 4 - 1) as i32;
+            (a, b, id) = (0, 0, 0);
+            say!(o, "{}", k!(s, jumper_extend_left_compressed(qp, packed.as_ptr(), ql - 1, left, 1, -4, -4, -4, mism, win, table.as_mut_ptr(), &mut a, &mut b, &mut id)));
+            say!(o, "{a} {b} {id}");
+            for right in [true, false] {
+                let e = k!(s, jumper_prelim_edit_block_new(200));
+                (a, b, id, un) = (0, 0, 0, 0);
+                let j = jumper_default.as_ptr().cast_mut();
+                let r = if right { k!(s, jumper_extend_right_compressed_with_traceback(qp, packed.as_ptr(), ql, tl, 1, -4, -4, -4, mism, win, table.as_mut_ptr(), &mut a, &mut b, e, &mut id, (n % 2) as u8, &mut un, j)) }
+                    else { k!(s, jumper_extend_left_compressed_with_traceback(qp, packed.as_ptr(), ql - 1, left, 1, -4, -4, -4, mism, win, table.as_mut_ptr(), &mut a, &mut b, e, &mut id, j)) };
+                say!(o, "{r} {a} {b} {id} {un} {:?}", std::slice::from_raw_parts((*e).edit_ops, (*e).num_ops as usize));
+                k!(s, jumper_prelim_edit_block_free(e));
+                let e = k!(s, gap_prelim_edit_block_new());
+                let r = if right { k!(s, jumper_extend_right(qp, tp, ql, tl, 1, -4, -4, -4, mism, win, &mut a, &mut b, e, (n % 2) as u8)) }
+                    else { k!(s, jumper_extend_left(qp, tp, ql - 1, left, 1, -4, -4, -4, mism, win, &mut a, &mut b, e)) };
+                say!(o, "{r} {a} {b} {:?}", (0..(*e).num_ops as usize).map(|i| { let x = &*(*e).edit_ops.add(i); (x.op_type, x.num) }).collect::<Vec<_>>());
+                k!(s, gap_prelim_edit_block_free(e));
+            }
+        }
+    });
+}
+#[test]
+fn word_counts() {
+    both("words of 16 in the database", |s, o| unsafe {
+        let mut g = Rng(80);
+        let q = random(&mut g, 4000, false);
+        let mut seqs: Vec<Vec<u8>> = (0..40).map(|_| random(&mut g, 700, false)).collect();
+        for k in 0..30 { let a = 50 * k; for v in &mut seqs[..k % 9 + 1] { v.extend(&q[a..a + 48]) } }
+        let words: std::collections::BTreeSet<usize> = seqs.iter().flat_map(|v| v.windows(16).map(|w| w.iter().fold(0usize, |a, &c| a << 2 | c as usize)).collect::<Vec<_>>()).collect();
+        let (blk, _info) = setup_queries(s, eBlastTypeBlastn, &[q]);
+        let mut lt: BlastMBLookupTable = std::mem::zeroed();
+        // As BlastMBLookupTableNew sets it up for this width, without the 16 GB hash table.
+        (lt.word_length, lt.lut_word_length, lt.hashsize, lt.pv_array_bts) = (18, 16, 1 << 32, 5);
+        let mut pv = vec![0u32; 1 << 27];
+        lt.pv_array = pv.as_mut_ptr();
+        let mut l = null_mut();
+        for (a, b) in [(0, 1500), (1600, 1610), (1700, 3999), (4001, 8000)] { k!(s, blast_seq_loc_new(&mut l, a, b)); }
+        say!(o, "{}", k!(s, s_fill_pv(blk, l, &mut lt, null())));
+        say!(o, "{}", pv.iter().map(|x| x.count_ones()).sum::<u32>());
+        let mut counts = vec![0u8; 1 << 31];
+        let mut db = Db { seqs, protein: false, side: s, source: Source::Plain };
+        let src = source(s, &mut db);
+        for max in [2, 5] { say!(o, "{}", k!(s, s_scan_subject_for_word_counts(src, &mut lt, counts.as_mut_ptr(), max))); say!(o, "{:?}", words.iter().map(|&w| counts[w / 2]).filter(|&c| c > 0).collect::<Vec<_>>()) }
+        say!(o, "{}", k!(s, s_scan_subject_for_word_counts(null_mut(), &mut lt, counts.as_mut_ptr(), 3)));
+        k!(s, blast_seq_src_free(src));
+    });
+}

@@ -60,6 +60,7 @@ fn scanners() {
     run(eBlastTypeBlastn, 1, 110, Source::Plain, &[("words of 7", "F", |x| { x.blastn().lookup(false, 0., 7); })]);
     run(eBlastTypeBlastn, 1, 500, Source::Plain, &[("words of 9", "F", |x| { x.blastn().lookup(false, 0., 9); }), ("words of 8", "F", |x| { x.blastn().lookup(false, 0., 8); })]);
     run(eBlastTypeBlastn, 1, 14000, Source::Plain, &[("words of 9", "F", |x| { x.blastn().lookup(false, 0., 9); })]);
+    run(eBlastTypeBlastn, 1, 28000, Source::Plain, &[("words of 9", "F", |x| { x.blastn().lookup(false, 0., 9); })]);
     run(eBlastTypeBlastn, 1, 6000, Source::Plain, &[("words of 10", "F", |x| { x.blastn().lookup(false, 0., 10); }), ("words of 11", "F", |x| { x.blastn(); }), ("words of 12", "F", |x| { x.blastn().lookup(false, 0., 12); })]);
     run(eBlastTypeBlastn, 1, 15000, Source::Plain, &[("words of 12", "F", |x| { x.blastn().lookup(false, 0., 12); }), ("words of 10", "F", |x| { x.blastn().lookup(false, 0., 10); })]);
     run(eBlastTypeBlastn, 1, 24000, Source::Plain, &[("words of 6", "F", |x| { x.blastn().lookup(false, 0., 6); }), ("words of 7", "F", |x| { x.blastn().lookup(false, 0., 7); }), ("words of 8", "F", |x| { x.blastn().lookup(false, 0., 8); })]);
@@ -71,10 +72,14 @@ fn long_masked_query() {
     for (i, (name, tune)) in tunes.into_iter().enumerate() {
         let (mut q, db) = data(2000 + i as u64, 1, 2000, false);
         let mut long: Vec<u8> = q[0][..1000].to_vec();
-        for k in 0..40000 { long.push([0, 0, 3][k % 3]) }
+        long.extend([0; 40000]);
         long.extend(&q[0][1000..]);
         q[0] = long;
-        check(name, &Spec::new(eBlastTypeBlastn, q, db, "D", tune), 5);
+        let mut s = Spec::new(eBlastTypeBlastn, q, db, "D", tune);
+        check(name, &s, 5);
+        s.filter = "F";
+        s.lower = Some((1000, 40999));
+        check(&format!("{name}, masked"), &s, 5);
     }
 }
 #[test]
@@ -128,7 +133,7 @@ fn smith_waterman_nucleotide() {
 }
 #[test]
 fn chaining() {
-    run(eBlastTypeBlastp, 2, 400, Source::Plain, &[("chaining", "F", |x| unsafe { (*x.ext).chaining = 1 }), ("restricted", "F", |x| { x.scores(false, 0, 0, Some(c"BLOSUM62"), 11, 1).hits(0.1, 5000, 0, 0); })]);
+    run(eBlastTypeBlastp, 2, 400, Source::Plain, &[("restricted, all", "F", |x| { x.scores(false, 0, 0, Some(c"BLOSUM62"), 11, 1).hits(1e-6, 5000, 0, 0); }), ("chaining", "F", |x| unsafe { (*x.ext).chaining = 1 }), ("restricted", "F", |x| { x.scores(false, 0, 0, Some(c"BLOSUM62"), 11, 1).hits(1e-12, 5000, 0, 0); })]);
 }
 #[test]
 fn filters_after_traceback() {
@@ -159,4 +164,48 @@ fn split_subjects() {
     db.push(long);
     check("megablast", &Spec::new(eBlastTypeBlastn, q.clone(), db.clone(), "F", |x| { x.megablast(); }), 5);
     check("blastn", &Spec::new(eBlastTypeBlastn, q, db, "F", |x| { x.blastn(); }), 5);
+}
+#[test]
+fn separate_steps() {
+    for (p, tune) in [(eBlastTypeBlastp, (|_| {}) as Tune), (eBlastTypeBlastp, |x| { x.composition(2); }), (eBlastTypeBlastn, |x| { x.megablast(); }), (eBlastTypeRpsBlast, |_| {})] {
+        let (mut q, db) = data(5000 + p as u64, 2, if p == eBlastTypeBlastn { 800 } else { 250 }, p != eBlastTypeBlastn);
+        if p == eBlastTypeRpsBlast { for s in &mut q { let mut g = Rng(4); s.extend(mutate(&mut g, &db[25], 0.3, 0.01, true)) } }
+        let mut s = Spec::new(p, q, db, "F", tune);
+        s.steps = Steps::Two;
+        check(&format!("program {p}"), &s, 3);
+    }
+}
+#[test]
+fn index_search() {
+    let (q, db) = data(6000, 2, 900, false);
+    for (name, tune) in [("megablast", (|x| { x.megablast(); }) as Tune), ("blastn", |x| { x.megablast().extend(0, 30., 100.).scores(false, -3, 2, None, 5, 2); })] {
+        let mut s = Spec::new(eBlastTypeBlastn, q.clone(), db.clone(), "F", tune);
+        s.steps = Steps::Index;
+        check(name, &s, 5);
+    }
+    let mut g = Rng(2);
+    let db: Vec<Vec<u8>> = (0..24).map(|_| random(&mut g, 1500, false)).collect();
+    let reads: Vec<Vec<u8>> = (0..40).map(|i| { let d = &db[i % 24]; let at = g.below(d.len() as u64 - 120) as usize; let mut r = d[at..at + 110].to_vec(); if i % 3 > 0 { r[4] ^= 1; r[104] ^= 2 } r }).collect();
+    // One alignment for each read: the finder leaves out the overhangs that joining two reads in C.
+    let mut s = Spec::new(eBlastTypeMapping, reads, db, "m F", |x| { x.magicblast(); });
+    s.steps = Steps::Index;
+    check("reads", &s, 20);
+}
+#[test]
+fn rps_one_hit() {
+    let mut g = Rng(17);
+    let db: Vec<Vec<u8>> = (0..12).map(|_| random(&mut g, 150, true)).collect();
+    let mut q = random(&mut g, 60, true);
+    for k in 0..4 { q.extend(mutate(&mut g, &db[k], 0.15 * k as f64, 0.01, true)) }
+    check("rps, one hit", &Spec::new(eBlastTypeRpsBlast, vec![q], db, "F", |x| unsafe { (*x.word).window_size = 0 }), 3);
+}
+#[test]
+fn deep_culling() {
+    // Hundreds of alignments over the same region, so that nodes of the interval tree split and are pruned.
+    let mut g = Rng(18);
+    let q = random(&mut g, 600, true);
+    let db: Vec<Vec<u8>> = (0..400).map(|k| { let n = if k % 3 == 0 { 599 } else { g.range(60, 500) as usize }; let at = g.below(600 - n as u64) as usize; let r = 0.1 + 0.6 * (k % 40) as f64 / 40.; mutate(&mut g, &q[at..at + n], r, 0.005, true) }).collect();
+    check("culling 5", &Spec::new(eBlastTypeBlastp, vec![q.clone()], db.clone(), "F", |x| { x.culling(5); }), 5);
+    check("culling 25", &Spec::new(eBlastTypeBlastp, vec![q.clone()], db.clone(), "F", |x| { x.culling(25); }), 25);
+    check("culling 40 after", &Spec::new(eBlastTypeBlastp, vec![q], db, "F", |x| unsafe { x.culling(40); (*(*x.hit).hsp_filt_opt).culling_stage = eTracebackSearch }), 40);
 }
