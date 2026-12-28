@@ -29,7 +29,7 @@ fn options(x: &mut Opts) {
     set_options(x);
     if std::env::var_os("FUZZ_NOFORK").is_some() && x.side == Side::C { unsafe {
         let (e, h, c) = (&*x.ext, &*x.hit, &*x.score);
-        println!("composition {} unified {} first stage {} traceback {} chaining {} out-of-frame {} gapped {} gaps {} {} sum {} strand {} most hits {}", e.composition_based_stats, e.unified_p, e.e_prelim_gap_ext, e.e_tback_ext, e.chaining, c.is_ooframe, c.gapped_calculation, c.gap_open, c.gap_extend, h.do_sum_stats, (*x.qsup).strand_option, h.hsp_num_max);
+        println!("composition {} unified {} first stage {} traceback {} chaining {} out-of-frame {} gapped {} gaps {} {} sum {} strand {} most hits {} intron {}", e.composition_based_stats, e.unified_p, e.e_prelim_gap_ext, e.e_tback_ext, e.chaining, c.is_ooframe, c.gapped_calculation, c.gap_open, c.gap_extend, h.do_sum_stats, (*x.qsup).strand_option, h.hsp_num_max, h.longest_intron);
     } }
 }
 fn set_options(x: &mut Opts) {
@@ -86,7 +86,8 @@ fn set_options(x: &mut Opts) {
             if odds(g, 8) && p & 128 == 0 { (*x.ext).chaining = 1 }            // reads past the cutoffs of RPS searches
         }
         if odds(g, 5) || p == eBlastTypeTblastx { x.ungapped(); }
-        if odds(g, 3) && p & 128 == 0 { let (n, i) = (odds(g, 2), pick(g, &[0, 0, 50, 2000])); x.sum_stats(n, i); }
+        // NCBI's rpsblast crashes with sum statistics: port/README.md. FUZZ_RPS_SUM=1 allows them.
+        if odds(g, 3) && (p & 128 == 0 || std::env::var_os("FUZZ_RPS_SUM").is_some()) { let (n, i) = (odds(g, 2), pick(g, &[0, 0, 50, 2000])); x.sum_stats(n, i); }
         if odds(g, 2) { let e = pick(g, &[1e-20, 1e-3, 1., 10., 1000.]); let n = pick(g, &[1, 2, 5, 50, 500]); let d = pick(g, &[0, 0, 6, 50]); x.hits(e, n, 0, d); }
         match g.below(8) { 0 => { let n = g.range(1, 6); x.culling(n); } 1 => { x.best_hit(pick(g, &[0.05, 0.1, 0.25]), pick(g, &[0.05, 0.1, 0.25])); } 2 => { x.subject_best_hit(); } _ => {} }
         let h = &mut *x.hit;
@@ -94,7 +95,7 @@ fn set_options(x: &mut Opts) {
         if odds(g, 8) { h.min_hit_length = g.range(5, 80) }
         if odds(g, 8) { h.query_cov_hsp_perc = pick(g, &[10., 40., 90.]) }
         if odds(g, 8) { h.max_hsps_per_subject = g.range(1, 4) }
-        if odds(g, 8) && (*x.score).gapped_calculation == 0 { h.hsp_num_max = g.range(1, 20) }     // gapped: use after free in C
+        if odds(g, 8) && (*x.score).gapped_calculation == 0 { h.hsp_num_max = g.range(1, 20) }     // no NCBI program sets it; gapped, C reads freed memory
         if odds(g, 8) { h.cutoff_score = g.range(10, 80) }
         if odds(g, 8) { h.mask_level = pick(g, &[20, 50, 80, 101]) }
         if odds(g, 8) { (*x.word).x_dropoff = pick(g, &[2., 7., 30.]) }

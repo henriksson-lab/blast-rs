@@ -54,27 +54,47 @@ rare mapper cases, and code that no option reaches. That code was only read.
 - `tools/coverage.sh`, then `python3 tools/uncovered.py [function]`: C lines the tests miss.
 - `cargo bench --bench searches`: whole searches, Rust against C.
 
-## Faults in the original, kept as they are
-- `BlastChooseNucleotideScanSubject`: a missing `else` makes `s_MBScanSubject_9_1` unreachable.
-- `BLAST_GetAlphaBeta`: frees pointers it never set when the matrix name is unknown. The Rust
-  starts them as null, so it returns instead of crashing.
-- `s_SaveSubjectOverhangs`: reads up to 60 bases past the end of the subject.
-- `ShortRead_IndexedWordFinder`: never sets `subject_overhangs`; `s_FindSpliceJunctions` crashes.
-- `JumperExtendLeftCompressed`: subtracts null pointers when it finds nothing.
-- `s_ParseDustOptions`: uses an unset variable when a value isn't a number.
-- `s_GetNuclValuesArray`: divides by zero when reward and penalty are both 0.
-- `Blast_RedoAlignmentCore_MT` with `unified_p`: reads past the contexts.
-- `HSPChainListTrim`, `BLAST_AffineGreedyAlign`, `BlastIntervalTreeAddHSP`: assertions that some
-  valid searches violate. Release builds don't check them, and results agree.
+## Faults in the original
+The port keeps C's behaviour. Each entry says what the evidence is. A crash in our own test driver is
+not evidence: it can set options that no NCBI program sets.
 
-Option combinations that the checks accept but the C crashes on or reads garbage in:
-- A limit on alignments per subject (`hsp_num_max`) in gapped searches: `BLAST_GetGappedScore` puts
-  alignments in the interval tree that `Blast_HSPListSaveHSP` has freed.
-- PHI-BLAST for nucleotides (`dna_items` is never allocated).
-- RPS searches with sum statistics, ungapped, with the best-hit filter, or with chaining.
-- blastx with Smith-Waterman traceback (`-use_sw_tback`): `Blast_RedoOneMatchSmithWaterman`
-  indexes an array with one entry per query by reading frame.
-- psitblastn with composition statistics or Smith-Waterman traceback.
-- Ungapped PSI-BLAST; composition mode 2 or 3 with a PSSM.
-- Greedy traceback after a dynamic programming first stage.
-- Out-of-frame alignment with composition statistics, or with partly fetched subjects.
+### Reproduced with NCBI's released programs (2.17.0, macOS arm64), valid input
+Small made-up data sets. The same searches without the option named here run clean.
+- `blastp -comp_based_stats 2u`: identical runs print different results (8 runs of one query: 7
+  outputs, one empty). By the source: `Blast_RedoAlignmentCore_MT` passes `context_index` to
+  `s_HitlistEvaluateAndPurge` after its loop has moved it past the query.
+- `blastx -use_sw_tback -sum_stats false`: segfault. `Blast_RedoOneMatchSmithWaterman` indexes an array
+  with one entry per query by reading frame. Clean with the default sum statistics, which skip
+  that branch. NCBI's option code has a FIXME: Smith-Waterman is only for blastp and tblastn.
+- `tblastn -in_pssm ... -use_sw_tback`: abort. `blast_kappa.c` tests for `eBlastTypeTblastn` only, so
+  the subject of a PSSM search counts as not translated.
+- `tblastn -in_pssm ... -ungapped`: segfault. Cause not traced.
+- `rpsblast -sum_stats true`: segfault for one query that matches a profile more than once. Our build of
+  the C stops in `s_BlastEvenGapLinkHSPs`. Not seen with several queries, nor with rpstblastn.
+- `rpstblastn -ungapped`: segfault. Our build stops in `s_RPSComputeTraceback`.
+
+### Seen in the source only, effect not shown
+- `s_MBChooseScanSubject`: a missing `else` makes `s_MBScanSubject_9_1` unreachable. Harmless: the
+  general routine does the work.
+- `s_SaveSubjectOverhangs`: no check against the subject's length, so it can read up to 60 bases past the
+  end. Not tried with a released Magic-BLAST.
+- Assertions that fail in our build of the C with assertions on, with the same results as Rust when
+  they are off: `HSPChainListTrim` (mapper), `BLAST_AffineGreedyAlign` (megablast, gap costs 0 and 2).
+
+### Invalid input
+- `BLAST_GetAlphaBeta`: frees pointers it never set when the matrix name is unknown. The programs refuse
+  such names first. The Rust starts them as null, so it returns instead: the one deviation.
+- `s_ParseDustOptions`: uses an unset variable when a value isn't a number.
+
+### Not faults: states only our driver or the API can produce
+The random tests leave these out.
+- psitblastn with composition statistics (NCBI turns them off), and composition modes 2 and 3 with
+  a PSSM (NCBI resets them to 1, with a warning).
+- Out-of-frame alignment with composition statistics (NCBI refuses it) or partly fetched subjects;
+  blastx and tblastn don't offer out-of-frame alignment.
+- `hsp_num_max` in gapped searches: no NCBI program sets it.
+- Greedy traceback after a dynamic programming first stage; PHI-BLAST for nucleotides; chaining or the best-hit
+  filter with RPS: no program offers them.
+- Reward and penalty both 0: only `s_GetNuclValuesArray` called directly divides by zero. blastn runs.
+- `ShortRead_IndexedWordFinder`: needs an indexed lookup table, for which Magic-BLAST has no option we found.
+- `JumperExtendLeftCompressed`: nothing calls it.
