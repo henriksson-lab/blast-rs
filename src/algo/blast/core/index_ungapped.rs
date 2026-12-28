@@ -1,5 +1,7 @@
 //! Port of `src/algo/blast/core/index_ungapped.c` and `src/algo/blast/core/index_ungapped.h` (NCBI BLAST+ 2.17.0).
 
+use core::ptr::null_mut;
+use libc::{calloc, free};
 
 // ===== src/algo/blast/core/index_ungapped.h =====
 
@@ -85,3 +87,113 @@ pub unsafe fn IR_LOCATE(hash: *mut ir_diag_hash, diag: u32, key: u32) -> *mut ir
 // ===== src/algo/blast/core/index_ungapped.c =====
 
 pub const FP_ENTRY_SIZE: i32 = 1024*1024;
+
+/// Free memory block destructor.
+///
+/// @param e Pointer to the block being destroyed.
+///
+/// @return NULL.
+pub unsafe extern "C" fn ir_fp_entry_destroy(mut e: *mut ir_fp_entry) -> *mut ir_fp_entry {
+    if !e.is_null() {
+        free((*e).entries.cast());
+        free(e.cast());
+        e = null_mut();
+    }
+
+    e
+}
+
+/// Free memory block constructor.
+///
+/// @return Pointer to a newly allocated free memory block.
+pub unsafe extern "C" fn ir_fp_entry_create() -> *mut ir_fp_entry {
+    let result: *mut ir_fp_entry = calloc(1, size_of::<ir_fp_entry>()).cast();
+
+    if !result.is_null() {
+        let entries: *mut ir_hash_entry = calloc(FP_ENTRY_SIZE as usize, size_of::<ir_hash_entry>()).cast();
+        if entries.is_null() {
+            return ir_fp_entry_destroy(result);
+        }
+        (*result).next = null_mut();
+        (*result).entries = entries;
+
+        {
+            let mut i: usize = 0;
+            while i < (FP_ENTRY_SIZE - 1) as usize {
+                (*entries.add(i)).next = entries.add(i).add(1);
+                i += 1;
+            }
+        }
+    }
+
+    result
+}
+
+pub unsafe extern "C" fn ir_hash_create() -> *mut ir_diag_hash {
+    let mut result: *mut ir_diag_hash = null_mut();
+    result = calloc(1, size_of::<ir_diag_hash>()).cast();
+
+    if !result.is_null() {
+        let entries: *mut ir_hash_entry = calloc(IR_HASH_SIZE as usize, size_of::<ir_hash_entry>()).cast();
+        if entries.is_null() {
+            return ir_hash_destroy(result);
+        }
+        (*result).entries = entries;
+        (*result).free = null_mut();
+        (*result).free_pool = null_mut();
+    }
+
+    result
+}
+
+pub unsafe extern "C" fn ir_hash_destroy(mut hash: *mut ir_diag_hash) -> *mut ir_diag_hash {
+    if !hash.is_null() {
+        let mut fpe: *mut ir_fp_entry = (*hash).free_pool;
+        let mut fpn: *mut ir_fp_entry;
+
+        while !fpe.is_null() {
+            fpn = (*fpe).next;
+            fpe = ir_fp_entry_destroy(fpe);
+            fpe = fpn;
+        }
+
+        free((*hash).entries.cast());
+        free(hash.cast());
+        hash = null_mut();
+    }
+
+    hash
+}
+
+pub unsafe extern "C" fn ir_locate(hash: *mut ir_diag_hash, diag: u32, key: u32) -> *mut ir_hash_entry {
+    let e: *mut ir_hash_entry = (*hash).entries.add(key as usize);
+    let mut ce: *mut ir_hash_entry = (*e).next;
+
+    while !ce.is_null() {
+        if (*ce).diag_data.diag == diag {
+            let tmp: ir_diag_data = (*ce).diag_data;
+            (*ce).diag_data = (*e).diag_data;
+            (*e).diag_data = tmp;
+            return e;
+        }
+
+        ce = (*ce).next;
+    }
+
+    if (*hash).free.is_null() {
+        let fp: *mut ir_fp_entry = ir_fp_entry_create();
+        if fp.is_null() {
+            return null_mut();
+        }
+        (*fp).next = (*hash).free_pool;
+        (*hash).free_pool = fp;
+        (*hash).free = (*fp).entries;
+    }
+
+    ce = (*hash).free;
+    (*hash).free = (*ce).next;
+    (*ce).next = (*e).next;
+    (*e).next = ce;
+    (*ce).diag_data.diag = diag;
+    ce
+}

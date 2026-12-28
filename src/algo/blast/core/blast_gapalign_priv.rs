@@ -1,5 +1,6 @@
 //! Port of `src/algo/blast/core/blast_gapalign_priv.h` (NCBI BLAST+ 2.17.0).
 
+use crate::algo::blast::core::ncbi_std::ABS;
 use crate::algo::blast::core::blast_extend::BlastInitHSP;
 
 // ===== src/algo/blast/core/blast_gapalign_priv.h =====
@@ -26,4 +27,10 @@ pub struct BlastInitHSPNode {
 pub struct ChainingStruct {
     pub nodes: *mut BlastInitHSPNode,
     pub num_allocated: u32,
+}
+
+/// Are the diagonals of two HSPs closer than c?
+#[inline(always)]
+pub fn MB_HSP_CLOSE(q1: i32, s1: i32, q2: i32, s2: i32, c: i32) -> bool {
+    ABS((q1 - s1) - (q2 - s2)) < c
 }

@@ -1,7 +1,13 @@
 //! Port of `include/algo/blast/core/blast_seg.h` and `src/algo/blast/core/blast_seg.c` (NCBI BLAST+ 2.17.0).
 
-use core::ffi::c_char;
-use crate::algo::blast::core::ncbi_std::Boolean;
+use core::ffi::{c_char, c_void};
+use core::ptr::null_mut;
+use libc::{calloc, qsort};
+use crate::algo::blast::core::blast_def::{BlastSeqLoc, SSeqRange, sfree};
+use crate::algo::blast::core::blast_filter::blast_seq_loc_free;
+use crate::algo::blast::core::blast_util::FENCE_SENTRY;
+use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT4_MIN, MIN, NCBIMATH_LN2, TRUE};
+use crate::c_compat::{fmuladd, log, post_dec, post_inc, pre_inc};
 
 // ===== include/algo/blast/core/blast_seg.h =====
 
@@ -1349,4 +1355,959 @@ pub struct SSeg {
     pub end: i32,
     /// next object in linked list
     pub next: *mut SSeg,
+}
+
+/// Initializes SSequence structure
+pub unsafe extern "C" fn s_s_sequence_new() -> *mut SSequence {
+    let mut seq: *mut SSequence;
+
+    seq = calloc(1, size_of::<SSequence>()).cast();
+    if seq.is_null() {
+        /* raise error flag and etc. */
+        return seq;
+    }
+
+    (*seq).parent = null_mut();
+    (*seq).seq = null_mut();
+    (*seq).palpha = null_mut();
+    (*seq).length = 0;
+    (*seq).start = (*seq).length;
+    (*seq).punctuation = FALSE;
+    (*seq).bogus = (*seq).punctuation as i32;
+    (*seq).state = null_mut();
+    (*seq).composition = (*seq).state;
+    (*seq).entropy = 0.0;
+
+    seq
+}
+
+/// Frees the Alpha structure and underlying structures.
+/// @param palpha the object to be freed [in]
+pub unsafe extern "C" fn s_alpha_free(mut palpha: *mut Alpha) {
+    if palpha.is_null() {
+        return;
+    }
+
+    sfree!((*palpha).alphaindex);
+    sfree!((*palpha).alphaflag);
+    sfree!(palpha);
+}
+
+/// Frees the SSequence structure and the underlying structure
+/// @param seq the object to be freed [in]
+pub unsafe extern "C" fn s_s_sequence_free(mut seq: *mut SSequence) {
+    if seq.is_null() {
+        return;
+    }
+
+    sfree!((*seq).seq);
+    s_alpha_free((*seq).palpha);
+    sfree!((*seq).composition);
+    sfree!((*seq).state);
+    sfree!(seq);
+}
+
+/// Frees the SSeg structure
+/// @param seg the object to be freed [in]
+pub unsafe extern "C" fn s_seg_free(mut seg: *mut SSeg) {
+    let mut nextseg: *mut SSeg;
+
+    while !seg.is_null() {
+        nextseg = (*seg).next;
+        sfree!(seg);
+        seg = nextseg;
+    }
+}
+
+/// Checks if sequence contains a dash.
+/// @param win SSequence structure for a piece of a sequence [in]
+/// @return TRUE if dash is found in the sequence, otherwise FALSE [in]
+pub unsafe extern "C" fn s_has_dash(win: *mut SSequence) -> Boolean {
+    let mut seq: *mut c_char;
+    let mut seqmax: *mut c_char;
+
+    seq = (*win).seq;
+    seqmax = seq.offset((*win).length as isize);
+
+    while seq < seqmax {
+        if *post_inc!(seq) == b'-' as c_char {
+            return TRUE;
+        }
+    }
+    FALSE
+}
+
+/// State comparison function
+pub unsafe extern "C" fn s_state_cmp(s1: *const c_void, s2: *const c_void) -> i32 {
+    let mut np1: *mut i32;
+    let mut np2: *mut i32;
+
+    np1 = s1.cast_mut().cast();
+    np2 = s2.cast_mut().cast();
+
+    *np2 - *np1
+}
+
+/// Calculates sequence composition array values.
+/// @param win the object to be analyzed [in]
+pub unsafe extern "C" fn s_comp_on(win: *mut SSequence) {
+    let mut comp: *mut i32;
+    let mut letter: i32;
+    let mut seq: *mut c_char;
+    let mut seqmax: *mut c_char;
+    let mut alphaindex: *mut i32;
+    let mut alphaflag: *mut u8;
+    let mut alphasize: i32;
+
+    alphasize = (*(*win).palpha).alphasize;
+    alphaindex = (*(*win).palpha).alphaindex;
+    alphaflag = (*(*win).palpha).alphaflag;
+
+    comp = calloc(alphasize as usize, size_of::<i32>()).cast();
+    (*win).composition = comp;
+    seq = (*win).seq;
+    seqmax = seq.offset((*win).length as isize);
+
+    while seq < seqmax {
+        letter = *post_inc!(seq) as i32;
+        if *alphaflag.offset(letter as isize) == 0 {
+            *comp.offset(*alphaindex.offset(letter as isize) as isize) += 1;
+        } else {
+            (*win).bogus += 1;
+        }
+    }
+}
+
+/// Calculates state array values
+/// @param win the object to be analyzed [in]
+pub unsafe extern "C" fn s_state_on(win: *mut SSequence) {
+    let mut letter: i32;
+    let mut nel: i32;
+    let mut c: i32;
+    let mut alphasize: i32;
+
+    alphasize = (*(*win).palpha).alphasize;
+
+    if (*win).composition.is_null() {
+        s_comp_on(win);
+    }
+
+    (*win).state = calloc((alphasize + 1) as usize, size_of::<i32>()).cast();
+
+    nel = 0;
+    letter = nel;
+    while letter < alphasize {
+        c = *(*win).composition.offset(letter as isize);
+        if c == 0 {
+            letter += 1;
+            continue;
+        }
+        *(*win).state.offset(post_inc!(nel) as isize) = c;
+        letter += 1;
+    }
+    letter = nel;
+    while letter < alphasize + 1 {
+        *(*win).state.offset(letter as isize) = 0;
+        letter += 1;
+    }
+
+    qsort((*win).state.cast(), nel as usize, size_of::<i32>(), Some(s_state_cmp));
+}
+
+/// Initializes an SSequence structure for part of sequence contained in a
+/// window.
+/// @param parent Parent (whole) sequence [in]
+/// @param start Window start in parent [in]
+/// @param length Window length in parent [in]
+/// @return Pointer to the resulting SSequence structure.
+pub unsafe extern "C" fn s_open_win(parent: *mut SSequence, start: i32, length: i32) -> *mut SSequence {
+    let mut win: *mut SSequence;
+
+    if start < 0 || length < 0 || start + length > (*parent).length {
+        return null_mut();
+    }
+
+    win = calloc(1, size_of::<SSequence>()).cast();
+
+    /*---                                          ---[set links, up and down]---*/
+    (*win).parent = parent;
+    (*win).palpha = (*parent).palpha;
+
+    /*---                          ---[install the local copy of the sequence]---*/
+    (*win).start = start;
+    (*win).length = length;
+    (*win).seq = (*parent).seq.offset(start as isize);
+
+    (*win).bogus = 0;
+    (*win).punctuation = FALSE;
+
+    (*win).entropy = -2.0;
+    (*win).state = null_mut();
+    (*win).composition = null_mut();
+
+    s_state_on(win);
+
+    win
+}
+
+/// Calculates entropy of an integer array
+/// @param sv array to be analyzed [in]
+/// @return the entropy
+pub unsafe extern "C" fn s_entropy(sv: *mut i32) -> f64 {
+    let mut ent: f64;
+    let mut i: i32;
+    let mut total: i32;
+
+    total = 0;
+    i = 0;
+    while *sv.offset(i as isize) != 0 {
+        total += *sv.offset(i as isize);
+        i += 1;
+    }
+    if total == 0 {
+        return 0.0;
+    }
+
+    ent = 0.0;
+    if total == 10 {
+        /* Use precomputed table. */
+        i = 0;
+        while *sv.offset(i as isize) != 0 {
+            ent += *sv.offset(i as isize) as f64 * log_win10[*sv.offset(i as isize) as usize] / NCBIMATH_LN2;
+            i += 1;
+        }
+    } else {
+        i = 0;
+        while *sv.offset(i as isize) != 0 {
+            ent += *sv.offset(i as isize) as f64 * log(*sv.offset(i as isize) as f64 / total as f64)
+                / NCBIMATH_LN2;
+            i += 1;
+        }
+    }
+    ent = (ent / total as f64).abs();
+
+    ent
+}
+
+/// Decrements the value in the Int4 array for every element that matches class.
+/// There is also another criteria that the next element must have a vlaue
+/// less than class.
+/// @param sv the array to be examined and decremented [in|out]
+/// @param class criteria for decrementing an element [in]
+pub unsafe extern "C" fn s_decrement_sv(mut sv: *mut i32, class: i32) {
+    let mut svi: i32;
+
+    while {
+        svi = *post_inc!(sv);
+        svi != 0
+    } {
+        if svi == class && *sv < class {
+            *sv.sub(1) = svi - 1;
+            break;
+        }
+    }
+}
+
+/// Increments the value in the Int4 array for every element that matches class.
+/// @param sv the array to be examined and incremented [in|out]
+/// @param class criteria for incrementing an element [in]
+pub unsafe extern "C" fn s_increment_sv(mut sv: *mut i32, class: i32) {
+    loop {
+        if *post_inc!(sv) == class {
+            *sv.sub(1) += 1;
+            break;
+        }
+    }
+}
+
+/// Moves over the "window" of sequence seg is currently working on.
+///
+/// @param win object to be operated on [in]
+/// @return FALSE if nothing done, TRUE otherwise
+pub unsafe extern "C" fn s_shift_win1(win: *mut SSequence) -> Boolean {
+    let mut j: u32;
+    let mut length: u32;
+    let mut comp: *mut i32;
+    let mut alphaindex: *mut i32;
+    let mut alphaflag: *mut u8;
+
+    length = (*win).length as u32;
+    comp = (*win).composition;
+    alphaindex = (*(*win).palpha).alphaindex;
+    alphaflag = (*(*win).palpha).alphaflag;
+
+    if *(*win).seq.add(length as usize) as u8 as i32 == FENCE_SENTRY {
+        return FALSE;
+    }
+    if pre_inc!((*win).start) as u32 + length > (*(*win).parent).length as u32 {
+        (*win).start -= 1;
+        return FALSE;
+    }
+
+    j = *(*win).seq.add(0) as u8 as u32; /* prevent sign-extension */
+
+    if *alphaflag.add(j as usize) == 0 {
+        s_decrement_sv((*win).state, post_dec!(*comp.offset(*alphaindex.add(j as usize) as isize)));
+    } else {
+        (*win).bogus -= 1;
+    }
+
+    j = *(*win).seq.add(length as usize) as u8 as u32; /* prevent sign-extension */
+    (*win).seq = (*win).seq.add(1);
+
+    if *alphaflag.add(j as usize) == 0 {
+        s_increment_sv((*win).state, post_inc!(*comp.offset(*alphaindex.add(j as usize) as isize)));
+    } else {
+        (*win).bogus += 1;
+    }
+
+    if (*win).entropy > -2.0 {
+        (*win).entropy = s_entropy((*win).state);
+    }
+
+    TRUE
+}
+
+/// Frees the SSequence structure corresponding to a sequence window
+/// Does not free palpha like s_SSequenceFree (two functions needed?).
+/// @param win object to be freed
+pub unsafe extern "C" fn s_close_win(mut win: *mut SSequence) {
+    if win.is_null() {
+        return;
+    }
+
+    if !(*win).state.is_null() {
+        sfree!((*win).state);
+    }
+    if !(*win).composition.is_null() {
+        sfree!((*win).composition);
+    }
+
+    sfree!(win);
+}
+
+/// Calculates entropy of a sequence window
+/// @param win object to be analyzed [in]
+pub unsafe extern "C" fn s_entropy_on(win: *mut SSequence) {
+    if (*win).state.is_null() {
+        s_state_on(win);
+    }
+
+    (*win).entropy = s_entropy((*win).state);
+}
+
+/// Calculates entropy for a given sequence and window
+///
+/// @param seq Sequence to examine [in]
+/// @param window amount of sequence to examine at once [in]
+/// @param maxbogus limit on non-allowed (e.g., X) characters [in]
+/// @return calculated entropy
+pub unsafe extern "C" fn s_seq_entropy(seq: *mut SSequence, window: i32, maxbogus: i32) -> *mut f64 {
+    let mut win: *mut SSequence;
+    let mut h: *mut f64;
+    let mut i: i32;
+    let mut first: i32;
+    let mut last: i32;
+    let mut downset: i32;
+    let mut upset: i32;
+
+    downset = (window + 1) / 2 - 1;
+    upset = window - downset;
+
+    if window > (*seq).length {
+        return null_mut();
+    }
+
+    h = calloc((*seq).length as usize, size_of::<f64>()).cast();
+
+    i = 0;
+    while i < (*seq).length {
+        *h.offset(i as isize) = -1.0;
+        i += 1;
+    }
+
+    win = s_open_win(seq, 0, window);
+    s_entropy_on(win);
+
+    first = downset;
+    last = (*seq).length - upset;
+
+    i = first;
+    while i <= last {
+        if (*seq).punctuation != 0 && s_has_dash(win) != 0 {
+            *h.offset(i as isize) = -1.0;
+            s_shift_win1(win);
+            i += 1;
+            continue;
+        }
+        if (*win).bogus > maxbogus {
+            *h.offset(i as isize) = -1.0;
+            s_shift_win1(win);
+            i += 1;
+            continue;
+        }
+        *h.offset(i as isize) = (*win).entropy;
+        s_shift_win1(win);
+        i += 1;
+    }
+
+    s_close_win(win);
+    h
+}
+
+/// Finds the first element above hicut, looks from i to limit.
+/// @param i first element to check [in]
+/// @param limit last element to check [in]
+/// @param hicut value to check for [in]
+/// @param H the array to check.
+/// @return index of last element with value below hicut
+pub unsafe extern "C" fn s_find_low(i: i32, limit: i32, hicut: f64, h: *mut f64) -> i32 {
+    let mut j: i32;
+
+    j = i;
+    while j >= limit {
+        if *h.offset(j as isize) == -1.0 {
+            break;
+        }
+        if *h.offset(j as isize) > hicut {
+            break;
+        }
+        j -= 1;
+    }
+
+    j + 1
+}
+
+/// Finds the last element below hicut, looks from i to limit.
+/// @param i first element to check [in]
+/// @param limit last element to check [in]
+/// @param hicut value to check for [in]
+/// @param H the array to check.
+/// @return index of last element with value below hicut
+pub unsafe extern "C" fn s_find_high(i: i32, limit: i32, hicut: f64, h: *mut f64) -> i32 {
+    let mut j: i32;
+
+    j = i;
+    while j <= limit {
+        if *h.offset(j as isize) == -1.0 {
+            break;
+        }
+        if *h.offset(j as isize) > hicut {
+            break;
+        }
+        j += 1;
+    }
+
+    j - 1
+}
+
+/// calculate log(n!) using either tabulated data or Sterling's formula
+/// @param n [in]
+/// @return log(n!)
+pub unsafe extern "C" fn s_lnfact(n: i32) -> f64 {
+    if (n as usize) < size_of_val(&lnfact) / size_of::<f64>() {
+        return lnfact[n as usize];
+    } else {
+        return fmuladd(n as f64 + 0.5, log(n as f64), -(n as f64)) + 0.9189385332;
+    }
+}
+
+/// calculate "K2" entropy per equation 3 of Wootton and Federhen
+/// (Comput. Chem. 17, 149 (1993).
+/// @param sv state vector [in]
+/// @param window_length length of window being examined
+/// @return K2
+pub unsafe extern "C" fn s_ln_perm(sv: *const i32, window_length: i32) -> f64 {
+    let mut ans: f64;
+    let mut i: i32;
+
+    ans = s_lnfact(window_length);
+
+    i = 0;
+    while *sv.offset(i as isize) != 0 {
+        ans -= s_lnfact(*sv.offset(i as isize));
+        i += 1;
+    }
+
+    ans
+}
+
+/// Calculates natural log of "Farben" which is the number of compositions
+/// in any complexity state.  See equation 1 of Wootton and Federhen
+/// (Comput. Chem. 17, 149 (1993)).
+/// @param sv state vector [in]
+/// @param alphasize total letters in alphabet [in]
+/// @return number of compositions as described above
+pub unsafe extern "C" fn s_ln_ass(mut sv: *const i32, alphasize: i32) -> f64 {
+    let mut ans: f64;
+    let mut svi: i32;
+    let mut svim1: i32;
+    let mut class: i32;
+    let mut total: i32;
+    let mut i: i32;
+
+    ans = lnfact[alphasize as usize];
+    if *sv.add(0) == 0 {
+        return ans;
+    }
+
+    total = alphasize;
+    class = 1;
+    svi = *sv;
+    svim1 = *sv.add(0);
+    i = 0;
+    loop {
+        if pre_inc!(i) == alphasize {
+            ans -= s_lnfact(class);
+            break;
+        } else {
+            svi = *pre_inc!(sv);
+            if svi == svim1 {
+                class += 1;
+                svim1 = svi;
+                continue;
+            } else {
+                total -= class;
+                ans -= s_lnfact(class);
+                if svi == 0 {
+                    ans -= s_lnfact(total);
+                    break;
+                } else {
+                    class = 1;
+                    svim1 = svi;
+                    continue;
+                }
+            }
+        }
+        svim1 = svi;
+    }
+
+    ans
+}
+
+/// This function calculates the natural log of the value P sub 0 from
+/// equation 3 of Wootton and Federhen (Methods Enzymol. 1996;266:554-71).
+/// @param sv state vector [in]
+/// @param total window length of area examined [in]
+/// @param palpha structure for alphabet information [in]
+/// @return log of P sub 0 as mentioned above
+pub unsafe extern "C" fn s_get_prob(sv: *const i32, total: i32, palpha: *const Alpha) -> f64 {
+    let mut ans: f64;
+    let mut ans1: f64;
+    let mut ans2: f64 = 0.0;
+    let mut totseq: f64;
+
+    totseq = total as f64 * (*palpha).lnalphasize;
+
+    ans1 = s_ln_ass(sv, (*palpha).alphasize);
+    if ans1 > -100000.0 && *sv.add(0) != INT4_MIN {
+        ans2 = s_ln_perm(sv, total);
+    } else {
+    }
+    ans = ans1 + ans2 - totseq;
+
+    ans
+}
+
+/// Trims view of sequence so as to minimize the probability returned by s_GetProb
+/// @param seq the part of sequence to be examined [in]
+/// @param leftend left-most end of sequence [in|out]
+/// @param rightend right-most end of sequence [in|out]
+/// @param sparamsp the SEG parameters [in]
+pub unsafe extern "C" fn s_trim(
+    seq: *mut SSequence,
+    leftend: *mut i32,
+    rightend: *mut i32,
+    sparamsp: *const SegParameters,
+) -> i16 {
+    let mut prob: f64;
+    let mut minprob: f64;
+    let mut len: i32;
+    let mut lend: i32;
+    let mut rend: i32;
+    let mut minlen: i32;
+    let mut maxtrim: i32;
+    let status: i16 = 0;
+
+    lend = 0;
+    rend = (*seq).length - 1;
+    minlen = 1;
+    maxtrim = (*sparamsp).maxtrim;
+    if (*seq).length - maxtrim > minlen {
+        minlen = (*seq).length - maxtrim;
+    }
+
+    minprob = 1.0;
+    len = (*seq).length;
+    while len > minlen {
+        let mut shift: Boolean = TRUE;
+        let mut i: i32 = 0;
+        let win: *mut SSequence = s_open_win(seq, 0, len);
+
+        while shift != 0 {
+            prob = s_get_prob((*win).state, len, (*win).palpha);
+            if prob < minprob {
+                minprob = prob;
+                lend = i;
+                rend = len + i - 1;
+            }
+            shift = s_shift_win1(win);
+            i += 1;
+        }
+        s_close_win(win);
+        len -= 1;
+    }
+
+    *leftend = *leftend + lend;
+    *rightend = *rightend - ((*seq).length - rend - 1);
+
+    s_close_win(seq);
+    status
+}
+
+/// High-level function to perform calculations to find
+/// low-complexity segments.  Thi function calls itself
+/// recursively
+///
+/// @param seq sequence to be checked [in]
+/// @param sparamsp seg parameters [in]
+/// @param segs low-complexity segments found [out]
+/// @param offset offset of sequence passed in [in]
+pub unsafe extern "C" fn s_seg_seq(
+    seq: *mut SSequence,
+    sparamsp: *mut SegParameters,
+    segs: *mut *mut SSeg,
+    offset: i32,
+) -> i16 {
+    let mut seg: *mut SSeg = null_mut();
+    let mut window: i32;
+    let mut locut: f64;
+    let mut hicut: f64;
+    let mut downset: i32;
+    let mut upset: i32;
+    let mut first: i32;
+    let mut last: i32;
+    let mut lowlim: i32;
+    let mut i: i32;
+    let mut leftend: i32;
+    let mut rightend: i32;
+    let mut h: *mut f64;
+    let mut status: i16 = 0;
+
+    if (*sparamsp).window <= 0 {
+        return status;
+    }
+    if (*sparamsp).locut <= 0.0 {
+        (*sparamsp).locut = 0.0;
+    }
+    if (*sparamsp).hicut <= 0.0 {
+        (*sparamsp).hicut = 0.0;
+    }
+
+    window = (*sparamsp).window;
+    locut = (*sparamsp).locut;
+    hicut = (*sparamsp).hicut;
+    downset = (window + 1) / 2 - 1;
+    upset = window - downset;
+
+    h = s_seq_entropy(seq, window, (*sparamsp).maxbogus);
+
+    if h.is_null() {
+        return status;
+    }
+
+    first = downset;
+    last = (*seq).length - upset;
+    lowlim = first;
+
+    i = first;
+    while i <= last {
+        if *h.offset(i as isize) <= locut && *h.offset(i as isize) != -1.0 {
+            let loi: i32 = s_find_low(i, lowlim, hicut, h);
+            let hii: i32 = s_find_high(i, last, hicut, h);
+            let mut temp_seq: *mut SSequence = null_mut();
+
+            leftend = loi - downset;
+            rightend = hii + upset - 1;
+
+            temp_seq = s_open_win(seq, leftend, rightend - leftend + 1);
+            status = s_trim(temp_seq, &raw mut leftend, &raw mut rightend, sparamsp);
+
+            if status < 0 {
+                s_close_win(temp_seq);
+                break;
+            }
+
+            if i + upset - 1 < leftend {
+                /* check for trigger window in left trim */
+                let lend: i32 = loi - downset;
+                let rend: i32 = leftend - 1;
+
+                let leftseq: *mut SSequence = s_open_win(seq, lend, rend - lend + 1);
+                let mut leftsegs: *mut SSeg = null_mut();
+                status = s_seg_seq(leftseq, sparamsp, &raw mut leftsegs, offset + lend);
+                if status < 0 {
+                    sfree!(h);
+                    return status;
+                }
+
+                /* prepend here, order will be restored in s_SegToSeqLoc */
+                if !leftsegs.is_null() {
+                    (*leftsegs).next = *segs;
+                    *segs = leftsegs;
+                }
+                s_close_win(leftseq);
+            }
+
+            seg = calloc(1, size_of::<SSeg>()).cast();
+            (*seg).begin = leftend + offset;
+            (*seg).end = rightend + offset;
+            (*seg).next = *segs;
+            *segs = seg;
+            i = MIN(hii, rightend + downset);
+            lowlim = i + 1;
+        }
+        i += 1;
+    }
+    sfree!(h);
+    status
+}
+
+/// merge together overlapping segments,
+/// hilenmin also does something, but we need to ask Scott Federhen what?
+/// @param seq information about sequence [in]
+/// @param segs segment information [in]
+pub unsafe extern "C" fn s_merge_segs(seq: *mut SSequence, segs: *mut SSeg) {
+    let mut seg: *mut SSeg;
+    let mut nextseg: *mut SSeg;
+    let mut hilenmin: i32; /* hilenmin yet unset */
+
+    hilenmin = 0; /* hilenmin - temporary default */
+
+    if segs.is_null() {
+        return;
+    }
+
+    if (*seq).length - 1 - (*segs).end < hilenmin {
+        (*segs).end = (*seq).length - 1;
+    }
+
+    seg = segs;
+    nextseg = (*seg).next;
+
+    while !nextseg.is_null() {
+        if (*seg).begin - (*nextseg).end - 1 < hilenmin {
+            if (*seg).end < (*nextseg).end {
+                (*seg).end = (*nextseg).end;
+            }
+            if (*seg).begin > (*nextseg).begin {
+                (*seg).begin = (*nextseg).begin;
+            }
+            (*seg).next = (*nextseg).next;
+            sfree!(nextseg);
+        } else {
+            seg = nextseg;
+        }
+        nextseg = (*seg).next;
+    }
+
+    if (*seg).begin < hilenmin {
+        (*seg).begin = 0;
+    }
+}
+
+/// Converts the internal representation used by seg to that used by BLAST
+///
+/// @param segs internal representation [in]
+/// @param offset fixed value to add to offsets [in]
+/// @param seg_locs the new BLAST specific representation [out]
+/// @return 0 on success, -1 if memory allocation failed.
+pub unsafe extern "C" fn s_segs_to_blast_seq_loc(
+    mut segs: *mut SSeg,
+    offset: i32,
+    seg_locs: *mut *mut BlastSeqLoc,
+) -> i16 {
+    while !segs.is_null() {
+        let loc: *mut BlastSeqLoc = calloc(1, size_of::<BlastSeqLoc>()).cast();
+        (*loc).ssr = calloc(1, size_of::<SSeqRange>()).cast();
+        (*(*loc).ssr).left = (*segs).begin + offset;
+        (*(*loc).ssr).right = (*segs).end + offset;
+        (*loc).next = *seg_locs;
+        *seg_locs = loc;
+        segs = (*segs).next;
+    }
+    /* If not all segs have been processed, it means that memory allocation
+    failed, hence return error status. */
+    if !segs.is_null() {
+        *seg_locs = blast_seq_loc_free(*seg_locs);
+        return -1;
+    }
+
+    0
+}
+
+/// Creats the Alphabet structure for standard protein alphabet.
+/// @return pointer to the alphabet structure.
+pub unsafe extern "C" fn s_aa20alpha_std() -> *mut Alpha {
+    let mut palpha: *mut Alpha;
+    let mut alphaindex: *mut i32;
+    let mut alphaflag: *mut u8;
+    let mut c: u8;
+    let mut i: u8;
+    let k_char_set: i32 = 128;
+    let k_ln20: f64 = 2.9957322735539909;
+
+    palpha = calloc(1, size_of::<Alpha>()).cast();
+
+    (*palpha).alphabet = kProtAlphabet;
+    (*palpha).alphasize = 20;
+    (*palpha).lnalphasize = k_ln20;
+
+    alphaindex = calloc(k_char_set as usize, size_of::<i32>()).cast();
+    alphaflag = calloc(k_char_set as usize, size_of::<u8>()).cast();
+
+    c = 0;
+    i = 0;
+    while (c as i32) < k_char_set {
+        if c == 1 || c >= 3 && c <= 20 || c == 22 {
+            *alphaflag.add(c as usize) = FALSE;
+            *alphaindex.add(c as usize) = i as i32;
+            i += 1;
+        } else {
+            *alphaflag.add(c as usize) = TRUE;
+            *alphaindex.add(c as usize) = 20;
+        }
+        c += 1;
+    }
+
+    (*palpha).alphaindex = alphaindex;
+    (*palpha).alphaflag = alphaflag;
+
+    palpha
+}
+
+/// Comments in blast_seg.h
+pub unsafe extern "C" fn seg_parameters_new_aa() -> *mut SegParameters {
+    let mut sparamsp: *mut SegParameters;
+
+    sparamsp = calloc(1, size_of::<SegParameters>()).cast();
+
+    (*sparamsp).window = kSegWindow;
+    (*sparamsp).locut = kSegLocut;
+    (*sparamsp).hicut = kSegHicut;
+    (*sparamsp).period = 1;
+    (*sparamsp).hilenmin = 0;
+    (*sparamsp).overlaps = FALSE;
+    (*sparamsp).maxtrim = 50;
+    (*sparamsp).maxbogus = 2;
+
+    sparamsp
+}
+
+/// Checks SeqParameter struct for proteins, sets default values if not set.
+/// @param sparamsp parameters to check [in]
+pub unsafe extern "C" fn s_seg_parameters_check(sparamsp: *mut SegParameters) {
+    if sparamsp.is_null() {
+        return;
+    }
+
+    if (*sparamsp).window <= 0 {
+        (*sparamsp).window = 12;
+    }
+
+    if (*sparamsp).locut < 0.0 {
+        (*sparamsp).locut = 0.0;
+    }
+
+    if (*sparamsp).hicut < 0.0 {
+        (*sparamsp).hicut = 0.0;
+    }
+
+    if (*sparamsp).locut > (*sparamsp).hicut {
+        (*sparamsp).hicut = (*sparamsp).locut;
+    }
+
+    if (*sparamsp).maxbogus < 0 {
+        (*sparamsp).maxbogus = 0;
+    }
+    if (*sparamsp).maxbogus > (*sparamsp).window {
+        (*sparamsp).maxbogus = (*sparamsp).window;
+    }
+
+    if (*sparamsp).period <= 0 {
+        (*sparamsp).period = 1;
+    }
+    if (*sparamsp).maxtrim < 0 {
+        (*sparamsp).maxtrim = 0;
+    }
+}
+
+/// Comments in blast_seg.h
+pub unsafe extern "C" fn seg_parameters_free(mut sparamsp: *mut SegParameters) {
+    if sparamsp.is_null() {
+        return;
+    }
+    sfree!(sparamsp);
+}
+
+/// comments in blast_seg.h
+pub unsafe extern "C" fn seq_buffer_seg(
+    sequence: *mut u8,
+    length: i32,
+    offset: i32,
+    mut sparamsp: *mut SegParameters,
+    seg_locs: *mut *mut BlastSeqLoc,
+) -> i16 {
+    let mut seqwin: *mut SSequence;
+    let mut segs: *mut SSeg;
+    let mut params_allocated: Boolean = FALSE;
+    let mut status: i16 = 0;
+
+    s_seg_parameters_check(sparamsp);
+
+    /* check seg parameters */
+    if sparamsp.is_null() {
+        params_allocated = TRUE;
+        sparamsp = seg_parameters_new_aa();
+        s_seg_parameters_check(sparamsp);
+        if sparamsp.is_null() {
+            return -1;
+        }
+    }
+
+    /* make an old-style genwin sequence window object */
+    seqwin = s_s_sequence_new();
+    (*seqwin).seq = sequence.cast();
+    (*seqwin).length = length;
+    (*seqwin).palpha = s_aa20alpha_std();
+
+    *seg_locs = null_mut();
+
+    /* seg the sequence */
+    segs = null_mut();
+    status = s_seg_seq(seqwin, sparamsp, &raw mut segs, 0);
+    if status < 0 {
+        (*seqwin).seq = null_mut();
+        s_s_sequence_free(seqwin);
+        return status;
+    }
+
+    /* merge the segment if desired. */
+    if (*sparamsp).overlaps != 0 {
+        s_merge_segs(seqwin, segs);
+    }
+
+    /* convert segs to seqlocs */
+    s_segs_to_blast_seq_loc(segs, offset, seg_locs);
+
+    /* clean up & return */
+    (*seqwin).seq = null_mut();
+    s_s_sequence_free(seqwin);
+    s_seg_free(segs);
+
+    if params_allocated != 0 {
+        seg_parameters_free(sparamsp);
+    }
+
+    0
 }

@@ -2,7 +2,7 @@
 
 use core::ffi::{c_char, c_void};
 use crate::algo::blast::core::blast_program::EBlastProgramType;
-use crate::algo::blast::core::ncbi_std::Boolean;
+use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, TRUE};
 
 // ===== include/algo/blast/core/blast_def.h =====
 
@@ -75,6 +75,23 @@ pub struct SSeqRange {
     pub left: i32,
     /// right endpoint of range (zero based)
     pub right: i32,
+}
+
+/// Determine if two ranges intersect
+/// @param a first range to compare [in]
+/// @param b second range to compare [in]
+/// @return TRUE if they intersect, otherwise FALSE
+#[inline]
+pub unsafe extern "C" fn s_seq_range_intersects_with(a: *const SSeqRange, b: *const SSeqRange) -> Boolean {
+    if a.is_null() || b.is_null() {
+        return FALSE;
+    }
+
+    if (*b).right < (*a).left || (*b).left > (*a).right {
+        return FALSE;
+    }
+
+    TRUE
 }
 
 /// Used to hold a set of positions, mostly used for filtering.

@@ -1,6 +1,11 @@
 //! Port of `src/algo/blast/core/matrix_freq_ratios.c` and `src/algo/blast/core/matrix_freq_ratios.h` (NCBI BLAST+ 2.17.0).
 
+use core::ffi::c_char;
+use core::ptr::null_mut;
+use libc::{malloc, strcasecmp};
+use crate::algo::blast::core::blast_def::sfree;
 use crate::algo::blast::core::blast_encoding::BLASTAA_SIZE;
+use crate::algo::blast::core::blast_psi_priv::{_psi_allocate_matrix, _psi_deallocate_matrix};
 
 // ===== src/algo/blast/core/matrix_freq_ratios.h =====
 
@@ -1606,3 +1611,178 @@ pub const BLOSUM62_20A_SCALE_MULTIPLIER: f64 = 0.9666;
 
 /// Additional bit scale multiplier for BLOSUM62_20B matrix
 pub const BLOSUM62_20B_SCALE_MULTIPLIER: f64 = 0.9344;
+
+/// Retrive the matrix's frequency ratios.
+/// @param matrix_name Available options include:
+///          BLOSUM62
+///          BLOSUM62_20
+///          BLOSUM62_20A
+///          BLOSUM62_20B
+///          BLOSUM45
+///          BLOSUM80
+///          BLOSUM50
+///          BLOSUM90
+///          PAM30
+///          PAM70
+///          PAM250
+/// @return NULL on error
+pub unsafe extern "C" fn _psi_matrix_frequency_ratios_new(matrix_name: *const c_char) -> *mut SFreqRatios {
+    let mut i: u32;
+    let mut j: u32; /* loop indices */
+    let mut retval: *mut SFreqRatios = null_mut(); /* the return value */
+
+    debug_assert!(!matrix_name.is_null());
+
+    retval = malloc(size_of::<SFreqRatios>()).cast();
+    if retval.is_null() {
+        return null_mut();
+    }
+
+    (*retval).data =
+        _psi_allocate_matrix(BLASTAA_SIZE as u32, BLASTAA_SIZE as u32, size_of::<f64>() as u32).cast();
+    if (*retval).data.is_null() {
+        return _psi_matrix_frequency_ratios_free(retval);
+    }
+
+    if strcasecmp(matrix_name, c"BLOSUM62".as_ptr()) == 0
+        || strcasecmp(matrix_name, c"BLOSUM62_20".as_ptr()) == 0
+    {
+        i = 0;
+        while i < BLASTAA_SIZE as u32 {
+            j = 0;
+            while j < BLASTAA_SIZE as u32 {
+                *(*(*retval).data.add(i as usize)).add(j as usize) =
+                    BLOSUM62_FREQRATIOS[i as usize][j as usize];
+                j += 1;
+            }
+            i += 1;
+        }
+        (*retval).bit_scale_factor = 2;
+    } else if strcasecmp(matrix_name, c"BLOSUM62_20A".as_ptr()) == 0 {
+        i = 0;
+        while i < BLASTAA_SIZE as u32 {
+            j = 0;
+            while j < BLASTAA_SIZE as u32 {
+                *(*(*retval).data.add(i as usize)).add(j as usize) =
+                    BLOSUM62_20A_SCALE_MULTIPLIER * BLOSUM62_FREQRATIOS[i as usize][j as usize];
+                j += 1;
+            }
+            i += 1;
+        }
+        (*retval).bit_scale_factor = 2;
+    } else if strcasecmp(matrix_name, c"BLOSUM62_20B".as_ptr()) == 0 {
+        i = 0;
+        while i < BLASTAA_SIZE as u32 {
+            j = 0;
+            while j < BLASTAA_SIZE as u32 {
+                *(*(*retval).data.add(i as usize)).add(j as usize) =
+                    BLOSUM62_20B_SCALE_MULTIPLIER * BLOSUM62_FREQRATIOS[i as usize][j as usize];
+                j += 1;
+            }
+            i += 1;
+        }
+        (*retval).bit_scale_factor = 2;
+    } else if strcasecmp(matrix_name, c"BLOSUM45".as_ptr()) == 0 {
+        i = 0;
+        while i < BLASTAA_SIZE as u32 {
+            j = 0;
+            while j < BLASTAA_SIZE as u32 {
+                *(*(*retval).data.add(i as usize)).add(j as usize) =
+                    BLOSUM45_FREQRATIOS[i as usize][j as usize];
+                j += 1;
+            }
+            i += 1;
+        }
+        (*retval).bit_scale_factor = 3;
+    } else if strcasecmp(matrix_name, c"BLOSUM80".as_ptr()) == 0 {
+        i = 0;
+        while i < BLASTAA_SIZE as u32 {
+            j = 0;
+            while j < BLASTAA_SIZE as u32 {
+                *(*(*retval).data.add(i as usize)).add(j as usize) =
+                    BLOSUM80_FREQRATIOS[i as usize][j as usize];
+                j += 1;
+            }
+            i += 1;
+        }
+        (*retval).bit_scale_factor = 2;
+    } else if strcasecmp(matrix_name, c"BLOSUM50".as_ptr()) == 0 {
+        i = 0;
+        while i < BLASTAA_SIZE as u32 {
+            j = 0;
+            while j < BLASTAA_SIZE as u32 {
+                *(*(*retval).data.add(i as usize)).add(j as usize) =
+                    BLOSUM50_FREQRATIOS[i as usize][j as usize];
+                j += 1;
+            }
+            i += 1;
+        }
+        (*retval).bit_scale_factor = 2;
+    } else if strcasecmp(matrix_name, c"BLOSUM90".as_ptr()) == 0 {
+        i = 0;
+        while i < BLASTAA_SIZE as u32 {
+            j = 0;
+            while j < BLASTAA_SIZE as u32 {
+                *(*(*retval).data.add(i as usize)).add(j as usize) =
+                    BLOSUM90_FREQRATIOS[i as usize][j as usize];
+                j += 1;
+            }
+            i += 1;
+        }
+        (*retval).bit_scale_factor = 2;
+    } else if strcasecmp(matrix_name, c"PAM30".as_ptr()) == 0 {
+        i = 0;
+        while i < BLASTAA_SIZE as u32 {
+            j = 0;
+            while j < BLASTAA_SIZE as u32 {
+                *(*(*retval).data.add(i as usize)).add(j as usize) = PAM30_FREQRATIOS[i as usize][j as usize];
+                j += 1;
+            }
+            i += 1;
+        }
+        (*retval).bit_scale_factor = 2;
+    } else if strcasecmp(matrix_name, c"PAM70".as_ptr()) == 0 {
+        i = 0;
+        while i < BLASTAA_SIZE as u32 {
+            j = 0;
+            while j < BLASTAA_SIZE as u32 {
+                *(*(*retval).data.add(i as usize)).add(j as usize) = PAM70_FREQRATIOS[i as usize][j as usize];
+                j += 1;
+            }
+            i += 1;
+        }
+        (*retval).bit_scale_factor = 2;
+    } else if strcasecmp(matrix_name, c"PAM250".as_ptr()) == 0 {
+        i = 0;
+        while i < BLASTAA_SIZE as u32 {
+            j = 0;
+            while j < BLASTAA_SIZE as u32 {
+                *(*(*retval).data.add(i as usize)).add(j as usize) =
+                    PAM250_FREQRATIOS[i as usize][j as usize];
+                j += 1;
+            }
+            i += 1;
+        }
+        (*retval).bit_scale_factor = 2;
+    } else {
+        retval = _psi_matrix_frequency_ratios_free(retval);
+    }
+
+    retval
+}
+
+/// Deallocate the frequency ratios structure
+pub unsafe extern "C" fn _psi_matrix_frequency_ratios_free(
+    mut freq_ratios: *mut SFreqRatios,
+) -> *mut SFreqRatios {
+    if freq_ratios.is_null() {
+        return null_mut();
+    }
+
+    if !(*freq_ratios).data.is_null() {
+        _psi_deallocate_matrix((*freq_ratios).data.cast(), BLASTAA_SIZE as u32);
+    }
+
+    sfree!(freq_ratios);
+    null_mut()
+}

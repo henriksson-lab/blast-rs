@@ -5,7 +5,7 @@
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
 #![allow(clippy::all)]
 // First pass: C function bodies are carried over as they are.
-#![allow(unsafe_op_in_unsafe_fn, static_mut_refs, unused_assignments)]
+#![allow(unsafe_op_in_unsafe_fn, static_mut_refs, unused_assignments, unused_labels, unreachable_code)]
 
 pub mod algo;
 pub mod c_compat;

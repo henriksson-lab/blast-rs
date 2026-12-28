@@ -1,7 +1,10 @@
 //! Port of `include/algo/blast/composition_adjustment/matrix_frequency_data.h` and `src/algo/blast/composition_adjustment/matrix_frequency_data.c` (NCBI BLAST+ 2.17.0).
 
 use core::ffi::c_char;
+use core::ptr::{null, null_mut};
+use libc::strcasecmp;
 use crate::algo::blast::composition_adjustment::composition_constants::COMPO_NUM_TRUE_AA;
+use crate::c_compat::{__stderrp, fprintf};
 
 // ===== src/algo/blast/composition_adjustment/matrix_frequency_data.c =====
 
@@ -1250,3 +1253,68 @@ pub static mut s_FrequencyData: [Compo_FrequencyData; NUM_SUPPORTED_MATRICES as 
     MATRIX_DATA!(c"PAM70", PAM70_JOINT_PROBS, PAM70_bg),
     MATRIX_DATA!(c"PAM250", PAM250_JOINT_PROBS, PAM250_bg),
 ];
+
+/// Given a standard matrix name, locate the static frequency data
+/// for the matrix
+pub unsafe extern "C" fn s_locate_frequency_data(matrix: *const c_char) -> *mut Compo_FrequencyData {
+    let mut i: i32;
+    i = 0;
+    while i < NUM_SUPPORTED_MATRICES {
+        if 0 == strcasecmp(s_FrequencyData[i as usize].name, matrix) {
+            return &raw mut s_FrequencyData[i as usize];
+        }
+        i += 1;
+    }
+    null_mut()
+}
+
+/// Documented in matrix_frequency_data.h.
+pub unsafe extern "C" fn blast_frequency_data_is_available(matrix_name: *const c_char) -> i32 {
+    (!s_locate_frequency_data(matrix_name).is_null()) as i32
+}
+
+/// Documented in matrix_frequency_data.h.
+pub unsafe extern "C" fn blast_get_matrix_background_freq(matrix_name: *const c_char) -> *const f64 {
+    let data: *mut Compo_FrequencyData = s_locate_frequency_data(matrix_name);
+    if !data.is_null() {
+        return (*data).background;
+    } else {
+        fprintf(__stderrp, c"matrix %s is not supported for RE based adjustment\n".as_ptr(), matrix_name);
+        return null();
+    }
+}
+
+/// Documented in matrix_frequency_data.h.
+pub unsafe extern "C" fn blast_get_joint_probs_for_matrix(
+    probs: *mut *mut f64,
+    row_sums: *mut f64,
+    col_sums: *mut f64,
+    matrix_name: *const c_char,
+) -> i32 {
+    let mut i: i32;
+    let mut j: i32;
+    let data: *mut Compo_FrequencyData = s_locate_frequency_data(matrix_name);
+    if data.is_null() {
+        fprintf(__stderrp, c"matrix %s is not supported for RE based adjustment\n".as_ptr(), matrix_name);
+        return -1;
+    }
+    j = 0;
+    while j < COMPO_NUM_TRUE_AA {
+        *col_sums.offset(j as isize) = 0.0;
+        j += 1;
+    }
+    i = 0;
+    while i < COMPO_NUM_TRUE_AA {
+        *row_sums.offset(i as isize) = 0.0;
+        j = 0;
+        while j < COMPO_NUM_TRUE_AA {
+            *(*probs.offset(i as isize)).offset(j as isize) =
+                (*(*data).joint_probs.offset(i as isize))[j as usize];
+            *row_sums.offset(i as isize) += *(*probs.offset(i as isize)).offset(j as isize);
+            *col_sums.offset(j as isize) += *(*probs.offset(i as isize)).offset(j as isize);
+            j += 1;
+        }
+        i += 1;
+    }
+    0
+}
