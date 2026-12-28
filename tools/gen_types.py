@@ -10,7 +10,7 @@ from cmodel import load, ROOT, CXX, module_of, ident, text
 PRIM = {'Int1': 'i8', 'Uint1': 'u8', 'Int2': 'i16', 'Uint2': 'u16', 'Int4': 'i32', 'Uint4': 'u32', 'Int8': 'i64',
         'Uint8': 'u64', 'int': 'i32', 'unsigned int': 'u32', 'unsigned': 'u32', 'char': 'c_char', 'signed char': 'i8',
         'unsigned char': 'u8', 'short': 'i16', 'unsigned short': 'u16', 'long': 'c_long', 'unsigned long': 'c_ulong',
-        'long long': 'i64', 'double': 'f64', 'float': 'f32', 'size_t': 'usize', 'void': 'c_void', 'FILE': 'c_void'}
+        'long long': 'i64', 'unsigned long long': 'u64', 'long double': 'f64', 'double': 'f64', 'float': 'f32', 'size_t': 'usize', 'void': 'c_void', 'FILE': 'c_void'}
 CORE_ONLY = {'connect/ncbi_core': {'EMT_Lock', 'MT_LOCK', 'MT_LOCK_tag', 'FMT_LOCK_Handler', 'FMT_LOCK_Cleanup'}}
 # Macros that are not values (compiler shims, aliases, code). Function-like macros are ported with their file's code.
 MANUAL_MACROS = {'NCBI_RESTRICT', 'NCBI_INLINE', 'ASSERT', 'NCBI_XBLAST_EXPORT', 'NCBI_TABLES_EXPORT', 'STDERR_COMMA',

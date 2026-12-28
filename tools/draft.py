@@ -20,7 +20,19 @@ PREC = {'*': 70, '/': 70, '%': 70, '+': 60, '-': 60, '<<': 50, '>>': 50, '&': 45
 CMP = {'==', '!=', '<', '>', '<=', '>='}
 SYS = {'DBL_MAX': ('f64::MAX', 'f64'), 'DBL_MIN': ('f64::MIN_POSITIVE', 'f64'), 'DBL_EPSILON': ('f64::EPSILON', 'f64'),
        'INT_MAX': ('i32::MAX', 'i32'), 'INT_MIN': ('i32::MIN', 'i32'), 'HUGE_VAL': ('HUGE_VAL', 'f64'), 'UINT_MAX': ('u32::MAX', 'u32')}
-MATH = {'exp', 'log', 'sin', 'pow', 'log10', 'expl'}
+MATH = {'exp', 'log', 'sin', 'pow', 'log10', 'acos', 'fprintf', 'fopen', 'fclose', 'fgets'}     # declared in c_compat
+# Function-like C macros that exist in Rust as inline functions of the same name: argument types, result type.
+FNM = {'NCBI2NA_UNPACK_BASE': (['i32', 'i32'], 'i32'), 'UNPACK_BASE': (['*const u8', 'i32'], 'i32'),
+       'PV_TEST': (['*mut u32', 'i64', 'i32'], 'u32'), 'PV_SET': (['*mut u32', 'i64', 'i32'], '()'),
+       'JUMPER_EDIT_BLOCK_ADD': (['*mut JumperPrelimEditBlock', 'JumperOpType'], '()'),
+       'JOP_TO_OP': (['JumperOpType'], 'EGapAlignOpType'), 'JOP_TO_NUM': (['JumperOpType'], 'i32'),
+       'IR_DIAG': (['u32', 'u32'], 'u32'), 'IR_KEY': (['u32'], 'u32'), 'IR_LOCATE': (['*mut ir_diag_hash', 'u32', 'u32'], '*mut ir_hash_entry'),
+       'CONTAINED_IN_HSP': (['i32'] * 6, 'Boolean'), 'KAPPA_CONTAINED_IN_HSP': (['i32'] * 6, 'bool'),
+       'KAPPA_SIGN': (['i32'], 'i32'), 'CMP': (['?', '?'], 'i32'), 'MB_HSP_CLOSE': (['i32'] * 5, 'bool')}
+# Statement macros, with the local variables they use.
+STM = {'MB_ACCESS_HITS': 'mb_lt, index, total_hits, max_hits, offset_pairs, scan_range',
+       'MB_ACCESS_HITS2': 'mb_lt, index, index2, total_hits, max_hits, offset_pairs, scan_range',
+       'SMALL_NA_ACCESS_HITS': 'index, total_hits, max_hits, scan_range, offset_pairs, overflow'}
 METHOD = {'fabs': 'abs', 'sqrt': 'sqrt', 'floor': 'floor', 'ceil': 'ceil', 'abs': 'abs'}
 
 
@@ -86,6 +98,7 @@ class Draft:
         self.m = load()
         self.e = g.Emitter(self.m)
         self.scan_src()
+        self.e.home['BlastHSPListLinkedList'].append(('algo', 'blast', 'core', 'blast_kappa'))   # local to a function in C
         self.fnmod = collections.defaultdict(list)
         for (md, n), x in self.m.functions.items():
             self.fnmod[n].append(md)
@@ -175,7 +188,10 @@ class Draft:
             if x.t == 'null':
                 return self.null(want)
             if self.is_fnptr(x.t):
-                return X(f'core::mem::transmute::<_, {want}>({x.s})', 100, w)
+                k = re.fullmatch(r'Some\((\w+)\)', x.s)
+                if k:
+                    return X(f'{k.group(1)} as *const () as {want}', 80, w)
+                return X(f'core::mem::transmute::<{x.t}, {want}>({x.s})', 100, w)
             if not self.is_ptr(x.t):
                 return X(f'{par(self.conv(x, "usize"), 80)} as {want}', 80, w)
             cx, tx = x.t.split(' ', 1)
@@ -192,7 +208,7 @@ class Draft:
             if x.t == 'null':
                 return X('None', 100, w)
             if self.is_ptr(x.t):
-                return X(f'core::mem::transmute::<_, {want}>({x.s})', 100, w)
+                return X(f'core::mem::transmute::<{x.t}, {want}>({x.s})', 100, w)
             return X(x.s, x.p, w)
         if x.t == 'null':
             return X('0', 100, 'lit', 0)
@@ -293,6 +309,61 @@ class Draft:
             return X(f'{name}({", ".join(x.s for x in xs)})', 100, 'i32' if name in ('SIGN', 'BLAST_CMP') else self.canon(t))
         return None
 
+    def callmac(self, n):
+        """A whole call of a C macro that Rust has under the same name."""
+        b, e = n['b'], n['e']
+        if not (b[2] and e[2] and b[0] == e[0]) or b[0][1] in self.active:
+            return None
+        name = self.exp_text(b)
+        if name not in FNM:
+            return None
+        want, ret = FNM[name]
+        s, p = text(rel(b[0][0])), b[0][1] + len(name)
+        p = s.index('(', p) + 1
+        spans, depth, a = [], 0, p
+        while True:
+            c = s[p]
+            if c in '([':
+                depth += 1
+            elif c == ')' and depth == 0 or c == ',' and depth == 0:
+                toks = [(a + k.start(), k.group()) for k in re.finditer(r'\w+|->|\+\+|--|[^\s\w]', s[a:p])]
+                spans.append((toks[0][0], toks[-1][0]))
+                a = p + 1
+                if c == ')':
+                    break
+            elif c in ')]':
+                depth -= 1
+            p += 1
+
+        def find(m, sp):
+            if m.get('b') and m['kind'] not in ('ImplicitCastExpr',) and (m['b'][1][1], m['e'][1][1]) == sp and m['b'][1][0] == b[0][0]:
+                return m
+            for c in m.get('inner', []):
+                r = c and find(c, sp)
+                if r:
+                    return r
+        args = [find(n, sp) for sp in spans]
+        if None in args or len(args) != len(want):
+            return None
+        self.active.add(b[0][1])
+        xs = [self.ex(a) for a in args]
+        if '?' in want:
+            t = next((x.t for x in xs if x.lit is None), 'i32')
+            want = [t] * len(want)
+        out = [self.short(self.conv(x, w).s) for x, w in zip(xs, want)]
+        self.active.discard(b[0][1])
+        md = next(d[1] for d in self.e.macro_defs if d[2] == name and (d[1] == self.mod or name not in [q[2] for q in self.e.macro_defs if q[1] == self.mod]))
+        if md != self.mod:
+            self.use('crate::' + '::'.join(md), name)
+        for w in want:
+            if re.search(r'[A-Z]|ir_', w):
+                self.rtname(w)
+        return X(f'{name}({", ".join(out)})', 100, self.canon(ret))
+
+    def rtname(self, w):
+        for k in re.findall(r'[A-Z]\w+|ir_\w+', w):
+            self.e.resolve(k, self.mod)
+
     # ------------------------------------------------------------ expressions
     @staticmethod
     def bare(n, casts=False):
@@ -345,7 +416,7 @@ class Draft:
     def ex(self, n):
         k = n['kind']
         if k not in ('ImplicitCastExpr', 'CStyleCastExpr', 'ConstantExpr') and '_hoisted' not in n:
-            x = self.named(n) or self.fnmacro(n)
+            x = self.named(n) or self.fnmacro(n) or self.callmac(n)
             if x:
                 return x
         return getattr(self, 'x_' + k, self.x_manual)(n)
@@ -374,7 +445,7 @@ class Draft:
         if 32 <= v < 127 and v not in (39, 92):
             return X('i32::from(b\'%c\')' % v, 100, 'i32', base=X("b'%c'" % v, 100, 'u8'))
         if v in (10, 9, 13, 39, 92):
-            return X('', 100, 'i32', base=X({10: "b'\\n'", 9: "b'\\t'", 13: "b'\\r'", 39: "b'\\''", 92: "b'\\\\'"}[v], 100, 'u8'))
+            return X('i32::from(%s)' % {10: "b'\\n'", 9: "b'\\t'", 13: "b'\\r'", 39: "b'\\''", 92: "b'\\\\'"}[v], 100, 'i32', base=X({10: "b'\\n'", 9: "b'\\t'", 13: "b'\\r'", 39: "b'\\''", 92: "b'\\\\'"}[v], 100, 'u8'))
         return X(str(v), 100, 'lit', v)
 
     def x_FloatingLiteral(self, n):
@@ -398,6 +469,9 @@ class Draft:
     def x_DeclRefExpr(self, n):
         d = n['referencedDecl']
         nm = d['name']
+        if nm == '__stderrp' or nm == '__stdoutp':
+            self.use('crate::c_compat', nm)
+            return X(nm, 100, '*mut c_void')
         if d['kind'] == 'EnumConstantDecl':
             return self.constant(nm)
         if d['kind'] == 'FunctionDecl':
@@ -405,9 +479,6 @@ class Draft:
         if d['id'] in self.names:
             t = self.vtypes[d['id']]
             return X(self.names[d['id']], 100, self.canon(t))
-        if nm in ('__stderrp', '__stdoutp'):
-            self.use('crate::c_compat', nm)
-            return X(nm, 100, '*mut c_void')
         if nm in self.statics:
             self.e.resolve(nm, self.mod)
             st = self.statics.get((self.mod, nm)) or self.statics[nm]
@@ -423,6 +494,13 @@ class Draft:
             if self.mod not in md:
                 self.use('crate::' + '::'.join(md[0]), r)
             return r
+        if nm == 's_BlastCheckBestEvalue':        # only in C debug builds
+            return r
+        if nm == 'MT_LOCK_DoInternal':
+            self.use('crate::connect::ncbi_core', r)
+            return r
+        if nm == 'expl':
+            nm = 'exp'
         if nm in MATH:
             self.use('crate::c_compat', nm)
             return nm
@@ -432,9 +510,9 @@ class Draft:
     def x_MemberExpr(self, n):
         b = n['inner'][0]
         x = self.ex(b)
-        t = self.canon(self.ct(n))
-        rec = re.sub(r'^\*\w+ ', '', self.canon(self.ct(b)))
+        rec = re.sub(r'^\*\w+ ', '', x.t)
         f = ident(n['name'])
+        t = f'{rec}_{f}' if 'unnamed' in n['type']['qualType'] else self.canon(self.ct(n))
         s = f'(*{par(x, 90)}).{f}' if n.get('isArrow') else f'{par(x, 100)}.{f}'
         if (rec, n['name']) in self.bits:
             return X(s + '()', 100, t)
@@ -472,7 +550,7 @@ class Draft:
         o, c = n['opcode'], n['inner'][0]
         t = self.canon(self.ct(n))
         if o == '!':
-            return X(self.nott(c), 90, 'bool')
+            return X(*self.nott(c), 'bool')
         if o == '*':
             if '(' in n['type']['qualType'] and '*' not in n['type']['qualType'].split('(')[0] and self.is_fnptr(self.canon(self.ct(c))):
                 return self.ex(c)
@@ -490,7 +568,7 @@ class Draft:
             if b['kind'] == 'UnaryOperator' and b['opcode'] == '*':
                 return self.ex(b['inner'][0])
             x = self.ex(c)
-            m = 'const' if t.startswith('*const') or self.immut(b) else 'mut'
+            m = 'const' if t.startswith('*const') or self.immut(b) or re.match(r'const\b[^*]*$', c['type']['qualType']) else 'mut'
             return X(f'&raw {m} {par(x, 90)}', 90, f'*{m} {x.t}')
         if o in ('++', '--'):
             x = self.ex(c)
@@ -554,6 +632,8 @@ class Draft:
                 return X(f'{par(x, 100)}.as_ptr()', 100, '*const ' + el)
             if b['kind'] == 'DeclRefExpr' and b['referencedDecl']['id'] in self.names:
                 return X(f'{x.s}.as_mut_ptr()', 100, '*mut ' + el)
+            if self.canon(self.ct(n)).startswith('*const'):
+                return X(f'(&raw const {par(x, 90)}).cast::<{el}>()', 100, '*const ' + el)
             return X(f'(&raw mut {par(x, 90)}).cast::<{el}>()', 100, '*mut ' + el)
         if ck == 'ToVoid':
             return self.ex(c)
@@ -737,6 +817,11 @@ class Draft:
                 lo, hi = (-(1 << bits - 1), (1 << bits - 1) - 1) if sg else (0, (1 << bits) - 1)
                 if lo <= v.lit <= hi:
                     return x, y, u.t
+        if x.t == 'i8' and y.s.startswith("b'"):
+            self.use('core::ffi', 'c_char')
+            return x, X(y.s + ' as c_char', 80, 'i8'), 'i8'
+        if y.t == 'i8' and x.s.startswith("b'"):
+            return self.narrow(b, a)[1::-1] + ('i8',)
         if x.t == y.t and x.t in INT and x.t != 'bool':
             return x, y, x.t
         return None
@@ -754,7 +839,12 @@ class Draft:
         n0 = n
         while n['kind'] in ('ParenExpr', 'ConstantExpr') and not (self.fnmacro(n) or self.named(n)) or n['kind'] in ('ImplicitCastExpr', 'CStyleCastExpr') and n.get('castKind') == 'IntegralCast' and self.boolish(n['inner'][0]):
             n = n['inner'][0]
-        if n['kind'] == 'BinaryOperator' and not (self.named(n) or self.fnmacro(n)):
+        if n['kind'] == 'ConditionalOperator' and not (self.named(n) or self.fnmacro(n) or self.callmac(n)):
+            c, a, b = n['inner']
+            va, vb = self.ex(a), self.ex(b)
+            if {va.s, vb.s} <= {'TRUE', 'FALSE', '1', '0'} and va.s != vb.s:      # c ? TRUE : FALSE
+                return self.condp(c) if va.s in ('TRUE', '1') else self.nott(c)
+        if n['kind'] == 'BinaryOperator' and not (self.named(n) or self.fnmacro(n) or self.callmac(n)):
             o = n['opcode']
             l, r = n['inner']
             if o in ('&&', '||'):
@@ -764,7 +854,7 @@ class Draft:
             if o in CMP:
                 return self.compare(o, l, r), 35
         if n['kind'] == 'UnaryOperator' and n['opcode'] == '!':
-            return self.nott(n['inner'][0]), 90
+            return self.nott(n['inner'][0])
         x = self.ex(n)
         return self.truth(x, True)
 
@@ -789,15 +879,12 @@ class Draft:
         return f'{par(x, 36)} {"!=" if yes else "=="} {z}', 35
 
     def nott(self, n):
+        """(text, precedence) of the negated truth value."""
         b = self.bare(n)
         if self.boolish(b) and not self.named(b):
             s, p = self.condp(b)
-            return s[1:] if s.startswith('!') and p == 90 else f'!({s})' if p < 90 else '!' + s
-        return self.truth(self.ex(n), False)[0] if self.truth(self.ex(n), False)[1] != 35 else self.wrapnot(self.truth(self.ex(n), False)[0])
-
-    @staticmethod
-    def wrapnot(s):
-        return s
+            return (s[1:], 90) if s.startswith('!') and p == 90 else (f'!({s})' if p < 90 else '!' + s, 90)
+        return self.truth(self.ex(n), False)
 
     def compare(self, o, l, r):
         a, b = self.ex(l), self.ex(r)
@@ -861,6 +948,9 @@ class Draft:
         """An expression evaluated for its side effects."""
         n = self.bare(n)
         k = n['kind']
+        m = self.callmac(n)
+        if m:
+            return [m.s + ';']
         if k in ('CStyleCastExpr', 'ImplicitCastExpr') and n['castKind'] == 'ToVoid':
             c = self.bare(n['inner'][0], True)
             if c['kind'] in ('DeclRefExpr', 'IntegerLiteral'):
@@ -875,7 +965,8 @@ class Draft:
                 while q['kind'] == 'UnaryOperator' and q['opcode'] == '!':     # !(e), possibly doubled
                     q = self.bare(q['inner'][0], True)
                     break
-                return [f'debug_assert!({self.cond(q)});']
+                t = self.cond(q)
+                return [f'debug_assert!({t});'] if 's_blast_check_best_evalue' not in t else []
             s = [f'if {self.cond(c)} {{', *self.effect(a), '}']
             e = self.effect(b)
             return s + (['else {', *e, '}'] if e else [])
@@ -994,21 +1085,86 @@ class Draft:
                 inner = self.block(ns[k:i]) + self.comments_to(lab['b'][0][1])
                 self.ctx.pop()
                 return out + [f'{name}: {{', *inner, '}'] + self.block(lab['inner'] + ns[i + 1:])
-        out = []
-        for n in ns:
+        for i, n in enumerate(ns):
+            if n['kind'] in ('ForStmt', 'WhileStmt') and n['inner'][-1]['kind'] == 'CompoundStmt':
+                labs = [c['declId'] for c in n['inner'][-1].get('inner', []) if c['kind'] == 'LabelStmt']
+                if labs and self.gotos(ns[:i]) & set(labs):
+                    return self.enter_loop(ns, i, labs)
+        out, i = [], 0
+        while i < len(ns):
+            n = ns[i]
+            nm = self.exp_text(n['b']) if n['b'][2] else ''
+            if nm in STM:
+                at = n['b'][0][1]
+                out += self.comments_to(at)
+                while i < len(ns) and ns[i]['b'][2] and ns[i]['b'][0][1] == at:
+                    i += 1
+                arg = re.compile(r'\s*\(([^)]*)\)').match(self.src, at + len(nm)).group(1).strip()
+                lab = ''
+                if arg:
+                    c = next(c for c in reversed(self.ctx) if c[0] == 'loop')
+                    c[3] = True
+                    lab = f'{arg}, {c[1]}, '
+                out.append(f'{nm}!({lab}{STM[nm]});')
+                continue
             out += self.stmt(n)
+            i += 1
         return out
+
+    def enter_loop(self, ns, i, labs):
+        """C jumps to labels inside the unrolled loop ns[i]; Rust sets `entry` and skips the
+        sections before that label in the first round."""
+        n = ns[i]
+        k = 0
+        while k < i and ns[k]['kind'] == 'DeclStmt':
+            k += 1
+        out = self.block(ns[:k])
+        for m in ns[k:i]:
+            if m['kind'] == 'DeclStmt':
+                for v in m['inner']:
+                    if self.refs(ns[i:], {v['id']}):
+                        out += self.decl(v, False)
+                        v['_hoisted'] = True
+        self.ctx.append(['enter', "'enter", {d: j + 1 for j, d in enumerate(labs)}, False])
+        inner = self.block(ns[k:i])
+        cond, inc = (n['inner'][2], n['inner'][3]) if n['kind'] == 'ForStmt' else (n['inner'][-2], None)
+        if n['kind'] == 'ForStmt' and n['inner'][0]:
+            inner += self.effect(n['inner'][0])
+        self.ctx.pop()
+        out += ['/* C jumps into the unrolled loop; `entry` is the label to start from */', 'let mut entry: i32 = 0;', "'enter: {", *inner, '}']
+        self.nl += 1
+        step = self.effect(inc) if inc else []
+        c = ['loop', f"'l{self.nl}", ['entry = 0;', *step], False]
+        self.ctx.append(c)
+        secs = [[]]
+        for m in n['inner'][-1]['inner']:
+            if m['kind'] == 'LabelStmt':
+                secs.append([m['inner'][0]])
+            else:
+                secs[-1].append(m)
+        body = []
+        for j, sec in enumerate(secs):
+            code = self.block(sec)
+            body += [f'if entry <= {j} {{', *code, '}'] if j < len(secs) - 1 else code
+        body += self.comments_to(n['inner'][-1]['e'][0][1])
+        self.ctx.pop()
+        out += [(c[1] + ': ' if c[3] else '') + 'loop {', f'if entry == 0 && !({self.cond(cond)}) {{', 'break;', '}', *body, 'entry = 0;', *step, '}']
+        return out + self.block(ns[i + 1:])
 
     def s_LabelStmt(self, n):
         return [f'MANUAL!("label {n["name"]}");', *self.stmt(n['inner'][0])]
 
     def s_GotoStmt(self, n):
         for c in reversed(self.ctx):
+            if c[0] == 'enter' and n['targetLabelDeclId'] in c[2]:
+                return [f'entry = {c[2][n["targetLabelDeclId"]]};', f'break {c[1]};']
             if c[0] == 'block' and c[2] == n['targetLabelDeclId']:
                 return [f'break {c[1]};']
         return [f'MANUAL!("goto {self.labels.get(n["targetLabelDeclId"])}");']
 
     def decl(self, v, init=True):
+        if v['kind'] in ('RecordDecl', 'TypedefDecl'):
+            return []
         if v['kind'] != 'VarDecl':
             return [f'MANUAL!("local {v["kind"]}");']
         nm = ident(v['name'])
@@ -1254,7 +1410,7 @@ class Draft:
         self.uses = set()
         self.e.uses[mod] = set()
         self.names, self.orig, self.vtypes, self.labels = {}, {}, {}, {}
-        self.ro, self.modified, self.ctx, self.nl, self.fused = set(), set(), [], 0, 0
+        self.ro, self.modified, self.ctx, self.nl, self.fused, self.active = set(), set(), [], 0, 0, set()
         self.recs = {n for _, n in self.m.records}
         x = self.m.functions[(mod, name)]
         self.src = text(x['file'])

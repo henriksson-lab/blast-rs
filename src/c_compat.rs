@@ -1,6 +1,8 @@
 //! What the C core gets from its compiler and system libraries.
 //! This is the only module without a counterpart in the C tree.
 
+use core::ffi::{c_char, c_int, c_void};
+
 pub const HUGE_VAL: f64 = f64::INFINITY;
 
 unsafe extern "C" {
@@ -10,6 +12,15 @@ unsafe extern "C" {
     pub fn sin(x: f64) -> f64;
     pub fn pow(x: f64, y: f64) -> f64;
     pub fn log10(x: f64) -> f64;
+    pub fn acos(x: f64) -> f64;
+
+    // stdio, with FILE as an opaque pointer.
+    pub fn fprintf(stream: *mut c_void, format: *const c_char, ...) -> c_int;
+    pub fn fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
+    pub fn fclose(stream: *mut c_void) -> c_int;
+    pub fn fgets(s: *mut c_char, n: c_int, stream: *mut c_void) -> *mut c_char;
+    #[cfg_attr(not(target_vendor = "apple"), link_name = "stderr")]
+    pub static mut __stderrp: *mut c_void;
     // Prefixed because boost_erf.c has functions of nearly the same name.
     #[link_name = "erf"]
     pub fn libm_erf(x: f64) -> f64;

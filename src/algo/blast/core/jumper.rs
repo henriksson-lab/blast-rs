@@ -1,5 +1,7 @@
 //! Port of `src/algo/blast/core/jumper.c` and `src/algo/blast/core/jumper.h` (NCBI BLAST+ 2.17.0).
 
+use crate::algo::blast::core::blast_util::NCBI2NA_UNPACK_BASE;
+use crate::algo::blast::core::gapinfo::{EGapAlignOpType, eGapAlignDel, eGapAlignIns, eGapAlignSub};
 use crate::algo::blast::core::blast_nalookup::BlastNaLookupTable;
 
 // ===== src/algo/blast/core/jumper.h =====
@@ -177,3 +179,34 @@ pub const NUM_SIGNALS: i32 = 8;
 pub const MAX_NUM_MATCHES: i32 = 10;
 
 pub const NUM_DIMERS: i32 = 1 << 4;
+
+/// Extract base pos of a compressed sequence
+#[inline(always)]
+pub unsafe fn UNPACK_BASE(seq: *const u8, pos: i32) -> i32 {
+    NCBI2NA_UNPACK_BASE(*seq.offset((pos / 4) as isize) as i32, 3 - (pos & 3))
+}
+
+/// Add an operation to a preliminary edit block
+#[inline(always)]
+pub unsafe fn JUMPER_EDIT_BLOCK_ADD(block: *mut JumperPrelimEditBlock, op: JumperOpType) {
+    *(*block).edit_ops.offset((*block).num_ops as isize) = op;
+    (*block).num_ops += 1;
+}
+
+/// Convert Jumper's preliminary edit script operation to an EGapAlignOpType
+#[inline(always)]
+pub fn JOP_TO_OP(op: JumperOpType) -> EGapAlignOpType {
+    if op >= 0 {
+        eGapAlignSub
+    } else if op as i32 == JUMPER_INSERTION {
+        eGapAlignIns
+    } else {
+        eGapAlignDel
+    }
+}
+
+/// Number of bases a Jumper operation covers
+#[inline(always)]
+pub fn JOP_TO_NUM(op: JumperOpType) -> i32 {
+    if op > 0 { op as i32 } else { 1 }
+}

@@ -12,6 +12,18 @@ pub const PV_ARRAY_BTS: i32 = 5;
 /// amount to mask off.
 pub const PV_ARRAY_MASK: i32 = 31;
 
+/// Set the bit at position 'index' in the PV array bitfield within 'lookup'
+#[inline(always)]
+pub unsafe fn PV_SET(lookup: *mut u32, index: i64, shift: i32) {
+    *lookup.offset((index >> shift) as isize) |= 1u32 << (index & PV_ARRAY_MASK as i64);
+}
+
+/// Test the bit at position 'index' in the PV array bitfield within 'lookup'
+#[inline(always)]
+pub unsafe fn PV_TEST(lookup: *mut u32, index: i64, shift: i32) -> u32 {
+    *lookup.offset((index >> shift) as isize) & (1u32 << (index & PV_ARRAY_MASK as i64))
+}
+
 /// Thin backbone cell for nucleotide lookup table with hashed words
 #[repr(C)]
 #[derive(Clone, Copy)]

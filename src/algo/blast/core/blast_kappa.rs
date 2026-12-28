@@ -91,3 +91,11 @@ pub struct BlastKappa_SavedParameters {
 /// Bit score per alignment position threshold for preliminaru near identical
 /// test
 pub const NEAR_IDENTICAL_BITS_PER_POSITION: f64 = 1.74;
+
+/// Declared inside Blast_RedoAlignmentCore_MT in the original.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct BlastHSPListLinkedList {
+    pub match_: *mut BlastHSPList,
+    pub next: *mut BlastHSPListLinkedList,
+}

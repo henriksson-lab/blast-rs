@@ -58,6 +58,30 @@ pub struct ir_diag_hash_ {
     pub free: *mut ir_hash_entry,
 }
 
+/// Compute diagonal identifier from subject and query offsets.
+#[inline(always)]
+pub fn IR_DIAG(qoff: u32, soff: u32) -> u32 {
+    0x10000000u32.wrapping_add(soff).wrapping_sub(qoff)
+}
+
+/// Compute the hash key from a diagonal identifier.
+#[inline(always)]
+pub fn IR_KEY(diag: u32) -> u32 {
+    diag % IR_HASH_SIZE as u32
+}
+
+/// Find a hash table entry for the given diagonal.
+#[inline(always)]
+pub unsafe fn IR_LOCATE(hash: *mut ir_diag_hash, diag: u32, key: u32) -> *mut ir_hash_entry {
+    if (*(*hash).entries.add(key as usize)).diag_data.qend == 0
+        || diag == (*(*hash).entries.add(key as usize)).diag_data.diag
+    {
+        (*hash).entries.add(key as usize)
+    } else {
+        ir_locate(hash, diag, key)
+    }
+}
+
 // ===== src/algo/blast/core/index_ungapped.c =====
 
 pub const FP_ENTRY_SIZE: i32 = 1024*1024;

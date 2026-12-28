@@ -1,5 +1,6 @@
 //! Port of `src/algo/blast/core/blast_itree.c` and `src/algo/blast/core/blast_itree.h` (NCBI BLAST+ 2.17.0).
 
+use crate::algo::blast::core::ncbi_std::ABS;
 use crate::algo::blast::core::blast_hits::BlastHSP;
 
 // ===== src/algo/blast/core/blast_itree.h =====
@@ -79,3 +80,9 @@ pub const eIntervalTreeLeft: EIntervalDirection = 0;
 pub const eIntervalTreeRight: EIntervalDirection = eIntervalTreeLeft + 1;
 /// No parent node is assumed
 pub const eIntervalTreeNeither: EIntervalDirection = eIntervalTreeRight + 1;
+
+/// Are the diagonals of two HSPs closer than c?
+#[inline(always)]
+pub fn MB_HSP_CLOSE(q1: i32, s1: i32, q2: i32, s2: i32, c: i32) -> bool {
+    ABS((q1 - s1) - (q2 - s2)) < c
+}

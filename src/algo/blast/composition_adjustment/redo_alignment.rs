@@ -327,3 +327,21 @@ pub struct s_WindowInfo {
 pub const KAPPA_BIT_TOL: f64 = 2.0;
 
 pub const MINIMUM_LENGTH_NEAR_IDENTICAL: i32 = 50;
+
+/// Compare two values, for use in sorting functions.
+#[inline(always)]
+pub fn CMP<T: PartialOrd>(a: T, b: T) -> i32 {
+    if a > b { 1 } else if a < b { -1 } else { 0 }
+}
+
+/// Test of whether one set of HSP bounds is contained in another
+#[inline(always)]
+pub fn KAPPA_CONTAINED_IN_HSP(a: i32, b: i32, c: i32, d: i32, e: i32, f: i32) -> bool {
+    (a <= c && b >= c) && (d <= f && e >= f)
+}
+
+/// A macro that defines the mathematical "sign" function
+#[inline(always)]
+pub fn KAPPA_SIGN(a: i32) -> i32 {
+    if a > 0 { 1 } else if a < 0 { -1 } else { 0 }
+}

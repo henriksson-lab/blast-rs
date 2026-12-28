@@ -4,10 +4,19 @@ use core::ffi::c_void;
 
 // ===== include/connect/ncbi_core.h =====
 
-/// Opaque, as in C: only the toolkit sees inside.
+/// Private to `src/connect/ncbi_core.c` in the original.
 #[repr(C)]
 pub struct MT_LOCK_tag {
-    _private: [u8; 0],
+    /// reference count
+    pub count: u32,
+    /// for "handler()" and "cleanup()"
+    pub data: *mut c_void,
+    /// locking function
+    pub handler: FMT_LOCK_Handler,
+    /// cleanup function
+    pub cleanup: FMT_LOCK_Cleanup,
+    /// used internally to make sure it's init'd
+    pub magic: u32,
 }
 
 pub type MT_LOCK = *mut MT_LOCK_tag;
@@ -50,3 +59,11 @@ pub type FMT_LOCK_Handler = Option<unsafe extern "C" fn(*mut c_void, EMT_Lock) -
 /// @sa
 ///  MT_LOCK_Create, MT_LOCK_Delete
 pub type FMT_LOCK_Cleanup = Option<unsafe extern "C" fn(*mut c_void)>;
+
+/// Port of MT_LOCK_DoInternal in `src/connect/ncbi_core.c`.
+pub unsafe extern "C" fn mt_lock_do_internal(lk: MT_LOCK, how: EMT_Lock) -> i32 {
+    match (*lk).handler {
+        Some(handler) => handler((*lk).data, how),
+        None => -1, /* rightful non-doing */
+    }
+}

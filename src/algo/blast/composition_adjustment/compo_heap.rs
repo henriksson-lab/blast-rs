@@ -103,3 +103,9 @@ pub struct BlastCompo_HeapRecord {
     /// a collection of alignments
     pub these_alignments: *mut c_void,
 }
+
+/// Compare two values, for use in sorting functions.
+#[inline(always)]
+pub fn CMP<T: PartialOrd>(a: T, b: T) -> i32 {
+    if a > b { 1 } else if a < b { -1 } else { 0 }
+}
