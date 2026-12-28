@@ -46,39 +46,6 @@ pub unsafe extern "C" fn s_blast_small_na_retrieve_hits(offset_pairs: *mut Blast
     }
 }
 
-// access the megablast lookup table
-macro_rules! MB_ACCESS_HITS {
-    ($mb_lt:ident, $index:ident, $total_hits:ident, $max_hits:ident, $offset_pairs:ident, $scan_range:ident) => {
-        if s_blast_mb_lookup_has_hits($mb_lt, $index as i64) != 0 {
-            if $total_hits >= $max_hits {
-                break;
-            }
-            $total_hits += s_blast_mb_lookup_retrieve(
-                $mb_lt, $index as i64, $offset_pairs.offset($total_hits as isize), *$scan_range.add(0),
-            );
-        }
-    };
-}
-
-// access the megablast lookup table, two templates
-macro_rules! MB_ACCESS_HITS2 {
-    ($mb_lt:ident, $index:ident, $index2:ident, $total_hits:ident, $max_hits:ident, $offset_pairs:ident, $scan_range:ident) => {
-        if $total_hits >= $max_hits {
-            break;
-        }
-        if s_blast_mb_lookup_has_hits($mb_lt, $index as i64) != 0 {
-            $total_hits += s_blast_mb_lookup_retrieve(
-                $mb_lt, $index as i64, $offset_pairs.offset($total_hits as isize), *$scan_range.add(0),
-            );
-        }
-        if s_blast_mb_lookup_has_hits($mb_lt, $index2 as i64) != 0 {
-            $total_hits += s_blast_mb_lookup_retrieve2(
-                $mb_lt, $index2 as i64, $offset_pairs.offset($total_hits as isize), *$scan_range.add(0),
-            );
-        }
-    };
-}
-
 macro_rules! SMALL_NA_ACCESS_HITS {
     ($x:expr, $scan:lifetime, $index:ident, $total_hits:ident, $max_hits:ident, $scan_range:ident, $offset_pairs:ident, $overflow:ident) => {
         if $index != -1 {
@@ -179,4 +146,37 @@ pub struct SNaHashLookupScanDiags {
     pub h_num_words: [i32; 5],
     pub missed: i32,
     pub present: i32,
+}
+
+// access the megablast lookup table
+macro_rules! MB_ACCESS_HITS {
+    ($mb_lt:ident, $index:ident, $total_hits:ident, $max_hits:ident, $offset_pairs:ident, $scan_range:ident) => {
+        if s_blast_mb_lookup_has_hits($mb_lt, $index as i64) != 0 {
+            if $total_hits >= $max_hits {
+                break;
+            }
+            $total_hits += s_blast_mb_lookup_retrieve(
+                $mb_lt, $index as i64, $offset_pairs.offset($total_hits as isize), *$scan_range.add(0),
+            );
+        }
+    };
+}
+
+// access the megablast lookup table, two templates
+macro_rules! MB_ACCESS_HITS2 {
+    ($mb_lt:ident, $index:ident, $index2:ident, $total_hits:ident, $max_hits:ident, $offset_pairs:ident, $scan_range:ident) => {
+        if $total_hits >= $max_hits {
+            break;
+        }
+        if s_blast_mb_lookup_has_hits($mb_lt, $index as i64) != 0 {
+            $total_hits += s_blast_mb_lookup_retrieve(
+                $mb_lt, $index as i64, $offset_pairs.offset($total_hits as isize), *$scan_range.add(0),
+            );
+        }
+        if s_blast_mb_lookup_has_hits($mb_lt, $index2 as i64) != 0 {
+            $total_hits += s_blast_mb_lookup_retrieve2(
+                $mb_lt, $index2 as i64, $offset_pairs.offset($total_hits as isize), *$scan_range.add(0),
+            );
+        }
+    };
 }

@@ -26,3 +26,11 @@ pub const LENGTH_LOWER_THRESHOLD: i32 = 50;
 /// statistics. The variables are Queryseq_length, Matchseq_length,
 /// query_amino_count, match_amino_account and matrix_name.
 pub type Condition = Option<unsafe extern "C" fn(i32, i32, *const f64, *const f64, *const c_char) -> EMatrixAdjustRule>;
+
+pub static mut Cond_func: [Condition; 5] = [
+    Some(s_never_adjust_matrix),
+    Some(s_just_scale_old_matrix),
+    Some(s_test_to_apply_re_adjustment_conditional),
+    Some(s_test_to_apply_re_adjustment_unconditional),
+    None,
+];

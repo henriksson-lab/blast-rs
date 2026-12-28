@@ -60,6 +60,31 @@ pub type FMT_LOCK_Handler = Option<unsafe extern "C" fn(*mut c_void, EMT_Lock) -
 ///  MT_LOCK_Create, MT_LOCK_Delete
 pub type FMT_LOCK_Cleanup = Option<unsafe extern "C" fn(*mut c_void)>;
 
+/// Port of MT_LOCK_Delete in `src/connect/ncbi_core.c`. The toolkit's default lock,
+/// which is never deleted there, does not exist here.
+pub unsafe extern "C" fn mt_lock_delete(mut lk: MT_LOCK) -> MT_LOCK {
+    if !lk.is_null() {
+        if let Some(handler) = (*lk).handler {
+            handler((*lk).data, eMT_Lock);
+        }
+        (*lk).count -= 1;
+        let count: u32 = (*lk).count;
+        if let Some(handler) = (*lk).handler {
+            handler((*lk).data, eMT_Unlock);
+        }
+        if count == 0 {
+            if let Some(cleanup) = (*lk).cleanup {
+                cleanup((*lk).data);
+            }
+
+            (*lk).magic += 1;
+            libc::free(lk.cast());
+            lk = core::ptr::null_mut();
+        }
+    }
+    lk
+}
+
 /// Port of MT_LOCK_DoInternal in `src/connect/ncbi_core.c`.
 pub unsafe extern "C" fn mt_lock_do_internal(lk: MT_LOCK, how: EMT_Lock) -> i32 {
     match (*lk).handler {

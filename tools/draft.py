@@ -128,7 +128,7 @@ class Draft:
                 self.alias[k.group(1)] = k.group(2)
             for k in re.finditer(r'(?m)^pub const (\w+): (.*?) =', s):
                 self.const[(md, k.group(1))] = self.const[k.group(1)] = k.group(2)
-            for k in re.finditer(r'(?m)^pub static (mut )?(\w+): (.*?) =', s):
+            for k in re.finditer(r'(?m)^pub static (mut )?(\w+): (.*) = ', s):
                 self.statics[(md, k.group(2))] = self.statics[k.group(2)] = (bool(k.group(1)), k.group(3))
             for k in re.finditer(r'(?m)^pub unsafe extern "C" fn (\w+)', s):
                 self.have.add((md, k.group(1)))
@@ -279,7 +279,10 @@ class Draft:
     def constant(self, name):
         self.e.resolve(name, self.mod)
         md = self.mod if (self.mod, name) in self.const else None
-        return X(name, 100, self.canon(self.const[(md, name)] if md else self.const[name]))
+        t = self.const[(md, name)] if md else self.const[name]
+        if 'CStr' in t:
+            return X(name + '.as_ptr()', 100, '*const i8')
+        return X(name, 100, self.canon(t))
 
     def fnmacro(self, n):
         a = self.region(n['b'])
@@ -496,7 +499,7 @@ class Draft:
             return r
         if nm == 's_BlastCheckBestEvalue':        # only in C debug builds
             return r
-        if nm == 'MT_LOCK_DoInternal':
+        if nm.startswith('MT_LOCK_'):
             self.use('crate::connect::ncbi_core', r)
             return r
         if nm == 'expl':
@@ -552,9 +555,9 @@ class Draft:
         if o == '!':
             return X(*self.nott(c), 'bool')
         if o == '*':
-            if '(' in n['type']['qualType'] and '*' not in n['type']['qualType'].split('(')[0] and self.is_fnptr(self.canon(self.ct(c))):
-                return self.ex(c)
             x = self.ex(c)
+            if self.is_fnptr(x.t):
+                return x
             return X('*' + par(x, 90), 90, x.t.split(' ', 1)[1] if self.is_ptr(x.t) else t)
         if o == '&':
             b = self.bare(c)
@@ -703,7 +706,7 @@ class Draft:
     def x_ConditionalOperator(self, n):
         c, a, b = n['inner']
         t = self.ct(n)
-        xa, xb = self.conv(self.ex(a), t), self.conv(self.ex(b), t)
+        xa, xb = self.fnas(self.conv(self.ex(a), t)), self.fnas(self.conv(self.ex(b), t))
         if xa.lit is not None and xb.lit is not None:
             r = X(f'if {self.cond(c)} {{ {xa.s} }} else {{ {xb.s} }}', 0, 'i32')
             r.t = self.canon(t)
@@ -722,7 +725,12 @@ class Draft:
             a = self.bare(args[0], True)
             if a['kind'] == 'UnaryOperator' and a['opcode'] == '&':
                 self.use('crate::algo::blast::core::blast_def', 'sfree')
-                return X(f'sfree!({self.ex(a["inner"][0]).s})', 100, '()')
+                y, q = self.ex(a['inner'][0]), self.bare(a['inner'][0])
+                if q['kind'] == 'MemberExpr' and q.get('isArrow'):
+                    o = self.ex(q['inner'][0])
+                    if o.t.startswith('*const'):        # C casts the const away
+                        y.s = y.s.replace(f'(*{par(o, 90)})', f'(*{par(o, 100)}.cast_mut())', 1)
+                return X(f'sfree!({y.s})', 100, '()')
         if nm == '__builtin_expect':
             return self.ex(args[0])
         if nm == '__builtin_huge_val':
@@ -735,7 +743,9 @@ class Draft:
             xs.append(x)
         if nm in METHOD:
             x = xs[0]
-            return X(f'{par(x, 100)}.{METHOD[nm]}()', 100, x.t if x.t != 'lit' else 'i32')
+            if re.fullmatch(r'[\d.e-]+', x.s):
+                x = X(x.s + self.canon(self.ct(args[0])), 100, self.canon(self.ct(args[0])))
+            return X(f'{par(x, 100)}.{METHOD[nm]}()', 100, x.t)
         s = ', '.join(self.short(x.s) for x in xs)
         if nm:
             if nm.startswith('__builtin') or nm.startswith('__') and nm not in self.fnmod:
@@ -886,6 +896,11 @@ class Draft:
             return (s[1:], 90) if s.startswith('!') and p == 90 else (f'!({s})' if p < 90 else '!' + s, 90)
         return self.truth(self.ex(n), False)
 
+    @staticmethod
+    def fnas(x):
+        k = re.fullmatch(r'Some\((\w+)\)', x.s)
+        return X(f'Some({k.group(1)} as _)', 100, x.t) if k else x
+
     def compare(self, o, l, r):
         a, b = self.ex(l), self.ex(r)
         for x, y in ((a, b), (b, a)):
@@ -894,6 +909,7 @@ class Draft:
                     return par(x, 100) + ('.is_none()' if o == '==' else '.is_some()')
                 return ('!' if o == '!=' else '') + par(x, 100) + '.is_null()'
         t = self.ct(l)
+        a, b = self.fnas(a), self.fnas(b)
         if self.is_ptr(a.t) or self.is_ptr(b.t):
             if a.t != b.t:
                 a, b = [X(par(x, 100) + '.cast_const()', 100, x.t) if x.t.startswith('*mut') else x for x in (a, b)]
@@ -1069,7 +1085,11 @@ class Draft:
         if at:
             i = at[-1]
             lab = ns[i]
-            if lab['declId'] in self.gotos(ns[:i]) and lab['declId'] not in self.gotos(ns[i:]):
+            chain, rest = {lab['declId']}, lab['inner'][0]
+            while rest['kind'] == 'LabelStmt':
+                chain.add(rest['declId'])
+                rest = rest['inner'][0]
+            if chain & self.gotos(ns[:i]) and not chain & self.gotos(ns[i:]):
                 k = 0
                 while k < i and ns[k]['kind'] == 'DeclStmt':
                     k += 1
@@ -1081,10 +1101,10 @@ class Draft:
                                 out += self.decl(v, False)
                                 v['_hoisted'] = True
                 name = "'" + ident(lab['name']).replace('_label', '')
-                self.ctx.append(['block', name, lab['declId'], False])
+                self.ctx.append(['block', name, chain, False])
                 inner = self.block(ns[k:i]) + self.comments_to(lab['b'][0][1])
                 self.ctx.pop()
-                return out + [f'{name}: {{', *inner, '}'] + self.block(lab['inner'] + ns[i + 1:])
+                return out + [f'{name}: {{', *inner, '}'] + self.block([rest] + ns[i + 1:])
         for i, n in enumerate(ns):
             if n['kind'] in ('ForStmt', 'WhileStmt') and n['inner'][-1]['kind'] == 'CompoundStmt':
                 labs = [c['declId'] for c in n['inner'][-1].get('inner', []) if c['kind'] == 'LabelStmt']
@@ -1158,7 +1178,7 @@ class Draft:
         for c in reversed(self.ctx):
             if c[0] == 'enter' and n['targetLabelDeclId'] in c[2]:
                 return [f'entry = {c[2][n["targetLabelDeclId"]]};', f'break {c[1]};']
-            if c[0] == 'block' and c[2] == n['targetLabelDeclId']:
+            if c[0] == 'block' and c[2] != 'next' and n['targetLabelDeclId'] in c[2]:
                 return [f'break {c[1]};']
         return [f'MANUAL!("goto {self.labels.get(n["targetLabelDeclId"])}");']
 
@@ -1394,7 +1414,10 @@ class Draft:
             for i, (gr, a) in enumerate(zip(groups, arms)):
                 last = gr[1][-1] if gr[1] else None
                 brk = last is not None and (last['kind'] == 'BreakStmt' or last['kind'] == 'CompoundStmt' and last.get('inner') and last['inner'][-1]['kind'] == 'BreakStmt')
-                r += [f'if case <= {i} {{', *a, *([f'break {ctx[1]};'] if brk and i < len(groups) - 1 else []), '}']
+                if i == len(groups) - 1 and '_' in pats:
+                    r += a
+                else:
+                    r += [f'if case <= {i} {{', *a, *([f'break {ctx[1]};'] if brk and i < len(groups) - 1 else []), '}']
         else:
             r = [f'match {x.s} {{']
             for p, a in sorted(zip(pats, arms), key=lambda q: q[0] == '_'):
@@ -1420,7 +1443,7 @@ class Draft:
         for k in re.finditer(r'"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)+\'|/\*.*?\*/|//[^\n]*', self.src[a:z], re.S):
             if k.group()[0] == '/':
                 c = k.group().replace('\r', '')
-                c = c[:2] + c[2:].replace('/*', '/ *') if c.startswith('/*') else c
+                c = c[:2] + re.sub(r'^[*!]+(?!/)', '', c[2:]).replace('/*', '/ *') if c.startswith('/*') else re.sub(r'^//[/!]', '// ', c)
                 c = '\n'.join(l.strip() if i else l.rstrip() for i, l in enumerate(c.encode('latin-1').decode('utf-8', 'replace').split('\n')))
                 self.comments.append((a + k.start(), a + k.end(), c))
         self.ci = 0

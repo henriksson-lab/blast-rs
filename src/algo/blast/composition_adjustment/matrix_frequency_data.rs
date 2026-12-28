@@ -1231,5 +1231,22 @@ pub struct Compo_FrequencyData {
     pub background: *const f64,
 }
 
+macro_rules! MATRIX_DATA {
+    ($name:literal, $joint_probs:ident, $bg:ident) => {
+        Compo_FrequencyData { name: $name.as_ptr(), joint_probs: $joint_probs.as_ptr(), background: $bg.as_ptr() }
+    };
+}
+
 /// Number of matrices for which frequency data is available
 pub const NUM_SUPPORTED_MATRICES: i32 = 8;
+
+pub static mut s_FrequencyData: [Compo_FrequencyData; NUM_SUPPORTED_MATRICES as usize] = [
+    MATRIX_DATA!(c"BLOSUM62", BLOSUM62_JOINT_PROBS, BLOSUM62_bg),
+    MATRIX_DATA!(c"BLOSUM80", BLOSUM80_JOINT_PROBS, BLOSUM80_bg),
+    MATRIX_DATA!(c"BLOSUM50", BLOSUM50_JOINT_PROBS, BLOSUM50_bg),
+    MATRIX_DATA!(c"BLOSUM90", BLOSUM90_JOINT_PROBS, BLOSUM90_bg),
+    MATRIX_DATA!(c"BLOSUM45", BLOSUM45_JOINT_PROBS, BLOSUM45_bg),
+    MATRIX_DATA!(c"PAM30", PAM30_JOINT_PROBS, PAM30_bg),
+    MATRIX_DATA!(c"PAM70", PAM70_JOINT_PROBS, PAM70_bg),
+    MATRIX_DATA!(c"PAM250", PAM250_JOINT_PROBS, PAM250_bg),
+];

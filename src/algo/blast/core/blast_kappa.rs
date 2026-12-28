@@ -88,6 +88,14 @@ pub struct BlastKappa_SavedParameters {
     pub num_queries: i32,
 }
 
+pub static mut redo_align_callbacks: Blast_RedoAlignCallbacks = Blast_RedoAlignCallbacks {
+    calc_lambda: Some(s_calc_lambda),
+    get_range: Some(s_sequence_get_range),
+    redo_one_alignment: Some(s_redo_one_alignment),
+    new_xdrop_align: Some(s_new_alignment_using_xdrop),
+    free_align_traceback: Some(s_free_edit_script),
+};
+
 /// Bit score per alignment position threshold for preliminaru near identical
 /// test
 pub const NEAR_IDENTICAL_BITS_PER_POSITION: f64 = 1.74;
