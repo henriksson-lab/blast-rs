@@ -1,0 +1,656 @@
+//! objmgr/seq_map: the segments a sequence is made of.
+//!
+//! Left out, as BLAST only reads sequences: the editing functions and the changes they track, sub-maps
+//! (`eSeqSubMap`, made for long delta sequences only as a cache), and the feature policy.
+//!
+//! Segments point into the Bioseq or location they were made from, which `m_Owner` keeps alive. A map
+//! made from a location has its own copy of it.
+use super::objmgr_exception::*;
+use super::scope::{CBioseq_Handle, CScope};
+use super::seq_map_ci::*;
+use crate::corelib::ncbiexpt::CException;
+use crate::objects::*;
+use crate::serial::CUnassignedMember;
+use crate::{NCBI_THROW, STR};
+use std::any::Any;
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::*};
+use std::sync::{Arc, Mutex, OnceLock};
+
+pub const kInvalidSeqPos: TSeqPos = TSeqPos::MAX;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ESegmentType {
+    /// gap
+    eSeqGap,
+    /// real sequence data
+    eSeqData,
+    /// sub seqmap
+    eSeqSubMap,
+    /// reference to Bioseq
+    eSeqRef,
+    eSeqEnd,
+}
+pub use ESegmentType::*;
+
+/// Loads a part of a sequence when it is first used: what BLAST needs of `CTSE_Chunk_Info`.
+pub trait IChunkLoader: Send + Sync {
+    fn load(&self) -> Result<CSeq_data, CException>;
+}
+
+pub struct CChunk {
+    m_Loader: Box<dyn IChunkLoader>,
+    m_Data: OnceLock<CSeq_data>,
+    m_LoadMutex: Mutex<()>,
+}
+
+impl CChunk {
+    pub fn new(loader: Box<dyn IChunkLoader>) -> Self {
+        CChunk { m_Loader: loader, m_Data: OnceLock::new(), m_LoadMutex: Mutex::new(()) }
+    }
+
+    fn get(&self) -> Result<&CSeq_data, CException> {
+        if self.m_Data.get().is_none() {
+            let _guard = self.m_LoadMutex.lock().unwrap_or_else(|e| e.into_inner());
+            if self.m_Data.get().is_none() {
+                let _ = self.m_Data.set(self.m_Loader.load()?);
+            }
+        }
+        Ok(self.m_Data.get().unwrap())
+    }
+}
+
+/// `m_RefObject` and `m_ObjType` of a segment
+#[derive(Clone)]
+pub(super) enum ERefObject {
+    Null,
+    Data(*const CSeq_data),
+    Literal(*const CSeq_literal),
+    Id(*const CSeq_id),
+    Chunk(Arc<CChunk>),
+}
+
+pub struct CSegment {
+    /// Relative position of the segment in seqmap
+    pub(super) m_Position: AtomicU32,
+    /// Length of the segment (kInvalidSeqPos if unresolved)
+    pub(super) m_Length: AtomicU32,
+    pub(super) m_UnknownLength: bool,
+    /// Segment type
+    pub(super) m_SegType: ESegmentType,
+    /// reference info, valid for eSeqData, eSeqSubMap, eSeqRef
+    pub(super) m_RefMinusStrand: bool,
+    pub(super) m_RefPosition: TSeqPos,
+    pub(super) m_RefObject: ERefObject,
+}
+
+impl CSegment {
+    fn new(seg_type: ESegmentType, length: TSeqPos, unknown_len: bool) -> Self {
+        CSegment {
+            m_Position: AtomicU32::new(kInvalidSeqPos),
+            m_Length: AtomicU32::new(length),
+            m_UnknownLength: unknown_len,
+            m_SegType: seg_type,
+            m_RefMinusStrand: false,
+            m_RefPosition: 0,
+            m_RefObject: ERefObject::Null,
+        }
+    }
+
+    #[inline]
+    pub(super) fn position(&self) -> TSeqPos {
+        self.m_Position.load(Acquire)
+    }
+
+    #[inline]
+    pub(super) fn length(&self) -> TSeqPos {
+        self.m_Length.load(Acquire)
+    }
+
+    #[inline]
+    pub(super) fn end(&self) -> TSeqPos {
+        self.position().wrapping_add(self.length())
+    }
+
+    pub fn is_set_data(&self) -> bool {
+        self.m_SegType == eSeqData || matches!(self.m_RefObject, ERefObject::Data(_))
+    }
+}
+
+pub type TFlags = i32;
+
+pub struct CSeqMap {
+    pub(super) m_Segments: Vec<CSegment>,
+    /// index of last resolved segment position
+    m_Resolved: AtomicUsize,
+    /// Molecule type from seq-inst
+    pub(super) m_Mol: CSeq_inst_EMol,
+    /// Sequence length
+    m_SeqLength: AtomicU32,
+    /// what the segments point into
+    m_Owner: Arc<dyn Any + Send + Sync>,
+}
+
+// The pointers are to data that is not changed any more and that m_Owner keeps.
+unsafe impl Send for CSeqMap {}
+unsafe impl Sync for CSeqMap {}
+
+impl CSeqMap {
+    // SSeqMapSelector flags
+    /// find real data
+    pub const fFindData: TFlags = 1 << 0;
+    /// find gaps
+    pub const fFindGap: TFlags = 1 << 1;
+    /// find leaf references
+    pub const fFindLeafRef: TFlags = 1 << 2;
+    /// find inner references
+    pub const fFindInnerRef: TFlags = 1 << 3;
+    pub const fFindExactLevel: TFlags = 1 << 4;
+    /// Ignore unresolved references
+    pub const fIgnoreUnresolved: TFlags = 1 << 5;
+    pub const fFindRef: TFlags = Self::fFindLeafRef | Self::fFindInnerRef;
+    pub const fFindAny: TFlags = Self::fFindData | Self::fFindGap | Self::fFindRef;
+    pub const fFindAnyLeaf: TFlags = Self::fFindData | Self::fFindGap | Self::fFindLeafRef;
+    pub const fDefaultFlags: TFlags = Self::fFindAnyLeaf;
+
+    fn empty(owner: Arc<dyn Any + Send + Sync>) -> Self {
+        CSeqMap {
+            m_Segments: vec![],
+            m_Resolved: AtomicUsize::new(0),
+            m_Mol: CSeq_inst::eMol_not_set,
+            m_SeqLength: AtomicU32::new(kInvalidSeqPos),
+            m_Owner: owner,
+        }
+    }
+
+    /// `CSeqMap(const CSeq_loc& ref)`
+    fn from_loc(r#ref: &CSeq_loc) -> Result<Self, CException> {
+        let owner = Arc::new(r#ref.clone());
+        let mut ret = Self::empty(owner.clone());
+        ret.x_add_end();
+        ret.x_add_loc(&owner)?;
+        ret.x_add_end();
+        Ok(ret)
+    }
+
+    /// `CreateSeqMapForBioseq`, `CSeqMap(const CSeq_inst& inst)`. `chunks` stand for the literals without
+    /// data of a sequence that is loaded in parts, or for the data of one without `seq_data`.
+    /// `owner` keeps `seq`.
+    pub fn create_seq_map_for_bioseq(seq: &CBioseq, owner: Arc<dyn Any + Send + Sync>, chunks: Vec<Arc<CChunk>>) -> Result<Self, CException> {
+        let inst = &seq.inst;
+        let mut ret = Self::empty(owner);
+        ret.x_add_end();
+        ret.m_Mol = inst.mol;
+        let mut seq_length = inst.length.unwrap_or(kInvalidSeqPos);
+        let is_set_length = inst.length.is_some();
+        let mut chunks = chunks.into_iter();
+        if let Some(data) = &inst.seq_data {
+            let length = *CUnassignedMember::get(&inst.length, "CSeq_inst::GetLength()", "NCBI-Sequence::Seq-inst.length")?;
+            if !matches!(data, CSeq_data::e_Gap(_)) {
+                ret.x_add_data(data, length);
+            } else {
+                ret.x_add_gap(length, false, ERefObject::Data(data));
+            }
+        } else if let Some(ext) = &inst.ext {
+            match ext {
+                CSeq_ext::e_Seg(seg) => {
+                    for iter in &seg.0 {
+                        ret.x_add_loc(iter)?;
+                    }
+                }
+                CSeq_ext::e_Ref(r) => ret.x_add_loc(&r.0)?,
+                CSeq_ext::e_Delta(delta) => {
+                    for iter in &delta.0 {
+                        match (iter, chunks.next()) {
+                            (CDelta_seq::e_Literal(lit), Some(chunk)) => ret.x_add_chunk(lit.length, chunk),
+                            _ => ret.x_add_delta_seq(iter)?,
+                        }
+                    }
+                }
+                CSeq_ext::e_Map(_) => {
+                    if seq_length == kInvalidSeqPos {
+                        NCBI_THROW!(CSeqMapException, eDataError, "CSeq_inst.ext.map with unset CSeq_inst.length");
+                    }
+                    ret.x_add_gap(seq_length, false, ERefObject::Null);
+                }
+                _ => NCBI_THROW!(CSeqMapException, eUnimplemented, "CSeq_ext::??? -- not implemented"),
+            }
+        } else if let Some(chunk) = chunks.next() {
+            ret.x_add_chunk(seq_length, chunk);
+        } else if inst.repr == CSeq_inst::eRepr_virtual {
+            if seq_length == kInvalidSeqPos {
+                seq_length = 0;
+            }
+            ret.x_add_gap(seq_length, false, ERefObject::Null);
+        } else if inst.repr == CSeq_inst::eRepr_map {
+            if seq_length == kInvalidSeqPos {
+                NCBI_THROW!(CSeqMapException, eDataError, "CSeq_inst.repr map with unset CSeq_inst.length");
+            }
+            ret.x_add_gap(seq_length, false, ERefObject::Null);
+        } else if inst.repr != CSeq_inst::eRepr_not_set && is_set_length && seq_length != 0 {
+            // split seq-data
+            ret.x_add_gap(seq_length, false, ERefObject::Null);
+        } else {
+            if inst.repr != CSeq_inst::eRepr_not_set {
+                NCBI_THROW!(CSeqMapException, eDataError, "CSeq_inst.repr of sequence without data should be not_set");
+            }
+            if is_set_length && seq_length != 0 {
+                NCBI_THROW!(CSeqMapException, eDataError, "CSeq_inst.length of sequence without data should be 0");
+            }
+            ret.x_add_gap(0, false, ERefObject::Null);
+        }
+        ret.x_add_end();
+        ret.m_SeqLength = AtomicU32::new(seq_length);
+        Ok(ret)
+    }
+
+    /// Number of segments, without the two ends
+    pub fn get_segments_count(&self) -> usize {
+        self.m_Segments.len() - 2
+    }
+
+    pub(super) fn x_get_last_end_segment_index(&self) -> usize {
+        self.m_Segments.len() - 1
+    }
+
+    pub(super) fn x_get_first_end_segment_index(&self) -> usize {
+        0
+    }
+
+    #[inline]
+    pub(super) fn x_get_segment(&self, index: usize) -> &CSegment {
+        &self.m_Segments[index]
+    }
+
+    pub(super) fn x_get_segment_position(&self, index: usize, scope: Option<&CScope>) -> Result<TSeqPos, CException> {
+        if index <= self.m_Resolved.load(Acquire) {
+            return Ok(self.m_Segments[index].position());
+        }
+        self.x_resolve_segment_position(index, scope)
+    }
+
+    pub(super) fn x_get_segment_length(&self, index: usize, scope: Option<&CScope>) -> Result<TSeqPos, CException> {
+        let length = self.x_get_segment(index).length();
+        if length == kInvalidSeqPos {
+            return self.x_resolve_segment_length(index, scope);
+        }
+        Ok(length)
+    }
+
+    pub(super) fn x_get_segment_end_position(&self, index: usize, scope: Option<&CScope>) -> Result<TSeqPos, CException> {
+        Ok(self.x_get_segment_position(index, scope)?.wrapping_add(self.x_get_segment_length(index, scope)?))
+    }
+
+    pub fn get_length(&self, scope: Option<&CScope>) -> Result<TSeqPos, CException> {
+        let length = self.m_SeqLength.load(Acquire);
+        if length == kInvalidSeqPos {
+            let length = self.x_get_segment_position(self.x_get_last_end_segment_index(), scope)?;
+            self.m_SeqLength.store(length, Release);
+            return Ok(length);
+        }
+        Ok(length)
+    }
+
+    pub fn get_mol(&self) -> CSeq_inst_EMol {
+        self.m_Mol
+    }
+
+    fn x_get_segment_exception(&self, _index: usize) -> Result<(), CException> {
+        NCBI_THROW!(CSeqMapException, eInvalidIndex, "Invalid segment index")
+    }
+
+    /// `x_GetBioseqInfo`: the sequence a segment refers to
+    fn x_get_bioseq(&self, seg: &CSegment, scope: Option<&CScope>) -> Result<CBioseq_Handle, CException> {
+        let seq_id = self.x_get_ref_seqid(seg)?;
+        let Some(scope) = scope else {
+            NCBI_THROW!(CSeqMapException, eNullPointer, STR!("Cannot resolve ", seq_id.as_fasta_string(), ": null scope pointer"));
+        };
+        match scope.get_bioseq_handle(seq_id)? {
+            Some(bh) => Ok(bh),
+            None => NCBI_THROW!(CSeqMapException, eFail, STR!("Cannot resolve ", seq_id.as_fasta_string(), ": unknown")),
+        }
+    }
+
+    fn x_resolve_segment_length(&self, index: usize, scope: Option<&CScope>) -> Result<TSeqPos, CException> {
+        let seg = self.x_get_segment(index);
+        let mut length = seg.length();
+        if length == kInvalidSeqPos {
+            if seg.m_SegType == eSeqRef {
+                length = self.x_get_bioseq(seg, scope)?.x_get_info().get_bioseq_length()?;
+            }
+            if length == kInvalidSeqPos {
+                NCBI_THROW!(CSeqMapException, eDataError, "Invalid sequence length");
+            }
+            seg.m_Length.store(length, Release);
+        }
+        Ok(length)
+    }
+
+    fn x_resolve_segment_position(&self, index: usize, scope: Option<&CScope>) -> Result<TSeqPos, CException> {
+        if index > self.x_get_last_end_segment_index() {
+            self.x_get_segment_exception(index)?;
+        }
+        let mut resolved = self.m_Resolved.load(Acquire);
+        if index <= resolved {
+            return Ok(self.x_get_segment(index).position());
+        }
+        let mut resolved_pos = self.x_get_segment(resolved).position();
+        loop {
+            resolved_pos = self.x_next_position(resolved, resolved_pos, scope)?;
+            resolved += 1;
+            self.m_Segments[resolved].m_Position.store(resolved_pos, Release);
+            if resolved >= index {
+                break;
+            }
+        }
+        self.m_Resolved.fetch_max(resolved, AcqRel);
+        Ok(resolved_pos)
+    }
+
+    fn x_next_position(&self, resolved: usize, seg_pos: TSeqPos, scope: Option<&CScope>) -> Result<TSeqPos, CException> {
+        let resolved_pos = seg_pos.wrapping_add(self.x_get_segment_length(resolved, scope)?);
+        if resolved_pos < seg_pos || resolved_pos == kInvalidSeqPos {
+            NCBI_THROW!(CSeqMapException, eDataError, "Sequence position overflow");
+        }
+        Ok(resolved_pos)
+    }
+
+    /// The segment with a position; `None` for the original's `size_t(-1)`.
+    pub(super) fn x_find_segment(&self, pos: TSeqPos, scope: Option<&CScope>) -> Result<Option<usize>, CException> {
+        let mut resolved = self.m_Resolved.load(Acquire);
+        let mut resolved_pos = self.x_get_segment(resolved).position();
+        if resolved_pos <= pos {
+            loop {
+                if resolved >= self.x_get_last_end_segment_index() {
+                    self.m_Resolved.fetch_max(resolved, AcqRel);
+                    return Ok(None);
+                }
+                resolved_pos = self.x_next_position(resolved, resolved_pos, scope)?;
+                resolved += 1;
+                self.m_Segments[resolved].m_Position.store(resolved_pos, Release);
+                if resolved_pos > pos {
+                    break;
+                }
+            }
+            self.m_Resolved.fetch_max(resolved, AcqRel);
+            Ok(Some(resolved - 1))
+        } else {
+            // upper_bound with SPosLessSegment
+            let it = self.m_Segments[..resolved].partition_point(|seg| pos >= seg.end());
+            Ok((it != resolved).then_some(it))
+        }
+    }
+
+    /// `x_GetSubSeqMap(seg, scope, true)`
+    fn x_get_sub_seq_map(&self, seg: &CSegment, scope: Option<&CScope>) -> Result<Arc<CSeqMap>, CException> {
+        self.x_get_bioseq(seg, scope)?.get_seq_map()
+    }
+
+    pub(super) fn x_get_seq_data(&self, seg: &CSegment) -> Result<&CSeq_data, CException> {
+        unsafe {
+            match (&seg.m_RefObject, seg.m_SegType) {
+                (ERefObject::Data(data), eSeqData | eSeqGap) => return Ok(&**data),
+                (ERefObject::Chunk(chunk), eSeqData) => return (*Arc::as_ptr(chunk)).get(),
+                (_, eSeqData) => NCBI_THROW!(CSeqMapException, eNullPointer, "null object pointer"),
+                (ERefObject::Literal(literal), eSeqGap) => {
+                    if let Some(data) = &(**literal).seq_data {
+                        return Ok(data);
+                    }
+                }
+                _ => {}
+            }
+        }
+        NCBI_THROW!(CSeqMapException, eSegmentTypeError, "Invalid segment type")
+    }
+
+    pub(super) fn x_get_seq_literal(&self, seg: &CSegment) -> Option<&CSeq_literal> {
+        match seg.m_RefObject {
+            ERefObject::Literal(literal) => Some(unsafe { &*literal }),
+            _ => None,
+        }
+    }
+
+    pub(super) fn x_get_ref_seqid(&self, seg: &CSegment) -> Result<&CSeq_id, CException> {
+        match seg.m_RefObject {
+            ERefObject::Id(id) if seg.m_SegType == eSeqRef => Ok(unsafe { &*id }),
+            _ => NCBI_THROW!(CSeqMapException, eSegmentTypeError, "Invalid segment type"),
+        }
+    }
+
+    /// `ResolvedRangeIterator`
+    pub fn resolved_range_iterator(self: &Arc<Self>, scope: Option<&CScope>, from: TSeqPos, length: TSeqPos, strand: ENa_strand, max_resolve_count: usize, flags: TFlags) -> Result<CSeqMap_CI, CException> {
+        let mut sel = SSeqMapSelector::new();
+        sel.set_flags(flags).set_resolve_count(max_resolve_count);
+        sel.set_range(from, length).set_strand(strand);
+        CSeqMap_CI::new(self, scope, &sel, 0)
+    }
+
+    /// Returns true if there is zero-length gap at position
+    pub fn has_zero_gap_at(&self, pos: TSeqPos, scope: Option<&CScope>) -> Result<bool, CException> {
+        let mut index = match self.x_find_segment(pos, scope)? {
+            Some(index) => index,
+            None if pos == self.get_length(scope)? => self.x_get_last_end_segment_index(),
+            None => {
+                // the original reads a segment that does not exist
+                self.x_get_segment_exception(usize::MAX)?;
+                unreachable!()
+            }
+        };
+        let seg = self.x_get_segment(index);
+        let pos_in_seg = pos.wrapping_sub(seg.position());
+        if pos_in_seg > 0 {
+            if seg.m_SegType != eSeqRef {
+                return Ok(false);
+            }
+            let sub_map = self.x_get_sub_seq_map(seg, scope)?;
+            let sub_pos = if !seg.m_RefMinusStrand { seg.m_RefPosition + pos_in_seg } else { seg.m_RefPosition + (seg.length() - pos_in_seg) };
+            return sub_map.has_zero_gap_at(sub_pos, scope);
+        }
+        while index > self.x_get_first_end_segment_index() {
+            index -= 1;
+            let pseg = self.x_get_segment(index);
+            if pseg.position() < pos {
+                return Ok(false);
+            }
+            if pseg.m_SegType == eSeqGap {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// `CanResolveRange(scope, from, length, strand, depth, flags)`
+    pub fn can_resolve_range(self: &Arc<Self>, scope: Option<&CScope>, from: TSeqPos, length: TSeqPos, strand: ENa_strand, depth: usize, flags: TFlags) -> bool {
+        let mut sel = SSeqMapSelector::new();
+        sel.set_flags(flags).set_resolve_count(depth);
+        sel.set_range(from, length).set_strand(strand);
+        self.can_resolve_range_sel(scope, &sel)
+    }
+
+    /// `CanResolveRange(scope, sel)`. With `SetLinkUsedTSE(tse)` it goes down level by level. The original
+    /// then also loads the chunks of all segments together; here they load when they are read.
+    pub fn can_resolve_range_sel(self: &Arc<Self>, scope: Option<&CScope>, sel: &SSeqMapSelector) -> bool {
+        let x_can_resolve = || -> Result<bool, CException> {
+            let length = if scope.is_some() { self.get_length(scope)? } else { kInvalidSeqPos };
+            let start = sel.m_Position;
+            if start >= length {
+                return Ok(false);
+            }
+            let mut stop = length;
+            if sel.m_Length != kInvalidSeqPos {
+                stop = start.wrapping_add(sel.m_Length);
+                if stop < start || stop > length {
+                    return Ok(false);
+                }
+            }
+            let mut found_length: TSeqPos = 0;
+            if let (Some(scope), true) = (scope, sel.m_HasTopTSE) {
+                let mut next_sel = sel.clone();
+                let mut next_depth = 0;
+                let mut deeper = true;
+                while deeper {
+                    deeper = false;
+                    if next_depth > sel.get_resolve_count() {
+                        break;
+                    }
+                    next_sel.set_resolve_count(next_depth);
+                    next_sel.set_flags(Self::fFindAnyLeaf);
+                    let mut next_ids = vec![];
+                    let mut it = CSeqMap_CI::new(self, Some(scope), &next_sel, 0)?;
+                    while it.is_valid() {
+                        if it.x_get_resolve_count() == 0 {
+                            if it.get_type() == eSeqRef {
+                                next_ids.push(it.get_ref_seqid()?.clone());
+                            } else {
+                                found_length = found_length.wrapping_add(it.get_length());
+                            }
+                        }
+                        it.next(true)?;
+                    }
+                    if it.get_position() < stop {
+                        return Ok(false);
+                    }
+                    if !next_ids.is_empty() {
+                        deeper = true;
+                        if scope.get_bioseq_handles(&next_ids)?.iter().any(|bh| bh.is_none()) {
+                            return Ok(false);
+                        }
+                    }
+                    next_depth += 1;
+                }
+            } else {
+                let mut it = CSeqMap_CI::new(self, scope, sel, 0)?;
+                while it.is_valid() {
+                    found_length = found_length.wrapping_add(it.get_length());
+                    it.next(true)?;
+                }
+                if it.get_position() < stop {
+                    return Ok(false);
+                }
+            }
+            Ok(stop == kInvalidSeqPos || stop - start == found_length)
+        };
+        x_can_resolve().unwrap_or(false)
+    }
+
+    /// `GetSeqMapForSeq_loc`
+    pub fn get_seq_map_for_seq_loc(loc: &CSeq_loc, scope: Option<&CScope>) -> Result<Arc<CSeqMap>, CException> {
+        let mut mol = CSeq_inst::eMol_not_set;
+        if let Some(scope) = scope {
+            match loc {
+                CSeq_loc::e_Int(locint) => {
+                    if locint.from == 0 && !locint.strand.is_some_and(is_reverse) {
+                        if let Some(bh) = scope.get_bioseq_handle(&locint.id)? {
+                            if bh.get_bioseq_length()? == locint.to.wrapping_add(1) {
+                                return bh.get_seq_map();
+                            }
+                            mol = bh.get_sequence_type();
+                        }
+                    }
+                }
+                CSeq_loc::e_Whole(id) => {
+                    if let Some(bh) = scope.get_bioseq_handle(id)? {
+                        return bh.get_seq_map();
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut ret = CSeqMap::from_loc(loc)?;
+        if let Some(scope) = scope {
+            if mol == CSeq_inst::eMol_not_set {
+                for seg in &ret.m_Segments[1..] {
+                    if seg.m_SegType == eSeqEnd {
+                        break;
+                    } else if seg.m_SegType == eSeqRef {
+                        if let Some(bh) = scope.get_bioseq_handle(ret.x_get_ref_seqid(seg)?)? {
+                            mol = bh.get_sequence_type();
+                            break;
+                        }
+                    }
+                }
+            }
+            ret.m_Mol = mol;
+        }
+        Ok(Arc::new(ret))
+    }
+
+    fn x_add_ref(&mut self, id: &CSeq_id, ref_pos: TSeqPos, len: TSeqPos, strand: Option<ENa_strand>) {
+        let mut ret = CSegment::new(eSeqRef, len, false);
+        ret.m_RefObject = ERefObject::Id(id);
+        ret.m_RefPosition = ref_pos;
+        ret.m_RefMinusStrand = is_reverse(strand.unwrap_or(eNa_strand_unknown));
+        self.m_Segments.push(ret);
+    }
+
+    fn x_add_end(&mut self) {
+        let ret = CSegment::new(eSeqEnd, 0, false);
+        if self.m_Segments.is_empty() {
+            ret.m_Position.store(0, Relaxed);
+        }
+        self.m_Segments.push(ret);
+    }
+
+    fn x_add_gap(&mut self, len: TSeqPos, unknown_len: bool, gap_data: ERefObject) {
+        let mut ret = CSegment::new(eSeqGap, len, unknown_len);
+        ret.m_RefObject = gap_data;
+        self.m_Segments.push(ret);
+    }
+
+    fn x_add_data(&mut self, data: &CSeq_data, len: TSeqPos) {
+        let mut ret = CSegment::new(eSeqData, len, false);
+        ret.m_RefObject = ERefObject::Data(data);
+        self.m_Segments.push(ret);
+    }
+
+    fn x_add_chunk(&mut self, len: TSeqPos, chunk: Arc<CChunk>) {
+        let mut ret = CSegment::new(eSeqData, len, false);
+        ret.m_RefObject = ERefObject::Chunk(chunk);
+        self.m_Segments.push(ret);
+    }
+
+    fn x_add_interval(&mut self, r#ref: &CSeq_interval) {
+        self.x_add_ref(&r#ref.id, r#ref.from, r#ref.get_length(), r#ref.strand);
+    }
+
+    fn x_add_literal(&mut self, seq: &CSeq_literal) {
+        let is_unknown_len = matches!(&seq.fuzz, Some(CInt_fuzz::e_Lim(lim)) if *lim == CInt_fuzz::eLim_unk);
+        match &seq.seq_data {
+            None | Some(CSeq_data::e_Gap(_)) => self.x_add_gap(seq.length, is_unknown_len, ERefObject::Literal(seq)),
+            Some(data) => self.x_add_data(data, seq.length),
+        }
+    }
+
+    fn x_add_loc(&mut self, loc: &CSeq_loc) -> Result<(), CException> {
+        match loc {
+            CSeq_loc::e_not_set | CSeq_loc::e_Null(_) | CSeq_loc::e_Empty(_) => self.x_add_gap(0, false, ERefObject::Null),
+            CSeq_loc::e_Whole(id) => self.x_add_ref(id, 0, kInvalidSeqPos, None),
+            CSeq_loc::e_Int(int) => self.x_add_interval(int),
+            CSeq_loc::e_Pnt(pnt) => self.x_add_ref(&pnt.id, pnt.point, 1, pnt.strand),
+            CSeq_loc::e_Packed_int(ints) => ints.0.iter().for_each(|it| self.x_add_interval(it)),
+            CSeq_loc::e_Packed_pnt(pnts) => pnts.points.iter().for_each(|it| self.x_add_ref(&pnts.id, *it, 1, pnts.strand)),
+            CSeq_loc::e_Mix(mix) => {
+                for it in &mix.0 {
+                    self.x_add_loc(it)?;
+                }
+            }
+            CSeq_loc::e_Equiv(equiv) => {
+                for it in &equiv.0 {
+                    self.x_add_loc(it)?;
+                }
+            }
+            CSeq_loc::e_Bond(_) => NCBI_THROW!(CSeqMapException, eDataError, "e_Bond is not allowed as a reference type"),
+            CSeq_loc::e_Feat(_) => NCBI_THROW!(CSeqMapException, eDataError, "e_Feat is not allowed as a reference type"),
+        }
+        Ok(())
+    }
+
+    fn x_add_delta_seq(&mut self, seq: &CDelta_seq) -> Result<(), CException> {
+        match seq {
+            CDelta_seq::e_Loc(loc) => self.x_add_loc(loc)?,
+            CDelta_seq::e_Literal(literal) => self.x_add_literal(literal),
+            CDelta_seq::e_not_set => NCBI_THROW!(CSeqMapException, eDataError, "Can not add empty Delta-seq"),
+        }
+        Ok(())
+    }
+}

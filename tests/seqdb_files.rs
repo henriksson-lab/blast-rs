@@ -1,0 +1,129 @@
+//! Reads databases made by NCBI's makeblastdb 2.17.0 and compares them with the FASTA they came
+//! from and with what `blastdbcmd -info` prints.
+use blast_rs::corelib::string;
+use blast_rs::objtools::blast::seqdb_reader::r#impl::{seqdbatlas::*, seqdbfile::*, seqdbgeneral::*};
+use blast_rs::objtools::blast::seqdb_reader::seqdbcommon::*;
+
+fn path(name: &str) -> string {
+    format!("{}/tests/data/seqdb/{name}", env!("CARGO_MANIFEST_DIR")).into_bytes()
+}
+
+fn fasta(name: &str) -> Vec<Vec<u8>> {
+    let text = std::fs::read(String::from_utf8(path(name)).unwrap()).unwrap();
+    let mut seqs: Vec<Vec<u8>> = Vec::new();
+    for l in text.split(|&c| c == b'\n') {
+        if l.first() == Some(&b'>') {
+            seqs.push(Vec::new());
+        } else if let Some(s) = seqs.last_mut() {
+            s.extend(l.to_ascii_uppercase());
+        }
+    }
+    seqs
+}
+
+#[test]
+fn protein_volume() {
+    unsafe {
+        let holder = CSeqDBAtlasHolder::new(true).unwrap();
+        let idx = CSeqDBIdxFile::new(holder.get(), &path("prot"), b'p').unwrap();
+        let sq = CSeqDBSeqFile::new(holder.get(), &path("prot"), b'p').unwrap();
+        let hr = CSeqDBHdrFile::new(holder.get(), &path("prot"), b'p').unwrap();
+        assert_eq!((idx.get_num_oids(), idx.get_volume_length(), idx.get_max_length()), (400, 147_622, 473));
+        assert_eq!(idx.get_title(), b"data/prot.fa");
+        assert!(idx.get_date().starts_with(b"Dec 28, 2026  6:44 PM"));
+        assert_eq!(idx.get_lmdb_file_name(), b"prot.pdb");
+        assert_eq!(idx.get_seq_type(), b'p');
+        let want = fasta("prot.fa");
+        assert_eq!(want.len(), 400);
+        let (mut start, mut end, mut hdr_end) = (0, 0, 0);
+        for (oid, want) in want.iter().enumerate() {
+            idx.get_seq_start_end(oid as i32, &mut start, &mut end).unwrap();
+            // One NUL ends each sequence.
+            let mut buf = vec![0xffu8; (end - start) as usize];
+            sq.read_bytes(buf.as_mut_ptr(), start, end).unwrap();
+            assert_eq!(buf.pop(), Some(0));
+            assert_eq!(&buf[..], std::slice::from_raw_parts(sq.get_file_data_ptr(start), buf.len()));
+            let got: Vec<u8> = buf.iter().map(|&c| b"-ABCDEFGHIKLMNPQRSTVWXYZU*OJ"[c as usize]).collect();
+            assert!(got == *want, "sequence {oid}");
+            // Headers follow each other without gaps; each is an ASN.1 SEQUENCE OF.
+            idx.get_hdr_start_end(oid as i32, &mut start, &mut end).unwrap();
+            assert!(start == hdr_end && end > start);
+            hdr_end = end;
+            assert_eq!(*hr.get_file_data_ptr(start), 0x30);
+        }
+        assert_eq!(hdr_end as u64, std::fs::metadata(String::from_utf8(path("prot.phr")).unwrap()).unwrap().len());
+        assert!(!idx.get_amb_start_end(0, &mut start, &mut end).unwrap());
+    }
+}
+
+#[test]
+fn nucleotide_volume() {
+    unsafe {
+        let holder = CSeqDBAtlasHolder::new(true).unwrap();
+        let idx = CSeqDBIdxFile::new(holder.get(), &path("nuc"), b'n').unwrap();
+        let sq = CSeqDBSeqFile::new(holder.get(), &path("nuc"), b'n').unwrap();
+        assert_eq!((idx.get_num_oids(), idx.get_volume_length(), idx.get_max_length()), (150, 227_715, 1_740));
+        let (mut start, mut end) = (0, 0);
+        for (oid, want) in fasta("nuc.fa").iter().enumerate() {
+            idx.get_seq_start_end(oid as i32, &mut start, &mut end).unwrap();
+            let s = std::slice::from_raw_parts(sq.get_file_data_ptr(start), (end - start) as usize);
+            // The last byte holds the number of bases in it.
+            let n = (s.len() - 1) * 4 + (s[s.len() - 1] & 3) as usize;
+            assert_eq!(n, want.len());
+            let ambiguous = want.iter().any(|c| !b"ACGT".contains(c));
+            for i in 0..n {
+                if b"ACGT".contains(&want[i]) {
+                    assert_eq!(b"ACGT"[(s[i / 4] >> (6 - 2 * (i % 4)) & 3) as usize], want[i], "sequence {oid} base {i}");
+                }
+            }
+            assert!(idx.get_amb_start_end(oid as i32, &mut start, &mut end).unwrap());
+            assert_eq!(end > start, ambiguous);
+        }
+    }
+}
+
+#[test]
+fn errors_and_lookup() {
+    unsafe {
+        let holder = CSeqDBAtlasHolder::new(true).unwrap();
+        let atlas = holder.get();
+        let e = CSeqDBIdxFile::new(atlas, &b"/nowhere/x".to_vec(), b'p').err().unwrap();
+        assert_eq!(e.get_msg(), b"Error: File (/nowhere/x.pin) not found.");
+        assert!(e.is("CSeqDBException", CSeqDBException::eFileErr));
+        let e = CSeqDBIdxFile::new(atlas, &path("prot"), b'x').err().unwrap();
+        assert_eq!(e.get_msg(), b"Error: Invalid sequence type requested.");
+
+        // An absolute name wins over every directory of the search path.
+        assert_eq!(seq_db_find_blast_db_path(&path("prot"), b'p', None, false, atlas).unwrap(), path("prot"));
+        assert_eq!(seq_db_find_blast_db_path(&path("prot"), b'n', None, false, atlas).unwrap(), b"");
+        assert_eq!(seq_db_resolve_db_path(&path("nuc.nin")).unwrap(), path("nuc.nin"));
+        // cargo runs tests in the package directory, which the search path starts with.
+        assert_eq!(seq_db_resolve_db_path_no_extension(&b"tests/data/seqdb/nuc".to_vec(), b'n').unwrap(), path("nuc"));
+    }
+}
+
+/// Cases worked out by hand from the C++ source.
+#[test]
+fn names() {
+    unsafe {
+        let p = CSeqDB_Path::new(&b"/a/b.c/nr.00.pin".to_vec());
+        assert_eq!(p.find_dir_name().as_slice(), b"/a/b.c");
+        assert_eq!(p.find_file_name().as_slice(), b"nr.00.pin");
+        assert_eq!(p.find_base_name().as_slice(), b"nr.00");
+        assert_eq!(p.find_base_path().as_slice(), b"/a/b.c/nr.00");
+        assert_eq!(seq_db_remove_extn(CSeqDB_Substring::from_string(b"nr.00.psq")).as_slice(), b"nr.00.psq");
+
+        let split = |s: &[u8], keep| {
+            let s = s.to_vec();
+            let mut v = Vec::new();
+            seq_db_split_quoted_temp(&s, &mut v, keep);
+            v.iter().map(|x| String::from_utf8(x.to_vec()).unwrap()).collect::<Vec<_>>()
+        };
+        assert_eq!(split(b"nr \"my db\"  nt", false), ["nr", "my db", "nt"]);
+        assert_eq!(split(b"nr \"my db\"  nt", true), ["nr", "\"my db\"", "nt"]);
+
+        let mut all = string::new();
+        seq_db_combine_and_quote(&[b"nr".to_vec(), b"my db".to_vec()], &mut all);
+        assert_eq!(all, b"nr \"my db\"");
+    }
+}

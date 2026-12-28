@@ -1,0 +1,142 @@
+//! objmgr/bioseq_handle: a sequence found in a scope.
+use super::objmgr_exception::CObjMgrException;
+use super::scope::{CBioseq_Info, CScope};
+use super::seq_map::*;
+use super::seq_vector::CSeqVector;
+use crate::NCBI_THROW;
+use crate::corelib::ncbiexpt::CException;
+use crate::objects::*;
+use crate::serial::CUnassignedMember;
+use std::sync::Arc;
+
+/// CSeqVector constructor flags
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EVectorCoding {
+    /// Use original coding - DANGEROUS!
+    eCoding_NotSet,
+    /// Set coding to binary coding (Ncbi4na or Ncbistdaa)
+    eCoding_Ncbi,
+    /// Set coding to printable coding (Iupacna or Iupacaa)
+    eCoding_Iupac,
+}
+
+#[derive(Clone)]
+pub struct CBioseq_Handle {
+    /// The id it was found by
+    m_Handle_Seq_id: Option<CSeq_id>,
+    m_Scope: CScope,
+    m_Info: Arc<CBioseq_Info>,
+}
+
+impl PartialEq for CBioseq_Handle {
+    /// The same sequence, found by any of its ids
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.m_Info, &other.m_Info)
+    }
+}
+
+impl CBioseq_Handle {
+    pub(super) fn new(id: Option<CSeq_id>, scope: CScope, info: Arc<CBioseq_Info>) -> Self {
+        CBioseq_Handle { m_Handle_Seq_id: id, m_Scope: scope, m_Info: info }
+    }
+
+    pub(super) fn x_get_info(&self) -> &CBioseq_Info {
+        &self.m_Info
+    }
+
+    pub fn get_scope(&self) -> &CScope {
+        &self.m_Scope
+    }
+
+    /// `GetCompleteBioseq`, and `GetBioseqCore`, which may lack the sequence data
+    pub fn get_complete_bioseq(&self) -> &CBioseq {
+        self.m_Info.bioseq()
+    }
+
+    pub fn get_bioseq_core(&self) -> &CBioseq {
+        self.m_Info.bioseq()
+    }
+
+    /// `GetId`
+    pub fn get_ids(&self) -> &[CSeq_id] {
+        &self.m_Info.bioseq().id
+    }
+
+    /// Get id which can be used to access this bioseq handle
+    pub fn get_access_seq_id_handle(&self) -> Result<CSeq_id, CException> {
+        // First try original id
+        if let Some(id) = &self.m_Handle_Seq_id {
+            return Ok(id.clone());
+        }
+        // Then try to find gi, accession, any other id
+        let ids = self.get_ids();
+        let kinds: [fn(&CSeq_id) -> bool; 3] =
+            [|id| id.is_gi(), |id| !id.is_gi() && id.get_textseq_id().is_some(), |id| !id.is_gi() && id.get_textseq_id().is_none()];
+        for kind in kinds {
+            for it in ids.iter().filter(|id| kind(id)) {
+                if self.m_Scope.get_bioseq_handle(it)?.is_some_and(|bh| bh == *self) {
+                    return Ok(it.clone());
+                }
+            }
+        }
+        NCBI_THROW!(CObjMgrException, eOtherError, "CBioseq_Handle::GetAccessSeq_id_Handle can not find seq-id to access this bioseq")
+    }
+
+    /// Get id which was used to obtain this bioseq handle
+    pub fn get_seq_id(&self) -> Option<&CSeq_id> {
+        self.m_Handle_Seq_id.as_ref()
+    }
+
+    pub fn can_get_descr(&self) -> bool {
+        self.m_Info.bioseq().descr.is_some()
+    }
+
+    pub fn is_set_descr(&self) -> bool {
+        self.can_get_descr()
+    }
+
+    pub fn get_descr(&self) -> Result<&CSeq_descr, CException> {
+        CUnassignedMember::get(&self.m_Info.bioseq().descr, "CBioseq::GetDescr()", "NCBI-Sequence::Bioseq.descr")
+    }
+
+    pub fn get_inst(&self) -> &CSeq_inst {
+        &self.m_Info.bioseq().inst
+    }
+
+    /// Get sequence's molecule type; also `GetBioseqMolType`
+    pub fn get_sequence_type(&self) -> CSeq_inst_EMol {
+        self.get_inst().mol
+    }
+
+    pub fn is_protein(&self) -> bool {
+        self.get_inst().is_aa()
+    }
+
+    pub fn is_aa(&self) -> bool {
+        self.get_inst().is_aa()
+    }
+
+    pub fn is_na(&self) -> bool {
+        self.get_inst().is_na()
+    }
+
+    pub fn is_nucleotide(&self) -> bool {
+        self.get_inst().is_na()
+    }
+
+    pub fn get_bioseq_length(&self) -> Result<TSeqPos, CException> {
+        match self.get_inst().length {
+            Some(length) => Ok(length),
+            None => self.get_seq_map()?.get_length(Some(&self.m_Scope)),
+        }
+    }
+
+    pub fn get_seq_map(&self) -> Result<Arc<CSeqMap>, CException> {
+        self.m_Info.get_seq_map()
+    }
+
+    /// Get sequence: Iupacna or Iupacaa if use_iupac_coding is true
+    pub fn get_seq_vector(&self, coding: EVectorCoding, strand: ENa_strand) -> Result<CSeqVector, CException> {
+        CSeqVector::from_handle(self, coding, strand)
+    }
+}

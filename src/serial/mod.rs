@@ -1,0 +1,247 @@
+//! serial: reading and writing of ASN.1 objects.
+//!
+//! The original describes each type in run-time tables that its streams walk. Here the macros in
+//! `macros.rs` make a reader and a writer for each type, generic over the stream, that make the
+//! same sequence of stream calls.
+pub mod macros;
+pub mod objistrasn;
+pub mod objistrasnb;
+pub mod objostrasn;
+pub mod objostrasnb;
+
+pub use crate::corelib::ncbiexpt::CException;
+pub use crate::corelib::string;
+use std::collections::BTreeSet;
+use std::marker::PhantomData;
+
+/// A CHOICE holds another variant than the one asked for.
+pub struct CInvalidChoiceSelection;
+impl CInvalidChoiceSelection {
+    pub const eFail: i32 = 0;
+}
+
+/// Thrown by the getter of a member that is not set.
+pub struct CUnassignedMember;
+impl CUnassignedMember {
+    pub const eGet: i32 = 0;
+
+    /// `ThrowUnassigned()`, for example of `"CBioseq::GetDescr()"` and `"NCBI-Sequence::Bioseq.descr"`
+    pub fn get<'a, T>(member: &'a Option<T>, method: &str, name: &str) -> Result<&'a T, CException> {
+        member.as_ref().ok_or_else(|| {
+            let msg = format!("{method}: Attempt to get unassigned member {name}");
+            CException::new(file!(), line!(), "CUnassignedMember", Self::eGet, msg.into_bytes())
+        })
+    }
+}
+
+pub struct CSerialException;
+impl CSerialException {
+    pub const eNotImplemented: i32 = 0;
+    pub const eEOF: i32 = 1;
+    pub const eIoError: i32 = 2;
+    pub const eFormatError: i32 = 3;
+    pub const eOverflow: i32 = 4;
+    pub const eInvalidData: i32 = 5;
+    pub const eIllegalCall: i32 = 6;
+    pub const eFail: i32 = 7;
+    pub const eNotOpen: i32 = 8;
+    pub const eMissingValue: i32 = 9;
+}
+
+pub type EStringType = i32;
+pub const eStringTypeVisible: EStringType = 0;
+pub const eStringTypeUTF8: EStringType = 1;
+
+/// `CEnumeratedTypeValues`: the names of an enumeration.
+pub trait CEnumeratedTypeValues {
+    const NAME: &'static str;
+    /// True for a named INTEGER, which allows other values as well.
+    const IS_INTEGER: bool;
+    const VALUES: &'static [(&'static str, i32)];
+
+    fn find_name(value: i32) -> Option<&'static str> {
+        Self::VALUES.iter().find(|v| v.1 == value).map(|v| v.0)
+    }
+}
+
+/// Input stream of any format. `names` are the members of the class or choice at hand.
+pub trait CObjectIStream {
+    fn begin_class(&mut self, random_order: bool) -> Result<(), CException>;
+    /// The index of the next member, none at the end. In a sequence it must be at least `pos`.
+    fn begin_class_member(&mut self, names: &[&'static str], pos: usize) -> Result<Option<usize>, CException>;
+    fn end_class_member(&mut self) -> Result<(), CException>;
+    fn end_class(&mut self) -> Result<(), CException>;
+    fn begin_choice_variant(&mut self, names: &[&'static str]) -> Result<usize, CException>;
+    fn end_choice_variant(&mut self) -> Result<(), CException>;
+    fn begin_container(&mut self, random_order: bool) -> Result<(), CException>;
+    fn begin_container_element(&mut self) -> Result<bool, CException>;
+    fn end_container(&mut self) -> Result<(), CException>;
+    /// `size` (in bytes) and `signed` describe the C++ type, which must be able to hold the number.
+    fn read_number(&mut self, size: usize, signed: bool) -> Result<i128, CException>;
+    fn read_enum<V: CEnumeratedTypeValues>(&mut self) -> Result<i32, CException>;
+    fn read_bool(&mut self) -> Result<bool, CException>;
+    fn read_double(&mut self) -> Result<f64, CException>;
+    fn read_null(&mut self) -> Result<(), CException>;
+    fn read_string(&mut self, t: EStringType) -> Result<string, CException>;
+    fn read_string_store(&mut self) -> Result<string, CException>;
+    fn read_byte_block(&mut self) -> Result<Vec<u8>, CException>;
+    fn read_bit_string(&mut self) -> Result<Vec<bool>, CException>;
+    fn throw_error(&self, code: i32, msg: String) -> CException;
+}
+
+/// Output stream of any format.
+pub trait CObjectOStream {
+    fn begin_class(&mut self, random_order: bool);
+    fn begin_class_member(&mut self, name: &'static str, index: usize);
+    fn end_class_member(&mut self);
+    fn end_class(&mut self);
+    fn begin_choice_variant(&mut self, name: &'static str, index: usize);
+    fn end_choice_variant(&mut self);
+    fn begin_container(&mut self, random_order: bool);
+    fn begin_container_element(&mut self);
+    fn end_container(&mut self);
+    fn write_number(&mut self, v: i128);
+    fn write_enum<V: CEnumeratedTypeValues>(&mut self, v: i32) -> Result<(), CException>;
+    fn write_bool(&mut self, v: bool);
+    fn write_double(&mut self, v: f64);
+    fn write_null(&mut self);
+    fn write_string(&mut self, v: &string, t: EStringType);
+    fn write_string_store(&mut self, v: &string);
+    fn write_byte_block(&mut self, v: &[u8]);
+    fn write_bit_string(&mut self, v: &[bool]);
+}
+
+/// `CSerialObject`: a type from an ASN.1 specification.
+pub trait CSerialObject: Sized {
+    /// Name in the specification.
+    const NAME: &'static str;
+    fn read_object<I: CObjectIStream>(i: &mut I) -> Result<Self, CException>;
+    fn write_object<O: CObjectOStream>(&self, o: &mut O) -> Result<(), CException>;
+}
+
+/// How a Rust type is stored; one ASN.1 type can have several C++ types and the other way round.
+pub trait AsnCodec<T> {
+    fn read<I: CObjectIStream>(i: &mut I) -> Result<T, CException>;
+    fn write<O: CObjectOStream>(o: &mut O, v: &T) -> Result<(), CException>;
+}
+
+pub struct Int;
+pub struct Bool;
+pub struct Real;
+pub struct Null;
+pub struct Visible;
+pub struct Utf8;
+pub struct Store;
+pub struct Octets;
+pub struct Bits;
+pub struct Obj;
+pub struct EnumOf<V>(PhantomData<V>);
+pub struct Boxed<C>(PhantomData<C>);
+pub struct SeqOf<C>(PhantomData<C>);
+pub struct SetOf<C>(PhantomData<C>);
+macro_rules! DEFINE_INT_CODEC {
+    ($($t:ty),*) => {$(
+        impl AsnCodec<$t> for Int {
+            fn read<I: CObjectIStream>(i: &mut I) -> Result<$t, CException> {
+                Ok(i.read_number(size_of::<$t>(), <$t>::MIN != 0)? as $t)
+            }
+            fn write<O: CObjectOStream>(o: &mut O, v: &$t) -> Result<(), CException> {
+                o.write_number(*v as i128);
+                Ok(())
+            }
+        }
+    )*};
+}
+DEFINE_INT_CODEC!(i8, u8, i16, i32, u32, i64, u64);
+
+macro_rules! DEFINE_CODEC {
+    ($c:ident, $t:ty, |$i:ident| $read:expr, |$o:ident, $v:ident| $write:expr) => {
+        impl AsnCodec<$t> for $c {
+            fn read<I: CObjectIStream>($i: &mut I) -> Result<$t, CException> {
+                $read
+            }
+            fn write<O: CObjectOStream>($o: &mut O, $v: &$t) -> Result<(), CException> {
+                $write;
+                Ok(())
+            }
+        }
+    };
+}
+DEFINE_CODEC!(Bool, bool, |i| i.read_bool(), |o, v| o.write_bool(*v));
+DEFINE_CODEC!(Real, f64, |i| i.read_double(), |o, v| o.write_double(*v));
+DEFINE_CODEC!(Null, (), |i| i.read_null(), |o, _v| o.write_null());
+DEFINE_CODEC!(Visible, string, |i| i.read_string(eStringTypeVisible), |o, v| o.write_string(v, eStringTypeVisible));
+DEFINE_CODEC!(Utf8, string, |i| i.read_string(eStringTypeUTF8), |o, v| o.write_string(v, eStringTypeUTF8));
+DEFINE_CODEC!(Store, string, |i| i.read_string_store(), |o, v| o.write_string_store(v));
+DEFINE_CODEC!(Octets, Vec<u8>, |i| i.read_byte_block(), |o, v| o.write_byte_block(v));
+DEFINE_CODEC!(Bits, Vec<bool>, |i| i.read_bit_string(), |o, v| o.write_bit_string(v));
+
+impl<T: CSerialObject> AsnCodec<T> for Obj {
+    fn read<I: CObjectIStream>(i: &mut I) -> Result<T, CException> {
+        T::read_object(i)
+    }
+    fn write<O: CObjectOStream>(o: &mut O, v: &T) -> Result<(), CException> {
+        v.write_object(o)
+    }
+}
+
+impl<V: CEnumeratedTypeValues> AsnCodec<i32> for EnumOf<V> {
+    fn read<I: CObjectIStream>(i: &mut I) -> Result<i32, CException> {
+        i.read_enum::<V>()
+    }
+    fn write<O: CObjectOStream>(o: &mut O, v: &i32) -> Result<(), CException> {
+        o.write_enum::<V>(*v)
+    }
+}
+
+impl<T, C: AsnCodec<T>> AsnCodec<Box<T>> for Boxed<C> {
+    fn read<I: CObjectIStream>(i: &mut I) -> Result<Box<T>, CException> {
+        Ok(Box::new(C::read(i)?))
+    }
+    fn write<O: CObjectOStream>(o: &mut O, v: &Box<T>) -> Result<(), CException> {
+        C::write(o, v)
+    }
+}
+
+macro_rules! DEFINE_CONTAINER_CODEC {
+    ($c:ident, $random:literal) => {
+        impl<T, C: AsnCodec<T>> AsnCodec<Vec<T>> for $c<C> {
+            fn read<I: CObjectIStream>(i: &mut I) -> Result<Vec<T>, CException> {
+                let mut v = Vec::new();
+                i.begin_container($random)?;
+                while i.begin_container_element()? {
+                    v.push(C::read(i)?);
+                }
+                i.end_container()?;
+                Ok(v)
+            }
+            fn write<O: CObjectOStream>(o: &mut O, v: &Vec<T>) -> Result<(), CException> {
+                o.begin_container($random);
+                for x in v {
+                    o.begin_container_element();
+                    C::write(o, x)?;
+                }
+                o.end_container();
+                Ok(())
+            }
+        }
+    };
+}
+DEFINE_CONTAINER_CODEC!(SeqOf, false);
+DEFINE_CONTAINER_CODEC!(SetOf, true);
+
+/// `set<T>`: sorted, each value once.
+impl<T: Ord, C: AsnCodec<T>> AsnCodec<BTreeSet<T>> for SetOf<C> {
+    fn read<I: CObjectIStream>(i: &mut I) -> Result<BTreeSet<T>, CException> {
+        Ok(<SetOf<C> as AsnCodec<Vec<T>>>::read(i)?.into_iter().collect())
+    }
+    fn write<O: CObjectOStream>(o: &mut O, v: &BTreeSet<T>) -> Result<(), CException> {
+        o.begin_container(true);
+        for x in v {
+            o.begin_container_element();
+            C::write(o, x)?;
+        }
+        o.end_container();
+        Ok(())
+    }
+}

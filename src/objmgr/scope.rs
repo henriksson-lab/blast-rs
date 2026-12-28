@@ -1,0 +1,401 @@
+//! objmgr/scope, scope_impl, scope_info, data_source, tse_info: finding sequences by their ids.
+//!
+//! What is kept of the lookup: sources are searched by priority; different answers from several
+//! sources of the same priority are a conflict, and nothing is found; among entries of one source one
+//! that was found before wins, then the first one added; an id keeps its answer until data is added; an id without a version finds the latest version. Left out: annotations,
+//! editing, scopes within scopes (`AddScope`), history of unresolved ids, matching of local, general and
+//! PDB ids that are not equal, master sequences of segmented sets.
+pub use super::bioseq_handle::CBioseq_Handle;
+pub use super::bioseq_info::CBioseq_Info;
+use super::data_loader::CDataLoader;
+use super::object_manager::*;
+use super::objmgr_exception::CObjMgrException;
+use super::seq_map::*;
+use crate::NCBI_THROW;
+use crate::corelib::ncbiexpt::CException;
+use crate::corelib::string;
+use crate::objects::seqloc::seq_id::e_YES;
+use crate::objects::*;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::Ordering::Relaxed;
+use std::sync::{Arc, RwLock};
+
+/// The ids of a data source. Equal ids have the same key.
+#[derive(Default)]
+struct SIndex {
+    by_id: HashMap<string, Vec<(CSeq_id, Arc<CBioseq_Info>)>>,
+    /// text ids by accession and by name
+    by_acc: HashMap<string, Vec<(CSeq_id, Arc<CBioseq_Info>)>>,
+    by_name: HashMap<string, Vec<(CSeq_id, Arc<CBioseq_Info>)>>,
+}
+
+fn s_key(id: &CSeq_id) -> string {
+    id.as_fasta_string().to_ascii_uppercase()
+}
+
+fn x_is_default_swissprot_release(release: &[u8]) -> bool {
+    release == b"reviewed" || release == b"unreviewed"
+}
+
+fn x_resolved(info: &CBioseq_Info) -> bool {
+    info.m_Resolved.load(Relaxed)
+}
+
+/// For lookups in the data source itself, which does not know what the scope has resolved
+fn x_any(_: &CBioseq_Info) -> bool {
+    true
+}
+
+impl SIndex {
+    fn add(&mut self, info: &Arc<CBioseq_Info>) {
+        for id in &info.bioseq().id {
+            self.by_id.entry(s_key(id)).or_default().push((id.clone(), info.clone()));
+            if let Some(tid) = id.get_textseq_id() {
+                if let Some(acc) = &tid.accession {
+                    self.by_acc.entry(acc.to_ascii_uppercase()).or_default().push((id.clone(), info.clone()));
+                }
+                if let Some(name) = &tid.name {
+                    self.by_name.entry(name.to_ascii_uppercase()).or_default().push((id.clone(), info.clone()));
+                }
+            }
+        }
+    }
+
+    fn remove(&mut self, info: &Arc<CBioseq_Info>) {
+        for map in [&mut self.by_id, &mut self.by_acc, &mut self.by_name] {
+            map.retain(|_, v| {
+                v.retain(|(_, x)| !Arc::ptr_eq(x, info));
+                !v.is_empty()
+            });
+        }
+    }
+
+    /// `x_FindBestTSE`
+    fn find_exact(&self, idh: &CSeq_id, preferred: fn(&CBioseq_Info) -> bool) -> Option<Arc<CBioseq_Info>> {
+        // x_IsBetter: First of all we check if we already resolve bioseq with this id.
+        let matches = || self.by_id.get(&s_key(idh)).into_iter().flatten().filter(|(id, _)| id.compare(idh) == e_YES).map(|(_, info)| info);
+        matches().find(|info| preferred(info)).or_else(|| matches().next()).cloned()
+    }
+
+    /// `x_GetSeqMatch`
+    fn get_seq_match(&self, idh: &CSeq_id, preferred: fn(&CBioseq_Info) -> bool) -> Option<Arc<CBioseq_Info>> {
+        if let Some(info) = self.find_exact(idh, preferred) {
+            return Some(info);
+        }
+        // Try to find the best matching id (not exactly equal)
+        let tid = idh.get_textseq_id()?;
+        let mut ret: Option<(Option<i32>, &CSeq_id)> = None;
+        let mut hit = |version: Option<i32>, id| {
+            if ret.is_none_or(|(best, _)| version > best) {
+                ret = Some((version, id));
+            }
+        };
+        if let Some(acc) = &tid.accession {
+            for (id, _) in self.by_acc.get(&acc.to_ascii_uppercase()).into_iter().flatten() {
+                let version = id.get_textseq_id().and_then(|x| x.version);
+                if tid.version.is_none() || version == tid.version {
+                    hit(version, id);
+                }
+            }
+        }
+        if let Some(name) = &tid.name {
+            for (id, _) in self.by_name.get(&name.to_ascii_uppercase()).into_iter().flatten() {
+                let Some(tst) = id.get_textseq_id() else { continue };
+                if tst.accession.is_some() && tid.accession.is_some() {
+                    // both accessions are set: a match was found by accession, if there is one
+                    continue;
+                }
+                if let Some(release) = &tid.release {
+                    let ignore = tst.release.is_none() && matches!(id, CSeq_id::e_Swissprot(_)) && x_is_default_swissprot_release(release);
+                    if !ignore && tst.release.as_ref() != Some(release) {
+                        continue;
+                    }
+                }
+                hit(tst.version, id);
+            }
+        }
+        ret.and_then(|(_, id)| self.find_exact(id, preferred))
+    }
+}
+
+/// `CDataSource` with its `CDataSource_ScopeInfo`
+struct CDataSource_ScopeInfo {
+    /// without a loader it is for entries added to the scope
+    m_Loader: Option<Arc<dyn CDataLoader>>,
+    m_Index: RwLock<SIndex>,
+}
+
+impl CDataSource_ScopeInfo {
+    fn new(loader: Option<Arc<dyn CDataLoader>>) -> Self {
+        CDataSource_ScopeInfo { m_Loader: loader, m_Index: RwLock::default() }
+    }
+
+    fn can_be_edited(&self) -> bool {
+        self.m_Loader.is_none()
+    }
+
+    fn best_resolve(&self, idh: &CSeq_id, preferred: fn(&CBioseq_Info) -> bool) -> Result<Option<Arc<CBioseq_Info>>, CException> {
+        let find = || self.m_Index.read().unwrap_or_else(|e| e.into_inner()).get_seq_match(idh, preferred);
+        if let Some(info) = find() {
+            return Ok(Some(info));
+        }
+        let Some(loader) = &self.m_Loader else { return Ok(None) };
+        // Try to load the sequence from the data source
+        let Some(tse) = loader.get_records(idh)? else { return Ok(None) };
+        self.add_tse(&tse.entry, tse.chunks);
+        Ok(find())
+    }
+
+    fn add_tse(&self, entry: &Arc<CSeq_entry>, chunks: Vec<Arc<CChunk>>) -> Vec<Arc<CBioseq_Info>> {
+        fn collect(entry: &CSeq_entry, parents: &mut Vec<*const CBioseq_set>, out: &mut Vec<(*const CBioseq, Vec<*const CBioseq_set>)>) {
+            match entry {
+                CSeq_entry::e_Seq(seq) => out.push((seq as *const CBioseq, parents.iter().rev().copied().collect())),
+                CSeq_entry::e_Set(set) => {
+                    parents.push(set as *const CBioseq_set);
+                    set.seq_set.iter().for_each(|x| collect(x, parents, out));
+                    parents.pop();
+                }
+                CSeq_entry::e_not_set => {}
+            }
+        }
+        let mut found = vec![];
+        collect(entry, &mut vec![], &mut found);
+        let tse = Arc::new(found.iter().map(|x| x.0).collect::<Vec<_>>());
+        found.into_iter().map(|(seq, parents)| self.add_bioseq(CBioseq_Info::new(seq, parents, tse.clone(), entry.clone(), chunks.clone()))).collect()
+    }
+
+    fn add_bioseq(&self, info: CBioseq_Info) -> Arc<CBioseq_Info> {
+        let info = Arc::new(info);
+        self.m_Index.write().unwrap_or_else(|e| e.into_inner()).add(&info);
+        info
+    }
+}
+
+struct CScope_Impl {
+    /// Data sources in order of priority
+    m_setDataSrc: RwLock<BTreeMap<TPriority, Vec<Arc<CDataSource_ScopeInfo>>>>,
+    /// The answers so far, by id
+    m_Seq_idMap: RwLock<HashMap<string, Arc<CBioseq_Info>>>,
+}
+
+/// A scope is a handle: copies refer to the same set of sequences.
+#[derive(Clone)]
+pub struct CScope(Arc<CScope_Impl>);
+
+impl CScope {
+    /// `CScope(CObjectManager&)`
+    pub fn new() -> Self {
+        CScope(Arc::new(CScope_Impl { m_setDataSrc: RwLock::default(), m_Seq_idMap: RwLock::default() }))
+    }
+
+    /// The same scope, not only equal contents.
+    pub fn ptr_eq(&self, other: &CScope) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    fn x_add_source(&self, loader: Arc<dyn CDataLoader>, priority: TPriority) {
+        let mut srcs = self.0.m_setDataSrc.write().unwrap_or_else(|e| e.into_inner());
+        // already there?
+        if srcs.values().flatten().any(|ds| ds.m_Loader.as_ref().is_some_and(|x| Arc::ptr_eq(x, &loader))) {
+            return;
+        }
+        srcs.entry(priority).or_default().push(Arc::new(CDataSource_ScopeInfo::new(Some(loader))));
+        self.x_clear_cache();
+    }
+
+    /// Add default data loaders from object manager
+    pub fn add_defaults(&self, priority: TPriority) {
+        for ds in CObjectManager::get_instance().acquire_default_data_sources() {
+            self.x_add_source(ds.loader, if priority == CObjectManager::kPriority_Default { ds.priority } else { priority });
+        }
+    }
+
+    /// Add data loader by name.
+    pub fn add_data_loader(&self, loader_name: &[u8], priority: TPriority) -> Result<(), CException> {
+        let ds = CObjectManager::get_instance().acquire_data_loader(loader_name)?;
+        self.x_add_source(ds.loader, if priority == CObjectManager::kPriority_Default { ds.priority } else { priority });
+        Ok(())
+    }
+
+    /// `GetEditDS`
+    fn x_get_edit_ds(&self, mut priority: TPriority) -> Arc<CDataSource_ScopeInfo> {
+        if priority == CObjectManager::kPriority_Default {
+            priority = CObjectManager::kPriority_Entry;
+        }
+        let mut srcs = self.0.m_setDataSrc.write().unwrap_or_else(|e| e.into_inner());
+        let nodes = srcs.entry(priority).or_default();
+        if let Some(ds) = nodes.iter().find(|ds| ds.can_be_edited()) {
+            return ds.clone();
+        }
+        nodes.push(Arc::new(CDataSource_ScopeInfo::new(None)));
+        nodes.last().unwrap().clone()
+    }
+
+    /// Add seq_entry, default priority is higher than for defaults or loaders. Returns the handles of
+    /// its sequences, in order.
+    pub fn add_top_level_seq_entry(&self, top_entry: &Arc<CSeq_entry>, priority: TPriority) -> Vec<CBioseq_Handle> {
+        let infos = self.x_get_edit_ds(priority).add_tse(top_entry, vec![]);
+        self.x_clear_cache();
+        infos.into_iter().map(|info| CBioseq_Handle::new(None, self.clone(), info)).collect()
+    }
+
+    /// `x_GetBioseq_Lock(bioseq, eMissing_Null)`: looks for the object, not for its ids
+    fn x_has_bioseq(&self, bioseq: &CBioseq) -> bool {
+        let Some(id) = bioseq.get_first_id() else { return false };
+        let srcs = self.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner());
+        srcs.values().flatten().any(|ds| {
+            let index = ds.m_Index.read().unwrap_or_else(|e| e.into_inner());
+            index.by_id.get(&s_key(id)).into_iter().flatten().any(|(_, info)| std::ptr::eq(info.bioseq(), bioseq))
+        })
+    }
+
+    /// Add bioseq, return bioseq handle.
+    pub fn add_bioseq(&self, bioseq: &Arc<CBioseq>, priority: TPriority) -> Result<CBioseq_Handle, CException> {
+        // first check if object already added to the scope
+        if self.x_has_bioseq(bioseq) {
+            NCBI_THROW!(CObjMgrException, eAddDataError, "Bioseq already added to the scope");
+        }
+        let info = self.x_get_edit_ds(priority).add_bioseq(CBioseq_Info::new(&**bioseq, vec![], Arc::new(vec![&**bioseq]), bioseq.clone(), vec![]));
+        info.m_Resolved.store(true, Relaxed);
+        self.x_clear_cache();
+        Ok(CBioseq_Handle::new(None, self.clone(), info))
+    }
+
+    fn x_seq_id_map(&self, idh: &CSeq_id) -> Option<Arc<CBioseq_Info>> {
+        self.0.m_Seq_idMap.read().unwrap_or_else(|e| e.into_inner()).get(&idh.as_fasta_string()).cloned()
+    }
+
+    /// `x_ClearCacheOnNewData`
+    fn x_clear_cache(&self) {
+        self.0.m_Seq_idMap.write().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+
+    /// `x_GetBioseq_Info`
+    fn x_get_bioseq_info(&self, idh: &CSeq_id, preferred: fn(&CBioseq_Info) -> bool) -> Result<Option<Arc<CBioseq_Info>>, CException> {
+        if let Some(info) = self.x_seq_id_map(idh) {
+            return Ok(Some(info));
+        }
+        let info = self.x_find_bioseq_info(idh, preferred)?;
+        if let Some(info) = &info {
+            info.m_Resolved.store(true, Relaxed);
+            self.0.m_Seq_idMap.write().unwrap_or_else(|e| e.into_inner()).insert(idh.as_fasta_string(), info.clone());
+        }
+        Ok(info)
+    }
+
+    /// `x_FindBioseqInfo`
+    fn x_find_bioseq_info(&self, idh: &CSeq_id, preferred: fn(&CBioseq_Info) -> bool) -> Result<Option<Arc<CBioseq_Info>>, CException> {
+        let srcs = self.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner());
+        for nodes in srcs.values() {
+            // Search in all nodes of the same priority regardless of previous results
+            let mut ret: Option<(Arc<CBioseq_Info>, bool)> = None;
+            for ds in nodes {
+                let Some(new_ret) = ds.best_resolve(idh, preferred)? else { continue };
+                if let Some((info, editable)) = &ret {
+                    if !Arc::ptr_eq(info, &new_ret) && *editable == ds.can_be_edited() {
+                        // conflict
+                        return Ok(None);
+                    }
+                }
+                if ret.is_none() || ds.can_be_edited() {
+                    ret = Some((new_ret, ds.can_be_edited()));
+                }
+            }
+            // Don't process lower priority nodes if something was found
+            if let Some((info, _)) = ret {
+                return Ok(Some(info));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Get bioseq handle by seq-id; `None` for the original's empty handle.
+    pub fn get_bioseq_handle(&self, id: &CSeq_id) -> Result<Option<CBioseq_Handle>, CException> {
+        self.x_get_bioseq_handle(id, x_resolved)
+    }
+
+    fn x_get_bioseq_handle(&self, id: &CSeq_id, preferred: fn(&CBioseq_Info) -> bool) -> Result<Option<CBioseq_Handle>, CException> {
+        if matches!(id, CSeq_id::e_not_set) {
+            return Ok(None);
+        }
+        Ok(self.x_get_bioseq_info(id, preferred)?.map(|info| CBioseq_Handle::new(Some(id.clone()), self.clone(), info)))
+    }
+
+    /// Get bioseq handles for all ids. The original asks the data sources for all of them together.
+    pub fn get_bioseq_handles(&self, ids: &[CSeq_id]) -> Result<Vec<Option<CBioseq_Handle>>, CException> {
+        ids.iter().map(|id| self.x_get_bioseq_handle(id, x_any)).collect()
+    }
+
+    /// Get sequence length; kInvalidSeqPos if the sequence is not found. A loader is asked only for
+    /// the length.
+    pub fn get_sequence_length(&self, idh: &CSeq_id) -> Result<TSeqPos, CException> {
+        if let Some(info) = self.x_seq_id_map(idh) {
+            return info.get_bioseq_length();
+        }
+        let srcs = self.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner());
+        for ds in srcs.values().flatten() {
+            let found = ds.m_Index.read().unwrap_or_else(|e| e.into_inner()).get_seq_match(idh, x_any);
+            let length = match (found, &ds.m_Loader) {
+                (Some(info), _) => info.get_bioseq_length()?,
+                (None, Some(loader)) => loader.get_sequence_length(idh)?,
+                (None, None) => kInvalidSeqPos,
+            };
+            if length != kInvalidSeqPos {
+                return Ok(length);
+            }
+        }
+        Ok(kInvalidSeqPos)
+    }
+
+    /// Get taxonomy id of bioseq by its Seq-id from the loaders.
+    pub fn get_loader_tax_id(&self, idh: &CSeq_id) -> Result<Option<TTaxId>, CException> {
+        let srcs = self.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner());
+        for loader in srcs.values().flatten().filter_map(|ds| ds.m_Loader.as_ref()) {
+            let tax_id = loader.get_tax_id(idh)?;
+            if tax_id != -1 {
+                return Ok(Some(tax_id));
+            }
+        }
+        Ok(None)
+    }
+
+    /// `IsSameBioseq(id1, id2, eGetBioseq_All)`
+    pub fn is_same_bioseq(&self, id1: &CSeq_id, id2: &CSeq_id) -> Result<bool, CException> {
+        if id1.compare(id2) == e_YES {
+            return Ok(true);
+        }
+        Ok(match (self.x_get_bioseq_info(id1, x_resolved)?, self.x_get_bioseq_info(id2, x_resolved)?) {
+            (Some(a), Some(b)) => Arc::ptr_eq(&a, &b),
+            _ => false,
+        })
+    }
+
+    /// Clean all unused loaded entries from the scope's history. Handles keep theirs.
+    pub fn reset_history(&self) {
+        self.x_clear_cache();
+        let srcs = self.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner());
+        for ds in srcs.values().flatten().filter(|ds| !ds.can_be_edited()) {
+            *ds.m_Index.write().unwrap_or_else(|e| e.into_inner()) = SIndex::default();
+        }
+    }
+
+    /// Clear all information in the scope except added data loaders.
+    pub fn reset_data_and_history(&self) {
+        self.reset_history();
+        let mut srcs = self.0.m_setDataSrc.write().unwrap_or_else(|e| e.into_inner());
+        srcs.values_mut().for_each(|nodes| nodes.retain(|ds| !ds.can_be_edited()));
+        srcs.retain(|_, nodes| !nodes.is_empty());
+    }
+
+    /// Remove single bioseq from the scope's history.
+    pub fn remove_from_history(&self, seq_id: &CSeq_id) {
+        let srcs = self.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner());
+        for ds in srcs.values().flatten().filter(|ds| !ds.can_be_edited()) {
+            let mut index = ds.m_Index.write().unwrap_or_else(|e| e.into_inner());
+            if let Some(info) = index.get_seq_match(seq_id, x_any) {
+                index.remove(&info);
+                self.0.m_Seq_idMap.write().unwrap_or_else(|e| e.into_inner()).retain(|_, x| !Arc::ptr_eq(x, &info));
+            }
+        }
+    }
+}

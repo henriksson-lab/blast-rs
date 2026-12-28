@@ -1,0 +1,22 @@
+{
+  "version": "1.2",
+  "dbname": "prot",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "data/prot.fa",
+  "number-of-letters": 147622,
+  "number-of-sequences": 400,
+  "last-updated": "2026-12-28T18:44:00",
+  "number-of-volumes": 1,
+  "bytes-total": 332149,
+  "bytes-to-cache": 151319,
+  "files": [
+    "prot.pdb",
+    "prot.phr",
+    "prot.pin",
+    "prot.pot",
+    "prot.psq",
+    "prot.ptf",
+    "prot.pto"
+  ]
+}

@@ -9,11 +9,14 @@ publish = false
 doctest = false
 
 [workspace]
-members = ["oracle"]
+members = ["oracle", "oracle_cxx"]
+default-members = ["."]
 exclude = ["target"]
 
 [dependencies]
 libc = "0.2"
+libsqlite3-sys = { version = "0.41.0", features = ["bundled"] }
+lmdb-rkv-sys = "0.11.2"
 
 [dev-dependencies]
 blast-oracle = { path = "oracle" }

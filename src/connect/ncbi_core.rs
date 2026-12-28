@@ -92,3 +92,15 @@ pub unsafe extern "C" fn mt_lock_do_internal(lk: MT_LOCK, how: EMT_Lock) -> i32 
         None => -1, /* rightful non-doing */
     }
 }
+
+/// Magic number of `MT_LOCK_tag` in `src/connect/ncbi_core.c`
+const kMT_LOCK_magic: u32 = 0x7A96283F;
+
+/// Port of MT_LOCK_Create in `src/connect/ncbi_core.c`.
+pub unsafe extern "C" fn mt_lock_create(data: *mut c_void, handler: FMT_LOCK_Handler, cleanup: FMT_LOCK_Cleanup) -> MT_LOCK {
+    let lk: MT_LOCK = libc::malloc(size_of::<MT_LOCK_tag>()).cast();
+    if !lk.is_null() {
+        lk.write(MT_LOCK_tag { count: 1, data, handler, cleanup, magic: kMT_LOCK_magic });
+    }
+    lk
+}

@@ -10,4 +10,10 @@
 pub mod algo;
 pub mod c_compat;
 pub mod connect;
+pub mod corelib;
+pub mod db;
+pub mod objects;
+pub mod objmgr;
+pub mod objtools;
+pub mod serial;
 pub mod util;

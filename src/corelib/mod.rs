@@ -1,0 +1,26 @@
+//! The parts of the NCBI C++ toolkit's `corelib` that BLAST calls.
+pub mod ncbi_bswap;
+pub mod ncbi_param;
+pub mod ncbiapp;
+pub mod ncbidiag;
+pub mod ncbiexpt;
+pub mod ncbifile;
+pub mod ncbimtx;
+pub mod ncbiobj;
+pub mod ncbistr;
+mod ncbistr_double;
+mod ncbistr_num;
+pub mod ncbithr;
+pub mod ncbitime;
+pub mod ncbiutil;
+
+/// `std::string`: bytes, not UTF-8. File names and deflines can hold anything.
+pub type string = Vec<u8>;
+/// `string::npos`
+pub const NPOS: usize = usize::MAX;
+
+/// C++ `a + b + ...` on strings: joins anything that has bytes into a new `string`.
+#[macro_export]
+macro_rules! STR {
+    ($($x:expr),* $(,)?) => { [$(::std::convert::AsRef::<[u8]>::as_ref(&$x)),*].concat() };
+}

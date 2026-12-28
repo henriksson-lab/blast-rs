@@ -1,0 +1,30 @@
+//! objects/seqfeat/BioSource: the genetic code of a source. The rest is left out, as BLAST never calls it.
+use super::*;
+
+impl CBioSource {
+    /// Based on genome and orgname; `def` if they don't tell (1 by default in the original).
+    pub fn get_gen_code(&self, def: i32) -> i32 {
+        let Some(orn) = &self.org.orgname else {
+            return def; // assume standard genetic code
+        };
+        match self.get_genome() {
+            Self::eGenome_kinetoplast | Self::eGenome_mitochondrion | Self::eGenome_hydrogenosome | Self::eGenome_plasmid_in_mitochondrion => {
+                // mitochondrial code
+                orn.mgcode.unwrap_or(def)
+            }
+            Self::eGenome_chloroplast
+            | Self::eGenome_chromoplast
+            | Self::eGenome_plastid
+            | Self::eGenome_cyanelle
+            | Self::eGenome_apicoplast
+            | Self::eGenome_leucoplast
+            | Self::eGenome_proplastid
+            | Self::eGenome_chromatophore
+            | Self::eGenome_plasmid_in_plastid => {
+                // bacteria and plant plastid code; they default to code 11.
+                orn.pgcode.filter(|c| *c > 0).unwrap_or(11)
+            }
+            _ => orn.gcode.unwrap_or(def),
+        }
+    }
+}

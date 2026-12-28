@@ -1,0 +1,405 @@
+//! objtools/blast/seqdb_reader/seqdbfile
+//!
+//! File access objects for the index (.pin/.nin), sequence (.psq/.nsq) and header (.phr/.nhr) files.
+use super::seqdbatlas::{CSeqDBAtlas, CSeqDBFileMemMap, TIndx};
+use super::seqdbgeneral::*;
+use crate::corelib::ncbiexpt::CException;
+use crate::corelib::string;
+use crate::objtools::blast::seqdb_reader::seqdbcommon::CSeqDBException;
+use crate::{NCBI_THROW, SEQDB_FILE_ASSERT};
+use std::ops::Deref;
+
+/// Types that `CSeqDBRawFile::ReadSwapped` reads.
+pub trait ReadSwapped: Sized {
+    unsafe fn read_swapped(file: &CSeqDBRawFile, lease: &CSeqDBFileMemMap, offset: TIndx, value: &mut Self) -> Result<TIndx, CException>;
+}
+
+/// Raw file.
+pub struct CSeqDBRawFile {
+    m_atlas: &'static CSeqDBAtlas,
+    m_file_name: string,
+    m_length: TIndx,
+}
+
+impl CSeqDBRawFile {
+    pub fn new(atlas: &'static CSeqDBAtlas) -> Self {
+        CSeqDBRawFile { m_atlas: atlas, m_file_name: string::new(), m_length: 0 }
+    }
+
+    /// MMap or Open a file; false if it doesn't exist.
+    pub fn open(&mut self, name: &CSeqDB_Path) -> bool {
+        debug_assert!(name.valid());
+
+        let success = self.m_atlas.get_file_size_l(name.get_path_s(), &mut self.m_length);
+
+        if success {
+            self.m_file_name = name.get_path_s().clone();
+        }
+
+        success
+    }
+
+    /// Get a pointer to a section of the file.
+    pub fn get_file_data_ptr(&self, lease: &CSeqDBFileMemMap, start: TIndx, end: TIndx) -> Result<*const u8, CException> {
+        debug_assert!(!self.m_file_name.is_empty());
+        SEQDB_FILE_ASSERT!(start < end);
+        SEQDB_FILE_ASSERT!(self.m_length >= end);
+
+        lease.get_file_data_ptr_name(&self.m_file_name, start)
+    }
+
+    pub fn get_file_length(&self) -> TIndx {
+        self.m_length
+    }
+
+    /// Read part of the file into a buffer.
+    pub unsafe fn read_bytes(&self, lease: &CSeqDBFileMemMap, buf: *mut u8, start: TIndx, end: TIndx) -> Result<(), CException> {
+        std::ptr::copy_nonoverlapping(lease.get_file_data_ptr_name(&self.m_file_name, start)?, buf, (end - start) as usize);
+        Ok(())
+    }
+}
+
+impl ReadSwapped for u32 {
+    unsafe fn read_swapped(file: &CSeqDBRawFile, lease: &CSeqDBFileMemMap, offset: TIndx, value: &mut u32) -> Result<TIndx, CException> {
+        *value = seq_db_get_std_ord(lease.get_file_data_ptr_name(&file.m_file_name, offset)? as *const u32);
+
+        Ok(offset + size_of::<u32>() as TIndx)
+    }
+}
+
+impl ReadSwapped for u64 {
+    /// Unlike the other numbers, this one is little-endian in the file.
+    unsafe fn read_swapped(file: &CSeqDBRawFile, lease: &CSeqDBFileMemMap, offset: TIndx, value: &mut u64) -> Result<TIndx, CException> {
+        *value = seq_db_get_broken(lease.get_file_data_ptr_name(&file.m_file_name, offset)? as *const i64) as u64;
+
+        Ok(offset + size_of::<u64>() as TIndx)
+    }
+}
+
+impl ReadSwapped for string {
+    unsafe fn read_swapped(file: &CSeqDBRawFile, lease: &CSeqDBFileMemMap, mut offset: TIndx, value: &mut string) -> Result<TIndx, CException> {
+        let len = seq_db_get_std_ord(lease.get_file_data_ptr_name(&file.m_file_name, offset)? as *const i32) as u32;
+
+        offset += size_of::<u32>() as TIndx;
+
+        // The original reads past the mapping (or throws std::length_error) if the length is damaged.
+        SEQDB_FILE_ASSERT!(offset + len as TIndx <= file.m_length);
+        value.clear();
+        value.extend_from_slice(std::slice::from_raw_parts(lease.get_file_data_ptr(offset), len as usize));
+
+        Ok(offset + len as TIndx)
+    }
+}
+
+/// Database component file.
+pub struct CSeqDBExtFile {
+    pub(super) m_atlas: &'static CSeqDBAtlas,
+    /// The name of this file.
+    pub(super) m_file_name: string,
+    /// Either 'p' for protein or 'n' for nucleotide.
+    pub(super) m_prot_nucl: u8,
+    pub(super) m_lease: CSeqDBFileMemMap,
+    pub(super) m_file: CSeqDBRawFile,
+}
+
+impl CSeqDBExtFile {
+    pub fn new(atlas: &'static CSeqDBAtlas, dbfilename: string, prot_nucl: u8) -> Result<Self, CException> {
+        let mut f = CSeqDBExtFile {
+            m_atlas: atlas,
+            m_file_name: dbfilename,
+            m_prot_nucl: 0,
+            m_lease: CSeqDBFileMemMap::new(atlas),
+            m_file: CSeqDBRawFile::new(atlas),
+        };
+        if prot_nucl != b'p' && prot_nucl != b'n' {
+            NCBI_THROW!(CSeqDBException, eArgErr, "Error: Invalid sequence type requested.");
+        }
+
+        f.x_set_file_type(prot_nucl)?;
+
+        if !f.m_file.open(&CSeqDB_Path::new(&f.m_file_name)) {
+            let msg = [b"Error: File (", &f.m_file_name[..], b") not found."].concat();
+
+            NCBI_THROW!(CSeqDBException, eFileErr, msg);
+        }
+
+        f.m_lease.init(&f.m_file_name)?;
+        Ok(f)
+    }
+
+    /// Release memory held in the atlas layer by this object.
+    pub fn un_lease(&self) {
+        self.m_lease.clear();
+    }
+
+    pub(super) unsafe fn x_read_bytes(&self, buf: *mut u8, start: TIndx, end: TIndx) -> Result<(), CException> {
+        self.m_file.read_bytes(&self.m_lease, buf, start, end)
+    }
+
+    pub(super) unsafe fn x_read_swapped<T: ReadSwapped>(&self, lease: &CSeqDBFileMemMap, offset: TIndx, value: &mut T) -> Result<TIndx, CException> {
+        T::read_swapped(&self.m_file, lease, offset, value)
+    }
+
+    pub(super) fn x_get_seq_type(&self) -> u8 {
+        self.m_prot_nucl
+    }
+
+    /// Sets the sequence type, and puts it into the file name's extension.
+    pub(super) fn x_set_file_type(&mut self, prot_nucl: u8) -> Result<(), CException> {
+        self.m_prot_nucl = prot_nucl;
+
+        if self.m_prot_nucl != b'p' && self.m_prot_nucl != b'n' {
+            NCBI_THROW!(CSeqDBException, eArgErr, "Invalid argument: seq type must be 'p' or 'n'.");
+        }
+
+        debug_assert!(self.m_file_name.len() >= 5);
+
+        let n = self.m_file_name.len();
+        self.m_file_name[n - 3] = self.m_prot_nucl;
+        Ok(())
+    }
+}
+
+/// Index files (extension nin or pin) contain information on where to
+/// find information in other files.  The OID is the (implied) key.
+pub struct CSeqDBIdxFile {
+    base: CSeqDBExtFile,
+    // Swapped data from .[pn]in file
+    m_title: string,
+    m_date: string,
+    m_num_oids: u32,
+    m_vol_len: u64,
+    m_max_len: u32,
+    m_min_len: u32,
+    // Offsets of the header, sequence and ambiguity tables
+    m_off_hdr: TIndx,
+    m_end_hdr: TIndx,
+    m_off_seq: TIndx,
+    m_end_seq: TIndx,
+    m_off_amb: TIndx,
+    m_end_amb: TIndx,
+    m_lmdb_file: string,
+    m_volume: u32,
+}
+
+impl CSeqDBIdxFile {
+    pub unsafe fn new(atlas: &'static CSeqDBAtlas, dbname: &string, prot_nucl: u8) -> Result<Self, CException> {
+        let mut f = CSeqDBIdxFile {
+            base: CSeqDBExtFile::new(atlas, [&dbname[..], b".-in"].concat(), prot_nucl)?,
+            m_title: string::new(),
+            m_date: string::new(),
+            m_num_oids: 0,
+            m_vol_len: 0,
+            m_max_len: 0,
+            m_min_len: 0,
+            m_off_hdr: 0,
+            m_end_hdr: 0,
+            m_off_seq: 0,
+            m_end_seq: 0,
+            m_off_amb: 0,
+            m_end_amb: 0,
+            m_lmdb_file: string::new(),
+            m_volume: 0,
+        };
+
+        // Input validation
+        if dbname.is_empty() {
+            NCBI_THROW!(CSeqDBException, eArgErr, "Error: dbname should not be an empty string.");
+        }
+
+        if prot_nucl != b'p' && prot_nucl != b'n' {
+            NCBI_THROW!(CSeqDBException, eArgErr, "Error: Invalid sequence type requested.");
+        }
+
+        let mut offset: TIndx = 0;
+
+        let mut f_format_version = 0u32;
+        let mut f_db_seqtype = 0u32;
+
+        let b = &f.base;
+        let lease = &b.m_lease;
+        offset = b.x_read_swapped(lease, offset, &mut f_format_version)?;
+
+        let dbv5 = 5 == f_format_version;
+        if !dbv5 && f_format_version != 4 {
+            NCBI_THROW!(CSeqDBException, eFileErr, "Error: Not a valid version 4 or 5 database.");
+        }
+
+        offset = b.x_read_swapped(lease, offset, &mut f_db_seqtype)?;
+        if dbv5 {
+            offset = b.x_read_swapped(lease, offset, &mut f.m_volume)?;
+        }
+
+        offset = b.x_read_swapped(lease, offset, &mut f.m_title)?;
+        if dbv5 {
+            offset = b.x_read_swapped(lease, offset, &mut f.m_lmdb_file)?;
+        }
+
+        offset = b.x_read_swapped(lease, offset, &mut f.m_date)?;
+        offset = b.x_read_swapped(lease, offset, &mut f.m_num_oids)?;
+        offset = b.x_read_swapped(lease, offset, &mut f.m_vol_len)?;
+        offset = b.x_read_swapped(lease, offset, &mut f.m_max_len)?;
+
+        // 32-bit arithmetic, as in the original
+        let region_bytes = 4u32.wrapping_mul(f.m_num_oids.wrapping_add(1)) as TIndx;
+
+        let off1 = offset;
+        let off2 = off1 + region_bytes;
+        let off3 = off2 + region_bytes;
+        let offend = off3 + region_bytes;
+
+        let db_seqtype = if f_db_seqtype == 1 { b'p' } else { b'n' };
+
+        if db_seqtype != b.x_get_seq_type() {
+            NCBI_THROW!(CSeqDBException, eFileErr, "Error: requested sequence type does not match DB.");
+        }
+
+        f.m_off_hdr = off1;
+        f.m_end_hdr = off2;
+        f.m_off_seq = off2;
+        f.m_end_seq = off3;
+
+        if db_seqtype == b'n' {
+            f.m_off_amb = off3;
+            f.m_end_amb = offend;
+        } else {
+            f.m_off_amb = 0;
+            f.m_end_amb = 0;
+        }
+        Ok(f)
+    }
+
+    /// Get the location of a sequence's ambiguity data; false if there can be none.
+    #[inline]
+    pub unsafe fn get_amb_start_end(&self, oid: i32, start: &mut TIndx, end: &mut TIndx) -> Result<bool, CException> {
+        if b'n' == self.base.x_get_seq_type() {
+            *start = seq_db_get_std_ord(self.x_get_amb()?.offset(oid as isize)) as TIndx;
+            *end = seq_db_get_std_ord(self.x_get_seq()?.offset(oid as isize + 1)) as TIndx;
+
+            return Ok(*start <= *end);
+        }
+
+        Ok(false)
+    }
+
+    /// Get the location of a sequence's header data.
+    #[inline]
+    pub unsafe fn get_hdr_start_end(&self, oid: i32, start: &mut TIndx, end: &mut TIndx) -> Result<(), CException> {
+        *start = seq_db_get_std_ord(self.x_get_hdr()?.offset(oid as isize)) as TIndx;
+        *end = seq_db_get_std_ord(self.x_get_hdr()?.offset(oid as isize + 1)) as TIndx;
+        Ok(())
+    }
+
+    /// Get the location of a sequence's packed sequence data.
+    #[inline]
+    pub unsafe fn get_seq_start_end(&self, oid: i32, start: &mut TIndx, end: &mut TIndx) -> Result<(), CException> {
+        *start = seq_db_get_std_ord(self.x_get_seq()?.offset(oid as isize)) as TIndx;
+
+        if b'p' == self.base.x_get_seq_type() {
+            *end = seq_db_get_std_ord(self.x_get_seq()?.offset(oid as isize + 1)) as TIndx;
+        } else {
+            *end = seq_db_get_std_ord(self.x_get_amb()?.offset(oid as isize)) as TIndx;
+        }
+        Ok(())
+    }
+
+    /// Get the start of a sequence's packed sequence data.
+    #[inline]
+    pub unsafe fn get_seq_start(&self, oid: i32, start: &mut TIndx) -> Result<(), CException> {
+        *start = seq_db_get_std_ord(self.x_get_seq()?.offset(oid as isize)) as TIndx;
+        Ok(())
+    }
+
+    pub fn get_seq_type(&self) -> u8 {
+        self.base.x_get_seq_type()
+    }
+
+    pub fn get_title(&self) -> &string {
+        &self.m_title
+    }
+
+    pub fn get_date(&self) -> &string {
+        &self.m_date
+    }
+
+    pub fn get_num_oids(&self) -> i32 {
+        self.m_num_oids as i32
+    }
+
+    pub fn get_volume_length(&self) -> u64 {
+        self.m_vol_len
+    }
+
+    pub fn get_max_length(&self) -> i32 {
+        self.m_max_len as i32
+    }
+
+    pub fn get_min_length(&self) -> i32 {
+        self.m_min_len as i32
+    }
+
+    /// Keeps the file: the original overrides this with an empty method.
+    pub fn un_lease(&self) {}
+
+    pub fn get_lmdb_file_name(&self) -> &string {
+        &self.m_lmdb_file
+    }
+
+    unsafe fn x_get_hdr(&self) -> Result<*const u32, CException> {
+        Ok(self.base.m_lease.get_file_data_ptr_name(&self.base.m_file_name, self.m_off_hdr)? as *const u32)
+    }
+
+    unsafe fn x_get_seq(&self) -> Result<*const u32, CException> {
+        Ok(self.base.m_lease.get_file_data_ptr_name(&self.base.m_file_name, self.m_off_seq)? as *const u32)
+    }
+
+    unsafe fn x_get_amb(&self) -> Result<*const u32, CException> {
+        debug_assert!(self.base.x_get_seq_type() == b'n');
+
+        Ok(self.base.m_lease.get_file_data_ptr_name(&self.base.m_file_name, self.m_off_amb)? as *const u32)
+    }
+}
+
+/// Sequence data file (extension nsq or psq) and header file (nhr or phr): plain bytes.
+macro_rules! DEFINE_SEQDB_DATA_FILE {
+    ($(#[$doc:meta])* $name:ident, $extn:literal) => {
+        $(#[$doc])*
+        pub struct $name {
+            base: CSeqDBExtFile,
+        }
+
+        impl $name {
+            pub fn new(atlas: &'static CSeqDBAtlas, dbname: &string, prot_nucl: u8) -> Result<Self, CException> {
+                Ok($name { base: CSeqDBExtFile::new(atlas, [&dbname[..], $extn].concat(), prot_nucl)? })
+            }
+
+            /// Read bytes [start, end) into `buf`.
+            pub unsafe fn read_bytes(&self, buf: *mut u8, start: TIndx, end: TIndx) -> Result<(), CException> {
+                self.base.x_read_bytes(buf, start, end)
+            }
+
+            /// Get a pointer into the file contents.
+            pub fn get_file_data_ptr(&self, start: TIndx) -> *const u8 {
+                self.base.m_lease.get_file_data_ptr(start)
+            }
+        }
+
+        impl Deref for $name {
+            type Target = CSeqDBExtFile;
+            fn deref(&self) -> &CSeqDBExtFile {
+                &self.base
+            }
+        }
+    };
+}
+
+DEFINE_SEQDB_DATA_FILE!(
+    /// Sequence data for all sequences of a volume.
+    CSeqDBSeqFile,
+    b".-sq"
+);
+DEFINE_SEQDB_DATA_FILE!(
+    /// Header data (Blast-def-line-set, ASN.1 binary) for all sequences of a volume.
+    CSeqDBHdrFile,
+    b".-hr"
+);

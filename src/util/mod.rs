@@ -1,1 +1,9 @@
 pub mod tables;
+pub mod bitset;
+pub mod format_guess;
+pub mod lmdbxx;
+pub mod math;
+pub mod random_gen;
+pub mod range;
+pub mod sequtil;
+pub mod util_misc;

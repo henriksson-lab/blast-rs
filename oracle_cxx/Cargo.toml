@@ -1,0 +1,18 @@
+[package]
+name = "blast-oracle-cxx"
+version = "0.0.1"
+edition = "2024"
+publish = false
+
+# Compares ported C++ functions with NCBI's own libraries, which target/cxx/build.sh compiles
+# (hours). Hence not a dev-dependency of blast-rs: run `cargo test -p blast-oracle-cxx`.
+[dependencies]
+blast-rs = { path = ".." }
+libc = "0.2"
+
+[build-dependencies]
+cc = { version = "1", features = ["parallel"] }
+
+[[test]]
+name = "seqdb"
+harness = false

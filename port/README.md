@@ -25,6 +25,34 @@ one of them), NCBI's own unit tests, OpenMP threads (off, as in NCBI's Mac build
 the branches (`tools/coverage.sh`). `tools/uncovered.py` lists the rest: error exits,
 rare mapper cases, and code that no option reaches. That code was only read.
 
+The C++ side, in progress:
+- `objtools/blast/seqdb_reader`: done. Compared by `oracle_cxx` tests `isam`, `seqdb`. Not run
+  against the original: taxonomy names from SQLite, `CSeqDBIdSet`, `CIntersectionGiList`, PIG lists.
+- Toolkit code it needs (`corelib`, `serial`, `objects`, `util`): binary and text ASN.1 with types
+  generated from NCBI's specs, ids, locations, sequence encodings. Tests `serial`, `ncbistr`,
+  `seq_id`, `sequtil`, `setup`. Left out: the read hook of `Variation-ref`.
+- Object manager (`objmgr`), as far as BLAST uses it, and the loader for BLAST databases: tests `objmgr`, `loader`.
+  Not compared: priorities and conflicts of data sources, functions for edit history.
+- `algo/blast/api`: options and their handles (test `options`), sequence setup (test `setup`), and whole local searches
+  (test `search`: `CLocalBlast` with random queries, options, databases, subject sequences and threads; alignments,
+  messages, masks and statistics are equal to the last bit). PSSM engine, RPS files: written, not compared yet.
+- An exception that has to pass through the C core (sequence sources call C++ from C) waits in a thread-local. Every caller
+  of the core with a sequence source calls `take_seq_src_exception()?` when the core returns.
+- The text of an exception's report has the Rust file and line, and no function name.
+- Alignment mapper (`objects/seq/seq_loc_mapper_base`, `seq_align_mapper_base`): only what BLAST results need, an interval
+  to an interval of the same length. The file heads list the rest.
+
+Open:
+- DUST, repeats and window masker filters for nucleotide queries from the object manager give an error so far.
+- A database index for megablast (`-use_index`) gives an error so far.
+
+- Deviation: a copy of `CBlastOptions` also copies the subject best hit options; the original copies
+  only the pointer. Hence copies after `SetSubjectBestHit()` are not compared.
+- Inputs not compared, because the original itself reads or writes invalid memory in our test driver
+  (NCBI's programs don't pass them): a translated query without a genetic code, PHI-BLASTn through
+  `SetupQueries_OMF`, `GetStart()` of a `Seq-loc-mix` of nulls, locations past the end of a sequence, subjects from a
+  query vector with masks.
+
 ## Files
 - `exceptions.txt`: accepted differences from the C, each with a reason.
 - `manifest.csv`: all functions, callees first. A stored function pointer counts as a call.
@@ -40,6 +68,12 @@ rare mapper cases, and code that no option reaches. That code was only read.
 - `tools/setup_ccc.sh && python3 tools/manifest.py`: regenerates the manifest.
 - `python3 tools/gen_types.py`: made the first version of `src/`. It leaves existing
   files alone; `--force` would overwrite ported code.
+
+## Next chunk: the C++ side (agreed 2026-12-28: about twice the core, 78,456 lines)
+In this order: `objtools/blast/seqdb_reader` 20,779; `algo/blast/api` 34,675; `algo/blast/blastinput` 9,036;
+`algo/dustmask` and `segmask` 417; `algo/blast/format` 6,627; `app/blast` 6,922. Toolkit code only as these
+call it. Later: `align_format` (as far as `format` doesn't need it), `seqdb_writer`, `winmask`, `dbindex`,
+`proteinkmer`, `blastdb` programs. Oracle: `target/cxx/build.sh` builds NCBI's own C++ from a copy of the source.
 
 ## Checking
 - `cargo test --release`: every comparison with C, including 60 random searches.
@@ -73,6 +107,18 @@ Small made-up data sets. The same searches without the option named here run cle
   the C stops in `s_BlastEvenGapLinkHSPs`. Not seen with several queries, nor with rpstblastn.
 - `rpstblastn -ungapped`: segfault. Our build stops in `s_RPSComputeTraceback`.
 
+- `blastp -db_hard_mask`: loops for ever or aborts when a database sequence has one mask, which reaches its end.
+  `s_GetNextSubjectChunk` then takes its branch for "no chunking" and scans the full sequence, though the subject was
+  shortened, so hits lie past its end. blastx aborts too. Clean with `-db_soft_mask`, or without masks at the end.
+- `blastp -task blastp-short -use_sw_tback`: did not end in 20 seconds for sequences of a few hundred letters, which take no time without
+  it. Our build is in `Blast_SmithWatermanScoreOnly`. Cause not traced.
+- `blastp -use_sw_tback -comp_based_stats F -ungapped`: segfault. Cause not traced.
+- `blastp -task blastp-fast -matrix IDENTITY -gapopen 15 -gapextend 2 -comp_based_stats 0`: segfault. Clean with BLOSUM62, and
+  IDENTITY is clean with `-task blastp`. Cause not traced.
+- `tblastx -window_size 0 -sum_stats false`: segfault for one set of queries. Cause not traced.
+- `-culling_limit` (blastn) and `-best_hit_overhang` (tblastx) with `-num_threads 4`: results differ between identical runs.
+  Always the same with one thread.
+
 ### Seen in the source only, effect not shown
 - `s_MBChooseScanSubject`: a missing `else` makes `s_MBScanSubject_9_1` unreachable. Harmless: the
   general routine does the work.
@@ -93,8 +139,42 @@ The random tests leave these out.
 - Out-of-frame alignment with composition statistics (NCBI refuses it) or partly fetched subjects;
   blastx and tblastn don't offer out-of-frame alignment.
 - `hsp_num_max` in gapped searches: no NCBI program sets it.
+- Several threads with subject sequences: the programs ignore `-num_threads` with `-subject`.
+- `SetUnifiedP`: results differ between identical runs. No program offers it.
+- Word size 6 with the score threshold of word size 3: the programs raise the threshold.
 - Greedy traceback after a dynamic programming first stage; PHI-BLAST for nucleotides; chaining or the best-hit
   filter with RPS: no program offers them.
 - Reward and penalty both 0: only `s_GetNuclValuesArray` called directly divides by zero. blastn runs.
 - `ShortRead_IndexedWordFinder`: needs an indexed lookup table, for which Magic-BLAST has no option we found.
 - `JumperExtendLeftCompressed`: nothing calls it.
+- `CSeqportUtil::Convert` from a position other than 0 with length 0 ("to the end"): position and length are added in
+  32 bits, which wraps round, and the original reads past the end. No call in BLAST's own code does this.
+
+### Conventions for C++
+
+- `x.hpp` and `x.cpp` become one `x.rs` at the same path (a directory `impl` is `mod r#impl`).
+- `std::string` is `corelib::string` (`Vec<u8>`: names and deflines need not be UTF-8), `CTempString` is `&[u8]`,
+  and `a + b` on strings is `STR!(a, b)`.
+- A function that can throw returns `Result<_, CException>`; `NCBI_THROW!(Class, eCode, msg)` returns the error.
+  Parsers that report through `errno` return a `Result` as well.
+- A class is a struct of the same name, with snake_case methods and `x_`, `s_`, `m_` prefixes kept. Overloads get a
+  suffix. Setters that replace the whole value are constructors (`CSeq_id::Set(...)` is `CSeq_id::from_string` etc.).
+- Inheritance is a `base` field or a trait; templates are generics; `mutable` members are `Cell`/`UnsafeCell`.
+- Functions that follow raw pointers are `unsafe`. A function is not written before the ones it calls: no stubs.
+- ASN.1 types: `tools/gen_asn.py` does what NCBI's datatool does, from the same `.asn` and `.def` files. It writes calls
+  of the macros in `src/serial/macros.rs`, which make each type with its reader and writer. Optional members and members
+  with a default are `Option` (`get_x()` gives the default); a CHOICE is an enum with NCBI's variant names, and
+  `X_E_Choice` is its variant without the value. Values are owned, where the original shares them through `CRef`.
+- What BLAST never calls in a toolkit file is left out, and the head of the Rust file says so.
+- `long double` is `f64`, as on Apple arm64. On x86 the original has 80 bits, so text of real numbers in ASN.1 can differ
+  there in the 15th digit.
+
+### Checks for C++
+
+`oracle_cxx/` links NCBI's own libraries, which `target/cxx/build.sh` compiles (this takes hours, once). Its tests give the
+same input to the Rust and the C++ function: `cargo test --release -p blast-oracle-cxx`. They are not part of plain
+`cargo test`, whose tests of the C++ side use files written by NCBI's released programs.
+
+Test `search`: `CASES=1500` for more searches in each of the eight series, `TASK=blastx` for one kind, `SHOW=1` prints each.
+`SEED=3 CASE=17` runs one, `SIDE=ncbi` or `SIDE=rust` only one side, and `SIDE=print OUT=file` writes sequences and results.
+`SPEC=file QUERY=fasta SUBJECT=fasta` with test `one` runs a search from files.
