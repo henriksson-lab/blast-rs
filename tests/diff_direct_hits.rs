@@ -581,3 +581,66 @@ fn unreachable_scanner() {
         assert!(total > 1000);
     });
 }
+/// Every table and scanner for nucleotide words, over random stretches of random subjects.
+#[test]
+fn all_nucleotide_scanners() {
+    use blast_rs::algo::blast::core::lookup_wrap::*;
+    type Scan = unsafe extern "C" fn(*const LookupTableWrap, *const BLAST_SequenceBlk, *mut BlastOffsetPair, i32, *mut i32) -> i32;
+    let mut kinds = std::collections::BTreeSet::new();
+    for (len, lower) in [(150, None), (600, None), (1500, None), (4000, None), (12000, None), (28000, None), (100000, None), (42000, Some((1000, 40999)))] {
+        for word in 4..=20 { for template in [0, 16, 18, 21] {
+            if template > 0 && (word != 11 && word != 12 || len > 12000) || len == 100000 && word % 3 != 2 { continue }
+            for kind in 0..if template > 0 { 3 } else { 1 } {
+                let seen = std::cell::RefCell::new((0, 0, 0));
+                both("scanner", |s, o| unsafe {
+                    let mut g = Rng(len as u64 * 31 + word as u64);
+                    let mut t = setup(s, eBlastTypeBlastn, 1, len);
+                    t.x.blastn().lookup(word >= 12 || template > 0, 0., word);
+                    if template > 0 { t.x.template(template, kind); }
+                    if let Some((a, b)) = lower { let m = k!(s, blast_mask_loc_new(2)); for i in 0..2 { k!(s, blast_seq_loc_new((*m).seqloc_array.add(i), a, b)); } ((*t.blk).lcase_mask, (*t.blk).lcase_mask_allocated) = (m, 1) }
+                    let (mut segs, mut mask, mut sbp, mut lut, mut msg) = (null_mut(), null_mut(), null_mut(), null_mut::<LookupTableWrap>(), null_mut());
+                    libc::free((*t.x.qsup).filter_string.cast());
+                    (*t.x.qsup).filter_string = libc::strdup(c"F".as_ptr());
+                    k!(s, blast_main_set_up(eBlastTypeBlastn, t.x.qsup, t.x.score, t.blk, t.info, 1.0, &mut segs, &mut mask, &mut sbp, &mut msg, None));
+                    say!(o, "{}", k!(s, lookup_table_wrap_init(t.blk, t.x.lut, t.x.qsup, segs, sbp, &mut lut, null(), &mut msg, null_mut())));
+                    k!(s, blast_choose_nucleotide_scan_subject(lut));
+                    let (chosen, step, width, chain) = match (*lut).lut_type {
+                        eMBLookupTable => { let l = &*(*lut).lut.cast::<BlastMBLookupTable>(); (l.scansub_callback, l.scan_step, if l.discontiguous != 0 { l.template_length } else { l.lut_word_length }, l.longest_chain) }
+                        eSmallNaLookupTable => { let l = &*(*lut).lut.cast::<BlastSmallNaLookupTable>(); (l.scansub_callback, l.scan_step, l.lut_word_length, l.longest_chain) }
+                        _ => { let l = &*(*lut).lut.cast::<BlastNaLookupTable>(); (l.scansub_callback, l.scan_step, l.lut_word_length, l.longest_chain) }
+                    };
+                    *seen.borrow_mut() = ((*lut).lut_type, width, step);
+                    say!(o, "type {} step {step} width {width} chain {chain}", (*lut).lut_type);
+                    let bases = 6000;
+                    let mut sub = random(&mut g, bases, false);
+                    let q = std::slice::from_raw_parts((*t.blk).sequence, 1000.min(len));
+                    for _ in 0..12 { let (a, b, n) = (g.below(q.len() as u64 - 60) as usize, g.below(5900) as usize, g.range(12, 50) as usize); sub[b..b + n].copy_from_slice(&q[a..a + n]) }
+                    let mut packed: Vec<u8> = sub.chunks(4).map(|c| c[0] << 6 | c[1] << 4 | c[2] << 2 | c[3]).collect();
+                    packed.extend([0; 16]);
+                    let mut b: BLAST_SequenceBlk = std::mem::zeroed();
+                    (b.sequence, b.length) = (packed.as_mut_ptr(), bases as i32);
+                    let any = k!(s, blast_choose_nucleotide_scan_subject_any(lut));
+                    for f in [chosen, any] {
+                        let f: Scan = std::mem::transmute(f);
+                        for n in 0..14 {
+                            // Scans start at multiples of the step, as the engine's do.
+                            let start = if n == 0 { 0 } else { g.range(0, 900) * if f as usize == any as usize { 1 } else { step } } % 5000;
+                            let mut range = [start, g.range(start, bases as i32 - width)];
+                            let max = chain + if n % 2 == 0 { 3000 } else { g.range(0, 90) };
+                            let mut v = vec![BlastOffsetPair { qs_offsets: BlastOffsetPair_qs_offsets { q_off: 7, s_off: 7 } }; (max + chain + 9) as usize];
+                            for _ in 0..400 {
+                                let k = f(lut, &b, v.as_mut_ptr(), max, range.as_mut_ptr());
+                                say!(o, "{k} {range:?} {:?}", v[..k as usize].iter().map(|p| (p.qs_offsets.q_off, p.qs_offsets.s_off)).collect::<Vec<_>>());
+                                if k == 0 || range[0] > range[1] { break }
+                            }
+                        }
+                    }
+                    k!(s, lookup_table_wrap_free(lut));
+                });
+                kinds.insert(*seen.borrow());
+            }
+        } }
+    }
+    println!("{} combinations of table, width and step: {kinds:?}", kinds.len());
+    assert!(kinds.len() > 30);
+}

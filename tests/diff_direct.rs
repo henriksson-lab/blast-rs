@@ -6,6 +6,7 @@ mod common;
 use blast_rs::algo::blast::composition_adjustment::{compo_heap::*, redo_alignment::*};
 use blast_rs::algo::blast::core::{blast_def::*, blast_dynarray::*, blast_extend::*, blast_hits::*, blast_message::*, blast_options::*, blast_program::*, blast_psi_priv::*, blast_query_info::*, blast_seqsrc::*, blast_stat::*, blast_tune::*, pattern::*, blast_seg::*};
 use blast_rs::algo::blast::core::blast_encoding::*;
+use blast_rs::algo::blast::core::matrix_freq_ratios::*;
 use blast_rs::util::tables::raw_scoremat::*;
 use common::{Rng, search::*};
 use std::ffi::{CStr, CString, c_char, c_void};
@@ -721,5 +722,96 @@ fn macro_made_functions() {
         let ptrs = |m: &mut Vec<Vec<f64>>| m.iter_mut().map(|r| r.as_mut_ptr()).collect::<Vec<_>>();
         k!(s, _psi_copy_matrix_double(ptrs(&mut b).as_mut_ptr(), ptrs(&mut a).as_mut_ptr(), 5, 6));
         say!(o, "{b:?}");
+    });
+}
+/// The statistics that NCBI tabulated for each matrix and pair of gap costs.
+#[test]
+fn statistics_tables() {
+    both("proteins", |s, o| unsafe {
+        for m in MATRICES {
+            let r = k!(s, _psi_matrix_frequency_ratios_new(m.as_ptr()));
+            if !r.is_null() { say!(o, "{m:?} {}", (*r).bit_scale_factor); for i in 0..28 { say!(o, "{:?}", std::slice::from_raw_parts(*(*r).data.add(i), 28).iter().map(|&x| hex(x)).collect::<Vec<_>>()) } }
+            k!(s, _psi_matrix_frequency_ratios_free(r));
+            for (open, extend) in (0..33).flat_map(|a| (0..6).map(move |b| (a, b))).chain([(32767, 32767), (-1, -1)]) {
+                let (mut kbp, mut gbp, mut e): (Blast_KarlinBlk, Blast_GumbelBlk, *mut Blast_Message) = (std::mem::zeroed(), std::mem::zeroed(), null_mut());
+                say!(o, "{m:?} {open} {extend}: {}", k!(s, blast_karlin_blk_gapped_calc(&mut kbp, open, extend, m.as_ptr(), &mut e)));
+                say!(o, "{:?} {}", [kbp.lambda, kbp.k, kbp.log_k, kbp.h].map(hex), messages(e));
+                k!(s, blast_message_free(e));
+                e = null_mut();
+                say!(o, "{}", k!(s, blast_gumbel_blk_calc(&mut gbp, open, extend, m.as_ptr(), &mut e)));
+                say!(o, "{:?} {} {}", [gbp.lambda, gbp.c, gbp.g, gbp.a, gbp.alpha, gbp.sigma, gbp.a_un, gbp.alpha_un, gbp.b, gbp.beta, gbp.tau].map(hex), gbp.filled, messages(e));
+                k!(s, blast_message_free(e));
+                for std in [0, 1] { say!(o, "{}", k!(s, blast_karlin_blk_gapped_load_from_tables(null_mut(), open, extend, m.as_ptr(), std))) }
+                let (mut a, mut b) = (0., 0.);
+                // For a name it doesn't know, the C function frees pointers it never set.
+                if m != c"NOSUCH" && m != c"" { k!(s, blast_get_alpha_beta(m.as_ptr(), &mut a, &mut b, 1, open, extend, &kbp)); }
+                say!(o, "{} {}", hex(a), hex(b));
+            }
+        }
+    });
+    both("nucleotides", |s, o| unsafe {
+        let mut u: Blast_KarlinBlk = std::mem::zeroed();
+        (u.lambda, u.k, u.h, u.log_k) = (1.28, 0.46, 0.85, 0.46f64.ln());
+        for r in 1..11 { for p in -12..0 { for open in [0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 25] { for extend in [0, 1, 2, 3, 4, 5, 6, 10] {
+            let (mut kbp, mut round, mut e): (Blast_KarlinBlk, u8, *mut Blast_Message) = (std::mem::zeroed(), 7, null_mut());
+            say!(o, "{r} {p} {open} {extend}: {}", k!(s, blast_karlin_blk_nucl_gapped_calc(&mut kbp, open, extend, r, p, &mut u, &mut round, &mut e)));
+            say!(o, "{:?} {round} {}", [kbp.lambda, kbp.k, kbp.log_k, kbp.h].map(hex), messages(e));
+            k!(s, blast_message_free(e));
+            let (mut a, mut b) = (0., 0.);
+            say!(o, "{}", k!(s, blast_get_nucl_alpha_beta(r, p, open, extend, &mut u, 1, &mut a, &mut b)));
+            say!(o, "{} {}", hex(a), hex(b));
+        } } } }
+    });
+    both("pattern searches", |s, o| unsafe {
+        for m in MATRICES { for open in 1..22 { for extend in 1..5 {
+            let mut x = Opts { lut: null_mut(), qsup: null_mut(), word: null_mut(), ext: null_mut(), hit: null_mut(), score: null_mut(), eff: null_mut(), psi: null_mut(), db: null_mut(), side: s, program: eBlastTypePhiBlastp };
+            k!(s, blast_scoring_options_new(eBlastTypePhiBlastp, &mut x.score));
+            x.scores(false, 0, 0, Some(m), open, extend);
+            let sbp = k!(s, blast_score_blk_new(BLASTAA_SEQ_CODE as u8, 2));
+            say!(o, "{}", k!(s, blast_score_blk_matrix_init(eBlastTypePhiBlastp, x.score, sbp, None)));
+            if m == c"NOSUCH" || m == c"" { k!(s, blast_score_blk_free(sbp)); k!(s, blast_scoring_options_free(x.score)); continue }
+            let mut e = null_mut();
+            say!(o, "{m:?} {open} {extend} {}", k!(s, s_phi_score_blk_fill(sbp, x.score, &mut e, None)));
+            say!(o, "{}", messages(e));
+            for v in [(*sbp).kbp_std, (*sbp).kbp_gap_std] { for i in 0..2 { let k = *v.add(i); if k.is_null() { say!(o, "-") } else { say!(o, "{:?}", [(*k).lambda, (*k).k, (*k).h, (*k).log_k, (*k).param_c].map(hex)) } } }
+            k!(s, blast_message_free(e)); k!(s, blast_score_blk_free(sbp)); k!(s, blast_scoring_options_free(x.score));
+        } } }
+    });
+}
+/// Options set at random, sensible or not, and what the checks say.
+#[test]
+fn option_checks() {
+    use blast_rs::algo::blast::core::lookup_wrap::*;
+    both("validation", |s, o| unsafe {
+        let mut g = Rng(99);
+        let mut messages_seen = std::collections::BTreeSet::new();
+        for n in 0..60000 {
+            let p = PROGRAMS[n % 12];
+            let mut x = Opts { lut: null_mut(), qsup: null_mut(), word: null_mut(), ext: null_mut(), hit: null_mut(), score: null_mut(), eff: null_mut(), psi: null_mut(), db: null_mut(), side: s, program: p };
+            k!(s, blast_init_default_options(p, &mut x.lut, &mut x.qsup, &mut x.word, &mut x.ext, &mut x.hit, &mut x.score, &mut x.eff, &mut x.psi, &mut x.db));
+            for _ in 0..1 + n % 3 {
+                let (l, w, e, h, c) = (&mut *x.lut, &mut *x.word, &mut *x.ext, &mut *x.hit, &mut *x.score);
+                let i = g.range(-3, 30);
+                let f = i as f64 / 2.;
+                match g.below(36) {
+                    0 => l.word_size = i, 1 => l.word_size = [0, 110, 5000, 101][g.below(4) as usize], 2 => l.threshold = f, 3 => l.lut_type = g.below(12) as _,
+                    4 => { l.mb_template_length = [16, 18, 21, 5, 24][g.below(5) as usize]; l.mb_template_type = g.range(-1, 4) } 5 => { l.mb_template_length = 18; l.word_size = g.range(10, 13); l.mb_template_type = 1 }
+                    6 => w.window_size = i, 7 => w.x_dropoff = f, 8 => w.scan_range = i, 9 => e.gap_x_dropoff = f, 10 => e.gap_x_dropoff_final = f,
+                    11 => e.e_prelim_gap_ext = g.below(5) as _, 12 => e.e_tback_ext = g.below(4) as _, 13 => e.composition_based_stats = i, 14 => e.unified_p = i,
+                    15 => h.expect_value = f, 16 => h.cutoff_score = i, 17 => h.hitlist_size = i, 18 => h.percent_identity = f, 19 => h.longest_intron = i, 20 => h.do_sum_stats = g.below(2) as u8,
+                    21 => c.gap_open = i, 22 => c.gap_extend = i, 23 => c.reward = i as i16, 24 => c.penalty = i as i16, 25 => (c.penalty, c.reward) = (0, 0), 26 => c.gapped_calculation = g.below(2) as u8,
+                    27 => c.is_ooframe = 1, 28 => { libc::free(c.matrix.cast()); c.matrix = libc::strdup(MATRICES[g.below(12) as usize].as_ptr()) } 29 => h.min_diag_separation = i, 30 => { x.culling(i); } 31 => { x.best_hit(f / 20., f / 25.); }
+                    32 => l.stride = i as u32, 33 => h.query_cov_hsp_perc = f * 10., 34 => h.max_hsps_per_subject = i, _ => { x.culling(3).best_hit(0.1, 0.1); }
+                }
+            }
+            let mut m = null_mut();
+            let st = k!(s, blast_validate_options(p, x.ext, x.score, x.lut, x.word, x.hit, &mut m));
+            let t = messages(m);
+            say!(o, "{n} {p} {st} {t}");
+            if !t.is_empty() { messages_seen.insert(t); }
+            k!(s, blast_message_free(m));
+            k!(s, blast_query_set_up_options_free(x.qsup)); k!(s, blast_effective_lengths_options_free(x.eff)); k!(s, blast_hit_saving_options_free(x.hit)); k!(s, blast_extension_options_free(x.ext)); k!(s, blast_initial_word_options_free(x.word)); k!(s, blast_database_options_free(x.db)); k!(s, lookup_table_options_free(x.lut)); k!(s, blast_scoring_options_free(x.score)); k!(s, psi_blast_options_free(x.psi));
+        }
+        assert!(messages_seen.len() > 25, "{messages_seen:?}");
     });
 }

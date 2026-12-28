@@ -72,13 +72,16 @@ unsafe extern "C" fn get(h: *mut c_void, a: *mut BlastSeqSrcGetSeqArg) -> i16 {
             let plain: Vec<u8> = s.iter().map(|&b| if b < 4 { b } else { b & 3 }).collect();
             let mut p: *mut u8 = null_mut();
             f!(db.side, blast_util::blast_pack_dna, oracle_blast_util__BLAST_PackDNA, (_, _, _, _))(plain.as_ptr(), s.len() as i32, eBlastEncodingNucleotide, &mut p);
+            // Zeros behind the sequence: s_SaveSubjectOverhangs reads up to 60 bases past the end.
+            p = libc::realloc(p.cast(), s.len() / 4 + 33).cast();
+            std::ptr::write_bytes(p.add(s.len() / 4 + 1), 0, 32);
             f!(db.side, blast_util::blast_seq_blk_set_compressed_sequence, oracle_blast_util__BlastSeqBlkSetCompressedSequence, (_, _))(a.seq, p);
             (*a.seq).length = s.len() as i32;
         } else if a.encoding == eBlastEncodingNcbi4na {
             // As s_SeqDbGetSequence does: no sentinels, `sequence` is the start of the buffer.
             let mut v: Vec<u8> = s.iter().map(|&b| TO_4NA[b as usize]).chain([0]).collect();
             fence(a, &mut v, s.len());
-            let p = libc::malloc(v.len()) as *mut u8;
+            let p = libc::calloc(v.len() + 32, 1) as *mut u8;
             std::ptr::copy_nonoverlapping(v.as_ptr(), p, v.len());
             f!(db.side, blast_util::blast_set_up_seq_blk_new, oracle_blast_util__BlastSetUp_SeqBlkNew, (_, _, _, _))(p, s.len() as i32, &mut a.seq, 1);
             (*a.seq).sequence = (*a.seq).sequence_start;
@@ -175,7 +178,7 @@ unsafe extern "C" fn index_seeds(oid: i32, _chunk: i32, list: *mut blast_extend:
 /// malloc'ed copy with sentinels at both ends; the core frees it.
 pub unsafe fn buffer(s: &[u8], edge: u8) -> *mut u8 {
     unsafe {
-        let p = libc::malloc(s.len() + 2) as *mut u8;
+        let p = libc::calloc(s.len() + 34, 1) as *mut u8;
         *p = edge;
         std::ptr::copy_nonoverlapping(s.as_ptr(), p.add(1), s.len());
         *p.add(s.len() + 1) = edge;
@@ -255,7 +258,7 @@ pub unsafe fn setup_queries(side: Side, program: EBlastProgramType, queries: &[V
     }
 }
 
-pub fn hex(x: f64) -> String { format!("{x:e}/{:x}", x.to_bits()) }
+pub fn hex(x: f64) -> String { if x.is_nan() { return "NaN".into() } format!("{x:e}/{:x}", x.to_bits()) }
 
 pub unsafe fn show_hsp(o: &mut String, h: *mut BlastHSP) {
     unsafe {
@@ -408,7 +411,7 @@ pub fn search(side: Side, spec: &Spec) -> String {
                     p, blk, info, src, x.score, sbp, lut, x.word, x.ext, x.hit, x.eff, x.psi, x.db, stream, diag);
                 writeln!(o, "preliminary {a}").unwrap();
                 f!(side, blast_traceback::blast_run_traceback_search, oracle_blast_traceback__Blast_RunTracebackSearch, (_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _))(
-                    p, blk, info, src, x.score, x.ext, x.hit, x.eff, x.db, x.psi, sbp, stream, rps_info, null_mut(), &mut res, 1)
+                    p, blk, info, src, x.score, x.ext, x.hit, x.eff, x.db, x.psi, sbp, stream, rps_info, if p & 256 != 0 { (*lut).lut.cast() } else { null_mut() }, &mut res, 1)
             } else { f!(side, blast_engine::blast_run_full_search, oracle_blast_engine__Blast_RunFullSearch, (_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _))(
                 p, blk, info, src, sbp, x.score, lut, x.word, x.ext, x.hit, x.eff, x.psi, x.db, stream, rps_info, diag, &mut res, None, null_mut()) as i16 };
             writeln!(o, "search {st}").unwrap();
