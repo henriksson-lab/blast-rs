@@ -6,7 +6,7 @@ use crate::serial::*;
 use crate::{ASN_ALIAS, ASN_CHOICE, ASN_CLASS, ASN_ENUM};
 
 ASN_CHOICE! {
-    CFeat_id, CFeat_id_E_Choice, "Feat-id" {
+    CFeat_id, CFeat_id_E_Choice, "Feat-id" of "NCBI-Seqfeat" {
         e_Gibb "gibb": i32 => Int,
         e_Giim "giim": CGiimport_id => Obj,
         e_Local "local": CObject_id => Obj,
@@ -22,7 +22,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CSeq_feat, "Seq-feat", false {
+    CSeq_feat, "Seq-feat" of "NCBI-Seqfeat", false {
         [opt] id "id": CFeat_id => Obj,
         [req] data "data": CSeqFeatData => Obj,
         [opt] partial "partial": bool => Bool,
@@ -96,7 +96,7 @@ ASN_ENUM! {
 }
 
 ASN_CHOICE! {
-    CSeqFeatData, CSeqFeatData_E_Choice, "SeqFeatData" {
+    CSeqFeatData, CSeqFeatData_E_Choice, "SeqFeatData" of "NCBI-Seqfeat" {
         e_Gene "gene": CGene_ref => Obj,
         e_Org "org": COrg_ref => Obj,
         e_Cdregion "cdregion": CCdregion => Obj,
@@ -123,14 +123,14 @@ ASN_CHOICE! {
 }
 
 ASN_CLASS! {
-    CSeqFeatXref, "SeqFeatXref", false {
+    CSeqFeatXref, "SeqFeatXref" of "NCBI-Seqfeat", false {
         [opt] id "id": CFeat_id => Obj,
         [opt] data "data": CSeqFeatData => Obj,
     }
 }
 
 ASN_CLASS! {
-    CSeqFeatSupport, "SeqFeatSupport", false {
+    CSeqFeatSupport, "SeqFeatSupport" of "NCBI-Seqfeat", false {
         [opt] experiment "experiment": Vec<CExperimentSupport> => SetOf<Obj>,
         [opt] inference "inference": Vec<CInferenceSupport> => SetOf<Obj>,
         [opt] model_evidence "model-evidence": Vec<CModelEvidenceSupport> => SetOf<Obj>,
@@ -147,7 +147,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CExperimentSupport, "ExperimentSupport", false {
+    CExperimentSupport, "ExperimentSupport" of "NCBI-Seqfeat", false {
         [opt] category "category": EEvidenceCategory => EnumOf<EvidenceCategory_values>,
         [req] explanation "explanation": string => Visible,
         [opt] pmids "pmids": Vec<CPubMedId> => SetOf<Obj>,
@@ -156,14 +156,14 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CProgram_id, "Program-id", false {
+    CProgram_id, "Program-id" of "NCBI-Seqfeat", false {
         [req] name "name": string => Visible,
         [opt] version "version": string => Visible,
     }
 }
 
 ASN_CLASS! {
-    CEvidenceBasis, "EvidenceBasis", false {
+    CEvidenceBasis, "EvidenceBasis" of "NCBI-Seqfeat", false {
         [opt] programs "programs": Vec<CProgram_id> => SetOf<Obj>,
         [opt] accessions "accessions": Vec<CSeq_id> => SetOf<Obj>,
     }
@@ -189,7 +189,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CInferenceSupport, "InferenceSupport", false {
+    CInferenceSupport, "InferenceSupport" of "NCBI-Seqfeat", false {
         [opt] category "category": EEvidenceCategory => EnumOf<EvidenceCategory_values>,
         [def(get_type_ 0)] type_ "type": CInferenceSupport_EType => EnumOf<CInferenceSupport_Type_values>,
         [opt] other_type "other-type": string => Visible,
@@ -201,7 +201,7 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CModelEvidenceItem, "ModelEvidenceItem", false {
+    CModelEvidenceItem, "ModelEvidenceItem" of "NCBI-Seqfeat", false {
         [req] id "id": CSeq_id => Obj,
         [opt] exon_count "exon-count": i32 => Int,
         [opt] exon_length "exon-length": i32 => Int,
@@ -211,7 +211,7 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CModelEvidenceSupport, "ModelEvidenceSupport", false {
+    CModelEvidenceSupport, "ModelEvidenceSupport" of "NCBI-Seqfeat", false {
         [opt] method "method": string => Visible,
         [opt] mrna "mrna": Vec<CModelEvidenceItem> => SetOf<Obj>,
         [opt] est "est": Vec<CModelEvidenceItem> => SetOf<Obj>,
@@ -235,7 +235,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CCdregion, "Cdregion", false {
+    CCdregion, "Cdregion" of "NCBI-Seqfeat", false {
         [opt] orf "orf": bool => Bool,
         [def(get_frame 0)] frame "frame": CCdregion_EFrame => EnumOf<CCdregion_Frame_values>,
         [opt] conflict "conflict": bool => Bool,
@@ -260,7 +260,7 @@ ASN_CHOICE! {
     }
 }
 
-ASN_ALIAS! { CGenetic_code, "Genetic-code", Vec<CGenetic_code_C_E> => SetOf<Obj> }
+ASN_ALIAS! { CGenetic_code, "Genetic-code" of "NCBI-Seqfeat", Vec<CGenetic_code_C_E> => SetOf<Obj> }
 
 ASN_CHOICE! {
     CCode_break_C_Aa, CCode_break_C_Aa_E_Choice, "" {
@@ -271,16 +271,16 @@ ASN_CHOICE! {
 }
 
 ASN_CLASS! {
-    CCode_break, "Code-break", false {
+    CCode_break, "Code-break" of "NCBI-Seqfeat", false {
         [req] loc "loc": CSeq_loc => Obj,
         [req] aa "aa": CCode_break_C_Aa => Obj,
     }
 }
 
-ASN_ALIAS! { CGenetic_code_table, "Genetic-code-table", Vec<CGenetic_code> => SetOf<Obj> }
+ASN_ALIAS! { CGenetic_code_table, "Genetic-code-table" of "NCBI-Seqfeat", Vec<CGenetic_code> => SetOf<Obj> }
 
 ASN_CLASS! {
-    CImp_feat, "Imp-feat", false {
+    CImp_feat, "Imp-feat" of "NCBI-Seqfeat", false {
         [req] key "key": string => Visible,
         [opt] loc "loc": string => Visible,
         [opt] descr "descr": string => Visible,
@@ -288,7 +288,7 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CGb_qual, "Gb-qual", false {
+    CGb_qual, "Gb-qual" of "NCBI-Seqfeat", false {
         [req] qual "qual": string => Visible,
         [req] val "val": string => Visible,
     }
@@ -309,7 +309,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CClone_ref, "Clone-ref", false {
+    CClone_ref, "Clone-ref" of "NCBI-Seqfeat", false {
         [req] name "name": string => Visible,
         [opt] library "library": string => Visible,
         [def(get_concordant false)] concordant "concordant": bool => Bool,
@@ -319,7 +319,7 @@ ASN_CLASS! {
     }
 }
 
-ASN_ALIAS! { CClone_seq_set, "Clone-seq-set", Vec<CClone_seq> => SetOf<Obj> }
+ASN_ALIAS! { CClone_seq_set, "Clone-seq-set" of "NCBI-Seqfeat", Vec<CClone_seq> => SetOf<Obj> }
 
 ASN_ENUM! {
     CClone_seq_EType, CClone_seq_Type_values, "", true in CClone_seq {
@@ -355,7 +355,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CClone_seq, "Clone-seq", false {
+    CClone_seq, "Clone-seq" of "NCBI-Seqfeat", false {
         [req] type_ "type": CClone_seq_EType => EnumOf<CClone_seq_Type_values>,
         [opt] confidence "confidence": CClone_seq_EConfidence => EnumOf<CClone_seq_Confidence_values>,
         [req] location "location": CSeq_loc => Obj,
@@ -491,7 +491,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CVariantProperties, "VariantProperties", false {
+    CVariantProperties, "VariantProperties" of "NCBI-Variation", false {
         [req] version "version": i32 => Int,
         [opt] resource_link "resource-link": CVariantProperties_EResource_link => EnumOf<CVariantProperties_Resource_link_values>,
         [opt] gene_location "gene-location": CVariantProperties_EGene_location => EnumOf<CVariantProperties_Gene_location_values>,
@@ -526,7 +526,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CPhenotype, "Phenotype", false {
+    CPhenotype, "Phenotype" of "NCBI-Variation", false {
         [opt] source "source": string => Visible,
         [opt] term "term": string => Visible,
         [opt] xref "xref": Vec<CDbtag> => SetOf<Obj>,
@@ -543,7 +543,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CPopulation_data, "Population-data", false {
+    CPopulation_data, "Population-data" of "NCBI-Variation", false {
         [req] population "population": string => Visible,
         [opt] genotype_frequency "genotype-frequency": f64 => Real,
         [opt] chromosomes_tested "chromosomes-tested": i32 => Int,
@@ -554,7 +554,7 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CExt_loc, "Ext-loc", false {
+    CExt_loc, "Ext-loc" of "NCBI-Variation", false {
         [req] id "id": CObject_id => Obj,
         [req] location "location": CSeq_loc => Obj,
     }
@@ -696,7 +696,7 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CVariation_ref, "Variation-ref", false {
+    CVariation_ref, "Variation-ref" of "NCBI-Variation", false {
         [opt] id "id": CDbtag => Obj,
         [opt] parent_id "parent-id": CDbtag => Obj,
         [opt] sample_id "sample-id": CObject_id => Obj,
@@ -742,7 +742,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CDelta_item, "Delta-item", false {
+    CDelta_item, "Delta-item" of "NCBI-Variation", false {
         [opt] seq "seq": CDelta_item_C_Seq => Obj,
         [opt] multiplier "multiplier": i32 => Int,
         [opt] multiplier_fuzz "multiplier-fuzz": CInt_fuzz => Obj,
@@ -786,7 +786,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CVariation_inst, "Variation-inst", false {
+    CVariation_inst, "Variation-inst" of "NCBI-Variation", false {
         [req] type_ "type": CVariation_inst_EType => EnumOf<CVariation_inst_Type_values>,
         [req] delta "delta": Vec<CDelta_item> => SeqOf<Obj>,
         [opt] observation "observation": CVariation_inst_EObservation => EnumOf<CVariation_inst_Observation_values>,
@@ -794,7 +794,7 @@ ASN_CLASS! {
 }
 
 ASN_CHOICE! {
-    CRsite_ref, CRsite_ref_E_Choice, "Rsite-ref" {
+    CRsite_ref, CRsite_ref_E_Choice, "Rsite-ref" of "NCBI-Rsite" {
         e_Str "str": string => Visible,
         e_Db "db": CDbtag => Obj,
     }
@@ -826,7 +826,7 @@ ASN_CHOICE! {
 }
 
 ASN_CLASS! {
-    CRNA_ref, "RNA-ref", false {
+    CRNA_ref, "RNA-ref" of "NCBI-RNA", false {
         [req] type_ "type": CRNA_ref_EType => EnumOf<CRNA_ref_Type_values>,
         [opt] pseudo "pseudo": bool => Bool,
         [opt] ext "ext": CRNA_ref_C_Ext => Obj,
@@ -843,7 +843,7 @@ ASN_CHOICE! {
 }
 
 ASN_CLASS! {
-    CTrna_ext, "Trna-ext", false {
+    CTrna_ext, "Trna-ext" of "NCBI-RNA", false {
         [opt] aa "aa": CTrna_ext_C_Aa => Obj,
         [opt] codon "codon": Vec<i32> => SetOf<Int>,
         [opt] anticodon "anticodon": CSeq_loc => Obj,
@@ -851,7 +851,7 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CRNA_gen, "RNA-gen", false {
+    CRNA_gen, "RNA-gen" of "NCBI-RNA", false {
         [opt] class "class": string => Visible,
         [opt] product "product": string => Visible,
         [opt] quals "quals": CRNA_qual_set => Obj,
@@ -859,16 +859,16 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CRNA_qual, "RNA-qual", false {
+    CRNA_qual, "RNA-qual" of "NCBI-RNA", false {
         [req] qual "qual": string => Visible,
         [req] val "val": string => Visible,
     }
 }
 
-ASN_ALIAS! { CRNA_qual_set, "RNA-qual-set", Vec<CRNA_qual> => SeqOf<Obj> }
+ASN_ALIAS! { CRNA_qual_set, "RNA-qual-set" of "NCBI-RNA", Vec<CRNA_qual> => SeqOf<Obj> }
 
 ASN_CLASS! {
-    CGene_ref, "Gene-ref", false {
+    CGene_ref, "Gene-ref" of "NCBI-Gene", false {
         [opt] locus "locus": string => Visible,
         [opt] allele "allele": string => Visible,
         [opt] desc "desc": string => Visible,
@@ -890,7 +890,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CGene_nomenclature, "Gene-nomenclature", false {
+    CGene_nomenclature, "Gene-nomenclature" of "NCBI-Gene", false {
         [req] status "status": CGene_nomenclature_EStatus => EnumOf<CGene_nomenclature_Status_values>,
         [opt] symbol "symbol": string => Visible,
         [opt] name "name": string => Visible,
@@ -899,7 +899,7 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    COrg_ref, "Org-ref", false {
+    COrg_ref, "Org-ref" of "NCBI-Organism", false {
         [opt] taxname "taxname": string => Visible,
         [opt] common "common": string => Visible,
         [opt] mod_ "mod": Vec<string> => SetOf<Visible>,
@@ -920,7 +920,7 @@ ASN_CHOICE! {
 }
 
 ASN_CLASS! {
-    COrgName, "OrgName", false {
+    COrgName, "OrgName" of "NCBI-Organism", false {
         [opt] name "name": COrgName_C_Name => Obj,
         [opt] attrib "attrib": string => Visible,
         [opt] mod_ "mod": Vec<COrgMod> => SeqOf<Obj>,
@@ -979,7 +979,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    COrgMod, "OrgMod", false {
+    COrgMod, "OrgMod" of "NCBI-Organism", false {
         [req] subtype "subtype": COrgMod_ESubtype => EnumOf<COrgMod_Subtype_values>,
         [req] subname "subname": string => Visible,
         [opt] attrib "attrib": string => Visible,
@@ -987,16 +987,16 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CBinomialOrgName, "BinomialOrgName", false {
+    CBinomialOrgName, "BinomialOrgName" of "NCBI-Organism", false {
         [req] genus "genus": string => Visible,
         [opt] species "species": string => Visible,
         [opt] subspecies "subspecies": string => Visible,
     }
 }
 
-ASN_ALIAS! { CMultiOrgName, "MultiOrgName", Vec<COrgName> => SeqOf<Obj> }
+ASN_ALIAS! { CMultiOrgName, "MultiOrgName" of "NCBI-Organism", Vec<COrgName> => SeqOf<Obj> }
 
-ASN_ALIAS! { CPartialOrgName, "PartialOrgName", Vec<CTaxElement> => SeqOf<Obj> }
+ASN_ALIAS! { CPartialOrgName, "PartialOrgName" of "NCBI-Organism", Vec<CTaxElement> => SeqOf<Obj> }
 
 ASN_ENUM! {
     CTaxElement_EFixed_level, CTaxElement_Fixed_level_values, "", true in CTaxElement {
@@ -1008,7 +1008,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CTaxElement, "TaxElement", false {
+    CTaxElement, "TaxElement" of "NCBI-Organism", false {
         [req] fixed_level "fixed-level": CTaxElement_EFixed_level => EnumOf<CTaxElement_Fixed_level_values>,
         [opt] level "level": string => Visible,
         [req] name "name": string => Visible,
@@ -1058,7 +1058,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CBioSource, "BioSource", false {
+    CBioSource, "BioSource" of "NCBI-BioSource", false {
         [def(get_genome 0)] genome "genome": CBioSource_EGenome => EnumOf<CBioSource_Genome_values>,
         [def(get_origin 0)] origin "origin": CBioSource_EOrigin => EnumOf<CBioSource_Origin_values>,
         [req] org "org": COrg_ref => Obj,
@@ -1068,27 +1068,27 @@ ASN_CLASS! {
     }
 }
 
-ASN_ALIAS! { CPCRReactionSet, "PCRReactionSet", Vec<CPCRReaction> => SetOf<Obj> }
+ASN_ALIAS! { CPCRReactionSet, "PCRReactionSet" of "NCBI-BioSource", Vec<CPCRReaction> => SetOf<Obj> }
 
 ASN_CLASS! {
-    CPCRReaction, "PCRReaction", false {
+    CPCRReaction, "PCRReaction" of "NCBI-BioSource", false {
         [opt] forward "forward": CPCRPrimerSet => Obj,
         [opt] reverse "reverse": CPCRPrimerSet => Obj,
     }
 }
 
-ASN_ALIAS! { CPCRPrimerSet, "PCRPrimerSet", Vec<CPCRPrimer> => SetOf<Obj> }
+ASN_ALIAS! { CPCRPrimerSet, "PCRPrimerSet" of "NCBI-BioSource", Vec<CPCRPrimer> => SetOf<Obj> }
 
 ASN_CLASS! {
-    CPCRPrimer, "PCRPrimer", false {
+    CPCRPrimer, "PCRPrimer" of "NCBI-BioSource", false {
         [opt] seq "seq": CPCRPrimerSeq => Obj,
         [opt] name "name": CPCRPrimerName => Obj,
     }
 }
 
-ASN_ALIAS! { CPCRPrimerSeq, "PCRPrimerSeq", string => Visible }
+ASN_ALIAS! { CPCRPrimerSeq, "PCRPrimerSeq" of "NCBI-BioSource", string => Visible }
 
-ASN_ALIAS! { CPCRPrimerName, "PCRPrimerName", string => Visible }
+ASN_ALIAS! { CPCRPrimerName, "PCRPrimerName" of "NCBI-BioSource", string => Visible }
 
 ASN_ENUM! {
     CSubSource_ESubtype, CSubSource_Subtype_values, "", true in CSubSource {
@@ -1140,7 +1140,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CSubSource, "SubSource", false {
+    CSubSource, "SubSource" of "NCBI-BioSource", false {
         [req] subtype "subtype": CSubSource_ESubtype => EnumOf<CSubSource_Subtype_values>,
         [req] name "name": string => Visible,
         [opt] attrib "attrib": string => Visible,
@@ -1159,7 +1159,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CProt_ref, "Prot-ref", false {
+    CProt_ref, "Prot-ref" of "NCBI-Protein", false {
         [opt] name "name": Vec<string> => SetOf<Visible>,
         [opt] desc "desc": string => Visible,
         [opt] ec "ec": Vec<string> => SetOf<Visible>,
@@ -1193,7 +1193,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CTxinit, "Txinit", false {
+    CTxinit, "Txinit" of "NCBI-TxInit", false {
         [req] name "name": string => Visible,
         [opt] syn "syn": Vec<string> => SeqOf<Visible>,
         [opt] gene "gene": Vec<CGene_ref> => SeqOf<Obj>,
@@ -1240,7 +1240,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CTx_evidence, "Tx-evidence", false {
+    CTx_evidence, "Tx-evidence" of "NCBI-TxInit", false {
         [req] exp_code "exp-code": CTx_evidence_EExp_code => EnumOf<CTx_evidence_Exp_code_values>,
         [def(get_expression_system 1)] expression_system "expression-system": CTx_evidence_EExpression_system => EnumOf<CTx_evidence_Expression_system_values>,
         [def(get_low_prec_data false)] low_prec_data "low-prec-data": bool => Bool,

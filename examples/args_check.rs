@@ -3,6 +3,7 @@
 use blast_rs::algo::blast::api::version::blast_version_print;
 use blast_rs::algo::blast::blastinput::blast_args::IBlastAppArgs;
 use blast_rs::algo::blast::blastinput::*;
+use std::sync::Arc;
 use blast_rs::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
 use blast_rs::corelib::ncbiargs::{CArgDescriptions, CArgs};
 use blast_rs::corelib::ncbidiag::*;
@@ -39,7 +40,7 @@ impl CNcbiApplication for CCheckApp {
         Ok(())
     }
 
-    fn run(&mut self, args: &CArgs) -> Result<i32, CException> {
+    fn run(&mut self, args: &Arc<CArgs>) -> Result<i32, CException> {
         set_diag_post_level(eDiag_Warning);
         push_diag_post_prefix(self.m_Program.as_bytes());
         let post = |s: &str, e: &CException| log_post(eDiag_Error, &[s.as_bytes(), e.get_msg()].concat());

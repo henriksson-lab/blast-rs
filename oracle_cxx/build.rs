@@ -13,7 +13,7 @@ fn main() {
     assert!(Path::new(&build).exists(), "NCBI's libraries are missing: run target/cxx/build.sh");
     let mut b = cc::Build::new();
     b.cpp(true);
-    for f in ["shim", "shim_serial", "shim_sequtil", "shim_options", "shim_setup", "shim_objmgr", "shim_loader", "shim_search", "shim_input"] {
+    for f in ["shim", "shim_serial", "shim_sequtil", "shim_options", "shim_setup", "shim_objmgr", "shim_loader", "shim_search", "shim_input", "shim_alnmgr"] {
         b.file(format!("{here}/{f}.cpp"));
         println!("cargo:rerun-if-changed={here}/{f}.cpp");
     }

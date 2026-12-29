@@ -22,7 +22,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CSeq_map_table, "Seq-map-table", false {
+    CSeq_map_table, "Seq-map-table" of "NCBI-SeqCode", false {
         [req] from "from": ESeq_code_type => EnumOf<Seq_code_type_values>,
         [req] to "to": ESeq_code_type => EnumOf<Seq_code_type_values>,
         [req] num "num": i32 => Int,
@@ -39,7 +39,7 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CSeq_code_table, "Seq-code-table", false {
+    CSeq_code_table, "Seq-code-table" of "NCBI-SeqCode", false {
         [req] code "code": ESeq_code_type => EnumOf<Seq_code_type_values>,
         [req] num "num": i32 => Int,
         [req] one_letter "one-letter": bool => Bool,
@@ -50,7 +50,7 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CSeq_code_set, "Seq-code-set", false {
+    CSeq_code_set, "Seq-code-set" of "NCBI-SeqCode", false {
         [opt] codes "codes": Vec<CSeq_code_table> => SetOf<Obj>,
         [opt] maps "maps": Vec<CSeq_map_table> => SetOf<Obj>,
     }

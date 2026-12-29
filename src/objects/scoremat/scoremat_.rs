@@ -20,7 +20,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CBlockProperty, "BlockProperty", false {
+    CBlockProperty, "BlockProperty" of "NCBI-ScoreMat", false {
         [req] type_ "type": CBlockProperty_EType => EnumOf<CBlockProperty_Type_values>,
         [opt] intvalue "intvalue": i32 => Int,
         [opt] textvalue "textvalue": string => Visible,
@@ -28,7 +28,7 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CCoreBlock, "CoreBlock", false {
+    CCoreBlock, "CoreBlock" of "NCBI-ScoreMat", false {
         [req] start "start": i32 => Int,
         [req] stop "stop": i32 => Int,
         [opt] minstart "minstart": i32 => Int,
@@ -38,14 +38,14 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CLoopConstraint, "LoopConstraint", false {
+    CLoopConstraint, "LoopConstraint" of "NCBI-ScoreMat", false {
         [def(get_minlength 0)] minlength "minlength": i32 => Int,
         [def(get_maxlength 100000)] maxlength "maxlength": i32 => Int,
     }
 }
 
 ASN_CLASS! {
-    CCoreDef, "CoreDef", false {
+    CCoreDef, "CoreDef" of "NCBI-ScoreMat", false {
         [req] nblocks "nblocks": i32 => Int,
         [req] blocks "blocks": Vec<CCoreBlock> => SeqOf<Obj>,
         [req] loops "loops": Vec<CLoopConstraint> => SeqOf<Obj>,
@@ -55,7 +55,7 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CSite_annot, "Site-annot", false {
+    CSite_annot, "Site-annot" of "NCBI-ScoreMat", false {
         [req] start_position "startPosition": i32 => Int,
         [req] stop_position "stopPosition": i32 => Int,
         [opt] description "description": string => Visible,
@@ -66,10 +66,10 @@ ASN_CLASS! {
     }
 }
 
-ASN_ALIAS! { CSite_annot_set, "Site-annot-set", Vec<CSite_annot> => SeqOf<Obj> }
+ASN_ALIAS! { CSite_annot_set, "Site-annot-set" of "NCBI-ScoreMat", Vec<CSite_annot> => SeqOf<Obj> }
 
 ASN_CLASS! {
-    CPssmFinalData, "PssmFinalData", false {
+    CPssmFinalData, "PssmFinalData" of "NCBI-ScoreMat", false {
         [req] scores "scores": Vec<i32> => SeqOf<Int>,
         [req] lambda "lambda": f64 => Real,
         [req] kappa "kappa": f64 => Real,
@@ -83,7 +83,7 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CPssmIntermediateData, "PssmIntermediateData", false {
+    CPssmIntermediateData, "PssmIntermediateData" of "NCBI-ScoreMat", false {
         [opt] res_freqs_per_pos "resFreqsPerPos": Vec<i32> => SeqOf<Int>,
         [opt] weighted_res_freqs_per_pos "weightedResFreqsPerPos": Vec<f64> => SeqOf<Real>,
         [req] freq_ratios "freqRatios": Vec<f64> => SeqOf<Real>,
@@ -97,7 +97,7 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CPssm, "Pssm", false {
+    CPssm, "Pssm" of "NCBI-ScoreMat", false {
         [def(get_is_protein true)] is_protein "isProtein": bool => Bool,
         [opt] identifier "identifier": CObject_id => Obj,
         [req] num_rows "numRows": i32 => Int,
@@ -111,7 +111,7 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CFormatRpsDbParameters, "FormatRpsDbParameters", false {
+    CFormatRpsDbParameters, "FormatRpsDbParameters" of "NCBI-ScoreMat", false {
         [req] matrix_name "matrixName": string => Visible,
         [opt] gap_open "gapOpen": i32 => Int,
         [opt] gap_extend "gapExtend": i32 => Int,
@@ -119,7 +119,7 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CPssmParameters, "PssmParameters", false {
+    CPssmParameters, "PssmParameters" of "NCBI-ScoreMat", false {
         [opt] pseudocount "pseudocount": i32 => Int,
         [opt] rpsdbparams "rpsdbparams": CFormatRpsDbParameters => Obj,
         [opt] constraints "constraints": CCoreDef => Obj,
@@ -130,7 +130,7 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CPssmWithParameters, "PssmWithParameters", false {
+    CPssmWithParameters, "PssmWithParameters" of "NCBI-ScoreMat", false {
         [req] pssm "pssm": CPssm => Obj,
         [opt] params "params": CPssmParameters => Obj,
     }

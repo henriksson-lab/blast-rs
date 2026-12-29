@@ -6,7 +6,7 @@ use crate::serial::*;
 use crate::{ASN_ALIAS, ASN_CHOICE, ASN_CLASS, ASN_ENUM};
 
 ASN_CHOICE! {
-    CPub, CPub_E_Choice, "Pub" {
+    CPub, CPub_E_Choice, "Pub" of "NCBI-Pub" {
         e_Gen "gen": CCit_gen => Obj,
         e_Sub "sub": CCit_sub => Obj,
         e_Medline "medline": CMedline_entry => Obj,
@@ -23,10 +23,10 @@ ASN_CHOICE! {
     }
 }
 
-ASN_ALIAS! { CPub_equiv, "Pub-equiv", Vec<CPub> => SetOf<Obj> }
+ASN_ALIAS! { CPub_equiv, "Pub-equiv" of "NCBI-Pub", Vec<CPub> => SetOf<Obj> }
 
 ASN_CHOICE! {
-    CPub_set, CPub_set_E_Choice, "Pub-set" {
+    CPub_set, CPub_set_E_Choice, "Pub-set" of "NCBI-Pub" {
         e_Pub "pub": Vec<CPub> => SetOf<Obj>,
         e_Medline "medline": Vec<CMedline_entry> => SetOf<Obj>,
         e_Article "article": Vec<CCit_art> => SetOf<Obj>,

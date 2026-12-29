@@ -2,7 +2,8 @@
 use blast_oracle_cxx::*;
 use blast_rs::corelib::string;
 use blast_rs::objects::*;
-use blast_rs::serial::{objistrasn::*, objistrasnb::*, objostrasn::*, objostrasnb::*, *};
+use blast_rs::corelib::ncbistr_utf8::EEncoding::eEncoding_Ascii;
+use blast_rs::serial::{objistrasn::*, objistrasnb::*, objostrasn::*, objostrasnb::*, objostrjson::*, objostrxml::*, *};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::ffi::CString;
@@ -158,9 +159,9 @@ fn random<T: CSerialObject>(mut seed: u64, required: &Required) -> T {
     }
 }
 
-fn convert<T: CSerialObject>(data: &[u8], from_text: bool, to_text: bool) -> Vec<u8> {
+fn convert<T: CSerialObject>(data: &[u8], from_text: bool, to: i32) -> Vec<u8> {
     let t = CString::new(T::NAME).unwrap();
-    text(|n| unsafe { cxx_asn_convert(t.as_ptr(), data.as_ptr().cast(), data.len(), from_text as i32, to_text as i32, n) })
+    text(|n| unsafe { cxx_asn_convert(t.as_ptr(), data.as_ptr().cast(), data.len(), from_text as i32, to, n) })
 }
 
 fn same(what: &str, got: &[u8], want: &[u8]) {
@@ -177,6 +178,41 @@ fn binary<T: CSerialObject>(x: &T) -> Vec<u8> {
     o.into_bytes()
 }
 
+/// XML and JSON with the settings of the shim
+fn check_format<T: CSerialObject>(what: &str, x: &T, bin: &[u8], to: i32) {
+    let got = if to < 6 {
+        let mut o = CObjectOStreamXml::new();
+        if to != 2 {
+            o.set_encoding(eEncoding_Ascii);
+        }
+        if to == 4 {
+            o.set_reference_dtd(false);
+        }
+        if to == 5 {
+            o.set_reference_schema(true);
+            o.set_use_schema_location(true);
+            o.set_enforced_std_xml(true);
+            o.set_dtd_file_prefix("http://www.ncbi.nlm.nih.gov/data_specs/schema_alt/");
+            o.set_default_schema_namespace("http://www.ncbi.nlm.nih.gov");
+        }
+        o.write(x).map(|_| o.into_bytes())
+    } else {
+        let mut o = CObjectOStreamJson::new();
+        if to == 7 {
+            o.set_default_string_encoding(eEncoding_Ascii);
+        }
+        o.write(x).map(|_| o.into_bytes())
+    };
+    let want = convert::<T>(bin, false, to);
+    if want.starts_with(b"exception: ") {
+        let e = got.expect_err(&format!("{what}: {}", String::from_utf8_lossy(&want)));
+        let msg = e.get_msg();
+        assert!(want.windows(msg.len()).any(|w| w == &msg[..]), "{what}: {}\n{}", String::from_utf8_lossy(&msg), String::from_utf8_lossy(&want));
+    } else {
+        same(what, &got.unwrap_or_else(|e| panic!("{what}: {}", String::from_utf8_lossy(&e.get_msg()))), &want);
+    }
+}
+
 fn check<T: CSerialObject>(mut seeds: Rng, n: usize) {
     let required = Required::default();
     let mut bytes = 0;
@@ -185,7 +221,7 @@ fn check<T: CSerialObject>(mut seeds: Rng, n: usize) {
         let what = format!("{} {seed}", T::NAME);
         let x: T = random(seed, &required);
         let bin = binary(&x);
-        let back = convert::<T>(&bin, false, false);
+        let back = convert::<T>(&bin, false, 0);
         if back.starts_with(b"exception") {
             let mut o = CObjectOStreamAsn::new(eFNP_Replace);
             o.write(&x).unwrap();
@@ -194,27 +230,36 @@ fn check<T: CSerialObject>(mut seeds: Rng, n: usize) {
         if bin != back {
             let mut o = CObjectOStreamAsn::new(eFNP_Replace);
             o.write(&x).unwrap();
-            same(&format!("{what} binary, shown as text"), &o.into_bytes(), &convert::<T>(&bin, false, true));
+            same(&format!("{what} binary, shown as text"), &o.into_bytes(), &convert::<T>(&bin, false, 1));
             same(&format!("{what} binary"), &bin, &back);
         }
         let mut o = CObjectOStreamAsn::new(eFNP_Replace);
         o.write(&x).unwrap();
         let txt = o.into_bytes();
         bytes += txt.len();
-        same(&format!("{what} text"), &txt, &convert::<T>(&bin, false, true));
+        same(&format!("{what} text"), &txt, &convert::<T>(&bin, false, 1));
         let y: T = CObjectIStreamAsn::new(&txt, eFNP_Replace).read().unwrap_or_else(|e| panic!("{what}: {}", String::from_utf8_lossy(&e.get_msg())));
-        same(&format!("{what} text read"), &binary(&y), &convert::<T>(&txt, true, false));
+        same(&format!("{what} text read"), &binary(&y), &convert::<T>(&txt, true, 0));
+        // The same object as the original reads
+        let z: T = CObjectIStreamAsnBinary::new(&bin, eFNP_Replace).read().unwrap();
+        for to in 2..8 {
+            check_format(&format!("{what} format {to}"), &z, &bin, to);
+        }
     }
     println!("{}: {n} objects, {bytes} bytes of text", T::NAME);
 }
 
 #[test]
 fn random_objects() {
+    // `DIVISOR=10` makes fewer objects
+    let divisor: usize = std::env::var("DIVISOR").map_or(1, |d| d.parse().unwrap());
     std::thread::scope(|s| {
         macro_rules! CHECK {
-            ($($t:ident $n:literal),*) => { $(s.spawn(|| check::<$t>(Rng(0x1234_5678_9abc_def1 ^ $n), $n));)* };
+            ($($t:ident $n:literal),*) => { $(s.spawn(move || check::<$t>(Rng(0x1234_5678_9abc_def1 ^ $n), $n / divisor));)* };
         }
         CHECK!(CUser_object 20000, CSeq_entry 20000, CSeq_annot 20000, CSeq_align_set 20000, CPssmWithParameters 20000, CBlast_def_line_set 20000);
         CHECK!(CBlast4_archive 10000, CBlast4_request 20000, CBlast4_reply 20000, CGenetic_code_table 5000, CSeq_code_set 5000);
+        use blast_rs::objects::blastxml2::{CBlastOutput2, CBlastXML2};
+        CHECK!(CBlastOutput 10000, CBlastOutput2 10000, CBlastXML2 10000);
     });
 }

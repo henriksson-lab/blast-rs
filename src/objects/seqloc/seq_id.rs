@@ -1375,6 +1375,10 @@ impl CSeq_id {
         }
     }
 
+    pub fn is_local(&self) -> bool {
+        matches!(self, CSeq_id::e_Local(_))
+    }
+
     pub fn is_gi(&self) -> bool {
         matches!(self, CSeq_id::e_Gi(_))
     }

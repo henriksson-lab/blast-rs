@@ -8,10 +8,12 @@
 #![allow(unsafe_op_in_unsafe_fn, static_mut_refs, unused_assignments, unused_labels, unreachable_code)]
 
 pub mod algo;
+pub mod app;
 pub mod c_compat;
 pub mod connect;
 pub mod corelib;
 pub mod db;
+pub mod html;
 pub mod objects;
 pub mod objmgr;
 pub mod objtools;

@@ -234,7 +234,7 @@ impl<'a> CAlnReader<'a> {
         lens.push(aln_stop - prev_aln_pos);
         debug_assert!(lens.len() as i32 == numseg);
 
-        let ds = CDense_seg { dim: Some(self.m_Dim), numseg, ids, starts, lens, strands: None, scores: None };
+        let ds = CDense_seg { dim: Some(self.m_Dim), numseg, ids, starts, lens, strands: None, scores: None, widths: None };
         Ok(CSeq_align { dim: Some(self.m_Dim), segs: CSeq_align_C_Segs::e_Denseg(ds), ..Default::default() })
     }
 

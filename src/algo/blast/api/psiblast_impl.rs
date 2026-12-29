@@ -1,6 +1,5 @@
 //! algo/blast/api/psiblast_impl: the search of PSI-BLAST with a position-specific scoring matrix (PSSM) or a query, in a
 //! database or in sequences.
-use super::blast_exception::CBlastException;
 use super::blast_options::CBlastOptions;
 use super::blast_options_handle::CBlastOptionsHandle;
 use super::blast_results::CSearchResultSet;
@@ -12,7 +11,6 @@ use super::psiblast_aux_priv::*;
 use super::query_data::IQueryFactory;
 use super::setup_factory::CThreadable;
 use super::traceback_stage::CBlastTracebackSearch;
-use crate::NCBI_THROW;
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::ncbiobj::deref;
 use crate::objects::CSeq_entry;

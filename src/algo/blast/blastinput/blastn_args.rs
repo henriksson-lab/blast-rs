@@ -51,7 +51,7 @@ impl CBlastnAppArgs {
     /// to the string stream of the caller.
     pub fn new_node(input: string) -> Result<Self, CException> {
         let mut r = Self::new()?;
-        r.0.m_NodeInput = Some(CNcbiIstream::from_string(input));
+        r.0.m_NodeInput = Some(CNcbiIstream::from_string(input).into());
         Ok(r)
     }
 }

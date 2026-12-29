@@ -118,7 +118,7 @@ unsafe fn s_collect_seq_align_data(hsp: *const BlastHSP, esp: *const GapEditScri
 
 /// Creates a Dense-seg object from the starts, lengths and strands vectors and two Seq-ids.
 fn s_create_denseg(master: &CSeq_id, slave: &CSeq_id, starts: Vec<i32>, lengths: Vec<TSeqPos>, strands: Vec<ENa_strand>) -> CDense_seg {
-    CDense_seg { dim: Some(kBlastAlignmentDim), numseg: lengths.len() as i32, ids: vec![master.clone(), slave.clone()], starts, lens: lengths, strands: Some(strands), scores: None }
+    CDense_seg { dim: Some(kBlastAlignmentDim), numseg: lengths.len() as i32, ids: vec![master.clone(), slave.clone()], starts, lens: lengths, strands: Some(strands), scores: None, widths: None }
 }
 
 /// Creates a Std-seg object from the starts, lengths and strands vectors and two Seq-ids for a translated search.

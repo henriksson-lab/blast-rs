@@ -14,7 +14,7 @@ ASN_CHOICE! {
 }
 
 ASN_CLASS! {
-    CSeq_graph, "Seq-graph", false {
+    CSeq_graph, "Seq-graph" of "NCBI-Seqres", false {
         [opt] title "title": string => Visible,
         [opt] comment "comment": string => Visible,
         [req] loc "loc": CSeq_loc => Obj,
@@ -29,7 +29,7 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CReal_graph, "Real-graph", false {
+    CReal_graph, "Real-graph" of "NCBI-Seqres", false {
         [req] max "max": f64 => Real,
         [req] min "min": f64 => Real,
         [req] axis "axis": f64 => Real,
@@ -38,7 +38,7 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CInt_graph, "Int-graph", false {
+    CInt_graph, "Int-graph" of "NCBI-Seqres", false {
         [req] max "max": i32 => Int,
         [req] min "min": i32 => Int,
         [req] axis "axis": i32 => Int,
@@ -47,7 +47,7 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CByte_graph, "Byte-graph", false {
+    CByte_graph, "Byte-graph" of "NCBI-Seqres", false {
         [req] max "max": i32 => Int,
         [req] min "min": i32 => Int,
         [req] axis "axis": i32 => Int,

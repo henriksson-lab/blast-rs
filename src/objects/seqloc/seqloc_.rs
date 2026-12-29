@@ -6,7 +6,7 @@ use crate::serial::*;
 use crate::{ASN_ALIAS, ASN_CHOICE, ASN_CLASS, ASN_ENUM};
 
 ASN_CHOICE! {
-    CSeq_id, CSeq_id_E_Choice, "Seq-id" {
+    CSeq_id, CSeq_id_E_Choice, "Seq-id" of "NCBI-Seqloc" {
         e_Local "local": CObject_id => Obj,
         e_Gibbsq "gibbsq": i32 => Int,
         e_Gibbmt "gibbmt": i32 => Int,
@@ -30,17 +30,17 @@ ASN_CHOICE! {
     }
 }
 
-ASN_ALIAS! { CSeq_id_set, "Seq-id-set", Vec<CSeq_id> => SetOf<Obj> }
+ASN_ALIAS! { CSeq_id_set, "Seq-id-set" of "NCBI-Seqloc", Vec<CSeq_id> => SetOf<Obj> }
 
 ASN_CLASS! {
-    CPatent_seq_id, "Patent-seq-id", false {
+    CPatent_seq_id, "Patent-seq-id" of "NCBI-Seqloc", false {
         [req] seqid "seqid": i32 => Int,
         [req] cit "cit": CId_pat => Obj,
     }
 }
 
 ASN_CLASS! {
-    CTextseq_id, "Textseq-id", false {
+    CTextseq_id, "Textseq-id" of "NCBI-Seqloc", false {
         [opt] name "name": string => Visible,
         [opt] accession "accession": string => Visible,
         [opt] release "release": string => Visible,
@@ -49,7 +49,7 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CGiimport_id, "Giimport-id", false {
+    CGiimport_id, "Giimport-id" of "NCBI-Seqloc", false {
         [req] id "id": i32 => Int,
         [opt] db "db": string => Visible,
         [opt] release "release": string => Visible,
@@ -57,7 +57,7 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CPDB_seq_id, "PDB-seq-id", false {
+    CPDB_seq_id, "PDB-seq-id" of "NCBI-Seqloc", false {
         [req] mol "mol": CPDB_mol_id => Obj,
         [def(get_chain 32)] chain "chain": i32 => Int,
         [opt] rel "rel": CDate => Obj,
@@ -65,10 +65,10 @@ ASN_CLASS! {
     }
 }
 
-ASN_ALIAS! { CPDB_mol_id, "PDB-mol-id", string => Visible }
+ASN_ALIAS! { CPDB_mol_id, "PDB-mol-id" of "NCBI-Seqloc", string => Visible }
 
 ASN_CHOICE! {
-    CSeq_loc, CSeq_loc_E_Choice, "Seq-loc" {
+    CSeq_loc, CSeq_loc_E_Choice, "Seq-loc" of "NCBI-Seqloc" {
         e_Null "null": () => Null,
         e_Empty "empty": CSeq_id => Obj,
         e_Whole "whole": CSeq_id => Obj,
@@ -84,7 +84,7 @@ ASN_CHOICE! {
 }
 
 ASN_CLASS! {
-    CSeq_interval, "Seq-interval", false {
+    CSeq_interval, "Seq-interval" of "NCBI-Seqloc", false {
         [req] from "from": TSeqPos => Int,
         [req] to "to": TSeqPos => Int,
         [opt] strand "strand": ENa_strand => EnumOf<Na_strand_values>,
@@ -94,10 +94,10 @@ ASN_CLASS! {
     }
 }
 
-ASN_ALIAS! { CPacked_seqint, "Packed-seqint", Vec<CSeq_interval> => SeqOf<Obj> }
+ASN_ALIAS! { CPacked_seqint, "Packed-seqint" of "NCBI-Seqloc", Vec<CSeq_interval> => SeqOf<Obj> }
 
 ASN_CLASS! {
-    CSeq_point, "Seq-point", false {
+    CSeq_point, "Seq-point" of "NCBI-Seqloc", false {
         [req] point "point": TSeqPos => Int,
         [opt] strand "strand": ENa_strand => EnumOf<Na_strand_values>,
         [req] id "id": CSeq_id => Obj,
@@ -106,7 +106,7 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CPacked_seqpnt, "Packed-seqpnt", false {
+    CPacked_seqpnt, "Packed-seqpnt" of "NCBI-Seqloc", false {
         [opt] strand "strand": ENa_strand => EnumOf<Na_strand_values>,
         [req] id "id": CSeq_id => Obj,
         [opt] fuzz "fuzz": CInt_fuzz => Obj,
@@ -126,12 +126,12 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CSeq_bond, "Seq-bond", false {
+    CSeq_bond, "Seq-bond" of "NCBI-Seqloc", false {
         [req] a "a": CSeq_point => Obj,
         [opt] b "b": CSeq_point => Obj,
     }
 }
 
-ASN_ALIAS! { CSeq_loc_mix, "Seq-loc-mix", Vec<CSeq_loc> => SeqOf<Obj> }
+ASN_ALIAS! { CSeq_loc_mix, "Seq-loc-mix" of "NCBI-Seqloc", Vec<CSeq_loc> => SeqOf<Obj> }
 
-ASN_ALIAS! { CSeq_loc_equiv, "Seq-loc-equiv", Vec<CSeq_loc> => SetOf<Obj> }
+ASN_ALIAS! { CSeq_loc_equiv, "Seq-loc-equiv" of "NCBI-Seqloc", Vec<CSeq_loc> => SetOf<Obj> }

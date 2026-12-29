@@ -39,6 +39,8 @@ pub struct CNcbiIstream {
     /// How many characters came before those of the device's buffer
     m_Offset: usize,
     m_State: u8,
+    /// `tellg()` works
+    m_Seekable: bool,
 }
 
 const kBufSize: usize = 64 * 1024;
@@ -47,12 +49,45 @@ const kMinBufSize: usize = 4096;
 
 impl CNcbiIstream {
     fn x_new(src: Box<dyn Read + Send>, device: EDevice, buf: Vec<u8>) -> Self {
-        CNcbiIstream { m_Src: src, m_Device: device, m_Buf: buf, m_Pos: 0, m_BufSize: 0, m_Lower: Vec::new(), m_Offset: 0, m_State: 0 }
+        CNcbiIstream { m_Src: src, m_Device: device, m_Buf: buf, m_Pos: 0, m_BufSize: 0, m_Lower: Vec::new(), m_Offset: 0, m_State: 0, m_Seekable: device == EDevice::eMemory }
     }
 
     /// `ifstream`
     pub fn new(src: Box<dyn Read + Send>) -> Self {
         Self::x_new(src, EDevice::eFile, Vec::new())
+    }
+
+    /// `ifstream` of an open file
+    pub fn from_file(f: std::fs::File) -> Self {
+        use std::os::fd::AsRawFd;
+        let seekable = unsafe { libc::lseek(f.as_raw_fd(), 0, libc::SEEK_CUR) } >= 0;
+        let mut r = Self::new(Box::new(f));
+        r.m_Seekable = seekable;
+        r
+    }
+
+    /// `tellg() >= 0`
+    pub fn is_seekable(&self) -> bool {
+        self.m_Seekable && self.good()
+    }
+
+    /// Whether there are only white-space characters left. They stay in the stream. Only for a stream without characters
+    /// that were pushed back.
+    pub fn is_blank(&mut self) -> bool {
+        debug_assert!(self.m_Lower.is_empty());
+        let mut pos = self.m_Pos;
+        loop {
+            if self.m_Buf[pos..].iter().any(|c| !matches!(c, b' ' | b'\t'..=b'\r')) {
+                return false;
+            }
+            pos = self.m_Buf.len();
+            let mut more = vec![0; kBufSize];
+            match self.m_Src.read(&mut more) {
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Ok(n) if n > 0 => self.m_Buf.extend_from_slice(&more[..n]),
+                _ => return true,
+            }
+        }
     }
 
     /// `cin`
@@ -179,6 +214,35 @@ impl CNcbiIstream {
         c
     }
 
+    /// `getline(buf, n)` with `gcount()`: at most n - 1 characters. The end of the line is counted, but isn't in the result.
+    pub fn getline_n(&mut self, n: usize) -> (string, usize) {
+        let mut buf = string::new();
+        if !self.good() {
+            self.m_State |= NcbiFailbit;
+            return (buf, 0);
+        }
+        let mut gcount = 0;
+        loop {
+            let Some(c) = self.peek() else { break };
+            if c == b'\n' {
+                self.m_Pos += 1;
+                gcount += 1;
+                break;
+            }
+            if gcount >= n - 1 {
+                self.m_State |= NcbiFailbit;
+                break;
+            }
+            buf.push(c);
+            self.m_Pos += 1;
+            gcount += 1;
+        }
+        if gcount == 0 {
+            self.m_State |= NcbiFailbit;
+        }
+        (buf, gcount)
+    }
+
     pub fn unget(&mut self) {
         self.m_State &= !NcbiEofbit;
         if !self.good() || self.m_Pos == 0 {
@@ -231,6 +295,33 @@ impl CNcbiIstream {
             self.m_State |= NcbiFailbit;
         }
         false
+    }
+}
+
+/// `CNcbiIstream&`, or the pointer to one, that is kept: all copies are the same stream. As in the original only one
+/// thread may use it.
+#[derive(Clone)]
+pub struct CNcbiIstreamRef(std::sync::Arc<std::cell::UnsafeCell<CNcbiIstream>>);
+
+unsafe impl Send for CNcbiIstreamRef {}
+unsafe impl Sync for CNcbiIstreamRef {}
+
+impl From<CNcbiIstream> for CNcbiIstreamRef {
+    fn from(is: CNcbiIstream) -> Self {
+        CNcbiIstreamRef(std::sync::Arc::new(std::cell::UnsafeCell::new(is)))
+    }
+}
+
+impl std::ops::Deref for CNcbiIstreamRef {
+    type Target = CNcbiIstream;
+    fn deref(&self) -> &CNcbiIstream {
+        unsafe { &*self.0.get() }
+    }
+}
+
+impl std::ops::DerefMut for CNcbiIstreamRef {
+    fn deref_mut(&mut self) -> &mut CNcbiIstream {
+        unsafe { &mut *self.0.get() }
     }
 }
 

@@ -8,7 +8,7 @@
 use super::ncbidiag::{eDiag_Warning, err_post_x};
 use super::ncbiexpt::CException;
 use super::ncbistr::NStr;
-use super::ncbistre::{CNcbiIstream, CNcbiOstream};
+use super::ncbistre::{CNcbiIstream, CNcbiIstreamRef, CNcbiOstream};
 use super::string;
 use crate::{NCBI_THROW, STR};
 use std::collections::{BTreeMap, BTreeSet};
@@ -109,8 +109,7 @@ use EArgValue::*;
 /// The stream of an input file argument
 #[derive(Default)]
 struct SInputIos {
-    m_Ios: Option<CNcbiIstream>,
-    m_Taken: bool,
+    m_Ios: Option<CNcbiIstreamRef>,
 }
 
 /// The stream of an output file argument
@@ -203,25 +202,21 @@ impl CArgValue {
             return Ok(CNcbiIstream::cin());
         }
         match File::open(std::ffi::OsStr::from_bytes(&self.m_String)) {
-            Ok(f) => Ok(CNcbiIstream::new(Box::new(f))),
+            Ok(f) => Ok(CNcbiIstream::from_file(f)),
             Err(_) => self.x_no_file(),
         }
     }
 
-    /// Get the argument as an input file stream. The caller gets the stream itself, not a reference to it as in the
-    /// original, so this can be called once only.
-    pub fn as_input_file(&self) -> Result<CNcbiIstream, CException> {
+    /// Get the argument as an input file stream: the same one every time.
+    pub fn as_input_file(&self) -> Result<CNcbiIstreamRef, CException> {
         let CArg_InputFile(ios) = &self.m_Value else {
             return Err(self.x_wrong_cast("InputFile"));
         };
         let mut ios = ios.lock().unwrap();
-        assert!(!ios.m_Taken, "the input file is in use already");
-        let r = match ios.m_Ios.take() {
-            Some(f) => f,
-            None => self.x_open_input()?,
-        };
-        ios.m_Taken = true;
-        Ok(r)
+        if ios.m_Ios.is_none() {
+            ios.m_Ios = Some(self.x_open_input()?.into());
+        }
+        Ok(ios.m_Ios.clone().unwrap())
     }
 
     /// Get the argument as an output file stream. With other flags than before, the file is opened again.
@@ -258,10 +253,23 @@ impl CArgValue {
 pub struct CArgs {
     /// Assoc. map of arguments' name/value
     m_Args: BTreeMap<string, CArgValue>,
+    /// Names given to `remove`
+    m_Removed: Mutex<Vec<string>>,
 }
 
 impl CArgs {
+    /// Remove argument of name `name`
+    pub fn remove(&self, name: impl AsRef<[u8]>) {
+        if let Some(arg) = self.x_find(name.as_ref()) {
+            self.m_Removed.lock().unwrap().push(arg.m_Name.clone());
+        }
+    }
+
     fn x_find(&self, name: &[u8]) -> Option<&CArgValue> {
+        self.x_find_any(name).filter(|arg| !self.m_Removed.lock().unwrap().contains(&arg.m_Name))
+    }
+
+    fn x_find_any(&self, name: &[u8]) -> Option<&CArgValue> {
         self.m_Args.get(name).or_else(|| {
             if name.first().is_some_and(|&c| c != b'-' && s_is_arg_name_char(c)) { self.m_Args.get(&STR!("-", name)) } else { None }
         })
@@ -473,7 +481,7 @@ impl CArgDesc {
         let arg_value = CArgValue::new(name, value.to_vec(), v, self.m_Flags);
         if self.m_Flags & CArgDescriptions::fPreOpen != 0 {
             match &arg_value.m_Value {
-                CArg_InputFile(ios) => ios.lock().unwrap().m_Ios = Some(arg_value.x_open_input()?),
+                CArg_InputFile(ios) => ios.lock().unwrap().m_Ios = Some(arg_value.x_open_input()?.into()),
                 CArg_OutputFile(_) => _ = arg_value.as_output_file(0)?,
                 _ => {}
             }

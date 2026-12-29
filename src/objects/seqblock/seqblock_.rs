@@ -29,14 +29,14 @@ ASN_ENUM! {
 }
 
 ASN_CHOICE! {
-    CEMBL_dbname, CEMBL_dbname_E_Choice, "EMBL-dbname" {
+    CEMBL_dbname, CEMBL_dbname_E_Choice, "EMBL-dbname" of "EMBL-General" {
         e_Code "code": CEMBL_dbname_ECode => EnumOf<CEMBL_dbname_Code_values>,
         e_Name "name": string => Visible,
     }
 }
 
 ASN_CLASS! {
-    CEMBL_xref, "EMBL-xref", false {
+    CEMBL_xref, "EMBL-xref" of "EMBL-General", false {
         [req] dbname "dbname": CEMBL_dbname => Obj,
         [req] id "id": Vec<CObject_id> => SeqOf<Obj>,
     }
@@ -74,7 +74,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CEMBL_block, "EMBL-block", false {
+    CEMBL_block, "EMBL-block" of "EMBL-General", false {
         [def(get_class 1)] class "class": CEMBL_block_EClass => EnumOf<CEMBL_block_Class_values>,
         [opt] div "div": CEMBL_block_EDiv => EnumOf<CEMBL_block_Div_values>,
         [req] creation_date "creation-date": CDate => Obj,
@@ -95,7 +95,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CSP_block, "SP-block", false {
+    CSP_block, "SP-block" of "SP-General", false {
         [req] class "class": CSP_block_EClass => EnumOf<CSP_block_Class_values>,
         [opt] extra_acc "extra-acc": Vec<string> => SetOf<Visible>,
         [def(get_imeth false)] imeth "imeth": bool => Bool,
@@ -110,7 +110,7 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CPIR_block, "PIR-block", false {
+    CPIR_block, "PIR-block" of "PIR-General", false {
         [opt] had_punct "had-punct": bool => Bool,
         [opt] host "host": string => Visible,
         [opt] source "source": string => Visible,
@@ -128,7 +128,7 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CGB_block, "GB-block", false {
+    CGB_block, "GB-block" of "GenBank-General", false {
         [opt] extra_accessions "extra-accessions": Vec<string> => SeqOf<Visible>,
         [opt] source "source": string => Visible,
         [opt] keywords "keywords": Vec<string> => SeqOf<Visible>,
@@ -141,14 +141,14 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CPRF_block, "PRF-block", false {
+    CPRF_block, "PRF-block" of "PRF-General", false {
         [opt] extra_src "extra-src": CPRF_ExtraSrc => Obj,
         [opt] keywords "keywords": Vec<string> => SeqOf<Visible>,
     }
 }
 
 ASN_CLASS! {
-    CPRF_ExtraSrc, "PRF-ExtraSrc", false {
+    CPRF_ExtraSrc, "PRF-ExtraSrc" of "PRF-General", false {
         [opt] host "host": string => Visible,
         [opt] part "part": string => Visible,
         [opt] state "state": string => Visible,
@@ -158,7 +158,7 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CPDB_block, "PDB-block", false {
+    CPDB_block, "PDB-block" of "PDB-General", false {
         [req] deposition "deposition": CDate => Obj,
         [req] class "class": string => Visible,
         [req] compound "compound": Vec<string> => SeqOf<Visible>,
@@ -169,7 +169,7 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CPDB_replace, "PDB-replace", false {
+    CPDB_replace, "PDB-replace" of "PDB-General", false {
         [req] date "date": CDate => Obj,
         [req] ids "ids": Vec<string> => SeqOf<Visible>,
     }

@@ -19,14 +19,21 @@ macro_rules! ASN_MISSING {
 #[macro_export]
 macro_rules! ASN_WRITE_MEMBER {
     (req, $o:ident, $f:expr, $name:literal, $index:expr, $t:ty, $c:ty) => {
-        $o.begin_class_member($name, $index);
+        $o.begin_class_member($name, $index, &<$c as $crate::serial::AsnCodec<$t>>::TYPE);
         <$c as $crate::serial::AsnCodec<$t>>::write($o, &$f)?;
         $o.end_class_member();
     };
     ($p:ident, $o:ident, $f:expr, $name:literal, $index:expr, $t:ty, $c:ty) => {
         if let Some(v) = &$f {
-            $o.begin_class_member($name, $index);
+            $o.begin_class_member($name, $index, &<$c as $crate::serial::AsnCodec<$t>>::TYPE);
             <$c as $crate::serial::AsnCodec<$t>>::write($o, v)?;
+            $o.end_class_member();
+        }
+    };
+    (def($d:expr), $o:ident, $f:expr, $name:literal, $index:expr, $t:ty, $c:ty) => {
+        if $f.is_some() || O::WRITING_DEFAULT_VALUES_ENFORCED {
+            $o.begin_class_member($name, $index, &<$c as $crate::serial::AsnCodec<$t>>::TYPE);
+            <$c as $crate::serial::AsnCodec<$t>>::write($o, &$f.clone().unwrap_or($d))?;
             $o.end_class_member();
         }
     };
@@ -35,10 +42,14 @@ macro_rules! ASN_WRITE_MEMBER {
 /// SEQUENCE (`false`) or SET (`true`).
 #[macro_export]
 macro_rules! ASN_CLASS {
-    ($n:ident, $asn:literal, $random:literal { $([$p:ident $(($g:ident $d:expr))?] $f:ident $name:literal: $t:ty => $c:ty,)* }) => {
+    ($n:ident, $asn:literal $(of $module:literal)?, $random:literal { $([$p:ident $(($g:ident $d:expr))?] $f:ident $name:literal: $t:ty => $c:ty,)* $(+ $xf:ident: $xt:ty,)* }) => {
         #[derive(Debug, Clone, Default, PartialEq)]
         pub struct $n {
             $(pub $f: $crate::ASN_FIELD!($p, $t),)*
+            $(
+                /// Added by hand in the original's class; never read or written
+                pub $xf: $xt,
+            )*
         }
 
         impl $n {
@@ -52,6 +63,8 @@ macro_rules! ASN_CLASS {
 
         impl $crate::serial::CSerialObject for $n {
             const NAME: &'static str = $asn;
+            $(const MODULE: &'static str = $module;)?
+            const TYPE: $crate::serial::CTypeInfo = $crate::serial::CTypeInfo::new($asn, $crate::serial::eTypeFamilyClass);
 
             fn read_object<I: $crate::serial::CObjectIStream>(i: &mut I) -> Result<Self, $crate::serial::CException> {
                 const NAMES: &[&str] = &[$($name),*];
@@ -76,14 +89,15 @@ macro_rules! ASN_CLASS {
                         Some(v) => v.into(),
                         None => $crate::ASN_MISSING!($p, i, $name, $asn),
                     },)*
+                    $($xf: Default::default(),)*
                 })
             }
 
             fn write_object<O: $crate::serial::CObjectOStream>(&self, o: &mut O) -> Result<(), $crate::serial::CException> {
                 #[allow(non_camel_case_types, unused)]
                 enum Index { $($f),* }
-                o.begin_class($random);
-                $($crate::ASN_WRITE_MEMBER!($p, o, self.$f, $name, Index::$f as usize, $t, $c);)*
+                o.begin_class($asn, $random);
+                $($crate::ASN_WRITE_MEMBER!($p $(($d))?, o, self.$f, $name, Index::$f as usize, $t, $c);)*
                 o.end_class();
                 Ok(())
             }
@@ -93,7 +107,7 @@ macro_rules! ASN_CLASS {
 
 #[macro_export]
 macro_rules! ASN_CHOICE {
-    ($n:ident, $e:ident, $asn:literal { $($v:ident $name:literal: $t:ty => $c:ty,)* }) => {
+    ($n:ident, $e:ident, $asn:literal $(of $module:literal)? { $($v:ident $name:literal: $t:ty => $c:ty,)* }) => {
         /// `E_Choice`: which variant there is, without its value.
         #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
         #[repr(i32)]
@@ -132,6 +146,8 @@ macro_rules! ASN_CHOICE {
 
         impl $crate::serial::CSerialObject for $n {
             const NAME: &'static str = $asn;
+            $(const MODULE: &'static str = $module;)?
+            const TYPE: $crate::serial::CTypeInfo = $crate::serial::CTypeInfo::new($asn, $crate::serial::eTypeFamilyChoice);
 
             fn read_object<I: $crate::serial::CObjectIStream>(i: &mut I) -> Result<Self, $crate::serial::CException> {
                 const NAMES: &[&str] = &[$($name),*];
@@ -147,6 +163,9 @@ macro_rules! ASN_CHOICE {
             }
 
             fn write_object<O: $crate::serial::CObjectOStream>(&self, o: &mut O) -> Result<(), $crate::serial::CException> {
+                if !matches!(self, $n::e_not_set) {
+                    o.begin_choice($asn);
+                }
                 match self {
                     $n::e_not_set => {
                         return Err($crate::corelib::ncbiexpt::CException::new(
@@ -155,11 +174,12 @@ macro_rules! ASN_CHOICE {
                         ))
                     }
                     $($n::$v(x) => {
-                        o.begin_choice_variant($name, self.which() as usize - 1);
+                        o.begin_choice_variant($name, self.which() as usize - 1, &<$c as $crate::serial::AsnCodec<$t>>::TYPE);
                         <$c as $crate::serial::AsnCodec<$t>>::write(o, x)?;
                     })*
                 }
                 o.end_choice_variant();
+                o.end_choice();
                 Ok(())
             }
         }
@@ -170,7 +190,7 @@ macro_rules! ASN_CHOICE {
 /// With a message, an empty one is an error in both directions.
 #[macro_export]
 macro_rules! ASN_ALIAS {
-    ($n:ident, $asn:literal, $t:ty => $c:ty $(, $empty:literal)?) => {
+    ($n:ident, $asn:literal $(of $module:literal)?, $t:ty => $c:ty $(, $empty:literal)?) => {
         #[derive(Debug, Clone, Default, PartialEq)]
         pub struct $n(pub $t);
 
@@ -189,6 +209,8 @@ macro_rules! ASN_ALIAS {
 
         impl $crate::serial::CSerialObject for $n {
             const NAME: &'static str = $asn;
+            $(const MODULE: &'static str = $module;)?
+            const TYPE: $crate::serial::CTypeInfo = $crate::serial::CTypeInfo::alias($asn, &<$c as $crate::serial::AsnCodec<$t>>::TYPE);
 
             fn read_object<I: $crate::serial::CObjectIStream>(i: &mut I) -> Result<Self, $crate::serial::CException> {
                 let r = $n(<$c as $crate::serial::AsnCodec<$t>>::read(i)?);
@@ -202,7 +224,10 @@ macro_rules! ASN_ALIAS {
                 $(if self.0.is_empty() {
                     $crate::NCBI_THROW!(CSerialException, eInvalidData, $empty);
                 })?
-                <$c as $crate::serial::AsnCodec<$t>>::write(o, &self.0)
+                o.begin_named_type($asn);
+                <$c as $crate::serial::AsnCodec<$t>>::write(o, &self.0)?;
+                o.end_named_type();
+                Ok(())
             }
         }
     };

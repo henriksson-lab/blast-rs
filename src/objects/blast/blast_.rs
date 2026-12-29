@@ -6,14 +6,14 @@ use crate::serial::*;
 use crate::{ASN_ALIAS, ASN_CHOICE, ASN_CLASS, ASN_ENUM};
 
 ASN_CLASS! {
-    CBlast4_request, "Blast4-request", false {
+    CBlast4_request, "Blast4-request" of "NCBI-Blast4", false {
         [opt] ident "ident": string => Visible,
         [req] body "body": CBlast4_request_body => Obj,
     }
 }
 
 ASN_CLASS! {
-    CBlast4_archive, "Blast4-archive", false {
+    CBlast4_archive, "Blast4-archive" of "NCBI-Blast4", false {
         [req] request "request": CBlast4_request => Obj,
         [req] results "results": CBlast4_get_search_results_reply => Obj,
         [opt] messages "messages": Vec<CBlast4_error> => SeqOf<Obj>,
@@ -21,7 +21,7 @@ ASN_CLASS! {
 }
 
 ASN_CHOICE! {
-    CBlast4_request_body, CBlast4_request_body_E_Choice, "Blast4-request-body" {
+    CBlast4_request_body, CBlast4_request_body_E_Choice, "Blast4-request-body" of "NCBI-Blast4" {
         e_Finish_params "finish-params": CBlast4_finish_params_request => Obj,
         e_Get_databases "get-databases": () => Null,
         e_Get_matrices "get-matrices": () => Null,
@@ -41,13 +41,13 @@ ASN_CHOICE! {
 }
 
 ASN_CLASS! {
-    CBlast4_get_databases_ex_request, "Blast4-get-databases-ex-request", false {
+    CBlast4_get_databases_ex_request, "Blast4-get-databases-ex-request" of "NCBI-Blast4", false {
         [opt] params "params": CBlast4_parameters => Obj,
     }
 }
 
 ASN_CLASS! {
-    CBlast4_finish_params_request, "Blast4-finish-params-request", false {
+    CBlast4_finish_params_request, "Blast4-finish-params-request" of "NCBI-Blast4", false {
         [req] program "program": string => Visible,
         [req] service "service": string => Visible,
         [opt] paramset "paramset": string => Visible,
@@ -69,14 +69,14 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CBlast4_get_search_results_request, "Blast4-get-search-results-request", false {
+    CBlast4_get_search_results_request, "Blast4-get-search-results-request" of "NCBI-Blast4", false {
         [req] request_id "request-id": string => Visible,
         [opt] result_types "result-types": i32 => Int,
     }
 }
 
 ASN_CHOICE! {
-    CBlast4_queries, CBlast4_queries_E_Choice, "Blast4-queries" {
+    CBlast4_queries, CBlast4_queries_E_Choice, "Blast4-queries" of "NCBI-Blast4" {
         e_Pssm "pssm": CPssmWithParameters => Obj,
         e_Seq_loc_list "seq-loc-list": Vec<CSeq_loc> => SeqOf<Obj>,
         e_Bioseq_set "bioseq-set": CBioseq_set => Obj,
@@ -84,7 +84,7 @@ ASN_CHOICE! {
 }
 
 ASN_CLASS! {
-    CBlast4_queue_search_request, "Blast4-queue-search-request", false {
+    CBlast4_queue_search_request, "Blast4-queue-search-request" of "NCBI-Blast4", false {
         [req] program "program": string => Visible,
         [req] service "service": string => Visible,
         [req] queries "queries": CBlast4_queries => Obj,
@@ -97,25 +97,25 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CBlast4_get_search_status_request, "Blast4-get-search-status-request", false {
+    CBlast4_get_search_status_request, "Blast4-get-search-status-request" of "NCBI-Blast4", false {
         [req] request_id "request-id": string => Visible,
     }
 }
 
 ASN_CLASS! {
-    CBlast4_get_search_status_reply, "Blast4-get-search-status-reply", false {
+    CBlast4_get_search_status_reply, "Blast4-get-search-status-reply" of "NCBI-Blast4", false {
         [req] status "status": string => Visible,
     }
 }
 
 ASN_CLASS! {
-    CBlast4_get_request_info_request, "Blast4-get-request-info-request", false {
+    CBlast4_get_request_info_request, "Blast4-get-request-info-request" of "NCBI-Blast4", false {
         [req] request_id "request-id": string => Visible,
     }
 }
 
 ASN_CLASS! {
-    CBlast4_get_request_info_reply, "Blast4-get-request-info-reply", false {
+    CBlast4_get_request_info_reply, "Blast4-get-request-info-reply" of "NCBI-Blast4", false {
         [req] database "database": CBlast4_database => Obj,
         [req] program "program": string => Visible,
         [req] service "service": string => Visible,
@@ -129,15 +129,15 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CBlast4_get_search_strategy_request, "Blast4-get-search-strategy-request", false {
+    CBlast4_get_search_strategy_request, "Blast4-get-search-strategy-request" of "NCBI-Blast4", false {
         [req] request_id "request-id": string => Visible,
     }
 }
 
-ASN_ALIAS! { CBlast4_get_search_strategy_reply, "Blast4-get-search-strategy-reply", CBlast4_request => Obj }
+ASN_ALIAS! { CBlast4_get_search_strategy_reply, "Blast4-get-search-strategy-reply" of "NCBI-Blast4", CBlast4_request => Obj }
 
 ASN_CLASS! {
-    CBlast4_get_sequences_request, "Blast4-get-sequences-request", false {
+    CBlast4_get_sequences_request, "Blast4-get-sequences-request" of "NCBI-Blast4", false {
         [req] database "database": CBlast4_database => Obj,
         [req] seq_ids "seq-ids": Vec<CSeq_id> => SeqOf<Obj>,
         [def(get_skip_seq_data false)] skip_seq_data "skip-seq-data": bool => Bool,
@@ -146,30 +146,30 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CBlast4_get_seq_parts_request, "Blast4-get-seq-parts-request", false {
+    CBlast4_get_seq_parts_request, "Blast4-get-seq-parts-request" of "NCBI-Blast4", false {
         [req] database "database": CBlast4_database => Obj,
         [req] seq_locations "seq-locations": Vec<CSeq_interval> => SeqOf<Obj>,
     }
 }
 
-ASN_ALIAS! { CBlast4_get_protocol_info_request, "Blast4-get-protocol-info-request", CBlast4_parameters => Obj }
+ASN_ALIAS! { CBlast4_get_protocol_info_request, "Blast4-get-protocol-info-request" of "NCBI-Blast4", CBlast4_parameters => Obj }
 
 ASN_CLASS! {
-    CBlast4_get_search_info_request, "Blast4-get-search-info-request", false {
+    CBlast4_get_search_info_request, "Blast4-get-search-info-request" of "NCBI-Blast4", false {
         [req] request_id "request-id": string => Visible,
         [opt] info "info": CBlast4_parameters => Obj,
     }
 }
 
 ASN_CLASS! {
-    CBlast4_reply, "Blast4-reply", false {
+    CBlast4_reply, "Blast4-reply" of "NCBI-Blast4", false {
         [opt] errors "errors": Vec<CBlast4_error> => SeqOf<Obj>,
         [req] body "body": CBlast4_reply_body => Obj,
     }
 }
 
 ASN_CHOICE! {
-    CBlast4_reply_body, CBlast4_reply_body_E_Choice, "Blast4-reply-body" {
+    CBlast4_reply_body, CBlast4_reply_body_E_Choice, "Blast4-reply-body" of "NCBI-Blast4" {
         e_Finish_params "finish-params": CBlast4_finish_params_reply => Obj,
         e_Get_databases "get-databases": CBlast4_get_databases_reply => Obj,
         e_Get_matrices "get-matrices": CBlast4_get_matrices_reply => Obj,
@@ -189,24 +189,24 @@ ASN_CHOICE! {
     }
 }
 
-ASN_ALIAS! { CBlast4_finish_params_reply, "Blast4-finish-params-reply", CBlast4_parameters => Obj }
+ASN_ALIAS! { CBlast4_finish_params_reply, "Blast4-finish-params-reply" of "NCBI-Blast4", CBlast4_parameters => Obj }
 
-ASN_ALIAS! { CBlast4_get_windowmasked_taxids_reply, "Blast4-get-windowmasked-taxids-reply", std::collections::BTreeSet<i32> => SetOf<Int> }
+ASN_ALIAS! { CBlast4_get_windowmasked_taxids_reply, "Blast4-get-windowmasked-taxids-reply" of "NCBI-Blast4", std::collections::BTreeSet<i32> => SetOf<Int> }
 
-ASN_ALIAS! { CBlast4_get_databases_reply, "Blast4-get-databases-reply", Vec<CBlast4_database_info> => SeqOf<Obj> }
+ASN_ALIAS! { CBlast4_get_databases_reply, "Blast4-get-databases-reply" of "NCBI-Blast4", Vec<CBlast4_database_info> => SeqOf<Obj> }
 
-ASN_ALIAS! { CBlast4_get_databases_ex_reply, "Blast4-get-databases-ex-reply", Vec<CBlast4_database_info> => SeqOf<Obj> }
+ASN_ALIAS! { CBlast4_get_databases_ex_reply, "Blast4-get-databases-ex-reply" of "NCBI-Blast4", Vec<CBlast4_database_info> => SeqOf<Obj> }
 
-ASN_ALIAS! { CBlast4_get_matrices_reply, "Blast4-get-matrices-reply", Vec<CBlast4_matrix_id> => SeqOf<Obj> }
+ASN_ALIAS! { CBlast4_get_matrices_reply, "Blast4-get-matrices-reply" of "NCBI-Blast4", Vec<CBlast4_matrix_id> => SeqOf<Obj> }
 
-ASN_ALIAS! { CBlast4_get_parameters_reply, "Blast4-get-parameters-reply", Vec<CBlast4_parameter_info> => SeqOf<Obj> }
+ASN_ALIAS! { CBlast4_get_parameters_reply, "Blast4-get-parameters-reply" of "NCBI-Blast4", Vec<CBlast4_parameter_info> => SeqOf<Obj> }
 
-ASN_ALIAS! { CBlast4_get_paramsets_reply, "Blast4-get-paramsets-reply", Vec<CBlast4_task_info> => SeqOf<Obj> }
+ASN_ALIAS! { CBlast4_get_paramsets_reply, "Blast4-get-paramsets-reply" of "NCBI-Blast4", Vec<CBlast4_task_info> => SeqOf<Obj> }
 
-ASN_ALIAS! { CBlast4_get_programs_reply, "Blast4-get-programs-reply", Vec<CBlast4_program_info> => SeqOf<Obj> }
+ASN_ALIAS! { CBlast4_get_programs_reply, "Blast4-get-programs-reply" of "NCBI-Blast4", Vec<CBlast4_program_info> => SeqOf<Obj> }
 
 ASN_CLASS! {
-    CBlast4_get_search_results_reply, "Blast4-get-search-results-reply", false {
+    CBlast4_get_search_results_reply, "Blast4-get-search-results-reply" of "NCBI-Blast4", false {
         [opt] alignments "alignments": CSeq_align_set => Obj,
         [opt] phi_alignments "phi-alignments": CBlast4_phi_alignments => Obj,
         [opt] masks "masks": Vec<CBlast4_mask> => SeqOf<Obj>,
@@ -217,40 +217,40 @@ ASN_CLASS! {
     }
 }
 
-ASN_ALIAS! { CBlast4_get_sequences_reply, "Blast4-get-sequences-reply", Vec<CBioseq> => SeqOf<Obj> }
+ASN_ALIAS! { CBlast4_get_sequences_reply, "Blast4-get-sequences-reply" of "NCBI-Blast4", Vec<CBioseq> => SeqOf<Obj> }
 
 ASN_CLASS! {
-    CBlast4_seq_part_data, "Blast4-seq-part-data", false {
+    CBlast4_seq_part_data, "Blast4-seq-part-data" of "NCBI-Blast4", false {
         [req] id "id": CSeq_id => Obj,
         [req] data "data": CSeq_data => Obj,
     }
 }
 
-ASN_ALIAS! { CBlast4_get_seq_parts_reply, "Blast4-get-seq-parts-reply", Vec<CBlast4_seq_part_data> => SeqOf<Obj> }
+ASN_ALIAS! { CBlast4_get_seq_parts_reply, "Blast4-get-seq-parts-reply" of "NCBI-Blast4", Vec<CBlast4_seq_part_data> => SeqOf<Obj> }
 
 ASN_CLASS! {
-    CBlast4_queue_search_reply, "Blast4-queue-search-reply", false {
+    CBlast4_queue_search_reply, "Blast4-queue-search-reply" of "NCBI-Blast4", false {
         [opt] request_id "request-id": string => Visible,
     }
 }
 
 ASN_CLASS! {
-    CBlast4_get_queries_reply, "Blast4-get-queries-reply", false {
+    CBlast4_get_queries_reply, "Blast4-get-queries-reply" of "NCBI-Blast4", false {
         [req] queries "queries": CBlast4_queries => Obj,
     }
 }
 
-ASN_ALIAS! { CBlast4_get_protocol_info_reply, "Blast4-get-protocol-info-reply", CBlast4_parameters => Obj }
+ASN_ALIAS! { CBlast4_get_protocol_info_reply, "Blast4-get-protocol-info-reply" of "NCBI-Blast4", CBlast4_parameters => Obj }
 
 ASN_CLASS! {
-    CBlast4_get_search_info_reply, "Blast4-get-search-info-reply", false {
+    CBlast4_get_search_info_reply, "Blast4-get-search-info-reply" of "NCBI-Blast4", false {
         [req] request_id "request-id": string => Visible,
         [opt] info "info": CBlast4_parameters => Obj,
     }
 }
 
 ASN_CLASS! {
-    CBlast4_error, "Blast4-error", false {
+    CBlast4_error, "Blast4-error" of "NCBI-Blast4", false {
         [req] code "code": i32 => Int,
         [opt] message "message": string => Visible,
     }
@@ -276,14 +276,14 @@ ASN_ENUM! {
 }
 
 ASN_CHOICE! {
-    CBlast4_cutoff, CBlast4_cutoff_E_Choice, "Blast4-cutoff" {
+    CBlast4_cutoff, CBlast4_cutoff_E_Choice, "Blast4-cutoff" of "NCBI-Blast4" {
         e_E_value "e-value": f64 => Real,
         e_Raw_score "raw-score": i32 => Int,
     }
 }
 
 ASN_CLASS! {
-    CBlast4_database, "Blast4-database", false {
+    CBlast4_database, "Blast4-database" of "NCBI-Blast4", false {
         [req] name "name": string => Visible,
         [req] type_ "type": EBlast4_residue_type => EnumOf<Blast4_residue_type_values>,
     }
@@ -317,7 +317,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CBlast4_database_info, "Blast4-database-info", false {
+    CBlast4_database_info, "Blast4-database-info" of "NCBI-Blast4", false {
         [req] database "database": CBlast4_database => Obj,
         [req] description "description": string => Visible,
         [req] last_updated "last-updated": string => Visible,
@@ -342,7 +342,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CBlast4_ka_block, "Blast4-ka-block", false {
+    CBlast4_ka_block, "Blast4-ka-block" of "NCBI-Blast4", false {
         [req] lambda "lambda": f64 => Real,
         [req] k "k": f64 => Real,
         [req] h "h": f64 => Real,
@@ -351,42 +351,42 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CBlast4_mask, "Blast4-mask", false {
+    CBlast4_mask, "Blast4-mask" of "NCBI-Blast4", false {
         [req] locations "locations": Vec<CSeq_loc> => SeqOf<Obj>,
         [req] frame "frame": EBlast4_frame_type => EnumOf<Blast4_frame_type_values>,
     }
 }
 
 ASN_CLASS! {
-    CBlast4_matrix_id, "Blast4-matrix-id", false {
+    CBlast4_matrix_id, "Blast4-matrix-id" of "NCBI-Blast4", false {
         [req] residue_type "residue-type": EBlast4_residue_type => EnumOf<Blast4_residue_type_values>,
         [req] name "name": string => Visible,
     }
 }
 
 ASN_CLASS! {
-    CBlast4_parameter, "Blast4-parameter", false {
+    CBlast4_parameter, "Blast4-parameter" of "NCBI-Blast4", false {
         [req] name "name": string => Visible,
         [req] value "value": CBlast4_value => Obj,
     }
 }
 
 ASN_CLASS! {
-    CBlast4_parameter_info, "Blast4-parameter-info", false {
+    CBlast4_parameter_info, "Blast4-parameter-info" of "NCBI-Blast4", false {
         [req] name "name": string => Visible,
         [req] type_ "type": string => Visible,
     }
 }
 
 ASN_CLASS! {
-    CBlast4_task_info, "Blast4-task-info", false {
+    CBlast4_task_info, "Blast4-task-info" of "NCBI-Blast4", false {
         [req] name "name": string => Visible,
         [req] documentation "documentation": string => Visible,
     }
 }
 
 ASN_CLASS! {
-    CBlast4_program_info, "Blast4-program-info", false {
+    CBlast4_program_info, "Blast4-program-info" of "NCBI-Blast4", false {
         [req] program "program": string => Visible,
         [req] services "services": Vec<string> => SeqOf<Visible>,
     }
@@ -409,24 +409,24 @@ ASN_ENUM! {
 }
 
 ASN_CHOICE! {
-    CBlast4_subject, CBlast4_subject_E_Choice, "Blast4-subject" {
+    CBlast4_subject, CBlast4_subject_E_Choice, "Blast4-subject" of "NCBI-Blast4" {
         e_Database "database": string => Visible,
         e_Sequences "sequences": Vec<CBioseq> => SeqOf<Obj>,
         e_Seq_loc_list "seq-loc-list": Vec<CSeq_loc> => SeqOf<Obj>,
     }
 }
 
-ASN_ALIAS! { CBlast4_parameters, "Blast4-parameters", Vec<CBlast4_parameter> => SeqOf<Obj> }
+ASN_ALIAS! { CBlast4_parameters, "Blast4-parameters" of "NCBI-Blast4", Vec<CBlast4_parameter> => SeqOf<Obj> }
 
 ASN_CLASS! {
-    CBlast4_phi_alignments, "Blast4-phi-alignments", false {
+    CBlast4_phi_alignments, "Blast4-phi-alignments" of "NCBI-Blast4", false {
         [req] num_alignments "num-alignments": i32 => Int,
         [req] seq_locs "seq-locs": Vec<CSeq_loc> => SeqOf<Obj>,
     }
 }
 
 ASN_CHOICE! {
-    CBlast4_value, CBlast4_value_E_Choice, "Blast4-value" {
+    CBlast4_value, CBlast4_value_E_Choice, "Blast4-value" of "NCBI-Blast4" {
         e_Big_integer "big-integer": i64 => Int,
         e_Bioseq "bioseq": CBioseq => Obj,
         e_Boolean "boolean": bool => Bool,
@@ -458,20 +458,20 @@ ASN_CHOICE! {
 }
 
 ASN_CLASS! {
-    CBlast4_simple_results, "Blast4-simple-results", false {
+    CBlast4_simple_results, "Blast4-simple-results" of "NCBI-Blast4", false {
         [req] all_alignments "all-alignments": Vec<CBlast4_alignments_for_query> => SeqOf<Obj>,
     }
 }
 
 ASN_CLASS! {
-    CBlast4_alignments_for_query, "Blast4-alignments-for-query", false {
+    CBlast4_alignments_for_query, "Blast4-alignments-for-query" of "NCBI-Blast4", false {
         [req] query_id "query-id": string => Visible,
         [req] alignments "alignments": Vec<CBlast4_simple_alignment> => SeqOf<Obj>,
     }
 }
 
 ASN_CLASS! {
-    CBlast4_simple_alignment, "Blast4-simple-alignment", false {
+    CBlast4_simple_alignment, "Blast4-simple-alignment" of "NCBI-Blast4", false {
         [req] subject_id "subject-id": string => Visible,
         [req] e_value "e-value": f64 => Real,
         [req] bit_score "bit-score": f64 => Real,
@@ -483,7 +483,7 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CBlast4_range, "Blast4-range", false {
+    CBlast4_range, "Blast4-range" of "NCBI-Blast4", false {
         [opt] start "start": i32 => Int,
         [opt] end "end": i32 => Int,
         [opt] strand "strand": i32 => Int,

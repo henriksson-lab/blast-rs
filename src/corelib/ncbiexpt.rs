@@ -56,6 +56,11 @@ impl CException {
         CException { m_predecessor: Some(Box::new(self)), ..CException::new(file, line, class, err_code, message).code_string(code_string) }
     }
 
+    /// `GetSeverity()`: only `ThrowNullPointerException` sets it
+    fn get_severity(&self) -> &'static str {
+        if self.class == "CCoreException" { "Critical" } else { "Error" }
+    }
+
     /// `GetErrCodeString()`. `CBlastException` doesn't have its own.
     pub fn get_err_code_string(&self) -> &'static str {
         if self.class == "CBlastException" { "eInvalid" } else { self.m_err_code_string }
@@ -64,7 +69,9 @@ impl CException {
     /// `ReportThis()`: this exception only. File and line are those of the Rust source, and the original
     /// names the throwing function also.
     pub fn report_this(&self) -> string {
-        let mut r = format!("\"{}\", line {}: Error: ({}::{}) - ", self.m_file, self.m_line, self.class, self.get_err_code_string()).into_bytes();
+        // the code made from the ASN.1 specifications throws without the name of the function
+        let dash = if self.class == "CInvalidChoiceSelection" { "" } else { "- " };
+        let mut r = format!("\"{}\", line {}: {}: ({}::{}) {}", self.m_file, self.m_line, self.get_severity(), self.class, self.get_err_code_string(), dash).into_bytes();
         r.extend_from_slice(&self.get_text());
         r
     }

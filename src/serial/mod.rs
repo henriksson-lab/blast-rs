@@ -8,6 +8,8 @@ pub mod objistrasn;
 pub mod objistrasnb;
 pub mod objostrasn;
 pub mod objostrasnb;
+pub mod objostrjson;
+pub mod objostrxml;
 
 pub use crate::corelib::ncbiexpt::CException;
 pub use crate::corelib::string;
@@ -89,24 +91,74 @@ pub trait CObjectIStream {
     fn throw_error(&self, code: i32, msg: String) -> CException;
 }
 
-/// Output stream of any format.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ETypeFamily {
+    eTypeFamilyPrimitive,
+    eTypeFamilyClass,
+    eTypeFamilyChoice,
+    eTypeFamilyContainer,
+}
+pub use ETypeFamily::*;
+
+/// What the output streams ask of `CTypeInfo`; pointers are followed already.
+#[derive(Clone, Copy, Debug)]
+pub struct CTypeInfo {
+    /// Empty for types without a name of their own in the specification.
+    pub name: &'static str,
+    /// Of the type that a type with only another name stands for (`GetRealTypeInfo()`)
+    pub real_name: &'static str,
+    pub family: ETypeFamily,
+    /// Family and real name of a container's elements.
+    pub element: Option<(ETypeFamily, &'static str)>,
+}
+
+impl CTypeInfo {
+    pub const fn new(name: &'static str, family: ETypeFamily) -> Self {
+        CTypeInfo { name, real_name: name, family, element: None }
+    }
+    /// A named container is a class with one member in the original, any other alias a pointer to the type.
+    pub const fn alias(name: &'static str, of: &CTypeInfo) -> Self {
+        match of.family {
+            eTypeFamilyContainer => CTypeInfo::new(name, eTypeFamilyClass),
+            family => CTypeInfo { name, real_name: of.real_name, family, element: None },
+        }
+    }
+    pub const fn container(element: &CTypeInfo) -> Self {
+        CTypeInfo { name: "", real_name: "", family: eTypeFamilyContainer, element: Some((element.family, element.real_name)) }
+    }
+    /// `WillHaveName()`
+    pub const fn will_have_name(&self) -> bool {
+        !self.name.is_empty()
+    }
+}
+
+/// Output stream of any format. Types without a name have an empty one.
 pub trait CObjectOStream {
-    fn begin_class(&mut self, random_order: bool);
-    fn begin_class_member(&mut self, name: &'static str, index: usize);
+    /// `IsWritingDefaultValuesEnforced()`: write members that have their default because they weren't set.
+    const WRITING_DEFAULT_VALUES_ENFORCED: bool = false;
+
+    fn begin_class(&mut self, name: &'static str, random_order: bool);
+    fn begin_class_member(&mut self, name: &'static str, index: usize, member_type: &CTypeInfo);
     fn end_class_member(&mut self);
     fn end_class(&mut self);
-    fn begin_choice_variant(&mut self, name: &'static str, index: usize);
+    fn begin_choice(&mut self, _name: &'static str) {}
+    fn begin_choice_variant(&mut self, name: &'static str, index: usize, variant_type: &CTypeInfo);
     fn end_choice_variant(&mut self);
+    fn end_choice(&mut self) {}
+    /// Around a type that only names another one.
+    fn begin_named_type(&mut self, _name: &'static str) {}
+    fn end_named_type(&mut self) {}
     fn begin_container(&mut self, random_order: bool);
-    fn begin_container_element(&mut self);
+    fn begin_container_element(&mut self, element_type: &CTypeInfo);
+    fn end_container_element(&mut self, _element_type: &CTypeInfo) {}
     fn end_container(&mut self);
     fn write_number(&mut self, v: i128);
     fn write_enum<V: CEnumeratedTypeValues>(&mut self, v: i32) -> Result<(), CException>;
     fn write_bool(&mut self, v: bool);
-    fn write_double(&mut self, v: f64);
+    fn write_double(&mut self, v: f64) -> Result<(), CException>;
     fn write_null(&mut self);
-    fn write_string(&mut self, v: &string, t: EStringType);
-    fn write_string_store(&mut self, v: &string);
+    fn write_string(&mut self, v: &string, t: EStringType) -> Result<(), CException>;
+    fn write_string_store(&mut self, v: &string) -> Result<(), CException>;
     fn write_byte_block(&mut self, v: &[u8]);
     fn write_bit_string(&mut self, v: &[bool]);
 }
@@ -115,12 +167,16 @@ pub trait CObjectOStream {
 pub trait CSerialObject: Sized {
     /// Name in the specification.
     const NAME: &'static str;
+    /// The specification's module, for types with a name.
+    const MODULE: &'static str = "";
+    const TYPE: CTypeInfo;
     fn read_object<I: CObjectIStream>(i: &mut I) -> Result<Self, CException>;
     fn write_object<O: CObjectOStream>(&self, o: &mut O) -> Result<(), CException>;
 }
 
 /// How a Rust type is stored; one ASN.1 type can have several C++ types and the other way round.
 pub trait AsnCodec<T> {
+    const TYPE: CTypeInfo = CTypeInfo::new("", eTypeFamilyPrimitive);
     fn read<I: CObjectIStream>(i: &mut I) -> Result<T, CException>;
     fn write<O: CObjectOStream>(o: &mut O, v: &T) -> Result<(), CException>;
 }
@@ -168,15 +224,16 @@ macro_rules! DEFINE_CODEC {
     };
 }
 DEFINE_CODEC!(Bool, bool, |i| i.read_bool(), |o, v| o.write_bool(*v));
-DEFINE_CODEC!(Real, f64, |i| i.read_double(), |o, v| o.write_double(*v));
+DEFINE_CODEC!(Real, f64, |i| i.read_double(), |o, v| o.write_double(*v)?);
 DEFINE_CODEC!(Null, (), |i| i.read_null(), |o, _v| o.write_null());
-DEFINE_CODEC!(Visible, string, |i| i.read_string(eStringTypeVisible), |o, v| o.write_string(v, eStringTypeVisible));
-DEFINE_CODEC!(Utf8, string, |i| i.read_string(eStringTypeUTF8), |o, v| o.write_string(v, eStringTypeUTF8));
-DEFINE_CODEC!(Store, string, |i| i.read_string_store(), |o, v| o.write_string_store(v));
+DEFINE_CODEC!(Visible, string, |i| i.read_string(eStringTypeVisible), |o, v| o.write_string(v, eStringTypeVisible)?);
+DEFINE_CODEC!(Utf8, string, |i| i.read_string(eStringTypeUTF8), |o, v| o.write_string(v, eStringTypeUTF8)?);
+DEFINE_CODEC!(Store, string, |i| i.read_string_store(), |o, v| o.write_string_store(v)?);
 DEFINE_CODEC!(Octets, Vec<u8>, |i| i.read_byte_block(), |o, v| o.write_byte_block(v));
 DEFINE_CODEC!(Bits, Vec<bool>, |i| i.read_bit_string(), |o, v| o.write_bit_string(v));
 
 impl<T: CSerialObject> AsnCodec<T> for Obj {
+    const TYPE: CTypeInfo = T::TYPE;
     fn read<I: CObjectIStream>(i: &mut I) -> Result<T, CException> {
         T::read_object(i)
     }
@@ -186,6 +243,7 @@ impl<T: CSerialObject> AsnCodec<T> for Obj {
 }
 
 impl<V: CEnumeratedTypeValues> AsnCodec<i32> for EnumOf<V> {
+    const TYPE: CTypeInfo = CTypeInfo::new(V::NAME, eTypeFamilyPrimitive);
     fn read<I: CObjectIStream>(i: &mut I) -> Result<i32, CException> {
         i.read_enum::<V>()
     }
@@ -195,6 +253,7 @@ impl<V: CEnumeratedTypeValues> AsnCodec<i32> for EnumOf<V> {
 }
 
 impl<T, C: AsnCodec<T>> AsnCodec<Box<T>> for Boxed<C> {
+    const TYPE: CTypeInfo = C::TYPE;
     fn read<I: CObjectIStream>(i: &mut I) -> Result<Box<T>, CException> {
         Ok(Box::new(C::read(i)?))
     }
@@ -206,6 +265,7 @@ impl<T, C: AsnCodec<T>> AsnCodec<Box<T>> for Boxed<C> {
 macro_rules! DEFINE_CONTAINER_CODEC {
     ($c:ident, $random:literal) => {
         impl<T, C: AsnCodec<T>> AsnCodec<Vec<T>> for $c<C> {
+            const TYPE: CTypeInfo = CTypeInfo::container(&C::TYPE);
             fn read<I: CObjectIStream>(i: &mut I) -> Result<Vec<T>, CException> {
                 let mut v = Vec::new();
                 i.begin_container($random)?;
@@ -218,8 +278,9 @@ macro_rules! DEFINE_CONTAINER_CODEC {
             fn write<O: CObjectOStream>(o: &mut O, v: &Vec<T>) -> Result<(), CException> {
                 o.begin_container($random);
                 for x in v {
-                    o.begin_container_element();
+                    o.begin_container_element(&C::TYPE);
                     C::write(o, x)?;
+                    o.end_container_element(&C::TYPE);
                 }
                 o.end_container();
                 Ok(())
@@ -232,14 +293,16 @@ DEFINE_CONTAINER_CODEC!(SetOf, true);
 
 /// `set<T>`: sorted, each value once.
 impl<T: Ord, C: AsnCodec<T>> AsnCodec<BTreeSet<T>> for SetOf<C> {
+    const TYPE: CTypeInfo = CTypeInfo::container(&C::TYPE);
     fn read<I: CObjectIStream>(i: &mut I) -> Result<BTreeSet<T>, CException> {
         Ok(<SetOf<C> as AsnCodec<Vec<T>>>::read(i)?.into_iter().collect())
     }
     fn write<O: CObjectOStream>(o: &mut O, v: &BTreeSet<T>) -> Result<(), CException> {
         o.begin_container(true);
         for x in v {
-            o.begin_container_element();
+            o.begin_container_element(&C::TYPE);
             C::write(o, x)?;
+            o.end_container_element(&C::TYPE);
         }
         o.end_container();
         Ok(())

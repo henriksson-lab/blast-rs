@@ -11,7 +11,7 @@ use crate::corelib::ncbiargs::CArgAllow;
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::ncbiobj::deref;
 use crate::corelib::ncbistr::NStr;
-use crate::corelib::ncbistre::{CNcbiIstream, CNcbiOstream};
+use crate::corelib::ncbistre::{CNcbiIstreamRef, CNcbiOstream};
 use crate::corelib::string;
 use crate::objects::*;
 use crate::objmgr::scope::CScope;
@@ -267,7 +267,7 @@ pub fn parse_sequence_range_open_end(range_str: &[u8], error_prefix: Option<&str
 }
 
 /// Read sequence input for BLAST. Returns the scope and the sequences.
-pub fn read_sequences_to_blast(in_: CNcbiIstream, read_proteins: bool, range: TSeqRange, parse_deflines: bool, use_lcase_masking: bool, gaps_to_Ns: bool) -> Result<(CScope, CBlastQueryVector), CException> {
+pub fn read_sequences_to_blast(in_: impl Into<CNcbiIstreamRef>, read_proteins: bool, range: TSeqRange, parse_deflines: bool, use_lcase_masking: bool, gaps_to_Ns: bool) -> Result<(CScope, CBlastQueryVector), CException> {
     let mut dlconfig = SDataLoaderConfig::new(read_proteins, SDataLoaderConfig::eDefault);
     dlconfig.optimize_for_whole_large_sequence_retrieval(true);
 

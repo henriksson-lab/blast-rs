@@ -1,7 +1,7 @@
 //! util/line_reader: lightweight interface for getting lines of data with minimal memory copying.
 //!
 //! Left out: `CBufferedLineReader` and with it `ILineReader::New`, and the position in the stream.
-use crate::corelib::ncbistre::{CNcbiIstream, ncbi_getline, ncbi_getline_delims};
+use crate::corelib::ncbistre::{CNcbiIstreamRef, ncbi_getline, ncbi_getline_delims};
 use crate::corelib::string;
 
 /// Abstract base class for lightweight line-by-line reading.
@@ -37,7 +37,7 @@ use EEOLStyle::*;
 
 /// Simple implementation of ILineReader for i(o)streams.
 pub struct CStreamLineReader {
-    m_Stream: CNcbiIstream,
+    m_Stream: CNcbiIstreamRef,
     m_Line: string,
     m_LineNumber: u64,
     m_UngetLine: bool,
@@ -47,8 +47,8 @@ pub struct CStreamLineReader {
 
 impl CStreamLineReader {
     /// Open a line reader over a given stream, with the given EOL style.
-    pub fn new(is: CNcbiIstream, eol_style: EEOLStyle) -> Self {
-        CStreamLineReader { m_Stream: is, m_Line: string::new(), m_LineNumber: 0, m_UngetLine: false, m_AutoEOL: eol_style == eEOL_unknown, m_EOLStyle: eol_style }
+    pub fn new(is: impl Into<CNcbiIstreamRef>, eol_style: EEOLStyle) -> Self {
+        CStreamLineReader { m_Stream: is.into(), m_Line: string::new(), m_LineNumber: 0, m_UngetLine: false, m_AutoEOL: eol_style == eEOL_unknown, m_EOLStyle: eol_style }
     }
 
     fn x_advance_eol_unknown(&mut self) -> EEOLStyle {

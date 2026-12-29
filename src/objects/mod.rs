@@ -15,6 +15,8 @@ pub mod seqset;
 pub mod blastdb;
 pub mod scoremat;
 pub mod blast;
+pub mod blastxml;
+pub mod blastxml2;
 
 pub use general::*;
 pub use biblio::*;
@@ -32,6 +34,7 @@ pub use seqset::*;
 pub use blastdb::*;
 pub use scoremat::*;
 pub use blast::*;
+pub use blastxml::*;
 
 /// Sequence positions and lengths.
 pub type TSeqPos = u32;

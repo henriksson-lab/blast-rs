@@ -1,7 +1,6 @@
 //! algo/blast/api/split_query (`split_query.hpp`, `split_query_cxx.cpp`): splitting of queries into chunks.
 //!
 //! Left out: `operator<<`, which only prints traces of debug builds.
-use super::blast_aux::*;
 use super::blast_options::CBlastOptions;
 use super::blast_setup::{blast_setup_get_strand, get_number_of_contexts};
 use super::local_blast::split_query_get_chunk_size;

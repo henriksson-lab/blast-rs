@@ -22,8 +22,17 @@ use crate::algo::blast::core::blast_util::*;
 use crate::algo::blast::core::gencode_singleton::*;
 use crate::algo::blast::core::lookup_wrap::*;
 use crate::algo::blast::core::ncbi_std::INT1_MAX;
+use crate::corelib::ncbidiag::{CDiagHandler, SDiagMessage, get_diag_handler};
 use crate::corelib::ncbiexpt::CException;
+use crate::corelib::ncbiobj::deref;
+use crate::objmgr::object_manager::CObjectManager;
+use crate::objmgr::scope::CScope;
+use crate::objmgr::seq_map::CSeqMap;
+use crate::objmgr::seq_map_ci::SSeqMapSelector;
+use crate::corelib::ncbistr::NStr;
 use crate::corelib::string;
+use crate::objects::blast::CBlast4_error;
+use crate::objects::seq::*;
 use crate::objects::seq::seqlocinfo::*;
 use crate::objects::seq::seqport_util::CSeqportUtil;
 use crate::objects::seq::{CSeq_data, CSeq_data_E_Choice};
@@ -34,6 +43,7 @@ use crate::{NCBI_THROW, STR};
 use core::cell::Cell;
 use core::ffi::{CStr, c_char};
 use core::ptr::null_mut;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
 /// Declares class to handle deallocating of the structure using the appropriate function
@@ -522,4 +532,77 @@ pub fn is_local_id(seqid: Option<&CSeq_id>) -> bool {
     let Some(seqid) = seqid else { return false };
     let id_info = seqid.identify(CSeq_id::fParse_AnyRaw | CSeq_id::fParse_AnyLocal);
     matches!(seqid, CSeq_id::e_Local(_)) || id_info == CSeq_id::eAcc_local || id_info == CSeq_id::eAcc_general
+}
+
+/// Load sequence data to scope for the ranges of the sequences. A range with from > to is on the minus strand.
+pub fn load_sequences_to_scope(ids: &[CSeq_id], ranges: &[TSeqRange], scope: &CScope) -> Result<(), CException> {
+    let bhs = scope.get_bioseq_handles(ids)?;
+    // Per Eugene Vasilchenko's suggestion, via email on 6/8/10:
+    // "With the current API you can make artificial delta sequence referencing several other sequences and use its CSeqMap to
+    // load them all in one call. There is no straightforward way to do this"
+    let mut delta = Vec::new();
+    for (it, range) in bhs.iter().zip(ranges) {
+        let it = deref(it.as_ref())?;
+        let id = it.get_access_seq_id_handle()?;
+        let (from, to) = if range.get_from() > range.get_to_open() {
+            let length = it.get_bioseq_length()?;
+            (length.wrapping_sub(range.get_from()), length.wrapping_sub(range.get_to()))
+        } else {
+            (range.get_from(), range.get_to())
+        };
+        delta.push(CDelta_seq::e_Loc(CSeq_loc::e_Int(CSeq_interval { from, to, id, ..Default::default() })));
+    }
+    let top_seq = CBioseq {
+        inst: CSeq_inst { repr: CSeq_inst::eRepr_virtual, mol: CSeq_inst::eMol_not_set, ext: Some(CSeq_ext::e_Delta(CDelta_ext(delta))), ..Default::default() },
+        ..Default::default()
+    };
+    let top_bh = scope.add_bioseq(&Arc::new(top_seq), CObjectManager::kPriority_Default)?;
+
+    // prepare selector
+    let mut sel = SSeqMapSelector::with_flags(CSeqMap::fFindAnyLeaf, usize::MAX);
+    sel.set_link_used_tse(true);
+    // and get all sequence data of the ranges
+    top_bh.get_seq_map()?.can_resolve_range_sel(Some(scope), &sel);
+    Ok(())
+}
+
+/// Posts messages to the handler there was, and keeps them for the archive format.
+pub struct CBlastAppDiagHandler {
+    m_handler: Arc<dyn CDiagHandler>,
+    m_messages: Mutex<Vec<CBlast4_error>>,
+    m_save: AtomicBool,
+}
+
+impl CBlastAppDiagHandler {
+    /// Takes the present handler. The programs do this before they open a log file, so their messages still go to stderr.
+    pub fn new() -> Arc<Self> {
+        Arc::new(CBlastAppDiagHandler { m_handler: get_diag_handler(), m_messages: Mutex::default(), m_save: AtomicBool::new(true) })
+    }
+
+    /// Reset message buffer, erase all saved message
+    pub fn reset_messages(&self) {
+        self.m_messages.lock().unwrap().clear();
+    }
+
+    /// Call to turn off saving diag message, discard all saved message
+    pub fn do_not_save_messages(&self) {
+        self.m_save.store(false, Relaxed);
+        self.reset_messages();
+    }
+
+    /// Return list of saved diag messages
+    pub fn get_messages(&self) -> Vec<CBlast4_error> {
+        self.m_messages.lock().unwrap().clone()
+    }
+}
+
+impl CDiagHandler for CBlastAppDiagHandler {
+    /// Save and post diag message
+    fn post(&self, mess: &SDiagMessage) {
+        self.m_handler.post(mess);
+        if self.m_save.load(Relaxed) {
+            let d = CBlast4_error { message: Some(NStr::sanitize(&mess.write())), code: mess.m_Severity, ..Default::default() };
+            self.m_messages.lock().unwrap().push(d);
+        }
+    }
 }

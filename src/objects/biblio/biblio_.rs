@@ -6,7 +6,7 @@ use crate::serial::*;
 use crate::{ASN_ALIAS, ASN_CHOICE, ASN_CLASS, ASN_ENUM};
 
 ASN_CHOICE! {
-    CArticleId, CArticleId_E_Choice, "ArticleId" {
+    CArticleId, CArticleId_E_Choice, "ArticleId" of "NCBI-Biblio" {
         e_Pubmed "pubmed": CPubMedId => Obj,
         e_Medline "medline": CMedlineUID => Obj,
         e_Doi "doi": CDOI => Obj,
@@ -18,21 +18,21 @@ ASN_CHOICE! {
     }
 }
 
-ASN_ALIAS! { CPubMedId, "PubMedId", TEntrezId => Int }
+ASN_ALIAS! { CPubMedId, "PubMedId" of "NCBI-Biblio", TEntrezId => Int }
 
-ASN_ALIAS! { CMedlineUID, "MedlineUID", TEntrezId => Int }
+ASN_ALIAS! { CMedlineUID, "MedlineUID" of "NCBI-Biblio", TEntrezId => Int }
 
-ASN_ALIAS! { CDOI, "DOI", string => Visible }
+ASN_ALIAS! { CDOI, "DOI" of "NCBI-Biblio", string => Visible }
 
-ASN_ALIAS! { CPII, "PII", string => Visible }
+ASN_ALIAS! { CPII, "PII" of "NCBI-Biblio", string => Visible }
 
-ASN_ALIAS! { CPmcID, "PmcID", TEntrezId => Int }
+ASN_ALIAS! { CPmcID, "PmcID" of "NCBI-Biblio", TEntrezId => Int }
 
-ASN_ALIAS! { CPmcPid, "PmcPid", string => Visible }
+ASN_ALIAS! { CPmcPid, "PmcPid" of "NCBI-Biblio", string => Visible }
 
-ASN_ALIAS! { CPmPid, "PmPid", string => Visible }
+ASN_ALIAS! { CPmPid, "PmPid" of "NCBI-Biblio", string => Visible }
 
-ASN_ALIAS! { CArticleIdSet, "ArticleIdSet", Vec<CArticleId> => SetOf<Obj> }
+ASN_ALIAS! { CArticleIdSet, "ArticleIdSet" of "NCBI-Biblio", Vec<CArticleId> => SetOf<Obj> }
 
 ASN_ENUM! {
     EPubStatus, PubStatus_values, "PubStatus", true {
@@ -53,13 +53,13 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CPubStatusDate, "PubStatusDate", false {
+    CPubStatusDate, "PubStatusDate" of "NCBI-Biblio", false {
         [req] pubstatus "pubstatus": EPubStatus => EnumOf<PubStatus_values>,
         [req] date "date": CDate => Obj,
     }
 }
 
-ASN_ALIAS! { CPubStatusDateSet, "PubStatusDateSet", Vec<CPubStatusDate> => SetOf<Obj> }
+ASN_ALIAS! { CPubStatusDateSet, "PubStatusDateSet" of "NCBI-Biblio", Vec<CPubStatusDate> => SetOf<Obj> }
 
 ASN_CHOICE! {
     CCit_art_C_From, CCit_art_C_From_E_Choice, "" {
@@ -70,7 +70,7 @@ ASN_CHOICE! {
 }
 
 ASN_CLASS! {
-    CCit_art, "Cit-art", false {
+    CCit_art, "Cit-art" of "NCBI-Biblio", false {
         [opt] title "title": CTitle => Obj,
         [opt] authors "authors": CAuth_list => Obj,
         [req] from "from": CCit_art_C_From => Obj,
@@ -79,14 +79,14 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CCit_jour, "Cit-jour", false {
+    CCit_jour, "Cit-jour" of "NCBI-Biblio", false {
         [req] title "title": CTitle => Obj,
         [req] imp "imp": CImprint => Obj,
     }
 }
 
 ASN_CLASS! {
-    CCit_book, "Cit-book", false {
+    CCit_book, "Cit-book" of "NCBI-Biblio", false {
         [req] title "title": CTitle => Obj,
         [opt] coll "coll": CTitle => Obj,
         [req] authors "authors": CAuth_list => Obj,
@@ -95,14 +95,14 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CCit_proc, "Cit-proc", false {
+    CCit_proc, "Cit-proc" of "NCBI-Biblio", false {
         [req] book "book": CCit_book => Obj,
         [req] meet "meet": CMeeting => Obj,
     }
 }
 
 ASN_CLASS! {
-    CCit_pat, "Cit-pat", false {
+    CCit_pat, "Cit-pat" of "NCBI-Biblio", false {
         [req] title "title": string => Visible,
         [req] authors "authors": CAuth_list => Obj,
         [req] country "country": string => Visible,
@@ -120,7 +120,7 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CPatent_priority, "Patent-priority", false {
+    CPatent_priority, "Patent-priority" of "NCBI-Biblio", false {
         [req] country "country": string => Visible,
         [req] number "number": string => Visible,
         [req] date "date": CDate => Obj,
@@ -135,7 +135,7 @@ ASN_CHOICE! {
 }
 
 ASN_CLASS! {
-    CId_pat, "Id-pat", false {
+    CId_pat, "Id-pat" of "NCBI-Biblio", false {
         [req] country "country": string => Visible,
         [req] id "id": CId_pat_C_Id => Obj,
         [opt] doc_type "doc-type": string => Visible,
@@ -151,7 +151,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CCit_let, "Cit-let", false {
+    CCit_let, "Cit-let" of "NCBI-Biblio", false {
         [req] cit "cit": CCit_book => Obj,
         [opt] man_id "man-id": string => Visible,
         [opt] type_ "type": CCit_let_EType => EnumOf<CCit_let_Type_values>,
@@ -169,7 +169,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CCit_sub, "Cit-sub", false {
+    CCit_sub, "Cit-sub" of "NCBI-Biblio", false {
         [req] authors "authors": CAuth_list => Obj,
         [opt] imp "imp": CImprint => Obj,
         [opt] medium "medium": CCit_sub_EMedium => EnumOf<CCit_sub_Medium_values>,
@@ -179,7 +179,7 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CCit_gen, "Cit-gen", false {
+    CCit_gen, "Cit-gen" of "NCBI-Biblio", false {
         [opt] cit "cit": string => Visible,
         [opt] authors "authors": CAuth_list => Obj,
         [opt] muid "muid": TEntrezId => Int,
@@ -203,7 +203,7 @@ ASN_CHOICE! {
 }
 
 ASN_CLASS! {
-    CAuth_list, "Auth-list", false {
+    CAuth_list, "Auth-list" of "NCBI-Biblio", false {
         [req] names "names": CAuth_list_C_Names => Obj,
         [opt] affil "affil": CAffil => Obj,
     }
@@ -226,7 +226,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CAuthor, "Author", false {
+    CAuthor, "Author" of "NCBI-Biblio", false {
         [req] name "name": CPerson_id => Obj,
         [opt] level "level": CAuthor_ELevel => EnumOf<CAuthor_Level_values>,
         [opt] role "role": CAuthor_ERole => EnumOf<CAuthor_Role_values>,
@@ -251,7 +251,7 @@ ASN_CLASS! {
 }
 
 ASN_CHOICE! {
-    CAffil, CAffil_E_Choice, "Affil" {
+    CAffil, CAffil_E_Choice, "Affil" of "NCBI-Biblio" {
         e_Str "str": string => Visible,
         e_Std "std": CAffil_C_Std => Obj,
     }
@@ -272,7 +272,7 @@ ASN_CHOICE! {
     }
 }
 
-ASN_ALIAS! { CTitle, "Title", Vec<CTitle_C_E> => SetOf<Obj> }
+ASN_ALIAS! { CTitle, "Title" of "NCBI-Biblio", Vec<CTitle_C_E> => SetOf<Obj> }
 
 ASN_ENUM! {
     CImprint_EPrepub, CImprint_Prepub_values, "", false in CImprint {
@@ -283,7 +283,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CImprint, "Imprint", false {
+    CImprint, "Imprint" of "NCBI-Biblio", false {
         [req] date "date": CDate => Obj,
         [opt] volume "volume": string => Visible,
         [opt] issue "issue": string => Visible,
@@ -311,14 +311,14 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CCitRetract, "CitRetract", false {
+    CCitRetract, "CitRetract" of "NCBI-Biblio", false {
         [req] type_ "type": CCitRetract_EType => EnumOf<CCitRetract_Type_values>,
         [opt] exp "exp": string => Visible,
     }
 }
 
 ASN_CLASS! {
-    CMeeting, "Meeting", false {
+    CMeeting, "Meeting" of "NCBI-Biblio", false {
         [req] number "number": string => Visible,
         [req] date "date": CDate => Obj,
         [opt] place "place": CAffil => Obj,

@@ -36,7 +36,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CBioseq_set, "Bioseq-set", false {
+    CBioseq_set, "Bioseq-set" of "NCBI-Seqset", false {
         [opt] id "id": CObject_id => Obj,
         [opt] coll "coll": CDbtag => Obj,
         [opt] level "level": i32 => Int,
@@ -50,7 +50,7 @@ ASN_CLASS! {
 }
 
 ASN_CHOICE! {
-    CSeq_entry, CSeq_entry_E_Choice, "Seq-entry" {
+    CSeq_entry, CSeq_entry_E_Choice, "Seq-entry" of "NCBI-Seqset" {
         e_Seq "seq": CBioseq => Obj,
         e_Set "set": CBioseq_set => Obj,
     }

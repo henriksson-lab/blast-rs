@@ -2,8 +2,9 @@
 use super::ncbidiag::*;
 use super::ncbiexpt::CException;
 use super::ncbistr::NStr;
+use super::ncbistre::{CNcbiIstream, CNcbiOstream};
 use super::string;
-use crate::NCBI_THROW;
+use crate::{NCBI_THROW, STR};
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::{CString, OsStr};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -166,6 +167,17 @@ impl CDirEntry {
 pub struct CDir;
 
 impl CDir {
+    /// Get temporary directory.
+    pub fn get_tmp_dir() -> string {
+        std::env::var_os("TMPDIR").map_or_else(|| b"/var/tmp/".to_vec(), |tmpdir| tmpdir.as_bytes().to_vec())
+    }
+
+    /// Get application specific temporary directory: the parameter [NCBI] TmpDir, or `get_tmp_dir`.
+    pub fn get_app_tmp_dir() -> string {
+        let tmp = super::ncbi_param::get_env(b"NCBI_CONFIG__NCBI__TmpDir");
+        if !tmp.is_empty() { tmp } else { CDir::get_tmp_dir() }
+    }
+
     /// Empty if there is none.
     pub fn get_cwd() -> string {
         std::env::current_dir().map(|p| p.into_os_string().into_vec()).unwrap_or_default()
@@ -373,6 +385,132 @@ impl Drop for CMemoryFile {
         self.m_segments.clear();
         if self.m_h_map != kInvalidHandle {
             unsafe { libc::close(self.m_h_map) };
+        }
+    }
+}
+
+/// `CFileIO::CreateTemporary(dir, prefix, eDoNotRemove)` and `Close`: creates an empty file and returns its path.
+fn s_create_temporary(dir: &string, prefix: &[u8]) -> Result<string, CException> {
+    static s_Count: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+    let mut x_dir = dir.clone();
+    if x_dir.is_empty() {
+        // Get application specific temporary directory name
+        x_dir = CDir::get_app_tmp_dir();
+    }
+    if !x_dir.is_empty() {
+        x_dir = CDirEntry::add_trailing_path_separator(&x_dir);
+    }
+    let tid = unsafe { libc::pthread_self() } as u32;
+    let count = s_Count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let x_prefix = STR!(prefix, std::process::id().to_string(), count.to_string(), tid.to_string());
+    let pattern = STR!(x_dir, x_prefix, "XXXXXX");
+    if pattern.len() > libc::PATH_MAX as usize {
+        NCBI_THROW!(CFileException, eFileIO, STR!("Pattern too long '", pattern, "'"));
+    }
+    let mut pathname = pattern.clone();
+    pathname.push(0);
+    let handle = unsafe { libc::mkstemp(pathname.as_mut_ptr().cast()) };
+    if handle == -1 {
+        NCBI_THROW!(CFileException, eFileIO, STR!("mkstemp() failed for '", pattern, "': ", s_strerror()));
+    }
+    unsafe { libc::close(handle) };
+    pathname.pop();
+    Ok(pathname)
+}
+
+/// What to do if a file already exists, or a stream is already open
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum EIfExists {
+    /// You can make call of AsInputFile/AsOutputFile only once, on each following call throws CFileException exception.
+    eIfExists_Throw,
+    /// Delete previous stream and return reference to new object.
+    eIfExists_Reset,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ERemoveMode {
+    /// Remove file on destruction
+    eRemove,
+    /// Do not remove file on destruction
+    eNoRemove,
+}
+
+/// A stream whose file couldn't be opened
+struct SNoFile;
+impl std::io::Read for SNoFile {
+    fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+        Err(std::io::ErrorKind::NotFound.into())
+    }
+}
+impl std::io::Write for SNoFile {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        Err(std::io::ErrorKind::NotFound.into())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::NotFound.into())
+    }
+}
+
+/// Define class to generate temporary file name, and stream classes that use it. The input stream belongs to the caller.
+pub struct CTmpFile {
+    m_FileName: string,
+    m_RemoveOnDestruction: ERemoveMode,
+    m_InFile: bool,
+    m_OutFile: Option<CNcbiOstream>,
+}
+
+impl CTmpFile {
+    /// Generate temporary file with unique name.
+    pub fn new(remove_file: ERemoveMode) -> Result<Self, CException> {
+        let file_name = s_create_temporary(&string::new(), b"")?;
+        if file_name.is_empty() {
+            NCBI_THROW!(CFileException, eTmpFile, "Cannot generate temporary file name");
+        }
+        Ok(Self::from_name(&file_name, remove_file))
+    }
+
+    /// Use given file name for the temporary file.
+    pub fn from_name(file_name: &string, remove_file: ERemoveMode) -> Self {
+        CTmpFile { m_FileName: file_name.clone(), m_RemoveOnDestruction: remove_file, m_InFile: false, m_OutFile: None }
+    }
+
+    /// Return used file name
+    pub fn get_file_name(&self) -> &string {
+        &self.m_FileName
+    }
+
+    /// Create I/O stream on the base of our file.
+    pub fn as_input_file(&mut self, if_exists: EIfExists) -> Result<CNcbiIstream, CException> {
+        if self.m_InFile && if_exists == EIfExists::eIfExists_Throw {
+            NCBI_THROW!(CFileException, eTmpFile, "AsInputFile() is already called");
+        }
+        self.m_InFile = true;
+        Ok(match std::fs::File::open(std::ffi::OsStr::from_bytes(&self.m_FileName)) {
+            Ok(f) => CNcbiIstream::from_file(f),
+            Err(_) => CNcbiIstream::new(Box::new(SNoFile)),
+        })
+    }
+
+    pub fn as_output_file(&mut self, if_exists: EIfExists) -> Result<CNcbiOstream, CException> {
+        if self.m_OutFile.is_some() && if_exists == EIfExists::eIfExists_Throw {
+            NCBI_THROW!(CFileException, eTmpFile, "AsOutputFile() is already called");
+        }
+        let out = match std::fs::File::create(std::ffi::OsStr::from_bytes(&self.m_FileName)) {
+            Ok(f) => CNcbiOstream::new(Box::new(f)),
+            Err(_) => CNcbiOstream::new(Box::new(SNoFile)),
+        };
+        self.m_OutFile = Some(out.clone());
+        Ok(out)
+    }
+}
+
+impl Drop for CTmpFile {
+    fn drop(&mut self) {
+        if let Some(out) = self.m_OutFile.take() {
+            out.flush();
+        }
+        if self.m_RemoveOnDestruction == ERemoveMode::eRemove {
+            let _ = std::fs::remove_file(std::ffi::OsStr::from_bytes(&self.m_FileName));
         }
     }
 }

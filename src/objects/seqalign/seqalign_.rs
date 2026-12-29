@@ -5,7 +5,7 @@ use crate::objects::*;
 use crate::serial::*;
 use crate::{ASN_ALIAS, ASN_CHOICE, ASN_CLASS, ASN_ENUM};
 
-ASN_ALIAS! { CSeq_align_set, "Seq-align-set", Vec<CSeq_align> => SetOf<Obj> }
+ASN_ALIAS! { CSeq_align_set, "Seq-align-set" of "NCBI-Seqalign", Vec<CSeq_align> => SetOf<Obj> }
 
 ASN_ENUM! {
     CSeq_align_EType, CSeq_align_Type_values, "", false in CSeq_align {
@@ -31,7 +31,7 @@ ASN_CHOICE! {
 }
 
 ASN_CLASS! {
-    CSeq_align, "Seq-align", false {
+    CSeq_align, "Seq-align" of "NCBI-Seqalign", false {
         [req] type_ "type": CSeq_align_EType => EnumOf<CSeq_align_Type_values>,
         [opt] dim "dim": i32 => Int,
         [opt] score "score": Vec<CScore> => SetOf<Obj>,
@@ -43,7 +43,7 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CDense_diag, "Dense-diag", false {
+    CDense_diag, "Dense-diag" of "NCBI-Seqalign", false {
         [def(get_dim 2)] dim "dim": i32 => Int,
         [req] ids "ids": Vec<CSeq_id> => SeqOf<Obj>,
         [req] starts "starts": Vec<TSeqPos> => SeqOf<Int>,
@@ -54,7 +54,7 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CDense_seg, "Dense-seg", false {
+    CDense_seg, "Dense-seg" of "NCBI-Seqalign", false {
         [def(get_dim 2)] dim "dim": i32 => Int,
         [req] numseg "numseg": i32 => Int,
         [req] ids "ids": Vec<CSeq_id> => SeqOf<Obj>,
@@ -62,11 +62,12 @@ ASN_CLASS! {
         [req] lens "lens": Vec<TSeqPos> => SeqOf<Int>,
         [opt] strands "strands": Vec<ENa_strand> => SeqOf<EnumOf<Na_strand_values>>,
         [opt] scores "scores": Vec<CScore> => SeqOf<Obj>,
+        + widths: Option<Vec<i32>>,
     }
 }
 
 ASN_CLASS! {
-    CPacked_seg, "Packed-seg", false {
+    CPacked_seg, "Packed-seg" of "NCBI-Seqalign", false {
         [def(get_dim 2)] dim "dim": i32 => Int,
         [req] numseg "numseg": i32 => Int,
         [req] ids "ids": Vec<CSeq_id> => SeqOf<Obj>,
@@ -79,7 +80,7 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CStd_seg, "Std-seg", false {
+    CStd_seg, "Std-seg" of "NCBI-Seqalign", false {
         [def(get_dim 2)] dim "dim": i32 => Int,
         [opt] ids "ids": Vec<CSeq_id> => SeqOf<Obj>,
         [req] loc "loc": Vec<CSeq_loc> => SeqOf<Obj>,
@@ -95,7 +96,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CSpliced_seg, "Spliced-seg", false {
+    CSpliced_seg, "Spliced-seg" of "NCBI-Seqalign", false {
         [opt] product_id "product-id": CSeq_id => Obj,
         [opt] genomic_id "genomic-id": CSeq_id => Obj,
         [opt] product_strand "product-strand": ENa_strand => EnumOf<Na_strand_values>,
@@ -109,14 +110,14 @@ ASN_CLASS! {
 }
 
 ASN_CHOICE! {
-    CSpliced_seg_modifier, CSpliced_seg_modifier_E_Choice, "Spliced-seg-modifier" {
+    CSpliced_seg_modifier, CSpliced_seg_modifier_E_Choice, "Spliced-seg-modifier" of "NCBI-Seqalign" {
         e_Start_codon_found "start-codon-found": bool => Bool,
         e_Stop_codon_found "stop-codon-found": bool => Bool,
     }
 }
 
 ASN_CLASS! {
-    CSpliced_exon, "Spliced-exon", false {
+    CSpliced_exon, "Spliced-exon" of "NCBI-Seqalign", false {
         [req] product_start "product-start": CProduct_pos => Obj,
         [req] product_end "product-end": CProduct_pos => Obj,
         [req] genomic_start "genomic-start": TSeqPos => Int,
@@ -135,21 +136,21 @@ ASN_CLASS! {
 }
 
 ASN_CHOICE! {
-    CProduct_pos, CProduct_pos_E_Choice, "Product-pos" {
+    CProduct_pos, CProduct_pos_E_Choice, "Product-pos" of "NCBI-Seqalign" {
         e_Nucpos "nucpos": TSeqPos => Int,
         e_Protpos "protpos": CProt_pos => Obj,
     }
 }
 
 ASN_CLASS! {
-    CProt_pos, "Prot-pos", false {
+    CProt_pos, "Prot-pos" of "NCBI-Seqalign", false {
         [req] amin "amin": TSeqPos => Int,
         [def(get_frame 0)] frame "frame": TSeqPos => Int,
     }
 }
 
 ASN_CHOICE! {
-    CSpliced_exon_chunk, CSpliced_exon_chunk_E_Choice, "Spliced-exon-chunk" {
+    CSpliced_exon_chunk, CSpliced_exon_chunk_E_Choice, "Spliced-exon-chunk" of "NCBI-Seqalign" {
         e_Match "match": TSeqPos => Int,
         e_Mismatch "mismatch": TSeqPos => Int,
         e_Diag "diag": TSeqPos => Int,
@@ -159,13 +160,13 @@ ASN_CHOICE! {
 }
 
 ASN_CLASS! {
-    CSplice_site, "Splice-site", false {
+    CSplice_site, "Splice-site" of "NCBI-Seqalign", false {
         [req] bases "bases": string => Visible,
     }
 }
 
 ASN_CLASS! {
-    CSparse_seg, "Sparse-seg", false {
+    CSparse_seg, "Sparse-seg" of "NCBI-Seqalign", false {
         [opt] master_id "master-id": CSeq_id => Obj,
         [req] rows "rows": Vec<CSparse_align> => SetOf<Obj>,
         [opt] row_scores "row-scores": Vec<CScore> => SetOf<Obj>,
@@ -174,7 +175,7 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CSparse_align, "Sparse-align", false {
+    CSparse_align, "Sparse-align" of "NCBI-Seqalign", false {
         [req] first_id "first-id": CSeq_id => Obj,
         [req] second_id "second-id": CSeq_id => Obj,
         [req] numseg "numseg": i32 => Int,
@@ -187,7 +188,7 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CSparse_seg_ext, "Sparse-seg-ext", false {
+    CSparse_seg_ext, "Sparse-seg-ext" of "NCBI-Seqalign", false {
         [req] index "index": i32 => Int,
     }
 }
@@ -200,10 +201,10 @@ ASN_CHOICE! {
 }
 
 ASN_CLASS! {
-    CScore, "Score", false {
+    CScore, "Score" of "NCBI-Seqalign", false {
         [opt] id "id": CObject_id => Obj,
         [req] value "value": CScore_C_Value => Obj,
     }
 }
 
-ASN_ALIAS! { CScore_set, "Score-set", Vec<CScore> => SetOf<Obj> }
+ASN_ALIAS! { CScore_set, "Score-set" of "NCBI-Seqalign", Vec<CScore> => SetOf<Obj> }

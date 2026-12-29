@@ -10,22 +10,22 @@ const KInitialBufferSize: usize = 4096;
 
 /// Where lines are broken depends on what is still in the buffer, so its borders are kept,
 /// although all output stays in memory.
-struct COStreamBuffer {
-    m_output: Vec<u8>,
+pub(super) struct COStreamBuffer {
+    pub(super) m_output: Vec<u8>,
     /// Start of the buffer in `m_output`.
     m_buffer: usize,
     m_buffer_size: usize,
-    m_indent_level: usize,
+    pub(super) m_indent_level: usize,
     m_line_length: usize,
-    m_back_limit: usize,
+    pub(super) m_back_limit: usize,
 }
 
 impl COStreamBuffer {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         COStreamBuffer { m_output: Vec::new(), m_buffer: 0, m_buffer_size: KInitialBufferSize, m_indent_level: 0, m_line_length: 0, m_back_limit: 0 }
     }
 
-    fn flush_buffer(&mut self, full_buffer: bool) {
+    pub(super) fn flush_buffer(&mut self, full_buffer: bool) {
         let used = self.m_output.len() - self.m_buffer;
         if full_buffer {
             self.m_buffer += used;
@@ -51,13 +51,13 @@ impl COStreamBuffer {
     }
 
     #[inline]
-    fn put_char(&mut self, c: u8) {
+    pub(super) fn put_char(&mut self, c: u8) {
         self.reserve(1);
         self.m_line_length += 1;
         self.m_output.push(c);
     }
 
-    fn put_string(&mut self, s: &[u8]) {
+    pub(super) fn put_string(&mut self, s: &[u8]) {
         if s.len() < 1024 {
             self.reserve(s.len());
             self.m_line_length += s.len();
@@ -81,16 +81,39 @@ impl COStreamBuffer {
         }
     }
 
-    fn put_eol(&mut self, indent: bool) {
+    pub(super) fn put_eol(&mut self, indent: bool) {
         self.reserve(1);
         self.m_output.push(b'\n');
         self.m_line_length = 0;
         if indent {
-            let count = self.m_indent_level;
-            self.reserve(count);
-            self.m_line_length += count;
-            self.m_output.resize(self.m_output.len() + count, b' ');
+            self.put_indent();
         }
+    }
+
+    pub(super) fn put_indent(&mut self) {
+        let count = self.m_indent_level;
+        self.reserve(count);
+        self.m_line_length += count;
+        self.m_output.resize(self.m_output.len() + count, b' ');
+    }
+
+    pub(super) fn inc_indent_level(&mut self) {
+        self.m_indent_level += 2;
+    }
+
+    pub(super) fn dec_indent_level(&mut self) {
+        self.m_indent_level -= 2;
+    }
+
+    /// Takes back the last character, which is `c`.
+    pub(super) fn back_char(&mut self, c: u8) {
+        let last = self.m_output.pop();
+        debug_assert!(last == Some(c));
+    }
+
+    /// `GetLine()`
+    pub(super) fn get_line(&self) -> usize {
+        1 + self.m_output.iter().filter(|&&c| c == b'\n').count()
     }
 
     fn put_eol_at_word_end(&mut self, line_length: usize) {
@@ -238,11 +261,11 @@ impl CObjectOStreamAsn {
 }
 
 impl CObjectOStream for CObjectOStreamAsn {
-    fn begin_class(&mut self, _random_order: bool) {
+    fn begin_class(&mut self, _name: &'static str, _random_order: bool) {
         self.start_block();
     }
 
-    fn begin_class_member(&mut self, name: &'static str, _index: usize) {
+    fn begin_class_member(&mut self, name: &'static str, _index: usize, _member_type: &CTypeInfo) {
         self.next_element();
         self.write_name(name);
     }
@@ -253,7 +276,7 @@ impl CObjectOStream for CObjectOStreamAsn {
         self.end_block();
     }
 
-    fn begin_choice_variant(&mut self, name: &'static str, _index: usize) {
+    fn begin_choice_variant(&mut self, name: &'static str, _index: usize, _variant_type: &CTypeInfo) {
         self.m_block_start = false;
         self.write_name(name);
     }
@@ -266,7 +289,7 @@ impl CObjectOStream for CObjectOStreamAsn {
         self.start_block();
     }
 
-    fn begin_container_element(&mut self) {
+    fn begin_container_element(&mut self, _element_type: &CTypeInfo) {
         self.next_element();
     }
 
@@ -291,15 +314,18 @@ impl CObjectOStream for CObjectOStreamAsn {
         self.m_output.put_string(if v { b"TRUE" } else { b"FALSE" });
     }
 
-    fn write_double(&mut self, v: f64) {
+    fn write_double(&mut self, v: f64) -> Result<(), CException> {
         if v.is_nan() {
-            return self.m_output.put_string(b"NOT-A-NUMBER");
+            self.m_output.put_string(b"NOT-A-NUMBER");
+            return Ok(());
         }
         if v.is_infinite() {
-            return self.m_output.put_string(if v > 0. { b"PLUS-INFINITY" } else { b"MINUS-INFINITY" });
+            self.m_output.put_string(if v > 0. { b"PLUS-INFINITY" } else { b"MINUS-INFINITY" });
+            return Ok(());
         }
         if v == 0.0 {
-            return self.m_output.put_string(if v.is_sign_positive() { b"{ 0, 10, 0 }" } else { b"{ -0, 10, 0 }" });
+            self.m_output.put_string(if v.is_sign_positive() { b"{ 0, 10, 0 }" } else { b"{ -0, 10, 0 }" });
+            return Ok(());
         }
         let (digits, dec, sign) = NStr::double_to_string_ecvt(v, DBL_DIG);
         self.m_output.put_string(b"{ ");
@@ -310,18 +336,21 @@ impl CObjectOStream for CObjectOStreamAsn {
         self.m_output.put_string(b", 10, ");
         self.write_number((dec - (digits.len() as i32 - 1)) as i128);
         self.m_output.put_string(b" }");
+        Ok(())
     }
 
     fn write_null(&mut self) {
         self.m_output.put_string(b"NULL");
     }
 
-    fn write_string(&mut self, v: &string, t: EStringType) {
+    fn write_string(&mut self, v: &string, t: EStringType) -> Result<(), CException> {
         self.write_string_data(v, if t == eStringTypeUTF8 { eFNP_Allow } else { self.m_fix_method });
+        Ok(())
     }
 
-    fn write_string_store(&mut self, v: &string) {
+    fn write_string_store(&mut self, v: &string) -> Result<(), CException> {
         self.write_string_data(v, self.m_fix_method);
+        Ok(())
     }
 
     fn write_byte_block(&mut self, v: &[u8]) {

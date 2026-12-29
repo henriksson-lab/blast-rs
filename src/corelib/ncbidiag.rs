@@ -3,6 +3,7 @@
 //! Left out: the "new" log format, traces, filters, message collection and limits.
 use super::ncbiexpt::CException;
 use super::string;
+use std::cell::RefCell;
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
@@ -18,8 +19,12 @@ const sm_SeverityName: [&str; 6] = ["Info", "Warning", "Error", "Critical", "Fat
 
 /// `CDiagBuffer::sm_PostSeverity`; release builds start at Error.
 static sm_PostSeverity: AtomicI32 = AtomicI32::new(eDiag_Error);
-/// `CDiagBuffer::m_PrefixList`
-static m_PrefixList: Mutex<Vec<string>> = Mutex::new(Vec::new());
+thread_local! {
+    /// `CDiagBuffer::m_PrefixList`; each thread has its buffer
+    static m_PrefixList: RefCell<Vec<string>> = const { RefCell::new(Vec::new()) };
+    /// `CDiagBuffer::m_PostPrefix`
+    static m_PostPrefix: RefCell<string> = const { RefCell::new(string::new()) };
+}
 
 pub fn set_diag_post_level(post_sev: EDiagSev) -> EDiagSev {
     if m_FixedPostLevel.load(Relaxed) {
@@ -28,14 +33,28 @@ pub fn set_diag_post_level(post_sev: EDiagSev) -> EDiagSev {
     sm_PostSeverity.swap(post_sev, Relaxed)
 }
 
+/// The prefix of the messages of this thread, in place of all it had
+pub fn set_diag_post_prefix(prefix: &[u8]) {
+    m_PostPrefix.set(prefix.to_vec());
+    m_PrefixList.take();
+}
+
+/// `CDiagBuffer::UpdatePrefix`
+fn s_update_prefix() {
+    m_PostPrefix.set(m_PrefixList.with_borrow(|list| list.join(&b"::"[..])));
+}
+
 pub fn push_diag_post_prefix(prefix: &[u8]) {
     if !prefix.is_empty() {
-        m_PrefixList.lock().unwrap().push(prefix.to_vec());
+        m_PrefixList.with_borrow_mut(|list| list.push(prefix.to_vec()));
+        s_update_prefix();
     }
 }
 
 pub fn pop_diag_post_prefix() {
-    m_PrefixList.lock().unwrap().pop();
+    if m_PrefixList.with_borrow_mut(|list| list.pop()).is_some() {
+        s_update_prefix();
+    }
 }
 
 /// `SetDiagPostAllFlags(eDPF_Severity)`: messages have the severity only, no error code or prefix.
@@ -164,7 +183,7 @@ fn s_post(sev: EDiagSev, is_log: bool, err: (i32, i32), err_text: string, msg: &
     if sev < sm_PostSeverity.load(Relaxed) {
         return;
     }
-    let prefix = m_PrefixList.lock().unwrap().join(&b"::"[..]);
+    let prefix = m_PostPrefix.with_borrow(string::clone);
     let mess = SDiagMessage { m_Severity: sev, m_Text: msg.to_vec(), m_IsLog: is_log, m_ErrCode: err.0, m_ErrSubCode: err.1, m_ErrText: err_text, m_Prefix: prefix };
     get_diag_handler().post(&mess);
     if let Some(messages) = &mut *m_Messages.lock().unwrap() {

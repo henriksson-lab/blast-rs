@@ -5,10 +5,10 @@ use crate::objects::*;
 use crate::serial::*;
 use crate::{ASN_ALIAS, ASN_CHOICE, ASN_CLASS, ASN_ENUM};
 
-ASN_ALIAS! { CBlast_def_line_set, "Blast-def-line-set", Vec<CBlast_def_line> => SeqOf<Obj> }
+ASN_ALIAS! { CBlast_def_line_set, "Blast-def-line-set" of "NCBI-BlastDL", Vec<CBlast_def_line> => SeqOf<Obj> }
 
 ASN_CLASS! {
-    CBlast_def_line, "Blast-def-line", false {
+    CBlast_def_line, "Blast-def-line" of "NCBI-BlastDL", false {
         [opt] title "title": string => Visible,
         [req] seqid "seqid": Vec<CSeq_id> => SeqOf<Obj>,
         [opt] taxid "taxid": TTaxId => Int,
@@ -31,14 +31,14 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CBlast_mask_list, "Blast-mask-list", false {
+    CBlast_mask_list, "Blast-mask-list" of "NCBI-BlastDL", false {
         [req] masks "masks": Vec<CSeq_loc> => SeqOf<Obj>,
         [req] more "more": bool => Bool,
     }
 }
 
 ASN_CLASS! {
-    CBlast_db_mask_info, "Blast-db-mask-info", false {
+    CBlast_db_mask_info, "Blast-db-mask-info" of "NCBI-BlastDL", false {
         [req] algo_id "algo-id": i32 => Int,
         [req] algo_program "algo-program": EBlast_filter_program => EnumOf<Blast_filter_program_values>,
         [req] algo_options "algo-options": string => Visible,
@@ -47,7 +47,7 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CBlast_db_metadata, "Blast-db-metadata", false {
+    CBlast_db_metadata, "Blast-db-metadata" of "NCBI-BlastDL", false {
         [def(get_version b"1.2".to_vec())] version "version": string => Visible,
         [req] dbname "dbname": string => Visible,
         [req] dbtype "dbtype": string => Visible,

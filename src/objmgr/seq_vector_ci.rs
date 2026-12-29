@@ -430,6 +430,26 @@ impl CSeqVector_CI {
         self.get_pos() - self.m_Seg.get_position()
     }
 
+    /// skip current gap forward; returns number of skipped gap symbols; does nothing and returns 0 if current position is not in gap
+    pub fn skip_gap(&mut self) -> Result<TSeqPos, CException> {
+        if !self.is_in_gap() {
+            return Ok(0);
+        }
+        let skip = self.get_gap_size_forward();
+        self.set_pos(self.get_pos() + skip)?;
+        Ok(skip)
+    }
+
+    /// Get number of chars from current position to the current buffer end
+    pub fn get_buffer_size(&self) -> TSeqPos {
+        (self.m_CacheEnd - self.m_Cache) as TSeqPos
+    }
+
+    /// Get pointer to current char in the buffer
+    pub fn get_buffer_ptr(&self) -> &[u8] {
+        &self.m_CacheData[self.m_Cache..self.m_CacheEnd]
+    }
+
     /// true if there is zero-length gap before current position
     pub fn has_zero_gap_before(&self) -> Result<bool, CException> {
         if self.m_Cache != 0 {

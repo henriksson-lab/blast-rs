@@ -9,7 +9,7 @@ use crate::algo::blast::core::blast_query_info::{eFirstSegment, eLastSegment};
 use crate::corelib::ncbi_param::get_env;
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::ncbistr::{CTempString, NStr};
-use crate::corelib::ncbistre::CNcbiIstream;
+use crate::corelib::ncbistre::CNcbiIstreamRef;
 use crate::corelib::ncbiutil::find_best_choice;
 use crate::corelib::string;
 use crate::objects::*;
@@ -227,7 +227,7 @@ pub struct CBlastFastaInputSource {
 
 impl CBlastFastaInputSource {
     /// Constructor that reads from a stream
-    pub fn new(infile: CNcbiIstream, iconfig: &CBlastInputSourceConfig) -> Self {
+    pub fn new(infile: impl Into<CNcbiIstreamRef>, iconfig: &CBlastInputSourceConfig) -> Self {
         let reader = CStreamLineReader::new(infile, EEOLStyle::eEOL_unknown);
         Self::x_init(
             if iconfig.get_convert_gaps_to_ns() { Box::new(CStreamLineReaderConverter { m_Reader: reader, m_ConvLine: string::new() }) } else { Box::new(reader) },
@@ -442,7 +442,7 @@ fn s_set_seqdesc_user(entry: &mut CSeq_entry) -> &mut CUser_object {
 }
 
 impl CShortReadFastaInputSource {
-    pub fn new(infile: CNcbiIstream, format: EInputFormat, paired: bool) -> Result<Self, CException> {
+    pub fn new(infile: impl Into<CNcbiIstreamRef>, format: EInputFormat, paired: bool) -> Result<Self, CException> {
         let mut r = CShortReadFastaInputSource {
             m_BasesAdded: 0,
             m_LineReader: CStreamLineReader::new(infile, EEOLStyle::eEOL_unknown),
@@ -460,7 +460,7 @@ impl CShortReadFastaInputSource {
     }
 
     /// Constructor for reading sequences from two files for paired short reads
-    pub fn from_two_files(infile1: CNcbiIstream, infile2: CNcbiIstream, format: EInputFormat) -> Result<Self, CException> {
+    pub fn from_two_files(infile1: impl Into<CNcbiIstreamRef>, infile2: impl Into<CNcbiIstreamRef>, format: EInputFormat) -> Result<Self, CException> {
         if format == eFastc {
             NCBI_THROW!(CInputException, eInvalidInput, "FASTC format cannot be used with two input files");
         }

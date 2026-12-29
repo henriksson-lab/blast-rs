@@ -14,7 +14,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CMedline_entry, "Medline-entry", false {
+    CMedline_entry, "Medline-entry" of "NCBI-Medline", false {
         [opt] uid "uid": TEntrezId => Int,
         [req] em "em": CDate => Obj,
         [req] cit "cit": CCit_art => Obj,
@@ -32,7 +32,7 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CMedline_mesh, "Medline-mesh", false {
+    CMedline_mesh, "Medline-mesh" of "NCBI-Medline", false {
         [def(get_mp false)] mp "mp": bool => Bool,
         [req] term "term": string => Visible,
         [opt] qual "qual": Vec<CMedline_qual> => SetOf<Obj>,
@@ -40,7 +40,7 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CMedline_qual, "Medline-qual", false {
+    CMedline_qual, "Medline-qual" of "NCBI-Medline", false {
         [def(get_mp false)] mp "mp": bool => Bool,
         [req] subh "subh": string => Visible,
     }
@@ -55,7 +55,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CMedline_rn, "Medline-rn", false {
+    CMedline_rn, "Medline-rn" of "NCBI-Medline", false {
         [req] type_ "type": CMedline_rn_EType => EnumOf<CMedline_rn_Type_values>,
         [opt] cit "cit": string => Visible,
         [req] name "name": string => Visible,
@@ -82,7 +82,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CMedline_si, "Medline-si", false {
+    CMedline_si, "Medline-si" of "NCBI-Medline", false {
         [req] type_ "type": CMedline_si_EType => EnumOf<CMedline_si_Type_values>,
         [opt] cit "cit": string => Visible,
     }
@@ -97,7 +97,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CMedline_field, "Medline-field", false {
+    CMedline_field, "Medline-field" of "NCBI-Medline", false {
         [req] type_ "type": CMedline_field_EType => EnumOf<CMedline_field_Type_values>,
         [req] str "str": string => Visible,
         [opt] ids "ids": Vec<CDocRef> => SeqOf<Obj>,
@@ -113,7 +113,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CDocRef, "DocRef", false {
+    CDocRef, "DocRef" of "NCBI-Medline", false {
         [req] type_ "type": CDocRef_EType => EnumOf<CDocRef_Type_values>,
         [req] uid "uid": TEntrezId => Int,
     }

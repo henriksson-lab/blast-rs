@@ -1,0 +1,228 @@
+//! app/blast/tblastx_app: TBLASTX command line application
+#![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
+use blast_rs::algo::blast::api::blast_aux::CBlastAppDiagHandler;
+use blast_rs::algo::blast::api::blast_results::CSearchResultSet;
+use blast_rs::algo::blast::api::blast_usage_report::CBlastUsageReport;
+use blast_rs::algo::blast::api::blast_usage_report::EUsageParams;
+use blast_rs::algo::blast::api::local_blast::CLocalBlast;
+use blast_rs::algo::blast::api::objmgr_query_data::CObjMgr_QueryFactory;
+use blast_rs::algo::blast::api::psiblast_iteration::TSeqIds;
+use blast_rs::algo::blast::api::query_data::IQueryFactory;
+use blast_rs::algo::blast::api::version::blast_version_print;
+use blast_rs::algo::blast::blastinput::blast_args::*;
+use blast_rs::algo::blast::blastinput::blast_fasta_input::CBlastFastaInputSource;
+use blast_rs::algo::blast::blastinput::blast_input::CBlastInput;
+use blast_rs::algo::blast::blastinput::blast_input::CBlastInputSourceConfig;
+use blast_rs::algo::blast::blastinput::cmdline_flags::*;
+use blast_rs::algo::blast::format::blast_format::CBlastFormat;
+use blast_rs::algo::blast::format::blast_format::SCommonArgs;
+use blast_rs::algo::blast::format::blast_format::SSearchArgs;
+use blast_rs::algo::blast::format::blast_format::kNoIteration;
+use blast_rs::app::blast::blast_app_util::*;
+use blast_rs::corelib::ncbiapp::CAppSetup;
+use blast_rs::corelib::ncbiapp::CNcbiApplication;
+use blast_rs::corelib::ncbiapp::app_main;
+use blast_rs::corelib::ncbiapp::get_arguments;
+use blast_rs::corelib::ncbiargs::CArgDescriptions;
+use blast_rs::corelib::ncbiargs::CArgs;
+use blast_rs::corelib::ncbidiag::*;
+use blast_rs::corelib::ncbidiag::set_diag_handler;
+use blast_rs::corelib::ncbiexpt::CException;
+use blast_rs::corelib::string;
+use std::sync::Arc;
+use std::time::Instant;
+use blast_rs::algo::blast::blastinput::tblastx_args::CTblastxAppArgs;
+
+#[allow(non_camel_case_types)]
+struct CTblastxApp {
+    /// This application's command line args
+    m_CmdLineArgs: Option<CTblastxAppArgs>,
+    m_UsageReport: CBlastUsageReport,
+    m_StopWatch: Instant,
+}
+
+impl CTblastxApp {
+    fn new() -> Result<Self, CException> {
+        let mut app = CTblastxApp {
+            m_CmdLineArgs: None,
+            m_UsageReport: CBlastUsageReport::new()?,
+            m_StopWatch: Instant::now(),
+        };
+        if app.m_UsageReport.is_enabled() {
+            app.m_UsageReport.add_param(EUsageParams::eVersion, &blast_version_print());
+        }
+        Ok(app)
+    }
+
+    fn x_run(&mut self, args: &Arc<CArgs>) -> i32 {
+        let mut status = BLAST_EXIT_SUCCESS;
+        let cmd_line_args = self.m_CmdLineArgs.as_mut().expect("Init was called");
+        let usage_report = &mut self.m_UsageReport;
+        let bah = CBlastAppDiagHandler::new();
+        let mut run = || -> Result<Option<i32>, CException> {
+            // Allow the fasta reader to complain on invalid sequence input
+            set_diag_post_level(eDiag_Warning);
+            set_diag_post_prefix(b"tblastx");
+            set_diag_handler(bah.clone());
+
+            /*** Process the command line arguments ***/
+            let opts_hndl = if recover_search_strategy(args, cmd_line_args)? {
+                cmd_line_args.set_options_for_saved_strategy(args)?
+            } else {
+                cmd_line_args.set_options(args)?
+            };
+            let opt = opts_hndl.set_options();
+
+            let db_args = cmd_line_args.get_blast_database_args();
+            let db_args = db_args.borrow();
+            let (db_adapter, scope) = initialize_subject(&db_args, &opts_hndl, cmd_line_args.execute_remotely(), None)?;
+
+            // Get the query sequence(s)
+            let query_opts = cmd_line_args.get_query_options_args();
+            let query_opts = query_opts.borrow();
+            let dlconfig = initialize_query_data_loader_configuration(query_opts.query_is_protein(), &db_adapter)?;
+            let mut iconfig = CBlastInputSourceConfig::new(&dlconfig);
+            iconfig.set_strand(query_opts.get_strand());
+            iconfig.set_lowercase_mask(query_opts.use_lowercase_masks());
+            iconfig.set_believe_deflines(query_opts.get_parse_deflines());
+            iconfig.set_range(query_opts.get_range());
+            let mut input_stream = cmd_line_args.get_input_stream();
+            if is_istream_empty(&mut input_stream) {
+                err_post(eDiag_Warning, b"Query is Empty!");
+                return Ok(Some(BLAST_EXIT_SUCCESS));
+            }
+            let fasta = CBlastFastaInputSource::new(input_stream, &iconfig);
+            let mut input = CBlastInput::new(Box::new(fasta), cmd_line_args.get_query_batch_size()?);
+
+            // Get the formatting options
+            let fmt_args = cmd_line_args.get_formatting_args();
+            let fmt_args = fmt_args.borrow();
+            let is_archive_format = fmt_args.archive_format_requested(args)?;
+            if !is_archive_format {
+                bah.do_not_save_messages();
+            }
+            let subject_file = get_subject_file(args)?;
+            let common = SCommonArgs {
+                options: opt,
+                format_type: fmt_args.get_formatted_output_choice(),
+                believe_query: query_opts.get_parse_deflines(),
+                outfile: &cmd_line_args.get_output_stream(),
+                num_summary: fmt_args.get_num_descriptions() as i32,
+                num_alignments: fmt_args.get_num_alignments() as i32,
+                scope: &scope,
+                show_gi: fmt_args.show_gis(),
+                is_html: fmt_args.display_html_output(),
+                is_remote_search: cmd_line_args.execute_remotely(),
+                custom_output_format: fmt_args.get_custom_output_format_spec(),
+                cmdline: &get_cmdline_args(get_arguments()),
+            };
+            let search = SSearchArgs {
+                matrix_name: opt.get_matrix_name(),
+                qgencode: opt.get_query_genetic_code(),
+                dbgencode: opt.get_db_genetic_code(),
+                use_sum_statistics: opt.get_sum_statistics_mode(),
+                dbfilt_algorithm: db_adapter.get_filtering_algorithm()?,
+                is_megablast: false,
+                is_indexed: false,
+                domain_db_adapter: None,
+                subject_tag: &subject_file,
+            };
+            let mut formatter = CBlastFormat::new(common, &db_adapter, search)?;
+
+            formatter.set_query_range(&query_opts.get_range());
+            formatter.set_line_length(fmt_args.get_line_length());
+            formatter.set_hits_sort_option(fmt_args.get_hits_sort_option());
+            formatter.set_hsps_sort_option(fmt_args.get_hsps_sort_option());
+            formatter.set_custom_delimiter(fmt_args.get_custom_delimiter().clone());
+            if use_xinclude(&fmt_args, args.get(kArgOutput)?.as_string()?)? {
+                formatter.set_base_file(args.get(kArgOutput)?.as_string()?.clone());
+            }
+            formatter.print_prolog()?;
+
+            // Process the input
+            while !input.end() {
+                let query_batch = Arc::new(input.get_next_seq_batch(&scope)?);
+                let queries: Arc<dyn IQueryFactory> = Arc::new(CObjMgr_QueryFactory::from_query_vector(query_batch.clone())?);
+
+                save_search_strategy(args, &*cmd_line_args, Some(&*queries), &opts_hndl, None, 0)?;
+
+                let results: CSearchResultSet = if cmd_line_args.execute_remotely() {
+                    initialize_remote_blast()?
+                } else {
+                    let mut lcl_blast = CLocalBlast::from_adapter(queries.clone(), &opts_hndl, db_adapter.clone())?;
+                    lcl_blast.set_number_of_threads(cmd_line_args.get_num_threads());
+                    let results = lcl_blast.run()?;
+                    results
+                };
+
+                if fmt_args.archive_format_requested(args)? {
+                    formatter.write_archive(&*queries, &opts_hndl, &results, 0, &bah.get_messages())?;
+                    bah.reset_messages();
+                } else {
+                    blast_formatter_pre_fetch_sequence_data(&results, &scope, fmt_args.get_formatted_output_choice())?;
+                    for result in results.iter() {
+                        formatter.print_one_result_set(result, &query_batch, kNoIteration, &TSeqIds::new(), false)?;
+                    }
+                }
+                formatter.check_output()?;
+
+                formatter.reset_scope_history();
+                query_batch_cleanup();
+            }
+
+            formatter.print_epilog(opt)?;
+            formatter.check_output()?;
+            log_query_info(usage_report, &input);
+            formatter.log_blast_search_info(usage_report)?;
+            Ok(None)
+        };
+        match run() {
+            Ok(Some(status)) => return status,
+            Ok(None) => {}
+            Err(e) => catch_all(&e, &mut status),
+        }
+        if !bah.get_messages().is_empty() {
+            print_error_archive(args, &bah.get_messages());
+        }
+        usage_report.add_param(EUsageParams::eTask, cmd_line_args.get_task());
+        usage_report.add_param(EUsageParams::eNumThreads, &(cmd_line_args.get_num_threads() as i32));
+        usage_report.add_param(EUsageParams::eExitStatus, &status);
+        status
+    }
+}
+
+impl Drop for CTblastxApp {
+    fn drop(&mut self) {
+        self.m_UsageReport.add_param(EUsageParams::eRunTime, &self.m_StopWatch.elapsed().as_secs_f64());
+    }
+}
+
+impl CNcbiApplication for CTblastxApp {
+    fn get_version(&self) -> string {
+        blast_version_print()
+    }
+
+    fn init(&mut self, app: &mut CAppSetup) -> Result<(), CException> {
+        // formulate command line arguments
+        let args = CTblastxAppArgs::new()?;
+
+        // read the command line
+        app.hide_std_args(CArgDescriptions::fHideLogfile | CArgDescriptions::fHideConffile | CArgDescriptions::fHideFullVersion | CArgDescriptions::fHideXmlHelp | CArgDescriptions::fHideDryRun);
+        app.setup_arg_descriptions(args.set_command_line()?)?;
+        self.m_CmdLineArgs = Some(args);
+        Ok(())
+    }
+
+    fn run(&mut self, args: &Arc<CArgs>) -> Result<i32, CException> {
+        Ok(self.x_run(args))
+    }
+}
+
+fn main() {
+    // the application is dropped before the exit
+    let status = {
+        let mut app = CTblastxApp::new().expect("the application");
+        app_main(&mut app)
+    };
+    std::process::exit(status);
+}

@@ -24,7 +24,6 @@ use crate::objects::scoremat::*;
 use crate::objects::seqset::CSeq_entry;
 use crate::{NCBI_THROW, STR};
 use core::ffi::CStr;
-use core::ptr::null_mut;
 use libc::malloc;
 
 /// Exception class for the CPssmEngine class

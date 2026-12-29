@@ -35,6 +35,14 @@ impl PartialEq for CBioseq_Handle {
     }
 }
 
+impl Eq for CBioseq_Handle {}
+
+impl std::hash::Hash for CBioseq_Handle {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        Arc::as_ptr(&self.m_Info).hash(state);
+    }
+}
+
 impl CBioseq_Handle {
     pub(super) fn new(id: Option<CSeq_id>, scope: CScope, info: Arc<CBioseq_Info>) -> Self {
         CBioseq_Handle { m_Handle_Seq_id: id, m_Scope: scope, m_Info: info }

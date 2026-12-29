@@ -48,6 +48,46 @@ impl CUser_object {
         self
     }
 
+    /// `AddField(label, int)`
+    pub fn add_field_int(&mut self, label: &[u8], value: i32) -> &mut Self {
+        self.data.push(CUser_field { label: CObject_id::e_Str(label.into()), num: None, data: CUser_field_C_Data::e_Int(value) });
+        self
+    }
+
+    /// `AddField(label, bool)`
+    pub fn add_field_bool(&mut self, label: &[u8], value: bool) -> &mut Self {
+        self.data.push(CUser_field { label: CObject_id::e_Str(label.into()), num: None, data: CUser_field_C_Data::e_Bool(value) });
+        self
+    }
+
+    /// `x_IsUnverifiedType`, `x_IsUnreviewedType`: the type is `object_type` and there is a field "Type" with this value
+    fn x_is_type(&self, object_type: &[u8], val: &[u8]) -> bool {
+        matches!(&self.type_, CObject_id::e_Str(label) if NStr::equal_nocase(label, object_type))
+            && self.data.iter().any(|field| matches!((&field.label, &field.data), (CObject_id::e_Str(label), CUser_field_C_Data::e_Str(data)) if label == b"Type" && data == val))
+    }
+
+    pub fn is_unverified(&self) -> bool {
+        matches!(&self.type_, CObject_id::e_Str(label) if NStr::equal_nocase(label, b"Unverified"))
+    }
+    pub fn is_unverified_organism(&self) -> bool {
+        self.x_is_type(b"Unverified", b"Organism")
+    }
+    pub fn is_unverified_feature(&self) -> bool {
+        self.x_is_type(b"Unverified", b"Features")
+    }
+    pub fn is_unverified_misassembled(&self) -> bool {
+        self.x_is_type(b"Unverified", b"Misassembled")
+    }
+    pub fn is_unverified_contaminant(&self) -> bool {
+        self.x_is_type(b"Unverified", b"Contaminant")
+    }
+    pub fn is_unreviewed(&self) -> bool {
+        matches!(&self.type_, CObject_id::e_Str(label) if NStr::equal_nocase(label, b"Unreviewed"))
+    }
+    pub fn is_unreviewed_unannotated(&self) -> bool {
+        self.x_is_type(b"Unreviewed", b"Unannotated")
+    }
+
     /// Verify that a named field exists.
     pub fn has_field(&self, str: CTempString, delim: CTempString) -> Result<bool, CException> {
         Ok(self.get_field_ref(str, delim)?.is_some())

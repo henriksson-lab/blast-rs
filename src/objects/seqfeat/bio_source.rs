@@ -28,3 +28,18 @@ impl CBioSource {
         }
     }
 }
+
+/// objects/seqfeat/Org_ref: the taxid
+impl COrg_ref {
+    /// The taxid in the database tags; 0 if there is none
+    pub fn get_tax_id(&self) -> i32 {
+        for i in self.db.iter().flatten() {
+            if i.db == b"taxon"
+                && let crate::objects::CObject_id::e_Id(id) = i.tag
+            {
+                return id;
+            }
+        }
+        0
+    }
+}

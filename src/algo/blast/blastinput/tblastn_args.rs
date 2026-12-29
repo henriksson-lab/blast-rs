@@ -57,7 +57,7 @@ impl CTblastnAppArgs {
     /// to the string stream of the caller.
     pub fn new_node(input: string) -> Result<Self, CException> {
         let mut r = Self::new()?;
-        r.0.m_NodeInput = Some(CNcbiIstream::from_string(input));
+        r.0.m_NodeInput = Some(CNcbiIstream::from_string(input).into());
         Ok(r)
     }
 
@@ -72,6 +72,9 @@ impl CTblastnAppArgs {
 }
 
 impl IBlastAppArgs for CTblastnAppArgs {
+    fn as_tblastn(&mut self) -> Option<&mut CTblastnAppArgs> {
+        Some(self)
+    }
     fn base(&self) -> &CBlastAppArgs {
         &self.0
     }

@@ -12,6 +12,6 @@ impl CCoreException {
 pub fn deref<T>(r: Option<T>) -> Result<T, CException> {
     match r {
         Some(x) => Ok(x),
-        None => Err(CException::new(file!(), line!(), "CCoreException", CCoreException::eNullPtr, b"Attempt to access NULL pointer.".to_vec())),
+        None => Err(CException::new(file!(), line!(), "CCoreException", CCoreException::eNullPtr, b"Attempt to access NULL pointer.".to_vec()).code_string("eNullPtr")),
     }
 }

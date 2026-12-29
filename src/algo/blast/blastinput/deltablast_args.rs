@@ -65,6 +65,10 @@ impl CDeltaBlastAppArgs {
     pub fn get_save_last_pssm(&self) -> bool {
         self.1.borrow().get_save_last_pssm()
     }
+    /// Get the number of PSI-BLAST iterations
+    pub fn get_number_of_psi_blast_iterations(&self) -> usize {
+        self.1.borrow().get_number_of_iterations()
+    }
     /// Get the domain database
     pub fn get_domain_database(&self) -> Option<Arc<CSearchDatabase>> {
         self.2.borrow().get_domain_database()

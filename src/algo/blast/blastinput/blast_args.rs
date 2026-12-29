@@ -28,8 +28,9 @@ use crate::algo::winmask::seq_masker_istat_factory::{EStatType, discover_stat_ty
 use crate::corelib::ncbiargs::{EDependency::*, EType::*, *};
 use crate::corelib::ncbidiag::{eDiag_Warning, err_post};
 use crate::corelib::ncbiexpt::CException;
+use crate::corelib::ncbifile::{CTmpFile, EIfExists};
 use crate::corelib::ncbistr::{CStringException, NStr};
-use crate::corelib::ncbistre::{CNcbiIstream, CNcbiOstream, ncbi_getline};
+use crate::corelib::ncbistre::{CNcbiIstream, CNcbiIstreamRef, CNcbiOstream, ncbi_getline};
 use crate::corelib::string;
 use crate::objects::*;
 use crate::objmgr::scope::CScope;
@@ -94,17 +95,18 @@ pub trait IBlastCmdLineArgs {
 /// Argument class to retrieve input and output streams for a command line program.
 #[derive(Default)]
 pub struct CStdCmdLineArgs {
-    /// Application's input stream; the reader takes it
-    m_InputStream: Option<CNcbiIstream>,
-    m_HasInputStream: bool,
+    /// Application's input stream
+    m_InputStream: Option<CNcbiIstreamRef>,
+    /// ASN.1 specification of query sequences when read from a saved search strategy
+    m_QueryTmpInputFile: Option<CTmpFile>,
     /// Application's output stream
     m_OutputStream: Option<CNcbiOstream>,
 }
 
 impl CStdCmdLineArgs {
-    /// Get the input stream for a command line application. It can be taken once.
-    pub fn get_input_stream(&mut self) -> CNcbiIstream {
-        self.m_InputStream.take().expect("the input stream is there")
+    /// Get the input stream for a command line application.
+    pub fn get_input_stream(&self) -> CNcbiIstreamRef {
+        self.m_InputStream.clone().expect("the input stream is there")
     }
 
     /// Get the output stream for a command line application.
@@ -112,10 +114,11 @@ impl CStdCmdLineArgs {
         self.m_OutputStream.clone().expect("the output stream is there")
     }
 
-    /// Set the input stream from a file with the queries of a saved search strategy
-    pub fn set_input_stream(&mut self, input_file: CNcbiIstream) {
-        self.m_InputStream = Some(input_file);
-        self.m_HasInputStream = true;
+    /// Set the input stream from a temporary input file (used when importing a search strategy)
+    pub fn set_input_stream(&mut self, mut input_file: CTmpFile) -> Result<(), CException> {
+        self.m_InputStream = Some(input_file.as_input_file(EIfExists::eIfExists_Throw)?.into());
+        self.m_QueryTmpInputFile = Some(input_file);
+        Ok(())
     }
 }
 
@@ -137,8 +140,8 @@ impl IBlastCmdLineArgs for CStdCmdLineArgs {
     }
 
     fn extract_algorithm_options(&mut self, args: &CArgs, _opt: &CBlastOptions) -> Result<(), CException> {
-        if args.is_set(kArgQuery) && !self.m_HasInputStream {
-            self.set_input_stream(args.get(kArgQuery)?.as_input_file()?);
+        if args.is_set(kArgQuery) && self.m_InputStream.is_none() {
+            self.m_InputStream = Some(args.get(kArgQuery)?.as_input_file()?);
         }
         self.m_OutputStream = Some(args.get(kArgOutput)?.as_output_file(0)?);
         Ok(())
@@ -1126,7 +1129,7 @@ pub struct CSearchStrategyArgs;
 
 impl CSearchStrategyArgs {
     /// Get the input stream for the search strategy
-    pub fn get_import_stream(&self, args: &CArgs) -> Result<Option<CNcbiIstream>, CException> {
+    pub fn get_import_stream(&self, args: &CArgs) -> Result<Option<CNcbiIstreamRef>, CException> {
         if args.is_set(kArgInputSearchStrategy) { args.get(kArgInputSearchStrategy)?.as_input_file().map(Some) } else { Ok(None) }
     }
 
@@ -1230,7 +1233,7 @@ impl CPsiBlastArgs {
     }
 
     /// Auxiliary function to create a PSSM from a multiple sequence alignment file
-    fn x_create_pssm_from_msa(mut input_stream: CNcbiIstream, opt: &CBlastOptions, save_ascii_pssm: bool, msa_master_idx: u32, ignore_pssm_tmplt_seq: bool) -> Result<Arc<CPssmWithParameters>, CException> {
+    fn x_create_pssm_from_msa(mut input_stream: CNcbiIstreamRef, opt: &CBlastOptions, save_ascii_pssm: bool, msa_master_idx: u32, ignore_pssm_tmplt_seq: bool) -> Result<Arc<CPssmWithParameters>, CException> {
         let psiblast_opts = unsafe {
             let mut p = null_mut();
             psi_blast_options_new(&mut p);
@@ -1246,7 +1249,7 @@ impl CPsiBlastArgs {
         Ok(Arc::new(CPssmEngine::from_data(&mut pssm_input)?.run()?))
     }
 
-    fn x_read_pssm(mut in_: CNcbiIstream) -> Result<CPssmWithParameters, CException> {
+    fn x_read_pssm(mut in_: CNcbiIstreamRef) -> Result<CPssmWithParameters, CException> {
         let format = CFormatGuess::format(&mut in_);
         let data = in_.read_rest();
         match format {
@@ -2739,7 +2742,7 @@ pub struct CBlastAppArgs {
     /// Is this application being run ungapped
     pub(super) m_IsUngapped: bool,
     /// The queries and the output of a part of the search, in the classes `C...NodeArgs`
-    pub(super) m_NodeInput: Option<CNcbiIstream>,
+    pub(super) m_NodeInput: Option<CNcbiIstreamRef>,
 }
 
 impl CBlastAppArgs {
@@ -2890,6 +2893,15 @@ pub trait IBlastAppArgs {
     /// Get the query batch size
     fn get_query_batch_size(&self) -> Result<i32, CException>;
 
+    /// `dynamic_cast<CPsiBlastAppArgs*>`
+    fn as_psi_blast(&mut self) -> Option<&mut super::psiblast_args::CPsiBlastAppArgs> {
+        None
+    }
+    /// `dynamic_cast<CTblastnAppArgs*>`
+    fn as_tblastn(&mut self) -> Option<&mut super::tblastn_args::CTblastnAppArgs> {
+        None
+    }
+
     /// Set the command line arguments
     fn set_command_line(&self) -> Result<CArgDescriptions, CException> {
         set_up_command_line_arguments(&self.base().m_Args)
@@ -3004,9 +3016,9 @@ pub trait IBlastAppArgs {
         self.base().m_MTArgs.as_ref().expect("thread options").borrow().get_mt_mode()
     }
 
-    /// Get the input stream. It can be taken once.
-    fn get_input_stream(&mut self) -> CNcbiIstream {
-        match self.base_mut().m_NodeInput.take() {
+    /// Get the input stream
+    fn get_input_stream(&mut self) -> CNcbiIstreamRef {
+        match self.base().m_NodeInput.clone() {
             Some(s) => s,
             None => self.base().m_StdCmdLineArgs.as_ref().expect("standard options").borrow_mut().get_input_stream(),
         }
@@ -3016,12 +3028,12 @@ pub trait IBlastAppArgs {
         self.base().m_StdCmdLineArgs.as_ref().expect("standard options").borrow().get_output_stream()
     }
     /// Set the input stream if read from a saved search strategy
-    fn set_input_stream(&mut self, input_file: CNcbiIstream) {
-        self.base().m_StdCmdLineArgs.as_ref().expect("standard options").borrow_mut().set_input_stream(input_file);
+    fn set_input_stream(&mut self, input_file: CTmpFile) -> Result<(), CException> {
+        self.base().m_StdCmdLineArgs.as_ref().expect("standard options").borrow_mut().set_input_stream(input_file)
     }
 
     /// Get the input stream for the search strategy
-    fn get_import_search_strategy_stream(&self, args: &CArgs) -> Result<Option<CNcbiIstream>, CException> {
+    fn get_import_search_strategy_stream(&self, args: &CArgs) -> Result<Option<CNcbiIstreamRef>, CException> {
         self.base().m_SearchStrategyArgs.borrow().get_import_stream(args)
     }
     /// Get the output stream for the search strategy

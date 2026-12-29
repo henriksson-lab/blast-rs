@@ -504,14 +504,14 @@ impl CCddInputData {
             }
             hit.m_MsaIdx = hit_idx as i32;
         }
-        self.m_Msa = self.m_MsaData.chunks_mut(kQueryLength).map(|row| row.as_mut_ptr()).collect();
+        self.m_Msa = self.m_MsaData.chunks_mut(kQueryLength.max(1)).map(|row| row.as_mut_ptr()).collect();
         self.m_CddData.msa = self.m_Msa.as_mut_ptr();
     }
 
     /// Validate multiple alignment of CDs; the original does this in debug mode only
     fn x_validate_msa(&self) -> Result<bool, CException> {
         const kGapChar: u8 = AMINOACID_TO_NCBISTDAA[b'-' as usize];
-        for row in self.m_MsaData.chunks(self.m_QueryData.len()) {
+        for row in self.m_MsaData.chunks(self.m_QueryData.len().max(1)) {
             if self.m_QueryData.contains(&kGapChar) {
                 NCBI_THROW!(CBlastException, eInvalidArgument, "Query sequence cannot contain gaps");
             }
@@ -591,7 +591,8 @@ impl IPssmInputCdd for CCddInputData {
         if self.m_MinEvalue > self.m_Opts.inclusion_ethresh {
             NCBI_THROW!(CBlastException, eInvalidOptions, "Minimum RPS-BLAST e-value is larger than the maximum one");
         }
-        self.m_CddData.query = self.m_QueryData.as_mut_ptr();
+        // &m_QueryData[0] of an empty vector is a null pointer
+        self.m_CddData.query = if self.m_QueryData.is_empty() { null_mut() } else { self.m_QueryData.as_mut_ptr() };
 
         // process primary alignments
         self.x_process_alignments(self.m_MinEvalue, self.m_Opts.inclusion_ethresh)?;

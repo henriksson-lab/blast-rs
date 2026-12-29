@@ -1,9 +1,13 @@
 //! objects/seqalign/Seq_align, Dense_diag, Dense_seg, Std_seg: methods of alignments that BLAST calls.
 use super::*;
 use crate::corelib::ncbiexpt::CException;
+use crate::corelib::ncbiobj::deref;
 use crate::objects::general::CObject_id;
+use crate::objects::seqloc::seq_id::E_SIC;
+use crate::objects::seqloc::seq_loc::{EEmptyFlag, ESeqLocOrder};
 use crate::objects::seqloc::*;
 use crate::objects::{TSeqPos, TSignedSeqPos};
+use crate::util::range::CRange;
 use crate::NCBI_THROW;
 
 pub struct CSeqalignException;
@@ -94,6 +98,68 @@ impl CDense_seg {
         Ok((start as TSeqPos).wrapping_add(len).wrapping_sub(1))
     }
 
+    /// `GetStrands()`: empty if they aren't set
+    pub fn get_strands(&self) -> &[ENa_strand] {
+        self.strands.as_deref().unwrap_or(&[])
+    }
+
+    /// `GetWidths()`: empty if they aren't set
+    pub fn get_widths(&self) -> &[i32] {
+        self.widths.as_deref().unwrap_or(&[])
+    }
+
+    pub fn get_seq_range(&self, row: i32) -> Result<CRange<TSeqPos>, CException> {
+        Ok(CRange::new(self.get_seq_start(row)?, self.get_seq_stop(row)?))
+    }
+
+    pub fn get_seq_strand(&self, row: i32) -> Result<ENa_strand, CException> {
+        let strands = self.get_strands();
+        if strands.is_empty() {
+            return Ok(eNa_strand_plus);
+        }
+        let dim = self.check_num_rows()?;
+        if strands.len() < dim as usize {
+            NCBI_THROW!(CSeqalignException, eInvalidAlignment, "CDense_seg::GetSeqStrand(): Invalid strands size");
+        }
+        if row < 0 || row >= dim {
+            NCBI_THROW!(CSeqalignException, eInvalidRowNumber, "CDense_seg::GetSeqStrand(): Invalid row number");
+        }
+        Ok(strands[row as usize])
+    }
+
+    /// Reverse the segments' orientation
+    pub fn reverse(&mut self) {
+        // flip strands
+        match &mut self.strands {
+            Some(strands) => {
+                for i in strands {
+                    match *i {
+                        eNa_strand_plus => *i = eNa_strand_minus,
+                        eNa_strand_minus => *i = eNa_strand_plus,
+                        _ => {} // do nothing if not + or -
+                    }
+                }
+            }
+            // Interpret unset strands as plus strands. Since we're reversing them, set them all to minus.
+            None => self.strands = Some(vec![eNa_strand_minus; self.starts.len()]),
+        }
+
+        // reverse list o' lengths
+        self.lens.reverse();
+
+        // reverse list of starts
+        let dim = self.get_dim();
+        let mut f = 0;
+        let mut r = (self.numseg - 1) * dim;
+        while f < r {
+            for i in 0..dim {
+                self.starts.swap((f + i) as usize, (r + i) as usize);
+            }
+            f += dim;
+            r -= dim;
+        }
+    }
+
     /// Offset row's coords
     pub fn offset_row(&mut self, row: i32, offset: TSignedSeqPos) -> Result<(), CException> {
         if offset == 0 {
@@ -143,6 +209,33 @@ impl CDense_diag {
         }
         *start = start.wrapping_add_signed(offset);
         Ok(())
+    }
+}
+
+impl CDense_diag {
+    pub fn get_seq_start(&self, row: i32) -> Result<TSeqPos, CException> {
+        if row < 0 || row >= self.get_dim() {
+            NCBI_THROW!(CSeqalignException, eInvalidRowNumber, "CDense_diag::GetSeqStart(): Invalid row number");
+        }
+        Ok(self.starts[row as usize])
+    }
+
+    pub fn get_seq_stop(&self, row: i32) -> Result<TSeqPos, CException> {
+        Ok(self.get_seq_start(row)?.wrapping_add(self.len).wrapping_sub(1))
+    }
+
+    pub fn get_seq_range(&self, row: i32) -> Result<CRange<TSeqPos>, CException> {
+        Ok(CRange::new(self.get_seq_start(row)?, self.get_seq_stop(row)?))
+    }
+
+    pub fn get_seq_strand(&self, row: i32) -> Result<ENa_strand, CException> {
+        if row < 0 || row >= self.get_dim() {
+            NCBI_THROW!(CSeqalignException, eInvalidRowNumber, "CDense_diag::GetSeqStrand(): Invalid row number");
+        }
+        match self.strands.as_ref().and_then(|s| s.get(row as usize)) {
+            Some(strand) => Ok(*strand),
+            None => NCBI_THROW!(CSeqalignException, eInvalidInputData, "CDense_diag::GetSeqStrand(): Strand doesn't exist for this row."),
+        }
     }
 }
 
@@ -198,6 +291,104 @@ impl CSeq_align {
         }
     }
 
+    fn x_set_named_score(&mut self, name: &[u8], value: CScore_C_Value) {
+        let scores = self.score.get_or_insert_default();
+        match scores.iter_mut().find(|score| matches!(&score.id, Some(CObject_id::e_Str(id)) if id == name)) {
+            Some(score) => score.value = value,
+            None => scores.push(CScore { id: Some(CObject_id::e_Str(name.to_vec())), value }),
+        }
+    }
+
+    /// `SetNamedScore(const string&, int)`
+    pub fn set_named_score_int(&mut self, id: &[u8], score: i32) {
+        self.x_set_named_score(id, CScore_C_Value::e_Int(score));
+    }
+
+    /// `SetNamedScore(const string&, double)`
+    pub fn set_named_score_real(&mut self, id: &[u8], score: f64) {
+        self.x_set_named_score(id, CScore_C_Value::e_Real(score));
+    }
+
+    /// Get the length of this alignment, `s_GetAlignmentLength()` for whole sequences. Spliced alignments, which BLAST
+    /// doesn't make, are left out.
+    pub fn get_align_length(&self, include_gaps: bool) -> Result<TSeqPos, CException> {
+        let ungapped = !include_gaps;
+        let mut len: TSeqPos = 0;
+        match &self.segs {
+            CSeq_align_C_Segs::e_Denseg(ds) => {
+                if ungapped {
+                    let dim = ds.get_dim() as usize;
+                    for i in 0..ds.numseg as usize {
+                        if !ds.starts[i * dim..(i + 1) * dim].contains(&-1) {
+                            len = len.wrapping_add(ds.lens[i]);
+                        }
+                    }
+                } else {
+                    len = ds.lens.iter().fold(0, |sum, l| sum.wrapping_add(*l));
+                }
+            }
+            CSeq_align_C_Segs::e_Disc(disc) => {
+                for align in disc.iter() {
+                    len = len.wrapping_add(align.get_align_length(include_gaps)?);
+                }
+            }
+            CSeq_align_C_Segs::e_Std(segs) => {
+                // pass 1: find total ranges
+                let mut sizes: Vec<TSeqPos> = Vec::new();
+                for seg in segs {
+                    let is_gap = seg.loc.iter().any(|loc| matches!(loc, CSeq_loc::e_Empty(_)));
+                    if ungapped && is_gap {
+                        continue;
+                    }
+                    for (i, loc) in seg.loc.iter().enumerate() {
+                        if matches!(loc, CSeq_loc::e_Empty(_)) {
+                            continue;
+                        }
+                        let dim = seg.dim.unwrap_or(0) as usize;
+                        if sizes.is_empty() {
+                            sizes.resize(dim, 0);
+                        } else if sizes.len() != dim {
+                            NCBI_THROW!(CException, eUnknown, "invalid std-seg: inconsistent number of locs");
+                        }
+                        for part in &crate::objects::seqloc::seq_loc::CSeq_loc_CI::new(loc, EEmptyFlag::eEmpty_Skip, ESeqLocOrder::eOrder_Biological)?.m_Ranges {
+                            sizes[i] = sizes[i].wrapping_add(part.m_Range.get_length());
+                        }
+                    }
+                }
+                // pass 2: determine shortest length
+                return Ok(sizes.into_iter().min().unwrap_or(0));
+            }
+            CSeq_align_C_Segs::e_Spliced(_) => {
+                NCBI_THROW!(CSeqalignException, eUnsupported, "CSeq_align::GetAlignLength() is not translated for spliced alignments")
+            }
+            _ => debug_assert!(false),
+        }
+        Ok(len)
+    }
+
+    /// `GetTotalGapCount(TDim row = -1)`: the total length of gaps in one row, or in all
+    pub fn get_total_gap_count(&self, row: i32) -> Result<TSeqPos, CException> {
+        let mut retval: TSeqPos = 0;
+        match &self.segs {
+            CSeq_align_C_Segs::e_Denseg(ds) => {
+                let dim = ds.get_dim() as usize;
+                for i in 0..ds.numseg as usize {
+                    let is_gapped = (0..dim).any(|j| ds.starts[i * dim + j] == -1 && (row < 0 || row == j as i32));
+                    if is_gapped {
+                        retval = retval.wrapping_add(ds.lens[i]);
+                    }
+                }
+            }
+            CSeq_align_C_Segs::e_Disc(disc) => {
+                for align in disc.iter() {
+                    retval = retval.wrapping_add(align.get_total_gap_count(row)?);
+                }
+            }
+            _ => NCBI_THROW!(CSeqalignException, eUnsupported, "CSeq_align::GetGapCount() currently does not handle this type of alignment."),
+        }
+        Ok(retval)
+    }
+
     /// Get seq-id (the first one if segments have different ids). Throw exception if row is invalid.
     pub fn get_seq_id(&self, row: i32) -> Result<&CSeq_id, CException> {
         let i = row as usize;
@@ -225,6 +416,283 @@ impl CSeq_align {
             Some(id) => Ok(id),
             None => NCBI_THROW!(CSeqalignException, eInvalidRowNumber, "CSeq_align::GetSeq_id(): can not get seq-id for the row requested."),
         }
+    }
+
+    fn x_get_std_range(&self, segs: &[CStd_seg], row: i32) -> Result<CRange<TSeqPos>, CException> {
+        let mut rng = CRange::default();
+        let mut seq_id = CSeq_id::default();
+        for (seg_i, std_i) in segs.iter().enumerate() {
+            let mut combine = |id: &CSeq_id, from: TSeqPos, to: TSeqPos| {
+                if seg_i == 0 {
+                    seq_id = id.clone();
+                } else if seq_id.compare(id) != E_SIC::e_YES {
+                    NCBI_THROW!(CSeqalignException, eInvalidRowNumber, "CSeq_align::GetSeqRange(): Row seqids not consistent. Cannot determine range.");
+                }
+                rng.combine_with(&CRange::new(from, to));
+                Ok(())
+            };
+            if row >= 0 {
+                match std_i.loc.get(row as usize) {
+                    Some(CSeq_loc::e_Int(int)) => combine(&int.id, int.from, int.to)?,
+                    Some(CSeq_loc::e_Pnt(pnt)) => combine(&pnt.id, pnt.point, pnt.point)?,
+                    _ => {}
+                }
+            }
+            let row_i = std_i.loc.len() as i32;
+            if row < 0 || row >= row_i {
+                NCBI_THROW!(CSeqalignException, eInvalidRowNumber, "CSeq_align::GetSeqRange(): Invalid row number");
+            }
+            if self.dim.is_some_and(|dim| row_i != dim) {
+                NCBI_THROW!(CSeqalignException, eInvalidAlignment, "CSeq_align::GetSeqRange(): loc.size is inconsistent with dim");
+            }
+        }
+        if rng.empty() {
+            NCBI_THROW!(CSeqalignException, eInvalidAlignment, "CSeq_align::GetSeqRange(): Row is empty");
+        }
+        Ok(rng)
+    }
+
+    /// `GetSeqRange`. NB: On a Spliced-seg or Sparse-seg, which BLAST doesn't make, it is an error here.
+    pub fn get_seq_range(&self, row: i32) -> Result<CRange<TSeqPos>, CException> {
+        match &self.segs {
+            CSeq_align_C_Segs::e_Denseg(ds) => ds.get_seq_range(row),
+            CSeq_align_C_Segs::e_Dendiag(diags) => {
+                let mut rng = CRange::default();
+                for dendiag_i in diags {
+                    rng.combine_with(&dendiag_i.get_seq_range(row)?);
+                }
+                Ok(rng)
+            }
+            CSeq_align_C_Segs::e_Std(segs) => self.x_get_std_range(segs, row),
+            CSeq_align_C_Segs::e_Disc(disc) => {
+                let mut rng = CRange::default();
+                for disc_i in disc.iter() {
+                    rng.combine_with(&disc_i.get_seq_range(row)?);
+                }
+                Ok(rng)
+            }
+            _ => NCBI_THROW!(CSeqalignException, eUnsupported, "CSeq_align::GetSeqRange() currently does not handle this type of alignment."),
+        }
+    }
+
+    pub fn get_seq_start(&self, row: i32) -> Result<TSeqPos, CException> {
+        match &self.segs {
+            CSeq_align_C_Segs::e_Denseg(ds) => ds.get_seq_start(row),
+            CSeq_align_C_Segs::e_Dendiag(_) | CSeq_align_C_Segs::e_Std(_) | CSeq_align_C_Segs::e_Disc(_) => Ok(self.get_seq_range(row)?.get_from()),
+            _ => NCBI_THROW!(CSeqalignException, eUnsupported, "CSeq_align::GetSeqStart() currently does not handle this type of alignment."),
+        }
+    }
+
+    pub fn get_seq_stop(&self, row: i32) -> Result<TSeqPos, CException> {
+        match &self.segs {
+            CSeq_align_C_Segs::e_Denseg(ds) => ds.get_seq_stop(row),
+            CSeq_align_C_Segs::e_Dendiag(_) | CSeq_align_C_Segs::e_Std(_) | CSeq_align_C_Segs::e_Disc(_) => Ok(self.get_seq_range(row)?.get_to()),
+            _ => NCBI_THROW!(CSeqalignException, eUnsupported, "CSeq_align::GetSeqStop() currently does not handle this type of alignment."),
+        }
+    }
+
+    /// Get strand (the first one if segments have different strands).
+    pub fn get_seq_strand(&self, row: i32) -> Result<ENa_strand, CException> {
+        match &self.segs {
+            CSeq_align_C_Segs::e_Denseg(ds) => ds.get_seq_strand(row),
+            CSeq_align_C_Segs::e_Disc(disc) => deref(disc.first())?.get_seq_strand(row),
+            CSeq_align_C_Segs::e_Std(segs) => deref(deref(segs.first())?.loc.get(row as usize))?.get_strand(),
+            CSeq_align_C_Segs::e_Dendiag(diags) => deref(diags.first())?.get_seq_strand(row),
+            _ => NCBI_THROW!(CSeqalignException, eUnsupported, "CSeq_align::GetSeqStrand() currently does not handle this type of alignment."),
+        }
+    }
+
+    /// Convert this alignment from Std-seg to Dense-seg.
+    ///
+    /// The original takes a `SSeqIdChooser` for rows whose segments have different ids; no caller in BLAST
+    /// gives one, so it is left out.
+    pub fn create_denseg_from_stdseg(&self) -> Result<CSeq_align, CException> {
+        let CSeq_align_C_Segs::e_Std(segs) = &self.segs else {
+            NCBI_THROW!(CSeqalignException, eInvalidInputAlignment, "CSeq_align::CreateDensegFromStdseg(): Input Seq-align should have segs of type StdSeg!");
+        };
+
+        let mut ds = CDense_seg::default();
+        let mut row_lens: Vec<TSeqPos> = Vec::new();
+        let mut strands: Vec<ENa_strand> = Vec::new();
+        let mut widths: Vec<i32> = Vec::new();
+        let mut widths_determined = Vec::new();
+        let not_accurate = || -> Result<(), CException> {
+            NCBI_THROW!(CSeqalignException, eInvalidInputAlignment, "CreateDensegFromStdseg(): Std-seg segment lengths not accurate!")
+        };
+
+        let mut dim = 0;
+        for (seg, ss) in segs.iter().enumerate() {
+            let mut seg_len: TSeqPos = 0;
+            row_lens.clear();
+            widths_determined.push(false);
+
+            for (row, i) in ss.loc.iter().enumerate() {
+                let mut seq_id = None;
+                // push back initialization values
+                if seg == 0 {
+                    widths.push(0);
+                    strands.push(eNa_strand_unknown);
+                }
+
+                if let CSeq_loc::e_Int(interval) = i {
+                    // determine start and len
+                    ds.starts.push(interval.from as TSignedSeqPos);
+                    let row_len = interval.to.wrapping_sub(interval.from).wrapping_add(1);
+                    row_lens.push(row_len);
+
+                    let mut width = 0;
+                    // try to determine/check the seg_len and width
+                    if seg_len == 0 {
+                        seg_len = row_len;
+                    } else if row_len.wrapping_mul(3) == seg_len {
+                        seg_len /= 3;
+                        width = 1;
+                    } else if row_len / 3 == seg_len {
+                        width = 3;
+                    } else if row_len != seg_len {
+                        not_accurate()?;
+                    }
+                    if width > 0 {
+                        widths_determined[seg] = true;
+                        if widths[row] > 0 && widths[row] != width {
+                            not_accurate()?;
+                        }
+                        widths[row] = width;
+                    }
+
+                    // get the id
+                    seq_id = Some(&interval.id);
+
+                    // determine/check the strand
+                    if let Some(strand) = interval.strand {
+                        if seg == 0 || strands[row] == eNa_strand_unknown {
+                            strands[row] = strand;
+                        } else if strands[row] != strand {
+                            NCBI_THROW!(CSeqalignException, eInvalidInputAlignment, "CreateDensegFromStdseg(): Inconsistent strands!");
+                        }
+                    }
+                } else if let CSeq_loc::e_Empty(id) = i {
+                    ds.starts.push(-1);
+                    if seg == 0 {
+                        strands[row] = eNa_strand_unknown;
+                    }
+                    seq_id = Some(id);
+                    row_lens.push(0);
+                }
+
+                // determine/check the id
+                let seq_id = deref(seq_id)?;
+                if seg == 0 {
+                    ds.ids.push(seq_id.clone());
+                } else {
+                    let id = deref(ds.ids.get(row))?;
+                    if id != seq_id {
+                        let mut errstr = b"CreateDensegFromStdseg(): Seq-ids: ".to_vec();
+                        errstr.extend(id.as_fasta_string());
+                        errstr.extend(b" and ");
+                        errstr.extend(seq_id.as_fasta_string());
+                        errstr.extend(
+                            b" are not identical! Without the OM it cannot be determined if they belong to the same sequence. \
+                              Define and pass ChooseSeqId to resolve seq-ids.",
+                        );
+                        NCBI_THROW!(CSeqalignException, eInvalidInputAlignment, errstr);
+                    }
+                }
+            }
+            // next row
+            let row = ss.loc.len();
+            if seg == 0 {
+                dim = row;
+            }
+            if dim as i32 != ss.get_dim() || row != dim {
+                NCBI_THROW!(CSeqalignException, eInvalidInputAlignment, "CreateDensegFromStdseg(): Inconsistent dimentions!");
+            }
+
+            if widths_determined[seg] {
+                // go back and determine/check widths
+                for row in 0..dim {
+                    let row_len = row_lens[row];
+                    if row_len > 0 {
+                        let mut width = 0;
+                        if row_len == seg_len.wrapping_mul(3) {
+                            width = 3;
+                        } else if row_len == seg_len {
+                            width = 1;
+                        }
+                        if widths[row] > 0 && widths[row] != width {
+                            not_accurate()?;
+                        }
+                        widths[row] = width;
+                    }
+                }
+            }
+            ds.lens.push(seg_len);
+        }
+
+        ds.dim = Some(dim as i32);
+        ds.numseg = segs.len() as i32;
+
+        // go back and finish lens determination
+        let mut widths_failure = false;
+        let mut widths_success = false;
+        for seg in 0..segs.len() {
+            if !widths_determined[seg] {
+                for row in 0..dim {
+                    if ds.starts[seg * dim + row] >= 0 {
+                        match widths[row] {
+                            3 => ds.lens[seg] /= 3,
+                            0 => widths_failure = true,
+                            _ => {}
+                        }
+                        break;
+                    }
+                }
+            } else {
+                widths_success = true;
+            }
+        }
+
+        ds.widths = Some(widths);
+        if widths_failure {
+            if widths_success {
+                NCBI_THROW!(CSeqalignException, eInvalidInputAlignment, "CreateDensegFromStdseg(): Some widths cannot be determined!");
+            }
+            ds.widths = None;
+        }
+
+        // finish the strands
+        for _ in 1..segs.len() {
+            for row in 0..dim {
+                strands.push(strands[row]);
+            }
+        }
+        ds.strands = Some(strands);
+
+        Ok(CSeq_align { type_: CSeq_align::eType_not_set, score: self.score.clone(), segs: CSeq_align_C_Segs::e_Denseg(ds), ..Default::default() })
+    }
+
+    /// Create a Dense-seg with widths from Dense-seg of nucleotides: used by AlnMgr to handle
+    /// nucl2nucl translation.
+    pub fn create_translated_denseg_from_na_denseg(&self) -> Result<CSeq_align, CException> {
+        let CSeq_align_C_Segs::e_Denseg(orig) = &self.segs else {
+            NCBI_THROW!(CSeqalignException, eInvalidInputAlignment, "CSeq_align::CreateTranslatedDensegFromNADenseg(): Input Seq-align should have segs of type Dense-seg!");
+        };
+        if orig.widths.is_some() {
+            NCBI_THROW!(CSeqalignException, eInvalidInputAlignment, "CSeq_align::CreateTranslatedDensegFromNADenseg(): Widths already exist for the original alignment");
+        }
+
+        // copy from the original, then fix the lengths
+        let mut ds = orig.clone();
+        for numseg in 0..ds.numseg as usize {
+            if orig.lens[numseg] % 3 != 0 {
+                let errstr = format!("CSeq_align::CreateTranslatedDensegFromNADenseg(): Length of segment {numseg} is not divisible by 3.");
+                NCBI_THROW!(CSeqalignException, eInvalidInputAlignment, errstr);
+            }
+            ds.lens[numseg] = orig.lens[numseg] / 3;
+        }
+        // add the widths
+        ds.widths = Some(vec![3; ds.get_dim() as usize]);
+        Ok(CSeq_align { segs: CSeq_align_C_Segs::e_Denseg(ds), ..self.clone() })
     }
 
     /// Offset row's coords

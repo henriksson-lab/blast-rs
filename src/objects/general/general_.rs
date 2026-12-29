@@ -6,14 +6,14 @@ use crate::serial::*;
 use crate::{ASN_ALIAS, ASN_CHOICE, ASN_CLASS, ASN_ENUM};
 
 ASN_CHOICE! {
-    CDate, CDate_E_Choice, "Date" {
+    CDate, CDate_E_Choice, "Date" of "NCBI-General" {
         e_Str "str": string => Visible,
         e_Std "std": CDate_std => Obj,
     }
 }
 
 ASN_CLASS! {
-    CDate_std, "Date-std", false {
+    CDate_std, "Date-std" of "NCBI-General", false {
         [req] year "year": i32 => Int,
         [opt] month "month": i32 => Int,
         [opt] day "day": i32 => Int,
@@ -25,21 +25,21 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CDbtag, "Dbtag", false {
+    CDbtag, "Dbtag" of "NCBI-General", false {
         [req] db "db": string => Visible,
         [req] tag "tag": CObject_id => Obj,
     }
 }
 
 ASN_CHOICE! {
-    CObject_id, CObject_id_E_Choice, "Object-id" {
+    CObject_id, CObject_id_E_Choice, "Object-id" of "NCBI-General" {
         e_Id "id": i32 => Int,
         e_Str "str": string => Visible,
     }
 }
 
 ASN_CHOICE! {
-    CPerson_id, CPerson_id_E_Choice, "Person-id" {
+    CPerson_id, CPerson_id_E_Choice, "Person-id" of "NCBI-General" {
         e_Dbtag "dbtag": CDbtag => Obj,
         e_Name "name": CName_std => Obj,
         e_Ml "ml": string => Visible,
@@ -49,7 +49,7 @@ ASN_CHOICE! {
 }
 
 ASN_CLASS! {
-    CName_std, "Name-std", false {
+    CName_std, "Name-std" of "NCBI-General", false {
         [req] last "last": string => Visible,
         [opt] first "first": string => Visible,
         [opt] middle "middle": string => Visible,
@@ -80,7 +80,7 @@ ASN_ENUM! {
 }
 
 ASN_CHOICE! {
-    CInt_fuzz, CInt_fuzz_E_Choice, "Int-fuzz" {
+    CInt_fuzz, CInt_fuzz_E_Choice, "Int-fuzz" of "NCBI-General" {
         e_P_m "p-m": TSeqPos => Int,
         e_Range "range": CInt_fuzz_C_Range => Obj,
         e_Pct "pct": i32 => Int,
@@ -90,7 +90,7 @@ ASN_CHOICE! {
 }
 
 ASN_CLASS! {
-    CUser_object, "User-object", false {
+    CUser_object, "User-object" of "NCBI-General", false {
         [opt] class "class": string => Visible,
         [req] type_ "type": CObject_id => Obj,
         [req] data "data": Vec<CUser_field> => SeqOf<Obj>,
@@ -115,7 +115,7 @@ ASN_CHOICE! {
 }
 
 ASN_CLASS! {
-    CUser_field, "User-field", false {
+    CUser_field, "User-field" of "NCBI-General", false {
         [req] label "label": CObject_id => Obj,
         [opt] num "num": i32 => Int,
         [req] data "data": CUser_field_C_Data => Obj,

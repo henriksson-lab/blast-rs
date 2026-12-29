@@ -13,6 +13,7 @@ pub mod ncbistr;
 pub mod ncbistre;
 mod ncbistr_double;
 mod ncbistr_num;
+pub mod ncbistr_utf8;
 mod ncbistr_wrap;
 pub mod ncbithr;
 pub mod ncbitime;

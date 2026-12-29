@@ -122,16 +122,18 @@ impl SIndex {
 struct CDataSource_ScopeInfo {
     /// without a loader it is for entries added to the scope
     m_Loader: Option<Arc<dyn CDataLoader>>,
+    /// `IsConst()`: for entries added as const objects
+    m_IsConst: bool,
     m_Index: RwLock<SIndex>,
 }
 
 impl CDataSource_ScopeInfo {
     fn new(loader: Option<Arc<dyn CDataLoader>>) -> Self {
-        CDataSource_ScopeInfo { m_Loader: loader, m_Index: RwLock::default() }
+        CDataSource_ScopeInfo { m_Loader: loader, m_IsConst: false, m_Index: RwLock::default() }
     }
 
     fn can_be_edited(&self) -> bool {
-        self.m_Loader.is_none()
+        self.m_Loader.is_none() && !self.m_IsConst
     }
 
     fn best_resolve(&self, idh: &CSeq_id, preferred: fn(&CBioseq_Info) -> bool) -> Result<Option<Arc<CBioseq_Info>>, CException> {
@@ -213,7 +215,7 @@ impl CPriorityTree {
                 // private -> copy DS content
                 None => {
                     let index = ds.m_Index.read().unwrap_or_else(|e| e.into_inner()).clone();
-                    Arc::new(CDataSource_ScopeInfo { m_Loader: None, m_Index: RwLock::new(index) })
+                    Arc::new(CDataSource_ScopeInfo { m_Loader: None, m_IsConst: ds.m_IsConst, m_Index: RwLock::new(index) })
                 }
             }),
         };
@@ -224,7 +226,7 @@ impl CPriorityTree {
     fn erase_editable(&mut self) {
         self.0.values_mut().for_each(|nodes| {
             nodes.retain_mut(|node| match node {
-                CPriorityNode::Leaf(ds) => !ds.can_be_edited(),
+                CPriorityNode::Leaf(ds) => ds.m_Loader.is_some(),
                 CPriorityNode::Tree(tree) => {
                     tree.erase_editable();
                     !tree.0.is_empty()
@@ -295,8 +297,6 @@ impl CScope {
         if !nodes.iter().any(|n| matches!(n, CPriorityNode::Leaf(x) if Arc::ptr_eq(x, &ds))) {
             nodes.push(CPriorityNode::Leaf(ds));
         }
-        drop(srcs);
-        self.x_clear_cache();
     }
 
     /// Add default data loaders from object manager
@@ -321,24 +321,22 @@ impl CScope {
         let tree = if self.ptr_eq(scope) { src.copy_to(&src) } else { src.copy_to(&self.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner())) };
         drop(src);
         self.0.m_setDataSrc.write().unwrap_or_else(|e| e.into_inner()).0.entry(priority).or_default().push(CPriorityNode::Tree(tree));
-        self.x_clear_cache();
     }
 
-    /// `GetEditDS`
-    fn x_get_edit_ds(&self, mut priority: TPriority) -> Arc<CDataSource_ScopeInfo> {
-        if priority == CObjectManager::kPriority_Default {
-            priority = CObjectManager::kPriority_Entry;
-        }
+    /// `GetEditDS`, or `GetConstDS`. The default priority stays -1 here, not `kPriority_Entry`, so that entries that were
+    /// added come before the sources of `add_scope`.
+    fn x_get_static_ds(&self, priority: TPriority, is_const: bool) -> Arc<CDataSource_ScopeInfo> {
         let mut srcs = self.0.m_setDataSrc.write().unwrap_or_else(|e| e.into_inner());
         let nodes = srcs.0.entry(priority).or_default();
         for node in nodes.iter() {
             if let CPriorityNode::Leaf(ds) = node
-                && ds.can_be_edited()
+                && ds.m_Loader.is_none()
+                && ds.m_IsConst == is_const
             {
                 return ds.clone();
             }
         }
-        let ds = Arc::new(CDataSource_ScopeInfo::new(None));
+        let ds = Arc::new(CDataSource_ScopeInfo { m_IsConst: is_const, ..CDataSource_ScopeInfo::new(None) });
         nodes.push(CPriorityNode::Leaf(ds.clone()));
         ds
     }
@@ -346,8 +344,7 @@ impl CScope {
     /// Add seq_entry, default priority is higher than for defaults or loaders. Returns the handles of
     /// its sequences, in order.
     pub fn add_top_level_seq_entry(&self, top_entry: &Arc<CSeq_entry>, priority: TPriority) -> Vec<CBioseq_Handle> {
-        let infos = self.x_get_edit_ds(priority).add_tse(top_entry, vec![]);
-        self.x_clear_cache();
+        let infos = self.x_get_static_ds(priority, false).add_tse(top_entry, vec![]);
         infos.into_iter().map(|info| CBioseq_Handle::new(None, self.clone(), info)).collect()
     }
 
@@ -361,15 +358,23 @@ impl CScope {
         })
     }
 
-    /// Add bioseq, return bioseq handle.
+    /// Add bioseq, return bioseq handle: `AddBioseq(CBioseq&)`
     pub fn add_bioseq(&self, bioseq: &Arc<CBioseq>, priority: TPriority) -> Result<CBioseq_Handle, CException> {
+        self.x_add_bioseq(bioseq, priority, false)
+    }
+
+    /// Add shared Bioseq as const, so that it cannot be modified by the object manager: `AddBioseq(const CBioseq&)`
+    pub fn add_shared_bioseq(&self, bioseq: &Arc<CBioseq>, priority: TPriority) -> Result<CBioseq_Handle, CException> {
+        self.x_add_bioseq(bioseq, priority, true)
+    }
+
+    fn x_add_bioseq(&self, bioseq: &Arc<CBioseq>, priority: TPriority, is_const: bool) -> Result<CBioseq_Handle, CException> {
         // first check if object already added to the scope
         if self.x_has_bioseq(bioseq) {
             NCBI_THROW!(CObjMgrException, eAddDataError, "Bioseq already added to the scope");
         }
-        let info = self.x_get_edit_ds(priority).add_bioseq(CBioseq_Info::new(&**bioseq, vec![], Arc::new(vec![&**bioseq]), bioseq.clone(), vec![]));
+        let info = self.x_get_static_ds(priority, is_const).add_bioseq(CBioseq_Info::new(&**bioseq, vec![], Arc::new(vec![&**bioseq]), bioseq.clone(), vec![]));
         info.m_Resolved.store(true, Relaxed);
-        self.x_clear_cache();
         Ok(CBioseq_Handle::new(None, self.clone(), info))
     }
 
@@ -377,7 +382,8 @@ impl CScope {
         self.0.m_Seq_idMap.read().unwrap_or_else(|e| e.into_inner()).get(&idh.as_fasta_string()).cloned()
     }
 
-    /// `x_ClearCacheOnNewData`
+    /// Forgets the answers so far. New data and new data sources don't change them, even if there are now others with
+    /// the same id (`x_ClearCacheOnNewData`, `x_ClearCacheOnNewDS`).
     fn x_clear_cache(&self) {
         self.0.m_Seq_idMap.write().unwrap_or_else(|e| e.into_inner()).clear();
     }
@@ -451,6 +457,28 @@ impl CScope {
         Ok(None)
     }
 
+    /// Get accession.version Seq-id of a sequence; none if it isn't found or has no accession.
+    /// The original can ask a data loader for ids without loading the sequence, which then has the same ones.
+    pub fn get_acc_ver(&self, idh: &CSeq_id) -> Result<Option<CSeq_id>, CException> {
+        if is_acc_ver(idh) {
+            return Ok(Some(idh.clone()));
+        }
+        let mut ret = None;
+        if let Some(bh) = self.get_bioseq_handle(idh)? {
+            for id in bh.get_ids() {
+                if id.get_textseq_id().is_some() {
+                    // found some text id, it can be returned
+                    ret = Some(id.clone());
+                    if is_acc_ver(id) {
+                        // found acc.ver, stop searching
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(ret)
+    }
+
     /// `IsSameBioseq(id1, id2, eGetBioseq_All)`
     pub fn is_same_bioseq(&self, id1: &CSeq_id, id2: &CSeq_id) -> Result<bool, CException> {
         if id1.compare(id2) == e_YES {
@@ -466,7 +494,7 @@ impl CScope {
     pub fn reset_history(&self) {
         self.x_clear_cache();
         let srcs = self.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner());
-        for ds in srcs.leaves().into_iter().filter(|ds| !ds.can_be_edited()) {
+        for ds in srcs.leaves().into_iter().filter(|ds| ds.m_Loader.is_some()) {
             *ds.m_Index.write().unwrap_or_else(|e| e.into_inner()) = SIndex::default();
         }
     }
@@ -481,7 +509,7 @@ impl CScope {
     /// Remove single bioseq from the scope's history.
     pub fn remove_from_history(&self, seq_id: &CSeq_id) {
         let srcs = self.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner());
-        for ds in srcs.leaves().into_iter().filter(|ds| !ds.can_be_edited()) {
+        for ds in srcs.leaves().into_iter().filter(|ds| ds.m_Loader.is_some()) {
             let mut index = ds.m_Index.write().unwrap_or_else(|e| e.into_inner());
             if let Some(info) = index.get_seq_match(seq_id, x_any) {
                 index.remove(&info);
@@ -489,4 +517,9 @@ impl CScope {
             }
         }
     }
+}
+
+/// `CSeq_id_Handle::IsAccVer()`
+fn is_acc_ver(id: &CSeq_id) -> bool {
+    id.get_textseq_id().is_some_and(|text_id| text_id.accession.is_some() && text_id.version.is_some())
 }

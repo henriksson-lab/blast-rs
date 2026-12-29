@@ -14,6 +14,7 @@ use super::ncbistre::CNcbiOstream;
 use super::string;
 use crate::{NCBI_THROW, STR};
 use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::{Arc, OnceLock};
 
 const Corelib_App: i32 = 106;
 
@@ -90,6 +91,15 @@ impl CAppSetup {
         self.m_HideArgs = hide_mask;
     }
 
+    /// `GetArguments().GetProgramBasename()`
+    pub fn get_program_basename(&self) -> string {
+        let name = self.m_Arguments.first().cloned().unwrap_or_default();
+        match name.iter().rposition(|c| b"/\\:".contains(c)) {
+            None => name,
+            Some(base_pos) => name[base_pos + 1..].to_vec(),
+        }
+    }
+
     /// Setup the command line argument descriptions, and read the arguments.
     pub fn setup_arg_descriptions(&mut self, mut arg_desc: CArgDescriptions) -> Result<(), CException> {
         // Add logfile and conffile arguments
@@ -107,6 +117,13 @@ impl CAppSetup {
     }
 }
 
+static m_Arguments: OnceLock<Vec<string>> = OnceLock::new();
+
+/// `GetArguments()`: the command line, with the program's name first; empty if the program didn't start with `app_main`
+pub fn get_arguments() -> &'static [string] {
+    m_Arguments.get().map_or(&[], |a| a)
+}
+
 /// `CNcbiApplication`: a program
 pub trait CNcbiApplication {
     /// `GetFullVersion()`: major, minor and patch level, and the component's name behind them
@@ -116,7 +133,7 @@ pub trait CNcbiApplication {
     fn init(&mut self, app: &mut CAppSetup) -> Result<(), CException>;
 
     /// Run the application; the result is the exit code.
-    fn run(&mut self, args: &CArgs) -> Result<i32, CException>;
+    fn run(&mut self, args: &Arc<CArgs>) -> Result<i32, CException>;
 }
 
 /// `LoadConfig` with the flag `fWithNcbirc`. `conf`: the name of the file; empty for the default.
@@ -206,7 +223,7 @@ fn s_try_main(app: &mut dyn CNcbiApplication, setup: &mut CAppSetup, conf: &stri
         err_post_x(Corelib_App, 1, eDiag_Info, b"DryRun: default implementation does nothing");
         return Ok(0);
     }
-    let args = setup.m_Args.take().expect("Init reads the arguments");
+    let args = Arc::new(setup.m_Args.take().expect("Init reads the arguments"));
     match app.run(&args) {
         Ok(status) => Ok(status),
         Err(e) if e.class == "CArgException" => Err(e.rethrow_same(file!(), line!(), "Application's execution failed".into())),
@@ -225,6 +242,12 @@ fn s_try_main(app: &mut dyn CNcbiApplication, setup: &mut CAppSetup, conf: &stri
 pub fn app_main(app: &mut dyn CNcbiApplication) -> i32 {
     use std::os::unix::ffi::OsStringExt;
     let argv: Vec<string> = std::env::args_os().map(|a| a.into_vec()).collect();
+    // a failed check in a thread ends the program, as a crash does in the original, instead of leaving the others waiting
+    let report = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        report(info);
+        std::process::abort();
+    }));
     init_messages();
     let status = s_app_main(app, argv);
     flush_messages();
@@ -291,6 +314,7 @@ fn s_app_main(app: &mut dyn CNcbiApplication, mut argv: Vec<string>) -> i32 {
         set_diag_fixed_post_level(sev);
     }
 
+    m_Arguments.get_or_init(|| argv.clone());
     let mut setup = CAppSetup { m_Arguments: argv, ..Default::default() };
     match s_try_main(app, &mut setup, &conf, log_file.as_ref(), &exe, dry_run) {
         Ok(status) => status,

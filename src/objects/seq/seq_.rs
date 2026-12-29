@@ -6,7 +6,7 @@ use crate::serial::*;
 use crate::{ASN_ALIAS, ASN_CHOICE, ASN_CLASS, ASN_ENUM};
 
 ASN_CLASS! {
-    CBioseq, "Bioseq", false {
+    CBioseq, "Bioseq" of "NCBI-Sequence", false {
         [req] id "id": Vec<CSeq_id> => SetOf<Obj>,
         [opt] descr "descr": CSeq_descr => Obj,
         [req] inst "inst": CSeq_inst => Obj,
@@ -14,10 +14,10 @@ ASN_CLASS! {
     }
 }
 
-ASN_ALIAS! { CSeq_descr, "Seq-descr", Vec<CSeqdesc> => SetOf<Obj>, "empty Seq-descr is not allowed" }
+ASN_ALIAS! { CSeq_descr, "Seq-descr" of "NCBI-Sequence", Vec<CSeqdesc> => SetOf<Obj>, "empty Seq-descr is not allowed" }
 
 ASN_CHOICE! {
-    CSeqdesc, CSeqdesc_E_Choice, "Seqdesc" {
+    CSeqdesc, CSeqdesc_E_Choice, "Seqdesc" of "NCBI-Sequence" {
         e_Mol_type "mol-type": EGIBB_mol => EnumOf<GIBB_mol_values>,
         e_Modif "modif": Vec<EGIBB_mod> => SetOf<EnumOf<GIBB_mod_values>>,
         e_Method "method": EGIBB_method => EnumOf<GIBB_method_values>,
@@ -114,7 +114,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CMolInfo, "MolInfo", false {
+    CMolInfo, "MolInfo" of "NCBI-Sequence", false {
         [def(get_biomol 0)] biomol "biomol": CMolInfo_EBiomol => EnumOf<CMolInfo_Biomol_values>,
         [def(get_tech 0)] tech "tech": CMolInfo_ETech => EnumOf<CMolInfo_Tech_values>,
         [opt] techexp "techexp": string => Visible,
@@ -186,7 +186,7 @@ ASN_ENUM! {
 }
 
 ASN_CHOICE! {
-    CNumbering, CNumbering_E_Choice, "Numbering" {
+    CNumbering, CNumbering_E_Choice, "Numbering" of "NCBI-Sequence" {
         e_Cont "cont": CNum_cont => Obj,
         e_Enum "enum": CNum_enum => Obj,
         e_Ref "ref": CNum_ref => Obj,
@@ -195,7 +195,7 @@ ASN_CHOICE! {
 }
 
 ASN_CLASS! {
-    CNum_cont, "Num-cont", false {
+    CNum_cont, "Num-cont" of "NCBI-Sequence", false {
         [def(get_refnum 1)] refnum "refnum": TSignedSeqPos => Int,
         [def(get_has_zero false)] has_zero "has-zero": bool => Bool,
         [def(get_ascending true)] ascending "ascending": bool => Bool,
@@ -203,7 +203,7 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CNum_enum, "Num-enum", false {
+    CNum_enum, "Num-enum" of "NCBI-Sequence", false {
         [req] num "num": TSeqPos => Int,
         [req] names "names": Vec<string> => SeqOf<Visible>,
     }
@@ -218,14 +218,14 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CNum_ref, "Num-ref", false {
+    CNum_ref, "Num-ref" of "NCBI-Sequence", false {
         [req] type_ "type": CNum_ref_EType => EnumOf<CNum_ref_Type_values>,
         [opt] aligns "aligns": CSeq_align => Obj,
     }
 }
 
 ASN_CLASS! {
-    CNum_real, "Num-real", false {
+    CNum_real, "Num-real" of "NCBI-Sequence", false {
         [req] a "a": f64 => Real,
         [req] b "b": f64 => Real,
         [opt] units "units": string => Visible,
@@ -242,7 +242,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CPubdesc, "Pubdesc", false {
+    CPubdesc, "Pubdesc" of "NCBI-Sequence", false {
         [req] pub_ "pub": CPub_equiv => Obj,
         [opt] name "name": string => Visible,
         [opt] fig "fig": string => Visible,
@@ -257,7 +257,7 @@ ASN_CLASS! {
     }
 }
 
-ASN_ALIAS! { CHeterogen, "Heterogen", string => Visible }
+ASN_ALIAS! { CHeterogen, "Heterogen" of "NCBI-Sequence", string => Visible }
 
 ASN_ENUM! {
     CSeq_inst_ERepr, CSeq_inst_Repr_values, "", false in CSeq_inst {
@@ -306,7 +306,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CSeq_inst, "Seq-inst", false {
+    CSeq_inst, "Seq-inst" of "NCBI-Sequence", false {
         [req] repr "repr": CSeq_inst_ERepr => EnumOf<CSeq_inst_Repr_values>,
         [req] mol "mol": CSeq_inst_EMol => EnumOf<CSeq_inst_Mol_values>,
         [opt] length "length": TSeqPos => Int,
@@ -320,7 +320,7 @@ ASN_CLASS! {
 }
 
 ASN_CHOICE! {
-    CSeq_ext, CSeq_ext_E_Choice, "Seq-ext" {
+    CSeq_ext, CSeq_ext_E_Choice, "Seq-ext" of "NCBI-Sequence" {
         e_Seg "seg": CSeg_ext => Obj,
         e_Ref "ref": CRef_ext => Obj,
         e_Map "map": CMap_ext => Obj,
@@ -328,23 +328,23 @@ ASN_CHOICE! {
     }
 }
 
-ASN_ALIAS! { CSeg_ext, "Seg-ext", Vec<CSeq_loc> => SeqOf<Obj> }
+ASN_ALIAS! { CSeg_ext, "Seg-ext" of "NCBI-Sequence", Vec<CSeq_loc> => SeqOf<Obj> }
 
-ASN_ALIAS! { CRef_ext, "Ref-ext", CSeq_loc => Obj }
+ASN_ALIAS! { CRef_ext, "Ref-ext" of "NCBI-Sequence", CSeq_loc => Obj }
 
-ASN_ALIAS! { CMap_ext, "Map-ext", Vec<CSeq_feat> => SeqOf<Obj> }
+ASN_ALIAS! { CMap_ext, "Map-ext" of "NCBI-Sequence", Vec<CSeq_feat> => SeqOf<Obj> }
 
-ASN_ALIAS! { CDelta_ext, "Delta-ext", Vec<CDelta_seq> => SeqOf<Obj> }
+ASN_ALIAS! { CDelta_ext, "Delta-ext" of "NCBI-Sequence", Vec<CDelta_seq> => SeqOf<Obj> }
 
 ASN_CHOICE! {
-    CDelta_seq, CDelta_seq_E_Choice, "Delta-seq" {
+    CDelta_seq, CDelta_seq_E_Choice, "Delta-seq" of "NCBI-Sequence" {
         e_Loc "loc": CSeq_loc => Obj,
         e_Literal "literal": CSeq_literal => Obj,
     }
 }
 
 ASN_CLASS! {
-    CSeq_literal, "Seq-literal", false {
+    CSeq_literal, "Seq-literal" of "NCBI-Sequence", false {
         [req] length "length": TSeqPos => Int,
         [opt] fuzz "fuzz": CInt_fuzz => Obj,
         [opt] seq_data "seq-data": CSeq_data => Obj,
@@ -359,7 +359,7 @@ ASN_CHOICE! {
 }
 
 ASN_CLASS! {
-    CSeq_hist, "Seq-hist", false {
+    CSeq_hist, "Seq-hist" of "NCBI-Sequence", false {
         [opt] assembly "assembly": Vec<CSeq_align> => SetOf<Obj>,
         [opt] replaces "replaces": CSeq_hist_rec => Obj,
         [opt] replaced_by "replaced-by": CSeq_hist_rec => Obj,
@@ -368,14 +368,14 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CSeq_hist_rec, "Seq-hist-rec", false {
+    CSeq_hist_rec, "Seq-hist-rec" of "NCBI-Sequence", false {
         [opt] date "date": CDate => Obj,
         [req] ids "ids": Vec<CSeq_id> => SetOf<Obj>,
     }
 }
 
 ASN_CHOICE! {
-    CSeq_data, CSeq_data_E_Choice, "Seq-data" {
+    CSeq_data, CSeq_data_E_Choice, "Seq-data" of "NCBI-Sequence" {
         e_Iupacna "iupacna": CIUPACna => Obj,
         e_Iupacaa "iupacaa": CIUPACaa => Obj,
         e_Ncbi2na "ncbi2na": CNCBI2na => Obj,
@@ -416,7 +416,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CSeq_gap, "Seq-gap", false {
+    CSeq_gap, "Seq-gap" of "NCBI-Sequence", false {
         [req] type_ "type": CSeq_gap_EType => EnumOf<CSeq_gap_Type_values>,
         [opt] linkage "linkage": CSeq_gap_ELinkage => EnumOf<CSeq_gap_Linkage_values>,
         [opt] linkage_evidence "linkage-evidence": Vec<CLinkage_evidence> => SetOf<Obj>,
@@ -441,33 +441,33 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CLinkage_evidence, "Linkage-evidence", false {
+    CLinkage_evidence, "Linkage-evidence" of "NCBI-Sequence", false {
         [req] type_ "type": CLinkage_evidence_EType => EnumOf<CLinkage_evidence_Type_values>,
     }
 }
 
-ASN_ALIAS! { CIUPACna, "IUPACna", string => Store }
+ASN_ALIAS! { CIUPACna, "IUPACna" of "NCBI-Sequence", string => Store }
 
-ASN_ALIAS! { CIUPACaa, "IUPACaa", string => Store }
+ASN_ALIAS! { CIUPACaa, "IUPACaa" of "NCBI-Sequence", string => Store }
 
-ASN_ALIAS! { CNCBI2na, "NCBI2na", Vec<u8> => Octets }
+ASN_ALIAS! { CNCBI2na, "NCBI2na" of "NCBI-Sequence", Vec<u8> => Octets }
 
-ASN_ALIAS! { CNCBI4na, "NCBI4na", Vec<u8> => Octets }
+ASN_ALIAS! { CNCBI4na, "NCBI4na" of "NCBI-Sequence", Vec<u8> => Octets }
 
-ASN_ALIAS! { CNCBI8na, "NCBI8na", Vec<u8> => Octets }
+ASN_ALIAS! { CNCBI8na, "NCBI8na" of "NCBI-Sequence", Vec<u8> => Octets }
 
-ASN_ALIAS! { CNCBIpna, "NCBIpna", Vec<u8> => Octets }
+ASN_ALIAS! { CNCBIpna, "NCBIpna" of "NCBI-Sequence", Vec<u8> => Octets }
 
-ASN_ALIAS! { CNCBI8aa, "NCBI8aa", Vec<u8> => Octets }
+ASN_ALIAS! { CNCBI8aa, "NCBI8aa" of "NCBI-Sequence", Vec<u8> => Octets }
 
-ASN_ALIAS! { CNCBIeaa, "NCBIeaa", string => Store }
+ASN_ALIAS! { CNCBIeaa, "NCBIeaa" of "NCBI-Sequence", string => Store }
 
-ASN_ALIAS! { CNCBIpaa, "NCBIpaa", Vec<u8> => Octets }
+ASN_ALIAS! { CNCBIpaa, "NCBIpaa" of "NCBI-Sequence", Vec<u8> => Octets }
 
-ASN_ALIAS! { CNCBIstdaa, "NCBIstdaa", Vec<u8> => Octets }
+ASN_ALIAS! { CNCBIstdaa, "NCBIstdaa" of "NCBI-Sequence", Vec<u8> => Octets }
 
 ASN_CLASS! {
-    CTextannot_id, "Textannot-id", false {
+    CTextannot_id, "Textannot-id" of "NCBI-Sequence", false {
         [opt] name "name": string => Visible,
         [opt] accession "accession": string => Visible,
         [opt] release "release": string => Visible,
@@ -476,7 +476,7 @@ ASN_CLASS! {
 }
 
 ASN_CHOICE! {
-    CAnnot_id, CAnnot_id_E_Choice, "Annot-id" {
+    CAnnot_id, CAnnot_id_E_Choice, "Annot-id" of "NCBI-Sequence" {
         e_Local "local": CObject_id => Obj,
         e_Ncbi "ncbi": TEntrezId => Int,
         e_General "general": CDbtag => Obj,
@@ -484,10 +484,10 @@ ASN_CHOICE! {
     }
 }
 
-ASN_ALIAS! { CAnnot_descr, "Annot-descr", Vec<CAnnotdesc> => SetOf<Obj> }
+ASN_ALIAS! { CAnnot_descr, "Annot-descr" of "NCBI-Sequence", Vec<CAnnotdesc> => SetOf<Obj> }
 
 ASN_CHOICE! {
-    CAnnotdesc, CAnnotdesc_E_Choice, "Annotdesc" {
+    CAnnotdesc, CAnnotdesc_E_Choice, "Annotdesc" of "NCBI-Sequence" {
         e_Name "name": string => Visible,
         e_Title "title": string => Visible,
         e_Comment "comment": string => Visible,
@@ -511,7 +511,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CAlign_def, "Align-def", false {
+    CAlign_def, "Align-def" of "NCBI-Sequence", false {
         [req] align_type "align-type": CAlign_def_EAlign_type => EnumOf<CAlign_def_Align_type_values>,
         [opt] ids "ids": Vec<CSeq_id> => SetOf<Obj>,
     }
@@ -542,7 +542,7 @@ ASN_CHOICE! {
 }
 
 ASN_CLASS! {
-    CSeq_annot, "Seq-annot", false {
+    CSeq_annot, "Seq-annot" of "NCBI-Sequence", false {
         [opt] id "id": Vec<CAnnot_id> => SetOf<Obj>,
         [opt] db "db": CSeq_annot_EDb => EnumOf<CSeq_annot_Db_values>,
         [opt] name "name": string => Visible,

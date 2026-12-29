@@ -85,6 +85,9 @@ impl CPsiBlastAppArgs {
 }
 
 impl IBlastAppArgs for CPsiBlastAppArgs {
+    fn as_psi_blast(&mut self) -> Option<&mut CPsiBlastAppArgs> {
+        Some(self)
+    }
     fn base(&self) -> &CBlastAppArgs {
         &self.0
     }

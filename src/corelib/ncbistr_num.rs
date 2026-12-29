@@ -5,7 +5,7 @@
 use super::ncbiexpt::CException;
 use super::ncbistr::{CStringException, CTempString, NStr};
 use super::string;
-use crate::{NCBI_THROW, NCBI_THROW2, STR};
+use crate::{NCBI_THROW2, STR};
 
 /// `isspace()` in the C locale.
 pub fn isspace(c: u8) -> bool {
@@ -243,6 +243,23 @@ impl NStr {
         s1.eq_ignore_ascii_case(s2)
     }
 
+    /// `Sanitize(str)` with the default flags: other than printable characters become spaces, of which none are at the start or
+    /// end, nor two together.
+    pub fn sanitize(str: CTempString) -> string {
+        let mut out = string::new();
+        for &c in str {
+            if (0x21..0x7f).contains(&c) {
+                out.push(c);
+            } else if out.last().is_some_and(|&last| last != b' ') {
+                out.push(b' ');
+            }
+        }
+        if out.last() == Some(&b' ') {
+            out.pop();
+        }
+        out
+    }
+
     /// `TruncateSpaces_Unsafe(str, eTrunc_Both)`
     pub fn truncate_spaces(str: CTempString) -> CTempString {
         let Some(beg) = str.iter().position(|&c| !isspace(c)) else { return b"" };
@@ -385,47 +402,111 @@ impl NStr {
 
     /// `PrintableString()`: C escapes for characters that can't be printed.
     pub fn printable_string(str: CTempString, mode: i32) -> string {
-        let mut out = string::with_capacity(str.len());
-        for (i, &ch) in str.iter().enumerate() {
-            let mut octal = false;
-            let c = match ch {
-                7 => b'a',
-                8 => b'b',
-                12 => b'f',
-                b'\r' => b'r',
-                b'\t' => b't',
-                11 => b'v',
-                b'\n' if mode & Self::fNewLine_Passthru == 0 => b'n',
-                b'\n' | b'\\' | b'\'' | b'"' => ch,
-                b'?' if (i > 0 && str[i - 1] == b'?') || at(str, i + 1) == b'?' => ch,
-                b' '..=b'~' => {
-                    out.push(ch);
-                    continue;
-                }
-                _ => {
-                    octal = true;
-                    ch
-                }
-            };
-            out.push(b'\\');
-            if c == b'\n' {
-                out.extend_from_slice(b"n\\\n");
-            } else if octal {
-                let mut reduce = mode & Self::fPrintable_Full == 0 && !matches!(at(str, i + 1), b'0'..=b'7');
-                let v = c >> 6;
-                if v != 0 || !reduce {
-                    out.push(b'0' + v);
-                    reduce = false;
-                }
-                let v = (c >> 3) & 7;
-                if v != 0 || !reduce {
-                    out.push(b'0' + v);
-                }
-                out.push(b'0' + (c & 7));
-            } else {
-                out.push(c);
+        s_printable_string(str, mode, eLanguage_C)
+    }
+
+    /// Quote a string: `"` around it, and `\` before each `"` or `\` in it. An empty string stays empty.
+    pub fn quote(str: &[u8]) -> string {
+        let mut out = string::new();
+        if str.is_empty() {
+            return out;
+        }
+        out.push(b'"');
+        for &c in str {
+            if c == b'"' || c == b'\\' {
+                out.push(b'\\');
             }
+            out.push(c);
+        }
+        out.push(b'"');
+        out
+    }
+
+    /// Encode a string for JavaScript.
+    pub fn java_script_encode(str: CTempString) -> string {
+        s_printable_string(str, 0, eLanguage_Javascript)
+    }
+
+    /// `IntToString`, `Int8ToString` and `UInt8ToString` with `fWithCommas`
+    pub fn int_to_string_with_commas(value: i64) -> string {
+        let digits = value.unsigned_abs().to_string();
+        let mut out = string::new();
+        if value < 0 {
+            out.push(b'-');
+        }
+        for (i, c) in digits.bytes().enumerate() {
+            if i > 0 && (digits.len() - i) % 3 == 0 {
+                out.push(b',');
+            }
+            out.push(c);
         }
         out
     }
+
+    /// URL-encode a string, with `eUrlEnc_SkipMarkChars`: everything but letters, digits and `!$'()*,-._`; a space is `+`.
+    pub fn url_encode(str: CTempString) -> string {
+        let mut dst = string::with_capacity(str.len());
+        for &c in str {
+            match c {
+                b' ' => dst.push(b'+'),
+                b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z' => dst.push(c),
+                _ if b"!$'()*,-._".contains(&c) => dst.push(c),
+                _ => dst.extend_from_slice(format!("%{c:02X}").as_bytes()),
+            }
+        }
+        dst
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum ELanguage {
+    eLanguage_C,
+    eLanguage_Javascript,
+}
+use ELanguage::*;
+
+fn s_printable_string(str: CTempString, mode: i32, lang: ELanguage) -> string {
+    let mut out = string::with_capacity(str.len());
+    for (i, &ch) in str.iter().enumerate() {
+        let mut octal = false;
+        let c = match ch {
+            7 if lang == eLanguage_C => b'a',
+            8 => b'b',
+            12 => b'f',
+            b'\r' => b'r',
+            b'\t' => b't',
+            11 => b'v',
+            b'\n' if mode & NStr::fNewLine_Passthru == 0 => b'n',
+            b'\n' | b'\\' | b'\'' | b'"' => ch,
+            b'&' if lang == eLanguage_Javascript => ch,
+            b'?' if lang == eLanguage_C && ((i > 0 && str[i - 1] == b'?') || at(str, i + 1) == b'?') => ch,
+            b' '..=b'~' => {
+                out.push(ch);
+                continue;
+            }
+            _ => {
+                octal = true;
+                ch
+            }
+        };
+        out.push(b'\\');
+        if c == b'\n' {
+            out.extend_from_slice(b"n\\\n");
+        } else if octal {
+            let mut reduce = mode & NStr::fPrintable_Full == 0 && !matches!(at(str, i + 1), b'0'..=b'7');
+            let v = c >> 6;
+            if v != 0 || !reduce {
+                out.push(b'0' + v);
+                reduce = false;
+            }
+            let v = (c >> 3) & 7;
+            if v != 0 || !reduce {
+                out.push(b'0' + v);
+            }
+            out.push(b'0' + (c & 7));
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }

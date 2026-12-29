@@ -70,12 +70,12 @@ impl CObjectOStreamAsnBinary {
 }
 
 impl CObjectOStream for CObjectOStreamAsnBinary {
-    fn begin_class(&mut self, random_order: bool) {
+    fn begin_class(&mut self, _name: &'static str, random_order: bool) {
         self.m_output.push(eConstructed | if random_order { eSet } else { eSequence });
         self.m_output.push(eIndefiniteLengthByte);
     }
 
-    fn begin_class_member(&mut self, _name: &'static str, index: usize) {
+    fn begin_class_member(&mut self, _name: &'static str, index: usize, _member_type: &CTypeInfo) {
         self.write_context_tag(index);
     }
 
@@ -87,7 +87,7 @@ impl CObjectOStream for CObjectOStreamAsnBinary {
         self.write_end_of_content();
     }
 
-    fn begin_choice_variant(&mut self, _name: &'static str, index: usize) {
+    fn begin_choice_variant(&mut self, _name: &'static str, index: usize, _variant_type: &CTypeInfo) {
         self.write_context_tag(index);
     }
 
@@ -96,10 +96,10 @@ impl CObjectOStream for CObjectOStreamAsnBinary {
     }
 
     fn begin_container(&mut self, random_order: bool) {
-        self.begin_class(random_order);
+        self.begin_class("", random_order);
     }
 
-    fn begin_container_element(&mut self) {}
+    fn begin_container_element(&mut self, _element_type: &CTypeInfo) {}
 
     fn end_container(&mut self) {
         self.write_end_of_content();
@@ -127,7 +127,7 @@ impl CObjectOStream for CObjectOStreamAsnBinary {
         self.m_output.extend_from_slice(&[eBoolean, 1, v as u8]);
     }
 
-    fn write_double(&mut self, v: f64) {
+    fn write_double(&mut self, v: f64) -> Result<(), CException> {
         self.m_output.push(eReal);
         let special = if v.is_nan() {
             eNotANumber
@@ -140,9 +140,10 @@ impl CObjectOStream for CObjectOStreamAsnBinary {
             self.write_length(s.len() + 1);
             self.m_output.push(0);
             self.m_output.extend_from_slice(&s);
-            return;
+            return Ok(());
         };
         self.m_output.extend_from_slice(&[1, special]);
+        Ok(())
     }
 
     fn write_null(&mut self) {
@@ -150,12 +151,12 @@ impl CObjectOStream for CObjectOStreamAsnBinary {
     }
 
     /// UTF8 strings get the tag of visible ones, unless SERIAL/WRITE_UTF8STRING_TAG is set.
-    fn write_string(&mut self, v: &string, t: EStringType) {
+    fn write_string(&mut self, v: &string, t: EStringType) -> Result<(), CException> {
         self.m_output.push(eVisibleString);
         if t != eStringTypeVisible || self.m_fix_method == eFNP_Allow || v.iter().all(|&c| good_visible_char(c)) {
             self.write_length(v.len());
             self.m_output.extend_from_slice(v);
-            return;
+            return Ok(());
         }
         let mut fixed = string::with_capacity(v.len());
         for &c in v {
@@ -167,12 +168,14 @@ impl CObjectOStream for CObjectOStreamAsnBinary {
         }
         self.write_length(fixed.len());
         self.m_output.extend_from_slice(&fixed);
+        Ok(())
     }
 
-    fn write_string_store(&mut self, v: &string) {
+    fn write_string_store(&mut self, v: &string) -> Result<(), CException> {
         self.m_output.push(STRING_STORE_TAG);
         self.write_length(v.len());
         self.m_output.extend_from_slice(v);
+        Ok(())
     }
 
     fn write_byte_block(&mut self, v: &[u8]) {

@@ -13,6 +13,50 @@ members = ["oracle", "oracle_cxx"]
 default-members = ["."]
 exclude = ["target"]
 
+[[bin]]
+name = "blast_formatter"
+path = "src/app/blast/blast_formatter.rs"
+
+[[bin]]
+name = "blastp"
+path = "src/app/blast/blastp_app.rs"
+
+[[bin]]
+name = "blastn"
+path = "src/app/blast/blastn_app.rs"
+
+[[bin]]
+name = "blastx"
+path = "src/app/blast/blastx_app.rs"
+
+[[bin]]
+name = "tblastn"
+path = "src/app/blast/tblastn_app.rs"
+
+[[bin]]
+name = "tblastx"
+path = "src/app/blast/tblastx_app.rs"
+
+[[bin]]
+name = "rpsblast"
+path = "src/app/blast/rpsblast_app.rs"
+
+[[bin]]
+name = "rpstblastn"
+path = "src/app/blast/rpstblastn_app.rs"
+
+[[bin]]
+name = "psiblast"
+path = "src/app/blast/psiblast_app.rs"
+
+[[bin]]
+name = "deltablast"
+path = "src/app/blast/deltablast_app.rs"
+
+[[bin]]
+name = "seedtop"
+path = "src/app/blast/seedtop_app.rs"
+
 [dependencies]
 libc = "0.2"
 libsqlite3-sys = { version = "0.41.0", features = ["bundled"] }

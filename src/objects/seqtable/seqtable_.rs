@@ -43,7 +43,7 @@ ASN_ENUM! {
 }
 
 ASN_CLASS! {
-    CSeqTable_column_info, "SeqTable-column-info", false {
+    CSeqTable_column_info, "SeqTable-column-info" of "NCBI-SeqTable", false {
         [opt] title "title": string => Visible,
         [opt] field_id "field-id": CSeqTable_column_info_EField_id => EnumOf<CSeqTable_column_info_Field_id_values>,
         [opt] field_name "field-name": string => Visible,
@@ -51,21 +51,21 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CCommonString_table, "CommonString-table", false {
+    CCommonString_table, "CommonString-table" of "NCBI-SeqTable", false {
         [req] strings "strings": Vec<string> => SeqOf<Utf8>,
         [req] indexes "indexes": Vec<i32> => SeqOf<Int>,
     }
 }
 
 ASN_CLASS! {
-    CCommonBytes_table, "CommonBytes-table", false {
+    CCommonBytes_table, "CommonBytes-table" of "NCBI-SeqTable", false {
         [req] bytes "bytes": Vec<Vec<u8>> => SeqOf<Octets>,
         [req] indexes "indexes": Vec<i32> => SeqOf<Int>,
     }
 }
 
 ASN_CLASS! {
-    CScaled_int_multi_data, "Scaled-int-multi-data", false {
+    CScaled_int_multi_data, "Scaled-int-multi-data" of "NCBI-SeqTable", false {
         [req] mul "mul": i32 => Int,
         [req] add "add": i32 => Int,
         [req] data "data": Box<CSeqTable_multi_data> => Boxed<Obj>,
@@ -75,7 +75,7 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CScaled_real_multi_data, "Scaled-real-multi-data", false {
+    CScaled_real_multi_data, "Scaled-real-multi-data" of "NCBI-SeqTable", false {
         [req] mul "mul": f64 => Real,
         [req] add "add": f64 => Real,
         [req] data "data": Box<CSeqTable_multi_data> => Boxed<Obj>,
@@ -83,14 +83,14 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CBVector_data, "BVector-data", false {
+    CBVector_data, "BVector-data" of "NCBI-SeqTable", false {
         [req] size "size": u32 => Int,
         [req] data "data": Vec<u8> => Octets,
     }
 }
 
 ASN_CHOICE! {
-    CSeqTable_multi_data, CSeqTable_multi_data_E_Choice, "SeqTable-multi-data" {
+    CSeqTable_multi_data, CSeqTable_multi_data_E_Choice, "SeqTable-multi-data" of "NCBI-SeqTable" {
         e_Int "int": Vec<i32> => SeqOf<Int>,
         e_Real "real": Vec<f64> => SeqOf<Real>,
         e_String "string": Vec<string> => SeqOf<Utf8>,
@@ -112,7 +112,7 @@ ASN_CHOICE! {
 }
 
 ASN_CHOICE! {
-    CSeqTable_single_data, CSeqTable_single_data_E_Choice, "SeqTable-single-data" {
+    CSeqTable_single_data, CSeqTable_single_data_E_Choice, "SeqTable-single-data" of "NCBI-SeqTable" {
         e_Int "int": i32 => Int,
         e_Real "real": f64 => Real,
         e_String "string": string => Utf8,
@@ -126,7 +126,7 @@ ASN_CHOICE! {
 }
 
 ASN_CHOICE! {
-    CSeqTable_sparse_index, CSeqTable_sparse_index_E_Choice, "SeqTable-sparse-index" {
+    CSeqTable_sparse_index, CSeqTable_sparse_index_E_Choice, "SeqTable-sparse-index" of "NCBI-SeqTable" {
         e_Indexes "indexes": Vec<u32> => SeqOf<Int>,
         e_Bit_set "bit-set": Vec<u8> => Octets,
         e_Indexes_delta "indexes-delta": Vec<u32> => SeqOf<Int>,
@@ -135,7 +135,7 @@ ASN_CHOICE! {
 }
 
 ASN_CLASS! {
-    CSeqTable_column, "SeqTable-column", false {
+    CSeqTable_column, "SeqTable-column" of "NCBI-SeqTable", false {
         [req] header "header": CSeqTable_column_info => Obj,
         [opt] data "data": CSeqTable_multi_data => Obj,
         [opt] sparse "sparse": CSeqTable_sparse_index => Obj,
@@ -145,7 +145,7 @@ ASN_CLASS! {
 }
 
 ASN_CLASS! {
-    CSeq_table, "Seq-table", false {
+    CSeq_table, "Seq-table" of "NCBI-SeqTable", false {
         [req] feat_type "feat-type": i32 => Int,
         [opt] feat_subtype "feat-subtype": i32 => Int,
         [req] num_rows "num-rows": i32 => Int,

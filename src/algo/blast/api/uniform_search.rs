@@ -26,6 +26,8 @@ pub enum EMoleculeType {
 /// The `mutable` members
 #[derive(Clone)]
 struct SMutable {
+    /// how to apply the masks
+    m_MaskType: ESubjectMaskingType,
     /// filtering algorithm ID
     m_FilteringAlgorithmId: i32,
     /// does the string ID need translation to a numeric one?
@@ -51,8 +53,6 @@ pub struct CSearchDatabase {
     m_GiListSet: bool,
     /// filtering algorithm string ID
     m_FilteringAlgorithmString: string,
-    /// how to apply the masks
-    m_MaskType: ESubjectMaskingType,
     m: RwLock<SMutable>,
 }
 
@@ -66,7 +66,6 @@ impl Clone for CSearchDatabase {
             m_NegativeGiList: self.m_NegativeGiList.clone(),
             m_GiListSet: self.m_GiListSet,
             m_FilteringAlgorithmString: self.m_FilteringAlgorithmString.clone(),
-            m_MaskType: self.m_MaskType,
             m: RwLock::new(self.x_m().clone()),
         }
     }
@@ -91,8 +90,7 @@ impl CSearchDatabase {
             m_NegativeGiList: None,
             m_GiListSet: false,
             m_FilteringAlgorithmString: string::new(),
-            m_MaskType: eNoSubjMasking,
-            m: RwLock::new(SMutable { m_FilteringAlgorithmId: -1, m_NeedsFilteringTranslation: false, m_DbInitialized: false, m_SeqDb: None }),
+            m: RwLock::new(SMutable { m_MaskType: eNoSubjMasking, m_FilteringAlgorithmId: -1, m_NeedsFilteringTranslation: false, m_DbInitialized: false, m_SeqDb: None }),
         }
     }
 
@@ -161,7 +159,7 @@ impl CSearchDatabase {
 
     /// Mask an algorithm given by its name or number.
     pub fn set_filtering_algorithm_string(&mut self, filt_algorithm: &string, mask_type: ESubjectMaskingType) -> Result<(), CException> {
-        self.m_MaskType = mask_type;
+        self.x_m().m_MaskType = mask_type;
         self.m_FilteringAlgorithmString.clear();
         if mask_type == eNoSubjMasking {
             self.x_m().m_FilteringAlgorithmId = -1;
@@ -185,7 +183,7 @@ impl CSearchDatabase {
     }
 
     pub fn set_filtering_algorithm(&mut self, filt_algorithm_id: i32, mask_type: ESubjectMaskingType) -> Result<(), CException> {
-        self.m_MaskType = mask_type;
+        self.x_m().m_MaskType = mask_type;
         self.m_FilteringAlgorithmString.clear();
         let mut m = self.x_m();
         if mask_type == eNoSubjMasking {
@@ -198,7 +196,7 @@ impl CSearchDatabase {
     }
 
     pub fn get_filtering_algorithm(&self) -> Result<i32, CException> {
-        if self.m_MaskType == eNoSubjMasking {
+        if self.get_mask_type() == eNoSubjMasking {
             return Ok(-1);
         }
         let mut m = self.x_m();
@@ -212,11 +210,18 @@ impl CSearchDatabase {
     }
 
     pub fn get_filtering_algorithm_key(&self) -> string {
-        if self.m_MaskType == eNoSubjMasking { string::new() } else { self.m_FilteringAlgorithmString.clone() }
+        if self.get_mask_type() == eNoSubjMasking { string::new() } else { self.m_FilteringAlgorithmString.clone() }
     }
 
     pub fn get_mask_type(&self) -> ESubjectMaskingType {
-        self.m_MaskType
+        self.x_m().m_MaskType
+    }
+
+    /// `SetFilteringAlgorithm(-1, eNoSubjMasking)`, in a database that others share
+    pub fn unset_filtering_algorithm(&self) {
+        let mut m = self.x_m();
+        m.m_MaskType = eNoSubjMasking;
+        m.m_FilteringAlgorithmId = -1;
     }
 
     fn x_translate_filtering_algorithm(&self, m: &mut SMutable) -> Result<(), CException> {
