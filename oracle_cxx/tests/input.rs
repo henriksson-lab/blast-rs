@@ -202,6 +202,7 @@ fn msa(out: &mut Vec<u8>, spec: &str, data: &[u8]) -> bool {
     if undefined {
         return false;
     }
+    let messages = MESSAGES.with_borrow(|m| m.clone());
     let run = || {
         let mut is = CNcbiIstream::from_string(data.to_vec());
         let (opts, diags) = unsafe {
@@ -221,7 +222,10 @@ fn msa(out: &mut Vec<u8>, spec: &str, data: &[u8]) -> bool {
     };
     match run() {
         Ok(Some(pssm)) => asn(out, &pssm),
-        Ok(None) => return false,
+        Ok(None) => {
+            MESSAGES.set(messages); // of the first reading only
+            return false;
+        }
         Err(e) => error(out, &e),
     }
     true
@@ -389,6 +393,92 @@ fn alignment(r: &mut Rng) -> Vec<Vec<u8>> {
         .collect()
 }
 
+/// A title with modifiers, `[name=value]`
+fn modifiers(r: &mut Rng) -> String {
+    use blast_rs::objects::*;
+    use blast_rs::serial::CEnumeratedTypeValues;
+    let mut s = String::new();
+    for _ in 0..[1, 1, 2, 3, 6, 12][r.below(6)] {
+        let names = [
+            "top", "topology", "mol", "molecule", "moltype", "mol-type", "strand", "tech", "completeness", "completedness", "location", "origin", "focus", "taxname", "org", "organism", "common", "lineage", "div", "division", "gcode",
+            "mgcode", "pgcode", "taxid", "dbxref", "db-xref", "sra", "bioproject", "biosample", "primary-accession", "primary", "secondary-accession", "secondary", "keyword", "keywords", "project", "projects", "comment", "pmid", "pubmed",
+            "ft-map", "ft-url", "ft-mod", "ft-url-mod", "fwd-primer-name", "fwd-pcr-primer-names", "fwd-primer-seq", "rev-primer-name", "rev-primer-seq", "rev-pcr-primer-seqs", "protein", "prot", "prot-desc", "protein-desc", "ec-number",
+            "activity", "function", "note", "notes", "host", "specific-host", "subspecies", "sub-clone", "lat-long", "geo-loc-name", "gene", "allele", "locus-tag", "gene-syn", "bogus", "", "x y",
+        ];
+        let mut name = match r.below(4) {
+            0 => r.pick(COrgMod_Subtype_values::VALUES).0.to_string(),
+            1 => r.pick(CSubSource_Subtype_values::VALUES).0.to_string(),
+            _ => r.pick(&names).to_string(),
+        };
+        let value = match name.as_str() {
+            "location" => r.pick(CBioSource_Genome_values::VALUES).0.to_string(),
+            "origin" => r.pick(&["natural", "natural mutant", "mutant", "mut", "artificial", "synthetic", "other", "unknown"]).to_string(),
+            "top" | "topology" => r.pick(&["linear", "Circular", "tandem", "other"]).to_string(),
+            "strand" => r.pick(&["single", "DOUBLE", "mixed", "other"]).to_string(),
+            "mol" | "molecule" => r.pick(&["dna", "RNA", "aa", "na", "other"]).to_string(),
+            "moltype" | "mol-type" => r.pick(&["cRNA", "dna", "genomic DNA", "mRNA", "ncRNA", "non-coding RNA", "other-genetic", "precursor RNA", "rRNA", "transcribed RNA", "tmRNA", "tRNA", "transfer_RNA"]).to_string(),
+            "tech" => r.pick(&["?", "barcode", "both", "composite-wgs-htgs", "concept-trans", "concept-trans-a", "derived", "est", "fli-cdna", "genetic map", "htc", "htgs 0", "htgs-1", "htgs 2", "htgs 3", "physical map", "seq-pept", "seq-pept-homol", "seq-pept-overlap", "standard", "sts", "survey", "targeted", "tsa", "wgs"]).to_string(),
+            "completeness" | "completedness" => r.pick(&["complete", "has-left", "has right", "no ends", "no-left", "no-right", "partial"]).to_string(),
+            "focus" | "germline" | "rearranged" | "transgenic" | "environmental-sample" | "metagenomic" => r.pick(&["true", "TRUE", "true", "x"]).to_string(),
+            "gcode" | "mgcode" | "pgcode" | "taxid" | "pmid" | "pubmed" | "project" | "projects" => r.pick(&["1", "11", "9606", "0", "+5", "123;45, 6"]).to_string(),
+            "dbxref" | "db-xref" => r.pick(&["a:b", "GI:12", "taxon:9606", "x", ":", "a:", ":b", "a:b:c"]).to_string(),
+            _ if r.below(2) == 0 => r.pick(&["AB000001-AB000012", "AB000001-000003,XY12", "A1-A3 B7", "AB1-CD3", "A01-A3", "12", "ab", "NM_12345", "a;b , c", "A:B,(c:d:e)", "(ACGT,GGtt:acc),AA", "::a,b", "PRJNA1", "SRR1;SRR2"]).to_string(),
+            _ => r.pick(&["x", "Homo sapiens", "a b", "", " ", "\"q\"", "[y]", "a=b", "true", "-1", "99999999999", "é"]).to_string(),
+        };
+        let value = if r.below(40) == 0 { r.pick(&["x", "", "--", "true", "1x"]).to_string() } else { value };
+        match r.below(8) {
+            0 => name = name.to_uppercase(),
+            1 => name = name.replace('-', "_"),
+            2 => name = name.replace('-', *r.pick(&[" ", "--", "-_ "])),
+            _ => {}
+        }
+        s += *r.pick(&["", " ", " ", " title ", " [x] "]);
+        s += &format!("[{name}{}{value}]", r.pick(&["=", "=", "=", " = "]));
+        if r.below(8) == 0 {
+            // again
+            s += &format!(" [{name}={}]", if r.below(2) == 0 { value } else { "other".into() });
+        }
+    }
+    s += *r.pick(&["", "", " end", " [", "]"]);
+    format!(" {s}")
+}
+
+/// The definition lines of alignments: the `Seq-entry` that the reader makes
+#[test]
+fn msa_modifiers() {
+    in_parallel(|mut r| {
+        for _ in 0..cases(100000) {
+            let row: &[u8] = *r.pick(&[b"MKVLAAGIVG", b"ACGTACGTAC", b"ACGUACGUAC", b"mkvl--givg"]);
+            let mut data = Vec::new();
+            for i in 0..1 + r.below(2) {
+                data.extend_from_slice(format!(">{}{i}{}\n", r.pick(&["s", "P0101", "lcl|x"]), modifiers(&mut r)).as_bytes());
+                data.extend_from_slice(row);
+                data.push(b'\n');
+            }
+            collect();
+            let mut got = Vec::new();
+            let mut is = CNcbiIstream::from_string(data.clone());
+            let mut read = || {
+                let mut reader = CAlnReader::new(&mut is);
+                reader.set_clustal();
+                reader.read()?;
+                for s in reader.get_seqs() {
+                    got.extend_from_slice(s);
+                    got.push(b'\n');
+                }
+                asn(&mut got, reader.get_seq_entry()?);
+                Ok(())
+            };
+            if let Err(e) = read() {
+                error(&mut got, &e);
+            }
+            let spec = c"0 0 0 11 1 BLOSUM62 reader_only";
+            let want = text(|n| unsafe { cxx_msa(spec.as_ptr(), data.as_ptr(), data.len(), n) });
+            check("", &data, "modifiers", want, got);
+        }
+    });
+}
+
 fn msa_text(r: &mut Rng) -> Vec<u8> {
     let rows = alignment(r);
     let width = [10, 50, 60, 1000][r.below(4)];
@@ -418,7 +508,7 @@ fn msa_text(r: &mut Rng) -> Vec<u8> {
         2 => {
             // FASTA
             for (id, row) in ids.iter().zip(&rows) {
-                s += &format!(">{id}{}\n", r.pick(&["", " some title", " title [Homo sapiens]", "\ttitle", " a [x] b"]));
+                s += &format!(">{id}{}\n", if r.below(8) == 0 { modifiers(r) } else { r.pick(&["", " some title", " title [Homo sapiens]", "\ttitle", " a [x] b"]).to_string() });
                 for (a, b) in &blocks {
                     s += &format!("{}\n", t(&row[*a..*b]));
                 }
@@ -534,8 +624,8 @@ fn msa_input() {
                 SKIPPED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
             // Here NCBI's reader itself does so: a ';' alone, for which it takes the first of no tokens, a "begin" without
-            // a name, and a Phylip file of no sequences. And what isn't translated: modifiers in the definition lines
-            let bad_file = [&b"Empty command."[..], b"\"begin\" command without a block name.", b"Phylip sequence count from first line is 0.", b"are not translated"].iter().any(|m| got.windows(m.len()).any(|w| w == *m));
+            // a name, and a Phylip file of no sequences.
+            let bad_file = [&b"Empty command."[..], b"\"begin\" command without a block name.", b"Phylip sequence count from first line is 0."].iter().any(|m| got.windows(m.len()).any(|w| w == *m));
             if only == "rust" || bad_file {
                 continue;
             }

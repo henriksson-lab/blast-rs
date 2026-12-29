@@ -3,13 +3,10 @@
 //! Left out: what BLAST doesn't use, which is other validators of ids, the newer overload of `Read()`, the
 //! alphabets and gaps of other formats, `CAlnError` with its container (nothing is ever put there), the
 //! parts marked as deprecated or redundant, and error listeners (see `aln_errors`).
-//!
-//! Modifiers in definition lines, `[organism=...]`, are not translated (`CModHandler`, `CModAdder`): an
-//! alignment that has one gives an error.
 use super::aln_errors::EAlnSubcode::*;
 use super::aln_errors::{CAlnErrorReporter, EAlnThrow, TAlnResult, stopper};
 use super::alnread::{CSequenceInfo, SAlignmentFile, SLineInfo, read_alignment_file};
-use super::mod_reader::CTitleParser;
+use super::mod_reader::{CModAdder, CModHandler, CTitleParser, TModList, default_mod_error_reporter};
 use super::reader_exception::CObjReaderParseException;
 use super::seqid_validate::CFastaIdValidate;
 use crate::NCBI_THROW2;
@@ -333,10 +330,21 @@ impl<'a> CAlnReader<'a> {
         if NStr::is_blank(defline) {
             return Ok(());
         }
-        let (mod_list, remainder) = CTitleParser::apply(defline);
-        if !mod_list.is_empty() {
-            NCBI_THROW2!(CObjReaderParseException, eFormat, "Modifiers in the definition lines of an alignment, [name=value], are not translated", 0);
+        // Parse the defline string for modifiers
+        let (mod_list, mut remainder) = CTitleParser::apply(defline);
+        if mod_list.is_empty() && NStr::is_blank(&remainder) {
+            return Ok(());
         }
+
+        let mut mod_handler = CModHandler::default();
+        let rejected_mods = mod_handler.add_mods(&mod_list, &mut default_mod_error_reporter)?;
+
+        // Apply modifiers to the bioseq
+        let skipped_mods = CModAdder::apply(&mod_handler, bioseq, &mut default_mod_error_reporter)?;
+
+        s_append_mods(&rejected_mods, &mut remainder);
+        s_append_mods(&skipped_mods, &mut remainder);
+        // Add title string
         Self::x_add_title(NStr::truncate_spaces(&remainder), bioseq);
         Ok(())
     }
@@ -346,5 +354,11 @@ impl<'a> CAlnReader<'a> {
             return;
         }
         bioseq.descr.get_or_insert_with(Default::default).0.push(CSeqdesc::e_Title(title.to_vec()));
+    }
+}
+
+fn s_append_mods(mods: &TModList, title: &mut string) {
+    for m in mods {
+        title.extend_from_slice(&[&b" ["[..], m.get_name(), b"=", m.get_value(), b"]"].concat());
     }
 }

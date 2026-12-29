@@ -1,6 +1,6 @@
 //! objects/seqloc/Seq_id: sequence identifiers.
 //!
-//! Not ported, as BLAST doesn't call them: `GetMatchingIds`, `SSeqIdRange`, the SNP scale limits
+//! Not ported, as BLAST doesn't call them: `GetMatchingIds`, `SSeqIdRange::const_iterator::GetID()`, the SNP scale limits
 //! and making a Seq-id from a `CDbtag`.
 use super::{CGiimport_id, CPDB_seq_id, CPatent_seq_id, CSeq_id, CSeq_id_E_Choice, CTextseq_id, CPDB_mol_id};
 use crate::corelib::ncbidiag::{eDiag_Error, eDiag_Info, eDiag_Warning, err_post_x};
@@ -2406,4 +2406,50 @@ pub fn find_gi(ids: &[CSeq_id]) -> TIntId {
 /// Return text seq-id from id list if exists
 pub fn find_textseq_id(ids: &[CSeq_id]) -> Option<&CSeq_id> {
     ids.iter().find(|id| id.get_textseq_id().is_some())
+}
+
+/// A range of accessions: a common prefix, and numbers with a common count of digits
+pub struct SSeqIdRange {
+    pub prefix: string,
+    pub start: i32,
+    pub stop: i32,
+    pub digits: usize,
+}
+
+impl SSeqIdRange {
+    /// Without underscores in the prefix, which is the default. A range that ends just before it starts is empty, as in the
+    /// original; one that ends earlier is an error, where the original counts on until the number overflows.
+    pub fn new(s: CTempString) -> Result<Self, CException> {
+        let in_range = |what: &str| [what.as_bytes(), b" in range ", s].concat();
+        let number = |s: &[u8]| s.iter().fold(0i32, |n, c| n.wrapping_mul(10).wrapping_add((c - b'0') as i32));
+        let span = |s: &[u8], is: fn(&u8) -> bool| s.iter().position(|c| !is(c)).unwrap_or(s.len());
+
+        let (prefix, rest) = s.split_at(span(s, u8::is_ascii_alphabetic));
+        let digits = span(rest, u8::is_ascii_digit);
+        let (start, rest) = rest.split_at(digits);
+        let start = number(start);
+        let mut r = SSeqIdRange { prefix: prefix.to_vec(), start, stop: start, digits };
+        let Some((hyphen, rest)) = rest.split_first() else {
+            return Ok(r);
+        };
+        if *hyphen != b'-' {
+            crate::NCBI_THROW!(CSeqIdException, eFormat, in_range("Expected hyphen"));
+        }
+        let (pfx2, rest) = rest.split_at(span(rest, u8::is_ascii_alphabetic));
+        if !pfx2.is_empty() && pfx2 != prefix {
+            crate::NCBI_THROW!(CSeqIdException, eFormat, in_range("Mismatched prefixes"));
+        }
+        if rest.len() != digits {
+            crate::NCBI_THROW!(CSeqIdException, eFormat, in_range("Mismatched digit counts"));
+        }
+        r.stop = number(&rest[..span(rest, u8::is_ascii_digit)]);
+        if r.stop.wrapping_add(1) < r.start {
+            crate::NCBI_THROW!(CSeqIdException, eFormat, in_range("Reversed numbers"));
+        }
+        Ok(r)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = string> + '_ {
+        (self.start..=self.stop).map(|n| [&self.prefix[..], format!("{:0>1$}", n.to_string(), self.digits).as_bytes()].concat())
+    }
 }

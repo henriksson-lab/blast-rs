@@ -121,6 +121,14 @@ def cases(w):
                 c.append(('tblastn',f'-in_pssm @xml/{a} -db @ndb'))
             else:
                 for x in ('','-outfmt 6','-outfmt 11','-outfmt 5'): c.append(('blast_formatter',f'-archive @xml/{a} {x}'))
+    if w=='tags': # alignments with [name=value] in the definition lines
+        rows=[l for l in open(O_+'msa.fa').read().split('>') if l]
+        T=['[organism=Homo sapiens] [strain=x] title','[org=Mus musculus][taxid=10090] [host=cat] [host=dog]','[moltype=mRNA] [tech=est] [completeness=complete]','[protein=abc] [prot-desc=d e] [ec-number=1.2.3.4] [activity=x]','[secondary-accession=AB000001-AB000012, U12345] [keyword=a;b]','[secondary=A*2]','[secondary=AB000001-AB0000*2]','[pmid=12] [pmid=13] [comment=c] [comment=d]','[pmid=x]','[location=mitochondrion] [origin=natural] [focus=true]','[location=nowhere]','[gene=x] [bogus=1] rest','[strand=double][strand=single]','[strain=a] [strain=A]','[fwd-primer-seq=(ACGT,GGTT:AA)] [fwd-primer-name=a,b] [rev-primer-seq=CC]','[bioproject=PRJNA1] [sra=SRR1,SRR2] [project=1,2]','[dbxref=a:b] [lineage=l; m] [division=PRI] [gcode=1] [mgcode=x]','[topology=circular] [molecule=aa]','[germline=true] [plasmid-name=p] [note=n]','[germline=no]']
+        for i,t in enumerate(T):
+            for k in (0,1):
+                r=list(rows); h,s=r[k].split('\n',1); r[k]=h.split()[0]+' '+t+'\n'+s
+                open(O_+f'tag{i}_{k}.fa','w').write('>'+'>'.join(r))
+                for x in ('','-outfmt 6','-outfmt 11','-outfmt 5','-out_pssm o.asn -out_ascii_pssm o.txt'): c.append(('psiblast',f'-in_msa @tag{i}_{k}.fa -db @pdb {x}'))
     if w=='vols':
         Q={'blastp':('@qp.fa','p'),'blastn':('@qn.fa','n'),'blastx':('@qn.fa','p'),'tblastn':('@qp.fa','n'),'tblastx':('@qn.fa','n'),'psiblast':('@qp1.fa','p')}
         for p,(q,k) in Q.items():

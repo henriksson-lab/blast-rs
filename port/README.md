@@ -48,9 +48,8 @@ subcommands of one, `blast-rs`, which is built only with the feature `cli`, as t
 | `algo/blast/proteinkmer` | test `proteinkmer`, NCBI's unit tests |
 
 Not in it: Magic-BLAST, SRA and VDB, searches at NCBI (`-remote`), and loading sequences from GenBank. Where a
-program can reach something left out, it says so in an error. The head of each file lists what its original has beyond it. The larger
-gaps: `[name=value]` in the deflines of alignment files, windowmasker counts with
-`-infmt seqids`. The programs send no usage report to NCBI.
+program can reach something left out, it says so in an error. The head of each file lists what its original has beyond it. A larger
+gap: windowmasker counts with `-infmt seqids`. The programs send no usage report to NCBI.
 
 Conventions beyond the general ones:
 - An exception that has to pass through the C core (sequence sources call C++ from C) waits in a thread-local. Every caller
