@@ -370,12 +370,12 @@ impl<'a> CObjectIStreamAsnBinary<'a> {
 }
 
 impl CObjectIStream for CObjectIStreamAsnBinary<'_> {
-    fn begin_class(&mut self, random_order: bool) -> R<()> {
+    fn begin_class(&mut self, _: &'static str, random_order: bool) -> R<()> {
         self.expect_container_tag(eConstructed | if random_order { eSet } else { eSequence })?;
         self.expect_indefinite_length()
     }
 
-    fn begin_class_member(&mut self, names: &[&'static str], pos: usize) -> R<Option<usize>> {
+    fn begin_class_member(&mut self, names: &[&'static str], _items: TItems, pos: usize) -> R<Option<usize>> {
         if !self.have_more_elements()? {
             return Ok(None);
         }
@@ -395,7 +395,7 @@ impl CObjectIStream for CObjectIStreamAsnBinary<'_> {
         self.expect_end_of_content()
     }
 
-    fn begin_choice_variant(&mut self, names: &[&'static str]) -> R<usize> {
+    fn begin_choice_variant(&mut self, names: &[&'static str], _items: TItems) -> R<usize> {
         let tag = self.read_context_tag()?;
         self.expect_indefinite_length()?;
         if tag >= names.len() {
@@ -408,15 +408,15 @@ impl CObjectIStream for CObjectIStreamAsnBinary<'_> {
         self.expect_end_of_content()
     }
 
-    fn begin_container(&mut self, random_order: bool) -> R<()> {
-        self.begin_class(random_order)
+    fn begin_container(&mut self, random_order: bool, _: &CTypeInfo) -> R<()> {
+        self.begin_class("", random_order)
     }
 
-    fn begin_container_element(&mut self) -> R<bool> {
+    fn begin_container_element(&mut self, _: &CTypeInfo) -> R<bool> {
         self.have_more_elements()
     }
 
-    fn end_container(&mut self) -> R<()> {
+    fn end_container(&mut self, _: &CTypeInfo) -> R<()> {
         self.expect_end_of_content()
     }
 

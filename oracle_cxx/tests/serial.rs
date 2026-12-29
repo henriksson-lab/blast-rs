@@ -3,7 +3,7 @@ use blast_oracle_cxx::*;
 use blast_rs::corelib::string;
 use blast_rs::objects::*;
 use blast_rs::corelib::ncbistr_utf8::EEncoding::eEncoding_Ascii;
-use blast_rs::serial::{objistrasn::*, objistrasnb::*, objostrasn::*, objostrasnb::*, objostrjson::*, objostrxml::*, *};
+use blast_rs::serial::{objistrasn::*, objistrasnb::*, objostrasn::*, objostrasnb::*, objostrjson::*, objistrxml::*, objostrxml::*, *};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::ffi::CString;
@@ -21,20 +21,19 @@ struct CRandomIStream<'a> {
     budget: usize,
     /// Items left in the containers that are open.
     left: Vec<usize>,
-    /// Members of the class that was closed last.
-    last: Option<&'static [&'static str]>,
+    /// Members of the classes that are open
     open: Vec<Option<&'static [&'static str]>>,
     /// The next number is a count that the original allocates memory for.
     count: bool,
 }
 
 impl CObjectIStream for CRandomIStream<'_> {
-    fn begin_class(&mut self, _: bool) -> Result<(), CException> {
+    fn begin_class(&mut self, _: &'static str, _: bool) -> Result<(), CException> {
         self.depth += 1;
         self.open.push(None);
         Ok(())
     }
-    fn begin_class_member(&mut self, names: &[&'static str], pos: usize) -> Result<Option<usize>, CException> {
+    fn begin_class_member(&mut self, names: &[&'static str], _items: TItems, pos: usize) -> Result<Option<usize>, CException> {
         let key = names.as_ptr() as usize;
         // The names are constants of the type.
         *self.open.last_mut().unwrap() = Some(unsafe { std::mem::transmute::<&[&'static str], &'static [&'static str]>(names) });
@@ -61,10 +60,10 @@ impl CObjectIStream for CRandomIStream<'_> {
     }
     fn end_class(&mut self) -> Result<(), CException> {
         self.depth -= 1;
-        self.last = self.open.pop().unwrap();
+        self.open.pop();
         Ok(())
     }
-    fn begin_choice_variant(&mut self, names: &[&'static str]) -> Result<usize, CException> {
+    fn begin_choice_variant(&mut self, names: &[&'static str], _items: TItems) -> Result<usize, CException> {
         self.depth += 1;
         Ok(self.r.below(names.len()))
     }
@@ -72,19 +71,19 @@ impl CObjectIStream for CRandomIStream<'_> {
         self.depth -= 1;
         Ok(())
     }
-    fn begin_container(&mut self, _: bool) -> Result<(), CException> {
+    fn begin_container(&mut self, _: bool, _: &CTypeInfo) -> Result<(), CException> {
         self.depth += 1;
         let n = if self.budget > 0 && self.depth < self.max_depth { self.r.below(4) } else { 0 };
         self.budget = self.budget.saturating_sub(n);
         self.left.push(n);
         Ok(())
     }
-    fn begin_container_element(&mut self) -> Result<bool, CException> {
+    fn begin_container_element(&mut self, _: &CTypeInfo) -> Result<bool, CException> {
         let n = self.left.last_mut().unwrap();
         *n = n.wrapping_sub(1);
         Ok(*n != usize::MAX)
     }
-    fn end_container(&mut self) -> Result<(), CException> {
+    fn end_container(&mut self, _: &CTypeInfo) -> Result<(), CException> {
         self.depth -= 1;
         self.left.pop();
         Ok(())
@@ -138,7 +137,7 @@ impl CObjectIStream for CRandomIStream<'_> {
     }
     fn throw_error(&self, code: i32, msg: String) -> CException {
         let name = msg.strip_prefix("member ").and_then(|m| m.split(" expected").next()).expect("only missing members can fail");
-        let names = self.last.or(None).expect("a class was closed");
+        let names = self.open.last().copied().flatten().expect("a class is open");
         let index = names.iter().position(|n| *n == name).unwrap();
         self.required.borrow_mut().insert((names.as_ptr() as usize, index));
         CException::new(file!(), line!(), "CSerialException", code, msg.into_bytes())
@@ -149,7 +148,7 @@ fn random<T: CSerialObject>(mut seed: u64, required: &Required) -> T {
     loop {
         let known = required.borrow().len();
         let r = Rng(seed);
-        let mut i = CRandomIStream { r, required, depth: 0, max_depth: 3 + (seed % 9) as usize, budget: 5 << (seed / 9 % 6), left: vec![], last: None, open: vec![], count: false };
+        let mut i = CRandomIStream { r, required, depth: 0, max_depth: 3 + (seed % 9) as usize, budget: 5 << (seed / 9 % 6), left: vec![], open: vec![], count: false };
         if let Ok(x) = T::read_object(&mut i) {
             return x;
         }
@@ -159,9 +158,9 @@ fn random<T: CSerialObject>(mut seed: u64, required: &Required) -> T {
     }
 }
 
-fn convert<T: CSerialObject>(data: &[u8], from_text: bool, to: i32) -> Vec<u8> {
+fn convert<T: CSerialObject>(data: &[u8], from_text: impl Into<i32>, to: i32) -> Vec<u8> {
     let t = CString::new(T::NAME).unwrap();
-    text(|n| unsafe { cxx_asn_convert(t.as_ptr(), data.as_ptr().cast(), data.len(), from_text as i32, to, n) })
+    text(|n| unsafe { cxx_asn_convert(t.as_ptr(), data.as_ptr().cast(), data.len(), from_text.into(), to, n) })
 }
 
 fn same(what: &str, got: &[u8], want: &[u8]) {
@@ -179,7 +178,7 @@ fn binary<T: CSerialObject>(x: &T) -> Vec<u8> {
 }
 
 /// XML and JSON with the settings of the shim
-fn check_format<T: CSerialObject>(what: &str, x: &T, bin: &[u8], to: i32) {
+fn check_format<T: CSerialObject>(what: &str, x: &T, bin: &[u8], to: i32) -> Vec<u8> {
     let got = if to < 6 {
         let mut o = CObjectOStreamXml::new();
         if to != 2 {
@@ -208,14 +207,46 @@ fn check_format<T: CSerialObject>(what: &str, x: &T, bin: &[u8], to: i32) {
         let e = got.expect_err(&format!("{what}: {}", String::from_utf8_lossy(&want)));
         let msg = e.get_msg();
         assert!(want.windows(msg.len()).any(|w| w == &msg[..]), "{what}: {}\n{}", String::from_utf8_lossy(&msg), String::from_utf8_lossy(&want));
+        return vec![];
     } else {
         same(what, &got.unwrap_or_else(|e| panic!("{what}: {}", String::from_utf8_lossy(&e.get_msg()))), &want);
     }
+    want
+}
+
+/// Reading of XML; true if it was valid
+fn check_xml_input<T: CSerialObject>(what: &str, xml: &[u8], enforced: bool) -> bool {
+    let mut i = CObjectIStreamXml::new(xml, eFNP_Replace);
+    i.set_enforced_std_xml(enforced);
+    let got = i.read::<T>();
+    let want = convert::<T>(xml, 2 + enforced as i32, 0);
+    let show = || String::from_utf8_lossy(&xml[..xml.len().min(3000)]).into_owned();
+    if want.starts_with(b"exception: ") {
+        let want = String::from_utf8_lossy(&want);
+        if enforced && got.is_ok() && want.contains(".names)") && want.contains("HandleEOF") {
+            return true; // see objistrxml.rs
+        }
+        let e = got.err().unwrap_or_else(|| panic!("{what}: no error, should be {want}\n{}", show()));
+        let msg = String::from_utf8_lossy(&e.get_msg()).into_owned();
+        // The original describes the object it was in.
+        let part = msg.strip_suffix("end of file").unwrap_or(&msg);
+        assert!(want.contains(part), "{what}: {msg}\n---- should be\n{want}\n{}", show());
+        return false;
+    }
+    let got = got.unwrap_or_else(|e| panic!("{what}: {}\n{}", String::from_utf8_lossy(&e.get_msg()), show()));
+    let got = binary(&got);
+    if got != want {
+        same(&format!("{what}, shown as text\n{}", show()), &convert::<T>(&got, false, 1), &convert::<T>(&want, false, 1));
+        same(what, &got, &want);
+    }
+    true
 }
 
 fn check<T: CSerialObject>(mut seeds: Rng, n: usize) {
     let required = Required::default();
     let mut bytes = 0;
+    let (mut xml, mut damaged) = ([0; 2], [0; 2]);
+    let mut failed = 0;
     for _ in 0..n {
         let seed = seeds.next();
         let what = format!("{} {seed}", T::NAME);
@@ -243,10 +274,30 @@ fn check<T: CSerialObject>(mut seeds: Rng, n: usize) {
         // The same object as the original reads
         let z: T = CObjectIStreamAsnBinary::new(&bin, eFNP_Replace).read().unwrap();
         for to in 2..8 {
-            check_format(&format!("{what} format {to}"), &z, &bin, to);
+            let what = format!("{what} format {to}");
+            let out = check_format(&what, &z, &bin, to);
+            if to < 6 && to != 3 && !out.is_empty() {
+                xml[check_xml_input::<T>(&what, &out, to == 5) as usize] += 1;
+                if out.len() < 20000 {
+                    let mut out = out;
+                    let r = &mut seeds;
+                    let at = r.below(out.len());
+                    match r.below(4) {
+                        0 => out[at] = *r.pick(b"<>/&; \"'=_-Aa19\n\r\xe9\x01"),
+                        1 => drop(out.remove(at)),
+                        2 => out.insert(at, *r.pick(b"<>/&; \"'=_-Aa19\n\r\xe9\x01")),
+                        _ => out.truncate(at),
+                    }
+                    match std::panic::catch_unwind(|| check_xml_input::<T>(&format!("{what} damaged at {at}"), &out, to == 5)) {
+                        Ok(valid) => damaged[valid as usize] += 1,
+                        Err(_) => failed += 1,
+                    }
+                }
+            }
         }
     }
-    println!("{}: {n} objects, {bytes} bytes of text", T::NAME);
+    println!("{}: {n} objects, {bytes} bytes of text; XML read {xml:?}, damaged {damaged:?} (errors, valid)", T::NAME);
+    assert_eq!(failed, 0, "{}: damaged XML that is read differently", T::NAME);
 }
 
 #[test]

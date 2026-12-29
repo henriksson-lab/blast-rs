@@ -47,6 +47,7 @@ use crate::objtools::blast::seqdb_reader::seqdb::CSeqDB;
 use crate::objtools::data_loaders::blastdb::bdbloader::CBlastDbDataLoader;
 use crate::serial::objistrasn::CObjectIStreamAsn;
 use crate::serial::objistrasnb::{CObjectIStreamAsnBinary, eFNP_Default};
+use crate::serial::objistrxml::CObjectIStreamXml;
 use crate::util::format_guess::{CFormatGuess, EFormat};
 use crate::util::line_reader::{CStreamLineReader, EEOLStyle, ILineReader};
 use crate::util::range::TSeqRange;
@@ -1274,7 +1275,7 @@ impl CPsiBlastArgs {
         match format {
             EFormat::eBinaryASN => CObjectIStreamAsnBinary::new(&data, eFNP_Default).read(),
             EFormat::eTextASN => CObjectIStreamAsn::new(&data, eFNP_Default).read(),
-            EFormat::eXml => NCBI_THROW!(CInputException, eInvalidInput, "Reading a PSSM in XML is not translated"),
+            EFormat::eXml => CObjectIStreamXml::new(&data, eFNP_Default).read(),
             _ => NCBI_THROW!(CInputException, eInvalidInput, "Unsupported format for PSSM"),
         }
     }

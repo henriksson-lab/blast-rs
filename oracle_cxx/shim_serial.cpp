@@ -13,6 +13,7 @@
 #include <objects/seqset/Seq_entry.hpp>
 #include <serial/objistrasn.hpp>
 #include <serial/objistrasnb.hpp>
+#include <serial/objistrxml.hpp>
 #include <serial/objostrasn.hpp>
 #include <serial/objostrasnb.hpp>
 #include <serial/objostrjson.hpp>
@@ -48,7 +49,14 @@ extern "C" const char* cxx_asn_convert(const char* type, const char* data, size_
     try {
         CRef<CSerialObject> obj = s_New(type);
         unique_ptr<CObjectIStream> in;
-        if (from_text) {
+        if (from_text >= 2) {
+            CObjectIStreamXml* xml = new CObjectIStreamXml;
+            in.reset(xml);
+            xml->OpenFromBuffer(data, len);
+            xml->FixNonPrint(eFNP_Replace);
+            // as for search strategies
+            if (from_text == 3) xml->SetEnforcedStdXml(true);
+        } else if (from_text) {
             in.reset(new CObjectIStreamAsn(data, len, eFNP_Replace));
         } else {
             in.reset(new CObjectIStreamAsnBinary(data, len, eFNP_Replace));

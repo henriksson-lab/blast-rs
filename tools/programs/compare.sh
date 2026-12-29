@@ -16,5 +16,5 @@ one() {
   /usr/bin/python3 -I $c > $W/r_$1.txt 2>&1; echo $1: $(tail -1 $W/r_$1.txt)
   grep -aq "^[1-9][0-9]* .*differ" $W/r_$1.txt || echo "$1: NOTHING COMPARED"
 }
-(( $# )) || set -- help idxa idxb opt archx delta psi fmt out err rps seed arch strat vols misc_ makeblastdb makembindex cmd list_ lists misc alias check profile c2b dust seg win path convert copy cluster cluster2
+(( $# )) || set -- help idxa idxb opt archx delta psi fmt out err rps seed arch strat xml vols misc_ makeblastdb makembindex cmd list_ lists misc alias check profile c2b dust seg win path convert copy cluster cluster2
 for s in $@; do (one $s); done

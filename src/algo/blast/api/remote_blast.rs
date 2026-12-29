@@ -1,7 +1,7 @@
 //! algo/blast/api/remote_blast: searches saved in archives, and the parts that saved searches need as well.
 //!
 //! Left out of `CRemoteBlast`: all that talks to NCBI's servers, which includes making a search. An object is made
-//! from an archive only (`m_ReadFile` is always true), and archives in XML are an explicit error.
+//! from an archive only (`m_ReadFile` is always true).
 use super::blast_exception::CBlastException;
 use super::blast_options::EAPILocality;
 use super::blast_options_builder::CBlastOptionsBuilder;
@@ -28,6 +28,7 @@ use crate::objects::seqloc::*;
 use crate::objects::seqset::{CBioseq_set, CSeq_entry};
 use crate::serial::objistrasn::CObjectIStreamAsn;
 use crate::serial::objistrasnb::{CObjectIStreamAsnBinary, eFNP_Default};
+use crate::serial::objistrxml::CObjectIStreamXml;
 use crate::objects::scoremat::*;
 use crate::objects::*;
 use crate::serial::{CInvalidChoiceSelection, CSerialException, CSerialObject};
@@ -59,7 +60,7 @@ const kNoArchiveFile: &str = "Cannot fetch query info: No archive file.";
 enum EArchiveStream {
     eText(CObjectIStreamAsn<'static>),
     eBinary(CObjectIStreamAsnBinary<'static>),
-    eXml,
+    eXml(CObjectIStreamXml<'static>),
 }
 
 struct SArchiveStream {
@@ -76,7 +77,7 @@ impl SArchiveStream {
         let m_Reader = match format {
             EFormat::eBinaryASN => EArchiveStream::eBinary(CObjectIStreamAsnBinary::new(buffer, eFNP_Default)),
             EFormat::eTextASN => EArchiveStream::eText(CObjectIStreamAsn::new(buffer, eFNP_Default)),
-            _ => EArchiveStream::eXml,
+            _ => EArchiveStream::eXml(CObjectIStreamXml::new(buffer, eFNP_Default)),
         };
         SArchiveStream { m_Reader, m_Data }
     }
@@ -85,7 +86,7 @@ impl SArchiveStream {
         match &mut self.m_Reader {
             EArchiveStream::eText(r) => r.end_of_data(),
             EArchiveStream::eBinary(r) => r.end_of_data(),
-            EArchiveStream::eXml => self.m_Data.is_empty(),
+            EArchiveStream::eXml(r) => r.end_of_data(),
         }
     }
 
@@ -93,7 +94,7 @@ impl SArchiveStream {
         match &mut self.m_Reader {
             EArchiveStream::eText(r) => r.read(),
             EArchiveStream::eBinary(r) => r.read(),
-            EArchiveStream::eXml => NCBI_THROW!(CBlastException, eNotSupported, "Reading an archive in XML is not translated"),
+            EArchiveStream::eXml(r) => r.read(),
         }
     }
 }
@@ -788,7 +789,11 @@ fn s_read<T: CSerialObject>(format: EFormat, data: &[u8]) -> Result<T, CExceptio
     match format {
         EFormat::eBinaryASN => CObjectIStreamAsnBinary::new(data, eFNP_Default).read(),
         EFormat::eTextASN => CObjectIStreamAsn::new(data, eFNP_Default).read(),
-        EFormat::eXml => NCBI_THROW!(CSerialException, eInvalidData, "Reading a search in XML is not translated"),
+        EFormat::eXml => {
+            let mut is = CObjectIStreamXml::new(data, eFNP_Default);
+            is.set_enforced_std_xml(true);
+            is.read()
+        }
         _ => NCBI_THROW!(CSerialException, eInvalidData, "Unrecognized input format "),
     }
 }

@@ -110,6 +110,17 @@ def cases(w):
         F=['','-outfmt 6','-outfmt 7 -evalue 1e-5','-out o.txt','-num_threads 3','-outfmt 5','-export_search_strategy st2','-max_target_seqs 3 -outfmt 6','-query @qp1.fa','-db @praw','-outfmt 11','-word_size 4']
         for f in sorted(os.path.basename(f) for f in glob.glob(O_+'more/*.st')):
             for x in F: c.append((f.split('_')[0],f'-import_search_strategy @more/{f} {x}'+(' -rpsdb @delta' if f[:2]=='de' else '')))
+    if w=='xml': # files by oracle_cxx/examples/toxml.rs
+        import glob
+        X=O_+'xml/'; f=lambda p: sorted(os.path.basename(f) for f in glob.glob(X+p))
+        for a in f('*.xml'):
+            if '_' in a:
+                for x in ('','-outfmt 6','-export_search_strategy st2 -outfmt 7'): c.append((a.split('_')[0],f'-import_search_strategy @xml/{a} {x}'+(' -rpsdb @delta' if a[:2]=='de' else '')))
+            elif a[:4]=='pssm':
+                for x in ('','-outfmt 11','-num_iterations 2 -out_pssm o.asn -out_ascii_pssm o.txt'): c.append(('psiblast',f'-in_pssm @xml/{a} -db @pdb {x}'))
+                c.append(('tblastn',f'-in_pssm @xml/{a} -db @ndb'))
+            else:
+                for x in ('','-outfmt 6','-outfmt 11','-outfmt 5'): c.append(('blast_formatter',f'-archive @xml/{a} {x}'))
     if w=='vols':
         Q={'blastp':('@qp.fa','p'),'blastn':('@qn.fa','n'),'blastx':('@qn.fa','p'),'tblastn':('@qp.fa','n'),'tblastx':('@qn.fa','n'),'psiblast':('@qp1.fa','p')}
         for p,(q,k) in Q.items():

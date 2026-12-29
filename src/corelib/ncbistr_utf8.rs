@@ -86,6 +86,24 @@ impl CUtf8 {
         })
     }
 
+    pub fn string_to_encoding(str: &[u8]) -> EEncoding {
+        let is = |names: &[&str]| names.iter().any(|n| str.eq_ignore_ascii_case(n.as_bytes()));
+        if is(&["UTF-8"]) {
+            return eEncoding_UTF8;
+        }
+        if is(&["windows-1252"]) {
+            return eEncoding_Windows_1252;
+        }
+        if is(&["ANSI_X3.4-1968", "iso-ir-6", "ANSI_X3.4-1986", "ISO_646.irv:1991", "ASCII", "ISO646-US", "US-ASCII", "us", "IBM367", "cp367", "csASCII"]) {
+            return eEncoding_Ascii;
+        }
+        if is(&["ISO_8859-1:1987", "iso-ir-100", "ISO_8859-1", "ISO-8859-1", "latin1", "l1", "IBM819", "CP819", "csISOLatin1"]) {
+            return eEncoding_ISO8859_1;
+        }
+        // The original means to find CESU-8 as well, but compares with the names of ISO 8859-1 again.
+        eEncoding_Unknown
+    }
+
     pub fn char_to_symbol(ch: u8, encoding: EEncoding) -> Result<TUnicodeSymbol, CException> {
         match encoding {
             eEncoding_Unknown | eEncoding_UTF8 | eEncoding_CESU8 => {
@@ -219,7 +237,7 @@ impl CUtf8 {
         Ok(out)
     }
 
-    fn x_append_char(out: &mut string, ch: TUnicodeSymbol) {
+    pub(crate) fn x_append_char(out: &mut string, ch: TUnicodeSymbol) {
         if ch < 0x80 {
             out.push(ch as u8);
         } else if ch < 0x800 {

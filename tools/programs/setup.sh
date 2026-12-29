@@ -8,6 +8,7 @@ mkdir -p $W/prog $W/mk/db $W/idx/db $W/bd
 tar -xJf $T/search/data.tar.xz -C $W/prog
 $PY $T/search/archives.py $W $REPO/target/cxx/c++/ReleaseMT/bin
 $PY $T/search/more.py $W $REPO
+cargo run --quiet --release --manifest-path $REPO/oracle_cxx/Cargo.toml --example toxml $W
 $PY $T/index/gen.py $W
 ( cd $W/idx/db; B=$W/ncbi-bin/ncbi-blast-2.17.0+/bin; rm vols.n*
   { cat mid.fa small.fa; perl -pe 's/^>s/>m/' mid.fa } > vols.fa

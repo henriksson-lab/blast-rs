@@ -385,11 +385,11 @@ impl<'a> CObjectIStreamAsn<'a> {
 }
 
 impl CObjectIStream for CObjectIStreamAsn<'_> {
-    fn begin_class(&mut self, _random_order: bool) -> R<()> {
+    fn begin_class(&mut self, _: &'static str, _random_order: bool) -> R<()> {
         self.start_block()
     }
 
-    fn begin_class_member(&mut self, names: &[&'static str], pos: usize) -> R<Option<usize>> {
+    fn begin_class_member(&mut self, names: &[&'static str], _items: TItems, pos: usize) -> R<Option<usize>> {
         if !self.next_element()? {
             return Ok(None);
         }
@@ -409,7 +409,7 @@ impl CObjectIStream for CObjectIStreamAsn<'_> {
         self.end_block()
     }
 
-    fn begin_choice_variant(&mut self, names: &[&'static str]) -> R<usize> {
+    fn begin_choice_variant(&mut self, names: &[&'static str], _items: TItems) -> R<usize> {
         self.m_block_start = false;
         if self.skip_white_space()? == b'}' {
             return self.format_error("choice variant id expected".into());
@@ -430,15 +430,15 @@ impl CObjectIStream for CObjectIStreamAsn<'_> {
         Ok(())
     }
 
-    fn begin_container(&mut self, _random_order: bool) -> R<()> {
+    fn begin_container(&mut self, _random_order: bool, _: &CTypeInfo) -> R<()> {
         self.start_block()
     }
 
-    fn begin_container_element(&mut self) -> R<bool> {
+    fn begin_container_element(&mut self, _: &CTypeInfo) -> R<bool> {
         self.next_element()
     }
 
-    fn end_container(&mut self) -> R<()> {
+    fn end_container(&mut self, _: &CTypeInfo) -> R<()> {
         self.end_block()
     }
 

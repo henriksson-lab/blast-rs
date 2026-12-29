@@ -7,13 +7,29 @@ macro_rules! ASN_FIELD {
     ($p:ident, $t:ty) => { Option<$t> };
 }
 
-/// Value of a member that the stream did not have.
+/// `ExpectedMember()`: a member that the stream did not have must be one that can be left out.
 #[macro_export]
-macro_rules! ASN_MISSING {
-    (req, $i:ident, $name:literal, $class:literal) => {
-        return Err($i.throw_error($crate::serial::CSerialException::eMissingValue, format!("member {} expected in {}", $name, $class)))
+macro_rules! ASN_EXPECTED {
+    (req, $i:ident, $f:ident, $name:literal) => {
+        if $f.is_none() {
+            return Err($i.throw_error($crate::serial::CSerialException::eFormatError, concat!("member ", $name, " expected").into()));
+        }
     };
-    ($p:ident, $i:ident, $name:literal, $class:literal) => { None };
+    ($p:ident, $i:ident, $f:ident, $name:literal) => {};
+}
+
+/// `CMemberInfo::Optional()`
+#[macro_export]
+macro_rules! ASN_OPTIONAL {
+    (req) => { false };
+    ($p:ident) => { true };
+}
+
+/// The field for what was read
+#[macro_export]
+macro_rules! ASN_VALUE {
+    (req, $f:ident) => { $f.expect("a member that was checked") };
+    ($p:ident, $f:ident) => { $f };
 }
 
 #[macro_export]
@@ -59,36 +75,52 @@ macro_rules! ASN_CLASS {
                     self.$f.clone().unwrap_or($d)
                 }
             )?)*
+
+            fn items() -> &'static [$crate::serial::CItemInfo] {
+                const ITEMS: &[$crate::serial::CItemInfo] = &[$($crate::serial::CItemInfo { name: $name, type_info: <$c as $crate::serial::AsnCodec<$t>>::TYPE }),*];
+                ITEMS
+            }
         }
 
         impl $crate::serial::CSerialObject for $n {
             const NAME: &'static str = $asn;
             $(const MODULE: &'static str = $module;)?
-            const TYPE: $crate::serial::CTypeInfo = $crate::serial::CTypeInfo::new($asn, $crate::serial::eTypeFamilyClass);
+            const TYPE: $crate::serial::CTypeInfo = $crate::serial::CTypeInfo::with_items($asn, $crate::serial::eTypeFamilyClass, $n::items);
 
             fn read_object<I: $crate::serial::CObjectIStream>(i: &mut I) -> Result<Self, $crate::serial::CException> {
                 const NAMES: &[&str] = &[$($name),*];
                 #[allow(non_camel_case_types, unused)]
                 enum Index { $($f),* }
                 $(#[allow(unused_mut)] let mut $f: Option<$t> = None;)*
-                i.begin_class($random)?;
+                i.begin_class($asn, $random)?;
                 #[allow(unused_mut)]
                 let mut pos = 0;
-                while let Some(index) = i.begin_class_member(NAMES, pos)? {
-                    $(if index == Index::$f as usize {
-                        $f = Some(<$c as $crate::serial::AsnCodec<$t>>::read(i)?);
+                while let Some(index) = i.begin_class_member(NAMES, $n::items, pos)? {
+                    if index > pos && !$random {
+                        $(if (Index::$f as usize) < index {
+                            $crate::ASN_EXPECTED!($p, i, $f, $name);
+                        })*
+                    }
+                    $(if index == Index::$f as usize && !(const { $crate::ASN_OPTIONAL!($p) && <$c as $crate::serial::AsnCodec<$t>>::TYPE.is_pointer() } && i.is_null_pointer()?) {
+                        let depth = i.get_stack_depth();
+                        $f = match <$c as $crate::serial::AsnCodec<$t>>::read(i) {
+                            Ok(v) => Some(v),
+                            Err(e) => {
+                                $crate::serial::missing_value(e, &<$c as $crate::serial::AsnCodec<$t>>::TYPE, $crate::ASN_OPTIONAL!($p), $name)?;
+                                i.unwind(depth);
+                                None
+                            }
+                        };
                     })*
                     if !$random {
                         pos = index + 1;
                     }
                     i.end_class_member()?;
                 }
+                $($crate::ASN_EXPECTED!($p, i, $f, $name);)*
                 i.end_class()?;
                 Ok($n {
-                    $($f: match $f {
-                        Some(v) => v.into(),
-                        None => $crate::ASN_MISSING!($p, i, $name, $asn),
-                    },)*
+                    $($f: $crate::ASN_VALUE!($p, $f),)*
                     $($xf: Default::default(),)*
                 })
             }
@@ -142,23 +174,30 @@ macro_rules! ASN_CHOICE {
                     $($n::$v(_) => $e::$v,)*
                 }
             }
+
+            fn items() -> &'static [$crate::serial::CItemInfo] {
+                const ITEMS: &[$crate::serial::CItemInfo] = &[$($crate::serial::CItemInfo { name: $name, type_info: <$c as $crate::serial::AsnCodec<$t>>::TYPE }),*];
+                ITEMS
+            }
         }
 
         impl $crate::serial::CSerialObject for $n {
             const NAME: &'static str = $asn;
             $(const MODULE: &'static str = $module;)?
-            const TYPE: $crate::serial::CTypeInfo = $crate::serial::CTypeInfo::new($asn, $crate::serial::eTypeFamilyChoice);
+            const TYPE: $crate::serial::CTypeInfo = $crate::serial::CTypeInfo::with_items($asn, $crate::serial::eTypeFamilyChoice, $n::items);
 
             fn read_object<I: $crate::serial::CObjectIStream>(i: &mut I) -> Result<Self, $crate::serial::CException> {
                 const NAMES: &[&str] = &[$($name),*];
                 #[allow(non_camel_case_types)]
                 enum Index { $($v),* }
-                let index = i.begin_choice_variant(NAMES)?;
+                i.begin_choice($asn)?;
+                let index = i.begin_choice_variant(NAMES, $n::items)?;
                 let mut r = $n::e_not_set;
                 $(if index == Index::$v as usize {
                     r = $n::$v(<$c as $crate::serial::AsnCodec<$t>>::read(i)?);
                 })*
                 i.end_choice_variant()?;
+                i.end_choice()?;
                 Ok(r)
             }
 
@@ -213,7 +252,9 @@ macro_rules! ASN_ALIAS {
             const TYPE: $crate::serial::CTypeInfo = $crate::serial::CTypeInfo::alias($asn, &<$c as $crate::serial::AsnCodec<$t>>::TYPE);
 
             fn read_object<I: $crate::serial::CObjectIStream>(i: &mut I) -> Result<Self, $crate::serial::CException> {
+                i.begin_named_type($asn)?;
                 let r = $n(<$c as $crate::serial::AsnCodec<$t>>::read(i)?);
+                i.end_named_type()?;
                 $(if r.0.is_empty() {
                     $crate::NCBI_THROW!(CSerialException, eInvalidData, $empty);
                 })?
