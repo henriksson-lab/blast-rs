@@ -1,6 +1,6 @@
 //! objects/seqloc/Seq_interval
 //!
-//! Left out, as BLAST never calls them: the methods for truncated ends, and those that make an end partial.
+//! Left out, as BLAST never calls them: the methods for truncated ends.
 use super::*;
 use crate::objects::TSeqPos;
 use crate::objects::general::CInt_fuzz;
@@ -42,6 +42,27 @@ impl CSeq_interval {
             matches!(self.fuzz_from, Some(CInt_fuzz::e_Lim(CInt_fuzz::eLim_lt)))
         } else {
             matches!(self.fuzz_to, Some(CInt_fuzz::e_Lim(CInt_fuzz::eLim_gt)))
+        }
+    }
+
+    /// set / remove e_Lim fuzz on left (5') or right (3') end
+    pub fn set_partial_start(&mut self, val: bool, ext: ESeqLocExtremes) {
+        if val != self.is_partial_start(ext) {
+            if ext == eExtreme_Biological && self.x_is_minus_strand() {
+                self.fuzz_to = val.then_some(CInt_fuzz::e_Lim(CInt_fuzz::eLim_gt));
+            } else {
+                self.fuzz_from = val.then_some(CInt_fuzz::e_Lim(CInt_fuzz::eLim_lt));
+            }
+        }
+    }
+
+    pub fn set_partial_stop(&mut self, val: bool, ext: ESeqLocExtremes) {
+        if val != self.is_partial_stop(ext) {
+            if ext == eExtreme_Biological && self.x_is_minus_strand() {
+                self.fuzz_from = val.then_some(CInt_fuzz::e_Lim(CInt_fuzz::eLim_lt));
+            } else {
+                self.fuzz_to = val.then_some(CInt_fuzz::e_Lim(CInt_fuzz::eLim_gt));
+            }
         }
     }
 

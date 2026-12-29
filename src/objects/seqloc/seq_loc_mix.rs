@@ -1,6 +1,6 @@
 //! objects/seqloc/Seq_loc_mix
 //!
-//! Left out, as BLAST never calls them: the methods for partial and truncated ends.
+//! Left out, as BLAST never calls them: the methods for truncated ends.
 use super::seq_id::e_YES;
 use super::*;
 use crate::corelib::ncbiexpt::CException;
@@ -43,6 +43,29 @@ impl CSeq_loc_mix {
 
     pub fn is_partial_stop(&self, ext: ESeqLocExtremes) -> Result<bool, CException> {
         if self.0.is_empty() { Ok(false) } else { deref(self.get_stop_loc(ext, eNullSegSkip)?)?.is_partial_stop(ext) }
+    }
+
+    /// The index of `GetStartLoc`, or `GetStopLoc`
+    fn x_find_loc(&self, start: bool, ext: ESeqLocExtremes) -> Result<Option<usize>, CException> {
+        let first = start != (ext == eExtreme_Positional && self.is_reverse_strand()?);
+        let not_null = |ret: &CSeq_loc| !matches!(ret, CSeq_loc::e_Null(_));
+        Ok(if first { self.0.iter().position(not_null) } else { self.0.iter().rposition(not_null) })
+    }
+
+    pub fn set_partial_start(&mut self, val: bool, ext: ESeqLocExtremes) -> Result<(), CException> {
+        if self.is_partial_start(ext)? == val || self.0.is_empty() {
+            return Ok(());
+        }
+        let i = deref(self.x_find_loc(true, ext)?)?;
+        self.0[i].set_partial_start(val, ext)
+    }
+
+    pub fn set_partial_stop(&mut self, val: bool, ext: ESeqLocExtremes) -> Result<(), CException> {
+        if self.is_partial_stop(ext)? == val || self.0.is_empty() {
+            return Ok(());
+        }
+        let i = deref(self.x_find_loc(false, ext)?)?;
+        self.0[i].set_partial_stop(val, ext)
     }
 
     pub fn is_set_strand(&self, flag: EIsSetStrand) -> Result<bool, CException> {

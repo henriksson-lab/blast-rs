@@ -38,7 +38,7 @@ def one(b,cmd,files,wr,shared):
     try:
         try: r=subprocess.run([b+a[0]]+a[1:],cwd=d,env=dict({'PATH':'/usr/bin:/bin','HOME':d},**env),capture_output=True,stdin=open(d+'/stdin','rb') if 'stdin' in files else subprocess.DEVNULL,timeout=60)
         except subprocess.TimeoutExpired: return('TIMEOUT',b'',b'',{},60)
-        except FileNotFoundError: print('no program',b+a[0]); os._exit(1)
+        except FileNotFoundError: print('no program',b+a[0],flush=True); os._exit(1)
         t=time.time()-t; fs={}
         if wr:
             new=snap(d); fs={f:fnorm(f,open(d+'/'+f,'rb').read()) for f in new if new[f]!=old.get(f)}

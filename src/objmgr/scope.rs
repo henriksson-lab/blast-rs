@@ -2,8 +2,8 @@
 //!
 //! What is kept of the lookup: sources are searched by priority; different answers from several
 //! sources of the same priority are a conflict, and nothing is found; among entries of one source one
-//! that was found before wins, then the first one added; an id keeps its answer until data is added; an id without a version finds the latest version. Left out: annotations,
-//! editing, scopes within scopes (`AddScope`), history of unresolved ids, matching of local, general and
+//! that was found before wins, then the first one added; an id keeps its answer until data is added; an id without a version finds the latest version. Left out: annotations
+//! of the data loader for BLAST databases, which has none, editing, scopes within scopes (`AddScope`), history of unresolved ids, matching of local, general and
 //! PDB ids that are not equal, master sequences of segmented sets.
 pub use super::bioseq_handle::CBioseq_Handle;
 pub use super::bioseq_info::CBioseq_Info;
@@ -12,9 +12,11 @@ use super::object_manager::*;
 use super::objmgr_exception::CObjMgrException;
 use super::seq_id_sort::CSortedSeq_ids;
 use super::seq_map::*;
+pub use super::tse_info::CTSE_Info;
 use crate::{NCBI_THROW, STR};
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::string;
+use crate::objects::seq_id_handle::CSeq_id_Handle;
 use crate::objects::seqloc::seq_id::e_YES;
 use crate::objects::*;
 use std::collections::{BTreeMap, HashMap};
@@ -28,6 +30,8 @@ struct SIndex {
     /// text ids by accession and by name
     by_acc: HashMap<string, Vec<(CSeq_id, Arc<CBioseq_Info>)>>,
     by_name: HashMap<string, Vec<(CSeq_id, Arc<CBioseq_Info>)>>,
+    /// `m_StaticBlobs`, those with annotations: entries that were added, not loaded
+    annot_tses: Vec<Arc<CTSE_Info>>,
 }
 
 fn s_key(id: &CSeq_id) -> string {
@@ -119,6 +123,9 @@ impl SIndex {
     }
 }
 
+/// `TTSE_LockMatchSet`: entries with annotations, and the ids to look for in them
+pub type TTSE_LockMatchSet = Vec<(Arc<CTSE_Info>, CSeq_id_Handle)>;
+
 /// `CDataSource` with its `CDataSource_ScopeInfo`
 struct CDataSource_ScopeInfo {
     /// without a loader it is for entries added to the scope
@@ -155,7 +162,7 @@ impl CDataSource_ScopeInfo {
         for &seq in tse {
             let info = unsafe { &*seq };
             for id in &info.id {
-                if let Some(other) = m_Bioseqs.insert(seq_id_handle::CSeq_id_Handle::get_handle(id), info) {
+                if let Some(other) = m_Bioseqs.insert(CSeq_id_Handle::get_handle(id), info) {
                     // No duplicate bioseqs in the same TSE
                     let id_string = |info: &CBioseq| info.id.iter().map(|id| id.as_fasta_string()).collect::<Vec<_>>().join(&b" | "[..]);
                     let msg = STR!("duplicate Bioseq id ", id.as_fasta_string(), " present in\n  seq1: ", id_string(other), "\n  seq2: ", id_string(info));
@@ -180,9 +187,38 @@ impl CDataSource_ScopeInfo {
         }
         let mut found = vec![];
         collect(entry, &mut vec![], &mut found);
-        let tse = Arc::new(found.iter().map(|x| x.0).collect::<Vec<_>>());
-        Self::x_check_ids(&tse)?;
-        Ok(found.into_iter().map(|(seq, parents)| self.add_bioseq(CBioseq_Info::new(seq, parents, tse.clone(), entry.clone(), chunks.clone()))).collect())
+        let seqs: Vec<_> = found.iter().map(|x| x.0).collect();
+        Self::x_check_ids(&seqs)?;
+        let tse = CTSE_Info::from_entry(entry, seqs);
+        self.x_add_static_tse(&tse);
+        Ok(found.into_iter().map(|(seq, parents)| self.add_bioseq(CBioseq_Info::new(seq, parents, tse.clone(), chunks.clone()))).collect())
+    }
+
+    fn x_add_static_tse(&self, tse: &Arc<CTSE_Info>) {
+        if self.m_Loader.is_none() && tse.has_annot() {
+            self.m_Index.write().unwrap_or_else(|e| e.into_inner()).annot_tses.push(tse.clone());
+        }
+    }
+
+    fn x_has_info(&self, info: &Arc<CBioseq_Info>) -> bool {
+        let Some(id) = info.bioseq().id.first() else { return false };
+        let index = self.m_Index.read().unwrap_or_else(|e| e.into_inner());
+        index.by_id.get(&s_key(id)).into_iter().flatten().any(|(_, x)| Arc::ptr_eq(x, info))
+    }
+
+    /// `x_AddTSEOrphanAnnots` for all entries that were added, except `tse`
+    fn get_tse_set_with_orphan_annots(&self, ids: &[CSeq_id_Handle], tse: Option<&Arc<CTSE_Info>>, ret: &mut TTSE_LockMatchSet) -> Result<(), CException> {
+        let annot_tses = self.m_Index.read().unwrap_or_else(|e| e.into_inner()).annot_tses.clone();
+        for it in &annot_tses {
+            // not orphan if it has the sequence
+            if tse.is_some_and(|tse| Arc::ptr_eq(tse, it)) || ids.iter().any(|id| it.find_matching_bioseq(id.get_seq_id()).is_some()) {
+                continue;
+            }
+            for id in ids {
+                ret.extend(it.get_annot_ids(id.get_seq_id())?.into_iter().map(|id| (it.clone(), id)));
+            }
+        }
+        Ok(())
     }
 
     fn add_bioseq(&self, info: CBioseq_Info) -> Arc<CBioseq_Info> {
@@ -393,7 +429,10 @@ impl CScope {
             NCBI_THROW!(CObjMgrException, eAddDataError, "Bioseq already added to the scope");
         }
         CDataSource_ScopeInfo::x_check_ids(&[&**bioseq])?;
-        let info = self.x_get_static_ds(priority, is_const).add_bioseq(CBioseq_Info::new(&**bioseq, vec![], Arc::new(vec![&**bioseq]), bioseq.clone(), vec![]));
+        let tse = CTSE_Info::from_bioseq(bioseq);
+        let ds = self.x_get_static_ds(priority, is_const);
+        ds.x_add_static_tse(&tse);
+        let info = ds.add_bioseq(CBioseq_Info::new(&**bioseq, vec![], tse, vec![]));
         info.m_Resolved.store(true, Relaxed);
         Ok(CBioseq_Handle::new(None, self.clone(), info))
     }
@@ -437,6 +476,93 @@ impl CScope {
             return Ok(None);
         }
         Ok(self.x_get_bioseq_info(id, preferred)?.map(|info| CBioseq_Handle::new(Some(id.clone()), self.clone(), info)))
+    }
+
+    /// `x_FindBioseq_Info(eGetBioseq_Loaded)`: nothing is loaded
+    fn x_find_loaded(&self, idh: &CSeq_id) -> Option<Arc<CBioseq_Info>> {
+        self.x_seq_id_map(idh).or_else(|| {
+            let srcs = self.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner());
+            srcs.leaves().into_iter().find_map(|ds| ds.m_Index.read().unwrap_or_else(|e| e.into_inner()).get_seq_match(idh, x_resolved))
+        })
+    }
+
+    /// `GetBioseqHandleFromTSE`
+    pub fn get_bioseq_handle_from_tse(&self, idh: &CSeq_id, tse: &Arc<CTSE_Info>) -> Option<CBioseq_Handle> {
+        let in_tse = |info: &Arc<CBioseq_Info>| Arc::ptr_eq(info.get_tse_info(), tse);
+        let info = self.x_find_loaded(idh).filter(in_tse).or_else(|| {
+            let seq = tse.find_matching_bioseq(idh)?;
+            let key = s_key(seq.id.first()?);
+            let srcs = self.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner());
+            srcs.leaves().into_iter().find_map(|ds| {
+                let index = ds.m_Index.read().unwrap_or_else(|e| e.into_inner());
+                index.by_id.get(&key).into_iter().flatten().map(|x| &x.1).find(|info| std::ptr::eq(info.bioseq(), seq)).cloned()
+            })
+        })?;
+        Some(CBioseq_Handle::new(Some(idh.clone()), self.clone(), info))
+    }
+
+    /// `x_GetSynonyms`, without weaker forms of the ids; those are found by `CTSE_Info::get_annot_ids`.
+    fn x_get_synonyms(&self, info: &Arc<CBioseq_Info>) -> Vec<CSeq_id_Handle> {
+        let mut ret: Vec<CSeq_id_Handle> = info.bioseq().id.iter().map(CSeq_id_Handle::get_handle).collect();
+        ret.sort();
+        ret.dedup();
+        ret
+    }
+
+    /// `GetBioseqHandle(id, eGetBioseq_Loaded)`
+    pub fn get_loaded_bioseq_handle(&self, idh: &CSeq_id) -> Option<CBioseq_Handle> {
+        self.x_find_loaded(idh).map(|info| CBioseq_Handle::new(Some(idh.clone()), self.clone(), info))
+    }
+
+    /// `GetSynonyms`, only those for which the entry has annotations. An id that was already found to be another sequence
+    /// is not one.
+    pub(super) fn get_synonyms_with_annots(&self, bh: &CBioseq_Handle, tse: &Arc<CTSE_Info>) -> Result<TTSE_LockMatchSet, CException> {
+        let info = bh.x_get_info_arc();
+        let mut ret = vec![];
+        for id in self.x_get_synonyms(info) {
+            for syn in tse.get_annot_ids(id.get_seq_id())? {
+                if self.x_seq_id_map(syn.get_seq_id()).is_none_or(|x| Arc::ptr_eq(&x, info)) {
+                    ret.push((tse.clone(), syn));
+                }
+            }
+        }
+        Ok(Self::x_sort_unique(ret))
+    }
+
+    /// `x_GetTSESetWithBioseqAnnots`: entries with annotations on a sequence. Weaker forms of its ids are looked for in each entry.
+    pub(super) fn get_tse_set_with_annots(&self, bh: &CBioseq_Handle) -> Result<TTSE_LockMatchSet, CException> {
+        let info = bh.x_get_info_arc();
+        let tse = info.get_tse_info();
+        let mut lock: TTSE_LockMatchSet = vec![];
+        let ids = self.x_get_synonyms(info);
+        // x_AddTSEBioseqAnnots
+        for id in &ids {
+            lock.extend(tse.get_annot_ids(id.get_seq_id())?.into_iter().map(|id| (tse.clone(), id)));
+        }
+        let srcs = self.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner());
+        for ds in srcs.leaves() {
+            ds.get_tse_set_with_orphan_annots(&ids, ds.x_has_info(info).then_some(tse), &mut lock)?;
+        }
+        Ok(Self::x_sort_unique(lock))
+    }
+
+    /// `GetTSESetWithAnnots(idh)`
+    pub(super) fn get_tse_set_with_annots_by_id(&self, idh: &CSeq_id_Handle) -> Result<TTSE_LockMatchSet, CException> {
+        if let Some(bh) = self.get_bioseq_handle(idh.get_seq_id())? {
+            return self.get_tse_set_with_annots(&bh);
+        }
+        let mut lock = vec![];
+        let srcs = self.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner());
+        for ds in srcs.leaves() {
+            ds.get_tse_set_with_orphan_annots(std::slice::from_ref(idh), None, &mut lock)?;
+        }
+        Ok(Self::x_sort_unique(lock))
+    }
+
+    fn x_sort_unique(mut lock: TTSE_LockMatchSet) -> TTSE_LockMatchSet {
+        lock.sort_by(|a, b| a.0.get_load_index().cmp(&b.0.get_load_index()).then_with(|| a.1.cmp(&b.1)));
+        lock.dedup_by(|a, b| Arc::ptr_eq(&a.0, &b.0) && a.1 == b.1);
+        lock
     }
 
     /// Get bioseq handles for all ids. They are sorted, and the data sources are asked for up to 200 of them together.

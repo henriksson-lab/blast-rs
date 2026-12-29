@@ -179,7 +179,7 @@ impl CFastaOstream {
 
         if have_range.is_none() && self.m_Flags & Self::fNoDupCheck == 0 {
             for id in &bioseq.id {
-                if !self.m_PreviousWholeIds.insert(CSeq_id_Handle(id.clone())) {
+                if !self.m_PreviousWholeIds.insert(CSeq_id_Handle::get_handle(id)) {
                     NCBI_THROW!(CObjmgrUtilException, eBadLocation, STR!("Duplicate Seq-id ", id.as_fasta_string(), " in FASTA output"));
                 }
             }

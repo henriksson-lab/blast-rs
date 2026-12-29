@@ -1,6 +1,6 @@
 //! objects/seqloc/Packed_seqint
 //!
-//! Left out, as BLAST never calls them: the methods for partial and truncated ends.
+//! Left out, as BLAST never calls them: the methods for truncated ends.
 use super::seq_id::e_YES;
 use super::*;
 use crate::objects::TSeqPos;
@@ -36,6 +36,20 @@ impl CPacked_seqint {
 
     pub fn is_partial_stop(&self, ext: ESeqLocExtremes) -> bool {
         !self.0.is_empty() && self.get_stop_int(ext).is_partial_stop(ext)
+    }
+
+    pub fn set_partial_start(&mut self, val: bool, ext: ESeqLocExtremes) {
+        if !self.0.is_empty() {
+            let i = if ext == eExtreme_Positional && self.is_reverse_strand() { self.0.len() - 1 } else { 0 };
+            self.0[i].set_partial_start(val, ext);
+        }
+    }
+
+    pub fn set_partial_stop(&mut self, val: bool, ext: ESeqLocExtremes) {
+        if !self.0.is_empty() {
+            let i = if ext == eExtreme_Positional && self.is_reverse_strand() { 0 } else { self.0.len() - 1 };
+            self.0[i].set_partial_stop(val, ext);
+        }
     }
 
     pub fn is_set_strand(&self, flag: EIsSetStrand) -> bool {

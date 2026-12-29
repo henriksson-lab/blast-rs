@@ -1,9 +1,10 @@
 //! objmgr/seq_map_ci: iterator over the segments of a sequence map, following references.
 //!
-//! Left out: sub-maps, limits to one entry (`SetLimitTSE`), the feature policy and sequence classes,
+//! Left out: sub-maps,
 //! the lists of used entries (they keep entries loaded; here a map keeps its data), and `CSeqMap_I`.
 use super::objmgr_exception::*;
-use super::scope::{CBioseq_Handle, CScope};
+use super::bioseq_info::*;
+use super::scope::{CBioseq_Handle, CScope, CTSE_Info};
 use super::seq_map::*;
 use crate::corelib::ncbiexpt::CException;
 use crate::objects::*;
@@ -116,6 +117,7 @@ pub struct SSeqMapSelector {
     m_Flags: TFlags,
     /// m_TopTSE is set
     pub(super) m_HasTopTSE: bool,
+    m_LimitTSE: Option<Arc<CTSE_Info>>,
 }
 
 impl SSeqMapSelector {
@@ -125,7 +127,7 @@ impl SSeqMapSelector {
 
     /// `SSeqMapSelector(flags, resolve_count)`
     pub fn with_flags(flags: TFlags, resolve_count: usize) -> Self {
-        SSeqMapSelector { m_Position: 0, m_Length: kInvalidSeqPos, m_MinusStrand: false, m_MaxResolveCount: resolve_count, m_Flags: flags, m_HasTopTSE: false }
+        SSeqMapSelector { m_Position: 0, m_Length: kInvalidSeqPos, m_MinusStrand: false, m_MaxResolveCount: resolve_count, m_Flags: flags, m_HasTopTSE: false, m_LimitTSE: None }
     }
 
     /// Set range for iterator
@@ -156,6 +158,22 @@ impl SSeqMapSelector {
     /// Select segment type(s)
     pub fn set_flags(&mut self, flags: TFlags) -> &mut Self {
         self.m_Flags = flags;
+        self
+    }
+
+    /// Limit TSE to resolve references
+    pub fn set_limit_tse(&mut self, tse: &Arc<CTSE_Info>) -> &mut Self {
+        self.m_LimitTSE = Some(tse.clone());
+        self
+    }
+
+    pub fn set_by_feature_policy(&mut self) -> &mut Self {
+        self.m_Flags |= CSeqMap::fByFeaturePolicy;
+        self
+    }
+
+    pub fn set_by_sequence_class(&mut self) -> &mut Self {
+        self.m_Flags |= CSeqMap::fBySequenceClass;
         self
     }
 
@@ -226,7 +244,7 @@ impl CSeqMap_CI {
             pos = sel_pos.wrapping_add(sel_len);
         }
         self.x_push_map(seq_map.clone(), sel_pos, sel_len, self.m_Selector.m_MinusStrand, pos - sel_pos)?;
-        while !self.x_found() && self.get_position() < self.m_SearchEnd {
+        while !self.x_found()? && self.get_position() < self.m_SearchEnd {
             if !self.x_push(pos.wrapping_sub(self.m_Selector.m_Position), self.m_Selector.can_resolve())? {
                 self.x_settle_next()?;
                 break;
@@ -319,6 +337,10 @@ impl CSeqMap_CI {
     }
 
     fn x_get_bioseq(&self, seq_id: &CSeq_id) -> Result<Option<CBioseq_Handle>, CException> {
+        if let (Some(tse), Some(scope)) = (&self.m_Selector.m_LimitTSE, &self.m_Scope) {
+            // Check TSE limit
+            return Ok(scope.get_bioseq_handle_from_tse(seq_id, tse));
+        }
         let Some(scope) = &self.m_Scope else {
             NCBI_THROW!(CSeqMapException, eNullPointer, STR!("Cannot resolve ", seq_id.as_fasta_string(), ": null scope pointer"));
         };
@@ -343,6 +365,9 @@ impl CSeqMap_CI {
         let Some(bh) = self.x_get_bioseq(seq_id)? else {
             return Ok(false);
         };
+        if self.m_Selector.m_Flags & CSeqMap::fByFeaturePolicy != 0 && bh.x_get_info().get_feature_fetch_policy() == eFeatureFetchPolicy_only_near {
+            return Ok(false);
+        }
         let depth = self.m_Stack.len();
         self.x_push_map(bh.get_seq_map()?, self.get_ref_position()?, self.get_length(), self.get_ref_minus_strand(), pos)?;
         if self.m_Stack.len() == depth {
@@ -471,32 +496,52 @@ impl CSeqMap_CI {
         }
     }
 
-    fn x_found(&self) -> bool {
+    fn x_can_resolve(&self, seg: &CSegment) -> Result<bool, CException> {
+        Ok(self.m_Selector.can_resolve()
+            && match (&self.m_Selector.m_LimitTSE, &self.m_Scope) {
+                // x_RefTSEMatch
+                (Some(tse), Some(scope)) => scope.get_bioseq_handle_from_tse(self.x_get_segment_info().m_SeqMap.x_get_ref_seqid(seg)?, tse).is_some(),
+                _ => true,
+            })
+    }
+
+    fn x_found(&self) -> Result<bool, CException> {
         let flags = self.m_Selector.m_Flags;
         if flags & CSeqMap::fFindExactLevel != 0 && self.m_Selector.get_resolve_count() != 0 {
-            return false;
+            return Ok(false);
         }
-        match self.x_get_segment().m_SegType {
+        let seg = self.x_get_segment();
+        Ok(match seg.m_SegType {
             eSeqRef => {
                 let leaf = flags & CSeqMap::fFindLeafRef != 0;
                 let inner = flags & CSeqMap::fFindInnerRef != 0;
-                match (leaf, inner) {
+                let found = match (leaf, inner) {
                     (true, true) => true,
                     // leaf only
-                    (true, false) => !self.m_Selector.can_resolve(),
+                    (true, false) => !self.x_can_resolve(seg)?,
                     // inner only
-                    (false, true) => self.m_Selector.can_resolve(),
+                    (false, true) => self.x_can_resolve(seg)?,
                     (false, false) => false,
+                };
+                if found && flags & CSeqMap::fBySequenceClass != 0 {
+                    let seq_map = &self.x_get_segment_info().m_SeqMap;
+                    if seq_map.m_SequenceClass != eSequenceClass_none
+                        && let Some(bh) = self.x_get_bioseq(seq_map.x_get_ref_seqid(seg)?)?
+                        && seq_map.m_SequenceClass != CBioseq_Info::get_sequence_class(bh.get_bioseq_core())
+                    {
+                        return Ok(false);
+                    }
                 }
+                found
             }
             eSeqData => flags & CSeqMap::fFindData != 0,
             eSeqGap => flags & CSeqMap::fFindGap != 0,
             _ => false,
-        }
+        })
     }
 
     fn x_settle_next(&mut self) -> Result<bool, CException> {
-        while !self.x_found() && self.get_position() < self.m_SearchEnd {
+        while !self.x_found()? && self.get_position() < self.m_SearchEnd {
             if !self.x_next(self.m_Selector.can_resolve())? {
                 return Ok(false);
             }
@@ -505,7 +550,7 @@ impl CSeqMap_CI {
     }
 
     fn x_settle_prev(&mut self) -> Result<bool, CException> {
-        while !self.x_found() {
+        while !self.x_found()? {
             if !self.x_prev()? {
                 return Ok(false);
             }

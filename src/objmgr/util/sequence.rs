@@ -1,5 +1,5 @@
-//! objmgr/util/sequence: `GetTaxId`, `GetId` for the types of ids that BLAST asks for, and the functions of
-//! `CSeqTranslator` that translate to a string.
+//! objmgr/util/sequence: `GetTaxId`, `GetId` for the types of ids that BLAST asks for, the search for overlapping features,
+//! and the functions of `CSeqTranslator` that translate to a string.
 use crate::STR;
 use crate::corelib::ncbidiag::{eDiag_Error, err_post};
 use crate::corelib::ncbiexpt::CException;
@@ -12,6 +12,15 @@ use crate::objmgr::seq_vector::CSeqVector;
 use crate::corelib::string;
 use crate::objects::seqfeat::{CGen_code_table, CTrans_table};
 use crate::objmgr::seqdesc_ci::seqdesc_ci;
+use super::seq_loc_util::*;
+use crate::objects::seq_id_handle::CSeq_id_Handle;
+use crate::objects::seqloc::*;
+use crate::objmgr::annot_collector::stable_sort;
+use crate::objmgr::annot_selector::{self, SAnnotSelector, eResolve_TSE};
+use crate::objmgr::feat_ci::{CFeat_CI, CMappedFeat};
+use crate::util::range::TSeqRange;
+
+const kInvalidSeqPos: TSeqPos = TSeqPos::MAX;
 
 /// return the tax-id associated with a given sequence: of the first source or organism; 0 if there is none
 pub fn get_tax_id(handle: &CBioseq_Handle) -> Result<TTaxId, CException> {
@@ -29,6 +38,17 @@ pub fn get_tax_id(handle: &CBioseq_Handle) -> Result<TTaxId, CException> {
 /// `GetId(handle, eGetId_Best)`: return the "best" id of a sequence, by `CSeq_id::Score`
 pub fn get_id_best(handle: &CBioseq_Handle) -> Option<&CSeq_id> {
     find_best_choice(handle.get_ids(), CSeq_id::text_score)
+}
+
+/// `GetId(id, scope, eGetId_Seq_id_BestRank)`; none for unknown sequences
+pub fn get_id_best_rank(id: &CSeq_id_Handle, scope: &CScope) -> Option<CSeq_id_Handle> {
+    match scope.get_bioseq_handle(id.get_seq_id()) {
+        Ok(handle) => handle.and_then(|x| find_best_choice(x.get_ids(), CSeq_id::best_rank_score).map(CSeq_id_Handle::get_handle)),
+        Err(e) => {
+            err_post(eDiag_Error, &STR!("sequence::GetId(): exception: ", e.what()));
+            None
+        }
+    }
 }
 
 /// `GetId(id, scope, eGetId_ForceAcc)`: return only an accession based seq-id
@@ -202,4 +222,165 @@ fn x_translate(
         }
     }
     Ok(())
+}
+
+/// `TBestFeatOpts`: none, as nothing here uses them. Neither are there plug-ins.
+///
+/// The overlapping features, the closest first. Any error ends the search without a message.
+fn get_overlapping_features(loc: &CSeq_loc, feat_type: CSeqFeatData_E_Choice, feat_subtype: CSeqFeatData_ESubtype, overlap_type: EOverlapType, scope: &CScope) -> Result<Vec<(i64, CMappedFeat)>, CException> {
+    let revert_locations = !matches!(overlap_type, eOverlap_Simple | eOverlap_Contained | eOverlap_Contains);
+    // Require total range overlap, or intervals overlap
+    let annot_overlap_type = if revert_locations { annot_selector::eOverlap_Intervals } else { annot_selector::eOverlap_TotalRange };
+
+    let mut bioseq_handle = None;
+    let mut range = TSeqRange::get_empty();
+    let mut strand = eNa_strand_unknown;
+    let is_set_strand = loc.is_set_strand(eIsSetStrand_Any)?;
+    match loc {
+        CSeq_loc::e_Whole(id) => {
+            bioseq_handle = scope.get_bioseq_handle(id)?;
+            range = TSeqRange::get_whole();
+        }
+        CSeq_loc::e_Int(_) | CSeq_loc::e_Pnt(_) | CSeq_loc::e_Packed_int(_) | CSeq_loc::e_Mix(_) | CSeq_loc::e_Packed_pnt(_) => {
+            if let Some(id) = loc.get_id() {
+                bioseq_handle = scope.get_bioseq_handle(id)?;
+                range.set_from(loc.get_start(eExtreme_Positional)?);
+                range.set_to(loc.get_stop(eExtreme_Positional)?);
+                if is_set_strand {
+                    strand = loc.get_strand()?;
+                }
+            }
+        }
+        _ => {}
+    }
+
+    // Check if the sequence is circular
+    let mut circular_length = kInvalidSeqPos;
+    let mut circular_id = None;
+    if let Some(bioseq_handle) = &bioseq_handle {
+        if bioseq_handle.is_circular() {
+            circular_length = bioseq_handle.get_bioseq_length()?;
+            circular_id = Some(bioseq_handle.get_access_seq_id_handle()?);
+        }
+    } else {
+        circular_id = loc.get_id().cloned();
+        if let Some(id) = &circular_id
+            && let Ok(Some(bseq_handle)) = scope.get_bioseq_handle(id)
+            && bseq_handle.is_circular()
+            && let Ok(length) = bseq_handle.get_bioseq_length()
+        {
+            circular_length = length;
+        }
+    }
+
+    let mut circular_loc = None;
+    if let Some(id) = &circular_id
+        && range.get_from() > range.get_to()
+    {
+        // Circular bioseq, the location crosses zero. Can't use a single total range.
+        let strand = if is_set_strand { Some(loc.get_strand()?) } else { None };
+        let sub_loc = |from, to| CSeq_interval { id: id.clone(), from, to, strand, ..Default::default() };
+        // First interval - no matter front or back
+        let mut ints = vec![sub_loc(0, range.get_to())];
+        let second = sub_loc(range.get_from(), if circular_length == kInvalidSeqPos { kInvalidSeqPos } else { circular_length.wrapping_sub(1) });
+        ints.insert(if strand.is_some_and(is_reverse) { 0 } else { 1 }, second);
+        circular_loc = Some(CSeq_loc::e_Packed_int(CPacked_seqint(ints)));
+    }
+
+    let mut feats = vec![];
+    let mut collect = || -> Result<(), CException> {
+        let mut sel = SAnnotSelector::from_feat_type(feat_type);
+        if feat_subtype != CSeqFeatData::eSubtype_any {
+            sel.set_feat_subtype(feat_subtype);
+        }
+        sel.set_overlap_type(annot_overlap_type).set_resolve_method(eResolve_TSE);
+        if bioseq_handle.is_none() {
+            sel.set_search_unresolved();
+        }
+        let feat_it = match (&circular_loc, &bioseq_handle) {
+            (Some(circular_loc), _) => CFeat_CI::from_loc(scope, circular_loc, &sel)?,
+            (None, Some(bioseq_handle)) => CFeat_CI::from_range(bioseq_handle, range, strand, &sel)?,
+            (None, None) => CFeat_CI::from_loc(scope, loc, &sel)?,
+        };
+        for feat in feat_it {
+            let candidate_feat_loc = &feat.get_original_feature().location;
+            let (loc1, loc2) = if revert_locations { (loc, candidate_feat_loc) } else { (candidate_feat_loc, loc) };
+            let mut test = || -> Result<Option<i64>, CException> {
+                let cur_diff = test_for_overlap64(loc1, loc2, overlap_type, circular_length, Some(scope), false)?;
+                if cur_diff < 0 {
+                    return Ok(None);
+                }
+                // quick fix for CFeat_CI returning wrong additional features
+                if overlap_type == eOverlap_Contained && !matches!(compare(feat.get_location(), loc, Some(scope))?, ECompare::eContains | ECompare::eSame) {
+                    return Ok(None);
+                }
+                Ok(Some(cur_diff))
+            };
+            match test() {
+                Ok(Some(cur_diff)) => feats.push((cur_diff, feat)),
+                Ok(None) => {}
+                // On TestForOverlap64 error proceed to the next feature.
+                Err(e) if e.is_a("CObjmgrUtilException") => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    };
+    // GetOverlappingFeatures(): error: feature iterator failed
+    let _ = collect();
+
+    // COverlapPairLess
+    let mut error = None;
+    stable_sort(&mut feats, &mut |gene1: &(i64, CMappedFeat), gene2: &(i64, CMappedFeat)| {
+        // First, compare by overlap amount
+        if gene1.0 != gene2.0 {
+            return gene1.0 < gene2.0;
+        }
+        // If genes are at identical positions, we fall back on the label
+        match compare(gene1.1.get_location(), gene2.1.get_location(), Some(scope)) {
+            Ok(ECompare::eSame) => {
+                if let (CSeqFeatData::e_Gene(g1), CSeqFeatData::e_Gene(g2)) = (gene1.1.get_data(), gene2.1.get_data()) {
+                    let (mut gene1_label, mut gene2_label) = (string::new(), string::new());
+                    g1.get_label(&mut gene1_label);
+                    g2.get_label(&mut gene2_label);
+                    return gene1_label < gene2_label;
+                }
+                false
+            }
+            Ok(_) => false,
+            Err(e) => {
+                error.get_or_insert(e);
+                false
+            }
+        }
+    });
+    error.map_or(Ok(feats), Err)
+}
+
+/// `GetBestOverlappingFeat(loc, E_Choice, ..)`
+pub fn get_best_overlapping_feat(loc: &CSeq_loc, feat_type: CSeqFeatData_E_Choice, overlap_type: EOverlapType, scope: &CScope) -> Result<Option<CMappedFeat>, CException> {
+    let scores = get_overlapping_features(loc, feat_type, CSeqFeatData::eSubtype_any, overlap_type, scope)?;
+    Ok(scores.into_iter().next().map(|x| x.1))
+}
+
+/// `GetBestOverlappingFeat(loc, ESubtype, ..)`
+pub fn get_best_overlapping_feat_subtype(loc: &CSeq_loc, feat_type: CSeqFeatData_ESubtype, overlap_type: EOverlapType, scope: &CScope) -> Result<Option<CMappedFeat>, CException> {
+    let scores = get_overlapping_features(loc, CSeqFeatData::get_type_from_subtype(feat_type), feat_type, overlap_type, scope)?;
+    Ok(scores.into_iter().next().map(|x| x.1))
+}
+
+/// Get the encoding CDS feature of a given protein sequence.
+pub fn get_mapped_cds_for_product(bsh: &CBioseq_Handle) -> Result<Option<CMappedFeat>, CException> {
+    // try first in-TSE CDS
+    let mut sel = SAnnotSelector::from_feat_type(CSeqFeatData_E_Choice::e_Cdregion);
+    sel.set_by_product(true);
+    let mut limited = sel.clone();
+    limited.set_limit_tse(bsh.get_tse_info());
+    let mut fi = CFeat_CI::from_bioseq(bsh, &limited)?;
+    if fi.is_empty() {
+        // then any other CDS
+        fi = CFeat_CI::from_bioseq(bsh, &sel)?;
+    }
+    // return the first one (should be the one packaged on the nuc-prot set).
+    Ok(fi.into_iter().next())
 }

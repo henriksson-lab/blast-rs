@@ -418,7 +418,7 @@ fn s_extract_seqids_and_ranges(results: &CSearchResultSet, ids: &mut Vec<CSeq_id
             continue;
         }
         for aln in deref(result.get_seq_align())?.iter() {
-            let subj = CSeq_id_Handle(aln.get_seq_id(kSubjRow)?.clone());
+            let subj = CSeq_id_Handle::get_handle(aln.get_seq_id(kSubjRow)?);
             let mut subj_range = aln.get_seq_range(kSubjRow)?;
             if aln.get_seq_strand(kQueryRow)? == eNa_strand_minus && aln.get_seq_strand(kSubjRow)? == eNa_strand_plus {
                 let r = subj_range;
@@ -432,7 +432,7 @@ fn s_extract_seqids_and_ranges(results: &CSearchResultSet, ids: &mut Vec<CSeq_id
 
     for (id, id_range) in &id_ranges {
         for range in id_range {
-            ids.push(id.0.clone());
+            ids.push(id.get_seq_id().clone());
             ranges.push(*range);
         }
     }

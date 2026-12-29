@@ -15,6 +15,15 @@ impl CObjMgrException {
     pub const eOtherError: i32 = 10;
 }
 
+pub struct CAnnotException;
+impl CAnnotException {
+    pub const eBadLocation: i32 = 0;
+    pub const eFindFailed: i32 = 1;
+    pub const eLimitError: i32 = 2;
+    pub const eIncomatibleType: i32 = 3;
+    pub const eOtherError: i32 = 4;
+}
+
 pub struct CSeqMapException;
 impl CSeqMapException {
     pub const eUnimplemented: i32 = 0;

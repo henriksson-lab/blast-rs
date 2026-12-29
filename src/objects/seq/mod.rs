@@ -4,6 +4,7 @@ pub mod seq_;
 pub mod seq_data;
 pub mod seq_gap;
 pub mod seq_id_handle;
+pub mod seq_loc_reverse_complementer;
 pub mod seqlocinfo;
 pub mod seqport_util;
 

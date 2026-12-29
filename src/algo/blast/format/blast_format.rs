@@ -665,7 +665,7 @@ impl CBlastFormat {
         let mut new_seqs = CSeq_align_set::default();
         let mut count = 0;
         for alignment in full_alignment.iter() {
-            let subj_id = CSeq_id_Handle(alignment.get_seq_id(kSubjRow)?.clone());
+            let subj_id = CSeq_id_Handle::get_handle(alignment.get_seq_id(kSubjRow)?);
             if prev_seqids.contains(&subj_id) {
                 // if found
                 repeated_seqs.push(alignment.clone());

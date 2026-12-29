@@ -1,7 +1,7 @@
 //! objects/seqloc/Seq_loc: a location on one or more sequences.
 //!
-//! The ids and the total range are not cached. Left out, as nothing calls them so far: making ends partial,
-//! truncated ends, comparison, labels, subtraction and intersection. The iterator `CSeq_loc_CI` is a list of
+//! The ids and the total range are not cached. Left out, as nothing calls them so far: truncated ends,
+//! labels, subtraction and intersection, filters of `CompareSubLoc`. The iterator `CSeq_loc_CI` is a list of
 //! ranges, without what is for editing, bonds and equivalent sets.
 use super::*;
 use crate::corelib::ncbiexpt::CException;
@@ -179,6 +179,45 @@ impl CSeq_loc {
         })
     }
 
+    /// set / remove e_Lim fuzz on left (5') or right (3') end
+    pub fn set_partial_start(&mut self, val: bool, ext: ESeqLocExtremes) -> Result<(), CException> {
+        if val == self.is_partial_start(ext)? {
+            return Ok(());
+        }
+        let fuzz = |strand: Option<ENa_strand>| {
+            let lim = if ext == eExtreme_Biological && strand.is_some_and(is_reverse) { CInt_fuzz::eLim_gt } else { CInt_fuzz::eLim_lt };
+            val.then_some(CInt_fuzz::e_Lim(lim))
+        };
+        match self {
+            CSeq_loc::e_Int(x) => x.set_partial_start(val, ext),
+            CSeq_loc::e_Packed_int(x) => x.set_partial_start(val, ext),
+            CSeq_loc::e_Pnt(x) => x.fuzz = fuzz(x.strand),
+            CSeq_loc::e_Packed_pnt(x) => x.fuzz = fuzz(x.strand),
+            CSeq_loc::e_Mix(x) => x.set_partial_start(val, ext)?,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub fn set_partial_stop(&mut self, val: bool, ext: ESeqLocExtremes) -> Result<(), CException> {
+        if val == self.is_partial_stop(ext)? {
+            return Ok(());
+        }
+        let fuzz = |strand: Option<ENa_strand>| {
+            let lim = if ext == eExtreme_Biological && strand.is_some_and(is_reverse) { CInt_fuzz::eLim_lt } else { CInt_fuzz::eLim_gt };
+            val.then_some(CInt_fuzz::e_Lim(lim))
+        };
+        match self {
+            CSeq_loc::e_Int(x) => x.set_partial_stop(val, ext),
+            CSeq_loc::e_Packed_int(x) => x.set_partial_stop(val, ext),
+            CSeq_loc::e_Pnt(x) => x.fuzz = fuzz(x.strand),
+            CSeq_loc::e_Packed_pnt(x) => x.fuzz = fuzz(x.strand),
+            CSeq_loc::e_Mix(x) => x.set_partial_stop(val, ext)?,
+            _ => {}
+        }
+        Ok(())
+    }
+
     /// Return start position of the location.
     pub fn get_start(&self, ext: ESeqLocExtremes) -> Result<TSeqPos, CException> {
         Ok(match self {
@@ -307,6 +346,185 @@ impl CSeq_loc {
     }
 }
 
+/// `CompareRanges`: compare two ranges (reversed on minus strand)
+fn s_compare_ranges(x_rng: &TSeqRange, y_rng: &TSeqRange, minus_strand: bool) -> i32 {
+    let less = |first: bool| if first { -1 } else { 1 };
+    if minus_strand {
+        // This is backwards for compatibliity with C
+        // Minus strand features should come in revered order
+
+        // largest right extreme last
+        if x_rng.get_to_open() != y_rng.get_to_open() {
+            return less(x_rng.get_to_open() < y_rng.get_to_open());
+        }
+        // longest last
+        if x_rng.get_from() != y_rng.get_from() {
+            return less(x_rng.get_from() > y_rng.get_from());
+        }
+    } else {
+        // smallest left extreme first
+        if x_rng.get_from() != y_rng.get_from() {
+            return less(x_rng.get_from() < y_rng.get_from());
+        }
+        // longest first
+        if x_rng.get_to_open() != y_rng.get_to_open() {
+            return less(x_rng.get_to_open() > y_rng.get_to_open());
+        }
+    }
+    0
+}
+
+/// Compare two containers with intervals (CSeq_loc or CSeq_interval), given as the total ranges of their elements
+fn s_compare_intervals(container1: &[TSeqRange], container2: &[TSeqRange], minus_strand: bool) -> i32 {
+    for (x, y) in container1.iter().zip(container2) {
+        let diff = s_compare_ranges(x, y, minus_strand);
+        if diff != 0 {
+            return diff;
+        }
+    }
+    // finally, shorter sequence first
+    container1.len().cmp(&container2.len()) as i32
+}
+
+/// `CSeq_loc::TCompareFlags`
+pub type TCompareFlags = u32;
+/// Strand is ignored, only positions are compared
+pub const fCompare_Default: TCompareFlags = 0;
+/// Compare strand on otherwise same locations
+pub const fCompare_Strand: TCompareFlags = 1;
+
+impl CSeq_loc {
+    fn x_compare_single_id(&self, loc: &CSeq_loc, id1: Option<&CSeq_id>, id2: Option<&CSeq_id>, flags: TCompareFlags) -> Result<i32, CException> {
+        let (Some(id1), Some(id2)) = (id1, id2) else {
+            NCBI_THROW!(CSeqLocException, eMultipleId, "CSeq_loc::Compare(): cannot compare locations with several different seq-ids");
+        };
+        let diff = id1.compare_ordered(id2);
+        if diff != 0 {
+            // ids are different - order by them
+            return Ok(diff);
+        }
+
+        let from1 = self.get_start(eExtreme_Positional)?;
+        let to1 = self.get_stop(eExtreme_Positional)?;
+        let from2 = loc.get_start(eExtreme_Positional)?;
+        let to2 = loc.get_stop(eExtreme_Positional)?;
+
+        // (from > to) means circular location.
+        // Any circular location is less than (before) non-circular one.
+        // If both are circular, compare them regular way.
+        let diff = (from2 > to2) as i32 - (from1 > to1) as i32;
+        if diff != 0 {
+            return Ok(diff);
+        }
+        // smallest left extreme first
+        if from1 != from2 {
+            return Ok(if from1 < from2 { -1 } else { 1 });
+        }
+        // longest feature first
+        if to1 != to2 {
+            return Ok(if to1 > to2 { -1 } else { 1 });
+        }
+        if flags & fCompare_Strand != 0 {
+            match (self.is_set_strand(eIsSetStrand_Any)?, loc.is_set_strand(eIsSetStrand_Any)?) {
+                (false, set2) => return Ok(if set2 { -1 } else { 0 }),
+                (true, false) => return Ok(1),
+                (true, true) => {}
+            }
+            let (s1, s2) = (self.get_strand()?, loc.get_strand()?);
+            if s1 != s2 {
+                return Ok(if s1 < s2 { -1 } else { 1 });
+            }
+        }
+        Ok(0)
+    }
+
+    /// Compare locations by total range for each seq-id. Returns -1, 0 or 1, or the difference of the ids.
+    pub fn compare(&self, loc_arg: &CSeq_loc, flags: TCompareFlags) -> Result<i32, CException> {
+        // first try fast single-id comparison
+        let id1 = self.get_id();
+        let id2 = id1.and_then(|_| loc_arg.get_id());
+        if id1.is_some() && id2.is_some() {
+            return self.x_compare_single_id(loc_arg, id1, id2, flags);
+        }
+        // Slow comparison of ranges on each Seq-id separately.
+        let iter1 = CSeq_loc_CI::new(self, eEmpty_Allow, eOrder_Biological)?;
+        let iter2 = CSeq_loc_CI::new(loc_arg, eEmpty_Allow, eOrder_Biological)?;
+        let (mut iter1, mut iter2) = (iter1.m_Ranges.as_slice(), iter2.m_Ranges.as_slice());
+
+        // The next location on one id
+        let next = |iter: &mut &[SSeq_loc_CI_RangeInfo]| -> Option<CSeq_loc> {
+            // skip null locations (no Seq-id)
+            while iter.first().is_some_and(|x| matches!(x.m_Id, CSeq_id::e_not_set)) {
+                *iter = &iter[1..];
+            }
+            // if there is none, all the remaining segments were null -> end of location
+            let first = iter.first()?;
+            let id = first.m_Id;
+            let mut loc = first.get_range_as_seq_loc();
+            // skip all sub-locations with the same Seq-id
+            *iter = &iter[1..];
+            while let Some(x) = iter.first() {
+                if x.m_Id != id {
+                    if !matches!(x.m_Id, CSeq_id::e_not_set) {
+                        // different non-null locations (has Seq-id)
+                        break;
+                    }
+                    // skip null sub-location
+                } else {
+                    loc.change_to_mix();
+                    if let CSeq_loc::e_Mix(mix) = &mut loc {
+                        mix.add_seq_loc(&x.get_range_as_seq_loc());
+                    }
+                }
+                *iter = &iter[1..];
+            }
+            Some(loc)
+        };
+        while !iter1.is_empty() && !iter2.is_empty() {
+            match (next(&mut iter1), next(&mut iter2)) {
+                // *this location is longer -> *this > loc
+                (Some(_), None) => return Ok(1),
+                // second location is longer -> *this < loc
+                (None, Some(_)) => return Ok(-1),
+                // both locations ended
+                (None, None) => return Ok(0),
+                (Some(loc1), Some(loc2)) => {
+                    let diff = loc1.x_compare_single_id(&loc2, loc1.get_id(), loc2.get_id(), flags)?;
+                    if diff != 0 {
+                        // next sub-locs are different
+                        return Ok(diff);
+                    }
+                }
+            }
+        }
+        // the longer one is greater; the same for same-length locations
+        Ok(!iter1.is_empty() as i32 - !iter2.is_empty() as i32)
+    }
+
+    /// Compare first-level sub-locations sequentially to order them by biological "complexity". More "complex" location
+    /// will come last. Both seq-locs may be simple too.
+    pub fn compare_sub_loc(&self, loc2: &CSeq_loc, strand: ENa_strand) -> i32 {
+        let minus_strand = is_reverse(strand);
+        let ranges = |loc: &CSeq_loc| -> Option<Vec<TSeqRange>> {
+            match loc {
+                // `s_LocToRange`: assume empty if it can't be found
+                CSeq_loc::e_Mix(mix) => Some(mix.0.iter().map(|x| x.get_total_range().unwrap_or_else(|_| TSeqRange::get_empty())).collect()),
+                CSeq_loc::e_Packed_int(ints) => Some(ints.0.iter().map(|x| TSeqRange::new(x.from, x.to)).collect()),
+                _ => None,
+            }
+        };
+        match (ranges(self), ranges(loc2)) {
+            (Some(x), Some(y)) => s_compare_intervals(&x, &y, minus_strand),
+            // complex loc1 is last on plus strand and first on minus strand
+            (Some(_), None) => if minus_strand { -1 } else { 1 },
+            // complex loc2 is last on plus strand and first on minus strand
+            (None, Some(_)) => if minus_strand { 1 } else { -1 },
+            // two simple locations
+            (None, None) => 0,
+        }
+    }
+}
+
 /// `CSeq_loc::TOpFlags`
 pub type TOpFlags = i32;
 /// Strands are ignored, and ranges on different strands can be merged
@@ -351,6 +569,29 @@ pub struct SSeq_loc_CI_RangeInfo<'a> {
     /// `m_IsSetStrand`, `m_Strand`
     pub m_Strand: Option<ENa_strand>,
     pub m_Fuzz: (Option<&'a CInt_fuzz>, Option<&'a CInt_fuzz>),
+}
+
+impl SSeq_loc_CI_RangeInfo<'_> {
+    /// Get the range as a separate Seq-loc. A single position is an interval here even if it was a point.
+    pub fn get_range_as_seq_loc(&self) -> CSeq_loc {
+        if matches!(self.m_Id, CSeq_id::e_not_set) {
+            CSeq_loc::e_Null(())
+        } else if self.m_Range.is_whole() {
+            CSeq_loc::e_Whole(self.m_Id.clone())
+        } else if self.m_Range.empty() {
+            CSeq_loc::e_Empty(self.m_Id.clone())
+        } else {
+            CSeq_loc::e_Int(CSeq_interval {
+                id: self.m_Id.clone(),
+                from: self.m_Range.get_from(),
+                to: self.m_Range.get_to(),
+                strand: self.m_Strand,
+                fuzz_from: self.m_Fuzz.0.cloned(),
+                fuzz_to: self.m_Fuzz.1.cloned(),
+                ..Default::default()
+            })
+        }
+    }
 }
 
 /// Seq-loc iterator class: its ranges are in `m_Ranges`.

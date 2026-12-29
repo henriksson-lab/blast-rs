@@ -5,6 +5,7 @@
 //!
 //! Segments point into the Bioseq or location they were made from, which `m_Owner` keeps alive. A map
 //! made from a location has its own copy of it.
+use super::bioseq_info::*;
 use super::objmgr_exception::*;
 use super::scope::{CBioseq_Handle, CScope};
 use super::seq_map_ci::*;
@@ -125,6 +126,8 @@ pub struct CSeqMap {
     m_Resolved: AtomicUsize,
     /// Molecule type from seq-inst
     pub(super) m_Mol: CSeq_inst_EMol,
+    /// `x_GetSequenceClass()`
+    pub(super) m_SequenceClass: ESequenceClass,
     /// Sequence length
     m_SeqLength: AtomicU32,
     /// what the segments point into
@@ -148,16 +151,23 @@ impl CSeqMap {
     pub const fFindExactLevel: TFlags = 1 << 4;
     /// Ignore unresolved references
     pub const fIgnoreUnresolved: TFlags = 1 << 5;
+    pub const fByFeaturePolicy: TFlags = 1 << 6;
+    pub const fBySequenceClass: TFlags = 1 << 7;
     pub const fFindRef: TFlags = Self::fFindLeafRef | Self::fFindInnerRef;
     pub const fFindAny: TFlags = Self::fFindData | Self::fFindGap | Self::fFindRef;
     pub const fFindAnyLeaf: TFlags = Self::fFindData | Self::fFindGap | Self::fFindLeafRef;
     pub const fDefaultFlags: TFlags = Self::fFindAnyLeaf;
+
+    pub fn has_segment_of_type(&self, r#type: ESegmentType) -> bool {
+        self.m_Segments.iter().any(|it| it.m_SegType == r#type)
+    }
 
     fn empty(owner: Arc<dyn Any + Send + Sync>) -> Self {
         CSeqMap {
             m_Segments: vec![],
             m_Resolved: AtomicUsize::new(0),
             m_Mol: CSeq_inst::eMol_not_set,
+            m_SequenceClass: eSequenceClass_none,
             m_SeqLength: AtomicU32::new(kInvalidSeqPos),
             m_Owner: owner,
         }
@@ -181,6 +191,7 @@ impl CSeqMap {
         let mut ret = Self::empty(owner);
         ret.x_add_end();
         ret.m_Mol = inst.mol;
+        ret.m_SequenceClass = CBioseq_Info::get_sequence_class(seq);
         let mut seq_length = inst.length.unwrap_or(kInvalidSeqPos);
         let is_set_length = inst.length.is_some();
         let mut chunks = chunks.into_iter();

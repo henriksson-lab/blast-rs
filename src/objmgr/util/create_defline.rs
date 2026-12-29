@@ -1,15 +1,23 @@
 //! objmgr/util/create_defline: the title of a sequence.
 //!
-//! Left out: `CSeqEntryIndex`, the flag fShowModifiers (`x_GetModifiers`), and what works with features and `CAutoDef`.
-//! Sequences of BLAST databases and FASTA files have none of these. A sequence that has them, which can only come from an ASN.1
-//! file, is an error where the original would look at them.
+//! Left out: `CSeqEntryIndex`, the flag fShowModifiers (`x_GetModifiers`), and `CAutoDef`. A sequence with instructions for the
+//! latter, which can only come from an ASN.1 file, is an error where the original would look at them.
 use crate::corelib::ncbidiag::{eDiag_Error, err_post};
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::ncbistr::NStr;
 use crate::corelib::string;
 use crate::objects::*;
+use super::feature::{self, CFeatTree};
+use super::seq_loc_util::*;
+use super::sequence::*;
+use crate::objects::seq::seq_loc_reverse_complementer::get_reverse_complement;
+use crate::objects::seqfeat::*;
+use crate::objects::seqloc::*;
+use crate::objmgr::annot_selector::SAnnotSelector;
 use crate::objmgr::bioseq_handle::CBioseq_Handle;
+use crate::objmgr::feat_ci::{CFeat_CI, CMappedFeat};
 use crate::objmgr::objmgr_exception::CObjMgrException;
+use crate::objmgr::scope::CScope;
 use crate::objmgr::seq_map::CSeqMap;
 use crate::objmgr::seq_map_ci::{CSeqMap_CI, SSeqMapSelector};
 use crate::objmgr::seqdesc_ci::seqdesc_ci;
@@ -156,14 +164,132 @@ fn s_not_translated(what: &str) -> Result<(), CException> {
     NCBI_THROW!(CObjMgrException, eNotImplemented, msg)
 }
 
-/// Stands for `CFeat_CI` and all else that looks for features: none without annotations, else an error
-fn s_no_features(bsh: &CBioseq_Handle) -> Result<(), CException> {
-    let info = bsh.x_get_info();
-    let has = |annot: Option<&Vec<CSeq_annot>>| annot.is_some_and(|a| !a.is_empty());
-    if has(info.bioseq().annot.as_ref()) || info.parents().any(|set| has(set.annot.as_ref())) {
-        s_not_translated("features")?;
+/// `CFeat_CI(bsh, type)`
+fn s_features(bsh: &CBioseq_Handle, type_: CSeqFeatData_E_Choice) -> Result<Vec<CMappedFeat>, CException> {
+    CFeat_CI::from_bioseq(bsh, &SAnnotSelector::from_feat_type(type_))
+}
+
+fn x_fly_cg_p_to_r(s: &mut string) {
+    // s =~ s/\b(CG\d*-)P([[:alpha:]])\b/$1R$2/g, more or less.
+    let mut pos = 0;
+    let len = s.len();
+    while pos + 3 < len {
+        let Some(found) = s[pos..].windows(2).position(|w| w == b"CG") else { break };
+        pos += found;
+        if pos > 0 && !matches!(s[pos - 1], b' ' | 9..=13) {
+            pos += 2;
+            continue;
+        }
+        pos += 2;
+        while pos + 3 < len && s[pos].is_ascii_digit() {
+            pos += 1;
+        }
+        // past the end there is a NUL, which strchr finds, too
+        let at = |i: usize| s.get(i).copied().unwrap_or(0);
+        if at(pos) == b'-' && at(pos + 1) == b'P' && at(pos + 2).is_ascii_alphabetic() && b" ,;\0".contains(&at(pos + 3)) {
+            s[pos + 1] = b'R';
+        }
     }
-    Ok(())
+}
+
+fn s_remove_bracketed_org_from_end(str: &[u8], taxname: &[u8]) -> string {
+    if taxname.is_empty() || str.len() < 5 || !str.ends_with(b"]") {
+        return str.to_vec();
+    }
+    let Some(cp) = str.iter().rposition(|&c| c == b'[') else { return str.to_vec() };
+    let suffix = &str[cp + 1..];
+    if !suffix.starts_with(b"NAD") && suffix.len() == taxname.len() + 1 && suffix.starts_with(taxname) {
+        return x_clean_and_compress(&str[..cp], true);
+    }
+    str.to_vec()
+}
+
+/// The words of `CLowQualityTextFsm`, which does not regard case
+fn x_cds_has_low_quality_exception(sft: &CSeq_feat) -> bool {
+    matches!(sft.data, CSeqFeatData::e_Cdregion(_))
+        && sft.except == Some(true)
+        && sft.except_text.as_ref().is_some_and(|str| {
+            [&b"heterogeneous population sequenced"[..], b"low-quality sequence region", b"unextendable partial coding region"].iter().any(|word| s_find_nocase(str, word))
+        })
+}
+
+/// Gets longest protein on Bioseq, parts set, or seg set, even if not full-length
+fn x_get_longest_protein(bsh: &CBioseq_Handle) -> Result<Option<CMappedFeat>, CException> {
+    let scope = bsh.get_scope();
+    let mut longest = 0;
+    let mut bestprocessed = CProt_ref::eProcessed_not_set;
+    let mut prot_feat = None;
+    for feat in s_features(bsh, CSeqFeatData_E_Choice::e_Prot)? {
+        let CSeqFeatData::e_Prot(prp) = feat.get_data() else { continue };
+        let processed = prp.processed.unwrap_or(CProt_ref::eProcessed_not_set);
+        let prot_length = get_length(&feat.get_original_feature().location, Some(scope))?;
+        // unprocessed 0 preferred over preprotein 1 preferred over mat peptide 2
+        if prot_length > longest || (prot_length == longest && processed < bestprocessed) {
+            prot_feat = Some(feat);
+            longest = prot_length;
+            bestprocessed = processed;
+        }
+    }
+    if prot_feat.is_some() {
+        return Ok(prot_feat);
+    }
+    let everywhere = CSeq_loc::e_Whole(bsh.get_access_seq_id_handle()?);
+    get_best_overlapping_feat(&everywhere, CSeqFeatData_E_Choice::e_Prot, eOverlap_Contained, scope)
+}
+
+/// Strip trailing periods, commas, and spaces, unless there is nothing else
+fn x_strip_trailing(str: &mut string) {
+    if let Some(pos) = str.iter().rposition(|c| !b".,;~ ".contains(c)) {
+        str.truncate(pos + 1);
+    }
+}
+
+/// `x_GetSourceFeatViaCDS`: the organism of the source feature at the coding region
+fn x_get_source_feat_via_cds(bsh: &CBioseq_Handle) -> Result<Option<string>, CException> {
+    let scope = bsh.get_scope();
+    let Some(cds_feat) = get_mapped_cds_for_product(bsh)? else { return Ok(None) };
+    let cds_loc = &cds_feat.get_original_feature().location;
+    let find = |loc: &CSeq_loc| get_best_overlapping_feat_subtype(loc, CSeqFeatData::eSubtype_biosrc, eOverlap_SubsetRev, scope);
+    let mut src_feat = find(cds_loc)?;
+    if src_feat.is_none() {
+        src_feat = find(&get_reverse_complement(cds_loc)?)?;
+    }
+    Ok(src_feat.and_then(|feat| if let CSeqFeatData::e_Biosrc(src) = feat.get_data() { src.org.taxname.clone() } else { None }))
+}
+
+struct SSegSeqInfo {
+    locus: string,
+    product: string,
+    completeness: &'static str,
+}
+
+fn x_get_seg_seq_info_via_cds(bsh: &CBioseq_Handle) -> Result<Option<SSegSeqInfo>, CException> {
+    let scope = bsh.get_scope();
+    let Some(CSeq_ext::e_Seg(seg)) = &bsh.get_inst().ext else {
+        NCBI_THROW!(CObjMgrException, eNotImplemented, "x_GetSegSeqInfoViaCDS: not a segmented sequence")
+    };
+    let everywhere = CSeq_loc::e_Mix(CSeq_loc_mix(seg.0.clone()));
+    let found = CFeat_CI::from_loc(scope, &everywhere, &SAnnotSelector::from_feat_type(CSeqFeatData_E_Choice::e_Cdregion))?;
+    let Some(cds) = found.first().map(|x| x.get_original_feature()) else { return Ok(None) };
+
+    let mut ret = SSegSeqInfo { locus: string::new(), product: string::new(), completeness: "complete" };
+    feature::get_label(cds, &mut ret.product, Some(scope))?;
+    if cds.partial.is_some() {
+        ret.completeness = "partial";
+    }
+    for sfx in cds.xref.iter().flatten() {
+        if let Some(CSeqFeatData::e_Gene(gr)) = &sfx.data
+            && let Some(locus) = gr.locus.as_ref().or_else(|| gr.syn.as_ref().and_then(|x| x.first()))
+        {
+            ret.locus = locus.clone();
+        }
+    }
+    if ret.locus.is_empty()
+        && let Some(gene) = get_best_overlapping_feat_subtype(&cds.location, CSeqFeatData::eSubtype_gene, eOverlap_Contained, scope)?
+    {
+        feature::get_label(&gene.get_mapped_feature(), &mut ret.locus, Some(scope))?;
+    }
+    Ok(Some(ret))
 }
 
 fn s_find(s: &[u8], what: &[u8]) -> bool {
@@ -410,6 +536,9 @@ pub struct CDeflineGenerator {
     m_rEnzyme: string,
 
     m_UsePDBCompoundForDefline: bool,
+
+    /// kept for all proteins
+    m_Feat_Tree: CFeatTree,
 }
 
 type G = CBioSource;
@@ -868,8 +997,16 @@ impl CDeflineGenerator {
         if self.m_has_clone {
             return Ok(());
         }
-        // clones in features of the type biosrc
-        s_no_features(bsh)
+        // clones in source features; errors are ignored
+        for feat in s_features(bsh, CSeqFeatData_E_Choice::e_Biosrc).unwrap_or_default() {
+            if let CSeqFeatData::e_Biosrc(source) = feat.get_data()
+                && source.subtype.iter().flatten().any(|sbs| sbs.subtype == CSubSource::eSubtype_clone)
+            {
+                self.m_has_clone = true;
+                break;
+            }
+        }
+        Ok(())
     }
 
     /// Generate title from BioSource fields
@@ -1003,22 +1140,57 @@ impl CDeflineGenerator {
         self.m_MainTitle = NStr::replace(&self.m_MainTitle, b"Element", b"element");
     }
 
-    /// Generate title for NM: from features only
+    /// Generate title for NM
     fn x_set_title_from_nm(&mut self, bsh: &CBioseq_Handle) -> Result<(), CException> {
         // require taxname to be set
         if self.m_Taxname.is_empty() {
             return Ok(());
         }
-        s_no_features(bsh)
+        let scope = bsh.get_scope();
+        let mut sel = SAnnotSelector::from_feat_type(CSeqFeatData_E_Choice::e_Gene);
+        sel.include_feat_type(CSeqFeatData_E_Choice::e_Cdregion);
+        let feats = CFeat_CI::from_bioseq(bsh, &sel)?;
+        let (genes, cdregions): (Vec<_>, Vec<_>) = feats.iter().partition(|x| x.get_feat_type() == CSeqFeatData_E_Choice::e_Gene);
+
+        if let ([gene], [cdregion]) = (genes.as_slice(), cdregions.as_slice()) {
+            let (mut cds_label, mut gene_label) = (string::new(), string::new());
+            feature::get_label(cdregion.get_original_feature(), &mut cds_label, Some(scope))?;
+            if NStr::equal_nocase(&self.m_Taxname, b"Drosophila melanogaster") {
+                x_fly_cg_p_to_r(&mut cds_label);
+            }
+            let cds_label = NStr::replace(&cds_label, b"isoform ", b"transcript variant ");
+            feature::get_label(gene.get_original_feature(), &mut gene_label, Some(scope))?;
+            self.m_MainTitle = STR!(self.m_Taxname, " ", cds_label, " (", gene_label, "), mRNA");
+        }
+        Ok(())
     }
 
-    /// Generate title for NR: from features only
+    /// Generate title for NR
     fn x_set_title_from_nr(&mut self, bsh: &CBioseq_Handle) -> Result<(), CException> {
         // require taxname to be set
         if self.m_Taxname.is_empty() {
             return Ok(());
         }
-        s_no_features(bsh)
+        if let Some(gene) = s_features(bsh, CSeqFeatData_E_Choice::e_Gene)?.first() {
+            let mut title = STR!(self.m_Taxname, " ");
+            feature::get_label(gene.get_original_feature(), &mut title, None)?;
+            let biomol = match self.m_MIBiomol {
+                M::eBiomol_pre_RNA => "precursorRNA",
+                M::eBiomol_mRNA => "mRNA",
+                M::eBiomol_rRNA => "rRNA",
+                M::eBiomol_tRNA => "tRNA",
+                M::eBiomol_snRNA => "snRNA",
+                M::eBiomol_scRNA => "scRNA",
+                M::eBiomol_cRNA => "cRNA",
+                M::eBiomol_snoRNA => "snoRNA",
+                M::eBiomol_transcribed_RNA => "miscRNA",
+                M::eBiomol_ncRNA => "ncRNA",
+                M::eBiomol_tmRNA => "tmRNA",
+                _ => "",
+            };
+            self.m_MainTitle = STR!(title, ", ", biomol);
+        }
+        Ok(())
     }
 
     /// Generate title for Patent
@@ -1090,11 +1262,24 @@ impl CDeflineGenerator {
         self.m_MainTitle = NStr::truncate_spaces(&joiner.join()).to_vec();
     }
 
-    /// The organelle and the organism at the end of a protein's title. Without features there is no source from the coding
-    /// region (`x_GetSourceFeatViaCDS`).
-    fn x_add_organism(&mut self) {
+    /// `x_GetGeneRefViaCDS`
+    fn x_get_gene_ref_via_cds(&mut self, scope: &CScope, mapped_cds: Option<&CMappedFeat>) -> Result<Option<CGene_ref>, CException> {
+        let Some(mapped_cds) = mapped_cds else { return Ok(None) };
+        let gene_of = |data: &CSeqFeatData| if let CSeqFeatData::e_Gene(gene) = data { Some(gene.clone()) } else { None };
+        // the last one
+        let xrefs = mapped_cds.get_original_feature().xref.iter().flatten();
+        if let Some(gene) = xrefs.filter_map(|sfx| sfx.data.as_ref().and_then(gene_of)).last() {
+            return Ok(Some(gene));
+        }
+        self.m_Feat_Tree.add_genes_for_cds(scope, mapped_cds)?;
+        // errors are ignored
+        Ok(self.m_Feat_Tree.get_best_gene(mapped_cds).ok().flatten().and_then(|gene| gene_of(gene.get_data())))
+    }
+
+    /// The organelle and the organism at the end of a protein's title
+    fn x_add_organism(&mut self, bsh: &CBioseq_Handle) -> Result<(), CException> {
         if self.m_OmitTaxonomicName {
-            return;
+            return Ok(());
         }
         if (G::eGenome_chloroplast..=G::eGenome_chromatophore).contains(&self.m_Genome) {
             let organelle = s_proteinOrganellePrefix[self.m_Genome as usize];
@@ -1102,28 +1287,124 @@ impl CDeflineGenerator {
                 self.m_MainTitle.extend_from_slice(&STR!(" (", organelle, ")"));
             }
         }
+        let mut taxname = self.m_Taxname.clone();
+        // check for special taxname, go to overlapping source feature
+        let special = !taxname.is_empty()
+            && (NStr::equal_nocase(&taxname, b"synthetic construct") || NStr::equal_nocase(&taxname, b"artificial sequence") || s_find(&taxname, b"vector") || s_find(&taxname, b"Vector"));
+        if !special
+            && !self.m_LocalAnnotsOnly
+            && let Some(src) = x_get_source_feat_via_cds(bsh)?
+        {
+            taxname = src;
+        }
         if self.m_IsCrossKingdom && !self.m_FirstSuperKingdom.is_empty() && !self.m_SecondSuperKingdom.is_empty() {
             self.m_MainTitle.extend_from_slice(&STR!(" [", self.m_FirstSuperKingdom, "][", self.m_SecondSuperKingdom, "]"));
-        } else if !self.m_Taxname.is_empty() {
-            self.m_MainTitle.extend_from_slice(&STR!(" [", self.m_Taxname, "]"));
+        } else if !taxname.is_empty() {
+            self.m_MainTitle.extend_from_slice(&STR!(" [", taxname, "]"));
         }
+        Ok(())
     }
 
-    /// Generate title for protein. All but the default comes from features.
+    /// Generate title for protein
     fn x_set_title_from_protein(&mut self, bsh: &CBioseq_Handle) -> Result<(), CException> {
-        s_no_features(bsh)?;
+        let scope = bsh.get_scope();
+        let prot_feat = x_get_longest_protein(bsh)?;
+        let mapped_cds = get_mapped_cds_for_product(bsh)?;
+
+        if let Some(CSeqFeatData::e_Prot(prp)) = prot_feat.as_ref().map(|x| x.get_data()) {
+            let mut prefix = "";
+            for str in prp.name.iter().flatten() {
+                let trimmed = s_remove_bracketed_org_from_end(str, &self.m_Taxname);
+                self.m_MainTitle.extend_from_slice(&STR!(prefix, trimmed));
+                if !self.m_AllProtNames {
+                    break;
+                }
+                prefix = "; ";
+            }
+
+            if !self.m_MainTitle.is_empty() {
+                // strip trailing periods, commas, and spaces
+                x_strip_trailing(&mut self.m_MainTitle);
+
+                let offset = if self.m_MainTitle.starts_with(b"hypothetical protein") {
+                    20
+                } else if self.m_MainTitle.starts_with(b"uncharacterized protein") {
+                    23
+                } else {
+                    0
+                };
+                let mut comma = "";
+                let mut isoform = string::new();
+                if offset > 0 && offset < self.m_MainTitle.len() {
+                    let mut delta = 0;
+                    if self.m_MainTitle[offset..].starts_with(b", ") {
+                        comma = ", isoform ";
+                        delta = 2;
+                    }
+                    if self.m_MainTitle[offset] == b' ' {
+                        comma = " isoform ";
+                        delta = 1;
+                    }
+                    if let Some(x) = self.m_MainTitle[offset + delta..].strip_prefix(b"isoform ") {
+                        isoform = x.to_vec();
+                        self.m_MainTitle.truncate(offset);
+                    }
+                }
+                if NStr::equal_nocase(&self.m_MainTitle, b"hypothetical protein") || NStr::equal_nocase(&self.m_MainTitle, b"uncharacterized protein") {
+                    let locus_tag = self.x_get_gene_ref_via_cds(scope, mapped_cds.as_ref())?.and_then(|x| x.locus_tag).unwrap_or_default();
+                    if !locus_tag.is_empty() {
+                        self.m_MainTitle.extend_from_slice(&STR!(" ", locus_tag, comma, isoform));
+                    }
+                }
+            }
+            if self.m_MainTitle.is_empty()
+                && !self.m_LocalAnnotsOnly
+                && let Some(desc) = &prp.desc
+            {
+                self.m_MainTitle = desc.clone();
+            }
+            if self.m_MainTitle.is_empty()
+                && !self.m_LocalAnnotsOnly
+                && let Some(activity) = prp.activity.as_ref().and_then(|x| x.first())
+            {
+                self.m_MainTitle = activity.clone();
+            }
+        }
+
+        if self.m_MainTitle.is_empty() && !self.m_LocalAnnotsOnly {
+            if let Some(grp) = self.x_get_gene_ref_via_cds(scope, mapped_cds.as_ref())? {
+                self.m_MainTitle = grp.locus.unwrap_or_default();
+                if self.m_MainTitle.is_empty() {
+                    self.m_MainTitle = grp.syn.and_then(|x| x.into_iter().next()).unwrap_or_default();
+                }
+                if self.m_MainTitle.is_empty() {
+                    self.m_MainTitle = grp.desc.unwrap_or_default();
+                }
+            }
+            if !self.m_MainTitle.is_empty() {
+                self.m_MainTitle.extend_from_slice(b" gene product");
+            }
+        }
+
         if self.m_MainTitle.is_empty() && !self.m_LocalAnnotsOnly {
             self.m_MainTitle = b"unnamed protein product".to_vec();
+            let locus_tag = self.x_get_gene_ref_via_cds(scope, mapped_cds.as_ref())?.and_then(|x| x.locus_tag).unwrap_or_default();
+            if !locus_tag.is_empty() {
+                self.m_MainTitle.extend_from_slice(&STR!(" ", locus_tag));
+            }
+        }
+
+        if mapped_cds.is_some_and(|cds| x_cds_has_low_quality_exception(cds.get_original_feature())) && !s_find_nocase(&self.m_MainTitle, b"LOW QUALITY PROTEIN: ") {
+            self.m_MainTitle = STR!("LOW QUALITY PROTEIN: ", self.m_MainTitle);
         }
 
         // strip trailing periods, commas, and spaces
-        s_trim_main_title(&mut self.m_MainTitle);
+        x_strip_trailing(&mut self.m_MainTitle);
 
         if !self.x_is_complete() {
             self.m_MainTitle.extend_from_slice(b", partial");
         }
-        self.x_add_organism();
-        Ok(())
+        self.x_add_organism(bsh)
     }
 
     /// Generate title for segmented sequence
@@ -1134,19 +1415,28 @@ impl CDeflineGenerator {
         }
         joiner.add("organism", &self.m_Taxname, eHideType);
 
-        if !self.m_LocalAnnotsOnly {
-            // coding regions
-            s_no_features(bsh)?;
-        }
-        if !self.m_Strain.is_empty() && !s_ends_with_strain(&self.m_Taxname, &self.m_Strain) {
+        let cds = if !self.m_LocalAnnotsOnly { x_get_seg_seq_info_via_cds(bsh)? } else { None };
+        if cds.is_some() {
+            // nothing about the organism
+        } else if !self.m_Strain.is_empty() && !s_ends_with_strain(&self.m_Taxname, &self.m_Strain) {
             joiner.add("strain", &self.m_Strain, eHideNone);
         } else if !self.m_Clone.is_empty() {
             self.x_add_clones(&mut joiner);
         } else if !self.m_Isolate.is_empty() {
             joiner.add("isolate", &self.m_Isolate, eHideNone);
         }
-
-        self.m_MainTitle = NStr::truncate_spaces(&joiner.join()).to_vec();
+        let SSegSeqInfo { locus, product, completeness } = cds.unwrap_or(SSegSeqInfo { locus: string::new(), product: string::new(), completeness: "complete" });
+        if !product.is_empty() {
+            joiner.add("product", &product, eHideType);
+        }
+        let mut title = joiner.join();
+        if !locus.is_empty() {
+            title.extend_from_slice(&STR!(" (", locus, ")"));
+        }
+        if !product.is_empty() || !locus.is_empty() {
+            title.extend_from_slice(&STR!(" gene, ", completeness, " cds"));
+        }
+        self.m_MainTitle = NStr::truncate_spaces(&title).to_vec();
         Ok(())
     }
 
@@ -1433,10 +1723,7 @@ impl CDeflineGenerator {
             self.m_MainTitle.extend_from_slice(b", partial");
         }
 
-        // the source in the features of a coding region
-        s_no_features(bsh)?;
-        self.x_add_organism();
-        Ok(())
+        self.x_add_organism(bsh)
     }
 
     fn x_is_complete(&self) -> bool {

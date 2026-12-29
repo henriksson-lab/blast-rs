@@ -8,5 +8,7 @@ pub mod math;
 pub mod random_gen;
 pub mod range;
 pub mod range_coll;
+pub mod rangemap;
 pub mod sequtil;
 pub mod util_misc;
+pub mod timsort;

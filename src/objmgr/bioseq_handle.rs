@@ -1,6 +1,6 @@
 //! objmgr/bioseq_handle: a sequence found in a scope.
 use super::objmgr_exception::CObjMgrException;
-use super::scope::{CBioseq_Info, CScope};
+use super::scope::{CBioseq_Info, CScope, CTSE_Info};
 use super::seq_map::*;
 use super::seq_vector::CSeqVector;
 use crate::NCBI_THROW;
@@ -52,6 +52,15 @@ impl CBioseq_Handle {
         &self.m_Info
     }
 
+    pub(super) fn x_get_info_arc(&self) -> &Arc<CBioseq_Info> {
+        &self.m_Info
+    }
+
+    /// `GetTSE_Handle`
+    pub fn get_tse_info(&self) -> &Arc<CTSE_Info> {
+        self.m_Info.get_tse_info()
+    }
+
     pub fn get_scope(&self) -> &CScope {
         &self.m_Scope
     }
@@ -82,7 +91,7 @@ impl CBioseq_Handle {
             [|id| id.is_gi(), |id| !id.is_gi() && id.get_textseq_id().is_some(), |id| !id.is_gi() && id.get_textseq_id().is_none()];
         for kind in kinds {
             for it in ids.iter().filter(|id| kind(id)) {
-                if self.m_Scope.get_bioseq_handle(it)?.is_some_and(|bh| bh == *self) {
+                if self.m_Scope.get_bioseq_handle_from_tse(it, self.get_tse_info()).is_some_and(|bh| bh == *self) {
                     return Ok(it.clone());
                 }
             }
@@ -137,6 +146,11 @@ impl CBioseq_Handle {
             Some(length) => Ok(length),
             None => self.get_seq_map()?.get_length(Some(&self.m_Scope)),
         }
+    }
+
+    /// `IsSetInst_Topology() && GetInst_Topology() == eTopology_circular`
+    pub fn is_circular(&self) -> bool {
+        self.get_inst().topology == Some(CSeq_inst::eTopology_circular)
     }
 
     pub fn get_seq_map(&self) -> Result<Arc<CSeqMap>, CException> {

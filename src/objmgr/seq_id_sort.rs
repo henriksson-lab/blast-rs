@@ -37,7 +37,7 @@ struct CSortableSeq_id {
 
 impl CSortableSeq_id {
     fn new(idh: &CSeq_id, idx: usize) -> Self {
-        let mut ret = CSortableSeq_id { m_Id: CSeq_id_Handle(idh.clone()), m_Index: idx, m_SortedIndex: 0, m_Parts: vec![] };
+        let mut ret = CSortableSeq_id { m_Id: CSeq_id_Handle::get_handle(idh), m_Index: idx, m_SortedIndex: 0, m_Parts: vec![] };
         if let CSeq_id::e_General(dbt) = idh {
             ret.m_Parts.push(SIdPart::from_str(&dbt.db));
             match &dbt.tag {
@@ -55,8 +55,9 @@ impl CSortableSeq_id {
 
     fn cmp(&self, id: &Self) -> Ordering {
         // Compare handles if one or both ids can not be parsed.
-        if std::mem::discriminant(&self.m_Id.0) != std::mem::discriminant(&id.m_Id.0) || (self.m_Parts.is_empty() && id.m_Parts.is_empty()) {
-            return self.m_Id.cmp(&id.m_Id);
+        if std::mem::discriminant(self.m_Id.get_seq_id()) != std::mem::discriminant(id.m_Id.get_seq_id()) || (self.m_Parts.is_empty() && id.m_Parts.is_empty()) {
+            // CSeq_id_Handle::PLessOrdered
+            return self.m_Id.get_seq_id().compare_ordered(id.m_Id.get_seq_id()).cmp(&0);
         }
 
         // Compare parsed ids.
@@ -96,7 +97,7 @@ impl CSortedSeq_ids {
             }
             sortable_id.m_SortedIndex = ids.len() - 1;
         }
-        ids.into_iter().map(|id| id.0).collect()
+        ids.into_iter().map(|id| id.get_seq_id().clone()).collect()
     }
 
     /// Values for the sorted ids in the order of the ids that were given.
