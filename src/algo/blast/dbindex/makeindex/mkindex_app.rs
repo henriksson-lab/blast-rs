@@ -1,18 +1,18 @@
 //! algo/blast/dbindex/makeindex: the program makembindex
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
-use blast_rs::STR;
-use blast_rs::algo::blast::dbindex::dbindex::*;
-use blast_rs::algo::blast::dbindex::sequence_istream::CSequenceIStream;
-use blast_rs::algo::blast::dbindex::sequence_istream_bdb::CSequenceIStreamBlastDB;
-use blast_rs::algo::blast::dbindex::sequence_istream_fasta::CSequenceIStreamFasta;
-use blast_rs::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
-use blast_rs::corelib::ncbiargs::*;
-use blast_rs::corelib::ncbiargs::{EDependency::*, EType::*};
-use blast_rs::corelib::ncbidiag::*;
-use blast_rs::corelib::ncbiexpt::CException;
-use blast_rs::corelib::ncbistre::{CNcbiIstream, CNcbiOstream};
-use blast_rs::corelib::string;
-use blast_rs::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType};
+use crate::STR;
+use crate::algo::blast::dbindex::dbindex::*;
+use crate::algo::blast::dbindex::sequence_istream::CSequenceIStream;
+use crate::algo::blast::dbindex::sequence_istream_bdb::CSequenceIStreamBlastDB;
+use crate::algo::blast::dbindex::sequence_istream_fasta::CSequenceIStreamFasta;
+use crate::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
+use crate::corelib::ncbiargs::*;
+use crate::corelib::ncbiargs::{EDependency::*, EType::*};
+use crate::corelib::ncbidiag::*;
+use crate::corelib::ncbiexpt::CException;
+use crate::corelib::ncbistre::{CNcbiIstream, CNcbiOstream};
+use crate::corelib::string;
+use crate::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType};
 use std::ffi::c_ulong;
 use std::sync::Arc;
 
@@ -249,6 +249,7 @@ impl CNcbiApplication for CMkIndexApplication {
     }
 }
 
-fn main() {
+/// Runs the program with the arguments of the process
+pub fn main() {
     std::process::exit(app_main(&mut CMkIndexApplication));
 }

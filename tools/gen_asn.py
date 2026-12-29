@@ -146,7 +146,8 @@ class Emit:
         if k == 'REF':
             if types[t[1]][1][0] == 'ENUM': return f'E{cid(t[1])}', f'EnumOf<{cid(t[1])}_values>'
             n = f'C{cid(t[1])}'
-            return (f'Box<{n}>', 'Boxed<Obj>') if t[1] == top or reaches(t[1], top, set()) else (n, 'Obj')
+            if (top, t[1]) in SHARED: return f'std::sync::Arc<{n}>', 'Shared<Obj>'
+            return (f'Box<{n}>', 'Boxed<Obj>') if t[1] == top or (top, t[1]) in BOXED or reaches(t[1], top, set()) else (n, 'Obj')
         if k in ('SEQUENCE OF', 'SET OF'):
             ty, c = self.value(top, owner, path + ['E'], t[1])
             if ty.startswith('Box<'): ty, c = ty[4:-1], 'Obj'
@@ -209,6 +210,11 @@ class Emit:
             self.out.append(f'ASN_CLASS! {{\n    {n}, {name}, {str(t[0] == "SET").lower()} {{\n{"".join(rows)}    }}\n}}\n')
 
 
+# All members are CRefs in the original. Here most are values; these are shared, as they are passed on in large numbers,
+# or boxed, as they are much larger than the usual choices of the same type.
+SHARED = {('Seq-align-set', 'Seq-align'), ('Seq-align', 'Std-seg'), ('Seq-align', 'Dense-diag')}
+BOXED = {('Seq-align', 'Packed-seg'), ('Seq-align', 'Spliced-seg'), ('Seq-align', 'Sparse-seg'),
+         ('Seq-loc', 'Seq-point'), ('Seq-loc', 'Packed-seqpnt'), ('Seq-loc', 'Seq-bond'), ('Seq-loc', 'Feat-id')}
 # Members that the hand-written part of a class adds; they aren't in the specification.
 EXTRA = {'CDense_seg': ['        + widths: Option<Vec<i32>>,\n']}
 

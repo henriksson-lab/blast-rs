@@ -199,6 +199,8 @@ pub struct Bits;
 pub struct Obj;
 pub struct EnumOf<V>(PhantomData<V>);
 pub struct Boxed<C>(PhantomData<C>);
+/// A shared value; `Arc::make_mut` to change it.
+pub struct Shared<C>(PhantomData<C>);
 pub struct SeqOf<C>(PhantomData<C>);
 pub struct SetOf<C>(PhantomData<C>);
 macro_rules! DEFINE_INT_CODEC {
@@ -264,6 +266,16 @@ impl<T, C: AsnCodec<T>> AsnCodec<Box<T>> for Boxed<C> {
         Ok(Box::new(C::read(i)?))
     }
     fn write<O: CObjectOStream>(o: &mut O, v: &Box<T>) -> Result<(), CException> {
+        C::write(o, v)
+    }
+}
+
+impl<T, C: AsnCodec<T>> AsnCodec<std::sync::Arc<T>> for Shared<C> {
+    const TYPE: CTypeInfo = C::TYPE;
+    fn read<I: CObjectIStream>(i: &mut I) -> Result<std::sync::Arc<T>, CException> {
+        Ok(std::sync::Arc::new(C::read(i)?))
+    }
+    fn write<O: CObjectOStream>(o: &mut O, v: &std::sync::Arc<T>) -> Result<(), CException> {
         C::write(o, v)
     }
 }

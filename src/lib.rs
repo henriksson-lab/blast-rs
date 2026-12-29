@@ -1,6 +1,6 @@
-//! Verbatim Rust port of the NCBI BLAST+ 2.17.0 core.
+//! Verbatim Rust port of NCBI BLAST+ 2.17.0 and IgBLAST. `examples/search.rs` shows a search.
 //!
-//! Files mirror the C source tree. Functions, fields and variables are
+//! Files mirror the original source tree. Functions, fields and variables are
 //! snake_case; type, enum and constant names are kept exactly as in C.
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
 #![allow(clippy::all)]
@@ -8,6 +8,7 @@
 #![allow(unsafe_op_in_unsafe_fn, static_mut_refs, unused_assignments, unused_labels, unreachable_code)]
 
 pub mod algo;
+#[cfg(feature = "cli")]
 pub mod app;
 pub mod c_compat;
 pub mod connect;

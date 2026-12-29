@@ -9,6 +9,8 @@ pub mod blastp_args;
 pub mod blastx_args;
 pub mod cmdline_flags;
 pub mod deltablast_args;
+pub mod igblastn_args;
+pub mod igblastp_args;
 pub mod kblastp_args;
 pub mod psiblast_args;
 pub mod rmblastn_args;

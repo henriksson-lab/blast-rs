@@ -264,6 +264,7 @@ fn alignments() {
             let set = CSeq_align_set(
                 alns.iter()
                     .map(|ds| CSeq_align { type_: CSeq_align::eType_partial, dim: Some(2), segs: CSeq_align_C_Segs::e_Denseg(ds.clone()), ..Default::default() })
+                    .map(Arc::new)
                     .collect(),
             );
             let (set_asn, aln_asn) = (asn(&bss), asn(&set));

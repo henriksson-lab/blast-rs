@@ -179,8 +179,8 @@ fn part(r: &mut Rng, (name, n): (&[u8], usize)) -> CSeq_loc {
     let (a, b) = (r.below(n.max(1)) as u32, r.below(n.max(1)) as u32);
     match r.below(12) {
         0 | 1 => CSeq_loc::e_Whole(id(name)),
-        2 => CSeq_loc::e_Pnt(CSeq_point { point: a, strand: strand(r), id: id(name), ..Default::default() }),
-        3 => CSeq_loc::e_Packed_pnt(CPacked_seqpnt { strand: strand(r), id: id(name), points: vec![a, b], ..Default::default() }),
+        2 => CSeq_loc::e_Pnt(Box::new(CSeq_point { point: a, strand: strand(r), id: id(name), ..Default::default() })),
+        3 => CSeq_loc::e_Packed_pnt(Box::new(CPacked_seqpnt { strand: strand(r), id: id(name), points: vec![a, b], ..Default::default() })),
         4 => CSeq_loc::e_Null(()),
         5 | 6 => CSeq_loc::e_Int(CSeq_interval { from: 0, to: n.max(1) as u32 - 1, strand: strand(r), id: id(name), ..Default::default() }),
         _ => CSeq_loc::e_Int(CSeq_interval { from: a.min(b), to: a.max(b), strand: strand(r), id: id(name), ..Default::default() }),

@@ -1,4 +1,5 @@
 //! objects/seqalign/Seq_align, Dense_diag, Dense_seg, Std_seg: methods of alignments that BLAST calls.
+use std::sync::Arc;
 use super::*;
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::ncbiobj::deref;
@@ -465,7 +466,7 @@ impl CSeq_align {
         }
     }
 
-    fn x_get_std_range(&self, segs: &[CStd_seg], row: i32) -> Result<CRange<TSeqPos>, CException> {
+    fn x_get_std_range(&self, segs: &[Arc<CStd_seg>], row: i32) -> Result<CRange<TSeqPos>, CException> {
         let mut rng = CRange::default();
         let mut seq_id = CSeq_id::default();
         for (seg_i, std_i) in segs.iter().enumerate() {
@@ -742,16 +743,25 @@ impl CSeq_align {
         Ok(CSeq_align { segs: CSeq_align_C_Segs::e_Denseg(ds), ..self.clone() })
     }
 
+    /// Reverse the segments' orientation
+    pub fn reverse(&mut self) -> Result<(), CException> {
+        match &mut self.segs {
+            CSeq_align_C_Segs::e_Denseg(ds) => ds.reverse(),
+            _ => NCBI_THROW!(CSeqalignException, eUnsupported, "CSeq_align::Reverse() currently only handles dense-seg alignments"),
+        }
+        Ok(())
+    }
+
     /// Offset row's coords
     pub fn offset_row(&mut self, row: i32, offset: TSignedSeqPos) -> Result<(), CException> {
         if offset == 0 {
             return Ok(());
         }
         match &mut self.segs {
-            CSeq_align_C_Segs::e_Dendiag(diags) => diags.iter_mut().try_for_each(|d| d.offset_row(row, offset)),
+            CSeq_align_C_Segs::e_Dendiag(diags) => diags.iter_mut().try_for_each(|d| Arc::make_mut(d).offset_row(row, offset)),
             CSeq_align_C_Segs::e_Denseg(ds) => ds.offset_row(row, offset),
-            CSeq_align_C_Segs::e_Std(segs) => segs.iter_mut().try_for_each(|s| s.offset_row(row, offset)),
-            CSeq_align_C_Segs::e_Disc(disc) => disc.iter_mut().try_for_each(|a| a.offset_row(row, offset)),
+            CSeq_align_C_Segs::e_Std(segs) => segs.iter_mut().try_for_each(|s| Arc::make_mut(s).offset_row(row, offset)),
+            CSeq_align_C_Segs::e_Disc(disc) => disc.iter_mut().try_for_each(|a| Arc::make_mut(a).offset_row(row, offset)),
             _ => NCBI_THROW!(CSeqalignException, eUnsupported, "CSeq_align::OffsetRow() currently does not handle this type of alignment"),
         }
     }

@@ -446,6 +446,8 @@ pub unsafe extern "C" fn s_blast_even_gap_link_hs_ps(
     link_hsp_params: *const BlastLinkHSPParameters,
     gapped_calculation: Boolean,
 ) -> i16 {
+    /// HSPs that are tested at once
+    const BLOCK: usize = 16;
     let mut h: *mut LinkHSPStruct;
     let mut h2: *mut LinkHSPStruct;
     let mut best: [*mut LinkHSPStruct; 2] = core::mem::zeroed();
@@ -499,6 +501,11 @@ pub unsafe extern "C" fn s_blast_even_gap_link_hs_ps(
 
     lh_helper_size = MAX(1024, (*hsp_list).hspcnt + 5);
     lh_helper = calloc(lh_helper_size as usize, size_of::<LinkHelpStruct>()).cast();
+    /* q_off_trim, s_off_trim and sum[0] of lh_helper once more, each in one piece, for the loop over H2 (not in the original) */
+    let mut offs_sums: Vec<i32> = vec![0; 3 * lh_helper_size as usize];
+    let q_offs: *mut i32 = offs_sums.as_mut_ptr();
+    let s_offs: *mut i32 = q_offs.add(lh_helper_size as usize);
+    let sums: *mut i32 = s_offs.add(lh_helper_size as usize);
 
     if gapped_calculation != 0 {
         kbp = (*sbp).kbp_gap;
@@ -749,6 +756,8 @@ pub unsafe extern "C" fn s_blast_even_gap_link_hs_ps(
                     (*lh_helper.offset(h_index as isize)).ptr = h;
                     (*lh_helper.offset(h_index as isize)).q_off_trim = q_off_t;
                     (*lh_helper.offset(h_index as isize)).s_off_trim = s_off_t;
+                    *q_offs.offset(h_index as isize) = q_off_t;
+                    *s_offs.offset(h_index as isize) = s_off_t;
                     i = 0;
                     while i < eOrderingMethods as i32 {
                         (*lh_helper.offset(h_index as isize)).sum[i as usize] = (*h).hsp_link.sum[i as usize];
@@ -798,6 +807,28 @@ pub unsafe extern "C" fn s_blast_even_gap_link_hs_ps(
                             /* for (H2=H->prev; H2!=NULL; H2=H2->prev,H2_index--) */
                             h2_index = h_index - 1;
                             while h2_index > 1 {
+                                /* Pass a block of HSPs if the loop would neither stop nor take any of them. */
+                                if h2_index > BLOCK as i32 {
+                                    let first = (h2_index + 1 - BLOCK as i32) as usize;
+                                    let q = &*q_offs.add(first).cast::<[i32; BLOCK]>();
+                                    let s = &*s_offs.add(first).cast::<[i32; BLOCK]>();
+                                    let sum = &*sums.add(first).cast::<[i32; BLOCK]>();
+                                    let mut any: i32 = 0;
+                                    let mut k = 0;
+                                    while k < BLOCK {
+                                        any |= -((q[k] > h_q_et_gap + trim_size) as i32)
+                                            | (-((q[k] > h_query_etrim) as i32)
+                                                & -((s[k] > h_sub_etrim) as i32)
+                                                & -((q[k] <= h_q_et_gap) as i32)
+                                                & -((s[k] <= h_s_et_gap) as i32)
+                                                & -((sum[k] > h_hsp_sum) as i32));
+                                        k += 1;
+                                    }
+                                    if any == 0 {
+                                        h2_index -= BLOCK as i32;
+                                        continue;
+                                    }
+                                }
                                 let b1: i32;
                                 let b2: i32;
                                 let b4: i32;
@@ -853,6 +884,7 @@ pub unsafe extern "C" fn s_blast_even_gap_link_hs_ps(
                             (*h).hsp_link.num[index as usize] = (h_hsp_num + 1) as i16;
                             (*h).hsp_link.link[index as usize] = h_hsp_link;
                             (*lh_helper.offset(h_index as isize)).sum[index as usize] = new_sum;
+                            *sums.offset(h_index as isize) = new_sum;
                             if new_sum >= maxscore {
                                 maxscore = new_sum;
                                 best[index as usize] = h;

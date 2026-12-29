@@ -2,36 +2,36 @@
 //!
 //! The help doesn't have the formats %n, %d and %b, which only the original's debug version names; they work, as there.
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
-use blast_rs::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParams};
-use blast_rs::algo::blast::api::version::blast_version_print;
-use blast_rs::algo::blast::blastinput::blast_input::CInputException;
-use blast_rs::algo::blast::blastinput::blast_input_aux::{CArgAllowValuesGreaterThanOrEqual, parse_sequence_range_open_end};
-use blast_rs::algo::blast::blastinput::cmdline_flags::{kArgDb, kArgDbType, kArgNoTaxIdExpansion, kArgOutput, kArgTaxIdList, kArgTaxIdListFile};
-use blast_rs::app::blast::blast_app_util::catch_all;
-use blast_rs::corelib::ncbiapp::{CAppSetup, CNcbiApplication, CNcbiApplicationAPI, app_main};
-use blast_rs::corelib::ncbiargs::*;
-use blast_rs::corelib::ncbiargs::{EDependency::*, EType::*};
-use blast_rs::corelib::ncbidiag::*;
-use blast_rs::corelib::ncbiexpt::CException;
-use blast_rs::corelib::ncbifile::CDirEntry;
-use blast_rs::corelib::ncbiobj::deref;
-use blast_rs::corelib::ncbistr::NStr;
-use blast_rs::corelib::ncbistr_utf8::EEncoding;
-use blast_rs::corelib::ncbistre::{CNcbiIstream, CNcbiOstream, ncbi_getline_eol};
-use blast_rs::corelib::ncbitime::{CStopWatch, EStart};
-use blast_rs::corelib::string;
-use blast_rs::objects::*;
-use blast_rs::objtools::blast::blastdb_format::blastdb_formatter::CBlastDbFormatter;
-use blast_rs::objtools::blast::blastdb_format::invalid_data_exception::CInvalidDataException;
-use blast_rs::objtools::blast::blastdb_format::seq_formatter::*;
-use blast_rs::objtools::blast::seqdb_reader::r#impl::seqdbtax::CSeqDBTaxInfo;
-use blast_rs::objtools::blast::seqdb_reader::itax4blast::ITaxonomy4Blast;
-use blast_rs::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType, find_blast_dbs, parse_molecule_type_string};
-use blast_rs::objtools::blast::seqdb_reader::seqdbcommon::*;
-use blast_rs::objtools::blast::seqdb_reader::tax4blastsqlite::CTaxonomy4BlastSQLite;
-use blast_rs::serial::objostrjson::CObjectOStreamJson;
-use blast_rs::util::range::TSeqRange;
-use blast_rs::{NCBI_THROW, STR};
+use crate::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParams};
+use crate::algo::blast::api::version::blast_version_print;
+use crate::algo::blast::blastinput::blast_input::CInputException;
+use crate::algo::blast::blastinput::blast_input_aux::{CArgAllowValuesGreaterThanOrEqual, parse_sequence_range_open_end};
+use crate::algo::blast::blastinput::cmdline_flags::{kArgDb, kArgDbType, kArgNoTaxIdExpansion, kArgOutput, kArgTaxIdList, kArgTaxIdListFile};
+use crate::app::blast::blast_app_util::catch_all;
+use crate::corelib::ncbiapp::{CAppSetup, CNcbiApplication, CNcbiApplicationAPI, app_main};
+use crate::corelib::ncbiargs::*;
+use crate::corelib::ncbiargs::{EDependency::*, EType::*};
+use crate::corelib::ncbidiag::*;
+use crate::corelib::ncbiexpt::CException;
+use crate::corelib::ncbifile::CDirEntry;
+use crate::corelib::ncbiobj::deref;
+use crate::corelib::ncbistr::NStr;
+use crate::corelib::ncbistr_utf8::EEncoding;
+use crate::corelib::ncbistre::{CNcbiIstream, CNcbiOstream, ncbi_getline_eol};
+use crate::corelib::ncbitime::{CStopWatch, EStart};
+use crate::corelib::string;
+use crate::objects::*;
+use crate::objtools::blast::blastdb_format::blastdb_formatter::CBlastDbFormatter;
+use crate::objtools::blast::blastdb_format::invalid_data_exception::CInvalidDataException;
+use crate::objtools::blast::blastdb_format::seq_formatter::*;
+use crate::objtools::blast::seqdb_reader::r#impl::seqdbtax::CSeqDBTaxInfo;
+use crate::objtools::blast::seqdb_reader::itax4blast::ITaxonomy4Blast;
+use crate::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType, find_blast_dbs, parse_molecule_type_string};
+use crate::objtools::blast::seqdb_reader::seqdbcommon::*;
+use crate::objtools::blast::seqdb_reader::tax4blastsqlite::CTaxonomy4BlastSQLite;
+use crate::serial::objostrjson::CObjectOStreamJson;
+use crate::util::range::TSeqRange;
+use crate::{NCBI_THROW, STR};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -930,7 +930,8 @@ impl CNcbiApplication for CBlastDBCmdApp {
     }
 }
 
-fn main() {
+/// Runs the program with the arguments of the process
+pub fn main() {
     // the application is dropped before the exit, and the database with it
     let status = {
         let mut app = CBlastDBCmdApp::new().expect("the application");

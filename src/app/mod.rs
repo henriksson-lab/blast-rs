@@ -1,3 +1,7 @@
-//! app: the programs. Each `*_app.rs` is a binary of its own, see `Cargo.toml`; the modules here are what they share.
+//! app: the programs. The original builds a program from each; here they are subcommands of one binary (`src/main.rs`).
 pub mod blast;
 pub mod blastdb;
+pub mod dustmasker;
+pub mod igblast;
+pub mod segmasker;
+pub mod winmasker;

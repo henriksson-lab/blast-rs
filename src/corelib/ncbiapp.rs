@@ -251,10 +251,16 @@ fn s_try_main(app: &mut dyn CNcbiApplication, setup: &mut CAppSetup, conf: &stri
     }
 }
 
-/// `AppMain`: runs the program with the arguments of the process. Returns the exit code.
+/// `AppMain`: runs the program with the arguments of the process. Returns the exit code. The first argument is the name of the
+/// program, which in the original is that of the executable. The rest is as if it had been called by that name.
 pub fn app_main(app: &mut dyn CNcbiApplication) -> i32 {
     use std::os::unix::ffi::OsStringExt;
-    let argv: Vec<string> = std::env::args_os().map(|a| a.into_vec()).collect();
+    let mut argv: Vec<string> = std::env::args_os().map(|a| a.into_vec()).collect();
+    let mut exe = CNcbiApplicationAPI::find_program_executable_path(&argv.remove(0));
+    for path in [&mut exe.0, &mut exe.1] {
+        path.truncate(path.iter().rposition(|&c| c == b'/').map_or(0, |i| i + 1));
+        path.extend_from_slice(&argv[0]);
+    }
     // a failed check in a thread ends the program, as a crash does in the original, instead of leaving the others waiting
     let report = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -264,13 +270,13 @@ pub fn app_main(app: &mut dyn CNcbiApplication) -> i32 {
     // this is the main thread
     CThread::get_self();
     init_messages();
-    let status = s_app_main(app, argv);
+    let status = s_app_main(app, argv, exe);
     flush_messages();
     CNcbiOstream::cout().flush();
     status
 }
 
-fn s_app_main(app: &mut dyn CNcbiApplication, mut argv: Vec<string>) -> i32 {
+fn s_app_main(app: &mut dyn CNcbiApplication, mut argv: Vec<string>, exe: (string, string)) -> i32 {
     // `-name value` or `-name=value`
     let value_of = |argv: &[string], i: usize, name: &str| -> Option<string> {
         if argv[i] == name.as_bytes() {
@@ -293,7 +299,6 @@ fn s_app_main(app: &mut dyn CNcbiApplication, mut argv: Vec<string>) -> i32 {
         set_log_file(f);
     }
 
-    let exe = CNcbiApplicationAPI::find_program_executable_path(argv.first().unwrap_or(&string::new()));
     let appname = CDirEntry::split_path(&exe.0).1;
 
     // Scan command line for special arguments

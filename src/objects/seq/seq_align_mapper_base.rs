@@ -2,6 +2,7 @@
 //!
 //! Left out are packed, spliced and sparse alignments, which BLAST doesn't map. As the location mapper
 //! has a single range, a row always has one id after mapping, so there is no division of a dense-seg.
+use std::sync::Arc;
 use super::seq_loc_mapper_base::*;
 use crate::NCBI_THROW;
 use crate::corelib::ncbidiag::{eDiag_Warning, err_post_x};
@@ -153,7 +154,7 @@ impl<'a> CSeq_align_Mapper_Base<'a> {
         });
     }
 
-    fn x_init_dendiag(&mut self, diags: &[CDense_diag]) -> Result<(), CException> {
+    fn x_init_dendiag(&mut self, diags: &[Arc<CDense_diag>]) -> Result<(), CException> {
         for diag in diags {
             let mut dim = diag.get_dim() as usize;
             if dim != diag.ids.len() {
@@ -252,7 +253,7 @@ impl<'a> CSeq_align_Mapper_Base<'a> {
         Ok(())
     }
 
-    fn x_init_std(&mut self, sseg: &[CStd_seg]) -> Result<(), CException> {
+    fn x_init_std(&mut self, sseg: &[Arc<CStd_seg>]) -> Result<(), CException> {
         let mut seglens: Vec<i32> = Vec::with_capacity(sseg.len());
         // Two different lengths are allowed - for nucs and prots.
         for std in sseg {
@@ -513,7 +514,7 @@ impl<'a> CSeq_align_Mapper_Base<'a> {
         if self.x_type(row) == eSeq_prot { 3 } else { 1 }
     }
 
-    fn x_get_dst_dendiag(&self) -> Result<Vec<CDense_diag>, CException> {
+    fn x_get_dst_dendiag(&self) -> Result<Vec<Arc<CDense_diag>>, CException> {
         // Create one dense-diag per segment.
         let strands = self.x_fill_known_strands();
         let mut diags = vec![];
@@ -540,7 +541,7 @@ impl<'a> CSeq_align_Mapper_Base<'a> {
             if !seg.m_Scores.is_empty() {
                 diag.scores = Some(seg.m_Scores.clone());
             }
-            diags.push(diag);
+            diags.push(Arc::new(diag));
         }
         Ok(diags)
     }
@@ -626,7 +627,7 @@ impl<'a> CSeq_align_Mapper_Base<'a> {
         Some((p_row.unwrap_or(0), frames))
     }
 
-    fn x_get_dst_std(&self) -> Vec<CStd_seg> {
+    fn x_get_dst_std(&self) -> Vec<Arc<CStd_seg>> {
         let mut std_segs = vec![];
         let mut non_gap_count = 0;
         let frames = self.x_get_frames();
@@ -712,7 +713,7 @@ impl<'a> CSeq_align_Mapper_Base<'a> {
             if std_seg.loc.is_empty() {
                 continue;
             }
-            std_segs.push(std_seg);
+            std_segs.push(Arc::new(std_seg));
         }
         if non_gap_count < 2 {
             // remove trailing gap
@@ -766,7 +767,7 @@ impl<'a> CSeq_align_Mapper_Base<'a> {
                 CSeq_align_C_Segs::e_Dendiag(_) => CSeq_align_C_Segs::e_Dendiag(self.x_get_dst_dendiag()?),
                 CSeq_align_C_Segs::e_Denseg(_) => CSeq_align_C_Segs::e_Denseg(self.x_get_dst_denseg()?),
                 CSeq_align_C_Segs::e_Std(_) => CSeq_align_C_Segs::e_Std(self.x_get_dst_std()),
-                _ => CSeq_align_C_Segs::e_Disc(CSeq_align_set(self.m_SubAligns.drain(..).flatten().collect())),
+                _ => CSeq_align_C_Segs::e_Disc(CSeq_align_set(self.m_SubAligns.drain(..).flatten().map(Arc::new).collect())),
             }
         };
         Ok(CSeq_align {

@@ -4,48 +4,48 @@
 //! deltablast is made. `CModifiedFreqs` gives what comes out of that with the library that NCBI's programs for macOS use.
 //! Data with the wrong number of frequencies, for which the original reads after the end of a list, gives an error.
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
-use blast_rs::serial::CUnassignedMember;
-use blast_rs::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParams};
-use blast_rs::algo::blast::api::blast_exception::CBlastException;
-use blast_rs::algo::blast::api::psi_pssm_input::CPsiBlastInputFreqRatios;
-use blast_rs::algo::blast::api::psiblast_aux_priv::CScorematPssmConverter;
-use blast_rs::algo::blast::api::pssm_engine::CPssmEngine;
-use blast_rs::algo::blast::api::version::blast_version_print;
-use blast_rs::algo::blast::blastinput::blast_input::CInputException;
-use blast_rs::algo::blast::blastinput::blast_input_aux::CArgAllowValuesGreaterThanOrEqual;
-use blast_rs::algo::blast::blastinput::cmdline_flags::{kArgDbTitle, kArgGapExtend, kArgGapOpen, kArgMatrixName, kArgWordScoreThreshold};
-use blast_rs::algo::blast::core::blast_aalookup::*;
-use blast_rs::algo::blast::core::blast_encoding::BLASTAA_SIZE;
-use blast_rs::algo::blast::core::blast_filter::{blast_seq_loc_free, blast_seq_loc_new};
-use blast_rs::algo::blast::core::blast_options::*;
-use blast_rs::algo::blast::core::blast_rps::{BlastRPSLookupFileHeader, FREQ_RATIO_SCALE, RPS_MAGIC_NUM_28};
-use blast_rs::algo::blast::core::blast_stat::{BLAST_SCORE_MAX, blast_get_protein_gap_existence_extend_params};
-use blast_rs::algo::blast::core::blast_program::{eBlastTypeBlastp, eBlastTypePsiBlast};
-use blast_rs::algo::blast::core::ncbi_math::blast_nint;
-use blast_rs::algo::blast::core::ncbi_std::INT2_MIN;
-use blast_rs::app::blast::blast_app_util::{BLAST_DATABASE_ERROR, BLAST_INPUT_ERROR, BLAST_UNKNOWN_ERROR};
-use blast_rs::corelib::ncbiapp::{CAppSetup, CNcbiApplication, CNcbiApplicationAPI, app_main};
-use blast_rs::corelib::ncbiargs::*;
-use blast_rs::corelib::ncbiargs::{EDependency::*, EType::*};
-use blast_rs::corelib::ncbidiag::*;
-use blast_rs::corelib::ncbiexpt::CException;
-use blast_rs::corelib::ncbifile::{CFile, CTmpFile, ERemoveMode};
-use blast_rs::corelib::ncbiobj::deref;
-use blast_rs::corelib::ncbistr::NStr;
-use blast_rs::corelib::ncbistre::{CNcbiIstreamRef, CNcbiOfstream, CNcbiOstream, ncbi_getline_eol};
-use blast_rs::corelib::ncbitime::{CStopWatch, EStart};
-use blast_rs::corelib::string;
-use blast_rs::objects::*;
-use blast_rs::objtools::align_format::align_format_util::snprintf_double;
-use blast_rs::objtools::blast::seqdb_reader::seqdb::{self, delete_blast_db};
-use blast_rs::objtools::blast::seqdb_reader::seqdbcommon::*;
-use blast_rs::objtools::blast::seqdb_writer::build_db::CBuildDatabase;
-use blast_rs::objtools::blast::seqdb_writer::taxid_set::{CTaxIdSet, kTaxIdNotSet};
-use blast_rs::objtools::blast::seqdb_writer::writedb::*;
-use blast_rs::objtools::blast::seqdb_writer::writedb_files::CWriteDB_File;
-use blast_rs::serial::objistrasn::CObjectIStreamAsn;
-use blast_rs::serial::objistrasnb::{CObjectIStreamAsnBinary, eFNP_Default};
-use blast_rs::{NCBI_THROW, STR};
+use crate::serial::CUnassignedMember;
+use crate::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParams};
+use crate::algo::blast::api::blast_exception::CBlastException;
+use crate::algo::blast::api::psi_pssm_input::CPsiBlastInputFreqRatios;
+use crate::algo::blast::api::psiblast_aux_priv::CScorematPssmConverter;
+use crate::algo::blast::api::pssm_engine::CPssmEngine;
+use crate::algo::blast::api::version::blast_version_print;
+use crate::algo::blast::blastinput::blast_input::CInputException;
+use crate::algo::blast::blastinput::blast_input_aux::CArgAllowValuesGreaterThanOrEqual;
+use crate::algo::blast::blastinput::cmdline_flags::{kArgDbTitle, kArgGapExtend, kArgGapOpen, kArgMatrixName, kArgWordScoreThreshold};
+use crate::algo::blast::core::blast_aalookup::*;
+use crate::algo::blast::core::blast_encoding::BLASTAA_SIZE;
+use crate::algo::blast::core::blast_filter::{blast_seq_loc_free, blast_seq_loc_new};
+use crate::algo::blast::core::blast_options::*;
+use crate::algo::blast::core::blast_rps::{BlastRPSLookupFileHeader, FREQ_RATIO_SCALE, RPS_MAGIC_NUM_28};
+use crate::algo::blast::core::blast_stat::{BLAST_SCORE_MAX, blast_get_protein_gap_existence_extend_params};
+use crate::algo::blast::core::blast_program::{eBlastTypeBlastp, eBlastTypePsiBlast};
+use crate::algo::blast::core::ncbi_math::blast_nint;
+use crate::algo::blast::core::ncbi_std::INT2_MIN;
+use crate::app::blast::blast_app_util::{BLAST_DATABASE_ERROR, BLAST_INPUT_ERROR, BLAST_UNKNOWN_ERROR};
+use crate::corelib::ncbiapp::{CAppSetup, CNcbiApplication, CNcbiApplicationAPI, app_main};
+use crate::corelib::ncbiargs::*;
+use crate::corelib::ncbiargs::{EDependency::*, EType::*};
+use crate::corelib::ncbidiag::*;
+use crate::corelib::ncbiexpt::CException;
+use crate::corelib::ncbifile::{CFile, CTmpFile, ERemoveMode};
+use crate::corelib::ncbiobj::deref;
+use crate::corelib::ncbistr::NStr;
+use crate::corelib::ncbistre::{CNcbiIstreamRef, CNcbiOfstream, CNcbiOstream, ncbi_getline_eol};
+use crate::corelib::ncbitime::{CStopWatch, EStart};
+use crate::corelib::string;
+use crate::objects::*;
+use crate::objtools::align_format::align_format_util::snprintf_double;
+use crate::objtools::blast::seqdb_reader::seqdb::{self, delete_blast_db};
+use crate::objtools::blast::seqdb_reader::seqdbcommon::*;
+use crate::objtools::blast::seqdb_writer::build_db::CBuildDatabase;
+use crate::objtools::blast::seqdb_writer::taxid_set::{CTaxIdSet, kTaxIdNotSet};
+use crate::objtools::blast::seqdb_writer::writedb::*;
+use crate::objtools::blast::seqdb_writer::writedb_files::CWriteDB_File;
+use crate::serial::objistrasn::CObjectIStreamAsn;
+use crate::serial::objistrasnb::{CObjectIStreamAsnBinary, eFNP_Default};
+use crate::{NCBI_THROW, STR};
 use std::ffi::{CString, OsStr};
 use std::os::unix::ffi::OsStrExt;
 use std::ptr::null_mut;
@@ -1504,7 +1504,8 @@ impl CNcbiApplication for CMakeProfileDBApp {
     }
 }
 
-fn main() {
+/// Runs the program with the arguments of the process
+pub fn main() {
     // the application is dropped before the exit: this removes files
     let status = {
         let mut app = CMakeProfileDBApp::new().expect("the application");

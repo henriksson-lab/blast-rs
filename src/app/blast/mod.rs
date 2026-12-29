@@ -1,8 +1,19 @@
 //! app/blast: the command line programs of BLAST+.
 pub mod blast_app_util;
+pub mod blast_formatter;
+pub mod blastn_app;
 pub mod blastn_node;
+pub mod blastp_app;
 pub mod blastp_node;
+pub mod blastx_app;
 pub mod blastx_node;
+pub mod deltablast_app;
+pub mod psiblast_app;
+pub mod rpsblast_app;
 pub mod rpsblast_node;
+pub mod rpstblastn_app;
 pub mod rpstblastn_node;
+pub mod seedtop_app;
+pub mod tblastn_app;
 pub mod tblastn_node;
+pub mod tblastx_app;

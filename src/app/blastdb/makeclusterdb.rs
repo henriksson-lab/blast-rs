@@ -5,29 +5,29 @@
 //! If two clusters have the same reference sequence, the original stops with an error about duplicate ids, and so does this. The files
 //! left behind can differ: the sequence before has the taxids of the second cluster also there, as its header is a shared object.
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
-use blast_rs::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParams};
-use blast_rs::algo::blast::api::version::blast_version_print;
-use blast_rs::algo::blast::blastinput::cmdline_flags::{kArgDb, kArgDbTitle, kArgDbType};
-use blast_rs::app::blast::blast_app_util::catch_all;
-use blast_rs::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
-use blast_rs::corelib::ncbiargs::EType::*;
-use blast_rs::corelib::ncbiargs::*;
-use blast_rs::corelib::ncbidiag::*;
-use blast_rs::corelib::ncbiexpt::CException;
-use blast_rs::corelib::ncbiobj::deref;
-use blast_rs::corelib::ncbistr::NStr;
-use blast_rs::corelib::ncbistre::{CNcbiIstream, CNcbiOstream, ncbi_getline};
-use blast_rs::corelib::ncbitime::{CStopWatch, EStart};
-use blast_rs::corelib::string;
-use blast_rs::objects::blastdb::eBlast_filter_program_other;
-use blast_rs::objects::*;
-use blast_rs::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType, TSequenceRanges};
-use blast_rs::objtools::blast::seqdb_reader::seqdbblob::CBlastDbBlob;
-use blast_rs::objtools::blast::seqdb_reader::seqdbcommon::*;
-use blast_rs::objtools::blast::seqdb_writer::build_db::*;
-use blast_rs::objtools::blast::seqdb_writer::multisource_util::TIdToLeafs;
-use blast_rs::objtools::blast::seqdb_writer::writedb::CMaskedRangesVector;
-use blast_rs::{NCBI_THROW, STR};
+use crate::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParams};
+use crate::algo::blast::api::version::blast_version_print;
+use crate::algo::blast::blastinput::cmdline_flags::{kArgDb, kArgDbTitle, kArgDbType};
+use crate::app::blast::blast_app_util::catch_all;
+use crate::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
+use crate::corelib::ncbiargs::EType::*;
+use crate::corelib::ncbiargs::*;
+use crate::corelib::ncbidiag::*;
+use crate::corelib::ncbiexpt::CException;
+use crate::corelib::ncbiobj::deref;
+use crate::corelib::ncbistr::NStr;
+use crate::corelib::ncbistre::{CNcbiIstream, CNcbiOstream, ncbi_getline};
+use crate::corelib::ncbitime::{CStopWatch, EStart};
+use crate::corelib::string;
+use crate::objects::blastdb::eBlast_filter_program_other;
+use crate::objects::*;
+use crate::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType, TSequenceRanges};
+use crate::objtools::blast::seqdb_reader::seqdbblob::CBlastDbBlob;
+use crate::objtools::blast::seqdb_reader::seqdbcommon::*;
+use crate::objtools::blast::seqdb_writer::build_db::*;
+use crate::objtools::blast::seqdb_writer::multisource_util::TIdToLeafs;
+use crate::objtools::blast::seqdb_writer::writedb::CMaskedRangesVector;
+use crate::{NCBI_THROW, STR};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::{Rc, Weak};
@@ -515,7 +515,8 @@ impl CNcbiApplication for CMakeClusterDBApp {
     }
 }
 
-fn main() {
+/// Runs the program with the arguments of the process
+pub fn main() {
     // the application is dropped before the exit
     let status = {
         let mut app = CMakeClusterDBApp::new().expect("the application");

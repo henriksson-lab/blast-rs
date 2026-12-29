@@ -1,8 +1,9 @@
 //! objects/seqloc/Seq_interval
 //!
-//! Left out, as BLAST never calls them: the methods for partial and truncated ends.
+//! Left out, as BLAST never calls them: the methods for truncated ends, and those that make an end partial.
 use super::*;
 use crate::objects::TSeqPos;
+use crate::objects::general::CInt_fuzz;
 
 impl CSeq_interval {
     pub fn new(id: &CSeq_id, from: TSeqPos, to: TSeqPos, strand: ENa_strand) -> Self {
@@ -25,6 +26,23 @@ impl CSeq_interval {
 
     pub fn get_stop(&self, ext: ESeqLocExtremes) -> TSeqPos {
         if ext == eExtreme_Biological && self.x_is_minus_strand() { self.from } else { self.to }
+    }
+
+    /// Is the start of this interval partial?
+    pub fn is_partial_start(&self, ext: ESeqLocExtremes) -> bool {
+        if ext == eExtreme_Biological && self.x_is_minus_strand() {
+            matches!(self.fuzz_to, Some(CInt_fuzz::e_Lim(CInt_fuzz::eLim_gt)))
+        } else {
+            matches!(self.fuzz_from, Some(CInt_fuzz::e_Lim(CInt_fuzz::eLim_lt)))
+        }
+    }
+
+    pub fn is_partial_stop(&self, ext: ESeqLocExtremes) -> bool {
+        if ext == eExtreme_Biological && self.x_is_minus_strand() {
+            matches!(self.fuzz_from, Some(CInt_fuzz::e_Lim(CInt_fuzz::eLim_lt)))
+        } else {
+            matches!(self.fuzz_to, Some(CInt_fuzz::e_Lim(CInt_fuzz::eLim_gt)))
+        }
     }
 
     /// Flip the strand (e.g. plus to minus)

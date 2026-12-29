@@ -209,7 +209,7 @@ fn search(out: &mut String, spec: &str, queries_set: &CBioseq_set, subjects_set:
     let scope = CScope::new();
     for s in [queries_set, subjects_set] {
         if !s.seq_set.is_empty() {
-            scope.add_top_level_seq_entry(&Arc::new(CSeq_entry::e_Set(s.clone())), CObjectManager::kPriority_Default);
+            scope.add_top_level_seq_entry(&Arc::new(CSeq_entry::e_Set(s.clone())), CObjectManager::kPriority_Default).unwrap();
         }
     }
     let mut h: Option<CBlastOptionsHandle> = None;

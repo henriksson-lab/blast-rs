@@ -1,4 +1,5 @@
 //! algo/blast/format/blastxml_format: Formatting of BLAST results in XML form, using the BLAST XML DTD.
+use std::sync::Arc;
 use super::blastfmtutil::*;
 use crate::algo::blast::api::blast_types::*;
 use crate::algo::blast::api::version::{CReference, EPublication};
@@ -274,7 +275,7 @@ pub(super) fn s_get_subject_id(align: &CSeq_align) -> Option<&CSeq_id> {
 }
 
 /// The alignments of `alnset` for one subject after another: those of a disc alignment, or several with the same subject
-pub(super) fn s_next_subject<'a>(alnset: &'a [CSeq_align], iter: &mut usize) -> Result<Cow<'a, CSeq_align_set>, CException> {
+pub(super) fn s_next_subject<'a>(alnset: &'a [Arc<CSeq_align>], iter: &mut usize) -> Result<Cow<'a, CSeq_align_set>, CException> {
     if let CSeq_align_C_Segs::e_Disc(disc) = &alnset[*iter].segs {
         *iter += 1;
         return Ok(Cow::Borrowed(disc));

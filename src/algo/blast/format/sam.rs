@@ -1,4 +1,5 @@
 //! algo/blast/format/sam: alignments of BLAST in the SAM format.
+use std::sync::Arc;
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::ncbistr::NStr;
 use crate::corelib::ncbistre::CNcbiOstream;
@@ -26,7 +27,7 @@ impl CBlast_SAM_Formatter {
     fn x_print(&mut self, mut aln: CSeq_align_set) -> Result<(), CException> {
         if self.m_refRow == 1 {
             let mut error = None;
-            std_list_sort(&mut aln.0, &mut |a: &CSeq_align, b: &CSeq_align| {
+            std_list_sort(&mut aln.0, &mut |a: &Arc<CSeq_align>, b: &Arc<CSeq_align>| {
                 CAlignFormatUtil::sort_hsp_by_master_start_ascending(a, b).unwrap_or_else(|e| {
                     error.get_or_insert(e);
                     false
@@ -47,7 +48,7 @@ impl CBlast_SAM_Formatter {
                 if let CSeq_align_C_Segs::e_Denseg(ds) = &mut dense_seg.segs {
                     std::mem::swap(dense_seg.score.get_or_insert_default(), ds.scores.get_or_insert_default());
                 }
-                d_aln.push(dense_seg);
+                d_aln.push(Arc::new(dense_seg));
             }
             self.x_print(d_aln)
         } else {

@@ -170,7 +170,7 @@ impl CSeq_loc_Mapper_Base {
         let id = idh.get_seq_id().clone();
         if last == 0 {
             // point
-            CSeq_loc::e_Pnt(CSeq_point { id, point: from, strand, ..Default::default() })
+            CSeq_loc::e_Pnt(CSeq_point { id, point: from, strand, ..Default::default() }.into())
         } else {
             // interval
             CSeq_loc::e_Int(CSeq_interval { id, from, to: from + last, strand, ..Default::default() })

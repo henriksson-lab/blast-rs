@@ -54,6 +54,10 @@ pub unsafe extern "C" fn s_blast_aa_scan_subject(
     bbc = (*lookup).thick_backbone.cast();
     ovfl = (*lookup).overflow.cast();
     word_length = (*lookup).word_length;
+    let charsize = (*lookup).charsize;
+    let mask = (*lookup).mask;
+    /// Words that are looked up before their hits are copied
+    const BLOCK: usize = 128;
 
     while s_determine_scanning_offsets(subject, word_length, word_length, s_range) != 0 {
         s_first = (*subject).sequence.offset(*s_range.add(1) as isize);
@@ -63,13 +67,26 @@ pub unsafe extern "C" fn s_blast_aa_scan_subject(
         index = compute_table_index(word_length - 1, (*lookup).charsize, s_first);
 
         s = s_first;
+        /* Not as in the original: first the words with hits are collected without a branch for each word, which often
+        would be mispredicted, and then their hits are copied. */
         while s <= s_last {
-            /* compute the index value */
-            index =
-                compute_table_index_incremental(word_length, (*lookup).charsize, (*lookup).mask, s, index);
+            let block: *mut u8 = s;
+            let mut words: [(i32, u32); BLOCK] = [(0, 0); BLOCK];
+            let mut num_words: usize = 0;
+            let count = (s_last.offset_from(s) + 1).min(BLOCK as isize) as usize;
+            let mut k: usize = 0;
+            while k < count {
+                /* compute the index value */
+                index = compute_table_index_incremental(word_length, charsize, mask, block.add(k), index);
+                *words.get_unchecked_mut(num_words) = (index, k as u32);
+                num_words += (*pv.offset((index >> PV_ARRAY_BTS) as isize) >> (index & PV_ARRAY_MASK) & 1) as usize;
+                k += 1;
+            }
 
-            /* if there are hits... */
-            if *pv.offset((index >> PV_ARRAY_BTS) as isize) & 1u32 << (index & PV_ARRAY_MASK) != 0 {
+            k = 0;
+            while k < num_words {
+                let (index, offset) = *words.get_unchecked(k);
+                s = block.add(offset as usize);
                 numhits = (*bbc.offset(index as isize)).num_used;
 
                 debug_assert!(numhits != 0);
@@ -77,36 +94,40 @@ pub unsafe extern "C" fn s_blast_aa_scan_subject(
                 /* ...and there is enough space in the destination array, */
                 if numhits <= array_size - totalhits {
                     /* ...then copy the hits to the destination */
-                    let src: *mut i32;
-                    if numhits <= AA_HITS_PER_CELL {
-                        /* hits live in thick_backbone */
-                        src = (&raw mut (*bbc.offset(index as isize)).payload.entries).cast();
+                    let s_off = s.offset_from((*subject).sequence) as u32;
+                    let dest = offset_pairs.offset(totalhits as isize);
+                    if numhits <= AA_HITS_PER_CELL && AA_HITS_PER_CELL <= array_size - totalhits {
+                        /* hits live in thick_backbone; all places of the cell are copied, whether used or not */
+                        let src: *const i32 = (&raw const (*bbc.offset(index as isize)).payload.entries).cast();
+                        let mut i: usize = 0;
+                        while i < AA_HITS_PER_CELL as usize {
+                            (*dest.add(i)).qs_offsets.q_off = *src.add(i) as u32;
+                            (*dest.add(i)).qs_offsets.s_off = s_off;
+                            i += 1;
+                        }
                     } else {
-                        /* hits live in overflow array */
-                        src = ovfl.offset((*bbc.offset(index as isize)).payload.overflow_cursor as isize);
-                    }
-
-                    /* copy the hits. */
-                    {
-                        let mut i: i32;
-                        let s_off: i32 = s.offset_from((*subject).sequence) as i32;
-                        i = 0;
-                        while i < numhits {
-                            (*offset_pairs.offset((i + totalhits) as isize)).qs_offsets.q_off =
-                                *src.offset(i as isize) as u32;
-                            (*offset_pairs.offset((i + totalhits) as isize)).qs_offsets.s_off = s_off as u32;
+                        let src: *const i32 = if numhits <= AA_HITS_PER_CELL {
+                            (&raw const (*bbc.offset(index as isize)).payload.entries).cast()
+                        } else {
+                            /* hits live in overflow array */
+                            ovfl.offset((*bbc.offset(index as isize)).payload.overflow_cursor as isize)
+                        };
+                        let mut i: usize = 0;
+                        while i < numhits as usize {
+                            (*dest.add(i)).qs_offsets.q_off = *src.add(i) as u32;
+                            (*dest.add(i)).qs_offsets.s_off = s_off;
                             i += 1;
                         }
                     }
-
                     totalhits += numhits;
                 } else {
                     /* not enough space in the destination array; return early */
                     *s_range.add(1) = s.offset_from((*subject).sequence) as i32;
                     return totalhits;
                 }
+                k += 1;
             }
-            s = s.add(1);
+            s = block.add(count);
         } /* end for */
         *s_range.add(1) = s.offset_from((*subject).sequence) as i32;
     } /* end while */
@@ -144,6 +165,10 @@ pub unsafe extern "C" fn s_blast_small_aa_scan_subject(
     bbc = (*lookup).thick_backbone.cast();
     ovfl = (*lookup).overflow.cast();
     word_length = (*lookup).word_length;
+    let charsize = (*lookup).charsize;
+    let mask = (*lookup).mask;
+    /// Words that are looked up before their hits are copied
+    const BLOCK: usize = 128;
 
     while s_determine_scanning_offsets(subject, word_length, word_length, s_range) != 0 {
         s_first = (*subject).sequence.offset(*s_range.add(1) as isize);
@@ -153,13 +178,26 @@ pub unsafe extern "C" fn s_blast_small_aa_scan_subject(
         index = compute_table_index(word_length - 1, (*lookup).charsize, s_first);
 
         s = s_first;
+        /* Not as in the original: first the words with hits are collected without a branch for each word, which often
+        would be mispredicted, and then their hits are copied. */
         while s <= s_last {
-            /* compute the index value */
-            index =
-                compute_table_index_incremental(word_length, (*lookup).charsize, (*lookup).mask, s, index);
+            let block: *mut u8 = s;
+            let mut words: [(i32, u32); BLOCK] = [(0, 0); BLOCK];
+            let mut num_words: usize = 0;
+            let count = (s_last.offset_from(s) + 1).min(BLOCK as isize) as usize;
+            let mut k: usize = 0;
+            while k < count {
+                /* compute the index value */
+                index = compute_table_index_incremental(word_length, charsize, mask, block.add(k), index);
+                *words.get_unchecked_mut(num_words) = (index, k as u32);
+                num_words += (*pv.offset((index >> PV_ARRAY_BTS) as isize) >> (index & PV_ARRAY_MASK) & 1) as usize;
+                k += 1;
+            }
 
-            /* if there are hits... */
-            if *pv.offset((index >> PV_ARRAY_BTS) as isize) & 1u32 << (index & PV_ARRAY_MASK) != 0 {
+            k = 0;
+            while k < num_words {
+                let (index, offset) = *words.get_unchecked(k);
+                s = block.add(offset as usize);
                 numhits = (*bbc.offset(index as isize)).num_used as i32;
 
                 debug_assert!(numhits != 0);
@@ -167,36 +205,40 @@ pub unsafe extern "C" fn s_blast_small_aa_scan_subject(
                 /* ...and there is enough space in the destination array, */
                 if numhits <= array_size - totalhits {
                     /* ...then copy the hits to the destination */
-                    let src: *mut u16;
-                    if numhits <= AA_HITS_PER_CELL {
-                        /* hits live in thick_backbone */
-                        src = (&raw mut (*bbc.offset(index as isize)).payload.entries).cast();
+                    let s_off = s.offset_from((*subject).sequence) as u32;
+                    let dest = offset_pairs.offset(totalhits as isize);
+                    if numhits <= AA_HITS_PER_CELL && AA_HITS_PER_CELL <= array_size - totalhits {
+                        /* hits live in thick_backbone; all places of the cell are copied, whether used or not */
+                        let src: *const u16 = (&raw const (*bbc.offset(index as isize)).payload.entries).cast();
+                        let mut i: usize = 0;
+                        while i < AA_HITS_PER_CELL as usize {
+                            (*dest.add(i)).qs_offsets.q_off = *src.add(i) as u32;
+                            (*dest.add(i)).qs_offsets.s_off = s_off;
+                            i += 1;
+                        }
                     } else {
-                        /* hits live in overflow array */
-                        src = ovfl.offset((*bbc.offset(index as isize)).payload.overflow_cursor as isize);
-                    }
-
-                    /* copy the hits. */
-                    {
-                        let mut i: i32;
-                        let s_off: i32 = s.offset_from((*subject).sequence) as i32;
-                        i = 0;
-                        while i < numhits {
-                            (*offset_pairs.offset((i + totalhits) as isize)).qs_offsets.q_off =
-                                *src.offset(i as isize) as u32;
-                            (*offset_pairs.offset((i + totalhits) as isize)).qs_offsets.s_off = s_off as u32;
+                        let src: *const u16 = if numhits <= AA_HITS_PER_CELL {
+                            (&raw const (*bbc.offset(index as isize)).payload.entries).cast()
+                        } else {
+                            /* hits live in overflow array */
+                            ovfl.offset((*bbc.offset(index as isize)).payload.overflow_cursor as isize)
+                        };
+                        let mut i: usize = 0;
+                        while i < numhits as usize {
+                            (*dest.add(i)).qs_offsets.q_off = *src.add(i) as u32;
+                            (*dest.add(i)).qs_offsets.s_off = s_off;
                             i += 1;
                         }
                     }
-
                     totalhits += numhits;
                 } else {
                     /* not enough space in the destination array; return early */
                     *s_range.add(1) = s.offset_from((*subject).sequence) as i32;
                     return totalhits;
                 }
+                k += 1;
             }
-            s = s.add(1);
+            s = block.add(count);
         } /* end for */
         *s_range.add(1) = s.offset_from((*subject).sequence) as i32;
     } /* end while */
@@ -246,6 +288,8 @@ pub unsafe extern "C" fn s_blast_compressed_aa_scan_subject(
     debug_assert!((*lookup_wrap).lut_type == eCompressedAaLookupTable);
     lookup = (*lookup_wrap).lut.cast();
     word_length = (*lookup).word_length;
+    /// Words that are looked up before their hits are copied
+    const BLOCK: usize = 128;
 
     while s_determine_scanning_offsets(subject, word_length, word_length, s_range) != 0 {
         s_first = (*subject).sequence.offset(*s_range.add(1) as isize);
@@ -310,22 +354,44 @@ pub unsafe extern "C" fn s_blast_compressed_aa_scan_subject(
                 continue;
             }
 
-            /* we have to remove the oldest letter from the
-            index and add in the next letter. The latter is easy,
-            but since the compressed alphabet size is not a
-            power of two the former requires a remainder and
-            multiply, assuming the old letter is in the high part
-            of the index. For this reason, we reverse the order
-            of the letters and keep the oldest in the low part
-            of index, so that a single divide (implemented via
-            reciprocal multiplication) does the removal.
-            Index calculation done in two steps to let the CPU do
-            out-of-order execution. */
-            index = preshift + compressed_char;
-            preshift = (index as i64 * recip as i64 >> 32) as i32;
+            /* Not as in the original: first the words with hits are collected without a branch for each word, which
+            often would be mispredicted, and then their hits are copied. */
+            let block: *mut u8 = s;
+            let mut words: [(i32, u32); BLOCK] = [(0, 0); BLOCK];
+            let mut num_words: usize = 0;
+            let count = (s_last.offset_from(s) + 1).min(BLOCK as isize) as usize;
+            let mut k: usize = 0;
+            loop {
+                /* we have to remove the oldest letter from the
+                index and add in the next letter. The latter is easy,
+                but since the compressed alphabet size is not a
+                power of two the former requires a remainder and
+                multiply, assuming the old letter is in the high part
+                of the index. For this reason, we reverse the order
+                of the letters and keep the oldest in the low part
+                of index, so that a single divide (implemented via
+                reciprocal multiplication) does the removal.
+                Index calculation done in two steps to let the CPU do
+                out-of-order execution. */
+                index = preshift + compressed_char;
+                preshift = (index as i64 * recip as i64 >> 32) as i32;
 
-            /* if there are hits */
-            if PV_TEST(pv, index as i64, pv_array_bts) != 0 {
+                *words.get_unchecked_mut(num_words) = (index, k as u32);
+                num_words += (PV_TEST(pv, index as i64, pv_array_bts) != 0) as usize;
+                k += 1;
+                if k == count {
+                    break;
+                }
+                compressed_char = *scaled_compress_table.add(next_char as usize);
+                if compressed_char < 0 {
+                    /* left to the next round */
+                    break;
+                }
+                next_char = *block.add(k).offset(word_length as isize);
+            }
+
+            for &(index, offset) in words.get_unchecked(..num_words) {
+                s = block.add(offset as usize);
                 let s_off: i32 = s.offset_from((*subject).sequence) as i32;
 
                 let backbone_cell: *mut CompressedLookupBackboneCell =
@@ -407,7 +473,7 @@ pub unsafe extern "C" fn s_blast_compressed_aa_scan_subject(
                     }
                 }
             }
-            s = s.add(1);
+            s = block.add(k);
         } /* end for */
         *s_range.add(1) = s.offset_from((*subject).sequence) as i32;
     } /* end while */

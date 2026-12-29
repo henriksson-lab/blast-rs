@@ -122,7 +122,7 @@ fn s_create_denseg(master: &CSeq_id, slave: &CSeq_id, starts: Vec<i32>, lengths:
 }
 
 /// Creates a Std-seg object from the starts, lengths and strands vectors and two Seq-ids for a translated search.
-fn s_create_std_segs(master: &CSeq_id, slave: &CSeq_id, starts: &[i32], lengths: &[TSeqPos], strands: &[ENa_strand], translate_master: bool, translate_slave: bool) -> Vec<CStd_seg> {
+fn s_create_std_segs(master: &CSeq_id, slave: &CSeq_id, starts: &[i32], lengths: &[TSeqPos], strands: &[ENa_strand], translate_master: bool, translate_slave: bool) -> Vec<Arc<CStd_seg>> {
     let make_loc = |id: &CSeq_id, i: usize, row: usize, translate: bool| {
         let start = starts[2 * i + row];
         if start == GAP_VALUE {
@@ -139,6 +139,7 @@ fn s_create_std_segs(master: &CSeq_id, slave: &CSeq_id, starts: &[i32], lengths:
             loc: vec![make_loc(master, i, 0, translate_master), make_loc(slave, i, 1, translate_slave)],
             scores: None,
         })
+        .map(Arc::new)
         .collect()
 }
 
@@ -318,7 +319,7 @@ unsafe fn s_blast_hsp2_seq_align(program: EBlastProgramType, hsp: *mut BlastHSP,
             // build seqalign for required regions only
             if !skip_region {
                 s_collect_seq_align_data(hsp, esp, 0, nsegs, &mut starts, &mut lengths, &mut strands, query_length, subject_length, translate1, translate2);
-                disc.push(s_create_seq_align(id1, id2, starts.clone(), lengths.clone(), strands.clone(), translate1, translate2));
+                disc.push(Arc::new(s_create_seq_align(id1, id2, starts.clone(), lengths.clone(), strands.clone(), translate1, translate2)));
             }
         }
         let segs = if disc.is_empty() { CSeq_align_C_Segs::e_not_set } else { CSeq_align_C_Segs::e_Disc(disc) };
@@ -333,7 +334,7 @@ unsafe fn s_blast_hsp2_seq_align(program: EBlastProgramType, hsp: *mut BlastHSP,
 /// a Seq-align of type Std-seg.
 unsafe fn s_oofblast_hsp2_seq_align(program: EBlastProgramType, hsp: *mut BlastHSP, query_id: &CSeq_id, subject_id: &CSeq_id, query_length: i32, subject_length: i32) -> CSeq_align {
     let hsp = &*hsp;
-    let mut segs: Vec<CStd_seg> = vec![];
+    let mut segs: Vec<Arc<CStd_seg>> = vec![];
     // Where the last intervals are that a frame shift can change: the segment that has them
     let mut seq_int1_last: Option<usize> = None;
     let mut seq_int2_last: Option<usize> = None;
@@ -347,9 +348,9 @@ unsafe fn s_oofblast_hsp2_seq_align(program: EBlastProgramType, hsp: *mut BlastH
     let strand2 = s_frame2_strand(seg2.frame);
     let minus2 = strand2 == eNa_strand_minus;
 
-    let add_seg = |segs: &mut Vec<CStd_seg>, slp1: CSeq_loc, slp2: CSeq_loc| {
+    let add_seg = |segs: &mut Vec<Arc<CStd_seg>>, slp1: CSeq_loc, slp2: CSeq_loc| {
         let (ids, loc) = if reverse { (vec![id2.clone(), id1.clone()], vec![slp2, slp1]) } else { (vec![id1.clone(), id2.clone()], vec![slp1, slp2]) };
-        segs.push(CStd_seg { dim: Some(kBlastAlignmentDim), ids: Some(ids), loc, scores: None });
+        segs.push(Arc::new(CStd_seg { dim: Some(kBlastAlignmentDim), ids: Some(ids), loc, scores: None }));
     };
     // on the minus strand the positions count from the other end
     let make_int2 = |from2: i32, to2: i32| {
@@ -446,7 +447,7 @@ unsafe fn s_oofblast_hsp2_seq_align(program: EBlastProgramType, hsp: *mut BlastH
                         s_get_curr_pos(&mut start2, num * shift);
                         let seg2_loc = usize::from(!reverse);
                         let mut extend1 = false;
-                        if let CSeq_loc::e_Int(int2) = &mut segs[last2].loc[seg2_loc] {
+                        if let CSeq_loc::e_Int(int2) = &mut Arc::make_mut(&mut segs[last2]).loc[seg2_loc] {
                             // Transfer to DNA minus strand coordinates
                             if minus2 { int2.from = (original_length2 - start2) as TSeqPos } else { int2.to = (start2 - 1) as TSeqPos }
 
@@ -457,7 +458,7 @@ unsafe fn s_oofblast_hsp2_seq_align(program: EBlastProgramType, hsp: *mut BlastH
                             }
                         }
                         if let (true, Some(last1)) = (extend1, seq_int1_last)
-                            && let CSeq_loc::e_Int(int1) = &mut segs[last1].loc[1 - seg2_loc]
+                            && let CSeq_loc::e_Int(int1) = &mut Arc::make_mut(&mut segs[last1]).loc[1 - seg2_loc]
                             && int1.to != 0
                         {
                             int1.to = int1.to.wrapping_add(1);
@@ -612,10 +613,10 @@ pub unsafe fn blast_ungapped_hsp_list_to_seq_align(program: EBlastProgramType, h
     // StdSegs for translated searches.
     if (*hsp_list).hspcnt > 0 {
         seqalign.segs = if program == eBlastTypeBlastn || program == eBlastTypeBlastp || program == eBlastTypeRpsBlast {
-            CSeq_align_C_Segs::e_Dendiag(hsps.map(|hsp| x_ungapped_hsp_to_dense_diag(hsp, query_id, subject_id, query_length, subject_length, &[])).collect())
+            CSeq_align_C_Segs::e_Dendiag(hsps.map(|hsp| x_ungapped_hsp_to_dense_diag(hsp, query_id, subject_id, query_length, subject_length, &[]).into()).collect())
         } else {
             // Translated search
-            CSeq_align_C_Segs::e_Std(hsps.map(|hsp| x_ungapped_hsp_to_std_seg(hsp, query_id, subject_id, query_length, subject_length, &[])).collect())
+            CSeq_align_C_Segs::e_Std(hsps.map(|hsp| x_ungapped_hsp_to_std_seg(hsp, query_id, subject_id, query_length, subject_length, &[]).into()).collect())
         };
     }
     s_add_user_object_to_seq_align(&mut seqalign, seqid_list);
@@ -733,7 +734,7 @@ unsafe fn blast_hit_list2_seq_align_omf(hit_list: *const BlastHitList, prog: EBl
             if let (Some(subj_loc), false) = (&subj_loc, is_ooframe) {
                 s_remap_to_subject_loc(&mut align, subj_loc)?;
             }
-            seq_aligns.push(align);
+            seq_aligns.push(Arc::new(align));
         }
     }
     Ok(seq_aligns)
@@ -822,7 +823,7 @@ unsafe fn s_blast_one_subject_results2_cseq_align(results: *const BlastHSPResult
                 if !is_ooframe {
                     s_remap_to_subject_loc(&mut align, &subj_loc)?;
                 }
-                seq_aligns.push(align);
+                seq_aligns.push(Arc::new(align));
             }
         }
         retval.push(Some(Arc::new(seq_aligns)));

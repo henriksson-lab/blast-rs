@@ -1,7 +1,7 @@
 //! algo/blast/format/blast_format: Produce formatted blast output for command line applications.
 //!
-//! Left out: everything for IgBLAST; `PrintReport` with the displays from templates and as JSON, which only the web
-//! pages use.
+//! Left out: `PrintReport` with the displays from templates and as JSON, which only the web pages use. The alignments
+//! of IgBLAST in HTML, which its programs have no option for, give an error.
 use super::blastfmtutil::*;
 use super::blastxml_format::{blast_xml_format_report, find_bytes};
 use super::blastxml2_format::*;
@@ -27,6 +27,7 @@ use crate::algo::blast::blastinput::blast_args::*;
 use crate::algo::blast::core::blast_def::eNoSubjMasking;
 use crate::algo::blast::core::blast_program::{blast_subject_is_nucleotide, eBlastTypePsiBlast};
 use crate::algo::blast::core::blast_seqsrc::{blast_seq_src_get_num_seqs, blast_seq_src_get_tot_len};
+use crate::algo::blast::igblast::igblast::{CIgBlastOptions, CIgBlastResults};
 use crate::corelib::ncbi_param::get_env;
 use crate::corelib::ncbiapp::CNcbiApplicationAPI;
 use crate::corelib::ncbidiag::{eDiag_Error, eDiag_Warning, err_post};
@@ -40,12 +41,17 @@ use crate::corelib::string;
 use crate::objects::*;
 use crate::objmgr::bioseq_handle::CBioseq_Handle;
 use crate::objects::seq::seq_id_handle::CSeq_id_Handle;
+use crate::objmgr::object_manager::CObjectManager;
 use crate::objmgr::scope::CScope;
+use crate::objmgr::util::create_defline::generate_defline;
+use crate::objects::seq::seq_align_mapper_base::map_align;
+use crate::objects::seqloc::seq_id::ELabelType;
+use crate::objects::seq::seq_loc_mapper_base::CSeq_loc_Mapper_Base;
 use crate::objtools::align_format::align_format_util::*;
 use crate::objtools::align_format::format_flags::kDfltLineLength;
-use crate::objtools::align_format::showalign::{AlignType, CDisplaySeqalign, FeatureInfo, MiddleLineStyle, SeqLocCharOption};
+use crate::objtools::align_format::showalign::{AlignType, CDisplaySeqalign, DomainInfo, FeatureInfo, MiddleLineStyle, SeqLocCharOption, TranslatedFrameForLocalSeq};
 use crate::objtools::align_format::showdefline::{self, CShowBlastDefline, PsiblastStatus::*};
-use crate::objtools::align_format::tabular::{CBlastTabularInfo, EFieldDelimiter};
+use crate::objtools::align_format::tabular::{CBlastTabularInfo, CIgBlastTabularInfo, EFieldDelimiter};
 use crate::objtools::align_format::tax_format::{CTaxFormat, EDisplayOption};
 use crate::objtools::format::sam_formatter::SProgramInfo;
 use crate::serial::objistrasnb::eFNP_Default;
@@ -150,6 +156,23 @@ pub struct CBlastFormat {
     m_HitsSortOption: i32,
     m_HspsSortOption: i32,
     m_CustomDelim: string,
+    /// for IgBLAST
+    m_IgOptions: Option<Rc<CIgBlastOptions>>,
+}
+
+/// `CBlastFormat::SClone`: the rearrangement of a query, for the summary of clonotypes
+#[derive(Clone, Default)]
+pub struct SClone {
+    pub na: string,
+    pub chain_type: string,
+    pub aa: string,
+    pub v_gene: string,
+    pub d_gene: string,
+    pub j_gene: string,
+    pub c_gene: string,
+    pub seqid: string,
+    pub identity: f64,
+    pub productive: string,
 }
 
 /// The arguments that both constructors have
@@ -200,6 +223,8 @@ pub struct SSearchArgs<'a> {
     pub domain_db_adapter: Option<&'a CLocalDbAdapter>,
     /// name for subject sequences, passed from the program
     pub subject_tag: &'a [u8],
+    /// Options of IgBLAST
+    pub ig_opts: Option<&'a Rc<CIgBlastOptions>>,
 }
 
 impl Default for SSearchArgs<'_> {
@@ -214,6 +239,7 @@ impl Default for SSearchArgs<'_> {
             is_indexed: false,
             domain_db_adapter: None,
             subject_tag: b"",
+            ig_opts: None,
         }
     }
 }
@@ -285,6 +311,40 @@ fn s_set_comp_based_stats(program: EProgram) -> bool {
     matches!(program, eBlastp | eTblastn | ePSIBlast | ePSITblastn | eRPSBlast | eRPSTblastn | eBlastx | eDeltaBlast)
 }
 
+/// The rearrangement as `tabinfo` has it
+fn s_set_clone_info(tabinfo: &CIgBlastTabularInfo, handle: &CBioseq_Handle, clone_info: &mut SClone) -> Result<(), CException> {
+    let seqid = if matches!(handle.get_seq_id(), Some(CSeq_id::e_Local(_))) {
+        generate_defline(handle, 0)?
+    } else {
+        let mut seqid = string::new();
+        deref(find_best_choice(handle.get_ids(), CSeq_id::worst_rank_score))?.get_label(&mut seqid, ELabelType::eContent, CSeq_id::fLabel_Default);
+        seqid
+    };
+    clone_info.seqid = seqid[..seqid.len().min(45)].to_vec();
+    let [v, d, j, c, chain_type, na, aa, productive] = tabinfo.get_ig_info().map(|s| s.clone());
+    clone_info.v_gene = v;
+    clone_info.d_gene = d;
+    clone_info.j_gene = j;
+    clone_info.c_gene = c;
+    clone_info.chain_type = chain_type;
+    clone_info.na = na;
+    clone_info.aa = aa;
+    clone_info.productive = productive;
+    clone_info.identity = 0.0;
+    let mut length = 0;
+    let mut num_match = 0;
+    for domain in tabinfo.get_ig_domains() {
+        if domain.length > 0 {
+            length += domain.length;
+            num_match += domain.num_match;
+        }
+    }
+    if length > 0 {
+        clone_info.identity = num_match as f64 / length as f64;
+    }
+    Ok(())
+}
+
 impl CBlastFormat {
     /// the line length for pairwise blast output
     pub const kFormatLineLength: usize = 68;
@@ -349,6 +409,7 @@ impl CBlastFormat {
             m_HitsSortOption: -1,
             m_HspsSortOption: -1,
             m_CustomDelim: string::new(),
+            m_IgOptions: search.ig_opts.cloned(),
         }
     }
 
@@ -563,14 +624,17 @@ impl CBlastFormat {
         self.x_out(STR!("Effective search space used: ", summary.get_search_space().to_string(), "\n"));
     }
 
-    /// Configure the summary object. `skip_from`, `skip_to` and `index` always have their defaults here.
-    fn x_config_cshow_blast_defline(&self, showdef: &mut CShowBlastDefline, num_descriptions_to_show: i32) {
+    /// Configure the summary object. `skip_from` and `skip_to` always have their defaults.
+    fn x_config_cshow_blast_defline(&self, showdef: &mut CShowBlastDefline, index: i32, num_descriptions_to_show: i32) {
         let mut flags = 0;
         if self.m_ShowLinkedSetSize {
             flags |= showdefline::eShowSumN;
         }
         if self.m_IsHTML {
             flags |= showdefline::eHtml;
+            if index >= 0 {
+                showdef.set_result_pos_index(index);
+            }
         }
         if self.m_ShowGi {
             flags |= showdefline::eShowGi;
@@ -616,28 +680,31 @@ impl CBlastFormat {
         Ok((repeated_seqs, new_seqs))
     }
 
-    /// Display the summary: one line per subject
-    fn x_display_deflines(&self, aln_set: &CSeq_align_set, itr_num: u32, prev_seqids: &TSeqIds) -> Result<(), CException> {
-        let new = |set, num_to_show: usize| CShowBlastDefline::new(set, &self.m_Scope, Self::kFormatLineLength, num_to_show, false, None);
+    /// Display the summary: one line per subject. `additional`: how many more than asked for; `index`: position of the
+    /// result; `defline_length`: -1 for the usual length
+    fn x_display_deflines(&self, aln_set: &CSeq_align_set, itr_num: u32, prev_seqids: &TSeqIds, additional: i32, index: i32, defline_length: i32) -> Result<(), CException> {
+        let new_line_length = |set, line_length, num_to_show: usize| CShowBlastDefline::new(set, &self.m_Scope, line_length, num_to_show, false, None);
+        let new = |set, num_to_show: usize| new_line_length(set, Self::kFormatLineLength, num_to_show);
         if itr_num != kNoIteration && !prev_seqids.is_empty() {
             // Split seq-align-set
             let (repeated_seqs, new_seqs) = self.x_split_seq_align(aln_set, prev_seqids)?;
 
             // Show deflines for 'repeat' sequences
             let mut showdef = new(&repeated_seqs, repeated_seqs.len());
-            self.x_config_cshow_blast_defline(&mut showdef, -1);
+            self.x_config_cshow_blast_defline(&mut showdef, -1, -1);
             showdef.setup_psiblast(eRepeatPass);
             showdef.display_blast_defline(&self.m_Outfile)?;
             self.x_out("\n");
 
             // Show deflines for 'new' sequences
             let mut showdef = new(&new_seqs, new_seqs.len());
-            self.x_config_cshow_blast_defline(&mut showdef, -1);
+            self.x_config_cshow_blast_defline(&mut showdef, -1, -1);
             showdef.setup_psiblast(eNewPass);
             showdef.display_blast_defline(&self.m_Outfile)?;
         } else {
-            let mut showdef = new(aln_set, self.m_NumSummary as usize);
-            self.x_config_cshow_blast_defline(&mut showdef, self.m_NumSummary);
+            let line_length = if defline_length == -1 { Self::kFormatLineLength } else { defline_length as usize };
+            let mut showdef = new_line_length(aln_set, line_length, (self.m_NumSummary + additional) as usize);
+            self.x_config_cshow_blast_defline(&mut showdef, index, self.m_NumSummary + additional);
             showdef.display_blast_defline(&self.m_Outfile)?;
         }
         self.x_out("\n");
@@ -1011,7 +1078,7 @@ impl CBlastFormat {
         // print 1-line summaries
         // Also disable when program is rmblastn. At this time we do not want summary bit scores/evalues for this program. -RMH-
         if !is_plain_bl2seq && !(self.m_DisableKAStats || kIsGlobal) {
-            self.x_display_deflines(aln_set, itr_num, prev_seqids)?;
+            self.x_display_deflines(aln_set, itr_num, prev_seqids, 0, -1, -1)?;
         }
 
         //-------------------------------------------------
@@ -1032,6 +1099,344 @@ impl CBlastFormat {
 
         // print the ancillary data for this query
         self.x_print_one_query_footer(deref(results.get_ancillary_data())?);
+        Ok(())
+    }
+
+    /// Prints Tabular report for one query of IgBLAST
+    fn x_print_ig_tabular_report(&mut self, results: &CIgBlastResults, clone_info: &mut SClone, fill_clone_info: bool) -> Result<(), CException> {
+        let ig_opts = deref(self.m_IgOptions.as_ref())?;
+        let aln_set = results.get_seq_align();
+        // other output types will need a bioseq handle
+        let bhandle = self.x_query_handle(results)?;
+        let bhandle = deref(bhandle.as_ref())?;
+
+        // tabular formatting just prints each alignment in turn (plus a header)
+        if ![eTabular, eTabularWithComments, eCommaSeparatedValues].contains(&self.m_FormatType) {
+            return Ok(());
+        }
+        let kDelim = if self.m_FormatType == eCommaSeparatedValues { EFieldDelimiter::eComma } else { EFieldDelimiter::eTab };
+        let mut tabinfo = CIgBlastTabularInfo::new(&self.m_Outfile, &self.m_CustomOutputFormatSpec, kDelim)?;
+        tabinfo.set_parse_local_ids(self.m_BelieveQuery);
+
+        // `ToUpper` changes the name of the program itself, here as in the original.
+        self.m_Program.make_ascii_uppercase();
+        let str_prog_version = STR!("IG", self.m_Program);
+        let subject = self.x_create_subject_bioseq()?;
+        let subject = subject.as_ref().map(|bh| bh.get_bioseq_core());
+
+        if self.m_IsHTML {
+            self.x_out("<html><body><pre>\n");
+        }
+        if results.has_alignments() {
+            let annots = results.get_ig_annotation();
+            let aln_set = deref(aln_set.as_deref())?;
+            let chain_type = |i: usize| deref(annots.m_ChainType.get(i));
+            tabinfo.set_master_fields(deref(aln_set.first())?, &self.m_Scope, chain_type(0)?, &annots.m_ChainTypeToShow, Some(&self.m_ScoringMatrix))?;
+            tabinfo.set_ig_annotation(annots, ig_opts, Some(aln_set), &self.m_Scope)?;
+            if fill_clone_info {
+                s_set_clone_info(&tabinfo, bhandle, clone_info)?;
+            }
+            tabinfo.print_ig_header(ig_opts, &str_prog_version, bhandle.get_bioseq_core(), &self.m_DbName, &ig_opts.m_DomainSystem, &results.get_rid(), None, Some(aln_set), subject)?;
+
+            for (j, itr) in aln_set.iter().enumerate() {
+                tabinfo.set_ig_fields(itr, &self.m_Scope, chain_type(j + 1)?, &annots.m_ChainTypeToShow, Some(&self.m_ScoringMatrix))?;
+                tabinfo.print_ig()?;
+            }
+        } else {
+            tabinfo.print_ig_header(ig_opts, &str_prog_version, bhandle.get_bioseq_core(), &self.m_DbName, &ig_opts.m_DomainSystem, &results.get_rid(), None, None, subject)?;
+        }
+        if self.m_IsHTML {
+            self.x_out("\n</pre></body></html>\n");
+        }
+        Ok(())
+    }
+
+    /// Prints the line of one query in the AIRR format
+    fn x_print_airr_rearrangement(&mut self, results: &CIgBlastResults, clone_info: &mut SClone, fill_clone_info: bool, print_airr_format_header: bool) -> Result<(), CException> {
+        let ig_opts = deref(self.m_IgOptions.as_ref())?;
+        let aln_set = results.get_seq_align();
+        // other output types will need a bioseq handle
+        let bhandle = self.x_query_handle(results)?;
+        let bhandle = deref(bhandle.as_ref())?;
+
+        let mut tabinfo = CIgBlastTabularInfo::new(&self.m_Outfile, &self.m_CustomOutputFormatSpec, EFieldDelimiter::eTab)?;
+        tabinfo.set_parse_local_ids(self.m_BelieveQuery);
+        // the name of the program and the subject aren't printed, but both calls have effects
+        self.m_Program.make_ascii_uppercase();
+        self.x_create_subject_bioseq()?;
+
+        let mut annots = None;
+        if results.has_alignments() {
+            let annotation = results.get_ig_annotation();
+            annots = Some(annotation);
+            tabinfo.set_ig_annotation(annotation, ig_opts, aln_set.as_deref(), &self.m_Scope)?;
+            if fill_clone_info {
+                s_set_clone_info(&tabinfo, bhandle, clone_info)?;
+            }
+        }
+        tabinfo.set_airr_format_data(&self.m_Scope, annots, bhandle, aln_set.as_deref(), ig_opts)?;
+        tabinfo.print_airr_rearrangement(print_airr_format_header, ig_opts);
+        Ok(())
+    }
+
+    /// `PrintOneResultSet` for IgBLAST. `clone_info`: gets the rearrangement if `fill_clone_info`; `index`: position of
+    /// the result, for HTML
+    pub fn print_one_ig_result_set(&mut self, results: &mut CIgBlastResults, queries: &CBlastQueryVector, clone_info: &mut SClone, fill_clone_info: bool, print_airr_format_header: bool, index: i32) -> Result<(), CException> {
+        clone_info.na.clear();
+        clone_info.aa.clear();
+
+        // For remote searches, we don't retrieve the sequence data for the query sequence when initially sending the
+        // request to the BLAST server (if it's a GI/accession/TI), so we flush the scope so that it can be retrieved
+        // (needed if a self-hit is found) again. This is not applicable if the query sequence(s) are specified as FASTA
+        // (will be identified by local IDs).
+        if self.m_IsRemoteSearch && !s_has_local_ids(queries) {
+            self.reset_scope_history();
+        }
+        // Used with tabular output to print number of searches formatted at end.
+        self.m_QueriesFormatted += 1;
+
+        if s_is_structured(self.m_FormatType) {
+            return self.x_print_structured_report(results, queries);
+        }
+        if results.has_errors() {
+            err_post(eDiag_Error, &results.get_error_strings());
+            return Ok(()); // errors are deemed fatal
+        }
+        if results.has_warnings() {
+            err_post(eDiag_Warning, &results.get_warning_strings());
+        }
+
+        if results.get_ig_annotation().m_MinusStrand {
+            self.x_reverse_query(results)?;
+        }
+        // set j domain
+        let annots_edit = results.set_ig_annotation();
+        if annots_edit.m_JDomain[1] > 0 && annots_edit.m_DomainInfo[9] > 0 && annots_edit.m_JDomain[1] > annots_edit.m_DomainInfo[9] {
+            annots_edit.m_JDomain[0] = annots_edit.m_DomainInfo[9] + 1;
+            // fwr4
+            if annots_edit.m_JDomain[3] > 0 {
+                annots_edit.m_JDomain[2] = annots_edit.m_JDomain[1] + 1;
+            }
+        }
+        let results = &*results;
+
+        if [eTabular, eTabularWithComments, eCommaSeparatedValues].contains(&self.m_FormatType) {
+            self.m_FormatType = eTabularWithComments;
+            return self.x_print_ig_tabular_report(results, clone_info, fill_clone_info);
+        }
+        if self.m_FormatType == eAirrRearrangement {
+            if self.m_Program == b"blastn" || self.m_Program == b"BLASTN" {
+                return self.x_print_airr_rearrangement(results, clone_info, fill_clone_info, print_airr_format_header);
+            }
+            self.x_out("The AIRR format is only available for nucleotide sequence search\n");
+            return Ok(());
+        }
+        if self.m_FormatType == eTaxFormat {
+            self.x_print_tax_report_caption();
+            return self.x_print_tax_report(results);
+        }
+        if self.m_IsHTML {
+            NCBI_THROW!(CException, eUnknown, "HTML output of IgBLAST alignments is not translated");
+        }
+
+        // other output types will need a bioseq handle
+        // If there is none, we're not able to get the query, most likely a bug
+        let bhandle = self.x_query_handle(results)?;
+        let bhandle = deref(bhandle.as_ref())?;
+
+        // print the preamble for this query
+        self.x_out("\n\n");
+        self.x_acknowledge_blast_query(bhandle, results)?;
+
+        // quit early if there are no hits
+        if !results.has_alignments() {
+            return self.x_print_no_hits_found(results);
+        }
+        let aln_set = self.x_aln_set(results);
+        let aln_set = deref(aln_set.as_deref())?;
+        let num_actual = results.m_NumActualV + results.m_NumActualD + results.m_NumActualJ + results.m_NumActualC;
+
+        //-------------------------------------------------
+        // print 1-line summaries
+        if !self.m_IsBl2Seq {
+            self.x_display_deflines(aln_set, kNoIteration, &TSeqIds::new(), num_actual, index, 100)?;
+        }
+
+        //-------------------------------------------------
+        // print the alignments
+        self.x_out("\n");
+        let ig_opts = deref(self.m_IgOptions.as_ref())?;
+        let kDelim = if self.m_FormatType == eCommaSeparatedValues { EFieldDelimiter::eComma } else { EFieldDelimiter::eTab };
+        let mut tabinfo = CIgBlastTabularInfo::new(&self.m_Outfile, &self.m_CustomOutputFormatSpec, kDelim)?;
+        tabinfo.set_parse_local_ids(self.m_BelieveQuery);
+
+        // print the master alignment
+        let annots = results.get_ig_annotation();
+        let front = deref(aln_set.first())?;
+        tabinfo.set_master_fields(front, &self.m_Scope, deref(annots.m_ChainType.first())?, &annots.m_ChainTypeToShow, Some(&self.m_ScoringMatrix))?;
+        tabinfo.set_ig_annotation(annots, ig_opts, Some(aln_set), &self.m_Scope)?;
+        if fill_clone_info {
+            s_set_clone_info(&tabinfo, bhandle, clone_info)?;
+        }
+        self.x_out(STR!("Domain classification requested: ", ig_opts.m_DomainSystem, "\n\n"));
+        tabinfo.print_master_align(ig_opts, "");
+
+        let masklocs = results.get_masked_query_regions().clone();
+        let mut flags = CDisplaySeqalign::eMergeAlign
+            | CDisplaySeqalign::eShowIdentity
+            | CDisplaySeqalign::eNewTargetWindow
+            | CDisplaySeqalign::eShowEndGaps
+            | CDisplaySeqalign::eShowAlignStatsForMultiAlignView;
+        if self.m_FormatType == eFlatQueryAnchoredNoIdentities {
+            flags &= !CDisplaySeqalign::eShowIdentity;
+        }
+
+        const kabat_domain_name: [&str; 8] = ["FR1", "CDR1", "FR2", "CDR2", "FR3", "CDR3", "FR4", "C region"];
+        const imgt_domain_name: [&str; 8] = ["FR1-IMGT", "CDR1-IMGT", "FR2-IMGT", "CDR2-IMGT", "FR3-IMGT", "CDR3-IMGT", "FR4-IMGT", "C region"];
+        let domain_name = if ig_opts.m_DomainSystem == b"kabat" { kabat_domain_name } else { imgt_domain_name };
+        let new_domain = |start: i32, stop: i32, subject_id: CSeq_id, subject_start: i32, subject_stop: i32, name: usize| -> Result<DomainInfo, CException> {
+            let interval = |id: CSeq_id, from: i32, to: i32| CSeq_interval { id, from: from as TSeqPos, to: to as TSeqPos, ..Default::default() };
+            Ok(DomainInfo {
+                seqloc: interval(front.get_seq_id(0)?.clone(), start, stop),
+                domain_name: domain_name[name].into(),
+                subject_seqloc: interval(subject_id, subject_start, subject_stop),
+                is_subject_start_valid: subject_start > 0,
+                is_subject_stop_valid: subject_stop > 0,
+            })
+        };
+        let mut domain = Vec::new();
+        for i in (0..9).step_by(2) {
+            if annots.m_DomainInfo[i] >= 0 {
+                domain.push(new_domain(
+                    annots.m_DomainInfo[i], annots.m_DomainInfo[i + 1],
+                    front.get_seq_id(1)?.clone(), annots.m_DomainInfo_S[i], annots.m_DomainInfo_S[i + 1],
+                    i / 2,
+                )?);
+            }
+        }
+        // J domain
+        let j_domain = &annots.m_JDomain;
+        // cdr3
+        if j_domain[0] > 0 && j_domain[1] > 0 {
+            domain.push(new_domain(j_domain[0], j_domain[1], CSeq_id::default(), -1, -1, 5)?);
+        }
+        // fwr4
+        if j_domain[2] > 0 && j_domain[3] > 0 {
+            domain.push(new_domain(j_domain[2], j_domain[3], CSeq_id::default(), -1, -1, 6)?);
+        }
+        // C region
+        let c_domain = &annots.m_CDomain;
+        if c_domain[0] > 0 && c_domain[1] > 0 && j_domain[2] > 0 && j_domain[3] > 0 {
+            domain.push(new_domain(c_domain[0], c_domain[1], CSeq_id::default(), -1, -1, 7)?);
+        }
+
+        let chain_type_list: Vec<string> = annots.m_ChainType.iter().map(|c| if c == b"N/A" { string::new() } else { c.clone() }).collect();
+
+        let mut display = CDisplaySeqalign::new(aln_set, &self.m_Scope, Some(&masklocs), None, self.m_MatrixName.as_deref());
+        let mut num_align_to_show = num_actual;
+        if self.m_DbName != *deref(ig_opts.m_Db[0].as_ref())?.get_database_name() {
+            num_align_to_show += self.m_NumAlignments;
+        }
+        display.set_num_align_to_show(num_align_to_show);
+        display.set_master_domain(&domain);
+        display.set_db_name(self.m_DbName.clone());
+        display.set_db_type(!self.m_DbIsAA);
+        display.set_line_len(90);
+        if self.m_LongSeqId {
+            display.use_long_sequence_ids();
+        }
+        if annots.m_FrameInfo[0] >= 0 && ig_opts.m_Translate {
+            display.set_translated_frame_for_local_seq(match annots.m_FrameInfo[0] % 3 {
+                0 => TranslatedFrameForLocalSeq::eFirst,
+                1 => TranslatedFrameForLocalSeq::eSecond,
+                _ => TranslatedFrameForLocalSeq::eThird,
+            });
+            flags |= CDisplaySeqalign::eShowTranslationForLocalSeq;
+        }
+        flags |= CDisplaySeqalign::eShowSequencePropertyLabel;
+        display.set_sequence_property_label(&chain_type_list);
+        // set the alignment flags
+        display.set_align_option(flags);
+        display.set_align_type(if self.m_Program == b"blastn" || self.m_Program == b"BLASTN" { AlignType::eNuc } else { AlignType::eProt });
+        display.set_master_genetic_code(self.m_QueryGenCode);
+        display.set_slave_genetic_code(self.m_DbGenCode);
+        display.set_seq_loc_char(SeqLocCharOption::eLowerCase);
+        display.set_subject_masks(&results.get_subject_masks());
+        self.x_out("\nAlignments\n");
+        display.display_seqalign(&self.m_Outfile)?;
+
+        // print the ancillary data for this query
+        self.x_print_one_query_footer(deref(results.get_ancillary_data())?);
+        Ok(())
+    }
+
+    /// Replaces a query, whose hits are on its minus strand, by its reverse complement
+    fn x_reverse_query(&self, results: &mut CIgBlastResults) -> Result<(), CException> {
+        if !results.has_alignments() {
+            return Ok(());
+        }
+        // create a temporary seq_id
+        let qid = deref(results.get_seq_id())?.clone();
+        let new_id = STR!(qid.as_fasta_string(), "_reversed");
+
+        // create a bioseq
+        let q_bh = self.m_Scope.get_bioseq_handle(&qid)?;
+        let q_bh = deref(q_bh.as_ref())?;
+        let len = q_bh.get_bioseq_length()? as i32;
+        let whole = |id: CSeq_id, strand| CSeq_interval { id, from: 0, to: (len - 1) as TSeqPos, strand: Some(strand), ..Default::default() };
+        let loc = whole(qid.clone(), eNa_strand_minus);
+        // `CBioseq(loc, str_id)`
+        let new_qid = CSeq_id::e_Local(CObject_id::e_Str(new_id));
+        let mut q_new = CBioseq {
+            id: vec![new_qid.clone()],
+            inst: CSeq_inst {
+                repr: CSeq_inst::eRepr_const,
+                mol: CSeq_inst::eMol_other,
+                ext: Some(CSeq_ext::e_Delta(CDelta_ext(vec![CDelta_seq::e_Loc(CSeq_loc::e_Int(loc.clone()))]))),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        // The original adds the title after the sequence is in the scope.
+        if matches!(qid, CSeq_id::e_Local(_)) {
+            let title = generate_defline(q_bh, 0)?;
+            if !title.is_empty() {
+                let title = if self.m_FormatType != eAirrRearrangement { STR!("reversed|", title) } else { title };
+                q_new.descr = Some(CSeq_descr(vec![CSeqdesc::e_Title(title)]));
+            }
+        }
+        self.m_Scope.add_bioseq(&Arc::new(q_new), CObjectManager::kPriority_Default)?;
+
+        // set up the mapping
+        let new_loc = whole(new_qid, eNa_strand_plus);
+        let mut mapper = CSeq_loc_Mapper_Base::new(&loc, &new_loc);
+
+        // replace the alignment with the new query
+        let mut align_set = CSeq_align_set::default();
+        for align in deref(results.get_seq_align())?.iter() {
+            align_set.push(Arc::new(map_align(align, 0, &mut mapper)?));
+        }
+        *deref(results.set_seq_align())? = align_set;
+
+        // reverse IgAnnotations
+        let annots = results.set_ig_annotation();
+        for i in (0..6).step_by(2) {
+            let start = annots.m_GeneInfo[i];
+            if start >= 0 {
+                annots.m_GeneInfo[i] = len - annots.m_GeneInfo[i + 1];
+                annots.m_GeneInfo[i + 1] = len - start;
+            }
+        }
+        for pos in &mut annots.m_DomainInfo {
+            if *pos >= 0 {
+                *pos = (len - 1 - *pos).max(0);
+            }
+        }
+        for pos in &mut annots.m_FrameInfo {
+            if *pos >= 0 {
+                *pos = len - 1 - *pos;
+            }
+        }
         Ok(())
     }
 
@@ -1095,7 +1500,7 @@ impl CBlastFormat {
 
         for result in result_set.iter() {
             let aln_set = result.get_seq_align();
-            self.x_display_deflines(deref(aln_set.as_ref())?, itr_num, prev_seqids)?;
+            self.x_display_deflines(deref(aln_set.as_ref())?, itr_num, prev_seqids, 0, -1, -1)?;
         }
 
         //-------------------------------------------------

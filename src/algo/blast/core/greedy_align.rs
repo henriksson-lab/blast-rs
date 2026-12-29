@@ -336,6 +336,30 @@ pub unsafe extern "C" fn s_get_next_non_affine_tback(
     return diag + 1; /* gap in seq1 */
 }
 
+/// Bits that are set in letters of 4 and more (ambiguities), for eight letters.
+const AMBIGUITIES: u64 = 0xFCFC_FCFC_FCFC_FCFC;
+
+/// The four letters of a packed byte, the first one in the lowest byte.
+static UNPACKED: [u32; 256] = {
+    let mut t = [0; 256];
+    let mut i = 0;
+    while i < 256 {
+        t[i] = (i as u32 >> 6) | (i as u32 >> 4 & 3) << 8 | (i as u32 >> 2 & 3) << 16 | (i as u32 & 3) << 24;
+        i += 1;
+    }
+    t
+};
+
+/// Eight letters of a packed sequence from letter `pos` on, the first one in the lowest byte. Reads no byte without one of them.
+#[inline(always)]
+unsafe fn unpack_eight(seq: *const u8, pos: i32) -> u64 {
+    let packed = seq.offset((pos / 4) as isize);
+    let shift = pos % 4 * 2;
+    let third = if shift != 0 { *packed.add(2) as u32 } else { 0 };
+    let bytes = ((*packed as u32) << 16 | (*packed.add(1) as u32) << 8 | third) >> (8 - shift);
+    UNPACKED[(bytes >> 8 & 0xFF) as usize] as u64 | (UNPACKED[(bytes & 0xFF) as usize] as u64) << 32
+}
+
 /// Find the first mismatch in a pair of sequences
 /// @param seq1 First sequence (always uncompressed) [in]
 /// @param seq2 Second sequence (compressed or uncompressed) [in]
@@ -372,6 +396,19 @@ pub unsafe extern "C" fn s_find_first_mismatch(
     always count as mismatches */
     if reverse != 0 {
         if rem == 4 {
+            /* eight letters at a time; the first byte that isn't 0 in their difference is the mismatch */
+            while seq1_index + 8 <= len1 && seq2_index + 8 <= len2 {
+                let word1 = u64::from_le(seq1.offset((len1 - 8 - seq1_index) as isize).cast::<u64>().read_unaligned());
+                let word2 = u64::from_le(seq2.offset((len2 - 8 - seq2_index) as isize).cast::<u64>().read_unaligned());
+                let difference = word1 ^ word2 | word1 & AMBIGUITIES;
+                if difference != 0 {
+                    seq1_index += difference.leading_zeros() as i32 / 8;
+                    seq2_index += difference.leading_zeros() as i32 / 8;
+                    break;
+                }
+                seq1_index += 8;
+                seq2_index += 8;
+            }
             while seq1_index < len1
                 && seq2_index < len2
                 && *seq1.offset((len1 - 1 - seq1_index) as isize) < 4
@@ -387,6 +424,17 @@ pub unsafe extern "C" fn s_find_first_mismatch(
                 *fence_hit = TRUE;
             }
         } else {
+            while seq1_index + 8 <= len1 && seq2_index + 8 <= len2 {
+                let word1 = u64::from_le(seq1.offset((len1 - 8 - seq1_index) as isize).cast::<u64>().read_unaligned());
+                let difference = word1 ^ unpack_eight(seq2, len2 - 8 - seq2_index);
+                if difference != 0 {
+                    seq1_index += difference.leading_zeros() as i32 / 8;
+                    seq2_index += difference.leading_zeros() as i32 / 8;
+                    break;
+                }
+                seq1_index += 8;
+                seq2_index += 8;
+            }
             while seq1_index < len1
                 && seq2_index < len2
                 && *seq1.offset((len1 - 1 - seq1_index) as isize) as i32
@@ -401,6 +449,18 @@ pub unsafe extern "C" fn s_find_first_mismatch(
         }
     } else {
         if rem == 4 {
+            while seq1_index + 8 <= len1 && seq2_index + 8 <= len2 {
+                let word1 = u64::from_le(seq1.offset(seq1_index as isize).cast::<u64>().read_unaligned());
+                let word2 = u64::from_le(seq2.offset(seq2_index as isize).cast::<u64>().read_unaligned());
+                let difference = word1 ^ word2 | word1 & AMBIGUITIES;
+                if difference != 0 {
+                    seq1_index += difference.trailing_zeros() as i32 / 8;
+                    seq2_index += difference.trailing_zeros() as i32 / 8;
+                    break;
+                }
+                seq1_index += 8;
+                seq2_index += 8;
+            }
             while seq1_index < len1
                 && seq2_index < len2
                 && *seq1.offset(seq1_index as isize) < 4
@@ -415,6 +475,17 @@ pub unsafe extern "C" fn s_find_first_mismatch(
                 *fence_hit = TRUE;
             }
         } else {
+            while seq1_index + 8 <= len1 && seq2_index + 8 <= len2 {
+                let word1 = u64::from_le(seq1.offset(seq1_index as isize).cast::<u64>().read_unaligned());
+                let difference = word1 ^ unpack_eight(seq2, seq2_index + rem as i32);
+                if difference != 0 {
+                    seq1_index += difference.trailing_zeros() as i32 / 8;
+                    seq2_index += difference.trailing_zeros() as i32 / 8;
+                    break;
+                }
+                seq1_index += 8;
+                seq2_index += 8;
+            }
             while seq1_index < len1
                 && seq2_index < len2
                 && *seq1.offset(seq1_index as isize) as i32

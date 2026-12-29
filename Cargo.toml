@@ -8,110 +8,19 @@ publish = false
 # NCBI's comments contain indented tables that rustdoc would run as code.
 doctest = false
 
+[features]
+# The programs (blastp, makeblastdb ...), as subcommands of the binary `blast-rs`. Off by default: the crate is a library first.
+cli = []
+
+[[bin]]
+name = "blast-rs"
+path = "src/main.rs"
+required-features = ["cli"]
+
 [workspace]
 members = ["oracle", "oracle_cxx"]
 default-members = ["."]
 exclude = ["target"]
-
-[[bin]]
-name = "blast_formatter"
-path = "src/app/blast/blast_formatter.rs"
-
-[[bin]]
-name = "blastdb_aliastool"
-path = "src/app/blastdb/blastdb_aliastool.rs"
-
-[[bin]]
-name = "blastdb_convert"
-path = "src/app/blastdb/blastdb_convert.rs"
-
-[[bin]]
-name = "blastdb_path"
-path = "src/app/blastdb/blastdb_path.rs"
-
-[[bin]]
-name = "blastdbcp"
-path = "src/app/blastdb/blastdbcp.rs"
-
-[[bin]]
-name = "makeclusterdb"
-path = "src/app/blastdb/makeclusterdb.rs"
-
-[[bin]]
-name = "blastdbcheck"
-path = "src/app/blastdb/blastdbcheck.rs"
-
-[[bin]]
-name = "blastdbcmd"
-path = "src/app/blastdb/blastdbcmd.rs"
-
-[[bin]]
-name = "makeprofiledb"
-path = "src/app/blastdb/makeprofiledb.rs"
-
-[[bin]]
-name = "convert2blastmask"
-path = "src/app/blastdb/convert2blastmask.rs"
-
-[[bin]]
-name = "windowmasker"
-path = "src/app/winmasker/main.rs"
-
-[[bin]]
-name = "dustmasker"
-path = "src/app/dustmasker/main.rs"
-
-[[bin]]
-name = "segmasker"
-path = "src/app/segmasker/segmasker.rs"
-
-[[bin]]
-name = "makeblastdb"
-path = "src/app/blastdb/makeblastdb.rs"
-
-[[bin]]
-name = "makembindex"
-path = "src/algo/blast/dbindex/makeindex/mkindex_app.rs"
-
-[[bin]]
-name = "blastp"
-path = "src/app/blast/blastp_app.rs"
-
-[[bin]]
-name = "blastn"
-path = "src/app/blast/blastn_app.rs"
-
-[[bin]]
-name = "blastx"
-path = "src/app/blast/blastx_app.rs"
-
-[[bin]]
-name = "tblastn"
-path = "src/app/blast/tblastn_app.rs"
-
-[[bin]]
-name = "tblastx"
-path = "src/app/blast/tblastx_app.rs"
-
-[[bin]]
-name = "rpsblast"
-path = "src/app/blast/rpsblast_app.rs"
-
-[[bin]]
-name = "rpstblastn"
-path = "src/app/blast/rpstblastn_app.rs"
-
-[[bin]]
-name = "psiblast"
-path = "src/app/blast/psiblast_app.rs"
-
-[[bin]]
-name = "deltablast"
-path = "src/app/blast/deltablast_app.rs"
-
-[[bin]]
-name = "seedtop"
-path = "src/app/blast/seedtop_app.rs"
 
 [dependencies]
 bzip2 = "0.6.1"
@@ -135,3 +44,5 @@ harness = false
 debug = 1
 # One unit per crate, so inlining does not depend on how rustc splits the code.
 codegen-units = 1
+# Up to 12% fewer cycles than without.
+lto = "fat"

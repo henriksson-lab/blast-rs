@@ -99,7 +99,14 @@ impl<'a> CAlnVec<'a> {
     fn x_get_seq_vector(&self, row: TNumrow) -> Result<Rc<CSeqVector>, CException> {
         // The coding is set at every call, as it can have been changed since the last.
         let wanted = |v: &CSeqVector| {
-            let coding = if v.is_nucleotide() { self.m_NaCoding } else { self.m_AaCoding };
+            let coding = if v.is_nucleotide() {
+                self.m_NaCoding
+            } else if v.is_protein() {
+                self.m_AaCoding
+            } else {
+                // eMol_other: left as it is
+                return v.get_coding();
+            };
             match coding {
                 E::e_not_set if v.is_protein() => E::e_Iupacaa,
                 E::e_not_set => E::e_Iupacna,

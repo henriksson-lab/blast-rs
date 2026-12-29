@@ -2,9 +2,11 @@
 //!
 //! Left out are what the BLAST programs never ask for: templates of web pages and links to other databases
 //! (`eLinkout`, `eSequenceRetrieval`, `eShowSortControls`, `eShowBl2seqLink`, `eHyperLink…`), features of the subject
-//! (`eDynamicFeature`, `eShowCdsFeature`, `eShowGeneFeature`), what IgBLAST adds (domains, translation of local
-//! sequences, columns with statistics and labels), coloured mismatches, `DisplayPairwiseSeqalign` and the two
-//! `PrepareBlastUngappedSeqalignEx`. The current alignment is given to the functions that read `m_AV`.
+//! (`eDynamicFeature`, `eShowCdsFeature`, `eShowGeneFeature`), coloured mismatches, `DisplayPairwiseSeqalign` and the two
+//! `PrepareBlastUngappedSeqalignEx`. What IgBLAST adds (domains, translation of local sequences, columns with
+//! statistics and labels) is here, but not its links in web pages (`eHyperLinkSlaveSeqid`, `eShowInfoOnMouseOverSeqid`,
+//! `SetResultPositionIndex`). The current alignment is given to the functions that read `m_AV`.
+use std::sync::Arc;
 use super::align_format_util::*;
 use super::format_flags::kDfltLineLength;
 use crate::NCBI_THROW;
@@ -23,6 +25,7 @@ use crate::objmgr::bioseq_handle::CBioseq_Handle;
 use crate::objmgr::scope::CScope;
 use crate::objmgr::util::create_defline::generate_defline;
 use crate::objmgr::util::seq_loc_util::{get_start, get_stop, get_strand};
+use crate::objmgr::util::sequence::CSeqTranslator;
 use crate::objtools::alnmgr::alnmap::*;
 use crate::objtools::alnmgr::alnmix::*;
 use crate::objtools::alnmgr::alnvec::*;
@@ -43,6 +46,8 @@ const color: [&str; 3] = ["#000000", "#808080", "#FF0000"];
 const k_IdStartMargin: usize = 2;
 const k_SeqStopMargin: usize = 2;
 const k_StartSequenceMargin: usize = 2;
+const k_AlignStatsMargin: usize = 2;
+const k_SequencePropertyLabelMargin: usize = 2;
 const k_DefaultMaskSeqLocTempl: &str = "<font color=\"<@color@>\"><@alndata@></font>";
 const k_MaxDeflinesToShow: i32 = 8;
 const k_MinDeflinesToShow: i32 = 3;
@@ -88,6 +93,14 @@ pub enum SeqLocColorOption {
     eRed,
 }
 
+/// `TranslatedFrameForLocalSeq`
+#[derive(Clone, Copy, PartialEq)]
+pub enum TranslatedFrameForLocalSeq {
+    eFirst = 0,
+    eSecond,
+    eThird,
+}
+
 /// structure for feature display info
 pub struct FeatureInfo {
     /// must be seqloc int
@@ -96,6 +109,18 @@ pub struct FeatureInfo {
     pub feature_char: u8,
     /// ID for feature
     pub feature_id: string,
+}
+
+/// structure for showing domains on the master sequence
+pub struct DomainInfo {
+    /// seqloc int only. use seq coodindate
+    pub seqloc: CSeq_interval,
+    /// domain string to show
+    pub domain_name: string,
+    /// used only when master has gaps at domain junctions
+    pub subject_seqloc: CSeq_interval,
+    pub is_subject_start_valid: bool,
+    pub is_subject_stop_valid: bool,
 }
 
 /// store alnvec and score info
@@ -157,6 +182,26 @@ struct SAlnRowInfo<'m> {
     currPrintSegment: i32,
     currActualLineLen: i32,
     currRange: TSignedRange,
+    align_stats: Vec<string>,
+    max_align_stats_len: usize,
+    seq_property_label: Vec<string>,
+    max_seq_property_label: usize,
+    show_align_stats: bool,
+    show_seq_property_label: bool,
+}
+
+impl SAlnRowInfo<'_> {
+    /// The width of the columns with statistics and labels, with their margins
+    fn extra_columns(&self) -> usize {
+        let mut width = 0;
+        if self.show_align_stats {
+            width += self.max_align_stats_len + k_AlignStatsMargin;
+        }
+        if self.show_seq_property_label {
+            width += self.max_seq_property_label + k_SequencePropertyLabelMargin;
+        }
+        width
+    }
 }
 
 /// Structure that contains data for creating subject sequence links
@@ -213,6 +258,11 @@ pub struct CDisplaySeqalign<'a> {
     m_UseLongSeqIds: bool,
     m_cur_align: Cell<i32>,
     m_AlnLinksParams: BTreeMap<string, SAlnLinksParams>,
+    /// domains to show on the master, for IgBLAST
+    m_DomainInfo: Option<&'a [DomainInfo]>,
+    /// labels of the rows, the first is that of the master
+    m_SeqPropertyLabel: Option<&'a [string]>,
+    m_TranslatedFrameForLocalSeq: TranslatedFrameForLocalSeq,
 }
 
 /// `<< " "`, `number` times: `CAlignFormatUtil::AddSpace` to a string
@@ -370,6 +420,70 @@ fn s_set_char(line: &mut string, index: i32, c: u8) {
     }
 }
 
+/// align translation to 2nd base
+fn s_get_final_translated_string(first_encoding_base: i32, align_length: i32, translation: &[u8], sequence: &[u8], gap_char: u8) -> string {
+    let mut feat = vec![b' '; align_length as usize];
+    let mut num_base = 0;
+    let mut j = 0;
+    let mut i = first_encoding_base;
+    while i < feat.len() as i32 && j < translation.len() {
+        if sequence[i as usize] != gap_char {
+            num_base += 1;
+            // aa residue to 2nd nuc position
+            if num_base % 3 == 2 {
+                feat[i as usize] = translation[j];
+                j += 1;
+            }
+        }
+        i += 1;
+    }
+    feat
+}
+
+/// this is a special function to calculate pert_identity between master and a given row for multiple alignment.
+/// Excluding leading and trailing gaps. Returns the numbers of matches and of columns.
+fn s_calculate_identity(sequence_standard: &[u8], sequence: &[u8], gap_char: u8) -> (i32, i32) {
+    let mut r#match = 0;
+    let mut align_length = 0;
+    let start = sequence.iter().position(|&c| c != gap_char).unwrap_or(0);
+    let last = sequence.len() as i32 - 1;
+    let end = (1..=last).rev().find(|&i| sequence[i as usize] != gap_char).unwrap_or(last);
+    let mut i = start;
+    while i as i32 <= end && i < sequence.len() && i < sequence_standard.len() {
+        if sequence[i] == gap_char && sequence_standard[i] == gap_char {
+            // skip
+        } else {
+            if sequence_standard[i] == sequence[i] {
+                r#match += 1;
+            }
+            align_length += 1;
+        }
+        i += 1;
+    }
+    (r#match, align_length)
+}
+
+fn s_make_domain_string(aln_from: i32, aln_to: i32, domain_name: &[u8], final_domain: &mut string) {
+    let mut domain_string = vec![b' '; (aln_to - aln_from + 1) as usize];
+    let size = domain_string.len();
+    if size > 2 {
+        domain_string.fill(b'-');
+        domain_string[0] = b'<';
+        domain_string[size - 1] = b'>';
+        // put the domain name in the middle of the string
+        let midpoint = size as i32 / 2;
+        let first_possible_pos = 1;
+        let actual_first_pos = first_possible_pos.max(midpoint - domain_name.len() as i32 / 2) as usize;
+        for (i, &c) in (actual_first_pos..size - 1).zip(domain_name) {
+            domain_string[i] = c;
+        }
+    }
+    for (i, &c) in domain_string.iter().enumerate() {
+        // a domain that begins outside of the alignment has -1 here
+        s_set_char(final_domain, i as i32 + aln_from, c);
+    }
+}
+
 impl<'a> CDisplaySeqalign<'a> {
     // `DisplayOption`: options for display
     /// Html output. Default text.
@@ -399,6 +513,12 @@ impl<'a> CDisplaySeqalign<'a> {
     pub const eShowGapOnlyLines: i32 = 1 << 27;
     /// For RMBLASTN. This disables the bit score and evalue
     pub const eShowRawScoreOnly: i32 = 1 << 28;
+    /// Show translation of local sequences, for IgBLAST
+    pub const eShowTranslationForLocalSeq: i32 = 1 << 29;
+    /// Show the identity of each row, only for multi-align view
+    pub const eShowAlignStatsForMultiAlignView: i32 = 1 << 30;
+    /// Property label (such as chain type for igblast) only for multi-align view
+    pub const eShowSequencePropertyLabel: i32 = 1 << 31;
 
     pub fn new(seqalign: &'a CSeq_align_set, scope: &CScope, mask_seqloc: Option<&'a TMaskedQueryRegions>, external_feature: Option<&'a [FeatureInfo]>, matrix_name: Option<&CStr>) -> Self {
         let mut mtx = CAlignFormatUtil::get_ascii_protein_matrix(Some(matrix_name.unwrap_or(BLAST_DEFAULT_MATRIX)));
@@ -428,6 +548,9 @@ impl<'a> CDisplaySeqalign<'a> {
             m_UseLongSeqIds: false,
             m_cur_align: Cell::new(0),
             m_AlnLinksParams: BTreeMap::new(),
+            m_DomainInfo: None,
+            m_SeqPropertyLabel: None,
+            m_TranslatedFrameForLocalSeq: TranslatedFrameForLocalSeq::eFirst,
         }
     }
 
@@ -491,6 +614,20 @@ impl<'a> CDisplaySeqalign<'a> {
         }
     }
 
+    /// set domain info
+    pub fn set_master_domain(&mut self, domain: &'a [DomainInfo]) {
+        self.m_DomainInfo = Some(domain);
+    }
+
+    /// set sequence property label
+    pub fn set_sequence_property_label(&mut self, label: &'a [string]) {
+        self.m_SeqPropertyLabel = Some(label);
+    }
+
+    pub fn set_translated_frame_for_local_seq(&mut self, frame: TranslatedFrameForLocalSeq) {
+        self.m_TranslatedFrameForLocalSeq = frame;
+    }
+
     /// Use long sequence ids (with accession type and db_source)
     pub fn use_long_sequence_ids(&mut self) {
         self.m_UseLongSeqIds = true;
@@ -516,7 +653,7 @@ impl<'a> CDisplaySeqalign<'a> {
         let aln_start = aln_ro_info.currPrintSegment;
         let line_length = aln_ro_info.currActualLineLen;
         let start_length = aln_ro_info.maxStartLen;
-        let id_length = aln_ro_info.maxIdLen;
+        let id_length = aln_ro_info.maxIdLen + aln_ro_info.extra_columns();
 
         for iter in feature {
             // print feature for this row
@@ -563,6 +700,7 @@ impl<'a> CDisplaySeqalign<'a> {
         let av = &*av;
         let lists = || vec![TSeqPosList::new(); row_num];
         let aln_stop = av.get_aln_stop() as i32;
+        let merge = self.opt(Self::eMergeAlign);
         let mut info = SAlnRowInfo {
             sequence: vec![string::new(); row_num],
             seqStarts: lists(),
@@ -584,7 +722,14 @@ impl<'a> CDisplaySeqalign<'a> {
             currPrintSegment: 0,
             currActualLineLen: 0,
             currRange: TSignedRange::default(),
+            align_stats: vec![string::new(); row_num - 1],
+            max_align_stats_len: 0,
+            seq_property_label: vec![string::new(); row_num - 1],
+            max_seq_property_label: 0,
+            show_align_stats: false,
+            show_seq_property_label: false,
         };
+        self.x_get_domain_info(av, aln_stop, &mut info.bioseqFeature)?;
         for row in 0..row_num {
             let masks = if row == 0 {
                 self.m_Seqloc
@@ -612,6 +757,26 @@ impl<'a> CDisplaySeqalign<'a> {
                 Some(SInserts { insert_aln_starts: &mut info.insertAlnStart[i], insert_starts: &mut info.insertStart[i], insert_lens: &mut info.insertLength[i] }),
                 Some(SScreenCoords { scrn_width: self.m_LineLen as u32, scrn_lefts: &mut info.seqStarts[i], scrn_rights: &mut info.seqStops[i] }),
             )?;
+            if row > 0 && self.opt(Self::eShowAlignStatsForMultiAlignView) && merge && av.get_width(row) != 3 {
+                let (r#match, align_length) = s_calculate_identity(&info.sequence[0], &info.sequence[i], av.get_gap_char(row)?);
+                info.align_stats[i - 1] = if align_length > 0 {
+                    let percent_ident = r#match as f64 / align_length as f64 * 100.0;
+                    format!("{percent_ident:.1}% ({match}/{align_length})").into_bytes()
+                } else {
+                    // something is wrong
+                    b"0".to_vec()
+                };
+                info.max_align_stats_len = info.max_align_stats_len.max(info.align_stats[i - 1].len());
+            }
+            // seq property label
+            if row > 0 && self.opt(Self::eShowSequencePropertyLabel) && merge && av.get_width(row) != 3 {
+                // skip the first one which is for query
+                info.seq_property_label[i - 1] = deref(self.m_SeqPropertyLabel)?.get(i).cloned().unwrap_or_default();
+                info.max_seq_property_label = info.max_seq_property_label.max(info.seq_property_label[i - 1].len());
+            }
+            if row == 1 && self.opt(Self::eShowTranslationForLocalSeq) && av.get_width(row) != 3 && !self.is_prot() {
+                self.x_add_translation_for_local_seq(av, &mut info.bioseqFeature, &info.sequence)?;
+            }
             // make id
             let id = self.x_fill_seqid(av, row)?;
             info.maxIdLen = id.len().max(info.maxIdLen);
@@ -628,6 +793,10 @@ impl<'a> CDisplaySeqalign<'a> {
     fn x_display_row_data(&self, av: &CAlnVec, aln_ro_info: &mut SAlnRowInfo, out: &CNcbiOstream) -> Result<(), CException> {
         let aln_stop = av.get_aln_stop() as i32;
         let mut prev_stop = vec![0; aln_ro_info.rowNum as usize];
+        // only for untranslated alignment
+        let untranslated_merge = self.opt(Self::eMergeAlign) && av.get_width(0) != 3 && av.get_width(1) != 3;
+        aln_ro_info.show_align_stats = self.opt(Self::eShowAlignStatsForMultiAlignView) && untranslated_merge;
+        aln_ro_info.show_seq_property_label = self.opt(Self::eShowSequencePropertyLabel) && untranslated_merge;
         // output rows
         let mut j = 0;
         while j <= aln_stop {
@@ -671,6 +840,16 @@ impl<'a> CDisplaySeqalign<'a> {
                     self.x_print_features(aln_ro_info, row, &mut out);
                 }
                 // x_DisplaySequenceIDForQueryAnchored, x_DisplaySequenceIDForPairwise
+                if aln_ro_info.show_seq_property_label {
+                    let label = if row > 0 { &aln_ro_info.seq_property_label[row - 1][..] } else { b"" };
+                    out.extend(label);
+                    s_add_space(&mut out, aln_ro_info.max_seq_property_label - label.len() + k_SequencePropertyLabelMargin);
+                }
+                if aln_ro_info.show_align_stats {
+                    let stats = if row > 0 { &aln_ro_info.align_stats[row - 1][..] } else { b"" };
+                    out.extend(stats);
+                    s_add_space(&mut out, aln_ro_info.max_align_stats_len - stats.len() + k_AlignStatsMargin);
+                }
                 out.extend(&aln_ro_info.seqidArray[row]);
                 self.x_display_sequence_line(av, aln_ro_info, row, prev_stop[row], &mut out)?;
                 // display inserts for anchored type
@@ -737,7 +916,7 @@ impl<'a> CDisplaySeqalign<'a> {
             j + self.m_LineLen as i32,
         )?;
         let insert_pos_string = self.x_fill_inserts(av, row as i32, &cur_range, j, &mut inserts, &insert_list)?;
-        let base_margin = aln_ro_info.maxIdLen + k_IdStartMargin + aln_ro_info.maxStartLen + k_StartSequenceMargin;
+        let base_margin = aln_ro_info.maxIdLen + k_IdStartMargin + aln_ro_info.maxStartLen + k_StartSequenceMargin + aln_ro_info.extra_columns();
         for (i, iter) in inserts.iter().enumerate() {
             if i == 0 {
                 s_add_space(out, base_margin);
@@ -1306,21 +1485,21 @@ impl<'a> CDisplaySeqalign<'a> {
             match &iter.segs {
                 CSeq_align_C_Segs::e_Std(std) if std.len() > 1 => {
                     for iter_stdseg in std {
-                        aln_set_ref.push(CSeq_align {
+                        aln_set_ref.push(Arc::new(CSeq_align {
                             score: iter_stdseg.scores.clone(),
                             segs: CSeq_align_C_Segs::e_Std(vec![iter_stdseg.clone()]),
                             ..Default::default()
-                        });
+                        }));
                     }
                 }
                 CSeq_align_C_Segs::e_Dendiag(dendiag) if dendiag.len() > 1 => {
                     for iter_dendiag in dendiag {
-                        aln_set_ref.push(CSeq_align {
+                        aln_set_ref.push(Arc::new(CSeq_align {
                             type_: iter.type_,
                             score: iter_dendiag.scores.clone(),
                             segs: CSeq_align_C_Segs::e_Dendiag(vec![iter_dendiag.clone()]),
                             ..Default::default()
-                        });
+                        }));
                     }
                 }
                 _ => aln_set_ref.push(iter.clone()), // Denseg, doing nothing.
@@ -1447,6 +1626,101 @@ impl<'a> CDisplaySeqalign<'a> {
             }
         }
         Ok(retval)
+    }
+
+    /// Translations of the first two rows, aligned to the second base of each codon
+    fn x_add_translation_for_local_seq(&self, av: &CAlnVec, retval: &mut [Vec<SAlnFeatureInfo>], sequence: &[string]) -> Result<(), CException> {
+        if !(av.is_positive_strand(0) && av.is_positive_strand(1)) {
+            return Ok(());
+        }
+        // find the first aln pos that both seq has no gaps for 3 consecutive pos.
+        let mut non_gap_aln_pos = 0;
+        let gap_char = av.get_gap_char(0)?;
+        let mut num_consecutive = 0;
+        for i in 0..sequence[0].len() {
+            if sequence[0][i] != gap_char && sequence[1][i] != gap_char {
+                num_consecutive += 1;
+                if num_consecutive >= 3 {
+                    non_gap_aln_pos = i - 2;
+                    break;
+                }
+            } else {
+                num_consecutive = 0;
+            }
+        }
+        let aln_stop = av.get_aln_stop() as i32;
+        let mut add_row = |row: usize, frame_start: i32| -> Result<(), CException> {
+            let limit = |lim| Some(CInt_fuzz::e_Lim(lim));
+            // SetPartialStart, SetPartialStop
+            let loc = CSeq_loc::e_Int(CSeq_interval {
+                id: av.get_seq_id(row as i32).clone(),
+                from: frame_start as TSeqPos,
+                to: av.get_seq_stop(row as i32)?,
+                fuzz_from: limit(CInt_fuzz::eLim_lt),
+                fuzz_to: limit(CInt_fuzz::eLim_gt),
+                ..Default::default()
+            });
+            let mut translation = string::new();
+            CSeqTranslator::translate_loc(&loc, &self.m_Scope, &mut translation, None, true, false, None)?;
+            let first_encoding_base = av.get_aln_pos_from_seq_pos(row as i32, frame_start as TSeqPos, eNone, true)?;
+            let feat = s_get_final_translated_string(first_encoding_base, aln_stop + 1, &translation, &sequence[row], gap_char);
+            retval[row].push(SAlnFeatureInfo { feature_id: b" ".to_vec(), feature_string: feat, aln_range: TSignedRange::new(0, aln_stop) });
+            Ok(())
+        };
+        // master
+        let master_pos = av.get_seq_pos_from_aln_pos(0, non_gap_aln_pos as TSeqPos, eNone, true)?;
+        let master_frame_extra = master_pos % 3;
+        let master_frame_start = master_pos + (3 - (master_frame_extra - self.m_TranslatedFrameForLocalSeq as i32)) % 3;
+        add_row(0, master_frame_start)?;
+        // subject
+        add_row(1, av.get_seq_pos_from_seq_pos(1, 0, master_frame_start as TSeqPos, eNone, true)?)
+    }
+
+    /// The line with the domains above the master
+    fn x_get_domain_info(&self, av: &CAlnVec, aln_stop: i32, retval: &mut [Vec<SAlnFeatureInfo>]) -> Result<(), CException> {
+        let domains = self.m_DomainInfo.unwrap_or_default();
+        if domains.is_empty() {
+            return Ok(());
+        }
+        let aln_pos = |row, pos: i32| av.get_aln_pos_from_seq_pos(row, pos as TSeqPos, eNone, true);
+        let mut final_domain = vec![b' '; (aln_stop + 1) as usize];
+        let mut last_aln_to = aln_stop;
+        for iter in domains {
+            // only show domain on positive strand
+            if !iter.seqloc.id.r#match(av.get_seq_id(0)) || !av.is_positive_strand(0) {
+                continue;
+            }
+            let seq_stop = av.get_seq_stop(0)? as i32;
+            let actual_seq_start = (av.get_seq_start(0)? as i32).max(iter.seqloc.from as i32);
+            let actual_seq_stop = seq_stop.min(iter.seqloc.to as i32);
+            let mut aln_from = aln_pos(0, actual_seq_start)?;
+            // check if there is gap between this and last seq position on master
+            if actual_seq_start > 0 && iter.is_subject_start_valid && aln_from - aln_pos(0, actual_seq_start - 1)? > 1 {
+                // if so then use subject seq to get domain boundary
+                let subj_aln_from = aln_pos(1, iter.subject_seqloc.from as i32)?;
+                if subj_aln_from >= 0 {
+                    aln_from = subj_aln_from;
+                }
+            }
+            let mut aln_to = aln_pos(0, actual_seq_stop)?;
+            // check if there is gap between this and next seq position on master
+            if actual_seq_stop < seq_stop && iter.is_subject_stop_valid && aln_pos(0, actual_seq_stop + 1)? - aln_to > 1 {
+                // if so then use subject seq to get domain boundary
+                let subj_aln_to = aln_pos(1, iter.subject_seqloc.to as i32)?;
+                if subj_aln_to >= 0 {
+                    aln_to = subj_aln_to;
+                }
+            }
+            let actual_aln_from = aln_from.min(last_aln_to + 1);
+            if actual_aln_from > aln_to {
+                // domain is not correct, no showing
+                return Ok(());
+            }
+            s_make_domain_string(actual_aln_from, aln_to, &iter.domain_name, &mut final_domain);
+            last_aln_to = aln_to;
+        }
+        retval[0].push(SAlnFeatureInfo { feature_id: b" ".to_vec(), feature_string: final_domain, aln_range: TSignedRange::new(0, aln_stop) });
+        Ok(())
     }
 
     /// The name of a row

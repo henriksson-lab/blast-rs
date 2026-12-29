@@ -1,6 +1,6 @@
 # Port status and rules
 
-Verbatim port of the NCBI BLAST+ 2.17.0 C core. One C file = one Rust file at the
+Verbatim port of NCBI BLAST+ 2.17.0. One C file = one Rust file at the
 same path (`x.h` + `x.c` -> `x.rs`), one C function = one Rust function.
 
 - Functions, fields, variables: `snake_case`, by `ident()` in `tools/cmodel.py`.
@@ -10,6 +10,8 @@ same path (`x.h` + `x.c` -> `x.rs`), one C function = one Rust function.
 - In hot loops, `int` counters and index sums use `unchecked_add` and friends. C's
   overflow is undefined, which lets clang keep counters in 64-bit registers; plain
   Rust `+` cost 9% in the first scanner. Debug builds still trap overflow.
+- Hot loops that differ from the text of the C, for speed, with the same results: `greedy_align.rs`, `blast_aascan.rs` (compressed
+  scan), `link_hsps.rs`. Found with `tools/programs/profile.py` and measured in cycles with `speed.py`.
 - No fused multiply-add: the oracle is built with `-ffp-contract=off`, which is what NCBI's
   baseline x86-64 builds compute. NCBI's own arm64 build may fuse, and differ in last digits.
 - A `goto` into an unrolled loop becomes a partial first pass plus the full loop,
@@ -24,10 +26,11 @@ one test. Checked on macOS arm64 only. Not covered: OpenMP threads (off, as in N
 the branches (`tools/coverage.sh`). `tools/uncovered.py` lists the rest: error exits,
 rare mapper cases, and code that no option reaches. That code was only read.
 
-The C++ side: all modules of the list below are ported, with 25 programs: blastp, blastn, blastx, tblastn, tblastx, psiblast,
+The C++ side: all modules of the list below are ported, with 27 programs: blastp, blastn, blastx, tblastn, tblastx, psiblast,
 deltablast, rpsblast, rpstblastn, seedtop, blast_formatter, makeblastdb, makembindex, makeprofiledb, blastdbcmd, blastdbcheck,
 blastdb_aliastool, convert2blastmask, dustmasker, segmasker, windowmasker, and four that NCBI builds but doesn't release:
-blastdb_convert, blastdb_path, blastdbcp, makeclusterdb.
+blastdb_convert, blastdb_path, blastdbcp, makeclusterdb. And igblastn and igblastp of IgBLAST 1.22.0. NCBI has one file for each program; here they are
+subcommands of one, `blast-rs`, which is built only with the feature `cli`, as the crate is a library first.
 
 | Module | Compared by |
 |---|---|
@@ -41,9 +44,10 @@ blastdb_convert, blastdb_path, blastdbcp, makeclusterdb.
 | `objtools/blast/seqdb_writer` | `makeblastdb` and the other programs that write databases, byte by byte |
 | `objtools/blast/blastdb_format`, `objtools/seqmasks_io` | `blastdbcmd`, the masking programs |
 | `algo/winmask`, `algo/dustmask`, `algo/segmask` | the masking programs |
+| `algo/blast/igblast`, `app/igblast` | `tools/programs/igblast`: 417 command lines |
 | `algo/blast/proteinkmer` | test `proteinkmer`, NCBI's unit tests |
 
-Not in it: Magic-BLAST, IgBLAST, SRA and VDB, searches at NCBI (`-remote`), and loading sequences from GenBank. Where a
+Not in it: Magic-BLAST, SRA and VDB, searches at NCBI (`-remote`), and loading sequences from GenBank. Where a
 program can reach something left out, it says so in an error. The head of each file lists what its original has beyond it. The larger
 gaps: PSSMs, search strategies and archives in XML, `[name=value]` in the deflines of alignment files, windowmasker counts with
 `-infmt seqids`. The programs send no usage report to NCBI.
@@ -61,7 +65,11 @@ Conventions beyond the general ones:
 
 Output that differs from NCBI's released programs, on purpose or by accepted choice:
 - The last digit of some E-values and real numbers in ASN.1: NCBI's Mac programs are compiled with fused multiply-add. Against
-  our own build of the same source without it there is no difference.
+  our own build of the same source without it there is no difference. If two hits tie but for that digit, their order can change too.
+- IgBLAST: NCBI builds 1.22.0 on a toolkit older than that of BLAST+ 2.17.0, and the port follows 2.17.0. In 2,000 queries the only
+  column that differs is `complete_vdj` of the AIRR format (78 times): 2.17.0 also accepts a J gene without its last base if the query goes on.
+  Against IgBLAST 1.22.0's program linked with the library of 2.17.0 the reports are the same. After an exception in the
+  formatter the original crashes (SIGSEGV), and so does ours. HTML, which no option of the programs offers, is an error.
 - `-version` has no build date. Exception texts have the Rust file and line, no function name, and no trace of the ASN.1 parser.
 - `deltablast -query_loc` that doesn't start at 1, `blastdbcmd -ipg` without such an index, and `blastdbcmd -range ""` give an error
   (see the faults below).
@@ -116,6 +124,10 @@ above 127 in all formats, most branches of `seqtitle.rs`.
   command lines of all programs, each run with NCBI's program and ours; exit code, output, messages and all written files must be
   equal. NCBI's released programs belong in `WORK/ncbi-bin`; they and our build of NCBI's source are both used. `blast_formatter`
   runs without network, as NCBI's would ask GenBank.
+- `tools/programs/igblast/setup.sh WORK`, then `cases.py` and `compare.py WORK CASES`: the same for IgBLAST.
+- `tools/programs/links.sh DIR`: makes `blastp` etc. next to `blast-rs`, for tools that expect NCBI's file names.
+- `tools/programs/speed.py WORK REPO`: cycles of the programs, ours and NCBI's. `builds.py` compares builds of ours, `profile.py`
+  shows where the time goes.
 - `tools/programs/search/damage.py`: cuts or changes archives, PSSMs and search strategies at random, and compares again.
 - `tools/coverage.sh`, then `python3 tools/uncovered.py [function]`: C lines the tests miss.
 - `cargo bench --bench searches`: whole searches, Rust against C.
@@ -190,6 +202,11 @@ Small made-up data sets. The same searches without the option named here run cle
 - `windowmasker -mk_counts -sformat binary` to standard output starts with 4 bytes too many, and windowmasker can't read the file. With
   `-out` it can. Also the options `-t_low_pct` etc. are ignored without `-out`. The same in the port.
 
+- `igblastn -query_loc 20-250` (IgBLAST 1.22.0): "Attempt to access NULL pointer", results for 68 of 150 queries, and exit code 0. Without it all
+  150. Cause not traced. The same in the port.
+- `igblastn -outfmt 19 -num_alignments_V 0`: the same message, or none, and a crash. Clean with `-outfmt 7`, or with 1 alignment. The port also ends
+  with a crash or a panic.
+
 ### Invalid input, reproduced with the released programs
 - `makeblastdb` with an ASN.1 file whose `.gz` is cut off: a warning, no database, exit code 0. The same in the port.
 - `blastdbcmd -range ""`, `windowmasker -ids` with a line that is a bare `|`, `windowmasker -mk_counts -smem 0`: crash.
@@ -243,7 +260,8 @@ The random tests leave these out.
 - ASN.1 types: `tools/gen_asn.py` does what NCBI's datatool does, from the same `.asn` and `.def` files. It writes calls
   of the macros in `src/serial/macros.rs`, which make each type with its reader and writer. Optional members and members
   with a default are `Option` (`get_x()` gives the default); a CHOICE is an enum with NCBI's variant names, and
-  `X_E_Choice` is its variant without the value. Values are owned, where the original shares them through `CRef`.
+  `X_E_Choice` is its variant without the value. Values are owned, where the original shares them through `CRef`; the exceptions, for speed, are
+  `SHARED` (`Arc`) and `BOXED` in `gen_asn.py`.
 - What BLAST never calls in a toolkit file is left out, and the head of the Rust file says so.
 - `long double` is `f64`, as on Apple arm64. On x86 the original has 80 bits, so text of real numbers in ASN.1 can differ
   there in the 15th digit.

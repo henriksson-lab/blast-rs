@@ -1,29 +1,29 @@
 //! app/dustmasker/main and dust_mask_app: `dustmasker` masks low complexity regions by the symmetric DUST algorithm.
 #![allow(non_camel_case_types, non_snake_case, non_upper_case_globals)]
-use blast_rs::NCBI_THROW;
-use blast_rs::algo::dustmask::symdust::CSymDustMasker;
-use blast_rs::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
-use blast_rs::corelib::ncbiargs::EType::*;
-use blast_rs::corelib::ncbiargs::*;
-use blast_rs::corelib::ncbiexpt::CException;
-use blast_rs::corelib::ncbistre::CNcbiOstream;
-use blast_rs::corelib::string;
-use blast_rs::objects::*;
-use blast_rs::objmgr::bioseq_handle::EVectorCoding;
-use blast_rs::objmgr::object_manager::CObjectManager;
-use blast_rs::objmgr::scope::CScope;
-use blast_rs::objmgr::seq_vector::CSeqVector;
-use blast_rs::objtools::seqmasks_io::mask_bdb_reader::CMaskBDBReader;
-use blast_rs::objtools::seqmasks_io::mask_cmdline_args::*;
-use blast_rs::objtools::seqmasks_io::mask_fasta_reader::CMaskFastaReader;
-use blast_rs::objtools::seqmasks_io::mask_reader::CMaskReader;
-use blast_rs::objtools::seqmasks_io::mask_writer::{CMaskWriter, TMaskList, TMaskedInterval};
-use blast_rs::objtools::seqmasks_io::mask_writer_blastdb_maskinfo::{CMaskWriterBlastDbMaskInfo, build_algorithm_parameters_string};
-use blast_rs::objtools::seqmasks_io::mask_writer_fasta::CMaskWriterFasta;
-use blast_rs::objtools::seqmasks_io::mask_writer_int::CMaskWriterInt;
-use blast_rs::objtools::seqmasks_io::mask_writer_seqloc::CMaskWriterSeqLoc;
-use blast_rs::objtools::seqmasks_io::mask_writer_tab::CMaskWriterTabular;
-use blast_rs::serial::CUnassignedMember;
+use crate::NCBI_THROW;
+use crate::algo::dustmask::symdust::CSymDustMasker;
+use crate::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
+use crate::corelib::ncbiargs::EType::*;
+use crate::corelib::ncbiargs::*;
+use crate::corelib::ncbiexpt::CException;
+use crate::corelib::ncbistre::CNcbiOstream;
+use crate::corelib::string;
+use crate::objects::*;
+use crate::objmgr::bioseq_handle::EVectorCoding;
+use crate::objmgr::object_manager::CObjectManager;
+use crate::objmgr::scope::CScope;
+use crate::objmgr::seq_vector::CSeqVector;
+use crate::objtools::seqmasks_io::mask_bdb_reader::CMaskBDBReader;
+use crate::objtools::seqmasks_io::mask_cmdline_args::*;
+use crate::objtools::seqmasks_io::mask_fasta_reader::CMaskFastaReader;
+use crate::objtools::seqmasks_io::mask_reader::CMaskReader;
+use crate::objtools::seqmasks_io::mask_writer::{CMaskWriter, TMaskList, TMaskedInterval};
+use crate::objtools::seqmasks_io::mask_writer_blastdb_maskinfo::{CMaskWriterBlastDbMaskInfo, build_algorithm_parameters_string};
+use crate::objtools::seqmasks_io::mask_writer_fasta::CMaskWriterFasta;
+use crate::objtools::seqmasks_io::mask_writer_int::CMaskWriterInt;
+use crate::objtools::seqmasks_io::mask_writer_seqloc::CMaskWriterSeqLoc;
+use crate::objtools::seqmasks_io::mask_writer_tab::CMaskWriterTabular;
+use crate::serial::CUnassignedMember;
 use std::sync::Arc;
 
 const USAGE_LINE: &str = "Low complexity region masker based on Symmetric DUST algorithm";
@@ -231,7 +231,8 @@ impl CNcbiApplication for CDustMaskApplication {
     }
 }
 
-fn main() {
+/// Runs the program with the arguments of the process
+pub fn main() {
     let status = app_main(&mut CDustMaskApplication);
     CNcbiOstream::cout().flush();
     std::process::exit(status);

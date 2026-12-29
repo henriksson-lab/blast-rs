@@ -378,16 +378,16 @@ fn seq_loc(r: &mut Rng, depth: usize) -> CSeq_loc {
         1 => CSeq_loc::e_Empty(id(r)),
         2 => CSeq_loc::e_Whole(id(r)),
         3 => CSeq_loc::e_Int(CSeq_interval { from: r.below(50) as u32, to: r.below(100) as u32, strand: strand(r), id: id(r), ..Default::default() }),
-        4 => CSeq_loc::e_Pnt(point(r)),
+        4 => CSeq_loc::e_Pnt(point(r).into()),
         5 => CSeq_loc::e_Packed_int(CPacked_seqint(
             (0..r.below(5))
                 .map(|_| CSeq_interval { from: r.below(50) as u32, to: r.below(100) as u32, strand: if r.below(8) == 0 { strand(r) } else { one }, id: id(r), ..Default::default() })
                 .collect(),
         )),
-        6 => CSeq_loc::e_Packed_pnt(CPacked_seqpnt { strand: strand(r), id: id(r), points: (0..r.below(4)).map(|_| r.below(99) as u32).collect(), ..Default::default() }),
+        6 => CSeq_loc::e_Packed_pnt(Box::new(CPacked_seqpnt { strand: strand(r), id: id(r), points: (0..r.below(4)).map(|_| r.below(99) as u32).collect(), ..Default::default() })),
         7 | 8 => CSeq_loc::e_Mix(CSeq_loc_mix((0..1 + r.below(4)).map(|_| seq_loc(r, depth + 1)).collect())),
         9 => CSeq_loc::e_Equiv(CSeq_loc_equiv((0..r.below(3)).map(|_| seq_loc(r, depth + 1)).collect())),
-        _ => CSeq_loc::e_Bond(CSeq_bond { a: point(r), b: (r.below(3) > 0).then(|| point(r)) }),
+        _ => CSeq_loc::e_Bond(Box::new(CSeq_bond { a: point(r), b: (r.below(3) > 0).then(|| point(r)) })),
     }
 }
 

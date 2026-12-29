@@ -1,43 +1,43 @@
 //! app/blast/rpstblastn_app: RPSTBLASTN command line application
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
-use blast_rs::STR;
-use blast_rs::algo::blast::api::blast_aux::CBlastAppDiagHandler;
-use blast_rs::algo::blast::api::blast_node::CBlastMasterNode;
-use blast_rs::algo::blast::api::blast_node::CBlastNodeInputReader;
-use blast_rs::algo::blast::api::blast_node::CBlastNodeMailbox;
-use blast_rs::algo::blast::api::blast_results::CSearchResultSet;
-use blast_rs::algo::blast::api::blast_usage_report::CBlastUsageReport;
-use blast_rs::algo::blast::api::blast_usage_report::EUsageParams;
-use blast_rs::algo::blast::api::objmgr_query_data::CObjMgr_QueryFactory;
-use blast_rs::algo::blast::api::psiblast_iteration::TSeqIds;
-use blast_rs::algo::blast::api::query_data::IQueryFactory;
-use blast_rs::algo::blast::api::rpsblast_local::CLocalRPSBlast;
-use blast_rs::algo::blast::api::version::blast_version_print;
-use blast_rs::algo::blast::blastinput::blast_args::*;
-use blast_rs::algo::blast::blastinput::blast_fasta_input::CBlastFastaInputSource;
-use blast_rs::algo::blast::blastinput::blast_input::CBlastInput;
-use blast_rs::algo::blast::blastinput::blast_input::CBlastInputSourceConfig;
-use blast_rs::algo::blast::blastinput::cmdline_flags::*;
-use blast_rs::algo::blast::format::blast_format::CBlastFormat;
-use blast_rs::algo::blast::format::blast_format::SCommonArgs;
-use blast_rs::algo::blast::format::blast_format::SSearchArgs;
-use blast_rs::algo::blast::format::blast_format::kNoIteration;
-use blast_rs::app::blast::blast_app_util::*;
-use blast_rs::corelib::ncbiapp::CAppSetup;
-use blast_rs::corelib::ncbiapp::CNcbiApplication;
-use blast_rs::corelib::ncbiapp::app_main;
-use blast_rs::corelib::ncbiapp::get_arguments;
-use blast_rs::corelib::ncbiargs::CArgDescriptions;
-use blast_rs::corelib::ncbiargs::CArgs;
-use blast_rs::corelib::ncbidiag::*;
-use blast_rs::corelib::ncbidiag::set_diag_handler;
-use blast_rs::corelib::ncbiexpt::CException;
-use blast_rs::corelib::ncbistr::NStr;
-use blast_rs::corelib::string;
+use crate::STR;
+use crate::algo::blast::api::blast_aux::CBlastAppDiagHandler;
+use crate::algo::blast::api::blast_node::CBlastMasterNode;
+use crate::algo::blast::api::blast_node::CBlastNodeInputReader;
+use crate::algo::blast::api::blast_node::CBlastNodeMailbox;
+use crate::algo::blast::api::blast_results::CSearchResultSet;
+use crate::algo::blast::api::blast_usage_report::CBlastUsageReport;
+use crate::algo::blast::api::blast_usage_report::EUsageParams;
+use crate::algo::blast::api::objmgr_query_data::CObjMgr_QueryFactory;
+use crate::algo::blast::api::psiblast_iteration::TSeqIds;
+use crate::algo::blast::api::query_data::IQueryFactory;
+use crate::algo::blast::api::rpsblast_local::CLocalRPSBlast;
+use crate::algo::blast::api::version::blast_version_print;
+use crate::algo::blast::blastinput::blast_args::*;
+use crate::algo::blast::blastinput::blast_fasta_input::CBlastFastaInputSource;
+use crate::algo::blast::blastinput::blast_input::CBlastInput;
+use crate::algo::blast::blastinput::blast_input::CBlastInputSourceConfig;
+use crate::algo::blast::blastinput::cmdline_flags::*;
+use crate::algo::blast::format::blast_format::CBlastFormat;
+use crate::algo::blast::format::blast_format::SCommonArgs;
+use crate::algo::blast::format::blast_format::SSearchArgs;
+use crate::algo::blast::format::blast_format::kNoIteration;
+use crate::app::blast::blast_app_util::*;
+use crate::corelib::ncbiapp::CAppSetup;
+use crate::corelib::ncbiapp::CNcbiApplication;
+use crate::corelib::ncbiapp::app_main;
+use crate::corelib::ncbiapp::get_arguments;
+use crate::corelib::ncbiargs::CArgDescriptions;
+use crate::corelib::ncbiargs::CArgs;
+use crate::corelib::ncbidiag::*;
+use crate::corelib::ncbidiag::set_diag_handler;
+use crate::corelib::ncbiexpt::CException;
+use crate::corelib::ncbistr::NStr;
+use crate::corelib::string;
 use std::sync::Arc;
 use std::time::Instant;
-use blast_rs::algo::blast::blastinput::rpstblastn_args::CRPSTBlastnAppArgs;
-use blast_rs::app::blast::rpstblastn_node::CRPSTBlastnNode;
+use crate::algo::blast::blastinput::rpstblastn_args::CRPSTBlastnAppArgs;
+use crate::app::blast::rpstblastn_node::CRPSTBlastnNode;
 
 #[allow(non_camel_case_types)]
 struct CRPSTBlastnApp {
@@ -132,6 +132,7 @@ impl CRPSTBlastnApp {
                 is_indexed: false,
                 domain_db_adapter: None,
                 subject_tag: &subject_file,
+                ig_opts: None,
             };
             let mut formatter = CBlastFormat::new(common, &db_adapter, search)?;
 
@@ -299,7 +300,8 @@ impl CNcbiApplication for CRPSTBlastnApp {
     }
 }
 
-fn main() {
+/// Runs the program with the arguments of the process
+pub fn main() {
     // the application is dropped before the exit
     let status = {
         let mut app = CRPSTBlastnApp::new().expect("the application");

@@ -1,8 +1,8 @@
 //! algo/blast/blastinput/blast_args: interface for converting blast-related command line arguments into blast options.
 //!
 //! The classes for Magic-BLAST (`CMappingArgs`, `CMapperQueryOptionsArgs`, `CMapperFormattingArgs`, compressed files)
-//! and IgBLAST (`CIgBlastArgs`) wait for the rest of those programs. Left out: `CDebugArgs` has no options, as in
-//! NCBI's release builds; SRA accessions.
+//! wait for the rest of that program. Left out: `CDebugArgs` has no options, as in NCBI's release builds; reading
+//! SRA accessions, `igblastn` has the option but the program reports an error for it.
 use super::blast_input::CInputException;
 use super::blast_input_aux::*;
 use super::cmdline_flags::*;
@@ -10,6 +10,7 @@ use crate::algo::blast::api::blast_options::{CBlastOptions, EAPILocality};
 use crate::algo::blast::api::blast_options_handle::{CBlastOptionsFactory, CBlastOptionsHandle};
 use crate::algo::blast::api::blast_aux::{CPSIBlastOptions, CPSIDiagnosticsRequest};
 use crate::algo::blast::api::blast_types::*;
+use crate::algo::blast::api::local_db_adapter::CLocalDbAdapter;
 use crate::algo::blast::api::msa_pssm_input::CPsiBlastInputClustalW;
 use crate::algo::blast::api::objmgr_query_data::CObjMgr_QueryFactory;
 use crate::algo::blast::api::pssm_engine::CPssmEngine;
@@ -24,20 +25,26 @@ use crate::algo::blast::core::blast_program::*;
 use crate::algo::blast::core::blast_psi::psi_diagnostics_request_new_ex;
 use crate::algo::blast::core::blast_stat::blast_get_protein_gap_existence_extend_params;
 use crate::algo::blast::core::hspfilter_besthit::*;
+use crate::algo::blast::igblast::igblast::CIgBlastOptions;
 use crate::algo::winmask::seq_masker_istat_factory::{CSeqMaskerIstatFactory, EStatType};
+use crate::corelib::ncbiapp::CNcbiApplicationAPI;
+use crate::corelib::ncbi_param::get_env;
 use crate::corelib::ncbiargs::{EDependency::*, EType::*, *};
 use crate::corelib::ncbidiag::{eDiag_Warning, err_post};
 use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbifile::{CTmpFile, EIfExists};
+use crate::corelib::ncbifile::{CDir, CDirEntry, CFile, CTmpFile, EIfExists, eFollowLinks};
 use crate::corelib::ncbistr::{CStringException, NStr};
 use crate::corelib::ncbistre::{CNcbiIstream, CNcbiIstreamRef, CNcbiOstream, ncbi_getline};
 use crate::corelib::string;
 use crate::objects::*;
+use crate::objmgr::object_manager::{CObjectManager, EIsDefault};
 use crate::objmgr::scope::CScope;
 use crate::objtools::align_format::format_flags::*;
 use crate::objtools::blast::seqdb_reader::itax4blast::ITaxonomy4Blast;
 use crate::objtools::blast::seqdb_reader::seqdbcommon::{CSeqDBFileGiList, CSeqDBGiList, EIdType, seq_db_resolve_db_path};
 use crate::objtools::blast::seqdb_reader::tax4blastsqlite::CTaxonomy4BlastSQLite;
+use crate::objtools::blast::seqdb_reader::seqdb::CSeqDB;
+use crate::objtools::data_loaders::blastdb::bdbloader::CBlastDbDataLoader;
 use crate::serial::objistrasn::CObjectIStreamAsn;
 use crate::serial::objistrasnb::{CObjectIStreamAsnBinary, eFNP_Default};
 use crate::util::format_guess::{CFormatGuess, EFormat};
@@ -101,6 +108,8 @@ pub struct CStdCmdLineArgs {
     m_QueryTmpInputFile: Option<CTmpFile>,
     /// Application's output stream
     m_OutputStream: Option<CNcbiOstream>,
+    /// If true, option to specify SRA runs will be presented as possible query input
+    m_SRAaccessionEnabled: bool,
 }
 
 impl CStdCmdLineArgs {
@@ -120,6 +129,11 @@ impl CStdCmdLineArgs {
         self.m_QueryTmpInputFile = Some(input_file);
         Ok(())
     }
+
+    /// Enables SRA accessions as the queries.
+    pub fn set_sra_accession_enabled(&mut self, enabled: bool) {
+        self.m_SRAaccessionEnabled = enabled;
+    }
 }
 
 impl IBlastCmdLineArgs for CStdCmdLineArgs {
@@ -128,6 +142,11 @@ impl IBlastCmdLineArgs for CStdCmdLineArgs {
 
         // query filename
         arg_desc.add_default_key(kArgQuery, "input_file", "Input file name", eInputFile, kDfltArgQuery)?;
+        // for now it's either -query or -sra
+        if self.m_SRAaccessionEnabled {
+            arg_desc.add_optional_key(kArgSraAccession, "accession", "Comma-separated SRA accessions", eString)?;
+            arg_desc.set_dependency(kArgSraAccession, eExcludes, kArgQuery);
+        }
 
         arg_desc.set_current_group("General search options");
 
@@ -1518,6 +1537,281 @@ impl IBlastCmdLineArgs for CDeltaBlastArgs {
         if args.exist(kArgShowDomainHits) {
             self.m_ShowDomainHits = is(args, kArgShowDomainHits)?;
         }
+        Ok(())
+    }
+}
+
+/// Argument class to collect options specific to igBLAST
+pub struct CIgBlastArgs {
+    /// Is this a protein search?
+    m_IsProtein: bool,
+    /// Igblast options to fill
+    m_IgOptions: Option<Rc<CIgBlastOptions>>,
+    /// scope to get sequences
+    m_Scope: Option<CScope>,
+}
+
+impl CIgBlastArgs {
+    pub fn new(is_protein: bool) -> Self {
+        CIgBlastArgs { m_IsProtein: is_protein, m_IgOptions: None, m_Scope: None }
+    }
+
+    pub fn get_ig_blast_options(&self) -> Option<Rc<CIgBlastOptions>> {
+        self.m_IgOptions.clone()
+    }
+
+    pub fn add_ig_sequence_scope(&self, scope: &CScope) {
+        if let Some(m_Scope) = &self.m_Scope {
+            // Add the scope with a lower priority to avoid conflicts
+            scope.add_scope(m_Scope, CBlastDatabaseArgs::kSubjectsDataLoaderPriority);
+        }
+    }
+}
+
+fn s_register_om_data_loader(db_handle: Arc<CSeqDB>) -> Result<string, CException> {
+    // the blast formatter requires that the database coexist in the same scope with the query sequences
+    let om = CObjectManager::get_instance();
+    CBlastDbDataLoader::register_in_object_manager_db(om, db_handle.clone(), true, EIsDefault::eDefault, CBlastDatabaseArgs::kSubjectsDataLoaderPriority)?;
+    CBlastDbDataLoader::get_loader_name_from_db(&db_handle)
+}
+
+impl IBlastCmdLineArgs for CIgBlastArgs {
+    fn set_argument_descriptions(&self, arg_desc: &mut CArgDescriptions) -> Result<(), CException> {
+        arg_desc.set_current_group("Ig-BLAST options");
+        const suffix: [&str; 3] = ["V", "D", "J"];
+        const df_num_align: [i32; 3] = [3, 3, 3];
+        let num_genes = if self.m_IsProtein { 1 } else { 3 };
+
+        for gene in 0..num_genes {
+            // Subject sequence input: TODO disabled for now, in the original too
+            // Germline database file name
+            let arg_db = STR!(kArgGLDatabase, suffix[gene]);
+            arg_desc.add_optional_key(&arg_db, "germline_database_name", "Germline database name", eString)?;
+            // Number of alignments to show
+            let arg_na = STR!(kArgGLNumAlign, suffix[gene]);
+            arg_desc.add_default_key(&arg_na, "int_value", "Number of Germline sequences to show alignments for", eInteger, df_num_align[gene].to_string())?;
+            // Seqidlist
+            arg_desc.add_optional_key(STR!(arg_db, "_seqidlist"), "filename", "Restrict search of germline database to list of SeqIds's", eString)?;
+        }
+
+        if !self.m_IsProtein {
+            arg_desc.add_default_key(kArgCRegionNumAlign, "int_value", "Number of Germline sequences to show alignments for", eInteger, "2")?;
+            arg_desc.add_optional_key(kArgCRegionDatabase, "constant_region_database_name", "C region database name", eString)?;
+            arg_desc.add_optional_key(kArgCustomInternalData, "filename", "custom internal data file for V region annotation", eString)?;
+            arg_desc.add_optional_key(kArgDFrameDefinitionFile, "filename", "D gene frame definition file", eString)?;
+            arg_desc.add_optional_key(
+                kArgGLChainType,
+                "filename",
+                "File containing the coding frame start positions for sequences in germline J database",
+                eString,
+            )?;
+
+            arg_desc.add_optional_key(kArgMinDMatch, "min_D_match", "Required minimal consecutive nucleotide base matches for D genes ", eInteger)?;
+            arg_desc.set_constraint(kArgMinDMatch, CArgAllowValuesGreaterThanOrEqual::new(5))?;
+
+            arg_desc.add_default_key(kArgVPenalty, "V_penalty", "Penalty for a nucleotide mismatch in V gene", eInteger, "-1")?;
+            arg_desc.set_constraint(kArgVPenalty, CArgAllowValuesBetween::new(-4, 0, false))?;
+
+            arg_desc.add_default_key(kArgDPenalty, "D_penalty", "Penalty for a nucleotide mismatch in D gene", eInteger, "-2")?;
+            arg_desc.set_constraint(kArgDPenalty, CArgAllowValuesBetween::new(-5, 0, false))?;
+
+            arg_desc.add_default_key(kArgJPenalty, "J_penalty", "Penalty for a nucleotide mismatch in J gene", eInteger, "-2")?;
+            arg_desc.set_constraint(kArgJPenalty, CArgAllowValuesBetween::new(-4, 0, false))?;
+
+            arg_desc.add_default_key(kArgNumClonotype, "num_clonotype", "Number of top clonotypes to show ", eInteger, "100")?;
+            arg_desc.set_constraint(kArgNumClonotype, CArgAllowValuesGreaterThanOrEqual::new(0))?;
+
+            arg_desc.add_optional_key(kArgClonotypeFile, "clonotype_out", "Output file name for clonotype info", eOutputFile)?;
+
+            arg_desc.add_flag(
+                kArgDetectOverlap,
+                "Allow V(D)J genes to overlap.  This option is active only when D_penalty and J_penalty are set to -4 and -3, respectively",
+                true,
+            )?;
+        }
+
+        arg_desc.add_default_key(
+            kArgGLOrigin,
+            "germline_origin",
+            "The organism for your query sequence. Supported organisms include human, mouse, rat, rabbit and rhesus_monkey for Ig and human and mouse for TCR. Custom organism is also supported but you need to supply your own germline annotations (see IgBLAST web site for details)",
+            eString,
+            "human",
+        )?;
+
+        arg_desc.add_default_key(kArgGLDomainSystem, "domain_system", "Domain system to be used for segment annotation", eString, "imgt")?;
+        arg_desc.set_constraint(kArgGLDomainSystem, CArgAllow_Strings::new(&["kabat", "imgt"]))?;
+
+        arg_desc.add_default_key(kArgIgSeqType, "sequence_type", "Specify Ig or T cell receptor sequence", eString, "Ig")?;
+        arg_desc.set_constraint(kArgIgSeqType, CArgAllow_Strings::new(&["Ig", "TCR"]))?;
+
+        arg_desc.add_flag(
+            kArgGLFocusV,
+            "Should the search only be for V segment (effective only for non-germline database search using -db option)?",
+            true,
+        )?;
+
+        arg_desc.add_flag(kArgExtendAlign5end, "Extend V gene alignment at 5' end", true)?;
+
+        arg_desc.add_flag(kArgExtendAlign3end, "Extend J gene alignment at 3' end", true)?;
+
+        arg_desc.add_default_key(kArgMinVLength, "Min_V_Length", "Minimal required V gene length", eInteger, "9")?;
+        arg_desc.set_constraint(kArgMinVLength, CArgAllowValuesGreaterThanOrEqual::new(9))?;
+
+        if !self.m_IsProtein {
+            arg_desc.add_default_key(kArgMinJLength, "Min_J_Length", "Minimal required J gene length", eInteger, "0")?;
+            arg_desc.set_constraint(kArgMinJLength, CArgAllowValuesGreaterThanOrEqual::new(0))?;
+        }
+
+        if !self.m_IsProtein {
+            arg_desc.add_flag(kArgTranslate, "Show translated alignments", true)?;
+        }
+
+        arg_desc.set_current_group("");
+        Ok(())
+    }
+
+    fn extract_algorithm_options(&mut self, args: &CArgs, opts: &CBlastOptions) -> Result<(), CException> {
+        // `args.Exist(name) ? args[name] : false`, and `args.Exist(name) && args[name]`
+        let set = |name: &str| -> Result<bool, CException> { if args.exist(name) { is(args, name) } else { Ok(false) } };
+
+        let mut paths: [string; 3] = Default::default();
+        paths[0] = CDirEntry::normalize_path(&CDir::get_cwd(), eFollowLinks)?;
+        paths[1] = CDirEntry::normalize_path(&get_env(b"IGDATA"), eFollowLinks)?;
+        if let Some(app) = CNcbiApplicationAPI::instance() {
+            let registry = app.get_config();
+            paths[2] = CDirEntry::normalize_path(&registry.get(b"BLAST", b"IGDATA"), eFollowLinks)?;
+        } else if cfg!(target_os = "macos") {
+            paths[2] = b"/usr/local/ncbi/igblast/data".to_vec();
+        } else {
+            paths[2] = paths[0].clone();
+        }
+
+        let mut ig = CIgBlastOptions::default();
+
+        let mol_type = if unsafe { blast_subject_is_nucleotide(opts.get_program_type()) } != 0 { EMoleculeType::eBlastDbIsNucleotide } else { EMoleculeType::eBlastDbIsProtein };
+
+        ig.m_IsProtein = mol_type == EMoleculeType::eBlastDbIsProtein;
+        ig.m_Origin = args.get(kArgGLOrigin)?.as_string()?.clone();
+        ig.m_DomainSystem = args.get(kArgGLDomainSystem)?.as_string()?.clone();
+        ig.m_FocusV = set(kArgGLFocusV)?;
+        ig.m_ExtendAlign5end = set(kArgExtendAlign5end)?;
+        ig.m_ExtendAlign3end = set(kArgExtendAlign3end)?;
+        ig.m_DetectOverlap = set(kArgDetectOverlap)?;
+        ig.m_MinVLength = args.get(kArgMinVLength)?.as_integer()?;
+        ig.m_MinJLength = if set(kArgMinJLength)? { args.get(kArgMinJLength)?.as_integer()? } else { 0 };
+        ig.m_Translate = set(kArgTranslate)?;
+
+        if !self.m_IsProtein {
+            let aux_file = if set(kArgGLChainType)? { args.get(kArgGLChainType)?.as_string()?.clone() } else { STR!(&ig.m_Origin, "_gl.aux") };
+            ig.m_AuxFilename = aux_file.clone();
+            for path in &paths {
+                let aux_path = CDirEntry::concat_path(path, &aux_file);
+                if CFile::new(&CDirEntry::entry_path(&aux_path)).exists() {
+                    ig.m_AuxFilename = aux_path;
+                    break;
+                }
+            }
+
+            if set(kArgCustomInternalData)? {
+                ig.m_CustomInternalData = args.get(kArgCustomInternalData)?.as_string()?.clone();
+            }
+
+            if set(kArgDFrameDefinitionFile)? {
+                ig.m_DFrameFileName = args.get(kArgDFrameDefinitionFile)?.as_string()?.clone();
+            }
+        }
+
+        debug_assert!(self.m_IsProtein == ig.m_IsProtein);
+
+        let m_Scope = self.m_Scope.insert(CScope::new());
+
+        // default germline database name for annotation
+        for path in &paths {
+            let int_data = CDirEntry::concat_path(path, b"internal_data");
+            if CDir::exists(&CDirEntry::entry_path(&int_data)) {
+                ig.m_IgDataPath = int_data;
+                break;
+            }
+        }
+
+        ig.m_SequenceType = b"Ig".to_vec();
+        if set(kArgIgSeqType)? {
+            ig.m_SequenceType = args.get(kArgIgSeqType)?.as_string()?.clone();
+        }
+
+        let df_db_name = CDirEntry::concat_path(
+            &CDirEntry::concat_path(&ig.m_IgDataPath, &ig.m_Origin),
+            &STR!(&ig.m_Origin, if ig.m_SequenceType == b"TCR" { "_TR" } else { "" }, "_V"),
+        );
+        let db = CSearchDatabase::new(&df_db_name, mol_type);
+        ig.m_Db[3] = Some(Rc::new(CLocalDbAdapter::from_database(&db)));
+        if db.get_seq_db().is_err() {
+            NCBI_THROW!(CInputException, eInvalidInput, STR!("Germline annotation database ", df_db_name, " could not be found in [internal_data] directory"));
+        }
+
+        ig.m_Min_D_match = 5;
+        if set(kArgMinDMatch)? {
+            ig.m_Min_D_match = args.get(kArgMinDMatch)?.as_integer()?;
+        }
+
+        if set(kArgVPenalty)? {
+            ig.m_V_penalty = args.get(kArgVPenalty)?.as_integer()?;
+        }
+
+        if set(kArgDPenalty)? {
+            ig.m_D_penalty = args.get(kArgDPenalty)?.as_integer()?;
+        }
+
+        if set(kArgJPenalty)? {
+            ig.m_J_penalty = args.get(kArgJPenalty)?.as_integer()?;
+        }
+
+        let opts_hndl = Arc::new(CBlastOptionsFactory::create(if ig.m_IsProtein { eBlastp } else { eBlastn }, EAPILocality::eLocal)?);
+
+        const suffix: [&str; 3] = ["V", "D", "J"];
+        let num_genes = if self.m_IsProtein { 1 } else { 3 };
+        for gene in 0..num_genes {
+            let arg_sub = format!("{kArgGLSubject}{}", suffix[gene]);
+            let arg_db = format!("{kArgGLDatabase}{}", suffix[gene]);
+            let arg_na = format!("{kArgGLNumAlign}{}", suffix[gene]);
+
+            ig.m_NumAlign[gene] = args.get(&arg_na)?.as_integer()?;
+
+            if set(&arg_sub)? {
+                let subj_input_stream = args.get(&arg_sub)?.as_input_file()?;
+                let subj_range = TSeqRange::default();
+
+                let parse_deflines = if args.exist(kArgParseDeflines) { args.get(kArgParseDeflines)?.as_boolean()? } else { kDfltArgParseDeflines };
+                let use_lcase_masks = if args.exist(kArgUseLCaseMasking) { is(args, kArgUseLCaseMasking)? } else { kDfltArgUseLCaseMasking };
+                let (scope, subjects) = read_sequences_to_blast(subj_input_stream, ig.m_IsProtein, subj_range, parse_deflines, use_lcase_masks, false)?;
+                m_Scope.add_scope(&scope, CBlastDatabaseArgs::kSubjectsDataLoaderPriority);
+                let sub_seqs: Arc<dyn IQueryFactory> = Arc::new(CObjMgr_QueryFactory::from_query_vector(Arc::new(subjects))?);
+                ig.m_Db[gene] = Some(Rc::new(CLocalDbAdapter::from_subjects(Some(sub_seqs), Some(opts_hndl.clone()), false)?));
+            } else {
+                let gl_db_name = STR!(&ig.m_Origin, "_gl_", suffix[gene]);
+                let db_name = if set(&arg_db)? { args.get(&arg_db)?.as_string()?.clone() } else { gl_db_name };
+                let mut db = CSearchDatabase::new(&db_name, mol_type);
+
+                let arg_seqidlist = arg_db + "_seqidlist";
+                if set(&arg_seqidlist)? {
+                    let fn_ = unsafe { seq_db_resolve_db_path(args.get(&arg_seqidlist)?.as_string()?)? };
+                    db.set_gi_list(Some(Arc::new(CSeqDBFileGiList::new(&fn_, EIdType::eSiList)?.into())))?;
+                }
+
+                ig.m_Db[gene] = Some(Rc::new(CLocalDbAdapter::from_database(&db)));
+                m_Scope.add_data_loader(&s_register_om_data_loader(db.get_seq_db()?)?, CObjectManager::kPriority_Default)?;
+            }
+        }
+
+        if set(kArgCRegionDatabase)? {
+            ig.m_NumAlign[3] = args.get(kArgCRegionNumAlign)?.as_integer()?;
+            let db = CSearchDatabase::new(args.get(kArgCRegionDatabase)?.as_string()?, mol_type);
+            ig.m_Db[4] = Some(Rc::new(CLocalDbAdapter::from_database(&db)));
+            m_Scope.add_data_loader(&s_register_om_data_loader(db.get_seq_db()?)?, CObjectManager::kPriority_Default)?;
+        } else {
+            ig.m_Db[4] = None;
+        }
+        self.m_IgOptions = Some(Rc::new(ig));
         Ok(())
     }
 }

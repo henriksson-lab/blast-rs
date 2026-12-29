@@ -74,12 +74,12 @@ ASN_CHOICE! {
         e_Whole "whole": CSeq_id => Obj,
         e_Int "int": CSeq_interval => Obj,
         e_Packed_int "packed-int": CPacked_seqint => Obj,
-        e_Pnt "pnt": CSeq_point => Obj,
-        e_Packed_pnt "packed-pnt": CPacked_seqpnt => Obj,
+        e_Pnt "pnt": Box<CSeq_point> => Boxed<Obj>,
+        e_Packed_pnt "packed-pnt": Box<CPacked_seqpnt> => Boxed<Obj>,
         e_Mix "mix": CSeq_loc_mix => Obj,
         e_Equiv "equiv": CSeq_loc_equiv => Obj,
-        e_Bond "bond": CSeq_bond => Obj,
-        e_Feat "feat": CFeat_id => Obj,
+        e_Bond "bond": Box<CSeq_bond> => Boxed<Obj>,
+        e_Feat "feat": Box<CFeat_id> => Boxed<Obj>,
     }
 }
 

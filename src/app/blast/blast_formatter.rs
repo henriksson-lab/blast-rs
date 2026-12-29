@@ -3,41 +3,41 @@
 //! Left out: results of NCBI's servers (`-rid`), and the data loaders that get sequences from there. Both are
 //! explicit errors; the original also only writes at level Info that it has no GenBank loader.
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
-use blast_rs::NCBI_THROW;
-use blast_rs::STR;
-use blast_rs::algo::blast::api::blast_exception::CBlastException;
-use blast_rs::algo::blast::api::blast_options_handle::CBlastOptionsHandle;
-use blast_rs::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParams};
-use blast_rs::algo::blast::api::local_db_adapter::CLocalDbAdapter;
-use blast_rs::algo::blast::api::objmgr_query_data::CObjMgr_QueryFactory;
-use blast_rs::algo::blast::api::psiblast_iteration::TSeqIds;
-use blast_rs::algo::blast::api::remote_blast::{CRemoteBlast, flatten_bioseq_set, s_not_translated};
-use blast_rs::algo::blast::api::sseqloc::*;
-use blast_rs::algo::blast::api::uniform_search::*;
-use blast_rs::algo::blast::api::version::blast_version_print;
-use blast_rs::algo::blast::blastinput::blast_args::*;
-use blast_rs::algo::blast::blastinput::blast_input_aux::has_raw_sequence_data;
-use blast_rs::algo::blast::blastinput::blast_scope_src::{CBlastScopeSource, SDataLoaderConfig};
-use blast_rs::algo::blast::blastinput::cmdline_flags::*;
-use blast_rs::algo::blast::core::blast_program::*;
-use blast_rs::algo::blast::format::blast_format::{CBlastFormat, SCommonArgs, SSearchArgs, kNoIteration};
-use blast_rs::app::blast::blast_app_util::*;
-use blast_rs::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main, get_arguments};
-use blast_rs::algo::blast::blastinput::blast_input::CInputException;
-use blast_rs::corelib::ncbiargs::{EType::*, *};
-use blast_rs::corelib::ncbidiag::*;
-use blast_rs::corelib::ncbiexpt::CException;
-use blast_rs::corelib::ncbiobj::deref;
-use blast_rs::corelib::ncbiutil::find_best_choice;
-use blast_rs::corelib::string;
-use blast_rs::objects::blast::*;
-use blast_rs::objects::scoremat::*;
-use blast_rs::objects::seq::CBioseq;
-use blast_rs::objects::seqloc::*;
-use blast_rs::objects::seqset::CSeq_entry;
-use blast_rs::objmgr::object_manager::CObjectManager;
-use blast_rs::objmgr::scope::CScope;
-use blast_rs::objtools::blast::seqdb_reader::seqdbcommon::CSeqDBGiList;
+use crate::NCBI_THROW;
+use crate::STR;
+use crate::algo::blast::api::blast_exception::CBlastException;
+use crate::algo::blast::api::blast_options_handle::CBlastOptionsHandle;
+use crate::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParams};
+use crate::algo::blast::api::local_db_adapter::CLocalDbAdapter;
+use crate::algo::blast::api::objmgr_query_data::CObjMgr_QueryFactory;
+use crate::algo::blast::api::psiblast_iteration::TSeqIds;
+use crate::algo::blast::api::remote_blast::{CRemoteBlast, flatten_bioseq_set, s_not_translated};
+use crate::algo::blast::api::sseqloc::*;
+use crate::algo::blast::api::uniform_search::*;
+use crate::algo::blast::api::version::blast_version_print;
+use crate::algo::blast::blastinput::blast_args::*;
+use crate::algo::blast::blastinput::blast_input_aux::has_raw_sequence_data;
+use crate::algo::blast::blastinput::blast_scope_src::{CBlastScopeSource, SDataLoaderConfig};
+use crate::algo::blast::blastinput::cmdline_flags::*;
+use crate::algo::blast::core::blast_program::*;
+use crate::algo::blast::format::blast_format::{CBlastFormat, SCommonArgs, SSearchArgs, kNoIteration};
+use crate::app::blast::blast_app_util::*;
+use crate::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main, get_arguments};
+use crate::algo::blast::blastinput::blast_input::CInputException;
+use crate::corelib::ncbiargs::{EType::*, *};
+use crate::corelib::ncbidiag::*;
+use crate::corelib::ncbiexpt::CException;
+use crate::corelib::ncbiobj::deref;
+use crate::corelib::ncbiutil::find_best_choice;
+use crate::corelib::string;
+use crate::objects::blast::*;
+use crate::objects::scoremat::*;
+use crate::objects::seq::CBioseq;
+use crate::objects::seqloc::*;
+use crate::objects::seqset::CSeq_entry;
+use crate::objmgr::object_manager::CObjectManager;
+use crate::objmgr::scope::CScope;
+use crate::objtools::blast::seqdb_reader::seqdbcommon::CSeqDBGiList;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -262,6 +262,7 @@ impl CBlastFormatterApp {
             is_indexed: opts.get_mb_index_loaded(),
             domain_db_adapter: None,
             subject_tag: b"",
+            ig_opts: None,
         };
         let mut formatter = CBlastFormat::new(common, &db_adapter, search)?;
         formatter.set_line_length(fmt_args.get_line_length());
@@ -412,7 +413,8 @@ impl CNcbiApplication for CBlastFormatterApp {
     }
 }
 
-fn main() {
+/// Runs the program with the arguments of the process
+pub fn main() {
     // the application is dropped before the exit
     let status = {
         let mut app = CBlastFormatterApp::new().expect("the application");

@@ -1,17 +1,17 @@
 //! app/blastdb/blastdb_path: prints where a BLAST database is, or the files of its volumes.
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
-use blast_rs::algo::blast::api::version::blast_version_print;
-use blast_rs::algo::blast::blastinput::cmdline_flags::{kArgDb, kArgDbType, kArgOutput};
-use blast_rs::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
-use blast_rs::corelib::ncbiargs::EType::*;
-use blast_rs::corelib::ncbiargs::*;
-use blast_rs::corelib::ncbidiag::*;
-use blast_rs::corelib::ncbiexpt::CException;
-use blast_rs::corelib::ncbistre::CNcbiOstream;
-use blast_rs::corelib::string;
-use blast_rs::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType};
-use blast_rs::objtools::blast::seqdb_reader::seqdbcommon::seq_db_resolve_db_path_no_extension;
-use blast_rs::STR;
+use crate::algo::blast::api::version::blast_version_print;
+use crate::algo::blast::blastinput::cmdline_flags::{kArgDb, kArgDbType, kArgOutput};
+use crate::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
+use crate::corelib::ncbiargs::EType::*;
+use crate::corelib::ncbiargs::*;
+use crate::corelib::ncbidiag::*;
+use crate::corelib::ncbiexpt::CException;
+use crate::corelib::ncbistre::CNcbiOstream;
+use crate::corelib::string;
+use crate::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType};
+use crate::objtools::blast::seqdb_reader::seqdbcommon::seq_db_resolve_db_path_no_extension;
+use crate::STR;
 use std::sync::Arc;
 
 /// The application class
@@ -83,7 +83,8 @@ impl CNcbiApplication for CBlastDBCmdApp {
     }
 }
 
-fn main() {
+/// Runs the program with the arguments of the process
+pub fn main() {
     let status = app_main(&mut CBlastDBCmdApp);
     CNcbiOstream::cout().flush();
     std::process::exit(status);

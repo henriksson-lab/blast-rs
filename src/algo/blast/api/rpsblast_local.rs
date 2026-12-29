@@ -39,7 +39,7 @@ fn s_convert_concat_string_to_vector_of_string(s: &[u8], v: &mut Vec<string>) {
 }
 
 /// The end of the alignments from `it` with the same subject one after another
-fn x_next_subject(list: &[CSeq_align], mut it: usize) -> Result<usize, CException> {
+fn x_next_subject(list: &[Arc<CSeq_align>], mut it: usize) -> Result<usize, CException> {
     loop {
         let id_prev = list[it].get_seq_id(1)?;
         it += 1;
@@ -49,7 +49,7 @@ fn x_next_subject(list: &[CSeq_align], mut it: usize) -> Result<usize, CExceptio
     }
 }
 
-fn s_merge_align_set(final_list: &mut Vec<CSeq_align>, input_list: &[CSeq_align]) -> Result<(), CException> {
+fn s_merge_align_set(final_list: &mut Vec<Arc<CSeq_align>>, input_list: &[Arc<CSeq_align>]) -> Result<(), CException> {
     let mut input_it = 0;
     let mut final_it = 0;
 

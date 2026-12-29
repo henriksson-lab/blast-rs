@@ -129,6 +129,7 @@ impl CBlastnNode {
             is_indexed: opt.get_mb_index_loaded(),
             domain_db_adapter: None,
             subject_tag: &subject_file,
+            ig_opts: None,
         };
         let mut formatter = CBlastFormat::new(common, &db_adapter, search)?;
 

@@ -1,35 +1,35 @@
 //! app/blast/seedtop_app: application to find patterns in protein sequences
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
-use blast_rs::STR;
-use blast_rs::NCBI_THROW;
-use blast_rs::algo::blast::api::blast_options::EAPILocality;
-use blast_rs::algo::blast::api::blast_options_handle::*;
-use blast_rs::algo::blast::api::blast_types::*;
-use blast_rs::algo::blast::api::local_db_adapter::CLocalDbAdapter;
-use blast_rs::algo::blast::api::objmgr_query_data::CObjMgr_QueryFactory;
-use blast_rs::algo::blast::api::seedtop::CSeedTop;
-use blast_rs::algo::blast::api::uniform_search::*;
-use blast_rs::algo::blast::api::version::blast_version_print;
-use blast_rs::algo::blast::blastinput::blast_fasta_input::CBlastFastaInputSource;
-use blast_rs::algo::blast::blastinput::blast_input::*;
-use blast_rs::algo::blast::blastinput::blast_scope_src::SDataLoaderConfig;
-use blast_rs::app::blast::blast_app_util::*;
-use blast_rs::corelib::ncbiapp::CAppSetup;
-use blast_rs::corelib::ncbiapp::CNcbiApplication;
-use blast_rs::corelib::ncbiapp::app_main;
-use blast_rs::corelib::ncbiargs::*;
-use blast_rs::corelib::ncbiargs::{EDependency::*, EType::*};
-use blast_rs::corelib::ncbidiag::*;
-use blast_rs::corelib::ncbiexpt::CException;
-use blast_rs::corelib::ncbiobj::deref;
-use blast_rs::corelib::ncbistre::CNcbiIstream;
-use blast_rs::corelib::string;
-use blast_rs::objects::*;
-use blast_rs::objmgr::bioseq_handle::EVectorCoding;
-use blast_rs::objmgr::object_manager::CObjectManager;
-use blast_rs::objmgr::scope::CScope;
-use blast_rs::objmgr::util::create_defline::generate_defline;
-use blast_rs::serial::CInvalidChoiceSelection;
+use crate::STR;
+use crate::NCBI_THROW;
+use crate::algo::blast::api::blast_options::EAPILocality;
+use crate::algo::blast::api::blast_options_handle::*;
+use crate::algo::blast::api::blast_types::*;
+use crate::algo::blast::api::local_db_adapter::CLocalDbAdapter;
+use crate::algo::blast::api::objmgr_query_data::CObjMgr_QueryFactory;
+use crate::algo::blast::api::seedtop::CSeedTop;
+use crate::algo::blast::api::uniform_search::*;
+use crate::algo::blast::api::version::blast_version_print;
+use crate::algo::blast::blastinput::blast_fasta_input::CBlastFastaInputSource;
+use crate::algo::blast::blastinput::blast_input::*;
+use crate::algo::blast::blastinput::blast_scope_src::SDataLoaderConfig;
+use crate::app::blast::blast_app_util::*;
+use crate::corelib::ncbiapp::CAppSetup;
+use crate::corelib::ncbiapp::CNcbiApplication;
+use crate::corelib::ncbiapp::app_main;
+use crate::corelib::ncbiargs::*;
+use crate::corelib::ncbiargs::{EDependency::*, EType::*};
+use crate::corelib::ncbidiag::*;
+use crate::corelib::ncbiexpt::CException;
+use crate::corelib::ncbiobj::deref;
+use crate::corelib::ncbistre::CNcbiIstream;
+use crate::corelib::string;
+use crate::objects::*;
+use crate::objmgr::bioseq_handle::EVectorCoding;
+use crate::objmgr::object_manager::CObjectManager;
+use crate::objmgr::scope::CScope;
+use crate::objmgr::util::create_defline::generate_defline;
+use crate::serial::CInvalidChoiceSelection;
 use std::sync::Arc;
 
 #[derive(Default)]
@@ -194,6 +194,7 @@ impl CNcbiApplication for CSeedTopApp {
     }
 }
 
-fn main() {
+/// Runs the program with the arguments of the process
+pub fn main() {
     std::process::exit(app_main(&mut CSeedTopApp));
 }

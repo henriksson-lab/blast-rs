@@ -2,30 +2,30 @@
 //!
 //! Left out: the number of threads of `CDirTest`, which the original doesn't use either.
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
-use blast_rs::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParams};
-use blast_rs::algo::blast::api::rps_aux::*;
-use blast_rs::algo::blast::api::version::blast_version_print;
-use blast_rs::algo::blast::blastinput::blast_input_aux::CArgAllowValuesBetween;
-use blast_rs::app::blast::blast_app_util::catch_all;
-use blast_rs::corelib::ncbiapp::{CAppSetup, CNcbiApplication, CNcbiApplicationAPI, app_main};
-use blast_rs::corelib::ncbiargs::*;
-use blast_rs::corelib::ncbiargs::{EDependency::*, EType::*};
-use blast_rs::corelib::ncbidiag::*;
-use blast_rs::corelib::ncbiexpt::CException;
-use blast_rs::corelib::ncbifile::{CDirEntry, CFile, fFF_All, find_files_in_dir};
-use blast_rs::corelib::ncbiobj::deref;
-use blast_rs::corelib::ncbistr::NStr;
-use blast_rs::corelib::ncbistre::{CNcbiIstream, CNcbiOstream};
-use blast_rs::corelib::ncbitime::{CStopWatch, EStart};
-use blast_rs::corelib::string;
-use blast_rs::objmgr::object_manager::CObjectManager;
-use blast_rs::objmgr::scope::CScope;
-use blast_rs::objtools::align_format::align_format_util::CAlignFormatUtil;
-use blast_rs::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType, SSeqDBInitInfo, find_blast_dbs, parse_molecule_type_string};
-use blast_rs::objtools::blast::seqdb_reader::seqdbcommon::SSeqDBTaxInfo;
-use blast_rs::util::line_reader::{CStreamLineReader, EEOLStyle, ILineReader};
-use blast_rs::util::random_gen::CRandom;
-use blast_rs::STR;
+use crate::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParams};
+use crate::algo::blast::api::rps_aux::*;
+use crate::algo::blast::api::version::blast_version_print;
+use crate::algo::blast::blastinput::blast_input_aux::CArgAllowValuesBetween;
+use crate::app::blast::blast_app_util::catch_all;
+use crate::corelib::ncbiapp::{CAppSetup, CNcbiApplication, CNcbiApplicationAPI, app_main};
+use crate::corelib::ncbiargs::*;
+use crate::corelib::ncbiargs::{EDependency::*, EType::*};
+use crate::corelib::ncbidiag::*;
+use crate::corelib::ncbiexpt::CException;
+use crate::corelib::ncbifile::{CDirEntry, CFile, fFF_All, find_files_in_dir};
+use crate::corelib::ncbiobj::deref;
+use crate::corelib::ncbistr::NStr;
+use crate::corelib::ncbistre::{CNcbiIstream, CNcbiOstream};
+use crate::corelib::ncbitime::{CStopWatch, EStart};
+use crate::corelib::string;
+use crate::objmgr::object_manager::CObjectManager;
+use crate::objmgr::scope::CScope;
+use crate::objtools::align_format::align_format_util::CAlignFormatUtil;
+use crate::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType, SSeqDBInitInfo, find_blast_dbs, parse_molecule_type_string};
+use crate::objtools::blast::seqdb_reader::seqdbcommon::SSeqDBTaxInfo;
+use crate::util::line_reader::{CStreamLineReader, EEOLStyle, ILineReader};
+use crate::util::random_gen::CRandom;
+use crate::STR;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
@@ -1240,7 +1240,8 @@ impl CNcbiApplication for CBlastDbCheckApplication {
     }
 }
 
-fn main() {
+/// Runs the program with the arguments of the process
+pub fn main() {
     // the application is dropped before the exit
     let status = {
         let mut app = CBlastDbCheckApplication::new().expect("the application");

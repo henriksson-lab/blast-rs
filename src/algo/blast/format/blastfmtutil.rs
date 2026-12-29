@@ -2,6 +2,7 @@
 //!
 //! `CBlastFormatUtil` inherits from `CAlignFormatUtil` in the original; here callers name the class that has the function.
 //! Left out: `PrintDbInformation`, which nothing calls.
+use std::sync::Arc;
 use crate::STR;
 use crate::algo::blast::api::blast_aux::{e_program_to_e_blast_program_type, e_program_to_task_name};
 use crate::algo::blast::api::blast_results::CBlastAncillaryData;
@@ -358,7 +359,7 @@ impl CBlastFormatUtil {
         }
         CSeq_annot {
             desc: Some(CAnnot_descr(vec![CAnnotdesc::e_User(hist_align_obj), CAnnotdesc::e_User(blast_type), CAnnotdesc::e_User(blast_db_info)])),
-            data: CSeq_annot_C_Data::e_Align(alnset.0.clone()),
+            data: CSeq_annot_C_Data::e_Align(alnset.iter().map(|align| (**align).clone()).collect()),
             ..Default::default()
         }
     }
@@ -423,13 +424,13 @@ impl CBlastFormatUtil {
             if check_type & Self::eQueryCovPerSubj != 0 {
                 let master_coverage = CAlignFormatUtil::get_master_coverage(&tmp_align_set)?;
                 if master_coverage != 0 {
-                    org_align_list[left_it].set_named_score_int(b"seq_percent_coverage", percent(master_coverage));
+                    Arc::make_mut(&mut org_align_list[left_it]).set_named_score_int(b"seq_percent_coverage", percent(master_coverage));
                 }
             }
             if check_type & Self::eQueryCovPerUniqSubj != 0 {
                 let uniq_coverage = CAlignFormatUtil::get_uniq_seq_coverage(&tmp_align_set)?;
                 if uniq_coverage != 0 {
-                    org_align_list[left_it].set_named_score_int(b"uniq_seq_percent_coverage", percent(uniq_coverage));
+                    Arc::make_mut(&mut org_align_list[left_it]).set_named_score_int(b"uniq_seq_percent_coverage", percent(uniq_coverage));
                 }
             }
             left_it = right_it;

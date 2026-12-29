@@ -37,6 +37,14 @@ impl CSeq_loc_mix {
         Ok(if ext == eExtreme_Positional && self.is_reverse_strand()? { self.get_first_loc(null_seg) } else { self.get_last_loc(null_seg) })
     }
 
+    pub fn is_partial_start(&self, ext: ESeqLocExtremes) -> Result<bool, CException> {
+        if self.0.is_empty() { Ok(false) } else { deref(self.get_start_loc(ext, eNullSegSkip)?)?.is_partial_start(ext) }
+    }
+
+    pub fn is_partial_stop(&self, ext: ESeqLocExtremes) -> Result<bool, CException> {
+        if self.0.is_empty() { Ok(false) } else { deref(self.get_stop_loc(ext, eNullSegSkip)?)?.is_partial_stop(ext) }
+    }
+
     pub fn is_set_strand(&self, flag: EIsSetStrand) -> Result<bool, CException> {
         for it in &self.0 {
             let strand = it.get_strand()? != eNa_strand_unknown;

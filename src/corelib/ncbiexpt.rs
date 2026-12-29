@@ -21,6 +21,15 @@ pub struct CException {
     pub m_main_text: bool,
 }
 
+/// For users of the library: `?` in functions that return `Box<dyn Error>`
+impl std::fmt::Display for CException {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.class, String::from_utf8_lossy(&self.m_msg))
+    }
+}
+
+impl std::error::Error for CException {}
+
 impl CException {
     /// To be used ONLY as a return value; please, NEVER throw an exception with this code
     pub const eInvalid: i32 = -1;

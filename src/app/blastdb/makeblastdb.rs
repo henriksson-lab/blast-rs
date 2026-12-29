@@ -4,45 +4,45 @@
 //! that would be made from features are an error, see `objmgr/util/create_defline`. As in the original, only sequences of the
 //! first object of an ASN.1 file that has any are written.
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
-use blast_rs::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParams};
-use blast_rs::algo::blast::api::version::blast_version_print;
-use blast_rs::algo::blast::blastinput::blast_input_aux::CArgAllowValuesGreaterThanOrEqual;
-use blast_rs::algo::blast::blastinput::cmdline_flags::{kArgDbTitle, kArgDbType};
-use blast_rs::app::blast::blast_app_util::catch_all;
-use blast_rs::app::blastdb::masked_range_set::CMaskedRangeSet;
-use blast_rs::corelib::ncbiapp::{CAppSetup, CNcbiApplication, CNcbiApplicationAPI, app_main};
-use blast_rs::corelib::ncbiargs::*;
-use blast_rs::corelib::ncbiargs::{EDependency::*, EType::*};
-use blast_rs::corelib::ncbidiag::*;
-use blast_rs::corelib::ncbiexpt::CException;
-use blast_rs::corelib::ncbifile::{CDirEntry, CFile};
-use blast_rs::corelib::ncbiobj::deref;
-use blast_rs::corelib::ncbistr::NStr;
-use blast_rs::corelib::ncbistr_utf8::EEncoding;
-use blast_rs::corelib::ncbistre::{CIOException, CNcbiIstream, CNcbiIstreamRef, CNcbiOfstream, CNcbiOstream};
-use blast_rs::corelib::ncbitime::{CStopWatch, EStart};
-use blast_rs::corelib::string;
-use blast_rs::objects::blastdb::eBlast_filter_program_other;
-use blast_rs::objects::*;
-use blast_rs::objmgr::bioseq_handle::CBioseq_Handle;
-use blast_rs::objmgr::object_manager::CObjectManager;
-use blast_rs::objmgr::scope::CScope;
-use blast_rs::objmgr::util::create_defline::generate_defline;
-use blast_rs::objtools::blast::seqdb_reader::r#impl::seqdbgeneral::CSeqDB_Substring;
-use blast_rs::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType, TSequenceRanges};
-use blast_rs::objtools::blast::seqdb_reader::seqdbblob::CBlastDbBlob;
-use blast_rs::objtools::blast::seqdb_reader::seqdbcommon::*;
-use blast_rs::objtools::blast::seqdb_writer::build_db::*;
-use blast_rs::objtools::blast::seqdb_writer::multisource_util::{TIdToLeafs, TLinkoutMap};
-use blast_rs::objtools::blast::seqdb_writer::taxid_set::{CTaxIdSet, kTaxIdNotSet};
-use blast_rs::objtools::blast::seqdb_writer::writedb::{CMaskedRangesVector, CWriteDB};
-use blast_rs::serial::{CSerialException, CSerialObject};
-use blast_rs::serial::objistrasn::CObjectIStreamAsn;
-use blast_rs::serial::objistrasnb::{CObjectIStreamAsnBinary, eFNP_Default};
-use blast_rs::serial::objostrjson::CObjectOStreamJson;
-use blast_rs::util::compress::stream_util::{EMethod, decompress_istream};
-use blast_rs::util::format_guess::{CFormatGuess, EFormat};
-use blast_rs::{NCBI_THROW, STR};
+use crate::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParams};
+use crate::algo::blast::api::version::blast_version_print;
+use crate::algo::blast::blastinput::blast_input_aux::CArgAllowValuesGreaterThanOrEqual;
+use crate::algo::blast::blastinput::cmdline_flags::{kArgDbTitle, kArgDbType};
+use crate::app::blast::blast_app_util::catch_all;
+use crate::app::blastdb::masked_range_set::CMaskedRangeSet;
+use crate::corelib::ncbiapp::{CAppSetup, CNcbiApplication, CNcbiApplicationAPI, app_main};
+use crate::corelib::ncbiargs::*;
+use crate::corelib::ncbiargs::{EDependency::*, EType::*};
+use crate::corelib::ncbidiag::*;
+use crate::corelib::ncbiexpt::CException;
+use crate::corelib::ncbifile::{CDirEntry, CFile};
+use crate::corelib::ncbiobj::deref;
+use crate::corelib::ncbistr::NStr;
+use crate::corelib::ncbistr_utf8::EEncoding;
+use crate::corelib::ncbistre::{CIOException, CNcbiIstream, CNcbiIstreamRef, CNcbiOfstream, CNcbiOstream};
+use crate::corelib::ncbitime::{CStopWatch, EStart};
+use crate::corelib::string;
+use crate::objects::blastdb::eBlast_filter_program_other;
+use crate::objects::*;
+use crate::objmgr::bioseq_handle::CBioseq_Handle;
+use crate::objmgr::object_manager::CObjectManager;
+use crate::objmgr::scope::CScope;
+use crate::objmgr::util::create_defline::generate_defline;
+use crate::objtools::blast::seqdb_reader::r#impl::seqdbgeneral::CSeqDB_Substring;
+use crate::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType, TSequenceRanges};
+use crate::objtools::blast::seqdb_reader::seqdbblob::CBlastDbBlob;
+use crate::objtools::blast::seqdb_reader::seqdbcommon::*;
+use crate::objtools::blast::seqdb_writer::build_db::*;
+use crate::objtools::blast::seqdb_writer::multisource_util::{TIdToLeafs, TLinkoutMap};
+use crate::objtools::blast::seqdb_writer::taxid_set::{CTaxIdSet, kTaxIdNotSet};
+use crate::objtools::blast::seqdb_writer::writedb::{CMaskedRangesVector, CWriteDB};
+use crate::serial::{CSerialException, CSerialObject};
+use crate::serial::objistrasn::CObjectIStreamAsn;
+use crate::serial::objistrasnb::{CObjectIStreamAsnBinary, eFNP_Default};
+use crate::serial::objostrjson::CObjectOStreamJson;
+use crate::util::compress::stream_util::{EMethod, decompress_istream};
+use crate::util::format_guess::{CFormatGuess, EFormat};
+use crate::{NCBI_THROW, STR};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -1086,7 +1086,8 @@ impl CNcbiApplication for CMakeBlastDBApp {
     }
 }
 
-fn main() {
+/// Runs the program with the arguments of the process
+pub fn main() {
     // the application is dropped before the exit, and the database with it
     let status = {
         let mut app = CMakeBlastDBApp::new().expect("the application");

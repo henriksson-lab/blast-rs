@@ -1,10 +1,10 @@
 //! app/winmasker/win_mask_sdust_masker: applies the symmetric DUST algorithm to what is left between masked intervals
 //!
 //! `iupacna_to_blastna` of the original is not used there.
-use blast_rs::algo::dustmask::symdust::CSymDustMasker;
-use blast_rs::algo::winmask::seq_masker::TMaskList;
-use blast_rs::corelib::ncbiexpt::CException;
-use blast_rs::objmgr::seq_vector::CSeqVector;
+use crate::algo::dustmask::symdust::CSymDustMasker;
+use crate::algo::winmask::seq_masker::TMaskList;
+use crate::corelib::ncbiexpt::CException;
+use crate::objmgr::seq_vector::CSeqVector;
 
 pub struct CSDustMasker {
     /// Dust window

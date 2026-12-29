@@ -5,7 +5,7 @@ use crate::objects::*;
 use crate::serial::*;
 use crate::{ASN_ALIAS, ASN_CHOICE, ASN_CLASS, ASN_ENUM};
 
-ASN_ALIAS! { CSeq_align_set, "Seq-align-set" of "NCBI-Seqalign", Vec<CSeq_align> => SetOf<Obj> }
+ASN_ALIAS! { CSeq_align_set, "Seq-align-set" of "NCBI-Seqalign", Vec<std::sync::Arc<CSeq_align>> => SetOf<Shared<Obj>> }
 
 ASN_ENUM! {
     CSeq_align_EType, CSeq_align_Type_values, "", false in CSeq_align {
@@ -20,13 +20,13 @@ ASN_ENUM! {
 
 ASN_CHOICE! {
     CSeq_align_C_Segs, CSeq_align_C_Segs_E_Choice, "" {
-        e_Dendiag "dendiag": Vec<CDense_diag> => SeqOf<Obj>,
+        e_Dendiag "dendiag": Vec<std::sync::Arc<CDense_diag>> => SeqOf<Shared<Obj>>,
         e_Denseg "denseg": CDense_seg => Obj,
-        e_Std "std": Vec<CStd_seg> => SeqOf<Obj>,
-        e_Packed "packed": CPacked_seg => Obj,
+        e_Std "std": Vec<std::sync::Arc<CStd_seg>> => SeqOf<Shared<Obj>>,
+        e_Packed "packed": Box<CPacked_seg> => Boxed<Obj>,
         e_Disc "disc": CSeq_align_set => Obj,
-        e_Spliced "spliced": CSpliced_seg => Obj,
-        e_Sparse "sparse": CSparse_seg => Obj,
+        e_Spliced "spliced": Box<CSpliced_seg> => Boxed<Obj>,
+        e_Sparse "sparse": Box<CSparse_seg> => Boxed<Obj>,
     }
 }
 

@@ -1,0 +1,52 @@
+# blast-rs
+
+NCBI BLAST+ 2.17.0 and IgBLAST in Rust: a translation, function by function, of NCBI's C and C++ source. It is not made or endorsed by NCBI.
+The aim of this first pass is the same output as the original, so the code still follows its structure and names, and uses a lot of
+`unsafe`.
+
+## As a library
+
+```toml
+[dependencies]
+blast-rs = { path = "../blast-rs" }
+```
+
+[`examples/search.rs`](examples/search.rs) searches protein queries against a database or against sequences in memory:
+
+```
+cargo run --release --example search -- queries.fa subjects.fa
+```
+
+The modules are where NCBI has them: `algo/blast/api/local_blast.hpp` is `algo::blast::api::local_blast`.
+
+| For | Start with |
+|---|---|
+| searches | `algo::blast::api::local_blast::CLocalBlast`; `psiblast::CPsiBlast`, `deltablast::CDeltaBlast`, `rpsblast_local::CLocalRPSBlast` in the same place |
+| options of a task (`blastn`, `megablast`, `blastp-fast` ...) | `algo::blast::api::blast_options_handle::CBlastOptionsFactory::create_task` |
+| reading FASTA | `algo::blast::blastinput::blast_fasta_input::CBlastFastaInputSource` |
+| reading databases | `objtools::blast::seqdb_reader` (`CSeqDB`) |
+| writing databases | `objtools::blast::seqdb_writer` |
+| BLAST's report formats | `algo::blast::format::blast_format::CBlastFormat` |
+| antibodies and T cell receptors | `algo::blast::igblast` |
+
+Things to know: errors are `CException`; text is `Vec<u8>`; a panic or `abort` marks a state the original treats as impossible; a few
+settings are global, as in the original (diagnostics, the object manager).
+
+## As programs
+
+The programs are subcommands of one binary, which is only built with the feature `cli`:
+
+```
+cargo build --release --features cli
+target/release/blast-rs                     # lists them
+target/release/blast-rs makeblastdb -in subjects.fa -dbtype prot -out db
+target/release/blast-rs blastp -query queries.fa -db db -outfmt 6
+```
+
+They take the arguments of NCBI's programs. Left out: Magic-BLAST, SRA, and everything that asks NCBI's servers (`-remote`, sequences from
+GenBank). No usage reports are sent. igblastn and igblastp need NCBI's `internal_data` directory, found through `IGDATA`, as usual.
+
+## State
+
+Tested on macOS arm64 only. [`port/README.md`](port/README.md) has the rules of the translation, how it is compared with NCBI's programs, the
+differences that remain, and the faults of the original that were found and kept.

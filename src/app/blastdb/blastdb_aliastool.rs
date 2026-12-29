@@ -2,29 +2,29 @@
 //!
 //! `process_as_tis` is only an option of the original's internal build (`NCBI_TI`), so ids are always read as GIs.
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
-use blast_rs::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParams};
-use blast_rs::algo::blast::api::version::blast_version_print;
-use blast_rs::algo::blast::blastinput::blast_input::CInputException;
-use blast_rs::algo::blast::blastinput::blast_input_aux::CArgAllowValuesGreaterThanOrEqual;
-use blast_rs::algo::blast::blastinput::cmdline_flags::{kArgDb, kArgDbTitle, kArgDbType, kArgGiList, kArgSeqIdList, kArgTaxIdListFile};
-use blast_rs::app::blast::blast_app_util::catch_all;
-use blast_rs::corelib::ncbiapp::{CAppSetup, CNcbiApplication, CNcbiApplicationAPI, app_main};
-use blast_rs::corelib::ncbiargs::*;
-use blast_rs::corelib::ncbiargs::{EDependency::*, EType::*};
-use blast_rs::corelib::ncbidiag::*;
-use blast_rs::corelib::ncbiexpt::CException;
-use blast_rs::corelib::ncbifile::CFile;
-use blast_rs::corelib::ncbistr::NStr;
-use blast_rs::corelib::ncbistre::{CNcbiIstream, CNcbiOfstream, CNcbiOstream, ncbi_getline_delims, ncbi_getline_eol};
-use blast_rs::corelib::ncbitime::{CStopWatch, CTime, EStart, kDefaultFormatTime};
-use blast_rs::corelib::string;
-use blast_rs::objtools::blast::seqdb_reader::r#impl::seqdbgeneral::CSeqDB_Path;
-use blast_rs::objtools::blast::seqdb_reader::seqdb::{self, CSeqDB};
-use blast_rs::objtools::blast::seqdb_reader::seqdbcommon::*;
-use blast_rs::objtools::blast::seqdb_reader::seqidlist_reader::CBlastSeqidlistFile;
-use blast_rs::objtools::blast::seqdb_writer::seqidlist_writer::write_blast_seqidlist_file;
-use blast_rs::objtools::blast::seqdb_writer::writedb::{self, *};
-use blast_rs::{NCBI_THROW, STR};
+use crate::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParams};
+use crate::algo::blast::api::version::blast_version_print;
+use crate::algo::blast::blastinput::blast_input::CInputException;
+use crate::algo::blast::blastinput::blast_input_aux::CArgAllowValuesGreaterThanOrEqual;
+use crate::algo::blast::blastinput::cmdline_flags::{kArgDb, kArgDbTitle, kArgDbType, kArgGiList, kArgSeqIdList, kArgTaxIdListFile};
+use crate::app::blast::blast_app_util::catch_all;
+use crate::corelib::ncbiapp::{CAppSetup, CNcbiApplication, CNcbiApplicationAPI, app_main};
+use crate::corelib::ncbiargs::*;
+use crate::corelib::ncbiargs::{EDependency::*, EType::*};
+use crate::corelib::ncbidiag::*;
+use crate::corelib::ncbiexpt::CException;
+use crate::corelib::ncbifile::CFile;
+use crate::corelib::ncbistr::NStr;
+use crate::corelib::ncbistre::{CNcbiIstream, CNcbiOfstream, CNcbiOstream, ncbi_getline_delims, ncbi_getline_eol};
+use crate::corelib::ncbitime::{CStopWatch, CTime, EStart, kDefaultFormatTime};
+use crate::corelib::string;
+use crate::objtools::blast::seqdb_reader::r#impl::seqdbgeneral::CSeqDB_Path;
+use crate::objtools::blast::seqdb_reader::seqdb::{self, CSeqDB};
+use crate::objtools::blast::seqdb_reader::seqdbcommon::*;
+use crate::objtools::blast::seqdb_reader::seqidlist_reader::CBlastSeqidlistFile;
+use crate::objtools::blast::seqdb_writer::seqidlist_writer::write_blast_seqidlist_file;
+use crate::objtools::blast::seqdb_writer::writedb::{self, *};
+use crate::{NCBI_THROW, STR};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::sync::Arc;
@@ -484,7 +484,8 @@ impl CNcbiApplication for CBlastDBAliasApp {
     }
 }
 
-fn main() {
+/// Runs the program with the arguments of the process
+pub fn main() {
     // the application is dropped before the exit
     let status = {
         let mut app = CBlastDBAliasApp::new().expect("the application");

@@ -215,6 +215,11 @@ impl CTrans_table {
         self.get_start_residue(state) != b'-'
     }
 
+    pub fn is_alt_start(&self, state: i32) -> bool {
+        const k_ATG_state: i32 = 389; // ATG initiation codon state
+        self.is_orf_start(state) && state != k_ATG_state
+    }
+
     pub fn is_orf_stop(&self, state: i32) -> bool {
         self.get_stop_residue(state) == b'*'
     }
@@ -239,6 +244,27 @@ impl CGen_code_table {
             }
         }
         NCBI_THROW!(CException, eUnknown, format!("Unable to find genetic code number {id}"));
+    }
+
+    /// `GetTransTable(const CGenetic_code& gc)`
+    pub fn get_trans_table_for(gc: &CGenetic_code) -> Result<Arc<CTrans_table>, CException> {
+        let (mut ncbieaa, mut sncbieaa) = (false, false);
+        for gcd in &gc.0 {
+            match gcd {
+                // lookup table by ID
+                // code corrections: Genetic codes 7 and 8 have been removed; 0 means 1
+                CGenetic_code_C_E::e_Id(7) => return Self::get_trans_table(4),
+                CGenetic_code_C_E::e_Id(8 | 0) => return Self::get_trans_table(1),
+                CGenetic_code_C_E::e_Id(id) => return Self::get_trans_table(*id),
+                CGenetic_code_C_E::e_Ncbieaa(_) => ncbieaa = true,
+                CGenetic_code_C_E::e_Sncbieaa(_) => sncbieaa = true,
+                _ => {}
+            }
+        }
+        if ncbieaa && sncbieaa {
+            NCBI_THROW!(CException, eUnknown, "GetTransTable without ID not yet supported");
+        }
+        NCBI_THROW!(CException, eUnknown, "GetTransTable does not have sufficient information");
     }
 
     pub fn get_code_table() -> &'static CGenetic_code_table {

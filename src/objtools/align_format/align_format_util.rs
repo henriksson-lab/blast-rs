@@ -434,7 +434,7 @@ fn s_sort<T>(list: &mut Vec<T>, less: impl Fn(&T, &T) -> Result<bool, CException
 pub type THit = RefCell<CSeq_align_set>;
 
 fn s_front(hit: &CSeq_align_set) -> Result<&CSeq_align, CException> {
-    deref(hit.first())
+    Ok(deref(hit.first())?)
 }
 
 fn s_evalue_less(aln1: &CSeq_align, aln2: &CSeq_align) -> Result<bool, CException> {
@@ -444,8 +444,8 @@ fn s_evalue_less(aln1: &CSeq_align, aln2: &CSeq_align) -> Result<bool, CExceptio
 }
 
 fn s_calc_aln_percent_ident(info1: &THit, info2: &THit) -> Result<(f64, f64), CException> {
-    s_sort(&mut info1.borrow_mut().0, CAlignFormatUtil::sort_hsp_by_percent_identity_descending)?;
-    s_sort(&mut info2.borrow_mut().0, CAlignFormatUtil::sort_hsp_by_percent_identity_descending)?;
+    s_sort(&mut info1.borrow_mut().0, |a, b| CAlignFormatUtil::sort_hsp_by_percent_identity_descending(a, b))?;
+    s_sort(&mut info2.borrow_mut().0, |a, b| CAlignFormatUtil::sort_hsp_by_percent_identity_descending(a, b))?;
     let translation = kTranslation.load(Relaxed);
     Ok((
         CAlignFormatUtil::get_seq_align_set_calc_percent_ident(&info1.borrow(), translation)?,
@@ -1015,8 +1015,8 @@ impl CAlignFormatUtil {
 
     /// function for sorting hit by score
     pub fn sort_hit_by_score_descending(info1: &THit, info2: &THit) -> Result<bool, CException> {
-        s_sort(&mut info1.borrow_mut().0, Self::sort_hsp_by_score_descending)?;
-        s_sort(&mut info2.borrow_mut().0, Self::sort_hsp_by_score_descending)?;
+        s_sort(&mut info1.borrow_mut().0, |a, b| Self::sort_hsp_by_score_descending(a, b))?;
+        s_sort(&mut info2.borrow_mut().0, |a, b| Self::sort_hsp_by_score_descending(a, b))?;
         Self::sort_hsp_by_score_descending(s_front(&info1.borrow())?, s_front(&info2.borrow())?)
     }
 
@@ -1231,10 +1231,10 @@ impl CAlignFormatUtil {
         for iter2 in &mut seqalign_hit_list {
             let temp = &mut iter2.get_mut().0;
             match hsp_sort {
-                HspOrder::eQueryStart => s_sort(temp, Self::sort_hsp_by_master_start_ascending)?,
-                HspOrder::eHspPercentIdentity => s_sort(temp, Self::sort_hsp_by_percent_identity_descending)?,
-                HspOrder::eScore => s_sort(temp, Self::sort_hsp_by_score_descending)?,
-                HspOrder::eSubjectStart => s_sort(temp, Self::sort_hsp_by_subject_start_ascending)?,
+                HspOrder::eQueryStart => s_sort(temp, |a, b| Self::sort_hsp_by_master_start_ascending(a, b))?,
+                HspOrder::eHspPercentIdentity => s_sort(temp, |a, b| Self::sort_hsp_by_percent_identity_descending(a, b))?,
+                HspOrder::eScore => s_sort(temp, |a, b| Self::sort_hsp_by_score_descending(a, b))?,
+                HspOrder::eSubjectStart => s_sort(temp, |a, b| Self::sort_hsp_by_subject_start_ascending(a, b))?,
                 _ => {}
             }
         }

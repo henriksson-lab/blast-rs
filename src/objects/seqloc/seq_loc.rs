@@ -1,6 +1,6 @@
 //! objects/seqloc/Seq_loc: a location on one or more sequences.
 //!
-//! The ids and the total range are not cached. Left out, as nothing calls them so far: partial and
+//! The ids and the total range are not cached. Left out, as nothing calls them so far: making ends partial,
 //! truncated ends, comparison, labels, subtraction and intersection. The iterator `CSeq_loc_CI` is a list of
 //! ranges, without what is for editing, bonds and equivalent sets.
 use super::*;
@@ -36,7 +36,7 @@ const kInvalidSeqPos: TSeqPos = TSeqPos::MAX;
 impl CSeq_loc {
     /// `CSeq_loc(id, point, strand)`
     pub fn from_point(id: &CSeq_id, point: TSeqPos, strand: ENa_strand) -> Self {
-        CSeq_loc::e_Pnt(CSeq_point::new(id, point, strand))
+        CSeq_loc::e_Pnt(CSeq_point::new(id, point, strand).into())
     }
 
     /// `CSeq_loc(id, from, to, strand)`
@@ -142,6 +142,40 @@ impl CSeq_loc {
             CSeq_loc::e_Mix(x) => x.get_strand()?,
             CSeq_loc::e_Bond(x) => x.get_strand(),
             CSeq_loc::e_Equiv(_) | CSeq_loc::e_Feat(_) => return self.x_unsupported("CSeq_loc::GetStrand(): unsupported location type"),
+        })
+    }
+
+    /// check start or stop of location for e_Lim fuzz
+    pub fn is_partial_start(&self, ext: ESeqLocExtremes) -> Result<bool, CException> {
+        // `CSeq_point`, and `CPacked_seqpnt` in the same way
+        let point = |strand: Option<ENa_strand>, fuzz: &Option<CInt_fuzz>| {
+            let lim = if ext == eExtreme_Biological && strand.is_some_and(is_reverse) { CInt_fuzz::eLim_gt } else { CInt_fuzz::eLim_lt };
+            matches!(fuzz, Some(CInt_fuzz::e_Lim(l)) if *l == lim)
+        };
+        Ok(match self {
+            CSeq_loc::e_Null(_) => true,
+            CSeq_loc::e_Int(x) => x.is_partial_start(ext),
+            CSeq_loc::e_Packed_int(x) => x.is_partial_start(ext),
+            CSeq_loc::e_Pnt(x) => point(x.strand, &x.fuzz),
+            CSeq_loc::e_Packed_pnt(x) => point(x.strand, &x.fuzz),
+            CSeq_loc::e_Mix(x) => x.is_partial_start(ext)?,
+            _ => false,
+        })
+    }
+
+    pub fn is_partial_stop(&self, ext: ESeqLocExtremes) -> Result<bool, CException> {
+        let point = |strand: Option<ENa_strand>, fuzz: &Option<CInt_fuzz>| {
+            let lim = if ext == eExtreme_Biological && strand.is_some_and(is_reverse) { CInt_fuzz::eLim_lt } else { CInt_fuzz::eLim_gt };
+            matches!(fuzz, Some(CInt_fuzz::e_Lim(l)) if *l == lim)
+        };
+        Ok(match self {
+            CSeq_loc::e_Null(_) => true,
+            CSeq_loc::e_Int(x) => x.is_partial_stop(ext),
+            CSeq_loc::e_Packed_int(x) => x.is_partial_stop(ext),
+            CSeq_loc::e_Pnt(x) => point(x.strand, &x.fuzz),
+            CSeq_loc::e_Packed_pnt(x) => point(x.strand, &x.fuzz),
+            CSeq_loc::e_Mix(x) => x.is_partial_stop(ext)?,
+            _ => false,
         })
     }
 
@@ -652,7 +686,7 @@ fn x_push_range(dst: &mut CSeq_loc, id: &CSeq_id, rg: &CRangeWithFuzz, strand: E
     } else if rg.rg.empty() {
         CSeq_loc::e_Empty(id.clone())
     } else if rg.rg.get_length() == 1 && rg.m_Fuzz_from == rg.m_Fuzz_to {
-        CSeq_loc::e_Pnt(CSeq_point { id: id.clone(), point: rg.rg.get_from(), strand, fuzz: rg.m_Fuzz_from.clone(), ..Default::default() })
+        CSeq_loc::e_Pnt(CSeq_point { id: id.clone(), point: rg.rg.get_from(), strand, fuzz: rg.m_Fuzz_from.clone(), ..Default::default() }.into())
     } else {
         CSeq_loc::e_Int(CSeq_interval {
             id: id.clone(),

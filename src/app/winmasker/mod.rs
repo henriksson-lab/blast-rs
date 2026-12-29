@@ -5,22 +5,22 @@
 #![allow(non_camel_case_types, non_snake_case, non_upper_case_globals)]
 mod win_mask_sdust_masker;
 
-use blast_rs::algo::winmask::seq_masker::CSeqMasker;
-use blast_rs::algo::winmask::seq_masker::TMaskList;
-use blast_rs::algo::winmask::win_mask_config::{CWinMaskConfig, EAppType::*};
-use blast_rs::algo::winmask::win_mask_counts_converter::CWinMaskCountsConverter;
-use blast_rs::algo::winmask::win_mask_gen_counts::CWinMaskCountsGenerator;
-use blast_rs::algo::winmask::win_mask_util::consider;
-use blast_rs::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
-use blast_rs::corelib::ncbiargs::*;
-use blast_rs::corelib::ncbidiag::{eDiag_Error, eDiag_Warning, err_post, set_diag_post_level};
-use blast_rs::corelib::ncbiexpt::CException;
-use blast_rs::corelib::ncbistre::CNcbiOstream;
-use blast_rs::corelib::string;
-use blast_rs::objects::*;
-use blast_rs::objmgr::bioseq_handle::EVectorCoding;
-use blast_rs::objmgr::object_manager::CObjectManager;
-use blast_rs::objmgr::scope::CScope;
+use crate::algo::winmask::seq_masker::CSeqMasker;
+use crate::algo::winmask::seq_masker::TMaskList;
+use crate::algo::winmask::win_mask_config::{CWinMaskConfig, EAppType::*};
+use crate::algo::winmask::win_mask_counts_converter::CWinMaskCountsConverter;
+use crate::algo::winmask::win_mask_gen_counts::CWinMaskCountsGenerator;
+use crate::algo::winmask::win_mask_util::consider;
+use crate::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
+use crate::corelib::ncbiargs::*;
+use crate::corelib::ncbidiag::{eDiag_Error, eDiag_Warning, err_post, set_diag_post_level};
+use crate::corelib::ncbiexpt::CException;
+use crate::corelib::ncbistre::CNcbiOstream;
+use crate::corelib::string;
+use crate::objects::*;
+use crate::objmgr::bioseq_handle::EVectorCoding;
+use crate::objmgr::object_manager::CObjectManager;
+use crate::objmgr::scope::CScope;
 use std::sync::Arc;
 use win_mask_sdust_masker::CSDustMasker;
 
@@ -194,7 +194,8 @@ impl CNcbiApplication for CWinMaskApplication {
     }
 }
 
-fn main() {
+/// Runs the program with the arguments of the process
+pub fn main() {
     let status = app_main(&mut CWinMaskApplication);
     CNcbiOstream::cout().flush();
     std::process::exit(status);

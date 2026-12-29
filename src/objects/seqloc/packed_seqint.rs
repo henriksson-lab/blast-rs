@@ -30,6 +30,14 @@ impl CPacked_seqint {
         &self.0[if ext == eExtreme_Positional && self.is_reverse_strand() { 0 } else { self.0.len() - 1 }]
     }
 
+    pub fn is_partial_start(&self, ext: ESeqLocExtremes) -> bool {
+        !self.0.is_empty() && self.get_start_int(ext).is_partial_start(ext)
+    }
+
+    pub fn is_partial_stop(&self, ext: ESeqLocExtremes) -> bool {
+        !self.0.is_empty() && self.get_stop_int(ext).is_partial_stop(ext)
+    }
+
     pub fn is_set_strand(&self, flag: EIsSetStrand) -> bool {
         match flag {
             eIsSetStrand_Any => self.0.iter().any(|i| i.strand.is_some()),

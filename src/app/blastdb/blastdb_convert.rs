@@ -3,29 +3,29 @@
 //! With `-update_timestamp` the length of the new date isn't written, only that of the old one, and a note about it goes to
 //! stderr; both are so in the original.
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
-use blast_rs::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParams};
-use blast_rs::algo::blast::api::blast_exception::CBlastException;
-use blast_rs::algo::blast::api::version::blast_version_print;
-use blast_rs::algo::blast::blastinput::blast_input::CInputException;
-use blast_rs::algo::blast::blastinput::cmdline_flags::{kArgDbType, kArgOutput};
-use blast_rs::app::blast::blast_app_util::catch_all;
-use blast_rs::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
-use blast_rs::corelib::ncbiargs::EType::*;
-use blast_rs::corelib::ncbiargs::*;
-use blast_rs::corelib::ncbidiag::*;
-use blast_rs::corelib::ncbiexpt::CException;
-use blast_rs::corelib::ncbifile::*;
-use blast_rs::corelib::ncbistr::{NStr, find_str};
-use blast_rs::corelib::ncbistre::{CNcbiIstream, CNcbiOfstream, CNcbiOstream, ncbi_getline_eol};
-use blast_rs::corelib::ncbitime::{CStopWatch, CTime, EStart};
-use blast_rs::corelib::{NPOS, string};
-use blast_rs::objtools::blast::seqdb_reader::r#impl::seqdb_lmdb::{ELMDBFileType, build_lmdb_file_name, get_file_name_from_existing_lmdb_file};
-use blast_rs::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType, delete_blast_db, parse_molecule_type_string};
-use blast_rs::objtools::blast::seqdb_reader::seqdbcommon::*;
-use blast_rs::objtools::blast::seqdb_writer::build_db::CBuildDatabase;
-use blast_rs::objtools::blast::seqdb_writer::writedb_files::CWriteDB_File;
-use blast_rs::objtools::blast::seqdb_writer::writedb_lmdb::{CWriteDB_LMDB, CWriteDB_TaxID};
-use blast_rs::{NCBI_THROW, STR};
+use crate::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParams};
+use crate::algo::blast::api::blast_exception::CBlastException;
+use crate::algo::blast::api::version::blast_version_print;
+use crate::algo::blast::blastinput::blast_input::CInputException;
+use crate::algo::blast::blastinput::cmdline_flags::{kArgDbType, kArgOutput};
+use crate::app::blast::blast_app_util::catch_all;
+use crate::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
+use crate::corelib::ncbiargs::EType::*;
+use crate::corelib::ncbiargs::*;
+use crate::corelib::ncbidiag::*;
+use crate::corelib::ncbiexpt::CException;
+use crate::corelib::ncbifile::*;
+use crate::corelib::ncbistr::{NStr, find_str};
+use crate::corelib::ncbistre::{CNcbiIstream, CNcbiOfstream, CNcbiOstream, ncbi_getline_eol};
+use crate::corelib::ncbitime::{CStopWatch, CTime, EStart};
+use crate::corelib::{NPOS, string};
+use crate::objtools::blast::seqdb_reader::r#impl::seqdb_lmdb::{ELMDBFileType, build_lmdb_file_name, get_file_name_from_existing_lmdb_file};
+use crate::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType, delete_blast_db, parse_molecule_type_string};
+use crate::objtools::blast::seqdb_reader::seqdbcommon::*;
+use crate::objtools::blast::seqdb_writer::build_db::CBuildDatabase;
+use crate::objtools::blast::seqdb_writer::writedb_files::CWriteDB_File;
+use crate::objtools::blast::seqdb_writer::writedb_lmdb::{CWriteDB_LMDB, CWriteDB_TaxID};
+use crate::{NCBI_THROW, STR};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -394,7 +394,8 @@ impl CNcbiApplication for CBlastdbConvertApp {
     }
 }
 
-fn main() {
+/// Runs the program with the arguments of the process
+pub fn main() {
     // the application is dropped before the exit
     let status = {
         let mut app = CBlastdbConvertApp::new().expect("the application");

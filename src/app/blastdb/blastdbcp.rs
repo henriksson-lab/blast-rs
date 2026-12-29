@@ -2,28 +2,28 @@
 //!
 //! `Exit()` of the original only detaches the stream of the messages.
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
-use blast_rs::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParams};
-use blast_rs::algo::blast::blastinput::blast_input::CInputException;
-use blast_rs::algo::blast::blastinput::cmdline_flags::{kArgDb, kArgDbTitle, kArgDbType, kArgGiList, kArgOutput, kArgSeqIdList};
-use blast_rs::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
-use blast_rs::corelib::ncbiargs::*;
-use blast_rs::corelib::ncbiargs::{EDependency::*, EType::*};
-use blast_rs::corelib::ncbidiag::*;
-use blast_rs::corelib::ncbiexpt::CException;
-use blast_rs::corelib::ncbifile::CFile;
-use blast_rs::corelib::ncbiobj::deref;
-use blast_rs::corelib::ncbistr::NStr;
-use blast_rs::corelib::ncbistre::CNcbiOstream;
-use blast_rs::corelib::ncbitime::{CStopWatch, EStart};
-use blast_rs::corelib::string;
-use blast_rs::objects::*;
-use blast_rs::objtools::blast::seqdb_reader::r#impl::seqdbvol::extract_blast_defline;
-use blast_rs::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType, delete_blast_db, parse_molecule_type_string};
-use blast_rs::objtools::blast::seqdb_reader::seqdbcommon::*;
-use blast_rs::objtools::blast::seqdb_writer::build_db::*;
-use blast_rs::objtools::blast::seqdb_writer::criteria::{EMembershipBit, ePDB, eREFSEQ, eSWISSPROT};
-use blast_rs::objtools::blast::seqdb_writer::multisource_util::{TIdToLeafs, TLinkoutMap};
-use blast_rs::{NCBI_THROW, STR};
+use crate::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParams};
+use crate::algo::blast::blastinput::blast_input::CInputException;
+use crate::algo::blast::blastinput::cmdline_flags::{kArgDb, kArgDbTitle, kArgDbType, kArgGiList, kArgOutput, kArgSeqIdList};
+use crate::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
+use crate::corelib::ncbiargs::*;
+use crate::corelib::ncbiargs::{EDependency::*, EType::*};
+use crate::corelib::ncbidiag::*;
+use crate::corelib::ncbiexpt::CException;
+use crate::corelib::ncbifile::CFile;
+use crate::corelib::ncbiobj::deref;
+use crate::corelib::ncbistr::NStr;
+use crate::corelib::ncbistre::CNcbiOstream;
+use crate::corelib::ncbitime::{CStopWatch, EStart};
+use crate::corelib::string;
+use crate::objects::*;
+use crate::objtools::blast::seqdb_reader::r#impl::seqdbvol::extract_blast_defline;
+use crate::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType, delete_blast_db, parse_molecule_type_string};
+use crate::objtools::blast::seqdb_reader::seqdbcommon::*;
+use crate::objtools::blast::seqdb_writer::build_db::*;
+use crate::objtools::blast::seqdb_writer::criteria::{EMembershipBit, ePDB, eREFSEQ, eSWISSPROT};
+use crate::objtools::blast::seqdb_writer::multisource_util::{TIdToLeafs, TLinkoutMap};
+use crate::{NCBI_THROW, STR};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -445,7 +445,8 @@ impl CNcbiApplication for BlastdbCopyApplication {
     }
 }
 
-fn main() {
+/// Runs the program with the arguments of the process
+pub fn main() {
     // the application is dropped before the exit
     let status = {
         let mut app = BlastdbCopyApplication::new().expect("the application");

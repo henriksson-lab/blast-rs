@@ -1,20 +1,20 @@
 //! app/blastdb/convert2blastmask: converts lower-case masking in FASTA to the file formats that makeblastdb reads.
 #![allow(non_camel_case_types, non_snake_case)]
-use blast_rs::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParams};
-use blast_rs::algo::blast::api::version::blast_version_print;
-use blast_rs::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
-use blast_rs::corelib::ncbiargs::EType::*;
-use blast_rs::corelib::ncbiargs::*;
-use blast_rs::corelib::ncbiexpt::CException;
-use blast_rs::corelib::ncbistr::{CTempString, NStr};
-use blast_rs::corelib::ncbistre::{CNcbiIstreamRef, CNcbiOstream};
-use blast_rs::corelib::ncbitime::{CStopWatch, EStart};
-use blast_rs::corelib::string;
-use blast_rs::objects::*;
-use blast_rs::objtools::readers::fasta::{CFastaReader, EPosType::ePosWithGaps, IFastaReader};
-use blast_rs::objtools::seqmasks_io::mask_writer::TMaskList;
-use blast_rs::objtools::seqmasks_io::mask_writer_blastdb_maskinfo::CMaskWriterBlastDbMaskInfo;
-use blast_rs::util::line_reader::CBufferedLineReader;
+use crate::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParams};
+use crate::algo::blast::api::version::blast_version_print;
+use crate::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
+use crate::corelib::ncbiargs::EType::*;
+use crate::corelib::ncbiargs::*;
+use crate::corelib::ncbiexpt::CException;
+use crate::corelib::ncbistr::{CTempString, NStr};
+use crate::corelib::ncbistre::{CNcbiIstreamRef, CNcbiOstream};
+use crate::corelib::ncbitime::{CStopWatch, EStart};
+use crate::corelib::string;
+use crate::objects::*;
+use crate::objtools::readers::fasta::{CFastaReader, EPosType::ePosWithGaps, IFastaReader};
+use crate::objtools::seqmasks_io::mask_writer::TMaskList;
+use crate::objtools::seqmasks_io::mask_writer_blastdb_maskinfo::CMaskWriterBlastDbMaskInfo;
+use crate::util::line_reader::CBufferedLineReader;
 use std::sync::Arc;
 
 /// Class to extract masks from a FASTA file
@@ -214,7 +214,8 @@ impl CNcbiApplication for CConvert2BlastMaskApplication {
     }
 }
 
-fn main() {
+/// Runs the program with the arguments of the process
+pub fn main() {
     let status = {
         let mut app = CConvert2BlastMaskApplication::new().expect("the application");
         app_main(&mut app)
