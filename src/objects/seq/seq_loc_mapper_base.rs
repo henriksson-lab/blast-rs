@@ -1,13 +1,14 @@
 //! objects/seq/seq_loc_mapper_base: maps alignments from one location to another.
 //!
-//! Only the way that BLAST uses it is here: from an interval to another one of the same length and strand,
-//! without a scope, for alignments. There is one `CMappingRange` then, whose types of sequences are unknown
-//! at first, so left out are frames, fuzz, widths, graphs, features, the mapping of locations and sequence
-//! maps. Also left out is that ids which match without being equal (as an accession without version) would
+//! Only the two ways that BLAST uses it are here: alignments, from an interval to another one of the same
+//! length and strand, without a scope; and locations, from a whole sequence to a part of it, for the DUST filter.
+//! There is one `CMappingRange` then, whose types of sequences are unknown or the same. Left out are frames,
+//! fuzz, widths, graphs, features, sequence maps, and locations of which a part can't be mapped. Also left out is that ids which match without being equal (as an accession without version) would
 //! count as the same sequence: BLAST has the ids of an alignment and of the location from the same source.
 use crate::NCBI_THROW;
 use crate::corelib::ncbiexpt::CException;
 use crate::objects::seq::seq_id_handle::CSeq_id_Handle;
+use crate::objects::seqloc::seq_loc::*;
 use crate::objects::seqloc::*;
 use crate::objects::TSeqPos;
 use std::collections::BTreeMap;
@@ -121,6 +122,59 @@ impl CSeq_loc_Mapper_Base {
             ));
         }
         r
+    }
+
+    /// `x_InitializeLocs` for a whole sequence of `length` residues, and a target which may be shorter: residue 0
+    /// is mapped to where the target begins.
+    pub fn from_whole(source: &CSeq_id, length: TSeqPos, target: &CSeq_loc) -> Result<Self, CException> {
+        let src_id = CSeq_id_Handle::get_handle(source);
+        let mapping = match target {
+            CSeq_loc::e_Whole(id) => CMappingRange::new(src_id, 0, length, eNa_strand_unknown, CSeq_id_Handle::get_handle(id), 0, eNa_strand_unknown),
+            CSeq_loc::e_Int(int) => {
+                CMappingRange::new(src_id, 0, int.get_length(), eNa_strand_unknown, CSeq_id_Handle::get_handle(&int.id), int.from, int.strand.unwrap_or(eNa_strand_unknown))
+            }
+            CSeq_loc::e_Pnt(pnt) => CMappingRange::new(src_id, 0, 1, eNa_strand_unknown, CSeq_id_Handle::get_handle(&pnt.id), pnt.point, pnt.strand.unwrap_or(eNa_strand_unknown)),
+            _ => NCBI_THROW!(CAnnotMapperException, eBadLocation, "Mapping to a location of several parts is not translated"),
+        };
+        Ok(CSeq_loc_Mapper_Base { m_SeqTypes: BTreeMap::new(), m_Mapping: Some(mapping) })
+    }
+
+    /// Map seq-loc
+    pub fn map(&self, src_loc: &CSeq_loc) -> Result<CSeq_loc, CException> {
+        let mut dst = vec![];
+        for it in &CSeq_loc_CI::new(src_loc, eEmpty_Allow, eOrder_Biological)?.m_Ranges {
+            let (from, to) = (it.m_Range.get_from(), it.m_Range.get_to());
+            let cvt = match &self.m_Mapping {
+                Some(cvt) if from >= cvt.m_Src_from && from <= to && to <= cvt.m_Src_to && it.m_Fuzz == (None, None) && CSeq_id_Handle::get_handle(it.m_Id) == cvt.m_Src_id_Handle => cvt,
+                _ => NCBI_THROW!(CAnnotMapperException, eCanNotMap, "Mapping of a location outside of the source is not translated"),
+            };
+            dst.push(Self::x_range_to_seq_loc(
+                &cvt.m_Dst_id_Handle,
+                cvt.map_range_from(from, to),
+                to - from,
+                cvt.map_strand(it.m_Strand.is_some(), it.m_Strand.unwrap_or(eNa_strand_unknown)),
+            ));
+        }
+        // x_OptimizeSeq_loc
+        Ok(match dst.len() {
+            0 => CSeq_loc::e_Null(Default::default()),
+            1 => dst.pop().unwrap(),
+            _ if dst.iter().all(|x| matches!(x, CSeq_loc::e_Int(_))) => {
+                CSeq_loc::e_Packed_int(CPacked_seqint(dst.into_iter().filter_map(|x| if let CSeq_loc::e_Int(x) = x { Some(x) } else { None }).collect()))
+            }
+            _ => CSeq_loc::e_Mix(CSeq_loc_mix(dst)),
+        })
+    }
+
+    fn x_range_to_seq_loc(idh: &CSeq_id_Handle, from: TSeqPos, last: TSeqPos, strand: Option<ENa_strand>) -> CSeq_loc {
+        let id = idh.get_seq_id().clone();
+        if last == 0 {
+            // point
+            CSeq_loc::e_Pnt(CSeq_point { id, point: from, strand, ..Default::default() })
+        } else {
+            // interval
+            CSeq_loc::e_Int(CSeq_interval { id, from, to: from + last, strand, ..Default::default() })
+        }
     }
 
     /// Get sequence type for the given id: known only if it was found from an alignment

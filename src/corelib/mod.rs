@@ -2,14 +2,18 @@
 pub mod ncbi_bswap;
 pub mod ncbi_param;
 pub mod ncbiapp;
+pub mod ncbireg;
+pub mod ncbiargs;
 pub mod ncbidiag;
 pub mod ncbiexpt;
 pub mod ncbifile;
 pub mod ncbimtx;
 pub mod ncbiobj;
 pub mod ncbistr;
+pub mod ncbistre;
 mod ncbistr_double;
 mod ncbistr_num;
+mod ncbistr_wrap;
 pub mod ncbithr;
 pub mod ncbitime;
 pub mod ncbiutil;

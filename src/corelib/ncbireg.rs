@@ -1,0 +1,231 @@
+//! corelib/ncbireg, env_reg and metareg: the configuration of an application, from the environment, its own file and
+//! `.ncbirc`.
+//!
+//! Left out: writing, comments, reloading, `.Inherits` (other files a file builds on), `NCBI_CONFIG_OVERRIDES`, UTF-16
+//! files, and names that differ only in case.
+use super::ncbi_param::get_env;
+use super::ncbidiag::{eDiag_Critical, eDiag_Warning, err_post_x};
+use super::ncbiexpt::CException;
+use super::ncbifile::*;
+use super::ncbistr::NStr;
+use super::ncbistre::{CNcbiIstream, ncbi_getline_delims};
+use super::string;
+use crate::{NCBI_THROW2, STR};
+use std::collections::BTreeMap;
+use std::os::unix::ffi::OsStrExt;
+
+const Corelib_Reg: i32 = 110;
+
+/// `CRegistryException`
+pub struct CRegistryException;
+
+impl CRegistryException {
+    /// Section error
+    pub const eSection: i32 = 0;
+    /// Entry error
+    pub const eEntry: i32 = 1;
+    /// Value error
+    pub const eValue: i32 = 2;
+}
+
+/// `CMemoryRegistry`: section -> entry -> value. Section and entry names ignore case.
+type CMemoryRegistry = BTreeMap<string, BTreeMap<string, string>>;
+
+/// `CNcbiRegistry`. An entry of the environment comes before one of the application's file, and that before one of
+/// `.ncbirc`.
+#[derive(Default)]
+pub struct CNcbiRegistry {
+    m_FileRegistry: CMemoryRegistry,
+    m_SysRegistry: CMemoryRegistry,
+}
+
+/// `CEnvironmentRegistry::x_Get`: `NCBI_CONFIG__section__name`
+fn s_get_env(section: &[u8], name: &[u8]) -> Option<string> {
+    let mut var_name = match name.strip_prefix(b".") {
+        Some(name) => STR!("NCBI_CONFIG_", name, "__", section),
+        None => STR!("NCBI_CONFIG__", section, "__", name),
+    };
+    for (c, by) in [(".", "_DOT_"), ("-", "_HYPHEN_"), ("/", "_SLASH_"), (" ", "_SPACE_")] {
+        var_name = NStr::replace(&var_name, c.as_bytes(), by.as_bytes());
+    }
+    let get = |n: &[u8]| std::env::var_os(std::ffi::OsStr::from_bytes(n)).map(|v| v.as_bytes().to_vec());
+    get(&var_name).or_else(|| get(&var_name.to_ascii_uppercase()))
+}
+
+fn s_is_name_section(str: &[u8]) -> bool {
+    !str.is_empty() && str.iter().all(|&c| c.is_ascii_alphanumeric() || b"_-./".contains(&c))
+}
+
+/// Whether the character before `pos` is a backslash that isn't itself escaped
+fn s_backslashed(s: &[u8], pos: usize) -> bool {
+    s[..pos].iter().rev().take_while(|&&c| c == b'\\').count() % 2 == 1
+}
+
+fn s_getline_eol(is: &mut CNcbiIstream, str: &mut string) -> bool {
+    ncbi_getline_delims(is, str, if cfg!(target_os = "macos") { b"\r\n" } else { b"\n" });
+    !is.fail()
+}
+
+/// `IRWRegistry::x_Read`
+fn s_read(is: &mut CNcbiIstream) -> Result<CMemoryRegistry, CException> {
+    let mut reg = CMemoryRegistry::new();
+    let mut str = string::new();
+    let mut section = string::new();
+    let mut line = 0;
+    while s_getline_eol(is, &mut str) {
+        line += 1;
+        let trimmed = NStr::truncate_spaces(&str);
+        match trimmed.first() {
+            // empty lines and comments
+            None | Some(b'#' | b';') => {}
+            Some(b'[') => {
+                let beg = str.iter().position(|&c| c == b'[').unwrap() + 1;
+                let Some(len) = str.get(beg + 1..).and_then(|s| s.iter().position(|&c| c == b']')) else {
+                    NCBI_THROW2!(CRegistryException, eSection, STR!("Invalid registry section (']' is missing): `", str, "'"), line);
+                };
+                section = NStr::truncate_spaces(&str[beg..beg + 1 + len]).to_vec();
+                if section.is_empty() {
+                    NCBI_THROW2!(CRegistryException, eSection, STR!("Unnamed registry section: `", str, "'"), line);
+                } else if !s_is_name_section(&section) {
+                    NCBI_THROW2!(CRegistryException, eSection, STR!("Invalid registry section name: `", str, "'"), line);
+                }
+            }
+            Some(_) => {
+                let (name, value, ok) = NStr::split_in_two(&str, b"=");
+                if !ok {
+                    NCBI_THROW2!(CRegistryException, eEntry, STR!("Invalid registry entry format: '", str, "'"), line);
+                }
+                let name = NStr::truncate_spaces(name).to_vec();
+                if !s_is_name_section(&name) {
+                    NCBI_THROW2!(CRegistryException, eEntry, STR!("Invalid registry entry name: '", str, "'"), line);
+                }
+                let mut value = NStr::truncate_spaces(value).to_vec();
+                let mut cont = string::new();
+                // read continuation lines, if any
+                while s_backslashed(&value, value.len()) && s_getline_eol(is, &mut cont) {
+                    line += 1;
+                    *value.last_mut().unwrap() = b'\n';
+                    value.extend_from_slice(NStr::truncate_spaces(&cont));
+                    str.push(b'n'); // for presentation in exceptions
+                    str.extend_from_slice(&cont);
+                }
+
+                // Historically, " may appear unescaped at the beginning, end, both, or neither.
+                let (mut beg, mut end) = (0, value.len());
+                for pos in (0..value.len()).filter(|&pos| value[pos] == b'"') {
+                    if pos >= end {
+                        break;
+                    }
+                    if s_backslashed(&value, pos) {
+                        continue;
+                    } else if pos == beg {
+                        beg += 1;
+                    } else if pos == end - 1 {
+                        end -= 1;
+                    } else {
+                        NCBI_THROW2!(CRegistryException, eValue, STR!("Single(unescaped) '\"' in the middle of registry value: '", str, "'"), line);
+                    }
+                }
+                let Ok(value) = NStr::parse_escapes(&value[beg..end.max(beg)]) else {
+                    NCBI_THROW2!(CRegistryException, eValue, STR!("Badly placed '\\' in the registry value: '", str, "'"), line);
+                };
+                let entries = reg.entry(section.to_ascii_lowercase()).or_default();
+                if entries.insert(name.to_ascii_lowercase(), value).is_some() {
+                    let msg = STR!("Found multiple [", section, "] ", name, " settings; using the one from line ", line.to_string());
+                    err_post_x(Corelib_Reg, 8, eDiag_Warning, &msg);
+                }
+            }
+        }
+    }
+    Ok(reg)
+}
+
+impl CNcbiRegistry {
+    pub fn set(&mut self, section: &[u8], name: &[u8], value: &[u8]) {
+        self.m_FileRegistry.entry(section.to_ascii_lowercase()).or_default().insert(name.to_ascii_lowercase(), value.to_vec());
+    }
+
+    fn x_find(&self, section: &[u8], name: &[u8]) -> Option<string> {
+        s_get_env(section, name).or_else(|| {
+            let key = (section.to_ascii_lowercase(), name.to_ascii_lowercase());
+            [&self.m_FileRegistry, &self.m_SysRegistry].into_iter().find_map(|r| r.get(&key.0)?.get(&key.1).cloned())
+        })
+    }
+
+    /// Empty if missing.
+    pub fn get(&self, section: &[u8], name: &[u8]) -> string {
+        self.x_find(section, name).unwrap_or_default()
+    }
+
+    pub fn has_entry(&self, section: &[u8], name: &[u8]) -> bool {
+        self.x_find(section, name).is_some()
+    }
+
+    /// Reads the application's own file. False if it can't be opened.
+    pub fn read(&mut self, path: &string) -> Result<bool, CException> {
+        let Some(mut is) = s_open(path) else { return Ok(false) };
+        self.m_FileRegistry = s_read(&mut is)?;
+        Ok(true)
+    }
+
+    /// `IncludeNcbircIfAllowed`
+    pub fn include_ncbirc_if_allowed(&mut self, search_path: &[string]) {
+        if std::env::var_os("NCBI_DONT_USE_NCBIRC").is_some() || self.has_entry(b"NCBI", b"DONT_USE_NCBIRC") {
+            return;
+        }
+        let path = find_registry(b".ncbirc", search_path);
+        let Some(mut is) = s_open(&path) else { return };
+        match s_read(&mut is) {
+            Ok(reg) => self.m_SysRegistry = reg,
+            Err(e) => err_post_x(Corelib_Reg, 6, eDiag_Critical, &STR!("CNcbiRegistry: Syntax error in system-wide configuration file: ", e.what())),
+        }
+    }
+}
+
+fn s_open(path: &string) -> Option<CNcbiIstream> {
+    let f = std::fs::File::open(std::ffi::OsStr::from_bytes(path)).ok()?;
+    Some(CNcbiIstream::new(Box::new(f)))
+}
+
+/// `CMetaRegistry::GetDefaultSearchPath`. `program_dirs`: the directory of the program, and that of the file behind
+/// its link.
+pub fn get_default_search_path(program_dirs: [string; 2]) -> Vec<string> {
+    let mut path: Vec<string> = Vec::new();
+    let mut path_tail = Vec::new();
+    if let Some(cfg_path) = std::env::var_os("NCBI_CONFIG_PATH") {
+        path = cfg_path.as_bytes().split(|c| b":;".contains(c)).map(|s| s.to_vec()).collect();
+        let Some(it) = path.iter().position(|p| p.is_empty()) else { return path };
+        path_tail = path.split_off(it);
+    }
+    if std::env::var_os("NCBI_DONT_USE_LOCAL_CONFIG").is_none() {
+        path.push(b".".to_vec());
+        path.push(get_env(b"HOME"));
+    }
+    path.push(get_env(b"NCBI"));
+    path.push(b"/etc".to_vec());
+    let [dir, dir2] = program_dirs;
+    if dir != dir2 {
+        path.push(dir);
+        path.push(dir2);
+    } else {
+        path.push(dir);
+    }
+    path.extend(path_tail);
+    path.retain(|p| !p.is_empty());
+    path
+}
+
+/// `CMetaRegistry::x_FindRegistry` with `eName_AsIs`; empty if there is no such file.
+pub fn find_registry(name: &[u8], search_path: &[string]) -> string {
+    let find = |path: string| {
+        if !CFile::new(&path).exists() {
+            return None;
+        }
+        let abs_name = if CDirEntry::is_absolute_path(&path) { path } else { STR!(CDir::get_cwd(), "/", path) };
+        CDirEntry::normalize_path(&abs_name, eIgnoreLinks).ok()
+    };
+    if name.contains(&b'/') {
+        return find(name.to_vec()).unwrap_or_default();
+    }
+    search_path.iter().find_map(|dir| find(CDirEntry::make_path(dir, name, b""))).unwrap_or_default()
+}

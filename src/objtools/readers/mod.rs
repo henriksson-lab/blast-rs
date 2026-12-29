@@ -1,0 +1,21 @@
+//! objtools/readers: reading FASTA and multiple alignments.
+pub mod aln_errors;
+pub mod aln_formatguess;
+pub mod aln_peek_ahead;
+pub mod aln_reader;
+pub mod aln_scanner;
+pub mod aln_scanner_clustal;
+pub mod aln_scanner_fastagap;
+pub mod aln_scanner_multalign;
+pub mod aln_scanner_nexus;
+pub mod aln_scanner_phylip;
+pub mod aln_scanner_sequin;
+pub mod aln_util;
+pub mod alnread;
+pub mod fasta;
+pub mod fasta_exception;
+pub mod fasta_reader_utils;
+pub mod line_error;
+pub mod mod_reader;
+pub mod reader_exception;
+pub mod seqid_validate;

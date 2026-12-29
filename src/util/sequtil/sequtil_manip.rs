@@ -106,7 +106,7 @@ impl CSeqManip {
             CSeqUtil::e_Ncbi2na_expand => s_ncbi2na_expand_rev_cmp(src, pos, length, dst),
             CSeqUtil::e_Ncbi4na => s_ncbi4na_rev_cmp(src, pos, length, dst),
             CSeqUtil::e_Ncbi8na | CSeqUtil::e_Ncbi4na_expand => copy_1_to_1_reverse(src, pos, length, dst, C8naCmp::get_table()),
-            _ => NCBI_THROW!(CSeqUtilException, eInvalidCoding, "There is no complement for the specified coding."),
+            _ => NCBI_THROW!(CSeqUtilException, eInvalidCoding = "Invalid coding", "There is no complement for the specified coding."),
         })
     }
 
@@ -122,7 +122,7 @@ impl CSeqManip {
                 CSeqUtil::e_Iupacna => revcmp(src.as_mut_ptr(), pos, length, CIupacnaCmp::get_table()),
                 CSeqUtil::e_Ncbi8na | CSeqUtil::e_Ncbi4na_expand => revcmp(src.as_mut_ptr(), pos, length, C8naCmp::get_table()),
                 CSeqUtil::e_Ncbi2na | CSeqUtil::e_Ncbi2na_expand | CSeqUtil::e_Ncbi4na => panic!("reverse complement in place of a packed sequence is not ported"),
-                _ => NCBI_THROW!(CSeqUtilException, eInvalidCoding, "There is no complement for the specified coding."),
+                _ => NCBI_THROW!(CSeqUtilException, eInvalidCoding = "Invalid coding", "There is no complement for the specified coding."),
             }
         })
     }

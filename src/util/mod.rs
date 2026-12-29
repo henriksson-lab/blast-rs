@@ -1,6 +1,7 @@
 pub mod tables;
 pub mod bitset;
 pub mod format_guess;
+pub mod line_reader;
 pub mod lmdbxx;
 pub mod math;
 pub mod random_gen;

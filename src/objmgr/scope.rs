@@ -21,7 +21,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, RwLock};
 
 /// The ids of a data source. Equal ids have the same key.
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct SIndex {
     by_id: HashMap<string, Vec<(CSeq_id, Arc<CBioseq_Info>)>>,
     /// text ids by accession and by name
@@ -171,9 +171,103 @@ impl CDataSource_ScopeInfo {
     }
 }
 
+/// `CPriorityNode`: one data source, or the data sources of another scope
+enum CPriorityNode {
+    Leaf(Arc<CDataSource_ScopeInfo>),
+    Tree(CPriorityTree),
+}
+
+/// Data sources in order of priority
+#[derive(Default)]
+struct CPriorityTree(BTreeMap<TPriority, Vec<CPriorityNode>>);
+
+impl CPriorityTree {
+    /// `CPriority_I`: all data sources, in order
+    fn leaves(&self) -> Vec<&Arc<CDataSource_ScopeInfo>> {
+        fn collect<'a>(tree: &'a CPriorityTree, out: &mut Vec<&'a Arc<CDataSource_ScopeInfo>>) {
+            for node in tree.0.values().flatten() {
+                match node {
+                    CPriorityNode::Leaf(ds) => out.push(ds),
+                    CPriorityNode::Tree(tree) => collect(tree, out),
+                }
+            }
+        }
+        let mut out = vec![];
+        collect(self, &mut out);
+        out
+    }
+
+    /// `CScope_Impl::x_GetDSInfo`: a loader has one `CDataSource_ScopeInfo` in a scope
+    fn get_ds_info(&self, loader: &Arc<dyn CDataLoader>) -> Arc<CDataSource_ScopeInfo> {
+        let same = |ds: &&Arc<CDataSource_ScopeInfo>| ds.m_Loader.as_ref().is_some_and(|x| Arc::ptr_eq(x, loader));
+        self.leaves().into_iter().find(same).cloned().unwrap_or_else(|| Arc::new(CDataSource_ScopeInfo::new(Some(loader.clone()))))
+    }
+
+    /// `CPriorityTree(CScope_Impl& scope, const CPriorityTree& tree)`, where `scope` has the sources `dst`
+    fn copy_to(&self, dst: &CPriorityTree) -> CPriorityTree {
+        let copy = |node: &CPriorityNode| match node {
+            CPriorityNode::Tree(tree) => CPriorityNode::Tree(tree.copy_to(dst)),
+            CPriorityNode::Leaf(ds) => CPriorityNode::Leaf(match &ds.m_Loader {
+                // shared -> use original DS
+                Some(loader) => dst.get_ds_info(loader),
+                // private -> copy DS content
+                None => {
+                    let index = ds.m_Index.read().unwrap_or_else(|e| e.into_inner()).clone();
+                    Arc::new(CDataSource_ScopeInfo { m_Loader: None, m_Index: RwLock::new(index) })
+                }
+            }),
+        };
+        CPriorityTree(self.0.iter().map(|(priority, nodes)| (*priority, nodes.iter().map(copy).collect())).collect())
+    }
+
+    /// Removes the data sources of added entries
+    fn erase_editable(&mut self) {
+        self.0.values_mut().for_each(|nodes| {
+            nodes.retain_mut(|node| match node {
+                CPriorityNode::Leaf(ds) => !ds.can_be_edited(),
+                CPriorityNode::Tree(tree) => {
+                    tree.erase_editable();
+                    !tree.0.is_empty()
+                }
+            })
+        });
+        self.0.retain(|_, nodes| !nodes.is_empty());
+    }
+
+    /// `x_FindBioseqInfo`: the sequence, and if its data source is for entries added to the scope.
+    fn find_bioseq_info(&self, idh: &CSeq_id, preferred: fn(&CBioseq_Info) -> bool) -> Result<Option<(Arc<CBioseq_Info>, bool)>, CException> {
+        for nodes in self.0.values() {
+            // Search in all nodes of the same priority regardless of previous results
+            let mut ret: Option<(Arc<CBioseq_Info>, bool)> = None;
+            for node in nodes {
+                let new_ret = match node {
+                    CPriorityNode::Leaf(ds) => ds.best_resolve(idh, preferred)?.map(|info| (info, ds.can_be_edited())),
+                    CPriorityNode::Tree(tree) => tree.find_bioseq_info(idh, preferred)?,
+                };
+                let Some(new_ret) = new_ret else { continue };
+                if let Some((info, editable)) = &ret
+                    && !Arc::ptr_eq(info, &new_ret.0)
+                    && *editable == new_ret.1
+                {
+                    // conflict
+                    return Ok(None);
+                }
+                if ret.is_none() || new_ret.1 {
+                    ret = Some(new_ret);
+                }
+            }
+            // Don't process lower priority nodes if something was found
+            if ret.is_some() {
+                return Ok(ret);
+            }
+        }
+        Ok(None)
+    }
+}
+
 struct CScope_Impl {
     /// Data sources in order of priority
-    m_setDataSrc: RwLock<BTreeMap<TPriority, Vec<Arc<CDataSource_ScopeInfo>>>>,
+    m_setDataSrc: RwLock<CPriorityTree>,
     /// The answers so far, by id
     m_Seq_idMap: RwLock<HashMap<string, Arc<CBioseq_Info>>>,
 }
@@ -195,11 +289,13 @@ impl CScope {
 
     fn x_add_source(&self, loader: Arc<dyn CDataLoader>, priority: TPriority) {
         let mut srcs = self.0.m_setDataSrc.write().unwrap_or_else(|e| e.into_inner());
+        let ds = srcs.get_ds_info(&loader);
+        let nodes = srcs.0.entry(priority).or_default();
         // already there?
-        if srcs.values().flatten().any(|ds| ds.m_Loader.as_ref().is_some_and(|x| Arc::ptr_eq(x, &loader))) {
-            return;
+        if !nodes.iter().any(|n| matches!(n, CPriorityNode::Leaf(x) if Arc::ptr_eq(x, &ds))) {
+            nodes.push(CPriorityNode::Leaf(ds));
         }
-        srcs.entry(priority).or_default().push(Arc::new(CDataSource_ScopeInfo::new(Some(loader))));
+        drop(srcs);
         self.x_clear_cache();
     }
 
@@ -217,18 +313,34 @@ impl CScope {
         Ok(())
     }
 
+    /// Add the scope's datasources as a single group with the given priority. All data sources (data loaders and
+    /// explicitly added data) with priorities lower than kPriority_NotSet are added.
+    pub fn add_scope(&self, scope: &CScope, priority: TPriority) {
+        let priority = if priority == CObjectManager::kPriority_Default { 9 } else { priority };
+        let src = scope.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner());
+        let tree = if self.ptr_eq(scope) { src.copy_to(&src) } else { src.copy_to(&self.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner())) };
+        drop(src);
+        self.0.m_setDataSrc.write().unwrap_or_else(|e| e.into_inner()).0.entry(priority).or_default().push(CPriorityNode::Tree(tree));
+        self.x_clear_cache();
+    }
+
     /// `GetEditDS`
     fn x_get_edit_ds(&self, mut priority: TPriority) -> Arc<CDataSource_ScopeInfo> {
         if priority == CObjectManager::kPriority_Default {
             priority = CObjectManager::kPriority_Entry;
         }
         let mut srcs = self.0.m_setDataSrc.write().unwrap_or_else(|e| e.into_inner());
-        let nodes = srcs.entry(priority).or_default();
-        if let Some(ds) = nodes.iter().find(|ds| ds.can_be_edited()) {
-            return ds.clone();
+        let nodes = srcs.0.entry(priority).or_default();
+        for node in nodes.iter() {
+            if let CPriorityNode::Leaf(ds) = node
+                && ds.can_be_edited()
+            {
+                return ds.clone();
+            }
         }
-        nodes.push(Arc::new(CDataSource_ScopeInfo::new(None)));
-        nodes.last().unwrap().clone()
+        let ds = Arc::new(CDataSource_ScopeInfo::new(None));
+        nodes.push(CPriorityNode::Leaf(ds.clone()));
+        ds
     }
 
     /// Add seq_entry, default priority is higher than for defaults or loaders. Returns the handles of
@@ -243,7 +355,7 @@ impl CScope {
     fn x_has_bioseq(&self, bioseq: &CBioseq) -> bool {
         let Some(id) = bioseq.get_first_id() else { return false };
         let srcs = self.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner());
-        srcs.values().flatten().any(|ds| {
+        srcs.leaves().into_iter().any(|ds| {
             let index = ds.m_Index.read().unwrap_or_else(|e| e.into_inner());
             index.by_id.get(&s_key(id)).into_iter().flatten().any(|(_, info)| std::ptr::eq(info.bioseq(), bioseq))
         })
@@ -286,27 +398,7 @@ impl CScope {
     /// `x_FindBioseqInfo`
     fn x_find_bioseq_info(&self, idh: &CSeq_id, preferred: fn(&CBioseq_Info) -> bool) -> Result<Option<Arc<CBioseq_Info>>, CException> {
         let srcs = self.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner());
-        for nodes in srcs.values() {
-            // Search in all nodes of the same priority regardless of previous results
-            let mut ret: Option<(Arc<CBioseq_Info>, bool)> = None;
-            for ds in nodes {
-                let Some(new_ret) = ds.best_resolve(idh, preferred)? else { continue };
-                if let Some((info, editable)) = &ret {
-                    if !Arc::ptr_eq(info, &new_ret) && *editable == ds.can_be_edited() {
-                        // conflict
-                        return Ok(None);
-                    }
-                }
-                if ret.is_none() || ds.can_be_edited() {
-                    ret = Some((new_ret, ds.can_be_edited()));
-                }
-            }
-            // Don't process lower priority nodes if something was found
-            if let Some((info, _)) = ret {
-                return Ok(Some(info));
-            }
-        }
-        Ok(None)
+        Ok(srcs.find_bioseq_info(idh, preferred)?.map(|x| x.0))
     }
 
     /// Get bioseq handle by seq-id; `None` for the original's empty handle.
@@ -333,7 +425,7 @@ impl CScope {
             return info.get_bioseq_length();
         }
         let srcs = self.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner());
-        for ds in srcs.values().flatten() {
+        for ds in srcs.leaves().into_iter() {
             let found = ds.m_Index.read().unwrap_or_else(|e| e.into_inner()).get_seq_match(idh, x_any);
             let length = match (found, &ds.m_Loader) {
                 (Some(info), _) => info.get_bioseq_length()?,
@@ -350,7 +442,7 @@ impl CScope {
     /// Get taxonomy id of bioseq by its Seq-id from the loaders.
     pub fn get_loader_tax_id(&self, idh: &CSeq_id) -> Result<Option<TTaxId>, CException> {
         let srcs = self.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner());
-        for loader in srcs.values().flatten().filter_map(|ds| ds.m_Loader.as_ref()) {
+        for loader in srcs.leaves().into_iter().filter_map(|ds| ds.m_Loader.as_ref()) {
             let tax_id = loader.get_tax_id(idh)?;
             if tax_id != -1 {
                 return Ok(Some(tax_id));
@@ -374,7 +466,7 @@ impl CScope {
     pub fn reset_history(&self) {
         self.x_clear_cache();
         let srcs = self.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner());
-        for ds in srcs.values().flatten().filter(|ds| !ds.can_be_edited()) {
+        for ds in srcs.leaves().into_iter().filter(|ds| !ds.can_be_edited()) {
             *ds.m_Index.write().unwrap_or_else(|e| e.into_inner()) = SIndex::default();
         }
     }
@@ -383,14 +475,13 @@ impl CScope {
     pub fn reset_data_and_history(&self) {
         self.reset_history();
         let mut srcs = self.0.m_setDataSrc.write().unwrap_or_else(|e| e.into_inner());
-        srcs.values_mut().for_each(|nodes| nodes.retain(|ds| !ds.can_be_edited()));
-        srcs.retain(|_, nodes| !nodes.is_empty());
+        srcs.erase_editable();
     }
 
     /// Remove single bioseq from the scope's history.
     pub fn remove_from_history(&self, seq_id: &CSeq_id) {
         let srcs = self.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner());
-        for ds in srcs.values().flatten().filter(|ds| !ds.can_be_edited()) {
+        for ds in srcs.leaves().into_iter().filter(|ds| !ds.can_be_edited()) {
             let mut index = ds.m_Index.write().unwrap_or_else(|e| e.into_inner());
             if let Some(info) = index.get_seq_match(seq_id, x_any) {
                 index.remove(&info);

@@ -11,6 +11,8 @@ pub struct CException {
     /// `GetErrCodeString()`; empty where the thrower doesn't give it
     pub m_err_code_string: &'static str,
     pub m_msg: string,
+    /// `GetPos()` of the exceptions made from `CParseTemplException`
+    pub m_pos: Option<u64>,
     pub m_predecessor: Option<Box<CException>>,
 }
 
@@ -20,7 +22,14 @@ impl CException {
     pub const eUnknown: i32 = 0;
 
     pub fn new(file: &'static str, line: u32, class: &'static str, err_code: i32, msg: string) -> Self {
-        CException { m_file: file, m_line: line, class, m_err_code: err_code, m_err_code_string: "", m_msg: msg, m_predecessor: None }
+        CException { m_file: file, m_line: line, class, m_err_code: err_code, m_err_code_string: "", m_msg: msg, m_pos: None, m_predecessor: None }
+    }
+
+    /// What the constructor of `CParseTemplException` does with the position. It also puts "{pos} " before the
+    /// message, but the constructors of the classes made from it set the message again.
+    pub fn parse_pos(mut self, pos: u64) -> Self {
+        self.m_pos = Some(pos);
+        self
     }
 
     /// Adds the name of the error code.
@@ -39,7 +48,12 @@ impl CException {
 
     /// `NCBI_RETHROW_SAME(e, message)`: the same class and code with a new message; the old one is kept as predecessor.
     pub fn rethrow_same(self, file: &'static str, line: u32, message: string) -> Self {
-        CException { m_file: file, m_line: line, class: self.class, m_err_code: self.m_err_code, m_err_code_string: self.m_err_code_string, m_msg: message, m_predecessor: Some(Box::new(self)) }
+        CException { m_file: file, m_line: line, class: self.class, m_err_code: self.m_err_code, m_err_code_string: self.m_err_code_string, m_msg: message, m_pos: self.m_pos, m_predecessor: Some(Box::new(self)) }
+    }
+
+    /// `NCBI_RETHROW(e, Class, code, message)`: another class and code; the old exception is kept as predecessor.
+    pub fn rethrow(self, file: &'static str, line: u32, class: &'static str, err_code: i32, code_string: &'static str, message: string) -> Self {
+        CException { m_predecessor: Some(Box::new(self)), ..CException::new(file, line, class, err_code, message).code_string(code_string) }
     }
 
     /// `GetErrCodeString()`. `CBlastException` doesn't have its own.
@@ -51,7 +65,16 @@ impl CException {
     /// names the throwing function also.
     pub fn report_this(&self) -> string {
         let mut r = format!("\"{}\", line {}: Error: ({}::{}) - ", self.m_file, self.m_line, self.class, self.get_err_code_string()).into_bytes();
-        r.extend_from_slice(self.get_msg());
+        r.extend_from_slice(&self.get_text());
+        r
+    }
+
+    /// `s_GetExceptionText`: the message with what `ReportExtra` adds
+    pub fn get_text(&self) -> string {
+        let mut r = self.get_msg().clone();
+        if let Some(pos) = self.m_pos {
+            r.extend_from_slice(format!(" (m_Pos = {pos})").as_bytes());
+        }
         r
     }
 
@@ -72,7 +95,7 @@ impl CException {
 
     /// Whether this stands for an exception of the C++ standard library, which has no toolkit report.
     pub fn is_std(&self) -> bool {
-        matches!(self.class, "runtime_error" | "out_of_range") || self.class.starts_with("std::")
+        matches!(self.class, "runtime_error" | "logic_error" | "out_of_range") || self.class.starts_with("std::")
     }
 
     /// `what()`
@@ -98,5 +121,32 @@ macro_rules! NCBI_THROW {
             ::std::convert::Into::<Vec<u8>>::into($msg),
         )
         .code_string(stringify!($code)))
+    };
+    // for a class whose GetErrCodeString() isn't the name of the code
+    ($class:ident, $code:ident = $name:literal, $msg:expr) => {
+        return Err($crate::corelib::ncbiexpt::CException::new(
+            file!(),
+            line!(),
+            stringify!($class),
+            $class::$code,
+            ::std::convert::Into::<Vec<u8>>::into($msg),
+        )
+        .code_string($name))
+    };
+}
+
+/// `NCBI_THROW2(CObjReaderParseException, eFormat, msg, pos)`: an exception with a position.
+#[macro_export]
+macro_rules! NCBI_THROW2 {
+    ($class:ident, $code:ident, $msg:expr, $pos:expr) => {
+        return Err($crate::corelib::ncbiexpt::CException::new(
+            file!(),
+            line!(),
+            stringify!($class),
+            $class::$code,
+            ::std::convert::Into::<Vec<u8>>::into($msg),
+        )
+        .code_string(stringify!($code))
+        .parse_pos($pos as u64))
     };
 }

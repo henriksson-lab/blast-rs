@@ -1,6 +1,26 @@
-//! util/format_guess: only the guess whether a sequence is nucleotide or protein.
+//! util/format_guess: guesses whether a sequence is nucleotide or protein, and the format of a file by its first
+//! 8096 bytes.
+//!
+//! Only the formats a PSSM can have: XML, text and binary ASN.1, tried in the original's order. The original knows 35
+//! more, some of which it tries first. Also left out: reading on when all of the 8096 bytes are comments.
+use crate::corelib::ncbistr::{NStr, isspace};
+use crate::corelib::ncbistre::{CNcbiIstream, ncbi_getline_delims};
+use crate::corelib::string;
 
 pub struct CFormatGuess;
+
+/// `CFormatGuess::EFormat`
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum EFormat {
+    /// unknown format
+    eUnknown,
+    /// Text ASN.1
+    eTextASN,
+    /// Binary ASN.1
+    eBinaryASN,
+    /// XML
+    eXml,
+}
 
 /// `CFormatGuess::ESequenceType`
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,5 +141,82 @@ impl CFormatGuess {
             return eProtein;
         }
         eUndefined
+    }
+
+    /// `CFormatGuess().Format(input)`. The stream is as before.
+    pub fn format(input: &mut CNcbiIstream) -> EFormat {
+        const k_TestBufferGranularity: usize = 8096;
+        let mut buffer = Vec::new();
+        while buffer.len() < k_TestBufferGranularity
+            && let Some(c) = input.get()
+        {
+            buffer.push(c);
+        }
+        input.clear();
+        input.pushback(&buffer);
+        if buffer.is_empty() {
+            EFormat::eUnknown
+        } else if Self::test_format_xml(&buffer) {
+            EFormat::eXml
+        } else if Self::test_format_text_asn(&buffer) {
+            EFormat::eTextASN
+        } else if Self::test_format_binary_asn(&buffer) {
+            EFormat::eBinaryASN
+        } else {
+            EFormat::eUnknown
+        }
+    }
+
+    fn test_format_binary_asn(buffer: &[u8]) -> bool {
+        // Criterion: Presence of any non-printing characters. Value 1 has to appear with others.
+        buffer.iter().any(|&c| !c.is_ascii_graphic() && !isspace(c) && c != 1)
+    }
+
+    fn test_format_xml(buffer: &[u8]) -> bool {
+        let start = buffer.iter().position(|&c| !isspace(c)).unwrap_or(buffer.len());
+        let input = &buffer[start..];
+        let starts_with_nocase = |s: &[u8]| input.len() >= s.len() && input[..s.len()].eq_ignore_ascii_case(s);
+        // Test 1: If it starts with typical XML decorations such as "<?xml..." then respect that
+        // Test 2: In the absence of decoration, take a stab at the leading tag
+        starts_with_nocase(b"<?XML") || starts_with_nocase(b"<!DOCTYPE") || input.starts_with(b"<Blast4-request>")
+    }
+
+    fn test_format_text_asn(buffer: &[u8]) -> bool {
+        // Criterion: Presence of "::=" as the 2nd field of the first line that is neither blank nor all comment
+        if buffer[0] == b'>' {
+            return false;
+        }
+        // The lines without their ends, and one newline for each that isn't empty
+        let (mut al_num_chars, mut braces) = (0, 0);
+        let mut lines = CNcbiIstream::from_string(buffer.to_vec());
+        let mut line = string::new();
+        while !lines.fail() {
+            ncbi_getline_delims(&mut lines, &mut line, b"\r\n");
+            if !line.is_empty() {
+                line.push(b'\n');
+            }
+            for &c in &line {
+                if symbol_type_table[c as usize] & (fAlpha | fDigit | fSpace) != 0 {
+                    al_num_chars += 1;
+                } else if c == b'{' || c == b'}' {
+                    braces += 1;
+                }
+            }
+        }
+        // reject obvious misfits
+        if ((al_num_chars + braces) as f64) / (buffer.len() as f64) < 0.80 {
+            return false;
+        }
+
+        let mut lines = CNcbiIstream::from_string(buffer.to_vec());
+        while !lines.fail() {
+            ncbi_getline_delims(&mut lines, &mut line, b"\r\n");
+            let fields = NStr::split_views(&line, b" \t", NStr::fSplit_Tokenize);
+            if fields.is_empty() || fields[0].starts_with(b"--") {
+                continue;
+            }
+            return fields.len() >= 2 && fields[1] == b"::=" && fields[0].first().is_some_and(|c| c.is_ascii_alphabetic());
+        }
+        false
     }
 }

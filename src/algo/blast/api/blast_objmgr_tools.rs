@@ -5,7 +5,10 @@ use super::blast_exception::CBlastException;
 use super::blast_options::CBlastOptions;
 use super::blast_setup::*;
 use super::blast_types::TSearchMessages;
+use super::dust_filter::*;
+use super::repeats_filter::*;
 use super::sseqloc::*;
+use super::winmask_filter::*;
 use crate::algo::blast::core::blast_def::*;
 use crate::algo::blast::core::blast_encoding::EBlastEncoding;
 use crate::algo::blast::core::blast_options::BLAST_GENETIC_CODE;
@@ -121,10 +124,25 @@ impl CBlastQuerySourceOM {
         if let Some(opts) = &self.m_Options {
             let program = opts.get_program_type();
             if unsafe { blast_query_is_nucleotide(program) != 0 && blast_query_is_translated(program) == 0 } {
-                // The filters are not translated yet: Blast_FindDustFilterLoc, Blast_FindRepeatFilterLoc
-                // and Blast_FindWindowMaskerLoc. See "Open" in port/README.md.
-                if opts.get_dust_filtering() || opts.get_repeat_filtering() || opts.get_window_masker_database().is_some() || opts.get_window_masker_tax_id() != 0 {
-                    NCBI_THROW!(CBlastException, eNotSupported, "Filtering of nucleotide queries is not translated yet");
+                if opts.get_dust_filtering() {
+                    let (level, window, linker) = (opts.get_dust_filtering_level() as u32, opts.get_dust_filtering_window() as u32, opts.get_dust_filtering_linker() as u32);
+                    match &self.m_Queries {
+                        m_QueryVector(v) => blast_find_dust_filter_loc_vector(v, level, window, linker)?,
+                        m_TSeqLocVector(v) => blast_find_dust_filter_loc(v, level, window, linker)?,
+                    }
+                }
+                if opts.get_repeat_filtering() {
+                    let rep_db = opts.get_repeat_filtering_db().map_or(string::new(), |x| x.to_bytes().to_vec());
+                    match &self.m_Queries {
+                        m_QueryVector(v) => blast_find_repeat_filter_loc_vector(v, &rep_db)?,
+                        m_TSeqLocVector(v) => blast_find_repeat_filter_loc(v, &rep_db)?,
+                    }
+                }
+                if opts.get_window_masker_database().is_some() || opts.get_window_masker_tax_id() != 0 {
+                    match &self.m_Queries {
+                        m_QueryVector(v) => blast_find_window_masker_loc_vector_options(v, opts)?,
+                        m_TSeqLocVector(v) => blast_find_window_masker_loc_options(v, opts)?,
+                    }
                 }
             }
         }

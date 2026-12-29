@@ -117,6 +117,12 @@ unsafe impl OptionsHandle for CBlastOptionsHandle {
     }
 }
 
+/// A shared object as its first base class
+pub fn options_base<T: OptionsHandle>(options: Arc<T>) -> Arc<CBlastOptionsHandle> {
+    // T has the layout of the base class
+    unsafe { Arc::from_raw(Arc::into_raw(options).cast()) }
+}
+
 /// `class Derived : public Base`, with the virtual functions it overrides: `f = f_impl`.
 #[macro_export]
 macro_rules! OPTIONS_HANDLE {

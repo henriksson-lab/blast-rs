@@ -132,3 +132,37 @@ for t, prot in (('p', 1), ('n', 0)):
           f'ALIAS_FILE g1{ext}\nTITLE in a group\nDBLIST ../{t}a5\nGILIST ../{t}.gil\n\n  ALIAS_FILE\tg2{ext}\n#x\nTITLE  second\tone \nDBLIST g1 ../{t}b5\n')
 for f in os.listdir('.'):
     if '.mask' in f: os.remove(f)
+
+# Word counts for the window masker, in all formats; the last is found by its taxonomy id
+os.makedirs('9606', exist_ok=True)
+for name, options in (('wm.ascii', []), ('wm.binary', ['-unit', '11']), ('wm.oascii', []), ('wm.obinary', []), ('9606/wmasker.obinary', ['-unit', '10'])):
+    run('windowmasker', '-mk_counts', '-in', 'na.fa', '-out', name, '-sformat', name.split('.')[1], *options)
+
+# Profiles made by PSI-BLAST from relatives of some sequences: databases for rpsblast (in three volumes) and deltablast
+bases = [x.split('\n')[1].replace('U', 'X').replace('O', 'X') for x in open('pa.fa').read().split('>')[1:]]
+bases = [s[:400] for s in bases if len(s) > 60 and s.count('X') < 20][:60]
+aa = 'ACDEFGHIKLMNPQRSTVWY'
+with open('rps.fa', 'w') as f, open('rpsfam.fa', 'w') as g:
+    for i, s in enumerate(bases):
+        f.write(f'>lcl|rps{i} profile {i}\n{s}\n')
+        for j in range(12):
+            t = ''.join(c if r.random() < .55 + j * .03 else r.choice(['', aa[r.randrange(20)], aa[r.randrange(20)], aa[r.randrange(20)] * 2]) for c in s)
+            g.write(f'>lcl|fam{i}_{j}\n{t}\n')
+run('makeblastdb', '-in', 'rpsfam.fa', '-dbtype', 'prot', '-out', 'rpsfam')
+os.makedirs('smp', exist_ok=True)
+for i, s in enumerate(bases):
+    write('smp/q.fa', f'>lcl|rps{i} profile {i}\n{s}\n')
+    run('psiblast', '-query', 'smp/q.fa', '-db', 'rpsfam', '-parse_deflines', '-num_iterations', '2', '-out_pssm', f'smp/{i}.smp', '-out_ascii_pssm', 'smp/ascii', '-save_pssm_after_last_round', '-out', 'smp/out')
+    # numbers of observations, which psiblast doesn't write but deltablast needs
+    text = open(f'smp/{i}.smp').read()
+    at = text.index('intermediateData {') + len('intermediateData {')
+    depth = 1
+    while depth:
+        depth += {'{': 1, '}': -1}.get(text[at], 0)
+        at += 1
+    at = len(text[:at - 1].rstrip())
+    write(f'smp/{i}.smp', text[:at] + ', numIndeptObsr { ' + ', '.join('{ %d, 10, -1 }' % r.randrange(20, 90) for _ in s) + ' }' + text[at:])
+write('smp/all.pn', ''.join(f'smp/{i}.smp\n' for i in range(len(bases))))
+run('makeprofiledb', '-in', 'smp/all.pn', '-out', 'rps', '-title', 'profiles', '-max_smp_vol', '20')
+run('makeprofiledb', '-in', 'smp/all.pn', '-out', 'rps1', '-title', 'one volume')
+run('makeprofiledb', '-in', 'smp/all.pn', '-out', 'delta', '-title', 'domains', '-dbtype', 'delta', '-obsr_threshold', '1')

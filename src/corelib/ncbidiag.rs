@@ -1,8 +1,11 @@
-//! corelib/ncbidiag: messages to the user on stderr, in the toolkit's default ("old") format.
+//! corelib/ncbidiag: messages to the user on stderr or in a log file, in the toolkit's default ("old") format.
+//!
+//! Left out: the "new" log format, traces, filters, message collection and limits.
+use super::ncbiexpt::CException;
 use super::string;
 use std::io::Write;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
 
 pub type EDiagSev = i32;
 pub const eDiag_Info: EDiagSev = 0;
@@ -11,7 +14,7 @@ pub const eDiag_Error: EDiagSev = 2;
 pub const eDiag_Critical: EDiagSev = 3;
 pub const eDiag_Fatal: EDiagSev = 4;
 
-const sm_SeverityName: [&str; 5] = ["Info", "Warning", "Error", "Critical", "Fatal"];
+const sm_SeverityName: [&str; 6] = ["Info", "Warning", "Error", "Critical", "Fatal", "Trace"];
 
 /// `CDiagBuffer::sm_PostSeverity`; release builds start at Error.
 static sm_PostSeverity: AtomicI32 = AtomicI32::new(eDiag_Error);
@@ -19,6 +22,9 @@ static sm_PostSeverity: AtomicI32 = AtomicI32::new(eDiag_Error);
 static m_PrefixList: Mutex<Vec<string>> = Mutex::new(Vec::new());
 
 pub fn set_diag_post_level(post_sev: EDiagSev) -> EDiagSev {
+    if m_FixedPostLevel.load(Relaxed) {
+        return sm_PostSeverity.load(Relaxed);
+    }
     sm_PostSeverity.swap(post_sev, Relaxed)
 }
 
@@ -32,49 +38,172 @@ pub fn pop_diag_post_prefix() {
     m_PrefixList.lock().unwrap().pop();
 }
 
-/// `SDiagMessage::x_OldWrite` with the default flags: severity, error code, prefix, text.
-/// `err` is the error code and subcode, (0, 0) for none; `is_note` is set by `LOG_POST`.
-pub fn s_format(sev: EDiagSev, is_note: bool, err: (i32, i32), msg: &[u8]) -> string {
-    let mut os = string::new();
-    let name = sm_SeverityName[sev as usize];
-    if is_note {
-        os.extend_from_slice(format!("Note[{}]: ", &name[..1]).as_bytes());
-    } else {
-        os.extend_from_slice(format!("{name}: ").as_bytes());
-    }
-    if err != (0, 0) {
-        os.extend_from_slice(format!("({}.{}) ", err.0, err.1).as_bytes());
-    }
-    let prefix = m_PrefixList.lock().unwrap().join(&b"::"[..]);
-    if !prefix.is_empty() {
-        os.push(b'[');
-        os.extend_from_slice(&prefix);
-        os.extend_from_slice(b"] ");
-    }
-    os.extend_from_slice(msg);
-    os.push(b'\n');
-    os
+/// `SetDiagPostAllFlags(eDPF_Severity)`: messages have the severity only, no error code or prefix.
+static m_SeverityOnly: AtomicBool = AtomicBool::new(false);
+/// `SetDiagFixedPostLevel`
+static m_FixedPostLevel: AtomicBool = AtomicBool::new(false);
+
+pub fn set_diag_post_all_flags_severity() {
+    m_SeverityOnly.store(true, Relaxed);
 }
 
-fn s_post(sev: EDiagSev, is_note: bool, err: (i32, i32), msg: &[u8]) {
+pub fn set_diag_fixed_post_level(post_sev: EDiagSev) {
+    sm_PostSeverity.store(post_sev, Relaxed);
+    m_FixedPostLevel.store(true, Relaxed);
+}
+
+/// `CNcbiDiag::StrToSeverityLevel`: a number or a name
+pub fn str_to_severity_level(str_sev: &[u8]) -> Option<EDiagSev> {
+    if !str_sev.is_empty() && str_sev.iter().all(u8::is_ascii_digit) {
+        return Some(std::str::from_utf8(str_sev).unwrap().parse().unwrap_or(5).min(5));
+    }
+    sm_SeverityName.iter().position(|name| name.as_bytes().eq_ignore_ascii_case(str_sev)).map(|n| n as EDiagSev)
+}
+
+/// `SDiagMessage`
+#[derive(Clone, Debug)]
+pub struct SDiagMessage {
+    pub m_Severity: EDiagSev,
+    pub m_Text: string,
+    /// posted by `LOG_POST`: no severity, code or prefix
+    pub m_IsLog: bool,
+    pub m_ErrCode: i32,
+    pub m_ErrSubCode: i32,
+    /// class and code of an exception
+    pub m_ErrText: string,
+    pub m_Prefix: string,
+}
+
+impl SDiagMessage {
+    /// `Write` in the old format with the default flags: severity, error code or exception type, prefix, text.
+    pub fn write(&self) -> string {
+        let mut os = string::new();
+        if !self.m_IsLog {
+            os.extend_from_slice(format!("{}: ", sm_SeverityName[self.m_Severity.min(5) as usize]).as_bytes());
+            if !m_SeverityOnly.load(Relaxed) {
+                if !self.m_ErrText.is_empty() {
+                    os.extend_from_slice(&[b"(", &self.m_ErrText[..], b") "].concat());
+                } else if (self.m_ErrCode, self.m_ErrSubCode) != (0, 0) {
+                    os.extend_from_slice(format!("({}.{}) ", self.m_ErrCode, self.m_ErrSubCode).as_bytes());
+                }
+                if !self.m_Prefix.is_empty() {
+                    os.extend_from_slice(&[b"[", &self.m_Prefix[..], b"] "].concat());
+                }
+            }
+        }
+        os.extend_from_slice(&self.m_Text);
+        os.push(b'\n');
+        os
+    }
+}
+
+/// `CDiagHandler`
+pub trait CDiagHandler: Send + Sync {
+    /// Post message to handler.
+    fn post(&self, mess: &SDiagMessage);
+}
+
+/// `CStreamDiagHandler` for stderr
+struct CStderrHandler;
+
+impl CDiagHandler for CStderrHandler {
+    fn post(&self, mess: &SDiagMessage) {
+        // Like the original, a message that cannot be written is dropped.
+        let _ = std::io::stderr().write_all(&mess.write());
+    }
+}
+
+/// `CFileHandleDiagHandler`
+struct CFileHandler(Mutex<std::fs::File>);
+
+impl CDiagHandler for CFileHandler {
+    fn post(&self, mess: &SDiagMessage) {
+        let _ = self.0.lock().unwrap().write_all(&mess.write());
+    }
+}
+
+/// none: stderr
+static sm_Handler: Mutex<Option<Arc<dyn CDiagHandler>>> = Mutex::new(None);
+
+pub fn get_diag_handler() -> Arc<dyn CDiagHandler> {
+    sm_Handler.lock().unwrap().clone().unwrap_or_else(|| Arc::new(CStderrHandler))
+}
+
+pub fn set_diag_handler(handler: Arc<dyn CDiagHandler>) {
+    *sm_Handler.lock().unwrap() = Some(handler);
+}
+
+/// `SetLogFile(file_name, eDiagFile_All)`: messages go to the end of this file. False if it can't be opened.
+pub fn set_log_file(file_name: &[u8]) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    match std::fs::OpenOptions::new().append(true).create(true).open(std::ffi::OsStr::from_bytes(file_name)) {
+        Ok(f) => {
+            set_diag_handler(Arc::new(CFileHandler(Mutex::new(f))));
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// `CDiagContext::m_Messages`: the messages until the application has set up its log, which then shows them again
+static m_Messages: Mutex<Option<Vec<SDiagMessage>>> = Mutex::new(None);
+
+/// `InitMessages`
+pub fn init_messages() {
+    *m_Messages.lock().unwrap() = Some(Vec::new());
+}
+
+/// `FlushMessages` and `DiscardMessages`
+pub fn flush_messages() {
+    let messages = m_Messages.lock().unwrap().take();
+    let handler = get_diag_handler();
+    messages.into_iter().flatten().for_each(|m| handler.post(&m));
+}
+
+fn s_post(sev: EDiagSev, is_log: bool, err: (i32, i32), err_text: string, msg: &[u8]) {
     if sev < sm_PostSeverity.load(Relaxed) {
         return;
     }
-    // Like the original, a message that cannot be written is dropped.
-    let _ = std::io::stderr().write_all(&s_format(sev, is_note, err, msg));
+    let prefix = m_PrefixList.lock().unwrap().join(&b"::"[..]);
+    let mess = SDiagMessage { m_Severity: sev, m_Text: msg.to_vec(), m_IsLog: is_log, m_ErrCode: err.0, m_ErrSubCode: err.1, m_ErrText: err_text, m_Prefix: prefix };
+    get_diag_handler().post(&mess);
+    if let Some(messages) = &mut *m_Messages.lock().unwrap() {
+        messages.push(mess);
+    }
 }
 
 /// `ERR_POST(sev << msg)`
 pub fn err_post(sev: EDiagSev, msg: &[u8]) {
-    s_post(sev, false, (0, 0), msg);
+    s_post(sev, false, (0, 0), string::new(), msg);
 }
 
 /// `ERR_POST_X(subcode, sev << msg)`; `code` is the file's `NCBI_USE_ERRCODE_X`.
 pub fn err_post_x(code: i32, subcode: i32, sev: EDiagSev, msg: &[u8]) {
-    s_post(sev, false, (code, subcode), msg);
+    s_post(sev, false, (code, subcode), string::new(), msg);
 }
 
-/// `LOG_POST(sev << msg)`; without a severity the original uses Error.
+/// `LOG_POST(sev << msg)`: the text only; without a severity the original uses Error.
 pub fn log_post(sev: EDiagSev, msg: &[u8]) {
-    s_post(sev, true, (0, 0), msg);
+    s_post(sev, true, (0, 0), string::new(), msg);
+}
+
+/// `LOG_POST_X(subcode, sev << msg)`
+pub fn log_post_x(code: i32, subcode: i32, sev: EDiagSev, msg: &[u8]) {
+    s_post(sev, true, (code, subcode), string::new(), msg);
+}
+
+/// `NCBI_REPORT_EXCEPTION_X(subcode, title, ex)`: a message for each exception, the oldest first, and one with the
+/// title and the newest exception that has a text.
+pub fn ncbi_report_exception_x(code: i32, subcode: i32, title: &str, ex: &CException) {
+    let mut pile = vec![ex];
+    while let Some(prev) = &pile[pile.len() - 1].m_predecessor {
+        pile.push(prev);
+    }
+    let main = pile.iter().find(|e| !e.m_msg.is_empty()).or(pile.last()).unwrap();
+    let type_ = |e: &CException| format!("{}::{}", e.class, e.get_err_code_string());
+    for e in pile.iter().rev() {
+        s_post(eDiag_Error, false, (e.m_err_code, 0), type_(e).into_bytes(), &e.get_text());
+    }
+    let msg = [format!("{title} ({}) ", type_(main)).as_bytes(), &main.get_text()].concat();
+    s_post(eDiag_Error, false, (code, subcode), string::new(), &msg);
 }

@@ -389,8 +389,11 @@ pub struct CCddInputData {
 impl CCddInputData {
     /// The original's defaults are BLOSUM62, gap costs 0 (the default ones), no diagnostics, and no title.
     #[allow(clippy::too_many_arguments)]
-    pub fn new(query: &[u8], seqaligns: Arc<CSeq_align_set>, opts: &PSIBlastOptions, dbname: &string, matrix_name: &CStr, gap_existence: i32, gap_extension: i32, diags: Option<&PSIDiagnosticsRequest>, query_title: &string) -> Self {
-        CCddInputData {
+    pub fn new(query: &[u8], seqaligns: Option<Arc<CSeq_align_set>>, opts: &PSIBlastOptions, dbname: &string, matrix_name: &CStr, gap_existence: i32, gap_extension: i32, diags: Option<&PSIDiagnosticsRequest>, query_title: &string) -> Result<Self, CException> {
+        let Some(seqaligns) = seqaligns else {
+            NCBI_THROW!(CBlastException, eInvalidArgument, "NULL alignments");
+        };
+        Ok(CCddInputData {
             m_QueryData: query.to_vec(),
             m_QueryTitle: query_title.clone(),
             m_DbName: dbname.clone(),
@@ -407,7 +410,7 @@ impl CCddInputData {
             m_QueryBioseq: None,
             m_GapExistence: gap_existence,
             m_GapExtension: gap_extension,
-        }
+        })
     }
 
     /// Set e-value threshold: hits below it are left out

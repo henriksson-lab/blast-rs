@@ -90,7 +90,7 @@ impl CSeqConvert_imp {
             (e_Ncbi8aa | e_Ncbistdaa, e_Ncbieaa) => convert_1_to_1(src, pos, length, dst, CStdaaToEaa::get_table()),
             (e_Ncbi8aa | e_Ncbistdaa, e_Iupacaa) => convert_1_to_1(src, pos, length, dst, CStdaaToIupacaa::get_table()),
             (e_Ncbi8aa | e_Ncbistdaa, e_Ncbi8aa | e_Ncbistdaa) => Self::subseq_ptr(src, src_coding, pos, length, dst),
-            _ => NCBI_THROW!(CSeqUtilException, eInvalidCoding, "Unknown conversion."),
+            _ => NCBI_THROW!(CSeqUtilException, eInvalidCoding = "Invalid coding", "Unknown conversion."),
         })
     }
 

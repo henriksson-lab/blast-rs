@@ -5,7 +5,7 @@
 use super::ncbiexpt::CException;
 use super::ncbistr::{CStringException, CTempString, NStr};
 use super::string;
-use crate::{NCBI_THROW, STR};
+use crate::{NCBI_THROW, NCBI_THROW2, STR};
 
 /// `isspace()` in the C locale.
 pub fn isspace(c: u8) -> bool {
@@ -91,12 +91,12 @@ fn s_check_radix(str: CTempString, pos: &mut usize, base: &mut i32) -> bool {
 }
 
 /// `S2N_CONVERT_ERROR`
-fn s2n_convert_error<T>(str: CTempString, to_type: &str, msg: &str) -> Result<T, CException> {
+pub(super) fn s2n_convert_error<T>(str: CTempString, to_type: &str, msg: &str, pos: usize) -> Result<T, CException> {
     let mut s = STR!("Cannot convert string '", NStr::printable_string(str, 0), "' to ", to_type);
     if !msg.is_empty() {
         s.extend_from_slice(STR!(", ", msg).as_slice());
     }
-    NCBI_THROW!(CStringException, eConvert, s)
+    NCBI_THROW2!(CStringException, eConvert, s, pos)
 }
 
 fn s_matches_mask(str: CTempString, mask: CTempString, ignore_case: bool) -> EMatchesMaskResult {
@@ -298,7 +298,7 @@ impl NStr {
             b'+' => pos += 1,
             _ => {
                 if flags & Self::fMandatorySign != 0 {
-                    return s2n_convert_error(str, to_type, "");
+                    return s2n_convert_error(str, to_type, "", pos);
                 }
             }
         }
@@ -306,7 +306,7 @@ impl NStr {
         // Check radix base
         let given = base;
         if !s_check_radix(str, &mut pos, &mut base) {
-            return s2n_convert_error(str, to_type, &format!("bad numeric base '{given}'"));
+            return s2n_convert_error(str, to_type, &format!("bad numeric base '{given}'"), pos);
         }
 
         // Begin conversion
@@ -340,14 +340,14 @@ impl NStr {
             // Overflow check
             match n.checked_mul(base as u64).and_then(|n| n.checked_add(delta as u64)).filter(|&n| n <= max) {
                 Some(v) => n = v,
-                None => return s2n_convert_error(str, to_type, "overflow"),
+                None => return s2n_convert_error(str, to_type, "overflow", pos),
             }
             pos += 1;
         }
 
         // Last checks
         if pos == pos0 || (comma >= 0 && comma != 3) {
-            return s2n_convert_error(str, to_type, "");
+            return s2n_convert_error(str, to_type, "", pos);
         }
         // Skip allowed trailing symbols
         if flags & Self::fAllowTrailingSymbols != 0 {
@@ -356,7 +356,7 @@ impl NStr {
         }
         // The signed version stops at an embedded NUL.
         if if signed { at(str, pos) != 0 } else { pos < str.len() } {
-            return s2n_convert_error(str, to_type, "");
+            return s2n_convert_error(str, to_type, "", pos);
         }
         Ok((n, sign))
     }
@@ -370,17 +370,17 @@ impl NStr {
         // The original's fast conversion for base 10 differs only in not naming an overflow.
         let fast = base == 10 && flags & (Self::fMandatorySign | Self::fAllowCommas | Self::fAllowLeadingSymbols | Self::fAllowTrailingSymbols) == 0;
         match Self::x_parse_integer(str, flags, base, "Uint8", false) {
-            Err(_) if fast => s2n_convert_error(str, "Uint8", ""),
+            Err(e) if fast => s2n_convert_error(str, "Uint8", "", e.m_pos.unwrap_or(0) as usize),
             r => Ok(r?.0),
         }
     }
 
     pub fn string_to_int(str: CTempString, flags: i32, base: i32) -> Result<i32, CException> {
-        i32::try_from(Self::string_to_int8(str, flags, base)?).or_else(|_| s2n_convert_error(str, "int", "overflow"))
+        i32::try_from(Self::string_to_int8(str, flags, base)?).or_else(|_| s2n_convert_error(str, "int", "overflow", 0))
     }
 
     pub fn string_to_uint(str: CTempString, flags: i32, base: i32) -> Result<u32, CException> {
-        u32::try_from(Self::string_to_uint8(str, flags, base)?).or_else(|_| s2n_convert_error(str, "unsigned int", "overflow"))
+        u32::try_from(Self::string_to_uint8(str, flags, base)?).or_else(|_| s2n_convert_error(str, "unsigned int", "overflow", 0))
     }
 
     /// `PrintableString()`: C escapes for characters that can't be printed.

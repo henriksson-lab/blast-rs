@@ -1,6 +1,8 @@
 pub mod bioseq;
+pub mod delta_ext;
 pub mod seq_;
 pub mod seq_data;
+pub mod seq_gap;
 pub mod seq_id_handle;
 pub mod seqlocinfo;
 pub mod seqport_util;

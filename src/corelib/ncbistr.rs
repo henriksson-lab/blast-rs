@@ -1,7 +1,9 @@
 //! corelib/ncbistr: the string functions BLAST calls.
 use super::ncbiexpt::CException;
 use super::{NPOS, string};
-use crate::NCBI_THROW;
+use crate::{NCBI_THROW, NCBI_THROW2, STR};
+
+pub use super::ncbistr_num::isspace;
 
 /// `CTempString`: a view of someone else's characters.
 pub type CTempString<'a> = &'a [u8];
@@ -44,7 +46,13 @@ impl NStr {
 
     /// `SplitInTwo()` with the default flags. The last value tells whether `delim` was found.
     pub fn split_in_two<'a>(str: CTempString<'a>, delim: CTempString<'a>) -> (CTempString<'a>, CTempString<'a>, bool) {
-        let mut splitter = CStrTokenizeBase::new(str, delim, 0);
+        Self::split_in_two_flags(str, delim, 0)
+    }
+
+    /// `SplitInTwo()` with flags other than those for quotes and escapes
+    pub fn split_in_two_flags<'a>(str: CTempString<'a>, delim: CTempString<'a>, flags: TSplitFlags) -> (CTempString<'a>, CTempString<'a>, bool) {
+        assert!(flags & (Self::fSplit_CanEscape | Self::fSplit_CanQuote) == 0);
+        let mut splitter = CStrTokenizeBase::new(str, delim, flags);
         let (mut str1, mut str2) = (Vec::new(), Vec::new());
         let (mut pos, mut delim_pos, mut dummy) = (0, NPOS, 0);
         splitter.advance(&mut str1, &mut pos, &mut delim_pos).unwrap();
@@ -52,6 +60,92 @@ impl NStr {
         splitter.set_delim(b"");
         splitter.advance(&mut str2, &mut pos, &mut dummy).unwrap();
         (str1.first().copied().unwrap_or_default(), str2.first().copied().unwrap_or_default(), delim_pos != NPOS)
+    }
+
+    pub fn bool_to_string(value: bool) -> &'static str {
+        if value { "true" } else { "false" }
+    }
+
+    pub fn string_to_bool(str: CTempString) -> Result<bool, CException> {
+        match &str.to_ascii_lowercase()[..] {
+            b"1" | b"true" | b"t" | b"yes" | b"y" | b"on" => Ok(true),
+            b"0" | b"false" | b"f" | b"no" | b"n" | b"off" => Ok(false),
+            _ => NCBI_THROW2!(CStringException, eConvert, "String cannot be converted to bool", 0),
+        }
+    }
+
+    /// `EndsWith(str, end, eNocase)`
+    pub fn ends_with_nocase(str: CTempString, end: CTempString) -> bool {
+        str.len() >= end.len() && str[str.len() - end.len()..].eq_ignore_ascii_case(end)
+    }
+
+    /// Parse C-style escape sequences in the specified string, with `eEscSeqRange_Standard`.
+    pub fn parse_escapes(str: CTempString) -> Result<string, CException> {
+        let mut out = string::with_capacity(str.len()); // result string can only be smaller
+        let mut pos = 0;
+        while pos < str.len() {
+            let Some(len) = str[pos..].iter().position(|&c| c == b'\\') else {
+                out.extend_from_slice(&str[pos..]);
+                break;
+            };
+            out.extend_from_slice(&str[pos..pos + len]);
+            let pos2 = pos + len + 1;
+            pos = pos2 + 1;
+            match str.get(pos2) {
+                None => NCBI_THROW2!(CStringException, eFormat, "Unterminated escape sequence", pos2),
+                Some(b'a') => out.push(7),
+                Some(b'b') => out.push(8),
+                Some(b'f') => out.push(12),
+                Some(b'n') => out.push(b'\n'),
+                Some(b'r') => out.push(b'\r'),
+                Some(b't') => out.push(b'\t'),
+                Some(b'v') => out.push(11),
+                Some(b'x') => {
+                    let digits = str[pos..].iter().take_while(|c| c.is_ascii_hexdigit()).count();
+                    if digits == 0 {
+                        NCBI_THROW2!(CStringException, eFormat, "\\x followed by no hexadecimal digits", pos);
+                    }
+                    let digits = std::str::from_utf8(&str[pos..pos + digits]).unwrap();
+                    match u32::from_str_radix(digits, 16) {
+                        Ok(value) => out.push(value as u8),
+                        Err(_) => NCBI_THROW2!(CStringException, eConvert, STR!("Cannot convert string '", digits, "' to unsigned int, overflow"), 0),
+                    }
+                    pos += digits.len();
+                }
+                Some(c @ b'0'..=b'7') => {
+                    let mut value = c - b'0';
+                    while pos < pos2 + 3 && pos < str.len() && (b'0'..=b'7').contains(&str[pos]) {
+                        value = (value << 3) | (str[pos] - b'0');
+                        pos += 1;
+                    }
+                    out.push(value);
+                }
+                Some(b'\n') => {} // quoted EOL means no EOL
+                Some(&c) => out.push(c),
+            }
+        }
+        Ok(out)
+    }
+
+
+    /// `Find(str, pattern) != NPOS`
+    pub fn contains(str: CTempString, pattern: CTempString) -> bool {
+        pattern.is_empty() || str.windows(pattern.len()).any(|w| w == pattern)
+    }
+
+    /// `Replace(src, search, replace)`: every occurrence
+    pub fn replace(src: CTempString, search: CTempString, replace: CTempString) -> string {
+        let mut dst = string::new();
+        let mut start = 0;
+        while !search.is_empty()
+            && let Some(pos) = src[start..].windows(search.len()).position(|w| w == search)
+        {
+            dst.extend_from_slice(&src[start..start + pos]);
+            dst.extend_from_slice(replace);
+            start += pos + search.len();
+        }
+        dst.extend_from_slice(&src[start..]);
+        dst
     }
 
     pub fn join<T: AsRef<[u8]>>(arr: &[T], delim: CTempString) -> string {

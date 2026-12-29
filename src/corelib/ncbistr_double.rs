@@ -2,8 +2,11 @@
 //!
 //! The original computes in `long double`. That is `f64` on Apple arm64, which this follows, but
 //! 80 bits wide on x86, where the last of 15 digits can come out differently.
-use super::ncbistr::NStr;
+use super::ncbiexpt::CException;
+use super::ncbistr::{CStringException, CTempString, NStr};
+use super::ncbistr_num::s2n_convert_error;
 use super::string;
+use crate::NCBI_THROW2;
 
 fn s_ncbi_append_int2str(buffer: &mut string, value: u32, digits: usize, zeros: bool) {
     let s = value.to_string();
@@ -44,7 +47,54 @@ const NEG_POW_1: [f64; 16] =
     [1e-0, 1e-1, 1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7, 1e-8, 1e-9, 1e-10, 1e-11, 1e-12, 1e-13, 1e-14, 1e-15];
 
 impl NStr {
+    pub const fDecimalPosix: i32 = 1 << 23;
+    pub const fDecimalPosixOrLocal: i32 = 1 << 24;
     pub const fDecimalPosixFinite: i32 = 1 << 25;
+
+    /// `DoubleToString(value)` with the default precision and flags: `%g`
+    pub fn double_to_string(value: f64) -> string {
+        let mut buffer = [0u8; 64];
+        let n = unsafe { libc::snprintf(buffer.as_mut_ptr().cast(), buffer.len(), c"%g".as_ptr(), value) };
+        buffer[..n.max(0) as usize].to_vec()
+    }
+
+    /// `StringToDouble()`, for the flags 0, fDecimalPosix and fDecimalPosixOrLocal. The locale is always "C" here.
+    pub fn string_to_double(str: CTempString, flags: i32) -> Result<f64, CException> {
+        debug_assert!(flags & !(Self::fDecimalPosix | Self::fDecimalPosixOrLocal) == 0);
+        if flags & Self::fDecimalPosix != 0 && flags & Self::fDecimalPosixOrLocal != 0 {
+            NCBI_THROW2!(CStringException, eBadArgs, "NStr::StringToDouble(): mutually exclusive flags specified", 0);
+        }
+        let mut buf = str.to_vec();
+        buf.push(0);
+        let c = buf[0];
+        let is_decimal_point = c == b'.' || (c == b',' && flags & Self::fDecimalPosixOrLocal != 0);
+        if !c.is_ascii_digit() && !is_decimal_point && c != b'-' && c != b'+' {
+            return s2n_convert_error(str, "double", "", 0);
+        }
+        // conversion
+        let (mut n, mut endptr);
+        if flags & Self::fDecimalPosix != 0 {
+            (n, endptr) = Self::string_to_double_posix(str, flags);
+        } else {
+            let begptr = buf.as_ptr().cast::<libc::c_char>();
+            let mut end = std::ptr::null_mut();
+            unsafe {
+                n = libc::strtod(begptr, &mut end);
+                endptr = end.offset_from(begptr) as usize;
+            }
+        }
+        if flags & Self::fDecimalPosixOrLocal != 0 {
+            let (n2, endptr2) = Self::string_to_double_posix(str, flags);
+            if endptr2 > endptr {
+                n = n2;
+                endptr = endptr2;
+            }
+        }
+        if endptr == 0 || buf[endptr] != 0 {
+            return s2n_convert_error(str, "double", "", endptr);
+        }
+        Ok(n)
+    }
 
     /// Returns (digits, dec, sign): at most 15 significant digits, without trailing zeros.
     pub fn double_to_string_ecvt(mut val: f64, mut precision: usize) -> (string, i32, i32) {

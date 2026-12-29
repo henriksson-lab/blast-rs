@@ -42,7 +42,7 @@ pub mod CSeqUtil {
         match coding {
             e_Iupacna | e_Ncbi2na | e_Ncbi2na_expand | e_Ncbi4na | e_Ncbi4na_expand | e_Ncbi8na => Ok(e_CodingType_Na),
             e_Iupacaa | e_Ncbi8aa | e_Ncbieaa | e_Ncbistdaa => Ok(e_CodingType_Aa),
-            e_not_set => NCBI_THROW!(CSeqUtilException, eBadParameter, ""),
+            e_not_set => NCBI_THROW!(CSeqUtilException, eBadParameter = "One or more parameters passed are invalid", ""),
         }
     }
 }

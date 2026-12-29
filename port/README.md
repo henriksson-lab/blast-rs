@@ -40,10 +40,11 @@ The C++ side, in progress:
   of the core with a sequence source calls `take_seq_src_exception()?` when the core returns.
 - The text of an exception's report has the Rust file and line, and no function name.
 - Alignment mapper (`objects/seq/seq_loc_mapper_base`, `seq_align_mapper_base`): only what BLAST results need, an interval
-  to an interval of the same length. The file heads list the rest.
+  to an interval of the same length, and a whole sequence to one for DUST. The file heads list the rest.
+- Query filters: `dustmask`, `segmask`, the repeat filter, and of `winmask` what `blastn` calls (reading counts and masking).
+  All but `segmask` are in test `search`.
 
 Open:
-- DUST, repeats and window masker filters for nucleotide queries from the object manager give an error so far.
 - A database index for megablast (`-use_index`) gives an error so far.
 
 - Deviation: a copy of `CBlastOptions` also copies the subject best hit options; the original copies
@@ -85,6 +86,10 @@ call it. Later: `align_format` (as far as `format` doesn't need it), `seqdb_writ
   reads unset memory and so differs from itself, are counted apart.
 - `BLAST_ASSERT=1` (with its own `CARGO_TARGET_DIR`): builds the C with its assertions on. In a
   debug build, a Rust assertion that C doesn't trip is then a translation error.
+- `cargo test --release -p blast-oracle-cxx`: the C++ side against NCBI's library. `--test search` compares searches (`searches`,
+  `other_searches`: psiblast, deltablast, rpsblast, bl2seq, seedtop), `--test input` FASTA and alignment files. `CASES`, `SEED`, `FROM`,
+  `SHOW` and `SIDE` or `ONLY` (one of the two programs) narrow it down.
+- `python3 port/check_args.py BIN ARGS_CHECK WORKDIR CASES SEED`: command lines, against NCBI's released programs.
 - `tools/coverage.sh`, then `python3 tools/uncovered.py [function]`: C lines the tests miss.
 - `cargo bench --bench searches`: whole searches, Rust against C.
 
@@ -111,13 +116,34 @@ Small made-up data sets. The same searches without the option named here run cle
   `s_GetNextSubjectChunk` then takes its branch for "no chunking" and scans the full sequence, though the subject was
   shortened, so hits lie past its end. blastx aborts too. Clean with `-db_soft_mask`, or without masks at the end.
 - `blastp -task blastp-short -use_sw_tback`: did not end in 20 seconds for sequences of a few hundred letters, which take no time without
-  it. Our build is in `Blast_SmithWatermanScoreOnly`. Cause not traced.
+  it. Our build is in `Blast_SmithWatermanScoreOnly`. Cause not traced. In our build `blastp` with Smith-Waterman and sum statistics is
+  also there: `Blast_RedoOneMatchSmithWaterman` goes on while the next alignment reaches `cutoff_s`, with all of the dynamic
+  programming for each. It may be very slow rather than endless.
 - `blastp -use_sw_tback -comp_based_stats F -ungapped`: segfault. Cause not traced.
 - `blastp -task blastp-fast -matrix IDENTITY -gapopen 15 -gapextend 2 -comp_based_stats 0`: segfault. Clean with BLOSUM62, and
   IDENTITY is clean with `-task blastp`. Cause not traced.
+- `psiblast -num_iterations 3` with a database that has the same sequence ids twice (an alias of two databases): segfault in 3 of 3
+  runs; each of the two alone works. `CPsiBlastInputData` counts the ids once but fills a row for each time. The same in the port.
+- `deltablast` with a query that is all X among other queries: segfault every time (3 of 3); with one other residue in it, clean. Alone
+  it gives an error message. The core stops in `_PSIUpdateLambdaK`, without the ungapped statistics of the query. The same in the port. In our
+  build of the original also when SEG masks all of one query (not tried with the released program).
+- `deltablast -query_loc` that doesn't start at 1: domains are lost. `-query_loc 84-205` found nothing where the same residues as a
+  sequence of their own found 24 alignments (E-value 3e-46). With Apple's guarded allocator it crashes, and the control doesn't.
+  The port gives an error instead (`deltablast.rs`).
 - `tblastx -window_size 0 -sum_stats false`: segfault for one set of queries. Cause not traced.
-- `-culling_limit` (blastn) and `-best_hit_overhang` (tblastx) with `-num_threads 4`: results differ between identical runs.
-  Always the same with one thread.
+- `psiblast -in_msa`, lower-case letters in the first sequence where only one other is aligned: `s_effectiveObservations` reads before
+  the start of `posDistinctDistrib`. Crashes with Apple's guarded allocator, and the same file in upper case doesn't. Without it 30 of 30
+  runs gave the same output, so an effect on results isn't shown. The same in the port.
+- `psiblast -in_msa -msa_master_idx N`, if sequence N is the start of an earlier one: `x_ValidateQueryInMsa` takes the earlier one, and
+  `x_CopyQueryToMsa` writes after the end of the row. Crashes with the guarded allocator, and a fragment from the middle doesn't.
+  20 of 20 runs without it gave the same output. The port stops at the end of the row.
+- `-num_threads 4` with `-culling_limit` (blastn), `-best_hit_overhang` (tblastx) or `-seg no` (blastx): results differ between
+  identical runs. Always the same with one thread. For blastx one hit scored 33.1 or 29.6 bits (16 runs, 7 different outputs).
+  Test `search` accepts a difference with threads only if the original also differs from itself, and then compares one thread.
+
+### Invalid alignment files (`-in_msa`), seen in our build only
+Nexus with a `;` alone or `begin;` without a name, Phylip of 0 sequences, rows of unequal length: memory outside of the arrays is used. The
+port gives an error, or takes missing residues as gaps.
 
 ### Seen in the source only, effect not shown
 - `s_MBChooseScanSubject`: a missing `else` makes `s_MBScanSubject_9_1` unreachable. Harmless: the
