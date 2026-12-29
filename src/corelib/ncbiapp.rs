@@ -138,6 +138,11 @@ pub trait CNcbiApplication {
         b"2.17.0".to_vec()
     }
 
+    /// The package that the program belongs to, and its version
+    fn get_package(&self) -> string {
+        b"blast 2.17.0".to_vec()
+    }
+
     /// Initialize the application: describe the arguments
     fn init(&mut self, app: &mut CAppSetup) -> Result<(), CException>;
 
@@ -316,7 +321,7 @@ fn s_app_main(app: &mut dyn CNcbiApplication, mut argv: Vec<string>, exe: (strin
             i += (argv[i] == s_ArgCfgFile.as_bytes()) as usize;
             conf = f;
         } else if argv[i] == s_ArgVersion.as_bytes() || argv[i] == s_ArgFullVersion.as_bytes() {
-            CNcbiOstream::cout().write(STR!(appname, ": ", app.get_version(), "\n Package: blast 2.17.0\n"));
+            CNcbiOstream::cout().write(STR!(appname, ": ", app.get_version(), "\n Package: ", app.get_package(), "\n"));
             return 0;
         } else if argv[i] == s_ArgDryRun.as_bytes() {
             dry_run = true;

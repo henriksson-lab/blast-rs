@@ -28,6 +28,7 @@ The modules are where NCBI has them: `algo/blast/api/local_blast.hpp` is `algo::
 | writing databases | `objtools::blast::seqdb_writer` |
 | BLAST's report formats | `algo::blast::format::blast_format::CBlastFormat` |
 | antibodies and T cell receptors | `algo::blast::igblast` |
+| mapping of RNA or DNA reads to a genome | `algo::blast::api::magicblast::CMagicBlast` |
 
 Things to know: errors are `CException`; text is `Vec<u8>`; a panic or `abort` marks a state the original treats as impossible; a few
 settings are global, as in the original (diagnostics, the object manager).
@@ -43,7 +44,7 @@ target/release/blast-rs makeblastdb -in subjects.fa -dbtype prot -out db
 target/release/blast-rs blastp -query queries.fa -db db -outfmt 6
 ```
 
-They take the arguments of NCBI's programs. Left out: Magic-BLAST, SRA, and everything that asks NCBI's servers (`-remote`, sequences from
+They take the arguments of NCBI's programs. Left out: SRA, and everything that asks NCBI's servers (`-remote`, sequences from
 GenBank). No usage reports are sent. igblastn and igblastp need NCBI's `internal_data` directory, found through `IGDATA`, as usual.
 
 ## State

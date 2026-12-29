@@ -1,7 +1,7 @@
 //! algo/blast/blastinput/blast_args: interface for converting blast-related command line arguments into blast options.
 //!
-//! The classes for Magic-BLAST (`CMappingArgs`, `CMapperQueryOptionsArgs`, `CMapperFormattingArgs`, compressed files)
-//! wait for the rest of that program. Left out: `CDebugArgs` has no options, as in NCBI's release builds; reading
+//! A class that is derived from another with options has that other as its `base`, which the program's arguments have a
+//! reference to as well. Left out: `CDebugArgs` has no options, as in NCBI's release builds; reading
 //! SRA accessions, `igblastn` has the option but the program reports an error for it.
 use super::blast_input::CInputException;
 use super::blast_input_aux::*;
@@ -29,6 +29,7 @@ use crate::algo::blast::igblast::igblast::CIgBlastOptions;
 use crate::algo::winmask::seq_masker_istat_factory::{CSeqMaskerIstatFactory, EStatType};
 use crate::corelib::ncbiapp::CNcbiApplicationAPI;
 use crate::corelib::ncbi_param::get_env;
+use crate::util::compress::stream_util::{EMethod, SStreamReader, compress_ostream, decompress_istream};
 use crate::corelib::ncbiargs::{EDependency::*, EType::*, *};
 use crate::corelib::ncbidiag::{eDiag_Warning, err_post};
 use crate::corelib::ncbiexpt::CException;
@@ -84,6 +85,12 @@ pub enum EArgsClass {
     eBlastDatabaseArgs,
 }
 
+/// The file as the source of a stream, which is decompressed if the name ends with ".gz"
+fn s_as_input_file_gz(arg: &CArgValue) -> Result<CNcbiIstreamRef, CException> {
+    let stream = arg.as_input_file()?;
+    if NStr::ends_with_nocase(arg.as_string()?, b".gz") { Ok(decompress_istream(SStreamReader(stream), EMethod::eGZipFile)?.into()) } else { Ok(stream) }
+}
+
 /// Interface definition for extracting algorithm options from command line arguments in Application implementations.
 pub trait IBlastCmdLineArgs {
     /// Sets the command line descriptions in the CArgDescriptions object relevant to the subclass
@@ -109,6 +116,10 @@ pub struct CStdCmdLineArgs {
     m_QueryTmpInputFile: Option<CTmpFile>,
     /// Application's output stream
     m_OutputStream: Option<CNcbiOstream>,
+    /// If true input file will be unzipped if the file name ends with ".gz", and output can be compressed
+    m_GzipEnabled: bool,
+    /// Output stream to report unaligned sequences/reads
+    m_UnalignedOutputStream: Option<CNcbiOstream>,
     /// If true, option to specify SRA runs will be presented as possible query input
     m_SRAaccessionEnabled: bool,
 }
@@ -129,6 +140,21 @@ impl CStdCmdLineArgs {
         self.m_InputStream = Some(input_file.as_input_file(EIfExists::eIfExists_Throw)?.into());
         self.m_QueryTmpInputFile = Some(input_file);
         Ok(())
+    }
+
+    /// Set automatic decompression of the input file is file name is recognized
+    pub fn set_gzip_enabled(&mut self, g: bool) {
+        self.m_GzipEnabled = g;
+    }
+
+    /// Is there a separate output stream for unaligned sequences/reads (for magicblast)
+    pub fn has_unaligned_output_stream(&self) -> bool {
+        self.m_UnalignedOutputStream.is_some()
+    }
+
+    /// Get output stream for unaligned sequences/reads (for magicblast)
+    pub fn get_unaligned_output_stream(&self) -> Option<CNcbiOstream> {
+        self.m_UnalignedOutputStream.clone()
     }
 
     /// Enables SRA accessions as the queries.
@@ -155,15 +181,31 @@ impl IBlastCmdLineArgs for CStdCmdLineArgs {
         arg_desc.add_default_key(kArgOutput, "output_file", "Output file name", eOutputFile, "-")?;
         arg_desc.set_constraint(kArgOutput, CArgAllowMaximumFileNameLength::new())?;
 
+        if self.m_GzipEnabled {
+            arg_desc.add_flag(kArgOutputGzip, "Output will be compressed", true)?;
+        }
+
         arg_desc.set_current_group("");
         Ok(())
     }
 
     fn extract_algorithm_options(&mut self, args: &CArgs, _opt: &CBlastOptions) -> Result<(), CException> {
         if args.is_set(kArgQuery) && self.m_InputStream.is_none() {
-            self.m_InputStream = Some(args.get(kArgQuery)?.as_input_file()?);
+            let query = args.get(kArgQuery)?;
+            self.m_InputStream = Some(if self.m_GzipEnabled { s_as_input_file_gz(query)? } else { query.as_input_file()? });
         }
-        self.m_OutputStream = Some(args.get(kArgOutput)?.as_output_file(0)?);
+
+        let gzip = args.is_set(kArgOutputGzip);
+        let output = |name: &str| -> Result<CNcbiOstream, CException> {
+            let stream = args.get(name)?.as_output_file(0)?;
+            Ok(if gzip { compress_ostream(stream) } else { stream })
+        };
+        self.m_OutputStream = Some(output(kArgOutput)?);
+
+        // stream for unaligned reads in magicblast
+        if args.is_set(kArgUnalignedOutput) {
+            self.m_UnalignedOutputStream = Some(output(kArgUnalignedOutput)?);
+        }
         Ok(())
     }
 }
@@ -1817,6 +1859,104 @@ impl IBlastCmdLineArgs for CIgBlastArgs {
     }
 }
 
+/// Argument class for the options of the mapping of reads
+pub struct CMappingArgs;
+
+impl IBlastCmdLineArgs for CMappingArgs {
+    fn set_argument_descriptions(&self, arg_desc: &mut CArgDescriptions) -> Result<(), CException> {
+        arg_desc.set_current_group("Mapping options");
+        arg_desc.add_default_key(
+            kArgScore,
+            "num",
+            "Cutoff score for accepting alignments. Can be expressed as a number or a function of read length: L,b,a for a * length + b.\n\
+             Zero means that the cutoff score will be equal to:\n\
+             read length,      if read length <= 20,\n\
+             20,               if read length <= 30,\n\
+             read length - 10, if read length <= 50,\n\
+             40,               otherwise.",
+            eString,
+            "0",
+        )?;
+        arg_desc.add_optional_key(kArgMaxEditDist, "num", "Cutoff edit distance for accepting an alignment\nDefault = unlimited", eInteger)?;
+        arg_desc.add_default_key(kArgSplice, "TF", "Search for spliced alignments", eBoolean, "true")?;
+        arg_desc.add_default_key(kArgRefType, "type", "Type of the reference: genome or transcriptome", eString, "genome")?;
+        arg_desc.set_constraint(kArgRefType, CArgAllow_Strings::new(&["genome", "transcriptome"]))?;
+
+        arg_desc.set_current_group("Query filtering options");
+        arg_desc.add_default_key(kArgLimitLookup, "TF", "Remove word seeds with high frequency in the searched database", eBoolean, "true")?;
+        arg_desc.add_default_key(
+            kArgMaxDbWordCount,
+            "num",
+            "Words that appear more than this number of times in the database will be masked in the lookup table",
+            eInteger,
+            MAX_DB_WORD_COUNT_MAPPER.to_string(),
+        )?;
+        arg_desc.set_constraint(kArgMaxDbWordCount, CArgAllowValuesBetween::new(2, 255, true))?;
+        arg_desc.add_default_key(kArgLookupStride, "num", "Number of words to skip after collecting one while creating a lookup table", eInteger, "0")?;
+
+        arg_desc.set_current_group("");
+        Ok(())
+    }
+
+    fn extract_algorithm_options(&mut self, args: &CArgs, opt: &CBlastOptions) -> Result<(), CException> {
+        if args.is_set(kArgScore) {
+            let s = args.get(kArgScore)?.as_string()?;
+            // score cutoff may be defined as a liner function of query length: L,0.0,0.6 ...
+            if s.first() == Some(&b'L') {
+                let mut tokens = Vec::new();
+                NStr::split(s, b",", &mut tokens, 0)?;
+                if tokens.len() < 3 {
+                    NCBI_THROW!(CInputException, eInvalidInput, STR!("Incorrectly formatted score function: ", s, ". It should be of the form 'L,b,a' for ax + b,a, b must be numbers"));
+                }
+                match tokens[1..].iter().map(|t| NStr::string_to_double(t, 0)).collect::<Result<Vec<f64>, _>>() {
+                    Ok(coeffs) => opt.set_cutoff_score_coeffs(&coeffs)?,
+                    Err(_) => {
+                        NCBI_THROW!(CInputException, eInvalidInput, STR!("Incorrectly formatted score function: ", s, ". It should be of the form 'L,b,a' for ax + b, a, b must be real numbers"))
+                    }
+                }
+            } else {
+                // ... or a numerical constant
+                if NStr::string_to_int(s, 0, 10).and_then(|i| opt.set_cutoff_score(i)).is_err() {
+                    let msg = STR!(
+                        "Incorrectly formatted score threshold: ",
+                        s,
+                        ". It must be either an integer or a linear function in the form: L,b,a for ax + b, a and b must be real numbers"
+                    );
+                    NCBI_THROW!(CInputException, eInvalidInput, msg);
+                }
+            }
+        }
+
+        if args.is_set(kArgMaxEditDist) {
+            opt.set_max_edit_distance(args.get(kArgMaxEditDist)?.as_integer()?)?;
+        }
+
+        if args.is_set(kArgSplice) {
+            opt.set_splice_alignments(args.get(kArgSplice)?.as_boolean()?)?;
+        }
+
+        let mut ref_type = b"genome".to_vec();
+        if args.is_set(kArgRefType) {
+            ref_type = args.get(kArgRefType)?.as_string()?.clone();
+        }
+
+        if args.is_set(kArgLimitLookup) {
+            opt.set_lookup_db_filter(args.get(kArgLimitLookup)?.as_boolean()?)?;
+        } else {
+            opt.set_lookup_db_filter(ref_type == b"genome")?;
+        }
+
+        if args.is_set(kArgMaxDbWordCount) {
+            opt.set_max_db_word_count(args.get(kArgMaxDbWordCount)?.as_integer()? as u8)?;
+        }
+
+        if args.is_set(kArgLookupStride) {
+            opt.set_lookup_table_stride(args.get(kArgLookupStride)?.as_integer()? as u32)?;
+        }
+        Ok(())
+    }
+}
+
 /// Argument class to collect query options
 pub struct CQueryOptionsArgs {
     /// Strand(s) to search
@@ -2268,7 +2408,8 @@ impl IBlastCmdLineArgs for CBlastDatabaseArgs {
             }
             self.m_SearchDb = Some(Arc::new(db));
         } else if args.is_set(kArgSubject) {
-            let subj_input_stream = args.get(kArgSubject)?.as_input_file()?;
+            let subject = args.get(kArgSubject)?;
+            let subj_input_stream = if self.m_IsMapper { s_as_input_file_gz(subject)? } else { subject.as_input_file()? };
 
             let mut subj_range = TSeqRange::default();
             if args.is_set(kArgSubjectLocation) {
@@ -2292,6 +2433,168 @@ impl IBlastCmdLineArgs for CBlastDatabaseArgs {
 
         if args.is_set(kArgDbSize) {
             opts.set_db_length(args.get(kArgDbSize)?.as_int8()?)?;
+        }
+        Ok(())
+    }
+}
+
+/// `CMapperQueryOptionsArgs::EInputFormat`: Input formats
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum EMapperInputFormat {
+    eFasta = 0,
+    eFastc,
+    eFastq,
+    eASN1text,
+    eASN1bin,
+    eSra,
+}
+
+/// Argument class to collect query options for Magic-BLAST
+pub struct CMapperQueryOptionsArgs {
+    pub base: TArgs<CQueryOptionsArgs>,
+    m_IsPaired: bool,
+    m_InputFormat: EMapperInputFormat,
+    m_SraAccessions: Vec<string>,
+    m_MateInputStream: Option<CNcbiIstreamRef>,
+    m_EnableSraCache: bool,
+}
+
+impl Default for CMapperQueryOptionsArgs {
+    fn default() -> Self {
+        CMapperQueryOptionsArgs {
+            base: Rc::new(RefCell::new(CQueryOptionsArgs::new(false))),
+            m_IsPaired: false,
+            m_InputFormat: EMapperInputFormat::eFasta,
+            m_SraAccessions: vec![],
+            m_MateInputStream: None,
+            m_EnableSraCache: false,
+        }
+    }
+}
+
+impl CMapperQueryOptionsArgs {
+    /// Are query sequences paired
+    pub fn is_paired(&self) -> bool {
+        self.m_IsPaired
+    }
+    /// Are queries provided in Fastc format
+    pub fn get_input_format(&self) -> EMapperInputFormat {
+        self.m_InputFormat
+    }
+    /// Does the mate input stream exits
+    pub fn has_mate_input_stream(&self) -> bool {
+        self.m_MateInputStream.is_some()
+    }
+    /// Get input stream for query mates
+    pub fn get_mate_input_stream(&self) -> Option<CNcbiIstreamRef> {
+        self.m_MateInputStream.clone()
+    }
+    /// Get a list of SRA accessions
+    pub fn get_sra_accessions(&self) -> &Vec<string> {
+        &self.m_SraAccessions
+    }
+    /// Is SRA caching in local files enabled
+    pub fn is_sra_cache_enabled(&self) -> bool {
+        self.m_EnableSraCache
+    }
+}
+
+impl IBlastCmdLineArgs for CMapperQueryOptionsArgs {
+    fn set_argument_descriptions(&self, arg_desc: &mut CArgDescriptions) -> Result<(), CException> {
+        arg_desc.set_current_group("Query filtering options");
+        // lowercase masking
+        arg_desc.add_flag(kArgUseLCaseMasking, "Use lower case filtering in subject sequence(s)?", true)?;
+        arg_desc.add_default_key(kArgQualityFilter, "TF", "Reject low quality sequences ", eBoolean, "true")?;
+
+        arg_desc.set_current_group("Input query options");
+        arg_desc.add_default_key(kArgInputFormat, "format", "Input format for sequences", eString, "fasta")?;
+        arg_desc.set_constraint(kArgInputFormat, CArgAllow_Strings::new(&["fasta", "fastc", "fastq", "asn1", "asn1b"]))?;
+        arg_desc.add_flag(kArgPaired, "Input query sequences are paired", true)?;
+        arg_desc.add_optional_key(kArgQueryMate, "infile", "FASTA file with mates for query sequences (if given in another file)", eInputFile)?;
+        arg_desc.set_dependency(kArgQueryMate, eRequires, kArgQuery);
+
+        arg_desc.add_optional_key(kArgSraAccession, "accession", "Comma-separated SRA accessions", eString)?;
+        arg_desc.set_dependency(kArgSraAccession, eExcludes, kArgQuery);
+        arg_desc.set_dependency(kArgSraAccession, eExcludes, kArgInputFormat);
+
+        arg_desc.add_optional_key(kArgSraAccessionBatch, "file", "File with a list of SRA accessions, one per line", eInputFile)?;
+        arg_desc.set_dependency(kArgSraAccessionBatch, eExcludes, kArgSraAccession);
+        arg_desc.set_dependency(kArgSraAccessionBatch, eExcludes, kArgQuery);
+        arg_desc.set_dependency(kArgSraAccessionBatch, eExcludes, kArgInputFormat);
+
+        arg_desc.set_current_group("Miscellaneous options");
+        arg_desc.add_default_key(kArgParseDeflines, "TF", "Should the query and subject defline(s) be parsed?", eBoolean, "true")?;
+
+        arg_desc.add_flag(kArgEnableSraCache, "Enable SRA caching in local files", true)?;
+        arg_desc.set_dependency(kArgEnableSraCache, eRequires, kArgSraAccession);
+
+        arg_desc.set_current_group("");
+        Ok(())
+    }
+
+    fn extract_algorithm_options(&mut self, args: &CArgs, opt: &CBlastOptions) -> Result<(), CException> {
+        self.base.borrow_mut().extract_algorithm_options(args, opt)?;
+
+        if args.is_set(kArgPaired) {
+            opt.set_paired(true)?;
+            self.m_IsPaired = true;
+        }
+
+        if args.is_set(kArgInputFormat) {
+            let format = args.get(kArgInputFormat)?.as_string()?;
+            self.m_InputFormat = match &format[..] {
+                b"fasta" => EMapperInputFormat::eFasta,
+                b"fastc" => EMapperInputFormat::eFastc,
+                b"fastq" => EMapperInputFormat::eFastq,
+                b"asn1" => EMapperInputFormat::eASN1text,
+                b"asn1b" => EMapperInputFormat::eASN1bin,
+                _ => NCBI_THROW!(CInputException, eInvalidInput, STR!("Unexpected input format: ", format)),
+            };
+        }
+
+        if self.m_InputFormat == EMapperInputFormat::eFastc {
+            // FASTC format always has pairs in a single file
+            opt.set_paired(true)?;
+            self.m_IsPaired = true;
+        }
+
+        if args.is_set(kArgQualityFilter) {
+            opt.set_read_quality_filtering(args.get(kArgQualityFilter)?.as_boolean()?)?;
+        }
+
+        if args.is_set(kArgQueryMate) {
+            // create a decompress stream is the file is compressed (the primary query file is handeled by CStdCmdLieArgs
+            // object)
+            self.m_MateInputStream = Some(s_as_input_file_gz(args.get(kArgQueryMate)?)?);
+
+            // queries have pairs in the mate stream
+            opt.set_paired(true)?;
+            self.m_IsPaired = true;
+        }
+
+        if args.is_set(kArgSraAccession) || args.is_set(kArgSraAccessionBatch) {
+            if is(args, kArgSraAccession)? {
+                // accessions given in the command-line
+                NStr::split(args.get(kArgSraAccession)?.as_string()?, b",", &mut self.m_SraAccessions, 0)?;
+            } else {
+                // accessions given in a file
+                let data = args.get(kArgSraAccessionBatch)?.as_input_file()?.read_rest();
+                self.m_SraAccessions.extend(data.split(|c| matches!(c, b' ' | b'\t'..=b'\r')).filter(|w| !w.is_empty()).map(|w| w.to_vec()));
+            }
+
+            if self.m_SraAccessions.is_empty() {
+                NCBI_THROW!(CInputException, eInvalidInput, "No SRA accessions provided");
+            }
+
+            self.m_InputFormat = EMapperInputFormat::eSra;
+            // assume SRA input is paired, that information for each read is in SRA database, this option will trigger
+            // checking for pairs
+            opt.set_paired(true)?;
+            self.m_IsPaired = true;
+        }
+
+        if args.is_set(kArgEnableSraCache) {
+            self.m_EnableSraCache = true;
         }
         Ok(())
     }
@@ -2377,6 +2680,8 @@ pub struct CFormattingArgs {
     m_HitsSortOption: i32,
     m_HspsSortOption: i32,
     m_CustomDelim: string,
+    /// Of a `CMapperFormattingArgs`, whose `ArchiveFormatRequested` always says no
+    m_IsMapper: bool,
 }
 
 /// Validates that values provided for custom output format: the delimiter must not be one that a field uses itself
@@ -2426,6 +2731,7 @@ impl CFormattingArgs {
             m_HitsSortOption: -1,
             m_HspsSortOption: -1,
             m_CustomDelim: string::new(),
+            m_IsMapper: false,
         }
     }
 
@@ -2511,7 +2817,7 @@ impl CFormattingArgs {
     }
     /// Returns true if the output format is the BLAST archive format
     pub fn archive_format_requested(&self, args: &CArgs) -> Result<bool, CException> {
-        Ok(self.parse_formatting_string(args, &mut string::new())?.0 == eArchiveFormat)
+        Ok(!self.m_IsMapper && self.parse_formatting_string(args, &mut string::new())?.0 == eArchiveFormat)
     }
     pub fn get_line_length(&self) -> usize {
         self.m_LineLength
@@ -2734,6 +3040,183 @@ pub const eSplitByDB: EMTMode = 2;
 /// `CSystemInfo::GetCpuCount()`
 pub fn get_cpu_count() -> u32 {
     (unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) }).max(1) as u32
+}
+
+/// Argument class to collect formatting options for Magic-BLAST
+pub struct CMapperFormattingArgs {
+    pub base: TArgs<CFormattingArgs>,
+    m_TrimReadIds: bool,
+    m_PrintUnaligned: bool,
+    m_NoDiscordant: bool,
+    m_FwdRev: bool,
+    m_RevFwd: bool,
+    m_FwdOnly: bool,
+    m_RevOnly: bool,
+    m_OnlyStrandSpecific: bool,
+    m_PrintMdTag: bool,
+    m_UnalignedOutputFormat: EOutputFormat,
+    m_UserTag: string,
+}
+
+impl Default for CMapperFormattingArgs {
+    fn default() -> Self {
+        let mut base = CFormattingArgs::new(false, eDefaultFlag);
+        base.m_IsMapper = true;
+        CMapperFormattingArgs {
+            base: Rc::new(RefCell::new(base)),
+            m_TrimReadIds: true,
+            m_PrintUnaligned: true,
+            m_NoDiscordant: false,
+            m_FwdRev: false,
+            m_RevFwd: false,
+            m_FwdOnly: false,
+            m_RevOnly: false,
+            m_OnlyStrandSpecific: false,
+            m_PrintMdTag: false,
+            m_UnalignedOutputFormat: eSAM,
+            m_UserTag: string::new(),
+        }
+    }
+}
+
+impl CMapperFormattingArgs {
+    pub fn get_formatted_output_choice(&self) -> EOutputFormat {
+        self.base.borrow().get_formatted_output_choice()
+    }
+    /// Should read ids be in SAM format be trimmed of .1 and .2 endings for paired mapping
+    pub fn trim_read_ids(&self) -> bool {
+        self.m_TrimReadIds
+    }
+    /// Should unaligned reads be reported
+    pub fn print_unaligned(&self) -> bool {
+        self.m_PrintUnaligned
+    }
+    /// Should non-concordant pairs be filtered out of report
+    pub fn no_discordant(&self) -> bool {
+        self.m_NoDiscordant
+    }
+    /// Specify fwd/ref strands
+    pub fn select_fwd_rev(&self) -> bool {
+        self.m_FwdRev
+    }
+    /// Specify rev/fwd strands
+    pub fn select_rev_fwd(&self) -> bool {
+        self.m_RevFwd
+    }
+    /// Specify fwd-only strands
+    pub fn select_fwd_only(&self) -> bool {
+        self.m_FwdOnly
+    }
+    /// Specify rev-only strands
+    pub fn select_rev_only(&self) -> bool {
+        self.m_RevOnly
+    }
+    /// Specify only-strand-specific
+    pub fn select_only_strand_specific(&self) -> bool {
+        self.m_OnlyStrandSpecific
+    }
+    /// Should MD tag be included in SAM report
+    pub fn print_md_tag(&self) -> bool {
+        self.m_PrintMdTag
+    }
+    /// Get format choice for unaligned reads
+    pub fn get_unaligned_output_format(&self) -> EOutputFormat {
+        self.m_UnalignedOutputFormat
+    }
+    /// Get a user tag added to each alignment
+    pub fn get_user_tag(&self) -> &string {
+        &self.m_UserTag
+    }
+}
+
+impl IBlastCmdLineArgs for CMapperFormattingArgs {
+    fn set_argument_descriptions(&self, arg_desc: &mut CArgDescriptions) -> Result<(), CException> {
+        arg_desc.set_current_group("Formatting options");
+        let kOutputFormatDescription = "alignment view options:\nsam = SAM format,\ntabular = Tabular format,\nasn = text ASN.1\n";
+        let kUnalignedOutputFormatDescription = format!(
+            "format for reporting unaligned reads:\nsam = SAM format,\ntabular = Tabular format,\nfasta = sequences in FASTA format\nDefault = same as {kArgOutputFormat}"
+        );
+        let string_set = |s: &[&str]| CArgAllowStringSet::new(s.iter().map(|s| s.to_string()).collect());
+
+        arg_desc.add_default_key(kArgOutputFormat, "format", kOutputFormatDescription, eString, "sam")?;
+        arg_desc.set_constraint(kArgOutputFormat, string_set(&["sam", "tabular", "asn"])?)?;
+
+        arg_desc.add_optional_key(kArgUnalignedFormat, "format", kUnalignedOutputFormatDescription, eString)?;
+        arg_desc.set_constraint(kArgUnalignedFormat, string_set(&["sam", "tabular", "fasta"])?)?;
+        arg_desc.set_dependency(kArgUnalignedFormat, eRequires, kArgUnalignedOutput);
+
+        arg_desc.add_flag(kArgPrintMdTag, "Include MD tag in SAM report", true)?;
+        arg_desc.add_flag(kArgNoReadIdTrim, "Do not trim '.1', '/1', '.2', or '/2' at the end of read ids for SAM format andpaired runs", true)?;
+
+        arg_desc.add_flag(kArgNoUnaligned, "Do not report unaligned reads", true)?;
+
+        arg_desc.add_flag(kArgNoDiscordant, "Suppress discordant alignments for paired reads", true)?;
+
+        arg_desc.add_optional_key(kArgUserTag, "tag", "A user tag to add to each alignment", eString)?;
+
+        arg_desc.set_current_group("");
+        Ok(())
+    }
+
+    fn extract_algorithm_options(&mut self, args: &CArgs, _opt: &CBlastOptions) -> Result<(), CException> {
+        let mut base = self.base.borrow_mut();
+        if args.exist(kArgOutputFormat) {
+            let fmt_choice = args.get(kArgOutputFormat)?.as_string()?;
+            base.m_OutputFormat = match &fmt_choice[..] {
+                b"sam" => eSAM,
+                b"tabular" => eTabular,
+                b"asn" => eAsnText,
+                _ => NCBI_THROW!(CInputException, eInvalidInput, STR!("'", fmt_choice, "' is not a valid output format")),
+            };
+            self.m_UnalignedOutputFormat = base.m_OutputFormat;
+        }
+
+        if args.is_set(kArgUnalignedFormat) {
+            let fmt_choice = args.get(kArgUnalignedFormat)?.as_string()?;
+            self.m_UnalignedOutputFormat = match &fmt_choice[..] {
+                b"sam" => eSAM,
+                b"tabular" => eTabular,
+                b"fasta" => eFasta,
+                _ => NCBI_THROW!(CInputException, eInvalidInput, STR!("'", fmt_choice, "' is not a valid output format for unaligned reads")),
+            };
+        }
+
+        base.m_ShowGis = true;
+        base.m_Html = false;
+
+        if args.is_set(kArgNoReadIdTrim) {
+            self.m_TrimReadIds = false;
+        }
+        if args.is_set(kArgNoUnaligned) {
+            self.m_PrintUnaligned = false;
+        }
+        for (arg, value) in [
+            (kArgNoDiscordant, &mut self.m_NoDiscordant),
+            (kArgFwdRev, &mut self.m_FwdRev),
+            (kArgRevFwd, &mut self.m_RevFwd),
+            (kArgFwdOnly, &mut self.m_FwdOnly),
+            (kArgRevOnly, &mut self.m_RevOnly),
+            (kArgOnlyStrandSpecific, &mut self.m_OnlyStrandSpecific),
+            (kArgPrintMdTag, &mut self.m_PrintMdTag),
+        ] {
+            if args.is_set(arg) {
+                *value = true;
+            }
+        }
+
+        // only the fast tabular format is able to show merged HSPs with common query bases
+        if base.m_OutputFormat != eTabular {
+            // FIXME: This is a hack. Merging should be done by the formatter, but is currently done by HSP stream writer.
+            // This is an easy switch until merging is implemented properly.
+            // The program has no other threads yet.
+            unsafe { std::env::set_var("MAPPER_NO_OVERLAPPED_HSP_MERGE", "1") };
+        }
+
+        if args.is_set(kArgUserTag) {
+            self.m_UserTag = NStr::replace(args.get(kArgUserTag)?.as_string()?, b"\\t", b"\t");
+        }
+        Ok(())
+    }
 }
 
 /// Argument class to collect multi-threaded arguments

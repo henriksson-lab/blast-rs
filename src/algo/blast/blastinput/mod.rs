@@ -1,5 +1,6 @@
 //! algo/blast/blastinput: reading queries and the command line.
 pub mod blast_args;
+pub mod blast_asn1_input;
 pub mod blast_fasta_input;
 pub mod blast_input;
 pub mod blast_input_aux;
@@ -12,6 +13,7 @@ pub mod deltablast_args;
 pub mod igblastn_args;
 pub mod igblastp_args;
 pub mod kblastp_args;
+pub mod magicblast_args;
 pub mod psiblast_args;
 pub mod rmblastn_args;
 pub mod rpsblast_args;

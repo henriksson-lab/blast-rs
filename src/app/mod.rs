@@ -3,5 +3,6 @@ pub mod blast;
 pub mod blastdb;
 pub mod dustmasker;
 pub mod igblast;
+pub mod magicblast;
 pub mod segmasker;
 pub mod winmasker;

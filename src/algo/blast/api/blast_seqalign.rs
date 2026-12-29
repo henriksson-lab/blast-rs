@@ -258,6 +258,7 @@ pub unsafe fn make_spliced_seg(spliced_seg: &mut CSpliced_seg, product_id: &CSeq
         exons.push(exon);
         h = (*last_h).next;
     }
+    exons.shrink_to_fit(); // Magic-BLAST has many alignments with one exon at the same time
 }
 
 /// Creates a Dense-seg or Std-seg Seq-align

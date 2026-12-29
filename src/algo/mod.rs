@@ -5,4 +5,5 @@ pub mod dustmask {
 pub mod segmask {
     pub mod segmask;
 }
+pub mod sequence;
 pub mod winmask;

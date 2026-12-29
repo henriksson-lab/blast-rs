@@ -1,15 +1,19 @@
 """cmp.py O repo set [seed-filter]: runs NCBI's program and ours with the same arguments and compares all output"""
-import re,sys,subprocess,os,tempfile,shutil,difflib,concurrent.futures as cf,importlib.util
+import re,zlib,sys,subprocess,os,tempfile,shutil,difflib,concurrent.futures as cf,importlib.util
 O,repo,which=sys.argv[1:4]; filt=sys.argv[4] if len(sys.argv)>4 else ''
 N=os.environ.get('N',O+'/ncbi-bin/ncbi-blast-2.17.0+/bin/'); R=repo+'/target/'+os.environ.get('P','quick')+'/'; D=O+'/prog/'
 sp=importlib.util.spec_from_file_location('cases',os.path.dirname(os.path.abspath(__file__))+'/cases.py'); m=importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
+def gz(t): # the content of compressed data; one that has no end is marked
+    if t[:2]!=b'\x1f\x8b': return t
+    z=zlib.decompressobj(31); x=z.decompress(t); return b'gzip\n'+x+(b'' if z.eof else b'NO END')
 def one(d,b,prog,args,env,inp):
     w=d+'/w'; shutil.rmtree(w,ignore_errors=True); os.mkdir(w)
     e={'PATH':'/usr/bin:/bin','HOME':d,'TMPDIR':d}; e.update(env)
     try: r=subprocess.run(['/usr/bin/sandbox-exec','-p','(version 1)(allow default)(deny network*)']+[b+prog]+args,cwd=w,env=e,capture_output=True,timeout=int(os.environ.get('LIMIT','15')),stdin=open(inp) if inp else subprocess.DEVNULL)
     except subprocess.TimeoutExpired: return ('TIMEOUT',b'',b'',{})
     norm=lambda t: re.sub(rb'"[^"\n]*\.(cpp|hpp|rs)", line \d+: (\w+: \([\w: ]+\))( ((\w+::)*ncbi::[^\n]*?\(\) )?-)?',rb'\2',re.sub(rb', build \w+ \d+ \d+ [\d:]+',b'',t))
-    return (r.returncode,norm(r.stdout.replace(b.encode(),b'')),norm(r.stderr.replace(b.encode(),b'')),{f:open(w+'/'+f,'rb').read() for f in sorted(os.listdir(w))})
+    r.stdout=gz(r.stdout)
+    return (r.returncode,norm(r.stdout.replace(b.encode(),b'')),norm(r.stderr.replace(b.encode(),b'')),{f:gz(open(w+'/'+f,'rb').read()).replace(b.encode(),b'') for f in sorted(os.listdir(w))})
 def run(c):
     prog,args=c[0],c[1].replace('@',D).split('~') if '~' in c[1] else c[1].replace('@',D).split()
     env=c[2] if len(c)>2 else {}; inp=c[3].replace('@',D) if len(c)>3 else None

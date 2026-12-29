@@ -432,6 +432,7 @@ fn s_set_seqdesc_user(entry: &mut CSeq_entry) -> &mut CUser_object {
     let CSeq_entry::e_Seq(bioseq) = entry else { unreachable!() };
     let descr = &mut bioseq.descr.get_or_insert_default().0;
     let i = descr.iter().position(|d| matches!(d, CSeqdesc::e_User(u) if matches!(&u.type_, CObject_id::e_Str(s) if s == b"Mapping"))).unwrap_or_else(|| {
+        descr.reserve_exact(1); // there are many reads, and this is most of their memory
         descr.push(CSeqdesc::e_User(s_mapping_user()));
         descr.len() - 1
     });
@@ -496,12 +497,14 @@ impl CShortReadFastaInputSource {
     fn x_new_bioseq(&mut self, defline_id: string, add_descr: bool) -> Result<CBioseq, CException> {
         let mut bioseq = CBioseq::default();
         if self.m_ParseSeqIds {
+            bioseq.id.reserve_exact(1);
             bioseq.id.push(CSeq_id::from_string(&defline_id, CSeq_id::fParse_AnyLocal)?);
             if add_descr {
                 bioseq.descr = Some(CSeq_descr::default());
             }
         } else {
             bioseq.descr = Some(CSeq_descr(vec![CSeqdesc::e_Title(defline_id)]));
+            bioseq.id.reserve_exact(1);
             bioseq.id.push(CSeq_id::from_parts(CSeq_id_E_Choice::e_Local, self.m_Id.to_string().as_bytes(), b"", 0, b"")?);
             self.m_Id = self.m_Id.wrapping_add(1);
         }
@@ -670,7 +673,9 @@ impl CShortReadFastaInputSource {
             bioseq.inst.seq_data = Some(s_iupacna(sequence));
             let mut user = s_mapping_user();
             s_add_field(&mut user, b"has_pair", CUser_field_C_Data::e_Int(segment));
-            bioseq.descr.get_or_insert_default().0.push(CSeqdesc::e_User(user));
+            let descr = &mut bioseq.descr.get_or_insert_default().0;
+            descr.reserve_exact(1);
+            descr.push(CSeqdesc::e_User(user));
             // add a sequence to the batch
             bioseq_set.seq_set.push(CSeq_entry::e_Seq(bioseq));
             self.m_BasesAdded = self.m_BasesAdded.wrapping_add(sequence.len() as TSeqPos);

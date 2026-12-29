@@ -1,6 +1,6 @@
 //! All programs in one binary: `blast-rs PROGRAM ...` takes the arguments that NCBI's program of that name takes.
 use blast_rs::algo::blast::dbindex::makeindex::mkindex_app;
-use blast_rs::app::{blast::*, blastdb::*, dustmasker, igblast::{igblastn_app, igblastp_app}, segmasker::segmasker, winmasker};
+use blast_rs::app::{blast::*, blastdb::*, dustmasker, igblast::{igblastn_app, igblastp_app}, magicblast::magicblast_app, segmasker::segmasker, winmasker};
 
 type Program = (&'static str, fn(), &'static str);
 
@@ -17,6 +17,7 @@ const PROGRAMS: &[(&str, &[Program])] = &[
             ("deltablast", deltablast_app::main, "protein search with a PSSM made from conserved domains"),
             ("rpsblast", rpsblast_app::main, "protein queries, conserved domains"),
             ("rpstblastn", rpstblastn_app::main, "translated nucleotide queries, conserved domains"),
+            ("magicblast", magicblast_app::main, "RNA or DNA reads, a genome or transcripts"),
             ("seedtop", seedtop_app::main, "occurrences of a pattern"),
             ("blast_formatter", blast_formatter::main, "saved results (-outfmt 11) in another format"),
         ],

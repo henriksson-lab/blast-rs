@@ -70,6 +70,7 @@ pub mod blastp_kmer_options;
 pub mod blastx_options;
 pub mod deltablast_options;
 pub mod disc_nucl_options;
+pub mod magicblast;
 pub mod magicblast_options;
 pub mod phiblast_nucl_options;
 pub mod phiblast_prot_options;

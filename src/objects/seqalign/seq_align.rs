@@ -3,7 +3,7 @@ use std::sync::Arc;
 use super::*;
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::ncbiobj::deref;
-use crate::objects::general::CObject_id;
+use crate::objects::general::{CObject_id, CUser_object};
 use crate::objects::seqloc::seq_id::E_SIC;
 use crate::objects::seqloc::seq_loc::{EEmptyFlag, ESeqLocOrder};
 use crate::objects::seqloc::*;
@@ -347,6 +347,11 @@ impl CSeq_align {
         }
     }
 
+    /// Find extension by type in ext container
+    pub fn find_ext(&self, ext_type: &[u8]) -> Option<&CUser_object> {
+        self.ext.iter().flatten().find(|ext| matches!(&ext.type_, CObject_id::e_Str(s) if s == ext_type))
+    }
+
     /// `SetNamedScore(const string&, int)`
     pub fn set_named_score_int(&mut self, id: &[u8], score: i32) {
         self.x_set_named_score(id, CScore_C_Value::e_Int(score));
@@ -500,7 +505,7 @@ impl CSeq_align {
         Ok(rng)
     }
 
-    /// `GetSeqRange`. NB: On a Spliced-seg or Sparse-seg, which BLAST doesn't make, it is an error here.
+    /// `GetSeqRange`. NB: On a Sparse-seg, which BLAST doesn't make, it is an error here.
     pub fn get_seq_range(&self, row: i32) -> Result<CRange<TSeqPos>, CException> {
         match &self.segs {
             CSeq_align_C_Segs::e_Denseg(ds) => ds.get_seq_range(row),
@@ -519,6 +524,7 @@ impl CSeq_align {
                 }
                 Ok(rng)
             }
+            CSeq_align_C_Segs::e_Spliced(spliced) => spliced.get_seq_range(row),
             _ => NCBI_THROW!(CSeqalignException, eUnsupported, "CSeq_align::GetSeqRange() currently does not handle this type of alignment."),
         }
     }
@@ -527,6 +533,7 @@ impl CSeq_align {
         match &self.segs {
             CSeq_align_C_Segs::e_Denseg(ds) => ds.get_seq_start(row),
             CSeq_align_C_Segs::e_Dendiag(_) | CSeq_align_C_Segs::e_Std(_) | CSeq_align_C_Segs::e_Disc(_) => Ok(self.get_seq_range(row)?.get_from()),
+            CSeq_align_C_Segs::e_Spliced(spliced) => spliced.get_seq_start(row),
             _ => NCBI_THROW!(CSeqalignException, eUnsupported, "CSeq_align::GetSeqStart() currently does not handle this type of alignment."),
         }
     }
@@ -535,6 +542,7 @@ impl CSeq_align {
         match &self.segs {
             CSeq_align_C_Segs::e_Denseg(ds) => ds.get_seq_stop(row),
             CSeq_align_C_Segs::e_Dendiag(_) | CSeq_align_C_Segs::e_Std(_) | CSeq_align_C_Segs::e_Disc(_) => Ok(self.get_seq_range(row)?.get_to()),
+            CSeq_align_C_Segs::e_Spliced(spliced) => spliced.get_seq_stop(row),
             _ => NCBI_THROW!(CSeqalignException, eUnsupported, "CSeq_align::GetSeqStop() currently does not handle this type of alignment."),
         }
     }
@@ -546,6 +554,7 @@ impl CSeq_align {
             CSeq_align_C_Segs::e_Disc(disc) => deref(disc.first())?.get_seq_strand(row),
             CSeq_align_C_Segs::e_Std(segs) => deref(deref(segs.first())?.loc.get(row as usize))?.get_strand(),
             CSeq_align_C_Segs::e_Dendiag(diags) => deref(diags.first())?.get_seq_strand(row),
+            CSeq_align_C_Segs::e_Spliced(spliced) => spliced.get_seq_strand(row),
             _ => NCBI_THROW!(CSeqalignException, eUnsupported, "CSeq_align::GetSeqStrand() currently does not handle this type of alignment."),
         }
     }
@@ -764,5 +773,54 @@ impl CSeq_align {
             CSeq_align_C_Segs::e_Disc(disc) => disc.iter_mut().try_for_each(|a| Arc::make_mut(a).offset_row(row, offset)),
             _ => NCBI_THROW!(CSeqalignException, eUnsupported, "CSeq_align::OffsetRow() currently does not handle this type of alignment"),
         }
+    }
+}
+
+/// Spliced-seg. Row 0 is the product, row 1 the genomic sequence. Left out: functions that BLAST doesn't call.
+impl CSpliced_seg {
+    pub fn get_seq_strand(&self, row: i32) -> Result<ENa_strand, CException> {
+        let exon = |strand: fn(&CSpliced_exon) -> Option<ENa_strand>| -> Result<ENa_strand, CException> { Ok(strand(deref(self.exons.first())?).unwrap_or(eNa_strand_unknown)) };
+        match row {
+            0 => self.product_strand.map_or_else(|| exon(|e| e.product_strand), Ok),
+            1 => self.genomic_strand.map_or_else(|| exon(|e| e.genomic_strand), Ok),
+            _ => NCBI_THROW!(CSeqalignException, eInvalidRowNumber, "CSpliced_seg::GetSeqStrand(): Invalid row number"),
+        }
+    }
+
+    pub fn get_seq_range(&self, row: i32) -> Result<CRange<TSeqPos>, CException> {
+        if self.exons.is_empty() {
+            NCBI_THROW!(CSeqalignException, eInvalidAlignment, "CSpliced_seg::GetSeqRange(): Spiced-seg is empty (has no exons)");
+        }
+        if !(0..2).contains(&row) {
+            NCBI_THROW!(CSeqalignException, eInvalidRowNumber, "CSpliced_seg::GetSeqRange(): Invalid row number");
+        }
+        let mut result = CRange::default();
+        for exon in &self.exons {
+            result.combine_with(&exon.get_row_seq_range(row)?);
+        }
+        Ok(result)
+    }
+
+    pub fn get_seq_start(&self, row: i32) -> Result<TSeqPos, CException> {
+        let first_exon = if self.get_seq_strand(row)? == eNa_strand_minus { self.exons.last() } else { self.exons.first() };
+        Ok(deref(first_exon)?.get_row_seq_range(row)?.get_from())
+    }
+
+    pub fn get_seq_stop(&self, row: i32) -> Result<TSeqPos, CException> {
+        let last_exon = if self.get_seq_strand(row)? == eNa_strand_minus { self.exons.first() } else { self.exons.last() };
+        Ok(deref(last_exon)?.get_row_seq_range(row)?.get_to())
+    }
+}
+
+impl CSpliced_exon {
+    /// `GetRowSeq_range(row, false)`
+    pub fn get_row_seq_range(&self, row: i32) -> Result<CRange<TSeqPos>, CException> {
+        Ok(match (row, &self.product_start, &self.product_end) {
+            (0, CProduct_pos::e_Nucpos(start), CProduct_pos::e_Nucpos(end)) => CRange::new(*start, *end),
+            (0, CProduct_pos::e_Protpos(start), CProduct_pos::e_Protpos(end)) => CRange::new(start.amin, end.amin),
+            (1, _, _) => CRange::new(self.genomic_start, self.genomic_end),
+            (0, _, _) => NCBI_THROW!(CSeqalignException, eInvalidAlignment, "Invalid product type"),
+            _ => NCBI_THROW!(CSeqalignException, eInvalidRowNumber, "CSpliced_exon::GetRowSeq_range(): Invalid row number"),
+        })
     }
 }

@@ -54,6 +54,12 @@ impl CUser_object {
         self
     }
 
+    /// `AddField(label, string)`
+    pub fn add_field_str(&mut self, label: &[u8], value: &[u8]) -> &mut Self {
+        self.data.push(CUser_field { label: CObject_id::e_Str(label.into()), num: None, data: CUser_field_C_Data::e_Str(value.into()) });
+        self
+    }
+
     /// `AddField(label, bool)`
     pub fn add_field_bool(&mut self, label: &[u8], value: bool) -> &mut Self {
         self.data.push(CUser_field { label: CObject_id::e_Str(label.into()), num: None, data: CUser_field_C_Data::e_Bool(value) });

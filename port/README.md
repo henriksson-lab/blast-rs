@@ -26,10 +26,10 @@ one test. Checked on macOS arm64 only. Not covered: OpenMP threads (off, as in N
 the branches (`tools/coverage.sh`). `tools/uncovered.py` lists the rest: error exits,
 rare mapper cases, and code that no option reaches. That code was only read.
 
-The C++ side: all modules of the list below are ported, with 27 programs: blastp, blastn, blastx, tblastn, tblastx, psiblast,
+The C++ side: all modules of the list below are ported, with 28 programs: blastp, blastn, blastx, tblastn, tblastx, psiblast,
 deltablast, rpsblast, rpstblastn, seedtop, blast_formatter, makeblastdb, makembindex, makeprofiledb, blastdbcmd, blastdbcheck,
 blastdb_aliastool, convert2blastmask, dustmasker, segmasker, windowmasker, and four that NCBI builds but doesn't release:
-blastdb_convert, blastdb_path, blastdbcp, makeclusterdb. And igblastn and igblastp of IgBLAST 1.22.0. NCBI has one file for each program; here they are
+blastdb_convert, blastdb_path, blastdbcp, makeclusterdb. And igblastn and igblastp of IgBLAST 1.22.0, and magicblast of Magic-BLAST 1.7.2. NCBI has one file for each program; here they are
 subcommands of one, `blast-rs`, which is built only with the feature `cli`, as the crate is a library first.
 
 | Module | Compared by |
@@ -45,11 +45,17 @@ subcommands of one, `blast-rs`, which is built only with the feature `cli`, as t
 | `objtools/blast/blastdb_format`, `objtools/seqmasks_io` | `blastdbcmd`, the masking programs |
 | `algo/winmask`, `algo/dustmask`, `algo/segmask` | the masking programs |
 | `algo/blast/igblast`, `app/igblast` | `tools/programs/igblast`: 417 command lines |
+| `app/magicblast` | set `magic` of `tools/programs/search`: 435 command lines, with data of `tools/programs/magicblast` |
 | `algo/blast/proteinkmer` | test `proteinkmer`, NCBI's unit tests |
 
-Not in it: Magic-BLAST, SRA and VDB, searches at NCBI (`-remote`), and loading sequences from GenBank. Where a
+Not in it: SRA and VDB, searches at NCBI (`-remote`), and loading sequences from GenBank. Where a
 program can reach something left out, it says so in an error. The head of each file lists what its original has beyond it. A larger
 gap: windowmasker counts with `-infmt seqids`. The programs send no usage report to NCBI.
+
+The released Magic-BLAST 1.7.2 has older libraries than BLAST+ 2.17.0. So magicblast here also has `-no_taxid_expansion`, and `-taxids`
+needs the files of the taxonomy or that option. Its Mac build is for x86, where `long double` is larger: the last digit of real numbers in
+ASN.1 can differ. Compared with its sources built with the libraries of 2.17.0 on arm64, only the package name of `-version` differs.
+It needs about 1.35 times the memory for large batches of reads (`CBioseq` and `CSeqdesc` are large), at the same speed.
 
 Conventions beyond the general ones:
 - An exception that has to pass through the C core (sequence sources call C++ from C) waits in a thread-local. Every caller
