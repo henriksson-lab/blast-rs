@@ -7,6 +7,7 @@ pub mod r#impl;
 pub mod object_manager;
 pub mod objmgr_exception;
 pub mod scope;
+pub mod seq_id_sort;
 pub mod seq_map;
 pub mod seq_map_ci;
 pub mod seq_vector;

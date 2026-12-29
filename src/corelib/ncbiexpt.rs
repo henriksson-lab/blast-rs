@@ -1,4 +1,5 @@
 //! corelib/ncbiexpt: exceptions. A C++ function that can throw returns `Result<_, CException>`.
+use super::ncbithr::CThread;
 use super::string;
 
 /// Any exception class of the toolkit; `class` says which one was thrown.
@@ -14,6 +15,8 @@ pub struct CException {
     /// `GetPos()` of the exceptions made from `CParseTemplException`
     pub m_pos: Option<u64>,
     pub m_predecessor: Option<Box<CException>>,
+    /// `HasMainText()`: false after `rethrow_same`
+    pub m_main_text: bool,
 }
 
 impl CException {
@@ -22,7 +25,7 @@ impl CException {
     pub const eUnknown: i32 = 0;
 
     pub fn new(file: &'static str, line: u32, class: &'static str, err_code: i32, msg: string) -> Self {
-        CException { m_file: file, m_line: line, class, m_err_code: err_code, m_err_code_string: "", m_msg: msg, m_pos: None, m_predecessor: None }
+        CException { m_file: file, m_line: line, class, m_err_code: err_code, m_err_code_string: "", m_msg: msg, m_pos: None, m_predecessor: None, m_main_text: true }
     }
 
     /// What the constructor of `CParseTemplException` does with the position. It also puts "{pos} " before the
@@ -48,7 +51,7 @@ impl CException {
 
     /// `NCBI_RETHROW_SAME(e, message)`: the same class and code with a new message; the old one is kept as predecessor.
     pub fn rethrow_same(self, file: &'static str, line: u32, message: string) -> Self {
-        CException { m_file: file, m_line: line, class: self.class, m_err_code: self.m_err_code, m_err_code_string: self.m_err_code_string, m_msg: message, m_pos: self.m_pos, m_predecessor: Some(Box::new(self)) }
+        CException { m_file: file, m_line: line, class: self.class, m_err_code: self.m_err_code, m_err_code_string: self.m_err_code_string, m_msg: message, m_pos: self.m_pos, m_predecessor: Some(Box::new(self)), m_main_text: false }
     }
 
     /// `NCBI_RETHROW(e, Class, code, message)`: another class and code; the old exception is kept as predecessor.
@@ -61,9 +64,10 @@ impl CException {
         if self.class == "CCoreException" { "Critical" } else { "Error" }
     }
 
-    /// `GetErrCodeString()`. `CBlastException` doesn't have its own.
+    /// `GetErrCodeString()`. `CBlastException` and `CSeqDBException` don't have their own, and the one of
+    /// `CException` only knows its own codes.
     pub fn get_err_code_string(&self) -> &'static str {
-        if self.class == "CBlastException" { "eInvalid" } else { self.m_err_code_string }
+        if matches!(self.class, "CBlastException" | "CSeqDBException") { "eInvalid" } else { self.m_err_code_string }
     }
 
     /// `ReportThis()`: this exception only. File and line are those of the Rust source, and the original
@@ -71,7 +75,7 @@ impl CException {
     pub fn report_this(&self) -> string {
         // the code made from the ASN.1 specifications throws without the name of the function
         let dash = if self.class == "CInvalidChoiceSelection" { "" } else { "- " };
-        let mut r = format!("\"{}\", line {}: {}: ({}::{}) {}", self.m_file, self.m_line, self.get_severity(), self.class, self.get_err_code_string(), dash).into_bytes();
+        let mut r = format!("T{} \"{}\", line {}: {}: ({}::{}) {}", CThread::get_self(), self.m_file, self.m_line, self.get_severity(), self.class, self.get_err_code_string(), dash).into_bytes();
         r.extend_from_slice(&self.get_text());
         r
     }

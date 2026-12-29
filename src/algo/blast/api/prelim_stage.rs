@@ -3,6 +3,8 @@
 //!
 //! An exception in a thread that isn't about the database (none is known) is thrown after all threads have
 //! ended; the original's threads only report it, and the search goes on.
+use crate::corelib::ncbithr::CThread;
+use super::blast_dbindex::*;
 use super::blast_aux::CSBlastProgress;
 use super::blast_aux_priv::*;
 use super::blast_exception::CBlastException;
@@ -229,10 +231,15 @@ impl CBlastPrelimSearch {
         // single thread!  (-MN- This is fixed in SB-768)
         let the_threads = (0..num_threads).map(|_| CPrelimSearchThread::new(internal_data)).collect::<Result<Vec<_>, _>>()?;
 
+        get_db_index_set_num_threads_fn()(num_threads);
+
         // Execute the threads, then join them
         let results: Vec<_> = std::thread::scope(|scope| {
             let opts_memento = &opts_memento;
-            let handles: Vec<_> = the_threads.into_iter().map(|thread| scope.spawn(move || thread.main(opts_memento))).collect();
+            let handles: Vec<_> = the_threads.into_iter().map(|thread| scope.spawn(move || {
+                CThread::x_initialize_thread_id();
+                thread.main(opts_memento)
+            })).collect();
             handles.into_iter().map(|thread| thread.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))).collect()
         });
 
@@ -291,7 +298,9 @@ impl CBlastPrelimSearch {
                     let chunk_qf = query_splitter.get_query_factory_for_chunk(i)?;
                     let chunk_data = split_query_create_chunk_data(&chunk_qf, &self.m_Options, &self.m_InternalData, self.get_number_of_threads())?;
                     let query_data = chunk_qf.make_local_query_data(&self.m_Options)?;
-                    query_data.get_sequence_blk()?;
+                    let chunk_queries = query_data.get_sequence_blk()?;
+                    get_db_index_set_using_threads_fn()(self.is_multi_threaded());
+                    get_db_index_run_search_fn()(chunk_queries, opts_memento.m_LutOpts, opts_memento.m_InitWordOpts)?;
 
                     let chunk_data = chunk_data.borrow().clone();
                     self.x_search(&chunk_data, &opts_memento)?;
@@ -332,6 +341,8 @@ impl CBlastPrelimSearch {
             }
         } else {
             let internal_data = self.m_InternalData.borrow().clone();
+            get_db_index_set_using_threads_fn()(self.is_multi_threaded());
+            get_db_index_run_search_fn()(internal_data.m_Queries, opts_memento.m_LutOpts, opts_memento.m_InitWordOpts)?;
             self.x_search(&internal_data, &opts_memento)?;
         }
         Ok(self.m_InternalData.clone())

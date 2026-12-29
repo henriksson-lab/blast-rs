@@ -18,6 +18,10 @@ name = "blast_formatter"
 path = "src/app/blast/blast_formatter.rs"
 
 [[bin]]
+name = "makembindex"
+path = "src/algo/blast/dbindex/makeindex/mkindex_app.rs"
+
+[[bin]]
 name = "blastp"
 path = "src/app/blast/blastp_app.rs"
 

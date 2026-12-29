@@ -1,4 +1,5 @@
 //! algo/blast/api/rpsblast_local: RPS-BLAST in a database with several volumes, a thread for each.
+use crate::corelib::ncbithr::CThread;
 use super::blast_options::CBlastOptions;
 use super::blast_options_handle::CBlastOptionsHandle;
 use super::blast_results::*;
@@ -258,7 +259,10 @@ impl CLocalRPSBlast {
                 .map(|db| {
                     let options = self.m_opt_handle.get_options().clone_options();
                     let query_vector = &self.m_query_vector;
-                    scope.spawn(move || x_rps_thread(query_vector, db, options))
+                    scope.spawn(move || {
+                        CThread::x_initialize_thread_id();
+                        x_rps_thread(query_vector, db, options)
+                    })
                 })
                 .collect();
             threads.into_iter().map(|t| t.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()

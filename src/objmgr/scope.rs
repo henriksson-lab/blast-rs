@@ -10,6 +10,7 @@ pub use super::bioseq_info::CBioseq_Info;
 use super::data_loader::CDataLoader;
 use super::object_manager::*;
 use super::objmgr_exception::CObjMgrException;
+use super::seq_id_sort::CSortedSeq_ids;
 use super::seq_map::*;
 use crate::NCBI_THROW;
 use crate::corelib::ncbiexpt::CException;
@@ -419,9 +420,55 @@ impl CScope {
         Ok(self.x_get_bioseq_info(id, preferred)?.map(|info| CBioseq_Handle::new(Some(id.clone()), self.clone(), info)))
     }
 
-    /// Get bioseq handles for all ids. The original asks the data sources for all of them together.
+    /// Get bioseq handles for all ids. They are sorted, and the data sources are asked for up to 200 of them together.
     pub fn get_bioseq_handles(&self, ids: &[CSeq_id]) -> Result<Vec<Option<CBioseq_Handle>>, CException> {
-        ids.iter().map(|id| self.x_get_bioseq_handle(id, x_any)).collect()
+        let mut sorted_seq_ids = CSortedSeq_ids::new(ids);
+        let sorted_ids = sorted_seq_ids.get_sorted_ids();
+
+        let count = sorted_ids.len();
+        let mut ret = Vec::with_capacity(count);
+        if count > 200 {
+            // split batch into smaller pieces to avoid problems with GC
+            let mut pos = 0;
+            while pos < count {
+                let mut cnt = count - pos;
+                if cnt > 150 {
+                    cnt = 100;
+                }
+                self.x_get_bioseq_handles_sorted(&sorted_ids[pos..pos + cnt], &mut ret)?;
+                pos += cnt;
+            }
+        } else {
+            self.x_get_bioseq_handles_sorted(&sorted_ids, &mut ret)?;
+        }
+        Ok(sorted_seq_ids.restore_order(&ret))
+    }
+
+    /// `x_GetBioseqHandlesSorted`: adds the handles of the ids to `ret`. The first data source that has a sequence
+    /// is taken, without looking for conflicts. (The original loads in the order of `CSeq_id_Handle::operator<`, which is
+    /// by number for GIs and general ids with a number, as here, and by address in memory for others.)
+    fn x_get_bioseq_handles_sorted(&self, ids: &[CSeq_id], ret: &mut Vec<Option<CBioseq_Handle>>) -> Result<(), CException> {
+        // Keep locks to prevent cleanup of the loaded TSEs.
+        let mut match_map: Vec<Option<Arc<CBioseq_Info>>> = ids.iter().map(|id| self.x_seq_id_map(id)).collect();
+        let resolved: Vec<bool> = match_map.iter().map(Option::is_some).collect();
+        if resolved.contains(&false) {
+            let srcs = self.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner());
+            for it in srcs.leaves() {
+                for (id, found) in ids.iter().zip(&mut match_map).filter(|(_, found)| found.is_none()) {
+                    *found = it.best_resolve(id, x_any)?;
+                }
+            }
+        }
+        for ((id, found), resolved) in ids.iter().zip(match_map).zip(resolved) {
+            ret.push(found.map(|info| {
+                if !resolved {
+                    info.m_Resolved.store(true, Relaxed);
+                    self.0.m_Seq_idMap.write().unwrap_or_else(|e| e.into_inner()).insert(id.as_fasta_string(), info.clone());
+                }
+                CBioseq_Handle::new(Some(id.clone()), self.clone(), info)
+            }));
+        }
+        Ok(())
     }
 
     /// Get sequence length; kInvalidSeqPos if the sequence is not found. A loader is asked only for

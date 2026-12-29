@@ -1,4 +1,5 @@
 //! algo/blast/api/blast_aux_priv: auxiliary functions of the C++ side.
+use super::blast_dbindex::{clear_db_index_callbacks, set_up_db_index_callbacks};
 use super::blast_aux::CSBlastProgress;
 use super::blast_exception::CBlastException;
 use super::blast_mtlock::blast_cmt_lockinit;
@@ -159,6 +160,7 @@ pub fn blast_setup_preliminary_search_ex(qf: &Arc<dyn IQueryFactory>, options: &
     // Try to open the index
     if options.get_use_index() {
         CSetupFactory::initialize_megablast_db_index(options)?;
+        clear_db_index_callbacks();
     }
 
     // Set up the query data
@@ -198,13 +200,18 @@ pub fn blast_setup_preliminary_search_ex(qf: &Arc<dyn IQueryFactory>, options: &
         }
         Err(e) => return Err(e),
     };
-    let lookup_segments_wrap = unsafe { CBlastSeqLocWrap::new(lookup_segments) };
+    let lookup_segments_wrap = Arc::new(unsafe { CBlastSeqLocWrap::new(lookup_segments) });
     internal_data.m_ScoreBlk = Some(Arc::new(TBlastScoreBlk::new(sbp, Some(blast_score_blk_free))));
     if let Some(pssm) = pssm {
         if query_data.get_num_queries() > 1 {
             NCBI_THROW!(CBlastException, eNotSupported, "Multiple queries cannot be specified with a PSSM");
         }
         unsafe { psi_blast_setup_score_block(sbp, pssm, &mut retval.m_Messages, options)? };
+    }
+
+    // Initialize callbacks needed for indexed search.
+    if options.get_use_index() {
+        set_up_db_index_callbacks();
     }
 
     if !retval.m_QuerySplitter.is_query_split() {

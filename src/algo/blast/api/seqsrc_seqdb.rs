@@ -30,11 +30,21 @@ pub fn take_seq_src_exception() -> Result<(), CException> {
     EXCEPTION.take().map_or(Ok(()), Err)
 }
 
+/// Keeps an exception for `take_seq_src_exception`, if there isn't one already.
+pub fn set_seq_src_exception(e: CException) {
+    EXCEPTION.with_borrow_mut(|x| {
+        x.get_or_insert(e);
+    });
+}
+
+/// Whether an exception waits for `take_seq_src_exception` in this thread.
+pub fn has_seq_src_exception() -> bool {
+    EXCEPTION.with_borrow(Option::is_some)
+}
+
 fn s_catch<T>(r: Result<T, CException>, error: T) -> T {
     r.unwrap_or_else(|e| {
-        EXCEPTION.with_borrow_mut(|x| {
-            x.get_or_insert(e);
-        });
+        set_seq_src_exception(e);
         error
     })
 }

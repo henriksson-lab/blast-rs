@@ -305,7 +305,10 @@ impl CBlastMasterNode {
                         let n = msg.get_msg_body().clone();
                         let id_str = n.get_node_id_str().clone();
                         let start_time = self.m_StopWatch.elapsed().as_secs_f64();
-                        std::thread::spawn(move || n.main());
+                        std::thread::spawn(move || {
+                            CThread::x_initialize_thread_id();
+                            n.main()
+                        });
                         self.m_ActiveNodes.insert(chunk_num, start_time);
                         self.m_FormatQueue.insert(chunk_num, None);
                         log_post(eDiag_Info, &STR!("Starting Chunk # ", chunk_num.to_string(), " ", id_str));

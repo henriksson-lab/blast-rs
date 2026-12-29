@@ -3,6 +3,7 @@
 //! Left out: `-version-full-xml`, `-version-full-json`, `-xmlhelp`, the date in `-version`, the log of the
 //! application's start and stop, limits on memory and time, `NCBI_CONFIG__LOG__*`, and the file of arguments
 //! `<program>.args` that the original reads on macOS when there are none.
+use crate::corelib::ncbithr::CThread;
 use super::ncbi_param::get_env;
 use super::ncbiargs::{CArgDescriptions, CArgException, CArgHelpException, CArgs, THideStdArgs, s_ArgCfgFile, s_ArgDelimiter, s_ArgDryRun, s_ArgFullVersion, s_ArgLogFile, s_ArgVersion};
 use super::ncbidiag::*;
@@ -126,8 +127,11 @@ pub fn get_arguments() -> &'static [string] {
 
 /// `CNcbiApplication`: a program
 pub trait CNcbiApplication {
-    /// `GetFullVersion()`: major, minor and patch level, and the component's name behind them
-    fn get_version(&self) -> string;
+    /// `GetFullVersion()`: major, minor and patch level, and the component's name behind them. A program that doesn't set it has the one of the
+    /// package.
+    fn get_version(&self) -> string {
+        b"2.17.0".to_vec()
+    }
 
     /// Initialize the application: describe the arguments
     fn init(&mut self, app: &mut CAppSetup) -> Result<(), CException>;
@@ -248,6 +252,8 @@ pub fn app_main(app: &mut dyn CNcbiApplication) -> i32 {
         report(info);
         std::process::abort();
     }));
+    // this is the main thread
+    CThread::get_self();
     init_messages();
     let status = s_app_main(app, argv);
     flush_messages();

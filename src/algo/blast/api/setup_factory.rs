@@ -1,7 +1,7 @@
 //! algo/blast/api/setup_factory: makes the structures of the C core that a search needs.
 use super::blast_aux::*;
 use super::blast_aux_priv::blast_message2_t_search_messages;
-use super::blast_dbindex::db_index_init;
+use super::blast_dbindex::{db_index_init, get_db_index_set_query_info_fn};
 use super::blast_exception::CBlastException;
 use super::blast_memento_priv::CBlastOptionsMemento;
 use super::blast_mtlock::blast_cmt_lockinit;
@@ -277,7 +277,7 @@ impl CSetupFactory {
     }
 
     /// Initializes the lookup table. Caller owns the return value.
-    pub fn create_lookup_table(query_data: &dyn ILocalQueryData, opts_memento: &CBlastOptionsMemento, score_blk: *mut BlastScoreBlk, lookup_segments_wrap: &CBlastSeqLocWrap, rps_info: Option<&CBlastRPSInfo>, seqsrc: *mut BlastSeqSrc, num_threads: usize) -> Result<*mut LookupTableWrap, CException> {
+    pub fn create_lookup_table(query_data: &dyn ILocalQueryData, opts_memento: &CBlastOptionsMemento, score_blk: *mut BlastScoreBlk, lookup_segments_wrap: &Arc<CBlastSeqLocWrap>, rps_info: Option<&CBlastRPSInfo>, seqsrc: *mut BlastSeqSrc, num_threads: usize) -> Result<*mut LookupTableWrap, CException> {
         let queries = query_data.get_sequence_blk()?;
         let blast_msg = CBlast_Message::default();
         let mut retval: *mut LookupTableWrap = null_mut();
@@ -310,6 +310,11 @@ impl CSetupFactory {
                 }
             }
         }
+
+        if !seqsrc.is_null() {
+            get_db_index_set_query_info_fn()(retval, lookup_segments_wrap);
+        }
+
         Ok(retval)
     }
 

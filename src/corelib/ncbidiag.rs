@@ -212,13 +212,13 @@ pub fn log_post_x(code: i32, subcode: i32, sev: EDiagSev, msg: &[u8]) {
 }
 
 /// `NCBI_REPORT_EXCEPTION_X(subcode, title, ex)`: a message for each exception, the oldest first, and one with the
-/// title and the newest exception that has a text.
+/// title and the newest exception that has the main text.
 pub fn ncbi_report_exception_x(code: i32, subcode: i32, title: &str, ex: &CException) {
     let mut pile = vec![ex];
     while let Some(prev) = &pile[pile.len() - 1].m_predecessor {
         pile.push(prev);
     }
-    let main = pile.iter().find(|e| !e.m_msg.is_empty()).or(pile.last()).unwrap();
+    let main = pile.iter().find(|e| e.m_main_text).or(pile.last()).unwrap();
     let type_ = |e: &CException| format!("{}::{}", e.class, e.get_err_code_string());
     for e in pile.iter().rev() {
         s_post(eDiag_Error, false, (e.m_err_code, 0), type_(e).into_bytes(), &e.get_text());

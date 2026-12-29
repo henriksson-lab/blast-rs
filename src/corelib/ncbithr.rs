@@ -20,6 +20,12 @@ fn sx_get_next_thread_id() -> TID {
 pub struct CThread;
 
 impl CThread {
+    /// `x_InitializeThreadId`, for `CThread::Wrapper`: each new thread that is a `CThread` in the original calls this first.
+    pub fn x_initialize_thread_id() {
+        debug_assert!(sx_ThreadId.get() == 0);
+        sx_ThreadId.set(sx_get_next_thread_id());
+    }
+
     /// ID of the current thread; 0 for the main thread, which is the first one that asks.
     pub fn get_self() -> TID {
         let mut id = sx_ThreadId.get();

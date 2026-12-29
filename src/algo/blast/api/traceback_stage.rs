@@ -149,7 +149,7 @@ impl CBlastTracebackSearch {
         // created in the preliminary stage of the BLAST search
         let mut lookup_segments = null_mut();
         let sbp = CSetupFactory::create_score_block(&opts_memento, &*query_data, if kIsPhiBlast { &mut lookup_segments } else { null_mut() }, messages, None, internal_data.m_RpsData.as_deref())?;
-        let lookup_segments_wrap = unsafe { CBlastSeqLocWrap::new(lookup_segments) };
+        let lookup_segments_wrap = Arc::new(unsafe { CBlastSeqLocWrap::new(lookup_segments) });
         internal_data.m_ScoreBlk = Some(Arc::new(TBlastScoreBlk::new(sbp, Some(blast_score_blk_free))));
         if let Some(pssm) = pssm {
             unsafe { psi_blast_setup_score_block(sbp, pssm, messages, opts)? };
