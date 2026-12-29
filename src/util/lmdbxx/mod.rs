@@ -1,4 +1,4 @@
-//! include/util/lmdbxx/lmdb++.h: the classes around the LMDB library that the database reader uses.
+//! include/util/lmdbxx/lmdb++.h: the classes around the LMDB library that the database reader and writer use.
 //! LMDB itself is the same C library (0.9.24) as in the original.
 use crate::STR;
 use crate::corelib::ncbiexpt::CException;
@@ -7,7 +7,7 @@ use lmdb_sys::*;
 use std::ffi::{CStr, CString};
 use std::ptr::{null, null_mut};
 
-pub use lmdb_sys::{MDB_GET_CURRENT, MDB_NEXT, MDB_NEXT_DUP, MDB_NOTFOUND, MDB_SET, MDB_dbi};
+pub use lmdb_sys::{MDB_APPENDDUP, MDB_CREATE, MDB_DUPFIXED, MDB_DUPSORT, MDB_INTEGERKEY, MDB_GET_CURRENT, MDB_NEXT, MDB_NEXT_DUP, MDB_NOTFOUND, MDB_SET, MDB_dbi};
 
 /// Name of the error class; its code is LMDB's.
 pub const LMDB_ERROR: &str = "lmdb::error";
@@ -61,6 +61,30 @@ impl env {
     }
 }
 
+/// `lmdb::env_set_mapsize`
+pub fn env_set_mapsize(env: *mut MDB_env, size: usize) -> Result<(), CException> {
+    unsafe { LMDB_CALL!(mdb_env_set_mapsize(env, size as _)) };
+    Ok(())
+}
+
+/// `lmdb::env_stat`
+pub fn env_stat(env: *mut MDB_env) -> Result<MDB_stat, CException> {
+    unsafe {
+        let mut stat: MDB_stat = std::mem::zeroed();
+        LMDB_CALL!(mdb_env_stat(env, &mut stat));
+        Ok(stat)
+    }
+}
+
+/// `lmdb::env_info`
+pub fn env_info(env: *mut MDB_env) -> Result<MDB_envinfo, CException> {
+    unsafe {
+        let mut info: MDB_envinfo = std::mem::zeroed();
+        LMDB_CALL!(mdb_env_info(env, &mut info));
+        Ok(info)
+    }
+}
+
 impl Drop for env {
     fn drop(&mut self) {
         unsafe { mdb_env_close(self.handle) }
@@ -77,6 +101,24 @@ impl txn {
         let mut handle = null_mut();
         unsafe { LMDB_CALL!(mdb_txn_begin(env, null_mut(), MDB_RDONLY, &mut handle)) };
         Ok(txn { handle })
+    }
+
+    /// For writing
+    pub fn begin(env: *mut MDB_env) -> Result<txn, CException> {
+        let mut handle = null_mut();
+        unsafe { LMDB_CALL!(mdb_txn_begin(env, null_mut(), 0, &mut handle)) };
+        Ok(txn { handle })
+    }
+
+    /// `lmdb::dbi_put`: false if the entry exists.
+    pub fn dbi_put(&self, dbi: MDB_dbi, key: &[u8], val: &[u8], flags: u32) -> Result<bool, CException> {
+        let mut k = MDB_val { mv_size: key.len() as _, mv_data: key.as_ptr() as *mut _ };
+        let mut v = MDB_val { mv_size: val.len() as _, mv_data: val.as_ptr() as *mut _ };
+        let rc = unsafe { mdb_put(self.handle, dbi, &mut k, &mut v, flags) };
+        if rc != MDB_SUCCESS as i32 && rc != MDB_KEYEXIST {
+            return Err(raise("mdb_put", rc));
+        }
+        Ok(rc == MDB_SUCCESS as i32)
     }
 
     pub fn commit(mut self) -> Result<(), CException> {

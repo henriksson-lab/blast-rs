@@ -3,7 +3,6 @@ use super::blast_exception::CBlastException;
 use super::blast_options::CBlastOptions;
 use super::sseqloc::*;
 use crate::algo::winmask::seq_masker::{CSeqMasker, TMaskList};
-use crate::algo::winmask::seq_masker_istat::SIstat;
 use crate::corelib::ncbi_param::g_get_config_string;
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::ncbifile::{CDir, CFile};
@@ -47,7 +46,56 @@ pub fn window_masker_path_get() -> string {
 
 /// Build a CSeqMasker, all of whose thresholds come from the file.
 fn s_build_seq_masker(lstat: &string) -> Result<CSeqMasker, CException> {
-    match CSeqMasker::new(lstat, 0, 1, 1, SIstat::default(), true) {
+    let arg_window_size = 0; // [allow setting of this field?]
+    let arg_window_step = 1;
+    let arg_unit_step = 1;
+    let arg_textend = 0; // [allow setting of this field?]
+    let arg_cutoff_score = 0; // [allow setting of this field?]
+    let arg_max_score = 0; // [allow setting of this field?]
+    let arg_min_score = 0; // [allow setting of this field?]
+    let arg_set_max_score = 0; // [allow setting of this field?]
+    let arg_set_min_score = 0; // [allow setting of this field?]
+    let arg_merge_pass = false;
+    let arg_merge_cutoff_score = 0;
+    let arg_abs_merge_cutoff_dist = 0;
+    let arg_mean_merge_cutoff_dist = 0;
+    let arg_merge_unit_step = 0;
+    let arg_trigger = b"mean".to_vec();
+    let tmin_count = 0;
+    let arg_discontig = false;
+    let arg_pattern = 0;
+
+    // enable/disable some kind of optimization
+    let arg_use_ba = true;
+
+    // Get a sequence masker.
+    let masker = CSeqMasker::new(
+        lstat,
+        arg_window_size,
+        arg_window_step,
+        arg_unit_step,
+        arg_textend,
+        arg_cutoff_score,
+        arg_max_score,
+        arg_min_score,
+        arg_set_max_score,
+        arg_set_min_score,
+        arg_merge_pass,
+        arg_merge_cutoff_score,
+        arg_abs_merge_cutoff_dist,
+        arg_mean_merge_cutoff_dist,
+        arg_merge_unit_step,
+        &arg_trigger,
+        tmin_count,
+        arg_discontig,
+        arg_pattern,
+        arg_use_ba,
+        -1.0,
+        -1.0,
+        -1.0,
+        -1.0,
+    );
+    match masker {
         Ok(masker) => Ok(masker),
         Err(e) => NCBI_THROW!(CBlastException, eSetup, e.what()),
     }

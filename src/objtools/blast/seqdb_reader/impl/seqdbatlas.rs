@@ -379,7 +379,7 @@ impl CSeqDBFileMemMap {
                     let msg = e.get_msg().clone();
                     if e.is("CFileException", CFileException::eMemoryMap) && msg.windows(19).any(|w| w == b"Too many open files") {
                         NCBI_THROW!(CSeqDBException, eTooManyOpenFiles, msg);
-                    } else if e.class == "CFileException" {
+                    } else if e.is_a("CFileException") {
                         NCBI_THROW!(CSeqDBException, eMemoryMappingFailure, msg);
                     }
                     return Err(e);

@@ -31,7 +31,7 @@ impl CUnassignedMember {
     pub fn get<'a, T>(member: &'a Option<T>, method: &str, name: &str) -> Result<&'a T, CException> {
         member.as_ref().ok_or_else(|| {
             let msg = format!("{method}: Attempt to get unassigned member {name}");
-            CException::new(file!(), line!(), "CUnassignedMember", Self::eGet, msg.into_bytes())
+            CException::new(file!(), line!(), "CUnassignedMember", Self::eGet, msg.into_bytes()).code_string("eGet")
         })
     }
 }
@@ -48,6 +48,12 @@ impl CSerialException {
     pub const eFail: i32 = 7;
     pub const eNotOpen: i32 = 8;
     pub const eMissingValue: i32 = 9;
+
+    /// `GetErrCodeString()`
+    pub fn get_err_code_string(code: i32) -> &'static str {
+        const NAMES: [&str; 10] = ["eNotImplemented", "eEOF", "eIoError", "eFormatError", "eOverflow", "eInvalidData", "eIllegalCall", "eFail", "eNotOpen", "eMissingValue"];
+        NAMES[code as usize]
+    }
 }
 
 pub type EStringType = i32;

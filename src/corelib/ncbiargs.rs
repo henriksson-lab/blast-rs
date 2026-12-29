@@ -454,6 +454,68 @@ impl CArgDesc {
         str
     }
 
+    /// Printout functions. The tag of the role is open afterwards; it is returned.
+    fn print_xml(&self, out: &mut string) -> &'static str {
+        let role = if self.s_is_key() { "key" } else { "flag" };
+
+        // name
+        out.extend_from_slice(&STR!("<", role, " name=\"", NStr::xml_encode(&self.m_Name), "\""));
+        // type
+        if !self.s_is_flag() {
+            out.extend_from_slice(&STR!(" type=\"", CArgDescriptions::get_type_name(self.m_Type), "\""));
+        }
+        // use (Flags are always optional)
+        if self.s_is_optional() || self.s_is_flag() {
+            out.extend_from_slice(b" optional=\"true\"");
+        }
+        out.extend_from_slice(b">\n");
+
+        s_write_xml_line(out, "description", &self.m_Comment);
+        if self.m_Group != 0 {
+            s_write_xml_line(out, "group", self.m_Group.to_string().as_bytes());
+        }
+        if !self.m_Synopsis.is_empty() {
+            s_write_xml_line(out, "synopsis", &self.m_Synopsis);
+        }
+
+        // constraint
+        let constraint = self.get_usage_constraint();
+        if !constraint.is_empty() {
+            out.extend_from_slice(b"<constraint>\n");
+            s_write_xml_line(out, "description", &constraint);
+            self.m_Constraint.as_ref().expect("it has a text").print_usage_xml(out);
+            out.extend_from_slice(b"</constraint>\n");
+        }
+
+        // flags
+        let flags = self.m_Flags;
+        if flags != 0 {
+            out.extend_from_slice(b"<flags>");
+            if flags & CArgDescriptions::fPreOpen != 0 {
+                out.extend_from_slice(b"<preOpen/>");
+            }
+            if flags & CArgDescriptions::fBinary != 0 {
+                out.extend_from_slice(b"<binary/>");
+            }
+            if flags & CArgDescriptions::fAppend != 0 {
+                out.extend_from_slice(b"<append/>");
+            }
+            if flags & CArgDescriptions::fTruncate != 0 {
+                out.extend_from_slice(b"<truncate/>");
+            }
+            if flags & CArgDescriptions::fHidden != 0 {
+                out.extend_from_slice(b"<hidden/>");
+            }
+            out.extend_from_slice(b"</flags>\n");
+        }
+        if self.m_Class == CArgDesc_KeyDef {
+            s_write_xml_line(out, "default", &self.m_DefaultValue);
+        } else if self.s_is_flag() && !self.m_SetValue {
+            s_write_xml_line(out, "setvalue", b"false");
+        }
+        role
+    }
+
     fn process_argument(&self, value: &[u8]) -> Result<CArgValue, CException> {
         if self.s_is_flag() {
             return Ok(self.x_flag(self.m_SetValue));
@@ -1048,6 +1110,14 @@ impl CArgDescriptions {
         str.extend_from_slice(&NStr::join(&arr, b"\n"));
         str.push(b'\n');
     }
+
+    /// Print argument description in XML format. `version` is the one of the program.
+    pub fn print_usage_xml(&self, out: &mut string, version: &[u8]) {
+        let mut x = CPrintUsageXml::new(self, out, version);
+        x.print_arguments(self);
+        // the destructor
+        x.m_out.extend_from_slice(b"</ncbi_application>\n");
+    }
 }
 
 impl Default for CArgDescriptions {
@@ -1130,12 +1200,78 @@ impl<'a> CPrintUsage<'a> {
     }
 }
 
+fn s_write_xml_line(out: &mut string, tag: &str, data: &[u8]) {
+    // (the original converts Latin-1 to UTF-8; all texts are ASCII)
+    out.extend_from_slice(&STR!("<", tag, ">", NStr::xml_encode(data), "</", tag, ">\n"));
+}
+
+struct CPrintUsageXml<'a> {
+    m_out: &'a mut string,
+}
+
+impl<'a> CPrintUsageXml<'a> {
+    fn new(desc: &CArgDescriptions, out: &'a mut string, version: &[u8]) -> Self {
+        out.extend_from_slice(b"<?xml version=\"1.0\"?>\n");
+        out.extend_from_slice(b"<ncbi_application xmlns=\"ncbi:application\"\n xmlns:xs=\"http://www.w3.org/2001/XMLSchema-instance\"\n xs:schemaLocation=\"ncbi:application ncbi_application.xsd\"\n>\n");
+        out.extend_from_slice(b"<program type=\"regular\">\n");
+        s_write_xml_line(out, "name", &desc.m_UsageName);
+        s_write_xml_line(out, "version", version);
+        s_write_xml_line(out, "description", &desc.m_UsageDescription);
+        s_write_xml_line(out, "detailed_description", &desc.m_DetailedDescription);
+        out.extend_from_slice(b"</program>\n");
+        CPrintUsageXml { m_out: out }
+    }
+
+    /// Opening, positional and extra arguments, aliases and dependency groups don't exist here.
+    fn print_arguments(&mut self, desc: &CArgDescriptions) {
+        let out = &mut *self.m_out;
+        out.extend_from_slice(b"<arguments>\n");
+        // keys
+        for a in desc.m_Args.values() {
+            if a.s_is_key() {
+                let tag = a.print_xml(out);
+                out.extend_from_slice(&STR!("</", tag, ">\n"));
+            }
+        }
+        // flags
+        for a in desc.m_Args.values() {
+            if a.s_is_flag() {
+                let tag = a.print_xml(out);
+                out.extend_from_slice(&STR!("</", tag, ">\n"));
+            }
+        }
+        if !desc.m_Dependencies.is_empty() {
+            out.extend_from_slice(b"<dependencies>\n");
+            for (arg1, dep) in desc.m_Dependencies.iter().flat_map(|(arg1, deps)| deps.iter().map(move |dep| (arg1, dep))) {
+                if dep.m_Dep == eRequires {
+                    out.extend_from_slice(b"<first_requires_second>\n");
+                    s_write_xml_line(out, "arg1", arg1);
+                    s_write_xml_line(out, "arg2", &dep.m_Arg);
+                    out.extend_from_slice(b"</first_requires_second>\n");
+                }
+            }
+            for (arg1, dep) in desc.m_Dependencies.iter().flat_map(|(arg1, deps)| deps.iter().map(move |dep| (arg1, dep))) {
+                if dep.m_Dep == eExcludes {
+                    out.extend_from_slice(b"<first_excludes_second>\n");
+                    s_write_xml_line(out, "arg1", arg1);
+                    s_write_xml_line(out, "arg2", &dep.m_Arg);
+                    out.extend_from_slice(b"</first_excludes_second>\n");
+                }
+            }
+            out.extend_from_slice(b"</dependencies>\n");
+        }
+        out.extend_from_slice(b"</arguments>\n");
+    }
+}
+
 /// Abstract base class for defining argument constraints. An error in `verify` means that the value is wrong.
 pub trait CArgAllow: Send {
     /// Verify if specified value is allowed.
     fn verify(&self, value: &[u8]) -> Result<bool, CException>;
     /// Get usage information.
     fn get_usage(&self) -> string;
+    /// Print constraints in XML format
+    fn print_usage_xml(&self, _out: &mut string) {}
 }
 
 /// Define constraint to describe string argument.
@@ -1166,6 +1302,14 @@ impl CArgAllow for CArgAllow_Strings {
         }
         let l: Vec<string> = self.m_Strings.iter().map(|s| STR!("`", s, "'")).collect();
         NStr::join(&l, b", ")
+    }
+
+    fn print_usage_xml(&self, out: &mut string) {
+        out.extend_from_slice(b"<Strings case_sensitive=\"true\">\n");
+        for p in &self.m_Strings {
+            s_write_xml_line(out, "value", p);
+        }
+        out.extend_from_slice(b"</Strings>\n");
     }
 }
 
@@ -1205,6 +1349,13 @@ impl CArgAllow for CArgAllow_Integers {
     fn get_usage(&self) -> string {
         s_range_usage(self.m_Min.to_string().into(), self.m_Max.to_string().into(), self.m_Min == i32::MIN, self.m_Max == i32::MAX)
     }
+
+    fn print_usage_xml(&self, out: &mut string) {
+        out.extend_from_slice(b"<Integers>\n");
+        s_write_xml_line(out, "min", self.m_Min.to_string().as_bytes());
+        s_write_xml_line(out, "max", self.m_Max.to_string().as_bytes());
+        out.extend_from_slice(b"</Integers>\n");
+    }
 }
 
 /// Define constraint to describe range of double values.
@@ -1228,5 +1379,12 @@ impl CArgAllow for CArgAllow_Doubles {
 
     fn get_usage(&self) -> string {
         s_range_usage(NStr::double_to_string(self.m_Min), NStr::double_to_string(self.m_Max), self.m_Min == f64::MIN, self.m_Max == f64::MAX)
+    }
+
+    fn print_usage_xml(&self, out: &mut string) {
+        out.extend_from_slice(b"<Doubles>\n");
+        s_write_xml_line(out, "min", &NStr::double_to_string(self.m_Min));
+        s_write_xml_line(out, "max", &NStr::double_to_string(self.m_Max));
+        out.extend_from_slice(b"</Doubles>\n");
     }
 }

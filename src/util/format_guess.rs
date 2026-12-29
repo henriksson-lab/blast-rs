@@ -1,8 +1,8 @@
 //! util/format_guess: guesses whether a sequence is nucleotide or protein, and the format of a file by its first
 //! 8096 bytes.
 //!
-//! Only the formats a PSSM can have: XML, text and binary ASN.1, tried in the original's order. The original knows 35
-//! more, some of which it tries first. Also left out: reading on when all of the 8096 bytes are comments.
+//! Only the formats that BLAST programs read: XML, FASTA, text and binary ASN.1, tried in the original's order. The original
+//! knows 34 more, some of which `CFormatGuess::format` would try first there; `guess_format` is told which ones to try.
 use crate::corelib::ncbistr::{NStr, isspace};
 use crate::corelib::ncbistre::{CNcbiIstream, ncbi_getline_delims};
 use crate::corelib::string;
@@ -20,6 +20,8 @@ pub enum EFormat {
     eBinaryASN,
     /// XML
     eXml,
+    /// FASTA format sequence record, CFastaReader
+    eFasta,
 }
 
 /// `CFormatGuess::ESequenceType`
@@ -143,28 +145,124 @@ impl CFormatGuess {
         eUndefined
     }
 
+    pub fn get_format_name(format: EFormat) -> &'static str {
+        match format {
+            EFormat::eUnknown => "unknown",
+            EFormat::eBinaryASN => "binary ASN.1",
+            EFormat::eXml => "XML",
+            EFormat::eFasta => "FASTA",
+            EFormat::eTextASN => "text ASN.1",
+        }
+    }
+
     /// `CFormatGuess().Format(input)`. The stream is as before.
     pub fn format(input: &mut CNcbiIstream) -> EFormat {
+        Self::guess_format(input, &[EFormat::eXml, EFormat::eTextASN, EFormat::eBinaryASN])
+    }
+
+    /// `GuessFormat()` with these formats as preferred ones and all others disabled. The stream is as before.
+    pub fn guess_format(input: &mut CNcbiIstream, preferred: &[EFormat]) -> EFormat {
+        const sm_CheckOrder: [EFormat; 4] = [EFormat::eXml, EFormat::eFasta, EFormat::eTextASN, EFormat::eBinaryASN];
+
+        // x_TestInput
+        if input.fail() {
+            return EFormat::eUnknown;
+        }
+        let Some(buffer) = Self::ensure_test_buffer(input) else {
+            // The original looks here whether it is a Newick tree, which would be `eUnknown` for us too.
+            for sample_size in [8096, 8191] {
+                let mut buffer = vec![0; sample_size];
+                let n = input.read(&mut buffer);
+                input.clear();
+                input.pushback(&buffer[..n]);
+            }
+            return EFormat::eUnknown;
+        };
+        for fmt in sm_CheckOrder {
+            if preferred.contains(&fmt)
+                && match fmt {
+                    EFormat::eXml => Self::test_format_xml(&buffer),
+                    EFormat::eFasta => Self::test_format_fasta(&buffer),
+                    EFormat::eTextASN => Self::test_format_text_asn(&buffer),
+                    EFormat::eBinaryASN => Self::test_format_binary_asn(&buffer),
+                    EFormat::eUnknown => false,
+                }
+            {
+                return fmt;
+            }
+        }
+        EFormat::eUnknown
+    }
+
+    /// The start of the stream: more than 8096 bytes only if those are comments
+    fn ensure_test_buffer(input: &mut CNcbiIstream) -> Option<Vec<u8>> {
+        if !input.good() {
+            return None;
+        }
         const k_TestBufferGranularity: usize = 8096;
-        let mut buffer = Vec::new();
-        while buffer.len() < k_TestBufferGranularity
-            && let Some(c) = input.get()
-        {
-            buffer.push(c);
+        let mut Multiplier = 1;
+        loop {
+            let size = Multiplier * k_TestBufferGranularity;
+            let mut buffer = vec![0; size];
+            let n = input.read(&mut buffer);
+            buffer.truncate(n);
+            if n == 0 {
+                return None;
+            }
+            input.clear();
+            input.pushback(&buffer);
+            if !Self::is_all_comment(&buffer, size) || Multiplier >= 1024 {
+                // this is how far we will go and no further. if it's indeed all comments the format-specific tests will sort
+                // it out.
+                return Some(buffer);
+            }
+            Multiplier *= 2;
+            if n < size {
+                return None;
+            }
         }
-        input.clear();
-        input.pushback(&buffer);
-        if buffer.is_empty() {
-            EFormat::eUnknown
-        } else if Self::test_format_xml(&buffer) {
-            EFormat::eXml
-        } else if Self::test_format_text_asn(&buffer) {
-            EFormat::eTextASN
-        } else if Self::test_format_binary_asn(&buffer) {
-            EFormat::eBinaryASN
+    }
+
+    /// `EnsureSplitLines`, of a buffer with this size
+    fn split_lines(data: &[u8], buffer_size: usize) -> Vec<&[u8]> {
+        // If the given file has relatively few high-bit characters, it is still text
+        const MIN_HIGH_RATIO: usize = 20;
+        let high_count = data.iter().filter(|&&c| c & 0x80 != 0).count();
+        if 0 < high_count && data.len() / high_count < MIN_HIGH_RATIO {
+            return vec![];
+        }
+
+        let delim: &[u8] = if data.windows(2).any(|w| w == b"\r\n") {
+            b"\r\n"
+        } else if data.contains(&b'\n') {
+            b"\n"
+        } else if data.contains(&b'\r') {
+            b"\r"
+        } else if data.len() == buffer_size {
+            // one truncated line
+            return vec![];
         } else {
-            EFormat::eUnknown
+            // this is the whole file
+            return vec![data];
+        };
+        let mut lines = NStr::split_views(data, delim, NStr::fSplit_Tokenize);
+        if data.len() == buffer_size && lines.len() > 1 {
+            // throw away the last line, it may be truncated
+            lines.pop();
         }
+        lines
+    }
+
+    fn is_all_comment(data: &[u8], buffer_size: usize) -> bool {
+        // IsAsciiText
+        const REQUIRED_ASCII_RATIO: f64 = 0.9;
+        let count_print = data.iter().filter(|&&c| (b' '..=b'~').contains(&c)).count();
+        if (count_print as f64) < data.len() as f64 * REQUIRED_ASCII_RATIO {
+            return false;
+        }
+
+        // things that are "obvious comments"
+        Self::split_lines(data, buffer_size).iter().all(|it| it.is_empty() || it.starts_with(b"#") || it.starts_with(b"--"))
     }
 
     fn test_format_binary_asn(buffer: &[u8]) -> bool {
@@ -181,34 +279,56 @@ impl CFormatGuess {
         starts_with_nocase(b"<?XML") || starts_with_nocase(b"<!DOCTYPE") || input.starts_with(b"<Blast4-request>")
     }
 
+    fn test_format_fasta(buffer: &[u8]) -> bool {
+        let stats = SStats::new(buffer);
+
+        // reject obvious misfits: skip comments and blanks first
+        let mut header = buffer;
+        loop {
+            header = &header[header.iter().position(|&c| !isspace(c)).unwrap_or(header.len())..];
+            if !matches!(header.first(), Some(b';' | b'#' | b'!')) {
+                break;
+            }
+            let pos = header.iter().skip(1).position(|c| matches!(c, b'\r' | b'\n')).map_or(header.len(), |p| p + 1);
+            header = &header[pos..];
+        }
+        if header.first() != Some(&b'>') {
+            return false;
+        }
+
+        if stats.m_iStatsCountData == 0 {
+            if 0.75 > stats.m_iStatsCountAlNumChars as f64 / buffer.len() as f64 {
+                return false;
+            }
+            return buffer.iter().position(|&c| c == b'|').is_some_and(|p| p <= 10);
+        }
+
+        let dAlNumFraction = stats.m_iStatsCountAlNumChars as f64 / buffer.len() as f64;
+        let dDnaFraction = stats.m_iStatsCountDnaChars as f64 / stats.m_iStatsCountData as f64;
+        let dAaFraction = stats.m_iStatsCountAaChars as f64 / stats.m_iStatsCountData as f64;
+
+        // want at least 80% text-ish overall
+        if dAlNumFraction < 0.8 {
+            return false;
+        }
+
+        // and more than 91 percent of either DNA content or AA content in what we think is data
+        dDnaFraction > 0.91 || dAaFraction > 0.91
+    }
+
     fn test_format_text_asn(buffer: &[u8]) -> bool {
         // Criterion: Presence of "::=" as the 2nd field of the first line that is neither blank nor all comment
         if buffer[0] == b'>' {
             return false;
         }
-        // The lines without their ends, and one newline for each that isn't empty
-        let (mut al_num_chars, mut braces) = (0, 0);
-        let mut lines = CNcbiIstream::from_string(buffer.to_vec());
-        let mut line = string::new();
-        while !lines.fail() {
-            ncbi_getline_delims(&mut lines, &mut line, b"\r\n");
-            if !line.is_empty() {
-                line.push(b'\n');
-            }
-            for &c in &line {
-                if symbol_type_table[c as usize] & (fAlpha | fDigit | fSpace) != 0 {
-                    al_num_chars += 1;
-                } else if c == b'{' || c == b'}' {
-                    braces += 1;
-                }
-            }
-        }
+        let stats = SStats::new(buffer);
         // reject obvious misfits
-        if ((al_num_chars + braces) as f64) / (buffer.len() as f64) < 0.80 {
+        if ((stats.m_iStatsCountAlNumChars + stats.m_iStatsCountBraces) as f64) / (buffer.len() as f64) < 0.80 {
             return false;
         }
 
         let mut lines = CNcbiIstream::from_string(buffer.to_vec());
+        let mut line = string::new();
         while !lines.fail() {
             ncbi_getline_delims(&mut lines, &mut line, b"\r\n");
             let fields = NStr::split_views(&line, b" \t", NStr::fSplit_Tokenize);
@@ -218,5 +338,52 @@ impl CFormatGuess {
             return fields.len() >= 2 && fields[1] == b"::=" && fields[0].first().is_some_and(|c| c.is_ascii_alphabetic());
         }
         false
+    }
+}
+
+/// `EnsureStats`: numbers of characters of several kinds; the last four are of the lines that don't start with '>', but for
+/// the braces
+#[derive(Default)]
+struct SStats {
+    m_iStatsCountAlNumChars: u32,
+    m_iStatsCountBraces: u32,
+    m_iStatsCountData: u32,
+    m_iStatsCountDnaChars: u32,
+    m_iStatsCountAaChars: u32,
+}
+
+impl SStats {
+    fn new(buffer: &[u8]) -> Self {
+        let mut r = Self::default();
+        // The lines without their ends, and one newline for each that isn't empty
+        let mut lines = CNcbiIstream::from_string(buffer.to_vec());
+        let mut line = string::new();
+        while !lines.fail() {
+            ncbi_getline_delims(&mut lines, &mut line, b"\r\n");
+            if !line.is_empty() {
+                line.push(b'\n');
+            }
+            let is_header = line.first() == Some(&b'>');
+            for &c in &line {
+                let type_ = symbol_type_table[c as usize];
+                if type_ & (fAlpha | fDigit | fSpace) != 0 {
+                    r.m_iStatsCountAlNumChars += 1;
+                } else if c == b'{' || c == b'}' {
+                    r.m_iStatsCountBraces += 1;
+                }
+                if !is_header {
+                    if type_ & fSpace == 0 {
+                        r.m_iStatsCountData += 1;
+                    }
+                    if type_ & fDNA_Main_Alphabet != 0 {
+                        r.m_iStatsCountDnaChars += 1;
+                    }
+                    if type_ & fProtein_Alphabet != 0 {
+                        r.m_iStatsCountAaChars += 1;
+                    }
+                }
+            }
+        }
+        r
     }
 }

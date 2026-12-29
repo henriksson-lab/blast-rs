@@ -100,7 +100,7 @@ impl IFastaReader for CBlastInputReader {
             match r {
                 Ok(bioseq) => return Ok(CSeq_entry::e_Seq(bioseq)),
                 // This is probably just FASTA data without a defline
-                Err(e) if e.class == "CSeqIdException" && s_contains(e.get_msg(), b"Malformatted ID") => {}
+                Err(e) if e.is_a("CSeqIdException") && s_contains(e.get_msg(), b"Malformatted ID") => {}
                 Err(e) => return Err(e),
             }
         } // end if ( !line.empty() ...
@@ -144,7 +144,7 @@ impl CBlastInputReader {
         }
 
         if let Err(e) = self.x_validate_molecule_type(&id) {
-            if e.class != "CInputException" {
+            if !e.is_a("CInputException") {
                 return Err(e);
             }
             let is_protein = self.m_BioseqMaker.as_ref().unwrap().is_protein(&id)?;
@@ -154,7 +154,7 @@ impl CBlastInputReader {
             // Try to resolve as PIR, SB-2221
             id = CSeq_id::from_string(&STR!("pir|", id.get_seq_id_string(false)), CSeq_id::fParse_AnyRaw)?;
             if let Err(e) = self.x_validate_molecule_type(&id) {
-                if e.class != "CInputException" {
+                if !e.is_a("CInputException") {
                     return Err(e);
                 }
                 NCBI_THROW!(CInputException, eSequenceMismatch, "GI/accession/sequence mismatch: protein input required but nucleotide provided");
@@ -299,7 +299,7 @@ impl CBlastFastaInputSource {
                 mask.set_strand(eNa_strand_plus);
             }
         }
-        scope.add_top_level_seq_entry(&seq_entry, CObjectManager::kPriority_Default);
+        scope.add_top_level_seq_entry(&seq_entry, CObjectManager::kPriority_Default)?;
 
         let CSeq_entry::e_Seq(bioseq) = &*seq_entry else { unreachable!("the reader makes no sets") };
 

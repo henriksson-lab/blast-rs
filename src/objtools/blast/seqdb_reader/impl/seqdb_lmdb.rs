@@ -1,9 +1,8 @@
 //! objtools/blast/seqdb_reader/impl/seqdb_lmdb: accessions and taxonomy ids of version 5 databases.
-//!
-//! The write environment is not here; only the database writer uses it.
 use crate::{NCBI_THROW, STR};
 use super::super::seqdbcommon::*;
 use super::seqdbgeneral::CSeqDB_Path;
+use crate::corelib::ncbidiag::{eDiag_Info, log_post};
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::ncbifile::{CFile, CMemoryFile};
 use crate::corelib::string;
@@ -36,7 +35,7 @@ const eDbiAcc2oid: EDbiType = 2;
 const eDbiTaxid2offset: EDbiType = 3;
 const eDbiMax: usize = 4;
 
-type MDB_env = lmdb_sys::MDB_env;
+pub type MDB_env = lmdb_sys::MDB_env;
 
 /// One open file, shared by all who read it.
 struct CBlastEnv {
@@ -71,6 +70,23 @@ impl CBlastEnv {
             NCBI_THROW!(CSeqDBException, eFileErr, STR!("LMDB runtime error: ", err.m_msg));
         }
         e.init_dbi(file_type)?;
+        Ok(e)
+    }
+
+    /// An environment for writing
+    fn new_write(fname: &string, map_size: u64) -> Result<Self, CException> {
+        let e = CBlastEnv { m_filename: fname.clone(), m_env: lmdb::env::create()?, m_count: 1, m_dbis: [u32::MAX; eDbiMax] };
+        const num_db: MDB_dbi = 3;
+        e.m_env.set_max_dbs(num_db)?;
+
+        log_post(eDiag_Info, &STR!("Initial Map Size: ", map_size.to_string()));
+        // map_size 0 means use lmdb default
+        if map_size != 0 {
+            e.m_env.set_mapsize(map_size)?;
+        }
+        if let Err(err) = e.m_env.open(&e.m_filename, lmdb_sys::MDB_NOSUBDIR, 0o664) {
+            NCBI_THROW!(CSeqDBException, eFileErr, STR!("LMDB runtime error: ", err.m_msg));
+        }
         Ok(e)
     }
 
@@ -161,6 +177,19 @@ impl CBlastLMDBManager {
             }
         }
         f(&list[i])
+    }
+
+    /// The environment stays until `close_env()`.
+    pub fn get_write_env(&self, fname: &string, map_size: u64) -> Result<*mut MDB_env, CException> {
+        let mut list = self.m_env_list.lock().unwrap();
+        if let Some(e) = list.iter_mut().find(|e| e.m_filename == *fname) {
+            e.m_count += 1;
+            return Ok(e.m_env.handle());
+        }
+        let p = CBlastEnv::new_write(fname, map_size)?;
+        let handle = p.m_env.handle();
+        list.push(p);
+        Ok(handle)
     }
 
     pub fn close_env(&self, fname: &string) {

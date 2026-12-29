@@ -305,7 +305,7 @@ impl CSubjectMap_Factory {
         };
 
         let scope = CScope::new();
-        let bsh = scope.add_top_level_seq_entry(entry, CObjectManager::kPriority_Default).swap_remove(0);
+        let bsh = scope.add_top_level_seq_entry(entry, CObjectManager::kPriority_Default)?.swap_remove(0);
         self.c_seq_ = Some(bsh.get_seq_vector(eCoding_Iupac, eNa_strand_unknown)?);
         let mut idstr = get_title(&bsh)?;
         if let Some(pos) = idstr.iter().position(|c| b" \t".contains(c)) {

@@ -139,7 +139,7 @@ fn mode(out: &mut String, args: &[&str], m: SMode) -> Result<(), CException> {
     if args[0] == "delta" {
         let domains = CLocalDbAdapter::from_database(&CSearchDatabase::new(&bytes(args[1]), EMoleculeType::eBlastDbIsProtein));
         let options = Arc::new(CDeltaBlastOptionsHandle::from_options(m.h.set_options().clone()));
-        let mut delta = CDeltaBlast::new(m.qf, adapter, Rc::new(domains), options, None);
+        let mut delta = CDeltaBlast::new(m.qf, adapter, Rc::new(domains), Some(options), None)?;
         delta.set_number_of_threads(m.threads);
         let results = delta.run()?;
         print_results(out, delta.get_domain_results().unwrap());
@@ -168,7 +168,7 @@ fn mode(out: &mut String, args: &[&str], m: SMode) -> Result<(), CException> {
     };
     let mut pssm = None;
     if m.db.is_some() {
-        let mut psi = CPsiBlast::from_query(m.qf.clone(), adapter.clone(), &psi_opts)?;
+        let mut psi = CPsiBlast::from_query(m.qf.clone(), adapter.clone(), Some(&psi_opts))?;
         psi.set_number_of_threads(m.threads);
         for _ in 0..iterations {
             let results = psi.run()?;
@@ -191,13 +191,13 @@ fn mode(out: &mut String, args: &[&str], m: SMode) -> Result<(), CException> {
         let h = CBlastOptionsFactory::create_task(b"psitblastn", EAPILocality::eLocal)?;
         h.set_options().set_composition_based_stats(0)?; // as the program does; otherwise it crashes
         let db = CLocalDbAdapter::from_database(&CSearchDatabase::new(&bytes("na5"), EMoleculeType::eBlastDbIsNucleotide));
-        let mut psi = CPsiBlast::from_pssm(pssm, Rc::new(db), h.dynamic_cast().unwrap())?;
+        let mut psi = CPsiBlast::from_pssm(pssm, Rc::new(db), h.dynamic_cast())?;
         (psi.run()?, psi.get_pssm().unwrap().clone())
     } else if m.db.is_some() {
-        let mut psi = CPsiBlast::from_pssm(pssm, adapter, &psi_opts)?;
+        let mut psi = CPsiBlast::from_pssm(pssm, adapter, Some(&psi_opts))?;
         (psi.run()?, psi.get_pssm().unwrap().clone())
     } else {
-        let mut psi = CPsiBl2Seq::from_pssm_adapter(pssm, adapter, &psi_opts)?;
+        let mut psi = CPsiBl2Seq::from_pssm_adapter(pssm, adapter, Some(&psi_opts))?;
         (psi.run()?, psi.get_pssm().unwrap().clone())
     };
     print_results(out, &results);

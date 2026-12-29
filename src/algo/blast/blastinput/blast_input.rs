@@ -279,7 +279,7 @@ impl CBlastInput {
             let q = match self.m_Source.get_next_sequence(scope) {
                 Ok(q) => q,
                 Err(e) if s_is_eof(&e) => break,
-                Err(e) if e.class == "CObjReaderParseException" => return Err(e),
+                Err(e) if e.is_a("CObjReaderParseException") => return Err(e),
                 Err(_) => continue, // SB-2307. ignore well formed, not found accession
             };
             size_read = size_read.wrapping_add(s_query_length(q.get_query_seq_loc(), q.get_scope())?);

@@ -103,7 +103,7 @@ impl CRpsMmappedFile {
     fn new(filename_no_extn: &string, kExtension: &str, kind: &str) -> Result<Self, CException> {
         let filename = STR!(filename_no_extn, kExtension);
         let m_MmappedFile = CMemoryFile::new(&filename).map_err(|e| {
-            if e.class != "CFileException" {
+            if !e.is_a("CFileException") {
                 return e;
             }
             s_rethrow(e, CBlastException::eRpsInit, "eRpsInit", STR!("Cannot memory map RPS-BLAST database file: ", filename))
@@ -151,7 +151,7 @@ impl CBlastRPSInfo {
     pub fn new(rps_dbname: &string, flags: i32) -> Result<Self, CException> {
         let mut dbpath = vec![];
         CSeqDB::find_volume_paths_of(rps_dbname, ESeqType::eProtein, &mut dbpath, None, true, true).map_err(|e| {
-            if e.class != "CSeqDBException" {
+            if !e.is_a("CSeqDBException") {
                 return e;
             }
             s_rethrow(e, CBlastException::eRpsInit, "eRpsInit", b"Cannot retrieve path to RPS database".to_vec())
@@ -192,7 +192,7 @@ impl CBlastRPSInfo {
         }
         if flags & fFreqRatiosFile != 0 {
             let f = CRpsMmappedFile::new(&path, ".freq", "freq ratios").map_err(|e| {
-                if e.class != "CBlastException" {
+                if !e.is_a("CBlastException") {
                     return e;
                 }
                 let msg = STR!(

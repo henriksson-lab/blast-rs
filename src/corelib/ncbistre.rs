@@ -2,12 +2,26 @@
 //! `NcbiGetline`.
 //!
 //! Left out: positions in the stream, which only the readers that index a FASTA file ask for.
+use super::ncbiexpt::CException;
 use super::string;
 use std::io::{Read, Write};
 use std::sync::{Arc, Mutex, OnceLock};
 
 const NcbiEofbit: u8 = 1;
 const NcbiFailbit: u8 = 2;
+const NcbiBadbit: u8 = 4;
+
+/// `std::ios_base::failure`, thrown by the buffer of a stream
+#[derive(Debug)]
+pub struct SIosFailure;
+
+impl std::fmt::Display for SIosFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("eStatus_Error")
+    }
+}
+
+impl std::error::Error for SIosFailure {}
 
 /// The device of a stream. It decides how much its buffer has at a time, see `CPushback_Streambuf`.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -39,8 +53,14 @@ pub struct CNcbiIstream {
     /// How many characters came before those of the device's buffer
     m_Offset: usize,
     m_State: u8,
+    /// The device threw an `ios_base::failure`. Functions of `std::istream` catch it, those of its buffer don't.
+    m_Failure: bool,
     /// `tellg()` works
     m_Seekable: bool,
+}
+
+fn s_is_failure(e: &std::io::Error) -> bool {
+    e.get_ref().is_some_and(|e| e.is::<SIosFailure>())
 }
 
 const kBufSize: usize = 64 * 1024;
@@ -49,7 +69,7 @@ const kMinBufSize: usize = 4096;
 
 impl CNcbiIstream {
     fn x_new(src: Box<dyn Read + Send>, device: EDevice, buf: Vec<u8>) -> Self {
-        CNcbiIstream { m_Src: src, m_Device: device, m_Buf: buf, m_Pos: 0, m_BufSize: 0, m_Lower: Vec::new(), m_Offset: 0, m_State: 0, m_Seekable: device == EDevice::eMemory }
+        CNcbiIstream { m_Src: src, m_Device: device, m_Buf: buf, m_Pos: 0, m_BufSize: 0, m_Lower: Vec::new(), m_Offset: 0, m_State: 0, m_Failure: false, m_Seekable: device == EDevice::eMemory }
     }
 
     /// `ifstream`
@@ -64,6 +84,19 @@ impl CNcbiIstream {
         let mut r = Self::new(Box::new(f));
         r.m_Seekable = seekable;
         r
+    }
+
+    /// `ifstream(name)`. If the file can't be opened the stream is in the state of a failure.
+    pub fn ifstream(name: &string) -> Self {
+        use std::os::unix::ffi::OsStrExt;
+        match std::fs::File::open(std::ffi::OsStr::from_bytes(name)) {
+            Ok(f) => Self::from_file(f),
+            Err(_) => {
+                let mut r = Self::new(Box::new(std::io::empty()));
+                r.m_State |= NcbiFailbit;
+                r
+            }
+        }
     }
 
     /// `tellg() >= 0`
@@ -109,7 +142,28 @@ impl CNcbiIstream {
     }
 
     pub fn fail(&self) -> bool {
-        self.m_State & NcbiFailbit != 0
+        self.m_State & (NcbiFailbit | NcbiBadbit) != 0
+    }
+
+    pub fn bad(&self) -> bool {
+        self.m_State & NcbiBadbit != 0
+    }
+
+    /// The exception that `sgetn()` or `ncbi_getline_delims()` threw. It must be looked for after them.
+    pub fn check_failure(&mut self) -> Result<(), CException> {
+        if std::mem::take(&mut self.m_Failure) {
+            return Err(CException::new(file!(), line!(), "std::ios::failure", 0, b"eStatus_Error".to_vec()));
+        }
+        Ok(())
+    }
+
+    /// What `std::istream` does with an exception of the buffer
+    fn x_catch(&mut self) -> bool {
+        if std::mem::take(&mut self.m_Failure) {
+            self.m_State |= NcbiBadbit;
+            return true;
+        }
+        false
     }
 
     /// `clear()`
@@ -126,8 +180,10 @@ impl CNcbiIstream {
             area.m_Pos = area.m_Buf.len();
         }
         // an error of the device ends the data, as it does for `std::filebuf`
-        let _ = self.m_Src.read_to_end(&mut data);
-        self.m_State |= NcbiEofbit;
+        match self.m_Src.read_to_end(&mut data) {
+            Err(e) if s_is_failure(&e) => self.m_State |= NcbiBadbit,
+            _ => self.m_State |= NcbiEofbit,
+        }
         data
     }
 
@@ -136,11 +192,11 @@ impl CNcbiIstream {
         if self.m_Pos < self.m_Buf.len() {
             return true;
         }
-        if self.m_Lower.is_empty() { Self::x_read(&mut *self.m_Src, &mut self.m_Buf, &mut self.m_Pos, &mut self.m_Offset) } else { self.x_fill_buffer() }
+        if self.m_Lower.is_empty() { Self::x_read(&mut *self.m_Src, &mut self.m_Buf, &mut self.m_Pos, &mut self.m_Offset, &mut self.m_Failure) } else { self.x_fill_buffer() }
     }
 
     /// Reads from the device to its buffer.
-    fn x_read(src: &mut dyn Read, buf: &mut Vec<u8>, pos: &mut usize, offset: &mut usize) -> bool {
+    fn x_read(src: &mut dyn Read, buf: &mut Vec<u8>, pos: &mut usize, offset: &mut usize, failure: &mut bool) -> bool {
         // the last character stays for unget()
         let keep = buf.last().copied();
         *offset += buf.len() - keep.is_some() as usize;
@@ -151,7 +207,11 @@ impl CNcbiIstream {
         let n = loop {
             match src.read(&mut buf[*pos..]) {
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                r => break r.unwrap_or(0),
+                Err(e) => {
+                    *failure = s_is_failure(&e);
+                    break 0;
+                }
+                Ok(n) => break n,
             }
         };
         buf.truncate(*pos + n);
@@ -172,7 +232,7 @@ impl CNcbiIstream {
         }
 
         let device = &mut self.m_Lower[0];
-        if device.m_Pos == device.m_Buf.len() && !Self::x_read(&mut *self.m_Src, &mut device.m_Buf, &mut device.m_Pos, &mut self.m_Offset) {
+        if device.m_Pos == device.m_Buf.len() && !Self::x_read(&mut *self.m_Src, &mut device.m_Buf, &mut device.m_Pos, &mut self.m_Offset, &mut self.m_Failure) {
             return false;
         }
         let left = &device.m_Buf[device.m_Pos..];
@@ -193,13 +253,50 @@ impl CNcbiIstream {
         true
     }
 
+    /// `rdbuf()->sgetn()` with what `CStreamReader::Read()` does with the state: 0 at the end or if the stream isn't good.
+    /// See `check_failure()`.
+    pub fn sgetn(&mut self, buf: &mut [u8]) -> usize {
+        if !self.good() {
+            self.m_State |= NcbiFailbit;
+            return 0;
+        }
+        let mut n = 0;
+        while n < buf.len() && self.underflow() {
+            let part = (self.m_Buf.len() - self.m_Pos).min(buf.len() - n);
+            buf[n..n + part].copy_from_slice(&self.m_Buf[self.m_Pos..self.m_Pos + part]);
+            self.m_Pos += part;
+            n += part;
+        }
+        if n == 0 && !self.m_Failure {
+            self.m_State |= NcbiEofbit;
+        }
+        n
+    }
+
+    /// `read()` and `gcount()`
+    pub fn read(&mut self, buf: &mut [u8]) -> usize {
+        if buf.is_empty() && self.good() {
+            return 0;
+        }
+        let n = self.sgetn(buf);
+        if self.x_catch() {
+            return 0;
+        }
+        if n < buf.len() {
+            self.m_State |= NcbiFailbit | NcbiEofbit;
+        }
+        n
+    }
+
     pub fn peek(&mut self) -> Option<u8> {
         if !self.good() {
             self.m_State |= NcbiFailbit;
             return None;
         }
         if !self.underflow() {
-            self.m_State |= NcbiEofbit;
+            if !self.x_catch() {
+                self.m_State |= NcbiEofbit;
+            }
             return None;
         }
         Some(self.m_Buf[self.m_Pos])
@@ -290,6 +387,9 @@ impl CNcbiIstream {
                 return true;
             }
         }
+        if self.m_Failure {
+            return false;
+        }
         self.m_State |= NcbiEofbit;
         if str.is_empty() {
             self.m_State |= NcbiFailbit;
@@ -326,6 +426,7 @@ impl std::ops::DerefMut for CNcbiIstreamRef {
 }
 
 /// `NcbiGetline(is, str, delims)`: a line ends at any of `delims`, or at two of them in the given order.
+/// See `CNcbiIstream::check_failure()`.
 pub fn ncbi_getline_delims(is: &mut CNcbiIstream, str: &mut string, delims: &[u8]) {
     str.clear();
     if !is.good() {
@@ -350,6 +451,106 @@ pub fn ncbi_getline(is: &mut CNcbiIstream, str: &mut string, delim: u8) {
     }
     if is.x_append_until(str, &[delim]) {
         is.m_Pos += 1;
+    } else {
+        is.x_catch();
+    }
+}
+
+/// `NcbiGetlineEOL(is, str)`: takes the ends of lines of the platform.
+pub fn ncbi_getline_eol(is: &mut CNcbiIstream, str: &mut string) {
+    if cfg!(target_os = "macos") {
+        ncbi_getline_delims(is, str, b"\r\n");
+    } else {
+        ncbi_getline(is, str, b'\n');
+    }
+}
+
+pub struct CIOException;
+impl CIOException {
+    pub const eRead: i32 = 0;
+    pub const eWrite: i32 = 1;
+    pub const eFlush: i32 = 2;
+    pub const eCanceled: i32 = 3;
+    pub const eOverflow: i32 = 4;
+}
+
+/// `CNcbiOfstream`, a binary one. As in the original an error is only seen by asking for it; nothing is written after it.
+#[derive(Default)]
+pub struct CNcbiOfstream {
+    m_File: Option<std::io::BufWriter<std::fs::File>>,
+    m_Bad: bool,
+}
+
+impl CNcbiOfstream {
+    pub fn new(name: &string) -> Self {
+        let mut r = Self::default();
+        r.open(name);
+        r
+    }
+
+    /// Opened with `IOS_BASE::out | IOS_BASE::app`
+    pub fn new_append(name: &string) -> Self {
+        use std::os::unix::ffi::OsStrExt;
+        let m_File = std::fs::OpenOptions::new().append(true).create(true).open(std::ffi::OsStr::from_bytes(name)).ok().map(std::io::BufWriter::new);
+        CNcbiOfstream { m_Bad: m_File.is_none(), m_File }
+    }
+
+    pub fn open(&mut self, name: &string) {
+        use std::os::unix::ffi::OsStrExt;
+        self.m_File = std::fs::File::create(std::ffi::OsStr::from_bytes(name)).ok().map(std::io::BufWriter::new);
+        self.m_Bad = self.m_File.is_none();
+    }
+
+    pub fn good(&self) -> bool {
+        !self.m_Bad
+    }
+
+    fn x_do(&mut self, f: impl FnOnce(&mut std::io::BufWriter<std::fs::File>) -> std::io::Result<()>) {
+        if !self.m_Bad {
+            self.m_Bad = !self.m_File.as_mut().is_some_and(|file| f(file).is_ok());
+        }
+    }
+
+    pub fn write(&mut self, data: &[u8]) {
+        self.x_do(|f| f.write_all(data));
+    }
+
+    pub fn flush(&mut self) {
+        self.x_do(|f| f.flush());
+    }
+
+    /// `seekp(pos)`
+    pub fn seekp(&mut self, pos: u64) {
+        self.x_do(|f| std::io::Seek::seek(f, std::io::SeekFrom::Start(pos)).map(|_| ()));
+    }
+
+    /// `seekp(0, ios_base::end)`
+    pub fn seekp_end(&mut self) {
+        self.x_do(|f| std::io::Seek::seek(f, std::io::SeekFrom::End(0)).map(|_| ()));
+    }
+
+    /// `tellp()`; -1 after an error
+    pub fn tellp(&mut self) -> i64 {
+        let mut pos = -1;
+        self.x_do(|f| {
+            pos = std::io::Seek::stream_position(f)? as i64;
+            Ok(())
+        });
+        pos
+    }
+
+    pub fn close(&mut self) {
+        self.flush();
+        if let Some(f) = self.m_File.take() {
+            // what couldn't be written is dropped
+            drop(f.into_parts());
+        }
+    }
+}
+
+impl Drop for CNcbiOfstream {
+    fn drop(&mut self) {
+        self.close();
     }
 }
 
@@ -383,6 +584,20 @@ pub struct CNcbiOstream {
 impl CNcbiOstream {
     pub fn new(dst: Box<dyn Write + Send>) -> Self {
         CNcbiOstream { m_Buf: Arc::new(Mutex::new(SOstreamBuf { m_Dst: dst, m_Buf: Vec::new(), m_Good: true })) }
+    }
+
+    /// `ofstream(name)`. If the file can't be opened the stream is in the state of a failure.
+    pub fn ofstream(name: &string) -> Self {
+        use std::os::unix::ffi::OsStrExt;
+        match std::fs::File::create(std::ffi::OsStr::from_bytes(name)) {
+            Ok(f) => Self::new(Box::new(f)),
+            Err(_) => Self::new_failed(),
+        }
+    }
+
+    /// `cerr`
+    pub fn cerr() -> Self {
+        Self::new(Box::new(std::io::stderr()))
     }
 
     /// A stream whose file could not be opened

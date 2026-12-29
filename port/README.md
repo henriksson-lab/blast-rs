@@ -17,35 +17,63 @@ same path (`x.h` + `x.c` -> `x.rs`), one C function = one Rust function.
 - No stubs: a function waits until everything it calls or stores a pointer to is done.
 
 ## State
-All 1,452 C functions (39,157 lines) are ported, and each is compared with the C by at least
-one test. Checked on macOS arm64 only. Not covered: the C++ layers (DUST filtering is
-one of them), NCBI's own unit tests, OpenMP threads (off, as in NCBI's Mac build).
+The C core: all 1,452 functions (39,157 lines) are ported, and each is compared with the C by at least
+one test. Checked on macOS arm64 only. Not covered: OpenMP threads (off, as in NCBI's Mac build).
 
 "Compared" is per function, not per line. The tests run about 91% of the C lines and 82% of
 the branches (`tools/coverage.sh`). `tools/uncovered.py` lists the rest: error exits,
 rare mapper cases, and code that no option reaches. That code was only read.
 
-The C++ side, in progress:
-- `objtools/blast/seqdb_reader`: done. Compared by `oracle_cxx` tests `isam`, `seqdb`. Not run
-  against the original: taxonomy names from SQLite, `CSeqDBIdSet`, `CIntersectionGiList`, PIG lists.
-- Toolkit code it needs (`corelib`, `serial`, `objects`, `util`): binary and text ASN.1 with types
-  generated from NCBI's specs, ids, locations, sequence encodings. Tests `serial`, `ncbistr`,
-  `seq_id`, `sequtil`, `setup`. Left out: the read hook of `Variation-ref`.
-- Object manager (`objmgr`), as far as BLAST uses it, and the loader for BLAST databases: tests `objmgr`, `loader`.
-  Not compared: priorities and conflicts of data sources, functions for edit history.
-- `algo/blast/api`: options and their handles (test `options`), sequence setup (test `setup`), and whole local searches
-  (test `search`: `CLocalBlast` with random queries, options, databases, subject sequences and threads; alignments,
-  messages, masks and statistics are equal to the last bit). PSSM engine, RPS files: written, not compared yet.
+The C++ side: all modules of the list below are ported, with 25 programs: blastp, blastn, blastx, tblastn, tblastx, psiblast,
+deltablast, rpsblast, rpstblastn, seedtop, blast_formatter, makeblastdb, makembindex, makeprofiledb, blastdbcmd, blastdbcheck,
+blastdb_aliastool, convert2blastmask, dustmasker, segmasker, windowmasker, and four that NCBI builds but doesn't release:
+blastdb_convert, blastdb_path, blastdbcp, makeclusterdb.
+
+| Module | Compared by |
+|---|---|
+| `objtools/blast/seqdb_reader` | tests `isam`, `seqdb`; `blastdbcmd`, `blastdbcheck` |
+| `corelib`, `serial`, `objects`, `util` as far as needed | tests `serial`, `ncbistr`, `seq_id`, `sequtil`, `setup` |
+| `objmgr`, loader for BLAST databases | tests `objmgr`, `loader` |
+| `algo/blast/api`, `algo/blast/dbindex` | tests `options`, `setup`, `search`; all search programs; `makembindex` |
+| `algo/blast/blastinput`, `objtools/readers` | test `input`; `port/check_args.py` |
+| `objtools/alnmgr` | test `alnmgr` (1.6 million alignments) |
+| `algo/blast/format`, `objtools/align_format`, `objtools/format` (SAM) | all search programs, `blast_formatter` |
+| `objtools/blast/seqdb_writer` | `makeblastdb` and the other programs that write databases, byte by byte |
+| `objtools/blast/blastdb_format`, `objtools/seqmasks_io` | `blastdbcmd`, the masking programs |
+| `algo/winmask`, `algo/dustmask`, `algo/segmask` | the masking programs |
+| `algo/blast/proteinkmer` | test `proteinkmer`, NCBI's unit tests |
+
+Not in it: Magic-BLAST, IgBLAST, SRA and VDB, searches at NCBI (`-remote`), and loading sequences from GenBank. Where a
+program can reach something left out, it says so in an error. The head of each file lists what its original has beyond it. The larger
+gaps: PSSMs, search strategies and archives in XML, `[name=value]` in the deflines of alignment files, windowmasker counts with
+`-infmt seqids`. The programs send no usage report to NCBI.
+
+Conventions beyond the general ones:
 - An exception that has to pass through the C core (sequence sources call C++ from C) waits in a thread-local. Every caller
   of the core with a sequence source calls `take_seq_src_exception()?` when the core returns.
-- The text of an exception's report has the Rust file and line, and no function name.
-- Alignment mapper (`objects/seq/seq_loc_mapper_base`, `seq_align_mapper_base`): only what BLAST results need, an interval
-  to an interval of the same length, and a whole sequence to one for DUST. The file heads list the rest.
-- Query filters: `dustmask`, `segmask`, the repeat filter, and of `winmask` what `blastn` calls (reading counts and masking).
-  All but `segmask` are in test `search`.
+- `CException::class` is the name of the class. `catch (const X&)` is `e.is_a("X")`, which knows the classes derived from X;
+  a catch that also tests the code is `e.is("X", code)`.
+- The getter of an unset ASN.1 member throws `CUnassignedMember` in the original, and `CUnassignedMember::get()` does here. An
+  empty `CRef` is another error, `deref()`.
+- `#pragma omp` in `proteinkmer` is `omp_parallel_for`. Matches of equal score stay in the order of the database; in the original
+  their order depends on the threads.
+- Compressed files: crates `flate2` (with `zlib-rs`) and `bzip2`.
 
-Open:
-- A database index for megablast (`-use_index`) gives an error so far.
+Output that differs from NCBI's released programs, on purpose or by accepted choice:
+- The last digit of some E-values and real numbers in ASN.1: NCBI's Mac programs are compiled with fused multiply-add. Against
+  our own build of the same source without it there is no difference.
+- `-version` has no build date. Exception texts have the Rust file and line, no function name, and no trace of the ASN.1 parser.
+- `deltablast -query_loc` that doesn't start at 1, `blastdbcmd -ipg` without such an index, and `blastdbcmd -range ""` give an error
+  (see the faults below).
+- `blast_formatter` for a sequence that isn't in the database: NCBI's asks GenBank, ours can't.
+- Damaged alignments, with fewer numbers than they should have: ours stops, where the original reads past the end of the list.
+- `staxid` in tabular output for a sequence that isn't found is `N/A`; the original prints a variable it never set.
+- A damaged `.bz2` file is noticed at another place.
+- Titles with characters that aren't ASCII stop archives (`-outfmt 11`) and XML in both. NCBI's message also names the member and the line
+  ("Seq-annot.desc.E.user.data.E.label.str ... at line 5"), and XML gets as far as its first tags. Ours has only "Bad char [0xC3] in string".
+
+Not compared by running: priorities and conflicts of data sources in the object manager, `CSeqDBIdSet`, PIG lists, text with bytes
+above 127 in all formats, most branches of `seqtitle.rs`.
 
 - Deviation: a copy of `CBlastOptions` also copies the subject best hit options; the original copies
   only the pointer. Hence copies after `SetSubjectBestHit()` are not compared.
@@ -70,12 +98,6 @@ Open:
 - `python3 tools/gen_types.py`: made the first version of `src/`. It leaves existing
   files alone; `--force` would overwrite ported code.
 
-## Next chunk: the C++ side (agreed 2026-12-28: about twice the core, 78,456 lines)
-In this order: `objtools/blast/seqdb_reader` 20,779; `algo/blast/api` 34,675; `algo/blast/blastinput` 9,036;
-`algo/dustmask` and `segmask` 417; `algo/blast/format` 6,627; `app/blast` 6,922. Toolkit code only as these
-call it. Later: `align_format` (as far as `format` doesn't need it), `seqdb_writer`, `winmask`, `dbindex`,
-`proteinkmer`, `blastdb` programs. Oracle: `target/cxx/build.sh` builds NCBI's own C++ from a copy of the source.
-
 ## Checking
 - `cargo test --release`: every comparison with C, including 60 random searches.
 - `tools/trace_all.sh`: the same tests with every call, argument and result compared, and
@@ -90,6 +112,11 @@ call it. Later: `align_format` (as far as `format` doesn't need it), `seqdb_writ
   `other_searches`: psiblast, deltablast, rpsblast, bl2seq, seedtop), `--test input` FASTA and alignment files. `CASES`, `SEED`, `FROM`,
   `SHOW` and `SIDE` or `ONLY` (one of the two programs) narrow it down.
 - `python3 port/check_args.py BIN ARGS_CHECK WORKDIR CASES SEED`: command lines, against NCBI's released programs.
+- `tools/programs/setup.sh WORK`, then `tools/programs/quick_build.sh` and `tools/programs/compare.sh WORK [set...]`: about 20,000
+  command lines of all programs, each run with NCBI's program and ours; exit code, output, messages and all written files must be
+  equal. NCBI's released programs belong in `WORK/ncbi-bin`; they and our build of NCBI's source are both used. `blast_formatter`
+  runs without network, as NCBI's would ask GenBank.
+- `tools/programs/search/damage.py`: cuts or changes archives, PSSMs and search strategies at random, and compares again.
 - `tools/coverage.sh`, then `python3 tools/uncovered.py [function]`: C lines the tests miss.
 - `cargo bench --bench searches`: whole searches, Rust against C.
 
@@ -140,6 +167,32 @@ Small made-up data sets. The same searches without the option named here run cle
 - `-num_threads 4` with `-culling_limit` (blastn), `-best_hit_overhang` (tblastx) or `-seg no` (blastx): results differ between
   identical runs. Always the same with one thread. For blastx one hit scored 33.1 or 29.6 bits (16 runs, 7 different outputs).
   Test `search` accepts a difference with threads only if the original also differs from itself, and then compares one thread.
+
+- `blastn -use_index true`, if a volume other than the first has no index (`makembindex -legacy false`): crash. The first volume without
+  one gives an error message.
+- `-mt_mode 1 -num_threads 2` with a database of several volumes made without `-parse_seqids`: "oid headers do not contain target
+  gi/seq_id", no results, and exit code 0. The same in the port.
+- `-import_search_strategy` with a strategy made with `-subject`, and `-num_threads` above 1: each thread searches all subjects. The
+  released blastp, blastx and tblastx give each alignment 2 times with 2 threads and 4 times with 4 (12 of 12 runs, 1 time with one
+  thread). tblastx crashed in 7 of 12 runs with 4 threads: `Blast_HSPStreamResultBatchInit` has room for one list per query, and
+  gets one per thread (3 for 1 query in our build). `-subject` itself is safe, as the programs then ignore `-num_threads`. The same in the port.
+- `psiblast -outfmt 16` (also 13, 14, 15): all alignments have coordinates 0, and no query has a title. `blast_formatter` with these formats
+  loses all queries but the first of an archive of several iterations. The same in the port.
+- `makembindex -legacy false -stride 200`: doesn't end. With `-ws_hint 700` it does.
+- `makeblastdb` with several `Seq-entry` objects one after another in an ASN.1 file: only the first is added. The same in the port.
+- `makeblastdb -parse_seqids`, version 5, if a sequence has only a bare `gi` or `bbs` id, and others have another kind: abort, "Input id
+  list not in ascending oid order". The same in the port.
+- `blastdbcmd -ipg` with a database without that index: prints a sequence that has nothing to do with it. The port says that it isn't found.
+- `makeprofiledb` with a PSSM stored by row: `.freq` differs from that of the same PSSM by column, while `.rps`, `.loo` and `.aux` are
+  the same. With `-dbtype delta` a valid domain is left out. The same in the port, up to the end of the data.
+- `dustmasker -infmt blastdb` and `windowmasker -mk_counts` with an alias database that excludes sequences: stops with
+  "CUnassignedMember::eGet". The database itself works. The same in the port.
+- `windowmasker -mk_counts -sformat binary` to standard output starts with 4 bytes too many, and windowmasker can't read the file. With
+  `-out` it can. Also the options `-t_low_pct` etc. are ignored without `-out`. The same in the port.
+
+### Invalid input, reproduced with the released programs
+- `makeblastdb` with an ASN.1 file whose `.gz` is cut off: a warning, no database, exit code 0. The same in the port.
+- `blastdbcmd -range ""`, `windowmasker -ids` with a line that is a bare `|`, `windowmasker -mk_counts -smem 0`: crash.
 
 ### Invalid alignment files (`-in_msa`), seen in our build only
 Nexus with a `;` alone or `begin;` without a name, Phylip of 0 sequences, rows of unequal length: memory outside of the arrays is used. The

@@ -109,7 +109,7 @@ impl CPrelimSearchThread {
     fn main(self, opts_memento: &CBlastOptionsMemento) -> Result<i32, CException> {
         match c_prelim_search_runner(&self.m_InternalData, opts_memento) {
             Err(e) if e.is("CSeqDBException", CSeqDBException::eTooManyOpenFiles) => Ok(BLASTERR_DB_TOO_MANY_OPEN_FILES),
-            Err(e) if e.class == "CSeqDBException" => Ok(BLASTERR_DB_MEMORY_MAP),
+            Err(e) if e.is_a("CSeqDBException") => Ok(BLASTERR_DB_MEMORY_MAP),
             result => result,
         }
     }
@@ -280,6 +280,14 @@ impl CBlastPrelimSearch {
     /// Borrows the BLAST core data structures that are results of the search
     pub fn run(&mut self) -> Result<CRefInternalData, CException> {
         let seqsrc = deref(self.m_InternalData.borrow().m_SeqSrc.clone())?;
+        // Nobody has looked at the error of a source that the caller made. The original's first use of such a source finds a null
+        // pointer, and `CLocalBlast::run` reports that instead of the reason.
+        let error_str = unsafe { blast_seq_src_get_init_error(seqsrc.get_pointer()) };
+        if !error_str.is_null() {
+            let msg = unsafe { std::ffi::CStr::from_ptr(error_str).to_bytes().to_vec() };
+            unsafe { libc::free(error_str.cast()) };
+            NCBI_THROW!(CException, eUnknown, msg);
+        }
         if unsafe { blast_seq_src_get_num_seqs(seqsrc.get_pointer()) } == 0 {
             self.m_Messages.add_message_all_queries(eBlastSevWarning, kBlastMessageNoContext, b"Filtering resulted in an empty database.".to_vec());
         }
@@ -316,7 +324,7 @@ impl CBlastPrelimSearch {
                     Ok(())
                 };
                 match search_chunk() {
-                    Err(e) if e.class == "CBlastException" => {
+                    Err(e) if e.is_a("CBlastException") => {
                         // This error message is safe to ignore for a given chunk, because the chunks might end up
                         // producing a region of the query for which ungapped Karlin-Altschul blocks cannot be
                         // calculated

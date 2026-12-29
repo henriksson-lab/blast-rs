@@ -24,7 +24,7 @@ use crate::algo::blast::core::blast_program::*;
 use crate::algo::blast::core::blast_psi::psi_diagnostics_request_new_ex;
 use crate::algo::blast::core::blast_stat::blast_get_protein_gap_existence_extend_params;
 use crate::algo::blast::core::hspfilter_besthit::*;
-use crate::algo::winmask::seq_masker_istat_factory::{EStatType, discover_stat_type};
+use crate::algo::winmask::seq_masker_istat_factory::{CSeqMaskerIstatFactory, EStatType};
 use crate::corelib::ncbiargs::{EDependency::*, EType::*, *};
 use crate::corelib::ncbidiag::{eDiag_Warning, err_post};
 use crate::corelib::ncbiexpt::CException;
@@ -646,7 +646,7 @@ impl IBlastCmdLineArgs for CFilteringArgs {
         }
 
         if let Err(e) = self.x_extract_query_filters(args, opt) {
-            if e.class != "CStringException" {
+            if !e.is_a("CStringException") {
                 return Err(e);
             }
             // other string exceptions are ignored in the original
@@ -666,7 +666,7 @@ impl IBlastCmdLineArgs for CFilteringArgs {
         }
         if args.is_set(kArgWindowMaskerDatabase) {
             let stat_file = args.get(kArgWindowMaskerDatabase)?.as_string()?;
-            let (type_, _) = discover_stat_type(stat_file)?;
+            let type_ = CSeqMaskerIstatFactory::discover_stat_type(stat_file)?;
             if type_ != EStatType::eOBinary && type_ != EStatType::eBinary {
                 NCBI_THROW!(CInputException, eInvalidInput, "Only optimized binary windowmasker stat files are supported");
             }
@@ -1376,7 +1376,7 @@ impl IBlastCmdLineArgs for CPsiBlastArgs {
             debug_assert!(self.m_Pssm.is_none());
             match Self::x_read_pssm(arg.as_input_file()?) {
                 Ok(pssm) => self.m_Pssm = Some(Arc::new(pssm)),
-                Err(e) if e.class == "CSerialException" => {
+                Err(e) if e.is_a("CSerialException") => {
                     NCBI_THROW!(CInputException, eInvalidInput, STR!("Unrecognized format for PSSM in ", arg.as_string()?, " (must be PssmWithParameters)"))
                 }
                 Err(e) => return Err(e),
@@ -2877,7 +2877,7 @@ impl CBlastAppArgs {
 /// `catch (const CBlastException& e) { NCBI_THROW(CInputException, eInvalidInput, e.GetMsg()); }`
 fn s_validate(opts: &CBlastOptionsHandle) -> Result<(), CException> {
     match opts.validate() {
-        Err(e) if e.class == "CBlastException" => NCBI_THROW!(CInputException, eInvalidInput, e.get_msg().to_vec()),
+        Err(e) if e.is_a("CBlastException") => NCBI_THROW!(CInputException, eInvalidInput, e.get_msg().to_vec()),
         r => r.map(|_| ()),
     }
 }

@@ -134,6 +134,23 @@ impl NStr {
     }
 
     /// `Replace(src, search, replace)`: every occurrence
+    /// `XmlEncode(str, eXmlEnc_Contents)`
+    pub fn xml_encode(str: CTempString) -> string {
+        let mut result = string::new();
+        for &c in str {
+            match c {
+                b'&' => result.extend_from_slice(b"&amp;"),
+                b'<' => result.extend_from_slice(b"&lt;"),
+                b'>' => result.extend_from_slice(b"&gt;"),
+                b'\'' => result.extend_from_slice(b"&apos;"),
+                b'"' => result.extend_from_slice(b"&quot;"),
+                0..0x20 => result.extend_from_slice(format!("&#x{c:x};").as_bytes()),
+                _ => result.push(c),
+            }
+        }
+        result
+    }
+
     pub fn replace(src: CTempString, search: CTempString, replace: CTempString) -> string {
         let mut dst = string::new();
         let mut start = 0;
@@ -165,6 +182,17 @@ pub fn find_first_not_of(s: &[u8], set: &[u8], pos: usize) -> usize {
         return NPOS;
     }
     s[pos..].iter().position(|c| !set.contains(c)).map_or(NPOS, |i| i + pos)
+}
+
+/// `string::find(const string&, pos)`
+pub fn find_str(s: &[u8], what: &[u8], pos: usize) -> usize {
+    if pos > s.len() {
+        return NPOS;
+    }
+    if what.is_empty() {
+        return pos;
+    }
+    s[pos..].windows(what.len()).position(|w| w == what).map_or(NPOS, |i| i + pos)
 }
 
 /// `CTempString::find(c, pos)`

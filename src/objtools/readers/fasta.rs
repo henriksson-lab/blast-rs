@@ -13,6 +13,7 @@ use super::mod_reader::CTitleParser;
 use super::reader_exception::CObjReaderParseException;
 use crate::corelib::ncbidiag::{EDiagSev, eDiag_Error, eDiag_Warning, log_post_x};
 use crate::corelib::ncbiexpt::CException;
+use crate::corelib::ncbiobj::deref;
 use crate::corelib::ncbistr::{CTempString, NStr, find, isspace};
 use crate::corelib::ncbiutil::find_best_choice;
 use crate::corelib::{NPOS, string};
@@ -196,9 +197,10 @@ impl CFastaReader {
     }
 
     /// `*++GetLineReader()`
-    fn x_next_line(&mut self) -> string {
+    fn x_next_line(&mut self) -> Result<string, CException> {
         self.m_LineReader.advance();
-        self.m_LineReader.get_current_line().to_vec()
+        self.m_LineReader.check_failure()?;
+        Ok(self.m_LineReader.get_current_line().to_vec())
     }
 
     pub fn set_current_seq(&mut self) -> &mut CBioseq {
@@ -240,6 +242,11 @@ impl CFastaReader {
 
     pub fn ignore_problem(&mut self, problem: EProblem) {
         self.m_ignorable.push(problem);
+    }
+
+    /// ID to use for deltas in FASTA
+    pub fn get_best_id(&self) -> Result<&CSeq_id, CException> {
+        deref(self.m_BestID.as_ref())
     }
 
     pub fn get_current_pos(&self, pos_type: EPosType) -> TSeqPos {
@@ -438,33 +445,6 @@ impl CFastaReader {
             );
         }
         Ok(())
-    }
-
-    fn open_mask(&mut self) {
-        if self.m_MaskRangeStart == kInvalidSeqPos && self.m_CurrentMask.is_some() {
-            // x_OpenMask
-            self.m_MaskRangeStart = self.get_current_pos(ePosWithGaps);
-        }
-    }
-
-    #[inline(always)]
-    fn close_mask(&mut self) {
-        if self.m_MaskRangeStart != kInvalidSeqPos {
-            self.x_close_mask();
-        }
-    }
-
-    fn x_close_mask(&mut self) {
-        debug_assert!(self.m_MaskRangeStart != kInvalidSeqPos);
-        let to = self.get_current_pos(ePosWithGaps).wrapping_sub(1);
-        if let (Some(mask), Some(id)) = (&mut self.m_CurrentMask, &self.m_BestID) {
-            if !matches!(mask, CSeq_loc::e_Packed_int(_)) {
-                *mask = CSeq_loc::e_Packed_int(CPacked_seqint::default());
-            }
-            let CSeq_loc::e_Packed_int(ints) = mask else { unreachable!() };
-            ints.add_interval(id, self.m_MaskRangeStart, to, eNa_strand_plus);
-        }
-        self.m_MaskRangeStart = kInvalidSeqPos;
     }
 
     /// The end of `AssembleSeq`: puts the data into the sequence, which has its type now.
@@ -724,7 +704,7 @@ pub trait IFastaReader: Send {
                 break;
             }
             if c == b'>' {
-                let mut next_line = r.x_next_line();
+                let mut next_line = r.x_next_line()?;
                 if next_line.starts_with(b">?_") {
                     next_line.drain(1..3);
                 }
@@ -742,7 +722,7 @@ pub trait IFastaReader: Send {
                 }
             }
 
-            let next_line = r.x_next_line();
+            let next_line = r.x_next_line()?;
             let mut line = NStr::truncate_spaces(&next_line);
             if line.is_empty() {
                 continue; // ignore lines containing only whitespace
@@ -788,6 +768,34 @@ pub trait IFastaReader: Send {
         Ok(CSeq_entry::e_Seq(std::mem::take(&mut self.fasta().m_CurrentSeq)))
     }
 
+    /// Read multiple sequences (by default, as many as are available in the original.)
+    fn read_set(&mut self, mut max_seqs: i32) -> Result<CSeq_entry, CException> {
+        let mut entry = Vec::new();
+        if self.fasta().test_flag(CFastaReader::fOneSeq) {
+            max_seqs = 1;
+        }
+        let mut i = 0;
+        while i < max_seqs && !self.fasta().at_eof() {
+            match self.read_one_seq() {
+                Ok(entry2) => {
+                    if max_seqs == 1 {
+                        return Ok(entry2);
+                    }
+                    entry.push(entry2);
+                }
+                Err(e) if e.is("CObjReaderParseException", CObjReaderParseException::eEOF) => break,
+                Err(e) => return Err(e),
+            }
+            i += 1;
+        }
+
+        match entry.len() {
+            0 => Ok(CSeq_entry::default()),
+            1 => Ok(entry.pop().unwrap()),
+            _ => Ok(CSeq_entry::e_Set(CBioseq_set { seq_set: entry, ..Default::default() }.into())),
+        }
+    }
+
     #[inline(always)]
     fn close_gap(&mut self, at_start_of_line: bool) {
         let len = self.fasta().m_CurrentGapLength;
@@ -797,8 +805,58 @@ pub trait IFastaReader: Send {
         }
     }
 
+    #[inline(always)]
+    fn open_mask(&mut self) {
+        let r = self.fasta();
+        if r.m_MaskRangeStart == kInvalidSeqPos && r.m_CurrentMask.is_some() {
+            self.x_open_mask();
+        }
+    }
+
+    #[inline(always)]
+    fn close_mask(&mut self) {
+        if self.fasta().m_MaskRangeStart != kInvalidSeqPos {
+            self.x_close_mask();
+        }
+    }
+
+    fn x_open_mask(&mut self) {
+        self.fasta_x_open_mask();
+    }
+
+    /// `CFastaReader::x_OpenMask`
+    fn fasta_x_open_mask(&mut self) {
+        let r = self.fasta();
+        debug_assert!(r.m_MaskRangeStart == kInvalidSeqPos);
+        r.m_MaskRangeStart = r.get_current_pos(ePosWithGaps);
+    }
+
+    fn x_close_mask(&mut self) {
+        self.fasta_x_close_mask();
+    }
+
+    /// `CFastaReader::x_CloseMask`
+    fn fasta_x_close_mask(&mut self) {
+        let r = self.fasta();
+        debug_assert!(r.m_MaskRangeStart != kInvalidSeqPos);
+        let to = r.get_current_pos(ePosWithGaps).wrapping_sub(1);
+        if let (Some(mask), Some(id)) = (&mut r.m_CurrentMask, &r.m_BestID) {
+            if !matches!(mask, CSeq_loc::e_Packed_int(_)) {
+                *mask = CSeq_loc::e_Packed_int(CPacked_seqint::default());
+            }
+            let CSeq_loc::e_Packed_int(ints) = mask else { unreachable!() };
+            ints.add_interval(id, r.m_MaskRangeStart, to, eNa_strand_plus);
+        }
+        r.m_MaskRangeStart = kInvalidSeqPos;
+    }
+
     /// Load data into m_SeqData.
     fn parse_data_line(&mut self, s: CTempString) -> Result<(), CException> {
+        self.fasta_parse_data_line(s)
+    }
+
+    /// `CFastaReader::ParseDataLine`
+    fn fasta_parse_data_line(&mut self, s: CTempString) -> Result<(), CException> {
         if s.starts_with(b">?") {
             return self.parse_gap_line(s);
         }
@@ -874,20 +932,20 @@ pub trait IFastaReader: Send {
                     let r = self.fasta();
                     let p = r.m_CurrentPos as usize;
                     r.m_SeqData[p] = c;
-                    r.close_mask();
-                    r.m_CurrentPos += 1;
+                    self.close_mask();
+                    self.fasta().m_CurrentPos += 1;
                 }
                 eCharType_MaskedNonGap => {
                     self.close_gap(pos == 0);
                     let r = self.fasta();
                     let p = r.m_CurrentPos as usize;
                     r.m_SeqData[p] = c.to_ascii_uppercase();
-                    r.open_mask();
-                    r.m_CurrentPos += 1;
+                    self.open_mask();
+                    self.fasta().m_CurrentPos += 1;
                 }
                 eCharType_Gap => {
+                    self.close_mask();
                     let r = self.fasta();
-                    r.close_mask();
                     // interpret runs of the same gap character as one gap
                     let mut pos2 = pos + 1;
                     while pos2 < s_len && s[pos2] == c {
@@ -1126,7 +1184,7 @@ pub trait IFastaReader: Send {
     /// Reformat and load data into m_CurrentSeq.
     fn assemble_seq(&mut self) -> Result<(), CException> {
         self.close_gap(false);
-        self.fasta().close_mask();
+        self.close_mask();
         self.assign_mol_type()?;
         let r = self.fasta();
         for title in std::mem::take(&mut r.m_CurrentSeqTitles) {

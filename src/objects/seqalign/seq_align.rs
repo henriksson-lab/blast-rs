@@ -240,6 +240,17 @@ impl CDense_diag {
 }
 
 impl CStd_seg {
+    pub fn check_num_rows(&self) -> Result<i32, CException> {
+        let dim = self.dim.unwrap_or(2) as usize;
+        if dim != self.loc.len() {
+            NCBI_THROW!(CSeqalignException, eInvalidAlignment, "CStd_seg::CheckNumRows(): loc.size is inconsistent with dim");
+        }
+        if self.ids.as_ref().is_some_and(|ids| dim != ids.len()) {
+            NCBI_THROW!(CSeqalignException, eInvalidAlignment, "CStd_seg::CheckNumRows(): ids.size is inconsistent with dim");
+        }
+        Ok(dim as i32)
+    }
+
     /// Offset row's coords
     pub fn offset_row(&mut self, row: i32, offset: TSignedSeqPos) -> Result<(), CException> {
         if offset == 0 {
@@ -268,7 +279,43 @@ impl CStd_seg {
     }
 }
 
+impl CSparse_seg {
+    pub fn check_num_rows(&self) -> Result<i32, CException> {
+        let dim = self.rows.len();
+        debug_assert!(self.row_scores.as_ref().is_none_or(|scores| scores.len() == dim));
+        Ok(dim as i32 + 1)
+    }
+}
+
 impl CSeq_align {
+    /// Validators: the number of rows, an error if it isn't the same everywhere
+    pub fn check_num_rows(&self) -> Result<i32, CException> {
+        fn same(rows: impl Iterator<Item = Result<i32, CException>>, name: &str) -> Result<i32, CException> {
+            let mut numrows = 0;
+            for seg_numrows in rows {
+                let seg_numrows = seg_numrows?;
+                if numrows != 0 {
+                    if seg_numrows != numrows {
+                        NCBI_THROW!(CSeqalignException, eInvalidAlignment, format!("CSeq_align::CheckNumRows(): Number of rows is not the same for each {name} seg."));
+                    }
+                } else {
+                    numrows = seg_numrows;
+                }
+            }
+            Ok(numrows)
+        }
+        match &self.segs {
+            CSeq_align_C_Segs::e_Denseg(ds) => ds.check_num_rows(),
+            CSeq_align_C_Segs::e_Sparse(seg) => seg.check_num_rows(),
+            // spliced segs always have two rows: genomic and product
+            CSeq_align_C_Segs::e_Spliced(_) => Ok(2),
+            CSeq_align_C_Segs::e_Disc(disc) => same(disc.iter().map(|a| a.check_num_rows()), "disc"),
+            CSeq_align_C_Segs::e_Std(segs) => same(segs.iter().map(|s| s.check_num_rows()), "std"),
+            CSeq_align_C_Segs::e_Dendiag(diags) => same(diags.iter().map(|d| d.check_num_rows()), "dendiag"),
+            _ => NCBI_THROW!(CSeqalignException, eUnsupported, "CSeq_align::CheckNumRows() currently does not handle this type of alignment"),
+        }
+    }
+
     fn x_get_named_score(&self, name: &[u8]) -> Option<&CScore> {
         self.score.as_ref()?.iter().find(|score| matches!(&score.id, Some(CObject_id::e_Str(id)) if id == name))
     }

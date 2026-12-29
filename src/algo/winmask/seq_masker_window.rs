@@ -8,7 +8,7 @@ pub type TUnit = u32;
 
 /// Table used to translate from iupacna to window units: 0 for ambiguities, or the ncbi2na value plus 1
 #[inline]
-fn LOOKUP(c: u8) -> u8 {
+pub(super) fn LOOKUP(c: u8) -> u8 {
     match c {
         b'A' => 1,
         b'C' => 2,
@@ -18,24 +18,39 @@ fn LOOKUP(c: u8) -> u8 {
     }
 }
 
+/// The virtual part of the window classes: a derived class has its own way to move the window.
+pub trait ISeqMaskerWindow<'a> {
+    /// The base class
+    fn base(&self) -> &CSeqMaskerWindow<'a>;
+
+    /// Advance the window by `step` bases
+    fn advance(&mut self, step: u32) -> Result<(), CException>;
+
+    /// `operator++`: advance by the window step
+    #[inline]
+    fn next(&mut self) -> Result<(), CException> {
+        self.advance(self.base().step())
+    }
+}
+
 pub struct CSeqMaskerWindow<'a> {
-    data: &'a CSeqVector,
+    pub(super) data: &'a CSeqVector,
     /// true, if the window is in a valid state
-    state: bool,
-    unit_size: u8,
-    unit_step: u8,
-    window_size: u8,
-    window_step: u32,
+    pub(super) state: bool,
+    pub(super) unit_size: u8,
+    pub(super) unit_step: u8,
+    pub(super) window_size: u8,
+    pub(super) window_step: u32,
     /// Current starting position of the window
-    start: u32,
+    pub(super) start: u32,
     /// Current ending position of the window
-    end: u32,
+    pub(super) end: u32,
     /// Where the first unit of the window is in `units`, a ring
-    first_unit: usize,
-    units: Vec<TUnit>,
-    unit_mask: TUnit,
+    pub(super) first_unit: usize,
+    pub(super) units: Vec<TUnit>,
+    pub(super) unit_mask: TUnit,
     /// End of the current interval
-    winend: u32,
+    pub(super) winend: u32,
 }
 
 impl<'a> CSeqMaskerWindow<'a> {
@@ -65,11 +80,6 @@ impl<'a> CSeqMaskerWindow<'a> {
         self.state
     }
 
-    /// `operator++`: advance by the window step
-    pub fn next(&mut self) -> Result<(), CException> {
-        self.advance(self.window_step)
-    }
-
     /// `operator[]`
     #[inline]
     pub fn at(&self, index: u8) -> TUnit {
@@ -86,14 +96,58 @@ impl<'a> CSeqMaskerWindow<'a> {
         self.end
     }
 
+    pub fn step(&self) -> u32 {
+        self.window_step
+    }
+
     pub fn unit_step(&self) -> u8 {
         self.unit_step
+    }
+
+    pub fn get_unit_size(&self) -> u8 {
+        self.unit_size
     }
 
     /// Number of units in a window
     #[inline]
     pub fn num_units(&self) -> u8 {
         (self.window_size - self.unit_size) / self.unit_step + 1
+    }
+
+    fn fill_window(&mut self, winstart: TSeqPos) -> Result<(), CException> {
+        self.first_unit = 0;
+        let mut unit: TUnit = 0;
+        let mut iter = 0i32;
+        self.end = winstart;
+
+        while iter < self.window_size as i32 && self.end < self.data.size() {
+            let letter = LOOKUP(self.data.at(self.end)?);
+            if letter == 0 {
+                iter = -1;
+            } else {
+                unit = ((unit << 2) & self.unit_mask).wrapping_add(letter as u32 - 1);
+                if iter >= self.unit_size as i32 - 1 {
+                    let n = iter + 1 - self.unit_size as i32;
+                    if n % self.unit_step as i32 == 0 {
+                        self.units[(n / self.unit_step as i32) as usize] = unit;
+                    }
+                }
+            }
+            iter += 1;
+            self.end += 1;
+        }
+
+        self.start = self.end.wrapping_sub(self.window_size as u32);
+        self.end = self.end.wrapping_sub(1);
+        self.state = iter == self.window_size as i32;
+        Ok(())
+    }
+}
+
+impl<'a> ISeqMaskerWindow<'a> for CSeqMaskerWindow<'a> {
+    #[inline]
+    fn base(&self) -> &CSeqMaskerWindow<'a> {
+        self
     }
 
     fn advance(&mut self, step: u32) -> Result<(), CException> {
@@ -134,35 +188,6 @@ impl<'a> CSeqMaskerWindow<'a> {
         if iter != step {
             self.state = false;
         }
-        Ok(())
-    }
-
-    fn fill_window(&mut self, winstart: TSeqPos) -> Result<(), CException> {
-        self.first_unit = 0;
-        let mut unit: TUnit = 0;
-        let mut iter = 0i32;
-        self.end = winstart;
-
-        while iter < self.window_size as i32 && self.end < self.data.size() {
-            let letter = LOOKUP(self.data.at(self.end)?);
-            if letter == 0 {
-                iter = -1;
-            } else {
-                unit = ((unit << 2) & self.unit_mask).wrapping_add(letter as u32 - 1);
-                if iter >= self.unit_size as i32 - 1 {
-                    let n = iter + 1 - self.unit_size as i32;
-                    if n % self.unit_step as i32 == 0 {
-                        self.units[(n / self.unit_step as i32) as usize] = unit;
-                    }
-                }
-            }
-            iter += 1;
-            self.end += 1;
-        }
-
-        self.start = self.end.wrapping_sub(self.window_size as u32);
-        self.end = self.end.wrapping_sub(1);
-        self.state = iter == self.window_size as i32;
         Ok(())
     }
 }

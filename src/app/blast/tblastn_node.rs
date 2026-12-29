@@ -1,4 +1,5 @@
 //! app/blast/tblastn_node: searches a part of the queries of tblastn, in a thread.
+use crate::serial::CUnassignedMember;
 use crate::STR;
 use crate::algo::blast::api::blast_aux::CBlastAppDiagHandler;
 use crate::algo::blast::api::blast_node::CBlastNode;
@@ -91,8 +92,8 @@ impl CTblastnNode {
         let mut query = Arc::new(CBlastQueryVector::new());
         if let Some(pssm) = &pssm {
             debug_assert!(pssm.pssm.query.is_some());
-            let pssm_query = Arc::new(deref(pssm.pssm.query.as_ref())?.clone());
-            scope.add_top_level_seq_entry(&pssm_query, CObjectManager::kPriority_Default);
+            let pssm_query = Arc::new(CUnassignedMember::get(&pssm.pssm.query, "CPssm::GetQuery()", "NCBI-ScoreMat::Pssm.query")?.clone());
+            scope.add_top_level_seq_entry(&pssm_query, CObjectManager::kPriority_Default)?;
             let CSeq_entry::e_Seq(seq) = &*pssm_query else { return deref(None) };
             let sl = CSeq_loc::e_Whole(deref(seq.get_first_id())?.clone());
             let q = CBlastSearchQuery::new(Arc::new(sl), scope.clone())?;
@@ -196,7 +197,7 @@ impl CTblastnNode {
             let results: CSearchResultSet = if cmd_line_args.execute_remotely() {
                 initialize_remote_blast()?
             } else {
-                let psi_opts = deref(opts_hndl.dynamic_cast::<CPSIBlastOptionsHandle>())?;
+                let psi_opts = opts_hndl.dynamic_cast::<CPSIBlastOptionsHandle>();
                 let mut psiblast = CPsiBlast::from_pssm((**pssm).clone(), db_adapter.clone(), psi_opts)?;
                 psiblast.set_number_of_threads(1);
                 psiblast.run()?

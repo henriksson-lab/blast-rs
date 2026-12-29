@@ -101,7 +101,7 @@ fn s_initialize_subject(db_args: &CBlastDatabaseArgs, opts_hndl: &Arc<CBlastOpti
     };
     match open() {
         // The original first tries the data loader for NCBI's databases.
-        Err(e) if e.class == "CSeqDBException" => NCBI_THROW!(CException, eUnknown, "Fail to initialize local or remote DB"),
+        Err(e) if e.is_a("CSeqDBException") => NCBI_THROW!(CException, eUnknown, "Fail to initialize local or remote DB"),
         r => Ok((r?, false)),
     }
 }
@@ -322,8 +322,8 @@ impl CBlastFormatterApp {
             let mut istr = archive.as_input_file()?;
             match CRemoteBlast::from_archive(&mut istr) {
                 Ok(rmt_blast) => self.m_RmtBlast = Some(rmt_blast),
-                Err(e) if e.class == "CBlastException" => {
-                    if e.m_err_code == CBlastException::eInvalidArgument {
+                Err(e) if e.is_a("CBlastException") => {
+                    if e.is("CBlastException", CBlastException::eInvalidArgument) {
                         return Err(e.rethrow(file!(), line!(), "CInputException", CInputException::eInvalidInput, "eInvalidInput", "Invalid input format for BLAST Archive.".into()));
                     }
                 }
@@ -339,7 +339,7 @@ impl CBlastFormatterApp {
                 Ok(())
             };
             return match run() {
-                Err(e) if e.class == "CSerialException" => {
+                Err(e) if e.is_a("CSerialException") => {
                     Err(e.rethrow(file!(), line!(), "CInputException", CInputException::eInvalidInput, "eInvalidInput", "Invalid input format for BLAST Archive.".into()))
                 }
                 r => r.map(|()| status),

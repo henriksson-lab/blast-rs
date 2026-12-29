@@ -949,7 +949,7 @@ impl CSeqDBVol {
 
             let mut tnames = SSeqDBTaxInfo::new(taxid);
             let found_taxid_in_taxonomy_blastdb = match CSeqDBTaxInfo::get_tax_names(taxid, &mut tnames) {
-                Err(e) if e.class == "CSeqDBException" => false,
+                Err(e) if e.is_a("CSeqDBException") => false,
                 r => r?,
             };
 
@@ -1352,6 +1352,14 @@ impl CSeqDBVol {
     /// Get filtered sequence header information; none if there is no header.
     pub fn get_filtered_header(&self, oid: i32) -> Result<Option<Arc<CBlast_def_line_set>>, CException> {
         self.x_get_filtered_header(oid, None)
+    }
+
+    /// For a caller that changes the header it got: `GetFilteredHeader` of the original gives the object in the cache itself, so
+    /// that the change is seen when the header is asked for again.
+    pub fn set_cached_header(&self, oid: i32, bdls: Arc<CBlast_def_line_set>) {
+        if CThread::get_self() == 0 {
+            self.m().m_defline_cache.lookup(oid).0 = Some(bdls);
+        }
     }
 
     // Filtering

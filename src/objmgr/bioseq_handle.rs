@@ -70,7 +70,7 @@ impl CBioseq_Handle {
         &self.m_Info.bioseq().id
     }
 
-    /// Get id which can be used to access this bioseq handle
+    /// Get id which can be used to access this bioseq handle. `GetSeqId()` of the original returns this too.
     pub fn get_access_seq_id_handle(&self) -> Result<CSeq_id, CException> {
         // First try original id
         if let Some(id) = &self.m_Handle_Seq_id {
@@ -90,7 +90,7 @@ impl CBioseq_Handle {
         NCBI_THROW!(CObjMgrException, eOtherError, "CBioseq_Handle::GetAccessSeq_id_Handle can not find seq-id to access this bioseq")
     }
 
-    /// Get id which was used to obtain this bioseq handle
+    /// `GetInitialSeqIdOrNull()`: get id which was used to obtain this bioseq handle
     pub fn get_seq_id(&self) -> Option<&CSeq_id> {
         self.m_Handle_Seq_id.as_ref()
     }

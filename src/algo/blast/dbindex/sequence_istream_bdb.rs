@@ -66,7 +66,7 @@ impl CSequenceIStreamBlastDB {
                 Ok(())
             };
             match set_algo_id() {
-                Err(e) if e.class == "CSeqDBException" => {
+                Err(e) if e.is_a("CSeqDBException") => {
                     let msg = STR!("unrecognised filter algorithm name", r.seqdb_.get_available_mask_algorithm_descriptions()?);
                     return Err(e.rethrow(file!(), line!(), "CSequenceIStream_Exception", CSequenceIStream_Exception::eParam, "database parameter error", msg));
                 }

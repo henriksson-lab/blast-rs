@@ -202,7 +202,7 @@ impl CSearchDatabase {
         let mut m = self.x_m();
         if m.m_NeedsFilteringTranslation {
             match self.x_translate_filtering_algorithm(&mut m) {
-                Err(e) if e.class == "CSeqDBException" => return Ok(-1),
+                Err(e) if e.is_a("CSeqDBException") => return Ok(-1),
                 r => r?,
             }
         }

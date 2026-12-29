@@ -68,6 +68,45 @@ pub(super) fn replace_visible_char(c: u8, fix_method: EFixNonPrint, str: &[u8]) 
     Ok(Some(b'#'))
 }
 
+fn tag_to_string(byte: u8) -> String {
+    let cls = ["", "application/", "contextspecific/", "private/"][(byte >> 6) as usize];
+    let con = if byte & eConstructed != 0 { "constructed/" } else { "" };
+    let v = byte & 0x1f;
+    let v = if byte >> 6 == 0 {
+        match v {
+            0 => "None",
+            1 => "Boolean",
+            2 => "Integer",
+            3 => "BitString",
+            4 => "OctetString",
+            5 => "Null",
+            6 => "ObjectIdentifier",
+            7 => "ObjectDescriptor",
+            8 => "External",
+            9 => "Real",
+            10 => "Enumerated",
+            12 => "UTF8String",
+            16 => "Sequence",
+            17 => "Set",
+            18 => "NumericString",
+            19 => "PrintableString",
+            20 => "TeletextString",
+            21 => "VideotextString",
+            22 => "IA5String",
+            23 => "UTCTime",
+            24 => "GeneralizedTime",
+            25 => "GraphicString",
+            26 => "VisibleString",
+            27 => "GeneralString",
+            _ => "unknown",
+        }
+        .to_string()
+    } else {
+        v.to_string()
+    };
+    format!("{cls}{con}{v} ({byte})")
+}
+
 /// Reads from a buffer that holds all input.
 pub struct CObjectIStreamAsnBinary<'a> {
     m_input: &'a [u8],
@@ -130,18 +169,35 @@ impl<'a> CObjectIStreamAsnBinary<'a> {
     fn expect_sys_tag_byte(&mut self, tag: u8) -> R<()> {
         let got = self.peek()?;
         if got != tag {
-            return self.format_error(format!("unexpected tag: {got}, should be: {tag}"));
+            return self.format_error(format!("unexpected tag: {}, should be: {}", tag_to_string(got), tag_to_string(tag)));
+        }
+        self.m_pos += 1;
+        Ok(())
+    }
+
+    /// `ExpectTag()` for the tag of a class or container
+    fn expect_container_tag(&mut self, tag: u8) -> R<()> {
+        let got = self.peek()?;
+        if got != tag {
+            let first = self.read_tag(eConstructed)?;
+            return self.format_error(format!("Unexpected tag: {first}, expected: {}", tag & 0x1f));
         }
         self.m_pos += 1;
         Ok(())
     }
 
     /// Reads a member or variant tag: `[n]`, context specific and constructed.
+    #[inline]
     fn read_context_tag(&mut self) -> R<usize> {
-        let first = self.read_byte()?;
-        if first & 0xE0 != eContextSpecific | eConstructed {
-            return self.format_error(format!("unexpected tag: {first}, should be {}", eContextSpecific | eConstructed));
+        self.read_tag(eContextSpecific | eConstructed)
+    }
+
+    fn read_tag(&mut self, class: u8) -> R<usize> {
+        let first = self.peek()?;
+        if first & 0xE0 != class {
+            return self.format_error(format!("unexpected tag: {}, should be {}", tag_to_string(first), tag_to_string(class)));
         }
+        self.m_pos += 1;
         if first & 0x1f != eLongTag {
             return Ok((first & 0x1f) as usize);
         }
@@ -315,7 +371,7 @@ impl<'a> CObjectIStreamAsnBinary<'a> {
 
 impl CObjectIStream for CObjectIStreamAsnBinary<'_> {
     fn begin_class(&mut self, random_order: bool) -> R<()> {
-        self.expect_sys_tag_byte(eConstructed | if random_order { eSet } else { eSequence })?;
+        self.expect_container_tag(eConstructed | if random_order { eSet } else { eSequence })?;
         self.expect_indefinite_length()
     }
 
@@ -484,6 +540,6 @@ impl CObjectIStream for CObjectIStreamAsnBinary<'_> {
     }
 
     fn throw_error(&self, code: i32, msg: String) -> CException {
-        CException::new(file!(), line!(), "CSerialException", code, format!("byte {}: {msg}", self.m_pos).into_bytes())
+        CException::new(file!(), line!(), "CSerialException", code, format!("byte {}: {msg}", self.m_pos).into_bytes()).code_string(CSerialException::get_err_code_string(code))
     }
 }

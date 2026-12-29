@@ -178,13 +178,13 @@ impl CLocalBlast {
         self.m_PrelimSearch.set_number_of_threads(self.get_number_of_threads());
         match self.m_PrelimSearch.run() {
             Ok(internal_data) => self.m_InternalData = Some(internal_data),
-            Err(e) if e.class == "CIndexedDbException" => return Err(e),
-            Err(e) if e.class == "CBlastException" => {
-                if e.m_err_code == CBlastException::eCoreBlastError {
+            Err(e) if e.is_a("CIndexedDbException") => return Err(e),
+            Err(e) if e.is_a("CBlastException") => {
+                if e.is("CBlastException", CBlastException::eCoreBlastError) {
                     return Err(e);
                 }
             }
-            Err(e) if e.class == "CSeqDBException" => {
+            Err(e) if e.is_a("CSeqDBException") => {
                 let code = if e.m_err_code == CSeqDBException::eTooManyOpenFiles { BLASTERR_DB_TOO_MANY_OPEN_FILES } else { BLASTERR_DB_MEMORY_MAP };
                 NCBI_THROW!(CBlastException, eCoreBlastError, blast_error_code2_string(code as i16));
             }

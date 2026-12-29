@@ -2,6 +2,8 @@
 //!
 //! Left out: the "new" log format, traces, filters, message collection and limits.
 use super::ncbiexpt::CException;
+use super::ncbithr::CThread;
+use super::ncbitime::CTime;
 use super::string;
 use std::cell::RefCell;
 use std::io::Write;
@@ -33,6 +35,13 @@ pub fn set_diag_post_level(post_sev: EDiagSev) -> EDiagSev {
     sm_PostSeverity.swap(post_sev, Relaxed)
 }
 
+/// `SetDiagFilter(eDiagFilter_Post, "!(code.subcode)")`: messages with this error code aren't posted. The only filter that the
+/// programs set; it is of the whole process.
+pub fn set_diag_filter_out(err: (i32, i32)) {
+    s_FilterOut.store(((err.0 as u64) << 32) | err.1 as u32 as u64, Relaxed);
+}
+static s_FilterOut: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// The prefix of the messages of this thread, in place of all it had
 pub fn set_diag_post_prefix(prefix: &[u8]) {
     m_PostPrefix.set(prefix.to_vec());
@@ -59,11 +68,17 @@ pub fn pop_diag_post_prefix() {
 
 /// `SetDiagPostAllFlags(eDPF_Severity)`: messages have the severity only, no error code or prefix.
 static m_SeverityOnly: AtomicBool = AtomicBool::new(false);
+/// `SetDiagPostFlag(eDPF_All)`: messages also have time, thread, file and line.
+static m_AllFlags: AtomicBool = AtomicBool::new(false);
 /// `SetDiagFixedPostLevel`
 static m_FixedPostLevel: AtomicBool = AtomicBool::new(false);
 
 pub fn set_diag_post_all_flags_severity() {
     m_SeverityOnly.store(true, Relaxed);
+}
+
+pub fn set_diag_post_flag_all() {
+    m_AllFlags.store(true, Relaxed);
 }
 
 pub fn set_diag_fixed_post_level(post_sev: EDiagSev) {
@@ -91,13 +106,22 @@ pub struct SDiagMessage {
     /// class and code of an exception
     pub m_ErrText: string,
     pub m_Prefix: string,
+    pub m_File: &'static str,
+    pub m_Line: u32,
+    /// posted with `eDPF_All`
+    pub m_HasAllFlags: bool,
 }
 
 impl SDiagMessage {
-    /// `Write` in the old format with the default flags: severity, error code or exception type, prefix, text.
+    /// `Write` in the old format with the default flags: severity, error code or exception type, prefix, text. With `eDPF_All`
+    /// time, thread, file and line come first; those are of the Rust source, and the name of the function is left out.
     pub fn write(&self) -> string {
         let mut os = string::new();
         if !self.m_IsLog {
+            if self.m_HasAllFlags {
+                os.extend(CTime::current().as_string(b"M/D/y h:m:s ").unwrap_or_default());
+                os.extend_from_slice(format!("T{} \"{}\", line {}: ", CThread::get_self(), self.m_File, self.m_Line).as_bytes());
+            }
             os.extend_from_slice(format!("{}: ", sm_SeverityName[self.m_Severity.min(5) as usize]).as_bytes());
             if !m_SeverityOnly.load(Relaxed) {
                 if !self.m_ErrText.is_empty() {
@@ -179,40 +203,70 @@ pub fn flush_messages() {
     messages.into_iter().flatten().for_each(|m| handler.post(&m));
 }
 
-fn s_post(sev: EDiagSev, is_log: bool, err: (i32, i32), err_text: string, msg: &[u8]) {
+fn s_post(sev: EDiagSev, is_log: bool, err: (i32, i32), err_text: string, msg: &[u8], place: (&'static str, u32)) {
     if sev < sm_PostSeverity.load(Relaxed) {
         return;
     }
+    if err != (0, 0) && ((err.0 as u64) << 32) | err.1 as u32 as u64 == s_FilterOut.load(Relaxed) {
+        return;
+    }
     let prefix = m_PostPrefix.with_borrow(string::clone);
-    let mess = SDiagMessage { m_Severity: sev, m_Text: msg.to_vec(), m_IsLog: is_log, m_ErrCode: err.0, m_ErrSubCode: err.1, m_ErrText: err_text, m_Prefix: prefix };
+    let mess = SDiagMessage { m_Severity: sev, m_Text: msg.to_vec(), m_IsLog: is_log, m_ErrCode: err.0, m_ErrSubCode: err.1, m_ErrText: err_text, m_Prefix: prefix, m_File: place.0, m_Line: place.1, m_HasAllFlags: m_AllFlags.load(Relaxed) };
     get_diag_handler().post(&mess);
     if let Some(messages) = &mut *m_Messages.lock().unwrap() {
         messages.push(mess);
     }
 }
 
+/// File and line of the caller
+#[track_caller]
+fn s_place() -> (&'static str, u32) {
+    let place = std::panic::Location::caller();
+    (place.file(), place.line())
+}
+
 /// `ERR_POST(sev << msg)`
+#[track_caller]
 pub fn err_post(sev: EDiagSev, msg: &[u8]) {
-    s_post(sev, false, (0, 0), string::new(), msg);
+    s_post(sev, false, (0, 0), string::new(), msg, s_place());
+}
+
+/// `ERR_POST(ex)`: a message for each exception, the oldest first, and one with the type and text of the newest that has the
+/// main text.
+#[track_caller]
+pub fn err_post_exception(ex: &CException) {
+    let mut pile = vec![ex];
+    while let Some(prev) = &pile[pile.len() - 1].m_predecessor {
+        pile.push(prev);
+    }
+    let main = pile.iter().find(|e| e.m_main_text).or(pile.last()).unwrap();
+    let type_ = |e: &CException| format!("{}::{}", e.class, e.get_err_code_string());
+    for e in pile.iter().rev() {
+        s_post(eDiag_Error, false, (e.m_err_code, 0), type_(e).into_bytes(), &e.get_text(), (e.m_file, e.m_line));
+    }
+    let msg = [type_(main).as_bytes(), b" ", &main.get_text()].concat();
+    s_post(eDiag_Error, false, (0, 0), string::new(), &msg, s_place());
 }
 
 /// `ERR_POST_X(subcode, sev << msg)`; `code` is the file's `NCBI_USE_ERRCODE_X`.
+#[track_caller]
 pub fn err_post_x(code: i32, subcode: i32, sev: EDiagSev, msg: &[u8]) {
-    s_post(sev, false, (code, subcode), string::new(), msg);
+    s_post(sev, false, (code, subcode), string::new(), msg, s_place());
 }
 
 /// `LOG_POST(sev << msg)`: the text only; without a severity the original uses Error.
 pub fn log_post(sev: EDiagSev, msg: &[u8]) {
-    s_post(sev, true, (0, 0), string::new(), msg);
+    s_post(sev, true, (0, 0), string::new(), msg, ("", 0));
 }
 
 /// `LOG_POST_X(subcode, sev << msg)`
 pub fn log_post_x(code: i32, subcode: i32, sev: EDiagSev, msg: &[u8]) {
-    s_post(sev, true, (code, subcode), string::new(), msg);
+    s_post(sev, true, (code, subcode), string::new(), msg, ("", 0));
 }
 
 /// `NCBI_REPORT_EXCEPTION_X(subcode, title, ex)`: a message for each exception, the oldest first, and one with the
 /// title and the newest exception that has the main text.
+#[track_caller]
 pub fn ncbi_report_exception_x(code: i32, subcode: i32, title: &str, ex: &CException) {
     let mut pile = vec![ex];
     while let Some(prev) = &pile[pile.len() - 1].m_predecessor {
@@ -221,8 +275,8 @@ pub fn ncbi_report_exception_x(code: i32, subcode: i32, title: &str, ex: &CExcep
     let main = pile.iter().find(|e| e.m_main_text).or(pile.last()).unwrap();
     let type_ = |e: &CException| format!("{}::{}", e.class, e.get_err_code_string());
     for e in pile.iter().rev() {
-        s_post(eDiag_Error, false, (e.m_err_code, 0), type_(e).into_bytes(), &e.get_text());
+        s_post(eDiag_Error, false, (e.m_err_code, 0), type_(e).into_bytes(), &e.get_text(), (e.m_file, e.m_line));
     }
     let msg = [format!("{title} ({}) ", type_(main)).as_bytes(), &main.get_text()].concat();
-    s_post(eDiag_Error, false, (code, subcode), string::new(), &msg);
+    s_post(eDiag_Error, false, (code, subcode), string::new(), &msg, s_place());
 }

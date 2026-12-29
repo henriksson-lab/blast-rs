@@ -187,7 +187,7 @@ pub fn blast_setup_preliminary_search_ex(qf: &Arc<dyn IQueryFactory>, options: &
     let mut lookup_segments = null_mut();
     let sbp = match CSetupFactory::create_score_block(&opts_memento, &*query_data, &mut lookup_segments, &mut retval.m_Messages, Some(&mut retval.m_Masks), internal_data.m_RpsData.as_deref()) {
         Ok(sbp) => sbp,
-        Err(e) if e.class == "CBlastException" => {
+        Err(e) if e.is_a("CBlastException") => {
             let kCatchThisError = unsafe { CStr::from_ptr(kBlastErrMsg_CantCalculateUngappedKAParams) }.to_bytes();
             if e.get_msg() == kCatchThisError {
                 // work around so that the search with invalid queries goes on

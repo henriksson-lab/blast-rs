@@ -179,7 +179,7 @@ impl CBlastScopeSource {
         let om = CObjectManager::get_instance();
         match CBlastDbDataLoader::register_in_object_manager(om, dbname, dbtype, self.m_Config.m_UseFixedSizeSlices, eNonDefault, CObjectManager::kPriority_NotSet) {
             Ok((loader, _)) => self.m_BlastDbLoaderName = loader.get_name().to_vec(),
-            Err(e) if e.class == "CSeqDBException" => {
+            Err(e) if e.is_a("CSeqDBException") => {
                 // The original goes on with the remote BLAST database data loader.
                 err_post(eDiag_Warning, &STR!("Error initializing remote BLAST database data loader: not available in this program; local database: ", e.get_msg()));
             }

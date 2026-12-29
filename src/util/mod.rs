@@ -1,5 +1,6 @@
 pub mod tables;
 pub mod bitset;
+pub mod compress;
 pub mod format_guess;
 pub mod line_reader;
 pub mod lmdbxx;

@@ -1,7 +1,10 @@
 //! util/line_reader: lightweight interface for getting lines of data with minimal memory copying.
 //!
-//! Left out: `CBufferedLineReader` and with it `ILineReader::New`, and the position in the stream.
-use crate::corelib::ncbistre::{CNcbiIstreamRef, ncbi_getline, ncbi_getline_delims};
+//! Left out: `CMemoryLineReader`, `ILineReader::New`, and the position in the stream.
+//! `CBufferedLineReader` reads from a stream or a file, not from other kinds of `IReader`.
+use crate::NCBI_THROW;
+use crate::corelib::ncbiexpt::CException;
+use crate::corelib::ncbistre::{CIOException, CNcbiIstreamRef, ncbi_getline, ncbi_getline_delims};
 use crate::corelib::string;
 
 /// Abstract base class for lightweight line-by-line reading.
@@ -18,6 +21,10 @@ pub trait ILineReader: Send {
     fn get_current_line(&self) -> &[u8];
     /// Return the current line number (counting from 1, not 0).
     fn get_line_number(&self) -> u64;
+    /// The exception of the stream that `advance()` or `at_eof()` threw. It must be looked for after them.
+    fn check_failure(&mut self) -> Result<(), CException> {
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -166,6 +173,10 @@ impl ILineReader for CStreamLineReader {
     fn get_line_number(&self) -> u64 {
         self.m_LineNumber
     }
+
+    fn check_failure(&mut self) -> Result<(), CException> {
+        self.m_Stream.check_failure()
+    }
 }
 
 /// Simple implementation of ILineReader for regions of memory. It has the memory itself.
@@ -251,5 +262,225 @@ impl ILineReader for CMemoryLineReader {
 
     fn get_line_number(&self) -> u64 {
         self.m_LineNumber
+    }
+}
+
+/// `m_Line`: where the current line is
+#[derive(Clone, Copy)]
+enum ELine {
+    /// `CTempString(NULL)`
+    eNoLine,
+    /// this part of the buffer
+    eInBuffer(usize, usize),
+    /// `m_String`
+    eInString,
+}
+use ELine::*;
+
+/// Implementation of ILineReader for IReader: reads blocks, and copies only the lines that lie in more than one.
+pub struct CBufferedLineReader {
+    m_Reader: CNcbiIstreamRef,
+    m_Eof: bool,
+    m_UngetLine: bool,
+    m_Buffer: Box<[u8]>,
+    m_Pos: usize,
+    m_End: usize,
+    m_Line: ELine,
+    m_String: string,
+    m_LineNumber: u64,
+}
+
+impl CBufferedLineReader {
+    /// Read from the specified istream
+    pub fn new(is: impl Into<CNcbiIstreamRef>) -> Result<Self, CException> {
+        let mut r = CBufferedLineReader {
+            m_Reader: is.into(),
+            m_Eof: false,
+            m_UngetLine: false,
+            m_Buffer: vec![0; 32 * 1024].into(),
+            m_Pos: 0,
+            m_End: 0,
+            m_Line: eNoLine,
+            m_String: string::new(),
+            m_LineNumber: 0,
+        };
+        // `CStreamReader::Read()` of a stream that is not good
+        if !r.m_Reader.good() {
+            NCBI_THROW!(CIOException, eRead, "Read error");
+        }
+        r.x_read_buffer();
+        r.m_Reader.check_failure()?;
+        Ok(r)
+    }
+
+    /// Read from the specified file, as `CFileReader::New` does: "-" is the standard input.
+    pub fn from_file_name(filename: &string) -> Result<Self, CException> {
+        Self::new(crate::corelib::ncbifile::file_reader_new(filename)?)
+    }
+
+    fn x_set_string_line(&mut self, start: usize, end: usize) {
+        self.m_String.clear();
+        self.m_String.extend_from_slice(&self.m_Buffer[start..end]);
+        self.m_Line = eInString;
+    }
+
+    fn x_advance(&mut self) {
+        // check if we are at the buffer end
+        let start = self.m_Pos;
+        let end = self.m_End;
+        if let Some(n) = self.m_Buffer[start..end].iter().position(|c| matches!(c, b'\n' | b'\r')) {
+            let mut p = start + n;
+            self.m_Line = eInBuffer(start, p);
+            if self.m_Buffer[p] == b'\n' {
+                p += 1;
+                self.m_Pos = p;
+                if p == end {
+                    self.x_set_string_line(start, p - 1);
+                    self.x_read_buffer();
+                }
+                return;
+            }
+            p += 1;
+            self.m_Pos = p;
+            if p == end {
+                self.x_set_string_line(start, p - 1);
+                if self.x_read_buffer() {
+                    p = self.m_Pos;
+                    if self.m_Buffer[p] == b'\n' {
+                        self.m_Pos = p + 1;
+                    }
+                }
+                return;
+            }
+            if self.m_Buffer[p] != b'\n' {
+                return;
+            }
+            p += 1;
+            self.m_Pos = p;
+            if p == end {
+                self.x_set_string_line(start, p - 2);
+                self.x_read_buffer();
+            }
+            return;
+        }
+        self.x_load_long();
+    }
+
+    fn x_load_long(&mut self) {
+        self.m_String.clear();
+        self.m_String.extend_from_slice(&self.m_Buffer[self.m_Pos..self.m_End]);
+        self.m_Line = eInString;
+        while self.x_read_buffer() {
+            let start = self.m_Pos;
+            let mut end = self.m_End;
+            if let Some(n) = self.m_Buffer[start..end].iter().position(|c| matches!(c, b'\n' | b'\r')) {
+                let mut p = start + n;
+                let c = self.m_Buffer[p];
+                self.m_String.extend_from_slice(&self.m_Buffer[start..p]);
+                p += 1;
+                if p == end {
+                    if self.x_read_buffer() {
+                        p = self.m_Pos;
+                        end = self.m_End;
+                        if p < end && c == b'\r' && self.m_Buffer[p] == b'\n' {
+                            p += 1;
+                            self.m_Pos = p;
+                        }
+                    }
+                } else {
+                    if c == b'\r' && self.m_Buffer[p] == b'\n' {
+                        p += 1;
+                        if p == end {
+                            self.x_read_buffer();
+                            p = self.m_Pos;
+                        }
+                    }
+                    self.m_Pos = p;
+                }
+                return;
+            }
+            self.m_String.extend_from_slice(&self.m_Buffer[start..end]);
+        }
+    }
+
+    fn x_read_buffer(&mut self) -> bool {
+        if self.m_Eof {
+            return false;
+        }
+        self.m_Pos = 0;
+        self.m_End = self.m_Reader.sgetn(&mut self.m_Buffer);
+        if self.m_End == 0 {
+            // the stream was good until now, so this is `eRW_Eof`
+            self.m_Eof = true;
+            return false;
+        }
+        true
+    }
+}
+
+impl ILineReader for CBufferedLineReader {
+    fn at_eof(&mut self) -> bool {
+        self.m_Eof && !self.m_UngetLine
+    }
+
+    fn peek_char(&mut self) -> u8 {
+        // If at EOF - undefined behavior
+        debug_assert!(!self.at_eof());
+        if self.m_UngetLine {
+            return match self.m_Line {
+                eNoLine => 0,
+                eInBuffer(start, end) => self.m_Buffer[start..end].first().copied().unwrap_or(0),
+                eInString => self.m_String.first().copied().unwrap_or(0),
+            };
+        }
+        match self.m_Buffer.get(self.m_Pos) {
+            None | Some(b'\n' | b'\r') => 0,
+            Some(c) => *c,
+        }
+    }
+
+    fn unget_line(&mut self) {
+        debug_assert!(!self.m_UngetLine && !matches!(self.m_Line, eNoLine));
+        // If after UngetLine() or after constructor - noop
+        if self.m_UngetLine || matches!(self.m_Line, eNoLine) {
+            return;
+        }
+        self.m_LineNumber -= 1;
+        self.m_UngetLine = true;
+    }
+
+    fn advance(&mut self) {
+        // If at EOF - noop
+        if self.at_eof() {
+            self.m_Line = eNoLine;
+            return;
+        }
+        self.m_LineNumber += 1;
+        if self.m_UngetLine {
+            self.m_UngetLine = false;
+            return;
+        }
+        self.x_advance();
+    }
+
+    fn get_current_line(&self) -> &[u8] {
+        debug_assert!(!self.m_UngetLine);
+        // If after UngetLine() or after constructor - noop
+        if self.m_UngetLine {
+            return b"";
+        }
+        match self.m_Line {
+            eNoLine => b"",
+            eInBuffer(start, end) => &self.m_Buffer[start..end],
+            eInString => &self.m_String,
+        }
+    }
+
+    fn get_line_number(&self) -> u64 {
+        self.m_LineNumber
+    }
+
+    fn check_failure(&mut self) -> Result<(), CException> {
+        self.m_Reader.check_failure()
     }
 }

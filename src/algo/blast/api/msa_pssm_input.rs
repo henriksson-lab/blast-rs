@@ -1,4 +1,5 @@
 //! algo/blast/api/msa_pssm_input: PSSM engine input from a multiple sequence alignment file.
+use crate::serial::CUnassignedMember;
 use super::blast_aux::CPSIMsa;
 use super::blast_exception::{CBlastException, CBlastSystemException};
 use super::psi_pssm_input::{s_gap_existence, s_gap_extension};
@@ -59,7 +60,7 @@ fn s_to_ncbistdaa(residue: u8) -> u8 {
 }
 
 fn s_get_query_sequence_data(bioseq: &CBioseq) -> Result<Vec<u8>, CException> {
-    let seq_data = crate::corelib::ncbiobj::deref(bioseq.inst.seq_data.as_ref())?;
+    let seq_data = CUnassignedMember::get(&bioseq.inst.seq_data, "CSeq_inst::GetSeq_data()", "NCBI-Sequence::Seq-inst.seq-data")?;
     if let CSeq_data::e_Ncbistdaa(CNCBIstdaa(s)) = seq_data {
         return Ok(s.clone());
     }
@@ -125,7 +126,7 @@ impl CPsiBlastInputClustalW {
         let mut reader = CAlnReader::new(input_file);
         reader.set_clustal();
         match reader.read() {
-            Err(e) if e.class == "CObjReaderParseException" => {
+            Err(e) if e.is_a("CObjReaderParseException") => {
                 const TEXT: &[u8] = b"Not all sequences have same length";
                 if e.m_err_code == CObjReaderParseException::eFormat && e.get_msg().windows(TEXT.len()).any(|w| w == TEXT) {
                     NCBI_THROW!(

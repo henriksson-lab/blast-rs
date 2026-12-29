@@ -111,6 +111,11 @@ impl CAppSetup {
         Ok(())
     }
 
+    /// `GetArgs()`, for an `Init` that uses them after `setup_arg_descriptions`
+    pub fn get_args(&self) -> Option<&CArgs> {
+        self.m_Args.as_ref()
+    }
+
     fn x_add_default_args(&mut self) {
         if let Some(desc) = &mut self.m_ArgDesc {
             desc.add_std_arguments(self.m_HideArgs).expect("the standard arguments are valid");
@@ -214,8 +219,12 @@ fn s_try_main(app: &mut dyn CNcbiApplication, setup: &mut CAppSetup, conf: &stri
         let desc = setup.m_ArgDesc.as_mut().expect("the arguments were read with this");
         let code = e.m_err_code;
         if code == CArgHelpException::eHelpXml {
-            err_post(eDiag_Error, b"The description of the arguments in XML is not translated");
-            return Ok(2);
+            let mut str = string::new();
+            // `CVersionInfo::Print()` doesn't print the "+" that `CBlastVersion` adds
+            let version = app.get_version();
+            desc.print_usage_xml(&mut str, version.strip_suffix(b"+").unwrap_or(&version));
+            CNcbiOstream::cout().write(&str);
+            return Ok(0);
         }
         desc.show_all_arguments(code == CArgHelpException::eHelpShowAll);
         let mut str = string::new();
@@ -230,7 +239,7 @@ fn s_try_main(app: &mut dyn CNcbiApplication, setup: &mut CAppSetup, conf: &stri
     let args = Arc::new(setup.m_Args.take().expect("Init reads the arguments"));
     match app.run(&args) {
         Ok(status) => Ok(status),
-        Err(e) if e.class == "CArgException" => Err(e.rethrow_same(file!(), line!(), "Application's execution failed".into())),
+        Err(e) if e.is_a("CArgException") => Err(e.rethrow_same(file!(), line!(), "Application's execution failed".into())),
         Err(e) if e.is_std() => {
             err_post_x(Corelib_App, 7, eDiag_Error, &STR!("Application's execution failed: ", e.what()));
             Ok(3)

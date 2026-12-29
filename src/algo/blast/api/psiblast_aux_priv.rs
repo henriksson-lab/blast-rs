@@ -147,9 +147,20 @@ fn convert2_matrix<T: Copy>(source: &[T], pssm: &CPssm, val: T) -> CNcbiMatrix<T
     let (num_rows, num_columns) = (pssm.num_rows as usize, pssm.num_columns as usize);
     debug_assert!(source.len() == num_rows * num_columns);
     let mut dest = CNcbiMatrix::new(BLASTAA_SIZE as usize, num_columns, val);
-    for (i, value) in source.iter().enumerate() {
-        let at = if pssm.get_by_row() { (i / num_columns, i % num_columns) } else { (i % num_rows, i / num_rows) };
-        dest[at] = *value;
+    let mut itr = source.iter().copied();
+    // The original reads past the end of a list that is too short. Here the rest keeps its first value.
+    if pssm.get_by_row() {
+        for r in 0..num_rows {
+            for c in 0..num_columns {
+                dest[(r, c)] = itr.next().unwrap_or(val);
+            }
+        }
+    } else {
+        for c in 0..num_columns {
+            for r in 0..num_rows {
+                dest[(r, c)] = itr.next().unwrap_or(val);
+            }
+        }
     }
     dest
 }
@@ -376,7 +387,7 @@ impl CPsiBlastValidate {
 
         let sblk = match query_data.get_sequence_blk() {
             Ok(sblk) => sblk,
-            Err(e) if e.class == "CBlastException" => {
+            Err(e) if e.is_a("CBlastException") => {
                 if e.get_msg().windows(29).any(|w| w == b"Incompatible sequence codings") {
                     NCBI_THROW!(CBlastException, eInvalidArgument, excpt_msg);
                 }

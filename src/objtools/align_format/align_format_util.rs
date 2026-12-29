@@ -5,6 +5,7 @@
 //! `GetAlignedRegionsURL`) or only IgBLAST (`GetFullIDLink`); all that takes a CGI request; filters (`FilterSeqalignBy...`,
 //! `LimitSeqalignByHsps`, `ExtractQuerySeqAlign`, `ExtractSeqAlignForSeqList`) and other functions that the programs
 //! never call. `GetAlnScores` returns the scores, and `GetDisplayIds` what it finds, in a struct.
+use crate::serial::CUnassignedMember;
 use crate::algo::blast::core::blast_stat::Blast_GumbelBlk;
 use crate::corelib::ncbi_param::get_env;
 use crate::corelib::ncbiapp::CNcbiApplicationAPI;
@@ -367,7 +368,7 @@ fn s_without_prefix(s: &[u8], prefix: &[u8]) -> string {
 fn s_get_blast_score(score_list: &[CScore], s: &mut SAlnScores, use_this_gi: &mut Vec<TGi>) -> Result<bool, CException> {
     let mut has_score = false;
     for iter in score_list {
-        let CObject_id::e_Str(id) = deref(iter.id.as_ref())? else { continue };
+        let CObject_id::e_Str(id) = CUnassignedMember::get(&iter.id, "CScore::GetId()", "NCBI-Seqalign::Score.id")? else { continue };
         match &id[..] {
             b"score" => s.score = s_get_int(iter)?,
             b"bit_score" => s.bits = s_get_real(iter)?,
@@ -547,7 +548,7 @@ fn s_map_url_link(url_template: &[u8], seq_url_info: &SSeqURLInfo, ids: &[CSeq_i
 fn s_get_blast_score_set(score_list: &[CScore], s: &mut SSeqAlignSetCalcParams, total_len: &mut f64) -> Result<bool, CException> {
     let mut has_score = false;
     for iter in score_list {
-        let CObject_id::e_Str(id) = deref(iter.id.as_ref())? else { continue };
+        let CObject_id::e_Str(id) = CUnassignedMember::get(&iter.id, "CScore::GetId()", "NCBI-Seqalign::Score.id")? else { continue };
         has_score = true;
         match &id[..] {
             b"seq_evalue" => s.evalue = s_get_real(iter)?,

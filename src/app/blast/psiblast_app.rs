@@ -1,5 +1,6 @@
 //! app/blast/psiblast_app: PSI-BLAST command line application
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
+use blast_rs::serial::CUnassignedMember;
 use blast_rs::algo::blast::api::blast_aux::{CBlastAppDiagHandler, CPSIDiagnosticsRequest};
 use blast_rs::algo::blast::api::blast_options_handle::CBlastOptionsHandle;
 use blast_rs::algo::blast::api::blast_results::{CBlastAncillaryData, CSearchResultSet};
@@ -66,7 +67,7 @@ impl Drop for CPsiBlastApp {
 /// Auxiliary function to extract the query sequence
 fn s_get_query_bioseq(query: &CBlastQueryVector, scope: &CScope, pssm: Option<&CPssmWithParameters>) -> Result<Option<Arc<CBioseq>>, CException> {
     if let Some(pssm) = pssm {
-        let CSeq_entry::e_Seq(seq) = deref(pssm.pssm.query.as_ref())? else { return deref(None) };
+        let CSeq_entry::e_Seq(seq) = CUnassignedMember::get(&pssm.pssm.query, "CPssm::GetQuery()", "NCBI-ScoreMat::Pssm.query")? else { return deref(None) };
         return Ok(Some(Arc::new((*seq).clone())));
     }
     // FIXME: this won't work for concatenated queries
@@ -161,8 +162,8 @@ impl CPsiBlastApp {
         let mut psiblast: Option<CPsiBlast> = None;
         if run_token & 2 != 0 {
             let mut p = match &pssm {
-                Some(pssm) => CPsiBlast::from_pssm(pssm.clone(), db_adapter.clone(), deref(psi_opts)?)?,
-                None => CPsiBlast::from_query(deref(query_factory.clone())?, db_adapter.clone(), deref(psi_opts)?)?,
+                Some(pssm) => CPsiBlast::from_pssm(pssm.clone(), db_adapter.clone(), psi_opts)?,
+                None => CPsiBlast::from_query(deref(query_factory.clone())?, db_adapter.clone(), psi_opts)?,
             };
             p.set_number_of_threads(num_threads);
             // the object is shared with it in the original, and it adds what is missing
@@ -396,8 +397,8 @@ impl CPsiBlastApp {
             } else {
                 let pssm = deref(pssm.as_ref())?;
                 debug_assert!(pssm.pssm.query.is_some());
-                let pssm_query = Arc::new(deref(pssm.pssm.query.as_ref())?.clone());
-                scope.add_top_level_seq_entry(&pssm_query, CObjectManager::kPriority_Default);
+                let pssm_query = Arc::new(CUnassignedMember::get(&pssm.pssm.query, "CPssm::GetQuery()", "NCBI-ScoreMat::Pssm.query")?.clone());
+                scope.add_top_level_seq_entry(&pssm_query, CObjectManager::kPriority_Default)?;
 
                 let CSeq_entry::e_Seq(seq) = &*pssm_query else { return deref(None) };
                 let sl = CSeq_loc::e_Whole(deref(seq.get_first_id())?.clone());

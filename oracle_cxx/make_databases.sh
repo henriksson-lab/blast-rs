@@ -20,3 +20,7 @@ done
 mkdir -p search
 cd search
 python3 "$here/make_search_databases.py" "$bin"
+cd ..
+mkdir -p kmer
+cd kmer
+python3 "$here/make_kmer_databases.py" "$bin"

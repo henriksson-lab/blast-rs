@@ -1382,7 +1382,7 @@ impl CSeqDBIsam {
 
             match CSeq_id::from_string(acc, CSeq_id::fParse_RawText | CSeq_id::fParse_AnyLocal) {
                 Ok(seqid) => id = seqid.as_fasta_string(),
-                Err(e) if e.class == "CSeqIdException" => {}
+                Err(e) if e.is_a("CSeqIdException") => {}
                 Err(e) => return Err(e),
             }
 

@@ -235,7 +235,7 @@ impl CSeedTop {
 
     /// `Run(CBioseq_Handle&)`: search in one sequence
     pub fn run_bioseq(&self, bhl: &CBioseq_Handle) -> Result<TSeedTopResults, CException> {
-        let sl = CSeq_loc::e_Whole(deref(bhl.get_seq_id())?.clone());
+        let sl = CSeq_loc::e_Whole(bhl.get_access_seq_id_handle()?);
         let subjects = vec![SSeqLoc::new(Arc::new(sl), bhl.get_scope().clone())];
         let qf = Arc::new(CObjMgr_QueryFactory::new(&subjects)?);
         let opt_handle = Arc::new(CBlastOptionsFactory::create(eBlastp, EAPILocality::eLocal)?);

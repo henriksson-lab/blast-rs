@@ -14,6 +14,8 @@ pub struct CException {
     pub m_msg: string,
     /// `GetPos()` of the exceptions made from `CParseTemplException`
     pub m_pos: Option<u64>,
+    /// `GetErrno()` of the exceptions made from `CErrnoTemplException`
+    pub m_errno: Option<i32>,
     pub m_predecessor: Option<Box<CException>>,
     /// `HasMainText()`: false after `rethrow_same`
     pub m_main_text: bool,
@@ -25,13 +27,19 @@ impl CException {
     pub const eUnknown: i32 = 0;
 
     pub fn new(file: &'static str, line: u32, class: &'static str, err_code: i32, msg: string) -> Self {
-        CException { m_file: file, m_line: line, class, m_err_code: err_code, m_err_code_string: "", m_msg: msg, m_pos: None, m_predecessor: None, m_main_text: true }
+        CException { m_file: file, m_line: line, class, m_err_code: err_code, m_err_code_string: "", m_msg: msg, m_pos: None, m_errno: None, m_predecessor: None, m_main_text: true }
     }
 
     /// What the constructor of `CParseTemplException` does with the position. It also puts "{pos} " before the
     /// message, but the constructors of the classes made from it set the message again.
     pub fn parse_pos(mut self, pos: u64) -> Self {
         self.m_pos = Some(pos);
+        self
+    }
+
+    /// What the constructor of `CErrnoTemplException` keeps
+    pub fn errno(mut self, errno: i32) -> Self {
+        self.m_errno = Some(errno);
         self
     }
 
@@ -51,7 +59,7 @@ impl CException {
 
     /// `NCBI_RETHROW_SAME(e, message)`: the same class and code with a new message; the old one is kept as predecessor.
     pub fn rethrow_same(self, file: &'static str, line: u32, message: string) -> Self {
-        CException { m_file: file, m_line: line, class: self.class, m_err_code: self.m_err_code, m_err_code_string: self.m_err_code_string, m_msg: message, m_pos: self.m_pos, m_predecessor: Some(Box::new(self)), m_main_text: false }
+        CException { m_file: file, m_line: line, class: self.class, m_err_code: self.m_err_code, m_err_code_string: self.m_err_code_string, m_msg: message, m_pos: self.m_pos, m_errno: self.m_errno, m_predecessor: Some(Box::new(self)), m_main_text: false }
     }
 
     /// `NCBI_RETHROW(e, Class, code, message)`: another class and code; the old exception is kept as predecessor.
@@ -86,6 +94,9 @@ impl CException {
         if let Some(pos) = self.m_pos {
             r.extend_from_slice(format!(" (m_Pos = {pos})").as_bytes());
         }
+        if let Some(errno) = self.m_errno {
+            r.extend_from_slice(format!(" (errno = {errno}: {})", strerror(errno)).as_bytes());
+        }
         r
     }
 
@@ -114,10 +125,48 @@ impl CException {
         if self.is_std() { self.m_msg.clone() } else { self.report_all() }
     }
 
-    /// C++ `catch (const Class&)` with a test of `GetErrCode()`.
+    /// C++ `catch (const Class&)`: whether this is of the class, or of one derived from it.
+    pub fn is_a(&self, class: &str) -> bool {
+        let mut own = self.class;
+        while own != class {
+            own = match own {
+                "CPssmEngineException" | "CRemoteBlastException" => "CBlastException",
+                "CEofException" => "CIOException",
+                "CIOException" => "CUtilException",
+                "CUnassignedMember" | "CInvalidChoiceSelection" | "CSerialFacetException" => "CSerialException",
+                "CObjReaderParseException" => "CObjReaderException",
+                "CFileErrnoException" => "CFileException",
+                "CArgHelpException" => "CArgException",
+                "CArgException" | "CFileException" | "CStringException" | "CAppException" | "CObjectException" | "CTimeException" | "CRegistryException" | "CConfigException" | "CParamException" | "CCompressionException" => "CCoreException",
+                "CSeqVectorException" | "CSeqMapException" | "CObjmgrUtilException" | "CAnnotException" | "CLoaderException" => "CObjMgrException",
+                _ => return false,
+            };
+        }
+        true
+    }
+
+    /// Which of several `catch (const Class&)`, in their order, takes this.
+    pub fn catch_class<'a>(&self, classes: &[&'a str]) -> &'a str {
+        classes.iter().find(|c| self.is_a(c)).copied().unwrap_or("")
+    }
+
+    /// C++ `catch (const Class&)` with a test of `GetErrCode()`, which for a derived class is `eInvalid`.
     pub fn is(&self, class: &str, err_code: i32) -> bool {
         self.class == class && self.m_err_code == err_code
     }
+}
+
+/// `NcbiSys_strerror(errno)`
+pub fn strerror(errno: i32) -> String {
+    unsafe { std::ffi::CStr::from_ptr(libc::strerror(errno)) }.to_string_lossy().into()
+}
+
+/// An exception thrown in a destructor: `std::terminate()`.
+pub fn terminate_on_error<T>(r: Result<T, CException>) -> T {
+    r.unwrap_or_else(|e| {
+        eprintln!("terminating due to uncaught exception of type ncbi::{}: {}", e.class, String::from_utf8_lossy(&e.what()));
+        std::process::abort()
+    })
 }
 
 /// `NCBI_THROW(CSeqDBException, eFileErr, msg)`: returns the error from the calling function.

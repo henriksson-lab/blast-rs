@@ -543,7 +543,7 @@ impl CRemoteBlast {
             // this is required by the CSearchResultSet ctor
             alignments.resize(1, None);
             if let Err(e) = self.x_extract_query_ids(&mut query_ids) {
-                if e.class == "CRemoteBlastException" && e.get_msg() == kNoRIDSpecified.as_bytes() {
+                if e.is_a("CRemoteBlastException") && e.get_msg() == kNoRIDSpecified.as_bytes() {
                     return CSearchResultSet::from_aligns(alignments, search_messages, eDatabaseSearch);
                 }
                 return Err(e);

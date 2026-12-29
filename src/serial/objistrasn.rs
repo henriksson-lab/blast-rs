@@ -86,6 +86,10 @@ impl<'a> CObjectIStreamAsn<'a> {
 
     #[cold]
     fn eof(&self) -> CException {
+        // `HandleEOF`
+        if self.m_in_object {
+            return self.throw_error(CSerialException::eEOF, "end of file".into());
+        }
         CException::new(file!(), line!(), "CEofException", 0, b"end of file".to_vec())
     }
 
@@ -111,7 +115,7 @@ impl<'a> CObjectIStreamAsn<'a> {
     }
 
     fn bad_number<T>(&self, what: &str) -> R<T> {
-        Err(CException::new(file!(), line!(), "CUtilException", 2, format!("{what} in line {}", self.m_line).into_bytes()))
+        Err(CException::new(file!(), line!(), "CUtilException", 2, format!("{what} in line {}", self.m_line).into_bytes()).code_string("eWrongData"))
     }
 
     /// `GetInt4`, `GetUint4`, `GetInt8`, `GetUint8`
@@ -166,11 +170,7 @@ impl<'a> CObjectIStreamAsn<'a> {
     /// The next character that is neither space nor comment, which stays in the input.
     fn skip_white_space(&mut self) -> R<u8> {
         loop {
-            let c = match self.peek_char(0) {
-                Ok(c) => c,
-                Err(e) if self.m_in_object => return Err(self.throw_error(CSerialException::eEOF, String::from_utf8_lossy(&e.get_msg()).into_owned())),
-                Err(e) => return Err(e),
-            };
+            let c = self.peek_char(0)?;
             match c {
                 b' ' | b'\t' => self.m_pos += 1,
                 b'\r' | b'\n' => {
@@ -588,6 +588,6 @@ impl CObjectIStream for CObjectIStreamAsn<'_> {
     }
 
     fn throw_error(&self, code: i32, msg: String) -> CException {
-        CException::new(file!(), line!(), "CSerialException", code, format!("line {}: {msg}", self.m_line).into_bytes())
+        CException::new(file!(), line!(), "CSerialException", code, format!("line {}: {msg}", self.m_line).into_bytes()).code_string(CSerialException::get_err_code_string(code))
     }
 }

@@ -220,6 +220,10 @@ impl NStr {
     pub const fAllowLeadingSymbols: i32 = (1 << 20) | Self::fAllowLeadingSpaces;
     pub const fAllowTrailingSpaces: i32 = 1 << 21;
     pub const fAllowTrailingSymbols: i32 = (1 << 22) | Self::fAllowTrailingSpaces;
+    /// "KB", "MB", ... are powers of 1024
+    pub const fDS_ForceBinary: i32 = 1 << 26;
+    pub const fDS_ProhibitFractions: i32 = 1 << 27;
+    pub const fDS_ProhibitSpaceBeforeSuffix: i32 = 1 << 28;
 
     pub const fNewLine_Passthru: i32 = 1;
     pub const fNonAscii_Quote: i32 = 2;
@@ -509,4 +513,208 @@ fn s_printable_string(str: CTempString, mode: i32, lang: ELanguage) -> string {
         }
     }
     out
+}
+
+impl NStr {
+    /// Convert a number with a suffix like "KB" or "MiB" to a number of bytes: `StringToUInt8_DataSize(str, flags)`.
+    pub fn string_to_uint8_data_size(str: CTempString, flags: i32) -> Result<u64, CException> {
+        let allowed_flags = Self::fMandatorySign
+            | Self::fAllowCommas
+            | Self::fAllowLeadingSymbols
+            | Self::fAllowTrailingSymbols
+            | Self::fDS_ForceBinary
+            | Self::fDS_ProhibitFractions
+            | Self::fDS_ProhibitSpaceBeforeSuffix;
+
+        if flags & allowed_flags != flags {
+            NCBI_THROW2!(CStringException, eConvert, "Wrong set of flags", 0);
+        }
+
+        let error = |pos: usize| s2n_convert_error(str, "Uint8", "", pos);
+        let isdigit = |pos: usize| pos < str.len() && str[pos].is_ascii_digit();
+        let is_space = |c: u8| matches!(c, b' ' | b'\t'..=b'\r');
+        let upper = |pos: usize| str[pos].to_ascii_uppercase();
+
+        let mut str_ptr = 0;
+        let str_end = str.len();
+        if flags & Self::fAllowLeadingSymbols != 0 {
+            let allow_all = flags & Self::fAllowLeadingSymbols != Self::fAllowLeadingSpaces;
+            while str_ptr < str_end {
+                let c = str[str_ptr];
+                if c.is_ascii_digit() {
+                    break;
+                }
+                if is_space(c) {
+                    str_ptr += 1;
+                    continue;
+                }
+                if (c == b'+' || c == b'-') && flags & Self::fMandatorySign != 0 && isdigit(str_ptr + 1) {
+                    break;
+                }
+                if !allow_all {
+                    break;
+                }
+                str_ptr += 1;
+            }
+        }
+
+        if str_ptr < str_end && str[str_ptr] == b'+' {
+            str_ptr += 1;
+        } else if (str_ptr < str_end && str[str_ptr] == b'-') || flags & Self::fMandatorySign != 0 {
+            return error(str_ptr);
+        }
+
+        let num_start = str_ptr;
+        let mut have_dot = false;
+        let allow_commas = flags & Self::fAllowCommas != 0;
+        let allow_dot = flags & Self::fDS_ProhibitFractions == 0;
+        let (mut digs_pre_dot, mut digs_post_dot) = (0, 0);
+
+        while str_ptr < str_end {
+            let c = str[str_ptr];
+            if c.is_ascii_digit() {
+                if have_dot {
+                    digs_post_dot += 1;
+                } else {
+                    digs_pre_dot += 1;
+                }
+            } else if c == b'.' && allow_dot {
+                if have_dot || str_ptr == num_start {
+                    break;
+                }
+                if str[str_ptr - 1] == b',' {
+                    str_ptr -= 1;
+                    break;
+                }
+                have_dot = true;
+            } else if c == b',' && allow_commas {
+                if have_dot || str_ptr == num_start {
+                    break;
+                }
+                if str[str_ptr - 1] == b',' {
+                    str_ptr -= 1;
+                    break;
+                }
+            } else {
+                break;
+            }
+            str_ptr += 1;
+        }
+        if (have_dot && digs_post_dot == 0) || (str_ptr > num_start && str[str_ptr - 1] == b',') {
+            str_ptr -= 1;
+        }
+
+        let num_end = str_ptr;
+        if num_start == num_end {
+            return error(str_ptr);
+        }
+        if str_ptr < str_end && str[str_ptr] == b' ' && flags & Self::fDS_ProhibitSpaceBeforeSuffix == 0 {
+            str_ptr += 1;
+        }
+        let suff_c = if str_ptr < str_end { upper(str_ptr) } else { 0 };
+
+        const s_Suffixes: &[u8] = b"KMGTPE";
+        const s_BinCoefs: [&[u8]; 6] = [b"1024", b"1048576", b"1073741824", b"1099511627776", b"1125899906842624", b"1152921504606846976"];
+
+        let mut binary_suff = flags & Self::fDS_ForceBinary != 0;
+        let suff_idx = s_Suffixes.iter().position(|&s| s == suff_c);
+        if suff_idx.is_some() {
+            str_ptr += 1;
+            if str_ptr + 1 < str_end && upper(str_ptr) == b'I' && upper(str_ptr + 1) == b'B' {
+                str_ptr += 2;
+                binary_suff = true;
+            } else if str_ptr < str_end && upper(str_ptr) == b'B' {
+                str_ptr += 1;
+            }
+        } else if suff_c == b'B' {
+            str_ptr += 1;
+        } else if str[str_ptr - 1] == b' ' {
+            str_ptr -= 1;
+        }
+
+        if flags & Self::fAllowTrailingSymbols != 0 {
+            let allow_all = flags & Self::fAllowTrailingSymbols != Self::fAllowTrailingSpaces;
+            while str_ptr < str_end && (is_space(str[str_ptr]) || allow_all) {
+                str_ptr += 1;
+            }
+        }
+        if str_ptr != str_end {
+            return error(str_ptr);
+        }
+
+        let orig_digs = digs_pre_dot + digs_post_dot;
+        let orig_num: Vec<u8> = str[num_start..num_end].iter().filter(|&&c| c != b',' && c != b'.').map(|c| c - b'0').collect();
+        let mut digs_to_conv = digs_pre_dot;
+        // The digits; the first `digs_to_conv` of them are before the dot
+        let num_to_conv: Vec<u8>;
+
+        match suff_idx {
+            Some(suff_idx) if binary_suff => {
+                let coef = s_BinCoefs[suff_idx];
+                let coef_size = coef.len();
+                let mut mul_num = vec![0u8; orig_digs + coef_size];
+                for (coef_i, coef_d) in coef.iter().enumerate() {
+                    let coef_d = coef_d - b'0';
+                    let mut carry = 0;
+                    let mut res_idx = orig_digs + coef_i;
+                    for orig_d in orig_num.iter().rev() {
+                        let res_d = coef_d * orig_d + carry + mul_num[res_idx];
+                        carry = res_d / 10;
+                        mul_num[res_idx] = res_d % 10;
+                        res_idx -= 1;
+                    }
+                    debug_assert!(carry <= 9);
+                    while carry != 0 {
+                        let res_d = mul_num[res_idx] + carry;
+                        carry = res_d / 10;
+                        mul_num[res_idx] = res_d % 10;
+                        // it can only become -1 when there is no carry left
+                        res_idx = res_idx.wrapping_sub(1);
+                    }
+                }
+                digs_to_conv = orig_digs + coef_size - digs_post_dot;
+                let mut start = 0;
+                while digs_to_conv > 1 && mul_num[start] == 0 {
+                    digs_to_conv -= 1;
+                    start += 1;
+                }
+                num_to_conv = mul_num.split_off(start);
+            }
+            Some(suff_idx) => {
+                let coef_size = (suff_idx + 1) * 3;
+                let mut num = orig_num;
+                if coef_size <= digs_post_dot {
+                    digs_to_conv += coef_size;
+                    digs_post_dot -= coef_size;
+                } else {
+                    digs_to_conv += digs_post_dot;
+                    let coef_size = coef_size - digs_post_dot;
+                    digs_post_dot = 0;
+                    num.truncate(digs_to_conv);
+                    digs_to_conv += coef_size;
+                    num.resize(digs_to_conv, 0);
+                }
+                num_to_conv = num;
+            }
+            None => num_to_conv = orig_num,
+        }
+
+        const limdiv: u64 = u64::MAX / 10;
+        const limoff: u64 = u64::MAX % 10;
+        let mut n = 0u64;
+        for (i, d) in num_to_conv[..digs_to_conv].iter().enumerate() {
+            let d = *d as u64;
+            if n >= limdiv && (n > limdiv || d > limoff) {
+                return error(i);
+            }
+            n = n * 10 + d;
+        }
+        if digs_post_dot != 0 && num_to_conv[digs_to_conv] >= 5 {
+            if n == u64::MAX {
+                return error(digs_to_conv);
+            }
+            n += 1;
+        }
+        Ok(n)
+    }
 }

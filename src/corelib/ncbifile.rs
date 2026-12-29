@@ -1,6 +1,8 @@
-//! corelib/ncbifile: file names, file sizes and memory-mapped files. Unix only.
+//! corelib/ncbifile: file names, file sizes, searching for files and memory-mapped files. Unix only.
+//!
+//! `Rename` doesn't copy between file systems: it is only used within one directory.
 use super::ncbidiag::*;
-use super::ncbiexpt::CException;
+use super::ncbiexpt::{CException, strerror};
 use super::ncbistr::NStr;
 use super::ncbistre::{CNcbiIstream, CNcbiOstream};
 use super::string;
@@ -14,6 +16,8 @@ const NCBI_ERRCODE_Corelib_File: i32 = 108;
 const DIR_SEPARATOR: u8 = b'/';
 const DIR_PARENT: &[u8] = b"..";
 const DIR_CURRENT: &[u8] = b".";
+/// `fDefaultDirUser`, `fDefaultDirGroup` and `fDefaultDirOther`
+const kDefaultDirMode: u32 = 0o755;
 
 pub struct CFileException;
 impl CFileException {
@@ -28,6 +32,82 @@ impl CFileException {
 pub type EFollowLinks = i32;
 pub const eIgnoreLinks: EFollowLinks = 0;
 pub const eFollowLinks: EFollowLinks = 1;
+
+/// `CDirEntry::TCopyFlags`. The flags of the original that are not here are not ported.
+pub type TCopyFlags = u32;
+pub const fCF_Overwrite: TCopyFlags = 1 << 1;
+pub const fCF_FollowLinks: TCopyFlags = 1 << 8;
+/// Preserve owner/group
+pub const fCF_PreserveOwner: TCopyFlags = 1 << 10;
+/// Preserve permissions/attributes
+pub const fCF_PreservePerm: TCopyFlags = 1 << 11;
+/// Preserve date/times
+pub const fCF_PreserveTime: TCopyFlags = 1 << 12;
+pub const fCF_PreserveAll: TCopyFlags = fCF_PreserveOwner | fCF_PreservePerm | fCF_PreserveTime;
+
+/// Copy date/time, owner and permissions of a file.
+fn s_copy_attrs(from: &string, to: &string, flags: TCopyFlags) -> bool {
+    let (Ok(from), Ok(to)) = (CString::new(&from[..]), CString::new(&to[..])) else { return false };
+    unsafe {
+        let mut st: libc::stat = std::mem::zeroed();
+        if libc::lstat(from.as_ptr(), &mut st) != 0 {
+            return false;
+        }
+
+        // Date/time.
+        // Set time before chmod() call, because on some platforms setting time can affect file mode also.
+        if flags & fCF_PreserveTime != 0 {
+            let tvp = [
+                libc::timeval { tv_sec: st.st_atime, tv_usec: (st.st_atime_nsec / 1000) as _ },
+                libc::timeval { tv_sec: st.st_mtime, tv_usec: (st.st_mtime_nsec / 1000) as _ },
+            ];
+            if libc::lutimes(to.as_ptr(), tvp.as_ptr()) != 0 {
+                return false;
+            }
+        }
+
+        // Owner.
+        if flags & fCF_PreserveOwner != 0 {
+            // Changing the ownership will probably fail, unless we're root. The setuid/gid bits can be cleared by OS. If chown()
+            // fails, strip the setuid/gid bits.
+            if libc::chown(to.as_ptr(), st.st_uid, st.st_gid) != 0 {
+                if std::io::Error::last_os_error().raw_os_error() != Some(libc::EPERM) {
+                    return false;
+                }
+                st.st_mode &= !(libc::S_ISUID | libc::S_ISGID);
+            }
+        }
+
+        // Permissions
+        if flags & fCF_PreservePerm != 0 && libc::chmod(to.as_ptr(), st.st_mode) != 0 {
+            return false;
+        }
+    }
+    true
+}
+
+/// Copy file "src" to "dst"
+fn s_copy_file(src: &string, dst: &string) -> std::io::Result<()> {
+    use std::io::{ErrorKind, Read, Write};
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let mut fs = std::fs::File::open(OsStr::from_bytes(src))?;
+    let st = fs.metadata()?;
+    let mut fd = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(st.mode() & 0o777).open(OsStr::from_bytes(dst))?;
+
+    // Copy files. (`kDefaultBufferSize`, but not more than the size of a bigger file)
+    let buf_size = if 3 * 4096 >= st.len() { 4096 } else { st.len().min(64 * 1024) as usize };
+    let mut buf = vec![0; buf_size];
+    loop {
+        let n_read = match fs.read(&mut buf) {
+            Ok(0) => return Ok(()),
+            Ok(n) => n,
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        // Write to the output file
+        fd.write_all(&buf[..n_read])?;
+    }
+}
 
 pub struct CDirEntry;
 
@@ -57,6 +137,11 @@ impl CDirEntry {
 
     pub fn is_absolute_path(path: &[u8]) -> bool {
         path.first() == Some(&DIR_SEPARATOR)
+    }
+
+    /// `CDirEntry::Reset(path)`: the path that an entry made from `path` has
+    pub fn entry_path(path: &string) -> string {
+        if path[..] == [DIR_SEPARATOR] { path.clone() } else { Self::delete_trailing_path_separator(path) }
     }
 
     pub fn delete_trailing_path_separator(path: &string) -> string {
@@ -162,6 +247,193 @@ impl CDirEntry {
         let dot = filename.iter().rposition(|c| *c == b'.').unwrap_or(filename.len());
         (path[..pos].to_vec(), filename[..dot].to_vec(), filename[dot..].to_vec())
     }
+
+    /// `CDirEntry(path).GetName()`: base name with its extension
+    pub fn get_name(path: &[u8]) -> string {
+        let (_, title, ext) = Self::split_path(path);
+        STR!(title, ext)
+    }
+
+    /// Concatenate two parts of the path for the current OS.
+    pub fn concat_path(first: &[u8], second: &[u8]) -> string {
+        // Prepare first part of path
+        let mut path = Self::add_trailing_path_separator(NStr::truncate_spaces(first));
+        // Remove leading separator in "second" part
+        let mut part = NStr::truncate_spaces(second);
+        if !path.is_empty() && part.first() == Some(&DIR_SEPARATOR) {
+            part = &part[1..];
+        }
+        // Add second part
+        path.extend_from_slice(part);
+        path
+    }
+
+    /// `CreateAbsolutePath(path)`: a relative one is relative to the current directory.
+    pub fn create_absolute_path(path: &string) -> Result<string, CException> {
+        if Self::is_absolute_path(path) {
+            return Self::normalize_path(path, eIgnoreLinks);
+        }
+        let result = Self::concat_path(&CDir::get_cwd(), path);
+        Self::normalize_path(&result, eIgnoreLinks)
+    }
+
+    /// `CDirEntry(path).GetDir()`: the current directory for a name without one
+    pub fn get_dir(path: &[u8]) -> string {
+        let dir = Self::split_path(path).0;
+        if dir.is_empty() && !path.is_empty() {
+            return STR!(DIR_CURRENT, [DIR_SEPARATOR]);
+        }
+        dir
+    }
+
+    /// `CDirEntry(path).GetType(follow)`; None is `eUnknown`: no such entry
+    fn x_get_type(path: &string, follow: bool) -> Option<std::fs::FileType> {
+        let path = OsStr::from_bytes(path);
+        let meta = if follow { std::fs::metadata(path) } else { std::fs::symlink_metadata(path) };
+        meta.ok().map(|m| m.file_type())
+    }
+
+    /// `CDirEntry(path).Exists()`
+    pub fn exists(path: &string) -> bool {
+        Self::x_get_type(path, true).is_some()
+    }
+
+    /// `DereferenceLink()`
+    pub fn dereference_link(path: &string) -> Result<string, CException> {
+        let mut path = path.clone();
+        let mut prev = string::new();
+        while Self::x_get_type(&path, false).is_some_and(|t| t.is_symlink()) {
+            let name = std::fs::read_link(OsStr::from_bytes(&path)).map_or(string::new(), |p| p.into_os_string().into_vec());
+            if name.is_empty() || name == prev {
+                return Ok(path);
+            }
+            prev = name.clone();
+            path = if Self::is_absolute_path(&name) { name } else { Self::normalize_path(&Self::make_path(&Self::get_dir(&path), &name, b""), eIgnoreLinks)? };
+        }
+        Ok(path)
+    }
+
+    /// `CDirEntry(src).Copy(dst, flags)`. Whether it worked. Only files can be copied: for a directory or a link that isn't
+    /// followed it is false, where the original copies those also.
+    pub fn copy(src: &string, dst: &string, flags: TCopyFlags) -> Result<bool, CException> {
+        // Dereference link if specified
+        let follow = flags & fCF_FollowLinks != 0;
+        match Self::x_get_type(src, follow) {
+            Some(t) if t.is_file() => CFile::new(src).copy(dst, flags),
+            _ => Ok(false),
+        }
+    }
+
+    /// `CDirEntry(src).Rename(dst, fRF_Overwrite)`. Whether it worked.
+    pub fn rename_overwrite(src: &string, dst: &string) -> bool {
+        let (src, dst) = (std::path::Path::new(OsStr::from_bytes(src)), std::path::Path::new(OsStr::from_bytes(dst)));
+        // The source entry must exists
+        let Ok(src_type) = std::fs::symlink_metadata(src).map(|st| st.file_type()) else { return false };
+
+        // Try to "move" to the destination: if it does not exist, atomically
+        if src_type.is_file() && std::fs::hard_link(src, dst).is_ok() && std::fs::remove_file(src).is_ok() {
+            return true;
+        }
+        // Rename only if destination is not a directory
+        if std::fs::metadata(dst).is_ok() {
+            let _ = std::fs::remove_file(dst);
+        }
+        if std::fs::metadata(dst).is_ok() {
+            return false;
+        }
+        std::fs::rename(src, dst).is_ok()
+    }
+
+    /// `CDirEntry(path).CheckAccess(fWrite)`
+    pub fn check_write_access(path: &string) -> bool {
+        let Ok(path) = CString::new(&path[..]) else { return false };
+        unsafe { libc::access(path.as_ptr(), libc::F_OK | libc::W_OK) == 0 }
+    }
+}
+
+pub type TFindFiles = i32;
+pub const fFF_File: TFindFiles = 1 << 0;
+pub const fFF_Dir: TFindFiles = 1 << 1;
+pub const fFF_All: TFindFiles = fFF_File | fFF_Dir;
+pub const fFF_Recursive: TFindFiles = 1 << 2;
+pub const fFF_Nocase: TFindFiles = 1 << 3;
+
+fn s_matches_masks(name: &[u8], masks: &[string], flags: TFindFiles) -> bool {
+    masks.is_empty() || masks.iter().any(|mask| NStr::matches_mask(name, mask, flags & fFF_Nocase != 0))
+}
+
+/// Find files in the specified directory: calls `find_func` with the path of each entry, in the order of the directory.
+pub fn find_files_in_dir(dir: &string, masks: &[string], masks_subdir: &[string], find_func: &mut dyn FnMut(&string), mut flags: TFindFiles) {
+    let find_type = flags & fFF_All;
+    if find_type == 0 {
+        flags |= fFF_All;
+    }
+    let Ok(contents) = std::fs::read_dir(OsStr::from_bytes(if dir.is_empty() { DIR_CURRENT } else { dir })) else { return };
+    let path = CDirEntry::add_trailing_path_separator(dir);
+    let names: Vec<string> = contents.map_while(|e| e.ok()).map(|e| e.file_name().into_vec()).collect();
+
+    for name in names {
+        let entry = CDirEntry::make_path(&path, &name, b"");
+        let mut entry_type = fFF_Dir | fFF_File;
+        if s_matches_masks(&name, masks, flags) {
+            if find_type != (fFF_Dir | fFF_File) {
+                entry_type = if CDir::exists(&entry) { fFF_Dir } else { fFF_File };
+            }
+            if entry_type & find_type != 0 {
+                find_func(&entry);
+            }
+        }
+        if flags & fFF_Recursive != 0 && entry_type & fFF_Dir != 0 && s_matches_masks(&name, masks_subdir, flags) && (entry_type == fFF_Dir || CDir::exists(&entry)) {
+            find_files_in_dir(&entry, masks, masks_subdir, find_func, flags);
+        }
+    }
+}
+
+fn x_glob(path: &string, parts: &[string], next: usize, result: &mut Vec<string>, flags: TFindFiles) {
+    let masks = [parts[next].clone()];
+    let last = next + 1 == parts.len();
+    let mut ff = flags;
+    if !last {
+        ff &= !(fFF_File | fFF_Recursive);
+        ff |= fFF_Dir;
+    }
+    let mut found = Vec::new();
+    find_files_in_dir(path, &masks, &[], &mut |entry| found.push(entry.clone()), ff);
+    if last {
+        result.append(&mut found);
+    } else if !found.is_empty() {
+        for it in &found {
+            x_glob(&CDirEntry::add_trailing_path_separator(it), parts, next + 1, result, flags);
+        }
+    } else {
+        x_glob(&CDirEntry::add_trailing_path_separator(&STR!(path, masks[0])), parts, next + 1, result, flags);
+    }
+}
+
+/// `FindFiles(pattern, result, flags)`: any part of the path may have wildcards.
+pub fn find_files(pattern: &string, result: &mut Vec<string>, mut flags: TFindFiles) -> Result<(), CException> {
+    if flags & fFF_All == 0 {
+        flags |= fFF_All;
+    }
+    let abs_path = CDirEntry::create_absolute_path(pattern)?;
+    let search_path = vec![DIR_SEPARATOR];
+    let mut parts = Vec::new();
+    NStr::split(&abs_path, &[DIR_SEPARATOR], &mut parts, NStr::fSplit_MergeDelimiters | NStr::fSplit_Truncate)?;
+    if parts.is_empty() {
+        return Ok(());
+    }
+    x_glob(&search_path, &parts, 0, result, flags);
+    Ok(())
+}
+
+fn s_dir_create(path: &[u8]) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let path = OsStr::from_bytes(path);
+    if let Err(e) = std::fs::create_dir(path) {
+        // An error other than that it exists; or that isn't a directory
+        return e.kind() == std::io::ErrorKind::AlreadyExists && std::fs::metadata(path).is_ok_and(|st| st.is_dir());
+    }
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(kDefaultDirMode)).is_ok()
 }
 
 pub struct CDir;
@@ -187,6 +459,44 @@ impl CDir {
     pub fn exists(path: &string) -> bool {
         std::fs::metadata(OsStr::from_bytes(path)).is_ok_and(|st| st.is_dir())
     }
+
+    /// `CDir(path).CreatePath()`: the directory and what is missing above it, with the default access rights whatever
+    /// the umask is.
+    pub fn create_path(path: &string) -> Result<bool, CException> {
+        if path.is_empty() {
+            return Ok(false);
+        }
+        let mut path = CDirEntry::create_absolute_path(path)?;
+        if path.is_empty() {
+            return Ok(false);
+        }
+        // Path has the trailing separator
+        if path.last() == Some(&DIR_SEPARATOR) {
+            path.pop();
+        }
+
+        // Find existing part of the path.
+        let mut tmp = &path[..];
+        let mut missed_parts = VecDeque::new();
+        while !tmp.is_empty() && std::fs::metadata(OsStr::from_bytes(tmp)).is_err() {
+            let Some(pos) = tmp.iter().rposition(|c| *c == DIR_SEPARATOR) else { break };
+            missed_parts.push_front(&tmp[pos + 1..]);
+            tmp = &tmp[..pos];
+        }
+        if missed_parts.is_empty() {
+            return Ok(s_dir_create(&path));
+        }
+        // Create missed subdirectories
+        let mut p = tmp.to_vec();
+        for i in missed_parts {
+            p.push(DIR_SEPARATOR);
+            p.extend_from_slice(i);
+            if !s_dir_create(&p) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
 }
 
 pub struct CFile {
@@ -208,6 +518,63 @@ impl CFile {
 
     pub fn exists(&self) -> bool {
         self.get_length() != -1
+    }
+
+    pub fn get_path(&self) -> &string {
+        &self.m_path
+    }
+
+    /// Base name with extension
+    pub fn get_name(&self) -> string {
+        CDirEntry::get_name(&self.m_path)
+    }
+
+    /// `Copy(newname, flags)`: whether it worked
+    pub fn copy(&self, newname: &string, flags: TCopyFlags) -> Result<bool, CException> {
+        let mut src = self.m_path.clone();
+        let mut dst = newname.clone();
+
+        // Dereference links
+        if flags & fCF_FollowLinks != 0 {
+            src = CDirEntry::dereference_link(&src)?;
+            dst = CDirEntry::dereference_link(&dst)?;
+        }
+        // The source file must exists
+        if !CDirEntry::x_get_type(&src, false).is_some_and(|t| t.is_file()) {
+            return Ok(false);
+        }
+
+        // If destination exists...
+        if CDirEntry::x_get_type(&dst, false).is_some() {
+            // check on copying file into yourself.
+            use std::os::unix::fs::MetadataExt;
+            let stat = |path: &string| std::fs::symlink_metadata(OsStr::from_bytes(path)).ok().map(|m| (m.dev(), m.ino()));
+            if stat(&src).is_some_and(|s| Some(s) == stat(&dst)) {
+                return Ok(false);
+            }
+            // Can overwrite entry?
+            if flags & fCF_Overwrite == 0 {
+                return Ok(false);
+            }
+        }
+
+        // Copy
+        if s_copy_file(&src, &dst).is_err() {
+            CFile::new(&dst).remove();
+            return Ok(false);
+        }
+
+        // Preserve attributes
+        if flags & fCF_PreserveAll != 0 && !s_copy_attrs(&src, &dst, flags) {
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    /// `Remove()`: whether it worked
+    pub fn remove(&self) -> bool {
+        let Ok(path) = CString::new(&self.m_path[..]) else { return false };
+        unsafe { libc::remove(path.as_ptr()) == 0 }
     }
 }
 
@@ -348,6 +715,12 @@ impl CMemoryFile {
         Ok(self.m_ptr)
     }
 
+    /// `MemMapAdvise(ptr, eMMA_Sequential)`: expect sequential page references
+    pub fn mem_map_advise_sequential(&self) -> bool {
+        let Some(segment) = self.m_segments.get(&(self.m_ptr as usize)) else { return false };
+        unsafe { libc::madvise(segment.m_data_ptr_real.cast(), segment.m_length_real, libc::MADV_SEQUENTIAL) == 0 }
+    }
+
     pub fn unmap(&mut self) -> bool {
         if self.m_ptr.is_null() {
             return true;
@@ -448,6 +821,21 @@ impl std::io::Write for SNoFile {
     }
     fn flush(&mut self) -> std::io::Result<()> {
         Err(std::io::ErrorKind::NotFound.into())
+    }
+}
+
+/// `CFileReader::New(filename)`: "-" is the standard input.
+pub fn file_reader_new(filename: &string) -> Result<CNcbiIstream, CException> {
+    if filename == b"-" {
+        return Ok(CNcbiIstream::cin());
+    }
+    match std::fs::File::open(OsStr::from_bytes(filename)) {
+        Ok(f) => Ok(CNcbiIstream::from_file(f)),
+        Err(e) => {
+            let errno = e.raw_os_error().unwrap_or(0);
+            let msg = STR!("Cannot open file '", filename, "': ", strerror(errno));
+            Err(CException::new(file!(), line!(), "CFileErrnoException", CFileException::eFileIO, msg).code_string("eInvalid").errno(errno))
+        }
     }
 }
 

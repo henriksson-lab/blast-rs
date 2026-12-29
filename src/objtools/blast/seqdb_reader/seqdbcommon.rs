@@ -513,15 +513,15 @@ pub enum ESortOrder {
     eGi,
 }
 
-pub(super) struct SGiListData {
-    pub(super) m_current_order: ESortOrder,
-    pub(super) m_gis_oids: Vec<SGiOid>,
-    pub(super) m_tis_oids: Vec<STiOid>,
-    pub(super) m_sis_oids: Vec<SSiOid>,
-    pub(super) m_pigs_oids: Vec<SPigOid>,
-    pub(super) m_tax_ids_oids: STaxIdsOids,
-    pub(super) m_list_info: SBlastSeqIdListInfo,
-    pub(super) m_mask_opts: u64,
+pub(in crate::objtools::blast) struct SGiListData {
+    pub(in crate::objtools::blast) m_current_order: ESortOrder,
+    pub(in crate::objtools::blast) m_gis_oids: Vec<SGiOid>,
+    pub(in crate::objtools::blast) m_tis_oids: Vec<STiOid>,
+    pub(in crate::objtools::blast) m_sis_oids: Vec<SSiOid>,
+    pub(in crate::objtools::blast) m_pigs_oids: Vec<SPigOid>,
+    pub(in crate::objtools::blast) m_tax_ids_oids: STaxIdsOids,
+    pub(in crate::objtools::blast) m_list_info: SBlastSeqIdListInfo,
+    pub(in crate::objtools::blast) m_mask_opts: u64,
 }
 
 /// List of GIs, TIs, Seq-ids, PIGs and taxonomy ids to which a database is restricted.
@@ -644,7 +644,7 @@ impl CSeqDBGiList {
         }
     }
 
-    pub(super) fn m(&self) -> &mut SGiListData {
+    pub(in crate::objtools::blast) fn m(&self) -> &mut SGiListData {
         unsafe { &mut *self.d.get() }
     }
 
@@ -1923,7 +1923,8 @@ pub struct CSeqDBIdSet {
     m_ids: CSeqDBIdSet_Vector,
 }
 
-fn x_sort_and_unique<T: Ord>(ids: &mut Vec<T>) {
+/// `blastdb::SortAndUnique`
+pub fn x_sort_and_unique<T: Ord>(ids: &mut Vec<T>) {
     ids.sort_unstable();
     ids.dedup();
 }
@@ -2372,7 +2373,7 @@ fn s_seq_db_parse_seq_ids(line: &string, seqids: &mut Vec<CSeq_id>) -> Result<bo
             break;
         }
 
-        seqids.push(CSeq_id::from_string(&line[pos..end], CSeq_id::fParse_Default)?);
+        seqids.push(CSeq_id::from_string(&line[pos..end], CSeq_id::fParse_AnyRaw)?);
         pos = end + 1;
     }
 
@@ -2413,7 +2414,7 @@ pub fn seq_db_simplify_accession(acc: &string, num_id: &mut i64, str_id: &mut st
                     if NStr::equal_nocase(p.as_bytes(), db_tag) {
                         *str_id = STR!("gnl|", db_tag, "|", gnl_id);
                         // The original replaces the parsed id by this one, and then doesn't use it.
-                        CSeq_id::from_string(str_id, CSeq_id::fParse_Default)?;
+                        CSeq_id::from_string(str_id, CSeq_id::fParse_AnyRaw)?;
                         known = true;
                         break;
                     }

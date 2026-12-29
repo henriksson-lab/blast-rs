@@ -29,14 +29,14 @@ pub struct CPsiBlast {
 
 impl CPsiBlast {
     /// Constructor to compute the PSI-BLAST algorithm with a protein query
-    pub fn from_query(query_factory: Arc<dyn IQueryFactory>, blastdb: Rc<CLocalDbAdapter>, options: &CPSIBlastOptionsHandle) -> Result<Self, CException> {
-        Ok(CPsiBlast { m_Impl: CPsiBlastImpl::from_query(query_factory, blastdb, options)? })
+    pub fn from_query(query_factory: Arc<dyn IQueryFactory>, blastdb: Rc<CLocalDbAdapter>, options: Option<&CPSIBlastOptionsHandle>) -> Result<Self, CException> {
+        Ok(CPsiBlast { m_Impl: CPsiBlastImpl::from_query(query_factory, blastdb, options.map(|o| &**o as _))? })
     }
 
     /// Constructor to compute a PSI-BLAST search with a PSSM, which must contain the query sequence and either scores
     /// or frequency ratios
-    pub fn from_pssm(pssm: CPssmWithParameters, blastdb: Rc<CLocalDbAdapter>, options: &CPSIBlastOptionsHandle) -> Result<Self, CException> {
-        Ok(CPsiBlast { m_Impl: CPsiBlastImpl::from_pssm(pssm, blastdb, options)? })
+    pub fn from_pssm(pssm: CPssmWithParameters, blastdb: Rc<CLocalDbAdapter>, options: Option<&CPSIBlastOptionsHandle>) -> Result<Self, CException> {
+        Ok(CPsiBlast { m_Impl: CPsiBlastImpl::from_pssm(pssm, blastdb, options.map(|o| &**o as _))? })
     }
 
     /// This method allows the same object to be reused when performing multiple iterations. Iteration state is kept in the

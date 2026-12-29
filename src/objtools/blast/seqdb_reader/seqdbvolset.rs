@@ -58,7 +58,7 @@ impl CSeqDBVolSet {
         for vol_name in vol_names {
             match set.x_add_volume(atlas, vol_name, prot_nucl, user_gilist, neg_gilist) {
                 Ok(()) => {}
-                Err(e) if e.class == "CSeqDBException" => return Err(e),
+                Err(e) if e.is_a("CSeqDBException") => return Err(e),
                 Err(_) => NCBI_THROW!(CSeqDBException, eFileErr, "Error: Could not construct all volumes."),
             }
 

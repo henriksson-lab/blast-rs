@@ -31,6 +31,7 @@ unsafe extern "C" {
     pub fn cxx_alnmgr(spec: *const c_char, set: *const u8, set_len: usize, alns: *const u8, alns_len: usize, n: *mut usize) -> *const u8;
     pub fn cxx_loader(db: *const c_char, seqtype: i32, by_handle: i32, id: *const c_char, spec: *const c_char, n: *mut usize) -> *const u8;
     pub fn cxx_search(spec: *const c_char, queries: *const u8, queries_len: usize, subjects: *const u8, subjects_len: usize, n: *mut usize) -> *const u8;
+    pub fn cxx_kmer(spec: *const c_char, data: *const u8, len: usize, n: *mut usize) -> *const u8;
     pub fn cxx_fasta(spec: *const c_char, data: *const u8, len: usize, n: *mut usize) -> *const u8;
     pub fn cxx_msa(spec: *const c_char, data: *const u8, len: usize, n: *mut usize) -> *const u8;
     pub fn cxx_random(seed: u32, range: u32, n: *mut usize) -> *const u8;

@@ -130,7 +130,7 @@ impl<'a> CSeq_align_Mapper_Base<'a> {
             let mapped = match sub.get_dst_align() {
                 Ok(mapped) => Some(mapped),
                 // Skip invalid sub-alignments.
-                Err(e) if e.class == "CAnnotMapperException" => None,
+                Err(e) if e.is_a("CAnnotMapperException") => None,
                 Err(e) => return Err(e),
             };
             self.m_SubAligns.push(mapped);

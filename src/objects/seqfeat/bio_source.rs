@@ -1,4 +1,4 @@
-//! objects/seqfeat/BioSource: the genetic code of a source. The rest is left out, as BLAST never calls it.
+//! objects/seqfeat/BioSource: the genetic code and the taxid of a source. The rest is left out, as BLAST never calls it.
 use super::*;
 
 impl CBioSource {
@@ -40,6 +40,23 @@ impl COrg_ref {
                 return id;
             }
         }
+        0
+    }
+
+    /// Sets the taxid in the database tags; returns the old one, or 0
+    pub fn set_tax_id(&mut self, tax_id: i32) -> i32 {
+        use crate::objects::CObject_id;
+        let db = self.db.get_or_insert_default();
+        // Try to update existing tax id first
+        for i in db.iter_mut() {
+            if i.db == b"taxon" {
+                let old_id = if let CObject_id::e_Id(id) = i.tag { id } else { 0 };
+                i.tag = CObject_id::e_Id(tax_id);
+                return old_id;
+            }
+        }
+        // Add new tag
+        db.push(crate::objects::CDbtag { db: b"taxon".to_vec(), tag: CObject_id::e_Id(tax_id) });
         0
     }
 }

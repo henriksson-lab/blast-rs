@@ -947,7 +947,7 @@ impl CSeqDBImpl {
                     Ok(false) => {}
                     // Here I think it is better to pick any valid date than to propagate a
                     // string conversion exception.
-                    Err(e) if e.class == "CStringException" => {}
+                    Err(e) if e.is_a("CStringException") => {}
                     Err(e) => return Err(e),
                 }
             }
@@ -960,6 +960,13 @@ impl CSeqDBImpl {
     pub fn get_hdr(&self, oid: i32) -> Result<Option<Arc<CBlast_def_line_set>>, CException> {
         let locked = CSeqDBLockHold::new(self.m_atlas);
         self.x_get_hdr(oid, &locked)
+    }
+
+    /// See `CSeqDBVol::set_cached_header`.
+    pub fn set_cached_hdr(&self, oid: i32, bdls: Arc<CBlast_def_line_set>) -> Result<(), CException> {
+        let (vol, vol_oid) = self.x_find_vol(oid)?;
+        vol.set_cached_header(vol_oid, bdls);
+        Ok(())
     }
 
     fn x_get_hdr(&self, oid: i32, locked: &CSeqDBLockHold) -> Result<Option<Arc<CBlast_def_line_set>>, CException> {
@@ -1813,7 +1820,7 @@ impl CSeqDBImpl {
             let vol_algo_id = match m.m_algorithm_ids.get_vol_algo(vol_idx, algo_id) {
                 Ok(id) => id,
                 // indicates that masking algo not in this volume (should not be fatal)
-                Err(e) if e.class == "CSeqDBException" => return Ok(()),
+                Err(e) if e.is_a("CSeqDBException") => return Ok(()),
                 Err(e) => return Err(e),
             };
 

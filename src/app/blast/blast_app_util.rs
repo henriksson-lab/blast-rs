@@ -31,7 +31,7 @@ use crate::algo::blast::composition_adjustment::composition_constants::eNoCompos
 use crate::corelib::ncbifile::{CFile, CTmpFile, EIfExists::eIfExists_Throw, ERemoveMode::*};
 use crate::corelib::ncbiobj::deref;
 use crate::corelib::ncbistr::NStr;
-use crate::corelib::ncbistre::{CNcbiIstream, CNcbiOstream};
+use crate::corelib::ncbistre::{CIOException, CNcbiIstream, CNcbiOstream};
 use crate::corelib::ncbiutil::find_best_choice;
 use crate::corelib::string;
 use crate::objects::blast::*;
@@ -166,7 +166,7 @@ pub fn initialize_subject(db_args: &CBlastDatabaseArgs, opts_hndl: &Arc<CBlastOp
     };
     let (db_adapter, dl) = match open() {
         // The BLAST database couldn't be found, report this for local searches, but for remote searches go on.
-        Err(e) if e.class == "CSeqDBException" && is_remote_search => (CLocalDbAdapter::from_database(&search_db), string::new()),
+        Err(e) if e.is_a("CSeqDBException") && is_remote_search => (CLocalDbAdapter::from_database(&search_db), string::new()),
         r => r?,
     };
 
@@ -256,7 +256,7 @@ fn s_import_queries(queries: &CBlast4_queries, opts_hndl: &CBlastOptionsHandle, 
             for itr in seqlocs {
                 if let Some(id) = itr.get_id() {
                     let bh = scope.get_bioseq_handle(id)?;
-                    out.write(deref(bh.as_ref())?)?;
+                    out.write(deref(bh.as_ref())?, None)?;
                 }
             }
             drop(scope);
@@ -333,7 +333,7 @@ fn s_import_subjects(sequences: &[CBioseq], subject_is_protein: bool) -> Result<
 /// Imports search strategy, using CImportStrategy.
 fn s_import_search_strategy(r#in: &mut CNcbiIstream, cmdline_args: &mut dyn IBlastAppArgs, is_remote_search: bool, override_query: bool, override_subject: bool) -> Result<(), CException> {
     let b4req = match extract_blast4_request(r#in) {
-        Err(e) if e.class == "CSerialException" => NCBI_THROW!(CInputException, eInvalidInput, "Failed to read search strategy"),
+        Err(e) if e.is_a("CSerialException") => NCBI_THROW!(CInputException, eInvalidInput, "Failed to read search strategy"),
         r => r?,
     };
 
@@ -481,7 +481,7 @@ pub fn blast_formatter_pre_fetch_sequence_data(results: &CSearchResultSet, scope
         load_sequences_to_scope(&ids, &ranges, scope)
     };
     match pre_fetch() {
-        Err(e) if e.class == "CSeqDBException" || e.is_std() => return Err(e),
+        Err(e) if e.is_a("CSeqDBException") || e.is_std() => return Err(e),
         Err(_) => {
             if s_is_using_remote_blast_db_data_loader() {
                 err_post(eDiag_Warning, b"Error fetching sequence data from BLAST databases at NCBI, please try again later");
@@ -517,7 +517,7 @@ pub fn check_for_freq_ratio_file(rps_dbname: &string, opt_handle: &CBlastOptions
     for name in &db {
         let mut dbpath = Vec::new();
         if let Err(e) = CSeqDB::find_volume_paths_of(name, ESeqType::eProtein, &mut dbpath, None, true, true) {
-            if e.class != "CSeqDBException" {
+            if !e.is_a("CSeqDBException") {
                 return Err(e);
             }
             return Err(e.rethrow(file!(), line!(), "CBlastException", CBlastException::eRpsInit, "eRpsInit", "Cannot retrieve path to RPS database".into()));
@@ -672,7 +672,9 @@ pub fn catch_all(e: &CException, exit_code: &mut i32) {
     let log = |what: &str, msg: &[u8]| log_post(eDiag_Error, &STR!(what, msg));
     let msg = &e.get_msg()[..];
     let has = |text: &[u8]| msg.windows(text.len()).any(|w| w == text);
-    *exit_code = match e.class {
+    // the order of the original's `catch`es
+    const CATCHES: [&str; 11] = ["CInvalidDataException", "CInputException", "CArgException", "CObjReaderParseException", "CSeqDBException", "CDbIndex_Exception", "CIndexedDbException", "CWriteDBException", "CBlastException", "CBlastSystemException", "CIOException"];
+    *exit_code = match if e.is_std() { e.class } else { e.catch_class(&CATCHES) } {
         "CInvalidDataException" => {
             log("BLAST options error: ", msg);
             BLAST_INPUT_ERROR
@@ -710,7 +712,7 @@ pub fn catch_all(e: &CException, exit_code: &mut i32) {
             BLAST_INPUT_ERROR
         }
         "CBlastException" => {
-            if e.m_err_code == CBlastException::eInvalidOptions {
+            if e.is("CBlastException", CBlastException::eInvalidOptions) {
                 log("BLAST options error: ", msg);
                 BLAST_INPUT_ERROR
             } else if has(b"Out of memory") || has(b"Failed to allocate") {
@@ -733,6 +735,12 @@ pub fn catch_all(e: &CException, exit_code: &mut i32) {
                 BLAST_UNKNOWN_ERROR
             }
         }
+        // Only the first of them is reported. The other one is made from it, and has no code of its class.
+        "CIOException" if e.is("CIOException", CIOException::eFlush) => {
+            log("BLAST failed to write output: ", msg);
+            BLAST_OUTPUT_ERROR
+        }
+        "CIOException" => return,
         "std::ios::failure" => {
             log("BLAST failed to write output", b"");
             BLAST_OUTPUT_ERROR

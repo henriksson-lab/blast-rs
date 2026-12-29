@@ -1,5 +1,6 @@
 //! app/blast/deltablast_app: DELTA-BLAST command line application
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
+use blast_rs::serial::CUnassignedMember;
 use blast_rs::algo::blast::api::blast_aux::{CBlastAppDiagHandler, CPSIDiagnosticsRequest};
 use blast_rs::algo::blast::api::blast_options_handle::CBlastOptionsHandle;
 use blast_rs::algo::blast::api::blast_results::{CBlastAncillaryData, CSearchResultSet};
@@ -221,8 +222,8 @@ impl CDeltaBlastApp {
                     let _: CSearchResultSet = initialize_remote_blast()?;
                     unreachable!();
                 } else {
-                    deref(opts_hndl.dynamic_cast::<CDeltaBlastOptionsHandle>())?;
-                    let mut deltablast = CDeltaBlast::new(queries.clone(), db_adapter.clone(), domain_db_adapter.clone(), Arc::new(CDeltaBlastOptionsHandle::from_options(opts_hndl.set_options().clone())), None);
+                    let delta_opts = opts_hndl.dynamic_cast::<CDeltaBlastOptionsHandle>().map(|_| Arc::new(CDeltaBlastOptionsHandle::from_options(opts_hndl.set_options().clone())));
+                    let mut deltablast = CDeltaBlast::new(queries.clone(), db_adapter.clone(), domain_db_adapter.clone(), delta_opts, None)?;
                     deltablast.set_number_of_threads(self.x_args().get_num_threads());
                     results = deltablast.run()?;
                     if let Some(r) = deltablast.get_domain_results() {
@@ -349,7 +350,7 @@ impl CDeltaBlastApp {
             let pssm = self.compute_pssm_for_next_psi_blast_iteration(query_bioseq.clone(), aln.clone(), psi_opts, scope, results.at(0).get_ancillary_data().cloned())?;
 
             match &mut psiblast {
-                None => psiblast = Some(CPsiBlast::from_pssm(pssm, db_adapter.clone(), psi_opts)?),
+                None => psiblast = Some(CPsiBlast::from_pssm(pssm, db_adapter.clone(), Some(psi_opts))?),
                 Some(psiblast) => psiblast.set_pssm(pssm)?,
             }
             let psiblast = deref(psiblast.as_mut())?;
@@ -399,7 +400,7 @@ impl CDeltaBlastApp {
 
 /// `&pssm->GetQuery().GetSeq()`
 fn s_get_pssm_query(pssm: &CPssmWithParameters) -> Result<Arc<CBioseq>, CException> {
-    let CSeq_entry::e_Seq(seq) = deref(pssm.pssm.query.as_ref())? else { return deref(None) };
+    let CSeq_entry::e_Seq(seq) = CUnassignedMember::get(&pssm.pssm.query, "CPssm::GetQuery()", "NCBI-ScoreMat::Pssm.query")? else { return deref(None) };
     Ok(Arc::new((*seq).clone()))
 }
 

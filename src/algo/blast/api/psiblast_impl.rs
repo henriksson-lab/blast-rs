@@ -1,5 +1,6 @@
 //! algo/blast/api/psiblast_impl: the search of PSI-BLAST with a position-specific scoring matrix (PSSM) or a query, in a
 //! database or in sequences.
+use super::blast_exception::CBlastException;
 use super::blast_options::CBlastOptions;
 use super::blast_options_handle::CBlastOptionsHandle;
 use super::blast_results::CSearchResultSet;
@@ -11,6 +12,7 @@ use super::psiblast_aux_priv::*;
 use super::query_data::IQueryFactory;
 use super::setup_factory::CThreadable;
 use super::traceback_stage::CBlastTracebackSearch;
+use crate::NCBI_THROW;
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::ncbiobj::deref;
 use crate::objects::CSeq_entry;
@@ -37,10 +39,8 @@ pub struct CPsiBlastImpl {
 
 impl CPsiBlastImpl {
     /// Constructor to compute the search with a PSSM
-    pub fn from_pssm(mut pssm: CPssmWithParameters, subject: Rc<CLocalDbAdapter>, options: &CBlastOptionsHandle) -> Result<Self, CException> {
-        // x_Validate
-        options.validate()?;
-        CPsiBlastValidate::pssm(&pssm, false)?;
+    pub fn from_pssm(mut pssm: CPssmWithParameters, subject: Rc<CLocalDbAdapter>, options: Option<&CBlastOptionsHandle>) -> Result<Self, CException> {
+        let options = Self::x_validate(Some(&pssm), None, options)?;
 
         // x_ExtractQueryFromPssm
         let Some(CSeq_entry::e_Seq(query_bioseq)) = pssm.get_query() else { unreachable!("validated") };
@@ -54,11 +54,28 @@ impl CPsiBlastImpl {
     }
 
     /// Constructor to compute the search with a protein query and BLOSUM-like scores
-    pub fn from_query(query: Arc<dyn IQueryFactory>, subject: Rc<CLocalDbAdapter>, options: &CBlastOptionsHandle) -> Result<Self, CException> {
-        // x_Validate
-        options.validate()?;
-        CPsiBlastValidate::query_factory(&*query, options, EQueryFactoryType::eQFT_Query)?;
+    pub fn from_query(query: Arc<dyn IQueryFactory>, subject: Rc<CLocalDbAdapter>, options: Option<&CBlastOptionsHandle>) -> Result<Self, CException> {
+        let options = Self::x_validate(None, Some(&*query), options)?;
         Ok(CPsiBlastImpl { base: CThreadable::default(), m_Pssm: None, m_Query: query, m_Subject: subject, m_Opts: options.set_options().clone(), m_ResultType: eDatabaseSearch })
+    }
+
+    /// Perform sanity checks on input arguments; gives the options. (The subject can't be missing here.)
+    fn x_validate<'a>(pssm: Option<&CPssmWithParameters>, query: Option<&dyn IQueryFactory>, options: Option<&'a CBlastOptionsHandle>) -> Result<&'a CBlastOptionsHandle, CException> {
+        // Validate the options
+        let Some(options) = options else {
+            NCBI_THROW!(CBlastException, eInvalidArgument, "Missing options");
+        };
+        options.validate()?;
+
+        // Either PSSM or a protein query must be provided
+        if let Some(pssm) = pssm {
+            CPsiBlastValidate::pssm(pssm, false)?;
+        } else if let Some(query) = query {
+            CPsiBlastValidate::query_factory(query, options, EQueryFactoryType::eQFT_Query)?;
+        } else {
+            NCBI_THROW!(CBlastException, eInvalidArgument, "Missing query or pssm");
+        }
+        Ok(options)
     }
 
     pub fn set_number_of_threads(&mut self, nthreads: usize) {

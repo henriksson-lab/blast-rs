@@ -1,9 +1,10 @@
-//! corelib/ncbitime: `CTime` as far as BLAST databases need it: reading and comparing dates.
+//! corelib/ncbitime: `CTime` as far as BLAST databases need it: reading, writing and comparing dates; `CStopWatch`.
 //!
-//! Formats are simple ones; the time zone, weekday and fraction symbols are not here, and all of
+//! Formats are simple ones; the time zone, weekday and fraction symbols are not here, and to read a date all of
 //! year, month and day must be in the format.
 use super::ncbiexpt::CException;
 use super::ncbistr::NStr;
+use super::string;
 use crate::{NCBI_THROW, STR};
 
 pub struct CTimeException;
@@ -215,5 +216,396 @@ impl CTime {
     /// Year, month, day, hour, minute, second.
     pub fn parts(&self) -> (u32, u8, u8, u8, u8, u8) {
         (self.year, self.month, self.day, self.hour, self.min, self.sec)
+    }
+
+    /// `CTime(CTime::eCurrent)`: local time
+    pub fn current() -> Self {
+        unsafe {
+            let timer = libc::time(std::ptr::null_mut());
+            let mut t: libc::tm = std::mem::zeroed();
+            libc::localtime_r(&timer, &mut t);
+            CTime { year: t.tm_year as u32 + 1900, month: t.tm_mon as u8 + 1, day: t.tm_mday as u8, hour: t.tm_hour as u8, min: t.tm_min as u8, sec: t.tm_sec as u8 }
+        }
+    }
+
+    /// `AsString()`; the default format of the original is `kDefaultFormatTime`.
+    pub fn as_string(&self, fmt: &[u8]) -> Result<string, CException> {
+        if !self.is_valid() {
+            NCBI_THROW!(CTimeException, eInvalid, format!("Invalid time {self:?}"));
+        }
+        if self.is_empty() {
+            return Ok(string::new());
+        }
+        let mut str = string::with_capacity(64);
+        let mut add = |s: String| str.extend_from_slice(s.as_bytes());
+        for &it in fmt {
+            match it {
+                b'y' => add(format!("{:02}", self.year % 100)),
+                b'Y' => add(format!("{:04}", self.year)),
+                b'M' => add(format!("{:02}", self.month)),
+                b'b' => add(String::from_utf8_lossy(kMonthAbbr[self.month as usize - 1]).into()),
+                b'B' => add(String::from_utf8_lossy(kMonthFull[self.month as usize - 1]).into()),
+                b'D' => add(format!("{:02}", self.day)),
+                b'd' => add(format!("{}", self.day)),
+                b'h' => add(format!("{:02}", self.hour)),
+                b'H' => add(format!("{:02}", (self.hour + 11) % 12 + 1)),
+                b'm' => add(format!("{:02}", self.min)),
+                b's' => add(format!("{:02}", self.sec)),
+                b'p' => add(if self.hour < 12 { "am" } else { "pm" }.into()),
+                b'P' => add(if self.hour < 12 { "AM" } else { "PM" }.into()),
+                b'l' | b'r' | b'S' | b'G' | b'g' | b'o' | b'z' | b'Z' | b'w' | b'W' => {
+                    NCBI_THROW!(CTimeException, eFormat, "Format symbol is not supported here")
+                }
+                _ => add((it as char).into()),
+            }
+        }
+        Ok(str)
+    }
+}
+
+/// The default format of a time
+pub const kDefaultFormatTime: &[u8] = b"M/D/Y h:m:s";
+
+/// The state of a `CStopWatch`
+#[derive(Clone, Copy, PartialEq)]
+pub enum EStart {
+    /// Start timer immediately after creating.
+    eStart,
+    /// Do not start timer, just create it.
+    eStop,
+}
+
+/// Measures the time between its starts and stops.
+pub struct CStopWatch {
+    m_Start: std::time::Instant,
+    /// Accumulated elapsed time, in seconds
+    m_Total: f64,
+    m_State: EStart,
+}
+
+impl CStopWatch {
+    pub fn new(state: EStart) -> Self {
+        CStopWatch { m_Start: std::time::Instant::now(), m_Total: 0.0, m_State: state }
+    }
+
+    /// Start the timer. Does nothing if it runs already.
+    pub fn start(&mut self) {
+        if self.m_State == EStart::eStart {
+            return;
+        }
+        self.m_Start = std::time::Instant::now();
+        self.m_State = EStart::eStart;
+    }
+
+    /// Return time elapsed since the first start, without that when it was stopped, in seconds.
+    pub fn elapsed(&self) -> f64 {
+        if self.m_State == EStart::eStop {
+            return self.m_Total;
+        }
+        self.m_Total + self.m_Start.elapsed().as_secs_f64()
+    }
+
+    /// Suspend the timer.
+    pub fn stop(&mut self) {
+        if self.m_State == EStart::eStop {
+            return;
+        }
+        self.m_State = EStart::eStop;
+        self.m_Total += self.m_Start.elapsed().as_secs_f64();
+    }
+
+    /// The elapsed time for a reader: `CTimeSpan(Elapsed()).AsSmartString(flags)`
+    pub fn as_smart_string(&self, flags: TSmartStringFlags) -> Result<string, CException> {
+        CTimeSpan::from_seconds(self.elapsed())?.as_smart_string(flags)
+    }
+}
+
+/// `CTimeSpan::TSmartStringFlags`
+pub type TSmartStringFlags = u32;
+/// Be as smart as possible (the default)
+pub const fSS_Smart: TSmartStringFlags = 1 << 16;
+/// Mask of the precision flags; the others than `fSS_Smart` are not ported
+const fSS_PrecisionMask: TSmartStringFlags = 0x1FFFF;
+pub const fSS_Round: TSmartStringFlags = 1 << 20;
+pub const fSS_Trunc: TSmartStringFlags = 1 << 21;
+pub const fSS_NoSkipZero: TSmartStringFlags = 1 << 22;
+pub const fSS_SkipZero: TSmartStringFlags = 1 << 23;
+/// Use short names of units
+pub const fSS_Short: TSmartStringFlags = 1 << 24;
+/// Use full names of units
+pub const fSS_Full: TSmartStringFlags = 1 << 25;
+
+const kNanoSecondsPerSecond: i64 = 1000000000;
+const kAverageSecondsPerYear: i64 = 31556952;
+const kAverageSecondsPerMonth: i64 = kAverageSecondsPerYear / 12;
+
+const eYear: usize = 0;
+const eMonth: usize = 1;
+const eDay: usize = 2;
+const eHour: usize = 3;
+const eMinute: usize = 4;
+const eSecond: usize = 5;
+const eMillisecond: usize = 6;
+const eMicrosecond: usize = 7;
+const eNanosecond: usize = 8;
+
+/// Full and short names of the units
+const kUnitNames: [(&str, &str); 9] = [
+    ("year", "y"),
+    ("month", "mo"),
+    ("day", "d"),
+    ("hour", "h"),
+    ("minute", "m"),
+    ("second", "s"),
+    ("millisecond", "ms"),
+    ("microsecond", "us"),
+    ("nanosecond", "ns"),
+];
+
+/// Seconds in the units from the year to the second
+const kTimeSpanUnitMultipliers: [i64; 6] = [kAverageSecondsPerYear, kAverageSecondsPerMonth, 24 * 3600, 3600, 60, 1];
+
+/// A length of time. Only what `AsSmartString` needs without a fixed precision.
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
+pub struct CTimeSpan {
+    m_Sec: i64,
+    m_NanoSec: i64,
+}
+
+impl CTimeSpan {
+    /// `CTimeSpan(double seconds)`
+    pub fn from_seconds(seconds: f64) -> Result<Self, CException> {
+        if seconds < i64::MIN as f64 || seconds > i64::MAX as f64 {
+            NCBI_THROW!(CTimeException, eConvert, format!("Value {seconds} is too big to convert to CTimeSpan"));
+        }
+        let sec = seconds as i64;
+        Ok(CTimeSpan { m_Sec: sec, m_NanoSec: ((seconds - sec as f64) * kNanoSecondsPerSecond as f64) as i64 }.x_normalize())
+    }
+
+    fn x_normalize(mut self) -> Self {
+        self.m_Sec += self.m_NanoSec / kNanoSecondsPerSecond;
+        self.m_NanoSec %= kNanoSecondsPerSecond;
+        // If signs are different then make timespan correct
+        if self.m_Sec > 0 && self.m_NanoSec < 0 {
+            self.m_Sec -= 1;
+            self.m_NanoSec += kNanoSecondsPerSecond;
+        } else if self.m_Sec < 0 && self.m_NanoSec > 0 {
+            self.m_Sec += 1;
+            self.m_NanoSec -= kNanoSecondsPerSecond;
+        }
+        self
+    }
+
+    fn x_add(self, sec: i64, nano: i64) -> Self {
+        CTimeSpan { m_Sec: self.m_Sec + sec, m_NanoSec: self.m_NanoSec + nano }.x_normalize()
+    }
+
+    fn x_as_smart_string_smart_big(&self, flags: TSmartStringFlags) -> string {
+        // Make a copy (for rounding)
+        let mut ts = *self;
+
+        // Round time span if necessary
+        if flags & fSS_Round != 0 {
+            let sec = self.m_Sec;
+            // Find first significant value
+            let mut adjust_level = eYear;
+            while adjust_level < eSecond {
+                if sec >= kTimeSpanUnitMultipliers[adjust_level] {
+                    break;
+                }
+                adjust_level += 1;
+            }
+            // Smart mode for big time spans rounds to the next level
+            adjust_level += 1;
+            ts = match adjust_level {
+                eMonth => ts.x_add(15 * 24 * 3600, 0),
+                eDay => ts.x_add(12 * 3600, 0),
+                eHour => ts.x_add(30 * 60, 0),
+                eMinute => ts.x_add(30, 0),
+                eSecond => ts.x_add(0, kNanoSecondsPerSecond / 2),
+                _ => ts, // nothing to do
+            };
+        }
+
+        // Prepare data
+        let mut span = [0; 6];
+        let mut sec = ts.m_Sec;
+        for (value, seconds) in span.iter_mut().zip(kTimeSpanUnitMultipliers) {
+            *value = sec / seconds;
+            sec %= seconds;
+        }
+
+        // Result string
+        let mut result = String::new();
+        // Find first significant value
+        let mut start = 0;
+        while start < 5 {
+            if span[start] != 0 {
+                break;
+            }
+            start += 1;
+        }
+        // Max position to print: only two values
+        let prec = if start == eSecond { start } else { start + 1 };
+
+        while start <= prec {
+            let val = span[start];
+            // Skip all zero parts of the time span
+            if val == 0 {
+                start += 1;
+                continue;
+            }
+            if !result.is_empty() {
+                result += " ";
+            }
+            result += &val.to_string();
+            if flags & fSS_Full != 0 {
+                result += " ";
+                result += kUnitNames[start].0;
+                if val != 1 {
+                    result += "s";
+                }
+            } else {
+                result += kUnitNames[start].1;
+            }
+            start += 1;
+        }
+        result.into_bytes()
+    }
+
+    fn x_as_smart_string_smart_small(&self, flags: TSmartStringFlags) -> string {
+        // Get timespan components
+        let sec = self.m_Sec % 60;
+        let nanoseconds = self.m_NanoSec;
+        let milli = nanoseconds / 1000000;
+        let micro = nanoseconds / 1000 % 1000;
+        let nano = nanoseconds % 1000;
+
+        // Find the first and second significant values, with 3 digits together
+        let (mut unit, mut v1, mut v2);
+        if sec != 0 {
+            (unit, v1, v2) = (eSecond, sec, milli);
+        } else if milli != 0 {
+            (unit, v1, v2) = (eMillisecond, milli, micro);
+        } else if micro != 0 {
+            (unit, v1, v2) = (eMicrosecond, micro, nano);
+        } else if nano != 0 {
+            (unit, v1, v2) = (eNanosecond, nano, 0);
+        } else {
+            return if flags & fSS_Full != 0 { b"0 seconds".to_vec() } else { b"0s".to_vec() };
+        }
+
+        // Compose result string
+        let mut result = v1.to_string();
+        let mut plural = v1 != 1;
+        let mut len = result.len();
+
+        // Round time span if necessary
+        if flags & fSS_Round != 0 {
+            v2 += match len {
+                1 => 5,
+                2 => 50,
+                _ => 500,
+            };
+            // Recalculate the first value
+            if v2 > 999 {
+                v1 += 1;
+                v2 = 0;
+                if unit == eSecond {
+                    if v1 > 59 {
+                        return if flags & fSS_Full != 0 { b"1 minute".to_vec() } else { b"1m".to_vec() };
+                    }
+                } else if v1 > 999 {
+                    v1 = 1;
+                    unit -= 1;
+                }
+                // Recompose the string
+                result = v1.to_string();
+                plural = v1 != 1;
+                len = result.len();
+            }
+        }
+
+        // Add second value if needed
+        if v2 != 0 && len < 3 {
+            let mut n = v2 / 10; // 2 digits after dot
+            if len == 2 {
+                n /= 10; // 1 digit after dot
+            }
+            if n != 0 {
+                result += ".";
+                result += &n.to_string();
+                plural = true;
+            }
+        }
+
+        // Add unit name
+        if flags & fSS_Full != 0 {
+            result += " ";
+            result += kUnitNames[unit].0;
+            if plural {
+                result += "s";
+            }
+        } else {
+            result += kUnitNames[unit].1;
+        }
+        result.into_bytes()
+    }
+
+    /// Get string representation of time span closest to what people would say, e.g. "1.25 seconds". The first number after the
+    /// dot is lost if it is 0 ("1.5" for 1.05), as in the original. The flags for a fixed precision are not ported.
+    pub fn as_smart_string(&self, mut flags: TSmartStringFlags) -> Result<string, CException> {
+        // Check on negative value
+        if self.m_Sec < 0 || self.m_NanoSec < 0 {
+            NCBI_THROW!(CTimeException, eArgument, "Negative CTimeSpan cannot be converted to smart string");
+        }
+
+        // Check on flags compatibility
+        let kMsg = "Incompatible flags specified together: ";
+
+        // Precision flags
+        let f = flags & fSS_PrecisionMask;
+        if f == 0 {
+            flags |= fSS_Smart;
+        } else if f != fSS_Smart {
+            NCBI_THROW!(CTimeException, eArgument, "Flags for a fixed precision are not supported here");
+        }
+
+        // Round flags
+        let f = fSS_Trunc | fSS_Round;
+        if flags & f == f {
+            NCBI_THROW!(CTimeException, eArgument, STR!(kMsg, "fSS_Trunc | fSS_Round"));
+        }
+        if flags & f == 0 {
+            flags |= fSS_Trunc;
+        }
+
+        // Skip zero flags
+        let f = fSS_SkipZero | fSS_NoSkipZero;
+        if flags & f == f {
+            NCBI_THROW!(CTimeException, eArgument, STR!(kMsg, "fSS_SkipZero | fSS_NoSkipZero"));
+        }
+        let f = fSS_Smart | fSS_NoSkipZero;
+        if flags & f == f {
+            NCBI_THROW!(CTimeException, eArgument, STR!(kMsg, "fSS_Smart | fSS_NoSkipZero"));
+        }
+        if flags & f == 0 {
+            flags |= fSS_SkipZero;
+        }
+
+        // Naming flags
+        let f = fSS_Short | fSS_Full;
+        if flags & f == f {
+            NCBI_THROW!(CTimeException, eArgument, STR!(kMsg, "fSS_Short | fSS_Full"));
+        }
+        if flags & f == 0 {
+            flags |= fSS_Full;
+        }
+
+        // Smart mode
+        if self.m_Sec < 60 {
+            return Ok(self.x_as_smart_string_smart_small(flags));
+        }
+        Ok(self.x_as_smart_string_smart_big(flags))
     }
 }

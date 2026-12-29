@@ -205,3 +205,67 @@ pub fn get_stop(loc: &CSeq_loc, scope: Option<&CScope>, ext: ESeqLocExtremes) ->
     }
     loc.get_stop(ext)
 }
+
+/// `ESeqLocCheck`
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ESeqLocCheck {
+    eSeqLocCheck_ok,
+    eSeqLocCheck_warning,
+    eSeqLocCheck_error,
+}
+use ESeqLocCheck::*;
+
+/// `IsValid(const CSeq_interval&, scope)`: checks that the interval is within the sequence
+pub fn is_valid_interval(interval: &CSeq_interval, scope: Option<&CScope>) -> Result<bool, CException> {
+    Ok(!(interval.from > interval.to || interval.to >= get_length_id(&interval.id, scope)?))
+}
+
+/// checks that a CSeq_loc is all on one strand on one CBioseq. For embedded points, checks that the point location is <=
+/// length of sequence of point. For packed points, checks that all points are within length of sequence. For intervals,
+/// ensures from <= to and interval is within length of sequence. If no mixed strands and lengths are valid, returns
+/// eSeqLocCheck_ok. If only mixed strands/CBioseq error, then returns eSeqLocCheck_warning. If length error, then returns
+/// eSeqLocCheck_error.
+pub fn seq_loc_check(loc: &CSeq_loc, scope: Option<&CScope>) -> Result<ESeqLocCheck, CException> {
+    let mut rtn = eSeqLocCheck_ok;
+
+    let strand = get_strand(loc, scope)?;
+    if strand == eNa_strand_unknown || strand == eNa_strand_other {
+        rtn = eSeqLocCheck_warning;
+    }
+
+    // all the locations in it, and itself
+    fn check(loc: &CSeq_loc, scope: Option<&CScope>) -> Result<bool, CException> {
+        let is_valid_point = |id, point| -> Result<bool, CException> { Ok(point < get_length_id(id, scope)?) };
+        let mut valid = true;
+        match loc {
+            CSeq_loc::e_Int(int) => valid = is_valid_interval(int, scope)?,
+            CSeq_loc::e_Packed_int(ints) => {
+                for sit in &ints.0 {
+                    valid = valid && is_valid_interval(sit, scope)?;
+                }
+            }
+            CSeq_loc::e_Pnt(pnt) => valid = is_valid_point(&pnt.id, pnt.point)?,
+            CSeq_loc::e_Packed_pnt(pnts) => {
+                for it in &pnts.points {
+                    valid = valid && is_valid_point(&pnts.id, *it)?;
+                }
+            }
+            CSeq_loc::e_Mix(mix) => {
+                for lit in &mix.0 {
+                    valid &= check(lit, scope)?;
+                }
+            }
+            CSeq_loc::e_Equiv(equiv) => {
+                for lit in &equiv.0 {
+                    valid &= check(lit, scope)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(valid)
+    }
+    if !check(loc, scope)? {
+        rtn = eSeqLocCheck_error;
+    }
+    Ok(rtn)
+}

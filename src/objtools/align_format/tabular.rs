@@ -312,8 +312,9 @@ impl CBlastTabularInfo {
     }
 
     /// Set query id from a Bioseq handle
-    pub fn set_query_id(&mut self, bh: &CBioseq_Handle) -> Result<(), CException> {
+    pub fn set_query_id(&mut self, bh: Option<&CBioseq_Handle>) -> Result<(), CException> {
         self.m_QueryId.clear();
+        let bh = deref(bh)?;
         for itr in bh.get_ids() {
             self.m_QueryId.push(s_replace_local_id(bh, itr, self.m_ParseLocalIds)?);
         }
@@ -325,8 +326,10 @@ impl CBlastTabularInfo {
     }
 
     /// Set subject id from a Bioseq handle
-    pub fn set_subject_id(&mut self, bh: &CBioseq_Handle) -> Result<(), CException> {
+    /// Without a sequence no id is left, and printing it stops with an error.
+    pub fn set_subject_id(&mut self, bh: Option<&CBioseq_Handle>) -> Result<(), CException> {
         self.m_SubjectId.clear();
+        let bh = deref(bh)?;
         let mut subject_id_list = Vec::new();
         for itr in bh.get_ids() {
             subject_id_list.push(s_replace_local_id(bh, itr, !self.m_ParseSubjectDefline)?);
@@ -473,8 +476,9 @@ impl CBlastTabularInfo {
         // Extract the full list of query ids from query bioseq
         if self.x_is_any_field_requested(&[eQuerySeqId, eQueryGi, eQueryAccession, eQueryAccessionVersion, eQueryCovSeqalign]) {
             let mut fill = || -> Result<(), CException> {
-                let query_bh = deref(scope.get_bioseq_handle(align.get_seq_id(0)?)?)?;
-                self.set_query_id(&query_bh)?;
+                let query_bh = scope.get_bioseq_handle(align.get_seq_id(0)?)?;
+                self.set_query_id(query_bh.as_ref())?;
+                let query_bh = deref(query_bh)?;
                 self.m_QueryLength = if self.m_QueryRange.not_empty() { self.m_QueryRange.get_length() } else { query_bh.get_bioseq_length()? };
                 self.x_set_query_cov_seqalign(align, self.m_QueryLength as i32)
             };
@@ -499,10 +503,11 @@ impl CBlastTabularInfo {
 
         if set_subject_ids || set_subject_tax_info || set_subject_tax_info_all || set_subject_title || self.x_is_field_requested(eSubjectStrand) || set_subject_id {
             let mut fill = || -> Result<(), CException> {
-                let subject_bh = deref(scope.get_bioseq_handle(align.get_seq_id(1)?)?)?;
+                let subject_bh = scope.get_bioseq_handle(align.get_seq_id(1)?)?;
                 if set_subject_id {
-                    self.set_subject_id(&subject_bh)?;
+                    self.set_subject_id(subject_bh.as_ref())?;
                 }
+                let subject_bh = deref(subject_bh)?;
                 self.m_SubjectLength = subject_bh.get_bioseq_length()?;
                 if set_subject_ids || set_subject_tax_info || set_subject_title || set_subject_tax_info_all {
                     let bdl = extract_blast_deflines(&subject_bh)?;

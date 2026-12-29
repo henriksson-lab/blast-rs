@@ -18,6 +18,58 @@ name = "blast_formatter"
 path = "src/app/blast/blast_formatter.rs"
 
 [[bin]]
+name = "blastdb_aliastool"
+path = "src/app/blastdb/blastdb_aliastool.rs"
+
+[[bin]]
+name = "blastdb_convert"
+path = "src/app/blastdb/blastdb_convert.rs"
+
+[[bin]]
+name = "blastdb_path"
+path = "src/app/blastdb/blastdb_path.rs"
+
+[[bin]]
+name = "blastdbcp"
+path = "src/app/blastdb/blastdbcp.rs"
+
+[[bin]]
+name = "makeclusterdb"
+path = "src/app/blastdb/makeclusterdb.rs"
+
+[[bin]]
+name = "blastdbcheck"
+path = "src/app/blastdb/blastdbcheck.rs"
+
+[[bin]]
+name = "blastdbcmd"
+path = "src/app/blastdb/blastdbcmd.rs"
+
+[[bin]]
+name = "makeprofiledb"
+path = "src/app/blastdb/makeprofiledb.rs"
+
+[[bin]]
+name = "convert2blastmask"
+path = "src/app/blastdb/convert2blastmask.rs"
+
+[[bin]]
+name = "windowmasker"
+path = "src/app/winmasker/main.rs"
+
+[[bin]]
+name = "dustmasker"
+path = "src/app/dustmasker/main.rs"
+
+[[bin]]
+name = "segmasker"
+path = "src/app/segmasker/segmasker.rs"
+
+[[bin]]
+name = "makeblastdb"
+path = "src/app/blastdb/makeblastdb.rs"
+
+[[bin]]
 name = "makembindex"
 path = "src/algo/blast/dbindex/makeindex/mkindex_app.rs"
 
@@ -62,6 +114,8 @@ name = "seedtop"
 path = "src/app/blast/seedtop_app.rs"
 
 [dependencies]
+bzip2 = "0.6.1"
+flate2 = { version = "1.2.0", default-features = false, features = ["zlib-rs"] }
 libc = "0.2"
 libsqlite3-sys = { version = "0.41.0", features = ["bundled"] }
 lmdb-rkv-sys = "0.11.2"

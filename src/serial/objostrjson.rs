@@ -15,6 +15,7 @@ pub struct CObjectOStreamJson {
     m_block_start: bool,
     m_expect_value: bool,
     m_string_encoding: EEncoding,
+    m_preserve_key_names: bool,
 }
 
 impl Default for CObjectOStreamJson {
@@ -25,11 +26,16 @@ impl Default for CObjectOStreamJson {
 
 impl CObjectOStreamJson {
     pub fn new() -> Self {
-        CObjectOStreamJson { m_output: COStreamBuffer::new(), m_block_start: false, m_expect_value: false, m_string_encoding: eEncoding_UTF8 }
+        CObjectOStreamJson { m_output: COStreamBuffer::new(), m_block_start: false, m_expect_value: false, m_string_encoding: eEncoding_UTF8, m_preserve_key_names: false }
     }
 
     pub fn set_default_string_encoding(&mut self, enc: EEncoding) {
         self.m_string_encoding = enc;
+    }
+
+    /// `PreserveKeyNames()`: a dash in a name stays a dash.
+    pub fn preserve_key_names(&mut self) {
+        self.m_preserve_key_names = true;
     }
 
     /// `Write()`
@@ -42,6 +48,13 @@ impl CObjectOStreamJson {
         // EndOfWrite
         self.end_block();
         self.m_output.put_eol(true);
+        self.m_output.flush_buffer(true);
+        Ok(())
+    }
+
+    /// `WriteObject()`: without a header
+    pub fn write_object<T: CSerialObject>(&mut self, object: &T) -> Result<(), CException> {
+        object.write_object(self)?;
         self.m_output.flush_buffer(true);
         Ok(())
     }
@@ -96,7 +109,11 @@ impl CObjectOStreamJson {
     }
 
     fn write_key(&mut self, key: &str) -> Result<(), CException> {
-        self.x_write_string(key.replace('-', "_").as_bytes(), eStringTypeVisible)?;
+        if self.m_preserve_key_names {
+            self.x_write_string(key.as_bytes(), eStringTypeVisible)?;
+        } else {
+            self.x_write_string(key.replace('-', "_").as_bytes(), eStringTypeVisible)?;
+        }
         self.name_separator();
         Ok(())
     }
@@ -150,7 +167,11 @@ impl CObjectOStreamJson {
     /// `WriteMemberId()`; names from a specification are ASCII.
     fn write_member_id(&mut self, name: &'static str) {
         self.m_output.put_char(b'"');
-        self.m_output.put_string(name.replace('-', "_").as_bytes());
+        if self.m_preserve_key_names {
+            self.m_output.put_string(name.as_bytes());
+        } else {
+            self.m_output.put_string(name.replace('-', "_").as_bytes());
+        }
         self.m_output.put_char(b'"');
         self.name_separator();
     }

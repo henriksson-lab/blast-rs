@@ -51,6 +51,13 @@ impl CSeqVector {
         Ok(Self::x_new(Some(bioseq.get_scope().clone()), bioseq.get_seq_map()?, true, bioseq.get_bioseq_length()?, bioseq.get_sequence_type(), coding, strand))
     }
 
+    /// `CSeqVector(const CBioseq&, CScope*, coding, strand)`
+    pub fn from_bioseq(bioseq: &Arc<CBioseq>, scope: Option<&CScope>, coding: EVectorCoding, strand: ENa_strand) -> Result<Self, CException> {
+        let seq_map = Arc::new(CSeqMap::create_seq_map_for_bioseq(bioseq, bioseq.clone(), Vec::new())?);
+        let size = seq_map.get_length(scope)?;
+        Ok(Self::x_new(scope.cloned(), seq_map, false, size, bioseq.inst.mol, coding, strand))
+    }
+
     /// `CSeqVector(const CSeq_loc&, CScope&, coding, strand)`
     pub fn from_loc(loc: &CSeq_loc, scope: &CScope, coding: EVectorCoding, strand: ENa_strand) -> Result<Self, CException> {
         let seq_map = CSeqMap::get_seq_map_for_seq_loc(loc, Some(scope))?;

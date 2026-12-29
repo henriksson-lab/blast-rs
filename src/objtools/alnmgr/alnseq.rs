@@ -205,7 +205,7 @@ impl CAlnMixSequences {
         }
 
         // add this bioseq handle
-        let mut seq = CAlnMixSeq::new(crate::corelib::ncbiobj::deref(bioseq_handle.get_seq_id())?.clone());
+        let mut seq = CAlnMixSeq::new(bioseq_handle.get_access_seq_id_handle()?);
 
         // AA or NA?
         if bioseq_handle.is_protein() {

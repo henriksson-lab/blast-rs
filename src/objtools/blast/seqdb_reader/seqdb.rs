@@ -1,8 +1,6 @@
 //! objtools/blast/seqdb_reader/seqdb: the interface to BLAST databases.
 //!
-//! What only the programs that list, make or delete databases use is left out for now:
-//! `FindBlastDBs`, `DeleteBlastDb`, `ParseMoleculeTypeString`, `GetDiskUsage`, `GetDBMetaData`
-//! and `GetSequenceAsString`; so are `CSeqDBIter` and `CSeqDBSequence`, which nothing uses.
+//! `CSeqDBIter` and `CSeqDBSequence`, which nothing uses, are left out.
 //! `ExtractBlastDefline` is `extract_blast_defline` in `seqdbvol`.
 use super::r#impl::seqdbatlas::CSeqDBAtlas;
 use super::r#impl::seqdbgeneral::{SSeqDBSlice, seq_db_map_find};
@@ -10,12 +8,17 @@ use super::r#impl::seqdbvol::TRangeList;
 use super::seqdbblob::CBlastDbBlob;
 use super::seqdbcommon::*;
 use super::seqdbimpl::CSeqDBImpl;
+use crate::corelib::ncbidiag::*;
 use crate::corelib::ncbiexpt::CException;
+use crate::corelib::ncbifile::*;
 use crate::corelib::ncbistr::NStr;
 use crate::corelib::ncbitime::CTime;
 use crate::corelib::string;
 use crate::objects::blastdb::EBlast_filter_program;
 use crate::objects::*;
+use crate::util::range::TSeqRange;
+use crate::util::sequtil::sequtil::CSeqUtil::{self, ECoding};
+use crate::util::sequtil::sequtil_convert::CSeqConvert;
 use crate::{NCBI_THROW, STR};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -116,7 +119,7 @@ pub enum EOidListType {
 }
 
 /// Sequence types (`eUnknown` tries protein, then nucleotide).
-#[derive(Clone, Copy, PartialEq, PartialOrd, Debug)]
+#[derive(Clone, Copy, PartialEq, PartialOrd, Debug, Eq, Ord)]
 pub enum ESeqType {
     eProtein,
     eNucleotide,
@@ -161,7 +164,7 @@ fn s_seq_db_init(
     if prot_nucl == b'-' {
         prot_nucl = b'p';
         match CSeqDBImpl::new(dbname, prot_nucl, oid_begin, oid_end, gi_list.clone(), neg_list.clone(), idset.clone(), use_atlas_lock) {
-            Err(e) if e.class == "CSeqDBException" => prot_nucl = b'n',
+            Err(e) if e.is_a("CSeqDBException") => prot_nucl = b'n',
             r => return r,
         }
     }
@@ -256,6 +259,11 @@ impl CSeqDB {
 
     pub fn get_hdr(&self, oid: i32) -> Result<Option<Arc<CBlast_def_line_set>>, CException> {
         self.m_impl.get_hdr(oid)
+    }
+
+    /// For a caller that changes the header of `get_hdr` in place, see `CSeqDBVol::set_cached_header`.
+    pub fn set_cached_hdr(&self, oid: i32, bdls: Arc<CBlast_def_line_set>) -> Result<(), CException> {
+        self.m_impl.set_cached_hdr(oid, bdls)
     }
 
     pub fn get_sequence_type(&self) -> Result<ESeqType, CException> {
@@ -742,4 +750,375 @@ impl CSeqDB {
     pub fn get_tax_ids_for_seq_id(&self, seq_id: &CSeq_id, taxids: &mut Vec<TTaxId>) -> Result<(), CException> {
         self.m_impl.get_tax_ids_for_seq_id(seq_id, taxids)
     }
+}
+
+impl CSeqDB {
+    /// Get a sequence in readable text form: Iupacaa or Iupacna. With a range that isn't empty, only that part of it.
+    pub fn get_sequence_as_string(&self, oid: i32, output: &mut string, range: TSeqRange) -> Result<(), CException> {
+        // Protein dbs ignore encodings, always returning ncbistdaa.
+        let code_to = if self.get_sequence_type()? == ESeqType::eProtein { CSeqUtil::e_Iupacaa } else { CSeqUtil::e_Iupacna };
+        self.get_sequence_as_string_coding(oid, code_to, output, range)
+    }
+
+    /// Get a sequence in a given encoding.
+    pub fn get_sequence_as_string_coding(&self, oid: i32, coding: ECoding, output: &mut string, range: TSeqRange) -> Result<(), CException> {
+        output.clear();
+
+        let mut buffer: *const u8 = std::ptr::null();
+
+        let (raw, length) = unsafe {
+            let length = if !range.empty() {
+                self.get_ambig_seq_range(oid, &mut buffer, kSeqDBNuclNcbiNA8, range.get_from() as i32, range.get_to_open() as i32)?
+            } else {
+                self.get_ambig_seq(oid, &mut buffer, kSeqDBNuclNcbiNA8)?
+            };
+            let raw = if length > 0 { std::slice::from_raw_parts(buffer, length as usize).to_vec() } else { string::new() };
+            self.ret_ambig_seq(&mut buffer);
+            (raw, length)
+        };
+
+        let code_from = if self.get_sequence_type()? == ESeqType::eProtein { CSeqUtil::e_Ncbistdaa } else { CSeqUtil::e_Ncbi8na };
+
+        if code_from == coding {
+            *output = raw;
+        } else {
+            CSeqConvert::convert(&raw, code_from, 0, length as TSeqPos, output, coding)?;
+        }
+        Ok(())
+    }
+
+    /// Retrieve the disk usage in bytes for this BLAST database
+    pub fn get_disk_usage(&self) -> Result<i64, CException> {
+        let mut paths = Vec::new();
+        self.find_volume_paths(&mut paths, true);
+        debug_assert!(!paths.is_empty());
+
+        let mut retval = 0;
+
+        let mut extn = Vec::new();
+        let is_protein = self.get_sequence_type()? == ESeqType::eProtein;
+        seq_db_get_file_extensions(is_protein, &mut extn, self.get_blast_db_version());
+
+        let mut blastdb_dirname = string::new();
+        for path in &paths {
+            for ext in &extn {
+                let file = CFile::new(&STR!(path, ".", ext));
+                if file.exists() {
+                    let length = file.get_length();
+                    if length != -1 {
+                        retval += length;
+                        blastdb_dirname = s_get_dir(file.get_path());
+                    } else {
+                        s_no_file_size(&file);
+                    }
+                }
+            }
+        }
+        // For multi-volume databases, account for the files that are common to all volumes
+        if paths.len() > 1 {
+            debug_assert!(!blastdb_dirname.is_empty());
+            let dbname = self.get_db_name_list();
+            let dblist = NStr::split_views(dbname, b" ", NStr::fSplit_Tokenize);
+            if dblist.len() > 1 {
+                NCBI_THROW!(
+                    CSeqDBException,
+                    eArgErr,
+                    STR!("Cannot compute disk usage for multiple BLASTDBs (i.e.: '", dbname, "') at once. Please try again using one BLASTDB at a time.")
+                );
+            }
+            for ext in &extn {
+                let file = CFile::new(&CDirEntry::make_path(&blastdb_dirname, dbname, ext));
+                if file.exists() {
+                    let length = file.get_length();
+                    if length != -1 {
+                        retval += length;
+                    } else {
+                        s_no_file_size(&file);
+                    }
+                }
+            }
+        }
+        Ok(retval)
+    }
+
+    fn x_get_db_files_meta_data(&self, disk_bytes: &mut i64, cached_bytes: &mut i64, db_files: &mut Vec<string>, user_path: &string) -> Result<(), CException> {
+        let mut paths = Vec::new();
+        let mut alias = Vec::new();
+        self.m_impl.find_volume_paths(&mut paths, Some(&mut alias), true);
+        debug_assert!(!paths.is_empty());
+        db_files.clear();
+        *cached_bytes = 0;
+        *disk_bytes = 0;
+
+        for a in &alias {
+            let af = CFile::new(a);
+            if af.exists() {
+                db_files.push(STR!(user_path, af.get_name()));
+                let afl = af.get_length();
+                if afl != -1 {
+                    *disk_bytes += afl;
+                } else {
+                    s_no_file_size(&af);
+                }
+            }
+        }
+
+        let mut extn = Vec::new();
+        let is_protein = self.get_sequence_type()? == ESeqType::eProtein;
+        seq_db_get_file_extensions(is_protein, &mut extn, eBDB_Version4);
+        let kExtnMol = if is_protein { "p" } else { "n" };
+        let index_ext = STR!(kExtnMol, "in");
+        let seq_ext = STR!(kExtnMol, "sq");
+        for path in &paths {
+            for ext in &extn {
+                let file = CFile::new(&STR!(path, ".", ext));
+                if file.exists() {
+                    db_files.push(STR!(user_path, file.get_name()));
+                    let length = file.get_length();
+                    if length != -1 {
+                        *disk_bytes += length;
+                        if *ext == index_ext || *ext == seq_ext {
+                            *cached_bytes += length;
+                        }
+                    } else {
+                        s_no_file_size(&file);
+                    }
+                }
+            }
+        }
+
+        if self.get_blast_db_version() == eBDB_Version5 {
+            let mut lmdb_list = Vec::new();
+            self.m_impl.get_lmdb_file_names(&mut lmdb_list);
+            for l in &lmdb_list {
+                let file = CFile::new(l);
+                if file.exists() {
+                    db_files.push(STR!(user_path, file.get_name()));
+                    let length = file.get_length();
+                    if length != -1 {
+                        *disk_bytes += length;
+                    } else {
+                        s_no_file_size(&file);
+                    }
+                    for p in ["os", "ot", "tf", "to"] {
+                        let (_, base, _) = CDirEntry::split_path(l);
+                        let v = CFile::new(&STR!(s_get_dir(l), base, ".", kExtnMol, p));
+                        if v.exists() {
+                            db_files.push(STR!(user_path, v.get_name()));
+                            let vl = v.get_length();
+                            if vl != -1 {
+                                *disk_bytes += vl;
+                            } else {
+                                s_no_file_size(&v);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        db_files.sort();
+        Ok(())
+    }
+
+    /// Get metadata of the BLAST database; `user_path` is put before the names of its files.
+    pub fn get_db_meta_data(&self, user_path: &string) -> Result<CBlast_db_metadata, CException> {
+        let mut m = CBlast_db_metadata::default();
+        let mut num_seqs = 0;
+        let mut total_length = 0;
+        self.get_totals(ESummaryType::eFilteredAll, Some(&mut num_seqs), Some(&mut total_length), true)?;
+
+        let mut dblist: Vec<string> = NStr::split_views(self.get_db_name_list(), b" ", NStr::fSplit_Tokenize).into_iter().map(|s| s.to_vec()).collect();
+        for itr in &mut dblist {
+            if let Some(off) = itr.iter().rposition(|&c| c == CDirEntry::get_path_separator()) {
+                itr.drain(..=off);
+            }
+        }
+        m.dbname = NStr::join(&dblist, b" ");
+        m.dbtype = if self.get_sequence_type()? == ESeqType::eProtein { b"Protein".to_vec() } else { b"Nucleotide".to_vec() };
+        m.db_version = Some(if self.get_blast_db_version() == eBDB_Version5 { 5 } else { 4 });
+        m.description = Some(self.get_title()?);
+        m.number_of_letters = total_length;
+        m.number_of_sequences = num_seqs as _;
+        let date = CTime::from_string(&self.get_date()?, Self::kBlastDbDateFormat)?;
+        // CTimeFormat::eISO8601_DateTimeSec
+        m.last_updated = date.as_string(b"Y-M-DTh:m:s")?;
+        let (mut disk_bytes, mut cached_bytes) = (0, 0);
+        let mut files = Vec::new();
+        self.x_get_db_files_meta_data(&mut disk_bytes, &mut cached_bytes, &mut files, user_path)?;
+        m.files = Some(files);
+        m.bytes_total = disk_bytes as u64;
+        m.bytes_to_cache = cached_bytes as u64;
+        m.number_of_volumes = self.m_impl.get_num_of_vols();
+        if self.get_blast_db_version() == eBDB_Version5 {
+            let mut tax_ids = BTreeSet::new();
+            self.get_db_tax_ids(&mut tax_ids)?;
+            if tax_ids.len() > 1 || (tax_ids.len() == 1 && tax_ids.first() != Some(&0)) {
+                m.number_of_taxids = Some(tax_ids.len() as i32);
+            }
+        }
+        Ok(m)
+    }
+}
+
+/// `CDirEntry(path).GetDir()`
+fn s_get_dir(path: &string) -> string {
+    let (dir, _, _) = CDirEntry::split_path(path);
+    if dir.is_empty() { b"./".to_vec() } else { dir }
+}
+
+fn s_no_file_size(file: &CFile) {
+    err_post(eDiag_Error, &STR!("Error retrieving file size for ", file.get_path()));
+}
+
+/// Structure to define basic information to initialize a BLAST DB
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub struct SSeqDBInitInfo {
+    /// The BLAST DB name
+    pub m_BlastDbName: string,
+    /// The molecule type
+    pub m_MoleculeType: ESeqType,
+}
+
+impl SSeqDBInitInfo {
+    /// Create a new CSeqDB instance from this object
+    pub fn init_seq_db(&self) -> Result<CSeqDB, CException> {
+        CSeqDB::new(&self.m_BlastDbName, self.m_MoleculeType, None, None)
+    }
+}
+
+/// Finds BLAST DBs: collects the files that `find_files_in_dir` reports
+#[derive(Default)]
+struct CBlastDbFinder {
+    m_DBs: Vec<SSeqDBInitInfo>,
+}
+
+impl CBlastDbFinder {
+    fn add(&mut self, path: &string) {
+        let extn = path[path.len() - 3];
+        self.m_DBs.push(SSeqDBInitInfo {
+            m_BlastDbName: STR!("\"", &path[..path.len() - 4], "\""),
+            m_MoleculeType: if extn == b'n' { ESeqType::eNucleotide } else { ESeqType::eProtein },
+        });
+    }
+
+    /// Get the file name of the alias or index file of a database that was found
+    fn get_file_name(&self, idx: usize) -> string {
+        let info = &self.m_DBs[idx];
+        let retval: string = info.m_BlastDbName.iter().copied().filter(|&c| c != b'"').collect();
+        let (alias, index) = if info.m_MoleculeType == ESeqType::eNucleotide { (STR!(retval, ".nal"), STR!(retval, ".nin")) } else { (STR!(retval, ".pal"), STR!(retval, ".pin")) };
+        if CFile::new(&alias).exists() { alias } else { index }
+    }
+}
+
+/// Auxiliary function to remove the databases that aliases are made of from what was found
+fn s_remove_alias_components(finder: &mut CBlastDbFinder) {
+    let mut dbs2remove = BTreeSet::new();
+    for i in 0..finder.m_DBs.len() {
+        let path = finder.get_file_name(i);
+        if path.last() != Some(&b'l') {
+            continue;
+        }
+        let Ok(r#in) = std::fs::read(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(&path)) else {
+            continue;
+        };
+        for line in r#in.split(|&c| c == b'\n') {
+            if line.starts_with(b"DBLIST") {
+                let tokens = NStr::split_views(line, b" ", NStr::fSplit_MergeDelimiters | NStr::fSplit_Truncate);
+                dbs2remove.extend(tokens.into_iter().skip(1).map(|t| t.to_vec()));
+            }
+        }
+    }
+
+    for i in &dbs2remove {
+        finder.m_DBs.retain(|value| !(i.is_empty() || value.m_BlastDbName.windows(i.len()).any(|w| w == &i[..])));
+    }
+}
+
+/// Find BLAST DBs in the directory specified. `dbtype` is "prot", "nucl" or "guess".
+pub fn find_blast_dbs(path: &string, dbtype: &[u8], recurse: bool, include_alias_files: bool, remove_redundant_dbs: bool) -> Vec<SSeqDBInitInfo> {
+    // 1. Find every database volume (but not alias files etc).
+    let mut fmasks = Vec::new();
+
+    // If the type is 'guess' we do both types of databases.
+    if dbtype != b"nucl" {
+        fmasks.push(b"*.pin".to_vec());
+        if include_alias_files {
+            fmasks.push(b"*.pal".to_vec());
+        }
+    }
+    if dbtype != b"prot" {
+        fmasks.push(b"*.nin".to_vec());
+        if include_alias_files {
+            fmasks.push(b"*.nal".to_vec());
+        }
+    }
+    let dmasks = [b"*".to_vec()];
+
+    let flags = fFF_File | if recurse { fFF_Recursive } else { 0 };
+
+    let mut dbfinder = CBlastDbFinder::default();
+    find_files_in_dir(path, &fmasks, &dmasks, &mut |de| dbfinder.add(de), flags);
+    if remove_redundant_dbs {
+        s_remove_alias_components(&mut dbfinder);
+    }
+    dbfinder.m_DBs.sort();
+    dbfinder.m_DBs
+}
+
+/// Convert a string to a CSeqDB ESeqType object
+pub fn parse_molecule_type_string(s: &[u8]) -> ESeqType {
+    let starts_with = |p: &[u8]| s.len() >= p.len() && s[..p.len()].eq_ignore_ascii_case(p);
+    if starts_with(b"prot") {
+        ESeqType::eProtein
+    } else if starts_with(b"nucl") {
+        ESeqType::eNucleotide
+    } else {
+        // "guess" too
+        ESeqType::eUnknown
+    }
+}
+
+/// Deletes a BLAST database. Whether it had any files.
+pub fn delete_blast_db(dbpath: &string, seq_type: ESeqType) -> bool {
+    let mut num_files_removed = 0;
+    let (mut db_files, mut alias_files) = (Vec::new(), Vec::new());
+    let deleted = |fname: &string| log_post(eDiag_Info, &STR!("Deleted ", fname));
+
+    let is_protein = seq_type == ESeqType::eProtein;
+    let mut extn = Vec::new();
+    seq_db_get_file_extensions(is_protein, &mut extn, eBDB_Version4);
+
+    let mut lmdb_extn = Vec::new();
+    seq_db_get_lmdb_file_extensions(is_protein, &mut lmdb_extn);
+    for lmdb in &lmdb_extn {
+        let fname = STR!(dbpath, ".", lmdb);
+        if CFile::new(&fname).remove() {
+            deleted(&fname);
+            num_files_removed += 1;
+        } else {
+            let mut index = 0;
+            while CFile::new(&STR!(dbpath, format!(".{}{}.", index / 10, index % 10), lmdb)).remove() {
+                index += 1;
+            }
+        }
+    }
+
+    // ignore any errors from the invocation below
+    let _ = CSeqDB::find_volume_paths_of(dbpath, seq_type, &mut db_files, Some(&mut alias_files), true, true);
+    for f in &db_files {
+        for e in &extn {
+            let fname = STR!(f, ".", e);
+            if CFile::new(&fname).remove() {
+                deleted(&fname);
+                num_files_removed += 1;
+            }
+        }
+    }
+    for f in &alias_files {
+        if CFile::new(f).remove() {
+            deleted(f);
+            num_files_removed += 1;
+        }
+    }
+    num_files_removed != 0
 }

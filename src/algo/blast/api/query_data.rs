@@ -46,7 +46,7 @@ pub trait ILocalQueryData: Send + Sync {
             for i in 0..self.get_num_queries() {
                 match self.get_seq_length(i) {
                     Ok(len) => sum += len,
-                    Err(e) if e.class == "CBlastException" => {} // ignore errors if the length could not be retrieved
+                    Err(e) if e.is_a("CBlastException") => {} // ignore errors if the length could not be retrieved
                     Err(e) => return Err(e),
                 }
             }

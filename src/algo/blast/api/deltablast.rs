@@ -47,10 +47,19 @@ pub struct CDeltaBlast {
 }
 
 impl CDeltaBlast {
-    /// Constructor to compare a protein sequence query against a protein database. Missing arguments, which the original
-    /// checks for, can't be given.
-    pub fn new(query_factory: Arc<dyn IQueryFactory>, blastdb: Rc<CLocalDbAdapter>, domaindb: Rc<CLocalDbAdapter>, options: Arc<CDeltaBlastOptionsHandle>, rps_options: Option<Arc<CBlastRPSOptionsHandle>>) -> Self {
-        CDeltaBlast { base: CThreadable::default(), m_Queries: query_factory, m_Subject: blastdb, m_DomainDb: domaindb, m_Options: options, m_RpsOptions: rps_options, m_Pssm: vec![], m_DomainResults: None }
+    /// Constructor to compare a protein sequence query against a protein database
+    pub fn new(query_factory: Arc<dyn IQueryFactory>, blastdb: Rc<CLocalDbAdapter>, domaindb: Rc<CLocalDbAdapter>, options: Option<Arc<CDeltaBlastOptionsHandle>>, rps_options: Option<Arc<CBlastRPSOptionsHandle>>) -> Result<Self, CException> {
+        let options = Self::x_validate(options)?;
+        Ok(CDeltaBlast { base: CThreadable::default(), m_Queries: query_factory, m_Subject: blastdb, m_DomainDb: domaindb, m_Options: options, m_RpsOptions: rps_options, m_Pssm: vec![], m_DomainResults: None })
+    }
+
+    /// Perform sanity checks on input arguments; gives the options. (Queries, subject and domain database can't be
+    /// missing here.)
+    fn x_validate(options: Option<Arc<CDeltaBlastOptionsHandle>>) -> Result<Arc<CDeltaBlastOptionsHandle>, CException> {
+        let Some(options) = options else {
+            NCBI_THROW!(CBlastException, eInvalidArgument, "Missing options");
+        };
+        Ok(options)
     }
 
     pub fn set_number_of_threads(&mut self, nthreads: usize) {
@@ -114,14 +123,14 @@ impl CDeltaBlast {
             // The PSSM is kept with what the search sets in it
             let results = if self.m_Subject.is_blast_db() {
                 // Database search
-                let mut psiblast = CPsiBlast::from_pssm(pssm, self.m_Subject.clone(), &self.m_Options)?;
+                let mut psiblast = CPsiBlast::from_pssm(pssm, self.m_Subject.clone(), Some(&self.m_Options))?;
                 psiblast.set_number_of_threads(self.base.get_number_of_threads());
                 let results = psiblast.run()?;
                 self.m_Pssm.extend(psiblast.get_pssm().cloned());
                 results
             } else {
                 // Subject sequences
-                let mut psiblast = CPsiBl2Seq::from_pssm_adapter(pssm, self.m_Subject.clone(), &self.m_Options)?;
+                let mut psiblast = CPsiBl2Seq::from_pssm_adapter(pssm, self.m_Subject.clone(), Some(&self.m_Options))?;
                 let results = psiblast.run()?;
                 self.m_Pssm.extend(psiblast.get_pssm().cloned());
                 results

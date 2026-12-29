@@ -12,7 +12,7 @@ use super::object_manager::*;
 use super::objmgr_exception::CObjMgrException;
 use super::seq_id_sort::CSortedSeq_ids;
 use super::seq_map::*;
-use crate::NCBI_THROW;
+use crate::{NCBI_THROW, STR};
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::string;
 use crate::objects::seqloc::seq_id::e_YES;
@@ -145,11 +145,28 @@ impl CDataSource_ScopeInfo {
         let Some(loader) = &self.m_Loader else { return Ok(None) };
         // Try to load the sequence from the data source
         let Some(tse) = loader.get_records(idh)? else { return Ok(None) };
-        self.add_tse(&tse.entry, tse.chunks);
+        self.add_tse(&tse.entry, tse.chunks)?;
         Ok(find())
     }
 
-    fn add_tse(&self, entry: &Arc<CSeq_entry>, chunks: Vec<Arc<CChunk>>) -> Vec<Arc<CBioseq_Info>> {
+    /// `CTSE_Info::x_SetBioseqIds` of all sequences of an entry
+    fn x_check_ids(tse: &[*const CBioseq]) -> Result<(), CException> {
+        let mut m_Bioseqs = std::collections::BTreeMap::new();
+        for &seq in tse {
+            let info = unsafe { &*seq };
+            for id in &info.id {
+                if let Some(other) = m_Bioseqs.insert(seq_id_handle::CSeq_id_Handle::get_handle(id), info) {
+                    // No duplicate bioseqs in the same TSE
+                    let id_string = |info: &CBioseq| info.id.iter().map(|id| id.as_fasta_string()).collect::<Vec<_>>().join(&b" | "[..]);
+                    let msg = STR!("duplicate Bioseq id ", id.as_fasta_string(), " present in\n  seq1: ", id_string(other), "\n  seq2: ", id_string(info));
+                    NCBI_THROW!(CObjMgrException, eAddDataError, msg);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn add_tse(&self, entry: &Arc<CSeq_entry>, chunks: Vec<Arc<CChunk>>) -> Result<Vec<Arc<CBioseq_Info>>, CException> {
         fn collect(entry: &CSeq_entry, parents: &mut Vec<*const CBioseq_set>, out: &mut Vec<(*const CBioseq, Vec<*const CBioseq_set>)>) {
             match entry {
                 CSeq_entry::e_Seq(seq) => out.push((seq as *const CBioseq, parents.iter().rev().copied().collect())),
@@ -164,7 +181,8 @@ impl CDataSource_ScopeInfo {
         let mut found = vec![];
         collect(entry, &mut vec![], &mut found);
         let tse = Arc::new(found.iter().map(|x| x.0).collect::<Vec<_>>());
-        found.into_iter().map(|(seq, parents)| self.add_bioseq(CBioseq_Info::new(seq, parents, tse.clone(), entry.clone(), chunks.clone()))).collect()
+        Self::x_check_ids(&tse)?;
+        Ok(found.into_iter().map(|(seq, parents)| self.add_bioseq(CBioseq_Info::new(seq, parents, tse.clone(), entry.clone(), chunks.clone()))).collect())
     }
 
     fn add_bioseq(&self, info: CBioseq_Info) -> Arc<CBioseq_Info> {
@@ -344,9 +362,9 @@ impl CScope {
 
     /// Add seq_entry, default priority is higher than for defaults or loaders. Returns the handles of
     /// its sequences, in order.
-    pub fn add_top_level_seq_entry(&self, top_entry: &Arc<CSeq_entry>, priority: TPriority) -> Vec<CBioseq_Handle> {
-        let infos = self.x_get_static_ds(priority, false).add_tse(top_entry, vec![]);
-        infos.into_iter().map(|info| CBioseq_Handle::new(None, self.clone(), info)).collect()
+    pub fn add_top_level_seq_entry(&self, top_entry: &Arc<CSeq_entry>, priority: TPriority) -> Result<Vec<CBioseq_Handle>, CException> {
+        let infos = self.x_get_static_ds(priority, false).add_tse(top_entry, vec![])?;
+        Ok(infos.into_iter().map(|info| CBioseq_Handle::new(None, self.clone(), info)).collect())
     }
 
     /// `x_GetBioseq_Lock(bioseq, eMissing_Null)`: looks for the object, not for its ids
@@ -374,6 +392,7 @@ impl CScope {
         if self.x_has_bioseq(bioseq) {
             NCBI_THROW!(CObjMgrException, eAddDataError, "Bioseq already added to the scope");
         }
+        CDataSource_ScopeInfo::x_check_ids(&[&**bioseq])?;
         let info = self.x_get_static_ds(priority, is_const).add_bioseq(CBioseq_Info::new(&**bioseq, vec![], Arc::new(vec![&**bioseq]), bioseq.clone(), vec![]));
         info.m_Resolved.store(true, Relaxed);
         Ok(CBioseq_Handle::new(None, self.clone(), info))
@@ -445,16 +464,25 @@ impl CScope {
     }
 
     /// `x_GetBioseqHandlesSorted`: adds the handles of the ids to `ret`. The first data source that has a sequence
-    /// is taken, without looking for conflicts. (The original loads in the order of `CSeq_id_Handle::operator<`, which is
-    /// by number for GIs and general ids with a number, as here, and by address in memory for others.)
+    /// is taken, without looking for conflicts. The original loads in the order of `CSeq_id_Handle::operator<`, which is
+    /// by number for GIs and general ids with a number, with 0 at the end, and by address in memory for others. The order
+    /// matters for `BL_ORD_ID`: the loader for BLAST databases remembers a sequence by its number in the volume, too.
     fn x_get_bioseq_handles_sorted(&self, ids: &[CSeq_id], ret: &mut Vec<Option<CBioseq_Handle>>) -> Result<(), CException> {
         // Keep locks to prevent cleanup of the loaded TSEs.
         let mut match_map: Vec<Option<Arc<CBioseq_Info>>> = ids.iter().map(|id| self.x_seq_id_map(id)).collect();
         let resolved: Vec<bool> = match_map.iter().map(Option::is_some).collect();
         if resolved.contains(&false) {
             let srcs = self.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner());
+            // `m_Packed - 1`: 0 stands for what is not packed
+            let packed = |id: &CSeq_id| match id {
+                CSeq_id::e_Gi(gi) => (*gi as u64).wrapping_sub(1),
+                CSeq_id::e_General(CDbtag { tag: CObject_id::e_Id(id), .. }) => (*id as u64).wrapping_sub(1),
+                _ => u64::MAX,
+            };
             for it in srcs.leaves() {
-                for (id, found) in ids.iter().zip(&mut match_map).filter(|(_, found)| found.is_none()) {
+                let mut to_load: Vec<_> = ids.iter().zip(&mut match_map).filter(|(_, found)| found.is_none()).collect();
+                to_load.sort_by_key(|(id, _)| packed(id));
+                for (id, found) in to_load {
                     *found = it.best_resolve(id, x_any)?;
                 }
             }

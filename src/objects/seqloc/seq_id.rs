@@ -59,6 +59,9 @@ pub enum ELabelType {
 }
 pub use ELabelType::*;
 
+/// The default of `GetLabel`: type and content
+pub const eDefault: ELabelType = eBoth;
+
 /// Compare return values
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum E_SIC {
