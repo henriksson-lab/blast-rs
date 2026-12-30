@@ -3,8 +3,7 @@
 //! Left out, as no BLAST program describes such arguments: positional, opening and extra arguments, aliases,
 //! dependency groups, commands, CGI, the argument types IntId, IOFile, Directory, DataSize and DateTime, the flags for
 //! separators, multiple values, confidential values and invalid values, own error handlers, negated constraints,
-//! environment variables and display texts for defaults, and sorting of the help. The help in XML is left out also:
-//! only the masking programs can show it.
+//! environment variables and display texts for defaults, and sorting of the help.
 use super::ncbidiag::{eDiag_Warning, err_post_x};
 use super::ncbiexpt::CException;
 use super::ncbistr::NStr;

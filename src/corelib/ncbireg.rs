@@ -1,5 +1,6 @@
 //! corelib/ncbireg, env_reg: the configuration of an application, from the environment, its own file and `.ncbirc`, the files
-//! that these inherit from, and the one that `NCBI_CONFIG_OVERRIDES` names. See `metareg` for where the files are.
+//! that these inherit from, and the one that `NCBI_CONFIG_OVERRIDES` names; if that isn't valid, it is an error, where the original
+//! terminates, like a file that inherits from itself. See `metareg` for where the files are.
 //!
 //! Left out: writing, comments, reloading, and names that differ only in case.
 use super::ncbi_param::get_env;

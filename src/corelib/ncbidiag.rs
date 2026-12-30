@@ -1,6 +1,7 @@
 //! corelib/ncbidiag: messages to the user on stderr or in a log file, in the toolkit's default ("old") format.
 //!
-//! Left out: the "new" log format, traces, filters and limits.
+//! Left out: the "new" log format with its context (`NCBI_CONFIG__LOG__*`), traces, filters and limits, as they are for debugging and logs of
+//! NCBI's own services.
 use super::ncbiexpt::CException;
 use super::ncbithr::CThread;
 use super::ncbitime::CTime;

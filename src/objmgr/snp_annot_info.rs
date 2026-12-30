@@ -1,6 +1,6 @@
 //! objmgr/impl/snp_info, objmgr/snp_annot_info: variations in a compact table, instead of features.
 //!
-//! Left out: `Reset`, moving gis, statistics, and what the table is written to and read from the cache with.
+//! Left out: `Reset`, statistics, and what the table is written to and read from the cache with.
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::ncbiobj::deref;
 use crate::corelib::ncbistr::NStr;

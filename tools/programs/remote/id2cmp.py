@@ -82,6 +82,11 @@ def make_cases():
         r += [Case("blastp", f"-query {WORK}/db/pq.fa -subject @IN@ -outfmt 0", [x]), Case("tblastn", bn + " -outfmt 6", [x])]
     r += [Case("blastn", bn + " -outfmt 6", gap_n + ["NM_500001"]), Case("blastp", bp + " -outfmt 6", gap_p + ["NP_600001"])]
     r += [Case("makeblastdb", "-in @IN@ -dbtype prot -out @OUT@/x", ["NP_600001", "gi|600020"])]
+    # ids that match others without being equal
+    other = ["pdb|1ABC|A", "pdb|1abc|A", "1ABC_A", "1abcA", "pdb|1ABC|B", "pdb|1ABC|a", "pdb|1ABC", "1ABC", "pdb|2XYZ|AA", "2XYZ_AA", "pdb|2XYZ|C", "2xyz_C",
+             "gnl|Db|77", "gnl|DB|77", "gnl|Db|78", "gnl|db|A79b", "gnl|db|a79B", "gnl|db|077"] + [f"gi|{600030 + i}" for i in range(9)]
+    r += [Case("blastp", bp + " -outfmt 0", [x]) for x in other] + [Case("blastp", f"-query {WORK}/db/pq.fa -subject @IN@ -outfmt 7", [x]) for x in other]
+    r += [Case("blastp", bp + " -outfmt 6", x) for x in (other, other[::-1], ["pdb|1ABC|A", "gi|600030"], ["gi|600030", "pdb|1ABC|A"], ["gi|600031", "pdb|1ABC|B"], ["pdb|1ABC|B", "gi|600031"], ["gi|600037", "gnl|Db|78"])]
     # the default is to look in "nr" or "nt", here or at NCBI, first
     r += [Case("blastp", bp + " -outfmt 6", ["NP_600001", "gi|600020"], env={}), Case("blastp", bp + " -outfmt 6", ["NP_100003.1", "NP_600001"], env={"NCBI_CONFIG__BLAST__DATA_LOADERS": "blastdb,genbank", "NCBI_CONFIG__BLAST__BLASTDB_PROT_DATA_LOADER": P}),
           Case("blastp", bp + " -outfmt 6", ["NP_600001"], env={"NCBI_CONFIG__BLAST__DATA_LOADERS": "none"}), Case("blastp", bp + " -outfmt 6", ["NP_600001"], env={"NCBI_CONFIG__BLAST__DATA_LOADERS": "blastdb"})]

@@ -100,8 +100,15 @@ KINDS = dict(gb=4, emb=5, sp=7, ref=9, gi=11, tpg=15)
 
 
 def sid(id):
-    """"gi|1" or "ref|NM_1.1" as a Seq-id"""
-    kind, x = id.split("|")
+    """"gi|1", "ref|NM_1.1", "pdb|molecule|chain|release" or "gnl|database|tag" as a Seq-id"""
+    kind, x = id.split("|", 1)
+    if kind == "pdb":
+        mol, chain, rel = x.split("|")
+        date = member(1, seq([(0, integer(int(rel)))])) if rel.isdigit() else member(0, string(rel))
+        return member(14, seq([(0, string(mol)), (1, integer(ord(chain))) if len(chain) == 1 else (1, None), (2, date if rel else None), (3, string(chain) if chain else None)]))
+    if kind == "gnl":
+        db, tag = x.split("|")
+        return member(10, seq([(0, string(db)), (1, member(0, integer(int(tag[1:]))) if tag[0] == "#" else member(1, string(tag)))]))
     if kind == "gi":
         return member(11, integer(int(x)))
     acc, _, version = x.partition(".")
@@ -113,6 +120,13 @@ def keys(node):
     i, v = choice(node)
     if i == 11:
         return [str(number(v))]
+    if i == 14:
+        m = members(v)
+        return [m[0][1].decode().upper() + "|" + (m[3][1].decode() if 3 in m else chr(number(m[1])) if 1 in m else "")]
+    if i == 10:
+        m = members(v)
+        tag = choice(m[1])
+        return [m[0][1].decode().lower() + "|" + (str(number(tag[1])) if tag[0] == 0 else tag[1][1].decode())]
     if i in KINDS.values():
         m = members(v)
         acc = m[1][1].decode() if 1 in m else ""
@@ -188,7 +202,7 @@ class Server:
         for blob in blobs:
             for i, ids in enumerate(blob.ids):
                 for id in ids:
-                    x = id.split("|")[1]
+                    x = keys(parse(sid(id)))[0]
                     self.index.setdefault(x, []).append((blob, i))
                     if "." in x:
                         self.index.setdefault(x.split(".")[0], []).append((blob, i))
@@ -438,7 +452,13 @@ def ids_text(ids):
     for x in ids:
         kind, id = x.split("|", 1)
         if kind == "gnl":
-            r.append('general {{ db "{}", tag str "{}" }}'.format(*id.split("|")))
+            db, tag = id.split("|")
+            r.append(f'general {{ db "{db}", tag ' + (f"id {tag[1:]} }}" if tag[0] == "#" else f'str "{tag}" }}'))
+            continue
+        if kind == "pdb":
+            mol, chain, rel = id.split("|")
+            r.append(f'pdb {{ mol "{mol}"' + (f", chain {ord(chain)}" if len(chain) == 1 else "") + (f", rel std {{ year {rel} }}" if rel.isdigit() else f', rel str "{rel}"' if rel else "") +
+                     (f', chain-id "{chain}"' if chain else "") + " }")
             continue
         acc, _, v = id.strip("|").partition(".")
         r.append(f"gi {id}" if kind == "gi" else f'{names[kind]} {{ accession "{acc}", version {v} }}')
@@ -492,6 +512,11 @@ def blobs(work):
     simple("warned", 600017, prot[6], "aa")
     simple("badzip", 600018, prot[6], "aa", pack="gzip header")
     simple("badnlmzip", 600019, prot[6], "aa", pack="nlmzip bad")
+
+    # ids that match others without being equal
+    for i, x in enumerate(("pdb|1ABC|A|", "pdb|1ABC|B|1999", "pdb|1ABC|a|x", "pdb|1ABC||", "pdb|2XYZ|AA|", "pdb|2xyz|C|2001", "gnl|Db|77", "gnl|dB|#78", "gnl|db|A79b")):
+        ids = [x, f"gi|{600030 + i}"]
+        B[f"other id {i}"] = Blob([ids], [(len(prot[i]), 3, 9606)], entry("seq " + bioseq(ids, raw(prot[i], "aa"), [f'title "entry {i}"', hs])))
 
     # a gene with its product, without titles
     cds = nucl[4]

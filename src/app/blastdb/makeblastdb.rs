@@ -1,8 +1,7 @@
 //! app/blastdb/makeblastdb: command line tool to create BLAST databases.
 //!
-//! The options `-verbose` and `-limit_defline` of the original's debug version are left out. Titles of ASN.1 sequences
-//! that would be made from features are an error, see `objmgr/util/create_defline`. As in the original, only sequences of the
-//! first object of an ASN.1 file that has any are written.
+//! The options `-verbose` and `-limit_defline` of the original's debug version are left out. As in the original, only
+//! sequences of the first object of an ASN.1 file that has any are written.
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
 use crate::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParams};
 use crate::algo::blast::api::version::{blast_version_print, version_info_print};

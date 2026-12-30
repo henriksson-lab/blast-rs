@@ -1,6 +1,6 @@
 //! objtools/blast/blastdb_format/blastdb_dataextract: extracts data of sequences in BLAST databases.
 //!
-//! `CBlastDBExtractor` is left out: of the programs, only `blast_vdb_cmd` uses it.
+//! `CBlastDBExtractor` is left out: no program uses it.
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::ncbiobj::deref;
 use crate::corelib::ncbistr::NStr;

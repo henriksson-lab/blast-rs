@@ -1,7 +1,6 @@
 //! corelib/ncbiapp: the running application: its configuration, arguments and messages.
 //!
 //! Left out: the log of the application's start and stop, limits on memory and time, and `NCBI_CONFIG__LOG__*`.
-//! `NCBI_CONFIG_OVERRIDES` is read with the configuration: a file with errors gives an error, where the original crashes.
 use crate::corelib::ncbithr::CThread;
 use super::ncbi_param::get_env;
 use super::ncbiargs::{CArgDescriptions, CArgException, CArgHelpException, CArgs, THideStdArgs, s_ArgCfgFile, s_ArgDelimiter, s_ArgDryRun, s_ArgFullVersion, s_ArgFullVersionJson, s_ArgFullVersionXml, s_ArgLogFile, s_ArgVersion};
