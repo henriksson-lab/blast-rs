@@ -33,7 +33,7 @@ use EQueries::*;
 
 fn s_bioseq_entry(scope: &CScope, id: &CSeq_id) -> Result<CSeq_entry, CException> {
     let handle = scope.get_bioseq_handle(id)?;
-    Ok(CSeq_entry::e_Seq(deref(handle.as_ref())?.get_bioseq_core().clone()))
+    Ok(CSeq_entry::e_Seq(deref(handle.as_ref())?.get_bioseq_core().into_owned()))
 }
 
 /// The Bioseqs that contain the queries

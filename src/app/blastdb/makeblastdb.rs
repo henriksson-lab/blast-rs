@@ -238,7 +238,7 @@ impl IBioseqSource for CSeqEntrySource {
                 Some(bio) => break bio,
             }
         };
-        let mut bio = next.m_Handle.get_complete_bioseq().clone();
+        let mut bio = next.m_Handle.get_complete_bioseq()?.clone();
 
         // The flag fUseAutoDef of the original isn't used by its generator.
         let title = generate_defline(&next.m_Handle, 0)?;

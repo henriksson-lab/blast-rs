@@ -157,7 +157,7 @@ impl CBlastDbDataLoader {
             cached.register_ids(|id, oid| drop(ids.insert(id.as_fasta_string(), oid)))?;
         }
         let (entry, chunks) = cached.split_seq_data()?;
-        Ok(SLoadedTSE { entry: Arc::new(entry), chunks })
+        Ok(SLoadedTSE::Entry { entry: Arc::new(entry), chunks })
     }
 
     /// Gets the OID from m_Ids cache or the BLAST databases; -1 if it is not there
@@ -191,10 +191,10 @@ impl CDataLoader for CBlastDbDataLoader {
 
     /// Load TSE. A blob is the oid together with the id that was asked for, as the Bioseq has the
     /// deflines of this id.
-    fn get_records(&self, idh: &CSeq_id) -> Result<Option<SLoadedTSE>, CException> {
+    fn get_records(&self, idh: &CSeq_id) -> Result<Vec<SLoadedTSE>, CException> {
         match self.x_get_oid(idh)? {
-            -1 => Ok(None),
-            oid => self.x_load_data(idh, oid, kSequenceSliceSize).map(Some),
+            -1 => Ok(vec![]),
+            oid => Ok(vec![self.x_load_data(idh, oid, kSequenceSliceSize)?]),
         }
     }
 

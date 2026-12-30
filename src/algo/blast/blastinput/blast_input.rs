@@ -334,7 +334,7 @@ impl CBlastBioseqMaker {
             NCBI_THROW!(CInputException, eSeqIdNotFound, STR!("Sequence ID not found: '", id.as_fasta_string(), "'"));
         };
         if retrieve_seq_data {
-            return Ok(bh.get_complete_bioseq().clone());
+            return Ok(bh.get_complete_bioseq()?.clone());
         }
         let mut retval = CBioseq { id: vec![id.clone()], ..Default::default() };
         retval.inst.repr = CSeq_inst::eRepr_raw;

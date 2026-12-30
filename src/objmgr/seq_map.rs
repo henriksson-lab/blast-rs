@@ -5,6 +5,7 @@
 //!
 //! Segments point into the Bioseq or location they were made from, which `m_Owner` keeps alive. A map
 //! made from a location has its own copy of it.
+use super::tse_chunk_info::CTSE_Chunk_Info;
 use super::bioseq_info::*;
 use super::objmgr_exception::*;
 use super::scope::{CBioseq_Handle, CScope};
@@ -104,6 +105,8 @@ pub(super) enum ERefObject {
     Literal(*const CSeq_literal),
     Id(*const CSeq_id),
     Chunk(Arc<CChunk>),
+    /// Data in a part of the entry: the sequence that it is of
+    SplitChunk(Arc<CTSE_Chunk_Info>, *const CBioseq),
 }
 
 pub struct CSegment {
@@ -290,6 +293,39 @@ impl CSeqMap {
         Ok(ret)
     }
 
+    /// `SetRegionInChunk`: this part of the sequence is in a chunk
+    pub(super) fn set_region_in_chunk(&mut self, seq: &CBioseq, chunk: &Arc<CTSE_Chunk_Info>, mut pos: TSeqPos, mut length: TSeqPos) -> Result<(), CException> {
+        if length == kInvalidSeqPos {
+            length = self.m_SeqLength.load(Relaxed);
+        }
+        let Some(mut index) = self.x_find_segment(pos, None)? else {
+            NCBI_THROW!(CSeqMapException, eDataError, "SeqMap segment crosses split chunk boundary");
+        };
+        while length != 0 {
+            if index > self.x_get_last_end_segment_index() {
+                NCBI_THROW!(CSeqMapException, eInvalidIndex, "Invalid segment index");
+            }
+            // the positions before this one are known
+            self.x_get_segment_position(index, None)?;
+            let seg = &mut self.m_Segments[index];
+            let seg_length = seg.m_Length.load(Relaxed);
+            if seg.m_Position.load(Relaxed) != pos || seg_length > length {
+                NCBI_THROW!(CSeqMapException, eDataError, "SeqMap segment crosses split chunk boundary");
+            }
+            if seg.m_SegType != eSeqGap {
+                NCBI_THROW!(CSeqMapException, eDataError, "split chunk covers bad SeqMap segment");
+            }
+            if seg_length > 0 {
+                seg.m_SegType = eSeqData;
+                seg.m_RefObject = ERefObject::SplitChunk(chunk.clone(), seq);
+                pos += seg_length;
+                length -= seg_length;
+            }
+            index += 1;
+        }
+        Ok(())
+    }
+
     /// Number of segments, without the two ends
     pub fn get_segments_count(&self) -> usize {
         self.m_Segments.len() - 2
@@ -445,6 +481,9 @@ impl CSeqMap {
             match (&seg.m_RefObject, seg.m_SegType) {
                 (ERefObject::Data(data), eSeqData | eSeqGap) => return Ok(&**data),
                 (ERefObject::Chunk(chunk), eSeqData) => return (*Arc::as_ptr(chunk)).get(),
+                (ERefObject::SplitChunk(chunk, seq), eSeqData) => {
+                    return (*Arc::as_ptr(chunk)).x_get_seq_data(*seq, seg.m_Position.load(Relaxed), seg.m_Length.load(Relaxed));
+                }
                 (_, eSeqData) => NCBI_THROW!(CSeqMapException, eNullPointer, "null object pointer"),
                 (ERefObject::Literal(literal), eSeqGap) => {
                     if let Some(data) = &(**literal).seq_data {

@@ -19,7 +19,7 @@ use crate::objects::*;
 use crate::objmgr::annot_selector::SAnnotSelector;
 use crate::objmgr::bioseq_handle::CBioseq_Handle;
 use crate::objmgr::feat_ci::{CFeat_CI, CMappedFeat};
-use crate::objmgr::seqdesc_ci::seqdesc_ci;
+use crate::objmgr::seqdesc_ci::{seqdesc_ci, seqdesc_ci_first};
 use crate::util::range::TSeqRange;
 use std::rc::Rc;
 
@@ -36,7 +36,7 @@ fn s_contains(str: &[u8], what: &str) -> bool {
 
 /// The first source
 fn s_get_source(bh: &CBioseq_Handle) -> Result<Option<CBioSource>, CException> {
-    Ok(seqdesc_ci(bh, CSeqdesc_E_Choice::e_Source, 0)?.into_iter().find_map(|x| if let CSeqdesc::e_Source(x) = x { Some(x) } else { None }))
+    Ok(if let Some(CSeqdesc::e_Source(x)) = seqdesc_ci_first(bh, CSeqdesc_E_Choice::e_Source, 0)? { Some(x) } else { None })
 }
 
 fn s_get_molinfos(bh: &CBioseq_Handle) -> Result<Vec<CMolInfo>, CException> {
@@ -252,7 +252,7 @@ impl CAutoDef {
                         master = seq;
                     }
                 } else if seq.inst.repr == CSeq_inst::eRepr_raw {
-                    if std::ptr::eq(seq, bh.get_complete_bioseq()) {
+                    if std::ptr::eq(seq, bh.x_get_info().bioseq()) {
                         start = offset;
                         stop = offset.wrapping_add(length).wrapping_sub(1);
                     } else if let Some(seq) = bh.get_scope().x_get_handle_of(seq) {
@@ -511,7 +511,10 @@ impl CAutoDef {
         let list_all_features = self.m_Options.get_feature_list_type() == CAutoDefOptions::eListAllFeatures;
         if list_all_features {
             // CSeq_annot_CI: annotations of the sequence and of the sets around it
-            let annots = bh.get_complete_bioseq().annot.iter().flatten().chain(bh.x_get_info().parents().flat_map(|x| x.annot.iter().flatten()));
+            let mut annots = vec![];
+            for level in (0..).map_while(|i| bh.x_get_info().get_base_info(i)) {
+                annots.extend(level.get_annot()?);
+            }
             let mut num_genes_and_cdss = 0;
             for antx in annots {
                 if let CSeq_annot_C_Data::e_Ftable(ftable) = &antx.data {
@@ -547,7 +550,7 @@ impl CAutoDef {
     }
 
     fn get_keyword_prefix(bh: &CBioseq_Handle) -> Result<&'static str, CException> {
-        if let Some(CSeqdesc::e_Genbank(gb)) = seqdesc_ci(bh, CSeqdesc_E_Choice::e_Genbank, 0)?.first() {
+        if let Some(CSeqdesc::e_Genbank(gb)) = seqdesc_ci_first(bh, CSeqdesc_E_Choice::e_Genbank, 0)? {
             for it in gb.keywords.iter().flatten() {
                 if NStr::equal_nocase(it, b"TPA:inferential") {
                     return Ok("TPA_inf: ");

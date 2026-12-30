@@ -830,8 +830,8 @@ impl CBlastFormat {
             let dbname = if self.m_IsDbScan { STR!("User specified sequence set (Input: ", self.m_SubjectTag, ")") } else { self.m_DbName.clone() };
             let subject = if dbname.is_empty() { self.x_create_subject_bioseq()? } else { None };
             tabinfo.print_header(
-                &str_prog_version, deref(bhandle.as_ref())?.get_bioseq_core(), &dbname, &results.get_rid(), (itr_num != kNoIteration).then_some(itr_num),
-                aln_set.as_deref(), subject.as_ref().map(|bh| bh.get_bioseq_core()), false,
+                &str_prog_version, &deref(bhandle.as_ref())?.get_bioseq_core(), &dbname, &results.get_rid(), (itr_num != kNoIteration).then_some(itr_num),
+                aln_set.as_deref(), subject.as_ref().map(|bh| bh.get_bioseq_core()).as_deref(), false,
             )?;
         }
 
@@ -864,7 +864,7 @@ impl CBlastFormat {
     }
 
     fn x_acknowledge_blast_query(&self, bhandle: &CBioseq_Handle, results: &CSearchResults) -> Result<(), CException> {
-        CAlignFormatUtil::acknowledge_blast_query(bhandle.get_bioseq_core(), Self::kFormatLineLength, &self.m_Outfile, self.m_BelieveQuery, self.m_IsHTML, false, &results.get_rid())
+        CAlignFormatUtil::acknowledge_blast_query(&bhandle.get_bioseq_core(), Self::kFormatLineLength, &self.m_Outfile, self.m_BelieveQuery, self.m_IsHTML, false, &results.get_rid())
     }
 
     fn x_print_tax_report_caption(&self) {
@@ -1059,7 +1059,7 @@ impl CBlastFormat {
             // FIXME: this might be configurable in the future
             let kBelieveSubject = false;
             let subject = self.x_create_subject_bioseq()?;
-            CAlignFormatUtil::acknowledge_blast_subject(deref(subject.as_ref())?.get_bioseq_core(), Self::kFormatLineLength, &self.m_Outfile, kBelieveSubject, self.m_IsHTML, false)?;
+            CAlignFormatUtil::acknowledge_blast_subject(&deref(subject.as_ref())?.get_bioseq_core(), Self::kFormatLineLength, &self.m_Outfile, kBelieveSubject, self.m_IsHTML, false)?;
         }
 
         // quit early if there are no hits
@@ -1123,6 +1123,7 @@ impl CBlastFormat {
         let str_prog_version = STR!("IG", self.m_Program);
         let subject = self.x_create_subject_bioseq()?;
         let subject = subject.as_ref().map(|bh| bh.get_bioseq_core());
+        let subject = subject.as_deref();
 
         if self.m_IsHTML {
             self.x_out("<html><body><pre>\n");
@@ -1136,14 +1137,14 @@ impl CBlastFormat {
             if fill_clone_info {
                 s_set_clone_info(&tabinfo, bhandle, clone_info)?;
             }
-            tabinfo.print_ig_header(ig_opts, &str_prog_version, bhandle.get_bioseq_core(), &self.m_DbName, &ig_opts.m_DomainSystem, &results.get_rid(), None, Some(aln_set), subject)?;
+            tabinfo.print_ig_header(ig_opts, &str_prog_version, &bhandle.get_bioseq_core(), &self.m_DbName, &ig_opts.m_DomainSystem, &results.get_rid(), None, Some(aln_set), subject)?;
 
             for (j, itr) in aln_set.iter().enumerate() {
                 tabinfo.set_ig_fields(itr, &self.m_Scope, chain_type(j + 1)?, &annots.m_ChainTypeToShow, Some(&self.m_ScoringMatrix))?;
                 tabinfo.print_ig()?;
             }
         } else {
-            tabinfo.print_ig_header(ig_opts, &str_prog_version, bhandle.get_bioseq_core(), &self.m_DbName, &ig_opts.m_DomainSystem, &results.get_rid(), None, None, subject)?;
+            tabinfo.print_ig_header(ig_opts, &str_prog_version, &bhandle.get_bioseq_core(), &self.m_DbName, &ig_opts.m_DomainSystem, &results.get_rid(), None, None, subject)?;
         }
         if self.m_IsHTML {
             self.x_out("\n</pre></body></html>\n");

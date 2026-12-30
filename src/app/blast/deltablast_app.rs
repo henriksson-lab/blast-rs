@@ -72,7 +72,7 @@ fn s_add_seq_title_to_pssm(pssm: &mut CPssmWithParameters, query_batch: &CBlastQ
     let query_id = deref(query_batch.get_blast_search_query(0).get_query_id())?;
 
     let bhandle = deref(scope.get_bioseq_handle(query_id)?)?;
-    let scope_bioseq = bhandle.get_complete_bioseq();
+    let scope_bioseq = bhandle.get_complete_bioseq()?;
 
     if let Some(descr) = &scope_bioseq.descr {
         let CSeq_entry::e_Seq(pssm_bioseq) = deref(pssm.pssm.query.as_mut())? else { return deref(None) };
@@ -92,7 +92,7 @@ fn s_add_seq_data_to_pssm(pssm: &mut CPssmWithParameters, query_batch: &CBlastQu
     }
 
     let bhandle = deref(scope.get_bioseq_handle(query_id)?)?;
-    let scope_bioseq = bhandle.get_complete_bioseq();
+    let scope_bioseq = bhandle.get_complete_bioseq()?;
 
     // set sequence data only if query bioseq has them and pssm does not
     if scope_bioseq.inst.seq_data.is_some() && seq.inst.seq_data.is_none() {

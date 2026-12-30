@@ -404,7 +404,7 @@ fn s_get_segs_scores(aln: &CSeq_align) -> Result<Option<&[CScore]>, CException> 
 /// `ExtractBlastDefline(handle)`: empty if there is none
 pub fn extract_blast_deflines(handle: &CBioseq_Handle) -> Result<Vec<CBlast_def_line>, CException> {
     let descr = if handle.is_set_descr() { Some(handle.get_descr()?) } else { None };
-    Ok(extract_blast_defline(descr)?.map(|set| set.0).unwrap_or_default())
+    Ok(extract_blast_defline(descr.as_deref())?.map(|set| set.0).unwrap_or_default())
 }
 
 /// The id with the best (lowest) `WorstRank`

@@ -165,7 +165,7 @@ impl CMasterSeqSegments {
         ret.x_add_segments(&master.get_seq_map()?)?;
         for idx in 0..ret.m_SegSet.len() {
             let h = ret.m_SegSet[idx].0.clone();
-            if let Some(seg) = master.find_matching_bioseq(h.get_seq_id()) {
+            if let Some(seg) = master.find_matching_bioseq(h.get_seq_id())? {
                 for id in &seg.id {
                     ret.m_Id2Seg.insert(CSeq_id_Handle::get_handle(id), idx);
                 }

@@ -1,4 +1,5 @@
 //! objmgr/feat_ci, mapped_feat: iterates over features on a sequence or a location.
+use super::tse_info::CAnnotObject_Info;
 use super::annot_collector::*;
 use super::annot_selector::SAnnotSelector;
 use super::bioseq_handle::CBioseq_Handle;
@@ -23,8 +24,8 @@ impl PartialEq for CMappedFeat {
 }
 
 impl CMappedFeat {
-    /// A feature of an entry that was not mapped, by its number in the index
-    pub fn from_index(tse: &Arc<CTSE_Info>, info: usize) -> Self {
+    /// A feature of this entry that was not mapped
+    pub fn from_index(tse: &Arc<CTSE_Info>, info: &CAnnotObject_Info) -> Self {
         CMappedFeat(CAnnotObject_Ref::new(tse, info))
     }
 

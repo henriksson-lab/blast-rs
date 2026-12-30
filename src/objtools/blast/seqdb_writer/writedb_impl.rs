@@ -350,7 +350,7 @@ impl CWriteDB_Impl {
     /// Add a sequence as a CBioseq_Handle.
     pub fn add_sequence_handle(&mut self, bsh: &CBioseq_Handle) -> Result<(), CException> {
         let sv = CSeqVector::from_handle(bsh, eCoding_NotSet, eNa_strand_unknown)?;
-        self.add_sequence_vector(&Arc::new(bsh.get_complete_bioseq().clone()), sv)
+        self.add_sequence_vector(&Arc::new(bsh.get_complete_bioseq()?.clone()), sv)
     }
 
     /// Close the database.

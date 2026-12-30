@@ -1,11 +1,13 @@
 //! objmgr/impl/bioseq_info: a Bioseq in a scope, with the sets around it and the other sequences of
 //! its top level entry (`CTSE_Info`).
+use super::bioseq_base_info::{CBaseInfo_Ref, EBaseObject, s_desc_mask};
 use super::objmgr_exception::CObjMgrException;
 use super::seq_map::*;
 use super::tse_info::CTSE_Info;
 use crate::NCBI_THROW;
 use crate::corelib::ncbiexpt::CException;
 use crate::objects::*;
+use std::borrow::Cow;
 use std::sync::atomic::{AtomicBool, Ordering::Release};
 use std::sync::{Arc, OnceLock};
 
@@ -37,6 +39,9 @@ pub struct CBioseq_Info {
     m_SeqMap: OnceLock<Arc<CSeqMap>>,
     /// `HasResolvedBioseq`: a handle was made for it
     pub(super) m_Resolved: AtomicBool,
+    /// Entries with annotations of this sequence that the loader has
+    pub(super) m_BioseqAnnotRef_Info: OnceLock<Vec<Arc<CTSE_Info>>>,
+    m_Complete: OnceLock<Box<CBioseq>>,
 }
 
 // The pointers are into the owner of m_TSE, which nobody changes.
@@ -53,6 +58,8 @@ impl CBioseq_Info {
             m_Chunks: chunks,
             m_SeqMap: OnceLock::new(),
             m_Resolved: AtomicBool::new(false),
+            m_BioseqAnnotRef_Info: OnceLock::new(),
+            m_Complete: OnceLock::new(),
         }
     }
 
@@ -64,10 +71,91 @@ impl CBioseq_Info {
         self.m_Parents.iter().map(|x| unsafe { &**x })
     }
 
+    /// The descriptions and annotations of the sequence itself (level 0), or of the sets around it
+    pub(super) fn get_base_info(&self, level: usize) -> Option<CBaseInfo_Ref<'_>> {
+        let object = match level {
+            0 => EBaseObject::Seq(self.m_Bioseq),
+            _ => EBaseObject::Set(*self.m_Parents.get(level - 1)?),
+        };
+        Some(CBaseInfo_Ref::new(&self.m_TSE, object))
+    }
+
+    pub(super) fn x_get_base_info(&self) -> CBaseInfo_Ref<'_> {
+        CBaseInfo_Ref::new(&self.m_TSE, EBaseObject::Seq(self.m_Bioseq))
+    }
+
+    /// `GetTaxId` of the first source, or else of the first organism; 0 if there is none
+    pub(super) fn get_tax_id(&self) -> Result<TTaxId, CException> {
+        for choice in [CSeqdesc_E_Choice::e_Source, CSeqdesc_E_Choice::e_Org] {
+            for level in (0..).map_while(|i| self.get_base_info(i)) {
+                if let Some(desc) = level.x_get_first_desc(s_desc_mask(choice))?.and_then(|i| level.x_get_desc(i)) {
+                    return Ok(match desc {
+                        CSeqdesc::e_Source(src) => src.org.get_tax_id(),
+                        CSeqdesc::e_Org(org) => org.get_tax_id(),
+                        _ => 0,
+                    });
+                }
+            }
+        }
+        Ok(0)
+    }
+
+    /// `GetCompleteBioseq`
+    pub(super) fn get_complete_bioseq(&self) -> Result<&CBioseq, CException> {
+        let info = self.x_get_base_info();
+        let Some(base) = info.x_get_base() else { return Ok(self.bioseq()) };
+        if self.m_Complete.get().is_none() {
+            let mut seq = info.x_make_complete_bioseq(base, self.bioseq())?;
+            self.x_set_seq_data(&mut seq, base)?;
+            let _ = self.m_Complete.set(Box::new(seq));
+        }
+        Ok(self.m_Complete.get().unwrap())
+    }
+
+    /// `GetBioseqCore`: with the descriptions and annotations that are loaded
+    pub(super) fn get_bioseq_core(&self) -> Cow<'_, CBioseq> {
+        match self.x_get_base_info().x_get_base() {
+            None => Cow::Borrowed(self.bioseq()),
+            Some(base) => Cow::Owned(base.x_make_bioseq_core(self.bioseq())),
+        }
+    }
+
+    /// Puts the data of chunks where the original has them: in the instance, or in the literals of a delta sequence
+    fn x_set_seq_data(&self, seq: &mut CBioseq, base: &super::bioseq_base_info::CBioseq_Base_Info) -> Result<(), CException> {
+        for (chunk, start, length) in base.x_get_seq_data() {
+            let end = if length == kInvalidSeqPos { kInvalidSeqPos } else { start + length };
+            match &mut seq.inst.ext {
+                Some(CSeq_ext::e_Delta(delta)) => {
+                    let mut pos: TSeqPos = 0;
+                    for it in &mut delta.0 {
+                        let len = match it {
+                            CDelta_seq::e_Loc(loc) => self.x_calc_bioseq_length_loc(loc)?,
+                            CDelta_seq::e_Literal(literal) => {
+                                if pos >= start && pos < end && literal.length != 0 && literal.seq_data.is_none() {
+                                    literal.seq_data = Some(chunk.x_get_seq_data(self.m_Bioseq, pos, literal.length)?.clone());
+                                }
+                                literal.length
+                            }
+                            _ => 0,
+                        };
+                        pos = pos.wrapping_add(len);
+                    }
+                }
+                _ => seq.inst.seq_data = Some(chunk.x_get_seq_data(self.m_Bioseq, start, self.get_bioseq_length()?)?.clone()),
+            }
+        }
+        Ok(())
+    }
+
     /// `GetFeatureFetchPolicy`
-    pub(super) fn get_feature_fetch_policy(&self) -> EFeatureFetchPolicy {
-        for desc in self.bioseq().descr.iter().flat_map(|x| &x.0) {
-            let CSeqdesc::e_User(user) = desc else { continue };
+    pub(super) fn get_feature_fetch_policy(&self) -> Result<EFeatureFetchPolicy, CException> {
+        let info = self.x_get_base_info();
+        let user_mask = s_desc_mask(CSeqdesc_E_Choice::e_User);
+        let mut it = info.x_get_first_desc(user_mask)?;
+        while let Some(index) = it {
+            let desc = info.x_get_desc(index);
+            it = info.x_get_next_desc(index, user_mask)?;
+            let Some(CSeqdesc::e_User(user)) = desc else { continue };
             if !matches!(&user.type_, CObject_id::e_Str(s) if s == b"FeatureFetchPolicy") {
                 continue;
             }
@@ -75,15 +163,15 @@ impl CBioseq_Info {
                 if let (CObject_id::e_Str(label), CUser_field_C_Data::e_Str(str)) = (&field.label, &field.data)
                     && label == b"Policy"
                 {
-                    return match str.as_slice() {
+                    return Ok(match str.as_slice() {
                         b"OnlyNearFeatures" => eFeatureFetchPolicy_only_near,
                         b"AllowFarFeatures" => eFeatureFetchPolicy_allow_far,
                         _ => eFeatureFetchPolicy_default,
-                    };
+                    });
                 }
             }
         }
-        eFeatureFetchPolicy_default
+        Ok(eFeatureFetchPolicy_default)
     }
 
     /// `GetSequenceClass`
@@ -103,11 +191,16 @@ impl CBioseq_Info {
         if let Some(map) = self.m_SeqMap.get() {
             return Ok(map.clone());
         }
-        let map = CSeqMap::create_seq_map_for_bioseq(self.bioseq(), self.m_TSE.m_Owner.clone(), self.m_Chunks.clone())?;
+        let mut map = CSeqMap::create_seq_map_for_bioseq(self.bioseq(), self.m_TSE.get_owner(), self.m_Chunks.clone())?;
+        if let Some(base) = self.x_get_base_info().x_get_base() {
+            for (chunk, pos, length) in base.x_get_seq_data() {
+                map.set_region_in_chunk(self.bioseq(), &chunk, pos, length)?;
+            }
+        }
         // CSeqMap::x_ResolveSegmentLength first looks in the sequence's own entry.
         for seg in &map.m_Segments {
             if seg.m_SegType == eSeqRef && seg.length() == kInvalidSeqPos {
-                if let Some(seq) = self.find_matching_bioseq(map.x_get_ref_seqid(seg)?) {
+                if let Some(seq) = self.find_matching_bioseq(map.x_get_ref_seqid(seg)?)? {
                     if let Ok(length) = self.x_get_length_of(seq) {
                         seg.m_Length.store(length, Release);
                     }
@@ -123,7 +216,7 @@ impl CBioseq_Info {
     }
 
     /// `CTSE_Info::FindMatchingBioseq`
-    pub(super) fn find_matching_bioseq(&self, id: &CSeq_id) -> Option<&CBioseq> {
+    pub(super) fn find_matching_bioseq(&self, id: &CSeq_id) -> Result<Option<&CBioseq>, CException> {
         self.m_TSE.find_matching_bioseq(id)
     }
 
@@ -172,7 +265,7 @@ impl CBioseq_Info {
         };
         Ok(match seq_loc {
             CSeq_loc::e_not_set | CSeq_loc::e_Null(_) | CSeq_loc::e_Empty(_) => 0,
-            CSeq_loc::e_Whole(whole) => match self.find_matching_bioseq(whole) {
+            CSeq_loc::e_Whole(whole) => match self.find_matching_bioseq(whole)? {
                 Some(seq) => self.x_get_length_of(seq)?,
                 None => NCBI_THROW!(CObjMgrException, eOtherError, "CBioseq_Info::x_CalcBioseqLength: failed: external whole reference"),
             },

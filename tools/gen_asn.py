@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cmodel import ident, ROOT
 SRC = f'{ROOT}/reference/src/ncbi-blast-2.17.0+-src/c++/src/objects'
 MODULES = ['general', 'biblio', 'medline', 'pub', 'seqloc', 'seqcode', 'seqfeat', 'seqblock', 'seqres', 'seqtable', 'seqalign',
-           'seq', 'seqset', 'blastdb', 'scoremat', 'blast', 'blastxml']
+           'seq', 'seqset', 'blastdb', 'scoremat', 'blast', 'blastxml', 'seqsplit', 'id2']
 # Specifications in a C++ namespace of their own, whose names occur elsewhere too.
 NAMESPACES = ['blastxml2']
 CXX = {'TSeqPos': 'TSeqPos', 'TSignedSeqPos': 'TSignedSeqPos', 'ncbi::TGi': 'TGi', 'ncbi::TTaxId': 'TTaxId', 'ncbi::TIntId': 'TIntId',
@@ -134,7 +134,10 @@ class Emit:
     def __init__(self, m): self.m, self.out, self.nested = m, [], set()
 
     def cxx(self, top, path):
-        return defs[self.m].get((top, '.'.join(path + ['_type'])) if path else (top, '_type'))
+        k = '.'.join(path + ['_type'])
+        d = defs[self.m]
+        # datatool doesn't mind the case of the names of sections (seqsplit.def)
+        return d.get((top, k)) or next((v for (sec, x), v in d.items() if x == k and sec.lower() == top.lower()), None)
 
     @staticmethod
     def element_types(t):

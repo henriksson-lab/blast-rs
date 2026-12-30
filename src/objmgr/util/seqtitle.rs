@@ -11,7 +11,7 @@ use crate::corelib::{NPOS, string};
 use crate::objects::*;
 use crate::objmgr::bioseq_handle::CBioseq_Handle;
 use crate::objmgr::objmgr_exception::CObjMgrException;
-use crate::objmgr::seqdesc_ci::seqdesc_ci;
+use crate::objmgr::seqdesc_ci::{CSeqdesc_CI, seqdesc_ci, seqdesc_ci_first};
 
 const fON_with_plasmid: i32 = 0x1;
 const fON_virus: i32 = 0x2;
@@ -98,14 +98,14 @@ pub fn get_title(hnd: &CBioseq_Handle) -> Result<string, CException> {
     }
 
     if htg_tech || third_party {
-        let gb = seqdesc_ci(hnd, CSeqdesc_E_Choice::e_Genbank, 0)?;
-        let embl = seqdesc_ci(hnd, CSeqdesc_E_Choice::e_Embl, 0)?;
-        let mut keywords = match gb.first() {
+        let gb = seqdesc_ci_first(hnd, CSeqdesc_E_Choice::e_Genbank, 0)?;
+        let embl = seqdesc_ci_first(hnd, CSeqdesc_E_Choice::e_Embl, 0)?;
+        let mut keywords = match &gb {
             Some(CSeqdesc::e_Genbank(gb)) => gb.keywords.as_ref(),
             _ => None,
         };
         if keywords.is_none()
-            && let Some(CSeqdesc::e_Embl(embl)) = embl.first()
+            && let Some(CSeqdesc::e_Embl(embl)) = &embl
         {
             keywords = embl.keywords.as_ref();
         }
@@ -128,7 +128,7 @@ pub fn get_title(hnd: &CBioseq_Handle) -> Result<string, CException> {
     let mut title = string::new();
     if !reconstruct {
         let search_depth = if hnd.is_protein() && pdb_id.is_none() { 1 } else { 0 };
-        if let Some(CSeqdesc::e_Title(t)) = seqdesc_ci(hnd, CSeqdesc_E_Choice::e_Title, search_depth)?.into_iter().next() {
+        if let Some(CSeqdesc::e_Title(t)) = seqdesc_ci_first(hnd, CSeqdesc_E_Choice::e_Title, search_depth)? {
             title = t;
         }
     }
@@ -162,7 +162,8 @@ pub fn get_title(hnd: &CBioseq_Handle) -> Result<string, CException> {
     if title.is_empty()
         && let Some(pdb_id) = pdb_id
     {
-        for it in seqdesc_ci(hnd, CSeqdesc_E_Choice::e_Pdb, 0)? {
+        let mut pdb_it = CSeqdesc_CI::new(hnd, CSeqdesc_E_Choice::e_Pdb, 0)?;
+        while let Some(it) = pdb_it.next()? {
             let CSeqdesc::e_Pdb(pdb) = &it else { continue };
             if let Some(compound) = pdb.compound.first() {
                 let chain = pdb_id.get_chain() as u8;

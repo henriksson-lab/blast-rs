@@ -73,7 +73,7 @@ fn s_get_query_bioseq(query: &CBlastQueryVector, scope: &CScope, pssm: Option<&C
     // FIXME: this won't work for concatenated queries
     if let Some(id) = query.get_query_seq_loc(0).get_id() {
         let bh = deref(scope.get_bioseq_handle(id)?)?;
-        return Ok(Some(Arc::new(bh.get_bioseq_core().clone())));
+        return Ok(Some(Arc::new(bh.get_bioseq_core().into_owned())));
     }
     Ok(None)
 }

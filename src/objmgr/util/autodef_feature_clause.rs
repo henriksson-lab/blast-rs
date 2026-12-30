@@ -45,7 +45,7 @@ static mobile_element_keywords: [&str; 11] =
 
 /// An interval of the whole sequence
 pub(super) fn s_whole_sequence(bh: &CBioseq_Handle) -> Result<CSeq_loc, CException> {
-    let id = deref(find_best_choice(bh.get_bioseq_core().id.as_slice(), |id| id.best_rank_score()))?;
+    let id = deref(find_best_choice(bh.get_ids(), |id| id.best_rank_score()))?;
     let length = crate::serial::CUnassignedMember::get(&bh.get_inst().length, "CSeq_inst::GetLength()", "NCBI-Sequence::Seq-inst.length")?;
     Ok(CSeq_loc::e_Int(CSeq_interval { id: id.clone(), from: 0, to: length.wrapping_sub(1), ..Default::default() }))
 }

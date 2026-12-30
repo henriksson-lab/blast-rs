@@ -24,7 +24,7 @@ pub fn id_to_string(bsh: &CBioseq_Handle, parsed_id: bool) -> Result<string, CEx
     let mut oss = STR!(">");
 
     if parsed_id {
-        oss.extend(CSeq_id::get_string_descr(bsh.get_complete_bioseq(), eFormat_FastA));
+        oss.extend(CSeq_id::get_string_descr(bsh.get_complete_bioseq()?, eFormat_FastA));
         oss.push(b' ');
     }
 

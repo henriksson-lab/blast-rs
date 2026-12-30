@@ -12,7 +12,7 @@ use crate::objmgr::seq_vector::CSeqVector;
 use crate::corelib::ncbistr::find_str;
 use crate::corelib::{NPOS, string};
 use crate::objects::seqfeat::{CGen_code_table, CTrans_table};
-use crate::objmgr::seqdesc_ci::seqdesc_ci;
+use crate::objmgr::seqdesc_ci::CSeqdesc_CI;
 use crate::objmgr::tse_info::eFeatId_id;
 use super::seq_loc_util::*;
 use crate::objects::seq_id_handle::CSeq_id_Handle;
@@ -28,15 +28,11 @@ const kInvalidSeqPos: TSeqPos = TSeqPos::MAX;
 
 /// return the tax-id associated with a given sequence: of the first source or organism; 0 if there is none
 pub fn get_tax_id(handle: &CBioseq_Handle) -> Result<TTaxId, CException> {
-    let descriptions = seqdesc_ci(handle, CSeqdesc_E_Choice::e_not_set, 0)?;
-    Ok(descriptions
-        .iter()
-        .find_map(|desc| match desc {
-            CSeqdesc::e_Source(src) => Some(src.org.get_tax_id()),
-            CSeqdesc::e_Org(org) => Some(org.get_tax_id()),
-            _ => None,
-        })
-        .unwrap_or(0))
+    Ok(match CSeqdesc_CI::with_choices(handle, &[CSeqdesc_E_Choice::e_Source, CSeqdesc_E_Choice::e_Org])?.next()? {
+        Some(CSeqdesc::e_Source(src)) => src.org.get_tax_id(),
+        Some(CSeqdesc::e_Org(org)) => org.get_tax_id(),
+        _ => 0,
+    })
 }
 
 /// `GetId(handle, eGetId_Best)`: return the "best" id of a sequence, by `CSeq_id::Score`
@@ -462,13 +458,21 @@ pub fn get_parent_for_part(part: &CBioseq_Handle) -> Option<CBioseq_Handle> {
 pub fn get_bioseq_from_seq_loc(loc: &CSeq_loc, scope: &CScope) -> Option<CBioseq_Handle> {
     let get = || -> Result<Option<CBioseq_Handle>, CException> {
         if is_one_bioseq(loc, Some(scope))? {
-            return Ok(scope.get_loaded_bioseq_handle(get_id(loc, Some(scope))?));
+            return scope.get_loaded_bioseq_handle(get_id(loc, Some(scope))?);
         }
         // assuming location is annotated on parts of a segmented bioseq; check only the first part
         let it = CSeq_loc_CI::new(loc, eEmpty_Skip, eOrder_Positional)?.m_Ranges;
-        let part = it.first().and_then(|x| scope.get_loaded_bioseq_handle(x.m_Id));
+        let part = it.first().map_or(Ok(None), |x| scope.get_loaded_bioseq_handle(x.m_Id))?;
+        if let Some(part) = part.and_then(|part| get_parent_for_part(&part)) {
+            return Ok(Some(part));
+        }
         // if multiple intervals and not parts, look for the first loaded bioseq
-        Ok(part.and_then(|part| get_parent_for_part(&part)).or_else(|| it.iter().find_map(|x| scope.get_loaded_bioseq_handle(x.m_Id))))
+        for x in &it {
+            if let Some(bh) = scope.get_loaded_bioseq_handle(x.m_Id)? {
+                return Ok(Some(bh));
+            }
+        }
+        Ok(None)
     };
     get().unwrap_or_default()
 }
@@ -479,9 +483,8 @@ fn s_is_id_of(p_id: &CSeq_id, ids: &[CSeq_id]) -> bool {
 }
 
 pub fn get_local_gene_by_locus(locus: &[u8], use_tag: bool, bsh: &CBioseq_Handle) -> Result<Option<CSeq_feat>, CException> {
-    let index = bsh.get_tse_info().get_annot_index()?;
-    for p in index.x_get_features_by_locus(locus, use_tag, None) {
-        let feat = index.m_Infos[p].get_feat();
+    for p in bsh.get_tse_info().x_get_features_by_locus(locus, use_tag, None)? {
+        let feat = p.get_feat();
         // GetLocationId()
         if feat.location.get_id().is_some_and(|p_id| s_is_id_of(p_id, bsh.get_ids())) {
             return Ok(Some(feat.clone()));
@@ -513,10 +516,9 @@ pub fn get_gene_for_feature(feat: &CSeq_feat, scope: &CScope) -> Result<Option<C
             if let Some(CFeat_id::e_Local(feat_id)) = &xit.id
                 && (xit.data.is_none() || gene.is_some())
             {
-                let index = bsh.get_tse_info().get_annot_index()?;
-                let far_feats = index.x_get_features_by_id(CSeqFeatData_E_Choice::e_Gene, CSeqFeatData::eSubtype_gene, feat_id, eFeatId_id, None);
+                let far_feats = bsh.get_tse_info().x_get_features_by_id(CSeqFeatData_E_Choice::e_Gene, CSeqFeatData::eSubtype_gene, feat_id, eFeatId_id, None)?;
                 if let Some(front) = far_feats.first() {
-                    return Ok(Some(index.m_Infos[*front].get_feat().clone()));
+                    return Ok(Some(front.get_feat().clone()));
                 }
                 // if xref claims to point to gene feature but gene feature does not exist, return NULL
                 if gene.is_some() {

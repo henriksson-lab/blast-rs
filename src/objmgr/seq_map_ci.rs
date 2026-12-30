@@ -345,7 +345,7 @@ impl CSeqMap_CI {
     fn x_get_bioseq(&self, seq_id: &CSeq_id) -> Result<Option<CBioseq_Handle>, CException> {
         if let (Some(tse), Some(scope)) = (&self.m_Selector.m_LimitTSE, &self.m_Scope) {
             // Check TSE limit
-            return Ok(scope.get_bioseq_handle_from_tse(seq_id, tse));
+            return scope.get_bioseq_handle_from_tse(seq_id, tse);
         }
         let Some(scope) = &self.m_Scope else {
             NCBI_THROW!(CSeqMapException, eNullPointer, STR!("Cannot resolve ", seq_id.as_fasta_string(), ": null scope pointer"));
@@ -371,7 +371,7 @@ impl CSeqMap_CI {
         let Some(bh) = self.x_get_bioseq(seq_id)? else {
             return Ok(false);
         };
-        if self.m_Selector.m_Flags & CSeqMap::fByFeaturePolicy != 0 && bh.x_get_info().get_feature_fetch_policy() == eFeatureFetchPolicy_only_near {
+        if self.m_Selector.m_Flags & CSeqMap::fByFeaturePolicy != 0 && bh.x_get_info().get_feature_fetch_policy()? == eFeatureFetchPolicy_only_near {
             return Ok(false);
         }
         let depth = self.m_Stack.len();
@@ -506,7 +506,7 @@ impl CSeqMap_CI {
         Ok(self.m_Selector.can_resolve()
             && match (&self.m_Selector.m_LimitTSE, &self.m_Scope) {
                 // x_RefTSEMatch
-                (Some(tse), Some(scope)) => scope.get_bioseq_handle_from_tse(self.x_get_segment_info().m_SeqMap.x_get_ref_seqid(seg)?, tse).is_some(),
+                (Some(tse), Some(scope)) => scope.get_bioseq_handle_from_tse(self.x_get_segment_info().m_SeqMap.x_get_ref_seqid(seg)?, tse)?.is_some(),
                 _ => true,
             })
     }
@@ -533,7 +533,7 @@ impl CSeqMap_CI {
                     let seq_map = &self.x_get_segment_info().m_SeqMap;
                     if seq_map.m_SequenceClass != eSequenceClass_none
                         && let Some(bh) = self.x_get_bioseq(seq_map.x_get_ref_seqid(seg)?)?
-                        && seq_map.m_SequenceClass != CBioseq_Info::get_sequence_class(bh.get_bioseq_core())
+                        && seq_map.m_SequenceClass != CBioseq_Info::get_sequence_class(bh.x_get_info().bioseq())
                     {
                         return Ok(false);
                     }

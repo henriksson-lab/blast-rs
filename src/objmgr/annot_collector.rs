@@ -1,7 +1,6 @@
 //! objmgr/annot_collector: finds the features on a sequence or a location, also those on its segments, and sorts them.
 //!
-//! Left out, as nothing here uses them: features in tables and SNP tables, alignments and graphs, stubs of parts that are
-//! loaded later, reversed order and comparison functions of the caller, sorting without far locations, limits other than
+//! Left out, as nothing here uses them: features in tables and SNP tables, alignments and graphs, reversed order and comparison functions of the caller, sorting without far locations, limits other than
 //! to one entry, search limits, collecting names, types or costs.
 use super::annot_selector::*;
 use super::annot_type_index::CAnnotType_Index;
@@ -13,6 +12,7 @@ use super::scope::*;
 use super::seq_loc_cvt::*;
 use super::seq_map::*;
 use super::seq_map_ci::{CSeqMap_CI, SSeqMapSelector};
+use super::tse_chunk_info::TChunkId;
 use super::tse_info::*;
 use crate::util::timsort::timsort;
 use crate::NCBI_THROW;
@@ -67,13 +67,17 @@ impl CAnnotMapping_Info {
 #[derive(Clone)]
 pub struct CAnnotObject_Ref {
     m_TSE: Arc<CTSE_Info>,
-    /// Number of the feature in the entry
-    m_Info: usize,
+    m_Info: *const CAnnotObject_Info,
     pub(super) m_MappingInfo: CAnnotMapping_Info,
 }
 
+/// The pointer is into the entry, which nobody changes.
+unsafe impl Send for CAnnotObject_Ref {}
+unsafe impl Sync for CAnnotObject_Ref {}
+
 impl CAnnotObject_Ref {
-    pub(super) fn new(tse: &Arc<CTSE_Info>, info: usize) -> Self {
+    /// `info` must be of this entry.
+    pub(super) fn new(tse: &Arc<CTSE_Info>, info: &CAnnotObject_Info) -> Self {
         let mut ret = CAnnotObject_Ref { m_TSE: tse.clone(), m_Info: info, m_MappingInfo: CAnnotMapping_Info::new() };
         ret.m_MappingInfo.m_Partial = ret.get_annot_object_info().get_feat().partial == Some(true);
         ret
@@ -84,7 +88,7 @@ impl CAnnotObject_Ref {
     }
 
     pub fn get_info_index(&self) -> usize {
-        self.m_Info
+        self.get_annot_object_info().m_Number
     }
 
     pub fn get_mapping_info(&self) -> &CAnnotMapping_Info {
@@ -93,17 +97,12 @@ impl CAnnotObject_Ref {
 
     /// The result does not depend on this object: the feature lives as long as the entry, which the caller must keep.
     pub(super) fn get_annot_object_info<'a>(&self) -> &'a CAnnotObject_Info {
-        // the index was made, or there would be no reference to it
-        let info: *const CAnnotObject_Info = match self.m_TSE.get_annot_index() {
-            Ok(index) => &index.m_Infos[self.m_Info],
-            Err(_) => unreachable!(),
-        };
-        unsafe { &*info }
+        unsafe { &*self.m_Info }
     }
 
     /// Order of `operator<`: by entry, annotation, and place in it
     pub fn key(&self) -> (u64, usize) {
-        (self.m_TSE.get_load_index(), self.m_Info)
+        (self.m_TSE.get_load_index(), self.get_info_index())
     }
 }
 
@@ -382,12 +381,12 @@ impl<'a> CAnnot_Collector<'a> {
         }
     }
 
-    fn can_resolve_id(&self, idh: &CSeq_id, bh: &CBioseq_Handle) -> bool {
-        match self.m_Selector.m_ResolveMethod {
+    fn can_resolve_id(&self, idh: &CSeq_id, bh: &CBioseq_Handle) -> Result<bool, CException> {
+        Ok(match self.m_Selector.m_ResolveMethod {
             eResolve_All => true,
-            eResolve_TSE => self.m_Scope.get_bioseq_handle_from_tse(idh, bh.get_tse_info()).is_some(),
+            eResolve_TSE => self.m_Scope.get_bioseq_handle_from_tse(idh, bh.get_tse_info())?.is_some(),
             eResolve_None => false,
-        }
+        })
     }
 
     /// Is there anything left that was not seen on this level?
@@ -411,7 +410,7 @@ impl<'a> CAnnot_Collector<'a> {
         this.x_search_master(bh, &master_range)?;
         let mut deeper = depth > 0 && selector.m_ResolveMethod != eResolve_None;
         if deeper && by_policy {
-            deeper = bh.x_get_info().get_feature_fetch_policy() != eFeatureFetchPolicy_only_near;
+            deeper = bh.x_get_info().get_feature_fetch_policy()? != eFeatureFetchPolicy_only_near;
         }
         if deeper && adaptive_flags != 0 {
             deeper = this.x_collect_unseen();
@@ -467,7 +466,7 @@ impl<'a> CAnnot_Collector<'a> {
             deeper = false;
             for (id, hr) in master_loc.iter() {
                 let Some(bh) = this.x_get_segmented(id)? else { continue };
-                if selector.m_AdaptiveDepthFlags & fAdaptive_ByPolicy != 0 && bh.x_get_info().get_feature_fetch_policy() == eFeatureFetchPolicy_only_near {
+                if selector.m_AdaptiveDepthFlags & fAdaptive_ByPolicy != 0 && bh.x_get_info().get_feature_fetch_policy()? == eFeatureFetchPolicy_only_near {
                     // skip going deeper because of top-level interval policy
                     continue;
                 }
@@ -503,26 +502,26 @@ impl<'a> CAnnot_Collector<'a> {
         Ok(bh.get_seq_map()?.has_segment_of_type(eSeqRef).then_some(bh))
     }
 
-    fn x_check_adaptive(&self, bh: Option<&CBioseq_Handle>) -> bool {
+    fn x_check_adaptive(&self, bh: Option<&CBioseq_Handle>) -> Result<bool, CException> {
         let adaptive_flags = self.m_Selector.m_AdaptiveDepthFlags;
         if adaptive_flags & (fAdaptive_ByTriggers | fAdaptive_BySubtypes) == 0 {
             // no heuristics
-            return false;
+            return Ok(false);
         }
         if adaptive_flags & fAdaptive_ByPolicy == 0 {
             // heuristics only
-            return true;
+            return Ok(true);
         }
         // both policy and heuristics are active
         // use heuristics only if there is no policy information on sequence
-        bh.is_some_and(|bh| bh.x_get_info().get_feature_fetch_policy() == eFeatureFetchPolicy_default)
+        bh.map_or(Ok(false), |bh| Ok(bh.x_get_info().get_feature_fetch_policy()? == eFeatureFetchPolicy_default))
     }
 
     fn x_search_master(&mut self, bh: &CBioseq_Handle, master_range: &CHandleRange) -> Result<(), CException> {
-        let check_adaptive = self.x_check_adaptive(Some(bh));
+        let check_adaptive = self.x_check_adaptive(Some(bh))?;
         let tse_map = match &self.m_Selector.m_LimitTSE {
             // any data source
-            None => self.m_Scope.get_tse_set_with_annots(bh)?,
+            None => self.m_Scope.get_tse_set_with_annots(bh, Some(self.m_Selector))?,
             // Search in the limit objects
             Some(tse) => self.m_Scope.get_synonyms_with_annots(bh, tse)?,
         };
@@ -552,7 +551,7 @@ impl<'a> CAnnot_Collector<'a> {
         // CSeqMap_CI must be the same as in x_SearchSegments
         let mut smit = self.x_segments(bh, range, level)?;
         while smit.is_valid() && smit.get_position() < range.get_to_open() {
-            if self.can_resolve_id(smit.get_ref_seqid()?, bh) {
+            if self.can_resolve_id(smit.get_ref_seqid()?, bh)? {
                 // x_CollectMapped
                 let ref_loc = Self::x_translate_master_loc(&smit, master_range)?;
                 if !ref_loc.empty() {
@@ -571,7 +570,7 @@ impl<'a> CAnnot_Collector<'a> {
         let mut smit = self.x_segments(bh, range, level)?;
         while smit.is_valid() && smit.get_position() < range.get_to_open() {
             // External bioseqs are not searched
-            if self.can_resolve_id(smit.get_ref_seqid()?, bh) {
+            if self.can_resolve_id(smit.get_ref_seqid()?, bh)? {
                 has_more = true;
                 self.x_search_mapped(&smit, master_id, master_range)?;
             }
@@ -585,7 +584,7 @@ impl<'a> CAnnot_Collector<'a> {
             self.m_Scope.get_bioseq_handle(id.get_seq_id())
         } else {
             // Do not load new TSEs
-            Ok(self.m_Scope.get_loaded_bioseq_handle(id.get_seq_id()))
+            self.m_Scope.get_loaded_bioseq_handle(id.get_seq_id())
         }
     }
 
@@ -675,12 +674,13 @@ impl<'a> CAnnot_Collector<'a> {
     /// `x_SearchTSE2`
     fn x_search_tse(&mut self, tse: &Arc<CTSE_Info>, id: &CSeq_id_Handle, hr: &CHandleRange, mut cvt: Option<&mut CSeq_loc_Conversion>, check_adaptive: bool) -> Result<bool, CException> {
         let mut found = false;
-        let index = tse.get_annot_index()?;
+        tse.x_get_records(id, false)?;
+        let mut index = tse.get_annot_index()?;
         if let Some(cvt) = &mut cvt {
             cvt.set_src_id(id);
         }
         let adaptive_flags = if check_adaptive && self.m_Selector.m_ResolveDepth == i32::MAX { self.m_Selector.m_AdaptiveDepthFlags } else { 0 };
-        if adaptive_flags & fAdaptive_ByTriggers != 0 && self.m_TriggerTypes.contains(&true) && tse.find_matching_bioseq(id.get_seq_id()).is_some() {
+        if adaptive_flags & fAdaptive_ByTriggers != 0 && self.m_TriggerTypes.contains(&true) && tse.contains_matching_bioseq(id.get_seq_id()) {
             // first check triggers
             if index.get_unnamed_id_objects(id).is_some_and(|objs| objs.range_maps().any(|x| self.m_TriggerTypes[x.0])) {
                 self.m_UnseenAnnotTypes.fill(false);
@@ -692,12 +692,24 @@ impl<'a> CAnnot_Collector<'a> {
                 objs.range_maps().for_each(|x| self.m_UnseenAnnotTypes[x.0] = false);
             }
         }
-        // all annots
-        for objs in index.get_id_objects(id) {
-            // x_SearchObjects
-            if self.m_CollectAnnotTypes.contains(&true) {
-                self.x_search_range(tse, objs, hr, cvt.as_deref_mut())?;
+        // all annots, x_SearchObjects
+        if !self.m_CollectAnnotTypes.contains(&true) {
+            return Ok(found);
+        }
+        let mut last_name = None;
+        while let Some(name) = index.get_next_name(last_name.as_ref()).cloned() {
+            let mut from_idx = 0;
+            while let Some(objs) = index.get_id_objects_of_name(&name, id) {
+                let stubs = self.x_search_range(tse, &index, objs, hr, cvt.as_deref_mut(), &mut from_idx)?;
+                if stubs.is_empty() {
+                    break;
+                }
+                // Load the parts with the annotations that were found, and search again
+                drop(index);
+                tse.x_load_chunks(&stubs)?;
+                index = tse.get_annot_index()?;
             }
+            last_name = Some(name);
         }
         Ok(found)
     }
@@ -717,10 +729,12 @@ impl<'a> CAnnot_Collector<'a> {
         Ok(())
     }
 
-    fn x_search_range(&mut self, tse: &Arc<CTSE_Info>, objs: &SIdAnnotObjs, hr: &CHandleRange, mut cvt: Option<&mut CSeq_loc_Conversion>) -> Result<(), CException> {
+    /// Returns the chunks that must be loaded before this is done again; then nothing was added for types from `from_idx` on.
+    fn x_search_range(&mut self, tse: &Arc<CTSE_Info>, annot_index: &SAnnotIndex, objs: &SIdAnnotObjs, hr: &CHandleRange, mut cvt: Option<&mut CSeq_loc_Conversion>, from_idx: &mut usize) -> Result<Vec<TChunkId>, CException> {
         let by_product = self.m_Selector.m_FeatProduct;
+        let mut stubs: Vec<TChunkId> = vec![];
         for (index, rmap) in objs.range_maps() {
-            if !self.m_CollectAnnotTypes[index] {
+            if index < *from_idx || !self.m_CollectAnnotTypes[index] {
                 continue;
             }
             let start_size = self.m_AnnotSet.len();
@@ -729,13 +743,27 @@ impl<'a> CAnnot_Collector<'a> {
             let mut need_unique = false;
             for (range, _) in hr.iter() {
                 for (first, second) in rmap.begin(*range) {
+                    let annot_info = annot_index.get_info(second.m_AnnotObject_Info);
+                    if let Some(chunk) = &annot_info.m_Chunk {
+                        if chunk.not_loaded() {
+                            if stubs.is_empty() {
+                                self.m_AnnotSet.truncate(start_size);
+                                *from_idx = index;
+                            }
+                            stubs.push(chunk.get_chunk_id());
+                        }
+                        continue;
+                    }
+                    if !stubs.is_empty() {
+                        continue;
+                    }
                     if !self.x_match_range(hr, first, second) {
                         continue;
                     }
                     let circular = second.m_HandleRange.as_ref().filter(|x| x.is_circular());
                     need_unique |= circular.is_some();
                     let ref_rg = circular.map_or(*first, |x| TSeqRange::new(x.get_left(), x.get_right()));
-                    let mut annot_ref = CAnnotObject_Ref::new(tse, second.m_AnnotObject_Info);
+                    let mut annot_ref = CAnnotObject_Ref::new(tse, annot_info);
                     match &mut cvt {
                         None => {
                             annot_ref.m_MappingInfo.set_annot_object_range(ref_rg, by_product);
@@ -758,14 +786,14 @@ impl<'a> CAnnot_Collector<'a> {
                     }
                 }
             }
-            if need_unique || hr.iter().len() > 1 {
+            if stubs.is_empty() && (need_unique || hr.iter().len() > 1) {
                 let mut added = self.m_AnnotSet.split_off(start_size);
                 added.sort_by_key(|x| x.key());
                 added.dedup_by_key(|x| x.key());
                 self.m_AnnotSet.extend(added);
             }
         }
-        Ok(())
+        Ok(stubs)
     }
 
     fn x_search_loc(&mut self, loc: &CHandleRangeMap, mut cvt: Option<&mut CSeq_loc_Conversion>, top_level: bool) -> Result<bool, CException> {
@@ -781,7 +809,7 @@ impl<'a> CAnnot_Collector<'a> {
                     if bh.is_none() && !self.m_Selector.m_SearchUnresolved {
                         continue; // skip unresolvable IDs
                     }
-                    self.m_Scope.get_tse_set_with_annots_by_id(id)?
+                    self.m_Scope.get_tse_set_with_annots_by_id(id, Some(self.m_Selector))?
                 }
                 // Search in the limit objects
                 Some(tse) => match &bh {
@@ -789,7 +817,7 @@ impl<'a> CAnnot_Collector<'a> {
                     None => vec![(tse.clone(), id.clone())],
                 },
             };
-            let check_adaptive = self.x_check_adaptive(bh.as_ref());
+            let check_adaptive = self.x_check_adaptive(bh.as_ref())?;
             for (tse, id) in tse_map {
                 if self.m_Selector.m_LimitTSE.is_none() {
                     self.m_FromOtherTSE = !bh.as_ref().is_some_and(|bh| Arc::ptr_eq(bh.get_tse_info(), &tse));

@@ -16,6 +16,7 @@ use crate::objects::seq_id_handle::CSeq_id_Handle;
 use crate::objects::seqfeat::*;
 use crate::objects::seqloc::*;
 use crate::objects::*;
+use crate::objmgr::tse_info::CAnnotObject_Info;
 use crate::objmgr::annot_selector::{self, SAnnotSelector, eResolve_All};
 use crate::objmgr::feat_ci::{CFeat_CI, CMappedFeat};
 use crate::objmgr::handle_range::eStrandAny;
@@ -775,12 +776,11 @@ impl CFeatTree {
         let info = &self.m_InfoArray[info];
         let Some(xrefs) = &info.m_Feat.get_original_feature().xref else { return Ok(ret) };
         let tse = info.m_Feat.get_tse_info();
-        let index = tse.get_annot_index()?;
         let src_annot = Some(info.m_Feat.get_annot());
-        let find_info = |x: usize| self.m_InfoMap.get(&(tse.get_load_index(), x)).copied();
+        let find_info = |x: &CAnnotObject_Info| self.m_InfoMap.get(&(tse.get_load_index(), x.m_Number)).copied();
         for xref in xrefs {
             let Some(CFeat_id::e_Local(id)) = &xref.id else { continue };
-            for it in index.x_get_features_by_id(CSeqFeatData_E_Choice::e_not_set, parent_type, id, eFeatId_id, src_annot) {
+            for it in tse.x_get_features_by_id(CSeqFeatData_E_Choice::e_not_set, parent_type, id, eFeatId_id, src_annot)? {
                 let Some(parent) = find_info(it) else { continue };
                 let quality = sx_get_parent_type_quality(self.m_InfoArray[parent].get_subtype(), info.get_subtype());
                 if quality > ret.0 {
@@ -796,9 +796,13 @@ impl CFeatTree {
             for xref in xrefs {
                 if let Some(CSeqFeatData::e_Gene(gene)) = &xref.data {
                     // GetGenesByRef
-                    let by_tag = gene.locus_tag.iter().flat_map(|x| index.x_get_features_by_locus(x, true, src_annot));
-                    let by_locus = gene.locus.iter().flat_map(|x| index.x_get_features_by_locus(x, false, src_annot));
-                    return Ok((kByLocusParentQuality, by_tag.chain(by_locus).find_map(find_info)));
+                    let mut genes = vec![];
+                    for (locus, tag) in [(&gene.locus_tag, true), (&gene.locus, false)] {
+                        if let Some(locus) = locus {
+                            genes.extend(tse.x_get_features_by_locus(locus, tag, src_annot)?);
+                        }
+                    }
+                    return Ok((kByLocusParentQuality, genes.into_iter().find_map(find_info)));
                 }
             }
         }

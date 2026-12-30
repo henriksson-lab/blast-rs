@@ -7,13 +7,16 @@
 //! PDB ids that are not equal.
 pub use super::bioseq_handle::CBioseq_Handle;
 pub use super::bioseq_info::CBioseq_Info;
-use super::data_loader::CDataLoader;
+use super::annot_selector::SAnnotSelector;
+use super::data_loader::{CDataLoader, SLoadedTSE};
+use super::data_source::*;
 use super::object_manager::*;
 use super::objmgr_exception::CObjMgrException;
 use super::seq_id_sort::CSortedSeq_ids;
 use super::seq_map::*;
 pub use super::tse_info::CTSE_Info;
-use crate::{NCBI_THROW, STR};
+use super::tse_info::{collect_bioseqs, s_check_ids};
+use crate::NCBI_THROW;
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::ncbiobj::deref;
 use crate::corelib::string;
@@ -23,25 +26,18 @@ use crate::objects::seqloc::seq_loc::{CSeq_loc_CI, eEmpty_Skip, eOrder_Positiona
 use crate::objects::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, RwLock, RwLockReadGuard};
 
-/// The ids of a data source. Equal ids have the same key.
+/// The sequences of a data source by their ids
 #[derive(Default, Clone)]
 struct SIndex {
-    by_id: HashMap<string, Vec<(CSeq_id, Arc<CBioseq_Info>)>>,
-    /// text ids by accession and by name
-    by_acc: HashMap<string, Vec<(CSeq_id, Arc<CBioseq_Info>)>>,
-    by_name: HashMap<string, Vec<(CSeq_id, Arc<CBioseq_Info>)>>,
+    m_Bioseqs: SIdIndex<CBioseq_Info>,
+    /// `m_TSE_BySeqId`: entries of a loader's data source
+    m_TSE_BySeqId: SIdIndex<CTSE_Info>,
+    /// `CTSE_ScopeInfo::m_BioseqById`: their sequences in this scope, by address of the entry and the sequence
+    m_TSE_Bioseqs: HashMap<usize, HashMap<usize, Arc<CBioseq_Info>>>,
     /// `m_StaticBlobs`, those with annotations: entries that were added, not loaded
     annot_tses: Vec<Arc<CTSE_Info>>,
-}
-
-fn s_key(id: &CSeq_id) -> string {
-    id.as_fasta_string().to_ascii_uppercase()
-}
-
-fn x_is_default_swissprot_release(release: &[u8]) -> bool {
-    release == b"reviewed" || release == b"unreviewed"
 }
 
 fn x_resolved(info: &CBioseq_Info) -> bool {
@@ -55,73 +51,46 @@ fn x_any(_: &CBioseq_Info) -> bool {
 
 impl SIndex {
     fn add(&mut self, info: &Arc<CBioseq_Info>) {
-        for id in &info.bioseq().id {
-            self.by_id.entry(s_key(id)).or_default().push((id.clone(), info.clone()));
-            if let Some(tid) = id.get_textseq_id() {
-                if let Some(acc) = &tid.accession {
-                    self.by_acc.entry(acc.to_ascii_uppercase()).or_default().push((id.clone(), info.clone()));
-                }
-                if let Some(name) = &tid.name {
-                    self.by_name.entry(name.to_ascii_uppercase()).or_default().push((id.clone(), info.clone()));
-                }
-            }
-        }
-    }
-
-    fn remove(&mut self, info: &Arc<CBioseq_Info>) {
-        for map in [&mut self.by_id, &mut self.by_acc, &mut self.by_name] {
-            map.retain(|_, v| {
-                v.retain(|(_, x)| !Arc::ptr_eq(x, info));
-                !v.is_empty()
-            });
-        }
+        info.bioseq().id.iter().for_each(|id| self.m_Bioseqs.add(id, info));
     }
 
     /// `x_FindBestTSE`
     fn find_exact(&self, idh: &CSeq_id, preferred: fn(&CBioseq_Info) -> bool) -> Option<Arc<CBioseq_Info>> {
         // x_IsBetter: First of all we check if we already resolve bioseq with this id.
-        let matches = || self.by_id.get(&s_key(idh)).into_iter().flatten().filter(|(id, _)| id.compare(idh) == e_YES).map(|(_, info)| info);
-        matches().find(|info| preferred(info)).or_else(|| matches().next()).cloned()
+        self.m_Bioseqs.find(idh).find(|info| preferred(info)).or_else(|| self.m_Bioseqs.find(idh).next()).cloned()
     }
 
     /// `x_GetSeqMatch`
     fn get_seq_match(&self, idh: &CSeq_id, preferred: fn(&CBioseq_Info) -> bool) -> Option<Arc<CBioseq_Info>> {
-        if let Some(info) = self.find_exact(idh, preferred) {
-            return Some(info);
-        }
         // Try to find the best matching id (not exactly equal)
-        let tid = idh.get_textseq_id()?;
-        let mut ret: Option<(Option<i32>, &CSeq_id)> = None;
-        let mut hit = |version: Option<i32>, id| {
-            if ret.is_none_or(|(best, _)| version > best) {
-                ret = Some((version, id));
-            }
+        self.find_exact(idh, preferred).or_else(|| self.find_exact(self.m_Bioseqs.get_best_match(idh)?, preferred))
+    }
+
+    /// `x_FindBestTSEInIndex`
+    fn find_best_tse(&self, idh: &CSeq_id) -> Option<Arc<CTSE_Info>> {
+        let has_resolved_bioseq = |tse: &Arc<CTSE_Info>| {
+            let bioseqs = self.m_TSE_Bioseqs.get(&(Arc::as_ptr(tse) as usize));
+            bioseqs.is_some_and(|x| x.values().any(|info| x_resolved(info) && info.bioseq().id.iter().any(|id| id.compare(idh) == e_YES)))
         };
-        if let Some(acc) = &tid.accession {
-            for (id, _) in self.by_acc.get(&acc.to_ascii_uppercase()).into_iter().flatten() {
-                let version = id.get_textseq_id().and_then(|x| x.version);
-                if tid.version.is_none() || version == tid.version {
-                    hit(version, id);
-                }
-            }
+        self.m_TSE_BySeqId.find(idh).min_by_key(|tse| (!has_resolved_bioseq(tse), tse.get_blob_order(), tse.get_load_index())).cloned()
+    }
+
+    /// `x_GetSeqMatch`: the entry, and the id that it has
+    fn get_tse_match(&self, idh: &CSeq_id) -> Option<(Arc<CTSE_Info>, CSeq_id)> {
+        if self.m_TSE_BySeqId.is_empty() {
+            return None;
         }
-        if let Some(name) = &tid.name {
-            for (id, _) in self.by_name.get(&name.to_ascii_uppercase()).into_iter().flatten() {
-                let Some(tst) = id.get_textseq_id() else { continue };
-                if tst.accession.is_some() && tid.accession.is_some() {
-                    // both accessions are set: a match was found by accession, if there is one
-                    continue;
-                }
-                if let Some(release) = &tid.release {
-                    let ignore = tst.release.is_none() && matches!(id, CSeq_id::e_Swissprot(_)) && x_is_default_swissprot_release(release);
-                    if !ignore && tst.release.as_ref() != Some(release) {
-                        continue;
-                    }
-                }
-                hit(tst.version, id);
-            }
+        if let Some(tse) = self.find_best_tse(idh) {
+            return Some((tse, idh.clone()));
         }
-        ret.and_then(|(_, id)| self.find_exact(id, preferred))
+        let hit = self.m_TSE_BySeqId.get_best_match(idh)?;
+        Some((self.find_best_tse(hit)?, hit.clone()))
+    }
+
+    /// The sequence that is this object
+    fn find_object(&self, seq: &CBioseq) -> Option<Arc<CBioseq_Info>> {
+        let id = seq.id.first()?;
+        self.m_Bioseqs.find_key(id).find(|info| std::ptr::eq(info.bioseq(), seq)).cloned()
     }
 }
 
@@ -146,16 +115,59 @@ impl CDataSource_ScopeInfo {
         self.m_Loader.is_none() && !self.m_IsConst
     }
 
+    fn x_read(&self) -> RwLockReadGuard<'_, SIndex> {
+        self.m_Index.read().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// `x_GetSeqMatch`: nothing is loaded but parts of entries that are known
+    fn x_get_seq_match(&self, idh: &CSeq_id, preferred: fn(&CBioseq_Info) -> bool) -> Result<Option<Arc<CBioseq_Info>>, CException> {
+        let tse_match = {
+            let index = self.x_read();
+            if let Some(info) = index.get_seq_match(idh, preferred) {
+                return Ok(Some(info));
+            }
+            index.get_tse_match(idh)
+        };
+        tse_match.map_or(Ok(None), |(tse, id)| self.x_set_match(&tse, &id))
+    }
+
+    /// `x_SetMatch`: the sequence of an entry of the loader's data source
+    fn x_set_match(&self, tse: &Arc<CTSE_Info>, id: &CSeq_id) -> Result<Option<Arc<CBioseq_Info>>, CException> {
+        let Some(seq) = tse.find_bioseq(&CSeq_id_Handle::get_handle(id))? else { return Ok(None) };
+        Ok(Some(self.x_get_bioseq_info(tse, seq)))
+    }
+
+    /// `GetTSE_Lock`: the entry is part of the scope from now on; and the information about its sequence
+    fn x_get_bioseq_info(&self, tse: &Arc<CTSE_Info>, seq: &CBioseq) -> Arc<CBioseq_Info> {
+        let (tse_key, seq_key) = (Arc::as_ptr(tse) as usize, seq as *const CBioseq as usize);
+        if let Some(info) = self.x_read().m_TSE_Bioseqs.get(&tse_key).and_then(|x| x.get(&seq_key)) {
+            return info.clone();
+        }
+        let mut index = self.m_Index.write().unwrap_or_else(|e| e.into_inner());
+        if !index.m_TSE_Bioseqs.contains_key(&tse_key) {
+            tse.get_bioseqs_ids().iter().for_each(|id| index.m_TSE_BySeqId.add(id.get_seq_id(), tse));
+        }
+        let new_info = || Arc::new(CBioseq_Info::new(seq, tse.x_get_parents(seq), tse.clone(), vec![]));
+        index.m_TSE_Bioseqs.entry(tse_key).or_default().entry(seq_key).or_insert_with(new_info).clone()
+    }
+
     fn best_resolve(&self, idh: &CSeq_id, preferred: fn(&CBioseq_Info) -> bool) -> Result<Option<Arc<CBioseq_Info>>, CException> {
-        let find = || self.m_Index.read().unwrap_or_else(|e| e.into_inner()).get_seq_match(idh, preferred);
-        if let Some(info) = find() {
+        if let Some(info) = self.x_get_seq_match(idh, preferred)? {
             return Ok(Some(info));
         }
         let Some(loader) = &self.m_Loader else { return Ok(None) };
         // Try to load the sequence from the data source
-        let Some(tse) = loader.get_records(idh)? else { return Ok(None) };
-        self.add_tse(&tse.entry, tse.chunks)?;
-        Ok(find())
+        let mut locks = vec![];
+        for tse in loader.get_records(idh)? {
+            match tse {
+                SLoadedTSE::Entry { entry, chunks } => drop(self.add_tse(&entry, chunks)?),
+                SLoadedTSE::Tse(tse) => locks.push(tse),
+            }
+        }
+        match loader.get_data_source() {
+            Some(ds) => ds.x_resolve(idh, &locks)?.map_or(Ok(None), |(tse, id)| self.x_set_match(&tse, &id)),
+            None => Ok(self.x_read().get_seq_match(idh, preferred)),
+        }
     }
 
     /// `GetBlobs(match_map)` of a loader that loads several entries at once
@@ -172,16 +184,33 @@ impl CDataSource_ScopeInfo {
             return Ok(());
         }
         let mut found = Vec::with_capacity(ids.len());
-        for (id, tse) in ids.iter().zip(loader.get_blobs(&ids)?) {
-            found.push(match tse {
-                None => None,
-                Some(tse) => {
-                    // x_GetSeqMatch(idh, locks): only in the entry for this id
-                    let mut index = SIndex::default();
-                    self.add_tse(&tse.entry, tse.chunks)?.iter().for_each(|info| index.add(info));
-                    index.get_seq_match(id, x_any)
+        if let Some(ds) = loader.get_data_source() {
+            let mut tse_sets: Vec<(&CSeq_id, Vec<Arc<CTSE_Info>>)> = Vec::with_capacity(ids.len());
+            const limit_blobs_request: usize = 200;
+            for part in ids.chunks(limit_blobs_request) {
+                for (id, tse_set) in part.iter().zip(loader.get_blobs(part)?) {
+                    tse_sets.push((id, tse_set.into_iter().filter_map(|x| if let SLoadedTSE::Tse(tse) = x { Some(tse) } else { None }).collect()));
                 }
-            });
+            }
+            CDataSource::x_load_bulk_chunks(&**loader, &tse_sets)?;
+            let mut matches = vec![];
+            for (id, locks) in &tse_sets {
+                matches.push(ds.x_resolve(id, locks)?);
+            }
+            for r#match in matches {
+                found.push(r#match.map_or(Ok(None), |(tse, id)| self.x_set_match(&tse, &id))?);
+            }
+        } else {
+            for (id, tse) in ids.iter().zip(loader.get_blobs(&ids)?) {
+                // x_GetSeqMatch(idh, locks): only in the entry for this id
+                let mut index = SIndex::default();
+                for tse in tse {
+                    if let SLoadedTSE::Entry { entry, chunks } = tse {
+                        self.add_tse(&entry, chunks)?.iter().for_each(|info| index.add(info));
+                    }
+                }
+                found.push(index.get_seq_match(id, x_any));
+            }
         }
         for (id, r#match) in match_map {
             *r#match = found[places[&id.as_fasta_string()]].clone();
@@ -189,42 +218,51 @@ impl CDataSource_ScopeInfo {
         Ok(())
     }
 
-    /// `CTSE_Info::x_SetBioseqIds` of all sequences of an entry
-    fn x_check_ids(tse: &[*const CBioseq]) -> Result<(), CException> {
-        let mut m_Bioseqs = std::collections::BTreeMap::new();
-        for &seq in tse {
-            let info = unsafe { &*seq };
-            for id in &info.id {
-                if let Some(other) = m_Bioseqs.insert(CSeq_id_Handle::get_handle(id), info) {
-                    // No duplicate bioseqs in the same TSE
-                    let id_string = |info: &CBioseq| info.id.iter().map(|id| id.as_fasta_string()).collect::<Vec<_>>().join(&b" | "[..]);
-                    let msg = STR!("duplicate Bioseq id ", id.as_fasta_string(), " present in\n  seq1: ", id_string(other), "\n  seq2: ", id_string(info));
-                    NCBI_THROW!(CObjMgrException, eAddDataError, msg);
-                }
-            }
-        }
-        Ok(())
-    }
-
     fn add_tse(&self, entry: &Arc<CSeq_entry>, chunks: Vec<Arc<CChunk>>) -> Result<Vec<Arc<CBioseq_Info>>, CException> {
-        fn collect(entry: &CSeq_entry, parents: &mut Vec<*const CBioseq_set>, out: &mut Vec<(*const CBioseq, Vec<*const CBioseq_set>)>) {
-            match entry {
-                CSeq_entry::e_Seq(seq) => out.push((seq as *const CBioseq, parents.iter().rev().copied().collect())),
-                CSeq_entry::e_Set(set) => {
-                    parents.push(set as *const CBioseq_set);
-                    set.seq_set.iter().for_each(|x| collect(x, parents, out));
-                    parents.pop();
-                }
-                CSeq_entry::e_not_set => {}
-            }
-        }
-        let mut found = vec![];
-        collect(entry, &mut vec![], &mut found);
-        let seqs: Vec<_> = found.iter().map(|x| x.0).collect();
-        Self::x_check_ids(&seqs)?;
+        let mut seqs = vec![];
+        collect_bioseqs(entry, &mut |seq| seqs.push(seq as *const CBioseq));
+        s_check_ids(&seqs)?;
         let tse = CTSE_Info::from_entry(entry, seqs);
         self.x_add_static_tse(&tse);
-        Ok(found.into_iter().map(|(seq, parents)| self.add_bioseq(CBioseq_Info::new(seq, parents, tse.clone(), chunks.clone()))).collect())
+        Ok(tse.x_get_bioseqs().into_iter().map(|(seq, parents)| self.add_bioseq(CBioseq_Info::new(seq, parents, tse.clone(), chunks.clone()))).collect())
+    }
+
+    /// `CDataSource::x_GetSeqMatch(idh)`: a sequence that is loaded, also if it isn't in this scope
+    fn x_get_loaded_match(&self, idh: &CSeq_id) -> Result<Option<Arc<CBioseq_Info>>, CException> {
+        if let Some(info) = self.x_read().get_seq_match(idh, x_any) {
+            return Ok(Some(info));
+        }
+        let Some(ds) = self.m_Loader.as_ref().and_then(|x| x.get_data_source()) else { return Ok(None) };
+        let Some((tse, id)) = ds.x_get_loaded_match(idh)? else { return Ok(None) };
+        // not in the scope
+        let Some(seq) = tse.find_bioseq(&CSeq_id_Handle::get_handle(&id))? else { return Ok(None) };
+        Ok(Some(Arc::new(CBioseq_Info::new(seq, tse.x_get_parents(seq), tse.clone(), vec![]))))
+    }
+
+    /// The sequence that is this object
+    fn x_find_object(&self, seq: &CBioseq) -> Option<Arc<CBioseq_Info>> {
+        let tse = {
+            let index = self.x_read();
+            if let Some(info) = index.find_object(seq) {
+                return Some(info);
+            }
+            index.m_TSE_BySeqId.find_key(seq.id.first()?).find(|tse| tse.x_has_object(seq)).cloned()?
+        };
+        Some(self.x_get_bioseq_info(&tse, seq))
+    }
+
+    /// Whether the entry of this sequence is one of this data source
+    fn x_has_info(&self, info: &Arc<CBioseq_Info>) -> bool {
+        self.x_find_object(info.bioseq()).is_some_and(|x| Arc::ptr_eq(&x, info))
+    }
+
+    /// `CDataSource::GetTSESetWithBioseqAnnots`, the entries of the loader
+    fn get_external_tses(&self, info: &Arc<CBioseq_Info>, sel: Option<&SAnnotSelector>) -> Result<Vec<Arc<CTSE_Info>>, CException> {
+        if let Some(tses) = info.m_BioseqAnnotRef_Info.get() {
+            return Ok(tses.clone());
+        }
+        let tses = self.m_Loader.as_ref().map_or(Ok(vec![]), |loader| loader.get_external_annot_records(&info.bioseq().id, sel))?;
+        Ok(info.m_BioseqAnnotRef_Info.get_or_init(|| tses).clone())
     }
 
     fn x_add_static_tse(&self, tse: &Arc<CTSE_Info>) {
@@ -233,18 +271,12 @@ impl CDataSource_ScopeInfo {
         }
     }
 
-    fn x_has_info(&self, info: &Arc<CBioseq_Info>) -> bool {
-        let Some(id) = info.bioseq().id.first() else { return false };
-        let index = self.m_Index.read().unwrap_or_else(|e| e.into_inner());
-        index.by_id.get(&s_key(id)).into_iter().flatten().any(|(_, x)| Arc::ptr_eq(x, info))
-    }
-
     /// `x_AddTSEOrphanAnnots` for all entries that were added, except `tse`
     fn get_tse_set_with_orphan_annots(&self, ids: &[CSeq_id_Handle], tse: Option<&Arc<CTSE_Info>>, ret: &mut TTSE_LockMatchSet) -> Result<(), CException> {
         let annot_tses = self.m_Index.read().unwrap_or_else(|e| e.into_inner()).annot_tses.clone();
         for it in &annot_tses {
             // not orphan if it has the sequence
-            if tse.is_some_and(|tse| Arc::ptr_eq(tse, it)) || ids.iter().any(|id| it.find_matching_bioseq(id.get_seq_id()).is_some()) {
+            if tse.is_some_and(|tse| Arc::ptr_eq(tse, it)) || ids.iter().any(|id| it.contains_matching_bioseq(id.get_seq_id())) {
                 continue;
             }
             for id in ids {
@@ -438,12 +470,7 @@ impl CScope {
 
     /// `x_GetBioseq_Lock(bioseq, eMissing_Null)`: looks for the object, not for its ids
     fn x_has_bioseq(&self, bioseq: &CBioseq) -> bool {
-        let Some(id) = bioseq.get_first_id() else { return false };
-        let srcs = self.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner());
-        srcs.leaves().into_iter().any(|ds| {
-            let index = ds.m_Index.read().unwrap_or_else(|e| e.into_inner());
-            index.by_id.get(&s_key(id)).into_iter().flatten().any(|(_, info)| std::ptr::eq(info.bioseq(), bioseq))
-        })
+        self.x_find_object(bioseq).is_some()
     }
 
     /// Add bioseq, return bioseq handle: `AddBioseq(CBioseq&)`
@@ -461,7 +488,7 @@ impl CScope {
         if self.x_has_bioseq(bioseq) {
             NCBI_THROW!(CObjMgrException, eAddDataError, "Bioseq already added to the scope");
         }
-        CDataSource_ScopeInfo::x_check_ids(&[&**bioseq])?;
+        s_check_ids(&[&**bioseq])?;
         let tse = CTSE_Info::from_bioseq(bioseq);
         let ds = self.x_get_static_ds(priority, is_const);
         ds.x_add_static_tse(&tse);
@@ -512,26 +539,32 @@ impl CScope {
     }
 
     /// `x_FindBioseq_Info(eGetBioseq_Loaded)`: nothing is loaded
-    fn x_find_loaded(&self, idh: &CSeq_id) -> Option<Arc<CBioseq_Info>> {
-        self.x_seq_id_map(idh).or_else(|| {
-            let srcs = self.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner());
-            srcs.leaves().into_iter().find_map(|ds| ds.m_Index.read().unwrap_or_else(|e| e.into_inner()).get_seq_match(idh, x_resolved))
-        })
+    fn x_find_loaded(&self, idh: &CSeq_id) -> Result<Option<Arc<CBioseq_Info>>, CException> {
+        if let Some(info) = self.x_seq_id_map(idh) {
+            return Ok(Some(info));
+        }
+        let srcs = self.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner());
+        for ds in srcs.leaves() {
+            if let Some(info) = ds.x_get_seq_match(idh, x_resolved)? {
+                return Ok(Some(info));
+            }
+        }
+        Ok(None)
+    }
+
+    fn x_find_object(&self, seq: &CBioseq) -> Option<Arc<CBioseq_Info>> {
+        let srcs = self.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner());
+        srcs.leaves().into_iter().find_map(|ds| ds.x_find_object(seq))
     }
 
     /// `GetBioseqHandleFromTSE`
-    pub fn get_bioseq_handle_from_tse(&self, idh: &CSeq_id, tse: &Arc<CTSE_Info>) -> Option<CBioseq_Handle> {
+    pub fn get_bioseq_handle_from_tse(&self, idh: &CSeq_id, tse: &Arc<CTSE_Info>) -> Result<Option<CBioseq_Handle>, CException> {
         let in_tse = |info: &Arc<CBioseq_Info>| Arc::ptr_eq(info.get_tse_info(), tse);
-        let info = self.x_find_loaded(idh).filter(in_tse).or_else(|| {
-            let seq = tse.find_matching_bioseq(idh)?;
-            let key = s_key(seq.id.first()?);
-            let srcs = self.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner());
-            srcs.leaves().into_iter().find_map(|ds| {
-                let index = ds.m_Index.read().unwrap_or_else(|e| e.into_inner());
-                index.by_id.get(&key).into_iter().flatten().map(|x| &x.1).find(|info| std::ptr::eq(info.bioseq(), seq)).cloned()
-            })
-        })?;
-        Some(CBioseq_Handle::new(Some(idh.clone()), self.clone(), info))
+        let info = match self.x_find_loaded(idh)?.filter(in_tse) {
+            Some(info) => Some(info),
+            None => tse.find_matching_bioseq(idh)?.and_then(|seq| self.x_find_object(seq)),
+        };
+        Ok(info.map(|info| CBioseq_Handle::new(Some(idh.clone()), self.clone(), info)))
     }
 
     /// `x_GetSynonyms`, without weaker forms of the ids; those are found by `CTSE_Info::get_annot_ids`.
@@ -597,18 +630,12 @@ impl CScope {
 
     /// `GetBioseqHandle(CBioseq_Info)`: the handle of a sequence that is part of an entry of this scope
     pub(super) fn x_get_handle_of(&self, seq: &CBioseq) -> Option<CBioseq_Handle> {
-        let key = s_key(seq.id.first()?);
-        let srcs = self.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner());
-        let info = srcs.leaves().into_iter().find_map(|ds| {
-            let index = ds.m_Index.read().unwrap_or_else(|e| e.into_inner());
-            index.by_id.get(&key).into_iter().flatten().map(|x| &x.1).find(|info| std::ptr::eq(info.bioseq(), seq)).cloned()
-        })?;
-        Some(CBioseq_Handle::new(None, self.clone(), info))
+        Some(CBioseq_Handle::new(None, self.clone(), self.x_find_object(seq)?))
     }
 
     /// `GetBioseqHandle(id, eGetBioseq_Loaded)`
-    pub fn get_loaded_bioseq_handle(&self, idh: &CSeq_id) -> Option<CBioseq_Handle> {
-        self.x_find_loaded(idh).map(|info| CBioseq_Handle::new(Some(idh.clone()), self.clone(), info))
+    pub fn get_loaded_bioseq_handle(&self, idh: &CSeq_id) -> Result<Option<CBioseq_Handle>, CException> {
+        Ok(self.x_find_loaded(idh)?.map(|info| CBioseq_Handle::new(Some(idh.clone()), self.clone(), info)))
     }
 
     /// `GetSynonyms`, only those for which the entry has annotations. An id that was already found to be another sequence
@@ -627,26 +654,38 @@ impl CScope {
     }
 
     /// `x_GetTSESetWithBioseqAnnots`: entries with annotations on a sequence. Weaker forms of its ids are looked for in each entry.
-    pub(super) fn get_tse_set_with_annots(&self, bh: &CBioseq_Handle) -> Result<TTSE_LockMatchSet, CException> {
+    pub(super) fn get_tse_set_with_annots(&self, bh: &CBioseq_Handle, sel: Option<&SAnnotSelector>) -> Result<TTSE_LockMatchSet, CException> {
         let info = bh.x_get_info_arc();
         let tse = info.get_tse_info();
         let mut lock: TTSE_LockMatchSet = vec![];
         let ids = self.x_get_synonyms(info);
-        // x_AddTSEBioseqAnnots
-        for id in &ids {
-            lock.extend(tse.get_annot_ids(id.get_seq_id())?.into_iter().map(|id| (tse.clone(), id)));
-        }
+        let mut add_tse_bioseq_annots = |tse: &Arc<CTSE_Info>| -> Result<(), CException> {
+            ids.iter().try_for_each(|id| tse.x_get_records(id, false))?;
+            for id in &ids {
+                lock.extend(tse.get_annot_ids(id.get_seq_id())?.into_iter().map(|id| (tse.clone(), id)));
+            }
+            Ok(())
+        };
+        add_tse_bioseq_annots(tse)?;
         let srcs = self.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner());
+        let mut own = vec![];
         for ds in srcs.leaves() {
-            ds.get_tse_set_with_orphan_annots(&ids, ds.x_has_info(info).then_some(tse), &mut lock)?;
+            let is_own = ds.x_has_info(info);
+            if is_own {
+                ds.get_external_tses(info, sel)?.iter().try_for_each(&mut add_tse_bioseq_annots)?;
+            }
+            own.push((ds, is_own));
+        }
+        for (ds, is_own) in own {
+            ds.get_tse_set_with_orphan_annots(&ids, is_own.then_some(tse), &mut lock)?;
         }
         Ok(Self::x_sort_unique(lock))
     }
 
     /// `GetTSESetWithAnnots(idh)`
-    pub(super) fn get_tse_set_with_annots_by_id(&self, idh: &CSeq_id_Handle) -> Result<TTSE_LockMatchSet, CException> {
+    pub(super) fn get_tse_set_with_annots_by_id(&self, idh: &CSeq_id_Handle, sel: Option<&SAnnotSelector>) -> Result<TTSE_LockMatchSet, CException> {
         if let Some(bh) = self.get_bioseq_handle(idh.get_seq_id())? {
-            return self.get_tse_set_with_annots(&bh);
+            return self.get_tse_set_with_annots(&bh, sel);
         }
         let mut lock = vec![];
         let srcs = self.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner());
@@ -729,12 +768,12 @@ impl CScope {
     /// Get sequence length; kInvalidSeqPos if the sequence is not found. A loader is asked only for
     /// the length.
     pub fn get_sequence_length(&self, idh: &CSeq_id) -> Result<TSeqPos, CException> {
-        if let Some(info) = self.x_seq_id_map(idh) {
+        if let Some(info) = self.x_find_resolved(idh) {
             return info.get_bioseq_length();
         }
         let srcs = self.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner());
         for ds in srcs.leaves().into_iter() {
-            let found = ds.m_Index.read().unwrap_or_else(|e| e.into_inner()).get_seq_match(idh, x_any);
+            let found = ds.x_get_loaded_match(idh)?;
             let length = match (found, &ds.m_Loader) {
                 (Some(info), _) => info.get_bioseq_length()?,
                 (None, Some(loader)) => loader.get_sequence_length(idh)?,
@@ -759,26 +798,126 @@ impl CScope {
         Ok(None)
     }
 
+    /// `x_FindBioseq_Info(eGetBioseq_Resolved)`
+    fn x_find_resolved(&self, idh: &CSeq_id) -> Option<Arc<CBioseq_Info>> {
+        self.x_seq_id_map(idh)
+    }
+
+    /// Whether there is a loader that can be asked for ids without loading the sequence. Without one this makes no
+    /// difference to the result, and the sequence is loaded.
+    fn x_has_loader_with_ids(&self) -> bool {
+        let srcs = self.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner());
+        srcs.leaves().into_iter().any(|ds| ds.m_Loader.as_ref().is_some_and(|x| x.knows_ids()))
+    }
+
+    /// `GetIds`: all ids of a sequence, none if it isn't found
+    pub fn get_ids(&self, idh: &CSeq_id) -> Result<Vec<CSeq_id>, CException> {
+        if let Some(info) = self.x_find_resolved(idh) {
+            return Ok(info.bioseq().id.clone());
+        }
+        let srcs = self.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner());
+        for ds in srcs.leaves() {
+            let found = ds.x_get_loaded_match(idh)?;
+            let ids = match (found, &ds.m_Loader) {
+                (Some(info), _) => info.bioseq().id.clone(),
+                (None, Some(loader)) if loader.knows_ids() => loader.get_ids(idh)?,
+                (None, Some(_)) => ds.best_resolve(idh, x_any)?.map_or(vec![], |info| info.bioseq().id.clone()),
+                (None, None) => vec![],
+            };
+            if !ids.is_empty() {
+                return Ok(ids);
+            }
+        }
+        Ok(vec![])
+    }
+
+    /// `GetGi`: 0 if the sequence isn't found or has none
+    pub fn get_gi(&self, idh: &CSeq_id) -> Result<TGi, CException> {
+        let x_get_gi = |ids: &[CSeq_id]| ids.iter().find_map(|id| if let CSeq_id::e_Gi(gi) = id { Some(*gi) } else { None }).unwrap_or(0);
+        if !self.x_has_loader_with_ids() {
+            return Ok(self.get_bioseq_handle(idh)?.map_or(0, |bh| x_get_gi(bh.get_ids())));
+        }
+        if let Some(info) = self.x_find_resolved(idh) {
+            return Ok(x_get_gi(&info.bioseq().id));
+        }
+        let srcs = self.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner());
+        for ds in srcs.leaves() {
+            let found = ds.x_get_loaded_match(idh)?;
+            match (found, &ds.m_Loader) {
+                (Some(info), _) => return Ok(x_get_gi(&info.bioseq().id)),
+                (None, Some(loader)) if loader.knows_ids() => {
+                    let ret = loader.get_gi_found(idh)?;
+                    if ret.sequence_found {
+                        return Ok(ret.gi);
+                    }
+                }
+                (None, Some(_)) => {
+                    if let Some(info) = ds.best_resolve(idh, x_any)? {
+                        return Ok(x_get_gi(&info.bioseq().id));
+                    }
+                }
+                (None, None) => {}
+            }
+        }
+        Ok(0)
+    }
+
+    /// `GetTaxId`: -1 if the sequence isn't found
+    pub fn get_tax_id(&self, idh: &CSeq_id) -> Result<TTaxId, CException> {
+        if let CSeq_id::e_General(CDbtag { db, tag: CObject_id::e_Id(id) }) = idh
+            && db == b"TAXID"
+        {
+            return Ok(*id as TTaxId);
+        }
+        if let Some(info) = self.x_find_resolved(idh) {
+            return info.get_tax_id();
+        }
+        let srcs = self.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner());
+        for ds in srcs.leaves() {
+            let found = ds.x_get_loaded_match(idh)?;
+            let tax_id = match (found, &ds.m_Loader) {
+                (Some(info), _) => info.get_tax_id()?,
+                (None, Some(loader)) => loader.get_tax_id(idh)?,
+                (None, None) => -1,
+            };
+            if tax_id != -1 {
+                return Ok(tax_id);
+            }
+        }
+        Ok(-1)
+    }
+
     /// Get accession.version Seq-id of a sequence; none if it isn't found or has no accession.
-    /// The original can ask a data loader for ids without loading the sequence, which then has the same ones.
     pub fn get_acc_ver(&self, idh: &CSeq_id) -> Result<Option<CSeq_id>, CException> {
         if is_acc_ver(idh) {
             return Ok(Some(idh.clone()));
         }
-        let mut ret = None;
-        if let Some(bh) = self.get_bioseq_handle(idh)? {
-            for id in bh.get_ids() {
-                if id.get_textseq_id().is_some() {
-                    // found some text id, it can be returned
-                    ret = Some(id.clone());
-                    if is_acc_ver(id) {
-                        // found acc.ver, stop searching
-                        break;
+        if !self.x_has_loader_with_ids() {
+            return Ok(self.get_bioseq_handle(idh)?.and_then(|bh| x_get_acc_ver(bh.get_ids())));
+        }
+        if let Some(info) = self.x_find_resolved(idh) {
+            return Ok(x_get_acc_ver(&info.bioseq().id));
+        }
+        let srcs = self.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner());
+        for ds in srcs.leaves() {
+            let found = ds.x_get_loaded_match(idh)?;
+            match (found, &ds.m_Loader) {
+                (Some(info), _) => return Ok(x_get_acc_ver(&info.bioseq().id)),
+                (None, Some(loader)) if loader.knows_ids() => {
+                    let ret = loader.get_acc_ver_found(idh)?;
+                    if ret.sequence_found {
+                        return Ok(ret.acc_ver);
                     }
                 }
+                (None, Some(_)) => {
+                    if let Some(info) = ds.best_resolve(idh, x_any)? {
+                        return Ok(x_get_acc_ver(&info.bioseq().id));
+                    }
+                }
+                (None, None) => {}
             }
         }
-        Ok(ret)
+        Ok(None)
     }
 
     /// `IsSameBioseq(id1, id2, eGetBioseq_All)`
@@ -813,12 +952,40 @@ impl CScope {
         let srcs = self.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner());
         for ds in srcs.leaves().into_iter().filter(|ds| ds.m_Loader.is_some()) {
             let mut index = ds.m_Index.write().unwrap_or_else(|e| e.into_inner());
-            if let Some(info) = index.get_seq_match(seq_id, x_any) {
-                index.remove(&info);
+            let info = match index.get_seq_match(seq_id, x_any) {
+                Some(info) => {
+                    index.m_Bioseqs.remove(&info.bioseq().id, &info);
+                    Some(info)
+                }
+                None => index.get_tse_match(seq_id).and_then(|(tse, _)| {
+                    // the whole entry goes
+                    index.m_TSE_BySeqId.remove(tse.get_bioseqs_ids().iter().map(|x| x.get_seq_id()), &tse);
+                    let infos = index.m_TSE_Bioseqs.remove(&(Arc::as_ptr(&tse) as usize))?;
+                    self.0.m_Seq_idMap.write().unwrap_or_else(|e| e.into_inner()).retain(|_, x| !Arc::ptr_eq(x.get_tse_info(), &tse));
+                    infos.into_values().next()
+                }),
+            };
+            if let Some(info) = info {
                 self.0.m_Seq_idMap.write().unwrap_or_else(|e| e.into_inner()).retain(|_, x| !Arc::ptr_eq(x, &info));
             }
         }
     }
+}
+
+/// `CScope::x_GetAccVer`
+pub fn x_get_acc_ver(ids: &[CSeq_id]) -> Option<CSeq_id> {
+    let mut ret = None;
+    for id in ids {
+        if id.get_textseq_id().is_some() {
+            // found some text id, it can be returned
+            ret = Some(id.clone());
+            if is_acc_ver(id) {
+                // found acc.ver, stop searching
+                break;
+            }
+        }
+    }
+    ret
 }
 
 /// `CSeq_id_Handle::IsAccVer()`

@@ -7,6 +7,7 @@ use crate::NCBI_THROW;
 use crate::corelib::ncbiexpt::CException;
 use crate::objects::*;
 use crate::serial::CUnassignedMember;
+use std::borrow::Cow;
 use std::sync::Arc;
 
 /// CSeqVector constructor flags
@@ -65,13 +66,15 @@ impl CBioseq_Handle {
         &self.m_Scope
     }
 
-    /// `GetCompleteBioseq`, and `GetBioseqCore`, which may lack the sequence data
-    pub fn get_complete_bioseq(&self) -> &CBioseq {
-        self.m_Info.bioseq()
+    /// `GetCompleteBioseq`: loads all parts of the sequence, except for that of BLAST databases, which may lack the
+    /// sequence data
+    pub fn get_complete_bioseq(&self) -> Result<&CBioseq, CException> {
+        self.m_Info.get_complete_bioseq()
     }
 
-    pub fn get_bioseq_core(&self) -> &CBioseq {
-        self.m_Info.bioseq()
+    /// `GetBioseqCore`: what is not loaded may be missing
+    pub fn get_bioseq_core(&self) -> Cow<'_, CBioseq> {
+        self.m_Info.get_bioseq_core()
     }
 
     /// `GetId`
@@ -91,7 +94,7 @@ impl CBioseq_Handle {
             [|id| id.is_gi(), |id| !id.is_gi() && id.get_textseq_id().is_some(), |id| !id.is_gi() && id.get_textseq_id().is_none()];
         for kind in kinds {
             for it in ids.iter().filter(|id| kind(id)) {
-                if self.m_Scope.get_bioseq_handle_from_tse(it, self.get_tse_info()).is_some_and(|bh| bh == *self) {
+                if self.m_Scope.get_bioseq_handle_from_tse(it, self.get_tse_info())?.is_some_and(|bh| bh == *self) {
                     return Ok(it.clone());
                 }
             }
@@ -133,15 +136,19 @@ impl CBioseq_Handle {
     }
 
     pub fn can_get_descr(&self) -> bool {
-        self.m_Info.bioseq().descr.is_some()
+        self.m_Info.x_get_base_info().is_set_descr()
     }
 
     pub fn is_set_descr(&self) -> bool {
         self.can_get_descr()
     }
 
-    pub fn get_descr(&self) -> Result<&CSeq_descr, CException> {
-        CUnassignedMember::get(&self.m_Info.bioseq().descr, "CBioseq::GetDescr()", "NCBI-Sequence::Bioseq.descr")
+    pub fn get_descr(&self) -> Result<Cow<'_, CSeq_descr>, CException> {
+        let info = self.m_Info.x_get_base_info();
+        if info.x_get_base().is_some() && info.is_set_descr() {
+            return Ok(Cow::Owned(CSeq_descr(info.get_descr()?.into_iter().cloned().collect())));
+        }
+        CUnassignedMember::get(&self.m_Info.bioseq().descr, "CBioseq::GetDescr()", "NCBI-Sequence::Bioseq.descr").map(Cow::Borrowed)
     }
 
     pub fn get_inst(&self) -> &CSeq_inst {

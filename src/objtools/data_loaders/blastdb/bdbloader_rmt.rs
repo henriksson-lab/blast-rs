@@ -52,10 +52,10 @@ impl CDataLoader for CRemoteBlastDbDataLoader {
     }
 
     /// With `GetBlobById`, that has another size of slices
-    fn get_records(&self, idh: &CSeq_id) -> Result<Option<SLoadedTSE>, CException> {
+    fn get_records(&self, idh: &CSeq_id) -> Result<Vec<SLoadedTSE>, CException> {
         match self.base.x_get_oid(idh)? {
-            -1 => Ok(None),
-            oid => self.base.x_load_data(idh, oid, kRmtSequenceSliceSize).map(Some),
+            -1 => Ok(vec![]),
+            oid => Ok(vec![self.base.x_load_data(idh, oid, kRmtSequenceSliceSize)?]),
         }
     }
 
@@ -63,12 +63,12 @@ impl CDataLoader for CRemoteBlastDbDataLoader {
         true
     }
 
-    fn get_blobs(&self, ids: &[CSeq_id]) -> Result<Vec<Option<SLoadedTSE>>, CException> {
+    fn get_blobs(&self, ids: &[CSeq_id]) -> Result<Vec<Vec<SLoadedTSE>>, CException> {
         let Some(oids) = self.m_Remote.seqid_to_oid_batch(ids)? else {
             err_post(eDiag_Error, b"Failed to fetch sequences in batch mode");
-            return Ok(ids.iter().map(|_| None).collect());
+            return Ok(ids.iter().map(|_| vec![]).collect());
         };
-        ids.iter().zip(oids).map(|(idh, oid)| self.base.x_load_data(idh, oid, kRmtSequenceSliceSize).map(Some)).collect()
+        ids.iter().zip(oids).map(|(idh, oid)| Ok(vec![self.base.x_load_data(idh, oid, kRmtSequenceSliceSize)?])).collect()
     }
 
     fn get_tax_id(&self, idh: &CSeq_id) -> Result<TTaxId, CException> {

@@ -396,7 +396,7 @@ impl CBlastFormatUtil {
         let query_len = if query_range.not_empty() {
             query_range.get_length() as i32
         } else {
-            query_handle.get_complete_bioseq().inst.length.unwrap_or(0) as i32
+            query_handle.get_complete_bioseq()?.inst.length.unwrap_or(0) as i32
         };
         if query_len <= 0 {
             return Ok(());

@@ -231,7 +231,7 @@ impl CFastaOstream {
     }
 
     fn write_title(&mut self, bioseq_handle: &CBioseq_Handle, location: Option<&CSeq_loc>) -> Result<(), CException> {
-        self.x_write_seq_ids(bioseq_handle.get_bioseq_core(), location)?;
+        self.x_write_seq_ids(&bioseq_handle.get_bioseq_core(), location)?;
         self.x_write_seq_title(bioseq_handle)
     }
 

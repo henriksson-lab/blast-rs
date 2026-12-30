@@ -22,7 +22,7 @@ use crate::objmgr::objmgr_exception::CObjMgrException;
 use crate::objmgr::scope::CScope;
 use crate::objmgr::seq_map::CSeqMap;
 use crate::objmgr::seq_map_ci::{CSeqMap_CI, SSeqMapSelector};
-use crate::objmgr::seqdesc_ci::seqdesc_ci;
+use crate::objmgr::seqdesc_ci::CSeqdesc_CI;
 use crate::{NCBI_THROW, STR};
 
 /// `CDeflineGenerator::EUserFlags`
@@ -692,8 +692,8 @@ impl CDeflineGenerator {
         let mut super_kingdoms_different = false;
 
         // `desc_it.GetSeq_entry_Handle().IsSeq()`
-        let own_descriptions = if bsh.is_set_descr() { bsh.get_descr()?.len() } else { 0 };
-        for (i, desc) in seqdesc_ci(bsh, CSeqdesc_E_Choice::e_not_set, 0)?.into_iter().enumerate() {
+        let mut desc_it = CSeqdesc_CI::new(bsh, CSeqdesc_E_Choice::e_not_set, 0)?;
+        while let Some(desc) = desc_it.next()? {
             match desc {
                 CSeqdesc::e_Molinfo(molinf) => {
                     // process MolInfo tech
@@ -825,7 +825,7 @@ impl CDeflineGenerator {
                 CSeqdesc::e_Title(title) if title_chosen => {
                     if needed_desc_choices & fTitle != 0 {
                         // for non-PDB proteins, title must be packaged on Bioseq
-                        if self.m_IsPDB || i < own_descriptions {
+                        if self.m_IsPDB || desc_it.is_seq() {
                             self.m_MainTitle = title;
                         }
                         needed_desc_choices &= !fTitle;
@@ -1755,7 +1755,8 @@ impl CDeflineGenerator {
             && !self.m_IsTLS
             && !self.m_IsNZ
         {
-            for desc in seqdesc_ci(bsh, CSeqdesc_E_Choice::e_User, 0)? {
+            let mut desc_it = CSeqdesc_CI::new(bsh, CSeqdesc_E_Choice::e_User, 0)?;
+            while let Some(desc) = desc_it.next()? {
                 if let CSeqdesc::e_User(user) = &desc
                     && matches!(&user.type_, CObject_id::e_Str(t) if t.eq_ignore_ascii_case(b"AutodefOptions"))
                 {

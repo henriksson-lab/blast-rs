@@ -431,10 +431,7 @@ impl CBuildDatabase {
 
     /// Resolve an ID remotely.
     fn x_resolve_remote_id(&mut self, seqid: &mut CSeq_id, gi: &mut TGi) -> Result<(), CException> {
-        let ids = match self.x_get_scope().get_bioseq_handle(seqid)? {
-            Some(bsh) => bsh.get_ids().to_vec(),
-            None => Vec::new(),
-        };
+        let ids = self.x_get_scope().get_ids(seqid)?;
 
         let mut have_seqid = false;
         let mut have_gi = false;
@@ -688,7 +685,7 @@ impl CBuildDatabase {
         let mut bsh = None;
         match self.x_get_scope().get_bioseq_handle(seqid).and_then(|h| {
             bsh = h;
-            Ok(Arc::new(deref(bsh.as_ref())?.get_complete_bioseq().clone()))
+            Ok(Arc::new(deref(bsh.as_ref())?.get_complete_bioseq()?.clone()))
         }) {
             Ok(b) => bs = Some(b),
             Err(e) => {
