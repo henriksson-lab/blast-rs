@@ -1,5 +1,5 @@
 """The searches that cmp.py compares."""
-import random, re
+import os, random, re
 
 AA = "ACDEFGHIKLMNPQRSTVWY"
 CODON = dict(A="GCT", C="TGC", D="GAT", E="GAA", F="TTC", G="GGT", H="CAT", I="ATC", K="AAA", L="CTG", M="ATG", N="AAC", P="CCG", Q="CAG", R="CGT", S="AGC", T="ACC", V="GTT", W="TGG", Y="TAC")
@@ -84,6 +84,14 @@ class Rid(Case):
         return super().__str__() + " of " + " ".join(self.results)
 
 
+class Archive(Rid):
+    """a report of an archive whose database only the server has"""
+
+    def __init__(self, results, args="", env={}):
+        super().__init__(results, args)
+        self.args, self.env = ["-archive", "@WHERE@/archive.asn"] + args.split(), env
+
+
 def bad_rid(where, text, request, binary):
     binary('Blast4-reply ::= { errors { { code 2052, message "bad_request_id: no such request" } }, body get-search-results { } }', "get-search-results.1")
 
@@ -97,6 +105,18 @@ def pending(where, text, request, binary):
     import os
     os.rename(where + "/get-search-results.1.bin", where + "/get-search-results.2.bin")
     binary('Blast4-reply ::= { errors { { code 2053 } }, body get-search-results { } }', "get-search-results.1")
+
+
+def with_pssm(where, text, request, binary):
+    """the reply has a PSSM, too; it is from a local search with two iterations"""
+    pssm = open(os.path.dirname(where) + "/db/x1.pssm").read().partition("::=")[2].strip()
+    results = text[text.index("\n  results ") + 11:]
+    depth = 0
+    for i, c in enumerate(results):
+        depth += (c == "{") - (c == "}")
+        if c == "}" and depth == 0:
+            break
+    binary("Blast4-reply ::= { body get-search-results " + results[:i].rstrip() + ",\n pssm " + pssm + " } }", "get-search-results.1")
 
 
 def warnings(where, text, request, binary):
@@ -237,6 +257,11 @@ CASES += [
     Case("blastn", "-query db/none.fa -db ndb", results="blastn -query db/nq.fa -db ndb"),
 ]
 
+for results in "blastn -query db/nq.fa -db ndb", "blastp -query db/pq.fa -db pdb", "blastx -query db/nq.fa -db pdb", "tblastn -query db/pq.fa -db ndb", "psiblast -query db/pq.fa -db pdb":
+    for args in ("", "-outfmt 1", "-outfmt 3", "-outfmt 5", "-outfmt 6", "-outfmt 7", "-outfmt 11", "-outfmt 13 -out @OUT@/x", "-outfmt 15", "-outfmt 17", "-html -show_gis", "-max_target_seqs 2", "-num_alignments 1 -num_descriptions 3"):
+        CASES.append(Archive(results, args))
+    CASES += [Archive(results, env={"NCBI_CONFIG__BLAST__DATA_LOADERS": x}) for x in ("none", "blastdb", "genbank", "blastdb,genbank")]
+
 
 def dispatcher(lines, status="200 OK"):
     def write(where, text, request, binary):
@@ -269,3 +294,50 @@ DISPATCHER += [
     Case("blastn", "-query db/nq.fa -db ndb", env={"CONN_PORT": "1"}, setup=dispatcher([PLAIN])),
     Case("blastn", "-query db/nq.fa -db ndb", env={"CONN_HTTP_VERSION": "1"}, setup=dispatcher([SECURE])),
 ]
+
+
+def more(work, run, delta, ig):
+    """`delta`: domain database for deltablast; `ig`: a directory with IgBLAST's data and `db`, and its queries h.fa and hp.fa"""
+    r = random.Random(9)
+    d = work + "/db"
+    for name, queries, letters, kind, id in ("ign", "h.fa", "ACGT", "nucl", "NM"), ("igp", "hp.fa", AA, "prot", "NP"):
+        seqs = [(x.partition("\n")[0], x.partition("\n")[2].replace("\n", "")) for x in open(f"{ig}/{queries}").read().split(">")[1:]]
+        write(f"{d}/{name}q.fa", seqs[:6])
+        write(f"{d}/{name}1.fa", seqs[:1])
+        subjects = [s for _, s in seqs[:6] for _ in range(3)] + [s for _, s in seqs[6:60]]
+        write(f"{d}/{name}.fa", [(f"ref|{id}_{200000 + i}.1| subject {i} [Homo sapiens]", mutate(r, s.replace("N", "A"), 0.03, letters)) for i, s in enumerate(subjects)])
+        x = run(["makeblastdb", "-in", f"{d}/{name}.fa", "-dbtype", kind, "-out", f"{d}/{name}", "-parse_seqids", "-title", "all of " + name])
+        assert x.returncode == 0, x.stderr
+    write(d + "/pq1.fa", [("query1 first", open(d + "/pq.fa").read().split(">")[1].partition("\n")[2].replace("\n", ""))])
+    run(["psiblast", "-query", d + "/pq1.fa", "-db", "pdb", "-num_iterations", "2", "-out_pssm", d + "/x1.pssm", "-out", "/dev/null"])
+    cases = []
+    for args in ("", "-outfmt 5", "-outfmt 6", "-outfmt 7", "-outfmt 11", "-outfmt 15", "-out_ascii_pssm @OUT@/ascii -out_pssm @OUT@/pssm", "-evalue 1e-5 -pseudocount 5 -inclusion_ethresh 0.01", "-domain_inclusion_ethresh 0.01",
+                 "-comp_based_stats 0", "-num_iterations 2", "-show_domain_hits", "-export_search_strategy @OUT@/strategy"):
+        for q in "pq1", "pq", "pknown":
+            cases.append(Case("deltablast", f"-query db/{q}.fa -db pdb", f"-rpsdb {delta} {args}", f"-rpsdb {delta}"))
+    for setup in no_results, bad_rid, failed, refused:
+        cases.append(Case("deltablast", "-query db/pq1.fa -db pdb", f"-rpsdb {delta}", f"-rpsdb {delta}", setup=setup))
+    cases.append(Case("deltablast", "-query db/pq1.fa -subject db/ps.fa", f"-rpsdb {delta}", f"-rpsdb {delta}"))
+    g = f"{ig}/db/airr_c_human/airr_c_human_ig"
+    V = f"-organism human -germline_db_V {g}.V"
+    N = f"{V} -germline_db_J {g}.J -germline_db_D {g}h.D -auxiliary_data {ig}/optional_file/human_gl.aux"
+    P = f"-organism human -germline_db_V {ig}/internal_data/human/human_V"
+    # IgBLAST looks for the database here, too
+    env = {"IGDATA": ig, "BLASTDB": d}
+    for q in "q", "1":
+        for args in ("", "-outfmt 3", "-outfmt 4 -show_translation", "-outfmt 7", "-outfmt 19", "-evalue 1e-20", "-num_alignments 3 -num_descriptions 2", "-focus_on_V_segment", "-num_alignments_V 1", "-num_clonotype 0",
+                     "-domain_system kabat", "-strand plus", "-extend_align5end -extend_align3end"):
+            cases.append(Case("igblastn", f"-query db/ign{q}.fa -db ign {N}", args, env=env, results=f"blastn -query db/ign{q}.fa -db ign"))
+            if args not in ("-outfmt 4 -show_translation", "-outfmt 19", "-num_clonotype 0", "-strand plus") and "extend" not in args:
+                cases.append(Case("igblastp", f"-query db/igp{q}.fa -db igp {P}", args, env=env, results=f"blastp -query db/igp{q}.fa -db igp"))
+    for setup in no_results, bad_rid, failed, refused, warnings:
+        cases.append(Case("igblastn", f"-query db/ign1.fa -db ign {N}", env=env, results="blastn -query db/ign1.fa -db ign", setup=setup))
+        cases.append(Case("igblastp", f"-query db/igp1.fa -db igp {P}", env=env, results="blastp -query db/igp1.fa -db igp", setup=setup))
+    cases.append(Case("igblastn", f"-query db/ign1.fa -db ign {N}", env={"IGDATA": ig}, results="blastn -query db/ign1.fa -db ign"))
+    cases.append(Case("igblastp", f"-query db/igp1.fa -db igp {P}", env={"IGDATA": ig}, results="blastp -query db/igp1.fa -db igp"))
+    for args in "-outfmt 11", "-out_ascii_pssm @OUT@/ascii -out_pssm @OUT@/pssm", "-outfmt 0 -out_pssm @OUT@/pssm", "-save_pssm_after_last_round -out_pssm @OUT@/pssm", "-outfmt 11 -out_ascii_pssm @OUT@/ascii":
+        for q in "pq1", "pknown":
+            cases.append(Case("deltablast", f"-query db/{q}.fa -db pdb", f"-rpsdb {delta} {args}", f"-rpsdb {delta}", setup=with_pssm))
+            cases.append(Case("psiblast", f"-query db/{q}.fa -db pdb", args, setup=with_pssm))
+    cases.append(Case("igblastn", f"-query db/ignq.fa {N}", env=env, results="blastn -query db/ignq.fa -db ign"))
+    return cases

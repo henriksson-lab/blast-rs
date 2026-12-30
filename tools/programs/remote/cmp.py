@@ -4,6 +4,7 @@ runs in a sandbox that only allows connections to this one.
 usage: cmp.py <directory with NCBI's programs> <directory with ours> <work directory> [filter]
 With the variable DISPATCHER, a directory with programs of NCBI that can use TLS, a few searches are done as a user does them, where the
 programs first ask NCBI's dispatcher for a server.
+With DELTA, a domain database, and IG, a directory with IgBLAST's data, `bin` with its programs, `db` and queries, deltablast and IgBLAST are compared.
 """
 import collections, os, random, re, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
@@ -14,6 +15,7 @@ import asn, cases
 
 NCBI, OURS, WORK = map(os.path.abspath, sys.argv[1:4])
 TLS = os.environ.get("DISPATCHER")
+DELTA, IG = os.environ.get("DELTA"), os.environ.get("IG")
 FILTER = sys.argv[4] if len(sys.argv) > 4 else ""
 SANDBOX = "(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote ip \"localhost:*\"))"
 asn.NCBI = NCBI
@@ -91,14 +93,14 @@ def prepare(where, c):
 def run(where, c, side, port):
     out = f"{where}/{side}"
     os.makedirs(out)
-    path = (TLS or NCBI) if side == "ncbi" else OURS
+    path = (TLS or (IG + "/bin" if c.program.startswith("ig") else NCBI)) if side == "ncbi" else OURS
     env = {"BLASTDB": "", "CONN_LBSMD_DISABLE": "1", "CONN_DISPD_DISABLE": "1", "CONN_LOCAL_ENABLE": "1", **c.env,
            "BLAST4_CONN_LOCAL_SERVER_1": f"HTTP 127.0.0.1:{port} /{os.path.basename(where)}/{side}/blast4.cgi"}
     if TLS:
         env = {**env, "CONN_DISPD_DISABLE": "0", "CONN_LOCAL_ENABLE": "0", "CONN_HOST": "localhost", "CONN_PORT": port, "SSL_CERT_FILE": WORK + "/tls/ca.pem",
                "CONN_HTTP_USER_HEADER": f"X-Case: {os.path.basename(where)}/{side}"}
         env.update(c.env)
-    args = [a.replace("@OUT@", out) for a in c.args + c.remote]
+    args = [a.replace("@OUT@", out).replace("@WHERE@", where) for a in c.args + c.remote]
     r = sh([path + "/" + c.program] + args, env)
     for name, data in ("stdout", r.stdout), ("stderr", r.stderr), ("status", str(r.returncode).encode()):
         with open(f"{out}/{name}", "wb") as f:
@@ -133,6 +135,9 @@ def normal(name, data, side):
         data = re.sub(rb"(Exception::\w+\)) \S*(?:::\S*)?\(\) - ", rb"\1 - ", data)
         data = data.replace(b"/%s/" % side.encode(), b"/SIDE/")
         data = re.sub(rb"&platform=[^ &\]):]*", b"&platform=X", data)
+        data = re.sub(rb"WORKER: T\d+", b"WORKER: T", data)
+        # the same in an archive, where lines are broken
+        data = re.sub(rb'"Error: NCBI C\+\+[^:]*: T0 .*?NULL\s+pointer."', lambda m: b"" if b"ThrowNull" in m[0] or b"ncbiobj.rs" in m[0] else m[0], data, flags=re.S)
     return data
 
 
@@ -156,7 +161,10 @@ if __name__ == "__main__":
     server = subprocess.Popen([sys.executable, "-I", HERE + "/server.py", WORK, NCBI], stdout=subprocess.PIPE, stdin=subprocess.DEVNULL)
     port, tls_port = server.stdout.readline().decode().split()
     try:
-        todo = [(i, c) for i, c in enumerate(cases.DISPATCHER if TLS else cases.CASES) if FILTER in f"case{i} {c}"]
+        all_cases = cases.DISPATCHER if TLS else cases.CASES
+        if DELTA:
+            all_cases = all_cases + cases.more(WORK, lambda cmd: sh([NCBI + "/" + cmd[0]] + cmd[1:]), DELTA, IG)
+        todo = [(i, c) for i, c in enumerate(all_cases) if FILTER in f"case{i} {c}"]
         with ThreadPoolExecutor(int(os.environ.get("J", "24"))) as pool:
             bad = [r for r in pool.map(lambda ic: one(*ic, tls_port if TLS else port), todo) if r]
     finally:

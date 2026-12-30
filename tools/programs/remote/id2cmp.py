@@ -37,6 +37,29 @@ def nth(*faults):
     return lambda n, text: faults[n - 1] if 0 < n <= len(faults) else None
 
 
+def archives():
+    """archives of searches in databases of the server's entries, which are gone afterwards"""
+    d = WORK + "/gbarch"
+    if os.path.exists(d + "/done"):
+        return
+    subprocess.run(["rm", "-rf", d])
+    os.makedirs(d)
+    sh = lambda *cmd: subprocess.run(["/usr/bin/sandbox-exec", "-p", SANDBOX, NCBI + "/" + cmd[0], *cmd[1:]], stdin=subprocess.DEVNULL, capture_output=True, env=ENV, cwd=d, check=True)
+    for kind, t in ("aa", "p"), ("na", "n"):
+        with open(f"{d}/{t}.fa", "w") as f:
+            for name, b in BLOBS.items():
+                s = re.findall(f'seq-data iupac{kind} "([A-Z]+)"', b.text)
+                if len(s) == len(b.ids) == 1 and not b.error and not b.split and not name.startswith("bad") and "repr raw" in b.text:
+                    f.write(f">{b.ids[0][0] if b.ids[0][0].count('|') == 1 else b.ids[0][1]}\n{s[0]}\n".replace("AA79b", "A79b"))
+        sh("makeblastdb", "-in", t + ".fa", "-dbtype", "prot" if t == "p" else "nucl", "-parse_seqids", "-out", "gone" + t, "-title", "a database that is gone")
+    for program, q, t in ("blastp", "pq", "p"), ("blastn", "nq", "n"), ("tblastn", "pq", "n"):
+        sh(program, "-query", f"{WORK}/db/{q}.fa", "-db", "gone" + t, "-outfmt", "11", "-out", program + ".asn")
+    for f in os.listdir(d):
+        if f.startswith("gone"):
+            os.remove(f"{d}/{f}")
+    open(d + "/done", "w").close()
+
+
 def make_cases():
     r = []
     bn, bp = f"-query @IN@ -db {N}", f"-query @IN@ -db {P}"
@@ -87,6 +110,9 @@ def make_cases():
              "gnl|Db|77", "gnl|DB|77", "gnl|Db|78", "gnl|db|A79b", "gnl|db|a79B", "gnl|db|077"] + [f"gi|{600030 + i}" for i in range(9)]
     r += [Case("blastp", bp + " -outfmt 0", [x]) for x in other] + [Case("blastp", f"-query {WORK}/db/pq.fa -subject @IN@ -outfmt 7", [x]) for x in other]
     r += [Case("blastp", bp + " -outfmt 6", x) for x in (other, other[::-1], ["pdb|1ABC|A", "gi|600030"], ["gi|600030", "pdb|1ABC|A"], ["gi|600031", "pdb|1ABC|B"], ["pdb|1ABC|B", "gi|600031"], ["gi|600037", "gnl|Db|78"])]
+    # reports of archives whose database is gone: it isn't looked for in GenBank
+    for program in "blastp", "blastn", "tblastn":
+        r += [Case("blast_formatter", f"-archive {WORK}/gbarch/{program}.asn", env=e) for e in (GB, {}, {"NCBI_CONFIG__BLAST__DATA_LOADERS": "none"}, {"NCBI_CONFIG__BLAST__DATA_LOADERS": "blastdb,genbank"})]
     # the default is to look in "nr" or "nt", here or at NCBI, first
     r += [Case("blastp", bp + " -outfmt 6", ["NP_600001", "gi|600020"], env={}), Case("blastp", bp + " -outfmt 6", ["NP_100003.1", "NP_600001"], env={"NCBI_CONFIG__BLAST__DATA_LOADERS": "blastdb,genbank", "NCBI_CONFIG__BLAST__BLASTDB_PROT_DATA_LOADER": P}),
           Case("blastp", bp + " -outfmt 6", ["NP_600001"], env={"NCBI_CONFIG__BLAST__DATA_LOADERS": "none"}), Case("blastp", bp + " -outfmt 6", ["NP_600001"], env={"NCBI_CONFIG__BLAST__DATA_LOADERS": "blastdb"})]
@@ -202,6 +228,7 @@ def one(i, c):
 
 if __name__ == "__main__":
     BLOBS = id2.blobs(WORK)
+    archives()
     todo = [(i, c) for i, c in enumerate(make_cases()) if FILTER in f"id2case{i} {c}"]
     with ThreadPoolExecutor(int(os.environ.get("J", "14"))) as pool:
         bad = [r for r in pool.map(lambda ic: one(*ic), todo) if r]

@@ -57,7 +57,7 @@ def choice(d):
     return CHOICES[d[p] & 0x1F]
 
 
-DATABASES = {("pdb", "protein"): 1, ("ndb", "nucleotide"): 1}
+DATABASES = {("pdb", "protein"): 1, ("ndb", "nucleotide"): 1, ("igp", "protein"): 1, ("ign", "nucleotide"): 1}
 IDS = re.compile(r'(?:accession|str) "([^"]*)"(?:,\s*version (\d+))?|gi (\d+)')
 
 
