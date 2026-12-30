@@ -1,4 +1,4 @@
-/* /private/tmp/claude-502/s/729854013464/scratchpad/corebuild/c++/ReleaseMT/inc/ncbiconf_unix.h.  Generated from config.h.in by configure.  */
+/* target/c++/ReleaseMT/inc/ncbiconf_unix.h.  Generated from config.h.in by configure.  */
 /* src/build-system/config.h.in.  Generated from src/build-system/configure.ac by autoheader.  */
 
 /* Define if building universal (internal helper macro) */
