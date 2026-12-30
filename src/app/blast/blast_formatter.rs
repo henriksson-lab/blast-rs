@@ -1,7 +1,7 @@
 //! app/blast/blast_formatter: Stand-alone command line formatter for BLAST.
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
-use crate::NCBI_THROW;
-use crate::STR;
+use ncbi_toolkit::NCBI_THROW;
+use ncbi_toolkit::STR;
 use crate::algo::blast::api::blast_exception::CBlastException;
 use crate::algo::blast::api::blast_options_handle::CBlastOptionsHandle;
 use crate::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParams};
@@ -19,26 +19,26 @@ use crate::algo::blast::blastinput::cmdline_flags::*;
 use crate::algo::blast::core::blast_program::*;
 use crate::algo::blast::format::blast_format::{CBlastFormat, SCommonArgs, SSearchArgs, kNoIteration};
 use crate::app::blast::blast_app_util::*;
-use crate::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main, get_arguments};
+use ncbi_toolkit::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main, get_arguments};
 use crate::algo::blast::blastinput::blast_input::CInputException;
-use crate::corelib::ncbiargs::{EType::*, *};
-use crate::corelib::ncbidiag::*;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbiobj::deref;
-use crate::corelib::ncbiutil::find_best_choice;
-use crate::corelib::string;
-use crate::objects::blast::*;
-use crate::objects::scoremat::*;
-use crate::objects::seq::CBioseq;
-use crate::objects::seqloc::*;
-use crate::objects::seqset::CSeq_entry;
-use crate::objmgr::object_manager::{CObjectManager, EIsDefault::*};
-use crate::objmgr::scope::CScope;
-use crate::objtools::blast::seqdb_reader::seqdbcommon::CSeqDBGiList;
-use crate::objtools::data_loaders::blastdb::bdbloader::EDbType;
-use crate::objtools::data_loaders::blastdb::bdbloader_rmt::CRemoteBlastDbDataLoader;
-use crate::objtools::data_loaders::genbank::gbloader::CGBDataLoader;
-use crate::objtools::data_loaders::genbank::id2::reader_id2::CId2Reader;
+use ncbi_toolkit::corelib::ncbiargs::{EType::*, *};
+use ncbi_toolkit::corelib::ncbidiag::*;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiobj::deref;
+use ncbi_toolkit::corelib::ncbiutil::find_best_choice;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::blast::*;
+use ncbi_toolkit::objects::scoremat::*;
+use ncbi_toolkit::objects::seq::CBioseq;
+use ncbi_toolkit::objects::seqloc::*;
+use ncbi_toolkit::objects::seqset::CSeq_entry;
+use ncbi_toolkit::objmgr::object_manager::{CObjectManager, EIsDefault::*};
+use ncbi_toolkit::objmgr::scope::CScope;
+use ncbi_toolkit::objtools::blast::seqdb_reader::seqdbcommon::CSeqDBGiList;
+use ncbi_toolkit::objtools::data_loaders::blastdb::bdbloader::EDbType;
+use ncbi_toolkit::objtools::data_loaders::blastdb::bdbloader_rmt::CRemoteBlastDbDataLoader;
+use ncbi_toolkit::objtools::data_loaders::genbank::gbloader::CGBDataLoader;
+use ncbi_toolkit::objtools::data_loaders::genbank::id2::reader_id2::CId2Reader;
 use std::io::Write;
 use std::sync::Arc;
 use std::time::Instant;
@@ -475,7 +475,7 @@ impl CNcbiApplication for CBlastFormatterApp {
 pub fn main() {
     // the application is dropped before the exit
     let status = {
-        let mut app = crate::corelib::ncbiexpt::terminate_on_error(CBlastFormatterApp::new());
+        let mut app = ncbi_toolkit::corelib::ncbiexpt::terminate_on_error(CBlastFormatterApp::new());
         app_main(&mut app)
     };
     std::process::exit(status);

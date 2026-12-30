@@ -14,7 +14,7 @@ use crate::algo::blast::core::gapinfo::{EGapAlignOpType, GapEditScript, eGapAlig
 use crate::algo::blast::core::jumper::{JUMP, JUMPER_DELETION, JUMPER_INSERTION, JumperEdit, JumperEditsBlock, JumperOpType, MAPPER_ADAPTER, MAPPER_EXON, MAPPER_POLY_A, MAPPER_SPLICE_SIGNAL, SequenceOverhangs, gap_edit_script_combine, get_cutoff_score, jumper_edits_block_combine, jumper_edits_block_free, jumper_extend_right_with_traceback, jumper_find_edits, jumper_gap_align_new, jumper_prelim_edit_block_add, jumper_prelim_edit_block_to_gap_edit_script};
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, MAX, MIN, SIGN, TRUE};
 use crate::algo::blast::core::spliced_hits::{BlastMappingResults, HSPChain, HSPContainer, clone_chain, hsp_chain_free, hsp_chain_new, hsp_container_free, hsp_container_new};
-use crate::c_compat::post_inc;
+use ncbi_toolkit::c_compat::post_inc;
 
 // ===== include/algo/blast/core/hspfilter_mapper.h =====
 

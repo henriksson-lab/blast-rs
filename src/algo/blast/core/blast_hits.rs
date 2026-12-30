@@ -20,7 +20,7 @@ use crate::algo::blast::core::gapinfo::{GapEditScript, eGapAlignDel, eGapAlignDe
 use crate::algo::blast::core::jumper::{JumperEditsBlock, SequenceOverhangs, jumper_edits_block_dup, jumper_edits_block_free, sequence_overhangs_free};
 use crate::algo::blast::core::ncbi_std::{ABS, Boolean, FALSE, INT4_MAX, MAX, MIN, NCBIMATH_LN2, TRUE, blast_mem_dup};
 use crate::algo::blast::core::pattern::SPHIPatternSearchBlk;
-use crate::c_compat::{exp, log, post_inc, pre_dec};
+use ncbi_toolkit::c_compat::{exp, log, post_inc, pre_dec};
 
 // ===== include/algo/blast/core/blast_hits.h =====
 

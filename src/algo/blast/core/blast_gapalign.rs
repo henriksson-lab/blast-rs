@@ -21,7 +21,7 @@ use crate::algo::blast::core::greedy_align::{GREEDY_MAX_COST, GREEDY_MAX_COST_FR
 use crate::algo::blast::core::jumper::{JumperGapAlign, jumper_gap_align_free, jumper_gap_align_new};
 use crate::algo::blast::core::ncbi_math::blast_gdb3;
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT4_MIN, MAX, MIN, TRUE};
-use crate::c_compat::{post_dec, post_inc, pre_dec, pre_inc};
+use ncbi_toolkit::c_compat::{post_dec, post_inc, pre_dec, pre_inc};
 
 // ===== include/algo/blast/core/blast_gapalign.h =====
 

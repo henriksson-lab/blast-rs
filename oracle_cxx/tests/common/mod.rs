@@ -1,6 +1,6 @@
 //! What several tests use.
 use blast_rs::algo::blast::api::blast_options::*;
-use blast_rs::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
 use std::ffi::CString;
 
 /// A string option, "-" for none

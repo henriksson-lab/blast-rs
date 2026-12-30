@@ -3,8 +3,8 @@
 //! `iupacna_to_blastna` of the original is not used there.
 use crate::algo::dustmask::symdust::CSymDustMasker;
 use crate::algo::winmask::seq_masker::TMaskList;
-use crate::corelib::ncbiexpt::CException;
-use crate::objmgr::seq_vector::CSeqVector;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::objmgr::seq_vector::CSeqVector;
 
 pub struct CSDustMasker {
     /// Dust window

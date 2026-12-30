@@ -1,6 +1,6 @@
 //! algo/winmask/seq_masker_score: base class for the functions that give a window its score
 use super::seq_masker_window::CSeqMaskerWindow;
-use crate::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
 
 /// The window is a parameter of the methods instead of a member (`window` in the original), as it changes between them.
 pub trait CSeqMaskerScore {

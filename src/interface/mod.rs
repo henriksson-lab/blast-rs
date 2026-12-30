@@ -11,7 +11,7 @@ pub use results::{Hit, Hsp, QueryHits, SearchResults, Strand};
 pub use search::{Search, Subjects, Task};
 pub use sequence::{Molecule, Sequence, read_fasta};
 
-use crate::corelib::ncbidiag::{CDiagHandler, SDiagMessage, eDiag_Warning, set_thread_diag_handler};
+use ncbi_toolkit::corelib::ncbidiag::{CDiagHandler, SDiagMessage, eDiag_Warning, set_thread_diag_handler};
 use std::sync::{Arc, Mutex};
 
 fn text(s: &[u8]) -> String {

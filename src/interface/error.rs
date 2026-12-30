@@ -1,4 +1,4 @@
-use crate::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
 
 /// What went wrong, in general terms
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

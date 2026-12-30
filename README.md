@@ -13,6 +13,8 @@ blast-rs = { git = "https://github.com/henriksson-lab/blast-rs" }
 # much too slow otherwise in debug builds
 [profile.dev.package.blast-rs]
 opt-level = 3
+[profile.dev.package.ncbi-toolkit]
+opt-level = 3
 ```
 
 ```rust
@@ -46,6 +48,12 @@ let results = Search::new(Task::BlastpShort).run(&queries, &subjects)?;
 - Nothing is printed, no server is contacted, and searches can run in several threads at the same time.
 
 The translated modules are private. The feature `internals` makes them public for the tests and tools here; they will change without notice.
+
+### The toolkit
+
+BLAST is built on the NCBI C++ Toolkit. The parts of it that BLAST uses are a crate of their own, [`ncbi-toolkit`](ncbi-toolkit): ASN.1, the
+data model, the object manager, readers and writers of BLAST databases, and more. Its interface is that of the original, so low-level,
+and not stable.
 
 ## As programs
 

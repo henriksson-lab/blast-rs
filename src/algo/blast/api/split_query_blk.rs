@@ -2,13 +2,13 @@
 //!
 //! Left out: `operator<<`, which only prints traces of debug builds.
 use super::blast_exception::CBlastSystemException;
-use crate::NCBI_THROW;
+use ncbi_toolkit::NCBI_THROW;
 use crate::algo::blast::core::ncbi_std::UINT4_MAX;
 use crate::algo::blast::core::split_query::*;
-use crate::corelib::ncbidiag::{eDiag_Warning, err_post};
-use crate::corelib::ncbiexpt::CException;
-use crate::objects::TSeqPos;
-use crate::util::range::CRange;
+use ncbi_toolkit::corelib::ncbidiag::{eDiag_Warning, err_post};
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::objects::TSeqPos;
+use ncbi_toolkit::util::range::CRange;
 use core::ptr::null_mut;
 use libc::free;
 

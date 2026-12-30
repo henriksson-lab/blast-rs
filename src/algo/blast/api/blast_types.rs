@@ -1,12 +1,12 @@
 //! algo/blast/api/blast_types: programs, messages of a search, and other basic types.
 //!
 //! The functions this header declares are in `blast_aux.rs`, as in the original.
-use crate::STR;
+use ncbi_toolkit::STR;
 use crate::algo::blast::core::blast_def::BlastSeqLoc;
 use crate::algo::blast::core::blast_filter::blast_seq_loc_free;
 use crate::algo::blast::core::blast_message::{EBlastSeverity, eBlastSevError, eBlastSevFatal, eBlastSevInfo, eBlastSevWarning};
-use crate::corelib::string;
-use crate::objects::seqalign::CSeq_align_set;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::seqalign::CSeq_align_set;
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 

@@ -2,10 +2,10 @@
 use super::blast_exception::CBlastException;
 use super::blast_options_handle::CBlastOptionsHandle;
 use super::psiblast_aux_priv::CPsiBlastAlignmentProcessor;
-use crate::NCBI_THROW;
-use crate::corelib::ncbiexpt::CException;
-use crate::objects::seq::seq_id_handle::CSeq_id_Handle;
-use crate::objects::seqalign::CSeq_align_set;
+use ncbi_toolkit::NCBI_THROW;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::objects::seq::seq_id_handle::CSeq_id_Handle;
+use ncbi_toolkit::objects::seqalign::CSeq_align_set;
 use std::collections::BTreeSet;
 
 /// List of CSeq_ids which qualified for a given iteration

@@ -2,11 +2,11 @@
 //! kinds of alias file, compared with the original.
 //! Needs the databases that `make_databases.sh` makes.
 use blast_oracle_cxx::*;
-use blast_rs::corelib::ncbiexpt::CException;
-use blast_rs::corelib::{ncbithr::CThread, string};
-use blast_rs::objects::seqloc::CSeq_id;
-use blast_rs::objtools::blast::seqdb_reader::{seqdb::*, seqdbblob::*, seqdbcommon::*};
-use blast_rs::serial::{objistrasnb::eFNP_Replace, objostrasnb::CObjectOStreamAsnBinary};
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::{ncbithr::CThread, string};
+use ncbi_toolkit::objects::seqloc::CSeq_id;
+use ncbi_toolkit::objtools::blast::seqdb_reader::{seqdb::*, seqdbblob::*, seqdbcommon::*};
+use ncbi_toolkit::serial::{objistrasnb::eFNP_Replace, objostrasnb::CObjectOStreamAsnBinary};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{CString, c_void};
 use std::fmt::Display;

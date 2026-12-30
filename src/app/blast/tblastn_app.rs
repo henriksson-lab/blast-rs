@@ -1,7 +1,7 @@
 //! app/blast/tblastn_app: TBLASTN command line application
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
-use crate::serial::CUnassignedMember;
-use crate::STR;
+use ncbi_toolkit::serial::CUnassignedMember;
+use ncbi_toolkit::STR;
 use crate::algo::blast::api::blast_aux::CBlastAppDiagHandler;
 use crate::algo::blast::api::blast_node::CBlastMasterNode;
 use crate::algo::blast::api::blast_node::CBlastNodeInputReader;
@@ -29,21 +29,21 @@ use crate::algo::blast::format::blast_format::SCommonArgs;
 use crate::algo::blast::format::blast_format::SSearchArgs;
 use crate::algo::blast::format::blast_format::kNoIteration;
 use crate::app::blast::blast_app_util::*;
-use crate::corelib::ncbiapp::CAppSetup;
-use crate::corelib::ncbiapp::CNcbiApplication;
-use crate::corelib::ncbiapp::app_main;
-use crate::corelib::ncbiapp::get_arguments;
-use crate::corelib::ncbiargs::CArgDescriptions;
-use crate::corelib::ncbiargs::CArgs;
-use crate::corelib::ncbidiag::*;
-use crate::corelib::ncbidiag::set_diag_handler;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbifile::CFile;
-use crate::corelib::ncbiobj::deref;
-use crate::corelib::string;
-use crate::objects::*;
-use crate::objmgr::object_manager::CObjectManager;
-use crate::objmgr::scope::CScope;
+use ncbi_toolkit::corelib::ncbiapp::CAppSetup;
+use ncbi_toolkit::corelib::ncbiapp::CNcbiApplication;
+use ncbi_toolkit::corelib::ncbiapp::app_main;
+use ncbi_toolkit::corelib::ncbiapp::get_arguments;
+use ncbi_toolkit::corelib::ncbiargs::CArgDescriptions;
+use ncbi_toolkit::corelib::ncbiargs::CArgs;
+use ncbi_toolkit::corelib::ncbidiag::*;
+use ncbi_toolkit::corelib::ncbidiag::set_diag_handler;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbifile::CFile;
+use ncbi_toolkit::corelib::ncbiobj::deref;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::*;
+use ncbi_toolkit::objmgr::object_manager::CObjectManager;
+use ncbi_toolkit::objmgr::scope::CScope;
 use std::sync::Arc;
 use std::time::Instant;
 use crate::algo::blast::blastinput::tblastn_args::CTblastnAppArgs;
@@ -399,7 +399,7 @@ impl CNcbiApplication for CTblastnApp {
 pub fn main() {
     // the application is dropped before the exit
     let status = {
-        let mut app = crate::corelib::ncbiexpt::terminate_on_error(CTblastnApp::new());
+        let mut app = ncbi_toolkit::corelib::ncbiexpt::terminate_on_error(CTblastnApp::new());
         app_main(&mut app)
     };
     std::process::exit(status);

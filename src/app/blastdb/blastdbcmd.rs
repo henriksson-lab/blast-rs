@@ -8,30 +8,30 @@ use crate::algo::blast::blastinput::blast_input::CInputException;
 use crate::algo::blast::blastinput::blast_input_aux::{CArgAllowValuesGreaterThanOrEqual, parse_sequence_range_open_end};
 use crate::algo::blast::blastinput::cmdline_flags::{kArgDb, kArgDbType, kArgNoTaxIdExpansion, kArgOutput, kArgTaxIdList, kArgTaxIdListFile};
 use crate::app::blast::blast_app_util::catch_all;
-use crate::corelib::ncbiapp::{CAppSetup, CNcbiApplication, CNcbiApplicationAPI, app_main};
-use crate::corelib::ncbiargs::*;
-use crate::corelib::ncbiargs::{EDependency::*, EType::*};
-use crate::corelib::ncbidiag::*;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbifile::CDirEntry;
-use crate::corelib::ncbiobj::deref;
-use crate::corelib::ncbistr::NStr;
-use crate::corelib::ncbistr_utf8::EEncoding;
-use crate::corelib::ncbistre::{CNcbiIstream, CNcbiOstream, ncbi_getline_eol};
-use crate::corelib::ncbitime::{CStopWatch, EStart};
-use crate::corelib::string;
-use crate::objects::*;
-use crate::objtools::blast::blastdb_format::blastdb_formatter::CBlastDbFormatter;
-use crate::objtools::blast::blastdb_format::invalid_data_exception::CInvalidDataException;
-use crate::objtools::blast::blastdb_format::seq_formatter::*;
-use crate::objtools::blast::seqdb_reader::r#impl::seqdbtax::CSeqDBTaxInfo;
-use crate::objtools::blast::seqdb_reader::itax4blast::ITaxonomy4Blast;
-use crate::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType, find_blast_dbs, parse_molecule_type_string};
-use crate::objtools::blast::seqdb_reader::seqdbcommon::*;
-use crate::objtools::blast::seqdb_reader::tax4blastsqlite::CTaxonomy4BlastSQLite;
-use crate::serial::objostrjson::CObjectOStreamJson;
-use crate::util::range::TSeqRange;
-use crate::{NCBI_THROW, STR};
+use ncbi_toolkit::corelib::ncbiapp::{CAppSetup, CNcbiApplication, CNcbiApplicationAPI, app_main};
+use ncbi_toolkit::corelib::ncbiargs::*;
+use ncbi_toolkit::corelib::ncbiargs::{EDependency::*, EType::*};
+use ncbi_toolkit::corelib::ncbidiag::*;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbifile::CDirEntry;
+use ncbi_toolkit::corelib::ncbiobj::deref;
+use ncbi_toolkit::corelib::ncbistr::NStr;
+use ncbi_toolkit::corelib::ncbistr_utf8::EEncoding;
+use ncbi_toolkit::corelib::ncbistre::{CNcbiIstream, CNcbiOstream, ncbi_getline_eol};
+use ncbi_toolkit::corelib::ncbitime::{CStopWatch, EStart};
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::*;
+use ncbi_toolkit::objtools::blast::blastdb_format::blastdb_formatter::CBlastDbFormatter;
+use ncbi_toolkit::objtools::blast::blastdb_format::invalid_data_exception::CInvalidDataException;
+use ncbi_toolkit::objtools::blast::blastdb_format::seq_formatter::*;
+use ncbi_toolkit::objtools::blast::seqdb_reader::r#impl::seqdbtax::CSeqDBTaxInfo;
+use ncbi_toolkit::objtools::blast::seqdb_reader::itax4blast::ITaxonomy4Blast;
+use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType, find_blast_dbs, parse_molecule_type_string};
+use ncbi_toolkit::objtools::blast::seqdb_reader::seqdbcommon::*;
+use ncbi_toolkit::objtools::blast::seqdb_reader::tax4blastsqlite::CTaxonomy4BlastSQLite;
+use ncbi_toolkit::serial::objostrjson::CObjectOStreamJson;
+use ncbi_toolkit::util::range::TSeqRange;
+use ncbi_toolkit::{NCBI_THROW, STR};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -934,7 +934,7 @@ impl CNcbiApplication for CBlastDBCmdApp {
 pub fn main() {
     // the application is dropped before the exit, and the database with it
     let status = {
-        let mut app = crate::corelib::ncbiexpt::terminate_on_error(CBlastDBCmdApp::new());
+        let mut app = ncbi_toolkit::corelib::ncbiexpt::terminate_on_error(CBlastDBCmdApp::new());
         app_main(&mut app)
     };
     CNcbiOstream::cout().flush();

@@ -8,9 +8,9 @@ use crate::algo::blast::api::blast_options::EAPILocality;
 use crate::algo::blast::api::blast_options_handle::CBlastOptionsHandle;
 use crate::algo::blast::composition_adjustment::composition_constants::eNoCompositionBasedStats;
 use crate::algo::blast::igblast::igblast::CIgBlastOptions;
-use crate::corelib::ncbiargs::{CArgs};
-use crate::corelib::ncbiexpt::CException;
-use crate::objmgr::scope::CScope;
+use ncbi_toolkit::corelib::ncbiargs::{CArgs};
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::objmgr::scope::CScope;
 use std::rc::Rc;
 use std::sync::Arc;
 

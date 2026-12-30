@@ -3,16 +3,16 @@ use super::blast_exception::CBlastException;
 use super::blast_options::CBlastOptions;
 use super::sseqloc::*;
 use crate::algo::winmask::seq_masker::{CSeqMasker, TMaskList};
-use crate::corelib::ncbi_param::g_get_config_string;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbifile::{CDir, CFile};
-use crate::corelib::ncbiobj::deref;
-use crate::corelib::string;
-use crate::objects::seqloc::seq_loc::*;
-use crate::objects::*;
-use crate::objmgr::bioseq_handle::EVectorCoding;
-use crate::objmgr::seq_vector::CSeqVector;
-use crate::{NCBI_THROW, STR};
+use ncbi_toolkit::corelib::ncbi_param::g_get_config_string;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbifile::{CDir, CFile};
+use ncbi_toolkit::corelib::ncbiobj::deref;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::seqloc::seq_loc::*;
+use ncbi_toolkit::objects::*;
+use ncbi_toolkit::objmgr::bioseq_handle::EVectorCoding;
+use ncbi_toolkit::objmgr::seq_vector::CSeqVector;
+use ncbi_toolkit::{NCBI_THROW, STR};
 use std::collections::BTreeSet;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -250,7 +250,7 @@ pub fn get_tax_id_with_window_masker_support(supported_taxids: &mut BTreeSet<i32
     supported_taxids.clear();
     let wmpath = s_find_path_to_wm();
     let is_file = |x: string| CFile::new(&x).exists();
-    let taxid = |x: &string| crate::corelib::ncbistr::NStr::string_to_int(x, 0, 10).unwrap_or(0);
+    let taxid = |x: &string| ncbi_toolkit::corelib::ncbistr::NStr::string_to_int(x, 0, 10).unwrap_or(0);
     let dirs = x_entries(&wmpath, false);
     for d in &dirs {
         if is_file(STR!(&wmpath, "/", d, "/", s_WINDOW_MASKER_STAT_FILE_NAME)) {

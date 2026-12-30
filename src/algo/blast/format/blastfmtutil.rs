@@ -3,7 +3,7 @@
 //! `CBlastFormatUtil` inherits from `CAlignFormatUtil` in the original; here callers name the class that has the function.
 //! Left out: `PrintDbInformation`, which nothing calls.
 use std::sync::Arc;
-use crate::STR;
+use ncbi_toolkit::STR;
 use crate::algo::blast::api::blast_aux::{e_program_to_e_blast_program_type, e_program_to_task_name};
 use crate::algo::blast::api::blast_results::CBlastAncillaryData;
 use crate::algo::blast::api::blast_types::EProgram;
@@ -12,23 +12,23 @@ use crate::algo::blast::api::version::{CReference, EPublication, EPublication::*
 use crate::algo::blast::core::blast_encoding::{AMINOACID_TO_NCBISTDAA, NCBISTDAA_TO_AMINOACID};
 use crate::algo::blast::core::blast_program::blast_subject_is_nucleotide;
 use crate::algo::blast::core::blast_stat::{BLAST_SCORE_MIN, Blast_KarlinBlk};
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbiobj::deref;
-use crate::corelib::ncbireg::CNcbiRegistry;
-use crate::corelib::ncbistr::NStr;
-use crate::corelib::ncbistre::CNcbiOstream;
-use crate::corelib::string;
-use crate::objects::seq::seqlocinfo::*;
-use crate::objects::seq::seqport_util::CSeqportUtil;
-use crate::objects::*;
-use crate::objmgr::bioseq_handle::CBioseq_Handle;
-use crate::objmgr::scope::CScope;
-use crate::objtools::align_format::align_format_util::CAlignFormatUtil;
-use crate::objtools::align_format::showalign::{SeqLocCharOption, SeqLocCharOption::*};
-use crate::objtools::alnmgr::alnmap::ESearchDirection::eNone;
-use crate::objtools::alnmgr::alnvec::CAlnVec;
-use crate::util::math::matrix::CNcbiMatrix;
-use crate::util::range::{CRange, TSeqRange};
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiobj::deref;
+use ncbi_toolkit::corelib::ncbireg::CNcbiRegistry;
+use ncbi_toolkit::corelib::ncbistr::NStr;
+use ncbi_toolkit::corelib::ncbistre::CNcbiOstream;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::seq::seqlocinfo::*;
+use ncbi_toolkit::objects::seq::seqport_util::CSeqportUtil;
+use ncbi_toolkit::objects::*;
+use ncbi_toolkit::objmgr::bioseq_handle::CBioseq_Handle;
+use ncbi_toolkit::objmgr::scope::CScope;
+use ncbi_toolkit::objtools::align_format::align_format_util::CAlignFormatUtil;
+use ncbi_toolkit::objtools::align_format::showalign::{SeqLocCharOption, SeqLocCharOption::*};
+use ncbi_toolkit::objtools::alnmgr::alnmap::ESearchDirection::eNone;
+use ncbi_toolkit::objtools::alnmgr::alnvec::CAlnVec;
+use ncbi_toolkit::util::math::matrix::CNcbiMatrix;
+use ncbi_toolkit::util::range::{CRange, TSeqRange};
 use std::borrow::Cow;
 
 /// This class contains misc functions for displaying BLAST results.

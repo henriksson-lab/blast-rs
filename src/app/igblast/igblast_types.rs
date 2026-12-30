@@ -1,5 +1,5 @@
 //! app/igblast/igblast_types: the clonotypes of the summary.
-use crate::corelib::string;
+use ncbi_toolkit::corelib::string;
 use std::collections::BTreeMap;
 
 /// The order is that of `sort_order`.

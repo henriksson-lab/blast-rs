@@ -3,7 +3,7 @@
 //!
 //! An exception in a thread that isn't about the database (none is known) is thrown after all threads have
 //! ended; the original's threads only report it, and the search goes on.
-use crate::corelib::ncbithr::CThread;
+use ncbi_toolkit::corelib::ncbithr::CThread;
 use super::blast_dbindex::*;
 use super::blast_aux::CSBlastProgress;
 use super::blast_aux_priv::*;
@@ -20,7 +20,7 @@ use super::setup_factory::*;
 use super::split_query::CQuerySplitter;
 use super::split_query_aux_priv::*;
 use super::uniform_search::CSearchDatabase;
-use crate::NCBI_THROW;
+use ncbi_toolkit::NCBI_THROW;
 use crate::algo::blast::core::blast_def::TInterruptFnPtr;
 use crate::algo::blast::core::blast_diagnostics::blast_diagnostics_free;
 use crate::algo::blast::core::blast_engine::blast_run_preliminary_search_with_interrupt;
@@ -32,13 +32,13 @@ use crate::algo::blast::core::blast_seqsrc::*;
 use crate::algo::blast::core::blast_stat::{BlastScoreBlk, blast_score_blk_check, blast_score_blk_free};
 use crate::algo::blast::core::blast_util::{s_blast_progress_new, s_blast_progress_reset};
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE};
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbiobj::deref;
-use crate::objects::TSeqPos;
-use crate::objects::scoremat::CPssmWithParameters;
-use crate::objects::seq::seqlocinfo::TSeqLocInfoVector;
-use crate::objects::seqalign::CStd_seg;
-use crate::objtools::blast::seqdb_reader::seqdbcommon::CSeqDBException;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiobj::deref;
+use ncbi_toolkit::objects::TSeqPos;
+use ncbi_toolkit::objects::scoremat::CPssmWithParameters;
+use ncbi_toolkit::objects::seq::seqlocinfo::TSeqLocInfoVector;
+use ncbi_toolkit::objects::seqalign::CStd_seg;
+use ncbi_toolkit::objtools::blast::seqdb_reader::seqdbcommon::CSeqDBException;
 use core::ffi::{CStr, c_void};
 use core::ptr::null_mut;
 use std::rc::Rc;
@@ -234,12 +234,12 @@ impl CBlastPrelimSearch {
         get_db_index_set_num_threads_fn()(num_threads);
 
         // Execute the threads, then join them
-        let handler = &crate::corelib::ncbidiag::get_thread_diag_handler();
+        let handler = &ncbi_toolkit::corelib::ncbidiag::get_thread_diag_handler();
         let results: Vec<_> = std::thread::scope(|scope| {
             let opts_memento = &opts_memento;
             let handles: Vec<_> = the_threads.into_iter().map(|thread| scope.spawn(move || {
                 CThread::x_initialize_thread_id();
-                let _guard = crate::corelib::ncbidiag::set_thread_diag_handler(handler.clone());
+                let _guard = ncbi_toolkit::corelib::ncbidiag::set_thread_diag_handler(handler.clone());
                 thread.main(opts_memento)
             })).collect();
             handles.into_iter().map(|thread| thread.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))).collect()

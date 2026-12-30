@@ -1,8 +1,8 @@
 //! Conversion of sequences between encodings, code tables, genetic codes.
 use blast_oracle_cxx::*;
-use blast_rs::corelib::ncbiexpt::CException;
-use blast_rs::objects::*;
-use blast_rs::util::sequtil::{CSeqUtil::*, *};
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::objects::*;
+use ncbi_toolkit::util::sequtil::{CSeqUtil::*, *};
 
 const CODINGS: [ECoding; 11] = [e_not_set, e_Iupacna, e_Ncbi2na, e_Ncbi2na_expand, e_Ncbi4na, e_Ncbi4na_expand, e_Ncbi8na, e_Iupacaa, e_Ncbi8aa, e_Ncbieaa, e_Ncbistdaa];
 

@@ -6,9 +6,9 @@ use crate::algo::blast::api::blast_aux::program_name_to_enum;
 use crate::algo::blast::api::blast_options::EAPILocality;
 use crate::algo::blast::api::blast_options_handle::CBlastOptionsHandle;
 use crate::algo::blast::igblast::igblast::CIgBlastOptions;
-use crate::corelib::ncbiargs::{CArgDescriptions, CArgs};
-use crate::corelib::ncbiexpt::CException;
-use crate::objmgr::scope::CScope;
+use ncbi_toolkit::corelib::ncbiargs::{CArgDescriptions, CArgs};
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::objmgr::scope::CScope;
 use std::rc::Rc;
 use std::sync::Arc;
 

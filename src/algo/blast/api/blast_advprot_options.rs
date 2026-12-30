@@ -2,7 +2,7 @@
 use super::blast_prot_options::CBlastProteinOptionsHandle;
 use super::blast_options::EAPILocality;
 use super::blast_types::*;
-use crate::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
 use crate::{OPTIONS_ACCESS, OPTIONS_HANDLE};
 
 use crate::algo::blast::composition_adjustment::composition_constants::*;

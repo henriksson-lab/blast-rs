@@ -1,9 +1,9 @@
 //! ASN.1 of every type that BLAST reads or writes: random objects through both implementations.
 use blast_oracle_cxx::*;
-use blast_rs::corelib::string;
-use blast_rs::objects::*;
-use blast_rs::corelib::ncbistr_utf8::EEncoding::eEncoding_Ascii;
-use blast_rs::serial::{objistrasn::*, objistrasnb::*, objostrasn::*, objostrasnb::*, objostrjson::*, objistrxml::*, objostrxml::*, *};
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::*;
+use ncbi_toolkit::corelib::ncbistr_utf8::EEncoding::eEncoding_Ascii;
+use ncbi_toolkit::serial::{objistrasn::*, objistrasnb::*, objostrasn::*, objostrasnb::*, objostrjson::*, objistrxml::*, objostrxml::*, *};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::ffi::CString;
@@ -310,7 +310,7 @@ fn random_objects() {
         }
         CHECK!(CUser_object 20000, CSeq_entry 20000, CSeq_annot 20000, CSeq_align_set 20000, CPssmWithParameters 20000, CBlast_def_line_set 20000);
         CHECK!(CBlast4_archive 10000, CBlast4_request 20000, CBlast4_reply 20000, CGenetic_code_table 5000, CSeq_code_set 5000);
-        use blast_rs::objects::blastxml2::{CBlastOutput2, CBlastXML2};
+        use ncbi_toolkit::objects::blastxml2::{CBlastOutput2, CBlastXML2};
         CHECK!(CBlastOutput 10000, CBlastOutput2 10000, CBlastXML2 10000);
     });
 }

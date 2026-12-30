@@ -3,7 +3,7 @@
 use super::seq_masker_istat::CSeqMaskerIstat;
 use super::seq_masker_score::CSeqMaskerScore;
 use super::seq_masker_window::CSeqMaskerWindow;
-use crate::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
 use std::rc::Rc;
 
 pub struct CSeqMaskerScoreMeanGlob {

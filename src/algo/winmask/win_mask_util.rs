@@ -1,20 +1,20 @@
 //! algo/winmask/win_mask_util: sets of ids to choose sequences by, and the reader of input files for the counts
-use crate::corelib::ncbidiag::{eDiag_Error, err_post};
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbistr::{find, find_first_of};
-use crate::corelib::ncbistre::{CNcbiIstream, CNcbiIstreamRef, ncbi_getline_eol};
-use crate::corelib::{NPOS, string};
-use crate::objects::seq::seq_id_handle::CSeq_id_Handle;
-use crate::objects::{CSeq_entry, CSeq_id};
-use crate::objmgr::bioseq_handle::CBioseq_Handle;
-use crate::objmgr::object_manager::CObjectManager;
-use crate::objmgr::scope::CScope;
-use crate::objmgr::util::seqtitle::get_title;
-use crate::objtools::seqmasks_io::mask_bdb_reader::CMaskBDBReader;
-use crate::objtools::seqmasks_io::mask_fasta_reader::CMaskFastaReader;
-use crate::objtools::seqmasks_io::mask_reader::CMaskReader;
-use crate::serial::CUnassignedMember;
-use crate::{NCBI_THROW, STR};
+use ncbi_toolkit::corelib::ncbidiag::{eDiag_Error, err_post};
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbistr::{find, find_first_of};
+use ncbi_toolkit::corelib::ncbistre::{CNcbiIstream, CNcbiIstreamRef, ncbi_getline_eol};
+use ncbi_toolkit::corelib::{NPOS, string};
+use ncbi_toolkit::objects::seq::seq_id_handle::CSeq_id_Handle;
+use ncbi_toolkit::objects::{CSeq_entry, CSeq_id};
+use ncbi_toolkit::objmgr::bioseq_handle::CBioseq_Handle;
+use ncbi_toolkit::objmgr::object_manager::CObjectManager;
+use ncbi_toolkit::objmgr::scope::CScope;
+use ncbi_toolkit::objmgr::util::seqtitle::get_title;
+use ncbi_toolkit::objtools::seqmasks_io::mask_bdb_reader::CMaskBDBReader;
+use ncbi_toolkit::objtools::seqmasks_io::mask_fasta_reader::CMaskFastaReader;
+use ncbi_toolkit::objtools::seqmasks_io::mask_reader::CMaskReader;
+use ncbi_toolkit::serial::CUnassignedMember;
+use ncbi_toolkit::{NCBI_THROW, STR};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 

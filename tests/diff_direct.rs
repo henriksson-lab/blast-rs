@@ -7,7 +7,7 @@ mod common;
 use blast_rs::algo::blast::composition_adjustment::{compo_heap::*, redo_alignment::*};
 use blast_rs::algo::blast::core::{blast_def::*, blast_dynarray::*, blast_message::*, blast_options::*, blast_program::*, blast_psi_priv::*, blast_seqsrc::*, blast_stat::*, blast_tune::*, pattern::*, blast_seg::*};
 use blast_rs::algo::blast::core::blast_encoding::*;
-use blast_rs::util::tables::raw_scoremat::*;
+use ncbi_toolkit::util::tables::raw_scoremat::*;
 use common::{Rng, search::*};
 use std::ffi::{CStr, CString, c_char};
 use std::fmt::Write;

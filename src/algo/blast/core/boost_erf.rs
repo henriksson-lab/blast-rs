@@ -35,7 +35,7 @@
 // DEALINGS IN THE SOFTWARE.
 
 use crate::algo::blast::core::ncbi_std::Boolean;
-use crate::c_compat::exp;
+use ncbi_toolkit::c_compat::exp;
 
 // ===== src/algo/blast/core/boost_erf.c =====
 

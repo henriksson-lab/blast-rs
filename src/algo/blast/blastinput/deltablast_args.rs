@@ -7,9 +7,9 @@ use crate::algo::blast::api::blast_options_handle::{CBlastOptionsHandle, options
 use crate::algo::blast::api::blast_types::*;
 use crate::algo::blast::api::deltablast_options::CDeltaBlastOptionsHandle;
 use crate::algo::blast::api::uniform_search::CSearchDatabase;
-use crate::corelib::ncbiargs::CArgs;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbistre::CNcbiOstream;
+use ncbi_toolkit::corelib::ncbiargs::CArgs;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbistre::CNcbiOstream;
 use std::sync::Arc;
 
 /// Handles command line arguments for deltablast binary

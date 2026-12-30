@@ -5,11 +5,11 @@ use blast_rs::algo::blast::api::version::blast_version_print;
 use blast_rs::algo::blast::blastinput::blast_args::IBlastAppArgs;
 use blast_rs::algo::blast::blastinput::*;
 use std::sync::Arc;
-use blast_rs::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
-use blast_rs::corelib::ncbiargs::{CArgDescriptions, CArgs};
-use blast_rs::corelib::ncbidiag::*;
-use blast_rs::corelib::ncbiexpt::CException;
-use blast_rs::corelib::string;
+use ncbi_toolkit::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
+use ncbi_toolkit::corelib::ncbiargs::{CArgDescriptions, CArgs};
+use ncbi_toolkit::corelib::ncbidiag::*;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::string;
 
 struct CCheckApp {
     m_Program: String,

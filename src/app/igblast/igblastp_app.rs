@@ -1,7 +1,7 @@
 //! app/igblast/igblastp_app: IGBLASTP command line application
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
 use super::igblastn_app::ig_blast_formatter_pre_fetch;
-use crate::STR;
+use ncbi_toolkit::STR;
 use crate::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParams};
 use crate::algo::blast::api::local_db_adapter::CLocalDbAdapter;
 use crate::algo::blast::api::uniform_search::{CSearchDatabase, EMoleculeType};
@@ -13,15 +13,15 @@ use crate::algo::blast::blastinput::igblastp_args::CIgBlastpAppArgs;
 use crate::algo::blast::format::blast_format::{CBlastFormat, SClone, SCommonArgs, SSearchArgs};
 use crate::algo::blast::igblast::igblast::{CIgBlast, igblast_version_print};
 use crate::app::blast::blast_app_util::*;
-use crate::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
-use crate::corelib::ncbiargs::{CArgDescriptions, CArgs};
-use crate::corelib::ncbidiag::*;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbiobj::deref;
-use crate::corelib::string;
-use crate::objects::TSeqPos;
-use crate::objmgr::scope::CScope;
-use crate::objtools::align_format::align_format_util::CAlignFormatUtil;
+use ncbi_toolkit::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
+use ncbi_toolkit::corelib::ncbiargs::{CArgDescriptions, CArgs};
+use ncbi_toolkit::corelib::ncbidiag::*;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiobj::deref;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::TSeqPos;
+use ncbi_toolkit::objmgr::scope::CScope;
+use ncbi_toolkit::objtools::align_format::align_format_util::CAlignFormatUtil;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -179,7 +179,7 @@ impl CNcbiApplication for CIgBlastpApp {
 pub fn main() {
     // the application is dropped before the exit
     let status = {
-        let mut app = CIgBlastpApp { m_CmdLineArgs: None, m_UsageReport: crate::corelib::ncbiexpt::terminate_on_error(CBlastUsageReport::new_of_package(&igblast_version_print())) };
+        let mut app = CIgBlastpApp { m_CmdLineArgs: None, m_UsageReport: ncbi_toolkit::corelib::ncbiexpt::terminate_on_error(CBlastUsageReport::new_of_package(&igblast_version_print())) };
         app_main(&mut app)
     };
     std::process::exit(status);

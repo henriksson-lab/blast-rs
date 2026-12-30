@@ -121,8 +121,8 @@ class Draft:
 
     def scan_src(self):
         self.alias, self.const, self.statics, self.have, self.macros = {}, {}, {}, set(), set()
-        for f in glob.glob(f'{ROOT}/src/**/*.rs', recursive=True):
-            md = tuple(os.path.relpath(f, ROOT)[4:-3].split('/'))
+        for f in glob.glob(f'{ROOT}/src/**/*.rs', recursive=True) + glob.glob(f'{ROOT}/ncbi-toolkit/src/**/*.rs', recursive=True):
+            md = tuple(os.path.relpath(f, ROOT).removeprefix('ncbi-toolkit/')[4:-3].split('/'))
             s = open(f, encoding='utf-8').read()
             for k in re.finditer(r'(?m)^pub type (\w+) = (.*?);', s):
                 self.alias[k.group(1)] = k.group(2)
@@ -1521,7 +1521,7 @@ def main():
             p = f'{CACHE}/frag/{md[-1]}.rs'
             open(p, 'w').write(frag)
             subprocess.run([sys.executable, f'{ROOT}/tools/insert_fns.py', md[-1]], stdin=open(p), stdout=subprocess.DEVNULL, check=True)
-            add_uses(f'{ROOT}/src/' + '/'.join(md) + '.rs', uses)
+            add_uses(f'{ROOT}/' + ('src/' if md[0] == 'algo' else 'ncbi-toolkit/src/') + '/'.join(md) + '.rs', uses)
         elif frag:
             print(''.join(f'// use {a}::{b}\n' for a, b in sorted(uses)) + frag)
     print(dict(stat), file=sys.stderr)

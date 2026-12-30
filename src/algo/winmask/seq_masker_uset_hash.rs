@@ -1,7 +1,7 @@
 //! algo/winmask/seq_masker_uset_hash: counts of units in a hash table and a table of values
 use super::seq_masker_util::{hash_code, reverse_complement};
-use crate::NCBI_THROW;
-use crate::corelib::ncbiexpt::CException;
+use ncbi_toolkit::NCBI_THROW;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
 
 pub struct Exception;
 impl Exception {

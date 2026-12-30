@@ -26,32 +26,32 @@ use crate::algo::blast::core::blast_stat::blast_get_protein_gap_existence_extend
 use crate::algo::blast::core::hspfilter_besthit::*;
 use crate::algo::blast::igblast::igblast::CIgBlastOptions;
 use crate::algo::winmask::seq_masker_istat_factory::{CSeqMaskerIstatFactory, EStatType};
-use crate::corelib::ncbiapp::CNcbiApplicationAPI;
-use crate::corelib::ncbi_param::get_env;
-use crate::util::compress::stream_util::{EMethod, SStreamReader, compress_ostream, decompress_istream};
-use crate::corelib::ncbiargs::{EDependency::*, EType::*, *};
-use crate::corelib::ncbidiag::{eDiag_Warning, err_post};
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbifile::{CDir, CDirEntry, CFile, CTmpFile, EIfExists, eFollowLinks};
-use crate::corelib::ncbistr::{CStringException, NStr};
-use crate::corelib::ncbistre::{CNcbiIstream, CNcbiIstreamRef, CNcbiOstream, ncbi_getline};
-use crate::corelib::string;
-use crate::objects::*;
-use crate::objmgr::object_manager::{CObjectManager, EIsDefault};
-use crate::objmgr::scope::CScope;
-use crate::objtools::align_format::format_flags::*;
-use crate::objtools::blast::seqdb_reader::itax4blast::ITaxonomy4Blast;
-use crate::objtools::blast::seqdb_reader::seqdbcommon::{CSeqDBFileGiList, CSeqDBGiList, EIdType, seq_db_resolve_db_path};
-use crate::objtools::blast::seqdb_reader::tax4blastsqlite::CTaxonomy4BlastSQLite;
-use crate::objtools::blast::seqdb_reader::seqdb::CSeqDB;
-use crate::objtools::data_loaders::blastdb::bdbloader::CBlastDbDataLoader;
-use crate::serial::objistrasn::CObjectIStreamAsn;
-use crate::serial::objistrasnb::{CObjectIStreamAsnBinary, eFNP_Default};
-use crate::serial::objistrxml::CObjectIStreamXml;
-use crate::util::format_guess::{CFormatGuess, EFormat};
-use crate::util::line_reader::{CStreamLineReader, EEOLStyle, ILineReader};
-use crate::util::range::TSeqRange;
-use crate::{NCBI_THROW, STR};
+use ncbi_toolkit::corelib::ncbiapp::CNcbiApplicationAPI;
+use ncbi_toolkit::corelib::ncbi_param::get_env;
+use ncbi_toolkit::util::compress::stream_util::{EMethod, SStreamReader, compress_ostream, decompress_istream};
+use ncbi_toolkit::corelib::ncbiargs::{EDependency::*, EType::*, *};
+use ncbi_toolkit::corelib::ncbidiag::{eDiag_Warning, err_post};
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbifile::{CDir, CDirEntry, CFile, CTmpFile, EIfExists, eFollowLinks};
+use ncbi_toolkit::corelib::ncbistr::{CStringException, NStr};
+use ncbi_toolkit::corelib::ncbistre::{CNcbiIstream, CNcbiIstreamRef, CNcbiOstream, ncbi_getline};
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::*;
+use ncbi_toolkit::objmgr::object_manager::{CObjectManager, EIsDefault};
+use ncbi_toolkit::objmgr::scope::CScope;
+use ncbi_toolkit::objtools::align_format::format_flags::*;
+use ncbi_toolkit::objtools::blast::seqdb_reader::itax4blast::ITaxonomy4Blast;
+use ncbi_toolkit::objtools::blast::seqdb_reader::seqdbcommon::{CSeqDBFileGiList, CSeqDBGiList, EIdType, seq_db_resolve_db_path};
+use ncbi_toolkit::objtools::blast::seqdb_reader::tax4blastsqlite::CTaxonomy4BlastSQLite;
+use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::CSeqDB;
+use ncbi_toolkit::objtools::data_loaders::blastdb::bdbloader::CBlastDbDataLoader;
+use ncbi_toolkit::serial::objistrasn::CObjectIStreamAsn;
+use ncbi_toolkit::serial::objistrasnb::{CObjectIStreamAsnBinary, eFNP_Default};
+use ncbi_toolkit::serial::objistrxml::CObjectIStreamXml;
+use ncbi_toolkit::util::format_guess::{CFormatGuess, EFormat};
+use ncbi_toolkit::util::line_reader::{CStreamLineReader, EEOLStyle, ILineReader};
+use ncbi_toolkit::util::range::TSeqRange;
+use ncbi_toolkit::{NCBI_THROW, STR};
 use core::ptr::null_mut;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -2114,7 +2114,7 @@ fn s_get_tax_id_list(in_: &string, is_file: bool, is_negative_list: bool, sdb: &
     if !is_target_only {
         match CTaxonomy4BlastSQLite::new(&string::new()) {
             Ok(t) => tb = Some(t),
-            Err(_) => crate::corelib::ncbidiag::log_post(
+            Err(_) => ncbi_toolkit::corelib::ncbidiag::log_post(
                 eDiag_Warning,
                 b"The -taxids command line option requires additional data files. Please see the section 'Taxonomic filtering for BLAST databases' in https://www.ncbi.nlm.nih.gov/books/NBK569839/ for details.",
             ),

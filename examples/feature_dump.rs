@@ -1,22 +1,22 @@
 //! Titles, features found on each sequence, overlaps and best genes for Seq-entries in text ASN.1. Only for comparison with
 //! tools/features/dump.cpp, by tools/features/cmp.py.
 #![allow(non_upper_case_globals)]
-use blast_rs::STR;
-use blast_rs::corelib::ncbiexpt::CException;
-use blast_rs::objects::*;
-use blast_rs::objmgr::annot_selector::*;
-use blast_rs::objmgr::feat_ci::{CFeat_CI, CMappedFeat};
-use blast_rs::objmgr::scope::CScope;
-use blast_rs::objmgr::util::create_defline::CDeflineGenerator;
-use blast_rs::objmgr::util::feature::{CFeatTree, get_label};
-use blast_rs::objmgr::util::seq_loc_util::{self, EOverlapType::*};
-use blast_rs::objmgr::util::seqtitle::get_title;
-use blast_rs::objmgr::util::sequence::get_best_overlapping_feat;
-use blast_rs::objtools::data_loaders::genbank::reader_snp::CSeq_annot_SNP_Info_Reader;
-use blast_rs::serial::objistrasn::CObjectIStreamAsn;
-use blast_rs::serial::objistrasnb::eFNP_Default;
-use blast_rs::serial::objostrasn::CObjectOStreamAsn;
-use blast_rs::util::range::TSeqRange;
+use ncbi_toolkit::STR;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::objects::*;
+use ncbi_toolkit::objmgr::annot_selector::*;
+use ncbi_toolkit::objmgr::feat_ci::{CFeat_CI, CMappedFeat};
+use ncbi_toolkit::objmgr::scope::CScope;
+use ncbi_toolkit::objmgr::util::create_defline::CDeflineGenerator;
+use ncbi_toolkit::objmgr::util::feature::{CFeatTree, get_label};
+use ncbi_toolkit::objmgr::util::seq_loc_util::{self, EOverlapType::*};
+use ncbi_toolkit::objmgr::util::seqtitle::get_title;
+use ncbi_toolkit::objmgr::util::sequence::get_best_overlapping_feat;
+use ncbi_toolkit::objtools::data_loaders::genbank::reader_snp::CSeq_annot_SNP_Info_Reader;
+use ncbi_toolkit::serial::objistrasn::CObjectIStreamAsn;
+use ncbi_toolkit::serial::objistrasnb::eFNP_Default;
+use ncbi_toolkit::serial::objostrasn::CObjectOStreamAsn;
+use ncbi_toolkit::util::range::TSeqRange;
 use std::io::Write;
 use std::sync::Arc;
 

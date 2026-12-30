@@ -1,6 +1,6 @@
 //! Port of `src/algo/blast/core/ncbi_erf.c` (NCBI BLAST+ 2.17.0).
 
-use crate::c_compat::{libm_erf, libm_erfc};
+use ncbi_toolkit::c_compat::{libm_erf, libm_erfc};
 
 pub unsafe extern "C" fn blast_erf(x: f64) -> f64 {
     /* HAVE_ERF branch; the C fallback for systems without erf() is not compiled */

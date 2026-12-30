@@ -1,8 +1,8 @@
 //! algo/winmask/seq_masker_window_pattern_ambig: a window with discontiguous units that may have ambiguities
 use super::seq_masker_window::{CSeqMaskerWindow, ISeqMaskerWindow, TUnit};
 use super::seq_masker_window_pattern::CSeqMaskerWindowPattern;
-use crate::corelib::ncbiexpt::CException;
-use crate::objmgr::seq_vector::CSeqVector;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::objmgr::seq_vector::CSeqVector;
 
 /// The original also has a flag `ambig`, which it only sets to false.
 pub struct CSeqMaskerWindowPatternAmbig<'a> {

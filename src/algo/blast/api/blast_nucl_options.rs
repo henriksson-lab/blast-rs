@@ -3,11 +3,11 @@ use super::blast_options_handle::CBlastOptionsHandle;
 use super::blast_options::EAPILocality;
 use super::blast_types::*;
 use crate::algo::blast::core::blast_options::*;
-use crate::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
 use crate::{OPTIONS_ACCESS, OPTIONS_HANDLE};
 
 use crate::algo::blast::core::ncbi_std::INT2_MAX;
-use crate::objects::seqloc::{ENa_strand, eNa_strand_both};
+use ncbi_toolkit::objects::seqloc::{ENa_strand, eNa_strand_both};
 use core::ffi::CStr;
 
 OPTIONS_HANDLE! {

@@ -2,7 +2,7 @@
 
 use core::ffi::{c_long, c_void};
 use crate::algo::blast::core::ncbi_std::{ABS, MAX, MIN};
-use crate::c_compat::{HUGE_VAL, exp, log, pre_dec, sin};
+use ncbi_toolkit::c_compat::{HUGE_VAL, exp, log, pre_dec, sin};
 
 // ===== include/algo/blast/core/ncbi_math.h =====
 

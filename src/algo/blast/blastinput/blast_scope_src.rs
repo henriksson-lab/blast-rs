@@ -1,17 +1,17 @@
 //! algo/blast/blastinput/blast_scope_src: scopes with the data loaders that find sequences by id.
-use crate::STR;
-use crate::corelib::ncbiapp::{CNcbiApplicationAPI, CNcbiRegistry};
-use crate::corelib::ncbidiag::{eDiag_Warning, err_post};
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbithr::CThread;
-use crate::corelib::string;
-use crate::objmgr::object_manager::{CObjectManager, EIsDefault::eNonDefault};
-use crate::objmgr::scope::CScope;
-use crate::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType};
-use crate::objtools::data_loaders::blastdb::bdbloader::{CBlastDbDataLoader, EDbType};
-use crate::objtools::data_loaders::blastdb::bdbloader_rmt::CRemoteBlastDbDataLoader;
-use crate::objtools::data_loaders::genbank::gbloader::CGBDataLoader;
-use crate::objtools::data_loaders::genbank::id2::reader_id2::CId2Reader;
+use ncbi_toolkit::STR;
+use ncbi_toolkit::corelib::ncbiapp::{CNcbiApplicationAPI, CNcbiRegistry};
+use ncbi_toolkit::corelib::ncbidiag::{eDiag_Warning, err_post};
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbithr::CThread;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objmgr::object_manager::{CObjectManager, EIsDefault::eNonDefault};
+use ncbi_toolkit::objmgr::scope::CScope;
+use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType};
+use ncbi_toolkit::objtools::data_loaders::blastdb::bdbloader::{CBlastDbDataLoader, EDbType};
+use ncbi_toolkit::objtools::data_loaders::blastdb::bdbloader_rmt::CRemoteBlastDbDataLoader;
+use ncbi_toolkit::objtools::data_loaders::genbank::gbloader::CGBDataLoader;
+use ncbi_toolkit::objtools::data_loaders::genbank::id2::reader_id2::CId2Reader;
 use std::sync::Arc;
 
 /// Configuration structure for the CBlastScopeSource

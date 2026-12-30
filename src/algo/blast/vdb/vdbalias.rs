@@ -2,14 +2,14 @@
 //!
 //! Left out, since no program calls it: `ProcessMixedDBsList`.
 use super::vdb2blast_util::CVDBBlastUtil;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbifile::{CDirEntry, CFile, CMemoryFile};
-use crate::corelib::ncbistr::NStr;
-use crate::corelib::string;
-use crate::objtools::blast::seqdb_reader::r#impl::seqdbgeneral::*;
-use crate::objtools::blast::seqdb_reader::seqdbalias::s_seq_db_read_line;
-use crate::objtools::blast::seqdb_reader::seqdbcommon::*;
-use crate::{NCBI_THROW, STR};
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbifile::{CDirEntry, CFile, CMemoryFile};
+use ncbi_toolkit::corelib::ncbistr::NStr;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objtools::blast::seqdb_reader::r#impl::seqdbgeneral::*;
+use ncbi_toolkit::objtools::blast::seqdb_reader::seqdbalias::s_seq_db_read_line;
+use ncbi_toolkit::objtools::blast::seqdb_reader::seqdbcommon::*;
+use ncbi_toolkit::{NCBI_THROW, STR};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// An alias file, or the names that a search starts with, and the alias files it has names of

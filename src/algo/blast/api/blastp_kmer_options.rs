@@ -2,7 +2,7 @@
 use super::blast_advprot_options::CBlastAdvancedProteinOptionsHandle;
 use super::blast_options::EAPILocality;
 use crate::OPTIONS_HANDLE;
-use crate::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
 
 OPTIONS_HANDLE! {
     /// Handle to the KMER BLASTP options. Its members are in `CBlastOptionsHandle::m_Kmer`.

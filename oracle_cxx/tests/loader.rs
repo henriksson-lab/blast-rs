@@ -2,13 +2,13 @@
 //!
 //! Needs the databases that `make_databases.sh` makes.
 use blast_oracle_cxx::*;
-use blast_rs::corelib::ncbiexpt::CException;
-use blast_rs::objects::*;
-use blast_rs::objmgr::bioseq_handle::EVectorCoding::*;
-use blast_rs::objmgr::object_manager::{CObjectManager, eNonDefault};
-use blast_rs::objmgr::scope::CScope;
-use blast_rs::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType};
-use blast_rs::objtools::data_loaders::blastdb::bdbloader::*;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::objects::*;
+use ncbi_toolkit::objmgr::bioseq_handle::EVectorCoding::*;
+use ncbi_toolkit::objmgr::object_manager::{CObjectManager, eNonDefault};
+use ncbi_toolkit::objmgr::scope::CScope;
+use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType};
+use ncbi_toolkit::objtools::data_loaders::blastdb::bdbloader::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::CString;

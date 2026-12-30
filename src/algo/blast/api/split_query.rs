@@ -9,17 +9,17 @@ use super::query_data::{ILocalQueryData, IQueryFactory};
 use super::split_query_aux_priv::*;
 use super::split_query_blk::{CSplitQueryBlk, TChunkRange};
 use super::sseqloc::{CBlastQueryVector, CBlastSearchQuery};
-use crate::STR;
+use ncbi_toolkit::STR;
 use crate::algo::blast::core::blast_def::{CODON_LENGTH, NUM_FRAMES, NUM_STRANDS};
 use crate::algo::blast::core::blast_program::*;
 use crate::algo::blast::core::blast_query_info::BlastQueryInfo;
 use crate::algo::blast::core::ncbi_std::INT4_MAX;
 use crate::algo::blast::core::split_query::kInvalidContext;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbiobj::deref;
-use crate::objects::seq::seqlocinfo::{TMaskedQueryRegions, TSeqLocInfoVector};
-use crate::objects::seqloc::*;
-use crate::objmgr::scope::CScope;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiobj::deref;
+use ncbi_toolkit::objects::seq::seqlocinfo::{TMaskedQueryRegions, TSeqLocInfoVector};
+use ncbi_toolkit::objects::seqloc::*;
+use ncbi_toolkit::objmgr::scope::CScope;
 use std::sync::Arc;
 
 /// Class responsible for splitting query sequences and providing data to the BLAST search class to

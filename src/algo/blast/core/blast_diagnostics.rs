@@ -3,7 +3,7 @@
 use core::ptr::null_mut;
 use libc::{calloc, memcpy};
 use crate::algo::blast::core::blast_def::sfree;
-use crate::connect::ncbi_core::{MT_LOCK, eMT_Lock, eMT_Unlock, mt_lock_delete, mt_lock_do_internal};
+use ncbi_toolkit::connect::ncbi_core::{MT_LOCK, eMT_Lock, eMT_Unlock, mt_lock_delete, mt_lock_do_internal};
 
 // ===== include/algo/blast/core/blast_diagnostics.h =====
 

@@ -1,11 +1,11 @@
 //! algo/blast/api/rps_aux: the files of an RPS-BLAST database beside those of the sequences.
 use super::blast_exception::CBlastException;
 use crate::algo::blast::core::blast_rps::*;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbifile::CMemoryFile;
-use crate::corelib::string;
-use crate::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType};
-use crate::{NCBI_THROW, STR};
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbifile::CMemoryFile;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType};
+use ncbi_toolkit::{NCBI_THROW, STR};
 use core::cell::Cell;
 use core::ffi::CStr;
 use core::ptr::null_mut;

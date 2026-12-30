@@ -1,15 +1,15 @@
 //! Pairwise alignments merged as for `-outfmt 1` to `4`, and rows of alignments.
 use blast_oracle_cxx::*;
-use blast_rs::corelib::ncbiexpt::CException;
-use blast_rs::objects::*;
-use blast_rs::objmgr::object_manager::CObjectManager;
-use blast_rs::objmgr::scope::CScope;
-use blast_rs::objtools::alnmgr::alnmix::*;
-use blast_rs::objtools::alnmgr::alnvec::*;
-use blast_rs::objtools::alnmgr::*;
-use blast_rs::serial::CSerialObject;
-use blast_rs::serial::objistrasnb::eFNP_Allow;
-use blast_rs::serial::objostrasn::CObjectOStreamAsn;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::objects::*;
+use ncbi_toolkit::objmgr::object_manager::CObjectManager;
+use ncbi_toolkit::objmgr::scope::CScope;
+use ncbi_toolkit::objtools::alnmgr::alnmix::*;
+use ncbi_toolkit::objtools::alnmgr::alnvec::*;
+use ncbi_toolkit::objtools::alnmgr::*;
+use ncbi_toolkit::serial::CSerialObject;
+use ncbi_toolkit::serial::objistrasnb::eFNP_Allow;
+use ncbi_toolkit::serial::objostrasn::CObjectOStreamAsn;
 use std::borrow::Cow;
 use std::ffi::CString;
 use std::sync::Arc;

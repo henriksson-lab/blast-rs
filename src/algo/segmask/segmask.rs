@@ -1,12 +1,12 @@
 //! algo/segmask/segmask: the SEG algorithm for a protein sequence of the object manager.
-use crate::STR;
+use ncbi_toolkit::STR;
 use crate::algo::blast::core::blast_def::BlastSeqLoc;
 use crate::algo::blast::core::blast_filter::blast_seq_loc_free;
 use crate::algo::blast::core::blast_seg::*;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::string;
-use crate::objects::*;
-use crate::objmgr::seq_vector::CSeqVector;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::*;
+use ncbi_toolkit::objmgr::seq_vector::CSeqVector;
 use std::ptr::null_mut;
 
 /// Defines a sequence of intervals representing filtered regions

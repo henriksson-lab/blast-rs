@@ -4,16 +4,16 @@
 //! part is made larger. An error in an entry makes the original lose what it had read of it: the next one starts there.
 use super::blast_input::{CBlastInputSourceOMF, CInputException};
 use crate::algo::blast::core::blast_query_info::{eFirstSegment, eLastSegment};
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbistre::CNcbiIstreamRef;
-use crate::objects::TSeqPos;
-use crate::objects::general::{CObject_id, CUser_object};
-use crate::objects::seq::CSeqdesc;
-use crate::objects::seqset::{CBioseq_set, CSeq_entry};
-use crate::serial::CInvalidChoiceSelection;
-use crate::serial::objistrasn::CObjectIStreamAsn;
-use crate::serial::objistrasnb::{CObjectIStreamAsnBinary, eFNP_Default};
-use crate::{NCBI_THROW, STR};
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbistre::CNcbiIstreamRef;
+use ncbi_toolkit::objects::TSeqPos;
+use ncbi_toolkit::objects::general::{CObject_id, CUser_object};
+use ncbi_toolkit::objects::seq::CSeqdesc;
+use ncbi_toolkit::objects::seqset::{CBioseq_set, CSeq_entry};
+use ncbi_toolkit::serial::CInvalidChoiceSelection;
+use ncbi_toolkit::serial::objistrasn::CObjectIStreamAsn;
+use ncbi_toolkit::serial::objistrasnb::{CObjectIStreamAsnBinary, eFNP_Default};
+use ncbi_toolkit::{NCBI_THROW, STR};
 
 const kPartSize: usize = 1 << 20;
 

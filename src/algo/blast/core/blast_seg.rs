@@ -7,7 +7,7 @@ use crate::algo::blast::core::blast_def::{BlastSeqLoc, SSeqRange, sfree};
 use crate::algo::blast::core::blast_filter::blast_seq_loc_free;
 use crate::algo::blast::core::blast_util::FENCE_SENTRY;
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT4_MIN, MIN, NCBIMATH_LN2, TRUE};
-use crate::c_compat::{log, post_dec, post_inc, pre_inc};
+use ncbi_toolkit::c_compat::{log, post_dec, post_inc, pre_inc};
 
 // ===== include/algo/blast/core/blast_seg.h =====
 

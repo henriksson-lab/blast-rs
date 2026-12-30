@@ -2,7 +2,7 @@
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
 use super::blast_vdb_app_util::*;
 use super::blastn_vdb::{s_catch, s_fill_vdb_info, s_get_full_vdb_paths, s_set_environment};
-use crate::NCBI_THROW;
+use ncbi_toolkit::NCBI_THROW;
 use crate::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParams};
 use crate::algo::blast::api::objmgr_query_data::CObjMgr_QueryFactory;
 use crate::algo::blast::api::psiblast_iteration::TSeqIds;
@@ -19,16 +19,16 @@ use crate::algo::blast::vdb::blastn_vdb_args::{kArgIncludeFilteredReads, kArgSRA
 use crate::algo::blast::vdb::vdb2blast_util::CVDBBlastUtil;
 use crate::algo::blast::vdb::vdbblast_local::{CLocalVDBBlast, SLocalVDBStruct};
 use crate::app::blast::blast_app_util::*;
-use crate::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main, get_arguments};
-use crate::corelib::ncbiargs::{CArgDescriptions, CArgs};
-use crate::corelib::ncbidiag::*;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbiobj::deref;
-use crate::corelib::ncbistre::CNcbiOstream;
-use crate::corelib::ncbitime::{CStopWatch, EStart};
-use crate::corelib::string;
-use crate::objmgr::object_manager::CObjectManager;
-use crate::objects::*;
+use ncbi_toolkit::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main, get_arguments};
+use ncbi_toolkit::corelib::ncbiargs::{CArgDescriptions, CArgs};
+use ncbi_toolkit::corelib::ncbidiag::*;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiobj::deref;
+use ncbi_toolkit::corelib::ncbistre::CNcbiOstream;
+use ncbi_toolkit::corelib::ncbitime::{CStopWatch, EStart};
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objmgr::object_manager::CObjectManager;
+use ncbi_toolkit::objects::*;
 use std::sync::Arc;
 
 struct CVDBTblastnApp {
@@ -226,7 +226,7 @@ impl CNcbiApplication for CVDBTblastnApp {
 pub fn main() {
     // the application is dropped before the exit
     let status = {
-        let mut app = crate::corelib::ncbiexpt::terminate_on_error(CVDBTblastnApp::new());
+        let mut app = ncbi_toolkit::corelib::ncbiexpt::terminate_on_error(CVDBTblastnApp::new());
         app_main(&mut app)
     };
     CNcbiOstream::cout().flush();

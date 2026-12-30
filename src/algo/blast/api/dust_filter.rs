@@ -4,15 +4,15 @@ use super::blast_nucl_options::CBlastNucleotideOptionsHandle;
 use super::sseqloc::*;
 use crate::algo::blast::core::blast_program::eBlastTypeBlastn;
 use crate::algo::dustmask::symdust::CSymDustMasker;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbiobj::deref;
-use crate::objects::seq::seq_loc_mapper_base::CSeq_loc_Mapper_Base;
-use crate::objects::seqloc::seq_loc::*;
-use crate::objects::*;
-use crate::objmgr::bioseq_handle::EVectorCoding;
-use crate::objmgr::scope::CScope;
-use crate::objmgr::seq_vector::CSeqVector;
-use crate::objmgr::util::seq_loc_util as sequence;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiobj::deref;
+use ncbi_toolkit::objects::seq::seq_loc_mapper_base::CSeq_loc_Mapper_Base;
+use ncbi_toolkit::objects::seqloc::seq_loc::*;
+use ncbi_toolkit::objects::*;
+use ncbi_toolkit::objmgr::bioseq_handle::EVectorCoding;
+use ncbi_toolkit::objmgr::scope::CScope;
+use ncbi_toolkit::objmgr::seq_vector::CSeqVector;
+use ncbi_toolkit::objmgr::util::seq_loc_util as sequence;
 use std::sync::Arc;
 
 /// `Blast_FindDustFilterLoc(queries, nucl_handle)`

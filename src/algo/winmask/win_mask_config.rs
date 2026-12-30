@@ -3,24 +3,24 @@
 //! The getters of the original only return the members, so these are public here. `GetMetaData()` is `metadata`.
 use super::win_mask_util::{CIdSet, CIdSet_SeqId, CIdSet_TextMatch};
 use crate::algo::winmask::win_mask_config::EAppType::*;
-use crate::corelib::ncbiargs::EDependency::eExcludes;
-use crate::corelib::ncbiargs::EType::*;
-use crate::corelib::ncbiargs::*;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbistr::find_first_of;
-use crate::corelib::ncbistre::{CNcbiIstream, CNcbiIstreamRef, ncbi_getline_eol};
-use crate::corelib::{NPOS, string};
-use crate::objects::eBlast_filter_program_windowmasker;
-use crate::objtools::seqmasks_io::mask_bdb_reader::CMaskBDBReader;
-use crate::objtools::seqmasks_io::mask_cmdline_args::*;
-use crate::objtools::seqmasks_io::mask_fasta_reader::CMaskFastaReader;
-use crate::objtools::seqmasks_io::mask_reader::CMaskReader;
-use crate::objtools::seqmasks_io::mask_writer::CMaskWriter;
-use crate::objtools::seqmasks_io::mask_writer_blastdb_maskinfo::{CMaskWriterBlastDbMaskInfo, build_algorithm_parameters_string};
-use crate::objtools::seqmasks_io::mask_writer_fasta::CMaskWriterFasta;
-use crate::objtools::seqmasks_io::mask_writer_int::CMaskWriterInt;
-use crate::objtools::seqmasks_io::mask_writer_seqloc::CMaskWriterSeqLoc;
-use crate::{NCBI_THROW, STR};
+use ncbi_toolkit::corelib::ncbiargs::EDependency::eExcludes;
+use ncbi_toolkit::corelib::ncbiargs::EType::*;
+use ncbi_toolkit::corelib::ncbiargs::*;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbistr::find_first_of;
+use ncbi_toolkit::corelib::ncbistre::{CNcbiIstream, CNcbiIstreamRef, ncbi_getline_eol};
+use ncbi_toolkit::corelib::{NPOS, string};
+use ncbi_toolkit::objects::eBlast_filter_program_windowmasker;
+use ncbi_toolkit::objtools::seqmasks_io::mask_bdb_reader::CMaskBDBReader;
+use ncbi_toolkit::objtools::seqmasks_io::mask_cmdline_args::*;
+use ncbi_toolkit::objtools::seqmasks_io::mask_fasta_reader::CMaskFastaReader;
+use ncbi_toolkit::objtools::seqmasks_io::mask_reader::CMaskReader;
+use ncbi_toolkit::objtools::seqmasks_io::mask_writer::CMaskWriter;
+use ncbi_toolkit::objtools::seqmasks_io::mask_writer_blastdb_maskinfo::{CMaskWriterBlastDbMaskInfo, build_algorithm_parameters_string};
+use ncbi_toolkit::objtools::seqmasks_io::mask_writer_fasta::CMaskWriterFasta;
+use ncbi_toolkit::objtools::seqmasks_io::mask_writer_int::CMaskWriterInt;
+use ncbi_toolkit::objtools::seqmasks_io::mask_writer_seqloc::CMaskWriterSeqLoc;
+use ncbi_toolkit::{NCBI_THROW, STR};
 
 const kMax_Int: i32 = i32::MAX;
 

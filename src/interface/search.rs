@@ -20,18 +20,18 @@ use crate::algo::blast::blastinput::tblastn_args::CTblastnAppArgs;
 use crate::algo::blast::blastinput::tblastx_args::CTblastxAppArgs;
 use crate::algo::blast::core::blast_message::eBlastSevWarning;
 use crate::app::blast::blast_app_util::{CBatchSizeMixer, blast_formatter_pre_fetch_sequence_data};
-use crate::corelib::ncbiargs::CArgs;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbiobj::deref;
-use crate::corelib::ncbistre::{CNcbiIstream, CNcbiOstream};
-use crate::corelib::{ncbistre::CNcbiIstreamRef, string};
-use crate::objects::{CSeq_align, CSeq_align_set, CSeq_id};
-use crate::objmgr::scope::CScope;
-use crate::objtools::align_format::align_format_util::CAlignFormatUtil;
-use crate::objtools::align_format::showalign::CDisplaySeqalign;
-use crate::objtools::align_format::tabular::{CBlastTabularInfo, EFieldDelimiter};
-use crate::objtools::data_loaders::blastdb::bdbloader::CBlastDbDataLoader;
-use crate::util::range::TSeqRange;
+use ncbi_toolkit::corelib::ncbiargs::CArgs;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiobj::deref;
+use ncbi_toolkit::corelib::ncbistre::{CNcbiIstream, CNcbiOstream};
+use ncbi_toolkit::corelib::{ncbistre::CNcbiIstreamRef, string};
+use ncbi_toolkit::objects::{CSeq_align, CSeq_align_set, CSeq_id};
+use ncbi_toolkit::objmgr::scope::CScope;
+use ncbi_toolkit::objtools::align_format::align_format_util::CAlignFormatUtil;
+use ncbi_toolkit::objtools::align_format::showalign::CDisplaySeqalign;
+use ncbi_toolkit::objtools::align_format::tabular::{CBlastTabularInfo, EFieldDelimiter};
+use ncbi_toolkit::objtools::data_loaders::blastdb::bdbloader::CBlastDbDataLoader;
+use ncbi_toolkit::util::range::TSeqRange;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -471,7 +471,7 @@ impl Search {
 /// From alignments to `Hit` and `Hsp`, by what makes the tables of the programs (`-outfmt 6`)
 struct Converter<'a> {
     scope: &'a CScope,
-    matrix: crate::util::math::matrix::CNcbiMatrix<i32>,
+    matrix: ncbi_toolkit::util::math::matrix::CNcbiMatrix<i32>,
     hitlist_size: u32,
     ungapped: bool,
     query_translated: bool,

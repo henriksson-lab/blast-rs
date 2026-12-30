@@ -1,9 +1,9 @@
 //! Seq_id.cpp and the classes it uses, compared on accessions and ids of every format.
 use blast_oracle_cxx::*;
-use blast_rs::corelib::string;
-use blast_rs::objects::seqloc::seq_id::*;
-use blast_rs::objects::seqloc::CSeq_id;
-use blast_rs::serial::{objistrasnb::eFNP_Replace, objostrasnb::CObjectOStreamAsnBinary};
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::seqloc::seq_id::*;
+use ncbi_toolkit::objects::seqloc::CSeq_id;
+use ncbi_toolkit::serial::{objistrasnb::eFNP_Replace, objostrasnb::CObjectOStreamAsnBinary};
 
 fn line(o: &mut string, s: &[u8]) {
     o.extend_from_slice(s);
@@ -108,7 +108,7 @@ fn accession(r: &mut Rng) -> string {
 #[test]
 fn accessions() {
     // Every place where the guide's rules change: start and end of each range, and their neighbours.
-    let guide = include_str!("../../src/objects/seqloc/accguide2.txt");
+    let guide = include_str!("../../ncbi-toolkit/src/objects/seqloc/accguide2.txt");
     let (mut fixed, mut acc) = (Vec::new(), string::new());
     for l in guide.lines() {
         let t: Vec<&str> = l.split('#').next().unwrap().split_whitespace().collect();

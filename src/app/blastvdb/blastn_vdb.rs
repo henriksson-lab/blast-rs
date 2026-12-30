@@ -1,8 +1,8 @@
 //! app/blastvdb/blastn_vdb: BLASTN command line application for SRA runs and WGS projects.
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
 use super::blast_vdb_app_util::*;
-use crate::NCBI_THROW;
-use crate::STR;
+use ncbi_toolkit::NCBI_THROW;
+use ncbi_toolkit::STR;
 use crate::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParams};
 use crate::algo::blast::api::objmgr_query_data::CObjMgr_QueryFactory;
 use crate::algo::blast::api::psiblast_iteration::TSeqIds;
@@ -19,15 +19,15 @@ use crate::algo::blast::vdb::vdb2blast_util::CVDBBlastUtil;
 use crate::algo::blast::vdb::vdbalias::CVDBAliasUtil;
 use crate::algo::blast::vdb::vdbblast_local::{CLocalVDBBlast, SLocalVDBStruct};
 use crate::app::blast::blast_app_util::*;
-use crate::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main, get_arguments};
-use crate::corelib::ncbiargs::{CArgDescriptions, CArgs};
-use crate::corelib::ncbidiag::*;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbistre::CNcbiOstream;
-use crate::corelib::ncbitime::{CStopWatch, EStart};
-use crate::corelib::string;
-use crate::objects::*;
-use crate::objtools::align_format::align_format_util::SDbInfo;
+use ncbi_toolkit::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main, get_arguments};
+use ncbi_toolkit::corelib::ncbiargs::{CArgDescriptions, CArgs};
+use ncbi_toolkit::corelib::ncbidiag::*;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbistre::CNcbiOstream;
+use ncbi_toolkit::corelib::ncbitime::{CStopWatch, EStart};
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::*;
+use ncbi_toolkit::objtools::align_format::align_format_util::SDbInfo;
 use std::io::Write;
 use std::sync::Arc;
 
@@ -254,7 +254,7 @@ impl CNcbiApplication for CVDBBlastnApp {
 pub fn main() {
     // the application is dropped before the exit
     let status = {
-        let mut app = crate::corelib::ncbiexpt::terminate_on_error(CVDBBlastnApp::new());
+        let mut app = ncbi_toolkit::corelib::ncbiexpt::terminate_on_error(CVDBBlastnApp::new());
         app_main(&mut app)
     };
     CNcbiOstream::cout().flush();

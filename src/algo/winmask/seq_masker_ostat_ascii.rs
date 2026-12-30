@@ -1,10 +1,10 @@
 //! algo/winmask/seq_masker_ostat_ascii: writes unit counts in the simple text format
 use super::seq_masker_ostat::{CSeqMaskerOstat, PARAMS, SOstat};
 use super::seq_masker_version::CSeqMaskerVersion;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbistre::CNcbiOstream;
-use crate::corelib::string;
-use crate::{NCBI_THROW, STR};
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbistre::CNcbiOstream;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::{NCBI_THROW, STR};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 const STAT_FMT_COMPONENT_NAME: &str = "windowmasker-statistics-format-version";

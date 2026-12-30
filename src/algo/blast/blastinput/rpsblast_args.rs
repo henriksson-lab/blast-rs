@@ -6,11 +6,11 @@ use crate::algo::blast::api::blast_options::EAPILocality;
 use crate::algo::blast::api::blast_options_handle::{CBlastOptionsHandle, options_base};
 use crate::algo::blast::api::blast_rps_options::CBlastRPSOptionsHandle;
 use crate::algo::blast::api::blast_types::*;
-use crate::corelib::ncbiargs::CArgs;
-use crate::corelib::ncbiargs::{CArgDescriptions, EType::eInteger};
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbistre::CNcbiIstream;
-use crate::corelib::string;
+use ncbi_toolkit::corelib::ncbiargs::CArgs;
+use ncbi_toolkit::corelib::ncbiargs::{CArgDescriptions, EType::eInteger};
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbistre::CNcbiIstream;
+use ncbi_toolkit::corelib::string;
 use std::sync::Arc;
 use super::blast_input_aux::{CArgAllowValuesBetween, CArgAllowValuesGreaterThanOrEqual};
 

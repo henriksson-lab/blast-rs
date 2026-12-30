@@ -158,7 +158,7 @@ with open(f'{ROOT}/port/manifest.csv', 'w', newline='') as f:
     for i, v in enumerate(sorted(order, key=lambda v: (level[v], pos[v]))):
         e = key[v]
         line = text(e['file']).count('\n', 0, e['off']) + 1
-        w.writerow([i, level[v], v[1], ident(v[1]), e['file'], line, 'src/' + '/'.join(v[0]) + '.rs', int(e['static']), loc[v],
+        w.writerow([i, level[v], v[1], ident(v[1]), e['file'], line, ('src/' if v[0][0] == 'algo' else 'ncbi-toolkit/src/') + '/'.join(v[0]) + '.rs', int(e['static']), loc[v],
                     groups.get(v, 'self' if v in deps[v] else ''), indirect[v] or '',
                     ' '.join(sorted(b[1] for a, b in ir_edge if a == v)), ' '.join(sorted(b[1] for a, b in addr if a == v))])
 lv = collections.Counter(level.values())

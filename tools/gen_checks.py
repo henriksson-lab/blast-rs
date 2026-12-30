@@ -13,7 +13,7 @@ e = g.Emitter(m)
 e.run()
 tus = {os.path.basename(p)[:-2]: os.path.relpath(p, CXX) for p in translation_units()}
 C, R = collections.defaultdict(list), []
-rust = lambda mod, n: 'blast_rs::' + '::'.join(mod) + '::' + n
+rust = lambda mod, n: ('blast_rs::' if mod[0] == 'algo' else 'ncbi_toolkit::') + '::'.join(mod) + '::' + n
 count = collections.Counter()
 
 

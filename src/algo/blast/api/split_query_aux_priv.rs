@@ -15,9 +15,9 @@ use crate::algo::blast::core::blast_query_info::blast_get_query_index_from_conte
 use crate::algo::blast::core::blast_seqsrc::*;
 use crate::algo::blast::core::blast_util::s_blast_progress_new;
 use crate::algo::blast::core::split_query::kInvalidContext;
-use crate::corelib::ncbi_param::get_env;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbistr::NStr;
+use ncbi_toolkit::corelib::ncbi_param::get_env;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbistr::NStr;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 

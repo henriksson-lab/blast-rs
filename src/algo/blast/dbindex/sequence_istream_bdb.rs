@@ -1,14 +1,14 @@
 //! algo/blast/dbindex/sequence_istream_bdb: sequences of an index from a BLAST database.
 use super::sequence_istream::*;
-use crate::NCBI_THROW;
-use crate::STR;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbiobj::deref;
-use crate::corelib::ncbistr::NStr;
-use crate::corelib::string;
-use crate::objects::*;
-use crate::objtools::blast::seqdb_reader::seqdb::*;
-use crate::util::range::TSeqRange;
+use ncbi_toolkit::NCBI_THROW;
+use ncbi_toolkit::STR;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiobj::deref;
+use ncbi_toolkit::corelib::ncbistr::NStr;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::*;
+use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::*;
+use ncbi_toolkit::util::range::TSeqRange;
 use std::sync::Arc;
 
 fn check_blast_db_mask_algorithm_id(db: &CSeqDB, id: i32) -> Result<(), CException> {

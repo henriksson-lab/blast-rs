@@ -4,7 +4,7 @@ use core::ffi::c_void;
 use core::ptr::null_mut;
 use libc::{calloc, free, memcpy, realloc};
 use crate::algo::blast::core::ncbi_std::{MAX, MIN, TRUE};
-use crate::c_compat::{pre_dec, pre_inc};
+use ncbi_toolkit::c_compat::{pre_dec, pre_inc};
 
 // ===== include/algo/blast/composition_adjustment/compo_heap.h =====
 

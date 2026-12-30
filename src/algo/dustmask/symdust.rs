@@ -1,9 +1,9 @@
 //! algo/dustmask/symdust: the symmetric DUST algorithm, which finds low complexity in nucleotide sequences.
-use crate::corelib::ncbiexpt::CException;
-use crate::objects::*;
-use crate::objmgr::seq_vector::CSeqVector;
-use crate::objmgr::seq_vector_ci::CSeqVector_CI;
-use crate::util::random_gen::CRandom;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::objects::*;
+use ncbi_toolkit::objmgr::seq_vector::CSeqVector;
+use ncbi_toolkit::objmgr::seq_vector_ci::CSeqVector_CI;
+use ncbi_toolkit::util::random_gen::CRandom;
 use std::collections::VecDeque;
 
 /// Function object converting iupac to ncbi2na. An N becomes a random base.

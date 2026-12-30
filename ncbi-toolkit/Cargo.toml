@@ -1,0 +1,25 @@
+[package]
+name = "ncbi-toolkit"
+version = "0.0.1"
+edition = "2024"
+publish = false
+license-file = "../LICENSE"
+
+[lib]
+# NCBI's comments contain indented tables that rustdoc would run as code.
+doctest = false
+
+[features]
+# Secure connections. Without it only plain connections work, which NCBI's servers don't accept.
+remote = ["dep:rustls", "dep:rustls-native-certs"]
+# SRA runs and WGS projects. Needs NCBI's VDB library, https://github.com/ncbi/ncbi-vdb; see build.rs for where it is looked for.
+vdb = []
+
+[dependencies]
+bzip2 = "0.6.1"
+flate2 = { version = "1.2.0", default-features = false, features = ["zlib-rs"] }
+libc = "0.2"
+libsqlite3-sys = { version = "0.41.0", features = ["bundled"] }
+lmdb-rkv-sys = "0.11.2"
+rustls = { version = "0.23", optional = true, default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = { version = "0.8", optional = true }

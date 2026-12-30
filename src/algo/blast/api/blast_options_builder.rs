@@ -7,12 +7,12 @@ use super::blast_types::*;
 use super::remote_blast::CRemoteBlastException;
 use crate::algo::blast::core::blast_def::*;
 use crate::algo::blast::core::blast_program::blast_query_is_nucleotide;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::string;
-use crate::objects::blast::*;
-use crate::objects::{TGi, TTaxId};
-use crate::util::range::TSeqRange;
-use crate::{NCBI_THROW, STR};
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::blast::*;
+use ncbi_toolkit::objects::{TGi, TTaxId};
+use ncbi_toolkit::util::range::TSeqRange;
+use ncbi_toolkit::{NCBI_THROW, STR};
 use std::ffi::CString;
 use std::sync::Arc;
 

@@ -5,10 +5,10 @@ use super::cmdline_flags::*;
 use crate::algo::blast::api::blast_options::EAPILocality;
 use crate::algo::blast::api::blast_options_handle::{CBlastOptionsHandle};
 use crate::algo::blast::api::blast_types::*;
-use crate::corelib::ncbiargs::CArgs;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbistre::CNcbiIstream;
-use crate::corelib::string;
+use ncbi_toolkit::corelib::ncbiargs::CArgs;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbistre::CNcbiIstream;
+use ncbi_toolkit::corelib::string;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 

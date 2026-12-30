@@ -2,16 +2,16 @@
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
 use crate::algo::blast::api::version::blast_version_print;
 use crate::algo::blast::blastinput::cmdline_flags::{kArgDb, kArgDbType, kArgOutput};
-use crate::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
-use crate::corelib::ncbiargs::EType::*;
-use crate::corelib::ncbiargs::*;
-use crate::corelib::ncbidiag::*;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbistre::CNcbiOstream;
-use crate::corelib::string;
-use crate::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType};
-use crate::objtools::blast::seqdb_reader::seqdbcommon::seq_db_resolve_db_path_no_extension;
-use crate::STR;
+use ncbi_toolkit::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
+use ncbi_toolkit::corelib::ncbiargs::EType::*;
+use ncbi_toolkit::corelib::ncbiargs::*;
+use ncbi_toolkit::corelib::ncbidiag::*;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbistre::CNcbiOstream;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType};
+use ncbi_toolkit::objtools::blast::seqdb_reader::seqdbcommon::seq_db_resolve_db_path_no_extension;
+use ncbi_toolkit::STR;
 use std::sync::Arc;
 
 /// The application class

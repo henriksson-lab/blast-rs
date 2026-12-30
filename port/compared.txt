@@ -619,10 +619,10 @@ MatrixInfoDestruct@src/algo/blast/core/blast_stat.rs c7f7d119d9b0a02e
 MatrixInfoNew@src/algo/blast/core/blast_stat.rs 0008b8ed8d104eab
 MultiplyByA@src/algo/blast/composition_adjustment/optimize_target_freq.rs 568edc49af7a88b8
 MultiplyByAtranspose@src/algo/blast/composition_adjustment/optimize_target_freq.rs 9c6e4f63cfb64e74
-NCBISM_GetIndex@src/util/tables/raw_scoremat.rs 7e4c7f1f9ec1c08c
-NCBISM_GetScore@src/util/tables/raw_scoremat.rs 66f66279e610e097
-NCBISM_GetStandardMatrix@src/util/tables/raw_scoremat.rs b2760dc3281a2802
-NCBISM_Unpack@src/util/tables/raw_scoremat.rs fd26595161f2e496
+NCBISM_GetIndex@ncbi-toolkit/src/util/tables/raw_scoremat.rs 7e4c7f1f9ec1c08c
+NCBISM_GetScore@ncbi-toolkit/src/util/tables/raw_scoremat.rs 66f66279e610e097
+NCBISM_GetStandardMatrix@ncbi-toolkit/src/util/tables/raw_scoremat.rs b2760dc3281a2802
+NCBISM_Unpack@ncbi-toolkit/src/util/tables/raw_scoremat.rs fd26595161f2e496
 NaHashLookupThreadDataFree@src/algo/blast/core/blast_nalookup.rs 257d32f1a6edf506
 NaHashLookupThreadDataNew@src/algo/blast/core/blast_nalookup.rs cc6e6f037b3f9a85
 Nint@src/algo/blast/composition_adjustment/composition_adjustment.rs 8859d6429e921e9d
@@ -1231,7 +1231,7 @@ s_MergeSegs@src/algo/blast/core/blast_seg.rs 6ff42adfa1a967d3
 s_MergeWindowMaskerOptions@src/algo/blast/core/blast_options.rs 832f78004fdd5ce8
 s_MidpointTreeContainsHSP@src/algo/blast/core/blast_itree.rs 655e69370129fa10
 s_MidpointTreeHasHSPEndpoint@src/algo/blast/core/blast_itree.rs 7439b62362d90634
-s_NCBISM_StartsWith@src/util/tables/raw_scoremat.rs 1880889a289475af
+s_NCBISM_StartsWith@ncbi-toolkit/src/util/tables/raw_scoremat.rs 1880889a289475af
 s_NaChooseScanSubject@src/algo/blast/core/blast_nascan.rs 286d2bc2eae75dbb
 s_NaHashChooseScanSubject@src/algo/blast/core/blast_nascan.rs 811c2055accf1e34
 s_NaHashLookupCountWordsInSubject_16_1@src/algo/blast/core/blast_nalookup.rs 1bf47929afe535fc

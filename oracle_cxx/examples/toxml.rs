@@ -1,7 +1,7 @@
 //! `toxml WORK`: converts the archives, search strategies and PSSMs that tools/programs/setup.sh made to XML, for its set
 //! `xml`. NCBI's programs write neither. `.s.xml` have the tags of the XML schema, which the programs want for strategies.
-use blast_rs::objects::*;
-use blast_rs::serial::{objistrasn::*, objistrasnb::*, objostrxml::*, *};
+use ncbi_toolkit::objects::*;
+use ncbi_toolkit::serial::{objistrasn::*, objistrasnb::*, objostrxml::*, *};
 use std::path::Path;
 
 fn convert<T: CSerialObject>(from: &Path, to: &Path) -> Option<T> {

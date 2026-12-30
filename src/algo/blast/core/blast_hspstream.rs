@@ -13,8 +13,8 @@ use crate::algo::blast::core::blast_util::{blast_context_to_frame, blast_get_num
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, MAX, TRUE};
 use crate::algo::blast::core::spliced_hits::BlastMappingResults;
 use crate::algo::blast::core::split_query::{SSplitQueryBlk, split_query_blk_allow_gap, split_query_blk_get_chunk_overlap_size, split_query_blk_get_context_offsets_for_chunk, split_query_blk_get_query_contexts_for_chunk, split_query_blk_get_query_indices_for_chunk};
-use crate::c_compat::{log10, pow, pre_dec};
-use crate::connect::ncbi_core::{MT_LOCK, eMT_Lock, eMT_Unlock, mt_lock_delete, mt_lock_do_internal};
+use ncbi_toolkit::c_compat::{log10, pow, pre_dec};
+use ncbi_toolkit::connect::ncbi_core::{MT_LOCK, eMT_Lock, eMT_Unlock, mt_lock_delete, mt_lock_do_internal};
 
 // ===== include/algo/blast/core/blast_hspstream.h =====
 

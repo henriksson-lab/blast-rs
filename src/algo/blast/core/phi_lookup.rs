@@ -12,7 +12,7 @@ use crate::algo::blast::core::blast_util::NCBI2NA_UNPACK_BASE;
 use crate::algo::blast::core::lookup_wrap::LookupTableWrap;
 use crate::algo::blast::core::ncbi_std::Boolean;
 use crate::algo::blast::core::pattern::{PHI_ASCII_SIZE, PHI_BITS_PACKED_PER_WORD, PHI_MAX_HIT, PHI_MAX_PATTERN_LENGTH, SDNALongPatternItems, SDNAShortPatternItems, SExtraLongPatternItems, SLongPatternItems, SPHIPatternSearchBlk, SShortPatternItems, eMultiWord, eOneWord, eVeryLong, find_pattern_hits};
-use crate::c_compat::{post_dec, post_inc, pre_inc};
+use ncbi_toolkit::c_compat::{post_dec, post_inc, pre_inc};
 
 // ===== src/algo/blast/core/phi_lookup.c =====
 

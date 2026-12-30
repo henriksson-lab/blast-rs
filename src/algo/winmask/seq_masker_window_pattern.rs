@@ -1,9 +1,9 @@
 //! algo/winmask/seq_masker_window_pattern: a window with discontiguous units, some of whose bases don't count
 use super::seq_masker_util::bit_count;
 use super::seq_masker_window::{CSeqMaskerWindow, ISeqMaskerWindow, LOOKUP, TUnit};
-use crate::corelib::ncbiexpt::CException;
-use crate::objects::TSeqPos;
-use crate::objmgr::seq_vector::CSeqVector;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::objects::TSeqPos;
+use ncbi_toolkit::objmgr::seq_vector::CSeqVector;
 
 pub struct CSeqMaskerWindowPattern<'a> {
     pub(super) b: CSeqMaskerWindow<'a>,

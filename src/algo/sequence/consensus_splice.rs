@@ -1,5 +1,5 @@
 //! algo/sequence/consensus_splice: the bases at the ends of an intron.
-use crate::corelib::ncbistr::{CTempString, NStr};
+use ncbi_toolkit::corelib::ncbistr::{CTempString, NStr};
 
 /// Consensus splice is GY..AG or AT..AC
 pub fn is_consensus_splice(splice5: CTempString, splice3: CTempString) -> bool {

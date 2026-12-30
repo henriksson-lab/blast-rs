@@ -2,17 +2,17 @@
 //! similar signatures.
 use super::mhfile::CMinHashFile;
 use super::pearson::*;
-use crate::STR;
+use ncbi_toolkit::STR;
 use crate::algo::blast::core::blast_def::BlastSeqLoc;
 use crate::algo::blast::core::blast_encoding::AMINOACID_TO_NCBISTDAA;
 use crate::algo::blast::core::blast_filter::blast_seq_loc_free;
 use crate::algo::blast::core::blast_message::*;
 use crate::algo::blast::core::blast_seg::*;
-use crate::corelib::string;
-use crate::objects::CSeq_id;
-use crate::objtools::blast::seqdb_reader::seqdb::CSeqDB;
-use crate::util::random_gen::CRandom;
-use crate::util::range::TSeqRange;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::CSeq_id;
+use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::CSeqDB;
+use ncbi_toolkit::util::random_gen::CRandom;
+use ncbi_toolkit::util::range::TSeqRange;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 

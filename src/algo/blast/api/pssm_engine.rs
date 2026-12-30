@@ -18,11 +18,11 @@ use crate::algo::blast::core::blast_query_info::{BlastQueryInfo, blast_query_inf
 use crate::algo::blast::core::blast_setup::blast_setup_score_blk_init;
 use crate::algo::blast::core::blast_stat::Blast_KarlinBlk;
 use crate::algo::blast::core::blast_util::{blast_seq_blk_new, blast_seq_blk_set_sequence};
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::string;
-use crate::objects::scoremat::*;
-use crate::objects::seqset::CSeq_entry;
-use crate::{NCBI_THROW, STR};
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::scoremat::*;
+use ncbi_toolkit::objects::seqset::CSeq_entry;
+use ncbi_toolkit::{NCBI_THROW, STR};
 use core::ffi::CStr;
 use libc::malloc;
 

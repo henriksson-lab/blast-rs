@@ -4,14 +4,14 @@
 //! and local `CLocalSearchFactory`-style classes use, and `CSearchException`; see their files.
 use super::blast_exception::CBlastException;
 use crate::algo::blast::core::blast_def::{ESubjectMaskingType, eNoSubjMasking, eSoftSubjMasking};
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbiobj::deref;
-use crate::corelib::ncbistr::NStr;
-use crate::corelib::string;
-use crate::objects::TGi;
-use crate::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType};
-use crate::objtools::blast::seqdb_reader::seqdbcommon::*;
-use crate::{NCBI_THROW, STR};
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiobj::deref;
+use ncbi_toolkit::corelib::ncbistr::NStr;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::TGi;
+use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType};
+use ncbi_toolkit::objtools::blast::seqdb_reader::seqdbcommon::*;
+use ncbi_toolkit::{NCBI_THROW, STR};
 use std::sync::{Arc, RwLock, RwLockWriteGuard};
 
 /// Molecule of the BLAST database

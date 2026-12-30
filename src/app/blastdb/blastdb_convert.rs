@@ -9,23 +9,23 @@ use crate::algo::blast::api::version::{blast_version_print, version_info_print};
 use crate::algo::blast::blastinput::blast_input::CInputException;
 use crate::algo::blast::blastinput::cmdline_flags::{kArgDbType, kArgOutput};
 use crate::app::blast::blast_app_util::catch_all;
-use crate::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
-use crate::corelib::ncbiargs::EType::*;
-use crate::corelib::ncbiargs::*;
-use crate::corelib::ncbidiag::*;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbifile::*;
-use crate::corelib::ncbistr::{NStr, find_str};
-use crate::corelib::ncbistre::{CNcbiIstream, CNcbiOfstream, CNcbiOstream, ncbi_getline_eol};
-use crate::corelib::ncbitime::{CStopWatch, CTime, EStart};
-use crate::corelib::{NPOS, string};
-use crate::objtools::blast::seqdb_reader::r#impl::seqdb_lmdb::{ELMDBFileType, build_lmdb_file_name, get_file_name_from_existing_lmdb_file};
-use crate::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType, delete_blast_db, parse_molecule_type_string};
-use crate::objtools::blast::seqdb_reader::seqdbcommon::*;
-use crate::objtools::blast::seqdb_writer::build_db::CBuildDatabase;
-use crate::objtools::blast::seqdb_writer::writedb_files::CWriteDB_File;
-use crate::objtools::blast::seqdb_writer::writedb_lmdb::{CWriteDB_LMDB, CWriteDB_TaxID};
-use crate::{NCBI_THROW, STR};
+use ncbi_toolkit::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
+use ncbi_toolkit::corelib::ncbiargs::EType::*;
+use ncbi_toolkit::corelib::ncbiargs::*;
+use ncbi_toolkit::corelib::ncbidiag::*;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbifile::*;
+use ncbi_toolkit::corelib::ncbistr::{NStr, find_str};
+use ncbi_toolkit::corelib::ncbistre::{CNcbiIstream, CNcbiOfstream, CNcbiOstream, ncbi_getline_eol};
+use ncbi_toolkit::corelib::ncbitime::{CStopWatch, CTime, EStart};
+use ncbi_toolkit::corelib::{NPOS, string};
+use ncbi_toolkit::objtools::blast::seqdb_reader::r#impl::seqdb_lmdb::{ELMDBFileType, build_lmdb_file_name, get_file_name_from_existing_lmdb_file};
+use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType, delete_blast_db, parse_molecule_type_string};
+use ncbi_toolkit::objtools::blast::seqdb_reader::seqdbcommon::*;
+use ncbi_toolkit::objtools::blast::seqdb_writer::build_db::CBuildDatabase;
+use ncbi_toolkit::objtools::blast::seqdb_writer::writedb_files::CWriteDB_File;
+use ncbi_toolkit::objtools::blast::seqdb_writer::writedb_lmdb::{CWriteDB_LMDB, CWriteDB_TaxID};
+use ncbi_toolkit::{NCBI_THROW, STR};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -398,7 +398,7 @@ impl CNcbiApplication for CBlastdbConvertApp {
 pub fn main() {
     // the application is dropped before the exit
     let status = {
-        let mut app = crate::corelib::ncbiexpt::terminate_on_error(CBlastdbConvertApp::new());
+        let mut app = ncbi_toolkit::corelib::ncbiexpt::terminate_on_error(CBlastdbConvertApp::new());
         app_main(&mut app)
     };
     CNcbiOstream::cout().flush();

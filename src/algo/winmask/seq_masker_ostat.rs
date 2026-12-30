@@ -3,12 +3,12 @@
 //! `PARAMS`, the constructor and `doSetParam()` are in `seq_masker_ostat_opt.cpp` in the original. The flag `alloc`, whether the
 //! stream belongs to the object, isn't needed.
 use super::seq_masker_version::CSeqMaskerVersion;
-use crate::corelib::ncbidiag::{eDiag_Error, log_post};
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbistre::CNcbiOstream;
-use crate::corelib::string;
-use crate::objtools::align_format::align_format_util::snprintf_double;
-use crate::{NCBI_THROW, STR};
+use ncbi_toolkit::corelib::ncbidiag::{eDiag_Error, log_post};
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbistre::CNcbiOstream;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objtools::align_format::align_format_util::snprintf_double;
+use ncbi_toolkit::{NCBI_THROW, STR};
 
 const STAT_ALGO_VER_MAJOR: i32 = 1;
 const STAT_ALGO_VER_MINOR: i32 = 0;

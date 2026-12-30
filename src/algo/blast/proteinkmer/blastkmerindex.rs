@@ -4,14 +4,14 @@ use super::blastkmerutils::*;
 use super::mhfile::KMER_LSH_ARRAY_SIZE;
 use super::omp_parallel_for;
 use super::pearson::*;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbifile::{CDirEntry, CFileException};
-use crate::corelib::ncbistre::{CNcbiIstream, CNcbiOfstream, CNcbiOstream};
-use crate::corelib::string;
-use crate::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType};
-use crate::util::range::TSeqRange;
-use crate::util::sequtil::sequtil::CSeqUtil;
-use crate::{NCBI_THROW, STR};
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbifile::{CDirEntry, CFileException};
+use ncbi_toolkit::corelib::ncbistre::{CNcbiIstream, CNcbiOfstream, CNcbiOstream};
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType};
+use ncbi_toolkit::util::range::TSeqRange;
+use ncbi_toolkit::util::sequtil::sequtil::CSeqUtil;
+use ncbi_toolkit::{NCBI_THROW, STR};
 use std::sync::Arc;
 
 /// Class to build KMER index.

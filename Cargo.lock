@@ -22,6 +22,7 @@ dependencies = [
  "blast-rs",
  "cc",
  "libc",
+ "ncbi-toolkit",
 ]
 
 [[package]]
@@ -29,13 +30,8 @@ name = "blast-rs"
 version = "0.0.1"
 dependencies = [
  "blast-oracle",
- "bzip2",
- "flate2",
  "libc",
- "libsqlite3-sys",
- "lmdb-rkv-sys",
- "rustls",
- "rustls-native-certs",
+ "ncbi-toolkit",
 ]
 
 [[package]]
@@ -160,6 +156,19 @@ dependencies = [
  "cc",
  "libc",
  "pkg-config",
+]
+
+[[package]]
+name = "ncbi-toolkit"
+version = "0.0.1"
+dependencies = [
+ "bzip2",
+ "flate2",
+ "libc",
+ "libsqlite3-sys",
+ "lmdb-rkv-sys",
+ "rustls",
+ "rustls-native-certs",
 ]
 
 [[package]]

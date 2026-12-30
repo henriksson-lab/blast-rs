@@ -10,7 +10,7 @@ use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_query_is_
 use crate::algo::blast::core::blast_query_info::BlastQueryInfo;
 use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_KarlinBlk, blast_gap_decay_divisor, blast_large_gap_sum_e, blast_small_gap_sum_e, blast_uneven_gap_sum_e};
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT4_MAX, MAX, MIN, SIGN, TRUE};
-use crate::c_compat::pre_inc;
+use ncbi_toolkit::c_compat::pre_inc;
 
 // ===== src/algo/blast/core/link_hsps.c =====
 

@@ -12,7 +12,7 @@ use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_KarlinBlk, blast
 use crate::algo::blast::core::lookup_wrap::LookupTableWrap;
 use crate::algo::blast::core::ncbi_math::blast_nint;
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT4_MAX, MAX, MIN, NCBIMATH_LN2, TRUE};
-use crate::c_compat::{exp, log};
+use ncbi_toolkit::c_compat::{exp, log};
 
 // ===== include/algo/blast/core/blast_parameters.h =====
 

@@ -4,7 +4,7 @@ use core::ffi::c_char;
 use core::ptr::{null, null_mut};
 use libc::{calloc, snprintf, strdup, strlen};
 use crate::algo::blast::core::blast_def::sfree;
-use crate::c_compat::{__stderrp, fprintf};
+use ncbi_toolkit::c_compat::{__stderrp, fprintf};
 
 // ===== include/algo/blast/core/blast_message.h =====
 

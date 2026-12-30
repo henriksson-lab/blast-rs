@@ -1,5 +1,5 @@
 //! algo/blast/api/rpsblast_local: RPS-BLAST in a database with several volumes, a thread for each.
-use crate::corelib::ncbithr::CThread;
+use ncbi_toolkit::corelib::ncbithr::CThread;
 use super::blast_options::CBlastOptions;
 use super::blast_options_handle::CBlastOptionsHandle;
 use super::blast_results::*;
@@ -11,15 +11,15 @@ use super::objmgr_query_data::CObjMgr_QueryFactory;
 use super::setup_factory::CSetupFactory;
 use super::sseqloc::CBlastQueryVector;
 use super::uniform_search::{CSearchDatabase, EMoleculeType};
-use crate::STR;
+use ncbi_toolkit::STR;
 use crate::algo::blast::core::blast_message::eBlastSevError;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbifile::CFile;
-use crate::corelib::ncbiobj::deref;
-use crate::corelib::string;
-use crate::objects::seq::seqlocinfo::TMaskedQueryRegions;
-use crate::objects::*;
-use crate::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType};
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbifile::CFile;
+use ncbi_toolkit::corelib::ncbiobj::deref;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::seq::seqlocinfo::TMaskedQueryRegions;
+use ncbi_toolkit::objects::*;
+use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType};
 use std::rc::Rc;
 use std::sync::Arc;
 

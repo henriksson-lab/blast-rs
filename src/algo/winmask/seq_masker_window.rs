@@ -1,7 +1,7 @@
 //! algo/winmask/seq_masker_window: a window that slides over a sequence, and its units
-use crate::corelib::ncbiexpt::CException;
-use crate::objects::TSeqPos;
-use crate::objmgr::seq_vector::CSeqVector;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::objects::TSeqPos;
+use ncbi_toolkit::objmgr::seq_vector::CSeqVector;
 
 /// Integer type used to represent units within a window.
 pub type TUnit = u32;

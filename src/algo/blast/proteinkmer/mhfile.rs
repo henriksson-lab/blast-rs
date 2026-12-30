@@ -1,10 +1,10 @@
 //! algo/blast/proteinkmer/mhfile: reads the files of a KMER index, `.pki` and `.pkd`.
 //!
 //! As in the original, the positions given and those in the files aren't checked.
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbifile::CMemoryFile;
-use crate::corelib::string;
-use crate::{NCBI_THROW, STR};
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbifile::CMemoryFile;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::{NCBI_THROW, STR};
 
 pub struct CMinHashException;
 impl CMinHashException {

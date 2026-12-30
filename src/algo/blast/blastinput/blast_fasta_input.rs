@@ -6,22 +6,22 @@ use crate::algo::blast::api::blast_aux_priv::packed_seq_loc_to_masked_query_regi
 use crate::algo::blast::api::sseqloc::{CBlastSearchQuery, SSeqLoc};
 use crate::algo::blast::core::blast_program::{eBlastTypeBlastn, eBlastTypeBlastp};
 use crate::algo::blast::core::blast_query_info::{eFirstSegment, eLastSegment};
-use crate::corelib::ncbi_param::get_env;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbistr::{CTempString, NStr};
-use crate::corelib::ncbistre::CNcbiIstreamRef;
-use crate::corelib::ncbiutil::find_best_choice;
-use crate::corelib::string;
-use crate::objects::*;
-use crate::objmgr::bioseq_handle::CBioseq_Handle;
-use crate::objmgr::object_manager::CObjectManager;
-use crate::objmgr::scope::CScope;
-use crate::objtools::readers::fasta::{CFastaReader, EPosType::eRawPos, IFastaReader, TFlags};
-use crate::objtools::readers::fasta_reader_utils::CSeqIdGenerator;
-use crate::objtools::readers::line_error::ILineError;
-use crate::util::line_reader::*;
-use crate::util::range::TSeqRange;
-use crate::{NCBI_THROW, STR};
+use ncbi_toolkit::corelib::ncbi_param::get_env;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbistr::{CTempString, NStr};
+use ncbi_toolkit::corelib::ncbistre::CNcbiIstreamRef;
+use ncbi_toolkit::corelib::ncbiutil::find_best_choice;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::*;
+use ncbi_toolkit::objmgr::bioseq_handle::CBioseq_Handle;
+use ncbi_toolkit::objmgr::object_manager::CObjectManager;
+use ncbi_toolkit::objmgr::scope::CScope;
+use ncbi_toolkit::objtools::readers::fasta::{CFastaReader, EPosType::eRawPos, IFastaReader, TFlags};
+use ncbi_toolkit::objtools::readers::fasta_reader_utils::CSeqIdGenerator;
+use ncbi_toolkit::objtools::readers::line_error::ILineError;
+use ncbi_toolkit::util::line_reader::*;
+use ncbi_toolkit::util::range::TSeqRange;
+use ncbi_toolkit::{NCBI_THROW, STR};
 use std::sync::Arc;
 
 /// CFastaReader-derived class which contains customizations for processing BLAST sequence input.

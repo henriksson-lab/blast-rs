@@ -5,10 +5,10 @@ use super::seq_masker_ostat_ascii::CSeqMaskerOstatAscii;
 use super::seq_masker_ostat_bin::CSeqMaskerOstatBin;
 use super::seq_masker_ostat_opt_ascii::CSeqMaskerOstatOptAscii;
 use super::seq_masker_ostat_opt_bin::CSeqMaskerOstatOptBin;
-use crate::NCBI_THROW;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbistre::CNcbiOstream;
-use crate::corelib::string;
+use ncbi_toolkit::NCBI_THROW;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbistre::CNcbiOstream;
+use ncbi_toolkit::corelib::string;
 
 pub struct CSeqMaskerOstatFactoryException;
 impl CSeqMaskerOstatFactoryException {

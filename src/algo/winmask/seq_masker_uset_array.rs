@@ -1,7 +1,7 @@
 //! algo/winmask/seq_masker_uset_array: counts of units as pairs of words, sorted by unit
 use super::seq_masker_util::reverse_complement;
-use crate::NCBI_THROW;
-use crate::corelib::ncbiexpt::CException;
+use ncbi_toolkit::NCBI_THROW;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
 
 pub struct Exception;
 impl Exception {

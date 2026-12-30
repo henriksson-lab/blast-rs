@@ -46,7 +46,7 @@ pub mod cli;
 
 // The translated modules. Files mirror the original source tree. Functions, fields and variables are snake_case; type, enum and constant
 // names are kept exactly as in C. Each is there twice, because the visibility can't depend on a feature, nor can a macro write them:
-// exported macros have to be in modules that no macro makes.
+// exported macros have to be in modules that no macro makes. The toolkit below them is the crate `ncbi-toolkit`.
 
 #[cfg(feature = "internals")]
 #[doc(hidden)]
@@ -54,63 +54,8 @@ pub mod algo;
 #[cfg(feature = "internals")]
 #[doc(hidden)]
 pub mod app;
-#[cfg(feature = "internals")]
-#[doc(hidden)]
-pub mod c_compat;
-#[cfg(feature = "internals")]
-#[doc(hidden)]
-pub mod connect;
-#[cfg(feature = "internals")]
-#[doc(hidden)]
-pub mod corelib;
-#[cfg(feature = "internals")]
-#[doc(hidden)]
-pub mod db;
-#[cfg(feature = "internals")]
-#[doc(hidden)]
-pub mod html;
-#[cfg(feature = "internals")]
-#[doc(hidden)]
-pub mod objects;
-#[cfg(feature = "internals")]
-#[doc(hidden)]
-pub mod objmgr;
-#[cfg(feature = "internals")]
-#[doc(hidden)]
-pub mod objtools;
-#[cfg(feature = "internals")]
-#[doc(hidden)]
-pub mod serial;
-#[cfg(all(feature = "internals", feature = "vdb"))]
-#[doc(hidden)]
-pub mod sra;
-#[cfg(feature = "internals")]
-#[doc(hidden)]
-pub mod util;
 
 #[cfg(not(feature = "internals"))]
 mod algo;
 #[cfg(not(feature = "internals"))]
 mod app;
-#[cfg(not(feature = "internals"))]
-mod c_compat;
-#[cfg(not(feature = "internals"))]
-mod connect;
-#[cfg(not(feature = "internals"))]
-mod corelib;
-#[cfg(not(feature = "internals"))]
-mod db;
-#[cfg(not(feature = "internals"))]
-mod html;
-#[cfg(not(feature = "internals"))]
-mod objects;
-#[cfg(not(feature = "internals"))]
-mod objmgr;
-#[cfg(not(feature = "internals"))]
-mod objtools;
-#[cfg(not(feature = "internals"))]
-mod serial;
-#[cfg(all(not(feature = "internals"), feature = "vdb"))]
-mod sra;
-#[cfg(not(feature = "internals"))]
-mod util;

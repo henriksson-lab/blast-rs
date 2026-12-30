@@ -4,11 +4,11 @@ use super::blast_aux_priv::create_whole_seq_loc_from_ids;
 use super::blast_seqinfosrc::IBlastSeqInfoSrc;
 use super::blast_setup::IBlastQuerySource;
 use super::objmgrfree_query_data::x_bioseq_set_from_bioseq;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbiobj::deref;
-use crate::objects::seqset::CBioseq_set;
-use crate::objects::*;
-use crate::util::range::TSeqRange;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiobj::deref;
+use ncbi_toolkit::objects::seqset::CBioseq_set;
+use ncbi_toolkit::objects::*;
+use ncbi_toolkit::util::range::TSeqRange;
 use std::sync::Arc;
 
 /// Implementation of the IBlastSeqInfoSrc interface to encapsulate retrieval of sequence identifiers and lengths from Bioseqs

@@ -2,16 +2,16 @@
 use super::blast_exception::CBlastException;
 use super::blast_setup::*;
 use crate::algo::blast::core::blast_encoding::EBlastEncoding;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbiobj::{CCoreException, deref};
-use crate::corelib::string;
-use crate::objects::seq::*;
-use crate::objects::seqloc::*;
-use crate::objects::seqset::{CBioseq_set, CSeq_entry};
-use crate::objects::{CObject_id, CUser_field_C_Data, TSeqPos};
-use crate::serial::{CEnumeratedTypeValues, CUnassignedMember};
-use crate::util::sequtil::{CSeqConvert, CSeqManip, CSeqUtil, CSeqUtil::ECoding};
-use crate::{NCBI_THROW, STR};
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiobj::{CCoreException, deref};
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::seq::*;
+use ncbi_toolkit::objects::seqloc::*;
+use ncbi_toolkit::objects::seqset::{CBioseq_set, CSeq_entry};
+use ncbi_toolkit::objects::{CObject_id, CUser_field_C_Data, TSeqPos};
+use ncbi_toolkit::serial::{CEnumeratedTypeValues, CUnassignedMember};
+use ncbi_toolkit::util::sequtil::{CSeqConvert, CSeqManip, CSeqUtil, CSeqUtil::ECoding};
+use ncbi_toolkit::{NCBI_THROW, STR};
 use CSeq_data_E_Choice as E;
 use std::sync::Arc;
 

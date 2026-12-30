@@ -1,11 +1,11 @@
 //! algo/winmask/seq_masker_istat_obinary: unit counts from the optimized binary format
 use super::seq_masker_istat::{CSeqMaskerIstat, SIstat, optimization_data};
 use super::seq_masker_uset_hash::CSeqMaskerUsetHash;
-use crate::corelib::ncbidiag::{eDiag_Warning, err_post};
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbistre::CNcbiIstream;
-use crate::corelib::string;
-use crate::{NCBI_THROW, STR};
+use ncbi_toolkit::corelib::ncbidiag::{eDiag_Warning, err_post};
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbistre::CNcbiIstream;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::{NCBI_THROW, STR};
 
 pub struct Exception;
 impl Exception {

@@ -5,9 +5,9 @@ use super::blast_types::{TQueryMessages, TSearchMessages};
 use super::objmgr_query_data::CObjMgr_QueryFactory;
 use crate::algo::blast::core::blast_def::BLAST_SequenceBlk;
 use crate::algo::blast::core::blast_query_info::BlastQueryInfo;
-use crate::corelib::ncbiexpt::CException;
-use crate::objects::seqloc::CSeq_loc;
-use crate::objects::seqset::CBioseq_set;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::objects::seqloc::CSeq_loc;
+use ncbi_toolkit::objects::seqset::CBioseq_set;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, OnceLock, RwLock};
 

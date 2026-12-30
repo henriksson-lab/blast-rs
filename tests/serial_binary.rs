@@ -1,7 +1,7 @@
 //! Reads binary ASN.1 written by NCBI's 2.17.0 programs and writes it back: the bytes must agree.
-use blast_rs::objects::*;
-use blast_rs::objtools::blast::seqdb_reader::r#impl::{seqdbatlas::*, seqdbfile::*};
-use blast_rs::serial::{objistrasnb::*, objostrasnb::*, *};
+use ncbi_toolkit::objects::*;
+use ncbi_toolkit::objtools::blast::seqdb_reader::r#impl::{seqdbatlas::*, seqdbfile::*};
+use ncbi_toolkit::serial::{objistrasnb::*, objostrasnb::*, *};
 
 fn dir(name: &str) -> String {
     format!("{}/tests/data/{name}", env!("CARGO_MANIFEST_DIR"))

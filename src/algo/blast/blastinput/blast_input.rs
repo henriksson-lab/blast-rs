@@ -1,15 +1,15 @@
 //! algo/blast/blastinput/blast_input: interface for converting sources of sequence data into BLAST sequence input.
 use super::blast_scope_src::SDataLoaderConfig;
 use crate::algo::blast::api::sseqloc::{CBlastQueryVector, CBlastSearchQuery, SSeqLoc, TSeqLocVector};
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::string;
-use crate::objects::*;
-use crate::objmgr::scope::{CBioseq_Handle, CScope};
-use crate::objmgr::bioseq_handle::EVectorCoding;
-use crate::objmgr::util::seq_loc_util as sequence;
-use crate::objtools::readers::reader_exception::CObjReaderParseException;
-use crate::util::range::TSeqRange;
-use crate::{NCBI_THROW, STR};
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::*;
+use ncbi_toolkit::objmgr::scope::{CBioseq_Handle, CScope};
+use ncbi_toolkit::objmgr::bioseq_handle::EVectorCoding;
+use ncbi_toolkit::objmgr::util::seq_loc_util as sequence;
+use ncbi_toolkit::objtools::readers::reader_exception::CObjReaderParseException;
+use ncbi_toolkit::util::range::TSeqRange;
+use ncbi_toolkit::{NCBI_THROW, STR};
 use std::sync::Arc;
 
 /// Class that centralizes the configuration data for sequences to be converted

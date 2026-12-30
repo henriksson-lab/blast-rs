@@ -9,6 +9,7 @@ publish = false
 [dependencies]
 blast-rs = { path = "..", features = ["internals"] }
 libc = "0.2"
+ncbi-toolkit = { path = "../ncbi-toolkit" }
 
 [build-dependencies]
 cc = { version = "1", features = ["parallel"] }

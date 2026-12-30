@@ -8,7 +8,7 @@ use crate::algo::blast::core::blast_nalookup::{BlastMBLookupTable, BlastNaHashLo
 use crate::algo::blast::core::blast_options::{eMBLookupTable, eNaHashLookupTable, eNaLookupTable, eSmallNaLookupTable};
 use crate::algo::blast::core::lookup_wrap::LookupTableWrap;
 use crate::algo::blast::core::ncbi_std::INT4_MAX;
-use crate::c_compat::post_inc;
+use ncbi_toolkit::c_compat::post_inc;
 
 // ===== include/algo/blast/core/blast_nascan.h =====
 

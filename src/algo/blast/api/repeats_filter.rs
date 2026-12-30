@@ -13,11 +13,11 @@ use super::uniform_search::*;
 use crate::algo::blast::core::blast_def::BlastSeqLoc;
 use crate::algo::blast::core::blast_filter::*;
 use crate::algo::blast::core::blast_program::{EBlastProgramType, eBlastTypeBlastn};
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::string;
-use crate::objects::*;
-use crate::objmgr::scope::CScope;
-use crate::objmgr::util::seq_loc_util as sequence;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::*;
+use ncbi_toolkit::objmgr::scope::CScope;
+use ncbi_toolkit::objmgr::util::seq_loc_util as sequence;
 use std::ptr::null_mut;
 use std::sync::Arc;
 

@@ -14,7 +14,7 @@ use crate::algo::blast::core::blast_seqsrc::{BlastSeqSrc, blast_seq_src_copy, bl
 use crate::algo::blast::core::blast_setup::blast_gap_align_set_up;
 use crate::algo::blast::core::blast_stat::BlastScoreBlk;
 use crate::algo::blast::core::ncbi_std::{MAX, MIN};
-use crate::c_compat::post_inc;
+use ncbi_toolkit::c_compat::post_inc;
 
 // ===== src/algo/blast/core/blast_traceback_mt_priv.h =====
 

@@ -1,7 +1,7 @@
 //! app/blastvdb/blast_formatter_vdb: Stand-alone command line formatter for the archives of searches of SRA runs and WGS projects.
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
-use crate::NCBI_THROW;
-use crate::STR;
+use ncbi_toolkit::NCBI_THROW;
+use ncbi_toolkit::STR;
 use crate::algo::blast::api::blast_exception::CBlastException;
 use crate::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParams};
 use crate::algo::blast::api::objmgr_query_data::CObjMgr_QueryFactory;
@@ -20,20 +20,20 @@ use crate::algo::blast::format::blast_format::{CBlastFormat, SCommonArgs, kNoIte
 use crate::app::blast::blast_app_util::*;
 use super::blast_vdb_app_util::get_vdb_scope;
 use super::blastn_vdb::s_fill_vdb_info;
-use crate::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main, get_arguments};
+use ncbi_toolkit::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main, get_arguments};
 use crate::algo::blast::blastinput::blast_input::CInputException;
-use crate::corelib::ncbiargs::{EType::*, *};
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbiobj::deref;
-use crate::corelib::ncbistr::NStr;
-use crate::corelib::string;
-use crate::objects::blast::*;
-use crate::objects::scoremat::*;
-use crate::objects::seq::CBioseq;
-use crate::objects::seqloc::*;
-use crate::objects::seqset::CSeq_entry;
-use crate::objmgr::object_manager::CObjectManager;
-use crate::objmgr::scope::CScope;
+use ncbi_toolkit::corelib::ncbiargs::{EType::*, *};
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiobj::deref;
+use ncbi_toolkit::corelib::ncbistr::NStr;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::blast::*;
+use ncbi_toolkit::objects::scoremat::*;
+use ncbi_toolkit::objects::seq::CBioseq;
+use ncbi_toolkit::objects::seqloc::*;
+use ncbi_toolkit::objects::seqset::CSeq_entry;
+use ncbi_toolkit::objmgr::object_manager::CObjectManager;
+use ncbi_toolkit::objmgr::scope::CScope;
 use std::io::Write;
 use std::sync::Arc;
 use std::time::Instant;
@@ -344,7 +344,7 @@ impl CNcbiApplication for CBlastFormatterVdbApp {
 pub fn main() {
     // the application is dropped before the exit
     let status = {
-        let mut app = crate::corelib::ncbiexpt::terminate_on_error(CBlastFormatterVdbApp::new());
+        let mut app = ncbi_toolkit::corelib::ncbiexpt::terminate_on_error(CBlastFormatterVdbApp::new());
         app_main(&mut app)
     };
     std::process::exit(status);

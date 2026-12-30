@@ -4,7 +4,7 @@
 //! deltablast is made. `CModifiedFreqs` gives what comes out of that with the library that NCBI's programs for macOS use.
 //! Data with the wrong number of frequencies, for which the original reads after the end of a list, gives an error.
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
-use crate::serial::CUnassignedMember;
+use ncbi_toolkit::serial::CUnassignedMember;
 use crate::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParams};
 use crate::algo::blast::api::blast_exception::CBlastException;
 use crate::algo::blast::api::psi_pssm_input::CPsiBlastInputFreqRatios;
@@ -24,27 +24,27 @@ use crate::algo::blast::core::blast_program::{eBlastTypeBlastp, eBlastTypePsiBla
 use crate::algo::blast::core::ncbi_math::blast_nint;
 use crate::algo::blast::core::ncbi_std::INT2_MIN;
 use crate::app::blast::blast_app_util::{BLAST_DATABASE_ERROR, BLAST_INPUT_ERROR, BLAST_UNKNOWN_ERROR};
-use crate::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
-use crate::corelib::ncbiargs::*;
-use crate::corelib::ncbiargs::{EDependency::*, EType::*};
-use crate::corelib::ncbidiag::*;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbifile::{CFile, CTmpFile, ERemoveMode};
-use crate::corelib::ncbistr::NStr;
-use crate::corelib::ncbistre::{CNcbiIstreamRef, CNcbiOfstream, CNcbiOstream, ncbi_getline_eol};
-use crate::corelib::ncbitime::{CStopWatch, EStart};
-use crate::corelib::string;
-use crate::objects::*;
-use crate::objtools::align_format::align_format_util::snprintf_double;
-use crate::objtools::blast::seqdb_reader::seqdb::{self, delete_blast_db};
-use crate::objtools::blast::seqdb_reader::seqdbcommon::*;
-use crate::objtools::blast::seqdb_writer::build_db::CBuildDatabase;
-use crate::objtools::blast::seqdb_writer::taxid_set::{CTaxIdSet, kTaxIdNotSet};
-use crate::objtools::blast::seqdb_writer::writedb::*;
-use crate::objtools::blast::seqdb_writer::writedb_files::CWriteDB_File;
-use crate::serial::objistrasn::CObjectIStreamAsn;
-use crate::serial::objistrasnb::{CObjectIStreamAsnBinary, eFNP_Default};
-use crate::{NCBI_THROW, STR};
+use ncbi_toolkit::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
+use ncbi_toolkit::corelib::ncbiargs::*;
+use ncbi_toolkit::corelib::ncbiargs::{EDependency::*, EType::*};
+use ncbi_toolkit::corelib::ncbidiag::*;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbifile::{CFile, CTmpFile, ERemoveMode};
+use ncbi_toolkit::corelib::ncbistr::NStr;
+use ncbi_toolkit::corelib::ncbistre::{CNcbiIstreamRef, CNcbiOfstream, CNcbiOstream, ncbi_getline_eol};
+use ncbi_toolkit::corelib::ncbitime::{CStopWatch, EStart};
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::*;
+use ncbi_toolkit::objtools::align_format::align_format_util::snprintf_double;
+use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::{self, delete_blast_db};
+use ncbi_toolkit::objtools::blast::seqdb_reader::seqdbcommon::*;
+use ncbi_toolkit::objtools::blast::seqdb_writer::build_db::CBuildDatabase;
+use ncbi_toolkit::objtools::blast::seqdb_writer::taxid_set::{CTaxIdSet, kTaxIdNotSet};
+use ncbi_toolkit::objtools::blast::seqdb_writer::writedb::*;
+use ncbi_toolkit::objtools::blast::seqdb_writer::writedb_files::CWriteDB_File;
+use ncbi_toolkit::serial::objistrasn::CObjectIStreamAsn;
+use ncbi_toolkit::serial::objistrasnb::{CObjectIStreamAsnBinary, eFNP_Default};
+use ncbi_toolkit::{NCBI_THROW, STR};
 use std::ffi::{CString, OsStr};
 use std::os::unix::ffi::OsStrExt;
 use std::ptr::null_mut;
@@ -1507,7 +1507,7 @@ impl CNcbiApplication for CMakeProfileDBApp {
 pub fn main() {
     // the application is dropped before the exit: this removes files
     let status = {
-        let mut app = crate::corelib::ncbiexpt::terminate_on_error(CMakeProfileDBApp::new());
+        let mut app = ncbi_toolkit::corelib::ncbiexpt::terminate_on_error(CMakeProfileDBApp::new());
         app_main(&mut app)
     };
     CNcbiOstream::cout().flush();

@@ -7,7 +7,7 @@ use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastSeqLoc, SPHIPa
 use crate::algo::blast::core::blast_program::{EBlastProgramType, eBlastTypePhiBlastn, eBlastTypePhiBlastp};
 use crate::algo::blast::core::blast_query_info::{BlastQueryInfo, blast_query_info_get_query_length};
 use crate::algo::blast::core::ncbi_std::{Boolean, INT4_MAX, MIN, blast_mem_dup};
-use crate::c_compat::post_inc;
+use ncbi_toolkit::c_compat::post_inc;
 
 // ===== include/algo/blast/core/pattern.h =====
 

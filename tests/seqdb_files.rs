@@ -1,8 +1,8 @@
 //! Reads databases made by NCBI's makeblastdb 2.17.0 and compares them with the FASTA they came
 //! from and with what `blastdbcmd -info` prints.
-use blast_rs::corelib::string;
-use blast_rs::objtools::blast::seqdb_reader::r#impl::{seqdbatlas::*, seqdbfile::*, seqdbgeneral::*};
-use blast_rs::objtools::blast::seqdb_reader::seqdbcommon::*;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objtools::blast::seqdb_reader::r#impl::{seqdbatlas::*, seqdbfile::*, seqdbgeneral::*};
+use ncbi_toolkit::objtools::blast::seqdb_reader::seqdbcommon::*;
 
 fn path(name: &str) -> string {
     format!("{}/tests/data/seqdb/{name}", env!("CARGO_MANIFEST_DIR")).into_bytes()

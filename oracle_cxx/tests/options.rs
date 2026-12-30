@@ -1,7 +1,7 @@
 //! Options of all programs and tasks: defaults, setters, validation, filter strings, their remote form.
 use blast_oracle_cxx::*;
 use common::{c_str, set};
-use blast_rs::STR;
+use ncbi_toolkit::STR;
 use blast_rs::algo::blast::api::blast_advprot_options::CBlastAdvancedProteinOptionsHandle;
 use blast_rs::algo::blast::api::blast_aux::*;
 use blast_rs::algo::blast::api::blast_memento_priv::CEffectiveSearchSpacesMemento;
@@ -14,10 +14,10 @@ use blast_rs::algo::blast::api::blastp_kmer_options::CBlastpKmerOptionsHandle;
 use blast_rs::algo::blast::api::disc_nucl_options::CDiscNucleotideOptionsHandle;
 use blast_rs::algo::blast::api::magicblast_options::CMagicBlastOptionsHandle;
 use blast_rs::algo::blast::core::blast_program::*;
-use blast_rs::corelib::ncbiexpt::CException;
-use blast_rs::objects::blast::*;
-use blast_rs::serial::objistrasnb::eFNP_Allow;
-use blast_rs::serial::objostrasn::CObjectOStreamAsn;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::objects::blast::*;
+use ncbi_toolkit::serial::objistrasnb::eFNP_Allow;
+use ncbi_toolkit::serial::objostrasn::CObjectOStreamAsn;
 use std::ffi::{CStr, CString};
 
 mod common;

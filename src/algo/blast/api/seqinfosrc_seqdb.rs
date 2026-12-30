@@ -1,12 +1,12 @@
 //! algo/blast/api/seqinfosrc_seqdb: information about the sequences of a BLAST database.
 use super::blast_aux_priv::create_whole_seq_loc_from_ids;
 use super::blast_seqinfosrc::IBlastSeqInfoSrc;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbiobj::deref;
-use crate::corelib::string;
-use crate::objects::*;
-use crate::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType, TSequenceRanges};
-use crate::util::range::TSeqRange;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiobj::deref;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::*;
+use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType, TSequenceRanges};
+use ncbi_toolkit::util::range::TSeqRange;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
 

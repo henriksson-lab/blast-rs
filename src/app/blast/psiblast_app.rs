@@ -1,6 +1,6 @@
 //! app/blast/psiblast_app: PSI-BLAST command line application
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
-use crate::serial::CUnassignedMember;
+use ncbi_toolkit::serial::CUnassignedMember;
 use crate::algo::blast::api::blast_aux::{CBlastAppDiagHandler, CPSIDiagnosticsRequest};
 use crate::algo::blast::api::blast_options_handle::CBlastOptionsHandle;
 use crate::algo::blast::api::blast_results::{CBlastAncillaryData, CSearchResultSet};
@@ -28,21 +28,21 @@ use crate::algo::blast::format::blast_format::SCommonArgs;
 use crate::algo::blast::format::blast_format::SSearchArgs;
 use crate::algo::blast::format::blastfmtutil::CBlastFormatUtil;
 use crate::app::blast::blast_app_util::*;
-use crate::corelib::ncbiapp::CAppSetup;
-use crate::corelib::ncbiapp::CNcbiApplication;
-use crate::corelib::ncbiapp::app_main;
-use crate::corelib::ncbiapp::get_arguments;
-use crate::corelib::ncbiargs::CArgDescriptions;
-use crate::corelib::ncbiargs::CArgs;
-use crate::corelib::ncbidiag::*;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbiobj::deref;
-use crate::corelib::string;
-use crate::objects::*;
-use crate::objmgr::object_manager::CObjectManager;
-use crate::objmgr::scope::CScope;
-use crate::serial::objistrasnb::eFNP_Default;
-use crate::serial::objostrasn::CObjectOStreamAsn;
+use ncbi_toolkit::corelib::ncbiapp::CAppSetup;
+use ncbi_toolkit::corelib::ncbiapp::CNcbiApplication;
+use ncbi_toolkit::corelib::ncbiapp::app_main;
+use ncbi_toolkit::corelib::ncbiapp::get_arguments;
+use ncbi_toolkit::corelib::ncbiargs::CArgDescriptions;
+use ncbi_toolkit::corelib::ncbiargs::CArgs;
+use ncbi_toolkit::corelib::ncbidiag::*;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiobj::deref;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::*;
+use ncbi_toolkit::objmgr::object_manager::CObjectManager;
+use ncbi_toolkit::objmgr::scope::CScope;
+use ncbi_toolkit::serial::objistrasnb::eFNP_Default;
+use ncbi_toolkit::serial::objostrasn::CObjectOStreamAsn;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
@@ -480,7 +480,7 @@ impl CNcbiApplication for CPsiBlastApp {
 pub fn main() {
     // the application is dropped before the exit
     let status = {
-        let mut app = crate::corelib::ncbiexpt::terminate_on_error(CPsiBlastApp::new());
+        let mut app = ncbi_toolkit::corelib::ncbiexpt::terminate_on_error(CPsiBlastApp::new());
         app_main(&mut app)
     };
     std::process::exit(status);

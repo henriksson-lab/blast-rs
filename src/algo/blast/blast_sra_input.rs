@@ -2,14 +2,14 @@
 use super::api::sseqloc::{CBlastSearchQuery, SSeqLoc};
 use super::blastinput::blast_input::{CBlastInputSource, CBlastInputSourceOMF};
 use super::core::blast_query_info::{eFirstSegment, eLastSegment};
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbiobj::deref;
-use crate::corelib::string;
-use crate::objects::*;
-use crate::objmgr::object_manager::CObjectManager;
-use crate::objmgr::scope::CScope;
-use crate::sra::readers::sra::csraread::{CCSraDb, CCSraShortReadIterator, eRefId_SEQ_ID};
-use crate::sra::readers::sra::vdbread::CVDBMgr;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiobj::deref;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::*;
+use ncbi_toolkit::objmgr::object_manager::CObjectManager;
+use ncbi_toolkit::objmgr::scope::CScope;
+use ncbi_toolkit::sra::readers::sra::csraread::{CCSraDb, CCSraShortReadIterator, eRefId_SEQ_ID};
+use ncbi_toolkit::sra::readers::sra::vdbread::CVDBMgr;
 use std::sync::Arc;
 
 pub struct CSraInputSource {

@@ -1,10 +1,10 @@
 //! Prints which sequence each id finds. Only for comparison with tools/objmgr/ids.cpp, by tools/objmgr/ids.py.
-use blast_rs::STR;
-use blast_rs::corelib::ncbiexpt::CException;
-use blast_rs::objects::*;
-use blast_rs::objmgr::scope::{CBioseq_Handle, CScope};
-use blast_rs::serial::objistrasn::CObjectIStreamAsn;
-use blast_rs::serial::objistrasnb::eFNP_Default;
+use ncbi_toolkit::STR;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::objects::*;
+use ncbi_toolkit::objmgr::scope::{CBioseq_Handle, CScope};
+use ncbi_toolkit::serial::objistrasn::CObjectIStreamAsn;
+use ncbi_toolkit::serial::objistrasnb::eFNP_Default;
 use std::io::Write;
 use std::sync::Arc;
 

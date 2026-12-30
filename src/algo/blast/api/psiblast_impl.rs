@@ -12,11 +12,11 @@ use super::psiblast_aux_priv::*;
 use super::query_data::IQueryFactory;
 use super::setup_factory::CThreadable;
 use super::traceback_stage::CBlastTracebackSearch;
-use crate::NCBI_THROW;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbiobj::deref;
-use crate::objects::CSeq_entry;
-use crate::objects::CPssmWithParameters;
+use ncbi_toolkit::NCBI_THROW;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiobj::deref;
+use ncbi_toolkit::objects::CSeq_entry;
+use ncbi_toolkit::objects::CPssmWithParameters;
 use std::rc::Rc;
 use std::sync::Arc;
 

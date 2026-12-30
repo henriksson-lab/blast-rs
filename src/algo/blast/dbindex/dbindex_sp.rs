@@ -1,14 +1,14 @@
 //! algo/blast/dbindex/dbindex_sp: the parts of the index that depend on its format.
 use super::dbindex::*;
 use super::dbindex_search::{map_file, s_search};
-use crate::NCBI_THROW;
-use crate::STR;
+use ncbi_toolkit::NCBI_THROW;
+use ncbi_toolkit::STR;
 use crate::algo::blast::core::blast_def::*;
-use crate::corelib::ncbidiag::{eDiag_Error, err_post};
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbifile::{CFile, CMemoryFile};
-use crate::corelib::string;
-use crate::objects::TSeqPos;
+use ncbi_toolkit::corelib::ncbidiag::{eDiag_Error, err_post};
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbifile::{CFile, CMemoryFile};
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::TSeqPos;
 use core::ffi::c_ulong;
 use core::ptr::null;
 use std::ffi::OsStr;

@@ -1,6 +1,6 @@
 //! app/magicblast/magicblast_thread: a thread that takes batches of reads, maps them and writes the reports.
 use super::magicblast_util::{E_StrandSpecificity, SReportStreams, print_asn1, print_sam, print_tabular};
-use crate::NCBI_THROW;
+use ncbi_toolkit::NCBI_THROW;
 use crate::algo::blast::api::blast_options_handle::options_base;
 use crate::algo::blast::api::local_db_adapter::CLocalDbAdapter;
 use crate::algo::blast::api::magicblast::CMagicBlast;
@@ -10,13 +10,13 @@ use crate::algo::blast::api::query_data::IQueryFactory;
 use crate::algo::blast::api::uniform_search::{CSearchDatabase, EMoleculeType};
 use crate::algo::blast::blastinput::blast_args::*;
 use crate::algo::blast::blastinput::blast_input::CBlastInputOMF;
-use crate::corelib::ncbiargs::CArgException;
-use crate::corelib::ncbidiag::ncbi_report_exception_x;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbiobj::deref;
-use crate::corelib::ncbistre::CNcbiOstream;
-use crate::corelib::ncbithr::CThread;
-use crate::corelib::string;
+use ncbi_toolkit::corelib::ncbiargs::CArgException;
+use ncbi_toolkit::corelib::ncbidiag::ncbi_report_exception_x;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiobj::deref;
+use ncbi_toolkit::corelib::ncbistre::CNcbiOstream;
+use ncbi_toolkit::corelib::ncbithr::CThread;
+use ncbi_toolkit::corelib::string;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 

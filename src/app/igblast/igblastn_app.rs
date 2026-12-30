@@ -21,17 +21,17 @@ use crate::algo::blast::blastinput::igblastn_args::CIgBlastnAppArgs;
 use crate::algo::blast::format::blast_format::{CBlastFormat, SClone, SCommonArgs, SSearchArgs};
 use crate::algo::blast::igblast::igblast::{CIgBlast, CIgBlastOptions, TIgBlastResultSet, igblast_version_print};
 use crate::app::blast::blast_app_util::*;
-use crate::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
-use crate::corelib::ncbiargs::{CArgDescriptions, CArgs};
-use crate::corelib::ncbidiag::*;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbiobj::deref;
-use crate::corelib::ncbistre::CNcbiOstream;
-use crate::corelib::ncbithr::CThread;
-use crate::corelib::string;
-use crate::objmgr::scope::CScope;
-use crate::objtools::align_format::align_format_util::{CAlignFormatUtil, snprintf_double};
-use crate::STR;
+use ncbi_toolkit::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
+use ncbi_toolkit::corelib::ncbiargs::{CArgDescriptions, CArgs};
+use ncbi_toolkit::corelib::ncbidiag::*;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiobj::deref;
+use ncbi_toolkit::corelib::ncbistre::CNcbiOstream;
+use ncbi_toolkit::corelib::ncbithr::CThread;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objmgr::scope::CScope;
+use ncbi_toolkit::objtools::align_format::align_format_util::{CAlignFormatUtil, snprintf_double};
+use ncbi_toolkit::STR;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::{Arc, Condvar, Mutex};
@@ -438,7 +438,7 @@ fn s_open_sra_runs(args: &CArgs) -> Result<Option<Box<dyn CBlastInputSource>>, C
     // assuming SRA SUN accessions
     let sra_run_accessions = args.get(kArgSraAccession)?.as_string()?;
     let mut run_arr = vec![];
-    crate::corelib::ncbistr::NStr::split(sra_run_accessions, b", ", &mut run_arr, 0)?;
+    ncbi_toolkit::corelib::ncbistr::NStr::split(sra_run_accessions, b", ", &mut run_arr, 0)?;
     let all_sra_runs: Vec<string> = run_arr.iter().map(|run| run.trim_ascii().to_vec()).collect();
     match crate::algo::blast::blast_sra_input::CSraInputSource::new(&all_sra_runs, true, false) {
         Ok(source) => Ok(Some(Box::new(source))),
@@ -485,7 +485,7 @@ impl CIgBlastnApp {
         // construct input source from file or SRA accession
         let source: Box<dyn CBlastInputSource> = if from_sra {
             #[cfg(not(feature = "vdb"))]
-            crate::NCBI_THROW!(CException, eUnknown, "Queries from SRA accessions need the feature \"vdb\" of this program");
+            ncbi_toolkit::NCBI_THROW!(CException, eUnknown, "Queries from SRA accessions need the feature \"vdb\" of this program");
             #[cfg(feature = "vdb")]
             match s_open_sra_runs(args)? {
                 Some(source) => source,
@@ -638,7 +638,7 @@ impl CNcbiApplication for CIgBlastnApp {
 pub fn main() {
     // the application is dropped before the exit
     let status = {
-        let mut app = CIgBlastnApp { m_CmdLineArgs: None, m_UsageReport: crate::corelib::ncbiexpt::terminate_on_error(CBlastUsageReport::new_of_package(&igblast_version_print())) };
+        let mut app = CIgBlastnApp { m_CmdLineArgs: None, m_UsageReport: ncbi_toolkit::corelib::ncbiexpt::terminate_on_error(CBlastUsageReport::new_of_package(&igblast_version_print())) };
         app_main(&mut app)
     };
     std::process::exit(status);

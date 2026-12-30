@@ -18,8 +18,8 @@ use crate::algo::blast::core::hspfilter_mapper::find_partialy_covered_queries;
 use crate::algo::blast::core::lookup_wrap::LookupTableWrap;
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, MAX, MIN, TRUE};
 use crate::algo::blast::core::spliced_hits::{HSPChain, HSPContainer, hsp_chain_free};
-use crate::c_compat::{log, post_dec, post_inc, pre_inc};
-use crate::connect::ncbi_core::{eMT_Lock, eMT_Unlock, mt_lock_do_internal};
+use ncbi_toolkit::c_compat::{log, post_dec, post_inc, pre_inc};
+use ncbi_toolkit::connect::ncbi_core::{eMT_Lock, eMT_Unlock, mt_lock_do_internal};
 
 // ===== src/algo/blast/core/jumper.h =====
 

@@ -3,13 +3,13 @@
 //! The original sends this to NCBI when the program ends, unless `BLAST_USAGE_REPORT` (in the environment, or in section `[BLAST]` of
 //! `.ncbirc`) is false. This port does the same if `BLAST_USAGE_REPORT` is true, but without it nothing is sent: `kDefaultEnabled`.
 use super::version::version_info_print;
-use crate::STR;
-use crate::connect::ncbi_usage_report::*;
-use crate::corelib::ncbidiag::{eDiag_Info, log_post};
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbireg::CNcbiRegistry;
-use crate::corelib::ncbistr::NStr;
-use crate::corelib::string;
+use ncbi_toolkit::STR;
+use ncbi_toolkit::connect::ncbi_usage_report::*;
+use ncbi_toolkit::corelib::ncbidiag::{eDiag_Info, log_post};
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbireg::CNcbiRegistry;
+use ncbi_toolkit::corelib::ncbistr::NStr;
+use ncbi_toolkit::corelib::string;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;

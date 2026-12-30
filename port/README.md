@@ -16,6 +16,9 @@ same path (`x.h` + `x.c` -> `x.rs`), one C function = one Rust function.
   baseline x86-64 builds compute. NCBI's own arm64 build may fuse, and differ in last digits.
 - A `goto` into an unrolled loop becomes a partial first pass plus the full loop,
   both from one macro.
+- `ncbi-toolkit/` is a crate of its own with the parts of the toolkit (`corelib`, `serial`, `objmgr` ...); `src/` has BLAST: `algo`, `app`
+  and the interface. IgBLAST's half of `objtools/align_format/tabular` is `src/algo/blast/igblast/igblast_tabular.rs`, because it needs
+  IgBLAST's types.
 - `src/interface/` is the public interface and not in the original. For it, the original's files have: `set_thread_diag_handler`
   (messages of one search instead of the whole process), `forget_changed_files` (databases that are written again), and
   `add_data_loader_object` (a loader for one scope). `tests/api.rs` tests it, without the feature `internals`.
@@ -128,7 +131,7 @@ above 127 in all formats, most branches of `seqtitle.rs`.
 - `cargo bench --features internals`: speed against the C.
 - `python3 tools/gen_checks.py`: regenerates that comparison and the oracle wrappers.
 - `tools/setup_ccc.sh && python3 tools/manifest.py`: regenerates the manifest.
-- `python3 tools/gen_types.py`: made the first version of `src/`. It leaves existing
+- `python3 tools/gen_types.py`: made the first version of the C core. It leaves existing
   files alone; `--force` would overwrite ported code.
 
 ## Checking
@@ -283,7 +286,7 @@ The random tests leave these out.
 - Inheritance is a `base` field or a trait; templates are generics; `mutable` members are `Cell`/`UnsafeCell`.
 - Functions that follow raw pointers are `unsafe`. A function is not written before the ones it calls: no stubs.
 - ASN.1 types: `tools/gen_asn.py` does what NCBI's datatool does, from the same `.asn` and `.def` files. It writes calls
-  of the macros in `src/serial/macros.rs`, which make each type with its reader and writer. Optional members and members
+  of the macros in `ncbi-toolkit/src/serial/macros.rs`, which make each type with its reader and writer. Optional members and members
   with a default are `Option` (`get_x()` gives the default); a CHOICE is an enum with NCBI's variant names, and
   `X_E_Choice` is its variant without the value. Values are owned, where the original shares them through `CRef`; the exceptions, for speed, are
   `SHARED` (`Arc`) and `BOXED` in `gen_asn.py`.

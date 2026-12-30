@@ -5,8 +5,8 @@ use super::cmdline_flags::*;
 use crate::algo::blast::api::blast_aux::program_name_to_enum;
 use crate::algo::blast::api::blast_options::EAPILocality;
 use crate::algo::blast::api::blast_options_handle::{CBlastOptionsFactory, CBlastOptionsHandle, ETaskSets};
-use crate::corelib::ncbiargs::CArgs;
-use crate::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiargs::CArgs;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
 use std::sync::Arc;
 
 /// Handles command line arguments for rmblastn binary

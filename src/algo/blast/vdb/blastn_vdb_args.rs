@@ -6,9 +6,9 @@ use crate::algo::blast::blastinput::blast_args::*;
 use crate::algo::blast::blastinput::blast_input_aux::get_query_batch_size;
 use crate::algo::blast::blastinput::cmdline_flags::*;
 use crate::algo::blast::core::blast_program::eBlastTypeBlastn;
-use crate::corelib::ncbiargs::EType::*;
-use crate::corelib::ncbiargs::*;
-use crate::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiargs::EType::*;
+use ncbi_toolkit::corelib::ncbiargs::*;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
 use std::sync::Arc;
 
 pub const kArgSRASearchMode: &str = "sra_mode";

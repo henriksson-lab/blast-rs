@@ -3,11 +3,11 @@ use super::seq_masker_istat::CSeqMaskerIstat;
 use super::seq_masker_istat_factory::CSeqMaskerIstatFactory;
 use super::seq_masker_ostat_factory::CSeqMaskerOstatFactory;
 use super::seq_masker_util::reverse_complement;
-use crate::NCBI_THROW;
-use crate::corelib::ncbidiag::{eDiag_Error, log_post};
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbistre::CNcbiOstream;
-use crate::corelib::string;
+use ncbi_toolkit::NCBI_THROW;
+use ncbi_toolkit::corelib::ncbidiag::{eDiag_Error, log_post};
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbistre::CNcbiOstream;
+use ncbi_toolkit::corelib::string;
 
 pub struct Exception;
 impl Exception {

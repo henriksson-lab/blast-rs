@@ -4,8 +4,9 @@ use super::blast_nucl_options::CBlastNucleotideOptionsHandle;
 use super::blast_options::EAPILocality;
 use super::blast_types::*;
 use crate::algo::blast::core::blast_options::*;
-use crate::corelib::ncbiexpt::CException;
-use crate::{NCBI_THROW, OPTIONS_HANDLE};
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use crate::OPTIONS_HANDLE;
+use ncbi_toolkit::NCBI_THROW;
 
 OPTIONS_HANDLE! {
     /// Handle to the nucleotide-nucleotide options to the discontiguous BLAST algorithm.

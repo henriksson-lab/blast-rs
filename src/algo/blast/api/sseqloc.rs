@@ -4,12 +4,12 @@
 //! rest; here these two have cells of their own, so the vectors can be shared.
 use super::blast_aux_priv::masked_query_regions_to_packed_seq_loc;
 use super::blast_exception::CBlastException;
-use crate::NCBI_THROW;
+use ncbi_toolkit::NCBI_THROW;
 use crate::algo::blast::core::blast_options::BLAST_GENETIC_CODE;
-use crate::corelib::ncbiexpt::CException;
-use crate::objects::*;
-use crate::objmgr::scope::CScope;
-use crate::objmgr::util::seq_loc_util as sequence;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::objects::*;
+use ncbi_toolkit::objmgr::scope::CScope;
+use ncbi_toolkit::objmgr::util::seq_loc_util as sequence;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, RwLock};
 

@@ -30,7 +30,7 @@ use crate::algo::blast::core::link_hsps::blast_link_hsps;
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT4_MIN, MAX, MIN, TRUE, blast_mem_dup};
 use crate::algo::blast::core::pattern::SPHIPatternSearchBlk;
 use crate::algo::blast::core::phi_gapalign::phi_gapped_alignment_with_traceback;
-use crate::c_compat::log;
+use ncbi_toolkit::c_compat::log;
 
 // ===== src/algo/blast/core/blast_traceback.c =====
 

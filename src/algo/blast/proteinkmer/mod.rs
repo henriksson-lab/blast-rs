@@ -1,7 +1,7 @@
 //! algo/blast/proteinkmer: an index of the KMERs of a protein database, and searches that take from it the sequences to run blastp on.
 //!
 //! None of NCBI's programs uses this.
-use crate::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
 
 pub mod blastkmer;
 pub mod blastkmerindex;

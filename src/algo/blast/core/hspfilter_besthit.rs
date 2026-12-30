@@ -10,7 +10,7 @@ use crate::algo::blast::core::blast_options::{BlastHSPBestHitOptions, BlastHitSa
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_program_is_rps_blast};
 use crate::algo::blast::core::blast_query_info::{BlastQueryInfo, blast_get_query_index_from_context, blast_query_info_get_query_length};
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, TRUE};
-use crate::c_compat::pre_inc;
+use ncbi_toolkit::c_compat::pre_inc;
 
 // ===== include/algo/blast/core/hspfilter_besthit.h =====
 

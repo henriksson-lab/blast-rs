@@ -1,5 +1,5 @@
 use blast_oracle_cxx::*;
-use blast_rs::corelib::ncbistr::NStr;
+use ncbi_toolkit::corelib::ncbistr::NStr;
 use std::ffi::CString;
 
 fn check_print(v: f64, precision: u32) {

@@ -7,8 +7,8 @@ use super::local_db_adapter::CLocalDbAdapter;
 use super::psiblast_impl::CPsiBlastImpl;
 use super::psiblast_options::CPSIBlastOptionsHandle;
 use super::query_data::IQueryFactory;
-use crate::corelib::ncbiexpt::CException;
-use crate::objects::CPssmWithParameters;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::objects::CPssmWithParameters;
 use std::rc::Rc;
 use std::sync::Arc;
 

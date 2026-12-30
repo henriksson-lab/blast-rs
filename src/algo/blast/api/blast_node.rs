@@ -6,15 +6,15 @@
 //! `CTimeSpan::AsSmartString`.
 use super::blast_aux::CBlastAppDiagHandler;
 use super::blast_exception::CBlastException;
-use crate::corelib::ncbiargs::CArgs;
-use crate::corelib::ncbidiag::*;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbistre::{CNcbiIstreamRef, CNcbiOstream};
-use crate::corelib::ncbithr::CThread;
-use crate::corelib::string;
-use crate::objmgr::object_manager::CObjectManager;
-use crate::util::line_reader::{CStreamLineReader, EEOLStyle, ILineReader};
-use crate::{NCBI_THROW, STR};
+use ncbi_toolkit::corelib::ncbiargs::CArgs;
+use ncbi_toolkit::corelib::ncbidiag::*;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbistre::{CNcbiIstreamRef, CNcbiOstream};
+use ncbi_toolkit::corelib::ncbithr::CThread;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objmgr::object_manager::CObjectManager;
+use ncbi_toolkit::util::line_reader::{CStreamLineReader, EEOLStyle, ILineReader};
+use ncbi_toolkit::{NCBI_THROW, STR};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicI32, Ordering::SeqCst};
 use std::sync::{Arc, Condvar, Mutex};

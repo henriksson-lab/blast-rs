@@ -1,9 +1,9 @@
 //! algo/blast/api/pssm_input: interfaces for the input of the PSSM engine.
 use crate::algo::blast::core::blast_options::*;
 use crate::algo::blast::core::blast_psi::*;
-use crate::corelib::ncbiexpt::CException;
-use crate::objects::seq::CBioseq;
-use crate::util::math::matrix::CNcbiMatrix;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::objects::seq::CBioseq;
+use ncbi_toolkit::util::math::matrix::CNcbiMatrix;
 use core::ffi::CStr;
 use core::ptr::null;
 

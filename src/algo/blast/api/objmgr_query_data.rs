@@ -6,15 +6,15 @@ use super::blast_options::CBlastOptions;
 use super::blast_setup::*;
 use super::query_data::*;
 use super::sseqloc::*;
-use crate::NCBI_THROW;
+use ncbi_toolkit::NCBI_THROW;
 use crate::algo::blast::core::blast_def::BLAST_SequenceBlk;
 use crate::algo::blast::core::blast_program::*;
 use crate::algo::blast::core::blast_query_info::BlastQueryInfo;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbiobj::deref;
-use crate::objects::seqset::{CBioseq_set, CSeq_entry};
-use crate::objects::*;
-use crate::objmgr::scope::CScope;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiobj::deref;
+use ncbi_toolkit::objects::seqset::{CBioseq_set, CSeq_entry};
+use ncbi_toolkit::objects::*;
+use ncbi_toolkit::objmgr::scope::CScope;
 use std::sync::{Arc, OnceLock};
 
 /// Where the queries are: one of the two that the original's classes have

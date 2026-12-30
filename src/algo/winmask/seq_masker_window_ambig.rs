@@ -1,7 +1,7 @@
 //! algo/winmask/seq_masker_window_ambig: a window that may have ambiguities; the units with them are replaced by a given one
 use super::seq_masker_window::{CSeqMaskerWindow, ISeqMaskerWindow, LOOKUP, TUnit};
-use crate::corelib::ncbiexpt::CException;
-use crate::objmgr::seq_vector::CSeqVector;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::objmgr::seq_vector::CSeqVector;
 
 pub struct CSeqMaskerWindowAmbig<'a> {
     b: CSeqMaskerWindow<'a>,

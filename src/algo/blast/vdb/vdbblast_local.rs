@@ -16,16 +16,16 @@ use crate::algo::blast::api::sseqloc::CBlastQueryVector;
 use crate::algo::blast::api::tblastn_options::CTBlastnOptionsHandle;
 use crate::algo::blast::core::blast_message::eBlastSevError;
 use crate::algo::blast::core::blast_program::eBlastTypeBlastn;
-use crate::corelib::ncbi_param::get_env;
-use crate::corelib::ncbidiag::*;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbiobj::deref;
-use crate::corelib::ncbistr::NStr;
-use crate::corelib::ncbithr::CThread;
-use crate::corelib::string;
-use crate::objects::seq::seqlocinfo::TMaskedQueryRegions;
-use crate::objects::*;
-use crate::{NCBI_THROW, STR};
+use ncbi_toolkit::corelib::ncbi_param::get_env;
+use ncbi_toolkit::corelib::ncbidiag::*;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiobj::deref;
+use ncbi_toolkit::corelib::ncbistr::NStr;
+use ncbi_toolkit::corelib::ncbithr::CThread;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::seq::seqlocinfo::TMaskedQueryRegions;
+use ncbi_toolkit::objects::*;
+use ncbi_toolkit::{NCBI_THROW, STR};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -113,7 +113,7 @@ fn s_check_results(results: Result<CSearchResultSet, CException>) -> Result<CSea
         && e.is_a("CBlastException")
     {
         err_post(eDiag_Error, &STR!("BLAST engine error: ", e.what()));
-        crate::corelib::ncbistre::CNcbiOstream::cout().flush();
+        ncbi_toolkit::corelib::ncbistre::CNcbiOstream::cout().flush();
         std::process::exit(1);
     }
     results

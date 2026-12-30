@@ -2,9 +2,9 @@
 use super::seq_masker_ostat::{CSeqMaskerOstat, SOstat};
 use super::seq_masker_ostat_opt::{CSeqMaskerOstatOpt, SOstatOpt, params};
 use super::seq_masker_version::CSeqMaskerVersion;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbistre::CNcbiOstream;
-use crate::corelib::string;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbistre::CNcbiOstream;
+use ncbi_toolkit::corelib::string;
 
 const STAT_FMT_COMPONENT_NAME: &str = "windowmasker-statistics-format-version";
 const STAT_FMT_VER_MAJOR: i32 = 1;

@@ -3,7 +3,7 @@
 use core::ptr::null_mut;
 use libc::{calloc, free, malloc, memcpy};
 use crate::algo::blast::composition_adjustment::nlm_linear_algebra::{nlm_add_vectors, nlm_dense_matrix_free, nlm_dense_matrix_new, nlm_euclidean_norm, nlm_factor_ltriang_pos_def, nlm_ltriang_matrix_new, nlm_solve_ltriang_pos_def, nlm_step_bound};
-use crate::c_compat::{log, pre_inc};
+use ncbi_toolkit::c_compat::{log, pre_inc};
 
 // ===== src/algo/blast/composition_adjustment/optimize_target_freq.c =====
 

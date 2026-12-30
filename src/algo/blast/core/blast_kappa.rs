@@ -36,7 +36,7 @@ use crate::algo::blast::core::link_hsps::blast_link_hsps;
 use crate::algo::blast::core::matrix_freq_ratios::{SFreqRatios, _psi_matrix_frequency_ratios_free, _psi_matrix_frequency_ratios_new};
 use crate::algo::blast::core::ncbi_math::blast_nint;
 use crate::algo::blast::core::ncbi_std::{ABS, Boolean, FALSE, MAX, MIN, NCBIMATH_LN2, TRUE};
-use crate::c_compat::{log, post_inc};
+use ncbi_toolkit::c_compat::{log, post_inc};
 
 // ===== src/algo/blast/core/blast_kappa.c =====
 

@@ -15,7 +15,7 @@ use crate::algo::blast::core::blast_seqsrc_impl::BlastSeqSrcIterator;
 use crate::algo::blast::core::blast_util::{blast_compress_blastna_sequence, blast_sequence_blk_free};
 use crate::algo::blast::core::lookup_util::ilog2;
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, MAX, MIN, TRUE};
-use crate::c_compat::{post_inc, pre_inc};
+use ncbi_toolkit::c_compat::{post_inc, pre_inc};
 
 // ===== include/algo/blast/core/blast_nalookup.h =====
 

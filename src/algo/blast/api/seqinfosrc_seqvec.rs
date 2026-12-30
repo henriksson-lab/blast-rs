@@ -2,11 +2,11 @@
 use super::blast_exception::CBlastException;
 use super::blast_seqinfosrc::IBlastSeqInfoSrc;
 use super::sseqloc::TSeqLocVector;
-use crate::NCBI_THROW;
-use crate::corelib::ncbiexpt::CException;
-use crate::objects::*;
-use crate::objmgr::util::seq_loc_util as sequence;
-use crate::util::range::TSeqRange;
+use ncbi_toolkit::NCBI_THROW;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::objects::*;
+use ncbi_toolkit::objmgr::util::seq_loc_util as sequence;
+use ncbi_toolkit::util::range::TSeqRange;
 use std::sync::Arc;
 
 /// Implementation of the IBlastSeqInfoSrc interface to encapsulate retrieval of sequence identifiers and lengths from a vector of Seq-locs.

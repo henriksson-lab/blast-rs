@@ -16,7 +16,7 @@ use crate::algo::blast::core::gapinfo::{GapPrelimEditBlock, eGapAlignDel, eGapAl
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT4_MIN, MAX, MIN, TRUE};
 use crate::algo::blast::core::pattern::{PHI_BITS_PACKED_PER_WORD, PHI_MAX_HIT, SExtraLongPatternItems, SLongPatternItems, SPHIPatternSearchBlk, SShortPatternItems, _phi_blast_find_hits_short, _phi_get_right_one_bits, _phi_pattern_words_bitwise_and, _phi_pattern_words_bitwise_or, _phi_pattern_words_left_shift, eMultiWord, eOneWord};
 use crate::algo::blast::core::phi_lookup::kMaskAaAlphabetBits;
-use crate::c_compat::post_inc;
+use ncbi_toolkit::c_compat::post_inc;
 
 // ===== src/algo/blast/core/phi_gapalign.c =====
 

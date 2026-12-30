@@ -1,5 +1,5 @@
 //! algo/blast/format/build_archive: Build archive format as ASN.1.
-use crate::STR;
+use ncbi_toolkit::STR;
 use crate::algo::blast::api::blast_options_handle::CBlastOptionsHandle;
 use crate::algo::blast::api::blast_results::CSearchResultSet;
 use crate::algo::blast::api::query_data::IQueryFactory;
@@ -8,10 +8,10 @@ use crate::algo::blast::api::search_strategy::CExportStrategy;
 use crate::algo::blast::api::uniform_search::CSearchDatabase;
 use crate::algo::blast::api::version::blast_version_print;
 use crate::algo::blast::core::blast_stat::Blast_KarlinBlk;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbiobj::deref;
-use crate::objects::seq::seqlocinfo::*;
-use crate::objects::*;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiobj::deref;
+use ncbi_toolkit::objects::seq::seqlocinfo::*;
+use ncbi_toolkit::objects::*;
 
 fn s_convert_to_cblast_ka_block(kablk: *const Blast_KarlinBlk, gapped: bool) -> CBlast4_ka_block {
     match unsafe { kablk.as_ref() } {

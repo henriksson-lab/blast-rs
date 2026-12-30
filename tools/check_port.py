@@ -19,7 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 from cmodel import load, CACHE, CFLAGS, ROOT, ident, rel, text, translation_units
 
 if '--no-test' not in sys.argv and '--record' not in sys.argv:
-    r = subprocess.run(['cargo', 'test', '--release', '--features', 'internals', '-q'], cwd=ROOT, capture_output=True, text=True)
+    r = subprocess.run(['cargo', 'test', '-p', 'blast-rs', '--release', '--features', 'internals', '-q'], cwd=ROOT, capture_output=True, text=True)
     if r.returncode:
         sys.exit('comparison tests fail, so nothing counts as ported:\n' + (r.stdout + r.stderr)[-3000:])
 m = load()
@@ -76,7 +76,7 @@ MACROS = {'__sfree': 'sfree!'}
 c_macros = {(md, n) for _, md, n, _, _, _ in e.macro_defs}
 raw = 0
 bad, ok, seen, files = [], set(), {}, collections.defaultdict(list)
-for f in glob.glob(f'{ROOT}/src/**/*.rs', recursive=True):
+for f in glob.glob(f'{ROOT}/src/**/*.rs', recursive=True) + glob.glob(f'{ROOT}/ncbi-toolkit/src/util/tables/*.rs'):
     s = strip(expand(open(f, encoding='utf-8').read()))
     raw += len(re.findall(r'(?m)^pub unsafe extern "C" fn ', s)) if not f.endswith('/c_compat.rs') else 0
     rf = os.path.relpath(f, ROOT)
@@ -88,7 +88,7 @@ for f in glob.glob(f'{ROOT}/src/**/*.rs', recursive=True):
             files[rf].append(n)
         elif n in exc:
             raw -= 1                                # accepted by name, with a reason
-        elif rf != 'src/c_compat.rs' and n not in exc and (tuple(rf[4:-3].split('/')), n) not in c_macros and s.rfind('impl ', 0, k.start()) <= s.rfind('\n}\n', 0, k.start()):
+        elif rf != 'src/c_compat.rs' and n not in exc and (tuple(rf.removeprefix('ncbi-toolkit/')[4:-3].split('/')), n) not in c_macros and s.rfind('impl ', 0, k.start()) <= s.rfind('\n}\n', 0, k.start()):
             bad.append((rf + ':' + n, 'has no C counterpart'))
 if raw != len(seen) and not bad:
     sys.exit(f'checker lost track: {raw} functions in src/, {len(seen)} matched to C')
@@ -137,7 +137,7 @@ for f in glob.glob(f'{CACHE}/*.fns.pickle'):
 for key, (s, p, rf) in seen.items():
     r = rows[key]
     n, cn = r['rust_name'], r['c_name']
-    mod = tuple(rf[4:-3].split('/'))
+    mod = tuple(rf.removeprefix('ncbi-toolkit/')[4:-3].split('/'))
     fn = m.functions[(mod, cn)]
     why = []
     sig = re.sub(r'\s+', ' ', re.sub(r'\bmut (?=\w+:)', '', s[p:s.index('{', p)])).strip()

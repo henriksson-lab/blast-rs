@@ -4,7 +4,7 @@
 //! `vdb`; without it they give an error.
 use super::magicblast_thread::{CMagicBlastThread, SFormattingOptions, SInput, SThreadArgs};
 use super::magicblast_util::{print_sam_header, print_tabular_header};
-use crate::{NCBI_THROW, STR};
+use ncbi_toolkit::{NCBI_THROW, STR};
 use crate::algo::blast::api::blast_options_handle::CBlastOptionsHandle;
 use crate::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParams};
 use crate::algo::blast::api::local_db_adapter::CLocalDbAdapter;
@@ -16,17 +16,17 @@ use crate::algo::blast::blastinput::blast_input::{CBlastInputOMF, CBlastInputSou
 use crate::algo::blast::blastinput::magicblast_args::CMagicBlastAppArgs;
 use crate::algo::blast::core::blast_seqsrc::{blast_seq_src_get_num_seqs, blast_seq_src_get_tot_len};
 use crate::app::blast::blast_app_util::{BLAST_EXIT_SUCCESS, catch_all, get_cmdline_args, is_istream_empty};
-use crate::corelib::ncbi_param::get_env;
-use crate::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main, get_arguments};
-use crate::corelib::ncbiargs::{CArgDescriptions, CArgException, CArgs};
-use crate::corelib::ncbidiag::*;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbifile::CDirEntry;
-use crate::corelib::ncbiobj::deref;
-use crate::corelib::ncbistr::NStr;
-use crate::corelib::string;
-use crate::objects::TSeqPos;
-use crate::objtools::align_format::align_format_util::CAlignFormatUtil;
+use ncbi_toolkit::corelib::ncbi_param::get_env;
+use ncbi_toolkit::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main, get_arguments};
+use ncbi_toolkit::corelib::ncbiargs::{CArgDescriptions, CArgException, CArgs};
+use ncbi_toolkit::corelib::ncbidiag::*;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbifile::CDirEntry;
+use ncbi_toolkit::corelib::ncbiobj::deref;
+use ncbi_toolkit::corelib::ncbistr::NStr;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::TSeqPos;
+use ncbi_toolkit::objtools::align_format::align_format_util::CAlignFormatUtil;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -71,7 +71,8 @@ fn s_create_input_source(query_opts: &CMapperQueryOptionsArgs, cmd_line_args: &m
         EMapperInputFormat::eSra => NCBI_THROW!(CInputException, eInvalidInput, "Reads from SRA need the feature \"vdb\" of this program"),
         #[cfg(feature = "vdb")]
         EMapperInputFormat::eSra => {
-            use crate::{algo::blast::blast_sra_input::CSraInputSource, sra::readers::sra::sraread::CSraException};
+            use crate::algo::blast::blast_sra_input::CSraInputSource;
+use ncbi_toolkit::sra::readers::sra::sraread::CSraException;
             let accessions = query_opts.get_sra_accessions();
             match CSraInputSource::new(accessions, query_opts.is_paired(), query_opts.is_sra_cache_enabled()) {
                 Ok(source) => Box::new(source),
@@ -302,7 +303,7 @@ impl CNcbiApplication for CMagicBlastApp {
 pub fn main() {
     // the application is dropped before the exit
     let status = {
-        let mut app = crate::corelib::ncbiexpt::terminate_on_error(CMagicBlastApp::new());
+        let mut app = ncbi_toolkit::corelib::ncbiexpt::terminate_on_error(CMagicBlastApp::new());
         app_main(&mut app)
     };
     std::process::exit(status);

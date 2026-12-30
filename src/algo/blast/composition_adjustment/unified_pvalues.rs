@@ -1,6 +1,6 @@
 //! Port of `include/algo/blast/composition_adjustment/unified_pvalues.h` and `src/algo/blast/composition_adjustment/unified_pvalues.c` (NCBI BLAST+ 2.17.0).
 
-use crate::c_compat::log;
+use ncbi_toolkit::c_compat::log;
 
 // ===== include/algo/blast/composition_adjustment/unified_pvalues.h =====
 

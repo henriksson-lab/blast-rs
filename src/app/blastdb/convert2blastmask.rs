@@ -2,19 +2,19 @@
 #![allow(non_camel_case_types, non_snake_case)]
 use crate::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParams};
 use crate::algo::blast::api::version::{blast_version_print, version_info_print};
-use crate::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
-use crate::corelib::ncbiargs::EType::*;
-use crate::corelib::ncbiargs::*;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbistr::{CTempString, NStr};
-use crate::corelib::ncbistre::{CNcbiIstreamRef, CNcbiOstream};
-use crate::corelib::ncbitime::{CStopWatch, EStart};
-use crate::corelib::string;
-use crate::objects::*;
-use crate::objtools::readers::fasta::{CFastaReader, EPosType::ePosWithGaps, IFastaReader};
-use crate::objtools::seqmasks_io::mask_writer::TMaskList;
-use crate::objtools::seqmasks_io::mask_writer_blastdb_maskinfo::CMaskWriterBlastDbMaskInfo;
-use crate::util::line_reader::CBufferedLineReader;
+use ncbi_toolkit::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
+use ncbi_toolkit::corelib::ncbiargs::EType::*;
+use ncbi_toolkit::corelib::ncbiargs::*;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbistr::{CTempString, NStr};
+use ncbi_toolkit::corelib::ncbistre::{CNcbiIstreamRef, CNcbiOstream};
+use ncbi_toolkit::corelib::ncbitime::{CStopWatch, EStart};
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::*;
+use ncbi_toolkit::objtools::readers::fasta::{CFastaReader, EPosType::ePosWithGaps, IFastaReader};
+use ncbi_toolkit::objtools::seqmasks_io::mask_writer::TMaskList;
+use ncbi_toolkit::objtools::seqmasks_io::mask_writer_blastdb_maskinfo::CMaskWriterBlastDbMaskInfo;
+use ncbi_toolkit::util::line_reader::CBufferedLineReader;
 use std::sync::Arc;
 
 /// Class to extract masks from a FASTA file
@@ -217,7 +217,7 @@ impl CNcbiApplication for CConvert2BlastMaskApplication {
 /// Runs the program with the arguments of the process
 pub fn main() {
     let status = {
-        let mut app = crate::corelib::ncbiexpt::terminate_on_error(CConvert2BlastMaskApplication::new());
+        let mut app = ncbi_toolkit::corelib::ncbiexpt::terminate_on_error(CConvert2BlastMaskApplication::new());
         app_main(&mut app)
     };
     CNcbiOstream::cout().flush();

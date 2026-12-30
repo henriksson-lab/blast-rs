@@ -7,10 +7,10 @@ use crate::algo::blast::api::blast_options_handle::{CBlastOptionsHandle, options
 use crate::algo::blast::api::blast_types::*;
 use crate::algo::blast::api::phiblast_prot_options::CPHIBlastProtOptionsHandle;
 use crate::algo::blast::api::psiblast_options::CPSIBlastOptionsHandle;
-use crate::corelib::ncbiargs::CArgs;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbistre::CNcbiOstream;
-use crate::objects::CPssmWithParameters;
+use ncbi_toolkit::corelib::ncbiargs::CArgs;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbistre::CNcbiOstream;
+use ncbi_toolkit::objects::CPssmWithParameters;
 use std::sync::Arc;
 
 /// Handles command line arguments for psiblast binary

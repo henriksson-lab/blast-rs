@@ -1,6 +1,6 @@
 //! algo/blast/dbindex/sequence_istream: the interface to where the sequences of an index come from.
-use crate::corelib::ncbiexpt::CException;
-use crate::objects::{CSeq_entry, CSeq_loc};
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::objects::{CSeq_entry, CSeq_loc};
 use std::sync::Arc;
 
 /// Type used to represent a set of masked intervals of a sequence.

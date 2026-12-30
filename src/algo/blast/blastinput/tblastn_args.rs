@@ -7,11 +7,11 @@ use crate::algo::blast::api::blast_options_handle::{CBlastOptionsHandle, options
 use crate::algo::blast::api::blast_types::*;
 use crate::algo::blast::api::psiblast_options::CPSIBlastOptionsHandle;
 use crate::algo::blast::core::blast_options::eCompressedAaLookupTable;
-use crate::corelib::ncbiargs::CArgs;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbistre::CNcbiIstream;
-use crate::corelib::string;
-use crate::objects::CPssmWithParameters;
+use ncbi_toolkit::corelib::ncbiargs::CArgs;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbistre::CNcbiIstream;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::CPssmWithParameters;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 

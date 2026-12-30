@@ -1,7 +1,7 @@
 //! algo/blast/api/version: the version of BLAST and its publications.
-use crate::STR;
+use ncbi_toolkit::STR;
 use crate::algo::blast::core::blast_engine::*;
-use crate::corelib::string;
+use ncbi_toolkit::corelib::string;
 
 /// `CBlastVersion().Print()`: the version of the BLAST engine
 pub fn blast_version_print() -> string {

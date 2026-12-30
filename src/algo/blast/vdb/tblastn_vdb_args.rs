@@ -8,9 +8,9 @@ use crate::algo::blast::api::tblastn_options::CTBlastnOptionsHandle;
 use crate::algo::blast::blastinput::blast_args::{ETargetDatabase::*, *};
 use crate::algo::blast::blastinput::blast_input_aux::get_query_batch_size;
 use crate::algo::blast::blastinput::cmdline_flags::*;
-use crate::corelib::ncbiargs::CArgs;
-use crate::corelib::ncbiexpt::CException;
-use crate::objects::CPssmWithParameters;
+use ncbi_toolkit::corelib::ncbiargs::CArgs;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::objects::CPssmWithParameters;
 use std::sync::Arc;
 
 /// Handles command line arguments for the tblastn_vdb binary

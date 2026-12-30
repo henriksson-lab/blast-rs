@@ -8,22 +8,22 @@ use crate::algo::blast::blastinput::blast_input_aux::CArgAllowValuesGreaterThanO
 use crate::algo::blast::core::blast_seqsrc::*;
 use crate::algo::blast::vdb::vdb2blast_util::*;
 use crate::algo::blast::vdb::vdbalias::CVDBAliasUtil;
-use crate::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
-use crate::corelib::ncbiargs::EDependency::*;
-use crate::corelib::ncbiargs::EType::*;
-use crate::corelib::ncbiargs::*;
-use crate::corelib::ncbidiag::*;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbiobj::deref;
-use crate::corelib::ncbistr::NStr;
-use crate::corelib::ncbistre::*;
-use crate::corelib::ncbitime::{CStopWatch, EStart};
-use crate::corelib::string;
-use crate::objects::*;
-use crate::objmgr::object_manager::CObjectManager;
-use crate::objmgr::scope::CScope;
-use crate::objmgr::util::fasta_ostream::CFastaOstream;
-use crate::{NCBI_THROW, STR};
+use ncbi_toolkit::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
+use ncbi_toolkit::corelib::ncbiargs::EDependency::*;
+use ncbi_toolkit::corelib::ncbiargs::EType::*;
+use ncbi_toolkit::corelib::ncbiargs::*;
+use ncbi_toolkit::corelib::ncbidiag::*;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiobj::deref;
+use ncbi_toolkit::corelib::ncbistr::NStr;
+use ncbi_toolkit::corelib::ncbistre::*;
+use ncbi_toolkit::corelib::ncbitime::{CStopWatch, EStart};
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::*;
+use ncbi_toolkit::objmgr::object_manager::CObjectManager;
+use ncbi_toolkit::objmgr::scope::CScope;
+use ncbi_toolkit::objmgr::util::fasta_ostream::CFastaOstream;
+use ncbi_toolkit::{NCBI_THROW, STR};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -539,7 +539,7 @@ impl CNcbiApplication for CBlastVdbCmdApp {
 pub fn main() {
     // the application is dropped before the exit
     let status = {
-        let mut app = crate::corelib::ncbiexpt::terminate_on_error(CBlastVdbCmdApp::new());
+        let mut app = ncbi_toolkit::corelib::ncbiexpt::terminate_on_error(CBlastVdbCmdApp::new());
         app_main(&mut app)
     };
     CNcbiOstream::cout().flush();

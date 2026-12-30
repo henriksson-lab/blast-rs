@@ -14,16 +14,16 @@ use crate::algo::blast::core::blast_message::eBlastSevWarning;
 use crate::algo::blast::core::blast_options::BLAST_EXPECT_VALUE;
 use crate::algo::blast::core::blast_psi_priv::kEpsilon;
 use crate::algo::blast::core::blast_stat::*;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbiobj::deref;
-use crate::objects::general::CObject_id;
-use crate::objects::scoremat::*;
-use crate::objects::seq::seq_id_handle::CSeq_id_Handle;
-use crate::objects::seqalign::*;
-use crate::objects::seqset::CSeq_entry;
-use crate::util::format_guess::{CFormatGuess, ESTStrictness, ESequenceType};
-use crate::util::math::matrix::CNcbiMatrix;
-use crate::{NCBI_THROW, STR};
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiobj::deref;
+use ncbi_toolkit::objects::general::CObject_id;
+use ncbi_toolkit::objects::scoremat::*;
+use ncbi_toolkit::objects::seq::seq_id_handle::CSeq_id_Handle;
+use ncbi_toolkit::objects::seqalign::*;
+use ncbi_toolkit::objects::seqset::CSeq_entry;
+use ncbi_toolkit::util::format_guess::{CFormatGuess, ESTStrictness, ESequenceType};
+use ncbi_toolkit::util::math::matrix::CNcbiMatrix;
+use ncbi_toolkit::{NCBI_THROW, STR};
 use std::sync::Arc;
 
 /// Setup CORE BLAST score block structure with data from the scoremat PSSM.

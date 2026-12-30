@@ -15,7 +15,7 @@ use crate::algo::blast::core::blast_util::blast_get_standard_aa_probabilities;
 use crate::algo::blast::core::matrix_freq_ratios::{SFreqRatios, _psi_matrix_frequency_ratios_free, _psi_matrix_frequency_ratios_new};
 use crate::algo::blast::core::ncbi_math::blast_nint;
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT2_MAX, INT2_MIN, MAX, MIN, NCBIMATH_LN2, TRUE};
-use crate::c_compat::{exp, log, pow};
+use ncbi_toolkit::c_compat::{exp, log, pow};
 
 // ===== src/algo/blast/core/blast_psi_priv.h =====
 

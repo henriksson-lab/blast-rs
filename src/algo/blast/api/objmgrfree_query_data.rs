@@ -6,11 +6,11 @@ use super::query_data::*;
 use crate::algo::blast::core::blast_def::BLAST_SequenceBlk;
 use crate::algo::blast::core::blast_program::blast_query_is_protein;
 use crate::algo::blast::core::blast_query_info::BlastQueryInfo;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbiobj::deref;
-use crate::objects::seq::CBioseq;
-use crate::objects::seqloc::CSeq_loc;
-use crate::objects::seqset::{CBioseq_set, CSeq_entry};
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiobj::deref;
+use ncbi_toolkit::objects::seq::CBioseq;
+use ncbi_toolkit::objects::seqloc::CSeq_loc;
+use ncbi_toolkit::objects::seqset::{CBioseq_set, CSeq_entry};
 use std::sync::Arc;
 
 struct CObjMgrFree_LocalQueryData {

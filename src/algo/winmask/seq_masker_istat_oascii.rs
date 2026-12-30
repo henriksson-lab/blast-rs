@@ -1,10 +1,10 @@
 //! algo/winmask/seq_masker_istat_oascii: unit counts from the optimized text format
 use super::seq_masker_istat::{CSeqMaskerIstat, SIstat, SIstringstream, atoi};
 use super::seq_masker_uset_hash::CSeqMaskerUsetHash;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbistre::{CNcbiIstream, ncbi_getline};
-use crate::corelib::string;
-use crate::{NCBI_THROW, STR};
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbistre::{CNcbiIstream, ncbi_getline};
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::{NCBI_THROW, STR};
 
 const HEADER_LINES: u32 = 7;
 

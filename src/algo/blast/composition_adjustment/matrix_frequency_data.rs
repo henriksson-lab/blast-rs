@@ -4,7 +4,7 @@ use core::ffi::c_char;
 use core::ptr::{null, null_mut};
 use libc::strcasecmp;
 use crate::algo::blast::composition_adjustment::composition_constants::COMPO_NUM_TRUE_AA;
-use crate::c_compat::{__stderrp, fprintf};
+use ncbi_toolkit::c_compat::{__stderrp, fprintf};
 
 // ===== src/algo/blast/composition_adjustment/matrix_frequency_data.c =====
 

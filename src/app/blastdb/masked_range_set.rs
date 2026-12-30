@@ -1,13 +1,11 @@
 //! app/blastdb/masked_range_set: masked ranges of sequences, by algorithm and Seq-id.
-use crate::corelib::ncbiexpt::CException;
-use crate::objects::seq::seq_id_handle::CSeq_id_Handle;
-use crate::objects::seqloc::seq_loc::*;
-use crate::objects::*;
-use crate::objtools::blast::seqdb_writer::build_db::IMaskDataSource;
-use crate::objtools::blast::seqdb_writer::writedb::CMaskedRangesVector;
-use std::cell::RefCell;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::objects::seq::seq_id_handle::CSeq_id_Handle;
+use ncbi_toolkit::objects::seqloc::seq_loc::*;
+use ncbi_toolkit::objects::*;
+use ncbi_toolkit::objtools::blast::seqdb_writer::build_db::IMaskDataSource;
+use ncbi_toolkit::objtools::blast::seqdb_writer::writedb::CMaskedRangesVector;
 use std::collections::BTreeMap;
-use std::rc::Rc;
 use std::sync::Arc;
 
 /// Map from sequence identifier to masked ranges
@@ -85,9 +83,8 @@ impl CMaskedRangeSet {
     }
 }
 
-/// The program adds ranges to an object that the database has already.
-impl IMaskDataSource for Rc<RefCell<CMaskedRangeSet>> {
+impl IMaskDataSource for CMaskedRangeSet {
     fn get_ranges(&mut self, id: &[CSeq_id]) -> Result<CMaskedRangesVector, CException> {
-        self.borrow_mut().get_ranges(id)
+        CMaskedRangeSet::get_ranges(self, id)
     }
 }

@@ -28,11 +28,13 @@ def split(s):
     return [x.strip().replace('\0', '->') for x in r + [cur] if x.strip()]
 
 
-src = {f: open(f, encoding='utf-8').read() for f in glob.glob(f'{ROOT}/src/**/*.rs', recursive=True)}
+src = {f: open(f, encoding='utf-8').read() for d in ('src', 'ncbi-toolkit/src') for f in glob.glob(f'{ROOT}/{d}/**/*.rs', recursive=True)}
 alias = {}
 structs = {}
 for f, s in src.items():
-    mod = 'crate::' + os.path.relpath(f, f'{ROOT}/src')[:-3].replace('/', '::').removesuffix('::mod')
+    if '/ncbi-toolkit/' in f and '/util/tables/' not in f:
+        continue
+    mod = ('ncbi_toolkit::' if '/ncbi-toolkit/' in f else 'crate::') + f.rpartition('/src/')[2][:-3].replace('/', '::').removesuffix('::mod')
     for n, t in re.findall(r'(?m)^pub type (\w+) = (\w+);', s):
         alias[n] = t
     for k in re.finditer(r'(?ms)^pub (struct|union) (\w+) \{\n(.*?)^\}', s):
@@ -137,11 +139,9 @@ for i, r in enumerate(rows):
     a, b, z = n['b'][0][1], body['b'][0][1], body['e'][0][1] + 1
     cs.setdefault(r['c_file'], []).append((a, b, z, i, r['c_name'], [c for c in cps], ret, cv, cr, cp))
 
-shutil.rmtree(OUT + '/src', ignore_errors=True)
-for d in ('tests', 'oracle', 'port'):
+for d in ('src', 'ncbi-toolkit', 'tests', 'oracle', 'port'):
     shutil.rmtree(f'{OUT}/{d}', ignore_errors=True)
     shutil.copytree(f'{ROOT}/{d}', f'{OUT}/{d}')
-shutil.copytree(f'{ROOT}/src', f'{OUT}/src')
 if not os.path.exists(CCXX):
     for d in ('include', 'src/algo/blast', 'src/util/tables'):
         os.makedirs(os.path.dirname(f'{CCXX}/{d}'), exist_ok=True)
@@ -197,4 +197,11 @@ RUNTIME = open(f'{ROOT}/tests/common/trace_runtime.rs').read()
 open(f'{OUT}/src/trace.rs', 'w').write(RUNTIME + '\n' + '\n'.join(dump) + f'\n\npub static NAMES: [&str; {len(names)}] = [' + ', '.join(f'"{n}"' for n in names) + '];\n')
 s = open(f'{OUT}/src/lib.rs').read()
 open(f'{OUT}/src/lib.rs', 'w').write(s + '\npub mod trace;\n')
+# The toolkit comes before the crate with the runtime, so its calls are linked to it.
+sig = '(side: usize, id: u32, phase: u32, v: &[u64], p: &[(u32, *const core::ffi::c_void)])'
+s = open(f'{OUT}/src/trace.rs').read()
+open(f'{OUT}/src/trace.rs', 'w').write(s + f'\n#[unsafe(no_mangle)]\npub unsafe fn rust_trace_event{sig} {{ unsafe {{ event(side, id, phase, v, p) }} }}\n')
+open(f'{OUT}/ncbi-toolkit/src/trace.rs', 'w').write(f'unsafe extern "Rust" {{ fn rust_trace_event{sig}; }}\npub unsafe fn event{sig} {{ unsafe {{ rust_trace_event(side, id, phase, v, p) }} }}\n')
+s = open(f'{OUT}/ncbi-toolkit/src/lib.rs').read()
+open(f'{OUT}/ncbi-toolkit/src/lib.rs', 'w').write(s + '\npub mod trace;\n')
 print(len(names) - len(untraced), 'functions traced; not:', ' '.join(untraced)[:3000])

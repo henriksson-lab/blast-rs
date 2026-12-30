@@ -10,7 +10,7 @@ use crate::algo::blast::composition_adjustment::nlm_linear_algebra::{nlm_add_vec
 use crate::algo::blast::composition_adjustment::optimize_target_freq::blast_optimize_target_frequencies;
 use crate::algo::blast::composition_adjustment::unified_pvalues::{COMPO_MIN_LAMBDA, blast_composition_pvalue};
 use crate::algo::blast::core::ncbi_std::{MAX, MIN};
-use crate::c_compat::{__stderrp, exp, fprintf, log};
+use ncbi_toolkit::c_compat::{__stderrp, exp, fprintf, log};
 
 // ===== include/algo/blast/composition_adjustment/composition_adjustment.h =====
 

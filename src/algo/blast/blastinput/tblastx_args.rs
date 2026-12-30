@@ -5,8 +5,8 @@ use crate::algo::blast::api::blast_options::EAPILocality;
 use crate::algo::blast::api::blast_options_handle::{CBlastOptionsHandle, options_base};
 use crate::algo::blast::api::blast_types::*;
 use crate::algo::blast::api::tblastx_options::CTBlastxOptionsHandle;
-use crate::corelib::ncbiargs::CArgs;
-use crate::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiargs::CArgs;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
 use std::sync::Arc;
 
 /// Handles command line arguments for tblastx binary

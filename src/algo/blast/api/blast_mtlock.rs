@@ -1,6 +1,6 @@
 //! algo/blast/api/blast_mtlock: lock for the parts of the C core that threads share.
-use crate::connect::ncbi_core::*;
-use crate::corelib::ncbimtx::CMutex;
+use ncbi_toolkit::connect::ncbi_core::*;
+use ncbi_toolkit::corelib::ncbimtx::CMutex;
 use core::ffi::c_void;
 
 /// Locking callback function

@@ -12,11 +12,11 @@ use super::seq_masker_window::{CSeqMaskerWindow, ISeqMaskerWindow};
 use super::seq_masker_window_ambig::CSeqMaskerWindowAmbig;
 use super::seq_masker_window_pattern::CSeqMaskerWindowPattern;
 use super::seq_masker_window_pattern_ambig::CSeqMaskerWindowPatternAmbig;
-use crate::NCBI_THROW;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::string;
-use crate::objects::TSeqPos;
-use crate::objmgr::seq_vector::CSeqVector;
+use ncbi_toolkit::NCBI_THROW;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::TSeqPos;
+use ncbi_toolkit::objmgr::seq_vector::CSeqVector;
 use std::cell::RefCell;
 use std::rc::Rc;
 

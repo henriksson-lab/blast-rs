@@ -1,12 +1,12 @@
 //! algo/blast/dbindex/sequence_istream_fasta: sequences of an index from a FASTA file.
 use super::sequence_istream::*;
-use crate::NCBI_THROW;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbistre::CNcbiIstream;
-use crate::corelib::string;
-use crate::objects::CSeq_entry;
-use crate::objtools::readers::fasta::{CFastaReader, IFastaReader, TFlags};
-use crate::util::line_reader::{CStreamLineReader, EEOLStyle};
+use ncbi_toolkit::NCBI_THROW;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbistre::CNcbiIstream;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::CSeq_entry;
+use ncbi_toolkit::objtools::readers::fasta::{CFastaReader, IFastaReader, TFlags};
+use ncbi_toolkit::util::line_reader::{CStreamLineReader, EEOLStyle};
 use std::os::unix::ffi::OsStrExt;
 use std::sync::Arc;
 

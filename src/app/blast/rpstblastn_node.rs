@@ -1,5 +1,5 @@
 //! app/blast/rpstblastn_node: searches a part of the queries of rpstblastn, in a thread.
-use crate::STR;
+use ncbi_toolkit::STR;
 use crate::algo::blast::api::blast_aux::CBlastAppDiagHandler;
 use crate::algo::blast::api::blast_node::CBlastNode;
 use crate::algo::blast::api::blast_node::CBlastNodeData;
@@ -22,12 +22,12 @@ use crate::algo::blast::format::blast_format::SCommonArgs;
 use crate::algo::blast::format::blast_format::SSearchArgs;
 use crate::algo::blast::format::blast_format::kNoIteration;
 use crate::app::blast::blast_app_util::*;
-use crate::corelib::ncbiapp::get_arguments;
-use crate::corelib::ncbiargs::CArgs;
-use crate::corelib::ncbidiag::*;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbistre::CNcbiOstream;
-use crate::corelib::string;
+use ncbi_toolkit::corelib::ncbiapp::get_arguments;
+use ncbi_toolkit::corelib::ncbiargs::CArgs;
+use ncbi_toolkit::corelib::ncbidiag::*;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbistre::CNcbiOstream;
+use ncbi_toolkit::corelib::string;
 use std::sync::Arc;
 use std::sync::Mutex;
 use crate::algo::blast::blastinput::rpstblastn_args::CRPSTBlastnAppArgs;

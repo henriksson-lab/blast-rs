@@ -1,6 +1,6 @@
 //! algo/blast/api/subj_ranges_set: ranges of the subject sequences that the traceback stage needs.
-use crate::corelib::ncbiexpt::CException;
-use crate::objtools::blast::seqdb_reader::seqdb::CSeqDB;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::CSeqDB;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// `CSeqDB::TRangeList`

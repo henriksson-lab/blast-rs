@@ -22,7 +22,7 @@ use crate::algo::blast::core::lookup_wrap::{LookupTableWrap, T_Lookup_Callback};
 use crate::algo::blast::core::masksubj::s_determine_scanning_offsets;
 use crate::algo::blast::core::mb_indexed_lookup::{LAST_VOL_IDX_NULL, T_MB_IdbCheckOid, T_MB_IdbGetResults, eNotIndexed};
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT4_MIN, MAX, MIN, TRUE};
-use crate::c_compat::{post_inc, pre_dec, pre_inc};
+use ncbi_toolkit::c_compat::{post_inc, pre_dec, pre_inc};
 
 // ===== include/algo/blast/core/na_ungapped.h =====
 

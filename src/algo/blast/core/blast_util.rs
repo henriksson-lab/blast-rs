@@ -10,7 +10,7 @@ use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_program_i
 use crate::algo::blast::core::blast_query_info::{BlastQueryInfo, query_info_get_seq_buf_len};
 use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_ResFreq, blast_res_freq_free, blast_res_freq_new, blast_res_freq_std_comp};
 use crate::algo::blast::core::ncbi_std::{ABS, Boolean, FALSE, INT1_MAX, MIN, NULLB, TRUE, blast_mem_dup};
-use crate::c_compat::{post_inc, pre_dec, pre_inc};
+use ncbi_toolkit::c_compat::{post_inc, pre_dec, pre_inc};
 
 // ===== include/algo/blast/core/blast_util.h =====
 

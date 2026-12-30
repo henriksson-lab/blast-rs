@@ -13,8 +13,8 @@ use crate::algo::blast::core::boost_erf::erf_c;
 use crate::algo::blast::core::matrix_freq_ratios::{SFreqRatios, _psi_matrix_frequency_ratios_free, _psi_matrix_frequency_ratios_new};
 use crate::algo::blast::core::ncbi_math::{blast_expm1, blast_gcd, blast_ln_factorial, blast_ln_gamma_int, blast_log1p, blast_nint, blast_powi, blast_romberg_integrate};
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT2_MAX, INT2_MIN, INT4_MAX, INT4_MIN, ListNode, MAX, NULLB, TRUE, blast_mem_dup, list_node_add_pointer, list_node_copy_str, list_node_free, list_node_free_data};
-use crate::c_compat::{HUGE_VAL, exp, fclose, fgets, fopen, log, post_dec, post_inc, pre_inc};
-use crate::util::tables::raw_scoremat::{SNCBIPackedScoreMatrix, ncbism_get_score, ncbism_get_standard_matrix};
+use ncbi_toolkit::c_compat::{HUGE_VAL, exp, fclose, fgets, fopen, log, post_dec, post_inc, pre_inc};
+use ncbi_toolkit::util::tables::raw_scoremat::{SNCBIPackedScoreMatrix, ncbism_get_score, ncbism_get_standard_matrix};
 
 // ===== include/algo/blast/core/blast_stat.h =====
 

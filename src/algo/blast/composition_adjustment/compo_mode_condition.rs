@@ -5,7 +5,7 @@ use crate::algo::blast::composition_adjustment::composition_adjustment::blast_ge
 use crate::algo::blast::composition_adjustment::composition_constants::{COMPO_NUM_TRUE_AA, ECompoAdjustModes, EMatrixAdjustRule, eCompoScaleOldMatrix, eDontAdjustMatrix, eUserSpecifiedRelEntropy};
 use crate::algo::blast::composition_adjustment::matrix_frequency_data::blast_get_matrix_background_freq;
 use crate::algo::blast::core::ncbi_std::FALSE;
-use crate::c_compat::acos;
+use ncbi_toolkit::c_compat::acos;
 
 // ===== src/algo/blast/composition_adjustment/compo_mode_condition.c =====
 

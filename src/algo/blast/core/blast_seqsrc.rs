@@ -7,7 +7,7 @@ use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, sfree};
 use crate::algo::blast::core::blast_encoding::EBlastEncoding;
 use crate::algo::blast::core::blast_seqsrc_impl::{AdvanceIteratorFnPtr, BlastSeqSrcConstructor, BlastSeqSrcCopier, BlastSeqSrcDestructor, BlastSeqSrcIterator, BlastSeqSrcNewInfo, GetBoolFnPtr, GetInt4FnPtr, GetInt8FnPtr, GetSeqBlkFnPtr, GetStrFnPtr, ReleaseSeqBlkFnPtr, ResetChunkIteratorFnPtr, SetInt4FnPtr, SetSeqRangeFnPtr};
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, MAX, MIN, UINT4_MAX, blast_mem_dup};
-use crate::c_compat::post_inc;
+use ncbi_toolkit::c_compat::post_inc;
 
 // ===== include/algo/blast/core/blast_seqsrc.h =====
 

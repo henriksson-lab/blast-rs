@@ -1,6 +1,6 @@
 //! Bit vectors written by `bm::serializer` (tools/bitset/gen.cpp), as intervals and in serialized form.
-use blast_rs::util::bitset::bm::bvector;
-use blast_rs::util::bitset::bmserial::deserialize;
+use ncbi_toolkit::util::bitset::bm::bvector;
+use ncbi_toolkit::util::bitset::bmserial::deserialize;
 
 #[test]
 fn deserialized_vectors() {

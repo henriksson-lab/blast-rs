@@ -1,18 +1,18 @@
 //! algo/blast/dbindex/makeindex: the program makembindex
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
-use crate::STR;
+use ncbi_toolkit::STR;
 use crate::algo::blast::dbindex::dbindex::*;
 use crate::algo::blast::dbindex::sequence_istream::CSequenceIStream;
 use crate::algo::blast::dbindex::sequence_istream_bdb::CSequenceIStreamBlastDB;
 use crate::algo::blast::dbindex::sequence_istream_fasta::CSequenceIStreamFasta;
-use crate::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
-use crate::corelib::ncbiargs::*;
-use crate::corelib::ncbiargs::{EDependency::*, EType::*};
-use crate::corelib::ncbidiag::*;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbistre::{CNcbiIstream, CNcbiOstream};
-use crate::corelib::string;
-use crate::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType};
+use ncbi_toolkit::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
+use ncbi_toolkit::corelib::ncbiargs::*;
+use ncbi_toolkit::corelib::ncbiargs::{EDependency::*, EType::*};
+use ncbi_toolkit::corelib::ncbidiag::*;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbistre::{CNcbiIstream, CNcbiOstream};
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType};
 use std::ffi::c_ulong;
 use std::sync::Arc;
 

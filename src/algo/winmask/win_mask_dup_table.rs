@@ -1,15 +1,15 @@
 //! algo/winmask/win_mask_dup_table: looks for sequences that are in the input twice
 use super::win_mask_util::{CIdSet, CInputBioseq_CI, consider};
-use crate::STR;
-use crate::corelib::ncbidiag::{eDiag_Warning, log_post};
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbiobj::deref;
-use crate::corelib::string;
-use crate::objects::seqloc::seq_id::eDefault;
-use crate::objects::{TSeqPos, eNa_strand_unknown};
-use crate::objmgr::bioseq_handle::EVectorCoding;
-use crate::objmgr::seq_vector::CSeqVector;
-use crate::objmgr::util::sequence::get_id_best;
+use ncbi_toolkit::STR;
+use ncbi_toolkit::corelib::ncbidiag::{eDiag_Warning, log_post};
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiobj::deref;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::seqloc::seq_id::eDefault;
+use ncbi_toolkit::objects::{TSeqPos, eNa_strand_unknown};
+use ncbi_toolkit::objmgr::bioseq_handle::EVectorCoding;
+use ncbi_toolkit::objmgr::seq_vector::CSeqVector;
+use ncbi_toolkit::objmgr::util::sequence::get_id_best;
 use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;

@@ -3,11 +3,11 @@ use super::blast_prot_options::CBlastProteinOptionsHandle;
 use super::blast_options::EAPILocality;
 use super::blast_types::*;
 use crate::algo::blast::core::blast_options::*;
-use crate::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
 use crate::{OPTIONS_ACCESS, OPTIONS_HANDLE};
 
 use crate::algo::blast::composition_adjustment::composition_constants::*;
-use crate::objects::seqloc::{ENa_strand, eNa_strand_both};
+use ncbi_toolkit::objects::seqloc::{ENa_strand, eNa_strand_both};
 
 OPTIONS_HANDLE! {
     /// Handle to the translated nucleotide-protein options to the BLAST algorithm.

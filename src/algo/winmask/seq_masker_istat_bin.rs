@@ -1,11 +1,11 @@
 //! algo/winmask/seq_masker_istat_bin: unit counts from the simple binary format
 use super::seq_masker_istat::{CSeqMaskerIstat, SIstat};
 use super::seq_masker_uset_array::CSeqMaskerUsetArray;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbifile::CFile;
-use crate::corelib::ncbistre::CNcbiIstream;
-use crate::corelib::string;
-use crate::{NCBI_THROW, STR};
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbifile::CFile;
+use ncbi_toolkit::corelib::ncbistre::CNcbiIstream;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::{NCBI_THROW, STR};
 
 const HEADER_LEN: i64 = 2 * 4;
 const TRAILER_LEN: i64 = 4 * 4;

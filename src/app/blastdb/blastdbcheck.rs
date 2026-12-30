@@ -7,25 +7,25 @@ use crate::algo::blast::api::rps_aux::*;
 use crate::algo::blast::api::version::{blast_version_print, version_info_print};
 use crate::algo::blast::blastinput::blast_input_aux::CArgAllowValuesBetween;
 use crate::app::blast::blast_app_util::catch_all;
-use crate::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
-use crate::corelib::ncbiargs::*;
-use crate::corelib::ncbiargs::{EDependency::*, EType::*};
-use crate::corelib::ncbidiag::*;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbifile::{CDirEntry, CFile, fFF_All, find_files_in_dir};
-use crate::corelib::ncbiobj::deref;
-use crate::corelib::ncbistr::NStr;
-use crate::corelib::ncbistre::{CNcbiIstream, CNcbiOstream};
-use crate::corelib::ncbitime::{CStopWatch, EStart};
-use crate::corelib::string;
-use crate::objmgr::object_manager::CObjectManager;
-use crate::objmgr::scope::CScope;
-use crate::objtools::align_format::align_format_util::CAlignFormatUtil;
-use crate::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType, SSeqDBInitInfo, find_blast_dbs, parse_molecule_type_string};
-use crate::objtools::blast::seqdb_reader::seqdbcommon::SSeqDBTaxInfo;
-use crate::util::line_reader::{CStreamLineReader, EEOLStyle, ILineReader};
-use crate::util::random_gen::CRandom;
-use crate::STR;
+use ncbi_toolkit::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
+use ncbi_toolkit::corelib::ncbiargs::*;
+use ncbi_toolkit::corelib::ncbiargs::{EDependency::*, EType::*};
+use ncbi_toolkit::corelib::ncbidiag::*;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbifile::{CDirEntry, CFile, fFF_All, find_files_in_dir};
+use ncbi_toolkit::corelib::ncbiobj::deref;
+use ncbi_toolkit::corelib::ncbistr::NStr;
+use ncbi_toolkit::corelib::ncbistre::{CNcbiIstream, CNcbiOstream};
+use ncbi_toolkit::corelib::ncbitime::{CStopWatch, EStart};
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objmgr::object_manager::CObjectManager;
+use ncbi_toolkit::objmgr::scope::CScope;
+use ncbi_toolkit::objtools::align_format::align_format_util::CAlignFormatUtil;
+use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType, SSeqDBInitInfo, find_blast_dbs, parse_molecule_type_string};
+use ncbi_toolkit::objtools::blast::seqdb_reader::seqdbcommon::SSeqDBTaxInfo;
+use ncbi_toolkit::util::line_reader::{CStreamLineReader, EEOLStyle, ILineReader};
+use ncbi_toolkit::util::random_gen::CRandom;
+use ncbi_toolkit::STR;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
@@ -1244,7 +1244,7 @@ impl CNcbiApplication for CBlastDbCheckApplication {
 pub fn main() {
     // the application is dropped before the exit
     let status = {
-        let mut app = crate::corelib::ncbiexpt::terminate_on_error(CBlastDbCheckApplication::new());
+        let mut app = ncbi_toolkit::corelib::ncbiexpt::terminate_on_error(CBlastDbCheckApplication::new());
         app_main(&mut app)
     };
     CNcbiOstream::cout().flush();

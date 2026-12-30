@@ -3,7 +3,7 @@ use super::blast_rps_options::CBlastRPSOptionsHandle;
 use super::blast_options::EAPILocality;
 use super::blast_types::*;
 use crate::algo::blast::core::blast_options::*;
-use crate::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
 use crate::{OPTIONS_ACCESS, OPTIONS_HANDLE};
 
 

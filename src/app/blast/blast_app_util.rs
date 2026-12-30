@@ -24,28 +24,28 @@ use crate::algo::blast::blastinput::cmdline_flags::*;
 use crate::algo::blast::core::blast_def::{ESubjectMaskingType, eSoftSubjMasking};
 use crate::algo::blast::core::blast_program::*;
 use crate::algo::blast::format::blast_format::CBlastFormat;
-use crate::corelib::ncbiargs::CArgs;
-use crate::corelib::ncbidiag::*;
-use crate::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiargs::CArgs;
+use ncbi_toolkit::corelib::ncbidiag::*;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
 use crate::algo::blast::composition_adjustment::composition_constants::eNoCompositionBasedStats;
-use crate::corelib::ncbifile::{CFile, CTmpFile, EIfExists::eIfExists_Throw, ERemoveMode::*};
-use crate::corelib::ncbiobj::deref;
-use crate::corelib::ncbistr::NStr;
-use crate::corelib::ncbistre::{CIOException, CNcbiIstream, CNcbiOstream};
-use crate::corelib::ncbiutil::find_best_choice;
-use crate::corelib::string;
-use crate::objects::blast::*;
-use crate::objects::seq::seq_id_handle::CSeq_id_Handle;
-use crate::objects::*;
-use crate::objtools::data_loaders::blastdb::bdbloader_rmt::CRemoteBlastDbDataLoader;
-use crate::objmgr::object_manager::{CObjectManager, EIsDefault};
-use crate::objmgr::scope::CScope;
-use crate::objmgr::util::fasta_ostream::CFastaOstream;
-use crate::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType};
-use crate::objtools::blast::seqdb_reader::seqdbcommon::{CSeqDBException, CSeqDBGiList};
-use crate::objtools::data_loaders::blastdb::bdbloader::CBlastDbDataLoader;
-use crate::util::range::TSeqRange;
-use crate::{NCBI_THROW, STR};
+use ncbi_toolkit::corelib::ncbifile::{CFile, CTmpFile, EIfExists::eIfExists_Throw, ERemoveMode::*};
+use ncbi_toolkit::corelib::ncbiobj::deref;
+use ncbi_toolkit::corelib::ncbistr::NStr;
+use ncbi_toolkit::corelib::ncbistre::{CIOException, CNcbiIstream, CNcbiOstream};
+use ncbi_toolkit::corelib::ncbiutil::find_best_choice;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::blast::*;
+use ncbi_toolkit::objects::seq::seq_id_handle::CSeq_id_Handle;
+use ncbi_toolkit::objects::*;
+use ncbi_toolkit::objtools::data_loaders::blastdb::bdbloader_rmt::CRemoteBlastDbDataLoader;
+use ncbi_toolkit::objmgr::object_manager::{CObjectManager, EIsDefault};
+use ncbi_toolkit::objmgr::scope::CScope;
+use ncbi_toolkit::objmgr::util::fasta_ostream::CFastaOstream;
+use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType};
+use ncbi_toolkit::objtools::blast::seqdb_reader::seqdbcommon::{CSeqDBException, CSeqDBGiList};
+use ncbi_toolkit::objtools::data_loaders::blastdb::bdbloader::CBlastDbDataLoader;
+use ncbi_toolkit::util::range::TSeqRange;
+use ncbi_toolkit::{NCBI_THROW, STR};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::ffi::OsStrExt;
@@ -578,7 +578,7 @@ pub fn get_subject_file(args: &CArgs) -> Result<string, CException> {
 /// With the archive format, prints the messages as an archive.
 pub fn print_error_archive(a: &CArgs, msg: &[CBlast4_error]) {
     let print = || -> Result<(), CException> {
-        let format = NStr::string_to_int(&NStr::truncate_spaces(a.get(crate::objtools::align_format::format_flags::kArgOutputFormat)?.as_string()?), 0, 10)?;
+        let format = NStr::string_to_int(&NStr::truncate_spaces(a.get(ncbi_toolkit::objtools::align_format::format_flags::kArgOutputFormat)?.as_string()?), 0, 10)?;
         if format == eArchiveFormat {
             let info = CBlast4_get_request_info_request { request_id: b"Error".to_vec(), ..Default::default() };
             let archive = CBlast4_archive {

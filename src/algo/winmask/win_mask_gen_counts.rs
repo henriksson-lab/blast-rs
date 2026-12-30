@@ -4,14 +4,14 @@ use super::seq_masker_ostat_factory::CSeqMaskerOstatFactory;
 use super::seq_masker_util;
 use super::win_mask_dup_table::CheckDuplicates;
 use super::win_mask_util::{CIdSet, CInputBioseq_CI, consider};
-use crate::corelib::ncbidiag::{eDiag_Error, log_post};
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbistr::{NStr, find_first_of};
-use crate::corelib::ncbistre::{CNcbiIstream, CNcbiOstream, ncbi_getline};
-use crate::corelib::{NPOS, string};
-use crate::objects::eNa_strand_unknown;
-use crate::objmgr::bioseq_handle::EVectorCoding;
-use crate::{NCBI_THROW, STR};
+use ncbi_toolkit::corelib::ncbidiag::{eDiag_Error, log_post};
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbistr::{NStr, find_first_of};
+use ncbi_toolkit::corelib::ncbistre::{CNcbiIstream, CNcbiOstream, ncbi_getline};
+use ncbi_toolkit::corelib::{NPOS, string};
+use ncbi_toolkit::objects::eNa_strand_unknown;
+use ncbi_toolkit::objmgr::bioseq_handle::EVectorCoding;
+use ncbi_toolkit::{NCBI_THROW, STR};
 
 pub struct GenCountsException;
 impl GenCountsException {

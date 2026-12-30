@@ -11,7 +11,7 @@ use crate::algo::blast::core::blast_rps::{BlastRPSInfo, BlastRPSLookupFileHeader
 use crate::algo::blast::core::blast_stat::{BlastScoreBlk, SCompressedAlphabet, s_compressed_alphabet_free, s_compressed_alphabet_new};
 use crate::algo::blast::core::lookup_util::{iexp, ilog2};
 use crate::algo::blast::core::ncbi_std::{Boolean, MAX};
-use crate::c_compat::{post_inc, pow};
+use ncbi_toolkit::c_compat::{post_inc, pow};
 
 // ===== include/algo/blast/core/blast_aalookup.h =====
 

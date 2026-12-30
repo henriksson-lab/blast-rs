@@ -11,16 +11,16 @@ use blast_rs::algo::blast::core::blast_options::psi_blast_options_new;
 use blast_rs::algo::blast::core::blast_encoding::BLASTAA_SIZE;
 use blast_rs::algo::blast::core::blast_psi_priv::*;
 use blast_rs::algo::blast::core::blast_psi::{PSIMsa, psi_diagnostics_request_new_ex};
-use blast_rs::corelib::ncbidiag::{CDiagHandler, SDiagMessage, eDiag_Warning, set_diag_handler, set_diag_post_level};
-use blast_rs::corelib::ncbiexpt::CException;
-use blast_rs::corelib::ncbistre::CNcbiIstream;
-use blast_rs::objects::*;
-use blast_rs::objmgr::scope::CScope;
-use blast_rs::objtools::readers::aln_reader::CAlnReader;
-use blast_rs::serial::CSerialObject;
-use blast_rs::serial::objistrasnb::eFNP_Allow;
-use blast_rs::serial::objostrasn::CObjectOStreamAsn;
-use blast_rs::util::range::TSeqRange;
+use ncbi_toolkit::corelib::ncbidiag::{CDiagHandler, SDiagMessage, eDiag_Warning, set_diag_handler, set_diag_post_level};
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbistre::CNcbiIstream;
+use ncbi_toolkit::objects::*;
+use ncbi_toolkit::objmgr::scope::CScope;
+use ncbi_toolkit::objtools::readers::aln_reader::CAlnReader;
+use ncbi_toolkit::serial::CSerialObject;
+use ncbi_toolkit::serial::objistrasnb::eFNP_Allow;
+use ncbi_toolkit::serial::objostrasn::CObjectOStreamAsn;
+use ncbi_toolkit::util::range::TSeqRange;
 use std::cell::RefCell;
 use std::ffi::CString;
 use std::ptr::null_mut;
@@ -94,7 +94,7 @@ fn fasta(out: &mut Vec<u8>, spec: &str, data: &[u8]) -> Result<(), CException> {
     let print = |out: &mut Vec<u8>, loc: &CSeq_loc, s: &CScope| -> Result<(), CException> {
         asn(out, loc);
         match s.get_bioseq_handle(loc.get_id().unwrap())? {
-            Some(bh) => asn(out, bh.get_complete_bioseq()),
+            Some(bh) => asn(out, bh.get_complete_bioseq()?),
             None => out.extend_from_slice(b"no bioseq\n"),
         }
         Ok(())
@@ -395,8 +395,8 @@ fn alignment(r: &mut Rng) -> Vec<Vec<u8>> {
 
 /// A title with modifiers, `[name=value]`
 fn modifiers(r: &mut Rng) -> String {
-    use blast_rs::objects::*;
-    use blast_rs::serial::CEnumeratedTypeValues;
+    use ncbi_toolkit::objects::*;
+    use ncbi_toolkit::serial::CEnumeratedTypeValues;
     let mut s = String::new();
     for _ in 0..[1, 1, 2, 3, 6, 12][r.below(6)] {
         let names = [

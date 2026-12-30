@@ -8,23 +8,23 @@ use crate::algo::blast::blastinput::blast_input::CInputException;
 use crate::algo::blast::blastinput::blast_input_aux::CArgAllowValuesGreaterThanOrEqual;
 use crate::algo::blast::blastinput::cmdline_flags::{kArgDb, kArgDbTitle, kArgDbType, kArgGiList, kArgSeqIdList, kArgTaxIdListFile};
 use crate::app::blast::blast_app_util::catch_all;
-use crate::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
-use crate::corelib::ncbiargs::*;
-use crate::corelib::ncbiargs::{EDependency::*, EType::*};
-use crate::corelib::ncbidiag::*;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbifile::CFile;
-use crate::corelib::ncbistr::NStr;
-use crate::corelib::ncbistre::{CNcbiIstream, CNcbiOfstream, CNcbiOstream, ncbi_getline_delims, ncbi_getline_eol};
-use crate::corelib::ncbitime::{CStopWatch, CTime, EStart, kDefaultFormatTime};
-use crate::corelib::string;
-use crate::objtools::blast::seqdb_reader::r#impl::seqdbgeneral::CSeqDB_Path;
-use crate::objtools::blast::seqdb_reader::seqdb::{self, CSeqDB};
-use crate::objtools::blast::seqdb_reader::seqdbcommon::*;
-use crate::objtools::blast::seqdb_reader::seqidlist_reader::CBlastSeqidlistFile;
-use crate::objtools::blast::seqdb_writer::seqidlist_writer::write_blast_seqidlist_file;
-use crate::objtools::blast::seqdb_writer::writedb::{self, *};
-use crate::{NCBI_THROW, STR};
+use ncbi_toolkit::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
+use ncbi_toolkit::corelib::ncbiargs::*;
+use ncbi_toolkit::corelib::ncbiargs::{EDependency::*, EType::*};
+use ncbi_toolkit::corelib::ncbidiag::*;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbifile::CFile;
+use ncbi_toolkit::corelib::ncbistr::NStr;
+use ncbi_toolkit::corelib::ncbistre::{CNcbiIstream, CNcbiOfstream, CNcbiOstream, ncbi_getline_delims, ncbi_getline_eol};
+use ncbi_toolkit::corelib::ncbitime::{CStopWatch, CTime, EStart, kDefaultFormatTime};
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objtools::blast::seqdb_reader::r#impl::seqdbgeneral::CSeqDB_Path;
+use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::{self, CSeqDB};
+use ncbi_toolkit::objtools::blast::seqdb_reader::seqdbcommon::*;
+use ncbi_toolkit::objtools::blast::seqdb_reader::seqidlist_reader::CBlastSeqidlistFile;
+use ncbi_toolkit::objtools::blast::seqdb_writer::seqidlist_writer::write_blast_seqidlist_file;
+use ncbi_toolkit::objtools::blast::seqdb_writer::writedb::{self, *};
+use ncbi_toolkit::{NCBI_THROW, STR};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::sync::Arc;
@@ -488,7 +488,7 @@ impl CNcbiApplication for CBlastDBAliasApp {
 pub fn main() {
     // the application is dropped before the exit
     let status = {
-        let mut app = crate::corelib::ncbiexpt::terminate_on_error(CBlastDBAliasApp::new());
+        let mut app = ncbi_toolkit::corelib::ncbiexpt::terminate_on_error(CBlastDBAliasApp::new());
         app_main(&mut app)
     };
     CNcbiOstream::cout().flush();

@@ -1,10 +1,10 @@
 //! Id lists, simplification of accessions and ISAM lookup, compared with the original.
 //! Needs the databases that `make_databases.sh` makes.
 use blast_oracle_cxx::*;
-use blast_rs::corelib::string;
-use blast_rs::objects::seqloc::CSeq_id;
-use blast_rs::objtools::blast::seqdb_reader::r#impl::{seqdbatlas::*, seqdbisam::*};
-use blast_rs::objtools::blast::seqdb_reader::seqdbcommon::*;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::seqloc::CSeq_id;
+use ncbi_toolkit::objtools::blast::seqdb_reader::r#impl::{seqdbatlas::*, seqdbisam::*};
+use ncbi_toolkit::objtools::blast::seqdb_reader::seqdbcommon::*;
 use std::ffi::CString;
 
 fn show(s: &[u8]) -> String {
@@ -129,7 +129,7 @@ fn rust_read_list(fname: &string, t: EIdType) -> string {
         o.extend(print(&l));
         Ok(())
     };
-    let r: Result<(), blast_rs::corelib::ncbiexpt::CException> = read();
+    let r: Result<(), ncbi_toolkit::corelib::ncbiexpt::CException> = read();
     if let Err(e) = r {
         o.extend([b"error ", &e.m_msg[..]].concat());
     }

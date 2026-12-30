@@ -1,7 +1,7 @@
 //! algo/winmask/seq_masker_cache_boost: skips windows all of whose units have low counts, by a bit array
 use super::seq_masker_istat::optimization_data;
 use super::seq_masker_window::{CSeqMaskerWindow, ISeqMaskerWindow, TUnit};
-use crate::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
 
 /// The window is a parameter of `check` instead of a member.
 pub struct CSeqMaskerCacheBoost<'a> {

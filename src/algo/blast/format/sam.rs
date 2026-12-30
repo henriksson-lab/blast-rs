@@ -1,14 +1,14 @@
 //! algo/blast/format/sam: alignments of BLAST in the SAM format.
 use std::sync::Arc;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbistr::NStr;
-use crate::corelib::ncbistre::CNcbiOstream;
-use crate::corelib::ncbiutil::std_list_sort;
-use crate::corelib::string;
-use crate::objects::*;
-use crate::objmgr::scope::CScope;
-use crate::objtools::align_format::align_format_util::CAlignFormatUtil;
-use crate::objtools::format::sam_formatter::{CSAM_Formatter, EGroupOrder, ESortOrder, SProgramInfo};
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbistr::NStr;
+use ncbi_toolkit::corelib::ncbistre::CNcbiOstream;
+use ncbi_toolkit::corelib::ncbiutil::std_list_sort;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::*;
+use ncbi_toolkit::objmgr::scope::CScope;
+use ncbi_toolkit::objtools::align_format::align_format_util::CAlignFormatUtil;
+use ncbi_toolkit::objtools::format::sam_formatter::{CSAM_Formatter, EGroupOrder, ESortOrder, SProgramInfo};
 
 pub struct CBlast_SAM_Formatter {
     m_base: CSAM_Formatter,

@@ -1,7 +1,7 @@
 //! app/blast/seedtop_app: application to find patterns in protein sequences
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
-use crate::STR;
-use crate::NCBI_THROW;
+use ncbi_toolkit::STR;
+use ncbi_toolkit::NCBI_THROW;
 use crate::algo::blast::api::blast_options::EAPILocality;
 use crate::algo::blast::api::blast_options_handle::*;
 use crate::algo::blast::api::blast_types::*;
@@ -14,22 +14,22 @@ use crate::algo::blast::blastinput::blast_fasta_input::CBlastFastaInputSource;
 use crate::algo::blast::blastinput::blast_input::*;
 use crate::algo::blast::blastinput::blast_scope_src::SDataLoaderConfig;
 use crate::app::blast::blast_app_util::*;
-use crate::corelib::ncbiapp::CAppSetup;
-use crate::corelib::ncbiapp::CNcbiApplication;
-use crate::corelib::ncbiapp::app_main;
-use crate::corelib::ncbiargs::*;
-use crate::corelib::ncbiargs::{EDependency::*, EType::*};
-use crate::corelib::ncbidiag::*;
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbiobj::deref;
-use crate::corelib::ncbistre::CNcbiIstream;
-use crate::corelib::string;
-use crate::objects::*;
-use crate::objmgr::bioseq_handle::EVectorCoding;
-use crate::objmgr::object_manager::CObjectManager;
-use crate::objmgr::scope::CScope;
-use crate::objmgr::util::create_defline::generate_defline;
-use crate::serial::CInvalidChoiceSelection;
+use ncbi_toolkit::corelib::ncbiapp::CAppSetup;
+use ncbi_toolkit::corelib::ncbiapp::CNcbiApplication;
+use ncbi_toolkit::corelib::ncbiapp::app_main;
+use ncbi_toolkit::corelib::ncbiargs::*;
+use ncbi_toolkit::corelib::ncbiargs::{EDependency::*, EType::*};
+use ncbi_toolkit::corelib::ncbidiag::*;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiobj::deref;
+use ncbi_toolkit::corelib::ncbistre::CNcbiIstream;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::*;
+use ncbi_toolkit::objmgr::bioseq_handle::EVectorCoding;
+use ncbi_toolkit::objmgr::object_manager::CObjectManager;
+use ncbi_toolkit::objmgr::scope::CScope;
+use ncbi_toolkit::objmgr::util::create_defline::generate_defline;
+use ncbi_toolkit::serial::CInvalidChoiceSelection;
 use std::sync::Arc;
 
 #[derive(Default)]

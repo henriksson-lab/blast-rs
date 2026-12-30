@@ -13,7 +13,7 @@ m = load()
 e = g.Emitter(m)
 stem = sys.argv[1]
 mod = next(md for md in set(e.files.values()) | {k[0] for k in m.functions} if md[-1] == stem)
-path = f'{ROOT}/src/' + '/'.join(mod) + '.rs'
+path = f'{ROOT}/' + ('src/' if mod[0] == 'algo' else 'ncbi-toolkit/src/') + '/'.join(mod) + '.rs'
 rank = lambda f: f.startswith('src/') + f.endswith('.c')
 pos = {}
 for tbl in (m.records, m.typedefs, m.vars):

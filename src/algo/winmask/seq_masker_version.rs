@@ -1,6 +1,6 @@
 //! algo/winmask/seq_masker_version: the version of a component or of a file format.
-use crate::STR;
-use crate::corelib::string;
+use ncbi_toolkit::STR;
+use ncbi_toolkit::corelib::string;
 
 /// `CSeqMaskerVersion`, with the members of its base classes `CComponentVersionInfo` and `CVersionInfo`
 #[derive(Clone, Debug)]

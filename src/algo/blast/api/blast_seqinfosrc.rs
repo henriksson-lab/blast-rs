@@ -1,9 +1,9 @@
 //! algo/blast/api/blast_seqinfosrc.hpp and blast_seqinfosrc_aux: information about the sequences searched.
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbiutil::find_best_choice;
-use crate::corelib::string;
-use crate::objects::*;
-use crate::util::range::TSeqRange;
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiutil::find_best_choice;
+use ncbi_toolkit::corelib::string;
+use ncbi_toolkit::objects::*;
+use ncbi_toolkit::util::range::TSeqRange;
 use std::sync::Arc;
 
 /// Abstract base class to encapsulate retrieval of sequence identifiers.

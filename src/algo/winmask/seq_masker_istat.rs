@@ -5,9 +5,9 @@
 use super::seq_masker_ostat::stat_algo_version;
 use super::seq_masker_version::CSeqMaskerVersion;
 use super::seq_masker_window::TUnit;
-use crate::corelib::ncbidiag::{eDiag_Warning, err_post};
-use crate::corelib::ncbiexpt::CException;
-use crate::corelib::string;
+use ncbi_toolkit::corelib::ncbidiag::{eDiag_Warning, err_post};
+use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::string;
 
 /// Structure for bit array optimization: a bit is set if the count of any of `divisor_` units is above t_extend.
 pub struct optimization_data {
