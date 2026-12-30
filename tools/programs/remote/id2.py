@@ -390,8 +390,11 @@ def ids_text(ids):
     names = dict(gb="genbank", emb="embl", sp="swissprot", ref="other", tpg="tpg")
     r = []
     for x in ids:
-        kind, id = x.split("|")
-        acc, _, v = id.partition(".")
+        kind, id = x.split("|", 1)
+        if kind == "gnl":
+            r.append('general {{ db "{}", tag str "{}" }}'.format(*id.split("|")))
+            continue
+        acc, _, v = id.strip("|").partition(".")
         r.append(f"gi {id}" if kind == "gi" else f'{names[kind]} {{ accession "{acc}", version {v} }}')
     return "{ " + ", ".join(r) + " }"
 

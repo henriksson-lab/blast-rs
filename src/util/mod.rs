@@ -3,6 +3,7 @@ pub mod bitset;
 pub mod compress;
 pub mod format_guess;
 pub mod incr_time;
+pub mod limited_size_map;
 pub mod line_reader;
 pub mod lmdbxx;
 pub mod math;

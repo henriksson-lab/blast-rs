@@ -313,6 +313,32 @@ impl CDirEntry {
         Ok(path)
     }
 
+    /// `DereferencePath()`: the links in all parts of the path
+    pub fn dereference_path(path: &string) -> Result<string, CException> {
+        Self::normalize_path(&Self::s_dereference_path(path), eIgnoreLinks)
+    }
+
+    fn s_dereference_path(path: &string) -> string {
+        // Dereference each path components starting from last one: DereferenceLink(eNotNormalizePath)
+        let mut path = path.clone();
+        let mut prev = string::new();
+        while Self::x_get_type(&path, false).is_some_and(|t| t.is_symlink()) {
+            let name = std::fs::read_link(OsStr::from_bytes(&path)).map_or(string::new(), |p| p.into_os_string().into_vec());
+            if name.is_empty() || name == prev {
+                break;
+            }
+            prev = name.clone();
+            path = if Self::is_absolute_path(&name) { name } else { Self::make_path(&Self::get_dir(&path), &name, b"") };
+        }
+        // Get dir and file names
+        let Some(pos) = path.iter().rposition(|c| *c == DIR_SEPARATOR) else { return path };
+        if pos == 0 {
+            return path;
+        }
+        // Dereference path one level up, and create new path
+        Self::make_path(&Self::s_dereference_path(&path[..pos].to_vec()), &path[pos + 1..], b"")
+    }
+
     /// `CDirEntry(src).Copy(dst, flags)`. Whether it worked. Only files can be copied: for a directory or a link that isn't
     /// followed it is false, where the original copies those also.
     pub fn copy(src: &string, dst: &string, flags: TCopyFlags) -> Result<bool, CException> {

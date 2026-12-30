@@ -1,6 +1,6 @@
 //! corelib/ncbitime: `CTime` as far as BLAST databases need it: reading, writing and comparing dates; `CStopWatch`.
 //!
-//! Formats are simple ones; the time zone, weekday and fraction symbols are not here, and to read a date all of
+//! Formats are simple ones; the fraction symbols and offsets of time zones are not here, a weekday or `Z` can only be read, and to read a date all of
 //! year, month and day must be in the format.
 use super::ncbiexpt::CException;
 use super::ncbistr::NStr;
@@ -24,6 +24,7 @@ pub struct CTime {
     hour: u8,
     min: u8,
     sec: u8,
+    nanosec: u32,
 }
 
 const kFormatSymbolsTime: &[u8] = b"yYMbBDdhHmsSlrgGzZwWpPo";
@@ -32,6 +33,7 @@ const kMonthAbbr: [&[u8]; 12] = [b"Jan", b"Feb", b"Mar", b"Apr", b"May", b"Jun",
 const kMonthFull: [&[u8]; 12] = [
     b"January", b"February", b"March", b"April", b"May", b"June", b"July", b"August", b"September", b"October", b"November", b"December",
 ];
+const kWeekdayAbbr: [&[u8]; 7] = [b"Sun", b"Mon", b"Tue", b"Wed", b"Thu", b"Fri", b"Sat"];
 const s_DaysInMonth: [u8; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
 fn CHECK_RANGE2(value: i64, what: &str, min: i64, max: i64) -> Result<(), CException> {
@@ -109,6 +111,20 @@ impl CTime {
                     if let Some(i) = names.iter().position(|name| starts_nocase(sss, name)) {
                         sss = &sss[names[i].len()..];
                         t.month = i as u8 + 1;
+                    }
+                }
+                // Day of week
+                b'w' => {
+                    if let Some(name) = kWeekdayAbbr.iter().find(|name| starts_nocase(sss, name)) {
+                        sss = &sss[name.len()..];
+                    }
+                }
+                // Timezone (UTC time)
+                b'Z' => {
+                    if starts_nocase(sss, b"UTC") || starts_nocase(sss, b"GMT") {
+                        sss = &sss[3..];
+                    } else if sss.first() == Some(&b'Z') {
+                        sss = &sss[1..];
                     }
                 }
                 // AM/PM modifier
@@ -224,7 +240,21 @@ impl CTime {
             let timer = libc::time(std::ptr::null_mut());
             let mut t: libc::tm = std::mem::zeroed();
             libc::localtime_r(&timer, &mut t);
-            CTime { year: t.tm_year as u32 + 1900, month: t.tm_mon as u8 + 1, day: t.tm_mday as u8, hour: t.tm_hour as u8, min: t.tm_min as u8, sec: t.tm_sec as u8 }
+            CTime { year: t.tm_year as u32 + 1900, month: t.tm_mon as u8 + 1, day: t.tm_mday as u8, hour: t.tm_hour as u8, min: t.tm_min as u8, sec: t.tm_sec as u8, nanosec: 0 }
+        }
+    }
+
+    /// The time of `CDirEntry(path).GetTime()`, `ToUniversalTime()`
+    pub fn from_file(path: &[u8]) -> Option<Self> {
+        use std::os::unix::{ffi::OsStrExt, fs::MetadataExt};
+        let st = std::fs::metadata(std::ffi::OsStr::from_bytes(path)).ok()?;
+        unsafe {
+            let mut t: libc::tm = std::mem::zeroed();
+            libc::gmtime_r(&st.mtime(), &mut t);
+            Some(CTime {
+                year: t.tm_year as u32 + 1900, month: t.tm_mon as u8 + 1, day: t.tm_mday as u8, hour: t.tm_hour as u8, min: t.tm_min as u8, sec: t.tm_sec as u8,
+                nanosec: st.mtime_nsec() as u32,
+            })
         }
     }
 
@@ -265,6 +295,20 @@ impl CTime {
 
 /// The default format of a time
 pub const kDefaultFormatTime: &[u8] = b"M/D/Y h:m:s";
+
+/// `CDeadline(seconds)`
+#[derive(Clone, Copy)]
+pub struct CDeadline(std::time::Instant);
+
+impl CDeadline {
+    pub fn new(seconds: u32) -> Self {
+        CDeadline(std::time::Instant::now() + std::time::Duration::from_secs(seconds as u64))
+    }
+
+    pub fn is_expired(&self) -> bool {
+        std::time::Instant::now() >= self.0
+    }
+}
 
 /// The state of a `CStopWatch`
 #[derive(Clone, Copy, PartialEq)]

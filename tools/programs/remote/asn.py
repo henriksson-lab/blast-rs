@@ -2,7 +2,7 @@
 import os, subprocess, tempfile
 
 OBJECTS = os.path.abspath(os.path.dirname(os.path.abspath(__file__)) + "/../../../reference/src/ncbi-blast-2.17.0+-src/c++/src/objects")
-DIRS = "general seqloc seqalign seq seqset scoremat pub biblio medline seqfeat seqblock seqres seqcode"
+DIRS = "general seqloc seqalign seq seqset seqtable scoremat pub biblio medline seqfeat seqblock seqres seqcode"
 MODULES = " ".join(sorted(f"{OBJECTS}/{d}/{f}" for d in DIRS.split() for f in os.listdir(f"{OBJECTS}/{d}") if f.endswith(".asn") and "_ref" not in f))
 NCBI = None  # the directory with datatool and blastdbcmd
 

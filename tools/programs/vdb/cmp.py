@@ -3,19 +3,20 @@ machine is contacted: the programs run in a sandbox that only allows connections
 the sequences that they take from GenBank.
 
 usage: cmp.py <directory with NCBI's programs> <our program> <work directory> [filter]
-The variable DATATOOL is a directory with NCBI's program datatool. The work directory has the runs in the directory runs/; the queries are made from their sequences. Differences are kept in diff/.
+The variable DATATOOL is a directory with NCBI's program datatool. The work directory has the runs in the directory runs/, and the WGS projects that
+wgs.py makes in wgs/; the queries are made from their sequences. The names of cases with projects begin with "wgs". Differences are kept in diff/.
 """
 import collections, os, random, re, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)) + "/../remote")
-import asn, id2
+sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)) + x for x in ("", "/../remote")]
+import asn, id2, wgs_cases
 
 NCBI, OURS, WORK = map(os.path.abspath, sys.argv[1:4])
 FILTER = sys.argv[4] if len(sys.argv) > 4 else ""
 SANDBOX = "(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote ip \"localhost:*\"))"
 asn.NCBI = os.environ["DATATOOL"]
-RUNS, Q, DIFF = WORK + "/runs", WORK + "/queries", WORK + "/diff"
+RUNS, WGS, Q, DIFF = WORK + "/runs", WORK + "/wgs", WORK + "/queries", WORK + "/diff"
 ENV = {"PATH": "/usr/bin:/bin", "HOME": WORK, "NCBI_DONT_USE_NCBIRC": "1", "BLAST_USAGE_REPORT": "false", "CONN_LBSMD_DISABLE": "1", "CONN_DISPD_DISABLE": "1", "CONN_LOCAL_ENABLE": "1"}
 CODONS = {a + b + c: "KNKNTTTTRSRSIIMIQHQHPPPPRRRRLLLLEDEDAAAAGGGGVVVV*Y*YSSSS*CWCLFLF"["ACGT".index(a) * 16 + "ACGT".index(b) * 4 + "ACGT".index(c)] for a in "ACGT" for b in "ACGT" for c in "ACGT"}
 
@@ -25,21 +26,33 @@ OTHERS = ["SRR045450", "SRR053325", "SRR599578", "SRR600096", "DRR016083", "ERR1
 TAB = ["-outfmt", "6"]
 
 
-def run(which, args):
+def run(which, args, cwd=RUNS, env={}):
     """the exit code, output, messages and time of a program"""
     cmd = [f"{NCBI}/{args[0]}"] + args[1:] if which == "n" else [OURS] + args
     t = time.time()
     try:
-        p = subprocess.run(["/usr/bin/sandbox-exec", "-p", SANDBOX] + cmd, stdin=subprocess.DEVNULL, capture_output=True, env=ENV, cwd=RUNS, timeout=300)
+        p = subprocess.run(["/usr/bin/sandbox-exec", "-p", SANDBOX] + cmd, stdin=subprocess.DEVNULL, capture_output=True, env={**ENV, **env}, cwd=cwd, timeout=120)
         return p.returncode, p.stdout, p.stderr, time.time() - t
     except subprocess.TimeoutExpired:
         return "timeout", b"", b"", time.time() - t
 
 
-def fasta(db, *args):
+def make_blastdbs():
+    """nt and nr, which the programs look for first: without them they ask NCBI's server, and blast_formatter_vdb gives up"""
+    os.makedirs(f"{WORK}/blastdb", exist_ok=True)
+    rnd = random.Random(1)
+    for name, kind, letters in (("nt", "nucl", "ACGT"), ("nr", "prot", "ARNDCQEGHILKMFPSTWYV")):
+        path = f"{WORK}/blastdb/{name}"
+        with open(path + ".fa", "w") as f:
+            f.write("".join(f">lcl|{name}{i} nothing\n{''.join(rnd.choices(letters, k=300))}\n" for i in range(3)))
+        subprocess.run([f"{NCBI}/makeblastdb", "-in", path + ".fa", "-dbtype", kind, "-out", path, "-parse_seqids"], check=True, stdout=subprocess.DEVNULL, env=ENV)
+    ENV["BLASTDB"] = f"{WORK}/blastdb"
+
+
+def fasta(db, *args, cwd=RUNS):
     """[id, sequence] of all"""
     seqs = []
-    for line in run("n", ["blast_vdb_cmd", "-db", db, "-entry", "all", *args])[1].decode().split("\n"):
+    for line in run("n", ["blast_vdb_cmd", "-db", db, "-entry", "all", *args], cwd)[1].decode().split("\n"):
         if line.startswith(">"):
             seqs.append([line[1:].split()[0].rstrip("|"), ""])
         elif seqs:
@@ -63,6 +76,10 @@ def genbank():
             descr = [f'title "reference sequence {i}, complete"', id2.source(["Homo sapiens", "Mus musculus", "Escherichia coli"][i % 3], taxid)]
             ids = [id, f"gi|{8000000 + i}"]
             blobs.append(id2.Blob([ids], [(len(s), 1, taxid)], f"Seq-entry ::= seq {id2.bioseq(ids, id2.raw(s, 'dna'), descr)}"))
+    # what a project doesn't have itself
+    for ids, info, inst, descr in ((["gb|GABC00000000.1"], (0, 1, 562), "{ repr virtual, mol rna }", ['title "a master"', 'comment "of the project"', id2.source("Escherichia coli", 562)]),
+                                   (["gb|EAB00002.1", "gnl|WGS:AAAA02|AAAA02_1_2"], (60, 3, 10090), id2.raw("M" * 60, "aa"), ['title "from GenBank"'])):
+        blobs.append(id2.Blob([ids], [info], f"Seq-entry ::= seq {id2.bioseq(ids, inst, descr)}"))
     list(pool.map(id2.Blob.make, blobs))
     return blobs
 
@@ -179,6 +196,17 @@ def make_cases():
         yield f"blast_vdb_cmd other {name}", ["blast_vdb_cmd", *args]
 
 
+def make_wgs_queries(db):
+    if not os.path.exists(f"{WGS}/{db}") or os.path.exists(f"{Q}/{db}.p"):
+        return
+    rnd = random.Random(db)
+    seqs = [s for _, s in fasta(db, cwd=WGS) if len(s) > 100]
+    pieces = [s[at:at + 400] for s in seqs[:12] for at in (0, rnd.randrange(max(1, len(s) - 400)))]
+    pieces = [x for x in pieces if x.count("N") < len(x) // 2]
+    write(f"{db}.p", [x for x in (changed(rnd, protein(s), "ARNDCQEGHILKMFPSTWYV", 0.05) for s in pieces) if len(x) > 15][:12])
+    write(f"{db}.n", [changed(rnd, s, "ACGT", 0.05 * (i % 4)) for i, s in enumerate(pieces)][:12])
+
+
 def normal(r):
     code, out, err, t = r
     out = out.replace(NCBI.encode() + b"/", b"")
@@ -186,16 +214,18 @@ def normal(r):
     out = re.sub(rb"\b(\d\.\d{11})\d+(e-\d+)", rb"\1\2", out)
     out = re.sub(rb"\{ (\d{12})\d*, 10, -\d+ \}", rb"{ \1 }", out)
     out = re.sub(rb"(<(?:BlastHsp|Hsp)_evalue>\d\.\d{11})\d+", rb"\1", out)
+    out = re.sub(rb'("real": )([-+.e0-9]+)', lambda m: m[1] + b"%.12g" % float(m[2]), out)
     out = re.sub(rb"(Package: blast 2\.17\.0), build .*", rb"\1", out)
+    err = re.sub(rb" *Stack trace:\n(?: +\S+ :0 .*\n)+", b"", err)
     # the place in the source
     err = re.sub(rb'"[^"\n]*", line \d+: ', b"", err)
-    err = re.sub(rb"(Exception::\w+\)) \S*(?:::\S*)?\(\) - ", rb"\1 - ", err)
+    err = re.sub(rb"(Exception::\w+\))(?: \S*(?:::\S*)?\(\))? - ", rb"\1 ", err)
     return code, out, err, t
 
 
 def compare(case):
-    name, args = case
-    n, o = map(normal, (run("n", args), run("o", args)))
+    name, args, *where = case
+    n, o = map(normal, (run("n", args, *where), run("o", args, *where)))
     what = [x for x, a, b in zip(("exit code", "output", "messages"), n, o) if a != b]
     if what:
         stem = f"{DIFF}/" + re.sub(r"[^\w.]+", "_", name)
@@ -203,7 +233,7 @@ def compare(case):
             with open(f"{stem}.{which}", "wb") as f:
                 f.write(f"exit code {r[0]}\n== messages\n".encode() + r[2] + b"== output\n" + r[1])
         with open(f"{stem}.args", "w") as f:
-            f.write(" ".join(f"'{a}'" for a in args) + "\n")
+            f.write(" ".join(f"'{a}'" for a in args) + "\n" + "".join(f"{x}\n" for x in where))
     return name, what, n, o
 
 
@@ -213,6 +243,7 @@ for f in os.listdir(DIFF):
     os.remove(f"{DIFF}/{f}")
 with open(f"{Q}/dbs", "w") as f:
     f.write("SRR1190112\nSRR045450\nERR2300649\n")
+make_blastdbs()
 with ThreadPoolExecutor(int(os.environ.get("J", 10))) as pool:
     server = id2.Server(genbank())
     ENV["ID2_CONN_LOCAL_SERVER_1"] = f"STANDALONE 127.0.0.1:{server.port}"
@@ -223,7 +254,11 @@ with ThreadPoolExecutor(int(os.environ.get("J", 10))) as pool:
         if not os.path.exists(f"{Q}/{prog}.{db}.asn"):
             run("n", [prog, "-db", db, "-query", f"{Q}/{db}.{q}", "-outfmt", "11", "-out", f"{Q}/{prog}.{db}.asn", "-sra_mode", "2" if db in ALIGNED else "0"])
     list(pool.map(archive, [(p, q, db) for p, q in (("blastn_vdb", "n"), ("tblastn_vdb", "p")) for db in ("ERR2300649", "SRR1190112")]))
-    cases = [c for c in make_cases() if re.search(FILTER, c[0])]
+    cases = list(make_cases())
+    if os.path.exists(WGS):
+        list(pool.map(make_wgs_queries, wgs_cases.PROJECTS))
+        cases += [("wgs " + c[0], *c[1:]) for c in wgs_cases.make_cases(WGS, Q, RUNS)]
+    cases = [c for c in cases if re.search(FILTER, c[0])]
     same, slow = collections.Counter(), []
     times = [0, 0]
     hits = 0

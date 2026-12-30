@@ -31,6 +31,8 @@ impl CSraException {
     pub const eNotFoundValue: i32 = 11;
     /// VDB data is incorrect
     pub const eDataError: i32 = 12;
+    /// VDB index not found
+    pub const eNotFoundIndex: i32 = 13;
     /// DB is protected
     pub const eProtectedDb: i32 = 14;
     /// timeout, re-try logic is recommended
@@ -65,6 +67,16 @@ macro_rules! SRA_EXCEPTION2 {
             .code_string(stringify!($code))
             .extra($crate::sra::readers::sra::sraread::s_format_rc($rc))
     };
+}
+
+/// `NCBI_THROW3(CSraException, code, msg, rc, param)`
+#[macro_export]
+macro_rules! SRA_THROW3 {
+    ($code:ident, $msg:expr, $rc:expr, $param:expr) => {{
+        let mut exc = $crate::SRA_EXCEPTION2!($code, $msg, $rc);
+        exc.m_param = ::std::convert::Into::<Vec<u8>>::into($param);
+        return Err(exc);
+    }};
 }
 
 #[macro_export]

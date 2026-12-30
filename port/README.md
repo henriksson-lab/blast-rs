@@ -46,14 +46,22 @@ subcommands of one, `blast-rs`, which is built only with the feature `cli`, as t
 | `algo/winmask`, `algo/dustmask`, `algo/segmask` | the masking programs |
 | `algo/blast/igblast`, `app/igblast` | `tools/programs/igblast`: 417 command lines |
 | `app/magicblast` | set `magic` of `tools/programs/search`: 435 command lines, with data of `tools/programs/magicblast` |
+| `sra/readers`, `sra/data_loaders`, `algo/blast/vdb`, `app/blastvdb` (feature `vdb`) | `tools/programs/vdb`: 833 command lines with SRA runs, 2,600 with WGS projects, 91 with reads as queries |
 | `algo/blast/proteinkmer` | test `proteinkmer`, NCBI's unit tests |
 
-Not in it: SRA and VDB, and the older ways to load sequences from GenBank (readers `id1` and `cache`; NCBI's released programs use `id2`,
+Not in it: the older ways to load sequences from GenBank (readers `id1` and `cache`; NCBI's released programs use `id2`,
 as ours do). Where a
 program can reach something left out, it says so in an error. The head of each file lists what its original has beyond it.
 
 NCBI's programs send a report about each run to NCBI unless `BLAST_USAGE_REPORT` is false. Ours can send the same, but only do so if it is
 true (`kDefaultEnabled` in `blast_usage_report.rs`).
+
+SRA runs and WGS projects are read with NCBI's C library ncbi-vdb, which is linked with the feature `vdb` (directory in
+`NCBI_VDB_LIB_DIR`); its declarations are in `sra/readers/sra/sdk.rs`. The WGS projects for the comparisons are made by
+`tools/programs/vdb/wgs.py` with `make_vdb.c`, which has to be linked with the library's writing half, `libncbi-wvdb.a`. No project from
+NCBI's archive was read. Where NCBI's reader never ends, with a clipped sequence that has a table of gaps and more than 256 KiB (checked
+with the released `blast_formatter_vdb`), ours gives an error. An archive that names the wrong one of GenBank, EMBL and DDBJ for a contig
+gets that name back in NCBI's tables, and the right one in ours.
 
 The released Magic-BLAST 1.7.2 has older libraries than BLAST+ 2.17.0. So magicblast here also has `-no_taxid_expansion`, and `-taxids`
 needs the files of the taxonomy or that option. Its Mac build is for x86, where `long double` is larger: the last digit of real numbers in

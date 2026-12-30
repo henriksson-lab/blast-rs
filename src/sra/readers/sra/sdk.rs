@@ -26,7 +26,9 @@ pub const rcResolving: u32 = 8;
 pub const rcDatabase: u32 = 13;
 pub const rcDirectory: u32 = 14;
 pub const rcFile: u32 = 17;
+pub const rcIndex: u32 = 24;
 pub const rcPath: u32 = 36;
+pub const rcString: u32 = 43;
 pub const rcParam: u32 = 63;
 pub const rcName: u32 = 66;
 pub const rcIncorrect: u32 = 12;
@@ -45,6 +47,9 @@ pub(super) const RC_COLUMN_OFFSET_UNSUPPORTED: rc_t = 1497976835;
 pub(super) const RC_DATA_OFFSET_TOO_BIG: rc_t = 1599082532;
 /// `RC(rcApp, rcData, rcRetrieving, rcSize, rcIncorrect)`
 pub(super) const RC_DATA_SIZE_INCORRECT: rc_t = 1599084236;
+
+/// `RC(rcApp, rcData, rcRetrieving, rcSize, rcTooBig)`
+pub(super) const RC_DATA_SIZE_TOO_BIG: rc_t = 1599084260;
 
 /// vfs/resolver.h
 pub(super) const vrAlwaysDisable: u32 = 2;
@@ -108,6 +113,21 @@ SRA_REF! {
     KNSManager KNSManagerRelease
     VFSManager VFSManagerRelease
     VResolver VResolverRelease
+    VPath VPathRelease
+    KIndex KIndexRelease
+    KTable KTableRelease
+    KMetadata KMetadataRelease
+    KMDataNode KMDataNodeRelease
+    KClientHttpRequest KClientHttpRequestRelease
+    KClientHttpResult KClientHttpResultRelease
+}
+
+/// `struct String` of klib/text.h
+#[repr(C)]
+pub struct KString {
+    pub addr: *const c_char,
+    pub size: usize,
+    pub len: u32,
 }
 
 struct SRef<T: SSraRefTraits>(*const T);
@@ -191,4 +211,37 @@ unsafe extern "C" {
     pub(super) fn VCursorCellDataDirect(
         this: *const VCursor, row_id: i64, col_idx: u32, elem_bits: *mut u32, base: *mut *const c_void, boff: *mut u32, row_len: *mut u32,
     ) -> rc_t;
+    pub(super) fn VCursorReadBitsDirect(
+        this: *const VCursor, row_id: i64, col_idx: u32, elem_bits: u32, start: u32, buffer: *mut c_void, boff: u32, blen: u32, num_read: *mut u32,
+        remaining: *mut u32,
+    ) -> rc_t;
+    pub(super) fn VCursorIsStaticColumn(this: *const VCursor, col_idx: u32, is_static: *mut bool) -> rc_t;
+    pub(super) fn VCursorSetRowId(this: *const VCursor, row_id: i64) -> rc_t;
+    pub(super) fn VCursorOpenRow(this: *const VCursor) -> rc_t;
+    pub(super) fn VCursorCloseRow(this: *const VCursor) -> rc_t;
+
+    pub(super) fn VTableOpenIndexRead(this: *const VTable, idx: *mut *const KIndex, name: *const c_char, ...) -> rc_t;
+    pub(super) fn KIndexFindText(
+        this: *const KIndex, key: *const c_char, start_id: *mut i64, id_count: *mut u64, custom_cmp: *const c_void, data: *mut c_void,
+    ) -> rc_t;
+
+    pub(super) fn VTableOpenKTableRead(this: *const VTable, ktbl: *mut *const KTable) -> rc_t;
+    pub(super) fn KTableOpenMetadataRead(this: *const KTable, meta: *mut *const KMetadata) -> rc_t;
+    pub(super) fn KMetadataOpenNodeRead(this: *const KMetadata, node: *mut *const KMDataNode, path: *const c_char, ...) -> rc_t;
+    pub(super) fn KMDataNodeOpenNodeRead(this: *const KMDataNode, node: *mut *const KMDataNode, path: *const c_char, ...) -> rc_t;
+    pub(super) fn KMDataNodeReadAsU32(this: *const KMDataNode, u: *mut u32) -> rc_t;
+    pub(super) fn KMDataNodeReadAsU64(this: *const KMDataNode, u: *mut u64) -> rc_t;
+    pub(super) fn KMDataNodeRead(this: *const KMDataNode, offset: usize, buffer: *mut c_void, bsize: usize, num_read: *mut usize, remaining: *mut usize) -> rc_t;
+
+    pub(super) fn VFSManagerMakeAccPath(this: *const VFSManager, new_path: *mut *const VPath, acc: *const c_char, ...) -> rc_t;
+    pub(super) fn VResolverLocal(this: *const VResolver, accession: *const VPath, path: *mut *const VPath) -> rc_t;
+    pub(super) fn VResolverRemote(this: *const VResolver, protocols: u32, accession: *const VPath, path: *mut *const VPath) -> rc_t;
+    pub(super) fn VPathMakeString(this: *const VPath, str: *mut *const KString) -> rc_t;
+    pub(super) fn StringWhack(this: *const KString);
+
+    pub(super) fn KNSManagerMakeClientRequest(
+        this: *const KNSManager, req: *mut *const KClientHttpRequest, version: u32, conn: *mut c_void, url: *const c_char, ...
+    ) -> rc_t;
+    pub(super) fn KClientHttpRequestHEAD(this: *const KClientHttpRequest, rslt: *mut *const KClientHttpResult) -> rc_t;
+    pub(super) fn KClientHttpResultGetHeader(this: *const KClientHttpResult, name: *const c_char, buffer: *mut c_char, bsize: usize, num_read: *mut usize) -> rc_t;
 }

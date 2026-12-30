@@ -62,16 +62,20 @@ impl CObjectManager {
         priority: TPriority,
         create: impl FnOnce() -> Result<Arc<dyn CDataLoader>, CException>,
     ) -> Result<(Arc<dyn CDataLoader>, bool), CException> {
-        let mut loaders = self.x_loaders();
-        if let Some(ds) = loaders.get(name) {
+        if let Some(ds) = self.x_loaders().get(name) {
             return Ok((ds.loader.clone(), false));
         }
+        // The new loader may look for others, so the lock isn't kept; the mutex of the original is recursive.
         let loader = create().inspect_err(|e| {
             if e.is_a("CObjMgrException") {
                 err_post_x(NCBI_ERRCODE_ObjMgr_Main, 4, eDiag_Warning, &STR!("CObjectManager::RegisterDataLoader: ", e.get_msg()));
             }
         })?;
         let priority = if priority == Self::kPriority_Default { Self::kPriority_Loader } else { priority };
+        let mut loaders = self.x_loaders();
+        if let Some(ds) = loaders.get(name) {
+            return Ok((ds.loader.clone(), false));
+        }
         loaders.insert(name.clone(), SDataSource { loader: loader.clone(), priority, is_default: is_default == eDefault });
         Ok((loader, true))
     }

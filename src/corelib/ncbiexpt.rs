@@ -18,6 +18,8 @@ pub struct CException {
     pub m_errno: Option<i32>,
     /// What `ReportExtra` of `CSraException` tells: the return code of the VDB library, in words
     pub m_extra: string,
+    /// `GetParam()` of `CSraException`: what else it tells
+    pub m_param: string,
     pub m_predecessor: Option<Box<CException>>,
     /// `HasMainText()`: false after `rethrow_same`
     pub m_main_text: bool,
@@ -48,7 +50,7 @@ impl CException {
     pub const eUnknown: i32 = 0;
 
     pub fn new(file: &'static str, line: u32, class: &'static str, err_code: i32, msg: string) -> Self {
-        CException { m_file: file, m_line: line, class, m_err_code: err_code, m_err_code_string: "", m_msg: msg, m_pos: None, m_errno: None, m_extra: string::new(), m_predecessor: None, m_main_text: true, m_serial: None }
+        CException { m_file: file, m_line: line, class, m_err_code: err_code, m_err_code_string: "", m_msg: msg, m_pos: None, m_errno: None, m_extra: string::new(), m_param: string::new(), m_predecessor: None, m_main_text: true, m_serial: None }
     }
 
     /// What the constructor of `CParseTemplException` does with the position. It also puts "{pos} " before the
@@ -86,7 +88,7 @@ impl CException {
 
     /// `NCBI_RETHROW_SAME(e, message)`: the same class and code with a new message; the old one is kept as predecessor.
     pub fn rethrow_same(self, file: &'static str, line: u32, message: string) -> Self {
-        CException { m_file: file, m_line: line, class: self.class, m_err_code: self.m_err_code, m_err_code_string: self.m_err_code_string, m_msg: message, m_pos: self.m_pos, m_errno: self.m_errno, m_extra: self.m_extra.clone(), m_serial: self.m_serial.clone(), m_predecessor: Some(Box::new(self)), m_main_text: false }
+        CException { m_file: file, m_line: line, class: self.class, m_err_code: self.m_err_code, m_err_code_string: self.m_err_code_string, m_msg: message, m_pos: self.m_pos, m_errno: self.m_errno, m_extra: self.m_extra.clone(), m_param: self.m_param.clone(), m_serial: self.m_serial.clone(), m_predecessor: Some(Box::new(self)), m_main_text: false }
     }
 
     /// `NCBI_RETHROW(e, Class, code, message)`: another class and code; the old exception is kept as predecessor.
@@ -127,8 +129,9 @@ impl CException {
         {
             r.extend_from_slice(&[b" ( at ", serial.m_frame_stack.as_slice(), b")"].concat());
         }
-        if !self.m_extra.is_empty() {
-            r.extend_from_slice(&[b" (", self.m_extra.as_slice(), b")"].concat());
+        if !self.m_extra.is_empty() || !self.m_param.is_empty() {
+            let separator: &[u8] = if self.m_extra.is_empty() || self.m_param.is_empty() { b"" } else { b": " };
+            r.extend_from_slice(&[b" (", self.m_extra.as_slice(), separator, self.m_param.as_slice(), b")"].concat());
         }
         if let Some(errno) = self.m_errno {
             r.extend_from_slice(format!(" (errno = {errno}: {})", strerror(errno)).as_bytes());

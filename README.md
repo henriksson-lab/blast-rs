@@ -44,9 +44,21 @@ target/release/blast-rs makeblastdb -in subjects.fa -dbtype prot -out db
 target/release/blast-rs blastp -query queries.fa -db db -outfmt 6
 ```
 
-They take the arguments of NCBI's programs. Left out: SRA. As with NCBI's programs, `-remote` searches at NCBI, and sequences given
+They take the arguments of NCBI's programs. As with NCBI's programs, `-remote` searches at NCBI, and sequences given
 by an id that is in no local database are loaded from GenBank. NCBI's programs also send a report about each run to NCBI; these only do so
 if the environment has `BLAST_USAGE_REPORT=true`. igblastn and igblastp need NCBI's `internal_data` directory, found through `IGDATA`, as usual.
+
+### SRA runs and WGS projects
+
+`blastn_vdb`, `tblastn_vdb`, `blast_formatter_vdb`, `blast_vdb_cmd`, and `-sra` of `magicblast` and `igblastn` need NCBI's library
+[ncbi-vdb](https://github.com/ncbi/ncbi-vdb), which is not translated. Build it, tested with version 3.2.0, and give the directory that
+has `libncbi-vdb.a`:
+
+```
+NCBI_VDB_LIB_DIR=/path/to/ncbi-vdb/lib cargo build --release --features cli,vdb
+```
+
+Runs and projects that aren't there as files are read from NCBI's servers by that library.
 
 ## State
 
