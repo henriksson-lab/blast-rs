@@ -47,6 +47,7 @@ subcommands of one, `blast-rs`, which is built only with the feature `cli`, as t
 | `algo/blast/igblast`, `app/igblast` | `tools/programs/igblast`: 417 command lines |
 | `app/magicblast` | set `magic` of `tools/programs/search`: 435 command lines, with data of `tools/programs/magicblast` |
 | `sra/readers`, `sra/data_loaders`, `algo/blast/vdb`, `app/blastvdb` (feature `vdb`) | `tools/programs/vdb`: 833 command lines with SRA runs, 2,600 with WGS projects, 91 with reads as queries |
+| `connect`, `algo/blast/api/remote_blast`, `objtools/blast/services` | `tools/programs/remote/cmp.py`: 313 command lines with a server of our own, 17 with TLS and the dispatcher |
 | `objtools/data_loaders/genbank` | `tools/programs/remote/id2cmp.py`: 391 command lines with a server of our own |
 | `objects/seq/seq_id_handle`, ids in `objmgr` | `tools/objmgr/ids.py` with `examples/id_match.rs`: which sequence is found for ids that match without being equal |
 | `corelib/ncbireg`, `metareg` | `tools/programs/config/cmp.py`: configuration files, base registries, overrides |
