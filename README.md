@@ -64,3 +64,8 @@ Runs and projects that aren't there as files are read from NCBI's servers by tha
 
 Tested on macOS arm64 only. [`port/README.md`](port/README.md) has the rules of the translation, how it is compared with NCBI's programs, the
 differences that remain, and the faults of the original that were found and kept.
+
+## Licence
+
+NCBI's public domain notice applies, as for the original: [`LICENSE`](LICENSE). Parts translated from Boost, timsort and
+[BitMagic](http://bitmagic.io) have their own terms: [`LICENSE-THIRD-PARTY`](LICENSE-THIRD-PARTY).

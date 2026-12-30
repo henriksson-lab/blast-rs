@@ -3,6 +3,7 @@ name = "blast-rs"
 version = "0.0.1"
 edition = "2024"
 publish = false
+license-file = "LICENSE"
 
 [lib]
 # NCBI's comments contain indented tables that rustdoc would run as code.
