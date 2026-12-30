@@ -91,11 +91,16 @@ macro_rules! ASN_CLASS {
                 const NAMES: &[&str] = &[$($name),*];
                 #[allow(non_camel_case_types, unused)]
                 enum Index { $($f),* }
+                // the member that is read, for errors
+                let mut member = None;
+                let mut read = || {
                 $(#[allow(unused_mut)] let mut $f: Option<$t> = None;)*
                 i.begin_class($asn, $random)?;
                 #[allow(unused_mut)]
                 let mut pos = 0;
+                member = Some("");
                 while let Some(index) = i.begin_class_member(NAMES, $n::items, pos)? {
+                    member = Some(NAMES[index]);
                     if index > pos && !$random {
                         $(if (Index::$f as usize) < index {
                             $crate::ASN_EXPECTED!($p, i, $f, $name);
@@ -117,12 +122,15 @@ macro_rules! ASN_CLASS {
                     }
                     i.end_class_member()?;
                 }
+                member = None;
                 $($crate::ASN_EXPECTED!($p, i, $f, $name);)*
                 i.end_class()?;
                 Ok($n {
                     $($f: $crate::ASN_VALUE!($p, $f),)*
                     $($xf: Default::default(),)*
                 })
+                };
+                read().map_err(|e: $crate::serial::CException| e.class_frame(member, $asn))
             }
 
             fn write_object<O: $crate::serial::CObjectOStream>(&self, o: &mut O) -> Result<(), $crate::serial::CException> {
@@ -190,15 +198,23 @@ macro_rules! ASN_CHOICE {
                 const NAMES: &[&str] = &[$($name),*];
                 #[allow(non_camel_case_types)]
                 enum Index { $($v),* }
+                // the variant that is read, for errors
+                let mut variant = None;
+                let mut read = || {
                 i.begin_choice($asn)?;
+                variant = Some("");
                 let index = i.begin_choice_variant(NAMES, $n::items)?;
+                variant = Some(NAMES[index]);
                 let mut r = $n::e_not_set;
                 $(if index == Index::$v as usize {
                     r = $n::$v(<$c as $crate::serial::AsnCodec<$t>>::read(i)?);
                 })*
                 i.end_choice_variant()?;
+                variant = None;
                 i.end_choice()?;
                 Ok(r)
+                };
+                read().map_err(|e: $crate::serial::CException| e.choice_frame(variant, $asn))
             }
 
             fn write_object<O: $crate::serial::CObjectOStream>(&self, o: &mut O) -> Result<(), $crate::serial::CException> {
@@ -252,9 +268,13 @@ macro_rules! ASN_ALIAS {
             const TYPE: $crate::serial::CTypeInfo = $crate::serial::CTypeInfo::alias($asn, &<$c as $crate::serial::AsnCodec<$t>>::TYPE);
 
             fn read_object<I: $crate::serial::CObjectIStream>(i: &mut I) -> Result<Self, $crate::serial::CException> {
-                i.begin_named_type($asn)?;
-                let r = $n(<$c as $crate::serial::AsnCodec<$t>>::read(i)?);
-                i.end_named_type()?;
+                let mut read = || {
+                    i.begin_named_type($asn)?;
+                    let r = $n(<$c as $crate::serial::AsnCodec<$t>>::read(i)?);
+                    i.end_named_type()?;
+                    Ok(r)
+                };
+                let r = read().map_err(|e: $crate::serial::CException| e.frame($crate::serial::frames::eFrameAlias($asn)))?;
                 $(if r.0.is_empty() {
                     $crate::NCBI_THROW!(CSerialException, eInvalidData, $empty);
                 })?

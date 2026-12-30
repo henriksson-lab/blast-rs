@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, Weak};
 
 /// `CBioseqUpdater`: called for all sequences of an entry, also for those that are loaded later
 pub trait CBioseqUpdater: Send + Sync {
-    fn update(&self, seq: &CBioseq, info: &CBioseq_Base_Info);
+    fn update(&self, seq: &CBioseq, info: &CBioseq_Base_Info) -> Result<(), CException>;
 }
 
 #[derive(Default)]
@@ -142,8 +142,7 @@ impl CTSE_Split_Info {
             Self::x_set_bioseq_ids(&mut contents, seq)?;
         }
         *self.m_Contents.write().unwrap_or_else(|e| e.into_inner()) = contents;
-        self.x_update_bioseqs(&root.m_Bioseqs);
-        Ok(())
+        self.x_update_bioseqs(&root.m_Bioseqs)
     }
 
     /// `CTSE_Info::x_SetBioseqIds`
@@ -158,23 +157,24 @@ impl CTSE_Split_Info {
         Ok(())
     }
 
-    fn x_update_bioseqs(&self, seqs: &[*const CBioseq]) {
+    fn x_update_bioseqs(&self, seqs: &[*const CBioseq]) -> Result<(), CException> {
         let updater = self.m_BioseqUpdater.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if let Some(updater) = updater {
             for &seq in seqs {
                 if let Some(base) = self.x_get_base(Seq(seq)) {
-                    updater.update(unsafe { &*seq }, base);
+                    updater.update(unsafe { &*seq }, base)?;
                 }
             }
         }
+        Ok(())
     }
 
     /// `x_SetBioseqUpdater`
-    pub fn x_set_bioseq_updater(&self, updater: Arc<dyn CBioseqUpdater>) {
+    pub fn x_set_bioseq_updater(&self, updater: Arc<dyn CBioseqUpdater>) -> Result<(), CException> {
         *self.m_BioseqUpdater.lock().unwrap_or_else(|e| e.into_inner()) = Some(updater);
         // set<CBioseq_Info*>
         let seqs: BTreeSet<usize> = self.x_contents().m_Bioseqs.values().copied().collect();
-        self.x_update_bioseqs(&seqs.into_iter().map(|x| x as *const CBioseq).collect::<Vec<_>>());
+        self.x_update_bioseqs(&seqs.into_iter().map(|x| x as *const CBioseq).collect::<Vec<_>>())
     }
 
     pub(super) fn x_get_base(&self, object: EBaseObject) -> Option<&CBioseq_Base_Info> {

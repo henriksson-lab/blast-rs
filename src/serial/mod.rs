@@ -3,6 +3,7 @@
 //! The original describes each type in run-time tables that its streams walk. Here the macros in
 //! `macros.rs` make a reader and a writer for each type, generic over the stream, that make the
 //! same sequence of stream calls.
+pub mod frames;
 pub mod rpcbase;
 pub mod macros;
 pub mod objistrasn;
@@ -141,14 +142,19 @@ pub trait CObjectIStream {
 /// `ReadWithSetFlagMember()`: a value that is missing in its tag leaves an optional member unset. The original has no flag
 /// for members that it has a `CRef` for.
 #[cold]
-pub fn missing_value(e: CException, member_type: &CTypeInfo, optional: bool, name: &str) -> Result<(), CException> {
-    if member_type.is_pointer() || !e.is_a("CSerialException") || e.m_err_code != CSerialException::eMissingValue {
+pub fn missing_value(e: CException, member_type: &CTypeInfo, optional: bool, name: &'static str) -> Result<(), CException> {
+    if member_type.is_pointer() || !e.will_be_serial() {
         return Err(e);
+    }
+    if !e.is_a("CSerialException") || e.m_err_code != CSerialException::eMissingValue {
+        return Err(e.frame(frames::eWhileReading(name)));
     }
     if optional {
         return Ok(());
     }
-    Err(CException::new(file!(), line!(), "CSerialException", CSerialException::eFormatError, format!("missing value {name}").into_bytes()).code_string("eFormatError"))
+    // the rest of the frames are of the new exception
+    let e = e.end_of_frames(3, None, |_, _| unreachable!("this is not the end of the data"));
+    Err(e.rethrow(file!(), line!(), "CSerialException", CSerialException::eFormatError, "eFormatError", format!("missing value {name}").into_bytes()))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -370,15 +376,19 @@ macro_rules! DEFINE_CONTAINER_CODEC {
             const TYPE: CTypeInfo = CTypeInfo::container(&C::TYPE);
             fn read<I: CObjectIStream>(i: &mut I) -> Result<Vec<T>, CException> {
                 let mut v = Vec::new();
-                i.begin_container($random, &C::TYPE)?;
-                while i.begin_container_element(&C::TYPE)? {
-                    if C::POINTER_ELEMENTS && i.is_null_pointer()? {
-                        return Err(i.throw_error(CSerialException::eFormatError, "object expected".into()));
+                i.begin_container($random, &C::TYPE).map_err(|e| e.frame(frames::eFrameArray))?;
+                let mut read_elements = || {
+                    while i.begin_container_element(&C::TYPE)? {
+                        if C::POINTER_ELEMENTS && i.is_null_pointer()? {
+                            return Err(i.throw_error(CSerialException::eFormatError, "object expected".into()));
+                        }
+                        v.push(C::read(i)?);
+                        i.end_container_element(&C::TYPE)?;
                     }
-                    v.push(C::read(i)?);
-                    i.end_container_element(&C::TYPE)?;
-                }
-                i.end_container(&C::TYPE)?;
+                    Ok(())
+                };
+                read_elements().map_err(|e| e.frame(frames::eFrameArrayElement(C::TYPE.will_have_name())).frame(frames::eFrameArray))?;
+                i.end_container(&C::TYPE).map_err(|e| e.frame(frames::eFrameArray))?;
                 Ok(v)
             }
             fn write<O: CObjectOStream>(o: &mut O, v: &Vec<T>) -> Result<(), CException> {

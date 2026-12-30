@@ -18,7 +18,7 @@ use crate::algo::blast::api::psiblast_options::CPSIBlastOptionsHandle;
 use crate::algo::blast::api::query_data::IQueryFactory;
 use crate::algo::blast::api::sseqloc::CBlastQueryVector;
 use crate::algo::blast::api::sseqloc::CBlastSearchQuery;
-use crate::algo::blast::api::version::blast_version_print;
+use crate::algo::blast::api::version::{blast_version_print, version_info_print};
 use crate::algo::blast::blastinput::blast_args::*;
 use crate::algo::blast::blastinput::blast_fasta_input::CBlastFastaInputSource;
 use crate::algo::blast::blastinput::blast_input::CBlastInput;
@@ -69,7 +69,7 @@ impl CTblastnApp {
             m_OptsHndl: None,
         };
         if app.m_UsageReport.is_enabled() {
-            app.m_UsageReport.add_param(EUsageParams::eVersion, &blast_version_print());
+            app.m_UsageReport.add_param(EUsageParams::eVersion, &version_info_print());
         }
         Ok(app)
     }
@@ -399,7 +399,7 @@ impl CNcbiApplication for CTblastnApp {
 pub fn main() {
     // the application is dropped before the exit
     let status = {
-        let mut app = CTblastnApp::new().expect("the application");
+        let mut app = crate::corelib::ncbiexpt::terminate_on_error(CTblastnApp::new());
         app_main(&mut app)
     };
     std::process::exit(status);

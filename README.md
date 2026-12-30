@@ -44,8 +44,9 @@ target/release/blast-rs makeblastdb -in subjects.fa -dbtype prot -out db
 target/release/blast-rs blastp -query queries.fa -db db -outfmt 6
 ```
 
-They take the arguments of NCBI's programs. Left out: SRA, and everything that asks NCBI's servers (`-remote`, sequences from
-GenBank). No usage reports are sent. igblastn and igblastp need NCBI's `internal_data` directory, found through `IGDATA`, as usual.
+They take the arguments of NCBI's programs. Left out: SRA. As with NCBI's programs, `-remote` searches at NCBI, and sequences given
+by an id that is in no local database are loaded from GenBank. NCBI's programs also send a report about each run to NCBI; these only do so
+if the environment has `BLAST_USAGE_REPORT=true`. igblastn and igblastp need NCBI's `internal_data` directory, found through `IGDATA`, as usual.
 
 ## State
 

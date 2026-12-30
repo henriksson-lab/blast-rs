@@ -48,9 +48,12 @@ subcommands of one, `blast-rs`, which is built only with the feature `cli`, as t
 | `app/magicblast` | set `magic` of `tools/programs/search`: 435 command lines, with data of `tools/programs/magicblast` |
 | `algo/blast/proteinkmer` | test `proteinkmer`, NCBI's unit tests |
 
-Not in it: SRA and VDB, searches at NCBI (`-remote`), and loading sequences from GenBank. Where a
-program can reach something left out, it says so in an error. The head of each file lists what its original has beyond it. A larger
-gap: windowmasker counts with `-infmt seqids`. The programs send no usage report to NCBI.
+Not in it: SRA and VDB, and the older ways to load sequences from GenBank (readers `id1` and `cache`; NCBI's released programs use `id2`,
+as ours do). Where a
+program can reach something left out, it says so in an error. The head of each file lists what its original has beyond it.
+
+NCBI's programs send a report about each run to NCBI unless `BLAST_USAGE_REPORT` is false. Ours can send the same, but only do so if it is
+true (`kDefaultEnabled` in `blast_usage_report.rs`).
 
 The released Magic-BLAST 1.7.2 has older libraries than BLAST+ 2.17.0. So magicblast here also has `-no_taxid_expansion`, and `-taxids`
 needs the files of the taxonomy or that option. Its Mac build is for x86, where `long double` is larger: the last digit of real numbers in
@@ -75,10 +78,9 @@ Output that differs from NCBI's released programs, on purpose or by accepted cho
   column that differs is `complete_vdj` of the AIRR format (78 times): 2.17.0 also accepts a J gene without its last base if the query goes on.
   Against IgBLAST 1.22.0's program linked with the library of 2.17.0 the reports are the same. After an exception in the
   formatter the original crashes (SIGSEGV), and so does ours. HTML, which no option of the programs offers, is an error.
-- `-version` has no build date. Exception texts have the Rust file and line, no function name, and no trace of the ASN.1 parser.
+- `-version` has no build date. Exception texts have the Rust file and line and no function name.
 - `deltablast -query_loc` that doesn't start at 1, `blastdbcmd -ipg` without such an index, and `blastdbcmd -range ""` give an error
   (see the faults below).
-- `blast_formatter` for a sequence that isn't in the database: NCBI's asks GenBank, ours can't.
 - Damaged alignments, with fewer numbers than they should have: ours stops, where the original reads past the end of the list.
 - `staxid` in tabular output for a sequence that isn't found is `N/A`; the original prints a variable it never set.
 - A damaged `.bz2` file is noticed at another place.

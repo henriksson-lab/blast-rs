@@ -1,7 +1,5 @@
 //! app/winmasker/main and win_mask_app: `windowmasker` masks repeats by the counts of words in a genome, makes the files with
 //! these counts, and converts them.
-//!
-//! Left out: `-infmt seqids`, which takes the sequences from GenBank over the network. It gives an error.
 #![allow(non_camel_case_types, non_snake_case, non_upper_case_globals)]
 mod win_mask_sdust_masker;
 
@@ -19,8 +17,9 @@ use crate::corelib::ncbistre::CNcbiOstream;
 use crate::corelib::string;
 use crate::objects::*;
 use crate::objmgr::bioseq_handle::EVectorCoding;
-use crate::objmgr::object_manager::CObjectManager;
+use crate::objmgr::object_manager::{CObjectManager, EIsDefault::eDefault};
 use crate::objmgr::scope::CScope;
+use crate::objtools::data_loaders::genbank::gbloader::{CGBDataLoader, CGBLoaderParams};
 use std::sync::Arc;
 use win_mask_sdust_masker::CSDustMasker;
 
@@ -60,8 +59,8 @@ impl CNcbiApplication for CWinMaskApplication {
             }
         }
 
-        if a_config.iformatstr == b"seqids" && a_config.app_type == eComputeCounts {
-            return Err(CException::new(file!(), line!(), "runtime_error", 0, b"Input of format seqids needs GenBank, which is not supported".to_vec()));
+        if a_config.iformatstr == b"seqids" {
+            CGBDataLoader::register_in_object_manager(CObjectManager::get_instance(), &CGBLoaderParams::default(), eDefault, CObjectManager::kPriority_NotSet)?;
         }
 
         // Branch away immediately if the statistics computation is requested.

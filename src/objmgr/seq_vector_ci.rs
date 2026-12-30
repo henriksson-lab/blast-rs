@@ -542,7 +542,7 @@ impl CSeqVector_CI {
                 }
             }
             eSeqGap => dst.fill(CSeqVectorTypes::sx_get_gap_char(self.m_Coding, self.m_CaseConversion)?),
-            other => NCBI_THROW!(CSeqVectorException, eDataError, STR!("Invalid segment type: ", (other as i32).to_string())),
+            other => NCBI_THROW!(CSeqVectorException, eDataError = "eSeqDataError", STR!("Invalid segment type: ", (other as i32).to_string())),
         }
         self.m_CachePos = start;
         Ok(())
@@ -619,7 +619,7 @@ impl CSeqVector_CI {
             return Ok(());
         }
         if !self.m_Seg.is_valid() || pos < self.m_Seg.get_position() || pos >= self.m_Seg.get_end_position() {
-            NCBI_THROW!(CSeqVectorException, eDataError, STR!("CSeqVector_CI: cannot locate segment at ", pos.to_string()));
+            NCBI_THROW!(CSeqVectorException, eDataError = "eSeqDataError", STR!("CSeqVector_CI: cannot locate segment at ", pos.to_string()));
         }
         Ok(())
     }
@@ -674,7 +674,7 @@ impl CSeqVector_CI {
         // update current segment
         self.x_update_seg(pos)?;
         if !self.m_Seg.is_valid() {
-            NCBI_THROW!(CSeqVectorException, eDataError, STR!("CSeqVector_CI: invalid sequence length: ", pos.to_string(), " <> ", size.to_string()));
+            NCBI_THROW!(CSeqVectorException, eDataError = "eSeqDataError", STR!("CSeqVector_CI: invalid sequence length: ", pos.to_string(), " <> ", size.to_string()));
         }
         // Try to re-use backup cache
         if pos < self.x_cache_end_pos() && pos >= self.x_cache_pos() {
@@ -706,7 +706,7 @@ impl CSeqVector_CI {
             }
         }
         if !self.m_Seg.is_valid() {
-            NCBI_THROW!(CSeqVectorException, eDataError, STR!("CSeqVector_CI: invalid sequence length: ", pos.to_string(), " <> ", size.to_string()));
+            NCBI_THROW!(CSeqVectorException, eDataError = "eSeqDataError", STR!("CSeqVector_CI: invalid sequence length: ", pos.to_string(), " <> ", size.to_string()));
         }
         // Try to re-use backup cache
         if pos >= self.x_cache_pos() && pos < self.x_cache_end_pos() {

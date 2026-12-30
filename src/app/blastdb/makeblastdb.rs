@@ -5,7 +5,7 @@
 //! first object of an ASN.1 file that has any are written.
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
 use crate::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParams};
-use crate::algo::blast::api::version::blast_version_print;
+use crate::algo::blast::api::version::{blast_version_print, version_info_print};
 use crate::algo::blast::blastinput::blast_input_aux::CArgAllowValuesGreaterThanOrEqual;
 use crate::algo::blast::blastinput::cmdline_flags::{kArgDbTitle, kArgDbType};
 use crate::app::blast::blast_app_util::catch_all;
@@ -100,28 +100,22 @@ impl SObjects {
 
 /// Reads an object defined in a NCBI ASN.1 spec from a stream in multiple formats: binary and text ASN.1
 fn s_read_object<TObj: CSerialObject>(file: &mut SObjects, fmt: EFormat, msg: &[u8]) -> Result<TObj, CException> {
-    let bad = file.m_Bad;
-    match x_read_object(file, fmt, msg) {
-        // `CIStreamBuffer::FillBuffer`
-        Err(e) if bad && (e.is_a("CEofException") || e.is("CSerialException", CSerialException::eEOF)) => NCBI_THROW!(CIOException, eRead, "read fault"),
-        r => r,
-    }
-}
-
-fn x_read_object<TObj: CSerialObject>(file: &mut SObjects, fmt: EFormat, msg: &[u8]) -> Result<TObj, CException> {
     let data = &file.m_Data[file.m_Pos..];
     match fmt {
         EFormat::eBinaryASN => {
-            if data.is_empty() {
-                return Err(CException::new(file!(), line!(), "CEofException", 0, b"end of file".to_vec()));
-            }
             let mut is = CObjectIStreamAsnBinary::new(data, eFNP_Default);
+            if file.m_Bad {
+                is.set_bad();
+            }
             let obj = is.read()?;
             file.m_Pos += is.get_stream_pos();
             Ok(obj)
         }
         EFormat::eTextASN => {
             let mut is = CObjectIStreamAsn::new(data, eFNP_Default);
+            if file.m_Bad {
+                is.set_bad();
+            }
             let obj = is.read()?;
             file.m_Pos += is.get_stream_pos();
             Ok(obj)
@@ -508,7 +502,7 @@ impl CMakeBlastDBApp {
             m_StopWatch: CStopWatch::new(EStart::eStart),
         };
         if app.m_UsageReport.is_enabled() {
-            app.m_UsageReport.add_param(EUsageParams::eVersion, &blast_version_print());
+            app.m_UsageReport.add_param(EUsageParams::eVersion, &version_info_print());
             app.m_UsageReport.add_param(EUsageParams::eProgram, "makeblastdb");
         }
         Ok(app)
@@ -1090,7 +1084,7 @@ impl CNcbiApplication for CMakeBlastDBApp {
 pub fn main() {
     // the application is dropped before the exit, and the database with it
     let status = {
-        let mut app = CMakeBlastDBApp::new().expect("the application");
+        let mut app = crate::corelib::ncbiexpt::terminate_on_error(CMakeBlastDBApp::new());
         app_main(&mut app)
     };
     CNcbiOstream::cout().flush();

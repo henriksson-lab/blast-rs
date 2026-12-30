@@ -98,9 +98,13 @@ unsafe fn sx_parse_header(header: *const c_char, data: *mut c_void, code: i32) -
     }
 }
 
-/// `CConn_HttpStream::sx_Adjust()`, without a new URL or a function of the user
-unsafe fn sx_adjust(_net_info: *mut SConnNetInfo, _data: *mut c_void, _failure_count: u32) -> i32 {
-    -1
+/// `CConn_HttpStream::sx_Adjust()`, without a new URL
+unsafe fn sx_adjust(net_info: *mut SConnNetInfo, data: *mut c_void, failure_count: u32) -> i32 {
+    let http = &*data.cast::<SCallback>();
+    match http.m_Adjust {
+        Some(adjust) => adjust(net_info, http.m_UserData, failure_count),
+        None => -1,
+    }
 }
 
 /// `CConn_IOStream`, for the `CConn_HttpStream` or `CConn_ServiceStream` that made it
@@ -127,7 +131,7 @@ impl Drop for CConnNetInfo {
 unsafe fn x_set_user_header(net_info: *mut SConnNetInfo, user_header: &CStr, class: &str) -> Result<(), CException> {
     if !user_header.is_empty() && !conn_net_info_override_user_header(net_info, user_header.as_ptr()) {
         let message = ncbi_message_plus_error(b"Cannot set user header", *libc_errno(), b"");
-        NCBI_THROW!(CIO_Exception, eUnknown, STR!(class, "::", class, "():  ", message));
+        NCBI_THROW!(CIO_Exception, eUnknown = "eIO_Unknown", STR!(class, "::", class, "():  ", message));
     }
     Ok(())
 }
@@ -145,24 +149,24 @@ impl CConn_IOStream {
     /// # Safety
     /// The pointers must be valid; `user_data` until the stream is dropped.
     pub unsafe fn new_http(
-        url: Option<&CStr>, net_info: *const SConnNetInfo, user_header: &CStr, parse_header: Option<FHTTP_ParseHeader>, user_data: *mut c_void,
-        flags: THTTP_Flags, timeout: *const STimeout,
+        url: Option<&CStr>, net_info: *const SConnNetInfo, user_header: &CStr, parse_header: Option<FHTTP_ParseHeader>, adjust: Option<FHTTP_Adjust>,
+        user_data: *mut c_void, flags: THTTP_Flags, timeout: *const STimeout,
     ) -> Result<Self, CException> {
         conn_initer();
         let x_net_info = CConnNetInfo(if net_info.is_null() { conn_net_info_create_internal(null()) } else { conn_net_info_clone(net_info) });
         if x_net_info.0.is_null() {
-            NCBI_THROW!(CIO_Exception, eUnknown, "CConn_HttpStream::CConn_HttpStream():  Unable to build connection parameters");
+            NCBI_THROW!(CIO_Exception, eUnknown = "eIO_Unknown", "CConn_HttpStream::CConn_HttpStream():  Unable to build connection parameters");
         }
         if let Some(url) = url
             && !conn_net_info_parse_url(x_net_info.0, url.as_ptr())
         {
-            NCBI_THROW!(CIO_Exception, eInvalidArg, STR!("CConn_HttpStream::CConn_HttpStream():  Bad URL \"", url.to_bytes(), "\""));
+            NCBI_THROW!(CIO_Exception, eInvalidArg = "eIO_InvalidArg", STR!("CConn_HttpStream::CConn_HttpStream():  Bad URL \"", url.to_bytes(), "\""));
         }
         x_set_user_header(x_net_info.0, user_header, "CConn_HttpStream")?;
         if timeout != kDefaultTimeout {
             (*x_net_info.0).timeout = timeout;
         }
-        let callback = SCallback { m_StatusData: SHTTP_StatusData::default(), m_UserParseHeader: parse_header, m_UserData: user_data, m_Reset: None, m_Adjust: None, m_Cleanup: None, m_GetNextInfo: None };
+        let callback = SCallback { m_StatusData: SHTTP_StatusData::default(), m_UserParseHeader: parse_header, m_UserData: user_data, m_Reset: None, m_Adjust: adjust, m_Cleanup: None, m_GetNextInfo: None };
         let connector = |data| http_create_connector_ex(x_net_info.0, flags, Some(sx_parse_header), data, Some(sx_adjust), None);
         Ok(Self::x_new(connector, callback, timeout, false))
     }
@@ -175,7 +179,7 @@ impl CConn_IOStream {
         conn_initer();
         let x_net_info = CConnNetInfo(if net_info.is_null() { conn_net_info_create(service.as_ptr()) } else { conn_net_info_clone(net_info) });
         if x_net_info.0.is_null() {
-            NCBI_THROW!(CIO_Exception, eUnknown, "CConn_ServiceStream::CConn_ServiceStream():  Unable to build connection parameters");
+            NCBI_THROW!(CIO_Exception, eUnknown = "eIO_Unknown", "CConn_ServiceStream::CConn_ServiceStream():  Unable to build connection parameters");
         }
         if timeout != kDefaultTimeout {
             (*x_net_info.0).timeout = timeout;

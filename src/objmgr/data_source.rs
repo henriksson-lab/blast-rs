@@ -1,7 +1,8 @@
 //! objmgr/impl/data_source, tse_handle (`CTSE_LoadLock`): the entries that a loader has loaded, which are shared by all scopes.
 //!
 //! Entries that nothing uses are kept until there are more than `OBJMGR_BLOB_CACHE` of them. The original puts an entry in
-//! this list when its last user lets go of it, here it is done when the next one is loaded. Entries that were added to a
+//! this list when its last `CTSE_Lock` goes. Here the scopes and readers tell when they let go of one, and what only something
+//! else had (a list of features) gets there when the next entry is loaded. Entries that were added to a
 //! scope and those of BLAST databases are not here but in the scope.
 use super::data_loader::*;
 use super::objmgr_exception::CObjMgrException;
@@ -15,7 +16,7 @@ use crate::objects::seq_id_handle::CSeq_id_Handle;
 use crate::objects::seqloc::seq_id::e_YES;
 use crate::objects::*;
 use crate::{NCBI_THROW, STR};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock, Weak};
 
 /// Things by the ids they have. Equal ids have the same key.
@@ -48,6 +49,10 @@ pub(super) fn s_key(id: &CSeq_id) -> string {
 }
 
 impl<T> SIdIndex<T> {
+    pub(super) fn values(&self) -> impl Iterator<Item = &Arc<T>> {
+        self.by_id.values().flatten().map(|(_, info)| info)
+    }
+
     pub(super) fn add(&mut self, id: &CSeq_id, info: &Arc<T>) {
         self.by_id.entry(s_key(id)).or_default().push((id.clone(), info.clone()));
         if let Some(tid) = id.get_textseq_id() {
@@ -97,6 +102,19 @@ impl<T> SIdIndex<T> {
         self.by_id.get(&s_key(id)).into_iter().flatten().map(|(_, info)| info)
     }
 
+    /// `GetMatchingHandles(eAllowWeakMatch)`: all with this id or one that matches it
+    fn find_matching(&self, idh: &CSeq_id) -> Vec<&Arc<T>> {
+        let mut ret: Vec<&Arc<T>> = self.find(idh).collect();
+        if let Some(tid) = idh.get_textseq_id() {
+            for (map, key) in [(&self.by_acc, &tid.accession), (&self.by_name, &tid.name)] {
+                let Some(key) = key else { continue };
+                let hits = map.get(&key.to_ascii_uppercase()).into_iter().flatten();
+                ret.extend(hits.filter(|(id, _)| s_is_weak_match(idh, id)).map(|(_, info)| info));
+            }
+        }
+        ret
+    }
+
     /// `GetMatchingHandles(eAllowWeakMatch)`, `IsBetter`: the best matching id (not exactly equal)
     pub(super) fn get_best_match(&self, idh: &CSeq_id) -> Option<&CSeq_id> {
         let tid = idh.get_textseq_id()?;
@@ -140,6 +158,28 @@ struct SBlobs {
     m_Map: BTreeMap<CBlobIdKey, Arc<CTSE_Info>>,
     /// `m_Blob_Cache`: those that are not used, the first one is the next to go
     m_Cache: Vec<Arc<CTSE_Info>>,
+}
+
+impl SBlobs {
+    /// The part of `x_ReleaseLastTSELock` that drops entries
+    fn x_drop_tses(&mut self, cache_size: usize, to_delete: &mut Vec<Arc<CTSE_Info>>) {
+        while self.m_Cache.len() > cache_size {
+            let tse = self.m_Cache.remove(0);
+            if let Some(blob_id) = tse.get_blob_id() {
+                self.m_Map.remove(&CBlobIdKey(blob_id.clone()));
+            }
+            to_delete.push(tse);
+        }
+    }
+}
+
+/// `CTSE_Lock::x_Unlock`: to be called by one that has a reference and lets go of it now
+pub fn x_unlock_tse(tse: &Arc<CTSE_Info>) {
+    if let Some(loader) = tse.x_get_data_loader()
+        && let Some(ds) = loader.get_data_source()
+    {
+        ds.x_release_last_tse_lock(tse);
+    }
 }
 
 pub struct CDataSource {
@@ -218,6 +258,14 @@ impl CDataSource {
         Some(CTSE_LoadLock { m_DataSource: self, m_Info: info, m_LoadLock: false })
     }
 
+    /// `GetLoadedBlob_ids(fKnown_bioseqs)`: the entries that have the sequence, loaded or in a chunk
+    pub fn get_loaded_blob_ids(&self, idh: &CSeq_id_Handle) -> Vec<TBlobId> {
+        let index = self.m_TSE_seq.read().unwrap_or_else(|e| e.into_inner());
+        let ids: BTreeSet<CBlobIdKey> =
+            index.find_matching(idh.get_seq_id()).iter().filter_map(|tse| tse.get_blob_id().cloned().map(CBlobIdKey)).collect();
+        ids.into_iter().map(|x| x.0).collect()
+    }
+
     /// `x_ReleaseLastTSELock` for all entries that nothing uses any more
     fn x_release_tses(&self, cache_size: usize) {
         let mut to_delete = vec![];
@@ -231,13 +279,34 @@ impl CDataSource {
                 m_Map.values().filter(|tse| tse.x_is_loaded() && !m_Cache.iter().any(|x| Arc::ptr_eq(x, tse)) && !is_used(tse, 1)).cloned().collect();
             unused.sort_by_key(|tse| tse.get_load_index());
             m_Cache.extend(unused);
-            while m_Cache.len() > cache_size {
-                let tse = m_Cache.remove(0);
-                if let Some(blob_id) = tse.get_blob_id() {
-                    m_Map.remove(&CBlobIdKey(blob_id.clone()));
-                }
-                to_delete.push(tse);
+            blobs.x_drop_tses(cache_size, &mut to_delete);
+        }
+        for tse in to_delete {
+            self.x_unindex_tse(&tse);
+        }
+    }
+
+    /// `x_ReleaseLastTSELock`, if the reference of the caller is the last one
+    fn x_release_last_tse_lock(&self, tse: &Arc<CTSE_Info>) {
+        let mut to_delete = vec![];
+        {
+            let mut blobs = self.x_blobs();
+            let Some(blob_id) = tse.get_blob_id().filter(|_| tse.x_is_loaded()) else { return };
+            if !blobs.m_Map.get(&CBlobIdKey(blob_id.clone())).is_some_and(|x| Arc::ptr_eq(x, tse)) {
+                // already released
+                return;
             }
+            let position = blobs.m_Cache.iter().position(|x| Arc::ptr_eq(x, tse));
+            if Arc::strong_count(tse) > 2 + position.is_some() as usize + tse.x_get_index_count() {
+                return;
+            }
+            if let Some(i) = position {
+                blobs.m_Cache.remove(i);
+            }
+            // those that are used again
+            blobs.m_Cache.retain(|x| Arc::strong_count(x) <= 2 + x.x_get_index_count());
+            blobs.m_Cache.push(tse.clone());
+            blobs.x_drop_tses(s_get_cache_size().unwrap_or(10), &mut to_delete);
         }
         for tse in to_delete {
             self.x_unindex_tse(&tse);
@@ -375,5 +444,6 @@ impl CTSE_LoadLock<'_> {
 impl Drop for CTSE_LoadLock<'_> {
     fn drop(&mut self) {
         self.release_load_lock();
+        self.m_DataSource.x_release_last_tse_lock(&self.m_Info);
     }
 }

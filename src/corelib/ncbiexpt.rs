@@ -19,6 +19,16 @@ pub struct CException {
     pub m_predecessor: Option<Box<CException>>,
     /// `HasMainText()`: false after `rethrow_same`
     pub m_main_text: bool,
+    /// What `CSerialException` has more, and what a stream was reading
+    pub m_serial: Option<Box<SSerialInfo>>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct SSerialInfo {
+    /// `m_FrameStack`
+    pub m_frame_stack: string,
+    /// What is still to be told, see `serial::frames`
+    pub m_frames: Vec<crate::serial::frames::EFrame>,
 }
 
 /// For users of the library: `?` in functions that return `Box<dyn Error>`
@@ -36,7 +46,7 @@ impl CException {
     pub const eUnknown: i32 = 0;
 
     pub fn new(file: &'static str, line: u32, class: &'static str, err_code: i32, msg: string) -> Self {
-        CException { m_file: file, m_line: line, class, m_err_code: err_code, m_err_code_string: "", m_msg: msg, m_pos: None, m_errno: None, m_predecessor: None, m_main_text: true }
+        CException { m_file: file, m_line: line, class, m_err_code: err_code, m_err_code_string: "", m_msg: msg, m_pos: None, m_errno: None, m_predecessor: None, m_main_text: true, m_serial: None }
     }
 
     /// What the constructor of `CParseTemplException` does with the position. It also puts "{pos} " before the
@@ -68,7 +78,7 @@ impl CException {
 
     /// `NCBI_RETHROW_SAME(e, message)`: the same class and code with a new message; the old one is kept as predecessor.
     pub fn rethrow_same(self, file: &'static str, line: u32, message: string) -> Self {
-        CException { m_file: file, m_line: line, class: self.class, m_err_code: self.m_err_code, m_err_code_string: self.m_err_code_string, m_msg: message, m_pos: self.m_pos, m_errno: self.m_errno, m_predecessor: Some(Box::new(self)), m_main_text: false }
+        CException { m_file: file, m_line: line, class: self.class, m_err_code: self.m_err_code, m_err_code_string: self.m_err_code_string, m_msg: message, m_pos: self.m_pos, m_errno: self.m_errno, m_serial: self.m_serial.clone(), m_predecessor: Some(Box::new(self)), m_main_text: false }
     }
 
     /// `NCBI_RETHROW(e, Class, code, message)`: another class and code; the old exception is kept as predecessor.
@@ -90,8 +100,9 @@ impl CException {
     /// `ReportThis()`: this exception only. File and line are those of the Rust source, and the original
     /// names the throwing function also.
     pub fn report_this(&self) -> string {
-        // the code made from the ASN.1 specifications throws without the name of the function
-        let dash = if self.class == "CInvalidChoiceSelection" { "" } else { "- " };
+        // the code made from the ASN.1 specifications throws without the name of the function, and there is none for the template
+        // CPluginManager
+        let dash = if matches!(self.class, "CInvalidChoiceSelection" | "CPluginManagerException") { "" } else { "- " };
         let mut r = format!("T{} \"{}\", line {}: {}: ({}::{}) {}", CThread::get_self(), self.m_file, self.m_line, self.get_severity(), self.class, self.get_err_code_string(), dash).into_bytes();
         r.extend_from_slice(&self.get_text());
         r
@@ -102,6 +113,11 @@ impl CException {
         let mut r = self.get_msg().clone();
         if let Some(pos) = self.m_pos {
             r.extend_from_slice(format!(" (m_Pos = {pos})").as_bytes());
+        }
+        if let Some(serial) = &self.m_serial
+            && !serial.m_frame_stack.is_empty()
+        {
+            r.extend_from_slice(&[b" ( at ", serial.m_frame_stack.as_slice(), b")"].concat());
         }
         if let Some(errno) = self.m_errno {
             r.extend_from_slice(format!(" (errno = {errno}: {})", strerror(errno)).as_bytes());
@@ -147,8 +163,8 @@ impl CException {
                 "CObjReaderParseException" => "CObjReaderException",
                 "CFileErrnoException" => "CFileException",
                 "CArgHelpException" => "CArgException",
-                "CArgException" | "CFileException" | "CStringException" | "CAppException" | "CObjectException" | "CTimeException" | "CRegistryException" | "CConfigException" | "CParamException" | "CCompressionException" => "CCoreException",
-                "CSeqVectorException" | "CSeqMapException" | "CObjmgrUtilException" | "CAnnotException" | "CLoaderException" => "CObjMgrException",
+                "CArgException" | "CFileException" | "CStringException" | "CAppException" | "CObjectException" | "CTimeException" | "CRegistryException" | "CConfigException" | "CParamException" | "CCompressionException" | "CPluginManagerException" => "CCoreException",
+                "CSeqVectorException" | "CSeqMapException" | "CObjmgrUtilException" | "CAnnotException" | "CLoaderException" | "CBlobStateException" => "CObjMgrException",
                 _ => return false,
             };
         }

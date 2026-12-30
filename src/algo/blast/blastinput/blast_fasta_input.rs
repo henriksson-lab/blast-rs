@@ -13,6 +13,7 @@ use crate::corelib::ncbistre::CNcbiIstreamRef;
 use crate::corelib::ncbiutil::find_best_choice;
 use crate::corelib::string;
 use crate::objects::*;
+use crate::objmgr::bioseq_handle::CBioseq_Handle;
 use crate::objmgr::object_manager::CObjectManager;
 use crate::objmgr::scope::CScope;
 use crate::objtools::readers::fasta::{CFastaReader, EPosType::eRawPos, IFastaReader, TFlags};
@@ -67,6 +68,8 @@ struct CBlastInputReader {
     m_BioseqMaker: Option<CBlastBioseqMaker>,
     /// The object that creates Bioseqs given SeqIds
     m_QueryScopeSource: Option<CBlastScopeSource>,
+    /// The sequence of a data source that the last one from `read_one_seq` is
+    m_Object: Option<CBioseq_Handle>,
 }
 
 impl IFastaReader for CBlastInputReader {
@@ -84,6 +87,7 @@ impl IFastaReader for CBlastInputReader {
 
     /// Overloaded method to attempt to read non-FASTA sources, i.e. a line with an id
     fn read_one_seq(&mut self) -> Result<CSeq_entry, CException> {
+        self.m_Object = None;
         let reader = self.fasta().get_line_reader();
         reader.advance();
         let line = NStr::truncate_spaces(reader.get_current_line());
@@ -160,7 +164,9 @@ impl CBlastInputReader {
                 NCBI_THROW!(CInputException, eSequenceMismatch, "GI/accession/sequence mismatch: protein input required but nucleotide provided");
             }
         }
-        self.m_BioseqMaker.as_ref().unwrap().create_bioseq_from_id(&id, self.m_RetrieveSeqData)
+        let (bioseq, object) = self.m_BioseqMaker.as_ref().unwrap().create_bioseq_from_id(&id, self.m_RetrieveSeqData)?;
+        self.m_Object = object;
+        Ok(bioseq)
     }
 }
 
@@ -268,6 +274,7 @@ impl CBlastFastaInputSource {
                 m_RetrieveSeqData: config.retrieve_seq_data(),
                 m_BioseqMaker: None,
                 m_QueryScopeSource: None,
+                m_Object: None,
             })
         } else {
             EInputReader::Customized(base)
@@ -299,7 +306,10 @@ impl CBlastFastaInputSource {
                 mask.set_strand(eNa_strand_plus);
             }
         }
-        scope.add_top_level_seq_entry(&seq_entry, CObjectManager::kPriority_Default)?;
+        match &self.m_InputReader {
+            EInputReader::Blast(CBlastInputReader { m_Object: Some(object), .. }) => scope.add_top_level_seq_entry_of(&seq_entry, object, CObjectManager::kPriority_Default)?,
+            _ => scope.add_top_level_seq_entry(&seq_entry, CObjectManager::kPriority_Default)?,
+        };
 
         let CSeq_entry::e_Seq(bioseq) = &*seq_entry else { unreachable!("the reader makes no sets") };
 

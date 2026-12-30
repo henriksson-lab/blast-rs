@@ -144,7 +144,7 @@ impl CReaderServiceConnector {
         let service_name = CString::new(self.m_ServiceName.clone()).unwrap_or_default();
         unsafe {
             if self.m_ServiceName.starts_with(b"http://") || self.m_ServiceName.starts_with(b"https://") {
-                info.m_Stream = Some(CConn_IOStream::new_http(Some(&service_name), null(), c"", None, core::ptr::null_mut(), 0, kDefaultTimeout)?);
+                info.m_Stream = Some(CConn_IOStream::new_http(Some(&service_name), null(), c"", None, None, core::ptr::null_mut(), 0, kDefaultTimeout)?);
             } else {
                 let net_info = CConnNetInfo(conn_net_info_create(service_name.as_ptr()));
                 if !net_info.0.is_null() {

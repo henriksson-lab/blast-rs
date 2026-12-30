@@ -1,5 +1,6 @@
 //! objmgr/impl/bioseq_info: a Bioseq in a scope, with the sets around it and the other sequences of
 //! its top level entry (`CTSE_Info`).
+use super::data_source::x_unlock_tse;
 use super::bioseq_base_info::{CBaseInfo_Ref, EBaseObject, s_desc_mask};
 use super::objmgr_exception::CObjMgrException;
 use super::seq_map::*;
@@ -48,6 +49,16 @@ pub struct CBioseq_Info {
 unsafe impl Send for CBioseq_Info {}
 unsafe impl Sync for CBioseq_Info {}
 
+impl Drop for CBioseq_Info {
+    fn drop(&mut self) {
+        let annots = self.m_BioseqAnnotRef_Info.take();
+        self.m_SeqMap.take();
+        annots.iter().flatten().for_each(x_unlock_tse);
+        drop(annots);
+        x_unlock_tse(&self.m_TSE);
+    }
+}
+
 impl CBioseq_Info {
     /// All pointers must be into the owner of `tse`.
     pub(super) fn new(seq: *const CBioseq, parents: Vec<*const CBioseq_set>, tse: Arc<CTSE_Info>, chunks: Vec<Arc<CChunk>>) -> Self {
@@ -84,8 +95,13 @@ impl CBioseq_Info {
         CBaseInfo_Ref::new(&self.m_TSE, EBaseObject::Seq(self.m_Bioseq))
     }
 
+    /// `CTSE_Info::FindMatchingBioseq`
+    pub(crate) fn find_matching(tse: &Arc<CTSE_Info>, id: &CSeq_id) -> Result<Option<Self>, CException> {
+        Ok(tse.find_matching_bioseq(id)?.map(|seq| Self::new(seq, tse.x_get_parents(seq), tse.clone(), vec![])))
+    }
+
     /// `GetTaxId` of the first source, or else of the first organism; 0 if there is none
-    pub(super) fn get_tax_id(&self) -> Result<TTaxId, CException> {
+    pub(crate) fn get_tax_id(&self) -> Result<TTaxId, CException> {
         for choice in [CSeqdesc_E_Choice::e_Source, CSeqdesc_E_Choice::e_Org] {
             for level in (0..).map_while(|i| self.get_base_info(i)) {
                 if let Some(desc) = level.x_get_first_desc(s_desc_mask(choice))?.and_then(|i| level.x_get_desc(i)) {

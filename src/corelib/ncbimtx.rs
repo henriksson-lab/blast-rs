@@ -38,3 +38,19 @@ impl Drop for CMutex {
         unsafe { libc::pthread_mutex_destroy(self.m.get()) };
     }
 }
+
+/// `CMutexGuard`
+pub struct CMutexGuard<'a>(&'a CMutex);
+
+impl<'a> CMutexGuard<'a> {
+    pub fn new(mutex: &'a CMutex) -> Self {
+        mutex.lock();
+        CMutexGuard(mutex)
+    }
+}
+
+impl Drop for CMutexGuard<'_> {
+    fn drop(&mut self) {
+        unsafe { self.0.unlock() };
+    }
+}

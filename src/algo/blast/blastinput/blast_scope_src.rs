@@ -1,6 +1,4 @@
 //! algo/blast/blastinput/blast_scope_src: scopes with the data loaders that find sequences by id.
-//!
-//! Not translated yet: the loader for GenBank.
 use crate::STR;
 use crate::corelib::ncbiapp::{CNcbiApplicationAPI, CNcbiRegistry};
 use crate::corelib::ncbidiag::{eDiag_Warning, err_post};
@@ -12,6 +10,8 @@ use crate::objmgr::scope::CScope;
 use crate::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType};
 use crate::objtools::data_loaders::blastdb::bdbloader::{CBlastDbDataLoader, EDbType};
 use crate::objtools::data_loaders::blastdb::bdbloader_rmt::CRemoteBlastDbDataLoader;
+use crate::objtools::data_loaders::genbank::gbloader::CGBDataLoader;
+use crate::objtools::data_loaders::genbank::id2::reader_id2::CId2Reader;
 use std::sync::Arc;
 
 /// Configuration structure for the CBlastScopeSource
@@ -138,16 +138,21 @@ pub struct CBlastScopeSource {
     m_Config: SDataLoaderConfig,
     /// Name of the BLAST database data loader
     m_BlastDbLoaderName: string,
+    /// Name of the Genbank data loader
+    m_GbLoaderName: string,
 }
 
 impl CBlastScopeSource {
     /// Priority for the BLAST Database data loader (should be greater than that of the object manager's own)
     const kBlastDbLoaderPriority: i32 = 80;
+    /// Priority for the Genbank data loader
+    const kGenbankLoaderPriority: i32 = 99;
 
     pub fn new(config: &SDataLoaderConfig) -> Result<Self, CException> {
-        let mut r = CBlastScopeSource { m_Config: config.clone(), m_BlastDbLoaderName: string::new() };
+        let mut r = CBlastScopeSource { m_Config: config.clone(), m_BlastDbLoaderName: string::new(), m_GbLoaderName: string::new() };
         let dbtype = if config.m_IsLoadingProteins { EDbType::eProtein } else { EDbType::eNucleotide };
         r.x_init_blast_database_data_loader(&config.m_BlastDbName, dbtype)?;
+        r.x_init_genbank_data_loader();
         Ok(r)
     }
 
@@ -155,7 +160,7 @@ impl CBlastScopeSource {
     /// configuration
     pub fn from_db_handle(db_handle: Arc<CSeqDB>) -> Result<Self, CException> {
         let config = SDataLoaderConfig::new(db_handle.get_sequence_type()? == ESeqType::eProtein, SDataLoaderConfig::eDefault);
-        let mut r = CBlastScopeSource { m_Config: config, m_BlastDbLoaderName: string::new() };
+        let mut r = CBlastScopeSource { m_Config: config, m_BlastDbLoaderName: string::new(), m_GbLoaderName: string::new() };
         if r.m_Config.m_UseBlastDbs {
             match CBlastDbDataLoader::register_in_object_manager_db(
                 CObjectManager::get_instance(),
@@ -174,6 +179,7 @@ impl CBlastScopeSource {
                 }
             }
         }
+        r.x_init_genbank_data_loader();
         Ok(r)
     }
 
@@ -201,6 +207,22 @@ impl CBlastScopeSource {
         Ok(())
     }
 
+    /// Registers the loader. It doesn't connect before it is asked for a sequence.
+    fn x_init_genbank_data_loader(&mut self) {
+        if !self.m_Config.m_UseGenbank {
+            return;
+        }
+        let mut reader = CId2Reader::new(0);
+        reader.set_preopen_connection(false);
+        match CGBDataLoader::register_reader(CObjectManager::get_instance(), Arc::new(reader), eNonDefault, CObjectManager::kPriority_NotSet) {
+            Ok((loader, _)) => self.m_GbLoaderName = loader.get_name(),
+            Err(e) => {
+                self.m_GbLoaderName.clear();
+                err_post(eDiag_Warning, &STR!("Error initializing Genbank data loader: ", e.get_msg()));
+            }
+        }
+    }
+
     /// Add the data loader configured in the object to the provided scope. Use when the scope already has some data
     /// loaders or top level entries.
     pub fn add_data_loaders(&self, scope: &CScope) -> Result<(), CException> {
@@ -210,6 +232,9 @@ impl CBlastScopeSource {
         // a higher priority
         if !self.m_BlastDbLoaderName.is_empty() {
             scope.add_data_loader(&self.m_BlastDbLoaderName, blastdb_loader_priority)?;
+        }
+        if !self.m_GbLoaderName.is_empty() {
+            scope.add_data_loader(&self.m_GbLoaderName, Self::kGenbankLoaderPriority)?;
         }
         Ok(())
     }

@@ -1,0 +1,168 @@
+"""Compares how NCBI's programs and these ones load sequences from GenBank, with the stand-in id2.py. No other machine is contacted: every
+program runs in a sandbox that only allows connections to this one.
+
+usage: id2cmp.py <directory with NCBI's programs> <directory with ours> <work directory> [filter]
+The work directory has the databases that cmp.py makes. The requests, what is printed and the exit codes are compared.
+"""
+import collections, os, re, subprocess, sys, threading
+from concurrent.futures import ThreadPoolExecutor
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import asn, cases, id2
+
+NCBI, OURS, WORK = map(os.path.abspath, sys.argv[1:4])
+# programs that the first directory lacks
+RELEASE = os.environ.get("RELEASE", "")
+FILTER = sys.argv[4] if len(sys.argv) > 4 else ""
+SANDBOX = "(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote ip \"localhost:*\"))"
+asn.NCBI = NCBI
+ENV = {"PATH": "/usr/bin:/bin", "BLASTDB": WORK + "/db", "HOME": WORK + "/home", "NCBI_DONT_USE_NCBIRC": "1", "BLAST_USAGE_REPORT": "false",
+       "CONN_LBSMD_DISABLE": "1", "CONN_DISPD_DISABLE": "1", "CONN_LOCAL_ENABLE": "1"}
+GB = {"NCBI_CONFIG__BLAST__DATA_LOADERS": "genbank"}
+P, N = WORK + "/db/pdb", WORK + "/db/ndb"
+
+
+class Case:
+    def __init__(self, program, args, ids=None, env=GB, fault=None, http=False, name=""):
+        """`ids`: lines of the input file @IN@"""
+        self.program, self.args, self.ids, self.env, self.fault, self.http, self.name = program, args.split(), ids, env, fault, http, name
+
+    def __str__(self):
+        return " ".join([self.name, self.program, " ".join(self.args).replace(WORK, "W"), repr(self.ids)[:80], "http" if self.http else "", str(self.env) if self.env is not GB else ""])
+
+
+def nth(*faults):
+    """these faults for the first packets, then none"""
+    return lambda n, text: faults[n - 1] if 0 < n <= len(faults) else None
+
+
+def make_cases():
+    r = []
+    bn, bp = f"-query @IN@ -db {N}", f"-query @IN@ -db {P}"
+    every_n = ["NM_500001.2", "gi|500002", "NM_500003", "ref|NM_500001|", "gb|AB500004.1|", "NT_500010.1", "gi|500020", "NM_500021", "AB500030.1", "ABCD01000005.1",
+               "ABCD01S000007.1", "NM_500040.1", "500001"]
+    every_p = ["NP_600001.2", "gi|600002", "NP_600003", "ref|NP_600001|", "gb|BAA50004.1|", "600020", "NP_600021.1", "BAA50030", "gi|600030", "NP_600010", "NP_600011",
+               "gi|600012", "NP_600017.2"]
+    bad = ["NP_600013", "NP_600014", "NP_600015", "NP_600016", "NP_600018", "NP_600019", "NP_777777.1", "gi|777777"]
+    for x in every_n:
+        r.append(Case("blastn", bn + " -outfmt 7", [x]))
+    for x in every_p:
+        r.append(Case("blastp", bp + " -outfmt 7", [x]))
+    for x in bad:
+        r.append(Case("blastp", bp + " -outfmt 7", [x]))
+        r.append(Case("blastp", bp + " -outfmt 6", ["NP_600001", x, "NP_600002"]))
+    r.append(Case("blastn", bn + " -outfmt 7", ["NT_500011.1"]))
+    for fmt in ("0", "5", "6 std stitle qlen", "11", "15", "10", "17"):
+        args = bn.split() + ["-outfmt", fmt]
+        c = Case("blastn", "", every_n)
+        c.args = args
+        r.append(c)
+    for fmt in ("0", "5", "11", "13", "16"):
+        r.append(Case("blastp", bp + f" -outfmt {fmt}", every_p) if fmt not in ("13", "16") else Case("blastp", bp + f" -outfmt {fmt} -out @OUT@/x", every_p))
+    r += [Case("blastn", bn + " -outfmt 0 -query_loc 11-250", [x]) for x in ("NM_500001", "gi|500020", "NT_500010", "NM_500050")]
+    r += [Case("blastn", bn + " -outfmt 0 -strand minus -lcase_masking", every_n), Case("blastn", bn + " -outfmt 6 -task blastn -num_threads 4", every_n + ["gi|500050"])]
+    r += [Case("blastx", bp + " -outfmt 0", ["NM_500001", "NM_500003", "gi|500021", "NT_500010.1"]), Case("blastx", bp + " -query_gencode 4 -outfmt 6", ["NM_500003.2"])]
+    r += [Case("tblastn", bn + " -outfmt 0", every_p), Case("tblastx", bn + " -outfmt 6 -evalue 1e-10", ["NM_500001", "NM_500020", "NT_500010.1"])]
+    r += [Case("psiblast", bp + " -num_iterations 2 -outfmt 0 -out_ascii_pssm @OUT@/pssm", ["NP_600001", "gi|600021"])]
+    r += [Case("blastp", f"-query {WORK}/db/pq.fa -subject @IN@ -outfmt {f}", every_p) for f in ("0", "7", "5")]
+    r += [Case("blastn", f"-query {WORK}/db/nq.fa -subject @IN@ -outfmt {f}", every_n) for f in ("0", "7", "5")]
+    r += [Case("tblastn", f"-query {WORK}/db/pq.fa -subject @IN@ -outfmt 0", every_n), Case("blastp", "-query @IN@ -subject @IN@ -outfmt 7", ["NP_600001", "gi|600020"])]
+    r += [Case("blastp", bp + " -outfmt 6", x) for x in (["600001", "", "600002 ", " NP_600003"], ["junk_id"], ["NP_600001", ">x", "MKKLLPTAAAGLLLLAAQPAMA", "gi|600002"], ["pdb|1ABC|A"], ["lcl|x"], ["-5"])]
+    r += [Case(p, "-in @IN@ -infmt fasta", ["NP_600001", "gi|600020"]) for p in ("segmasker", "dustmasker")]
+    r += [Case("makeblastdb", "-in @IN@ -dbtype prot -out @OUT@/x", ["NP_600001", "gi|600020"])]
+    # the default is to look in "nr" or "nt", here or at NCBI, first
+    r += [Case("blastp", bp + " -outfmt 6", ["NP_600001", "gi|600020"], env={}), Case("blastp", bp + " -outfmt 6", ["NP_100003.1", "NP_600001"], env={"NCBI_CONFIG__BLAST__DATA_LOADERS": "blastdb,genbank", "NCBI_CONFIG__BLAST__BLASTDB_PROT_DATA_LOADER": P}),
+          Case("blastp", bp + " -outfmt 6", ["NP_600001"], env={"NCBI_CONFIG__BLAST__DATA_LOADERS": "none"}), Case("blastp", bp + " -outfmt 6", ["NP_600001"], env={"NCBI_CONFIG__BLAST__DATA_LOADERS": "blastdb"})]
+    # windowmasker takes the reader from the configuration
+    for x in every_n, ["# comment", "NM_500001", "", "NM_500002.2"], ["NM_999999.1", "NM_500001"], ["500050"], ["not an id!"]:
+        r.append(Case("windowmasker", "-mk_counts -infmt seqids -sformat ascii -in @IN@ -out @OUT@/counts", x, env={}))
+    r += [Case("windowmasker", "-mk_counts -infmt seqids -sformat obinary -checkdup true -in @IN@ -out @OUT@/counts", every_n, env={}), Case("windowmasker", "-ustat @IN@ -infmt seqids -in @IN@", ["500001"], env={})]
+    ids = "NM_500001.2 NM_500002.2"
+    r += [Case("windowmasker", "-mk_counts -infmt seqids -sformat ascii -in @IN@ -out @OUT@/counts -exclude_ids @IN@", ["NM_500001.2"], env={})]
+    # The readers "id1" and "cache" are not translated: ours has an error message that says so.
+    for k, v in (("GENBANK_LOADER_METHOD", "id2"), ("GENBANK_LOADER_METHOD_BASE", "id2"), ("GENBANK_LOADER_METHOD", "nothing")):
+        r.append(Case("windowmasker", "-mk_counts -infmt seqids -sformat ascii -in @IN@ -out @OUT@/counts", ["NM_500001"], env={k: v}))
+    # over HTTP
+    r += [Case("blastn", bn + " -outfmt 7", every_n, http=True), Case("blastp", bp + " -outfmt 7", every_p, http=True), Case("blastp", bp + " -outfmt 7", ["NP_600013"], http=True)]
+    # trouble
+    trouble = {"dropped": ["drop"], "dropped twice": ["drop"] * 2, "always dropped": ["drop"] * 200, "partial": ["partial"], "later": [None, "drop", None, "partial"],
+               "server": [("error", 4, "server is tired", 0)], "server always": [("error", 4, "server is tired", 0)] * 200, "connection": [("error", 3, "timed out", 0)], "command": [("error", 2, "no", 0)],
+               "unsupported": [("error", 7, "cannot do that", 0)], "invalid": [("error", 8, "strange", 0)], "warning": [("error", 1, "careful", 0)], "obsolete": [("error", 1, "obsolete", 0)]}
+    for name, f in trouble.items():
+        for ids in (["NP_600001"], ["gi|600020", "NP_600002"]):
+            r.append(Case("blastp", bp + " -outfmt 7", ids, fault=nth(*f), name=name))
+    r.append(Case("blastp", bp + " -outfmt 7", ["NP_600001"], fault=lambda n, text: "drop", name="no init"))
+    for k, v in (("GENBANK_ID2_MAX_CHUNKS_REQUEST_SIZE", "1"), ("GENBANK_ID2_MAX_IDS_REQUEST_SIZE", "1"), ("GENBANK_VDB_WGS", "false"), ("GENBANK_SNP_SCALE_LIMIT", "contig"), ("NCBI_LOG_SESSION_ID", "session1"),
+                 ("NCBI_LOG_CLIENT_IP", "127.0.0.9"), ("NCBI_LOG_HIT_ID", "HIT1"), ("GENBANK_ADD_WGS_MASTER", "false")):
+        r.append(Case("blastn", bn + " -outfmt 7", ["ABCD01000005.1", "gi|500020"], env={**GB, k: v}))
+    return r
+
+
+def run(where, c, side, port):
+    out = f"{where}/{side}"
+    os.makedirs(out)
+    with open(where + "/in", "w") as f:
+        f.write("".join(x + "\n" for x in c.ids or []))
+    server = f"HTTP 127.0.0.1:{port} /id2.fcgi" if c.http else f"STANDALONE 127.0.0.1:{port}"
+    env = {**ENV, "ID2_CONN_LOCAL_SERVER_1": server, **c.env}
+    args = [a.replace("@OUT@", out).replace("@IN@", where + "/in") for a in c.args]
+    r = subprocess.run(["/usr/bin/sandbox-exec", "-p", SANDBOX, (OURS if side == "rust" else NCBI if os.path.exists(f"{NCBI}/{c.program}") else RELEASE) + "/" + c.program] + args,
+                       stdin=subprocess.DEVNULL, capture_output=True, env=env, cwd=WORK, timeout=30)
+    for name, data in ("stdout", r.stdout), ("stderr", r.stderr), ("status", str(r.returncode).encode()):
+        with open(f"{out}/{name}", "wb") as f:
+            f.write(data)
+
+
+def normal(name, data, side, port):
+    data = data.replace(RELEASE.encode() + b"/", b"") if RELEASE else data
+    data = data.replace(NCBI.encode() + b"/", b"").replace(b"/%s/" % side.encode(), b"/SIDE/").replace(b":%d" % port, b":PORT")
+    data = re.sub(rb'"[^"\n]*", line \d+: ', b"", data)
+    data = re.sub(rb"(Exception::\w+\)) \S*(?:::\S*)?\(\) - ", rb"\1 - ", data)
+    data = re.sub(rb"0x[0-9a-f]{6,}", b"0x", data)
+    data = re.sub(rb"current time: [^\n]*", b"current time", data)
+    data = re.sub(rb"[0-9A-F]{32}\.\d+", b"HIT", data)
+    data = re.sub(rb"(Program:|Execution |Date|create-date)[^\n]*", rb"\1", data) if name == "x" else data
+    return data
+
+
+def one(i, c):
+    where = f"{WORK}/id2case{i}"
+    subprocess.run(["rm", "-rf", where])
+    os.makedirs(where)
+    bad, logs, ports = [], {}, {}
+    try:
+        for side in "ncbi", "rust":
+            server = id2.Server(list(BLOBS.values()), c.fault)
+            try:
+                run(where, c, side, server.port)
+            finally:
+                server.close()
+            ports[side] = server.port
+            logs[side] = f"{server.connections} connections\n" + "\n".join(server.log) + "\n"
+            with open(f"{where}/{side}/requests", "w") as f:
+                f.write(logs[side])
+    except Exception as e:
+        return f"id2case{i} {c}: {type(e).__name__} ({side}): {str(e)[:200]}"
+    for name in sorted(set(os.listdir(where + "/ncbi")) | set(os.listdir(where + "/rust"))):
+        x = []
+        for side in "ncbi", "rust":
+            p = f"{where}/{side}/{name}"
+            x.append(normal(name, open(p, "rb").read(), side, ports[side]) if os.path.exists(p) else None)
+        if x[0] != x[1]:
+            bad.append(name)
+    return f"id2case{i} {c}: DIFFERENT {' '.join(bad)}" if bad else None
+
+
+if __name__ == "__main__":
+    BLOBS = id2.blobs(WORK)
+    todo = [(i, c) for i, c in enumerate(make_cases()) if FILTER in f"id2case{i} {c}"]
+    with ThreadPoolExecutor(int(os.environ.get("J", "14"))) as pool:
+        bad = [r for r in pool.map(lambda ic: one(*ic), todo) if r]
+    print(*bad, sep="\n")
+    codes, reached = collections.Counter(), 0
+    for i, _ in todo:
+        d = f"{WORK}/id2case{i}/ncbi/"
+        codes[open(d + "status").read() if os.path.exists(d + "status") else "none"] += 1
+        reached += os.path.exists(d + "requests") and open(d + "requests").read().count("\n") > 1
+    print(f"{len(bad)} of {len(todo)} cases are different; NCBI's exit codes {dict(codes)}; {reached} cases with requests")

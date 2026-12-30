@@ -114,6 +114,12 @@ pub trait CDataLoader: Send + Sync {
         Ok(vec![])
     }
 
+    /// `GetOrphanAnnotRecordsNA`: entries with annotations of a sequence that they don't have
+    fn get_orphan_annot_records(&self, idh: &CSeq_id_Handle, sel: Option<&SAnnotSelector>) -> Result<Vec<Arc<CTSE_Info>>, CException> {
+        let _ = (idh, sel);
+        Ok(vec![])
+    }
+
     /// `ResolveConflict`: the best of several entries that have this id
     fn resolve_conflict(&self, id: &CSeq_id_Handle, tse_set: &[Arc<CTSE_Info>]) -> Result<Option<Arc<CTSE_Info>>, CException> {
         let _ = (id, tse_set);

@@ -10,7 +10,7 @@ use crate::algo::blast::api::blast_exception::CBlastException;
 use crate::algo::blast::api::psi_pssm_input::CPsiBlastInputFreqRatios;
 use crate::algo::blast::api::psiblast_aux_priv::CScorematPssmConverter;
 use crate::algo::blast::api::pssm_engine::CPssmEngine;
-use crate::algo::blast::api::version::blast_version_print;
+use crate::algo::blast::api::version::{blast_version_print, version_info_print};
 use crate::algo::blast::blastinput::blast_input::CInputException;
 use crate::algo::blast::blastinput::blast_input_aux::CArgAllowValuesGreaterThanOrEqual;
 use crate::algo::blast::blastinput::cmdline_flags::{kArgDbTitle, kArgGapExtend, kArgGapOpen, kArgMatrixName, kArgWordScoreThreshold};
@@ -385,7 +385,7 @@ impl CMakeProfileDBApp {
             m_StopWatch: CStopWatch::new(EStart::eStart),
         };
         if app.m_UsageReport.is_enabled() {
-            app.m_UsageReport.add_param(EUsageParams::eVersion, &blast_version_print());
+            app.m_UsageReport.add_param(EUsageParams::eVersion, &version_info_print());
             app.m_UsageReport.add_param(EUsageParams::eProgram, "makeprofiledb");
         }
         Ok(app)
@@ -1508,7 +1508,7 @@ impl CNcbiApplication for CMakeProfileDBApp {
 pub fn main() {
     // the application is dropped before the exit: this removes files
     let status = {
-        let mut app = CMakeProfileDBApp::new().expect("the application");
+        let mut app = crate::corelib::ncbiexpt::terminate_on_error(CMakeProfileDBApp::new());
         app_main(&mut app)
     };
     CNcbiOstream::cout().flush();

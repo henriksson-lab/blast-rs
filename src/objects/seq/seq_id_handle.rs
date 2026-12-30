@@ -7,30 +7,94 @@
 //! Handles are sorted by the number in the id, if the original packs it into the handle, those without one last. Ids with
 //! the same number are in the order of the addresses of their entries of the table in the original, which is arbitrary,
 //! and in the order of `compare_ordered` here.
+//!
+//! What can be seen of the table is that GenBank, EMBL and DDBJ ids are in the same part of it (`CSeq_id_GB_Tree`): as long as
+//! there are handles for `gb|AB000001.1`, the handle for `dbj|AB000002.1` is one for `gb|AB000002.1`, since the entry is for all
+//! accessions with this prefix, number of digits and version. This is `s_PackedMap()` here.
 use crate::objects::seqloc::CSeq_id;
 use crate::objects::{CDbtag, CObject_id, CTextseq_id};
+use crate::corelib::string;
 use std::cmp::Ordering;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 
 #[derive(Clone, Debug)]
 pub struct CSeq_id_Handle {
     m_Id: CSeq_id,
     m_Packed: i64,
+    /// Keeps the entry of `CSeq_id_GB_Tree`
+    m_Info: Option<Arc<CSeq_id_Textseq_Info>>,
+}
+
+/// `CSeq_id_Textseq_Info::TKey`: the prefix in upper case, the number of digits and the version
+type TKey = (string, usize, Option<i32>);
+
+/// An entry of `CSeq_id_GB_Tree`, there as long as handles use it
+#[derive(Debug)]
+struct CSeq_id_Textseq_Info {
+    m_Key: TKey,
+    /// Makes an id of the type of the first id of this entry
+    m_Type: fn(CTextseq_id) -> CSeq_id,
+}
+
+/// `CSeq_id_GB_Tree::m_PackedMap`
+fn s_PackedMap() -> MutexGuard<'static, HashMap<TKey, Weak<CSeq_id_Textseq_Info>>> {
+    static MAP: OnceLock<Mutex<HashMap<TKey, Weak<CSeq_id_Textseq_Info>>>> = OnceLock::new();
+    MAP.get_or_init(Mutex::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Drop for CSeq_id_Textseq_Info {
+    /// `x_Unindex`
+    fn drop(&mut self) {
+        let mut map = s_PackedMap();
+        if map.get(&self.m_Key).is_some_and(|info| info.strong_count() == 0) {
+            map.remove(&self.m_Key);
+        }
+    }
+}
+
+/// `CSeq_id_GB_Tree::FindOrCreate`: the id as the handle has it, and the entry
+fn s_find_or_create(id: &CSeq_id) -> Option<(CSeq_id, Arc<CSeq_id_Textseq_Info>)> {
+    let (tid, m_Type): (_, fn(CTextseq_id) -> CSeq_id) = match id {
+        CSeq_id::e_Genbank(tid) => (tid, |x| CSeq_id::e_Genbank(x)),
+        CSeq_id::e_Embl(tid) => (tid, |x| CSeq_id::e_Embl(x)),
+        CSeq_id::e_Ddbj(tid) => (tid, |x| CSeq_id::e_Ddbj(x)),
+        _ => return None,
+    };
+    let (_, prefix_len, acc_digits) = s_parse_acc(tid)?;
+    let m_Key = (tid.accession.as_ref()?[..prefix_len].to_ascii_uppercase(), acc_digits, tid.version);
+    let mut map = s_PackedMap();
+    let info = match map.get(&m_Key).and_then(Weak::upgrade) {
+        Some(info) => info,
+        None => {
+            let info = Arc::new(CSeq_id_Textseq_Info { m_Key: m_Key.clone(), m_Type });
+            map.insert(m_Key, Arc::downgrade(&info));
+            info
+        }
+    };
+    drop(map);
+    Some(((info.m_Type)(tid.clone()), info))
 }
 
 fn s_parse_number(str: &[u8]) -> i64 {
     str.iter().fold(0, |number, c| number * 10 + (c - b'0') as i64)
 }
 
-/// `CSeq_id_Textseq_Info::ParseAcc`, `Pack`; 0 if it can't be packed
+/// `CSeq_id_Textseq_Info::Pack`; 0 if it can't be packed
 fn s_pack_textseq(tid: &CTextseq_id) -> i64 {
-    let Some(acc) = tid.accession.as_ref().filter(|_| tid.name.is_none() && tid.release.is_none()) else { return 0 };
+    s_parse_acc(tid).map_or(0, |x| x.0)
+}
+
+/// `CSeq_id_Textseq_Info::ParseAcc`, `Pack`: the number, the length of the prefix and the number of digits
+fn s_parse_acc(tid: &CTextseq_id) -> Option<(i64, usize, usize)> {
+    let acc = tid.accession.as_ref().filter(|_| tid.name.is_none() && tid.release.is_none())?;
     let len = acc.len();
     let mut prefix_len = acc.iter().rposition(|c| !c.is_ascii_digit()).map_or(0, |i| i + 1);
-    let Some(most_significant) = acc[prefix_len..].iter().position(|c| *c != b'0').map(|i| i + prefix_len) else { return 0 };
+    let most_significant = acc[prefix_len..].iter().position(|c| *c != b'0').map(|i| i + prefix_len)?;
     let mut acc_digits = len - prefix_len;
     let real_digits = len - most_significant;
     if !(2..=12).contains(&acc_digits) || real_digits > 9 || acc_digits * 2 < prefix_len || prefix_len > 4 {
-        return 0;
+        return None;
     }
     if acc_digits > 6 && real_digits < acc_digits {
         acc_digits = real_digits.max(6);
@@ -38,9 +102,9 @@ fn s_pack_textseq(tid: &CTextseq_id) -> i64 {
     }
     const kMaxPrefixLen: usize = 7;
     if prefix_len > kMaxPrefixLen {
-        return 0;
+        return None;
     }
-    s_parse_number(&acc[prefix_len..])
+    Some((s_parse_number(&acc[prefix_len..]), prefix_len, acc_digits))
 }
 
 /// `CSeq_id_General_Str_Info::Parse`, `Pack`, `CSeq_id_General_Id_Info::Pack`
@@ -92,7 +156,10 @@ impl CSeq_id_Handle {
             CSeq_id::e_General(dbtag) => s_pack_general(dbtag),
             _ => id.get_textseq_id().map_or(0, s_pack_textseq),
         };
-        CSeq_id_Handle { m_Id: id.clone(), m_Packed }
+        match s_find_or_create(id) {
+            Some((m_Id, info)) => CSeq_id_Handle { m_Id, m_Packed, m_Info: Some(info) },
+            None => CSeq_id_Handle { m_Id: id.clone(), m_Packed, m_Info: None },
+        }
     }
 
     pub fn get_seq_id(&self) -> &CSeq_id {

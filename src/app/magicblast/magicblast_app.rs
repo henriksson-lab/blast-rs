@@ -94,7 +94,7 @@ fn s_initialize_subject(db_args: &CBlastDatabaseArgs, opts_hndl: &Arc<CBlastOpti
 
 impl CMagicBlastApp {
     fn new() -> Result<Self, CException> {
-        let mut app = CMagicBlastApp { m_CmdLineArgs: None, m_UsageReport: CBlastUsageReport::new()?, m_StopWatch: Instant::now() };
+        let mut app = CMagicBlastApp { m_CmdLineArgs: None, m_UsageReport: CBlastUsageReport::new_of_package(kVersion.as_bytes())?, m_StopWatch: Instant::now() };
         if app.m_UsageReport.is_enabled() {
             app.m_UsageReport.add_param(EUsageParams::eVersion, kVersion);
         }
@@ -289,7 +289,7 @@ impl CNcbiApplication for CMagicBlastApp {
 pub fn main() {
     // the application is dropped before the exit
     let status = {
-        let mut app = CMagicBlastApp::new().expect("the application");
+        let mut app = crate::corelib::ncbiexpt::terminate_on_error(CMagicBlastApp::new());
         app_main(&mut app)
     };
     std::process::exit(status);

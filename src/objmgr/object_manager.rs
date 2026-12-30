@@ -1,6 +1,7 @@
 //! objmgr/object_manager: the registry of data loaders.
 use super::data_loader::CDataLoader;
 use super::objmgr_exception::CObjMgrException;
+use crate::corelib::ncbidiag::{eDiag_Warning, err_post_x};
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::string;
 use crate::{NCBI_THROW, STR};
@@ -8,6 +9,8 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 pub type TPriority = i32;
+
+const NCBI_ERRCODE_ObjMgr_Main: i32 = 1201;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EIsDefault {
@@ -59,7 +62,11 @@ impl CObjectManager {
         if let Some(ds) = loaders.get(name) {
             return Ok((ds.loader.clone(), false));
         }
-        let loader = create()?;
+        let loader = create().inspect_err(|e| {
+            if e.is_a("CObjMgrException") {
+                err_post_x(NCBI_ERRCODE_ObjMgr_Main, 4, eDiag_Warning, &STR!("CObjectManager::RegisterDataLoader: ", e.get_msg()));
+            }
+        })?;
         let priority = if priority == Self::kPriority_Default { Self::kPriority_Loader } else { priority };
         loaders.insert(name.clone(), SDataSource { loader: loader.clone(), priority, is_default: is_default == eDefault });
         Ok((loader, true))

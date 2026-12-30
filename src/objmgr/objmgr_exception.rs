@@ -44,6 +44,13 @@ impl CSeqVectorException {
     pub const eOutOfRange: i32 = 2;
 }
 
+/// Blob state exceptions, used by GenBank loader. The state itself is not kept: only a handle for a sequence that wasn't
+/// found has it in the original, and nothing in BLAST asks for that.
+pub struct CBlobStateException;
+impl CBlobStateException {
+    pub const eBlobStateError: i32 = 0;
+}
+
 /// Data loader exceptions, used by GenBank loader.
 pub struct CLoaderException;
 impl CLoaderException {

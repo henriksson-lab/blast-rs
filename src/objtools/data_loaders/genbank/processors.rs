@@ -1,0 +1,339 @@
+//! objtools/data_loaders/genbank/processors: makes entries, or parts of them, of the data that a reader gets.
+//!
+//! Left out: the formats of the ID1 server and those of the cache on disk, writers, statistics and output for debugging.
+//! Not supported: the binary tables of variations (satellite 26, subsatellite 1), which have an error of their own. They are
+//! loaded only when a search asks for features of the subtype `variation`, and none in BLAST does. Unknown members are skipped
+//! in binary data only, the format that servers send.
+use super::blob_id::*;
+use super::request_result::*;
+use super::wgsmaster::CWGSMasterSupport;
+use crate::corelib::ncbidiag::{eDiag_Info, err_post_x};
+use crate::corelib::ncbiexpt::CException;
+use crate::corelib::ncbistr::NStr;
+use crate::corelib::string;
+use crate::objects::id2::CID2_Reply_Data;
+use crate::objects::seq_id_handle::CSeq_id_Handle;
+use crate::objects::seqsplit::{CID2S_Chunk, CID2S_Split_Info};
+use crate::objects::{CDbtag, CObject_id, CSeqFeatData, CSeqFeatData_ESubtype, CSeq_entry, CSeq_id};
+use crate::objmgr::objmgr_exception::CLoaderException;
+use crate::objmgr::split_parser::CSplitParser;
+use crate::objmgr::tse_chunk_info::{CTSE_Chunk_Info, SAnnotTypeSelector};
+use crate::serial::CSerialObject;
+use crate::serial::objistrasn::CObjectIStreamAsn;
+use crate::serial::objistrasnb::{CObjectIStreamAsnBinary, eFNP_Default};
+use crate::serial::objistrxml::CObjectIStreamXml;
+use crate::util::compress::streambuf::CCompressionStreambuf;
+use crate::util::range::TSeqRange;
+use crate::util::compress::zlib::{CZipDecompressor, decompress_buffer};
+use crate::{NCBI_THROW, STR};
+use std::collections::BTreeSet;
+use std::io::Read;
+use std::sync::Arc;
+
+/// `NCBI_ERRCODE_X` of `Objtools_Rd_Process`
+const NCBI_ERRCODE_Objtools_Rd_Process: i32 = 1414;
+
+/// `blob_id<<'/'<<chunk_id`
+fn s_chunk_name(blob_id: &CBlob_id, chunk_id: TChunkId) -> string {
+    STR!(blob_id.to_string(), "/", chunk_id.to_string())
+}
+
+fn s_can_be_wgs_blob(blob_id: &CBlob_id) -> bool {
+    !CProcessor_ExtAnnot::is_ext_annot(blob_id)
+}
+
+pub struct CProcessor_ID2;
+
+impl CProcessor_ID2 {
+    pub fn process_data(
+        result: &CReaderRequestResult, blob_id: &CBlob_id, blob_state: TBlobState, chunk_id: TChunkId, data: &CID2_Reply_Data, split_version: i32,
+        skel: Option<&CID2_Reply_Data>,
+    ) -> Result<(), CException> {
+        let blob = CLoadLockBlob::with_chunk(result, blob_id, chunk_id)?;
+        if blob.is_loaded_chunk() {
+            let msg = STR!("CProcessor_ID2: double load of ", s_chunk_name(blob_id, chunk_id));
+            if chunk_id >= 0 {
+                err_post_x(NCBI_ERRCODE_Objtools_Rd_Process, 4, eDiag_Info, &msg);
+                return Ok(());
+            }
+            NCBI_THROW!(CLoaderException, eLoaderFailed, msg);
+        }
+
+        let is_main = chunk_id == kMain_ChunkId || chunk_id == kDelayedMain_ChunkId;
+        match data.get_data_type() {
+            CID2_Reply_Data::eData_type_seq_entry => {
+                // plain seq-entry
+                if split_version != 0 || skel.is_some() {
+                    NCBI_THROW!(CLoaderException, eLoaderFailed, "CProcessor_ID2: plain Seq-entry with extra ID2S-Split-Info");
+                }
+                if !is_main {
+                    NCBI_THROW!(CLoaderException, eLoaderFailed, "CProcessor_ID2: plain Seq-entry in chunk reply");
+                }
+                let entry: CSeq_entry = Self::x_read_data(data)?;
+
+                result.set_loaded_blob_state(blob_id, blob_state);
+                let mut setter = CLoadLockSetter::new(&blob)?;
+                if !setter.is_loaded() {
+                    setter.set_seq_entry(entry)?;
+                    if s_can_be_wgs_blob(blob_id) && result.m_Loader.get_add_wgs_master_descr() {
+                        CWGSMasterSupport::add_wgs_master(setter.get_tse())?;
+                    }
+                    setter.set_loaded()?;
+                }
+            }
+            CID2_Reply_Data::eData_type_id2s_split_info => {
+                // split info
+                if !is_main {
+                    NCBI_THROW!(CLoaderException, eLoaderFailed, "CProcessor_ID2: plain ID2S-Split-Info in non-main reply");
+                }
+                let mut split_info: CID2S_Split_Info = Self::x_read_data(data)?;
+
+                if split_info.skeleton.is_none() {
+                    // update skeleton field
+                    let Some(skel) = skel else { NCBI_THROW!(CLoaderException, eLoaderFailed, "CProcessor_ID2: ID2S-Split-Info without skeleton Seq-entry") };
+                    split_info.skeleton = Some(Self::x_read_data::<CSeq_entry>(skel)?.into());
+                }
+
+                result.set_loaded_blob_state(blob_id, blob_state);
+                let mut setter = CLoadLockSetter::new(&blob)?;
+                if !setter.is_loaded() {
+                    setter.get_split_info()?.set_split_version(split_version);
+                    CSplitParser::attach(setter.get_tse(), split_info)?;
+                    if s_can_be_wgs_blob(blob_id) && result.m_Loader.get_add_wgs_master_descr() {
+                        CWGSMasterSupport::add_wgs_master(setter.get_tse())?;
+                    }
+                    setter.set_loaded()?;
+                }
+            }
+            CID2_Reply_Data::eData_type_id2s_chunk => {
+                if is_main {
+                    NCBI_THROW!(CLoaderException, eLoaderFailed, "CProcessor_ID2: ID2S-Chunk in main reply");
+                }
+                let mut setter = CLoadLockSetter::new(&blob)?;
+                if setter.is_loaded() {
+                    return Ok(());
+                }
+                let chunk: CID2S_Chunk = Self::x_read_data(data)?;
+                CSplitParser::load(setter.get_tse_chunk_info().unwrap(), chunk)?;
+                setter.set_loaded()?;
+            }
+            type_ => NCBI_THROW!(CLoaderException, eLoaderFailed, STR!("CProcessor_ID2: invalid data type: ", type_.to_string())),
+        }
+        Ok(())
+    }
+
+    /// `x_FixDataFormat`: data type, format and compression
+    fn x_fix_data_format(data: &CID2_Reply_Data) -> (i32, i32, i32) {
+        // TEMP: TODO: remove this
+        if data.get_data_format() == CID2_Reply_Data::eData_format_xml && data.get_data_compression() == CID2_Reply_Data::eData_compression_gzip {
+            // FIX old/wrong split fields
+            let type_ = data.get_data_type();
+            let type_ = if type_ > CID2_Reply_Data::eData_type_seq_entry { type_ + 1 } else { type_ };
+            return (type_, CID2_Reply_Data::eData_format_asn_binary, CID2_Reply_Data::eData_compression_nlmzip);
+        }
+        (data.get_data_type(), data.get_data_format(), data.get_data_compression())
+    }
+
+    /// `x_ReadData`, `x_OpenDataStream`. The caller has the type of the object from that of the data.
+    fn x_read_data<T: CSerialObject>(data: &CID2_Reply_Data) -> Result<T, CException> {
+        let (type_, format, compression) = Self::x_fix_data_format(data);
+        if ![CID2_Reply_Data::eData_format_asn_binary, CID2_Reply_Data::eData_format_asn_text, CID2_Reply_Data::eData_format_xml].contains(&format) {
+            NCBI_THROW!(CLoaderException, eLoaderFailed, "CId2Reader::x_ReadData(): unknown data format");
+        }
+        let bytes = data.data.concat();
+        // with whether the stream fails after them
+        let (bytes, bad) = match compression {
+            CID2_Reply_Data::eData_compression_none => (bytes, false),
+            CID2_Reply_Data::eData_compression_nlmzip => s_nlm_zip_read(bytes),
+            CID2_Reply_Data::eData_compression_gzip => s_unzip(&bytes),
+            _ => NCBI_THROW!(CLoaderException, eLoaderFailed, "CId2Reader::x_ReadData(): unknown data compression"),
+        };
+        let (expected, name) = match type_ {
+            CID2_Reply_Data::eData_type_seq_entry => ("Seq-entry", "Seq-entry"),
+            CID2_Reply_Data::eData_type_id2s_split_info => ("ID2S-Split-Info", "ID2S-Split-Info"),
+            CID2_Reply_Data::eData_type_id2s_chunk => ("ID2S-Chunk", "ID2S-Chunk"),
+            _ => NCBI_THROW!(CLoaderException, eLoaderFailed, "CId2Reader::x_ReadData(): unknown data type"),
+        };
+        if T::NAME != expected {
+            NCBI_THROW!(CLoaderException, eLoaderFailed, STR!("CId2Reader::x_ReadData(): unexpected ", name));
+        }
+        match format {
+            CID2_Reply_Data::eData_format_asn_text => {
+                let mut in_ = CObjectIStreamAsn::new(&bytes, eFNP_Default);
+                if bad {
+                    in_.set_bad();
+                }
+                in_.read()
+            }
+            CID2_Reply_Data::eData_format_xml => {
+                let mut in_ = CObjectIStreamXml::new(&bytes, eFNP_Default);
+                if bad {
+                    in_.set_bad();
+                }
+                in_.read()
+            }
+            _ => {
+                let mut in_ = CObjectIStreamAsnBinary::new(&bytes, eFNP_Default);
+                if bad {
+                    in_.set_bad();
+                }
+                in_.set_skip_unknown();
+                in_.read()
+            }
+        }
+    }
+}
+
+/// `CCompressionIStream` with a `CZipStreamDecompressor`: the data, and whether there was an error after them
+fn s_unzip(data: &[u8]) -> (Vec<u8>, bool) {
+    let mut stream = CCompressionStreambuf::new(data, Box::new(CZipDecompressor::without_file_header()));
+    let mut ret = vec![];
+    let mut buf = [0; 16384];
+    loop {
+        match stream.read(&mut buf) {
+            Ok(0) => return (ret, false),
+            Ok(n) => ret.extend(&buf[..n]),
+            Err(_) => return (ret, true),
+        }
+    }
+}
+
+/// `CNlmZipReader`: "ZIP" with a zero byte, and blocks that have their compressed and full sizes. Other data is taken as it is.
+/// Gives the data, and whether there was an error after them.
+fn s_nlm_zip_read(data: Vec<u8>) -> (Vec<u8>, bool) {
+    const kMax_UncomprSize: usize = 1024 * 1024;
+    const kMax_ComprSize: usize = 1024 * 1024;
+    let Some(mut rest) = data.strip_prefix(b"ZIP\0") else { return (data, false) };
+    let mut ret = vec![];
+    while !rest.is_empty() {
+        let Some((header, next)) = rest.split_at_checked(8) else { return (ret, true) };
+        let size = |x: &[u8]| u32::from_be_bytes(x.try_into().unwrap()) as usize;
+        let (compr_size, uncompr_size) = (size(&header[..4]), size(&header[4..]));
+        if compr_size > kMax_ComprSize || uncompr_size > kMax_UncomprSize {
+            return (ret, true);
+        }
+        let Some((block, next)) = next.split_at_checked(compr_size) else { return (ret, true) };
+        let Some(block) = decompress_buffer(block, uncompr_size) else { return (ret, true) };
+        ret.extend(block);
+        rest = next;
+    }
+    (ret, false)
+}
+
+pub struct CProcessor_ExtAnnot;
+
+impl CProcessor_ExtAnnot {
+    pub const eSat_ANNOT_CDD: TSat = 10;
+    pub const eSat_ANNOT: TSat = 26;
+    pub const eSat_VDB_WGS_MIN: TSat = 1000;
+    pub const eSat_VDB_WGS_MAX: TSat = 1999;
+
+    pub const eSubSat_SNP: TSubSat = 1 << 0;
+    pub const eSubSat_SNP_graph: TSubSat = 1 << 2;
+    pub const eSubSat_CDD: TSubSat = 1 << 3;
+    pub const eSubSat_MGC: TSubSat = 1 << 4;
+    pub const eSubSat_HPRD: TSubSat = 1 << 5;
+    pub const eSubSat_STS: TSubSat = 1 << 6;
+    pub const eSubSat_tRNA: TSubSat = 1 << 7;
+    pub const eSubSat_microRNA: TSubSat = 1 << 8;
+    pub const eSubSat_Exon: TSubSat = 1 << 9;
+
+    pub fn is_ext_annot(blob_id: &CBlob_id) -> bool {
+        match blob_id.get_sub_sat() {
+            Self::eSubSat_SNP
+            | Self::eSubSat_SNP_graph
+            | Self::eSubSat_MGC
+            | Self::eSubSat_HPRD
+            | Self::eSubSat_tRNA
+            | Self::eSubSat_STS
+            | Self::eSubSat_microRNA
+            | Self::eSubSat_Exon => blob_id.get_sat() == Self::eSat_ANNOT,
+            Self::eSubSat_CDD => blob_id.get_sat() == Self::eSat_ANNOT_CDD,
+            _ => false,
+        }
+    }
+
+    pub fn process(result: &CReaderRequestResult, blob_id: &CBlob_id, chunk_id: TChunkId) -> Result<(), CException> {
+        if !Self::is_ext_annot(blob_id) || chunk_id != kMain_ChunkId {
+            NCBI_THROW!(CLoaderException, eLoaderFailed, STR!("CProcessor_ExtAnnot: bad blob ", s_chunk_name(blob_id, chunk_id)));
+        }
+        let blob = CLoadLockBlob::with_chunk(result, blob_id, chunk_id)?;
+        let mut setter = CLoadLockSetter::new(&blob)?;
+        if setter.is_loaded() {
+            NCBI_THROW!(CLoaderException, eLoaderFailed, STR!("CProcessor_ExtAnnot: double load of ", s_chunk_name(blob_id, chunk_id)));
+        }
+
+        // create special external annotations blob
+        use CSeqFeatData as D;
+        use SAnnotTypeSelector::{FeatSubtype, Other};
+        let feat = |x: CSeqFeatData_ESubtype| FeatSubtype(x as i32);
+        let (name, types, db_name): (&str, Vec<SAnnotTypeSelector>, &str) = match blob_id.get_sub_sat() {
+            Self::eSubSat_SNP => ("SNP", vec![feat(D::eSubtype_variation)], "Annot:SNP"),
+            Self::eSubSat_SNP_graph => ("SNP", vec![Other], "Annot:SNP graph"),
+            Self::eSubSat_CDD => ("CDD", vec![feat(D::eSubtype_region), feat(D::eSubtype_site)], "Annot:CDD"),
+            Self::eSubSat_MGC => ("MGC", vec![feat(D::eSubtype_misc_difference)], "Annot:MGC"),
+            Self::eSubSat_HPRD => ("HPRD", vec![feat(D::eSubtype_site)], "Annot:HPRD"),
+            Self::eSubSat_STS => ("STS", vec![feat(D::eSubtype_STS)], "Annot:STS"),
+            Self::eSubSat_tRNA => ("tRNA", vec![feat(D::eSubtype_tRNA)], "Annot:tRNA"),
+            Self::eSubSat_microRNA => ("other", vec![feat(D::eSubtype_ncRNA), feat(D::eSubtype_otherRNA)], "Annot:microRNA"),
+            _ => ("Exon", vec![feat(D::eSubtype_exon)], "Annot:Exon"),
+        };
+        let name = Some(name.as_bytes().to_vec());
+        setter.get_tse().set_name(name.clone());
+
+        let gi = blob_id.get_sat_key() as u32 as i64;
+        let gih = CSeq_id_Handle::get_handle(&CSeq_id::e_Gi(gi));
+        let tag = CObject_id::from_id8(gi);
+        let seh = CSeq_id_Handle::get_handle(&CSeq_id::e_General(CDbtag { db: db_name.into(), tag }.into()));
+
+        let mut chunk = CTSE_Chunk_Info::new(kDelayedMain_ChunkId);
+        for type_ in types {
+            chunk.x_add_annot_type(&name, type_, &[(gih.clone(), TSeqRange::get_whole())]);
+        }
+        chunk.x_add_bioseq_place(0);
+        chunk.x_add_bioseq_id(seh);
+        setter.get_split_info()?.add_chunk(Arc::new(chunk))?;
+        debug_assert!(setter.get_split_info()?.x_needs_delayed_main_chunk());
+
+        setter.set_loaded()
+    }
+}
+
+/// `CSeq_annot::ExtractZoomLevel(full_name, 0, 0)`: if the name has a zoom level
+pub(super) fn s_extract_zoom_level(full_name: &[u8]) -> bool {
+    let Some(pos) = full_name.windows(2).position(|x| x == b"@@") else { return false };
+    let level = &full_name[pos + 2..];
+    level == b"*" || NStr::string_to_int(level, 0, 10).is_ok()
+}
+
+pub struct CProcessor_AnnotInfo;
+
+impl CProcessor_AnnotInfo {
+    pub fn load_blob(result: &CReaderRequestResult, info: &CBlob_Info) -> Result<(), CException> {
+        let blob_id = info.get_blob_id();
+        let blob = CLoadLockBlob::new(result, blob_id);
+        let mut setter = CLoadLockSetter::new(&blob)?;
+        if setter.is_loaded() {
+            NCBI_THROW!(CLoaderException, eLoaderFailed, STR!("CProcessor_AnnotInfo: double load of ", blob_id.to_string()));
+        }
+        // create special external annotations blob
+        let mut chunk = CTSE_Chunk_Info::new(kDelayedMain_ChunkId);
+        let mut names = BTreeSet::new();
+        for annot_info in info.get_annot_info().iter().flat_map(|x| &x.m_AnnotInfo) {
+            // here, unlike in `CSplitParser`, an empty name is one too
+            if let Some(name) = &annot_info.name
+                && !s_extract_zoom_level(name)
+            {
+                names.insert(name.clone());
+            }
+            CSplitParser::x_attach_annot(&mut chunk, annot_info, annot_info.name.clone());
+        }
+        if names.len() == 1 {
+            setter.get_tse().set_name(names.pop_first());
+        }
+        setter.get_split_info()?.add_chunk(Arc::new(chunk))?;
+        debug_assert!(setter.get_split_info()?.x_needs_delayed_main_chunk());
+
+        setter.set_loaded()
+    }
+}

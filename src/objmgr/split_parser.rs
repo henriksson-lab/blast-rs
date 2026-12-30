@@ -67,7 +67,7 @@ impl CSplitParser {
             match content {
                 e_not_set => {}
                 e_Seq_descr(place) => s_for_each_place(&place.bioseqs, &place.bioseq_sets, |x| ret.x_add_desc_info(place.type_mask, x))?,
-                e_Seq_annot(annot) => Self::x_attach_annot(&mut ret, annot),
+                e_Seq_annot(annot) => Self::x_attach_annot(&mut ret, annot, annot.name.clone().filter(|x| !x.is_empty())),
                 e_Seq_annot_place(place) => s_for_each_place(&place.bioseqs, &place.bioseq_sets, |x| ret.x_add_annot_place(x))?,
                 e_Seq_data(data) => {
                     let mut loc = vec![];
@@ -100,8 +100,7 @@ impl CSplitParser {
         }
     }
 
-    fn x_attach_annot(chunk: &mut CTSE_Chunk_Info, annot: &CID2S_Seq_annot_Info) {
-        let name: CAnnotName = annot.name.clone().filter(|x| !x.is_empty());
+    pub fn x_attach_annot(chunk: &mut CTSE_Chunk_Info, annot: &CID2S_Seq_annot_Info, name: CAnnotName) {
         let mut loc = vec![];
         if let Some(seq_loc) = &annot.seq_loc {
             Self::x_parse_location(&mut loc, seq_loc);

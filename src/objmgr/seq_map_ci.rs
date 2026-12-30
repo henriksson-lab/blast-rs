@@ -401,7 +401,7 @@ impl CSeqMap_CI {
             m_SeqMap: seq_map,
         };
         if push.m_LevelRangeEnd < push.m_LevelRangePos {
-            NCBI_THROW!(CSeqMapException, eDataError, "Sequence position overflow");
+            NCBI_THROW!(CSeqMapException, eDataError = "eSeqDataError", "Sequence position overflow");
         }
         let find_offset = if !minus_strand { pos } else { length.wrapping_sub(1).wrapping_sub(pos) };
         let seq_map = &push.m_SeqMap;

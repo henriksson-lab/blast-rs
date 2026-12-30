@@ -4,7 +4,7 @@ use crate::algo::blast::api::sseqloc::{CBlastQueryVector, CBlastSearchQuery, SSe
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::string;
 use crate::objects::*;
-use crate::objmgr::scope::CScope;
+use crate::objmgr::scope::{CBioseq_Handle, CScope};
 use crate::objmgr::bioseq_handle::EVectorCoding;
 use crate::objmgr::util::seq_loc_util as sequence;
 use crate::objtools::readers::reader_exception::CObjReaderParseException;
@@ -324,8 +324,9 @@ impl CBlastBioseqMaker {
         CBlastBioseqMaker { m_scope: scope }
     }
 
-    /// Creates a Bioseq from a SeqId with or without sequence data
-    pub fn create_bioseq_from_id(&self, id: &CSeq_id, retrieve_seq_data: bool) -> Result<CBioseq, CException> {
+    /// Creates a Bioseq from a SeqId with or without sequence data. With the data the original returns the object of the
+    /// data source itself, this is told by the handle.
+    pub fn create_bioseq_from_id(&self, id: &CSeq_id, retrieve_seq_data: bool) -> Result<(CBioseq, Option<CBioseq_Handle>), CException> {
         // N.B.: this call fetches the Bioseq into the scope from its data sources (should be BLAST DB first, then
         // Genbank)
         let len = sequence::get_length_id(id, Some(&self.m_scope))?;
@@ -334,13 +335,14 @@ impl CBlastBioseqMaker {
             NCBI_THROW!(CInputException, eSeqIdNotFound, STR!("Sequence ID not found: '", id.as_fasta_string(), "'"));
         };
         if retrieve_seq_data {
-            return Ok(bh.get_complete_bioseq()?.clone());
+            let retval = bh.get_complete_bioseq()?.clone();
+            return Ok((retval, Some(bh)));
         }
         let mut retval = CBioseq { id: vec![id.clone()], ..Default::default() };
         retval.inst.repr = CSeq_inst::eRepr_raw;
         retval.inst.mol = if bh.is_protein() { CSeq_inst::eMol_aa } else { CSeq_inst::eMol_dna };
         retval.inst.length = Some(len);
-        Ok(retval)
+        Ok((retval, None))
     }
 
     /// Check molecule type of a Bioseq

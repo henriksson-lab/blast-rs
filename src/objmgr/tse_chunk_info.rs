@@ -328,7 +328,7 @@ impl CTSE_Chunk_Info {
             NCBI_THROW!(CSeqMapException, eNullPointer, "null object pointer");
         };
         if literal.length != length {
-            NCBI_THROW!(CSeqMapException, eDataError, "Invalid segment size");
+            NCBI_THROW!(CSeqMapException, eDataError = "eSeqDataError", "Invalid segment size");
         }
         match &literal.seq_data {
             // the pieces are never removed

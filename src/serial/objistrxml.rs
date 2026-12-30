@@ -56,6 +56,7 @@ pub struct CObjectIStreamXml<'a> {
     m_fix_method: EFixNonPrint,
     m_stack: Vec<TFrame>,
     m_enforced_std_xml: bool,
+    m_bad: bool,
     m_tag_state: ETagState,
     m_last_tag: string,
     m_rejected_tag: string,
@@ -133,6 +134,7 @@ impl<'a> CObjectIStreamXml<'a> {
             m_fix_method: how,
             m_stack: Vec::new(),
             m_enforced_std_xml: false,
+            m_bad: false,
             m_tag_state: eTagOutside,
             m_last_tag: string::new(),
             m_rejected_tag: string::new(),
@@ -171,12 +173,13 @@ impl<'a> CObjectIStreamXml<'a> {
     /// `in >> object`
     pub fn read<T: CSerialObject>(&mut self) -> R<T> {
         let r = self.x_read();
-        let depth = self.m_stack.len();
-        self.m_stack.clear();
-        r.map_err(|e| {
-            // `HandleEOF`: at the start of the object the exception goes on as it is.
-            if e.is_a("CEofException") && depth > 2 { self.throw_error(CSerialException::eEOF, "end of file".into()) } else { e }
-        })
+        let notags: Vec<bool> = self.m_stack.drain(..).rev().map(|x| x.notag).collect();
+        r.map_err(|e| e.frame(frames::eFrameNamed(T::NAME)).end_of_frames(0, Some(&notags), |code, msg| self.throw_error(code, lossy(&msg).into())))
+    }
+
+    /// The stream that the data are from failed at their end.
+    pub fn set_bad(&mut self) {
+        self.m_bad = true;
     }
 
     fn x_read<T: CSerialObject>(&mut self) -> R<T> {
@@ -213,7 +216,7 @@ impl<'a> CObjectIStreamXml<'a> {
 
     #[cold]
     fn eof(&self) -> CException {
-        CException::new(file!(), line!(), "CEofException", 0, b"end of file".to_vec())
+        frames::end_of_buffer(self.m_bad)
     }
 
     #[inline]

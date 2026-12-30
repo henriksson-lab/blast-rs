@@ -246,7 +246,7 @@ impl<TRequest: CSerialObject, TReply: CSerialObject> CRPCClient<TRequest, TReply
                 self.x_fill_conn_net_info(&net_info)?;
                 let flags = fHTTP_AutoReconnect | fHTTP_NoAutoRetry;
                 self.m_Stream =
-                    Some(CConn_IOStream::new_http(None, net_info.0, kContentTypeHeader, Some(sx_parse_header), self.m_RetryCtx.cast(), flags, timeout)?);
+                    Some(CConn_IOStream::new_http(None, net_info.0, kContentTypeHeader, Some(sx_parse_header), None, self.m_RetryCtx.cast(), flags, timeout)?);
                 return Ok(());
             }
             let service = cstring(self.m_Service.as_bytes());

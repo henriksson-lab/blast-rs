@@ -258,7 +258,7 @@ impl CSeqMap {
                 }
                 CSeq_ext::e_Map(_) => {
                     if seq_length == kInvalidSeqPos {
-                        NCBI_THROW!(CSeqMapException, eDataError, "CSeq_inst.ext.map with unset CSeq_inst.length");
+                        NCBI_THROW!(CSeqMapException, eDataError = "eSeqDataError", "CSeq_inst.ext.map with unset CSeq_inst.length");
                     }
                     ret.x_add_gap(seq_length, false, ERefObject::Null);
                 }
@@ -273,7 +273,7 @@ impl CSeqMap {
             ret.x_add_gap(seq_length, false, ERefObject::Null);
         } else if inst.repr == CSeq_inst::eRepr_map {
             if seq_length == kInvalidSeqPos {
-                NCBI_THROW!(CSeqMapException, eDataError, "CSeq_inst.repr map with unset CSeq_inst.length");
+                NCBI_THROW!(CSeqMapException, eDataError = "eSeqDataError", "CSeq_inst.repr map with unset CSeq_inst.length");
             }
             ret.x_add_gap(seq_length, false, ERefObject::Null);
         } else if inst.repr != CSeq_inst::eRepr_not_set && is_set_length && seq_length != 0 {
@@ -281,10 +281,10 @@ impl CSeqMap {
             ret.x_add_gap(seq_length, false, ERefObject::Null);
         } else {
             if inst.repr != CSeq_inst::eRepr_not_set {
-                NCBI_THROW!(CSeqMapException, eDataError, "CSeq_inst.repr of sequence without data should be not_set");
+                NCBI_THROW!(CSeqMapException, eDataError = "eSeqDataError", "CSeq_inst.repr of sequence without data should be not_set");
             }
             if is_set_length && seq_length != 0 {
-                NCBI_THROW!(CSeqMapException, eDataError, "CSeq_inst.length of sequence without data should be 0");
+                NCBI_THROW!(CSeqMapException, eDataError = "eSeqDataError", "CSeq_inst.length of sequence without data should be 0");
             }
             ret.x_add_gap(0, false, ERefObject::Null);
         }
@@ -299,7 +299,7 @@ impl CSeqMap {
             length = self.m_SeqLength.load(Relaxed);
         }
         let Some(mut index) = self.x_find_segment(pos, None)? else {
-            NCBI_THROW!(CSeqMapException, eDataError, "SeqMap segment crosses split chunk boundary");
+            NCBI_THROW!(CSeqMapException, eDataError = "eSeqDataError", "SeqMap segment crosses split chunk boundary");
         };
         while length != 0 {
             if index > self.x_get_last_end_segment_index() {
@@ -310,10 +310,10 @@ impl CSeqMap {
             let seg = &mut self.m_Segments[index];
             let seg_length = seg.m_Length.load(Relaxed);
             if seg.m_Position.load(Relaxed) != pos || seg_length > length {
-                NCBI_THROW!(CSeqMapException, eDataError, "SeqMap segment crosses split chunk boundary");
+                NCBI_THROW!(CSeqMapException, eDataError = "eSeqDataError", "SeqMap segment crosses split chunk boundary");
             }
             if seg.m_SegType != eSeqGap {
-                NCBI_THROW!(CSeqMapException, eDataError, "split chunk covers bad SeqMap segment");
+                NCBI_THROW!(CSeqMapException, eDataError = "eSeqDataError", "split chunk covers bad SeqMap segment");
             }
             if seg_length > 0 {
                 seg.m_SegType = eSeqData;
@@ -401,7 +401,7 @@ impl CSeqMap {
                 length = self.x_get_bioseq(seg, scope)?.x_get_info().get_bioseq_length()?;
             }
             if length == kInvalidSeqPos {
-                NCBI_THROW!(CSeqMapException, eDataError, "Invalid sequence length");
+                NCBI_THROW!(CSeqMapException, eDataError = "eSeqDataError", "Invalid sequence length");
             }
             seg.m_Length.store(length, Release);
         }
@@ -432,7 +432,7 @@ impl CSeqMap {
     fn x_next_position(&self, resolved: usize, seg_pos: TSeqPos, scope: Option<&CScope>) -> Result<TSeqPos, CException> {
         let resolved_pos = seg_pos.wrapping_add(self.x_get_segment_length(resolved, scope)?);
         if resolved_pos < seg_pos || resolved_pos == kInvalidSeqPos {
-            NCBI_THROW!(CSeqMapException, eDataError, "Sequence position overflow");
+            NCBI_THROW!(CSeqMapException, eDataError = "eSeqDataError", "Sequence position overflow");
         }
         Ok(resolved_pos)
     }
@@ -737,8 +737,8 @@ impl CSeqMap {
                     self.x_add_loc(it)?;
                 }
             }
-            CSeq_loc::e_Bond(_) => NCBI_THROW!(CSeqMapException, eDataError, "e_Bond is not allowed as a reference type"),
-            CSeq_loc::e_Feat(_) => NCBI_THROW!(CSeqMapException, eDataError, "e_Feat is not allowed as a reference type"),
+            CSeq_loc::e_Bond(_) => NCBI_THROW!(CSeqMapException, eDataError = "eSeqDataError", "e_Bond is not allowed as a reference type"),
+            CSeq_loc::e_Feat(_) => NCBI_THROW!(CSeqMapException, eDataError = "eSeqDataError", "e_Feat is not allowed as a reference type"),
         }
         Ok(())
     }
@@ -747,7 +747,7 @@ impl CSeqMap {
         match seq {
             CDelta_seq::e_Loc(loc) => self.x_add_loc(loc)?,
             CDelta_seq::e_Literal(literal) => self.x_add_literal(literal),
-            CDelta_seq::e_not_set => NCBI_THROW!(CSeqMapException, eDataError, "Can not add empty Delta-seq"),
+            CDelta_seq::e_not_set => NCBI_THROW!(CSeqMapException, eDataError = "eSeqDataError", "Can not add empty Delta-seq"),
         }
         Ok(())
     }

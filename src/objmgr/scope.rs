@@ -16,7 +16,7 @@ use super::seq_id_sort::CSortedSeq_ids;
 use super::seq_map::*;
 pub use super::tse_info::CTSE_Info;
 use super::tse_info::{collect_bioseqs, s_check_ids};
-use crate::NCBI_THROW;
+use crate::{NCBI_THROW, STR};
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::ncbiobj::deref;
 use crate::corelib::string;
@@ -26,7 +26,7 @@ use crate::objects::seqloc::seq_loc::{CSeq_loc_CI, eEmpty_Skip, eOrder_Positiona
 use crate::objects::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::{Arc, RwLock, RwLockReadGuard};
+use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard};
 
 /// The sequences of a data source by their ids
 #[derive(Default, Clone)]
@@ -47,6 +47,20 @@ fn x_resolved(info: &CBioseq_Info) -> bool {
 /// For lookups in the data source itself, which does not know what the scope has resolved
 fn x_any(_: &CBioseq_Info) -> bool {
     true
+}
+
+impl Drop for SIndex {
+    fn drop(&mut self) {
+        if self.m_TSE_BySeqId.is_empty() {
+            return;
+        }
+        self.m_Bioseqs = SIdIndex::default();
+        self.m_TSE_Bioseqs.clear();
+        let mut tses: Vec<Arc<CTSE_Info>> = std::mem::take(&mut self.m_TSE_BySeqId).values().cloned().collect();
+        tses.sort_by_key(|tse| tse.get_load_index());
+        tses.dedup_by(|a, b| Arc::ptr_eq(a, b));
+        tses.iter().for_each(x_unlock_tse);
+    }
 }
 
 impl SIndex {
@@ -104,11 +118,13 @@ struct CDataSource_ScopeInfo {
     /// `IsConst()`: for entries added as const objects
     m_IsConst: bool,
     m_Index: RwLock<SIndex>,
+    /// The part of `CDataSource::m_InfoMap` that is for sequences of other data sources that were added as they are, by address
+    m_InfoMap: Mutex<HashMap<usize, (Arc<CBioseq_Info>, usize)>>,
 }
 
 impl CDataSource_ScopeInfo {
     fn new(loader: Option<Arc<dyn CDataLoader>>) -> Self {
-        CDataSource_ScopeInfo { m_Loader: loader, m_IsConst: false, m_Index: RwLock::default() }
+        CDataSource_ScopeInfo { m_Loader: loader, m_IsConst: false, m_Index: RwLock::default(), m_InfoMap: Mutex::default() }
     }
 
     fn can_be_edited(&self) -> bool {
@@ -158,7 +174,12 @@ impl CDataSource_ScopeInfo {
         let Some(loader) = &self.m_Loader else { return Ok(None) };
         // Try to load the sequence from the data source
         let mut locks = vec![];
-        for tse in loader.get_records(idh)? {
+        let records = match loader.get_records(idh) {
+            // `CScope_Impl::x_FindBioseqInfo`
+            Err(exc) if exc.is_a("CBlobStateException") => return Ok(None),
+            records => records?,
+        };
+        for tse in records {
             match tse {
                 SLoadedTSE::Entry { entry, chunks } => drop(self.add_tse(&entry, chunks)?),
                 SLoadedTSE::Tse(tse) => locks.push(tse),
@@ -265,15 +286,40 @@ impl CDataSource_ScopeInfo {
         Ok(info.m_BioseqAnnotRef_Info.get_or_init(|| tses).clone())
     }
 
+    /// `CDataSource::x_Map` of a sequence. The original tells the addresses of the information about it, here they are those
+    /// of the entries it was added with.
+    fn x_map(&self, object: &Arc<CBioseq_Info>, entry: &Arc<CSeq_entry>) -> Result<(), CException> {
+        let obj = Arc::as_ptr(object) as usize;
+        let mut map = self.m_InfoMap.lock().unwrap_or_else(|e| e.into_inner());
+        let info = Arc::as_ptr(entry) as usize;
+        if let Some((_, was)) = map.get(&obj) {
+            NCBI_THROW!(CObjMgrException, eOtherError, STR!("CDataSource::x_Map(): object already mapped: N4ncbi7objects7CBioseqE obj: ", format!("{obj:#x}"),
+                " N4ncbi7objects12CBioseq_InfoE info: ", format!("{info:#x}"), " was: ", format!("{was:#x}")));
+        }
+        map.insert(obj, (object.clone(), info));
+        Ok(())
+    }
+
     fn x_add_static_tse(&self, tse: &Arc<CTSE_Info>) {
         if self.m_Loader.is_none() && tse.has_annot() {
             self.m_Index.write().unwrap_or_else(|e| e.into_inner()).annot_tses.push(tse.clone());
         }
     }
 
-    /// `x_AddTSEOrphanAnnots` for all entries that were added, except `tse`
-    fn get_tse_set_with_orphan_annots(&self, ids: &[CSeq_id_Handle], tse: Option<&Arc<CTSE_Info>>, ret: &mut TTSE_LockMatchSet) -> Result<(), CException> {
-        let annot_tses = self.m_Index.read().unwrap_or_else(|e| e.into_inner()).annot_tses.clone();
+    /// `x_AddTSEOrphanAnnots` for all entries of the loader or that were added, except `tse`
+    fn get_tse_set_with_orphan_annots(
+        &self, ids: &[CSeq_id_Handle], tse: Option<&Arc<CTSE_Info>>, sel: Option<&SAnnotSelector>, ret: &mut TTSE_LockMatchSet,
+    ) -> Result<(), CException> {
+        let mut annot_tses = self.m_Index.read().unwrap_or_else(|e| e.into_inner()).annot_tses.clone();
+        if let Some(loader) = &self.m_Loader {
+            for id in ids {
+                for it in loader.get_orphan_annot_records(id, sel)? {
+                    if !annot_tses.iter().any(|x| Arc::ptr_eq(x, &it)) {
+                        annot_tses.push(it);
+                    }
+                }
+            }
+        }
         for it in &annot_tses {
             // not orphan if it has the sequence
             if tse.is_some_and(|tse| Arc::ptr_eq(tse, it)) || ids.iter().any(|id| it.contains_matching_bioseq(id.get_seq_id())) {
@@ -335,7 +381,7 @@ impl CPriorityTree {
                 // private -> copy DS content
                 None => {
                     let index = ds.m_Index.read().unwrap_or_else(|e| e.into_inner()).clone();
-                    Arc::new(CDataSource_ScopeInfo { m_Loader: None, m_IsConst: ds.m_IsConst, m_Index: RwLock::new(index) })
+                    Arc::new(CDataSource_ScopeInfo { m_Loader: None, m_IsConst: ds.m_IsConst, m_Index: RwLock::new(index), m_InfoMap: Mutex::new(ds.m_InfoMap.lock().unwrap_or_else(|e| e.into_inner()).clone()) })
                 }
             }),
         };
@@ -466,6 +512,12 @@ impl CScope {
     pub fn add_top_level_seq_entry(&self, top_entry: &Arc<CSeq_entry>, priority: TPriority) -> Result<Vec<CBioseq_Handle>, CException> {
         let infos = self.x_get_static_ds(priority, false).add_tse(top_entry, vec![])?;
         Ok(infos.into_iter().map(|info| CBioseq_Handle::new(None, self.clone(), info)).collect())
+    }
+
+    /// `AddTopLevelSeqEntry` of an entry that was made with the complete `CBioseq` of `object`. Here it has a copy.
+    pub fn add_top_level_seq_entry_of(&self, top_entry: &Arc<CSeq_entry>, object: &CBioseq_Handle, priority: TPriority) -> Result<Vec<CBioseq_Handle>, CException> {
+        self.x_get_static_ds(priority, false).x_map(object.x_get_info_arc(), top_entry)?;
+        self.add_top_level_seq_entry(top_entry, priority)
     }
 
     /// `x_GetBioseq_Lock(bioseq, eMissing_Null)`: looks for the object, not for its ids
@@ -677,7 +729,7 @@ impl CScope {
             own.push((ds, is_own));
         }
         for (ds, is_own) in own {
-            ds.get_tse_set_with_orphan_annots(&ids, is_own.then_some(tse), &mut lock)?;
+            ds.get_tse_set_with_orphan_annots(&ids, is_own.then_some(tse), sel, &mut lock)?;
         }
         Ok(Self::x_sort_unique(lock))
     }
@@ -690,7 +742,7 @@ impl CScope {
         let mut lock = vec![];
         let srcs = self.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner());
         for ds in srcs.leaves() {
-            ds.get_tse_set_with_orphan_annots(std::slice::from_ref(idh), None, &mut lock)?;
+            ds.get_tse_set_with_orphan_annots(std::slice::from_ref(idh), None, sel, &mut lock)?;
         }
         Ok(Self::x_sort_unique(lock))
     }

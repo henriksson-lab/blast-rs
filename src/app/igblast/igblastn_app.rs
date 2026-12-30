@@ -2,7 +2,7 @@
 //!
 //! The worker threads search batches of queries, and one thread prints the results in order; here this is the main
 //! thread. Each worker has its own `CIgBlastnAppArgs`, while in the original they share one behind a mutex.
-//! Not translated: the search at NCBI (`-remote`) and queries from SRA (`-sra`), which give an error.
+//! Not translated: queries from SRA (`-sra`), which give an error.
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
 use super::igblast_types::*;
 use crate::algo::blast::api::blast_options_handle::CBlastOptionsHandle;
@@ -609,7 +609,7 @@ impl CNcbiApplication for CIgBlastnApp {
 pub fn main() {
     // the application is dropped before the exit
     let status = {
-        let mut app = CIgBlastnApp { m_CmdLineArgs: None, m_UsageReport: CBlastUsageReport::new().expect("the usage report") };
+        let mut app = CIgBlastnApp { m_CmdLineArgs: None, m_UsageReport: crate::corelib::ncbiexpt::terminate_on_error(CBlastUsageReport::new_of_package(&igblast_version_print())) };
         app_main(&mut app)
     };
     std::process::exit(status);

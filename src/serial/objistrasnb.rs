@@ -1,4 +1,5 @@
 //! serial/objistrasnb: reading of binary ASN.1 (BER with NCBI's automatic tagging).
+use super::frames::*;
 use super::*;
 use crate::corelib::ncbidiag::{eDiag_Error, eDiag_Warning, err_post_x};
 use crate::corelib::ncbistr::NStr;
@@ -115,13 +116,21 @@ pub struct CObjectIStreamAsnBinary<'a> {
     /// End of the innermost element with a definite length, 0 if its length is indefinite.
     m_current_data_limit: usize,
     m_data_limits: Vec<usize>,
+    /// `SetSkipUnknownMembers()`, `SetSkipUnknownVariants()`
+    m_skip_unknown: bool,
+    m_bad: bool,
 }
 
 type R<T> = Result<T, CException>;
 
 impl<'a> CObjectIStreamAsnBinary<'a> {
     pub fn new(buffer: &'a [u8], how: EFixNonPrint) -> Self {
-        CObjectIStreamAsnBinary { m_input: buffer, m_pos: 0, m_fix_method: how, m_current_data_limit: 0, m_data_limits: Vec::with_capacity(16) }
+        CObjectIStreamAsnBinary { m_input: buffer, m_pos: 0, m_fix_method: how, m_current_data_limit: 0, m_data_limits: Vec::with_capacity(16), m_skip_unknown: false, m_bad: false }
+    }
+
+    /// `SetSkipUnknownMembers(eSerialSkipUnknown_Yes)`, `SetSkipUnknownVariants(eSerialSkipUnknown_Yes)`
+    pub fn set_skip_unknown(&mut self) {
+        self.m_skip_unknown = true;
     }
 
     /// `GetStreamPos()`
@@ -135,14 +144,20 @@ impl<'a> CObjectIStreamAsnBinary<'a> {
 
     /// `in >> object`
     pub fn read<T: CSerialObject>(&mut self) -> R<T> {
-        T::read_object(self)
+        // ReadFileHeader: there must be something
+        self.peek().and_then(|_| T::read_object(self)).map_err(|e| e.frame(eFrameNamed(T::NAME)).end_of_frames(0, None, |code, msg| self.throw_error(code, String::from_utf8_lossy(&msg).into())))
+    }
+
+    /// The stream that the data are from failed at their end.
+    pub fn set_bad(&mut self) {
+        self.m_bad = true;
     }
 
     #[inline]
     fn peek(&self) -> R<u8> {
         match self.m_input.get(self.m_pos) {
             Some(&b) => Ok(b),
-            None => Err(self.throw_error(CSerialException::eEOF, "unexpected end of data".into())),
+            None => Err(end_of_buffer(self.m_bad)),
         }
     }
 
@@ -155,7 +170,8 @@ impl<'a> CObjectIStreamAsnBinary<'a> {
 
     fn read_bytes(&mut self, count: usize) -> R<&'a [u8]> {
         if count > self.m_input.len() - self.m_pos {
-            return Err(self.throw_error(CSerialException::eEOF, "unexpected end of data".into()));
+            self.m_pos = self.m_input.len();
+            return Err(end_of_buffer(self.m_bad));
         }
         let b = &self.m_input[self.m_pos..self.m_pos + count];
         self.m_pos += count;
@@ -294,6 +310,34 @@ impl<'a> CObjectIStreamAsnBinary<'a> {
         Ok(())
     }
 
+    /// `PeekAnyTagFirstByte()`, whether the tag is constructed
+    fn read_any_tag(&mut self) -> R<bool> {
+        let first = self.read_byte()?;
+        if first & 0x1f == eLongTag {
+            while self.read_byte()? & 0x80 != 0 {}
+        }
+        Ok(first & eConstructed != 0)
+    }
+
+    fn skip_any_content(&mut self) -> R<()> {
+        let mut depth = 0;
+        loop {
+            if depth != 0 && !self.have_more_elements()? {
+                self.expect_end_of_content()?;
+                depth -= 1;
+            } else if self.read_any_tag()? && self.peek()? == eIndefiniteLengthByte {
+                self.expect_indefinite_length()?;
+                depth += 1;
+            } else {
+                let length = self.read_length()?;
+                self.read_bytes(length)?;
+            }
+            if depth == 0 {
+                return Ok(());
+            }
+        }
+    }
+
     fn unexpected_member<T>(&self, tag: usize, names: &[&'static str]) -> R<T> {
         let mut message = format!("unexpected member: [{tag}], should be one of: ");
         for (i, n) in names.iter().enumerate() {
@@ -382,6 +426,11 @@ impl CObjectIStream for CObjectIStreamAsnBinary<'_> {
         let tag = self.read_context_tag()?;
         self.expect_indefinite_length()?;
         if tag < pos || tag >= names.len() {
+            if self.m_skip_unknown {
+                self.skip_any_content()?;
+                self.expect_end_of_content()?;
+                return self.begin_class_member(names, _items, pos);
+            }
             return self.unexpected_member(tag, names);
         }
         Ok(Some(tag))
@@ -399,6 +448,11 @@ impl CObjectIStream for CObjectIStreamAsnBinary<'_> {
         let tag = self.read_context_tag()?;
         self.expect_indefinite_length()?;
         if tag >= names.len() {
+            if self.m_skip_unknown {
+                // no variant will be set
+                self.skip_any_content()?;
+                return Ok(usize::MAX);
+            }
             return self.unexpected_member(tag, names);
         }
         Ok(tag)

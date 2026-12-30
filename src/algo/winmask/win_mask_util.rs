@@ -193,6 +193,7 @@ impl CInputBioseq_CI {
     /// `operator++`
     pub fn next(&mut self) -> Result<(), CException> {
         let scope = CScope::new();
+        self.m_Scope = Some(scope.clone());
         scope.add_defaults(CObjectManager::kPriority_Default);
         self.m_CurrentBioseq = None;
 
@@ -219,7 +220,6 @@ impl CInputBioseq_CI {
                 break;
             }
         }
-        self.m_Scope = Some(scope);
         Ok(())
     }
 

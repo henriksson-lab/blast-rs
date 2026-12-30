@@ -77,6 +77,10 @@ impl CDiagContext {
         format!("{:016X}{:016X}", hi, tid | us).into_bytes()
     }
 
+    pub fn get_default_client_ip() -> string {
+        g_get_config_string("Log", "Client_Ip", "NCBI_LOG_CLIENT_IP", "")
+    }
+
     /// The session id of the environment, or empty
     pub fn get_default_session_id() -> string {
         static m_DefaultSessionId: Mutex<string> = Mutex::new(string::new());
@@ -163,6 +167,11 @@ impl CRequestContext {
             return session_ids.to_vec();
         }
         session_ids.split(|c| b", ".contains(c)).rfind(|s| !s.is_empty() && *s != b"UNK_SESSION").unwrap_or(b"").to_vec()
+    }
+
+    /// `IsSetSessionID`: if there is one already, or one in the environment
+    pub fn is_set_session_id() -> bool {
+        s_Context.with_borrow(|ctx| !ctx.m_SessionID.is_empty()) || !CDiagContext::get_default_session_id().is_empty()
     }
 
     pub fn get_session_id() -> string {

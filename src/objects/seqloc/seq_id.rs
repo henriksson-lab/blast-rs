@@ -1378,6 +1378,16 @@ impl CSeq_id {
         }
     }
 
+    /// `const_cast<CTextseq_id*>(GetTextseq_Id())`
+    pub fn set_textseq_id(&mut self) -> Option<&mut CTextseq_id> {
+        match self {
+            CSeq_id::e_Genbank(t) | CSeq_id::e_Embl(t) | CSeq_id::e_Ddbj(t) | CSeq_id::e_Pir(t) | CSeq_id::e_Swissprot(t)
+            | CSeq_id::e_Other(t) | CSeq_id::e_Prf(t) | CSeq_id::e_Tpg(t) | CSeq_id::e_Tpe(t) | CSeq_id::e_Tpd(t)
+            | CSeq_id::e_Gpipe(t) | CSeq_id::e_Named_annot_track(t) => Some(t),
+            _ => None,
+        }
+    }
+
     pub fn is_local(&self) -> bool {
         matches!(self, CSeq_id::e_Local(_))
     }

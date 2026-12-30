@@ -239,6 +239,7 @@ fn s_diag_handler(mess: SDiagMessage) {
 pub enum ECollectAction {
     ePrint,
     ePrintCapped,
+    eDiscard,
 }
 
 #[derive(Clone, Copy)]
@@ -286,7 +287,7 @@ impl Drop for CDiagCollectGuard {
         }
         if last {
             for mess in m_DiagCollection.take() {
-                if mess.m_Severity >= guard.m_CollectSev {
+                if self.m_Action != ECollectAction::eDiscard && mess.m_Severity >= guard.m_CollectSev {
                     get_diag_handler().post(&mess);
                 }
             }
@@ -338,6 +339,21 @@ pub fn log_post(sev: EDiagSev, msg: &[u8]) {
 /// `LOG_POST_X(subcode, sev << msg)`
 pub fn log_post_x(code: i32, subcode: i32, sev: EDiagSev, msg: &[u8]) {
     s_post(sev, true, (code, subcode), string::new(), msg, ("", 0));
+}
+
+/// `LOG_POST_X(subcode, sev << msg << ex)`: a message for each exception, the oldest first, and one with the text and the newest
+/// exception that has the main text.
+pub fn log_post_exception_x(code: i32, subcode: i32, sev: EDiagSev, msg: &[u8], ex: &CException) {
+    let mut pile = vec![ex];
+    while let Some(prev) = &pile[pile.len() - 1].m_predecessor {
+        pile.push(prev);
+    }
+    let main = pile.iter().find(|e| e.m_main_text).or(pile.last()).unwrap();
+    let type_ = |e: &CException| format!("{}::{}", e.class, e.get_err_code_string());
+    for e in pile.iter().rev() {
+        s_post(sev.min(eDiag_Error), true, (e.m_err_code, 0), type_(e).into_bytes(), &e.get_text(), (e.m_file, e.m_line));
+    }
+    s_post(sev, true, (code, subcode), string::new(), &[msg, format!("({}) ", type_(main)).as_bytes(), &main.get_text()].concat(), ("", 0));
 }
 
 /// `NCBI_REPORT_EXCEPTION_X(subcode, title, ex)`: a message for each exception, the oldest first, and one with the

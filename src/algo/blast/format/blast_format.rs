@@ -1742,7 +1742,8 @@ impl CBlastFormat {
         }
         let num_seqs: i32 = self.m_DbInfo.iter().fold(0, |sum, i| sum.wrapping_add(i.number_seqs));
         if self.m_IsBl2Seq {
-            report.add_param(eBl2seq, "true");
+            // "true" in the original, which C++ takes for a bool
+            report.add_param(eBl2seq, &true);
             if self.m_IsDbScan {
                 report.add_param(eNumSubjects, &num_seqs);
                 report.add_param(eSubjectsLength, &self.get_db_total_length());

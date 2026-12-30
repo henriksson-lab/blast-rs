@@ -3,7 +3,7 @@
 //! `process_as_tis` is only an option of the original's internal build (`NCBI_TI`), so ids are always read as GIs.
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
 use crate::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParams};
-use crate::algo::blast::api::version::blast_version_print;
+use crate::algo::blast::api::version::{blast_version_print, version_info_print};
 use crate::algo::blast::blastinput::blast_input::CInputException;
 use crate::algo::blast::blastinput::blast_input_aux::CArgAllowValuesGreaterThanOrEqual;
 use crate::algo::blast::blastinput::cmdline_flags::{kArgDb, kArgDbTitle, kArgDbType, kArgGiList, kArgSeqIdList, kArgTaxIdListFile};
@@ -91,7 +91,7 @@ impl CBlastDBAliasApp {
     fn new() -> Result<Self, CException> {
         let mut app = CBlastDBAliasApp { m_UsageReport: CBlastUsageReport::new()?, m_StopWatch: CStopWatch::new(EStart::eStart) };
         if app.m_UsageReport.is_enabled() {
-            app.m_UsageReport.add_param(EUsageParams::eVersion, &blast_version_print());
+            app.m_UsageReport.add_param(EUsageParams::eVersion, &version_info_print());
             app.m_UsageReport.add_param(EUsageParams::eProgram, "blastdb_aliastool");
         }
         Ok(app)
@@ -488,7 +488,7 @@ impl CNcbiApplication for CBlastDBAliasApp {
 pub fn main() {
     // the application is dropped before the exit
     let status = {
-        let mut app = CBlastDBAliasApp::new().expect("the application");
+        let mut app = crate::corelib::ncbiexpt::terminate_on_error(CBlastDBAliasApp::new());
         app_main(&mut app)
     };
     CNcbiOstream::cout().flush();

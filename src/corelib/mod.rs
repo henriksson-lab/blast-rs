@@ -2,6 +2,7 @@
 pub mod ncbi_bswap;
 pub mod ncbi_config;
 pub mod ncbi_param;
+pub mod ncbi_url;
 pub mod ncbiapp;
 pub mod ncbireg;
 pub mod ncbiargs;

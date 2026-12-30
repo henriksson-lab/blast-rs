@@ -2,7 +2,7 @@
 //!
 //! The index is made when features are first searched. Annotations and features are known by their numbers, which are in the
 //! order of registration in the original (`CBioObjectId`). Left out: annotations other than features (alignments and graphs
-//! are skipped, as nothing here searches for them), names of whole entries, editing. Features in tables (Seq-table) and references to annotations of a region (`locs`) are not supported: a search
+//! are skipped, as nothing here searches for them), editing. Features in tables (Seq-table) and references to annotations of a region (`locs`) are not supported: a search
 //! in an entry that has them is an error.
 use super::annot_type_index::CAnnotType_Index;
 use super::bioseq_base_info::EBaseObject;
@@ -31,7 +31,7 @@ use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::{Bound, Range};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicUsize, Ordering::*};
-use std::sync::{Arc, OnceLock, RwLock, RwLockReadGuard, Weak};
+use std::sync::{Arc, Mutex, OnceLock, RwLock, RwLockReadGuard, Weak};
 
 /// `CBioseq_Handle::EBioseqStateFlags`
 pub type TBlobState = i32;
@@ -74,7 +74,7 @@ pub struct CSeq_annot_Info {
 
 impl CSeq_annot_Info {
     /// `x_UpdateName`
-    fn x_get_name(annot: &CSeq_annot) -> Result<CAnnotName, CException> {
+    fn x_get_name(annot: &CSeq_annot, tse: &CTSE_Info) -> Result<CAnnotName, CException> {
         let mut zoom_level = -1;
         let mut name: CAnnotName = None;
         for id in annot.id.iter().flatten() {
@@ -102,6 +102,8 @@ impl CSeq_annot_Info {
                 _ => {}
             }
         }
+        // the name of the whole entry replaces its own
+        let name = tse.get_name().or(name);
         Ok(name.map(|name| if zoom_level >= 0 { STR!(name, "@@", zoom_level.to_string()) } else { name }))
     }
 }
@@ -265,6 +267,7 @@ pub struct CTSE_Info {
     m_AnnotIndex: RwLock<SAnnotIndex>,
 
     m_Blob: Option<SBlob>,
+    m_Name: Mutex<CAnnotName>,
     m_BlobState: AtomicI32,
     m_BlobVersion: AtomicI32,
     m_Split: OnceLock<Box<CTSE_Split_Info>>,
@@ -396,6 +399,7 @@ impl CTSE_Info {
             m_LoadIndex: s_LoadIndex.fetch_add(1, Relaxed),
             m_AnnotIndex: RwLock::default(),
             m_Blob,
+            m_Name: Mutex::default(),
             m_BlobState: AtomicI32::new(0),
             m_BlobVersion: AtomicI32::new(-1),
             m_Split: OnceLock::new(),
@@ -422,6 +426,11 @@ impl CTSE_Info {
         Self::x_new(None, Some(SBlob { m_BlobId, m_DataLoader }))
     }
 
+    /// The loader of an entry of a data source
+    pub(super) fn x_get_data_loader(&self) -> Option<Arc<dyn CDataLoader>> {
+        self.m_Blob.as_ref()?.m_DataLoader.upgrade()
+    }
+
     /// `SetSeq_entry` of an entry of a data source
     pub fn set_seq_entry(&self, entry: Arc<CSeq_entry>) -> Result<(), CException> {
         let mut m_Bioseqs = vec![];
@@ -442,7 +451,7 @@ impl CTSE_Info {
     }
 
     /// The sequence or set that is the whole entry
-    pub(super) fn x_get_base_object(&self) -> Option<EBaseObject> {
+    pub(crate) fn x_get_base_object(&self) -> Option<EBaseObject> {
         match self.m_Root.get()?.m_Entry {
             ERoot::Seq(seq) => Some(EBaseObject::Seq(seq)),
             ERoot::Entry(entry) => match unsafe { &*entry } {
@@ -455,6 +464,15 @@ impl CTSE_Info {
 
     pub fn get_blob_id(&self) -> Option<&TBlobId> {
         self.m_Blob.as_ref().map(|x| &x.m_BlobId)
+    }
+
+    /// The name of all annotations in the entry, if it has one
+    pub fn get_name(&self) -> CAnnotName {
+        self.m_Name.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn set_name(&self, name: CAnnotName) {
+        *self.m_Name.lock().unwrap_or_else(|e| e.into_inner()) = name;
     }
 
     pub fn get_blob_state(&self) -> i32 {
@@ -533,7 +551,7 @@ impl CTSE_Info {
     }
 
     /// `GetBioseqsIds`, also of those that are not loaded
-    pub(super) fn get_bioseqs_ids(&self) -> Vec<CSeq_id_Handle> {
+    pub(crate) fn get_bioseqs_ids(&self) -> Vec<CSeq_id_Handle> {
         let mut ids: Vec<CSeq_id_Handle> = self.x_root_bioseqs().flat_map(|seq| &seq.id).map(CSeq_id_Handle::get_handle).collect();
         if let Some(split) = self.x_get_split_info() {
             ids.extend(split.get_bioseqs_ids());
@@ -614,7 +632,7 @@ impl CTSE_Info {
     }
 
     /// `FindMatchingBioseq`
-    pub(super) fn find_matching_bioseq(&self, id: &CSeq_id) -> Result<Option<&CBioseq>, CException> {
+    pub(crate) fn find_matching_bioseq(&self, id: &CSeq_id) -> Result<Option<&CBioseq>, CException> {
         let Some(split) = self.x_get_split_info() else { return Ok(self.x_find_matching_bioseq(id)) };
         let handle = CSeq_id_Handle::get_handle(id);
         if let Some(seq) = self.find_bioseq(&handle)? {
@@ -729,7 +747,7 @@ impl CTSE_Info {
     }
 
     fn x_index_annot(&self, ret: &mut SAnnotIndex, annot: &CSeq_annot, m_XrefTSE: usize, master: &Option<Arc<CMasterSeqSegments>>) -> Result<(), CException> {
-        ret.m_Annots.push(CSeq_annot_Info { m_Object: annot, m_Name: CSeq_annot_Info::x_get_name(annot)?, m_XrefTSE });
+        ret.m_Annots.push(CSeq_annot_Info { m_Object: annot, m_Name: CSeq_annot_Info::x_get_name(annot, self)?, m_XrefTSE });
         match &annot.data {
             CSeq_annot_C_Data::e_Ftable(ftable) => ret.x_init_feat_keys(ftable, master, &self.x_get_description())?,
             CSeq_annot_C_Data::e_Seq_table(_) => {

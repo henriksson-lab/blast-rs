@@ -3,6 +3,7 @@
 //! Left out: skipping of unknown members (off unless asked for), type aliases and attribute lists, which
 //! only types made from XML specifications have.
 use super::objistrasnb::{EFixNonPrint, eFNP_Allow, good_visible_char, replace_visible_char};
+use super::frames::*;
 use super::*;
 use crate::corelib::ncbistr::NStr;
 
@@ -16,7 +17,7 @@ pub struct CObjectIStreamAsn<'a> {
     m_fix_method: EFixNonPrint,
     m_block_start: bool,
     /// Past the file header: the end of the data is an error in the object.
-    m_in_object: bool,
+    m_bad: bool,
 }
 
 fn first_id_char(c: u8) -> bool {
@@ -29,7 +30,7 @@ fn id_char(c: u8) -> bool {
 
 impl<'a> CObjectIStreamAsn<'a> {
     pub fn new(buffer: &'a [u8], how: EFixNonPrint) -> Self {
-        CObjectIStreamAsn { m_input: buffer, m_pos: 0, m_line: 1, m_fix_method: how, m_block_start: false, m_in_object: false }
+        CObjectIStreamAsn { m_input: buffer, m_pos: 0, m_line: 1, m_fix_method: how, m_block_start: false, m_bad: false }
     }
 
     /// `GetStreamPos()`
@@ -43,16 +44,23 @@ impl<'a> CObjectIStreamAsn<'a> {
 
     /// `in >> object`
     pub fn read<T: CSerialObject>(&mut self) -> R<T> {
-        self.skip_file_header(T::NAME)?;
+        self.skip_file_header(T::NAME).map_err(|e| self.end_of_frames::<T>(e))?;
         self.read_no_file_header()
     }
 
     /// `Read(object, eNoFileHeader)`
     pub fn read_no_file_header<T: CSerialObject>(&mut self) -> R<T> {
-        self.m_in_object = true;
-        let r = T::read_object(self);
-        self.m_in_object = false;
-        r
+        T::read_object(self).map_err(|e| self.end_of_frames::<T>(e))
+    }
+
+    #[cold]
+    fn end_of_frames<T: CSerialObject>(&self, e: CException) -> CException {
+        e.frame(eFrameNamed(T::NAME)).end_of_frames(0, None, |code, msg| self.throw_error(code, String::from_utf8_lossy(&msg).into()))
+    }
+
+    /// The stream that the data are from failed at their end.
+    pub fn set_bad(&mut self) {
+        self.m_bad = true;
     }
 
     fn skip_file_header(&mut self, tname: &str) -> R<()> {
@@ -86,11 +94,7 @@ impl<'a> CObjectIStreamAsn<'a> {
 
     #[cold]
     fn eof(&self) -> CException {
-        // `HandleEOF`
-        if self.m_in_object {
-            return self.throw_error(CSerialException::eEOF, "end of file".into());
-        }
-        CException::new(file!(), line!(), "CEofException", 0, b"end of file".to_vec())
+        end_of_buffer(self.m_bad)
     }
 
     #[inline]

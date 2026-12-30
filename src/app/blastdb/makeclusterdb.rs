@@ -6,7 +6,7 @@
 //! left behind can differ: the sequence before has the taxids of the second cluster also there, as its header is a shared object.
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
 use crate::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParams};
-use crate::algo::blast::api::version::blast_version_print;
+use crate::algo::blast::api::version::{blast_version_print, version_info_print};
 use crate::algo::blast::blastinput::cmdline_flags::{kArgDb, kArgDbTitle, kArgDbType};
 use crate::app::blast::blast_app_util::catch_all;
 use crate::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
@@ -341,7 +341,7 @@ impl CMakeClusterDBApp {
             m_StopWatch: CStopWatch::new(EStart::eStart),
         };
         if app.m_UsageReport.is_enabled() {
-            app.m_UsageReport.add_param(EUsageParams::eVersion, &blast_version_print());
+            app.m_UsageReport.add_param(EUsageParams::eVersion, &version_info_print());
             app.m_UsageReport.add_param(EUsageParams::eProgram, "makeclusterdb");
         }
         Ok(app)
@@ -519,7 +519,7 @@ impl CNcbiApplication for CMakeClusterDBApp {
 pub fn main() {
     // the application is dropped before the exit
     let status = {
-        let mut app = CMakeClusterDBApp::new().expect("the application");
+        let mut app = crate::corelib::ncbiexpt::terminate_on_error(CMakeClusterDBApp::new());
         app_main(&mut app)
     };
     CNcbiOstream::cout().flush();

@@ -3,7 +3,7 @@
 //! The help doesn't have the formats %n, %d and %b, which only the original's debug version names; they work, as there.
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
 use crate::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParams};
-use crate::algo::blast::api::version::blast_version_print;
+use crate::algo::blast::api::version::{blast_version_print, version_info_print};
 use crate::algo::blast::blastinput::blast_input::CInputException;
 use crate::algo::blast::blastinput::blast_input_aux::{CArgAllowValuesGreaterThanOrEqual, parse_sequence_range_open_end};
 use crate::algo::blast::blastinput::cmdline_flags::{kArgDb, kArgDbType, kArgNoTaxIdExpansion, kArgOutput, kArgTaxIdList, kArgTaxIdListFile};
@@ -222,7 +222,7 @@ impl CBlastDBCmdApp {
             m_StopWatch: CStopWatch::new(EStart::eStart),
         };
         if app.m_UsageReport.is_enabled() {
-            app.m_UsageReport.add_param(EUsageParams::eVersion, &blast_version_print());
+            app.m_UsageReport.add_param(EUsageParams::eVersion, &version_info_print());
             app.m_UsageReport.add_param(EUsageParams::eProgram, "blastdbcmd");
         }
         Ok(app)
@@ -934,7 +934,7 @@ impl CNcbiApplication for CBlastDBCmdApp {
 pub fn main() {
     // the application is dropped before the exit, and the database with it
     let status = {
-        let mut app = CBlastDBCmdApp::new().expect("the application");
+        let mut app = crate::corelib::ncbiexpt::terminate_on_error(CBlastDBCmdApp::new());
         app_main(&mut app)
     };
     CNcbiOstream::cout().flush();

@@ -8,6 +8,11 @@ pub fn blast_version_print() -> string {
     STR!(kBlastMajorVersion.to_string(), ".", kBlastMinorVersion.to_string(), ".", kBlastPatchVersion.to_string(), "+")
 }
 
+/// `CVersionInfo::Print()` of the version, without the '+' that `CBlastVersion::Print()` adds
+pub fn version_info_print() -> string {
+    STR!(kBlastMajorVersion.to_string(), ".", kBlastMinorVersion.to_string(), ".", kBlastPatchVersion.to_string())
+}
+
 /// Class to keep track of the various BLAST references
 pub struct CReference;
 

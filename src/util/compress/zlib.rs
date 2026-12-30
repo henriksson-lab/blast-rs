@@ -115,6 +115,11 @@ impl Default for CZipDecompressor {
 }
 
 impl CZipDecompressor {
+    /// Without `fCheckFileHeader` and `fAllowConcatenatedGZip`, which are what `CCompressStream` sets for files: for data of zlib
+    pub fn without_file_header() -> Self {
+        CZipDecompressor { m_NeedCheckHeader: false, ..Default::default() }
+    }
+
     fn format_error_message(&self, where_: &str, pos: usize) -> string {
         let pos = if pos == 0 { self.m_Stream.total_in() as usize } else { pos };
         let code = self.m_ErrorCode;
@@ -268,4 +273,31 @@ impl CCompressionProcessor for CZipDecompressor {
         }
         status
     }
+}
+
+/// `CZipCompression::DecompressBuffer` without `fCheckFileHeader`: none after an error, which was reported
+pub fn decompress_buffer(src_buf: &[u8], dst_size: usize) -> Option<Vec<u8>> {
+    let mut z = CZipDecompressor::without_file_header();
+    if src_buf.is_empty() {
+        err_compress(55, b"[CZipCompression::DecompressBuffer]  bad argument;  error code = -2, number of processed bytes = 0.");
+        return None;
+    }
+    let mut dst_buf = vec![0; dst_size];
+    let (mut processed, mut written) = (0, 0);
+    loop {
+        let (errcode, avail_in, avail_out) = CZipDecompressor::inflate(&mut z.m_Stream, &src_buf[processed..], &mut dst_buf[written..]);
+        processed = src_buf.len() - avail_in;
+        written = dst_size - avail_out;
+        z.m_ErrorCode = errcode;
+        match errcode {
+            Z_OK => {}
+            Z_STREAM_END => break,
+            _ => {
+                err_compress(59, &z.format_error_message("CZipCompression::DecompressBuffer", processed));
+                return None;
+            }
+        }
+    }
+    dst_buf.truncate(written);
+    Some(dst_buf)
 }

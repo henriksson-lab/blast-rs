@@ -273,6 +273,8 @@ pub fn app_main(app: &mut dyn CNcbiApplication) -> i32 {
         path.truncate(path.iter().rposition(|&c| c == b'/').map_or(0, |i| i + 1));
         path.extend_from_slice(&argv[0]);
     }
+    // without a configuration until it is loaded
+    CNcbiApplicationAPI { m_config: CNcbiRegistry::default(), m_ProgramDisplayName: CDirEntry::split_path(&exe.0).1 }.set_instance();
     // a failed check in a thread ends the program, as a crash does in the original, instead of leaving the others waiting
     let report = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {

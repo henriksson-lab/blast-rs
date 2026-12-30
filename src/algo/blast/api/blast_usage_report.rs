@@ -1,8 +1,10 @@
 //! algo/blast/api/blast_usage_report: what the programs tell about a search.
 //!
-//! The original sends this to NCBI when the program ends, unless `BLAST_USAGE_REPORT` is false. This port collects the same
-//! parameters but never sends anything.
+//! The original sends this to NCBI when the program ends, unless `BLAST_USAGE_REPORT` (in the environment, or in section `[BLAST]` of
+//! `.ncbirc`) is false. This port does the same if `BLAST_USAGE_REPORT` is true, but without it nothing is sent: `kDefaultEnabled`.
+use super::version::version_info_print;
 use crate::STR;
+use crate::connect::ncbi_usage_report::*;
 use crate::corelib::ncbiapp::CNcbiApplicationAPI;
 use crate::corelib::ncbidiag::{eDiag_Info, log_post};
 use crate::corelib::ncbiexpt::CException;
@@ -14,6 +16,10 @@ use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
 
 const kNcbiAppName: &str = "standalone-blast";
+/// Whether reports are sent if nothing says so. It is true in the original.
+const kDefaultEnabled: bool = false;
+const kNumRetries: u16 = 0;
+const kTimeout: f64 = 10.0;
 const kIdFile: &str = "/sys/class/dmi/id/sys_vendor";
 
 macro_rules! USAGE_PARAMS {
@@ -103,7 +109,7 @@ USAGE_VALUE! {
 }
 
 pub struct CBlastUsageReport {
-    m_Enabled: bool,
+    m_Base: CUsageReport,
     m_Params: BTreeMap<&'static str, string>,
 }
 
@@ -114,15 +120,29 @@ fn s_getenv(name: &str) -> Option<string> {
 impl CBlastUsageReport {
     /// An error if `BLAST_USAGE_REPORT` isn't a boolean
     pub fn new() -> Result<Self, CException> {
-        let mut r = CBlastUsageReport { m_Enabled: false, m_Params: BTreeMap::new() };
+        Self::new_of_package(&version_info_print())
+    }
+
+    /// With the version of the package that the program belongs to
+    pub fn new_of_package(version: &[u8]) -> Result<Self, CException> {
+        let mut r = CBlastUsageReport { m_Base: CUsageReport::new(version), m_Params: BTreeMap::new() };
         r.x_check_blast_usage_env()?;
         r.add_param(eApp, kNcbiAppName);
+        if r.is_enabled() {
+            CUsageReportAPI::set_retries(kNumRetries);
+            CUsageReportAPI::set_timeout(kTimeout);
+        }
         r.x_check_run_env();
         Ok(r)
     }
 
     pub fn is_enabled(&self) -> bool {
-        self.m_Enabled
+        self.m_Base.is_enabled()
+    }
+
+    fn x_set_enabled(&mut self, enable: bool) {
+        self.m_Base.set_enabled(enable);
+        CUsageReportAPI::set_enabled(enable);
     }
 
     /// The parameters so far
@@ -131,7 +151,7 @@ impl CBlastUsageReport {
     }
 
     pub fn add_param<T: TUsageValue + ?Sized>(&mut self, p: EUsageParams, val: &T) {
-        if self.m_Enabled {
+        if self.is_enabled() {
             self.m_Params.insert(x_eusage_parms_to_string(p), val.to_text());
         }
     }
@@ -161,11 +181,14 @@ impl CBlastUsageReport {
     }
 
     fn x_check_blast_usage_env(&mut self) -> Result<(), CException> {
-        if let Some(blast_usage_env) = s_getenv("BLAST_USAGE_REPORT")
-            && !NStr::string_to_bool(&blast_usage_env)?
-        {
-            log_post(eDiag_Info, b"Phone home disabled");
-            return Ok(());
+        let mut enable = kDefaultEnabled;
+        if let Some(blast_usage_env) = s_getenv("BLAST_USAGE_REPORT") {
+            enable = NStr::string_to_bool(&blast_usage_env)?;
+            if !enable {
+                self.x_set_enabled(false);
+                log_post(eDiag_Info, b"Phone home disabled");
+                return Ok(());
+            }
         }
 
         let argv0 = std::env::args_os().next().map(OsString::into_vec).unwrap_or_default();
@@ -173,12 +196,34 @@ impl CBlastUsageReport {
         let dir = |p: &string| p[..p.iter().rposition(|&c| c == b'/').map_or(0, |i| i + 1)].to_vec();
         let mut registry = CNcbiRegistry::default();
         registry.include_ncbirc_if_allowed(&get_default_search_path([dir(&exe), dir(&real)]));
-        if registry.has_entry(b"BLAST", b"BLAST_USAGE_REPORT") && !NStr::string_to_bool(&registry.get(b"BLAST", b"BLAST_USAGE_REPORT"))? {
-            log_post(eDiag_Info, b"Phone home disabled by config setting");
+        if registry.has_entry(b"BLAST", b"BLAST_USAGE_REPORT") {
+            enable = NStr::string_to_bool(&registry.get(b"BLAST", b"BLAST_USAGE_REPORT"))?;
+            if !enable {
+                self.x_set_enabled(false);
+                log_post(eDiag_Info, b"Phone home disabled by config setting");
+                return Ok(());
+            }
+        }
+        if !enable {
+            self.x_set_enabled(false);
             return Ok(());
         }
-        self.m_Enabled = true;
+        self.x_set_enabled(true);
         log_post(eDiag_Info, &STR!("Phone home enabled"));
         Ok(())
+    }
+}
+
+impl Drop for CBlastUsageReport {
+    fn drop(&mut self) {
+        if self.is_enabled() {
+            let mut params = CUsageReportParameters::default();
+            for (name, value) in &self.m_Params {
+                params.add(name.as_bytes(), value);
+            }
+            self.m_Base.send(&params);
+            self.m_Base.wait(eSkipIfNoConnection);
+            self.m_Base.finish();
+        }
     }
 }

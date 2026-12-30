@@ -1,6 +1,4 @@
 //! app/blast/blast_formatter: Stand-alone command line formatter for BLAST.
-//!
-//! Not translated yet: the data loader for GenBank.
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
 use crate::NCBI_THROW;
 use crate::STR;
@@ -13,7 +11,7 @@ use crate::algo::blast::api::psiblast_iteration::TSeqIds;
 use crate::algo::blast::api::remote_blast::{CRemoteBlast, ESearchStatus::*, flatten_bioseq_set};
 use crate::algo::blast::api::sseqloc::*;
 use crate::algo::blast::api::uniform_search::*;
-use crate::algo::blast::api::version::blast_version_print;
+use crate::algo::blast::api::version::{blast_version_print, version_info_print};
 use crate::algo::blast::blastinput::blast_args::*;
 use crate::algo::blast::blastinput::blast_input_aux::has_raw_sequence_data;
 use crate::algo::blast::blastinput::blast_scope_src::{CBlastScopeSource, SDataLoaderConfig};
@@ -34,11 +32,13 @@ use crate::objects::scoremat::*;
 use crate::objects::seq::CBioseq;
 use crate::objects::seqloc::*;
 use crate::objects::seqset::CSeq_entry;
-use crate::objmgr::object_manager::{CObjectManager, EIsDefault::eDefault};
+use crate::objmgr::object_manager::{CObjectManager, EIsDefault::*};
 use crate::objmgr::scope::CScope;
 use crate::objtools::blast::seqdb_reader::seqdbcommon::CSeqDBGiList;
 use crate::objtools::data_loaders::blastdb::bdbloader::EDbType;
 use crate::objtools::data_loaders::blastdb::bdbloader_rmt::CRemoteBlastDbDataLoader;
+use crate::objtools::data_loaders::genbank::gbloader::CGBDataLoader;
+use crate::objtools::data_loaders::genbank::id2::reader_id2::CId2Reader;
 use std::io::Write;
 use std::sync::Arc;
 use std::time::Instant;
@@ -101,7 +101,7 @@ fn s_initialize_subject(db_args: &CBlastDatabaseArgs, opts_hndl: &Arc<CBlastOpti
         log_post(eDiag_Info, &STR!("Add local loader ", search_db.get_database_name()));
         Ok(db_adapter)
     };
-    match open() {
+    let (db_adapter, is_remote) = match open() {
         Err(e) if e.is_a("CSeqDBException") => {
             set_diag_post_level(eDiag_Critical);
             let open_remote = || -> Result<CLocalDbAdapter, CException> {
@@ -117,13 +117,26 @@ fn s_initialize_subject(db_args: &CBlastDatabaseArgs, opts_hndl: &Arc<CBlastOpti
             match db_adapter {
                 Ok(db_adapter) => {
                     log_post(eDiag_Info, &STR!("Remote ", search_db.get_database_name()));
-                    Ok((db_adapter, true))
+                    (db_adapter, true)
                 }
                 Err(_) => NCBI_THROW!(CException, eUnknown, "Fail to initialize local or remote DB"),
             }
         }
-        r => Ok((r?, false)),
+        r => (r?, false),
+    };
+
+    let add_genbank = || -> Result<(), CException> {
+        const kGenbankLoaderPriority: i32 = 99;
+        let mut reader = CId2Reader::new(0);
+        reader.set_preopen_connection(false);
+        let (loader, _) = CGBDataLoader::register_reader(CObjectManager::get_instance(), Arc::new(reader), eNonDefault, CObjectManager::kPriority_NotSet)?;
+        scope.add_data_loader(&loader.get_name(), kGenbankLoaderPriority)
+    };
+    if add_genbank().is_err() {
+        // It's ok not to have genbank loader
+        log_post(eDiag_Info, b"Failed to add genbank dataloader");
     }
+    Ok((db_adapter, is_remote))
 }
 
 const EXIT_CODE__UNKNOWN_RID: i32 = 1;
@@ -146,7 +159,7 @@ impl CBlastFormatterApp {
             m_StopWatch: Instant::now(),
         };
         if app.m_UsageReport.is_enabled() {
-            app.m_UsageReport.add_param(EUsageParams::eVersion, &blast_version_print());
+            app.m_UsageReport.add_param(EUsageParams::eVersion, &version_info_print());
             app.m_UsageReport.add_param(EUsageParams::eProgram, &b"blast_formatter".to_vec());
         }
         Ok(app)
@@ -462,7 +475,7 @@ impl CNcbiApplication for CBlastFormatterApp {
 pub fn main() {
     // the application is dropped before the exit
     let status = {
-        let mut app = CBlastFormatterApp::new().expect("the application");
+        let mut app = crate::corelib::ncbiexpt::terminate_on_error(CBlastFormatterApp::new());
         app_main(&mut app)
     };
     std::process::exit(status);

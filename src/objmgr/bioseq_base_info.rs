@@ -7,7 +7,11 @@
 use super::tse_chunk_info::*;
 use super::tse_info::{CTSE_Info, SEntry};
 use crate::corelib::ncbiexpt::CException;
+use crate::corelib::string;
 use crate::objects::*;
+use crate::serial::CInvalidChoiceSelection;
+use crate::{NCBI_THROW, STR};
+use std::collections::BTreeSet;
 use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 pub type TDescTypeMask = u32;
@@ -19,11 +23,42 @@ pub fn s_desc_mask(choice: CSeqdesc_E_Choice) -> TDescTypeMask {
 
 /// A sequence or a set of an entry, by its address
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) enum EBaseObject {
+pub(crate) enum EBaseObject {
     Seq(*const CBioseq),
     Set(*const CBioseq_set),
 }
 pub(super) use EBaseObject::*;
+
+/// `StructuredComment|` and the prefix that it has, if it is such an object with a prefix
+pub(crate) fn s_get_structured_comment_prefix(user: &CUser_object) -> Result<Option<string>, CException> {
+    if !matches!(&user.type_, CObject_id::e_Str(name) if name == b"StructuredComment") {
+        return Ok(None);
+    }
+    let Some(field) = user.data.iter().find(|x| matches!(&x.label, CObject_id::e_Str(label) if label == b"StructuredCommentPrefix")) else { return Ok(None) };
+    let data = match &field.data {
+        CUser_field_C_Data::e_Str(data) => data.clone(),
+        CUser_field_C_Data::e_Int(data) => data.to_string().into_bytes(),
+        data => NCBI_THROW!(CInvalidChoiceSelection, eFail, STR!("CUser_field_Base::C_Data::GetInt(): Invalid choice selection: NCBI-General.User-field.data.", data.which().selection_name())),
+    };
+    Ok(Some(STR!("StructuredComment|", data)))
+}
+
+/// `x_AddExistingUserObjectTypes`
+pub(crate) fn s_get_user_object_types<'a>(descr: impl Iterator<Item = &'a CSeqdesc>) -> Result<BTreeSet<string>, CException> {
+    let mut uo_types = BTreeSet::new();
+    for desc in descr {
+        if let CSeqdesc::e_User(user) = desc
+            && let CObject_id::e_Str(uo_type) = &user.type_
+        {
+            if uo_type != b"StructuredComment" {
+                uo_types.insert(uo_type.clone());
+            } else {
+                uo_types.extend(s_get_structured_comment_prefix(user)?);
+            }
+        }
+    }
+    Ok(uo_types)
+}
 
 #[derive(Default)]
 struct SBaseData {
@@ -109,6 +144,16 @@ impl CBioseq_Base_Info {
         self.x_read().m_DescrChunks.clone()
     }
 
+    /// `x_GetExistingDescrMask`, also of chunks that are not loaded
+    pub fn x_get_existing_descr_mask(&self) -> TDescTypeMask {
+        let mask = self.x_get_descr().fold(0, |mask, desc| mask | s_desc_mask(desc.which()));
+        self.x_read().m_DescrTypeMasks.iter().fold(mask, |mask, x| mask | x)
+    }
+
+    pub fn x_get_bioseq_chunk_ids(&self) -> Vec<TChunkId> {
+        self.x_read().m_BioseqChunks.clone()
+    }
+
     pub fn x_need_update_descr(&self) -> bool {
         self.x_read().m_NeedUpdate_descr
     }
@@ -179,13 +224,30 @@ pub struct CBaseInfo_Ref<'a> {
 
 impl<'a> CBaseInfo_Ref<'a> {
     /// The object must be one of the entry.
-    pub(super) fn new(m_TSE: &'a CTSE_Info, m_Object: EBaseObject) -> Self {
+    pub(crate) fn new(m_TSE: &'a CTSE_Info, m_Object: EBaseObject) -> Self {
         CBaseInfo_Ref { m_TSE, m_Object }
     }
 
     /// None if the entry isn't split
     pub fn x_get_base(&self) -> Option<&'a CBioseq_Base_Info> {
         self.m_TSE.x_get_split_info()?.x_get_base(self.m_Object)
+    }
+
+    /// `x_AddExistingUserObjectTypes`: nothing is loaded
+    pub(crate) fn x_get_existing_user_object_types(&self) -> Result<BTreeSet<string>, CException> {
+        s_get_user_object_types((0..).map_while(|i| self.x_get_desc(i)))
+    }
+
+    /// `CBioseq_set_Info::GetFirstEntry()->x_GetBaseInfo()`
+    pub(crate) fn x_get_first_entry(&self) -> Option<Self> {
+        let set = self.as_set()?;
+        let object = match set.seq_set.first() {
+            Some(CSeq_entry::e_Seq(seq)) => Seq(seq),
+            Some(CSeq_entry::e_Set(set)) => Set(set),
+            Some(CSeq_entry::e_not_set) => return None,
+            None => Seq(self.x_get_base()?.x_read().m_ChunkSeqs.first().map(|x| Arc::as_ptr(&x.1))?),
+        };
+        Some(CBaseInfo_Ref::new(self.m_TSE, object))
     }
 
     /// `x_GetObject()` of a set

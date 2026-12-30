@@ -449,7 +449,7 @@ impl CNcbiApplication for BlastdbCopyApplication {
 pub fn main() {
     // the application is dropped before the exit
     let status = {
-        let mut app = BlastdbCopyApplication::new().expect("the application");
+        let mut app = crate::corelib::ncbiexpt::terminate_on_error(BlastdbCopyApplication::new());
         app_main(&mut app)
     };
     CNcbiOstream::cout().flush();

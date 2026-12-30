@@ -179,7 +179,7 @@ impl CNcbiApplication for CIgBlastpApp {
 pub fn main() {
     // the application is dropped before the exit
     let status = {
-        let mut app = CIgBlastpApp { m_CmdLineArgs: None, m_UsageReport: CBlastUsageReport::new().expect("the usage report") };
+        let mut app = CIgBlastpApp { m_CmdLineArgs: None, m_UsageReport: crate::corelib::ncbiexpt::terminate_on_error(CBlastUsageReport::new_of_package(&igblast_version_print())) };
         app_main(&mut app)
     };
     std::process::exit(status);
