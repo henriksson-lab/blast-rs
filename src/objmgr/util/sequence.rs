@@ -322,7 +322,7 @@ fn get_overlapping_features(loc: &CSeq_loc, feat_type: CSeqFeatData_E_Choice, fe
         let plus_loc = ignore_strand.then(|| x_clean(loc));
         let cleaned_loc = plus_loc.as_ref().unwrap_or(loc);
         for feat in feat_it {
-            let feat_loc = &feat.get_original_feature().location;
+            let feat_loc = &feat.get_original_feature()?.location;
             let plus_feat_loc = ignore_strand.then(|| x_clean(feat_loc));
             let candidate_feat_loc = plus_feat_loc.as_ref().unwrap_or(feat_loc);
             let (loc1, loc2) = if revert_locations { (cleaned_loc, candidate_feat_loc) } else { (candidate_feat_loc, cleaned_loc) };
@@ -332,7 +332,7 @@ fn get_overlapping_features(loc: &CSeq_loc, feat_type: CSeqFeatData_E_Choice, fe
                     return Ok(None);
                 }
                 // quick fix for CFeat_CI returning wrong additional features
-                if overlap_type == eOverlap_Contained && !matches!(compare(feat.get_location(), loc, Some(scope))?, ECompare::eContains | ECompare::eSame) {
+                if overlap_type == eOverlap_Contained && !matches!(compare(feat.get_location()?, loc, Some(scope))?, ECompare::eContains | ECompare::eSame) {
                     return Ok(None);
                 }
                 Ok(Some(cur_diff))
@@ -352,28 +352,27 @@ fn get_overlapping_features(loc: &CSeq_loc, feat_type: CSeqFeatData_E_Choice, fe
 
     // COverlapPairLess
     let mut error = None;
-    stable_sort(&mut feats, &mut |gene1: &(i64, CMappedFeat), gene2: &(i64, CMappedFeat)| {
+    let less = |gene1: &(i64, CMappedFeat), gene2: &(i64, CMappedFeat)| -> Result<bool, CException> {
         // First, compare by overlap amount
         if gene1.0 != gene2.0 {
-            return gene1.0 < gene2.0;
+            return Ok(gene1.0 < gene2.0);
         }
         // If genes are at identical positions, we fall back on the label
-        match compare(gene1.1.get_location(), gene2.1.get_location(), Some(scope)) {
-            Ok(ECompare::eSame) => {
-                if let (CSeqFeatData::e_Gene(g1), CSeqFeatData::e_Gene(g2)) = (gene1.1.get_data(), gene2.1.get_data()) {
-                    let (mut gene1_label, mut gene2_label) = (string::new(), string::new());
-                    g1.get_label(&mut gene1_label);
-                    g2.get_label(&mut gene2_label);
-                    return gene1_label < gene2_label;
-                }
-                false
-            }
-            Ok(_) => false,
-            Err(e) => {
-                error.get_or_insert(e);
-                false
-            }
+        if compare(gene1.1.get_location()?, gene2.1.get_location()?, Some(scope))? == ECompare::eSame
+            && let (CSeqFeatData::e_Gene(g1), CSeqFeatData::e_Gene(g2)) = (gene1.1.get_data()?, gene2.1.get_data()?)
+        {
+            let (mut gene1_label, mut gene2_label) = (string::new(), string::new());
+            g1.get_label(&mut gene1_label);
+            g2.get_label(&mut gene2_label);
+            return Ok(gene1_label < gene2_label);
         }
+        Ok(false)
+    };
+    stable_sort(&mut feats, &mut |gene1, gene2| {
+        less(gene1, gene2).unwrap_or_else(|e| {
+            error.get_or_insert(e);
+            false
+        })
     });
     error.map_or(Ok(feats), Err)
 }
@@ -438,8 +437,8 @@ pub fn get_overlapping_gene(loc: &CSeq_loc, scope: &CScope, eTransSplicing: ETra
     };
     let opts = if multi_range { fBestFeat_IgnoreStrand } else { fBestFeat_Defaults };
     let Some(ret) = get_best_overlapping_feat_subtype(loc, CSeqFeatData::eSubtype_gene, eOverlap_Contained, scope, opts)? else { return Ok(None) };
-    let is_multi = CSeq_loc_CI::new(ret.get_location(), eEmpty_Skip, eOrder_Positional)?.m_Ranges.len() > 1;
-    Ok((is_multi == multi_range).then(|| ret.get_mapped_feature().into_owned()))
+    let is_multi = CSeq_loc_CI::new(ret.get_location()?, eEmpty_Skip, eOrder_Positional)?.m_Ranges.len() > 1;
+    if is_multi == multi_range { Ok(Some(ret.get_mapped_feature()?.into_owned())) } else { Ok(None) }
 }
 
 /// note - even if the exception says "trans-splicing", it isn't really trans-splicing if it's a single interval
@@ -484,7 +483,7 @@ fn s_is_id_of(p_id: &CSeq_id, ids: &[CSeq_id]) -> bool {
 
 pub fn get_local_gene_by_locus(locus: &[u8], use_tag: bool, bsh: &CBioseq_Handle) -> Result<Option<CSeq_feat>, CException> {
     for p in bsh.get_tse_info().x_get_features_by_locus(locus, use_tag, None)? {
-        let feat = p.get_feat();
+        let feat = p.get_feat()?;
         // GetLocationId()
         if feat.location.get_id().is_some_and(|p_id| s_is_id_of(p_id, bsh.get_ids())) {
             return Ok(Some(feat.clone()));
@@ -518,7 +517,7 @@ pub fn get_gene_for_feature(feat: &CSeq_feat, scope: &CScope) -> Result<Option<C
             {
                 let far_feats = bsh.get_tse_info().x_get_features_by_id(CSeqFeatData_E_Choice::e_Gene, CSeqFeatData::eSubtype_gene, feat_id, eFeatId_id, None)?;
                 if let Some(front) = far_feats.first() {
-                    return Ok(Some(front.get_feat().clone()));
+                    return Ok(Some(front.get_feat()?.clone()));
                 }
                 // if xref claims to point to gene feature but gene feature does not exist, return NULL
                 if gene.is_some() {

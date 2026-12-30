@@ -32,6 +32,13 @@ macro_rules! ASN_VALUE {
     ($p:ident, $f:ident) => { $f };
 }
 
+/// `SetClassMember()`: a member that isn't set becomes set
+#[macro_export]
+macro_rules! ASN_SET_MEMBER {
+    (req, $f:expr) => { &mut $f };
+    ($p:ident, $f:expr) => { $f.get_or_insert_default() };
+}
+
 #[macro_export]
 macro_rules! ASN_WRITE_MEMBER {
     (req, $o:ident, $f:expr, $name:literal, $index:expr, $t:ty, $c:ty) => {
@@ -141,6 +148,28 @@ macro_rules! ASN_CLASS {
                 o.end_class();
                 Ok(())
             }
+
+            fn find_object_field(field: &[u8]) -> bool {
+                if field.is_empty() {
+                    return true;
+                }
+                let (name, _next) = $crate::serial::objectinfo::split_field(field);
+                $(if name == $name.as_bytes() {
+                    return <$c as $crate::serial::AsnCodec<$t>>::find_field(_next);
+                })*
+                $crate::serial::objectinfo::has_user_fields::<$n>()
+            }
+
+            fn set_object_field(&mut self, field: &[u8], value: $crate::serial::objectinfo::EPrimitiveValue) -> Result<(), $crate::serial::CException> {
+                if field.is_empty() {
+                    return $crate::serial::objectinfo::set_class_value(value);
+                }
+                let (name, _next) = $crate::serial::objectinfo::split_field(field);
+                $(if name == $name.as_bytes() {
+                    return <$c as $crate::serial::AsnCodec<$t>>::set_field($crate::ASN_SET_MEMBER!($p, self.$f), _next, value);
+                })*
+                $crate::serial::objectinfo::set_user_field(self, name, value)
+            }
         }
     };
 }
@@ -237,6 +266,33 @@ macro_rules! ASN_CHOICE {
                 o.end_choice();
                 Ok(())
             }
+
+            fn find_object_field(field: &[u8]) -> bool {
+                if field.is_empty() {
+                    return true;
+                }
+                let (name, next) = $crate::serial::objectinfo::split_field(field);
+                $(if name == $name.as_bytes() {
+                    return <$c as $crate::serial::AsnCodec<$t>>::find_field(next);
+                })*
+                false
+            }
+
+            fn set_object_field(&mut self, field: &[u8], value: $crate::serial::objectinfo::EPrimitiveValue) -> Result<(), $crate::serial::CException> {
+                if field.is_empty() {
+                    return $crate::serial::objectinfo::set_class_value(value);
+                }
+                let (name, next) = $crate::serial::objectinfo::split_field(field);
+                $(if name == $name.as_bytes() {
+                    if self.which() != $e::$v {
+                        *self = $n::$v(Default::default());
+                    }
+                    if let $n::$v(x) = self {
+                        return <$c as $crate::serial::AsnCodec<$t>>::set_field(x, next, value);
+                    }
+                })*
+                Ok(())
+            }
         }
     };
 }
@@ -289,6 +345,29 @@ macro_rules! ASN_ALIAS {
                 <$c as $crate::serial::AsnCodec<$t>>::write(o, &self.0)?;
                 o.end_named_type();
                 Ok(())
+            }
+
+            // a named container is a class with one member without a name
+
+            fn find_object_field(field: &[u8]) -> bool {
+                if matches!(<$c as $crate::serial::AsnCodec<$t>>::TYPE.family, $crate::serial::eTypeFamilyContainer) {
+                    if field.is_empty() {
+                        return true;
+                    }
+                    let (name, next) = $crate::serial::objectinfo::split_field(field);
+                    return name.is_empty() && <$c as $crate::serial::AsnCodec<$t>>::find_field(next);
+                }
+                <$c as $crate::serial::AsnCodec<$t>>::find_field(field)
+            }
+
+            fn set_object_field(&mut self, field: &[u8], value: $crate::serial::objectinfo::EPrimitiveValue) -> Result<(), $crate::serial::CException> {
+                if matches!(<$c as $crate::serial::AsnCodec<$t>>::TYPE.family, $crate::serial::eTypeFamilyContainer) {
+                    if field.is_empty() {
+                        return $crate::serial::objectinfo::set_class_value(value);
+                    }
+                    return <$c as $crate::serial::AsnCodec<$t>>::set_field(&mut self.0, $crate::serial::objectinfo::split_field(field).1, value);
+                }
+                <$c as $crate::serial::AsnCodec<$t>>::set_field(&mut self.0, field, value)
             }
         }
     };

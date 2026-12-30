@@ -6,6 +6,7 @@
 pub mod frames;
 pub mod rpcbase;
 pub mod macros;
+pub mod objectinfo;
 pub mod objistrasn;
 pub mod objistrasnb;
 pub mod objistrxml;
@@ -16,6 +17,7 @@ pub mod objostrxml;
 
 pub use crate::corelib::ncbiexpt::CException;
 pub use crate::corelib::string;
+use objectinfo::{EPrimitiveValue, throw_incompatible_value};
 use std::collections::BTreeSet;
 use std::marker::PhantomData;
 
@@ -23,6 +25,11 @@ use std::marker::PhantomData;
 pub struct CInvalidChoiceSelection;
 impl CInvalidChoiceSelection {
     pub const eFail: i32 = 0;
+
+    /// `ThrowInvalidSelection()`, for example of `"CSeq_id::GetGi()"`, `"NCBI-Seqloc::Seq-id"` and the name of the variant there is
+    pub fn throw<T>(method: &str, name: &str, variant: &str) -> Result<T, CException> {
+        crate::NCBI_THROW!(CInvalidChoiceSelection, eFail, format!("{method}: Invalid choice selection: {name}.{variant}"))
+    }
 }
 
 /// Thrown by the getter of a member that is not set.
@@ -257,6 +264,10 @@ pub trait CSerialObject: Sized {
     const TYPE: CTypeInfo;
     fn read_object<I: CObjectIStream>(i: &mut I) -> Result<Self, CException>;
     fn write_object<O: CObjectOStream>(&self, o: &mut O) -> Result<(), CException>;
+    /// Whether there is a member, a member of a member, and so on, with the names in `field`, which are separated by dots
+    fn find_object_field(field: &[u8]) -> bool;
+    /// Sets the member that `find_object_field()` has found.
+    fn set_object_field(&mut self, field: &[u8], value: EPrimitiveValue) -> Result<(), CException>;
 }
 
 /// How a Rust type is stored; one ASN.1 type can have several C++ types and the other way round.
@@ -266,6 +277,14 @@ pub trait AsnCodec<T> {
     const POINTER_ELEMENTS: bool = Self::TYPE.is_pointer();
     fn read<I: CObjectIStream>(i: &mut I) -> Result<T, CException>;
     fn write<O: CObjectOStream>(o: &mut O, v: &T) -> Result<(), CException>;
+    /// `find_object_field()` for any type
+    fn find_field(field: &[u8]) -> bool {
+        field.is_empty()
+    }
+    /// `set_object_field()` for any type; here for a primitive one
+    fn set_field(_v: &mut T, _field: &[u8], _value: EPrimitiveValue) -> Result<(), CException> {
+        throw_incompatible_value()
+    }
 }
 
 pub struct Int;
@@ -294,13 +313,25 @@ macro_rules! DEFINE_INT_CODEC {
                 o.write_number(*v as i128);
                 Ok(())
             }
+            fn set_field(v: &mut $t, _field: &[u8], value: EPrimitiveValue) -> Result<(), CException> {
+                let result = match value {
+                    EPrimitiveValue::Int4(value) => <$t>::try_from(value).ok(),
+                    EPrimitiveValue::Int8(value) => <$t>::try_from(value).ok(),
+                    _ => return throw_incompatible_value(),
+                };
+                match result {
+                    Some(result) => *v = result,
+                    None => crate::NCBI_THROW!(CSerialException, eOverflow, "integer overflow"),
+                }
+                Ok(())
+            }
         }
     )*};
 }
 DEFINE_INT_CODEC!(i8, u8, i16, i32, u32, i64, u64);
 
 macro_rules! DEFINE_CODEC {
-    ($c:ident, $t:ty, |$i:ident| $read:expr, |$o:ident, $v:ident| $write:expr) => {
+    ($c:ident, $t:ty, |$i:ident| $read:expr, |$o:ident, $v:ident| $write:expr $(, $set:ident)?) => {
         impl AsnCodec<$t> for $c {
             fn read<I: CObjectIStream>($i: &mut I) -> Result<$t, CException> {
                 $read
@@ -309,15 +340,20 @@ macro_rules! DEFINE_CODEC {
                 $write;
                 Ok(())
             }
+            $(fn set_field(v: &mut $t, _field: &[u8], value: EPrimitiveValue) -> Result<(), CException> {
+                let EPrimitiveValue::$set(value) = value else { return throw_incompatible_value() };
+                *v = value.to_owned();
+                Ok(())
+            })?
         }
     };
 }
 DEFINE_CODEC!(Bool, bool, |i| i.read_bool(), |o, v| o.write_bool(*v));
-DEFINE_CODEC!(Real, f64, |i| i.read_double(), |o, v| o.write_double(*v)?);
+DEFINE_CODEC!(Real, f64, |i| i.read_double(), |o, v| o.write_double(*v)?, Double);
 DEFINE_CODEC!(Null, (), |i| i.read_null(), |o, _v| o.write_null());
-DEFINE_CODEC!(Visible, string, |i| i.read_string(eStringTypeVisible), |o, v| o.write_string(v, eStringTypeVisible)?);
-DEFINE_CODEC!(Utf8, string, |i| i.read_string(eStringTypeUTF8), |o, v| o.write_string(v, eStringTypeUTF8)?);
-DEFINE_CODEC!(Store, string, |i| i.read_string_store(), |o, v| o.write_string_store(v)?);
+DEFINE_CODEC!(Visible, string, |i| i.read_string(eStringTypeVisible), |o, v| o.write_string(v, eStringTypeVisible)?, String);
+DEFINE_CODEC!(Utf8, string, |i| i.read_string(eStringTypeUTF8), |o, v| o.write_string(v, eStringTypeUTF8)?, String);
+DEFINE_CODEC!(Store, string, |i| i.read_string_store(), |o, v| o.write_string_store(v)?, String);
 impl AsnCodec<Vec<u8>> for Octets {
     const POINTER_ELEMENTS: bool = true;
     fn read<I: CObjectIStream>(i: &mut I) -> Result<Vec<u8>, CException> {
@@ -325,6 +361,13 @@ impl AsnCodec<Vec<u8>> for Octets {
     }
     fn write<O: CObjectOStream>(o: &mut O, v: &Vec<u8>) -> Result<(), CException> {
         o.write_byte_block(v);
+        Ok(())
+    }
+    fn set_field(v: &mut Vec<u8>, _field: &[u8], value: EPrimitiveValue) -> Result<(), CException> {
+        match value {
+            EPrimitiveValue::String(value) | EPrimitiveValue::OctetString(value) => v.clone_from(value),
+            _ => return throw_incompatible_value(),
+        }
         Ok(())
     }
 }
@@ -338,6 +381,12 @@ impl<T: CSerialObject> AsnCodec<T> for Obj {
     fn write<O: CObjectOStream>(o: &mut O, v: &T) -> Result<(), CException> {
         v.write_object(o)
     }
+    fn find_field(field: &[u8]) -> bool {
+        T::find_object_field(field)
+    }
+    fn set_field(v: &mut T, field: &[u8], value: EPrimitiveValue) -> Result<(), CException> {
+        v.set_object_field(field, value)
+    }
 }
 
 impl<V: CEnumeratedTypeValues> AsnCodec<i32> for EnumOf<V> {
@@ -347,6 +396,25 @@ impl<V: CEnumeratedTypeValues> AsnCodec<i32> for EnumOf<V> {
     }
     fn write<O: CObjectOStream>(o: &mut O, v: &i32) -> Result<(), CException> {
         o.write_enum::<V>(*v)
+    }
+    fn set_field(v: &mut i32, _field: &[u8], value: EPrimitiveValue) -> Result<(), CException> {
+        let value = match value {
+            EPrimitiveValue::Int4(value) => value,
+            EPrimitiveValue::Int8(value) => match i32::try_from(value) {
+                Ok(value) => value,
+                Err(_) => crate::NCBI_THROW!(CSerialException, eOverflow, if V::IS_INTEGER { "integer overflow" } else { "overflow error" }),
+            },
+            EPrimitiveValue::String(value) => {
+                *v = V::find_value(value)?;
+                return Ok(());
+            }
+            _ => return throw_incompatible_value(),
+        };
+        if !V::IS_INTEGER && V::find_name(value).is_none() {
+            crate::NCBI_THROW!(CSerialException, eInvalidData, format!("invalid value of enumerated type: {value}"));
+        }
+        *v = value;
+        Ok(())
     }
 }
 
@@ -358,9 +426,15 @@ impl<T, C: AsnCodec<T>> AsnCodec<Box<T>> for Boxed<C> {
     fn write<O: CObjectOStream>(o: &mut O, v: &Box<T>) -> Result<(), CException> {
         C::write(o, v)
     }
+    fn find_field(field: &[u8]) -> bool {
+        C::find_field(field)
+    }
+    fn set_field(v: &mut Box<T>, field: &[u8], value: EPrimitiveValue) -> Result<(), CException> {
+        C::set_field(v, field, value)
+    }
 }
 
-impl<T, C: AsnCodec<T>> AsnCodec<std::sync::Arc<T>> for Shared<C> {
+impl<T: Clone, C: AsnCodec<T>> AsnCodec<std::sync::Arc<T>> for Shared<C> {
     const TYPE: CTypeInfo = C::TYPE;
     fn read<I: CObjectIStream>(i: &mut I) -> Result<std::sync::Arc<T>, CException> {
         Ok(std::sync::Arc::new(C::read(i)?))
@@ -368,11 +442,17 @@ impl<T, C: AsnCodec<T>> AsnCodec<std::sync::Arc<T>> for Shared<C> {
     fn write<O: CObjectOStream>(o: &mut O, v: &std::sync::Arc<T>) -> Result<(), CException> {
         C::write(o, v)
     }
+    fn find_field(field: &[u8]) -> bool {
+        C::find_field(field)
+    }
+    fn set_field(v: &mut std::sync::Arc<T>, field: &[u8], value: EPrimitiveValue) -> Result<(), CException> {
+        C::set_field(std::sync::Arc::make_mut(v), field, value)
+    }
 }
 
 macro_rules! DEFINE_CONTAINER_CODEC {
     ($c:ident, $random:literal) => {
-        impl<T, C: AsnCodec<T>> AsnCodec<Vec<T>> for $c<C> {
+        impl<T: Default, C: AsnCodec<T>> AsnCodec<Vec<T>> for $c<C> {
             const TYPE: CTypeInfo = CTypeInfo::container(&C::TYPE);
             fn read<I: CObjectIStream>(i: &mut I) -> Result<Vec<T>, CException> {
                 let mut v = Vec::new();
@@ -401,6 +481,16 @@ macro_rules! DEFINE_CONTAINER_CODEC {
                 o.end_container();
                 Ok(())
             }
+            fn find_field(field: &[u8]) -> bool {
+                C::find_field(field)
+            }
+            /// always of a new element
+            fn set_field(v: &mut Vec<T>, field: &[u8], value: EPrimitiveValue) -> Result<(), CException> {
+                let mut element = T::default();
+                C::set_field(&mut element, field, value)?;
+                v.push(element);
+                Ok(())
+            }
         }
     };
 }
@@ -408,7 +498,7 @@ DEFINE_CONTAINER_CODEC!(SeqOf, false);
 DEFINE_CONTAINER_CODEC!(SetOf, true);
 
 /// `set<T>`: sorted, each value once.
-impl<T: Ord, C: AsnCodec<T>> AsnCodec<BTreeSet<T>> for SetOf<C> {
+impl<T: Ord + Default, C: AsnCodec<T>> AsnCodec<BTreeSet<T>> for SetOf<C> {
     const TYPE: CTypeInfo = CTypeInfo::container(&C::TYPE);
     fn read<I: CObjectIStream>(i: &mut I) -> Result<BTreeSet<T>, CException> {
         Ok(<SetOf<C> as AsnCodec<Vec<T>>>::read(i)?.into_iter().collect())
@@ -421,6 +511,15 @@ impl<T: Ord, C: AsnCodec<T>> AsnCodec<BTreeSet<T>> for SetOf<C> {
             o.end_container_element(&C::TYPE);
         }
         o.end_container();
+        Ok(())
+    }
+    fn find_field(field: &[u8]) -> bool {
+        C::find_field(field)
+    }
+    fn set_field(v: &mut BTreeSet<T>, field: &[u8], value: EPrimitiveValue) -> Result<(), CException> {
+        let mut element = T::default();
+        C::set_field(&mut element, field, value)?;
+        v.insert(element);
         Ok(())
     }
 }

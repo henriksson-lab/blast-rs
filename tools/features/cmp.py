@@ -2,6 +2,8 @@
 """Compares the feature functions, tools/features/dump.cpp with examples/feature_dump.rs, on random entries.
 
 usage: cmp.py <C++ program> <Rust program> <work dir> [runs] [entries per run] [first seed]
+
+With TABLES in the environment this part of the entries has features in tables, too, see tables.py.
 """
 import importlib.util, os, re, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
@@ -10,14 +12,32 @@ here = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("titles", here + "/../programs/database/titles.py")
 titles = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(titles)
+spec = importlib.util.spec_from_file_location("tables", here + "/tables.py")
+tables = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(tables)
 
 N, P, W = sys.argv[1:4]
 RUNS, ENTRIES, SEED = (int(x) for x in (sys.argv[4:] + ["40", "12", "1"][len(sys.argv) - 4:]))
+TABLES = float(os.environ.get("TABLES", 0))
 
 
 class Far(titles.Gen):
     """also contigs made of other sequences"""
     known = ()
+    segs = ()
+    prots = ()
+
+    def nucfeats(self, segs, circ, pids):
+        self.segs, self.prots = list(segs), [(x, 30) for x in pids]
+        return super().nucfeats(segs, circ, pids)
+
+    def annots(self, feats):
+        ret = super().annots(feats)
+        if not TABLES or not self.segs or not self.p(TABLES):
+            return ret
+        segs = self.segs + (list(self.known) if self.p(.2) else [])
+        more = ", ".join(tables.Tables(self).annot(segs, self.prots) for _ in range(self.r.choice([1, 1, 2])))
+        return ret[:-1] + ", " + more + " }" if ret else ", annot { %s }" % more
 
     def contig(self, segs):
         r = self.r
@@ -119,6 +139,13 @@ def one(seed):
             f.write(x.stdout)
         out.append((x.returncode, x.stdout.decode().splitlines(), x.stderr.decode()[-300:]))
     a, b = out
+    # The original has entries and equal features in the order of their addresses, so it can have several results
+    for i in range(int(os.environ.get("AGAIN", 12))):
+        if a[:2] == b[:2]:
+            break
+        x = subprocess.run([N, *paths], capture_output=True, stdin=subprocess.DEVNULL, timeout=100, env={**os.environ, "SHUFFLE": str(i + 1)})
+        if x.stdout.decode().splitlines() == b[1]:
+            a = b
     bad = []
     if a[0] or b[0]:
         bad.append("seed %d: status %d and %d\n  N %s\n  R %s" % (seed, a[0], b[0], a[2], b[2]))
@@ -127,7 +154,8 @@ def one(seed):
     for i, (x, y) in enumerate(zip(a[1], b[1])):
         if x.startswith("=="):
             seq = x
-        if x != y:
+        # a memory error of the original
+        if x != y and "CObject is corrupted" not in x:
             k += 1
             if k <= 2:
                 bad.append("seed %d line %d %s\n  N %s\n  R %s" % (seed, i + 1, seq, x, y))

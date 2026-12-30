@@ -1,6 +1,6 @@
 //! objmgr/annot_collector: finds the features on a sequence or a location, also those on its segments, and sorts them.
 //!
-//! Left out, as nothing here uses them: features in tables and SNP tables, alignments and graphs, reversed order and comparison functions of the caller, sorting without far locations, limits other than
+//! Left out, as nothing here uses them: tables of variations, alignments and graphs, reversed order and comparison functions of the caller, sorting without far locations, limits other than
 //! to one entry, search limits, collecting names, types or costs.
 use super::annot_selector::*;
 use super::annot_type_index::CAnnotType_Index;
@@ -16,6 +16,7 @@ use super::tse_chunk_info::TChunkId;
 use super::tse_info::*;
 use crate::util::timsort::timsort;
 use crate::NCBI_THROW;
+use crate::corelib::ncbidiag::*;
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::ncbiobj::deref;
 use crate::corelib::ncbistr::NStr;
@@ -23,8 +24,10 @@ use crate::corelib::string;
 use crate::objects::seq_id_handle::CSeq_id_Handle;
 use crate::objects::seqloc::*;
 use crate::objects::*;
+use crate::serial::CUnassignedMember;
 use crate::util::range::TSeqRange;
-use std::collections::BTreeMap;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// Mapped location of a feature. All kinds of mapped objects of the original are one location here, see `seq_loc_cvt`.
@@ -33,6 +36,8 @@ pub struct CAnnotMapping_Info {
     pub(super) m_MappedLoc: Option<Arc<CSeq_loc>>,
     /// if the feature has other locations, too; its own ones are still the original ones here
     pub(super) m_MappedFeat: Option<CSeq_feat>,
+    /// `MappedSeq_locNeedsUpdate()`: the original makes the location from its numbers when it is needed
+    pub(super) m_NeedsUpdate: bool,
     pub(super) m_TotalRange: TSeqRange,
     pub(super) m_Partial: bool,
     pub(super) m_Product: bool,
@@ -41,7 +46,7 @@ pub struct CAnnotMapping_Info {
 
 impl CAnnotMapping_Info {
     fn new() -> Self {
-        CAnnotMapping_Info { m_MappedLoc: None, m_MappedFeat: None, m_TotalRange: TSeqRange::get_empty(), m_Partial: false, m_Product: false, m_FromOtherTSE: false }
+        CAnnotMapping_Info { m_MappedLoc: None, m_MappedFeat: None, m_NeedsUpdate: false, m_TotalRange: TSeqRange::get_empty(), m_Partial: false, m_Product: false, m_FromOtherTSE: false }
     }
 
     pub fn is_mapped(&self) -> bool {
@@ -77,10 +82,35 @@ unsafe impl Sync for CAnnotObject_Ref {}
 
 impl CAnnotObject_Ref {
     /// `info` must be of this entry.
-    pub(super) fn new(tse: &Arc<CTSE_Info>, info: &CAnnotObject_Info) -> Self {
+    pub(super) fn new(tse: &Arc<CTSE_Info>, info: &CAnnotObject_Info) -> Result<Self, CException> {
         let mut ret = CAnnotObject_Ref { m_TSE: tse.clone(), m_Info: info, m_MappingInfo: CAnnotMapping_Info::new() };
-        ret.m_MappingInfo.m_Partial = ret.get_annot_object_info().get_feat().partial == Some(true);
-        ret
+        ret.m_MappingInfo.m_Partial = info.get_partial()?;
+        Ok(ret)
+    }
+
+    /// A row of a sorted table, on the sequence it is on or converted
+    fn from_sorted(tse: &Arc<CTSE_Info>, info: &CAnnotObject_Info, row: &STableRow, src_range: TSeqRange, cvt: Option<&mut CSeq_loc_Conversion>) -> Result<Self, CException> {
+        let mut ret = CAnnotObject_Ref { m_TSE: tse.clone(), m_Info: info, m_MappingInfo: CAnnotMapping_Info::new() };
+        let location = row.m_Table.get_location();
+        let src_strand = location.get_strand(row.m_Row)?;
+        // `m_MappedStrand` is a Uint1
+        let mapped_strand = src_strand & 0xff;
+        let map_info = &mut ret.m_MappingInfo;
+        if let Some(cvt) = cvt {
+            cvt.convert_sorted_row(map_info, &src_range, src_strand)?;
+            return Ok(ret);
+        }
+        map_info.m_TotalRange = src_range;
+        let id = deref(location.get_id(row.m_Row)?)?.clone();
+        let strand = (mapped_strand != eNa_strand_unknown).then_some(mapped_strand);
+        let loc = if src_range.get_length() == 1 {
+            CSeq_loc::e_Pnt(CSeq_point { id, point: src_range.get_from(), strand, ..Default::default() }.into())
+        } else {
+            CSeq_loc::e_Int(CSeq_interval { id, from: src_range.get_from(), to: src_range.get_to(), strand, ..Default::default() })
+        };
+        map_info.set_mapped(Some(loc), None);
+        map_info.m_NeedsUpdate = true;
+        Ok(ret)
     }
 
     pub fn get_tse_info(&self) -> &Arc<CTSE_Info> {
@@ -133,46 +163,84 @@ struct CAnnotObjectType_Less {
 struct CCreateFeat<'a> {
     m_Map: &'a CAnnotMapping_Info,
     m_Info: &'a CAnnotObject_Info,
-    m_Feat: &'a CSeq_feat,
+    m_Failed: Cell<bool>,
 }
 
 impl<'a> CCreateFeat<'a> {
     fn new(r: &'a CAnnotObject_Ref) -> Self {
-        let m_Info = r.get_annot_object_info();
-        CCreateFeat { m_Map: &r.m_MappingInfo, m_Info, m_Feat: m_Info.get_feat() }
+        CCreateFeat { m_Map: &r.m_MappingInfo, m_Info: r.get_annot_object_info(), m_Failed: Cell::new(false) }
+    }
+
+    /// A row of a sorted table, about which the original knows less
+    fn get_sorted(&self) -> Option<&'a STableRow> {
+        self.m_Info.get_table_row().filter(|x| x.m_Sorted)
+    }
+
+    /// `GetOriginalFeat`. If a feature from a table can't be made, there is an exception only the first time. After that the
+    /// original goes on with what it has of the feature.
+    fn get_feat(&self) -> Result<&'a CSeq_feat, CException> {
+        if self.m_Failed.get()
+            && let Some(row) = self.m_Info.get_table_row()
+        {
+            return Ok(&row.get_feat().0);
+        }
+        self.m_Info.get_feat().inspect_err(|_| self.m_Failed.set(true))
     }
 
     /// `GetStrand`, `GetComplexLoc`: the location or the product, mapped if it is
-    fn get_loc(&self, by_product: bool) -> Option<&'a CSeq_loc> {
+    fn get_loc(&self, by_product: bool) -> Result<Option<&'a CSeq_loc>, CException> {
         if self.m_Map.is_mapped_location() {
-            return self.m_Map.m_MappedLoc.as_deref();
+            return Ok(self.m_Map.m_MappedLoc.as_deref());
         }
-        if by_product { self.m_Feat.product.as_ref() } else { Some(&self.m_Feat.location) }
+        let feat = self.get_feat()?;
+        if by_product {
+            return CUnassignedMember::get(&feat.product, "CSeq_feat::GetProduct()", "NCBI-Seqfeat::Seq-feat.product").map(Some);
+        }
+        Ok(Some(&feat.location))
     }
 
     fn get_strand(&self, by_product: bool) -> ENa_strand {
         // assume unknown strand for sorting if there is an exception
-        self.get_loc(by_product).and_then(|loc| loc.get_strand().ok()).unwrap_or(eNa_strand_unknown)
+        self.get_loc(by_product).ok().flatten().and_then(|loc| loc.get_strand().ok()).unwrap_or(eNa_strand_unknown)
     }
 
-    fn get_cdregion_order(&self) -> i32 {
-        match &self.m_Feat.data {
-            CSeqFeatData::e_Cdregion(cd) => match cd.get_frame() {
-                CCdregion::eFrame_not_set => CCdregion::eFrame_one,
-                frame => frame,
-            },
-            _ => 0,
+    fn get_cdregion_order(&self) -> Result<i32, CException> {
+        Ok(match self.get_feat()?.data.get_cdregion()?.get_frame() {
+            CCdregion::eFrame_not_set => CCdregion::eFrame_one,
+            frame => frame,
+        })
+    }
+
+    fn get_imp_key(&self) -> Result<&'a [u8], CException> {
+        if self.get_sorted().is_some() {
+            return Ok(b"variation");
         }
+        Ok(&self.get_feat()?.data.get_imp()?.key)
     }
 
-    fn has_feat_label(&self) -> bool {
-        self.m_Feat.qual.as_ref().is_some_and(|x| !x.is_empty()) || self.m_Feat.comment.as_ref().is_some_and(|x| !x.is_empty())
+    fn get_product(&self) -> Result<Option<&'a CSeq_loc>, CException> {
+        if self.get_sorted().is_some() {
+            return Ok(None);
+        }
+        Ok(self.get_feat()?.product.as_ref())
     }
 
-    fn get_feat_label(&self) -> string {
+    fn has_feat_label(&self) -> Result<bool, CException> {
+        if let Some(row) = self.get_sorted() {
+            return Ok(row.m_Table.has_label());
+        }
+        let feat = self.get_feat()?;
+        Ok(feat.qual.as_ref().is_some_and(|x| !x.is_empty()) || feat.comment.as_ref().is_some_and(|x| !x.is_empty()))
+    }
+
+    fn get_feat_label(&self) -> Result<string, CException> {
+        if let Some(row) = self.get_sorted() {
+            return row.m_Table.get_label(row.m_Row);
+        }
+        let feat = self.get_feat()?;
         let mut label = string::new();
         // Put Seq-feat qual into label
-        for it in self.m_Feat.qual.iter().flatten() {
+        for it in feat.qual.iter().flatten() {
             label.push(if label.is_empty() { b'/' } else { b' ' });
             label.extend(&it.qual);
             if !it.val.is_empty() {
@@ -181,13 +249,13 @@ impl<'a> CCreateFeat<'a> {
             }
         }
         // Put Seq-feat comment into label
-        if let Some(comment) = &self.m_Feat.comment {
+        if let Some(comment) = &feat.comment {
             if !label.is_empty() {
                 label.extend(b"; ");
             }
             label.extend(comment);
         }
-        label
+        Ok(label)
     }
 }
 
@@ -205,7 +273,7 @@ impl CAnnotObjectType_Less {
         CSeq_feat::get_type_sorting_order(info.get_feat_type())
     }
 
-    fn less(&self, x: &CAnnotObject_Ref, y: &CAnnotObject_Ref) -> bool {
+    fn less(&self, x: &CAnnotObject_Ref, y: &CAnnotObject_Ref) -> Result<bool, CException> {
         let x_create = CCreateFeat::new(x);
         let y_create = CCreateFeat::new(y);
         let x_feat_subtype = x_create.m_Info.get_feat_subtype();
@@ -216,7 +284,7 @@ impl CAnnotObjectType_Less {
             let x_order = Self::get_type_order(x_create.m_Info);
             let y_order = Self::get_type_order(y_create.m_Info);
             if x_order != y_order {
-                return x_order < y_order;
+                return Ok(x_order < y_order);
             }
         }
 
@@ -227,104 +295,102 @@ impl CAnnotObjectType_Less {
         let y_minus = is_reverse(y_strand);
         if x_minus != y_minus {
             // minus strand last
-            return y_minus;
+            return Ok(y_minus);
         }
 
         // compare complex locations (mix or packed intervals)
-        let x_loc = x_create.get_loc(self.m_ByProduct);
-        let y_loc = y_create.get_loc(self.m_ByProduct);
+        let x_loc = if x_create.get_sorted().is_some() { None } else { x_create.get_loc(self.m_ByProduct)? };
+        let y_loc = if y_create.get_sorted().is_some() { None } else { y_create.get_loc(self.m_ByProduct)? };
         let x_complex = s_is_complex(x_loc);
         let y_complex = s_is_complex(y_loc);
         if x_complex != y_complex {
             // simple loc before complex on plus strand, after on minus strand
-            return x_minus ^ y_complex;
+            return Ok(x_minus ^ y_complex);
         }
         if x_complex && let (Some(x_loc), Some(y_loc)) = (x_loc, y_loc) {
             let diff = x_loc.compare_sub_loc(y_loc, x_strand);
             if diff != 0 {
-                return diff < 0;
+                return Ok(diff < 0);
             }
         }
 
         // compare subtypes
         if x_feat_subtype != y_feat_subtype {
-            return x_feat_subtype < y_feat_subtype;
+            return Ok(x_feat_subtype < y_feat_subtype);
         }
 
         // type dependent comparison
-        match (&x_create.m_Feat.data, &y_create.m_Feat.data) {
-            (CSeqFeatData::e_Cdregion(_), CSeqFeatData::e_Cdregion(_)) => {
-                // compare frames of identical CDS ranges
-                let x_frame = x_create.get_cdregion_order();
-                let y_frame = y_create.get_cdregion_order();
-                if x_frame != y_frame {
-                    return x_frame < y_frame;
-                }
+        if x_create.m_Info.get_feat_type() == CSeqFeatData_E_Choice::e_Cdregion {
+            // compare frames of identical CDS ranges
+            let x_frame = x_create.get_cdregion_order()?;
+            let y_frame = y_create.get_cdregion_order()?;
+            if x_frame != y_frame {
+                return Ok(x_frame < y_frame);
             }
-            (CSeqFeatData::e_Imp(x_imp), CSeqFeatData::e_Imp(y_imp)) if x_feat_subtype == CSeqFeatData::eSubtype_imp => {
-                // all non-standard imported features have the same subtype; compare labels of imp features
-                let diff = NStr::compare_nocase(&x_imp.key, &y_imp.key);
+        } else if x_feat_subtype == CSeqFeatData::eSubtype_imp {
+            // all non-standard imported features have the same subtype; compare labels of imp features
+            let diff = NStr::compare_nocase(x_create.get_imp_key()?, y_create.get_imp_key()?);
+            if diff != 0 {
+                return Ok(diff < 0);
+            }
+        } else if x_create.m_Info.get_feat_type() == CSeqFeatData_E_Choice::e_Gene
+            // for features from tables the original uses a null pointer here
+            && let (CSeqFeatData::e_Gene(x_gene), CSeqFeatData::e_Gene(y_gene)) = (&x_create.get_feat()?.data, &y_create.get_feat()?.data)
+        {
+            for (x, y) in [(&x_gene.locus, &y_gene.locus), (&x_gene.desc, &y_gene.desc)] {
+                let diff = NStr::compare_nocase(x.as_deref().unwrap_or_default(), y.as_deref().unwrap_or_default());
                 if diff != 0 {
-                    return diff < 0;
+                    return Ok(diff < 0);
                 }
             }
-            (CSeqFeatData::e_Gene(x_gene), CSeqFeatData::e_Gene(y_gene)) => {
-                for (x, y) in [(&x_gene.locus, &y_gene.locus), (&x_gene.desc, &y_gene.desc)] {
-                    let diff = NStr::compare_nocase(x.as_deref().unwrap_or_default(), y.as_deref().unwrap_or_default());
-                    if diff != 0 {
-                        return diff < 0;
-                    }
-                }
-            }
-            _ => {}
         }
 
         if !self.m_ByProduct {
             // order by product id
-            let x_product = &x_create.m_Feat.product;
-            let y_product = &y_create.m_Feat.product;
+            let x_product = x_create.get_product()?;
+            let y_product = y_create.get_product()?;
             if x_product.is_some() != y_product.is_some() {
-                return x_product.is_none(); // without product first
+                return Ok(x_product.is_none()); // without product first
             }
             if let (Some(x_product), Some(y_product)) = (x_product, y_product) {
                 let x_id = x_product.get_id();
                 let y_id = y_product.get_id();
                 if x_id.is_none() != y_id.is_none() {
-                    return x_id.is_none(); // no product id first
+                    return Ok(x_id.is_none()); // no product id first
                 }
                 if let (Some(x_id), Some(y_id)) = (x_id, y_id) {
                     let diff = NStr::compare_nocase(&x_id.as_fasta_string(), &y_id.as_fasta_string());
                     if diff != 0 {
-                        return diff < 0;
+                        return Ok(diff < 0);
                     }
                 }
             }
         }
 
-        let x_has_label = x_create.has_feat_label();
-        let y_has_label = y_create.has_feat_label();
+        let x_has_label = x_create.has_feat_label()?;
+        let y_has_label = y_create.has_feat_label()?;
         if x_has_label != y_has_label {
-            return !x_has_label; // no-label first
+            return Ok(!x_has_label); // no-label first
         }
         if x_has_label {
-            let diff = NStr::compare_nocase(&x_create.get_feat_label(), &y_create.get_feat_label());
+            let diff = NStr::compare_nocase(&x_create.get_feat_label()?, &y_create.get_feat_label()?);
             if diff != 0 {
-                return diff < 0;
+                return Ok(diff < 0);
             }
         }
         if x.m_MappingInfo.m_FromOtherTSE != y.m_MappingInfo.m_FromOtherTSE {
             // non-sequence TSE annotations should come later
-            return y.m_MappingInfo.m_FromOtherTSE;
+            return Ok(y.m_MappingInfo.m_FromOtherTSE);
         }
-        x.key() < y.key()
+        Ok(x.key() < y.key())
     }
 }
 
 /// `CAnnotObject_Less`
-fn s_annot_object_less(type_less: &CAnnotObjectType_Less, x: &CAnnotObject_Ref, y: &CAnnotObject_Ref) -> bool {
+fn s_annot_object_less(type_less: &CAnnotObjectType_Less, x: &CAnnotObject_Ref, y: &CAnnotObject_Ref) -> Result<bool, CException> {
     if x.key() == y.key() {
         // small speedup
-        return false;
+        return Ok(false);
     }
     let (x_from, x_to) = (x.m_MappingInfo.m_TotalRange.get_from(), x.m_MappingInfo.m_TotalRange.get_to_open());
     let (y_from, y_to) = (y.m_MappingInfo.m_TotalRange.get_from(), y.m_MappingInfo.m_TotalRange.get_to_open());
@@ -333,15 +399,15 @@ fn s_annot_object_less(type_less: &CAnnotObjectType_Less, x: &CAnnotObject_Ref, 
     let x_circular = x_from >= x_to;
     let y_circular = y_from >= y_to;
     if x_circular != y_circular {
-        return x_circular;
+        return Ok(x_circular);
     }
     // smallest left extreme first
     if x_from != y_from {
-        return x_from < y_from;
+        return Ok(x_from < y_from);
     }
     // longest feature first
     if x_to != y_to {
-        return x_to > y_to;
+        return Ok(x_to > y_to);
     }
     type_less.less(x, y)
 }
@@ -358,6 +424,27 @@ pub struct CAnnot_Collector<'a> {
     m_UnseenAnnotTypes: Vec<bool>,
     m_CollectAnnotTypes: Vec<bool>,
     m_FromOtherTSE: bool,
+    /// `Seq-annot.locs` that were processed already
+    m_AnnotLocsSet: BTreeSet<*const CSeq_loc>,
+}
+
+/// Where `x_SearchRange` goes on after it was interrupted
+#[derive(Default)]
+struct SSearchState {
+    m_Index: usize,
+    /// of this index: number of objects that are done
+    m_Skip: usize,
+    /// size of the result before this index
+    m_StartSize: usize,
+    m_NeedUnique: bool,
+}
+
+/// What has to be done without the lock of the index before `x_SearchRange` can go on
+enum EInterrupted<'a> {
+    /// Load the parts with the annotations that were found, and search again
+    Stubs(Vec<TChunkId>),
+    /// Search annotations on the referenced location: the interval, the place of the reference, and the range of the search
+    Locs(&'a CSeq_interval, TSeqRange, TSeqRange),
 }
 
 impl<'a> CAnnot_Collector<'a> {
@@ -378,6 +465,7 @@ impl<'a> CAnnot_Collector<'a> {
             m_UnseenAnnotTypes: vec![true; CAnnotType_Index::size()],
             m_CollectAnnotTypes: selector.x_get_types(),
             m_FromOtherTSE: false,
+            m_AnnotLocsSet: BTreeSet::new(),
         }
     }
 
@@ -443,7 +531,7 @@ impl<'a> CAnnot_Collector<'a> {
             }
             this.x_add_post_mappings_cvt(cvt_set)?;
         }
-        Ok(this.x_sort())
+        this.x_sort()
     }
 
     /// `x_Initialize(selector, master_loc)`
@@ -493,7 +581,7 @@ impl<'a> CAnnot_Collector<'a> {
             }
             this.x_add_post_mappings_cvt(cvt_set)?;
         }
-        Ok(this.x_sort())
+        this.x_sort()
     }
 
     /// The sequence, if it has segments; unresolvable ids are skipped
@@ -631,13 +719,23 @@ impl<'a> CAnnot_Collector<'a> {
         Ok(())
     }
 
-    fn x_sort(self) -> Vec<CAnnotObject_Ref> {
+    fn x_sort(self) -> Result<Vec<CAnnotObject_Ref>, CException> {
         let type_less = CAnnotObjectType_Less { m_ByProduct: self.m_Selector.m_FeatProduct };
         let annot_set = self.m_AnnotSet;
         let mut order: Vec<usize> = (0..annot_set.len()).collect();
-        timsort(&mut order, |&x, &y| s_annot_object_less(&type_less, &annot_set[x], &annot_set[y]));
+        let error = RefCell::new(None);
+        timsort(&mut order, |&x, &y| {
+            error.borrow().is_none()
+                && s_annot_object_less(&type_less, &annot_set[x], &annot_set[y]).unwrap_or_else(|e| {
+                    *error.borrow_mut() = Some(e);
+                    false
+                })
+        });
+        if let Some(e) = error.into_inner() {
+            return Err(e);
+        }
         let mut annot_set: Vec<_> = annot_set.into_iter().map(Some).collect();
-        order.into_iter().filter_map(|i| annot_set[i].take()).collect()
+        Ok(order.into_iter().filter_map(|i| annot_set[i].take()).collect())
     }
 
     fn x_match_range(&self, hr: &CHandleRange, range: &TSeqRange, index: &SAnnotObject_Index) -> bool {
@@ -698,15 +796,14 @@ impl<'a> CAnnot_Collector<'a> {
         }
         let mut last_name = None;
         while let Some(name) = index.get_next_name(last_name.as_ref()).cloned() {
-            let mut from_idx = 0;
+            let mut state = SSearchState::default();
             while let Some(objs) = index.get_id_objects_of_name(&name, id) {
-                let stubs = self.x_search_range(tse, &index, objs, hr, cvt.as_deref_mut(), &mut from_idx)?;
-                if stubs.is_empty() {
-                    break;
-                }
-                // Load the parts with the annotations that were found, and search again
+                let Some(interrupted) = self.x_search_range(tse, &index, objs, id, hr, cvt.as_deref_mut(), &mut state)? else { break };
                 drop(index);
-                tse.x_load_chunks(&stubs)?;
+                match interrupted {
+                    EInterrupted::Stubs(stubs) => tse.x_load_chunks(&stubs)?,
+                    EInterrupted::Locs(ref_int, loc, range) => self.x_search_locs(tse, id, ref_int, &loc, &range, cvt.as_deref_mut())?,
+                }
                 index = tse.get_annot_index()?;
             }
             last_name = Some(name);
@@ -719,7 +816,7 @@ impl<'a> CAnnot_Collector<'a> {
             // reset current mapping info, it will be updated by conversion set
             // (`ResetLocation`)
             object_ref.m_MappingInfo = CAnnotMapping_Info::new();
-            object_ref.m_MappingInfo.m_Partial = object_ref.get_annot_object_info().get_feat().partial == Some(true);
+            object_ref.m_MappingInfo.m_Partial = object_ref.get_annot_object_info().get_partial()?;
         }
         object_ref.m_MappingInfo.m_FromOtherTSE = self.m_FromOtherTSE;
         let mapping_set = &mut self.m_AnnotMappingSet.entry(object_ref.key()).or_insert((object_ref, None)).1;
@@ -729,26 +826,101 @@ impl<'a> CAnnot_Collector<'a> {
         Ok(())
     }
 
-    /// Returns the chunks that must be loaded before this is done again; then nothing was added for types from `from_idx` on.
-    fn x_search_range(&mut self, tse: &Arc<CTSE_Info>, annot_index: &SAnnotIndex, objs: &SIdAnnotObjs, hr: &CHandleRange, mut cvt: Option<&mut CSeq_loc_Conversion>, from_idx: &mut usize) -> Result<Vec<TChunkId>, CException> {
+    /// Search annotations on the referenced location
+    fn x_search_locs(&mut self, tse: &Arc<CTSE_Info>, id: &CSeq_id_Handle, ref_int: &CSeq_interval, loc: &TSeqRange, range: &TSeqRange, cvt: Option<&mut CSeq_loc_Conversion>) -> Result<(), CException> {
+        // check ResolveTSE limit
+        if self.m_Selector.m_ResolveMethod == eResolve_TSE && self.m_Scope.get_bioseq_handle_from_tse(&ref_int.id, tse)?.is_none() {
+            return Ok(());
+        }
+        // calculate ranges
+        let ref_idh = CSeq_id_Handle::get_handle(&ref_int.id);
+        let ref_minus = ref_int.strand.is_some_and(is_reverse);
+        let loc_view_from = range.get_from().max(loc.get_from());
+        let loc_view_to = range.get_to().min(loc.get_to());
+        let from_diff = loc_view_from.wrapping_sub(loc.get_from());
+        let to_diff = loc_view_to.wrapping_sub(loc.get_to());
+        let ref_search_range = if !ref_minus {
+            TSeqRange::new(ref_int.from.wrapping_add(from_diff), ref_int.to.wrapping_add(to_diff))
+        } else {
+            TSeqRange::new(ref_int.from.wrapping_sub(to_diff), ref_int.to.wrapping_sub(from_diff))
+        };
+        let mut ref_rmap = CHandleRangeMap::default();
+        ref_rmap.set_ranges(&ref_idh).add_range(ref_search_range, eNa_strand_unknown);
+        let mut locs_cvt = CSeq_loc_Conversion::from_range(id, loc, &ref_idh, ref_int.from, ref_minus, &self.m_Scope);
+        if let Some(cvt) = cvt {
+            locs_cvt.combine_with(cvt);
+        }
+        self.x_search_loc(&ref_rmap, Some(&mut locs_cvt), false)?;
+        Ok(())
+    }
+
+    /// The rows of a sorted table in this range
+    fn x_search_sorted_table(&mut self, tse: &Arc<CTSE_Info>, annot_index: &SAnnotIndex, info: &CAnnotObject_Info, hr: &CHandleRange, mut cvt: Option<&mut CSeq_loc_Conversion>) -> Result<(), CException> {
+        let Some(whole) = info.get_table_row() else { return Ok(()) };
+        let request = hr.get_overlapping_range(eStrandAny);
+        let table = &whole.m_Table;
+        // StartSortedIterator
+        let max_len = table.get_sorted_max_length();
+        let min_pos = request.get_from().max(max_len - 1) - (max_len - 1);
+        let num_rows = table.get_num_rows();
+        let (mut a, mut b) = (0, num_rows);
+        while b - a > 1 {
+            let m = a + (b - a) / 2;
+            if table.get_location().get_from(m)? < min_pos {
+                a = m;
+            } else {
+                b = m;
+            }
+        }
+        for row in a..num_rows {
+            // x_Settle, x_Valid
+            if table.row_is_disabled(row)? {
+                continue;
+            }
+            let range = table.get_location().get_range(row)?;
+            if range.get_from() >= request.get_to_open() {
+                break;
+            }
+            if range.get_to_open() <= request.get_from() {
+                continue;
+            }
+            let info = annot_index.get_info(info.m_Number + 1 + row);
+            if let Some(table_row) = info.get_table_row() {
+                let annot_ref = CAnnotObject_Ref::from_sorted(tse, info, table_row, range, cvt.as_deref_mut())?;
+                self.x_add_object(annot_ref);
+            }
+        }
+        Ok(())
+    }
+
+    /// Goes on from `state`. After an interruption by chunks nothing was added for this index.
+    fn x_search_range(
+        &mut self, tse: &Arc<CTSE_Info>, annot_index: &SAnnotIndex, objs: &SIdAnnotObjs, id: &CSeq_id_Handle, hr: &CHandleRange, mut cvt: Option<&mut CSeq_loc_Conversion>, state: &mut SSearchState,
+    ) -> Result<Option<EInterrupted<'static>>, CException> {
         let by_product = self.m_Selector.m_FeatProduct;
         let mut stubs: Vec<TChunkId> = vec![];
         for (index, rmap) in objs.range_maps() {
-            if index < *from_idx || !self.m_CollectAnnotTypes[index] {
+            if index < state.m_Index || !self.m_CollectAnnotTypes[index] {
                 continue;
             }
-            let start_size = self.m_AnnotSet.len();
-            // Same annotations may appear more than once if circular.
-            // In this case duplicated annotation entries need to be removed.
-            let mut need_unique = false;
+            if index > state.m_Index || state.m_Skip == 0 {
+                // Same annotations may appear more than once if circular.
+                // In this case duplicated annotation entries need to be removed.
+                *state = SSearchState { m_Index: index, m_Skip: 0, m_StartSize: self.m_AnnotSet.len(), m_NeedUnique: false };
+            }
+            let mut skip = state.m_Skip;
             for (range, _) in hr.iter() {
                 for (first, second) in rmap.begin(*range) {
+                    if skip > 0 {
+                        skip -= 1;
+                        continue;
+                    }
+                    state.m_Skip += 1;
                     let annot_info = annot_index.get_info(second.m_AnnotObject_Info);
                     if let Some(chunk) = &annot_info.m_Chunk {
                         if chunk.not_loaded() {
                             if stubs.is_empty() {
-                                self.m_AnnotSet.truncate(start_size);
-                                *from_idx = index;
+                                self.m_AnnotSet.truncate(state.m_StartSize);
                             }
                             stubs.push(chunk.get_chunk_id());
                         }
@@ -757,13 +929,28 @@ impl<'a> CAnnot_Collector<'a> {
                     if !stubs.is_empty() {
                         continue;
                     }
+                    if let Some(ref_loc) = annot_info.get_locs() {
+                        // Check if the stub has been already processed
+                        if !self.m_AnnotLocsSet.insert(ref_loc) {
+                            continue;
+                        }
+                        let CSeq_loc::e_Int(ref_int) = ref_loc else {
+                            err_post_x(1208, 1, eDiag_Error, b"CAnnot_Collector: Seq-annot.locs is not Seq-interval");
+                            continue;
+                        };
+                        return Ok(Some(EInterrupted::Locs(ref_int, *first, *range)));
+                    }
                     if !self.x_match_range(hr, first, second) {
                         continue;
                     }
+                    if annot_info.m_AnnotIndex == kWholeAnnotIndex {
+                        self.x_search_sorted_table(tse, annot_index, annot_info, hr, cvt.as_deref_mut())?;
+                        continue;
+                    }
                     let circular = second.m_HandleRange.as_ref().filter(|x| x.is_circular());
-                    need_unique |= circular.is_some();
+                    state.m_NeedUnique |= circular.is_some();
                     let ref_rg = circular.map_or(*first, |x| TSeqRange::new(x.get_left(), x.get_right()));
-                    let mut annot_ref = CAnnotObject_Ref::new(tse, annot_info);
+                    let mut annot_ref = CAnnotObject_Ref::new(tse, annot_info)?;
                     match &mut cvt {
                         None => {
                             annot_ref.m_MappingInfo.set_annot_object_range(ref_rg, by_product);
@@ -775,7 +962,7 @@ impl<'a> CAnnot_Collector<'a> {
                             }
                         }
                         Some(cvt) => {
-                            cvt.convert_ref_with_index(&mut annot_ref, if by_product { eProduct } else { eLocation })?;
+                            cvt.convert_ref_with_index(&mut annot_ref, if by_product { eProduct } else { eLocation }, id, first, second)?;
                             // x_AddObject(annot_ref, cvt, index)
                             if cvt.is_partial() {
                                 self.x_add_object_mapping(annot_ref, Some(cvt), second.m_AnnotLocationIndex)?;
@@ -786,14 +973,19 @@ impl<'a> CAnnot_Collector<'a> {
                     }
                 }
             }
-            if stubs.is_empty() && (need_unique || hr.iter().len() > 1) {
-                let mut added = self.m_AnnotSet.split_off(start_size);
+            if !stubs.is_empty() {
+                state.m_Skip = 0;
+                return Ok(Some(EInterrupted::Stubs(stubs)));
+            }
+            if state.m_NeedUnique || hr.iter().len() > 1 {
+                let mut added = self.m_AnnotSet.split_off(state.m_StartSize);
                 added.sort_by_key(|x| x.key());
                 added.dedup_by_key(|x| x.key());
                 self.m_AnnotSet.extend(added);
             }
+            *state = SSearchState { m_Index: index + 1, ..Default::default() };
         }
-        Ok(stubs)
+        Ok(None)
     }
 
     fn x_search_loc(&mut self, loc: &CHandleRangeMap, mut cvt: Option<&mut CSeq_loc_Conversion>, top_level: bool) -> Result<bool, CException> {

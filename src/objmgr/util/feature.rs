@@ -1,7 +1,7 @@
 //! objmgr/util/feature: labels of features, and the tree of features that finds the gene of a coding region.
 //!
-//! Left out: labels of the type (`fFGL_Type`), and those of the content of features other than genes, coding regions, proteins,
-//! sources and imported ones, as titles need no others (they give an error); in the tree all modes but the default ones, and everything except the best gene for a coding region.
+//! Left out: labels of the type (`fFGL_Type`), and those of publications, as titles are only made from features of other kinds
+//! (they give an error); in the tree all modes but the default ones, and everything except the best gene for a coding region.
 //!
 //! `std::sort` leaves the order of equal ranges open. Here it is the order in which the features were added.
 use super::seq_loc_util::*;
@@ -13,6 +13,7 @@ use crate::corelib::ncbiobj::deref;
 use crate::corelib::ncbistr::NStr;
 use crate::corelib::string;
 use crate::objects::seq_id_handle::CSeq_id_Handle;
+use crate::objects::seq::seqport_util::{CSeqportUtil, TIndex};
 use crate::objects::seqfeat::*;
 use crate::objects::seqloc::*;
 use crate::objects::*;
@@ -23,7 +24,7 @@ use crate::objmgr::handle_range::eStrandAny;
 use crate::objmgr::handle_range_map::{CHandleRangeMap, eNoTransSplicing};
 use crate::objmgr::scope::CScope;
 use crate::objmgr::tse_info::eFeatId_id;
-use crate::serial::CInvalidChoiceSelection;
+use crate::serial::{CEnumeratedTypeValues, CInvalidChoiceSelection};
 use crate::serial::objistrasnb::eFNP_Default;
 use crate::serial::objostrasn::CObjectOStreamAsn;
 use crate::util::range::TSeqRange;
@@ -58,8 +59,8 @@ fn s_get_cdregion_label(feat: &CSeq_feat, cdregion: &CCdregion, tlabel: &mut str
             if let Some(hnd) = scope.get_bioseq_handle(id)? {
                 let mut sel = SAnnotSelector::default();
                 sel.include_feat_type(CSeqFeatData_E_Choice::e_Prot);
-                if let Some(CSeqFeatData::e_Prot(prot)) = CFeat_CI::from_bioseq(&hnd, &sel)?.first().map(|x| x.get_data()) {
-                    prot.get_label(tlabel);
+                if let Some(feat_it) = CFeat_CI::from_bioseq(&hnd, &sel)?.first() {
+                    feat_it.get_data()?.get_prot()?.get_label(tlabel);
                     return Ok(true);
                 }
             } else {
@@ -112,6 +113,7 @@ fn s_get_type_label(feat: &CSeq_feat, label: &mut string) {
         match data {
             CSeqFeatData::e_Imp(_) if tlabel == b"variation" => b"Variation".to_vec(),
             CSeqFeatData::e_Imp(_) if tlabel != b"CDS" => STR!("[", tlabel, "]"),
+            CSeqFeatData::e_Region(region) if region == b"Domain" && feat.comment.is_some() => b"Domain".to_vec(),
             _ => tlabel,
         }
     } else if let CSeqFeatData::e_Imp(imp) = data {
@@ -120,6 +122,76 @@ fn s_get_type_label(feat: &CSeq_feat, label: &mut string) {
         b"Unknown=0".to_vec()
     };
     label.extend(tlabel);
+}
+
+fn s_get_rna_ref_label_from_comment(feat: &CSeq_feat, label: &mut string, type_label: &[u8]) {
+    match &feat.comment {
+        Some(comment) if !comment.is_empty() => label.extend(comment),
+        _ => label.extend(type_label),
+    }
+}
+
+/// The three letters of the amino acid of a tRNA; `None` if there is no such residue
+fn s_get_trna_label(aa: &CTrna_ext_C_Aa) -> Result<Option<string>, CException> {
+    use CSeq_data_E_Choice as E;
+    let from_code = |code_type, aa_code: i32| -> Result<Option<string>, CException> {
+        let str_aa_code = CSeqportUtil::get_code(code_type, aa_code as TIndex)?.clone();
+        let in_seq = if code_type == E::e_Iupacaa { CSeq_data::e_Iupacaa(CIUPACaa(str_aa_code)) } else { CSeq_data::e_Ncbieaa(CNCBIeaa(str_aa_code)) };
+        let mut out_seq = CSeq_data::e_not_set;
+        CSeqportUtil::convert(&in_seq, &mut out_seq, E::e_Ncbistdaa, 0, 0)?;
+        match &out_seq {
+            CSeq_data::e_Ncbistdaa(x) if !x.0.is_empty() => Ok(Some(CSeqportUtil::get_iupacaa3(x.0[0] as i8 as TIndex)?.clone())),
+            _ => Ok(None),
+        }
+    };
+    match aa {
+        CTrna_ext_C_Aa::e_Iupacaa(aa_code) => from_code(E::e_Iupacaa, *aa_code),
+        CTrna_ext_C_Aa::e_Ncbieaa(aa_code) => from_code(E::e_Ncbieaa, *aa_code),
+        CTrna_ext_C_Aa::e_Ncbi8aa(aa_code) | CTrna_ext_C_Aa::e_Ncbistdaa(aa_code) => Ok(Some(CSeqportUtil::get_iupacaa3(*aa_code as TIndex)?.clone())),
+        CTrna_ext_C_Aa::e_not_set => Ok(Some(string::new())),
+    }
+}
+
+/// Appends a label onto "label" for a CRNA_ref
+fn s_get_rna_ref_label(feat: &CSeq_feat, rna: &CRNA_ref, label: &mut string, type_label: &[u8]) -> Result<(), CException> {
+    // Append a label based on the type of the ext of the CRna_ref
+    match &rna.ext {
+        None | Some(CRNA_ref_C_Ext::e_not_set) => s_get_rna_ref_label_from_comment(feat, label, type_label),
+        Some(CRNA_ref_C_Ext::e_Name(name)) => {
+            let mut tmp_label = name;
+            if [&b"ncRNA"[..], b"tmRNA", b"misc_RNA"].contains(&name.as_slice())
+                && let Some(q) = feat.qual.iter().flatten().find(|q| q.qual == b"product")
+            {
+                tmp_label = &q.val;
+            }
+            if !tmp_label.is_empty() && !NStr::contains(tmp_label, type_label) {
+                label.extend(STR!(type_label, "-", tmp_label));
+            } else if !tmp_label.is_empty() {
+                label.extend(tmp_label);
+            } else {
+                label.extend(type_label);
+            }
+        }
+        Some(CRNA_ref_C_Ext::e_TRNA(trna)) => match &trna.aa {
+            None => s_get_rna_ref_label_from_comment(feat, label, type_label),
+            Some(aa) => match s_get_trna_label(aa) {
+                Ok(tmp_label) => {
+                    if tmp_label.is_none() {
+                        s_get_rna_ref_label_from_comment(feat, label, type_label);
+                    }
+                    label.extend(STR!(type_label, "-", tmp_label.unwrap_or_default()));
+                }
+                // fall back to comment (if any)
+                Err(e) if e.is_a("CSeqportUtil::CBadIndex") => s_get_rna_ref_label_from_comment(feat, label, type_label),
+                Err(e) => return Err(e),
+            },
+        },
+        Some(CRNA_ref_C_Ext::e_Gen(gen_)) => match gen_.product.as_ref().or(gen_.class.as_ref()) {
+            Some(x) => *label = x.clone(),
+            None => s_get_rna_ref_label_from_comment(feat, label, type_label),
+        },
+    }
+    Ok(())
 }
 
 fn s_get_variation_dbtag_label(tlabel: &mut string, dbtag: &CDbtag) -> Result<(), CException> {
@@ -214,6 +286,43 @@ fn s_get_content_label(feat: &CSeq_feat, label: &mut string, type_label: &[u8], 
                 return Ok(());
             }
         }
+        CSeqFeatData::e_Org(org) => org.get_label(&mut tlabel),
+        CSeqFeatData::e_Rna(rna) => s_get_rna_ref_label(feat, rna, &mut tlabel, type_label)?,
+        CSeqFeatData::e_Region(region) => match &feat.comment {
+            Some(comment) if NStr::contains(region, b"Domain") => tlabel.extend(comment),
+            _ => tlabel.extend(region),
+        },
+        CSeqFeatData::e_Comment(_) => tlabel.extend(feat.comment.iter().flatten()),
+        // the ASN string name of the enumerated type
+        CSeqFeatData::e_Bond(x) => tlabel.extend(CSeqFeatData_Bond_values::find_name(*x).unwrap_or_default().bytes()),
+        CSeqFeatData::e_Site(x) => tlabel.extend(CSeqFeatData_Site_values::find_name(*x).unwrap_or_default().bytes()),
+        CSeqFeatData::e_Psec_str(x) => tlabel.extend(CSeqFeatData_Psec_str_values::find_name(*x).unwrap_or_default().bytes()),
+        CSeqFeatData::e_Rsite(rsite) => match rsite {
+            CRsite_ref::e_Str(str) => tlabel.extend(str),
+            CRsite_ref::e_Db(db) => tlabel.extend(if let CObject_id::e_Str(str) = &db.tag { str } else { &b"?"[..] }),
+            CRsite_ref::e_not_set => {}
+        },
+        CSeqFeatData::e_User(user) => {
+            if let Some(class) = &user.class {
+                tlabel.extend(class);
+            } else if let CObject_id::e_Str(str) = &user.type_ {
+                tlabel.extend(str);
+            }
+        }
+        CSeqFeatData::e_Seq(_) | CSeqFeatData::e_Txinit(_) | CSeqFeatData::e_Num(_) | CSeqFeatData::e_Clone(_) | CSeqFeatData::e_not_set => {}
+        CSeqFeatData::e_Non_std_residue(x) => tlabel.extend(x),
+        CSeqFeatData::e_Het(x) => tlabel.extend(&x.0),
+        CSeqFeatData::e_Variation(var) => {
+            if let Some(id) = &var.id {
+                s_get_variation_dbtag_label(&mut tlabel, id)?;
+            }
+            if let Some(name) = &var.name {
+                if !tlabel.is_empty() {
+                    tlabel.extend(b", ");
+                }
+                tlabel.extend(name);
+            }
+        }
         CSeqFeatData::e_Biosrc(biosrc) => {
             let mut str = string::new();
             for iter in biosrc.subtype.iter().flatten() {
@@ -231,7 +340,7 @@ fn s_get_content_label(feat: &CSeq_feat, label: &mut string, type_label: &[u8], 
             }
             tlabel.extend(str);
         }
-        _ => NCBI_THROW!(CObjmgrUtilException, eNotImplemented, "GetLabel: this kind of feature is not supported in this version"),
+        CSeqFeatData::e_Pub(_) => NCBI_THROW!(CObjmgrUtilException, eNotImplemented, "GetLabel: labels of publications are not supported in this version"),
     }
 
     // Return if a label has been calculated above
@@ -509,7 +618,7 @@ impl CFeatInfo {
     }
 
     fn get_loc(&self, by_product: bool) -> Result<&CSeq_loc, CException> {
-        if by_product { self.m_Feat.get_product() } else { Ok(self.m_Feat.get_location()) }
+        if by_product { self.m_Feat.get_product() } else { self.m_Feat.get_location() }
     }
 }
 
@@ -586,22 +695,22 @@ impl CDisambiguator {
         let f1 = &infos[cr1.0].m_Feat;
         let f2 = &infos[cr2.0].m_Feat;
         // Sort by location/product
-        let cmp = f1.get_location().compare(f2.get_location(), 0)?;
+        let cmp = f1.get_location()?.compare(f2.get_location()?, 0)?;
         if cmp != 0 {
             return Ok(cmp < 0);
         }
-        if f1.is_set_product() != f2.is_set_product() {
+        if f1.is_set_product()? != f2.is_set_product()? {
             // Features with product go first.
-            return Ok(f1.is_set_product());
+            return Ok(f1.is_set_product()?);
         }
-        if f1.is_set_product() {
+        if f1.is_set_product()? {
             let cmp = f1.get_product()?.compare(f2.get_product()?, 0)?;
             if cmp != 0 {
                 return Ok(cmp < 0);
             }
         }
         // Sort by feature id, if any
-        let (id1, id2) = (&f1.get_original_feature().id, &f2.get_original_feature().id);
+        let (id1, id2) = (&f1.get_original_feature()?.id, &f2.get_original_feature()?.id);
         if id1.is_some() != id2.is_some() {
             return Ok(id1.is_some()); // Features with id go first.
         }
@@ -633,7 +742,7 @@ impl CDisambiguator {
         // Fallback - sort by ASN.1 string representation (can be slow)
         let asn = |f: &CMappedFeat| -> Result<Vec<u8>, CException> {
             let mut os = CObjectOStreamAsn::new(eFNP_Default);
-            os.write(f.get_mapped_feature().as_ref())?;
+            os.write(f.get_mapped_feature()?.as_ref())?;
             Ok(os.into_bytes())
         };
         Ok(asn(f1)? < asn(f2)?)
@@ -692,17 +801,17 @@ enum EStrandMatchRule {
 }
 use EStrandMatchRule::*;
 
-fn s_get_strand_match_rule(link: &STypeLink, info: &CFeatInfo) -> EStrandMatchRule {
+fn s_get_strand_match_rule(link: &STypeLink, info: &CFeatInfo) -> Result<EStrandMatchRule, CException> {
     if link.m_ParentType == S::eSubtype_gene {
         if link.m_StartType == S::eSubtype_variation {
             // try snp rev
-            return eStrandMatch_any;
+            return Ok(eStrandMatch_any);
         }
-        if info.m_Feat.get_original_feature().except_text.as_ref().is_some_and(|x| NStr::contains(x, b"trans-splicing")) {
-            return eStrandMatch_at_least_one;
+        if info.m_Feat.get_original_feature()?.except_text.as_ref().is_some_and(|x| NStr::contains(x, b"trans-splicing")) {
+            return Ok(eStrandMatch_at_least_one);
         }
     }
-    eStrandMatch_all
+    Ok(eStrandMatch_all)
 }
 
 /// Features that may be parents, sorted by id and end; the original's `CFeatTreeParentTypeIndex`
@@ -724,26 +833,27 @@ pub struct CFeatTree {
 }
 
 impl CFeatTree {
-    fn add_feature(&mut self, feat: &CMappedFeat, scope: &CScope) {
+    fn add_feature(&mut self, feat: &CMappedFeat, scope: &CScope) -> Result<(), CException> {
         let index = self.m_InfoArray.len();
         if *self.m_InfoMap.entry(feat.key()).or_insert(index) == index {
             self.m_InfoArray.push(CFeatInfo {
                 m_Feat: feat.clone(),
                 m_Scope: scope.clone(),
-                m_CanMatchByQual: s_matching_quals(feat.get_original_feature()).iter().any(|x| x.is_some()),
+                m_CanMatchByQual: s_matching_quals(feat.get_original_feature()?).iter().any(|x| x.is_some()),
                 m_IsSetParent: false,
-                m_IsSetGene: sx_gene_suppressed(feat.get_original_feature()),
+                m_IsSetGene: sx_gene_suppressed(feat.get_original_feature()?),
                 m_MultiId: false,
                 m_Parent: None,
                 m_Gene: None,
                 m_Children: vec![],
             });
         }
+        Ok(())
     }
 
     /// `AddGenesForCds`: add all necessary features to get genes for the specified coding region.
     pub fn add_genes_for_cds(&mut self, scope: &CScope, cds_feat: &CMappedFeat) -> Result<(), CException> {
-        self.add_feature(cds_feat, scope);
+        self.add_feature(cds_feat, scope)?;
         // AddFeaturesFor
         let mut sel = SAnnotSelector::default();
         sel.set_resolve_method(eResolve_All).set_adaptive_depth(true).set_overlap_type(annot_selector::eOverlap_TotalRange);
@@ -755,8 +865,8 @@ impl CFeatTree {
                 break;
             }
         }
-        for feat in CFeat_CI::from_loc(scope, cds_feat.get_location(), &sel)? {
-            self.add_feature(&feat, scope);
+        for feat in CFeat_CI::from_loc(scope, cds_feat.get_location()?, &sel)? {
+            self.add_feature(&feat, scope)?;
         }
         Ok(())
     }
@@ -774,7 +884,7 @@ impl CFeatTree {
     fn x_lookup_parent_by_ref(&self, info: TInfo, parent_type: CSeqFeatData_ESubtype) -> Result<(i32, Option<TInfo>), CException> {
         let mut ret = (0, None);
         let info = &self.m_InfoArray[info];
-        let Some(xrefs) = &info.m_Feat.get_original_feature().xref else { return Ok(ret) };
+        let Some(xrefs) = &info.m_Feat.get_original_feature()?.xref else { return Ok(ret) };
         let tse = info.m_Feat.get_tse_info();
         let src_annot = Some(info.m_Feat.get_annot());
         let find_info = |x: &CAnnotObject_Info| self.m_InfoMap.get(&(tse.get_load_index(), x.m_Number)).copied();
@@ -846,7 +956,7 @@ impl CFeatTree {
     /// The constructor of `SFeatRangeInfo`, `s_AddCircularRanges`, `s_AddRanges`
     fn x_add_range_info(&mut self, rr: &mut Vec<SFeatRangeInfo>, info: TInfo, best: usize, by_product: bool) -> Result<(), CException> {
         let feat = self.m_InfoArray[info].m_Feat.clone();
-        let loc = if by_product { feat.get_product()? } else { feat.get_location() };
+        let loc = if by_product { feat.get_product()? } else { feat.get_location()? };
         let Some(id) = loc.get_id() else {
             // s_AddRanges
             self.m_InfoArray[info].m_MultiId = true;
@@ -890,7 +1000,7 @@ impl CFeatTree {
         if index.m_IndexedParents != self.m_InfoArray.len() {
             for ind in index.m_IndexedParents..self.m_InfoArray.len() {
                 let feat_info = &self.m_InfoArray[ind];
-                if feat_info.get_subtype() != r#type || (by_product && !feat_info.m_Feat.is_set_product()) {
+                if feat_info.get_subtype() != r#type || (by_product && !feat_info.m_Feat.is_set_product()?) {
                     continue;
                 }
                 self.x_add_range_info(&mut index.m_Index, ind, 0, by_product)?;
@@ -959,10 +1069,10 @@ impl CFeatTree {
                 ci += 1;
                 // child parameters
                 let info = &infos[c.m_Info];
-                let c_loc = info.m_Feat.get_location();
+                let c_loc = info.m_Feat.get_location()?;
                 let mut c_loc2: Option<(CSeq_loc, ENa_strand)> = None;
                 let overlap_type = sx_get_overlap_type(link);
-                let strand_match_rule = s_get_strand_match_rule(link, info);
+                let strand_match_rule = s_get_strand_match_rule(link, info)?;
                 // Some CDS:mRNA/VDJ_segment/C_region relationships may be ambiguous. For these types we need to collect all
                 // candidates before selecting the best ones.
                 let disambiguate = info.get_subtype() == S::eSubtype_cdregion && link.m_ParentType == S::eSubtype_mRNA;
@@ -992,7 +1102,7 @@ impl CFeatTree {
                     let p_loc = p_info.get_loc(link.m_ByProduct)?;
                     let scope = Some(&p_info.m_Scope);
                     // s_GetParentQuality
-                    let quality = if info.m_CanMatchByQual && p_info.m_CanMatchByQual { sx_get_qual_match(info.m_Feat.get_original_feature(), p_info.m_Feat.get_original_feature()) } else { 0 };
+                    let quality = if info.m_CanMatchByQual && p_info.m_CanMatchByQual { sx_get_qual_match(info.m_Feat.get_original_feature()?, p_info.m_Feat.get_original_feature()?) } else { 0 };
                     let test = |c_loc: &CSeq_loc| test_for_overlap64(p_loc, c_loc, overlap_type, circular_length, scope, false).unwrap_or(-1);
                     let not_subrange = c.m_Range.get_from() < pc.m_Range.get_from() || c.m_Range.get_to_open() > pc.m_Range.get_to_open();
                     let overlap = if overlap_type == eOverlap_Subset && not_subrange {

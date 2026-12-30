@@ -19,6 +19,8 @@ pub mod seq_id_sort;
 pub mod seq_loc_cvt;
 pub mod seq_map;
 pub mod seq_map_ci;
+pub mod seq_table_info;
+pub mod seq_table_setters;
 pub mod seq_vector;
 pub mod seq_vector_ci;
 pub mod seqdesc_ci;

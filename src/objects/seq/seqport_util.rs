@@ -2,10 +2,11 @@
 //! original holds as strings (`sm_StrAsnData`).
 //!
 //! Left out, as BLAST never calls them: random replacement of ambiguities (`bAmbig`, `ConvertWithBlastAmbig`),
-//! `GetAmbigs`, `GetCopy`, `Keep`, `Append`, `Complement`, `Reverse`, `ReverseComplement`, `GetIupacaa3`, `GetCode`,
-//! `GetName`, `GetIndex`. The exceptions are classes of their own in the original.
+//! `GetAmbigs`, `GetCopy`, `Keep`, `Append`, `Complement`, `Reverse`, `ReverseComplement`, `GetName`,
+//! `GetIndex`. The exceptions are classes of their own in the original.
 use super::*;
 use crate::corelib::ncbiexpt::CException;
+use crate::corelib::string;
 use crate::objects::seqcode::*;
 use crate::objects::TSeqPos;
 use crate::serial::objistrasnb::eFNP_Allow;
@@ -242,6 +243,24 @@ impl CSeqportUtil {
             }
         }
         Ok(())
+    }
+
+    /// `GetCodeOrName`: the symbol of a code
+    fn x_get_code(code_type: ESeq_code_type, idx: TIndex) -> Result<&'static string, CException> {
+        let ct = IMPLEMENTATION.code_table(code_type).ok_or_else(|| CBadType("GetCodeOrName"))?;
+        let idx = idx.wrapping_sub(ct.get_start_at() as TIndex);
+        match ct.table.get(idx as usize) {
+            Some(x) => Ok(&x.symbol),
+            None => Err(CBadIndex(idx, "GetCodeOrName")),
+        }
+    }
+
+    pub fn get_code(code_type: CSeq_data_E_Choice, idx: TIndex) -> Result<&'static string, CException> {
+        Self::x_get_code(EChoiceToESeq(code_type)?, idx)
+    }
+
+    pub fn get_iupacaa3(ncbistdaa: TIndex) -> Result<&'static string, CException> {
+        Self::x_get_code(eSeq_code_type_iupacaa3, ncbistdaa)
     }
 
     pub fn is_code_available(code_type: CSeq_data_E_Choice) -> Result<bool, CException> {

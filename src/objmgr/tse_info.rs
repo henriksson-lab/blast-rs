@@ -2,8 +2,7 @@
 //!
 //! The index is made when features are first searched. Annotations and features are known by their numbers, which are in the
 //! order of registration in the original (`CBioObjectId`). Left out: annotations other than features (alignments and graphs
-//! are skipped, as nothing here searches for them), editing. Features in tables (Seq-table) and references to annotations of a region (`locs`) are not supported: a search
-//! in an entry that has them is an error.
+//! are skipped, as nothing here searches for them), editing, tables of variations (`CSeq_annot_SNP_Info`).
 use super::annot_type_index::CAnnotType_Index;
 use super::bioseq_base_info::EBaseObject;
 use super::bioseq_info::CBioseq_Info;
@@ -13,6 +12,7 @@ use super::handle_range::*;
 use super::handle_range_map::*;
 use super::objmgr_exception::CObjMgrException;
 use super::seq_map::CChunk;
+use super::seq_table_info::CSeqTableInfo;
 use super::tse_chunk_info::*;
 use super::tse_split_info::{CTSE_Split_Info, s_duplicate_id_message};
 use crate::corelib::ncbidiag::*;
@@ -22,6 +22,7 @@ use crate::corelib::string;
 use crate::objects::seq_id_handle::CSeq_id_Handle;
 use crate::objects::seqloc::seq_id::e_YES;
 use crate::objects::*;
+use crate::serial::CSerialObject;
 use crate::serial::objistrasnb::eFNP_Default;
 use crate::serial::objostrasn::CObjectOStreamAsn;
 use crate::util::range::TSeqRange;
@@ -63,6 +64,7 @@ pub(super) struct SRoot {
     m_Owner: Arc<dyn Any + Send + Sync>,
     pub(super) m_Bioseqs: Vec<*const CBioseq>,
     m_HasAnnot: bool,
+    m_Tables: BTreeMap<*const CSeq_annot, Arc<CSeqTableInfo>>,
 }
 
 pub struct CSeq_annot_Info {
@@ -108,7 +110,39 @@ impl CSeq_annot_Info {
     }
 }
 
-/// `CAnnotObject_Info`: a feature of an annotation, or features in a chunk that isn't loaded (`IsChunkStub`)
+/// `x_InitFeatTable`: what is known about the columns if the annotation is a table
+pub(super) fn s_make_table_info(annot: &CSeq_annot) -> Result<Option<Arc<CSeqTableInfo>>, CException> {
+    match &annot.data {
+        CSeq_annot_C_Data::e_Seq_table(table) => Ok(Some(Arc::new(CSeqTableInfo::new(table)?))),
+        _ => Ok(None),
+    }
+}
+
+/// A row of a table
+pub struct STableRow {
+    pub m_Table: Arc<CSeqTableInfo>,
+    /// or `kWholeAnnotIndex`
+    pub m_Row: usize,
+    /// `eAnnot_SortedSeqTable`: the original knows only the table with `kWholeAnnotIndex` then
+    pub m_Sorted: bool,
+    /// with the exception, if it couldn't be made completely
+    m_Feat: OnceLock<Box<(CSeq_feat, Option<CException>)>>,
+}
+
+impl STableRow {
+    pub(super) fn get_feat(&self) -> &(CSeq_feat, Option<CException>) {
+        self.m_Feat.get_or_init(|| {
+            let mut feat = CSeq_feat::default();
+            let exception = self.m_Table.update_seq_feat(self.m_Row, &mut feat).err();
+            Box::new((feat, exception))
+        })
+    }
+}
+
+pub const kWholeAnnotIndex: usize = usize::MAX;
+
+/// `CAnnotObject_Info`: a feature of an annotation, or features in a chunk that isn't loaded (`IsChunkStub`), or a sorted
+/// table, or a reference to other annotations
 pub struct CAnnotObject_Info {
     /// Number in the entry
     pub m_Number: usize,
@@ -118,14 +152,45 @@ pub struct CAnnotObject_Info {
     pub m_Annot: usize,
     /// Number of the feature in the annotation
     pub m_AnnotIndex: usize,
+    /// null if this isn't a plain feature
     m_Feat: *const CSeq_feat,
+    m_Table: Option<Box<STableRow>>,
+    /// null if this isn't a reference
+    m_Locs: *const CSeq_loc,
     m_FeatType: CSeqFeatData_E_Choice,
     m_FeatSubtype: CSeqFeatData_ESubtype,
 }
 
 impl CAnnotObject_Info {
-    pub fn get_feat(&self) -> &CSeq_feat {
-        unsafe { &*self.m_Feat }
+    fn x_new(m_Number: usize, m_Annot: usize, m_AnnotIndex: usize, (m_FeatType, m_FeatSubtype): (CSeqFeatData_E_Choice, CSeqFeatData_ESubtype)) -> Self {
+        CAnnotObject_Info { m_Number, m_Chunk: None, m_Annot, m_AnnotIndex, m_Feat: std::ptr::null(), m_Table: None, m_Locs: std::ptr::null(), m_FeatType, m_FeatSubtype }
+    }
+
+    /// A feature from a table is made the first time.
+    pub fn get_feat(&self) -> Result<&CSeq_feat, CException> {
+        match &self.m_Table {
+            None => crate::corelib::ncbiobj::deref(unsafe { self.m_Feat.as_ref() }),
+            Some(row) => {
+                let (feat, exception) = row.get_feat();
+                exception.clone().map_or(Ok(feat), Err)
+            }
+        }
+    }
+
+    pub fn get_table_row(&self) -> Option<&STableRow> {
+        self.m_Table.as_deref()
+    }
+
+    pub fn get_locs(&self) -> Option<&CSeq_loc> {
+        unsafe { self.m_Locs.as_ref() }
+    }
+
+    /// Whether `partial` is set
+    pub fn get_partial(&self) -> Result<bool, CException> {
+        match &self.m_Table {
+            Some(row) => row.m_Table.is_partial(row.m_Row),
+            None => Ok(self.get_feat()?.partial == Some(true)),
+        }
     }
 
     pub fn get_feat_type(&self) -> CSeqFeatData_E_Choice {
@@ -136,22 +201,23 @@ impl CAnnotObject_Info {
         self.m_FeatSubtype
     }
 
-    /// `x_ProcessFeat`: the sequences and ranges of the location, and of the product
-    fn get_maps(&self, master: &Option<Arc<CMasterSeqSegments>>) -> Vec<CHandleRangeMap> {
-        let feat = self.get_feat();
+}
+
+/// `x_ProcessFeat`: the sequences and ranges of the location, and of the product
+fn s_get_maps(feat: &CSeq_feat, master: &Option<Arc<CMasterSeqSegments>>) -> Vec<CHandleRangeMap> {
         let mode = match &feat.except_text {
             Some(text) if text.windows(14).any(|x| x == b"trans-splicing") => eTransSplicing,
             Some(text) if text.windows(12).any(|x| x == b"circular RNA") => eCircularRNA,
             _ => eNoTransSplicing,
         };
-        let map = |loc: &CSeq_loc| {
-            let mut hrmap = CHandleRangeMap::default();
-            hrmap.set_master_seq(master.clone());
-            hrmap.add_location(loc, mode);
-            hrmap
-        };
-        std::iter::once(&feat.location).chain(&feat.product).map(map).collect()
-    }
+        std::iter::once(&feat.location).chain(&feat.product).map(|loc| s_get_map(loc, mode, master)).collect()
+}
+
+fn s_get_map(loc: &CSeq_loc, mode: ETransSplicing, master: &Option<Arc<CMasterSeqSegments>>) -> CHandleRangeMap {
+    let mut hrmap = CHandleRangeMap::default();
+    hrmap.set_master_seq(master.clone());
+    hrmap.add_location(loc, mode);
+    hrmap
 }
 
 /// Place of a feature on a sequence. The flags for simple locations are only for features in tables.
@@ -171,6 +237,23 @@ impl SAnnotObject_Index {
     pub const fStrand_both: u32 = eStrandAny;
     pub const fMultiId: u32 = 1 << 2;
     pub const fPartial: u32 = 1 << 3;
+    pub const fSimpleLocation_Mask: u32 = 3 << 4;
+    pub const fLocation_Point: u32 = 1 << 4;
+    pub const fLocation_Interval: u32 = 2 << 4;
+    pub const fLocation_Whole: u32 = 3 << 4;
+
+    fn new(m_AnnotObject_Info: usize) -> Self {
+        SAnnotObject_Index { m_AnnotObject_Info, m_HandleRange: None, m_AnnotLocationIndex: 0, m_Flags: 0 }
+    }
+
+    /// 0 if the location isn't simple
+    pub fn get_simple_location(&self) -> u32 {
+        self.m_Flags & Self::fSimpleLocation_Mask
+    }
+
+    fn set_partial(&mut self, partial: bool) {
+        self.m_Flags = self.m_Flags & !Self::fPartial | if partial { Self::fPartial } else { 0 };
+    }
 
     pub fn get_multi_id_flag(&self) -> bool {
         self.m_Flags & Self::fMultiId != 0
@@ -355,7 +438,7 @@ pub(super) fn s_for_each_object(root: &SRoot, f: &mut dyn FnMut(EBaseObject, &[*
     }
 }
 
-fn s_asn_text(feat: &CSeq_feat) -> Result<string, CException> {
+fn s_asn_text<T: CSerialObject>(feat: &T) -> Result<string, CException> {
     let mut o = CObjectOStreamAsn::new(eFNP_Default);
     o.write(feat)?;
     Ok(o.into_bytes())
@@ -408,17 +491,42 @@ impl CTSE_Info {
         })
     }
 
-    fn x_make_root(m_Entry: ERoot, m_Owner: Arc<dyn Any + Send + Sync>, m_Bioseqs: Vec<*const CBioseq>) -> SRoot {
+    fn x_make_root(m_Entry: ERoot, m_Owner: Arc<dyn Any + Send + Sync>, m_Bioseqs: Vec<*const CBioseq>) -> Result<SRoot, CException> {
+        type TTables = BTreeMap<*const CSeq_annot, Arc<CSeqTableInfo>>;
+        // The annotations of a set are attached after its members
+        fn walk(entry: &CSeq_entry, add: &mut dyn FnMut(&Option<Vec<CSeq_annot>>) -> Result<(), CException>) -> Result<(), CException> {
+            match entry {
+                CSeq_entry::e_Seq(seq) => add(&seq.annot),
+                CSeq_entry::e_Set(set) => {
+                    set.seq_set.iter().try_for_each(|x| walk(x, add))?;
+                    add(&set.annot)
+                }
+                CSeq_entry::e_not_set => Ok(()),
+            }
+        }
         let mut m_HasAnnot = false;
-        let _ = s_for_each_annot(m_Entry, &mut |_, _| {
-            m_HasAnnot = true;
+        let mut m_Tables = TTables::new();
+        let mut add = |annots: &Option<Vec<CSeq_annot>>| -> Result<(), CException> {
+            for annot in annots.iter().flatten() {
+                m_HasAnnot = true;
+                if let Some(table) = s_make_table_info(annot)? {
+                    m_Tables.insert(annot, table);
+                }
+            }
             Ok(())
-        });
-        SRoot { m_Entry, m_Owner, m_Bioseqs, m_HasAnnot }
+        };
+        match m_Entry {
+            ERoot::Entry(entry) => walk(unsafe { &*entry }, &mut add)?,
+            ERoot::Seq(seq) => add(unsafe { &(*seq).annot })?,
+        }
+        Ok(SRoot { m_Entry, m_Owner, m_Bioseqs, m_HasAnnot, m_Tables })
     }
 
-    fn new(m_Entry: ERoot, m_Owner: Arc<dyn Any + Send + Sync>, m_Bioseqs: Vec<*const CBioseq>) -> Arc<Self> {
-        Self::x_new(Some(Self::x_make_root(m_Entry, m_Owner, m_Bioseqs)), None)
+    /// Includes the check for sequences with the same id
+    fn new(m_Entry: ERoot, m_Owner: Arc<dyn Any + Send + Sync>, m_Bioseqs: Vec<*const CBioseq>) -> Result<Arc<Self>, CException> {
+        let root = Self::x_make_root(m_Entry, m_Owner, m_Bioseqs)?;
+        s_check_ids(&root.m_Bioseqs)?;
+        Ok(Self::x_new(Some(root), None))
     }
 
     /// An entry of a data source, which is not loaded yet
@@ -435,7 +543,7 @@ impl CTSE_Info {
     pub fn set_seq_entry(&self, entry: Arc<CSeq_entry>) -> Result<(), CException> {
         let mut m_Bioseqs = vec![];
         collect_bioseqs(&entry, &mut |seq| m_Bioseqs.push(seq as *const CBioseq));
-        let root = Self::x_make_root(ERoot::Entry(&*entry), entry, m_Bioseqs);
+        let root = Self::x_make_root(ERoot::Entry(&*entry), entry, m_Bioseqs)?;
         s_check_ids(&root.m_Bioseqs)?;
         if self.m_Root.set(root).is_err() {
             NCBI_THROW!(CObjMgrException, eAddDataError, "the entry already has contents");
@@ -610,11 +718,11 @@ impl CTSE_Info {
     }
 
     /// The sequences must be those of the entry.
-    pub(super) fn from_entry(entry: &Arc<CSeq_entry>, bioseqs: Vec<*const CBioseq>) -> Arc<Self> {
+    pub(super) fn from_entry(entry: &Arc<CSeq_entry>, bioseqs: Vec<*const CBioseq>) -> Result<Arc<Self>, CException> {
         Self::new(ERoot::Entry(&**entry), entry.clone(), bioseqs)
     }
 
-    pub(super) fn from_bioseq(bioseq: &Arc<CBioseq>) -> Arc<Self> {
+    pub(super) fn from_bioseq(bioseq: &Arc<CBioseq>) -> Result<Arc<Self>, CException> {
         Self::new(ERoot::Seq(&**bioseq), bioseq.clone(), vec![&**bioseq])
     }
 
@@ -730,12 +838,12 @@ impl CTSE_Info {
             && let Some(root) = self.m_Root.get()
         {
             ret.m_Root = true;
-            s_for_each_annot(root.m_Entry, &mut |annot, m_XrefTSE| self.x_index_annot(ret, annot, m_XrefTSE, master))?;
+            s_for_each_annot(root.m_Entry, &mut |annot, m_XrefTSE| self.x_index_annot(ret, annot, root.m_Tables.get(&(annot as *const _)), m_XrefTSE, master))?;
         }
         if let Some(split) = self.x_get_split_info() {
-            for (annot, xref_tse) in split.x_get_chunk_annots(ret.m_ChunkAnnots) {
+            for (annot, table, xref_tse) in split.x_get_chunk_annots(ret.m_ChunkAnnots) {
                 ret.m_ChunkAnnots += 1;
-                self.x_index_annot(ret, unsafe { &*annot }, xref_tse, master)?;
+                self.x_index_annot(ret, unsafe { &*annot }, table.as_ref(), xref_tse, master)?;
             }
         }
         Ok(())
@@ -746,15 +854,20 @@ impl CTSE_Info {
         self.get_blob_id().map_or_else(|| STR!(self.m_LoadIndex.to_string()), |x| x.to_string())
     }
 
-    fn x_index_annot(&self, ret: &mut SAnnotIndex, annot: &CSeq_annot, m_XrefTSE: usize, master: &Option<Arc<CMasterSeqSegments>>) -> Result<(), CException> {
+    fn x_index_annot(&self, ret: &mut SAnnotIndex, annot: &CSeq_annot, table: Option<&Arc<CSeqTableInfo>>, m_XrefTSE: usize, master: &Option<Arc<CMasterSeqSegments>>) -> Result<(), CException> {
         ret.m_Annots.push(CSeq_annot_Info { m_Object: annot, m_Name: CSeq_annot_Info::x_get_name(annot, self)?, m_XrefTSE });
         match &annot.data {
             CSeq_annot_C_Data::e_Ftable(ftable) => ret.x_init_feat_keys(ftable, master, &self.x_get_description())?,
             CSeq_annot_C_Data::e_Seq_table(_) => {
-                NCBI_THROW!(CObjMgrException, eNotImplemented, "Features in a Seq-table annotation are not supported in this version")
+                if let Some(table) = table {
+                    ret.x_init_feat_table_keys(table, master, &self.x_get_description())?;
+                }
             }
-            CSeq_annot_C_Data::e_Locs(_) if annot.desc.iter().flat_map(|x| &x.0).any(|x| matches!(x, CAnnotdesc::e_Region(_))) => {
-                NCBI_THROW!(CObjMgrException, eNotImplemented, "Seq-annot.locs is not supported in this version")
+            CSeq_annot_C_Data::e_Locs(locs) => {
+                // Only one referenced location per annot is allowed
+                if let [loc] = &locs[..] {
+                    ret.x_init_locs_keys(annot, loc, master, &self.x_get_description())?;
+                }
             }
             _ => {}
         }
@@ -856,19 +969,12 @@ impl SAnnotIndex {
             let mut infos = vec![];
             for (type_, locations) in types {
                 let number = self.m_Infos.len() + infos.len();
-                infos.push(CAnnotObject_Info {
-                    m_Number: number,
-                    m_Chunk: Some(chunk.clone()),
-                    m_Annot: usize::MAX,
-                    m_AnnotIndex: usize::MAX,
-                    m_Feat: std::ptr::null(),
-                    m_FeatType: CSeqFeatData_E_Choice::e_not_set,
-                    m_FeatSubtype: CSeqFeatData::eSubtype_any,
-                });
+                let info = CAnnotObject_Info::x_new(number, usize::MAX, usize::MAX, (CSeqFeatData_E_Choice::e_not_set, CSeqFeatData::eSubtype_any));
+                infos.push(CAnnotObject_Info { m_Chunk: Some(chunk.clone()), ..info });
                 // GetTypeIndex(info)
                 let type_index: Vec<usize> = match *type_ {
                     SAnnotTypeSelector::FeatType(type_) => CAnnotType_Index::get_feat_type_range(s_get_feat_type(type_)).collect(),
-                    SAnnotTypeSelector::FeatSubtype(subtype) => s_get_type_index(subtype as CSeqFeatData_ESubtype).collect(),
+                    SAnnotTypeSelector::FeatSubtype(subtype) => s_get_type_index(subtype as CSeqFeatData_ESubtype).into_iter().flatten().collect(),
                     SAnnotTypeSelector::Seq_table | SAnnotTypeSelector::Other => vec![],
                 };
                 for (handle, range) in locations {
@@ -880,7 +986,7 @@ impl SAnnotIndex {
                     }
                     let id_objs = self.m_NamedAnnotObjs.entry(name.clone()).or_default().entry(handle.clone()).or_default();
                     for &idx in &type_index {
-                        id_objs.x_get_range_map(idx).insert(range, SAnnotObject_Index { m_AnnotObject_Info: number, m_HandleRange: None, m_AnnotLocationIndex: 0, m_Flags: 0 })?;
+                        id_objs.x_get_range_map(idx).insert(range, SAnnotObject_Index::new(number))?;
                     }
                 }
             }
@@ -909,51 +1015,24 @@ impl SAnnotIndex {
     fn x_init_feat_keys(&mut self, ftable: &[CSeq_feat], master: &Option<Arc<CMasterSeqSegments>>, tse: &string) -> Result<(), CException> {
         let m_Annot = self.m_Annots.len() - 1;
         let name = self.m_Annots[m_Annot].m_Name.clone();
-        // GetDescription()
-        let description = || STR!(name.as_deref().unwrap_or_default(), if name.as_ref().is_some_and(|x| !x.is_empty()) { "|" } else { "" }, tse);
+        let description = self.x_get_description(tse);
         let first = self.m_Infos.len();
         let mut infos = Vec::with_capacity(ftable.len());
         let mut objs = self.m_NamedAnnotObjs.remove(&name).unwrap_or_default();
         for (m_AnnotIndex, feat) in ftable.iter().enumerate() {
             let number = first + m_AnnotIndex;
-            let info =
-                CAnnotObject_Info { m_Number: number, m_Chunk: None, m_Annot, m_AnnotIndex, m_Feat: feat, m_FeatType: feat.data.which(), m_FeatSubtype: feat.data.get_subtype() };
+            let info = CAnnotObject_Info { m_Feat: feat, ..CAnnotObject_Info::x_new(number, m_Annot, m_AnnotIndex, (feat.data.which(), feat.data.get_subtype())) };
             let type_index = s_get_type_index(info.m_FeatSubtype);
-            for (m_AnnotLocationIndex, hrmap) in info.get_maps(master).iter().enumerate() {
-                let multi_id = hrmap.get_map().len() > 1;
-                for (id, hr) in hrmap.iter() {
-                    let mut range = hr.get_overlapping_range(eStrandAny);
-                    if range.empty() {
-                        err_post_x(1204, 1, eDiag_Error, &STR!("Empty region in ", description(), " ", s_asn_text(feat)?));
-                        continue;
-                    }
-                    let mut index = SAnnotObject_Index { m_AnnotObject_Info: number, m_HandleRange: None, m_AnnotLocationIndex, m_Flags: hr.get_strands_flag() };
-                    if multi_id {
-                        index.m_Flags |= SAnnotObject_Index::fMultiId;
-                    }
-                    if feat.partial == Some(true) {
-                        index.m_Flags |= SAnnotObject_Index::fPartial;
-                    }
-                    let id_objs = objs.entry(id.clone()).or_default();
-                    // x_Map
-                    let mut map = |range: TSeqRange, index: &SAnnotObject_Index| -> Result<(), CException> {
-                        if range.empty() {
-                            err_post_x(1204, 6, eDiag_Error, &STR!("Failed to parse location of ", s_asn_text(feat)?, " in ", description()));
-                            return Ok(());
-                        }
-                        type_index.clone().try_for_each(|idx| id_objs.x_get_range_map(idx).insert(range, index.clone()))
-                    };
-                    if hr.has_gaps() {
-                        index.m_HandleRange = Some(Arc::new(hr.clone()));
-                        if hr.is_circular() {
-                            map(hr.get_circular_range_start(true), &index)?;
-                            range = hr.get_circular_range_end(true);
-                        }
-                    }
-                    map(range, &index)?;
-                }
+            let mut index = SAnnotObject_Index::new(number);
+            for (m_AnnotLocationIndex, hrmap) in s_get_maps(feat, master).iter().enumerate() {
+                index.m_AnnotLocationIndex = m_AnnotLocationIndex;
+                let mut empty_region = || {
+                    err_post_x(1204, 1, eDiag_Error, &STR!("Empty region in ", description, " ", s_asn_text(feat)?));
+                    Ok(())
+                };
+                s_map_ranges(&mut objs, hrmap, &mut index, feat.partial == Some(true), &type_index, &mut empty_region, &|| s_failed_to_parse(&s_asn_text(feat)?, &description))?;
             }
-            self.x_map_feat_ids(&info, number);
+            self.x_map_feat_ids(feat, info.m_FeatSubtype, number);
             infos.push(info);
         }
         self.x_add_infos(infos);
@@ -961,11 +1040,108 @@ impl SAnnotIndex {
         Ok(())
     }
 
-    fn x_map_feat_ids(&mut self, info: &CAnnotObject_Info, number: usize) {
-        let feat = info.get_feat();
+    /// `CSeq_annot_Info::GetDescription()` of the last annotation
+    fn x_get_description(&self, tse: &string) -> string {
+        let name = self.m_Annots.last().and_then(|x| x.m_Name.as_ref()).filter(|x| !x.is_empty());
+        name.map_or_else(|| tse.clone(), |name| STR!(name, "|", tse))
+    }
+
+    /// A region with annotations that are elsewhere
+    fn x_init_locs_keys(&mut self, annot: &CSeq_annot, loc: &CSeq_loc, master: &Option<Arc<CMasterSeqSegments>>, tse: &string) -> Result<(), CException> {
+        let m_Annot = self.m_Annots.len() - 1;
+        let number = self.m_Infos.len();
+        let info = CAnnotObject_Info::x_new(number, m_Annot, 0, (CSeqFeatData_E_Choice::e_not_set, CSeqFeatData::eSubtype_any));
+        self.x_add_infos(vec![CAnnotObject_Info { m_Locs: loc, ..info }]);
+        // Index by location in region descriptor, not by referenced one
+        let Some(region) = annot.desc.iter().flat_map(|x| &x.0).find_map(|x| if let CAnnotdesc::e_Region(region) = x { Some(region) } else { None }) else { return Ok(()) };
+        let description = self.x_get_description(tse);
+        let objs = self.m_NamedAnnotObjs.entry(self.m_Annots[m_Annot].m_Name.clone()).or_default();
+        let mut empty_region = || {
+            err_post_x(1204, 4, eDiag_Error, &STR!("Empty region in ", description, " ", s_asn_text(loc)?));
+            Ok(())
+        };
+        s_map_ranges(objs, &s_get_map(region, eNoTransSplicing, master), &mut SAnnotObject_Index::new(number), false, &s_get_locs_types(annot), &mut empty_region, &|| {
+            s_failed_to_parse(b"unknown object", &description)
+        })
+    }
+
+    fn x_init_feat_table_keys(&mut self, table: &Arc<CSeqTableInfo>, master: &Option<Arc<CMasterSeqSegments>>, tse: &string) -> Result<(), CException> {
+        let m_Annot = self.m_Annots.len() - 1;
+        let name = self.m_Annots[m_Annot].m_Name.clone();
+        let description = self.x_get_description(tse);
+        let failed = || s_failed_to_parse(b"unknown object", &description);
+        let first = self.m_Infos.len();
+        let mut objs = self.m_NamedAnnotObjs.remove(&name).unwrap_or_default();
+
+        if !table.is_feat_table() {
+            // index whole Seq-table; nothing searches for it
+            if let Some(loc) = table.get_table_location() {
+                let mut empty_region = || {
+                    err_post_x(1204, 7, eDiag_Error, &STR!("Empty region in ", description, " Seq-table location ", s_asn_text(loc)?));
+                    Ok(())
+                };
+                s_map_ranges(&mut objs, &s_get_map(loc, eNoTransSplicing, master), &mut SAnnotObject_Index::new(first), false, &[], &mut empty_region, &failed)?;
+            }
+            self.m_NamedAnnotObjs.insert(name, objs);
+            return Ok(());
+        }
+
+        let type_ = table.get_type();
+        let type_index = if type_.1 != CSeqFeatData::eSubtype_any { s_get_type_index(type_.1) } else { vec![CAnnotType_Index::get_feat_type_range(type_.0)] };
+        let make_info = |number: usize, m_Row: usize| {
+            let row = STableRow { m_Table: table.clone(), m_Row, m_Sorted: table.is_sorted(), m_Feat: OnceLock::new() };
+            CAnnotObject_Info { m_Table: Some(Box::new(row)), ..CAnnotObject_Info::x_new(number, m_Annot, m_Row, type_) }
+        };
+        let mut infos = vec![];
+        if table.is_sorted() {
+            // sorted table of small elements, index it as a single entry, then use sorted position for lookup
+            infos.push(make_info(first, kWholeAnnotIndex));
+            if let Some(loc @ CSeq_loc::e_Int(int)) = table.get_table_location() {
+                let index = SAnnotObject_Index { m_Flags: SAnnotObject_Index::fStrand_both, ..SAnnotObject_Index::new(first) };
+                s_map(&mut objs, Some(&CSeq_id_Handle::get_handle(&int.id)), loc.get_total_range()?, &index, &type_index, &failed)?;
+            }
+            infos.extend((0..table.get_num_rows()).map(|row| make_info(first + 1 + row, row)));
+        } else {
+            infos.extend((0..table.get_num_rows()).map(|row| make_info(first + row, row)));
+            // Its members stay for the next row if they aren't set
+            let mut index = SAnnotObject_Index::new(first);
+            for row in 0..table.get_num_rows() {
+                if table.row_is_disabled(row)? {
+                    continue;
+                }
+                index.m_AnnotObject_Info = first + row;
+                let partial = table.is_partial(row)?;
+                // index by location, then by product
+                for (m_AnnotLocationIndex, loc) in [table.get_location(), table.get_product()].into_iter().enumerate() {
+                    index.m_AnnotLocationIndex = m_AnnotLocationIndex;
+                    if !loc.is_set() {
+                        continue;
+                    }
+                    if loc.is_real_loc() {
+                        // full Seq-loc object
+                        let mut empty_region = || {
+                            err_post_x(1204, 8, eDiag_Error, &STR!("Empty region in ", description, " Seq-table row ", row.to_string()));
+                            Ok(())
+                        };
+                        s_map_ranges(&mut objs, &s_get_map(loc.get_loc(row)?, eNoTransSplicing, master), &mut index, partial, &type_index, &mut empty_region, &failed)?;
+                    } else {
+                        // simplified Seq-loc object
+                        let (handle, range) = loc.set_table_key_and_index(row, &mut index)?;
+                        index.set_partial(partial);
+                        s_map(&mut objs, handle.as_ref(), range, &index, &type_index, &failed)?;
+                    }
+                }
+            }
+        }
+        self.x_add_infos(infos);
+        self.m_NamedAnnotObjs.insert(name, objs);
+        Ok(())
+    }
+
+    fn x_map_feat_ids(&mut self, feat: &CSeq_feat, subtype: CSeqFeatData_ESubtype, number: usize) {
         let mut map = |id: &CFeat_id, id_type| {
             if let CFeat_id::e_Local(id) = id {
-                self.m_FeatIdIndex.entry(info.m_FeatSubtype).or_default().m_Index.entry(s_feat_id(id)).or_default().push((id_type, SFeatIdInfo::Info(number)));
+                self.m_FeatIdIndex.entry(subtype).or_default().m_Index.entry(s_feat_id(id)).or_default().push((id_type, SFeatIdInfo::Info(number)));
             }
         };
         feat.id.iter().chain(feat.ids.iter().flatten()).for_each(|id| map(id, eFeatId_id));
@@ -1003,12 +1179,94 @@ impl SAnnotIndex {
     }
 }
 
+type TIdAnnotObjs = BTreeMap<CSeq_id_Handle, SIdAnnotObjs>;
+
+fn s_failed_to_parse(object: &[u8], description: &string) -> Result<(), CException> {
+    err_post_x(1204, 6, eDiag_Error, &STR!("Failed to parse location of ", object, " in ", description));
+    Ok(())
+}
+
+/// `CSeq_annot_Info::x_Map`; without an id nothing finds the object
+fn s_map(objs: &mut TIdAnnotObjs, id: Option<&CSeq_id_Handle>, range: TSeqRange, index: &SAnnotObject_Index, type_index: &[Range<usize>], failed: &dyn Fn() -> Result<(), CException>) -> Result<(), CException> {
+    if range.empty() {
+        return failed();
+    }
+    let Some(id) = id else { return Ok(()) };
+    let id_objs = objs.entry(id.clone()).or_default();
+    type_index.iter().flat_map(|x| x.clone()).try_for_each(|idx| id_objs.x_get_range_map(idx).insert(range, index.clone()))
+}
+
+/// Maps all sequences and ranges of a location
+fn s_map_ranges(
+    objs: &mut TIdAnnotObjs, hrmap: &CHandleRangeMap, index: &mut SAnnotObject_Index, partial: bool, type_index: &[Range<usize>], empty_region: &mut dyn FnMut() -> Result<(), CException>,
+    failed: &dyn Fn() -> Result<(), CException>,
+) -> Result<(), CException> {
+    let multi_id = hrmap.get_map().len() > 1;
+    for (id, hr) in hrmap.iter() {
+        let mut range = hr.get_overlapping_range(eStrandAny);
+        if range.empty() {
+            empty_region()?;
+            continue;
+        }
+        index.m_Flags = hr.get_strands_flag();
+        if multi_id {
+            index.m_Flags |= SAnnotObject_Index::fMultiId;
+        }
+        index.set_partial(partial);
+        index.m_HandleRange = None;
+        if hr.has_gaps() {
+            index.m_HandleRange = Some(Arc::new(hr.clone()));
+            if hr.is_circular() {
+                s_map(objs, Some(id), hr.get_circular_range_start(true), index, type_index, failed)?;
+                range = hr.get_circular_range_end(true);
+            }
+        }
+        s_map(objs, Some(id), range, index, type_index, failed)?;
+    }
+    Ok(())
+}
+
+/// `GetLocsTypes`: what kinds of features are there, by descriptors
+fn s_get_locs_types(annot: &CSeq_annot) -> Vec<Range<usize>> {
+    let mut idx_set = vec![];
+    for desc in annot.desc.iter().flat_map(|x| &x.0) {
+        // alignments and graphs are not searched here
+        let CAnnotdesc::e_User(obj) = desc else { continue };
+        if !matches!(&obj.type_, CObject_id::e_Str(str) if str == b"Seq-annot.data.ftable") {
+            continue;
+        }
+        if obj.data.is_empty() {
+            // Feature type/subtype not set
+            idx_set.push(CAnnotType_Index::get_feat_type_range(CSeqFeatData_E_Choice::e_not_set));
+            continue;
+        }
+        // Parse feature types and subtypes
+        for field in &obj.data {
+            let CObject_id::e_Id(ftype) = field.label else { continue };
+            let mut add = |subtype: i32| {
+                idx_set.push(if subtype != CSeqFeatData::eSubtype_any as i32 {
+                    let idx = CAnnotType_Index::get_subtype_index(subtype as CSeqFeatData_ESubtype);
+                    idx..idx + 1
+                } else {
+                    CAnnotType_Index::get_feat_type_range(s_get_feat_type(ftype as i32))
+                });
+            };
+            match &field.data {
+                CUser_field_C_Data::e_Int(x) => add(*x),
+                CUser_field_C_Data::e_Ints(x) => x.iter().for_each(|x| add(*x)),
+                _ => {}
+            }
+        }
+    }
+    idx_set
+}
+
 /// `GetTypeIndex` of a feature
-fn s_get_type_index(subtype: CSeqFeatData_ESubtype) -> Range<usize> {
-    match CAnnotType_Index::get_subtype_index(subtype) {
+fn s_get_type_index(subtype: CSeqFeatData_ESubtype) -> Vec<Range<usize>> {
+    vec![match CAnnotType_Index::get_subtype_index(subtype) {
         0 => CAnnotType_Index::get_feat_type_range(CSeqFeatData_E_Choice::e_not_set),
         index => index..index + 1,
-    }
+    }]
 }
 
 pub(super) fn collect_bioseqs(entry: &CSeq_entry, f: &mut dyn FnMut(&CBioseq)) {
@@ -1020,7 +1278,7 @@ pub(super) fn collect_bioseqs(entry: &CSeq_entry, f: &mut dyn FnMut(&CBioseq)) {
 }
 
 /// `x_SetBioseqIds` of all sequences of an entry: no duplicate bioseqs in the same TSE
-pub(super) fn s_check_ids(tse: &[*const CBioseq]) -> Result<(), CException> {
+fn s_check_ids(tse: &[*const CBioseq]) -> Result<(), CException> {
     let mut m_Bioseqs = BTreeMap::new();
     for &seq in tse {
         let info = unsafe { &*seq };

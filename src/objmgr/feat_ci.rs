@@ -25,8 +25,8 @@ impl PartialEq for CMappedFeat {
 
 impl CMappedFeat {
     /// A feature of this entry that was not mapped
-    pub fn from_index(tse: &Arc<CTSE_Info>, info: &CAnnotObject_Info) -> Self {
-        CMappedFeat(CAnnotObject_Ref::new(tse, info))
+    pub fn from_index(tse: &Arc<CTSE_Info>, info: &CAnnotObject_Info) -> Result<Self, CException> {
+        CAnnotObject_Ref::new(tse, info).map(CMappedFeat)
     }
 
     /// The order of `CSeq_feat_Handle`
@@ -44,27 +44,30 @@ impl CMappedFeat {
     }
 
     /// Get original feature with unmapped location/product
-    pub fn get_original_feature(&self) -> &CSeq_feat {
+    pub fn get_original_feature(&self) -> Result<&CSeq_feat, CException> {
         self.0.get_annot_object_info().get_feat()
     }
 
     /// Feature mapped to the master sequence.
-    pub fn get_mapped_feature(&self) -> Cow<'_, CSeq_feat> {
+    pub fn get_mapped_feature(&self) -> Result<Cow<'_, CSeq_feat>, CException> {
         let map = self.0.get_mapping_info();
-        let Some(loc) = &map.m_MappedLoc else { return Cow::Borrowed(self.get_original_feature()) };
+        let Some(loc) = &map.m_MappedLoc else { return self.get_original_feature().map(Cow::Borrowed) };
         // InitializeMappedSeq_feat does not know the last member
-        let mut feat = map.m_MappedFeat.clone().unwrap_or_else(|| CSeq_feat { support: None, ..self.get_original_feature().clone() });
+        let mut feat = match &map.m_MappedFeat {
+            Some(feat) => feat.clone(),
+            None => CSeq_feat { support: None, ..self.get_original_feature()?.clone() },
+        };
         if map.m_Product {
             feat.product = Some((**loc).clone());
         } else {
             feat.location = (**loc).clone();
         }
         feat.partial = map.m_Partial.then_some(true);
-        Cow::Owned(feat)
+        Ok(Cow::Owned(feat))
     }
 
-    pub fn get_data(&self) -> &CSeqFeatData {
-        &self.get_original_feature().data
+    pub fn get_data(&self) -> Result<&CSeqFeatData, CException> {
+        Ok(&self.get_original_feature()?.data)
     }
 
     pub fn get_feat_type(&self) -> CSeqFeatData_E_Choice {
@@ -75,23 +78,32 @@ impl CMappedFeat {
         self.0.get_annot_object_info().get_feat_subtype()
     }
 
-    pub fn is_set_partial(&self) -> bool {
+    pub fn is_set_partial(&self) -> Result<bool, CException> {
         let map = self.0.get_mapping_info();
-        if map.is_mapped() { map.m_Partial } else { self.get_original_feature().partial.is_some() }
+        Ok(if map.is_mapped() { map.m_Partial } else { self.get_original_feature()?.partial.is_some() })
     }
 
-    pub fn get_partial(&self) -> bool {
+    pub fn get_partial(&self) -> Result<bool, CException> {
         let map = self.0.get_mapping_info();
-        if map.is_mapped() { map.m_Partial } else { self.get_original_feature().partial == Some(true) }
+        Ok(if map.is_mapped() { map.m_Partial } else { self.get_original_feature()?.partial == Some(true) })
     }
 
-    pub fn is_set_product(&self) -> bool {
-        self.get_original_feature().product.is_some()
+    pub fn is_set_product(&self) -> Result<bool, CException> {
+        Ok(self.get_original_feature()?.product.is_some())
+    }
+
+    /// `GetMappedLocation`. To make it, the original needs the original feature, which can fail if that is from a table.
+    fn get_mapped_location(&self) -> Result<Option<&CSeq_loc>, CException> {
+        let map = self.0.get_mapping_info();
+        if map.m_NeedsUpdate {
+            self.get_original_feature()?;
+        }
+        Ok(map.m_MappedLoc.as_deref())
     }
 
     pub fn get_product(&self) -> Result<&CSeq_loc, CException> {
         let map = self.0.get_mapping_info();
-        if map.is_mapped_product() { deref(map.m_MappedLoc.as_deref()) } else { deref(self.get_original_feature().product.as_ref()) }
+        if map.is_mapped_product() { deref(self.get_mapped_location()?) } else { deref(self.get_original_feature()?.product.as_ref()) }
     }
 
     pub fn get_product_total_range(&self) -> Result<TSeqRange, CException> {
@@ -99,23 +111,24 @@ impl CMappedFeat {
         if map.is_mapped_product() { Ok(map.m_TotalRange) } else { self.get_product()?.get_total_range() }
     }
 
-    pub fn get_location(&self) -> &CSeq_loc {
+    pub fn get_location(&self) -> Result<&CSeq_loc, CException> {
         let map = self.0.get_mapping_info();
-        match &map.m_MappedLoc {
-            Some(loc) if map.is_mapped_location() => loc,
-            _ => &self.get_original_feature().location,
-        }
+        if map.is_mapped_location() { deref(self.get_mapped_location()?) } else { Ok(&self.get_original_feature()?.location) }
     }
 
     /// `GetLocationId`; none if there are several
-    pub fn get_location_id(&self) -> Option<&CSeq_id> {
-        self.get_location().get_id()
+    pub fn get_location_id(&self) -> Result<Option<&CSeq_id>, CException> {
+        let map = self.0.get_mapping_info();
+        if map.is_mapped_location() {
+            return Ok(map.m_MappedLoc.as_ref().and_then(|x| x.get_id()));
+        }
+        Ok(self.get_original_feature()?.location.get_id())
     }
 
     /// `GetRange`: total range of the location
     pub fn get_range(&self) -> Result<TSeqRange, CException> {
         let map = self.0.get_mapping_info();
-        if map.is_mapped_location() { Ok(map.m_TotalRange) } else { self.get_original_feature().location.get_total_range() }
+        if map.is_mapped_location() { Ok(map.m_TotalRange) } else { self.get_original_feature()?.location.get_total_range() }
     }
 }
 

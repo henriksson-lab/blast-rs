@@ -3,7 +3,9 @@
 //! The subtype and the key are found anew for each call, not cached. Left out, as titles don't need them: names of subtypes,
 //! legal qualifiers, regulatory classes, lists of features, bonds and sites.
 use super::*;
+use crate::corelib::ncbiexpt::CException;
 use crate::corelib::string;
+use crate::serial::CInvalidChoiceSelection;
 
 /// `CSeqFeatData::ESubtype`: these no longer need to match the FEATDEF values in the C toolkit's objfdef.h
 pub type CSeqFeatData_ESubtype = u8;
@@ -14,6 +16,28 @@ macro_rules! SUBTYPES {
             $(pub const $name: CSeqFeatData_ESubtype = $value;)*
         }
     };
+}
+
+/// Getters of the variants, with an exception if it is another one
+macro_rules! GETTERS {
+    ($($name:ident, $method:literal, $variant:ident: $type:ty;)*) => {
+        impl CSeqFeatData {
+            $(pub fn $name(&self) -> Result<&$type, CException> {
+                match self {
+                    CSeqFeatData::$variant(x) => Ok(x),
+                    _ => CInvalidChoiceSelection::throw(concat!("CSeqFeatData::", $method, "()"), "NCBI-Seqfeat::SeqFeatData", self.which().selection_name()),
+                }
+            })*
+        }
+    };
+}
+
+GETTERS! {
+    get_gene, "GetGene", e_Gene: CGene_ref;
+    get_cdregion, "GetCdregion", e_Cdregion: CCdregion;
+    get_prot, "GetProt", e_Prot: CProt_ref;
+    get_imp, "GetImp", e_Imp: CImp_feat;
+    get_biosrc, "GetBiosrc", e_Biosrc: CBioSource;
 }
 
 SUBTYPES! {

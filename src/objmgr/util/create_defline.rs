@@ -216,9 +216,9 @@ fn x_get_longest_protein(bsh: &CBioseq_Handle) -> Result<Option<CMappedFeat>, CE
     let mut bestprocessed = CProt_ref::eProcessed_not_set;
     let mut prot_feat = None;
     for feat in s_features(bsh, CSeqFeatData_E_Choice::e_Prot)? {
-        let CSeqFeatData::e_Prot(prp) = feat.get_data() else { continue };
+        let prp = feat.get_original_feature()?.data.get_prot()?;
         let processed = prp.processed.unwrap_or(CProt_ref::eProcessed_not_set);
-        let prot_length = get_length(&feat.get_original_feature().location, Some(scope))?;
+        let prot_length = get_length(&feat.get_original_feature()?.location, Some(scope))?;
         // unprocessed 0 preferred over preprotein 1 preferred over mat peptide 2
         if prot_length > longest || (prot_length == longest && processed < bestprocessed) {
             prot_feat = Some(feat);
@@ -244,13 +244,14 @@ fn x_strip_trailing(str: &mut string) {
 fn x_get_source_feat_via_cds(bsh: &CBioseq_Handle) -> Result<Option<string>, CException> {
     let scope = bsh.get_scope();
     let Some(cds_feat) = get_mapped_cds_for_product(bsh)? else { return Ok(None) };
-    let cds_loc = &cds_feat.get_original_feature().location;
+    let cds_loc = &cds_feat.get_original_feature()?.location;
     let find = |loc: &CSeq_loc| get_best_overlapping_feat_subtype(loc, CSeqFeatData::eSubtype_biosrc, eOverlap_SubsetRev, scope, fBestFeat_Defaults);
     let mut src_feat = find(cds_loc)?;
     if src_feat.is_none() {
         src_feat = find(&get_reverse_complement(cds_loc)?)?;
     }
-    Ok(src_feat.and_then(|feat| if let CSeqFeatData::e_Biosrc(src) = feat.get_data() { src.org.taxname.clone() } else { None }))
+    let Some(feat) = src_feat else { return Ok(None) };
+    Ok(if let CSeqFeatData::e_Biosrc(src) = feat.get_data()? { src.org.taxname.clone() } else { None })
 }
 
 struct SSegSeqInfo {
@@ -266,7 +267,7 @@ fn x_get_seg_seq_info_via_cds(bsh: &CBioseq_Handle) -> Result<Option<SSegSeqInfo
     };
     let everywhere = CSeq_loc::e_Mix(CSeq_loc_mix(seg.0.clone()));
     let found = CFeat_CI::from_loc(scope, &everywhere, &SAnnotSelector::from_feat_type(CSeqFeatData_E_Choice::e_Cdregion))?;
-    let Some(cds) = found.first().map(|x| x.get_original_feature()) else { return Ok(None) };
+    let Some(cds) = found.first().map(|x| x.get_original_feature()).transpose()? else { return Ok(None) };
 
     let mut ret = SSegSeqInfo { locus: string::new(), product: string::new(), completeness: "complete" };
     feature::get_label(cds, &mut ret.product, Some(scope))?;
@@ -283,7 +284,7 @@ fn x_get_seg_seq_info_via_cds(bsh: &CBioseq_Handle) -> Result<Option<SSegSeqInfo
     if ret.locus.is_empty()
         && let Some(gene) = get_best_overlapping_feat_subtype(&cds.location, CSeqFeatData::eSubtype_gene, eOverlap_Contained, scope, fBestFeat_Defaults)?
     {
-        feature::get_label(&gene.get_mapped_feature(), &mut ret.locus, Some(scope))?;
+        feature::get_label(&*gene.get_mapped_feature()?, &mut ret.locus, Some(scope))?;
     }
     Ok(Some(ret))
 }
@@ -994,14 +995,16 @@ impl CDeflineGenerator {
             return Ok(());
         }
         // clones in source features; errors are ignored
-        for feat in s_features(bsh, CSeqFeatData_E_Choice::e_Biosrc).unwrap_or_default() {
-            if let CSeqFeatData::e_Biosrc(source) = feat.get_data()
-                && source.subtype.iter().flatten().any(|sbs| sbs.subtype == CSubSource::eSubtype_clone)
-            {
-                self.m_has_clone = true;
-                break;
+        let has_clone = || -> Result<bool, CException> {
+            for feat_it in s_features(bsh, CSeqFeatData_E_Choice::e_Biosrc)? {
+                let source = feat_it.get_original_feature()?.data.get_biosrc()?;
+                if source.subtype.iter().flatten().any(|sbs| sbs.subtype == CSubSource::eSubtype_clone) {
+                    return Ok(true);
+                }
             }
-        }
+            Ok(false)
+        };
+        self.m_has_clone = has_clone().unwrap_or(false);
         Ok(())
     }
 
@@ -1146,16 +1149,24 @@ impl CDeflineGenerator {
         let mut sel = SAnnotSelector::from_feat_type(CSeqFeatData_E_Choice::e_Gene);
         sel.include_feat_type(CSeqFeatData_E_Choice::e_Cdregion);
         let feats = CFeat_CI::from_bioseq(bsh, &sel)?;
-        let (genes, cdregions): (Vec<_>, Vec<_>) = feats.iter().partition(|x| x.get_feat_type() == CSeqFeatData_E_Choice::e_Gene);
+        let (mut genes, mut cdregions) = (Vec::new(), Vec::new());
+        for feat_it in feats.iter() {
+            let sft = feat_it.get_original_feature()?;
+            match sft.data.which() {
+                CSeqFeatData_E_Choice::e_Gene => genes.push(sft),
+                CSeqFeatData_E_Choice::e_Cdregion => cdregions.push(sft),
+                _ => {}
+            }
+        }
 
         if let ([gene], [cdregion]) = (genes.as_slice(), cdregions.as_slice()) {
             let (mut cds_label, mut gene_label) = (string::new(), string::new());
-            feature::get_label(cdregion.get_original_feature(), &mut cds_label, Some(scope))?;
+            feature::get_label(cdregion, &mut cds_label, Some(scope))?;
             if NStr::equal_nocase(&self.m_Taxname, b"Drosophila melanogaster") {
                 x_fly_cg_p_to_r(&mut cds_label);
             }
             let cds_label = NStr::replace(&cds_label, b"isoform ", b"transcript variant ");
-            feature::get_label(gene.get_original_feature(), &mut gene_label, Some(scope))?;
+            feature::get_label(gene, &mut gene_label, Some(scope))?;
             self.m_MainTitle = STR!(self.m_Taxname, " ", cds_label, " (", gene_label, "), mRNA");
         }
         Ok(())
@@ -1169,7 +1180,7 @@ impl CDeflineGenerator {
         }
         if let Some(gene) = s_features(bsh, CSeqFeatData_E_Choice::e_Gene)?.first() {
             let mut title = STR!(self.m_Taxname, " ");
-            feature::get_label(gene.get_original_feature(), &mut title, None)?;
+            feature::get_label(gene.get_original_feature()?, &mut title, None)?;
             let biomol = match self.m_MIBiomol {
                 M::eBiomol_pre_RNA => "precursorRNA",
                 M::eBiomol_mRNA => "mRNA",
@@ -1263,13 +1274,13 @@ impl CDeflineGenerator {
         let Some(mapped_cds) = mapped_cds else { return Ok(None) };
         let gene_of = |data: &CSeqFeatData| if let CSeqFeatData::e_Gene(gene) = data { Some(gene.clone()) } else { None };
         // the last one
-        let xrefs = mapped_cds.get_original_feature().xref.iter().flatten();
+        let xrefs = mapped_cds.get_original_feature()?.xref.iter().flatten();
         if let Some(gene) = xrefs.filter_map(|sfx| sfx.data.as_ref().and_then(gene_of)).last() {
             return Ok(Some(gene));
         }
         self.m_Feat_Tree.add_genes_for_cds(scope, mapped_cds)?;
         // errors are ignored
-        Ok(self.m_Feat_Tree.get_best_gene(mapped_cds).ok().flatten().and_then(|gene| gene_of(gene.get_data())))
+        Ok(self.m_Feat_Tree.get_best_gene(mapped_cds).ok().flatten().and_then(|gene| gene.get_data().ok().and_then(gene_of)))
     }
 
     /// The organelle and the organism at the end of a protein's title
@@ -1305,9 +1316,10 @@ impl CDeflineGenerator {
     fn x_set_title_from_protein(&mut self, bsh: &CBioseq_Handle) -> Result<(), CException> {
         let scope = bsh.get_scope();
         let prot_feat = x_get_longest_protein(bsh)?;
+        let prot = prot_feat.as_ref().map(|x| x.get_data()?.get_prot()).transpose()?;
         let mapped_cds = get_mapped_cds_for_product(bsh)?;
 
-        if let Some(CSeqFeatData::e_Prot(prp)) = prot_feat.as_ref().map(|x| x.get_data()) {
+        if let Some(prp) = prot {
             let mut prefix = "";
             for str in prp.name.iter().flatten() {
                 let trimmed = s_remove_bracketed_org_from_end(str, &self.m_Taxname);
@@ -1390,7 +1402,7 @@ impl CDeflineGenerator {
             }
         }
 
-        if mapped_cds.is_some_and(|cds| x_cds_has_low_quality_exception(cds.get_original_feature())) && !s_find_nocase(&self.m_MainTitle, b"LOW QUALITY PROTEIN: ") {
+        if mapped_cds.as_ref().map(|cds| cds.get_original_feature()).transpose()?.is_some_and(x_cds_has_low_quality_exception) && !s_find_nocase(&self.m_MainTitle, b"LOW QUALITY PROTEIN: ") {
             self.m_MainTitle = STR!("LOW QUALITY PROTEIN: ", self.m_MainTitle);
         }
 

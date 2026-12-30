@@ -5,7 +5,8 @@ use super::bioseq_base_info::*;
 use super::data_loader::{CBlobIdKey, CDataLoader};
 use super::objmgr_exception::CObjMgrException;
 use super::tse_chunk_info::*;
-use super::tse_info::{CTSE_Info, SEntry, SRoot, s_get_xref_tse, s_for_each_object};
+use super::tse_info::{CTSE_Info, SEntry, SRoot, s_for_each_object, s_get_xref_tse, s_make_table_info};
+use super::seq_table_info::CSeqTableInfo;
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::string;
 use crate::objects::seq_id_handle::CSeq_id_Handle;
@@ -33,6 +34,9 @@ struct SContents {
     m_EntryCount: usize,
 }
 
+/// with the number of the entry
+type TChunkAnnot = (*const CSeq_annot, Option<Arc<CSeqTableInfo>>, usize);
+
 pub struct CTSE_Split_Info {
     m_TSE: *const CTSE_Info,
     m_DataLoader: Weak<dyn CDataLoader>,
@@ -43,7 +47,7 @@ pub struct CTSE_Split_Info {
     m_ContainsBioseqs: AtomicBool,
     m_Contents: RwLock<SContents>,
     /// annotations from chunks, with the number of the entry they are in
-    m_Annots: RwLock<Vec<(*const CSeq_annot, usize)>>,
+    m_Annots: RwLock<Vec<TChunkAnnot>>,
     m_BioseqUpdater: Mutex<Option<Arc<dyn CBioseqUpdater>>>,
 }
 
@@ -190,8 +194,8 @@ impl CTSE_Split_Info {
     }
 
     /// The annotations that were loaded in chunks, after the first `from`
-    pub(super) fn x_get_chunk_annots(&self, from: usize) -> Vec<(*const CSeq_annot, usize)> {
-        self.m_Annots.read().unwrap_or_else(|e| e.into_inner()).iter().skip(from).copied().collect()
+    pub(super) fn x_get_chunk_annots(&self, from: usize) -> Vec<TChunkAnnot> {
+        self.m_Annots.read().unwrap_or_else(|e| e.into_inner()).iter().skip(from).cloned().collect()
     }
 
     pub(super) fn x_get_annot_count(&self) -> usize {
@@ -401,16 +405,17 @@ impl CTSE_Split_Info {
     }
 
     /// They must live as long as this.
-    fn x_register_annots<'a>(&self, annots: impl IntoIterator<Item = &'a CSeq_annot>, xref_tse: usize) {
-        self.m_Annots.write().unwrap_or_else(|e| e.into_inner()).extend(annots.into_iter().map(|x| (x as *const _, xref_tse)));
+    fn x_register_annots<'a>(&self, annots: impl IntoIterator<Item = &'a CSeq_annot>, xref_tse: usize) -> Result<(), CException> {
+        let annots = annots.into_iter().map(|x| Ok((x as *const _, s_make_table_info(x)?, xref_tse))).collect::<Result<Vec<_>, CException>>()?;
+        self.m_Annots.write().unwrap_or_else(|e| e.into_inner()).extend(annots);
+        Ok(())
     }
 
     pub(super) fn x_load_annot(&self, place: &TPlace, annot: CSeq_annot) -> Result<(), CException> {
         let base = self.x_get_place(place)?;
         let annot = Arc::new(annot);
         base.x_load_annot(annot.clone());
-        self.x_register_annots([&*annot], s_get_xref_tse(&base.m_Path, matches!(base.m_Object, Set(_))));
-        Ok(())
+        self.x_register_annots([&*annot], s_get_xref_tse(&base.m_Path, matches!(base.m_Object, Set(_))))
     }
 
     /// `LoadChunkBioseqs`
@@ -444,7 +449,7 @@ impl CTSE_Split_Info {
         }
         base.x_set_chunk_bioseqs(&bioseqs, chunk_id);
         for (seq, xref_tse) in bioseqs.iter().zip(annots) {
-            self.x_register_annots(seq.annot.iter().flatten(), xref_tse);
+            self.x_register_annots(seq.annot.iter().flatten(), xref_tse)?;
         }
         self.x_update_bioseqs(&bioseqs.iter().map(Arc::as_ptr).collect::<Vec<_>>());
         Ok(())

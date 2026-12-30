@@ -8,7 +8,7 @@ use blast_rs::objmgr::annot_selector::*;
 use blast_rs::objmgr::feat_ci::{CFeat_CI, CMappedFeat};
 use blast_rs::objmgr::scope::CScope;
 use blast_rs::objmgr::util::create_defline::CDeflineGenerator;
-use blast_rs::objmgr::util::feature::CFeatTree;
+use blast_rs::objmgr::util::feature::{CFeatTree, get_label};
 use blast_rs::objmgr::util::seq_loc_util::{self, EOverlapType::*};
 use blast_rs::objmgr::util::seqtitle::get_title;
 use blast_rs::objmgr::util::sequence::get_best_overlapping_feat;
@@ -20,9 +20,19 @@ use std::io::Write;
 use std::sync::Arc;
 
 fn asn(feat: &CMappedFeat) -> Result<Vec<u8>, CException> {
+    let mut feat = feat.get_mapped_feature()?.into_owned();
     let mut os = CObjectOStreamAsn::new(eFNP_Default);
-    os.write(feat.get_mapped_feature().as_ref())?;
-    Ok(os.into_bytes())
+    let mut prefix = "";
+    if matches!(feat.data, CSeqFeatData::e_not_set) {
+        // a feature from a table can be without data
+        prefix = "no data ";
+        feat.data = CSeqFeatData::e_Comment(());
+    }
+    Ok(match os.write(&feat) {
+        Ok(()) => STR!(prefix, os.into_bytes()),
+        Err(e) if std::env::var_os("MESSAGES").is_some() => STR!("cannot be written: ", e.get_msg(), "\n"),
+        Err(_) => b"cannot be written\n".to_vec(),
+    })
 }
 
 fn attempt(out: &mut Vec<u8>, what: &str, f: impl FnOnce(&mut Vec<u8>) -> Result<(), CException>) {
@@ -34,12 +44,12 @@ fn attempt(out: &mut Vec<u8>, what: &str, f: impl FnOnce(&mut Vec<u8>) -> Result
 fn main() -> Result<(), CException> {
     let scope = CScope::new();
     let mut entries = vec![];
+    let mut out = vec![];
     for path in std::env::args().skip(1) {
         let data = std::fs::read(path).unwrap_or_default();
         let entry: CSeq_entry = CObjectIStreamAsn::new(&data, eFNP_Default).read()?;
-        entries.push(scope.add_top_level_seq_entry(&Arc::new(entry), 9)?);
+        attempt(&mut out, "entry", |_| Ok(entries.push(scope.add_top_level_seq_entry(&Arc::new(entry), 9)?)));
     }
-    let mut out = vec![];
     let mut shared = CDeflineGenerator::new();
     for bh in entries.iter().flatten() {
         let id = bh.get_access_seq_id_handle()?.as_fasta_string();
@@ -54,10 +64,16 @@ fn main() -> Result<(), CException> {
             out.extend(STR!("old ", get_title(bh)?, "\n"));
             Ok(())
         });
+        let mut ok = false;
         attempt(&mut out, "title", |out| {
             out.extend(STR!("shared ", shared.generate_defline(bh, 1)?, "\n"));
+            ok = true;
             Ok(())
         });
+        // a new one after an exception
+        if !ok {
+            shared = CDeflineGenerator::new();
+        }
         let mut feats: Vec<CMappedFeat> = vec![];
         for mode in 0..7 {
             let mut sel = SAnnotSelector::default();
@@ -78,6 +94,12 @@ fn main() -> Result<(), CException> {
                     let range = f.get_range()?;
                     out.extend(STR!(range.get_from().to_string(), "..", range.get_to().to_string(), " ", asn(f)?));
                     if mode == 1 {
+                        attempt(out, "label", |out| {
+                            let mut label = vec![];
+                            get_label(f.get_original_feature()?, &mut label, Some(&scope))?;
+                            out.extend(STR!("label ", label, "\n"));
+                            Ok(())
+                        });
                         feats.push(f.clone());
                     }
                 }
@@ -109,18 +131,24 @@ fn main() -> Result<(), CException> {
         }
         let mut tree = CFeatTree::default();
         for f in feats.iter().filter(|f| f.get_feat_subtype() == CSeqFeatData::eSubtype_cdregion) {
+            let mut made = false;
             attempt(&mut out, "gene", |out| {
                 tree.add_genes_for_cds(&scope, f)?;
                 let g = tree.get_best_gene(f)?;
+                made = true;
                 out.extend(STR!("gene: ", if let Some(g) = &g { asn(g)? } else { b"none\n".to_vec() }));
                 Ok(())
             });
+            // an exception leaves a tree half made
+            if !made {
+                tree = CFeatTree::default();
+            }
         }
         let types = [eOverlap_Simple, eOverlap_Contained, eOverlap_Contains, eOverlap_Subset, eOverlap_SubsetRev, eOverlap_CheckIntervals, eOverlap_CheckIntRev, eOverlap_Interval];
         for (a, fa) in feats.iter().take(7).enumerate() {
             attempt(&mut out, "search", |out| {
                 out.extend(b"found:");
-                for f in CFeat_CI::from_loc(&scope, fa.get_location(), SAnnotSelector::default().set_resolve_method(eResolve_All))? {
+                for f in CFeat_CI::from_loc(&scope, fa.get_location()?, SAnnotSelector::default().set_resolve_method(eResolve_All))? {
                     out.extend(format!(" {}:", f.get_feat_subtype()).bytes());
                     let range = f.get_range()?;
                     out.extend(format!("{}..{}", range.get_from(), range.get_to()).bytes());
@@ -130,7 +158,7 @@ fn main() -> Result<(), CException> {
             });
             for (t, r#type) in types.into_iter().enumerate() {
                 attempt(&mut out, "best", |out| {
-                    let g = get_best_overlapping_feat(fa.get_location(), CSeqFeatData_E_Choice::e_Gene, r#type, &scope)?;
+                    let g = get_best_overlapping_feat(fa.get_location()?, CSeqFeatData_E_Choice::e_Gene, r#type, &scope)?;
                     out.extend(STR!("best ", t.to_string(), ": ", if let Some(g) = &g { asn(g)? } else { b"none\n".to_vec() }));
                     Ok(())
                 });
@@ -138,12 +166,12 @@ fn main() -> Result<(), CException> {
             for (b, fb) in feats.iter().take(7).enumerate() {
                 out.extend(format!("{a}/{b}").bytes());
                 for r#type in types {
-                    match seq_loc_util::test_for_overlap64(fa.get_location(), fb.get_location(), r#type, TSeqPos::MAX, Some(&scope), false) {
+                    match seq_loc_util::test_for_overlap64(fa.get_location()?, fb.get_location()?, r#type, TSeqPos::MAX, Some(&scope), false) {
                         Ok(x) => out.extend(format!(" {x}").bytes()),
                         Err(_) => out.extend(b" x"),
                     }
                 }
-                match seq_loc_util::compare(fa.get_location(), fb.get_location(), Some(&scope)) {
+                match seq_loc_util::compare(fa.get_location()?, fb.get_location()?, Some(&scope)) {
                     Ok(x) => out.extend(format!(" c{}", x as i32).bytes()),
                     Err(_) => out.extend(b" x"),
                 }

@@ -486,12 +486,12 @@ impl<'a> CAutoDefFeatureClause_Base<'a> {
         {
             let find = |subtype| CFeat_CI::from_bioseq(&prot_h, &SAnnotSelector::from_feat_subtype(subtype));
             if let Some(prot_f) = find(S::eSubtype_prot)?.first() {
-                feature::get_label(prot_f.get_original_feature(), &mut label, None)?;
+                feature::get_label(prot_f.get_original_feature()?, &mut label, None)?;
                 // RW-1216 suppress mat-peptide region phrase if sig-peptide also present
                 if feat.partial == Some(true) && find(S::eSubtype_sig_peptide_aa)?.is_empty() {
                     let mat_pi = find(S::eSubtype_mat_peptide_aa)?;
                     if let [mat_pi] = &mat_pi[..]
-                        && let CSeqFeatData::e_Prot(prot) = mat_pi.get_data()
+                        && let CSeqFeatData::e_Prot(prot) = mat_pi.get_data()?
                         && let Some(m_name) = prot.name.as_ref().and_then(|x| x.first())
                         && !m_name.is_empty()
                     {

@@ -45,7 +45,12 @@ fn s_get_molinfos(bh: &CBioseq_Handle) -> Result<Vec<CMolInfo>, CException> {
 
 fn s_has_promoter(bh: &CBioseq_Handle) -> Result<bool, CException> {
     let f_ci = CFeat_CI::from_bioseq(bh, &SAnnotSelector::from_feat_subtype(S::eSubtype_regulatory))?;
-    Ok(f_ci.iter().any(|x| CAutoDefFeatureClause_Base::is_promoter_feat(x.get_original_feature())))
+    for feat in &f_ci {
+        if CAutoDefFeatureClause_Base::is_promoter_feat(feat.get_original_feature()?) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn organelle_by_genome(genome_val: CBioSource_EGenome) -> &'static str {
@@ -73,11 +78,11 @@ fn s_get_product_flag_from_cds_product_names(bh: &CBioseq_Handle) -> Result<CBio
         if product_flag != CBioSource::eGenome_unknown {
             break;
         }
-        if feat.is_set_product()
+        if feat.is_set_product()?
             && let Some(prot) = get_best_overlapping_feat(feat.get_product()?, CSeqFeatData_E_Choice::e_Prot, eOverlap_Simple, bh.get_scope())?
         {
             let mut label = string::new();
-            feature::get_label(prot.get_original_feature(), &mut label, None)?;
+            feature::get_label(prot.get_original_feature()?, &mut label, None)?;
             let has = |what| s_contains(&label, what);
             if has("mitochondrion") || has("mitochondrial") {
                 product_flag = CBioSource::eGenome_mitochondrion;
@@ -264,33 +269,36 @@ impl CAutoDef {
         Ok((master, TSeqRange::new(start, stop)))
     }
 
-    fn x_is_5s_list(feats: &[CMappedFeat]) -> bool {
+    fn x_is_5s_list(feats: &[CMappedFeat]) -> Result<bool, CException> {
         let mut found_single = false;
 
         if feats.is_empty() {
-            return false;
+            return Ok(false);
         }
         for feat in feats {
-            let feat = feat.get_original_feature();
+            let feat = feat.get_original_feature()?;
             match feat.data.get_subtype() {
                 S::eSubtype_rRNA => {
                     if !matches!(&feat.data, CSeqFeatData::e_Rna(CRNA_ref { ext: Some(CRNA_ref_C_Ext::e_Name(name)), .. }) if name == b"5S ribosomal RNA") {
-                        return false;
+                        return Ok(false);
                     }
                 }
                 S::eSubtype_misc_feature => match feat.comment.as_deref() {
                     Some(b"contains 5S ribosomal RNA and nontranscribed spacer") => found_single = true,
                     Some(b"nontranscribed spacer") => {}
-                    _ => return false,
+                    _ => return Ok(false),
                 },
-                _ => return false,
+                _ => return Ok(false),
             }
         }
-        feats.len() > 1 || found_single
+        Ok(feats.len() > 1 || found_single)
     }
 
-    fn x_is_single_misc_feat(feats: &[CMappedFeat]) -> bool {
-        matches!(feats, [feat] if feat.get_feat_subtype() == S::eSubtype_misc_feature && feat.get_original_feature().comment.is_some())
+    fn x_is_single_misc_feat(feats: &[CMappedFeat]) -> Result<bool, CException> {
+        match feats {
+            [feat] if feat.get_feat_subtype() == S::eSubtype_misc_feature => Ok(feat.get_original_feature()?.comment.is_some()),
+            _ => Ok(false),
+        }
     }
 
     fn x_get_feature_clauses(&self, bh: &CBioseq_Handle) -> Result<string, CException> {
@@ -326,14 +334,14 @@ impl CAutoDef {
         }
 
         // now create clauses for real features
-        if Self::x_is_5s_list(&feats) {
+        if Self::x_is_5s_list(&feats)? {
             return Ok(b"5S ribosomal RNA gene region".to_vec());
         }
 
-        let is_single_misc_feat = Self::x_is_single_misc_feat(&feats);
+        let is_single_misc_feat = Self::x_is_single_misc_feat(&feats)?;
 
         for feat in &feats {
-            for it in feature_clause_factory(bh, feat.get_original_feature(), feat.get_location(), options, is_single_misc_feat)?.into_iter().flatten() {
+            for it in feature_clause_factory(bh, feat.get_original_feature()?, feat.get_location()?, options, is_single_misc_feat)?.into_iter().flatten() {
                 let subtype = it.get_main_feature_subtype();
                 if it.is_recognized_feature() || (options.get_keep_repeat_region() && matches!(subtype, S::eSubtype_repeat_region | S::eSubtype_LTR)) {
                     if matches!(subtype, S::eSubtype_exon | S::eSubtype_intron) {
@@ -623,7 +631,7 @@ impl CAutoDef {
         let get = |name| s_get_comment_field(comment, name);
         let mut clause = STR!("microsatellite ", get(b"STR locus name" as &[u8]), " ", get(b"Length-based allele"), " ", get(b"Bracketed repeat"));
         for f in CFeat_CI::from_bioseq(bh, &SAnnotSelector::from_feat_subtype(S::eSubtype_variation))? {
-            for db in f.get_original_feature().dbxref.iter().flatten().filter(|x| x.db == b"dbSNP") {
+            for db in f.get_original_feature()?.dbxref.iter().flatten().filter(|x| x.db == b"dbSNP") {
                 match &db.tag {
                     CObject_id::e_Str(str) => clause.extend(STR!(" ", str)),
                     CObject_id::e_Id(id) => clause.extend(format!(" {id}").bytes()),

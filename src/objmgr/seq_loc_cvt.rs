@@ -1,12 +1,14 @@
 //! objmgr/seq_loc_cvt: locations of features on a segment converted to the sequence that the segment is a part of.
 //!
 //! The original keeps simple results (an interval, a point, or a mix of intervals) as numbers until the location is needed.
-//! Here they are made into a location at once. Left out: graphs and alignments, features in tables, conversions made from
-//! ranges and their combination (for `Seq-annot.locs`), and `GetNonMappingAsNull()`, which is false.
+//! Here they are made into a location at once. Left out: graphs and alignments, and `GetNonMappingAsNull()`, which is false.
+//!
+//! A feature from a table that needs several conversions (`CSeq_loc_Conversion_Set`) is a null pointer in the original.
 use super::annot_collector::{CAnnotMapping_Info, CAnnotObject_Ref};
 use super::objmgr_exception::CAnnotException;
 use super::scope::CScope;
 use super::seq_map_ci::CSeqMap_CI;
+use super::tse_info::{CAnnotObject_Info, SAnnotObject_Index};
 use crate::NCBI_THROW;
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::ncbiobj::deref;
@@ -142,7 +144,14 @@ fn s_set_partial_start(dst: &mut CSeq_loc) -> Result<(), CException> {
     Ok(())
 }
 
-/// `NeedFullFeature`: the feature has more locations than its own
+/// `NeedFullFeature`: the feature has more locations than its own; that is not looked up in a table
+fn s_need_full_feature_of(info: &CAnnotObject_Info, loctype: ELocationType) -> Result<bool, CException> {
+    if info.get_table_row().is_some() {
+        return Ok(loctype == eLocation && matches!(info.get_feat_type(), CSeqFeatData_E_Choice::e_Rna | CSeqFeatData_E_Choice::e_Cdregion));
+    }
+    Ok(s_need_full_feature(info.get_feat()?, loctype))
+}
+
 fn s_need_full_feature(feat: &CSeq_feat, loctype: ELocationType) -> bool {
     loctype == eLocation
         && match &feat.data {
@@ -189,8 +198,18 @@ impl CSeq_loc_Conversion {
         let m_Src_from = seg.get_ref_position()?;
         let m_Src_to = m_Src_from.wrapping_add(seg.get_length()).wrapping_sub(1);
         let m_Reverse = seg.get_ref_minus_strand();
-        let m_Shift = if !m_Reverse { seg.get_position().wrapping_sub(m_Src_from) } else { seg.get_position().wrapping_add(m_Src_to) };
-        Ok(CSeq_loc_Conversion {
+        Ok(Self::x_new(dst_id, seg.get_position(), src_id, m_Src_from, m_Src_to, m_Reverse, scope))
+    }
+
+    /// Create conversion of the range from `src_start` on to `dst_rg`
+    pub fn from_range(dst_id: &CSeq_id_Handle, dst_rg: &TRange, src_id: &CSeq_id_Handle, src_start: TSeqPos, reverse: bool, scope: &CScope) -> Self {
+        let src_to = src_start.wrapping_add(dst_rg.get_length()).wrapping_sub(1);
+        Self::x_new(dst_id, dst_rg.get_from(), src_id, src_start, src_to, reverse, scope)
+    }
+
+    fn x_new(dst_id: &CSeq_id_Handle, dst_from: TSeqPos, src_id: &CSeq_id_Handle, m_Src_from: TSeqPos, m_Src_to: TSeqPos, m_Reverse: bool, scope: &CScope) -> Self {
+        let m_Shift = if !m_Reverse { dst_from.wrapping_sub(m_Src_from) } else { dst_from.wrapping_add(m_Src_to) };
+        CSeq_loc_Conversion {
             m_Src_id_Handle: src_id.clone(),
             m_Src_from,
             m_Src_to,
@@ -208,7 +227,38 @@ impl CSeq_loc_Conversion {
             m_LastStrand: eNa_strand_unknown,
             m_SrcLoc: None,
             m_Scope: scope.clone(),
-        })
+        }
+    }
+
+    /// `CombineWith`: this conversion, and then the other one
+    pub fn combine_with(&mut self, cvt: &mut CSeq_loc_Conversion) {
+        let dst_rg = self.x_shift_range(self.m_Src_from, self.m_Src_to);
+        let overlap = dst_rg.intersection_with(&TRange::new(cvt.m_Src_from, cvt.m_Src_to));
+        let new_dst_from = cvt.convert_pos(overlap.get_from()).unwrap_or(kInvalidSeqPos);
+        let new_reverse = if cvt.m_Reverse { !self.m_Reverse } else { self.m_Reverse };
+        if overlap.get_from() > dst_rg.get_from() {
+            // Truncated range
+            let l_trunc = overlap.get_from() - dst_rg.get_from();
+            if !self.m_Reverse {
+                self.m_Src_from = self.m_Src_from.wrapping_add(l_trunc);
+            } else {
+                self.m_Src_to = self.m_Src_to.wrapping_sub(l_trunc);
+            }
+        }
+        if overlap.get_to() < dst_rg.get_to() {
+            // Truncated range
+            let r_trunc = dst_rg.get_to() - overlap.get_to();
+            if !self.m_Reverse {
+                self.m_Src_to = self.m_Src_to.wrapping_sub(r_trunc);
+            } else {
+                self.m_Src_from = self.m_Src_from.wrapping_add(r_trunc);
+            }
+        }
+        self.m_Reverse = new_reverse;
+        self.m_Shift = if !self.m_Reverse { new_dst_from.wrapping_sub(self.m_Src_from) } else { new_dst_from.wrapping_add(self.m_Src_to) };
+        self.m_Dst_id_Handle = cvt.m_Dst_id_Handle.clone();
+        cvt.reset();
+        self.reset();
     }
 
     fn reset_keep_partial(&mut self) {
@@ -602,20 +652,54 @@ impl CSeq_loc_Conversion {
 
     /// `Convert(ref, loctype)`
     pub fn convert_ref(&mut self, r#ref: &mut CAnnotObject_Ref, loctype: ELocationType) -> Result<(), CException> {
-        self.x_convert_ref(r#ref, loctype, eCnvDefault)
+        self.x_convert_ref(r#ref, loctype, eCnvDefault, None)
     }
 
-    /// `Convert(ref, loctype, id, range, index)`, where only features in tables use the last three
-    pub fn convert_ref_with_index(&mut self, r#ref: &mut CAnnotObject_Ref, loctype: ELocationType) -> Result<(), CException> {
-        self.x_convert_ref(r#ref, loctype, eCnvAlways)
+    /// `Convert(ref, loctype, id, range, index)`
+    pub fn convert_ref_with_index(&mut self, r#ref: &mut CAnnotObject_Ref, loctype: ELocationType, id: &CSeq_id_Handle, range: &TRange, index: &SAnnotObject_Index) -> Result<(), CException> {
+        self.x_convert_ref(r#ref, loctype, eCnvAlways, Some((id, range, index)))
+    }
+
+    fn convert_simple_loc(&mut self, src_id: &CSeq_id_Handle, src_range: &TRange, src_index: &SAnnotObject_Index) -> Result<(), CException> {
+        if *src_id != self.m_Src_id_Handle {
+            self.m_Partial = true;
+            self.m_PartialHasUnconvertedId = true;
+            return Ok(());
+        }
+        let strand = match src_index.m_Flags & SAnnotObject_Index::fStrand_both {
+            SAnnotObject_Index::fStrand_plus => eNa_strand_plus,
+            SAnnotObject_Index::fStrand_minus => eNa_strand_minus,
+            _ => eNa_strand_unknown,
+        };
+        match src_index.get_simple_location() {
+            SAnnotObject_Index::fLocation_Point => self.convert_point_pos(src_range.get_from(), strand),
+            SAnnotObject_Index::fLocation_Interval => self.convert_interval_pos(src_range.get_from(), src_range.get_to(), strand),
+            _ => {
+                let length = s_get_length(&self.m_Scope, src_id.get_seq_id())?;
+                self.convert_interval_pos(0, length.wrapping_sub(1), eNa_strand_unknown)
+            }
+        };
+        Ok(())
+    }
+
+    /// The constructor of `CAnnotObject_Ref` for a row of a sorted table
+    pub(super) fn convert_sorted_row(&mut self, map_info: &mut CAnnotMapping_Info, src_range: &TRange, src_strand: ENa_strand) -> Result<(), CException> {
+        self.reset();
+        if src_range.get_length() == 1 {
+            self.convert_point_pos(src_range.get_from(), src_strand);
+        } else {
+            self.convert_interval_pos(src_range.get_from(), src_range.get_to(), src_strand);
+        }
+        self.x_set_mapped_location(map_info, eLocation, None, None)
     }
 
     /// `full_flag`: how the location is converted for features that have others, too
-    fn x_convert_ref(&mut self, r#ref: &mut CAnnotObject_Ref, loctype: ELocationType, full_flag: EConvertFlag) -> Result<(), CException> {
+    fn x_convert_ref(&mut self, r#ref: &mut CAnnotObject_Ref, loctype: ELocationType, full_flag: EConvertFlag, index: Option<(&CSeq_id_Handle, &TRange, &SAnnotObject_Index)>) -> Result<(), CException> {
         self.reset();
-        let feat = r#ref.get_annot_object_info().get_feat();
+        let info = r#ref.get_annot_object_info();
         let mut mapped_feat = None;
-        let flag = if s_need_full_feature(feat, loctype) {
+        let flag = if s_need_full_feature_of(info, loctype)? {
+            let feat = info.get_feat()?;
             mapped_feat = s_convert_feature(feat, |loc| {
                 let ret = self.convert(loc, eCnvAlways);
                 // Preserve partial flag
@@ -623,11 +707,23 @@ impl CSeq_loc_Conversion {
                 ret
             })?;
             full_flag
+        } else if let Some((id, range, index)) = index.filter(|x| x.2.get_simple_location() != 0) {
+            // simple conversion of location is possible
+            self.convert_simple_loc(id, range, index)?;
+            return self.x_set_mapped_location(&mut r#ref.m_MappingInfo, loctype, None, None);
         } else {
             eCnvDefault
         };
-        let orig_loc = if loctype == eLocation { &feat.location } else { deref(feat.product.as_ref())? };
-        let mapped_loc = self.convert(orig_loc, flag)?;
+        let mapped_loc = match info.get_table_row() {
+            Some(row) => {
+                let columns = if loctype == eLocation { row.m_Table.get_location() } else { row.m_Table.get_product() };
+                self.convert(&columns.make_seq_loc(row.m_Row)?, flag)?
+            }
+            None => {
+                let feat = info.get_feat()?;
+                self.convert(if loctype == eLocation { &feat.location } else { deref(feat.product.as_ref())? }, flag)?
+            }
+        };
         self.x_set_mapped_location(&mut r#ref.m_MappingInfo, loctype, mapped_loc, mapped_feat)
     }
 
@@ -636,8 +732,14 @@ impl CSeq_loc_Conversion {
         map_info.m_Product = loctype == eProduct;
         map_info.m_Partial |= self.m_Partial;
         map_info.m_TotalRange = self.m_TotalRange;
+        map_info.m_NeedsUpdate = false;
         if self.is_special_loc() {
+            map_info.m_NeedsUpdate = self.m_DstFuzz_from.is_none() && self.m_DstFuzz_to.is_none() && mapped_feat.is_none();
             mapped_loc = None;
+            if map_info.m_NeedsUpdate {
+                // `m_MappedStrand` is a Uint1
+                self.m_LastStrand &= 0xff;
+            }
             self.set_dst_loc(&mut mapped_loc)?;
             self.m_LastType = eMappedObjType_not_set;
         } else if mapped_loc.is_none() && self.m_Partial {
@@ -738,7 +840,7 @@ impl CSeq_loc_Conversion_Set {
             return Ok(());
         }
         self.reset();
-        let feat = r#ref.get_annot_object_info().get_feat();
+        let feat = r#ref.get_annot_object_info().get_feat()?;
         let (mapped_feat, src_loc, loc_index) = if loctype != eProduct {
             let mapped_feat = s_convert_feature(feat, |loc| {
                 let ret = self.convert(loc, 0);
@@ -981,7 +1083,7 @@ impl CSeq_loc_Conversion_Set {
 
 impl CAnnotMapping_Info {
     /// `SetMappedSeq_loc`, and `SetMappedSeq_feat`, which also sets location and partial of the mapped feature
-    fn set_mapped(&mut self, loc: Option<CSeq_loc>, feat: Option<CSeq_feat>) {
+    pub(super) fn set_mapped(&mut self, loc: Option<CSeq_loc>, feat: Option<CSeq_feat>) {
         self.m_MappedLoc = loc.map(Arc::new);
         self.m_MappedFeat = feat;
     }

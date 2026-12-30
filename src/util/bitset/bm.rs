@@ -2,15 +2,59 @@
 //! This one keeps sorted intervals; only what BLAST calls is here.
 use std::collections::BTreeMap;
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct bvector {
     /// First number of each interval -> its last one. Intervals neither touch nor overlap.
     m_ranges: BTreeMap<u32, u32>,
+    size_: u32,
+}
+
+const id_max: u32 = 0xFFFFFFFF;
+
+impl Default for bvector {
+    fn default() -> Self {
+        Self::with_size(id_max)
+    }
 }
 
 impl bvector {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn with_size(size: u32) -> Self {
+        bvector { m_ranges: BTreeMap::new(), size_: size }
+    }
+
+    pub fn size(&self) -> u32 {
+        self.size_
+    }
+
+    /// Only to a larger size
+    pub fn resize(&mut self, new_size: u32) {
+        self.size_ = new_size;
+    }
+
+    /// `set()`, the size grows if it has to
+    pub fn set(&mut self, n: u32) {
+        self.set_range_grow(n, n);
+    }
+
+    /// `set_range()`
+    pub fn set_range_grow(&mut self, left: u32, right: u32) {
+        if right >= self.size_ {
+            self.resize(right.saturating_add(1));
+        }
+        self.set_range_no_check(left, right);
+    }
+
+    /// The first and the last number of each interval
+    pub fn ranges(&self) -> impl Iterator<Item = (u32, u32)> {
+        self.m_ranges.iter().map(|(a, b)| (*a, *b))
+    }
+
+    pub fn set_range_no_check(&mut self, left: u32, right: u32) {
+        self.set_range(left, right)
     }
 
     pub fn get_bit(&self, n: u32) -> bool {

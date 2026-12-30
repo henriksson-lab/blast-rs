@@ -175,14 +175,14 @@ pub fn get_title(hnd: &CBioseq_Handle) -> Result<string, CException> {
         let (mut gene, mut cdregion) = (None, None);
         let found = CFeat_CI::from_bioseq(hnd, &SAnnotSelector::default())?;
         for it in &found {
-            match it.get_data() {
+            match it.get_data()? {
                 CSeqFeatData::e_Gene(_) => {
                     genes += 1;
-                    gene = Some(it.get_mapped_feature());
+                    gene = Some(it.get_mapped_feature()?);
                 }
                 CSeqFeatData::e_Cdregion(_) => {
                     cdregions += 1;
-                    cdregion = Some(it.get_mapped_feature());
+                    cdregion = Some(it.get_mapped_feature()?);
                 }
                 _ => {}
             }
@@ -605,15 +605,15 @@ fn s_title_from_chromosome(source: &CBioSource, mol_info: &CMolInfo) -> string {
 fn s_get_protein_name(handle: &CBioseq_Handle, scope: &CScope) -> Result<(string, Option<CSeq_loc>), CException> {
     let everywhere = CSeq_loc::e_Whole(handle.get_access_seq_id_handle()?);
     let prot_feat = get_best_overlapping_feat(&everywhere, CSeqFeatData_E_Choice::e_Prot, eOverlap_Contained, scope)?;
-    let prot = prot_feat.as_ref().and_then(|x| if let CSeqFeatData::e_Prot(prot) = x.get_data() { Some(prot) } else { None });
+    let prot = prot_feat.as_ref().map(|x| x.get_data()?.get_prot()).transpose()?;
 
-    let cds_loc = get_mapped_cds_for_product(handle)?.map(|cds_feat| cds_feat.get_original_feature().location.clone());
+    let cds_loc = get_mapped_cds_for_product(handle)?.map(|cds_feat| Ok::<_, CException>(cds_feat.get_original_feature()?.location.clone())).transpose()?;
 
     let gene_feat = match &cds_loc {
         Some(cds_loc) => get_overlapping_gene(cds_loc, scope, eTransSplicing_Auto)?,
         None => None,
     };
-    let gene = gene_feat.as_ref().and_then(|x| if let CSeqFeatData::e_Gene(gene) = &x.data { Some(gene) } else { None });
+    let gene = gene_feat.as_ref().map(|x| x.data.get_gene()).transpose()?;
 
     let first = |x: &Option<Vec<string>>| x.as_ref().and_then(|x| x.first().cloned());
     let not_empty = |x: &Option<string>| x.clone().filter(|x| !x.is_empty());
@@ -648,9 +648,8 @@ fn s_title_from_protein(handle: &CBioseq_Handle, scope: &CScope, organism: &mut 
     if org.is_none()
         && let Some(cds_loc) = &cds_loc
         && let Some(it) = CFeat_CI::from_loc(scope, cds_loc, &SAnnotSelector::from_feat_type(CSeqFeatData_E_Choice::e_Biosrc))?.first()
-        && let CSeqFeatData::e_Biosrc(biosrc) = it.get_data()
     {
-        org = Some(biosrc.org.clone());
+        org = Some(it.get_data()?.get_biosrc()?.org.clone());
     }
     if let Some(taxname) = org.and_then(|org| org.taxname) {
         *organism = taxname;
@@ -694,18 +693,24 @@ fn s_title_from_segment(handle: &CBioseq_Handle, scope: &CScope) -> Result<strin
     let found = CFeat_CI::from_loc(scope, &everywhere, &SAnnotSelector::from_feat_type(CSeqFeatData_E_Choice::e_Cdregion))?;
     let cds_found = !found.is_empty();
     // the first with a product
-    if let Some(it) = found.iter().find(|it| it.is_set_product()) {
-        if it.is_set_partial() {
+    let mut with_product = None;
+    for it in &found {
+        if it.is_set_product()? {
+            with_product = Some(it);
+            break;
+        }
+    }
+    if let Some(it) = with_product {
+        if it.is_set_partial()? {
             completeness = "partial";
         }
         if let Some(prot_feat) = get_best_overlapping_feat(it.get_product()?, CSeqFeatData_E_Choice::e_Prot, eOverlap_Interval, scope)?
-            && let CSeqFeatData::e_Prot(prot) = prot_feat.get_data()
-            && let Some(name) = prot.name.as_ref().and_then(|x| x.first())
+            && let Some(name) = prot_feat.get_data()?.get_prot()?.name.as_ref().and_then(|x| x.first())
         {
             product = name.clone();
         }
-        if let Some(gene_feat) = get_overlapping_gene(it.get_location(), scope, eTransSplicing_Auto)?
-            && let CSeqFeatData::e_Gene(gene) = &gene_feat.data
+        if let Some(gene_feat) = get_overlapping_gene(it.get_location()?, scope, eTransSplicing_Auto)?
+            && let gene = gene_feat.data.get_gene()?
             && let Some(name) = gene.locus.as_ref().or_else(|| gene.syn.as_ref().and_then(|x| x.first()))
         {
             locus = name.clone();

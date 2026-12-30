@@ -15,7 +15,7 @@ use super::objmgr_exception::CObjMgrException;
 use super::seq_id_sort::CSortedSeq_ids;
 use super::seq_map::*;
 pub use super::tse_info::CTSE_Info;
-use super::tse_info::{collect_bioseqs, s_check_ids};
+use super::tse_info::collect_bioseqs;
 use crate::{NCBI_THROW, STR};
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::ncbiobj::deref;
@@ -242,10 +242,14 @@ impl CDataSource_ScopeInfo {
     fn add_tse(&self, entry: &Arc<CSeq_entry>, chunks: Vec<Arc<CChunk>>) -> Result<Vec<Arc<CBioseq_Info>>, CException> {
         let mut seqs = vec![];
         collect_bioseqs(entry, &mut |seq| seqs.push(seq as *const CBioseq));
-        s_check_ids(&seqs)?;
-        let tse = CTSE_Info::from_entry(entry, seqs);
+        let tse = CTSE_Info::from_entry(entry, seqs)?;
         self.x_add_static_tse(&tse);
-        Ok(tse.x_get_bioseqs().into_iter().map(|(seq, parents)| self.add_bioseq(CBioseq_Info::new(seq, parents, tse.clone(), chunks.clone()))).collect())
+        let ret = tse.x_get_bioseqs().into_iter().map(|(seq, parents)| self.add_bioseq(CBioseq_Info::new(seq, parents, tse.clone(), chunks.clone()))).collect();
+        // x_ClearCacheOnNewData: this indexes the annotations
+        if tse.has_annot() {
+            tse.get_annot_index()?;
+        }
+        Ok(ret)
     }
 
     /// `CDataSource::x_GetSeqMatch(idh)`: a sequence that is loaded, also if it isn't in this scope
@@ -540,12 +544,14 @@ impl CScope {
         if self.x_has_bioseq(bioseq) {
             NCBI_THROW!(CObjMgrException, eAddDataError, "Bioseq already added to the scope");
         }
-        s_check_ids(&[&**bioseq])?;
-        let tse = CTSE_Info::from_bioseq(bioseq);
+        let tse = CTSE_Info::from_bioseq(bioseq)?;
         let ds = self.x_get_static_ds(priority, is_const);
         ds.x_add_static_tse(&tse);
-        let info = ds.add_bioseq(CBioseq_Info::new(&**bioseq, vec![], tse, vec![]));
+        let info = ds.add_bioseq(CBioseq_Info::new(&**bioseq, vec![], tse.clone(), vec![]));
         info.m_Resolved.store(true, Relaxed);
+        if tse.has_annot() {
+            tse.get_annot_index()?;
+        }
         Ok(CBioseq_Handle::new(None, self.clone(), info))
     }
 
