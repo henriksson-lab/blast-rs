@@ -14,6 +14,7 @@ use super::object_manager::*;
 use super::objmgr_exception::CObjMgrException;
 use super::seq_id_sort::CSortedSeq_ids;
 use super::seq_map::*;
+use super::snp_annot_info::CTSE_SetObjectInfo;
 pub use super::tse_info::CTSE_Info;
 use super::tse_info::collect_bioseqs;
 use crate::{NCBI_THROW, STR};
@@ -181,7 +182,7 @@ impl CDataSource_ScopeInfo {
         };
         for tse in records {
             match tse {
-                SLoadedTSE::Entry { entry, chunks } => drop(self.add_tse(&entry, chunks)?),
+                SLoadedTSE::Entry { entry, chunks } => drop(self.add_tse(&entry, chunks, Default::default())?),
                 SLoadedTSE::Tse(tse) => locks.push(tse),
             }
         }
@@ -227,7 +228,7 @@ impl CDataSource_ScopeInfo {
                 let mut index = SIndex::default();
                 for tse in tse {
                     if let SLoadedTSE::Entry { entry, chunks } = tse {
-                        self.add_tse(&entry, chunks)?.iter().for_each(|info| index.add(info));
+                        self.add_tse(&entry, chunks, Default::default())?.iter().for_each(|info| index.add(info));
                     }
                 }
                 found.push(index.get_seq_match(id, x_any));
@@ -239,10 +240,10 @@ impl CDataSource_ScopeInfo {
         Ok(())
     }
 
-    fn add_tse(&self, entry: &Arc<CSeq_entry>, chunks: Vec<Arc<CChunk>>) -> Result<Vec<Arc<CBioseq_Info>>, CException> {
+    fn add_tse(&self, entry: &Arc<CSeq_entry>, chunks: Vec<Arc<CChunk>>, set_info: CTSE_SetObjectInfo) -> Result<Vec<Arc<CBioseq_Info>>, CException> {
         let mut seqs = vec![];
         collect_bioseqs(entry, &mut |seq| seqs.push(seq as *const CBioseq));
-        let tse = CTSE_Info::from_entry(entry, seqs)?;
+        let tse = CTSE_Info::from_entry(entry, seqs, set_info)?;
         self.x_add_static_tse(&tse);
         let ret = tse.x_get_bioseqs().into_iter().map(|(seq, parents)| self.add_bioseq(CBioseq_Info::new(seq, parents, tse.clone(), chunks.clone()))).collect();
         // x_ClearCacheOnNewData: this indexes the annotations
@@ -514,7 +515,12 @@ impl CScope {
     /// Add seq_entry, default priority is higher than for defaults or loaders. Returns the handles of
     /// its sequences, in order.
     pub fn add_top_level_seq_entry(&self, top_entry: &Arc<CSeq_entry>, priority: TPriority) -> Result<Vec<CBioseq_Handle>, CException> {
-        let infos = self.x_get_static_ds(priority, false).add_tse(top_entry, vec![])?;
+        self.add_top_level_seq_entry_with_info(top_entry, priority, Default::default())
+    }
+
+    /// The same with tables of variations, which the original has only in entries of data loaders
+    pub fn add_top_level_seq_entry_with_info(&self, top_entry: &Arc<CSeq_entry>, priority: TPriority, set_info: CTSE_SetObjectInfo) -> Result<Vec<CBioseq_Handle>, CException> {
+        let infos = self.x_get_static_ds(priority, false).add_tse(top_entry, vec![], set_info)?;
         Ok(infos.into_iter().map(|info| CBioseq_Handle::new(None, self.clone(), info)).collect())
     }
 

@@ -2,7 +2,7 @@
 //!
 //! The index is made when features are first searched. Annotations and features are known by their numbers, which are in the
 //! order of registration in the original (`CBioObjectId`). Left out: annotations other than features (alignments and graphs
-//! are skipped, as nothing here searches for them), editing, tables of variations (`CSeq_annot_SNP_Info`).
+//! are skipped, as nothing here searches for them), editing.
 use super::annot_type_index::CAnnotType_Index;
 use super::bioseq_base_info::EBaseObject;
 use super::bioseq_info::CBioseq_Info;
@@ -13,6 +13,7 @@ use super::handle_range_map::*;
 use super::objmgr_exception::CObjMgrException;
 use super::seq_map::CChunk;
 use super::seq_table_info::CSeqTableInfo;
+use super::snp_annot_info::*;
 use super::tse_chunk_info::*;
 use super::tse_split_info::{CTSE_Split_Info, s_duplicate_id_message};
 use crate::corelib::ncbidiag::*;
@@ -65,6 +66,7 @@ pub(super) struct SRoot {
     pub(super) m_Bioseqs: Vec<*const CBioseq>,
     m_HasAnnot: bool,
     m_Tables: BTreeMap<*const CSeq_annot, Arc<CSeqTableInfo>>,
+    m_SetObjectInfo: CTSE_SetObjectInfo,
 }
 
 pub struct CSeq_annot_Info {
@@ -155,6 +157,7 @@ pub struct CAnnotObject_Info {
     /// null if this isn't a plain feature
     m_Feat: *const CSeq_feat,
     m_Table: Option<Box<STableRow>>,
+    m_SNP: Option<Box<SSNPRow>>,
     /// null if this isn't a reference
     m_Locs: *const CSeq_loc,
     m_FeatType: CSeqFeatData_E_Choice,
@@ -163,11 +166,14 @@ pub struct CAnnotObject_Info {
 
 impl CAnnotObject_Info {
     fn x_new(m_Number: usize, m_Annot: usize, m_AnnotIndex: usize, (m_FeatType, m_FeatSubtype): (CSeqFeatData_E_Choice, CSeqFeatData_ESubtype)) -> Self {
-        CAnnotObject_Info { m_Number, m_Chunk: None, m_Annot, m_AnnotIndex, m_Feat: std::ptr::null(), m_Table: None, m_Locs: std::ptr::null(), m_FeatType, m_FeatSubtype }
+        CAnnotObject_Info { m_Number, m_Chunk: None, m_Annot, m_AnnotIndex, m_Feat: std::ptr::null(), m_Table: None, m_SNP: None, m_Locs: std::ptr::null(), m_FeatType, m_FeatSubtype }
     }
 
     /// A feature from a table is made the first time.
     pub fn get_feat(&self) -> Result<&CSeq_feat, CException> {
+        if let Some(row) = &self.m_SNP {
+            return row.get_feat();
+        }
         match &self.m_Table {
             None => crate::corelib::ncbiobj::deref(unsafe { self.m_Feat.as_ref() }),
             Some(row) => {
@@ -181,12 +187,25 @@ impl CAnnotObject_Info {
         self.m_Table.as_deref()
     }
 
+    /// `IsSNPTableFeat`
+    pub fn get_snp_row(&self) -> Option<&SSNPRow> {
+        self.m_SNP.as_deref()
+    }
+
+    /// `HasAnnotObject_Info`: the original has none for variations and rows of sorted tables
+    pub fn has_annot_object_info(&self) -> bool {
+        self.m_SNP.is_none() && !self.m_Table.as_ref().is_some_and(|x| x.m_Sorted)
+    }
+
     pub fn get_locs(&self) -> Option<&CSeq_loc> {
         unsafe { self.m_Locs.as_ref() }
     }
 
     /// Whether `partial` is set
     pub fn get_partial(&self) -> Result<bool, CException> {
+        if self.m_SNP.is_some() {
+            return Ok(false);
+        }
         match &self.m_Table {
             Some(row) => row.m_Table.is_partial(row.m_Row),
             None => Ok(self.get_feat()?.partial == Some(true)),
@@ -264,6 +283,8 @@ impl SAnnotObject_Index {
 #[derive(Default)]
 pub struct SIdAnnotObjs {
     m_AnnotSet: Vec<Option<CRangeMultimap<SAnnotObject_Index>>>,
+    /// tables of variations, with the number of the first one in the entry
+    m_SNPSet: Vec<(usize, Arc<CSeq_annot_SNP_Info>)>,
 }
 
 impl SIdAnnotObjs {
@@ -272,6 +293,10 @@ impl SIdAnnotObjs {
             self.m_AnnotSet.resize_with(index + 1, || None);
         }
         self.m_AnnotSet[index].get_or_insert_default()
+    }
+
+    pub(super) fn get_snp_set(&self) -> &[(usize, Arc<CSeq_annot_SNP_Info>)] {
+        &self.m_SNPSet
     }
 
     /// The types that have features, in order
@@ -519,12 +544,13 @@ impl CTSE_Info {
             ERoot::Entry(entry) => walk(unsafe { &*entry }, &mut add)?,
             ERoot::Seq(seq) => add(unsafe { &(*seq).annot })?,
         }
-        Ok(SRoot { m_Entry, m_Owner, m_Bioseqs, m_HasAnnot, m_Tables })
+        Ok(SRoot { m_Entry, m_Owner, m_Bioseqs, m_HasAnnot, m_Tables, m_SetObjectInfo: Default::default() })
     }
 
     /// Includes the check for sequences with the same id
-    fn new(m_Entry: ERoot, m_Owner: Arc<dyn Any + Send + Sync>, m_Bioseqs: Vec<*const CBioseq>) -> Result<Arc<Self>, CException> {
-        let root = Self::x_make_root(m_Entry, m_Owner, m_Bioseqs)?;
+    fn new(m_Entry: ERoot, m_Owner: Arc<dyn Any + Send + Sync>, m_Bioseqs: Vec<*const CBioseq>, set_info: CTSE_SetObjectInfo) -> Result<Arc<Self>, CException> {
+        let mut root = Self::x_make_root(m_Entry, m_Owner, m_Bioseqs)?;
+        root.m_SetObjectInfo = set_info;
         s_check_ids(&root.m_Bioseqs)?;
         Ok(Self::x_new(Some(root), None))
     }
@@ -541,9 +567,15 @@ impl CTSE_Info {
 
     /// `SetSeq_entry` of an entry of a data source
     pub fn set_seq_entry(&self, entry: Arc<CSeq_entry>) -> Result<(), CException> {
+        self.set_seq_entry_with_info(entry, Default::default())
+    }
+
+    /// `SetSeq_entry(entry, set_info)`
+    pub fn set_seq_entry_with_info(&self, entry: Arc<CSeq_entry>, set_info: CTSE_SetObjectInfo) -> Result<(), CException> {
         let mut m_Bioseqs = vec![];
         collect_bioseqs(&entry, &mut |seq| m_Bioseqs.push(seq as *const CBioseq));
-        let root = Self::x_make_root(ERoot::Entry(&*entry), entry, m_Bioseqs)?;
+        let mut root = Self::x_make_root(ERoot::Entry(&*entry), entry, m_Bioseqs)?;
+        root.m_SetObjectInfo = set_info;
         s_check_ids(&root.m_Bioseqs)?;
         if self.m_Root.set(root).is_err() {
             NCBI_THROW!(CObjMgrException, eAddDataError, "the entry already has contents");
@@ -718,12 +750,12 @@ impl CTSE_Info {
     }
 
     /// The sequences must be those of the entry.
-    pub(super) fn from_entry(entry: &Arc<CSeq_entry>, bioseqs: Vec<*const CBioseq>) -> Result<Arc<Self>, CException> {
-        Self::new(ERoot::Entry(&**entry), entry.clone(), bioseqs)
+    pub(super) fn from_entry(entry: &Arc<CSeq_entry>, bioseqs: Vec<*const CBioseq>, set_info: CTSE_SetObjectInfo) -> Result<Arc<Self>, CException> {
+        Self::new(ERoot::Entry(&**entry), entry.clone(), bioseqs, set_info)
     }
 
     pub(super) fn from_bioseq(bioseq: &Arc<CBioseq>) -> Result<Arc<Self>, CException> {
-        Self::new(ERoot::Seq(&**bioseq), bioseq.clone(), vec![&**bioseq])
+        Self::new(ERoot::Seq(&**bioseq), bioseq.clone(), vec![&**bioseq], Default::default())
     }
 
     pub fn has_annot(&self) -> bool {
@@ -838,7 +870,10 @@ impl CTSE_Info {
             && let Some(root) = self.m_Root.get()
         {
             ret.m_Root = true;
-            s_for_each_annot(root.m_Entry, &mut |annot, m_XrefTSE| self.x_index_annot(ret, annot, root.m_Tables.get(&(annot as *const _)), m_XrefTSE, master))?;
+            s_for_each_annot(root.m_Entry, &mut |annot, m_XrefTSE| {
+                self.x_index_annot(ret, annot, root.m_Tables.get(&(annot as *const _)), m_XrefTSE, master)?;
+                root.m_SetObjectInfo.get(&SAnnotPtr(annot)).map_or(Ok(()), |snp_info| ret.x_map_snp_table(snp_info))
+            })?;
         }
         if let Some(split) = self.x_get_split_info() {
             for (annot, table, xref_tse) in split.x_get_chunk_annots(ret.m_ChunkAnnots) {
@@ -1037,6 +1072,19 @@ impl SAnnotIndex {
         }
         self.x_add_infos(infos);
         self.m_NamedAnnotObjs.insert(name, objs);
+        Ok(())
+    }
+
+    /// `x_MapSNP_Table`, for the last annotation. Variations come after its features.
+    fn x_map_snp_table(&mut self, snp_info: &Arc<CSeq_annot_SNP_Info>) -> Result<(), CException> {
+        let m_Annot = self.m_Annots.len() - 1;
+        let name = self.m_Annots[m_Annot].m_Name.clone();
+        let first = self.m_Infos.len();
+        let objs = self.m_NamedAnnotObjs.entry(name).or_default();
+        objs.entry(CSeq_id_Handle::get_handle(snp_info.get_seq_id()?)).or_default().m_SNPSet.push((first, snp_info.clone()));
+        let type_ = (CSeqFeatData_E_Choice::e_Imp, CSeqFeatData::eSubtype_variation);
+        let make_info = |m_Row| CAnnotObject_Info { m_SNP: Some(Box::new(SSNPRow::new(snp_info.clone(), m_Row))), ..CAnnotObject_Info::x_new(first + m_Row, m_Annot, m_Row, type_) };
+        self.x_add_infos((0..snp_info.get_snps().len()).map(make_info).collect());
         Ok(())
     }
 

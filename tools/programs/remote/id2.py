@@ -127,7 +127,7 @@ class Blob:
     def __init__(self, ids, info, text, state=0, error=None, pack=None, split=None, external=(), resolve_error=None):
         Blob.count += 1
         self.ids, self.info, self.text, self.state, self.error, self.pack, self.external = ids, info, text, state, error, pack, external
-        self.sat, self.key, self.version = 4, 7000 + Blob.count, 100 + Blob.count
+        self.sat, self.sub_sat, self.key, self.version = 4, 0, 7000 + Blob.count, 100 + Blob.count
         self.split = split  # (skeleton in the split info, chunk infos, {chunk: text})
         self.resolve_error = resolve_error
 
@@ -139,7 +139,7 @@ class Blob:
             self.chunks = {k: asn.binary(v, "seqsplit/seqsplit.asn") for k, v in self.chunks.items()}
 
     def id(self):
-        return seq([(0, integer(self.sat)), (2, integer(self.key)), (3, integer(self.version))])
+        return seq([(0, integer(self.sat)), (1, integer(self.sub_sat) if self.sub_sat else None), (2, integer(self.key)), (3, integer(self.version))])
 
 
 def nlmzip(d):
@@ -525,12 +525,30 @@ def blobs(work):
     about = seq([(3, setof([seq([(0, integer(5))])])), (4, member(0, integer(500040)))])
     B["external"] = Blob([ids], [(len(nucl[11]), 1, 9606)], entry("seq " + bioseq(ids, raw(nucl[11], "dna"), ['title "with annotations elsewhere"'])), external=[(annot, about)])
 
+    # sequences without titles, with variations in another entry
+    more = []
+    for k, pack in enumerate((None, "gzip", "nlmzip", None)):
+        gi = 500060 + k
+        ids = [f"ref|NM_{gi}.1", f"gi|{gi}"]
+        loc = lambda a, b: f"location int {{ from {a}, to {b}, strand plus, id gi {gi} }}"
+        feats = (f', annot {{ {{ data ftable {{ {{ data gene {{ locus "geneV{k}" }}, {loc(0, 299)} }}, '
+                 f'{{ data cdregion {{ frame one, code {{ id 1 }} }}, product whole gi 600001, {loc(3, 200)} }} }} }} }}')
+        snps = [f'{{ data imp {{ key "variation" }}, location pnt {{ point {r.randrange(300)}, strand plus, id gi {gi}, fuzz lim tr }}, qual {{ {{ qual "replace", val "{x}" }}, {{ qual "replace", val "G" }} }}, '
+                f'dbxref {{ {{ db "dbSNP", tag id {r.randrange(10**6)} }} }} }}' for x in "ACT" * 10]
+        # one that isn't simple
+        snps.append(f'{{ data gene {{ locus "another" }}, {loc(5, 50)} }}' if k == 3 else f'{{ data comment NULL, {loc(5, 50)} }}')
+        annot2 = Blob([], [], entry(f'set {{ seq-set {{ }}, annot {{ {{ desc {{ name "SNP" }}, data ftable {{ {", ".join(snps)} }} }} }} }}'), pack=pack)
+        annot2.sat, annot2.sub_sat, annot2.key = 26, 1, gi
+        more.append(annot2)
+        about = seq([(3, setof([seq([(0, integer(8))])])), (4, member(0, integer(gi)))])
+        B[f"variations{k}"] = Blob([ids], [(300, 1, 9606)], entry("seq " + bioseq(ids, raw(nucl[12 + k][:300], "dna"), ["molinfo { biomol mRNA }", hs], feats)), external=[(annot2, about)])
+
     # a long one
     s = "".join(r.choice("ACGT") for _ in range(120000))
     s = s[:60000] + nucl[2] + s[60000:]
     simple("long", 500050, s, "dna", pack="gzip")
 
-    every = list(B.values()) + [annot]
+    every = list(B.values()) + [annot] + more
     with ThreadPoolExecutor(8) as pool:
         list(pool.map(Blob.make, every))
     return B

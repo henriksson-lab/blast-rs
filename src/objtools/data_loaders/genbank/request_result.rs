@@ -23,6 +23,7 @@ use crate::objmgr::data_loader::{SAccVerFound, SGiFound, STypeFound};
 use crate::objmgr::data_source::{CTSE_LoadLock, x_unlock_tse};
 use crate::objmgr::objmgr_exception::CLoaderException;
 use crate::objmgr::seq_map::kInvalidSeqPos;
+use crate::objmgr::snp_annot_info::CTSE_SetObjectInfo;
 use crate::objmgr::tse_chunk_info::{CChunkInitGuard, CTSE_Chunk_Info};
 use crate::objmgr::tse_info::*;
 use crate::objmgr::tse_split_info::CTSE_Split_Info;
@@ -534,11 +535,11 @@ impl<'r> CLoadLockSetter<'r> {
         self.m_TSE.get_split_info()
     }
 
-    pub fn set_seq_entry(&self, entry: CSeq_entry) -> Result<(), CException> {
+    pub fn set_seq_entry(&self, entry: CSeq_entry, set_info: CTSE_SetObjectInfo) -> Result<(), CException> {
         debug_assert!(!self.is_loaded());
         match &self.m_Chunk {
-            None => self.m_TSE.set_seq_entry(Arc::new(entry)),
-            Some(chunk) => chunk.x_load_seq_entry(entry),
+            None => self.m_TSE.set_seq_entry_with_info(Arc::new(entry), set_info),
+            Some(chunk) => chunk.x_load_seq_entry(entry, set_info),
         }
     }
 }

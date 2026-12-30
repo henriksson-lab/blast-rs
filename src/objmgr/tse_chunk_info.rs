@@ -5,6 +5,7 @@
 use super::annot_type_index::CAnnotType_Index;
 use super::bioseq_base_info::TDescTypeMask;
 use super::objmgr_exception::*;
+use super::snp_annot_info::CTSE_SetObjectInfo;
 use super::tse_info::{CAnnotName, EFeatIdType, TFeatId, eFeatId_id};
 use super::tse_split_info::CTSE_Split_Info;
 use crate::NCBI_THROW;
@@ -298,9 +299,9 @@ impl CTSE_Chunk_Info {
         self.get_split_info().x_load_assembly(seq_id, assembly)
     }
 
-    pub fn x_load_seq_entry(&self, entry: CSeq_entry) -> Result<(), CException> {
+    pub fn x_load_seq_entry(&self, entry: CSeq_entry, set_info: CTSE_SetObjectInfo) -> Result<(), CException> {
         self.x_check_loading();
-        self.get_split_info().get_tse_info().set_seq_entry(Arc::new(entry))
+        self.get_split_info().get_tse_info().set_seq_entry_with_info(Arc::new(entry), set_info)
     }
 
     /// `CTSE_Default_Assigner::LoadSequence`

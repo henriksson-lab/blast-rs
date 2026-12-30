@@ -24,6 +24,7 @@ pub mod seq_table_setters;
 pub mod seq_vector;
 pub mod seq_vector_ci;
 pub mod seqdesc_ci;
+pub mod snp_annot_info;
 pub mod split_parser;
 pub mod tse_chunk_info;
 pub mod tse_info;

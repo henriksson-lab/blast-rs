@@ -316,7 +316,45 @@ class Tables:
         self.segs = segs
         return "{ data ftable { %s } }" % ", ".join(self.feature() for _ in range(self.r.randint(1, 12)))
 
+    def variation(self, id, length):
+        """one that fits in a table, or nearly so"""
+        r, odd = self.r, self.r.random() < .15
+        a = r.randrange(length)
+        strand = self.pick(["", ", strand plus", ", strand minus"] + [", strand both"] * odd)
+        if self.p(.6):
+            loc = "pnt { point %d%s, id %s%s }" % (a, strand, id, self.pick(["", "", ", fuzz lim tr"] + [", fuzz lim tl"] * odd))
+        else:
+            loc = "int { from %d, to %d%s, id %s%s }" % (a, min(length - 1, a + r.randint(0, 300)), strand, id, ", fuzz-from lim lt" * (odd and self.p(.2)))
+        value = lambda: self.pick(['"A"', '"C"', '"GT"', '"-"', '""', '"ACGTAC"', '"(LARGEDELETION)"'] + ['"%s"' % ("ACGT" * 9)] * odd)
+        name = self.pick(["replace", "replace", "allele"])
+        qual = ['{ qual "%s", val %s }' % (self.pick(["replace", "allele", "x"]) if odd and self.p(.2) else name, value()) for _ in range(r.choice([0, 1, 2, 2, 3, 4] + [5] * odd))]
+        weight = lambda: str(self.pick([1, 2, 3, 10, 63] + [64, -1] * odd))
+        if len(qual) < 4 and self.p(.2):
+            qual.insert(r.randint(0, len(qual)), '{ qual "weight", val "%s" }' % weight())
+            ext = ""
+        else:
+            field = lambda name, data: '{ label str "%s", data %s }' % (name, data)
+            codes = self.pick(['str "%s"' % self.pick(["q1", "q2"]), "os '%s'H" % self.pick(["0102", "0A0B"] + ["01"] * odd)])
+            ext = self.pick(["", "", ', ext { type str "dbSnpSynonymyData", data { %s } }' % field("weight", "int " + weight()),
+                             ', ext { type str "dbSnpQAdata", data { %s } }' % ", ".join(self.pick([[field("Extra", 'str "e%d"' % r.randint(1, 3))], [field("QualityCodes", codes)],
+                                                                                                     [field("QualityCodes", codes), field("Extra", 'str "e1"')]]))])
+        dbxref = '{ db "dbSNP", tag %s }' % self.pick(["id %d" % r.randint(1, 10**6), 'str "%d"' % r.randint(1, 10**6)] + ['str "x"'] * odd)
+        more = self.pick(["partial TRUE, ", "except FALSE, "]) if odd and self.p(.2) else ""
+        comment = 'comment "c%d", ' % r.randint(1, 4) if self.p(.3) else ""
+        return '{ data imp { key "%s" }, %s%slocation %s, qual { %s }%s, dbxref { %s } }' % (self.pick(["variation"] * 9 + ["misc_feature"]) if odd else "variation", more, comment, loc, ", ".join(qual), ext, dbxref)
+
+    def variations(self, segs):
+        self.segs = segs
+        id, length = self.pick(segs)
+        other = self.pick(segs) if self.p(.1) else (id, length)
+        name = 'desc { name "SNP" }, ' if self.p(.7) else ""
+        feats = [self.variation(*(other if self.p(.2) else (id, length))) for _ in range(self.r.randint(1, 20))] + [self.feature() for _ in range(self.pick([0, 0, 1, 3]))]
+        self.r.shuffle(feats)
+        return "{ %sdata ftable { %s } }" % (name, ", ".join(feats))
+
     def annot(self, segs, products):
+        if self.p(float(os.environ.get("SNP", 0))):
+            return self.variations(segs)
         kind = self.r.random()
         if self.p(.15):
             return self.any(segs)

@@ -12,6 +12,7 @@ use blast_rs::objmgr::util::feature::{CFeatTree, get_label};
 use blast_rs::objmgr::util::seq_loc_util::{self, EOverlapType::*};
 use blast_rs::objmgr::util::seqtitle::get_title;
 use blast_rs::objmgr::util::sequence::get_best_overlapping_feat;
+use blast_rs::objtools::data_loaders::genbank::reader_snp::CSeq_annot_SNP_Info_Reader;
 use blast_rs::serial::objistrasn::CObjectIStreamAsn;
 use blast_rs::serial::objistrasnb::eFNP_Default;
 use blast_rs::serial::objostrasn::CObjectOStreamAsn;
@@ -47,8 +48,9 @@ fn main() -> Result<(), CException> {
     let mut out = vec![];
     for path in std::env::args().skip(1) {
         let data = std::fs::read(path).unwrap_or_default();
-        let entry: CSeq_entry = CObjectIStreamAsn::new(&data, eFNP_Default).read()?;
-        attempt(&mut out, "entry", |_| Ok(entries.push(scope.add_top_level_seq_entry(&Arc::new(entry), 9)?)));
+        let mut entry: CSeq_entry = CObjectIStreamAsn::new(&data, eFNP_Default).read()?;
+        let set_info = if std::env::var_os("SNP").is_some() { CSeq_annot_SNP_Info_Reader::parse(&mut entry)? } else { Default::default() };
+        attempt(&mut out, "entry", |_| Ok(entries.push(scope.add_top_level_seq_entry_with_info(&Arc::new(entry), 9, set_info)?)));
     }
     let mut shared = CDeflineGenerator::new();
     for bh in entries.iter().flatten() {

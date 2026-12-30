@@ -10,5 +10,6 @@ pub mod processors;
 pub mod reader;
 pub mod reader_id2_base;
 pub mod reader_service;
+pub mod reader_snp;
 pub mod request_result;
 pub mod wgsmaster;

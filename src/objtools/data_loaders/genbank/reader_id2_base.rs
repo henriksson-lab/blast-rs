@@ -874,7 +874,7 @@ trait CId2ReaderBaseImpl: CId2ReaderBase + CReader + Sized {
             result.set_loaded_blob_state(blob_id, blob_state);
         }
         if reply.blob_id.get_sub_sat() == CID2_Blob_Id::eSub_sat_snp {
-            NCBI_THROW!(CLoaderException, eNotImplemented, STR!("Tables of variations are not supported in this version: ", blob_id.to_string()));
+            return CProcessor_SE_SNP::process_blob_from_id2_data(result, blob_id, chunk_id, data);
         }
         CProcessor_ID2::process_data(result, blob_id, blob_state, chunk_id, data, 0, None)
     }

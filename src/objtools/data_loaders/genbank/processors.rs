@@ -1,13 +1,12 @@
 //! objtools/data_loaders/genbank/processors: makes entries, or parts of them, of the data that a reader gets.
 //!
 //! Left out: the formats of the ID1 server and those of the cache on disk, writers, statistics and output for debugging.
-//! Not supported: the binary tables of variations (satellite 26, subsatellite 1), which have an error of their own. They are
-//! loaded only when a search asks for features of the subtype `variation`, and none in BLAST does. Unknown members are skipped
-//! in binary data only, the format that servers send.
+//! Unknown members are skipped in binary data only, the format that servers send.
 use super::blob_id::*;
+use super::reader_snp::CSeq_annot_SNP_Info_Reader;
 use super::request_result::*;
 use super::wgsmaster::CWGSMasterSupport;
-use crate::corelib::ncbidiag::{eDiag_Info, err_post_x};
+use crate::corelib::ncbidiag::{eDiag_Error, eDiag_Info, err_post_x};
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::ncbistr::NStr;
 use crate::corelib::string;
@@ -18,6 +17,7 @@ use crate::objects::{CDbtag, CObject_id, CSeqFeatData, CSeqFeatData_ESubtype, CS
 use crate::objmgr::objmgr_exception::CLoaderException;
 use crate::objmgr::split_parser::CSplitParser;
 use crate::objmgr::tse_chunk_info::{CTSE_Chunk_Info, SAnnotTypeSelector};
+use crate::objmgr::tse_info::fState_no_data;
 use crate::serial::CSerialObject;
 use crate::serial::objistrasn::CObjectIStreamAsn;
 use crate::serial::objistrasnb::{CObjectIStreamAsnBinary, eFNP_Default};
@@ -74,7 +74,7 @@ impl CProcessor_ID2 {
                 result.set_loaded_blob_state(blob_id, blob_state);
                 let mut setter = CLoadLockSetter::new(&blob)?;
                 if !setter.is_loaded() {
-                    setter.set_seq_entry(entry)?;
+                    setter.set_seq_entry(entry, Default::default())?;
                     if s_can_be_wgs_blob(blob_id) && result.m_Loader.get_add_wgs_master_descr() {
                         CWGSMasterSupport::add_wgs_master(setter.get_tse())?;
                     }
@@ -218,6 +218,47 @@ fn s_nlm_zip_read(data: Vec<u8>) -> (Vec<u8>, bool) {
         rest = next;
     }
     (ret, false)
+}
+
+/// An entry with tables of variations
+pub struct CProcessor_SE_SNP;
+
+impl CProcessor_SE_SNP {
+    /// `CProcessor::ProcessBlobFromID2Data`
+    pub fn process_blob_from_id2_data(result: &CReaderRequestResult, blob_id: &CBlob_id, chunk_id: TChunkId, data: &CID2_Reply_Data) -> Result<(), CException> {
+        if data.get_data_format() != CID2_Reply_Data::eData_format_asn_binary {
+            NCBI_THROW!(CLoaderException, eLoaderFailed, "CProcessor::ProcessBlobFromID2Data() is not implemented");
+        }
+        let bytes = data.data.concat();
+        let (bytes, bad) = match data.get_data_compression() {
+            CID2_Reply_Data::eData_compression_none => (bytes, false),
+            CID2_Reply_Data::eData_compression_gzip => s_unzip(&bytes),
+            _ => NCBI_THROW!(CLoaderException, eLoaderFailed, "CProcessor::ProcessBlobFromID2Data() is not implemented"),
+        };
+        let mut obj_stream = CObjectIStreamAsnBinary::new(&bytes, eFNP_Default);
+        if bad {
+            obj_stream.set_bad();
+        }
+        Self::process_obj_stream(result, blob_id, chunk_id, &mut obj_stream)
+    }
+
+    fn process_obj_stream(result: &CReaderRequestResult, blob_id: &CBlob_id, chunk_id: TChunkId, obj_stream: &mut CObjectIStreamAsnBinary) -> Result<(), CException> {
+        let blob = CLoadLockBlob::with_chunk(result, blob_id, chunk_id)?;
+        let mut setter = CLoadLockSetter::new(&blob)?;
+        if setter.is_loaded() {
+            NCBI_THROW!(CLoaderException, eLoaderFailed, STR!("CProcessor_SE_SNP: double load of ", s_chunk_name(blob_id, chunk_id)));
+        }
+        // `x_GetWriterToSaveBlob`: there is no writer
+        if CLoadLockBlobVersion::if_loaded(result, blob_id).is_none() {
+            err_post_x(NCBI_ERRCODE_Objtools_Rd_Process, 4, eDiag_Error, b"CProcessor_SE_SNP::ProcessObjStream: blob version is not set");
+        } else if setter.get_tse().get_blob_state() & fState_no_data != 0 {
+            err_post_x(NCBI_ERRCODE_Objtools_Rd_Process, 5, eDiag_Error, b"CProcessor_SE_SNP::ProcessObjStream: state no_data is set");
+        }
+        let mut seq_entry: CSeq_entry = obj_stream.read()?;
+        let set_info = CSeq_annot_SNP_Info_Reader::parse(&mut seq_entry)?;
+        setter.set_seq_entry(seq_entry, set_info)?;
+        setter.set_loaded()
+    }
 }
 
 pub struct CProcessor_ExtAnnot;

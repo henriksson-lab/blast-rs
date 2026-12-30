@@ -80,6 +80,10 @@ def make_cases():
     r += [Case("windowmasker", "-mk_counts -infmt seqids -sformat obinary -checkdup true -in @IN@ -out @OUT@/counts", every_n, env={}), Case("windowmasker", "-ustat @IN@ -infmt seqids -in @IN@", ["500001"], env={})]
     ids = "NM_500001.2 NM_500002.2"
     r += [Case("windowmasker", "-mk_counts -infmt seqids -sformat ascii -in @IN@ -out @OUT@/counts -exclude_ids @IN@", ["NM_500001.2"], env={})]
+    # titles, for which variations are loaded
+    for x in ["NM_500060.1"], ["NM_500061.1"], ["NM_500062.1"], ["NM_500063.1"], ["NM_500060", "gi|500061", "NM_500063"]:
+        for more in "", "-exclude_ids @IN@.title -text_match true":
+            r.append(Case("windowmasker", "-mk_counts -infmt seqids -sformat ascii -in @IN@ -out @OUT@/counts " + more, x, env={"GENBANK_SNP_TABLE": "false"} if len(x) == 3 else {}))
     # The readers "id1" and "cache" are not translated: ours has an error message that says so.
     for k, v in (("GENBANK_LOADER_METHOD", "id2"), ("GENBANK_LOADER_METHOD_BASE", "id2"), ("GENBANK_LOADER_METHOD", "nothing")):
         r.append(Case("windowmasker", "-mk_counts -infmt seqids -sformat ascii -in @IN@ -out @OUT@/counts", ["NM_500001"], env={k: v}))
@@ -104,6 +108,8 @@ def run(where, c, side, port):
     os.makedirs(out)
     with open(where + "/in", "w") as f:
         f.write("".join(x + "\n" for x in c.ids or []))
+    with open(where + "/in.title", "w") as f:
+        f.write("geneV0\nHomo sapiens geneV1\ngeneV3\n")
     server = f"HTTP 127.0.0.1:{port} /id2.fcgi" if c.http else f"STANDALONE 127.0.0.1:{port}"
     env = {**ENV, "ID2_CONN_LOCAL_SERVER_1": server, **c.env}
     args = [a.replace("@OUT@", out).replace("@IN@", where + "/in") for a in c.args]

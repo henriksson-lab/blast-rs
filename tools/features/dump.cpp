@@ -21,6 +21,11 @@
 #include <objects/seqloc/Seq_loc_mix.hpp>
 #include <serial/serial.hpp>
 #include <serial/objostr.hpp>
+#include <serial/objistrasn.hpp>
+#include <objmgr/impl/data_source.hpp>
+#include <objmgr/impl/scope_info.hpp>
+#include <objmgr/impl/scope_impl.hpp>
+#include <objtools/data_loaders/genbank/reader_snp.hpp>
 #include <csignal>
 #include <execinfo.h>
 #include <unistd.h>
@@ -36,6 +41,17 @@ static void Shuffle(size_t size) {
     for (int i = 0; i < 400; ++i) blocks.push_back(malloc(size + r() % 16));
     shuffle(blocks.begin(), blocks.end(), r);
     for (size_t i = 0; i < 100; ++i) free(blocks[i]);
+}
+
+// AddTopLevelSeqEntry, as the GenBank loader does it for tables of variations (compile with -fno-access-control)
+static CSeq_entry_Handle AddWithTables(CScope& scope, CSeq_entry& e, CTSE_SetObjectInfo& info) {
+    CRef<CTSE_Info> tse(new CTSE_Info);
+    tse->SetSeq_entry(e, &info);
+    CScope_Impl& impl = scope.GetImpl();
+    CRef<CDataSource_ScopeInfo> ds = impl.GetEditDS(9);
+    CTSE_Lock lock = ds->GetDataSource().AddStaticTSE(tse);
+    impl.x_ClearCacheOnNewData(*lock);
+    return CSeq_entry_Handle(*lock, *ds->GetTSE_Lock(lock));
 }
 
 template <class F> void Try(const char* what, F f) {
@@ -89,11 +105,17 @@ int main(int argc, const char** argv) {
     for (int i = 1; i < argc; ++i) {
         CNcbiIfstream in(argv[i]);
         CRef<CSeq_entry> e(new CSeq_entry);
-        in >> MSerial_AsnText >> *e;
+        CRef<CTSE_SetObjectInfo> info(new CTSE_SetObjectInfo);
+        if (getenv("SNP")) {
+            CObjectIStreamAsn obj_in(in);
+            CSeq_annot_SNP_Info_Reader::Parse(obj_in, *e, *info);
+        } else {
+            in >> MSerial_AsnText >> *e;
+        }
         // entries and ids
         Shuffle(sizeof(CTSE_Info));
         for (size_t size = 16; size <= 2048; size += 16) Shuffle(size);
-        Try("entry", [&] { entries.push_back(scope.AddTopLevelSeqEntry(*e)); });
+        Try("entry", [&] { entries.push_back(getenv("SNP") ? AddWithTables(scope, *e, *info) : scope.AddTopLevelSeqEntry(*e)); });
     }
     // for all titles, but a new one after an exception
     unique_ptr<sequence::CDeflineGenerator> shared(new sequence::CDeflineGenerator);
