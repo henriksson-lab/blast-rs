@@ -77,7 +77,8 @@ impl CConn_Streambuf {
     pub unsafe fn new(connector: CONNECTOR, timeout: *const STimeout, delay_open: bool) -> Self {
         let mut sb = CConn_Streambuf { m_Conn: null_mut(), m_WriteBuf: Vec::new(), m_ReadBuf: Vec::new(), m_GPos: 0, m_Status: eIO_Success };
         if connector.is_null() {
-            sb.m_Status = eIO_InvalidArg;
+            // `CConn_IOStream::TConnector`
+            sb.m_Status = eIO_Unknown;
             err_post_x(Connect_Stream, 2, eDiag_Error, &sb.x_message("CConn_Streambuf", "NULL connector", eIO_Success, null()));
             return sb;
         }

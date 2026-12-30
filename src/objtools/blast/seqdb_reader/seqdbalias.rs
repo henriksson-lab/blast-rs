@@ -176,7 +176,7 @@ impl CSeqDBAliasSets {
 }
 
 /// Parse a name-value pair.
-fn s_seq_db_read_line(mut line: &[u8], name: &mut string, value: &mut string) {
+pub(crate) fn s_seq_db_read_line(mut line: &[u8], name: &mut string, value: &mut string) {
     name.clear();
     value.clear();
 

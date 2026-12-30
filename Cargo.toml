@@ -13,6 +13,8 @@ doctest = false
 cli = ["remote"]
 # Secure connections, for searches and sequences at NCBI. Without it only plain connections work, which NCBI's servers don't accept.
 remote = ["dep:rustls", "dep:rustls-native-certs"]
+# Searches of SRA runs and WGS projects. Needs NCBI's VDB library, https://github.com/ncbi/ncbi-vdb; see build.rs for where it is looked for.
+vdb = []
 
 [[bin]]
 name = "blast-rs"

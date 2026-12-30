@@ -183,6 +183,10 @@ pub trait CBlastInputSource {
     fn get_next_sequence(&mut self, scope: &CScope) -> Result<CBlastSearchQuery, CException>;
     /// Signal whether there are any unread sequence left
     fn end(&mut self) -> bool;
+    /// `end`, with the error if finding out fails. It is an error of the whole batch, not of a sequence.
+    fn check_end(&mut self) -> Result<bool, CException> {
+        Ok(self.end())
+    }
 }
 
 /// Generalized converter from an abstract source of biological sequence data to collections of blast input
@@ -254,7 +258,7 @@ impl CBlastInput {
         let mut retval = TSeqLocVector::new();
         let mut size_read: TSeqPos = 0;
         while size_read < self.get_batch_size() {
-            if self.end() {
+            if self.m_Source.check_end()? {
                 break;
             }
             let loc = match self.m_Source.get_next_s_seq_loc(scope) {
@@ -273,7 +277,7 @@ impl CBlastInput {
         let mut retval = CBlastQueryVector::new();
         let mut size_read: TSeqPos = 0;
         while size_read < self.get_batch_size() {
-            if self.end() {
+            if self.m_Source.check_end()? {
                 break;
             }
             let q = match self.m_Source.get_next_sequence(scope) {
@@ -376,6 +380,10 @@ pub trait CBlastInputSourceOMF {
     fn get_next_sequence(&mut self, bioseq_set: &mut CBioseq_set) -> Result<i32, CException>;
     /// Return true if no more sequences are available
     fn end(&mut self) -> bool;
+    /// `end`, with the error if finding out fails. It is an error of the whole batch, not of a sequence.
+    fn check_end(&mut self) -> Result<bool, CException> {
+        Ok(self.end())
+    }
 }
 
 /// Generalized converter from an abstract source of biological sequence data to collections of blast input
@@ -398,7 +406,7 @@ impl CBlastInputOMF {
         let mut bioseq_set = CBioseq_set::default();
         let mut bases_added: TSeqPos = 0;
         let mut num_sequences: TSeqPos = 0;
-        while bases_added < self.m_BatchSize && num_sequences < self.m_MaxNumSequences && !self.m_Source.end() {
+        while bases_added < self.m_BatchSize && num_sequences < self.m_MaxNumSequences && !self.m_Source.check_end()? {
             // get a single sequence or a pair
             let mut one_seq = CBioseq_set::default();
             bases_added = bases_added.wrapping_add(self.m_Source.get_next_sequence(&mut one_seq)? as TSeqPos);

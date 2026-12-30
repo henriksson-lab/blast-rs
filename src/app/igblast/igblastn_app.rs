@@ -2,7 +2,7 @@
 //!
 //! The worker threads search batches of queries, and one thread prints the results in order; here this is the main
 //! thread. Each worker has its own `CIgBlastnAppArgs`, while in the original they share one behind a mutex.
-//! Not translated: queries from SRA (`-sra`), which give an error.
+//! Queries from SRA (`-sra`) need the feature `vdb`; without it they give an error.
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
 use super::igblast_types::*;
 use crate::algo::blast::api::blast_options_handle::CBlastOptionsHandle;
@@ -14,7 +14,7 @@ use crate::algo::blast::api::sseqloc::CBlastQueryVector;
 use crate::algo::blast::api::uniform_search::{CSearchDatabase, EMoleculeType};
 use crate::algo::blast::blastinput::blast_args::*;
 use crate::algo::blast::blastinput::blast_fasta_input::CBlastFastaInputSource;
-use crate::algo::blast::blastinput::blast_input::{CBlastInput, CBlastInputSourceConfig};
+use crate::algo::blast::blastinput::blast_input::{CBlastInputSource, CBlastInput, CBlastInputSourceConfig};
 use crate::algo::blast::blastinput::blast_scope_src::SDataLoaderConfig;
 use crate::algo::blast::blastinput::cmdline_flags::*;
 use crate::algo::blast::blastinput::igblastn_args::CIgBlastnAppArgs;
@@ -432,16 +432,36 @@ struct SLog {
     threads_log: i32,
 }
 
+/// The reads of SRA runs as queries. None after an error, which is printed here.
+#[cfg(feature = "vdb")]
+fn s_open_sra_runs(args: &CArgs) -> Result<Option<Box<dyn CBlastInputSource>>, CException> {
+    // assuming SRA SUN accessions
+    let sra_run_accessions = args.get(kArgSraAccession)?.as_string()?;
+    let mut run_arr = vec![];
+    crate::corelib::ncbistr::NStr::split(sra_run_accessions, b", ", &mut run_arr, 0)?;
+    let all_sra_runs: Vec<string> = run_arr.iter().map(|run| run.trim_ascii().to_vec()).collect();
+    match crate::algo::blast::blast_sra_input::CSraInputSource::new(&all_sra_runs, true, false) {
+        Ok(source) => Ok(Some(Box::new(source))),
+        Err(e) => {
+            err_post_exception(&e);
+            CNcbiOstream::cout().write(STR!("Error: ", e.what(), "\nError: invalid SRA accession(s): ", sra_run_accessions, "\n"));
+            Ok(None)
+        }
+    }
+}
+
 impl CIgBlastnApp {
-    /// The try block of `Run`
-    fn x_run(&mut self, args: &Arc<CArgs>, log: &mut SLog) -> Result<(), CException> {
+    /// The try block of `Run`: false if the runs of the queries can't be opened
+    fn x_run(&mut self, args: &Arc<CArgs>, log: &mut SLog) -> Result<bool, CException> {
         let cmd_line_args = self.m_CmdLineArgs.as_mut().expect("Init was called");
         // Allow the fasta reader to complain on invalid sequence input
         set_diag_post_level(eDiag_Warning);
 
         /*** Get the BLAST options ***/
         let opts_hndl = cmd_line_args.set_options(args)?;
-        let input_stream = cmd_line_args.get_input_stream();
+        // there is none for the reads of SRA runs
+        let from_sra = args.is_set(kArgSraAccession) && !args.get(kArgSraAccession)?.as_string()?.is_empty();
+        let input_stream = if from_sra { None } else { Some(cmd_line_args.get_input_stream()) };
         let cmd_line_args = &*cmd_line_args;
         let mut worker_thread_num = cmd_line_args.get_num_threads();
         // logging
@@ -463,11 +483,18 @@ impl CIgBlastnApp {
         iconfig.set_range(query_opts.get_range());
         iconfig.set_query_local_id_mode();
         // construct input source from file or SRA accession
-        if args.is_set(kArgSraAccession) && !args.get(kArgSraAccession)?.as_string()?.is_empty() {
-            NCBI_THROW!(CException, eUnknown, "Queries from SRA accessions are not translated");
-        }
-        let fasta = CBlastFastaInputSource::new(input_stream, &iconfig);
-        let input = CBlastInput::new(Box::new(fasta), 10000);
+        let source: Box<dyn CBlastInputSource> = if from_sra {
+            #[cfg(not(feature = "vdb"))]
+            NCBI_THROW!(CException, eUnknown, "Queries from SRA accessions need the feature \"vdb\" of this program");
+            #[cfg(feature = "vdb")]
+            match s_open_sra_runs(args)? {
+                Some(source) => source,
+                None => return Ok(false),
+            }
+        } else {
+            Box::new(CBlastFastaInputSource::new(deref(input_stream)?, &iconfig))
+        };
+        let input = CBlastInput::new(source, 10000);
 
         /*** Initialize igblast database/subject and options ***/
         let ig_opts = cmd_line_args.get_ig_blast_options();
@@ -563,7 +590,7 @@ impl CIgBlastnApp {
                 out_stream.write(format!("# BLAST processed {total_input} queries\n"));
             }
         }
-        Ok(())
+        Ok(true)
     }
 }
 
@@ -590,8 +617,10 @@ impl CNcbiApplication for CIgBlastnApp {
     fn run(&mut self, args: &Arc<CArgs>) -> Result<i32, CException> {
         let mut status = BLAST_EXIT_SUCCESS;
         let mut log = SLog::default();
-        if let Err(e) = self.x_run(args, &mut log) {
-            catch_all(&e, &mut status);
+        match self.x_run(args, &mut log) {
+            Ok(true) => {}
+            Ok(false) => return Ok(-1),
+            Err(e) => catch_all(&e, &mut status),
         }
         let usage_report = &mut self.m_UsageReport;
         if usage_report.is_enabled() {

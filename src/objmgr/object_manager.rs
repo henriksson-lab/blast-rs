@@ -33,6 +33,10 @@ pub struct CObjectManager {
 impl CObjectManager {
     /// Default priority for explicit entries
     pub const kPriority_Entry: TPriority = 9;
+    /// Default priority for local data storage
+    pub const kPriority_Local: TPriority = 44;
+    /// Default priority for replacement loaders
+    pub const kPriority_Replace: TPriority = 88;
     /// Default priority for main loaders
     pub const kPriority_Loader: TPriority = 99;
     /// Use default priority for added data

@@ -1,7 +1,7 @@
 //! app/magicblast/magicblast_app: Magic-BLAST command line application, of NCBI Magic-BLAST 1.7.2.
 //!
-//! Its libraries are those of BLAST+ 2.17.0, which have the same algorithm. Reads from SRA (`-sra`) give an error, see
-//! `s_create_input_source`.
+//! Its libraries are those of BLAST+ 2.17.0, which have the same algorithm. Reads from SRA (`-sra`) need the feature
+//! `vdb`; without it they give an error.
 use super::magicblast_thread::{CMagicBlastThread, SFormattingOptions, SInput, SThreadArgs};
 use super::magicblast_util::{print_sam_header, print_tabular_header};
 use crate::{NCBI_THROW, STR};
@@ -67,7 +67,20 @@ fn s_create_input_source(query_opts: &CMapperQueryOptionsArgs, cmd_line_args: &m
                 None => Box::new(CASN1InputSourceOMF::new(cmd_line_args.get_input_stream(), is_bin, query_opts.is_paired())),
             }
         }
-        EMapperInputFormat::eSra => NCBI_THROW!(CInputException, eInvalidInput, "Reads from SRA are not supported in this version"),
+        #[cfg(not(feature = "vdb"))]
+        EMapperInputFormat::eSra => NCBI_THROW!(CInputException, eInvalidInput, "Reads from SRA need the feature \"vdb\" of this program"),
+        #[cfg(feature = "vdb")]
+        EMapperInputFormat::eSra => {
+            use crate::{algo::blast::blast_sra_input::CSraInputSource, sra::readers::sra::sraread::CSraException};
+            let accessions = query_opts.get_sra_accessions();
+            match CSraInputSource::new(accessions, query_opts.is_paired(), query_opts.is_sra_cache_enabled()) {
+                Ok(source) => Box::new(source),
+                Err(e) if e.is("CSraException", CSraException::eNotFoundDb) => {
+                    NCBI_THROW!(CInputException, eEmptyUserInput, STR!("The provided SRA accession '", accessions[0], "' does not exist\0")) // `ends` in the original
+                }
+                Err(e) => return Err(e),
+            }
+        }
     })
 }
 

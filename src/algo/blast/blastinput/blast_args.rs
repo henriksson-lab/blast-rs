@@ -1,8 +1,7 @@
 //! algo/blast/blastinput/blast_args: interface for converting blast-related command line arguments into blast options.
 //!
 //! A class that is derived from another with options has that other as its `base`, which the program's arguments have a
-//! reference to as well. Left out: `CDebugArgs` has no options, as in NCBI's release builds; reading
-//! SRA accessions, `igblastn` has the option but the program reports an error for it.
+//! reference to as well. `CDebugArgs` has no options, as in NCBI's release builds.
 use super::blast_input::CInputException;
 use super::blast_input_aux::*;
 use super::cmdline_flags::*;
@@ -2082,6 +2081,8 @@ pub struct CBlastDatabaseArgs {
     m_SupportsDatabaseMasking: bool,
     /// true if IPG filtering is supported
     m_SupportIPGFiltering: bool,
+    /// `CBlastVDatabaseArgs` of blast/vdb/blastn_vdb_args, a subclass in the original: fewer arguments
+    m_IsVDatabase: bool,
 }
 
 /// `CNcbiIfstream`: a file that can't be opened reads as an empty one
@@ -2169,7 +2170,13 @@ impl CBlastDatabaseArgs {
             m_Scope: None,
             m_SupportsDatabaseMasking: false,
             m_SupportIPGFiltering: false,
+            m_IsVDatabase: false,
         }
+    }
+
+    /// `CBlastVDatabaseArgs`: for SRA runs and WGS projects
+    pub fn new_v_database() -> Self {
+        CBlastDatabaseArgs { m_IsVDatabase: true, ..Self::new(false, false, false, false, false) }
     }
 
     /// Turns on/off database masking support
@@ -2223,6 +2230,13 @@ impl IBlastCmdLineArgs for CBlastDatabaseArgs {
 
     fn set_argument_descriptions(&self, arg_desc: &mut CArgDescriptions) -> Result<(), CException> {
         arg_desc.set_current_group("General search options");
+        if self.m_IsVDatabase {
+            arg_desc.add_optional_key(kArgDb, "database_name", "SRA or WGS database name", eString)?;
+            arg_desc.set_current_group("Statistical options");
+            arg_desc.add_optional_key(kArgDbSize, "num_letters", "Effective length of the database ", eInt8)?;
+            arg_desc.set_current_group("");
+            return Ok(());
+        }
         // database filename
         let comment = if self.m_IsIgBlast { "Optional additional database name" } else { "BLAST database name" };
         arg_desc.add_optional_key(kArgDb, "database_name", comment, eString)?;
@@ -3222,10 +3236,10 @@ impl IBlastCmdLineArgs for CMapperFormattingArgs {
 /// Argument class to collect multi-threaded arguments
 pub struct CMTArgs {
     /// Number of threads to spawn
-    pub(super) m_NumThreads: usize,
-    pub(super) m_MTMode: EMTMode,
+    pub(crate) m_NumThreads: usize,
+    pub(crate) m_MTMode: EMTMode,
     /// `SetArgumentDescriptions`, which `CRPSBlastMTArgs` overrides
-    pub(super) m_SetArgumentDescriptions: fn(&CMTArgs, &mut CArgDescriptions) -> Result<(), CException>,
+    pub(crate) m_SetArgumentDescriptions: fn(&CMTArgs, &mut CArgDescriptions) -> Result<(), CException>,
 }
 
 impl CMTArgs {
@@ -3495,32 +3509,32 @@ pub type TBlastCmdLineArgs = Vec<TArgs<dyn IBlastCmdLineArgs>>;
 /// Base class for command line applications: the data
 pub struct CBlastAppArgs {
     /// Set of command line argument objects
-    pub(super) m_Args: TBlastCmdLineArgs,
+    pub(crate) m_Args: TBlastCmdLineArgs,
     // These pointers are to the objects that are also in m_Args
     /// query options object
-    pub(super) m_QueryOptsArgs: Option<TArgs<CQueryOptionsArgs>>,
+    pub(crate) m_QueryOptsArgs: Option<TArgs<CQueryOptionsArgs>>,
     /// database/subject object
-    pub(super) m_BlastDbArgs: Option<TArgs<CBlastDatabaseArgs>>,
+    pub(crate) m_BlastDbArgs: Option<TArgs<CBlastDatabaseArgs>>,
     /// formatting options
-    pub(super) m_FormattingArgs: Option<TArgs<CFormattingArgs>>,
+    pub(crate) m_FormattingArgs: Option<TArgs<CFormattingArgs>>,
     /// multi-threaded options
-    pub(super) m_MTArgs: Option<TArgs<CMTArgs>>,
+    pub(crate) m_MTArgs: Option<TArgs<CMTArgs>>,
     /// remote vs. local execution options
-    pub(super) m_RemoteArgs: Option<TArgs<CRemoteArgs>>,
+    pub(crate) m_RemoteArgs: Option<TArgs<CRemoteArgs>>,
     /// standard command line arguments class
-    pub(super) m_StdCmdLineArgs: Option<TArgs<CStdCmdLineArgs>>,
+    pub(crate) m_StdCmdLineArgs: Option<TArgs<CStdCmdLineArgs>>,
     /// arguments for dealing with search strategies
-    pub(super) m_SearchStrategyArgs: TArgs<CSearchStrategyArgs>,
+    pub(crate) m_SearchStrategyArgs: TArgs<CSearchStrategyArgs>,
     /// The BLAST options handle, only non-NULL if assigned via SetOptionsHandle, i.e.: from a saved search strategy
-    pub(super) m_OptsHandle: Option<Arc<CBlastOptionsHandle>>,
+    pub(crate) m_OptsHandle: Option<Arc<CBlastOptionsHandle>>,
     /// Task specified in the command line
-    pub(super) m_Task: string,
+    pub(crate) m_Task: string,
     /// Client ID used for remote BLAST submissions, must be populated by subclasses
-    pub(super) m_ClientId: string,
+    pub(crate) m_ClientId: string,
     /// Is this application being run ungapped
-    pub(super) m_IsUngapped: bool,
+    pub(crate) m_IsUngapped: bool,
     /// The queries and the output of a part of the search, in the classes `C...NodeArgs`
-    pub(super) m_NodeInput: Option<CNcbiIstreamRef>,
+    pub(crate) m_NodeInput: Option<CNcbiIstreamRef>,
 }
 
 impl CBlastAppArgs {
@@ -3544,23 +3558,23 @@ impl CBlastAppArgs {
     }
 
     /// Adds arguments to `m_Args`
-    pub(super) fn push<T: IBlastCmdLineArgs + 'static>(&mut self, arg: T) -> TArgs<T> {
+    pub(crate) fn push<T: IBlastCmdLineArgs + 'static>(&mut self, arg: T) -> TArgs<T> {
         let arg = Rc::new(RefCell::new(arg));
         self.m_Args.push(arg.clone());
         arg
     }
 
     /// `m_ClientId = kProgram + " " + CBlastVersion().Print()`
-    pub(super) fn set_client_id(&mut self, program: &str) {
+    pub(crate) fn set_client_id(&mut self, program: &str) {
         self.m_ClientId = STR!(program, " ", blast_version_print());
     }
 
-    pub(super) fn is_remote(&self) -> bool {
+    pub(crate) fn is_remote(&self) -> bool {
         self.m_RemoteArgs.as_ref().is_some_and(|r| r.borrow().execute_remotely())
     }
 
     /// Create the options handle based on the command line arguments
-    pub(super) fn x_create_options_handle_with_task(&mut self, locality: EAPILocality, task: &string) -> Result<Arc<CBlastOptionsHandle>, CException> {
+    pub(crate) fn x_create_options_handle_with_task(&mut self, locality: EAPILocality, task: &string) -> Result<Arc<CBlastOptionsHandle>, CException> {
         debug_assert!(!task.is_empty());
         self.m_Task = task.clone();
         Ok(Arc::new(CBlastOptionsFactory::create_task(&self.m_Task, locality)?))

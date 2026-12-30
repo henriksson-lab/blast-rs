@@ -1,6 +1,8 @@
 //! All programs in one binary: `blast-rs PROGRAM ...` takes the arguments that NCBI's program of that name takes.
 use blast_rs::algo::blast::dbindex::makeindex::mkindex_app;
 use blast_rs::app::{blast::*, blastdb::*, dustmasker, igblast::{igblastn_app, igblastp_app}, magicblast::magicblast_app, segmasker::segmasker, winmasker};
+#[cfg(feature = "vdb")]
+use blast_rs::app::blastvdb::*;
 
 type Program = (&'static str, fn(), &'static str);
 
@@ -44,6 +46,13 @@ const PROGRAMS: &[(&str, &[Program])] = &[
             ("makembindex", mkindex_app::main, "make an index for megablast"),
         ],
     ),
+    #[cfg(feature = "vdb")]
+    ("SRA runs and WGS projects", &[
+            ("blastn_vdb", blastn_vdb::main, "nucleotide queries, runs and projects"),
+            ("tblastn_vdb", tblastn_vdb::main, "protein queries, translated runs and projects"),
+            ("blast_formatter_vdb", blast_formatter_vdb::main, "format an archive (-outfmt 11) of these searches"),
+            ("blast_vdb_cmd", blast_vdb_cmd::main, "sequences and information from runs and projects"),
+        ]),
     (
         "Masking",
         &[

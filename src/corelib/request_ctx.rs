@@ -188,6 +188,20 @@ impl CRequestContext {
         })
     }
 
+    /// `GetHitID`: the one of the environment, or one made now
+    pub fn get_hit_id() -> string {
+        let phid = CDiagContext::x_get_default_hit_id();
+        if !phid.is_empty() {
+            return phid.clone();
+        }
+        s_Context.with_borrow_mut(|ctx| {
+            if ctx.m_HitID.is_empty() {
+                ctx.m_HitID = CDiagContext::x_get_next_hit_id();
+            }
+            ctx.m_HitID.clone()
+        })
+    }
+
     /// The hit id with the next number
     pub fn get_next_sub_hit_id() -> string {
         // Default hit id always uses shared sub-hit counter.

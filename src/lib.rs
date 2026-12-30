@@ -19,4 +19,6 @@ pub mod objects;
 pub mod objmgr;
 pub mod objtools;
 pub mod serial;
+#[cfg(feature = "vdb")]
+pub mod sra;
 pub mod util;

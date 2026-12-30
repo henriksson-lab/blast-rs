@@ -6,3 +6,7 @@ pub mod dbindex;
 pub mod format;
 pub mod igblast;
 pub mod proteinkmer;
+#[cfg(feature = "vdb")]
+pub mod blast_sra_input;
+#[cfg(feature = "vdb")]
+pub mod vdb;
