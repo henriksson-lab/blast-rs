@@ -48,6 +48,7 @@ int main(int argc, const char** argv) {
             for (int flags : {0, 1, 3, 4, 8, 16, 256}) {
                 Try("title", [&] { cout << flags << " " << sequence::CDeflineGenerator().GenerateDefline(bh, flags) << "\n"; });
             }
+            Try("old title", [&] { cout << "old " << sequence::GetTitle(bh) << "\n"; });
             Try("title", [&] { cout << "shared " << shared.GenerateDefline(bh, 1) << "\n"; });
             vector<CMappedFeat> feats;
             for (int mode = 0; mode < 7; ++mode) {

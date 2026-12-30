@@ -3,7 +3,7 @@
 
 usage: cmp.py <C++ program> <Rust program> <work dir> [runs] [entries per run] [first seed]
 """
-import importlib.util, os, subprocess, sys
+import importlib.util, os, re, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 
 here = os.path.dirname(os.path.abspath(__file__))
@@ -72,15 +72,46 @@ class Far(titles.Gen):
         return "set { class genbank, descr { source %s }, seq-set { %s }%s }" % (self.source(), ", ".join(out + prots), shared)
 
 
+def vary(g, text):
+    """techniques, keywords and ids that only matter for titles"""
+    r = g.r
+    tech = lambda: g.pick(["htgs-0", "htgs-1", "htgs-2", "htgs-3", "est", "sts", "survey", "wgs", "tsa"])
+    text = re.sub(r"molinfo { biomol (?!peptide)[\w-]+", lambda m: m[0] + (", tech " + tech() if g.p(.4) else ""), text)
+
+    def more(m):
+        d = []
+        if g.p(.3):
+            words = r.sample(["HTGS_DRAFT", "htgs_cancelled", "HTGS_POOLED_MULTICLONE", "TPA:experimental", "TPA:inferential", "x"], r.randint(1, 3))
+            d.append('genbank { keywords { %s } }' % ", ".join('"%s"' % x for x in words))
+        if g.p(.05):
+            d.append('title "%s"' % g.pick(["TPA: x. ", "tpa_exp: y", "some LOW-PASS title..", "a complete sequence .", " "]))
+        if g.p(.1):
+            d.append('org { taxname "%s" }' % g.pick(titles.TAX))
+        if g.p(.1):
+            d.append('pdb { deposition std { year 2001 }, class "x", compound { "a compound" }, source { "y" } }')
+        return m[0] + "".join(x + ", " for x in d)
+    text = re.sub(r"descr { ", more, text)
+
+    def ids(m):
+        k = r.randint(1, 10 ** 6)
+        more = g.pick(['general { db "LAB%d", tag str "tag%d" }' % (k, k), 'pdb { mol "%04d", chain %d }' % (k % 10000, g.pick([65, 98, 10])), 'patent { seqid %d, cit { country "US", id number "%d" } }' % (k % 100, k),
+                       'genbank { accession "ABCD01%06d", version 1 }' % (0 if g.p(.3) and not g.wgs else k), 'tpe { accession "BK%06d", version 1 }' % k])
+        g.wgs = g.wgs or "ABCD01000000" in more
+        return m[0] + (more + ", " if g.p(.2) else "")
+    return re.sub(r"seq { id { ", ids, text)
+
+
 def one(seed):
     g = Far(seed)
+    g.wgs = False
     d = "%s/f%d" % (W, seed)
     os.makedirs(d, exist_ok=True)
     paths = []
     for i in range(ENTRIES):
         paths.append("%s/%d.asn" % (d, i))
         with open(paths[-1], "w") as f:
-            f.write("Seq-entry ::= %s\n" % (g.far() if g.p(.7) else g.entry()))
+            text = g.far() if g.p(.7) else g.entry()
+            f.write("Seq-entry ::= %s\n" % (vary(g, text) if g.p(.5) else text))
     out = []
     for name, prog in (("n", N), ("r", P)):
         x = subprocess.run([prog, *paths], capture_output=True, stdin=subprocess.DEVNULL, timeout=100)

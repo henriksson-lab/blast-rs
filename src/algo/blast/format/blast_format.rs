@@ -313,7 +313,7 @@ fn s_set_comp_based_stats(program: EProgram) -> bool {
 
 /// The rearrangement as `tabinfo` has it
 fn s_set_clone_info(tabinfo: &CIgBlastTabularInfo, handle: &CBioseq_Handle, clone_info: &mut SClone) -> Result<(), CException> {
-    let seqid = if matches!(handle.get_seq_id(), Some(CSeq_id::e_Local(_))) {
+    let seqid = if matches!(handle.get_access_seq_id_handle()?, CSeq_id::e_Local(_)) {
         generate_defline(handle, 0)?
     } else {
         let mut seqid = string::new();

@@ -10,6 +10,7 @@ use blast_rs::objmgr::scope::CScope;
 use blast_rs::objmgr::util::create_defline::CDeflineGenerator;
 use blast_rs::objmgr::util::feature::CFeatTree;
 use blast_rs::objmgr::util::seq_loc_util::{self, EOverlapType::*};
+use blast_rs::objmgr::util::seqtitle::get_title;
 use blast_rs::objmgr::util::sequence::get_best_overlapping_feat;
 use blast_rs::serial::objistrasn::CObjectIStreamAsn;
 use blast_rs::serial::objistrasnb::eFNP_Default;
@@ -49,6 +50,10 @@ fn main() -> Result<(), CException> {
                 Ok(())
             });
         }
+        attempt(&mut out, "old title", |out| {
+            out.extend(STR!("old ", get_title(bh)?, "\n"));
+            Ok(())
+        });
         attempt(&mut out, "title", |out| {
             out.extend(STR!("shared ", shared.generate_defline(bh, 1)?, "\n"));
             Ok(())

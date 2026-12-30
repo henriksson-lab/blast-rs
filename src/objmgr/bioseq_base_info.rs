@@ -378,6 +378,72 @@ impl<'a> CBaseInfo_Ref<'a> {
         Ok(ret)
     }
 
+    /// `GetCompleteSeq_entry`: loads all that is in chunks
+    fn x_update_complete(&self) -> Result<(), CException> {
+        match self.m_Object {
+            Seq(seq) => {
+                if let Some(base) = self.x_get_base() {
+                    self.x_make_complete_bioseq(base, unsafe { &*seq })?;
+                }
+            }
+            Set(_) => {
+                for info in self.x_get_seq_set()? {
+                    info.x_update_complete()?;
+                }
+                self.get_descr()?;
+                self.get_annot()?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The entries of a set, those that were loaded after the others
+    fn x_get_seq_set(&self) -> Result<Vec<CBaseInfo_Ref<'a>>, CException> {
+        let Set(set) = self.m_Object else { return Ok(vec![]) };
+        let base = self.x_get_base();
+        if let Some(base) = base {
+            let chunks = base.x_read().m_BioseqChunks.clone();
+            self.m_TSE.x_load_chunks(&chunks)?;
+        }
+        let mut ret: Vec<EBaseObject> = unsafe { &(*set).seq_set }
+            .iter()
+            .filter_map(|entry| match entry {
+                CSeq_entry::e_Seq(seq) => Some(Seq(seq)),
+                CSeq_entry::e_Set(set) => Some(Set(set)),
+                CSeq_entry::e_not_set => None,
+            })
+            .collect();
+        if let Some(base) = base {
+            ret.extend(base.x_read().m_ChunkSeqs.iter().map(|x| Seq(Arc::as_ptr(&x.1))));
+        }
+        Ok(ret.into_iter().map(|object| CBaseInfo_Ref::new(self.m_TSE, object)).collect())
+    }
+
+    /// `CTypeConstIterator<CSeq_feat>(*GetCompleteSeq_entry())`: all features in the order of the ASN.1, where the
+    /// annotations of a set are after its members
+    pub(crate) fn x_get_complete_feats(&self) -> Result<Vec<&'a CSeq_feat>, CException> {
+        fn walk<'a>(info: &CBaseInfo_Ref<'a>, ret: &mut Vec<&'a CSeq_feat>) -> Result<(), CException> {
+            if let Seq(seq) = info.m_Object
+                && let Some(CSeq_ext::e_Map(map)) = unsafe { &(*seq).inst.ext }
+            {
+                ret.extend(&map.0);
+            }
+            for info in info.x_get_seq_set()? {
+                walk(&info, ret)?;
+            }
+            for annot in info.get_annot()? {
+                if let CSeq_annot_C_Data::e_Ftable(ftable) = &annot.data {
+                    ret.extend(ftable);
+                }
+            }
+            Ok(())
+        }
+        self.x_update_complete()?;
+        let mut ret = vec![];
+        walk(self, &mut ret)?;
+        Ok(ret)
+    }
+
     /// `GetCompleteBioseq` of a sequence of a split entry: a copy with all that is in chunks, except for the sequence data
     pub(super) fn x_make_complete_bioseq(&self, base: &CBioseq_Base_Info, seq: &CBioseq) -> Result<CBioseq, CException> {
         let mut ret = seq.clone();

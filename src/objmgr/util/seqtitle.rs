@@ -1,15 +1,28 @@
 //! objmgr/util/seqtitle: `sequence::GetTitle`, the older way to get a title of a sequence. Only makembindex and windowmasker
 //! use it, with the default flags.
 //!
-//! Left out: what needs features (titles of proteins, RefSeq RNAs and segmented sequences that don't have one), and the count of
-//! the pieces of unfinished HTGS records. These give an error.
+//! Left out: `GetTitle` of a `CBioseq` without a scope, as nothing here calls it.
+//!
+//! `s_FlyCG_PtoR` never ends in the original if there is a "CG" inside a word, like in "xCG1". Ours goes on after it, as the newer
+//! version of this function in `create_defline` does.
+use super::feature;
+use super::seq_loc_util::EOverlapType::*;
+use super::sequence::*;
 use crate::NCBI_THROW;
 use crate::STR;
 use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbistr::{NStr, find, find_str};
+use crate::corelib::ncbistr::{NStr, find, find_str, isspace};
 use crate::corelib::{NPOS, string};
 use crate::objects::*;
+use crate::objects::seqfeat::*;
+use crate::objects::seqloc::*;
+use crate::objmgr::annot_selector::SAnnotSelector;
+use crate::objmgr::bioseq_base_info::CBaseInfo_Ref;
 use crate::objmgr::bioseq_handle::CBioseq_Handle;
+use crate::objmgr::feat_ci::CFeat_CI;
+use crate::objmgr::scope::CScope;
+use crate::objmgr::seq_map::CSeqMap;
+use crate::objmgr::seq_map_ci::{CSeqMap_CI, SSeqMapSelector};
 use crate::objmgr::objmgr_exception::CObjMgrException;
 use crate::objmgr::seqdesc_ci::{CSeqdesc_CI, seqdesc_ci, seqdesc_ci_first};
 
@@ -38,6 +51,9 @@ pub fn get_title(hnd: &CBioseq_Handle) -> Result<string, CException> {
     let mut use_biosrc = false;
     let mut suffix = string::new();
     let mut reconstruct = false;
+    let mut with_organism = false;
+    let mut organism = string::new();
+    let scope = hnd.get_scope();
 
     for id in hnd.get_ids() {
         match id {
@@ -151,8 +167,68 @@ pub fn get_title(hnd: &CBioseq_Handle) -> Result<string, CException> {
         if matches!(mol_info.get_biomol(), CMolInfo::eBiomol_genomic | CMolInfo::eBiomol_other_genetic) {
             title = s_title_from_chromosome(source, mol_info);
         }
-    } else if title.is_empty() && source.is_some() && (is_nm || (is_nr && mol_info.is_some() && source.as_ref().is_some_and(|s| s.org.taxname.is_some()))) {
-        NCBI_THROW!(CObjMgrException, eNotImplemented, "GetTitle() of RefSeq RNAs without a title is not supported in this version, as it needs the features");
+    } else if title.is_empty()
+        && is_nm
+        && let Some(source) = &source
+    {
+        let (mut genes, mut cdregions) = (0, 0);
+        let (mut gene, mut cdregion) = (None, None);
+        let found = CFeat_CI::from_bioseq(hnd, &SAnnotSelector::default())?;
+        for it in &found {
+            match it.get_data() {
+                CSeqFeatData::e_Gene(_) => {
+                    genes += 1;
+                    gene = Some(it.get_mapped_feature());
+                }
+                CSeqFeatData::e_Cdregion(_) => {
+                    cdregions += 1;
+                    cdregion = Some(it.get_mapped_feature());
+                }
+                _ => {}
+            }
+        }
+        if genes == 1
+            && cdregions == 1
+            && let (Some(gene), Some(cdregion), Some(taxname)) = (gene, cdregion, &source.org.taxname)
+        {
+            title = STR!(taxname, " ");
+            let mut cds_label = string::new();
+            feature::get_label(&cdregion, &mut cds_label, Some(scope))?;
+            if taxname.eq_ignore_ascii_case(b"Drosophila melanogaster") {
+                s_fly_cg_p_to_r(&mut cds_label);
+            }
+            title.extend(NStr::replace(&cds_label, b"isoform ", b"transcript variant "));
+            title.extend(b" (");
+            feature::get_label(&gene, &mut title, Some(scope))?;
+            title.extend(b"), mRNA");
+        }
+    } else if title.is_empty()
+        && is_nr
+        && let Some(source) = &source
+        && let Some(taxname) = &source.org.taxname
+        && let Some(mol_info) = &mol_info
+        && let Some(entry) = hnd.get_tse_info().x_get_base_object()
+    {
+        let feats = CBaseInfo_Ref::new(hnd.get_tse_info(), entry).x_get_complete_feats()?;
+        if let Some(it) = feats.iter().find(|it| matches!(it.data, CSeqFeatData::e_Gene(_))) {
+            title = STR!(taxname, " ");
+            feature::get_label(it, &mut title, None)?;
+            title.extend(b", ");
+            title.extend_from_slice(match mol_info.get_biomol() {
+                CMolInfo::eBiomol_pre_RNA => b"precursorRNA",
+                CMolInfo::eBiomol_mRNA => b"mRNA",
+                CMolInfo::eBiomol_rRNA => b"rRNA",
+                CMolInfo::eBiomol_tRNA => b"tRNA",
+                CMolInfo::eBiomol_snRNA => b"snRNA",
+                CMolInfo::eBiomol_scRNA => b"scRNA",
+                CMolInfo::eBiomol_cRNA => b"cRNA",
+                CMolInfo::eBiomol_snoRNA => b"snoRNA",
+                CMolInfo::eBiomol_transcribed_RNA => b"miscRNA",
+                CMolInfo::eBiomol_ncRNA => b"ncRNA",
+                CMolInfo::eBiomol_tmRNA => b"tmRNA",
+                _ => b"" as &[u8],
+            });
+        }
     }
 
     while title.last().is_some_and(|c| b". ".contains(c)) {
@@ -187,11 +263,14 @@ pub fn get_title(hnd: &CBioseq_Handle) -> Result<string, CException> {
     }
 
     if title.is_empty() && hnd.is_protein() {
-        NCBI_THROW!(CObjMgrException, eNotImplemented, "GetTitle() of proteins without a title is not supported in this version, as it needs the features");
+        title = s_title_from_protein(hnd, scope, &mut organism)?;
+        if !title.is_empty() {
+            with_organism = true;
+        }
     }
 
     if title.is_empty() && !htg_tech && hnd.get_inst().repr == CSeq_inst::eRepr_seg {
-        NCBI_THROW!(CObjMgrException, eNotImplemented, "GetTitle() of segmented sequences without a title is not supported in this version, as it needs the features");
+        title = s_title_from_segment(hnd, scope)?;
     }
 
     if title.is_empty()
@@ -242,7 +321,16 @@ pub fn get_title(hnd: &CBioseq_Handle) -> Result<string, CException> {
             }
 
             if hnd.get_inst().repr == CSeq_inst::eRepr_delta {
-                NCBI_THROW!(CObjMgrException, eNotImplemented, "GetTitle() of unfinished HTGS records in pieces is not supported in this version");
+                let un = if tech == CMolInfo::eTech_htgs_1 { "un" } else { "" };
+                let mut pieces = 1;
+                let mut it = CSeqMap_CI::new(&hnd.get_seq_map()?, Some(scope), &SSeqMapSelector::with_flags(CSeqMap::fFindGap, 0), 0)?;
+                while it.is_valid() {
+                    pieces += 1;
+                    it.next(true)?;
+                }
+                if pieces != 1 {
+                    suffix.extend(STR!(", ", pieces.to_string(), " ", un, "ordered pieces"));
+                }
             }
         }
         CMolInfo::eTech_htgs_3 => {
@@ -289,7 +377,22 @@ pub fn get_title(hnd: &CBioseq_Handle) -> Result<string, CException> {
         _ => {}
     }
 
-    // fGetTitle_Organism is only set for proteins without a title.
+    if with_organism {
+        // fGetTitle_Organism is only set for proteins without a title.
+        if organism.is_empty() {
+            organism = match &source {
+                Some(source) => source.org.taxname.clone(),
+                None => match seqdesc_ci_first(hnd, CSeqdesc_E_Choice::e_Org, 0)? {
+                    Some(CSeqdesc::e_Org(org)) => org.taxname,
+                    _ => None,
+                },
+            }
+            .unwrap_or_default();
+        }
+        if !organism.is_empty() && find_str(&title, &organism, 0) == NPOS {
+            suffix.extend(STR!(" [", organism, "]"));
+        }
+    }
     Ok(STR!(prefix, title, suffix))
 }
 
@@ -496,4 +599,161 @@ fn s_title_from_chromosome(source: &CBioSource, mol_info: &CMolInfo) -> string {
         c.make_ascii_uppercase();
     }
     result
+}
+
+/// The name, and the location of the coding region
+fn s_get_protein_name(handle: &CBioseq_Handle, scope: &CScope) -> Result<(string, Option<CSeq_loc>), CException> {
+    let everywhere = CSeq_loc::e_Whole(handle.get_access_seq_id_handle()?);
+    let prot_feat = get_best_overlapping_feat(&everywhere, CSeqFeatData_E_Choice::e_Prot, eOverlap_Contained, scope)?;
+    let prot = prot_feat.as_ref().and_then(|x| if let CSeqFeatData::e_Prot(prot) = x.get_data() { Some(prot) } else { None });
+
+    let cds_loc = get_mapped_cds_for_product(handle)?.map(|cds_feat| cds_feat.get_original_feature().location.clone());
+
+    let gene_feat = match &cds_loc {
+        Some(cds_loc) => get_overlapping_gene(cds_loc, scope, eTransSplicing_Auto)?,
+        None => None,
+    };
+    let gene = gene_feat.as_ref().and_then(|x| if let CSeqFeatData::e_Gene(gene) = &x.data { Some(gene) } else { None });
+
+    let first = |x: &Option<Vec<string>>| x.as_ref().and_then(|x| x.first().cloned());
+    let not_empty = |x: &Option<string>| x.clone().filter(|x| !x.is_empty());
+    let name = if let Some(mut result) = prot.and_then(|prot| first(&prot.name)) {
+        // just the first
+        if result.eq_ignore_ascii_case(b"hypothetical protein")
+            && let Some(locus_tag) = gene.and_then(|gene| gene.locus_tag.as_ref())
+        {
+            result.extend(STR!(" ", locus_tag));
+        }
+        result
+    } else if let Some(desc) = prot.and_then(|prot| not_empty(&prot.desc)) {
+        desc
+    } else if let Some(activity) = prot.and_then(|prot| first(&prot.activity)) {
+        activity
+    } else if let Some(gene_name) = gene.and_then(|gene| not_empty(&gene.locus).or_else(|| first(&gene.syn)).or_else(|| not_empty(&gene.desc))).filter(|x| !x.is_empty()) {
+        STR!(gene_name, " gene product")
+    } else {
+        b"unnamed protein product".to_vec()
+    };
+    Ok((name, cds_loc))
+}
+
+fn s_title_from_protein(handle: &CBioseq_Handle, scope: &CScope, organism: &mut string) -> Result<string, CException> {
+    let (result, cds_loc) = s_get_protein_name(handle, scope)?;
+
+    // Find organism name (must be specifically associated with this Bioseq)
+    let mut org = match seqdesc_ci_first(handle, CSeqdesc_E_Choice::e_Source, 1)? {
+        Some(CSeqdesc::e_Source(source)) => Some(source.org),
+        _ => None,
+    };
+    if org.is_none()
+        && let Some(cds_loc) = &cds_loc
+        && let Some(it) = CFeat_CI::from_loc(scope, cds_loc, &SAnnotSelector::from_feat_type(CSeqFeatData_E_Choice::e_Biosrc))?.first()
+        && let CSeqFeatData::e_Biosrc(biosrc) = it.get_data()
+    {
+        org = Some(biosrc.org.clone());
+    }
+    if let Some(taxname) = org.and_then(|org| org.taxname) {
+        *organism = taxname;
+    }
+    Ok(result)
+}
+
+fn s_title_from_segment(handle: &CBioseq_Handle, scope: &CScope) -> Result<string, CException> {
+    let (mut organism, mut product, mut locus, mut strain, mut clone, mut isolate) = (string::new(), string::new(), string::new(), string::new(), string::new(), string::new());
+    let mut completeness = "complete";
+
+    if let Some(CSeqdesc::e_Source(src)) = seqdesc_ci_first(handle, CSeqdesc_E_Choice::e_Source, 0)? {
+        if let Some(taxname) = &src.org.taxname {
+            organism = taxname.clone();
+            for r#mod in src.org.orgname.iter().filter_map(|x| x.mod_.as_ref()).flatten() {
+                if r#mod.subtype == COrgMod::eSubtype_strain {
+                    if !organism.ends_with(&r#mod.subname) {
+                        strain = r#mod.subname.clone();
+                    }
+                    break;
+                } else if r#mod.subtype == COrgMod::eSubtype_isolate {
+                    isolate = r#mod.subname.clone();
+                    break;
+                }
+            }
+        }
+        for ssrc in src.subtype.iter().flatten() {
+            if ssrc.subtype == CSubSource::eSubtype_clone {
+                clone = s_describe_clones(&ssrc.name, false);
+            }
+        }
+    }
+    if organism.is_empty() {
+        organism = b"Unknown".to_vec();
+    }
+
+    let Some(CSeq_ext::e_Seg(seg)) = &handle.get_inst().ext else {
+        NCBI_THROW!(CObjMgrException, eInvalidHandle, "GetTitle(): the segments of a segmented sequence are not set")
+    };
+    let everywhere = CSeq_loc::e_Mix(CSeq_loc_mix(seg.0.clone()));
+    let found = CFeat_CI::from_loc(scope, &everywhere, &SAnnotSelector::from_feat_type(CSeqFeatData_E_Choice::e_Cdregion))?;
+    let cds_found = !found.is_empty();
+    // the first with a product
+    if let Some(it) = found.iter().find(|it| it.is_set_product()) {
+        if it.is_set_partial() {
+            completeness = "partial";
+        }
+        if let Some(prot_feat) = get_best_overlapping_feat(it.get_product()?, CSeqFeatData_E_Choice::e_Prot, eOverlap_Interval, scope)?
+            && let CSeqFeatData::e_Prot(prot) = prot_feat.get_data()
+            && let Some(name) = prot.name.as_ref().and_then(|x| x.first())
+        {
+            product = name.clone();
+        }
+        if let Some(gene_feat) = get_overlapping_gene(it.get_location(), scope, eTransSplicing_Auto)?
+            && let CSeqFeatData::e_Gene(gene) = &gene_feat.data
+            && let Some(name) = gene.locus.as_ref().or_else(|| gene.syn.as_ref().and_then(|x| x.first()))
+        {
+            locus = name.clone();
+        }
+    }
+
+    let mut result = organism;
+    if !cds_found {
+        if !strain.is_empty() {
+            result.extend(STR!(" strain ", strain));
+        } else if !clone.is_empty() && find_str(&clone, b" clone ", 0) != NPOS {
+            result.extend(&clone);
+        } else if !isolate.is_empty() {
+            result.extend(STR!(" isolate ", isolate));
+        }
+    }
+    if !product.is_empty() {
+        result.extend(STR!(" ", product));
+    }
+    if !locus.is_empty() {
+        result.extend(STR!(" (", locus, ")"));
+    }
+    if !product.is_empty() || !locus.is_empty() {
+        result.extend(STR!(" gene, ", completeness, " cds"));
+    }
+    Ok(NStr::truncate_spaces(&result).to_vec())
+}
+
+fn s_fly_cg_p_to_r(s: &mut string) {
+    let mut pos = 0;
+    let len = s.len();
+    // past the end there is a NUL, which strchr finds, too
+    let at = |s: &string, i: usize| s.get(i).copied().unwrap_or(0);
+    loop {
+        pos = find_str(s, b"CG", pos);
+        if pos == NPOS {
+            break;
+        }
+        if pos > 0 && !isspace(s[pos - 1]) {
+            pos += 2;
+            continue;
+        }
+        pos += 2;
+        while pos + 3 < len && s[pos].is_ascii_digit() {
+            pos += 1;
+        }
+        if at(s, pos) == b'-' && at(s, pos + 1) == b'P' && at(s, pos + 2).is_ascii_alphabetic() && (pos + 3 == len || b" ,;\0".contains(&at(s, pos + 3))) {
+            s[pos + 1] = b'R';
+        }
+    }
 }
