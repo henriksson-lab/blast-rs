@@ -41,7 +41,7 @@ pub struct BlastHSPCollectorData {
 /// Perform pre-run stage-specific initialization
 /// @param data The internal data structure [in][out]
 /// @param results The HSP results to operate on  [in]
-pub unsafe extern "C" fn s_blast_hsp_collector_init(data: *mut c_void, hsp_results: *mut c_void) -> i32 {
+pub unsafe extern "C-unwind" fn s_blast_hsp_collector_init(data: *mut c_void, hsp_results: *mut c_void) -> i32 {
     let col_data: *mut BlastHSPCollectorData = data.cast();
     let results: *mut BlastHSPResults = hsp_results.cast();
     /* grab the results as destination to store collected hsps */
@@ -52,7 +52,7 @@ pub unsafe extern "C" fn s_blast_hsp_collector_init(data: *mut c_void, hsp_resul
 /// Perform post-run clean-ups
 /// @param data The buffered data structure [in]
 /// @param results The HSP results to propagate [in][out]
-pub unsafe extern "C" fn s_blast_hsp_collector_final(data: *mut c_void, _results: *mut c_void) -> i32 {
+pub unsafe extern "C-unwind" fn s_blast_hsp_collector_final(data: *mut c_void, _results: *mut c_void) -> i32 {
     let col_data: *mut BlastHSPCollectorData = data.cast();
     /* results already stored during run, no action needed */
     (*col_data).results = null_mut();
@@ -63,7 +63,7 @@ pub unsafe extern "C" fn s_blast_hsp_collector_final(data: *mut c_void, _results
 /// ownership of the HSP list and sets the dereferenced pointer to NULL.
 /// @param data To store results to [in][out]
 /// @param hsp_list Pointer to the HSP list to save in the collector. [in]
-pub unsafe extern "C" fn s_blast_hsp_collector_run(data: *mut c_void, hsp_list: *mut BlastHSPList) -> i32 {
+pub unsafe extern "C-unwind" fn s_blast_hsp_collector_run(data: *mut c_void, hsp_list: *mut BlastHSPList) -> i32 {
     let col_data: *mut BlastHSPCollectorData = data.cast();
     let results: *mut BlastHSPResults = (*col_data).results;
     let params: *mut BlastHSPCollectorParams = (*col_data).params;
@@ -185,7 +185,7 @@ pub unsafe extern "C" fn s_score_compare_hsp_with_context(h1: *const c_void, h2:
 /// ownership of the HSP list and sets the dereferenced pointer to NULL.
 /// @param data To store results to [in][out]
 /// @param hsp_list Pointer to the HSP list to save in the collector. [in]
-pub unsafe extern "C" fn s_blast_hsp_collector_run_rps(
+pub unsafe extern "C-unwind" fn s_blast_hsp_collector_run_rps(
     data: *mut c_void,
     hsplist_in: *mut BlastHSPList,
 ) -> i32 {
@@ -271,7 +271,7 @@ pub unsafe extern "C" fn s_blast_hsp_collector_run_rps(
 /// Free the writer
 /// @param writer The writer to free [in]
 /// @return NULL.
-pub unsafe extern "C" fn s_blast_hsp_collector_free(mut writer: *mut BlastHSPWriter) -> *mut BlastHSPWriter {
+pub unsafe extern "C-unwind" fn s_blast_hsp_collector_free(mut writer: *mut BlastHSPWriter) -> *mut BlastHSPWriter {
     let data: *mut BlastHSPCollectorData = (*writer).data.cast();
     sfree!((*data).params);
     sfree!((*writer).data);
@@ -283,7 +283,7 @@ pub unsafe extern "C" fn s_blast_hsp_collector_free(mut writer: *mut BlastHSPWri
 /// @param params Pointer to the hit paramters [in]
 /// @param query_info BlastQueryInfo (not used) [in]
 /// @return writer
-pub unsafe extern "C" fn s_blast_hsp_collector_new(
+pub unsafe extern "C-unwind" fn s_blast_hsp_collector_new(
     params: *mut c_void,
     _query_info: *mut BlastQueryInfo,
     _sequence: *mut BLAST_SequenceBlk,
@@ -314,7 +314,7 @@ pub unsafe extern "C" fn s_blast_hsp_collector_new(
 }
 
 /// The following are exported functions to be used by APP
-pub unsafe extern "C" fn blast_hsp_collector_params_new(
+pub unsafe extern "C-unwind" fn blast_hsp_collector_params_new(
     hit_options: *const BlastHitSavingOptions,
     composition_based_stats: i32,
     gapped_calculation: Boolean,
@@ -337,7 +337,7 @@ pub unsafe extern "C" fn blast_hsp_collector_params_new(
 /// Deallocates the BlastHSPCollectorParams structure passed in
 /// @param opts structure to deallocate [in]
 /// @return NULL
-pub unsafe extern "C" fn blast_hsp_collector_params_free(
+pub unsafe extern "C-unwind" fn blast_hsp_collector_params_free(
     mut opts: *mut BlastHSPCollectorParams,
 ) -> *mut BlastHSPCollectorParams {
     if opts.is_null() {
@@ -350,7 +350,7 @@ pub unsafe extern "C" fn blast_hsp_collector_params_free(
 /// WriterInfo to create a default writer: the collecter
 /// @param params The collector parameters.
 /// @return pointer to WriterInfo
-pub unsafe extern "C" fn blast_hsp_collector_info_new(
+pub unsafe extern "C-unwind" fn blast_hsp_collector_info_new(
     params: *mut BlastHSPCollectorParams,
 ) -> *mut BlastHSPWriterInfo {
     let writer_info: *mut BlastHSPWriterInfo = malloc(size_of::<BlastHSPWriterInfo>()).cast();

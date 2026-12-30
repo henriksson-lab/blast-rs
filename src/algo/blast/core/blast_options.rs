@@ -692,7 +692,7 @@ pub const kDustWindow: i32 = 64;
 
 pub const kDustLinker: i32 = 1;
 
-pub unsafe extern "C" fn s_dust_options_free(mut dust_options: *mut SDustOptions) -> *mut SDustOptions {
+pub unsafe extern "C-unwind" fn s_dust_options_free(mut dust_options: *mut SDustOptions) -> *mut SDustOptions {
     if !dust_options.is_null() {
         sfree!(dust_options);
     }
@@ -702,7 +702,7 @@ pub unsafe extern "C" fn s_dust_options_free(mut dust_options: *mut SDustOptions
 /// Allocates memory for SDustOptions, fills in defaults.
 /// @param dust_options options that are being returned [in|out]
 /// @return zero on sucess
-pub unsafe extern "C" fn s_dust_options_new(dust_options: *mut *mut SDustOptions) -> i16 {
+pub unsafe extern "C-unwind" fn s_dust_options_new(dust_options: *mut *mut SDustOptions) -> i16 {
     if dust_options.is_null() {
         return 1;
     }
@@ -715,7 +715,7 @@ pub unsafe extern "C" fn s_dust_options_new(dust_options: *mut *mut SDustOptions
     0
 }
 
-pub unsafe extern "C" fn s_seg_options_free(mut seg_options: *mut SSegOptions) -> *mut SSegOptions {
+pub unsafe extern "C-unwind" fn s_seg_options_free(mut seg_options: *mut SSegOptions) -> *mut SSegOptions {
     if !seg_options.is_null() {
         sfree!(seg_options);
     }
@@ -725,7 +725,7 @@ pub unsafe extern "C" fn s_seg_options_free(mut seg_options: *mut SSegOptions) -
 /// Allocates memory for SSegOptions, fills in defaults. [in|out]
 /// @param seg_options options that are being returned [in|out]
 /// @return zero on sucess
-pub unsafe extern "C" fn s_seg_options_new(seg_options: *mut *mut SSegOptions) -> i16 {
+pub unsafe extern "C-unwind" fn s_seg_options_new(seg_options: *mut *mut SSegOptions) -> i16 {
     if seg_options.is_null() {
         return 1;
     }
@@ -741,7 +741,7 @@ pub unsafe extern "C" fn s_seg_options_new(seg_options: *mut *mut SSegOptions) -
 /// Allocates memory for SWindowMaskerOptions, fills in defaults.
 /// @param winmask_options options that are being returned [in|out]
 /// @return zero on sucess
-pub unsafe extern "C" fn s_window_masker_options_new(winmask_options: *mut *mut SWindowMaskerOptions) -> i16 {
+pub unsafe extern "C-unwind" fn s_window_masker_options_new(winmask_options: *mut *mut SWindowMaskerOptions) -> i16 {
     if !winmask_options.is_null() {
         *winmask_options = calloc(1, size_of::<SWindowMaskerOptions>()).cast();
         if (*winmask_options).is_null() {
@@ -758,7 +758,7 @@ pub unsafe extern "C" fn s_window_masker_options_new(winmask_options: *mut *mut 
 /// Frees SWindowMaskerOptions.
 /// @param winmask_options object to free [in]
 /// @return NULL pointer
-pub unsafe extern "C" fn s_window_masker_options_free(
+pub unsafe extern "C-unwind" fn s_window_masker_options_free(
     mut winmask_options: *mut SWindowMaskerOptions,
 ) -> *mut SWindowMaskerOptions {
     if !winmask_options.is_null() {
@@ -770,7 +770,7 @@ pub unsafe extern "C" fn s_window_masker_options_free(
     null_mut()
 }
 
-pub unsafe extern "C" fn s_repeat_filter_options_free(
+pub unsafe extern "C-unwind" fn s_repeat_filter_options_free(
     mut repeat_options: *mut SRepeatFilterOptions,
 ) -> *mut SRepeatFilterOptions {
     if !repeat_options.is_null() {
@@ -783,7 +783,7 @@ pub unsafe extern "C" fn s_repeat_filter_options_free(
 /// Allocates memory for SRepeatFilterOptions, fills in defaults.
 /// @param repeat_options options that are being returned [in|out]
 /// @return zero on sucess
-pub unsafe extern "C" fn s_repeat_filter_options_new(repeat_options: *mut *mut SRepeatFilterOptions) -> i16 {
+pub unsafe extern "C-unwind" fn s_repeat_filter_options_new(repeat_options: *mut *mut SRepeatFilterOptions) -> i16 {
     if repeat_options.is_null() {
         return 1;
     }
@@ -802,7 +802,7 @@ pub unsafe extern "C" fn s_repeat_filter_options_new(repeat_options: *mut *mut S
 /// @param repeat_options already allocated options constaining field to be reset [in|out]
 /// @param dbname name of the database(s) [in]
 /// @return zero on sucess
-pub unsafe extern "C" fn s_repeat_filter_options_reset_db(
+pub unsafe extern "C-unwind" fn s_repeat_filter_options_reset_db(
     repeat_options: *mut *mut SRepeatFilterOptions,
     db: *const c_char,
 ) -> i16 {
@@ -826,7 +826,7 @@ pub unsafe extern "C" fn s_repeat_filter_options_reset_db(
 /// @param winmask_options options block constaining field to be reset [in|out]
 /// @param dbname name of the database(s) [in]
 /// @return zero on sucess
-pub unsafe extern "C" fn s_window_masker_options_reset_db(
+pub unsafe extern "C-unwind" fn s_window_masker_options_reset_db(
     winmask_options: *mut *mut SWindowMaskerOptions,
     db: *const c_char,
 ) -> i16 {
@@ -849,7 +849,7 @@ pub unsafe extern "C" fn s_window_masker_options_reset_db(
     status
 }
 
-pub unsafe extern "C" fn s_read_quality_options_free(
+pub unsafe extern "C-unwind" fn s_read_quality_options_free(
     read_quality_options: *mut SReadQualityOptions,
 ) -> *mut SReadQualityOptions {
     if !read_quality_options.is_null() {
@@ -862,7 +862,7 @@ pub unsafe extern "C" fn s_read_quality_options_free(
 /// Allocates memory for SReadQualityOptions, fills in defaults.
 /// @param read_quality_ptions options that are being returned [in|out]
 /// @return zero on sucess
-pub unsafe extern "C" fn s_read_quality_options_new(
+pub unsafe extern "C-unwind" fn s_read_quality_options_new(
     read_quality_options: *mut *mut SReadQualityOptions,
 ) -> i16 {
     if read_quality_options.is_null() {
@@ -880,7 +880,7 @@ pub unsafe extern "C" fn s_read_quality_options_new(
     0
 }
 
-pub unsafe extern "C" fn s_blast_filter_options_free(
+pub unsafe extern "C-unwind" fn s_blast_filter_options_free(
     mut filter_options: *mut SBlastFilterOptions,
 ) -> *mut SBlastFilterOptions {
     if !filter_options.is_null() {
@@ -902,7 +902,7 @@ pub unsafe extern "C" fn s_blast_filter_options_free(
 /// @param filter_options options that are being returned [in|out]
 /// @param type specify either dust or seg (now) with EFilterOptions [in]
 /// @return zero on sucess
-pub unsafe extern "C" fn s_blast_filter_options_new(
+pub unsafe extern "C-unwind" fn s_blast_filter_options_new(
     filter_options: *mut *mut SBlastFilterOptions,
     type_: EFilterOptions,
 ) -> i16 {
@@ -932,7 +932,7 @@ pub unsafe extern "C" fn s_blast_filter_options_new(
 /// @param opt1 first set to be merged [in]
 /// @param opt2 second set to be merged [in]
 /// @return the merged options.
-pub unsafe extern "C" fn s_merge_dust_options(
+pub unsafe extern "C-unwind" fn s_merge_dust_options(
     opt1: *const SDustOptions,
     opt2: *const SDustOptions,
 ) -> *mut SDustOptions {
@@ -966,7 +966,7 @@ pub unsafe extern "C" fn s_merge_dust_options(
 /// @param opt1 first set to be merged [in]
 /// @param opt2 second set to be merged [in]
 /// @return the merged options.
-pub unsafe extern "C" fn s_merge_seg_options(
+pub unsafe extern "C-unwind" fn s_merge_seg_options(
     opt1: *const SSegOptions,
     opt2: *const SSegOptions,
 ) -> *mut SSegOptions {
@@ -999,7 +999,7 @@ pub unsafe extern "C" fn s_merge_seg_options(
 /// @param opt1 first set to be merged [in]
 /// @param opt2 second set to be merged [in]
 /// @return the merged options.
-pub unsafe extern "C" fn s_merge_repeat_options(
+pub unsafe extern "C-unwind" fn s_merge_repeat_options(
     opt1: *const SRepeatFilterOptions,
     opt2: *const SRepeatFilterOptions,
 ) -> *mut SRepeatFilterOptions {
@@ -1027,7 +1027,7 @@ pub unsafe extern "C" fn s_merge_repeat_options(
 /// @param opt1 first set to be merged [in]
 /// @param opt2 second set to be merged [in]
 /// @return the merged options.
-pub unsafe extern "C" fn s_merge_window_masker_options(
+pub unsafe extern "C-unwind" fn s_merge_window_masker_options(
     opt1: *const SWindowMaskerOptions,
     opt2: *const SWindowMaskerOptions,
 ) -> *mut SWindowMaskerOptions {
@@ -1069,7 +1069,7 @@ pub unsafe extern "C" fn s_merge_window_masker_options(
 /// @param opt1 first set of options [in]
 /// @param opt2 second set of options [in]
 /// @return zero on success.
-pub unsafe extern "C" fn s_blast_filter_options_merge(
+pub unsafe extern "C-unwind" fn s_blast_filter_options_merge(
     combined: *mut *mut SBlastFilterOptions,
     opt1: *const SBlastFilterOptions,
     opt2: *const SBlastFilterOptions,
@@ -1118,7 +1118,7 @@ pub unsafe extern "C" fn s_blast_filter_options_merge(
 /// @param filter_options the object to be queried [in]
 /// @return TRUE if no filtering is required or argument is NULL, FALSE
 /// otherwise
-pub unsafe extern "C" fn s_blast_filter_options_no_filtering(
+pub unsafe extern "C-unwind" fn s_blast_filter_options_no_filtering(
     filter_options: *const SBlastFilterOptions,
 ) -> Boolean {
     if filter_options.is_null() {
@@ -1134,7 +1134,7 @@ pub unsafe extern "C" fn s_blast_filter_options_no_filtering(
 /// Queries whether masking should be done only for the lookup table or for the entire search.
 /// @param filter_options the object to be queried [in]
 /// @return TRUE or FALSE, FALSE if filter_options is NULL.
-pub unsafe extern "C" fn s_blast_filter_options_mask_at_hash(
+pub unsafe extern "C-unwind" fn s_blast_filter_options_mask_at_hash(
     filter_options: *const SBlastFilterOptions,
 ) -> Boolean {
     if filter_options.is_null() {
@@ -1150,7 +1150,7 @@ pub unsafe extern "C" fn s_blast_filter_options_mask_at_hash(
 /// @param filter_options options to add to [in]
 /// @param blast_message error or warning (optional) [out]
 /// @return zero on success
-pub unsafe extern "C" fn s_blast_filter_options_validate(
+pub unsafe extern "C-unwind" fn s_blast_filter_options_validate(
     program_number: EBlastProgramType,
     filter_options: *const SBlastFilterOptions,
     blast_message: *mut *mut Blast_Message,
@@ -1226,7 +1226,7 @@ pub unsafe extern "C" fn s_blast_filter_options_validate(
     status
 }
 
-pub unsafe extern "C" fn blast_query_set_up_options_free(
+pub unsafe extern "C-unwind" fn blast_query_set_up_options_free(
     mut options: *mut QuerySetUpOptions,
 ) -> *mut QuerySetUpOptions {
     if !options.is_null() {
@@ -1239,7 +1239,7 @@ pub unsafe extern "C" fn blast_query_set_up_options_free(
 
 /// Allocate memory for QuerySetUpOptions and fill with default values.
 /// @param options The options that have are being returned [out]
-pub unsafe extern "C" fn blast_query_set_up_options_new(options: *mut *mut QuerySetUpOptions) -> i16 {
+pub unsafe extern "C-unwind" fn blast_query_set_up_options_new(options: *mut *mut QuerySetUpOptions) -> i16 {
     let mut status: i16 = 0;
 
     if options.is_null() {
@@ -1265,7 +1265,7 @@ pub unsafe extern "C" fn blast_query_set_up_options_new(options: *mut *mut Query
 /// @param program Program number (blastn, blastp, etc.) [in]
 /// @param filter_string Parsable string of filtering options [in]
 /// @param strand_option which strand to search [in]
-pub unsafe extern "C" fn blast_fill_query_set_up_options(
+pub unsafe extern "C-unwind" fn blast_fill_query_set_up_options(
     options: *mut QuerySetUpOptions,
     program: EBlastProgramType,
     filter_string: *const c_char,
@@ -1305,7 +1305,7 @@ pub unsafe extern "C" fn blast_fill_query_set_up_options(
 
 /// Deallocate memory for BlastInitialWordOptions.
 /// @param options Structure to free [in]
-pub unsafe extern "C" fn blast_initial_word_options_free(
+pub unsafe extern "C-unwind" fn blast_initial_word_options_free(
     mut options: *mut BlastInitialWordOptions,
 ) -> *mut BlastInitialWordOptions {
     sfree!(options);
@@ -1316,7 +1316,7 @@ pub unsafe extern "C" fn blast_initial_word_options_free(
 /// Allocate memory for BlastInitialWordOptions and fill with default values.
 /// @param program Program number (blastn, blastp, etc.) [in]
 /// @param options The options that have are being returned [out]
-pub unsafe extern "C" fn blast_initial_word_options_new(
+pub unsafe extern "C-unwind" fn blast_initial_word_options_new(
     program: EBlastProgramType,
     options: *mut *mut BlastInitialWordOptions,
 ) -> i16 {
@@ -1349,7 +1349,7 @@ pub unsafe extern "C" fn blast_initial_word_options_new(
 /// @param options Initial word options [in]
 /// @param blast_msg Describes any validation problems found [out]
 /// @return Validation status
-pub unsafe extern "C" fn blast_initial_word_options_validate(
+pub unsafe extern "C-unwind" fn blast_initial_word_options_validate(
     program_number: EBlastProgramType,
     options: *const BlastInitialWordOptions,
     blast_msg: *mut *mut Blast_Message,
@@ -1391,7 +1391,7 @@ pub unsafe extern "C" fn blast_initial_word_options_validate(
 /// @param window_size Size of a largest window between 2 words for the two-hit
 ///                    version [in]
 /// @param xdrop_ungapped The value of the X-dropoff for ungapped extensions [in]
-pub unsafe extern "C" fn blast_fill_initial_word_options(
+pub unsafe extern "C-unwind" fn blast_fill_initial_word_options(
     options: *mut BlastInitialWordOptions,
     _program: EBlastProgramType,
     window_size: i32,
@@ -1413,7 +1413,7 @@ pub unsafe extern "C" fn blast_fill_initial_word_options(
 
 /// Deallocate memory for BlastExtensionOptions.
 /// @param options Structure to free [in]
-pub unsafe extern "C" fn blast_extension_options_free(
+pub unsafe extern "C-unwind" fn blast_extension_options_free(
     mut options: *mut BlastExtensionOptions,
 ) -> *mut BlastExtensionOptions {
     sfree!(options);
@@ -1425,7 +1425,7 @@ pub unsafe extern "C" fn blast_extension_options_free(
 /// @param program Program number (blastn, blastp, etc.) [in]
 /// @param options The options that are being returned [out]
 /// @param gapped The search is gapped [in]
-pub unsafe extern "C" fn blast_extension_options_new(
+pub unsafe extern "C-unwind" fn blast_extension_options_new(
     program: EBlastProgramType,
     options: *mut *mut BlastExtensionOptions,
     gapped: Boolean,
@@ -1475,7 +1475,7 @@ pub unsafe extern "C" fn blast_extension_options_new(
 ///                        extensions with traceback [in]
 /// @todo the greedy parameter to this function is tied to the blast_driver's
 /// command line argument for greedy... couldn't this be EBlastPrelimGapExt?
-pub unsafe extern "C" fn blast_fill_extension_options(
+pub unsafe extern "C-unwind" fn blast_fill_extension_options(
     options: *mut BlastExtensionOptions,
     program: EBlastProgramType,
     greedy: i32,
@@ -1522,7 +1522,7 @@ pub unsafe extern "C" fn blast_fill_extension_options(
 /// @param program_number Type of BLAST program [in]
 /// @param options Options to be validated [in]
 /// @param blast_msg Describes any validation problems found [out]
-pub unsafe extern "C" fn blast_extension_options_validate(
+pub unsafe extern "C-unwind" fn blast_extension_options_validate(
     program_number: EBlastProgramType,
     options: *const BlastExtensionOptions,
     blast_msg: *mut *mut Blast_Message,
@@ -1561,7 +1561,7 @@ pub unsafe extern "C" fn blast_extension_options_validate(
     0
 }
 
-pub unsafe extern "C" fn blast_scoring_options_free(
+pub unsafe extern "C-unwind" fn blast_scoring_options_free(
     mut options: *mut BlastScoringOptions,
 ) -> *mut BlastScoringOptions {
     if options.is_null() {
@@ -1578,7 +1578,7 @@ pub unsafe extern "C" fn blast_scoring_options_free(
 /// Allocate memory for BlastScoringOptions and fill with default values.
 /// @param program Program number (blastn, blastp, etc.) [in]
 /// @param options The options that are being returned [out]
-pub unsafe extern "C" fn blast_scoring_options_new(
+pub unsafe extern "C-unwind" fn blast_scoring_options_new(
     program_number: EBlastProgramType,
     options: *mut *mut BlastScoringOptions,
 ) -> i16 {
@@ -1626,7 +1626,7 @@ pub unsafe extern "C" fn blast_scoring_options_new(
 /// @param matrix Name of the BLAST matrix (all except blastn) [in]
 /// @param gap_open Extra cost for opening a gap [in]
 /// @param gap_extend Cost of a gap [in]
-pub unsafe extern "C" fn blast_fill_scoring_options(
+pub unsafe extern "C-unwind" fn blast_fill_scoring_options(
     options: *mut BlastScoringOptions,
     program_number: EBlastProgramType,
     greedy_extension: Boolean,
@@ -1682,7 +1682,7 @@ pub unsafe extern "C" fn blast_fill_scoring_options(
 /// @param program_number Type of BLAST program [in]
 /// @param options Options to be validated [in]
 /// @param blast_msg Describes any validation problems found [out]
-pub unsafe extern "C" fn blast_scoring_options_validate(
+pub unsafe extern "C-unwind" fn blast_scoring_options_validate(
     program_number: EBlastProgramType,
     options: *const BlastScoringOptions,
     blast_msg: *mut *mut Blast_Message,
@@ -1795,7 +1795,7 @@ pub unsafe extern "C" fn blast_scoring_options_validate(
 /// Produces copy of "old" options, with new memory allocated.
 /// @param new_opt Contains copied BlastScoringOptions upon return [out]
 /// @param old_opt BlastScoringOptions to be copied [in]
-pub unsafe extern "C" fn blast_scoring_options_dup(
+pub unsafe extern "C-unwind" fn blast_scoring_options_dup(
     new_opt: *mut *mut BlastScoringOptions,
     old_opt: *const BlastScoringOptions,
 ) -> i16 {
@@ -1823,7 +1823,7 @@ pub unsafe extern "C" fn blast_scoring_options_dup(
 /// @param opts Options structure to update. [in] [out]
 /// @param matrix_name New matrix name. If NULL, old matrix name is left
 ///                    as is. [in]
-pub unsafe extern "C" fn blast_scoring_options_set_matrix(
+pub unsafe extern "C-unwind" fn blast_scoring_options_set_matrix(
     opts: *mut BlastScoringOptions,
     matrix_name: *const c_char,
 ) -> i16 {
@@ -1844,7 +1844,7 @@ pub unsafe extern "C" fn blast_scoring_options_set_matrix(
 
 /// Deallocate memory for BlastEffectiveLengthsOptions*.
 /// @param options Structure to free [in]
-pub unsafe extern "C" fn blast_effective_lengths_options_free(
+pub unsafe extern "C-unwind" fn blast_effective_lengths_options_free(
     mut options: *mut BlastEffectiveLengthsOptions,
 ) -> *mut BlastEffectiveLengthsOptions {
     if options.is_null() {
@@ -1859,7 +1859,7 @@ pub unsafe extern "C" fn blast_effective_lengths_options_free(
 /// Allocate memory for BlastEffectiveLengthsOptions* and fill with
 /// default values.
 /// @param options The options that are being returned [out]
-pub unsafe extern "C" fn blast_effective_lengths_options_new(
+pub unsafe extern "C-unwind" fn blast_effective_lengths_options_new(
     options: *mut *mut BlastEffectiveLengthsOptions,
 ) -> i16 {
     if options.is_null() {
@@ -1878,7 +1878,7 @@ pub unsafe extern "C" fn blast_effective_lengths_options_new(
 /// Return true if the search spaces is set for any of the queries in the
 /// search
 /// @param options The options to examine [in]
-pub unsafe extern "C" fn blast_effective_lengths_options_is_search_space_set(
+pub unsafe extern "C-unwind" fn blast_effective_lengths_options_is_search_space_set(
     options: *const BlastEffectiveLengthsOptions,
 ) -> Boolean {
     let mut i: i32;
@@ -1906,7 +1906,7 @@ pub unsafe extern "C" fn blast_effective_lengths_options_is_search_space_set(
 ///                   If array has multiple elements, the number must match
 ///                   the number of contexts in the search [in]
 /// @param num_searchsp The number of elements in searchsp_eff [in]
-pub unsafe extern "C" fn blast_fill_effective_lengths_options(
+pub unsafe extern "C-unwind" fn blast_fill_effective_lengths_options(
     options: *mut BlastEffectiveLengthsOptions,
     dbseq_num: i32,
     db_length: i64,
@@ -1941,7 +1941,7 @@ pub unsafe extern "C" fn blast_fill_effective_lengths_options(
 
 /// Deallocates memory for LookupTableOptions*.
 /// @param options Structure to free [in]
-pub unsafe extern "C" fn lookup_table_options_free(
+pub unsafe extern "C-unwind" fn lookup_table_options_free(
     mut options: *mut LookupTableOptions,
 ) -> *mut LookupTableOptions {
     if options.is_null() {
@@ -1957,7 +1957,7 @@ pub unsafe extern "C" fn lookup_table_options_free(
 /// Allocate memory for lookup table options and fill with default values.
 /// @param program Program number (blastn, blastp, etc.) [in]
 /// @param options The options that are being returned [out]
-pub unsafe extern "C" fn lookup_table_options_new(
+pub unsafe extern "C-unwind" fn lookup_table_options_new(
     program_number: EBlastProgramType,
     options: *mut *mut LookupTableOptions,
 ) -> i16 {
@@ -2034,7 +2034,7 @@ pub unsafe extern "C" fn lookup_table_options_new(
 /// the engine scales up alignment scores a fractional
 /// threshold will be rounded down) [in]
 /// @param word_size Number of matched residues in an initial word [in]
-pub unsafe extern "C" fn blast_fill_lookup_table_options(
+pub unsafe extern "C-unwind" fn blast_fill_lookup_table_options(
     options: *mut LookupTableOptions,
     program_number: EBlastProgramType,
     is_megablast: Boolean,
@@ -2095,7 +2095,7 @@ pub unsafe extern "C" fn blast_fill_lookup_table_options(
 /// @param matrixName matrix, e.g., BLOSUM62 [in]
 /// @param threshold returns suggested value [in|out]
 /// @return zero on success
-pub unsafe extern "C" fn blast_get_suggested_threshold(
+pub unsafe extern "C-unwind" fn blast_get_suggested_threshold(
     program_number: EBlastProgramType,
     matrix_name: *const c_char,
     threshold: *mut f64,
@@ -2144,7 +2144,7 @@ pub unsafe extern "C" fn blast_get_suggested_threshold(
 /// @param matrixName matrix, e.g., BLOSUM62 [in]
 /// @param window_size returns suggested value [in|out]
 /// @return zero on success
-pub unsafe extern "C" fn blast_get_suggested_window_size(
+pub unsafe extern "C-unwind" fn blast_get_suggested_window_size(
     program_number: EBlastProgramType,
     matrix_name: *const c_char,
     window_size: *mut i32,
@@ -2184,7 +2184,7 @@ pub unsafe extern "C" fn blast_get_suggested_window_size(
 /// @param template_type Discontiguous template type [in]
 /// @param blast_msg Used for storing error messages [in][out]
 /// @return TRUE if options combination valid.
-pub unsafe extern "C" fn s_disc_word_options_validate(
+pub unsafe extern "C-unwind" fn s_disc_word_options_validate(
     word_size: i32,
     template_length: u8,
     template_type: u8,
@@ -2233,7 +2233,7 @@ pub unsafe extern "C" fn s_disc_word_options_validate(
 /// @param program_number BLAST program [in]
 /// @param options The options that have are being returned [in]
 /// @param blast_msg Describes any validation problems found [out]
-pub unsafe extern "C" fn lookup_table_options_validate(
+pub unsafe extern "C-unwind" fn lookup_table_options_validate(
     program_number: EBlastProgramType,
     options: *const LookupTableOptions,
     blast_msg: *mut *mut Blast_Message,
@@ -2432,7 +2432,7 @@ pub unsafe extern "C" fn lookup_table_options_validate(
 
 /// Deallocate memory for BlastHitSavingOptions.
 /// @param options Structure to free [in]
-pub unsafe extern "C" fn blast_hit_saving_options_free(
+pub unsafe extern "C-unwind" fn blast_hit_saving_options_free(
     mut options: *mut BlastHitSavingOptions,
 ) -> *mut BlastHitSavingOptions {
     if !options.is_null() {
@@ -2446,7 +2446,7 @@ pub unsafe extern "C" fn blast_hit_saving_options_free(
 /// @param program Program number (blastn, blastp, etc.) [in]
 /// @param options The options that are being returned [out]
 /// @param gapped_calculation is this search gapped? [in]
-pub unsafe extern "C" fn blast_hit_saving_options_new(
+pub unsafe extern "C-unwind" fn blast_hit_saving_options_new(
     program_number: EBlastProgramType,
     options: *mut *mut BlastHitSavingOptions,
     gapped_calculation: Boolean,
@@ -2497,7 +2497,7 @@ pub unsafe extern "C" fn blast_hit_saving_options_new(
 ///                       many diagonals from a higher-scoring HSP. If zero,
 ///                       delete HSPs whose query and subject ranges are
 ///                       enveloped by those of a higher-scoring HSP [in]
-pub unsafe extern "C" fn blast_fill_hit_saving_options(
+pub unsafe extern "C-unwind" fn blast_fill_hit_saving_options(
     options: *mut BlastHitSavingOptions,
     evalue: f64,
     hitlist_size: i32,
@@ -2529,7 +2529,7 @@ pub unsafe extern "C" fn blast_fill_hit_saving_options(
 /// @param program_number BLAST program [in]
 /// @param options The options that have are being returned [in]
 /// @param blast_msg Describes any validation problems found [out]
-pub unsafe extern "C" fn blast_hit_saving_options_validate(
+pub unsafe extern "C-unwind" fn blast_hit_saving_options_validate(
     program_number: EBlastProgramType,
     options: *const BlastHitSavingOptions,
     blast_msg: *mut *mut Blast_Message,
@@ -2602,7 +2602,7 @@ pub unsafe extern "C" fn blast_hit_saving_options_validate(
 /// @param psi_options pointer to pointer where structure will be allocated [in]
 /// @return 1 in case of memory allocation failure or if psi_options is NULL, 0
 /// in case of success
-pub unsafe extern "C" fn psi_blast_options_new(psi_options: *mut *mut PSIBlastOptions) -> i16 {
+pub unsafe extern "C-unwind" fn psi_blast_options_new(psi_options: *mut *mut PSIBlastOptions) -> i16 {
     let mut options: *mut PSIBlastOptions = null_mut();
 
     if psi_options.is_null() {
@@ -2630,7 +2630,7 @@ pub unsafe extern "C" fn psi_blast_options_new(psi_options: *mut *mut PSIBlastOp
 /// @param psi_options structure to validate [in]
 /// @param blast_msg Describes any validation problems found [out]
 /// @return 0 on success 1 on failure
-pub unsafe extern "C" fn psi_blast_options_validate(
+pub unsafe extern "C-unwind" fn psi_blast_options_validate(
     psi_options: *const PSIBlastOptions,
     blast_msg: *mut *mut Blast_Message,
 ) -> i16 {
@@ -2664,7 +2664,7 @@ pub unsafe extern "C" fn psi_blast_options_validate(
     retval
 }
 
-pub unsafe extern "C" fn psi_blast_options_free(
+pub unsafe extern "C-unwind" fn psi_blast_options_free(
     mut psi_options: *mut PSIBlastOptions,
 ) -> *mut PSIBlastOptions {
     sfree!(psi_options);
@@ -2674,7 +2674,7 @@ pub unsafe extern "C" fn psi_blast_options_free(
 /// Allocates the BlastDatabase options structure and sets the default
 /// database genetic code value (BLAST_GENETIC_CODE). Genetic code string in
 /// ncbistdaa must be populated by client code
-pub unsafe extern "C" fn blast_database_options_new(db_options: *mut *mut BlastDatabaseOptions) -> i16 {
+pub unsafe extern "C-unwind" fn blast_database_options_new(db_options: *mut *mut BlastDatabaseOptions) -> i16 {
     let mut options: *mut BlastDatabaseOptions = null_mut();
 
     if db_options.is_null() {
@@ -2693,7 +2693,7 @@ pub unsafe extern "C" fn blast_database_options_new(db_options: *mut *mut BlastD
 }
 
 /// Deallocate database options
-pub unsafe extern "C" fn blast_database_options_free(
+pub unsafe extern "C-unwind" fn blast_database_options_free(
     mut db_options: *mut BlastDatabaseOptions,
 ) -> *mut BlastDatabaseOptions {
     if db_options.is_null() {
@@ -2717,7 +2717,7 @@ pub unsafe extern "C" fn blast_database_options_free(
 /// @param eff_len_options Effective length options [out]
 /// @param protein_options Protein BLAST options [out]
 /// @param db_options BLAST database options [out]
-pub unsafe extern "C" fn blast_init_default_options(
+pub unsafe extern "C-unwind" fn blast_init_default_options(
     program_number: EBlastProgramType,
     lookup_options: *mut *mut LookupTableOptions,
     query_setup_options: *mut *mut QuerySetUpOptions,
@@ -2785,7 +2785,7 @@ pub unsafe extern "C" fn blast_init_default_options(
 /// @param score_options the scoring options [in]
 /// @param blast_msg returns a message on errors. [in|out]
 /// @return zero on success, an error code otherwise.
-pub unsafe extern "C" fn s_blast_extension_scoring_options_validate(
+pub unsafe extern "C-unwind" fn s_blast_extension_scoring_options_validate(
     program_number: EBlastProgramType,
     ext_options: *const BlastExtensionOptions,
     score_options: *const BlastScoringOptions,
@@ -2856,7 +2856,7 @@ pub unsafe extern "C" fn s_blast_extension_scoring_options_validate(
 }
 
 /// Validate all options
-pub unsafe extern "C" fn blast_validate_options(
+pub unsafe extern "C-unwind" fn blast_validate_options(
     program_number: EBlastProgramType,
     ext_options: *const BlastExtensionOptions,
     score_options: *const BlastScoringOptions,
@@ -2930,7 +2930,7 @@ pub unsafe extern "C" fn blast_validate_options(
     status
 }
 
-pub unsafe extern "C" fn blast_hsp_best_hit_options_new(
+pub unsafe extern "C-unwind" fn blast_hsp_best_hit_options_new(
     overhang: f64,
     score_edge: f64,
 ) -> *mut BlastHSPBestHitOptions {
@@ -2943,7 +2943,7 @@ pub unsafe extern "C" fn blast_hsp_best_hit_options_new(
 /// Validate the best hit algorithm parameters (if any) in the
 /// @param opts BlastHSPFilteringOptions structure
 /// @return 0 on success, else non-zero
-pub unsafe extern "C" fn blast_hsp_best_hit_options_validate(opts: *const BlastHSPFilteringOptions) -> i16 {
+pub unsafe extern "C-unwind" fn blast_hsp_best_hit_options_validate(opts: *const BlastHSPFilteringOptions) -> i16 {
     let retval: i16 = 0; /* assume success */
     let best_hit: *mut BlastHSPBestHitOptions = (*opts).best_hit;
 
@@ -2962,7 +2962,7 @@ pub unsafe extern "C" fn blast_hsp_best_hit_options_validate(opts: *const BlastH
     retval
 }
 
-pub unsafe extern "C" fn blast_hsp_best_hit_options_free(
+pub unsafe extern "C-unwind" fn blast_hsp_best_hit_options_free(
     mut opt: *mut BlastHSPBestHitOptions,
 ) -> *mut BlastHSPBestHitOptions {
     if opt.is_null() {
@@ -2972,7 +2972,7 @@ pub unsafe extern "C" fn blast_hsp_best_hit_options_free(
     null_mut()
 }
 
-pub unsafe extern "C" fn blast_hsp_culling_options_new(max: i32) -> *mut BlastHSPCullingOptions {
+pub unsafe extern "C-unwind" fn blast_hsp_culling_options_new(max: i32) -> *mut BlastHSPCullingOptions {
     let retval: *mut BlastHSPCullingOptions = calloc(1, size_of::<BlastHSPCullingOptions>()).cast();
     (*retval).max_hits = max;
     retval
@@ -2981,7 +2981,7 @@ pub unsafe extern "C" fn blast_hsp_culling_options_new(max: i32) -> *mut BlastHS
 /// Validate culling options.
 /// @param opts BlastHSPFilteringOptions structure
 /// @return 0 on success, else non-zero
-pub unsafe extern "C" fn blast_hsp_culling_options_validate(opts: *const BlastHSPFilteringOptions) -> i16 {
+pub unsafe extern "C-unwind" fn blast_hsp_culling_options_validate(opts: *const BlastHSPFilteringOptions) -> i16 {
     let retval: i16 = 0;
     let culling_opts: *mut BlastHSPCullingOptions = (*opts).culling_opts;
     if culling_opts.is_null() {
@@ -2997,7 +2997,7 @@ pub unsafe extern "C" fn blast_hsp_culling_options_validate(opts: *const BlastHS
 
 /// Deallocates culling options structure.
 /// @param culling_opts object to be deallocated. [in]
-pub unsafe extern "C" fn blast_hsp_culling_options_free(
+pub unsafe extern "C-unwind" fn blast_hsp_culling_options_free(
     mut culling_opts: *mut BlastHSPCullingOptions,
 ) -> *mut BlastHSPCullingOptions {
     if culling_opts.is_null() {
@@ -3008,7 +3008,7 @@ pub unsafe extern "C" fn blast_hsp_culling_options_free(
     null_mut()
 }
 
-pub unsafe extern "C" fn blast_hsp_filtering_options_new() -> *mut BlastHSPFilteringOptions {
+pub unsafe extern "C-unwind" fn blast_hsp_filtering_options_new() -> *mut BlastHSPFilteringOptions {
     calloc(1, size_of::<BlastHSPFilteringOptions>()).cast()
 }
 
@@ -3017,7 +3017,7 @@ pub unsafe extern "C" fn blast_hsp_filtering_options_new() -> *mut BlastHSPFilte
 /// @param filt_opts HSP filtering options [in]
 /// @param best_hit Best Hit algorithm options. Ownership of this is taken by
 /// the BlastHSPFilteringOptions structure [in|out]
-pub unsafe extern "C" fn blast_hsp_filtering_options_add_best_hit(
+pub unsafe extern "C-unwind" fn blast_hsp_filtering_options_add_best_hit(
     filt_opts: *mut BlastHSPFilteringOptions,
     best_hit: *mut *mut BlastHSPBestHitOptions,
     stage: EBlastStage,
@@ -3034,7 +3034,7 @@ pub unsafe extern "C" fn blast_hsp_filtering_options_add_best_hit(
 }
 
 /// Validates the BlastHSPFilteringOptions structure
-pub unsafe extern "C" fn blast_hsp_filtering_options_add_culling(
+pub unsafe extern "C-unwind" fn blast_hsp_filtering_options_add_culling(
     filt_opts: *mut BlastHSPFilteringOptions,
     culling: *mut *mut BlastHSPCullingOptions,
     stage: EBlastStage,
@@ -3051,7 +3051,7 @@ pub unsafe extern "C" fn blast_hsp_filtering_options_add_culling(
 }
 
 /// Validates the BlastHSPFilteringOptions structure
-pub unsafe extern "C" fn blast_hsp_filtering_options_validate(opts: *const BlastHSPFilteringOptions) -> i16 {
+pub unsafe extern "C-unwind" fn blast_hsp_filtering_options_validate(opts: *const BlastHSPFilteringOptions) -> i16 {
     let mut retval: i16 = 0; /* assume success */
     let mut writer_found: Boolean = FALSE;
 
@@ -3075,7 +3075,7 @@ pub unsafe extern "C" fn blast_hsp_filtering_options_validate(opts: *const Blast
 }
 
 /// Deallocate a BlastHSPFilteringOptions structure
-pub unsafe extern "C" fn blast_hsp_filtering_options_free(
+pub unsafe extern "C-unwind" fn blast_hsp_filtering_options_free(
     mut opts: *mut BlastHSPFilteringOptions,
 ) -> *mut BlastHSPFilteringOptions {
     if opts.is_null() {
@@ -3088,7 +3088,7 @@ pub unsafe extern "C" fn blast_hsp_filtering_options_free(
     opts
 }
 
-pub unsafe extern "C" fn blast_hsp_subject_best_hit_options_new(
+pub unsafe extern "C-unwind" fn blast_hsp_subject_best_hit_options_new(
     is_protein: Boolean,
 ) -> *mut BlastHSPSubjectBestHitOptions {
     let retval: *mut BlastHSPSubjectBestHitOptions =
@@ -3104,7 +3104,7 @@ pub unsafe extern "C" fn blast_hsp_subject_best_hit_options_new(
 /// Validate subject besthit options.
 /// @param opts BlastHSPFilteringOptions structure
 /// @return 0 on success, else non-zero
-pub unsafe extern "C" fn blast_hsp_subject_best_hit_options_validate(
+pub unsafe extern "C-unwind" fn blast_hsp_subject_best_hit_options_validate(
     opts: *const BlastHSPFilteringOptions,
 ) -> i16 {
     let retval: i16 = 0;
@@ -3118,7 +3118,7 @@ pub unsafe extern "C" fn blast_hsp_subject_best_hit_options_validate(
 
 /// Deallocates subject besthit structure.
 /// @param subject_besthit object to be deallocated. [in]
-pub unsafe extern "C" fn blast_hsp_subject_best_hit_options_free(
+pub unsafe extern "C-unwind" fn blast_hsp_subject_best_hit_options_free(
     mut subject_besthit_opts: *mut BlastHSPSubjectBestHitOptions,
 ) -> *mut BlastHSPSubjectBestHitOptions {
     if subject_besthit_opts.is_null() {
@@ -3129,7 +3129,7 @@ pub unsafe extern "C" fn blast_hsp_subject_best_hit_options_free(
     null_mut()
 }
 
-pub unsafe extern "C" fn blast_hsp_filtering_options_add_subject_best_hit(
+pub unsafe extern "C-unwind" fn blast_hsp_filtering_options_add_subject_best_hit(
     filt_opts: *mut BlastHSPFilteringOptions,
     subject_besthit: *mut *mut BlastHSPSubjectBestHitOptions,
 ) -> i16 {

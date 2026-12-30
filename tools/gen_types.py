@@ -173,7 +173,7 @@ class Emitter:
             return f'[{self.rs(t.a, mod)}; {t.b}]'
         ps = ', '.join(self.rs(p, mod) for p in t.b)
         ret = '' if t.a.k == 'base' and t.a.a == 'void' else ' -> ' + self.rs(t.a, mod)
-        return f'Option<unsafe extern "C" fn({ps}){ret}>'
+        return f'Option<unsafe extern "C-unwind" fn({ps}){ret}>'
 
     def dims(self, t, src, name_end, mod):
         """Replace evaluated array sizes with the source expression where it names a constant."""

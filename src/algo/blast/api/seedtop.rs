@@ -21,7 +21,7 @@ use crate::algo::blast::core::blast_setup::blast_setup_score_blk_init;
 use crate::algo::blast::core::blast_util::blast_sequence_blk_free;
 use crate::algo::blast::core::lookup_wrap::*;
 use crate::algo::blast::core::phi_lookup::phi_blast_scan_subject;
-use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiexpt::{CException, catch_thrown};
 use ncbi_toolkit::corelib::ncbiobj::deref;
 use ncbi_toolkit::corelib::ncbistr::NStr;
 use ncbi_toolkit::corelib::{NPOS, string};
@@ -157,6 +157,10 @@ impl CSeedTop {
 
     /// `Run(CRef<CLocalDbAdapter>)`: search in a database or in sequences
     pub fn run(&self, db: &CLocalDbAdapter) -> Result<TSeedTopResults, CException> {
+        catch_thrown(|| self.x_run(db))?
+    }
+
+    fn x_run(&self, db: &CLocalDbAdapter) -> Result<TSeedTopResults, CException> {
         let mut retv = vec![];
         unsafe {
             let mut offset_pairs = vec![core::mem::zeroed::<BlastOffsetPair>(); get_offset_array_size(self.m_Lookup.get()) as usize];
@@ -184,7 +188,6 @@ impl CSeedTop {
             }
             blast_sequence_blk_free(seq_arg.seq);
         }
-        super::seqsrc_seqdb::take_seq_src_exception()?;
         Ok(retv)
     }
 

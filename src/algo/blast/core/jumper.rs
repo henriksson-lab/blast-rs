@@ -191,7 +191,7 @@ pub static jumper_ungapped: [JUMP; 1] = [
  JUMP {dcp: 1, dcq: 1, lng: 0, ok: 0}    /* default is punctual */
 ];
 
-pub unsafe extern "C" fn jumper_prelim_edit_block_new(size: i32) -> *mut JumperPrelimEditBlock {
+pub unsafe extern "C-unwind" fn jumper_prelim_edit_block_new(size: i32) -> *mut JumperPrelimEditBlock {
     let retval: *mut JumperPrelimEditBlock = calloc(1, size_of::<JumperPrelimEditBlock>()).cast();
     if retval.is_null() {
         return null_mut();
@@ -207,7 +207,7 @@ pub unsafe extern "C" fn jumper_prelim_edit_block_new(size: i32) -> *mut JumperP
     retval
 }
 
-pub unsafe extern "C" fn jumper_prelim_edit_block_free(
+pub unsafe extern "C-unwind" fn jumper_prelim_edit_block_free(
     block: *mut JumperPrelimEditBlock,
 ) -> *mut JumperPrelimEditBlock {
     if !block.is_null() {
@@ -221,7 +221,7 @@ pub unsafe extern "C" fn jumper_prelim_edit_block_free(
     null_mut()
 }
 
-pub unsafe extern "C" fn jumper_prelim_edit_block_add(
+pub unsafe extern "C-unwind" fn jumper_prelim_edit_block_add(
     block: *mut JumperPrelimEditBlock,
     op: JumperOpType,
 ) -> i32 {
@@ -248,7 +248,7 @@ pub unsafe extern "C" fn jumper_prelim_edit_block_add(
     0
 }
 
-pub unsafe extern "C" fn s_create_table(table: *mut u32) {
+pub unsafe extern "C-unwind" fn s_create_table(table: *mut u32) {
     let mut i: i32;
     let mut k: i32;
     i = 0;
@@ -280,7 +280,7 @@ pub unsafe extern "C" fn s_create_table(table: *mut u32) {
     }
 }
 
-pub unsafe extern "C" fn jumper_gap_align_free(mut jgap_align: *mut JumperGapAlign) -> *mut JumperGapAlign {
+pub unsafe extern "C-unwind" fn jumper_gap_align_free(mut jgap_align: *mut JumperGapAlign) -> *mut JumperGapAlign {
     if jgap_align.is_null() {
         return null_mut();
     }
@@ -294,7 +294,7 @@ pub unsafe extern "C" fn jumper_gap_align_free(mut jgap_align: *mut JumperGapAli
     null_mut()
 }
 
-pub unsafe extern "C" fn jumper_gap_align_new(size: i32) -> *mut JumperGapAlign {
+pub unsafe extern "C-unwind" fn jumper_gap_align_new(size: i32) -> *mut JumperGapAlign {
     let retval: *mut JumperGapAlign = calloc(1, size_of::<JumperGapAlign>()).cast();
     if retval.is_null() {
         return null_mut();
@@ -323,7 +323,7 @@ pub unsafe extern "C" fn jumper_gap_align_new(size: i32) -> *mut JumperGapAlign 
 }
 
 /// Reset prelim edit blocks so that they can be used for a new alignment
-pub unsafe extern "C" fn s_reset_jumper_prelim_edit_blocks(
+pub unsafe extern "C-unwind" fn s_reset_jumper_prelim_edit_blocks(
     left: *mut JumperPrelimEditBlock,
     right: *mut JumperPrelimEditBlock,
 ) {
@@ -339,7 +339,7 @@ pub unsafe extern "C" fn s_reset_jumper_prelim_edit_blocks(
 /// The jumper edit script must be going forwadr (from right extension) and
 /// query_pos and *subject_pos must be initialized to start positions of
 /// the HSP. The resulting positions will be in *query_pos and *subject_pos.
-pub unsafe extern "C" fn s_get_seq_positions(
+pub unsafe extern "C-unwind" fn s_get_seq_positions(
     edit_script: *mut JumperPrelimEditBlock,
     edit_index: i32,
     query_pos: *mut i32,
@@ -380,7 +380,7 @@ pub unsafe extern "C" fn s_get_seq_positions(
 /// Shift gaps to the right using the forward edit script (right extension).
 /// Alignment score and number of matches may improve if input the alignment
 /// is not optimal
-pub unsafe extern "C" fn s_shift_gaps_right(
+pub unsafe extern "C-unwind" fn s_shift_gaps_right(
     edit_script: *mut JumperPrelimEditBlock,
     query: *const u8,
     subject: *const u8,
@@ -566,7 +566,7 @@ pub unsafe extern "C" fn s_shift_gaps_right(
 }
 
 /// Shift gaps to the right and update scores and identities
-pub unsafe extern "C" fn s_shift_gaps(
+pub unsafe extern "C-unwind" fn s_shift_gaps(
     gap_align: *mut BlastGapAlignStruct,
     query: *const u8,
     subject: *const u8,
@@ -646,7 +646,7 @@ pub unsafe extern "C" fn s_shift_gaps(
 
 /// trimm the extension so that there is at least -mismatch penalty matches
 /// after the last mismatch
-pub unsafe extern "C" fn s_trim_extension(
+pub unsafe extern "C-unwind" fn s_trim_extension(
     jops: *mut JumperPrelimEditBlock,
     margin: i32,
     cp: *mut *const u8,
@@ -732,7 +732,7 @@ pub unsafe extern "C" fn s_trim_extension(
 }
 
 /// Create BLAST edit script from jumper scripts for left and right extensions
-pub unsafe extern "C" fn jumper_prelim_edit_block_to_gap_edit_script(
+pub unsafe extern "C-unwind" fn jumper_prelim_edit_block_to_gap_edit_script(
     rev_prelim_block: *mut JumperPrelimEditBlock,
     fwd_prelim_block: *mut JumperPrelimEditBlock,
 ) -> *mut GapEditScript {
@@ -828,7 +828,7 @@ pub unsafe extern "C" fn jumper_prelim_edit_block_to_gap_edit_script(
 }
 
 /// Compute a score for an extension
-pub unsafe extern "C" fn s_compute_extension_score(
+pub unsafe extern "C-unwind" fn s_compute_extension_score(
     edit_script: *mut JumperPrelimEditBlock,
     match_score: i32,
     mismatch_score: i32,
@@ -867,7 +867,7 @@ pub unsafe extern "C" fn s_compute_extension_score(
 
 /// query is one base per byte, subject is 2NA, we assume that initial seed is
 /// at byte edge
-pub unsafe extern "C" fn jumper_extend_right_compressed(
+pub unsafe extern "C-unwind" fn jumper_extend_right_compressed(
     query: *const u8,
     subject: *const u8,
     query_length: i32,
@@ -1058,7 +1058,7 @@ pub unsafe extern "C" fn jumper_extend_right_compressed(
     best_score
 }
 
-pub unsafe extern "C" fn jumper_extend_right_compressed_with_traceback(
+pub unsafe extern "C-unwind" fn jumper_extend_right_compressed_with_traceback(
     query: *const u8,
     subject: *const u8,
     query_length: i32,
@@ -1281,7 +1281,7 @@ pub unsafe extern "C" fn jumper_extend_right_compressed_with_traceback(
     s_compute_extension_score(edit_script, match_score, mismatch_score, gap_open_score, gap_extend_score)
 }
 
-pub unsafe extern "C" fn jumper_extend_right_compressed_with_traceback_optimal(
+pub unsafe extern "C-unwind" fn jumper_extend_right_compressed_with_traceback_optimal(
     query: *const u8,
     subject: *const u8,
     query_length: i32,
@@ -1561,7 +1561,7 @@ pub unsafe extern "C" fn jumper_extend_right_compressed_with_traceback_optimal(
     best_score
 }
 
-pub unsafe extern "C" fn jumper_extend_right(
+pub unsafe extern "C-unwind" fn jumper_extend_right(
     query: *const u8,
     subject: *const u8,
     query_length: i32,
@@ -1734,7 +1734,7 @@ pub unsafe extern "C" fn jumper_extend_right(
 }
 
 /// Right extension with traceback
-pub unsafe extern "C" fn jumper_extend_right_with_traceback(
+pub unsafe extern "C-unwind" fn jumper_extend_right_with_traceback(
     query: *const u8,
     subject: *const u8,
     query_length: i32,
@@ -1941,7 +1941,7 @@ pub unsafe extern "C" fn jumper_extend_right_with_traceback(
     s_compute_extension_score(edit_script, match_score, mismatch_score, gap_open_score, gap_extend_score)
 }
 
-pub unsafe extern "C" fn jumper_extend_left_compressed(
+pub unsafe extern "C-unwind" fn jumper_extend_left_compressed(
     query: *const u8,
     subject: *const u8,
     query_offset: i32,
@@ -2118,7 +2118,7 @@ pub unsafe extern "C" fn jumper_extend_left_compressed(
     best_score
 }
 
-pub unsafe extern "C" fn jumper_extend_left_compressed_with_traceback(
+pub unsafe extern "C-unwind" fn jumper_extend_left_compressed_with_traceback(
     query: *const u8,
     subject: *const u8,
     query_offset: i32,
@@ -2323,7 +2323,7 @@ pub unsafe extern "C" fn jumper_extend_left_compressed_with_traceback(
     s_compute_extension_score(edit_script, match_score, mismatch_score, gap_open_score, gap_extend_score)
 }
 
-pub unsafe extern "C" fn jumper_extend_left_compressed_with_traceback_optimal(
+pub unsafe extern "C-unwind" fn jumper_extend_left_compressed_with_traceback_optimal(
     query: *const u8,
     subject: *const u8,
     query_offset: i32,
@@ -2586,7 +2586,7 @@ pub unsafe extern "C" fn jumper_extend_left_compressed_with_traceback_optimal(
     best_score
 }
 
-pub unsafe extern "C" fn jumper_extend_left(
+pub unsafe extern "C-unwind" fn jumper_extend_left(
     query: *const u8,
     subject: *const u8,
     query_offset: i32,
@@ -2749,7 +2749,7 @@ pub unsafe extern "C" fn jumper_extend_left(
 
 /// Jumper gapped alignment with traceback; 1 base per byte in query, 4 bases
 /// per byte in subject
-pub unsafe extern "C" fn jumper_gapped_alignment_compressed_with_traceback(
+pub unsafe extern "C-unwind" fn jumper_gapped_alignment_compressed_with_traceback(
     query: *const u8,
     subject: *const u8,
     query_length: i32,
@@ -2890,7 +2890,7 @@ pub unsafe extern "C" fn jumper_gapped_alignment_compressed_with_traceback(
 }
 
 /// Test whether an HSP should be saved
-pub unsafe extern "C" fn jumper_good_align(
+pub unsafe extern "C-unwind" fn jumper_good_align(
     gap_align: *const BlastGapAlignStruct,
     hit_params: *const BlastHitSavingParameters,
     num_identical: i32,
@@ -2941,7 +2941,7 @@ pub unsafe extern "C" fn jumper_good_align(
     TRUE
 }
 
-pub unsafe extern "C" fn jumper_edits_block_free(mut block: *mut JumperEditsBlock) -> *mut JumperEditsBlock {
+pub unsafe extern "C-unwind" fn jumper_edits_block_free(mut block: *mut JumperEditsBlock) -> *mut JumperEditsBlock {
     if block.is_null() {
         return null_mut();
     }
@@ -2954,7 +2954,7 @@ pub unsafe extern "C" fn jumper_edits_block_free(mut block: *mut JumperEditsBloc
     null_mut()
 }
 
-pub unsafe extern "C" fn jumper_edits_block_new(num: i32) -> *mut JumperEditsBlock {
+pub unsafe extern "C-unwind" fn jumper_edits_block_new(num: i32) -> *mut JumperEditsBlock {
     let retval: *mut JumperEditsBlock = calloc(1, size_of::<JumperEditsBlock>()).cast();
 
     if retval.is_null() {
@@ -2971,7 +2971,7 @@ pub unsafe extern "C" fn jumper_edits_block_new(num: i32) -> *mut JumperEditsBlo
     retval
 }
 
-pub unsafe extern "C" fn jumper_edits_block_dup(block: *const JumperEditsBlock) -> *mut JumperEditsBlock {
+pub unsafe extern "C-unwind" fn jumper_edits_block_dup(block: *const JumperEditsBlock) -> *mut JumperEditsBlock {
     let mut retval: *mut JumperEditsBlock = null_mut();
 
     if block.is_null() {
@@ -2991,7 +2991,7 @@ pub unsafe extern "C" fn jumper_edits_block_dup(block: *const JumperEditsBlock) 
     retval
 }
 
-pub unsafe extern "C" fn jumper_find_edits(
+pub unsafe extern "C-unwind" fn jumper_find_edits(
     query: *const u8,
     subject: *const u8,
     gap_align: *mut BlastGapAlignStruct,
@@ -3096,7 +3096,7 @@ pub unsafe extern "C" fn jumper_find_edits(
     retval
 }
 
-pub unsafe extern "C" fn jumper_edits_block_combine(
+pub unsafe extern "C-unwind" fn jumper_edits_block_combine(
     block_ptr: *mut *mut JumperEditsBlock,
     append_ptr: *mut *mut JumperEditsBlock,
 ) -> *mut JumperEditsBlock {
@@ -3136,7 +3136,7 @@ pub unsafe extern "C" fn jumper_edits_block_combine(
     block
 }
 
-pub unsafe extern "C" fn gap_edit_script_combine(
+pub unsafe extern "C-unwind" fn gap_edit_script_combine(
     edit_script_ptr: *mut *mut GapEditScript,
     append_ptr: *mut *mut GapEditScript,
 ) -> *mut GapEditScript {
@@ -3193,7 +3193,7 @@ pub const NUM_SIGNALS: i32 = 8;
 
 /// Record subject bases pre and post alignment in HSP as possible splice
 /// signals and set a flag for recognized signals
-pub unsafe extern "C" fn jumper_find_splice_signals(
+pub unsafe extern "C-unwind" fn jumper_find_splice_signals(
     hsp: *mut BlastHSP,
     query_len: i32,
     subject: *const u8,
@@ -3220,7 +3220,7 @@ pub unsafe extern "C" fn jumper_find_splice_signals(
     0
 }
 
-pub unsafe extern "C" fn sequence_overhangs_free(
+pub unsafe extern "C-unwind" fn sequence_overhangs_free(
     mut overhangs: *mut SequenceOverhangs,
 ) -> *mut SequenceOverhangs {
     if overhangs.is_null() {
@@ -3239,7 +3239,7 @@ pub unsafe extern "C" fn sequence_overhangs_free(
     null_mut()
 }
 
-pub unsafe extern "C" fn s_save_subject_overhangs(
+pub unsafe extern "C-unwind" fn s_save_subject_overhangs(
     hsp: *mut BlastHSP,
     subject: *mut u8,
     query_len: i32,
@@ -3342,7 +3342,7 @@ pub unsafe extern "C" fn s_compare_offset_pairs_by_diag_query(a: *const c_void, 
 }
 
 /// Create an HSP from a word hit
-pub unsafe extern "C" fn s_create_hsp_for_word_hit(
+pub unsafe extern "C-unwind" fn s_create_hsp_for_word_hit(
     q_offset: i32,
     s_offset: i32,
     length: i32,
@@ -3439,7 +3439,7 @@ pub unsafe extern "C" fn s_create_hsp_for_word_hit(
     retval
 }
 
-pub unsafe extern "C" fn s_create_hsp(
+pub unsafe extern "C-unwind" fn s_create_hsp(
     query_seq: *mut u8,
     query_len: i32,
     context: i32,
@@ -3510,7 +3510,7 @@ pub unsafe extern "C" fn s_create_hsp(
 }
 
 /// for mapping this may only work if we hash genome and scan reads
-pub unsafe extern "C" fn blast_na_extend_jumper(
+pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
     offset_pairs: *mut BlastOffsetPair,
     num_hits: i32,
     _word_params: *const BlastInitialWordParameters,
@@ -4138,7 +4138,7 @@ pub unsafe extern "C" fn blast_na_extend_jumper(
     hits_extended
 }
 
-pub unsafe extern "C" fn subject_index_free(sindex: *mut SubjectIndex) -> *mut SubjectIndex {
+pub unsafe extern "C-unwind" fn subject_index_free(sindex: *mut SubjectIndex) -> *mut SubjectIndex {
     if sindex.is_null() {
         return null_mut();
     }
@@ -4159,7 +4159,7 @@ pub unsafe extern "C" fn subject_index_free(sindex: *mut SubjectIndex) -> *mut S
     null_mut()
 }
 
-pub unsafe extern "C" fn s_subject_index_new_cleanup(
+pub unsafe extern "C-unwind" fn s_subject_index_new_cleanup(
     sequence: *mut BLAST_SequenceBlk,
     mut seqloc: *mut BlastSeqLoc,
     opt: *mut LookupTableOptions,
@@ -4193,7 +4193,7 @@ pub unsafe extern "C" fn s_subject_index_new_cleanup(
     subject_index_free(sindex);
 }
 
-pub unsafe extern "C" fn subject_index_new(
+pub unsafe extern "C-unwind" fn subject_index_new(
     subject: *mut BLAST_SequenceBlk,
     width: i32,
     word_size: i32,
@@ -4302,7 +4302,7 @@ pub unsafe extern "C" fn subject_index_new(
     retval
 }
 
-pub unsafe extern "C" fn subject_index_iterator_free(
+pub unsafe extern "C-unwind" fn subject_index_iterator_free(
     it: *mut SubjectIndexIterator,
 ) -> *mut SubjectIndexIterator {
     if !it.is_null() {
@@ -4314,7 +4314,7 @@ pub unsafe extern "C" fn subject_index_iterator_free(
 
 /// Create an iterator for positions of a given word in subject sequence between
 /// positions from and to
-pub unsafe extern "C" fn subject_index_iterator_new(
+pub unsafe extern "C-unwind" fn subject_index_iterator_new(
     s_index: *mut SubjectIndex,
     mut word: i32,
     from: i32,
@@ -4379,7 +4379,7 @@ pub unsafe extern "C" fn subject_index_iterator_new(
 }
 
 /// Return current position of a word and move iterator to the next position
-pub unsafe extern "C" fn subject_index_iterator_next(it: *mut SubjectIndexIterator) -> i32 {
+pub unsafe extern "C-unwind" fn subject_index_iterator_next(it: *mut SubjectIndexIterator) -> i32 {
     let pos: i32;
 
     if it.is_null() {
@@ -4428,7 +4428,7 @@ pub unsafe extern "C" fn subject_index_iterator_next(it: *mut SubjectIndexIterat
 
 /// Return current position of a word and move iterator to the previous
 /// position
-pub unsafe extern "C" fn subject_index_iterator_prev(it: *mut SubjectIndexIterator) -> i32 {
+pub unsafe extern "C-unwind" fn subject_index_iterator_prev(it: *mut SubjectIndexIterator) -> i32 {
     let pos: i32;
 
     if it.is_null() {
@@ -4472,7 +4472,7 @@ pub unsafe extern "C" fn subject_index_iterator_prev(it: *mut SubjectIndexIterat
 
 pub const MAX_NUM_MATCHES: i32 = 10;
 
-pub unsafe extern "C" fn do_anchored_scan(
+pub unsafe extern "C-unwind" fn do_anchored_scan(
     query_seq: *mut u8,
     query_len: i32,
     query_from: i32,
@@ -4764,7 +4764,7 @@ pub unsafe extern "C" fn do_anchored_scan(
 ///  @param hsp_stream Queries will be selected based on hits in hsp_stream and
 ///  new hits will be written to it [in|out]
 ///  @return Status
-pub unsafe extern "C" fn do_anchored_search(
+pub unsafe extern "C-unwind" fn do_anchored_search(
     query: *mut BLAST_SequenceBlk,
     subject: *mut BLAST_SequenceBlk,
     word_size: i32,
@@ -4905,7 +4905,7 @@ pub fn JOP_TO_NUM(op: JumperOpType) -> i32 {
 }
 
 /// Compute enrtopy of 2-mers in a BLASTNA sequence
-pub unsafe extern "C" fn s_find_dimer_entropy(sequence: *mut u8, length: i32) -> i32 {
+pub unsafe extern "C-unwind" fn s_find_dimer_entropy(sequence: *mut u8, length: i32) -> i32 {
     let mut counts: [i32; NUM_DIMERS as usize] = [0; NUM_DIMERS as usize];
     let mut num: i32 = 0;
     let mut i: i32;
@@ -4938,7 +4938,7 @@ pub unsafe extern "C" fn s_find_dimer_entropy(sequence: *mut u8, length: i32) ->
     (-sum * (1.0 / log(16.0)) + 0.5) as i32
 }
 
-pub unsafe extern "C" fn s_mask_sequence(offset: i32, length: i32, seq_locs: *mut *mut BlastSeqLoc) -> i16 {
+pub unsafe extern "C-unwind" fn s_mask_sequence(offset: i32, length: i32, seq_locs: *mut *mut BlastSeqLoc) -> i16 {
     let loc: *mut BlastSeqLoc = calloc(1, size_of::<BlastSeqLoc>()).cast();
     if loc.is_null() {
         return BLASTERR_MEMORY as i16;
@@ -4955,7 +4955,7 @@ pub unsafe extern "C" fn s_mask_sequence(offset: i32, length: i32, seq_locs: *mu
     0
 }
 
-pub unsafe extern "C" fn filter_queries_for_mapping(
+pub unsafe extern "C-unwind" fn filter_queries_for_mapping(
     sequence: *mut u8,
     length: i32,
     offset: i32,
@@ -4991,7 +4991,7 @@ pub unsafe extern "C" fn filter_queries_for_mapping(
 
 /// Get alignment cutoff score for a given query length. Note that the function
 /// assumes that score for match is 1
-pub unsafe extern "C" fn get_cutoff_score(query_length: i32) -> i32 {
+pub unsafe extern "C-unwind" fn get_cutoff_score(query_length: i32) -> i32 {
     if query_length <= 20 {
         return query_length;
     } else if query_length <= 34 {

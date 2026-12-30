@@ -80,7 +80,7 @@ pub struct BlastQueryInfo {
 /// @param context Context saved in a BlastHSP structure [in]
 /// @param program Type of BLAST program [in]
 /// @return Query index in a set of queries or -1 on error
-pub unsafe extern "C" fn blast_get_query_index_from_context(context: i32, program: EBlastProgramType) -> i32 {
+pub unsafe extern "C-unwind" fn blast_get_query_index_from_context(context: i32, program: EBlastProgramType) -> i32 {
     if program == eBlastTypePsiTblastn || blast_query_is_protein(program) != 0 {
         return context;
     } else if blast_query_is_translated(program) != 0 {
@@ -96,7 +96,7 @@ pub unsafe extern "C" fn blast_get_query_index_from_context(context: i32, progra
 /// @param program EBlastProgramType [in]
 /// @param query_info information about all the queries [in]
 /// @return Query Index in a set of queries
-pub unsafe extern "C" fn blast_get_query_index_from_query_offset(
+pub unsafe extern "C-unwind" fn blast_get_query_index_from_query_offset(
     query_offset: i32,
     program: EBlastProgramType,
     query_info: *const BlastQueryInfo,
@@ -106,7 +106,7 @@ pub unsafe extern "C" fn blast_get_query_index_from_query_offset(
     blast_get_query_index_from_context(context, program)
 }
 
-pub unsafe extern "C" fn blast_query_info_new(
+pub unsafe extern "C-unwind" fn blast_query_info_new(
     program: EBlastProgramType,
     num_queries: i32,
 ) -> *mut BlastQueryInfo {
@@ -155,7 +155,7 @@ pub unsafe extern "C" fn blast_query_info_new(
     retval
 }
 
-pub unsafe extern "C" fn blast_query_info_free(mut query_info: *mut BlastQueryInfo) -> *mut BlastQueryInfo {
+pub unsafe extern "C-unwind" fn blast_query_info_free(mut query_info: *mut BlastQueryInfo) -> *mut BlastQueryInfo {
     if !query_info.is_null() {
         sfree!((*query_info).contexts);
         (*query_info).pattern_info = sphi_query_info_free((*query_info).pattern_info);
@@ -164,7 +164,7 @@ pub unsafe extern "C" fn blast_query_info_free(mut query_info: *mut BlastQueryIn
     null_mut()
 }
 
-pub unsafe extern "C" fn blast_query_info_dup(query_info: *const BlastQueryInfo) -> *mut BlastQueryInfo {
+pub unsafe extern "C-unwind" fn blast_query_info_dup(query_info: *const BlastQueryInfo) -> *mut BlastQueryInfo {
     let retval: *mut BlastQueryInfo = blast_mem_dup(query_info.cast(), size_of::<BlastQueryInfo>()).cast();
     let num_contexts: i32 = (*query_info).last_context + 1;
 
@@ -186,7 +186,7 @@ pub unsafe extern "C" fn blast_query_info_dup(query_info: *const BlastQueryInfo)
 /// @return DNA length of the query, calculated as sum of 3 protein frame lengths,
 ///         plus 2, because 2 last nucleotide residues do not have a
 ///         corresponding codon.
-pub unsafe extern "C" fn s_get_translated_query_dna_length(
+pub unsafe extern "C-unwind" fn s_get_translated_query_dna_length(
     query_info: *const BlastQueryInfo,
     query_index: i32,
 ) -> i32 {
@@ -221,7 +221,7 @@ pub unsafe extern "C" fn s_get_translated_query_dna_length(
 /// @param query_index number of the query
 /// (query_index < BlastQueryInfo::num_queries) [in]
 /// @return the length of the query sequence requested
-pub unsafe extern "C" fn blast_query_info_get_query_length(
+pub unsafe extern "C-unwind" fn blast_query_info_get_query_length(
     qinfo: *const BlastQueryInfo,
     program: EBlastProgramType,
     query_index: i32,
@@ -247,7 +247,7 @@ pub unsafe extern "C" fn blast_query_info_get_query_length(
 /// FIXME: should the EBlastProgramType be added as a member of the
 /// BlastQueryInfo structure? Without it, there's many operations that can't be
 /// done, so it doesn't make sense to have them separate...
-pub unsafe extern "C" fn blast_query_info_get_eff_search_space(
+pub unsafe extern "C-unwind" fn blast_query_info_get_eff_search_space(
     qinfo: *const BlastQueryInfo,
     program: EBlastProgramType,
     query_index: i32,
@@ -274,7 +274,7 @@ pub unsafe extern "C" fn blast_query_info_get_eff_search_space(
 /// @param query_index number of the query
 /// (query_index < BlastQueryInfo::num_queries) [in]
 /// @param eff_searchsp the effective search space to use [in]
-pub unsafe extern "C" fn blast_query_info_set_eff_search_space(
+pub unsafe extern "C-unwind" fn blast_query_info_set_eff_search_space(
     qinfo: *mut BlastQueryInfo,
     program: EBlastProgramType,
     query_index: i32,
@@ -292,7 +292,7 @@ pub unsafe extern "C" fn blast_query_info_set_eff_search_space(
 }
 
 /// Search BlastContextInfo structures for the specified offset
-pub unsafe extern "C" fn b_search_context_info(n: i32, a: *const BlastQueryInfo) -> i32 {
+pub unsafe extern "C-unwind" fn b_search_context_info(n: i32, a: *const BlastQueryInfo) -> i32 {
     let mut m: i32 = 0;
     let mut b: i32 = 0;
     let mut e: i32 = 0;
@@ -325,12 +325,12 @@ pub unsafe extern "C" fn b_search_context_info(n: i32, a: *const BlastQueryInfo)
 /// already be assigned.
 /// @param qinfo  Query info structure. [in/out]
 /// @return Number of bytes for all queries and inter-query marks.
-pub unsafe extern "C" fn query_info_get_seq_buf_len(qinfo: *const BlastQueryInfo) -> u32 {
+pub unsafe extern "C-unwind" fn query_info_get_seq_buf_len(qinfo: *const BlastQueryInfo) -> u32 {
     let cinfo: *mut BlastContextInfo = (*qinfo).contexts.offset((*qinfo).last_context as isize);
     ((*cinfo).query_offset + (*cinfo).query_length + (if (*cinfo).query_length != 0 { 2 } else { 1 })) as u32
 }
 
-pub unsafe extern "C" fn context_offsets_to_offset_array(info: *const BlastQueryInfo) -> *mut i32 {
+pub unsafe extern "C-unwind" fn context_offsets_to_offset_array(info: *const BlastQueryInfo) -> *mut i32 {
     /* The Many Values of 'Length'
      *
      * 1. info->last_context: the index of the last query offset.
@@ -374,7 +374,7 @@ pub unsafe extern "C" fn context_offsets_to_offset_array(info: *const BlastQuery
 /// @param info Destination for the values.
 /// @param new_offsets Array of values to copy from.
 /// @param prog        The blast program type.
-pub unsafe extern "C" fn offset_array_to_context_offsets(
+pub unsafe extern "C-unwind" fn offset_array_to_context_offsets(
     info: *mut BlastQueryInfo,
     new_offsets: *mut i32,
     prog: EBlastProgramType,
@@ -424,7 +424,7 @@ pub unsafe extern "C" fn offset_array_to_context_offsets(
 /// @param query_index Which query index to create the auxiliary structures
 ///                    for? [in]
 /// @return -1 if memory allocation failed; 0 on success
-pub unsafe extern "C" fn blast_get_one_query_structs(
+pub unsafe extern "C-unwind" fn blast_get_one_query_structs(
     one_query_info_ptr: *mut *mut BlastQueryInfo,
     one_query_ptr: *mut *mut BLAST_SequenceBlk,
     query_info: *const BlastQueryInfo,

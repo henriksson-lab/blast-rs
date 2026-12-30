@@ -12,7 +12,6 @@ use super::blast_seqinfosrc::IBlastSeqInfoSrc;
 use super::blast_types::*;
 use super::psiblast_aux_priv::psi_blast_setup_score_block;
 use super::query_data::IQueryFactory;
-use super::seqsrc_seqdb::take_seq_src_exception;
 use super::setup_factory::*;
 use ncbi_toolkit::NCBI_THROW;
 use crate::algo::blast::core::blast_diagnostics::blast_diagnostics_free;
@@ -23,7 +22,7 @@ use crate::algo::blast::core::blast_stat::blast_score_blk_free;
 use crate::algo::blast::core::blast_traceback::blast_run_traceback_search_with_interrupt;
 use crate::algo::blast::core::lookup_wrap::lookup_table_wrap_free;
 use crate::algo::blast::core::pattern::SPHIPatternSearchBlk;
-use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiexpt::{CException, catch_thrown};
 use ncbi_toolkit::corelib::ncbiobj::deref;
 use ncbi_toolkit::corelib::string;
 use ncbi_toolkit::objects::scoremat::CPssmWithParameters;
@@ -197,30 +196,37 @@ impl CBlastTracebackSearch {
                 s_blast_hits_parameters_free(bhp);
             }
 
-            let status = blast_run_traceback_search_with_interrupt(
+            let seq_src = deref(internal_data.m_SeqSrc.as_ref())?.get_pointer();
+            let score_blk = deref(internal_data.m_ScoreBlk.as_ref())?.get_pointer();
+            let hsp_stream = deref(internal_data.m_HspStream.as_ref())?.get_pointer();
+            let progress = deref(internal_data.m_ProgressMonitor.as_ref())?.get();
+            let status = catch_thrown(|| blast_run_traceback_search_with_interrupt(
                 memento.m_ProgramType,
                 internal_data.m_Queries,
                 internal_data.m_QueryInfo,
-                deref(internal_data.m_SeqSrc.as_ref())?.get_pointer(),
+                seq_src,
                 memento.m_ScoringOpts,
                 memento.m_ExtnOpts,
                 memento.m_HitSaveOpts,
                 memento.m_EffLenOpts,
                 memento.m_DbOpts,
                 memento.m_PSIBlastOpts,
-                deref(internal_data.m_ScoreBlk.as_ref())?.get_pointer(),
-                deref(internal_data.m_HspStream.as_ref())?.get_pointer(),
+                score_blk,
+                hsp_stream,
                 internal_data.m_RpsData.as_ref().map_or(null(), |r| r.get()),
                 phi_lookup_table,
                 &mut hsp_results,
                 internal_data.m_FnInterrupt,
-                deref(internal_data.m_ProgressMonitor.as_ref())?.get(),
+                progress,
                 self.base.get_number_of_threads(),
-            );
-            if let Err(e) = take_seq_src_exception() {
-                blast_hsp_results_free(hsp_results);
-                return Err(e);
-            }
+            ));
+            let status = match status {
+                Ok(status) => status,
+                Err(e) => {
+                    blast_hsp_results_free(hsp_results);
+                    return Err(e);
+                }
+            };
             if status != 0 {
                 NCBI_THROW!(CBlastException, eCoreBlastError, "Traceback failed");
             }

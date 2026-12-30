@@ -51,7 +51,7 @@ pub struct BlastMappingResults {
 }
 
 /// Create HSPContainer and take ownership of the HSP
-pub unsafe extern "C" fn hsp_container_new(hsp: *mut *mut BlastHSP) -> *mut HSPContainer {
+pub unsafe extern "C-unwind" fn hsp_container_new(hsp: *mut *mut BlastHSP) -> *mut HSPContainer {
     let retval: *mut HSPContainer = calloc(1, size_of::<HSPContainer>()).cast();
     if retval.is_null() {
         return null_mut();
@@ -64,7 +64,7 @@ pub unsafe extern "C" fn hsp_container_new(hsp: *mut *mut BlastHSP) -> *mut HSPC
 }
 
 /// Free the list of HSPs, along with the stored HSPs
-pub unsafe extern "C" fn hsp_container_free(hc: *mut HSPContainer) -> *mut HSPContainer {
+pub unsafe extern "C-unwind" fn hsp_container_free(hc: *mut HSPContainer) -> *mut HSPContainer {
     let mut h: *mut HSPContainer = hc;
     while !h.is_null() {
         let next: *mut HSPContainer = (*h).next;
@@ -80,7 +80,7 @@ pub unsafe extern "C" fn hsp_container_free(hc: *mut HSPContainer) -> *mut HSPCo
 }
 
 /// Clone a list of HSP containers
-pub unsafe extern "C" fn hsp_container_dup(inh: *mut HSPContainer) -> *mut HSPContainer {
+pub unsafe extern "C-unwind" fn hsp_container_dup(inh: *mut HSPContainer) -> *mut HSPContainer {
     let mut retval: *mut HSPContainer = null_mut();
     let mut hi: *mut HSPContainer = null_mut();
     let mut ho: *mut HSPContainer = null_mut();
@@ -122,7 +122,7 @@ pub unsafe extern "C" fn hsp_container_dup(inh: *mut HSPContainer) -> *mut HSPCo
     retval
 }
 
-pub unsafe extern "C" fn hsp_chain_free(chain_list: *mut HSPChain) -> *mut HSPChain {
+pub unsafe extern "C-unwind" fn hsp_chain_free(chain_list: *mut HSPChain) -> *mut HSPChain {
     let mut chain: *mut HSPChain = chain_list;
     while !chain.is_null() {
         let next: *mut HSPChain = (*chain).next;
@@ -138,7 +138,7 @@ pub unsafe extern "C" fn hsp_chain_free(chain_list: *mut HSPChain) -> *mut HSPCh
     null_mut()
 }
 
-pub unsafe extern "C" fn hsp_chain_new(context: i32) -> *mut HSPChain {
+pub unsafe extern "C-unwind" fn hsp_chain_new(context: i32) -> *mut HSPChain {
     let retval: *mut HSPChain = calloc(1, size_of::<HSPChain>()).cast();
     if retval.is_null() {
         return null_mut();
@@ -150,7 +150,7 @@ pub unsafe extern "C" fn hsp_chain_new(context: i32) -> *mut HSPChain {
 }
 
 /// Clone a single HSP chain
-pub unsafe extern "C" fn clone_chain(chain: *const HSPChain) -> *mut HSPChain {
+pub unsafe extern "C-unwind" fn clone_chain(chain: *const HSPChain) -> *mut HSPChain {
     let mut retval: *mut HSPChain = null_mut();
 
     if chain.is_null() {
@@ -174,12 +174,12 @@ pub unsafe extern "C" fn clone_chain(chain: *const HSPChain) -> *mut HSPChain {
     retval
 }
 
-pub unsafe extern "C" fn blast_mapping_results_new() -> *mut BlastMappingResults {
+pub unsafe extern "C-unwind" fn blast_mapping_results_new() -> *mut BlastMappingResults {
     let retval: *mut BlastMappingResults = calloc(1, size_of::<BlastMappingResults>()).cast();
     retval
 }
 
-pub unsafe extern "C" fn blast_mapping_results_free(
+pub unsafe extern "C-unwind" fn blast_mapping_results_free(
     mut results: *mut BlastMappingResults,
 ) -> *mut BlastMappingResults {
     if results.is_null() {

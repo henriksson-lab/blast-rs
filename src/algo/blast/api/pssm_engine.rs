@@ -247,7 +247,7 @@ impl<'a> CPssmEngine<'a> {
             let status = blast_seq_blk_set_sequence(query_blk.get(), Self::x_guard_protein_query(query)?, query.len() as i32);
             if status != 0 {
                 // it should never get here
-                std::process::abort();
+                ncbi_toolkit::corelib::ncbiexpt::abort();
             }
 
             // Setup the query info structure

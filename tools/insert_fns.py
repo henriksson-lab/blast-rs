@@ -59,7 +59,7 @@ def start(x):
 
 
 src = open(path, encoding='utf-8').read()
-item = re.compile(r'(?m)^(?:pub )?(?:unsafe extern "C" fn|const|static mut|static|struct|union|type|macro_rules!) (\w+)')
+item = re.compile(r'(?m)^(?:pub )?(?:unsafe extern "C(?:-unwind)?" fn|const|static mut|static|struct|union|type|macro_rules!) (\w+)')
 frag = sys.stdin.read()
 parts = [p for p in re.split(r'(?m)^(?=(?:#\[|pub |macro_rules!))', frag)]
 use = ''
@@ -82,7 +82,7 @@ for name, body in blocks:
         where, doc = pos[name], ''
     pos[name] = where
     doc = ''.join(re.sub(r'^/// ?', '// ', l) if body.startswith('macro_rules') else l for l in doc.splitlines(True))
-    old = re.search(rf'(?ms)^(?:(?://|#\[)[^\n]*\n)*(?:pub unsafe extern "C" fn|macro_rules!) {name}\b.*?^}}\n(?:pub\(crate\) use {name};\n)?\n?', src)
+    old = re.search(rf'(?ms)^(?:(?://|#\[)[^\n]*\n)*(?:pub unsafe extern "C(?:-unwind)?" fn|macro_rules!) {name}\b.*?^}}\n(?:pub\(crate\) use {name};\n)?\n?', src)
     if old:
         src = src[:old.start()] + src[old.end():]
     at = None

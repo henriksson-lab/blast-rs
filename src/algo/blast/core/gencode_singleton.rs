@@ -10,7 +10,7 @@ pub static mut g_theInstance: *mut SDynamicSGenCodeNodeArray = core::ptr::null_m
 /// Initialize the genetic code singleton.
 /// @note this function is *NOT* thread safe, call it from the main thread
 /// @sa CAutomaticGenCodeSingleton
-pub unsafe extern "C" fn gen_code_singleton_init() {
+pub unsafe extern "C-unwind" fn gen_code_singleton_init() {
     if g_theInstance.is_null() {
         g_theInstance = dynamic_s_gen_code_node_array_new();
     }
@@ -18,7 +18,7 @@ pub unsafe extern "C" fn gen_code_singleton_init() {
 }
 
 /// Uninitialize the genetic code singleton
-pub unsafe extern "C" fn gen_code_singleton_fini() {
+pub unsafe extern "C-unwind" fn gen_code_singleton_fini() {
     g_theInstance = dynamic_s_gen_code_node_array_free(g_theInstance);
 }
 
@@ -26,7 +26,7 @@ pub unsafe extern "C" fn gen_code_singleton_fini() {
 /// @param gen_code_id genetic code id [in]
 /// @param gen_code_str genetic code string [in]
 /// @return 0 if SUCCESS or already there, otherwise BLASTERR_MEMORY
-pub unsafe extern "C" fn gen_code_singleton_add(gen_code_id: u32, gen_code_str: *const u8) -> i16 {
+pub unsafe extern "C-unwind" fn gen_code_singleton_add(gen_code_id: u32, gen_code_str: *const u8) -> i16 {
     let mut node: SGenCodeNode = core::mem::zeroed();
     node.gc_id = gen_code_id;
     node.gc_str = gen_code_str.cast_mut();
@@ -41,7 +41,7 @@ pub unsafe extern "C" fn gen_code_singleton_add(gen_code_id: u32, gen_code_str: 
 /// @note it's the API layer's responsibility to add least add
 /// BLAST_GENETIC_CODE to the singleton (for backwards compatibility and to meet
 /// the engine's expectations)
-pub unsafe extern "C" fn gen_code_singleton_find(gen_code_id: u32) -> *mut u8 {
+pub unsafe extern "C-unwind" fn gen_code_singleton_find(gen_code_id: u32) -> *mut u8 {
     debug_assert!(!g_theInstance.is_null());
     dynamic_s_gen_code_node_array_find(g_theInstance, gen_code_id)
 }

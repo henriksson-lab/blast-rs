@@ -56,7 +56,7 @@ impl CRPSTBlastnNode {
     fn x_main(&self) -> Result<Option<()>, CException> {
         let bah = self.get_diag_handler();
         let args: &CArgs = self.get_args();
-        let mut node_args = CRPSTBlastnAppArgs::new_node(std::mem::take(&mut *self.m_Input.lock().unwrap()))?;
+        let mut node_args = CRPSTBlastnAppArgs::new_node(std::mem::take(&mut *self.m_Input.lock().unwrap_or_else(|e| e.into_inner())))?;
         let cmd_line_args = &mut node_args;
         let out = CNcbiOstream::new(Box::new(self.m_Output.clone()));
 
@@ -173,7 +173,7 @@ impl CBlastNode for CRPSTBlastnNode {
 
     fn get_blast_results(&self, os: &CNcbiOstream) -> i32 {
         if self.get_state() == EState::eDone {
-            let output = self.m_Output.0.lock().unwrap();
+            let output = self.m_Output.0.lock().unwrap_or_else(|e| e.into_inner());
             if !output.is_empty() {
                 os.write(&*output);
             }

@@ -39,7 +39,7 @@ fn run(out: &mut String, spec: &str, bss: &CBioseq_set, alns: &[CDense_seg]) -> 
     let mut lines = spec.lines().map(|l| l.split(' ').map(|x| x.parse().unwrap()).collect::<Vec<i64>>());
     let head = lines.next().unwrap();
     let scope = CScope::new();
-    scope.add_top_level_seq_entry(&Arc::new(CSeq_entry::e_Set(bss.clone())), CObjectManager::kPriority_Default);
+    scope.add_top_level_seq_entry(&Arc::new(CSeq_entry::e_Set(bss.clone())), CObjectManager::kPriority_Default).unwrap();
     let mut mix = CAlnMix::new(&scope);
     let ds = if head[0] != 0 {
         for ds in alns {

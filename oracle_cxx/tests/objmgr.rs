@@ -53,7 +53,7 @@ fn run(out: &mut String, spec: &str, bss: &CBioseq_set, loc: &CSeq_loc) -> Resul
     let scope = CScope::new();
     let prio = CObjectManager::kPriority_Default;
     if head[2] == 0 {
-        scope.add_top_level_seq_entry(&Arc::new(CSeq_entry::e_Set(bss.clone())), prio);
+        scope.add_top_level_seq_entry(&Arc::new(CSeq_entry::e_Set(bss.clone())), prio).unwrap();
     } else {
         for e in &bss.seq_set {
             match e {

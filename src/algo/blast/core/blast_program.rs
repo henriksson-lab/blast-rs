@@ -59,83 +59,83 @@ macro_rules! SAFE_CAST_INT_TO_BOOLEAN {
 }
 
 /// Classify query sequence
-pub unsafe extern "C" fn blast_query_is_protein(p: EBlastProgramType) -> Boolean {
+pub unsafe extern "C-unwind" fn blast_query_is_protein(p: EBlastProgramType) -> Boolean {
     SAFE_CAST_INT_TO_BOOLEAN!(p & PROTEIN_QUERY_MASK as u32)
 }
 
 /// Returns true if the query is nucleotide
 /// @param p program type [in]
-pub unsafe extern "C" fn blast_query_is_nucleotide(p: EBlastProgramType) -> Boolean {
+pub unsafe extern "C-unwind" fn blast_query_is_nucleotide(p: EBlastProgramType) -> Boolean {
     SAFE_CAST_INT_TO_BOOLEAN!(p & NUCLEOTIDE_QUERY_MASK as u32)
 }
 
 /// Returns true if the query is PSSM
 /// @param p program type [in]
-pub unsafe extern "C" fn blast_query_is_pssm(p: EBlastProgramType) -> Boolean {
+pub unsafe extern "C-unwind" fn blast_query_is_pssm(p: EBlastProgramType) -> Boolean {
     SAFE_CAST_INT_TO_BOOLEAN!(p & PSSM_QUERY_MASK as u32)
 }
 
 /// Classify subject sequence
-pub unsafe extern "C" fn blast_subject_is_protein(p: EBlastProgramType) -> Boolean {
+pub unsafe extern "C-unwind" fn blast_subject_is_protein(p: EBlastProgramType) -> Boolean {
     SAFE_CAST_INT_TO_BOOLEAN!(p & PROTEIN_SUBJECT_MASK as u32)
 }
 
 /// Returns true if the subject is nucleotide
 /// @param p program type [in]
-pub unsafe extern "C" fn blast_subject_is_nucleotide(p: EBlastProgramType) -> Boolean {
+pub unsafe extern "C-unwind" fn blast_subject_is_nucleotide(p: EBlastProgramType) -> Boolean {
     SAFE_CAST_INT_TO_BOOLEAN!(p & NUCLEOTIDE_SUBJECT_MASK as u32)
 }
 
 /// Returns true if the subject is PSSM
 /// @param p program type [in]
-pub unsafe extern "C" fn blast_subject_is_pssm(p: EBlastProgramType) -> Boolean {
+pub unsafe extern "C-unwind" fn blast_subject_is_pssm(p: EBlastProgramType) -> Boolean {
     SAFE_CAST_INT_TO_BOOLEAN!(p & PSSM_SUBJECT_MASK as u32)
 }
 
 /// Handle translated searches
-pub unsafe extern "C" fn blast_query_is_translated(p: EBlastProgramType) -> Boolean {
+pub unsafe extern "C-unwind" fn blast_query_is_translated(p: EBlastProgramType) -> Boolean {
     SAFE_CAST_INT_TO_BOOLEAN!(p & TRANSLATED_QUERY_MASK as u32)
 }
 
 /// Returns true if the subject is translated
 /// @param p program type [in]
-pub unsafe extern "C" fn blast_subject_is_translated(p: EBlastProgramType) -> Boolean {
+pub unsafe extern "C-unwind" fn blast_subject_is_translated(p: EBlastProgramType) -> Boolean {
     SAFE_CAST_INT_TO_BOOLEAN!(p & TRANSLATED_SUBJECT_MASK as u32)
 }
 
 /// Handle special programs
-pub unsafe extern "C" fn blast_program_is_psi_blast(p: EBlastProgramType) -> Boolean {
+pub unsafe extern "C-unwind" fn blast_program_is_psi_blast(p: EBlastProgramType) -> Boolean {
     SAFE_CAST_INT_TO_BOOLEAN!(p & PSSM_QUERY_MASK as u32)
 }
 
 /// Returns true if program is PHI-BLAST (i.e.: involves a pattern)
 /// @param p program type [in]
-pub unsafe extern "C" fn blast_program_is_phi_blast(p: EBlastProgramType) -> Boolean {
+pub unsafe extern "C-unwind" fn blast_program_is_phi_blast(p: EBlastProgramType) -> Boolean {
     SAFE_CAST_INT_TO_BOOLEAN!(p & PATTERN_QUERY_MASK as u32)
 }
 
 /// Returns true if program is RPS-BLAST (i.e.: involves a PSSM as subject)
 /// @param p program type [in]
-pub unsafe extern "C" fn blast_program_is_rps_blast(p: EBlastProgramType) -> Boolean {
+pub unsafe extern "C-unwind" fn blast_program_is_rps_blast(p: EBlastProgramType) -> Boolean {
     SAFE_CAST_INT_TO_BOOLEAN!(p & PSSM_SUBJECT_MASK as u32)
 }
 
-pub unsafe extern "C" fn blast_program_is_mapping(p: EBlastProgramType) -> Boolean {
+pub unsafe extern "C-unwind" fn blast_program_is_mapping(p: EBlastProgramType) -> Boolean {
     SAFE_CAST_INT_TO_BOOLEAN!(p & MAPPING_MASK as u32)
 }
 
-pub unsafe extern "C" fn blast_query_is_pattern(p: EBlastProgramType) -> Boolean {
+pub unsafe extern "C-unwind" fn blast_query_is_pattern(p: EBlastProgramType) -> Boolean {
     SAFE_CAST_INT_TO_BOOLEAN!(p & PATTERN_QUERY_MASK as u32)
 }
 
-pub unsafe extern "C" fn blast_program_is_nucleotide(p: EBlastProgramType) -> Boolean {
+pub unsafe extern "C-unwind" fn blast_program_is_nucleotide(p: EBlastProgramType) -> Boolean {
     (blast_query_is_nucleotide(p) != 0 && blast_subject_is_nucleotide(p) != 0 &&
         blast_query_is_translated(p) == 0 && blast_subject_is_translated(p) == 0) as Boolean
 }
 
 /// Returns true if program is not undefined
 /// @param p program type [in]
-pub unsafe extern "C" fn blast_program_is_valid(p: EBlastProgramType) -> Boolean {
+pub unsafe extern "C-unwind" fn blast_program_is_valid(p: EBlastProgramType) -> Boolean {
     match p {
         eBlastTypeBlastp
         | eBlastTypeBlastn

@@ -12,7 +12,7 @@ use super::writedb_gimask::CWriteDB_GiMask;
 use super::writedb_lmdb::*;
 use super::writedb_volume::CWriteDB_Volume;
 use crate::corelib::ncbidiag::*;
-use crate::corelib::ncbiexpt::{CException, terminate_on_error};
+use crate::corelib::ncbiexpt::{CException, terminate_in_destructor};
 use crate::corelib::ncbifile::CDirEntry;
 use crate::corelib::ncbiobj::deref;
 use crate::corelib::ncbistr::NStr;
@@ -1286,7 +1286,7 @@ impl Drop for CWriteDB_Impl {
     fn drop(&mut self) {
         match self.close() {
             Err(e) if e.is_a("CWriteDBException") => err_post(eDiag_Error, &STR!("BLAST Database creation error: ", e.get_msg())),
-            r => terminate_on_error(r),
+            r => terminate_in_destructor(r),
         }
     }
 }

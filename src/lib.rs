@@ -15,8 +15,8 @@
 //! ```
 //!
 //! [`Search`] has the settings, [`Database`] opens or makes databases, [`QueryHits`] are the results. Everything that can fail returns an
-//! [`Error`]; a panic is a fault of this crate, though for now some states that shouldn't happen still end that way. Nothing is
-//! printed, and no server is contacted.
+//! [`Error`]; a state that shouldn't happen is one of the kind [`ErrorKind::Internal`], unless the program is built with
+//! `panic = "abort"`. Nothing is printed, except Rust's own message for a panic, and no server is contacted.
 //!
 //! Without optimization it is very slow. To have it optimized also in debug builds, put this in `Cargo.toml`:
 //!

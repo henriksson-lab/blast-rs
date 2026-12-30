@@ -264,7 +264,7 @@ fn fasta_text(r: &mut Rng, prot: bool) -> Vec<u8> {
     let eol: &[u8] = *r.pick(&[b"\n" as &[u8], b"\n", b"\n", b"\n", b"\r\n", b"\r"]);
     let mixed = r.below(12) == 0;
     let wild = r.below(3) == 0;
-    let mut end = |r: &mut Rng, s: &mut Vec<u8>| s.extend_from_slice(if mixed { *r.pick(&[b"\n" as &[u8], b"\r\n", b"\r", b"\n\n", b"\n\r"]) } else { eol });
+    let end = |r: &mut Rng, s: &mut Vec<u8>| s.extend_from_slice(if mixed { *r.pick(&[b"\n" as &[u8], b"\r\n", b"\r", b"\n\n", b"\n\r"]) } else { eol });
     if wild && r.below(4) == 0 {
         s.extend_from_slice(r.pick(&["; comment", "", "!x", " ", "junk here", "#c", "123"]).as_bytes());
         end(r, &mut s);

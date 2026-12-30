@@ -1557,7 +1557,7 @@ impl CSeq_id {
 
         let flag_len = if flag_char == 0 { 0 } else { 1 };
         let digit_count = main_size - digit_pos - flag_len;
-        let guide = s_Guide.read().unwrap().clone();
+        let guide = s_Guide.read().unwrap_or_else(|e| e.into_inner()).clone();
         let found_ai = guide.find(SAccGuide::s_key(digit_pos, digit_count), main_acc, None);
         let mut ai = found_ai.info & !Self::fAcc_specials;
         if ai & Self::fAcc_fallback != 0 {
@@ -1605,7 +1605,7 @@ impl CSeq_id {
             // always just protein
             CSeq_id::e_Pir(_) | CSeq_id::e_Swissprot(_) | CSeq_id::e_Prf(_) => r#type as u32 | Self::fAcc_prot, // but *NOT* e_Pdb
             CSeq_id::e_General(dbt) => {
-                let guide = s_Guide.read().unwrap().clone();
+                let guide = s_Guide.read().unwrap_or_else(|e| e.into_inner()).clone();
                 guide.general.get(&dbt.db.to_ascii_uppercase()).map_or(Self::eAcc_general, |it| it.info)
             }
             _ => {

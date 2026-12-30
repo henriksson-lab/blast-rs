@@ -82,7 +82,7 @@ pub struct GapStateArrayStruct {
 /// Free the gap state structure.
 /// @param state_struct The state structure to free
 /// @return Always NULL
-pub unsafe extern "C" fn gap_state_free(mut state_struct: *mut GapStateArrayStruct) -> *mut GapStateArrayStruct {
+pub unsafe extern "C-unwind" fn gap_state_free(mut state_struct: *mut GapStateArrayStruct) -> *mut GapStateArrayStruct {
     let mut next: *mut GapStateArrayStruct;
 
     while !state_struct.is_null() {
@@ -98,7 +98,7 @@ pub unsafe extern "C" fn gap_state_free(mut state_struct: *mut GapStateArrayStru
 /// Initialize the edit script structure.
 ///  @param size number of elements to allocate.
 ///  @return Pointer to the new edit script
-pub unsafe extern "C" fn gap_edit_script_new(size: i32) -> *mut GapEditScript {
+pub unsafe extern "C-unwind" fn gap_edit_script_new(size: i32) -> *mut GapEditScript {
     let new: *mut GapEditScript;
 
     if size <= 0 {
@@ -117,7 +117,7 @@ pub unsafe extern "C" fn gap_edit_script_new(size: i32) -> *mut GapEditScript {
 /// Free edit script structure.
 ///  @param esp Pointer to the edit script [in]
 ///  @return NULL
-pub unsafe extern "C" fn gap_edit_script_delete(mut old: *mut GapEditScript) -> *mut GapEditScript {
+pub unsafe extern "C-unwind" fn gap_edit_script_delete(mut old: *mut GapEditScript) -> *mut GapEditScript {
     if !old.is_null() {
         sfree!((*old).op_type);
         sfree!((*old).num);
@@ -129,7 +129,7 @@ pub unsafe extern "C" fn gap_edit_script_delete(mut old: *mut GapEditScript) -> 
 /// Duplicates the edit script structure.
 ///  @param old object to be duplicated [in]
 ///  @return Pointer to the new edit script
-pub unsafe extern "C" fn gap_edit_script_dup(old: *const GapEditScript) -> *mut GapEditScript {
+pub unsafe extern "C-unwind" fn gap_edit_script_dup(old: *const GapEditScript) -> *mut GapEditScript {
     let mut new: *mut GapEditScript = null_mut();
     if !old.is_null() {
         new = gap_edit_script_new((*old).size);
@@ -149,7 +149,7 @@ pub unsafe extern "C" fn gap_edit_script_dup(old: *const GapEditScript) -> *mut 
 ///  @param start first element to copy from (zero-offset) [in]
 ///  @param stop last element to copy [in]
 ///  @return 0 on success
-pub unsafe extern "C" fn gap_edit_script_partial_copy(new: *mut GapEditScript, offset: i32, old: *const GapEditScript, start: i32, stop: i32) -> i16 {
+pub unsafe extern "C-unwind" fn gap_edit_script_partial_copy(new: *mut GapEditScript, offset: i32, old: *const GapEditScript, start: i32, stop: i32) -> i16 {
     let size: i32 = 1 + stop - start;
     let mut new_index: i32;
     let mut old_index: i32;
@@ -176,7 +176,7 @@ pub unsafe extern "C" fn gap_edit_script_partial_copy(new: *mut GapEditScript, o
 ///  @param edit_block The script to examine [in/modified]
 ///  @param total_ops Number of operations the script must support [in]
 ///  @return 0 if successful, nonzero otherwise
-pub unsafe extern "C" fn s_gap_prelim_edit_block_realloc(edit_block: *mut GapPrelimEditBlock, total_ops: i32) -> i16 {
+pub unsafe extern "C-unwind" fn s_gap_prelim_edit_block_realloc(edit_block: *mut GapPrelimEditBlock, total_ops: i32) -> i16 {
     if (*edit_block).num_ops_allocated <= total_ops {
         let new_size: i32 = total_ops * 2;
         let new_ops: *mut GapPrelimEditScript;
@@ -199,7 +199,7 @@ pub unsafe extern "C" fn s_gap_prelim_edit_block_realloc(edit_block: *mut GapPre
 /// @param op_type The edit operation to add [in]
 /// @param num_ops The number of operations of the specified type [in]
 /// @return 0 on success, nonzero otherwise
-pub unsafe extern "C" fn s_gap_prelim_edit_block_add_new(edit_block: *mut GapPrelimEditBlock, op_type: EGapAlignOpType, num_ops: i32) -> i16 {
+pub unsafe extern "C-unwind" fn s_gap_prelim_edit_block_add_new(edit_block: *mut GapPrelimEditBlock, op_type: EGapAlignOpType, num_ops: i32) -> i16 {
     if s_gap_prelim_edit_block_realloc(edit_block, (*edit_block).num_ops + 2) != 0 {
         return -1;
     }
@@ -220,7 +220,7 @@ pub unsafe extern "C" fn s_gap_prelim_edit_block_add_new(edit_block: *mut GapPre
 ///  @param edit_block The script to update [in/modified]
 ///  @param op_type The operation type to add [in]
 ///  @param num_ops The number of the specified type of operation to add [in]
-pub unsafe extern "C" fn gap_prelim_edit_block_add(edit_block: *mut GapPrelimEditBlock, op_type: EGapAlignOpType, num_ops: i32) {
+pub unsafe extern "C-unwind" fn gap_prelim_edit_block_add(edit_block: *mut GapPrelimEditBlock, op_type: EGapAlignOpType, num_ops: i32) {
     if num_ops == 0 {
         return;
     }
@@ -234,7 +234,7 @@ pub unsafe extern "C" fn gap_prelim_edit_block_add(edit_block: *mut GapPrelimEdi
 
 /// Allocates a preliminary edit block structure
 ///  @return Pointer to the allocated preliminary edit block
-pub unsafe extern "C" fn gap_prelim_edit_block_new() -> *mut GapPrelimEditBlock {
+pub unsafe extern "C-unwind" fn gap_prelim_edit_block_new() -> *mut GapPrelimEditBlock {
     let edit_block: *mut GapPrelimEditBlock = malloc(size_of::<GapPrelimEditBlock>()).cast();
     if !edit_block.is_null() {
         (*edit_block).edit_ops = null_mut();
@@ -249,7 +249,7 @@ pub unsafe extern "C" fn gap_prelim_edit_block_new() -> *mut GapPrelimEditBlock 
 /// Frees a preliminary edit block structure
 ///  @param edit_block The edit block to free [in]
 ///  @return Always NULL
-pub unsafe extern "C" fn gap_prelim_edit_block_free(mut edit_block: *mut GapPrelimEditBlock) -> *mut GapPrelimEditBlock {
+pub unsafe extern "C-unwind" fn gap_prelim_edit_block_free(mut edit_block: *mut GapPrelimEditBlock) -> *mut GapPrelimEditBlock {
     if edit_block.is_null() {
         return null_mut();
     }
@@ -261,7 +261,7 @@ pub unsafe extern "C" fn gap_prelim_edit_block_free(mut edit_block: *mut GapPrel
 
 /// Reset a preliminary edit block without freeing it
 /// @param edit_block The preliminary edit block to reset
-pub unsafe extern "C" fn gap_prelim_edit_block_reset(edit_block: *mut GapPrelimEditBlock) {
+pub unsafe extern "C-unwind" fn gap_prelim_edit_block_reset(edit_block: *mut GapPrelimEditBlock) {
     if !edit_block.is_null() {
         (*edit_block).num_ops = 0;
         (*edit_block).last_op = eGapAlignInvalid;
@@ -272,7 +272,7 @@ pub unsafe extern "C" fn gap_prelim_edit_block_reset(edit_block: *mut GapPrelimE
 /// @param edit_block1 First traceback block [in]
 /// @param edit_block2 Second traceback block, to be appended at the end of
 ///                    the first.
-pub unsafe extern "C" fn gap_prelim_edit_block_append(edit_block1: *mut GapPrelimEditBlock, edit_block2: *mut GapPrelimEditBlock) {
+pub unsafe extern "C-unwind" fn gap_prelim_edit_block_append(edit_block1: *mut GapPrelimEditBlock, edit_block2: *mut GapPrelimEditBlock) {
     let mut index: i32;
     let mut op: *mut GapPrelimEditScript;
 

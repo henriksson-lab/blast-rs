@@ -38,7 +38,7 @@ pub const TARGET_HIT_PROB: f64 = 0.98;
 ///  the matrices gets allocated later.
 /// @param m pointer to intermediate state [in][out]
 /// @return -1 if m is NULL, zero otherwise
-pub unsafe extern "C" fn s_matrix_data_init(m: *mut MatrixData) -> i16 {
+pub unsafe extern "C-unwind" fn s_matrix_data_init(m: *mut MatrixData) -> i16 {
     if m.is_null() {
         return -1;
     }
@@ -49,7 +49,7 @@ pub unsafe extern "C" fn s_matrix_data_init(m: *mut MatrixData) -> i16 {
 
 /// Free previously allocated scratch data
 /// @param m pointer to intermediate state [in][out]
-pub unsafe extern "C" fn s_matrix_data_free(m: *mut MatrixData) {
+pub unsafe extern "C-unwind" fn s_matrix_data_free(m: *mut MatrixData) {
     if !m.is_null() {
         sfree!((*m).power_matrix);
         sfree!((*m).prod_matrix);
@@ -64,7 +64,7 @@ pub unsafe extern "C" fn s_matrix_data_free(m: *mut MatrixData) {
 /// @param percent_identity The desired amount of identity in
 ///              alignments. A fractional number (0...1) [in]
 /// @return 0 if successful
-pub unsafe extern "C" fn s_matrix_data_reset(
+pub unsafe extern "C-unwind" fn s_matrix_data_reset(
     m: *mut MatrixData,
     new_word_size: i32,
     percent_identity: f64,
@@ -101,7 +101,7 @@ pub unsafe extern "C" fn s_matrix_data_reset(
 /// @param matrix_dim Dimension of the matrix [in]
 /// @param identity The desired amount of identity in
 ///              alignments. A fractional number (0...1) [in]
-pub unsafe extern "C" fn s_set_initial_matrix(matrix: *mut f64, matrix_dim: i32, identity: f64) {
+pub unsafe extern "C-unwind" fn s_set_initial_matrix(matrix: *mut f64, matrix_dim: i32, identity: f64) {
     let mut i: i32;
     let mut row: *mut f64;
 
@@ -130,7 +130,7 @@ pub unsafe extern "C" fn s_set_initial_matrix(matrix: *mut f64, matrix_dim: i32,
 ///              regular that the matrix can be implicitly used [in]
 /// @param prod space for the matrix product [out]
 /// @param dim The dimension of all matrices [in]
-pub unsafe extern "C" fn s_matrix_multiply(a: *mut f64, identity: f64, prod: *mut f64, dim: i32) {
+pub unsafe extern "C-unwind" fn s_matrix_multiply(a: *mut f64, identity: f64, prod: *mut f64, dim: i32) {
     let mut i: i32;
     let mut j: i32;
     let mut prod_row: *mut f64;
@@ -186,7 +186,7 @@ pub unsafe extern "C" fn s_matrix_multiply(a: *mut f64, identity: f64, prod: *mu
 /// @param a The matrix [in]
 /// @param prod Space to store the product [out]
 /// @param dim The matrix dimesnion [in]
-pub unsafe extern "C" fn s_matrix_square(a: *mut f64, prod: *mut f64, dim: i32) {
+pub unsafe extern "C-unwind" fn s_matrix_square(a: *mut f64, prod: *mut f64, dim: i32) {
     let mut i: i32;
     let mut j: i32;
     let mut k: i32;
@@ -246,7 +246,7 @@ pub unsafe extern "C" fn s_matrix_square(a: *mut f64, prod: *mut f64, dim: i32) 
 ///              and increases the computed probability that alignments
 ///              will be found [in]
 /// @return 0 if the probability was successfully computed
-pub unsafe extern "C" fn s_find_hit_probability(
+pub unsafe extern "C-unwind" fn s_find_hit_probability(
     m: *mut MatrixData,
     word_size: i32,
     min_percent_identity: f64,
@@ -315,7 +315,7 @@ pub unsafe extern "C" fn s_find_hit_probability(
 /// @param min_align_length The smallest alignment length desired [in]
 /// @return The optimal word size, or zero if the optimization
 ///         process failed
-pub unsafe extern "C" fn s_find_word_size(
+pub unsafe extern "C-unwind" fn s_find_word_size(
     m: *mut MatrixData,
     min_percent_identity: f64,
     min_align_length: i32,
@@ -413,7 +413,7 @@ pub unsafe extern "C" fn s_find_word_size(
 }
 
 /// see blast_tune.h
-pub unsafe extern "C" fn blast_find_best_nucleotide_word_size(
+pub unsafe extern "C-unwind" fn blast_find_best_nucleotide_word_size(
     min_percent_identity: f64,
     mut min_align_length: i32,
 ) -> i32 {

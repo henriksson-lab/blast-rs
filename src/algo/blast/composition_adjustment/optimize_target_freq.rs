@@ -23,7 +23,7 @@ use ncbi_toolkit::c_compat::{log, pre_inc};
 /// @param W            the product, a matrix of size 2 * alphsize - 1
 /// @param diagonal     a vector that represents the diagonal of D, of
 ///                     length alphsize * alphsize
-pub unsafe extern "C" fn scaled_symmetric_product_a(w: *mut *mut f64, diagonal: *const f64, alphsize: i32) {
+pub unsafe extern "C-unwind" fn scaled_symmetric_product_a(w: *mut *mut f64, diagonal: *const f64, alphsize: i32) {
     let mut row_w: i32;
     let mut col_w: i32; /* iteration indices over the rows and columns of W */
     let mut i: i32;
@@ -70,7 +70,7 @@ pub unsafe extern "C" fn scaled_symmetric_product_a(w: *mut *mut f64, diagonal: 
 /// @param y            a vector of size 2 * alphsize - 1
 /// @param alpha        a scalar
 /// @param x            a vector of size alphsize * alphsize
-pub unsafe extern "C" fn multiply_by_a(beta: f64, y: *mut f64, alphsize: i32, alpha: f64, x: *const f64) {
+pub unsafe extern "C-unwind" fn multiply_by_a(beta: f64, y: *mut f64, alphsize: i32, alpha: f64, x: *const f64) {
     let mut i: i32;
     let mut j: i32; /* iteration indices over characters in the alphabet */
     if beta == 0.0 {
@@ -118,7 +118,7 @@ pub unsafe extern "C" fn multiply_by_a(beta: f64, y: *mut f64, alphsize: i32, al
 /// @param y            a vector of size alphsize * alphsize
 /// @param alpha        a scalar
 /// @param x            a vector of size 2 * alphsize - 1
-pub unsafe extern "C" fn multiply_by_atranspose(
+pub unsafe extern "C-unwind" fn multiply_by_atranspose(
     beta: f64,
     y: *mut f64,
     alphsize: i32,
@@ -170,7 +170,7 @@ pub unsafe extern "C" fn multiply_by_atranspose(
 /// @param x            the substitution probabilities
 /// @param row_sums     row sums of the substitution probabilities
 /// @param col_sums     column sums of the substitution probabilities
-pub unsafe extern "C" fn residuals_linear_constraints(
+pub unsafe extern "C-unwind" fn residuals_linear_constraints(
     r_a: *mut f64,
     alphsize: i32,
     x: *const f64,
@@ -204,7 +204,7 @@ pub unsafe extern "C" fn residuals_linear_constraints(
 /// @param constrain_rel_entropy    if true, then the relative entropy
 ///                                 constraint is used in this optimization
 ///                                 problem.
-pub unsafe extern "C" fn dual_residuals(
+pub unsafe extern "C-unwind" fn dual_residuals(
     resids_x: *mut f64,
     alphsize: i32,
     grads: *mut *mut f64,
@@ -256,7 +256,7 @@ pub unsafe extern "C" fn dual_residuals(
 /// @param z            the dual variables (Lagrange multipliers)
 /// @param constrain_rel_entropy    if true, the relative entropy
 ///                                 constraint is used
-pub unsafe extern "C" fn calculate_residuals(
+pub unsafe extern "C-unwind" fn calculate_residuals(
     rnorm: *mut f64,
     resids_x: *mut f64,
     alphsize: i32,
@@ -335,7 +335,7 @@ pub struct ReNewtonSystem {
 /// @param newton_system      on entry *newton_system points to the
 ///                           system to be freed.  On exit, *newton_system
 ///                           is set to NULL.
-pub unsafe extern "C" fn re_newton_system_free(newton_system: *mut *mut ReNewtonSystem) {
+pub unsafe extern "C-unwind" fn re_newton_system_free(newton_system: *mut *mut ReNewtonSystem) {
     if !(*newton_system).is_null() {
         nlm_dense_matrix_free(&raw mut (**newton_system).w);
 
@@ -357,7 +357,7 @@ pub unsafe extern "C" fn re_newton_system_free(newton_system: *mut *mut ReNewton
 ///
 /// @param alphsize    the size of the alphabet for this optimization
 ///                     problem.
-pub unsafe extern "C" fn re_newton_system_new(alphsize: i32) -> *mut ReNewtonSystem {
+pub unsafe extern "C-unwind" fn re_newton_system_new(alphsize: i32) -> *mut ReNewtonSystem {
     let mut newton_system: *mut ReNewtonSystem; /* the new ReNewtonSystem */
     'normal_return: {
         'error_return: {
@@ -404,7 +404,7 @@ pub unsafe extern "C" fn re_newton_system_new(alphsize: i32) -> *mut ReNewtonSys
 ///                                 problem.
 /// @param workspace          an allocated workspace array at least
 ///                           as large as the number of target frequencies
-pub unsafe extern "C" fn factor_re_newton_system(
+pub unsafe extern "C-unwind" fn factor_re_newton_system(
     newton_system: *mut ReNewtonSystem,
     x: *const f64,
     z: *const f64,
@@ -488,7 +488,7 @@ pub unsafe extern "C" fn factor_re_newton_system(
 /// @param newton_system   the factored matrix for the Newton system.
 /// @param workspace       an allocated workspace array at least
 ///                        as large as the number of target frequencies
-pub unsafe extern "C" fn solve_re_newton_system(
+pub unsafe extern "C-unwind" fn solve_re_newton_system(
     x: *mut f64,
     z: *mut f64,
     newton_system: *const ReNewtonSystem,
@@ -570,7 +570,7 @@ pub unsafe extern "C" fn solve_re_newton_system(
 ///                      lambda = 1).
 /// @param constrain_rel_entropy     if true, the relative entropy constraint
 ///                                  is used in this optimization problem
-pub unsafe extern "C" fn evaluate_re_functions(
+pub unsafe extern "C-unwind" fn evaluate_re_functions(
     values: *mut f64,
     grads: *mut *mut f64,
     alphsize: i32,
@@ -613,7 +613,7 @@ pub unsafe extern "C" fn evaluate_re_functions(
 ///                      stored in row-major order
 /// @param row_freqs     background frequencies of one sequence
 /// @param col_freqs     background frequencies of the other sequence
-pub unsafe extern "C" fn compute_scores_from_probs(
+pub unsafe extern "C-unwind" fn compute_scores_from_probs(
     scores: *mut f64,
     alphsize: i32,
     target_freqs: *const f64,
@@ -639,7 +639,7 @@ pub unsafe extern "C" fn compute_scores_from_probs(
 }
 
 /// Documented in optimized_target_freq.h
-pub unsafe extern "C" fn blast_optimize_target_frequencies(
+pub unsafe extern "C-unwind" fn blast_optimize_target_frequencies(
     x: *mut f64,
     alphsize: i32,
     iterations: *mut i32,

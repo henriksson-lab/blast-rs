@@ -4,7 +4,7 @@
 //! The original can sort very long lists in several threads, which gives the same order.
 use crate::corelib::ncbi_param::get_env;
 use crate::corelib::ncbidiag::{eDiag_Info, log_post};
-use crate::corelib::ncbiexpt::{CException, terminate_on_error};
+use crate::corelib::ncbiexpt::{CException, terminate_in_destructor};
 use crate::corelib::ncbifile::CFile;
 use crate::corelib::ncbistr::NStr;
 use crate::corelib::ncbistre::CNcbiOfstream;
@@ -306,8 +306,8 @@ fn s_wirte_ids(os: &mut CNcbiOfstream, ids: &mut [&string]) -> u32 {
 
 impl Drop for CWriteDB_LMDB {
     fn drop(&mut self) {
-        terminate_on_error(self.x_create_oid_to_seqids_lookup_file());
-        terminate_on_error(self.x_commit_transaction());
+        terminate_in_destructor(self.x_create_oid_to_seqids_lookup_file());
+        terminate_in_destructor(self.x_commit_transaction());
         CBlastLMDBManager::get_instance().close_env(&self.m_Db);
         CFile::new(&STR!(self.m_Db, "-lock")).remove();
     }
@@ -475,9 +475,9 @@ fn s_wirte_oids(os: &mut CNcbiOfstream, oids: &mut Vec<TOid>) -> u32 {
 
 impl Drop for CWriteDB_TaxID {
     fn drop(&mut self) {
-        terminate_on_error(self.x_create_oid_to_tax_ids_lookup_file());
-        terminate_on_error(self.x_create_tax_id_to_oids_lookup_file());
-        terminate_on_error(self.x_commit_transaction());
+        terminate_in_destructor(self.x_create_oid_to_tax_ids_lookup_file());
+        terminate_in_destructor(self.x_create_tax_id_to_oids_lookup_file());
+        terminate_in_destructor(self.x_commit_transaction());
         CBlastLMDBManager::get_instance().close_env(&self.m_Db);
         CFile::new(&STR!(self.m_Db, "-lock")).remove();
     }

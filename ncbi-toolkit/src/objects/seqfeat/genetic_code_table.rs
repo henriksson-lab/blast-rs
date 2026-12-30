@@ -230,7 +230,7 @@ static m_TransTablesById: Mutex<BTreeMap<i32, Arc<CTrans_table>>> = Mutex::new(B
 impl CGen_code_table {
     /// `GetTransTable(int id)`
     pub fn get_trans_table(id: i32) -> Result<Arc<CTrans_table>, CException> {
-        let mut tables = m_TransTablesById.lock().unwrap();
+        let mut tables = m_TransTablesById.lock().unwrap_or_else(|e| e.into_inner());
         // look for already created translation table
         if let Some(tbl) = tables.get(&id) {
             return Ok(tbl.clone());

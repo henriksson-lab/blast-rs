@@ -242,7 +242,7 @@ fn s_try_main(app: &mut dyn CNcbiApplication, setup: &mut CAppSetup, conf: &stri
         return Ok(0);
     }
     let args = Arc::new(setup.m_Args.take().expect("Init reads the arguments"));
-    match app.run(&args) {
+    match super::ncbiexpt::catch_thrown(|| app.run(&args)).flatten() {
         Ok(status) => Ok(status),
         Err(e) if e.is_a("CArgException") => Err(e.rethrow_same(file!(), line!(), "Application's execution failed".into())),
         Err(e) if e.is_std() => {
@@ -271,6 +271,7 @@ pub fn app_main(app: &mut dyn CNcbiApplication) -> i32 {
     }
     // without a configuration until it is loaded
     CNcbiApplicationAPI { m_config: CNcbiRegistry::default(), m_ProgramDisplayName: CDirEntry::split_path(&exe.0).1 }.set_instance();
+    super::ncbiexpt::set_is_program();
     // a failed check in a thread ends the program, as a crash does in the original, instead of leaving the others waiting
     let report = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {

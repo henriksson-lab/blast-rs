@@ -8,15 +8,15 @@ use crate::algo::blast::core::blast_query_info::BlastQueryInfo;
 // ===== include/algo/blast/core/blast_hspfilter.h =====
 
 /// Function pointer typedef to implement hsp_writer
-pub type BlastHSPWriterNewFn = Option<unsafe extern "C" fn(*mut c_void, *mut BlastQueryInfo, *mut BLAST_SequenceBlk) -> *mut BlastHSPWriter>;
+pub type BlastHSPWriterNewFn = Option<unsafe extern "C-unwind" fn(*mut c_void, *mut BlastQueryInfo, *mut BLAST_SequenceBlk) -> *mut BlastHSPWriter>;
 
-pub type BlastHSPWriterFreeFn = Option<unsafe extern "C" fn(*mut BlastHSPWriter) -> *mut BlastHSPWriter>;
+pub type BlastHSPWriterFreeFn = Option<unsafe extern "C-unwind" fn(*mut BlastHSPWriter) -> *mut BlastHSPWriter>;
 
-pub type BlastHSPWriterInitFn = Option<unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32>;
+pub type BlastHSPWriterInitFn = Option<unsafe extern "C-unwind" fn(*mut c_void, *mut c_void) -> i32>;
 
-pub type BlastHSPWriterRunFn = Option<unsafe extern "C" fn(*mut c_void, *mut BlastHSPList) -> i32>;
+pub type BlastHSPWriterRunFn = Option<unsafe extern "C-unwind" fn(*mut c_void, *mut BlastHSPList) -> i32>;
 
-pub type BlastHSPWriterFinalFn = Option<unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32>;
+pub type BlastHSPWriterFinalFn = Option<unsafe extern "C-unwind" fn(*mut c_void, *mut c_void) -> i32>;
 
 /// ADT definition of BlastHSPWriter
 #[repr(C)]
@@ -39,11 +39,11 @@ pub struct BlastHSPWriterInfo {
 }
 
 /// Function pointer typedef to implement hsp_pipe
-pub type BlastHSPPipeNewFn = Option<unsafe extern "C" fn(*mut c_void, *mut BlastQueryInfo) -> *mut BlastHSPPipe>;
+pub type BlastHSPPipeNewFn = Option<unsafe extern "C-unwind" fn(*mut c_void, *mut BlastQueryInfo) -> *mut BlastHSPPipe>;
 
-pub type BlastHSPPipeFreeFn = Option<unsafe extern "C" fn(*mut BlastHSPPipe) -> *mut BlastHSPPipe>;
+pub type BlastHSPPipeFreeFn = Option<unsafe extern "C-unwind" fn(*mut BlastHSPPipe) -> *mut BlastHSPPipe>;
 
-pub type BlastHSPPipeRunFn = Option<unsafe extern "C" fn(*mut c_void, *mut BlastHSPResults) -> i32>;
+pub type BlastHSPPipeRunFn = Option<unsafe extern "C-unwind" fn(*mut c_void, *mut BlastHSPResults) -> i32>;
 
 /// ADT definition of BlastHSPPipe
 #[repr(C)]

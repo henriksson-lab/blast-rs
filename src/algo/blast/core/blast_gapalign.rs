@@ -106,7 +106,7 @@ pub const CHUNKSIZE: i32 = 2097152;
 /// @param length The length for which the state structure has to be
 ///        found [in]
 /// @return The found or created state structure
-pub unsafe extern "C" fn s_gap_get_state(
+pub unsafe extern "C-unwind" fn s_gap_get_state(
     head: *mut *mut GapStateArrayStruct,
     mut length: i32,
 ) -> *mut GapStateArrayStruct {
@@ -157,7 +157,7 @@ pub unsafe extern "C" fn s_gap_get_state(
 }
 
 /// Remove a state from a state structure
-pub unsafe extern "C" fn s_gap_purge_state(mut state_struct: *mut GapStateArrayStruct) -> Boolean {
+pub unsafe extern "C-unwind" fn s_gap_purge_state(mut state_struct: *mut GapStateArrayStruct) -> Boolean {
     while !state_struct.is_null() {
         /*
         memset(state_struct->state_array, 0, state_struct->used);
@@ -170,7 +170,7 @@ pub unsafe extern "C" fn s_gap_purge_state(mut state_struct: *mut GapStateArrayS
 }
 
 /// Deallocate the memory for greedy gapped alignment
-pub unsafe extern "C" fn s_blast_greedy_aligns_free(mut gamp: *mut SGreedyAlignMem) -> *mut SGreedyAlignMem {
+pub unsafe extern "C-unwind" fn s_blast_greedy_aligns_free(mut gamp: *mut SGreedyAlignMem) -> *mut SGreedyAlignMem {
     if !(*gamp).last_seq2_off.is_null() {
         sfree!(*(*gamp).last_seq2_off.add(0));
         sfree!((*gamp).last_seq2_off);
@@ -195,7 +195,7 @@ pub unsafe extern "C" fn s_blast_greedy_aligns_free(mut gamp: *mut SGreedyAlignM
 /// @param max_d The maximum distance to search [in]
 /// @param Xdrop The Xdrop value [in]
 /// @return The allocated SGreedyAlignMem structure
-pub unsafe extern "C" fn s_blast_greedy_align_mem_alloc(
+pub unsafe extern "C-unwind" fn s_blast_greedy_align_mem_alloc(
     score_params: *const BlastScoringParameters,
     ext_params: *const BlastExtensionParameters,
     mut max_d: i32,
@@ -306,7 +306,7 @@ pub unsafe extern "C" fn s_blast_greedy_align_mem_alloc(
 }
 
 /// Documented in blast_gapalign.h
-pub unsafe extern "C" fn blast_gap_align_struct_free(
+pub unsafe extern "C-unwind" fn blast_gap_align_struct_free(
     mut gap_align: *mut BlastGapAlignStruct,
 ) -> *mut BlastGapAlignStruct {
     if gap_align.is_null() {
@@ -329,7 +329,7 @@ pub unsafe extern "C" fn blast_gap_align_struct_free(
 }
 
 /// Documented in blast_gapalign.h
-pub unsafe extern "C" fn blast_gap_align_struct_new(
+pub unsafe extern "C-unwind" fn blast_gap_align_struct_new(
     score_params: *const BlastScoringParameters,
     ext_params: *const BlastExtensionParameters,
     mut max_subject_length: u32,
@@ -415,7 +415,7 @@ pub const SCRIPT_EXTEND_GAP_A: i32 = 0x10;
 /// continue a gap in B
 pub const SCRIPT_EXTEND_GAP_B: i32 = 0x40;
 
-pub unsafe extern "C" fn align_ex(
+pub unsafe extern "C-unwind" fn align_ex(
     a: *const u8,
     b: *const u8,
     m: i32,
@@ -786,7 +786,7 @@ pub unsafe extern "C" fn align_ex(
     best_score
 }
 
-pub unsafe extern "C" fn blast_semi_gapped_align(
+pub unsafe extern "C-unwind" fn blast_semi_gapped_align(
     a: *const u8,
     b: *const u8,
     m: i32,
@@ -1064,7 +1064,7 @@ pub const RESTRICT_SIZE: i32 = 10;
 /// @param query_offset The starting offset in query [in]
 /// @param reverse_sequence Do reverse the sequence [in]
 /// @return The best alignment score found.
-pub unsafe extern "C" fn s_restricted_gapped_align(
+pub unsafe extern "C-unwind" fn s_restricted_gapped_align(
     a: *const u8,
     b: *const u8,
     m: i32,
@@ -1410,7 +1410,7 @@ pub const SCRIPT_OOF_OPEN_GAP: i32 = 0x08;
 /// @param query_offset The starting offset in query [in]
 /// @param reversed Has the sequence been reversed? Used for psi-blast [in]
 /// @return The best alignment score found.
-pub unsafe extern "C" fn s_out_of_frame_align_with_traceback(
+pub unsafe extern "C-unwind" fn s_out_of_frame_align_with_traceback(
     a: *const u8,
     mut b: *const u8,
     m: i32,
@@ -2018,7 +2018,7 @@ pub unsafe extern "C" fn s_out_of_frame_align_with_traceback(
 /// @param query_offset The starting offset in query [in]
 /// @param reversed Has the sequence been reversed? Used for psi-blast [in]
 /// @return The best alignment score found.
-pub unsafe extern "C" fn s_out_of_frame_gapped_align(
+pub unsafe extern "C-unwind" fn s_out_of_frame_gapped_align(
     a: *const u8,
     mut b: *const u8,
     m: i32,
@@ -2434,7 +2434,7 @@ pub unsafe extern "C" fn s_out_of_frame_gapped_align(
 /// @param query_info Query information structure [in]
 /// @param init_hsp Initial HSP [in]
 #[inline]
-pub unsafe extern "C" fn s_get_ungapped_hsp_context(
+pub unsafe extern "C-unwind" fn s_get_ungapped_hsp_context(
     query_info: *const BlastQueryInfo,
     init_hsp: *const BlastInitHSP,
 ) -> i32 {
@@ -2447,7 +2447,7 @@ pub unsafe extern "C" fn s_get_ungapped_hsp_context(
 /// @param query_start Starting offset of the query sequence in the query info
 /// structure [in]
 #[inline]
-pub unsafe extern "C" fn s_adjust_initial_hsp_offsets(init_hsp: *mut BlastInitHSP, query_start: i32) {
+pub unsafe extern "C-unwind" fn s_adjust_initial_hsp_offsets(init_hsp: *mut BlastInitHSP, query_start: i32) {
     (*init_hsp).offsets.qs_offsets.q_off -= query_start as u32;
     if !(*init_hsp).ungapped_data.is_null() {
         (*(*init_hsp).ungapped_data).q_start -= query_start;
@@ -2463,7 +2463,7 @@ pub unsafe extern "C" fn s_adjust_initial_hsp_offsets(init_hsp: *mut BlastInitHS
 /// sequence pointer and sequence length [out]
 /// @param query_start Starting offset of the single query sequence in the
 /// concatenated query [out]
-pub unsafe extern "C" fn s_set_up_local_blast_sequence_blk(
+pub unsafe extern "C-unwind" fn s_set_up_local_blast_sequence_blk(
     concatenated_query: *const BLAST_SequenceBlk,
     query_info: *const BlastQueryInfo,
     context: i32,
@@ -2505,7 +2505,7 @@ pub unsafe extern "C" fn s_set_up_local_blast_sequence_blk(
 /// @param query_out query sequence block with modified sequence
 ///                  pointer and sequence length [out]
 /// @param context Which context this HSP belongs to? [out]
-pub unsafe extern "C" fn s_adjust_hsp_offsets_and_get_query_data(
+pub unsafe extern "C-unwind" fn s_adjust_hsp_offsets_and_get_query_data(
     query: *const BLAST_SequenceBlk,
     query_info: *const BlastQueryInfo,
     init_hsp: *mut BlastInitHSP,
@@ -2537,7 +2537,7 @@ pub unsafe extern "C" fn s_adjust_hsp_offsets_and_get_query_data(
 ///  @param fwd_prelim_tback Traceback from extension to the right [in]
 ///  @return Pointer to the resulting edit script, or NULL if there
 ///          are no traceback actions specified
-pub unsafe extern "C" fn blast_prelim_edit_block_to_gap_edit_script(
+pub unsafe extern "C-unwind" fn blast_prelim_edit_block_to_gap_edit_script(
     rev_prelim_tback: *mut GapPrelimEditBlock,
     fwd_prelim_tback: *mut GapPrelimEditBlock,
 ) -> *mut GapEditScript {
@@ -2618,7 +2618,7 @@ pub unsafe extern "C" fn blast_prelim_edit_block_to_gap_edit_script(
 /// @param s_seed_start The subject offset of the alignment start point [in]
 /// @param score The alignment score [in]
 /// @param esp The edit script containing the traceback information [in]
-pub unsafe extern "C" fn s_blast_greedy_gap_align_struct_fill(
+pub unsafe extern "C-unwind" fn s_blast_greedy_gap_align_struct_fill(
     gap_align: *mut BlastGapAlignStruct,
     q_start: i32,
     s_start: i32,
@@ -2644,7 +2644,7 @@ pub unsafe extern "C" fn s_blast_greedy_gap_align_struct_fill(
     0
 }
 
-pub unsafe extern "C" fn s_update_edit_script(esp: *mut GapEditScript, pos: i32, bf: i32, af: i32) {
+pub unsafe extern "C-unwind" fn s_update_edit_script(esp: *mut GapEditScript, pos: i32, bf: i32, af: i32) {
     let mut op: i32;
     let mut qd: i32;
     let mut sd: i32;
@@ -2744,7 +2744,7 @@ pub unsafe extern "C" fn s_update_edit_script(esp: *mut GapEditScript, pos: i32,
     }
 }
 
-pub unsafe extern "C" fn s_rebuild_edit_script(esp: *mut GapEditScript) {
+pub unsafe extern "C-unwind" fn s_rebuild_edit_script(esp: *mut GapEditScript) {
     let mut i: i32;
     let mut j: i32;
     i = 0;
@@ -2786,7 +2786,7 @@ pub unsafe extern "C" fn s_rebuild_edit_script(esp: *mut GapEditScript) {
     (*esp).size = pre_inc!(j);
 }
 
-pub unsafe extern "C" fn s_reduce_gaps(
+pub unsafe extern "C-unwind" fn s_reduce_gaps(
     esp: *mut GapEditScript,
     mut q: *const u8,
     mut s: *const u8,
@@ -2943,7 +2943,7 @@ pub unsafe extern "C" fn s_reduce_gaps(
 /// @param compressed_subject Is subject sequence compressed? [in]
 /// @param do_traceback Should traceback be saved? [in]
 /// @param fence_hit True is returned here if overrun is detected. [in]
-pub unsafe extern "C" fn blast_greedy_gapped_alignment(
+pub unsafe extern "C-unwind" fn blast_greedy_gapped_alignment(
     query: *const u8,
     subject: *const u8,
     query_length: i32,
@@ -3175,7 +3175,7 @@ pub unsafe extern "C" fn blast_greedy_gapped_alignment(
 /// @param gap_align The auxiliary structure for gapped alignment [in]
 /// @param score_params Parameters related to scoring [in]
 /// @param init_hsp The initial HSP that needs to be extended [in]
-pub unsafe extern "C" fn s_blast_dyn_prog_nt_gapped_alignment(
+pub unsafe extern "C-unwind" fn s_blast_dyn_prog_nt_gapped_alignment(
     query_blk: *mut BLAST_SequenceBlk,
     subject_blk: *mut BLAST_SequenceBlk,
     gap_align: *mut BlastGapAlignStruct,
@@ -3277,7 +3277,7 @@ pub unsafe extern "C" fn s_blast_dyn_prog_nt_gapped_alignment(
 /// @param score_params Parameters related to scoring [in]
 /// @param reverse_sequence Reverse the sequence.
 /// @return The best alignment score found.
-pub unsafe extern "C" fn s_blast_align_packed_nucl(
+pub unsafe extern "C-unwind" fn s_blast_align_packed_nucl(
     b: *mut u8,
     a: *mut u8,
     n: i32,
@@ -3511,7 +3511,7 @@ pub unsafe extern "C" fn s_blast_align_packed_nucl(
 /// @param hsp start and stops of HSP [in]
 /// @param q_retval query offset to use [out]
 /// @param s_retval subject offset to use [out]
-pub unsafe extern "C" fn blast_get_offsets_for_gapped_alignment(
+pub unsafe extern "C-unwind" fn blast_get_offsets_for_gapped_alignment(
     query: *const u8,
     subject: *const u8,
     sbp: *const BlastScoreBlk,
@@ -3614,7 +3614,7 @@ pub unsafe extern "C" fn blast_get_offsets_for_gapped_alignment(
 /// @param query The query sequence [in]
 /// @param subject The subject sequence [in]
 /// @param hsp On return, the gapped_start will be filled. [in][out]
-pub unsafe extern "C" fn blast_get_start_for_gapped_alignment_nucl(
+pub unsafe extern "C-unwind" fn blast_get_start_for_gapped_alignment_nucl(
     query: *const u8,
     subject: *const u8,
     hsp: *mut BlastHSP,
@@ -3712,7 +3712,7 @@ pub unsafe extern "C" fn blast_get_start_for_gapped_alignment_nucl(
 /// @param s_start Starting offset in subject [in]
 /// @param s_length Length of HSP in subject [in]
 /// @return The offset at which alignment should be started [out]
-pub unsafe extern "C" fn blast_get_start_for_gapped_alignment(
+pub unsafe extern "C-unwind" fn blast_get_start_for_gapped_alignment(
     query: *const u8,
     subject: *const u8,
     sbp: *const BlastScoreBlk,
@@ -3781,7 +3781,7 @@ pub unsafe extern "C" fn blast_get_start_for_gapped_alignment(
     max_offset
 }
 
-pub unsafe extern "C" fn chaining_struct_free(ch: *mut ChainingStruct) -> *mut ChainingStruct {
+pub unsafe extern "C-unwind" fn chaining_struct_free(ch: *mut ChainingStruct) -> *mut ChainingStruct {
     if ch.is_null() {
         return null_mut();
     }
@@ -3793,7 +3793,7 @@ pub unsafe extern "C" fn chaining_struct_free(ch: *mut ChainingStruct) -> *mut C
     null_mut()
 }
 
-pub unsafe extern "C" fn chaining_struct_new() -> *mut ChainingStruct {
+pub unsafe extern "C-unwind" fn chaining_struct_new() -> *mut ChainingStruct {
     let retval: *mut ChainingStruct = calloc(1, size_of::<ChainingStruct>()).cast();
     if retval.is_null() {
         return null_mut();
@@ -3852,7 +3852,7 @@ pub unsafe extern "C" fn s_compare_init_hs_ps_by_query_offset_score(
 /// @param hit_params Hit saving parameters [in]
 /// @param word_params Ungapped alignment parameters [in]
 /// @param init_hitlist Ungapped alignments [in|out]
-pub unsafe extern "C" fn s_chaining_alignment(
+pub unsafe extern "C-unwind" fn s_chaining_alignment(
     query_info: *mut BlastQueryInfo,
     gap_align: *mut BlastGapAlignStruct,
     score_params: *const BlastScoringParameters,
@@ -4054,7 +4054,7 @@ pub unsafe extern "C" fn s_chaining_alignment(
 /// @param hsp_list_ptr Structure containing all saved HSPs [out]
 /// @param gapped_stats Return statistics (not filled if NULL) [out]
 /// @param fence_hit True is returned here if overrun is detected. [in]
-pub unsafe extern "C" fn blast_get_gapped_score(
+pub unsafe extern "C-unwind" fn blast_get_gapped_score(
     program_number: EBlastProgramType,
     query: *mut BLAST_SequenceBlk,
     query_info: *mut BlastQueryInfo,
@@ -4588,7 +4588,7 @@ pub unsafe extern "C" fn blast_get_gapped_score(
 /// @param reversed Direction of the extension [in]
 /// @param switch_seq Sequences need to be switched for blastx,
 ///                   but not for tblastn [in]
-pub unsafe extern "C" fn s_out_of_frame_semi_gapped_align_wrap(
+pub unsafe extern "C-unwind" fn s_out_of_frame_semi_gapped_align_wrap(
     query: *const u8,
     subject: *const u8,
     q_off: i32,
@@ -4654,7 +4654,7 @@ pub const MAX_TOTAL_GAPS: i32 = 3000;
 /// @param query_length Length of the query sequence [in]
 /// @param start_shift The offset by which the output range is shifted with
 ///                    respect to the full subject sequence [out]
-pub unsafe extern "C" fn adjust_subject_range(
+pub unsafe extern "C-unwind" fn adjust_subject_range(
     subject_offset_ptr: *mut i32,
     subject_length_ptr: *mut i32,
     query_offset: i32,
@@ -4702,7 +4702,7 @@ pub unsafe extern "C" fn adjust_subject_range(
 /// @param fence_hit If not NULL, pointer to a boolean that is set to
 ///                  TRUE if gapped extension reaches a neighborhood
 ///                  of the subject sequence that is not initialized [in][out]
-pub unsafe extern "C" fn s_blast_prot_gapped_alignment(
+pub unsafe extern "C-unwind" fn s_blast_prot_gapped_alignment(
     program: EBlastProgramType,
     query_blk: *mut BLAST_SequenceBlk,
     subject_blk: *mut BLAST_SequenceBlk,
@@ -4915,7 +4915,7 @@ pub unsafe extern "C" fn s_blast_prot_gapped_alignment(
 ///                          nucleotide sequence [in]
 /// @param edit_script_ptr The resulting edit block [out]
 /// @return Always zero
-pub unsafe extern "C" fn s_blast_oof_traceback_to_gap_edit_script(
+pub unsafe extern "C-unwind" fn s_blast_oof_traceback_to_gap_edit_script(
     rev_prelim_tback: *mut GapPrelimEditBlock,
     fwd_prelim_tback: *mut GapPrelimEditBlock,
     nucl_align_length: i32,
@@ -5103,7 +5103,7 @@ pub unsafe extern "C" fn s_blast_oof_traceback_to_gap_edit_script(
 /// @param query_length Maximal allowed extension in query [in]
 /// @param subject_length Maximal allowed extension in subject [in]
 /// @param fence_hit True is returned here if overrun is detected. [in]
-pub unsafe extern "C" fn blast_gapped_alignment_with_traceback(
+pub unsafe extern "C-unwind" fn blast_gapped_alignment_with_traceback(
     program: EBlastProgramType,
     query: *const u8,
     subject: *const u8,
@@ -5333,7 +5333,7 @@ pub unsafe extern "C" fn blast_gapped_alignment_with_traceback(
 /// @param subject Subject sequence block containing frame information [in]
 /// @param hit_options Hit saving options [in]
 /// @param hsp_list_ptr HSPs in the final form [out]
-pub unsafe extern "C" fn blast_get_ungapped_hsp_list(
+pub unsafe extern "C-unwind" fn blast_get_ungapped_hsp_list(
     init_hitlist: *mut BlastInitHitList,
     query_info: *mut BlastQueryInfo,
     subject: *mut BLAST_SequenceBlk,

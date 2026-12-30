@@ -661,7 +661,7 @@ impl CSeqDBGiList {
         // Code depends on OID order after translation, because various
         // methods of SeqDB use this class for filtering purposes.
         static mtx: Mutex<()> = Mutex::new(());
-        let _mtx_gurad = mtx.lock().unwrap();
+        let _mtx_gurad = mtx.lock().unwrap_or_else(|e| e.into_inner());
         let m = self.m();
         if order < m.m_current_order || order == ESortOrder::eNone {
             NCBI_THROW!(CSeqDBException, eFileErr, "Out of sequence sort order requested.");
@@ -1031,7 +1031,7 @@ impl CSeqDBNegativeList {
     /// Sort list if not already sorted.
     pub fn insure_order(&self) {
         static mtx: Mutex<()> = Mutex::new(());
-        let _mtx_gurad = mtx.lock().unwrap();
+        let _mtx_gurad = mtx.lock().unwrap_or_else(|e| e.into_inner());
         let m = self.m();
         if m.m_last_sort_size != m.m_gis.len() + m.m_tis.len() + m.m_sis.len() {
             m.m_gis.sort_unstable();

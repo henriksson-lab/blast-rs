@@ -27,7 +27,7 @@ use ncbi_toolkit::c_compat::{post_inc, pre_dec, pre_inc};
 // ===== include/algo/blast/core/na_ungapped.h =====
 
 /// Signature of function used to compute ungapped alignments
-pub type TNaExtendFunction = Option<unsafe extern "C" fn(*const BlastOffsetPair, i32, *const BlastInitialWordParameters, *mut LookupTableWrap, *mut BLAST_SequenceBlk, *mut BLAST_SequenceBlk, *mut *mut i32, *mut BlastQueryInfo, *mut Blast_ExtendWord, *mut BlastInitHitList, i32) -> i32>;
+pub type TNaExtendFunction = Option<unsafe extern "C-unwind" fn(*const BlastOffsetPair, i32, *const BlastInitialWordParameters, *mut LookupTableWrap, *mut BLAST_SequenceBlk, *mut BLAST_SequenceBlk, *mut *mut i32, *mut BlastQueryInfo, *mut Blast_ExtendWord, *mut BlastInitHitList, i32) -> i32>;
 
 /// The extension routines take s_range as Uint4 but the C typedef says Int4.
 macro_rules! na_extend_fn {
@@ -66,7 +66,7 @@ pub struct MapperWordHits {
 /// @param index The index to the lookup table [in]
 /// @param q_pos The offset of query to be looked up [in]
 /// @return TRUE if the pair is found to exist in the lookup table
-pub unsafe extern "C" fn s_mb_lookup(
+pub unsafe extern "C-unwind" fn s_mb_lookup(
     lookup_wrap: *const LookupTableWrap,
     mut index: i32,
     mut q_pos: i32,
@@ -98,7 +98,7 @@ pub unsafe extern "C" fn s_mb_lookup(
 /// @param index The index to the lookup table [in]
 /// @param q_pos The offset of query to be looked up [in]
 /// @return TRUE if the pair is found to exist in the lookup table
-pub unsafe extern "C" fn s_small_na_lookup(
+pub unsafe extern "C-unwind" fn s_small_na_lookup(
     lookup_wrap: *const LookupTableWrap,
     mut index: i32,
     q_pos: i32,
@@ -136,7 +136,7 @@ pub unsafe extern "C" fn s_small_na_lookup(
 /// @param index The index to the lookup table [in]
 /// @param q_pos The offset of query to be looked up [in]
 /// @return TRUE if the pair is found to exist in the lookup table
-pub unsafe extern "C" fn s_na_lookup(
+pub unsafe extern "C-unwind" fn s_na_lookup(
     lookup_wrap: *const LookupTableWrap,
     mut index: i32,
     q_pos: i32,
@@ -183,7 +183,7 @@ pub unsafe extern "C" fn s_na_lookup(
 /// @param s_off The offset of a word in subject [in]
 /// @param X The drop-off parameter for the ungapped extension [in]
 /// @param ungapped_data The ungapped extension information [out]
-pub unsafe extern "C" fn s_nucl_ungapped_extend_exact(
+pub unsafe extern "C-unwind" fn s_nucl_ungapped_extend_exact(
     query: *mut BLAST_SequenceBlk,
     subject: *mut BLAST_SequenceBlk,
     matrix: *mut *mut i32,
@@ -319,7 +319,7 @@ pub unsafe extern "C" fn s_nucl_ungapped_extend_exact(
 /// @param score_table Array containing precompute sums of
 ///                    match and mismatch scores [in]
 /// @param reduced_cutoff Score beyond which a rigorous extension is used [in]
-pub unsafe extern "C" fn s_nucl_ungapped_extend(
+pub unsafe extern "C-unwind" fn s_nucl_ungapped_extend(
     query: *mut BLAST_SequenceBlk,
     subject: *mut BLAST_SequenceBlk,
     matrix: *mut *mut i32,
@@ -433,7 +433,7 @@ pub unsafe extern "C" fn s_nucl_ungapped_extend(
 /// @param hit_length length of the last hit on the specified diagonal [out]
 /// @return 1 if successful, 0 if no hit was found on the specified diagonal.
 #[inline]
-pub unsafe extern "C" fn s_blast_diag_hash_retrieve(
+pub unsafe extern "C-unwind" fn s_blast_diag_hash_retrieve(
     table: *mut BLAST_DiagHash,
     diag: i32,
     level: *mut i32,
@@ -469,7 +469,7 @@ pub unsafe extern "C" fn s_blast_diag_hash_retrieve(
 /// @param window_size Needed to clean up defunct entries [in]
 /// @return 1 if successful, 0 if memory allocation failed.
 #[inline]
-pub unsafe extern "C" fn s_blast_diag_hash_insert(
+pub unsafe extern "C-unwind" fn s_blast_diag_hash_insert(
     table: *mut BLAST_DiagHash,
     diag: i32,
     level: i32,
@@ -532,7 +532,7 @@ pub unsafe extern "C" fn s_blast_diag_hash_insert(
 /// @s_off The starting offset of the seed [in]
 /// @lut_word_length The length of the lookup word [in]
 #[inline]
-pub unsafe extern "C" fn s_is_seed_masked(
+pub unsafe extern "C-unwind" fn s_is_seed_masked(
     lookup_wrap: *const LookupTableWrap,
     subject: *const BLAST_SequenceBlk,
     s_off: i32,
@@ -579,7 +579,7 @@ pub unsafe extern "C" fn s_is_seed_masked(
 /// @param check_double check to see if it is a double word [in]
 /// @param extended if successful, the actual bases extended [out]
 /// @return 0,1,2  for non-word, single word, and double word
-pub unsafe extern "C" fn s_type_of_word(
+pub unsafe extern "C-unwind" fn s_type_of_word(
     _query: *mut BLAST_SequenceBlk,
     subject: *mut BLAST_SequenceBlk,
     q_off: *mut i32,
@@ -723,7 +723,7 @@ pub unsafe extern "C" fn s_type_of_word(
 /// @param init_hitlist The structure containing information about all
 ///                     initial hits [in] [out]
 /// @return 1 if hit was extended, 0 if not
-pub unsafe extern "C" fn s_blastn_diag_table_extend_initial_hit(
+pub unsafe extern "C-unwind" fn s_blastn_diag_table_extend_initial_hit(
     query: *mut BLAST_SequenceBlk,
     subject: *mut BLAST_SequenceBlk,
     mut q_off: i32,
@@ -939,7 +939,7 @@ pub unsafe extern "C" fn s_blastn_diag_table_extend_initial_hit(
 /// @param init_hitlist The structure containing information about all
 ///                     initial hits [in] [out]
 /// @return 1 if hit was extended, 0 if not
-pub unsafe extern "C" fn s_blastn_diag_hash_extend_initial_hit(
+pub unsafe extern "C-unwind" fn s_blastn_diag_hash_extend_initial_hit(
     query: *mut BLAST_SequenceBlk,
     subject: *mut BLAST_SequenceBlk,
     mut q_off: i32,
@@ -1166,7 +1166,7 @@ pub unsafe extern "C" fn s_blastn_diag_hash_extend_initial_hit(
 ///                     Must be allocated outside of this function [in] [out]
 /// @param s_range The subject range [in]
 /// @return Number of hits extended.
-pub unsafe extern "C" fn s_blast_na_extend_direct(
+pub unsafe extern "C-unwind" fn s_blast_na_extend_direct(
     offset_pairs: *const BlastOffsetPair,
     num_hits: i32,
     word_params: *const BlastInitialWordParameters,
@@ -1267,7 +1267,7 @@ pub unsafe extern "C" fn s_blast_na_extend_direct(
 ///                     Must be allocated outside of this function [in] [out]
 /// @param s_range The subject range [in]
 /// @return Number of hits extended.
-pub unsafe extern "C" fn s_blast_na_extend(
+pub unsafe extern "C-unwind" fn s_blast_na_extend(
     offset_pairs: *const BlastOffsetPair,
     num_hits: i32,
     word_params: *const BlastInitialWordParameters,
@@ -1432,7 +1432,7 @@ pub unsafe extern "C" fn s_blast_na_extend(
 ///                     Must be allocated outside of this function [in] [out]
 /// @param s_range The subject range [in]
 /// @return Number of hits extended.
-pub unsafe extern "C" fn s_blast_na_extend_aligned(
+pub unsafe extern "C-unwind" fn s_blast_na_extend_aligned(
     offset_pairs: *const BlastOffsetPair,
     num_hits: i32,
     word_params: *const BlastInitialWordParameters,
@@ -1653,7 +1653,7 @@ pub static s_ExactMatchExtendRight: [u8; 256] = [
 ///                     Must be allocated outside of this function [in] [out]
 /// @param s_range The subject range [in]
 /// @return Number of hits extended.
-pub unsafe extern "C" fn s_blast_small_na_extend_aligned_one_byte(
+pub unsafe extern "C-unwind" fn s_blast_small_na_extend_aligned_one_byte(
     offset_pairs: *const BlastOffsetPair,
     num_hits: i32,
     word_params: *const BlastInitialWordParameters,
@@ -1774,7 +1774,7 @@ pub unsafe extern "C" fn s_blast_small_na_extend_aligned_one_byte(
 ///                     Must be allocated outside of this function [in] [out]
 /// @param s_range The subject range [in]
 /// @return Number of hits extended.
-pub unsafe extern "C" fn s_blast_small_na_extend(
+pub unsafe extern "C-unwind" fn s_blast_small_na_extend(
     offset_pairs: *const BlastOffsetPair,
     num_hits: i32,
     word_params: *const BlastInitialWordParameters,
@@ -1905,7 +1905,7 @@ pub unsafe extern "C" fn s_blast_small_na_extend(
 }
 
 /// Description in na_ungapped.h
-pub unsafe extern "C" fn blast_na_word_finder(
+pub unsafe extern "C-unwind" fn blast_na_word_finder(
     subject: *mut BLAST_SequenceBlk,
     query: *mut BLAST_SequenceBlk,
     query_info: *mut BlastQueryInfo,
@@ -2024,7 +2024,7 @@ pub unsafe extern "C" fn blast_na_word_finder(
     0
 }
 
-pub unsafe extern "C" fn mb_indexed_word_finder(
+pub unsafe extern "C-unwind" fn mb_indexed_word_finder(
     subject: *mut BLAST_SequenceBlk,
     query: *mut BLAST_SequenceBlk,
     query_info: *mut BlastQueryInfo,
@@ -2149,7 +2149,7 @@ pub unsafe extern "C" fn mb_indexed_word_finder(
 
 /// Choose the best routine to use for creating ungapped alignments
 /// @param lookup_wrap Lookup table that influences routine choice [in][out]
-pub unsafe extern "C" fn blast_choose_na_extend(lookup_wrap: *mut LookupTableWrap) {
+pub unsafe extern "C-unwind" fn blast_choose_na_extend(lookup_wrap: *mut LookupTableWrap) {
     if (*lookup_wrap).lut_type == eMBLookupTable {
         let lut: *mut BlastMBLookupTable;
         (*lookup_wrap).lookup_callback = s_mb_lookup as *const () as *mut c_void;
@@ -2196,7 +2196,7 @@ pub unsafe extern "C" fn blast_choose_na_extend(lookup_wrap: *mut LookupTableWra
     }
 }
 
-pub unsafe extern "C" fn mapper_word_hits_free(mut wh: *mut MapperWordHits) -> *mut MapperWordHits {
+pub unsafe extern "C-unwind" fn mapper_word_hits_free(mut wh: *mut MapperWordHits) -> *mut MapperWordHits {
     if !wh.is_null() {
         if !(*wh).pair_arrays.is_null() {
             if !(*(*wh).pair_arrays.add(0)).is_null() {
@@ -2223,7 +2223,7 @@ pub unsafe extern "C" fn mapper_word_hits_free(mut wh: *mut MapperWordHits) -> *
     null_mut()
 }
 
-pub unsafe extern "C" fn mapper_word_hits_new(
+pub unsafe extern "C-unwind" fn mapper_word_hits_new(
     query: *const BLAST_SequenceBlk,
     query_info: *const BlastQueryInfo,
 ) -> *mut MapperWordHits {
@@ -2289,7 +2289,7 @@ pub unsafe extern "C" fn mapper_word_hits_new(
     wh
 }
 
-pub unsafe extern "C" fn jumper_na_word_finder(
+pub unsafe extern "C-unwind" fn jumper_na_word_finder(
     subject: *mut BLAST_SequenceBlk,
     query: *mut BLAST_SequenceBlk,
     query_info: *mut BlastQueryInfo,
@@ -2525,7 +2525,7 @@ pub unsafe extern "C" fn jumper_na_word_finder(
 }
 
 /// read is a qurey, reference is a subject
-pub unsafe extern "C" fn short_read_indexed_word_finder(
+pub unsafe extern "C-unwind" fn short_read_indexed_word_finder(
     subject: *mut BLAST_SequenceBlk,
     query: *mut BLAST_SequenceBlk,
     query_info: *mut BlastQueryInfo,

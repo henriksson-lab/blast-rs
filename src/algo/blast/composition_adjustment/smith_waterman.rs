@@ -43,7 +43,7 @@ pub struct SwGapInfo {
 /// when there are no forbidden ranges.  nonempty.  See
 /// Blast_SmithWatermanScoreOnly for the meaning of the parameters to
 /// this routine.
-pub unsafe extern "C" fn b_lbasic_smith_waterman_score_only(
+pub unsafe extern "C-unwind" fn b_lbasic_smith_waterman_score_only(
     score: *mut i32,
     match_seq_end: *mut i32,
     query_end: *mut i32,
@@ -168,7 +168,7 @@ pub unsafe extern "C" fn b_lbasic_smith_waterman_score_only(
 /// alignment. Called by Blast_SmithWatermanFindStart when there are no
 /// forbidden ranges.  See Blast_SmithWatermanFindStartfor the meaning
 /// of the parameters to this routine.
-pub unsafe extern "C" fn bl_smith_waterman_find_start(
+pub unsafe extern "C-unwind" fn bl_smith_waterman_find_start(
     score_out: *mut i32,
     match_seq_start: *mut i32,
     query_start: *mut i32,
@@ -301,7 +301,7 @@ pub unsafe extern "C" fn bl_smith_waterman_find_start(
 /// ranges are forbidden.  Called by Blast_SmithWatermanScoreOnly when
 /// forbiddenRanges is nonempty.  See Blast_SmithWatermanScoreOnly for
 /// the meaning of the parameters to this routine.
-pub unsafe extern "C" fn b_lspecial_smith_waterman_score_only(
+pub unsafe extern "C-unwind" fn b_lspecial_smith_waterman_score_only(
     score: *mut i32,
     match_seq_end: *mut i32,
     query_end: *mut i32,
@@ -446,7 +446,7 @@ pub unsafe extern "C" fn b_lspecial_smith_waterman_score_only(
 /// be aligned. Called by Blast_SmithWatermanFindStart if
 /// forbiddenRanges is nonempty.  See Blast_SmithWatermanFindStartfor
 /// the meaning of the parameters to this routine.
-pub unsafe extern "C" fn b_lspecial_smith_waterman_find_start(
+pub unsafe extern "C-unwind" fn b_lspecial_smith_waterman_find_start(
     score_out: *mut i32,
     match_seq_start: *mut i32,
     query_start: *mut i32,
@@ -596,7 +596,7 @@ pub unsafe extern "C" fn b_lspecial_smith_waterman_find_start(
 }
 
 /// Documented in smith_waterman.h.
-pub unsafe extern "C" fn blast_forbidden_ranges_release(self_: *mut Blast_ForbiddenRanges) {
+pub unsafe extern "C-unwind" fn blast_forbidden_ranges_release(self_: *mut Blast_ForbiddenRanges) {
     let mut f: i32;
     if !(*self_).ranges.is_null() {
         f = 0;
@@ -612,7 +612,7 @@ pub unsafe extern "C" fn blast_forbidden_ranges_release(self_: *mut Blast_Forbid
 }
 
 /// Documented in smith_waterman.h.
-pub unsafe extern "C" fn blast_forbidden_ranges_initialize(
+pub unsafe extern "C-unwind" fn blast_forbidden_ranges_initialize(
     self_: *mut Blast_ForbiddenRanges,
     capacity: i32,
 ) -> i32 {
@@ -649,7 +649,7 @@ pub unsafe extern "C" fn blast_forbidden_ranges_initialize(
 }
 
 /// Documented in smith_waterman.h.
-pub unsafe extern "C" fn blast_forbidden_ranges_clear(self_: *mut Blast_ForbiddenRanges) {
+pub unsafe extern "C-unwind" fn blast_forbidden_ranges_clear(self_: *mut Blast_ForbiddenRanges) {
     let mut f: i32;
     f = 0;
     while f < (*self_).capacity {
@@ -660,7 +660,7 @@ pub unsafe extern "C" fn blast_forbidden_ranges_clear(self_: *mut Blast_Forbidde
 }
 
 /// Documented in smith_waterman.h.
-pub unsafe extern "C" fn blast_forbidden_ranges_push(
+pub unsafe extern "C-unwind" fn blast_forbidden_ranges_push(
     self_: *mut Blast_ForbiddenRanges,
     query_start: i32,
     query_end: i32,
@@ -693,7 +693,7 @@ pub unsafe extern "C" fn blast_forbidden_ranges_push(
 }
 
 /// Documented in smith_waterman.h.
-pub unsafe extern "C" fn blast_smith_waterman_score_only(
+pub unsafe extern "C-unwind" fn blast_smith_waterman_score_only(
     score: *mut i32,
     match_seq_end: *mut i32,
     query_end: *mut i32,
@@ -741,7 +741,7 @@ pub unsafe extern "C" fn blast_smith_waterman_score_only(
 }
 
 /// Documented in smith_waterman.h.
-pub unsafe extern "C" fn blast_smith_waterman_find_start(
+pub unsafe extern "C-unwind" fn blast_smith_waterman_find_start(
     score_out: *mut i32,
     match_seq_start: *mut i32,
     query_start: *mut i32,

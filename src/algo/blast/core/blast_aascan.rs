@@ -13,7 +13,7 @@ use crate::algo::blast::core::masksubj::s_determine_scanning_offsets;
 // ===== include/algo/blast/core/blast_aascan.h =====
 
 /// Generic prototype for nucleotide subject scanning routines
-pub type TAaScanSubjectFunction = Option<unsafe extern "C" fn(*const LookupTableWrap, *const BLAST_SequenceBlk, *mut BlastOffsetPair, i32, *mut i32) -> i32>;
+pub type TAaScanSubjectFunction = Option<unsafe extern "C-unwind" fn(*const LookupTableWrap, *const BLAST_SequenceBlk, *mut BlastOffsetPair, i32, *mut i32) -> i32>;
 
 /// Scans the subject sequence from "offset" to the end of the sequence.
 /// Copies at most array_size hits.
@@ -26,7 +26,7 @@ pub type TAaScanSubjectFunction = Option<unsafe extern "C" fn(*const LookupTable
 /// @param offset_pairs Array to which hits will be copied [out]
 /// @param array_size length of the offset arrays [in]
 /// @return The number of hits found.
-pub unsafe extern "C" fn s_blast_aa_scan_subject(
+pub unsafe extern "C-unwind" fn s_blast_aa_scan_subject(
     lookup_wrap: *const LookupTableWrap,
     subject: *const BLAST_SequenceBlk,
     offset_pairs: *mut BlastOffsetPair,
@@ -137,7 +137,7 @@ pub unsafe extern "C" fn s_blast_aa_scan_subject(
 }
 
 /// same function for small lookup table
-pub unsafe extern "C" fn s_blast_small_aa_scan_subject(
+pub unsafe extern "C-unwind" fn s_blast_small_aa_scan_subject(
     lookup_wrap: *const LookupTableWrap,
     subject: *const BLAST_SequenceBlk,
     offset_pairs: *mut BlastOffsetPair,
@@ -259,7 +259,7 @@ pub unsafe extern "C" fn s_blast_small_aa_scan_subject(
 /// @param offset_pairs Array to which hits will be copied [out]
 /// @param array_size length of the offset arrays [in]
 /// @return The number of hits found.
-pub unsafe extern "C" fn s_blast_compressed_aa_scan_subject(
+pub unsafe extern "C-unwind" fn s_blast_compressed_aa_scan_subject(
     lookup_wrap: *const LookupTableWrap,
     subject: *const BLAST_SequenceBlk,
     offset_pairs: *mut BlastOffsetPair,
@@ -487,7 +487,7 @@ pub unsafe extern "C" fn s_blast_compressed_aa_scan_subject(
 /// @param b the List in which the current pair will be placed [in/out]
 /// @param q_off query offset [in]
 /// @param s_off subject offset [in]
-pub unsafe extern "C" fn s_add_to_rps_bucket(b: *mut RPSBucket, q_off: u32, s_off: u32) {
+pub unsafe extern "C-unwind" fn s_add_to_rps_bucket(b: *mut RPSBucket, q_off: u32, s_off: u32) {
     let mut offset_pairs: *mut BlastOffsetPair = (*b).offset_pairs;
     let i: i32 = (*b).num_filled;
     if i == (*b).num_alloc {
@@ -511,7 +511,7 @@ pub unsafe extern "C" fn s_add_to_rps_bucket(b: *mut RPSBucket, q_off: u32, s_of
 /// @param sequence the subject sequence [in]
 /// @param offset the offset in the subject at which to begin scanning [in/out]
 /// @return The number of hits found.
-pub unsafe extern "C" fn blast_rps_scan_subject(
+pub unsafe extern "C-unwind" fn blast_rps_scan_subject(
     lookup_wrap: *const LookupTableWrap,
     sequence: *const BLAST_SequenceBlk,
     offset: *mut i32,
@@ -629,7 +629,7 @@ pub unsafe extern "C" fn blast_rps_scan_subject(
 /// Choose the most appropriate function to scan through
 /// protein subject sequences
 /// @param lookup_wrap Structure containing lookup table [in][out]
-pub unsafe extern "C" fn blast_choose_protein_scan_subject(lookup_wrap: *mut LookupTableWrap) {
+pub unsafe extern "C-unwind" fn blast_choose_protein_scan_subject(lookup_wrap: *mut LookupTableWrap) {
     if (*lookup_wrap).lut_type == eAaLookupTable {
         let lut: *mut BlastAaLookupTable = (*lookup_wrap).lut.cast();
         /* normal backbone */

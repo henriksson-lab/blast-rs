@@ -108,7 +108,7 @@ impl Database {
     }
 
     pub fn title(&self) -> Result<String> {
-        Ok(text(&self.db.get_title().map_err(Error::database)?))
+        collect_messages(|| self.db.get_title()).0.map(|title| text(&title)).map_err(Error::database)
     }
 
     /// The number of sequences
@@ -224,7 +224,7 @@ impl DatabaseBuilder {
     /// Writes the files, and opens the database. A database that is already there is replaced, unless this process has it open.
     pub fn build<'a>(self, sequences: impl IntoIterator<Item = &'a Sequence>) -> Result<Database> {
         let name = database_name(&self.path)?;
-        let in_use = CSeqDBAtlasHolder::new(true).map_err(Error::database)?.get().files_in_use();
+        let in_use = collect_messages(|| CSeqDBAtlasHolder::new(true).map(|atlas| atlas.get().files_in_use())).0.map_err(Error::database)?;
         // .psq and .nsq can be side by side
         let kind = if self.molecule == Molecule::Protein { b'p' } else { b'n' };
         let is_kind = |file: &string| file.rsplit(|&c| c == b'.').next().and_then(|ext| ext.first()) == Some(&kind);

@@ -6,7 +6,7 @@ use super::writedb_files::*;
 use super::writedb_general::write_db_find_sequence_length;
 use super::writedb_isam::*;
 use crate::corelib::ncbidiag::{eDiag_Info, log_post};
-use crate::corelib::ncbiexpt::{CException, terminate_on_error};
+use crate::corelib::ncbiexpt::{CException, terminate_in_destructor};
 use crate::corelib::string;
 use crate::objects::seqloc::seq_id::{TLabelFlags, eDefault};
 use crate::objects::*;
@@ -549,7 +549,7 @@ impl CWriteDB_Volume {
 impl Drop for CWriteDB_Volume {
     fn drop(&mut self) {
         if self.m_Open {
-            terminate_on_error(self.close());
+            terminate_in_destructor(self.close());
         }
     }
 }

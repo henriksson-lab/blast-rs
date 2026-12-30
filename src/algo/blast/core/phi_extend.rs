@@ -12,7 +12,7 @@ use crate::algo::blast::core::phi_lookup::phi_blast_scan_subject;
 /// Saves a pattern hit in a BlastInitHitList.
 /// @param offset_pair Pattern start and stop in subject [in]
 /// @param init_hitlist Initial hit list structure to save the hit in. [in] [out]
-pub unsafe extern "C" fn s_phi_save_initial_hit(
+pub unsafe extern "C-unwind" fn s_phi_save_initial_hit(
     init_hitlist: *mut BlastInitHitList,
     offset_pair: *mut BlastOffsetPair,
 ) -> i16 {
@@ -43,7 +43,7 @@ pub unsafe extern "C" fn s_phi_save_initial_hit(
 /// @param init_hitlist Structure for saving initial hits. [in]
 /// @param ungapped_stats Structure for saving hit counts [in] [out]
 /// @return always zero
-pub unsafe extern "C" fn phi_blast_word_finder(
+pub unsafe extern "C-unwind" fn phi_blast_word_finder(
     subject: *mut BLAST_SequenceBlk,
     query: *mut BLAST_SequenceBlk,
     _query_info: *mut BlastQueryInfo,

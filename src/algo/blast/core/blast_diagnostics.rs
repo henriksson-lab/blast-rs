@@ -80,7 +80,7 @@ pub struct BlastDiagnostics {
     pub mt_lock: MT_LOCK,
 }
 
-pub unsafe extern "C" fn blast_diagnostics_free(
+pub unsafe extern "C-unwind" fn blast_diagnostics_free(
     mut diagnostics: *mut BlastDiagnostics,
 ) -> *mut BlastDiagnostics {
     if !diagnostics.is_null() {
@@ -95,7 +95,7 @@ pub unsafe extern "C" fn blast_diagnostics_free(
     null_mut()
 }
 
-pub unsafe extern "C" fn blast_diagnostics_copy(
+pub unsafe extern "C-unwind" fn blast_diagnostics_copy(
     diagnostics: *const BlastDiagnostics,
 ) -> *mut BlastDiagnostics {
     let mut retval: *mut BlastDiagnostics = null_mut();
@@ -129,7 +129,7 @@ pub unsafe extern "C" fn blast_diagnostics_copy(
     retval
 }
 
-pub unsafe extern "C" fn blast_diagnostics_init() -> *mut BlastDiagnostics {
+pub unsafe extern "C-unwind" fn blast_diagnostics_init() -> *mut BlastDiagnostics {
     let diagnostics: *mut BlastDiagnostics = calloc(1, size_of::<BlastDiagnostics>()).cast();
 
     (*diagnostics).ungapped_stat = calloc(1, size_of::<BlastUngappedStats>()).cast();
@@ -139,7 +139,7 @@ pub unsafe extern "C" fn blast_diagnostics_init() -> *mut BlastDiagnostics {
     diagnostics
 }
 
-pub unsafe extern "C" fn blast_diagnostics_init_mt(mt_lock: MT_LOCK) -> *mut BlastDiagnostics {
+pub unsafe extern "C-unwind" fn blast_diagnostics_init_mt(mt_lock: MT_LOCK) -> *mut BlastDiagnostics {
     let retval: *mut BlastDiagnostics = blast_diagnostics_init();
     (*retval).mt_lock = mt_lock;
 
@@ -147,7 +147,7 @@ pub unsafe extern "C" fn blast_diagnostics_init_mt(mt_lock: MT_LOCK) -> *mut Bla
 }
 
 /// Fill data in the ungapped hits diagnostics structure
-pub unsafe extern "C" fn blast_ungapped_stats_update(
+pub unsafe extern "C-unwind" fn blast_ungapped_stats_update(
     ungapped_stats: *mut BlastUngappedStats,
     total_hits: i32,
     extended_hits: i32,
@@ -170,7 +170,7 @@ pub unsafe extern "C" fn blast_ungapped_stats_update(
 /// coming from one of the preliminary search threads.
 /// @param diag_global Diagnostics for the entire BLAST search [in] [out]
 /// @param diag_local Diagnostics from one of the preliminary search threads [in]
-pub unsafe extern "C" fn blast_diagnostics_update(
+pub unsafe extern "C-unwind" fn blast_diagnostics_update(
     global: *mut BlastDiagnostics,
     local: *mut BlastDiagnostics,
 ) {

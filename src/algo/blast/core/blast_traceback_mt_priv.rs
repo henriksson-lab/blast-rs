@@ -51,11 +51,11 @@ pub struct SThreadLocalDataArray {
     pub num_elems: u32,
 }
 
-pub unsafe extern "C" fn s_thread_local_data_new() -> *mut SThreadLocalData {
+pub unsafe extern "C-unwind" fn s_thread_local_data_new() -> *mut SThreadLocalData {
     calloc(1, size_of::<SThreadLocalData>()).cast()
 }
 
-pub unsafe extern "C" fn s_thread_local_data_free(mut tld: *mut SThreadLocalData) -> *mut SThreadLocalData {
+pub unsafe extern "C-unwind" fn s_thread_local_data_free(mut tld: *mut SThreadLocalData) -> *mut SThreadLocalData {
     if !tld.is_null() {
         /* Do not destruct score block here, it was just assigned */
         if !(*tld).gap_align.is_null() {
@@ -79,7 +79,7 @@ pub unsafe extern "C" fn s_thread_local_data_free(mut tld: *mut SThreadLocalData
 /// @param array structure to modify [in|out]
 /// @param actual_num_threads number of threads that will be used during the MT
 /// traceback [in]
-pub unsafe extern "C" fn s_thread_local_data_array_trim(
+pub unsafe extern "C-unwind" fn s_thread_local_data_array_trim(
     array: *mut SThreadLocalDataArray,
     actual_num_threads: u32,
 ) {
@@ -98,7 +98,7 @@ pub unsafe extern "C" fn s_thread_local_data_array_trim(
     (*array).num_elems = actual_num_threads;
 }
 
-pub unsafe extern "C" fn s_thread_local_data_array_new(num_threads: u32) -> *mut SThreadLocalDataArray {
+pub unsafe extern "C-unwind" fn s_thread_local_data_array_new(num_threads: u32) -> *mut SThreadLocalDataArray {
     let mut retval: *mut SThreadLocalDataArray = null_mut();
     let mut i: u32 = 0;
     retval = malloc(size_of::<SThreadLocalDataArray>()).cast();
@@ -121,7 +121,7 @@ pub unsafe extern "C" fn s_thread_local_data_array_new(num_threads: u32) -> *mut
     retval
 }
 
-pub unsafe extern "C" fn s_thread_local_data_array_free(
+pub unsafe extern "C-unwind" fn s_thread_local_data_array_free(
     mut array: *mut SThreadLocalDataArray,
 ) -> *mut SThreadLocalDataArray {
     if !array.is_null() {
@@ -139,7 +139,7 @@ pub unsafe extern "C" fn s_thread_local_data_array_free(
     null_mut()
 }
 
-pub unsafe extern "C" fn s_count_hsp_lists_per_query(
+pub unsafe extern "C-unwind" fn s_count_hsp_lists_per_query(
     data: *const SThreadLocalDataArray,
     num_queries: *mut i32,
 ) -> *mut u32 {
@@ -174,7 +174,7 @@ pub unsafe extern "C" fn s_count_hsp_lists_per_query(
     retval
 }
 
-pub unsafe extern "C" fn s_thread_local_data_array_consolidate_results(
+pub unsafe extern "C-unwind" fn s_thread_local_data_array_consolidate_results(
     array: *mut SThreadLocalDataArray,
 ) -> *mut BlastHSPResults {
     let mut retval: *mut BlastHSPResults = null_mut();
@@ -268,7 +268,7 @@ pub unsafe extern "C" fn s_thread_local_data_array_consolidate_results(
 /// @param sbp BlastScoreBlk structure to refer to (not cloned) [in]
 /// @param seqsrc sequence source structure to clone [in]
 /// @return 0 on success, otherwise an error code
-pub unsafe extern "C" fn s_thread_local_data_array_setup(
+pub unsafe extern "C-unwind" fn s_thread_local_data_array_setup(
     array: *mut SThreadLocalDataArray,
     program: EBlastProgramType,
     score_options: *const BlastScoringOptions,

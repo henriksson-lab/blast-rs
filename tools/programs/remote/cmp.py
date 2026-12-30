@@ -137,7 +137,7 @@ def normal(name, data, side):
         data = re.sub(rb"&platform=[^ &\]):]*", b"&platform=X", data)
         data = re.sub(rb"WORKER: T\d+", b"WORKER: T", data)
         # the same in an archive, where lines are broken
-        data = re.sub(rb'"Error: NCBI C\+\+[^:]*: T0 .*?NULL\s+pointer."', lambda m: b"" if b"ThrowNull" in m[0] or b"ncbiobj.rs" in m[0] else m[0], data, flags=re.S)
+        data = re.sub(rb'"Error: NCBI C\+\+[^:]*: T0 .*?NULL\s+pointer."', lambda m: b"" if b"ThrowNull" in m[0] or b"ncbiobj.rs" in re.sub(rb"\s", b"", m[0]) else m[0], data, flags=re.S)
     return data
 
 

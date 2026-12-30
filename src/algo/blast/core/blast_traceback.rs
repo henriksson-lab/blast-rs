@@ -44,7 +44,7 @@ pub const HSP_MAX_WINDOW: i32 = 11;
 /// functionality.
 /// @param gap_align Structure containing gapped alignment information [in]
 /// @param hsp Original HSP from the preliminary stage [in] [out]
-pub unsafe extern "C" fn blast_hsp_update_with_traceback(
+pub unsafe extern "C-unwind" fn blast_hsp_update_with_traceback(
     gap_align: *mut BlastGapAlignStruct,
     hsp: *mut BlastHSP,
 ) -> i16 {
@@ -73,7 +73,7 @@ pub unsafe extern "C" fn blast_hsp_update_with_traceback(
 /// than RPS-BLAST this should be 1 [in]
 /// @todo rename to something which is more intention revealing, merge with
 /// function of the same name in blast_kappa.c
-pub unsafe extern "C" fn s_hsp_list_rescale_scores(hsp_list: *mut BlastHSPList, scale_factor: f64) {
+pub unsafe extern "C-unwind" fn s_hsp_list_rescale_scores(hsp_list: *mut BlastHSPList, scale_factor: f64) {
     let mut index: i32;
 
     index = 0;
@@ -96,7 +96,7 @@ pub unsafe extern "C" fn s_hsp_list_rescale_scores(hsp_list: *mut BlastHSPList, 
 /// This is necessary because query and subject are switched during the
 /// traceback alignment, and must be switched back.
 /// @param hsp HSP structure to fix. [in] [out]
-pub unsafe extern "C" fn s_blast_hsprps_update(hsp: *mut BlastHSP) {
+pub unsafe extern "C-unwind" fn s_blast_hsprps_update(hsp: *mut BlastHSP) {
     let esp: *mut GapEditScript = (*hsp).gap_info;
     let mut index: i32;
 
@@ -120,7 +120,7 @@ pub unsafe extern "C" fn s_blast_hsprps_update(hsp: *mut BlastHSP) {
 /// Karlin block later in the code.
 /// @param program Program type: RPS or RPS tblastn [in]
 /// @param hsplist List of HSPs [in] [out]
-pub unsafe extern "C" fn s_blast_hsp_list_rps_update(program: EBlastProgramType, hsplist: *mut BlastHSPList) {
+pub unsafe extern "C-unwind" fn s_blast_hsp_list_rps_update(program: EBlastProgramType, hsplist: *mut BlastHSPList) {
     let mut i: i32;
     let hsp: *mut *mut BlastHSP;
     let mut tmp: BlastSeg = core::mem::zeroed();
@@ -164,7 +164,7 @@ pub unsafe extern "C" fn s_blast_hsp_list_rps_update(program: EBlastProgramType,
 /// @param sbp Scoring block [in]
 /// @param subject_length Length of the subject sequence - needed for linking
 ///                       HSPs [in]
-pub unsafe extern "C" fn s_hsp_list_post_traceback_update(
+pub unsafe extern "C-unwind" fn s_hsp_list_post_traceback_update(
     program_number: EBlastProgramType,
     hsp_list: *mut BlastHSPList,
     query_info: *const BlastQueryInfo,
@@ -234,7 +234,7 @@ pub unsafe extern "C" fn s_hsp_list_post_traceback_update(
 }
 
 /// Comments in blast_traceback.h
-pub unsafe extern "C" fn blast_traceback_from_hsp_list(
+pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
     program_number: EBlastProgramType,
     hsp_list: *mut BlastHSPList,
     query_blk: *const BLAST_SequenceBlk,
@@ -813,7 +813,7 @@ pub unsafe extern "C" fn blast_traceback_from_hsp_list(
 /// @param query_info Query information, including pattern occurrences in
 ///                   query [in]
 /// @param pattern_blk Pattern information and auxiliary structures [in]
-pub unsafe extern "C" fn s_phi_traceback_from_hsp_list(
+pub unsafe extern "C-unwind" fn s_phi_traceback_from_hsp_list(
     program_number: EBlastProgramType,
     hsp_list: *mut BlastHSPList,
     query_blk: *mut BLAST_SequenceBlk,
@@ -918,7 +918,7 @@ pub unsafe extern "C" fn s_phi_traceback_from_hsp_list(
 
 /// Get the subject sequence encoding type for the traceback,
 /// given a program number.
-pub unsafe extern "C" fn blast_traceback_get_encoding(program_number: EBlastProgramType) -> EBlastEncoding {
+pub unsafe extern "C-unwind" fn blast_traceback_get_encoding(program_number: EBlastProgramType) -> EBlastEncoding {
     if blast_subject_is_protein(program_number) != 0 {
         return eBlastEncodingProtein;
     } else if blast_subject_is_translated(program_number) != 0 {
@@ -933,7 +933,7 @@ pub unsafe extern "C" fn blast_traceback_get_encoding(program_number: EBlastProg
 /// @param hit_options hits options [in]
 /// @param query_info  query info [in]
 /// @param program_number  blast program number [in]
-pub unsafe extern "C" fn s_filter_blast_results(
+pub unsafe extern "C-unwind" fn s_filter_blast_results(
     results: *mut BlastHSPResults,
     hit_options: *const BlastHitSavingOptions,
     query_info: *const BlastQueryInfo,
@@ -986,7 +986,7 @@ pub unsafe extern "C" fn s_filter_blast_results(
 /// @param results All results after traceback, assumed already sorted by best
 ///                e-value [in] [out]
 /// @param hitlist_size Final hit list size [in]
-pub unsafe extern "C" fn s_blast_prune_extra_hits(results: *mut BlastHSPResults, hitlist_size: i32) {
+pub unsafe extern "C-unwind" fn s_blast_prune_extra_hits(results: *mut BlastHSPResults, hitlist_size: i32) {
     let mut query_index: i32;
     let mut subject_index: i32;
     let mut hit_list: *mut BlastHitList;
@@ -1009,7 +1009,7 @@ pub unsafe extern "C" fn s_blast_prune_extra_hits(results: *mut BlastHSPResults,
     }
 }
 
-pub unsafe extern "C" fn rps_psi_matrix_attach(
+pub unsafe extern "C-unwind" fn rps_psi_matrix_attach(
     sbp: *mut BlastScoreBlk,
     rps_pssm: *mut *mut i32,
     alphabet_size: i32,
@@ -1030,7 +1030,7 @@ pub unsafe extern "C" fn rps_psi_matrix_attach(
     (*(*(*sbp).psi_matrix).pssm).nrows = alphabet_size as usize;
 }
 
-pub unsafe extern "C" fn rps_psi_matrix_detach(sbp: *mut BlastScoreBlk) {
+pub unsafe extern "C-unwind" fn rps_psi_matrix_detach(sbp: *mut BlastScoreBlk) {
     debug_assert!(!sbp.is_null());
     (*(*(*sbp).psi_matrix).pssm).data = null_mut();
     sfree!((*(*sbp).psi_matrix).pssm);
@@ -1043,7 +1043,7 @@ pub unsafe extern "C" fn rps_psi_matrix_detach(sbp: *mut BlastScoreBlk) {
 /// @param concat_db_info BlastQueryInfo structure to fill. [out]
 /// @param gap_align Gapped alignment structure to modify [in] [out]
 /// @param rps_info RPS BLAST information structure [in]
-pub unsafe extern "C" fn s_rps_gap_align_data_prepare(
+pub unsafe extern "C-unwind" fn s_rps_gap_align_data_prepare(
     concat_db_info: *mut BlastQueryInfo,
     gap_align: *mut BlastGapAlignStruct,
     rps_info: *const BlastRPSInfo,
@@ -1111,7 +1111,7 @@ pub unsafe extern "C" fn s_rps_gap_align_data_prepare(
     0
 }
 
-pub unsafe extern "C" fn s_rps_fill_freq_ratios_in_psi_matrix(
+pub unsafe extern "C-unwind" fn s_rps_fill_freq_ratios_in_psi_matrix(
     psi_matrix: *mut SPsiBlastScoreMatrix,
     freq: *mut *mut i32,
     ncol: i32,
@@ -1172,7 +1172,7 @@ pub const RPS_K_MULT: f64 = 1.2;
 /// @param progress_info contains information about the progress of the current
 ///                   BLAST search [in|out]
 /// @return nonzero indicates failure, otherwise zero
-pub unsafe extern "C" fn s_rps_compute_traceback(
+pub unsafe extern "C-unwind" fn s_rps_compute_traceback(
     program_number: EBlastProgramType,
     hsp_stream: *mut BlastHSPStream,
     seq_src: *const BlastSeqSrc,
@@ -1494,7 +1494,7 @@ pub unsafe extern "C" fn s_rps_compute_traceback(
 
 /// Attempts to set up partial fetching, if it fails (e.g.: due to memory
 /// allocation failure), it cleans up and exits silently.
-pub unsafe extern "C" fn blast_setup_partial_fetching(
+pub unsafe extern "C-unwind" fn blast_setup_partial_fetching(
     program_number: EBlastProgramType,
     seq_src: *mut BlastSeqSrc,
     hsplist_array: *mut *const BlastHSPList,
@@ -1580,7 +1580,7 @@ pub unsafe extern "C" fn blast_setup_partial_fetching(
 /// @param progress_info contains information about the progress of the current
 /// BLAST search [in|out]
 /// @return nonzero indicates failure, otherwise zero
-pub unsafe extern "C" fn blast_compute_traceback(
+pub unsafe extern "C-unwind" fn blast_compute_traceback(
     program_number: EBlastProgramType,
     hsp_stream: *mut BlastHSPStream,
     query: *mut BLAST_SequenceBlk,
@@ -1637,7 +1637,7 @@ pub unsafe extern "C" fn blast_compute_traceback(
 }
 
 /// Set the raw X-dropoff value for the final gapped extension with traceback
-pub unsafe extern "C" fn s_s_thread_local_data_array_set_gap_x_dropoff_final(
+pub unsafe extern "C-unwind" fn s_s_thread_local_data_array_set_gap_x_dropoff_final(
     array: *mut SThreadLocalDataArray,
 ) {
     if !array.is_null() {
@@ -1651,7 +1651,7 @@ pub unsafe extern "C" fn s_s_thread_local_data_array_set_gap_x_dropoff_final(
     }
 }
 
-pub unsafe extern "C" fn blast_compute_traceback_mt(
+pub unsafe extern "C-unwind" fn blast_compute_traceback_mt(
     program_number: EBlastProgramType,
     hsp_stream: *mut BlastHSPStream,
     query: *mut BLAST_SequenceBlk,
@@ -2082,7 +2082,7 @@ pub unsafe extern "C" fn blast_compute_traceback_mt(
 /// @param pattern_blk PHI BLAST auxiliary data structure [in]
 /// @param results Where to save the results after traceback. [out]
 /// @param num_threads Maximum number of threads to spawn [in]
-pub unsafe extern "C" fn blast_run_traceback_search(
+pub unsafe extern "C-unwind" fn blast_run_traceback_search(
     program: EBlastProgramType,
     query: *mut BLAST_SequenceBlk,
     query_info: *mut BlastQueryInfo,
@@ -2146,7 +2146,7 @@ pub unsafe extern "C" fn blast_run_traceback_search(
 /// @param interrupt_search User specified function to interrupt search [in]
 /// @param progress_info User supplied data structure to aid interrupt [in]
 /// @param num_threads Maximum number of threads to spawn [in]
-pub unsafe extern "C" fn blast_run_traceback_search_with_interrupt(
+pub unsafe extern "C-unwind" fn blast_run_traceback_search_with_interrupt(
     program: EBlastProgramType,
     query: *mut BLAST_SequenceBlk,
     query_info: *mut BlastQueryInfo,

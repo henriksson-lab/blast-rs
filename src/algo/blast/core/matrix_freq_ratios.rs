@@ -1626,7 +1626,7 @@ pub const BLOSUM62_20B_SCALE_MULTIPLIER: f64 = 0.9344;
 ///          PAM70
 ///          PAM250
 /// @return NULL on error
-pub unsafe extern "C" fn _psi_matrix_frequency_ratios_new(matrix_name: *const c_char) -> *mut SFreqRatios {
+pub unsafe extern "C-unwind" fn _psi_matrix_frequency_ratios_new(matrix_name: *const c_char) -> *mut SFreqRatios {
     let mut i: u32;
     let mut j: u32; /* loop indices */
     let mut retval: *mut SFreqRatios = null_mut(); /* the return value */
@@ -1772,7 +1772,7 @@ pub unsafe extern "C" fn _psi_matrix_frequency_ratios_new(matrix_name: *const c_
 }
 
 /// Deallocate the frequency ratios structure
-pub unsafe extern "C" fn _psi_matrix_frequency_ratios_free(
+pub unsafe extern "C-unwind" fn _psi_matrix_frequency_ratios_free(
     mut freq_ratios: *mut SFreqRatios,
 ) -> *mut SFreqRatios {
     if freq_ratios.is_null() {

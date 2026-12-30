@@ -4,7 +4,7 @@ use ncbi_toolkit::corelib::ncbimtx::CMutex;
 use core::ffi::c_void;
 
 /// Locking callback function
-unsafe extern "C" fn blast_lock_handler(user_data: *mut c_void, how: EMT_Lock) -> i32 {
+unsafe extern "C-unwind" fn blast_lock_handler(user_data: *mut c_void, how: EMT_Lock) -> i32 {
     let lock = &*user_data.cast::<CMutex>();
     match how {
         eMT_Lock => lock.lock(),
@@ -15,7 +15,7 @@ unsafe extern "C" fn blast_lock_handler(user_data: *mut c_void, how: EMT_Lock) -
 }
 
 /// Mutex clean up function
-unsafe extern "C" fn blast_lock_cleanup(user_data: *mut c_void) {
+unsafe extern "C-unwind" fn blast_lock_cleanup(user_data: *mut c_void) {
     drop(Box::from_raw(user_data.cast::<CMutex>()));
 }
 

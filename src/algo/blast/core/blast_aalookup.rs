@@ -267,7 +267,7 @@ pub struct BlastCompressedAaLookupTable {
 /// @param lookup Translation tables etc [in]
 /// @return Index calculated from scratch [out]
 #[inline]
-pub unsafe extern "C" fn s_compute_compressed_index(
+pub unsafe extern "C-unwind" fn s_compute_compressed_index(
     wordsize: i32,
     word: *const u8,
     compressed_alphabet_size: i32,
@@ -410,7 +410,7 @@ pub struct NeighborInfo {
 /// @param rps_info pointer to structure with RPS setup information [in]
 /// @param lut handle to lookup table [in/modified]
 /// @return 0 if successful, nonzero on failure
-pub unsafe extern "C" fn rps_lookup_table_new(
+pub unsafe extern "C-unwind" fn rps_lookup_table_new(
     info: *const BlastRPSInfo,
     lut: *mut *mut BlastRPSLookupTable,
 ) -> i16 {
@@ -503,7 +503,7 @@ pub unsafe extern "C" fn rps_lookup_table_new(
     0
 }
 
-pub unsafe extern "C" fn rps_lookup_table_destruct(
+pub unsafe extern "C-unwind" fn rps_lookup_table_destruct(
     mut lookup: *mut BlastRPSLookupTable,
 ) -> *mut BlastRPSLookupTable {
     /* The following will only free memory that was allocated by
@@ -526,7 +526,7 @@ pub unsafe extern "C" fn rps_lookup_table_destruct(
 /// @param opt pointer to lookup table options structure [in]
 /// @param lut handle to lookup table structure [in/modified]
 /// @return 0 if successful, nonzero on failure
-pub unsafe extern "C" fn blast_aa_lookup_table_new(
+pub unsafe extern "C-unwind" fn blast_aa_lookup_table_new(
     opt: *const LookupTableOptions,
     lut: *mut *mut BlastAaLookupTable,
 ) -> i32 {
@@ -558,7 +558,7 @@ pub unsafe extern "C" fn blast_aa_lookup_table_new(
     0
 }
 
-pub unsafe extern "C" fn blast_aa_lookup_table_destruct(
+pub unsafe extern "C-unwind" fn blast_aa_lookup_table_destruct(
     mut lookup: *mut BlastAaLookupTable,
 ) -> *mut BlastAaLookupTable {
     sfree!((*lookup).thick_backbone);
@@ -573,7 +573,7 @@ pub unsafe extern "C" fn blast_aa_lookup_table_destruct(
 ///
 /// @param lookup the lookup table [in]
 /// @return Zero.
-pub unsafe extern "C" fn blast_aa_lookup_finalize(
+pub unsafe extern "C-unwind" fn blast_aa_lookup_finalize(
     lookup: *mut BlastAaLookupTable,
     bone_type: EBoneType,
 ) -> i32 {
@@ -722,7 +722,7 @@ pub unsafe extern "C" fn blast_aa_lookup_finalize(
 ///                        of the query [in]
 /// @param query_bias number added to each offset put into lookup table
 ///              (only used for RPS blast database creation, otherwise 0) [in]
-pub unsafe extern "C" fn blast_aa_lookup_index_query(
+pub unsafe extern "C-unwind" fn blast_aa_lookup_index_query(
     lookup: *mut BlastAaLookupTable,
     matrix: *mut *mut i32,
     query: *mut BLAST_SequenceBlk,
@@ -737,7 +737,7 @@ pub unsafe extern "C" fn blast_aa_lookup_index_query(
     }
 }
 
-pub unsafe extern "C" fn s_add_neighboring_words(
+pub unsafe extern "C-unwind" fn s_add_neighboring_words(
     lookup: *mut BlastAaLookupTable,
     matrix: *mut *mut i32,
     query: *mut BLAST_SequenceBlk,
@@ -799,7 +799,7 @@ pub unsafe extern "C" fn s_add_neighboring_words(
     sfree!(exact_backbone);
 }
 
-pub unsafe extern "C" fn s_add_word_hits(
+pub unsafe extern "C-unwind" fn s_add_word_hits(
     lookup: *mut BlastAaLookupTable,
     matrix: *mut *mut i32,
     query: *mut u8,
@@ -877,7 +877,7 @@ pub unsafe extern "C" fn s_add_word_hits(
     s_add_word_hits_core(&raw mut info, score, 0);
 }
 
-pub unsafe extern "C" fn s_add_word_hits_core(info: *mut NeighborInfo, mut score: i32, current_pos: i32) {
+pub unsafe extern "C-unwind" fn s_add_word_hits_core(info: *mut NeighborInfo, mut score: i32, current_pos: i32) {
     let alphabet_size: i32 = (*info).alphabet_size;
     let threshold: i32 = (*info).threshold;
     let query_word: *mut u8 = (*info).query_word;
@@ -940,7 +940,7 @@ pub unsafe extern "C" fn s_add_word_hits_core(info: *mut NeighborInfo, mut score
     }
 }
 
-pub unsafe extern "C" fn s_add_pssm_neighboring_words(
+pub unsafe extern "C-unwind" fn s_add_pssm_neighboring_words(
     lookup: *mut BlastAaLookupTable,
     matrix: *mut *mut i32,
     query_bias: i32,
@@ -1012,7 +1012,7 @@ pub unsafe extern "C" fn s_add_pssm_neighboring_words(
     sfree!(row_max);
 }
 
-pub unsafe extern "C" fn s_add_pssm_word_hits(
+pub unsafe extern "C-unwind" fn s_add_pssm_word_hits(
     lookup: *mut BlastAaLookupTable,
     matrix: *mut *mut i32,
     offset: i32,
@@ -1049,7 +1049,7 @@ pub unsafe extern "C" fn s_add_pssm_word_hits(
     s_add_pssm_word_hits_core(&raw mut info, score, 0);
 }
 
-pub unsafe extern "C" fn s_add_pssm_word_hits_core(
+pub unsafe extern "C-unwind" fn s_add_pssm_word_hits_core(
     info: *mut NeighborInfo,
     mut score: i32,
     current_pos: i32,
@@ -1106,7 +1106,7 @@ pub unsafe extern "C" fn s_add_pssm_word_hits_core(
 /// Fetch next vacant cell from a bank.
 /// @param[in] lookup compressed protein lookup table
 /// @return pointer to reserved cell
-pub unsafe extern "C" fn s_compressed_list_get_new_cell(
+pub unsafe extern "C-unwind" fn s_compressed_list_get_new_cell(
     lookup: *mut BlastCompressedAaLookupTable,
 ) -> *mut CompressedOverflowCell {
     if (*lookup).curr_overflow_cell == COMPRESSED_OVERFLOW_CELLS_IN_BANK {
@@ -1129,7 +1129,7 @@ pub unsafe extern "C" fn s_compressed_list_get_new_cell(
 /// @param lookup The lookup table [in]
 /// @param index The hashtable index into which the query offset goes [in]
 /// @param query_offset Query offset to add [in]
-pub unsafe extern "C" fn s_compressed_lookup_add_word_hit(
+pub unsafe extern "C-unwind" fn s_compressed_lookup_add_word_hit(
     lookup: *mut BlastCompressedAaLookupTable,
     index: i32,
     query_offset: i32,
@@ -1203,7 +1203,7 @@ pub unsafe extern "C" fn s_compressed_lookup_add_word_hit(
 /// @param lookup Pointer to the lookup table. [in][out]
 /// @param w Word to add [in]
 /// @param query_offset The offset in the query where the word occurs [in]
-pub unsafe extern "C" fn s_compressed_lookup_add_encoded(
+pub unsafe extern "C-unwind" fn s_compressed_lookup_add_encoded(
     lookup: *mut BlastCompressedAaLookupTable,
     w: *mut u8,
     query_offset: i32,
@@ -1271,7 +1271,7 @@ pub unsafe extern "C" fn s_compressed_lookup_add_encoded(
 /// @param lookup Pointer to the lookup table. [in][out]
 /// @param w word to add [in]
 /// @param query_offset the offset in the query where the word occurs [in]
-pub unsafe extern "C" fn s_compressed_lookup_add_unencoded(
+pub unsafe extern "C-unwind" fn s_compressed_lookup_add_unencoded(
     lookup: *mut BlastCompressedAaLookupTable,
     w: *mut u8,
     query_offset: i32,
@@ -1342,7 +1342,7 @@ pub unsafe extern "C" fn score_difference_sort(a: *const c_void, b: *const c_voi
 
 /// Prepare "score sorted" version of the substitution matrix"
 /// @param info Pointer to the NeighborInfo structure.
-pub unsafe extern "C" fn s_load_sorted_matrix(info: *mut CompressedNeighborInfo) {
+pub unsafe extern "C-unwind" fn s_load_sorted_matrix(info: *mut CompressedNeighborInfo) {
     let mut sort_table: [LetterAndScoreDifferencePair; BLASTAA_SIZE as usize] = core::mem::zeroed();
     let mut i: i32;
     let mut long_char: i32;
@@ -1382,7 +1382,7 @@ pub unsafe extern "C" fn s_load_sorted_matrix(info: *mut CompressedNeighborInfo)
 /// @param info Pointer to the NeighborInfo structure.
 /// @param score The partial sum of the score.
 /// @param current_pos The current offset.
-pub unsafe extern "C" fn s_compressed_add_word_hits_core(
+pub unsafe extern "C-unwind" fn s_compressed_add_word_hits_core(
     info: *mut CompressedNeighborInfo,
     mut score: i32,
     current_pos: i32,
@@ -1438,7 +1438,7 @@ pub unsafe extern "C" fn s_compressed_add_word_hits_core(
 /// @param info Pointer to the NeighborInfo structure.
 /// @param query Pointer to the query sequence.
 /// @param query_offset offset where the word occurs in the query
-pub unsafe extern "C" fn s_compressed_add_word_hits(
+pub unsafe extern "C-unwind" fn s_compressed_add_word_hits(
     info: *mut CompressedNeighborInfo,
     query: *mut u8,
     query_offset: i32,
@@ -1505,7 +1505,7 @@ pub unsafe extern "C" fn s_compressed_add_word_hits(
 /// @param query The query sequence [in]
 /// @param location List of ranges of query offsets to examine
 ///                 for indexing [in]
-pub unsafe extern "C" fn s_compressed_add_neighboring_words(
+pub unsafe extern "C-unwind" fn s_compressed_add_neighboring_words(
     lookup: *mut BlastCompressedAaLookupTable,
     compressed_matrix: *mut *mut i32,
     query: *mut BLAST_SequenceBlk,
@@ -1560,7 +1560,7 @@ pub unsafe extern "C" fn s_compressed_add_neighboring_words(
 /// Complete the construction of a compressed protein lookup table
 /// @param lookup The lookup table [in][out]
 /// @return Always 0
-pub unsafe extern "C" fn s_compressed_lookup_finalize(lookup: *mut BlastCompressedAaLookupTable) -> i32 {
+pub unsafe extern "C-unwind" fn s_compressed_lookup_finalize(lookup: *mut BlastCompressedAaLookupTable) -> i32 {
     let mut i: i32;
     let mut longest_chain: i32 = 0;
     let mut count: i32;
@@ -1621,7 +1621,7 @@ pub unsafe extern "C" fn s_compressed_lookup_finalize(lookup: *mut BlastCompress
 /// @param opt Options for lookup table creation [in]
 /// @param sbp pointer to score matrix information [in]
 /// @return 0 if successful, nonzero on failure
-pub unsafe extern "C" fn blast_compressed_aa_lookup_table_new(
+pub unsafe extern "C-unwind" fn blast_compressed_aa_lookup_table_new(
     query: *mut BLAST_SequenceBlk,
     locations: *mut BlastSeqLoc,
     lut: *mut *mut BlastCompressedAaLookupTable,
@@ -1658,6 +1658,8 @@ pub unsafe extern "C" fn blast_compressed_aa_lookup_table_new(
     the score entries are scaled up by kMatrixScale */
     new_alphabet = s_compressed_alphabet_new(sbp, (*lookup).compressed_alphabet_size, k_matrix_scale);
     if new_alphabet.is_null() {
+        /* so that the table can be freed */
+        (*lookup).curr_overflow_bank = -1;
         return -1;
     }
 
@@ -1701,7 +1703,7 @@ pub unsafe extern "C" fn blast_compressed_aa_lookup_table_new(
     0
 }
 
-pub unsafe extern "C" fn blast_compressed_aa_lookup_table_destruct(
+pub unsafe extern "C-unwind" fn blast_compressed_aa_lookup_table_destruct(
     mut lookup: *mut BlastCompressedAaLookupTable,
 ) -> *mut BlastCompressedAaLookupTable {
     let mut i: i32;

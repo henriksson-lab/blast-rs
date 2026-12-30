@@ -1256,7 +1256,7 @@ pub static mut s_FrequencyData: [Compo_FrequencyData; NUM_SUPPORTED_MATRICES as 
 
 /// Given a standard matrix name, locate the static frequency data
 /// for the matrix
-pub unsafe extern "C" fn s_locate_frequency_data(matrix: *const c_char) -> *mut Compo_FrequencyData {
+pub unsafe extern "C-unwind" fn s_locate_frequency_data(matrix: *const c_char) -> *mut Compo_FrequencyData {
     let mut i: i32;
     i = 0;
     while i < NUM_SUPPORTED_MATRICES {
@@ -1269,12 +1269,12 @@ pub unsafe extern "C" fn s_locate_frequency_data(matrix: *const c_char) -> *mut 
 }
 
 /// Documented in matrix_frequency_data.h.
-pub unsafe extern "C" fn blast_frequency_data_is_available(matrix_name: *const c_char) -> i32 {
+pub unsafe extern "C-unwind" fn blast_frequency_data_is_available(matrix_name: *const c_char) -> i32 {
     (!s_locate_frequency_data(matrix_name).is_null()) as i32
 }
 
 /// Documented in matrix_frequency_data.h.
-pub unsafe extern "C" fn blast_get_matrix_background_freq(matrix_name: *const c_char) -> *const f64 {
+pub unsafe extern "C-unwind" fn blast_get_matrix_background_freq(matrix_name: *const c_char) -> *const f64 {
     let data: *mut Compo_FrequencyData = s_locate_frequency_data(matrix_name);
     if !data.is_null() {
         return (*data).background;
@@ -1285,7 +1285,7 @@ pub unsafe extern "C" fn blast_get_matrix_background_freq(matrix_name: *const c_
 }
 
 /// Documented in matrix_frequency_data.h.
-pub unsafe extern "C" fn blast_get_joint_probs_for_matrix(
+pub unsafe extern "C-unwind" fn blast_get_joint_probs_for_matrix(
     probs: *mut *mut f64,
     row_sums: *mut f64,
     col_sums: *mut f64,

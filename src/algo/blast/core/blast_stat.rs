@@ -33,7 +33,7 @@ pub const BLAST_MATRIX_BEST: i32 = 2;
 pub const BLASTMAT_DIR: &core::ffi::CStr = c"/usr/ncbi/blast/matrix";
 
 /// callback to resolve the path to blast score matrices
-pub type GET_MATRIX_PATH = Option<unsafe extern "C" fn(*const c_char, Boolean) -> *mut c_char>;
+pub type GET_MATRIX_PATH = Option<unsafe extern "C-unwind" fn(*const c_char, Boolean) -> *mut c_char>;
 
 /// Structure to hold the Karlin-Altschul parameters.
 #[repr(C)]
@@ -907,7 +907,7 @@ pub static blastn_values_5_4: [array_of_8; 2] = [
 /// Deallocates SBlastScoreMatrix structure
 /// @param matrix structure to deallocate [in]
 /// @return NULL
-pub unsafe extern "C" fn s_blast_score_matrix_free(
+pub unsafe extern "C-unwind" fn s_blast_score_matrix_free(
     mut matrix: *mut SBlastScoreMatrix,
 ) -> *mut SBlastScoreMatrix {
     if matrix.is_null() {
@@ -934,7 +934,7 @@ pub unsafe extern "C" fn s_blast_score_matrix_free(
 /// @param nrows number of rows [in]
 /// @return NULL in case of memory allocation failure, else new
 /// SBlastScoreMatrix structure
-pub unsafe extern "C" fn s_blast_score_matrix_new(ncols: usize, nrows: usize) -> *mut SBlastScoreMatrix {
+pub unsafe extern "C-unwind" fn s_blast_score_matrix_new(ncols: usize, nrows: usize) -> *mut SBlastScoreMatrix {
     let mut retval: *mut SBlastScoreMatrix = null_mut();
 
     retval = calloc(1, size_of::<SBlastScoreMatrix>()).cast();
@@ -961,7 +961,7 @@ pub unsafe extern "C" fn s_blast_score_matrix_new(ncols: usize, nrows: usize) ->
 /// Deallocates a SPsiBlastScoreMatrix structure.
 /// @param matrix structure to deallocate [in]
 /// @return NULL
-pub unsafe extern "C" fn s_psi_blast_score_matrix_free(
+pub unsafe extern "C-unwind" fn s_psi_blast_score_matrix_free(
     mut matrix: *mut SPsiBlastScoreMatrix,
 ) -> *mut SPsiBlastScoreMatrix {
     if matrix.is_null() {
@@ -984,7 +984,7 @@ pub unsafe extern "C" fn s_psi_blast_score_matrix_free(
 /// @param ncols number of columns (i.e.: query length) [in]
 /// @return NULL in case of memory allocation failure, else new
 /// SPsiBlastScoreMatrix structure
-pub unsafe extern "C" fn s_psi_blast_score_matrix_new(ncols: usize) -> *mut SPsiBlastScoreMatrix {
+pub unsafe extern "C-unwind" fn s_psi_blast_score_matrix_new(ncols: usize) -> *mut SPsiBlastScoreMatrix {
     let mut retval: *mut SPsiBlastScoreMatrix = null_mut();
 
     retval = calloc(1, size_of::<SPsiBlastScoreMatrix>()).cast();
@@ -1013,12 +1013,12 @@ pub unsafe extern "C" fn s_psi_blast_score_matrix_new(ncols: usize) -> *mut SPsi
 }
 
 /// allocate space for gumbel block
-pub unsafe extern "C" fn s_blast_gumbel_blk_new() -> *mut Blast_GumbelBlk {
+pub unsafe extern "C-unwind" fn s_blast_gumbel_blk_new() -> *mut Blast_GumbelBlk {
     calloc(1, size_of::<Blast_GumbelBlk>()).cast()
 }
 
 /// free space for gumbel blcok
-pub unsafe extern "C" fn s_blast_gumbel_blk_free(mut gbp: *mut Blast_GumbelBlk) -> *mut Blast_GumbelBlk {
+pub unsafe extern "C-unwind" fn s_blast_gumbel_blk_free(mut gbp: *mut Blast_GumbelBlk) -> *mut Blast_GumbelBlk {
     if gbp.is_null() {
         return null_mut();
     }
@@ -1029,7 +1029,7 @@ pub unsafe extern "C" fn s_blast_gumbel_blk_free(mut gbp: *mut Blast_GumbelBlk) 
 /// Check that score blk is valid, returns zero if it is.
 /// @param sbp ScoreBlk to check [in]
 /// @return zero if valid
-pub unsafe extern "C" fn blast_score_blk_check(sbp: *mut BlastScoreBlk) -> i32 {
+pub unsafe extern "C-unwind" fn blast_score_blk_check(sbp: *mut BlastScoreBlk) -> i32 {
     let mut index: i32 = 0;
     let mut found: Boolean = FALSE;
 
@@ -1059,7 +1059,7 @@ pub unsafe extern "C" fn blast_score_blk_check(sbp: *mut BlastScoreBlk) -> i32 {
 }
 
 /// Allocates memory for the BlastScoreBlk*.
-pub unsafe extern "C" fn blast_score_blk_new(alphabet: u8, number_of_contexts: i32) -> *mut BlastScoreBlk {
+pub unsafe extern "C-unwind" fn blast_score_blk_new(alphabet: u8, number_of_contexts: i32) -> *mut BlastScoreBlk {
     let sbp: *mut BlastScoreBlk;
     let use_old_fsc: *mut c_char;
 
@@ -1112,7 +1112,7 @@ pub unsafe extern "C" fn blast_score_blk_new(alphabet: u8, number_of_contexts: i
 /// Deallocates the score frequencies structure
 /// @param sfp the structure to deallocate [in]
 /// @return NULL
-pub unsafe extern "C" fn blast_score_freq_free(mut sfp: *mut Blast_ScoreFreq) -> *mut Blast_ScoreFreq {
+pub unsafe extern "C-unwind" fn blast_score_freq_free(mut sfp: *mut Blast_ScoreFreq) -> *mut Blast_ScoreFreq {
     if sfp.is_null() {
         return null_mut();
     }
@@ -1125,13 +1125,13 @@ pub unsafe extern "C" fn blast_score_freq_free(mut sfp: *mut Blast_ScoreFreq) ->
 }
 
 /// Deallocates the Karlin Block.
-pub unsafe extern "C" fn blast_karlin_blk_free(mut kbp: *mut Blast_KarlinBlk) -> *mut Blast_KarlinBlk {
+pub unsafe extern "C-unwind" fn blast_karlin_blk_free(mut kbp: *mut Blast_KarlinBlk) -> *mut Blast_KarlinBlk {
     sfree!(kbp);
 
     kbp
 }
 
-pub unsafe extern "C" fn blast_score_blk_free(mut sbp: *mut BlastScoreBlk) -> *mut BlastScoreBlk {
+pub unsafe extern "C-unwind" fn blast_score_blk_free(mut sbp: *mut BlastScoreBlk) -> *mut BlastScoreBlk {
     let mut index: i32;
     if sbp.is_null() {
         return null_mut();
@@ -1187,7 +1187,7 @@ pub unsafe extern "C" fn blast_score_blk_free(mut sbp: *mut BlastScoreBlk) -> *m
 
 /// Set the ambiguous residue (e.g, 'N', 'X') in the BlastScoreBlk*.
 /// Convert from ncbieaa to sbp->alphabet_code (i.e., ncbistdaa) first.
-pub unsafe extern "C" fn blast_score_set_ambig_res(sbp: *mut BlastScoreBlk, ambiguous_res: c_char) -> i16 {
+pub unsafe extern "C-unwind" fn blast_score_set_ambig_res(sbp: *mut BlastScoreBlk, ambiguous_res: c_char) -> i16 {
     let mut index: i16;
     let ambig_buffer: *mut u8;
 
@@ -1230,7 +1230,7 @@ pub unsafe extern "C" fn blast_score_set_ambig_res(sbp: *mut BlastScoreBlk, ambi
 /// and the first four elements of blastna are identical to ncbi2na.
 /// @param sbp the BlastScoreBlk on which reward, penalty, and matrix will be set [in|out]
 /// @return zero on success.
-pub unsafe extern "C" fn blast_score_blk_nucl_matrix_create(sbp: *mut BlastScoreBlk) -> i16 {
+pub unsafe extern "C-unwind" fn blast_score_blk_nucl_matrix_create(sbp: *mut BlastScoreBlk) -> i16 {
     let mut index1: i16;
     let mut index2: i16;
     let mut degen: i16;
@@ -1340,7 +1340,7 @@ pub unsafe extern "C" fn blast_score_blk_nucl_matrix_create(sbp: *mut BlastScore
 /// @return zero on success
 ///
 /// -RMH-
-pub unsafe extern "C" fn blast_score_blk_nucleotide_matrix_read(
+pub unsafe extern "C-unwind" fn blast_score_blk_nucleotide_matrix_read(
     sbp: *mut BlastScoreBlk,
     fp: *mut c_void,
 ) -> i16 {
@@ -1579,7 +1579,7 @@ pub unsafe extern "C" fn blast_score_blk_nucleotide_matrix_read(
 /// @param sbp the BlastScoreBlk with the matrix to be populated [in|out]
 /// @param fp the file pointer to read from [in]
 /// @return zero on success
-pub unsafe extern "C" fn blast_score_blk_protein_matrix_read(
+pub unsafe extern "C-unwind" fn blast_score_blk_protein_matrix_read(
     sbp: *mut BlastScoreBlk,
     fp: *mut c_void,
 ) -> i16 {
@@ -1757,7 +1757,7 @@ pub unsafe extern "C" fn blast_score_blk_protein_matrix_read(
 /// @param sbp the BlastScoreBlk on which loscore and hiscore
 ///   will be set [in|out]
 /// @return zero on success
-pub unsafe extern "C" fn blast_score_blk_max_score_set(sbp: *mut BlastScoreBlk) -> i16 {
+pub unsafe extern "C-unwind" fn blast_score_blk_max_score_set(sbp: *mut BlastScoreBlk) -> i16 {
     let mut score: i32;
     let matrix: *mut *mut i32;
     let mut index1: i16;
@@ -1801,7 +1801,7 @@ pub unsafe extern "C" fn blast_score_blk_max_score_set(sbp: *mut BlastScoreBlk) 
 /// the matrices in the toolkit (util/tables/raw_scoremat.h).
 /// @param sbp the object containing matrix and name [in|out]
 /// @return 0 on success, 1 if matrix could not be loaded
-pub unsafe extern "C" fn blast_score_blk_protein_matrix_load(sbp: *mut BlastScoreBlk) -> i16 {
+pub unsafe extern "C-unwind" fn blast_score_blk_protein_matrix_load(sbp: *mut BlastScoreBlk) -> i16 {
     let status: i16 = 0;
     let mut matrix: *mut *mut i32 = null_mut();
     let mut i: i32;
@@ -1886,7 +1886,7 @@ pub unsafe extern "C" fn blast_score_blk_protein_matrix_load(sbp: *mut BlastScor
 /// @param sbp Scoring block [in] [out]
 /// @param get_path pointer to function that will return path to matrix.  Only called
 ///  if built-in matrix not found [in]
-pub unsafe extern "C" fn blast_score_blk_matrix_fill(
+pub unsafe extern "C-unwind" fn blast_score_blk_matrix_fill(
     sbp: *mut BlastScoreBlk,
     get_path: GET_MATRIX_PATH,
 ) -> i16 {
@@ -1979,7 +1979,7 @@ pub unsafe extern "C" fn blast_score_blk_matrix_fill(
     status
 }
 
-pub unsafe extern "C" fn blast_res_freq_free(mut rfp: *mut Blast_ResFreq) -> *mut Blast_ResFreq {
+pub unsafe extern "C-unwind" fn blast_res_freq_free(mut rfp: *mut Blast_ResFreq) -> *mut Blast_ResFreq {
     if rfp.is_null() {
         return null_mut();
     }
@@ -1995,7 +1995,7 @@ pub unsafe extern "C" fn blast_res_freq_free(mut rfp: *mut Blast_ResFreq) -> *mu
 
 /// Allocates the Blast_ResFreq* and then fills in the frequencies
 /// in the probabilities.
-pub unsafe extern "C" fn blast_res_freq_new(sbp: *const BlastScoreBlk) -> *mut Blast_ResFreq {
+pub unsafe extern "C-unwind" fn blast_res_freq_new(sbp: *const BlastScoreBlk) -> *mut Blast_ResFreq {
     let mut rfp: *mut Blast_ResFreq;
 
     if sbp.is_null() {
@@ -2066,7 +2066,7 @@ pub static nt_prob: [BLAST_LetterProb; 4] = [
 /// @param rfp array of residue frequencies to be normalized [in|out]
 /// @param norm value to normalize to [in]
 /// @return zero on success, 1 otherwise
-pub unsafe extern "C" fn blast_res_freq_normalize(
+pub unsafe extern "C-unwind" fn blast_res_freq_normalize(
     sbp: *const BlastScoreBlk,
     rfp: *mut Blast_ResFreq,
     norm: f64,
@@ -2110,7 +2110,7 @@ pub unsafe extern "C" fn blast_res_freq_normalize(
 /// @param residues buffer to be filled in [in|out]
 /// @param residue_size size of "residues" buffer [in]
 /// @return Number of residues in alphabet or negative returns upon error.
-pub unsafe extern "C" fn blast_get_std_alphabet(
+pub unsafe extern "C-unwind" fn blast_get_std_alphabet(
     alphabet_code: u8,
     residues: *mut u8,
     residues_size: u32,
@@ -2139,7 +2139,7 @@ pub unsafe extern "C" fn blast_get_std_alphabet(
 /// @param sbp the BlastScoreBlk provides information on alphabet.
 /// @param rfp the prob element on this Blast_ResFreq is used.
 /// @return zero on success
-pub unsafe extern "C" fn blast_res_freq_std_comp(sbp: *const BlastScoreBlk, rfp: *mut Blast_ResFreq) -> i16 {
+pub unsafe extern "C-unwind" fn blast_res_freq_std_comp(sbp: *const BlastScoreBlk, rfp: *mut Blast_ResFreq) -> i16 {
     let mut index: u32;
 
     if (*sbp).protein_alphabet == TRUE {
@@ -2192,7 +2192,7 @@ pub struct Blast_ResComp {
 /// associated arrays.
 /// @param rcp the object to be freed [in|out]
 /// @return NULL
-pub unsafe extern "C" fn blast_res_comp_destruct(mut rcp: *mut Blast_ResComp) -> *mut Blast_ResComp {
+pub unsafe extern "C-unwind" fn blast_res_comp_destruct(mut rcp: *mut Blast_ResComp) -> *mut Blast_ResComp {
     if rcp.is_null() {
         return null_mut();
     }
@@ -2209,7 +2209,7 @@ pub unsafe extern "C" fn blast_res_comp_destruct(mut rcp: *mut Blast_ResComp) ->
 ///  alphabets ncbistdaa and ncbi4na should be used by BLAST.
 /// @param sbp contains alphabet code and size.
 /// @return pointer to Blast_ResComp, corectly initialized.
-pub unsafe extern "C" fn blast_res_comp_new(sbp: *const BlastScoreBlk) -> *mut Blast_ResComp {
+pub unsafe extern "C-unwind" fn blast_res_comp_new(sbp: *const BlastScoreBlk) -> *mut Blast_ResComp {
     let mut rcp: *mut Blast_ResComp;
 
     rcp = calloc(1, size_of::<Blast_ResComp>()).cast();
@@ -2238,7 +2238,7 @@ pub unsafe extern "C" fn blast_res_comp_new(sbp: *const BlastScoreBlk) -> *mut B
 /// @param str sequence to have composition calculated for [in]
 /// @param length length of sequence [in]
 /// @return zero on success, 1 otherwise.
-pub unsafe extern "C" fn blast_res_comp_str(
+pub unsafe extern "C-unwind" fn blast_res_comp_str(
     sbp: *const BlastScoreBlk,
     rcp: *mut Blast_ResComp,
     str: *mut c_char,
@@ -2289,7 +2289,7 @@ pub unsafe extern "C" fn blast_res_comp_str(
 /// @param sbp needed for alphabet information [in]
 /// @param rfp contains elements to be zeroed [in|out]
 /// @return zero on success.
-pub unsafe extern "C" fn blast_res_freq_clr(sbp: *const BlastScoreBlk, rfp: *mut Blast_ResFreq) -> i16 {
+pub unsafe extern "C-unwind" fn blast_res_freq_clr(sbp: *const BlastScoreBlk, rfp: *mut Blast_ResFreq) -> i16 {
     let alphabet_max: i16;
     let mut index: i16;
 
@@ -2310,7 +2310,7 @@ pub unsafe extern "C" fn blast_res_freq_clr(sbp: *const BlastScoreBlk, rfp: *mut
 /// @param rfp object to be filled in [in|out]
 /// @param rcp object with composition information [in]
 /// @return zero on success, 1 on failure
-pub unsafe extern "C" fn blast_res_freq_res_comp(
+pub unsafe extern "C-unwind" fn blast_res_freq_res_comp(
     sbp: *const BlastScoreBlk,
     rfp: *mut Blast_ResFreq,
     rcp: *const Blast_ResComp,
@@ -2353,7 +2353,7 @@ pub unsafe extern "C" fn blast_res_freq_res_comp(
 /// @param rfp object to be populated [in|out]
 /// @param string sequence for calculation [in]
 /// @param length length of above sequence [in]
-pub unsafe extern "C" fn blast_res_freq_string(
+pub unsafe extern "C-unwind" fn blast_res_freq_string(
     sbp: *const BlastScoreBlk,
     rfp: *mut Blast_ResFreq,
     string: *mut c_char,
@@ -2376,7 +2376,7 @@ pub unsafe extern "C" fn blast_res_freq_string(
 /// @param lo the lowest permitted value [in]
 /// @param hi the highest permitted value [in]
 /// @return zero on success, 1 otherwise
-pub unsafe extern "C" fn blast_score_chk(lo: i32, hi: i32) -> i16 {
+pub unsafe extern "C-unwind" fn blast_score_chk(lo: i32, hi: i32) -> i16 {
     if lo >= 0 || hi <= 0 || lo < BLAST_SCORE_MIN || hi > BLAST_SCORE_MAX {
         return 1;
     }
@@ -2393,7 +2393,7 @@ pub unsafe extern "C" fn blast_score_chk(lo: i32, hi: i32) -> i16 {
 /// @param score_min Minimum score [in]
 /// @param score_max Maximum score [in]
 /// @return allocated and initialized pointer to Blast_ScoreFreq
-pub unsafe extern "C" fn blast_score_freq_new(score_min: i32, score_max: i32) -> *mut Blast_ScoreFreq {
+pub unsafe extern "C-unwind" fn blast_score_freq_new(score_min: i32, score_max: i32) -> *mut Blast_ScoreFreq {
     let sfp: *mut Blast_ScoreFreq;
     let range: i32;
 
@@ -2430,7 +2430,7 @@ pub unsafe extern "C" fn blast_score_freq_new(score_min: i32, score_max: i32) ->
 /// @param rfp1 letter frequencies for first sequence (query) [in]
 /// @param rfp2 letter frequencies for second sequence (database) [in]
 /// @return zero on success
-pub unsafe extern "C" fn blast_score_freq_calc(
+pub unsafe extern "C-unwind" fn blast_score_freq_calc(
     sbp: *const BlastScoreBlk,
     sfp: *mut Blast_ScoreFreq,
     rfp1: *mut Blast_ResFreq,
@@ -2540,7 +2540,7 @@ pub unsafe extern "C" fn blast_score_freq_calc(
 /// @param lambda a Karlin-Altschul parameter [in]
 /// @param H a Karlin-Altschul parameter [in]
 /// @return K, another Karlin-Altschul parameter
-pub unsafe extern "C" fn blast_karlin_l_hto_k(sfp: *mut Blast_ScoreFreq, mut lambda: f64, h: f64) -> f64 {
+pub unsafe extern "C-unwind" fn blast_karlin_l_hto_k(sfp: *mut Blast_ScoreFreq, mut lambda: f64, h: f64) -> f64 {
     /*The next array stores the probabilities of getting each possible
     score in an alignment of fixed length; the array is shifted
     during part of the computation, so that
@@ -2790,7 +2790,7 @@ pub unsafe extern "C" fn blast_karlin_l_hto_k(sfp: *mut Blast_ScoreFreq, mut lam
 /// converge to lambda = 0 and that is protected against overflow is
 /// more difficult.  So (despite the length of this comment) the Newton
 /// iteration on f(x) is the simpler solution.
-pub unsafe extern "C" fn nlm_karlin_lambda_nr(
+pub unsafe extern "C-unwind" fn nlm_karlin_lambda_nr(
     probs: *mut f64,
     d: i32,
     low: i32,
@@ -2887,7 +2887,7 @@ pub unsafe extern "C" fn nlm_karlin_lambda_nr(
 }
 
 /// Calculates the parameter Lambda given an initial guess for its value
-pub unsafe extern "C" fn blast_karlin_lambda_nr(sfp: *mut Blast_ScoreFreq, initial_lambda_guess: f64) -> f64 {
+pub unsafe extern "C-unwind" fn blast_karlin_lambda_nr(sfp: *mut Blast_ScoreFreq, initial_lambda_guess: f64) -> f64 {
     let low: i32; /* Lowest score (must be negative)  */
     let high: i32; /* Highest score (must be positive) */
     let mut itn: i32 = 0;
@@ -2936,7 +2936,7 @@ pub unsafe extern "C" fn blast_karlin_lambda_nr(sfp: *mut Blast_ScoreFreq, initi
 /// @param sfp object containing scoring frequency information [in]
 /// @param lambda a Karlin-Altschul parameter [in]
 /// @return H, a Karlin-Altschul parameter
-pub unsafe extern "C" fn blast_karlin_lto_h(sfp: *mut Blast_ScoreFreq, lambda: f64) -> f64 {
+pub unsafe extern "C-unwind" fn blast_karlin_lto_h(sfp: *mut Blast_ScoreFreq, lambda: f64) -> f64 {
     let mut score: i32;
     let h: f64;
     let etonlam: f64;
@@ -3033,7 +3033,7 @@ pub unsafe extern "C" fn blast_karlin_lto_h(sfp: *mut Blast_ScoreFreq, lambda: f
 ///
 /// Notice that for m=1 this formula reduces to 1-exp(-y), which is the same
 /// as the previous formula.
-pub unsafe extern "C" fn blast_karlin_blk_ungapped_calc(
+pub unsafe extern "C-unwind" fn blast_karlin_blk_ungapped_calc(
     kbp: *mut Blast_KarlinBlk,
     sfp: *mut Blast_ScoreFreq,
 ) -> i16 {
@@ -3082,7 +3082,7 @@ pub unsafe extern "C" fn blast_karlin_blk_ungapped_calc(
 /// @return 0 if ungapped Karlin-Altschul parameters could be calculated for
 ///        all of the query sequence's contexts; 1 if any of the contexts
 ///        failed (but all others will be populated).
-pub unsafe extern "C" fn blast_score_blk_kbp_ungapped_calc(
+pub unsafe extern "C-unwind" fn blast_score_blk_kbp_ungapped_calc(
     program: EBlastProgramType,
     sbp: *mut BlastScoreBlk,
     query: *mut u8,
@@ -3208,7 +3208,7 @@ pub unsafe extern "C" fn blast_score_blk_kbp_ungapped_calc(
 /// non-coding regions.
 /// @param sbp ScoreBlk used to calculate "ideal" values. [in|out]
 /// @return 0 on success, 1 on failure
-pub unsafe extern "C" fn blast_score_blk_kbp_ideal_calc(sbp: *mut BlastScoreBlk) -> i16 {
+pub unsafe extern "C-unwind" fn blast_score_blk_kbp_ideal_calc(sbp: *mut BlastScoreBlk) -> i16 {
     let mut stdrfp: *mut Blast_ResFreq = null_mut();
     let mut sfp: *mut Blast_ScoreFreq = null_mut();
     let mut status: i16 = 0;
@@ -3232,7 +3232,7 @@ pub unsafe extern "C" fn blast_score_blk_kbp_ideal_calc(sbp: *mut BlastScoreBlk)
 }
 
 /// Creates the Karlin Block.
-pub unsafe extern "C" fn blast_karlin_blk_new() -> *mut Blast_KarlinBlk {
+pub unsafe extern "C-unwind" fn blast_karlin_blk_new() -> *mut Blast_KarlinBlk {
     let kbp: *mut Blast_KarlinBlk;
 
     kbp = calloc(1, size_of::<Blast_KarlinBlk>()).cast();
@@ -3245,7 +3245,7 @@ pub unsafe extern "C" fn blast_karlin_blk_new() -> *mut Blast_KarlinBlk {
 /// @param kbp_to Karlin block to copy values to [in] [out]
 /// @param kbp_from Karlin block to copy values from [in]
 /// @return 0 on success; -1 if either argument is NULL on input.
-pub unsafe extern "C" fn blast_karlin_blk_copy(
+pub unsafe extern "C-unwind" fn blast_karlin_blk_copy(
     kbp_to: *mut Blast_KarlinBlk,
     kbp_from: *mut Blast_KarlinBlk,
 ) -> i16 {
@@ -3264,7 +3264,7 @@ pub unsafe extern "C" fn blast_karlin_blk_copy(
 /// Deallocates MatrixInfo as well as name string.
 /// @param matrix_info the object to be deallocated [in]
 /// @return NULL pointer
-pub unsafe extern "C" fn matrix_info_destruct(mut matrix_info: *mut MatrixInfo) -> *mut MatrixInfo {
+pub unsafe extern "C-unwind" fn matrix_info_destruct(mut matrix_info: *mut MatrixInfo) -> *mut MatrixInfo {
     if matrix_info.is_null() {
         return null_mut();
     }
@@ -3280,7 +3280,7 @@ pub unsafe extern "C" fn matrix_info_destruct(mut matrix_info: *mut MatrixInfo) 
 /// @param prefs contains information on a which values are preferred [in]
 /// @param max_number size of those arrays [in]
 /// @return pointer to the allocated MatrixInfo
-pub unsafe extern "C" fn matrix_info_new(
+pub unsafe extern "C-unwind" fn matrix_info_new(
     name: *const c_char,
     values: *mut array_of_8,
     prefs: *mut i32,
@@ -3300,7 +3300,7 @@ pub unsafe extern "C" fn matrix_info_new(
 /// Free linked list of MatrixValues and all associated data
 /// @param vnp linked list of MatrixValues [in]
 /// @return NULL pointer
-pub unsafe extern "C" fn blast_matrix_values_destruct(mut vnp: *mut ListNode) -> *mut ListNode {
+pub unsafe extern "C-unwind" fn blast_matrix_values_destruct(mut vnp: *mut ListNode) -> *mut ListNode {
     let mut head: *mut ListNode;
 
     head = vnp;
@@ -3317,7 +3317,7 @@ pub unsafe extern "C" fn blast_matrix_values_destruct(mut vnp: *mut ListNode) ->
 /// Loads all the matrix values, returns a ListNode* chain that contains
 ///  MatrixInfo*'s.
 /// @return list of MatrixInfos.
-pub unsafe extern "C" fn blast_load_matrix_values(standard_only: Boolean) -> *mut ListNode {
+pub unsafe extern "C-unwind" fn blast_load_matrix_values(standard_only: Boolean) -> *mut ListNode {
     let mut matrix_info: *mut MatrixInfo;
     let mut retval: *mut ListNode = null_mut();
 
@@ -3411,7 +3411,7 @@ pub unsafe extern "C" fn blast_load_matrix_values(standard_only: Boolean) -> *mu
 /// @param beta Karlin-Altschul parameter [in|out]
 /// @param pref_flags describes preferred values [in|out]
 /// @return maximum number of values (length of arrays).
-pub unsafe extern "C" fn blast_get_matrix_values(
+pub unsafe extern "C-unwind" fn blast_get_matrix_values(
     matrix: *const c_char,
     open: *mut *mut i32,
     extension: *mut *mut i32,
@@ -3530,7 +3530,7 @@ pub unsafe extern "C" fn blast_get_matrix_values(
 
 /// Extract the alpha and beta settings for this matrixName, and these
 /// gap open and gap extension costs
-pub unsafe extern "C" fn blast_get_alpha_beta(
+pub unsafe extern "C-unwind" fn blast_get_alpha_beta(
     matrix_name: *const c_char,
     alpha: *mut f64,
     beta: *mut f64,
@@ -3605,7 +3605,7 @@ pub unsafe extern "C" fn blast_get_alpha_beta(
 /// @param non_affine the megablast (linear) values [out]
 /// @param split Boolean specifying whether the non-affine values are populated [out]
 /// @return 0 on success, -1 on error
-pub unsafe extern "C" fn s_split_array_of8(
+pub unsafe extern "C-unwind" fn s_split_array_of8(
     input: *const array_of_8,
     normal: *mut *const array_of_8,
     non_affine: *mut *const array_of_8,
@@ -3637,7 +3637,7 @@ pub unsafe extern "C" fn s_split_array_of8(
 /// @param gap_existence_max start of infinite regime for gap existence [in|out]
 /// @param gap_extend_max start of infinite regime for gap extension [in|out]
 /// @param divisor divisor for gap costs [out]
-pub unsafe extern "C" fn s_adjust_gap_parameters_by_gcd(
+pub unsafe extern "C-unwind" fn s_adjust_gap_parameters_by_gcd(
     normal: *mut array_of_8,
     linear: *mut array_of_8,
     size: i32,
@@ -3696,7 +3696,7 @@ pub unsafe extern "C" fn s_adjust_gap_parameters_by_gcd(
 ///    of expect value or bit scores [out]
 /// @param error_return Pointer to error message [out]
 /// @return zero on success, other values if error
-pub unsafe extern "C" fn s_get_nucl_values_array(
+pub unsafe extern "C-unwind" fn s_get_nucl_values_array(
     mut reward: i32,
     mut penalty: i32,
     array_size: *mut i32,
@@ -3942,7 +3942,7 @@ pub unsafe extern "C" fn s_get_nucl_values_array(
 /// @param gap_existence returns recommended existence cost [in|out]
 /// @param gap_extension returns recommended extension cost [in|out]
 /// @return zero on success
-pub unsafe extern "C" fn blast_get_protein_gap_existence_extend_params(
+pub unsafe extern "C-unwind" fn blast_get_protein_gap_existence_extend_params(
     matrix_name: *const c_char,
     gap_existence: *mut i32,
     gap_extension: *mut i32,
@@ -3991,7 +3991,7 @@ pub unsafe extern "C" fn blast_get_protein_gap_existence_extend_params(
 /// @param gap_existence returns recommended existence cost [in|out]
 /// @param gap_extension returns recommended extension cost [in|out]
 /// @return zero on success
-pub unsafe extern "C" fn blast_get_nucleotide_gap_existence_extend_params(
+pub unsafe extern "C-unwind" fn blast_get_nucleotide_gap_existence_extend_params(
     reward: i32,
     penalty: i32,
     gap_existence: *mut i32,
@@ -4055,7 +4055,7 @@ pub unsafe extern "C" fn blast_get_nucleotide_gap_existence_extend_params(
 /// @param reward match score [in]
 /// @param penalty mismatch score [in]
 /// @return TRUE on success
-pub unsafe extern "C" fn blast_check_reward_penalty_scores(reward: i32, penalty: i32) -> Boolean {
+pub unsafe extern "C-unwind" fn blast_check_reward_penalty_scores(reward: i32, penalty: i32) -> Boolean {
     let mut array_size: i32 = 0; /* dummy parameter. */
     let mut normal: *mut array_of_8 = null_mut(); /* dummy parameter */
     let mut non_affine: *mut array_of_8 = null_mut(); /* dummy parameter */
@@ -4084,7 +4084,7 @@ pub unsafe extern "C" fn blast_check_reward_penalty_scores(reward: i32, penalty:
 /// @param matrix_name name of the matrix [in]
 /// @param error_return object to be filled in [in|out]
 /// @return zero on success.
-pub unsafe extern "C" fn blast_karlin_report_allowed_values(
+pub unsafe extern "C-unwind" fn blast_karlin_report_allowed_values(
     matrix_name: *const c_char,
     error_return: *mut *mut Blast_Message,
 ) -> i16 {
@@ -4146,7 +4146,7 @@ pub unsafe extern "C" fn blast_karlin_report_allowed_values(
 /// in Methods in Enzy. (vol 266, page 474).
 ///
 /// if kbp is NULL, then a validation is perfomed.
-pub unsafe extern "C" fn blast_karlin_blk_gapped_calc(
+pub unsafe extern "C-unwind" fn blast_karlin_blk_gapped_calc(
     kbp: *mut Blast_KarlinBlk,
     gap_open: i32,
     gap_extend: i32,
@@ -4214,7 +4214,7 @@ pub unsafe extern "C" fn blast_karlin_blk_gapped_calc(
 /// return values: -1 if matrix_name is NULL;
 /// 1 if matrix not found
 /// 2 if matrix found, but open, extend etc. values not supported.
-pub unsafe extern "C" fn blast_karlin_blk_gapped_load_from_tables(
+pub unsafe extern "C-unwind" fn blast_karlin_blk_gapped_load_from_tables(
     kbp: *mut Blast_KarlinBlk,
     gap_open: i32,
     gap_extend: i32,
@@ -4283,7 +4283,7 @@ pub unsafe extern "C" fn blast_karlin_blk_gapped_load_from_tables(
 }
 
 /// Supplies Gumbel parameters for p-value estimation with FSC
-pub unsafe extern "C" fn blast_gumbel_blk_calc(
+pub unsafe extern "C-unwind" fn blast_gumbel_blk_calc(
     gbp: *mut Blast_GumbelBlk,
     gap_open: i32,
     gap_extend: i32,
@@ -4351,7 +4351,7 @@ pub unsafe extern "C" fn blast_gumbel_blk_calc(
 /// return values: -1 if matrix_name is NULL;
 /// 1 if matrix not found
 /// 2 if matrix found, but open, extend etc. values not supported.
-pub unsafe extern "C" fn blast_gumbel_blk_load_from_tables(
+pub unsafe extern "C-unwind" fn blast_gumbel_blk_load_from_tables(
     gbp: *mut Blast_GumbelBlk,
     gap_open: i32,
     gap_extend: i32,
@@ -4422,7 +4422,7 @@ pub unsafe extern "C" fn blast_gumbel_blk_load_from_tables(
     status
 }
 
-pub unsafe extern "C" fn blast_print_matrix_message(
+pub unsafe extern "C-unwind" fn blast_print_matrix_message(
     matrix_name: *const c_char,
     standard_only: Boolean,
 ) -> *mut c_char {
@@ -4468,7 +4468,7 @@ pub unsafe extern "C" fn blast_print_matrix_message(
 
 pub const BUF_SZ_1024: i32 = 1024;
 
-pub unsafe extern "C" fn blast_print_allowed_values(
+pub unsafe extern "C-unwind" fn blast_print_allowed_values(
     matrix_name: *const c_char,
     gap_open: i32,
     gap_extend: i32,
@@ -4568,7 +4568,7 @@ pub const BUF_SZ_2048: i32 = 2048;
 /// @param round_down specifies that the score should be rounded down to nearest even
 ///      score in some cases [in|out]
 /// @param error_return Pointer to error message. [in] [out]
-pub unsafe extern "C" fn blast_karlin_blk_nucl_gapped_calc(
+pub unsafe extern "C-unwind" fn blast_karlin_blk_nucl_gapped_calc(
     kbp: *mut Blast_KarlinBlk,
     gap_open: i32,
     gap_extend: i32,
@@ -4712,7 +4712,7 @@ pub unsafe extern "C" fn blast_karlin_blk_nucl_gapped_calc(
 /// @param reward Match reward score [in]
 /// @param penalty Mismatch penalty score [in]
 /// @return The value of the beta parameter.
-pub unsafe extern "C" fn s_get_ungapped_beta(reward: i32, penalty: i32) -> f64 {
+pub unsafe extern "C-unwind" fn s_get_ungapped_beta(reward: i32, penalty: i32) -> f64 {
     let mut beta: f64 = 0.0;
     if reward == 1 && penalty == -1 || reward == 2 && penalty == -3 {
         beta = -2.0;
@@ -4734,7 +4734,7 @@ pub unsafe extern "C" fn s_get_ungapped_beta(reward: i32, penalty: i32) -> f64 {
 /// @param gapped_calculation Is this a gapped search? [in]
 /// @param alpha Alpha parameter for this scoring system [out]
 /// @param beta Beta parameter for this scoring system [out]
-pub unsafe extern "C" fn blast_get_nucl_alpha_beta(
+pub unsafe extern "C-unwind" fn blast_get_nucl_alpha_beta(
     reward: i32,
     penalty: i32,
     gap_open: i32,
@@ -4813,7 +4813,7 @@ pub unsafe extern "C" fn blast_get_nucl_alpha_beta(
 /// @param kbp contains Karlin-Altschul parameters [in]
 /// @param searchsp query times database size [in]
 /// @return score
-pub unsafe extern "C" fn blast_karlin_eto_s_simple(
+pub unsafe extern "C-unwind" fn blast_karlin_eto_s_simple(
     mut e: f64,
     kbp: *const Blast_KarlinBlk,
     searchsp: i64,
@@ -4851,13 +4851,13 @@ pub unsafe extern "C" fn blast_karlin_eto_s_simple(
 ///
 /// The "decayrate" parameter of this routine is a value in the
 /// interval (0,1). Typical values of decayrate are .1 and .5.
-pub unsafe extern "C" fn blast_gap_decay_divisor(decayrate: f64, nsegs: u32) -> f64 {
+pub unsafe extern "C-unwind" fn blast_gap_decay_divisor(decayrate: f64, nsegs: u32) -> f64 {
     (1.0 - decayrate) * blast_powi(decayrate, (nsegs - 1) as i32)
 }
 
 /// BlastCutoffs
 /// Calculate the cutoff score, S, and the highest expected score.
-pub unsafe extern "C" fn blast_cutoffs(
+pub unsafe extern "C-unwind" fn blast_cutoffs(
     s: *mut i32,
     e: *mut f64,
     kbp: *mut Blast_KarlinBlk,
@@ -4924,7 +4924,7 @@ pub unsafe extern "C" fn blast_cutoffs(
 /// BlastKarlinStoE() -- given a score, return the associated Expect value
 ///
 /// Error return value is -1.
-pub unsafe extern "C" fn blast_karlin_sto_e_simple(s: i32, kbp: *mut Blast_KarlinBlk, searchsp: i64) -> f64 {
+pub unsafe extern "C-unwind" fn blast_karlin_sto_e_simple(s: i32, kbp: *mut Blast_KarlinBlk, searchsp: i64) -> f64 {
     let lambda: f64;
     let k: f64;
     let h: f64; /* parameters for Karlin statistics */
@@ -4940,7 +4940,7 @@ pub unsafe extern "C" fn blast_karlin_sto_e_simple(s: i32, kbp: *mut Blast_Karli
 }
 
 /// Convert a P-value to an E-value.
-pub unsafe extern "C" fn blast_karlin_pto_e(p: f64) -> f64 {
+pub unsafe extern "C-unwind" fn blast_karlin_pto_e(p: f64) -> f64 {
     if p < 0.0 || p > 1.0 {
         return INT4_MIN as f64;
     }
@@ -4952,7 +4952,7 @@ pub unsafe extern "C" fn blast_karlin_pto_e(p: f64) -> f64 {
 }
 
 /// Convert an E-value to a P-value.
-pub unsafe extern "C" fn blast_karlin_eto_p(x: f64) -> f64 {
+pub unsafe extern "C-unwind" fn blast_karlin_eto_p(x: f64) -> f64 {
     -blast_expm1(-x)
 }
 
@@ -4982,7 +4982,7 @@ pub struct SRombergCbackArgs {
 /// @param x variable to integrate over [in]
 /// @param vp pointer to parameters [in]
 /// @return value of integrand
-pub unsafe extern "C" fn s_outer_integral_cback(x: f64, vp: *mut c_void) -> f64 {
+pub unsafe extern "C-unwind" fn s_outer_integral_cback(x: f64, vp: *mut c_void) -> f64 {
     let callback_args: *mut SRombergCbackArgs = vp.cast();
     let y: f64 = exp(x - (*callback_args).sdvir);
 
@@ -5008,7 +5008,7 @@ pub unsafe extern "C" fn s_outer_integral_cback(x: f64, vp: *mut c_void) -> f64 
 /// @param s variable to integrate over [in]
 /// @param vp pointer to parameters [in]
 /// @return value of integrand
-pub unsafe extern "C" fn s_inner_integral_cback(s: f64, vp: *mut c_void) -> f64 {
+pub unsafe extern "C-unwind" fn s_inner_integral_cback(s: f64, vp: *mut c_void) -> f64 {
     let mx: f64;
     let callback_args: *mut SRombergCbackArgs = vp.cast();
 
@@ -5030,7 +5030,7 @@ pub unsafe extern "C" fn s_inner_integral_cback(s: f64, vp: *mut c_void) -> f64 
 /// @param r number of segments
 /// @param s adjusted score in nats
 /// @return P value
-pub unsafe extern "C" fn s_blast_sum_p_calc(r: i32, s: f64) -> f64 {
+pub unsafe extern "C-unwind" fn s_blast_sum_p_calc(r: i32, s: f64) -> f64 {
     let r1: i32;
     let mut itmin: i32;
     let t: f64;
@@ -5136,7 +5136,7 @@ pub unsafe extern "C" fn s_blast_sum_p_calc(r: i32, s: f64) -> f64 {
 /// @param r number of segments [in]
 /// @param s total score (in nats), adjusted by -r*log(KN) [in]
 /// @return p-value
-pub unsafe extern "C" fn s_blast_sum_p(r: i32, s: f64) -> f64 {
+pub unsafe extern "C-unwind" fn s_blast_sum_p(r: i32, s: f64) -> f64 {
     /* table for r == 2 */
     static k_tab2: [f64; 19] = [
         0.01669, 0.0249, 0.03683, 0.05390, 0.07794, 0.1111, 0.1559, 0.2146, 0.2890, 0.3794, 0.4836, 0.5965,
@@ -5204,7 +5204,7 @@ pub unsafe extern "C" fn s_blast_sum_p(r: i32, s: f64) -> f64 {
 
 /// Calculates the e-value for alignments with "small" gaps (typically
 /// under fifty residues/basepairs) following ideas of Stephen Altschul's.
-pub unsafe extern "C" fn blast_small_gap_sum_e(
+pub unsafe extern "C-unwind" fn blast_small_gap_sum_e(
     starting_points: i32,
     num: i16,
     mut xsum: f64,
@@ -5267,7 +5267,7 @@ pub unsafe extern "C" fn blast_small_gap_sum_e(
 ///                       collections of alignments are being considered by
 ///                       the calling routine [in]
 /// @return Resulting e-value of a combined set.
-pub unsafe extern "C" fn blast_uneven_gap_sum_e(
+pub unsafe extern "C-unwind" fn blast_uneven_gap_sum_e(
     query_start_points: i32,
     subject_start_points: i32,
     num: i16,
@@ -5310,7 +5310,7 @@ pub unsafe extern "C" fn blast_uneven_gap_sum_e(
 
 /// Calculates the e-value if a collection of distinct alignments with
 /// arbitrarily large gaps between the alignments
-pub unsafe extern "C" fn blast_large_gap_sum_e(
+pub unsafe extern "C-unwind" fn blast_large_gap_sum_e(
     num: i16,
     mut xsum: f64,
     query_length: i32,
@@ -5350,7 +5350,7 @@ pub unsafe extern "C" fn blast_large_gap_sum_e(
 }
 
 /// Please see comment in blast_stat.h
-pub unsafe extern "C" fn blast_fill_residue_probability(
+pub unsafe extern "C-unwind" fn blast_fill_residue_probability(
     sequence: *const u8,
     length: i32,
     res_prob: *mut f64,
@@ -5391,7 +5391,7 @@ pub unsafe extern "C" fn blast_fill_residue_probability(
 /// standard residue composition for both query and subject sequences.
 /// @param matrixName name of amino acid substitution matrix [in]
 /// @return lambda ungapped or 0.0 if matrix is not supported
-pub unsafe extern "C" fn rp_sfind_ungapped_lambda(matrix_name: *const c_char) -> f64 {
+pub unsafe extern "C-unwind" fn rp_sfind_ungapped_lambda(matrix_name: *const c_char) -> f64 {
     let mut lambda_array: *mut f64 = null_mut();
     let num_lambdas: i32 = blast_get_matrix_values(
         matrix_name,
@@ -5433,7 +5433,7 @@ pub unsafe extern "C" fn rp_sfind_ungapped_lambda(matrix_name: *const c_char) ->
 ///       difference between maximum score and minimum score in the matrix [in]
 /// @param alphabet_size Number of letters in the alphabet of the input
 ///                  score matrix [in]
-pub unsafe extern "C" fn rps_fill_scores(
+pub unsafe extern "C-unwind" fn rps_fill_scores(
     matrix: *mut *mut i32,
     matrix_length: i32,
     query_prob_array: *mut f64,
@@ -5502,7 +5502,7 @@ pub unsafe extern "C" fn rps_fill_scores(
     }
 }
 
-pub unsafe extern "C" fn rps_rescale_pssm(
+pub unsafe extern "C-unwind" fn rps_rescale_pssm(
     scaling_factor: f64,
     rps_query_length: i32,
     rps_query_seq: *const u8,
@@ -5601,7 +5601,7 @@ pub type CompressedReverseLookup = [[i8; (BLASTAA_SIZE+1) as usize]; (BLASTAA_SI
 /// @param rev_table A (one-to-many) mapping from compressed letter to
 ///              protein letter. The list of protein letters in each
 ///              row of the table ends with a negative value [out]
-pub unsafe extern "C" fn s_build_compressed_translation(
+pub unsafe extern "C-unwind" fn s_build_compressed_translation(
     trans_string: *const c_char,
     table: *mut u8,
     compressed_alphabet_size: i32,
@@ -5645,7 +5645,7 @@ pub unsafe extern "C" fn s_build_compressed_translation(
 /// @param rev_table A (one-to-many) mapping from compressed letter to
 ///              protein letter. The list of protein letters in each
 ///              row of the table ends with a negative value [in]
-pub unsafe extern "C" fn s_get_compressed_probs(
+pub unsafe extern "C-unwind" fn s_get_compressed_probs(
     sbp: *mut BlastScoreBlk,
     compressed_prob: *mut f64,
     compressed_alphabet_size: i32,
@@ -5713,7 +5713,7 @@ pub unsafe extern "C" fn s_get_compressed_probs(
 /// @param rev_table A (one-to-many) mapping from compressed letter to
 ///              protein letter. The list of protein letters in each
 ///              row of the table ends with a negative value [in]
-pub unsafe extern "C" fn s_build_compressed_score_matrix(
+pub unsafe extern "C-unwind" fn s_build_compressed_score_matrix(
     sbp: *mut BlastScoreBlk,
     new_alphabet: *mut SCompressedAlphabet,
     mut matrix_scale_factor: f64,
@@ -5800,7 +5800,7 @@ pub const s_alphabet15: *const c_char = c"ST IJV LM KR EQZ A G BD P N F Y H C W"
 ///                  alphabet (current choices are limited to 10 or 15) [in]
 /// @param scale_factor Score matrix entries are scaled by this value [in]
 /// @return the new alphabet, or NULL on failure
-pub unsafe extern "C" fn s_compressed_alphabet_new(
+pub unsafe extern "C-unwind" fn s_compressed_alphabet_new(
     sbp: *mut BlastScoreBlk,
     compressed_alphabet_size: i32,
     matrix_scale_factor: f64,
@@ -5836,7 +5836,7 @@ pub unsafe extern "C" fn s_compressed_alphabet_new(
 /// Free a compressed alphabet and score matrix
 /// @param alphabet The compressed alphabet structure
 /// @return Always NULL
-pub unsafe extern "C" fn s_compressed_alphabet_free(
+pub unsafe extern "C-unwind" fn s_compressed_alphabet_free(
     mut alphabet: *mut SCompressedAlphabet,
 ) -> *mut SCompressedAlphabet {
     if !alphabet.is_null() {
@@ -5884,7 +5884,7 @@ pub unsafe extern "C" fn s_compressed_alphabet_free(
 ///
 /// @return   0 if length_adjustment is known to be the largest integer less
 ///           than the fixed point of f(ell); 1 otherwise.
-pub unsafe extern "C" fn blast_compute_length_adjustment(
+pub unsafe extern "C-unwind" fn blast_compute_length_adjustment(
     k: f64,
     log_k: f64,
     alpha_d_lambda: f64,
@@ -5989,7 +5989,7 @@ pub unsafe extern "C" fn blast_compute_length_adjustment(
 /// using Spouge's FSC
 ///
 /// Error return value is -1.
-pub unsafe extern "C" fn blast_spouge_sto_e(
+pub unsafe extern "C-unwind" fn blast_spouge_sto_e(
     y_: i32,
     kbp: *mut Blast_KarlinBlk,
     gbp: *mut Blast_GumbelBlk,
@@ -6066,7 +6066,7 @@ pub unsafe extern "C" fn blast_spouge_sto_e(
 /// @param qlen the query length. [in]
 /// @param slen the subject length. [in]
 /// @return the score
-pub unsafe extern "C" fn blast_spouge_eto_s(
+pub unsafe extern "C-unwind" fn blast_spouge_eto_s(
     e0: f64,
     kbp: *mut Blast_KarlinBlk,
     gbp: *mut Blast_GumbelBlk,

@@ -519,7 +519,7 @@ unsafe fn x_setup_system_http_proxy(info: *mut SConnNetInfo) -> i32 {
         return -1; /*noop*/
     }
 
-    let mut proxy = s_Proxy.lock().unwrap();
+    let mut proxy = s_Proxy.lock().unwrap_or_else(|e| e.into_inner());
     if proxy.set != 0 {
         if proxy.set < 0 {
             return if !i.http_proxy_leak { 0 /*error*/ } else { -1 /*noop*/ };

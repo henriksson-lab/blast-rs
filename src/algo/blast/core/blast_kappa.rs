@@ -54,7 +54,7 @@ pub const KAPPA_TBLASTN_NO_SEG_SEQUENCE: i32 = 0;
 /// @param logK              Karlin-Altschul statistical parameter [in]
 /// @param lambda            Karlin-Altschul statistical parameter [in]
 /// @param scoreDivisor      the value by which reported scores are to be
-pub unsafe extern "C" fn s_hsp_list_normalize_scores(
+pub unsafe extern "C-unwind" fn s_hsp_list_normalize_scores(
     hsp_list: *mut BlastHSPList,
     lambda: f64,
     log_k: f64,
@@ -86,7 +86,7 @@ pub unsafe extern "C" fn s_hsp_list_normalize_scores(
 ///                          diagnostics)
 /// @param subject_id        the subject id of this sequence (used to print
 ///                          diagnostics)
-pub unsafe extern "C" fn s_adjust_evalues_for_composition(
+pub unsafe extern "C-unwind" fn s_adjust_evalues_for_composition(
     hsp_list: *mut BlastHSPList,
     comp_p_value: f64,
     seq_src: *const BlastSeqSrc,
@@ -153,7 +153,7 @@ pub unsafe extern "C" fn s_adjust_evalues_for_composition(
 /// this routine is called.
 /// @param hsp_array         array to be reaped
 /// @param hspcnt            length of hsp_array
-pub unsafe extern "C" fn s_hitlist_reap_contained(hsp_array: *mut *mut BlastHSP, hspcnt: *mut i32) {
+pub unsafe extern "C-unwind" fn s_hitlist_reap_contained(hsp_array: *mut *mut BlastHSP, hspcnt: *mut i32) {
     let mut iread: i32; /* iteration index used to read the hitlist */
     let mut iwrite: i32; /* iteration index used to write to the hitlist */
     let old_hspcnt: i32; /* number of HSPs in the hitlist on entry */
@@ -229,7 +229,7 @@ pub unsafe extern "C" fn s_hitlist_reap_contained(hsp_array: *mut *mut BlastHSP,
 
 /// A callback used to free an EditScript that has been stored in a
 /// BlastCompo_Alignment.
-pub unsafe extern "C" fn s_free_edit_script(edit_script: *mut c_void) {
+pub unsafe extern "C-unwind" fn s_free_edit_script(edit_script: *mut c_void) {
     if !edit_script.is_null() {
         gap_edit_script_delete(edit_script.cast());
     }
@@ -247,7 +247,7 @@ pub unsafe extern "C" fn s_free_edit_script(edit_script: *mut c_void) {
 /// @param queryInfo  information about all queries in this search [in]
 /// @param frame     query frame
 /// @return Allocated and filled BlastHSPList structure.
-pub unsafe extern "C" fn s_hsp_list_from_distinct_alignments(
+pub unsafe extern "C-unwind" fn s_hsp_list_from_distinct_alignments(
     mut hsp_list: *mut BlastHSPList,
     alignments: *mut *mut BlastCompo_Alignment,
     oid: i32,
@@ -320,7 +320,7 @@ pub unsafe extern "C" fn s_hsp_list_from_distinct_alignments(
     0
 }
 
-pub unsafe extern "C" fn s_get_subject_length(
+pub unsafe extern "C-unwind" fn s_get_subject_length(
     total_subj_length: i32,
     program_number: EBlastProgramType,
 ) -> i32 {
@@ -352,7 +352,7 @@ pub unsafe extern "C" fn s_get_subject_length(
 ///
 /// @return 0 on success; -1 on failure (can fail because some methods
 ///         of generating evalues use auxiliary structures)
-pub unsafe extern "C" fn s_hitlist_evaluate_and_purge(
+pub unsafe extern "C-unwind" fn s_hitlist_evaluate_and_purge(
     pbest_score: *mut i32,
     pbest_evalue: *mut f64,
     hsp_list: *mut BlastHSPList,
@@ -431,7 +431,7 @@ pub unsafe extern "C" fn s_hitlist_evaluate_and_purge(
 /// @param hsp_list list of HSPs to be processed [in|out]
 /// @param scoring_options scoring options [in]
 /// @gen_code_string Genetic code for tblastn [in]
-pub unsafe extern "C" fn s_compute_num_identities(
+pub unsafe extern "C-unwind" fn s_compute_num_identities(
     query_blk: *const BLAST_SequenceBlk,
     query_info: *const BlastQueryInfo,
     mut subject_blk: *mut BLAST_SequenceBlk,
@@ -541,7 +541,7 @@ pub unsafe extern "C" fn s_compute_num_identities(
 /// A callback routine: compute lambda for the given score
 /// probabilities.
 /// (@sa calc_lambda_type).
-pub unsafe extern "C" fn s_calc_lambda(probs: *mut f64, min_score: i32, max_score: i32, lambda0: f64) -> f64 {
+pub unsafe extern "C-unwind" fn s_calc_lambda(probs: *mut f64, min_score: i32, max_score: i32, lambda0: f64) -> f64 {
     let mut i: i32; /* loop index */
     let score_range: i32; /* range of possible scores */
     let mut avg: f64; /* expected score of aligning two characters */
@@ -579,7 +579,7 @@ pub unsafe extern "C" fn s_calc_lambda(probs: *mut f64, min_score: i32, max_scor
 /// @return   0 on success; -1 if the named matrix isn't known, or if
 ///           there was a memory error
 /// @todo find out what start numerator is.
-pub unsafe extern "C" fn s_get_pos_based_start_freq_ratios(
+pub unsafe extern "C-unwind" fn s_get_pos_based_start_freq_ratios(
     return_ratios: *mut *mut f64,
     num_positions: i32,
     query: *mut u8,
@@ -650,7 +650,7 @@ pub unsafe extern "C" fn s_get_pos_based_start_freq_ratios(
 /// @param matrixName    the name of a matrix
 /// @return   0 on success; -1 if the named matrix isn't known, or if
 ///           there was a memory error
-pub unsafe extern "C" fn s_get_start_freq_ratios(
+pub unsafe extern "C-unwind" fn s_get_start_freq_ratios(
     return_ratios: *mut *mut f64,
     matrix_name: *const c_char,
 ) -> i32 {
@@ -697,7 +697,7 @@ pub const SCALING_FACTOR: i32 = 32;
 /// @param scale_factor      amount by which ungapped parameters should be
 ///                          scaled.
 /// @return 0 on success; -1 on failure
-pub unsafe extern "C" fn s_scale_pos_matrix(
+pub unsafe extern "C-unwind" fn s_scale_pos_matrix(
     fill_pos_matrix: *mut *mut i32,
     matrix_name: *const c_char,
     pos_freqs: *mut *mut f64,
@@ -787,7 +787,7 @@ pub unsafe extern "C" fn s_scale_pos_matrix(
 ///
 /// @return the new list of alignments; or NULL if there is an out-of-memory
 ///         error (or if the original array is empty)
-pub unsafe extern "C" fn s_result_hsp_to_distinct_align(
+pub unsafe extern "C-unwind" fn s_result_hsp_to_distinct_align(
     self_: *mut *mut BlastCompo_Alignment,
     num_aligns: *mut i32,
     hsp_array: *mut *mut BlastHSP,
@@ -871,7 +871,7 @@ pub unsafe extern "C" fn s_result_hsp_to_distinct_align(
 ///                              sequence, as computed by the x-drop algorithm
 /// @param newScore              alignment score computed by the x-drop
 ///                              algorithm
-pub unsafe extern "C" fn s_sw_find_final_ends_using_xdrop(
+pub unsafe extern "C-unwind" fn s_sw_find_final_ends_using_xdrop(
     query: *mut BlastCompo_SequenceData,
     query_start: i32,
     query_end: i32,
@@ -947,7 +947,7 @@ pub struct BlastKappa_SequenceInfo {
 }
 
 /// Release the resources associated with a matching sequence.
-pub unsafe extern "C" fn s_matching_sequence_release(self_: *mut BlastCompo_MatchingSequence) {
+pub unsafe extern "C-unwind" fn s_matching_sequence_release(self_: *mut BlastCompo_MatchingSequence) {
     if !self_.is_null() {
         if (*self_).index >= 0 {
             let local_data: *mut BlastKappa_SequenceInfo = (*self_).local_data.cast();
@@ -979,7 +979,7 @@ pub unsafe extern "C" fn s_matching_sequence_release(self_: *mut BlastCompo_Matc
 /// @param subject_ext_len Extension length on the subject [out]
 /// @param align_len Alignment length [out]
 /// @return Number of identical residues
-pub unsafe extern "C" fn s_extend_right(
+pub unsafe extern "C-unwind" fn s_extend_right(
     query_seq: *mut u8,
     query_len: i32,
     subject_seq: *mut u8,
@@ -1080,7 +1080,7 @@ pub unsafe extern "C" fn s_extend_right(
 /// @param subject_ext_len Extension length on the subject [out]
 /// @param align_len Alignment length [out]
 /// @return Number of identical residues
-pub unsafe extern "C" fn s_extend_left(
+pub unsafe extern "C-unwind" fn s_extend_left(
     query_seq: *mut u8,
     query_len: i32,
     subject_seq: *mut u8,
@@ -1171,7 +1171,7 @@ pub unsafe extern "C" fn s_extend_left(
 /// @param data Sequence [in]
 /// @param word_size Word size [in]
 /// @return Hash value
-pub unsafe extern "C" fn s_get_hash(data: *const u8, word_size: i32) -> u64 {
+pub unsafe extern "C-unwind" fn s_get_hash(data: *const u8, word_size: i32) -> u64 {
     let mut hash: u64 = 0;
     let mut k: i32;
     k = 0;
@@ -1195,7 +1195,7 @@ pub unsafe extern "C" fn s_get_hash(data: *const u8, word_size: i32) -> u64 {
 /// @param max_shift Maximum number of local mismatches or gaps for extensions
 ///        [in]
 /// @return Number of identical residues
-pub unsafe extern "C" fn s_find_num_identical(
+pub unsafe extern "C-unwind" fn s_find_num_identical(
     query_seq: *mut u8,
     query_hashes: *const u64,
     query_len: i32,
@@ -1322,7 +1322,7 @@ pub unsafe extern "C" fn s_find_num_identical(
 ///        word's position in the query [in]
 /// @param align Alignment data [in]
 /// @return True if sequence parts are nearly identical, false otherwise
-pub unsafe extern "C" fn s_test_near_identical(
+pub unsafe extern "C-unwind" fn s_test_near_identical(
     seq_data: *const BlastCompo_SequenceData,
     seq_offset: i32,
     query_data: *const BlastCompo_SequenceData,
@@ -1424,7 +1424,7 @@ pub unsafe extern "C" fn s_test_near_identical(
 ///                          subject sequences are translated and there is
 ///                          no other guidance on what code to use
 /// @param subject_index     index of the matching sequence in the database
-pub unsafe extern "C" fn s_matching_sequence_initialize(
+pub unsafe extern "C-unwind" fn s_matching_sequence_initialize(
     self_: *mut BlastCompo_MatchingSequence,
     program_number: EBlastProgramType,
     seq_src: *const BlastSeqSrc,
@@ -1494,7 +1494,7 @@ pub const BLASTP_MASK_INSTRUCTIONS: &core::ffi::CStr = c"S 10 1.8 2.1";
 /// @param seqData            data to be filtered
 /// @param program_name       type of search being performed
 /// @return   0 for success; -1 for out-of-memory
-pub unsafe extern "C" fn s_do_seg_sequence_data(
+pub unsafe extern "C-unwind" fn s_do_seg_sequence_data(
     seq_data: *mut BlastCompo_SequenceData,
     program_name: EBlastProgramType,
     is_seq_biased: *mut Boolean,
@@ -1546,7 +1546,7 @@ pub unsafe extern "C" fn s_do_seg_sequence_data(
 ///                        pieces may be near identical
 ///
 /// @return 0 on success; -1 on failure
-pub unsafe extern "C" fn s_sequence_get_translated_range(
+pub unsafe extern "C-unwind" fn s_sequence_get_translated_range(
     self_: *const BlastCompo_MatchingSequence,
     range: *const BlastCompo_SequenceRange,
     seq_data: *mut BlastCompo_SequenceData,
@@ -1646,7 +1646,7 @@ pub unsafe extern "C" fn s_sequence_get_translated_range(
 ///                        pieces may be near identical [in]
 ///
 /// @return 0 on success; -1 on failure
-pub unsafe extern "C" fn s_sequence_get_protein_range(
+pub unsafe extern "C-unwind" fn s_sequence_get_protein_range(
     self_: *const BlastCompo_MatchingSequence,
     range: *const BlastCompo_SequenceRange,
     seq_data: *mut BlastCompo_SequenceData,
@@ -1740,7 +1740,7 @@ pub unsafe extern "C" fn s_sequence_get_protein_range(
 ///                        pieces may be near identical
 ///
 /// @return 0 on success; -1 on failure
-pub unsafe extern "C" fn s_sequence_get_range(
+pub unsafe extern "C-unwind" fn s_sequence_get_range(
     self_: *const BlastCompo_MatchingSequence,
     s_range: *const BlastCompo_SequenceRange,
     seq_data: *mut BlastCompo_SequenceData,
@@ -1839,7 +1839,7 @@ pub struct BlastKappa_GappingParamsContext {
 /// @param matrix_adjust_rule   the rule used to compute the scoring matrix
 ///
 /// @return the new alignment on success or NULL on error
-pub unsafe extern "C" fn s_new_alignment_from_gap_align(
+pub unsafe extern "C-unwind" fn s_new_alignment_from_gap_align(
     gap_align: *mut BlastGapAlignStruct,
     edit_script: *mut *mut GapEditScript,
     query_range: *mut BlastCompo_SequenceRange,
@@ -1914,7 +1914,7 @@ pub unsafe extern "C" fn s_new_alignment_from_gap_align(
 ///
 /// @returns 0   (posts a fatal error if it fails)
 /// @sa new_xdrop_align_type
-pub unsafe extern "C" fn s_new_alignment_using_xdrop(
+pub unsafe extern "C-unwind" fn s_new_alignment_using_xdrop(
     pnew_align: *mut *mut BlastCompo_Alignment,
     pquery_end: *mut i32,
     pmatch_end: *mut i32,
@@ -2017,7 +2017,7 @@ pub unsafe extern "C" fn s_new_alignment_using_xdrop(
 /// @param gapping_params        parameters used to compute gapped
 ///                              alignments
 /// @sa redo_one_alignment_type
-pub unsafe extern "C" fn s_redo_one_alignment(
+pub unsafe extern "C-unwind" fn s_redo_one_alignment(
     in_align: *mut BlastCompo_Alignment,
     matrix_adjust_rule: EMatrixAdjustRule,
     query_data: *mut BlastCompo_SequenceData,
@@ -2106,7 +2106,7 @@ pub struct BlastKappa_SavedParameters {
 /// Release the data associated with a BlastKappa_SavedParameters and
 /// delete the object
 /// @param searchParams the object to be deleted [in][out]
-pub unsafe extern "C" fn s_saved_parameters_free(search_params: *mut *mut BlastKappa_SavedParameters) {
+pub unsafe extern "C-unwind" fn s_saved_parameters_free(search_params: *mut *mut BlastKappa_SavedParameters) {
     /* for convenience, remove one level of indirection from searchParams */
     let sp: *mut BlastKappa_SavedParameters = *search_params;
 
@@ -2136,7 +2136,7 @@ pub unsafe extern "C" fn s_saved_parameters_free(search_params: *mut *mut BlastK
 /// @param numQueries         number of queries in this search
 /// @param compo_adjust_mode  if >0, use composition-based statistics
 /// @param positionBased      if true, the search is position-based
-pub unsafe extern "C" fn s_saved_parameters_new(
+pub unsafe extern "C-unwind" fn s_saved_parameters_new(
     rows: i32,
     num_queries: i32,
     compo_adjust_mode: ECompoAdjustModes,
@@ -2188,7 +2188,7 @@ pub unsafe extern "C" fn s_saved_parameters_new(
 /// @param query_length       length of the concatenated query [in]
 /// @param compo_adjust_mode  composition adjustment mode [in]
 /// @param positionBased     is this search position-based [in]
-pub unsafe extern "C" fn s_record_initial_search(
+pub unsafe extern "C-unwind" fn s_record_initial_search(
     search_params: *mut BlastKappa_SavedParameters,
     sbp: *mut BlastScoreBlk,
     scoring: *const BlastScoringParameters,
@@ -2251,7 +2251,7 @@ pub unsafe extern "C" fn s_record_initial_search(
 /// @param sp                scoring parameters to be rescaled
 /// @param num_queries       number of queries in this search
 /// @param scale_factor      amount by which to scale this search
-pub unsafe extern "C" fn s_rescale_search(
+pub unsafe extern "C-unwind" fn s_rescale_search(
     sbp: *mut BlastScoreBlk,
     sp: *mut BlastScoringParameters,
     num_queries: i32,
@@ -2281,7 +2281,7 @@ pub unsafe extern "C" fn s_rescale_search(
 /// @param query_length       the concatenated query length
 /// @param positionBased      is this search position-based
 /// @param compo_adjust_mode  mode of composition adjustment
-pub unsafe extern "C" fn s_restore_search(
+pub unsafe extern "C-unwind" fn s_restore_search(
     sbp: *mut BlastScoreBlk,
     scoring: *mut BlastScoringParameters,
     search_params: *const BlastKappa_SavedParameters,
@@ -2338,7 +2338,7 @@ pub unsafe extern "C" fn s_restore_search(
 /// @param scale_factor    amount by which ungapped parameters should be
 ///                        scaled
 /// @param matrixName      name of the matrix
-pub unsafe extern "C" fn s_matrix_info_init(
+pub unsafe extern "C-unwind" fn s_matrix_info_init(
     self_: *mut Blast_MatrixInfo,
     query_blk: *mut BLAST_SequenceBlk,
     sbp: *mut BlastScoreBlk,
@@ -2397,7 +2397,7 @@ pub unsafe extern "C" fn s_matrix_info_init(
 
 /// Create an array of 8-mers for a sequence, such that index of each 8-mer
 /// is the same as its position in the query
-pub unsafe extern "C" fn s_create_word_array(seq_data: *const u8, seq_len: i32, words: *mut *mut u64) -> i32 {
+pub unsafe extern "C-unwind" fn s_create_word_array(seq_data: *const u8, seq_len: i32, words: *mut *mut u64) -> i32 {
     let word_size: i32 = 8; /* word size for k-mer matching */
     let query_hashes: *mut u64; /* list of hashes for query words */
     /* mask for computing hash
@@ -2431,7 +2431,7 @@ pub unsafe extern "C" fn s_create_word_array(seq_data: *const u8, seq_len: i32, 
     0
 }
 
-pub unsafe extern "C" fn s_free_blast_compo_query_info_array(
+pub unsafe extern "C-unwind" fn s_free_blast_compo_query_info_array(
     query_info: *mut *mut BlastCompo_QueryInfo,
     num_queries: i32,
 ) {
@@ -2461,7 +2461,7 @@ pub unsafe extern "C" fn s_free_blast_compo_query_info_array(
 ///                          internal blast data structure
 ///
 /// @return the new array on success, or NULL on error
-pub unsafe extern "C" fn s_get_query_info(
+pub unsafe extern "C-unwind" fn s_get_query_info(
     query_data: *mut u8,
     blast_query_info: *const BlastQueryInfo,
     skip: Boolean,
@@ -2513,7 +2513,7 @@ pub unsafe extern "C" fn s_get_query_info(
 ///                    that perform the gapped alignments.
 /// @param extendParams parameters used for a gapped extension
 /// @param num_queries  the number of queries in the concatenated query
-pub unsafe extern "C" fn s_gapping_params_new(
+pub unsafe extern "C-unwind" fn s_gapping_params_new(
     context: *mut BlastKappa_GappingParamsContext,
     extend_params: *const BlastExtensionParameters,
     num_queries: i32,
@@ -2575,7 +2575,7 @@ pub struct BlastHSPListLinkedList {
 /// Read the parameters required for the Blast_RedoOneMatch* functions from
 /// the corresponding parameters in standard BLAST datatypes.  Return a new
 /// object representing these parameters.
-pub unsafe extern "C" fn s_get_align_params(
+pub unsafe extern "C-unwind" fn s_get_align_params(
     context: *mut BlastKappa_GappingParamsContext,
     query_blk: *mut BLAST_SequenceBlk,
     query_info: *const BlastQueryInfo,
@@ -2665,7 +2665,7 @@ pub unsafe extern "C" fn s_get_align_params(
 ///                       [out]
 /// @param heaps          an array of BlastCompo_Heap objects
 /// @param hitlist_size   size of each list in the results structure above [in]
-pub unsafe extern "C" fn s_fill_results_from_compo_heaps(
+pub unsafe extern "C-unwind" fn s_fill_results_from_compo_heaps(
     results: *mut BlastHSPResults,
     heaps: *mut BlastCompo_Heap,
     hitlist_size: i32,
@@ -2697,7 +2697,7 @@ pub unsafe extern "C" fn s_fill_results_from_compo_heaps(
 }
 
 /// Remove all matches from a BlastCompo_Heap.
-pub unsafe extern "C" fn s_clear_heap(self_: *mut BlastCompo_Heap) {
+pub unsafe extern "C-unwind" fn s_clear_heap(self_: *mut BlastCompo_Heap) {
     let mut hsp_list: *mut BlastHSPList = null_mut(); /* an element of the heap */
 
     while !({
@@ -2713,7 +2713,7 @@ pub unsafe extern "C" fn s_clear_heap(self_: *mut BlastCompo_Heap) {
 /// Free a BlastGapAlignStruct copy created by s_BlastGapAlignStruct_Copy
 ///
 /// @param copy Pointer to BlastGapAlignStruct to be freed
-pub unsafe extern "C" fn s_blast_gap_align_struct_free(mut copy: *mut BlastGapAlignStruct) {
+pub unsafe extern "C-unwind" fn s_blast_gap_align_struct_free(mut copy: *mut BlastGapAlignStruct) {
     {
         while !(*copy).state_struct.is_null() {
             let mut cur: *mut GapStateArrayStruct = (*copy).state_struct;
@@ -2782,7 +2782,7 @@ pub unsafe extern "C" fn s_blast_gap_align_struct_free(mut copy: *mut BlastGapAl
 /// @param sbp  Pointer to BlastScoreBlk structure, required to set copy->sbp
 ///
 /// @return Pointer to copy of original BlastGapAlignStruct structure
-pub unsafe extern "C" fn s_blast_gap_align_struct_copy(
+pub unsafe extern "C-unwind" fn s_blast_gap_align_struct_copy(
     orig: *mut BlastGapAlignStruct,
     sbp: *mut BlastScoreBlk,
 ) -> *mut BlastGapAlignStruct {
@@ -2898,7 +2898,7 @@ pub unsafe extern "C" fn s_blast_gap_align_struct_copy(
 /// this function will set bsb_ptr to NULL before returning.
 ///
 /// @param copy Pointer to (pointer to BlastScoreBlk to be freed)
-pub unsafe extern "C" fn s_blast_score_blk_free(copy: *mut *mut BlastScoreBlk) {
+pub unsafe extern "C-unwind" fn s_blast_score_blk_free(copy: *mut *mut BlastScoreBlk) {
     blast_score_blk_free(*copy);
     *copy = null_mut();
 }
@@ -2916,7 +2916,7 @@ pub unsafe extern "C" fn s_blast_score_blk_free(copy: *mut *mut BlastScoreBlk) {
 /// @param number_of_contexts Number of contexts
 ///
 /// @return Pointer to copy of original BlastScoreBlk structure
-pub unsafe extern "C" fn s_blast_score_blk_copy(
+pub unsafe extern "C-unwind" fn s_blast_score_blk_copy(
     program: EBlastProgramType,
     orig: *mut BlastScoreBlk,
     _alphabet_code: u8,
@@ -3105,7 +3105,7 @@ pub unsafe extern "C" fn s_blast_score_blk_copy(
 
 ///  Recompute alignments for each match found by the gapped BLAST
 ///  algorithm.  Single-thread adapter to Blast_RedoAlignmentCore_MT.
-pub unsafe extern "C" fn blast_redo_alignment_core(
+pub unsafe extern "C-unwind" fn blast_redo_alignment_core(
     program_number: EBlastProgramType,
     query_blk: *mut BLAST_SequenceBlk,
     query_info: *const BlastQueryInfo,
@@ -3143,7 +3143,7 @@ pub unsafe extern "C" fn blast_redo_alignment_core(
 
 ///  Recompute alignments for each match found by the gapped BLAST
 ///  algorithm.
-pub unsafe extern "C" fn blast_redo_alignment_core_mt(
+pub unsafe extern "C-unwind" fn blast_redo_alignment_core_mt(
     program_number: EBlastProgramType,
     _num_threads: u32,
     query_blk: *mut BLAST_SequenceBlk,
@@ -3920,6 +3920,10 @@ pub unsafe extern "C" fn blast_redo_alignment_core_mt(
                 let mut qi: i32;
                 qi = 0;
                 while qi < num_queries {
+                    /* An error can leave matches here. C frees the arrays under them, and crashes in s_ClearHeap. */
+                    if (*(*redone_matches_tld.offset(i as isize)).offset(qi as isize)).n > 0 {
+                        s_clear_heap((*redone_matches_tld.offset(i as isize)).offset(qi as isize));
+                    }
                     sfree!((*(*redone_matches_tld.offset(i as isize)).offset(qi as isize)).array);
                     sfree!((*(*redone_matches_tld.offset(i as isize)).offset(qi as isize)).heap_array);
                     qi += 1;

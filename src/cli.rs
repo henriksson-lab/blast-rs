@@ -77,6 +77,7 @@ fn usage() -> String {
 
 /// The `main` of the binary `blast-rs`: runs the program that the first argument of the process names.
 pub fn main() {
+    ncbi_toolkit::corelib::ncbiexpt::set_is_program();
     let name = std::env::args_os().nth(1).unwrap_or_default();
     if let Some((_, run, _)) = PROGRAMS.iter().flat_map(|(_, programs)| *programs).find(|p| name == p.0) {
         return run();

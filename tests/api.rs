@@ -221,6 +221,61 @@ fn errors() {
     assert!(Database::open(format!("{0} {0}", dir.path().display()), Molecule::Protein).is_err());
 }
 
+/// Searches that end NCBI's programs with a crash
+#[test]
+fn errors_instead_of_crashes() {
+    let n = "N".repeat(50);
+    let q = [Sequence::new("n", n), Sequence::new("q", GENE)];
+    let e = Search::new(Task::Blastn).gap_costs(0, 2).run(&q, &q[1..]).unwrap_err();
+    assert!(e.to_string().contains("Gap existence and extension values 0 and 2 are not supported"), "{e}");
+    let e = Search::new(Task::BlastpFast).matrix("IDENTITY").run(&proteins(), &proteins()).unwrap_err();
+    assert!(e.to_string().contains("scoring matrix"), "{e}");
+    let q: Vec<_> = (0..3).map(|i| Sequence::new(format!("q{i}"), minus(GENE))).collect();
+    let r = Search::new(Task::Blastx).flag("use_sw_tback").option("sum_stats", false).run(&q, &proteins()).unwrap();
+    assert_eq!(r.queries.len(), 3);
+}
+
+/// Whatever the files have, there is a result or an error
+#[test]
+fn damaged_databases() {
+    let dir = TempDb::new("damaged");
+    let db = Database::builder(dir.path(), Molecule::Protein).index_ids(true).build(&proteins()).unwrap();
+    let q = [Sequence::new("q", PROTEIN)];
+    let run = |db: Result<Database>| db.and_then(|db| Search::new(Task::Blastp).run(&q, &db));
+    let good = run(Ok(db)).unwrap();
+    assert_eq!(good.queries[0].hits.len(), 2);
+    let files: Vec<_> = std::fs::read_dir(&dir.0).unwrap().map(|f| f.unwrap().path()).collect();
+    assert!(files.len() > 5);
+    let (mut errors, mut results) = (0, 0);
+    for file in files {
+        let bytes = std::fs::read(&file).unwrap();
+        let mut damaged = vec![Vec::new(), bytes[..bytes.len() / 2].to_vec()];
+        for i in 0..12 {
+            let mut b = bytes.clone();
+            let at = b.len() * i / 12;
+            let end = b.len().min(at + 4);
+            b[at..end].fill(0xff);
+            damaged.push(b);
+        }
+        for b in damaged {
+            // a new file, as the old one may still be mapped
+            std::fs::remove_file(&file).unwrap();
+            std::fs::write(&file, b).unwrap();
+            match run(Database::open(dir.path(), Molecule::Protein)) {
+                Ok(_) => results += 1,
+                Err(e) => {
+                    assert!(!e.to_string().is_empty());
+                    errors += 1
+                }
+            }
+        }
+        std::fs::remove_file(&file).unwrap();
+        std::fs::write(&file, bytes).unwrap();
+    }
+    assert!(errors > 10 && results > 10, "{errors} {results}");
+    assert_eq!(run(Database::open(dir.path(), Molecule::Protein)).unwrap().queries[0].hits.len(), 2);
+}
+
 #[test]
 fn warnings_are_returned() {
     let q = [Sequence::new("q", PROTEIN)];

@@ -7,9 +7,11 @@ publish = false
 # Compares ported C++ functions with NCBI's own libraries, which target/cxx/build.sh compiles
 # (hours). Hence not a dev-dependency of blast-rs: run `cargo test -p blast-oracle-cxx`.
 [dependencies]
-blast-rs = { path = "..", features = ["internals"] }
 libc = "0.2"
 ncbi-toolkit = { path = "../ncbi-toolkit" }
+
+[dev-dependencies]
+blast-rs = { path = "..", features = ["internals"] }
 
 [build-dependencies]
 cc = { version = "1", features = ["parallel"] }
@@ -17,3 +19,5 @@ cc = { version = "1", features = ["parallel"] }
 [[test]]
 name = "seqdb"
 harness = false
+[lints.rust]
+unsafe_op_in_unsafe_fn = "allow"

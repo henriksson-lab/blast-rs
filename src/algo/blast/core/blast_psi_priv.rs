@@ -2,7 +2,8 @@
 
 use core::ffi::c_void;
 use core::ptr::{null, null_mut};
-use libc::{abort, calloc, malloc, memcpy, memset};
+use ncbi_toolkit::corelib::ncbiexpt::abort;
+use libc::{calloc, malloc, memcpy, memset};
 use crate::algo::blast::composition_adjustment::matrix_frequency_data::blast_get_matrix_background_freq;
 use crate::algo::blast::core::blast_def::{SSeqRange, sfree};
 use crate::algo::blast::core::blast_dynarray::{SDynamicUint4Array, dynamic_uint4_array_append, dynamic_uint4_array_are_equal, dynamic_uint4_array_copy, dynamic_uint4_array_dup, dynamic_uint4_array_free, dynamic_uint4_array_new_ex};
@@ -270,7 +271,7 @@ pub const kPositScalingPercent: f64 = 0.05;
 pub const kPositScalingNumIterations: u32 = 10;
 
 /// /
-pub unsafe extern "C" fn _psi_allocate_matrix(ncols: u32, nrows: u32, data_type_sz: u32) -> *mut *mut c_void {
+pub unsafe extern "C-unwind" fn _psi_allocate_matrix(ncols: u32, nrows: u32, data_type_sz: u32) -> *mut *mut c_void {
     let mut retval: *mut *mut c_void = null_mut();
     let mut i: u32 = 0;
 
@@ -291,7 +292,7 @@ pub unsafe extern "C" fn _psi_allocate_matrix(ncols: u32, nrows: u32, data_type_
     retval
 }
 
-pub unsafe extern "C" fn _psi_deallocate_matrix(
+pub unsafe extern "C-unwind" fn _psi_deallocate_matrix(
     mut matrix: *mut *mut c_void,
     ncols: u32,
 ) -> *mut *mut c_void {
@@ -318,7 +319,7 @@ pub unsafe extern "C" fn _psi_deallocate_matrix(
 /// @param nrows Number of rows to copy      [in]
 macro_rules! DEFINE_COPY_MATRIX_FUNCTION {
     ($type:ty, $name:ident) => {
-        pub unsafe extern "C" fn $name(dest: *mut *mut $type, src: *mut *mut $type, ncols: u32, nrows: u32) {
+        pub unsafe extern "C-unwind" fn $name(dest: *mut *mut $type, src: *mut *mut $type, ncols: u32, nrows: u32) {
             let mut i: u32 = 0;
             let mut j: u32 = 0;
             debug_assert!(!dest.is_null());
@@ -340,7 +341,7 @@ DEFINE_COPY_MATRIX_FUNCTION!(i32, _psi_copy_matrix_int);
 DEFINE_COPY_MATRIX_FUNCTION!(f64, _psi_copy_matrix_double);
 
 /// /
-pub unsafe extern "C" fn _psi_packed_msa_new(msa: *const PSIMsa) -> *mut _PSIPackedMsa {
+pub unsafe extern "C-unwind" fn _psi_packed_msa_new(msa: *const PSIMsa) -> *mut _PSIPackedMsa {
     let mut retval: *mut _PSIPackedMsa = null_mut(); /* the return value */
     let mut s: u32 = 0; /* index on sequences */
     let mut p: u32 = 0; /* index on positions */
@@ -403,7 +404,7 @@ pub unsafe extern "C" fn _psi_packed_msa_new(msa: *const PSIMsa) -> *mut _PSIPac
 /// Deallocates the _PSIMsa data structure.
 /// @param msa multiple sequence alignment data structure to deallocate [in]
 /// @return NULL
-pub unsafe extern "C" fn _psi_packed_msa_free(mut msa: *mut _PSIPackedMsa) -> *mut _PSIPackedMsa {
+pub unsafe extern "C-unwind" fn _psi_packed_msa_free(mut msa: *mut _PSIPackedMsa) -> *mut _PSIPackedMsa {
     if msa.is_null() {
         return null_mut();
     }
@@ -429,7 +430,7 @@ pub unsafe extern "C" fn _psi_packed_msa_free(mut msa: *mut _PSIPackedMsa) -> *m
 /// Retrieve the number of aligned sequences in the compact multiple sequence
 /// alignment
 /// @param msa multiple sequence alignment data structure to deallocate [in]
-pub unsafe extern "C" fn _psi_packed_msa_get_number_of_aligned_seqs(msa: *const _PSIPackedMsa) -> u32 {
+pub unsafe extern "C-unwind" fn _psi_packed_msa_get_number_of_aligned_seqs(msa: *const _PSIPackedMsa) -> u32 {
     let mut retval: u32 = 0;
     let mut i: u32 = 0;
 
@@ -455,7 +456,7 @@ pub unsafe extern "C" fn _psi_packed_msa_get_number_of_aligned_seqs(msa: *const 
 /// aligned characters in the multiple sequence alignment [in]
 /// @return newly allocated structure or NULL in case of memory allocation
 /// failure
-pub unsafe extern "C" fn _psi_msa_new(msa: *const _PSIPackedMsa, alphabet_size: u32) -> *mut _PSIMsa {
+pub unsafe extern "C-unwind" fn _psi_msa_new(msa: *const _PSIPackedMsa, alphabet_size: u32) -> *mut _PSIMsa {
     let mut retval: *mut _PSIMsa = null_mut(); /* the return value */
     let mut s: u32 = 0; /* index on sequences */
     let mut p: u32 = 0; /* index on positions */
@@ -546,7 +547,7 @@ pub unsafe extern "C" fn _psi_msa_new(msa: *const _PSIPackedMsa, alphabet_size: 
 /// Deallocates the _PSIMsa data structure.
 /// @param msa multiple sequence alignment data structure to deallocate [in]
 /// @return NULL
-pub unsafe extern "C" fn _psi_msa_free(mut msa: *mut _PSIMsa) -> *mut _PSIMsa {
+pub unsafe extern "C-unwind" fn _psi_msa_free(mut msa: *mut _PSIMsa) -> *mut _PSIMsa {
     if msa.is_null() {
         return null_mut();
     }
@@ -583,7 +584,7 @@ pub unsafe extern "C" fn _psi_msa_free(mut msa: *mut _PSIMsa) -> *mut _PSIMsa {
 /// @param alphabet_size number of rows for the PSSM [in]
 /// @return newly allocated structure or NULL in case of memory allocation
 /// failure
-pub unsafe extern "C" fn _psi_internal_pssm_data_new(
+pub unsafe extern "C-unwind" fn _psi_internal_pssm_data_new(
     query_length: u32,
     alphabet_size: u32,
 ) -> *mut _PSIInternalPssmData {
@@ -626,7 +627,7 @@ pub unsafe extern "C" fn _psi_internal_pssm_data_new(
 /// Deallocates the _PSIInternalPssmData structure.
 /// @param pssm data structure to deallocate [in]
 /// @return NULL
-pub unsafe extern "C" fn _psi_internal_pssm_data_free(
+pub unsafe extern "C-unwind" fn _psi_internal_pssm_data_free(
     mut pssm_data: *mut _PSIInternalPssmData,
 ) -> *mut _PSIInternalPssmData {
     if pssm_data.is_null() {
@@ -661,7 +662,7 @@ pub unsafe extern "C" fn _psi_internal_pssm_data_free(
 /// sequence alignment [in]
 /// @return newly allocated structure or NULL in case of memory allocation
 /// failure
-pub unsafe extern "C" fn _psi_aligned_block_new(query_length: u32) -> *mut _PSIAlignedBlock {
+pub unsafe extern "C-unwind" fn _psi_aligned_block_new(query_length: u32) -> *mut _PSIAlignedBlock {
     let mut retval: *mut _PSIAlignedBlock = null_mut();
     let mut i: u32 = 0;
 
@@ -695,7 +696,7 @@ pub unsafe extern "C" fn _psi_aligned_block_new(query_length: u32) -> *mut _PSIA
 /// Deallocates the _PSIAlignedBlock structure.
 /// @param aligned_blocks data structure to deallocate [in]
 /// @return NULL
-pub unsafe extern "C" fn _psi_aligned_block_free(
+pub unsafe extern "C-unwind" fn _psi_aligned_block_free(
     mut aligned_blocks: *mut _PSIAlignedBlock,
 ) -> *mut _PSIAlignedBlock {
     if aligned_blocks.is_null() {
@@ -724,7 +725,7 @@ pub const EFFECTIVE_ALPHABET: i32 = 20;
 /// with the query sequence [in]
 /// @return newly allocated structure or NULL in case of memory allocation
 /// failure
-pub unsafe extern "C" fn _psi_sequence_weights_new(
+pub unsafe extern "C-unwind" fn _psi_sequence_weights_new(
     dimensions: *const PSIMsaDimensions,
     sbp: *const BlastScoreBlk,
 ) -> *mut _PSISequenceWeights {
@@ -803,7 +804,7 @@ pub unsafe extern "C" fn _psi_sequence_weights_new(
 /// Deallocates the _PSISequenceWeights structure.
 /// @param seq_weights data structure to deallocate [in]
 /// @return NULL
-pub unsafe extern "C" fn _psi_sequence_weights_free(
+pub unsafe extern "C-unwind" fn _psi_sequence_weights_free(
     mut seq_weights: *mut _PSISequenceWeights,
 ) -> *mut _PSISequenceWeights {
     if seq_weights.is_null() {
@@ -857,7 +858,7 @@ pub unsafe extern "C" fn _psi_sequence_weights_free(
 /// Validate that there are no gaps in the query sequence
 /// @param msa multiple sequence alignment data structure [in]
 /// @return PSIERR_GAPINQUERY if validation fails, else PSI_SUCCESS
-pub unsafe extern "C" fn s_psi_validate_no_gaps_in_query(msa: *const _PSIMsa) -> i32 {
+pub unsafe extern "C-unwind" fn s_psi_validate_no_gaps_in_query(msa: *const _PSIMsa) -> i32 {
     let k_gap_residue: u8 = AMINOACID_TO_NCBISTDAA[b'-' as usize];
     let mut p: u32 = 0; /* index on positions */
     debug_assert!(!msa.is_null());
@@ -878,7 +879,7 @@ pub unsafe extern "C" fn s_psi_validate_no_gaps_in_query(msa: *const _PSIMsa) ->
 /// @param msa multiple sequence alignment data structure [in]
 /// @return PSIERR_STARTINGGAP or PSIERR_ENDINGGAP if validation fails,
 /// else PSI_SUCCESS
-pub unsafe extern "C" fn s_psi_validate_no_flanking_gaps(msa: *const _PSIMsa) -> i32 {
+pub unsafe extern "C-unwind" fn s_psi_validate_no_flanking_gaps(msa: *const _PSIMsa) -> i32 {
     let k_gap_residue: u8 = AMINOACID_TO_NCBISTDAA[b'-' as usize];
     let mut s: u32 = 0; /* index on sequences */
     let mut p: i32 = 0; /* index on positions */
@@ -935,7 +936,7 @@ pub unsafe extern "C" fn s_psi_validate_no_flanking_gaps(msa: *const _PSIMsa) ->
 /// @param msa multiple sequence alignment data structure [in]
 /// @return PSIERR_UNALIGNEDCOLUMN or PSIERR_COLUMNOFGAPS if validation fails,
 /// else PSI_SUCCESS
-pub unsafe extern "C" fn s_psi_validate_aligned_columns(msa: *const _PSIMsa) -> i32 {
+pub unsafe extern "C-unwind" fn s_psi_validate_aligned_columns(msa: *const _PSIMsa) -> i32 {
     let k_gap_residue: u8 = AMINOACID_TO_NCBISTDAA[b'-' as usize];
     let mut s: u32 = 0; /* index on sequences */
     let mut p: u32 = 0; /* index on positions */
@@ -973,7 +974,7 @@ pub unsafe extern "C" fn s_psi_validate_aligned_columns(msa: *const _PSIMsa) -> 
 /// there are still sequences participating in the multiple sequences alignment
 /// @param msa multiple sequence alignment structure [in]
 /// @return PSIERR_NOALIGNEDSEQS if validation fails, else PSI_SUCCESS
-pub unsafe extern "C" fn s_psi_validate_participating_sequences(msa: *const _PSIMsa) -> i32 {
+pub unsafe extern "C-unwind" fn s_psi_validate_participating_sequences(msa: *const _PSIMsa) -> i32 {
     debug_assert!(!msa.is_null());
     if (*(*msa).dimensions).num_seqs != 0 { PSI_SUCCESS } else { PSIERR_NOALIGNEDSEQS }
 }
@@ -982,7 +983,7 @@ pub unsafe extern "C" fn s_psi_validate_participating_sequences(msa: *const _PSI
 /// as this really isn't the result of a PSI-BLAST iteration, but rather an
 /// artificial consensus sequence of the multiple sequence alignment
 /// constructed by them. This should be called after _PSIPurgeBiasedSegments.
-pub unsafe extern "C" fn _psi_structure_group_customization(msa: *mut _PSIMsa) {
+pub unsafe extern "C-unwind" fn _psi_structure_group_customization(msa: *mut _PSIMsa) {
     let mut i: u32;
     i = 0;
     while i < (*(*msa).dimensions).query_length {
@@ -998,7 +999,7 @@ pub unsafe extern "C" fn _psi_structure_group_customization(msa: *mut _PSIMsa) {
 /// @param msa multiple sequence alignment data structure [in]
 /// @return One of the errors defined above if validation fails or bad
 /// parameter is passed in, else PSI_SUCCESS
-pub unsafe extern "C" fn _psi_validate_msa_structure_group(msa: *const _PSIMsa) -> i32 {
+pub unsafe extern "C-unwind" fn _psi_validate_msa_structure_group(msa: *const _PSIMsa) -> i32 {
     let mut retval: i32 = PSI_SUCCESS;
 
     if msa.is_null() {
@@ -1020,7 +1021,7 @@ pub unsafe extern "C" fn _psi_validate_msa_structure_group(msa: *const _PSIMsa) 
 /// positions test should be performend or not [in]
 /// @return One of the errors defined above if validation fails or bad
 /// parameter is passed in, else PSI_SUCCESS
-pub unsafe extern "C" fn _psi_validate_msa(msa: *const _PSIMsa, ignore_unaligned_positions: Boolean) -> i32 {
+pub unsafe extern "C-unwind" fn _psi_validate_msa(msa: *const _PSIMsa, ignore_unaligned_positions: Boolean) -> i32 {
     let mut retval: i32 = PSI_SUCCESS;
 
     if msa.is_null() {
@@ -1057,7 +1058,7 @@ pub unsafe extern "C" fn _psi_validate_msa(msa: *const _PSIMsa, ignore_unaligned
 /// @param alphabet_size alphabet size [in]
 /// @return One of the errors defined above if validation fails or bad
 /// parameter is passed in, else PSI_SUCCESS
-pub unsafe extern "C" fn _psi_validate_cd_msa(cd_msa: *const PSICdMsa, alphabet_size: u32) -> i32 {
+pub unsafe extern "C-unwind" fn _psi_validate_cd_msa(cd_msa: *const PSICdMsa, alphabet_size: u32) -> i32 {
     let retval: i32 = PSI_SUCCESS;
     let k_gap_residue: u8 = AMINOACID_TO_NCBISTDAA[b'-' as usize];
     let mut p: u32 = 0; /* index on query position */
@@ -1118,7 +1119,7 @@ pub unsafe extern "C" fn _psi_validate_cd_msa(cd_msa: *const PSICdMsa, alphabet_
 }
 
 /// PurgeMatches stage of PSSM creation
-pub unsafe extern "C" fn _psi_purge_biased_segments(msa: *mut _PSIPackedMsa) -> i32 {
+pub unsafe extern "C-unwind" fn _psi_purge_biased_segments(msa: *mut _PSIPackedMsa) -> i32 {
     if msa.is_null() {
         return PSIERR_BADPARAM;
     }
@@ -1129,7 +1130,7 @@ pub unsafe extern "C" fn _psi_purge_biased_segments(msa: *mut _PSIPackedMsa) -> 
     PSI_SUCCESS
 }
 
-pub unsafe extern "C" fn s_psi_purge_self_hits(msa: *mut _PSIPackedMsa) {
+pub unsafe extern "C-unwind" fn s_psi_purge_self_hits(msa: *mut _PSIPackedMsa) {
     let mut s: u32 = 0; /* index on sequences */
 
     debug_assert!(!msa.is_null());
@@ -1141,7 +1142,7 @@ pub unsafe extern "C" fn s_psi_purge_self_hits(msa: *mut _PSIPackedMsa) {
     }
 }
 
-pub unsafe extern "C" fn s_psi_purge_near_identical_alignments(msa: *mut _PSIPackedMsa) {
+pub unsafe extern "C-unwind" fn s_psi_purge_near_identical_alignments(msa: *mut _PSIPackedMsa) {
     let mut i: u32 = 0;
     let mut j: u32 = 0;
 
@@ -1167,7 +1168,7 @@ pub unsafe extern "C" fn s_psi_purge_near_identical_alignments(msa: *mut _PSIPac
 /// Should be called after multiple alignment data has been purged from biased
 /// sequences.
 /// @param msa multiple sequence alignment structure [in|out]
-pub unsafe extern "C" fn _psi_update_position_counts(msa: *mut _PSIMsa) {
+pub unsafe extern "C-unwind" fn _psi_update_position_counts(msa: *mut _PSIMsa) {
     let mut k_query_length: u32 = 0; /* length of the query sequence */
     let mut k_number_of_seqs: u32 = 0; /* number of aligned sequences + 1 */
     let mut s: u32 = 0; /* index on aligned sequences */
@@ -1243,7 +1244,7 @@ pub struct _PSIAlignmentTraits {
 /// @param position position in the multiple sequence alignment to which the
 /// traits structure is initialized [in]
 #[inline]
-pub unsafe extern "C" fn _psi_reset_alignment_traits(traits: *mut _PSIAlignmentTraits, position: u32) {
+pub unsafe extern "C-unwind" fn _psi_reset_alignment_traits(traits: *mut _PSIAlignmentTraits, position: u32) {
     debug_assert!(!traits.is_null());
     memset(traits.cast(), 0, size_of::<_PSIAlignmentTraits>());
     (*traits).start = position;
@@ -1251,7 +1252,7 @@ pub unsafe extern "C" fn _psi_reset_alignment_traits(traits: *mut _PSIAlignmentT
 
 /// Handles neither is aligned event FIXME: document better
 #[inline]
-pub unsafe extern "C" fn _handle_neither_aligned(
+pub unsafe extern "C-unwind" fn _handle_neither_aligned(
     traits: *mut _PSIAlignmentTraits,
     state: *mut _EPSIPurgeFsmState,
     msa: *mut _PSIPackedMsa,
@@ -1291,7 +1292,7 @@ pub unsafe extern "C" fn _handle_neither_aligned(
 /// Handle event when both positions are aligned, using the same residue, but
 /// this residue is not X
 #[inline]
-pub unsafe extern "C" fn _handle_both_aligned_same_residue_no_x(
+pub unsafe extern "C-unwind" fn _handle_both_aligned_same_residue_no_x(
     traits: *mut _PSIAlignmentTraits,
     state: *mut _EPSIPurgeFsmState,
 ) {
@@ -1311,7 +1312,7 @@ pub unsafe extern "C" fn _handle_both_aligned_same_residue_no_x(
 
 /// Handle the event when either position is aligned and either is X
 #[inline]
-pub unsafe extern "C" fn _handle_either_aligned_either_x(
+pub unsafe extern "C-unwind" fn _handle_either_aligned_either_x(
     traits: *mut _PSIAlignmentTraits,
     state: *mut _EPSIPurgeFsmState,
 ) {
@@ -1331,7 +1332,7 @@ pub unsafe extern "C" fn _handle_either_aligned_either_x(
 
 /// Handle the event when either position is aligned and neither is X
 #[inline]
-pub unsafe extern "C" fn _handle_either_aligned_neither_x(
+pub unsafe extern "C-unwind" fn _handle_either_aligned_neither_x(
     traits: *mut _PSIAlignmentTraits,
     state: *mut _EPSIPurgeFsmState,
     position: u32,
@@ -1354,7 +1355,7 @@ pub unsafe extern "C" fn _handle_either_aligned_neither_x(
     }
 }
 
-pub unsafe extern "C" fn s_psi_purge_similar_alignments(
+pub unsafe extern "C-unwind" fn s_psi_purge_similar_alignments(
     msa: *mut _PSIPackedMsa,
     seq_index1: u32,
     seq_index2: u32,
@@ -1428,7 +1429,7 @@ pub unsafe extern "C" fn s_psi_purge_similar_alignments(
 }
 
 /// posComputeExtents in posit.c
-pub unsafe extern "C" fn _psi_compute_alignment_blocks(
+pub unsafe extern "C-unwind" fn _psi_compute_alignment_blocks(
     msa: *const _PSIMsa,
     aligned_blocks: *mut _PSIAlignedBlock,
 ) -> i32 {
@@ -1452,7 +1453,7 @@ pub unsafe extern "C" fn _psi_compute_alignment_blocks(
     PSI_SUCCESS
 }
 
-pub unsafe extern "C" fn _psi_get_left_extents(msa: *const _PSIMsa, seq_index: u32) {
+pub unsafe extern "C-unwind" fn _psi_get_left_extents(msa: *const _PSIMsa, seq_index: u32) {
     let k_gap_residue: u8 = AMINOACID_TO_NCBISTDAA[b'-' as usize];
     let mut sequence_position: *mut _PSIMsaCell = null_mut();
     let mut prev: u32 = 0; /* index for the first and previous position */
@@ -1488,7 +1489,7 @@ pub unsafe extern "C" fn _psi_get_left_extents(msa: *const _PSIMsa, seq_index: u
     }
 }
 
-pub unsafe extern "C" fn _psi_get_right_extents(msa: *const _PSIMsa, seq_index: u32) {
+pub unsafe extern "C-unwind" fn _psi_get_right_extents(msa: *const _PSIMsa, seq_index: u32) {
     let k_gap_residue: u8 = AMINOACID_TO_NCBISTDAA[b'-' as usize];
     let mut sequence_position: *mut _PSIMsaCell = null_mut();
     let mut last: u32 = 0; /* index for the last position */
@@ -1525,7 +1526,7 @@ pub unsafe extern "C" fn _psi_get_right_extents(msa: *const _PSIMsa, seq_index: 
     }
 }
 
-pub unsafe extern "C" fn _psi_compute_position_extents(
+pub unsafe extern "C-unwind" fn _psi_compute_position_extents(
     msa: *const _PSIMsa,
     seq_index: u32,
     aligned_blocks: *mut _PSIAlignedBlock,
@@ -1555,7 +1556,7 @@ pub unsafe extern "C" fn _psi_compute_position_extents(
     }
 }
 
-pub unsafe extern "C" fn _psi_compute_aligned_region_lengths(
+pub unsafe extern "C-unwind" fn _psi_compute_aligned_region_lengths(
     msa: *const _PSIMsa,
     aligned_blocks: *mut _PSIAlignedBlock,
 ) {
@@ -1611,7 +1612,7 @@ pub unsafe extern "C" fn _psi_compute_aligned_region_lengths(
 
 /// Needs the _PSIAlignedBlock structure calculated in previous stage as well
 /// as PSIAlignmentData structure
-pub unsafe extern "C" fn _psi_compute_sequence_weights(
+pub unsafe extern "C-unwind" fn _psi_compute_sequence_weights(
     msa: *const _PSIMsa,
     aligned_blocks: *const _PSIAlignedBlock,
     nsg_compatibility_mode: Boolean,
@@ -1711,7 +1712,7 @@ pub unsafe extern "C" fn _psi_compute_sequence_weights(
     retval
 }
 
-pub unsafe extern "C" fn s_psi_compute_frequencies_from_c_ds_cleanup(mut sum_weights: *mut f64) {
+pub unsafe extern "C-unwind" fn s_psi_compute_frequencies_from_c_ds_cleanup(mut sum_weights: *mut f64) {
     if !sum_weights.is_null() {
         sfree!(sum_weights);
     }
@@ -1723,7 +1724,7 @@ pub unsafe extern "C" fn s_psi_compute_frequencies_from_c_ds_cleanup(mut sum_wei
 /// @param sbp BLAST score block [in]
 /// @param options CDD-related options [in]
 /// @param seq_weights data structure with CD frequencies [out]
-pub unsafe extern "C" fn _psi_compute_frequencies_from_c_ds(
+pub unsafe extern "C-unwind" fn _psi_compute_frequencies_from_c_ds(
     cd_msa: *const PSICdMsa,
     sbp: *mut BlastScoreBlk,
     options: *const PSIBlastOptions,
@@ -1829,7 +1830,7 @@ pub unsafe extern "C" fn _psi_compute_frequencies_from_c_ds(
     retval
 }
 
-pub unsafe extern "C" fn _psi_calculate_normalized_sequence_weights(
+pub unsafe extern "C-unwind" fn _psi_calculate_normalized_sequence_weights(
     msa: *const _PSIMsa,
     aligned_blocks: *const _PSIAlignedBlock,
     position: u32,
@@ -1960,7 +1961,7 @@ pub unsafe extern "C" fn _psi_calculate_normalized_sequence_weights(
     }
 }
 
-pub unsafe extern "C" fn _psi_calculate_match_weights(
+pub unsafe extern "C-unwind" fn _psi_calculate_match_weights(
     msa: *const _PSIMsa,
     position: u32,
     aligned_seqs: *const SDynamicUint4Array,
@@ -1990,7 +1991,7 @@ pub unsafe extern "C" fn _psi_calculate_match_weights(
     }
 }
 
-pub unsafe extern "C" fn _psi_get_aligned_sequences_for_position(
+pub unsafe extern "C-unwind" fn _psi_get_aligned_sequences_for_position(
     msa: *const _PSIMsa,
     position: u32,
     aligned_sequences: *mut SDynamicUint4Array,
@@ -2011,7 +2012,7 @@ pub unsafe extern "C" fn _psi_get_aligned_sequences_for_position(
     }
 }
 
-pub unsafe extern "C" fn _psi_spread_gap_weights(
+pub unsafe extern "C-unwind" fn _psi_spread_gap_weights(
     msa: *const _PSIMsa,
     seq_weights: *mut _PSISequenceWeights,
     nsg_compatibility_mode: Boolean,
@@ -2060,7 +2061,7 @@ pub const SEQUENCE_WEIGHTS_CHECK__ABORT_ON_FAILURE: i32 = 0;
 
 /// Verifies that each column of the match_weights field in the seq_weights
 /// structure adds up to 1.
-pub unsafe extern "C" fn _psi_check_sequence_weights(
+pub unsafe extern "C-unwind" fn _psi_check_sequence_weights(
     msa: *const _PSIMsa,
     seq_weights: *const _PSISequenceWeights,
     nsg_compatibility_mode: Boolean,
@@ -2112,7 +2113,7 @@ pub const MAX_IND_OBSERVATIONS: i32 = 400;
 pub const PSEUDO_MAX: i32 = 1000000;
 
 /// Compute residue frequencies stage of PSSM creation
-pub unsafe extern "C" fn _psi_compute_freq_ratios(
+pub unsafe extern "C-unwind" fn _psi_compute_freq_ratios(
     msa: *const _PSIMsa,
     seq_weights: *const _PSISequenceWeights,
     sbp: *const BlastScoreBlk,
@@ -2253,7 +2254,7 @@ pub unsafe extern "C" fn _psi_compute_freq_ratios(
 /// @param pseudo_count pseudo count constant [in]
 /// @param internal_pssm PSSM [out]
 /// @return status
-pub unsafe extern "C" fn _psi_compute_freq_ratios_from_c_ds(
+pub unsafe extern "C-unwind" fn _psi_compute_freq_ratios_from_c_ds(
     cd_msa: *const PSICdMsa,
     seq_weights: *const _PSISequenceWeights,
     sbp: *const BlastScoreBlk,
@@ -2376,7 +2377,7 @@ pub unsafe extern "C" fn _psi_compute_freq_ratios_from_c_ds(
 }
 
 /// port of posInitializeInformation
-pub unsafe extern "C" fn _psi_calculate_information_content_from_score_matrix(
+pub unsafe extern "C-unwind" fn _psi_calculate_information_content_from_score_matrix(
     score_mat: *mut *mut i32,
     std_prob: *const f64,
     query: *const u8,
@@ -2429,7 +2430,7 @@ pub unsafe extern "C" fn _psi_calculate_information_content_from_score_matrix(
 /// @param alphabet_sz length of the alphabet used by the query [in]
 /// @return array of length query_length containing the information content per
 /// query position or NULL on error (e.g.: out-of-memory or NULL parameters)
-pub unsafe extern "C" fn _psi_calculate_information_content_from_freq_ratios(
+pub unsafe extern "C-unwind" fn _psi_calculate_information_content_from_freq_ratios(
     freq_ratios: *mut *mut f64,
     std_prob: *const f64,
     query_length: u32,
@@ -2476,7 +2477,7 @@ pub unsafe extern "C" fn _psi_calculate_information_content_from_freq_ratios(
 /// FIXME: Answer questions
 /// FIXME: need ideal_labmda, regular scoring matrix, length of query
 /// port of posFreqsToMatrix
-pub unsafe extern "C" fn _psi_convert_freq_ratios_to_pssm(
+pub unsafe extern "C-unwind" fn _psi_convert_freq_ratios_to_pssm(
     internal_pssm: *mut _PSIInternalPssmData,
     query: *const u8,
     sbp: *const BlastScoreBlk,
@@ -2569,7 +2570,7 @@ pub unsafe extern "C" fn _psi_convert_freq_ratios_to_pssm(
 /// FIXME: change so that only lambda is calculated inside the loop that scales
 /// the matrix and kappa is calculated before returning from this function.
 /// Scaling factor should be optional argument to accomodate kappa.c's needs?
-pub unsafe extern "C" fn _psi_scale_matrix(
+pub unsafe extern "C-unwind" fn _psi_scale_matrix(
     query: *const u8,
     std_probs: *const f64,
     internal_pssm: *mut _PSIInternalPssmData,
@@ -2709,7 +2710,7 @@ pub unsafe extern "C" fn _psi_scale_matrix(
 /// consolidated, eliminating the need for blast_posit.[hc]. Please note that
 /// blast_kappa.c's scalePosMatrix also does something very similar.
 /// @todo remove std_probs as it's not used
-pub unsafe extern "C" fn _impala_scale_matrix(
+pub unsafe extern "C-unwind" fn _impala_scale_matrix(
     query: *const u8,
     _std_probs: *const f64,
     internal_pssm: *mut _PSIInternalPssmData,
@@ -2749,7 +2750,7 @@ pub unsafe extern "C" fn _impala_scale_matrix(
 /// @param seq sequence to examine [in]
 /// @param length length of the sequence above [in]
 /// @return number of non-X residues in the sequence
-pub unsafe extern "C" fn _psi_sequence_length_without_x(seq: *const u8, length: u32) -> u32 {
+pub unsafe extern "C-unwind" fn _psi_sequence_length_without_x(seq: *const u8, length: u32) -> u32 {
     let k_x_residue: u8 = AMINOACID_TO_NCBISTDAA[b'X' as usize];
     let mut retval: u32 = 0; /* the return value */
     let mut i: u32 = 0; /* loop index */
@@ -2779,7 +2780,7 @@ pub unsafe extern "C" fn _psi_sequence_length_without_x(seq: *const u8, length: 
 /// @param sbp score block structure initialized for the scoring system used
 /// with the query sequence [in]
 /// @return structure containing the score frequencies, or NULL in case of error
-pub unsafe extern "C" fn _psi_compute_score_probabilities(
+pub unsafe extern "C-unwind" fn _psi_compute_score_probabilities(
     pssm: *mut *const i32,
     query: *const u8,
     query_length: u32,
@@ -2888,7 +2889,7 @@ pub unsafe extern "C" fn _psi_compute_score_probabilities(
 /// probabilities [in]
 /// @param sbp Score block structure where the calculated lambda and K will be
 /// returned [in|out]
-pub unsafe extern "C" fn _psi_update_lambda_k(
+pub unsafe extern "C-unwind" fn _psi_update_lambda_k(
     pssm: *mut *const i32,
     query: *const u8,
     query_length: u32,
@@ -2914,7 +2915,7 @@ pub unsafe extern "C" fn _psi_update_lambda_k(
 }
 
 /// Check if we still need this sequence
-pub unsafe extern "C" fn s_psi_discard_if_unused(msa: *mut _PSIPackedMsa, seq_index: u32) {
+pub unsafe extern "C-unwind" fn s_psi_discard_if_unused(msa: *mut _PSIPackedMsa, seq_index: u32) {
     let mut contains_aligned_regions: Boolean = FALSE;
     let mut i: u32 = 0;
 
@@ -2941,7 +2942,7 @@ pub unsafe extern "C" fn s_psi_discard_if_unused(msa: *mut _PSIPackedMsa, seq_in
 /// @param   stop stop of the region to remove [in]
 /// @return  PSIERR_BADPARAM if no alignment is given, or if seq_index or stop
 ///          are invalid, PSI_SUCCESS otherwise
-pub unsafe extern "C" fn _psi_purge_aligned_region(
+pub unsafe extern "C-unwind" fn _psi_purge_aligned_region(
     msa: *mut _PSIPackedMsa,
     seq_index: u32,
     start: u32,
@@ -2972,7 +2973,7 @@ pub unsafe extern "C" fn _psi_purge_aligned_region(
 }
 
 /// /
-pub unsafe extern "C" fn _psi_save_diagnostics(
+pub unsafe extern "C-unwind" fn _psi_save_diagnostics(
     msa: *const _PSIMsa,
     aligned_block: *const _PSIAlignedBlock,
     seq_weights: *const _PSISequenceWeights,
@@ -3115,7 +3116,7 @@ pub unsafe extern "C" fn _psi_save_diagnostics(
 /// @param diagnostics output parameter [out]
 /// @return PSI_SUCCESS on success, PSIERR_OUTOFMEM if memory allocation fails
 /// or PSIERR_BADPARAM if any of its arguments is NULL
-pub unsafe extern "C" fn _psi_save_cd_diagnostics(
+pub unsafe extern "C-unwind" fn _psi_save_cd_diagnostics(
     cd_msa: *const PSICdMsa,
     seq_weights: *const _PSISequenceWeights,
     internal_pssm: *const _PSIInternalPssmData,
@@ -3192,7 +3193,7 @@ pub unsafe extern "C" fn _psi_save_cd_diagnostics(
 
 /// Reorders in the same manner as returned by Blast_GetMatrixBackgroundFreq
 /// this function is a copy of posit.c:fillColumnProbabilities
-pub unsafe extern "C" fn s_fill_column_probabilities(
+pub unsafe extern "C-unwind" fn s_fill_column_probabilities(
     probabilities: *mut f64,
     pos_search: *const _PSISequenceWeights,
     column_number: i32,
@@ -3238,7 +3239,7 @@ pub unsafe extern "C" fn s_fill_column_probabilities(
 /// avoid 0 probabilities [in]
 /// @param standardProbabilities  background probabilities [in]
 /// @param observations expected number of observations [in]
-pub unsafe extern "C" fn s_adjust_column_probabilities(
+pub unsafe extern "C-unwind" fn s_adjust_column_probabilities(
     initial_probabilities: *mut f64,
     probabilities_to_return: *mut f64,
     standard_weight: f64,
@@ -3272,7 +3273,7 @@ pub const kPosEpsilon: f64 = 0.0001;
 /// A copy of posit.c:computeRelativeEntropy
 /// @param newDistribution working set [in]
 /// @param backgroundProbabilities standard set [in]
-pub unsafe extern "C" fn s_compute_relative_entropy(
+pub unsafe extern "C-unwind" fn s_compute_relative_entropy(
     new_distribution: *const f64,
     background_probabilities: *const f64,
 ) -> f64 {
@@ -3298,7 +3299,7 @@ pub unsafe extern "C" fn s_compute_relative_entropy(
 /// use background probabilities for this matrix
 /// Calculate exp. # of distinct aa's as a function of independent trials
 /// copy of posit.c:initializeExpNumObservations
-pub unsafe extern "C" fn s_initialize_exp_num_observations(
+pub unsafe extern "C-unwind" fn s_initialize_exp_num_observations(
     expno: *mut f64,
     background_probabilities: *const f64,
 ) {
@@ -3323,7 +3324,7 @@ pub unsafe extern "C" fn s_initialize_exp_num_observations(
 }
 
 /// copy of posit.c:columnSpecificPseudocounts
-pub unsafe extern "C" fn s_column_specific_pseudocounts(
+pub unsafe extern "C-unwind" fn s_column_specific_pseudocounts(
     pos_search: *const _PSISequenceWeights,
     column_number: i32,
     background_probabilities: *const f64,
@@ -3366,7 +3367,7 @@ pub unsafe extern "C" fn s_column_specific_pseudocounts(
     return_value
 }
 
-pub unsafe extern "C" fn s_effective_observations(
+pub unsafe extern "C-unwind" fn s_effective_observations(
     align_blk: *const _PSIAlignedBlock,
     seq_weights: *const _PSISequenceWeights,
     column_number: i32,

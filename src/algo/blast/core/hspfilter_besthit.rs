@@ -80,7 +80,7 @@ pub struct BlastHSPBestHitData {
 /// Perform pre-run stage-specific initialization
 /// @param data The internal data structure [in][out]
 /// @param results The HSP results to operate on  [in]
-pub unsafe extern "C" fn s_blast_hsp_best_hit_init(data: *mut c_void, hsp_results: *mut c_void) -> i32 {
+pub unsafe extern "C-unwind" fn s_blast_hsp_best_hit_init(data: *mut c_void, hsp_results: *mut c_void) -> i32 {
     let mut i: i32;
     let bh_data: *mut BlastHSPBestHitData = data.cast();
     let results: *mut BlastHSPResults = hsp_results.cast();
@@ -101,7 +101,7 @@ pub unsafe extern "C" fn s_blast_hsp_best_hit_init(data: *mut c_void, hsp_result
 /// @param qid The query index [in]
 /// @param data The buffered data structure [in][out]
 /// @param hit_list The hitlist to be populated [in][out]
-pub unsafe extern "C" fn s_export_to_hitlist(
+pub unsafe extern "C-unwind" fn s_export_to_hitlist(
     qid: i32,
     bh_data: *mut BlastHSPBestHitData,
     hit_list: *mut BlastHitList,
@@ -161,7 +161,7 @@ pub unsafe extern "C" fn s_export_to_hitlist(
 /// @param qid The query index [in]
 /// @param data The buffered data structure [in][out]
 /// @param hit_list The hitlist to be populated [in][out]
-pub unsafe extern "C" fn s_import_from_hitlist(
+pub unsafe extern "C-unwind" fn s_import_from_hitlist(
     qid: i32,
     bh_data: *mut BlastHSPBestHitData,
     hit_list: *mut BlastHitList,
@@ -223,7 +223,7 @@ pub unsafe extern "C" fn s_import_from_hitlist(
 /// Blast_HSPListFree(hsp_list);
 /// @param data The buffered data structure [in]
 /// @param results The HSP results to propagate [in][out]
-pub unsafe extern "C" fn s_blast_hsp_best_hit_final(data: *mut c_void, hsp_results: *mut c_void) -> i32 {
+pub unsafe extern "C-unwind" fn s_blast_hsp_best_hit_final(data: *mut c_void, hsp_results: *mut c_void) -> i32 {
     let mut qid: i32;
     let mut sid: i32;
     let bh_data: *mut BlastHSPBestHitData = data.cast();
@@ -273,7 +273,7 @@ pub unsafe extern "C" fn s_blast_hsp_best_hit_final(data: *mut c_void, hsp_resul
 /// Perform writing task, will save best hits to best_list
 /// @param data To store results to [in][out]
 /// @param hsp_list Pointer to the HSP list to save in the collector. [in]
-pub unsafe extern "C" fn s_blast_hsp_best_hit_run(data: *mut c_void, hsp_list: *mut BlastHSPList) -> i32 {
+pub unsafe extern "C-unwind" fn s_blast_hsp_best_hit_run(data: *mut c_void, hsp_list: *mut BlastHSPList) -> i32 {
     let mut i: i32;
     let mut qid: i32;
     let mut qlen: i32;
@@ -436,7 +436,7 @@ pub unsafe extern "C" fn s_blast_hsp_best_hit_run(data: *mut c_void, hsp_list: *
 /// Perform writing task for RPS blast, will save best hits to best_list
 /// @param data To store results to [in][out]
 /// @param hsp_list Pointer to the HSP list to save in the collector. [in]
-pub unsafe extern "C" fn s_blast_hsp_best_hit_run_rps(data: *mut c_void, hsp_list: *mut BlastHSPList) -> i32 {
+pub unsafe extern "C-unwind" fn s_blast_hsp_best_hit_run_rps(data: *mut c_void, hsp_list: *mut BlastHSPList) -> i32 {
     let mut i: i32;
     let mut qid: i32;
     let mut begin: i32;
@@ -584,7 +584,7 @@ pub unsafe extern "C" fn s_blast_hsp_best_hit_run_rps(data: *mut c_void, hsp_lis
 /// Free the writer
 /// @param writer The writer to free [in]
 /// @return NULL.
-pub unsafe extern "C" fn s_blast_hsp_best_hit_free(mut writer: *mut BlastHSPWriter) -> *mut BlastHSPWriter {
+pub unsafe extern "C-unwind" fn s_blast_hsp_best_hit_free(mut writer: *mut BlastHSPWriter) -> *mut BlastHSPWriter {
     let data: *mut BlastHSPBestHitData = (*writer).data.cast();
     sfree!((*data).params);
     sfree!((*writer).data);
@@ -596,7 +596,7 @@ pub unsafe extern "C" fn s_blast_hsp_best_hit_free(mut writer: *mut BlastHSPWrit
 /// @param params Pointer to the besthit parameter [in]
 /// @param query_info BlastQueryInfo [in]
 /// @return writer
-pub unsafe extern "C" fn s_blast_hsp_best_hit_new(
+pub unsafe extern "C-unwind" fn s_blast_hsp_best_hit_new(
     params: *mut c_void,
     query_info: *mut BlastQueryInfo,
     _sequence: *mut BLAST_SequenceBlk,
@@ -635,7 +635,7 @@ pub unsafe extern "C" fn s_blast_hsp_best_hit_new(
 /// The pipe version of best-hit writer.
 /// @param data To store results to [in][out]
 /// @param hsp_list Pointer to the HSP list to save in the collector. [in]
-pub unsafe extern "C" fn s_blast_hsp_best_hit_pipe_run(
+pub unsafe extern "C-unwind" fn s_blast_hsp_best_hit_pipe_run(
     data: *mut c_void,
     results: *mut BlastHSPResults,
 ) -> i32 {
@@ -673,7 +673,7 @@ pub unsafe extern "C" fn s_blast_hsp_best_hit_pipe_run(
 /// Free the pipe
 /// @param pipe The pipe to free [in]
 /// @return NULL.
-pub unsafe extern "C" fn s_blast_hsp_best_hit_pipe_free(mut pipe: *mut BlastHSPPipe) -> *mut BlastHSPPipe {
+pub unsafe extern "C-unwind" fn s_blast_hsp_best_hit_pipe_free(mut pipe: *mut BlastHSPPipe) -> *mut BlastHSPPipe {
     let data: *mut BlastHSPBestHitData = (*pipe).data.cast();
     sfree!((*data).params);
     sfree!((*pipe).data);
@@ -685,7 +685,7 @@ pub unsafe extern "C" fn s_blast_hsp_best_hit_pipe_free(mut pipe: *mut BlastHSPP
 /// @param params Pointer to the besthit parameter [in]
 /// @param query_info BlastQueryInfo [in]
 /// @return pipe
-pub unsafe extern "C" fn s_blast_hsp_best_hit_pipe_new(
+pub unsafe extern "C-unwind" fn s_blast_hsp_best_hit_pipe_new(
     params: *mut c_void,
     query_info: *mut BlastQueryInfo,
 ) -> *mut BlastHSPPipe {
@@ -715,7 +715,7 @@ pub unsafe extern "C" fn s_blast_hsp_best_hit_pipe_new(
 }
 
 /// The following are exported functions to be used by APP
-pub unsafe extern "C" fn blast_hsp_best_hit_params_new(
+pub unsafe extern "C-unwind" fn blast_hsp_best_hit_params_new(
     hit_options: *const BlastHitSavingOptions,
     best_hit_opts: *const BlastHSPBestHitOptions,
     composition_based_stats: i32,
@@ -736,7 +736,7 @@ pub unsafe extern "C" fn blast_hsp_best_hit_params_new(
 /// Deallocates the BlastHSPBestHitParams structure passed in
 /// @param opts structure to deallocate [in]
 /// @return NULL
-pub unsafe extern "C" fn blast_hsp_best_hit_params_free(
+pub unsafe extern "C-unwind" fn blast_hsp_best_hit_params_free(
     mut opts: *mut BlastHSPBestHitParams,
 ) -> *mut BlastHSPBestHitParams {
     if opts.is_null() {
@@ -749,7 +749,7 @@ pub unsafe extern "C" fn blast_hsp_best_hit_params_free(
 /// WriterInfo and PipeInfo to create a best hit writer/pipe
 /// @param params Specifies writer parameters. [in]
 /// @return the newly allocated writer/pipe info
-pub unsafe extern "C" fn blast_hsp_best_hit_info_new(
+pub unsafe extern "C-unwind" fn blast_hsp_best_hit_info_new(
     params: *mut BlastHSPBestHitParams,
 ) -> *mut BlastHSPWriterInfo {
     let writer_info: *mut BlastHSPWriterInfo = malloc(size_of::<BlastHSPWriterInfo>()).cast();
@@ -758,7 +758,7 @@ pub unsafe extern "C" fn blast_hsp_best_hit_info_new(
     writer_info
 }
 
-pub unsafe extern "C" fn blast_hsp_best_hit_pipe_info_new(
+pub unsafe extern "C-unwind" fn blast_hsp_best_hit_pipe_info_new(
     params: *mut BlastHSPBestHitParams,
 ) -> *mut BlastHSPPipeInfo {
     let pipe_info: *mut BlastHSPPipeInfo = malloc(size_of::<BlastHSPPipeInfo>()).cast();

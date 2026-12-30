@@ -15,7 +15,7 @@ use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, TRUE};
 ///
 /// @return TRUE if the scanning should proceed, FALSE otherwise
 #[inline]
-pub unsafe extern "C" fn s_determine_scanning_offsets(
+pub unsafe extern "C-unwind" fn s_determine_scanning_offsets(
     subject: *const BLAST_SequenceBlk,
     word_length: i32,
     lut_word_length: i32,

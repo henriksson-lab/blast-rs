@@ -218,7 +218,7 @@ impl TParamTree {
 /// `ERR_POST_X_ONCE`, for each message
 fn s_err_post_once(subcode: i32, msg: string) {
     static s_Posted: Mutex<Option<HashSet<string>>> = Mutex::new(None);
-    if s_Posted.lock().unwrap().get_or_insert_default().insert(STR!(subcode.to_string(), msg)) {
+    if s_Posted.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().insert(STR!(subcode.to_string(), msg)) {
         err_post_x(Corelib_Config, subcode, eDiag_Error, &msg);
     }
 }

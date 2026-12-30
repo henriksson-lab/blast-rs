@@ -121,7 +121,9 @@ impl CSeqManip {
             match src_coding {
                 CSeqUtil::e_Iupacna => revcmp(src.as_mut_ptr(), pos, length, CIupacnaCmp::get_table()),
                 CSeqUtil::e_Ncbi8na | CSeqUtil::e_Ncbi4na_expand => revcmp(src.as_mut_ptr(), pos, length, C8naCmp::get_table()),
-                CSeqUtil::e_Ncbi2na | CSeqUtil::e_Ncbi2na_expand | CSeqUtil::e_Ncbi4na => panic!("reverse complement in place of a packed sequence is not ported"),
+                CSeqUtil::e_Ncbi2na | CSeqUtil::e_Ncbi2na_expand | CSeqUtil::e_Ncbi4na => {
+                    NCBI_THROW!(CSeqUtilException, eInvalidCoding = "Invalid coding", "reverse complement in place of a packed sequence is not ported")
+                }
                 _ => NCBI_THROW!(CSeqUtilException, eInvalidCoding = "Invalid coding", "There is no complement for the specified coding."),
             }
         })

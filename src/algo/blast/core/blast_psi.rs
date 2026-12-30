@@ -185,7 +185,7 @@ pub struct PSIDiagnosticsResponse {
 }
 
 /// /
-pub unsafe extern "C" fn psi_create_pssm(
+pub unsafe extern "C-unwind" fn psi_create_pssm(
     msap: *const PSIMsa,
     options: *const PSIBlastOptions,
     sbp: *mut BlastScoreBlk,
@@ -206,7 +206,7 @@ pub unsafe extern "C" fn psi_create_pssm(
 /// uninitialized structure which will be populated with data requested in
 /// requests [in|out]
 /// @return PSI_SUCCESS on success, otherwise one of the PSIERR_* constants
-pub unsafe extern "C" fn psi_create_pssm_with_diagnostics(
+pub unsafe extern "C-unwind" fn psi_create_pssm_with_diagnostics(
     msap: *const PSIMsa,
     options: *const PSIBlastOptions,
     sbp: *mut BlastScoreBlk,
@@ -340,7 +340,7 @@ pub unsafe extern "C" fn psi_create_pssm_with_diagnostics(
 /// @param pssm PSSM [out]
 /// @param diagnostics diagnostics information response, expects a pointer to
 /// uninitialized structure [in|out]
-pub unsafe extern "C" fn psi_create_pssm_from_cdd(
+pub unsafe extern "C-unwind" fn psi_create_pssm_from_cdd(
     cd_msa: *const PSICdMsa,
     options: *const PSIBlastOptions,
     sbp: *mut BlastScoreBlk,
@@ -433,7 +433,7 @@ pub unsafe extern "C" fn psi_create_pssm_from_cdd(
 /// @param internal_pssm PSSM being computed [in]
 /// @param std_prob array containing the standard background residue
 /// probabilities [in]
-pub unsafe extern "C" fn s_psi_create_pssm_from_frequency_ratios_clean_up(
+pub unsafe extern "C-unwind" fn s_psi_create_pssm_from_frequency_ratios_clean_up(
     pssm: *mut *mut PSIMatrix,
     internal_pssm: *mut _PSIInternalPssmData,
     mut std_prob: *mut f64,
@@ -461,7 +461,7 @@ pub unsafe extern "C" fn s_psi_create_pssm_from_frequency_ratios_clean_up(
 /// @param pssm PSSM and statistical information [in|out]
 /// @return PSI_SUCCESS on success, otherwise one of the PSIERR_* constants
 /// @todo FIXME change scalePosMatrix (blast_kappa.c) to use this function
-pub unsafe extern "C" fn psi_create_pssm_from_frequency_ratios(
+pub unsafe extern "C-unwind" fn psi_create_pssm_from_frequency_ratios(
     query: *const u8,
     query_length: u32,
     sbp: *mut BlastScoreBlk,
@@ -508,7 +508,7 @@ pub unsafe extern "C" fn psi_create_pssm_from_frequency_ratios(
     status
 }
 
-pub unsafe extern "C" fn _psi_create_and_scale_pssm_from_frequency_ratios(
+pub unsafe extern "C-unwind" fn _psi_create_and_scale_pssm_from_frequency_ratios(
     internal_pssm: *mut _PSIInternalPssmData,
     query: *const u8,
     _query_length: u32,
@@ -543,7 +543,7 @@ pub unsafe extern "C" fn _psi_create_and_scale_pssm_from_frequency_ratios(
 }
 
 /// /
-pub unsafe extern "C" fn s_psi_create_pssm_clean_up(
+pub unsafe extern "C-unwind" fn s_psi_create_pssm_clean_up(
     pssm: *mut *mut PSIMatrix,
     packed_msa: *mut _PSIPackedMsa,
     msa: *mut _PSIMsa,
@@ -561,7 +561,7 @@ pub unsafe extern "C" fn s_psi_create_pssm_clean_up(
     _psi_internal_pssm_data_free(internal_pssm);
 }
 
-pub unsafe extern "C" fn s_psi_save_pssm(
+pub unsafe extern "C-unwind" fn s_psi_save_pssm(
     internal_pssm: *const _PSIInternalPssmData,
     sbp: *const BlastScoreBlk,
     pssm: *mut PSIMatrix,
@@ -581,7 +581,7 @@ pub unsafe extern "C" fn s_psi_save_pssm(
 }
 
 /// /
-pub unsafe extern "C" fn psi_msa_new(dimensions: *const PSIMsaDimensions) -> *mut PSIMsa {
+pub unsafe extern "C-unwind" fn psi_msa_new(dimensions: *const PSIMsaDimensions) -> *mut PSIMsa {
     let mut retval: *mut PSIMsa = null_mut();
 
     if dimensions.is_null() {
@@ -630,7 +630,7 @@ pub unsafe extern "C" fn psi_msa_new(dimensions: *const PSIMsaDimensions) -> *mu
 /// Deallocates the PSIMsa structure
 /// @param msa multiple sequence alignment structure to deallocate [in]
 /// @return NULL
-pub unsafe extern "C" fn psi_msa_free(mut msa: *mut PSIMsa) -> *mut PSIMsa {
+pub unsafe extern "C-unwind" fn psi_msa_free(mut msa: *mut PSIMsa) -> *mut PSIMsa {
     if msa.is_null() {
         return null_mut();
     }
@@ -653,7 +653,7 @@ pub unsafe extern "C" fn psi_msa_free(mut msa: *mut PSIMsa) -> *mut PSIMsa {
 /// @param query_length number of columns allocated for the PSSM [in]
 /// @param alphabet_size number of rows allocated for the PSSM [in]
 /// @return pointer to allocated PSIMatrix structure or NULL if out of memory
-pub unsafe extern "C" fn psi_matrix_new(query_length: u32, alphabet_size: u32) -> *mut PSIMatrix {
+pub unsafe extern "C-unwind" fn psi_matrix_new(query_length: u32, alphabet_size: u32) -> *mut PSIMatrix {
     let mut retval: *mut PSIMatrix = null_mut();
 
     retval = malloc(size_of::<PSIMatrix>()).cast();
@@ -681,7 +681,7 @@ pub unsafe extern "C" fn psi_matrix_new(query_length: u32, alphabet_size: u32) -
 /// Deallocates the PSIMatrix structure passed in.
 /// @param matrix structure to deallocate [in]
 /// @return NULL
-pub unsafe extern "C" fn psi_matrix_free(mut matrix: *mut PSIMatrix) -> *mut PSIMatrix {
+pub unsafe extern "C-unwind" fn psi_matrix_free(mut matrix: *mut PSIMatrix) -> *mut PSIMatrix {
     if matrix.is_null() {
         return null_mut();
     }
@@ -698,7 +698,7 @@ pub unsafe extern "C" fn psi_matrix_free(mut matrix: *mut PSIMatrix) -> *mut PSI
 /// Allocates a PSIDiagnosticsRequest structure, setting all fields to false
 /// @return newly allocated structure or NULL in case of memory allocation
 /// failure
-pub unsafe extern "C" fn psi_diagnostics_request_new() -> *mut PSIDiagnosticsRequest {
+pub unsafe extern "C-unwind" fn psi_diagnostics_request_new() -> *mut PSIDiagnosticsRequest {
     calloc(1, size_of::<PSIDiagnosticsRequest>()).cast()
 }
 
@@ -708,7 +708,7 @@ pub unsafe extern "C" fn psi_diagnostics_request_new() -> *mut PSIDiagnosticsReq
 /// PSSM in ASCII format [in]
 /// @return newly allocated structure or NULL in case of memory allocation
 /// failure
-pub unsafe extern "C" fn psi_diagnostics_request_new_ex(
+pub unsafe extern "C-unwind" fn psi_diagnostics_request_new_ex(
     save_ascii_pssm: Boolean,
 ) -> *mut PSIDiagnosticsRequest {
     let retval: *mut PSIDiagnosticsRequest = psi_diagnostics_request_new();
@@ -731,7 +731,7 @@ pub unsafe extern "C" fn psi_diagnostics_request_new_ex(
 /// Deallocates the PSIDiagnosticsRequest structure passed in
 /// @param diags_request structure to deallocate [in]
 /// @return NULL
-pub unsafe extern "C" fn psi_diagnostics_request_free(
+pub unsafe extern "C-unwind" fn psi_diagnostics_request_free(
     mut diags_request: *mut PSIDiagnosticsRequest,
 ) -> *mut PSIDiagnosticsRequest {
     sfree!(diags_request);
@@ -748,7 +748,7 @@ pub unsafe extern "C" fn psi_diagnostics_request_free(
 /// @param request diagnostics to retrieve from PSSM engine [in]
 /// @return pointer to allocated PSIDiagnosticsResponse or NULL if dimensions or
 /// request are NULL
-pub unsafe extern "C" fn psi_diagnostics_response_new(
+pub unsafe extern "C-unwind" fn psi_diagnostics_response_new(
     query_length: u32,
     alphabet_size: u32,
     wants: *const PSIDiagnosticsRequest,
@@ -841,7 +841,7 @@ pub unsafe extern "C" fn psi_diagnostics_response_new(
 /// Deallocates the PSIDiagnosticsResponse structure passed in.
 /// @param diags structure to deallocate [in]
 /// @return NULL
-pub unsafe extern "C" fn psi_diagnostics_response_free(
+pub unsafe extern "C-unwind" fn psi_diagnostics_response_free(
     mut diags: *mut PSIDiagnosticsResponse,
 ) -> *mut PSIDiagnosticsResponse {
     if diags.is_null() {

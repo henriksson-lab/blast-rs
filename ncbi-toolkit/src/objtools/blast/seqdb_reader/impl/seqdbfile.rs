@@ -61,6 +61,7 @@ impl CSeqDBRawFile {
 
 impl ReadSwapped for u32 {
     unsafe fn read_swapped(file: &CSeqDBRawFile, lease: &CSeqDBFileMemMap, offset: TIndx, value: &mut u32) -> Result<TIndx, CException> {
+        SEQDB_FILE_ASSERT!(offset + 4 <= file.m_length);
         *value = seq_db_get_std_ord(lease.get_file_data_ptr_name(&file.m_file_name, offset)? as *const u32);
 
         Ok(offset + size_of::<u32>() as TIndx)
@@ -70,6 +71,7 @@ impl ReadSwapped for u32 {
 impl ReadSwapped for u64 {
     /// Unlike the other numbers, this one is little-endian in the file.
     unsafe fn read_swapped(file: &CSeqDBRawFile, lease: &CSeqDBFileMemMap, offset: TIndx, value: &mut u64) -> Result<TIndx, CException> {
+        SEQDB_FILE_ASSERT!(offset + 8 <= file.m_length);
         *value = seq_db_get_broken(lease.get_file_data_ptr_name(&file.m_file_name, offset)? as *const i64) as u64;
 
         Ok(offset + size_of::<u64>() as TIndx)
@@ -78,6 +80,7 @@ impl ReadSwapped for u64 {
 
 impl ReadSwapped for string {
     unsafe fn read_swapped(file: &CSeqDBRawFile, lease: &CSeqDBFileMemMap, mut offset: TIndx, value: &mut string) -> Result<TIndx, CException> {
+        SEQDB_FILE_ASSERT!(offset + 4 <= file.m_length);
         let len = seq_db_get_std_ord(lease.get_file_data_ptr_name(&file.m_file_name, offset)? as *const i32) as u32;
 
         offset += size_of::<u32>() as TIndx;
@@ -159,6 +162,12 @@ impl CSeqDBExtFile {
         self.m_file_name[n - 3] = self.m_prot_nucl;
         Ok(())
     }
+}
+
+/// For offsets that can't be right. The original has no such checks, and reads outside the files then.
+#[cold]
+pub(super) fn s_damaged(file: &string) -> CException {
+    CException::new(file!(), line!(), "CSeqDBException", CSeqDBException::eFileErr, [b"Error: the database is damaged, offsets are wrong for ", &file[..]].concat())
 }
 
 /// Index files (extension nin or pin) contain information on where to
@@ -255,6 +264,11 @@ impl CSeqDBIdxFile {
             NCBI_THROW!(CSeqDBException, eFileErr, "Error: requested sequence type does not match DB.");
         }
 
+        let file_end = if db_seqtype == b'n' { offend } else { off3 };
+        if f.m_num_oids >= i32::MAX as u32 / 4 && region_bytes != 4 * (f.m_num_oids as TIndx + 1) || file_end > b.m_file.get_file_length() {
+            return Err(s_damaged(&b.m_file_name));
+        }
+
         f.m_off_hdr = off1;
         f.m_end_hdr = off2;
         f.m_off_seq = off2;
@@ -270,10 +284,16 @@ impl CSeqDBIdxFile {
         Ok(f)
     }
 
+    #[inline]
+    fn x_check(&self, oid: i32, ok: bool) -> Result<(), CException> {
+        if ok && (oid as u32) < self.m_num_oids { Ok(()) } else { Err(s_damaged(&self.base.m_file_name)) }
+    }
+
     /// Get the location of a sequence's ambiguity data; false if there can be none.
     #[inline]
     pub unsafe fn get_amb_start_end(&self, oid: i32, start: &mut TIndx, end: &mut TIndx) -> Result<bool, CException> {
         if b'n' == self.base.x_get_seq_type() {
+            self.x_check(oid, true)?;
             *start = seq_db_get_std_ord(self.x_get_amb()?.offset(oid as isize)) as TIndx;
             *end = seq_db_get_std_ord(self.x_get_seq()?.offset(oid as isize + 1)) as TIndx;
 
@@ -286,14 +306,16 @@ impl CSeqDBIdxFile {
     /// Get the location of a sequence's header data.
     #[inline]
     pub unsafe fn get_hdr_start_end(&self, oid: i32, start: &mut TIndx, end: &mut TIndx) -> Result<(), CException> {
+        self.x_check(oid, true)?;
         *start = seq_db_get_std_ord(self.x_get_hdr()?.offset(oid as isize)) as TIndx;
         *end = seq_db_get_std_ord(self.x_get_hdr()?.offset(oid as isize + 1)) as TIndx;
-        Ok(())
+        self.x_check(oid, start <= end)
     }
 
     /// Get the location of a sequence's packed sequence data.
     #[inline]
     pub unsafe fn get_seq_start_end(&self, oid: i32, start: &mut TIndx, end: &mut TIndx) -> Result<(), CException> {
+        self.x_check(oid, true)?;
         *start = seq_db_get_std_ord(self.x_get_seq()?.offset(oid as isize)) as TIndx;
 
         if b'p' == self.base.x_get_seq_type() {
@@ -301,7 +323,8 @@ impl CSeqDBIdxFile {
         } else {
             *end = seq_db_get_std_ord(self.x_get_amb()?.offset(oid as isize)) as TIndx;
         }
-        Ok(())
+        // a sequence has at least the null after it, or the byte with the number of its last bases
+        self.x_check(oid, start < end)
     }
 
     /// Get the start of a sequence's packed sequence data.

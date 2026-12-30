@@ -32,7 +32,7 @@ src = {f: open(f, encoding='utf-8').read() for d in ('src', 'ncbi-toolkit/src') 
 alias = {}
 structs = {}
 for f, s in src.items():
-    if '/ncbi-toolkit/' in f and '/util/tables/' not in f:
+    if not re.search('/util/tables/|/algo/blast/(core|composition_adjustment)/', f):     # the C code
         continue
     mod = ('ncbi_toolkit::' if '/ncbi-toolkit/' in f else 'crate::') + f.rpartition('/src/')[2][:-3].replace('/', '::').removesuffix('::mod')
     for n, t in re.findall(r'(?m)^pub type (\w+) = (\w+);', s):
@@ -91,7 +91,7 @@ for i, r in enumerate(rows):
     f = f"{ROOT}/{r['rust_file']}"
     n = trees[(r['c_file'], r['c_name'])]
     body = next(c for c in n['inner'] if c['kind'] == 'CompoundStmt')
-    k = re.search(r'(?ms)^pub unsafe extern "C" fn ' + r['rust_name'] + r'\(((?:[^()]|\([^()]*\))*)\)(?: -> ([^{]*?))? \{\n', src[f])
+    k = re.search(r'(?ms)^pub unsafe extern "C(?:-unwind)?" fn ' + r['rust_name'] + r'\(((?:[^()]|\([^()]*\))*)\)(?: -> ([^{]*?))? \{\n', src[f])
     if n['loc'][2] or body['b'][2] or not k or 'function' in exclude.get(r['c_name'], ()):
         untraced.append(r['c_name'])
         continue
@@ -147,7 +147,7 @@ if not os.path.exists(CCXX):
         os.makedirs(os.path.dirname(f'{CCXX}/{d}'), exist_ok=True)
         sh('cp', '-cR', f'{CXX}/{d}', f'{CCXX}/{d}')
 s = open(f'{ROOT}/Cargo.toml').read()
-open(f'{OUT}/Cargo.toml', 'w').write(re.sub(r'\[\[bench\]\].*?\n\n', '', s, flags=re.S))
+open(f'{OUT}/Cargo.toml', 'w').write(re.sub(r'\[\[(?:bench|example)\]\].*?\n(?=\n|\[|\Z)', '', s, flags=re.S).replace(', "oracle_cxx"', ''))
 
 for f, ed in rs.items():
     s = src[f]

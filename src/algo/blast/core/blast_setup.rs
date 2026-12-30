@@ -2,7 +2,8 @@
 
 use core::ffi::{c_char, c_long};
 use core::ptr::null_mut;
-use libc::{abort, snprintf, strcmp, strdup, strlen};
+use ncbi_toolkit::corelib::ncbiexpt::abort;
+use libc::{snprintf, strcmp, strdup, strlen};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastMaskLoc, BlastSeqLoc, sfree};
 use crate::algo::blast::core::blast_encoding::{BLASTAA_SEQ_CODE, BLASTNA_SEQ_CODE};
 use crate::algo::blast::core::blast_filter::{blast_complement_mask_locations, blast_filtering_options_from_string, blast_mask_loc_free, blast_mask_loc_protein_to_dna, blast_seq_loc_node_free, blast_set_up_get_filtering_locations, blast_set_up_mask_query};
@@ -19,7 +20,7 @@ use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT4_MAX, MAX, MIN, NUL
 use crate::algo::blast::core::pattern::{SPHIPatternSearchBlk, phi_get_pattern_occurrences, sphi_query_info_new};
 
 /// See description in blast_setup.h
-pub unsafe extern "C" fn blast_score_blk_kbp_gapped_calc(
+pub unsafe extern "C-unwind" fn blast_score_blk_kbp_gapped_calc(
     sbp: *mut BlastScoreBlk,
     scoring_options: *const BlastScoringOptions,
     program: EBlastProgramType,
@@ -134,7 +135,7 @@ pub unsafe extern "C" fn blast_score_blk_kbp_gapped_calc(
 /// @param options Scoring options structure [in]
 /// @param blast_message Structure for reporting errors [out]
 /// @param get_path callback function for matrix path [in]
-pub unsafe extern "C" fn s_phi_score_blk_fill(
+pub unsafe extern "C-unwind" fn s_phi_score_blk_fill(
     sbp: *mut BlastScoreBlk,
     options: *const BlastScoringOptions,
     blast_message: *mut *mut Blast_Message,
@@ -348,7 +349,7 @@ pub unsafe extern "C" fn s_phi_score_blk_fill(
 /// @param scoring_options Scoring_options [in]
 /// @param sbp Contains fields to be set, should not be NULL. [out]
 /// @param get_path callback function to get matrix path [in]
-pub unsafe extern "C" fn blast_score_blk_matrix_init(
+pub unsafe extern "C-unwind" fn blast_score_blk_matrix_init(
     program_number: EBlastProgramType,
     scoring_options: *const BlastScoringOptions,
     sbp: *mut BlastScoreBlk,
@@ -413,7 +414,7 @@ pub unsafe extern "C" fn blast_score_blk_matrix_init(
     status
 }
 
-pub unsafe extern "C" fn s_jumper_score_blk_fill(
+pub unsafe extern "C-unwind" fn s_jumper_score_blk_fill(
     sbp: *mut BlastScoreBlk,
     query_info: *const BlastQueryInfo,
     error_return: *mut *mut Blast_Message,
@@ -489,7 +490,7 @@ pub unsafe extern "C" fn s_jumper_score_blk_fill(
 /// @param scale_factor Matrix scaling factor for this search [in]
 /// @param blast_message Error message [out]
 /// @param get_path callback function to get matrix path [in]
-pub unsafe extern "C" fn blast_setup_score_blk_init(
+pub unsafe extern "C-unwind" fn blast_setup_score_blk_init(
     query_blk: *mut BLAST_SequenceBlk,
     query_info: *const BlastQueryInfo,
     scoring_options: *const BlastScoringOptions,
@@ -581,7 +582,7 @@ pub unsafe extern "C" fn blast_setup_score_blk_init(
 /// @param score_blk optional properly set up BlastScoreBlk structure (may be
 /// NULL)[in]
 /// @return If no valid queries are found, 1 is returned, otherwise 0.
-pub unsafe extern "C" fn blast_setup_validate(
+pub unsafe extern "C-unwind" fn blast_setup_validate(
     query_info: *const BlastQueryInfo,
     score_blk: *const BlastScoreBlk,
 ) -> i16 {
@@ -625,7 +626,7 @@ pub unsafe extern "C" fn blast_setup_validate(
 /// @param sbpp Contains scoring information. [out]
 /// @param blast_message error or warning [out]
 /// @param get_path callback function to get matrix path [in]
-pub unsafe extern "C" fn blast_main_set_up(
+pub unsafe extern "C-unwind" fn blast_main_set_up(
     program_number: EBlastProgramType,
     qsup_options: *const QuerySetUpOptions,
     scoring_options: *const BlastScoringOptions,
@@ -747,7 +748,7 @@ pub unsafe extern "C" fn blast_main_set_up(
 /// @param context_index Identifier for the search space to return [in]
 /// @param blast_message List of messages, to receive possible warnings [in][out]
 /// @return The selected search space
-pub unsafe extern "C" fn s_get_effective_search_space_for_context(
+pub unsafe extern "C-unwind" fn s_get_effective_search_space_for_context(
     eff_len_options: *const BlastEffectiveLengthsOptions,
     context_index: i32,
     blast_message: *mut *mut Blast_Message,
@@ -784,7 +785,7 @@ pub unsafe extern "C" fn s_get_effective_search_space_for_context(
 /// @param query_info The query information block, which stores the effective
 ///                   search spaces for all queries [in] [out]
 /// @param blast_message Error message [out]
-pub unsafe extern "C" fn blast_calc_eff_lengths(
+pub unsafe extern "C-unwind" fn blast_calc_eff_lengths(
     program_number: EBlastProgramType,
     scoring_options: *const BlastScoringOptions,
     eff_len_params: *const BlastEffectiveLengthsParameters,
@@ -961,7 +962,7 @@ pub unsafe extern "C" fn blast_calc_eff_lengths(
 /// length.
 /// @note In the case of a Blast2Sequences search, this function assumes a
 /// single sequence and returns the length of the first sequence only
-pub unsafe extern "C" fn blast_get_subject_totals(
+pub unsafe extern "C-unwind" fn blast_get_subject_totals(
     seqsrc: *const BlastSeqSrc,
     total_length: *mut i64,
     num_seqs: *mut i32,
@@ -1015,7 +1016,7 @@ pub unsafe extern "C" fn blast_get_subject_totals(
 /// @param hit_params Parameters for saving hits [out]
 /// @param eff_len_params Parameters for search space calculations [out]
 /// @param gap_align Gapped alignment information and allocated memory [out]
-pub unsafe extern "C" fn blast_gap_align_set_up(
+pub unsafe extern "C-unwind" fn blast_gap_align_set_up(
     program_number: EBlastProgramType,
     seq_src: *const BlastSeqSrc,
     scoring_options: *const BlastScoringOptions,
@@ -1149,7 +1150,7 @@ pub unsafe extern "C" fn blast_gap_align_set_up(
 ///                    recalculated here [in] [out]
 /// @param eff_len_params Parameters for effective lengths calculation. Reset
 ///                       with the current sequence data [in] [out]
-pub unsafe extern "C" fn blast_one_subject_update_parameters(
+pub unsafe extern "C-unwind" fn blast_one_subject_update_parameters(
     program_number: EBlastProgramType,
     subject_length: u32,
     scoring_options: *const BlastScoringOptions,
@@ -1192,7 +1193,7 @@ pub unsafe extern "C" fn blast_one_subject_update_parameters(
 /// @param mask Structure containing a mask location. [in] [out]
 /// @param from Starting offset of a sequence interval [in]
 /// @param to Ending offset of a sequence interval [in]
-pub unsafe extern "C" fn blast_seq_loc_restrict_to_interval(
+pub unsafe extern "C-unwind" fn blast_seq_loc_restrict_to_interval(
     mask: *mut *mut BlastSeqLoc,
     from: i32,
     mut to: i32,
@@ -1247,7 +1248,7 @@ pub unsafe extern "C" fn blast_seq_loc_restrict_to_interval(
 ///                   will be saved. [in][out]
 /// @param blast_message will be filled in if pattern not found on query [in][out]
 /// @return Status, 0 on success, -1 on error.
-pub unsafe extern "C" fn blast_set_phi_pattern_info(
+pub unsafe extern "C-unwind" fn blast_set_phi_pattern_info(
     program: EBlastProgramType,
     pattern_blk: *const SPHIPatternSearchBlk,
     query: *const BLAST_SequenceBlk,

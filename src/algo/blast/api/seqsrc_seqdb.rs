@@ -11,42 +11,19 @@ use crate::algo::blast::core::blast_seqsrc::*;
 use crate::algo::blast::core::blast_seqsrc_impl::*;
 use crate::algo::blast::core::blast_util::*;
 use crate::algo::blast::core::ncbi_std::*;
-use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::NCBI_THROW;
+use ncbi_toolkit::corelib::ncbiexpt::{CException, throw};
 use ncbi_toolkit::corelib::string;
 use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::*;
-use ncbi_toolkit::objtools::blast::seqdb_reader::seqdbcommon::eMalloc;
+use ncbi_toolkit::objtools::blast::seqdb_reader::seqdbcommon::{CSeqDBException, eMalloc};
 use core::ffi::{c_char, c_void};
 use core::ptr::{null, null_mut};
-use std::cell::RefCell;
 use std::ffi::CString;
 use std::sync::Arc;
 
-thread_local! {
-    static EXCEPTION: RefCell<Option<CException>> = const { RefCell::new(None) };
-}
-
-/// The first exception that a sequence source had in this thread since the last call.
-pub fn take_seq_src_exception() -> Result<(), CException> {
-    EXCEPTION.take().map_or(Ok(()), Err)
-}
-
-/// Keeps an exception for `take_seq_src_exception`, if there isn't one already.
-pub fn set_seq_src_exception(e: CException) {
-    EXCEPTION.with_borrow_mut(|x| {
-        x.get_or_insert(e);
-    });
-}
-
-/// Whether an exception waits for `take_seq_src_exception` in this thread.
-pub fn has_seq_src_exception() -> bool {
-    EXCEPTION.with_borrow(Option::is_some)
-}
-
-fn s_catch<T>(r: Result<T, CException>, error: T) -> T {
-    r.unwrap_or_else(|e| {
-        set_seq_src_exception(e);
-        error
-    })
+/// Exceptions go through the C core to `catch_thrown` in the C++ code that called it, as in the original.
+fn s_throw<T>(r: Result<T, CException>) -> T {
+    r.unwrap_or_else(|e| throw(e))
 }
 
 /// Encapsulates the information that this sequence source needs
@@ -83,49 +60,49 @@ unsafe fn s_seqdb<'a>(seqdb_handle: *mut c_void) -> &'a CSeqDB {
 }
 
 /// Retrieves the length of the longest sequence in the BlastSeqSrc.
-unsafe extern "C" fn s_seq_db_get_max_length(seqdb_handle: *mut c_void, _: *mut c_void) -> i32 {
+unsafe extern "C-unwind" fn s_seq_db_get_max_length(seqdb_handle: *mut c_void, _: *mut c_void) -> i32 {
     s_seqdb(seqdb_handle).get_max_length()
 }
 
 /// Retrieves the length of the shortest sequence in the BlastSeqSrc.
-unsafe extern "C" fn s_seq_db_get_min_length(seqdb_handle: *mut c_void, _: *mut c_void) -> i32 {
+unsafe extern "C-unwind" fn s_seq_db_get_min_length(seqdb_handle: *mut c_void, _: *mut c_void) -> i32 {
     s_seqdb(seqdb_handle).get_min_length()
 }
 
 /// Sets the number of threads for MT mode
-unsafe extern "C" fn s_seq_db_set_number_of_threads(seqdb_handle: *mut c_void, n: i32) {
-    s_catch(s_seqdb(seqdb_handle).set_number_of_threads(n, false), ());
+unsafe extern "C-unwind" fn s_seq_db_set_number_of_threads(seqdb_handle: *mut c_void, n: i32) {
+    s_throw(s_seqdb(seqdb_handle).set_number_of_threads(n, false));
 }
 
 /// Retrieves the number of sequences in the BlastSeqSrc.
-unsafe extern "C" fn s_seq_db_get_num_seqs(seqdb_handle: *mut c_void, _: *mut c_void) -> i32 {
+unsafe extern "C-unwind" fn s_seq_db_get_num_seqs(seqdb_handle: *mut c_void, _: *mut c_void) -> i32 {
     s_seqdb(seqdb_handle).get_num_seqs()
 }
 
 /// Retrieves the number of sequences for statistical purposes, zero if there is no such number.
-unsafe extern "C" fn s_seq_db_get_num_seqs_stats(seqdb_handle: *mut c_void, _: *mut c_void) -> i32 {
+unsafe extern "C-unwind" fn s_seq_db_get_num_seqs_stats(seqdb_handle: *mut c_void, _: *mut c_void) -> i32 {
     s_seqdb(seqdb_handle).get_num_seqs_stats()
 }
 
 /// Retrieves the total length of all sequences in the BlastSeqSrc.
-unsafe extern "C" fn s_seq_db_get_tot_len(seqdb_handle: *mut c_void, _: *mut c_void) -> i64 {
+unsafe extern "C-unwind" fn s_seq_db_get_tot_len(seqdb_handle: *mut c_void, _: *mut c_void) -> i64 {
     s_seqdb(seqdb_handle).get_total_length() as i64
 }
 
 /// Retrieves the total length for statistical purposes, zero if there is no such length.
-unsafe extern "C" fn s_seq_db_get_tot_len_stats(seqdb_handle: *mut c_void, _: *mut c_void) -> i64 {
+unsafe extern "C-unwind" fn s_seq_db_get_tot_len_stats(seqdb_handle: *mut c_void, _: *mut c_void) -> i64 {
     s_seqdb(seqdb_handle).get_total_length_stats() as i64
 }
 
 /// Retrieves the average length of sequences in the BlastSeqSrc.
-unsafe extern "C" fn s_seq_db_get_avg_length(seqdb_handle: *mut c_void, ignoreme: *mut c_void) -> i32 {
+unsafe extern "C-unwind" fn s_seq_db_get_avg_length(seqdb_handle: *mut c_void, ignoreme: *mut c_void) -> i32 {
     let total_length = s_seq_db_get_tot_len(seqdb_handle, ignoreme);
     let num_seqs = s_seq_db_get_num_seqs(seqdb_handle, ignoreme).max(1);
     (total_length / num_seqs as i64) as i32
 }
 
 /// Retrieves the name of the BLAST database.
-unsafe extern "C" fn s_seq_db_get_name(seqdb_handle: *mut c_void, _: *mut c_void) -> *const c_char {
+unsafe extern "C-unwind" fn s_seq_db_get_name(seqdb_handle: *mut c_void, _: *mut c_void) -> *const c_char {
     let datap = &mut *seqdb_handle.cast::<TSeqDBData>();
     if datap.name.is_empty() {
         datap.name = CString::new(s_seqdb(seqdb_handle).get_db_name_list().as_slice()).unwrap_or_default();
@@ -134,12 +111,12 @@ unsafe extern "C" fn s_seq_db_get_name(seqdb_handle: *mut c_void, _: *mut c_void
 }
 
 /// Checks if a sequence source is protein or nucleotide.
-unsafe extern "C" fn s_seq_db_get_is_prot(seqdb_handle: *mut c_void, _: *mut c_void) -> Boolean {
+unsafe extern "C-unwind" fn s_seq_db_get_is_prot(seqdb_handle: *mut c_void, _: *mut c_void) -> Boolean {
     (*seqdb_handle.cast::<TSeqDBData>()).isProtein as Boolean
 }
 
 /// Determine if partial fetching should be enabled
-unsafe extern "C" fn s_seq_db_get_supports_partial_fetching(seqdb_handle: *mut c_void, _: *mut c_void) -> Boolean {
+unsafe extern "C-unwind" fn s_seq_db_get_supports_partial_fetching(seqdb_handle: *mut c_void, _: *mut c_void) -> Boolean {
     if (*seqdb_handle.cast::<TSeqDBData>()).isProtein {
         return FALSE;
     }
@@ -162,22 +139,22 @@ unsafe extern "C" fn s_seq_db_get_supports_partial_fetching(seqdb_handle: *mut c
 }
 
 /// Set sequence ranges for partial fetching
-unsafe extern "C" fn s_seq_db_set_ranges(seqdb_handle: *mut c_void, args: *mut BlastSeqSrcSetRangesArg) {
+unsafe extern "C-unwind" fn s_seq_db_set_ranges(seqdb_handle: *mut c_void, args: *mut BlastSeqSrcSetRangesArg) {
     if seqdb_handle.is_null() || args.is_null() {
         return;
     }
     let args = &*args;
     let range = |i: usize| (*args.ranges.add(i * 2), *args.ranges.add(i * 2 + 1));
     let ranges = (0..args.num_ranges.max(0) as usize).map(range).collect();
-    s_catch(s_seqdb(seqdb_handle).set_offset_ranges(args.oid, &ranges, false, false), ());
+    s_throw(s_seqdb(seqdb_handle).set_offset_ranges(args.oid, &ranges, false, false));
 }
 
 /// Retrieves the sequence meeting the criteria defined by its second argument.
-unsafe extern "C" fn s_seq_db_get_sequence(seqdb_handle: *mut c_void, args: *mut BlastSeqSrcGetSeqArg) -> i16 {
+unsafe extern "C-unwind" fn s_seq_db_get_sequence(seqdb_handle: *mut c_void, args: *mut BlastSeqSrcGetSeqArg) -> i16 {
     if seqdb_handle.is_null() || args.is_null() {
         return BLAST_SEQSRC_ERROR as i16;
     }
-    s_catch(x_seq_db_get_sequence(&mut *seqdb_handle.cast(), &mut *args), BLAST_SEQSRC_ERROR) as i16
+    s_throw(x_seq_db_get_sequence(&mut *seqdb_handle.cast(), &mut *args)) as i16
 }
 
 unsafe fn x_seq_db_get_sequence(datap: &mut TSeqDBData, args: &mut BlastSeqSrcGetSeqArg) -> Result<i32, CException> {
@@ -236,6 +213,14 @@ unsafe fn x_seq_db_get_sequence(datap: &mut TSeqDBData, args: &mut BlastSeqSrcGe
         return Ok(BLAST_SEQSRC_ERROR);
     }
 
+    // The tables of the search have nothing for other values, and the original reads outside them.
+    if datap.isProtein && core::slice::from_raw_parts(if datap.copied && has_sentinel_byte { buf.add(1) } else { buf }, len as usize).iter().fold(0, |m, &r| r.max(m)) >= BLASTAA_SIZE as u8 {
+        if datap.copied {
+            libc::free(buf.cast_mut().cast());
+        }
+        NCBI_THROW!(CSeqDBException, eFileErr, "Error: the database is damaged, a sequence has unknown residues");
+    }
+
     blast_set_up_seq_blk_new(buf, len, &mut args.seq, datap.copied as Boolean);
     let seq = &mut *args.seq;
     // If there is no sentinel byte, and buffer is allocated, i.e. this is the traceback stage of a
@@ -263,7 +248,7 @@ unsafe fn x_seq_db_get_sequence(datap: &mut TSeqDBData, args: &mut BlastSeqSrcGe
 }
 
 /// Returns the memory allocated for the sequence buffer to the CSeqDB interface.
-unsafe extern "C" fn s_seq_db_release_sequence(seqdb_handle: *mut c_void, args: *mut BlastSeqSrcGetSeqArg) {
+unsafe extern "C-unwind" fn s_seq_db_release_sequence(seqdb_handle: *mut c_void, args: *mut BlastSeqSrcGetSeqArg) {
     let datap = &*seqdb_handle.cast::<TSeqDBData>();
     let args = &mut *args;
     debug_assert!(!args.seq.is_null());
@@ -293,11 +278,11 @@ unsafe extern "C" fn s_seq_db_release_sequence(seqdb_handle: *mut c_void, args: 
 }
 
 /// Retrieve length of a given database sequence.
-unsafe extern "C" fn s_seq_db_get_seq_len(seqdb_handle: *mut c_void, args: *mut c_void) -> i32 {
+unsafe extern "C-unwind" fn s_seq_db_get_seq_len(seqdb_handle: *mut c_void, args: *mut c_void) -> i32 {
     if seqdb_handle.is_null() || args.is_null() {
         return BLAST_SEQSRC_ERROR;
     }
-    s_catch(s_seqdb(seqdb_handle).get_seq_length(*args.cast()), BLAST_SEQSRC_ERROR)
+    s_throw(s_seqdb(seqdb_handle).get_seq_length(*args.cast()))
 }
 
 /// Assigns next chunk of the database to the sequence source iterator.
@@ -312,10 +297,7 @@ unsafe fn s_seq_db_get_next_chunk(seqdb_handle: *mut c_void, itr: *mut BlastSeqS
 
     loop {
         let [begin, end] = &mut itr.oid_range;
-        let chunk_type = match seqdb.get_next_oid_chunk(begin, end, itr.chunk_sz as i32, &mut oid_list, None) {
-            Ok(x) => x,
-            Err(e) => return s_catch(Err(e), BLAST_SEQSRC_EOF),
-        };
+        let chunk_type = s_throw(seqdb.get_next_oid_chunk(begin, end, itr.chunk_sz as i32, &mut oid_list, None));
 
         if itr.oid_range[1] <= itr.oid_range[0] {
             return BLAST_SEQSRC_EOF;
@@ -344,13 +326,9 @@ unsafe fn s_seq_db_get_next_chunk(seqdb_handle: *mut c_void, itr: *mut BlastSeqS
 }
 
 /// Finds the next not searched ordinal id in the iterator over BLAST database.
-unsafe extern "C" fn s_seq_db_iterator_next(seqdb_handle: *mut c_void, itr: *mut BlastSeqSrcIterator) -> i32 {
+unsafe extern "C-unwind" fn s_seq_db_iterator_next(seqdb_handle: *mut c_void, itr: *mut BlastSeqSrcIterator) -> i32 {
     debug_assert!(!seqdb_handle.is_null());
     debug_assert!(!itr.is_null());
-
-    if EXCEPTION.with_borrow(|e| e.is_some()) {
-        return BLAST_SEQSRC_EOF;
-    }
 
     // If internal iterator is uninitialized/invalid, retrieve the next chunk from the BlastSeqSrc
     if (*itr).current_pos == u32::MAX {
@@ -370,7 +348,7 @@ unsafe extern "C" fn s_seq_db_iterator_next(seqdb_handle: *mut c_void, itr: *mut
         last_pos = itr.chunk_sz;
     } else {
         eprintln!("Invalid iterator type: {}", itr.itr_type);
-        std::process::abort();
+        ncbi_toolkit::corelib::ncbiexpt::abort();
     }
 
     itr.current_pos += 1;
@@ -382,7 +360,7 @@ unsafe extern "C" fn s_seq_db_iterator_next(seqdb_handle: *mut c_void, itr: *mut
 }
 
 /// Resets CSeqDB's internal chunk bookmark
-unsafe extern "C" fn s_seq_db_reset_chunk_iterator(seqdb_handle: *mut c_void) {
+unsafe extern "C-unwind" fn s_seq_db_reset_chunk_iterator(seqdb_handle: *mut c_void) {
     let seqdb = s_seqdb(seqdb_handle);
     seqdb.reset_internal_chunk_bookmark();
     seqdb.flush_offset_range_cache();
@@ -405,7 +383,7 @@ struct CSeqDbSrcNewArgs {
 }
 
 /// SeqDb sequence source destructor: frees its internal data structure
-unsafe extern "C" fn s_seq_db_src_free(seq_src: *mut BlastSeqSrc) -> *mut BlastSeqSrc {
+unsafe extern "C-unwind" fn s_seq_db_src_free(seq_src: *mut BlastSeqSrc) -> *mut BlastSeqSrc {
     if !seq_src.is_null() {
         drop(Box::from_raw(_blast_seq_src_impl_get_data_structure(seq_src).cast::<TSeqDBData>()));
     }
@@ -413,7 +391,7 @@ unsafe extern "C" fn s_seq_db_src_free(seq_src: *mut BlastSeqSrc) -> *mut BlastS
 }
 
 /// SeqDb sequence source copier: creates a new reference to the CSeqDB object.
-unsafe extern "C" fn s_seq_db_src_copy(seq_src: *mut BlastSeqSrc) -> *mut BlastSeqSrc {
+unsafe extern "C-unwind" fn s_seq_db_src_copy(seq_src: *mut BlastSeqSrc) -> *mut BlastSeqSrc {
     if seq_src.is_null() {
         return null_mut();
     }
@@ -448,7 +426,7 @@ unsafe fn s_init_new_seq_db_src(retval: *mut BlastSeqSrc, datap: TSeqDBData) {
 }
 
 /// Populates a BlastSeqSrc, creating a new reference to the already existing SeqDB object.
-unsafe extern "C" fn s_seq_db_src_shared_new(retval: *mut BlastSeqSrc, args: *mut c_void) -> *mut BlastSeqSrc {
+unsafe extern "C-unwind" fn s_seq_db_src_shared_new(retval: *mut BlastSeqSrc, args: *mut c_void) -> *mut BlastSeqSrc {
     debug_assert!(!retval.is_null());
     debug_assert!(!args.is_null());
     s_init_new_seq_db_src(retval, (*args.cast::<TSeqDBData>()).clone());
@@ -456,7 +434,7 @@ unsafe extern "C" fn s_seq_db_src_shared_new(retval: *mut BlastSeqSrc, args: *mu
 }
 
 /// SeqDb sequence source constructor
-unsafe extern "C" fn s_seq_db_src_new(retval: *mut BlastSeqSrc, args: *mut c_void) -> *mut BlastSeqSrc {
+unsafe extern "C-unwind" fn s_seq_db_src_new(retval: *mut BlastSeqSrc, args: *mut c_void) -> *mut BlastSeqSrc {
     debug_assert!(!retval.is_null());
     debug_assert!(!args.is_null());
     let seqdb_args = &*args.cast::<CSeqDbSrcNewArgs>();

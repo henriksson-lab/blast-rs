@@ -207,7 +207,7 @@ impl CAutomaticGenCodeSingleton {
         if genetic_code == 0 {
             genetic_code = BLAST_GENETIC_CODE;
         }
-        let mut lock = m_RefCounter.lock().unwrap();
+        let mut lock = m_RefCounter.lock().unwrap_or_else(|e| e.into_inner());
         *lock += 1;
         unsafe { gen_code_singleton_init() };
         Self::x_add(genetic_code);
@@ -216,7 +216,7 @@ impl CAutomaticGenCodeSingleton {
 
     /// Add a genetic code to the singleton
     pub fn add_genetic_code(&self, genetic_code: i32) {
-        let _lock = m_RefCounter.lock().unwrap();
+        let _lock = m_RefCounter.lock().unwrap_or_else(|e| e.into_inner());
         Self::x_add(genetic_code);
     }
 
@@ -232,7 +232,7 @@ impl CAutomaticGenCodeSingleton {
 
 impl Drop for CAutomaticGenCodeSingleton {
     fn drop(&mut self) {
-        let mut lock = m_RefCounter.lock().unwrap();
+        let mut lock = m_RefCounter.lock().unwrap_or_else(|e| e.into_inner());
         *lock -= 1;
         if *lock == 0 {
             unsafe { gen_code_singleton_fini() };
@@ -270,7 +270,7 @@ pub fn e_program_to_task_name(p: EProgram) -> &'static str {
         eMapper => "mapr2g",
         _ => {
             eprintln!("Invalid EProgram value: {}", p as i32);
-            std::process::abort();
+            ncbi_toolkit::corelib::ncbiexpt::abort();
         }
     }
 }
@@ -581,7 +581,7 @@ impl CBlastAppDiagHandler {
 
     /// Reset message buffer, erase all saved message
     pub fn reset_messages(&self) {
-        self.m_messages.lock().unwrap().clear();
+        self.m_messages.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 
     /// Call to turn off saving diag message, discard all saved message
@@ -592,7 +592,7 @@ impl CBlastAppDiagHandler {
 
     /// Return list of saved diag messages
     pub fn get_messages(&self) -> Vec<CBlast4_error> {
-        self.m_messages.lock().unwrap().clone()
+        self.m_messages.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }
 
@@ -602,7 +602,7 @@ impl CDiagHandler for CBlastAppDiagHandler {
         self.m_handler.post(mess);
         if self.m_save.load(Relaxed) {
             let d = CBlast4_error { message: Some(NStr::sanitize(&mess.write())), code: mess.m_Severity, ..Default::default() };
-            self.m_messages.lock().unwrap().push(d);
+            self.m_messages.lock().unwrap_or_else(|e| e.into_inner()).push(d);
         }
     }
 }

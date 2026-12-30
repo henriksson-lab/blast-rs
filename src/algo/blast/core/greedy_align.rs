@@ -84,7 +84,7 @@ pub struct SGreedySeed {
 // ===== src/algo/blast/core/greedy_align.c =====
 
 /// see greedy_align.h for description
-pub unsafe extern "C" fn mb_space_new(mut num_space_arrays: i32) -> *mut SMBSpace {
+pub unsafe extern "C-unwind" fn mb_space_new(mut num_space_arrays: i32) -> *mut SMBSpace {
     let mut new_space: *mut SMBSpace;
     let k_min_space: i32 = 1000000;
 
@@ -109,7 +109,7 @@ pub unsafe extern "C" fn mb_space_new(mut num_space_arrays: i32) -> *mut SMBSpac
 
 /// Mark the input collection of space structures as unused
 /// @param space The space to mark
-pub unsafe extern "C" fn s_refresh_mb_space(mut space: *mut SMBSpace) {
+pub unsafe extern "C-unwind" fn s_refresh_mb_space(mut space: *mut SMBSpace) {
     while !space.is_null() {
         (*space).space_used = 0;
         space = (*space).next;
@@ -118,7 +118,7 @@ pub unsafe extern "C" fn s_refresh_mb_space(mut space: *mut SMBSpace) {
 
 /// Free the space structure
 /// @param sp Linked list of structures to free
-pub unsafe extern "C" fn mb_space_free(mut space: *mut SMBSpace) {
+pub unsafe extern "C-unwind" fn mb_space_free(mut space: *mut SMBSpace) {
     let mut next_space: *mut SMBSpace;
 
     while !space.is_null() {
@@ -135,7 +135,7 @@ pub unsafe extern "C" fn mb_space_free(mut space: *mut SMBSpace) {
 /// @param pool The memory pool [in]
 /// @param num_alloc The number of structures to allocate [in]
 /// @return Pointer to the allocated memory, or NULL in case of error
-pub unsafe extern "C" fn s_get_mb_space(mut pool: *mut SMBSpace, num_alloc: i32) -> *mut SGreedyOffset {
+pub unsafe extern "C-unwind" fn s_get_mb_space(mut pool: *mut SMBSpace, num_alloc: i32) -> *mut SGreedyOffset {
     let out_ptr: *mut SGreedyOffset;
     if num_alloc < 0 {
         return null_mut();
@@ -178,7 +178,7 @@ pub const kInvalidOffset: i32 = -2;
 /// @param seq2_index The offset into the second sequence after the traceback
 /// operation has completed [out]
 /// @return The state for the next traceback operation
-pub unsafe extern "C" fn s_get_next_affine_tback_from_match(
+pub unsafe extern "C-unwind" fn s_get_next_affine_tback_from_match(
     last_seq2_off: *mut *mut SGreedyOffset,
     diag_lower: *mut i32,
     diag_upper: *mut i32,
@@ -234,7 +234,7 @@ pub unsafe extern "C" fn s_get_next_affine_tback_from_match(
 /// @param gap_extend (Modified) cost to extend a gap [in]
 /// @param IorD The state of the traceback at present [in]
 /// @return The state for the next traceback operation
-pub unsafe extern "C" fn s_get_next_affine_tback_from_indel(
+pub unsafe extern "C-unwind" fn s_get_next_affine_tback_from_indel(
     last_seq2_off: *mut *mut SGreedyOffset,
     diag_lower: *mut i32,
     diag_upper: *mut i32,
@@ -308,7 +308,7 @@ pub unsafe extern "C" fn s_get_next_affine_tback_from_indel(
 /// operation has completed [out]
 /// @return The diagonal resulting from the next traceback operation
 /// being applied
-pub unsafe extern "C" fn s_get_next_non_affine_tback(
+pub unsafe extern "C-unwind" fn s_get_next_non_affine_tback(
     last_seq2_off: *mut *mut i32,
     d: i32,
     diag: i32,
@@ -376,7 +376,7 @@ unsafe fn unpack_eight(seq: *const u8, pos: i32) -> u64 {
 ///            is uncompressed [in]
 /// @return Number of exact matches found before a mismatch was encountered
 #[inline]
-pub unsafe extern "C" fn s_find_first_mismatch(
+pub unsafe extern "C-unwind" fn s_find_first_mismatch(
     seq1: *const u8,
     seq2: *const u8,
     len1: i32,
@@ -523,7 +523,7 @@ pub unsafe extern "C" fn s_find_first_mismatch(
 /// @param seed Structure to remember longest run of exact matches [out]
 /// @return The minimum distance between the two sequences, i.e.
 ///          the number of mismatches plus gaps in the resulting alignment
-pub unsafe extern "C" fn blast_greedy_align(
+pub unsafe extern "C-unwind" fn blast_greedy_align(
     seq1: *const u8,
     len1: i32,
     seq2: *const u8,
@@ -898,7 +898,7 @@ pub unsafe extern "C" fn blast_greedy_align(
 /// @param fence_hit True is returned here if overrun is detected. [in]
 /// @param seed Structure to remember longest run of exact matches [out]
 /// @return The score of the alignment
-pub unsafe extern "C" fn blast_affine_greedy_align(
+pub unsafe extern "C-unwind" fn blast_affine_greedy_align(
     seq1: *const u8,
     len1: i32,
     seq2: *const u8,

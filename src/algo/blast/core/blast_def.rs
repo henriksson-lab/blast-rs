@@ -82,7 +82,7 @@ pub struct SSeqRange {
 /// @param b second range to compare [in]
 /// @return TRUE if they intersect, otherwise FALSE
 #[inline]
-pub unsafe extern "C" fn s_seq_range_intersects_with(a: *const SSeqRange, b: *const SSeqRange) -> Boolean {
+pub unsafe extern "C-unwind" fn s_seq_range_intersects_with(a: *const SSeqRange, b: *const SSeqRange) -> Boolean {
     if a.is_null() || b.is_null() {
         return FALSE;
     }
@@ -288,4 +288,4 @@ pub struct SBlastProgress {
 /// @note In order to avoid undue overhead, this function should not perform any
 /// time consuming operations and should always return (i.e.: it should never
 /// block)
-pub type TInterruptFnPtr = Option<unsafe extern "C" fn(*mut SBlastProgress) -> Boolean>;
+pub type TInterruptFnPtr = Option<unsafe extern "C-unwind" fn(*mut SBlastProgress) -> Boolean>;

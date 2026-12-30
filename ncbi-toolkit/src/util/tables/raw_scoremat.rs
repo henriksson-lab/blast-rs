@@ -56,7 +56,7 @@ pub static kNCBIstdaa: [c_char; 29] = [45, 65, 66, 67, 68, 69, 70, 71, 72, 73, 7
 ///   (The standard built-in matrices don't cover O or U.)
 /// @return
 ///   The corresponding index into sm, or -1 if it doesn't cover AA.
-pub unsafe extern "C" fn ncbism_get_index(sm: *const SNCBIPackedScoreMatrix, mut aa: i32) -> i32 {
+pub unsafe extern "C-unwind" fn ncbism_get_index(sm: *const SNCBIPackedScoreMatrix, mut aa: i32) -> i32 {
     let p: *const c_char;
 
     /* Translate to NCBIeaa */
@@ -82,7 +82,7 @@ pub unsafe extern "C" fn ncbism_get_index(sm: *const SNCBIPackedScoreMatrix, mut
 /// @return
 ///   The corresponding score (or the matrix's default if it doesn't cover
 ///   both residues).
-pub unsafe extern "C" fn ncbism_get_score(
+pub unsafe extern "C-unwind" fn ncbism_get_score(
     sm: *const SNCBIPackedScoreMatrix,
     aa1: i32,
     aa2: i32,
@@ -107,7 +107,7 @@ pub unsafe extern "C" fn ncbism_get_score(
 ///   Packed score matrix to expand.
 /// @param fsm
 ///   Storage for the resulting full score matrix.
-pub unsafe extern "C" fn ncbism_unpack(psm: *const SNCBIPackedScoreMatrix, fsm: *mut SNCBIFullScoreMatrix) {
+pub unsafe extern "C-unwind" fn ncbism_unpack(psm: *const SNCBIPackedScoreMatrix, fsm: *mut SNCBIFullScoreMatrix) {
     let sym: *const c_char;
     let dim: i32;
     let mut i: i32;
@@ -176,7 +176,7 @@ pub unsafe extern "C" fn ncbism_unpack(psm: *const SNCBIPackedScoreMatrix, fsm: 
     }
 }
 
-pub unsafe extern "C" fn s_ncbism_starts_with(mut str: *const c_char, mut pfx: *const c_char) -> i32 {
+pub unsafe extern "C-unwind" fn s_ncbism_starts_with(mut str: *const c_char, mut pfx: *const c_char) -> i32 {
     while *pfx != 0 {
         if tolower(*str as u8 as i32) != *pfx as i32 {
             return 0;
@@ -187,7 +187,7 @@ pub unsafe extern "C" fn s_ncbism_starts_with(mut str: *const c_char, mut pfx: *
     1
 }
 
-pub unsafe extern "C" fn ncbism_get_standard_matrix(name: *const c_char) -> *const SNCBIPackedScoreMatrix {
+pub unsafe extern "C-unwind" fn ncbism_get_standard_matrix(name: *const c_char) -> *const SNCBIPackedScoreMatrix {
     'sw1: {
         /* C cases fall through: enter at `case` and run on until a break */
         let case: i32 = match *name.add(0) as u8 {

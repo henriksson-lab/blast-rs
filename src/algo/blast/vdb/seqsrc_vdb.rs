@@ -18,38 +18,38 @@ fn s_overflow4(retval: u64) -> i32 {
 }
 
 /// Retrieves the number of sequences.
-unsafe extern "C" fn s_vdbsrc_get_num_seqs(vdb_data_handle: *mut c_void, _dummy: *mut c_void) -> i32 {
+unsafe extern "C-unwind" fn s_vdbsrc_get_num_seqs(vdb_data_handle: *mut c_void, _dummy: *mut c_void) -> i32 {
     let vdb_data = vdb_data_handle.cast::<TVDBData>();
     s_overflow4(if (*vdb_data).isInitialized != FALSE { (*vdb_data).numSeqs } else { 0 })
 }
 
 /// Retrieves the length of the longest sequence.
-unsafe extern "C" fn s_vdbsrc_get_max_length(vdb_data_handle: *mut c_void, _dummy: *mut c_void) -> i32 {
+unsafe extern "C-unwind" fn s_vdbsrc_get_max_length(vdb_data_handle: *mut c_void, _dummy: *mut c_void) -> i32 {
     let vdb_data = vdb_data_handle.cast::<TVDBData>();
     s_overflow4(if (*vdb_data).isInitialized != FALSE { vdbsrc_get_max_seq_len(vdb_data) } else { 0 })
 }
 
 /// Retrieves the average length of the sequences.
-unsafe extern "C" fn s_vdbsrc_get_avg_length(vdb_data_handle: *mut c_void, _dummy: *mut c_void) -> i32 {
+unsafe extern "C-unwind" fn s_vdbsrc_get_avg_length(vdb_data_handle: *mut c_void, _dummy: *mut c_void) -> i32 {
     let vdb_data = vdb_data_handle.cast::<TVDBData>();
     s_overflow4(if (*vdb_data).isInitialized != FALSE { vdbsrc_get_avg_seq_len(vdb_data) } else { 0 })
 }
 
 /// Retrieves the total length of the sequences.
-unsafe extern "C" fn s_vdbsrc_get_tot_len(vdb_data_handle: *mut c_void, _dummy: *mut c_void) -> i64 {
+unsafe extern "C-unwind" fn s_vdbsrc_get_tot_len(vdb_data_handle: *mut c_void, _dummy: *mut c_void) -> i64 {
     let vdb_data = vdb_data_handle.cast::<TVDBData>();
     let retval = if (*vdb_data).isInitialized != FALSE { vdbsrc_get_tot_seq_len(vdb_data) } else { 0 };
     if retval > i64::MAX as u64 { VDBSRC_OVERFLOW_RV as i64 } else { retval as i64 }
 }
 
 /// Retrieves the names of the runs.
-unsafe extern "C" fn s_vdbsrc_get_name(vdb_data_handle: *mut c_void, _dummy: *mut c_void) -> *const c_char {
+unsafe extern "C-unwind" fn s_vdbsrc_get_name(vdb_data_handle: *mut c_void, _dummy: *mut c_void) -> *const c_char {
     let vdb_data = vdb_data_handle.cast::<TVDBData>();
     if (*vdb_data).isInitialized != FALSE { (*vdb_data).names } else { c"".as_ptr() }
 }
 
 /// Retrieves the sequence with the OID and in the encoding of `args`.
-unsafe extern "C" fn s_vdbsrc_get_sequence(vdb_data_handle: *mut c_void, args: *mut BlastSeqSrcGetSeqArg) -> i16 {
+unsafe extern "C-unwind" fn s_vdbsrc_get_sequence(vdb_data_handle: *mut c_void, args: *mut BlastSeqSrcGetSeqArg) -> i16 {
     let error = BLAST_SEQSRC_ERROR as i16;
     let vdb_data = vdb_data_handle.cast::<TVDBData>();
     if vdb_data_handle.is_null() || args.is_null() {
@@ -115,7 +115,7 @@ unsafe extern "C" fn s_vdbsrc_get_sequence(vdb_data_handle: *mut c_void, args: *
 }
 
 /// Retrieves the length of the sequence with the given OID.
-unsafe extern "C" fn s_vdbsrc_get_seq_len(vdb_data_handle: *mut c_void, oid: *mut c_void) -> i32 {
+unsafe extern "C-unwind" fn s_vdbsrc_get_seq_len(vdb_data_handle: *mut c_void, oid: *mut c_void) -> i32 {
     if vdb_data_handle.is_null() || oid.is_null() {
         return 0;
     }
@@ -123,7 +123,7 @@ unsafe extern "C" fn s_vdbsrc_get_seq_len(vdb_data_handle: *mut c_void, oid: *mu
 }
 
 /// Deallocates the sequence buffer.
-unsafe extern "C" fn s_vdbsrc_release_sequence(vdb_data_handle: *mut c_void, args: *mut BlastSeqSrcGetSeqArg) {
+unsafe extern "C-unwind" fn s_vdbsrc_release_sequence(vdb_data_handle: *mut c_void, args: *mut BlastSeqSrcGetSeqArg) {
     let vdb_data = vdb_data_handle.cast::<TVDBData>();
     let seq = (*args).seq;
     if (*seq).sequence_start_allocated != FALSE {
@@ -142,7 +142,7 @@ unsafe extern "C" fn s_vdbsrc_release_sequence(vdb_data_handle: *mut c_void, arg
 }
 
 /// Gets the next sequence for the iterator, whose data the 2na reader then has.
-unsafe extern "C" fn s_vdbsrc_iterator_next(vdb_data_handle: *mut c_void, itr: *mut BlastSeqSrcIterator) -> i32 {
+unsafe extern "C-unwind" fn s_vdbsrc_iterator_next(vdb_data_handle: *mut c_void, itr: *mut BlastSeqSrcIterator) -> i32 {
     let vdb_data = vdb_data_handle.cast::<TVDBData>();
     if vdb_data_handle.is_null() || itr.is_null() || (*vdb_data).isInitialized == FALSE {
         return BLAST_SEQSRC_ERROR;
@@ -172,25 +172,25 @@ unsafe extern "C" fn s_vdbsrc_iterator_next(vdb_data_handle: *mut c_void, itr: *
 }
 
 /// Resets the internal chunk bookmark iterator: nothing to do.
-unsafe extern "C" fn s_vdbsrc_reset_chunk_iterator(_vdb_data_handle: *mut c_void) {}
+unsafe extern "C-unwind" fn s_vdbsrc_reset_chunk_iterator(_vdb_data_handle: *mut c_void) {}
 
 /// Number of sequences for statistics: not known
-unsafe extern "C" fn s_vdbsrc_get_num_seqs_stats(_vdb_data_handle: *mut c_void, _dummy: *mut c_void) -> i32 {
+unsafe extern "C-unwind" fn s_vdbsrc_get_num_seqs_stats(_vdb_data_handle: *mut c_void, _dummy: *mut c_void) -> i32 {
     0
 }
 
 /// Total length for statistics: not known
-unsafe extern "C" fn s_vdbsrc_get_tot_len_stats(_vdb_data_handle: *mut c_void, _dummy: *mut c_void) -> i64 {
+unsafe extern "C-unwind" fn s_vdbsrc_get_tot_len_stats(_vdb_data_handle: *mut c_void, _dummy: *mut c_void) -> i64 {
     0
 }
 
 /// Whether the sequences are proteins
-unsafe extern "C" fn s_vdbsrc_get_is_prot(vdb_data_handle: *mut c_void, _dummy: *mut c_void) -> Boolean {
+unsafe extern "C-unwind" fn s_vdbsrc_get_is_prot(vdb_data_handle: *mut c_void, _dummy: *mut c_void) -> Boolean {
     vdbsrc_get_is_protein(vdb_data_handle.cast()) as Boolean
 }
 
 /// Copies the data of the source, for another thread.
-unsafe extern "C" fn s_vdbsrc_src_copy(seq_src: *mut BlastSeqSrc) -> *mut BlastSeqSrc {
+unsafe extern "C-unwind" fn s_vdbsrc_src_copy(seq_src: *mut BlastSeqSrc) -> *mut BlastSeqSrc {
     if seq_src.is_null() {
         return null_mut();
     }
@@ -203,7 +203,7 @@ unsafe extern "C" fn s_vdbsrc_src_copy(seq_src: *mut BlastSeqSrc) -> *mut BlastS
 }
 
 /// Frees the data of the source.
-unsafe extern "C" fn s_vdbsrc_src_free(seq_src: *mut BlastSeqSrc) -> *mut BlastSeqSrc {
+unsafe extern "C-unwind" fn s_vdbsrc_src_free(seq_src: *mut BlastSeqSrc) -> *mut BlastSeqSrc {
     if !seq_src.is_null() {
         vdbsrc_free_data(_blast_seq_src_impl_get_data_structure(seq_src).cast());
     }
@@ -211,12 +211,12 @@ unsafe extern "C" fn s_vdbsrc_src_free(seq_src: *mut BlastSeqSrc) -> *mut BlastS
 }
 
 /// Whether parts of sequences can be read: only for reference sequences
-unsafe extern "C" fn s_vdbsrc_get_supports_partial_fetching(vdb_data_handle: *mut c_void, _dummy: *mut c_void) -> Boolean {
+unsafe extern "C-unwind" fn s_vdbsrc_get_supports_partial_fetching(vdb_data_handle: *mut c_void, _dummy: *mut c_void) -> Boolean {
     !(*vdb_data_handle.cast::<TVDBData>()).refSet.is_null() as Boolean
 }
 
 /// Sets the parts to read of a sequence.
-unsafe extern "C" fn s_vdbsrc_set_seq_range(vdb_data_handle: *mut c_void, args: *mut BlastSeqSrcSetRangesArg) {
+unsafe extern "C-unwind" fn s_vdbsrc_set_seq_range(vdb_data_handle: *mut c_void, args: *mut BlastSeqSrcSetRangesArg) {
     let vdb_data = vdb_data_handle.cast::<TVDBData>();
     if args.is_null() {
         return;
@@ -252,7 +252,7 @@ unsafe fn s_init_vdb_blast_seq_src_fields(seq_src: *mut BlastSeqSrc, vdb_data: *
 }
 
 /// Constructor of the source; `args` is a `TVDBNewArgs`.
-unsafe extern "C" fn s_vdbsrc_src_new(seq_src: *mut BlastSeqSrc, args: *mut c_void) -> *mut BlastSeqSrc {
+unsafe extern "C-unwind" fn s_vdbsrc_src_new(seq_src: *mut BlastSeqSrc, args: *mut c_void) -> *mut BlastSeqSrc {
     let vdb_args = args.cast::<TVDBNewArgs>();
     let mut vdb_err_msg = kEmptyErrorMsg;
     let vdb_data = vdbsrc_new_data(&mut vdb_err_msg);

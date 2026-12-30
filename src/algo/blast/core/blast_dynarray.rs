@@ -71,7 +71,7 @@ pub const kResizeFactor: usize = 2;
 /// @param arr data structure to free [in]
 /// @return NULL
 
-pub unsafe extern "C" fn dynamic_uint4_array_free(mut arr: *mut SDynamicUint4Array) -> *mut SDynamicUint4Array {
+pub unsafe extern "C-unwind" fn dynamic_uint4_array_free(mut arr: *mut SDynamicUint4Array) -> *mut SDynamicUint4Array {
     if arr.is_null() {
         return null_mut();
     }
@@ -85,7 +85,7 @@ pub unsafe extern "C" fn dynamic_uint4_array_free(mut arr: *mut SDynamicUint4Arr
 /// Allocate a dynamic array of Uint4 with the initial size of
 /// INIT_NUM_ELEMENTS
 /// @return NULL if out of memory otherwise, newly allocated structure
-pub unsafe extern "C" fn dynamic_uint4_array_new() -> *mut SDynamicUint4Array {
+pub unsafe extern "C-unwind" fn dynamic_uint4_array_new() -> *mut SDynamicUint4Array {
     dynamic_uint4_array_new_ex(INIT_NUM_ELEMENTS as u32)
 }
 
@@ -93,7 +93,7 @@ pub unsafe extern "C" fn dynamic_uint4_array_new() -> *mut SDynamicUint4Array {
 /// argument to the function
 /// @param init_num_elements Number of elements initially allocated [in]
 /// @return NULL if out of memory otherwise, newly allocated structure
-pub unsafe extern "C" fn dynamic_uint4_array_new_ex(init_num_elements: u32) -> *mut SDynamicUint4Array {
+pub unsafe extern "C-unwind" fn dynamic_uint4_array_new_ex(init_num_elements: u32) -> *mut SDynamicUint4Array {
     let retval: *mut SDynamicUint4Array =
         calloc(1, size_of::<SDynamicUint4Array>()).cast();
     if retval.is_null() {
@@ -111,7 +111,7 @@ pub unsafe extern "C" fn dynamic_uint4_array_new_ex(init_num_elements: u32) -> *
 /// Grow a dynamic array of Uint4 elements
 /// @param arr Structure of array data [in][out]
 /// @return zero on success
-pub unsafe extern "C" fn s_dynamic_uint4_array_realloc_if_necessary(arr: *mut SDynamicUint4Array) -> i16 {
+pub unsafe extern "C-unwind" fn s_dynamic_uint4_array_realloc_if_necessary(arr: *mut SDynamicUint4Array) -> i16 {
     debug_assert!(!arr.is_null());
 
     if (*arr).num_used + 1 > (*arr).num_allocated {
@@ -132,7 +132,7 @@ pub unsafe extern "C" fn s_dynamic_uint4_array_realloc_if_necessary(arr: *mut SD
 /// @param element element to add [in]
 /// @return 0 on success or BLASTERR_MEMORY if memory reallocation was needed
 /// and this failed
-pub unsafe extern "C" fn dynamic_uint4_array_append(arr: *mut SDynamicUint4Array, element: u32) -> i16 {
+pub unsafe extern "C-unwind" fn dynamic_uint4_array_append(arr: *mut SDynamicUint4Array, element: u32) -> i16 {
     let mut retval: i16 = 0;
     debug_assert!(!arr.is_null());
 
@@ -148,7 +148,7 @@ pub unsafe extern "C" fn dynamic_uint4_array_append(arr: *mut SDynamicUint4Array
 /// Make a deep copy of the src dynamic array
 /// @param src data structure to duplicate [in]
 /// @return newly allocated data structure or NULL if out of memory
-pub unsafe extern "C" fn dynamic_uint4_array_dup(src: *const SDynamicUint4Array) -> *mut SDynamicUint4Array {
+pub unsafe extern "C-unwind" fn dynamic_uint4_array_dup(src: *const SDynamicUint4Array) -> *mut SDynamicUint4Array {
     let mut retval: *mut SDynamicUint4Array = null_mut();
 
     if src.is_null() {
@@ -167,7 +167,7 @@ pub unsafe extern "C" fn dynamic_uint4_array_dup(src: *const SDynamicUint4Array)
 /// memory might be allocated if necessary [in|out]
 /// @param src data structure to copy from [in]
 /// @return newly allocated data structure or NULL if out of memory
-pub unsafe extern "C" fn dynamic_uint4_array_copy(dest: *mut SDynamicUint4Array, src: *const SDynamicUint4Array) -> i32 {
+pub unsafe extern "C-unwind" fn dynamic_uint4_array_copy(dest: *mut SDynamicUint4Array, src: *const SDynamicUint4Array) -> i32 {
     let mut i: u32 = 0; /* index into arrays */
 
     if (*dest).num_allocated < (*src).num_allocated {
@@ -193,7 +193,7 @@ pub unsafe extern "C" fn dynamic_uint4_array_copy(dest: *mut SDynamicUint4Array,
 /// @param a dynamic array to compare [in]
 /// @param b dynamic array to compare [in]
 /// @return TRUE if equal, FALSE otherwise
-pub unsafe extern "C" fn dynamic_uint4_array_are_equal(a: *const SDynamicUint4Array, b: *const SDynamicUint4Array) -> Boolean {
+pub unsafe extern "C-unwind" fn dynamic_uint4_array_are_equal(a: *const SDynamicUint4Array, b: *const SDynamicUint4Array) -> Boolean {
     let mut i: u32 = 0; /* index into arrays */
 
     if (*a).num_used != (*b).num_used {
@@ -213,7 +213,7 @@ pub unsafe extern "C" fn dynamic_uint4_array_are_equal(a: *const SDynamicUint4Ar
 /// Deallocates a dynamic array structure
 /// @param arr data structure to free [in]
 /// @return NULL
-pub unsafe extern "C" fn dynamic_int4_array_free(mut arr: *mut SDynamicInt4Array) -> *mut SDynamicInt4Array {
+pub unsafe extern "C-unwind" fn dynamic_int4_array_free(mut arr: *mut SDynamicInt4Array) -> *mut SDynamicInt4Array {
     if arr.is_null() {
         return null_mut();
     }
@@ -227,7 +227,7 @@ pub unsafe extern "C" fn dynamic_int4_array_free(mut arr: *mut SDynamicInt4Array
 /// Allocate a dynamic array of Int4 with the initial size of
 /// INIT_NUM_ELEMENTS
 /// @return NULL if out of memory otherwise, newly allocated structure
-pub unsafe extern "C" fn dynamic_int4_array_new() -> *mut SDynamicInt4Array {
+pub unsafe extern "C-unwind" fn dynamic_int4_array_new() -> *mut SDynamicInt4Array {
     let retval: *mut SDynamicInt4Array =
         calloc(1, size_of::<SDynamicInt4Array>()).cast();
     if retval.is_null() {
@@ -245,7 +245,7 @@ pub unsafe extern "C" fn dynamic_int4_array_new() -> *mut SDynamicInt4Array {
 /// Grow a dynamic array of Int4 elements
 /// @param arr Structure of array data [in][out]
 /// @return zero on success
-pub unsafe extern "C" fn s_dynamic_int4_array_realloc_if_necessary(arr: *mut SDynamicInt4Array) -> i16 {
+pub unsafe extern "C-unwind" fn s_dynamic_int4_array_realloc_if_necessary(arr: *mut SDynamicInt4Array) -> i16 {
     debug_assert!(!arr.is_null());
 
     if (*arr).num_used + 1 > (*arr).num_allocated {
@@ -266,7 +266,7 @@ pub unsafe extern "C" fn s_dynamic_int4_array_realloc_if_necessary(arr: *mut SDy
 /// @param element element to add [in]
 /// @return 0 on success or BLASTERR_MEMORY if memory reallocation was needed
 /// and this failed
-pub unsafe extern "C" fn dynamic_int4_array_append(arr: *mut SDynamicInt4Array, element: i32) -> i16 {
+pub unsafe extern "C-unwind" fn dynamic_int4_array_append(arr: *mut SDynamicInt4Array, element: i32) -> i16 {
     let mut retval: i16 = 0;
     debug_assert!(!arr.is_null());
 
@@ -282,7 +282,7 @@ pub unsafe extern "C" fn dynamic_int4_array_append(arr: *mut SDynamicInt4Array, 
 /// Deallocates a dynamic array structure
 /// @param arr data structure to free [in]
 /// @return NULL
-pub unsafe extern "C" fn dynamic_s_gen_code_node_array_free(mut arr: *mut SDynamicSGenCodeNodeArray) -> *mut SDynamicSGenCodeNodeArray {
+pub unsafe extern "C-unwind" fn dynamic_s_gen_code_node_array_free(mut arr: *mut SDynamicSGenCodeNodeArray) -> *mut SDynamicSGenCodeNodeArray {
     if arr.is_null() {
         return null_mut();
     }
@@ -301,7 +301,7 @@ pub unsafe extern "C" fn dynamic_s_gen_code_node_array_free(mut arr: *mut SDynam
 /// Allocate a dynamic array of SGenCodeNode with the initial size of
 /// INIT_NUM_ELEMENTS
 /// @return NULL if out of memory otherwise, newly allocated structure
-pub unsafe extern "C" fn dynamic_s_gen_code_node_array_new() -> *mut SDynamicSGenCodeNodeArray {
+pub unsafe extern "C-unwind" fn dynamic_s_gen_code_node_array_new() -> *mut SDynamicSGenCodeNodeArray {
     let retval: *mut SDynamicSGenCodeNodeArray =
         calloc(1, size_of::<SDynamicSGenCodeNodeArray>()).cast();
     if retval.is_null() {
@@ -319,7 +319,7 @@ pub unsafe extern "C" fn dynamic_s_gen_code_node_array_new() -> *mut SDynamicSGe
 /// Grow a dynamic array of SGenCodeNode elements
 /// @param arr Structure of array data [in][out]
 /// @return zero on success
-pub unsafe extern "C" fn s_dynamic_s_gen_code_node_array_realloc_if_necessary(arr: *mut SDynamicSGenCodeNodeArray) -> i16 {
+pub unsafe extern "C-unwind" fn s_dynamic_s_gen_code_node_array_realloc_if_necessary(arr: *mut SDynamicSGenCodeNodeArray) -> i16 {
     debug_assert!(!arr.is_null());
 
     if (*arr).num_used + 1 > (*arr).num_allocated {
@@ -337,7 +337,7 @@ pub unsafe extern "C" fn s_dynamic_s_gen_code_node_array_realloc_if_necessary(ar
 
 /// Determine if the array is sorted
 /// @param arr array to examine [in]
-pub unsafe extern "C" fn s_dynamic_s_gen_code_node_array_is_sorted(arr: *const SDynamicSGenCodeNodeArray) -> Boolean {
+pub unsafe extern "C-unwind" fn s_dynamic_s_gen_code_node_array_is_sorted(arr: *const SDynamicSGenCodeNodeArray) -> Boolean {
     let mut index: i32;
 
     if arr.is_null() || (*arr).num_used <= 1 {
@@ -367,7 +367,7 @@ pub unsafe extern "C" fn s_s_gen_code_node_compare(a: *const c_void, b: *const c
 /// @note this function should be called prior to invoking
 /// DynamicSGenCodeNodeArray_Find
 /// @param arr data structure to manipulate [in]
-pub unsafe extern "C" fn s_dynamic_s_gen_code_node_array_sort(arr: *mut SDynamicSGenCodeNodeArray) {
+pub unsafe extern "C-unwind" fn s_dynamic_s_gen_code_node_array_sort(arr: *mut SDynamicSGenCodeNodeArray) {
     if arr.is_null() || (*arr).num_used <= 1 {
         return;
     }
@@ -385,7 +385,7 @@ pub unsafe extern "C" fn s_dynamic_s_gen_code_node_array_sort(arr: *mut SDynamic
 /// @return 0 on success or BLASTERR_MEMORY if memory reallocation was needed
 /// and this failed, or BLASTERR_INVALIDPARAM if the genetic string field of the
 /// element is NULL.
-pub unsafe extern "C" fn dynamic_s_gen_code_node_array_append(arr: *mut SDynamicSGenCodeNodeArray, element: SGenCodeNode) -> i16 {
+pub unsafe extern "C-unwind" fn dynamic_s_gen_code_node_array_append(arr: *mut SDynamicSGenCodeNodeArray, element: SGenCodeNode) -> i16 {
     let mut retval: i16 = 0;
     debug_assert!(!arr.is_null());
 
@@ -416,7 +416,7 @@ pub unsafe extern "C" fn dynamic_s_gen_code_node_array_append(arr: *mut SDynamic
 /// @param arr dynamic array to search [in]
 /// @param gen_code_id genetic code to find [in]
 /// @return index where the genetic code was found
-pub unsafe extern "C" fn s_dynamic_s_gen_code_node_array_bin_search(arr: *const SDynamicSGenCodeNodeArray, gen_code_id: u32) -> i32 {
+pub unsafe extern "C-unwind" fn s_dynamic_s_gen_code_node_array_bin_search(arr: *const SDynamicSGenCodeNodeArray, gen_code_id: u32) -> i32 {
     let mut m: i32 = 0;
     let mut b: i32 = 0;
     let mut e: i32 = 0;
@@ -441,7 +441,7 @@ pub unsafe extern "C" fn s_dynamic_s_gen_code_node_array_bin_search(arr: *const 
 /// @param arr dynamic array to search [in]
 /// @param gen_code_id genetic code id to search [in]
 /// @return genetic code string (owned by this structure) or NULL if not found
-pub unsafe extern "C" fn dynamic_s_gen_code_node_array_find(arr: *const SDynamicSGenCodeNodeArray, gen_code_id: u32) -> *mut u8 {
+pub unsafe extern "C-unwind" fn dynamic_s_gen_code_node_array_find(arr: *const SDynamicSGenCodeNodeArray, gen_code_id: u32) -> *mut u8 {
     let index: u32 = s_dynamic_s_gen_code_node_array_bin_search(arr, gen_code_id) as u32;
     if index < (*arr).num_used && (*(*arr).data.add(index as usize)).gc_id == gen_code_id {
         return (*(*arr).data.add(index as usize)).gc_str;

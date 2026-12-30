@@ -107,10 +107,11 @@ fn s_parse_chunk(dbs: &string) -> (string, bool) {
     }
 }
 
-/// Errors of the BLAST engine end the program
+/// Errors of the BLAST engine end the program, if it is one
 fn s_check_results(results: Result<CSearchResultSet, CException>) -> Result<CSearchResultSet, CException> {
     if let Err(e) = &results
         && e.is_a("CBlastException")
+        && ncbi_toolkit::corelib::ncbiexpt::is_program()
     {
         err_post(eDiag_Error, &STR!("BLAST engine error: ", e.what()));
         ncbi_toolkit::corelib::ncbistre::CNcbiOstream::cout().flush();

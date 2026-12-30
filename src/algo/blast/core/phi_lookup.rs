@@ -30,7 +30,7 @@ pub const kMaskAaAlphabetBits: i32 = (1 << BLASTAA_SIZE) - 1;
 ///              match [in]
 /// @param prefixPos Saved prefix position [out]
 /// @param suffixPos Saved suffix position [out]
-pub unsafe extern "C" fn s_find_prefix_and_suffix_pos(
+pub unsafe extern "C-unwind" fn s_find_prefix_and_suffix_pos(
     s: *mut i32,
     mask: i32,
     mask2: i32,
@@ -75,7 +75,7 @@ pub unsafe extern "C" fn s_find_prefix_and_suffix_pos(
 
 /// Initialize mask and other arrays for DNA patterns.
 /// @param pattern_blk The SPHIPatternSearchBlk structure to initialize [in][out]
-pub unsafe extern "C" fn s_init_dna_pattern(pattern_blk: *mut SPHIPatternSearchBlk) {
+pub unsafe extern "C-unwind" fn s_init_dna_pattern(pattern_blk: *mut SPHIPatternSearchBlk) {
     let mut mask1: i32; /*mask for one word in a set position*/
     let mut composite_mask: i32; /*superimposed mask1 in 4 adjacent positions*/
     let mut word_index: i32; /*index over words in pattern*/
@@ -127,7 +127,7 @@ pub unsafe extern "C" fn s_init_dna_pattern(pattern_blk: *mut SPHIPatternSearchB
 /// @param maxLength Limit on how long inputPattern can get [in]
 /// @return the length of the expanded pattern, or -1 if the pattern
 ///        is treated as very long
-pub unsafe extern "C" fn s_expand_pattern(
+pub unsafe extern "C-unwind" fn s_expand_pattern(
     input_pattern_masked: *mut i32,
     input_pattern: *mut u8,
     length: i32,
@@ -225,7 +225,7 @@ pub unsafe extern "C" fn s_expand_pattern(
 /// @param inputPattern Input pattern [in]
 /// @param length How many bytes to pack? [in]
 /// @return packed bit vector.
-pub unsafe extern "C" fn s_pack_pattern(input_pattern: *mut u8, length: i32) -> i32 {
+pub unsafe extern "C-unwind" fn s_pack_pattern(input_pattern: *mut u8, length: i32) -> i32 {
     let mut i: i32; /*loop index*/
     let mut return_value: i32 = 0; /*value to return*/
     i = 0;
@@ -245,7 +245,7 @@ pub unsafe extern "C" fn s_pack_pattern(input_pattern: *mut u8, length: i32) -> 
 /// @param inputPattern Input pattern [in]
 /// @param pattern_blk The structure containing pattern search
 ///                      information. [in] [out]
-pub unsafe extern "C" fn s_pack_long_pattern(
+pub unsafe extern "C-unwind" fn s_pack_long_pattern(
     num_places: i32,
     input_pattern: *mut u8,
     pattern_blk: *mut SPHIPatternSearchBlk,
@@ -296,7 +296,7 @@ pub unsafe extern "C" fn s_pack_long_pattern(
 
 /// Return the number of 1 bits in the base 2 representation of a number a.
 /// @param a Value to count bits in [in]
-pub unsafe extern "C" fn s_num_of_one(mut a: i32) -> i32 {
+pub unsafe extern "C-unwind" fn s_num_of_one(mut a: i32) -> i32 {
     let mut return_value: i32;
     return_value = 0;
     while a > 0 {
@@ -312,7 +312,7 @@ pub unsafe extern "C" fn s_num_of_one(mut a: i32) -> i32 {
 /// @param inputPatternMasked Array of pattern bit masks [in]
 /// @param numPlacesInPattern Number of bit masks for the pattern [in]
 /// @param pattern_blk Structure to do the setup for [in] [out]
-pub unsafe extern "C" fn s_pack_very_long_pattern(
+pub unsafe extern "C-unwind" fn s_pack_very_long_pattern(
     input_pattern_masked: *mut i32,
     num_places_in_pattern: i32,
     pattern_blk: *mut SPHIPatternSearchBlk,
@@ -392,7 +392,7 @@ pub unsafe extern "C" fn s_pack_very_long_pattern(
 }
 
 /// Allocates the SPHIPatternSearchBlk structure.
-pub unsafe extern "C" fn s_pattern_search_items_init() -> *mut SPHIPatternSearchBlk {
+pub unsafe extern "C-unwind" fn s_pattern_search_items_init() -> *mut SPHIPatternSearchBlk {
     let retval: *mut SPHIPatternSearchBlk = calloc(1, size_of::<SPHIPatternSearchBlk>()).cast();
     (*retval).one_word_items = calloc(1, size_of::<SShortPatternItems>()).cast();
     (*retval).multi_word_items = calloc(1, size_of::<SLongPatternItems>()).cast();
@@ -408,7 +408,7 @@ pub unsafe extern "C" fn s_pattern_search_items_init() -> *mut SPHIPatternSearch
 /// @param pattern_in The input patter [in]
 /// @param pattern_out The converted pattern [out]
 /// @param length Length of the pattern [in]
-pub unsafe extern "C" fn s_make_pattern_upper_case(
+pub unsafe extern "C-unwind" fn s_make_pattern_upper_case(
     pattern_in: *mut c_char,
     pattern_out: *mut c_char,
     length: i32,
@@ -439,7 +439,7 @@ pub unsafe extern "C" fn s_make_pattern_upper_case(
 /// @param pattern_blk The initialized structure [out]
 /// @param error_msg Error message, if any.
 /// @return 0 on success, -1 on failure.
-pub unsafe extern "C" fn sphi_pattern_search_blk_new(
+pub unsafe extern "C-unwind" fn sphi_pattern_search_blk_new(
     pattern_in: *mut c_char,
     is_dna: Boolean,
     sbp: *mut BlastScoreBlk,
@@ -832,7 +832,7 @@ pub unsafe extern "C" fn sphi_pattern_search_blk_new(
 /// Deallocate memory for the PHI BLAST lookup table.
 /// @param pattern_blk The structure to deallocate [in]
 /// @return NULL.
-pub unsafe extern "C" fn sphi_pattern_search_blk_free(
+pub unsafe extern "C-unwind" fn sphi_pattern_search_blk_free(
     mut lut: *mut SPHIPatternSearchBlk,
 ) -> *mut SPHIPatternSearchBlk {
     if lut.is_null() {
@@ -867,7 +867,7 @@ pub unsafe extern "C" fn sphi_pattern_search_blk_free(
 /// @param offset_pairs Starts and stops for pattern occurrences in subject [out]
 /// @param array_size Not used.
 /// @return Number of pattern occurrences found.
-pub unsafe extern "C" fn phi_blast_scan_subject(
+pub unsafe extern "C-unwind" fn phi_blast_scan_subject(
     lookup_wrap: *const LookupTableWrap,
     _query_blk: *const BLAST_SequenceBlk,
     subject_blk: *const BLAST_SequenceBlk,

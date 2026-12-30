@@ -1258,7 +1258,7 @@ impl CAlignFormatUtil {
     /// Initialize m_Reg field: `$FMTCFG` or `.ncbirc`, in the current directory or that of `$NCBI`
     pub fn init_config() -> Result<(), CException> {
         let l_dbg = std::env::var_os("GETURL_DEBUG").is_some();
-        let mut reg = m_Reg.write().unwrap();
+        let mut reg = m_Reg.write().unwrap_or_else(|e| e.into_inner());
         if reg.is_none() {
             let mut l_ncbi_env = get_env(b"NCBI");
             let l_fmtcfg_env = get_env(b"FMTCFG");
@@ -1284,7 +1284,7 @@ impl CAlignFormatUtil {
     }
 
     fn x_registry() -> Option<Arc<CNcbiRegistry>> {
-        m_Reg.read().unwrap().clone()
+        m_Reg.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Gets URL template string by indicated name: tries to read configuration file for custom templates first; an
@@ -1460,7 +1460,7 @@ impl CAlignFormatUtil {
 
     /// Replace the tag `<@protocol@>` by http: or https:
     pub fn map_protocol(url_link: &[u8]) -> Result<string, CException> {
-        if m_Protocol.read().unwrap().is_empty() {
+        if m_Protocol.read().unwrap_or_else(|e| e.into_inner()).is_empty() {
             if Self::x_registry().is_none() {
                 Self::init_config()?;
             }
@@ -1468,9 +1468,9 @@ impl CAlignFormatUtil {
                 Some(reg) if reg.has_entry(b"BLASTFMTUTIL", b"PROTOCOL") => reg.get(b"BLASTFMTUTIL", b"PROTOCOL"),
                 _ => b"https:".to_vec(),
             };
-            *m_Protocol.write().unwrap() = protocol;
+            *m_Protocol.write().unwrap_or_else(|e| e.into_inner()) = protocol;
         }
-        let protocol = m_Protocol.read().unwrap().clone();
+        let protocol = m_Protocol.read().unwrap_or_else(|e| e.into_inner()).clone();
         Ok(Self::map_template(url_link, "protocol", protocol))
     }
 

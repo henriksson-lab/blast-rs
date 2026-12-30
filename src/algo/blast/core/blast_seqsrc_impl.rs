@@ -19,7 +19,7 @@ use crate::algo::blast::core::ncbi_std::Boolean;
 /// function should initialize all the function pointers and appropriate data
 /// fields for the BlastSeqSrc using the _BlastSeqSrcImpl_* functions
 /// defined by the macros at the end of this file.
-pub type BlastSeqSrcConstructor = Option<unsafe extern "C" fn(*mut BlastSeqSrc, *mut c_void) -> *mut BlastSeqSrc>;
+pub type BlastSeqSrcConstructor = Option<unsafe extern "C-unwind" fn(*mut BlastSeqSrc, *mut c_void) -> *mut BlastSeqSrc>;
 
 /// Complete type definition of the structure used to create a new
 /// BlastSeqSrc
@@ -37,44 +37,44 @@ pub struct BlastSeqSrcNewInfo {
 /// returns NULL. This function's implementation should free resources allocated
 /// in the BlastSeqSrcConstructor, the BlastSeqSrc structure itself is free'd by
 /// BlastSeqSrcFree
-pub type BlastSeqSrcDestructor = Option<unsafe extern "C" fn(*mut BlastSeqSrc) -> *mut BlastSeqSrc>;
+pub type BlastSeqSrcDestructor = Option<unsafe extern "C-unwind" fn(*mut BlastSeqSrc) -> *mut BlastSeqSrc>;
 
 /// Function pointer typedef to modify the contents of a BlastSeqSrc
 /// structure, copied by BlastSeqSrcCopy, to achieve multi-thread safety.
 /// Argument is a pointer to the BlastSeqSrc structure to be modified.
 /// Returns the same structure, with modified contents.
-pub type BlastSeqSrcCopier = Option<unsafe extern "C" fn(*mut BlastSeqSrc) -> *mut BlastSeqSrc>;
+pub type BlastSeqSrcCopier = Option<unsafe extern "C-unwind" fn(*mut BlastSeqSrc) -> *mut BlastSeqSrc>;
 
 /// Function pointer typedef to set a 4-byte integer.
-pub type SetInt4FnPtr = Option<unsafe extern "C" fn(*mut c_void, i32)>;
+pub type SetInt4FnPtr = Option<unsafe extern "C-unwind" fn(*mut c_void, i32)>;
 
 /// Function pointer typedef to return a 4-byte integer.
-pub type GetInt4FnPtr = Option<unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32>;
+pub type GetInt4FnPtr = Option<unsafe extern "C-unwind" fn(*mut c_void, *mut c_void) -> i32>;
 
 /// Function pointer typedef to return a 8-byte integer.
-pub type GetInt8FnPtr = Option<unsafe extern "C" fn(*mut c_void, *mut c_void) -> i64>;
+pub type GetInt8FnPtr = Option<unsafe extern "C-unwind" fn(*mut c_void, *mut c_void) -> i64>;
 
 /// Function pointer typedef to return a null terminated string, used to return
 /// the name of a BlastSeqSrc implementation (e.g.: BLAST database name).
-pub type GetStrFnPtr = Option<unsafe extern "C" fn(*mut c_void, *mut c_void) -> *const c_char>;
+pub type GetStrFnPtr = Option<unsafe extern "C-unwind" fn(*mut c_void, *mut c_void) -> *const c_char>;
 
 /// Function pointer typedef to return a boolean value, used to return whether
 /// a given BlastSeqSrc implementation contains protein or nucleotide sequences
 /// (e.g.: BlastSeqSrcGetIsProt).
-pub type GetBoolFnPtr = Option<unsafe extern "C" fn(*mut c_void, *mut c_void) -> Boolean>;
+pub type GetBoolFnPtr = Option<unsafe extern "C-unwind" fn(*mut c_void, *mut c_void) -> Boolean>;
 
 /// Function pointer typedef to set partial fetching range
-pub type SetSeqRangeFnPtr = Option<unsafe extern "C" fn(*mut c_void, *mut BlastSeqSrcSetRangesArg)>;
+pub type SetSeqRangeFnPtr = Option<unsafe extern "C-unwind" fn(*mut c_void, *mut BlastSeqSrcSetRangesArg)>;
 
 /// Function pointer typedef to retrieve sequences from data structure embedded
 /// in the BlastSeqSrc structure. Return value is one of the BLAST_SEQSRC_*
 /// defines @sa BlastSeqSrcGetSeqArg
-pub type GetSeqBlkFnPtr = Option<unsafe extern "C" fn(*mut c_void, *mut BlastSeqSrcGetSeqArg) -> i16>;
+pub type GetSeqBlkFnPtr = Option<unsafe extern "C-unwind" fn(*mut c_void, *mut BlastSeqSrcGetSeqArg) -> i16>;
 
 /// Function pointer typedef to release sequences obtained from the data
 /// structure embedded in the BlastSeqSrc structure.
 /// @sa BlastSeqSrcGetSeqArg
-pub type ReleaseSeqBlkFnPtr = Option<unsafe extern "C" fn(*mut c_void, *mut BlastSeqSrcGetSeqArg)>;
+pub type ReleaseSeqBlkFnPtr = Option<unsafe extern "C-unwind" fn(*mut c_void, *mut BlastSeqSrcGetSeqArg)>;
 
 /// Defines the type of data contained in the BlastSeqSrcIterator structure
 pub type BlastSeqSrcItrType = u32;
@@ -109,7 +109,7 @@ pub struct BlastSeqSrcIterator {
 /// BlastSeqSrcGetSeqArg structure to indicate an index into the BlastSeqSrc
 /// from which the next sequence should be retrieved using
 /// BlastSeqSrcGetSequence
-pub type AdvanceIteratorFnPtr = Option<unsafe extern "C" fn(*mut c_void, *mut BlastSeqSrcIterator) -> i32>;
+pub type AdvanceIteratorFnPtr = Option<unsafe extern "C-unwind" fn(*mut c_void, *mut BlastSeqSrcIterator) -> i32>;
 
 /// Function pointer typedef to obtain the next chunk of ordinal ids for the
 /// BLAST engine to search. By calling this function with a give chunk size
@@ -119,9 +119,9 @@ pub type AdvanceIteratorFnPtr = Option<unsafe extern "C" fn(*mut c_void, *mut Bl
 /// the BlastSeqSrc needs to provide this if this does not help in satisfying
 /// the MT-safe iteration requirement of the BlastSeqSrc interface.
 /// Return value is one of the BLAST_SEQSRC_* defines
-pub type GetNextChunkFnPtr = Option<unsafe extern "C" fn(*mut c_void, *mut BlastSeqSrcIterator) -> i16>;
+pub type GetNextChunkFnPtr = Option<unsafe extern "C-unwind" fn(*mut c_void, *mut BlastSeqSrcIterator) -> i16>;
 
 /// Function pointer typedef to reset the internal "bookmark" of the last chunk
 /// provided for iteration by the data structure embedded in the BlastSeqSrc
 /// structure.
-pub type ResetChunkIteratorFnPtr = Option<unsafe extern "C" fn(*mut c_void)>;
+pub type ResetChunkIteratorFnPtr = Option<unsafe extern "C-unwind" fn(*mut c_void)>;

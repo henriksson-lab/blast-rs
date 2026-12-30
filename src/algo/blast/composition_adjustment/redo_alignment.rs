@@ -149,7 +149,7 @@ pub struct BlastCompo_QueryInfo {
 /// @param max_score        the largest score in the probs array
 /// @param lambda0          an initial guess for Lambda
 /// @return Lambda
-pub type calc_lambda_type = Option<unsafe extern "C" fn(*mut f64, i32, i32, f64) -> f64>;
+pub type calc_lambda_type = Option<unsafe extern "C-unwind" fn(*mut f64, i32, i32, f64) -> f64>;
 
 /// Function type: Get a range of data for a sequence.
 ///
@@ -166,7 +166,7 @@ pub type calc_lambda_type = Option<unsafe extern "C" fn(*mut f64, i32, i32, f64)
 ///                        pieces may be near identical
 /// @param subject_maybe_biased If false, subject is not biased, otherwise it is
 ///                             unknown [in|out]
-pub type get_range_type = Option<unsafe extern "C" fn(*const BlastCompo_MatchingSequence, *const BlastCompo_SequenceRange, *mut BlastCompo_SequenceData, *const BlastCompo_SequenceData, *const BlastCompo_SequenceRange, *mut BlastCompo_SequenceData, *const u64, *const BlastCompo_Alignment, Boolean, ECompoAdjustModes, Boolean, *mut Boolean) -> i32>;
+pub type get_range_type = Option<unsafe extern "C-unwind" fn(*const BlastCompo_MatchingSequence, *const BlastCompo_SequenceRange, *mut BlastCompo_SequenceData, *const BlastCompo_SequenceData, *const BlastCompo_SequenceRange, *mut BlastCompo_SequenceData, *const u64, *const BlastCompo_Alignment, Boolean, ECompoAdjustModes, Boolean, *mut Boolean) -> i32>;
 
 /// Function type: Calculate the traceback for one alignment by
 /// performing an x-drop alignment in both directions
@@ -185,7 +185,7 @@ pub type get_range_type = Option<unsafe extern "C" fn(*const BlastCompo_Matching
 /// @param full_subject_length   length of the full subject sequence
 /// @param gapping_params        parameters used to compute gapped
 ///                              alignments
-pub type redo_one_alignment_type = Option<unsafe extern "C" fn(*mut BlastCompo_Alignment, EMatrixAdjustRule, *mut BlastCompo_SequenceData, *mut BlastCompo_SequenceRange, i32, *mut BlastCompo_SequenceData, *mut BlastCompo_SequenceRange, i32, *mut BlastCompo_GappingParams) -> *mut BlastCompo_Alignment>;
+pub type redo_one_alignment_type = Option<unsafe extern "C-unwind" fn(*mut BlastCompo_Alignment, EMatrixAdjustRule, *mut BlastCompo_SequenceData, *mut BlastCompo_SequenceRange, i32, *mut BlastCompo_SequenceData, *mut BlastCompo_SequenceRange, i32, *mut BlastCompo_GappingParams) -> *mut BlastCompo_Alignment>;
 
 /// Function type: Calculate the traceback for one alignment by
 /// performing an x-drop alignment in the forward direction, possibly
@@ -218,12 +218,12 @@ pub type redo_one_alignment_type = Option<unsafe extern "C" fn(*mut BlastCompo_A
 ///                              alignments
 /// @param matrix_adjust_rule   rule used to compute the scoring matrix
 /// @return   0 on success, -1 for out-of-memory error
-pub type new_xdrop_align_type = Option<unsafe extern "C" fn(*mut *mut BlastCompo_Alignment, *mut i32, *mut i32, i32, i32, i32, *mut BlastCompo_SequenceData, *mut BlastCompo_SequenceRange, i32, *mut BlastCompo_SequenceData, *mut BlastCompo_SequenceRange, i32, *mut BlastCompo_GappingParams, EMatrixAdjustRule) -> i32>;
+pub type new_xdrop_align_type = Option<unsafe extern "C-unwind" fn(*mut *mut BlastCompo_Alignment, *mut i32, *mut i32, i32, i32, i32, *mut BlastCompo_SequenceData, *mut BlastCompo_SequenceRange, i32, *mut BlastCompo_SequenceData, *mut BlastCompo_SequenceRange, i32, *mut BlastCompo_GappingParams, EMatrixAdjustRule) -> i32>;
 
 /// Function type: free traceback data in a BlastCompo_Alignment.
 ///
 ///  @param traceback_data   data (of unknown type) to be freed
-pub type free_align_traceback_type = Option<unsafe extern "C" fn(*mut c_void)>;
+pub type free_align_traceback_type = Option<unsafe extern "C-unwind" fn(*mut c_void)>;
 
 /// Callbacks used by Blast_RedoOneMatch and
 /// Blast_RedoOneMatchSmithWaterman routines
@@ -326,7 +326,7 @@ pub struct s_WindowInfo {
 }
 
 /// Documented in redo_alignment.h.
-pub unsafe extern "C" fn blast_compo_alignment_new(
+pub unsafe extern "C-unwind" fn blast_compo_alignment_new(
     score: i32,
     matrix_adjust_rule: EMatrixAdjustRule,
     query_start: i32,
@@ -354,9 +354,9 @@ pub unsafe extern "C" fn blast_compo_alignment_new(
 }
 
 /// Documented in redo_alignment.h.
-pub unsafe extern "C" fn blast_compo_alignments_free(
+pub unsafe extern "C-unwind" fn blast_compo_alignments_free(
     palign: *mut *mut BlastCompo_Alignment,
-    free_context: Option<unsafe extern "C" fn(*mut c_void)>,
+    free_context: Option<unsafe extern "C-unwind" fn(*mut c_void)>,
 ) {
     /* represents the current
     alignment in loops */
@@ -376,7 +376,7 @@ pub unsafe extern "C" fn blast_compo_alignments_free(
 }
 
 /// Reverse a list of BlastCompo_Alignments.
-pub unsafe extern "C" fn s_alignments_rev(plist: *mut *mut BlastCompo_Alignment) {
+pub unsafe extern "C-unwind" fn s_alignments_rev(plist: *mut *mut BlastCompo_Alignment) {
     let mut list: *mut BlastCompo_Alignment; /* the forward list */
     let mut new_list: *mut BlastCompo_Alignment; /* the reversed list */
     list = *plist;
@@ -391,7 +391,7 @@ pub unsafe extern "C" fn s_alignments_rev(plist: *mut *mut BlastCompo_Alignment)
 }
 
 /// Compare two BlastCompo_Alignments.
-pub unsafe extern "C" fn s_alignment_cmp(
+pub unsafe extern "C-unwind" fn s_alignment_cmp(
     a: *const BlastCompo_Alignment,
     b: *const BlastCompo_Alignment,
 ) -> i32 {
@@ -421,7 +421,7 @@ pub unsafe extern "C" fn s_alignment_cmp(
 }
 
 /// Temporary function to determine whether alignments are sorted
-pub unsafe extern "C" fn s_alignments_are_sorted(alignments: *mut BlastCompo_Alignment) -> i32 {
+pub unsafe extern "C-unwind" fn s_alignments_are_sorted(alignments: *mut BlastCompo_Alignment) -> i32 {
     let mut align: *mut BlastCompo_Alignment;
     align = alignments;
     while !align.is_null() {
@@ -435,7 +435,7 @@ pub unsafe extern "C" fn s_alignments_are_sorted(alignments: *mut BlastCompo_Ali
 
 /// Calculate the length of a list of BlastCompo_Alignment objects.
 ///  This is an O(n) operation
-pub unsafe extern "C" fn s_distinct_alignments_length(mut list: *mut BlastCompo_Alignment) -> i32 {
+pub unsafe extern "C-unwind" fn s_distinct_alignments_length(mut list: *mut BlastCompo_Alignment) -> i32 {
     let mut length: i32 = 0;
     while !list.is_null() {
         length += 1;
@@ -449,7 +449,7 @@ pub unsafe extern "C" fn s_distinct_alignments_length(mut list: *mut BlastCompo_
 ///
 /// @param *plist        the list to be sorted
 /// @param hspcnt        the length of the list
-pub unsafe extern "C" fn s_distinct_alignments_sort(plist: *mut *mut BlastCompo_Alignment, hspcnt: i32) {
+pub unsafe extern "C-unwind" fn s_distinct_alignments_sort(plist: *mut *mut BlastCompo_Alignment, hspcnt: i32) {
     if COMPO_INTENSE_DEBUG != 0 {
         debug_assert!(s_distinct_alignments_length(*plist) == hspcnt);
     }
@@ -523,7 +523,7 @@ pub unsafe extern "C" fn s_distinct_alignments_sort(plist: *mut *mut BlastCompo_
 }
 
 /// Copy a BlastCompo_Alignment, setting the next field to NULL
-pub unsafe extern "C" fn s_alignment_copy(align: *const BlastCompo_Alignment) -> *mut BlastCompo_Alignment {
+pub unsafe extern "C-unwind" fn s_alignment_copy(align: *const BlastCompo_Alignment) -> *mut BlastCompo_Alignment {
     blast_compo_alignment_new(
         (*align).score,
         (*align).matrix_adjust_rule,
@@ -538,7 +538,7 @@ pub unsafe extern "C" fn s_alignment_copy(align: *const BlastCompo_Alignment) ->
 }
 
 /// Do given alignments have the same left or right end point
-pub unsafe extern "C" fn s_is_same_end_point(
+pub unsafe extern "C-unwind" fn s_is_same_end_point(
     new_align: *const BlastCompo_Alignment,
     align: *const BlastCompo_Alignment,
 ) -> Boolean {
@@ -550,7 +550,7 @@ pub unsafe extern "C" fn s_is_same_end_point(
 
 /// Does at least one end point of newAlign is contined within align and lies
 /// on the same diagnol as the same end point of align
-pub unsafe extern "C" fn s_is_similar_end_point(
+pub unsafe extern "C-unwind" fn s_is_similar_end_point(
     new_align: *const BlastCompo_Alignment,
     align: *const BlastCompo_Alignment,
 ) -> Boolean {
@@ -617,10 +617,10 @@ pub unsafe extern "C" fn s_is_similar_end_point(
 ///                              and others with segged subjects, hence nearly
 ///                              identical alignments may extend farther; this
 ///                              makes comparing end points more difficult
-pub unsafe extern "C" fn s_with_distinct_ends(
+pub unsafe extern "C-unwind" fn s_with_distinct_ends(
     p_new_align: *mut *mut BlastCompo_Alignment,
     p_old_alignments: *mut *mut BlastCompo_Alignment,
-    free_align_context: Option<unsafe extern "C" fn(*mut c_void)>,
+    free_align_context: Option<unsafe extern "C-unwind" fn(*mut c_void)>,
     is_same_adjustment: Boolean,
 ) {
     /* Deference the input parameters. */
@@ -691,7 +691,7 @@ pub unsafe extern "C" fn s_with_distinct_ends(
 }
 
 /// Release the data associated with this object.
-pub unsafe extern "C" fn s_sequence_data_release(self_: *mut BlastCompo_SequenceData) {
+pub unsafe extern "C-unwind" fn s_sequence_data_release(self_: *mut BlastCompo_SequenceData) {
     if !(*self_).buffer.is_null() {
         free((*self_).buffer.cast());
     }
@@ -703,7 +703,7 @@ pub unsafe extern "C" fn s_sequence_data_release(self_: *mut BlastCompo_Sequence
 ///
 /// Parameters to this function correspond directly to fields of
 /// s_WindowInfo.
-pub unsafe extern "C" fn s_window_info_new(
+pub unsafe extern "C-unwind" fn s_window_info_new(
     begin: i32,
     end: i32,
     context: i32,
@@ -733,7 +733,7 @@ pub unsafe extern "C" fn s_window_info_new(
 }
 
 /// Swap the query and subject range
-pub unsafe extern "C" fn s_window_swap_range(self_: *mut s_WindowInfo) {
+pub unsafe extern "C-unwind" fn s_window_swap_range(self_: *mut s_WindowInfo) {
     let mut range: BlastCompo_SequenceRange = core::mem::zeroed();
     range.begin = (*self_).subject_range.begin;
     range.end = (*self_).subject_range.end;
@@ -749,7 +749,7 @@ pub unsafe extern "C" fn s_window_swap_range(self_: *mut s_WindowInfo) {
 /// Free an instance of s_WindowInfo.
 ///
 /// @param *window   on entry the window to be freed; on exit NULL
-pub unsafe extern "C" fn s_window_info_free(window: *mut *mut s_WindowInfo) {
+pub unsafe extern "C-unwind" fn s_window_info_free(window: *mut *mut s_WindowInfo) {
     if !(*window).is_null() {
         blast_compo_alignments_free(&raw mut (**window).align, None);
         free((*window).cast());
@@ -762,7 +762,7 @@ pub unsafe extern "C" fn s_window_info_free(window: *mut *mut s_WindowInfo) {
 /// @param win1      on entry, one of the two windows to be joined; on exit
 ///                  the combined window
 /// @param *pwin2    on entry, the other window to be joined, on exit NULL
-pub unsafe extern "C" fn s_window_info_join(win1: *mut s_WindowInfo, pwin2: *mut *mut s_WindowInfo) {
+pub unsafe extern "C-unwind" fn s_window_info_join(win1: *mut s_WindowInfo, pwin2: *mut *mut s_WindowInfo) {
     /* the second window, which will be deleted when this routine exits */
     let win2: *mut s_WindowInfo = *pwin2;
     let mut align: *mut BlastCompo_Alignment;
@@ -872,7 +872,7 @@ pub unsafe extern "C" fn s_subject_compare_windows(vp1: *const c_void, vp2: *con
     result
 }
 
-pub unsafe extern "C" fn s_get_translated_length(length: i32, frame: i32, is_pos_based: i32) -> i32 {
+pub unsafe extern "C-unwind" fn s_get_translated_length(length: i32, frame: i32, is_pos_based: i32) -> i32 {
     if is_pos_based != 0 {
         let f: i32 = if frame < 0 { ABS(frame) + 2 } else { frame - 1 };
         let nucl_length: i32 = (length - 5) / 2 + 2;
@@ -888,7 +888,7 @@ pub unsafe extern "C" fn s_get_translated_length(length: i32, frame: i32, is_pos
 /// meaning of the parameters. (@sa s_WindowsFromAligns).
 ///
 /// @return 0 on success, -1 on out-of-memory
-pub unsafe extern "C" fn s_windows_from_translated_aligns(
+pub unsafe extern "C-unwind" fn s_windows_from_translated_aligns(
     alignments: *mut BlastCompo_Alignment,
     query_info: *mut BlastCompo_QueryInfo,
     hspcnt: i32,
@@ -1053,7 +1053,7 @@ pub unsafe extern "C" fn s_windows_from_translated_aligns(
 /// meaning of the parameters. (@sa s_WindowsFromAligns).
 ///
 /// @return 0 on success, -1 on out-of-memory
-pub unsafe extern "C" fn s_windows_from_protein_aligns(
+pub unsafe extern "C-unwind" fn s_windows_from_protein_aligns(
     alignments: *mut BlastCompo_Alignment,
     query_info: *mut BlastCompo_QueryInfo,
     num_queries: i32,
@@ -1162,7 +1162,7 @@ pub unsafe extern "C" fn s_windows_from_protein_aligns(
 /// @param subject_is_translated    is the subject sequence translated?
 ///
 /// @return 0 on success, -1 on out-of-memory
-pub unsafe extern "C" fn s_windows_from_aligns(
+pub unsafe extern "C-unwind" fn s_windows_from_aligns(
     alignments: *mut BlastCompo_Alignment,
     query_info: *mut BlastCompo_QueryInfo,
     hspcnt: i32,
@@ -1209,7 +1209,7 @@ pub unsafe extern "C" fn s_windows_from_aligns(
 /// @param align                an alignment of the query to the
 ///                             subject range
 /// @param for_subject          is this done for subject or for query?
-pub unsafe extern "C" fn s_get_composition(
+pub unsafe extern "C-unwind" fn s_get_composition(
     composition: *mut Blast_AminoAcidComposition,
     alphsize: i32,
     seq: *mut BlastCompo_SequenceData,
@@ -1245,7 +1245,7 @@ pub unsafe extern "C" fn s_get_composition(
 }
 
 /// Compute an e-value from a score and a set of statistical parameters
-pub unsafe extern "C" fn s_evalue_from_score(score: i32, lambda: f64, log_k: f64, searchsp: f64) -> f64 {
+pub unsafe extern "C-unwind" fn s_evalue_from_score(score: i32, lambda: f64, log_k: f64, searchsp: f64) -> f64 {
     searchsp * exp(-(lambda * score as f64) + log_k)
 }
 
@@ -1261,7 +1261,7 @@ pub const KAPPA_BIT_TOL: f64 = 2.0;
 /// @param in_align            the alignment to be tested
 /// @param alignments          list of alignments
 /// @param lambda              Karlin-Altschul statistical parameter
-pub unsafe extern "C" fn s_is_contained(
+pub unsafe extern "C-unwind" fn s_is_contained(
     in_align: *mut BlastCompo_Alignment,
     alignments: *mut BlastCompo_Alignment,
     lambda: f64,
@@ -1307,7 +1307,7 @@ pub unsafe extern "C" fn s_is_contained(
 }
 
 /// Documented in redo_alignment.h.
-pub unsafe extern "C" fn blast_redo_align_params_free(pparams: *mut *mut Blast_RedoAlignParams) {
+pub unsafe extern "C-unwind" fn blast_redo_align_params_free(pparams: *mut *mut Blast_RedoAlignParams) {
     if !(*pparams).is_null() {
         blast_matrix_info_free(&raw mut (**pparams).matrix_info);
         free((**pparams).gapping_params.cast());
@@ -1317,7 +1317,7 @@ pub unsafe extern "C" fn blast_redo_align_params_free(pparams: *mut *mut Blast_R
 }
 
 /// Documented in redo_alignment.h.
-pub unsafe extern "C" fn blast_redo_align_params_new(
+pub unsafe extern "C-unwind" fn blast_redo_align_params_new(
     pmatrix_info: *mut *mut Blast_MatrixInfo,
     pgapping_params: *mut *mut BlastCompo_GappingParams,
     compo_adjust_mode: ECompoAdjustModes,
@@ -1380,7 +1380,7 @@ pub fn KAPPA_SIGN(a: i32) -> i32 {
 
 /// this function is called for each align in the window, hence we need both
 /// arguments
-pub unsafe extern "C" fn s_preliminary_test_near_identical(
+pub unsafe extern "C-unwind" fn s_preliminary_test_near_identical(
     query_info: *mut BlastCompo_QueryInfo,
     window: *mut s_WindowInfo,
     align: *mut BlastCompo_Alignment,
@@ -1426,7 +1426,7 @@ pub unsafe extern "C" fn s_preliminary_test_near_identical(
 }
 
 /// Documented in redo_alignment.h.
-pub unsafe extern "C" fn blast_redo_one_match(
+pub unsafe extern "C-unwind" fn blast_redo_one_match(
     alignments: *mut *mut BlastCompo_Alignment,
     params: *mut Blast_RedoAlignParams,
     incoming_aligns: *mut BlastCompo_Alignment,
@@ -1686,7 +1686,7 @@ pub unsafe extern "C" fn blast_redo_one_match(
 }
 
 /// Documented in redo_alignment.h.
-pub unsafe extern "C" fn blast_redo_one_match_smith_waterman(
+pub unsafe extern "C-unwind" fn blast_redo_one_match_smith_waterman(
     alignments: *mut *mut BlastCompo_Alignment,
     params: *mut Blast_RedoAlignParams,
     incoming_aligns: *mut BlastCompo_Alignment,
@@ -1897,12 +1897,21 @@ pub unsafe extern "C" fn blast_redo_one_match_smith_waterman(
                                  * this match will */
                                 alignment_is_significant = (alignment_is_significant != 0
                                     && blast_compo_heap_would_insert(
-                                        significant_matches.offset(query_index as isize),
+                                        /* There is one heap per query. C uses the frame's index
+                                        also for blastx, past the end of the heaps. */
+                                        significant_matches.offset(
+                                            (if query_is_translated != 0 { query_index / 6 } else { query_index })
+                                                as isize,
+                                        ),
                                         new_sw_evalue,
                                         a_sw_score,
                                         (*matching_seq).index,
                                     ) != 0) as i32;
                             }
+                        }
+                        /* Nothing is left to align. C goes on for ever if the limit lets a score of 0 pass. */
+                        if a_sw_score <= 0 && (*window).hspcnt > 1 {
+                            alignment_is_significant = FALSE as i32;
                         }
                         if alignment_is_significant != 0 {
                             /* the redone alignment */
@@ -2013,7 +2022,7 @@ pub unsafe extern "C" fn blast_redo_one_match_smith_waterman(
 }
 
 /// Documented in redo_alignment.h.
-pub unsafe extern "C" fn blast_compo_early_termination(
+pub unsafe extern "C-unwind" fn blast_compo_early_termination(
     evalue: f64,
     significant_matches: *mut BlastCompo_Heap,
     num_queries: i32,

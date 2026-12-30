@@ -242,7 +242,7 @@ pub struct BlastMBLookupTable {
 ///              added to the accumulator are in the low-order bits
 /// @return The 22-bit lookup table index
 #[inline]
-pub unsafe extern "C" fn discontig_index_11_16_coding(accum: u64) -> i32 {
+pub unsafe extern "C-unwind" fn discontig_index_11_16_coding(accum: u64) -> i32 {
     let lo: u32 = accum as u32;
     (lo & 0x00000003
         | (lo & 0x000000f0) >> 2
@@ -259,7 +259,7 @@ pub unsafe extern "C" fn discontig_index_11_16_coding(accum: u64) -> i32 {
 ///              added to the accumulator are in the low-order bits
 /// @return The 22-bit lookup table index
 #[inline]
-pub unsafe extern "C" fn discontig_index_11_16_optimal(accum: u64) -> i32 {
+pub unsafe extern "C-unwind" fn discontig_index_11_16_optimal(accum: u64) -> i32 {
     let lo: u32 = accum as u32;
     (lo & 0x0000003f
         | (lo & 0x00000f00) >> 2
@@ -275,7 +275,7 @@ pub unsafe extern "C" fn discontig_index_11_16_optimal(accum: u64) -> i32 {
 ///              added to the accumulator are in the low-order bits
 /// @return The 22-bit lookup table index
 #[inline]
-pub unsafe extern "C" fn discontig_index_11_18_coding(accum: u64) -> i32 {
+pub unsafe extern "C-unwind" fn discontig_index_11_18_coding(accum: u64) -> i32 {
     let lo: u32 = accum as u32;
     let hi: u32 = (accum >> 32) as u32;
     (lo & 0x00000003
@@ -294,7 +294,7 @@ pub unsafe extern "C" fn discontig_index_11_18_coding(accum: u64) -> i32 {
 ///              added to the accumulator are in the low-order bits
 /// @return The 22-bit lookup table index
 #[inline]
-pub unsafe extern "C" fn discontig_index_11_18_optimal(accum: u64) -> i32 {
+pub unsafe extern "C-unwind" fn discontig_index_11_18_optimal(accum: u64) -> i32 {
     let lo: u32 = accum as u32;
     let hi: u32 = (accum >> 32) as u32;
     (lo & 0x0000003f
@@ -313,7 +313,7 @@ pub unsafe extern "C" fn discontig_index_11_18_optimal(accum: u64) -> i32 {
 ///              added to the accumulator are in the low-order bits
 /// @return The 22-bit lookup table index
 #[inline]
-pub unsafe extern "C" fn discontig_index_11_21_coding(accum: u64) -> i32 {
+pub unsafe extern "C-unwind" fn discontig_index_11_21_coding(accum: u64) -> i32 {
     let lo: u32 = accum as u32;
     let hi: u32 = (accum >> 32) as u32;
     (lo & 0x00000003
@@ -333,7 +333,7 @@ pub unsafe extern "C" fn discontig_index_11_21_coding(accum: u64) -> i32 {
 ///              added to the accumulator are in the low-order bits
 /// @return The 24-bit lookup table index
 #[inline]
-pub unsafe extern "C" fn discontig_index_11_21_optimal(accum: u64) -> i32 {
+pub unsafe extern "C-unwind" fn discontig_index_11_21_optimal(accum: u64) -> i32 {
     let lo: u32 = accum as u32;
     let hi: u32 = (accum >> 32) as u32;
     (lo & 0x0000003f
@@ -352,7 +352,7 @@ pub unsafe extern "C" fn discontig_index_11_21_optimal(accum: u64) -> i32 {
 ///              added to the accumulator are in the low-order bits
 /// @return The 24-bit lookup table index
 #[inline]
-pub unsafe extern "C" fn discontig_index_12_16_coding(accum: u64) -> i32 {
+pub unsafe extern "C-unwind" fn discontig_index_12_16_coding(accum: u64) -> i32 {
     let lo: u32 = accum as u32;
     (lo & 0x00000003
         | (lo & 0x000000f0) >> 2
@@ -368,7 +368,7 @@ pub unsafe extern "C" fn discontig_index_12_16_coding(accum: u64) -> i32 {
 ///              added to the accumulator are in the low-order bits
 /// @return The 24-bit lookup table index
 #[inline]
-pub unsafe extern "C" fn discontig_index_12_16_optimal(accum: u64) -> i32 {
+pub unsafe extern "C-unwind" fn discontig_index_12_16_optimal(accum: u64) -> i32 {
     let lo: u32 = accum as u32;
     (lo & 0x0000003f
         | (lo & 0x00000f00) >> 2
@@ -384,7 +384,7 @@ pub unsafe extern "C" fn discontig_index_12_16_optimal(accum: u64) -> i32 {
 ///              added to the accumulator are in the low-order bits
 /// @return The 24-bit lookup table index
 #[inline]
-pub unsafe extern "C" fn discontig_index_12_18_coding(accum: u64) -> i32 {
+pub unsafe extern "C-unwind" fn discontig_index_12_18_coding(accum: u64) -> i32 {
     let lo: u32 = accum as u32;
     let hi: u32 = (accum >> 32) as u32;
     (lo & 0x00000003
@@ -403,7 +403,7 @@ pub unsafe extern "C" fn discontig_index_12_18_coding(accum: u64) -> i32 {
 ///              added to the accumulator are in the low-order bits
 /// @return The 24-bit lookup table index
 #[inline]
-pub unsafe extern "C" fn discontig_index_12_18_optimal(accum: u64) -> i32 {
+pub unsafe extern "C-unwind" fn discontig_index_12_18_optimal(accum: u64) -> i32 {
     let lo: u32 = accum as u32;
     let hi: u32 = (accum >> 32) as u32;
     (lo & 0x0000003f
@@ -422,7 +422,7 @@ pub unsafe extern "C" fn discontig_index_12_18_optimal(accum: u64) -> i32 {
 ///              added to the accumulator are in the low-order bits
 /// @return The 24-bit lookup table index
 #[inline]
-pub unsafe extern "C" fn discontig_index_12_21_coding(accum: u64) -> i32 {
+pub unsafe extern "C-unwind" fn discontig_index_12_21_coding(accum: u64) -> i32 {
     let lo: u32 = accum as u32;
     let hi: u32 = (accum >> 32) as u32;
     (lo & 0x00000003
@@ -442,7 +442,7 @@ pub unsafe extern "C" fn discontig_index_12_21_coding(accum: u64) -> i32 {
 ///              added to the accumulator are in the low-order bits
 /// @return The 24-bit lookup table index
 #[inline]
-pub unsafe extern "C" fn discontig_index_12_21_optimal(accum: u64) -> i32 {
+pub unsafe extern "C-unwind" fn discontig_index_12_21_optimal(accum: u64) -> i32 {
     let lo: u32 = accum as u32;
     let hi: u32 = (accum >> 32) as u32;
     (lo & 0x0000003f
@@ -463,7 +463,7 @@ pub unsafe extern "C" fn discontig_index_12_21_optimal(accum: u64) -> i32 {
 /// @param template_type What type of discontiguous word template to use [in]
 /// @return The lookup table index of the discontiguous word
 #[inline]
-pub unsafe extern "C" fn compute_discontiguous_index(accum: u64, template_type: EDiscTemplateType) -> i32 {
+pub unsafe extern "C-unwind" fn compute_discontiguous_index(accum: u64, template_type: EDiscTemplateType) -> i32 {
     let index: i32;
 
     match template_type {
@@ -594,7 +594,7 @@ pub const BITS_PER_NUC: i32 = 2;
 /// @param lut_width The number of nucleotides in one lookup table word [out]
 /// @param query_length Number of letters in the query [in]
 /// @return the lookup table type chosen
-pub unsafe extern "C" fn blast_choose_na_lookup_table(
+pub unsafe extern "C-unwind" fn blast_choose_na_lookup_table(
     lookup_options: *const LookupTableOptions,
     approx_table_entries: i32,
     max_q_off: i32,
@@ -734,7 +734,7 @@ pub unsafe extern "C" fn blast_choose_na_lookup_table(
 /// @param lookup the lookup table [in]
 /// @param query the query sequence [in][out]
 /// @return zero if packing process succeeded
-pub unsafe extern "C" fn s_blast_small_na_lookup_finalize(
+pub unsafe extern "C-unwind" fn s_blast_small_na_lookup_finalize(
     thin_backbone: *mut *mut i32,
     lookup: *mut BlastSmallNaLookupTable,
     query: *mut BLAST_SequenceBlk,
@@ -841,7 +841,7 @@ pub unsafe extern "C" fn s_blast_small_na_lookup_finalize(
 /// @param locations input list [in]
 /// @param length (query) sequence length [in]
 /// @return inverted BlastSeqLoc
-pub unsafe extern "C" fn s_seq_loc_list_invert(
+pub unsafe extern "C-unwind" fn s_seq_loc_list_invert(
     mut locations: *const BlastSeqLoc,
     length: i32,
 ) -> *mut BlastSeqLoc {
@@ -879,7 +879,7 @@ pub unsafe extern "C" fn s_seq_loc_list_invert(
 }
 
 /// Determine whether mask at hash is enabled from the QuerySetUpOptions
-pub unsafe extern "C" fn s_has_mask_at_hash_enabled(query_options: *const QuerySetUpOptions) -> Boolean {
+pub unsafe extern "C-unwind" fn s_has_mask_at_hash_enabled(query_options: *const QuerySetUpOptions) -> Boolean {
     if query_options.is_null() {
         return FALSE;
     }
@@ -904,7 +904,7 @@ pub unsafe extern "C" fn s_has_mask_at_hash_enabled(query_options: *const QueryS
 /// @param query_options query options used to get filtering options [in]
 /// @param lut_width The number of nucleotides in one lookup table word [in]
 /// @return 0 if successful, nonzero on failure
-pub unsafe extern "C" fn blast_small_na_lookup_table_new(
+pub unsafe extern "C-unwind" fn blast_small_na_lookup_table_new(
     query: *mut BLAST_SequenceBlk,
     locations: *mut BlastSeqLoc,
     lut: *mut *mut BlastSmallNaLookupTable,
@@ -951,7 +951,7 @@ pub unsafe extern "C" fn blast_small_na_lookup_table_new(
     status
 }
 
-pub unsafe extern "C" fn blast_small_na_lookup_table_destruct(
+pub unsafe extern "C-unwind" fn blast_small_na_lookup_table_destruct(
     mut lookup: *mut BlastSmallNaLookupTable,
 ) -> *mut BlastSmallNaLookupTable {
     sfree!((*lookup).final_backbone);
@@ -967,7 +967,7 @@ pub unsafe extern "C" fn blast_small_na_lookup_table_destruct(
 /// into their final form
 /// @param thin_backbone structure containing indexed query offsets [in][out]
 /// @param lookup the lookup table [in]
-pub unsafe extern "C" fn s_blast_na_lookup_finalize(
+pub unsafe extern "C-unwind" fn s_blast_na_lookup_finalize(
     thin_backbone: *mut *mut i32,
     lookup: *mut BlastNaLookupTable,
 ) {
@@ -1063,7 +1063,7 @@ pub unsafe extern "C" fn s_blast_na_lookup_finalize(
 /// @param query_options query options used to get filtering options [in]
 /// @param lut_width The number of nucleotides in one lookup table word [in]
 /// @return 0 if successful, nonzero on failure
-pub unsafe extern "C" fn blast_na_lookup_table_new(
+pub unsafe extern "C-unwind" fn blast_na_lookup_table_new(
     query: *mut BLAST_SequenceBlk,
     locations: *mut BlastSeqLoc,
     lut: *mut *mut BlastNaLookupTable,
@@ -1106,7 +1106,7 @@ pub unsafe extern "C" fn blast_na_lookup_table_new(
     0
 }
 
-pub unsafe extern "C" fn blast_na_lookup_table_destruct(
+pub unsafe extern "C-unwind" fn blast_na_lookup_table_destruct(
     mut lookup: *mut BlastNaLookupTable,
 ) -> *mut BlastNaLookupTable {
     sfree!((*lookup).thick_backbone);
@@ -1121,7 +1121,7 @@ pub unsafe extern "C" fn blast_na_lookup_table_destruct(
 
 /// Convert weight, template length and template type from input options into
 /// an MBTemplateType enum
-pub unsafe extern "C" fn s_get_disc_template_type(
+pub unsafe extern "C-unwind" fn s_get_disc_template_type(
     weight: i32,
     length: u8,
     type_: EDiscWordType,
@@ -1179,7 +1179,7 @@ pub unsafe extern "C" fn s_get_disc_template_type(
 ///              table structure [in|out]
 /// @param lookup_options specifies the word_size and template options [in]
 /// @return zero on success, negative number on failure.
-pub unsafe extern "C" fn s_fill_disc_mb_table(
+pub unsafe extern "C-unwind" fn s_fill_disc_mb_table(
     query: *mut BLAST_SequenceBlk,
     location: *mut BlastSeqLoc,
     mb_lt: *mut BlastMBLookupTable,
@@ -1352,7 +1352,7 @@ pub unsafe extern "C" fn s_fill_disc_mb_table(
     0
 }
 
-pub unsafe extern "C" fn s_fill_pv(
+pub unsafe extern "C-unwind" fn s_fill_pv(
     query: *mut BLAST_SequenceBlk,
     location: *mut BlastSeqLoc,
     mb_lt: *mut BlastMBLookupTable,
@@ -1433,7 +1433,7 @@ pub unsafe extern "C" fn s_fill_pv(
 
 /// Remove words that appear in polyA tails from the lookup table: string of As,
 /// string of Ts, and As and Ts with one error.
-pub unsafe extern "C" fn s_remove_poly_a_words(mb_lt: *mut BlastMBLookupTable) -> i16 {
+pub unsafe extern "C-unwind" fn s_remove_poly_a_words(mb_lt: *mut BlastMBLookupTable) -> i16 {
     let word_size: i32 = (*mb_lt).lut_word_length;
     let mut word: i64;
     let mut i: i32;
@@ -1483,7 +1483,7 @@ pub unsafe extern "C" fn s_remove_poly_a_words(mb_lt: *mut BlastMBLookupTable) -
 /// @param location locations on the query to be indexed in table [in]
 /// @param mb_lt the (already allocated) megablast lookup table structure [in|out]
 /// @return zero on success, negative number on failure.
-pub unsafe extern "C" fn s_fill_contig_mb_table(
+pub unsafe extern "C-unwind" fn s_fill_contig_mb_table(
     query: *mut BLAST_SequenceBlk,
     location: *mut BlastSeqLoc,
     mb_lt: *mut BlastMBLookupTable,
@@ -1660,7 +1660,7 @@ pub unsafe extern "C" fn s_fill_contig_mb_table(
 /// @param sequence Subject sequence [in]
 /// @param mb_lt Megablast lookup table [in|out]
 /// @param counts Word counters [in|out]
-pub unsafe extern "C" fn s_mb_count_words_in_subject_16_1(
+pub unsafe extern "C-unwind" fn s_mb_count_words_in_subject_16_1(
     sequence: *const BLAST_SequenceBlk,
     mb_lt: *mut BlastMBLookupTable,
     counts: *mut u8,
@@ -1729,7 +1729,7 @@ pub unsafe extern "C" fn s_mb_count_words_in_subject_16_1(
 ///
 /// @param seq_src Source for subject sequences [in]
 /// @param mb_lt Megablast lookuptable [in|out]
-pub unsafe extern "C" fn s_scan_subject_for_word_counts(
+pub unsafe extern "C-unwind" fn s_scan_subject_for_word_counts(
     seq_src: *mut BlastSeqSrc,
     mb_lt: *mut BlastMBLookupTable,
     counts: *mut u8,
@@ -1765,7 +1765,7 @@ pub unsafe extern "C" fn s_scan_subject_for_word_counts(
 }
 
 /// Documentation in mb_lookup.h
-pub unsafe extern "C" fn blast_mb_lookup_table_new(
+pub unsafe extern "C-unwind" fn blast_mb_lookup_table_new(
     query: *mut BLAST_SequenceBlk,
     location: *mut BlastSeqLoc,
     mb_lt_ptr: *mut *mut BlastMBLookupTable,
@@ -1893,7 +1893,7 @@ pub unsafe extern "C" fn blast_mb_lookup_table_new(
     0
 }
 
-pub unsafe extern "C" fn blast_mb_lookup_table_destruct(
+pub unsafe extern "C-unwind" fn blast_mb_lookup_table_destruct(
     mut mb_lt: *mut BlastMBLookupTable,
 ) -> *mut BlastMBLookupTable {
     if mb_lt.is_null() {
@@ -1914,7 +1914,7 @@ pub unsafe extern "C" fn blast_mb_lookup_table_destruct(
 
 /// Hash function: Fowler-Noll-Vo (FNV) hash
 /// http://www.isthe.com/chongo/tech/comp/fnv/index.html
-pub unsafe extern "C" fn fnv_hash(seq: *mut u8, mask: u32) -> u32 {
+pub unsafe extern "C-unwind" fn fnv_hash(seq: *mut u8, mask: u32) -> u32 {
     let fnv_prime: u32 = 16777619;
     let fnv_offset_basis: u32 = 2166136261;
     let mut i: i32;
@@ -1931,7 +1931,7 @@ pub unsafe extern "C" fn fnv_hash(seq: *mut u8, mask: u32) -> u32 {
     hash & mask
 }
 
-pub unsafe extern "C" fn s_na_hash_lookup_fill_pv(
+pub unsafe extern "C-unwind" fn s_na_hash_lookup_fill_pv(
     query: *mut BLAST_SequenceBlk,
     locations: *mut BlastSeqLoc,
     lookup: *mut BlastNaHashLookupTable,
@@ -2004,7 +2004,7 @@ pub unsafe extern "C" fn s_na_hash_lookup_fill_pv(
 /// from http://graphics.stanford.edu/~seander/bithacks.html)
 /// @param v Bit vector [in]
 /// @return Number of set bits
-pub unsafe extern "C" fn s_popcount(mut v: u32) -> u32 {
+pub unsafe extern "C-unwind" fn s_popcount(mut v: u32) -> u32 {
     if v == 0 {
         return 0; // early bailout for sparse vectors
     }
@@ -2034,7 +2034,7 @@ pub struct BlastSparseUint1Array {
     pub length: u32,
 }
 
-pub unsafe extern "C" fn blast_sparse_uint1_array_free(
+pub unsafe extern "C-unwind" fn blast_sparse_uint1_array_free(
     array: *mut BlastSparseUint1Array,
 ) -> *mut BlastSparseUint1Array {
     if array.is_null() {
@@ -2054,7 +2054,7 @@ pub unsafe extern "C" fn blast_sparse_uint1_array_free(
     null_mut()
 }
 
-pub unsafe extern "C" fn blast_sparse_uint1_array_new(
+pub unsafe extern "C-unwind" fn blast_sparse_uint1_array_new(
     bitfield: *mut u32,
     len: i64,
 ) -> *mut BlastSparseUint1Array {
@@ -2094,7 +2094,7 @@ pub unsafe extern "C" fn blast_sparse_uint1_array_new(
 }
 
 /// Get index into array->values for a given vector index
-pub unsafe extern "C" fn blast_sparse_uint1_array_get_index(
+pub unsafe extern "C-unwind" fn blast_sparse_uint1_array_get_index(
     array: *mut BlastSparseUint1Array,
     index: i64,
 ) -> i32 {
@@ -2126,7 +2126,7 @@ pub unsafe extern "C" fn blast_sparse_uint1_array_get_index(
 }
 
 /// Get a pointer to a non zero element in the  sparse vector
-pub unsafe extern "C" fn blast_sparse_uint1_array_get_element(
+pub unsafe extern "C-unwind" fn blast_sparse_uint1_array_get_element(
     array: *mut BlastSparseUint1Array,
     index: i64,
 ) -> *mut u8 {
@@ -2151,7 +2151,7 @@ pub unsafe extern "C" fn blast_sparse_uint1_array_get_element(
 /// @param sequence Subject sequence [in]
 /// @param lookup Hashed lookup table [in|out]
 /// @param counts Word counters [in|out]
-pub unsafe extern "C" fn s_na_hash_lookup_count_words_in_subject_16_1(
+pub unsafe extern "C-unwind" fn s_na_hash_lookup_count_words_in_subject_16_1(
     sequence: *const BLAST_SequenceBlk,
     lookup: *mut BlastNaHashLookupTable,
     counts: *mut BlastSparseUint1Array,
@@ -2223,7 +2223,7 @@ pub struct NaHashLookupThreadData {
     pub num_threads: i32,
 }
 
-pub unsafe extern "C" fn na_hash_lookup_thread_data_free(
+pub unsafe extern "C-unwind" fn na_hash_lookup_thread_data_free(
     th: *mut NaHashLookupThreadData,
 ) -> *mut NaHashLookupThreadData {
     if th.is_null() {
@@ -2281,7 +2281,7 @@ pub unsafe extern "C" fn na_hash_lookup_thread_data_free(
     null_mut()
 }
 
-pub unsafe extern "C" fn na_hash_lookup_thread_data_new(
+pub unsafe extern "C-unwind" fn na_hash_lookup_thread_data_new(
     num_threads: i32,
     lookup: *mut BlastNaHashLookupTable,
     seq_src: *mut BlastSeqSrc,
@@ -2385,7 +2385,7 @@ pub unsafe extern "C" fn na_hash_lookup_thread_data_new(
 /// @param seq_src Source for subject sequences [in]
 /// @param lookup Hashed lookuptable [in|out]
 /// @param num_threads Number of threads to use [in]
-pub unsafe extern "C" fn s_na_hash_lookup_scan_subject_for_word_counts(
+pub unsafe extern "C-unwind" fn s_na_hash_lookup_scan_subject_for_word_counts(
     seq_src: *mut BlastSeqSrc,
     lookup: *mut BlastNaHashLookupTable,
     in_num_threads: u32,
@@ -2523,7 +2523,7 @@ pub unsafe extern "C" fn s_na_hash_lookup_scan_subject_for_word_counts(
     0
 }
 
-pub unsafe extern "C" fn s_na_hash_lookup_remove_poly_a_words(lookup: *mut BlastNaHashLookupTable) -> i16 {
+pub unsafe extern "C-unwind" fn s_na_hash_lookup_remove_poly_a_words(lookup: *mut BlastNaHashLookupTable) -> i16 {
     let mut word: i64;
     let word_size: i32;
     let mut i: i32;
@@ -2580,7 +2580,7 @@ pub unsafe extern "C" fn s_na_hash_lookup_remove_poly_a_words(lookup: *mut Blast
 /// into their final form
 /// @param thin_backbone structure containing indexed query offsets [in][out]
 /// @param lookup the lookup table [in]
-pub unsafe extern "C" fn s_blast_na_hash_lookup_finalize(
+pub unsafe extern "C-unwind" fn s_blast_na_hash_lookup_finalize(
     thin_backbone: *mut BackboneCell,
     offsets: *mut i32,
     lookup: *mut BlastNaHashLookupTable,
@@ -2745,7 +2745,7 @@ pub unsafe extern "C" fn s_blast_na_hash_lookup_finalize(
 /// Free a nucleotide lookup table.
 ///  @param lookup The lookup table structure to be freed
 ///  @return NULL
-pub unsafe extern "C" fn blast_na_hash_lookup_table_destruct(
+pub unsafe extern "C-unwind" fn blast_na_hash_lookup_table_destruct(
     mut lookup: *mut BlastNaHashLookupTable,
 ) -> *mut BlastNaHashLookupTable {
     sfree!((*lookup).thick_backbone);
@@ -2761,7 +2761,7 @@ pub unsafe extern "C" fn blast_na_hash_lookup_table_destruct(
     null_mut()
 }
 
-pub unsafe extern "C" fn blast_na_hash_lookup_table_new(
+pub unsafe extern "C-unwind" fn blast_na_hash_lookup_table_new(
     query: *mut BLAST_SequenceBlk,
     locations: *mut BlastSeqLoc,
     lut: *mut *mut BlastNaHashLookupTable,

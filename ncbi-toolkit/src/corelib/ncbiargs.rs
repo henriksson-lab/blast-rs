@@ -211,7 +211,7 @@ impl CArgValue {
         let CArg_InputFile(ios) = &self.m_Value else {
             return Err(self.x_wrong_cast("InputFile"));
         };
-        let mut ios = ios.lock().unwrap();
+        let mut ios = ios.lock().unwrap_or_else(|e| e.into_inner());
         if ios.m_Ios.is_none() {
             ios.m_Ios = Some(self.x_open_input()?.into());
         }
@@ -223,7 +223,7 @@ impl CArgValue {
         let CArg_OutputFile(ios) = &self.m_Value else {
             return Err(self.x_wrong_cast("OutputFile"));
         };
-        let mut ios = ios.lock().unwrap();
+        let mut ios = ios.lock().unwrap_or_else(|e| e.into_inner());
         if (flags != ios.m_CurrentFlags && flags != 0) || flags & CArgDescriptions::fTruncate != 0 {
             ios.m_Ios = None;
         }
@@ -260,12 +260,12 @@ impl CArgs {
     /// Remove argument of name `name`
     pub fn remove(&self, name: impl AsRef<[u8]>) {
         if let Some(arg) = self.x_find(name.as_ref()) {
-            self.m_Removed.lock().unwrap().push(arg.m_Name.clone());
+            self.m_Removed.lock().unwrap_or_else(|e| e.into_inner()).push(arg.m_Name.clone());
         }
     }
 
     fn x_find(&self, name: &[u8]) -> Option<&CArgValue> {
-        self.x_find_any(name).filter(|arg| !self.m_Removed.lock().unwrap().contains(&arg.m_Name))
+        self.x_find_any(name).filter(|arg| !self.m_Removed.lock().unwrap_or_else(|e| e.into_inner()).contains(&arg.m_Name))
     }
 
     fn x_find_any(&self, name: &[u8]) -> Option<&CArgValue> {
@@ -542,7 +542,7 @@ impl CArgDesc {
         let arg_value = CArgValue::new(name, value.to_vec(), v, self.m_Flags);
         if self.m_Flags & CArgDescriptions::fPreOpen != 0 {
             match &arg_value.m_Value {
-                CArg_InputFile(ios) => ios.lock().unwrap().m_Ios = Some(arg_value.x_open_input()?.into()),
+                CArg_InputFile(ios) => ios.lock().unwrap_or_else(|e| e.into_inner()).m_Ios = Some(arg_value.x_open_input()?.into()),
                 CArg_OutputFile(_) => _ = arg_value.as_output_file(0)?,
                 _ => {}
             }

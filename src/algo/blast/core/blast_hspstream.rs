@@ -83,7 +83,7 @@ pub struct BlastHSPStream {
 /// Free the BlastHSPStream with its HSP list collector data structure.
 /// @param hsp_stream The HSP stream to free [in]
 /// @return NULL.
-pub unsafe extern "C" fn blast_hsp_stream_free(mut hsp_stream: *mut BlastHSPStream) -> *mut BlastHSPStream {
+pub unsafe extern "C-unwind" fn blast_hsp_stream_free(mut hsp_stream: *mut BlastHSPStream) -> *mut BlastHSPStream {
     let mut index: i32 = 0;
     let mut p: *mut BlastHSPPipe;
 
@@ -135,7 +135,7 @@ pub unsafe extern "C" fn s_sort_hsp_list_by_oid(x: *const c_void, y: *const c_vo
 
 /// certain hspstreams (such as besthit and culling) uses its own data structure
 /// and therefore must be finalized before reading/merging
-pub unsafe extern "C" fn s_finalize_writer(hsp_stream: *mut BlastHSPStream) {
+pub unsafe extern "C-unwind" fn s_finalize_writer(hsp_stream: *mut BlastHSPStream) {
     let mut pipe: *mut BlastHSPPipe;
     if hsp_stream.is_null() || (*hsp_stream).results.is_null() || (*hsp_stream).writer_finalized != 0 {
         return;
@@ -170,7 +170,7 @@ pub unsafe extern "C" fn s_finalize_writer(hsp_stream: *mut BlastHSPStream) {
 /// Prohibit any future writing to the HSP stream when all results are written.
 /// Also perform sorting of results here to prepare them for reading.
 /// @param hsp_stream The HSP stream to close [in] [out]
-pub unsafe extern "C" fn blast_hsp_stream_close(hsp_stream: *mut BlastHSPStream) {
+pub unsafe extern "C-unwind" fn blast_hsp_stream_close(hsp_stream: *mut BlastHSPStream) {
     let mut i: i32;
     let mut j: i32;
     let mut k: i32;
@@ -260,7 +260,7 @@ pub unsafe extern "C" fn blast_hsp_stream_close(hsp_stream: *mut BlastHSPStream)
 ///  BlastMappingResults
 /// @param hsp_stream The stream to close [in] [out]
 /// @param results The results [in] [out]
-pub unsafe extern "C" fn blast_hsp_stream_mapping_close(
+pub unsafe extern "C-unwind" fn blast_hsp_stream_mapping_close(
     hsp_stream: *mut BlastHSPStream,
     results: *mut BlastMappingResults,
 ) {
@@ -284,7 +284,7 @@ pub unsafe extern "C" fn blast_hsp_stream_mapping_close(
 /// in BlastHSPStreamClose. Any subsequent attempt to write to the stream will
 /// return error.
 /// @param hsp_stream The stream to close [in] [out]
-pub unsafe extern "C" fn blast_hsp_stream_simple_close(hsp_stream: *mut BlastHSPStream) {
+pub unsafe extern "C-unwind" fn blast_hsp_stream_simple_close(hsp_stream: *mut BlastHSPStream) {
     if hsp_stream.is_null() {
         return;
     }
@@ -298,7 +298,7 @@ pub unsafe extern "C" fn blast_hsp_stream_simple_close(hsp_stream: *mut BlastHSP
 /// This is mainly to provide a chance to apply post-traceback pipes.
 /// @param hsp_stream The HSP stream to close [in] [out]
 /// @param results The traceback results [in] [out]
-pub unsafe extern "C" fn blast_hsp_stream_t_back_close(
+pub unsafe extern "C-unwind" fn blast_hsp_stream_t_back_close(
     hsp_stream: *mut BlastHSPStream,
     results: *mut BlastHSPResults,
 ) {
@@ -329,7 +329,7 @@ pub const kBlastHSPStream_Eof: i32 = 1;
 /// @param hsp_stream The HSP stream to read from [in]
 /// @param hsp_list_out The read HSP list. [out]
 /// @return Success, error, or end of reading, when nothing left to read.
-pub unsafe extern "C" fn blast_hsp_stream_read(
+pub unsafe extern "C-unwind" fn blast_hsp_stream_read(
     hsp_stream: *mut BlastHSPStream,
     hsp_list_out: *mut *mut BlastHSPList,
 ) -> i32 {
@@ -404,7 +404,7 @@ pub unsafe extern "C" fn blast_hsp_stream_read(
 /// @param hsp_stream Stream to write to. [in] [out]
 /// @param hsp_list Pointer to the HSP list to save in the collector. [in]
 /// @return Success or error, if stream is already closed for writing.
-pub unsafe extern "C" fn blast_hsp_stream_write(
+pub unsafe extern "C-unwind" fn blast_hsp_stream_write(
     hsp_stream: *mut BlastHSPStream,
     hsp_list: *mut *mut BlastHSPList,
 ) -> i32 {
@@ -476,7 +476,7 @@ pub unsafe extern "C" fn blast_hsp_stream_write(
 /// @param stream1 The stream to merge [in][out]
 /// @param stream2 The stream that will contain the
 ///         HSPLists of the first stream [in][out]
-pub unsafe extern "C" fn blast_hsp_stream_merge(
+pub unsafe extern "C-unwind" fn blast_hsp_stream_merge(
     squery_blk: *mut SSplitQueryBlk,
     chunk_num: u32,
     stream1: *mut BlastHSPStream,
@@ -614,7 +614,7 @@ pub unsafe extern "C" fn blast_hsp_stream_merge(
 /// acquires ownership of all HSP lists returned [out]
 /// @return kBlastHSPStream_Success on success, kBlastHSPStream_Error, or
 /// kBlastHSPStream_Eof on end of stream
-pub unsafe extern "C" fn blast_hsp_stream_batch_read(
+pub unsafe extern "C-unwind" fn blast_hsp_stream_batch_read(
     hsp_stream: *mut BlastHSPStream,
     batch: *mut BlastHSPStreamResultBatch,
 ) -> i32 {
@@ -659,6 +659,11 @@ pub unsafe extern "C" fn blast_hsp_stream_batch_read(
             break;
         }
 
+        /* There are more if each thread searched all subjects. C writes after the end of the array then. */
+        if i >= (*(*hsp_stream).results).num_queries {
+            (*batch).hsplist_array =
+                realloc((*batch).hsplist_array.cast(), (i as usize + 1) * size_of::<*mut BlastHSPList>()).cast();
+        }
         *(*batch).hsplist_array.offset(i as isize) = hsplist;
         i += 1;
     }
@@ -669,7 +674,7 @@ pub unsafe extern "C" fn blast_hsp_stream_batch_read(
     kBlastHSPStream_Success
 }
 
-pub unsafe extern "C" fn blast_hsp_stream_result_batch_init(
+pub unsafe extern "C-unwind" fn blast_hsp_stream_result_batch_init(
     num_hsplists: i32,
 ) -> *mut BlastHSPStreamResultBatch {
     let retval: *mut BlastHSPStreamResultBatch = calloc(1, size_of::<BlastHSPStreamResultBatch>()).cast();
@@ -678,7 +683,7 @@ pub unsafe extern "C" fn blast_hsp_stream_result_batch_init(
     retval
 }
 
-pub unsafe extern "C" fn blast_hsp_stream_result_batch_free(
+pub unsafe extern "C-unwind" fn blast_hsp_stream_result_batch_free(
     mut batch: *mut BlastHSPStreamResultBatch,
 ) -> *mut BlastHSPStreamResultBatch {
     if !batch.is_null() {
@@ -690,7 +695,7 @@ pub unsafe extern "C" fn blast_hsp_stream_result_batch_free(
     null_mut()
 }
 
-pub unsafe extern "C" fn blast_hsp_stream_result_batch_reset(
+pub unsafe extern "C-unwind" fn blast_hsp_stream_result_batch_reset(
     batch: *mut BlastHSPStreamResultBatch,
 ) -> *mut BlastHSPStreamResultBatch {
     let mut i: i32;
@@ -706,7 +711,7 @@ pub unsafe extern "C" fn blast_hsp_stream_result_batch_reset(
     batch
 }
 
-pub unsafe extern "C" fn blast_hsp_stream_new(
+pub unsafe extern "C-unwind" fn blast_hsp_stream_new(
     program: EBlastProgramType,
     extn_opts: *const BlastExtensionOptions,
     sort_on_read: Boolean,
@@ -753,7 +758,7 @@ pub unsafe extern "C" fn blast_hsp_stream_new(
 /// @param hsp_stream  The stream to attach [in]
 /// @param lock        Pointer to locking structure for writing by multiple
 ///                    threads. Locking will not be performed if NULL. [in]
-pub unsafe extern "C" fn blast_hsp_stream_register_mt_lock(
+pub unsafe extern "C-unwind" fn blast_hsp_stream_register_mt_lock(
     hsp_stream: *mut BlastHSPStream,
     lock: MT_LOCK,
 ) -> i32 {
@@ -770,7 +775,7 @@ pub unsafe extern "C" fn blast_hsp_stream_register_mt_lock(
 /// @param hsp_stream The BlastHSPStream object [in]
 /// @param pipe The pipe to be registered [in]
 /// @param stage At what stage should this pipeline be applied [in]
-pub unsafe extern "C" fn blast_hsp_stream_register_pipe(
+pub unsafe extern "C-unwind" fn blast_hsp_stream_register_pipe(
     hsp_stream: *mut BlastHSPStream,
     pipe: *mut BlastHSPPipe,
     stage: EBlastStage,
@@ -812,7 +817,7 @@ pub unsafe extern "C" fn blast_hsp_stream_register_pipe(
     0
 }
 
-pub unsafe extern "C" fn blast_hsp_writer_new(
+pub unsafe extern "C-unwind" fn blast_hsp_writer_new(
     writer_info: *mut *mut BlastHSPWriterInfo,
     query_info: *mut BlastQueryInfo,
     query: *mut BLAST_SequenceBlk,
@@ -826,7 +831,7 @@ pub unsafe extern "C" fn blast_hsp_writer_new(
     writer
 }
 
-pub unsafe extern "C" fn blast_hsp_pipe_info_add(
+pub unsafe extern "C-unwind" fn blast_hsp_pipe_info_add(
     head: *mut *mut BlastHSPPipeInfo,
     node: *mut BlastHSPPipeInfo,
 ) -> *mut BlastHSPPipeInfo {
@@ -844,7 +849,7 @@ pub unsafe extern "C" fn blast_hsp_pipe_info_add(
     node
 }
 
-pub unsafe extern "C" fn blast_hsp_pipe_new(
+pub unsafe extern "C-unwind" fn blast_hsp_pipe_new(
     pipe_info: *mut *mut BlastHSPPipeInfo,
     query_info: *mut BlastQueryInfo,
 ) -> *mut BlastHSPPipe {
@@ -870,7 +875,7 @@ pub unsafe extern "C" fn blast_hsp_pipe_new(
     pipe
 }
 
-pub unsafe extern "C" fn s_trim_hit_list(hitlist: *mut BlastHitList, count: i32) {
+pub unsafe extern "C-unwind" fn s_trim_hit_list(hitlist: *mut BlastHitList, count: i32) {
     let old_count: i32 = (*hitlist).hsplist_count;
     let mut index: i32 = 0;
     index = count;
@@ -882,7 +887,7 @@ pub unsafe extern "C" fn s_trim_hit_list(hitlist: *mut BlastHitList, count: i32)
     (*hitlist).hsplist_count = count;
 }
 
-pub unsafe extern "C" fn blast_hspcbs_stream_close(hsp_stream: *mut BlastHSPStream, hitlist_size: i32) {
+pub unsafe extern "C-unwind" fn blast_hspcbs_stream_close(hsp_stream: *mut BlastHSPStream, hitlist_size: i32) {
     let mut hit_list: *mut BlastHitList;
     let results: *mut BlastHSPResults;
     let mut index: i32 = 0;

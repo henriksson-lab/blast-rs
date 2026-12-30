@@ -594,7 +594,7 @@ impl CBlastOptionsLocal {
         fn s_calloc<T>() -> *mut T {
             unsafe { calloc(1, size_of::<T>()).cast() }
         }
-        fn s_new<T>(f: unsafe extern "C" fn(*mut *mut T) -> i16) -> *mut T {
+        fn s_new<T>(f: unsafe extern "C-unwind" fn(*mut *mut T) -> i16) -> *mut T {
             let mut p = null_mut();
             unsafe { f(&mut p) };
             p

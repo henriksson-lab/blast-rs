@@ -93,7 +93,7 @@ pub const FP_ENTRY_SIZE: i32 = 1024*1024;
 /// @param e Pointer to the block being destroyed.
 ///
 /// @return NULL.
-pub unsafe extern "C" fn ir_fp_entry_destroy(mut e: *mut ir_fp_entry) -> *mut ir_fp_entry {
+pub unsafe extern "C-unwind" fn ir_fp_entry_destroy(mut e: *mut ir_fp_entry) -> *mut ir_fp_entry {
     if !e.is_null() {
         free((*e).entries.cast());
         free(e.cast());
@@ -106,7 +106,7 @@ pub unsafe extern "C" fn ir_fp_entry_destroy(mut e: *mut ir_fp_entry) -> *mut ir
 /// Free memory block constructor.
 ///
 /// @return Pointer to a newly allocated free memory block.
-pub unsafe extern "C" fn ir_fp_entry_create() -> *mut ir_fp_entry {
+pub unsafe extern "C-unwind" fn ir_fp_entry_create() -> *mut ir_fp_entry {
     let result: *mut ir_fp_entry = calloc(1, size_of::<ir_fp_entry>()).cast();
 
     if !result.is_null() {
@@ -129,7 +129,7 @@ pub unsafe extern "C" fn ir_fp_entry_create() -> *mut ir_fp_entry {
     result
 }
 
-pub unsafe extern "C" fn ir_hash_create() -> *mut ir_diag_hash {
+pub unsafe extern "C-unwind" fn ir_hash_create() -> *mut ir_diag_hash {
     let mut result: *mut ir_diag_hash = null_mut();
     result = calloc(1, size_of::<ir_diag_hash>()).cast();
 
@@ -146,7 +146,7 @@ pub unsafe extern "C" fn ir_hash_create() -> *mut ir_diag_hash {
     result
 }
 
-pub unsafe extern "C" fn ir_hash_destroy(mut hash: *mut ir_diag_hash) -> *mut ir_diag_hash {
+pub unsafe extern "C-unwind" fn ir_hash_destroy(mut hash: *mut ir_diag_hash) -> *mut ir_diag_hash {
     if !hash.is_null() {
         let mut fpe: *mut ir_fp_entry = (*hash).free_pool;
         let mut fpn: *mut ir_fp_entry;
@@ -165,7 +165,7 @@ pub unsafe extern "C" fn ir_hash_destroy(mut hash: *mut ir_diag_hash) -> *mut ir
     hash
 }
 
-pub unsafe extern "C" fn ir_locate(hash: *mut ir_diag_hash, diag: u32, key: u32) -> *mut ir_hash_entry {
+pub unsafe extern "C-unwind" fn ir_locate(hash: *mut ir_diag_hash, diag: u32, key: u32) -> *mut ir_hash_entry {
     let e: *mut ir_hash_entry = (*hash).entries.add(key as usize);
     let mut ce: *mut ir_hash_entry = (*e).next;
 

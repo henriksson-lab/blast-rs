@@ -10,7 +10,7 @@ use super::blast_setup::blast_find_matrix_path;
 use super::blast_types::*;
 use super::query_data::ILocalQueryData;
 use super::rps_aux::*;
-use super::seqsrc_seqdb::{seq_db_blast_seq_src_init, take_seq_src_exception};
+use super::seqsrc_seqdb::seq_db_blast_seq_src_init;
 use super::uniform_search::CSearchDatabase;
 use crate::algo::blast::composition_adjustment::composition_constants::eNoCompositionBasedStats;
 use crate::algo::blast::core::blast_def::*;
@@ -35,7 +35,7 @@ use crate::algo::blast::core::hspfilter_mapper::*;
 use crate::algo::blast::core::lookup_wrap::*;
 use crate::algo::blast::core::ncbi_std::TRUE;
 use ncbi_toolkit::corelib::ncbidiag::{eDiag_Warning, err_post_x};
-use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiexpt::{CException, catch_thrown};
 use ncbi_toolkit::corelib::ncbiobj::deref;
 use ncbi_toolkit::corelib::string;
 use ncbi_toolkit::objects::seq::seqlocinfo::TSeqLocInfoVector;
@@ -52,14 +52,14 @@ use std::sync::Arc;
 /// Wraps a pointer to a C structure together with the function that frees it, if this object owns it
 pub struct CStructWrapper<T> {
     m_Data: *mut T,
-    m_DeleteFunction: Option<unsafe extern "C" fn(*mut T) -> *mut T>,
+    m_DeleteFunction: Option<unsafe extern "C-unwind" fn(*mut T) -> *mut T>,
 }
 
 unsafe impl<T> Send for CStructWrapper<T> {}
 unsafe impl<T> Sync for CStructWrapper<T> {}
 
 impl<T> CStructWrapper<T> {
-    pub fn new(obj: *mut T, dfun: Option<unsafe extern "C" fn(*mut T) -> *mut T>) -> Self {
+    pub fn new(obj: *mut T, dfun: Option<unsafe extern "C-unwind" fn(*mut T) -> *mut T>) -> Self {
         CStructWrapper { m_Data: obj, m_DeleteFunction: dfun }
     }
 
@@ -259,7 +259,13 @@ impl CSetupFactory {
 
             // Retrieve warnings and/or errors
             blast_message2_t_search_messages(blast_msg.get(), query_info, search_messages);
-            if status != 0 && (blast_msg.get().is_null() || (*blast_msg.get()).severity == eBlastSevError) {
+            // The original looks at the first message only. If that is a warning about another query, it goes on without the
+            // statistics and crashes.
+            let mut message = blast_msg.get();
+            while !message.is_null() && (*message).severity != eBlastSevError {
+                message = (*message).next;
+            }
+            if status != 0 && (blast_msg.get().is_null() || !message.is_null()) {
                 let msg = if search_messages.has_messages() { search_messages.to_string() } else { format!("BLAST_MainSetUp failed ({status} error code)").into_bytes() };
                 blast_score_blk_free(retval);
                 if !lookup_segments.is_null() {
@@ -284,7 +290,7 @@ impl CSetupFactory {
         let lookup_segments = lookup_segments_wrap.get_locs();
 
         unsafe {
-            let status = lookup_table_wrap_init_mt(
+            let status = catch_thrown(|| lookup_table_wrap_init_mt(
                 queries,
                 opts_memento.m_LutOpts,
                 opts_memento.m_QueryOpts,
@@ -295,8 +301,8 @@ impl CSetupFactory {
                 blast_msg.as_ptr(),
                 seqsrc,
                 num_threads as u32,
-            );
-            take_seq_src_exception()?;
+            ));
+            let status = status?;
             if status != 0 {
                 NCBI_THROW!(CBlastException, eCoreBlastError, s_error_text(&blast_msg, query_data, "LookupTableWrapInit", status)?);
             }

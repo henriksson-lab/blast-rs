@@ -10,7 +10,7 @@ use crate::algo::blast::core::ncbi_std::MAX;
 /// @param x x
 /// @param n n
 /// @return x to the n-th power
-pub unsafe extern "C" fn iexp(x: i32, mut n: i32) -> i32 {
+pub unsafe extern "C-unwind" fn iexp(x: i32, mut n: i32) -> i32 {
     let mut r: i32;
     let mut y: i32;
 
@@ -39,7 +39,7 @@ pub unsafe extern "C" fn iexp(x: i32, mut n: i32) -> i32 {
 ///
 /// @param x x
 /// @return lg(x)
-pub unsafe extern "C" fn ilog2(mut x: i64) -> i32 {
+pub unsafe extern "C-unwind" fn ilog2(mut x: i64) -> i32 {
     let mut lg: i32 = 0;
 
     if x == 0 {
@@ -65,7 +65,7 @@ pub unsafe extern "C" fn ilog2(mut x: i64) -> i32 {
 /// @param output the output sequence
 /// @param cursor current location in the output sequence
 /// @param alphabet optional translation alphabet
-pub unsafe extern "C" fn fkm_output(
+pub unsafe extern "C-unwind" fn fkm_output(
     a: *mut i32,
     n: i32,
     p: i32,
@@ -110,7 +110,7 @@ pub unsafe extern "C" fn fkm_output(
 /// @param output the output sequence
 /// @param cursor the current location in the output sequence
 /// @param alphabet optional translation alphabet
-pub unsafe extern "C" fn fkm(
+pub unsafe extern "C-unwind" fn fkm(
     a: *mut i32,
     n: i32,
     k: i32,
@@ -158,7 +158,7 @@ pub unsafe extern "C" fn fkm(
 /// @param k the size of the alphabet
 /// @param output the output sequence
 /// @param alphabet optional translation alphabet
-pub unsafe extern "C" fn debruijn(n: i32, k: i32, output: *mut u8, alphabet: *mut u8) {
+pub unsafe extern "C-unwind" fn debruijn(n: i32, k: i32, output: *mut u8, alphabet: *mut u8) {
     let mut a: *mut i32;
     let mut cursor: i32 = 0;
 
@@ -179,7 +179,7 @@ pub unsafe extern "C" fn debruijn(n: i32, k: i32, output: *mut u8, alphabet: *mu
 /// @param max_off upper bound on the largest query offset
 ///               to be indexed [out]
 /// @return The approximate number of lookup table entries
-pub unsafe extern "C" fn estimate_num_table_entries(location: *mut BlastSeqLoc, max_off: *mut i32) -> i32 {
+pub unsafe extern "C-unwind" fn estimate_num_table_entries(location: *mut BlastSeqLoc, max_off: *mut i32) -> i32 {
     let mut num_entries: i32 = 0;
     let mut curr_max: i32 = 0;
     let mut loc: *mut BlastSeqLoc = location;

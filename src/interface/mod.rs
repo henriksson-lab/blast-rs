@@ -12,6 +12,7 @@ pub use search::{Search, Subjects, Task};
 pub use sequence::{Molecule, Sequence, read_fasta};
 
 use ncbi_toolkit::corelib::ncbidiag::{CDiagHandler, SDiagMessage, eDiag_Warning, set_thread_diag_handler};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex};
 
 fn text(s: &[u8]) -> String {
@@ -30,11 +31,15 @@ impl CDiagHandler for Messages {
     }
 }
 
-/// Runs `f` with its messages collected instead of printed, also those of the threads it starts for a search.
-fn collect_messages<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
+/// Runs `f` with its messages collected instead of printed, also those of the threads it starts for a search. A panic is an error too.
+fn collect_messages<T, E: Into<Error>>(f: impl FnOnce() -> Result<T, E>) -> (Result<T>, Vec<String>) {
     let messages = Arc::new(Messages::default());
     let guard = set_thread_diag_handler(Some(messages.clone()));
-    let r = f();
+    // What `f` changes is its own, or behind locks of the original, which it releases on the way out.
+    let r = match catch_unwind(AssertUnwindSafe(f)) {
+        Ok(r) => r.map_err(Into::into),
+        Err(panic) => Err(Error::internal(panic)),
+    };
     drop(guard);
     let messages = std::mem::take(&mut *messages.0.lock().unwrap_or_else(|e| e.into_inner()));
     (r, messages)

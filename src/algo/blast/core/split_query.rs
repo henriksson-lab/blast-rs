@@ -56,7 +56,7 @@ pub const kOutOfMemory: i16 = -2;
 
 pub const kInvalidContext: i32 = -1;
 
-pub unsafe extern "C" fn split_query_blk_new(num_chunks: u32, gapped_merge: Boolean) -> *mut SSplitQueryBlk {
+pub unsafe extern "C-unwind" fn split_query_blk_new(num_chunks: u32, gapped_merge: Boolean) -> *mut SSplitQueryBlk {
     let mut retval: *mut SSplitQueryBlk = null_mut();
 
     if num_chunks == 0 {
@@ -136,7 +136,7 @@ pub unsafe extern "C" fn split_query_blk_new(num_chunks: u32, gapped_merge: Bool
     retval
 }
 
-pub unsafe extern "C" fn split_query_blk_free(mut squery_blk: *mut SSplitQueryBlk) -> *mut SSplitQueryBlk {
+pub unsafe extern "C-unwind" fn split_query_blk_free(mut squery_blk: *mut SSplitQueryBlk) -> *mut SSplitQueryBlk {
     if squery_blk.is_null() {
         return null_mut();
     }
@@ -182,7 +182,7 @@ pub unsafe extern "C" fn split_query_blk_free(mut squery_blk: *mut SSplitQueryBl
 /// Determines whether HSPs on different diagnonals may be merged
 /// @param squery_blk split query block structure [in]
 /// @return TRUE if possible, FALSE otherwise
-pub unsafe extern "C" fn split_query_blk_allow_gap(squery_blk: *mut SSplitQueryBlk) -> Boolean {
+pub unsafe extern "C-unwind" fn split_query_blk_allow_gap(squery_blk: *mut SSplitQueryBlk) -> Boolean {
     if !squery_blk.is_null() && (*squery_blk).gapped_merge != 0 {
         return TRUE;
     }
@@ -196,7 +196,7 @@ pub unsafe extern "C" fn split_query_blk_allow_gap(squery_blk: *mut SSplitQueryB
 /// @param starting_offset starting offset of this chunk [in]
 /// @param ending_offset ending offset of this chunk [in]
 /// @return 0 on success or kBadParameter if chunk_num is invalid
-pub unsafe extern "C" fn split_query_blk_set_chunk_bounds(
+pub unsafe extern "C-unwind" fn split_query_blk_set_chunk_bounds(
     squery_blk: *mut SSplitQueryBlk,
     chunk_num: u32,
     starting_offset: u32,
@@ -217,7 +217,7 @@ pub unsafe extern "C" fn split_query_blk_set_chunk_bounds(
 /// @param starting_offset starting offset of this chunk [in|out]
 /// @param ending_offset ending offset of this chunk [in|out]
 /// @return 0 on success or kBadParameter if chunk_num is invalid
-pub unsafe extern "C" fn split_query_blk_get_chunk_bounds(
+pub unsafe extern "C-unwind" fn split_query_blk_get_chunk_bounds(
     squery_blk: *const SSplitQueryBlk,
     chunk_num: u32,
     starting_offset: *mut usize,
@@ -240,7 +240,7 @@ pub unsafe extern "C" fn split_query_blk_get_chunk_bounds(
 /// @param chunk_num number of chunk to retrieve query indices [in]
 /// @param num_queries the return value of this function [in|out]
 /// @return 0 on success or kBadParameter
-pub unsafe extern "C" fn split_query_blk_get_num_queries_for_chunk(
+pub unsafe extern "C-unwind" fn split_query_blk_get_num_queries_for_chunk(
     squery_blk: *const SSplitQueryBlk,
     chunk_num: u32,
     num_queries: *mut usize,
@@ -257,7 +257,7 @@ pub unsafe extern "C" fn split_query_blk_get_num_queries_for_chunk(
 /// @param query_index query index to assign [in]
 /// @param chunk_num number of chunk to assign query index [in]
 /// @return 0 on success or kOutOfMemory
-pub unsafe extern "C" fn split_query_blk_add_query_to_chunk(
+pub unsafe extern "C-unwind" fn split_query_blk_add_query_to_chunk(
     squery_blk: *mut SSplitQueryBlk,
     query_index: u32,
     chunk_num: u32,
@@ -273,7 +273,7 @@ pub unsafe extern "C" fn split_query_blk_add_query_to_chunk(
 /// @param ctx_index query context index to assign [in]
 /// @param chunk_num number of chunk to assign query index [in]
 /// @return 0 on success or kOutOfMemory
-pub unsafe extern "C" fn split_query_blk_add_context_to_chunk(
+pub unsafe extern "C-unwind" fn split_query_blk_add_context_to_chunk(
     squery_blk: *mut SSplitQueryBlk,
     ctx_index: i32,
     chunk_num: u32,
@@ -289,7 +289,7 @@ pub unsafe extern "C" fn split_query_blk_add_context_to_chunk(
 /// @param offset the context offset to assign [in]
 /// @param chunk_num number of chunk to assign query index [in]
 /// @return 0 on success or kOutOfMemory
-pub unsafe extern "C" fn split_query_blk_add_context_offset_to_chunk(
+pub unsafe extern "C-unwind" fn split_query_blk_add_context_offset_to_chunk(
     squery_blk: *mut SSplitQueryBlk,
     offset: u32,
     chunk_num: u32,
@@ -307,7 +307,7 @@ pub unsafe extern "C" fn split_query_blk_add_context_offset_to_chunk(
 /// in this function and the last element in the array will be assigned the
 /// value UINT4_MAX. Caller is responsible for deallocating this.
 /// @return 0 on success or kOutOfMemory
-pub unsafe extern "C" fn split_query_blk_get_query_indices_for_chunk(
+pub unsafe extern "C-unwind" fn split_query_blk_get_query_indices_for_chunk(
     squery_blk: *const SSplitQueryBlk,
     chunk_num: u32,
     query_indices: *mut *mut u32,
@@ -344,7 +344,7 @@ pub unsafe extern "C" fn split_query_blk_get_query_indices_for_chunk(
 /// allocated in this function, caller is responsible for deallocating this.
 /// @param num_query_contexts size of the returned array in query_contexts
 /// @return 0 on success or kOutOfMemory
-pub unsafe extern "C" fn split_query_blk_get_query_contexts_for_chunk(
+pub unsafe extern "C-unwind" fn split_query_blk_get_query_contexts_for_chunk(
     squery_blk: *const SSplitQueryBlk,
     chunk_num: u32,
     query_contexts: *mut *mut i32,
@@ -390,7 +390,7 @@ pub unsafe extern "C" fn split_query_blk_get_query_contexts_for_chunk(
 ///                   element in the array will be assigned the value UINT4_MAX.
 ///                   Caller is responsible for deallocating this.
 /// @return 0 on success or kOutOfMemory
-pub unsafe extern "C" fn split_query_blk_get_context_offsets_for_chunk(
+pub unsafe extern "C-unwind" fn split_query_blk_get_context_offsets_for_chunk(
     squery_blk: *const SSplitQueryBlk,
     chunk_num: u32,
     context_offsets: *mut *mut u32,
@@ -424,7 +424,7 @@ pub unsafe extern "C" fn split_query_blk_get_context_offsets_for_chunk(
 /// @param squery_blk split query block structure [in]
 /// @param size size of the chunk overlap size [in]
 /// @return 0 on success or kBadParameter is squery_blk is NULL
-pub unsafe extern "C" fn split_query_blk_set_chunk_overlap_size(
+pub unsafe extern "C-unwind" fn split_query_blk_set_chunk_overlap_size(
     squery_blk: *mut SSplitQueryBlk,
     size: usize,
 ) -> i16 {
@@ -439,7 +439,7 @@ pub unsafe extern "C" fn split_query_blk_set_chunk_overlap_size(
 /// @param squery_blk split query block structure [in]
 /// @return chunk overlap size, 0 if value wasn't set or kBadParameter if
 /// squery_blk is NULL
-pub unsafe extern "C" fn split_query_blk_get_chunk_overlap_size(squery_blk: *const SSplitQueryBlk) -> usize {
+pub unsafe extern "C-unwind" fn split_query_blk_get_chunk_overlap_size(squery_blk: *const SSplitQueryBlk) -> usize {
     if squery_blk.is_null() {
         return kBadParameter as usize;
     }

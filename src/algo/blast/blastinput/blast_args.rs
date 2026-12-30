@@ -822,7 +822,7 @@ impl IBlastCmdLineArgs for CDiscontiguousMegablastArgs {
             } else if type_ == kTemplType_CodingAndOptimal.as_bytes() {
                 eMBWordTwoTemplates
             } else {
-                std::process::abort()
+                ncbi_toolkit::corelib::ncbiexpt::abort()
             };
             options.set_mb_template_type(temp_type as u8)?;
         }
@@ -2039,7 +2039,7 @@ impl IBlastCmdLineArgs for CQueryOptionsArgs {
                     b"both" => eNa_strand_both,
                     b"plus" => eNa_strand_plus,
                     b"minus" => eNa_strand_minus,
-                    _ => std::process::abort(),
+                    _ => ncbi_toolkit::corelib::ncbiexpt::abort(),
                 }
             } else {
                 eNa_strand_both

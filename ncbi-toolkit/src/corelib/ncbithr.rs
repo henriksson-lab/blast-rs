@@ -12,7 +12,7 @@ static sm_MainThreadIdInitialized: Mutex<bool> = Mutex::new(false);
 static s_ThreadCount: Mutex<TID> = Mutex::new(0);
 
 fn sx_get_next_thread_id() -> TID {
-    let mut c = s_ThreadCount.lock().unwrap();
+    let mut c = s_ThreadCount.lock().unwrap_or_else(|e| e.into_inner());
     *c += 1;
     *c
 }
@@ -30,7 +30,7 @@ impl CThread {
     pub fn get_self() -> TID {
         let mut id = sx_ThreadId.get();
         if id == 0 {
-            let mut initialized = sm_MainThreadIdInitialized.lock().unwrap();
+            let mut initialized = sm_MainThreadIdInitialized.lock().unwrap_or_else(|e| e.into_inner());
             if !*initialized {
                 *initialized = true;
                 id = kMainThreadId;

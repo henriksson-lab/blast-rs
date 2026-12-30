@@ -37,7 +37,7 @@ impl CSeqMaskerScore for CSeqMaskerScoreMeanGlob {
 
     fn post_advance(&mut self, mut step: u32, window: &CSeqMaskerWindow) -> Result<(), CException> {
         if step % window.unit_step() as u32 != 0 {
-            std::process::exit(1);
+            ncbi_toolkit::corelib::ncbiexpt::exit(1);
         }
 
         step /= window.unit_step() as u32;

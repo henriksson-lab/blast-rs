@@ -95,7 +95,7 @@ pub const kBlastErrMsg_CantCalculateUngappedKAParams: *const c_char = c"Could no
 /// @param lineno line number in the file above [in]
 /// @return newly allocated structure or NULL in case of memory allocation
 /// failure.
-pub unsafe extern "C" fn s_message_origin_new(filename: *const c_char, lineno: u32) -> *mut SMessageOrigin {
+pub unsafe extern "C-unwind" fn s_message_origin_new(filename: *const c_char, lineno: u32) -> *mut SMessageOrigin {
     let mut retval: *mut SMessageOrigin = null_mut();
 
     if filename.is_null() || !(strlen(filename) > 0) {
@@ -115,7 +115,7 @@ pub unsafe extern "C" fn s_message_origin_new(filename: *const c_char, lineno: u
 /// Deallocate a SMessageOrigin structure
 /// @param msgo structure to deallocate [in]
 /// @return NULL
-pub unsafe extern "C" fn s_message_origin_free(mut msgo: *mut SMessageOrigin) -> *mut SMessageOrigin {
+pub unsafe extern "C-unwind" fn s_message_origin_free(mut msgo: *mut SMessageOrigin) -> *mut SMessageOrigin {
     if !msgo.is_null() {
         sfree!((*msgo).filename);
         sfree!(msgo);
@@ -123,7 +123,7 @@ pub unsafe extern "C" fn s_message_origin_free(mut msgo: *mut SMessageOrigin) ->
     null_mut()
 }
 
-pub unsafe extern "C" fn blast_message_free(blast_msg: *mut Blast_Message) -> *mut Blast_Message {
+pub unsafe extern "C-unwind" fn blast_message_free(blast_msg: *mut Blast_Message) -> *mut Blast_Message {
     let mut var_msg: *mut Blast_Message = null_mut();
     let mut next: *mut Blast_Message = null_mut();
 
@@ -148,7 +148,7 @@ pub unsafe extern "C" fn blast_message_free(blast_msg: *mut Blast_Message) -> *m
 /// @param severity severity code [in]
 /// @param context query context to which this error applies [in]
 /// @param message User message to be saved [in]
-pub unsafe extern "C" fn blast_message_write(
+pub unsafe extern "C-unwind" fn blast_message_write(
     blast_msg: *mut *mut Blast_Message,
     severity: EBlastSeverity,
     context: i32,
@@ -184,7 +184,7 @@ pub unsafe extern "C" fn blast_message_write(
 
 /// Print a message with ErrPostEx
 /// @param blast_msg message to be printed [in]
-pub unsafe extern "C" fn blast_message_post(blast_msg: *mut Blast_Message) -> i16 {
+pub unsafe extern "C-unwind" fn blast_message_post(blast_msg: *mut Blast_Message) -> i16 {
     if blast_msg.is_null() {
         return 1;
     }
@@ -199,11 +199,11 @@ pub unsafe extern "C" fn blast_message_post(blast_msg: *mut Blast_Message) -> i1
 /// @param error_code error code returned from BLAST function [in]
 /// @param context context number so that query or frame can be found [in]
 /// @return Blast_Message structure containing error description
-pub unsafe extern "C" fn blast_perror(msg: *mut *mut Blast_Message, error_code: i16, context: i32) {
+pub unsafe extern "C-unwind" fn blast_perror(msg: *mut *mut Blast_Message, error_code: i16, context: i32) {
     blast_perror_ex(msg, error_code, null(), -1, context);
 }
 
-pub unsafe extern "C" fn blast_perror_ex(
+pub unsafe extern "C-unwind" fn blast_perror_ex(
     msg: *mut *mut Blast_Message,
     error_code: i16,
     file_name: *const c_char,

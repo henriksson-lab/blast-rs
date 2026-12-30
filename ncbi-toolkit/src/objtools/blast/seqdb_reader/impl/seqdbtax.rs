@@ -131,7 +131,7 @@ impl CSeqDBTaxInfo {
         // A static local variable whose constructor is tried again if it throws.
         static T: Mutex<Option<&'static CTaxDBFileInfo>> = Mutex::new(None);
         let t = {
-            let mut guard = T.lock().unwrap();
+            let mut guard = T.lock().unwrap_or_else(|e| e.into_inner());
             match *guard {
                 Some(t) => t,
                 None => {

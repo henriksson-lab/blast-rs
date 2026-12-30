@@ -7,7 +7,7 @@ use super::super::seqdbblob::CBlastDbBlob;
 use super::super::seqdbcommon::*;
 use super::seqdbatlas::{CSeqDBAtlas, CSeqDBFileMemMap, TIndx};
 use super::seqdbcol::CSeqDBColumn;
-use super::seqdbfile::{CSeqDBHdrFile, CSeqDBIdxFile, CSeqDBSeqFile};
+use super::seqdbfile::{CSeqDBHdrFile, CSeqDBIdxFile, CSeqDBSeqFile, s_damaged};
 use super::seqdbgeneral::*;
 use super::seqdbisam::CSeqDBIsam;
 use super::seqdbtax::CSeqDBTaxInfo;
@@ -105,7 +105,7 @@ macro_rules! DEFINE_ISAM_FILE {
     ($open:ident, $unlease:ident, $isam:ident, |$s:ident| $make:expr) => {
         /// Opens the file or adds a reference; the result is valid until it is given back.
         unsafe fn $open(&self) -> Result<Option<&CSeqDBIsam>, CException> {
-            let mut m = self.$isam.lock().unwrap();
+            let mut m = self.$isam.lock().unwrap_or_else(|e| e.into_inner());
             if m.isam.is_some() {
                 m.count += 1;
             } else {
@@ -117,7 +117,7 @@ macro_rules! DEFINE_ISAM_FILE {
         }
 
         fn $unlease(&self) {
-            let mut m = self.$isam.lock().unwrap();
+            let mut m = self.$isam.lock().unwrap_or_else(|e| e.into_inner());
             if m.isam.is_some() {
                 m.count -= 1;
                 if m.count == 0 {
@@ -398,6 +398,10 @@ fn s_seq_db_rebuild_dna_na4(buf4bit: &mut [u8], amb_chars: &[i32]) {
 
         // This could be made slightly faster for long runs.
         for _ in 0..=row_len {
+            if index >= buf4bit.len() {
+                // damaged data; the original writes there
+                return;
+            }
             if rem == 0 {
                 buf4bit[index] = (buf4bit[index] & 0x0F) + char_l;
                 rem = 1;
@@ -754,7 +758,7 @@ impl CSeqDBVol {
     }
 
     fn x_open_seq_file(&self) -> Result<(), CException> {
-        let _guard = self.m_mtx_seq.lock().unwrap();
+        let _guard = self.m_mtx_seq.lock().unwrap_or_else(|e| e.into_inner());
         if !self.m_seq_file_opened.load(Relaxed) && self.m_idx.get_num_oids() != 0 {
             unsafe { *self.m_seq.get() = Some(CSeqDBSeqFile::new(self.m_atlas, &self.m_vol_name, self.x_prot_nucl())?) };
         }
@@ -767,8 +771,15 @@ impl CSeqDBVol {
         deref(unsafe { (*self.m_seq.get()).as_ref() })
     }
 
+    /// The offsets of a sequence have to be in the sequence file. In that of proteins, there is a null before each.
+    #[inline]
+    fn x_check_seq_range(&self, start: TIndx, end: TIndx) -> Result<(), CException> {
+        let seq = self.x_seq()?;
+        if start >= self.m_is_aa as TIndx && end <= seq.m_file.get_file_length() { Ok(()) } else { Err(s_damaged(&seq.m_file_name)) }
+    }
+
     fn x_open_hdr_file(&self) -> Result<(), CException> {
-        let _guard = self.m_mtx_hdr.lock().unwrap();
+        let _guard = self.m_mtx_hdr.lock().unwrap_or_else(|e| e.into_inner());
         if !self.m_hdr_file_opened.load(Relaxed) && self.m_idx.get_num_oids() != 0 {
             unsafe { *self.m_hdr.get() = Some(CSeqDBHdrFile::new(self.m_atlas, &self.m_vol_name, self.x_prot_nucl())?) };
         }
@@ -803,7 +814,7 @@ impl CSeqDBVol {
 
     unsafe fn x_open_hash_file(&self) -> Result<(), CException> {
         static MTX: Mutex<()> = Mutex::new(());
-        let _guard = MTX.lock().unwrap();
+        let _guard = MTX.lock().unwrap_or_else(|e| e.into_inner());
         if !self.m_hash_file_opened.load(Relaxed) {
             *self.m_isam_hash.get() = self.x_new_isam(b'h', eHashId)?.map(|b| *b);
         }
@@ -813,7 +824,7 @@ impl CSeqDBVol {
 
     fn x_open_oid_file(&self) -> Result<(), CException> {
         static MTX: Mutex<()> = Mutex::new(());
-        let _guard = MTX.lock().unwrap();
+        let _guard = MTX.lock().unwrap_or_else(|e| e.into_inner());
         if !self.m_oid_file_opened.load(Relaxed)
             && CSeqDBGiIndex::index_exists(&self.m_vol_name, self.x_prot_nucl())
             && self.m_idx.get_num_oids() != 0
@@ -859,6 +870,8 @@ impl CSeqDBVol {
         unsafe { self.m_idx.get_seq_start_end(oid, &mut start_offset, &mut end_offset)? };
 
         debug_assert!(self.m_idx.get_seq_type() == b'n');
+
+        self.x_check_seq_range(start_offset, end_offset)?;
 
         let whole_bytes = (end_offset - start_offset - 1) as i32;
 
@@ -1148,7 +1161,7 @@ impl CSeqDBVol {
             // Get ranges for this sequence, unless they are of no use.
             let mut range_set = None;
             {
-                let cache = self.m_range_cache.lock().unwrap();
+                let cache = self.m_range_cache.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(r) = cache.get(&oid) {
                     if region.is_none() && !r.m_ranges.is_empty() && CSeqDBRangeList::immediate_length() < base_length {
                         range_set = Some(r.m_ranges.clone());
@@ -1285,6 +1298,7 @@ impl CSeqDBVol {
         }
 
         self.m_idx.get_seq_start_end(oid, &mut start_offset, &mut end_offset)?;
+        self.x_check_seq_range(start_offset, end_offset)?;
 
         let seqtype = self.m_idx.get_seq_type();
 
@@ -1564,6 +1578,9 @@ impl CSeqDBVol {
             self.m_idx.get_hdr_start_end(oid, &mut hdr_start, &mut hdr_end)?;
 
             let hdr = deref((*self.m_hdr.get()).as_ref())?;
+            if hdr_end > hdr.m_file.get_file_length() {
+                return Err(s_damaged(&hdr.m_file_name));
+            }
             let asn_region = hdr.get_file_data_ptr(hdr_start);
 
             Ok(std::slice::from_raw_parts(asn_region, (hdr_end - hdr_start) as usize))
@@ -1595,6 +1612,7 @@ impl CSeqDBVol {
             if !ok {
                 NCBI_THROW!(CSeqDBException, eFileErr, "File error: could not get ambiguity data.");
             }
+            self.x_check_seq_range(start_offset, end_offset)?;
 
             let length = (end_offset - start_offset) as i32;
 
@@ -1607,7 +1625,12 @@ impl CSeqDBVol {
                 // This is probably unnecessary
                 let total = total & 0x7FFFFFFF;
 
-                Ok((0..total as usize).map(|i| seq_db_get_std_ord(buffer.add(i))).collect())
+                let amb_chars: Vec<i32> = (0..total as usize).map(|i| seq_db_get_std_ord(buffer.add(i))).collect();
+                // The first number is that of the others, or in the new format of pairs of others.
+                if !amb_chars.first().is_some_and(|&n| (n & 0x7FFFFFFF) as usize <= amb_chars.len() - 1) {
+                    return Err(s_damaged(&self.x_seq()?.m_file_name));
+                }
+                Ok(amb_chars)
             } else {
                 Ok(Vec::new())
             }
@@ -1949,7 +1972,7 @@ impl CSeqDBVol {
             }
         }
         for isam in [&self.m_isam_pig, &self.m_isam_gi, &self.m_isam_str] {
-            if let Some(isam) = &isam.lock().unwrap().isam {
+            if let Some(isam) = &isam.lock().unwrap_or_else(|e| e.into_inner()).isam {
                 isam.un_lease();
             }
         }
@@ -2080,6 +2103,7 @@ impl CSeqDBVol {
 
         self.open_seq_file()?;
         unsafe { self.m_idx.get_seq_start_end(oid, &mut start_s, &mut end_s)? };
+        self.x_check_seq_range(start_s, end_s)?;
 
         let mut amb_ok = true;
 
@@ -2094,6 +2118,7 @@ impl CSeqDBVol {
             map_begin = start_s - 1;
         } else {
             amb_ok = unsafe { self.m_idx.get_amb_start_end(oid, &mut start_a, &mut end_a)? };
+            self.x_check_seq_range(start_a, end_a)?;
 
             map_begin = start_s;
         }
@@ -2177,7 +2202,7 @@ impl CSeqDBVol {
 
     /// Apply a range of offsets to a database sequence.
     pub fn set_offset_ranges(&self, oid: i32, offset_ranges: &TRangeList, append_ranges: bool, cache_data: bool) {
-        let mut cache = self.m_range_cache.lock().unwrap();
+        let mut cache = self.m_range_cache.lock().unwrap_or_else(|e| e.into_inner());
 
         if offset_ranges.is_empty() && !cache_data && !append_ranges {
             // Specifying no-cache plus an empty non-append range list
@@ -2201,7 +2226,7 @@ impl CSeqDBVol {
 
     /// Flush all offset ranges cached.
     pub fn flush_offset_range_cache(&self) {
-        self.m_range_cache.lock().unwrap().clear();
+        self.m_range_cache.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 
     /// Simplify the GI list configuration: if there are both a user list and volume lists of GIs

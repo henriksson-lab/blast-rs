@@ -2,7 +2,8 @@
 
 use core::ffi::{c_char, c_long};
 use core::ptr::null_mut;
-use libc::{calloc, exit, free, malloc, memcpy};
+use libc::{calloc, free, malloc, memcpy};
+use ncbi_toolkit::corelib::ncbiexpt::exit;
 use crate::algo::blast::composition_adjustment::compo_mode_condition::blast_choose_matrix_adjust_rule;
 use crate::algo::blast::composition_adjustment::composition_constants::{COMPO_LARGEST_ALPHABET, COMPO_NUM_TRUE_AA, COMPO_SCORE_MIN, ECompoAdjustModes, EMatrixAdjustRule, eCompoScaleOldMatrix, eCompositionBasedStats, eRelEntropyOldMatrixNewContext, eRelEntropyOldMatrixOldContext, eUnconstrainedRelEntropy, eUserSpecifiedRelEntropy};
 use crate::algo::blast::composition_adjustment::matrix_frequency_data::blast_get_joint_probs_for_matrix;
@@ -146,7 +147,7 @@ pub static BLOS62: [[f64; COMPO_NUM_TRUE_AA as usize]; COMPO_NUM_TRUE_AA as usiz
  [0.0, -3.0, -3.0, -3.0, -1.0, -2.0, -2.0, -3.0, -3.0, 3.0, 1.0, -2.0, 1.0, -1.0, -2.0, -2.0, 0.0, -3.0, -1.0, 4.0]];
 
 /// Documented in composition_adjustment.h.
-pub unsafe extern "C" fn blast_apply_pseudocounts(
+pub unsafe extern "C-unwind" fn blast_apply_pseudocounts(
     probs20: *mut f64,
     number_of_observations: i32,
     background_probs20: *const f64,
@@ -179,7 +180,7 @@ pub unsafe extern "C" fn blast_apply_pseudocounts(
 }
 
 /// Documented in composition_adjustment.h.
-pub unsafe extern "C" fn blast_get_relative_entropy(a: *const f64, b: *const f64) -> f64 {
+pub unsafe extern "C-unwind" fn blast_get_relative_entropy(a: *const f64, b: *const f64) -> f64 {
     let mut i: i32; /* loop index over letters */
     let mut temp: f64; /* intermediate term */
     let mut value: f64 = 0.0; /* square of relative entropy */
@@ -261,7 +262,7 @@ pub unsafe extern "C" fn blast_get_relative_entropy(a: *const f64, b: *const f64
 /// that is protected against overflow is more difficult.  So (despite
 /// the length of this comment) the Newton iteration on f(x) is the
 /// simpler solution.
-pub unsafe extern "C" fn blast_calc_lambda_full_precision(
+pub unsafe extern "C-unwind" fn blast_calc_lambda_full_precision(
     plambda: *mut f64,
     piterations: *mut i32,
     score: *mut *mut f64,
@@ -412,7 +413,7 @@ pub unsafe extern "C" fn blast_calc_lambda_full_precision(
 }
 
 /// Documented in composition_adjustment.h.
-pub unsafe extern "C" fn blast_matrix_entropy(
+pub unsafe extern "C-unwind" fn blast_matrix_entropy(
     matrix: *mut *mut f64,
     alphsize: i32,
     row_prob: *const f64,
@@ -438,7 +439,7 @@ pub unsafe extern "C" fn blast_matrix_entropy(
 }
 
 /// Documented in composition_adjustment.h.
-pub unsafe extern "C" fn blast_target_freq_entropy(target_freq: *mut *mut f64) -> f64 {
+pub unsafe extern "C-unwind" fn blast_target_freq_entropy(target_freq: *mut *mut f64) -> f64 {
     let mut i: i32;
     let mut j: i32; /* iteration indices */
     let mut entropy: f64; /* the entropy to be returned */
@@ -471,7 +472,7 @@ pub unsafe extern "C" fn blast_target_freq_entropy(target_freq: *mut *mut f64) -
 }
 
 /// Documented in composition_adjustment.h.
-pub unsafe extern "C" fn blast_calc_freq_ratios(
+pub unsafe extern "C-unwind" fn blast_calc_freq_ratios(
     ratios: *mut *mut f64,
     alphsize: i32,
     row_prob: *mut f64,
@@ -496,7 +497,7 @@ pub unsafe extern "C" fn blast_calc_freq_ratios(
 }
 
 /// Documented in composition_adjustment.h.
-pub unsafe extern "C" fn blast_freq_ratio_to_score(matrix: *mut *mut f64, rows: i32, cols: i32, lambda: f64) {
+pub unsafe extern "C-unwind" fn blast_freq_ratio_to_score(matrix: *mut *mut f64, rows: i32, cols: i32, lambda: f64) {
     let mut i: i32;
     i = 0;
     while i < rows {
@@ -521,7 +522,7 @@ pub unsafe extern "C" fn blast_freq_ratio_to_score(matrix: *mut *mut f64, rows: 
 /// @param outputLetterProbs   the ARND letter probabilities [out]
 /// @param inputLetterProbs    the NCBIstdaa letter probabilities [in]
 /// @param alphsize            the size of the alphabet
-pub unsafe extern "C" fn s_gather_letter_probs(
+pub unsafe extern "C-unwind" fn s_gather_letter_probs(
     output_letter_probs: *mut f64,
     input_letter_probs: *const f64,
     alphsize: i32,
@@ -545,7 +546,7 @@ pub unsafe extern "C" fn s_gather_letter_probs(
 /// @param std_probs   the NCBIstdaa letter probabilities [out]
 /// @param alphsize    size of the NCBIstdaa alphabet [in]
 /// @param probs       the ARND letter probabilities [in]
-pub unsafe extern "C" fn s_unpack_letter_probs(std_probs: *mut f64, alphsize: i32, probs: *const f64) {
+pub unsafe extern "C-unwind" fn s_unpack_letter_probs(std_probs: *mut f64, alphsize: i32, probs: *const f64) {
     let mut c: i32; /*index over characters*/
 
     c = 0;
@@ -565,7 +566,7 @@ pub unsafe extern "C" fn s_unpack_letter_probs(std_probs: *mut f64, alphsize: i3
 ///                  be set; on exit, values for the two-character
 ///                  ambiguities will also be set.
 /// @param alphsize  the size of the alphabet
-pub unsafe extern "C" fn s_set_pair_ambig_probs_to_sum(probs: *mut f64, alphsize: i32) {
+pub unsafe extern "C-unwind" fn s_set_pair_ambig_probs_to_sum(probs: *mut f64, alphsize: i32) {
     *probs.offset(eBchar as isize) = *probs.offset(eDchar as isize) + *probs.offset(eNchar as isize);
     *probs.offset(eZchar as isize) = *probs.offset(eEchar as isize) + *probs.offset(eQchar as isize);
     if alphsize > eJchar {
@@ -574,7 +575,7 @@ pub unsafe extern "C" fn s_set_pair_ambig_probs_to_sum(probs: *mut f64, alphsize
 }
 
 /// Documented in composition_adjustment.h.
-pub unsafe extern "C" fn blast_entropy_old_freq_new_context(
+pub unsafe extern "C-unwind" fn blast_entropy_old_freq_new_context(
     entropy: *mut f64,
     lambda: *mut f64,
     iter_count: *mut i32,
@@ -647,7 +648,7 @@ pub unsafe extern "C" fn blast_entropy_old_freq_new_context(
 }
 
 /// Documented in composition_adjustment.h.
-pub unsafe extern "C" fn blast_true_aa_to_std_target_freqs(
+pub unsafe extern "C-unwind" fn blast_true_aa_to_std_target_freqs(
     std_freq: *mut *mut f64,
     std_alphsize: i32,
     freq: *mut *mut f64,
@@ -755,7 +756,7 @@ pub unsafe extern "C" fn blast_true_aa_to_std_target_freqs(
 ///                     of a score matrix to this routine by setting incM
 ///                     to the number of elements in a column.
 /// @param probs        background probabilities for a sequence.
-pub unsafe extern "C" fn s_calc_avg_score(m: *mut f64, alphsize: i32, inc_m: i32, probs: *const f64) -> f64 {
+pub unsafe extern "C-unwind" fn s_calc_avg_score(m: *mut f64, alphsize: i32, inc_m: i32, probs: *const f64) -> f64 {
     let mut j: i32; /* iteration index */
     let mut score_i_x: f64 = 0.0; /* score of character i substituted by X */
 
@@ -778,7 +779,7 @@ pub unsafe extern "C" fn s_calc_avg_score(m: *mut f64, alphsize: i32, inc_m: i32
 ///                     of a score matrix to this routine by setting incM
 ///                     to the number of elements in a column.
 /// @param probs        background probabilities for a sequence.
-pub unsafe extern "C" fn s_calc_x_score(m: *mut f64, alphsize: i32, inc_m: i32, probs: *const f64) -> f64 {
+pub unsafe extern "C-unwind" fn s_calc_x_score(m: *mut f64, alphsize: i32, inc_m: i32, probs: *const f64) -> f64 {
     MIN(s_calc_avg_score(m, alphsize, inc_m, probs), kMaximumXscore)
 }
 
@@ -792,7 +793,7 @@ pub unsafe extern "C" fn s_calc_x_score(m: *mut f64, alphsize: i32, inc_m: i32, 
 ///                      to the rows of M.
 /// @param col_probs     character frequencies for the sequence corresponding
 ///                      to the columns of M.
-pub unsafe extern "C" fn s_set_xuo_scores(
+pub unsafe extern "C-unwind" fn s_set_xuo_scores(
     m: *mut *mut f64,
     alphsize: i32,
     row_probs: *const f64,
@@ -863,7 +864,7 @@ pub unsafe extern "C" fn s_set_xuo_scores(
 }
 
 /// Return the nearest integer to x.
-pub unsafe extern "C" fn nint(mut x: f64) -> c_long {
+pub unsafe extern "C-unwind" fn nint(mut x: f64) -> c_long {
     x += if x >= 0.0 { 0.5 } else { -0.5 };
     x as c_long
 }
@@ -876,7 +877,7 @@ pub unsafe extern "C" fn nint(mut x: f64) -> c_long {
 ///                           scores [in]
 /// @param rows               the number of rows of the matrices.
 /// @param cols               the number of columns in matrix.
-pub unsafe extern "C" fn s_round_score_matrix(
+pub unsafe extern "C-unwind" fn s_round_score_matrix(
     matrix: *mut *mut i32,
     rows: i32,
     cols: i32,
@@ -915,7 +916,7 @@ pub unsafe extern "C" fn s_round_score_matrix(
 /// @param col_prob      probabilities of true amino acids in the sequence
 ///                      corresponding to the columns of matrix (length = 20)
 /// @param Lambda        the desired scale of this matrix
-pub unsafe extern "C" fn s_scores_std_alphabet(
+pub unsafe extern "C-unwind" fn s_scores_std_alphabet(
     matrix: *mut *mut i32,
     alphsize: i32,
     target_freq: *mut *mut f64,
@@ -968,7 +969,7 @@ pub unsafe extern "C" fn s_scores_std_alphabet(
 /// @param obs_max    largest value in the matrix
 /// @param matrix     a scoring matrix for the ncbistdaa alphabet
 /// @param rows       number of rows in the matrix
-pub unsafe extern "C" fn s_get_score_range(
+pub unsafe extern "C-unwind" fn s_get_score_range(
     obs_min: *mut i32,
     obs_max: *mut i32,
     matrix: *mut *mut i32,
@@ -1023,7 +1024,7 @@ pub unsafe extern "C" fn s_get_score_range(
 /// @param scoreProb         is an array of probabilities for each score
 ///                          that is to be used as a field in return_sfp
 /// @return 0 on success, -1 on out-of-memory
-pub unsafe extern "C" fn s_get_matrix_score_probs(
+pub unsafe extern "C-unwind" fn s_get_matrix_score_probs(
     score_prob: *mut *mut f64,
     obs_min: *mut i32,
     obs_max: *mut i32,
@@ -1084,7 +1085,7 @@ pub unsafe extern "C" fn s_get_matrix_score_probs(
 /// @param subjectProbArray  is an array containing the probability of
 ///                          occurrence of each residue in the subject
 /// @return 0 on success, -1 on out-of-memory
-pub unsafe extern "C" fn s_get_pssm_score_probs(
+pub unsafe extern "C-unwind" fn s_get_pssm_score_probs(
     score_prob: *mut *mut f64,
     obs_min: *mut i32,
     obs_max: *mut i32,
@@ -1133,7 +1134,7 @@ pub unsafe extern "C" fn s_get_pssm_score_probs(
 }
 
 /// Documented in composition_adjustment.h.
-pub unsafe extern "C" fn blast_int4_matrix_from_freq(
+pub unsafe extern "C-unwind" fn blast_int4_matrix_from_freq(
     matrix: *mut *mut i32,
     alphsize: i32,
     freq: *mut *mut f64,
@@ -1156,7 +1157,7 @@ pub unsafe extern "C" fn blast_int4_matrix_from_freq(
 }
 
 /// Documented in composition_adjustment.h.
-pub unsafe extern "C" fn blast_matrix_info_free(ss: *mut *mut Blast_MatrixInfo) {
+pub unsafe extern "C-unwind" fn blast_matrix_info_free(ss: *mut *mut Blast_MatrixInfo) {
     if !(*ss).is_null() {
         free((**ss).matrix_name.cast());
         nlm_int4_matrix_free(&raw mut (**ss).start_matrix);
@@ -1167,7 +1168,7 @@ pub unsafe extern "C" fn blast_matrix_info_free(ss: *mut *mut Blast_MatrixInfo) 
 }
 
 /// Documented in composition_adjustment.h.
-pub unsafe extern "C" fn blast_matrix_info_new(
+pub unsafe extern "C-unwind" fn blast_matrix_info_new(
     rows: i32,
     cols: i32,
     position_based: i32,
@@ -1219,7 +1220,7 @@ pub unsafe extern "C" fn blast_matrix_info_new(
 ///                     stop character.
 /// @param col_prob     letter probabilities
 /// @param Lambda       scale of the new matrix
-pub unsafe extern "C" fn s_scale_pssm(
+pub unsafe extern "C-unwind" fn s_scale_pssm(
     matrix: *mut *mut i32,
     rows: i32,
     cols: i32,
@@ -1274,7 +1275,7 @@ pub unsafe extern "C" fn s_scale_pssm(
 /// @param col_prob     letter probabilities for the sequence
 ///                     corresponding to the columns of the matrix.
 /// @param Lambda       scale of the new matrix
-pub unsafe extern "C" fn s_scale_square_matrix(
+pub unsafe extern "C-unwind" fn s_scale_square_matrix(
     matrix: *mut *mut i32,
     alphsize: i32,
     freq_ratios: *mut *mut f64,
@@ -1322,13 +1323,13 @@ pub unsafe extern "C" fn s_scale_square_matrix(
 pub const LambdaRatioLowerBound: f64 = 0.5;
 
 /// Documented in composition_adjustment.h.
-pub unsafe extern "C" fn blast_composition_based_stats(
+pub unsafe extern "C-unwind" fn blast_composition_based_stats(
     matrix: *mut *mut i32,
     lambda_ratio: *mut f64,
     ss: *const Blast_MatrixInfo,
     query_prob: *const f64,
     res_prob: *const f64,
-    calc_lambda: Option<unsafe extern "C" fn(*mut f64, i32, i32, f64) -> f64>,
+    calc_lambda: Option<unsafe extern "C-unwind" fn(*mut f64, i32, i32, f64) -> f64>,
     p_value_adjustment: i32,
 ) -> i32 {
     let correct_ungapped_lambda: f64; /* new value of ungapped lambda */
@@ -1407,7 +1408,7 @@ pub unsafe extern "C" fn blast_composition_based_stats(
 }
 
 /// Documented in composition_adjustment.h.
-pub unsafe extern "C" fn blast_read_aa_composition(
+pub unsafe extern "C-unwind" fn blast_read_aa_composition(
     composition: *mut Blast_AminoAcidComposition,
     alphsize: i32,
     sequence: *const u8,
@@ -1457,7 +1458,7 @@ pub unsafe extern "C" fn blast_read_aa_composition(
 }
 
 /// Documented in composition_adjustment.h.
-pub unsafe extern "C" fn blast_get_composition_range(
+pub unsafe extern "C-unwind" fn blast_get_composition_range(
     pleft: *mut i32,
     pright: *mut i32,
     subject_data: *const u8,
@@ -1514,7 +1515,7 @@ pub unsafe extern "C" fn blast_get_composition_range(
 }
 
 /// Documented in composition_adjustment.h.
-pub unsafe extern "C" fn blast_composition_workspace_free(p_n_rrecord: *mut *mut Blast_CompositionWorkspace) {
+pub unsafe extern "C-unwind" fn blast_composition_workspace_free(p_n_rrecord: *mut *mut Blast_CompositionWorkspace) {
     let n_rrecord: *mut Blast_CompositionWorkspace = *p_n_rrecord;
 
     if !n_rrecord.is_null() {
@@ -1530,7 +1531,7 @@ pub unsafe extern "C" fn blast_composition_workspace_free(p_n_rrecord: *mut *mut
 }
 
 /// Documented in composition_adjustment.h.
-pub unsafe extern "C" fn blast_composition_workspace_new() -> *mut Blast_CompositionWorkspace {
+pub unsafe extern "C-unwind" fn blast_composition_workspace_new() -> *mut Blast_CompositionWorkspace {
     /* record to allocate
     and return */
     let mut n_rrecord: *mut Blast_CompositionWorkspace;
@@ -1583,7 +1584,7 @@ pub unsafe extern "C" fn blast_composition_workspace_new() -> *mut Blast_Composi
 }
 
 /// Documented in composition_adjustment.h.
-pub unsafe extern "C" fn blast_composition_workspace_init(
+pub unsafe extern "C-unwind" fn blast_composition_workspace_init(
     n_rrecord: *mut Blast_CompositionWorkspace,
     matrix_name: *const c_char,
 ) -> i32 {
@@ -1605,7 +1606,7 @@ pub unsafe extern "C" fn blast_composition_workspace_init(
 }
 
 /// Documented in composition_adjustment.h.
-pub unsafe extern "C" fn blast_composition_matrix_adj(
+pub unsafe extern "C-unwind" fn blast_composition_matrix_adj(
     matrix: *mut *mut i32,
     alphsize: i32,
     matrix_adjust_rule: EMatrixAdjustRule,
@@ -1706,7 +1707,7 @@ pub unsafe extern "C" fn blast_composition_matrix_adj(
 }
 
 /// Documented in composition_adjustment.h.
-pub unsafe extern "C" fn blast_adjust_scores(
+pub unsafe extern "C-unwind" fn blast_adjust_scores(
     matrix: *mut *mut i32,
     query_composition: *const Blast_AminoAcidComposition,
     query_length: i32,
@@ -1717,7 +1718,7 @@ pub unsafe extern "C" fn blast_adjust_scores(
     re_pseudocounts: i32,
     n_rrecord: *mut Blast_CompositionWorkspace,
     matrix_adjust_rule: *mut EMatrixAdjustRule,
-    calc_lambda: Option<unsafe extern "C" fn(*mut f64, i32, i32, f64) -> f64>,
+    calc_lambda: Option<unsafe extern "C-unwind" fn(*mut f64, i32, i32, f64) -> f64>,
     pvalue_for_this_pair: *mut f64,
     composition_test_index: i32,
     ratio_to_pass_back: *mut f64,

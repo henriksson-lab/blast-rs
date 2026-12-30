@@ -55,12 +55,12 @@ pub struct CNewEvent {
 
 impl CNewEvent {
     fn signal_some(&self) {
-        *self.m_Signaled.lock().unwrap() = true;
+        *self.m_Signaled.lock().unwrap_or_else(|e| e.into_inner()) = true;
         self.m_Cond.notify_one();
     }
 
     fn wait_for_signal(&self) {
-        let mut signaled = self.m_Cond.wait_while(self.m_Signaled.lock().unwrap(), |s| !*s).unwrap();
+        let mut signaled = self.m_Cond.wait_while(self.m_Signaled.lock().unwrap_or_else(|e| e.into_inner()), |s| !*s).unwrap_or_else(|e| e.into_inner());
         *signaled = false;
     }
 }
@@ -77,20 +77,20 @@ impl CBlastNodeMailbox {
     }
 
     pub fn send_msg(&self, msg: CBlastNodeMsg) {
-        self.m_MsgQueue.lock().unwrap().push_back(msg);
+        self.m_MsgQueue.lock().unwrap_or_else(|e| e.into_inner()).push_back(msg);
         self.m_Notify.signal_some();
     }
 
     pub fn read_msg(&self) -> Option<CBlastNodeMsg> {
-        self.m_MsgQueue.lock().unwrap().pop_front()
+        self.m_MsgQueue.lock().unwrap_or_else(|e| e.into_inner()).pop_front()
     }
 
     pub fn unread_msg(&self, msg: CBlastNodeMsg) {
-        self.m_MsgQueue.lock().unwrap().push_front(msg);
+        self.m_MsgQueue.lock().unwrap_or_else(|e| e.into_inner()).push_front(msg);
     }
 
     pub fn get_num_msgs(&self) -> i32 {
-        self.m_MsgQueue.lock().unwrap().len() as i32
+        self.m_MsgQueue.lock().unwrap_or_else(|e| e.into_inner()).len() as i32
     }
 
     pub fn get_node_num(&self) -> i32 {
@@ -172,7 +172,7 @@ pub trait CBlastNode: Send + Sync {
         self.data().m_NodeNum
     }
     fn get_state(&self) -> EState {
-        *self.data().m_State.lock().unwrap()
+        *self.data().m_State.lock().unwrap_or_else(|e| e.into_inner())
     }
     fn get_status(&self) -> i32 {
         self.data().m_Status.load(SeqCst)
@@ -194,7 +194,7 @@ pub trait CBlastNode: Send + Sync {
     }
 
     fn set_state(&self, state: EState) {
-        *self.data().m_State.lock().unwrap() = state;
+        *self.data().m_State.lock().unwrap_or_else(|e| e.into_inner()) = state;
     }
     fn set_status(&self, status: i32) {
         self.data().m_Status.store(status, SeqCst);
@@ -206,7 +206,7 @@ pub trait CBlastNode: Send + Sync {
     fn set_data_loader_prefix(&self) {
         let t_id = CThread::get_self();
         if t_id != 0 {
-            *self.data().m_DataLoaderPrefix.lock().unwrap() = format!("BLASTDB_THREAD{t_id}_").into_bytes();
+            *self.data().m_DataLoaderPrefix.lock().unwrap_or_else(|e| e.into_inner()) = format!("BLASTDB_THREAD{t_id}_").into_bytes();
         }
     }
 }

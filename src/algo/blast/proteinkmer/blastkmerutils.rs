@@ -588,7 +588,7 @@ pub fn get_lsh_hashes5(query_hash: &[Vec<u32>], lsh_hash_vec: &mut Vec<Vec<u32>>
 
 /// Get the random numbers for the hash function.
 pub fn get_random_numbers(a: &mut [u32], b: &mut [u32], num_hashes: i32) {
-    let _guard = randMutex.lock().unwrap();
+    let _guard = randMutex.lock().unwrap_or_else(|e| e.into_inner());
     let mut random = CRandom::from_seed(1); // Always have the same random numbers.
     for i in 0..num_hashes as usize {
         loop {
@@ -604,7 +604,7 @@ pub fn get_random_numbers(a: &mut [u32], b: &mut [u32], num_hashes: i32) {
 
 /// Function to read in KValues for Buhler approach
 pub fn get_k_values(kvector: &mut Vec<Vec<i32>>, k_value: i32, l_value: i32, array_size: i32) {
-    let _guard = randMutex.lock().unwrap();
+    let _guard = randMutex.lock().unwrap_or_else(|e| e.into_inner());
     let mut random = CRandom::from_seed(10);
     for _ in 0..l_value {
         let mut ktemp = vec![];

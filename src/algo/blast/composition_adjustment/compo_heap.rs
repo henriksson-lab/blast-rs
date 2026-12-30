@@ -115,7 +115,7 @@ pub fn CMP<T: PartialOrd>(a: T, b: T) -> i32 {
 }
 
 /// Compare two records in the heap.
-pub unsafe extern "C" fn s_compo_heap_record_compare(
+pub unsafe extern "C-unwind" fn s_compo_heap_record_compare(
     place1: *mut BlastCompo_HeapRecord,
     place2: *mut BlastCompo_HeapRecord,
 ) -> i32 {
@@ -135,7 +135,7 @@ pub unsafe extern "C" fn s_compo_heap_record_compare(
 }
 
 /// Swap two records in the heap.
-pub unsafe extern "C" fn s_compo_heap_record_swap(
+pub unsafe extern "C-unwind" fn s_compo_heap_record_swap(
     record1: *mut BlastCompo_HeapRecord,
     record2: *mut BlastCompo_HeapRecord,
 ) {
@@ -167,7 +167,7 @@ pub unsafe extern "C" fn s_compo_heap_record_swap(
 /// as to be a valid heap.  This routine checks every element in the
 /// subtree, and so is very time consuming.  It is for debugging
 /// purposes only.
-pub unsafe extern "C" fn s_compo_heap_is_valid(
+pub unsafe extern "C-unwind" fn s_compo_heap_is_valid(
     heap_array: *mut BlastCompo_HeapRecord,
     i: i32,
     n: i32,
@@ -196,7 +196,7 @@ pub unsafe extern "C" fn s_compo_heap_is_valid(
 /// @param heapArray    array representing the heap stored as a binary tree
 /// @param top          the index of the root element of a subtree
 /// @param n            the size of the entire heap.
-pub unsafe extern "C" fn s_compo_heapify_down(heap_array: *mut BlastCompo_HeapRecord, top: i32, n: i32) {
+pub unsafe extern "C-unwind" fn s_compo_heapify_down(heap_array: *mut BlastCompo_HeapRecord, top: i32, n: i32) {
     let mut i: i32;
     let mut left: i32;
     let mut right: i32;
@@ -241,7 +241,7 @@ pub unsafe extern "C" fn s_compo_heapify_down(heap_array: *mut BlastCompo_HeapRe
 ///
 /// @param heapArray      array representing the heap as a binary tree
 /// @param i              element in heap array that may be out of order [in]
-pub unsafe extern "C" fn s_compo_heapify_up(heap_array: *mut BlastCompo_HeapRecord, mut i: i32) {
+pub unsafe extern "C-unwind" fn s_compo_heapify_up(heap_array: *mut BlastCompo_HeapRecord, mut i: i32) {
     /* index to the node that is the
     parent of node i */
     let mut parent: i32 = i / 2;
@@ -262,7 +262,7 @@ pub unsafe extern "C" fn s_compo_heapify_up(heap_array: *mut BlastCompo_HeapReco
 ///  a representation as a heap-ordered array.
 ///
 ///  @param self         the BlastCompo_Heap to convert
-pub unsafe extern "C" fn s_convert_to_heap(self_: *mut BlastCompo_Heap) {
+pub unsafe extern "C-unwind" fn s_convert_to_heap(self_: *mut BlastCompo_Heap) {
     if !(*self_).array.is_null() {
         /* If we aren't already a heap */
         let mut i: i32; /* heap node index */
@@ -283,7 +283,7 @@ pub unsafe extern "C" fn s_convert_to_heap(self_: *mut BlastCompo_Heap) {
 }
 
 /// Documented in compo_heap.h.
-pub unsafe extern "C" fn blast_compo_heap_would_insert(
+pub unsafe extern "C-unwind" fn blast_compo_heap_would_insert(
     self_: *mut BlastCompo_Heap,
     e_value: f64,
     score: i32,
@@ -323,7 +323,7 @@ pub unsafe extern "C" fn blast_compo_heap_would_insert(
 /// @param score             the best score among the alignments
 /// @param subject_index     the index of the subject sequence in the database
 /// @return 0 on success, -1 on failure (out-of-memory)
-pub unsafe extern "C" fn s_comp_heap_record_insert_at_end(
+pub unsafe extern "C-unwind" fn s_comp_heap_record_insert_at_end(
     array: *mut *mut BlastCompo_HeapRecord,
     length: *mut i32,
     capacity: *mut i32,
@@ -360,7 +360,7 @@ pub unsafe extern "C" fn s_comp_heap_record_insert_at_end(
 }
 
 /// Documented in compo_heap.h.
-pub unsafe extern "C" fn blast_compo_heap_insert(
+pub unsafe extern "C-unwind" fn blast_compo_heap_insert(
     self_: *mut BlastCompo_Heap,
     alignments: *mut c_void,
     e_value: f64,
@@ -447,12 +447,12 @@ pub unsafe extern "C" fn blast_compo_heap_insert(
 }
 
 /// Documented in compo_heap.h.
-pub unsafe extern "C" fn blast_compo_heap_filled_to_cutoff(self_: *const BlastCompo_Heap) -> i32 {
+pub unsafe extern "C-unwind" fn blast_compo_heap_filled_to_cutoff(self_: *const BlastCompo_Heap) -> i32 {
     ((*self_).n >= (*self_).heap_threshold && (*self_).worst_evalue <= (*self_).ecutoff) as i32
 }
 
 /// Documented in compo_heap.h.
-pub unsafe extern "C" fn blast_compo_heap_initialize(
+pub unsafe extern "C-unwind" fn blast_compo_heap_initialize(
     self_: *mut BlastCompo_Heap,
     heap_threshold: i32,
     ecutoff: f64,
@@ -470,7 +470,7 @@ pub unsafe extern "C" fn blast_compo_heap_initialize(
 }
 
 /// Documented in compo_heap.h.
-pub unsafe extern "C" fn blast_compo_heap_release(self_: *mut BlastCompo_Heap) {
+pub unsafe extern "C-unwind" fn blast_compo_heap_release(self_: *mut BlastCompo_Heap) {
     if !(*self_).heap_array.is_null() {
         free((*self_).heap_array.cast());
     }
@@ -486,7 +486,7 @@ pub unsafe extern "C" fn blast_compo_heap_release(self_: *mut BlastCompo_Heap) {
 }
 
 /// Documented in compo_heap.h.
-pub unsafe extern "C" fn blast_compo_heap_pop(self_: *mut BlastCompo_Heap) -> *mut c_void {
+pub unsafe extern "C-unwind" fn blast_compo_heap_pop(self_: *mut BlastCompo_Heap) -> *mut c_void {
     let mut results: *mut c_void = null_mut(); /* the list of SeqAligns to be returned */
 
     s_convert_to_heap(self_);

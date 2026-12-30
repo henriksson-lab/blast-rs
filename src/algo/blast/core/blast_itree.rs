@@ -98,7 +98,7 @@ pub const eIntervalTreeNeither: EIntervalDirection = eIntervalTreeRight + 1;
 ///  @return "Pointer" to the new node. Because allocations are made in
 ///          batches, this is not a real pointer but the offset into the
 ///          current pool of nodes
-pub unsafe extern "C" fn s_interval_node_init(
+pub unsafe extern "C-unwind" fn s_interval_node_init(
     tree: *mut BlastIntervalTree,
     parent_index: i32,
     dir: EIntervalDirection,
@@ -160,7 +160,7 @@ pub unsafe extern "C" fn s_interval_node_init(
 ///  @return "Pointer" to the new node. Because allocations are made in
 ///          batches, this is not a real pointer but the offset into the
 ///          current pool of nodes
-pub unsafe extern "C" fn s_interval_root_node_init(
+pub unsafe extern "C-unwind" fn s_interval_root_node_init(
     tree: *mut BlastIntervalTree,
     region_start: i32,
     region_end: i32,
@@ -190,7 +190,7 @@ pub unsafe extern "C" fn s_interval_root_node_init(
 ///               queries, all sequences are combined [in]
 ///  @param s_start Minimum subject offset [in]
 ///  @param s_end Maximum subject offset [in]
-pub unsafe extern "C" fn blast_interval_tree_init(
+pub unsafe extern "C-unwind" fn blast_interval_tree_init(
     q_start: i32,
     q_end: i32,
     s_start: i32,
@@ -226,7 +226,7 @@ pub unsafe extern "C" fn blast_interval_tree_init(
 /// Deallocate an interval tree structure
 ///  @param tree The tree to deallocate [in]
 ///  @return Always NULL
-pub unsafe extern "C" fn blast_interval_tree_free(
+pub unsafe extern "C-unwind" fn blast_interval_tree_free(
     mut tree: *mut BlastIntervalTree,
 ) -> *mut BlastIntervalTree {
     if tree.is_null() {
@@ -241,7 +241,7 @@ pub unsafe extern "C" fn blast_interval_tree_free(
 /// Empty an interval tree structure but do not free it.
 ///  @param tree The tree to reset [in]
 ///  @return Always NULL
-pub unsafe extern "C" fn blast_interval_tree_reset(tree: *mut BlastIntervalTree) {
+pub unsafe extern "C-unwind" fn blast_interval_tree_reset(tree: *mut BlastIntervalTree) {
     let root: *mut SIntervalNode = (*tree).nodes;
 
     (*tree).num_used = 1;
@@ -257,7 +257,7 @@ pub unsafe extern "C" fn blast_interval_tree_reset(tree: *mut BlastIntervalTree)
 ///  @param context The context whose strand offset is required [in]
 ///  @return Start offset of the strand of the query sequence
 ///          containing 'context'
-pub unsafe extern "C" fn s_get_query_strand_offset(query_info: *const BlastQueryInfo, context: i32) -> i32 {
+pub unsafe extern "C-unwind" fn s_get_query_strand_offset(query_info: *const BlastQueryInfo, context: i32) -> i32 {
     let mut c: i32 = context;
 
     while c != 0 {
@@ -283,7 +283,7 @@ pub unsafe extern "C" fn s_get_query_strand_offset(query_info: *const BlastQuery
 ///  @param which_end Whether to match the left or right HSP endpoint [in]
 ///  @return NULL if there is no common endpoint, otherwise a
 ///          pointer to the HSP that should be kept
-pub unsafe extern "C" fn s_hs_ps_have_common_endpoint(
+pub unsafe extern "C-unwind" fn s_hs_ps_have_common_endpoint(
     in_hsp: *const BlastHSP,
     in_q_start: i32,
     tree_hsp: *const BlastHSP,
@@ -365,7 +365,7 @@ pub unsafe extern "C" fn s_hs_ps_have_common_endpoint(
 ///  @return TRUE if the HSP should not be added to the tree because
 ///          it shares an existing endpoint with a 'better' HSP already
 ///          there, FALSE if the HSP should still be added to the tree
-pub unsafe extern "C" fn s_midpoint_tree_has_hsp_endpoint(
+pub unsafe extern "C-unwind" fn s_midpoint_tree_has_hsp_endpoint(
     tree: *mut BlastIntervalTree,
     root_index: i32,
     in_hsp: *const BlastHSP,
@@ -480,7 +480,7 @@ pub unsafe extern "C" fn s_midpoint_tree_has_hsp_endpoint(
 ///          there, FALSE if the HSP should still be added to the tree.
 ///          Note it is possible for the input HSP to delete HSPs in the
 ///          tree but still have this routine return FALSE
-pub unsafe extern "C" fn s_interval_tree_has_hsp_endpoint(
+pub unsafe extern "C-unwind" fn s_interval_tree_has_hsp_endpoint(
     tree: *mut BlastIntervalTree,
     in_hsp: *const BlastHSP,
     in_q_start: i32,
@@ -565,7 +565,7 @@ pub unsafe extern "C" fn s_interval_tree_has_hsp_endpoint(
 /// @param query_info Structure with query offset information [in]
 /// @param index_method How HSP will be indexed within the tree [in]
 /// @return zero if succes, otherwise indicates an error
-pub unsafe extern "C" fn blast_interval_tree_add_hsp(
+pub unsafe extern "C-unwind" fn blast_interval_tree_add_hsp(
     hsp: *mut BlastHSP,
     tree: *mut BlastIntervalTree,
     query_info: *const BlastQueryInfo,
@@ -840,7 +840,7 @@ pub unsafe extern "C" fn blast_interval_tree_add_hsp(
 ///                             nonoverlapping hits (only nonzero
 ///                             for megablast) [in]
 ///  @return TRUE if the second HSP envelops the first, FALSE otherwise
-pub unsafe extern "C" fn s_hsp_is_contained(
+pub unsafe extern "C-unwind" fn s_hsp_is_contained(
     in_hsp: *const BlastHSP,
     in_q_start: i32,
     tree_hsp: *const BlastHSP,
@@ -910,7 +910,7 @@ pub unsafe extern "C" fn s_hsp_is_contained(
 ///                             nonoverlapping hits (only nonzero
 ///                             for contiguous megablast) [in]
 ///  @return TRUE if an HSP in the subtree envelops the input, FALSE otherwise
-pub unsafe extern "C" fn s_midpoint_tree_contains_hsp(
+pub unsafe extern "C-unwind" fn s_midpoint_tree_contains_hsp(
     tree: *const BlastIntervalTree,
     root_index: i32,
     in_hsp: *const BlastHSP,
@@ -988,7 +988,7 @@ pub unsafe extern "C" fn s_midpoint_tree_contains_hsp(
 ///                             nonoverlapping hits (only nonzero
 ///                             for megablast) [in]
 ///  @return TRUE if an HSP in the tree envelops the input, FALSE otherwise
-pub unsafe extern "C" fn blast_interval_tree_contains_hsp(
+pub unsafe extern "C-unwind" fn blast_interval_tree_contains_hsp(
     tree: *const BlastIntervalTree,
     hsp: *const BlastHSP,
     query_info: *const BlastQueryInfo,
@@ -1058,7 +1058,7 @@ pub unsafe extern "C" fn blast_interval_tree_contains_hsp(
 ///                      sequence containing tree_hsp [in]
 ///  @return 1 if query range of the second HSP envelops that of
 ///           the first, 0 otherwise
-pub unsafe extern "C" fn s_hsp_query_range_is_contained(
+pub unsafe extern "C-unwind" fn s_hsp_query_range_is_contained(
     in_hsp: *const BlastHSP,
     in_q_start: i32,
     tree_hsp: *const BlastHSP,
@@ -1100,7 +1100,7 @@ pub unsafe extern "C" fn s_hsp_query_range_is_contained(
 ///  @return 1 if query range of either HSP is masklevel% contained in
 ///           that of the other -- higher score always wins.
 ///  -RMH-
-pub unsafe extern "C" fn s_hsp_query_range_is_masklevel_contained(
+pub unsafe extern "C-unwind" fn s_hsp_query_range_is_masklevel_contained(
     in_offset: i32,
     in_end: i32,
     in_score: i32,
@@ -1150,7 +1150,7 @@ pub unsafe extern "C" fn s_hsp_query_range_is_masklevel_contained(
     0
 }
 
-pub unsafe extern "C" fn blast_interval_tree_masks_hsp(
+pub unsafe extern "C-unwind" fn blast_interval_tree_masks_hsp(
     tree: *const BlastIntervalTree,
     hsp: *const BlastHSP,
     query_info: *const BlastQueryInfo,
@@ -1262,7 +1262,7 @@ pub unsafe extern "C" fn blast_interval_tree_masks_hsp(
 ///  @param query_info Structure with query offset information [in]
 ///  @return Number of HSPs in the tree whose query range envelops
 ///          the query range of in_hsp
-pub unsafe extern "C" fn blast_interval_tree_num_redundant(
+pub unsafe extern "C-unwind" fn blast_interval_tree_num_redundant(
     tree: *const BlastIntervalTree,
     hsp: *const BlastHSP,
     query_info: *const BlastQueryInfo,

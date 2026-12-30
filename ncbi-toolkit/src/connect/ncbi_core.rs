@@ -51,18 +51,18 @@ pub const eMT_TryLockRead: EMT_Lock = eMT_TryLock + 1;
 ///  non-doing" as opposed to the "rightful doing".
 /// @sa
 ///   MT_LOCK_Create, MT_LOCK_Delete
-pub type FMT_LOCK_Handler = Option<unsafe extern "C" fn(*mut c_void, EMT_Lock) -> i32>;
+pub type FMT_LOCK_Handler = Option<unsafe extern "C-unwind" fn(*mut c_void, EMT_Lock) -> i32>;
 
 /// MT lock cleanup callback.
 /// @param data
 ///  See "data" in MT_LOCK_Create()
 /// @sa
 ///  MT_LOCK_Create, MT_LOCK_Delete
-pub type FMT_LOCK_Cleanup = Option<unsafe extern "C" fn(*mut c_void)>;
+pub type FMT_LOCK_Cleanup = Option<unsafe extern "C-unwind" fn(*mut c_void)>;
 
 /// Port of MT_LOCK_Delete in `src/connect/ncbi_core.c`. The toolkit's default lock,
 /// which is never deleted there, does not exist here.
-pub unsafe extern "C" fn mt_lock_delete(mut lk: MT_LOCK) -> MT_LOCK {
+pub unsafe extern "C-unwind" fn mt_lock_delete(mut lk: MT_LOCK) -> MT_LOCK {
     if !lk.is_null() {
         if let Some(handler) = (*lk).handler {
             handler((*lk).data, eMT_Lock);
@@ -86,7 +86,7 @@ pub unsafe extern "C" fn mt_lock_delete(mut lk: MT_LOCK) -> MT_LOCK {
 }
 
 /// Port of MT_LOCK_DoInternal in `src/connect/ncbi_core.c`.
-pub unsafe extern "C" fn mt_lock_do_internal(lk: MT_LOCK, how: EMT_Lock) -> i32 {
+pub unsafe extern "C-unwind" fn mt_lock_do_internal(lk: MT_LOCK, how: EMT_Lock) -> i32 {
     match (*lk).handler {
         Some(handler) => handler((*lk).data, how),
         None => -1, /* rightful non-doing */
@@ -97,7 +97,7 @@ pub unsafe extern "C" fn mt_lock_do_internal(lk: MT_LOCK, how: EMT_Lock) -> i32 
 const kMT_LOCK_magic: u32 = 0x7A96283F;
 
 /// Port of MT_LOCK_Create in `src/connect/ncbi_core.c`.
-pub unsafe extern "C" fn mt_lock_create(data: *mut c_void, handler: FMT_LOCK_Handler, cleanup: FMT_LOCK_Cleanup) -> MT_LOCK {
+pub unsafe extern "C-unwind" fn mt_lock_create(data: *mut c_void, handler: FMT_LOCK_Handler, cleanup: FMT_LOCK_Cleanup) -> MT_LOCK {
     let lk: MT_LOCK = libc::malloc(size_of::<MT_LOCK_tag>()).cast();
     if !lk.is_null() {
         lk.write(MT_LOCK_tag { count: 1, data, handler, cleanup, magic: kMT_LOCK_magic });

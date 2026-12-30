@@ -603,7 +603,7 @@ impl CNcbiOstream {
     /// A stream whose file could not be opened
     pub fn new_failed() -> Self {
         let r = Self::new(Box::new(std::io::sink()));
-        r.m_Buf.lock().unwrap().m_Good = false;
+        r.m_Buf.lock().unwrap_or_else(|e| e.into_inner()).m_Good = false;
         r
     }
 
@@ -615,7 +615,7 @@ impl CNcbiOstream {
 
     /// `out << s`
     pub fn write(&self, s: impl AsRef<[u8]>) {
-        let mut buf = self.m_Buf.lock().unwrap();
+        let mut buf = self.m_Buf.lock().unwrap_or_else(|e| e.into_inner());
         buf.m_Buf.extend_from_slice(s.as_ref());
         if buf.m_Buf.len() >= kBufSize {
             buf.sync();
@@ -623,7 +623,7 @@ impl CNcbiOstream {
     }
 
     pub fn flush(&self) {
-        let mut buf = self.m_Buf.lock().unwrap();
+        let mut buf = self.m_Buf.lock().unwrap_or_else(|e| e.into_inner());
         buf.sync();
         if buf.m_Dst.flush().is_err() {
             buf.m_Good = false;
@@ -631,7 +631,7 @@ impl CNcbiOstream {
     }
 
     pub fn good(&self) -> bool {
-        self.m_Buf.lock().unwrap().m_Good
+        self.m_Buf.lock().unwrap_or_else(|e| e.into_inner()).m_Good
     }
 }
 

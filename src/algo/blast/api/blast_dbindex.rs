@@ -7,7 +7,6 @@
 //!
 //! Left out: the messages of `TRACE_DBINDEX`.
 use super::blast_types::CBlastSeqLocWrap;
-use super::seqsrc_seqdb::{has_seq_src_exception, set_seq_src_exception};
 use crate::algo::blast::core::blast_def::*;
 use crate::algo::blast::core::blast_extend::{BlastInitHitList, blast_init_hit_list_move, blast_init_hit_list_reset};
 use crate::algo::blast::core::blast_options::{BlastInitialWordOptions, LookupTableOptions};
@@ -15,7 +14,7 @@ use crate::algo::blast::core::lookup_wrap::LookupTableWrap;
 use crate::algo::blast::core::mb_indexed_lookup::*;
 use crate::algo::blast::dbindex::dbindex::*;
 use ncbi_toolkit::corelib::ncbidiag::*;
-use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiexpt::{CException, throw};
 use ncbi_toolkit::corelib::ncbifile::CMemoryFile;
 use ncbi_toolkit::corelib::ncbiobj::deref;
 use ncbi_toolkit::corelib::string;
@@ -91,7 +90,7 @@ trait CIndexedDb: Any + Send + Sync {
 
     /// Set the current set of unmasked query segments.
     fn set_query_info(&self, locs_wrap: &Arc<CBlastSeqLocWrap>) {
-        *self.locs_wrap_().lock().unwrap() = Some(locs_wrap.clone());
+        *self.locs_wrap_().lock().unwrap_or_else(|e| e.into_inner()) = Some(locs_wrap.clone());
     }
 
     /// Return results corresponding to a given subject sequence and chunk; they are moved to `init_hitlist`. Returns the word
@@ -106,7 +105,7 @@ trait CIndexedDb: Any + Send + Sync {
 static Index_Set_Instance: RwLock<Option<Arc<dyn CIndexedDb>>> = RwLock::new(None);
 
 fn s_instance() -> Option<Arc<dyn CIndexedDb>> {
-    Index_Set_Instance.read().unwrap().clone()
+    Index_Set_Instance.read().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 /// `results->GetResults(oid, chunk)` and what to do with them
@@ -288,9 +287,9 @@ impl CIndexedDb for CIndexedDb_Old {
     fn end_search_indication(&self, _: i32) {}
 
     unsafe fn do_pre_search(&self, queries: *mut BLAST_SequenceBlk, lut_options: *mut LookupTableOptions, word_options: *mut BlastInitialWordOptions) -> Result<(), CException> {
-        let locs_wrap = deref(self.m_locs_wrap.lock().unwrap().clone())?;
+        let locs_wrap = deref(self.m_locs_wrap.lock().unwrap_or_else(|e| e.into_inner()).clone())?;
         self.pre_search(queries, locs_wrap.get_locs(), lut_options, word_options)?;
-        *self.m_locs_wrap.lock().unwrap() = None;
+        *self.m_locs_wrap.lock().unwrap_or_else(|e| e.into_inner()) = None;
         Ok(())
     }
 
@@ -506,8 +505,8 @@ impl CIndexedDb_New {
             debug_assert!(vi.has_index);
             // (The original also has an exception for a null pointer here, which its Load doesn't return.)
             let index = CDbIndex::load(&vi.name, false)?;
-            let locs_wrap = deref(self.m_locs_wrap.lock().unwrap().clone())?;
-            let sopt = *self.sopt_.lock().unwrap();
+            let locs_wrap = deref(self.m_locs_wrap.lock().unwrap_or_else(|e| e.into_inner()).clone())?;
+            let sopt = *self.sopt_.lock().unwrap_or_else(|e| e.into_inner());
             res.res = Some(index.search(self.queries_.load(Relaxed), locs_wrap.get_locs(), &sopt));
         }
 
@@ -578,7 +577,7 @@ impl CIndexedDb for CIndexedDb_New {
 
     unsafe fn do_pre_search(&self, queries: *mut BLAST_SequenceBlk, lut_options: *mut LookupTableOptions, word_options: *mut BlastInitialWordOptions) -> Result<(), CException> {
         self.queries_.store(queries, Relaxed);
-        *self.sopt_.lock().unwrap() = SSearchOptions { word_size: (*lut_options).word_size as c_ulong, two_hits: (*word_options).window_size as c_ulong };
+        *self.sopt_.lock().unwrap_or_else(|e| e.into_inner()) = SSearchOptions { word_size: (*lut_options).word_size as c_ulong, two_hits: (*word_options).window_size as c_ulong };
         Ok(())
     }
 
@@ -624,9 +623,9 @@ fn indexed_db_set_num_threads(n_threads: usize) {
 /// Set information about unmasked query segments.
 fn indexed_db_set_query_info(lt_wrap: *mut LookupTableWrap, locs_wrap: &Arc<CBlastSeqLocWrap>) {
     let Some(idb) = s_instance() else { return };
-    let get_results: unsafe extern "C" fn(i32, i32, *mut BlastInitHitList) -> c_ulong = s_mb_idb_get_results;
-    let check_oid: unsafe extern "C" fn(i32, *mut i32) -> i32 = s_mb_idb_check_oid;
-    let end_search_indication: unsafe extern "C" fn(i32) = s_mb_idx_end_search_indication;
+    let get_results: unsafe extern "C-unwind" fn(i32, i32, *mut BlastInitHitList) -> c_ulong = s_mb_idb_get_results;
+    let check_oid: unsafe extern "C-unwind" fn(i32, *mut i32) -> i32 = s_mb_idb_check_oid;
+    let end_search_indication: unsafe extern "C-unwind" fn(i32) = s_mb_idx_end_search_indication;
     unsafe {
         (*lt_wrap).read_indexed_db = get_results as *mut c_void;
         (*lt_wrap).check_index_oid = check_oid as *mut c_void;
@@ -649,7 +648,7 @@ fn s_check_min_word_size(word_size: i32) -> string {
     };
     match idb.min_index_word_size() {
         Ok(min_ws) if word_size < min_ws => {
-            *Index_Set_Instance.write().unwrap() = None;
+            *Index_Set_Instance.write().unwrap_or_else(|e| e.into_inner()) = None;
             format!("MegaBLAST database index requires word size greater than {min_ws}.").into_bytes()
         }
         Ok(_) => string::new(),
@@ -659,7 +658,7 @@ fn s_check_min_word_size(word_size: i32) -> string {
 
 /// Load and initialize an index: `Reset(new ...)`
 fn s_set_instance(idb: impl CIndexedDb) {
-    *Index_Set_Instance.write().unwrap() = Some(Arc::new(idb));
+    *Index_Set_Instance.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(idb));
 }
 
 /// Initialize the indexing library. `indexname`: list of names; `old_style`: don't try a new style index; `partial`: is set if not
@@ -705,7 +704,7 @@ pub fn db_index_init(indexname: &string, old_style: bool, partial: &mut bool, wo
 
 /// Set the appropriate callbacks for indexed search.
 pub fn set_up_db_index_callbacks() {
-    *s_Callbacks.write().unwrap() = SCallbacks {
+    *s_Callbacks.write().unwrap_or_else(|e| e.into_inner()) = SCallbacks {
         SetUsingThreadsFn: indexed_db_set_using_threads,
         SetNumThreadsFn: indexed_db_set_num_threads,
         SetQueryInfoFn: indexed_db_set_query_info,
@@ -715,49 +714,42 @@ pub fn set_up_db_index_callbacks() {
 
 /// Set the callbacks for searches without an index.
 pub fn clear_db_index_callbacks() {
-    *s_Callbacks.write().unwrap() = kNullCallbacks;
+    *s_Callbacks.write().unwrap_or_else(|e| e.into_inner()) = kNullCallbacks;
 }
 
 /// Return the appropriate callback to set the concurrency state in the index structure.
 pub fn get_db_index_set_using_threads_fn() -> DbIndexSetUsingThreadsFnType {
-    s_Callbacks.read().unwrap().SetUsingThreadsFn
+    s_Callbacks.read().unwrap_or_else(|e| e.into_inner()).SetUsingThreadsFn
 }
 
 /// Return the appropriate callback to set the number of threads in the index structure.
 pub fn get_db_index_set_num_threads_fn() -> DbIndexSetNumThreadsFnType {
-    s_Callbacks.read().unwrap().SetNumThreadsFn
+    s_Callbacks.read().unwrap_or_else(|e| e.into_inner()).SetNumThreadsFn
 }
 
 /// Return the appropriate callback to set query information in the index.
 pub fn get_db_index_set_query_info_fn() -> DbIndexSetQueryInfoFnType {
-    s_Callbacks.read().unwrap().SetQueryInfoFn
+    s_Callbacks.read().unwrap_or_else(|e| e.into_inner()).SetQueryInfoFn
 }
 
 /// Return the appropriate callback to run indexed seed search.
 pub fn get_db_index_run_search_fn() -> DbIndexRunSearchFnType {
-    s_Callbacks.read().unwrap().RunSearchFn
+    s_Callbacks.read().unwrap_or_else(|e| e.into_inner()).RunSearchFn
 }
 
-unsafe extern "C" fn s_mb_idx_end_search_indication(last_vol_id: i32) {
+unsafe extern "C-unwind" fn s_mb_idx_end_search_indication(last_vol_id: i32) {
     if let Some(idb) = s_instance() {
         idb.end_search_indication(last_vol_id);
     }
 }
 
-unsafe extern "C" fn s_mb_idb_check_oid(oid: i32, last_vol_id: *mut i32) -> i32 {
+unsafe extern "C-unwind" fn s_mb_idb_check_oid(oid: i32, last_vol_id: *mut i32) -> i32 {
     debug_assert!(oid >= 0);
-    if has_seq_src_exception() {
-        return eNoResults as i32;
-    }
     let idb = s_instance().expect("an index is loaded");
-    let r = idb.check_oid(oid, last_vol_id).unwrap_or_else(|e| {
-        set_seq_src_exception(e);
-        eNoResults
-    });
-    r as i32
+    idb.check_oid(oid, last_vol_id).unwrap_or_else(|e| throw(e)) as i32
 }
 
-unsafe extern "C" fn s_mb_idb_get_results(oid_i: i32, chunk_i: i32, init_hitlist: *mut BlastInitHitList) -> c_ulong {
+unsafe extern "C-unwind" fn s_mb_idb_get_results(oid_i: i32, chunk_i: i32, init_hitlist: *mut BlastInitHitList) -> c_ulong {
     debug_assert!(oid_i >= 0);
     debug_assert!(chunk_i >= 0);
     debug_assert!(!init_hitlist.is_null());

@@ -159,7 +159,7 @@ impl CBlastLMDBManager {
         opened: Option<&Cell<bool>>,
         f: impl FnOnce(&CBlastEnv) -> Result<R, CException>,
     ) -> Result<R, CException> {
-        let mut list = self.m_env_list.lock().unwrap();
+        let mut list = self.m_env_list.lock().unwrap_or_else(|e| e.into_inner());
         let i = match list.iter().position(|e| e.m_filename == *fname) {
             Some(i) => {
                 list[i].m_count += 1;
@@ -181,7 +181,7 @@ impl CBlastLMDBManager {
 
     /// The environment stays until `close_env()`.
     pub fn get_write_env(&self, fname: &string, map_size: u64) -> Result<*mut MDB_env, CException> {
-        let mut list = self.m_env_list.lock().unwrap();
+        let mut list = self.m_env_list.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(e) = list.iter_mut().find(|e| e.m_filename == *fname) {
             e.m_count += 1;
             return Ok(e.m_env.handle());
@@ -193,7 +193,7 @@ impl CBlastLMDBManager {
     }
 
     pub fn close_env(&self, fname: &string) {
-        let mut list = self.m_env_list.lock().unwrap();
+        let mut list = self.m_env_list.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(i) = list.iter().position(|e| e.m_filename == *fname) {
             list[i].m_count -= 1;
             if list[i].m_count == 0 {

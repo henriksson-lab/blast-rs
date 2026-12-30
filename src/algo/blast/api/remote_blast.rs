@@ -1517,7 +1517,7 @@ pub fn network_program2_blast_program_type(program: &[u8], service: &[u8]) -> EB
         retval = match program {
             b"blastp" => eBlastTypeRpsBlast,
             b"tblastn" | b"blastx" => eBlastTypeRpsTblastn,
-            _ => std::process::abort(),
+            _ => ncbi_toolkit::corelib::ncbiexpt::abort(),
         };
     }
     if service == b"psi" {
@@ -1537,7 +1537,7 @@ pub fn frame_number2_network_frame(frame: i32, program: EBlastProgramType) -> EB
                 -1 => eBlast4_frame_type_minus1,
                 -2 => eBlast4_frame_type_minus2,
                 -3 => eBlast4_frame_type_minus3,
-                _ => std::process::abort(),
+                _ => ncbi_toolkit::corelib::ncbiexpt::abort(),
             };
         }
     }
@@ -1555,7 +1555,7 @@ pub fn network_frame2_frame_number(frame: EBlast4_frame_type, program: EBlastPro
             eBlast4_frame_type_minus1 => -1,
             eBlast4_frame_type_minus2 => -2,
             eBlast4_frame_type_minus3 => -3,
-            _ => std::process::abort(),
+            _ => ncbi_toolkit::corelib::ncbiexpt::abort(),
         };
     }
     0

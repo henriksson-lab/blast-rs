@@ -22,3 +22,11 @@ s_CompoHeapIsValid | calls | C compiles its body only in debug builds
 mt_lock_delete | place | from src/connect/ncbi_core.c, which the core links against
 mt_lock_do_internal | place | from src/connect/ncbi_core.c, which the core links against
 BlastScoringOptionsValidate | calls | the C has these two calls behind `if (0 && ...)`, and so has the port; the compiler drops them
+unpack_eight | place | splits the word comparison of s_FindFirstMismatch, for speed
+Blast_RedoOneMatchSmithWaterman | numbers | 6 frames per query: C indexes the heaps, one per query, by frame
+LookupTableWrapInit_MT | calls | C ignores that the compressed table failed, and crashes; here it is an error with a message
+s_BlastAaScanSubject | numbers | looks up blocks of 128 words before it copies their hits, for speed
+s_BlastSmallAaScanSubject | numbers | looks up blocks of 128 words before it copies their hits, for speed
+s_BlastCompressedAaScanSubject | numbers | looks up blocks of 128 words before it copies their hits, for speed
+s_BlastEvenGapLinkHSPs | numbers | tests 16 HSPs at once, for speed
+s_FindFirstMismatch | numbers | compares 8 bases at a time, for speed

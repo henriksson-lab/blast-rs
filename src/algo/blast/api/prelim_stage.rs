@@ -15,7 +15,6 @@ use super::blast_seqalign::blast_prelmin_search_hit_list_to_std_seg;
 use super::blast_types::*;
 use super::local_db_adapter::CLocalDbAdapter;
 use super::query_data::IQueryFactory;
-use super::seqsrc_seqdb::take_seq_src_exception;
 use super::setup_factory::*;
 use super::split_query::CQuerySplitter;
 use super::split_query_aux_priv::*;
@@ -32,7 +31,7 @@ use crate::algo::blast::core::blast_seqsrc::*;
 use crate::algo::blast::core::blast_stat::{BlastScoreBlk, blast_score_blk_check, blast_score_blk_free};
 use crate::algo::blast::core::blast_util::{s_blast_progress_new, s_blast_progress_reset};
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE};
-use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiexpt::{CException, catch_thrown};
 use ncbi_toolkit::corelib::ncbiobj::deref;
 use ncbi_toolkit::objects::TSeqPos;
 use ncbi_toolkit::objects::scoremat::CPssmWithParameters;
@@ -46,6 +45,10 @@ use std::sync::Arc;
 
 /// `CPrelimSearchRunner`: Functor to run the preliminary stage of the BLAST search
 fn c_prelim_search_runner(internal_data: &SInternalData, opts_memento: &CBlastOptionsMemento) -> Result<i32, CException> {
+    catch_thrown(|| x_prelim_search_runner(internal_data, opts_memento))?
+}
+
+fn x_prelim_search_runner(internal_data: &SInternalData, opts_memento: &CBlastOptionsMemento) -> Result<i32, CException> {
     let progress = deref(internal_data.m_ProgressMonitor.as_ref())?.get();
     debug_assert!(!internal_data.m_Queries.is_null());
     debug_assert!(!internal_data.m_QueryInfo.is_null());
@@ -71,7 +74,6 @@ fn c_prelim_search_runner(internal_data: &SInternalData, opts_memento: &CBlastOp
             progress,
         )
     };
-    take_seq_src_exception()?;
     Ok(retval as i32)
 }
 

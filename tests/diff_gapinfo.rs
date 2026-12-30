@@ -5,13 +5,13 @@ use common::Rng;
 use std::ffi::c_void;
 use std::ptr::null_mut;
 
-type New = unsafe extern "C" fn() -> *mut GapPrelimEditBlock;
-type Add = unsafe extern "C" fn(*mut GapPrelimEditBlock, EGapAlignOpType, i32);
-type Two = unsafe extern "C" fn(*mut GapPrelimEditBlock, *mut GapPrelimEditBlock);
-type AddNew = unsafe extern "C" fn(*mut GapPrelimEditBlock, EGapAlignOpType, i32) -> i16;
-type Realloc = unsafe extern "C" fn(*mut GapPrelimEditBlock, i32) -> i16;
-type Reset = unsafe extern "C" fn(*mut GapPrelimEditBlock);
-type Free = unsafe extern "C" fn(*mut GapPrelimEditBlock) -> *mut GapPrelimEditBlock;
+type New = unsafe extern "C-unwind" fn() -> *mut GapPrelimEditBlock;
+type Add = unsafe extern "C-unwind" fn(*mut GapPrelimEditBlock, EGapAlignOpType, i32);
+type Two = unsafe extern "C-unwind" fn(*mut GapPrelimEditBlock, *mut GapPrelimEditBlock);
+type AddNew = unsafe extern "C-unwind" fn(*mut GapPrelimEditBlock, EGapAlignOpType, i32) -> i16;
+type Realloc = unsafe extern "C-unwind" fn(*mut GapPrelimEditBlock, i32) -> i16;
+type Reset = unsafe extern "C-unwind" fn(*mut GapPrelimEditBlock);
+type Free = unsafe extern "C-unwind" fn(*mut GapPrelimEditBlock) -> *mut GapPrelimEditBlock;
 
 unsafe fn prelim(b: *mut GapPrelimEditBlock) -> (i32, i32, u32, Vec<(u32, i32)>) {
     unsafe { ((*b).num_ops_allocated, (*b).num_ops, (*b).last_op, (0..(*b).num_ops as usize).map(|i| { let e = *(*b).edit_ops.add(i); (e.op_type, e.num) }).collect()) }
@@ -58,10 +58,10 @@ fn preliminary_edit_blocks() {
 
 #[test]
 fn edit_scripts() {
-    type Sn = unsafe extern "C" fn(i32) -> *mut GapEditScript;
-    type Sd = unsafe extern "C" fn(*const GapEditScript) -> *mut GapEditScript;
-    type Sx = unsafe extern "C" fn(*mut GapEditScript) -> *mut GapEditScript;
-    type Sp = unsafe extern "C" fn(*mut GapEditScript, i32, *const GapEditScript, i32, i32) -> i16;
+    type Sn = unsafe extern "C-unwind" fn(i32) -> *mut GapEditScript;
+    type Sd = unsafe extern "C-unwind" fn(*const GapEditScript) -> *mut GapEditScript;
+    type Sx = unsafe extern "C-unwind" fn(*mut GapEditScript) -> *mut GapEditScript;
+    type Sp = unsafe extern "C-unwind" fn(*mut GapEditScript, i32, *const GapEditScript, i32, i32) -> i16;
     let c = (c_fn!(oracle_gapinfo__GapEditScriptNew: Sn), c_fn!(oracle_gapinfo__GapEditScriptDup: Sd), c_fn!(oracle_gapinfo__GapEditScriptDelete: Sx), c_fn!(oracle_gapinfo__GapEditScriptPartialCopy: Sp));
     let r: (Sn, Sd, Sx, Sp) = (gap_edit_script_new, gap_edit_script_dup, gap_edit_script_delete, gap_edit_script_partial_copy);
     for seed in 1..3000 {
@@ -94,8 +94,8 @@ fn edit_scripts() {
 
 #[test]
 fn state_arrays_and_sfree() {
-    type Gf = unsafe extern "C" fn(*mut GapStateArrayStruct) -> *mut GapStateArrayStruct;
-    type Sf = unsafe extern "C" fn(*mut *mut c_void);
+    type Gf = unsafe extern "C-unwind" fn(*mut GapStateArrayStruct) -> *mut GapStateArrayStruct;
+    type Sf = unsafe extern "C-unwind" fn(*mut *mut c_void);
     let fs: [Gf; 2] = [c_fn!(oracle_gapinfo__GapStateFree: Gf), gap_state_free];
     let ss: [Sf; 2] = [c_fn!(oracle_blast_util____sfree: Sf), _sfree];
     for k in 0..2 {

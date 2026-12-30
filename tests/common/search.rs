@@ -15,7 +15,7 @@ pub enum Side { C, Rust }
 #[macro_export]
 macro_rules! f {
     ($side:expr, $($p:ident)::+, $sym:ident, ($($a:tt),*)) => {{
-        let r: unsafe extern "C" fn($($a),*) -> _ = blast_rs::algo::blast::core::$($p)::+;
+        let r: unsafe extern "C-unwind" fn($($a),*) -> _ = blast_rs::algo::blast::core::$($p)::+;
         if $side == $crate::common::search::Side::C {
             #[allow(unused_unsafe)]
             unsafe { $crate::common::search::same_type(r, blast_oracle::generated::$sym as *const std::ffi::c_void) }
@@ -48,18 +48,18 @@ pub enum Source { Plain, /// that many foreign bases before each packed sequence
     Partial, /// a single subject, not a database
     Subjects }
 
-unsafe extern "C" fn num(h: *mut c_void, _: *mut c_void) -> i32 { unsafe { (&*(h as *mut Db)).seqs.len() as i32 } }
-unsafe extern "C" fn zero(_: *mut c_void, _: *mut c_void) -> i32 { 0 }
-unsafe extern "C" fn zero8(_: *mut c_void, _: *mut c_void) -> i64 { 0 }
-unsafe extern "C" fn maxlen(h: *mut c_void, _: *mut c_void) -> i32 { unsafe { (&*(h as *mut Db)).seqs.iter().map(|s| s.len()).max().unwrap() as i32 } }
-unsafe extern "C" fn minlen(h: *mut c_void, _: *mut c_void) -> i32 { unsafe { (&*(h as *mut Db)).seqs.iter().map(|s| s.len()).min().unwrap() as i32 } }
-unsafe extern "C" fn total(h: *mut c_void, _: *mut c_void) -> i64 { unsafe { if (*(h as *mut Db)).source == Source::Subjects { return 0 } (&*(h as *mut Db)).seqs.iter().map(|s| s.len() as i64).sum() } }
-unsafe extern "C" fn avglen(h: *mut c_void, x: *mut c_void) -> i32 { unsafe { (total(h, x) / num(h, x) as i64) as i32 } }
-unsafe extern "C" fn name(_: *mut c_void, _: *mut c_void) -> *const std::ffi::c_char { c"mem".as_ptr() }
-unsafe extern "C" fn is_prot(h: *mut c_void, _: *mut c_void) -> u8 { unsafe { (*(h as *mut Db)).protein as u8 } }
-unsafe extern "C" fn partial(h: *mut c_void, _: *mut c_void) -> u8 { unsafe { ((*(h as *mut Db)).source == Source::Partial) as u8 } }
-unsafe extern "C" fn seqlen(h: *mut c_void, oid: *mut c_void) -> i32 { unsafe { (&*(h as *mut Db)).seqs[*(oid as *mut i32) as usize].len() as i32 } }
-unsafe extern "C" fn get(h: *mut c_void, a: *mut BlastSeqSrcGetSeqArg) -> i16 {
+unsafe extern "C-unwind" fn num(h: *mut c_void, _: *mut c_void) -> i32 { unsafe { (&*(h as *mut Db)).seqs.len() as i32 } }
+unsafe extern "C-unwind" fn zero(_: *mut c_void, _: *mut c_void) -> i32 { 0 }
+unsafe extern "C-unwind" fn zero8(_: *mut c_void, _: *mut c_void) -> i64 { 0 }
+unsafe extern "C-unwind" fn maxlen(h: *mut c_void, _: *mut c_void) -> i32 { unsafe { (&*(h as *mut Db)).seqs.iter().map(|s| s.len()).max().unwrap() as i32 } }
+unsafe extern "C-unwind" fn minlen(h: *mut c_void, _: *mut c_void) -> i32 { unsafe { (&*(h as *mut Db)).seqs.iter().map(|s| s.len()).min().unwrap() as i32 } }
+unsafe extern "C-unwind" fn total(h: *mut c_void, _: *mut c_void) -> i64 { unsafe { if (*(h as *mut Db)).source == Source::Subjects { return 0 } (&*(h as *mut Db)).seqs.iter().map(|s| s.len() as i64).sum() } }
+unsafe extern "C-unwind" fn avglen(h: *mut c_void, x: *mut c_void) -> i32 { unsafe { (total(h, x) / num(h, x) as i64) as i32 } }
+unsafe extern "C-unwind" fn name(_: *mut c_void, _: *mut c_void) -> *const std::ffi::c_char { c"mem".as_ptr() }
+unsafe extern "C-unwind" fn is_prot(h: *mut c_void, _: *mut c_void) -> u8 { unsafe { (*(h as *mut Db)).protein as u8 } }
+unsafe extern "C-unwind" fn partial(h: *mut c_void, _: *mut c_void) -> u8 { unsafe { ((*(h as *mut Db)).source == Source::Partial) as u8 } }
+unsafe extern "C-unwind" fn seqlen(h: *mut c_void, oid: *mut c_void) -> i32 { unsafe { (&*(h as *mut Db)).seqs[*(oid as *mut i32) as usize].len() as i32 } }
+unsafe extern "C-unwind" fn get(h: *mut c_void, a: *mut BlastSeqSrcGetSeqArg) -> i16 {
     unsafe {
         let (db, a) = (&*(h as *mut Db), &mut *a);
         let Some(s) = db.seqs.get(a.oid as usize) else { return BLAST_SEQSRC_EOF as i16 };
@@ -114,11 +114,11 @@ unsafe fn fence(a: &BlastSeqSrcGetSeqArg, v: &mut [u8], n: usize) {
         for i in 0..n { if !r.chunks(2).any(|x| i as i32 >= x[0] && (i as i32) < x[1]) { v[i] = 201 } }
     }
 }
-unsafe extern "C" fn set_ranges(_: *mut c_void, _: *mut BlastSeqSrcSetRangesArg) {}
-unsafe extern "C" fn release(h: *mut c_void, a: *mut BlastSeqSrcGetSeqArg) {
+unsafe extern "C-unwind" fn set_ranges(_: *mut c_void, _: *mut BlastSeqSrcSetRangesArg) {}
+unsafe extern "C-unwind" fn release(h: *mut c_void, a: *mut BlastSeqSrcGetSeqArg) {
     unsafe { f!((*(h as *mut Db)).side, blast_util::blast_sequence_blk_clean, oracle_blast_util__BlastSequenceBlkClean, (_))((*a).seq); }
 }
-unsafe extern "C" fn next(h: *mut c_void, i: *mut BlastSeqSrcIterator) -> i32 {
+unsafe extern "C-unwind" fn next(h: *mut c_void, i: *mut BlastSeqSrcIterator) -> i32 {
     unsafe {
         let (n, i) = (num(h, null_mut()) as u32, &mut *i);
         if i.current_pos == u32::MAX { i.current_pos = 0 }
@@ -126,8 +126,8 @@ unsafe extern "C" fn next(h: *mut c_void, i: *mut BlastSeqSrcIterator) -> i32 {
         if i.current_pos > n { BLAST_SEQSRC_EOF } else { i.current_pos as i32 - 1 }
     }
 }
-unsafe extern "C" fn reset(_: *mut c_void) {}
-unsafe extern "C" fn construct(s: *mut BlastSeqSrc, arg: *mut c_void) -> *mut BlastSeqSrc {
+unsafe extern "C-unwind" fn reset(_: *mut c_void) {}
+unsafe extern "C-unwind" fn construct(s: *mut BlastSeqSrc, arg: *mut c_void) -> *mut BlastSeqSrc {
     unsafe {
         let x = &mut *s;
         x.data_structure = arg;
@@ -158,9 +158,9 @@ pub unsafe fn source(side: Side, db: *mut Db) -> *mut BlastSeqSrc {
 
 thread_local! { static INDEX: std::cell::RefCell<(Vec<u8>, Vec<Vec<u8>>, Side, bool)> = const { std::cell::RefCell::new((vec![], vec![], Side::C, false)) }; }
 /// Every fourth sequence counts as outside the index (eNotIndexed).
-unsafe extern "C" fn index_check(oid: i32, last: *mut i32) -> i32 { unsafe { *last = 0; if oid % 4 == 3 { 2 } else { 1 } } }
-unsafe extern "C" fn index_end(_last: i32) {}
-unsafe extern "C" fn index_seeds(oid: i32, _chunk: i32, list: *mut blast_extend::BlastInitHitList) -> std::ffi::c_ulong {
+unsafe extern "C-unwind" fn index_check(oid: i32, last: *mut i32) -> i32 { unsafe { *last = 0; if oid % 4 == 3 { 2 } else { 1 } } }
+unsafe extern "C-unwind" fn index_end(_last: i32) {}
+unsafe extern "C-unwind" fn index_seeds(oid: i32, _chunk: i32, list: *mut blast_extend::BlastInitHitList) -> std::ffi::c_ulong {
     INDEX.with(|i| unsafe {
         let (q, db, side, once) = &*i.borrow();
         let s = &db[oid as usize];
@@ -301,7 +301,7 @@ unsafe fn show_stats(o: &mut String, sbp: *mut BlastScoreBlk, info: *mut BlastQu
     }
 }
 
-unsafe extern "C" fn matrix_dir(_: *const std::ffi::c_char, _: u8) -> *mut std::ffi::c_char { unsafe { libc::strdup(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/\0").as_ptr().cast()) } }
+unsafe extern "C-unwind" fn matrix_dir(_: *const std::ffi::c_char, _: u8) -> *mut std::ffi::c_char { unsafe { libc::strdup(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/\0").as_ptr().cast()) } }
 pub fn search(side: Side, spec: &Spec) -> String {
     let mut o = String::new();
     let p = spec.program;

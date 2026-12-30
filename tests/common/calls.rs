@@ -50,11 +50,11 @@ macro_rules! k {
     ($s:expr, s_is_contained($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::composition_adjustment::redo_alignment::s_is_contained, oracle_redo_alignment__s_IsContained, (_, _, _))($($a),*) };
     ($s:expr, s_sequence_data_release($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::composition_adjustment::redo_alignment::s_sequence_data_release, oracle_redo_alignment__s_SequenceDataRelease, (_))($($a),*) };
     ($s:expr, s_alignments_rev($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::composition_adjustment::redo_alignment::s_alignments_rev, oracle_redo_alignment__s_AlignmentsRev, (_))($($a),*) };
-    ($s:expr, s_subject_compare_windows($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::composition_adjustment::redo_alignment::s_subject_compare_windows, oracle_redo_alignment__s_SubjectCompareWindows, (_, _))($($a),*) };
+    ($s:expr, s_subject_compare_windows($($a:expr),* $(,)?)) => { $crate::calls_cmp!($s, blast_rs::algo::blast::composition_adjustment::redo_alignment::s_subject_compare_windows, oracle_redo_alignment__s_SubjectCompareWindows, (_, _))($($a),*) };
     ($s:expr, s_window_info_new($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::composition_adjustment::redo_alignment::s_window_info_new, oracle_redo_alignment__s_WindowInfoNew, (_, _, _, _, _, _, _))($($a),*) };
     ($s:expr, s_alignment_cmp($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::composition_adjustment::redo_alignment::s_alignment_cmp, oracle_redo_alignment__s_AlignmentCmp, (_, _))($($a),*) };
     ($s:expr, s_get_translated_length($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::composition_adjustment::redo_alignment::s_get_translated_length, oracle_redo_alignment__s_GetTranslatedLength, (_, _, _))($($a),*) };
-    ($s:expr, s_location_compare_windows($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::composition_adjustment::redo_alignment::s_location_compare_windows, oracle_redo_alignment__s_LocationCompareWindows, (_, _))($($a),*) };
+    ($s:expr, s_location_compare_windows($($a:expr),* $(,)?)) => { $crate::calls_cmp!($s, blast_rs::algo::blast::composition_adjustment::redo_alignment::s_location_compare_windows, oracle_redo_alignment__s_LocationCompareWindows, (_, _))($($a),*) };
     ($s:expr, s_window_swap_range($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::composition_adjustment::redo_alignment::s_window_swap_range, oracle_redo_alignment__s_WindowSwapRange, (_))($($a),*) };
     ($s:expr, s_is_same_end_point($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::composition_adjustment::redo_alignment::s_is_same_end_point, oracle_redo_alignment__s_IsSameEndPoint, (_, _))($($a),*) };
     ($s:expr, s_is_similar_end_point($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::composition_adjustment::redo_alignment::s_is_similar_end_point, oracle_redo_alignment__s_IsSimilarEndPoint, (_, _))($($a),*) };
@@ -78,7 +78,7 @@ macro_rules! k {
     ($s:expr, blast_save_initial_hit($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_extend::blast_save_initial_hit, oracle_blast_extend__BLAST_SaveInitialHit, (_, _, _, _))($($a),*) };
     ($s:expr, s_blast_diag_clear($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_extend::s_blast_diag_clear, oracle_blast_extend__s_BlastDiagClear, (_))($($a),*) };
     ($s:expr, b_search_context_info($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_query_info::b_search_context_info, oracle_blast_query_info__BSearchContextInfo, (_, _))($($a),*) };
-    ($s:expr, score_compare_match($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_extend::score_compare_match, oracle_blast_extend__score_compare_match, (_, _))($($a),*) };
+    ($s:expr, score_compare_match($($a:expr),* $(,)?)) => { $crate::calls_cmp!($s, blast_rs::algo::blast::core::blast_extend::score_compare_match, oracle_blast_extend__score_compare_match, (_, _))($($a),*) };
     ($s:expr, s_add_to_rps_bucket($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_aascan::s_add_to_rps_bucket, oracle_blast_aascan__s_AddToRPSBucket, (_, _, _))($($a),*) };
     ($s:expr, compute_table_index($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_lookup::compute_table_index, oracle_blast_lookup__ComputeTableIndex, (_, _, _))($($a),*) };
     ($s:expr, compute_table_index_incremental($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_lookup::compute_table_index_incremental, oracle_blast_lookup__ComputeTableIndexIncremental, (_, _, _, _, _))($($a),*) };
@@ -90,7 +90,7 @@ macro_rules! k {
     ($s:expr, ilog2($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::lookup_util::ilog2, oracle_lookup_util__ilog2, (_))($($a),*) };
     ($s:expr, s_compressed_list_get_new_cell($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_aalookup::s_compressed_list_get_new_cell, oracle_blast_aalookup__s_CompressedListGetNewCell, (_))($($a),*) };
     ($s:expr, s_compute_compressed_index($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_aalookup::s_compute_compressed_index, oracle_blast_aalookup__s_ComputeCompressedIndex, (_, _, _, _, _))($($a),*) };
-    ($s:expr, score_difference_sort($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_aalookup::score_difference_sort, oracle_blast_aalookup__ScoreDifferenceSort, (_, _))($($a),*) };
+    ($s:expr, score_difference_sort($($a:expr),* $(,)?)) => { $crate::calls_cmp!($s, blast_rs::algo::blast::core::blast_aalookup::score_difference_sort, oracle_blast_aalookup__ScoreDifferenceSort, (_, _))($($a),*) };
     ($s:expr, matrix_info_new($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_stat::matrix_info_new, oracle_blast_stat__MatrixInfoNew, (_, _, _, _))($($a),*) };
     ($s:expr, list_node_new($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::ncbi_std::list_node_new, oracle_ncbi_std__ListNodeNew, (_))($($a),*) };
     ($s:expr, blast_get_std_alphabet($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_stat::blast_get_std_alphabet, oracle_blast_stat__Blast_GetStdAlphabet, (_, _, _))($($a),*) };
@@ -106,7 +106,7 @@ macro_rules! k {
     ($s:expr, s_dynamic_s_gen_code_node_array_bin_search($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_dynarray::s_dynamic_s_gen_code_node_array_bin_search, oracle_blast_dynarray__s_DynamicSGenCodeNodeArray_BinSearch, (_, _))($($a),*) };
     ($s:expr, s_dynamic_s_gen_code_node_array_realloc_if_necessary($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_dynarray::s_dynamic_s_gen_code_node_array_realloc_if_necessary, oracle_blast_dynarray__s_DynamicSGenCodeNodeArray_ReallocIfNecessary, (_))($($a),*) };
     ($s:expr, s_dynamic_s_gen_code_node_array_is_sorted($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_dynarray::s_dynamic_s_gen_code_node_array_is_sorted, oracle_blast_dynarray__s_DynamicSGenCodeNodeArray_IsSorted, (_))($($a),*) };
-    ($s:expr, s_s_gen_code_node_compare($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_dynarray::s_s_gen_code_node_compare, oracle_blast_dynarray__s_SGenCodeNodeCompare, (_, _))($($a),*) };
+    ($s:expr, s_s_gen_code_node_compare($($a:expr),* $(,)?)) => { $crate::calls_cmp!($s, blast_rs::algo::blast::core::blast_dynarray::s_s_gen_code_node_compare, oracle_blast_dynarray__s_SGenCodeNodeCompare, (_, _))($($a),*) };
     ($s:expr, blast_mem_dup($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::ncbi_std::blast_mem_dup, oracle_ncbi_std__BlastMemDup, (_, _))($($a),*) };
     ($s:expr, s_dynamic_uint4_array_realloc_if_necessary($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_dynarray::s_dynamic_uint4_array_realloc_if_necessary, oracle_blast_dynarray__s_DynamicUint4Array_ReallocIfNecessary, (_))($($a),*) };
     ($s:expr, dynamic_uint4_array_are_equal($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_dynarray::dynamic_uint4_array_are_equal, oracle_blast_dynarray__DynamicUint4Array_AreEqual, (_, _))($($a),*) };
@@ -118,13 +118,13 @@ macro_rules! k {
     ($s:expr, blast_hsp_num_max($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_hits::blast_hsp_num_max, oracle_blast_hits__BlastHspNumMax, (_, _))($($a),*) };
     ($s:expr, blast_hsp_new($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_hits::blast_hsp_new, oracle_blast_hits__Blast_HSPNew, ())($($a),*) };
     ($s:expr, blast_hsp_list_new($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_hits::blast_hsp_list_new, oracle_blast_hits__Blast_HSPListNew, (_))($($a),*) };
-    ($s:expr, score_compare_hs_ps($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_hits::score_compare_hs_ps, oracle_blast_hits__ScoreCompareHSPs, (_, _))($($a),*) };
+    ($s:expr, score_compare_hs_ps($($a:expr),* $(,)?)) => { $crate::calls_cmp!($s, blast_rs::algo::blast::core::blast_hits::score_compare_hs_ps, oracle_blast_hits__ScoreCompareHSPs, (_, _))($($a),*) };
     ($s:expr, s_heapify($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_hits::s_heapify, oracle_blast_hits__s_Heapify, (_, _, _, _, _, _))($($a),*) };
     ($s:expr, blast_hsp_list_adjust_offsets($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_hits::blast_hsp_list_adjust_offsets, oracle_blast_hits__Blast_HSPListAdjustOffsets, (_, _))($($a),*) };
     ($s:expr, blast_hsp_list_purge_null_hs_ps($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_hits::blast_hsp_list_purge_null_hs_ps, oracle_blast_hits__Blast_HSPListPurgeNullHSPs, (_))($($a),*) };
     ($s:expr, s_cut_off_gap_edit_script($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_hits::s_cut_off_gap_edit_script, oracle_blast_hits__s_CutOffGapEditScript, (_, _, _, _))($($a),*) };
-    ($s:expr, s_query_end_compare_hs_ps($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_hits::s_query_end_compare_hs_ps, oracle_blast_hits__s_QueryEndCompareHSPs, (_, _))($($a),*) };
-    ($s:expr, s_query_offset_compare_hs_ps($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_hits::s_query_offset_compare_hs_ps, oracle_blast_hits__s_QueryOffsetCompareHSPs, (_, _))($($a),*) };
+    ($s:expr, s_query_end_compare_hs_ps($($a:expr),* $(,)?)) => { $crate::calls_cmp!($s, blast_rs::algo::blast::core::blast_hits::s_query_end_compare_hs_ps, oracle_blast_hits__s_QueryEndCompareHSPs, (_, _))($($a),*) };
+    ($s:expr, s_query_offset_compare_hs_ps($($a:expr),* $(,)?)) => { $crate::calls_cmp!($s, blast_rs::algo::blast::core::blast_hits::s_query_offset_compare_hs_ps, oracle_blast_hits__s_QueryOffsetCompareHSPs, (_, _))($($a),*) };
     ($s:expr, blast_program_is_phi_blast($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_program::blast_program_is_phi_blast, oracle_blast_program__Blast_ProgramIsPhiBlast, (_))($($a),*) };
     ($s:expr, s_blast_merge_two_hs_ps($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_hits::s_blast_merge_two_hs_ps, oracle_blast_hits__s_BlastMergeTwoHSPs, (_, _, _))($($a),*) };
     ($s:expr, s_hsp_end_diag($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_hits::s_hsp_end_diag, oracle_blast_hits__s_HSPEndDiag, (_))($($a),*) };
@@ -150,15 +150,15 @@ macro_rules! k {
     ($s:expr, s_log_derivative($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::ncbi_math::s_log_derivative, oracle_ncbi_math__s_LogDerivative, (_, _))($($a),*) };
     ($s:expr, blast_factorial($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::ncbi_math::blast_factorial, oracle_ncbi_math__BLAST_Factorial, (_))($($a),*) };
     ($s:expr, s_ln_gamma($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::ncbi_math::s_ln_gamma, oracle_ncbi_math__s_LnGamma, (_))($($a),*) };
-    ($s:expr, s_fwd_compare_hs_ps($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::link_hsps::s_fwd_compare_hs_ps, oracle_link_hsps__s_FwdCompareHSPs, (_, _))($($a),*) };
-    ($s:expr, s_fwd_compare_hs_ps_transl($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::link_hsps::s_fwd_compare_hs_ps_transl, oracle_link_hsps__s_FwdCompareHSPsTransl, (_, _))($($a),*) };
+    ($s:expr, s_fwd_compare_hs_ps($($a:expr),* $(,)?)) => { $crate::calls_cmp!($s, blast_rs::algo::blast::core::link_hsps::s_fwd_compare_hs_ps, oracle_link_hsps__s_FwdCompareHSPs, (_, _))($($a),*) };
+    ($s:expr, s_fwd_compare_hs_ps_transl($($a:expr),* $(,)?)) => { $crate::calls_cmp!($s, blast_rs::algo::blast::core::link_hsps::s_fwd_compare_hs_ps_transl, oracle_link_hsps__s_FwdCompareHSPsTransl, (_, _))($($a),*) };
     ($s:expr, s_link_hsp_struct_reset($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::link_hsps::s_link_hsp_struct_reset, oracle_link_hsps__s_LinkHSPStructReset, (_))($($a),*) };
-    ($s:expr, s_rev_compare_hs_ps($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::link_hsps::s_rev_compare_hs_ps, oracle_link_hsps__s_RevCompareHSPs, (_, _))($($a),*) };
-    ($s:expr, s_rev_compare_hs_ps_tbn($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::link_hsps::s_rev_compare_hs_ps_tbn, oracle_link_hsps__s_RevCompareHSPsTbn, (_, _))($($a),*) };
-    ($s:expr, s_rev_compare_hs_ps_tbx($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::link_hsps::s_rev_compare_hs_ps_tbx, oracle_link_hsps__s_RevCompareHSPsTbx, (_, _))($($a),*) };
-    ($s:expr, s_rev_compare_hs_ps_transl($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::link_hsps::s_rev_compare_hs_ps_transl, oracle_link_hsps__s_RevCompareHSPsTransl, (_, _))($($a),*) };
+    ($s:expr, s_rev_compare_hs_ps($($a:expr),* $(,)?)) => { $crate::calls_cmp!($s, blast_rs::algo::blast::core::link_hsps::s_rev_compare_hs_ps, oracle_link_hsps__s_RevCompareHSPs, (_, _))($($a),*) };
+    ($s:expr, s_rev_compare_hs_ps_tbn($($a:expr),* $(,)?)) => { $crate::calls_cmp!($s, blast_rs::algo::blast::core::link_hsps::s_rev_compare_hs_ps_tbn, oracle_link_hsps__s_RevCompareHSPsTbn, (_, _))($($a),*) };
+    ($s:expr, s_rev_compare_hs_ps_tbx($($a:expr),* $(,)?)) => { $crate::calls_cmp!($s, blast_rs::algo::blast::core::link_hsps::s_rev_compare_hs_ps_tbx, oracle_link_hsps__s_RevCompareHSPsTbx, (_, _))($($a),*) };
+    ($s:expr, s_rev_compare_hs_ps_transl($($a:expr),* $(,)?)) => { $crate::calls_cmp!($s, blast_rs::algo::blast::core::link_hsps::s_rev_compare_hs_ps_transl, oracle_link_hsps__s_RevCompareHSPsTransl, (_, _))($($a),*) };
     ($s:expr, s_merge_linked_hsp_sets($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::link_hsps::s_merge_linked_hsp_sets, oracle_link_hsps__s_MergeLinkedHSPSets, (_, _, _))($($a),*) };
-    ($s:expr, s_fwd_compare_linked_hsp_sets($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::link_hsps::s_fwd_compare_linked_hsp_sets, oracle_link_hsps__s_FwdCompareLinkedHSPSets, (_, _))($($a),*) };
+    ($s:expr, s_fwd_compare_linked_hsp_sets($($a:expr),* $(,)?)) => { $crate::calls_cmp!($s, blast_rs::algo::blast::core::link_hsps::s_fwd_compare_linked_hsp_sets, oracle_link_hsps__s_FwdCompareLinkedHSPSets, (_, _))($($a),*) };
     ($s:expr, s_hsp_offset_binary_search($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::link_hsps::s_hsp_offset_binary_search, oracle_link_hsps__s_HSPOffsetBinarySearch, (_, _, _, _))($($a),*) };
     ($s:expr, s_hsp_offset_end_binary_search($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::link_hsps::s_hsp_offset_end_binary_search, oracle_link_hsps__s_HSPOffsetEndBinarySearch, (_, _, _, _, _))($($a),*) };
     ($s:expr, s_linked_hsp_set_array_index_query_ends($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::link_hsps::s_linked_hsp_set_array_index_query_ends, oracle_link_hsps__s_LinkedHSPSetArrayIndexQueryEnds, (_, _, _))($($a),*) };
@@ -183,7 +183,7 @@ macro_rules! k {
     ($s:expr, s_set_up_local_blast_sequence_blk($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_gapalign::s_set_up_local_blast_sequence_blk, oracle_blast_gapalign__s_SetUpLocalBlastSequenceBlk, (_, _, _, _, _))($($a),*) };
     ($s:expr, adjust_subject_range($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_gapalign::adjust_subject_range, oracle_blast_gapalign__AdjustSubjectRange, (_, _, _, _, _))($($a),*) };
     ($s:expr, s_gap_purge_state($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_gapalign::s_gap_purge_state, oracle_blast_gapalign__s_GapPurgeState, (_))($($a),*) };
-    ($s:expr, s_compare_init_hs_ps_by_query_offset_score($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_gapalign::s_compare_init_hs_ps_by_query_offset_score, oracle_blast_gapalign__s_CompareInitHSPsByQueryOffsetScore, (_, _))($($a),*) };
+    ($s:expr, s_compare_init_hs_ps_by_query_offset_score($($a:expr),* $(,)?)) => { $crate::calls_cmp!($s, blast_rs::algo::blast::core::blast_gapalign::s_compare_init_hs_ps_by_query_offset_score, oracle_blast_gapalign__s_CompareInitHSPsByQueryOffsetScore, (_, _))($($a),*) };
     ($s:expr, s_get_query_strand_offset($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_itree::s_get_query_strand_offset, oracle_blast_itree__s_GetQueryStrandOffset, (_, _))($($a),*) };
     ($s:expr, s_interval_node_init($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_itree::s_interval_node_init, oracle_blast_itree__s_IntervalNodeInit, (_, _, _, _))($($a),*) };
     ($s:expr, s_hs_ps_have_common_endpoint($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_itree::s_hs_ps_have_common_endpoint, oracle_blast_itree__s_HSPsHaveCommonEndpoint, (_, _, _, _, _))($($a),*) };
@@ -225,7 +225,7 @@ macro_rules! k {
     ($s:expr, subject_index_iterator_free($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::jumper::subject_index_iterator_free, oracle_jumper__SubjectIndexIteratorFree, (_))($($a),*) };
     ($s:expr, subject_index_iterator_next($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::jumper::subject_index_iterator_next, oracle_jumper__SubjectIndexIteratorNext, (_))($($a),*) };
     ($s:expr, subject_index_iterator_prev($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::jumper::subject_index_iterator_prev, oracle_jumper__SubjectIndexIteratorPrev, (_))($($a),*) };
-    ($s:expr, s_compare_offset_pairs_by_diag_query($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::jumper::s_compare_offset_pairs_by_diag_query, oracle_jumper__s_CompareOffsetPairsByDiagQuery, (_, _))($($a),*) };
+    ($s:expr, s_compare_offset_pairs_by_diag_query($($a:expr),* $(,)?)) => { $crate::calls_cmp!($s, blast_rs::algo::blast::core::jumper::s_compare_offset_pairs_by_diag_query, oracle_jumper__s_CompareOffsetPairsByDiagQuery, (_, _))($($a),*) };
     ($s:expr, jumper_prelim_edit_block_add($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::jumper::jumper_prelim_edit_block_add, oracle_jumper__JumperPrelimEditBlockAdd, (_, _))($($a),*) };
     ($s:expr, s_get_seq_positions($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::jumper::s_get_seq_positions, oracle_jumper__s_GetSeqPositions, (_, _, _, _))($($a),*) };
     ($s:expr, s_blast_filter_options_mask_at_hash($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_options::s_blast_filter_options_mask_at_hash, oracle_blast_options__SBlastFilterOptionsMaskAtHash, (_))($($a),*) };
@@ -271,7 +271,7 @@ macro_rules! k {
     ($s:expr, blast_hsp_results_reverse_order($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_hits::blast_hsp_results_reverse_order, oracle_blast_hits__Blast_HSPResultsReverseOrder, (_))($($a),*) };
     ($s:expr, s_evalue_comp($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_hits::s_evalue_comp, oracle_blast_hits__s_EvalueComp, (_, _))($($a),*) };
     ($s:expr, s_finalize_writer($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_hspstream::s_finalize_writer, oracle_blast_hspstream__s_FinalizeWriter, (_))($($a),*) };
-    ($s:expr, s_sort_hsp_list_by_oid($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_hspstream::s_sort_hsp_list_by_oid, oracle_blast_hspstream__s_SortHSPListByOid, (_, _))($($a),*) };
+    ($s:expr, s_sort_hsp_list_by_oid($($a:expr),* $(,)?)) => { $crate::calls_cmp!($s, blast_rs::algo::blast::core::blast_hspstream::s_sort_hsp_list_by_oid, oracle_blast_hspstream__s_SortHSPListByOid, (_, _))($($a),*) };
     ($s:expr, s_create_table($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::jumper::s_create_table, oracle_jumper__s_CreateTable, (_))($($a),*) };
     ($s:expr, blast_effective_lengths_parameters_new($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_parameters::blast_effective_lengths_parameters_new, oracle_blast_parameters__BlastEffectiveLengthsParametersNew, (_, _, _, _))($($a),*) };
     ($s:expr, blast_link_hsp_parameters_new($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_parameters::blast_link_hsp_parameters_new, oracle_blast_parameters__BlastLinkHSPParametersNew, (_, _, _))($($a),*) };
@@ -282,7 +282,7 @@ macro_rules! k {
     ($s:expr, blast_seq_src_get_seq_len($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_seqsrc::blast_seq_src_get_seq_len, oracle_blast_seqsrc__BlastSeqSrcGetSeqLen, (_, _))($($a),*) };
     ($s:expr, blast_seq_src_get_tot_len_stats($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_seqsrc::blast_seq_src_get_tot_len_stats, oracle_blast_seqsrc__BlastSeqSrcGetTotLenStats, (_))($($a),*) };
     ($s:expr, blast_hit_list_purge_null_hsp_lists($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_hits::blast_hit_list_purge_null_hsp_lists, oracle_blast_hits__Blast_HitListPurgeNullHSPLists, (_))($($a),*) };
-    ($s:expr, s_sort_hsp_wrap_raw_score($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_hits::s_sort_hsp_wrap_raw_score, oracle_blast_hits__s_SortHspWrapRawScore, (_, _))($($a),*) };
+    ($s:expr, s_sort_hsp_wrap_raw_score($($a:expr),* $(,)?)) => { $crate::calls_cmp!($s, blast_rs::algo::blast::core::blast_hits::s_sort_hsp_wrap_raw_score, oracle_blast_hits__s_SortHspWrapRawScore, (_, _))($($a),*) };
     ($s:expr, blast_hit_list_new($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_hits::blast_hit_list_new, oracle_blast_hits__Blast_HitListNew, (_))($($a),*) };
     ($s:expr, s_blast_hit_list_grow_hsp_list_array($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_hits::s_blast_hit_list_grow_hsp_list_array, oracle_blast_hits__s_Blast_HitListGrowHSPListArray, (_))($($a),*) };
     ($s:expr, blast_hsp_stream_t_back_close($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_hspstream::blast_hsp_stream_t_back_close, oracle_blast_hspstream__BlastHSPStreamTBackClose, (_, _))($($a),*) };
@@ -320,7 +320,7 @@ macro_rules! k {
     ($s:expr, s_find_high($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_seg::s_find_high, oracle_blast_seg__s_FindHigh, (_, _, _, _))($($a),*) };
     ($s:expr, s_find_low($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_seg::s_find_low, oracle_blast_seg__s_FindLow, (_, _, _, _))($($a),*) };
     ($s:expr, s_comp_on($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_seg::s_comp_on, oracle_blast_seg__s_CompOn, (_))($($a),*) };
-    ($s:expr, s_state_cmp($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_seg::s_state_cmp, oracle_blast_seg__s_StateCmp, (_, _))($($a),*) };
+    ($s:expr, s_state_cmp($($a:expr),* $(,)?)) => { $crate::calls_cmp!($s, blast_rs::algo::blast::core::blast_seg::s_state_cmp, oracle_blast_seg__s_StateCmp, (_, _))($($a),*) };
     ($s:expr, s_entropy($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_seg::s_entropy, oracle_blast_seg__s_Entropy, (_))($($a),*) };
     ($s:expr, s_has_dash($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_seg::s_has_dash, oracle_blast_seg__s_HasDash, (_))($($a),*) };
     ($s:expr, s_decrement_sv($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_seg::s_decrement_sv, oracle_blast_seg__s_DecrementSV, (_, _))($($a),*) };
@@ -336,7 +336,7 @@ macro_rules! k {
     ($s:expr, s_get_subject_length($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_kappa::s_get_subject_length, oracle_blast_kappa__s_GetSubjectLength, (_, _))($($a),*) };
     ($s:expr, blast_seq_src_get_supports_partial_fetching($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_seqsrc::blast_seq_src_get_supports_partial_fetching, oracle_blast_seqsrc__BlastSeqSrcGetSupportsPartialFetching, (_))($($a),*) };
     ($s:expr, blast_seq_src_set_ranges_arg_add_range($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_seqsrc::blast_seq_src_set_ranges_arg_add_range, oracle_blast_seqsrc__BlastSeqSrcSetRangesArgAddRange, (_, _, _, _))($($a),*) };
-    ($s:expr, begin_compare_hs_ps($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_seqsrc::begin_compare_hs_ps, oracle_blast_seqsrc__BeginCompareHSPs, (_, _))($($a),*) };
+    ($s:expr, begin_compare_hs_ps($($a:expr),* $(,)?)) => { $crate::calls_cmp!($s, blast_rs::algo::blast::core::blast_seqsrc::begin_compare_hs_ps, oracle_blast_seqsrc__BeginCompareHSPs, (_, _))($($a),*) };
     ($s:expr, blast_seq_src_set_ranges_arg_new($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_seqsrc::blast_seq_src_set_ranges_arg_new, oracle_blast_seqsrc__BlastSeqSrcSetRangesArgNew, (_))($($a),*) };
     ($s:expr, blast_hsp_list_is_empty($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_hits::blast_hsp_list_is_empty, oracle_blast_hits__Blast_HSPList_IsEmpty, (_))($($a),*) };
     ($s:expr, s_count_hsp_lists_per_query($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_traceback_mt_priv::s_count_hsp_lists_per_query, oracle_blast_traceback_mt_priv__s_CountHspListsPerQuery, (_, _))($($a),*) };
@@ -356,14 +356,14 @@ macro_rules! k {
     ($s:expr, s_blast_seq_loc_len($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_filter::s_blast_seq_loc_len, oracle_blast_filter__s_BlastSeqLocLen, (_))($($a),*) };
     ($s:expr, s_get_translated_query_dna_length($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_query_info::s_get_translated_query_dna_length, oracle_blast_query_info__s_GetTranslatedQueryDNALength, (_, _))($($a),*) };
     ($s:expr, blast_mask_loc_new($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_filter::blast_mask_loc_new, oracle_blast_filter__BlastMaskLocNew, (_))($($a),*) };
-    ($s:expr, s_seq_range_sort_by_start_position($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_filter::s_seq_range_sort_by_start_position, oracle_blast_filter__s_SeqRangeSortByStartPosition, (_, _))($($a),*) };
+    ($s:expr, s_seq_range_sort_by_start_position($($a:expr),* $(,)?)) => { $crate::calls_cmp!($s, blast_rs::algo::blast::core::blast_filter::s_seq_range_sort_by_start_position, oracle_blast_filter__s_SeqRangeSortByStartPosition, (_, _))($($a),*) };
     ($s:expr, blast_seq_loc_reverse($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_filter::blast_seq_loc_reverse, oracle_blast_filter__BlastSeqLocReverse, (_, _))($($a),*) };
     ($s:expr, blast_mask_unsupported_aa($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_filter::blast_mask_unsupported_aa, oracle_blast_filter__Blast_MaskUnsupportedAA, (_, _))($($a),*) };
     ($s:expr, blast_hsp_calc_length_and_gaps($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_hits::blast_hsp_calc_length_and_gaps, oracle_blast_hits__Blast_HSPCalcLengthAndGaps, (_, _, _, _))($($a),*) };
     ($s:expr, s_blast_seg_get_translated_offsets($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_hits::s_blast_seg_get_translated_offsets, oracle_blast_hits__s_BlastSegGetTranslatedOffsets, (_, _, _, _))($($a),*) };
-    ($s:expr, s_compare_hsplist_hspcnt($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_hits::s_compare_hsplist_hspcnt, oracle_blast_hits__s_CompareHsplistHspcnt, (_, _))($($a),*) };
-    ($s:expr, s_compare_oid_hs_pw_oid($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_hits::s_compare_oid_hs_pw_oid, oracle_blast_hits__s_CompareOidHSPwOid, (_, _))($($a),*) };
-    ($s:expr, s_sort_hsp_list_by_oid($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_hspstream::s_sort_hsp_list_by_oid, oracle_blast_hits__s_SortHSPListByOid, (_, _))($($a),*) };
+    ($s:expr, s_compare_hsplist_hspcnt($($a:expr),* $(,)?)) => { $crate::calls_cmp!($s, blast_rs::algo::blast::core::blast_hits::s_compare_hsplist_hspcnt, oracle_blast_hits__s_CompareHsplistHspcnt, (_, _))($($a),*) };
+    ($s:expr, s_compare_oid_hs_pw_oid($($a:expr),* $(,)?)) => { $crate::calls_cmp!($s, blast_rs::algo::blast::core::blast_hits::s_compare_oid_hs_pw_oid, oracle_blast_hits__s_CompareOidHSPwOid, (_, _))($($a),*) };
+    ($s:expr, s_sort_hsp_list_by_oid($($a:expr),* $(,)?)) => { $crate::calls_cmp!($s, blast_rs::algo::blast::core::blast_hspstream::s_sort_hsp_list_by_oid, oracle_blast_hits__s_SortHSPListByOid, (_, _))($($a),*) };
     ($s:expr, get_prelim_hitlist_size($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_hits::get_prelim_hitlist_size, oracle_blast_hits__GetPrelimHitlistSize, (_, _, _))($($a),*) };
     ($s:expr, s_blast_hits_parameters_dup($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_hits::s_blast_hits_parameters_dup, oracle_blast_hits__SBlastHitsParametersDup, (_))($($a),*) };
     ($s:expr, blast_hsp_pipe_info_add($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_hspstream::blast_hsp_pipe_info_add, oracle_blast_hspstream__BlastHSPPipeInfo_Add, (_, _))($($a),*) };
@@ -529,7 +529,7 @@ macro_rules! k {
     ($s:expr, s_add_hs_pto_list($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::hspfilter_culling::s_add_hs_pto_list, oracle_hspfilter_culling__s_AddHSPtoList, (_, _))($($a),*) };
     ($s:expr, s_dominate_test($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::hspfilter_culling::s_dominate_test, oracle_hspfilter_culling__s_DominateTest, (_, _))($($a),*) };
     ($s:expr, s_hsp_copy($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::hspfilter_culling::s_hsp_copy, oracle_hspfilter_culling__s_HSPCopy, (_))($($a),*) };
-    ($s:expr, s_compare_chains_by_oid($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::hspfilter_mapper::s_compare_chains_by_oid, oracle_hspfilter_mapper__s_CompareChainsByOid, (_, _))($($a),*) };
+    ($s:expr, s_compare_chains_by_oid($($a:expr),* $(,)?)) => { $crate::calls_cmp!($s, blast_rs::algo::blast::core::hspfilter_mapper::s_compare_chains_by_oid, oracle_hspfilter_mapper__s_CompareChainsByOid, (_, _))($($a),*) };
     ($s:expr, s_test_cutoffs($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::hspfilter_mapper::s_test_cutoffs, oracle_hspfilter_mapper__s_TestCutoffs, (_, _, _))($($a),*) };
     ($s:expr, s_find_adapter_in_sequence($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::hspfilter_mapper::s_find_adapter_in_sequence, oracle_hspfilter_mapper__s_FindAdapterInSequence, (_, _, _, _))($($a),*) };
     ($s:expr, s_compute_gap_score($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::hspfilter_mapper::s_compute_gap_score, oracle_hspfilter_mapper__s_ComputeGapScore, (_, _, _, _))($($a),*) };
@@ -537,15 +537,15 @@ macro_rules! k {
     ($s:expr, s_find_poly_a_in_sequence($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::hspfilter_mapper::s_find_poly_a_in_sequence, oracle_hspfilter_mapper__s_FindPolyAInSequence, (_, _))($($a),*) };
     ($s:expr, s_set_poly_a_tail($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::hspfilter_mapper::s_set_poly_a_tail, oracle_hspfilter_mapper__s_SetPolyATail, (_, _, _, _))($($a),*) };
     ($s:expr, s_find_rearranged_pairs($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::hspfilter_mapper::s_find_rearranged_pairs, oracle_hspfilter_mapper__s_FindRearrangedPairs, (_, _))($($a),*) };
-    ($s:expr, s_compare_chains_by_score($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::hspfilter_mapper::s_compare_chains_by_score, oracle_hspfilter_mapper__s_CompareChainsByScore, (_, _))($($a),*) };
+    ($s:expr, s_compare_chains_by_score($($a:expr),* $(,)?)) => { $crate::calls_cmp!($s, blast_rs::algo::blast::core::hspfilter_mapper::s_compare_chains_by_score, oracle_hspfilter_mapper__s_CompareChainsByScore, (_, _))($($a),*) };
     ($s:expr, s_sort_chains($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::hspfilter_mapper::s_sort_chains, oracle_hspfilter_mapper__s_SortChains, (_, _, _))($($a),*) };
     ($s:expr, s_blast_hsp_mapper_paired_init($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::hspfilter_mapper::s_blast_hsp_mapper_paired_init, oracle_hspfilter_mapper__s_BlastHSPMapperPairedInit, (_, _))($($a),*) };
     ($s:expr, s_get_chain_score($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::hspfilter_mapper::s_get_chain_score, oracle_hspfilter_mapper__s_GetChainScore, (_))($($a),*) };
     ($s:expr, hsp_path_new($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::hspfilter_mapper::hsp_path_new, oracle_hspfilter_mapper__HSPPathNew, ())($($a),*) };
     ($s:expr, hsp_path_free($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::hspfilter_mapper::hsp_path_free, oracle_hspfilter_mapper__HSPPathFree, (_))($($a),*) };
-    ($s:expr, s_compare_hs_ps_by_context_score($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::hspfilter_mapper::s_compare_hs_ps_by_context_score, oracle_hspfilter_mapper__s_CompareHSPsByContextScore, (_, _))($($a),*) };
-    ($s:expr, s_compare_hs_ps_by_context_subject_offset($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::hspfilter_mapper::s_compare_hs_ps_by_context_subject_offset, oracle_hspfilter_mapper__s_CompareHSPsByContextSubjectOffset, (_, _))($($a),*) };
-    ($s:expr, s_compare_pairs($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::hspfilter_mapper::s_compare_pairs, oracle_hspfilter_mapper__s_ComparePairs, (_, _))($($a),*) };
+    ($s:expr, s_compare_hs_ps_by_context_score($($a:expr),* $(,)?)) => { $crate::calls_cmp!($s, blast_rs::algo::blast::core::hspfilter_mapper::s_compare_hs_ps_by_context_score, oracle_hspfilter_mapper__s_CompareHSPsByContextScore, (_, _))($($a),*) };
+    ($s:expr, s_compare_hs_ps_by_context_subject_offset($($a:expr),* $(,)?)) => { $crate::calls_cmp!($s, blast_rs::algo::blast::core::hspfilter_mapper::s_compare_hs_ps_by_context_subject_offset, oracle_hspfilter_mapper__s_CompareHSPsByContextSubjectOffset, (_, _))($($a),*) };
+    ($s:expr, s_compare_pairs($($a:expr),* $(,)?)) => { $crate::calls_cmp!($s, blast_rs::algo::blast::core::hspfilter_mapper::s_compare_pairs, oracle_hspfilter_mapper__s_ComparePairs, (_, _))($($a),*) };
     ($s:expr, s_compute_extension_score($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::jumper::s_compute_extension_score, oracle_jumper__s_ComputeExtensionScore, (_, _, _, _, _))($($a),*) };
     ($s:expr, s_trim_extension($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::jumper::s_trim_extension, oracle_jumper__s_TrimExtension, (_, _, _, _, _, _))($($a),*) };
     ($s:expr, s_test_chains($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::hspfilter_mapper::s_test_chains, oracle_hspfilter_mapper__s_TestChains, (_))($($a),*) };
@@ -664,7 +664,7 @@ macro_rules! k {
     ($s:expr, s_combine_linked_hsp_sets($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::link_hsps::s_combine_linked_hsp_sets, oracle_link_hsps__s_CombineLinkedHSPSets, (_, _, _, _))($($a),*) };
     ($s:expr, s_linked_hsp_set_array_clean_up($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::link_hsps::s_linked_hsp_set_array_clean_up, oracle_link_hsps__s_LinkedHSPSetArrayCleanUp, (_, _))($($a),*) };
     ($s:expr, s_linked_hsp_sets_admissible($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::link_hsps::s_linked_hsp_sets_admissible, oracle_link_hsps__s_LinkedHSPSetsAdmissible, (_, _, _, _))($($a),*) };
-    ($s:expr, s_sum_score_compare_linked_hsp_sets($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::link_hsps::s_sum_score_compare_linked_hsp_sets, oracle_link_hsps__s_SumScoreCompareLinkedHSPSets, (_, _))($($a),*) };
+    ($s:expr, s_sum_score_compare_linked_hsp_sets($($a:expr),* $(,)?)) => { $crate::calls_cmp!($s, blast_rs::algo::blast::core::link_hsps::s_sum_score_compare_linked_hsp_sets, oracle_link_hsps__s_SumScoreCompareLinkedHSPSets, (_, _))($($a),*) };
     ($s:expr, blast_extend_word_new($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_extend::blast_extend_word_new, oracle_blast_extend__BlastExtendWordNew, (_, _, _))($($a),*) };
     ($s:expr, mb_space_free($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::greedy_align::mb_space_free, oracle_greedy_align__MBSpaceFree, (_))($($a),*) };
     ($s:expr, gap_prelim_edit_block_free($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::gapinfo::gap_prelim_edit_block_free, oracle_gapinfo__GapPrelimEditBlockFree, (_))($($a),*) };
@@ -746,12 +746,12 @@ macro_rules! k {
     ($s:expr, blast_extension_parameters_free($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_parameters::blast_extension_parameters_free, oracle_blast_parameters__BlastExtensionParametersFree, (_))($($a),*) };
     ($s:expr, blast_hit_saving_parameters_free($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_parameters::blast_hit_saving_parameters_free, oracle_blast_parameters__BlastHitSavingParametersFree, (_))($($a),*) };
     ($s:expr, blast_scoring_parameters_free($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_parameters::blast_scoring_parameters_free, oracle_blast_parameters__BlastScoringParametersFree, (_))($($a),*) };
-    ($s:expr, s_evalue_compare_hsp_lists($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_hits::s_evalue_compare_hsp_lists, oracle_blast_hits__s_EvalueCompareHSPLists, (_, _))($($a),*) };
+    ($s:expr, s_evalue_compare_hsp_lists($($a:expr),* $(,)?)) => { $crate::calls_cmp!($s, blast_rs::algo::blast::core::blast_hits::s_evalue_compare_hsp_lists, oracle_blast_hits__s_EvalueCompareHSPLists, (_, _))($($a),*) };
     ($s:expr, chaining_struct_new($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_gapalign::chaining_struct_new, oracle_blast_gapalign__ChainingStructNew, ())($($a),*) };
     ($s:expr, gap_prelim_edit_block_new($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::gapinfo::gap_prelim_edit_block_new, oracle_gapinfo__GapPrelimEditBlockNew, ())($($a),*) };
     ($s:expr, blast_link_hsp_parameters_free($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_parameters::blast_link_hsp_parameters_free, oracle_blast_parameters__BlastLinkHSPParametersFree, (_))($($a),*) };
     ($s:expr, s_hsp_query_range_is_masklevel_contained($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_itree::s_hsp_query_range_is_masklevel_contained, oracle_blast_itree__s_HSPQueryRangeIsMasklevelContained, (_, _, _, _, _, _, _, _))($($a),*) };
-    ($s:expr, s_evalue_compare_hs_ps($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_hits::s_evalue_compare_hs_ps, oracle_blast_hits__s_EvalueCompareHSPs, (_, _))($($a),*) };
+    ($s:expr, s_evalue_compare_hs_ps($($a:expr),* $(,)?)) => { $crate::calls_cmp!($s, blast_rs::algo::blast::core::blast_hits::s_evalue_compare_hs_ps, oracle_blast_hits__s_EvalueCompareHSPs, (_, _))($($a),*) };
     ($s:expr, blast_hsp_stream_result_batch_free($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_hspstream::blast_hsp_stream_result_batch_free, oracle_blast_hspstream__Blast_HSPStreamResultBatchFree, (_))($($a),*) };
     ($s:expr, s_blast_gap_align_struct_free($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_kappa::s_blast_gap_align_struct_free, oracle_blast_kappa__s_BlastGapAlignStruct_Free, (_))($($a),*) };
     ($s:expr, blast_karlin_blk_free($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_stat::blast_karlin_blk_free, oracle_blast_stat__Blast_KarlinBlkFree, (_))($($a),*) };
@@ -875,7 +875,7 @@ macro_rules! k {
     ($s:expr, blast_hsp_best_hit_params_new($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::hspfilter_besthit::blast_hsp_best_hit_params_new, oracle_hspfilter_besthit__BlastHSPBestHitParamsNew, (_, _, _, _))($($a),*) };
     ($s:expr, s_blast_hsp_best_hit_pipe_free($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::hspfilter_besthit::s_blast_hsp_best_hit_pipe_free, oracle_hspfilter_besthit__s_BlastHSPBestHitPipeFree, (_))($($a),*) };
     ($s:expr, s_blast_hsp_collector_free($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::hspfilter_collector::s_blast_hsp_collector_free, oracle_hspfilter_collector__s_BlastHSPCollectorFree, (_))($($a),*) };
-    ($s:expr, s_score_compare_hsp_with_context($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::hspfilter_collector::s_score_compare_hsp_with_context, oracle_hspfilter_collector__s_ScoreCompareHSPWithContext, (_, _))($($a),*) };
+    ($s:expr, s_score_compare_hsp_with_context($($a:expr),* $(,)?)) => { $crate::calls_cmp!($s, blast_rs::algo::blast::core::hspfilter_collector::s_score_compare_hsp_with_context, oracle_hspfilter_collector__s_ScoreCompareHSPWithContext, (_, _))($($a),*) };
     ($s:expr, blast_hsp_collector_params_free($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::hspfilter_collector::blast_hsp_collector_params_free, oracle_hspfilter_collector__BlastHSPCollectorParamsFree, (_))($($a),*) };
     ($s:expr, blast_hsp_collector_params_new($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::hspfilter_collector::blast_hsp_collector_params_new, oracle_hspfilter_collector__BlastHSPCollectorParamsNew, (_, _, _))($($a),*) };
     ($s:expr, s_ret_node($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::hspfilter_culling::s_ret_node, oracle_hspfilter_culling__s_RetNode, (_))($($a),*) };
@@ -976,7 +976,7 @@ macro_rules! k {
     ($s:expr, calculate_link_hsp_cutoffs($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_parameters::calculate_link_hsp_cutoffs, oracle_blast_parameters__CalculateLinkHSPCutoffs, (_, _, _, _, _, _, _))($($a),*) };
     ($s:expr, blast_get_nucl_alpha_beta($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_stat::blast_get_nucl_alpha_beta, oracle_blast_stat__Blast_GetNuclAlphaBeta, (_, _, _, _, _, _, _, _))($($a),*) };
     ($s:expr, gen_code_singleton_find($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::gencode_singleton::gen_code_singleton_find, oracle_gencode_singleton__GenCodeSingletonFind, (_))($($a),*) };
-    ($s:expr, s_evalue_compare_hsp_lists_rev($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_hits::s_evalue_compare_hsp_lists_rev, oracle_blast_hits__s_EvalueCompareHSPListsRev, (_, _))($($a),*) };
+    ($s:expr, s_evalue_compare_hsp_lists_rev($($a:expr),* $(,)?)) => { $crate::calls_cmp!($s, blast_rs::algo::blast::core::blast_hits::s_evalue_compare_hsp_lists_rev, oracle_blast_hits__s_EvalueCompareHSPListsRev, (_, _))($($a),*) };
     ($s:expr, jumper_gap_align_new($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::jumper::jumper_gap_align_new, oracle_jumper__JumperGapAlignNew, (_))($($a),*) };
     ($s:expr, blast_extension_parameters_new($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_parameters::blast_extension_parameters_new, oracle_blast_parameters__BlastExtensionParametersNew, (_, _, _, _, _))($($a),*) };
     ($s:expr, blast_interval_tree_masks_hsp($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_itree::blast_interval_tree_masks_hsp, oracle_blast_itree__BlastIntervalTreeMasksHSP, (_, _, _, _, _))($($a),*) };
@@ -1006,7 +1006,7 @@ macro_rules! k {
     ($s:expr, blast_query_info_get_query_length($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_query_info::blast_query_info_get_query_length, oracle_blast_query_info__BlastQueryInfoGetQueryLength, (_, _, _))($($a),*) };
     ($s:expr, s_blast_seq_loc_node_dup($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_filter::s_blast_seq_loc_node_dup, oracle_blast_filter__s_BlastSeqLocNodeDup, (_))($($a),*) };
     ($s:expr, blast_seq_loc_combine($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_filter::blast_seq_loc_combine, oracle_blast_filter__BlastSeqLocCombine, (_, _))($($a),*) };
-    ($s:expr, s_compare_score_hs_pw_oid($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_hits::s_compare_score_hs_pw_oid, oracle_blast_hits__s_CompareScoreHSPwOid, (_, _))($($a),*) };
+    ($s:expr, s_compare_score_hs_pw_oid($($a:expr),* $(,)?)) => { $crate::calls_cmp!($s, blast_rs::algo::blast::core::blast_hits::s_compare_score_hs_pw_oid, oracle_blast_hits__s_CompareScoreHSPwOid, (_, _))($($a),*) };
     ($s:expr, s_blast_hsp_copy($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_hits::s_blast_hsp_copy, oracle_blast_hits__s_BlastHSPCopy, (_))($($a),*) };
     ($s:expr, backbone_cell_new($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_lookup::backbone_cell_new, oracle_blast_lookup__BackboneCellNew, (_, _))($($a),*) };
     ($s:expr, blast_message_free($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_message::blast_message_free, oracle_blast_message__Blast_MessageFree, (_))($($a),*) };
@@ -1456,6 +1456,18 @@ macro_rules! k {
 }
 #[macro_export]
 macro_rules! calls_fn {
+    ($side:expr, $($p:ident)::+, $sym:ident, ($($a:tt),*)) => {{
+        let r: unsafe extern "C-unwind" fn($($a),*) -> _ = $($p)::+;
+        if $side == $crate::common::search::Side::C {
+            #[allow(unused_unsafe)]
+            unsafe { $crate::common::search::same_type(r, blast_oracle::generated::$sym as *const std::ffi::c_void) }
+        } else { r }
+    }};
+}
+
+// The functions that go to `qsort`
+#[macro_export]
+macro_rules! calls_cmp {
     ($side:expr, $($p:ident)::+, $sym:ident, ($($a:tt),*)) => {{
         let r: unsafe extern "C" fn($($a),*) -> _ = $($p)::+;
         if $side == $crate::common::search::Side::C {

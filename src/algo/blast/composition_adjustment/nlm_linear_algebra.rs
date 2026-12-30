@@ -4,7 +4,7 @@ use core::ptr::null_mut;
 use libc::{calloc, free, malloc};
 
 /// Documented in nlm_linear_algebra.h.
-pub unsafe extern "C" fn nlm_dense_matrix_new(nrows: i32, ncols: i32) -> *mut *mut f64 {
+pub unsafe extern "C-unwind" fn nlm_dense_matrix_new(nrows: i32, ncols: i32) -> *mut *mut f64 {
     let mut i: i32; /* iteration index */
     let mut mat: *mut *mut f64; /* the new matrix */
 
@@ -26,7 +26,7 @@ pub unsafe extern "C" fn nlm_dense_matrix_new(nrows: i32, ncols: i32) -> *mut *m
 }
 
 /// Documented in nlm_linear_algebra.h.
-pub unsafe extern "C" fn nlm_ltriang_matrix_new(n: i32) -> *mut *mut f64 {
+pub unsafe extern "C-unwind" fn nlm_ltriang_matrix_new(n: i32) -> *mut *mut f64 {
     let mut i: i32; /* iteration index */
     let mut l: *mut *mut f64; /* the new, lower triangular matrix */
     /* the number of elements in
@@ -52,7 +52,7 @@ pub unsafe extern "C" fn nlm_ltriang_matrix_new(n: i32) -> *mut *mut f64 {
 }
 
 /// Documented in nlm_linear_algebra.h.
-pub unsafe extern "C" fn nlm_dense_matrix_free(mat: *mut *mut *mut f64) {
+pub unsafe extern "C-unwind" fn nlm_dense_matrix_free(mat: *mut *mut *mut f64) {
     if !(*mat).is_null() {
         free((*(*mat).add(0)).cast());
         free((*mat).cast());
@@ -61,7 +61,7 @@ pub unsafe extern "C" fn nlm_dense_matrix_free(mat: *mut *mut *mut f64) {
 }
 
 /// Documented in nlm_linear_algebra.h.
-pub unsafe extern "C" fn nlm_int4_matrix_new(nrows: i32, ncols: i32) -> *mut *mut i32 {
+pub unsafe extern "C-unwind" fn nlm_int4_matrix_new(nrows: i32, ncols: i32) -> *mut *mut i32 {
     let mut i: i32; /* iteration index */
     let mut mat: *mut *mut i32; /* the new matrix */
 
@@ -83,7 +83,7 @@ pub unsafe extern "C" fn nlm_int4_matrix_new(nrows: i32, ncols: i32) -> *mut *mu
 }
 
 /// Documented in nlm_linear_algebra.h.
-pub unsafe extern "C" fn nlm_int4_matrix_free(mat: *mut *mut *mut i32) {
+pub unsafe extern "C-unwind" fn nlm_int4_matrix_free(mat: *mut *mut *mut i32) {
     if !(*mat).is_null() {
         free((*(*mat).add(0)).cast());
         free((*mat).cast());
@@ -92,7 +92,7 @@ pub unsafe extern "C" fn nlm_int4_matrix_free(mat: *mut *mut *mut i32) {
 }
 
 /// Documented in nlm_linear_algebra.h.
-pub unsafe extern "C" fn nlm_factor_ltriang_pos_def(a: *mut *mut f64, n: i32) {
+pub unsafe extern "C-unwind" fn nlm_factor_ltriang_pos_def(a: *mut *mut f64, n: i32) {
     let mut i: i32;
     let mut j: i32;
     let mut k: i32; /* iteration indices */
@@ -126,7 +126,7 @@ pub unsafe extern "C" fn nlm_factor_ltriang_pos_def(a: *mut *mut f64, n: i32) {
 }
 
 /// Documented in nlm_linear_algebra.h.
-pub unsafe extern "C" fn nlm_solve_ltriang_pos_def(x: *mut f64, n: i32, l: *mut *mut f64) {
+pub unsafe extern "C-unwind" fn nlm_solve_ltriang_pos_def(x: *mut f64, n: i32, l: *mut *mut f64) {
     let mut i: i32;
     let mut j: i32; /* iteration indices */
     /* temporary variable for intermediate
@@ -161,7 +161,7 @@ pub unsafe extern "C" fn nlm_solve_ltriang_pos_def(x: *mut f64, n: i32, l: *mut 
 }
 
 /// Documented in nlm_linear_algebra.h.
-pub unsafe extern "C" fn nlm_euclidean_norm(v: *const f64, n: i32) -> f64 {
+pub unsafe extern "C-unwind" fn nlm_euclidean_norm(v: *const f64, n: i32) -> f64 {
     let mut sum: f64 = 1.0; /* sum of squares of elements in v */
     let mut scale: f64 = 0.0; /* a scale factor for the elements in v */
     let mut i: i32; /* iteration index */
@@ -183,7 +183,7 @@ pub unsafe extern "C" fn nlm_euclidean_norm(v: *const f64, n: i32) -> f64 {
 }
 
 /// Documented in nlm_linear_algebra.h.
-pub unsafe extern "C" fn nlm_add_vectors(y: *mut f64, n: i32, alpha: f64, x: *const f64) {
+pub unsafe extern "C-unwind" fn nlm_add_vectors(y: *mut f64, n: i32, alpha: f64, x: *const f64) {
     let mut i: i32; /* iteration index */
 
     i = 0;
@@ -194,7 +194,7 @@ pub unsafe extern "C" fn nlm_add_vectors(y: *mut f64, n: i32, alpha: f64, x: *co
 }
 
 /// Documented in nlm_linear_algebra.h.
-pub unsafe extern "C" fn nlm_step_bound(x: *const f64, n: i32, step_x: *const f64, max: f64) -> f64 {
+pub unsafe extern "C-unwind" fn nlm_step_bound(x: *const f64, n: i32, step_x: *const f64, max: f64) -> f64 {
     let mut i: i32; /* iteration index */
     let mut alpha: f64 = max; /* current largest permitted step */
 

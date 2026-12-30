@@ -1,7 +1,8 @@
 //! Port of `include/algo/blast/core/blast_parameters.h` and `src/algo/blast/core/blast_parameters.c` (NCBI BLAST+ 2.17.0).
 
 use core::ptr::null_mut;
-use libc::{abort, calloc, printf};
+use ncbi_toolkit::corelib::ncbiexpt::abort;
+use libc::{calloc, printf};
 use crate::algo::blast::core::blast_def::{CODON_LENGTH, DEFAULT_LONGEST_INTRON, NUM_FRAMES, sfree};
 use crate::algo::blast::core::blast_hits::phi_blast_get_effective_number_of_patterns;
 use crate::algo::blast::core::blast_message::BLASTERR_NOVALIDKARLINALTSCHUL;
@@ -250,7 +251,7 @@ pub struct BlastEffectiveLengthsParameters {
 /// example.
 /// @param kbp Karlin-Altschul block to examine [in]
 /// @return TRUE if its valid, else FALSE
-pub unsafe extern "C" fn s_blast_karlin_blk_is_valid(kbp: *const Blast_KarlinBlk) -> Boolean {
+pub unsafe extern "C-unwind" fn s_blast_karlin_blk_is_valid(kbp: *const Blast_KarlinBlk) -> Boolean {
     if kbp.is_null() {
         return FALSE;
     } else {
@@ -265,7 +266,7 @@ pub unsafe extern "C" fn s_blast_karlin_blk_is_valid(kbp: *const Blast_KarlinBlk
 /// elements in above array) [in]
 /// @param kbp_ret the object to be pointed at [out]
 /// @return zero on success, 1 if no valid block found
-pub unsafe extern "C" fn s_blast_find_valid_karlin_blk(
+pub unsafe extern "C-unwind" fn s_blast_find_valid_karlin_blk(
     kbp_in: *mut *mut Blast_KarlinBlk,
     query_info: *const BlastQueryInfo,
     kbp_ret: *mut *mut Blast_KarlinBlk,
@@ -300,7 +301,7 @@ pub unsafe extern "C" fn s_blast_find_valid_karlin_blk(
 /// elements in above array) [in]
 /// @param kbp_out Karlin blocks with smallest lambda [out]
 /// @return The smallest lambda value
-pub unsafe extern "C" fn s_blast_find_smallest_lambda(
+pub unsafe extern "C-unwind" fn s_blast_find_smallest_lambda(
     kbp_in: *mut *mut Blast_KarlinBlk,
     query_info: *const BlastQueryInfo,
     kbp_out: *mut *mut Blast_KarlinBlk,
@@ -333,7 +334,7 @@ pub unsafe extern "C" fn s_blast_find_smallest_lambda(
 
 /// Deallocate memory for BlastInitialWordParameters.
 /// @param parameters Structure to free [in]
-pub unsafe extern "C" fn blast_initial_word_parameters_free(
+pub unsafe extern "C-unwind" fn blast_initial_word_parameters_free(
     mut parameters: *mut BlastInitialWordParameters,
 ) -> *mut BlastInitialWordParameters {
     if !parameters.is_null() {
@@ -346,7 +347,7 @@ pub unsafe extern "C" fn blast_initial_word_parameters_free(
 /// Compute the default cutoff expect value for ungapped extensions
 /// @param program The blast program type
 /// @return The default per-program expect value
-pub unsafe extern "C" fn s_get_cutoff_evalue(program: EBlastProgramType) -> f64 {
+pub unsafe extern "C-unwind" fn s_get_cutoff_evalue(program: EBlastProgramType) -> f64 {
     match program {
         eBlastTypeMapping | eBlastTypeBlastn => {
             return CUTOFF_E_BLASTN;
@@ -388,7 +389,7 @@ pub unsafe extern "C" fn s_get_cutoff_evalue(program: EBlastProgramType) -> f64 
 /// @param query_info Query information [in]
 /// @param subject_length Average subject sequence length [in]
 /// @param parameters Resulting parameters [out]
-pub unsafe extern "C" fn blast_initial_word_parameters_new(
+pub unsafe extern "C-unwind" fn blast_initial_word_parameters_new(
     program_number: EBlastProgramType,
     word_options: *const BlastInitialWordOptions,
     hit_params: *const BlastHitSavingParameters,
@@ -541,7 +542,7 @@ pub unsafe extern "C" fn blast_initial_word_parameters_new(
 /// @param query_info Query information [in]
 /// @param subject_length Average subject sequence length [in]
 /// @param parameters Preallocated parameters [in] [out]
-pub unsafe extern "C" fn blast_initial_word_parameters_update(
+pub unsafe extern "C-unwind" fn blast_initial_word_parameters_update(
     program_number: EBlastProgramType,
     hit_params: *const BlastHitSavingParameters,
     sbp: *const BlastScoreBlk,
@@ -693,7 +694,7 @@ pub unsafe extern "C" fn blast_initial_word_parameters_update(
 /// @param query_info Query information, needed only for determining the first
 ///                   context [in]
 /// @param parameters Extension parameters [out]
-pub unsafe extern "C" fn blast_extension_parameters_new(
+pub unsafe extern "C-unwind" fn blast_extension_parameters_new(
     program_number: EBlastProgramType,
     options: *const BlastExtensionOptions,
     sbp: *mut BlastScoreBlk,
@@ -769,14 +770,14 @@ pub unsafe extern "C" fn blast_extension_parameters_new(
 
 /// Deallocate memory for BlastExtensionParameters.
 /// @param parameters Structure to free [in]
-pub unsafe extern "C" fn blast_extension_parameters_free(
+pub unsafe extern "C-unwind" fn blast_extension_parameters_free(
     mut parameters: *mut BlastExtensionParameters,
 ) -> *mut BlastExtensionParameters {
     sfree!(parameters);
     null_mut()
 }
 
-pub unsafe extern "C" fn blast_scoring_parameters_free(
+pub unsafe extern "C-unwind" fn blast_scoring_parameters_free(
     mut parameters: *mut BlastScoringParameters,
 ) -> *mut BlastScoringParameters {
     sfree!(parameters);
@@ -784,7 +785,7 @@ pub unsafe extern "C" fn blast_scoring_parameters_free(
 }
 
 /// -RMH-: Added new function ( for debuging )
-pub unsafe extern "C" fn print_blast_scoring_parameters(params: *mut BlastScoringParameters) {
+pub unsafe extern "C-unwind" fn print_blast_scoring_parameters(params: *mut BlastScoringParameters) {
     if params.is_null() {
         printf(c"parameters{ null }\n".as_ptr());
         return;
@@ -822,7 +823,7 @@ pub unsafe extern "C" fn print_blast_scoring_parameters(params: *mut BlastScorin
 /// @param options Already allocated scoring options [in]
 /// @param sbp Structure containing scale factor [in]
 /// @param parameters Scoring parameters [out]
-pub unsafe extern "C" fn blast_scoring_parameters_new(
+pub unsafe extern "C-unwind" fn blast_scoring_parameters_new(
     score_options: *const BlastScoringOptions,
     sbp: *mut BlastScoreBlk,
     parameters: *mut *mut BlastScoringParameters,
@@ -853,7 +854,7 @@ pub unsafe extern "C" fn blast_scoring_parameters_new(
 
 /// Deallocate memory for BlastEffectiveLengthsParameters*.
 /// @param parameters Structure to free [in]
-pub unsafe extern "C" fn blast_effective_lengths_parameters_free(
+pub unsafe extern "C-unwind" fn blast_effective_lengths_parameters_free(
     mut parameters: *mut BlastEffectiveLengthsParameters,
 ) -> *mut BlastEffectiveLengthsParameters {
     sfree!(parameters);
@@ -866,7 +867,7 @@ pub unsafe extern "C" fn blast_effective_lengths_parameters_free(
 /// @param db_length The database length [in]
 /// @param num_seqs Number of sequences in database [in]
 /// @param parameters The parameters structure returned [out]
-pub unsafe extern "C" fn blast_effective_lengths_parameters_new(
+pub unsafe extern "C-unwind" fn blast_effective_lengths_parameters_new(
     options: *const BlastEffectiveLengthsOptions,
     db_length: i64,
     num_seqs: i32,
@@ -881,7 +882,7 @@ pub unsafe extern "C" fn blast_effective_lengths_parameters_new(
 
 /// Deallocate memory for BlastLinkHSPParameters;
 /// @param parameters Structure to free [in]
-pub unsafe extern "C" fn blast_link_hsp_parameters_free(
+pub unsafe extern "C-unwind" fn blast_link_hsp_parameters_free(
     mut parameters: *mut BlastLinkHSPParameters,
 ) -> *mut BlastLinkHSPParameters {
     sfree!(parameters);
@@ -892,7 +893,7 @@ pub unsafe extern "C" fn blast_link_hsp_parameters_free(
 /// @param program_number Type of BLAST program [in]
 /// @param gapped_calculation Is this a gapped search? [in]
 /// @param link_hsp_params Initialized parameters structure [out]
-pub unsafe extern "C" fn blast_link_hsp_parameters_new(
+pub unsafe extern "C-unwind" fn blast_link_hsp_parameters_new(
     program_number: EBlastProgramType,
     gapped_calculation: Boolean,
     link_hsp_params: *mut *mut BlastLinkHSPParameters,
@@ -924,7 +925,7 @@ pub unsafe extern "C" fn blast_link_hsp_parameters_new(
 /// @param hit_params Hit saving parameters, including the link HSP
 ///                   parameters [in] [out]
 /// @param gapped_calculation Is this a gapped search? [in]
-pub unsafe extern "C" fn blast_link_hsp_parameters_update(
+pub unsafe extern "C-unwind" fn blast_link_hsp_parameters_update(
     word_params: *const BlastInitialWordParameters,
     hit_params: *const BlastHitSavingParameters,
     gapped_calculation: Boolean,
@@ -957,7 +958,7 @@ pub unsafe extern "C" fn blast_link_hsp_parameters_update(
 /// @param sbp provides Karlin-Altschul statistical params [in]
 /// @param effNumPatterns Number of times pattern occurs taking overlaps into account [in]
 /// @return estimated expect value.
-pub unsafe extern "C" fn s_get_estimated_phi_expect(
+pub unsafe extern "C-unwind" fn s_get_estimated_phi_expect(
     score: i32,
     query_info: *const BlastQueryInfo,
     sbp: *const BlastScoreBlk,
@@ -991,7 +992,7 @@ pub unsafe extern "C" fn s_get_estimated_phi_expect(
 /// @param query_info provides statistical information on pattern [in]
 /// @param sbp provides Karlin-Altschul statistical params [in]
 /// @return cutoff score
-pub unsafe extern "C" fn s_phi_blast_cutoff_score(
+pub unsafe extern "C-unwind" fn s_phi_blast_cutoff_score(
     ethresh: f64,
     query_info: *const BlastQueryInfo,
     sbp: *const BlastScoreBlk,
@@ -1026,7 +1027,7 @@ pub unsafe extern "C" fn s_phi_blast_cutoff_score(
 
 /// Deallocate memory for BlastHitSavingOptions*.
 /// @param parameters Structure to free [in]
-pub unsafe extern "C" fn blast_hit_saving_parameters_free(
+pub unsafe extern "C-unwind" fn blast_hit_saving_parameters_free(
     mut parameters: *mut BlastHitSavingParameters,
 ) -> *mut BlastHitSavingParameters {
     if !parameters.is_null() {
@@ -1053,7 +1054,7 @@ pub unsafe extern "C" fn blast_hit_saving_parameters_free(
 /// @param avg_subject_length average length of subject sequence [in]
 /// @param compositionBasedStats follows -t option in blastp [in]
 /// @param parameters Resulting parameters [out]
-pub unsafe extern "C" fn blast_hit_saving_parameters_new(
+pub unsafe extern "C-unwind" fn blast_hit_saving_parameters_new(
     program_number: EBlastProgramType,
     options: *const BlastHitSavingOptions,
     sbp: *const BlastScoreBlk,
@@ -1169,7 +1170,7 @@ pub unsafe extern "C" fn blast_hit_saving_parameters_new(
 ///            mode [in]
 /// @param compositionBasedStats follows -t option in blastp [in]
 /// @param parameters Preallocated parameters [in] [out]
-pub unsafe extern "C" fn blast_hit_saving_parameters_update(
+pub unsafe extern "C-unwind" fn blast_hit_saving_parameters_update(
     program_number: EBlastProgramType,
     sbp: *const BlastScoreBlk,
     query_info: *const BlastQueryInfo,
@@ -1352,7 +1353,7 @@ pub unsafe extern "C" fn blast_hit_saving_parameters_update(
 }
 
 /// FIXME, move to blast_engine.c and make private?
-pub unsafe extern "C" fn calculate_link_hsp_cutoffs(
+pub unsafe extern "C-unwind" fn calculate_link_hsp_cutoffs(
     program: EBlastProgramType,
     query_info: *mut BlastQueryInfo,
     sbp: *const BlastScoreBlk,
@@ -1443,7 +1444,7 @@ pub unsafe extern "C" fn calculate_link_hsp_cutoffs(
 }
 
 /// For debugging within the C core -RMH-
-pub unsafe extern "C" fn print_blast_initial_word_paramters(
+pub unsafe extern "C-unwind" fn print_blast_initial_word_paramters(
     word_params: *mut BlastInitialWordParameters,
     query_info: *mut BlastQueryInfo,
 ) {
@@ -1483,14 +1484,14 @@ pub unsafe extern "C" fn print_blast_initial_word_paramters(
 }
 
 /// For debugging within the C core -RMH-
-pub unsafe extern "C" fn print_blast_extension_parameters(ext_params: *mut BlastExtensionParameters) {
+pub unsafe extern "C-unwind" fn print_blast_extension_parameters(ext_params: *mut BlastExtensionParameters) {
     printf(c"BlastExtensionParameters:\n".as_ptr());
     printf(c"  gap_x_dropoff = %d\n".as_ptr(), (*ext_params).gap_x_dropoff);
     printf(c"  gap_x_dropoff_final = %d\n".as_ptr(), (*ext_params).gap_x_dropoff_final);
 }
 
 /// For debugging within the C core -RMH-
-pub unsafe extern "C" fn print_blast_hit_saving_parameters(
+pub unsafe extern "C-unwind" fn print_blast_hit_saving_parameters(
     hit_params: *mut BlastHitSavingParameters,
     query_info: *mut BlastQueryInfo,
 ) {
@@ -1518,7 +1519,7 @@ pub unsafe extern "C" fn print_blast_hit_saving_parameters(
 }
 
 /// For debugging within the C core -RMH-
-pub unsafe extern "C" fn print_all_parameters(
+pub unsafe extern "C-unwind" fn print_all_parameters(
     hit_params: *mut BlastHitSavingParameters,
     ext_params: *mut BlastExtensionParameters,
     word_params: *mut BlastInitialWordParameters,

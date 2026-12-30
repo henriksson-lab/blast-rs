@@ -29,7 +29,7 @@ use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, MAX, TRUE};
 /// @param gap_align Auxiliary data for gapped alignment
 ///             (used for score matrix info) [in]
 /// @return The score of the best local alignment between A and B
-pub unsafe extern "C" fn s_smith_waterman_score_only(
+pub unsafe extern "C-unwind" fn s_smith_waterman_score_only(
     mut a: *const u8,
     mut a_size: i32,
     mut b: *const u8,
@@ -155,7 +155,7 @@ pub unsafe extern "C" fn s_smith_waterman_score_only(
 /// @param gap_align Auxiliary data for gapped alignment
 ///             (used for score matrix info) [in]
 /// @return The score of the best local alignment between A and B
-pub unsafe extern "C" fn s_nucl_smith_waterman(
+pub unsafe extern "C-unwind" fn s_nucl_smith_waterman(
     b: *const u8,
     b_size: i32,
     a: *const u8,
@@ -281,7 +281,7 @@ pub const EDIT_START_GAP_B: i32 = 0x20;
 /// @param score_options Structure containing gap penalties [in]
 /// @param hit_options Structure used for percent identity calculation [in]
 /// @param start_shift Bias to be applied to subject offsets [in]
-pub unsafe extern "C" fn s_get_traceback(
+pub unsafe extern "C-unwind" fn s_get_traceback(
     program_number: EBlastProgramType,
     trace: *mut u8,
     mut a: *const u8,
@@ -460,7 +460,7 @@ pub struct BlastGapSW {
 }
 
 /// See blast_sw.h for details
-pub unsafe extern "C" fn smith_waterman_score_with_traceback(
+pub unsafe extern "C-unwind" fn smith_waterman_score_with_traceback(
     program_number: EBlastProgramType,
     mut a: *const u8,
     mut a_size: i32,
@@ -728,7 +728,7 @@ pub unsafe extern "C" fn smith_waterman_score_with_traceback(
 }
 
 /// See blast_sw.h for details
-pub unsafe extern "C" fn blast_smith_waterman_get_gapped_score(
+pub unsafe extern "C-unwind" fn blast_smith_waterman_get_gapped_score(
     program_number: EBlastProgramType,
     query: *mut BLAST_SequenceBlk,
     query_info: *mut BlastQueryInfo,

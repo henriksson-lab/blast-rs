@@ -201,12 +201,70 @@ pub fn strerror(errno: i32) -> String {
     unsafe { std::ffi::CStr::from_ptr(libc::strerror(errno)) }.to_string_lossy().into()
 }
 
-/// An exception thrown in a destructor: `std::terminate()`.
+static s_IsProgram: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The process is one of the programs, so that `abort`, `exit` and `terminate_on_error` end it, as in the original. In other processes
+/// they only end the call into the library: they unwind like a panic, without its message, to where somebody catches it.
+pub fn set_is_program() {
+    s_IsProgram.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn is_program() -> bool {
+    s_IsProgram.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// C's `abort()`, for states that should never happen
+#[cold]
+#[track_caller]
+pub fn abort() -> ! {
+    if is_program() {
+        std::process::abort();
+    }
+    std::panic::resume_unwind(Box::new(format!("a state that should never happen, at {}", std::panic::Location::caller())))
+}
+
+/// C's `exit()`
+#[cold]
+#[track_caller]
+pub fn exit(status: i32) -> ! {
+    if is_program() {
+        std::process::exit(status);
+    }
+    std::panic::resume_unwind(Box::new(format!("the original ends the process with status {status}, at {}", std::panic::Location::caller())))
+}
+
+/// `throw` in a function that C code calls. It unwinds through the C code like a panic, without its message, up to `catch_thrown`.
+#[cold]
+pub fn throw(e: CException) -> ! {
+    std::panic::resume_unwind(Box::new(e))
+}
+
+/// Calls C code that calls functions that `throw`.
+pub fn catch_thrown<T>(f: impl FnOnce() -> T) -> Result<T, CException> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).map_err(|panic| match panic.downcast::<CException>() {
+        Ok(e) => *e,
+        Err(panic) => std::panic::resume_unwind(panic),
+    })
+}
+
+/// An exception that `main` doesn't catch: `std::terminate()`.
 pub fn terminate_on_error<T>(r: Result<T, CException>) -> T {
     r.unwrap_or_else(|e| {
-        eprintln!("terminating due to uncaught exception of type ncbi::{}: {}", e.class, String::from_utf8_lossy(&e.what()));
-        std::process::abort()
+        let what = e.what();
+        let what = String::from_utf8_lossy(&what);
+        if is_program() {
+            eprintln!("terminating due to uncaught exception of type ncbi::{}: {what}", e.class);
+            std::process::abort()
+        }
+        std::panic::resume_unwind(Box::new(what.into_owned()))
     })
+}
+
+/// An exception thrown in a destructor: `std::terminate()`. In a library it is left out if the thread is unwinding already.
+pub fn terminate_in_destructor(r: Result<(), CException>) {
+    if is_program() || !std::thread::panicking() {
+        terminate_on_error(r)
+    }
 }
 
 /// `NCBI_THROW(CSeqDBException, eFileErr, msg)`: returns the error from the calling function.

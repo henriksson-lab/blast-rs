@@ -4,7 +4,7 @@ use blast_rs::algo::blast::core::{ncbi_erf::*, ncbi_math::*};
 use common::{Rng, same};
 use std::ffi::{c_long, c_void};
 
-type F1 = unsafe extern "C" fn(f64) -> f64;
+type F1 = unsafe extern "C-unwind" fn(f64) -> f64;
 const N: usize = 200_000;
 
 fn reals(seed: u64) -> impl Iterator<Item = f64> {
@@ -34,8 +34,8 @@ fn one_argument_functions() {
 
 #[test]
 fn gamma_family() {
-    type D = unsafe extern "C" fn(i32, *mut f64) -> f64;
-    type G = unsafe extern "C" fn(f64, i32) -> f64;
+    type D = unsafe extern "C-unwind" fn(i32, *mut f64) -> f64;
+    type G = unsafe extern "C-unwind" fn(f64, i32) -> f64;
     let (cd, cg, cp) = (c_fn!(oracle_ncbi_math__s_LogDerivative: D), c_fn!(oracle_ncbi_math__s_GeneralLnGamma: G), c_fn!(oracle_ncbi_math__s_PolyGamma: G));
     let mut r = Rng(77);
     for x in reals(9) {
@@ -54,7 +54,7 @@ fn gamma_family() {
 
 #[test]
 fn integer_arguments() {
-    type I = unsafe extern "C" fn(i32) -> f64;
+    type I = unsafe extern "C-unwind" fn(i32) -> f64;
     let (cf, cl) = (c_fn!(oracle_ncbi_math__BLAST_Factorial: I), c_fn!(oracle_ncbi_math__BLAST_LnGammaInt: I));
     for n in (-50..5000).chain([100_000, 10_000_000, i32::MAX - 1]) {
         unsafe {
@@ -62,8 +62,8 @@ fn integer_arguments() {
             same(cl(n), blast_ln_gamma_int(n), ("BLAST_LnGammaInt", n));
         }
     }
-    let cp = c_fn!(oracle_ncbi_math__BLAST_Powi: unsafe extern "C" fn(f64, i32) -> f64);
-    let cn = c_fn!(oracle_ncbi_math__BLAST_Nint: unsafe extern "C" fn(f64) -> c_long);
+    let cp = c_fn!(oracle_ncbi_math__BLAST_Powi: unsafe extern "C-unwind" fn(f64, i32) -> f64);
+    let cn = c_fn!(oracle_ncbi_math__BLAST_Nint: unsafe extern "C-unwind" fn(f64) -> c_long);
     let mut r = Rng(5);
     for x in reals(6) {
         let n = if r.below(8) == 0 { r.range(-100_000, 100_000) } else { r.range(-40, 40) };
@@ -76,8 +76,8 @@ fn integer_arguments() {
 
 #[test]
 fn divisors() {
-    let cg = c_fn!(oracle_ncbi_math__BLAST_Gcd: unsafe extern "C" fn(i32, i32) -> i32);
-    let c3 = c_fn!(oracle_ncbi_math__BLAST_Gdb3: unsafe extern "C" fn(*mut i32, *mut i32, *mut i32) -> i32);
+    let cg = c_fn!(oracle_ncbi_math__BLAST_Gcd: unsafe extern "C-unwind" fn(i32, i32) -> i32);
+    let c3 = c_fn!(oracle_ncbi_math__BLAST_Gdb3: unsafe extern "C-unwind" fn(*mut i32, *mut i32, *mut i32) -> i32);
     let mut r = Rng(8);
     for _ in 0..N {
         let m = [3, 50, 1_000_000][r.below(3) as usize];
@@ -94,7 +94,7 @@ fn divisors() {
 
 /// The integrand, and every point it was evaluated at.
 struct Args { kind: u64, a: f64, seen: Vec<u64> }
-unsafe extern "C" fn integrand(x: f64, p: *mut c_void) -> f64 {
+unsafe extern "C-unwind" fn integrand(x: f64, p: *mut c_void) -> f64 {
     let g = unsafe { &mut *p.cast::<Args>() };
     g.seen.push(x.to_bits());
     match g.kind {
@@ -108,7 +108,7 @@ unsafe extern "C" fn integrand(x: f64, p: *mut c_void) -> f64 {
 
 #[test]
 fn romberg() {
-    type R = unsafe extern "C" fn(Option<unsafe extern "C" fn(f64, *mut c_void) -> f64>, *mut c_void, f64, f64, f64, i32, i32) -> f64;
+    type R = unsafe extern "C-unwind" fn(Option<unsafe extern "C-unwind" fn(f64, *mut c_void) -> f64>, *mut c_void, f64, f64, f64, i32, i32) -> f64;
     let c = c_fn!(oracle_ncbi_math__BLAST_RombergIntegrate: R);
     let mut r = Rng(21);
     let mut gave_up = 0;

@@ -24,7 +24,7 @@ pub struct BlastHSPStreamResultsBatchArray {
 /// Reset and free the BlastHSPStreamResultBatch structures contained in the
 /// object manipulated by this function
 /// @param it object to operate on [in|out]
-pub unsafe extern "C" fn s_blast_hsp_stream_results_batch_array_reset(
+pub unsafe extern "C-unwind" fn s_blast_hsp_stream_results_batch_array_reset(
     it: *mut BlastHSPStreamResultsBatchArray,
 ) {
     let mut i: u32;
@@ -44,7 +44,7 @@ pub unsafe extern "C" fn s_blast_hsp_stream_results_batch_array_reset(
 }
 
 /// Releases memory acquired in BlastHSPStreamToHSPStreamResultsBatch
-pub unsafe extern "C" fn blast_hsp_stream_results_batch_array_free(
+pub unsafe extern "C-unwind" fn blast_hsp_stream_results_batch_array_free(
     mut it: *mut BlastHSPStreamResultsBatchArray,
 ) -> *mut BlastHSPStreamResultsBatchArray {
     if !it.is_null() {
@@ -59,7 +59,7 @@ pub unsafe extern "C" fn blast_hsp_stream_results_batch_array_free(
 
 /// Allocate a new BlastHSPStreamResultsBatchArray with the specified capacity
 /// @param num_elements capacity for the allocated structure [in]
-pub unsafe extern "C" fn s_blast_hsp_stream_results_batch_array_new(
+pub unsafe extern "C-unwind" fn s_blast_hsp_stream_results_batch_array_new(
     mut num_elements: u32,
 ) -> *mut BlastHSPStreamResultsBatchArray {
     let mut retval: *mut BlastHSPStreamResultsBatchArray = null_mut();
@@ -82,7 +82,7 @@ pub unsafe extern "C" fn s_blast_hsp_stream_results_batch_array_new(
 /// Creates a BlastHSPStreamResultsBatchArray with a single element.
 /// Used to mimic BlastHSPStreamToHSPStreamResultsBatch when there is no
 /// hsp_stream.
-pub unsafe extern "C" fn blast_hsp_stream_results_batch_new() -> *mut BlastHSPStreamResultsBatchArray {
+pub unsafe extern "C-unwind" fn blast_hsp_stream_results_batch_new() -> *mut BlastHSPStreamResultsBatchArray {
     s_blast_hsp_stream_results_batch_array_new(1)
 }
 
@@ -90,7 +90,7 @@ pub unsafe extern "C" fn blast_hsp_stream_results_batch_new() -> *mut BlastHSPSt
 /// @param batches array to append data to [in|out]
 /// @param batch value to append to array [in]
 /// @return 0 on success, otherwise non-zero
-pub unsafe extern "C" fn s_blast_hsp_stream_results_batch_array_append(
+pub unsafe extern "C-unwind" fn s_blast_hsp_stream_results_batch_array_append(
     batches: *mut BlastHSPStreamResultsBatchArray,
     batch: *mut BlastHSPStreamResultBatch,
 ) -> i32 {
@@ -118,7 +118,7 @@ pub unsafe extern "C" fn s_blast_hsp_stream_results_batch_array_append(
     0
 }
 
-pub unsafe extern "C" fn s_blast_hsp_stream_count_num_oids(hsp_stream: *const BlastHSPStream) -> u32 {
+pub unsafe extern "C-unwind" fn s_blast_hsp_stream_count_num_oids(hsp_stream: *const BlastHSPStream) -> u32 {
     let mut retval: u32 = 0;
     if !hsp_stream.is_null() && (*hsp_stream).num_hsplists > 0 {
         let mut current_oid: i32 = -1;
@@ -139,7 +139,7 @@ pub unsafe extern "C" fn s_blast_hsp_stream_count_num_oids(hsp_stream: *const Bl
 /// @param hsp_stream The BlastHSPStream object [in]
 /// @param batches Each batch contains the results for a single OID [in|out]
 /// kBlastHSPStream_Success on successful conversion, otherwise an error code which explains the problem.
-pub unsafe extern "C" fn blast_hsp_stream_to_hsp_stream_results_batch(
+pub unsafe extern "C-unwind" fn blast_hsp_stream_to_hsp_stream_results_batch(
     hsp_stream: *mut BlastHSPStream,
     batches: *mut *mut BlastHSPStreamResultsBatchArray,
 ) -> i32 {

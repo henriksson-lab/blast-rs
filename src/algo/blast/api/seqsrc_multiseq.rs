@@ -88,7 +88,7 @@ unsafe fn s_seq_info<'a>(multiseq_handle: *mut c_void) -> &'a CMultiSeqInfo {
 }
 
 /// Retrieves the length of the longest sequence in the BlastSeqSrc.
-unsafe extern "C" fn s_multi_seq_get_max_length(multiseq_handle: *mut c_void, _: *mut c_void) -> i32 {
+unsafe extern "C-unwind" fn s_multi_seq_get_max_length(multiseq_handle: *mut c_void, _: *mut c_void) -> i32 {
     let seq_info = s_seq_info(multiseq_handle);
     let mut retval = seq_info.m_iMaxLength.load(Relaxed) as i32;
     if retval > 0 {
@@ -103,7 +103,7 @@ unsafe extern "C" fn s_multi_seq_get_max_length(multiseq_handle: *mut c_void, _:
 }
 
 /// Retrieves the length of the shortest sequence in the BlastSeqSrc.
-unsafe extern "C" fn s_multi_seq_get_min_length(multiseq_handle: *mut c_void, _: *mut c_void) -> i32 {
+unsafe extern "C-unwind" fn s_multi_seq_get_min_length(multiseq_handle: *mut c_void, _: *mut c_void) -> i32 {
     let mut retval = i32::MAX;
     for blk in &s_seq_info(multiseq_handle).m_ivSeqBlkVec {
         retval = retval.min((**blk).length);
@@ -112,7 +112,7 @@ unsafe extern "C" fn s_multi_seq_get_min_length(multiseq_handle: *mut c_void, _:
 }
 
 /// Retrieves the average length of the sequences in the BlastSeqSrc.
-unsafe extern "C" fn s_multi_seq_get_avg_length(multiseq_handle: *mut c_void, _: *mut c_void) -> i32 {
+unsafe extern "C-unwind" fn s_multi_seq_get_avg_length(multiseq_handle: *mut c_void, _: *mut c_void) -> i32 {
     let seq_info = s_seq_info(multiseq_handle);
     let avg_length = seq_info.m_iAvgLength.load(Relaxed);
     if avg_length > 0 {
@@ -129,32 +129,32 @@ unsafe extern "C" fn s_multi_seq_get_avg_length(multiseq_handle: *mut c_void, _:
 }
 
 /// Retrieves the number of sequences in the BlastSeqSrc.
-unsafe extern "C" fn s_multi_seq_get_num_seqs(multiseq_handle: *mut c_void, _: *mut c_void) -> i32 {
+unsafe extern "C-unwind" fn s_multi_seq_get_num_seqs(multiseq_handle: *mut c_void, _: *mut c_void) -> i32 {
     s_seq_info(multiseq_handle).get_num_seqs() as i32
 }
 
 /// Returns zero as this implementation does not support alternative statistics.
-unsafe extern "C" fn s_multi_seq_get_num_seqs_stats(_: *mut c_void, _: *mut c_void) -> i32 {
+unsafe extern "C-unwind" fn s_multi_seq_get_num_seqs_stats(_: *mut c_void, _: *mut c_void) -> i32 {
     0
 }
 
 /// Returns 0 as the total length, indicating that this is NOT a database, unless in database scanning mode.
-unsafe extern "C" fn s_multi_seq_get_tot_len(multiseq_handle: *mut c_void, _: *mut c_void) -> i64 {
+unsafe extern "C-unwind" fn s_multi_seq_get_tot_len(multiseq_handle: *mut c_void, _: *mut c_void) -> i64 {
     s_seq_info(multiseq_handle).m_iTotalLength
 }
 
 /// Returns 0 as the total statistical length, as this implementation does not use alternative statistics.
-unsafe extern "C" fn s_multi_seq_get_tot_len_stats(_: *mut c_void, _: *mut c_void) -> i64 {
+unsafe extern "C-unwind" fn s_multi_seq_get_tot_len_stats(_: *mut c_void, _: *mut c_void) -> i64 {
     0
 }
 
 /// Always returns an empty string.
-unsafe extern "C" fn s_multi_seq_get_name(_: *mut c_void, _: *mut c_void) -> *const c_char {
+unsafe extern "C-unwind" fn s_multi_seq_get_name(_: *mut c_void, _: *mut c_void) -> *const c_char {
     c"".as_ptr()
 }
 
 /// Answers whether this object is for protein or nucleotide sequences.
-unsafe extern "C" fn s_multi_seq_get_is_prot(multiseq_handle: *mut c_void, _: *mut c_void) -> Boolean {
+unsafe extern "C-unwind" fn s_multi_seq_get_is_prot(multiseq_handle: *mut c_void, _: *mut c_void) -> Boolean {
     s_seq_info(multiseq_handle).m_ibIsProt as Boolean
 }
 
@@ -179,7 +179,7 @@ pub(super) unsafe fn s_copy_seq_blk(args: *mut BlastSeqSrcGetSeqArg, seq_blk: *m
 }
 
 /// Retrieves the sequence for a given index, in a given encoding.
-unsafe extern "C" fn s_multi_seq_get_sequence(multiseq_handle: *mut c_void, args: *mut BlastSeqSrcGetSeqArg) -> i16 {
+unsafe extern "C-unwind" fn s_multi_seq_get_sequence(multiseq_handle: *mut c_void, args: *mut BlastSeqSrcGetSeqArg) -> i16 {
     let seq_info = s_seq_info(multiseq_handle);
     if seq_info.get_num_seqs() == 0 || args.is_null() {
         return BLAST_SEQSRC_ERROR as i16;
@@ -194,7 +194,7 @@ unsafe extern "C" fn s_multi_seq_get_sequence(multiseq_handle: *mut c_void, args
 }
 
 /// Deallocates the uncompressed sequence buffer if necessary.
-pub(super) unsafe extern "C" fn s_multi_seq_release_sequence(_: *mut c_void, args: *mut BlastSeqSrcGetSeqArg) {
+pub(super) unsafe extern "C-unwind" fn s_multi_seq_release_sequence(_: *mut c_void, args: *mut BlastSeqSrcGetSeqArg) {
     debug_assert!(!args.is_null());
     if (*(*args).seq).sequence_start_allocated != 0 {
         sfree!((*(*args).seq).sequence_start);
@@ -202,7 +202,7 @@ pub(super) unsafe extern "C" fn s_multi_seq_release_sequence(_: *mut c_void, arg
 }
 
 /// Retrieve length of a given sequence.
-unsafe extern "C" fn s_multi_seq_get_seq_len(multiseq_handle: *mut c_void, args: *mut c_void) -> i32 {
+unsafe extern "C-unwind" fn s_multi_seq_get_seq_len(multiseq_handle: *mut c_void, args: *mut c_void) -> i32 {
     debug_assert!(!args.is_null());
     let index = *args.cast::<i32>();
     (*s_seq_info(multiseq_handle).get_seq_blk(index)).length
@@ -222,10 +222,10 @@ pub(super) unsafe fn s_get_next_chunk(num_seqs: u32, itr: *mut BlastSeqSrcIterat
 }
 
 /// Resets the internal bookmark iterator (N/A in this case)
-pub(super) unsafe extern "C" fn s_multi_seq_reset_chunk_iter(_: *mut c_void) {}
+pub(super) unsafe extern "C-unwind" fn s_multi_seq_reset_chunk_iter(_: *mut c_void) {}
 
 /// Gets the next sequence index, given a BlastSeqSrc pointer.
-unsafe extern "C" fn s_multi_seq_iterator_next(multiseq_handle: *mut c_void, itr: *mut BlastSeqSrcIterator) -> i32 {
+unsafe extern "C-unwind" fn s_multi_seq_iterator_next(multiseq_handle: *mut c_void, itr: *mut BlastSeqSrcIterator) -> i32 {
     s_iterator_next(s_seq_info(multiseq_handle).get_num_seqs(), itr)
 }
 
@@ -250,7 +250,7 @@ struct SMultiSeqSrcNewArgs {
 }
 
 /// Multi sequence source destructor: frees its internal data structure
-unsafe extern "C" fn s_multi_seq_src_free(seq_src: *mut BlastSeqSrc) -> *mut BlastSeqSrc {
+unsafe extern "C-unwind" fn s_multi_seq_src_free(seq_src: *mut BlastSeqSrc) -> *mut BlastSeqSrc {
     if !seq_src.is_null() {
         drop(Box::from_raw(_blast_seq_src_impl_get_data_structure(seq_src).cast::<THandle>()));
     }
@@ -258,7 +258,7 @@ unsafe extern "C" fn s_multi_seq_src_free(seq_src: *mut BlastSeqSrc) -> *mut Bla
 }
 
 /// Multi-sequence sequence source copier: creates a new reference to the CMultiSeqInfo object.
-unsafe extern "C" fn s_multi_seq_src_copy(seq_src: *mut BlastSeqSrc) -> *mut BlastSeqSrc {
+unsafe extern "C-unwind" fn s_multi_seq_src_copy(seq_src: *mut BlastSeqSrc) -> *mut BlastSeqSrc {
     if seq_src.is_null() {
         return null_mut();
     }
@@ -279,7 +279,7 @@ pub(super) fn s_strdup(s: &string) -> *mut c_char {
 }
 
 /// Multi-sequence source constructor
-unsafe extern "C" fn s_multi_seq_src_new(retval: *mut BlastSeqSrc, args: *mut c_void) -> *mut BlastSeqSrc {
+unsafe extern "C-unwind" fn s_multi_seq_src_new(retval: *mut BlastSeqSrc, args: *mut c_void) -> *mut BlastSeqSrc {
     debug_assert!(!retval.is_null());
     debug_assert!(!args.is_null());
 

@@ -2,6 +2,7 @@
 use super::*;
 use crate::STR;
 use crate::corelib::ncbidiag::{eDiag_Warning, err_post};
+use crate::corelib::ncbiexpt::CException;
 use crate::corelib::string;
 use crate::objects::scoremat::CPssmWithParameters;
 use std::collections::BTreeMap;
@@ -224,12 +225,11 @@ fn s_new_field(opt: EBlastOptIdx) -> CBlast4Field {
 
 macro_rules! TYPED_GETTERS {
     ($($f:ident, $v:ident: $t:ty;)*) => { impl CBlast4Field {
-        $(pub fn $f<'a>(&self, p: &'a CBlast4_parameter) -> &'a $t {
+        $(pub fn $f<'a>(&self, p: &'a CBlast4_parameter) -> Result<&'a $t, CException> {
             debug_assert!(self.r#match(p));
             match &p.value {
-                CBlast4_value::$v(x) => x,
-                // The original throws CInvalidChoiceSelection, which no caller catches.
-                other => panic!("Invalid choice selection: {}", other.which().selection_name()),
+                CBlast4_value::$v(x) => Ok(x),
+                other => Err(CException::new(file!(), line!(), "CInvalidChoiceSelection", 0, format!("Invalid choice selection: {}", other.which().selection_name()).into_bytes())),
             }
         })*
     } };
@@ -255,7 +255,7 @@ impl CBlast4Field {
 
     /// Return field object with all the info about the option.
     pub fn get(opt: EBlastOptIdx) -> &'static CBlast4Field {
-        m_Fields.lock().unwrap().entry(opt).or_insert_with(|| Box::leak(Box::new(s_new_field(opt))))
+        m_Fields.lock().unwrap_or_else(|e| e.into_inner()).entry(opt).or_insert_with(|| Box::leak(Box::new(s_new_field(opt))))
     }
 
     /// `GetName(opt)`: get field name (key) for option.

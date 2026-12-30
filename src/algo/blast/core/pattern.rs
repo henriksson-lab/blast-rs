@@ -172,7 +172,7 @@ pub struct SPHIPatternSearchBlk {
     pub pattern: *mut c_char,
 }
 
-pub unsafe extern "C" fn _phi_get_right_one_bits(
+pub unsafe extern "C-unwind" fn _phi_get_right_one_bits(
     s: i32,
     mask: i32,
     right_one: *mut i32,
@@ -211,7 +211,7 @@ pub unsafe extern "C" fn _phi_get_right_one_bits(
 /// @param s Some number [in]
 /// @param mask Mask [in]
 /// @return (R - L).
-pub unsafe extern "C" fn s_len_of(s: i32, mask: i32) -> i32 {
+pub unsafe extern "C-unwind" fn s_len_of(s: i32, mask: i32) -> i32 {
     let mut right_one: i32 = 0; /*loop index looking for 1 in kCheckingMatches*/
     let mut right_mask_only: i32 = 0; /*rightmost bit that is 1 in the mask only*/
 
@@ -220,7 +220,7 @@ pub unsafe extern "C" fn s_len_of(s: i32, mask: i32) -> i32 {
     right_one - right_mask_only
 }
 
-pub unsafe extern "C" fn _phi_blast_find_hits_short(
+pub unsafe extern "C-unwind" fn _phi_blast_find_hits_short(
     hit_array: *mut i32,
     seq: *const u8,
     len1: i32,
@@ -274,7 +274,7 @@ pub unsafe extern "C" fn _phi_blast_find_hits_short(
 /// @param pattern_blk Carries variables that keep track of search
 ///                      parameters. [in]
 /// @return Number of hits found.
-pub unsafe extern "C" fn s_find_hits_short_dna(
+pub unsafe extern "C-unwind" fn s_find_hits_short_dna(
     hit_array: *mut i32,
     mut seq: *const u8,
     mut pos: i32,
@@ -356,7 +356,7 @@ pub unsafe extern "C" fn s_find_hits_short_dna(
 /// @param pattern_blk Carries variables that keep track of search
 ///                      parameters. [in]
 /// @return Number of matches found.
-pub unsafe extern "C" fn s_find_hits_short_head(
+pub unsafe extern "C-unwind" fn s_find_hits_short_head(
     hit_array: *mut i32,
     seq: *const u8,
     start: i32,
@@ -376,7 +376,7 @@ pub unsafe extern "C" fn s_find_hits_short_head(
     _phi_blast_find_hits_short(hit_array, seq.offset(start as isize), len, pattern_blk)
 }
 
-pub unsafe extern "C" fn _phi_pattern_words_left_shift(a: *mut i32, mut b: u8, num_words: i32) {
+pub unsafe extern "C-unwind" fn _phi_pattern_words_left_shift(a: *mut i32, mut b: u8, num_words: i32) {
     let mut x: i32;
     let mut i: i32; /*index on words*/
     /* Overflow threshold */
@@ -396,7 +396,7 @@ pub unsafe extern "C" fn _phi_pattern_words_left_shift(a: *mut i32, mut b: u8, n
     }
 }
 
-pub unsafe extern "C" fn _phi_pattern_words_bitwise_or(a: *mut i32, b: *mut i32, num_words: i32) {
+pub unsafe extern "C-unwind" fn _phi_pattern_words_bitwise_or(a: *mut i32, b: *mut i32, num_words: i32) {
     let mut i: i32; /*index over words*/
     i = 0;
     while i < num_words {
@@ -405,7 +405,7 @@ pub unsafe extern "C" fn _phi_pattern_words_bitwise_or(a: *mut i32, b: *mut i32,
     }
 }
 
-pub unsafe extern "C" fn _phi_pattern_words_bitwise_and(
+pub unsafe extern "C-unwind" fn _phi_pattern_words_bitwise_and(
     result: *mut i32,
     a: *mut i32,
     b: *mut i32,
@@ -432,7 +432,7 @@ pub unsafe extern "C" fn _phi_pattern_words_bitwise_and(
 /// @param mask Array of word masks [in]
 /// @param numWords Number of words in s. [in]
 /// @return F - G, see explanation above.
-pub unsafe extern "C" fn s_len_of_l(s: *mut i32, mask: *mut i32, num_words: i32) -> i32 {
+pub unsafe extern "C-unwind" fn s_len_of_l(s: *mut i32, mask: *mut i32, num_words: i32) -> i32 {
     let mut bit_index: i32; /*loop index over bits in a word*/
     let mut word_index: i32; /*loop index over words*/
     let mut first_one_in_mask: i32;
@@ -464,7 +464,7 @@ pub unsafe extern "C" fn s_len_of_l(s: *mut i32, mask: *mut i32, num_words: i32)
 /// @param len1 Length of seq [in]
 /// @param pattern_blk carries all the pattern variables
 /// @return twice the number of hits.
-pub unsafe extern "C" fn s_find_hits_long(
+pub unsafe extern "C-unwind" fn s_find_hits_long(
     hit_array: *mut i32,
     seq: *const u8,
     len1: i32,
@@ -533,7 +533,7 @@ pub unsafe extern "C" fn s_find_hits_long(
 /// @param is_dna Is sequence DNA or protein? [in]
 /// @param pattern_blk carries all the pattern variables [in]
 /// @return Twice the number of hits found.
-pub unsafe extern "C" fn s_find_hits_very_long(
+pub unsafe extern "C-unwind" fn s_find_hits_very_long(
     hit_array: *mut i32,
     seq: *const u8,
     len: i32,
@@ -682,7 +682,7 @@ pub unsafe extern "C" fn s_find_hits_very_long(
 /// @param is_dna Indicates whether seq is made of DNA or protein letters [in]
 /// @param patternSearch Pattern information [in]
 /// @return Twice the number of hits (length of hitArray filled in)
-pub unsafe extern "C" fn find_pattern_hits(
+pub unsafe extern "C-unwind" fn find_pattern_hits(
     hit_array: *mut i32,
     seq: *const u8,
     len: i32,
@@ -698,7 +698,7 @@ pub unsafe extern "C" fn find_pattern_hits(
     s_find_hits_very_long(hit_array, seq, len, is_dna, pattern_blk)
 }
 
-pub unsafe extern "C" fn sphi_query_info_new() -> *mut SPHIQueryInfo {
+pub unsafe extern "C-unwind" fn sphi_query_info_new() -> *mut SPHIQueryInfo {
     let pattern_info: *mut SPHIQueryInfo;
     /* Minimal allocation size for the array
     of pattern occurrences. */
@@ -719,7 +719,7 @@ pub unsafe extern "C" fn sphi_query_info_new() -> *mut SPHIQueryInfo {
 /// Frees the pattern information structure.
 /// @param pat_info Structure to free. [in]
 /// @return NULL.
-pub unsafe extern "C" fn sphi_query_info_free(mut pat_info: *mut SPHIQueryInfo) -> *mut SPHIQueryInfo {
+pub unsafe extern "C-unwind" fn sphi_query_info_free(mut pat_info: *mut SPHIQueryInfo) -> *mut SPHIQueryInfo {
     if !pat_info.is_null() {
         sfree!((*pat_info).occurrences);
         sfree!((*pat_info).pattern);
@@ -731,7 +731,7 @@ pub unsafe extern "C" fn sphi_query_info_free(mut pat_info: *mut SPHIQueryInfo) 
 /// Copies the SPHIQueryInfo structure.
 /// @param pat_info Structure to copy [in]
 /// @return New structure.
-pub unsafe extern "C" fn sphi_query_info_copy(pat_info: *const SPHIQueryInfo) -> *mut SPHIQueryInfo {
+pub unsafe extern "C-unwind" fn sphi_query_info_copy(pat_info: *const SPHIQueryInfo) -> *mut SPHIQueryInfo {
     let mut retval: *mut SPHIQueryInfo = null_mut();
 
     if pat_info.is_null() {
@@ -752,7 +752,7 @@ pub unsafe extern "C" fn sphi_query_info_copy(pat_info: *const SPHIQueryInfo) ->
 /// @param pattern_info The query pattern information structure. [in] [out]
 /// @param offset Offset in query at which pattern was found. [in]
 /// @param length Length of the pattern at this offset. [in]
-pub unsafe extern "C" fn s_phi_blast_add_pattern_hit(
+pub unsafe extern "C-unwind" fn s_phi_blast_add_pattern_hit(
     pattern_info: *mut SPHIQueryInfo,
     offset: i32,
     length: i32,
@@ -792,7 +792,7 @@ pub unsafe extern "C" fn s_phi_blast_add_pattern_hit(
 /// @return a negative number is an unknown error, INT4_MAX indicates the
 ///       pattern (illegally) covered the entire query, other non-negative numbers
 ///       indicate the nubmer of pattern occurrences found.
-pub unsafe extern "C" fn phi_get_pattern_occurrences(
+pub unsafe extern "C-unwind" fn phi_get_pattern_occurrences(
     pattern_blk: *const SPHIPatternSearchBlk,
     query: *const BLAST_SequenceBlk,
     location: *const BlastSeqLoc,

@@ -13,7 +13,7 @@ use ncbi_toolkit::c_compat::post_inc;
 // ===== include/algo/blast/core/blast_nascan.h =====
 
 /// Generic prototype for nucleotide subject scanning routines
-pub type TNaScanSubjectFunction = Option<unsafe extern "C" fn(*const LookupTableWrap, *const BLAST_SequenceBlk, *mut BlastOffsetPair, i32, *mut i32) -> i32>;
+pub type TNaScanSubjectFunction = Option<unsafe extern "C-unwind" fn(*const LookupTableWrap, *const BLAST_SequenceBlk, *mut BlastOffsetPair, i32, *mut i32) -> i32>;
 
 // ===== src/algo/blast/core/blast_nascan.c =====
 
@@ -22,7 +22,7 @@ pub type TNaScanSubjectFunction = Option<unsafe extern "C" fn(*const LookupTable
 /// @param index The index value of the word to retrieve. [in]
 /// @return The number of query offsets associated with this subject word.
 #[inline]
-pub unsafe extern "C" fn s_blast_lookup_get_num_hits(lookup: *mut BlastNaLookupTable, index: i32) -> i32 {
+pub unsafe extern "C-unwind" fn s_blast_lookup_get_num_hits(lookup: *mut BlastNaLookupTable, index: i32) -> i32 {
     let pv: *mut u32 = (*lookup).pv;
     if *pv.offset((index >> PV_ARRAY_BTS) as isize) & 1u32 << (index & PV_ARRAY_MASK) != 0 {
         return (*(*lookup).thick_backbone.offset(index as isize)).num_used;
@@ -37,7 +37,7 @@ pub unsafe extern "C" fn s_blast_lookup_get_num_hits(lookup: *mut BlastNaLookupT
 /// @param offset_pairs A pointer into the destination array. [out]
 /// @param s_off The subject offset to be associated with the retrieved query offset(s). [in]
 #[inline]
-pub unsafe extern "C" fn s_blast_lookup_retrieve(
+pub unsafe extern "C-unwind" fn s_blast_lookup_retrieve(
     lookup: *mut BlastNaLookupTable,
     index: i32,
     offset_pairs: *mut BlastOffsetPair,
@@ -75,7 +75,7 @@ pub unsafe extern "C" fn s_blast_lookup_retrieve(
 ///        can be returned [in]
 /// @param scan_range The starting and ending pos to be scanned [in]
 ///        on exit, scan_range[0] is updated to be the stopping pos [out]
-pub unsafe extern "C" fn s_blast_na_scan_subject_8_4(
+pub unsafe extern "C-unwind" fn s_blast_na_scan_subject_8_4(
     lookup_wrap: *const LookupTableWrap,
     subject: *const BLAST_SequenceBlk,
     offset_pairs: *mut BlastOffsetPair,
@@ -134,7 +134,7 @@ pub unsafe extern "C" fn s_blast_na_scan_subject_8_4(
 ///        can be returned [in]
 /// @param scan_range The starting and ending pos to be scanned [in]
 ///        on exit, scan_range[0] is updated to be the stopping pos [out]
-pub unsafe extern "C" fn s_blast_na_scan_subject_any(
+pub unsafe extern "C-unwind" fn s_blast_na_scan_subject_any(
     lookup_wrap: *const LookupTableWrap,
     subject: *const BLAST_SequenceBlk,
     offset_pairs: *mut BlastOffsetPair,
@@ -282,7 +282,7 @@ pub unsafe extern "C" fn s_blast_na_scan_subject_any(
 /// Choose the most appropriate function to scan through
 /// subject sequences, assuming a standard blastn lookup table
 /// @param lookup_wrap Structure containing lookup table [in][out]
-pub unsafe extern "C" fn s_na_choose_scan_subject(lookup_wrap: *mut LookupTableWrap) {
+pub unsafe extern "C-unwind" fn s_na_choose_scan_subject(lookup_wrap: *mut LookupTableWrap) {
     let lookup: *mut BlastNaLookupTable = (*lookup_wrap).lut.cast();
 
     debug_assert!((*lookup_wrap).lut_type == eNaLookupTable);
@@ -302,7 +302,7 @@ pub unsafe extern "C" fn s_na_choose_scan_subject(lookup_wrap: *mut LookupTableW
 /// @param overflow Packed list of query offsets [in]
 /// @return Number of hits saved
 #[inline(always)]
-pub unsafe extern "C" fn s_blast_small_na_retrieve_hits(offset_pairs: *mut BlastOffsetPair, mut index: i32, s_off: i32, total_hits: i32, overflow: *mut i16) -> i32 {
+pub unsafe extern "C-unwind" fn s_blast_small_na_retrieve_hits(offset_pairs: *mut BlastOffsetPair, mut index: i32, s_off: i32, total_hits: i32, overflow: *mut i16) -> i32 {
     if index >= 0 {
         (*offset_pairs.offset(total_hits as isize)).qs_offsets.q_off = index as u32;
         (*offset_pairs.offset(total_hits as isize)).qs_offsets.s_off = s_off as u32;
@@ -352,7 +352,7 @@ macro_rules! SMALL_NA_ACCESS_HITS {
 ///        can be returned [in]
 /// @param scan_range The starting and ending pos to be scanned [in]
 ///        on exit, scan_range[0] is updated to be the stopping pos [out]
-pub unsafe extern "C" fn s_blast_small_na_scan_subject_8_4(lookup_wrap: *const LookupTableWrap, subject: *const BLAST_SequenceBlk, offset_pairs: *mut BlastOffsetPair, mut max_hits: i32, scan_range: *mut i32) -> i32 {
+pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_8_4(lookup_wrap: *const LookupTableWrap, subject: *const BLAST_SequenceBlk, offset_pairs: *mut BlastOffsetPair, mut max_hits: i32, scan_range: *mut i32) -> i32 {
     let lookup: *mut BlastSmallNaLookupTable = (*lookup_wrap).lut.cast();
     const kLutWordLength: i32 = 8;
     const kLutWordMask: i32 = (1 << (2 * kLutWordLength)) - 1;
@@ -427,7 +427,7 @@ pub unsafe extern "C" fn s_blast_small_na_scan_subject_8_4(lookup_wrap: *const L
 ///        can be returned [in]
 /// @param scan_range The starting and ending pos to be scanned [in]
 ///        on exit, scan_range[0] is updated to be the stopping pos [out]
-pub unsafe extern "C" fn s_blast_small_na_scan_subject_any(
+pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_any(
     lookup_wrap: *const LookupTableWrap,
     subject: *const BLAST_SequenceBlk,
     offset_pairs: *mut BlastOffsetPair,
@@ -536,7 +536,7 @@ pub unsafe extern "C" fn s_blast_small_na_scan_subject_any(
 ///        can be returned [in]
 /// @param scan_range The starting and ending pos to be scanned [in]
 ///        on exit, scan_range[0] is updated to be the stopping pos [out]
-pub unsafe extern "C" fn s_blast_small_na_scan_subject_4_1(
+pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_4_1(
     lookup_wrap: *const LookupTableWrap,
     subject: *const BLAST_SequenceBlk,
     offset_pairs: *mut BlastOffsetPair,
@@ -632,7 +632,7 @@ pub unsafe extern "C" fn s_blast_small_na_scan_subject_4_1(
 ///        can be returned [in]
 /// @param scan_range The starting and ending pos to be scanned [in]
 ///        on exit, scan_range[0] is updated to be the stopping pos [out]
-pub unsafe extern "C" fn s_blast_small_na_scan_subject_5_1(
+pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_5_1(
     lookup_wrap: *const LookupTableWrap,
     subject: *const BLAST_SequenceBlk,
     offset_pairs: *mut BlastOffsetPair,
@@ -726,7 +726,7 @@ pub unsafe extern "C" fn s_blast_small_na_scan_subject_5_1(
 ///        can be returned [in]
 /// @param scan_range The starting and ending pos to be scanned [in]
 ///        on exit, scan_range[0] is updated to be the stopping pos [out]
-pub unsafe extern "C" fn s_blast_small_na_scan_subject_6_1(
+pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_6_1(
     lookup_wrap: *const LookupTableWrap,
     subject: *const BLAST_SequenceBlk,
     offset_pairs: *mut BlastOffsetPair,
@@ -821,7 +821,7 @@ pub unsafe extern "C" fn s_blast_small_na_scan_subject_6_1(
 ///        can be returned [in]
 /// @param scan_range The starting and ending pos to be scanned [in]
 ///        on exit, scan_range[0] is updated to be the stopping pos [out]
-pub unsafe extern "C" fn s_blast_small_na_scan_subject_6_2(
+pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_6_2(
     lookup_wrap: *const LookupTableWrap,
     subject: *const BLAST_SequenceBlk,
     offset_pairs: *mut BlastOffsetPair,
@@ -884,7 +884,7 @@ pub unsafe extern "C" fn s_blast_small_na_scan_subject_6_2(
 ///        can be returned [in]
 /// @param scan_range The starting and ending pos to be scanned [in]
 ///        on exit, scan_range[0] is updated to be the stopping pos [out]
-pub unsafe extern "C" fn s_blast_small_na_scan_subject_7_1(
+pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_7_1(
     lookup_wrap: *const LookupTableWrap,
     subject: *const BLAST_SequenceBlk,
     offset_pairs: *mut BlastOffsetPair,
@@ -979,7 +979,7 @@ pub unsafe extern "C" fn s_blast_small_na_scan_subject_7_1(
 ///        can be returned [in]
 /// @param scan_range The starting and ending pos to be scanned [in]
 ///        on exit, scan_range[0] is updated to be the stopping pos [out]
-pub unsafe extern "C" fn s_blast_small_na_scan_subject_7_2(
+pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_7_2(
     lookup_wrap: *const LookupTableWrap,
     subject: *const BLAST_SequenceBlk,
     offset_pairs: *mut BlastOffsetPair,
@@ -1043,7 +1043,7 @@ pub unsafe extern "C" fn s_blast_small_na_scan_subject_7_2(
 ///        can be returned [in]
 /// @param scan_range The starting and ending pos to be scanned [in]
 ///        on exit, scan_range[0] is updated to be the stopping pos [out]
-pub unsafe extern "C" fn s_blast_small_na_scan_subject_7_3(
+pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_7_3(
     lookup_wrap: *const LookupTableWrap,
     subject: *const BLAST_SequenceBlk,
     offset_pairs: *mut BlastOffsetPair,
@@ -1142,7 +1142,7 @@ pub unsafe extern "C" fn s_blast_small_na_scan_subject_7_3(
 ///        can be returned [in]
 /// @param scan_range The starting and ending pos to be scanned [in]
 ///        on exit, scan_range[0] is updated to be the stopping pos [out]
-pub unsafe extern "C" fn s_blast_small_na_scan_subject_8_1_mod4(
+pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_8_1_mod4(
     lookup_wrap: *const LookupTableWrap,
     subject: *const BLAST_SequenceBlk,
     offset_pairs: *mut BlastOffsetPair,
@@ -1241,7 +1241,7 @@ pub unsafe extern "C" fn s_blast_small_na_scan_subject_8_1_mod4(
 ///        can be returned [in]
 /// @param scan_range The starting and ending pos to be scanned [in]
 ///        on exit, scan_range[0] is updated to be the stopping pos [out]
-pub unsafe extern "C" fn s_blast_small_na_scan_subject_8_2_mod4(
+pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_8_2_mod4(
     lookup_wrap: *const LookupTableWrap,
     subject: *const BLAST_SequenceBlk,
     offset_pairs: *mut BlastOffsetPair,
@@ -1307,7 +1307,7 @@ pub unsafe extern "C" fn s_blast_small_na_scan_subject_8_2_mod4(
 ///        can be returned [in]
 /// @param scan_range The starting and ending pos to be scanned [in]
 ///        on exit, scan_range[0] is updated to be the stopping pos [out]
-pub unsafe extern "C" fn s_blast_small_na_scan_subject_8_3_mod4(
+pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_8_3_mod4(
     lookup_wrap: *const LookupTableWrap,
     subject: *const BLAST_SequenceBlk,
     offset_pairs: *mut BlastOffsetPair,
@@ -1400,7 +1400,7 @@ pub unsafe extern "C" fn s_blast_small_na_scan_subject_8_3_mod4(
 /// Choose the most appropriate function to scan through
 /// subject sequences, assuming a small-query blastn lookup table
 /// @param lookup_wrap Structure containing lookup table [in][out]
-pub unsafe extern "C" fn s_small_na_choose_scan_subject(lookup_wrap: *mut LookupTableWrap) {
+pub unsafe extern "C-unwind" fn s_small_na_choose_scan_subject(lookup_wrap: *mut LookupTableWrap) {
     /* the specialized scanning routines below account for
     anything the nucleotide lookup table construction
     currently chooses. If a specialized routine is not
@@ -1485,7 +1485,7 @@ pub unsafe extern "C" fn s_small_na_choose_scan_subject(lookup_wrap: *mut Lookup
 /// @param index The index value of the word to retrieve. [in]
 /// @return 1 if there are hits, 0 otherwise.
 #[inline]
-pub unsafe extern "C" fn s_blast_mb_lookup_has_hits(lookup: *mut BlastMBLookupTable, index: i64) -> i32 {
+pub unsafe extern "C-unwind" fn s_blast_mb_lookup_has_hits(lookup: *mut BlastMBLookupTable, index: i64) -> i32 {
     let pv: *mut u32 = (*lookup).pv_array;
     let pv_array_bts: i32 = (*lookup).pv_array_bts;
 
@@ -1503,7 +1503,7 @@ pub unsafe extern "C" fn s_blast_mb_lookup_has_hits(lookup: *mut BlastMBLookupTa
 /// @param s_off The subject offset to be associated with the retrieved query offset(s). [in]
 /// @return The number of hits copied.
 #[inline]
-pub unsafe extern "C" fn s_blast_mb_lookup_retrieve(
+pub unsafe extern "C-unwind" fn s_blast_mb_lookup_retrieve(
     lookup: *mut BlastMBLookupTable,
     index: i64,
     offset_pairs: *mut BlastOffsetPair,
@@ -1527,7 +1527,7 @@ pub unsafe extern "C" fn s_blast_mb_lookup_retrieve(
 /// @param s_off The subject offset to be associated with the retrieved query offset(s). [in]
 /// @return The number of hits copied.
 #[inline]
-pub unsafe extern "C" fn s_blast_mb_lookup_retrieve2(
+pub unsafe extern "C-unwind" fn s_blast_mb_lookup_retrieve2(
     lookup: *mut BlastMBLookupTable,
     index: i64,
     offset_pairs: *mut BlastOffsetPair,
@@ -1585,7 +1585,7 @@ macro_rules! MB_ACCESS_HITS2 {
 ///        can be returned [in]
 /// @param scan_range The starting and ending pos to be scanned [in]
 ///        on exit, scan_range[0] is updated to be the stopping pos [out]
-pub unsafe extern "C" fn s_mb_scan_subject_any(
+pub unsafe extern "C-unwind" fn s_mb_scan_subject_any(
     lookup_wrap: *const LookupTableWrap,
     subject: *const BLAST_SequenceBlk,
     offset_pairs: *mut BlastOffsetPair,
@@ -1741,7 +1741,7 @@ pub unsafe extern "C" fn s_mb_scan_subject_any(
 ///        can be returned [in]
 /// @param scan_range The starting and ending pos to be scanned [in]
 ///        on exit, scan_range[0] is updated to be the stopping pos [out]
-pub unsafe extern "C" fn s_mb_scan_subject_9_1(
+pub unsafe extern "C-unwind" fn s_mb_scan_subject_9_1(
     lookup_wrap: *const LookupTableWrap,
     subject: *const BLAST_SequenceBlk,
     offset_pairs: *mut BlastOffsetPair,
@@ -1833,7 +1833,7 @@ pub unsafe extern "C" fn s_mb_scan_subject_9_1(
 ///        can be returned [in]
 /// @param scan_range The starting and ending pos to be scanned [in]
 ///        on exit, scan_range[0] is updated to be the stopping pos [out]
-pub unsafe extern "C" fn s_mb_scan_subject_9_2(
+pub unsafe extern "C-unwind" fn s_mb_scan_subject_9_2(
     lookup_wrap: *const LookupTableWrap,
     subject: *const BLAST_SequenceBlk,
     offset_pairs: *mut BlastOffsetPair,
@@ -1894,7 +1894,7 @@ pub unsafe extern "C" fn s_mb_scan_subject_9_2(
 ///        can be returned [in]
 /// @param scan_range The starting and ending pos to be scanned [in]
 ///        on exit, scan_range[0] is updated to be the stopping pos [out]
-pub unsafe extern "C" fn s_mb_scan_subject_10_1(
+pub unsafe extern "C-unwind" fn s_mb_scan_subject_10_1(
     lookup_wrap: *const LookupTableWrap,
     subject: *const BLAST_SequenceBlk,
     offset_pairs: *mut BlastOffsetPair,
@@ -1987,7 +1987,7 @@ pub unsafe extern "C" fn s_mb_scan_subject_10_1(
 ///        can be returned [in]
 /// @param scan_range The starting and ending pos to be scanned [in]
 ///        on exit, scan_range[0] is updated to be the stopping pos [out]
-pub unsafe extern "C" fn s_mb_scan_subject_10_2(
+pub unsafe extern "C-unwind" fn s_mb_scan_subject_10_2(
     lookup_wrap: *const LookupTableWrap,
     subject: *const BLAST_SequenceBlk,
     offset_pairs: *mut BlastOffsetPair,
@@ -2048,7 +2048,7 @@ pub unsafe extern "C" fn s_mb_scan_subject_10_2(
 ///        can be returned [in]
 /// @param scan_range The starting and ending pos to be scanned [in]
 ///        on exit, scan_range[0] is updated to be the stopping pos [out]
-pub unsafe extern "C" fn s_mb_scan_subject_10_3(
+pub unsafe extern "C-unwind" fn s_mb_scan_subject_10_3(
     lookup_wrap: *const LookupTableWrap,
     subject: *const BLAST_SequenceBlk,
     offset_pairs: *mut BlastOffsetPair,
@@ -2144,7 +2144,7 @@ pub unsafe extern "C" fn s_mb_scan_subject_10_3(
 ///        can be returned [in]
 /// @param scan_range The starting and ending pos to be scanned [in]
 ///        on exit, scan_range[0] is updated to be the stopping pos [out]
-pub unsafe extern "C" fn s_mb_scan_subject_11_1_mod4(
+pub unsafe extern "C-unwind" fn s_mb_scan_subject_11_1_mod4(
     lookup_wrap: *const LookupTableWrap,
     subject: *const BLAST_SequenceBlk,
     offset_pairs: *mut BlastOffsetPair,
@@ -2244,7 +2244,7 @@ pub unsafe extern "C" fn s_mb_scan_subject_11_1_mod4(
 ///        can be returned [in]
 /// @param scan_range The starting and ending pos to be scanned [in]
 ///        on exit, scan_range[0] is updated to be the stopping pos [out]
-pub unsafe extern "C" fn s_mb_scan_subject_11_2_mod4(
+pub unsafe extern "C-unwind" fn s_mb_scan_subject_11_2_mod4(
     lookup_wrap: *const LookupTableWrap,
     subject: *const BLAST_SequenceBlk,
     offset_pairs: *mut BlastOffsetPair,
@@ -2318,7 +2318,7 @@ pub unsafe extern "C" fn s_mb_scan_subject_11_2_mod4(
 ///        can be returned [in]
 /// @param scan_range The starting and ending pos to be scanned [in]
 ///        on exit, scan_range[0] is updated to be the stopping pos [out]
-pub unsafe extern "C" fn s_mb_scan_subject_11_3_mod4(
+pub unsafe extern "C-unwind" fn s_mb_scan_subject_11_3_mod4(
     lookup_wrap: *const LookupTableWrap,
     subject: *const BLAST_SequenceBlk,
     offset_pairs: *mut BlastOffsetPair,
@@ -2422,7 +2422,7 @@ pub unsafe extern "C" fn s_mb_scan_subject_11_3_mod4(
 ///        can be returned [in]
 /// @param scan_range The starting and ending pos to be scanned [in]
 ///        on exit, scan_range[0] is updated to be the stopping pos [out]
-pub unsafe extern "C" fn s_mb_disc_word_scan_subject_1(
+pub unsafe extern "C-unwind" fn s_mb_disc_word_scan_subject_1(
     lookup_wrap: *const LookupTableWrap,
     subject: *const BLAST_SequenceBlk,
     offset_pairs: *mut BlastOffsetPair,
@@ -2525,7 +2525,7 @@ pub unsafe extern "C" fn s_mb_disc_word_scan_subject_1(
 ///        can be returned [in]
 /// @param scan_range The starting and ending pos to be scanned [in]
 ///        on exit, scan_range[0] is updated to be the stopping pos [out]
-pub unsafe extern "C" fn s_mb_disc_word_scan_subject_two_templates_1(
+pub unsafe extern "C-unwind" fn s_mb_disc_word_scan_subject_two_templates_1(
     lookup_wrap: *const LookupTableWrap,
     subject: *const BLAST_SequenceBlk,
     offset_pairs: *mut BlastOffsetPair,
@@ -2633,7 +2633,7 @@ pub unsafe extern "C" fn s_mb_disc_word_scan_subject_two_templates_1(
 ///        can be returned [in]
 /// @param scan_range The starting and ending pos to be scanned [in]
 ///        on exit, scan_range[0] is updated to be the stopping pos [out]
-pub unsafe extern "C" fn s_mb_disc_word_scan_subject_11_18_1(
+pub unsafe extern "C-unwind" fn s_mb_disc_word_scan_subject_11_18_1(
     lookup_wrap: *const LookupTableWrap,
     subject: *const BLAST_SequenceBlk,
     offset_pairs: *mut BlastOffsetPair,
@@ -2761,7 +2761,7 @@ pub unsafe extern "C" fn s_mb_disc_word_scan_subject_11_18_1(
 ///        can be returned [in]
 /// @param scan_range The starting and ending pos to be scanned [in]
 ///        on exit, scan_range[0] is updated to be the stopping pos [out]
-pub unsafe extern "C" fn s_mb_disc_word_scan_subject_11_21_1(
+pub unsafe extern "C-unwind" fn s_mb_disc_word_scan_subject_11_21_1(
     lookup_wrap: *const LookupTableWrap,
     subject: *const BLAST_SequenceBlk,
     offset_pairs: *mut BlastOffsetPair,
@@ -2884,7 +2884,7 @@ pub unsafe extern "C" fn s_mb_disc_word_scan_subject_11_21_1(
 /// Choose the most appropriate function to scan through
 /// subject sequences, assuming a megablast lookup table
 /// @param lookup_wrap Structure containing lookup table [in][out]
-pub unsafe extern "C" fn s_mb_choose_scan_subject(lookup_wrap: *mut LookupTableWrap) {
+pub unsafe extern "C-unwind" fn s_mb_choose_scan_subject(lookup_wrap: *mut LookupTableWrap) {
     /* the specialized scanning routines below account for
     anything the nucleotide lookup table construction
     currently chooses. If a specialized routine is not
@@ -2973,7 +2973,7 @@ pub struct SNaHashLookupScanDiags {
     pub present: i32,
 }
 
-pub unsafe extern "C" fn s_blast_na_hash_lookup_retieve_hits(
+pub unsafe extern "C-unwind" fn s_blast_na_hash_lookup_retieve_hits(
     lookup: *mut BlastNaHashLookupTable,
     mut index: u32,
     s_off: i32,
@@ -3095,7 +3095,7 @@ pub unsafe extern "C" fn s_blast_na_hash_lookup_retieve_hits(
 ///        can be returned [in]
 /// @param scan_range The starting and ending pos to be scanned [in]
 ///        on exit, scan_range[0] is updated to be the stopping pos [out]
-pub unsafe extern "C" fn s_blast_na_hash_scan_subject_any(
+pub unsafe extern "C-unwind" fn s_blast_na_hash_scan_subject_any(
     lookup_wrap: *const LookupTableWrap,
     subject: *const BLAST_SequenceBlk,
     offset_pairs: *mut BlastOffsetPair,
@@ -3200,7 +3200,7 @@ pub unsafe extern "C" fn s_blast_na_hash_scan_subject_any(
 /// Choose the most appropriate function to scan through
 /// subject sequences, assuming a standard blastn lookup table
 /// @param lookup_wrap Structure containing lookup table [in][out]
-pub unsafe extern "C" fn s_na_hash_choose_scan_subject(lookup_wrap: *mut LookupTableWrap) {
+pub unsafe extern "C-unwind" fn s_na_hash_choose_scan_subject(lookup_wrap: *mut LookupTableWrap) {
     let lookup: *mut BlastNaHashLookupTable = (*lookup_wrap).lut.cast();
 
     debug_assert!((*lookup_wrap).lut_type == eNaHashLookupTable);
@@ -3211,7 +3211,7 @@ pub unsafe extern "C" fn s_na_hash_choose_scan_subject(lookup_wrap: *mut LookupT
 /// Choose the most appropriate function to scan through
 /// nucleotide subject sequences
 /// @param lookup_wrap Structure containing lookup table [in][out]
-pub unsafe extern "C" fn blast_choose_nucleotide_scan_subject(lookup_wrap: *mut LookupTableWrap) {
+pub unsafe extern "C-unwind" fn blast_choose_nucleotide_scan_subject(lookup_wrap: *mut LookupTableWrap) {
     if (*lookup_wrap).lut_type == eNaLookupTable {
         s_na_choose_scan_subject(lookup_wrap);
     } else if (*lookup_wrap).lut_type == eSmallNaLookupTable {
@@ -3223,7 +3223,7 @@ pub unsafe extern "C" fn blast_choose_nucleotide_scan_subject(lookup_wrap: *mut 
     }
 }
 
-pub unsafe extern "C" fn blast_choose_nucleotide_scan_subject_any(
+pub unsafe extern "C-unwind" fn blast_choose_nucleotide_scan_subject_any(
     lookup_wrap: *mut LookupTableWrap,
 ) -> *mut c_void {
     if (*lookup_wrap).lut_type == eNaLookupTable {

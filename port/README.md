@@ -22,6 +22,11 @@ same path (`x.h` + `x.c` -> `x.rs`), one C function = one Rust function.
 - `src/interface/` is the public interface and not in the original. For it, the original's files have: `set_thread_diag_handler`
   (messages of one search instead of the whole process), `forget_changed_files` (databases that are written again), and
   `add_data_loader_object` (a loader for one scope). `tests/api.rs` tests it, without the feature `internals`.
+- The original ends the process in several places, and throws C++ exceptions through the C core. Here both unwind: `throw` and `catch_thrown`
+  in `corelib/ncbiexpt.rs`, and `abort` and `exit` there, which end the process only in the programs (`set_is_program`). So the functions
+  of the core are `extern "C-unwind"`, except comparators for `qsort`. `src/interface` returns what arrives there as an error.
+- Checks that the original doesn't have, for the library: files of a damaged database (offsets, sizes, residues) in `seqdbfile.rs`,
+  `seqdbvol.rs`, `lmdbxx/mod.rs` and `seqsrc_seqdb.rs`. The original crashes there, or uses what is in memory after the file.
 - No stubs: a function waits until everything it calls or stores a pointer to is done.
 
 ## State
@@ -171,7 +176,7 @@ Small made-up data sets. The same searches without the option named here run cle
   `s_HitlistEvaluateAndPurge` after its loop has moved it past the query.
 - `blastx -use_sw_tback -sum_stats false`: segfault. `Blast_RedoOneMatchSmithWaterman` indexes an array
   with one entry per query by reading frame. Clean with the default sum statistics, which skip
-  that branch. NCBI's option code has a FIXME: Smith-Waterman is only for blastp and tblastn.
+  that branch. NCBI's option code has a FIXME: Smith-Waterman is only for blastp and tblastn. The port uses the entry of the query.
 - `tblastn -in_pssm ... -use_sw_tback`: abort. `blast_kappa.c` tests for `eBlastTypeTblastn` only, so
   the subject of a PSSM search counts as not translated.
 - `tblastn -in_pssm ... -ungapped`: segfault. Cause not traced.
@@ -182,13 +187,16 @@ Small made-up data sets. The same searches without the option named here run cle
 - `blastp -db_hard_mask`: loops for ever or aborts when a database sequence has one mask, which reaches its end.
   `s_GetNextSubjectChunk` then takes its branch for "no chunking" and scans the full sequence, though the subject was
   shortened, so hits lie past its end. blastx aborts too. Clean with `-db_soft_mask`, or without masks at the end.
-- `blastp -task blastp-short -use_sw_tback`: did not end in 20 seconds for sequences of a few hundred letters, which take no time without
-  it. Our build is in `Blast_SmithWatermanScoreOnly`. Cause not traced. In our build `blastp` with Smith-Waterman and sum statistics is
+- `blastp -task blastp-short -use_sw_tback`: doesn't end. `Blast_RedoOneMatchSmithWaterman` goes on while the next alignment is
+  significant, and with an E-value limit of 200000 so is a score of 0, which is all that's left in the end. Or it crashes: an error leaves
+  matches in the heap, whose arrays are freed before `s_ClearHeap`. The port stops at a score of 0, and clears the heap first. In our build `blastp` with Smith-Waterman and sum statistics is
   also there: `Blast_RedoOneMatchSmithWaterman` goes on while the next alignment reaches `cutoff_s`, with all of the dynamic
   programming for each. It may be very slow rather than endless.
 - `blastp -use_sw_tback -comp_based_stats F -ungapped`: segfault. Cause not traced.
-- `blastp -task blastp-fast -matrix IDENTITY -gapopen 15 -gapextend 2 -comp_based_stats 0`: segfault. Clean with BLOSUM62, and
-  IDENTITY is clean with `-task blastp`. Cause not traced.
+- `blastp -task blastp-fast -matrix IDENTITY`: segfault. Clean with BLOSUM62, and IDENTITY is clean with `-task blastp`. The compressed
+  lookup table can't be made for this matrix, and `LookupTableWrapInit_MT` ignores the status. The port gives an error.
+- `blastn -gapopen 0 -gapextend 2` (or other costs that aren't supported), if one query is all N: segfault. Without that query there is an
+  error message. `CreateScoreBlock` looks only at the first message, the warning about that query. The port gives the error.
 - `psiblast -num_iterations 3` with a database that has the same sequence ids twice (an alias of two databases): segfault in 3 of 3
   runs; each of the two alone works. `CPsiBlastInputData` counts the ids once but fills a row for each time. The same in the port.
 - `deltablast` with a query that is all X among other queries: segfault every time (3 of 3); with one other residue in it, clean. Alone
@@ -215,7 +223,8 @@ Small made-up data sets. The same searches without the option named here run cle
 - `-import_search_strategy` with a strategy made with `-subject`, and `-num_threads` above 1: each thread searches all subjects. The
   released blastp, blastx and tblastx give each alignment 2 times with 2 threads and 4 times with 4 (12 of 12 runs, 1 time with one
   thread). tblastx crashed in 7 of 12 runs with 4 threads: `Blast_HSPStreamResultBatchInit` has room for one list per query, and
-  gets one per thread (3 for 1 query in our build). `-subject` itself is safe, as the programs then ignore `-num_threads`. The same in the port.
+  gets one per thread (3 for 1 query in our build). `-subject` itself is safe, as the programs then ignore `-num_threads`. The port also gives
+  each alignment several times, but makes room for the lists, so it doesn't crash.
 - `psiblast -outfmt 16` (also 13, 14, 15): all alignments have coordinates 0, and no query has a title. `blast_formatter` with these formats
   loses all queries but the first of an archive of several iterations. The same in the port.
 - `makembindex -legacy false -stride 200`: doesn't end. With `-ws_hint 700` it does.

@@ -409,7 +409,7 @@ pub unsafe extern "C" fn s_rev_compare_hs_ps_tbx(v1: *const c_void, v2: *const c
 /// @param lhsp Pointer to struct to initialize. If NULL, struct gets
 ///              allocated and then initialized [in/modified]
 /// @return Pointer to initialized struct
-pub unsafe extern "C" fn s_link_hsp_struct_reset(mut lhsp: *mut LinkHSPStruct) -> *mut LinkHSPStruct {
+pub unsafe extern "C-unwind" fn s_link_hsp_struct_reset(mut lhsp: *mut LinkHSPStruct) -> *mut LinkHSPStruct {
     let hsp: *mut BlastHSP;
 
     if lhsp.is_null() {
@@ -437,7 +437,7 @@ pub unsafe extern "C" fn s_link_hsp_struct_reset(mut lhsp: *mut LinkHSPStruct) -
 /// @param link_hsp_params Configuration information for the linking process [in]
 /// @param gapped_calculation TRUE if the HSPs are from a gapped search [in]
 /// @return 0 if linking succeeded, nonzero otherwise
-pub unsafe extern "C" fn s_blast_even_gap_link_hs_ps(
+pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
     program_number: EBlastProgramType,
     hsp_list: *mut BlastHSPList,
     query_info: *const BlastQueryInfo,
@@ -1306,7 +1306,7 @@ pub struct BlastLinkedHSPSet {
 /// @param new_hsp New HSP candidate to join the set [in]
 /// @param sum_score Normalized score for the collection if HSPs[out]
 /// @return E-value of all the HSPs together
-pub unsafe extern "C" fn s_sum_hsp_evalue(
+pub unsafe extern "C-unwind" fn s_sum_hsp_evalue(
     program_number: EBlastProgramType,
     query_info: *const BlastQueryInfo,
     subject_length: i32,
@@ -1445,7 +1445,7 @@ pub unsafe extern "C" fn s_sum_score_compare_linked_hsp_sets(v1: *const c_void, 
 /// @param offset The target offset to search for [in]
 /// @return The index in the array of the HSP whose start/end offset
 ///         is closest to but >= the value 'offset'
-pub unsafe extern "C" fn s_hsp_offset_binary_search(
+pub unsafe extern "C-unwind" fn s_hsp_offset_binary_search(
     hsp_array: *mut *mut BlastLinkedHSPSet,
     size: i32,
     query_id: u32,
@@ -1487,7 +1487,7 @@ pub unsafe extern "C" fn s_hsp_offset_binary_search(
 /// @param queryId Context of the target HSP [in]
 /// @param offset The target offset to search for [in]
 /// @return The found index in the hsp_array.
-pub unsafe extern "C" fn s_hsp_offset_end_binary_search(
+pub unsafe extern "C-unwind" fn s_hsp_offset_end_binary_search(
     hsp_array: *mut *mut BlastLinkedHSPSet,
     size: i32,
     qend_index_array: *mut i32,
@@ -1525,7 +1525,7 @@ pub unsafe extern "C" fn s_hsp_offset_end_binary_search(
 /// @param hsp_set2 Second linked set. [in]
 /// @param merged_size The total number of HSPs in two sets. [out]
 /// @return The array of pointers to HSPs representing a merged set.
-pub unsafe extern "C" fn s_merge_linked_hsp_sets(
+pub unsafe extern "C-unwind" fn s_merge_linked_hsp_sets(
     mut hsp_set1: *mut BlastLinkedHSPSet,
     mut hsp_set2: *mut BlastLinkedHSPSet,
     merged_size: *mut i32,
@@ -1573,7 +1573,7 @@ pub unsafe extern "C" fn s_merge_linked_hsp_sets(
 /// @param sum_score The sum score of the combined linked set
 /// @param evalue The E-value of the combined linked set
 /// @return Combined linked set.
-pub unsafe extern "C" fn s_combine_linked_hsp_sets(
+pub unsafe extern "C-unwind" fn s_combine_linked_hsp_sets(
     hsp_set1: *mut BlastLinkedHSPSet,
     hsp_set2: *mut BlastLinkedHSPSet,
     sum_score: f64,
@@ -1626,7 +1626,7 @@ pub unsafe extern "C" fn s_combine_linked_hsp_sets(
 /// @param program Type of BLAST program (blastx or tblastn) [in]
 /// @return Do the two sets satisfy the admissibility criteria to form a
 ///         combined set?
-pub unsafe extern "C" fn s_linked_hsp_sets_admissible(
+pub unsafe extern "C-unwind" fn s_linked_hsp_sets_admissible(
     hsp_set1: *mut BlastLinkedHSPSet,
     mut hsp_set2: *mut BlastLinkedHSPSet,
     link_hsp_params: *const BlastLinkHSPParameters,
@@ -1742,7 +1742,7 @@ pub unsafe extern "C" fn s_linked_hsp_sets_admissible(
 ///                  Karlin-Altschul parameters. [in]
 /// @param program BLAST program (tblastn or blastx) [in]
 /// @return Array of wrapper structures, used for linking HSPs.
-pub unsafe extern "C" fn s_linked_hsp_set_array_set_up(
+pub unsafe extern "C-unwind" fn s_linked_hsp_set_array_set_up(
     hsp_array: *mut *mut BlastHSP,
     hspcnt: i32,
     kbp_array: *mut *mut Blast_KarlinBlk,
@@ -1777,7 +1777,7 @@ pub unsafe extern "C" fn s_linked_hsp_set_array_set_up(
 /// @param link_hsp_array Array of wrapper HSP structures, used for linking. [in]
 /// @param hspcnt Size of the array. [in]
 /// @return NULL.
-pub unsafe extern "C" fn s_linked_hsp_set_array_clean_up(
+pub unsafe extern "C-unwind" fn s_linked_hsp_set_array_clean_up(
     mut link_hsp_array: *mut *mut BlastLinkedHSPSet,
     hspcnt: i32,
 ) -> *mut *mut BlastLinkedHSPSet {
@@ -1804,7 +1804,7 @@ pub unsafe extern "C" fn s_linked_hsp_set_array_clean_up(
 /// @param qend_index_ptr Pointer to an array of special structures indexing the
 ///                       largest query ends in an HSP array sorting by query
 ///                       offset.
-pub unsafe extern "C" fn s_linked_hsp_set_array_index_query_ends(
+pub unsafe extern "C-unwind" fn s_linked_hsp_set_array_index_query_ends(
     hsp_array: *mut *mut BlastLinkedHSPSet,
     hspcnt: i32,
     qend_index_ptr: *mut *mut i32,
@@ -1854,7 +1854,7 @@ pub unsafe extern "C" fn s_linked_hsp_set_array_index_query_ends(
 /// @param sbp Scoring and statistical parameters [in]
 /// @param link_hsp_params Parameters for linking HSPs [in]
 /// @param gapped_calculation TRUE if input HSPs are from a gapped search [in]
-pub unsafe extern "C" fn s_blast_uneven_gap_link_hs_ps(
+pub unsafe extern "C-unwind" fn s_blast_uneven_gap_link_hs_ps(
     program: EBlastProgramType,
     hsp_list: *mut BlastHSPList,
     query_info: *const BlastQueryInfo,
@@ -2052,7 +2052,7 @@ pub unsafe extern "C" fn s_blast_uneven_gap_link_hs_ps(
 }
 
 /// see description in link_hsps.h
-pub unsafe extern "C" fn blast_link_hsps(
+pub unsafe extern "C-unwind" fn blast_link_hsps(
     program_number: EBlastProgramType,
     hsp_list: *mut BlastHSPList,
     query_info: *const BlastQueryInfo,

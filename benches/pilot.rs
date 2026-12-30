@@ -37,7 +37,7 @@ fn main() {
         let go = std::cell::RefCell::new(&mut go);
         compare(name, || go.borrow_mut()(black_box(c)), || go.borrow_mut()(black_box(r)));
     }
-    type F1 = unsafe extern "C" fn(f64) -> f64;
+    type F1 = unsafe extern "C-unwind" fn(f64) -> f64;
     let mut g = Rng(9);
     let xs: Vec<f64> = (0..300_000).map(|_| g.unit() * 100.).collect();
     let small: Vec<f64> = (0..300_000).map(|_| g.unit() * 0.6 - 0.3).collect();
@@ -46,9 +46,9 @@ fn main() {
     compare("BLAST_LnFactorial", || sum(black_box(f), &xs), || sum(black_box(blast_ln_factorial), &xs));
     let f = c_fn!(oracle_ncbi_math__BLAST_Expm1: F1);
     compare("BLAST_Expm1", || sum(black_box(f), &small), || sum(black_box(blast_expm1), &small));
-    type New = unsafe extern "C" fn() -> *mut GapPrelimEditBlock;
-    type Add = unsafe extern "C" fn(*mut GapPrelimEditBlock, EGapAlignOpType, i32);
-    type Free = unsafe extern "C" fn(*mut GapPrelimEditBlock) -> *mut GapPrelimEditBlock;
+    type New = unsafe extern "C-unwind" fn() -> *mut GapPrelimEditBlock;
+    type Add = unsafe extern "C-unwind" fn(*mut GapPrelimEditBlock, EGapAlignOpType, i32);
+    type Free = unsafe extern "C-unwind" fn(*mut GapPrelimEditBlock) -> *mut GapPrelimEditBlock;
     let ops: Vec<u32> = (0..2000).map(|_| [3, 3, 0, 6][g.below(4) as usize]).collect();
     let edit = |f: (New, Add, Free)| for _ in 0..500 { unsafe { let b = f.0(); for &o in &ops { f.1(b, o, 1) } black_box((*b).num_ops); f.2(b); } };
     let fc = (c_fn!(oracle_gapinfo__GapPrelimEditBlockNew: New), c_fn!(oracle_gapinfo__GapPrelimEditBlockAdd: Add), c_fn!(oracle_gapinfo__GapPrelimEditBlockFree: Free));

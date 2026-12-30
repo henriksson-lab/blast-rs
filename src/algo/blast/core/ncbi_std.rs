@@ -79,7 +79,7 @@ pub struct ListNode {
     pub next: *mut ListNode,
 }
 
-pub unsafe extern "C" fn blast_mem_dup(orig: *const c_void, size: usize) -> *mut c_void {
+pub unsafe extern "C-unwind" fn blast_mem_dup(orig: *const c_void, size: usize) -> *mut c_void {
     let copy: *mut c_void;
 
     if orig.is_null() || size == 0 {
@@ -97,7 +97,7 @@ pub unsafe extern "C" fn blast_mem_dup(orig: *const c_void, size: usize) -> *mut
 
 ///   ListNodeNew(vnp)
 ///      adds after last node in list if vnp not NULL
-pub unsafe extern "C" fn list_node_new(mut vnp: *mut ListNode) -> *mut ListNode {
+pub unsafe extern "C-unwind" fn list_node_new(mut vnp: *mut ListNode) -> *mut ListNode {
     let newnode: *mut ListNode;
 
     newnode = calloc(1, size_of::<ListNode>()).cast();
@@ -114,7 +114,7 @@ pub unsafe extern "C" fn list_node_new(mut vnp: *mut ListNode) -> *mut ListNode 
 ///      adds after last node in list if *head not NULL
 ///      If *head is NULL, sets it to the new ListNode
 ///      returns pointer to the NEW node added
-pub unsafe extern "C" fn list_node_add(head: *mut *mut ListNode) -> *mut ListNode {
+pub unsafe extern "C-unwind" fn list_node_add(head: *mut *mut ListNode) -> *mut ListNode {
     let newnode: *mut ListNode;
 
     if !head.is_null() {
@@ -133,7 +133,7 @@ pub unsafe extern "C" fn list_node_add(head: *mut *mut ListNode) -> *mut ListNod
 ///      adds like ListNodeAdd()
 ///      sets newnode->choice = choice (if choice does not matter, use 0)
 ///      sets newnode->ptr = value
-pub unsafe extern "C" fn list_node_add_pointer(head: *mut *mut ListNode, choice: u8, value: *mut c_void) -> *mut ListNode {
+pub unsafe extern "C-unwind" fn list_node_add_pointer(head: *mut *mut ListNode, choice: u8, value: *mut c_void) -> *mut ListNode {
     let newnode: *mut ListNode;
 
     newnode = list_node_add(head);
@@ -151,7 +151,7 @@ pub unsafe extern "C" fn list_node_add_pointer(head: *mut *mut ListNode, choice:
 ///      sets newnode->ptr = str
 ///         makes a COPY of str
 ///      if str == NULL, does not add a ListNode
-pub unsafe extern "C" fn list_node_copy_str(head: *mut *mut ListNode, choice: u8, str: *const c_char) -> *mut ListNode {
+pub unsafe extern "C-unwind" fn list_node_copy_str(head: *mut *mut ListNode, choice: u8, str: *const c_char) -> *mut ListNode {
     let newnode: *mut ListNode;
 
     if str.is_null() {
@@ -171,7 +171,7 @@ pub unsafe extern "C" fn list_node_copy_str(head: *mut *mut ListNode, choice: u8
 ///   	frees whole chain of ListNodes
 ///       Does NOT free associated data pointers
 ///           see ListNodeFreeData()
-pub unsafe extern "C" fn list_node_free(mut vnp: *mut ListNode) -> *mut ListNode {
+pub unsafe extern "C-unwind" fn list_node_free(mut vnp: *mut ListNode) -> *mut ListNode {
     let mut next: *mut ListNode;
 
     while !vnp.is_null() {
@@ -186,7 +186,7 @@ pub unsafe extern "C" fn list_node_free(mut vnp: *mut ListNode) -> *mut ListNode
 ///   	frees whole chain of ListNodes
 ///       frees associated data pointers - BEWARE of this if these are not
 ///           allocated single memory block structures.
-pub unsafe extern "C" fn list_node_free_data(mut vnp: *mut ListNode) -> *mut ListNode {
+pub unsafe extern "C-unwind" fn list_node_free_data(mut vnp: *mut ListNode) -> *mut ListNode {
     let mut next: *mut ListNode;
 
     while !vnp.is_null() {

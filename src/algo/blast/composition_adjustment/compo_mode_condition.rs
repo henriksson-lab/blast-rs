@@ -29,11 +29,11 @@ pub const LENGTH_LOWER_THRESHOLD: i32 = 50;
 /// type of function used to choose a mode for composition-based
 /// statistics. The variables are Queryseq_length, Matchseq_length,
 /// query_amino_count, match_amino_account and matrix_name.
-pub type Condition = Option<unsafe extern "C" fn(i32, i32, *const f64, *const f64, *const c_char) -> EMatrixAdjustRule>;
+pub type Condition = Option<unsafe extern "C-unwind" fn(i32, i32, *const f64, *const f64, *const c_char) -> EMatrixAdjustRule>;
 
 /// Return true if length > 50 and the two most frequent letters
 /// occur a total of more that 40% of the time.
-pub unsafe extern "C" fn s_high_pair_frequencies(letter_probs: *const f64, length: i32) -> i32 {
+pub unsafe extern "C-unwind" fn s_high_pair_frequencies(letter_probs: *const f64, length: i32) -> i32 {
     let mut i: i32; /*index*/
     let mut max: f64;
     let mut second: f64; /*two highest letter probabilities*/
@@ -59,7 +59,7 @@ pub unsafe extern "C" fn s_high_pair_frequencies(letter_probs: *const f64, lengt
 
 /// Return true if either the query or the matching sequences
 /// passes the test in s_HighPairFrequencies.
-pub unsafe extern "C" fn s_high_pair_either_seq(
+pub unsafe extern "C-unwind" fn s_high_pair_either_seq(
     p_query: *const f64,
     length1: i32,
     p_match: *const f64,
@@ -75,7 +75,7 @@ pub unsafe extern "C" fn s_high_pair_either_seq(
 }
 
 /// Return eDontAdjustMatrix unconditionally
-pub unsafe extern "C" fn s_never_adjust_matrix(
+pub unsafe extern "C-unwind" fn s_never_adjust_matrix(
     len_query: i32,
     len_match: i32,
     p_query: *const f64,
@@ -93,7 +93,7 @@ pub unsafe extern "C" fn s_never_adjust_matrix(
 }
 
 /// Return eCompoScaleOldMatrix unconditionally
-pub unsafe extern "C" fn s_just_scale_old_matrix(
+pub unsafe extern "C-unwind" fn s_just_scale_old_matrix(
     len_query: i32,
     len_match: i32,
     p_query: *const f64,
@@ -113,7 +113,7 @@ pub unsafe extern "C" fn s_just_scale_old_matrix(
 /// A function used to choose a mode for composition-based statistics.
 /// If this function is used relative-entropy score adjustment is
 /// always applied, with a fixed value as the target relative entropy
-pub unsafe extern "C" fn s_test_to_apply_re_adjustment_unconditional(
+pub unsafe extern "C-unwind" fn s_test_to_apply_re_adjustment_unconditional(
     len_query: i32,
     len_match: i32,
     p_query: *const f64,
@@ -134,7 +134,7 @@ pub unsafe extern "C" fn s_test_to_apply_re_adjustment_unconditional(
 /// Decide whether a relative-entropy score adjustment should be used
 /// based on lengths and letter counts of the two matched sequences;
 /// matrix_name is the underlying score matrix
-pub unsafe extern "C" fn s_test_to_apply_re_adjustment_conditional(
+pub unsafe extern "C-unwind" fn s_test_to_apply_re_adjustment_conditional(
     len_query: i32,
     len_match: i32,
     p_query: *const f64,
@@ -227,7 +227,7 @@ pub static mut Cond_func: [Condition; 5] = [
 ];
 
 /// Documented in compo_mode_condition.h.
-pub unsafe extern "C" fn blast_choose_matrix_adjust_rule(
+pub unsafe extern "C-unwind" fn blast_choose_matrix_adjust_rule(
     length1: i32,
     length2: i32,
     prob_array1: *const f64,

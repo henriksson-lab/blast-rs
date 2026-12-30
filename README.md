@@ -43,8 +43,9 @@ let results = Search::new(Task::BlastpShort).run(&queries, &subjects)?;
   igblastn, are only available as programs so far.
 - The defaults are those of NCBI's programs, and `Search::option("name", value)` sets any of their other options.
 - Ranges count from 0 and leave out the end, also on the minus strand, so they can be used on the sequence as they are.
-- Everything that can fail returns `blast_rs::Error`. A panic is a fault of this crate; for now some states that the original treats as
-  impossible still end in a panic, or in an abort of the process.
+- Everything that can fail returns `blast_rs::Error`. States that the original treats as impossible, where it ends the process, are errors of
+  the kind `ErrorKind::Internal`. That needs `panic = "unwind"`, the default. The translated code still uses raw pointers, so a fault in it
+  can also crash; searches with random options and damaged databases are run to find those.
 - Nothing is printed, no server is contacted, and searches can run in several threads at the same time.
 
 The translated modules are private. The feature `internals` makes them public for the tests and tools here; they will change without notice.

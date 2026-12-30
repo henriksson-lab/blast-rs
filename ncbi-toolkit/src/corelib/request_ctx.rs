@@ -84,7 +84,7 @@ impl CDiagContext {
     /// The session id of the environment, or empty
     pub fn get_default_session_id() -> string {
         static m_DefaultSessionId: Mutex<string> = Mutex::new(string::new());
-        let mut id = m_DefaultSessionId.lock().unwrap();
+        let mut id = m_DefaultSessionId.lock().unwrap_or_else(|e| e.into_inner());
         if id.is_empty() {
             *id = CRequestContext::select_last_session_id(&g_get_config_string("Log", "Http_Session_Id", "HTTP_NCBI_SID", ""));
             if id.is_empty() {

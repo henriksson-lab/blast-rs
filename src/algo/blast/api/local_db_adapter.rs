@@ -21,7 +21,7 @@ use ncbi_toolkit::corelib::ncbiexpt::CException;
 use ncbi_toolkit::corelib::string;
 use core::cell::{Cell, RefCell};
 use core::ptr::null_mut;
-use std::process::abort;
+use ncbi_toolkit::corelib::ncbiexpt::abort;
 use std::rc::Rc;
 use std::sync::Arc;
 

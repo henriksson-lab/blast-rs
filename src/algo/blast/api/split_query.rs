@@ -74,7 +74,7 @@ fn s_add_shift(context: u32, shift: i32) -> u32 {
         -1 => {
             if context == 5 { 3 } else { context + 1 }
         }
-        _ => std::process::abort(),
+        _ => ncbi_toolkit::corelib::ncbiexpt::abort(),
     }
 }
 
@@ -324,7 +324,7 @@ impl CQuerySplitter {
                 } else if unsafe { blast_query_is_protein(kProgram) } != 0 {
                     split_blk.add_context_to_chunk(chunk_num, first_context as i32)?;
                 } else {
-                    std::process::abort();
+                    ncbi_toolkit::corelib::ncbiexpt::abort();
                 }
             }
         }

@@ -586,7 +586,7 @@ fn unreachable_scanner() {
 #[test]
 fn all_nucleotide_scanners() {
     use blast_rs::algo::blast::core::lookup_wrap::*;
-    type Scan = unsafe extern "C" fn(*const LookupTableWrap, *const BLAST_SequenceBlk, *mut BlastOffsetPair, i32, *mut i32) -> i32;
+    type Scan = unsafe extern "C-unwind" fn(*const LookupTableWrap, *const BLAST_SequenceBlk, *mut BlastOffsetPair, i32, *mut i32) -> i32;
     let mut kinds = std::collections::BTreeSet::new();
     for (len, lower) in [(150, None), (600, None), (1500, None), (4000, None), (12000, None), (28000, None), (100000, None), (42000, Some((1000, 40999)))] {
         for word in 4..=20 { for template in [0, 16, 18, 21] {

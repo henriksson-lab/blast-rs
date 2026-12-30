@@ -57,6 +57,14 @@ impl env {
     pub fn open(&self, path: &string, flags: u32, mode: u32) -> Result<(), CException> {
         let path = CString::new(path.split(|c| *c == 0).next().unwrap()).unwrap();
         unsafe { LMDB_CALL!(mdb_env_open(self.handle, path.as_ptr(), flags, mode as _)) };
+        if flags & MDB_RDONLY != 0 {
+            // LMDB doesn't notice that a file was cut off until it reads there, which ends the process.
+            let pages = env_info(self.handle)?.me_last_pgno as u64 + 1;
+            let size = std::fs::metadata(std::path::Path::new(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(path.to_bytes()))).map_or(0, |m| m.len());
+            if size < pages.saturating_mul(env_stat(self.handle)?.ms_psize as u64) {
+                return Err(raise("mdb_env_open", MDB_CORRUPTED));
+            }
+        }
         Ok(())
     }
 }

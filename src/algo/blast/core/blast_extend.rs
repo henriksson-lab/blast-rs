@@ -193,7 +193,7 @@ pub struct BlastInitHitList {
 /// @param multiple_hits Specifies whether multiple hits method is used [in]
 /// @param window_size The max. distance between two hits that are extended [in]
 /// @return The allocated BLAST_DiagTable structure
-pub unsafe extern "C" fn s_blast_diag_table_new(
+pub unsafe extern "C-unwind" fn s_blast_diag_table_new(
     qlen: i32,
     multiple_hits: Boolean,
     window_size: i32,
@@ -223,7 +223,7 @@ pub unsafe extern "C" fn s_blast_diag_table_new(
 /// Deallocate memory for the diagonal table structure
 /// @param diag_table the object to be freed [in]
 /// @return NULL
-pub unsafe extern "C" fn s_blast_diag_table_free(
+pub unsafe extern "C-unwind" fn s_blast_diag_table_free(
     mut diag_table: *mut BLAST_DiagTable,
 ) -> *mut BLAST_DiagTable {
     if !diag_table.is_null() {
@@ -236,7 +236,7 @@ pub unsafe extern "C" fn s_blast_diag_table_free(
 
 /// Reset the diagonal array structure. Used when offset has wrapped around.
 /// @param diag pointer to the diagonal array structure [in]
-pub unsafe extern "C" fn s_blast_diag_clear(diag: *mut BLAST_DiagTable) -> i32 {
+pub unsafe extern "C-unwind" fn s_blast_diag_clear(diag: *mut BLAST_DiagTable) -> i32 {
     let mut i: i32;
     let n: i32;
     let diag_struct_array: *mut DiagStruct;
@@ -264,7 +264,7 @@ pub unsafe extern "C" fn s_blast_diag_clear(diag: *mut BLAST_DiagTable) -> i32 {
 }
 
 /// Description in blast_extend.h
-pub unsafe extern "C" fn blast_extend_word_new(
+pub unsafe extern "C-unwind" fn blast_extend_word_new(
     query_length: u32,
     word_params: *const BlastInitialWordParameters,
     ewp_ptr: *mut *mut Blast_ExtendWord,
@@ -319,7 +319,7 @@ pub unsafe extern "C" fn blast_extend_word_new(
 /// @param ewp The structure holding word extension information [in] [out]
 /// @param subject_length The length of the subject sequence that has just been
 ///        processed [in]
-pub unsafe extern "C" fn blast_extend_word_exit(ewp: *mut Blast_ExtendWord, subject_length: i32) -> i16 {
+pub unsafe extern "C-unwind" fn blast_extend_word_exit(ewp: *mut Blast_ExtendWord, subject_length: i32) -> i16 {
     if ewp.is_null() {
         return -1;
     }
@@ -350,7 +350,7 @@ pub unsafe extern "C" fn blast_extend_word_exit(ewp: *mut Blast_ExtendWord, subj
 /// Deallocate memory for the hash table structure.
 /// @param hash_table The hash table structure to free. [in]
 /// @return NULL.
-pub unsafe extern "C" fn s_blast_diag_hash_free(mut hash_table: *mut BLAST_DiagHash) -> *mut BLAST_DiagHash {
+pub unsafe extern "C-unwind" fn s_blast_diag_hash_free(mut hash_table: *mut BLAST_DiagHash) -> *mut BLAST_DiagHash {
     if hash_table.is_null() {
         return null_mut();
     }
@@ -362,7 +362,7 @@ pub unsafe extern "C" fn s_blast_diag_hash_free(mut hash_table: *mut BLAST_DiagH
     null_mut()
 }
 
-pub unsafe extern "C" fn blast_extend_word_free(mut ewp: *mut Blast_ExtendWord) -> *mut Blast_ExtendWord {
+pub unsafe extern "C-unwind" fn blast_extend_word_free(mut ewp: *mut Blast_ExtendWord) -> *mut Blast_ExtendWord {
     if ewp.is_null() {
         return null_mut();
     }
@@ -373,7 +373,7 @@ pub unsafe extern "C" fn blast_extend_word_free(mut ewp: *mut Blast_ExtendWord) 
     null_mut()
 }
 
-pub unsafe extern "C" fn blast_init_hit_list_new() -> *mut BlastInitHitList {
+pub unsafe extern "C-unwind" fn blast_init_hit_list_new() -> *mut BlastInitHitList {
     let init_hitlist: *mut BlastInitHitList = calloc(1, size_of::<BlastInitHitList>()).cast();
 
     (*init_hitlist).allocated = MIN_INIT_HITLIST_SIZE;
@@ -385,7 +385,7 @@ pub unsafe extern "C" fn blast_init_hit_list_new() -> *mut BlastInitHitList {
 }
 
 /// Free the ungapped data substructures and reset initial HSP count to 0
-pub unsafe extern "C" fn blast_init_hit_list_reset(init_hitlist: *mut BlastInitHitList) {
+pub unsafe extern "C-unwind" fn blast_init_hit_list_reset(init_hitlist: *mut BlastInitHitList) {
     let mut index: i32;
 
     index = 0;
@@ -398,7 +398,7 @@ pub unsafe extern "C" fn blast_init_hit_list_reset(init_hitlist: *mut BlastInitH
 
 /// empty an init hitlist but do not deallocate the base structure
 /// @param hi list of initial hits to clean [in][out]
-pub unsafe extern "C" fn s_blast_init_hit_list_clean(hi: *mut BlastInitHitList) {
+pub unsafe extern "C-unwind" fn s_blast_init_hit_list_clean(hi: *mut BlastInitHitList) {
     blast_init_hit_list_reset(hi);
     sfree!((*hi).init_hsp_array);
 }
@@ -406,7 +406,7 @@ pub unsafe extern "C" fn s_blast_init_hit_list_clean(hi: *mut BlastInitHitList) 
 /// Move the contents of a BlastInitHitList structure.
 /// @param dst Destination hitlist [in][out]
 /// @param src Source hitlist (gets emptied of hits) [in][out]
-pub unsafe extern "C" fn blast_init_hit_list_move(dst: *mut BlastInitHitList, src: *mut BlastInitHitList) {
+pub unsafe extern "C-unwind" fn blast_init_hit_list_move(dst: *mut BlastInitHitList, src: *mut BlastInitHitList) {
     debug_assert!(!dst.is_null());
     debug_assert!(!src.is_null());
     debug_assert!((*dst).do_not_reallocate == 0);
@@ -418,7 +418,7 @@ pub unsafe extern "C" fn blast_init_hit_list_move(dst: *mut BlastInitHitList, sr
     (*src).init_hsp_array = null_mut();
 }
 
-pub unsafe extern "C" fn blast_init_hit_list_free(
+pub unsafe extern "C-unwind" fn blast_init_hit_list_free(
     mut init_hitlist: *mut BlastInitHitList,
 ) -> *mut BlastInitHitList {
     if init_hitlist.is_null() {
@@ -475,7 +475,7 @@ pub unsafe extern "C" fn score_compare_match(v1: *const c_void, v2: *const c_voi
 
 /// Sort array of initial HSPs by score.
 /// @param init_hitlist Initial hit list structure to check. [in]
-pub unsafe extern "C" fn blast_init_hit_list_sort_by_score(init_hitlist: *mut BlastInitHitList) {
+pub unsafe extern "C-unwind" fn blast_init_hit_list_sort_by_score(init_hitlist: *mut BlastInitHitList) {
     qsort(
         (*init_hitlist).init_hsp_array.cast(),
         (*init_hitlist).total as usize,
@@ -487,7 +487,7 @@ pub unsafe extern "C" fn blast_init_hit_list_sort_by_score(init_hitlist: *mut Bl
 /// Check if array of initial HSPs is sorted by score.
 /// @param init_hitlist Initial hit list structure to check. [in]
 /// @return TRUE if sorted, FALSE otherwise.
-pub unsafe extern "C" fn blast_init_hit_list_is_sorted_by_score(
+pub unsafe extern "C-unwind" fn blast_init_hit_list_is_sorted_by_score(
     init_hitlist: *mut BlastInitHitList,
 ) -> Boolean {
     let mut index: i32;
@@ -514,7 +514,7 @@ pub unsafe extern "C" fn blast_init_hit_list_is_sorted_by_score(
 /// @param s_off The subject sequence offset [in]
 /// @param ungapped_data The information about the ungapped extension of this
 ///        hit [in]
-pub unsafe extern "C" fn blast_save_initial_hit(
+pub unsafe extern "C-unwind" fn blast_save_initial_hit(
     init_hitlist: *mut BlastInitHitList,
     q_off: i32,
     s_off: i32,
@@ -559,7 +559,7 @@ pub unsafe extern "C" fn blast_save_initial_hit(
 /// @param s_off Offset in subject, where lookup table hit was found. [in]
 /// @param len Length of the ungapped match [in]
 /// @param score Score of the ungapped match [in]
-pub unsafe extern "C" fn blast_save_init_hsp(
+pub unsafe extern "C-unwind" fn blast_save_init_hsp(
     ungapped_hsps: *mut BlastInitHitList,
     q_start: i32,
     s_start: i32,

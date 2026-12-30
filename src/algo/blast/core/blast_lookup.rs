@@ -34,7 +34,7 @@ pub unsafe fn PV_TEST(lookup: *mut u32, index: i64, shift: i32) -> u32 {
 /// @param word pointer to the beginning of the word [in]
 /// @return the computed index value
 #[inline]
-pub unsafe extern "C" fn compute_table_index(wordsize: i32, charsize: i32, word: *const u8) -> i32 {
+pub unsafe extern "C-unwind" fn compute_table_index(wordsize: i32, charsize: i32, word: *const u8) -> i32 {
     let mut i: i32;
     let mut index: i32 = 0;
 
@@ -57,7 +57,7 @@ pub unsafe extern "C" fn compute_table_index(wordsize: i32, charsize: i32, word:
 /// @param index the current value of the index [in]
 /// @return the computed index value
 #[inline]
-pub unsafe extern "C" fn compute_table_index_incremental(
+pub unsafe extern "C-unwind" fn compute_table_index_incremental(
     wordsize: i32,
     charsize: i32,
     mask: i32,
@@ -78,7 +78,7 @@ pub struct BackboneCell {
 }
 
 /// Hash function type for the lookup table
-pub type TNaLookupHashFunction = Option<unsafe extern "C" fn(*mut u8, u32) -> u32>;
+pub type TNaLookupHashFunction = Option<unsafe extern "C-unwind" fn(*mut u8, u32) -> u32>;
 
 /// Add a single query offset to a generic lookup table
 ///
@@ -87,7 +87,7 @@ pub type TNaLookupHashFunction = Option<unsafe extern "C" fn(*mut u8, u32) -> u3
 /// @param charsize Number of bits in one letter [in]
 /// @param seq pointer to the beginning of the word [in]
 /// @param query_offset the offset in the query where the word occurs [in]
-pub unsafe extern "C" fn blast_lookup_add_word_hit(
+pub unsafe extern "C-unwind" fn blast_lookup_add_word_hit(
     backbone: *mut *mut i32,
     wordsize: i32,
     charsize: i32,
@@ -145,7 +145,7 @@ pub unsafe extern "C" fn blast_lookup_add_word_hit(
 ///                      (must be <= word_length) [in]
 /// @param query The query sequence [in]
 /// @param locations What locations on the query sequence to index? [in]
-pub unsafe extern "C" fn blast_lookup_index_query_exact_matches(
+pub unsafe extern "C-unwind" fn blast_lookup_index_query_exact_matches(
     backbone: *mut *mut i32,
     word_length: i32,
     charsize: i32,
@@ -212,7 +212,7 @@ pub unsafe extern "C" fn blast_lookup_index_query_exact_matches(
     }
 }
 
-pub unsafe extern "C" fn backbone_cell_free(cell: *mut BackboneCell) -> *mut BackboneCell {
+pub unsafe extern "C-unwind" fn backbone_cell_free(cell: *mut BackboneCell) -> *mut BackboneCell {
     let mut b: *mut BackboneCell = cell;
     while !b.is_null() {
         let next: *mut BackboneCell = (*b).next;
@@ -223,7 +223,7 @@ pub unsafe extern "C" fn backbone_cell_free(cell: *mut BackboneCell) -> *mut Bac
     null_mut()
 }
 
-pub unsafe extern "C" fn backbone_cell_new(word: u32, offset: i32) -> *mut BackboneCell {
+pub unsafe extern "C-unwind" fn backbone_cell_new(word: u32, offset: i32) -> *mut BackboneCell {
     let cell: *mut BackboneCell = calloc(1, size_of::<BackboneCell>()).cast();
     if cell.is_null() {
         backbone_cell_free(cell);
@@ -238,7 +238,7 @@ pub unsafe extern "C" fn backbone_cell_new(word: u32, offset: i32) -> *mut Backb
 /// @param cell Pointer to allocated cell [in|out]
 /// @param word Nucleotide word in 2na [in]
 /// @param offset Offset for the word [in]
-pub unsafe extern "C" fn backbone_cell_init(cell: *mut BackboneCell, word: u32, offset: i32) -> i32 {
+pub unsafe extern "C-unwind" fn backbone_cell_init(cell: *mut BackboneCell, word: u32, offset: i32) -> i32 {
     if cell.is_null() {
         return -1;
     }
@@ -250,7 +250,7 @@ pub unsafe extern "C" fn backbone_cell_init(cell: *mut BackboneCell, word: u32, 
     0
 }
 
-pub unsafe extern "C" fn s_add_word_hit(
+pub unsafe extern "C-unwind" fn s_add_word_hit(
     backbone: *mut BackboneCell,
     offsets: *mut i32,
     wordsize: i32,
@@ -333,7 +333,7 @@ pub unsafe extern "C" fn s_add_word_hit(
 /// @param hash_func Hash function for words in 2na [in]
 /// @param pv_array A bit fields with bits set for words that are to be included
 ///                 in the lookup table. Must be 1 bit per word. [in]
-pub unsafe extern "C" fn blast_hash_lookup_index_query_exact_matches(
+pub unsafe extern "C-unwind" fn blast_hash_lookup_index_query_exact_matches(
     backbone: *mut BackboneCell,
     offsets: *mut i32,
     word_length: i32,

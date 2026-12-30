@@ -14,6 +14,9 @@ pub enum ErrorKind {
     Io,
     /// Anything else that stopped a search
     Search,
+    /// A fault of this crate: a check failed or a state came up that should never happen. Later calls work as usual, but some memory
+    /// may be lost. Please report it.
+    Internal,
 }
 
 /// The error of all functions of this crate
@@ -35,14 +38,28 @@ impl Error {
     }
 
     /// From an error while options were set
-    pub(super) fn option(e: CException) -> Self {
-        let e = Error::from(e);
+    pub(super) fn option(e: impl Into<Error>) -> Self {
+        let e = e.into();
         if e.kind == ErrorKind::Search { Error { kind: ErrorKind::InvalidOption, ..e } } else { e }
     }
 
     /// From an error while a database was read or written
-    pub(super) fn database(e: CException) -> Self {
-        Error { kind: ErrorKind::Database, ..Error::from(e) }
+    pub(super) fn database(e: impl Into<Error>) -> Self {
+        let e = e.into();
+        if e.kind == ErrorKind::Internal { e } else { Error { kind: ErrorKind::Database, ..e } }
+    }
+
+    /// From what a panic gives
+    pub(super) fn internal(panic: Box<dyn std::any::Any + Send>) -> Self {
+        let panic = match panic.downcast::<CException>() {
+            Ok(e) => return Error::from(*e),
+            Err(panic) => panic,
+        };
+        let message = match panic.downcast::<String>() {
+            Ok(s) => *s,
+            Err(panic) => panic.downcast_ref::<&str>().map_or("unknown", |s| s).to_string(),
+        };
+        Error::new(ErrorKind::Internal, format!("internal error: {message}"))
     }
 }
 

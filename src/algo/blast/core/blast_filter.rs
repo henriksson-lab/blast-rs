@@ -60,7 +60,7 @@ pub const REPEAT_MASK_LINK_VALUE: i32 = 5;
 /// @param context offset in the QueryInfo array
 /// @return TRUE if this is minus strand
 #[inline]
-pub unsafe extern "C" fn blast_is_reverse_strand(is_na: Boolean, context: i32) -> Boolean {
+pub unsafe extern "C-unwind" fn blast_is_reverse_strand(is_na: Boolean, context: i32) -> Boolean {
     (is_na != 0 && context & 1 != 0) as Boolean
 }
 
@@ -79,7 +79,7 @@ pub const BLASTOPTIONS_BUFFER_SIZE: i32 = 128;
 /// Example filtering string: "m L; R -d rodents.lib"
 /// @param instructions filtering commands [in]
 /// @param buffer filled with filtering commands for one algorithm. [out]
-pub unsafe extern "C" fn s_load_options_to_buffer(
+pub unsafe extern "C-unwind" fn s_load_options_to_buffer(
     instructions: *const c_char,
     buffer: *mut c_char,
 ) -> *const c_char {
@@ -126,7 +126,7 @@ pub unsafe extern "C" fn s_load_options_to_buffer(
 /// Parses repeat filtering options string.
 /// @param repeat_options Input character string [in]
 /// @param dbname Database name for repeats filtering [out]
-pub unsafe extern "C" fn s_parse_repeat_options(
+pub unsafe extern "C-unwind" fn s_parse_repeat_options(
     repeat_options: *const c_char,
     dbname: *mut *mut c_char,
 ) -> i16 {
@@ -154,7 +154,7 @@ pub unsafe extern "C" fn s_parse_repeat_options(
 /// @param winmask_options Input character string [in]
 /// @param dbname Database name for window masker filtering [out]
 /// @param taxid Taxonomic ID for window masker filtering [out]
-pub unsafe extern "C" fn s_parse_window_masker_options(
+pub unsafe extern "C-unwind" fn s_parse_window_masker_options(
     winmask_options: *const c_char,
     dbname: *mut *mut c_char,
     taxid: *mut i32,
@@ -208,7 +208,7 @@ pub unsafe extern "C" fn s_parse_window_masker_options(
 /// @param level sets level for dust. [out]
 /// @param window sets window for dust [out]
 /// @param linker sets linker for dust. [out]
-pub unsafe extern "C" fn s_parse_dust_options(
+pub unsafe extern "C-unwind" fn s_parse_dust_options(
     mut ptr: *const c_char,
     level: *mut i32,
     window: *mut i32,
@@ -278,7 +278,7 @@ pub unsafe extern "C" fn s_parse_dust_options(
 /// @param window returns "window" for seg algorithm. [out]
 /// @param locut returns "locut" for seg. [out]
 /// @param hicut returns "hicut" for seg. [out]
-pub unsafe extern "C" fn s_parse_seg_options(
+pub unsafe extern "C-unwind" fn s_parse_seg_options(
     mut ptr: *const c_char,
     window: *mut i32,
     locut: *mut f64,
@@ -337,7 +337,7 @@ pub unsafe extern "C" fn s_parse_seg_options(
     0
 }
 
-pub unsafe extern "C" fn s_safe_str_cat(
+pub unsafe extern "C-unwind" fn s_safe_str_cat(
     dest: *mut *mut c_char,
     dest_size: *mut u32,
     string2append: *const c_char,
@@ -358,7 +358,7 @@ pub unsafe extern "C" fn s_safe_str_cat(
     *dest
 }
 
-pub unsafe extern "C" fn blast_filtering_options_to_string(
+pub unsafe extern "C-unwind" fn blast_filtering_options_to_string(
     filtering_options: *const SBlastFilterOptions,
 ) -> *mut c_char {
     let mut retval: *mut c_char = null_mut();
@@ -509,7 +509,7 @@ pub unsafe extern "C" fn blast_filtering_options_to_string(
 /// @param filtering_options the structure to be filled in [out]
 /// @param blast_message optional field for error messages [out]
 /// @return zero on success
-pub unsafe extern "C" fn blast_filtering_options_from_string(
+pub unsafe extern "C-unwind" fn blast_filtering_options_from_string(
     program_number: EBlastProgramType,
     instructions: *const c_char,
     filtering_options: *mut *mut SBlastFilterOptions,
@@ -704,7 +704,7 @@ pub unsafe extern "C" fn blast_filtering_options_from_string(
     status
 }
 
-pub unsafe extern "C" fn blast_seq_loc_new(
+pub unsafe extern "C-unwind" fn blast_seq_loc_new(
     head: *mut *mut BlastSeqLoc,
     from: i32,
     to: i32,
@@ -720,7 +720,7 @@ pub unsafe extern "C" fn blast_seq_loc_new(
     blast_seq_loc_append(head, loc)
 }
 
-pub unsafe extern "C" fn blast_seq_loc_append(
+pub unsafe extern "C-unwind" fn blast_seq_loc_append(
     head: *mut *mut BlastSeqLoc,
     node: *mut BlastSeqLoc,
 ) -> *mut BlastSeqLoc {
@@ -748,7 +748,7 @@ pub unsafe extern "C" fn blast_seq_loc_append(
 /// to by "next".
 /// @param source the object to be copied [in]
 /// @return another BlastSeqLoc*
-pub unsafe extern "C" fn s_blast_seq_loc_node_dup(source: *mut BlastSeqLoc) -> *mut BlastSeqLoc {
+pub unsafe extern "C-unwind" fn s_blast_seq_loc_node_dup(source: *mut BlastSeqLoc) -> *mut BlastSeqLoc {
     if source.is_null() {
         return null_mut();
     }
@@ -759,7 +759,7 @@ pub unsafe extern "C" fn s_blast_seq_loc_node_dup(source: *mut BlastSeqLoc) -> *
 /// Calculates number of links in a chain of BlastSeqLoc's.
 /// @param var Chain of BlastSeqLoc structures [in]
 /// @return Number of links in the chain.
-pub unsafe extern "C" fn s_blast_seq_loc_len(var: *const BlastSeqLoc) -> i32 {
+pub unsafe extern "C-unwind" fn s_blast_seq_loc_len(var: *const BlastSeqLoc) -> i32 {
     let mut itr: *mut BlastSeqLoc = null_mut();
     let mut retval: i32 = 0;
 
@@ -776,7 +776,7 @@ pub unsafe extern "C" fn s_blast_seq_loc_len(var: *const BlastSeqLoc) -> i32 {
 /// to NULL
 /// @param list List to convert to an array of pointers [in]
 /// @param count number of elements populated in the array [out]
-pub unsafe extern "C" fn s_blast_seq_loc_list_to_array_of_pointers(
+pub unsafe extern "C-unwind" fn s_blast_seq_loc_list_to_array_of_pointers(
     list: *const BlastSeqLoc,
     count: *mut i32,
 ) -> *mut *mut BlastSeqLoc {
@@ -804,7 +804,7 @@ pub unsafe extern "C" fn s_blast_seq_loc_list_to_array_of_pointers(
 /// Reverse elements in the list
 /// @param head pointer to pointer to the head of the list. [in|out]
 /// (this is not declared static so that it can be tested in the unit tests
-pub unsafe extern "C" fn blast_seq_loc_list_reverse(head: *mut *mut BlastSeqLoc) {
+pub unsafe extern "C-unwind" fn blast_seq_loc_list_reverse(head: *mut *mut BlastSeqLoc) {
     let mut ptrs: *mut *mut BlastSeqLoc = null_mut(); /* array of pointers to BlastSeqLoc elements */
     let mut num_elems: i32 = 0;
     let mut i: i32 = 0;
@@ -828,7 +828,7 @@ pub unsafe extern "C" fn blast_seq_loc_list_reverse(head: *mut *mut BlastSeqLoc)
     sfree!(ptrs);
 }
 
-pub unsafe extern "C" fn blast_seq_loc_node_free(mut loc: *mut BlastSeqLoc) -> *mut BlastSeqLoc {
+pub unsafe extern "C-unwind" fn blast_seq_loc_node_free(mut loc: *mut BlastSeqLoc) -> *mut BlastSeqLoc {
     if loc.is_null() {
         return null_mut();
     }
@@ -837,7 +837,7 @@ pub unsafe extern "C" fn blast_seq_loc_node_free(mut loc: *mut BlastSeqLoc) -> *
     null_mut()
 }
 
-pub unsafe extern "C" fn blast_seq_loc_free(mut loc: *mut BlastSeqLoc) -> *mut BlastSeqLoc {
+pub unsafe extern "C-unwind" fn blast_seq_loc_free(mut loc: *mut BlastSeqLoc) -> *mut BlastSeqLoc {
     while !loc.is_null() {
         let next_loc: *mut BlastSeqLoc = (*loc).next;
         loc = blast_seq_loc_node_free(loc);
@@ -846,7 +846,7 @@ pub unsafe extern "C" fn blast_seq_loc_free(mut loc: *mut BlastSeqLoc) -> *mut B
     null_mut()
 }
 
-pub unsafe extern "C" fn blast_seq_loc_list_dup(mut head: *mut BlastSeqLoc) -> *mut BlastSeqLoc {
+pub unsafe extern "C-unwind" fn blast_seq_loc_list_dup(mut head: *mut BlastSeqLoc) -> *mut BlastSeqLoc {
     let mut retval: *mut BlastSeqLoc = null_mut();
     let mut retval_tail: *mut BlastSeqLoc = null_mut();
 
@@ -861,7 +861,7 @@ pub unsafe extern "C" fn blast_seq_loc_list_dup(mut head: *mut BlastSeqLoc) -> *
     retval
 }
 
-pub unsafe extern "C" fn blast_mask_loc_new(total: i32) -> *mut BlastMaskLoc {
+pub unsafe extern "C-unwind" fn blast_mask_loc_new(total: i32) -> *mut BlastMaskLoc {
     let retval: *mut BlastMaskLoc = calloc(1, size_of::<BlastMaskLoc>()).cast();
     (*retval).total_size = total;
     if total > 0 {
@@ -870,7 +870,7 @@ pub unsafe extern "C" fn blast_mask_loc_new(total: i32) -> *mut BlastMaskLoc {
     retval
 }
 
-pub unsafe extern "C" fn blast_mask_loc_dup(mask_loc: *const BlastMaskLoc) -> *mut BlastMaskLoc {
+pub unsafe extern "C-unwind" fn blast_mask_loc_dup(mask_loc: *const BlastMaskLoc) -> *mut BlastMaskLoc {
     let mut retval: *mut BlastMaskLoc = null_mut();
     let mut index: i32 = 0;
 
@@ -890,7 +890,7 @@ pub unsafe extern "C" fn blast_mask_loc_dup(mask_loc: *const BlastMaskLoc) -> *m
     retval
 }
 
-pub unsafe extern "C" fn blast_mask_loc_free(mut mask_loc: *mut BlastMaskLoc) -> *mut BlastMaskLoc {
+pub unsafe extern "C-unwind" fn blast_mask_loc_free(mut mask_loc: *mut BlastMaskLoc) -> *mut BlastMaskLoc {
     let mut index: i32;
 
     if mask_loc.is_null() {
@@ -920,7 +920,7 @@ pub unsafe extern "C" fn blast_mask_loc_free(mut mask_loc: *mut BlastMaskLoc) ->
 /// @param query_info Query information structure, containing contexts data [in]
 /// @note This function does NOT take into consideration the strands requested
 /// to be searched, which is INCONSISTENT with what the C++ API does.
-pub unsafe extern "C" fn blast_mask_loc_dna_to_protein(
+pub unsafe extern "C-unwind" fn blast_mask_loc_dna_to_protein(
     mask_loc: *mut BlastMaskLoc,
     query_info: *const BlastQueryInfo,
 ) -> i16 {
@@ -1034,7 +1034,7 @@ pub unsafe extern "C" fn blast_mask_loc_dna_to_protein(
 /// frame, recalculates all mask offsets in terms of the DNA sequence.
 /// @param mask_loc Mask locations structure [in|out]
 /// @param query_info Query information structure, containing contexts data [in]
-pub unsafe extern "C" fn blast_mask_loc_protein_to_dna(
+pub unsafe extern "C-unwind" fn blast_mask_loc_protein_to_dna(
     mask_loc: *mut BlastMaskLoc,
     query_info: *const BlastQueryInfo,
 ) -> i16 {
@@ -1127,7 +1127,7 @@ pub unsafe extern "C" fn s_seq_range_sort_by_start_position(vp1: *const c_void, 
 /// @param mask_loc The list of masks to be merged (in place) [in|out]
 /// @param link_value Largest gap size between locations for which they
 ///                   should be linked together [in]
-pub unsafe extern "C" fn blast_seq_loc_combine(mask_loc: *mut *mut BlastSeqLoc, link_value: i32) {
+pub unsafe extern "C-unwind" fn blast_seq_loc_combine(mask_loc: *mut *mut BlastSeqLoc, link_value: i32) {
     let mut ptrs: *mut *mut BlastSeqLoc = null_mut();
     let mut i: i32 = 0;
     let mut num_elems: i32 = 0;
@@ -1194,7 +1194,7 @@ pub unsafe extern "C" fn blast_seq_loc_combine(mask_loc: *mut *mut BlastSeqLoc, 
 /// @param mask_loc All mask locations [in]
 /// @param complement_mask Linked list of SSeqRange*s in the concatenated
 ///                        sequence to be indexed in the lookup table . [out]
-pub unsafe extern "C" fn blast_complement_mask_locations(
+pub unsafe extern "C-unwind" fn blast_complement_mask_locations(
     program_number: EBlastProgramType,
     query_info: *const BlastQueryInfo,
     mask_loc: *const BlastMaskLoc,
@@ -1323,7 +1323,7 @@ pub unsafe extern "C" fn blast_complement_mask_locations(
 /// @param seqloc_retval Resulting locations for filtered region. [out]
 /// @param blast_message error messages on error [out]
 /// @return zero on success
-pub unsafe extern "C" fn blast_set_up_filter(
+pub unsafe extern "C-unwind" fn blast_set_up_filter(
     program_number: EBlastProgramType,
     sequence: *mut u8,
     length: i32,
@@ -1381,7 +1381,7 @@ pub unsafe extern "C" fn blast_set_up_filter(
 /// Converts reverse strand coordinates to forward strand in place.
 /// @param masks BlastSeqLoc to be reversed [in|out]
 /// @param query_length length of query [in]
-pub unsafe extern "C" fn blast_seq_loc_reverse(mut masks: *mut BlastSeqLoc, query_length: i32) {
+pub unsafe extern "C-unwind" fn blast_seq_loc_reverse(mut masks: *mut BlastSeqLoc, query_length: i32) {
     while !masks.is_null() {
         (*(*masks).ssr).left = query_length - 1 - (*(*masks).ssr).right;
         (*(*masks).ssr).right = query_length - 1 - (*(*masks).ssr).left;
@@ -1398,7 +1398,7 @@ pub unsafe extern "C" fn blast_seq_loc_reverse(mut masks: *mut BlastSeqLoc, quer
 /// @param filter_out results of filtering operations [out]
 /// @param blast_message any error or warning messages [out]
 /// @return zero on success
-pub unsafe extern "C" fn s_get_filtering_locations_for_one_context(
+pub unsafe extern "C-unwind" fn s_get_filtering_locations_for_one_context(
     query_blk: *mut BLAST_SequenceBlk,
     query_info: *const BlastQueryInfo,
     context: i32,
@@ -1477,7 +1477,7 @@ pub unsafe extern "C" fn s_get_filtering_locations_for_one_context(
 /// @param filter_options specifies how filtering is to be done [in]
 /// @param filter_out resulting locations for filtered region. [out]
 /// @param blast_message message that needs to be sent back to user.
-pub unsafe extern "C" fn blast_set_up_get_filtering_locations(
+pub unsafe extern "C-unwind" fn blast_set_up_get_filtering_locations(
     query_blk: *mut BLAST_SequenceBlk,
     query_info: *const BlastQueryInfo,
     program_number: EBlastProgramType,
@@ -1535,7 +1535,7 @@ pub unsafe extern "C" fn blast_set_up_get_filtering_locations(
 /// @param mask_loc the BlastSeqLoc to use for masking [in]
 /// @param reverse minus strand if TRUE [in]
 /// @param offset how far along sequence is 1st residuse in buffer [in]
-pub unsafe extern "C" fn blast_mask_the_residues(
+pub unsafe extern "C-unwind" fn blast_mask_the_residues(
     buffer: *mut u8,
     length: i32,
     is_na: Boolean,
@@ -1582,7 +1582,7 @@ pub unsafe extern "C" fn blast_mask_the_residues(
 /// @param min_invalid The first ncbistdaa value that is considered invalid.
 ///            All sequence letters with numerical value >= this number
 ///            are masked [in]
-pub unsafe extern "C" fn blast_mask_unsupported_aa(seq: *mut BLAST_SequenceBlk, min_invalid: u8) {
+pub unsafe extern "C-unwind" fn blast_mask_unsupported_aa(seq: *mut BLAST_SequenceBlk, min_invalid: u8) {
     let sequence: *mut u8 = (*seq).sequence;
     let length: i32 = (*seq).length;
     let mut i: i32;
@@ -1601,7 +1601,7 @@ pub unsafe extern "C" fn blast_mask_unsupported_aa(seq: *mut BLAST_SequenceBlk, 
 /// @param query_info info on sequence to be filtered [in]
 /// @param filter_maskloc Locations to filter [in]
 /// @param program_number one of blastn,blastp,blastx,etc. [in]
-pub unsafe extern "C" fn blast_set_up_mask_query(
+pub unsafe extern "C-unwind" fn blast_set_up_mask_query(
     query_blk: *mut BLAST_SequenceBlk,
     query_info: *const BlastQueryInfo,
     filter_maskloc: *const BlastMaskLoc,

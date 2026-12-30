@@ -130,7 +130,7 @@ class Draft:
                 self.const[(md, k.group(1))] = self.const[k.group(1)] = k.group(2)
             for k in re.finditer(r'(?m)^pub static (mut )?(\w+): (.*) = ', s):
                 self.statics[(md, k.group(2))] = self.statics[k.group(2)] = (bool(k.group(1)), k.group(3))
-            for k in re.finditer(r'(?m)^pub unsafe extern "C" fn (\w+)', s):
+            for k in re.finditer(r'(?m)^pub unsafe extern "C(?:-unwind)?" fn (\w+)', s):
                 self.have.add((md, k.group(1)))
             for k in re.finditer(r'(?m)^\s*macro_rules! (\w+)', s):
                 self.macros.add(k.group(1))
@@ -1444,7 +1444,7 @@ class Draft:
         if len(out) and re.match(r'return\b(.*);$', out[-1]) and '\n' not in out[-1]:
             v = out[-1][6:-1].strip()
             out[-1] = v if v else ''
-        s = f'pub unsafe extern "C" fn {ident(name)}({", ".join(ps)}){" -> " + self.ret if self.ret else ""} {{\n' + '\n'.join(out) + '\n}\n'
+        s = f'pub unsafe extern "C-unwind" fn {ident(name)}({", ".join(ps)}){" -> " + self.ret if self.ret else ""} {{\n' + '\n'.join(out) + '\n}\n'
         inline = '#[inline]\n' if re.search(r'NCBI_INLINE|\binline\b|NCBI_FORCEINLINE', self.src[max(0, x['off'] - 120):x['off']].split('}')[-1]) else ''
         uses = set(self.uses) | {('core::ffi' if p == ('core', 'ffi') else 'crate::' + '::'.join(p), n) for p, n in self.e.uses[mod]}
         return inline + s, uses

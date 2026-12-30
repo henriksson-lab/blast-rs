@@ -209,7 +209,7 @@ fn s_query_length(loc: &CSeq_loc, scope: &CScope) -> Result<TSeqPos, CException>
         CSeq_loc::e_Int(int) => sequence::get_length_id(&int.id, Some(scope)),
         CSeq_loc::e_Whole(id) => sequence::get_length_id(id, Some(scope)),
         // programmer error, CBlastInputSource should only return Seq-locs of type interval or whole
-        _ => std::process::abort(),
+        _ => ncbi_toolkit::corelib::ncbiexpt::abort(),
     }
 }
 

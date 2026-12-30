@@ -150,7 +150,7 @@ impl CReaderServiceConnector {
                 if !net_info.0.is_null() {
                     (*net_info.0).max_try = 1;
                 }
-                let skip_servers = self.m_SkipServers.lock().unwrap().iter().map(|it| CServInfo::new(it.0)).collect();
+                let skip_servers = self.m_SkipServers.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|it| CServInfo::new(it.0)).collect();
                 let mut scan_ptr = Box::new(SServerScanInfo { m_TotalCount: 0, m_SkippedCount: 0, m_CurrentServer: null(), m_SkipServers: skip_servers });
                 let params = SSERVICE_Extra {
                     data: (&raw mut *scan_ptr).cast(),
@@ -172,7 +172,7 @@ impl CReaderServiceConnector {
                 }
             }
             if let Some(scan_info) = &info._m_ScanInfo {
-                let mut skip_servers = self.m_SkipServers.lock().unwrap();
+                let mut skip_servers = self.m_SkipServers.lock().unwrap_or_else(|e| e.into_inner());
                 if !skip_servers.is_empty() && scan_info.m_TotalCount == scan_info.m_SkippedCount {
                     // all servers are skipped, reset the list
                     skip_servers.clear();
@@ -200,7 +200,7 @@ impl CReaderServiceConnector {
     pub fn remember_if_bad(&self, conn_info: &mut SConnInfo) {
         if let Some(info) = conn_info.m_ServerInfo.take() {
             // server failed without any correct reply
-            self.m_SkipServers.lock().unwrap().push(info);
+            self.m_SkipServers.lock().unwrap_or_else(|e| e.into_inner()).push(info);
         }
     }
 

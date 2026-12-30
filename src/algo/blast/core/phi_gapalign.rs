@@ -40,7 +40,7 @@ pub const eDeleteCode: EDiagonalState = 20;
 /// @param gapOpen Gap opening cost [in]
 /// @param gapExtend Gap extension cost [in]
 /// @param alignScript Stores traceback information. [out]
-pub unsafe extern "C" fn s_align(
+pub unsafe extern "C-unwind" fn s_align(
     seq1: *mut u8,
     seq2: *mut u8,
     end1: i32,
@@ -277,7 +277,7 @@ pub unsafe extern "C" fn s_align(
 /// @param gap_extend Gap extension cost [in]
 /// @param length Length of a gap [in]
 /// @return Total cost of this gap = gap open + (gap extend)*length.
-pub unsafe extern "C" fn s_gap_cost(gap_open: i32, gap_extend: i32, length: i32) -> i32 {
+pub unsafe extern "C-unwind" fn s_gap_cost(gap_open: i32, gap_extend: i32, length: i32) -> i32 {
     if length <= 0 { 0 } else { gap_open + gap_extend * length }
 }
 
@@ -293,7 +293,7 @@ pub unsafe extern "C" fn s_gap_cost(gap_open: i32, gap_extend: i32, length: i32)
 /// @param gapExtend Gap extension penalty [in]
 /// @param alignScript Stores traceback information [in] [out]
 /// @return Alignment score.
-pub unsafe extern "C" fn s_banded_align(
+pub unsafe extern "C-unwind" fn s_banded_align(
     seq1: *mut u8,
     seq2: *mut u8,
     start1: i32,
@@ -347,7 +347,7 @@ pub unsafe extern "C" fn s_banded_align(
 /// @param start Start of pattern [out]
 /// @param end End of pattern [out]
 /// @param pattern_blk Pattern information [in]
-pub unsafe extern "C" fn s_phi_get_short_pattern(
+pub unsafe extern "C-unwind" fn s_phi_get_short_pattern(
     seq: *mut u8,
     len: i32,
     start: *mut i32,
@@ -395,7 +395,7 @@ pub unsafe extern "C" fn s_phi_get_short_pattern(
 /// @param start Start of pattern [out]
 /// @param end End of pattern [out]
 /// @param pattern_blk Pattern information [in]
-pub unsafe extern "C" fn s_phi_get_long_pattern(
+pub unsafe extern "C-unwind" fn s_phi_get_long_pattern(
     seq: *mut u8,
     len: i32,
     start: *mut i32,
@@ -474,7 +474,7 @@ pub const MAX_HITS_IN_WORD: i32 = 64;
 /// @param len Length of seq [in]
 /// @param hitArray Stores pairs of length/position for matches [out]
 /// @param pattern_blk All necessary information about pattern [in]
-pub unsafe extern "C" fn s_phi_get_extra_long_pattern(
+pub unsafe extern "C-unwind" fn s_phi_get_extra_long_pattern(
     seq: *mut u8,
     len: i32,
     hit_array: *mut i32,
@@ -567,7 +567,7 @@ pub unsafe extern "C" fn s_phi_get_extra_long_pattern(
 /// @param score_matrix Scoring matrix [in]
 /// @param pattern_blk Structure with information about pattern [in]
 /// @return Score for this alignment.
-pub unsafe extern "C" fn s_phi_blast_align_patterns(
+pub unsafe extern "C-unwind" fn s_phi_blast_align_patterns(
     mut query_seq: *mut u8,
     mut db_seq: *mut u8,
     len_query_seq: i32,
@@ -797,7 +797,7 @@ pub unsafe extern "C" fn s_phi_blast_align_patterns(
 /// @param subject_offset Start of pattern in subject [in]
 /// @param query_length Length of pattern in query [in]
 /// @param subject_length Length of pattern in subject [in]
-pub unsafe extern "C" fn s_phi_gapped_alignment(
+pub unsafe extern "C-unwind" fn s_phi_gapped_alignment(
     query_blk: *mut BLAST_SequenceBlk,
     subject_blk: *mut BLAST_SequenceBlk,
     gap_align: *mut BlastGapAlignStruct,
@@ -917,7 +917,7 @@ pub unsafe extern "C" fn s_phi_gapped_alignment(
 ///   for compatiability.  Normally true here indicates that an
 ///   overrun was detected. [out]
 /// @return Status, 0 on success, -1 on failure.
-pub unsafe extern "C" fn phi_get_gapped_score(
+pub unsafe extern "C-unwind" fn phi_get_gapped_score(
     _program_number: EBlastProgramType,
     query: *mut BLAST_SequenceBlk,
     query_info: *mut BlastQueryInfo,
@@ -1059,7 +1059,7 @@ pub unsafe extern "C" fn phi_get_gapped_score(
 /// @param s_pat_length Length of this pattern in subject. [in]
 /// @param pattern_blk Detailed pattern information. [in]
 /// @return Status, 0 on success, -1 on failure.
-pub unsafe extern "C" fn phi_gapped_alignment_with_traceback(
+pub unsafe extern "C-unwind" fn phi_gapped_alignment_with_traceback(
     query: *mut u8,
     subject: *mut u8,
     gap_align: *mut BlastGapAlignStruct,

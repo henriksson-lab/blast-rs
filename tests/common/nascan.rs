@@ -2,13 +2,13 @@
 use super::Rng;
 use blast_rs::algo::blast::core::{blast_def::*, blast_nalookup::*, blast_options::*, lookup_wrap::LookupTableWrap};
 
-pub type Scan = unsafe extern "C" fn(*const LookupTableWrap, *const BLAST_SequenceBlk, *mut BlastOffsetPair, i32, *mut i32) -> i32;
+pub type Scan = unsafe extern "C-unwind" fn(*const LookupTableWrap, *const BLAST_SequenceBlk, *mut BlastOffsetPair, i32, *mut i32) -> i32;
 
 pub struct Case { pub wrap: LookupTableWrap, pub subject: BLAST_SequenceBlk, pub bases: i32, pub longest_chain: i32, _own: (Vec<u8>, Vec<u8>) }
 
 /// `period` > 0 makes a repetitive query, which fills the overflow lists.
 pub fn case(r: &mut Rng, word: i32, lut_width: i32, query_len: usize, period: usize, bases: usize, similar: bool) -> Case {
-    type New = unsafe extern "C" fn(*mut BLAST_SequenceBlk, *mut BlastSeqLoc, *mut *mut BlastSmallNaLookupTable, *const LookupTableOptions, *const QuerySetUpOptions, i32) -> i32;
+    type New = unsafe extern "C-unwind" fn(*mut BLAST_SequenceBlk, *mut BlastSeqLoc, *mut *mut BlastSmallNaLookupTable, *const LookupTableOptions, *const QuerySetUpOptions, i32) -> i32;
     let new = crate::c_fn!(oracle_blast_nalookup__BlastSmallNaLookupTableNew: New);
     let mut q: Vec<u8> = (0..query_len).map(|_| r.below(4) as u8).collect();
     if period > 0 {

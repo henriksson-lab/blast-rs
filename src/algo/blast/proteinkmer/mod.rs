@@ -30,7 +30,7 @@ fn omp_parallel_for<T: Send>(num_threads: i32, n: i32, body: impl Fn(i32) -> Res
                 scope.spawn(move || (start..stop).map(body).collect())
             })
             .collect();
-        threads.into_iter().map(|t| t.join().unwrap()).collect()
+        threads.into_iter().map(|t| t.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
     });
     let mut retval = Vec::new();
     for part in parts {

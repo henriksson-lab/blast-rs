@@ -562,7 +562,7 @@ impl CSeqDBImpl {
     }
 
     pub fn reset_internal_chunk_bookmark(&self) {
-        let _guard = self.m_oid_lock.lock().unwrap();
+        let _guard = self.m_oid_lock.lock().unwrap_or_else(|e| e.into_inner());
         self.m().m_next_chunk_oid = 0;
     }
 
@@ -1856,14 +1856,14 @@ impl CSeqDBImpl {
             }
         }
 
-        self.m_cache_id.write().unwrap().clear();
+        self.m_cache_id.write().unwrap_or_else(|e| e.into_inner()).clear();
         self.m_next_cache_id.store(0, SeqCst);
         m.m_num_threads = num_threads;
         Ok(())
     }
 
     fn x_set_cache_id(&self, thread_id: i32) -> i32 {
-        let mut cache_id = self.m_cache_id.write().unwrap();
+        let mut cache_id = self.m_cache_id.write().unwrap_or_else(|e| e.into_inner());
         let id = self.m_next_cache_id.fetch_add(1, SeqCst);
         cache_id.insert(thread_id, id);
         if id + 1 == self.m().m_num_threads {
@@ -1876,7 +1876,7 @@ impl CSeqDBImpl {
     fn x_get_cache_id(&self) -> i32 {
         let thread_id = CThread::get_self() as i32;
         {
-            let cache_id = self.m_cache_id.read().unwrap();
+            let cache_id = self.m_cache_id.read().unwrap_or_else(|e| e.into_inner());
             if let Some(id) = cache_id.get(&thread_id) {
                 return *id;
             }

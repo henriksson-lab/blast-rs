@@ -133,11 +133,11 @@ impl CObjectOStreamXml {
 
     /// For all streams of the program
     pub fn set_default_dtd_file_prefix(def_prefix: &str) {
-        *sm_DefaultDTDFilePrefix.write().unwrap() = def_prefix.into();
+        *sm_DefaultDTDFilePrefix.write().unwrap_or_else(|e| e.into_inner()) = def_prefix.into();
     }
 
     fn get_dtd_file_prefix(&self) -> string {
-        self.m_dtd_file_prefix.clone().unwrap_or_else(|| sm_DefaultDTDFilePrefix.read().unwrap().clone())
+        self.m_dtd_file_prefix.clone().unwrap_or_else(|| sm_DefaultDTDFilePrefix.read().unwrap_or_else(|e| e.into_inner()).clone())
     }
 
     pub fn set_default_schema_namespace(&mut self, schema_ns: &str) {

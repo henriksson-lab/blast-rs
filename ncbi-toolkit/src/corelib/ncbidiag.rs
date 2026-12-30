@@ -162,7 +162,7 @@ struct CFileHandler(Mutex<std::fs::File>);
 
 impl CDiagHandler for CFileHandler {
     fn post(&self, mess: &SDiagMessage) {
-        let _ = self.0.lock().unwrap().write_all(&mess.write());
+        let _ = self.0.lock().unwrap_or_else(|e| e.into_inner()).write_all(&mess.write());
     }
 }
 
@@ -195,11 +195,11 @@ pub fn get_diag_handler() -> Arc<dyn CDiagHandler> {
     if let Some(handler) = get_thread_diag_handler() {
         return handler;
     }
-    sm_Handler.lock().unwrap().clone().unwrap_or_else(|| Arc::new(CStderrHandler))
+    sm_Handler.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_else(|| Arc::new(CStderrHandler))
 }
 
 pub fn set_diag_handler(handler: Arc<dyn CDiagHandler>) {
-    *sm_Handler.lock().unwrap() = Some(handler);
+    *sm_Handler.lock().unwrap_or_else(|e| e.into_inner()) = Some(handler);
 }
 
 /// `SetLogFile(file_name, eDiagFile_All)`: messages go to the end of this file. False if it can't be opened.
@@ -219,17 +219,17 @@ static m_Messages: Mutex<Option<Vec<SDiagMessage>>> = Mutex::new(None);
 
 /// `InitMessages`
 pub fn init_messages() {
-    *m_Messages.lock().unwrap() = Some(Vec::new());
+    *m_Messages.lock().unwrap_or_else(|e| e.into_inner()) = Some(Vec::new());
 }
 
 /// `DiscardMessages`
 pub fn discard_messages() {
-    *m_Messages.lock().unwrap() = None;
+    *m_Messages.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 /// `FlushMessages` and `DiscardMessages`
 pub fn flush_messages() {
-    let messages = m_Messages.lock().unwrap().take();
+    let messages = m_Messages.lock().unwrap_or_else(|e| e.into_inner()).take();
     let handler = get_diag_handler();
     messages.into_iter().flatten().for_each(|m| handler.post(&m));
 }
@@ -261,7 +261,7 @@ fn s_post(sev: EDiagSev, is_log: bool, err: (i32, i32), err_text: string, msg: &
 /// `CDiagBuffer::DiagHandler`
 fn s_diag_handler(mess: SDiagMessage) {
     get_diag_handler().post(&mess);
-    if let Some(messages) = &mut *m_Messages.lock().unwrap() {
+    if let Some(messages) = &mut *m_Messages.lock().unwrap_or_else(|e| e.into_inner()) {
         messages.push(mess);
     }
 }

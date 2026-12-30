@@ -136,7 +136,7 @@ impl CSeqDBAtlas {
 
     /// Maps a file, or finds it among the mapped ones, and counts one more user.
     pub fn get_memory_file(&self, file_name: &string) -> Result<*const CMemoryFile, CException> {
-        let mut map = self.m_file_mem_map.lock().unwrap();
+        let mut map = self.m_file_mem_map.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(it) = map.get_mut(file_name) {
             it.m_count += 1;
             return Ok(&it.file);
@@ -150,7 +150,7 @@ impl CSeqDBAtlas {
 
     /// Counts one user less. The file stays mapped, unless too many are open. Always null.
     pub fn return_memory_file(&self, file_name: &string) -> Result<*const CMemoryFile, CException> {
-        let mut map = self.m_file_mem_map.lock().unwrap();
+        let mut map = self.m_file_mem_map.lock().unwrap_or_else(|e| e.into_inner());
         let Some(it) = map.get_mut(file_name) else {
             NCBI_THROW!(CSeqDBException, eMemErr, [b"File not in mapped file list: ", &file_name[..]].concat());
         };
@@ -166,9 +166,9 @@ impl CSeqDBAtlas {
     /// Not in the original, where a file stays as it was at first until no database is open any more. For users of the library, who can
     /// write databases again: forgets the files that have changed since. Returns those that can't be forgotten, because they are in use.
     pub fn forget_changed_files(&self) -> Vec<string> {
-        self.m_file_size.lock().unwrap().clear();
+        self.m_file_size.lock().unwrap_or_else(|e| e.into_inner()).clear();
         let mut in_use = Vec::new();
-        self.m_file_mem_map.lock().unwrap().retain(|name, file| {
+        self.m_file_mem_map.lock().unwrap_or_else(|e| e.into_inner()).retain(|name, file| {
             let changed = file.m_version != file_version(name);
             if changed && file.m_count > 0 {
                 in_use.push(name.clone());
@@ -182,7 +182,7 @@ impl CSeqDBAtlas {
 
     /// Not in the original: the files that open databases use
     pub fn files_in_use(&self) -> Vec<string> {
-        self.m_file_mem_map.lock().unwrap().iter().filter(|(_, file)| file.m_count > 0).map(|(name, _)| name.clone()).collect()
+        self.m_file_mem_map.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(_, file)| file.m_count > 0).map(|(name, _)| name.clone()).collect()
     }
 
     pub fn does_file_exist(&self, fname: &string) -> bool {
@@ -200,7 +200,7 @@ impl CSeqDBAtlas {
     }
 
     pub fn get_file_size_l(&self, fname: &string, length: &mut TIndx) -> bool {
-        if let Some(it) = self.m_file_size.lock().unwrap().get(fname) {
+        if let Some(it) = self.m_file_size.lock().unwrap_or_else(|e| e.into_inner()).get(fname) {
             *length = it.1;
             return it.0;
         }
@@ -212,7 +212,7 @@ impl CSeqDBAtlas {
         let val = if file_length >= 0 { (true, seq_db_check_length::<i64, TIndx>(file_length).unwrap()) } else { (false, 0) };
 
         {
-            let mut map = self.m_file_size.lock().unwrap();
+            let mut map = self.m_file_size.lock().unwrap_or_else(|e| e.into_inner());
             map.insert(fname.clone(), val);
 
             if file_length >= 0 && file_length as u64 > self.m_max_file_size.load(Relaxed) {
@@ -339,7 +339,7 @@ unsafe impl Sync for CSeqDBAtlasHolder {}
 impl CSeqDBAtlasHolder {
     /// The first holder decides whether the atlas locks.
     pub fn new(use_atlas_lock: bool) -> Result<Self, CException> {
-        let mut guard = s_Holder.lock().unwrap();
+        let mut guard = s_Holder.lock().unwrap_or_else(|e| e.into_inner());
 
         if guard.0 == 0 {
             guard.1 = Box::into_raw(Box::new(CSeqDBAtlas::new(use_atlas_lock)?)) as usize;
@@ -357,7 +357,7 @@ impl CSeqDBAtlasHolder {
 
 impl Drop for CSeqDBAtlasHolder {
     fn drop(&mut self) {
-        let mut guard = s_Holder.lock().unwrap();
+        let mut guard = s_Holder.lock().unwrap_or_else(|e| e.into_inner());
         guard.0 -= 1;
 
         if guard.0 == 0 {
@@ -399,7 +399,7 @@ impl CSeqDBFileMemMap {
 
     /// Initializes the memory map object.
     pub fn init(&self, filename: &string) -> Result<(), CException> {
-        let _guard = self.m_mtx.lock().unwrap();
+        let _guard = self.m_mtx.lock().unwrap_or_else(|e| e.into_inner());
         let m_filename = unsafe { &mut *self.m_filename.get() };
         if self.m_mapped_file.get().is_null() || m_filename != filename {
             if !self.m_mapped_file.get().is_null() {
@@ -426,7 +426,7 @@ impl CSeqDBFileMemMap {
 
     /// Clears the memory map object.
     pub fn clear(&self) {
-        let _guard = self.m_mtx.lock().unwrap();
+        let _guard = self.m_mtx.lock().unwrap_or_else(|e| e.into_inner());
         if !self.m_mapped_file.get().is_null() {
             let r = self.m_atlas.return_memory_file(unsafe { &*self.m_filename.get() });
             debug_assert!(r.is_ok());

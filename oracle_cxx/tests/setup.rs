@@ -215,7 +215,7 @@ unsafe fn x_core(out: &mut String, source: &dyn IBlastQuerySource, prog: EBlastP
                     }
                 }
             }
-            subj.into_iter().for_each(|b| drop(blast_sequence_blk_free(b)));
+            subj.into_iter().for_each(|b| { blast_sequence_blk_free(b); });
             r?;
         }
     }
@@ -283,7 +283,7 @@ fn bioseq(r: &mut Rng, prot: bool, n: usize) -> CBioseq {
                 let mut s = CBioSource::default();
                 s.genome = Some(r.below(25) as i32);
                 if r.below(5) > 0 {
-                    let mut code = |x: &mut Rng| (x.below(2) == 0).then(|| *x.pick(&[1, 2, 4, 5, 11, 0]));
+                    let code = |x: &mut Rng| (x.below(2) == 0).then(|| *x.pick(&[1, 2, 4, 5, 11, 0]));
                     s.org.orgname = Some(COrgName { gcode: code(r), mgcode: code(r), pgcode: code(r), ..Default::default() });
                 }
                 CSeqdesc::e_Source(s)
@@ -437,7 +437,7 @@ fn locations() {
 fn setup_om(out: &mut String, spec: &str, bss: &CBioseq_set) -> Result<(), CException> {
     init();
     let scope = CScope::new();
-    scope.add_top_level_seq_entry(&Arc::new(CSeq_entry::e_Set(bss.clone())), CObjectManager::kPriority_Default);
+    scope.add_top_level_seq_entry(&Arc::new(CSeq_entry::e_Set(bss.clone())), CObjectManager::kPriority_Default).unwrap();
     let mut lines = spec.lines().map(|l| l.split(' ').map(|x| x.parse().unwrap()).collect::<Vec<i64>>());
     let head = lines.next().unwrap();
     let prog = head[0] as EBlastProgramType;

@@ -7,7 +7,7 @@ use crate::algo::blast::core::blast_aalookup::{BlastAaLookupTable, BlastCompress
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastSeqLoc, sfree};
 use crate::algo::blast::core::blast_encoding::BLASTAA_SIZE;
 use crate::algo::blast::core::blast_filter::blast_mask_unsupported_aa;
-use crate::algo::blast::core::blast_message::Blast_Message;
+use crate::algo::blast::core::blast_message::{Blast_Message, blast_message_write, eBlastSevError, kBlastMessageNoContext};
 use crate::algo::blast::core::blast_nalookup::{BlastMBLookupTable, BlastNaHashLookupTable, BlastNaLookupTable, BlastSmallNaLookupTable, blast_choose_na_lookup_table, blast_mb_lookup_table_destruct, blast_mb_lookup_table_new, blast_na_hash_lookup_table_destruct, blast_na_hash_lookup_table_new, blast_na_lookup_table_destruct, blast_na_lookup_table_new, blast_small_na_lookup_table_destruct, blast_small_na_lookup_table_new};
 use crate::algo::blast::core::blast_options::{ELookupTableType, LookupTableOptions, QuerySetUpOptions, eAaLookupTable, eCompressedAaLookupTable, eIndexedMBLookupTable, eMBLookupTable, eMixedMBLookupTable, eNaHashLookupTable, eNaLookupTable, ePhiLookupTable, ePhiNaLookupTable, eRPSLookupTable, eSmallNaLookupTable};
 use crate::algo::blast::core::blast_rps::BlastRPSInfo;
@@ -44,7 +44,7 @@ pub struct LookupTableWrap {
 }
 
 /// Function pointer type to check the presence of index->q_off pair
-pub type T_Lookup_Callback = Option<unsafe extern "C" fn(*const LookupTableWrap, i32, i32) -> Boolean>;
+pub type T_Lookup_Callback = Option<unsafe extern "C-unwind" fn(*const LookupTableWrap, i32, i32) -> Boolean>;
 
 /// Default size of offset arrays filled in a single ScanSubject call.
 pub const OFFSET_ARRAY_SIZE: i32 = 4096;
@@ -60,7 +60,7 @@ pub const OFFSET_ARRAY_SIZE: i32 = 4096;
 /// @param rps_info Structure containing RPS blast setup information [in]
 /// @param error_msg message with warning or errors [in|out]
 /// @param seqsrc Database sequences [in]
-pub unsafe extern "C" fn lookup_table_wrap_init(
+pub unsafe extern "C-unwind" fn lookup_table_wrap_init(
     query: *mut BLAST_SequenceBlk,
     lookup_options: *const LookupTableOptions,
     query_options: *const QuerySetUpOptions,
@@ -98,7 +98,7 @@ pub unsafe extern "C" fn lookup_table_wrap_init(
 /// @param error_msg message with warning or errors [in|out]
 /// @param seqsrc Database sequences [in]
 /// @param num_threads Number of threads to use [in]
-pub unsafe extern "C" fn lookup_table_wrap_init_mt(
+pub unsafe extern "C-unwind" fn lookup_table_wrap_init_mt(
     query: *mut BLAST_SequenceBlk,
     lookup_options: *const LookupTableOptions,
     query_options: *const QuerySetUpOptions,
@@ -145,13 +145,22 @@ pub unsafe extern "C" fn lookup_table_wrap_init_mt(
             }
         }
         eCompressedAaLookupTable => {
-            blast_compressed_aa_lookup_table_new(
+            /* C ignores the status, and crashes with the unfinished table */
+            status = blast_compressed_aa_lookup_table_new(
                 query,
                 lookup_segments,
                 (&raw mut (*lookup_wrap).lut).cast(),
                 lookup_options,
                 sbp,
-            );
+            ) as i16;
+            if status != 0 {
+                blast_message_write(
+                    error_msg,
+                    eBlastSevError,
+                    kBlastMessageNoContext,
+                    c"This scoring matrix can't be used with words of 5 letters or more".as_ptr(),
+                );
+            }
         }
         eIndexedMBLookupTable => {
             /* for indexed megablast, lookup table data is initialized
@@ -257,7 +266,7 @@ pub unsafe extern "C" fn lookup_table_wrap_init_mt(
     status
 }
 
-pub unsafe extern "C" fn lookup_table_wrap_free(mut lookup: *mut LookupTableWrap) -> *mut LookupTableWrap {
+pub unsafe extern "C-unwind" fn lookup_table_wrap_free(mut lookup: *mut LookupTableWrap) -> *mut LookupTableWrap {
     if lookup.is_null() {
         return null_mut();
     }
@@ -299,7 +308,7 @@ pub unsafe extern "C" fn lookup_table_wrap_free(mut lookup: *mut LookupTableWrap
 
 /// Determine the size of the offsets arrays to be filled by
 /// the ScanSubject function.
-pub unsafe extern "C" fn get_offset_array_size(lookup: *mut LookupTableWrap) -> i32 {
+pub unsafe extern "C-unwind" fn get_offset_array_size(lookup: *mut LookupTableWrap) -> i32 {
     let offset_array_size: i32;
 
     match (*lookup).lut_type {

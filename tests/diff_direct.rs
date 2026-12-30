@@ -88,6 +88,19 @@ fn mathematics() {
     });
 }
 #[test]
+fn word_index() {
+    both("next index of a protein word", |s, o| unsafe {
+        let mut g = Rng(12);
+        for size in 2..6 {
+            let mask = (1i32 << (5 * size)) - 1;
+            for _ in 0..2000 {
+                let word: Vec<u8> = (0..size).map(|_| (g.next() % 28) as u8).collect();
+                say!(o, "{}", k!(s, compute_table_index_incremental(size, 5, mask, word.as_ptr(), g.next() as i32 & mask)));
+            }
+        }
+    });
+}
+#[test]
 fn programs_and_ranges() {
     both("programs", |s, o| unsafe {
         for p in PROGRAMS {

@@ -44,7 +44,7 @@ fn small_na_scan_subject_8_4() {
 
 #[test]
 fn small_na_retrieve_hits() {
-    type Get = unsafe extern "C" fn(*mut BlastOffsetPair, i32, i32, i32, *mut i16) -> i32;
+    type Get = unsafe extern "C-unwind" fn(*mut BlastOffsetPair, i32, i32, i32, *mut i16) -> i32;
     let c = c_fn!(oracle_blast_nascan__s_BlastSmallNaRetrieveHits: Get);
     let mut r = Rng(12);
     for _ in 0..20_000 {

@@ -2,7 +2,8 @@
 
 use core::ffi::{c_char, c_void};
 use core::ptr::null_mut;
-use libc::{abort, calloc, free, malloc, memcpy, memset, strcasecmp, strdup, toupper};
+use ncbi_toolkit::corelib::ncbiexpt::abort;
+use libc::{calloc, free, malloc, memcpy, memset, strcasecmp, strdup, toupper};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, CODON_LENGTH, COMPRESSION_RATIO, ESubjectMaskingType, NUM_FRAMES, NUM_STRANDS, SBlastProgress, SBlastTargetTranslation, SSeqRange, ePrelimSearch, sfree};
 use crate::algo::blast::core::blast_encoding::{AMINOACID_TO_NCBISTDAA, BLASTAA_SEQ_CODE, BLASTAA_SIZE, EBlastEncoding, NCBI4NA_TO_BLASTNA, eBlastEncodingNcbi2na, eBlastEncodingNcbi4na, eBlastEncodingNucleotide};
 use crate::algo::blast::core::blast_filter::blast_mask_loc_free;
@@ -34,19 +35,19 @@ pub const MAX_FULL_TRANSLATION: i32 = 2100;
 /// @note this value is repeated in seqdbgeneral.hpp
 pub const FENCE_SENTRY: i32 = 201;
 
-pub unsafe extern "C" fn _sfree(x: *mut *mut c_void) {
+pub unsafe extern "C-unwind" fn _sfree(x: *mut *mut c_void) {
     free(*x);
     *x = core::ptr::null_mut();
 }
 
-pub unsafe extern "C" fn s_seq_range_new(start: i32, stop: i32) -> SSeqRange {
+pub unsafe extern "C-unwind" fn s_seq_range_new(start: i32, stop: i32) -> SSeqRange {
     let mut retval: SSeqRange = core::mem::zeroed();
     retval.left = start;
     retval.right = stop;
     retval
 }
 
-pub unsafe extern "C" fn s_seq_range_array_less_than_or_equal(
+pub unsafe extern "C-unwind" fn s_seq_range_array_less_than_or_equal(
     ranges: *const SSeqRange,
     num_ranges: i32,
     target: i32,
@@ -82,7 +83,7 @@ pub unsafe extern "C" fn s_seq_range_array_less_than_or_equal(
 /// Auxiliary function to free the BLAST_SequenceBlk::seq_ranges field if
 /// applicable
 /// @param seq_blk The sequence block structure to manipulate [in|out]
-pub unsafe extern "C" fn s_blast_sequence_blk_free_seq_ranges(seq_blk: *mut BLAST_SequenceBlk) {
+pub unsafe extern "C-unwind" fn s_blast_sequence_blk_free_seq_ranges(seq_blk: *mut BLAST_SequenceBlk) {
     debug_assert!(!seq_blk.is_null());
     if (*seq_blk).seq_ranges_allocated != 0 {
         sfree!((*seq_blk).seq_ranges);
@@ -98,7 +99,7 @@ pub unsafe extern "C" fn s_blast_sequence_blk_free_seq_ranges(seq_blk: *mut BLAS
 /// @param buffer_allocated Is the buffer allocated? If yes, 'sequence_start' is
 ///        the start of the sequence, otherwise it is 'sequence'. [in]
 /// @deprecated Use BlastSeqBlkNew and BlastSeqBlkSet* functions instead
-pub unsafe extern "C" fn blast_set_up_seq_blk_new(
+pub unsafe extern "C-unwind" fn blast_set_up_seq_blk_new(
     buffer: *const u8,
     length: i32,
     seq_blk: *mut *mut BLAST_SequenceBlk,
@@ -135,7 +136,7 @@ pub unsafe extern "C" fn blast_set_up_seq_blk_new(
 /// Allocates a new sequence block structure.
 /// @param retval Pointer to where the sequence block structure will be
 /// allocated [out]
-pub unsafe extern "C" fn blast_seq_blk_new(retval: *mut *mut BLAST_SequenceBlk) -> i16 {
+pub unsafe extern "C-unwind" fn blast_seq_blk_new(retval: *mut *mut BLAST_SequenceBlk) -> i16 {
     if retval.is_null() {
         return -1;
     } else {
@@ -153,7 +154,7 @@ pub unsafe extern "C" fn blast_seq_blk_new(retval: *mut *mut BLAST_SequenceBlk) 
 /// @param sequence Actual sequence buffer. The first byte must be a sentinel
 /// byte [in]
 /// @param seqlen Length of the sequence buffer above [in]
-pub unsafe extern "C" fn blast_seq_blk_set_sequence(
+pub unsafe extern "C-unwind" fn blast_seq_blk_set_sequence(
     seq_blk: *mut BLAST_SequenceBlk,
     sequence: *const u8,
     seqlen: i32,
@@ -180,7 +181,7 @@ pub unsafe extern "C" fn blast_seq_blk_set_sequence(
 /// encoding doesn't allow them).
 /// @param seq_blk The sequence block structure to modify [in/out]
 /// @param sequence Actual sequence buffer. [in]
-pub unsafe extern "C" fn blast_seq_blk_set_compressed_sequence(
+pub unsafe extern "C-unwind" fn blast_seq_blk_set_compressed_sequence(
     seq_blk: *mut BLAST_SequenceBlk,
     sequence: *const u8,
 ) -> i16 {
@@ -209,7 +210,7 @@ pub unsafe extern "C" fn blast_seq_blk_set_compressed_sequence(
 /// BLAST_SequenceBlk::seq_ranges (if applicable) and overwrite it with the
 /// seq_ranges argument. This might invalidate BLAST_SequenceBlk structures that
 /// were copied off of this one.
-pub unsafe extern "C" fn blast_seq_blk_set_seq_ranges(
+pub unsafe extern "C-unwind" fn blast_seq_blk_set_seq_ranges(
     seq_blk: *mut BLAST_SequenceBlk,
     seq_ranges: *mut SSeqRange,
     num_seq_ranges: u32,
@@ -249,7 +250,7 @@ pub unsafe extern "C" fn blast_seq_blk_set_seq_ranges(
 }
 
 /// Deallocate memory only for the sequence in the sequence block
-pub unsafe extern "C" fn blast_sequence_blk_clean(seq_blk: *mut BLAST_SequenceBlk) {
+pub unsafe extern "C-unwind" fn blast_sequence_blk_clean(seq_blk: *mut BLAST_SequenceBlk) {
     if seq_blk.is_null() {
         return;
     }
@@ -273,7 +274,7 @@ pub unsafe extern "C" fn blast_sequence_blk_clean(seq_blk: *mut BLAST_SequenceBl
     s_blast_sequence_blk_free_seq_ranges(seq_blk);
 }
 
-pub unsafe extern "C" fn blast_sequence_blk_free(
+pub unsafe extern "C-unwind" fn blast_sequence_blk_free(
     mut seq_blk: *mut BLAST_SequenceBlk,
 ) -> *mut BLAST_SequenceBlk {
     if seq_blk.is_null() {
@@ -296,7 +297,7 @@ pub unsafe extern "C" fn blast_sequence_blk_free(
 /// fields are not freed on the call to BlastSequenceBlkFree.
 /// @param copy New sequence block [out]
 /// @param src Input sequence block [in]
-pub unsafe extern "C" fn blast_sequence_blk_copy(
+pub unsafe extern "C-unwind" fn blast_sequence_blk_copy(
     copy: *mut *mut BLAST_SequenceBlk,
     src: *mut BLAST_SequenceBlk,
 ) {
@@ -319,7 +320,7 @@ pub unsafe extern "C" fn blast_sequence_blk_copy(
 /// Set number for a given program type.  Return is zero on success.
 /// @param program string name of program [in]
 /// @param number Enumerated value of program [out]
-pub unsafe extern "C" fn blast_program2_number(
+pub unsafe extern "C-unwind" fn blast_program2_number(
     program: *const c_char,
     number: *mut EBlastProgramType,
 ) -> i16 {
@@ -360,7 +361,7 @@ pub unsafe extern "C" fn blast_program2_number(
 /// Return string name for program given a number.  Return is zero on success.
 /// @param number Enumerated value of program [in]
 /// @param program string name of program (memory should be deallocated by called) [out]
-pub unsafe extern "C" fn blast_number2_program(number: EBlastProgramType, program: *mut *mut c_char) -> i16 {
+pub unsafe extern "C-unwind" fn blast_number2_program(number: EBlastProgramType, program: *mut *mut c_char) -> i16 {
     if program.is_null() {
         return 1;
     }
@@ -415,7 +416,7 @@ pub unsafe extern "C" fn blast_number2_program(number: EBlastProgramType, progra
 /// @param codon 3 values in ncbi4na code
 /// @param codes Geneic code string to use (must be in ncbistdaa encoding!)
 /// @return Amino acid in ncbistdaa
-pub unsafe extern "C" fn s_codon_to_aa(codon: *mut u8, codes: *const u8) -> u8 {
+pub unsafe extern "C-unwind" fn s_codon_to_aa(codon: *mut u8, codes: *const u8) -> u8 {
     let k_x_residue: u8 = AMINOACID_TO_NCBISTDAA[b'X' as usize];
     let mut aa: u8 = 0;
     let mut taa: u8;
@@ -497,7 +498,7 @@ pub unsafe extern "C" fn s_codon_to_aa(codon: *mut u8, codes: *const u8) -> u8 {
 /// @param genetic_code Genetic code to use for translation,
 ///                     in ncbistdaa encoding [in]
 /// @return Length of the translated protein sequence.
-pub unsafe extern "C" fn blast_get_translation(
+pub unsafe extern "C-unwind" fn blast_get_translation(
     query_seq: *const u8,
     query_seq_rev: *const u8,
     nt_length: i32,
@@ -538,7 +539,7 @@ pub unsafe extern "C" fn blast_get_translation(
 /// packs together nucleotide bases i to i+3
 /// @param seq_blk structure containing sequence data. Data is assumed
 ///          to be in blastna format [in][out]
-pub unsafe extern "C" fn blast_compress_blastna_sequence(seq_blk: *mut BLAST_SequenceBlk) -> i16 {
+pub unsafe extern "C-unwind" fn blast_compress_blastna_sequence(seq_blk: *mut BLAST_SequenceBlk) -> i16 {
     let mut i: i32;
     let mut curr_letter: i32;
     let mut max_start: i32;
@@ -590,7 +591,7 @@ pub unsafe extern "C" fn blast_compress_blastna_sequence(seq_blk: *mut BLAST_Seq
 }
 
 /// Translate a compressed nucleotide sequence without ambiguity codes.
-pub unsafe extern "C" fn blast_translate_compressed_sequence(
+pub unsafe extern "C-unwind" fn blast_translate_compressed_sequence(
     translation: *mut u8,
     length: i32,
     mut nt_seq: *const u8,
@@ -920,7 +921,7 @@ pub unsafe extern "C" fn blast_translate_compressed_sequence(
 }
 
 /// Reverse a nucleotide sequence in the ncbi4na encoding
-pub unsafe extern "C" fn get_reverse_nucl_sequence(
+pub unsafe extern "C-unwind" fn get_reverse_nucl_sequence(
     sequence: *const u8,
     length: i32,
     rev_sequence_ptr: *mut *mut u8,
@@ -961,7 +962,7 @@ pub unsafe extern "C" fn get_reverse_nucl_sequence(
 /// @param context_number Context number
 /// @return Sequence frame: -1,1 for nucleotides, -3,-2,-1,1,2,3 for
 /// translations, 0 for proteins and INT1_MAX in case of unsupported program
-pub unsafe extern "C" fn blast_context_to_frame(
+pub unsafe extern "C-unwind" fn blast_context_to_frame(
     prog_number: EBlastProgramType,
     mut context_number: u32,
 ) -> i8 {
@@ -1019,7 +1020,7 @@ pub unsafe extern "C" fn blast_context_to_frame(
 /// will be (length/COMPRESSION_RATIO + 1), caller is responsible for
 /// deallocating it [out]
 /// @return 0 in case of success, -1 in case of memory allocation failure
-pub unsafe extern "C" fn blast_pack_dna(
+pub unsafe extern "C-unwind" fn blast_pack_dna(
     buffer: *const u8,
     length: i32,
     encoding: EBlastEncoding,
@@ -1105,7 +1106,7 @@ pub unsafe extern "C" fn blast_pack_dna(
 /// [in]
 ///
 /// @return The requested length, or 0 if the nucleotide length is 0
-pub unsafe extern "C" fn blast_get_translated_protein_length(
+pub unsafe extern "C-unwind" fn blast_get_translated_protein_length(
     nucleotide_length: usize,
     context: u32,
 ) -> usize {
@@ -1120,7 +1121,7 @@ pub unsafe extern "C" fn blast_get_translated_protein_length(
 ///                  query. The mixed-frame sequence is saved here. [in] [out]
 /// @param query_info Query information structure containing offsets into the*
 ///                   concatenated sequence. [in]
-pub unsafe extern "C" fn blast_create_mixed_frame_dna_translation(
+pub unsafe extern "C-unwind" fn blast_create_mixed_frame_dna_translation(
     query_blk: *mut BLAST_SequenceBlk,
     query_info: *const BlastQueryInfo,
 ) -> i16 {
@@ -1191,7 +1192,7 @@ pub unsafe extern "C" fn blast_create_mixed_frame_dna_translation(
 /// @param genetic_code Genetic code string in ncbistdaa encoding [in]
 /// @param reverse_complement Get translation table for the reverse strand? [in]
 /// @return The translation table.
-pub unsafe extern "C" fn s_blast_get_translation_table(
+pub unsafe extern "C-unwind" fn s_blast_get_translation_table(
     genetic_code: *const u8,
     reverse_complement: Boolean,
 ) -> *mut u8 {
@@ -1273,7 +1274,7 @@ pub unsafe extern "C" fn s_blast_get_translation_table(
 /// @param frame_offsets_ptr Offsets into the translation buffer for each
 ///                          frame. [out]
 /// @param mixed_seq_ptr Pointer to buffer for the mixed frame sequence [out]
-pub unsafe extern "C" fn blast_get_all_translations(
+pub unsafe extern "C-unwind" fn blast_get_all_translations(
     nucl_seq: *const u8,
     encoding: EBlastEncoding,
     nucl_length: i32,
@@ -1413,7 +1414,7 @@ pub unsafe extern "C" fn blast_get_all_translations(
 /// @param mixed_seq_ptr Pointer to buffer with mixed frame sequence, in case
 ///                      of out-of-frame gapping; buffer filled only if argument
 ///                      not NULL. [out]
-pub unsafe extern "C" fn blast_get_partial_translation(
+pub unsafe extern "C-unwind" fn blast_get_partial_translation(
     nucl_seq: *const u8,
     nucl_length: i32,
     frame: i16,
@@ -1510,7 +1511,7 @@ pub unsafe extern "C" fn blast_get_partial_translation(
 /// @return context number: 0 or 1 for nucleotide query/subjects,
 /// a value between 0 and 5 (inclusive) for translated query/subjects, and 0 for
 /// protein query/subjects.
-pub unsafe extern "C" fn blast_frame_to_context(frame: i16, program: EBlastProgramType) -> i32 {
+pub unsafe extern "C-unwind" fn blast_frame_to_context(frame: i16, program: EBlastProgramType) -> i32 {
     if blast_query_is_translated(program) != 0 || blast_subject_is_translated(program) != 0 {
         debug_assert!(frame >= -3 && frame <= 3 && frame != 0);
         if frame > 0 {
@@ -1528,7 +1529,7 @@ pub unsafe extern "C" fn blast_frame_to_context(frame: i16, program: EBlastProgr
 }
 
 /// The following binary search routine assumes that array A is filled.
-pub unsafe extern "C" fn b_search_int4(n: i32, a: *mut i32, size: i32) -> i32 {
+pub unsafe extern "C-unwind" fn b_search_int4(n: i32, a: *mut i32, size: i32) -> i32 {
     let mut m: i32;
     let mut b: i32;
     let mut e: i32;
@@ -1548,7 +1549,7 @@ pub unsafe extern "C" fn b_search_int4(n: i32, a: *mut i32, size: i32) -> i32 {
 
 /// Free SBlastTargetTranslation
 /// @param target_t object to be freed [in]
-pub unsafe extern "C" fn blast_target_translation_free(
+pub unsafe extern "C-unwind" fn blast_target_translation_free(
     mut target_t: *mut SBlastTargetTranslation,
 ) -> *mut SBlastTargetTranslation {
     if !target_t.is_null() {
@@ -1575,7 +1576,7 @@ pub unsafe extern "C" fn blast_target_translation_free(
 /// @param program_number BLAST program [in]
 /// @param is_ooframe Out-of-frame translation if true [in]
 /// @param target Structure being set up. [out]
-pub unsafe extern "C" fn blast_target_translation_new(
+pub unsafe extern "C-unwind" fn blast_target_translation_new(
     subject_blk: *mut BLAST_SequenceBlk,
     gen_code_string: *const u8,
     program_number: EBlastProgramType,
@@ -1650,7 +1651,7 @@ pub unsafe extern "C" fn blast_target_translation_new(
 /// @return NULL if there is not enough memory otherwise an array of length
 /// BLASTAA_SIZE, where each index corresponds to an amino acid as specified in
 /// the NCBIstdaa encoding.
-pub unsafe extern "C" fn blast_get_standard_aa_probabilities() -> *mut f64 {
+pub unsafe extern "C-unwind" fn blast_get_standard_aa_probabilities() -> *mut f64 {
     let mut standard_probabilities: *mut Blast_ResFreq = null_mut();
     let mut i: u32 = 0;
     let mut retval: *mut f64 = null_mut();
@@ -1686,7 +1687,7 @@ pub unsafe extern "C" fn blast_get_standard_aa_probabilities() -> *mut f64 {
 /// @param string string to copy [in]
 /// @return newly allocated string in upper case or NULL if string is NULL or
 /// out of memory
-pub unsafe extern "C" fn blast_str_to_upper(string: *const c_char) -> *mut c_char {
+pub unsafe extern "C-unwind" fn blast_str_to_upper(string: *const c_char) -> *mut c_char {
     let mut retval: *mut c_char = null_mut(); /* the return value */
     let mut p: *mut c_char = null_mut(); /* auxiliary pointer */
 
@@ -1710,7 +1711,7 @@ pub unsafe extern "C" fn blast_str_to_upper(string: *const c_char) -> *mut c_cha
 /// Get the number of contexts for a given program. This corresponds to the
 /// number of translation frames or strands whenever applicable.
 /// @return 0 on unsupported program, non-zero otherwise
-pub unsafe extern "C" fn blast_get_number_of_contexts(p: EBlastProgramType) -> u32 {
+pub unsafe extern "C-unwind" fn blast_get_number_of_contexts(p: EBlastProgramType) -> u32 {
     if blast_query_is_translated(p) != 0 {
         return NUM_FRAMES as u32;
     } else if blast_query_is_nucleotide(p) != 0 {
@@ -1722,7 +1723,7 @@ pub unsafe extern "C" fn blast_get_number_of_contexts(p: EBlastProgramType) -> u
     }
 }
 
-pub unsafe extern "C" fn s_blast_progress_new(user_data: *mut c_void) -> *mut SBlastProgress {
+pub unsafe extern "C-unwind" fn s_blast_progress_new(user_data: *mut c_void) -> *mut SBlastProgress {
     let retval: *mut SBlastProgress = calloc(1, size_of::<SBlastProgress>()).cast();
     if retval.is_null() {
         return null_mut();
@@ -1731,7 +1732,7 @@ pub unsafe extern "C" fn s_blast_progress_new(user_data: *mut c_void) -> *mut SB
     retval
 }
 
-pub unsafe extern "C" fn s_blast_progress_free(
+pub unsafe extern "C-unwind" fn s_blast_progress_free(
     mut progress_info: *mut SBlastProgress,
 ) -> *mut SBlastProgress {
     if progress_info.is_null() {
@@ -1741,7 +1742,7 @@ pub unsafe extern "C" fn s_blast_progress_free(
     null_mut()
 }
 
-pub unsafe extern "C" fn s_blast_progress_reset(progress_info: *mut SBlastProgress) {
+pub unsafe extern "C-unwind" fn s_blast_progress_reset(progress_info: *mut SBlastProgress) {
     if progress_info.is_null() {
         return;
     }

@@ -67,7 +67,7 @@ pub const PAIR_PARALLEL: i32 = 2;
 
 pub const PAIR_NONE: i32 = 3;
 
-pub unsafe extern "C" fn s_get_chain_score(chain: *const HSPChain) -> i32 {
+pub unsafe extern "C-unwind" fn s_get_chain_score(chain: *const HSPChain) -> i32 {
     if chain.is_null() {
         return 0;
     }
@@ -81,7 +81,7 @@ pub unsafe extern "C" fn s_get_chain_score(chain: *const HSPChain) -> i32 {
 
 /// Insert a single chain into the list so that the list is sorted in decending
 /// order of chain scores.
-pub unsafe extern "C" fn s_hsp_chain_list_insert_one_old(
+pub unsafe extern "C-unwind" fn s_hsp_chain_list_insert_one_old(
     list: *mut *mut HSPChain,
     mut chain: *mut HSPChain,
     check_for_duplicates: Boolean,
@@ -141,7 +141,7 @@ pub unsafe extern "C" fn s_hsp_chain_list_insert_one_old(
     0
 }
 
-pub unsafe extern "C" fn s_test_cutoffs(
+pub unsafe extern "C-unwind" fn s_test_cutoffs(
     chain: *mut HSPChain,
     cutoff_score: i32,
     cutoff_edit_dist: i32,
@@ -187,7 +187,7 @@ pub unsafe extern "C" fn s_test_cutoffs(
 
 /// Compare the best scoring chains in the list and the new chain and leave
 /// only the best scoring chains in the list
-pub unsafe extern "C" fn s_hsp_chain_list_insert_one(
+pub unsafe extern "C-unwind" fn s_hsp_chain_list_insert_one(
     list: *mut *mut HSPChain,
     mut chain: *mut HSPChain,
     check_for_duplicates: Boolean,
@@ -258,7 +258,7 @@ pub unsafe extern "C" fn s_hsp_chain_list_insert_one(
 
 /// Insert chains into the list so that only the best scoring chains are in
 /// the list,
-pub unsafe extern "C" fn hsp_chain_list_insert(
+pub unsafe extern "C-unwind" fn hsp_chain_list_insert(
     list: *mut *mut HSPChain,
     chain: *mut *mut HSPChain,
     cutoff_score: i32,
@@ -297,7 +297,7 @@ pub unsafe extern "C" fn hsp_chain_list_insert(
 
 /// Remove from the list chains with scores lower than the best one by at least
 /// the given margin. The list must be sorted in descending order of scores.
-pub unsafe extern "C" fn hsp_chain_list_trim(list: *mut HSPChain, margin: i32) -> i32 {
+pub unsafe extern "C-unwind" fn hsp_chain_list_trim(list: *mut HSPChain, margin: i32) -> i32 {
     let mut ch: *mut HSPChain = null_mut();
     let best_score: i32;
 
@@ -319,7 +319,7 @@ pub unsafe extern "C" fn hsp_chain_list_trim(list: *mut HSPChain, margin: i32) -
 }
 
 /// Test that all pointers in the chain are set
-pub unsafe extern "C" fn s_test_chains(mut chain: *mut HSPChain) -> Boolean {
+pub unsafe extern "C-unwind" fn s_test_chains(mut chain: *mut HSPChain) -> Boolean {
     let mut hc: *mut HSPContainer;
 
     debug_assert!(!chain.is_null());
@@ -407,7 +407,7 @@ pub struct BlastHSPMapperData {
 /// Perform pre-run stage-specific initialization
 /// @param data The internal data structure [in][out]
 /// @param results The HSP results to operate on  [in]
-pub unsafe extern "C" fn s_blast_hsp_mapper_paired_init(data: *mut c_void, results: *mut c_void) -> i32 {
+pub unsafe extern "C-unwind" fn s_blast_hsp_mapper_paired_init(data: *mut c_void, results: *mut c_void) -> i32 {
     let spl_data: *mut BlastHSPMapperData = data.cast();
     let r: *mut BlastHSPResults = results.cast();
     (*spl_data).saved_chains = calloc((*r).num_queries as usize, size_of::<*mut HSPChain>()).cast();
@@ -416,7 +416,7 @@ pub unsafe extern "C" fn s_blast_hsp_mapper_paired_init(data: *mut c_void, resul
 }
 
 /// Get subject start position
-pub unsafe extern "C" fn s_find_fragment_start(chain: *mut HSPChain) -> i32 {
+pub unsafe extern "C-unwind" fn s_find_fragment_start(chain: *mut HSPChain) -> i32 {
     let frame: i16;
     let mut hc: *mut HSPContainer = null_mut();
     debug_assert!(!chain.is_null());
@@ -459,7 +459,7 @@ pub unsafe extern "C" fn s_find_fragment_start(chain: *mut HSPChain) -> i32 {
 ///
 /// return hc->hsp->subject.end - 1;
 /// }
-pub unsafe extern "C" fn s_compute_gap_score(
+pub unsafe extern "C-unwind" fn s_compute_gap_score(
     length: i32,
     open_score: i32,
     extend_score: i32,
@@ -473,7 +473,7 @@ pub unsafe extern "C" fn s_compute_gap_score(
 }
 
 /// Compute HSP alignment score from Jumper edit script
-pub unsafe extern "C" fn s_compute_alignment_score(
+pub unsafe extern "C-unwind" fn s_compute_alignment_score(
     hsp: *mut BlastHSP,
     mismatch_score: i32,
     _gap_open_score: i32,
@@ -545,7 +545,7 @@ pub unsafe extern "C" fn s_compute_alignment_score(
 
 /// Find the cost of chain HSPs overlapping on the query, as the smaller score
 /// of the overlapping region
-pub unsafe extern "C" fn s_get_overlap_cost(
+pub unsafe extern "C-unwind" fn s_get_overlap_cost(
     a: *const BlastHSP,
     b: *const BlastHSP,
     edit_penalty: i32,
@@ -606,7 +606,7 @@ pub unsafe extern "C" fn s_get_overlap_cost(
 }
 
 /// Compute chain score
-pub unsafe extern "C" fn s_compute_chain_score(
+pub unsafe extern "C-unwind" fn s_compute_chain_score(
     chain: *mut HSPChain,
     score_options: *const ScoringOptions,
     _query_len: i32,
@@ -667,7 +667,7 @@ pub unsafe extern "C" fn s_compute_chain_score(
 
 /// Trim HSP by a number of bases on query or subject, either from the start or
 /// from the end
-pub unsafe extern "C" fn s_trim_hsp(
+pub unsafe extern "C-unwind" fn s_trim_hsp(
     hsp: *mut BlastHSP,
     num: i32,
     is_query: Boolean,
@@ -972,7 +972,7 @@ pub const MAX_ADAPTER_LEN: i32 = 20;
 
 /// Find adapeter on the 5' end in a single sequence. The search will start
 /// towards the end of the last HSP (from, to)
-pub unsafe extern "C" fn s_find_adapter_in_sequence(
+pub unsafe extern "C-unwind" fn s_find_adapter_in_sequence(
     hsp_from: i32,
     hsp_to: i32,
     query: *mut u8,
@@ -1042,7 +1042,7 @@ pub unsafe extern "C" fn s_find_adapter_in_sequence(
 
 /// Set adapter position in the chain and trim alignments that span beyond
 /// adapter start position
-pub unsafe extern "C" fn s_set_adapter(
+pub unsafe extern "C-unwind" fn s_set_adapter(
     chains_ptr: *mut *mut HSPChain,
     adapter_pos: i32,
     query: *const u8,
@@ -1246,7 +1246,7 @@ pub unsafe extern "C" fn s_set_adapter(
     0
 }
 
-pub unsafe extern "C" fn s_find_adapters(
+pub unsafe extern "C-unwind" fn s_find_adapters(
     saved: *mut *mut HSPChain,
     query_blk: *const BLAST_SequenceBlk,
     query_info: *const BlastQueryInfo,
@@ -1377,7 +1377,7 @@ pub unsafe extern "C" fn s_find_adapters(
 }
 
 /// Search for polyA tail at the end of a sequence and return the start position
-pub unsafe extern "C" fn s_find_poly_a_in_sequence(sequence: *mut u8, length: i32) -> i32 {
+pub unsafe extern "C-unwind" fn s_find_poly_a_in_sequence(sequence: *mut u8, length: i32) -> i32 {
     let mut i: i32;
     let k_base_a: u8 = 0;
     let mut num_a: i32 = 0;
@@ -1420,7 +1420,7 @@ pub unsafe extern "C" fn s_find_poly_a_in_sequence(sequence: *mut u8, length: i3
 }
 
 /// Set PolyA information in HSP chains
-pub unsafe extern "C" fn s_set_poly_a_tail(
+pub unsafe extern "C-unwind" fn s_set_poly_a_tail(
     chains: *mut HSPChain,
     positive_start: i32,
     negative_start: i32,
@@ -1462,7 +1462,7 @@ pub unsafe extern "C" fn s_set_poly_a_tail(
     0
 }
 
-pub unsafe extern "C" fn s_find_poly_a_tails(
+pub unsafe extern "C-unwind" fn s_find_poly_a_tails(
     saved: *mut *mut HSPChain,
     query_blk: *const BLAST_SequenceBlk,
     query_info: *const BlastQueryInfo,
@@ -1550,7 +1550,7 @@ pub unsafe extern "C" fn s_find_poly_a_tails(
 
 /// Merge two HSPs into one. The two HSPs may only be separated by at most
 /// one gap or mismatch. Function returns NULL is the HSPs cannon be merged
-pub unsafe extern "C" fn s_merge_hs_ps(
+pub unsafe extern "C-unwind" fn s_merge_hs_ps(
     first: *const BlastHSP,
     second: *const BlastHSP,
     query: *const u8,
@@ -1842,7 +1842,7 @@ pub unsafe extern "C" fn s_merge_hs_ps(
 }
 
 /// Find paired reads mapped to different database sequences
-pub unsafe extern "C" fn s_find_rearranged_pairs(
+pub unsafe extern "C-unwind" fn s_find_rearranged_pairs(
     saved: *mut *mut HSPChain,
     query_info: *const BlastQueryInfo,
 ) -> i32 {
@@ -1919,7 +1919,7 @@ pub unsafe extern "C" fn s_compare_chains_by_score(cha: *const c_void, chb: *con
 /// Remove chains with scores below the these of the best ones considering
 /// score bonus for pairs and count the number of chains with same of better
 /// score for each chain
-pub unsafe extern "C" fn s_prune_chains(saved: *mut *mut HSPChain, num_queries: i32, pair_bonus: i32) -> i32 {
+pub unsafe extern "C-unwind" fn s_prune_chains(saved: *mut *mut HSPChain, num_queries: i32, pair_bonus: i32) -> i32 {
     let mut query_idx: i32;
     let mut array_size: i32 = 10;
     let mut array: *mut *mut HSPChain = calloc(array_size as usize, size_of::<*mut HSPChain>()).cast();
@@ -2119,7 +2119,7 @@ pub unsafe extern "C" fn s_compare_chains_by_oid(cha: *const c_void, chb: *const
 
 /// Sort chains by subject oid and position and HSPs in the chains by query and
 /// subject positions
-pub unsafe extern "C" fn s_sort_chains(
+pub unsafe extern "C-unwind" fn s_sort_chains(
     saved: *mut *mut HSPChain,
     num_queries: i32,
     comp: Option<unsafe extern "C" fn(*const c_void, *const c_void) -> i32>,
@@ -2192,7 +2192,7 @@ pub unsafe extern "C" fn s_sort_chains(
 
 /// Separate HSPs that overlap on the query to different chains (most output
 /// formats do not support query overlaps)
-pub unsafe extern "C" fn s_remove_overlaps(
+pub unsafe extern "C-unwind" fn s_remove_overlaps(
     mut chain: *mut HSPChain,
     score_opts: *const ScoringOptions,
     query_len: i32,
@@ -2251,7 +2251,7 @@ pub unsafe extern "C" fn s_remove_overlaps(
 }
 
 /// Removes chains with scores below the cutoff
-pub unsafe extern "C" fn s_filter_chains(
+pub unsafe extern "C-unwind" fn s_filter_chains(
     chains_ptr: *mut *mut HSPChain,
     cutoff_score: i32,
     cutoff_edit_distance: i32,
@@ -2285,7 +2285,7 @@ pub unsafe extern "C" fn s_filter_chains(
 }
 
 /// Populate HSP data and save final results
-pub unsafe extern "C" fn s_finalize(
+pub unsafe extern "C-unwind" fn s_finalize(
     saved: *mut *mut HSPChain,
     results: *mut BlastMappingResults,
     query_info: *const BlastQueryInfo,
@@ -2386,7 +2386,7 @@ pub unsafe extern "C" fn s_finalize(
 /// Perform post-run clean-ups
 /// @param data The buffered data structure [in]
 /// @param results The HSP results to propagate [in][out]
-pub unsafe extern "C" fn s_blast_hsp_mapper_final(data: *mut c_void, mapping_results: *mut c_void) -> i32 {
+pub unsafe extern "C-unwind" fn s_blast_hsp_mapper_final(data: *mut c_void, mapping_results: *mut c_void) -> i32 {
     let spl_data: *mut BlastHSPMapperData = data.cast();
     let params: *mut BlastHSPMapperParams = (*spl_data).params;
     let results: *mut BlastMappingResults = mapping_results.cast();
@@ -2424,7 +2424,7 @@ pub struct HSPNode {
 }
 
 /// Copy a array of HSP nodes
-pub unsafe extern "C" fn s_hsp_node_array_copy(dest: *mut HSPNode, source: *mut HSPNode, num: i32) -> i32 {
+pub unsafe extern "C-unwind" fn s_hsp_node_array_copy(dest: *mut HSPNode, source: *mut HSPNode, num: i32) -> i32 {
     let mut i: i32;
 
     if dest.is_null() || source.is_null() {
@@ -2460,7 +2460,7 @@ pub struct HSPPath {
     pub score: i32,
 }
 
-pub unsafe extern "C" fn hsp_path_free(path: *mut HSPPath) -> *mut HSPPath {
+pub unsafe extern "C-unwind" fn hsp_path_free(path: *mut HSPPath) -> *mut HSPPath {
     if !path.is_null() {
         if !(*path).start.is_null() {
             free((*path).start.cast());
@@ -2471,7 +2471,7 @@ pub unsafe extern "C" fn hsp_path_free(path: *mut HSPPath) -> *mut HSPPath {
     null_mut()
 }
 
-pub unsafe extern "C" fn hsp_path_new() -> *mut HSPPath {
+pub unsafe extern "C-unwind" fn hsp_path_new() -> *mut HSPPath {
     let retval: *mut HSPPath = calloc(1, size_of::<HSPPath>()).cast();
     if retval.is_null() {
         return null_mut();
@@ -2498,7 +2498,7 @@ pub const NUM_SIGNALS_CONSENSUS: i32 = 2;
 /// @param second HSP with larger query offset [in|out]
 /// @param query Query sequence [in]
 /// @return Status
-pub unsafe extern "C" fn s_find_splice_junctions_for_overlaps(
+pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_overlaps(
     first: *mut BlastHSP,
     second: *mut BlastHSP,
     query: *mut u8,
@@ -2809,7 +2809,7 @@ pub unsafe extern "C" fn s_find_splice_junctions_for_overlaps(
     0
 }
 
-pub unsafe extern "C" fn s_extend_alignment_cleanup(
+pub unsafe extern "C-unwind" fn s_extend_alignment_cleanup(
     subject: *mut u8,
     gap_align: *mut BlastGapAlignStruct,
     edit_script: *mut GapEditScript,
@@ -2825,7 +2825,7 @@ pub unsafe extern "C" fn s_extend_alignment_cleanup(
 }
 
 /// Extend alignment on one side of an HSP up to a given point (a splice site)
-pub unsafe extern "C" fn s_extend_alignment(
+pub unsafe extern "C-unwind" fn s_extend_alignment(
     hsp: *mut BlastHSP,
     query: *const u8,
     query_from: i32,
@@ -3073,7 +3073,7 @@ pub unsafe extern "C" fn s_extend_alignment(
 
 /// Find splcie junctions and extend HSP alignment if there are unaligned query
 /// bases in the middle of a chain.
-pub unsafe extern "C" fn s_find_splice_junctions_for_gap(
+pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_gap(
     first: *mut BlastHSP,
     second: *mut BlastHSP,
     query: *mut u8,
@@ -3501,7 +3501,7 @@ pub const NUM_SINGLE_SIGNALS: i32 = 8;
 ///
 /// return 0;
 /// }
-pub unsafe extern "C" fn s_trim_overlap(
+pub unsafe extern "C-unwind" fn s_trim_overlap(
     first: *mut BlastHSP,
     second: *mut BlastHSP,
     query: *const u8,
@@ -3539,7 +3539,7 @@ pub unsafe extern "C" fn s_trim_overlap(
 }
 
 /// Relpace an intron with a gap
-pub unsafe extern "C" fn s_intron_to_gap(
+pub unsafe extern "C-unwind" fn s_intron_to_gap(
     mut h: *mut HSPContainer,
     next: *mut HSPContainer,
     query: *const u8,
@@ -3588,7 +3588,7 @@ pub unsafe extern "C" fn s_intron_to_gap(
 
 /// Search for splice signals between two HSPs in a chain. The HSPs in the
 /// chain must be sorted by query position in asceding order.
-pub unsafe extern "C" fn s_find_splice_junctions(
+pub unsafe extern "C-unwind" fn s_find_splice_junctions(
     chains: *mut HSPChain,
     query_blk: *const BLAST_SequenceBlk,
     query_info: *const BlastQueryInfo,
@@ -3748,7 +3748,7 @@ pub unsafe extern "C" fn s_find_splice_junctions(
 
 /// Find the best scoring chain of HSPs for aligning a single RNA-Seq read to
 /// a genome on a single strand, returns all top scoring chains
-pub unsafe extern "C" fn s_find_best_path(
+pub unsafe extern "C-unwind" fn s_find_best_path(
     nodes: *mut HSPNode,
     num: i32,
     path: *mut HSPPath,
@@ -4095,7 +4095,7 @@ pub struct Pairinfo {
     pub valid_pair: Boolean,
 }
 
-pub unsafe extern "C" fn s_blast_hsp_mapper_spliced_run_clean_up(
+pub unsafe extern "C-unwind" fn s_blast_hsp_mapper_spliced_run_clean_up(
     path: *mut HSPPath,
     mut nodes: *mut HSPNode,
     mut pair_data: *mut Pairinfo,
@@ -4142,7 +4142,7 @@ pub unsafe extern "C" fn s_compare_pairs(v1: *const c_void, v2: *const c_void) -
 }
 
 /// Trim beginning of a chain alignment up to the given subject position
-pub unsafe extern "C" fn s_trim_chain_start_to_subj_pos(
+pub unsafe extern "C-unwind" fn s_trim_chain_start_to_subj_pos(
     chain: *mut HSPChain,
     subj_pos: i32,
     mismatch_score: i32,
@@ -4220,7 +4220,7 @@ pub unsafe extern "C" fn s_trim_chain_start_to_subj_pos(
 }
 
 /// Trim chain alignment end up the the given subject position
-pub unsafe extern "C" fn s_trim_chain_end_to_subj_pos(
+pub unsafe extern "C-unwind" fn s_trim_chain_end_to_subj_pos(
     chain: *mut HSPChain,
     subj_pos: i32,
     mismatch_score: i32,
@@ -4307,7 +4307,7 @@ pub unsafe extern "C" fn s_trim_chain_end_to_subj_pos(
 }
 
 /// Find optimal pairs
-pub unsafe extern "C" fn s_find_best_pairs(
+pub unsafe extern "C-unwind" fn s_find_best_pairs(
     first_list: *mut *mut HSPChain,
     second_list: *mut *mut HSPChain,
     min_score: i32,
@@ -4681,7 +4681,7 @@ pub unsafe extern "C" fn s_find_best_pairs(
 
 /// Find HSP chains that do not cover full extend of queries for a given
 /// subject
-pub unsafe extern "C" fn find_partialy_covered_queries(
+pub unsafe extern "C-unwind" fn find_partialy_covered_queries(
     data: *mut c_void,
     oid: i32,
     word_size: i32,
@@ -4753,7 +4753,7 @@ pub unsafe extern "C" fn find_partialy_covered_queries(
 /// ownership of the HSP list and sets the dereferenced pointer to NULL.
 /// @param data To store results to [in][out]
 /// @param hsp_list Pointer to the HSP list to save in the collector. [in]
-pub unsafe extern "C" fn s_blast_hsp_mapper_spliced_paired_run(
+pub unsafe extern "C-unwind" fn s_blast_hsp_mapper_spliced_paired_run(
     data: *mut c_void,
     mut hsp_list: *mut BlastHSPList,
 ) -> i32 {
@@ -4992,7 +4992,7 @@ pub unsafe extern "C" fn s_blast_hsp_mapper_spliced_paired_run(
 /// Free the writer
 /// @param writer The writer to free [in]
 /// @return NULL.
-pub unsafe extern "C" fn s_blast_hsp_mapper_free(mut writer: *mut BlastHSPWriter) -> *mut BlastHSPWriter {
+pub unsafe extern "C-unwind" fn s_blast_hsp_mapper_free(mut writer: *mut BlastHSPWriter) -> *mut BlastHSPWriter {
     let data: *mut BlastHSPMapperData = (*writer).data.cast();
     sfree!((*data).params);
     sfree!((*writer).data);
@@ -5004,7 +5004,7 @@ pub unsafe extern "C" fn s_blast_hsp_mapper_free(mut writer: *mut BlastHSPWriter
 /// @param params Pointer to the hit paramters [in]
 /// @param query_info BlastQueryInfo (not used) [in]
 /// @return writer
-pub unsafe extern "C" fn s_blast_hsp_mapper_paired_new(
+pub unsafe extern "C-unwind" fn s_blast_hsp_mapper_paired_new(
     params: *mut c_void,
     query_info: *mut BlastQueryInfo,
     query: *mut BLAST_SequenceBlk,
@@ -5032,7 +5032,7 @@ pub unsafe extern "C" fn s_blast_hsp_mapper_paired_new(
 }
 
 /// The following are exported functions to be used by APP
-pub unsafe extern "C" fn blast_hsp_mapper_params_new(
+pub unsafe extern "C-unwind" fn blast_hsp_mapper_params_new(
     hit_options: *const BlastHitSavingOptions,
     scoring_options: *const BlastScoringOptions,
 ) -> *mut BlastHSPMapperParams {
@@ -5063,7 +5063,7 @@ pub unsafe extern "C" fn blast_hsp_mapper_params_new(
 /// Deallocates the BlastHSPMapperParams structure passed in
 /// @param opts structure to deallocate [in]
 /// @return NULL
-pub unsafe extern "C" fn blast_hsp_mapper_params_free(
+pub unsafe extern "C-unwind" fn blast_hsp_mapper_params_free(
     mut opts: *mut BlastHSPMapperParams,
 ) -> *mut BlastHSPMapperParams {
     if opts.is_null() {
@@ -5076,7 +5076,7 @@ pub unsafe extern "C" fn blast_hsp_mapper_params_free(
 /// WriterInfo to create a default writer: the collecter
 /// @param params The collector parameters.
 /// @return pointer to WriterInfo
-pub unsafe extern "C" fn blast_hsp_mapper_info_new(
+pub unsafe extern "C-unwind" fn blast_hsp_mapper_info_new(
     params: *mut BlastHSPMapperParams,
 ) -> *mut BlastHSPWriterInfo {
     let writer_info: *mut BlastHSPWriterInfo = malloc(size_of::<BlastHSPWriterInfo>()).cast();

@@ -324,7 +324,7 @@ pub unsafe fn setup_query_info_omf(
                         min_length = 0;
                     }
                     eNa_strand_both | eNa_strand_unknown => s_query_info_set_context(query_info.get(), ctx_index + i, prot_length),
-                    _ => std::process::abort(),
+                    _ => ncbi_toolkit::corelib::ncbiexpt::abort(),
                 }
             }
         } else {
@@ -347,7 +347,7 @@ pub unsafe fn setup_query_info_omf(
                         s_query_info_set_context(query_info.get(), ctx_index, length);
                         s_query_info_set_context(query_info.get(), ctx_index + 1, length);
                     }
-                    _ => std::process::abort(),
+                    _ => ncbi_toolkit::corelib::ncbiexpt::abort(),
                 }
             } else {
                 // protein
@@ -379,7 +379,7 @@ fn s_compute_start_end_contexts(strand: ENa_strand, num_contexts: i32) -> (i32, 
         eNa_strand_minus => (num_contexts / 2, num_contexts),
         eNa_strand_plus => (0, num_contexts / 2),
         eNa_strand_both => (0, num_contexts),
-        _ => std::process::abort(),
+        _ => ncbi_toolkit::corelib::ncbiexpt::abort(),
     }
 }
 
@@ -429,7 +429,7 @@ unsafe fn s_add_mask(
                 seqloc_frames.release(posframe);
                 seqloc_frames.release(negframe);
             }
-            _ => std::process::abort(),
+            _ => ncbi_toolkit::corelib::ncbiexpt::abort(),
         }
     } else {
         *(*mask).seqloc_array.add(query_index as usize) = *seqloc_frames.at(0)?;
@@ -989,7 +989,7 @@ pub fn get_query_encoding(program: EBlastProgramType) -> EBlastEncoding {
             eBlastEncodingProtein
         }
         eBlastTypeBlastx | eBlastTypeTblastx | eBlastTypeRpsTblastn => eBlastEncodingNcbi4na,
-        _ => std::process::abort(), // should never happen
+        _ => ncbi_toolkit::corelib::ncbiexpt::abort(), // should never happen
     }
 }
 
@@ -999,7 +999,7 @@ pub fn get_subject_encoding(program: EBlastProgramType) -> EBlastEncoding {
         eBlastTypeBlastn | eBlastTypeMapping => eBlastEncodingNucleotide,
         eBlastTypeBlastp | eBlastTypeBlastx | eBlastTypePsiBlast | eBlastTypePhiBlastp => eBlastEncodingProtein,
         eBlastTypeTblastn | eBlastTypePsiTblastn | eBlastTypeTblastx => eBlastEncodingNcbi4na,
-        _ => std::process::abort(), // should never happen
+        _ => ncbi_toolkit::corelib::ncbiexpt::abort(), // should never happen
     }
 }
 
@@ -1037,7 +1037,7 @@ pub fn compress_ncbi2na(source: &SBlastSequence) -> Result<SBlastSequence, CExce
                 0 => 6,
                 1 => 4,
                 2 => 2,
-                _ => std::process::abort(), // should never happen
+                _ => ncbi_toolkit::corelib::ncbiexpt::abort(), // should never happen
             };
             *dst.add(ci as usize) |= (*source_ptr & k_mask) << bit_shift;
             source_ptr = source_ptr.add(1);
@@ -1109,7 +1109,7 @@ unsafe fn s_get_c_string_of_matrix_path(mut full_path: string, matrix_name: &[u8
 
 /// Returns the path (including a trailing path separator) to the location where the BLAST matrices
 /// can be found, malloc'ed; null if there is no such file. For use as `GET_MATRIX_PATH`.
-pub unsafe extern "C" fn blast_find_matrix_path(matrix_name: *const c_char, is_prot: Boolean) -> *mut c_char {
+pub unsafe extern "C-unwind" fn blast_find_matrix_path(matrix_name: *const c_char, is_prot: Boolean) -> *mut c_char {
     if matrix_name.is_null() {
         return null_mut();
     }

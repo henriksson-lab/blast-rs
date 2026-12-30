@@ -83,7 +83,7 @@ pub static trueCharPositions: [i32; PRO_TRUE_ALPHABET_SIZE as usize] = [1,3,4,5,
 /// @param posFreqs PSSM's frequency ratios, allocated with dimensions
 /// queryLength by BLASTAA_SIZE. This is owned by the caller [in|out]
 /// @return newly allocated structure or NULL if out of memory
-pub unsafe extern "C" fn kappa_pos_search_items_new(
+pub unsafe extern "C-unwind" fn kappa_pos_search_items_new(
     query_length: u32,
     matrix_name: *const c_char,
     pos_private_matrix: *mut *mut i32,
@@ -117,7 +117,7 @@ pub unsafe extern "C" fn kappa_pos_search_items_new(
 /// Deallocates the Kappa_posSearchItems structure.
 /// @param posSearchItems data structure to deallocate [in]
 /// @return NULL
-pub unsafe extern "C" fn kappa_pos_search_items_free(
+pub unsafe extern "C-unwind" fn kappa_pos_search_items_free(
     mut pos_search: *mut Kappa_posSearchItems,
 ) -> *mut Kappa_posSearchItems {
     if pos_search.is_null() {
@@ -147,7 +147,7 @@ pub unsafe extern "C" fn kappa_pos_search_items_free(
 /// @param queryLength length of the sequence above [in]
 /// @param sbp BLAST scoring block structure [in]
 /// @return newly allocated structure or NULL if out of memory
-pub unsafe extern "C" fn kappa_compact_search_items_new(
+pub unsafe extern "C-unwind" fn kappa_compact_search_items_new(
     query: *const u8,
     query_length: u32,
     sbp: *mut BlastScoreBlk,
@@ -189,7 +189,7 @@ pub unsafe extern "C" fn kappa_compact_search_items_new(
 /// Deallocates the Kappa_compactSearchItems structure.
 /// @param compactSearchItems data structure to deallocate [in]
 /// @return NULL
-pub unsafe extern "C" fn kappa_compact_search_items_free(
+pub unsafe extern "C-unwind" fn kappa_compact_search_items_free(
     mut compact_search: *mut Kappa_compactSearchItems,
 ) -> *mut Kappa_compactSearchItems {
     if compact_search.is_null() {
@@ -220,7 +220,7 @@ pub unsafe extern "C" fn kappa_compact_search_items_free(
 /// function: posfillSfp (blast_kappa.c), _PSIComputeScoreProbabilities
 /// (blast_psi_priv.c) or BlastScoreFreqCalc (blast_stat.c) or RPSFillScores
 /// (blast_stat.c)
-pub unsafe extern "C" fn fill_sfp(
+pub unsafe extern "C-unwind" fn fill_sfp(
     matrix: *mut *mut i32,
     matrix_length: i32,
     query_prob_array: *mut f64,
@@ -300,7 +300,7 @@ pub unsafe extern "C" fn fill_sfp(
 /// @param doBinarySearch perform binary search? [in]
 /// @param sbp BLAST scoring block structure, Karlin-Altschul parameters are
 /// updated [in|out]
-pub unsafe extern "C" fn impala_scale_matrix(
+pub unsafe extern "C-unwind" fn impala_scale_matrix(
     compact_search: *mut Kappa_compactSearchItems,
     pos_matrix: *mut *mut i32,
     pos_private_matrix: *mut *mut i32,
@@ -497,7 +497,7 @@ pub unsafe extern "C" fn impala_scale_matrix(
 
 /// Copied from posit2.c
 /// @return 0 on success, 1 on failure
-pub unsafe extern "C" fn kappa_impala_scaling(
+pub unsafe extern "C-unwind" fn kappa_impala_scaling(
     pos_search: *mut Kappa_posSearchItems,
     compact_search: *mut Kappa_compactSearchItems,
     scaling_factor: f64,

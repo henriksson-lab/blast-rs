@@ -143,7 +143,7 @@ pub struct BlastSeqSrc {
     pub init_error_str: *mut c_char,
 }
 
-pub unsafe extern "C" fn blast_seq_src_new(bssn_info: *const BlastSeqSrcNewInfo) -> *mut BlastSeqSrc {
+pub unsafe extern "C-unwind" fn blast_seq_src_new(bssn_info: *const BlastSeqSrcNewInfo) -> *mut BlastSeqSrc {
     let mut retval: *mut BlastSeqSrc = null_mut();
 
     if bssn_info.is_null() {
@@ -166,7 +166,7 @@ pub unsafe extern "C" fn blast_seq_src_new(bssn_info: *const BlastSeqSrcNewInfo)
     retval
 }
 
-pub unsafe extern "C" fn blast_seq_src_free(mut seq_src: *mut BlastSeqSrc) -> *mut BlastSeqSrc {
+pub unsafe extern "C-unwind" fn blast_seq_src_free(mut seq_src: *mut BlastSeqSrc) -> *mut BlastSeqSrc {
     let mut destructor_fnptr: BlastSeqSrcDestructor = None;
     let retval: *mut BlastSeqSrc;
 
@@ -192,7 +192,7 @@ pub unsafe extern "C" fn blast_seq_src_free(mut seq_src: *mut BlastSeqSrc) -> *m
     retval
 }
 
-pub unsafe extern "C" fn blast_seq_src_copy(seq_src: *const BlastSeqSrc) -> *mut BlastSeqSrc {
+pub unsafe extern "C-unwind" fn blast_seq_src_copy(seq_src: *const BlastSeqSrc) -> *mut BlastSeqSrc {
     let mut copy_fnptr: BlastSeqSrcCopier = None;
     let mut retval: *mut BlastSeqSrc = null_mut();
 
@@ -214,7 +214,7 @@ pub unsafe extern "C" fn blast_seq_src_copy(seq_src: *const BlastSeqSrc) -> *mut
     (copy_fnptr.unwrap_unchecked())(retval)
 }
 
-pub unsafe extern "C" fn blast_seq_src_get_init_error(seq_src: *const BlastSeqSrc) -> *mut c_char {
+pub unsafe extern "C-unwind" fn blast_seq_src_get_init_error(seq_src: *const BlastSeqSrc) -> *mut c_char {
     if seq_src.is_null() || (*seq_src).init_error_str.is_null() {
         return null_mut();
     }
@@ -224,7 +224,7 @@ pub unsafe extern "C" fn blast_seq_src_get_init_error(seq_src: *const BlastSeqSr
 
 /// Set the number of threads for MT mode
 /// @param nthreads the number of threads [in]
-pub unsafe extern "C" fn blast_seq_src_set_number_of_threads(seq_src: *mut BlastSeqSrc, n_threads: i32) {
+pub unsafe extern "C-unwind" fn blast_seq_src_set_number_of_threads(seq_src: *mut BlastSeqSrc, n_threads: i32) {
     if seq_src.is_null() || (*seq_src).set_number_of_threads.is_none() {
         return;
     }
@@ -233,7 +233,7 @@ pub unsafe extern "C" fn blast_seq_src_set_number_of_threads(seq_src: *mut Blast
 
 /// Get the number of sequences contained in the sequence source.
 /// @param seq_src the BLAST sequence source [in]
-pub unsafe extern "C" fn blast_seq_src_get_num_seqs(seq_src: *const BlastSeqSrc) -> i32 {
+pub unsafe extern "C-unwind" fn blast_seq_src_get_num_seqs(seq_src: *const BlastSeqSrc) -> i32 {
     debug_assert!(!seq_src.is_null());
     debug_assert!((*seq_src).get_num_seqs.is_some());
     ((*seq_src).get_num_seqs.unwrap_unchecked())((*seq_src).data_structure, null_mut())
@@ -241,7 +241,7 @@ pub unsafe extern "C" fn blast_seq_src_get_num_seqs(seq_src: *const BlastSeqSrc)
 
 /// Get the number of sequences used for calculation of expect values etc.
 /// @param seq_src the BLAST sequence source [in]
-pub unsafe extern "C" fn blast_seq_src_get_num_seqs_stats(seq_src: *const BlastSeqSrc) -> i32 {
+pub unsafe extern "C-unwind" fn blast_seq_src_get_num_seqs_stats(seq_src: *const BlastSeqSrc) -> i32 {
     debug_assert!(!seq_src.is_null());
     debug_assert!((*seq_src).get_num_seqs_stats.is_some());
     ((*seq_src).get_num_seqs_stats.unwrap_unchecked())((*seq_src).data_structure, null_mut())
@@ -249,7 +249,7 @@ pub unsafe extern "C" fn blast_seq_src_get_num_seqs_stats(seq_src: *const BlastS
 
 /// Get the length of the longest sequence in the sequence source.
 /// @param seq_src the BLAST sequence source [in]
-pub unsafe extern "C" fn blast_seq_src_get_max_seq_len(seq_src: *const BlastSeqSrc) -> i32 {
+pub unsafe extern "C-unwind" fn blast_seq_src_get_max_seq_len(seq_src: *const BlastSeqSrc) -> i32 {
     debug_assert!(!seq_src.is_null());
     debug_assert!((*seq_src).get_max_seq_len.is_some());
     ((*seq_src).get_max_seq_len.unwrap_unchecked())((*seq_src).data_structure, null_mut())
@@ -257,7 +257,7 @@ pub unsafe extern "C" fn blast_seq_src_get_max_seq_len(seq_src: *const BlastSeqS
 
 /// Get the length of the longest sequence in the sequence source.
 /// @param seq_src the BLAST sequence source [in]
-pub unsafe extern "C" fn blast_seq_src_get_min_seq_len(seq_src: *const BlastSeqSrc) -> i32 {
+pub unsafe extern "C-unwind" fn blast_seq_src_get_min_seq_len(seq_src: *const BlastSeqSrc) -> i32 {
     debug_assert!(!seq_src.is_null());
     /* TODO this function may not be available for all seq_src */
     if (*seq_src).get_min_seq_len.is_some() {
@@ -269,7 +269,7 @@ pub unsafe extern "C" fn blast_seq_src_get_min_seq_len(seq_src: *const BlastSeqS
 
 /// Get the average length of all sequences in the sequence source.
 /// @param seq_src the BLAST sequence source [in]
-pub unsafe extern "C" fn blast_seq_src_get_avg_seq_len(seq_src: *const BlastSeqSrc) -> i32 {
+pub unsafe extern "C-unwind" fn blast_seq_src_get_avg_seq_len(seq_src: *const BlastSeqSrc) -> i32 {
     debug_assert!(!seq_src.is_null());
     debug_assert!((*seq_src).get_avg_seq_len.is_some());
     ((*seq_src).get_avg_seq_len.unwrap_unchecked())((*seq_src).data_structure, null_mut())
@@ -277,7 +277,7 @@ pub unsafe extern "C" fn blast_seq_src_get_avg_seq_len(seq_src: *const BlastSeqS
 
 /// Get the total length of all sequences in the sequence source.
 /// @param seq_src the BLAST sequence source [in]
-pub unsafe extern "C" fn blast_seq_src_get_tot_len(seq_src: *const BlastSeqSrc) -> i64 {
+pub unsafe extern "C-unwind" fn blast_seq_src_get_tot_len(seq_src: *const BlastSeqSrc) -> i64 {
     debug_assert!(!seq_src.is_null());
     debug_assert!((*seq_src).get_tot_len.is_some());
     ((*seq_src).get_tot_len.unwrap_unchecked())((*seq_src).data_structure, null_mut())
@@ -285,7 +285,7 @@ pub unsafe extern "C" fn blast_seq_src_get_tot_len(seq_src: *const BlastSeqSrc) 
 
 /// Get the total length of all sequences for calculation of expect value etc.
 /// @param seq_src the BLAST sequence source [in]
-pub unsafe extern "C" fn blast_seq_src_get_tot_len_stats(seq_src: *const BlastSeqSrc) -> i64 {
+pub unsafe extern "C-unwind" fn blast_seq_src_get_tot_len_stats(seq_src: *const BlastSeqSrc) -> i64 {
     debug_assert!(!seq_src.is_null());
     debug_assert!((*seq_src).get_tot_len_stats.is_some());
     ((*seq_src).get_tot_len_stats.unwrap_unchecked())((*seq_src).data_structure, null_mut())
@@ -296,7 +296,7 @@ pub unsafe extern "C" fn blast_seq_src_get_tot_len_stats(seq_src: *const BlastSe
 /// If an alias file is present the return value should be the full name of
 /// the alias file.
 /// @param seq_src the BLAST sequence source [in]
-pub unsafe extern "C" fn blast_seq_src_get_name(seq_src: *const BlastSeqSrc) -> *const c_char {
+pub unsafe extern "C-unwind" fn blast_seq_src_get_name(seq_src: *const BlastSeqSrc) -> *const c_char {
     debug_assert!(!seq_src.is_null());
     debug_assert!((*seq_src).get_name.is_some());
     ((*seq_src).get_name.unwrap_unchecked())((*seq_src).data_structure, null_mut())
@@ -304,7 +304,7 @@ pub unsafe extern "C" fn blast_seq_src_get_name(seq_src: *const BlastSeqSrc) -> 
 
 /// Find if the Blast Sequence Source contains protein or nucleotide sequences.
 /// @param seq_src the BLAST sequence source [in]
-pub unsafe extern "C" fn blast_seq_src_get_is_prot(seq_src: *const BlastSeqSrc) -> Boolean {
+pub unsafe extern "C-unwind" fn blast_seq_src_get_is_prot(seq_src: *const BlastSeqSrc) -> Boolean {
     debug_assert!(!seq_src.is_null());
     debug_assert!((*seq_src).get_is_prot.is_some());
     ((*seq_src).get_is_prot.unwrap_unchecked())((*seq_src).data_structure, null_mut())
@@ -312,7 +312,7 @@ pub unsafe extern "C" fn blast_seq_src_get_is_prot(seq_src: *const BlastSeqSrc) 
 
 /// Find if the Blast Sequence Source supports partial fetching
 /// @param seq_src the BLAST sequence source [in]
-pub unsafe extern "C" fn blast_seq_src_get_supports_partial_fetching(seq_src: *const BlastSeqSrc) -> Boolean {
+pub unsafe extern "C-unwind" fn blast_seq_src_get_supports_partial_fetching(seq_src: *const BlastSeqSrc) -> Boolean {
     debug_assert!(!seq_src.is_null());
     if (*seq_src).get_supports_partial_fetching.is_some() {
         return ((*seq_src).get_supports_partial_fetching.unwrap_unchecked())(
@@ -324,7 +324,7 @@ pub unsafe extern "C" fn blast_seq_src_get_supports_partial_fetching(seq_src: *c
 }
 
 /// Setting the ranges for partial fetching
-pub unsafe extern "C" fn blast_seq_src_set_seq_ranges(
+pub unsafe extern "C-unwind" fn blast_seq_src_set_seq_ranges(
     seq_src: *const BlastSeqSrc,
     arg: *mut BlastSeqSrcSetRangesArg,
 ) {
@@ -339,7 +339,7 @@ pub unsafe extern "C" fn blast_seq_src_set_seq_ranges(
 /// @param getseq_arg arguments to aid retrieval of sequence data from the
 /// BlastSeqSrc [in|out]
 /// @return one of the BLAST_SEQSRC_* defined in blast_seqsrc.h
-pub unsafe extern "C" fn blast_seq_src_get_sequence(
+pub unsafe extern "C-unwind" fn blast_seq_src_get_sequence(
     seq_src: *const BlastSeqSrc,
     getseq_arg: *mut BlastSeqSrcGetSeqArg,
 ) -> i16 {
@@ -352,7 +352,7 @@ pub unsafe extern "C" fn blast_seq_src_get_sequence(
 /// Retrieve sequence length (number of residues/bases)
 /// @param seq_src the BLAST sequence source [in]
 /// @param oid ordinal id of the sequence desired (should be Uint4) [in]
-pub unsafe extern "C" fn blast_seq_src_get_seq_len(seq_src: *const BlastSeqSrc, oid: *mut c_void) -> i32 {
+pub unsafe extern "C-unwind" fn blast_seq_src_get_seq_len(seq_src: *const BlastSeqSrc, oid: *mut c_void) -> i32 {
     debug_assert!(!seq_src.is_null());
     debug_assert!((*seq_src).get_seq_len.is_some());
     ((*seq_src).get_seq_len.unwrap_unchecked())((*seq_src).data_structure, oid)
@@ -361,7 +361,7 @@ pub unsafe extern "C" fn blast_seq_src_get_seq_len(seq_src: *const BlastSeqSrc, 
 /// Deallocate individual sequence.
 /// @param seq_src the BLAST sequence source [in]
 /// @param getseq_arg contains sequence to deallocate [in|out]
-pub unsafe extern "C" fn blast_seq_src_release_sequence(
+pub unsafe extern "C-unwind" fn blast_seq_src_release_sequence(
     seq_src: *const BlastSeqSrc,
     getseq_arg: *mut BlastSeqSrcGetSeqArg,
 ) {
@@ -372,13 +372,13 @@ pub unsafe extern "C" fn blast_seq_src_release_sequence(
 }
 
 /// BlastSeqSrcIterator API
-pub unsafe extern "C" fn blast_seq_src_iterator_new() -> *mut BlastSeqSrcIterator {
+pub unsafe extern "C-unwind" fn blast_seq_src_iterator_new() -> *mut BlastSeqSrcIterator {
     blast_seq_src_iterator_new_ex(0)
 }
 
 pub const kBlastSeqSrcDefaultChunkSize: u32 = 1024;
 
-pub unsafe extern "C" fn blast_seq_src_iterator_new_ex(mut chunk_sz: u32) -> *mut BlastSeqSrcIterator {
+pub unsafe extern "C-unwind" fn blast_seq_src_iterator_new_ex(mut chunk_sz: u32) -> *mut BlastSeqSrcIterator {
     let mut itr: *mut BlastSeqSrcIterator = null_mut();
 
     if chunk_sz == 0 {
@@ -403,7 +403,7 @@ pub unsafe extern "C" fn blast_seq_src_iterator_new_ex(mut chunk_sz: u32) -> *mu
     itr
 }
 
-pub unsafe extern "C" fn blast_seq_src_iterator_free(
+pub unsafe extern "C-unwind" fn blast_seq_src_iterator_free(
     mut itr: *mut BlastSeqSrcIterator,
 ) -> *mut BlastSeqSrcIterator {
     if itr.is_null() {
@@ -421,7 +421,7 @@ pub unsafe extern "C" fn blast_seq_src_iterator_free(
 /// @param itr the BlastSeqSrcIterator to increment.
 /// @param seq_src the underlying BlastSeqSrc
 /// @return one of the BLAST_SEQSRC_* defined in blast_seqsrc.h
-pub unsafe extern "C" fn blast_seq_src_iterator_next(
+pub unsafe extern "C-unwind" fn blast_seq_src_iterator_next(
     seq_src: *const BlastSeqSrc,
     itr: *mut BlastSeqSrcIterator,
 ) -> i32 {
@@ -435,14 +435,14 @@ pub unsafe extern "C" fn blast_seq_src_iterator_next(
 /// Reset the internal "bookmark" of the last chunk for iteration provided by
 /// this object.
 /// @param seq_src the BLAST sequence source [in]
-pub unsafe extern "C" fn blast_seq_src_reset_chunk_iterator(seq_src: *mut BlastSeqSrc) {
+pub unsafe extern "C-unwind" fn blast_seq_src_reset_chunk_iterator(seq_src: *mut BlastSeqSrc) {
     debug_assert!(!seq_src.is_null());
     debug_assert!((*seq_src).reset_chunk_iterator.is_some());
     ((*seq_src).reset_chunk_iterator.unwrap_unchecked())((*seq_src).data_structure);
 }
 
 /// new setrangearg
-pub unsafe extern "C" fn blast_seq_src_set_ranges_arg_new(num_ranges: i32) -> *mut BlastSeqSrcSetRangesArg {
+pub unsafe extern "C-unwind" fn blast_seq_src_set_ranges_arg_new(num_ranges: i32) -> *mut BlastSeqSrcSetRangesArg {
     let retv: *mut BlastSeqSrcSetRangesArg = malloc(size_of::<BlastSeqSrcSetRangesArg>()).cast();
     (*retv).capacity = num_ranges;
     (*retv).num_ranges = 0;
@@ -451,7 +451,7 @@ pub unsafe extern "C" fn blast_seq_src_set_ranges_arg_new(num_ranges: i32) -> *m
 }
 
 /// free setrangearg
-pub unsafe extern "C" fn blast_seq_src_set_ranges_arg_free(
+pub unsafe extern "C-unwind" fn blast_seq_src_set_ranges_arg_free(
     mut arg: *mut BlastSeqSrcSetRangesArg,
 ) -> *mut BlastSeqSrcSetRangesArg {
     if !arg.is_null() {
@@ -465,7 +465,7 @@ pub unsafe extern "C" fn blast_seq_src_set_ranges_arg_free(
 
 /// add new range
 /// @return 0 in case of success, otherwise 1
-pub unsafe extern "C" fn blast_seq_src_set_ranges_arg_add_range(
+pub unsafe extern "C-unwind" fn blast_seq_src_set_ranges_arg_add_range(
     arg: *mut BlastSeqSrcSetRangesArg,
     mut begin: i32,
     mut end: i32,
@@ -494,7 +494,7 @@ pub unsafe extern "C" fn begin_compare_hs_ps(x: *const c_void, y: *const c_void)
 }
 
 /// build BlastSeqSrcSetRangesArg from range list
-pub unsafe extern "C" fn blast_seq_src_set_ranges_arg_build(arg: *mut BlastSeqSrcSetRangesArg) {
+pub unsafe extern "C-unwind" fn blast_seq_src_set_ranges_arg_build(arg: *mut BlastSeqSrcSetRangesArg) {
     let mut i: i32;
     let mut j: i32;
     debug_assert!(!arg.is_null());
@@ -534,7 +534,7 @@ macro_rules! DEFINE_BLAST_SEQ_SRC_MEMBER_FUNCTIONS {
 
 macro_rules! DEFINE_BLAST_SEQ_SRC_ACCESSOR {
     ($member_type:ty, $member:ident, $get:ident) => {
-        pub unsafe extern "C" fn $get(var: *const BlastSeqSrc) -> $member_type {
+        pub unsafe extern "C-unwind" fn $get(var: *const BlastSeqSrc) -> $member_type {
             if !var.is_null() {
                 return (*var).$member;
             } else {
@@ -546,7 +546,7 @@ macro_rules! DEFINE_BLAST_SEQ_SRC_ACCESSOR {
 
 macro_rules! DEFINE_BLAST_SEQ_SRC_MUTATOR {
     ($member_type:ty, $member:ident, $set:ident) => {
-        pub unsafe extern "C" fn $set(var: *mut BlastSeqSrc, arg: $member_type) {
+        pub unsafe extern "C-unwind" fn $set(var: *mut BlastSeqSrc, arg: $member_type) {
             if !var.is_null() {
                 (*var).$member = arg;
             }

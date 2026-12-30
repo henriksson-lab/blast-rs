@@ -770,7 +770,7 @@ pub struct COutputStrStream(pub Arc<std::sync::Mutex<string>>);
 
 impl std::io::Write for COutputStrStream {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(buf);
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).extend_from_slice(buf);
         Ok(buf.len())
     }
     fn flush(&mut self) -> std::io::Result<()> {

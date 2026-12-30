@@ -380,7 +380,7 @@ impl CBlastOptionsFactory {
             eMapper => CMagicBlastOptionsHandle::new(locality)?.into_handle(),
             eKBlastp => CBlastpKmerOptionsHandle::new(locality)?.into_handle(),
             eBlastNotSet => NCBI_THROW!(CBlastException, eInvalidArgument, "eBlastNotSet may not be used as argument"),
-            _ => std::process::abort(), // should never happen
+            _ => ncbi_toolkit::corelib::ncbiexpt::abort(), // should never happen
         })
     }
 
@@ -529,7 +529,7 @@ impl CBlastOptionsFactory {
                 retval
             }
             b"kblastp" => Self::create(eKBlastp, locality)?,
-            _ => std::process::abort(), // should never get here
+            _ => ncbi_toolkit::corelib::ncbiexpt::abort(), // should never get here
         })
     }
 }

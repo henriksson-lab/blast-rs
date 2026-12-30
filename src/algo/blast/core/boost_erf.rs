@@ -43,7 +43,7 @@ pub const FALSE: Boolean = 0;
 
 pub const TRUE: Boolean = 1;
 
-pub unsafe extern "C" fn erf_impl(z: f64, mut invert: i32) -> f64 {
+pub unsafe extern "C-unwind" fn erf_impl(z: f64, mut invert: i32) -> f64 {
     if z < 0.0 {
         if invert == 0 {
             return -erf_impl(-z, invert);
@@ -239,11 +239,11 @@ pub unsafe extern "C" fn erf_impl(z: f64, mut invert: i32) -> f64 {
 }
 
 /// Error function
-pub unsafe extern "C" fn erf(z: f64) -> f64 {
+pub unsafe extern "C-unwind" fn erf(z: f64) -> f64 {
     erf_impl(z, FALSE as i32)
 }
 
 /// Complementary error function
-pub unsafe extern "C" fn erf_c(z: f64) -> f64 {
+pub unsafe extern "C-unwind" fn erf_c(z: f64) -> f64 {
     erf_impl(z, TRUE as i32)
 }
