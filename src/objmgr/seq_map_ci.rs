@@ -292,6 +292,12 @@ impl CSeqMap_CI {
         self.x_get_segment_info().m_SeqMap.x_get_ref_seqid(self.x_get_segment())
     }
 
+    /// `x_GetSeqMap().x_GetChunkToLoad(x_GetSegment())`
+    pub(super) fn x_get_chunk_to_load(&self) -> Option<Arc<CChunk>> {
+        let info = self.x_get_segment_info();
+        info.m_SeqMap.x_get_chunk_to_load(info.x_get_segment())
+    }
+
     pub(super) fn x_get_resolve_count(&self) -> usize {
         self.m_Selector.m_MaxResolveCount
     }

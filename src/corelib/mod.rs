@@ -1,5 +1,6 @@
 //! The parts of the NCBI C++ toolkit's `corelib` that BLAST calls.
 pub mod ncbi_bswap;
+pub mod ncbi_config;
 pub mod ncbi_param;
 pub mod ncbiapp;
 pub mod ncbireg;
@@ -17,6 +18,7 @@ pub mod ncbistr_utf8;
 mod ncbistr_wrap;
 pub mod ncbithr;
 pub mod ncbitime;
+pub mod request_ctx;
 pub mod ncbiutil;
 
 /// `std::string`: bytes, not UTF-8. File names and deflines can hold anything.

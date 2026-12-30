@@ -43,3 +43,19 @@ impl CSeqVectorException {
     pub const eDataError: i32 = 1;
     pub const eOutOfRange: i32 = 2;
 }
+
+/// Data loader exceptions, used by GenBank loader.
+pub struct CLoaderException;
+impl CLoaderException {
+    pub const eNotImplemented: i32 = 0;
+    pub const eNoData: i32 = 1;
+    pub const ePrivateData: i32 = 2;
+    pub const eConnectionFailed: i32 = 3;
+    pub const eCompressionError: i32 = 4;
+    pub const eLoaderFailed: i32 = 5;
+    pub const eNoConnection: i32 = 6;
+    pub const eOtherError: i32 = 7;
+    pub const eRepeatAgain: i32 = 8;
+    pub const eBadConfig: i32 = 9;
+    pub const eNotFound: i32 = 10;
+}

@@ -1,6 +1,6 @@
 //! objtools/align_format/align_format_util: scores, ids, links, sorting and text for reports.
 //!
-//! Left out: databases at NCBI (an error says so); the link-out database, which no program opens, with its links; links
+//! Left out: the link-out database, which no program opens, with its links; links
 //! that only templates of web pages use (`GetCustomLinksList`, `GetSeqLinksList`, `GetFASTALinkURL`,
 //! `GetAlignedRegionsURL`) or only IgBLAST (`GetFullIDLink`); all that takes a CGI request; filters (`FilterSeqalignBy...`,
 //! `LimitSeqalignByHsps`, `ExtractQuerySeqAlign`, `ExtractSeqAlignForSeqList`) and other functions that the programs
@@ -15,6 +15,7 @@ use crate::corelib::ncbiobj::deref;
 use crate::corelib::ncbireg::CNcbiRegistry;
 use crate::corelib::ncbistr::{NStr, isspace};
 use crate::corelib::ncbistre::CNcbiOstream;
+use crate::corelib::ncbitime::{CTime, kDefaultFormatTime};
 use crate::corelib::ncbiutil::{find_best_choice, std_list_sort};
 use crate::corelib::string;
 use crate::html::htmlhelper::html_encode;
@@ -27,6 +28,7 @@ use crate::objtools::alnmgr::alnmap::*;
 use crate::objtools::blast::seqdb_reader::r#impl::seqdbvol::extract_blast_defline;
 use crate::objtools::blast::seqdb_reader::seqdb::*;
 use crate::objtools::blast::seqdb_reader::seqdbcommon::*;
+use crate::objtools::blast::services::blast_services::CBlastServices;
 use crate::serial::CInvalidChoiceSelection;
 use crate::util::math::matrix::CNcbiMatrix;
 use crate::util::range::CRange;
@@ -38,7 +40,7 @@ use std::cell::RefCell;
 use std::ffi::{CStr, OsStr};
 use std::os::unix::ffi::OsStrExt;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 /// This class contains misc functions for displaying BLAST results.
 pub struct CAlignFormatUtil;
@@ -625,7 +627,7 @@ impl CAlignFormatUtil {
     /// Returns description for the blast databases
     pub fn get_blast_db_info(blastdb_names: &string, is_protein: bool, dbfilt_algorithm: i32, is_remote: bool) -> Result<Vec<SDbInfo>, CException> {
         if is_remote {
-            NCBI_THROW!(CSeqDBException, eFileErr, "Information about databases at NCBI is not available in this version");
+            return s_get_remote_blast_db_info(blastdb_names, is_protein, dbfilt_algorithm);
         }
         let mut dbs = Vec::new();
         unsafe { seq_db_split_quoted_temp(blastdb_names, &mut dbs, true) };
@@ -1955,6 +1957,33 @@ fn s_get_aln_scores(aln: &CSeq_align, use_this_gi: &mut Vec<TGi>) -> Result<SAln
 }
 
 /// Fills one of the database information structures
+/// `GetBlastDbInfo` for databases at NCBI
+fn s_get_remote_blast_db_info(blastdb_names: &string, is_protein: bool, dbfilt_algorithm: i32) -> Result<Vec<SDbInfo>, CException> {
+    static rmt_blast_services: Mutex<CBlastServices> = Mutex::new(CBlastServices::new());
+    let mut found_all = false;
+    let mut missing_names = vec![];
+    let all_db_info = rmt_blast_services.lock().unwrap_or_else(|e| e.into_inner()).get_database_info(blastdb_names, is_protein, &mut found_all, Some(&mut missing_names))?;
+    if !missing_names.is_empty() {
+        NCBI_THROW!(CSeqDBException, eFileErr, STR!("'", missing_names.concat(), "' not found on NCBI servers.\n"));
+    }
+    let mut retval = Vec::with_capacity(all_db_info.len());
+    for dbinfo in all_db_info {
+        let mut info = SDbInfo { is_protein, name: dbinfo.database.name, definition: dbinfo.description, ..Default::default() };
+        if info.definition.is_empty() {
+            info.definition = info.name.clone();
+        }
+        info.date = CTime::from_string(&dbinfo.last_updated, kDefaultFormatTime)?.as_string(b"b d, Y H:m P")?;
+        info.total_length = dbinfo.total_length;
+        info.number_seqs = dbinfo.num_sequences as i32;
+        if info.total_length < 0 {
+            let kDbName = NStr::truncate_spaces(&info.name).to_vec();
+            s_fill_db_info_locally(&kDbName, &mut info, dbfilt_algorithm)?;
+        }
+        retval.push(info);
+    }
+    Ok(retval)
+}
+
 fn s_fill_db_info_locally(dbname: &string, info: &mut SDbInfo, dbfilt_algorithm: i32) -> Result<(), CException> {
     let seqdb = CSeqDB::new(dbname, if info.is_protein { ESeqType::eProtein } else { ESeqType::eNucleotide }, None, None)?;
     info.name = seqdb.get_db_name_list().clone();

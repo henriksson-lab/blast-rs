@@ -1,5 +1,6 @@
 //! app/blast/deltablast_app: DELTA-BLAST command line application
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
+use crate::NCBI_THROW;
 use crate::serial::CUnassignedMember;
 use crate::algo::blast::api::blast_aux::{CBlastAppDiagHandler, CPSIDiagnosticsRequest};
 use crate::algo::blast::api::blast_options_handle::CBlastOptionsHandle;
@@ -80,6 +81,26 @@ fn s_add_seq_title_to_pssm(pssm: &mut CPssmWithParameters, query_batch: &CBlastQ
     Ok(())
 }
 
+/// Add sequence data to pssm query
+fn s_add_seq_data_to_pssm(pssm: &mut CPssmWithParameters, query_batch: &CBlastQueryVector, scope: &CScope) -> Result<(), CException> {
+    let query_id = deref(query_batch.get_blast_search_query(0).get_query_id())?;
+    let CSeq_entry::e_Seq(seq) = deref(pssm.pssm.query.as_mut())? else { return deref(None) };
+
+    // first make sure that query id and pssm query id are the same
+    if !deref(seq.get_first_id())?.r#match(query_id) {
+        NCBI_THROW!(CException, eInvalid, "Query and PSSM sequence ids do not match");
+    }
+
+    let bhandle = deref(scope.get_bioseq_handle(query_id)?)?;
+    let scope_bioseq = bhandle.get_complete_bioseq();
+
+    // set sequence data only if query bioseq has them and pssm does not
+    if scope_bioseq.inst.seq_data.is_some() && seq.inst.seq_data.is_none() {
+        seq.inst.seq_data = scope_bioseq.inst.seq_data.clone();
+    }
+    Ok(())
+}
+
 impl CDeltaBlastApp {
     fn new() -> Result<Self, CException> {
         let mut app = CDeltaBlastApp {
@@ -99,7 +120,10 @@ impl CDeltaBlastApp {
         self.m_CmdLineArgs.as_mut().expect("Init was called")
     }
 
-    fn save_pssm_to_file(&mut self, pssm: &CPssmWithParameters) -> Result<(), CException> {
+    fn save_pssm_to_file(&mut self, pssm: Option<&CPssmWithParameters>) -> Result<(), CException> {
+        let Some(pssm) = pssm else {
+            return Ok(());
+        };
         if self.x_args().save_checkpoint() {
             let mut os = CObjectOStreamAsn::new(eFNP_Default);
             os.write(pssm)?;
@@ -215,13 +239,13 @@ impl CDeltaBlastApp {
 
                 let results: CSearchResultSet;
                 let mut domain_results: Option<Rc<CSearchResultSet>> = None;
-                let mut pssm: CPssmWithParameters;
+                let mut pssm: Option<CPssmWithParameters>;
 
                 if self.x_args().execute_remotely() {
-                    // the title and the sequence data for the PSSM of a remote search are added after this in the original
-                    // (s_AddSeqDataToPssm)
-                    let _: CSearchResultSet = initialize_remote_blast()?;
-                    unreachable!();
+                    let client_id = self.x_args().get_client_id().clone();
+                    let mut rmt_blast = initialize_remote_blast(Some(&*queries), &db_args.borrow(), &opts_hndl, &client_id, None)?;
+                    results = rmt_blast.get_result_set()?;
+                    pssm = rmt_blast.get_pssm()?.cloned();
                 } else {
                     let delta_opts = opts_hndl.dynamic_cast::<CDeltaBlastOptionsHandle>().map(|_| Arc::new(CDeltaBlastOptionsHandle::from_options(opts_hndl.set_options().clone())));
                     let mut deltablast = CDeltaBlast::new(queries.clone(), db_adapter.clone(), domain_db_adapter.clone(), delta_opts, None)?;
@@ -230,17 +254,23 @@ impl CDeltaBlastApp {
                     if let Some(r) = deltablast.get_domain_results() {
                         domain_results = Some(r.clone());
                     }
-                    pssm = deltablast.get_pssm(0)?.clone();
+                    pssm = Some(deltablast.get_pssm(0)?.clone());
                 }
 
                 // deltablast computed pssm does not have query title, so it must be added if pssm is requested
                 if self.x_args().save_checkpoint() || fmt_args.get_formatted_output_choice() == eArchiveFormat {
-                    s_add_seq_title_to_pssm(&mut pssm, &query_batch, &scope)?;
+                    s_add_seq_title_to_pssm(deref(pssm.as_mut())?, &query_batch, &scope)?;
+                }
+
+                // remote blast remves sequence data from pssm for known ids the data must be added if pssm is requested
+                // after remote search
+                if self.x_args().execute_remotely() && (self.x_args().save_checkpoint() || self.x_args().save_ascii_pssm()) {
+                    s_add_seq_data_to_pssm(deref(pssm.as_mut())?, &query_batch, &scope)?;
                 }
 
                 // only one iteration
                 if self.x_args().get_number_of_psi_blast_iterations() == 1 {
-                    self.save_pssm_to_file(&pssm)?;
+                    self.save_pssm_to_file(pssm.as_ref())?;
 
                     if fmt_args.archive_format_requested(args)? {
                         formatter.write_archive(&*queries, &opts_hndl, &results, 0, &self.m_bah.get_messages())?;
@@ -260,15 +290,15 @@ impl CDeltaBlastApp {
                     }
 
                     if self.x_args().get_save_last_pssm() {
-                        let query_bioseq = s_get_pssm_query(&pssm)?;
+                        let query_bioseq = s_get_pssm_query(deref(pssm.as_ref())?)?;
                         let res = results.at(0);
                         let psi_opts = deref(opts_hndl.dynamic_cast::<CPSIBlastOptionsHandle>())?;
                         let pssm = self.compute_pssm_for_next_psi_blast_iteration(query_bioseq, deref(res.get_seq_align())?, psi_opts, &scope, res.get_ancillary_data().cloned())?;
-                        self.save_pssm_to_file(&pssm)?;
+                        self.save_pssm_to_file(Some(&pssm))?;
                     }
                 } else {
                     // print domain search results if requested; query_batch_size == 1 if number of iterations > 1
-                    self.save_pssm_to_file(&pssm)?;
+                    self.save_pssm_to_file(pssm.as_ref())?;
 
                     if show_domain_hits {
                         for result in deref(domain_results.as_deref())?.iter() {
@@ -277,7 +307,7 @@ impl CDeltaBlastApp {
                     }
 
                     // use pssm variable here, because it will contains query for both remote and local databases
-                    let query_bioseq = s_get_pssm_query(&pssm)?;
+                    let query_bioseq = s_get_pssm_query(deref(pssm.as_ref())?)?;
 
                     let retval = self.do_psi_blast_iterations(&opts_hndl, &query_batch, &query_bioseq, results, &db_adapter, &scope, &mut formatter)?;
 
@@ -356,7 +386,7 @@ impl CDeltaBlastApp {
             }
             let psiblast = deref(psiblast.as_mut())?;
 
-            self.save_pssm_to_file(deref(psiblast.get_pssm())?)?;
+            self.save_pssm_to_file(psiblast.get_pssm())?;
 
             psiblast.set_number_of_threads(num_threads);
             results = psiblast.run()?;
@@ -386,7 +416,7 @@ impl CDeltaBlastApp {
         if self.x_args().get_save_last_pssm() {
             // the ancillary data are those of the first search, as in the original
             let pssm = self.compute_pssm_for_next_psi_blast_iteration(query_bioseq.clone(), aln, psi_opts, scope, results_1st_query.get_ancillary_data().cloned())?;
-            self.save_pssm_to_file(&pssm)?;
+            self.save_pssm_to_file(Some(&pssm))?;
         }
 
         Ok(converged)

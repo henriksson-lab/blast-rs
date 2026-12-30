@@ -17,7 +17,7 @@ def one(b,args,d):
     os.mkdir(d)
     for f in os.listdir(D): os.link(D+f,d+'/'+f)
     old=set(os.listdir(d)); t=time.time()
-    try: r=subprocess.run([b]+args,cwd=d,env={'PATH':'/usr/bin:/bin','HOME':d},capture_output=True,stdin=open(D+'small.fa'),timeout=8 if args[-4:]==['-legacy','false','-stride','200'] else 45)
+    try: r=subprocess.run(['/usr/bin/sandbox-exec','-p','(version 1)(allow default)(deny network*)']+[b]+args,cwd=d,env={'PATH':'/usr/bin:/bin','HOME':d},capture_output=True,stdin=open(D+'small.fa'),timeout=8 if args[-4:]==['-legacy','false','-stride','200'] else 45)
     except subprocess.TimeoutExpired: return ('TIMEOUT',b'',b'',{},12)
     return (r.returncode,norm(r.stdout).replace(b.encode(),b''),norm(r.stderr).replace(b.encode(),b''),{f:open(d+'/'+f,'rb').read() for f in sorted(set(os.listdir(d))-old)},time.time()-t)
 def run(a):

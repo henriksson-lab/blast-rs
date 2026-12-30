@@ -56,7 +56,7 @@ def one(b,args,env,d):
     os.mkdir(d)
     for f in os.listdir(D): shutil.copyfile(D+f,d+'/'+f) if f.startswith(('src','vols')) and args[-1:]!=[] and any(x.startswith(('src','vols')) for x in args) else os.link(D+f,d+'/'+f)
     old=snap(d); t=time.time()
-    try: r=subprocess.run([b]+args,cwd=d,env=dict({'PATH':'/usr/bin:/bin','HOME':d},**env),capture_output=True,stdin=open(D+'p.fa'),timeout=60)
+    try: r=subprocess.run(['/usr/bin/sandbox-exec','-p','(version 1)(allow default)(deny network*)']+[b]+args,cwd=d,env=dict({'PATH':'/usr/bin:/bin','HOME':d},**env),capture_output=True,stdin=open(D+'p.fa'),timeout=60)
     except subprocess.TimeoutExpired: return('TIMEOUT',b'',b'',{},60)
     t=time.time()-t; new=snap(d); fs={f:fnorm(f,open(d+'/'+f,'rb').read()) for f in new if new[f]!=old.get(f)}
     for f in old:

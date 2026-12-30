@@ -36,7 +36,7 @@ def one(b,cmd,files,wr,shared):
     d=os.path.realpath(d)
     old=snap(d) if wr else {}; t=time.time()
     try:
-        try: r=subprocess.run([b+a[0]]+a[1:],cwd=d,env=dict({'PATH':'/usr/bin:/bin','HOME':d},**env),capture_output=True,stdin=open(d+'/stdin','rb') if 'stdin' in files else subprocess.DEVNULL,timeout=60)
+        try: r=subprocess.run(['/usr/bin/sandbox-exec','-p','(version 1)(allow default)(deny network*)']+[b+a[0]]+a[1:],cwd=d,env=dict({'PATH':'/usr/bin:/bin','HOME':d},**env),capture_output=True,stdin=open(d+'/stdin','rb') if 'stdin' in files else subprocess.DEVNULL,timeout=60)
         except subprocess.TimeoutExpired: return('TIMEOUT',b'',b'',{},60)
         except FileNotFoundError: print('no program',b+a[0],flush=True); os._exit(1)
         t=time.time()-t; fs={}

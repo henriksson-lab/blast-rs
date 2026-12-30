@@ -1,6 +1,6 @@
 //! app/blast/blast_app_util: Utility functions for BLAST command line applications.
 //!
-//! Left out: `CRemoteBlast`, whose place takes an error; `BLAST_PROF`; the debugging output of the options.
+//! Left out: `BLAST_PROF`; the debugging output of the options.
 use crate::algo::blast::api::blast_aux::*;
 use crate::algo::blast::api::blast_exception::{CBlastException, CBlastSystemException};
 use crate::algo::blast::api::blast_options::CBlastOptions;
@@ -12,7 +12,7 @@ use crate::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParam
 use crate::algo::blast::api::local_db_adapter::CLocalDbAdapter;
 use crate::algo::blast::api::objmgr_query_data::CObjMgr_QueryFactory;
 use crate::algo::blast::api::query_data::IQueryFactory;
-use crate::algo::blast::api::remote_blast::{extract_blast4_request, s_not_translated};
+use crate::algo::blast::api::remote_blast::{CRemoteBlast, extract_blast4_request};
 use crate::algo::blast::api::search_strategy::{CExportStrategy, CImportStrategy};
 use crate::algo::blast::api::sseqloc::{SSeqLoc, TSeqLocVector};
 use crate::algo::blast::api::uniform_search::{CSearchDatabase, EMoleculeType};
@@ -37,6 +37,7 @@ use crate::corelib::string;
 use crate::objects::blast::*;
 use crate::objects::seq::seq_id_handle::CSeq_id_Handle;
 use crate::objects::*;
+use crate::objtools::data_loaders::blastdb::bdbloader_rmt::CRemoteBlastDbDataLoader;
 use crate::objmgr::object_manager::{CObjectManager, EIsDefault};
 use crate::objmgr::scope::CScope;
 use crate::objmgr::util::fasta_ostream::CFastaOstream;
@@ -94,9 +95,21 @@ impl CBatchSizeMixer {
     }
 }
 
-/// `InitializeRemoteBlast(...)->GetResultSet()`: not translated
-pub fn initialize_remote_blast<T>() -> Result<T, CException> {
-    s_not_translated()
+/// Create a CRemoteBlast object from its arguments. There is either a query or a PSSM.
+pub fn initialize_remote_blast(queries: Option<&dyn IQueryFactory>, db_args: &CBlastDatabaseArgs, opts_hndl: &Arc<CBlastOptionsHandle>, client_id: &string, pssm: Option<&CPssmWithParameters>) -> Result<CRemoteBlast, CException> {
+    debug_assert!(queries.is_some() || pssm.is_some());
+    let mut retval = match (db_args.get_search_database(), pssm) {
+        (Some(search_db), Some(pssm)) => CRemoteBlast::with_pssm(pssm, opts_hndl, &search_db)?,
+        (Some(search_db), None) => CRemoteBlast::with_database(deref(queries)?, opts_hndl, &search_db)?,
+        (None, Some(_)) => NCBI_THROW!(CInputException, eInvalidInput, "Remote PSI-BL2SEQ is not supported"),
+        // N.B.: there is NO scope needed in the GetSubjects call because the subjects (if any) should have already been
+        // added in InitializeSubject
+        (None, None) => CRemoteBlast::with_subjects(deref(queries)?, opts_hndl, &*deref(db_args.get_subjects(None))?)?,
+    };
+    if !client_id.is_empty() {
+        retval.set_client_id(client_id);
+    }
+    Ok(retval)
 }
 
 /// Initializes the configuration of the data loader for the queries
@@ -444,8 +457,7 @@ fn s_extract_seqids_and_ranges(results: &CSearchResultSet, ids: &mut Vec<CSeq_id
 fn s_is_using_remote_blast_db_data_loader() -> bool {
     let mut data_loaders = Vec::new();
     CObjectManager::get_instance().get_registered_names(&mut data_loaders);
-    // CRemoteBlastDbDataLoader::kNamePrefix
-    data_loaders.iter().any(|name| name.starts_with(b"REMOTE_BLASTDB_"))
+    data_loaders.iter().any(|name| name.starts_with(CRemoteBlastDbDataLoader::kNamePrefix.as_bytes()))
 }
 
 fn s_is_prefetch_format(format_type: EOutputFormat) -> bool {

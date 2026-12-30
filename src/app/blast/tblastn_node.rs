@@ -168,7 +168,7 @@ impl CTblastnNode {
                 save_search_strategy(args, &*cmd_line_args, Some(&*query_factory), &opts_hndl, None, 0)?;
 
                 let results: CSearchResultSet = if cmd_line_args.execute_remotely() {
-                    initialize_remote_blast()?
+                    initialize_remote_blast(Some(&*query_factory), &db_args, &opts_hndl, cmd_line_args.get_client_id(), None)?.get_result_set()?
                 } else {
                     let mut lcl_blast = CLocalBlast::from_adapter(query_factory.clone(), &opts_hndl, db_adapter.clone())?;
                     lcl_blast.set_number_of_threads(1);
@@ -196,7 +196,7 @@ impl CTblastnNode {
             save_search_strategy(args, &*cmd_line_args, None, &opts_hndl, Some(&**pssm), 0)?;
 
             let results: CSearchResultSet = if cmd_line_args.execute_remotely() {
-                initialize_remote_blast()?
+                initialize_remote_blast(None, &db_args, &opts_hndl, cmd_line_args.get_client_id(), Some(&**pssm))?.get_result_set()?
             } else {
                 let psi_opts = opts_hndl.dynamic_cast::<CPSIBlastOptionsHandle>();
                 let mut psiblast = CPsiBlast::from_pssm((**pssm).clone(), db_adapter.clone(), psi_opts)?;

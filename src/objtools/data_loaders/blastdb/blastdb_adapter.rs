@@ -27,8 +27,18 @@ pub trait IBlastDbAdapter: Send + Sync {
     /// Get the sequence data for a sequence; `begin` and `end` 0 for all of it. The data is in
     /// ncbistdaa for proteins, else ncbi4na.
     fn get_sequence(&self, oid: i32, begin: i32, end: i32) -> Result<CSeq_data, CException>;
+    /// The data of several parts of sequences, each given by oid, begin and end
+    fn get_sequence_batch(&self, ranges: &[(i32, i32, i32)]) -> Result<Vec<CSeq_data>, CException> {
+        ranges.iter().map(|&(oid, begin, end)| self.get_sequence(oid, begin, end)).collect()
+    }
+    /// Whether it is better to ask for several sequences at once
+    fn loads_in_batches(&self) -> bool {
+        false
+    }
     /// Find a Seq-id in the database and get an oid if found.
     fn seqid_to_oid(&self, id: &CSeq_id, oid: &mut i32) -> Result<bool, CException>;
     /// Retrieve the taxonomy ID for the requested sequence identifier
-    fn get_tax_id(&self, id: &CSeq_id) -> Result<TTaxId, CException>;
+    fn get_tax_id(&self, _id: &CSeq_id) -> Result<TTaxId, CException> {
+        Ok(INVALID_TAX_ID)
+    }
 }

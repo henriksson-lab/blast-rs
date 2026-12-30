@@ -1,6 +1,6 @@
 //! corelib/ncbidiag: messages to the user on stderr or in a log file, in the toolkit's default ("old") format.
 //!
-//! Left out: the "new" log format, traces, filters, message collection and limits.
+//! Left out: the "new" log format, traces, filters and limits.
 use super::ncbiexpt::CException;
 use super::ncbithr::CThread;
 use super::ncbitime::CTime;
@@ -204,17 +204,93 @@ pub fn flush_messages() {
 }
 
 fn s_post(sev: EDiagSev, is_log: bool, err: (i32, i32), err_text: string, msg: &[u8], place: (&'static str, u32)) {
-    if sev < sm_PostSeverity.load(Relaxed) {
+    let guard = m_CollectGuards.with_borrow(|g| g.last().copied());
+    let (print_sev, collect_sev) = match guard {
+        Some(guard) => (guard.m_PrintSev, guard.m_CollectSev),
+        None => (sm_PostSeverity.load(Relaxed), sm_PostSeverity.load(Relaxed)),
+    };
+    if sev < collect_sev {
         return;
     }
     if err != (0, 0) && ((err.0 as u64) << 32) | err.1 as u32 as u64 == s_FilterOut.load(Relaxed) {
         return;
     }
     let prefix = m_PostPrefix.with_borrow(string::clone);
-    let mess = SDiagMessage { m_Severity: sev, m_Text: msg.to_vec(), m_IsLog: is_log, m_ErrCode: err.0, m_ErrSubCode: err.1, m_ErrText: err_text, m_Prefix: prefix, m_File: place.0, m_Line: place.1, m_HasAllFlags: m_AllFlags.load(Relaxed) };
+    let mut mess = SDiagMessage { m_Severity: sev, m_Text: msg.to_vec(), m_IsLog: is_log, m_ErrCode: err.0, m_ErrSubCode: err.1, m_ErrText: err_text, m_Prefix: prefix, m_File: place.0, m_Line: place.1, m_HasAllFlags: m_AllFlags.load(Relaxed) };
+    if sev < print_sev {
+        // the prefix is only set when a message is posted at once
+        mess.m_Prefix.clear();
+        m_DiagCollection.with_borrow_mut(|c| c.push(mess));
+        return;
+    }
+    s_diag_handler(mess);
+}
+
+/// `CDiagBuffer::DiagHandler`
+fn s_diag_handler(mess: SDiagMessage) {
     get_diag_handler().post(&mess);
     if let Some(messages) = &mut *m_Messages.lock().unwrap() {
         messages.push(mess);
+    }
+}
+
+/// What a `CDiagCollectGuard` does with the collected messages. `ePrintCapped`: print them with a severity of at most Info
+#[derive(Clone, Copy, PartialEq)]
+pub enum ECollectAction {
+    ePrint,
+    ePrintCapped,
+}
+
+#[derive(Clone, Copy)]
+struct SCollectGuard {
+    m_PrintSev: EDiagSev,
+    m_CollectSev: EDiagSev,
+    m_StartingPoint: usize,
+}
+
+thread_local! {
+    static m_CollectGuards: RefCell<Vec<SCollectGuard>> = const { RefCell::new(Vec::new()) };
+    static m_DiagCollection: RefCell<Vec<SDiagMessage>> = const { RefCell::new(Vec::new()) };
+}
+
+/// `CDiagCollectGuard`: collects messages of this thread, except for the severe ones. `RemoveCollectGuard` happens when it is dropped.
+pub struct CDiagCollectGuard {
+    m_Action: ECollectAction,
+}
+
+impl CDiagCollectGuard {
+    /// Messages below `print_severity` that would be printed are collected. The limit for `ePrintCapped` is `eDiag_Info`.
+    pub fn new(print_severity: EDiagSev, action: ECollectAction) -> Self {
+        let post = sm_PostSeverity.load(Relaxed);
+        m_CollectGuards.with_borrow_mut(|guards| {
+            let (psev, csev) = guards.last().map_or((post, post), |g| (g.m_PrintSev, g.m_CollectSev));
+            let m_StartingPoint = m_DiagCollection.with_borrow(Vec::len);
+            guards.push(SCollectGuard { m_PrintSev: psev.max(print_severity), m_CollectSev: csev.min(post), m_StartingPoint });
+        });
+        CDiagCollectGuard { m_Action: action }
+    }
+
+    /// `Release(action)`
+    pub fn release(mut self, action: ECollectAction) {
+        self.m_Action = action;
+    }
+}
+
+impl Drop for CDiagCollectGuard {
+    fn drop(&mut self) {
+        let (guard, last) = m_CollectGuards.with_borrow_mut(|guards| (guards.pop().unwrap(), guards.is_empty()));
+        if self.m_Action == ECollectAction::ePrintCapped {
+            m_DiagCollection.with_borrow_mut(|c| {
+                c.iter_mut().skip(guard.m_StartingPoint).for_each(|mess| mess.m_Severity = mess.m_Severity.min(eDiag_Info));
+            });
+        }
+        if last {
+            for mess in m_DiagCollection.take() {
+                if mess.m_Severity >= guard.m_CollectSev {
+                    get_diag_handler().post(&mess);
+                }
+            }
+        }
     }
 }
 

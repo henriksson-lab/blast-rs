@@ -1,4 +1,5 @@
 pub mod blast_;
+pub mod blastclient;
 pub mod names;
 
 pub use blast_::*;

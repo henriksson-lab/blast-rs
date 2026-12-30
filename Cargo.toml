@@ -10,7 +10,9 @@ doctest = false
 
 [features]
 # The programs (blastp, makeblastdb ...), as subcommands of the binary `blast-rs`. Off by default: the crate is a library first.
-cli = []
+cli = ["remote"]
+# Secure connections, for searches and sequences at NCBI. Without it only plain connections work, which NCBI's servers don't accept.
+remote = ["dep:rustls", "dep:rustls-native-certs"]
 
 [[bin]]
 name = "blast-rs"
@@ -28,6 +30,8 @@ flate2 = { version = "1.2.0", default-features = false, features = ["zlib-rs"] }
 libc = "0.2"
 libsqlite3-sys = { version = "0.41.0", features = ["bundled"] }
 lmdb-rkv-sys = "0.11.2"
+rustls = { version = "0.23", optional = true, default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = { version = "0.8", optional = true }
 
 [dev-dependencies]
 blast-oracle = { path = "oracle" }

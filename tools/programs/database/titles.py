@@ -533,7 +533,7 @@ class AutoGen(Gen):
 
 def run(bin, *args, **kw):
     e = dict(os.environ, BLAST_USAGE_REPORT="false")
-    x = subprocess.run([bin, *args], capture_output=True, stdin=subprocess.DEVNULL, env=e, timeout=120, **kw)
+    x = subprocess.run(["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)(deny network*)", bin, *args], capture_output=True, stdin=subprocess.DEVNULL, env=e, timeout=120, **kw)
     return x.returncode, x.stdout, x.stderr
 
 

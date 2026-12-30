@@ -95,6 +95,19 @@ impl IChunkLoader for SSeqDataChunk {
     fn load(&self) -> Result<CSeq_data, CException> {
         self.m_BlastDb.get_sequence(self.oid, self.begin as i32, self.end as i32)
     }
+
+    fn get_batch_loader(&self) -> Option<*const ()> {
+        self.m_BlastDb.loads_in_batches().then_some(Arc::as_ptr(&self.m_BlastDb) as *const ())
+    }
+
+    fn get_place(&self) -> (i32, TSeqPos, TSeqPos) {
+        (self.oid, self.begin, self.end)
+    }
+
+    fn get_chunks(&self, places: &[(i32, TSeqPos, TSeqPos)]) -> Result<Vec<CSeq_data>, CException> {
+        let ranges: Vec<_> = places.iter().map(|&(oid, begin, end)| (oid, begin as i32, end as i32)).collect();
+        self.m_BlastDb.get_sequence_batch(&ranges)
+    }
 }
 
 /// Extracts all the Seq-ids of the deflines that are stored in the Bioseq

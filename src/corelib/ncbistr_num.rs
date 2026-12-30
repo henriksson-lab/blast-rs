@@ -447,6 +447,25 @@ impl NStr {
         out
     }
 
+    /// `URLDecode(str)` with `eUrlDec_All`: '+' is a space
+    pub fn url_decode(str: CTempString) -> string {
+        let mut dst = string::new();
+        let hex = |c: Option<&u8>| c.and_then(|&c| (c as char).to_digit(16));
+        let mut p = 0;
+        while p < str.len() {
+            match (str[p], hex(str.get(p + 1)), hex(str.get(p + 2))) {
+                (b'%', Some(n1), Some(n2)) => {
+                    dst.push((n1 << 4 | n2) as u8);
+                    p += 2;
+                }
+                (b'+', ..) => dst.push(b' '),
+                (c, ..) => dst.push(c),
+            }
+            p += 1;
+        }
+        dst
+    }
+
     /// URL-encode a string, with `eUrlEnc_SkipMarkChars`: everything but letters, digits and `!$'()*,-._`; a space is `+`.
     pub fn url_encode(str: CTempString) -> string {
         let mut dst = string::with_capacity(str.len());

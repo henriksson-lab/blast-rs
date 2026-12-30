@@ -11,7 +11,7 @@ use crate::algo::blast::api::local_db_adapter::CLocalDbAdapter;
 use crate::algo::blast::api::objmgr_query_data::CObjMgr_QueryFactory;
 use crate::algo::blast::api::psiblast::CPsiBlast;
 use crate::algo::blast::api::psiblast::psi_blast_compute_pssm_from_alignment;
-use crate::algo::blast::api::psiblast_iteration::CPsiBlastIterationState;
+use crate::algo::blast::api::psiblast_iteration::{CPsiBlastIterationState, TSeqIds};
 use crate::algo::blast::api::psiblast_options::CPSIBlastOptionsHandle;
 use crate::algo::blast::api::query_data::IQueryFactory;
 use crate::algo::blast::api::sseqloc::{CBlastQueryVector, CBlastSearchQuery};
@@ -23,7 +23,7 @@ use crate::algo::blast::blastinput::blast_input::CBlastInputSourceConfig;
 use crate::algo::blast::blastinput::cmdline_flags::*;
 use crate::algo::blast::core::blast_options::eAaLookupTable;
 use crate::algo::blast::core::blast_psi::psi_diagnostics_request_new_ex;
-use crate::algo::blast::format::blast_format::CBlastFormat;
+use crate::algo::blast::format::blast_format::{CBlastFormat, kNoIteration};
 use crate::algo::blast::format::blast_format::SCommonArgs;
 use crate::algo::blast::format::blast_format::SSearchArgs;
 use crate::algo::blast::format::blastfmtutil::CBlastFormatUtil;
@@ -249,7 +249,27 @@ impl CPsiBlastApp {
         save_search_strategy(args, &*self.x_args(), query_factory.as_deref(), opts_hndl, pssm.as_ref(), kNumIterations as u32)?;
 
         let retval = if self.x_args().execute_remotely() {
-            let _: CSearchResultSet = initialize_remote_blast()?;
+            let db_args = self.x_args().get_blast_database_args();
+            let client_id = self.x_args().get_client_id().clone();
+            let mut rmt_psiblast = initialize_remote_blast(query_factory.as_deref(), &db_args.borrow(), opts_hndl, &client_id, pssm.as_ref())?;
+            // FIXME: determine if errors ocurred, if so, return appropriate exit code
+
+            let results = rmt_psiblast.get_result_set()?;
+            let format_type = self.x_args().get_formatting_args().borrow().get_formatted_output_choice();
+            if format_type == eArchiveFormat {
+                match (&pssm, &query_factory) {
+                    (None, Some(query_factory)) => formatter.write_archive(&**query_factory, opts_hndl, &results, 0, &self.m_bah.get_messages())?,
+                    (Some(pssm), _) => formatter.write_archive_pssm(pssm, opts_hndl, &results, 0, &self.m_bah.get_messages())?,
+                    (None, None) => {}
+                }
+                self.m_bah.reset_messages();
+            } else {
+                blast_formatter_pre_fetch_sequence_data(&results, scope, format_type)?;
+                for result in results.iter() {
+                    formatter.print_one_result_set(result, query, kNoIteration, &TSeqIds::new(), false)?;
+                }
+            }
+            self.save_pssm_to_file(rmt_psiblast.get_pssm()?, None)?;
             false
         } else {
             self.x_run_local_psi_blast_iterations(args, query, pssm, scope, db_adapter, opts_hndl, formatter, kNumIterations)?

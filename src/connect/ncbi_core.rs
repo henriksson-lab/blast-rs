@@ -104,3 +104,76 @@ pub unsafe extern "C" fn mt_lock_create(data: *mut c_void, handler: FMT_LOCK_Han
     }
     lk
 }
+
+/// I/O direction
+pub type EIO_Event = i32;
+pub const eIO_Open: EIO_Event = 0;
+pub const eIO_Read: EIO_Event = 1;
+pub const eIO_Write: EIO_Event = 2;
+/// eIO_Read | eIO_Write (also, eCONN_OnFlush)
+pub const eIO_ReadWrite: EIO_Event = 3;
+pub const eIO_Close: EIO_Event = 4;
+
+/// I/O read method
+pub type EIO_ReadMethod = i32;
+/// do eIO_ReadPlain but leave data in input queue
+pub const eIO_ReadPeek: EIO_ReadMethod = 0;
+/// read readily available data only, wait if none
+pub const eIO_ReadPlain: EIO_ReadMethod = 1;
+/// read exactly as much as requested
+pub const eIO_ReadPersist: EIO_ReadMethod = 2;
+
+/// I/O write method
+pub type EIO_WriteMethod = i32;
+pub const eIO_WriteNone: EIO_WriteMethod = 0;
+pub const eIO_WritePlain: EIO_WriteMethod = 1;
+pub const eIO_WritePersist: EIO_WriteMethod = 2;
+pub const eIO_WriteOutOfBand: EIO_WriteMethod = 3;
+
+/// I/O status
+pub type EIO_Status = i32;
+pub const eIO_Success: EIO_Status = 0;
+pub const eIO_Timeout: EIO_Status = 1;
+pub const eIO_Reserved: EIO_Status = 2;
+pub const eIO_Interrupt: EIO_Status = 3;
+pub const eIO_InvalidArg: EIO_Status = 4;
+pub const eIO_NotSupported: EIO_Status = 5;
+pub const eIO_Unknown: EIO_Status = 6;
+pub const eIO_Closed: EIO_Status = 7;
+
+pub fn io_status_str(status: EIO_Status) -> &'static str {
+    ["Success", "Timeout", "", "Interrupt", "Invalid argument", "Not supported", "Unknown", "Closed"][status as usize]
+}
+
+pub type ELOG_Level = i32;
+pub const eLOG_Trace: ELOG_Level = 0;
+pub const eLOG_Note: ELOG_Level = 1;
+pub const eLOG_Warning: ELOG_Level = 2;
+pub const eLOG_Error: ELOG_Level = 3;
+pub const eLOG_Critical: ELOG_Level = 4;
+pub const eLOG_Fatal: ELOG_Level = 5;
+
+pub type FREG_Get = unsafe fn(section: *const core::ffi::c_char, name: *const core::ffi::c_char, value: *mut core::ffi::c_char, value_size: usize) -> i32;
+
+/// `REG_Get()`, with the getter in place of the registry
+pub unsafe fn reg_get(
+    get: FREG_Get, section: *const core::ffi::c_char, name: *const core::ffi::c_char, value: *mut core::ffi::c_char, value_size: usize, def_value: *const core::ffi::c_char,
+) -> *const core::ffi::c_char {
+    if value.is_null() || value_size == 0 {
+        return core::ptr::null(); /* failed */
+    }
+    *value = 0;
+    let mut rv = get(section, name, value, value_size);
+
+    if (rv < 0 || *value == 0) && !def_value.is_null() && *def_value != 0 {
+        let mut len = libc::strlen(def_value);
+        if len >= value_size {
+            len = value_size - 1;
+            rv = 0;
+        } else {
+            rv = 1;
+        }
+        super::ncbi_ansi_ext::strncpy0(value, def_value, len);
+    }
+    if rv != 0 { value } else { core::ptr::null() }
+}

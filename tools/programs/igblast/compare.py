@@ -18,7 +18,7 @@ def run(a):
 def one(line):
     a=shlex.split(line); t0=time.time()
     x=run(['/usr/bin/sandbox-exec','-p','(version 1)(allow default)(deny network*)',ref+'/'+a[0]]+a[1:]); t1=time.time()
-    y=run([ours]+a); t2=time.time()
+    y=run(['/usr/bin/sandbox-exec','-p','(version 1)(allow default)(deny network*)',ours]+a); t2=time.time()
     return line,x,y,t1-t0,t2-t1
 cases=[l.strip() for l in open(sys.argv[2]) if l.strip() and l[0]!='#']
 show=int(os.environ.get('SHOW','3')); bad=0; nb=0

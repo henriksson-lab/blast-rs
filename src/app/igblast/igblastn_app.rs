@@ -124,10 +124,13 @@ impl CIgWorker<'_> {
             let l_ig_opts = cmd_line_args.get_ig_blast_options();
             let l_ig_opts = deref(l_ig_opts.as_ref())?;
             let l_db_args = cmd_line_args.get_blast_database_args();
+            // only with `-remote`, unlike in the original
+            let mut db_is_remote = false;
             let l_blastdb = if s_is_without_db(&l_db_args.borrow()) {
                 s_db(l_ig_opts, 0)?.clone()
             } else {
-                initialize_subject(&l_db_args.borrow(), &l_opts_hndl, false, Some(scope.clone()))?.0
+                db_is_remote = cmd_line_args.execute_remotely();
+                initialize_subject(&l_db_args.borrow(), &l_opts_hndl, db_is_remote, Some(scope.clone()))?.0
             };
             cmd_line_args.add_ig_sequence_scope(&scope);
 
@@ -149,7 +152,10 @@ impl CIgWorker<'_> {
             };
 
             // STEP #4 -- RUN SEARCH
-            let results = {
+            let results = if db_is_remote {
+                let l_db_args = l_db_args.borrow();
+                CIgBlast::new_remote(query.clone(), l_db_args.get_search_database(), l_db_args.get_subjects(None), l_opts_hndl, l_ig_opts.clone(), scope.clone())?.run()?
+            } else {
                 let mut lcl_blast = CIgBlast::new(query.clone(), l_blastdb, l_opts_hndl, l_ig_opts.clone(), scope.clone())?;
                 lcl_blast.set_number_of_threads(1 /* one thread only */);
                 lcl_blast.run()?
@@ -217,11 +223,15 @@ impl CIgFormatter<'_> {
         let l_fmt_args = cmd_line_args.get_formatting_args();
         let l_fmt_args = l_fmt_args.borrow();
         let mut l_full_db_list = s_vdj_names(&l_ig_opts)?;
-        if !s_is_without_db(&l_db_args) {
-            l_full_db_list = STR!(l_full_db_list, " ", l_db_args.get_database_name());
-        }
-        if let Some(db) = &l_ig_opts.m_Db[4] {
-            l_full_db_list = STR!(l_full_db_list, " ", db.get_database_name());
+        if !s_is_without_db(&l_db_args) && cmd_line_args.execute_remotely() {
+            l_full_db_list = l_db_args.get_database_name().clone();
+        } else {
+            if !s_is_without_db(&l_db_args) {
+                l_full_db_list = STR!(l_full_db_list, " ", l_db_args.get_database_name());
+            }
+            if let Some(db) = &l_ig_opts.m_Db[4] {
+                l_full_db_list = STR!(l_full_db_list, " ", db.get_database_name());
+            }
         }
         let l_sdb = CSearchDatabase::new(&l_full_db_list, EMoleculeType::eBlastDbIsNucleotide);
         let l_blastdb_full = CLocalDbAdapter::from_database(&l_sdb);
@@ -482,11 +492,9 @@ impl CIgBlastnApp {
             log.db_v = s_db(ig_opts, 0)?.get_database_name().clone();
             s_db(ig_opts, 0)?.clone()
         } else {
-            if cmd_line_args.execute_remotely() {
-                return initialize_remote_blast();
-            }
-            let (blastdb, _temp_scope) = initialize_subject(&db_args, &opts_hndl, false, Some(CScope::new()))?;
-            db_name = STR!(db_name, " ", blastdb.get_database_name());
+            let is_remote = cmd_line_args.execute_remotely();
+            let (blastdb, _temp_scope) = initialize_subject(&db_args, &opts_hndl, is_remote, Some(CScope::new()))?;
+            db_name = if is_remote { blastdb.get_database_name().clone() } else { STR!(db_name, " ", blastdb.get_database_name()) };
             blastdb
         };
         let sdb = CSearchDatabase::new(&db_name, EMoleculeType::eBlastDbIsNucleotide);

@@ -1,8 +1,6 @@
 //! algo/blast/blastinput/blast_scope_src: scopes with the data loaders that find sequences by id.
 //!
-//! Not translated: the loaders that ask NCBI over the network, for remote BLAST databases and GenBank. Ids are only
-//! looked up in local BLAST databases here. The original writes a warning when the remote loader can't start, and so
-//! does this with a text of its own.
+//! Not translated yet: the loader for GenBank.
 use crate::STR;
 use crate::corelib::ncbiapp::{CNcbiApplicationAPI, CNcbiRegistry};
 use crate::corelib::ncbidiag::{eDiag_Warning, err_post};
@@ -13,6 +11,7 @@ use crate::objmgr::object_manager::{CObjectManager, EIsDefault::eNonDefault};
 use crate::objmgr::scope::CScope;
 use crate::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType};
 use crate::objtools::data_loaders::blastdb::bdbloader::{CBlastDbDataLoader, EDbType};
+use crate::objtools::data_loaders::blastdb::bdbloader_rmt::CRemoteBlastDbDataLoader;
 use std::sync::Arc;
 
 /// Configuration structure for the CBlastScopeSource
@@ -160,13 +159,19 @@ impl CBlastScopeSource {
         if r.m_Config.m_UseBlastDbs {
             match CBlastDbDataLoader::register_in_object_manager_db(
                 CObjectManager::get_instance(),
-                db_handle,
+                db_handle.clone(),
                 r.m_Config.m_UseFixedSizeSlices,
                 eNonDefault,
                 CObjectManager::kPriority_NotSet,
             ) {
                 Ok((loader, _)) => r.m_BlastDbLoaderName = loader.get_name().to_vec(),
-                Err(e) => err_post(eDiag_Warning, &STR!("Error initializing local BLAST database data loader: '", e.what(), "'")),
+                Err(e) => {
+                    // in case of error when initializing the BLAST database, just ignore the exception as the remote BLAST
+                    // database data loader will be the fallback (just issue a warning)
+                    err_post(eDiag_Warning, &STR!("Error initializing local BLAST database data loader: '", e.what(), "'"));
+                    let dbtype = if db_handle.get_sequence_type()? == ESeqType::eProtein { EDbType::eProtein } else { EDbType::eNucleotide };
+                    r.x_init_remote_blast_database_data_loader(db_handle.get_db_name_list(), dbtype)?;
+                }
             }
         }
         Ok(r)
@@ -179,10 +184,18 @@ impl CBlastScopeSource {
         let om = CObjectManager::get_instance();
         match CBlastDbDataLoader::register_in_object_manager(om, dbname, dbtype, self.m_Config.m_UseFixedSizeSlices, eNonDefault, CObjectManager::kPriority_NotSet) {
             Ok((loader, _)) => self.m_BlastDbLoaderName = loader.get_name().to_vec(),
-            Err(e) if e.is_a("CSeqDBException") => {
-                // The original goes on with the remote BLAST database data loader.
-                err_post(eDiag_Warning, &STR!("Error initializing remote BLAST database data loader: not available in this program; local database: ", e.get_msg()));
-            }
+            // if the database isn't found, ignore the exception as the remote BLAST database data loader will be tried next
+            Err(e) if e.is_a("CSeqDBException") => self.x_init_remote_blast_database_data_loader(dbname, dbtype)?,
+            Err(e) => return Err(e),
+        }
+        Ok(())
+    }
+
+    fn x_init_remote_blast_database_data_loader(&mut self, dbname: &string, dbtype: EDbType) -> Result<(), CException> {
+        let om = CObjectManager::get_instance();
+        match CRemoteBlastDbDataLoader::register_in_object_manager(om, dbname, dbtype, self.m_Config.m_UseFixedSizeSlices, eNonDefault, CObjectManager::kPriority_NotSet) {
+            Ok((loader, _)) => self.m_BlastDbLoaderName = loader.get_name(),
+            Err(e) if e.is_a("CSeqDBException") => err_post(eDiag_Warning, &STR!("Error initializing remote BLAST database data loader: ", e.get_msg())),
             Err(e) => return Err(e),
         }
         Ok(())

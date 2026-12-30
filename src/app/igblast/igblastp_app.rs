@@ -1,6 +1,4 @@
 //! app/igblast/igblastp_app: IGBLASTP command line application
-//!
-//! Not translated: the search at NCBI (`-remote`), which gives an error.
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
 use super::igblastn_app::ig_blast_formatter_pre_fetch;
 use crate::STR;
@@ -70,15 +68,16 @@ impl CIgBlastpApp {
         let db_args = cmd_line_args.get_blast_database_args();
         let db_args = db_args.borrow();
         let db_v = deref(ig_opts.m_Db[0].as_ref())?;
+        // only with `-remote`, unlike in the original
+        let mut db_is_remote = false;
         let (blastdb, blastdb_full, scope) = if db_args.get_database_name().is_empty() && db_args.get_subjects(None).is_none() {
             (db_v.clone(), db_v.clone(), CScope::new())
         } else {
-            if cmd_line_args.execute_remotely() {
-                return initialize_remote_blast();
-            }
-            let (blastdb, scope) = initialize_subject(&db_args, &opts_hndl, false, None)?;
+            db_is_remote = cmd_line_args.execute_remotely();
+            let (blastdb, scope) = initialize_subject(&db_args, &opts_hndl, db_is_remote, None)?;
             let sdb = CSearchDatabase::new(&STR!(db_v.get_database_name(), " ", blastdb.get_database_name()), EMoleculeType::eBlastDbIsProtein);
-            (blastdb, Rc::new(CLocalDbAdapter::from_database(&sdb)), scope)
+            let blastdb_full = if db_is_remote { blastdb.clone() } else { Rc::new(CLocalDbAdapter::from_database(&sdb)) };
+            (blastdb, blastdb_full, scope)
         };
 
         // TODO: whose priority is higher?
@@ -123,7 +122,9 @@ impl CIgBlastpApp {
         /*** Process the input ***/
         while !input.end() {
             let query = Arc::new(input.get_next_seq_batch(&scope)?);
-            let mut results = {
+            let mut results = if db_is_remote {
+                CIgBlast::new_remote(query.clone(), db_args.get_search_database(), db_args.get_subjects(None), opts_hndl.clone(), ig_opts.clone(), scope.clone())?.run()?
+            } else {
                 let mut lcl_blast = CIgBlast::new(query.clone(), blastdb.clone(), opts_hndl.clone(), ig_opts.clone(), scope.clone())?;
                 lcl_blast.set_number_of_threads(cmd_line_args.get_num_threads());
                 lcl_blast.run()?

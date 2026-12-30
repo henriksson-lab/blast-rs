@@ -136,7 +136,7 @@ impl CRPSBlastNode {
             save_search_strategy(args, &*cmd_line_args, Some(&*queries), &opts_hndl, None, 0)?;
 
             let results: CSearchResultSet = if cmd_line_args.execute_remotely() {
-                initialize_remote_blast()?
+                initialize_remote_blast(Some(&*queries), &db_args, &opts_hndl, cmd_line_args.get_client_id(), None)?.get_result_set()?
             } else {
                 let mut local_search = CLocalRPSBlast::new(query_batch.clone(), &db_args.get_database_name(), opts_hndl.clone(), 1)?;
                 let results = local_search.run()?;

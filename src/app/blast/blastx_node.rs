@@ -143,7 +143,7 @@ impl CBlastxNode {
             save_search_strategy(args, &*cmd_line_args, Some(&*queries), &opts_hndl, None, 0)?;
 
             let results: CSearchResultSet = if cmd_line_args.execute_remotely() {
-                initialize_remote_blast()?
+                initialize_remote_blast(Some(&*queries), &db_args, &opts_hndl, cmd_line_args.get_client_id(), None)?.get_result_set()?
             } else {
                 let mut lcl_blast = CLocalBlast::from_adapter(queries.clone(), &opts_hndl, db_adapter.clone())?;
                 lcl_blast.set_number_of_threads(1);

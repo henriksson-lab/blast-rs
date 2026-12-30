@@ -52,6 +52,53 @@ fn s_get_env(section: &[u8], name: &[u8]) -> Option<string> {
     get(&var_name).or_else(|| get(&var_name.to_ascii_uppercase()))
 }
 
+fn s_identify_substitution(s: &[u8]) -> Option<u8> {
+    match s {
+        b"DOT" => Some(b'.'),
+        b"HYPHEN" => Some(b'-'),
+        b"SLASH" => Some(b'/'),
+        b"SPACE" => Some(b' '),
+        _ => None,
+    }
+}
+
+/// `CNcbiEnvRegMapper::EnvToReg()`: the section and the name of a variable
+fn s_env_to_reg(env_in: &[u8]) -> Option<(string, string)> {
+    const kPrefix: &[u8] = b"NCBI_CONFIG_";
+    let kPrefixLen = kPrefix.len();
+    if env_in.len() <= kPrefixLen || !env_in.starts_with(kPrefix) {
+        return None;
+    }
+    let v: Vec<&[u8]> = env_in.split(|&c| c == b'_').collect();
+    let mut env = string::with_capacity(env_in.len());
+    for (i, it) in v.iter().enumerate() {
+        let is_last = i + 1 == v.len();
+        match s_identify_substitution(it) {
+            Some(c) if !is_last && env.last() == Some(&b'_') => *env.last_mut().unwrap() = c,
+            _ => {
+                env.extend_from_slice(it);
+                if !is_last {
+                    env.push(b'_');
+                }
+            }
+        }
+    }
+    // Make an offset until the first symbol that could be section name (alphanumeric character)
+    let section_start_pos = (kPrefixLen..env.len()).find(|&i| env[i].is_ascii_alphanumeric()).unwrap_or(env.len());
+    let from = section_start_pos + 1;
+    let uu_pos = from + env.get(from..)?.windows(2).position(|w| w == b"__")?;
+    if uu_pos == env.len() - 2 {
+        return None;
+    }
+    // Parse section and entry names from the variable
+    Some(if env[kPrefixLen] == b'_' {
+        // regular entry
+        (env[kPrefixLen + 1..uu_pos].to_vec(), env[uu_pos + 2..].to_vec())
+    } else {
+        (env[uu_pos + 2..].to_vec(), STR!(".", &env[kPrefixLen..uu_pos]))
+    })
+}
+
 fn s_is_name_section(str: &[u8]) -> bool {
     !str.is_empty() && str.iter().all(|&c| c.is_ascii_alphanumeric() || b"_-./".contains(&c))
 }
@@ -159,6 +206,35 @@ impl CNcbiRegistry {
 
     pub fn has_entry(&self, section: &[u8], name: &[u8]) -> bool {
         self.x_find(section, name).is_some()
+    }
+
+    /// `x_Enumerate()`: names in lower case, in order
+    fn x_enumerate(&self, section: Option<&[u8]>) -> Vec<string> {
+        let mut names = std::collections::BTreeSet::new();
+        for r in [&self.m_FileRegistry, &self.m_SysRegistry] {
+            match section {
+                None => names.extend(r.keys().cloned()),
+                Some(section) => names.extend(r.get(&section.to_ascii_lowercase()).into_iter().flat_map(|e| e.keys().cloned())),
+            }
+        }
+        for (var, _) in std::env::vars_os() {
+            if let Some((parsed_section, parsed_name)) = s_env_to_reg(var.as_bytes()) {
+                match section {
+                    None => _ = names.insert(parsed_section.to_ascii_lowercase()),
+                    Some(section) if section.eq_ignore_ascii_case(&parsed_section) => _ = names.insert(parsed_name.to_ascii_lowercase()),
+                    Some(_) => {}
+                }
+            }
+        }
+        names.into_iter().collect()
+    }
+
+    pub fn enumerate_sections(&self) -> Vec<string> {
+        self.x_enumerate(None)
+    }
+
+    pub fn enumerate_entries(&self, section: &[u8]) -> Vec<string> {
+        self.x_enumerate(Some(section))
     }
 
     /// Reads the application's own file. False if it can't be opened.

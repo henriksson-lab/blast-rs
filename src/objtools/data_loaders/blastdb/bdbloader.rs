@@ -51,7 +51,7 @@ impl SBlastDbParam {
     }
 }
 
-fn db_type_to_str(dbtype: EDbType) -> &'static str {
+pub(super) fn db_type_to_str(dbtype: EDbType) -> &'static str {
     match dbtype {
         EDbType::eNucleotide => "Nucleotide",
         EDbType::eProtein => "Protein",
@@ -59,7 +59,7 @@ fn db_type_to_str(dbtype: EDbType) -> &'static str {
     }
 }
 
-fn db_type_to_seq_type(dbtype: EDbType) -> ESeqType {
+pub(super) fn db_type_to_seq_type(dbtype: EDbType) -> ESeqType {
     match dbtype {
         EDbType::eNucleotide => ESeqType::eNucleotide,
         EDbType::eProtein => ESeqType::eProtein,
@@ -135,17 +135,21 @@ impl CBlastDbDataLoader {
             None if !param.m_DbName.is_empty() => CLocalBlastDbAdapter::from_name(&param.m_DbName, db_type_to_seq_type(param.m_DbType))?,
             None => NCBI_THROW!(CSeqDBException, eArgErr, "Empty BLAST database handle"),
         };
-        Ok(CBlastDbDataLoader {
+        Ok(Self::from_adapter(loader_name, param, Arc::new(adapter)))
+    }
+
+    pub(super) fn from_adapter(loader_name: string, param: &SBlastDbParam, adapter: Arc<dyn IBlastDbAdapter>) -> Self {
+        CBlastDbDataLoader {
             m_LoaderName: loader_name,
             m_DBType: param.m_DbType,
-            m_BlastDb: Arc::new(adapter),
+            m_BlastDb: adapter,
             m_Ids: Mutex::default(),
             m_UseFixedSizeSlices: param.m_UseFixedSizeSlices,
-        })
+        }
     }
 
     /// Load sequence data from the BLAST database, for a sequence that is known to be there.
-    fn x_load_data(&self, idh: &CSeq_id, oid: i32, slice_size: TSeqPos) -> Result<SLoadedTSE, CException> {
+    pub(super) fn x_load_data(&self, idh: &CSeq_id, oid: i32, slice_size: TSeqPos) -> Result<SLoadedTSE, CException> {
         debug_assert!(oid != -1);
         let cached = CCachedSequence::new(self.m_BlastDb.clone(), idh, oid, self.m_UseFixedSizeSlices, slice_size)?;
         {
@@ -157,7 +161,7 @@ impl CBlastDbDataLoader {
     }
 
     /// Gets the OID from m_Ids cache or the BLAST databases; -1 if it is not there
-    fn x_get_oid(&self, seqid: &CSeq_id) -> Result<i32, CException> {
+    pub(super) fn x_get_oid(&self, seqid: &CSeq_id) -> Result<i32, CException> {
         let key = seqid.as_fasta_string();
         if let Some(oid) = self.m_Ids.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
             return Ok(*oid);

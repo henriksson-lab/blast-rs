@@ -1,7 +1,7 @@
 //! algo/blast/igblast/igblast: search of the V, D, J and C genes of immunoglobulins and T cell receptors, and
 //! annotation of the queries.
 //!
-//! Left out: the constructor for a remote search, as `CRemoteBlast` is not ported. `Run()` returns the
+//! Left out: the Entrez query and the RID of a remote search, which no program uses. `Run()` returns the
 //! `CIgBlastResults` themselves instead of a set of their base class, so nobody needs `dynamic_cast`.
 //! `CScope::RemoveBioseq` is not ported; the two scopes in `x_annotate_domain` never hold anything but the one
 //! sequence that is removed, so they are emptied. A line of 256 letters or more in an annotation file makes the
@@ -16,7 +16,9 @@ use crate::algo::blast::api::local_blast::CLocalBlast;
 use crate::algo::blast::api::local_db_adapter::CLocalDbAdapter;
 use crate::algo::blast::api::objmgr_query_data::CObjMgr_QueryFactory;
 use crate::algo::blast::api::query_data::IQueryFactory;
+use crate::algo::blast::api::remote_blast::CRemoteBlast;
 use crate::algo::blast::api::sseqloc::{CBlastQueryVector, SSeqLoc};
+use crate::algo::blast::api::uniform_search::CSearchDatabase;
 use crate::algo::blast::composition_adjustment::composition_constants::eNoCompositionBasedStats;
 use crate::algo::blast::core::blast_message::eBlastSevError;
 use crate::corelib::ncbidiag::{eDiag_Warning, err_post};
@@ -574,7 +576,11 @@ fn s_mask(q_id: &CSeq_id, from: i32, to: i32) -> Result<CSeqLocInfo, CException>
 pub struct CIgBlast {
     m_NumThreads: usize,
     m_Query: Arc<CBlastQueryVector>,
-    m_LocalDb: Rc<CLocalDbAdapter>,
+    /// for a local search
+    m_LocalDb: Option<Rc<CLocalDbAdapter>>,
+    /// for a remote search: the subjects or the database
+    m_Subject: Option<Arc<dyn IQueryFactory>>,
+    m_RemoteDb: Option<Arc<CSearchDatabase>>,
     m_Options: Arc<CBlastOptionsHandle>,
     m_IgOptions: Rc<CIgBlastOptions>,
     m_AnnotationInfo: CIgAnnotationInfo,
@@ -590,7 +596,27 @@ impl CIgBlast {
         Ok(CIgBlast {
             m_NumThreads: 1,
             m_Query: query_factory,
-            m_LocalDb: blastdb,
+            m_LocalDb: Some(blastdb),
+            m_Subject: None,
+            m_RemoteDb: None,
+            m_Options: options,
+            m_IgOptions: ig_options,
+            m_AnnotationInfo: annotation_info,
+            m_Scope: scope,
+        })
+    }
+
+    /// Remote Igblast search API
+    /// `query_factory`: Concatenated query sequences; `blastdb`: Remote BLAST database to search; `subjects`: Subject
+    /// sequences to search; `options`: Blast search options; `ig_options`: Additional Ig-BLAST specific options
+    pub fn new_remote(query_factory: Arc<CBlastQueryVector>, blastdb: Option<Arc<CSearchDatabase>>, subjects: Option<Arc<dyn IQueryFactory>>, options: Arc<CBlastOptionsHandle>, ig_options: Rc<CIgBlastOptions>, scope: CScope) -> Result<Self, CException> {
+        let annotation_info = CIgAnnotationInfo::new(&ig_options)?;
+        Ok(CIgBlast {
+            m_NumThreads: 1,
+            m_Query: query_factory,
+            m_LocalDb: None,
+            m_Subject: subjects,
+            m_RemoteDb: blastdb,
             m_Options: options,
             m_IgOptions: ig_options,
             m_AnnotationInfo: annotation_info,
@@ -844,11 +870,24 @@ impl CIgBlast {
         }
 
         // *** search user specified db
-        if !Rc::ptr_eq(&self.m_LocalDb, deref(ig_options.m_Db[0].as_ref())?) {
+        let mut result = None;
+        if let Some(local_db) = &self.m_LocalDb {
+            if !Rc::ptr_eq(local_db, deref(ig_options.m_Db[0].as_ref())?) {
+                qf = self.x_setup_db_search(&annots)?;
+                let mut blast = CLocalBlast::from_adapter(qf.clone(), &self.m_Options, local_db.clone())?;
+                blast.set_number_of_threads(self.m_NumThreads);
+                result = Some(blast.run()?);
+            }
+        } else {
             qf = self.x_setup_db_search(&annots)?;
-            let mut blast = CLocalBlast::from_adapter(qf.clone(), &self.m_Options, self.m_LocalDb.clone())?;
-            blast.set_number_of_threads(self.m_NumThreads);
-            let mut result = blast.run()?;
+            let mut blast = match &self.m_RemoteDb {
+                Some(remote_db) => CRemoteBlast::with_database(&*qf, &self.m_Options, remote_db)?,
+                None => CRemoteBlast::with_subjects(&*qf, &self.m_Options, &**deref(self.m_Subject.as_ref())?)?,
+            };
+            blast.submit()?;
+            result = Some(blast.get_result_set()?);
+        }
+        if let Some(mut result) = result {
             self.x_convert_result_type(&mut result)?;
             Self::s_sort_results_by_evalue(&result)?;
             Self::s_append_results(&result, -1, -1, &mut final_results)?;

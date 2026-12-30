@@ -3,6 +3,7 @@
 //! The original describes each type in run-time tables that its streams walk. Here the macros in
 //! `macros.rs` make a reader and a writer for each type, generic over the stream, that make the
 //! same sequence of stream calls.
+pub mod rpcbase;
 pub mod macros;
 pub mod objistrasn;
 pub mod objistrasnb;

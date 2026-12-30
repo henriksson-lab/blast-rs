@@ -1,7 +1,6 @@
 //! app/blast/blast_formatter: Stand-alone command line formatter for BLAST.
 //!
-//! Left out: results of NCBI's servers (`-rid`), and the data loaders that get sequences from there. Both are
-//! explicit errors; the original also only writes at level Info that it has no GenBank loader.
+//! Not translated yet: the data loader for GenBank.
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
 use crate::NCBI_THROW;
 use crate::STR;
@@ -11,7 +10,7 @@ use crate::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParam
 use crate::algo::blast::api::local_db_adapter::CLocalDbAdapter;
 use crate::algo::blast::api::objmgr_query_data::CObjMgr_QueryFactory;
 use crate::algo::blast::api::psiblast_iteration::TSeqIds;
-use crate::algo::blast::api::remote_blast::{CRemoteBlast, flatten_bioseq_set, s_not_translated};
+use crate::algo::blast::api::remote_blast::{CRemoteBlast, ESearchStatus::*, flatten_bioseq_set};
 use crate::algo::blast::api::sseqloc::*;
 use crate::algo::blast::api::uniform_search::*;
 use crate::algo::blast::api::version::blast_version_print;
@@ -35,9 +34,12 @@ use crate::objects::scoremat::*;
 use crate::objects::seq::CBioseq;
 use crate::objects::seqloc::*;
 use crate::objects::seqset::CSeq_entry;
-use crate::objmgr::object_manager::CObjectManager;
+use crate::objmgr::object_manager::{CObjectManager, EIsDefault::eDefault};
 use crate::objmgr::scope::CScope;
 use crate::objtools::blast::seqdb_reader::seqdbcommon::CSeqDBGiList;
+use crate::objtools::data_loaders::blastdb::bdbloader::EDbType;
+use crate::objtools::data_loaders::blastdb::bdbloader_rmt::CRemoteBlastDbDataLoader;
+use std::io::Write;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -100,10 +102,37 @@ fn s_initialize_subject(db_args: &CBlastDatabaseArgs, opts_hndl: &Arc<CBlastOpti
         Ok(db_adapter)
     };
     match open() {
-        // The original first tries the data loader for NCBI's databases.
-        Err(e) if e.is_a("CSeqDBException") => NCBI_THROW!(CException, eUnknown, "Fail to initialize local or remote DB"),
+        Err(e) if e.is_a("CSeqDBException") => {
+            set_diag_post_level(eDiag_Critical);
+            let open_remote = || -> Result<CLocalDbAdapter, CException> {
+                let db_adapter = CLocalDbAdapter::from_database(&search_db);
+                let dbtype = if search_db.is_protein() { EDbType::eProtein } else { EDbType::eNucleotide };
+                let om = CObjectManager::get_instance();
+                let (loader, _) = CRemoteBlastDbDataLoader::register_in_object_manager(om, search_db.get_database_name(), dbtype, true, eDefault, CBlastDatabaseArgs::kSubjectsDataLoaderPriority)?;
+                scope.add_data_loader(&loader.get_name(), CBlastDatabaseArgs::kSubjectsDataLoaderPriority)?;
+                Ok(db_adapter)
+            };
+            let db_adapter = open_remote();
+            set_diag_post_level(eDiag_Warning);
+            match db_adapter {
+                Ok(db_adapter) => {
+                    log_post(eDiag_Info, &STR!("Remote ", search_db.get_database_name()));
+                    Ok((db_adapter, true))
+                }
+                Err(_) => NCBI_THROW!(CException, eUnknown, "Fail to initialize local or remote DB"),
+            }
+        }
         r => Ok((r?, false)),
     }
+}
+
+const EXIT_CODE__UNKNOWN_RID: i32 = 1;
+const EXIT_CODE__SEARCH_PENDING: i32 = 2;
+const EXIT_CODE__SEARCH_FAILED: i32 = 3;
+
+/// `cerr << text`
+fn s_cerr(text: &[u8]) {
+    let _ = std::io::stderr().write_all(text);
 }
 
 impl CBlastFormatterApp {
@@ -280,7 +309,7 @@ impl CBlastFormatterApp {
         if fmt_args.archive_format_requested(args)? {
             let rmt_blast = self.rmt_blast()?;
             let num_iters = if isPsiBlast { rmt_blast.get_psi_number_of_iterations()? } else { 0 };
-            if let (true, Some(pssm)) = (isPsiBlast, rmt_blast.get_pssm()) {
+            if let (true, Some(pssm)) = (isPsiBlast, rmt_blast.get_pssm()?) {
                 formatter.write_archive_pssm(pssm, &opts_handle, &results, num_iters, &[])?;
             } else {
                 let query_factory = CObjMgr_QueryFactory::from_query_vector(queries.clone())?;
@@ -346,9 +375,25 @@ impl CBlastFormatterApp {
                 r => r.map(|()| status),
             };
         }
-        // without a request id this throws, as the original does
-        args.get(kArgRid)?.as_string()?;
-        s_not_translated()
+        let kRid = args.get(kArgRid)?.as_string()?;
+        self.m_RmtBlast = Some(CRemoteBlast::from_rid(kRid)?);
+        match self.rmt_blast()?.check_status()? {
+            eStatus_Unknown => {
+                s_cerr(&STR!("Unknown/invalid RID '", kRid, "'.\n"));
+                status = EXIT_CODE__UNKNOWN_RID;
+            }
+            eStatus_Done => status = self.print_formatted_output(args)?,
+            eStatus_Pending => {
+                s_cerr(&STR!("RID '", kRid, "' is still pending.\n"));
+                status = EXIT_CODE__SEARCH_PENDING;
+            }
+            eStatus_Failed => {
+                s_cerr(&STR!("RID '", kRid, "' has failed\n"));
+                s_cerr(&STR!(self.rmt_blast()?.get_errors(), "\n"));
+                status = EXIT_CODE__SEARCH_FAILED;
+            }
+        }
+        Ok(status)
     }
 
     fn x_add_cmd_options(&mut self, args: &CArgs) -> Result<(), CException> {

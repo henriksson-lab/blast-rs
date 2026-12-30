@@ -141,6 +141,7 @@ impl CException {
             own = match own {
                 "CPssmEngineException" | "CRemoteBlastException" => "CBlastException",
                 "CEofException" => "CIOException",
+                "CIO_Exception" => "CConnException",
                 "CIOException" => "CUtilException",
                 "CUnassignedMember" | "CInvalidChoiceSelection" | "CSerialFacetException" => "CSerialException",
                 "CObjReaderParseException" => "CObjReaderException",

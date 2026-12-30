@@ -158,6 +158,37 @@ impl CDataSource_ScopeInfo {
         Ok(find())
     }
 
+    /// `GetBlobs(match_map)` of a loader that loads several entries at once
+    fn get_blobs(&self, loader: &Arc<dyn CDataLoader>, match_map: Vec<(&CSeq_id, &mut Option<Arc<CBioseq_Info>>)>) -> Result<(), CException> {
+        let mut ids: Vec<CSeq_id> = vec![];
+        let mut places = HashMap::new();
+        for (id, _) in &match_map {
+            places.entry(id.as_fasta_string()).or_insert_with(|| {
+                ids.push((*id).clone());
+                ids.len() - 1
+            });
+        }
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let mut found = Vec::with_capacity(ids.len());
+        for (id, tse) in ids.iter().zip(loader.get_blobs(&ids)?) {
+            found.push(match tse {
+                None => None,
+                Some(tse) => {
+                    // x_GetSeqMatch(idh, locks): only in the entry for this id
+                    let mut index = SIndex::default();
+                    self.add_tse(&tse.entry, tse.chunks)?.iter().for_each(|info| index.add(info));
+                    index.get_seq_match(id, x_any)
+                }
+            });
+        }
+        for (id, r#match) in match_map {
+            *r#match = found[places[&id.as_fasta_string()]].clone();
+        }
+        Ok(())
+    }
+
     /// `CTSE_Info::x_SetBioseqIds` of all sequences of an entry
     fn x_check_ids(tse: &[*const CBioseq]) -> Result<(), CException> {
         let mut m_Bioseqs = std::collections::BTreeMap::new();
@@ -674,6 +705,10 @@ impl CScope {
             for it in srcs.leaves() {
                 let mut to_load: Vec<_> = ids.iter().zip(&mut match_map).filter(|(_, found)| found.is_none()).collect();
                 to_load.sort_by_key(|(id, _)| packed(id));
+                if let Some(loader) = it.m_Loader.as_ref().filter(|loader| loader.loads_in_batches()) {
+                    it.get_blobs(loader, to_load)?;
+                    continue;
+                }
                 for (id, found) in to_load {
                     *found = it.best_resolve(id, x_any)?;
                 }

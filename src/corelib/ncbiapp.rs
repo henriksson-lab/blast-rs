@@ -33,6 +33,8 @@ impl CAppException {
 #[derive(Default)]
 pub struct CNcbiApplicationAPI {
     pub m_config: CNcbiRegistry,
+    /// Name of the program
+    pub m_ProgramDisplayName: string,
 }
 
 static m_Instance: AtomicPtr<CNcbiApplicationAPI> = AtomicPtr::new(std::ptr::null_mut());
@@ -50,6 +52,11 @@ impl CNcbiApplicationAPI {
 
     pub fn get_config(&self) -> &CNcbiRegistry {
         &self.m_config
+    }
+
+    /// Get the application's "display" name: the one it was started with, without directory and extension
+    pub fn get_program_display_name(&self) -> string {
+        self.m_ProgramDisplayName.clone()
     }
 
     /// `FindProgramExecutablePath`: as it was called, and with links followed
@@ -203,7 +210,7 @@ fn s_try_init(app: &mut dyn CNcbiApplication, setup: &mut CAppSetup, conf: &stri
     if let Some(sev) = str_to_severity_level(&reg.get(b"DEBUG", b"DIAG_POST_LEVEL")) {
         set_diag_fixed_post_level(sev);
     }
-    CNcbiApplicationAPI { m_config: reg }.set_instance();
+    CNcbiApplicationAPI { m_config: reg, m_ProgramDisplayName: CDirEntry::split_path(&exe.0).1 }.set_instance();
     app.init(setup)
 }
 

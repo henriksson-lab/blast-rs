@@ -37,6 +37,21 @@ pub use ESegmentType::*;
 /// Loads a part of a sequence when it is first used: what BLAST needs of `CTSE_Chunk_Info`.
 pub trait IChunkLoader: Send + Sync {
     fn load(&self) -> Result<CSeq_data, CException>;
+
+    /// What to know loaders by that load several parts at once; none if this one doesn't
+    fn get_batch_loader(&self) -> Option<*const ()> {
+        None
+    }
+
+    /// The sequence in the loader, begin and end
+    fn get_place(&self) -> (i32, TSeqPos, TSeqPos) {
+        (0, 0, 0)
+    }
+
+    /// `CDataLoader::GetChunks`, for parts with the same `get_batch_loader`
+    fn get_chunks(&self, _places: &[(i32, TSeqPos, TSeqPos)]) -> Result<Vec<CSeq_data>, CException> {
+        Ok(vec![])
+    }
 }
 
 pub struct CChunk {
@@ -58,6 +73,26 @@ impl CChunk {
             }
         }
         Ok(self.m_Data.get().unwrap())
+    }
+
+    /// Loads the parts that are not loaded yet, those of one loader together.
+    fn load_chunks(mut chunks: Vec<Arc<CChunk>>) -> Result<(), CException> {
+        while let Some(loader) = chunks.last().map(|chunk| chunk.m_Loader.get_batch_loader()) {
+            // Collect and lock chunks from one loader to be loaded, always in the same order
+            let mut locked: Vec<Arc<CChunk>> = chunks.extract_if(.., |chunk| chunk.m_Loader.get_batch_loader() == loader).collect();
+            locked.sort_by_key(|chunk| chunk.m_Loader.get_place());
+            let guards: Vec<_> = locked.iter().map(|chunk| chunk.m_LoadMutex.lock().unwrap_or_else(|e| e.into_inner())).collect();
+            let load_chunks: Vec<&Arc<CChunk>> = locked.iter().filter(|chunk| chunk.m_Data.get().is_none()).collect();
+            // load the chunks
+            if let Some(first) = load_chunks.first() {
+                let places: Vec<_> = load_chunks.iter().map(|chunk| chunk.m_Loader.get_place()).collect();
+                for (chunk, data) in load_chunks.iter().zip(first.m_Loader.get_chunks(&places)?) {
+                    let _ = chunk.m_Data.set(data);
+                }
+            }
+            drop(guards);
+        }
+        Ok(())
     }
 }
 
@@ -397,6 +432,14 @@ impl CSeqMap {
         self.x_get_bioseq(seg, scope)?.get_seq_map()
     }
 
+    /// `x_GetChunkToLoad`, for loaders that load several parts at once
+    pub(super) fn x_get_chunk_to_load(&self, seg: &CSegment) -> Option<Arc<CChunk>> {
+        match &seg.m_RefObject {
+            ERefObject::Chunk(chunk) if chunk.m_Data.get().is_none() && chunk.m_Loader.get_batch_loader().is_some() => Some(chunk.clone()),
+            _ => None,
+        }
+    }
+
     pub(super) fn x_get_seq_data(&self, seg: &CSegment) -> Result<&CSeq_data, CException> {
         unsafe {
             match (&seg.m_RefObject, seg.m_SegType) {
@@ -507,6 +550,7 @@ impl CSeqMap {
                     next_sel.set_resolve_count(next_depth);
                     next_sel.set_flags(Self::fFindAnyLeaf);
                     let mut next_ids = vec![];
+                    let mut chunks: Vec<Arc<CChunk>> = vec![];
                     let mut it = CSeqMap_CI::new(self, Some(scope), &next_sel, 0)?;
                     while it.is_valid() {
                         if it.x_get_resolve_count() == 0 {
@@ -514,6 +558,7 @@ impl CSeqMap {
                                 next_ids.push(it.get_ref_seqid()?.clone());
                             } else {
                                 found_length = found_length.wrapping_add(it.get_length());
+                                chunks.extend(it.x_get_chunk_to_load());
                             }
                         }
                         it.next(true)?;
@@ -521,6 +566,9 @@ impl CSeqMap {
                     if it.get_position() < stop {
                         return Ok(false);
                     }
+                    chunks.sort_by_key(Arc::as_ptr);
+                    chunks.dedup_by(|a, b| Arc::ptr_eq(a, b));
+                    CChunk::load_chunks(chunks)?;
                     if !next_ids.is_empty() {
                         deeper = true;
                         if scope.get_bioseq_handles(&next_ids)?.iter().any(|bh| bh.is_none()) {
