@@ -1,10 +1,22 @@
 //! objects/seqfeat/Gene_ref
 //!
-//! Left out: `IsSuppressed`, `RefersToSameGene`.
+//! Left out: `RefersToSameGene`.
 use super::*;
 use crate::corelib::string;
 
 impl CGene_ref {
+    /// See if this is a suppressor gene xref, i.e. if every field is empty or unset
+    pub fn is_suppressed(&self) -> bool {
+        let is_set = |x: &Option<string>| x.as_ref().is_some_and(|x| !x.is_empty());
+        !(is_set(&self.locus)
+            || is_set(&self.desc)
+            || self.syn.as_ref().is_some_and(|x| !x.is_empty())
+            || is_set(&self.locus_tag)
+            || self.db.as_ref().is_some_and(|x| !x.is_empty())
+            || is_set(&self.allele)
+            || is_set(&self.maploc))
+    }
+
     /// Append a label to "label" based on content
     pub fn get_label(&self, label: &mut string) {
         if let Some(locus) = &self.locus {

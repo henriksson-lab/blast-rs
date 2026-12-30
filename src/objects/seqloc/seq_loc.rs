@@ -8,6 +8,7 @@ use crate::corelib::ncbiexpt::CException;
 use crate::objects::TSeqPos;
 use crate::objects::general::{CInt_fuzz, CInt_fuzz_C_Range};
 use crate::objects::seq::seq_id_handle::CSeq_id_Handle;
+use crate::objects::CObject_id;
 use std::collections::BTreeMap;
 use crate::util::range::TSeqRange;
 use crate::{NCBI_THROW, STR};
@@ -569,6 +570,8 @@ pub struct SSeq_loc_CI_RangeInfo<'a> {
     /// `m_IsSetStrand`, `m_Strand`
     pub m_Strand: Option<ENa_strand>,
     pub m_Fuzz: (Option<&'a CInt_fuzz>, Option<&'a CInt_fuzz>),
+    /// The location that has the interval or point: what `GetEmbeddingSeq_loc` returns
+    pub m_Loc: &'a CSeq_loc,
 }
 
 impl SSeq_loc_CI_RangeInfo<'_> {
@@ -616,23 +619,23 @@ impl<'a> CSeq_loc_CI<'a> {
             CSeq_loc::e_not_set | CSeq_loc::e_Null(_) | CSeq_loc::e_Empty(_) => {
                 if self.m_EmptyFlag == eEmpty_Allow {
                     let id = if let CSeq_loc::e_Empty(id) = loc { id } else { &NO_ID };
-                    self.m_Ranges.push(SSeq_loc_CI_RangeInfo { m_Id: id, m_Range: TSeqRange::get_empty(), m_Strand: None, m_Fuzz: (None, None) });
+                    self.m_Ranges.push(SSeq_loc_CI_RangeInfo { m_Id: id, m_Range: TSeqRange::get_empty(), m_Strand: None, m_Fuzz: (None, None), m_Loc: loc });
                 }
             }
             CSeq_loc::e_Whole(id) => {
-                self.m_Ranges.push(SSeq_loc_CI_RangeInfo { m_Id: id, m_Range: TSeqRange::get_whole(), m_Strand: None, m_Fuzz: (None, None) });
+                self.m_Ranges.push(SSeq_loc_CI_RangeInfo { m_Id: id, m_Range: TSeqRange::get_whole(), m_Strand: None, m_Fuzz: (None, None), m_Loc: loc });
             }
-            CSeq_loc::e_Int(int) => self.x_process_interval(int),
-            CSeq_loc::e_Pnt(pnt) => self.x_process_point(pnt),
+            CSeq_loc::e_Int(int) => self.x_process_interval(int, loc),
+            CSeq_loc::e_Pnt(pnt) => self.x_process_point(pnt, loc),
             CSeq_loc::e_Packed_int(ints) => {
                 for int in &ints.0 {
-                    self.x_process_interval(int);
+                    self.x_process_interval(int, loc);
                 }
             }
             CSeq_loc::e_Packed_pnt(pack_pnt) => {
                 let fuzz = pack_pnt.fuzz.as_ref();
                 for pi in &pack_pnt.points {
-                    self.m_Ranges.push(SSeq_loc_CI_RangeInfo { m_Id: &pack_pnt.id, m_Range: TSeqRange::new(*pi, *pi), m_Strand: pack_pnt.strand, m_Fuzz: (fuzz, fuzz) });
+                    self.m_Ranges.push(SSeq_loc_CI_RangeInfo { m_Id: &pack_pnt.id, m_Range: TSeqRange::new(*pi, *pi), m_Strand: pack_pnt.strand, m_Fuzz: (fuzz, fuzz), m_Loc: loc });
                 }
             }
             CSeq_loc::e_Mix(mix) => {
@@ -646,9 +649,9 @@ impl<'a> CSeq_loc_CI<'a> {
                 }
             }
             CSeq_loc::e_Bond(bond) => {
-                self.x_process_point(&bond.a);
+                self.x_process_point(&bond.a, loc);
                 if let Some(b) = &bond.b {
-                    self.x_process_point(b);
+                    self.x_process_point(b, loc);
                 }
             }
             CSeq_loc::e_Feat(_) => NCBI_THROW!(CSeqLocException, eUnsupported, STR!("CSeq_loc_CI: unsupported location type: ", loc.which().selection_name())),
@@ -656,18 +659,19 @@ impl<'a> CSeq_loc_CI<'a> {
         Ok(())
     }
 
-    fn x_process_interval(&mut self, seq_int: &'a CSeq_interval) {
+    fn x_process_interval(&mut self, seq_int: &'a CSeq_interval, loc: &'a CSeq_loc) {
         self.m_Ranges.push(SSeq_loc_CI_RangeInfo {
             m_Id: &seq_int.id,
             m_Range: TSeqRange::new(seq_int.from, seq_int.to),
             m_Strand: seq_int.strand,
             m_Fuzz: (seq_int.fuzz_from.as_ref(), seq_int.fuzz_to.as_ref()),
+            m_Loc: loc,
         });
     }
 
-    fn x_process_point(&mut self, seq_pnt: &'a CSeq_point) {
+    fn x_process_point(&mut self, seq_pnt: &'a CSeq_point, loc: &'a CSeq_loc) {
         let fuzz = seq_pnt.fuzz.as_ref();
-        self.m_Ranges.push(SSeq_loc_CI_RangeInfo { m_Id: &seq_pnt.id, m_Range: TSeqRange::new(seq_pnt.point, seq_pnt.point), m_Strand: seq_pnt.strand, m_Fuzz: (fuzz, fuzz) });
+        self.m_Ranges.push(SSeq_loc_CI_RangeInfo { m_Id: &seq_pnt.id, m_Range: TSeqRange::new(seq_pnt.point, seq_pnt.point), m_Strand: seq_pnt.strand, m_Fuzz: (fuzz, fuzz), m_Loc: loc });
     }
 }
 
@@ -724,26 +728,49 @@ impl CSeq_loc {
         Ok(())
     }
 
-    /// `Merge(flags, 0)`: all ranges are converted to intervals and points, and merged according to the
-    /// flags. Every id is its own synonym.
+    /// `Merge(flags, 0)`: every id is its own synonym.
     pub fn merge(&self, flags: TOpFlags) -> Result<CSeq_loc, CException> {
+        self.merge_with(flags, &mut CDummySynonymMapper)
+    }
+
+    /// `Merge(flags, syn_mapper)`: all ranges are converted to intervals and points, and merged according to the flags.
+    pub fn merge_with(&self, flags: TOpFlags, syn_mapper: &mut dyn ISynonymMapper) -> Result<CSeq_loc, CException> {
         let mut ret = CSeq_loc::default();
         if flags & fMerge_SingleRange != 0 {
-            x_single_range(&mut ret, self)?;
+            x_single_range(&mut ret, self, syn_mapper)?;
         } else if flags & fSort == 0 {
-            x_merge_no_sort(&mut ret, self, flags)?;
+            x_merge_no_sort(&mut ret, self, flags, syn_mapper)?;
         } else {
-            x_merge_and_sort(&mut ret, self, flags)?;
+            x_merge_and_sort(&mut ret, self, flags, syn_mapper)?;
         }
         Ok(ret)
     }
 
-    /// `Add(other, flags, 0)`: add ranges from the other seq-loc and merge
+    /// `Add(other, flags, 0)`
     pub fn add_flags(&self, other: &CSeq_loc, flags: TOpFlags) -> Result<CSeq_loc, CException> {
+        self.add_with(other, flags, &mut CDummySynonymMapper)
+    }
+
+    /// `Add(other, flags, syn_mapper)`: add ranges from the other seq-loc and merge
+    pub fn add_with(&self, other: &CSeq_loc, flags: TOpFlags, syn_mapper: &mut dyn ISynonymMapper) -> Result<CSeq_loc, CException> {
         let mut tmp = CSeq_loc_mix::default();
         tmp.add_seq_loc(self);
         tmp.add_seq_loc(other);
-        CSeq_loc::e_Mix(tmp).merge(flags)
+        CSeq_loc::e_Mix(tmp).merge_with(flags, syn_mapper)
+    }
+}
+
+/// Used by some location operations to find synonyms of an id
+pub trait ISynonymMapper {
+    /// The best synonym, or the id itself if there are none
+    fn get_best_synonym(&mut self, id: &CSeq_id) -> Result<CSeq_id_Handle, CException>;
+}
+
+/// Every id is its own synonym
+struct CDummySynonymMapper;
+impl ISynonymMapper for CDummySynonymMapper {
+    fn get_best_synonym(&mut self, id: &CSeq_id) -> Result<CSeq_id_Handle, CException> {
+        Ok(CSeq_id_Handle::get_handle(id))
     }
 }
 
@@ -843,9 +870,30 @@ impl CRangeWithFuzz {
     }
 }
 
-/// Wrapper for seq-id handle, used to preserve information about local ids, which the handle may change.
-/// (`CSeq_id_Handle` keeps the id as it is here.)
-type CSeq_id_Handle_Wrapper<'a> = &'a CSeq_id;
+/// Wrapper for seq-id handle, used to preserve information about local ids: a location keeps its own local id, even if its
+/// best synonym is another one.
+#[derive(Clone)]
+struct CSeq_id_Handle_Wrapper<'a> {
+    m_Handle: CSeq_id_Handle,
+    m_Id: Option<&'a CSeq_id>,
+}
+
+impl<'a> CSeq_id_Handle_Wrapper<'a> {
+    fn new(syn_mapper: &mut dyn ISynonymMapper, id: &'a CSeq_id) -> Result<Self, CException> {
+        let is_local_str = matches!(id, CSeq_id::e_Local(CObject_id::e_Str(_)));
+        Ok(CSeq_id_Handle_Wrapper { m_Handle: syn_mapper.get_best_synonym(id)?, m_Id: is_local_str.then_some(id) })
+    }
+
+    fn get_seq_id(&self) -> &CSeq_id {
+        self.m_Id.unwrap_or(self.m_Handle.get_seq_id())
+    }
+
+    /// False for the id of a NULL
+    fn is_set(&self) -> bool {
+        !matches!(self.m_Handle.get_seq_id(), CSeq_id::e_not_set)
+    }
+}
+
 type TIdToRangeMap<'a> = BTreeMap<CSeq_id_Handle, (CSeq_id_Handle_Wrapper<'a>, Vec<CRangeWithFuzz>)>;
 
 /// `CRange_Less`: whole < empty < others, by start, then by end
@@ -918,9 +966,10 @@ fn x_merge_ranges(rg1: &mut CRangeWithFuzz, str1: ENa_strand, rg2: &CRangeWithFu
 }
 
 /// Push the range to the destination seq-loc
-fn x_push_range(dst: &mut CSeq_loc, id: &CSeq_id, rg: &CRangeWithFuzz, strand: ENa_strand) {
+fn x_push_range(dst: &mut CSeq_loc, idh: &CSeq_id_Handle_Wrapper, rg: &CRangeWithFuzz, strand: ENa_strand) {
+    let id = idh.get_seq_id();
     let strand = (strand != eNa_strand_unknown).then_some(strand);
-    let loc = if matches!(id, CSeq_id::e_not_set) {
+    let loc = if !idh.is_set() {
         CSeq_loc::e_Null(Default::default())
     } else if rg.rg.is_whole() {
         CSeq_loc::e_Whole(id.clone())
@@ -948,29 +997,30 @@ fn x_push_range(dst: &mut CSeq_loc, id: &CSeq_id, rg: &CRangeWithFuzz, strand: E
     }
 }
 
-fn x_single_range(dst: &mut CSeq_loc, src: &CSeq_loc) -> Result<(), CException> {
+fn x_single_range(dst: &mut CSeq_loc, src: &CSeq_loc, syn_mapper: &mut dyn ISynonymMapper) -> Result<(), CException> {
     // Create a single range
     let mut total_rg = CRangeWithFuzz::get_empty();
-    let mut first: Option<(&CSeq_id, ENa_strand)> = None;
+    let mut first: Option<(CSeq_id_Handle_Wrapper, ENa_strand)> = None;
     for it in &CSeq_loc_CI::new(src, eEmpty_Allow, eOrder_Positional)?.m_Ranges {
-        if matches!(it.m_Id, CSeq_id::e_not_set) {
+        let next_id = CSeq_id_Handle_Wrapper::new(syn_mapper, it.m_Id)?;
+        if !next_id.is_set() {
             // Ignore NULLs
             continue;
         }
-        match first {
-            Some((id, _)) => {
+        match &first {
+            Some((first_id, _)) => {
                 // Seq-id may be missing for NULL seq-loc
-                if CSeq_id_Handle::get_handle(id) != CSeq_id_Handle::get_handle(it.m_Id) {
+                if first_id.m_Handle != next_id.m_Handle {
                     NCBI_THROW!(CSeqLocException, eMultipleId, "Can not merge multi-id seq-loc");
                 }
             }
-            None => first = Some((it.m_Id, it.m_Strand.unwrap_or(eNa_strand_unknown))),
+            None => first = Some((next_id, it.m_Strand.unwrap_or(eNa_strand_unknown))),
         }
         total_rg.add(&CRangeWithFuzz::new(it));
     }
     *dst = match first {
         Some((id, strand)) => {
-            let mut interval = CSeq_interval::new(id, total_rg.rg.get_from(), total_rg.rg.get_to(), strand);
+            let mut interval = CSeq_interval::new(id.get_seq_id(), total_rg.rg.get_from(), total_rg.rg.get_to(), strand);
             interval.fuzz_from = total_rg.m_Fuzz_from;
             interval.fuzz_to = total_rg.m_Fuzz_to;
             CSeq_loc::e_Int(interval)
@@ -984,9 +1034,9 @@ fn x_single_range(dst: &mut CSeq_loc, src: &CSeq_loc) -> Result<(), CException> 
 fn x_ranges_to_seq_loc(dst: &mut CSeq_loc, id_map: TIdToRangeMap, default_strand: ENa_strand, flags: TOpFlags) {
     // Iterate ids
     for (id, mut ranges) in id_map.into_values() {
-        if matches!(id, CSeq_id::e_not_set) {
-            // NULL
-            x_push_range(dst, id, &CRangeWithFuzz::get_empty(), eNa_strand_unknown);
+        if !id.is_set() {
+            // All NULLs merged
+            x_push_range(dst, &id, &CRangeWithFuzz::get_empty(), eNa_strand_unknown);
             continue;
         }
         if flags & fSort != 0 {
@@ -1002,32 +1052,33 @@ fn x_ranges_to_seq_loc(dst: &mut CSeq_loc, id_map: TIdToRangeMap, default_strand
             }
             // Push the last range and remember the next one
             if have_range {
-                x_push_range(dst, id, &last_rg, default_strand);
+                x_push_range(dst, &id, &last_rg, default_strand);
             }
             last_rg = rg;
             have_range = true;
         }
         if have_range {
-            x_push_range(dst, id, &last_rg, default_strand);
+            x_push_range(dst, &id, &last_rg, default_strand);
         }
     }
 }
 
-fn x_merge_no_sort(dst: &mut CSeq_loc, src: &CSeq_loc, flags: TOpFlags) -> Result<(), CException> {
+fn x_merge_no_sort(dst: &mut CSeq_loc, src: &CSeq_loc, flags: TOpFlags, syn_mapper: &mut dyn ISynonymMapper) -> Result<(), CException> {
     debug_assert!(flags & fSort == 0);
-    let mut last: Option<(&CSeq_id, CRangeWithFuzz, ENa_strand)> = None;
+    let mut last: Option<(CSeq_id_Handle_Wrapper, CRangeWithFuzz, ENa_strand)> = None;
     for it in &CSeq_loc_CI::new(src, eEmpty_Allow, eOrder_Positional)?.m_Ranges {
+        let idh = CSeq_id_Handle_Wrapper::new(syn_mapper, it.m_Id)?;
         let it_rg = CRangeWithFuzz::new(it);
         let strand = it.m_Strand.unwrap_or(eNa_strand_unknown);
         if let Some((last_id, last_rg, last_strand)) = &mut last {
             // ID and strand must match
-            if CSeq_id_Handle::get_handle(last_id) == CSeq_id_Handle::get_handle(it.m_Id) && x_merge_ranges(last_rg, *last_strand, &it_rg, strand, flags) {
+            if last_id.m_Handle == idh.m_Handle && x_merge_ranges(last_rg, *last_strand, &it_rg, strand, flags) {
                 continue;
             }
             // No merging - push the previous range, prepare the next one
             x_push_range(dst, last_id, last_rg, *last_strand);
         }
-        last = Some((it.m_Id, it_rg, strand));
+        last = Some((idh, it_rg, strand));
     }
     // Push the last range if any
     if let Some((last_id, last_rg, last_strand)) = &last {
@@ -1039,7 +1090,7 @@ fn x_merge_no_sort(dst: &mut CSeq_loc, src: &CSeq_loc, flags: TOpFlags) -> Resul
     Ok(())
 }
 
-fn x_merge_and_sort(dst: &mut CSeq_loc, src: &CSeq_loc, flags: TOpFlags) -> Result<(), CException> {
+fn x_merge_and_sort(dst: &mut CSeq_loc, src: &CSeq_loc, flags: TOpFlags, syn_mapper: &mut dyn ISynonymMapper) -> Result<(), CException> {
     let use_strand = flags & fStrand_Ignore == 0;
     // Id -> range maps for both strands; without strands both go to the first
     let mut id_map_plus = TIdToRangeMap::new();
@@ -1048,10 +1099,11 @@ fn x_merge_and_sort(dst: &mut CSeq_loc, src: &CSeq_loc, flags: TOpFlags) -> Resu
     let mut default_minus = eNa_strand_unknown;
     // Split the location by strand and id
     for it in &CSeq_loc_CI::new(src, eEmpty_Allow, eOrder_Positional)?.m_Ranges {
+        let idh = CSeq_id_Handle_Wrapper::new(syn_mapper, it.m_Id)?;
         let strand = it.m_Strand.unwrap_or(eNa_strand_unknown);
         let reverse = is_reverse(strand);
         let map = if reverse && use_strand { &mut id_map_minus } else { &mut id_map_plus };
-        map.entry(CSeq_id_Handle::get_handle(it.m_Id)).or_insert_with(|| (it.m_Id, vec![])).1.push(CRangeWithFuzz::new(it));
+        map.entry(idh.m_Handle.clone()).or_insert_with(|| (idh, vec![])).1.push(CRangeWithFuzz::new(it));
         if use_strand {
             let (default, plain) = if reverse { (&mut default_minus, eNa_strand_minus) } else { (&mut default_plus, eNa_strand_plus) };
             if *default == eNa_strand_unknown {

@@ -1,12 +1,14 @@
 //! objmgr/util/create_defline: the title of a sequence.
 //!
-//! Left out: `CSeqEntryIndex`, the flag fShowModifiers (`x_GetModifiers`), and `CAutoDef`. A sequence with instructions for the
-//! latter, which can only come from an ASN.1 file, is an error where the original would look at them.
+//! Left out: `CSeqEntryIndex`, and the flag fShowModifiers (`x_GetModifiers`).
 use crate::corelib::ncbidiag::{eDiag_Error, err_post};
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::ncbistr::NStr;
 use crate::corelib::string;
 use crate::objects::*;
+use super::autodef::CAutoDef;
+use super::autodef_mod_combo::CAutoDefModifierCombo;
+use super::autodef_options::CAutoDefOptions;
 use super::feature::{self, CFeatTree};
 use super::seq_loc_util::*;
 use super::sequence::*;
@@ -158,12 +160,6 @@ fn x_clean_and_compress(instr: &[u8], is_prot: bool) -> string {
     out
 }
 
-fn s_not_translated(what: &str) -> Result<(), CException> {
-    let msg = STR!("Titles of sequences with ", what, " are not supported in this version");
-    err_post(eDiag_Error, &msg);
-    NCBI_THROW!(CObjMgrException, eNotImplemented, msg)
-}
-
 /// `CFeat_CI(bsh, type)`
 fn s_features(bsh: &CBioseq_Handle, type_: CSeqFeatData_E_Choice) -> Result<Vec<CMappedFeat>, CException> {
     CFeat_CI::from_bioseq(bsh, &SAnnotSelector::from_feat_type(type_))
@@ -249,7 +245,7 @@ fn x_get_source_feat_via_cds(bsh: &CBioseq_Handle) -> Result<Option<string>, CEx
     let scope = bsh.get_scope();
     let Some(cds_feat) = get_mapped_cds_for_product(bsh)? else { return Ok(None) };
     let cds_loc = &cds_feat.get_original_feature().location;
-    let find = |loc: &CSeq_loc| get_best_overlapping_feat_subtype(loc, CSeqFeatData::eSubtype_biosrc, eOverlap_SubsetRev, scope);
+    let find = |loc: &CSeq_loc| get_best_overlapping_feat_subtype(loc, CSeqFeatData::eSubtype_biosrc, eOverlap_SubsetRev, scope, fBestFeat_Defaults);
     let mut src_feat = find(cds_loc)?;
     if src_feat.is_none() {
         src_feat = find(&get_reverse_complement(cds_loc)?)?;
@@ -285,7 +281,7 @@ fn x_get_seg_seq_info_via_cds(bsh: &CBioseq_Handle) -> Result<Option<SSegSeqInfo
         }
     }
     if ret.locus.is_empty()
-        && let Some(gene) = get_best_overlapping_feat_subtype(&cds.location, CSeqFeatData::eSubtype_gene, eOverlap_Contained, scope)?
+        && let Some(gene) = get_best_overlapping_feat_subtype(&cds.location, CSeqFeatData::eSubtype_gene, eOverlap_Contained, scope, fBestFeat_Defaults)?
     {
         feature::get_label(&gene.get_mapped_feature(), &mut ret.locus, Some(scope))?;
     }
@@ -1758,9 +1754,22 @@ impl CDeflineGenerator {
             && flags & fDoNotUseAutoDef == 0
             && !self.m_IsTLS
             && !self.m_IsNZ
-            && seqdesc_ci(bsh, CSeqdesc_E_Choice::e_User, 0)?.iter().any(|desc| matches!(desc, CSeqdesc::e_User(u) if matches!(&u.type_, CObject_id::e_Str(t) if t.eq_ignore_ascii_case(b"AutodefOptions"))))
         {
-            s_not_translated("AutodefOptions")?;
+            for desc in seqdesc_ci(bsh, CSeqdesc_E_Choice::e_User, 0)? {
+                if let CSeqdesc::e_User(user) = &desc
+                    && matches!(&user.type_, CObject_id::e_Str(t) if t.eq_ignore_ascii_case(b"AutodefOptions"))
+                {
+                    let mut autodef = CAutoDef::default();
+                    autodef.set_options_object(user)?;
+                    let mut mod_combo = CAutoDefModifierCombo::default();
+                    let mut options = CAutoDefOptions::default();
+                    options.init_from_user_object(user)?;
+                    mod_combo.set_options(&options);
+                    self.m_MainTitle = autodef.get_one_def_line(&mod_combo, bsh)?;
+                    s_trim_main_title(&mut self.m_MainTitle);
+                    break;
+                }
+            }
         }
 
         // now set appropriate title

@@ -4,7 +4,7 @@
 //! sources of the same priority are a conflict, and nothing is found; among entries of one source one
 //! that was found before wins, then the first one added; an id keeps its answer until data is added; an id without a version finds the latest version. Left out: annotations
 //! of the data loader for BLAST databases, which has none, editing, scopes within scopes (`AddScope`), history of unresolved ids, matching of local, general and
-//! PDB ids that are not equal, master sequences of segmented sets.
+//! PDB ids that are not equal.
 pub use super::bioseq_handle::CBioseq_Handle;
 pub use super::bioseq_info::CBioseq_Info;
 use super::data_loader::CDataLoader;
@@ -15,11 +15,13 @@ use super::seq_map::*;
 pub use super::tse_info::CTSE_Info;
 use crate::{NCBI_THROW, STR};
 use crate::corelib::ncbiexpt::CException;
+use crate::corelib::ncbiobj::deref;
 use crate::corelib::string;
 use crate::objects::seq_id_handle::CSeq_id_Handle;
 use crate::objects::seqloc::seq_id::e_YES;
+use crate::objects::seqloc::seq_loc::{CSeq_loc_CI, eEmpty_Skip, eOrder_Positional};
 use crate::objects::*;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, RwLock};
 
@@ -507,6 +509,70 @@ impl CScope {
         ret.sort();
         ret.dedup();
         ret
+    }
+
+    /// `GetSynonyms(id)`: all ids of the sequence, in its order; none if it isn't found. Weaker forms of the ids, that the
+    /// original has too, are left out.
+    pub fn get_synonyms(&self, idh: &CSeq_id) -> Result<Option<Vec<CSeq_id>>, CException> {
+        let Some(info) = self.x_get_bioseq_info(idh, x_resolved)? else { return Ok(None) };
+        // x_AddSynonym: an id that was already found to be another sequence is not one
+        let is_synonym = |id: &&CSeq_id| self.x_seq_id_map(id).is_none_or(|x| Arc::ptr_eq(&x, &info));
+        Ok(Some(info.bioseq().id.iter().filter(is_synonym).cloned().collect()))
+    }
+
+    /// `GetBioseqHandle(loc)`: the sequence of a location, or the master of the segments that it is on
+    pub fn get_bioseq_handle_for_loc(&self, loc: &CSeq_loc) -> Result<Option<CBioseq_Handle>, CException> {
+        let citer = CSeq_loc_CI::new(loc, eEmpty_Skip, eOrder_Positional)?;
+        let ids: BTreeSet<CSeq_id_Handle> = citer.m_Ranges.iter().map(|x| CSeq_id_Handle::get_handle(x.m_Id)).collect();
+        // The original looks for the first one again and again
+        let Some(first) = ids.first() else { return Ok(None) };
+        let Some(bh) = self.get_bioseq_handle(first.get_seq_id())? else {
+            if ids.len() == 1 {
+                return Ok(None);
+            }
+            NCBI_THROW!(CObjMgrException, eFindFailed, "CScope_Impl::GetBioseqHandle: Seq-loc references multiple unresolvable seq-ids");
+        };
+
+        let tse = bh.get_tse_info().clone();
+        let mut valid = true;
+        if let Some(master) = tse.get_seg_set_master() {
+            let segs = tse.get_master_seq_segments();
+            let mut master = Some(unsafe { &*master });
+            // Segmented set - check if all ids are parts of the segset, return master sequence.
+            for id in &ids {
+                if deref(segs.as_deref())?.find_seg(id).is_none() {
+                    if ids.len() > 1 {
+                        valid = false;
+                    } else {
+                        // Allow a single bioseq which is not a segment (it can be the master sequence or a standalone
+                        // sequence).
+                        master = None;
+                    }
+                    break;
+                }
+            }
+            if valid && let Some(master) = master {
+                return Ok(self.x_get_handle_of(master));
+            }
+        } else if ids.len() > 1 {
+            // Multiple ids, not a segset.
+            valid = false;
+        }
+        if !valid {
+            NCBI_THROW!(CObjMgrException, eFindFailed, "CScope_Impl::GetBioseqHandle: Seq-loc references multiple seq-ids");
+        }
+        Ok(Some(bh))
+    }
+
+    /// `GetBioseqHandle(CBioseq_Info)`: the handle of a sequence that is part of an entry of this scope
+    pub(super) fn x_get_handle_of(&self, seq: &CBioseq) -> Option<CBioseq_Handle> {
+        let key = s_key(seq.id.first()?);
+        let srcs = self.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner());
+        let info = srcs.leaves().into_iter().find_map(|ds| {
+            let index = ds.m_Index.read().unwrap_or_else(|e| e.into_inner());
+            index.by_id.get(&key).into_iter().flatten().map(|x| &x.1).find(|info| std::ptr::eq(info.bioseq(), seq)).cloned()
+        })?;
+        Some(CBioseq_Handle::new(None, self.clone(), info))
     }
 
     /// `GetBioseqHandle(id, eGetBioseq_Loaded)`

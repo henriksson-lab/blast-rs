@@ -28,6 +28,11 @@ fn s_get_cdregion_order(fd: &CCdregion) -> i32 {
 }
 
 impl CSeq_feat {
+    /// Return a named qualifier; empty if there is none
+    pub fn get_named_qual(&self, qual_name: &[u8]) -> &[u8] {
+        self.qual.iter().flatten().find(|x| x.qual == qual_name).map_or(b"", |x| &x.val)
+    }
+
     pub fn get_type_sorting_order(r#type: CSeqFeatData_E_Choice) -> i32 {
         s_TypeOrder[(r#type as usize).min(s_TypeOrder.len() - 1)]
     }

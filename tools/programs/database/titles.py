@@ -2,6 +2,8 @@
 """Titles made from features: random ASN.1 entries without titles, through makeblastdb and blastdbcmd of both versions.
 
 usage: titles.py <NCBI bin dir> <our bin dir> <work dir> [files] [entries per file] [first seed]
+
+With AUTODEF=1 the entries have a user object AutodefOptions, by which CAutoDef makes the title.
 """
 import os, random, re, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
@@ -242,6 +244,293 @@ class Gen:
         return "set { class nuc-prot, descr { %s%s }, seq-set { %s }%s }" % (src, policy[0], ", ".join([nuc] + prots), self.annots(nf))
 
 
+FLAGS = ["LeaveParenthetical", "SpecifyNuclearProduct", "UseLabels", "AllowModAtEndOfTaxname", "DoNotApplyToSp", "DoNotApplyToNr", "DoNotApplyToCf",
+         "DoNotApplyToAff", "IncludeCountryText", "KeepAfterSemicolon", "AltSpliceFlag", "SuppressLocusTags", "SuppressAlleles", "GeneClusterOppStrand",
+         "SuppressFeatureAltSplice", "SuppressMobileElementSubfeatures", "KeepExons", "KeepIntrons", "KeepRegulatoryFeatures", "KeepPromoters", "UseFakePromoters",
+         "KeepLTRs", "Keep3UTRs", "Keep5UTRs", "KeepuORFs", "KeepMobileElements", "KeepPrecursorRNA", "KeepRepeatRegion", "KeepMiscRecomb", "UseNcRNAComment",
+         "SuppressMiscFeatureSubfeatures", "KeepMisc_recomb", "Unknown thing"]
+ORGMODS = ["strain", "isolate", "serotype", "cultivar", "specimen-voucher", "nat-host", "variety", "sub-species", "culture-collection", "ecotype", "breed", "old-name", "type-material"]
+SUBSRCS = ["clone", "country", "chromosome", "map", "haplotype", "plasmid-name", "segment", "endogenous-virus-name", "isolation-source", "clone-lib", "transgenic", "tissue-type", "note"]
+ORGANELLES = ["mitochondrion", "mitochondrial", "Chloroplast", "plastid", "apicoplast", "nucleomorph", "macronuclear", "bad", "kinetoplast", "chromoplast"]
+ATAX = ["Homo sapiens", "Aus bus", "aus bus", "Aus sp. 7", "Aus f. sp. bus", "Aus cf. bus", "Aus nr. bus", "Aus aff. bus", "Aus bus (Cus 1900)", "Aus bus S1", "Aus bus iso2 x",
+        "Human immunodeficiency virus 1", "Human immunodeficiency virus type 2", "HIV-1", "Influenza A virus", "Influenza A virus (S1(H1N1))", "Influenza B virus", "Influenza C virus (x)",
+        "Influenza D virus", "Trypanosoma brucei", "9 bus"]
+SPACERS = ["internal transcribed spacer 1", "internal transcribed spacer 2", "external transcribed spacer", "18S ribosomal RNA", "28S ribosomal RNA gene", "5.8S ribosomal RNA", "16S-23S ribosomal RNA intergenic spacer",
+           "tRNA-Ala (trnA)", "tRNA-Ile", "tRNA-Ile gene", "intergenic spacer", "foo intergenic spacer region", "internal transcribed spacer 1 region", "trnA-trnI intergenic spacer", "intergenic spacer region", "junk"]
+TRNA = ["tRNA-Leu (trnL)", "trnL-trnF intergenic spacer", "tRNA-Phe (trnF)", "trnF-trnA intergenic spacer", "tRNA-Ala", "trnA-trnI intergenic spacer", "tRNA-Ile (trnI)"]
+PHRASES = ["control region", "D-loop", "tRNA-Pro (trnP)", "tRNA-Phe gene", "tRNA-Thr", "12S ribosomal RNA", "nonsense", "tRNA-pro"]
+MISC = ["similar to kinase; x", "contains foo sequence", "similar to GenBank Accession Number X1 similar to bar", "nonfunctional ligase due to frameshift", "control region", "Control region; x",
+        "abc gene cluster; x", "gene locus", "HLA gene locus and more", "contains promoter and 5' UTR", "nontranscribed spacer", "contains 5S ribosomal RNA and nontranscribed spacer", "some note", "region x sequence; more",
+        "similar to X-like, alternatively spliced", "contains atpB-rbcL intergenic spacer", "intergenic spacer and x", "intergenic spacer A; b", "may contain x intergenic spacer", "atpB intergenic spacer region"]
+
+
+class AutoGen(Gen):
+    def text(self, name):
+        x = "%s %s" % (name[:4], self.pick(["1", "2", "alpha"]))
+        return x + self.pick(["", "", "; more", ": part", " (y)"])
+
+    def orgmod(self, t):
+        v = {"strain": ["S1", "S2; x", "S1"], "isolate": ["iso2", "iso3"], "serotype": ["H1N1", "H3N2; y"], "specimen-voucher": ["personal:V1", "V2:3"]}.get(t) or [self.text(t)]
+        return '{ subtype %s, subname "%s" }' % (t, self.pick(v))
+
+    def subsrc(self, t):
+        v = {"country": ["USA: Ohio", "Sweden"], "plasmid-name": ["pX", "unnamed", "Unnamed"], "transgenic": [""], "segment": ["4"], "note": ["minicircle A; b maxicircle", "macronuclear", "micronuclear", "x"]}.get(t) or [self.text(t)]
+        return '{ subtype %s, name "%s" }' % ("other" if t == "note" else t, self.pick(v))
+
+    def source(self, tax=None):
+        r = self.r
+        o = []
+        if self.p(.9995):
+            o.append('taxname "%s"' % self.pick(ATAX + ["Aus bus"] * 10))
+        else:
+            o.append('common "bus"')
+        n = []
+        if self.p(.7):
+            m = [self.orgmod(t) for t in r.sample(ORGMODS, r.randint(1, 5))]
+            if self.p(.15):
+                m.append('{ subtype other, subname "%s" }' % self.pick(["type strain of Aus bus", "Type Strain Of x; minicircle 7", "z"]))
+            n.append("mod { %s }" % ", ".join(m))
+        if self.p(.2):
+            n.append('div "%s"' % self.pick(["VRL", "INV", "vrl"]))
+        if n:
+            o.append("orgname { %s }" % ", ".join(n))
+        g = "genome %s, " % self.pick(["mitochondrion", "chloroplast", "plasmid", "genomic", "chromosome", "chromosome", "nucleomorph", "plastid", "macronuclear", "apicoplast"]) if self.p(.3) else ""
+        if self.p(.1):
+            g += "origin mut, "
+        sub = ", subtype { %s }" % ", ".join(self.subsrc(t) for t in r.sample(SUBSRCS, r.randint(1, 5))) if self.p(.7) else ""
+        return "{ %sorg { %s }%s }" % (g, ", ".join(o), sub)
+
+    def options(self):
+        r = self.r
+        f = ['{ label str "%s", data bool %s }' % (x if self.p(.9) else x.upper(), self.pick(["TRUE", "TRUE", "TRUE", "FALSE"])) for x in r.sample(FLAGS, r.choice([0, 1, 2, 3, 5, 8, 15]))]
+        S = lambda k, v: f.append('{ label str "%s", data str "%s" }' % (k, v))
+        L = lambda k, v: '{ label str "%s", num %d, data strs { %s } }' % (k, len(v), ", ".join('"%s"' % x for x in v))
+        if self.p(.25):
+            S("FeatureListType", self.pick(["List All Features", "Complete Sequence", "Complete Genome", "Partial Sequence", "Partial Genome", "Sequence", "sequence", "Whole Genome Shotgun Sequence", "?"]))
+        if self.p(.4):
+            S("MiscFeatRule", self.pick(["Delete", "NoncodingProductFeat", "CommentFeat", "commentfeat", "?"]))
+        if self.p(.3):
+            S("HIVRule", self.pick(["PreferClone", "PreferIsolate", "WantBoth", "?"]))
+        if self.p(.2):
+            S("ProductFlag", self.pick(ORGANELLES))
+        if self.p(.2):
+            S("NuclearCopyFlag", self.pick(ORGANELLES))
+        if self.p(.1):
+            f.append(self.pick(['{ label str "SuppressedFeatures", data str "All" }', L("SuppressedFeatures", ["mRNA", "exon"]), L("SuppressedFeatures", ["mat_peptide_aa", "gene", "what"]), L("SuppressedFeatures", ["CDS"])]))
+        if self.p(.05):
+            S("CustomFeatureClause", self.pick(["my clause.", ", odd clause", "  "]))
+        if self.p(.2):
+            f.append('{ label str "MaxMods", data int %d }' % r.randint(0, 3))
+        if self.p(.7):
+            t = []
+            if self.p(.8):
+                t.append(L("SubSources", r.sample(SUBSRCS, r.randint(1, 5)) + (["zzz"] if self.p(.05) else [])))
+            if self.p(.8):
+                t.append(L("OrgMods", r.sample(ORGMODS, r.randint(1, 5)) + (["zzz"] if self.p(.05) else [])))
+            if t:
+                r.shuffle(t)
+                f.append('{ label str "ModifierList", num %d, data fields { %s } }' % (len(t), ", ".join(t)))
+        r.shuffle(f)
+        return 'user { type str "%s", data { %s } }' % ("AutodefOptions" if self.p(.95) else "autodefoptions", ", ".join(f) or '{ label str "x", data bool TRUE }')
+
+    def human_str(self):
+        f = [("StructuredCommentPrefix", "##HumanSTR-START##" if self.p(.9) else "##x##"), ("STR locus name", "D1S1"), ("Length-based allele", "12"), ("Bracketed repeat", "[ATCT]12"),
+             ("Flanking region", "rs1 rs2"), ("Sequencing assay code", "A7"), ("Bracketed record seq.", "[ACT]3")]
+        f = [x for x in f if self.p(.8)]
+        return 'user { type str "StructuredComment", data { %s } }' % ", ".join('{ label str "%s", data str "%s" }' % x for x in f or [("a", "b")])
+
+    def q(self, **kw):
+        return "qual { %s }" % ", ".join('{ qual "%s", val "%s" }' % (k, v) for k, v in kw.items())
+
+    def f(self, data, loc, comment=None, qual=None, more=(), partial=None):
+        x = [m for m in more if m.startswith("id ")] + ["data " + data]
+        if partial if partial is not None else self.p(.15):
+            x.append("partial TRUE")
+        if comment is None and self.p(.12):
+            comment = self.pick(["alternatively spliced", "note 1; x", "a note"])
+        if comment:
+            x.append('comment "%s"' % comment)
+        x += [m for m in more if m.startswith("product ")]
+        x.append("location " + loc)
+        if qual is None and self.p(.03):
+            qual = self.q(pseudogene="unknown")
+        if qual:
+            x.append(qual)
+        x += [m for m in more if m.startswith("xref ")]
+        x += [m for m in more if m.startswith("dbxref ")]
+        if self.p(.06):
+            x.append("pseudo %s" % self.pick(["TRUE", "FALSE"]))
+        return "{ %s }" % ", ".join(x)
+
+    def imp(self, key, loc, **kw):
+        return self.f('imp { key "%s" }' % key, loc, **kw)
+
+    def near(self, segs):
+        i, n = self.pick(segs)
+        a, b = sorted(self.r.sample(range(n), 2))
+        return [(i, a, b, self.pick(["plus", "plus", "minus", "unknown"]))]
+
+    def onefeat(self, segs):
+        r = self.r
+        k = self.pick(["exons", "intron", "3'UTR", "5'UTR", "regulatory", "repeat_region", "mobile", "misc", "misc", "misc", "rna", "rna", "rna", "D-loop", "operon", "LTR", "satellite", "misc_recomb",
+                       "virus", "precursor_RNA", "variation", "promoter", "region", "list"])
+        l = lambda: self.loc(self.near(segs) if self.p(.8) else [(i, 0, n - 1, "plus") for i, n in segs[:1]])
+        if k == "exons":
+            i, n = self.pick(segs)
+            m = r.randint(1, 5)
+            c = sorted(r.sample(range(n), 2 * m))
+            s = self.pick(["plus", "minus"])
+            nums = list(range(1, m + 1))
+            out = []
+            for j in range(m):
+                num = self.pick([str(nums[j])] * 6 + ["1a", "2", " "])
+                out.append(self.imp("exon", self.loc([(i, c[2 * j], c[2 * j + 1], s)]), qual=self.q(number=num) if self.p(.9) else None, comment="alternatively spliced" if self.p(.2) else None))
+            return out
+        if k in ("intron", "3'UTR", "5'UTR", "D-loop", "LTR", "precursor_RNA", "promoter"):
+            c = self.pick(["LTR 5", "x LTR", "y"]) if k == "LTR" and self.p(.7) else None
+            return [self.imp(k, l(), comment=c, qual=self.q(number="1") if k == "intron" and self.p(.5) else None)]
+        if k == "regulatory":
+            return [self.imp(k, l(), qual=self.q(regulatory_class=self.pick(["promoter", "promoter", "enhancer", "TATA_box", " "])))]
+        if k == "repeat_region":
+            q = self.pick([None, self.q(rpt_family="Alu"), self.q(rpt_type="long_terminal_repeat"), self.q(rpt_type="LONG_Terminal_repeat", rpt_family="copia"), self.q(insertion_seq="IS1"), self.q(insertion_seq="unnamed"),
+                           self.q(endogenous_virus="EV1"), self.q(endogenous_virus="unnamed")])
+            return [self.imp(k, l(), qual=q, comment=self.pick([None, "z LTR", "B1"]))]
+        if k == "satellite":
+            return [self.imp("repeat_region", l(), qual=self.q(satellite=self.pick(["microsatellite:A1", "minisatellite", "satellite X; y", "Z9", "microsatellite DNA"])))]
+        if k == "mobile":
+            v = self.pick(["transposon:Tn1", "transposon", "other:foo", "SINE:Alu", "LINE", "MITE:x-MITE", "integron:In1", "integron", "retrotransposon-like x", "abc transposon", "abc transposon def", "P-element:unnamed",
+                           "insertion sequence:IS5", "non-LTR retrotransposon:x", "", "superintegron: q "])
+            return [self.imp("mobile_element", l(), qual=self.q(mobile_element_type=v))]
+        if k == "misc":
+            return [self.imp("misc_feature", l(), comment=self.pick(MISC))]
+        if k == "list":
+            j = r.randint(0, len(TRNA) - 1)
+            c = self.pick([lambda: r.sample(SPACERS, r.randint(1, 4)), lambda: SPACERS[:r.randint(1, 5)], lambda: TRNA[j:j + r.randint(1, 4)], lambda: r.sample(PHRASES, r.randint(1, 3))])()
+            t = (", ".join(c[:-1]) + self.pick([", and ", " and ", ","]) + c[-1]) if len(c) > 1 else c[0]
+            t = self.pick(["", "contains ", "may contain "]) + t + self.pick(["", "", "; more"])
+            return [self.pick([lambda: self.imp("misc_feature", l(), comment=t), lambda: self.f('rna { type %s%s }' % (self.pick(["other", "miscRNA", "rRNA"]), self.pick(["", ', ext name "misc_RNA"', ', ext name "%s"' % t])), l(), comment=t)])()]
+        if k == "rna":
+            t = self.pick(['type tRNA, ext tRNA { aa ncbieaa %d }' % self.pick([65, 76, 70]), 'type rRNA, ext name "16S ribosomal RNA"', 'type rRNA, ext name "5S ribosomal RNA"', "type rRNA", "type tmRNA", 'type premsg', 'type premsg, ext name "pre"',
+                           'type ncRNA, ext gen { class "miRNA", product "mir-1" }', 'type ncRNA, ext gen { class "antisense_RNA" }', 'type ncRNA, ext gen { class "other" }', 'type ncRNA, ext name "ncRNA"', 'type ncRNA', 'type snRNA, ext name "U1"',
+                           'type snoRNA', 'type miscRNA, ext gen { product "misc product" }', 'type other, ext name "some RNA"', 'type mRNA, ext name "kinase"'])
+            return [self.f("rna { %s }" % t, l())]
+        if k == "operon":
+            return [self.imp(k, l(), qual=self.q(operon="lac"))]
+        if k == "misc_recomb":
+            return [self.imp(k, l(), qual=self.pick([None, self.q(recombination_class="mitotic")]))]
+        if k == "virus":
+            return [self.f("biosrc { org { taxname \"V\" }, subtype { { subtype endogenous-virus-name, name \"%s\" } } }" % self.pick(["ERV1", "unnamed"]), l())]
+        if k == "variation":
+            return [self.imp(k, l(), more=['dbxref { { db "dbSNP", tag %s } }' % self.pick(['str "rs77"', "id 78"])])]
+        return [self.f('region "R"', l())]
+
+    def gene_(self, k):
+        f = ['locus "g%d"' % k] if self.p(.8) else []
+        if self.p(.25):
+            f.append('allele "%s"' % self.pick(["-a1", "a2", "G%dx" % k]))
+        if self.p(.2):
+            f.append(self.pick(['desc "gene product %d"' % k, 'desc "g%d"' % k, 'desc "unknown"']))
+        if self.p(.08):
+            f.append("pseudo TRUE")
+        if self.p(.4) or not f:
+            f.append('locus-tag "LT_%d"' % k)
+        return "gene { %s }" % ", ".join(f)
+
+    def aprot(self, pid, name):
+        r = self.r
+        n = r.randint(20, 40)
+        fs = ["{ data prot { name { \"%s\" } }, location int { from 0, to %d, id %s } }" % (name, n - 1, pid)] if self.p(.95) else []
+        if self.p(.3):
+            for _ in range(self.pick([1, 1, 2])):
+                fs.append('{ data prot { name { "mat pep" }, processed mature }, location int { from 3, to 9, id %s } }' % pid)
+        if self.p(.08):
+            fs.append('{ data prot { processed signal-peptide }, location int { from 0, to 2, id %s } }' % pid)
+        return 'seq { id { %s }, descr { %s }, inst { repr raw, mol aa, length %d, seq-data ncbieaa "%s" }%s }' % (pid, self.molinfo("peptide"), n, "".join(r.choice(AA) for _ in range(n)), self.annots(fs))
+
+    def nucfeats(self, segs, circ, pids):
+        r = self.r
+        feats = []
+        names = ["kinase", "ligase isoform A", "ligase isoform B", "ligase", "ligase, splice variant 2", "ligase, splice variant 1", "uORF", "x leader peptide", "mitochondrial ATPase", "plastid x", "chloroplast y", "hypothetical protein"]
+        for k in range(1, r.choice([0, 1, 1, 1, 2, 3]) + 1):
+            base = self.exons(segs, circ)
+            if self.p(.8):
+                feats.append(self.f(self.gene_(k), self.loc(self.sup(base)), more=["id local id %d" % k] if self.p(.4) else []))
+            for _ in range(r.choice([0, 0, 1, 1, 2])):
+                x = self.exons(segs, circ) if self.p(.2) else base
+                name = self.pick(names)
+                if self.p(.5):
+                    feats.append(self.f('rna { type mRNA%s }' % (', ext name "%s"' % name if self.p(.8) else ""), self.loc(self.sup(x) if self.p(.3) else x)))
+                more = []
+                if self.p(.85):
+                    pid = self.protid()
+                    pids.append(self.aprot(pid, name))
+                    more.append("product whole " + pid)
+                if self.p(.2):
+                    more.append("xref { { %s } }" % self.pick(["data gene { }", "data " + self.gene_(k), "id local id %d" % k]))
+                y = x if self.p(.6) else self.sub(x)
+                feats.append(self.f("cdregion { frame one, code { id 1 } }", self.loc(y), more=more, comment=self.pick([None] * 5 + ["pseudo thing; x"])))
+                if self.p(.3) and len(y) > 1:
+                    y = sorted(y, key=lambda z: z[1])
+                    for a, b in zip(y, y[1:]):
+                        if a[0] == b[0] and a[2] + 1 < b[1]:
+                            feats.append(self.imp("intron", self.loc([(a[0], a[2] + 1, b[1] - 1, a[3])]), qual=self.q(number="2")))
+                if self.p(.3):
+                    for j, a in enumerate(y):
+                        feats.append(self.imp("exon", self.loc([a]), qual=self.q(number=str(j + 1))))
+                if self.p(.25):
+                    a = min(y, key=lambda z: z[1])
+                    if a[1] > 1:
+                        feats.append(self.imp("regulatory", self.loc([(a[0], 0, a[1] - 1, a[3])]), qual=self.q(regulatory_class="promoter")))
+        for _ in range(r.choice([0, 0, 0, 1, 1, 2, 3, 6])):
+            feats += self.onefeat(segs)
+        if self.p(.03):
+            feats = [self.f(*x) for x in [('rna { type rRNA, ext name "5S ribosomal RNA" }', self.loc(self.near(segs)), "")] * r.randint(1, 3)] + [self.imp("misc_feature", self.loc(self.near(segs)), comment="nontranscribed spacer")] * r.randint(0, 1)
+        if self.p(.02):
+            feats += [self.f(self.gene_(j), self.loc(self.near(segs))) for j in range(r.randint(95, 106))]
+        return feats
+
+    def descr(self):
+        d = [self.options()]
+        if self.p(.95):
+            d.append("source " + self.source())
+        if self.p(.06):
+            d.append(self.human_str())
+        if self.p(.08):
+            d.append('genbank { keywords { "a", "%s" } }' % self.pick(["TPA:inferential", "tpa:experimental", "TPA"]))
+        self.r.shuffle(d)
+        return d
+
+    def entry(self):
+        r = self.r
+        prots = []
+        length = r.randint(60, 200)
+        d = self.descr()
+        if self.p(.12):
+            ids = [self.nucid()[0] for _ in range(r.randint(2, 3))]
+            segs = [(i, r.randint(40, 90)) for i in ids]
+            main = self.nucid()[0]
+            total = sum(n for _, n in segs)
+            nf = self.nucfeats(segs, False, prots) + (self.nucfeats([(main, total)], False, prots) if self.p(.5) else [])
+            r.shuffle(nf)
+            whole = "seq { id { %s }, descr { %s }, inst { repr seg, mol dna, length %d, ext seg { %s } } }" % (
+                main, self.molinfo("genomic"), total, ", ".join("whole " + i if self.p(.5) else "int { from 0, to %d, id %s }" % (n - 1, i) for i, n in segs))
+            parts = ", ".join("seq { id { %s }, inst { repr raw, mol dna, length %d, seq-data iupacna \"%s\" } }" % (i, n, "".join(r.choice("ACGT") for _ in range(n))) for i, n in segs)
+            nuc = "set { class segset, seq-set { %s, set { class parts, seq-set { %s } } } }" % (whole, parts)
+        else:
+            i, kind = self.nucid()
+            body, circ = self.nuc(i + (", " + self.nucid()[0] if self.p(.2) else ""), kind, length)
+            if self.p(.05):
+                body = re.sub(r"(molinfo { biomol [\w-]+)", r"\1, tech tsa", body, count=1)
+            nf = self.nucfeats([(i, length)], circ, prots)
+            here = [] if prots and self.p(.7) else nf
+            nf = [x for x in nf if x not in here]
+            nuc = "seq " + body % self.annots(here)
+            if not prots and not nf:
+                return nuc.replace("descr { ", "descr { %s, " % ", ".join(d), 1)
+        cls = "gen-prod-set" if self.p(.15) else "nuc-prot"
+        return "set { class %s, descr { %s }, seq-set { %s }%s }" % (cls, ", ".join(d), ", ".join([nuc] + prots), self.annots(nf))
+
+
 def run(bin, *args, **kw):
     e = dict(os.environ, BLAST_USAGE_REPORT="false")
     x = subprocess.run([bin, *args], capture_output=True, stdin=subprocess.DEVNULL, env=e, timeout=120, **kw)
@@ -249,7 +538,7 @@ def run(bin, *args, **kw):
 
 
 def one(seed):
-    g = Gen(seed)
+    g = (AutoGen if os.environ.get("AUTODEF") else Gen)(seed)
     d = "%s/t%d" % (W, seed)
     os.makedirs(d, exist_ok=True)
     entries = [g.entry() for _ in range(ENTRIES)]
@@ -268,7 +557,7 @@ def one(seed):
             db = "%s/%s_%s" % (d, name, t)
             m = run(b + "/makeblastdb", "-in", " ".join(paths), "-input_type", "asn1_txt", "-dbtype", t, "-out", db, "-parse_seqids", "-title", "x")
             c = run(b + "/blastdbcmd", "-db", db, "-entry", "all", "-outfmt", "%i %l %t")
-            err = b"\n".join(re.sub(rb" BLASTDB::[\w:]+\(\)", b"", x.split(b"Error: ")[-1]) for x in m[2].splitlines())
+            err = b"\n".join(re.sub(rb" BLASTDB::[\w:]+\(\)", b"", x.split(b"Error: ")[-1]).replace(b") - C", b") C") for x in m[2].splitlines())
             out.append((m[0], err, c[0], c[1]))
         a, b = out
         failed += a[0] != 0
@@ -295,6 +584,8 @@ if __name__ == "__main__":
     bad = [x for r in res for x in r[1]]
     print("%d sequences, %d different titles, %d differences" % (sum(r[0] for r in res), len(set().union(*(r[2] for r in res))), len(bad)))
     kinds = ["gene product", "LOW QUALITY", " LT_", ", mRNA", "precursorRNA", ", ncRNA", " cds", "clone", "unnamed protein", "hypothetical protein", "transcript variant", "partial", "CG1234-RA", "open reading", "Unknown"]
+    if os.environ.get("AUTODEF"):
+        kinds = sorted({"exon", "intron", "intergenic spacer", "and ", "nuclear", "complete cds", "genes", "alternatively spliced", "promoter region", "3' UTR", "satellite", "transposon", "D-loop", "allele", ";", "pseudogene", "operon", "gene cluster", "TSA:", "TPA", "HIV-1", "clone", "through", "non-coding", "LTR", "5S", "genomic sequence", "LT_", "endogenous virus"})
     seen = [t.decode() for r in res for t in r[2]]
     print("titles with " + ", ".join("%s: %d" % (k, sum(k in t for t in seen)) for k in kinds))
     print("%d databases not made" % sum(r[3] for r in res))

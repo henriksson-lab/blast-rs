@@ -4,6 +4,7 @@
 //! (`fCompareAbutting`), and the flags that turn off tests of several sequences or strands.
 use crate::NCBI_THROW;
 use crate::corelib::ncbiexpt::CException;
+use crate::corelib::ncbiobj::deref;
 use crate::objects::*;
 use crate::objects::seq_id_handle::CSeq_id_Handle;
 use crate::objects::seqloc::*;
@@ -849,6 +850,40 @@ pub fn test_for_overlap64(loc1: &CSeq_loc, loc2: &CSeq_loc, r#type: EOverlapType
         }
         eOverlap_Interval => s_test_interval(loc1, loc2, &mut syns, &mut topologies, ignore_topology, scope),
     }
+}
+
+struct CDefaultSynonymMapper<'a> {
+    m_SynMap: TSynMap,
+    m_Scope: Option<&'a CScope>,
+}
+
+impl ISynonymMapper for CDefaultSynonymMapper<'_> {
+    fn get_best_synonym(&mut self, id: &CSeq_id) -> Result<CSeq_id_Handle, CException> {
+        let idh = CSeq_id_Handle::get_handle(id);
+        let Some(scope) = self.m_Scope.filter(|_| !matches!(id, CSeq_id::e_not_set)) else { return Ok(idh) };
+        if let Some(id_syn) = self.m_SynMap.get(&idh) {
+            return Ok(id_syn.clone());
+        }
+        let mut best = None;
+        let mut best_rank = CSeq_id::kMaxScore;
+        let syn_set = deref(scope.get_synonyms(id)?)?;
+        for syn_it in &syn_set {
+            let rank = syn_it.best_rank_score();
+            if rank < best_rank {
+                best = Some(syn_it);
+                best_rank = rank;
+            }
+        }
+        // Without a best one, the synonyms set was empty
+        let best = best.map_or_else(|| idh.clone(), CSeq_id_Handle::get_handle);
+        self.m_SynMap.insert(idh, best.clone());
+        Ok(best)
+    }
+}
+
+/// `Seq_loc_Add`: add two seq-locs
+pub fn seq_loc_add(loc1: &CSeq_loc, loc2: &CSeq_loc, flags: TOpFlags, scope: Option<&CScope>) -> Result<CSeq_loc, CException> {
+    loc1.add_with(loc2, flags, &mut CDefaultSynonymMapper { m_SynMap: TSynMap::new(), m_Scope: scope })
 }
 
 #[cfg(test)]

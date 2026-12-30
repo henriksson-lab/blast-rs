@@ -71,6 +71,19 @@ pub trait CEnumeratedTypeValues {
     fn find_name(value: i32) -> Option<&'static str> {
         Self::VALUES.iter().find(|v| v.1 == value).map(|v| v.0)
     }
+
+    /// `FindValue`: the value of a name, also of one that starts with a capital letter here
+    fn find_value(name: &[u8]) -> Result<i32, CException> {
+        let find = |name: &[u8]| Self::VALUES.iter().find(|v| v.0.as_bytes() == name).map(|v| v.1);
+        let mut name_alt = name.to_vec();
+        if let Some(c) = name_alt.first_mut() {
+            c.make_ascii_uppercase();
+        }
+        match find(name).or_else(|| find(&name_alt)) {
+            Some(value) => Ok(value),
+            None => crate::NCBI_THROW!(CSerialException, eInvalidData, crate::STR!("invalid value of enumerated type: ", name)),
+        }
+    }
 }
 
 /// Input stream of any format. `names` are the members of the class or choice at hand, `items` has their types as well.

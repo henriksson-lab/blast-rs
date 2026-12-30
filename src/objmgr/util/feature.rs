@@ -1,7 +1,7 @@
 //! objmgr/util/feature: labels of features, and the tree of features that finds the gene of a coding region.
 //!
-//! Left out: labels other than the content of genes and coding regions (`fFGL_Content`), as titles need no others; in the tree
-//! all modes but the default ones, and everything except the best gene for a coding region.
+//! Left out: labels of the type (`fFGL_Type`), and those of the content of features other than genes, coding regions, proteins,
+//! sources and imported ones, as titles need no others (they give an error); in the tree all modes but the default ones, and everything except the best gene for a coding region.
 //!
 //! `std::sort` leaves the order of equal ranges open. Here it is the order in which the features were added.
 use super::seq_loc_util::*;
@@ -22,6 +22,7 @@ use crate::objmgr::handle_range::eStrandAny;
 use crate::objmgr::handle_range_map::{CHandleRangeMap, eNoTransSplicing};
 use crate::objmgr::scope::CScope;
 use crate::objmgr::tse_info::eFeatId_id;
+use crate::serial::CInvalidChoiceSelection;
 use crate::serial::objistrasnb::eFNP_Default;
 use crate::serial::objostrasn::CObjectOStreamAsn;
 use crate::util::range::TSeqRange;
@@ -99,15 +100,140 @@ fn s_get_cdregion_label(feat: &CSeq_feat, cdregion: &CCdregion, tlabel: &mut str
     Ok(())
 }
 
-/// `GetLabel(feat, label, fFGL_Content, scope)`: returns a label for a gene or a coding region.
-pub fn get_label(feat: &CSeq_feat, label: &mut string, scope: Option<&CScope>) -> Result<(), CException> {
-    // s_GetContentLabel
+/// Appends a label onto "label" based on the type of feature
+fn s_get_type_label(feat: &CSeq_feat, label: &mut string) {
+    let data = &feat.data;
+    let idx = data.get_subtype();
+    // Determine typelabel
+    let tlabel = if idx != CSeqFeatData::eSubtype_bad {
+        let vocab = if matches!(data, CSeqFeatData::e_Prot(_)) && idx != CSeqFeatData::eSubtype_prot { eVocabulary_genbank } else { eVocabulary_full };
+        let tlabel = data.get_key(vocab);
+        match data {
+            CSeqFeatData::e_Imp(_) if tlabel == b"variation" => b"Variation".to_vec(),
+            CSeqFeatData::e_Imp(_) if tlabel != b"CDS" => STR!("[", tlabel, "]"),
+            _ => tlabel,
+        }
+    } else if let CSeqFeatData::e_Imp(imp) = data {
+        STR!("[", imp.key, "]")
+    } else {
+        b"Unknown=0".to_vec()
+    };
+    label.extend(tlabel);
+}
+
+fn s_get_variation_dbtag_label(tlabel: &mut string, dbtag: &CDbtag) -> Result<(), CException> {
+    if dbtag.db == b"dbSNP" {
+        if !tlabel.is_empty() {
+            tlabel.extend(b", ");
+        }
+        match &dbtag.tag {
+            CObject_id::e_Id(id) => tlabel.extend(STR!("rs", id.to_string())),
+            CObject_id::e_Str(str) => tlabel.extend(str),
+            CObject_id::e_not_set => NCBI_THROW!(CInvalidChoiceSelection, eFail, "CObject_id::GetStr(): Invalid choice selection: NCBI-General::Object-id"),
+        }
+    }
+    Ok(())
+}
+
+/// Appends a label to tlabel for a CImp_feat. A return value of true indicates that the label was created for a CImp_feat
+/// key = "Site-ref"
+fn s_get_imp_label(feat: &CSeq_feat, tlabel: &mut string, type_label: &[u8]) -> Result<bool, CException> {
+    let subtype = feat.data.get_subtype();
+    let quals = || feat.qual.iter().flatten();
+    let find = |name: &[u8]| quals().find(|it| NStr::equal_nocase(&it.qual, name)).map(|it| &it.val);
+    match subtype {
+        // If the key is Site-ref
+        CSeqFeatData::eSubtype_site_ref => {
+            if feat.cit.is_some() {
+                // Create label based on Pub-set
+                NCBI_THROW!(CObjmgrUtilException, eNotImplemented, "GetLabel: labels of publications are not supported in this version")
+            }
+        }
+        CSeqFeatData::eSubtype_variation => {
+            for it in feat.dbxref.iter().flatten() {
+                s_get_variation_dbtag_label(tlabel, it)?;
+            }
+        }
+        // else if the key is not Site-ref
+        CSeqFeatData::eSubtype_Imp_CDS => tlabel.extend(b"[CDS]"),
+        CSeqFeatData::eSubtype_repeat_unit | CSeqFeatData::eSubtype_repeat_region => {
+            // If qualifier qual is rpt_family append qualifier val; if nothing has been appended yet, the type
+            tlabel.extend(find(b"rpt_family").map_or(type_label, |x| x));
+        }
+        CSeqFeatData::eSubtype_STS => {
+            if let Some(val) = find(b"standard_name") {
+                *tlabel = val.clone();
+            } else if let Some(comment) = &feat.comment {
+                tlabel.extend(comment.split(|c| *c == b';').next().unwrap_or_default());
+            } else {
+                tlabel.extend(type_label);
+            }
+        }
+        CSeqFeatData::eSubtype_misc_feature => {}
+        _ if feat.qual.is_some() => {
+            // Look for a single qualifier qual in order of preference "standard_name", "function", "number", any and
+            // append to tlabel and return if found
+            let (mut std_name, mut func, mut num, mut other): (&[u8], &[u8], &[u8], &[u8]) = (b"", b"", b"", b"");
+            for it in quals() {
+                if other.is_empty() {
+                    other = &it.val;
+                }
+                if std_name.is_empty() && NStr::equal_nocase(&it.qual, b"standard_name") {
+                    std_name = &it.val;
+                    break; // no need to search further if found
+                }
+                if func.is_empty() && NStr::equal_nocase(&it.qual, b"function") {
+                    func = &it.val;
+                    continue;
+                }
+                if num.is_empty() && NStr::equal_nocase(&it.qual, b"number") {
+                    num = &it.val;
+                    continue;
+                }
+            }
+            // Append type_label if there is none
+            tlabel.extend([std_name, func, num, other].into_iter().find(|x| !x.is_empty()).unwrap_or(type_label));
+        }
+        _ => {}
+    }
+    Ok(false)
+}
+
+/// Return a label based on the content of the feature
+fn s_get_content_label(feat: &CSeq_feat, label: &mut string, type_label: &[u8], scope: Option<&CScope>) -> Result<(), CException> {
     let mut tlabel = string::new();
+    // Get a content label dependent on the type of the feature data
     match &feat.data {
         CSeqFeatData::e_Gene(gene) => gene.get_label(&mut tlabel),
         CSeqFeatData::e_Cdregion(cdregion) => s_get_cdregion_label(feat, cdregion, &mut tlabel, scope)?,
-        _ => NCBI_THROW!(CObjmgrUtilException, eNotImplemented, "GetLabel: only for genes and coding regions"),
+        CSeqFeatData::e_Prot(prot) => prot.get_label(&mut tlabel),
+        CSeqFeatData::e_Imp(_) => {
+            if s_get_imp_label(feat, &mut tlabel, type_label)? {
+                label.extend(tlabel);
+                return Ok(());
+            }
+        }
+        CSeqFeatData::e_Biosrc(biosrc) => {
+            let mut str = string::new();
+            for iter in biosrc.subtype.iter().flatten() {
+                if !str.is_empty() {
+                    str.extend(b"; ");
+                }
+                iter.get_label(&mut str);
+            }
+            if str.is_empty() {
+                biosrc.org.get_label(&mut str);
+            } else {
+                str.extend(b" (");
+                biosrc.org.get_label(&mut str);
+                str.extend(b")");
+            }
+            tlabel.extend(str);
+        }
+        _ => NCBI_THROW!(CObjmgrUtilException, eNotImplemented, "GetLabel: this kind of feature is not supported in this version"),
     }
+
+    // Return if a label has been calculated above
     if tlabel.is_empty() {
         // Put Seq-feat qual into label
         let mut prefix = "/";
@@ -126,11 +252,22 @@ pub fn get_label(feat: &CSeq_feat, label: &mut string, scope: Option<&CScope>) -
             tlabel.extend(comment);
         }
     }
-    // If there is no content label, append the type label
-    if tlabel.is_empty() {
-        tlabel = feat.data.get_key(eVocabulary_full);
-    }
     label.extend(tlabel);
+    Ok(())
+}
+
+/// `GetLabel(feat, label, fFGL_Content, scope)`: returns a label for a feature.
+pub fn get_label(feat: &CSeq_feat, label: &mut string, scope: Option<&CScope>) -> Result<(), CException> {
+    // Get the type label
+    let mut type_label = string::new();
+    s_get_type_label(feat, &mut type_label);
+    // Append the content label
+    let label_len = label.len();
+    s_get_content_label(feat, label, &type_label, scope)?;
+    // If there is no content label, append the type label
+    if label.len() == label_len {
+        label.extend(type_label);
+    }
     Ok(())
 }
 

@@ -338,7 +338,7 @@ impl CTSE_Info {
     }
 
     /// `GetSegSetMaster`
-    fn get_seg_set_master(&self) -> Option<*const CBioseq> {
+    pub(super) fn get_seg_set_master(&self) -> Option<*const CBioseq> {
         let ERoot::Entry(root) = self.m_Root else { return None };
         let mut entry = unsafe { &*root };
         while let CSeq_entry::e_Set(seqset) = entry {
@@ -351,7 +351,7 @@ impl CTSE_Info {
         None
     }
 
-    fn get_master_seq_segments(self: &Arc<Self>) -> Option<Arc<CMasterSeqSegments>> {
+    pub(super) fn get_master_seq_segments(self: &Arc<Self>) -> Option<Arc<CMasterSeqSegments>> {
         let master_seq = CBioseq_Info::new(self.get_seg_set_master()?, vec![], self.clone(), Vec::<Arc<CChunk>>::new());
         match CMasterSeqSegments::new(&master_seq) {
             Ok(segments) => Some(Arc::new(segments)),

@@ -104,6 +104,34 @@ impl CBioseq_Handle {
         self.m_Handle_Seq_id.as_ref()
     }
 
+    /// `GetExactComplexityLevel`: the set of this class around the sequence
+    pub fn get_exact_complexity_level(&self, cls: CBioseq_set_EClass) -> Option<&CBioseq_set> {
+        // CBioseq_set_Handle::sx_GetComplexityTable()
+        let ctab = |cls: CBioseq_set_EClass| match cls {
+            CBioseq_set::eClass_nuc_prot | CBioseq_set::eClass_pir | CBioseq_set::eClass_swissprot | CBioseq_set::eClass_pdb_entry => 3,
+            CBioseq_set::eClass_segset | CBioseq_set::eClass_conset => 2,
+            CBioseq_set::eClass_parts | CBioseq_set::eClass_gibb | CBioseq_set::eClass_gi => 1,
+            CBioseq_set::eClass_genbank => 5,
+            CBioseq_set::eClass_not_set | CBioseq_set::eClass_other => 0,
+            _ => 4,
+        };
+        let get_class = |set: &CBioseq_set| set.class.unwrap_or(CBioseq_set::eClass_not_set);
+        let mut last: Option<&CBioseq_set> = None;
+        for e in self.m_Info.parents() {
+            // Found good level
+            if last.is_some_and(|last| ctab(get_class(last)) == ctab(cls)) {
+                break;
+            }
+            // Gone too high
+            if ctab(get_class(e)) > ctab(cls) {
+                break;
+            }
+            // Go up one level
+            last = Some(e);
+        }
+        last.filter(|last| last.class == Some(cls))
+    }
+
     pub fn can_get_descr(&self) -> bool {
         self.m_Info.bioseq().descr.is_some()
     }

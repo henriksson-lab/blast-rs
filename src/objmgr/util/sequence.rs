@@ -9,11 +9,15 @@ use crate::objmgr::bioseq_handle::CBioseq_Handle;
 use crate::objmgr::scope::CScope;
 use crate::objmgr::bioseq_handle::EVectorCoding;
 use crate::objmgr::seq_vector::CSeqVector;
-use crate::corelib::string;
+use crate::corelib::ncbistr::find_str;
+use crate::corelib::{NPOS, string};
 use crate::objects::seqfeat::{CGen_code_table, CTrans_table};
 use crate::objmgr::seqdesc_ci::seqdesc_ci;
+use crate::objmgr::tse_info::eFeatId_id;
 use super::seq_loc_util::*;
 use crate::objects::seq_id_handle::CSeq_id_Handle;
+use crate::objects::seqloc::seq_id::{e_NO, e_YES};
+use crate::objects::seqloc::seq_loc::{CSeq_loc_CI, eEmpty_Skip, eOrder_Positional};
 use crate::objects::seqloc::*;
 use crate::objmgr::annot_collector::stable_sort;
 use crate::objmgr::annot_selector::{self, SAnnotSelector, eResolve_TSE};
@@ -224,10 +228,15 @@ fn x_translate(
     Ok(())
 }
 
-/// `TBestFeatOpts`: none, as nothing here uses them. Neither are there plug-ins.
-///
+/// `CBestFeatOpts`; the others are left out, as nothing here uses them, and so are plug-ins.
+pub type TBestFeatOpts = i32;
+pub const fBestFeat_Defaults: TBestFeatOpts = 0;
+/// Ignore strand when testing for overlap, and topology
+pub const fBestFeat_IgnoreStrand: TBestFeatOpts = 0x08;
+
 /// The overlapping features, the closest first. Any error ends the search without a message.
-fn get_overlapping_features(loc: &CSeq_loc, feat_type: CSeqFeatData_E_Choice, feat_subtype: CSeqFeatData_ESubtype, overlap_type: EOverlapType, scope: &CScope) -> Result<Vec<(i64, CMappedFeat)>, CException> {
+fn get_overlapping_features(loc: &CSeq_loc, feat_type: CSeqFeatData_E_Choice, feat_subtype: CSeqFeatData_ESubtype, overlap_type: EOverlapType, scope: &CScope, opts: TBestFeatOpts) -> Result<Vec<(i64, CMappedFeat)>, CException> {
+    let ignore_strand = opts & fBestFeat_IgnoreStrand != 0;
     let revert_locations = !matches!(overlap_type, eOverlap_Simple | eOverlap_Contained | eOverlap_Contains);
     // Require total range overlap, or intervals overlap
     let annot_overlap_type = if revert_locations { annot_selector::eOverlap_Intervals } else { annot_selector::eOverlap_TotalRange };
@@ -294,6 +303,13 @@ fn get_overlapping_features(loc: &CSeq_loc, feat_type: CSeqFeatData_E_Choice, fe
             sel.set_feat_subtype(feat_subtype);
         }
         sel.set_overlap_type(annot_overlap_type).set_resolve_method(eResolve_TSE);
+        if ignore_strand {
+            sel.set_ignore_strand(true);
+            if circular_id.is_none() && range.get_from() > range.get_to() {
+                // switch from and to
+                range = TSeqRange::new(range.get_to(), range.get_from());
+            }
+        }
         if bioseq_handle.is_none() {
             sel.set_search_unresolved();
         }
@@ -302,11 +318,20 @@ fn get_overlapping_features(loc: &CSeq_loc, feat_type: CSeqFeatData_E_Choice, fe
             (None, Some(bioseq_handle)) => CFeat_CI::from_range(bioseq_handle, range, strand, &sel)?,
             (None, None) => CFeat_CI::from_loc(scope, loc, &sel)?,
         };
+        let x_clean = |loc: &CSeq_loc| {
+            let mut cleaned_loc = loc.clone();
+            cleaned_loc.set_strand(eNa_strand_plus);
+            cleaned_loc
+        };
+        let plus_loc = ignore_strand.then(|| x_clean(loc));
+        let cleaned_loc = plus_loc.as_ref().unwrap_or(loc);
         for feat in feat_it {
-            let candidate_feat_loc = &feat.get_original_feature().location;
-            let (loc1, loc2) = if revert_locations { (loc, candidate_feat_loc) } else { (candidate_feat_loc, loc) };
+            let feat_loc = &feat.get_original_feature().location;
+            let plus_feat_loc = ignore_strand.then(|| x_clean(feat_loc));
+            let candidate_feat_loc = plus_feat_loc.as_ref().unwrap_or(feat_loc);
+            let (loc1, loc2) = if revert_locations { (cleaned_loc, candidate_feat_loc) } else { (candidate_feat_loc, cleaned_loc) };
             let mut test = || -> Result<Option<i64>, CException> {
-                let cur_diff = test_for_overlap64(loc1, loc2, overlap_type, circular_length, Some(scope), false)?;
+                let cur_diff = test_for_overlap64(loc1, loc2, overlap_type, if ignore_strand { kInvalidSeqPos } else { circular_length }, Some(scope), ignore_strand)?;
                 if cur_diff < 0 {
                     return Ok(None);
                 }
@@ -359,13 +384,13 @@ fn get_overlapping_features(loc: &CSeq_loc, feat_type: CSeqFeatData_E_Choice, fe
 
 /// `GetBestOverlappingFeat(loc, E_Choice, ..)`
 pub fn get_best_overlapping_feat(loc: &CSeq_loc, feat_type: CSeqFeatData_E_Choice, overlap_type: EOverlapType, scope: &CScope) -> Result<Option<CMappedFeat>, CException> {
-    let scores = get_overlapping_features(loc, feat_type, CSeqFeatData::eSubtype_any, overlap_type, scope)?;
+    let scores = get_overlapping_features(loc, feat_type, CSeqFeatData::eSubtype_any, overlap_type, scope, fBestFeat_Defaults)?;
     Ok(scores.into_iter().next().map(|x| x.1))
 }
 
 /// `GetBestOverlappingFeat(loc, ESubtype, ..)`
-pub fn get_best_overlapping_feat_subtype(loc: &CSeq_loc, feat_type: CSeqFeatData_ESubtype, overlap_type: EOverlapType, scope: &CScope) -> Result<Option<CMappedFeat>, CException> {
-    let scores = get_overlapping_features(loc, CSeqFeatData::get_type_from_subtype(feat_type), feat_type, overlap_type, scope)?;
+pub fn get_best_overlapping_feat_subtype(loc: &CSeq_loc, feat_type: CSeqFeatData_ESubtype, overlap_type: EOverlapType, scope: &CScope, opts: TBestFeatOpts) -> Result<Option<CMappedFeat>, CException> {
+    let scores = get_overlapping_features(loc, CSeqFeatData::get_type_from_subtype(feat_type), feat_type, overlap_type, scope, opts)?;
     Ok(scores.into_iter().next().map(|x| x.1))
 }
 
@@ -383,4 +408,131 @@ pub fn get_mapped_cds_for_product(bsh: &CBioseq_Handle) -> Result<Option<CMapped
     }
     // return the first one (should be the one packaged on the nuc-prot set).
     Ok(fi.into_iter().next())
+}
+
+/// `ETransSplicing`
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ETransSplicing {
+    /// Ignore trans-splicing: genes with several ranges are not looked for
+    eTransSplicing_No,
+    /// Ignore strands, and only look for genes with several ranges
+    eTransSplicing_Yes,
+    /// Try both
+    eTransSplicing_Auto,
+}
+pub use ETransSplicing::*;
+
+/// The gene that contains a location
+pub fn get_overlapping_gene(loc: &CSeq_loc, scope: &CScope, eTransSplicing: ETransSplicing) -> Result<Option<CSeq_feat>, CException> {
+    let multi_range = match eTransSplicing {
+        eTransSplicing_Auto => {
+            let strand = loc.get_strand()?;
+            if strand == eNa_strand_both || strand == eNa_strand_other {
+                // Mixed strand indicates trans-splicing must be on.
+                return get_overlapping_gene(loc, scope, eTransSplicing_Yes);
+            }
+            // Try with trans-splicing on first. If it finds nothing, try to turn it off.
+            let ret = get_overlapping_gene(loc, scope, eTransSplicing_Yes)?;
+            return if ret.is_some() { Ok(ret) } else { get_overlapping_gene(loc, scope, eTransSplicing_No) };
+        }
+        // If trans-splicing is on, the result must be a multi-range gene.
+        eTransSplicing_Yes => true,
+        // Multi-range genes assume trans-splicing=on and should not be included when it's off.
+        eTransSplicing_No => false,
+    };
+    let opts = if multi_range { fBestFeat_IgnoreStrand } else { fBestFeat_Defaults };
+    let Some(ret) = get_best_overlapping_feat_subtype(loc, CSeqFeatData::eSubtype_gene, eOverlap_Contained, scope, opts)? else { return Ok(None) };
+    let is_multi = CSeq_loc_CI::new(ret.get_location(), eEmpty_Skip, eOrder_Positional)?.m_Ranges.len() > 1;
+    Ok((is_multi == multi_range).then(|| ret.get_mapped_feature().into_owned()))
+}
+
+/// note - even if the exception says "trans-splicing", it isn't really trans-splicing if it's a single interval
+pub fn is_trans_spliced(feat: &CSeq_feat) -> bool {
+    feat.except_text.as_ref().is_some_and(|x| find_str(x, b"trans-splicing", 0) != NPOS) && !matches!(feat.location, CSeq_loc::e_Int(_))
+}
+
+/// `GetParentForPart`: the master sequence of a segment
+pub fn get_parent_for_part(part: &CBioseq_Handle) -> Option<CBioseq_Handle> {
+    let segset = part.get_exact_complexity_level(CBioseq_set::eClass_segset)?;
+    let seq = segset.seq_set.iter().find_map(|it| if let CSeq_entry::e_Seq(seq) = it { Some(seq) } else { None })?;
+    part.get_scope().x_get_handle_of(seq)
+}
+
+/// `GetBioseqFromSeqLoc(loc, scope, eGetBioseq_Loaded)`: any error gives none
+pub fn get_bioseq_from_seq_loc(loc: &CSeq_loc, scope: &CScope) -> Option<CBioseq_Handle> {
+    let get = || -> Result<Option<CBioseq_Handle>, CException> {
+        if is_one_bioseq(loc, Some(scope))? {
+            return Ok(scope.get_loaded_bioseq_handle(get_id(loc, Some(scope))?));
+        }
+        // assuming location is annotated on parts of a segmented bioseq; check only the first part
+        let it = CSeq_loc_CI::new(loc, eEmpty_Skip, eOrder_Positional)?.m_Ranges;
+        let part = it.first().and_then(|x| scope.get_loaded_bioseq_handle(x.m_Id));
+        // if multiple intervals and not parts, look for the first loaded bioseq
+        Ok(part.and_then(|part| get_parent_for_part(&part)).or_else(|| it.iter().find_map(|x| scope.get_loaded_bioseq_handle(x.m_Id))))
+    };
+    get().unwrap_or_default()
+}
+
+/// `p_id->Compare(**id)` for the ids of the sequence, up to the first that is known to be different
+fn s_is_id_of(p_id: &CSeq_id, ids: &[CSeq_id]) -> bool {
+    ids.iter().map(|id| p_id.compare(id)).find(|cmp| matches!(cmp, e_YES | e_NO)) == Some(e_YES)
+}
+
+pub fn get_local_gene_by_locus(locus: &[u8], use_tag: bool, bsh: &CBioseq_Handle) -> Result<Option<CSeq_feat>, CException> {
+    let index = bsh.get_tse_info().get_annot_index()?;
+    for p in index.x_get_features_by_locus(locus, use_tag, None) {
+        let feat = index.m_Infos[p].get_feat();
+        // GetLocationId()
+        if feat.location.get_id().is_some_and(|p_id| s_is_id_of(p_id, bsh.get_ids())) {
+            return Ok(Some(feat.clone()));
+        }
+    }
+    Ok(None)
+}
+
+pub fn get_local_gene_by_xref(gene: &CGene_ref, bsh: &CBioseq_Handle) -> Result<Option<CSeq_feat>, CException> {
+    for (locus, use_tag) in [(&gene.locus_tag, true), (&gene.locus, false)] {
+        if let Some(locus) = locus.as_ref().filter(|x| !x.is_empty())
+            && let Some(f) = get_local_gene_by_locus(locus, use_tag, bsh)?
+        {
+            return Ok(Some(f));
+        }
+    }
+    Ok(None)
+}
+
+/// The gene of a feature: the one that it refers to, or the one around it
+pub fn get_gene_for_feature(feat: &CSeq_feat, scope: &CScope) -> Result<Option<CSeq_feat>, CException> {
+    if let Some(xref) = &feat.xref {
+        let Some(bsh) = get_bioseq_from_seq_loc(&feat.location, scope) else { return Ok(None) };
+        for xit in xref {
+            let gene = if let Some(CSeqFeatData::e_Gene(gene)) = &xit.data { Some(gene) } else { None };
+            if gene.is_some_and(|x| x.is_suppressed()) {
+                return Ok(None);
+            }
+            if let Some(CFeat_id::e_Local(feat_id)) = &xit.id
+                && (xit.data.is_none() || gene.is_some())
+            {
+                let index = bsh.get_tse_info().get_annot_index()?;
+                let far_feats = index.x_get_features_by_id(CSeqFeatData_E_Choice::e_Gene, CSeqFeatData::eSubtype_gene, feat_id, eFeatId_id, None);
+                if let Some(front) = far_feats.first() {
+                    return Ok(Some(index.m_Infos[*front].get_feat().clone()));
+                }
+                // if xref claims to point to gene feature but gene feature does not exist, return NULL
+                if gene.is_some() {
+                    return Ok(None);
+                }
+            } else if let Some(gene) = gene {
+                return get_local_gene_by_xref(gene, &bsh);
+            }
+        }
+    }
+
+    let trans_splicing = if is_trans_spliced(feat) { eTransSplicing_Yes } else { eTransSplicing_Auto };
+    if let Some(gf) = get_overlapping_gene(&feat.location, scope, trans_splicing)?
+        && matches!(compare(&gf.location, &feat.location, Some(scope))?, ECompare::eContains | ECompare::eSame)
+    {
+        return Ok(Some(gf));
+    }
+    Ok(None)
 }
