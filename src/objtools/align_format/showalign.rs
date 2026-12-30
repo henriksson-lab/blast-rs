@@ -997,7 +997,7 @@ impl<'a> CDisplaySeqalign<'a> {
         CAlignFormatUtil::get_db_type(actual_aln_list, &self.m_Scope)?;
         // set config file
         if self.opt(Self::eHtml) {
-            CNcbiRegistry::default().read(&b".ncbirc".to_vec())?;
+            CNcbiRegistry::from_file(&b".ncbirc".to_vec())?;
         }
         Ok(())
     }

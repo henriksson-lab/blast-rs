@@ -634,3 +634,46 @@ impl CNcbiOstream {
         self.m_Buf.lock().unwrap().m_Good
     }
 }
+
+/// `EEncodingForm`, those that a byte order mark tells
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum EEncodingForm {
+    eEncodingForm_Unknown,
+    eEncodingForm_Utf8,
+    eEncodingForm_Utf16Native,
+    eEncodingForm_Utf16Foreign,
+}
+
+/// `GetTextEncodingForm(input, eBOM_Discard)`: looks for a byte order mark, and skips it
+pub fn get_text_encoding_form(input: &mut CNcbiIstream) -> EEncodingForm {
+    let mut tmp = [0; 3];
+    let mut n = 0;
+    if !input.good() {
+        return EEncodingForm::eEncodingForm_Unknown;
+    }
+    while n < tmp.len() {
+        let Some(c) = input.get() else {
+            input.clear();
+            break;
+        };
+        tmp[n] = c;
+        n += 1;
+        match &tmp[..n] {
+            [0xEF | 0xFE | 0xFF] | [0xEF, 0xBB] => {}
+            [0xFF, 0xFE] => return EEncodingForm::eEncodingForm_Utf16Native,
+            [0xFE, 0xFF] => return EEncodingForm::eEncodingForm_Utf16Foreign,
+            [0xEF, 0xBB, 0xBF] => return EEncodingForm::eEncodingForm_Utf8,
+            _ => break,
+        }
+    }
+    input.pushback(&tmp[..n]);
+    EEncodingForm::eEncodingForm_Unknown
+}
+
+/// `ReadIntoUtf8` for UTF-16
+pub fn read_into_utf8(input: &mut CNcbiIstream, ef: EEncodingForm) -> string {
+    let data = input.read_rest();
+    let swap = ef == EEncodingForm::eEncodingForm_Utf16Foreign;
+    let units = data.chunks_exact(2).map(|x| if swap { u16::from_be_bytes([x[0], x[1]]) } else { u16::from_le_bytes([x[0], x[1]]) });
+    char::decode_utf16(units).map(|x| x.unwrap_or(char::REPLACEMENT_CHARACTER)).collect::<String>().into_bytes()
+}

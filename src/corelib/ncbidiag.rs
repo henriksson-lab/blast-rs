@@ -196,6 +196,11 @@ pub fn init_messages() {
     *m_Messages.lock().unwrap() = Some(Vec::new());
 }
 
+/// `DiscardMessages`
+pub fn discard_messages() {
+    *m_Messages.lock().unwrap() = None;
+}
+
 /// `FlushMessages` and `DiscardMessages`
 pub fn flush_messages() {
     let messages = m_Messages.lock().unwrap().take();

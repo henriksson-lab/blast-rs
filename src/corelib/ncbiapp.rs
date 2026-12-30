@@ -1,19 +1,21 @@
 //! corelib/ncbiapp: the running application: its configuration, arguments and messages.
 //!
-//! Left out: `-version-full-xml`, `-version-full-json`, `-xmlhelp`, the date in `-version`, the log of the
-//! application's start and stop, limits on memory and time, `NCBI_CONFIG__LOG__*`, and the file of arguments
-//! `<program>.args` that the original reads on macOS when there are none.
+//! Left out: the log of the application's start and stop, limits on memory and time, and `NCBI_CONFIG__LOG__*`.
+//! `NCBI_CONFIG_OVERRIDES` is read with the configuration: a file with errors gives an error, where the original crashes.
 use crate::corelib::ncbithr::CThread;
 use super::ncbi_param::get_env;
-use super::ncbiargs::{CArgDescriptions, CArgException, CArgHelpException, CArgs, THideStdArgs, s_ArgCfgFile, s_ArgDelimiter, s_ArgDryRun, s_ArgFullVersion, s_ArgLogFile, s_ArgVersion};
+use super::ncbiargs::{CArgDescriptions, CArgException, CArgHelpException, CArgs, THideStdArgs, s_ArgCfgFile, s_ArgDelimiter, s_ArgDryRun, s_ArgFullVersion, s_ArgFullVersionJson, s_ArgFullVersionXml, s_ArgLogFile, s_ArgVersion};
 use super::ncbidiag::*;
 use super::ncbiexpt::CException;
 use super::ncbifile::*;
 pub use super::ncbireg::CNcbiRegistry;
-use super::ncbireg::{find_registry, get_default_search_path};
+use super::metareg::ENameStyle::*;
+use super::ncbistr::NStr;
 use super::ncbistre::CNcbiOstream;
+use super::version::CVersionAPI;
 use super::string;
 use crate::{NCBI_THROW, STR};
+use std::os::unix::ffi::OsStrExt;
 use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::{Arc, OnceLock};
 
@@ -163,38 +165,29 @@ fn s_load_config(setup: &mut CAppSetup, conf: &string, exepath: &string, real_pa
         Some(pos) => (p[..pos + 1].to_vec(), p[pos + 1..].to_vec()),
         None => (string::new(), p.clone()),
     };
-    let (dir, basename) = split(exepath);
-    let (dir2, basename2) = split(real_path);
-    let search_path = get_default_search_path([dir, dir2]);
-    let mut reg = CNcbiRegistry::default();
-    let mut found = false;
+    let basename = split(exepath).1;
+    let basename2 = split(real_path).1;
+    let mut reg = CNcbiRegistry::new()?;
+    let mut found = None;
     if conf.is_empty() {
         for name in [&basename, &basename2] {
-            // eName_Ini: without the extensions, one after the other
-            let mut name2 = name.clone();
-            while !found {
-                let path = find_registry(&STR!(name2, ".ini"), &search_path);
-                if !path.is_empty() && reg.read(&path)? {
-                    setup.m_DefaultConfig = split(&path).1;
-                    found = true;
-                }
-                match name2.iter().rposition(|&c| c == b'.') {
-                    Some(pos) => name2.truncate(pos),
-                    None => break,
-                }
+            if found.is_none() && !(std::ptr::eq(name, &basename2) && basename == basename2) {
+                found = reg.load(name, eName_Ini)?;
             }
         }
+        if let Some(path) = &found {
+            setup.m_DefaultConfig = split(path).1;
+        }
     } else {
-        let path = find_registry(conf, &search_path);
-        found = !path.is_empty() && reg.read(&path)?;
+        found = reg.load(conf, eName_AsIs)?;
     }
-    if !found {
+    if found.is_none() {
         if conf.contains(&b'/') {
             NCBI_THROW!(CAppException, eNoRegistry, STR!("Registry file \"", conf, "\" cannot be opened"));
         }
         err_post_x(Corelib_App, 11, eDiag_Info, &STR!("Registry file of application \"", basename, "\" is not found"));
+        reg.include_ncbirc_if_allowed(false);
     }
-    reg.include_ncbirc_if_allowed(&search_path);
     Ok(reg)
 }
 
@@ -205,7 +198,8 @@ fn s_try_init(app: &mut dyn CNcbiApplication, setup: &mut CAppSetup, conf: &stri
     if let Some(f) = log_file {
         set_log_file(f);
     }
-    flush_messages();
+    // they are there already, as the log is the same as before
+    discard_messages();
     // x_HonorStandardSettings
     if let Some(sev) = str_to_severity_level(&reg.get(b"DEBUG", b"DIAG_POST_LEVEL")) {
         set_diag_fixed_post_level(sev);
@@ -273,6 +267,9 @@ pub fn app_main(app: &mut dyn CNcbiApplication) -> i32 {
         path.truncate(path.iter().rposition(|&c| c == b'/').map_or(0, |i| i + 1));
         path.extend_from_slice(&argv[0]);
     }
+    if cfg!(target_os = "macos") {
+        s_mac_arg_munging(&mut argv, &exe.0);
+    }
     // without a configuration until it is loaded
     CNcbiApplicationAPI { m_config: CNcbiRegistry::default(), m_ProgramDisplayName: CDirEntry::split_path(&exe.0).1 }.set_instance();
     // a failed check in a thread ends the program, as a crash does in the original, instead of leaving the others waiting
@@ -288,6 +285,35 @@ pub fn app_main(app: &mut dyn CNcbiApplication) -> i32 {
     flush_messages();
     CNcbiOstream::cout().flush();
     status
+}
+
+/// What an argument prints that asks for the version
+fn s_print_version(app: &dyn CNcbiApplication, arg: &[u8], appname: &[u8]) -> Option<string> {
+    let (version, package) = (app.get_version(), app.get_package());
+    let (name, package_version, _) = NStr::split_in_two(&package, b" ");
+    let version = CVersionAPI { m_VersionInfo: &version, m_Package: (name, package_version) };
+    match std::str::from_utf8(arg).ok()? {
+        s_ArgVersion => Some(version.print_short(appname)),
+        s_ArgFullVersion => Some(version.print(appname)),
+        s_ArgFullVersionXml => Some(version.print_xml(appname)),
+        s_ArgFullVersionJson => Some(version.print_json(appname)),
+        _ => None,
+    }
+}
+
+/// `s_MacArgMunging`: on macOS a program without arguments takes them from the file `<program>.args` next to it, if there is one.
+fn s_mac_arg_munging(argv: &mut Vec<string>, exepath: &string) {
+    // Process Serial Number, in situations where the application could have no other arguments
+    if argv.len() == 2 && argv[1].starts_with(b"-psn_") {
+        argv.pop();
+    }
+    if argv.len() > 1 {
+        return;
+    }
+    // arguments are separated by whitespace. Can be on more than one line.
+    if let Ok(text) = std::fs::read(std::ffi::OsStr::from_bytes(&STR!(exepath, ".args"))) {
+        argv.extend(text.split(|c| b" \t\n\r\x0b\x0c".contains(c)).filter(|x| !x.is_empty()).map(|x| x.to_vec()));
+    }
 }
 
 fn s_app_main(app: &mut dyn CNcbiApplication, mut argv: Vec<string>, exe: (string, string)) -> i32 {
@@ -329,8 +355,9 @@ fn s_app_main(app: &mut dyn CNcbiApplication, mut argv: Vec<string>, exe: (strin
         } else if let Some(f) = value_of(&argv, i, s_ArgCfgFile) {
             i += (argv[i] == s_ArgCfgFile.as_bytes()) as usize;
             conf = f;
-        } else if argv[i] == s_ArgVersion.as_bytes() || argv[i] == s_ArgFullVersion.as_bytes() {
-            CNcbiOstream::cout().write(STR!(appname, ": ", app.get_version(), "\n Package: ", app.get_package(), "\n"));
+        } else if let Some(print) = s_print_version(app, &argv[i], &appname) {
+            CNcbiOstream::cout().write(print);
+            discard_messages();
             return 0;
         } else if argv[i] == s_ArgDryRun.as_bytes() {
             dry_run = true;

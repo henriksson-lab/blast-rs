@@ -524,7 +524,7 @@ def blobs(work):
     B["lost"] = Blob([ids], [(300, 1, 9606)], entry("seq " + bioseq(ids, f"{{ repr delta, mol dna, length 300, ext delta {{ {lost} }} }}", ['title "a contig with a part that is lost"'])))
 
     # split entries
-    def split(name, n, s, mol, within, pack=None, order=False):
+    def split(name, n, s, mol, within, pack=None, order=False, gap=()):
         ids = [f"ref|N{'P' if mol == 'aa' else 'M'}_{n}.1", f"gi|{n}"]
         acc = loc_id(ids[0])
         kind = "iupacaa" if mol == "aa" else "iupacna"
@@ -540,6 +540,10 @@ def blobs(work):
         info = f"ID2S-Split-Info ::= {{ bioseqs-info {{ }}, chunks {{ {', '.join(chunks)} }}" + (f", skeleton {skeleton}" if within else "") + " }"
         d = lambda text: "ID2S-Chunk ::= { data { { id gi " + str(n) + ", " + text + " } } }"
         lit = lambda start, x: f'seq-data {{ {{ start {start}, data {{ {{ length {len(x)}, seq-data {kind} "{x}" }} }} }} }}'
+        if gap:
+            # pieces whose data says that they are gaps, and with "whole" a sequence that isn't in pieces
+            real = lit
+            lit = lambda start, x: f'seq-data {{ {{ start {start}, data {{ {{ length {len(x)}, seq-data gap {{ type unknown }} }} }} }} }}' if start in gap else real(start, x)
         c = {1: d(lit(0, s[:half])), 2: d(lit(half, s[half:])), 3: d(f'descr {{ title "entry {name} in pieces", {hs} }}'),
              4: d(f'annots {{ {{ data ftable {{ {{ data region "somewhere", location int {{ from 5, to 20, id {acc} }} }} }} }} }}')}
         B[name] = Blob([ids], [(len(s), 3 if mol == "aa" else 1, 9606)], entry(skeleton), split=(within, info, c), pack=pack)
@@ -548,6 +552,11 @@ def blobs(work):
     split("splitprot2", 600021, prot[7], "aa", False, "gzip")
     split("splitnuc", 500020, nucl[0], "dna", False)
     split("splitnuc2", 500021, nucl[7], "dna", True, "nlmzip")
+    for i, gap in enumerate([(0,), (1,), (0, 1)]):
+        half = len(nucl[i]) // 2 // 4 * 4
+        split(f"splitgap{i}", 500022 + i, nucl[i], "dna", False, gap=[x * half for x in gap])
+        half = len(prot[i]) // 2 // 4 * 4
+        split(f"splitgapprot{i}", 600022 + i, prot[i], "aa", True, gap=[x * half for x in gap])
 
     # a set with its sequences in a chunk
     ids_n, ids_p = ["gb|AB500030.1", "gi|500030"], ["gb|BAA50030.1", "gi|600030"]

@@ -1,18 +1,18 @@
-//! corelib/ncbireg, env_reg and metareg: the configuration of an application, from the environment, its own file and
-//! `.ncbirc`.
+//! corelib/ncbireg, env_reg: the configuration of an application, from the environment, its own file and `.ncbirc`, the files
+//! that these inherit from, and the one that `NCBI_CONFIG_OVERRIDES` names. See `metareg` for where the files are.
 //!
-//! Left out: writing, comments, reloading, `.Inherits` (other files a file builds on), `NCBI_CONFIG_OVERRIDES`, UTF-16
-//! files, and names that differ only in case.
+//! Left out: writing, comments, reloading, and names that differ only in case.
 use super::ncbi_param::get_env;
-use super::ncbidiag::{eDiag_Critical, eDiag_Warning, err_post_x};
+use super::ncbidiag::{eDiag_Critical, eDiag_Warning, err_post, err_post_x};
 use super::ncbiexpt::CException;
-use super::ncbifile::*;
-use super::ncbistr::NStr;
-use super::ncbistre::{CNcbiIstream, ncbi_getline_delims};
+use super::metareg::{self, ENameStyle::*};
+use super::ncbistr::{CStringException, NStr};
+use super::ncbistre::{CNcbiIstream, EEncodingForm::*, get_text_encoding_form, ncbi_getline_delims, read_into_utf8};
 use super::string;
-use crate::{NCBI_THROW2, STR};
-use std::collections::BTreeMap;
+use crate::{NCBI_THROW, NCBI_THROW2, STR};
+use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::ffi::OsStrExt;
+use std::sync::atomic::{AtomicBool, Ordering::*};
 
 const Corelib_Reg: i32 = 110;
 
@@ -29,14 +29,113 @@ impl CRegistryException {
 }
 
 /// `CMemoryRegistry`: section -> entry -> value. Section and entry names ignore case.
-type CMemoryRegistry = BTreeMap<string, BTreeMap<string, string>>;
+pub(super) type CMemoryRegistry = BTreeMap<string, BTreeMap<string, string>>;
 
-/// `CNcbiRegistry`. An entry of the environment comes before one of the application's file, and that before one of
-/// `.ncbirc`.
+fn s_find<'a>(reg: &'a CMemoryRegistry, section: &[u8], name: &[u8]) -> Option<&'a string> {
+    reg.get(&section.to_ascii_lowercase())?.get(&name.to_ascii_lowercase())
+}
+
+/// The registries that `.Inherits` of a registry names, the first one has the highest priority
+#[derive(Default)]
+struct SBases {
+    m_BaseRegNames: BTreeSet<string>,
+    m_Bases: Vec<CCompoundRWRegistry>,
+}
+
+impl SBases {
+    fn leaves(&self) -> impl Iterator<Item = &CMemoryRegistry> {
+        self.m_Bases.iter().flat_map(|x| x.leaves())
+    }
+
+    /// `CCompoundRWRegistry::LoadBaseRegistries`. `inherits`: the values of all registries there are, in the order of priority
+    fn load(&mut self, inherits: &[u8], path: &[u8], depth: usize) -> Result<(), CException> {
+        let mut bases = vec![];
+        for it in s_split_quoted(inherits)? {
+            if self.m_BaseRegNames.contains(&it) {
+                continue;
+            }
+            let mut registry = CCompoundRWRegistry::default();
+            let mut found = None;
+            if !it.ends_with(b".ini") {
+                found = metareg::load(&mut registry, &it, eName_Ini, false, path, depth + 1)?;
+            }
+            if found.is_none() {
+                found = metareg::load(&mut registry, &it, eName_AsIs, false, path, depth + 1)?;
+            }
+            if found.is_some() {
+                self.m_BaseRegNames.insert(it);
+                bases.push(registry);
+            } else {
+                err_post(eDiag_Critical, &STR!("Base registry ", it, " absent or unreadable"));
+            }
+        }
+        self.m_Bases.extend(bases);
+        Ok(())
+    }
+}
+
+/// `NStr::Split(s, ", ", names, fSplit_CanSingleQuote | fSplit_MergeDelimiters | fSplit_Truncate)`
+fn s_split_quoted(s: &[u8]) -> Result<Vec<string>, CException> {
+    let mut names = vec![];
+    let mut name = None::<string>;
+    let mut quote_pos = None;
+    let mut it = s.iter().enumerate().peekable();
+    while let Some((pos, &c)) = it.next() {
+        match c {
+            // a doubled quote is one literal occurrence
+            b'\'' if quote_pos.is_some() && it.next_if(|x| *x.1 == b'\'').is_some() => name.get_or_insert_default().push(c),
+            b'\'' => {
+                quote_pos = if quote_pos.is_some() { None } else { Some(pos) };
+                name.get_or_insert_default();
+            }
+            b',' | b' ' if quote_pos.is_none() => names.extend(name.take()),
+            _ => name.get_or_insert_default().push(c),
+        }
+    }
+    if let Some(pos) = quote_pos {
+        NCBI_THROW2!(CStringException, eFormat, "Unbalanced '", pos);
+    }
+    names.extend(name);
+    Ok(names)
+}
+
+/// `CCompoundRWRegistry`: a file and the ones it inherits from
+#[derive(Default)]
+pub(super) struct CCompoundRWRegistry {
+    pub(super) m_MainRegistry: CMemoryRegistry,
+    m_Bases: SBases,
+}
+
+impl CCompoundRWRegistry {
+    /// In the order of priority
+    fn leaves(&self) -> Box<dyn Iterator<Item = &CMemoryRegistry> + '_> {
+        Box::new(std::iter::once(&self.m_MainRegistry).chain(self.m_Bases.leaves()))
+    }
+
+    fn x_find(&self, section: &[u8], name: &[u8]) -> Option<&string> {
+        self.leaves().find_map(|r| s_find(r, section, name))
+    }
+
+    pub(super) fn load_base_registries(&mut self, path: &[u8], depth: usize) -> Result<(), CException> {
+        let mut s = string::new();
+        // the main one is also the first of `m_AllRegistries`
+        for it in std::iter::repeat_n(s_find(&self.m_MainRegistry, b"NCBI", b".Inherits"), 2).chain(self.m_Bases.m_Bases.iter().map(|x| x.x_find(b"NCBI", b".Inherits"))) {
+            s.push(b',');
+            s.extend(it.into_iter().flatten());
+        }
+        self.m_Bases.load(&s, path, depth)
+    }
+}
+
+/// `CNcbiRegistry`. An entry that was set comes first, then one of the environment, of the overrides, of the application's file,
+/// of its bases, and of `.ncbirc`.
 #[derive(Default)]
 pub struct CNcbiRegistry {
+    m_MainRegistry: CMemoryRegistry,
+    m_OverrideRegistry: CCompoundRWRegistry,
     m_FileRegistry: CMemoryRegistry,
-    m_SysRegistry: CMemoryRegistry,
+    m_Bases: SBases,
+    m_SysRegistry: CCompoundRWRegistry,
 }
 
 /// `CEnvironmentRegistry::x_Get`: `NCBI_CONFIG__section__name`
@@ -114,8 +213,7 @@ fn s_getline_eol(is: &mut CNcbiIstream, str: &mut string) -> bool {
 }
 
 /// `IRWRegistry::x_Read`
-fn s_read(is: &mut CNcbiIstream) -> Result<CMemoryRegistry, CException> {
-    let mut reg = CMemoryRegistry::new();
+fn s_read(reg: &mut CMemoryRegistry, is: &mut CNcbiIstream) -> Result<(), CException> {
     let mut str = string::new();
     let mut section = string::new();
     let mut line = 0;
@@ -173,30 +271,69 @@ fn s_read(is: &mut CNcbiIstream) -> Result<CMemoryRegistry, CException> {
                         NCBI_THROW2!(CRegistryException, eValue, STR!("Single(unescaped) '\"' in the middle of registry value: '", str, "'"), line);
                     }
                 }
-                let Ok(value) = NStr::parse_escapes(&value[beg..end.max(beg)]) else {
+                let Ok(mut value) = NStr::parse_escapes(&value[beg..end.max(beg)]) else {
                     NCBI_THROW2!(CRegistryException, eValue, STR!("Badly placed '\\' in the registry value: '", str, "'"), line);
                 };
                 let entries = reg.entry(section.to_ascii_lowercase()).or_default();
-                if entries.insert(name.to_ascii_lowercase(), value).is_some() {
+                let old_value = entries.get(&name.to_ascii_lowercase()).filter(|x| !x.is_empty());
+                let mut found = old_value.is_some();
+                if section.eq_ignore_ascii_case(b"NCBI") && name.eq_ignore_ascii_case(b".Inherits") && let Some(old_value) = old_value {
+                    value.push(b' ');
+                    value.extend_from_slice(old_value);
+                    found = false;
+                }
+                entries.insert(name.to_ascii_lowercase(), value);
+                if found {
                     let msg = STR!("Found multiple [", section, "] ", name, " settings; using the one from line ", line.to_string());
                     err_post_x(Corelib_Reg, 8, eDiag_Warning, &msg);
                 }
             }
         }
     }
-    Ok(reg)
+    Ok(())
 }
 
 impl CNcbiRegistry {
+    /// `x_Init`
+    pub fn new() -> Result<Self, CException> {
+        let mut r = CNcbiRegistry::default();
+        let override_path = get_env(b"NCBI_CONFIG_OVERRIDES");
+        if !override_path.is_empty() {
+            metareg::init_without_program();
+            let found = metareg::load(&mut r.m_OverrideRegistry, &override_path, eName_AsIs, false, b"", 0)?;
+            static posted: AtomicBool = AtomicBool::new(false);
+            if found.is_none() && !posted.swap(true, Relaxed) {
+                err_post(eDiag_Warning, &STR!("NCBI_CONFIG_OVERRIDES names nonexistent file ", override_path));
+            }
+        }
+        Ok(r)
+    }
+
+    /// `CNcbiRegistry(is)` for this file
+    pub fn from_file(path: &string) -> Result<Self, CException> {
+        let mut r = Self::new()?;
+        s_read_file(&mut r.m_FileRegistry, path)?;
+        r.load_base_registries(b"")?;
+        Ok(r)
+    }
+
     pub fn set(&mut self, section: &[u8], name: &[u8], value: &[u8]) {
-        self.m_FileRegistry.entry(section.to_ascii_lowercase()).or_default().insert(name.to_ascii_lowercase(), value.to_vec());
+        self.m_MainRegistry.entry(section.to_ascii_lowercase()).or_default().insert(name.to_ascii_lowercase(), value.to_vec());
+    }
+
+    /// All but the environment, in two parts: it comes between them
+    fn x_leaves(&self) -> [Vec<&CMemoryRegistry>; 2] {
+        let mut rest: Vec<_> = self.m_OverrideRegistry.leaves().collect();
+        rest.push(&self.m_FileRegistry);
+        rest.extend(self.m_Bases.leaves());
+        rest.extend(self.m_SysRegistry.leaves());
+        [vec![&self.m_MainRegistry], rest]
     }
 
     fn x_find(&self, section: &[u8], name: &[u8]) -> Option<string> {
-        s_get_env(section, name).or_else(|| {
-            let key = (section.to_ascii_lowercase(), name.to_ascii_lowercase());
-            [&self.m_FileRegistry, &self.m_SysRegistry].into_iter().find_map(|r| r.get(&key.0)?.get(&key.1).cloned())
-        })
+        let [first, rest] = self.x_leaves();
+        let find = |x: Vec<&CMemoryRegistry>| x.into_iter().find_map(|r| s_find(r, section, name).cloned());
+        find(first).or_else(|| s_get_env(section, name)).or_else(|| find(rest))
     }
 
     /// Empty if missing.
@@ -210,11 +347,13 @@ impl CNcbiRegistry {
 
     /// `x_Enumerate()`: names in lower case, in order. An entry with an empty value isn't listed for the file it is in (`fCountCleared`).
     fn x_enumerate(&self, section: Option<&[u8]>) -> Vec<string> {
-        let mut names = std::collections::BTreeSet::new();
-        for r in [&self.m_FileRegistry, &self.m_SysRegistry] {
+        let mut names = BTreeSet::new();
+        for r in self.x_leaves().into_iter().flatten() {
             match section {
                 None => names.extend(r.keys().cloned()),
-                Some(section) => names.extend(r.get(&section.to_ascii_lowercase()).into_iter().flatten().filter(|(_, value)| !value.is_empty()).map(|(name, _)| name.clone())),
+                Some(section) => {
+                    names.extend(r.get(&section.to_ascii_lowercase()).into_iter().flatten().filter(|(_, value)| !value.is_empty()).map(|(name, _)| name.clone()))
+                }
             }
         }
         for (var, _) in std::env::vars_os() {
@@ -237,71 +376,50 @@ impl CNcbiRegistry {
         self.x_enumerate(Some(section))
     }
 
-    /// Reads the application's own file. False if it can't be opened.
-    pub fn read(&mut self, path: &string) -> Result<bool, CException> {
-        let Some(mut is) = s_open(path) else { return Ok(false) };
-        self.m_FileRegistry = s_read(&mut is)?;
-        Ok(true)
+    fn load_base_registries(&mut self, path: &[u8]) -> Result<(), CException> {
+        let main = s_find(&self.m_MainRegistry, b"NCBI", b".Inherits").cloned().unwrap_or_default();
+        let mut s = STR!(main, ",", main, ",", s_get_env(b"NCBI", b".Inherits").unwrap_or_default());
+        let file = s_find(&self.m_FileRegistry, b"NCBI", b".Inherits");
+        let compounds = self.m_Bases.m_Bases.iter().chain([&self.m_SysRegistry]);
+        let rest = [self.m_OverrideRegistry.x_find(b"NCBI", b".Inherits")].into_iter();
+        for it in rest.chain([file]).chain(compounds.map(|x| x.x_find(b"NCBI", b".Inherits"))).chain([file]) {
+            s.push(b',');
+            s.extend(it.into_iter().flatten());
+        }
+        self.m_Bases.load(&s, path, 0)
     }
 
-    /// `IncludeNcbircIfAllowed`
-    pub fn include_ncbirc_if_allowed(&mut self, search_path: &[string]) {
+    /// `CMetaRegistry::Load` into this registry: the application's own file, and `.ncbirc`. Returns the path of the first, none if it
+    /// isn't found or can't be opened.
+    pub(super) fn load(&mut self, name: &[u8], style: metareg::ENameStyle) -> Result<Option<string>, CException> {
+        let mut reg = CCompoundRWRegistry::default();
+        let Some(actual_name) = metareg::load(&mut reg, name, style, true, b"", 0)? else { return Ok(None) };
+        self.m_FileRegistry = reg.m_MainRegistry;
+        self.include_ncbirc_if_allowed(true);
+        self.load_base_registries(&metareg::s_dir(&actual_name))?;
+        Ok(Some(actual_name))
+    }
+
+    /// `IncludeNcbircIfAllowed`. `just_core`: the files that it inherits from become those of this registry later
+    pub fn include_ncbirc_if_allowed(&mut self, just_core: bool) {
         if std::env::var_os("NCBI_DONT_USE_NCBIRC").is_some() || self.has_entry(b"NCBI", b"DONT_USE_NCBIRC") {
             return;
         }
-        let path = find_registry(b".ncbirc", search_path);
-        let Some(mut is) = s_open(&path) else { return };
-        match s_read(&mut is) {
-            Ok(reg) => self.m_SysRegistry = reg,
-            Err(e) => err_post_x(Corelib_Reg, 6, eDiag_Critical, &STR!("CNcbiRegistry: Syntax error in system-wide configuration file: ", e.what())),
+        if let Err(e) = metareg::load(&mut self.m_SysRegistry, b"ncbi", eName_DotRc, just_core, b"", 0) {
+            err_post_x(Corelib_Reg, 6, eDiag_Critical, &STR!("CNcbiRegistry: Syntax error in system-wide configuration file: ", e.what()));
         }
     }
 }
 
-fn s_open(path: &string) -> Option<CNcbiIstream> {
-    let f = std::fs::File::open(std::ffi::OsStr::from_bytes(path)).ok()?;
-    Some(CNcbiIstream::new(Box::new(f)))
-}
-
-/// `CMetaRegistry::GetDefaultSearchPath`. `program_dirs`: the directory of the program, and that of the file behind
-/// its link.
-pub fn get_default_search_path(program_dirs: [string; 2]) -> Vec<string> {
-    let mut path: Vec<string> = Vec::new();
-    let mut path_tail = Vec::new();
-    if let Some(cfg_path) = std::env::var_os("NCBI_CONFIG_PATH") {
-        path = cfg_path.as_bytes().split(|c| b":;".contains(c)).map(|s| s.to_vec()).collect();
-        let Some(it) = path.iter().position(|p| p.is_empty()) else { return path };
-        path_tail = path.split_off(it);
+/// `IRWRegistry::Read` of a file; false if it can't be opened
+pub(super) fn s_read_file(reg: &mut CMemoryRegistry, path: &string) -> Result<bool, CException> {
+    let Ok(f) = std::fs::File::open(std::ffi::OsStr::from_bytes(path)) else { return Ok(false) };
+    let mut is = CNcbiIstream::new(Box::new(f));
+    let ef = get_text_encoding_form(&mut is);
+    if matches!(ef, eEncodingForm_Utf16Native | eEncodingForm_Utf16Foreign) {
+        let s = read_into_utf8(&mut is, ef);
+        is = CNcbiIstream::from_string(s);
     }
-    if std::env::var_os("NCBI_DONT_USE_LOCAL_CONFIG").is_none() {
-        path.push(b".".to_vec());
-        path.push(get_env(b"HOME"));
-    }
-    path.push(get_env(b"NCBI"));
-    path.push(b"/etc".to_vec());
-    let [dir, dir2] = program_dirs;
-    if dir != dir2 {
-        path.push(dir);
-        path.push(dir2);
-    } else {
-        path.push(dir);
-    }
-    path.extend(path_tail);
-    path.retain(|p| !p.is_empty());
-    path
-}
-
-/// `CMetaRegistry::x_FindRegistry` with `eName_AsIs`; empty if there is no such file.
-pub fn find_registry(name: &[u8], search_path: &[string]) -> string {
-    let find = |path: string| {
-        if !CFile::new(&path).exists() {
-            return None;
-        }
-        let abs_name = if CDirEntry::is_absolute_path(&path) { path } else { STR!(CDir::get_cwd(), "/", path) };
-        CDirEntry::normalize_path(&abs_name, eIgnoreLinks).ok()
-    };
-    if name.contains(&b'/') {
-        return find(name.to_vec()).unwrap_or_default();
-    }
-    search_path.iter().find_map(|dir| find(CDirEntry::make_path(dir, name, b""))).unwrap_or_default()
+    s_read(reg, &mut is)?;
+    Ok(true)
 }

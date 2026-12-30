@@ -70,6 +70,17 @@ def make_cases():
     r += [Case("tblastn", f"-query {WORK}/db/pq.fa -subject @IN@ -outfmt 0", every_n), Case("blastp", "-query @IN@ -subject @IN@ -outfmt 7", ["NP_600001", "gi|600020"])]
     r += [Case("blastp", bp + " -outfmt 6", x) for x in (["600001", "", "600002 ", " NP_600003"], ["junk_id"], ["NP_600001", ">x", "MKKLLPTAAAGLLLLAAQPAMA", "gi|600002"], ["pdb|1ABC|A"], ["lcl|x"], ["-5"])]
     r += [Case(p, "-in @IN@ -infmt fasta", ["NP_600001", "gi|600020"]) for p in ("segmasker", "dustmasker")]
+    # data in chunks that is a gap
+    gap_n, gap_p = ["NM_500022", "NM_500023", "NM_500024"], ["NP_600022", "NP_600023", "NP_600024"]
+    for x in gap_n:
+        r += [Case("blastn", bn + f" -outfmt {f}", [x]) for f in ("0", "5", "7")]
+        r += [Case("blastn", f"-query {WORK}/db/nq.fa -subject @IN@ -outfmt {f}", [x]) for f in ("0", "11")]
+        r += [Case("blastn", bn + " -outfmt 0 -strand minus -query_loc 50-250", [x]), Case("blastx", bp + " -outfmt 0", [x])]
+        r += [Case("windowmasker", "-mk_counts -infmt seqids -sformat ascii -in @IN@ -out @OUT@/counts" + more, [x]) for more in ("", " -exclude_ids @IN@.title -text_match true", " -checkdup true")]
+    for x in gap_p:
+        r += [Case("blastp", bp + f" -outfmt {f}", [x]) for f in ("0", "7", "13 -out @OUT@/x")]
+        r += [Case("blastp", f"-query {WORK}/db/pq.fa -subject @IN@ -outfmt 0", [x]), Case("tblastn", bn + " -outfmt 6", [x])]
+    r += [Case("blastn", bn + " -outfmt 6", gap_n + ["NM_500001"]), Case("blastp", bp + " -outfmt 6", gap_p + ["NP_600001"])]
     r += [Case("makeblastdb", "-in @IN@ -dbtype prot -out @OUT@/x", ["NP_600001", "gi|600020"])]
     # the default is to look in "nr" or "nt", here or at NCBI, first
     r += [Case("blastp", bp + " -outfmt 6", ["NP_600001", "gi|600020"], env={}), Case("blastp", bp + " -outfmt 6", ["NP_100003.1", "NP_600001"], env={"NCBI_CONFIG__BLAST__DATA_LOADERS": "blastdb,genbank", "NCBI_CONFIG__BLAST__BLASTDB_PROT_DATA_LOADER": P}),

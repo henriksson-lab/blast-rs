@@ -12,7 +12,8 @@
 //! there are handles for `gb|AB000001.1`, the handle for `dbj|AB000002.1` is one for `gb|AB000002.1`, since the entry is for all
 //! accessions with this prefix, number of digits and version. This is `s_PackedMap()` here.
 use crate::objects::seqloc::CSeq_id;
-use crate::objects::{CDbtag, CObject_id, CTextseq_id};
+use crate::objects::*;
+use crate::STR;
 use crate::corelib::string;
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -149,6 +150,10 @@ fn s_pack_general(dbtag: &CDbtag) -> i64 {
 }
 
 impl CSeq_id_Handle {
+    pub(crate) fn is_packed(&self) -> bool {
+        self.m_Packed != 0
+    }
+
     /// Normal way of getting a handle, works for any seq-id.
     pub fn get_handle(id: &CSeq_id) -> Self {
         let m_Packed = match id {
@@ -167,12 +172,166 @@ impl CSeq_id_Handle {
     }
 }
 
+/// `CSeq_id_PDB_Info::x_NormalizeDate`: whether the date is one that isn't part of the entry of `CSeq_id_PDB_Tree`
+fn s_is_normal_date(rel: &CDate) -> bool {
+    const kYearBits: i32 = 12;
+    let CDate::e_Std(date) = rel else { return false };
+    let in_range = |x: Option<i32>, max| x.is_none_or(|x| (0..=max).contains(&x));
+    (1..1 << kYearBits).contains(&date.year)
+        && date.month.is_none_or(|x| (1..=15).contains(&x))
+        && date.day.is_none_or(|x| (1..=31).contains(&x))
+        && date.season.is_none()
+        && in_range(date.hour, 30)
+        && in_range(date.minute, 62)
+        && in_range(date.second, 62)
+}
+
+/// `CSeq_id_PDB_Tree::x_IdToStrKey`
+fn s_pdb_str_key(mol: string, pid: &CPDB_seq_id) -> string {
+    match (&pid.chain_id, pid.chain) {
+        (Some(chain_id), _) => STR!(mol, "_", chain_id),
+        (None, Some(chain)) => STR!(mol, "_", [chain as u8]),
+        _ => mol,
+    }
+}
+
+/// `CSeq_id_PDB_Info::Normalize`: the key in `CSeq_id_PDB_Tree`, and what is left of the release date
+fn s_pdb_entry(pid: &CPDB_seq_id) -> (string, Option<&CDate>) {
+    const kMolLowerCaseBits: usize = 3;
+    let mut mol = pid.mol.0.clone();
+    if pid.rel.as_ref().is_some_and(|rel| !s_is_normal_date(rel)) {
+        // non-normalizable date, use PDB id as is
+        return (s_pdb_str_key(mol, pid), pid.rel.as_ref());
+    }
+    mol.iter_mut().skip(1).take(kMolLowerCaseBits).for_each(|c| c.make_ascii_uppercase());
+    (s_pdb_str_key(mol, pid), None)
+}
+
+/// What the original's handle refers to (`m_Info` and `m_Packed`), as text: the same for ids that have the same handle
+pub(crate) fn s_identity(id: &CSeq_id) -> string {
+    let tag = |tag: &CObject_id| match tag {
+        CObject_id::e_Id(id) => STR!("i", id.to_string()),
+        CObject_id::e_Str(str) => STR!("s", str.to_ascii_uppercase()),
+        _ => vec![],
+    };
+    let which = [id.which() as u8, 0];
+    match id {
+        CSeq_id::e_Local(oid) => STR!(which, tag(oid)),
+        CSeq_id::e_General(dbtag) => STR!(which, tag(&dbtag.tag), "\0", dbtag.db.to_ascii_uppercase()),
+        CSeq_id::e_Pdb(pid) => {
+            let (key, rel) = s_pdb_entry(pid);
+            match rel {
+                Some(rel) => STR!(which, key, "\0", format!("{rel:?} {} {}", pid.chain.is_some(), pid.chain_id.is_some())),
+                None => STR!(which, key, [0, (pid.chain.is_some() || pid.chain_id.as_ref().is_some_and(|x| x.len() == 1)) as u8]),
+            }
+        }
+        _ => match id.get_textseq_id() {
+            Some(tid) => {
+                // `CSeq_id_Textseq_Tree::x_Equals`; packed ids of nucleotide databases are of the type of the first one
+                let which = if s_pack_textseq(tid) != 0 { [s_tree(id), 1] } else { which };
+                let field = |x: &Option<string>| x.as_ref().map_or(vec![], |x| STR!("\x01", x));
+                let nocase = |x: &Option<string>| field(x).to_ascii_uppercase();
+                let version = tid.version.map(|x| x.to_string().into_bytes());
+                STR!(which, nocase(&tid.accession), "\0", field(&version), "\0", nocase(&tid.name), "\0", field(&tid.release))
+            }
+            None => STR!(which, id.as_fasta_string().to_ascii_uppercase()),
+        },
+    }
+}
+
+/// Which `CSeq_id_Which_Tree` has the id: there is one for all nucleotide databases
+fn s_tree(id: &CSeq_id) -> u8 {
+    match id {
+        CSeq_id::e_Embl(_) | CSeq_id::e_Ddbj(_) => CSeq_id_E_Choice::e_Genbank as u8,
+        _ => id.which() as u8,
+    }
+}
+
+/// `id1 == id2` as handles
+pub(crate) fn s_is_same_id(id1: &CSeq_id, id2: &CSeq_id) -> bool {
+    s_identity(id1) == s_identity(id2)
+}
+
+/// Those that `FindMatch` finds without being text ids have the same one of these: `id1` is the one that is looked for, `id2` one that is known.
+fn s_is_non_text_match(id1: &CSeq_id, id2: &CSeq_id) -> bool {
+    match (id1, id2) {
+        // match id <-> str(number)
+        (CSeq_id::e_Local(oid), CSeq_id::e_Local(oid2)) => oid.compare(oid2) == 0 && oid.get_id8().is_ok_and(|n| i32::try_from(n).is_ok()),
+        (CSeq_id::e_General(dbtag), CSeq_id::e_General(dbtag2)) => {
+            dbtag.db.eq_ignore_ascii_case(&dbtag2.db) && dbtag.tag.compare(&dbtag2.tag) == 0 && dbtag.tag.get_id8().is_ok_and(|n| (0..=i32::MAX as i64).contains(&n))
+        }
+        (CSeq_id::e_Pdb(pid), CSeq_id::e_Pdb(pid2)) => {
+            // the id is as it was given, so one in lower case isn't found
+            let (key2, rel2) = s_pdb_entry(pid2);
+            // Ignore date if not set in id
+            s_pdb_str_key(pid.mol.0.clone(), pid) == key2 && (pid.rel.is_none() || rel2.is_some_and(|rel2| pid.rel.as_ref() == Some(rel2)))
+        }
+        _ => false,
+    }
+}
+
+/// `x_IsDefaultSwissprotRelease`
+fn x_is_default_swissprot_release(release: &[u8]) -> bool {
+    release == b"reviewed" || release == b"unreviewed"
+}
+
+/// `GetMatchingHandles(eAllowWeakMatch)` of `id` contains `tst_id`, if that is known: text ids match those of all types
+pub(crate) fn s_is_match(id: &CSeq_id, tst_id: &CSeq_id) -> bool {
+    if s_is_same_id(id, tst_id) {
+        return true;
+    }
+    let (Some(tid), Some(tst)) = (id.get_textseq_id(), tst_id.get_textseq_id()) else { return s_is_non_text_match(id, tst_id) };
+    let same = |a: &Option<string>, b: &Option<string>| a.as_ref().zip(b.as_ref()).is_some_and(|(a, b)| a.eq_ignore_ascii_case(b));
+    // `x_FindMatchByAcc`
+    if same(&tid.accession, &tst.accession) && (tid.version.is_none() || tid.version == tst.version) {
+        return true;
+    }
+    // `x_FindMatchByName`
+    let release_matches = match (&tid.release, &tst.release) {
+        (None, _) => true,
+        (Some(release), None) => matches!(tst_id, CSeq_id::e_Swissprot(_)) && x_is_default_swissprot_release(release),
+        (a, b) => a == b,
+    };
+    if same(&tid.name, &tst.name) && !(tid.accession.is_some() && tst.accession.is_some()) && release_matches {
+        return true;
+    }
+    // only name
+    matches!(id, CSeq_id::e_Pir(_) | CSeq_id::e_Prf(_))
+        && (&tid.version, &tid.name, &tid.release) == (&None, &None, &None)
+        && same(&tid.accession, &tst.name)
+        && (&tst.accession, &tst.version, &tst.release) == (&None, &None, &None)
+}
+
+/// `GetReverseMatchingHandles` of `id` contains `tst_id`, if that is known: it is the same or a weaker form of the id
+pub(crate) fn s_is_reverse_match(id: &CSeq_id, tst_id: &CSeq_id) -> bool {
+    if s_is_same_id(id, tst_id) {
+        return true;
+    }
+    if let (CSeq_id::e_Pdb(pid), CSeq_id::e_Pdb(pid2)) = (id, tst_id) {
+        // find id without release date
+        let (key2, rel2) = s_pdb_entry(pid2);
+        return pid.rel.is_some() && rel2.is_none() && s_pdb_str_key(pid.mol.0.clone(), pid) == key2;
+    }
+    let (Some(tid), Some(tst)) = (id.get_textseq_id(), tst_id.get_textseq_id()) else { return false };
+    // `x_FindRevMatchByAcc`
+    s_tree(id) == s_tree(tst_id)
+        && tid.accession.as_ref().zip(tst.accession.as_ref()).is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+        && (tst.version.is_none() || tst.version == tid.version)
+}
+
+/// `CSeq_id_Handle::IsBetter`
+pub(crate) fn s_is_better(id1: &CSeq_id, id2: &CSeq_id) -> bool {
+    s_tree(id1) == s_tree(id2) && id1.get_textseq_id().and_then(|x| x.version) > id2.get_textseq_id().and_then(|x| x.version)
+}
+
 impl Ord for CSeq_id_Handle {
     fn cmp(&self, other: &Self) -> Ordering {
         // Packed (m_Packed != 0) first: zeroes are converted to a highest unsigned value by decrement.
         let packed = |id: &Self| id.m_Packed.wrapping_sub(1) as u64;
-        let tag_is_str = |id: &Self| matches!(&id.m_Id, CSeq_id::e_General(dbtag) if matches!(dbtag.tag, CObject_id::e_Str(_)));
-        packed(self).cmp(&packed(other)).then_with(|| self.m_Id.compare_ordered(&other.m_Id).cmp(&0)).then_with(|| tag_is_str(self).cmp(&tag_is_str(other)))
+        packed(self).cmp(&packed(other)).then_with(|| self.m_Id.compare_ordered(&other.m_Id).cmp(&0)).then_with(|| {
+            // packed text ids and GIs differ in what was compared
+            if self.m_Packed != 0 && !matches!(self.m_Id, CSeq_id::e_General(_)) { Ordering::Equal } else { s_identity(&self.m_Id).cmp(&s_identity(&other.m_Id)) }
+        })
     }
 }
 

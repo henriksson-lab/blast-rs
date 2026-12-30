@@ -3,8 +3,7 @@
 //! What is kept of the lookup: sources are searched by priority; different answers from several
 //! sources of the same priority are a conflict, and nothing is found; among entries of one source one
 //! that was found before wins, then the first one added; an id keeps its answer until data is added; an id without a version finds the latest version. Left out: annotations
-//! of the data loader for BLAST databases, which has none, editing, scopes within scopes (`AddScope`), history of unresolved ids, matching of local, general and
-//! PDB ids that are not equal.
+//! of the data loader for BLAST databases, which has none, editing, scopes within scopes (`AddScope`), and history of unresolved ids.
 pub use super::bioseq_handle::CBioseq_Handle;
 pub use super::bioseq_info::CBioseq_Info;
 use super::annot_selector::SAnnotSelector;
@@ -21,7 +20,7 @@ use crate::{NCBI_THROW, STR};
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::ncbiobj::deref;
 use crate::corelib::string;
-use crate::objects::seq_id_handle::CSeq_id_Handle;
+use crate::objects::seq_id_handle::{CSeq_id_Handle, s_identity, s_is_same_id};
 use crate::objects::seqloc::seq_id::e_YES;
 use crate::objects::seqloc::seq_loc::{CSeq_loc_CI, eEmpty_Skip, eOrder_Positional};
 use crate::objects::*;
@@ -85,7 +84,7 @@ impl SIndex {
     fn find_best_tse(&self, idh: &CSeq_id) -> Option<Arc<CTSE_Info>> {
         let has_resolved_bioseq = |tse: &Arc<CTSE_Info>| {
             let bioseqs = self.m_TSE_Bioseqs.get(&(Arc::as_ptr(tse) as usize));
-            bioseqs.is_some_and(|x| x.values().any(|info| x_resolved(info) && info.bioseq().id.iter().any(|id| id.compare(idh) == e_YES)))
+            bioseqs.is_some_and(|x| x.values().any(|info| x_resolved(info) && info.bioseq().id.iter().any(|id| s_is_same_id(id, idh))))
         };
         self.m_TSE_BySeqId.find(idh).min_by_key(|tse| (!has_resolved_bioseq(tse), tse.get_blob_order(), tse.get_load_index())).cloned()
     }
@@ -105,7 +104,7 @@ impl SIndex {
     /// The sequence that is this object
     fn find_object(&self, seq: &CBioseq) -> Option<Arc<CBioseq_Info>> {
         let id = seq.id.first()?;
-        self.m_Bioseqs.find_key(id).find(|info| std::ptr::eq(info.bioseq(), seq)).cloned()
+        self.m_Bioseqs.find(id).find(|info| std::ptr::eq(info.bioseq(), seq)).cloned()
     }
 }
 
@@ -272,7 +271,7 @@ impl CDataSource_ScopeInfo {
             if let Some(info) = index.find_object(seq) {
                 return Some(info);
             }
-            index.m_TSE_BySeqId.find_key(seq.id.first()?).find(|tse| tse.x_has_object(seq)).cloned()?
+            index.m_TSE_BySeqId.find(seq.id.first()?).find(|tse| tse.x_has_object(seq)).cloned()?
         };
         Some(self.x_get_bioseq_info(&tse, seq))
     }
@@ -565,7 +564,7 @@ impl CScope {
     }
 
     fn x_seq_id_map(&self, idh: &CSeq_id) -> Option<Arc<CBioseq_Info>> {
-        self.0.m_Seq_idMap.read().unwrap_or_else(|e| e.into_inner()).get(&idh.as_fasta_string()).cloned()
+        self.0.m_Seq_idMap.read().unwrap_or_else(|e| e.into_inner()).get(&s_identity(idh)).cloned()
     }
 
     /// Forgets the answers so far. New data and new data sources don't change them, even if there are now others with
@@ -582,7 +581,7 @@ impl CScope {
         let info = self.x_find_bioseq_info(idh, preferred)?;
         if let Some(info) = &info {
             info.m_Resolved.store(true, Relaxed);
-            self.0.m_Seq_idMap.write().unwrap_or_else(|e| e.into_inner()).insert(idh.as_fasta_string(), info.clone());
+            self.0.m_Seq_idMap.write().unwrap_or_else(|e| e.into_inner()).insert(s_identity(idh), info.clone());
         }
         Ok(info)
     }
@@ -824,7 +823,7 @@ impl CScope {
             ret.push(found.map(|info| {
                 if !resolved {
                     info.m_Resolved.store(true, Relaxed);
-                    self.0.m_Seq_idMap.write().unwrap_or_else(|e| e.into_inner()).insert(id.as_fasta_string(), info.clone());
+                    self.0.m_Seq_idMap.write().unwrap_or_else(|e| e.into_inner()).insert(s_identity(&id), info.clone());
                 }
                 CBioseq_Handle::new(Some(id.clone()), self.clone(), info)
             }));
@@ -989,13 +988,12 @@ impl CScope {
 
     /// `IsSameBioseq(id1, id2, eGetBioseq_All)`
     pub fn is_same_bioseq(&self, id1: &CSeq_id, id2: &CSeq_id) -> Result<bool, CException> {
-        if id1.compare(id2) == e_YES {
+        if id1.compare(id2) == e_YES || s_is_same_id(id1, id2) {
             return Ok(true);
         }
-        Ok(match (self.x_get_bioseq_info(id1, x_resolved)?, self.x_get_bioseq_info(id2, x_resolved)?) {
-            (Some(a), Some(b)) => Arc::ptr_eq(&a, &b),
-            _ => false,
-        })
+        // the second one isn't looked for, and so not resolved, if there is no first one
+        let Some(bh1) = self.x_get_bioseq_info(id1, x_resolved)? else { return Ok(false) };
+        Ok(self.x_get_bioseq_info(id2, x_resolved)?.is_some_and(|bh2| Arc::ptr_eq(&bh1, &bh2)))
     }
 
     /// Clean all unused loaded entries from the scope's history. Handles keep theirs.

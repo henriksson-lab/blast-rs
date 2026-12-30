@@ -5,10 +5,9 @@
 use super::version::version_info_print;
 use crate::STR;
 use crate::connect::ncbi_usage_report::*;
-use crate::corelib::ncbiapp::CNcbiApplicationAPI;
 use crate::corelib::ncbidiag::{eDiag_Info, log_post};
 use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbireg::{CNcbiRegistry, get_default_search_path};
+use crate::corelib::ncbireg::CNcbiRegistry;
 use crate::corelib::ncbistr::NStr;
 use crate::corelib::string;
 use std::collections::BTreeMap;
@@ -191,11 +190,8 @@ impl CBlastUsageReport {
             }
         }
 
-        let argv0 = std::env::args_os().next().map(OsString::into_vec).unwrap_or_default();
-        let (exe, real) = CNcbiApplicationAPI::find_program_executable_path(&argv0);
-        let dir = |p: &string| p[..p.iter().rposition(|&c| c == b'/').map_or(0, |i| i + 1)].to_vec();
-        let mut registry = CNcbiRegistry::default();
-        registry.include_ncbirc_if_allowed(&get_default_search_path([dir(&exe), dir(&real)]));
+        let mut registry = CNcbiRegistry::new()?;
+        registry.include_ncbirc_if_allowed(false);
         if registry.has_entry(b"BLAST", b"BLAST_USAGE_REPORT") {
             enable = NStr::string_to_bool(&registry.get(b"BLAST", b"BLAST_USAGE_REPORT"))?;
             if !enable {

@@ -59,7 +59,7 @@ impl CSeqMap_CI_SegmentInfo {
     }
 
     pub fn get_type(&self) -> ESegmentType {
-        if self.in_range() { self.x_get_segment().m_SegType } else { eSeqEnd }
+        if self.in_range() { self.x_get_segment().seg_type() } else { eSeqEnd }
     }
 
     fn x_move(&mut self, minus_strand: bool, scope: Option<&CScope>) -> Result<bool, CException> {
@@ -517,7 +517,7 @@ impl CSeqMap_CI {
             return Ok(false);
         }
         let seg = self.x_get_segment();
-        Ok(match seg.m_SegType {
+        Ok(match seg.seg_type() {
             eSeqRef => {
                 let leaf = flags & CSeqMap::fFindLeafRef != 0;
                 let inner = flags & CSeqMap::fFindInnerRef != 0;

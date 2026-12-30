@@ -6,6 +6,8 @@ pub mod ncbi_system;
 pub mod ncbi_url;
 pub mod ncbiapp;
 pub mod ncbireg;
+pub mod metareg;
+pub mod version;
 pub mod ncbiargs;
 pub mod ncbidiag;
 pub mod ncbiexpt;

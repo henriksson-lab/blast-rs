@@ -47,7 +47,10 @@ subcommands of one, `blast-rs`, which is built only with the feature `cli`, as t
 | `algo/blast/igblast`, `app/igblast` | `tools/programs/igblast`: 417 command lines |
 | `app/magicblast` | set `magic` of `tools/programs/search`: 435 command lines, with data of `tools/programs/magicblast` |
 | `sra/readers`, `sra/data_loaders`, `algo/blast/vdb`, `app/blastvdb` (feature `vdb`) | `tools/programs/vdb`: 833 command lines with SRA runs, 2,600 with WGS projects, 91 with reads as queries |
-| `objtools/data_loaders/genbank` | `tools/programs/remote/id2cmp.py`: 271 command lines with a server of our own |
+| `objtools/data_loaders/genbank` | `tools/programs/remote/id2cmp.py`: 318 command lines with a server of our own |
+| `objects/seq/seq_id_handle`, ids in `objmgr` | `tools/objmgr/ids.py` with `examples/id_match.rs`: which sequence is found for ids that match without being equal |
+| `corelib/ncbireg`, `metareg` | `tools/programs/config/cmp.py`: configuration files, base registries, overrides |
+| `corelib/version`, `ncbiapp` | `tools/programs/config/version.py`: version output, `<program>.args` |
 | `algo/blast/proteinkmer` | test `proteinkmer`, NCBI's unit tests |
 
 Where a program can reach something left out, it says so in an error. The head of each file lists what its original has beyond it.

@@ -115,8 +115,7 @@ impl<'a> CTaxFormat<'a> {
         // x_InitTaxFormat
         let protocol = CAlignFormatUtil::get_protocol()?;
         // set config file
-        let mut reg = CNcbiRegistry::default();
-        reg.read(&b".ncbirc".to_vec())?;
+        let reg = CNcbiRegistry::from_file(&b".ncbirc".to_vec())?;
         let mut tax_browser_url = reg.get(b"TAX_BROWSER", b"BLASTFMTUTIL");
         if tax_browser_url.is_empty() {
             tax_browser_url = TAX_BROWSER_URL.into();

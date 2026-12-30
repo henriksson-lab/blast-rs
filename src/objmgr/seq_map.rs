@@ -151,8 +151,17 @@ impl CSegment {
         self.position().wrapping_add(self.length())
     }
 
+    /// Segment type, also after a chunk was loaded
+    #[inline]
+    pub(super) fn seg_type(&self) -> ESegmentType {
+        match &self.m_RefObject {
+            ERefObject::SplitChunk(chunk, seq) if self.m_SegType == eSeqData && chunk.x_is_gap(*seq, self.position()) => eSeqGap,
+            _ => self.m_SegType,
+        }
+    }
+
     pub fn is_set_data(&self) -> bool {
-        self.m_SegType == eSeqData || matches!(self.m_RefObject, ERefObject::Data(_))
+        self.seg_type() == eSeqData || matches!(self.m_RefObject, ERefObject::Data(_))
     }
 }
 
@@ -197,7 +206,7 @@ impl CSeqMap {
     pub const fDefaultFlags: TFlags = Self::fFindAnyLeaf;
 
     pub fn has_segment_of_type(&self, r#type: ESegmentType) -> bool {
-        self.m_Segments.iter().any(|it| it.m_SegType == r#type)
+        self.m_Segments.iter().any(|it| it.seg_type() == r#type)
     }
 
     fn empty(owner: Arc<dyn Any + Send + Sync>) -> Self {
@@ -478,7 +487,7 @@ impl CSeqMap {
 
     pub(super) fn x_get_seq_data(&self, seg: &CSegment) -> Result<&CSeq_data, CException> {
         unsafe {
-            match (&seg.m_RefObject, seg.m_SegType) {
+            match (&seg.m_RefObject, seg.seg_type()) {
                 (ERefObject::Data(data), eSeqData | eSeqGap) => return Ok(&**data),
                 (ERefObject::Chunk(chunk), eSeqData) => return (*Arc::as_ptr(chunk)).get(),
                 (ERefObject::SplitChunk(chunk, seq), eSeqData) => {
@@ -545,7 +554,7 @@ impl CSeqMap {
             if pseg.position() < pos {
                 return Ok(false);
             }
-            if pseg.m_SegType == eSeqGap {
+            if pseg.seg_type() == eSeqGap {
                 return Ok(true);
             }
         }

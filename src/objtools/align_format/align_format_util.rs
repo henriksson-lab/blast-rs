@@ -1281,9 +1281,7 @@ impl CAlignFormatUtil {
                 cfg_exists = CFile::new(&l_cfg_file_name).exists();
             }
             if cfg_exists {
-                let mut registry = CNcbiRegistry::default();
-                registry.read(&l_cfg_file_name)?;
-                *reg = Some(Arc::new(registry));
+                *reg = Some(Arc::new(CNcbiRegistry::from_file(&l_cfg_file_name)?));
                 if l_dbg {
                     eprintln!("REGISTRY: {}", String::from_utf8_lossy(&l_cfg_file_name));
                 }
@@ -1460,8 +1458,7 @@ impl CAlignFormatUtil {
 
     /// Reads the protocol of links from `.ncbirc` in the current directory
     pub fn get_protocol() -> Result<string, CException> {
-        let mut config_reg = CNcbiRegistry::default();
-        config_reg.read(&b".ncbirc".to_vec())?;
+        let config_reg = CNcbiRegistry::from_file(&b".ncbirc".to_vec())?;
         if config_reg.has_entry(b"BLASTFMTUTIL", b"PROTOCOL") {
             return Ok(config_reg.get(b"BLASTFMTUTIL", b"PROTOCOL"));
         }

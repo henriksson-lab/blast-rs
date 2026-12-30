@@ -12,78 +12,72 @@ use crate::corelib::ncbi_param::g_get_config_string;
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::ncbistr::NStr;
 use crate::corelib::string;
-use crate::objects::seq_id_handle::CSeq_id_Handle;
+use crate::objects::seq_id_handle::{CSeq_id_Handle, s_identity, s_is_better, s_is_match, s_is_same_id};
 use crate::objects::seqloc::seq_id::e_YES;
 use crate::objects::*;
 use crate::{NCBI_THROW, STR};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock, Weak};
 
-/// Things by the ids they have. Equal ids have the same key.
+/// Objects by their ids. Ids that match without being equal are found by a part that they have in common.
 pub(super) struct SIdIndex<T> {
-    by_id: HashMap<string, Vec<(CSeq_id, Arc<T>)>>,
-    /// text ids by accession and by name
-    by_acc: HashMap<string, Vec<(CSeq_id, Arc<T>)>>,
-    by_name: HashMap<string, Vec<(CSeq_id, Arc<T>)>>,
+    /// by `s_identity`
+    by_id: HashMap<string, Vec<Arc<T>>>,
+    /// the ids by accession, by name or by FASTA text, and which one it was that was added
+    by_part: HashMap<string, Vec<(CSeq_id, Arc<T>, usize)>>,
+    m_Count: usize,
 }
 
 impl<T> Default for SIdIndex<T> {
     fn default() -> Self {
-        SIdIndex { by_id: HashMap::new(), by_acc: HashMap::new(), by_name: HashMap::new() }
+        SIdIndex { by_id: HashMap::new(), by_part: HashMap::new(), m_Count: 0 }
     }
 }
 
 impl<T> Clone for SIdIndex<T> {
     fn clone(&self) -> Self {
-        SIdIndex { by_id: self.by_id.clone(), by_acc: self.by_acc.clone(), by_name: self.by_name.clone() }
+        SIdIndex { by_id: self.by_id.clone(), by_part: self.by_part.clone(), m_Count: self.m_Count }
     }
 }
 
-/// `x_IsDefaultSwissprotRelease`
-fn x_is_default_swissprot_release(release: &[u8]) -> bool {
-    release == b"reviewed" || release == b"unreviewed"
-}
-
-pub(super) fn s_key(id: &CSeq_id) -> string {
-    id.as_fasta_string().to_ascii_uppercase()
+/// Ids that match have one of these in common.
+fn s_parts(id: &CSeq_id) -> impl Iterator<Item = string> {
+    match (id, id.get_textseq_id()) {
+        (_, Some(tid)) => [&tid.accession, &tid.name].map(|x| x.as_ref().map(|x| STR!(b"\0", x.to_ascii_uppercase()))),
+        (CSeq_id::e_Local(_) | CSeq_id::e_General(_) | CSeq_id::e_Pdb(_), _) => [Some(id.as_fasta_string().to_ascii_uppercase()), None],
+        _ => [None, None],
+    }
+    .into_iter()
+    .flatten()
 }
 
 impl<T> SIdIndex<T> {
     pub(super) fn values(&self) -> impl Iterator<Item = &Arc<T>> {
-        self.by_id.values().flatten().map(|(_, info)| info)
+        self.by_id.values().flatten()
     }
 
     pub(super) fn add(&mut self, id: &CSeq_id, info: &Arc<T>) {
-        self.by_id.entry(s_key(id)).or_default().push((id.clone(), info.clone()));
-        if let Some(tid) = id.get_textseq_id() {
-            if let Some(acc) = &tid.accession {
-                self.by_acc.entry(acc.to_ascii_uppercase()).or_default().push((id.clone(), info.clone()));
-            }
-            if let Some(name) = &tid.name {
-                self.by_name.entry(name.to_ascii_uppercase()).or_default().push((id.clone(), info.clone()));
-            }
+        self.by_id.entry(s_identity(id)).or_default().push(info.clone());
+        self.m_Count += 1;
+        for part in s_parts(id) {
+            self.by_part.entry(part).or_default().push((id.clone(), info.clone(), self.m_Count));
         }
     }
 
     /// `ids` are those that it was added with
     pub(super) fn remove<'a>(&mut self, ids: impl IntoIterator<Item = &'a CSeq_id>, info: &Arc<T>) {
-        fn remove<T>(map: &mut HashMap<string, Vec<(CSeq_id, Arc<T>)>>, key: string, info: &Arc<T>) {
+        fn remove<T>(map: &mut HashMap<string, Vec<T>>, key: string, other: impl Fn(&T) -> bool) {
             if let Some(v) = map.get_mut(&key) {
-                v.retain(|(_, x)| !Arc::ptr_eq(x, info));
+                v.retain(other);
                 if v.is_empty() {
                     map.remove(&key);
                 }
             }
         }
         for id in ids {
-            remove(&mut self.by_id, s_key(id), info);
-            if let Some(tid) = id.get_textseq_id() {
-                if let Some(acc) = &tid.accession {
-                    remove(&mut self.by_acc, acc.to_ascii_uppercase(), info);
-                }
-                if let Some(name) = &tid.name {
-                    remove(&mut self.by_name, name.to_ascii_uppercase(), info);
-                }
+            remove(&mut self.by_id, s_identity(id), |x| !Arc::ptr_eq(x, info));
+            for part in s_parts(id) {
+                remove(&mut self.by_part, part, |(_, x, _)| !Arc::ptr_eq(x, info));
             }
         }
     }
@@ -94,61 +88,39 @@ impl<T> SIdIndex<T> {
 
     /// All with exactly this id, in the order they were added
     pub(super) fn find(&self, idh: &CSeq_id) -> impl Iterator<Item = &Arc<T>> {
-        self.by_id.get(&s_key(idh)).into_iter().flatten().filter(move |(id, _)| id.compare(idh) == e_YES).map(|(_, info)| info)
+        self.by_id.get(&s_identity(idh)).into_iter().flatten()
     }
 
-    /// All with an id that is written the same way
-    pub(super) fn find_key(&self, id: &CSeq_id) -> impl Iterator<Item = &Arc<T>> {
-        self.by_id.get(&s_key(id)).into_iter().flatten().map(|(_, info)| info)
+    /// `GetMatchingHandles(eAllowWeakMatch)`: those that match and aren't equal
+    fn x_matches(&self, idh: &CSeq_id) -> impl Iterator<Item = &(CSeq_id, Arc<T>, usize)> {
+        s_parts(idh).filter_map(|part| self.by_part.get(&part)).flatten().filter(move |(id, ..)| s_is_match(idh, id) && !s_is_same_id(idh, id))
     }
 
     /// `GetMatchingHandles(eAllowWeakMatch)`: all with this id or one that matches it
     fn find_matching(&self, idh: &CSeq_id) -> Vec<&Arc<T>> {
-        let mut ret: Vec<&Arc<T>> = self.find(idh).collect();
-        if let Some(tid) = idh.get_textseq_id() {
-            for (map, key) in [(&self.by_acc, &tid.accession), (&self.by_name, &tid.name)] {
-                let Some(key) = key else { continue };
-                let hits = map.get(&key.to_ascii_uppercase()).into_iter().flatten();
-                ret.extend(hits.filter(|(id, _)| s_is_weak_match(idh, id)).map(|(_, info)| info));
-            }
-        }
-        ret
+        self.find(idh).chain(self.x_matches(idh).map(|(_, info, _)| info)).collect()
     }
 
-    /// `GetMatchingHandles(eAllowWeakMatch)`, `IsBetter`: the best matching id (not exactly equal)
+    /// `GetMatchingHandles(eAllowWeakMatch)`: matching ids (not exactly equal).
+    /// Handles are packed ones first, then in the order of their addresses in the original, and in the order they were added here.
+    fn x_matching_handles(&self, idh: &CSeq_id) -> Vec<&CSeq_id> {
+        let mut hset: Vec<_> = self.x_matches(idh).map(|(id, _, i)| (!CSeq_id_Handle::get_handle(id).is_packed(), *i, id)).collect();
+        hset.sort_by_key(|x| (x.0, x.1));
+        // an id has the place of its first one
+        let mut known = BTreeSet::new();
+        hset.retain(|x| known.insert(s_identity(x.2)));
+        hset.into_iter().map(|x| x.2).collect()
+    }
+
+    /// The part of `CTSE_Info::GetSeqMatch` that finds the first matching id
+    pub(super) fn get_first_match(&self, idh: &CSeq_id) -> Option<&CSeq_id> {
+        self.x_matching_handles(idh).first().copied()
+    }
+
+    /// `x_GetSeqMatch`, `IsBetter`: the best matching id
     pub(super) fn get_best_match(&self, idh: &CSeq_id) -> Option<&CSeq_id> {
-        let tid = idh.get_textseq_id()?;
-        let mut ret: Option<(Option<i32>, &CSeq_id)> = None;
-        let mut hit = |version: Option<i32>, id| {
-            if ret.is_none_or(|(best, _)| version > best) {
-                ret = Some((version, id));
-            }
-        };
-        if let Some(acc) = &tid.accession {
-            for (id, _) in self.by_acc.get(&acc.to_ascii_uppercase()).into_iter().flatten() {
-                let version = id.get_textseq_id().and_then(|x| x.version);
-                if tid.version.is_none() || version == tid.version {
-                    hit(version, id);
-                }
-            }
-        }
-        if let Some(name) = &tid.name {
-            for (id, _) in self.by_name.get(&name.to_ascii_uppercase()).into_iter().flatten() {
-                let Some(tst) = id.get_textseq_id() else { continue };
-                if tst.accession.is_some() && tid.accession.is_some() {
-                    // both accessions are set: a match was found by accession, if there is one
-                    continue;
-                }
-                if let Some(release) = &tid.release {
-                    let ignore = tst.release.is_none() && matches!(id, CSeq_id::e_Swissprot(_)) && x_is_default_swissprot_release(release);
-                    if !ignore && tst.release.as_ref() != Some(release) {
-                        continue;
-                    }
-                }
-                hit(tst.version, id);
-            }
-        }
-        ret.map(|(_, id)| id)
+        // worse hits are skipped
+        self.x_matching_handles(idh).into_iter().fold(None, |ret, hit| if ret.is_some_and(|ret| s_is_better(ret, hit)) { ret } else { Some(hit) })
     }
 }
 
@@ -411,7 +383,7 @@ impl CDataSource {
             for split_info in tse_set.iter().filter_map(|x| x.x_get_split_info()) {
                 let handle = CSeq_id_Handle::get_handle(idh);
                 split_info.x_add_chunks_for_get_records(&mut chunks, &handle);
-                for hit in split_info.x_find_contained_ids(|id| s_is_weak_match(idh, id.get_seq_id())) {
+                for hit in split_info.x_find_contained_ids(|id| s_is_match(idh, id.get_seq_id())) {
                     if hit != handle {
                         split_info.x_add_chunks_for_get_records(&mut chunks, &hit);
                     }
@@ -433,17 +405,7 @@ impl Default for CDataSource {
 
 /// How many references `SIdIndex::add` makes
 fn s_count_index_entries(id: &CSeq_id) -> usize {
-    1 + id.get_textseq_id().map_or(0, |tid| tid.accession.is_some() as usize + tid.name.is_some() as usize)
-}
-
-/// Whether `id` is one of the ids that `GetMatchingHandles(eAllowWeakMatch)` finds for `idh`
-pub(super) fn s_is_weak_match(idh: &CSeq_id, id: &CSeq_id) -> bool {
-    if idh.compare(id) == e_YES {
-        return true;
-    }
-    let mut index = SIdIndex::default();
-    index.add(id, &Arc::new(()));
-    index.get_best_match(idh).is_some()
+    1 + s_parts(id).count()
 }
 
 impl CTSE_LoadLock<'_> {

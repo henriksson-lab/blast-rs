@@ -504,6 +504,10 @@ impl CSeqVector_CI {
         match self.m_Seg.get_type() {
             eSeqData => {
                 let data = self.m_Seg.get_ref_data()?;
+                if matches!(data, CSeq_data::e_Gap(_)) && self.m_Seg.get_type() == eSeqGap {
+                    // workaround for erroneously split gap Seq-data
+                    return self.x_fill_cache(start, count);
+                }
                 let data_coding = data.which();
                 let cache_coding = if self.m_Coding != E::e_not_set { self.m_Coding } else { data_coding };
                 let reverse = self.m_Seg.get_ref_minus_strand();

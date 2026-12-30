@@ -522,9 +522,7 @@ impl CShowBlastDefline<'_> {
         self.m_MaxTotalScoreLen = kTotal.len();
         self.m_MaxPercentIdentityLen = kIdentity.len();
         if self.m_Option & eHtml != 0 {
-            let mut reg = CNcbiRegistry::default();
-            reg.read(&b".ncbirc".to_vec())?;
-            self.m_Reg = Some(reg);
+            self.m_Reg = Some(CNcbiRegistry::from_file(&b".ncbirc".to_vec())?);
         }
 
         let mut hit = CSeq_align_set::default();

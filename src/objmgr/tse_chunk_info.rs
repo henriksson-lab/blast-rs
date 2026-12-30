@@ -9,6 +9,7 @@ use super::snp_annot_info::CTSE_SetObjectInfo;
 use super::tse_info::{CAnnotName, EFeatIdType, TFeatId, eFeatId_id};
 use super::tse_split_info::CTSE_Split_Info;
 use crate::NCBI_THROW;
+use crate::corelib::ncbidiag::{eDiag_Error, err_post};
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::ncbimtx::CMutex;
 use crate::objects::seq_id_handle::CSeq_id_Handle;
@@ -84,6 +85,8 @@ pub struct CTSE_Chunk_Info {
     m_LoadListener: Mutex<Option<Arc<dyn CTSEChunkLoadListener>>>,
     /// loaded sequence data, by sequence and position
     m_Sequence: RwLock<Vec<(usize, TSeqPos, Arc<CSeq_literal>)>>,
+    /// whether there is a gap in it
+    m_HasGapData: AtomicBool,
     /// what a derived class of the original has
     pub m_Extra: Option<Arc<dyn Any + Send + Sync>>,
 }
@@ -123,6 +126,7 @@ impl CTSE_Chunk_Info {
             m_LoadMutex: CMutex::new(),
             m_LoadListener: Mutex::new(None),
             m_Sequence: RwLock::default(),
+            m_HasGapData: AtomicBool::new(false),
             m_Extra: None,
         }
     }
@@ -314,10 +318,23 @@ impl CTSE_Chunk_Info {
         let mut data = self.m_Sequence.write().unwrap_or_else(|e| e.into_inner());
         for literal in sequence {
             let length = literal.length;
+            // `CSeqMap::x_SetSeq_data`
+            if matches!(literal.seq_data, Some(CSeq_data::e_Gap(_))) {
+                err_post(eDiag_Error, b"CSeqMap: gap Seq-data was split as real data");
+                self.m_HasGapData.store(true, Release);
+            }
             data.push((seq, pos, Arc::new(literal)));
             pos = pos.wrapping_add(length);
         }
         Ok(())
+    }
+
+    /// Whether the data of this segment is loaded and turned out to be a gap: the original makes it a segment of that type then.
+    pub(super) fn x_is_gap(&self, seq: *const CBioseq, pos: TSeqPos) -> bool {
+        self.m_HasGapData.load(Acquire) && {
+            let pieces = self.m_Sequence.read().unwrap_or_else(|e| e.into_inner());
+            pieces.iter().any(|x| x.0 == seq as usize && x.1 == pos && matches!(x.2.seq_data, Some(CSeq_data::e_Gap(_))))
+        }
     }
 
     /// The data of a segment, which is loaded first if necessary. The checks are those of `CSeqMap::LoadSeq_data`, which the
@@ -333,8 +350,7 @@ impl CTSE_Chunk_Info {
         }
         match &literal.seq_data {
             // the pieces are never removed
-            Some(data) if !matches!(data, CSeq_data::e_Gap(_)) => Ok(unsafe { &*(data as *const CSeq_data) }),
-            Some(_) => NCBI_THROW!(CObjMgrException, eNotImplemented, "A gap that was split as sequence data is not supported in this version"),
+            Some(data) => Ok(unsafe { &*(data as *const CSeq_data) }),
             None => NCBI_THROW!(CSeqMapException, eNullPointer, "null object pointer"),
         }
     }

@@ -7,7 +7,7 @@ use super::annot_type_index::CAnnotType_Index;
 use super::bioseq_base_info::EBaseObject;
 use super::bioseq_info::CBioseq_Info;
 use super::data_loader::{CDataLoader, TBlobId};
-use super::data_source::{SIdIndex, s_is_weak_match};
+use super::data_source::SIdIndex;
 use super::handle_range::*;
 use super::handle_range_map::*;
 use super::objmgr_exception::CObjMgrException;
@@ -20,7 +20,7 @@ use crate::corelib::ncbidiag::*;
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::ncbimtx::CMutex;
 use crate::corelib::string;
-use crate::objects::seq_id_handle::CSeq_id_Handle;
+use crate::objects::seq_id_handle::{CSeq_id_Handle, s_is_match, s_is_reverse_match, s_is_same_id};
 use crate::objects::seqloc::seq_id::e_YES;
 use crate::objects::*;
 use crate::serial::CSerialObject;
@@ -469,35 +469,6 @@ fn s_asn_text<T: CSerialObject>(feat: &T) -> Result<string, CException> {
     Ok(o.into_bytes())
 }
 
-/// `GetReverseMatchingHandles(id)` contains `match_id`: it is the same or a weaker form of the id
-pub(super) fn s_is_reverse_match(id: &CSeq_id, match_id: &CSeq_id) -> bool {
-    if CSeq_id_Handle::get_handle(id) == CSeq_id_Handle::get_handle(match_id) {
-        return true;
-    }
-    // ids of nucleotide databases are in one table
-    let tree = |id: &CSeq_id| match id {
-        CSeq_id::e_Genbank(_) | CSeq_id::e_Embl(_) | CSeq_id::e_Ddbj(_) => CSeq_id_E_Choice::e_Genbank,
-        id => id.which(),
-    };
-    match (id, match_id) {
-        (CSeq_id::e_Pdb(pid), CSeq_id::e_Pdb(pid2)) => {
-            // find id without release date
-            pid.rel.is_some() && pid2.rel.is_none() && {
-                let mut no_rel = pid.clone();
-                no_rel.rel = None;
-                CSeq_id::e_Pdb(no_rel).compare(match_id) == e_YES
-            }
-        }
-        _ => match (id.get_textseq_id(), match_id.get_textseq_id()) {
-            (Some(tid), Some(tst)) if tree(id) == tree(match_id) => match (&tid.accession, &tst.accession) {
-                (Some(acc), Some(tst_acc)) => acc.eq_ignore_ascii_case(tst_acc) && (tst.version.is_none() || tst.version == tid.version),
-                _ => false,
-            },
-            _ => false,
-        },
-    }
-}
-
 impl CTSE_Info {
     fn x_new(root: Option<SRoot>, m_Blob: Option<SBlob>) -> Arc<Self> {
         static s_LoadIndex: AtomicU64 = AtomicU64::new(0);
@@ -768,7 +739,7 @@ impl CTSE_Info {
 
     /// `ContainsMatchingBioseq`: also if it isn't loaded
     pub(super) fn contains_matching_bioseq(&self, id: &CSeq_id) -> bool {
-        self.x_find_matching_bioseq(id).is_some() || self.x_get_split_info().is_some_and(|split| !split.x_find_contained_ids(|x| s_is_weak_match(id, x.get_seq_id())).is_empty())
+        self.x_find_matching_bioseq(id).is_some() || self.x_get_split_info().is_some_and(|split| !split.x_find_contained_ids(|x| s_is_match(id, x.get_seq_id())).is_empty())
     }
 
     /// `FindMatchingBioseq`
@@ -780,8 +751,8 @@ impl CTSE_Info {
         }
         let mut index = SIdIndex::default();
         let any = Arc::new(());
-        split.x_get_loaded_ids().iter().chain(&split.x_find_contained_ids(|x| s_is_weak_match(id, x.get_seq_id()))).for_each(|x| index.add(x.get_seq_id(), &any));
-        match index.get_best_match(id) {
+        split.x_get_loaded_ids().iter().chain(&split.x_find_contained_ids(|x| s_is_match(id, x.get_seq_id()))).for_each(|x| index.add(x.get_seq_id(), &any));
+        match index.get_first_match(id) {
             Some(hit) => self.find_bioseq(&CSeq_id_Handle::get_handle(hit)),
             None => Ok(None),
         }
@@ -790,15 +761,11 @@ impl CTSE_Info {
     /// The same, but nothing is loaded
     fn x_find_matching_bioseq(&self, id: &CSeq_id) -> Option<&CBioseq> {
         let seqs = || self.x_root_bioseqs();
-        if let Some(seq) = seqs().find(|seq| seq.id.iter().any(|x| x.compare(id) == e_YES)) {
-            return Some(seq);
-        }
-        let tid = id.get_textseq_id()?;
-        let acc = tid.accession.as_ref()?;
-        if tid.version.is_some() {
-            return None;
-        }
-        seqs().find(|seq| seq.id.iter().filter_map(|x| x.get_textseq_id()?.accession.as_ref()).any(|x| x.eq_ignore_ascii_case(acc)))
+        seqs().find(|seq| seq.id.iter().any(|x| s_is_same_id(x, id))).or_else(|| {
+            // packed handles are first
+            let matches = |packed| move |x: &&CSeq_id| s_is_match(id, x) && CSeq_id_Handle::get_handle(x).is_packed() == packed;
+            [true, false].into_iter().find_map(|packed| seqs().find(|seq| seq.id.iter().any(|x| matches(packed)(&x))))
+        })
     }
 
     /// `GetSegSetMaster`

@@ -211,8 +211,7 @@ impl CBlastFormatUtil {
         }
 
         if html {
-            let mut config_reg = CNcbiRegistry::default();
-            config_reg.read(&b".ncbirc".to_vec())?;
+            let config_reg = CNcbiRegistry::from_file(&b".ncbirc".to_vec())?;
             let mut http_prot: string = b"https:".to_vec();
             if config_reg.has_entry(b"BLASTFMTUTIL", b"PROTOCOL") {
                 http_prot = config_reg.get(b"BLASTFMTUTIL", b"PROTOCOL");

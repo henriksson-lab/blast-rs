@@ -148,7 +148,8 @@ impl CBioseq_Info {
                             CDelta_seq::e_Loc(loc) => self.x_calc_bioseq_length_loc(loc)?,
                             CDelta_seq::e_Literal(literal) => {
                                 if pos >= start && pos < end && literal.length != 0 && literal.seq_data.is_none() {
-                                    literal.seq_data = Some(chunk.x_get_seq_data(self.m_Bioseq, pos, literal.length)?.clone());
+                                    let data = chunk.x_get_seq_data(self.m_Bioseq, pos, literal.length)?;
+                                    literal.seq_data = if matches!(data, CSeq_data::e_Gap(_)) { None } else { Some(data.clone()) };
                                 }
                                 literal.length
                             }
@@ -157,7 +158,10 @@ impl CBioseq_Info {
                         pos = pos.wrapping_add(len);
                     }
                 }
-                _ => seq.inst.seq_data = Some(chunk.x_get_seq_data(self.m_Bioseq, start, self.get_bioseq_length()?)?.clone()),
+                _ => match chunk.x_get_seq_data(self.m_Bioseq, start, self.get_bioseq_length()?)? {
+                    CSeq_data::e_Gap(_) => seq.inst.repr = CSeq_inst::eRepr_virtual,
+                    data => seq.inst.seq_data = Some(data.clone()),
+                },
             }
         }
         Ok(())
