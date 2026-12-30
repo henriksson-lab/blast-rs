@@ -21,7 +21,6 @@ use crate::corelib::ncbiexpt::CException;
 use crate::corelib::ncbifile::CDirEntry;
 use crate::corelib::ncbistr::NStr;
 use crate::corelib::string;
-use crate::objects::seqsplit::*;
 use crate::objects::*;
 use crate::objmgr::seq_map::kInvalidSeqPos;
 use crate::serial::objistrasnb::{CObjectIStreamAsnBinary, eFNP_Default};

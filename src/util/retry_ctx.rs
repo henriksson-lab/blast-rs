@@ -1,7 +1,6 @@
 //! util/retry_ctx: what a server says about a retry of the request, in the header of its reply.
 //!
 //! Left out: writing such headers (`GetValues()`).
-use crate::STR;
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::ncbistr::NStr;
 use crate::corelib::string;
@@ -99,7 +98,7 @@ impl CHttpRetryContext {
 #[test]
 fn test_parse_header() {
     let mut ctx = CHttpRetryContext::default();
-    let header = STR!("HTTP/1.1 200 OK\r\nX-NCBI-Retry-Delay: 1.5\r\nx-ncbi-retry-url:  http://a/b?c \r\nX-NCBI-Retry-Content: content:a%20b+c\r\n\r\n");
+    let header = crate::STR!("HTTP/1.1 200 OK\r\nX-NCBI-Retry-Delay: 1.5\r\nx-ncbi-retry-url:  http://a/b?c \r\nX-NCBI-Retry-Content: content:a%20b+c\r\n\r\n");
     ctx.parse_header(&header).unwrap();
     assert_eq!((ctx.m_Delay, ctx.m_Url.as_deref(), &ctx.m_Content[..]), (Some(1.5), Some(&b"http://a/b?c"[..]), &b"a b c"[..]));
     assert!(ctx.m_NeedRetry && ctx.is_set_content());

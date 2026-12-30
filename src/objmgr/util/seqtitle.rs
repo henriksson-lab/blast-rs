@@ -14,8 +14,6 @@ use crate::corelib::ncbiexpt::CException;
 use crate::corelib::ncbistr::{NStr, find, find_str, isspace};
 use crate::corelib::{NPOS, string};
 use crate::objects::*;
-use crate::objects::seqfeat::*;
-use crate::objects::seqloc::*;
 use crate::objmgr::annot_selector::SAnnotSelector;
 use crate::objmgr::bioseq_base_info::CBaseInfo_Ref;
 use crate::objmgr::bioseq_handle::CBioseq_Handle;

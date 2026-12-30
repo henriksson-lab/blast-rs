@@ -3,7 +3,6 @@
 //! Left out: alignments of the reads (`CCSraAlignIterator`), graphs of coverage, groups of spots, and names for the
 //! reference sequences from a mapper (`IIdMapper`). BLAST uses only the sequences.
 #![allow(non_snake_case)]
-use super::sdk::*;
 use super::sraread::CSraException;
 use super::vdbread::*;
 use crate::VDB_TABLE_CURSOR;

@@ -19,7 +19,6 @@ use crate::connect::ncbi_service_connector::SSERVICE_Extra;
 use crate::connect::ncbi_types::kDefaultTimeout;
 use crate::corelib::ncbi_param::get_env;
 use crate::objects::blast::blastclient::CBlast4Client;
-use crate::objtools::blast::seqdb_reader::seqdbcommon::*;
 use crate::serial::objostrasnb::CObjectOStreamAsnBinary;
 use crate::algo::blast::core::blast_def::eSoftSubjMasking;
 use crate::algo::blast::core::blast_message::*;
@@ -121,6 +120,7 @@ enum EArchiveStream {
 struct SArchiveStream {
     /// Must be dropped before the data
     m_Reader: EArchiveStream,
+    #[allow(dead_code)] // only kept alive
     m_Data: Box<[u8]>,
 }
 

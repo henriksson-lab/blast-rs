@@ -31,7 +31,7 @@ use crate::corelib::ncbithr::CThread;
 use crate::corelib::string;
 use crate::objmgr::scope::CScope;
 use crate::objtools::align_format::align_format_util::{CAlignFormatUtil, snprintf_double};
-use crate::{NCBI_THROW, STR};
+use crate::STR;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::{Arc, Condvar, Mutex};
@@ -485,7 +485,7 @@ impl CIgBlastnApp {
         // construct input source from file or SRA accession
         let source: Box<dyn CBlastInputSource> = if from_sra {
             #[cfg(not(feature = "vdb"))]
-            NCBI_THROW!(CException, eUnknown, "Queries from SRA accessions need the feature \"vdb\" of this program");
+            crate::NCBI_THROW!(CException, eUnknown, "Queries from SRA accessions need the feature \"vdb\" of this program");
             #[cfg(feature = "vdb")]
             match s_open_sra_runs(args)? {
                 Some(source) => source,

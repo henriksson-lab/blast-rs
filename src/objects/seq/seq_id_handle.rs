@@ -24,6 +24,7 @@ pub struct CSeq_id_Handle {
     m_Id: CSeq_id,
     m_Packed: i64,
     /// Keeps the entry of `CSeq_id_GB_Tree`
+    #[allow(dead_code)] // only kept alive
     m_Info: Option<Arc<CSeq_id_Textseq_Info>>,
 }
 

@@ -2,7 +2,7 @@
 #[macro_use]
 #[path = "../tests/common/mod.rs"]
 mod common;
-use blast_rs::algo::blast::core::{blast_def::*, blast_options::*, blast_program::*, lookup_wrap::*};
+use blast_rs::algo::blast::core::{blast_options::*, blast_program::*};
 use common::{Rng, search::*};
 use std::time::Instant;
 

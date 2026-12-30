@@ -1595,6 +1595,7 @@ pub unsafe extern "C" fn blast_score_blk_protein_matrix_read(
     let mut a2cnt: u32 = 0;
     let mut a1chars: [c_char; BLASTAA_SIZE as usize] = [0; BLASTAA_SIZE as usize];
     let mut a2chars: [c_char; BLASTAA_SIZE as usize] = [0; BLASTAA_SIZE as usize];
+    #[allow(unused_variables)] // as in the original
     let mut lineno: c_long = 0;
     let mut xscore: f64 = 0.0;
     let mut index1: i32;

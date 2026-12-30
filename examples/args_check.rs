@@ -1,5 +1,6 @@
 //! Reads the arguments of the BLAST program whose name this is called by, and stops where the search would start.
 //! `port/check_args.py` compares its help and error messages with those of NCBI's programs.
+#![allow(non_snake_case)]
 use blast_rs::algo::blast::api::version::blast_version_print;
 use blast_rs::algo::blast::blastinput::blast_args::IBlastAppArgs;
 use blast_rs::algo::blast::blastinput::*;

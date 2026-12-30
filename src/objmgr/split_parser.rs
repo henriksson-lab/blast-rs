@@ -6,7 +6,6 @@ use crate::NCBI_THROW;
 use crate::corelib::ncbidiag::*;
 use crate::corelib::ncbiexpt::CException;
 use crate::objects::seq_id_handle::CSeq_id_Handle;
-use crate::objects::seqsplit::*;
 use crate::objects::*;
 use crate::util::range::TSeqRange;
 use crate::STR;

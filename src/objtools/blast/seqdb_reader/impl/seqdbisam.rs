@@ -1136,6 +1136,7 @@ impl CSeqDBIsam {
             sample_offset += (self.m_num_samples as TIndx + 1) * 4;
         }
 
+        #[allow(unused_variables)] // as in the original
         let mut found_short = -1;
 
         let mut short_term = string::new();

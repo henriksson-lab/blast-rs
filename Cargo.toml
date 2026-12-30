@@ -46,6 +46,10 @@ harness = false
 name = "searches"
 harness = false
 
+[lints.rust]
+# set by tools/trace.py
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(blast_trace)"] }
+
 [profile.release]
 debug = 1
 # One unit per crate, so inlining does not depend on how rustc splits the code.

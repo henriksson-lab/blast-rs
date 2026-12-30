@@ -5,7 +5,6 @@
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::ncbistr::NStr;
 use crate::corelib::string;
-use crate::objects::seqfeat::*;
 use crate::objects::*;
 
 /// `CAutoDefOptions::EOptionFieldType`

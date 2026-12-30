@@ -1966,6 +1966,8 @@ pub unsafe extern "C" fn blast_na_word_finder(
             scansub = core::mem::transmute::<*mut c_void, TNaScanSubjectFunction>(
                 blast_choose_nucleotide_scan_subject_any(lookup_wrap),
             );
+            // There is one copy of the function, so that the comparison is meaningful.
+            #[allow(unpredictable_function_pointer_comparisons)]
             if extend != na_extend_fn!(s_blast_na_extend_direct as *const ()) {
                 extend = if (*lookup_wrap).lut_type == eSmallNaLookupTable {
                     na_extend_fn!(s_blast_small_na_extend as *const ())

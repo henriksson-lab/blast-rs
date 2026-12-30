@@ -374,7 +374,7 @@ unsafe fn s_open(conn: CONN) -> EIO_Status {
 /// Create all data necessary to establish a new connection (merely bind it to the specified CONNECTOR). Unsuccessful completion sets conn
 /// to 0, and leaves connector intact (can be used again).
 pub unsafe fn conn_create_ex(connector: CONNECTOR, flags: TCONN_Flags, connection: *mut CONN) -> EIO_Status {
-    let mut status;
+    let status;
     let mut conn: CONN;
 
     if !connector.is_null() {

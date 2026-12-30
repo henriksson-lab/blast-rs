@@ -4,7 +4,7 @@ use crate::algo::blast::core::blast_psi::*;
 use crate::corelib::ncbiexpt::CException;
 use crate::objects::seq::CBioseq;
 use crate::util::math::matrix::CNcbiMatrix;
-use core::ffi::{CStr, c_char};
+use core::ffi::CStr;
 use core::ptr::null;
 
 /// Base class for the interfaces of the input
@@ -68,9 +68,4 @@ pub trait IPssmInputFreqRatios: IPssmInput_Base {
     fn get_impala_scale_factor(&self) -> f64 {
         kPSSM_NoImpalaScaling
     }
-}
-
-/// The name as a C string; null for none
-pub(super) fn s_c_str(name: Option<&CStr>) -> *const c_char {
-    name.map_or(null(), CStr::as_ptr)
 }

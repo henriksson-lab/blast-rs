@@ -12,7 +12,7 @@ use super::ncbi_connssl::*;
 use super::ncbi_connutil::{conn_net_info_boolean, conn_net_info_get_value_internal};
 use super::ncbi_core::*;
 use super::ncbi_priv::*;
-use crate::{CORE_LOG_X, STR};
+use crate::CORE_LOG_X;
 use core::ffi::{CStr, c_char};
 use core::ptr::null;
 use std::sync::OnceLock;
@@ -177,10 +177,11 @@ mod provider {
         let certs = rustls_native_certs::load_native_certs();
         roots.add_parsable_certificates(certs.certs);
         if roots.is_empty() {
-            let why = certs.errors.first().map(|e| STR!(": ", e.to_string())).unwrap_or_default();
+            let why = certs.errors.first().map(|e| crate::STR!(": ", e.to_string())).unwrap_or_default();
             CORE_LOG_X!(Connect_TLS, 6, eLOG_Critical, "No trusted certificates found on this computer", why);
             return eIO_Unknown;
         }
+        #[allow(deprecated)] // it lacks post-quantum key exchange
         let config = ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
             .with_safe_default_protocol_versions()
             .expect("the provider has all protocol versions")

@@ -2,7 +2,6 @@
 #![allow(dead_code)]
 use super::{Rng, search::*};
 use crate::f;
-use blast_rs::algo::blast::core::*;
 use blast_rs::algo::blast::core::{blast_aalookup::*, blast_options::*, blast_program::*, blast_psi::*, blast_rps::*, blast_stat::*, spliced_hits::*};
 use std::fmt::Write;
 use std::ptr::null_mut;

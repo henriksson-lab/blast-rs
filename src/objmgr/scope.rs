@@ -247,7 +247,7 @@ impl CDataSource_ScopeInfo {
         let ret = tse.x_get_bioseqs().into_iter().map(|(seq, parents)| self.add_bioseq(CBioseq_Info::new(seq, parents, tse.clone(), chunks.clone()))).collect();
         // x_ClearCacheOnNewData: this indexes the annotations
         if tse.has_annot() {
-            tse.get_annot_index()?;
+            drop(tse.get_annot_index()?);
         }
         Ok(ret)
     }
@@ -558,7 +558,7 @@ impl CScope {
         let info = ds.add_bioseq(CBioseq_Info::new(&**bioseq, vec![], tse.clone(), vec![]));
         info.m_Resolved.store(true, Relaxed);
         if tse.has_annot() {
-            tse.get_annot_index()?;
+            drop(tse.get_annot_index()?);
         }
         Ok(CBioseq_Handle::new(None, self.clone(), info))
     }

@@ -4490,6 +4490,7 @@ pub unsafe extern "C" fn do_anchored_scan(
     let mut hsp: *mut BlastHSP = null_mut();
     let mut num: i32 = 0;
     let k_max_num_matches: i32 = MAX_NUM_MATCHES;
+    #[allow(unused_variables)] // as in the original
     let mut num_extensions: i32 = 0;
     let word_size: i32 = 12;
     let mut big_word_size: i32 = 0;

@@ -6,7 +6,6 @@ use super::wgsloader::SLoaderParams;
 use crate::corelib::ncbi_param::{get_param_bool, get_param_int, g_get_config_string};
 use crate::corelib::ncbidiag::*;
 use crate::corelib::ncbiexpt::CException;
-use crate::corelib::ncbistr::NStr;
 use crate::corelib::string;
 use crate::objects::seq_id_handle::CSeq_id_Handle;
 use crate::objects::*;

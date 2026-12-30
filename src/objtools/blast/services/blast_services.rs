@@ -7,7 +7,6 @@ use crate::corelib::ncbiexpt::CException;
 use crate::corelib::ncbistr::NStr;
 use crate::corelib::string;
 use crate::objects::blast::blastclient::CBlast4Client;
-use crate::objects::blast::*;
 use crate::objects::*;
 use crate::serial::CInvalidChoiceSelection;
 use crate::NCBI_THROW;

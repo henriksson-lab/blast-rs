@@ -3,7 +3,7 @@
 #![allow(dead_code)]
 use super::{Rng, profiles::*};
 use blast_rs::algo::blast::core::*;
-use blast_rs::algo::blast::core::{blast_def::*, blast_diagnostics::*, blast_encoding::*, blast_hits::*, blast_options::*, blast_program::*, blast_query_info::*, blast_seqsrc::*, blast_seqsrc_impl::*, blast_stat::*};
+use blast_rs::algo::blast::core::{blast_def::*, blast_encoding::*, blast_hits::*, blast_options::*, blast_program::*, blast_query_info::*, blast_seqsrc::*, blast_seqsrc_impl::*, blast_stat::*};
 use std::ffi::{CString, c_void};
 use std::fmt::Write;
 use std::ptr::{null, null_mut};

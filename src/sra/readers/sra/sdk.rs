@@ -38,6 +38,7 @@ pub const rcUnauthorized: u32 = 29;
 /// `RC(rcApp, rcQuery, rcSearching, rcRow, rcNotFound)`
 pub const RC_NO_MORE_ALIGNMENTS: rc_t = 1601016792;
 /// `RC(rcApp, rcCursor, rcConstructing, rcTable, rcNull)`
+#[allow(dead_code)]
 pub(super) const RC_CURSOR_TABLE_NULL: rc_t = 1501596423;
 /// `RC(rcApp, rcColumn, rcConstructing, rcSelf, rcIncorrect)`
 pub(super) const RC_COLUMN_INCORRECT: rc_t = 1497403276;

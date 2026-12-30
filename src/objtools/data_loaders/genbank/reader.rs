@@ -3,18 +3,17 @@
 //! Left out: what no part of BLAST asks for (labels, hashes, the requests for many ids at once), saving what was loaded with a
 //! writer (see `cache`), output for debugging, and data that isn't public (`SetIncludeHUP`).
 use super::blob_id::*;
-use super::dispatcher::CReadDispatcher;
 use super::processors::CProcessor_AnnotInfo;
 use super::request_result::*;
 use crate::STR;
 use crate::corelib::ncbi_config::CConfig;
-use crate::corelib::ncbidiag::{eDiag_Error, eDiag_Info, eDiag_Warning, err_post_x, log_post_x};
+use crate::corelib::ncbidiag::{eDiag_Info, eDiag_Warning, log_post_x};
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::ncbimtx::{CMutex, CMutexGuard};
 use crate::corelib::ncbistr::NStr;
 use crate::corelib::string;
 use crate::objects::seq_id_handle::CSeq_id_Handle;
-use crate::objects::{INVALID_TAX_ID, TSeqPos, TTaxId};
+use crate::objects::{INVALID_TAX_ID, TSeqPos};
 use crate::objmgr::annot_selector::SAnnotSelector;
 use crate::objmgr::bioseq_info::CBioseq_Info;
 use crate::objmgr::data_loader::STypeFound;
@@ -26,7 +25,7 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::ptr::null;
 use std::sync::atomic::{AtomicI32, AtomicU32, Ordering::Relaxed};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Condvar, Mutex, MutexGuard};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 

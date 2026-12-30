@@ -13,7 +13,6 @@ use crate::corelib::ncbiexpt::CException;
 use crate::corelib::ncbistr::NStr;
 use crate::corelib::string;
 use crate::objects::seq_id_handle::{CSeq_id_Handle, s_identity, s_is_better, s_is_match, s_is_same_id};
-use crate::objects::seqloc::seq_id::e_YES;
 use crate::objects::*;
 use crate::{NCBI_THROW, STR};
 use std::collections::{BTreeMap, BTreeSet, HashMap};

@@ -192,6 +192,7 @@ pub struct CDbIndex_Impl<const LEGACY: bool> {
     /// Memory mapped file; or none if `map_start_` has the data
     mapfile_: Option<CMemoryFile>,
     /// The index data, if it was read from the file.
+    #[allow(dead_code)] // only kept alive
     map_start_: Option<Vec<TWord>>,
     /// Object representing the offset lists; none after `remap`
     offset_data_: Option<TOffsetData>,

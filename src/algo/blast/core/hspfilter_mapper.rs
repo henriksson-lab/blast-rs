@@ -2649,6 +2649,7 @@ pub unsafe extern "C" fn s_find_splice_junctions_for_overlaps(
             {
                 let edits: *mut JumperEdit = (*(*(*second).map_info).edits).edits;
                 let mut edge: u8 = (*(*second).map_info).left_edge;
+                #[allow(unused_variables)] // as in the original
                 let mut trim_by: i32;
 
                 if (*edits.add(0)).query_pos == 0 {

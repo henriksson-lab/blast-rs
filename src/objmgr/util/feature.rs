@@ -14,8 +14,6 @@ use crate::corelib::ncbistr::NStr;
 use crate::corelib::string;
 use crate::objects::seq_id_handle::CSeq_id_Handle;
 use crate::objects::seq::seqport_util::{CSeqportUtil, TIndex};
-use crate::objects::seqfeat::*;
-use crate::objects::seqloc::*;
 use crate::objects::*;
 use crate::objmgr::tse_info::CAnnotObject_Info;
 use crate::objmgr::annot_selector::{self, SAnnotSelector, eResolve_All};

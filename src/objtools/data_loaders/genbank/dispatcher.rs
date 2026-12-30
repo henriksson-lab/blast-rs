@@ -391,7 +391,7 @@ impl CReadDispatcher {
                     Ok(false) => retry_count = i32::MAX,
                     Err(exc) => {
                         let is_loader = exc.is_a("CLoaderException");
-                        let mut post = |subcode, exc: &CException| log_post_exception_x(NCBI_ERRCODE_Objtools_Rd_Disp, subcode, eDiag_Warning, b"CReadDispatcher: Exception: ", exc);
+                        let post = |subcode, exc: &CException| log_post_exception_x(NCBI_ERRCODE_Objtools_Rd_Disp, subcode, eDiag_Warning, b"CReadDispatcher: Exception: ", exc);
                         if is_loader && exc.is("CLoaderException", CLoaderException::eRepeatAgain) {
                             // no actual error, just restart
                             retry_count -= 1;

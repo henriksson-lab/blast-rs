@@ -1,7 +1,6 @@
 //! objmgr/util/create_defline: the title of a sequence.
 //!
 //! Left out: `CSeqEntryIndex`, and the flag fShowModifiers (`x_GetModifiers`).
-use crate::corelib::ncbidiag::{eDiag_Error, err_post};
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::ncbistr::NStr;
 use crate::corelib::string;
@@ -13,8 +12,6 @@ use super::feature::{self, CFeatTree};
 use super::seq_loc_util::*;
 use super::sequence::*;
 use crate::objects::seq::seq_loc_reverse_complementer::get_reverse_complement;
-use crate::objects::seqfeat::*;
-use crate::objects::seqloc::*;
 use crate::objmgr::annot_selector::SAnnotSelector;
 use crate::objmgr::bioseq_handle::CBioseq_Handle;
 use crate::objmgr::feat_ci::{CFeat_CI, CMappedFeat};

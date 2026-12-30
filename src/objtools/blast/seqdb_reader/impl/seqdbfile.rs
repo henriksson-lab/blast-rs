@@ -93,6 +93,7 @@ impl ReadSwapped for string {
 
 /// Database component file.
 pub struct CSeqDBExtFile {
+    #[allow(dead_code)]
     pub(super) m_atlas: &'static CSeqDBAtlas,
     /// The name of this file.
     pub(super) m_file_name: string,

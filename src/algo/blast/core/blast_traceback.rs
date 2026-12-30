@@ -1990,6 +1990,7 @@ pub unsafe extern "C" fn blast_compute_traceback_mt(
     if !results.is_null() && (*hit_params).mask_level < 101 {
         // printf("Masklevel being invoked at level: %d\n",
         // hit_params->mask_level );
+        #[allow(unused_variables)] // as in the original
         let mut total_cnt: i32 = 0;
         let mut rm_idx: i32;
         let mut hsp_idx: i32;

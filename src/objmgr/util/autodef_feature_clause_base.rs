@@ -13,7 +13,6 @@ use crate::corelib::ncbiexpt::CException;
 use crate::corelib::ncbiobj::deref;
 use crate::corelib::ncbistr::{NStr, find_str, isspace};
 use crate::corelib::{NPOS, string};
-use crate::objects::seqfeat::*;
 use crate::objects::seqloc::seq_loc::*;
 use crate::objects::*;
 use crate::objmgr::bioseq_handle::CBioseq_Handle;

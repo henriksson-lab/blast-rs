@@ -23,7 +23,6 @@ use crate::objects::seqloc::*;
 use crate::objects::seqres::*;
 use crate::objects::seqset::{CBioseq_set, CSeq_entry};
 use crate::objtools::align_format::align_format_util::ostream_double;
-use crate::objtools::blast::seqdb_reader::seqdbcommon::CSeqDBException;
 use crate::serial::objistrasnb::eFNP_Default;
 use crate::serial::objostrasn::CObjectOStreamAsn;
 use crate::util::range::CRange;

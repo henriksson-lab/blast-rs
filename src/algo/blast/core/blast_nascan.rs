@@ -1,5 +1,6 @@
 //! Port of `include/algo/blast/core/blast_nascan.h` and `src/algo/blast/core/blast_nascan.c` (NCBI BLAST+ 2.17.0).
 
+#![allow(unused_comparisons)] // of the original's assertions
 use core::ffi::{c_long, c_void};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastOffsetPair, COMPRESSION_RATIO, eNoSubjMasking};
 use crate::algo::blast::core::blast_lookup::{PV_ARRAY_BTS, PV_ARRAY_MASK, PV_TEST, TNaLookupHashFunction};

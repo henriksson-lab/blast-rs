@@ -246,6 +246,7 @@ pub struct CSeqDBImpl {
     m_next_cache_id: AtomicI32,
     m_atlas: &'static CSeqDBAtlas,
     /// Keeps the atlas; must be dropped after everything that uses it.
+    #[allow(dead_code)] // only kept alive
     m_atlas_holder: CSeqDBAtlasHolder,
 }
 

@@ -7,7 +7,7 @@ use crate::algo::blast::api::rps_aux::*;
 use crate::algo::blast::api::version::{blast_version_print, version_info_print};
 use crate::algo::blast::blastinput::blast_input_aux::CArgAllowValuesBetween;
 use crate::app::blast::blast_app_util::catch_all;
-use crate::corelib::ncbiapp::{CAppSetup, CNcbiApplication, CNcbiApplicationAPI, app_main};
+use crate::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
 use crate::corelib::ncbiargs::*;
 use crate::corelib::ncbiargs::{EDependency::*, EType::*};
 use crate::corelib::ncbidiag::*;

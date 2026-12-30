@@ -1,14 +1,15 @@
 //! Direct comparisons of functions that no search reaches: utilities, options, messages,
 //! tables. Each closure runs once against C and once against Rust and returns what it saw.
+#![allow(integer_to_ptr_transmutes, unused_assignments)]
 #![allow(clippy::missing_transmute_annotations)]
 #[macro_use]
 mod common;
 use blast_rs::algo::blast::composition_adjustment::{compo_heap::*, redo_alignment::*};
-use blast_rs::algo::blast::core::{blast_def::*, blast_dynarray::*, blast_extend::*, blast_hits::*, blast_message::*, blast_options::*, blast_program::*, blast_psi_priv::*, blast_query_info::*, blast_seqsrc::*, blast_stat::*, blast_tune::*, pattern::*, blast_seg::*};
+use blast_rs::algo::blast::core::{blast_def::*, blast_dynarray::*, blast_message::*, blast_options::*, blast_program::*, blast_psi_priv::*, blast_seqsrc::*, blast_stat::*, blast_tune::*, pattern::*, blast_seg::*};
 use blast_rs::algo::blast::core::blast_encoding::*;
 use blast_rs::util::tables::raw_scoremat::*;
 use common::{Rng, search::*};
-use std::ffi::{CStr, CString, c_char, c_void};
+use std::ffi::{CStr, CString, c_char};
 use std::fmt::Write;
 use std::ptr::{null, null_mut};
 
@@ -425,7 +426,7 @@ fn composition_helpers() {
         for round in 0..20 {
             let mut v: Vec<Vec<f64>> = (0..20).map(|_| (0..20).map(|_| if round % 2 == 0 { g.unit() / 200. } else { g.range(-4, 6) as f64 }).collect()).collect();
             let mut p: Vec<*mut f64> = v.iter_mut().map(|r| r.as_mut_ptr()).collect();
-            let mut freq = |g: &mut Rng| { let f: Vec<f64> = (0..20).map(|_| 0.01 + g.unit()).collect(); let t: f64 = f.iter().sum(); f.iter().map(|x| x / t).collect::<Vec<_>>() };
+            let freq = |g: &mut Rng| { let f: Vec<f64> = (0..20).map(|_| 0.01 + g.unit()).collect(); let t: f64 = f.iter().sum(); f.iter().map(|x| x / t).collect::<Vec<_>>() };
             let (a, b) = (freq(&mut g), freq(&mut g));
             say!(o, "{}", hex(k!(s, blast_matrix_entropy(p.as_mut_ptr(), 20, a.as_ptr(), b.as_ptr(), 0.3176))));
             if round % 2 == 0 { say!(o, "{}", hex(k!(s, blast_target_freq_entropy(p.as_mut_ptr())))) }
@@ -734,7 +735,6 @@ fn statistics_tables() {
 /// Options set at random, sensible or not, and what the checks say.
 #[test]
 fn option_checks() {
-    use blast_rs::algo::blast::core::lookup_wrap::*;
     both("validation", |s, o| unsafe {
         let mut g = Rng(99);
         let mut messages_seen = std::collections::BTreeSet::new();

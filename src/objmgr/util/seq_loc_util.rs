@@ -7,7 +7,6 @@ use crate::corelib::ncbiexpt::CException;
 use crate::corelib::ncbiobj::deref;
 use crate::objects::*;
 use crate::objects::seq_id_handle::CSeq_id_Handle;
-use crate::objects::seqloc::*;
 use crate::objects::seqloc::seq_loc::*;
 use crate::objmgr::scope::CScope;
 use crate::util::range::TSeqRange;

@@ -18,7 +18,6 @@ use super::seq_loc_util::*;
 use crate::objects::seq_id_handle::CSeq_id_Handle;
 use crate::objects::seqloc::seq_id::{e_NO, e_YES};
 use crate::objects::seqloc::seq_loc::{CSeq_loc_CI, eEmpty_Skip, eOrder_Positional};
-use crate::objects::seqloc::*;
 use crate::objmgr::annot_collector::stable_sort;
 use crate::objmgr::annot_selector::{self, SAnnotSelector, eResolve_TSE};
 use crate::objmgr::feat_ci::{CFeat_CI, CMappedFeat};
@@ -138,7 +137,7 @@ fn x_translate(
     let mut aa = 0;
     let mut state = 0;
     let mut start_state = 0;
-    let mut main_loop = || -> Result<(), CException> {
+    let main_loop = || -> Result<(), CException> {
         // main loop through bases
         let mut start = seq.skip(frame);
         let mut next = || start.next().expect("the size of the sequence");
@@ -326,7 +325,7 @@ fn get_overlapping_features(loc: &CSeq_loc, feat_type: CSeqFeatData_E_Choice, fe
             let plus_feat_loc = ignore_strand.then(|| x_clean(feat_loc));
             let candidate_feat_loc = plus_feat_loc.as_ref().unwrap_or(feat_loc);
             let (loc1, loc2) = if revert_locations { (cleaned_loc, candidate_feat_loc) } else { (candidate_feat_loc, cleaned_loc) };
-            let mut test = || -> Result<Option<i64>, CException> {
+            let test = || -> Result<Option<i64>, CException> {
                 let cur_diff = test_for_overlap64(loc1, loc2, overlap_type, if ignore_strand { kInvalidSeqPos } else { circular_length }, Some(scope), ignore_strand)?;
                 if cur_diff < 0 {
                     return Ok(None);

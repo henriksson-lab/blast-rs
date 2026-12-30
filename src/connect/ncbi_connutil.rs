@@ -1017,8 +1017,8 @@ pub unsafe fn conn_net_info_delete_user_header(info: *mut SConnNetInfo, header: 
 /// Parse URL into "*net_info", using (service-specific, if any) defaults.
 pub unsafe fn conn_net_info_parse_url(info: *mut SConnNetInfo, mut url: *const c_char) -> bool {
     /* URL elements and their parsed lengths as passed */
-    let (mut user, mut pass, mut host, mut path, mut args): (*const c_char, *const c_char, *const c_char, *const c_char, *const c_char);
-    let (mut userlen, mut passlen, mut hostlen, mut pathlen, mut argslen);
+    let (user, pass, mut host, mut path, mut args): (*const c_char, *const c_char, *const c_char, *const c_char, *const c_char);
+    let (mut userlen, passlen, mut hostlen, mut pathlen, mut argslen);
     let mut scheme;
     let mut port: i64;
     let mut p: *mut c_char = null_mut();

@@ -1,8 +1,9 @@
 //! Direct comparisons of functions on alignments that no search reaches: lists and streams of
 //! hits, query chunks, chains of mapped reads, ungapped jumper extensions, word counting.
+#![allow(non_upper_case_globals)]
 #[macro_use]
 mod common;
-use blast_rs::algo::blast::core::{blast_def::*, blast_encoding::*, blast_hits::*, blast_hspfilter::*, blast_itree::*, blast_nalookup::*, blast_options::*, blast_program::*, blast_query_info::*, blast_stat::*, gapinfo::*, hspfilter_besthit::*, hspfilter_mapper::*, jumper::*, spliced_hits::*, split_query::*};
+use blast_rs::algo::blast::core::{blast_def::*, blast_hits::*, blast_itree::*, blast_nalookup::*, blast_options::*, blast_program::*, blast_query_info::*, gapinfo::*, hspfilter_besthit::*, hspfilter_mapper::*, jumper::*, spliced_hits::*};
 use common::{Rng, search::*};
 use std::ffi::c_void;
 use std::fmt::Write;

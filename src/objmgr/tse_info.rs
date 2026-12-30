@@ -21,7 +21,6 @@ use crate::corelib::ncbiexpt::CException;
 use crate::corelib::ncbimtx::CMutex;
 use crate::corelib::string;
 use crate::objects::seq_id_handle::{CSeq_id_Handle, s_is_match, s_is_reverse_match, s_is_same_id};
-use crate::objects::seqloc::seq_id::e_YES;
 use crate::objects::*;
 use crate::serial::CSerialObject;
 use crate::serial::objistrasnb::eFNP_Default;
@@ -70,6 +69,7 @@ pub(super) struct SRoot {
 }
 
 pub struct CSeq_annot_Info {
+    #[allow(dead_code)]
     m_Object: *const CSeq_annot,
     m_Name: CAnnotName,
     /// `GetXrefTSE()`: number of the entry in which ids of features are unique

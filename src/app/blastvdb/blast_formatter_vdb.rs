@@ -3,7 +3,6 @@
 use crate::NCBI_THROW;
 use crate::STR;
 use crate::algo::blast::api::blast_exception::CBlastException;
-use crate::algo::blast::api::blast_options_handle::CBlastOptionsHandle;
 use crate::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParams};
 use crate::algo::blast::api::objmgr_query_data::CObjMgr_QueryFactory;
 use crate::algo::blast::api::psiblast_iteration::TSeqIds;
@@ -24,7 +23,6 @@ use super::blastn_vdb::s_fill_vdb_info;
 use crate::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main, get_arguments};
 use crate::algo::blast::blastinput::blast_input::CInputException;
 use crate::corelib::ncbiargs::{EType::*, *};
-use crate::corelib::ncbidiag::*;
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::ncbiobj::deref;
 use crate::corelib::ncbistr::NStr;

@@ -515,7 +515,7 @@ impl CBlastDBCmdApp {
         let with_commas = |v: i64| NStr::int_to_string_with_commas(v);
         let kLetters = if self.m_DbIsProtein { "residues" } else { "bases" };
         let kVersion = if blastdb.get_blast_db_version() == eBDB_Version5 { "5" } else { "4" };
-        let mut out = args.get(kArgOutput)?.as_output_file(0)?;
+        let out = args.get(kArgOutput)?.as_output_file(0)?;
 
         // Print basic database information
         out.write(STR!("Database: ", blastdb.get_title()?, "\n\t", with_commas(blastdb.get_num_seqs() as i64), " sequences; "));
@@ -540,7 +540,7 @@ impl CBlastDBCmdApp {
 
     /// Prints the taxonomy information of the BLAST database (e.g.: handles -tax_info command line option)
     fn x_print_blast_database_tax_information(&self, blastdb: &CSeqDB, args: &CArgs) -> Result<(), CException> {
-        let mut out = args.get(kArgOutput)?.as_output_file(0)?;
+        let out = args.get(kArgOutput)?.as_output_file(0)?;
         let kFmt = args.get("outfmt")?.as_string()?;
         let mut tf = CPrintTaxFields::new(out.clone(), kFmt)?;
         let mut tax_ids = BTreeSet::new();

@@ -24,13 +24,12 @@ use crate::algo::blast::core::blast_program::{eBlastTypeBlastp, eBlastTypePsiBla
 use crate::algo::blast::core::ncbi_math::blast_nint;
 use crate::algo::blast::core::ncbi_std::INT2_MIN;
 use crate::app::blast::blast_app_util::{BLAST_DATABASE_ERROR, BLAST_INPUT_ERROR, BLAST_UNKNOWN_ERROR};
-use crate::corelib::ncbiapp::{CAppSetup, CNcbiApplication, CNcbiApplicationAPI, app_main};
+use crate::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
 use crate::corelib::ncbiargs::*;
 use crate::corelib::ncbiargs::{EDependency::*, EType::*};
 use crate::corelib::ncbidiag::*;
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::ncbifile::{CFile, CTmpFile, ERemoveMode};
-use crate::corelib::ncbiobj::deref;
 use crate::corelib::ncbistr::NStr;
 use crate::corelib::ncbistre::{CNcbiIstreamRef, CNcbiOfstream, CNcbiOstream, ncbi_getline_eol};
 use crate::corelib::ncbitime::{CStopWatch, EStart};

@@ -162,6 +162,7 @@ pub unsafe extern "C" fn s_test_to_apply_re_adjustment_conditional(
     /* correlation between how p_query
     and p_match deviate from p_matrix
     */
+    #[allow(unused_variables)] // as in the original
     let mut corr_factor: f64 = 0.0;
     let len_q: f64;
     /* lengths of query and matching

@@ -446,20 +446,3 @@ pub unsafe fn buf_destroy(buf: BUF) {
         libc::free(buf.cast());
     }
 }
-
-/// All data of the buffer as an allocated C string, or NULL if there are none
-pub(super) unsafe fn x_buf_to_string(buf: BUF) -> *mut c_char {
-    let len = buf_size(buf);
-    if len == 0 {
-        return null_mut();
-    }
-    let str: *mut c_char = libc::malloc(len + 1).cast();
-    if !str.is_null() {
-        if buf_read(buf, str.cast(), len) != len {
-            libc::free(str.cast());
-            return null_mut();
-        }
-        *str.add(len) = 0;
-    }
-    str
-}

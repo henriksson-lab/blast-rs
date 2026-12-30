@@ -13,7 +13,6 @@ use crate::corelib::ncbidiag::*;
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::request_ctx::{CDiagContext, CRequestContext};
 use crate::corelib::string;
-use crate::objects::id2::*;
 use crate::objects::seq_id_handle::CSeq_id_Handle;
 use crate::objects::seqsplit::{CID2S_Chunk_Id, CID2S_Seq_annot_Info};
 use crate::objects::*;

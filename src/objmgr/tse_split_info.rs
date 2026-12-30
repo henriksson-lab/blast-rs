@@ -41,7 +41,6 @@ pub struct CTSE_Split_Info {
     m_TSE: *const CTSE_Info,
     m_DataLoader: Weak<dyn CDataLoader>,
     m_SplitVersion: AtomicI32,
-    m_BioseqChunkId: AtomicI32,
     m_Chunks: RwLock<BTreeMap<TChunkId, Arc<CTSE_Chunk_Info>>>,
     m_SeqIdToChunks: Mutex<BTreeMap<CSeq_id_Handle, BTreeSet<TChunkId>>>,
     m_ContainsBioseqs: AtomicBool,
@@ -89,7 +88,6 @@ impl CTSE_Split_Info {
             m_TSE: tse,
             m_DataLoader,
             m_SplitVersion: AtomicI32::new(-1),
-            m_BioseqChunkId: AtomicI32::new(-1),
             m_Chunks: RwLock::default(),
             m_SeqIdToChunks: Mutex::default(),
             m_ContainsBioseqs: AtomicBool::new(false),
@@ -187,12 +185,6 @@ impl CTSE_Split_Info {
         Some(unsafe { &*base })
     }
 
-    /// The sequences that were loaded in chunks, after the first `from`
-    pub(super) fn x_get_chunk_bioseqs(&self, from: usize) -> Vec<(*const CBioseq, Vec<*const CBioseq_set>)> {
-        let seqs: Vec<*const CBioseq> = self.x_contents().m_ChunkBioseqs.iter().skip(from).map(Arc::as_ptr).collect();
-        seqs.into_iter().map(|seq| (seq, self.x_get_base(Seq(seq)).map_or(vec![], |x| x.m_Parents.clone()))).collect()
-    }
-
     /// The annotations that were loaded in chunks, after the first `from`
     pub(super) fn x_get_chunk_annots(&self, from: usize) -> Vec<TChunkAnnot> {
         self.m_Annots.read().unwrap_or_else(|e| e.into_inner()).iter().skip(from).cloned().collect()
@@ -264,9 +256,9 @@ impl CTSE_Split_Info {
     }
 
     pub(super) fn x_add_bioseq_place(&self, place_id: i32, chunk_id: TChunkId) -> Result<(), CException> {
-        if place_id == kTSE_Place_id {
-            self.m_BioseqChunkId.store(chunk_id, Release);
-        } else {
+        // The chunk with the entry itself (`m_BioseqChunkId`) is loaded by those who ask for its sequences. Only `x_UpdateCore` needs its
+        // number, for the entries' cores, which BLAST never asks for.
+        if place_id != kTSE_Place_id {
             self.x_get_place(&(None, place_id))?.x_add_bioseq_chunk_id(chunk_id);
         }
         Ok(())
@@ -389,14 +381,6 @@ impl CTSE_Split_Info {
         s_load_chunks(loader, &chunks)
     }
 
-    /// `x_UpdateCore`
-    pub(super) fn x_update_core(&self) -> Result<(), CException> {
-        match self.m_BioseqChunkId.load(Acquire) {
-            id if id >= 0 => self.x_load_chunk(id),
-            _ => Ok(()),
-        }
-    }
-
     // loading results
 
     pub(super) fn x_load_descr(&self, place: &TPlace, descr: Vec<CSeqdesc>) -> Result<(), CException> {
@@ -451,8 +435,7 @@ impl CTSE_Split_Info {
         for (seq, xref_tse) in bioseqs.iter().zip(annots) {
             self.x_register_annots(seq.annot.iter().flatten(), xref_tse)?;
         }
-        self.x_update_bioseqs(&bioseqs.iter().map(Arc::as_ptr).collect::<Vec<_>>());
-        Ok(())
+        self.x_update_bioseqs(&bioseqs.iter().map(Arc::as_ptr).collect::<Vec<_>>())
     }
 
     pub(super) fn x_load_assembly(&self, seq_id: &CSeq_id_Handle, assembly: Vec<CSeq_align>) -> Result<(), CException> {

@@ -2,10 +2,10 @@
 //! Every case runs in a forked process. Some option combinations crash NCBI's C code; those
 //! are counted and passed over. A crash on the Rust side is a failure.
 //! FUZZ_FROM and FUZZ_N choose the cases, FUZZ_SHOW=1 prints each.
-#![allow(clippy::missing_transmute_annotations)]
+#![allow(non_upper_case_globals, clippy::missing_transmute_annotations)]
 #[macro_use]
 mod common;
-use blast_rs::algo::blast::core::{blast_def::*, blast_options::*, blast_program::*, lookup_wrap::*};
+use blast_rs::algo::blast::core::{blast_def::*, blast_options::*, blast_program::*};
 use common::{Rng, search::*};
 use std::cell::Cell;
 use std::ffi::CStr;

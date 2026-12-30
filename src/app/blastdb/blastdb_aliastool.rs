@@ -8,7 +8,7 @@ use crate::algo::blast::blastinput::blast_input::CInputException;
 use crate::algo::blast::blastinput::blast_input_aux::CArgAllowValuesGreaterThanOrEqual;
 use crate::algo::blast::blastinput::cmdline_flags::{kArgDb, kArgDbTitle, kArgDbType, kArgGiList, kArgSeqIdList, kArgTaxIdListFile};
 use crate::app::blast::blast_app_util::catch_all;
-use crate::corelib::ncbiapp::{CAppSetup, CNcbiApplication, CNcbiApplicationAPI, app_main};
+use crate::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main};
 use crate::corelib::ncbiargs::*;
 use crate::corelib::ncbiargs::{EDependency::*, EType::*};
 use crate::corelib::ncbidiag::*;

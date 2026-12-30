@@ -154,7 +154,9 @@ impl CBlastDbDataLoader {
         let cached = CCachedSequence::new(self.m_BlastDb.clone(), idh, oid, self.m_UseFixedSizeSlices, slice_size)?;
         {
             let mut ids = self.m_Ids.lock().unwrap_or_else(|e| e.into_inner());
-            cached.register_ids(|id, oid| drop(ids.insert(id.as_fasta_string(), oid)))?;
+            cached.register_ids(|id, oid| {
+                ids.insert(id.as_fasta_string(), oid);
+            })?;
         }
         let (entry, chunks) = cached.split_seq_data()?;
         Ok(SLoadedTSE::Entry { entry: Arc::new(entry), chunks })

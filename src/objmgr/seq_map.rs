@@ -178,6 +178,7 @@ pub struct CSeqMap {
     /// Sequence length
     m_SeqLength: AtomicU32,
     /// what the segments point into
+    #[allow(dead_code)] // only kept alive
     m_Owner: Arc<dyn Any + Send + Sync>,
 }
 

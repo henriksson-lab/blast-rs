@@ -5,7 +5,6 @@ use crate::corelib::ncbiexpt::CException;
 use crate::corelib::ncbiobj::deref;
 use crate::corelib::ncbistr::NStr;
 use crate::corelib::string;
-use crate::objects::seqloc::*;
 use crate::objects::*;
 use crate::util::range::TSeqRange;
 use std::collections::BTreeMap;

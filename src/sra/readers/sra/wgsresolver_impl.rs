@@ -3,7 +3,6 @@
 //! Left out: `CWGSResolver_ID2`, which is not compiled in the original either, the counters of failed requests, which nothing
 //! reads, closing an index, and debugging output.
 use super::sraread::CSraException;
-use super::vdbread::EMissing::*;
 use super::vdbread::*;
 use super::wgsresolver::{CWGSResolver, TWGSPrefixes, s_errors_enabled};
 use crate::corelib::ncbi_param::{g_get_config_string, get_param_bool};

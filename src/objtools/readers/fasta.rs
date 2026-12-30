@@ -38,6 +38,7 @@ struct SGap {
     m_uLen: TSeqPos,
     /// `eKnownSize_Yes`
     m_eKnownSize: bool,
+    #[allow(dead_code)] // for a message listener, which no program has
     m_uLineNumber: u64,
     m_pGapType: Option<CSeq_gap_EType>,
     m_setOfLinkageEvidence: BTreeSet<CLinkage_evidence_EType>,

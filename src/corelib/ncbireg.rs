@@ -10,7 +10,7 @@ use super::metareg::{self, ENameStyle::*};
 use super::ncbistr::{CStringException, NStr};
 use super::ncbistre::{CNcbiIstream, EEncodingForm::*, get_text_encoding_form, ncbi_getline_delims, read_into_utf8};
 use super::string;
-use crate::{NCBI_THROW, NCBI_THROW2, STR};
+use crate::{NCBI_THROW2, STR};
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::ffi::OsStrExt;
 use std::sync::atomic::{AtomicBool, Ordering::*};
