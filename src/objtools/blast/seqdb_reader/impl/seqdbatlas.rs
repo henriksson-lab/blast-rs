@@ -80,14 +80,26 @@ struct CAtlasMappedFile {
     file: CMemoryFile,
     m_count: i32,
     m_is_isam: bool,
+    /// What `file_version` returned when it was mapped
+    m_version: Option<TFileVersion>,
+}
+
+/// Not in the original: device, inode, size and time of a file, to see if it is still the one that was mapped
+type TFileVersion = (u64, u64, u64, i64, i64);
+
+fn file_version(filename: &[u8]) -> Option<TFileVersion> {
+    use std::os::unix::{ffi::OsStrExt, fs::MetadataExt};
+    let m = std::fs::metadata(std::ffi::OsStr::from_bytes(filename)).ok()?;
+    Some((m.dev(), m.ino(), m.size(), m.mtime(), m.mtime_nsec()))
 }
 
 impl CAtlasMappedFile {
     fn new(filename: &string) -> Result<Self, CException> {
+        let m_version = file_version(filename);
         let file = CMemoryFile::new(filename)?;
         let exts = b"hd|hi|nd|ni|pd|pi|si|sd|ti|td";
         let ext = &filename[filename.len() - 2..];
-        Ok(CAtlasMappedFile { file, m_count: 1, m_is_isam: exts.windows(2).any(|w| w == ext) })
+        Ok(CAtlasMappedFile { file, m_count: 1, m_is_isam: exts.windows(2).any(|w| w == ext), m_version })
     }
 }
 
@@ -149,6 +161,28 @@ impl CSeqDBAtlas {
             self.change_opened_filse_count(eFileCounterDecrement);
         }
         Ok(std::ptr::null())
+    }
+
+    /// Not in the original, where a file stays as it was at first until no database is open any more. For users of the library, who can
+    /// write databases again: forgets the files that have changed since. Returns those that can't be forgotten, because they are in use.
+    pub fn forget_changed_files(&self) -> Vec<string> {
+        self.m_file_size.lock().unwrap().clear();
+        let mut in_use = Vec::new();
+        self.m_file_mem_map.lock().unwrap().retain(|name, file| {
+            let changed = file.m_version != file_version(name);
+            if changed && file.m_count > 0 {
+                in_use.push(name.clone());
+            } else if changed {
+                self.change_opened_filse_count(eFileCounterDecrement);
+            }
+            !changed || file.m_count > 0
+        });
+        in_use
+    }
+
+    /// Not in the original: the files that open databases use
+    pub fn files_in_use(&self) -> Vec<string> {
+        self.m_file_mem_map.lock().unwrap().iter().filter(|(_, file)| file.m_count > 0).map(|(name, _)| name.clone()).collect()
     }
 
     pub fn does_file_exist(&self, fname: &string) -> bool {

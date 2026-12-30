@@ -19,6 +19,7 @@ pub const Connect_Service: i32 = 308;
 pub const Connect_TLS: i32 = 310;
 
 /// `CORE_LOG[F]_X(subcode, level, (parts))`; the code is the `NCBI_USE_ERRCODE_X` of the file. The parts are joined.
+#[doc(hidden)]
 #[macro_export]
 macro_rules! CORE_LOG_X {
     ($code:expr, $subcode:expr, $level:expr, $($part:expr),+ $(,)?) => {
@@ -27,6 +28,7 @@ macro_rules! CORE_LOG_X {
 }
 
 /// `CORE_LOG[F]_ERRNO_X(subcode, level, error, (parts))`
+#[doc(hidden)]
 #[macro_export]
 macro_rules! CORE_LOG_ERRNO_X {
     ($code:expr, $subcode:expr, $level:expr, $error:expr, $($part:expr),+ $(,)?) => {

@@ -19,7 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 from cmodel import load, CACHE, CFLAGS, ROOT, ident, rel, text, translation_units
 
 if '--no-test' not in sys.argv and '--record' not in sys.argv:
-    r = subprocess.run(['cargo', 'test', '--release', '-q'], cwd=ROOT, capture_output=True, text=True)
+    r = subprocess.run(['cargo', 'test', '--release', '--features', 'internals', '-q'], cwd=ROOT, capture_output=True, text=True)
     if r.returncode:
         sys.exit('comparison tests fail, so nothing counts as ported:\n' + (r.stdout + r.stderr)[-3000:])
 m = load()

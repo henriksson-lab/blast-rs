@@ -31,6 +31,7 @@ pub type string = Vec<u8>;
 pub const NPOS: usize = usize::MAX;
 
 /// C++ `a + b + ...` on strings: joins anything that has bytes into a new `string`.
+#[doc(hidden)]
 #[macro_export]
 macro_rules! STR {
     ($($x:expr),* $(,)?) => { [$(::std::convert::AsRef::<[u8]>::as_ref(&$x)),*].concat() };

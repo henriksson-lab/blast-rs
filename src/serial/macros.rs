@@ -1,6 +1,7 @@
 //! What datatool generates in the original: the types of an ASN.1 specification.
 
 /// Field type of a member: `opt` and `def` members remember whether they were set.
+#[doc(hidden)]
 #[macro_export]
 macro_rules! ASN_FIELD {
     (req, $t:ty) => { $t };
@@ -8,6 +9,7 @@ macro_rules! ASN_FIELD {
 }
 
 /// `ExpectedMember()`: a member that the stream did not have must be one that can be left out.
+#[doc(hidden)]
 #[macro_export]
 macro_rules! ASN_EXPECTED {
     (req, $i:ident, $f:ident, $name:literal) => {
@@ -19,6 +21,7 @@ macro_rules! ASN_EXPECTED {
 }
 
 /// `CMemberInfo::Optional()`
+#[doc(hidden)]
 #[macro_export]
 macro_rules! ASN_OPTIONAL {
     (req) => { false };
@@ -26,6 +29,7 @@ macro_rules! ASN_OPTIONAL {
 }
 
 /// The field for what was read
+#[doc(hidden)]
 #[macro_export]
 macro_rules! ASN_VALUE {
     (req, $f:ident) => { $f.expect("a member that was checked") };
@@ -33,6 +37,7 @@ macro_rules! ASN_VALUE {
 }
 
 /// `SetClassMember()`: a member that isn't set becomes set
+#[doc(hidden)]
 #[macro_export]
 macro_rules! ASN_SET_MEMBER {
     (req, $f:expr) => { &mut $f };
@@ -40,12 +45,14 @@ macro_rules! ASN_SET_MEMBER {
 }
 
 /// The value of a member if it is set
+#[doc(hidden)]
 #[macro_export]
 macro_rules! ASN_MEMBER_IF_SET {
     (req, $f:expr) => { Some(&mut $f) };
     ($p:ident, $f:expr) => { $f.as_mut() };
 }
 
+#[doc(hidden)]
 #[macro_export]
 macro_rules! ASN_WRITE_MEMBER {
     (req, $o:ident, $f:expr, $name:literal, $index:expr, $t:ty, $c:ty) => {
@@ -70,6 +77,7 @@ macro_rules! ASN_WRITE_MEMBER {
 }
 
 /// SEQUENCE (`false`) or SET (`true`).
+#[doc(hidden)]
 #[macro_export]
 macro_rules! ASN_CLASS {
     ($n:ident, $asn:literal $(of $module:literal)?, $random:literal { $([$p:ident $(($g:ident $d:expr))?] $f:ident $name:literal: $t:ty => $c:ty,)* $(+ $xf:ident: $xt:ty,)* }) => {
@@ -188,6 +196,7 @@ macro_rules! ASN_CLASS {
     };
 }
 
+#[doc(hidden)]
 #[macro_export]
 macro_rules! ASN_CHOICE {
     ($n:ident, $e:ident, $asn:literal $(of $module:literal)? { $($v:ident $name:literal: $t:ty => $c:ty,)* }) => {
@@ -321,6 +330,7 @@ macro_rules! ASN_CHOICE {
 
 /// A type that only gives another one a name; the original wraps it in a class as well.
 /// With a message, an empty one is an error in both directions.
+#[doc(hidden)]
 #[macro_export]
 macro_rules! ASN_ALIAS {
     ($n:ident, $asn:literal $(of $module:literal)?, $t:ty => $c:ty $(, $empty:literal)?) => {
@@ -401,6 +411,7 @@ macro_rules! ASN_ALIAS {
 }
 
 /// ENUMERATED, or an INTEGER with named values (`true`). Values of a nested one belong to its class.
+#[doc(hidden)]
 #[macro_export]
 macro_rules! ASN_ENUM {
     ($n:ident, $vals:ident, $asn:literal, $int:literal { $($v:ident = $x:literal $name:literal,)* }) => {

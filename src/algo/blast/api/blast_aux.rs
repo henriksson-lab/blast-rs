@@ -47,6 +47,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
 /// Declares class to handle deallocating of the structure using the appropriate function
+#[doc(hidden)]
 #[macro_export]
 macro_rules! DECLARE_AUTO_CLASS_WRAPPER {
     ($($c:ident, $t:ty, $free:path;)*) => { $(

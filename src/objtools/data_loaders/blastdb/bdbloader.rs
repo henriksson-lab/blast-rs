@@ -129,6 +129,12 @@ impl CBlastDbDataLoader {
         Ok(Self::get_loader_name_from_args(&SBlastDbParam::from_db(db_handle.clone(), true)?))
     }
 
+    /// A loader for `CScope::add_data_loader_object`, which the object manager doesn't know
+    pub(crate) fn for_scope(db_handle: Arc<CSeqDB>) -> Result<Arc<dyn CDataLoader>, CException> {
+        let param = SBlastDbParam::from_db(db_handle, true)?;
+        Ok(Arc::new(Self::new(Self::get_loader_name_from_args(&param), &param)?))
+    }
+
     fn new(loader_name: string, param: &SBlastDbParam) -> Result<Self, CException> {
         let adapter = match &param.m_BlastDbHandle {
             Some(db) => CLocalBlastDbAdapter::new(db.clone()),

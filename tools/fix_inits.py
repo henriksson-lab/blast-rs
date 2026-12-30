@@ -3,7 +3,7 @@ C leaves them undefined on those paths, so any value is as good."""
 import collections, json, os, re, subprocess
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 for _ in range(8):
-    out = subprocess.run(['cargo', 'check', '--message-format=json'], cwd=ROOT, capture_output=True, text=True).stdout
+    out = subprocess.run(['cargo', 'check', '--features', 'internals', '--message-format=json'], cwd=ROOT, capture_output=True, text=True).stdout
     todo = collections.defaultdict(set)
     for l in out.splitlines():
         d = json.loads(l).get('message') or {}

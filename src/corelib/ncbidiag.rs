@@ -169,7 +169,32 @@ impl CDiagHandler for CFileHandler {
 /// none: stderr
 static sm_Handler: Mutex<Option<Arc<dyn CDiagHandler>>> = Mutex::new(None);
 
+thread_local! {
+    /// Not in the original: a handler for the messages of one thread, for users of the library
+    static s_ThreadHandler: RefCell<Option<Arc<dyn CDiagHandler>>> = const { RefCell::new(None) };
+}
+
+/// Puts the previous handler of the thread back.
+pub struct CThreadDiagHandlerGuard(Option<Arc<dyn CDiagHandler>>);
+
+impl Drop for CThreadDiagHandlerGuard {
+    fn drop(&mut self) {
+        s_ThreadHandler.set(self.0.take());
+    }
+}
+
+pub fn set_thread_diag_handler(handler: Option<Arc<dyn CDiagHandler>>) -> CThreadDiagHandlerGuard {
+    CThreadDiagHandlerGuard(s_ThreadHandler.replace(handler))
+}
+
+pub fn get_thread_diag_handler() -> Option<Arc<dyn CDiagHandler>> {
+    s_ThreadHandler.with_borrow(Clone::clone)
+}
+
 pub fn get_diag_handler() -> Arc<dyn CDiagHandler> {
+    if let Some(handler) = get_thread_diag_handler() {
+        return handler;
+    }
     sm_Handler.lock().unwrap().clone().unwrap_or_else(|| Arc::new(CStderrHandler))
 }
 
@@ -213,6 +238,7 @@ fn s_post(sev: EDiagSev, is_log: bool, err: (i32, i32), err_text: string, msg: &
     let guard = m_CollectGuards.with_borrow(|g| g.last().copied());
     let (print_sev, collect_sev) = match guard {
         Some(guard) => (guard.m_PrintSev, guard.m_CollectSev),
+        None if get_thread_diag_handler().is_some() => (eDiag_Warning, eDiag_Warning),
         None => (sm_PostSeverity.load(Relaxed), sm_PostSeverity.load(Relaxed)),
     };
     if sev < collect_sev {

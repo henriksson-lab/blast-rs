@@ -124,6 +124,7 @@ pub fn options_base<T: OptionsHandle>(options: Arc<T>) -> Arc<CBlastOptionsHandl
 }
 
 /// `class Derived : public Base`, with the virtual functions it overrides: `f = f_impl`.
+#[doc(hidden)]
 #[macro_export]
 macro_rules! OPTIONS_HANDLE {
     ($(#[$doc:meta])* $n:ident: $base:ident { $($v:ident = $f:ident,)* }) => {
@@ -170,6 +171,7 @@ macro_rules! OPTIONS_HANDLE {
 }
 
 /// Access to options through the handle, for the classes that have them.
+#[doc(hidden)]
 #[macro_export]
 macro_rules! OPTIONS_ACCESS {
     ($n:ident { $($get:ident $set:ident $t:ty;)* }) => { impl $n {

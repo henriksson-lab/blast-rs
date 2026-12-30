@@ -7,7 +7,7 @@ publish = false
 # Compares ported C++ functions with NCBI's own libraries, which target/cxx/build.sh compiles
 # (hours). Hence not a dev-dependency of blast-rs: run `cargo test -p blast-oracle-cxx`.
 [dependencies]
-blast-rs = { path = ".." }
+blast-rs = { path = "..", features = ["internals"] }
 libc = "0.2"
 
 [build-dependencies]

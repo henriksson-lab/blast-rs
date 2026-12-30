@@ -234,10 +234,12 @@ impl CBlastPrelimSearch {
         get_db_index_set_num_threads_fn()(num_threads);
 
         // Execute the threads, then join them
+        let handler = &crate::corelib::ncbidiag::get_thread_diag_handler();
         let results: Vec<_> = std::thread::scope(|scope| {
             let opts_memento = &opts_memento;
             let handles: Vec<_> = the_threads.into_iter().map(|thread| scope.spawn(move || {
                 CThread::x_initialize_thread_id();
+                let _guard = crate::corelib::ncbidiag::set_thread_diag_handler(handler.clone());
                 thread.main(opts_memento)
             })).collect();
             handles.into_iter().map(|thread| thread.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))).collect()

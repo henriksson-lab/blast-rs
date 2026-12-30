@@ -67,36 +67,36 @@ pub struct CBlastTabularInfo {
     /// Delimiter character for fields to print.
     m_FieldDelimiter: string,
     /// Aligned part of the query sequence
-    m_QuerySeq: string,
+    pub(crate) m_QuerySeq: string,
     /// Aligned part of the subject sequence
-    m_SubjectSeq: string,
-    m_QueryStart: i32,
-    m_QueryEnd: i32,
-    m_QueryFrame: i32,
-    m_SubjectStart: i32,
-    m_SubjectEnd: i32,
-    m_SubjectFrame: i32,
+    pub(crate) m_SubjectSeq: string,
+    pub(crate) m_QueryStart: i32,
+    pub(crate) m_QueryEnd: i32,
+    pub(crate) m_QueryFrame: i32,
+    pub(crate) m_SubjectStart: i32,
+    pub(crate) m_SubjectEnd: i32,
+    pub(crate) m_SubjectFrame: i32,
     m_NoFetch: bool,
     /// List of query ids for this HSP
     m_QueryId: Vec<CSeq_id>,
-    m_SubjectId: Vec<CSeq_id>,
+    pub(crate) m_SubjectId: Vec<CSeq_id>,
     /// All subject sequence ids for this HSP
     m_SubjectIds: Vec<Vec<CSeq_id>>,
     m_QueryLength: TSeqPos,
-    m_SubjectLength: TSeqPos,
+    pub(crate) m_SubjectLength: TSeqPos,
     /// Raw score of this HSP
     m_Score: i32,
     /// Bit score of this HSP, in appropriate format
     m_BitScore: string,
     /// E-value of this HSP, in appropriate format
     m_Evalue: string,
-    m_AlignLength: i32,
+    pub(crate) m_AlignLength: i32,
     /// Total number of gaps in this HSP
-    m_NumGaps: i32,
+    pub(crate) m_NumGaps: i32,
     /// Number of gap openings in this HSP
-    m_NumGapOpens: i32,
-    m_NumIdent: i32,
-    m_NumPositives: i32,
+    pub(crate) m_NumGapOpens: i32,
+    pub(crate) m_NumIdent: i32,
+    pub(crate) m_NumPositives: i32,
     /// Which fields to show?
     m_FieldsToShow: Vec<ETabularField>,
     /// Should the query deflines be parsed for local IDs?
@@ -105,7 +105,7 @@ pub struct CBlastTabularInfo {
     m_ParseSubjectDefline: bool,
     /// Blast-traceback-operations.
     m_BTOP: string,
-    m_SubjectTaxIds: BTreeSet<TTaxId>,
+    pub(crate) m_SubjectTaxIds: BTreeSet<TTaxId>,
     m_SubjectSciNames: Vec<string>,
     m_SubjectCommonNames: Vec<string>,
     m_SubjectBlastNames: BTreeSet<string>,
@@ -115,7 +115,7 @@ pub struct CBlastTabularInfo {
     m_SubjectCommonName: string,
     m_SubjectBlastName: string,
     m_SubjectSuperKingdom: string,
-    m_SubjectDefline: Vec<CBlast_def_line>,
+    pub(crate) m_SubjectDefline: Vec<CBlast_def_line>,
     m_SubjectStrand: string,
     m_QueryCovSubject: (string, i32),
     m_QueryCovUniqSubject: (string, i32),
@@ -126,7 +126,7 @@ pub struct CBlastTabularInfo {
 }
 
 /// Retrieve a string with the specified type of a seq-id
-fn s_get_seq_id_list_string(id: &[CSeq_id], id_type: ESeqIdType) -> Result<string, CException> {
+pub(crate) fn s_get_seq_id_list_string(id: &[CSeq_id], id_type: ESeqIdType) -> Result<string, CException> {
     let mut id_str = string::new();
     match id_type {
         eFullId => id_str = CShowBlastDefline::get_seq_id_list_string(id, true),

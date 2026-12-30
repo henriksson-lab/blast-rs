@@ -16,6 +16,9 @@ same path (`x.h` + `x.c` -> `x.rs`), one C function = one Rust function.
   baseline x86-64 builds compute. NCBI's own arm64 build may fuse, and differ in last digits.
 - A `goto` into an unrolled loop becomes a partial first pass plus the full loop,
   both from one macro.
+- `src/interface/` is the public interface and not in the original. For it, the original's files have: `set_thread_diag_handler`
+  (messages of one search instead of the whole process), `forget_changed_files` (databases that are written again), and
+  `add_data_loader_object` (a loader for one scope). `tests/api.rs` tests it, without the feature `internals`.
 - No stubs: a function waits until everything it calls or stores a pointer to is done.
 
 ## State
@@ -119,20 +122,20 @@ above 127 in all formats, most branches of `seqtitle.rs`.
 - `../oracle/`: the original C, compiled for tests, with static functions reachable.
 
 ## Commands
-- `cargo test --test layout`: compares every struct, constant and table with C.
+- `cargo test --features internals --test layout`: compares every struct, constant and table with C.
 - `python3 tools/check_port.py`: which functions count as ported, and why others don't.
 - `python3 tools/insert_fns.py module < fragment.rs`: adds functions in C order with docs.
-- `cargo bench`: speed against the C.
+- `cargo bench --features internals`: speed against the C.
 - `python3 tools/gen_checks.py`: regenerates that comparison and the oracle wrappers.
 - `tools/setup_ccc.sh && python3 tools/manifest.py`: regenerates the manifest.
 - `python3 tools/gen_types.py`: made the first version of `src/`. It leaves existing
   files alone; `--force` would overwrite ported code.
 
 ## Checking
-- `cargo test --release`: every comparison with C, including 60 random searches.
+- `cargo test --features internals --release`: every comparison with C, including 60 random searches.
 - `tools/trace_all.sh`: the same tests with every call, argument and result compared, and
   records in `compared.txt` which functions were reached. An entry expires when the body changes.
-- `FUZZ_FROM=1000 FUZZ_N=500 cargo test --release --test diff_fuzz -- --nocapture`: more random
+- `FUZZ_FROM=1000 FUZZ_N=500 cargo test --features internals --release --test diff_fuzz -- --nocapture`: more random
   searches. `FUZZ_PROGRAM=524` keeps to the mapper, `FUZZ_SHOW=1` describes each case,
   `FUZZ_NOFORK=1` runs one case in place for a debugger. Cases where C crashes, or
   reads unset memory and so differs from itself, are counted apart.
@@ -152,7 +155,7 @@ above 127 in all formats, most branches of `seqtitle.rs`.
   shows where the time goes.
 - `tools/programs/search/damage.py`: cuts or changes archives, PSSMs and search strategies at random, and compares again.
 - `tools/coverage.sh`, then `python3 tools/uncovered.py [function]`: C lines the tests miss.
-- `cargo bench --bench searches`: whole searches, Rust against C.
+- `cargo bench --features internals --bench searches`: whole searches, Rust against C.
 
 ## Faults in the original
 The port keeps C's behaviour. Each entry says what the evidence is. A crash in our own test driver is
@@ -292,7 +295,7 @@ The random tests leave these out.
 
 `oracle_cxx/` links NCBI's own libraries, which `target/cxx/build.sh` compiles (this takes hours, once). Its tests give the
 same input to the Rust and the C++ function: `cargo test --release -p blast-oracle-cxx`. They are not part of plain
-`cargo test`, whose tests of the C++ side use files written by NCBI's released programs.
+`cargo test --features internals`, whose tests of the C++ side use files written by NCBI's released programs.
 
 Test `search`: `CASES=1500` for more searches in each of the eight series, `TASK=blastx` for one kind, `SHOW=1` prints each.
 `SEED=3 CASE=17` runs one, `SIDE=ncbi` or `SIDE=rust` only one side, and `SIDE=print OUT=file` writes sequences and results.

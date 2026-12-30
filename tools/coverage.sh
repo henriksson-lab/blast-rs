@@ -4,7 +4,7 @@
 cd ${0:h}/.. || exit 1
 out=$PWD/target/coverage; mkdir -p $out; rm -f $out/*.profraw
 export BLAST_COVERAGE=1 CARGO_TARGET_DIR=$out/build RUSTFLAGS="-C link-arg=-fprofile-instr-generate" LLVM_PROFILE_FILE=$out/%p-%m.profraw
-cargo test --release --no-run > $out/build.log 2>&1 || { grep -A9 '^error' $out/build.log; exit 1 }
+cargo test --release --features internals --no-run > $out/build.log 2>&1 || { grep -A9 '^error' $out/build.log; exit 1 }
 bins=($(sed -nE 's/.*Executable tests\/[a-z_]*.rs \(([^)]*)\).*/\1/p' $out/build.log))
 for b in $bins; do $b > $out/${b:t}.log 2>&1 || { echo "FAILED $b"; exit 1 } done
 xcrun llvm-profdata merge -sparse $out/*.profraw -o $out/all.profdata || exit 1

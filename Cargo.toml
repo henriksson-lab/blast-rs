@@ -16,6 +16,8 @@ cli = ["remote"]
 remote = ["dep:rustls", "dep:rustls-native-certs"]
 # Searches of SRA runs and WGS projects. Needs NCBI's VDB library, https://github.com/ncbi/ncbi-vdb; see build.rs for where it is looked for.
 vdb = []
+# Makes the translated modules public, for the tests and tools of this repository. Not part of the interface: they change without notice.
+internals = []
 
 [[bin]]
 name = "blast-rs"
@@ -42,10 +44,93 @@ blast-oracle = { path = "oracle" }
 [[bench]]
 name = "pilot"
 harness = false
+required-features = ["internals"]
 
 [[bench]]
 name = "searches"
 harness = false
+required-features = ["internals"]
+
+# Everything but tests/api.rs and examples/search.rs looks into the internals.
+[[example]]
+name = "args_check"
+required-features = ["internals"]
+
+[[example]]
+name = "feature_dump"
+required-features = ["internals"]
+
+[[example]]
+name = "id_match"
+required-features = ["internals"]
+
+[[test]]
+name = "bitset"
+required-features = ["internals"]
+
+[[test]]
+name = "diff_blast_nascan"
+required-features = ["internals"]
+
+[[test]]
+name = "diff_direct"
+required-features = ["internals"]
+
+[[test]]
+name = "diff_direct_hits"
+required-features = ["internals"]
+
+[[test]]
+name = "diff_env"
+required-features = ["internals"]
+
+[[test]]
+name = "diff_fuzz"
+required-features = ["internals"]
+
+[[test]]
+name = "diff_gapinfo"
+required-features = ["internals"]
+
+[[test]]
+name = "diff_gencode"
+required-features = ["internals"]
+
+[[test]]
+name = "diff_ncbi_math"
+required-features = ["internals"]
+
+[[test]]
+name = "diff_printed"
+required-features = ["internals"]
+
+[[test]]
+name = "diff_programs"
+required-features = ["internals"]
+
+[[test]]
+name = "diff_rare"
+required-features = ["internals"]
+
+[[test]]
+name = "diff_search"
+required-features = ["internals"]
+
+[[test]]
+name = "layout"
+required-features = ["internals"]
+
+[[test]]
+name = "proteinkmer"
+required-features = ["internals"]
+
+[[test]]
+name = "seqdb_files"
+required-features = ["internals"]
+
+[[test]]
+name = "serial_binary"
+required-features = ["internals"]
 
 [lints.rust]
 # set by tools/trace.py

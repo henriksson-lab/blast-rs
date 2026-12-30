@@ -53,6 +53,7 @@ pub fn s_format_rc(rc: rc_t) -> string {
 }
 
 /// `NCBI_THROW2(CSraException, code, msg, rc)`
+#[doc(hidden)]
 #[macro_export]
 macro_rules! SRA_THROW2 {
     ($code:ident, $msg:expr, $rc:expr) => {
@@ -60,6 +61,7 @@ macro_rules! SRA_THROW2 {
     };
 }
 
+#[doc(hidden)]
 #[macro_export]
 macro_rules! SRA_EXCEPTION2 {
     ($code:ident, $msg:expr, $rc:expr) => {
@@ -70,6 +72,7 @@ macro_rules! SRA_EXCEPTION2 {
 }
 
 /// `NCBI_THROW3(CSraException, code, msg, rc, param)`
+#[doc(hidden)]
 #[macro_export]
 macro_rules! SRA_THROW3 {
     ($code:ident, $msg:expr, $rc:expr, $param:expr) => {{
@@ -79,6 +82,7 @@ macro_rules! SRA_THROW3 {
     }};
 }
 
+#[doc(hidden)]
 #[macro_export]
 macro_rules! CHECK_VDB_TIMEOUT {
     ($msg:expr, $rc:expr) => {

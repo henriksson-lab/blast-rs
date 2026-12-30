@@ -57,6 +57,7 @@ pub struct SMetaConnector {
 }
 
 /// CONN_SET_METHOD: set a method (with its connector) in the meta connector, or clear it
+#[doc(hidden)]
 #[macro_export]
 macro_rules! CONN_SET_METHOD {
     ($meta:expr, $method:ident, $c_method:ident, $function:expr, $connector:expr) => {

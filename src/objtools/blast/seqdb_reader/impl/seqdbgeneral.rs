@@ -497,6 +497,7 @@ impl CSeqDB_Path {
 }
 
 /// `SEQDB_FILE_ASSERT(YESNO)`: returns a file error from the calling function if false.
+#[doc(hidden)]
 #[macro_export]
 macro_rules! SEQDB_FILE_ASSERT {
     ($yesno:expr) => {

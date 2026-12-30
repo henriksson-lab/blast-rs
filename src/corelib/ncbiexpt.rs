@@ -210,6 +210,7 @@ pub fn terminate_on_error<T>(r: Result<T, CException>) -> T {
 }
 
 /// `NCBI_THROW(CSeqDBException, eFileErr, msg)`: returns the error from the calling function.
+#[doc(hidden)]
 #[macro_export]
 macro_rules! NCBI_THROW {
     ($class:ident, $code:ident, $msg:expr) => {
@@ -236,6 +237,7 @@ macro_rules! NCBI_THROW {
 }
 
 /// `NCBI_THROW2(CObjReaderParseException, eFormat, msg, pos)`: an exception with a position.
+#[doc(hidden)]
 #[macro_export]
 macro_rules! NCBI_THROW2 {
     ($class:ident, $code:ident, $msg:expr, $pos:expr) => {

@@ -931,6 +931,7 @@ impl<'a, T: Copy> CVDBValueFor<'a, T> {
 ///
 /// `name: type` is a column that must be there; `? name` one that may be missing; `| other` is another name for it, `(cast)` the
 /// type that the library gives it, and `if condition` says when to look for it.
+#[doc(hidden)]
 #[macro_export]
 macro_rules! VDB_TABLE_CURSOR {
     ($(#[$m:meta])* $cls:ident($($arg:ident: $t:ty),*) { $($rest:tt)* }) => {

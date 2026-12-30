@@ -479,6 +479,11 @@ impl CScope {
         }
     }
 
+    /// Adds a loader that isn't registered in the object manager, so that only this scope has it.
+    pub(crate) fn add_data_loader_object(&self, loader: Arc<dyn CDataLoader>, priority: TPriority) {
+        self.x_add_source(loader, priority);
+    }
+
     /// Add data loader by name.
     pub fn add_data_loader(&self, loader_name: &[u8], priority: TPriority) -> Result<(), CException> {
         let ds = CObjectManager::get_instance().acquire_data_loader(loader_name)?;

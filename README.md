@@ -8,30 +8,44 @@ The aim of this first pass is the same output as the original, so the code still
 
 ```toml
 [dependencies]
-blast-rs = { path = "../blast-rs" }
+blast-rs = { git = "https://github.com/henriksson-lab/blast-rs" }
+
+# much too slow otherwise in debug builds
+[profile.dev.package.blast-rs]
+opt-level = 3
 ```
 
-[`examples/search.rs`](examples/search.rs) searches protein queries against a database or against sequences in memory:
+```rust
+use blast_rs::{Database, Molecule, Search, Sequence, Task, read_fasta};
 
+let queries = read_fasta(std::io::BufReader::new(std::fs::File::open("queries.fa")?))?;
+
+// a database made by makeblastdb, or by Database::builder
+let db = Database::open("path/to/db", Molecule::Protein)?;
+let results = Search::new(Task::Blastp).evalue(1e-5).max_hits(50).threads(8).run(&queries, &db)?;
+for query in &results {
+    for hit in &query.hits {
+        let best = &hit.hsps[0];
+        println!("{} {} {:e} {:.1}% {:?}", query.query_id, hit.accession, best.evalue, best.percent_identity(), best.query_range);
+    }
+}
+
+// or sequences in memory
+let subjects = [Sequence::new("a", "MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQ")];
+let results = Search::new(Task::BlastpShort).run(&queries, &subjects)?;
 ```
-cargo run --release --example search -- queries.fa subjects.fa
-```
 
-The modules are where NCBI has them: `algo/blast/api/local_blast.hpp` is `algo::blast::api::local_blast`.
+`cargo doc --open` shows the rest; [`examples/search.rs`](examples/search.rs) is a complete program.
 
-| For | Start with |
-|---|---|
-| searches | `algo::blast::api::local_blast::CLocalBlast`; `psiblast::CPsiBlast`, `deltablast::CDeltaBlast`, `rpsblast_local::CLocalRPSBlast` in the same place |
-| options of a task (`blastn`, `megablast`, `blastp-fast` ...) | `algo::blast::api::blast_options_handle::CBlastOptionsFactory::create_task` |
-| reading FASTA | `algo::blast::blastinput::blast_fasta_input::CBlastFastaInputSource` |
-| reading databases | `objtools::blast::seqdb_reader` (`CSeqDB`) |
-| writing databases | `objtools::blast::seqdb_writer` |
-| BLAST's report formats | `algo::blast::format::blast_format::CBlastFormat` |
-| antibodies and T cell receptors | `algo::blast::igblast` |
-| mapping of RNA or DNA reads to a genome | `algo::blast::api::magicblast::CMagicBlast` |
+- `Task` has the tasks of blastp, blastn (with megablast and dc-megablast), blastx, tblastn and tblastx. The other programs, such as psiblast, rpsblast and
+  igblastn, are only available as programs so far.
+- The defaults are those of NCBI's programs, and `Search::option("name", value)` sets any of their other options.
+- Ranges count from 0 and leave out the end, also on the minus strand, so they can be used on the sequence as they are.
+- Everything that can fail returns `blast_rs::Error`. A panic is a fault of this crate; for now some states that the original treats as
+  impossible still end in a panic, or in an abort of the process.
+- Nothing is printed, no server is contacted, and searches can run in several threads at the same time.
 
-Things to know: errors are `CException`; text is `Vec<u8>`; a panic or `abort` marks a state the original treats as impossible; a few
-settings are global, as in the original (diagnostics, the object manager).
+The translated modules are private. The feature `internals` makes them public for the tests and tools here; they will change without notice.
 
 ## As programs
 
