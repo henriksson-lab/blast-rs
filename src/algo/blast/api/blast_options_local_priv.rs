@@ -759,6 +759,21 @@ impl CBlastOptionsLocal {
         if self.m_UseMBIndex.get() && (program != eMegablast && program != eBlastn && program != eMapper) {
             NCBI_THROW!(CBlastException, eInvalidOptions, "Database index can be used only with contiguous megablast.");
         }
+        // The original doesn't check these, and crashes: without the statistics for gapped alignments, or because the traceback with
+        // Smith-Waterman doesn't translate the subjects of a PSSM.
+        let (ungapped, smith_waterman, program) = (!self.get_gapped_mode(), self.get_smith_waterman_mode(), self.get_program_type());
+        if ungapped && smith_waterman {
+            NCBI_THROW!(CBlastException, eInvalidOptions, "Smith-Waterman alignments are not supported with an ungapped search");
+        }
+        if ungapped && unsafe { blast_program_is_rps_blast(program) } != 0 {
+            NCBI_THROW!(CBlastException, eInvalidOptions, "Ungapped searches are not supported with a database of profiles");
+        }
+        if ungapped && unsafe { blast_query_is_pssm(program) } != 0 {
+            NCBI_THROW!(CBlastException, eInvalidOptions, "Ungapped searches are not supported with a PSSM");
+        }
+        if smith_waterman && program == eBlastTypePsiTblastn {
+            NCBI_THROW!(CBlastException, eInvalidOptions, "Smith-Waterman alignments are not supported with a PSSM and translated subjects");
+        }
         Ok(true)
     }
 }

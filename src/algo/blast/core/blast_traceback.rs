@@ -11,7 +11,7 @@ use crate::algo::blast::core::blast_hspstream::{BlastHSPStream, BlastHSPStreamRe
 use crate::algo::blast::core::blast_hspstream_mt_utils::{BlastHSPStreamResultsBatchArray, blast_hsp_stream_results_batch_array_free, blast_hsp_stream_to_hsp_stream_results_batch};
 use crate::algo::blast::core::blast_itree::{BlastIntervalTree, blast_interval_tree_add_hsp, blast_interval_tree_contains_hsp, blast_interval_tree_free, blast_interval_tree_init, blast_interval_tree_reset, eQueryAndSubject};
 use crate::algo::blast::core::blast_kappa::{blast_redo_alignment_core, blast_redo_alignment_core_mt};
-use crate::algo::blast::core::blast_message::{BLASTERR_INTERRUPTED, BLASTERR_MEMORY};
+use crate::algo::blast::core::blast_message::{BLASTERR_INVALIDPARAM, BLASTERR_INTERRUPTED, BLASTERR_MEMORY};
 use crate::algo::blast::core::blast_options::{BlastDatabaseOptions, BlastEffectiveLengthsOptions, BlastExtensionOptions, BlastHitSavingOptions, BlastScoringOptions, PSIBlastOptions, eGreedyTbck, eSmithWatermanTbck, eSmithWatermanTbckFull};
 use crate::algo::blast::core::blast_parameters::{BlastEffectiveLengthsParameters, BlastExtensionParameters, BlastHitSavingParameters, BlastScoringParameters};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_program_is_phi_blast, blast_program_is_rps_blast, blast_subject_is_protein, blast_subject_is_translated, eBlastTypeBlastn, eBlastTypeBlastx, eBlastTypeMapping, eBlastTypeRpsBlast, eBlastTypeRpsTblastn};
@@ -1717,6 +1717,10 @@ pub unsafe extern "C-unwind" fn blast_compute_traceback_mt(
     } else if (*(*ext_params).options).composition_based_stats > 0
         || (*(*ext_params).options).e_tback_ext == eSmithWatermanTbck
     {
+        /* An ungapped search has no statistics for gapped alignments, which C uses without a check */
+        if (*sbp).kbp_gap.is_null() {
+            return BLASTERR_INVALIDPARAM as i16;
+        }
         let num_threads: u32 = MAX(1, (*thread_data).num_elems);
         results = blast_hsp_results_new((*query_info).num_queries);
         /* FIXME partial sequence fetching/translation could lead to fence hit

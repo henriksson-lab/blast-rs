@@ -233,6 +233,8 @@ fn errors_instead_of_crashes() {
     let q: Vec<_> = (0..3).map(|i| Sequence::new(format!("q{i}"), minus(GENE))).collect();
     let r = Search::new(Task::Blastx).flag("use_sw_tback").option("sum_stats", false).run(&q, &proteins()).unwrap();
     assert_eq!(r.queries.len(), 3);
+    let search = Search::new(Task::Blastp).flag("use_sw_tback").flag("ungapped").option("comp_based_stats", "F");
+    assert_eq!(search.run(&proteins(), &proteins()).unwrap_err().kind(), ErrorKind::InvalidOption);
 }
 
 /// Whatever the files have, there is a result or an error

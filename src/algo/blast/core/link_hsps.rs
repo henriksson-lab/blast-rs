@@ -6,7 +6,7 @@ use libc::{calloc, malloc, memcpy, memset, qsort};
 use crate::algo::blast::core::blast_def::{CODON_LENGTH, NUM_FRAMES, NUM_STRANDS, sfree};
 use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, blast_hsp_list_adjust_odd_blastn_scores, blast_hsp_list_get_evalues, blast_hsp_list_sort_by_score, score_compare_hs_ps};
 use crate::algo::blast::core::blast_parameters::BlastLinkHSPParameters;
-use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_query_is_nucleotide, blast_query_is_translated, blast_subject_is_translated, eBlastTypeBlastx, eBlastTypeTblastx};
+use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_query_is_nucleotide, blast_query_is_translated, blast_subject_is_translated, eBlastTypeBlastx, eBlastTypeRpsBlast, eBlastTypeRpsTblastn, eBlastTypeTblastx};
 use crate::algo::blast::core::blast_query_info::BlastQueryInfo;
 use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_KarlinBlk, blast_gap_decay_divisor, blast_large_gap_sum_e, blast_small_gap_sum_e, blast_uneven_gap_sum_e};
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT4_MAX, MAX, MIN, SIGN, TRUE};
@@ -457,7 +457,7 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
     let mut hp_start: *mut LinkHSPStruct = null_mut();
     let mut hsp: *mut BlastHSP;
     let hsp_array: *mut *mut BlastHSP;
-    let kbp: *mut *mut Blast_KarlinBlk;
+    let mut kbp: *mut *mut Blast_KarlinBlk;
     let mut maxscore: i32;
     let mut cutoff: [i32; 2] = [0; 2];
     let mut linked_set: Boolean;
@@ -514,6 +514,21 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
     }
 
     total_number_of_hsps = (*hsp_list).hspcnt;
+
+    /* For RPS BLAST the contexts are those of the profiles, but the blocks those of the queries. C reads past their end. All valid ones
+    are equal, so the first is used, as in Blast_HSPListGetEvalues. */
+    let mut rps_kbp: Vec<*mut Blast_KarlinBlk> = Vec::new();
+    if program_number == eBlastTypeRpsBlast || program_number == eBlastTypeRpsTblastn {
+        let blocks = core::slice::from_raw_parts(kbp, (*sbp).number_of_contexts as usize);
+        let valid = blocks.iter().copied().find(|block| !block.is_null()).unwrap_or(null_mut());
+        if valid.is_null() {
+            sfree!(lh_helper);
+            return -1;
+        }
+        let contexts = (0..total_number_of_hsps).map(|i| (**hsp_array.offset(i as isize)).context).max().unwrap_or(0) + 1;
+        rps_kbp.resize(contexts as usize, valid);
+        kbp = rps_kbp.as_mut_ptr();
+    }
 
     number_of_hsps = total_number_of_hsps;
 

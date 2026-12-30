@@ -166,7 +166,7 @@ above 127 in all formats, most branches of `seqtitle.rs`.
 - `cargo bench --features internals --bench searches`: whole searches, Rust against C.
 
 ## Faults in the original
-The port keeps C's behaviour. Each entry says what the evidence is. A crash in our own test driver is
+The port keeps C's behaviour, except that crashes found so far are errors or give a result, where noted. Each entry says what the evidence is. A crash in our own test driver is
 not evidence: it can set options that no NCBI program sets.
 
 ### Reproduced with NCBI's released programs (2.17.0, macOS arm64), valid input
@@ -178,11 +178,13 @@ Small made-up data sets. The same searches without the option named here run cle
   with one entry per query by reading frame. Clean with the default sum statistics, which skip
   that branch. NCBI's option code has a FIXME: Smith-Waterman is only for blastp and tblastn. The port uses the entry of the query.
 - `tblastn -in_pssm ... -use_sw_tback`: abort. `blast_kappa.c` tests for `eBlastTypeTblastn` only, so
-  the subject of a PSSM search counts as not translated.
-- `tblastn -in_pssm ... -ungapped`: segfault. Cause not traced.
+  the subject of a PSSM search counts as not translated. The port gives an error.
+- `tblastn -in_pssm ... -ungapped`: segfault. `PsiBlastSetupScoreBlock` uses the statistics for gapped alignments, which aren't there. The
+  port gives an error.
 - `rpsblast -sum_stats true`: segfault for one query that matches a profile more than once. Our build of
-  the C stops in `s_BlastEvenGapLinkHSPs`. Not seen with several queries, nor with rpstblastn.
-- `rpstblastn -ungapped`: segfault. Our build stops in `s_RPSComputeTraceback`.
+  the C stops in `s_BlastEvenGapLinkHSPs`, which takes the statistics of the query by the number of the profile. The port takes the
+  first valid ones, as `Blast_HSPListGetEvalues` does. Not seen with rpstblastn.
+- `rpstblastn -ungapped`: segfault in `s_RPSComputeTraceback`, for the same reason as with a PSSM. The port gives an error.
 
 - `blastp -db_hard_mask`: loops for ever or aborts when a database sequence has one mask, which reaches its end.
   `s_GetNextSubjectChunk` then takes its branch for "no chunking" and scans the full sequence, though the subject was
@@ -192,7 +194,7 @@ Small made-up data sets. The same searches without the option named here run cle
   matches in the heap, whose arrays are freed before `s_ClearHeap`. The port stops at a score of 0, and clears the heap first. In our build `blastp` with Smith-Waterman and sum statistics is
   also there: `Blast_RedoOneMatchSmithWaterman` goes on while the next alignment reaches `cutoff_s`, with all of the dynamic
   programming for each. It may be very slow rather than endless.
-- `blastp -use_sw_tback -comp_based_stats F -ungapped`: segfault. Cause not traced.
+- `blastp -use_sw_tback -comp_based_stats F -ungapped`: segfault, for the same reason. The port gives an error.
 - `blastp -task blastp-fast -matrix IDENTITY`: segfault. Clean with BLOSUM62, and IDENTITY is clean with `-task blastp`. The compressed
   lookup table can't be made for this matrix, and `LookupTableWrapInit_MT` ignores the status. The port gives an error.
 - `blastn -gapopen 0 -gapextend 2` (or other costs that aren't supported), if one query is all N: segfault. Without that query there is an
