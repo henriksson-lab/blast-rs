@@ -378,6 +378,7 @@ trait CId2ReaderBaseImpl: CId2ReaderBase + CReader + Sized {
 
     fn x_process_packet(&self, result: &CReaderRequestResult, packet: &mut CID2_Request_Packet, sel: Option<&SAnnotSelector>) -> R<()> {
         let start_serial_num = self.x_assign_serial_numbers(packet)?;
+        offset_all_gis_from_om(packet)?;
         let packet = &*packet;
         let mut packet_info = SId2PacketInfo { remaining_count: packet.len() as i32, start_serial_num, requests: packet.iter().map(Some).collect() };
         let mut loaded_sets: Vec<SId2LoadedSet> = packet.iter().map(|_| SId2LoadedSet::default()).collect();
@@ -394,8 +395,9 @@ trait CId2ReaderBaseImpl: CId2ReaderBase + CReader + Sized {
 
         while packet_info.remaining_count > 0 {
             let reply = loop {
-                let reply = self.x_receive_reply(conn).map_err(|exc| rethrow(exc, "reply deserialization failed: "))?;
+                let mut reply = self.x_receive_reply(conn).map_err(|exc| rethrow(exc, "reply deserialization failed: "))?;
                 if reply.discard.is_none() {
+                    offset_all_gis_to_om(&mut reply)?;
                     break reply;
                 }
             };

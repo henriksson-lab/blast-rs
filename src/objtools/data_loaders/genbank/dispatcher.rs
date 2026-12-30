@@ -1,9 +1,9 @@
 //! objtools/data_loaders/genbank/dispatcher: gives requests to the readers, and repeats them after errors.
 //!
-//! Left out: writers, statistics (`GENBANK_READER_STATS`), and the commands that no part of BLAST uses (labels, hashes, states,
+//! Left out: writers, of which none can write (see `cache`), statistics (`GENBANK_READER_STATS`), and the commands that no part of BLAST uses (labels, hashes, states,
 //! many ids at once).
 use super::blob_id::*;
-use super::reader::{CReader, CReaderBase, TBlobChunkIds};
+use super::reader::{CReader, TBlobChunkIds};
 use super::request_result::*;
 use crate::corelib::ncbi_param::get_param_bool;
 use crate::corelib::ncbidiag::{eDiag_Info, eDiag_Warning, log_post_exception_x, log_post_x};
@@ -382,9 +382,8 @@ impl CReadDispatcher {
                 continue;
             }
 
-            let base: &CReaderBase = reader.base();
             let mut retry_count = 0;
-            let max_retry_count = base.get_retry_count();
+            let max_retry_count = reader.get_retry_count();
             loop {
                 retry_count += 1;
                 match command.execute(reader) {

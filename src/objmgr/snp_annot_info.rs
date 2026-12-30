@@ -399,7 +399,7 @@ impl SSNP_Info {
         self.m_AllelesIndices.iter().take_while(|x| **x != kNo_AlleleIndex).map(|x| annot.m_Alleles.get_string(*x as usize))
     }
 
-    /// The strings before the names are the wrong way round in the original, too.
+    /// With '/' before the first name, and ' ' before the others.
     pub fn get_label(&self, annot: &CSeq_annot_SNP_Info) -> string {
         let mut str = vec![];
         for (count, allele) in self.x_alleles(annot).enumerate() {
@@ -526,6 +526,12 @@ impl CSeq_annot_SNP_Info {
 
     pub fn get_seq_id(&self) -> Result<&CSeq_id, CException> {
         deref(self.m_Seq_id.as_ref())
+    }
+
+    pub fn offset_gi(&mut self, gi_offset: i64) {
+        if let Some(CSeq_id::e_Gi(gi)) = &mut self.m_Seq_id {
+            *gi = gi.wrapping_add(gi_offset);
+        }
     }
 
     fn x_check_id(&mut self, id: &CSeq_id) -> bool {

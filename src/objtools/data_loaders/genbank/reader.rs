@@ -1,7 +1,7 @@
 //! objtools/data_loaders/genbank/reader: what loads data for the loader, with its connections, and an allocated connection.
 //!
-//! Left out: what no part of BLAST asks for (labels, hashes, the requests for many ids at once), the cache on disk with its
-//! writers, output for debugging, and data that isn't public (`SetIncludeHUP`).
+//! Left out: what no part of BLAST asks for (labels, hashes, the requests for many ids at once), saving what was loaded with a
+//! writer (see `cache`), output for debugging, and data that isn't public (`SetIncludeHUP`).
 use super::blob_id::*;
 use super::dispatcher::CReadDispatcher;
 use super::processors::CProcessor_AnnotInfo;
@@ -264,17 +264,65 @@ pub trait CReader: Send + Sync {
 
     fn load_seq_id_blob_ids(&self, result: &CReaderRequestResult, seq_id: &CSeq_id_Handle, sel: Option<&SAnnotSelector>) -> Result<bool, CException>;
     fn load_seq_id_seq_ids(&self, result: &CReaderRequestResult, seq_id: &CSeq_id_Handle) -> Result<bool, CException>;
-    fn load_seq_id_gi(&self, result: &CReaderRequestResult, seq_id: &CSeq_id_Handle) -> Result<bool, CException>;
-    fn load_seq_id_acc_ver(&self, result: &CReaderRequestResult, seq_id: &CSeq_id_Handle) -> Result<bool, CException>;
-    fn load_seq_id_tax_id(&self, result: &CReaderRequestResult, seq_id: &CSeq_id_Handle) -> Result<bool, CException>;
-    fn load_sequence_length(&self, result: &CReaderRequestResult, seq_id: &CSeq_id_Handle) -> Result<bool, CException>;
-    fn load_sequence_type(&self, result: &CReaderRequestResult, seq_id: &CSeq_id_Handle) -> Result<bool, CException>;
+    fn load_seq_id_gi(&self, result: &CReaderRequestResult, seq_id: &CSeq_id_Handle) -> Result<bool, CException> {
+        CReaderBase::load_seq_id_gi(result, seq_id)
+    }
+    fn load_seq_id_acc_ver(&self, result: &CReaderRequestResult, seq_id: &CSeq_id_Handle) -> Result<bool, CException> {
+        CReaderBase::load_seq_id_acc_ver(result, seq_id)
+    }
+    fn load_seq_id_tax_id(&self, result: &CReaderRequestResult, seq_id: &CSeq_id_Handle) -> Result<bool, CException> {
+        CReaderBase::load_seq_id_tax_id(result, seq_id)
+    }
+    fn load_sequence_length(&self, result: &CReaderRequestResult, seq_id: &CSeq_id_Handle) -> Result<bool, CException> {
+        CReaderBase::load_sequence_length(result, seq_id)
+    }
+    fn load_sequence_type(&self, result: &CReaderRequestResult, seq_id: &CSeq_id_Handle) -> Result<bool, CException> {
+        CReaderBase::load_sequence_type(result, seq_id)
+    }
     fn load_blob_state(&self, result: &CReaderRequestResult, blob_id: &CBlob_id) -> Result<bool, CException>;
     fn load_blob_version(&self, result: &CReaderRequestResult, blob_id: &CBlob_id) -> Result<bool, CException>;
     /// `LoadBlobs(result, seq_id, mask, sel)`
-    fn load_blobs_of_id(&self, result: &CReaderRequestResult, seq_id: &CSeq_id_Handle, mask: TContentsMask, sel: Option<&SAnnotSelector>) -> Result<bool, CException>;
+    fn load_blobs_of_id(&self, result: &CReaderRequestResult, seq_id: &CSeq_id_Handle, mask: TContentsMask, sel: Option<&SAnnotSelector>) -> Result<bool, CException> {
+        let ids = CLoadLockBlobIds::new(result, seq_id);
+        if !ids.is_loaded() {
+            if !self.load_seq_id_blob_ids(result, seq_id, sel)? && !ids.is_loaded() {
+                return Ok(false);
+            }
+            if !ids.is_loaded() {
+                return Ok(true);
+            }
+        }
+        result.get_dispatcher().load_blobs(result, &ids, mask, sel)?;
+        Ok(true)
+    }
+
     /// `LoadBlobs(result, blobs, mask, sel)`
-    fn load_blobs(&self, result: &CReaderRequestResult, blobs: &CLoadLockBlobIds, mask: TContentsMask, sel: Option<&SAnnotSelector>) -> Result<bool, CException>;
+    fn load_blobs(&self, result: &CReaderRequestResult, blobs: &CLoadLockBlobIds, mask: TContentsMask, _sel: Option<&SAnnotSelector>) -> Result<bool, CException> {
+        let mut loaded_count = 0;
+        for info in blobs.get_data().get() {
+            let blob_id = info.get_blob_id();
+            if info.matches(mask) {
+                let blob = CLoadLockBlob::new(result, blob_id);
+                if blob.is_loaded_blob() {
+                    continue;
+                }
+
+                // Only the cache has names of annotations without more about them.
+                if info.get_annot_info().is_some() {
+                    CProcessor_AnnotInfo::load_blob(result, info)?;
+                    debug_assert!(blob.is_loaded_blob());
+                    loaded_count += 1;
+                    continue;
+                }
+
+                result.get_dispatcher().load_blob(result, blob_id, None)?;
+                if blob.is_loaded_blob() {
+                    loaded_count += 1;
+                }
+            }
+        }
+        Ok(loaded_count > 0)
+    }
     fn load_blob(&self, result: &CReaderRequestResult, blob_id: &CBlob_id) -> Result<bool, CException>;
     fn load_chunk(&self, result: &CReaderRequestResult, blob_id: &CBlob_id, chunk_id: TChunkId) -> Result<bool, CException>;
 
@@ -320,6 +368,10 @@ pub trait CReader: Send + Sync {
         1
     }
 
+    fn get_retry_count(&self) -> i32 {
+        self.base().get_retry_count()
+    }
+
     fn may_be_skipped_on_errors(&self) -> bool {
         false
     }
@@ -354,7 +406,7 @@ pub trait CReader: Send + Sync {
                         }
                         let msg = STR!("CReader: cannot open initial connection: ", exc.what());
                         log_post_x(NCBI_ERRCODE_Objtools_Reader, if is_loader { 1 } else { 2 }, eDiag_Warning, &msg);
-                        if attempt >= self.base().get_retry_count() {
+                        if attempt >= self.get_retry_count() {
                             let msg = b"cannot open initial connection".to_vec();
                             return Err(exc.rethrow(file!(), line!(), "CLoaderException", CLoaderException::eNoConnection, "eNoConnection", msg));
                         }

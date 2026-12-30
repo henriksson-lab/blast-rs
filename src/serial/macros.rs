@@ -39,6 +39,13 @@ macro_rules! ASN_SET_MEMBER {
     ($p:ident, $f:expr) => { $f.get_or_insert_default() };
 }
 
+/// The value of a member if it is set
+#[macro_export]
+macro_rules! ASN_MEMBER_IF_SET {
+    (req, $f:expr) => { Some(&mut $f) };
+    ($p:ident, $f:expr) => { $f.as_mut() };
+}
+
 #[macro_export]
 macro_rules! ASN_WRITE_MEMBER {
     (req, $o:ident, $f:expr, $name:literal, $index:expr, $t:ty, $c:ty) => {
@@ -170,6 +177,13 @@ macro_rules! ASN_CLASS {
                 })*
                 $crate::serial::objectinfo::set_user_field(self, name, value)
             }
+
+            fn iterate_objects(&mut self, f: &mut dyn FnMut(&mut dyn ::std::any::Any)) {
+                f(self);
+                $(if let Some(v) = $crate::ASN_MEMBER_IF_SET!($p, self.$f) {
+                    <$c as $crate::serial::AsnCodec<$t>>::iterate(v, f);
+                })*
+            }
         }
     };
 }
@@ -293,6 +307,14 @@ macro_rules! ASN_CHOICE {
                 })*
                 Ok(())
             }
+
+            fn iterate_objects(&mut self, f: &mut dyn FnMut(&mut dyn ::std::any::Any)) {
+                f(self);
+                match self {
+                    $n::e_not_set => {}
+                    $($n::$v(x) => <$c as $crate::serial::AsnCodec<$t>>::iterate(x, f),)*
+                }
+            }
         }
     };
 }
@@ -368,6 +390,11 @@ macro_rules! ASN_ALIAS {
                     return <$c as $crate::serial::AsnCodec<$t>>::set_field(&mut self.0, $crate::serial::objectinfo::split_field(field).1, value);
                 }
                 <$c as $crate::serial::AsnCodec<$t>>::set_field(&mut self.0, field, value)
+            }
+
+            fn iterate_objects(&mut self, f: &mut dyn FnMut(&mut dyn ::std::any::Any)) {
+                f(self);
+                <$c as $crate::serial::AsnCodec<$t>>::iterate(&mut self.0, f);
             }
         }
     };

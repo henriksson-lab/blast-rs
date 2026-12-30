@@ -7,7 +7,9 @@ use super::ncbiexpt::CException;
 use super::ncbistr::NStr;
 use super::string;
 use crate::{NCBI_THROW, STR};
+use std::collections::BTreeSet;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::sync::Mutex;
 
 /// `CNcbiEnvironment::Get`: empty if missing.
 pub fn get_env(name: &[u8]) -> string {
@@ -41,13 +43,23 @@ pub fn g_get_config_string(section: &str, variable: &str, env_var_name: &str, de
     default_value.into()
 }
 
-/// `CParam<...>::GetDefault()`: the value of a parameter that has a type. An invalid value is an error.
+/// `CParam<...>::GetDefault()`: the value of a parameter that has a type. An invalid value is an error the first time (`eState_Error`),
+/// and then the parameter has its default.
 fn s_get_param<T>(section: &str, variable: &str, env_var_name: &str, default_value: T, parse: impl Fn(&[u8]) -> Result<T, CException>) -> Result<T, CException> {
     let config_value = g_get_config_string(section, variable, env_var_name, "");
     if config_value.is_empty() {
         return Ok(default_value);
     }
-    parse(&config_value).inspect_err(|_| err_post(eDiag_Error, format!("Error reading CParam value {section}/{variable}").as_bytes()))
+    static errors: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+    parse(&config_value).or_else(|exc| {
+        let name = format!("{section}/{variable}");
+        let msg = format!("Error reading CParam value {name}");
+        if !errors.lock().unwrap_or_else(|e| e.into_inner()).insert(name) {
+            return Ok(default_value);
+        }
+        err_post(eDiag_Error, msg.as_bytes());
+        Err(exc)
+    })
 }
 
 pub fn get_param_bool(section: &str, variable: &str, env_var_name: &str, default_value: bool) -> Result<bool, CException> {
@@ -55,18 +67,22 @@ pub fn get_param_bool(section: &str, variable: &str, env_var_name: &str, default
 }
 
 pub fn get_param_int(section: &str, variable: &str, env_var_name: &str, default_value: i32) -> Result<i32, CException> {
-    s_get_param(section, variable, env_var_name, default_value, |s| match s_read_int(s) {
-        Some(value) => Ok(value),
-        None => NCBI_THROW!(CParamException, eParserError, STR!("Can not initialize parameter from string: ", s)),
-    })
+    s_get_param(section, variable, env_var_name, default_value, s_read_int)
+}
+
+pub fn get_param_int8(section: &str, variable: &str, env_var_name: &str, default_value: i64) -> Result<i64, CException> {
+    s_get_param(section, variable, env_var_name, default_value, s_read_int)
 }
 
 /// `istream >> int`: what comes after the number doesn't matter
-fn s_read_int(s: &[u8]) -> Option<i32> {
-    let s = s.trim_ascii_start();
+fn s_read_int<T: std::str::FromStr>(str: &[u8]) -> Result<T, CException> {
+    let s = str.trim_ascii_start();
     let sign = usize::from(matches!(s.first(), Some(b'+' | b'-')));
     let digits = s[sign..].iter().take_while(|c| c.is_ascii_digit()).count();
-    std::str::from_utf8(&s[..sign + digits]).ok()?.parse().ok()
+    match std::str::from_utf8(&s[..sign + digits]).ok().and_then(|x| x.parse().ok()) {
+        Some(value) => Ok(value),
+        None => NCBI_THROW!(CParamException, eParserError, STR!("Can not initialize parameter from string: ", str)),
+    }
 }
 
 pub struct CParamException;

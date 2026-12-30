@@ -1,12 +1,15 @@
 //! objtools/data_loaders/genbank/gbnative: the loader itself, which asks its readers for what it doesn't know yet.
 //!
-//! The only reader here is `id2`, so there are no plugins: `id1` and `cache`, which NCBI's programs also have, are explicit
-//! errors, and with them all writers. Left out: what no part of BLAST calls (labels, hashes, states, versions, the requests for
-//! many ids at once, `GetNamedAnnotAccessions`, `GetCDDAnnots`, `GetBlobById`, changing the cache), and data that isn't public.
-//! Which kinds of data are asked for (`EChoice`) is known where the functions are called.
+//! There are no plugins: the readers are `id2`, `id1` and `cache`, which NCBI's programs have too, and the only writer is `cache`.
+//! Left out: what no part of BLAST calls (labels, hashes, states, versions, the requests for
+//! many ids at once, `GetNamedAnnotAccessions`, `GetCDDAnnots`, `GetBlobById`, changing the cache), data that isn't public, and
+//! `GENBANK_REGISTER_READERS`, for programs with readers of their own. Which kinds of data are asked for (`EChoice`) is known where the functions are called.
 use super::blob_id::*;
 use super::dispatcher::CReadDispatcher;
 use super::gbloader::*;
+use super::cache::reader_cache::CCacheReader;
+use super::cache::writer_cache::CCacheWriter;
+use super::id1::reader_id1::CId1Reader;
 use super::id2::reader_id2::CId2Reader;
 use super::r#impl::info_cache::TExpirationTime;
 use super::reader::*;
@@ -41,7 +44,7 @@ const DEFAULT_ID_GC_SIZE: usize = 10000;
 const DEFAULT_ID_EXPIRATION_TIMEOUT: TExpirationTime = 2 * 3600;
 
 /// `NCBI_ERRCODE_X` of `Corelib_PluginMgr`
-const NCBI_ERRCODE_Corelib_PluginMgr: i32 = 113;
+pub(super) const NCBI_ERRCODE_Corelib_PluginMgr: i32 = 113;
 
 struct CPluginManagerException;
 impl CPluginManagerException {
@@ -49,6 +52,12 @@ impl CPluginManagerException {
 }
 
 type R<T> = Result<T, CException>;
+
+/// What `CPluginManager::GetFactory` throws
+pub(super) fn s_unknown_driver(driver: &[u8]) -> CException {
+    let msg = STR!("Cannot resolve class factory (unknown driver: ", driver, ").");
+    CException::new(file!(), line!(), "CPluginManagerException", CPluginManagerException::eResolveFailure, msg).code_string("eResolveFailure")
+}
 
 impl CBlobId for CBlob_id {
     fn to_string(&self) -> string {
@@ -76,6 +85,11 @@ pub struct CGBDataLoader_Native {
     m_AlwaysLoadExternal: bool,
     m_AddWGSMasterDescr: bool,
     m_PTISErrorAction: EGBErrorAction,
+}
+
+/// `FindNode`: also at the top
+fn s_find_node<'p>(params: Option<(&'p TParamTree, TNode)>, name: &[u8]) -> Option<(&'p TParamTree, TNode)> {
+    params.and_then(|(tree, node)| Some((tree, tree.find_sub_node(node, name).or_else(|| tree.find_sub_node(0, name))?)))
 }
 
 fn s_bad_value(name: &str, param: &[u8]) -> string {
@@ -151,30 +165,52 @@ impl CGBDataLoader_Native {
             preopen = if value { ePreopenAlways } else { ePreopenNever };
         }
 
-        let reader_name = if params.m_ReaderName.is_empty() { Self::get_reader_name(gb_params, params) } else { params.m_ReaderName.to_ascii_lowercase() };
-        loader.x_create_readers(&reader_name, gb_params, preopen)?;
+        if !params.m_ReaderName.is_empty() {
+            let reader_name = params.m_ReaderName.to_ascii_lowercase();
+            if loader.x_create_readers(&reader_name, gb_params, preopen)? && (reader_name == b"cache" || reader_name.starts_with(b"cache;")) {
+                Self::x_create_writers(b"cache", gb_params)?;
+            }
+        } else {
+            let (reader_name, writer_name) = Self::get_reader_writer_name(gb_params, params);
+            if loader.x_create_readers(&reader_name, gb_params, preopen)? {
+                Self::x_create_writers(&writer_name, gb_params)?;
+            }
+        }
         Ok(loader)
     }
 
-    /// `GetReaderWriterName`. A writer needs a cache, which would be an error before.
-    fn get_reader_name(params: Option<(&TParamTree, TNode)>, loader_params: &CGBLoaderParams) -> string {
-        let mut ret = CGBDataLoader::get_param(params, "ReaderName");
-        if ret.is_empty() {
-            ret = g_get_config_string("GENBANK", "READER_NAME", "GENBANK_READER_NAME", "");
+    fn get_reader_writer_name(params: Option<(&TParamTree, TNode)>, loader_params: &CGBLoaderParams) -> (string, string) {
+        let mut reader = CGBDataLoader::get_param(params, "ReaderName");
+        if reader.is_empty() {
+            reader = g_get_config_string("GENBANK", "READER_NAME", "GENBANK_READER_NAME", "");
         }
-        if ret.is_empty() {
-            ret = loader_params.m_LoaderMethod.clone();
+        // `CGBLoaderParams` never has the name of a writer here
+        let mut writer = CGBDataLoader::get_param(params, "WriterName");
+        if writer.is_empty() {
+            writer = g_get_config_string("GENBANK", "WRITER_NAME", "GENBANK_WRITER_NAME", "");
         }
-        if ret.is_empty() {
-            ret = CGBDataLoader::x_get_loader_method(params);
+        if reader.is_empty() || writer.is_empty() {
+            let mut method = loader_params.m_LoaderMethod.clone();
+            if method.is_empty() {
+                method = CGBDataLoader::x_get_loader_method(params);
+            }
+            if method.is_empty() {
+                // fall back default reader list
+                method = DEFAULT_DRV_ORDER.into();
+            }
+            method.make_ascii_lowercase();
+            if writer.is_empty() && method.starts_with(b"cache;") {
+                writer = b"cache".to_vec();
+            }
+            if reader.is_empty() {
+                reader = method;
+            }
         }
-        if ret.is_empty() {
-            ret = DEFAULT_DRV_ORDER.into();
-        }
-        ret.to_ascii_lowercase()
+        (reader.to_ascii_lowercase(), writer.to_ascii_lowercase())
     }
 
-    fn x_create_readers(&mut self, str: &[u8], params: Option<(&TParamTree, TNode)>, preopen: EPreopenConnection) -> R<()> {
+    /// Whether a writer may be of use: if there is more than one reader
+    fn x_create_readers(&mut self, str: &[u8], params: Option<(&TParamTree, TNode)>, preopen: EPreopenConnection) -> R<bool> {
         let mut reader_count = 0;
         for (i, name) in str.split(|c| *c == b';').enumerate() {
             if let Some(reader) = Self::x_create_reader(name, params)? {
@@ -188,32 +224,53 @@ impl CGBDataLoader_Native {
         if reader_count == 0 {
             NCBI_THROW!(CLoaderException, eLoaderFailed, STR!("no reader available from ", str));
         }
+        Ok(reader_count > 1 || str.contains(&b';'))
+    }
+
+    /// The dispatcher doesn't need them, see `CCacheWriter`.
+    fn x_create_writers(str: &[u8], params: Option<(&TParamTree, TNode)>) -> R<()> {
+        if str.is_empty() {
+            return Ok(());
+        }
+        for name in str.split(|c| *c == b';') {
+            if let Some(writer) = Self::x_create_instance_from_list(name, params, "writer", |driver, _| if driver == b"cache" { Ok(CCacheWriter) } else { Err(s_unknown_driver(driver)) })? {
+                writer.initialize_cache(s_find_node(params, b"cache"))?;
+            }
+        }
         Ok(())
     }
 
-    /// `x_CreateReader`, `CPluginManager::CreateInstanceFromList`
     fn x_create_reader(name: &[u8], params: Option<(&TParamTree, TNode)>) -> R<Option<Arc<dyn CReader>>> {
+        let mut cache = None;
+        let ret = Self::x_create_instance_from_list(name, params, "reader", |driver, params| {
+            Ok(match driver {
+                b"id2" => Arc::new(CId2Reader::from_params(CConfig::new(params), "id2")?) as Arc<dyn CReader>,
+                b"id1" => Arc::new(CId1Reader::from_params(CConfig::new(params), "id1")?),
+                b"cache" => cache.insert(Arc::new(CCacheReader::new())).clone(),
+                _ => return Err(s_unknown_driver(driver)),
+            })
+        })?;
+        if let Some(cache) = cache {
+            cache.initialize_cache(s_find_node(params, b"cache"))?;
+        }
+        Ok(ret)
+    }
+
+    /// `CPluginManager::CreateInstanceFromList`, and an error if there has to be one
+    fn x_create_instance_from_list<'p, T>(
+        name: &[u8], params: Option<(&'p TParamTree, TNode)>, what: &str, mut create_instance: impl FnMut(&[u8], Option<(&'p TParamTree, TNode)>) -> R<T>,
+    ) -> R<Option<T>> {
         for drv_name in name.split(|c| *c == b':').filter(|x| !x.is_empty()) {
-            // `FindNode`: also at the top
-            let driver_params = params.and_then(|(tree, node)| Some((tree, tree.find_sub_node(node, drv_name).or_else(|| tree.find_sub_node(0, drv_name))?)));
-            match Self::x_create_instance(drv_name, driver_params) {
-                Ok(reader) => return Ok(Some(reader)),
+            match create_instance(drv_name, s_find_node(params, drv_name)) {
+                Ok(ret) => return Ok(Some(ret)),
                 Err(e) => err_post_x(NCBI_ERRCODE_Corelib_PluginMgr, 1, eDiag_Error, &STR!(drv_name, " is not available ::", e.what())),
             }
         }
         // `s_ForceDriver`
         if name.last().is_some_and(|c| *c != b':') {
-            NCBI_THROW!(CLoaderException, eLoaderFailed, STR!("no reader available from ", name));
+            NCBI_THROW!(CLoaderException, eLoaderFailed, STR!("no ", what, " available from ", name));
         }
         Ok(None)
-    }
-
-    fn x_create_instance(driver: &[u8], params: Option<(&TParamTree, TNode)>) -> R<Arc<dyn CReader>> {
-        match driver {
-            b"id2" => Ok(Arc::new(CId2Reader::from_params(CConfig::new(params), "id2")?)),
-            b"id1" | b"cache" => NCBI_THROW!(CLoaderException, eNotImplemented, STR!("The GenBank reader \"", driver, "\" is not supported in this version")),
-            _ => NCBI_THROW!(CPluginManagerException, eResolveFailure, STR!("Cannot resolve class factory (unknown driver: ", driver, ").")),
-        }
     }
 
     fn x_result(&self, requested_id: Option<&CSeq_id_Handle>) -> CReaderRequestResult<'_> {

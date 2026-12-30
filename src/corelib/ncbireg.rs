@@ -208,13 +208,13 @@ impl CNcbiRegistry {
         self.x_find(section, name).is_some()
     }
 
-    /// `x_Enumerate()`: names in lower case, in order
+    /// `x_Enumerate()`: names in lower case, in order. An entry with an empty value isn't listed for the file it is in (`fCountCleared`).
     fn x_enumerate(&self, section: Option<&[u8]>) -> Vec<string> {
         let mut names = std::collections::BTreeSet::new();
         for r in [&self.m_FileRegistry, &self.m_SysRegistry] {
             match section {
                 None => names.extend(r.keys().cloned()),
-                Some(section) => names.extend(r.get(&section.to_ascii_lowercase()).into_iter().flat_map(|e| e.keys().cloned())),
+                Some(section) => names.extend(r.get(&section.to_ascii_lowercase()).into_iter().flatten().filter(|(_, value)| !value.is_empty()).map(|(name, _)| name.clone())),
             }
         }
         for (var, _) in std::env::vars_os() {

@@ -18,6 +18,7 @@ pub mod objostrxml;
 pub use crate::corelib::ncbiexpt::CException;
 pub use crate::corelib::string;
 use objectinfo::{EPrimitiveValue, throw_incompatible_value};
+use std::any::Any;
 use std::collections::BTreeSet;
 use std::marker::PhantomData;
 
@@ -268,6 +269,8 @@ pub trait CSerialObject: Sized {
     fn find_object_field(field: &[u8]) -> bool;
     /// Sets the member that `find_object_field()` has found.
     fn set_object_field(&mut self, field: &[u8], value: EPrimitiveValue) -> Result<(), CException>;
+    /// Calls `f` with this object and all objects in it: what `CTypeIterator` finds
+    fn iterate_objects(&mut self, f: &mut dyn FnMut(&mut dyn Any));
 }
 
 /// How a Rust type is stored; one ASN.1 type can have several C++ types and the other way round.
@@ -285,6 +288,8 @@ pub trait AsnCodec<T> {
     fn set_field(_v: &mut T, _field: &[u8], _value: EPrimitiveValue) -> Result<(), CException> {
         throw_incompatible_value()
     }
+    /// `iterate_objects()` for any type; a primitive one has no objects
+    fn iterate(_v: &mut T, _f: &mut dyn FnMut(&mut dyn Any)) {}
 }
 
 pub struct Int;
@@ -387,6 +392,9 @@ impl<T: CSerialObject> AsnCodec<T> for Obj {
     fn set_field(v: &mut T, field: &[u8], value: EPrimitiveValue) -> Result<(), CException> {
         v.set_object_field(field, value)
     }
+    fn iterate(v: &mut T, f: &mut dyn FnMut(&mut dyn Any)) {
+        v.iterate_objects(f);
+    }
 }
 
 impl<V: CEnumeratedTypeValues> AsnCodec<i32> for EnumOf<V> {
@@ -432,6 +440,9 @@ impl<T, C: AsnCodec<T>> AsnCodec<Box<T>> for Boxed<C> {
     fn set_field(v: &mut Box<T>, field: &[u8], value: EPrimitiveValue) -> Result<(), CException> {
         C::set_field(v, field, value)
     }
+    fn iterate(v: &mut Box<T>, f: &mut dyn FnMut(&mut dyn Any)) {
+        C::iterate(v, f);
+    }
 }
 
 impl<T: Clone, C: AsnCodec<T>> AsnCodec<std::sync::Arc<T>> for Shared<C> {
@@ -447,6 +458,9 @@ impl<T: Clone, C: AsnCodec<T>> AsnCodec<std::sync::Arc<T>> for Shared<C> {
     }
     fn set_field(v: &mut std::sync::Arc<T>, field: &[u8], value: EPrimitiveValue) -> Result<(), CException> {
         C::set_field(std::sync::Arc::make_mut(v), field, value)
+    }
+    fn iterate(v: &mut std::sync::Arc<T>, f: &mut dyn FnMut(&mut dyn Any)) {
+        C::iterate(std::sync::Arc::make_mut(v), f);
     }
 }
 
@@ -491,6 +505,9 @@ macro_rules! DEFINE_CONTAINER_CODEC {
                 v.push(element);
                 Ok(())
             }
+            fn iterate(v: &mut Vec<T>, f: &mut dyn FnMut(&mut dyn Any)) {
+                v.iter_mut().for_each(|x| C::iterate(x, f));
+            }
         }
     };
 }
@@ -521,5 +538,14 @@ impl<T: Ord + Default, C: AsnCodec<T>> AsnCodec<BTreeSet<T>> for SetOf<C> {
         C::set_field(&mut element, field, value)?;
         v.insert(element);
         Ok(())
+    }
+    fn iterate(v: &mut BTreeSet<T>, f: &mut dyn FnMut(&mut dyn Any)) {
+        *v = std::mem::take(v)
+            .into_iter()
+            .map(|mut x| {
+                C::iterate(&mut x, f);
+                x
+            })
+            .collect();
     }
 }

@@ -211,6 +211,36 @@ fn s_get_cache_size() -> Result<usize, CException> {
 }
 
 /// `s_GetBulkChunks`
+/// `catch ( CLoaderException& exc ) { exc.SetFailedCall(s_FormatCall(...)); throw; }`
+pub(super) trait IFailedCall {
+    fn failed_call(self, method_name: &str, seq_id: &CSeq_id) -> Self;
+    fn failed_call_of_ids<'a>(self, method_name: &str, ids: impl IntoIterator<Item = &'a CSeq_id>) -> Self;
+}
+
+impl<T> IFailedCall for Result<T, CException> {
+    fn failed_call(self, method_name: &str, seq_id: &CSeq_id) -> Self {
+        self.map_err(|exc| if exc.is_a("CLoaderException") { exc.extra(STR!("in ", method_name, "(", seq_id.as_fasta_string(), ")")) } else { exc })
+    }
+
+    fn failed_call_of_ids<'a>(self, method_name: &str, ids: impl IntoIterator<Item = &'a CSeq_id>) -> Self {
+        self.map_err(|exc| {
+            if !exc.is_a("CLoaderException") {
+                return exc;
+            }
+            // `s_Format`
+            let mut call = STR!("in ", method_name, "(");
+            let mut separator = b'(';
+            for id in ids {
+                call.push(separator);
+                separator = b',';
+                call.extend(id.as_fasta_string());
+            }
+            call.extend(b"))");
+            exc.extra(call)
+        })
+    }
+}
+
 pub(super) fn s_get_bulk_chunks() -> bool {
     static S_VALUE: OnceLock<bool> = OnceLock::new();
     *S_VALUE.get_or_init(|| NStr::string_to_bool(&g_get_config_string("OBJMGR", "BULK_CHUNKS", "OBJMGR_BULK_CHUNKS", "true")).unwrap_or(true))

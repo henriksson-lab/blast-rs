@@ -47,11 +47,14 @@ subcommands of one, `blast-rs`, which is built only with the feature `cli`, as t
 | `algo/blast/igblast`, `app/igblast` | `tools/programs/igblast`: 417 command lines |
 | `app/magicblast` | set `magic` of `tools/programs/search`: 435 command lines, with data of `tools/programs/magicblast` |
 | `sra/readers`, `sra/data_loaders`, `algo/blast/vdb`, `app/blastvdb` (feature `vdb`) | `tools/programs/vdb`: 833 command lines with SRA runs, 2,600 with WGS projects, 91 with reads as queries |
+| `objtools/data_loaders/genbank` | `tools/programs/remote/id2cmp.py`: 271 command lines with a server of our own |
 | `algo/blast/proteinkmer` | test `proteinkmer`, NCBI's unit tests |
 
-Not in it: the older ways to load sequences from GenBank (readers `id1` and `cache`; NCBI's released programs use `id2`,
-as ours do). Where a
-program can reach something left out, it says so in an error. The head of each file lists what its original has beyond it.
+Where a program can reach something left out, it says so in an error. The head of each file lists what its original has beyond it.
+
+Sequences from GenBank are loaded with the readers `id2` (the default), `id1` and `cache`. The cache is a plugin that no BLAST program
+has, so here, too, its driver "is not available". An answer of the server that isn't valid ASN.1 can give another error message, since
+ours reads an element to its end first.
 
 NCBI's programs send a report about each run to NCBI unless `BLAST_USAGE_REPORT` is false. Ours can send the same, but only do so if it is
 true (`kDefaultEnabled` in `blast_usage_report.rs`).

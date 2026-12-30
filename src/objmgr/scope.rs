@@ -175,7 +175,7 @@ impl CDataSource_ScopeInfo {
         let Some(loader) = &self.m_Loader else { return Ok(None) };
         // Try to load the sequence from the data source
         let mut locks = vec![];
-        let records = match loader.get_records(idh) {
+        let records = match loader.get_records(idh).failed_call("GetRecords", idh) {
             // `CScope_Impl::x_FindBioseqInfo`
             Err(exc) if exc.is_a("CBlobStateException") => return Ok(None),
             records => records?,
@@ -210,7 +210,7 @@ impl CDataSource_ScopeInfo {
             let mut tse_sets: Vec<(&CSeq_id, Vec<Arc<CTSE_Info>>)> = Vec::with_capacity(ids.len());
             const limit_blobs_request: usize = 200;
             for part in ids.chunks(limit_blobs_request) {
-                for (id, tse_set) in part.iter().zip(loader.get_blobs(part)?) {
+                for (id, tse_set) in part.iter().zip(loader.get_blobs(part).failed_call_of_ids("GetBlobs", part)?) {
                     tse_sets.push((id, tse_set.into_iter().filter_map(|x| if let SLoadedTSE::Tse(tse) = x { Some(tse) } else { None }).collect()));
                 }
             }
@@ -223,7 +223,7 @@ impl CDataSource_ScopeInfo {
                 found.push(r#match.map_or(Ok(None), |(tse, id)| self.x_set_match(&tse, &id))?);
             }
         } else {
-            for (id, tse) in ids.iter().zip(loader.get_blobs(&ids)?) {
+            for (id, tse) in ids.iter().zip(loader.get_blobs(&ids).failed_call_of_ids("GetBlobs", &ids)?) {
                 // x_GetSeqMatch(idh, locks): only in the entry for this id
                 let mut index = SIndex::default();
                 for tse in tse {
@@ -287,7 +287,10 @@ impl CDataSource_ScopeInfo {
         if let Some(tses) = info.m_BioseqAnnotRef_Info.get() {
             return Ok(tses.clone());
         }
-        let tses = self.m_Loader.as_ref().map_or(Ok(vec![]), |loader| loader.get_external_annot_records(&info.bioseq().id, sel))?;
+        let tses = self.m_Loader.as_ref().map_or(Ok(vec![]), |loader| {
+            let ids = &info.bioseq().id;
+            loader.get_external_annot_records(ids, sel).failed_call_of_ids("GetExternalAnnotRecordsNA", ids)
+        })?;
         Ok(info.m_BioseqAnnotRef_Info.get_or_init(|| tses).clone())
     }
 
@@ -318,7 +321,7 @@ impl CDataSource_ScopeInfo {
         let mut annot_tses = self.m_Index.read().unwrap_or_else(|e| e.into_inner()).annot_tses.clone();
         if let Some(loader) = &self.m_Loader {
             for id in ids {
-                for it in loader.get_orphan_annot_records(id, sel)? {
+                for it in loader.get_orphan_annot_records(id, sel).failed_call_of_ids("GetOrphanAnnotRecordsNA(", ids.iter().map(|id| id.get_seq_id()))? {
                     if !annot_tses.iter().any(|x| Arc::ptr_eq(x, &it)) {
                         annot_tses.push(it);
                     }
@@ -840,7 +843,7 @@ impl CScope {
             let found = ds.x_get_loaded_match(idh)?;
             let length = match (found, &ds.m_Loader) {
                 (Some(info), _) => info.get_bioseq_length()?,
-                (None, Some(loader)) => loader.get_sequence_length(idh)?,
+                (None, Some(loader)) => loader.get_sequence_length(idh).failed_call("GetSequenceLength", idh)?,
                 (None, None) => kInvalidSeqPos,
             };
             if length != kInvalidSeqPos {
@@ -854,7 +857,7 @@ impl CScope {
     pub fn get_loader_tax_id(&self, idh: &CSeq_id) -> Result<Option<TTaxId>, CException> {
         let srcs = self.0.m_setDataSrc.read().unwrap_or_else(|e| e.into_inner());
         for loader in srcs.leaves().into_iter().filter_map(|ds| ds.m_Loader.as_ref()) {
-            let tax_id = loader.get_tax_id(idh)?;
+            let tax_id = loader.get_tax_id(idh).failed_call("GetTaxId", idh)?;
             if tax_id != -1 {
                 return Ok(Some(tax_id));
             }
@@ -884,7 +887,7 @@ impl CScope {
             let found = ds.x_get_loaded_match(idh)?;
             let ids = match (found, &ds.m_Loader) {
                 (Some(info), _) => info.bioseq().id.clone(),
-                (None, Some(loader)) if loader.knows_ids() => loader.get_ids(idh)?,
+                (None, Some(loader)) if loader.knows_ids() => loader.get_ids(idh).failed_call("GetIds", idh)?,
                 (None, Some(_)) => ds.best_resolve(idh, x_any)?.map_or(vec![], |info| info.bioseq().id.clone()),
                 (None, None) => vec![],
             };
@@ -910,7 +913,7 @@ impl CScope {
             match (found, &ds.m_Loader) {
                 (Some(info), _) => return Ok(x_get_gi(&info.bioseq().id)),
                 (None, Some(loader)) if loader.knows_ids() => {
-                    let ret = loader.get_gi_found(idh)?;
+                    let ret = loader.get_gi_found(idh).failed_call("GetGi", idh)?;
                     if ret.sequence_found {
                         return Ok(ret.gi);
                     }
@@ -941,7 +944,7 @@ impl CScope {
             let found = ds.x_get_loaded_match(idh)?;
             let tax_id = match (found, &ds.m_Loader) {
                 (Some(info), _) => info.get_tax_id()?,
-                (None, Some(loader)) => loader.get_tax_id(idh)?,
+                (None, Some(loader)) => loader.get_tax_id(idh).failed_call("GetTaxId", idh)?,
                 (None, None) => -1,
             };
             if tax_id != -1 {
@@ -968,7 +971,7 @@ impl CScope {
             match (found, &ds.m_Loader) {
                 (Some(info), _) => return Ok(x_get_acc_ver(&info.bioseq().id)),
                 (None, Some(loader)) if loader.knows_ids() => {
-                    let ret = loader.get_acc_ver_found(idh)?;
+                    let ret = loader.get_acc_ver_found(idh).failed_call("GetAccVer", idh)?;
                     if ret.sequence_found {
                         return Ok(ret.acc_ver);
                     }

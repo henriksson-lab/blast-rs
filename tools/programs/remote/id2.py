@@ -1,4 +1,4 @@
-"""A stand-in for NCBI's service "ID2", which gives GenBank's entries, for tests on this machine only. All its entries are made up.
+"""A stand-in for NCBI's services "ID2" and "ID1", which give GenBank's entries, for tests on this machine only. All its entries are made up.
 
 A `Server` listens on a port of its own, and takes requests over a plain connection as well as over HTTP. It keeps the text of the
 requests in `log`. `blobs()` makes the entries from the sequences of the databases that cases.py makes.
@@ -138,6 +138,13 @@ class Blob:
             self.split_info = asn.binary(self.split_info, "seqsplit/seqsplit.asn")
             self.chunks = {k: asn.binary(v, "seqsplit/seqsplit.asn") for k, v in self.chunks.items()}
 
+    def gi(self, i):
+        return next((int(x[3:]) for x in self.ids[i] if x.startswith("gi|")), 0)
+
+    def ext_feat(self):
+        """the kind of annotations for ID1"""
+        return self.sub_sat or 8
+
     def id(self):
         return seq([(0, integer(self.sat)), (1, integer(self.sub_sat) if self.sub_sat else None), (2, integer(self.key)), (3, integer(self.version))])
 
@@ -174,7 +181,7 @@ def error(severity, message, delay=None):
 
 class Server:
     def __init__(self, blobs, fault=None):
-        """`fault(n, text)` for the nth packet: None, "drop" (closes the connection), "partial" (after a part of the reply), "wait",
+        """`fault(n, text)` for the nth packet: None, the bytes of another reply, "drop" (closes the connection), "partial" (after a part of the reply), "wait",
         or ("error", severity, message, delay) for an error in place of the reply"""
         self.blobs, self.fault, self.log, self.packets, self.connections = blobs, fault, [], 0, 0
         self.index = {}
@@ -267,6 +274,11 @@ class Server:
         fault = self.fault and self.fault(n, text)
         if fault == "drop":
             return b"", True
+        if isinstance(fault, bytes):
+            return fault, False
+        if node[0] >= 0xA0:
+            r = self.id1(*choice(node))
+            return (r[:len(r) // 2], True) if fault == "partial" else (r, False)
         replies = []
         for request in node[1]:
             m = members(request)
@@ -277,6 +289,40 @@ class Server:
                 replies.append(seq([(0, integer(number_) if number_ is not None else None), (2, err), (3, NULL if i == len(out) - 1 else None), (4, reply)]))
         r = b"".join(replies)
         return (r[:len(r) // 2], True) if fault == "partial" else (r, False)
+
+    def id1(self, kind, content):
+        """the reply to an ID1server-request"""
+        every = self.blobs + [b for x in self.blobs for b, _ in x.external]
+        if kind == 1:
+            found = self.find(content)
+            if found and found[0][0].resolve_error:
+                return member(1, integer(2))
+            if not found:
+                return member(2, integer(0))
+            return member(2, integer(found[0][0].gi(found[0][1])))
+        if kind == 4:
+            found = self.index.get(str(number(content)))
+            return member(7, setof([sid(x) for x in found[0][0].ids[found[0][1]]])) if found else member(1, integer(10))
+        if kind not in (8, 9):
+            return member(1, integer(3))
+        m = members(content)
+        gi = number(m[1])
+        sat = m[3][1].decode() if 3 in m else ""
+        if sat.startswith("ANNOT:"):
+            main = self.index.get(str(gi))
+            blob = next((b for b, _ in (main[0][0].external if main else ()) if b.ext_feat() == int(sat[6:])), None)
+        elif sat:
+            blob = next((b for b in every if (b.sat, b.key) == (int(sat), number(m[2]))), None)
+        else:
+            blob = self.index.get(str(gi), [[None]])[0][0]
+        if not blob:
+            return member(1, integer(10))
+        if blob.error and blob.error[0] == 2:
+            return member(1, integer(blob.key % 2 + 100))
+        ext_feat = sum(b.ext_feat() for b, _ in blob.external)
+        info = seq([(0, integer(gi)), (1, integer(blob.sat)), (2, integer(blob.key)), (3, string("NCBI")), (4, integer({2: 1, 1: 4}.get(blob.state, 0))), (5, integer(int(blob.state == 5))),
+                    (6, integer(int(blob.state == 4))), (7, integer(-blob.version if blob.state == 3 else blob.version)), (9, integer(ext_feat) if ext_feat else None)])
+        return member(11, info) if kind == 9 else member(10, seq([(0, info), (1, blob.data if blob.state != 4 else None)]))
 
     @staticmethod
     def request_choice(request):

@@ -84,7 +84,31 @@ def make_cases():
     for x in ["NM_500060.1"], ["NM_500061.1"], ["NM_500062.1"], ["NM_500063.1"], ["NM_500060", "gi|500061", "NM_500063"]:
         for more in "", "-exclude_ids @IN@.title -text_match true":
             r.append(Case("windowmasker", "-mk_counts -infmt seqids -sformat ascii -in @IN@ -out @OUT@/counts " + more, x, env={"GENBANK_SNP_TABLE": "false"} if len(x) == 3 else {}))
-    # The readers "id1" and "cache" are not translated: ours has an error message that says so.
+    # the readers that aren't the default
+    read = "-mk_counts -infmt seqids -sformat ascii -in @IN@ -out @OUT@/counts"
+    for method in "id1", "cache", "cache:id2", "cache;id2", "id2;cache", "id1;id2", "id2;id1", "cache;id1", "ID1", "id1:id2", "none:id1", "none;id2", "none:;id2", "id2;", "cache;id1;id2":
+        for x in (["NM_500001"], ["NM_500003.2", "gi|500004", "NM_999999.1"]):
+            r.append(Case("windowmasker", read, x, env={"GENBANK_LOADER_METHOD": method}))
+    for k, v in (("GENBANK_READER_NAME", "cache;id2"), ("GENBANK_WRITER_NAME", "cache"), ("GENBANK_WRITER_NAME", "other"), ("GENBANK_WRITER_NAME", "other:")):
+        for method in "id2", "id1;id2":
+            r.append(Case("windowmasker", read, ["NM_500001"], env={k: v, "GENBANK_LOADER_METHOD": method}))
+    id1 = {"GENBANK_LOADER_METHOD": "id1"}
+    for x in every_n + every_p + bad + ["gnl|ti|500001", "gnl|TRACE_ASSM|7", "gnl|Annot:SNP|500060", "gnl|other|5", "gi|0"]:
+        r.append(Case("windowmasker", read, [x], env=id1))
+    for x in ["NM_500060.1"], ["gi|500061"], ["NM_500063.1"], ["NM_500060", "gi|500061", "NM_500063"]:
+        for more in {}, {"GENBANK_SNP_SPLIT": "false"}, {"GENBANK_SNP_TABLE": "false"}, {"GENBANK_GI_OFFSET": "-3"}:
+            r.append(Case("windowmasker", read + " -exclude_ids @IN@.title -text_match true", x, env={**id1, **more}))
+    for more in "0", "7", "x", "-500000", "99999999999":
+        for method in "id1", "id2":
+            r.append(Case("windowmasker", read + " -exclude_ids @IN@.title -text_match true", ["NM_500060.1", "gi|500020", "AB500030.1", "NM_500001"], env={"GENBANK_LOADER_METHOD": method, "GENBANK_GI_OFFSET": more}))
+    r += [Case("windowmasker", read, every_n, env=id1), Case("windowmasker", read, every_n, env=id1, http=True)]
+    # with a loader for BLAST as well, for which the method is always the same
+    r.append(Case("blastn", bn + " -outfmt 7", ["NM_500001"], env={**GB, **id1}))
+    I, M = id2.integer, id2.member
+    for name, f in {"dropped": ["drop"], "dropped twice": ["drop"] * 2, "always dropped": ["drop"] * 200, "partial": ["partial"], "later": [None, "drop", None, "partial"], "error": [M(1, I(100))], "error 7": [M(1, I(7))] * 9,
+                    "third": [None, None, M(1, I(7))], "third 100": [None, None, M(1, I(100))], "third 10": [None, None, M(1, I(10))], "third 1": [None, None, M(1, I(1))], "third 2": [None, None, M(1, I(2))], "second 1": [None, M(1, I(1))],
+                    "second 2": [None, M(1, I(2))], "init": [M(0, id2.NULL)], "third init": [None, None, M(0, id2.NULL)] * 9, "second init": [None, M(0, id2.NULL)], "junk": [b"\x6A\x02ab"], "third junk": [None, None, M(10, I(5))]}.items():
+        r.append(Case("windowmasker", read, ["NM_500001.2", "NM_500002"], env=id1, fault=nth(*f), name=name))
     for k, v in (("GENBANK_LOADER_METHOD", "id2"), ("GENBANK_LOADER_METHOD_BASE", "id2"), ("GENBANK_LOADER_METHOD", "nothing")):
         r.append(Case("windowmasker", "-mk_counts -infmt seqids -sformat ascii -in @IN@ -out @OUT@/counts", ["NM_500001"], env={k: v}))
     # over HTTP
@@ -111,7 +135,7 @@ def run(where, c, side, port):
     with open(where + "/in.title", "w") as f:
         f.write("geneV0\nHomo sapiens geneV1\ngeneV3\n")
     server = f"HTTP 127.0.0.1:{port} /id2.fcgi" if c.http else f"STANDALONE 127.0.0.1:{port}"
-    env = {**ENV, "ID2_CONN_LOCAL_SERVER_1": server, **c.env}
+    env = {**ENV, "ID2_CONN_LOCAL_SERVER_1": server, "ID1_CONN_LOCAL_SERVER_1": server, **c.env}
     args = [a.replace("@OUT@", out).replace("@IN@", where + "/in") for a in c.args]
     r = subprocess.run(["/usr/bin/sandbox-exec", "-p", SANDBOX, (OURS if side == "rust" else NCBI if os.path.exists(f"{NCBI}/{c.program}") else RELEASE) + "/" + c.program] + args,
                        stdin=subprocess.DEVNULL, capture_output=True, env=env, cwd=WORK, timeout=30)

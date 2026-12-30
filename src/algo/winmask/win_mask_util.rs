@@ -149,6 +149,8 @@ impl CIdSet for CIdSet_TextMatch {
     }
 
     fn find(&self, bsh: &CBioseq_Handle) -> Result<bool, CException> {
+        // the original does nothing else with it, but this loads all parts of the sequence
+        bsh.get_complete_bioseq()?;
         let mut id_str = get_title(bsh)?;
 
         if !id_str.is_empty() {

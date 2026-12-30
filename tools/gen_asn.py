@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cmodel import ident, ROOT
 SRC = f'{ROOT}/reference/src/ncbi-blast-2.17.0+-src/c++/src/objects'
 MODULES = ['general', 'biblio', 'medline', 'pub', 'seqloc', 'seqcode', 'seqfeat', 'seqblock', 'seqres', 'seqtable', 'seqalign',
-           'seq', 'seqset', 'blastdb', 'scoremat', 'blast', 'blastxml', 'seqsplit', 'id2']
+           'seq', 'seqset', 'blastdb', 'scoremat', 'blast', 'blastxml', 'seqsplit', 'id1', 'id2']
 # Specifications in a C++ namespace of their own, whose names occur elsewhere too.
 NAMESPACES = ['blastxml2']
 CXX = {'TSeqPos': 'TSeqPos', 'TSignedSeqPos': 'TSignedSeqPos', 'ncbi::TGi': 'TGi', 'ncbi::TTaxId': 'TTaxId', 'ncbi::TIntId': 'TIntId',

@@ -39,7 +39,7 @@ fn s_lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// `stream << MSerial_AsnBinary << packet << flush`
-fn s_write(stream: &mut CConn_IOStream, packet: &CID2_Request_Packet) -> R<()> {
+pub(in super::super) fn s_write(stream: &mut CConn_IOStream, packet: &impl CSerialObject) -> R<()> {
     let mut out = CObjectOStreamAsnBinary::new(eFNP_Default);
     out.write(packet)?;
     stream.write(&out.into_bytes());
@@ -107,7 +107,7 @@ fn s_read_element(stream: &mut CConn_IOStream, data: &mut Vec<u8>) -> bool {
 }
 
 /// `stream >> MSerial_AsnBinary >> reply`
-fn s_read<T: CSerialObject>(stream: &mut CConn_IOStream) -> R<T> {
+pub(in super::super) fn s_read<T: CSerialObject>(stream: &mut CConn_IOStream) -> R<T> {
     let mut data = vec![];
     let complete = s_read_element(stream, &mut data);
     let mut in_ = CObjectIStreamAsnBinary::new(&data, eFNP_Default);
