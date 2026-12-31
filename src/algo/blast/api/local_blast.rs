@@ -12,7 +12,7 @@ use super::prelim_stage::CBlastPrelimSearch;
 use super::query_data::IQueryFactory;
 use super::seqinfosrc_seqdb::CSeqDbSeqInfoSrc;
 use super::seqsrc_object::CSeqSrc;
-use super::setup_factory::{CRefInternalData, CThreadable, TBlastDiagnostics};
+use super::setup_factory::{CRefInternalData, CThreadable, TBlastDiagnostics, s_ungapped_stat};
 use super::traceback_stage::CBlastTracebackSearch;
 use super::uniform_search::CSearchDatabase;
 use ncbi_toolkit::NCBI_THROW;
@@ -212,7 +212,7 @@ impl CLocalBlast {
 
     /// Retrieve the number of extensions performed during the search
     pub fn get_num_extensions(&self) -> i32 {
-        self.get_diagnostics().and_then(|d| d.ungapped_stat()).map_or(0, |s| s.good_init_extends)
+        self.get_diagnostics().map_or(0, |d| s_ungapped_stat(&d).good_init_extends)
     }
 
     /// Retrieve diagnostics from the preliminary search

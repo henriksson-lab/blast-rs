@@ -154,3 +154,9 @@ JumperPrelimEditBlockFree | gone | JumperPrelimEditBlock owns its memory
 JumperGapAlignFree | gone | JumperGapAlign owns its memory
 s_ResetJumperPrelimEditBlocks | gone | the clear of two Vecs
 s_GetSeqPositions | -edit_index | the slice ends there
+Blast_MessageFree | gone | the messages are a Vec, which owns them
+SMessageOriginFree | gone | a message owns its origin
+Blast_DiagnosticsFree | gone | BlastDiagnostics has its counts by value
+Blast_DiagnosticsCopy | gone | BlastDiagnostics::clone()
+Blast_DiagnosticsInit | gone | BlastDiagnostics::default()
+Blast_DiagnosticsInitMT | gone | the lock is a Mutex around BlastDiagnostics

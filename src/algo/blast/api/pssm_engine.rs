@@ -9,6 +9,7 @@ use super::cdd_pssm_input::IPssmInputCdd;
 use super::core_own::TAutoUint1Ptr;
 use super::pssm_input::*;
 use crate::algo::blast::composition_adjustment::nlm_linear_algebra::Nlm_DenseMatrix;
+use crate::algo::blast::core::blast_message::Blast_Message;
 use crate::algo::blast::core::blast_encoding::eBlastEncodingProtein;
 use crate::algo::blast::core::blast_encoding::BLASTAA_SIZE;
 use crate::algo::blast::core::blast_options::*;
@@ -80,17 +81,17 @@ fn s_ptr<T>(p: Option<&T>) -> *const T {
 }
 
 /// The message of `errors`
-fn s_message(errors: &CBlast_Message) -> string {
-    errors.view().map_or(string::new(), |m| m.text().to_vec())
+fn s_message(errors: &[Blast_Message]) -> string {
+    errors.first().map_or(string::new(), |m| m.message.to_bytes().to_vec())
 }
 
 fn s_validate(no_data: bool, options: Option<&PSIBlastOptions>) -> Result<(), CException> {
     if no_data {
         NCBI_THROW!(CPssmEngineException, eNullInputData, "IPssmInputData returns NULL multiple sequence alignment");
     }
-    let errors = CBlast_Message::default();
+    let mut errors = vec![];
     // Safety: it reads the options, and says if they are null
-    if unsafe { psi_blast_options_validate(s_ptr(options), errors.as_ptr()) } != 0 {
+    if unsafe { psi_blast_options_validate(s_ptr(options), Some(&mut errors)) } != 0 {
         NCBI_THROW!(CBlastException, eInvalidOptions, STR!("IPssmInputData returns invalid PSIBlastOptions: ", s_message(&errors)));
     }
     Ok(())
@@ -259,12 +260,12 @@ impl<'a> CPssmEngine<'a> {
         let query_info = Self::x_initialize_query_info(query.len() as u32)?;
 
         let retval = CBlastScoreBlk::default();
-        let errors = CBlast_Message::default();
+        let mut errors = vec![];
         const kScaleFactor: f64 = 1.0;
         // Safety: the structures were made above
-        let status = unsafe { blast_setup_score_blk_init(query_blk.get(), query_info.get(), opts.get(), kProgramType, retval.as_ptr(), kScaleFactor, errors.as_ptr(), Some(blast_find_matrix_path)) };
+        let status = unsafe { blast_setup_score_blk_init(query_blk.get(), query_info.get(), opts.get(), kProgramType, retval.as_ptr(), kScaleFactor, &mut errors, Some(blast_find_matrix_path)) };
         if status != 0 {
-            if !errors.get().is_null() {
+            if !errors.is_empty() {
                 NCBI_THROW!(CBlastException, eCoreBlastError, s_message(&errors));
             }
             NCBI_THROW!(CBlastException, eCoreBlastError, "Unknown error when setting up BlastScoreBlk");

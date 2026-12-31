@@ -68,7 +68,7 @@ fn x_prelim_search_runner(internal_data: &SInternalData, opts_memento: &CBlastOp
             opts_memento.m_PSIBlastOpts,
             opts_memento.m_DbOpts,
             deref(internal_data.m_HspStream.as_ref())?.get_pointer(),
-            deref(internal_data.m_Diagnostics.as_ref())?.get_pointer(),
+            deref(internal_data.m_Diagnostics.as_ref())?,
             internal_data.m_FnInterrupt,
             progress,
         )
@@ -204,9 +204,8 @@ impl CBlastPrelimSearch {
         self.base.set_number_of_threads(nthreads);
         let is_multi_threaded = self.is_multi_threaded();
         if was_multithreaded != is_multi_threaded {
-            let diags = if is_multi_threaded { CSetupFactory::create_diagnostics_structure_mt() } else { CSetupFactory::create_diagnostics_structure() };
             let mut internal_data = self.m_InternalData.borrow_mut();
-            internal_data.m_Diagnostics = Some(Arc::new(diags));
+            internal_data.m_Diagnostics = Some(Arc::default());
             if let (true, Some(hsp_stream)) = (is_multi_threaded, &internal_data.m_HspStream) {
                 hsp_stream.register_mt_lock();
             }

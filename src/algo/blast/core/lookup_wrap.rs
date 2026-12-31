@@ -60,7 +60,7 @@ pub const OFFSET_ARRAY_SIZE: i32 = 4096;
 /// @param rps_info Structure containing RPS blast setup information [in]
 /// @param error_msg message with warning or errors [in|out]
 /// @param seqsrc Database sequences [in]
-pub unsafe extern "C-unwind" fn lookup_table_wrap_init(
+pub unsafe fn lookup_table_wrap_init(
     query: *mut BLAST_SequenceBlk,
     lookup_options: *const LookupTableOptions,
     query_options: *const QuerySetUpOptions,
@@ -68,7 +68,7 @@ pub unsafe extern "C-unwind" fn lookup_table_wrap_init(
     sbp: *mut BlastScoreBlk,
     lookup_wrap_ptr: *mut *mut LookupTableWrap,
     rps_info: *const BlastRPSInfo,
-    error_msg: *mut *mut Blast_Message,
+    error_msg: Option<&mut Vec<Blast_Message>>,
     seqsrc: *mut BlastSeqSrc,
 ) -> i16 {
     lookup_table_wrap_init_mt(
@@ -98,7 +98,7 @@ pub unsafe extern "C-unwind" fn lookup_table_wrap_init(
 /// @param error_msg message with warning or errors [in|out]
 /// @param seqsrc Database sequences [in]
 /// @param num_threads Number of threads to use [in]
-pub unsafe extern "C-unwind" fn lookup_table_wrap_init_mt(
+pub unsafe fn lookup_table_wrap_init_mt(
     query: *mut BLAST_SequenceBlk,
     lookup_options: *const LookupTableOptions,
     query_options: *const QuerySetUpOptions,
@@ -106,7 +106,7 @@ pub unsafe extern "C-unwind" fn lookup_table_wrap_init_mt(
     sbp: *mut BlastScoreBlk,
     lookup_wrap_ptr: *mut *mut LookupTableWrap,
     rps_info: *const BlastRPSInfo,
-    error_msg: *mut *mut Blast_Message,
+    mut error_msg: Option<&mut Vec<Blast_Message>>,
     seqsrc: *mut BlastSeqSrc,
     num_threads: u32,
 ) -> i16 {
@@ -114,8 +114,8 @@ pub unsafe extern "C-unwind" fn lookup_table_wrap_init_mt(
     let lookup_wrap: *mut LookupTableWrap;
     let bone_type: EBoneType;
 
-    if !error_msg.is_null() {
-        *error_msg = null_mut();
+    if let Some(error_msg) = error_msg.as_deref_mut() {
+        error_msg.clear();
     }
 
     /* Construct the lookup table. */
@@ -158,7 +158,7 @@ pub unsafe extern "C-unwind" fn lookup_table_wrap_init_mt(
                     error_msg,
                     eBlastSevError,
                     kBlastMessageNoContext,
-                    c"This scoring matrix can't be used with words of 5 letters or more".as_ptr(),
+                    c"This scoring matrix can't be used with words of 5 letters or more",
                 );
             }
         }

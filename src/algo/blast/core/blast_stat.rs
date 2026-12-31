@@ -3093,12 +3093,12 @@ pub unsafe extern "C-unwind" fn blast_karlin_blk_ungapped_calc(
 /// @return 0 if ungapped Karlin-Altschul parameters could be calculated for
 ///        all of the query sequence's contexts; 1 if any of the contexts
 ///        failed (but all others will be populated).
-pub unsafe extern "C-unwind" fn blast_score_blk_kbp_ungapped_calc(
+pub unsafe fn blast_score_blk_kbp_ungapped_calc(
     program: EBlastProgramType,
     sbp: *mut BlastScoreBlk,
     query: *mut u8,
     query_info: *const BlastQueryInfo,
-    blast_message: *mut *mut Blast_Message,
+    mut blast_message: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
     let mut status: i16 = 0;
     let mut context: i32; /* loop variable. */
@@ -3153,7 +3153,7 @@ pub unsafe extern "C-unwind" fn blast_score_blk_kbp_ungapped_calc(
                 blast_karlin_blk_free(*(*sbp).kbp_std.offset(context as isize));
             if blast_query_is_translated(program) == 0 {
                 blast_message_write(
-                    blast_message,
+                    blast_message.as_deref_mut(),
                     eBlastSevWarning,
                     context,
                     kBlastErrMsg_CantCalculateUngappedKAParams,
@@ -3197,7 +3197,7 @@ pub unsafe extern "C-unwind" fn blast_score_blk_kbp_ungapped_calc(
         /* Message for non-translated search issued above. */
         if blast_query_is_translated(program) != 0 {
             blast_message_write(
-                blast_message,
+                blast_message.as_deref_mut(),
                 eBlastSevWarning,
                 kBlastMessageNoContext,
                 kBlastErrMsg_CantCalculateUngappedKAParams,
@@ -3707,7 +3707,7 @@ pub unsafe extern "C-unwind" fn s_adjust_gap_parameters_by_gcd(
 ///    of expect value or bit scores [out]
 /// @param error_return Pointer to error message [out]
 /// @return zero on success, other values if error
-pub unsafe extern "C-unwind" fn s_get_nucl_values_array(
+pub unsafe fn s_get_nucl_values_array(
     mut reward: i32,
     mut penalty: i32,
     array_size: *mut i32,
@@ -3716,7 +3716,7 @@ pub unsafe extern "C-unwind" fn s_get_nucl_values_array(
     gap_open_max: *mut i32,
     gap_extend_max: *mut i32,
     round_down: *mut Boolean,
-    error_return: *mut *mut Blast_Message,
+    error_return: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
     let mut status: i16 = 0;
     let mut k_values: *const array_of_8 = null();
@@ -3910,7 +3910,7 @@ pub unsafe extern "C-unwind" fn s_get_nucl_values_array(
     } else {
         /* Unsupported reward-penalty */
         status = -1;
-        if !error_return.is_null() {
+        if error_return.is_some() {
             let mut buffer: [c_char; 256] = [0; 256];
             snprintf(
                 buffer.as_mut_ptr(),
@@ -3919,7 +3919,7 @@ pub unsafe extern "C-unwind" fn s_get_nucl_values_array(
                 reward,
                 penalty,
             );
-            blast_message_write(error_return, eBlastSevError, kBlastMessageNoContext, buffer.as_mut_ptr());
+            blast_message_write(error_return, eBlastSevError, kBlastMessageNoContext, CStr::from_ptr(buffer.as_ptr()));
         }
     }
     if split != 0 {
@@ -4023,7 +4023,7 @@ pub unsafe extern "C-unwind" fn blast_get_nucleotide_gap_existence_extend_params
         &raw mut gap_existence_max,
         &raw mut gap_extension_max,
         &raw mut round_down,
-        null_mut(),
+        None,
     );
 
     if status != 0 {
@@ -4082,7 +4082,7 @@ pub unsafe extern "C-unwind" fn blast_check_reward_penalty_scores(reward: i32, p
         &raw mut gap_existence_max,
         &raw mut gap_extension_max,
         &raw mut round_down,
-        null_mut(),
+        None,
     );
 
     sfree!(normal);
@@ -4095,9 +4095,9 @@ pub unsafe extern "C-unwind" fn blast_check_reward_penalty_scores(reward: i32, p
 /// @param matrix_name name of the matrix [in]
 /// @param error_return object to be filled in [in|out]
 /// @return zero on success.
-pub unsafe extern "C-unwind" fn blast_karlin_report_allowed_values(
+pub unsafe fn blast_karlin_report_allowed_values(
     matrix_name: *const c_char,
-    error_return: *mut *mut Blast_Message,
+    mut error_return: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
     let mut values: *mut array_of_8 = null_mut();
     let mut found_matrix: Boolean = FALSE;
@@ -4143,7 +4143,7 @@ pub unsafe extern "C-unwind" fn blast_karlin_report_allowed_values(
                     blast_nint((*values.offset(index as isize))[2]),
                 );
             }
-            blast_message_write(error_return, eBlastSevError, kBlastMessageNoContext, buffer.as_mut_ptr());
+            blast_message_write(error_return.as_deref_mut(), eBlastSevError, kBlastMessageNoContext, CStr::from_ptr(buffer.as_ptr()));
             index += 1;
         }
     }
@@ -4157,17 +4157,17 @@ pub unsafe extern "C-unwind" fn blast_karlin_report_allowed_values(
 /// in Methods in Enzy. (vol 266, page 474).
 ///
 /// if kbp is NULL, then a validation is perfomed.
-pub unsafe extern "C-unwind" fn blast_karlin_blk_gapped_calc(
+pub unsafe fn blast_karlin_blk_gapped_calc(
     kbp: *mut Blast_KarlinBlk,
     gap_open: i32,
     gap_extend: i32,
     matrix_name: *const c_char,
-    error_return: *mut *mut Blast_Message,
+    mut error_return: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
     let mut buffer: [c_char; 256] = [0; 256];
     let status: i16 = blast_karlin_blk_gapped_load_from_tables(kbp, gap_open, gap_extend, matrix_name, FALSE);
 
-    if status != 0 && !error_return.is_null() {
+    if status != 0 && error_return.is_some() {
         if status == 1 {
             let mut matrix_info: *mut MatrixInfo;
             let mut vnp: *mut ListNode;
@@ -4182,7 +4182,7 @@ pub unsafe extern "C-unwind" fn blast_karlin_blk_gapped_calc(
                 c"%s is not a supported matrix".as_ptr(),
                 matrix_name,
             );
-            blast_message_write(error_return, eBlastSevError, kBlastMessageNoContext, buffer.as_mut_ptr());
+            blast_message_write(error_return.as_deref_mut(), eBlastSevError, kBlastMessageNoContext, CStr::from_ptr(buffer.as_ptr()));
 
             while !vnp.is_null() {
                 matrix_info = (*vnp).ptr.cast();
@@ -4193,10 +4193,10 @@ pub unsafe extern "C-unwind" fn blast_karlin_blk_gapped_calc(
                     (*matrix_info).name,
                 );
                 blast_message_write(
-                    error_return,
+                    error_return.as_deref_mut(),
                     eBlastSevError,
                     kBlastMessageNoContext,
-                    buffer.as_mut_ptr(),
+                    CStr::from_ptr(buffer.as_ptr()),
                 );
                 vnp = (*vnp).next;
             }
@@ -4211,8 +4211,8 @@ pub unsafe extern "C-unwind" fn blast_karlin_blk_gapped_calc(
                 gap_extend as c_long,
                 matrix_name,
             );
-            blast_message_write(error_return, eBlastSevError, kBlastMessageNoContext, buffer.as_mut_ptr());
-            blast_karlin_report_allowed_values(matrix_name, error_return);
+            blast_message_write(error_return.as_deref_mut(), eBlastSevError, kBlastMessageNoContext, CStr::from_ptr(buffer.as_ptr()));
+            blast_karlin_report_allowed_values(matrix_name, error_return.as_deref_mut());
         }
     }
 
@@ -4294,17 +4294,17 @@ pub unsafe extern "C-unwind" fn blast_karlin_blk_gapped_load_from_tables(
 }
 
 /// Supplies Gumbel parameters for p-value estimation with FSC
-pub unsafe extern "C-unwind" fn blast_gumbel_blk_calc(
+pub unsafe fn blast_gumbel_blk_calc(
     gbp: *mut Blast_GumbelBlk,
     gap_open: i32,
     gap_extend: i32,
     matrix_name: *const c_char,
-    error_return: *mut *mut Blast_Message,
+    mut error_return: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
     let mut buffer: [c_char; 256] = [0; 256];
     let status: i16 = blast_gumbel_blk_load_from_tables(gbp, gap_open, gap_extend, matrix_name);
 
-    if status != 0 && !error_return.is_null() {
+    if status != 0 && error_return.is_some() {
         if status == 1 {
             let mut matrix_info: *mut MatrixInfo;
             let mut vnp: *mut ListNode;
@@ -4319,7 +4319,7 @@ pub unsafe extern "C-unwind" fn blast_gumbel_blk_calc(
                 c"%s is not a supported matrix".as_ptr(),
                 matrix_name,
             );
-            blast_message_write(error_return, eBlastSevError, kBlastMessageNoContext, buffer.as_mut_ptr());
+            blast_message_write(error_return.as_deref_mut(), eBlastSevError, kBlastMessageNoContext, CStr::from_ptr(buffer.as_ptr()));
 
             while !vnp.is_null() {
                 matrix_info = (*vnp).ptr.cast();
@@ -4330,10 +4330,10 @@ pub unsafe extern "C-unwind" fn blast_gumbel_blk_calc(
                     (*matrix_info).name,
                 );
                 blast_message_write(
-                    error_return,
+                    error_return.as_deref_mut(),
                     eBlastSevError,
                     kBlastMessageNoContext,
-                    buffer.as_mut_ptr(),
+                    CStr::from_ptr(buffer.as_ptr()),
                 );
                 vnp = (*vnp).next;
             }
@@ -4348,8 +4348,8 @@ pub unsafe extern "C-unwind" fn blast_gumbel_blk_calc(
                 gap_extend as c_long,
                 matrix_name,
             );
-            blast_message_write(error_return, eBlastSevError, kBlastMessageNoContext, buffer.as_mut_ptr());
-            blast_karlin_report_allowed_values(matrix_name, error_return);
+            blast_message_write(error_return.as_deref_mut(), eBlastSevError, kBlastMessageNoContext, CStr::from_ptr(buffer.as_ptr()));
+            blast_karlin_report_allowed_values(matrix_name, error_return.as_deref_mut());
         }
     }
 
@@ -4579,7 +4579,7 @@ pub const BUF_SZ_2048: i32 = 2048;
 /// @param round_down specifies that the score should be rounded down to nearest even
 ///      score in some cases [in|out]
 /// @param error_return Pointer to error message. [in] [out]
-pub unsafe extern "C-unwind" fn blast_karlin_blk_nucl_gapped_calc(
+pub unsafe fn blast_karlin_blk_nucl_gapped_calc(
     kbp: *mut Blast_KarlinBlk,
     gap_open: i32,
     gap_extend: i32,
@@ -4587,7 +4587,7 @@ pub unsafe extern "C-unwind" fn blast_karlin_blk_nucl_gapped_calc(
     penalty: i32,
     kbp_ungap: *mut Blast_KarlinBlk,
     round_down: *mut Boolean,
-    error_return: *mut *mut Blast_Message,
+    mut error_return: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
     let k_gap_open_index: i32 = 0;
     let k_gap_ext_index: i32 = 1;
@@ -4608,7 +4608,7 @@ pub unsafe extern "C-unwind" fn blast_karlin_blk_nucl_gapped_calc(
         &raw mut gap_open_max,
         &raw mut gap_extend_max,
         round_down,
-        error_return,
+        error_return.as_deref_mut(),
     );
 
     if status != 0 {
@@ -4648,7 +4648,7 @@ pub unsafe extern "C-unwind" fn blast_karlin_blk_nucl_gapped_calc(
             the values from the ungapped Karlin block. */
             if gap_open >= gap_open_max && gap_extend >= gap_extend_max {
                 blast_karlin_blk_copy(kbp, kbp_ungap);
-            } else if !error_return.is_null() {
+            } else if error_return.is_some() {
                 let mut buffer_sz: i32 = 8192;
                 let mut out_sz: i32;
                 let mut buffer: [c_char; 8192] = [0; 8192]; // buffer_sz
@@ -4701,10 +4701,10 @@ pub unsafe extern "C-unwind" fn blast_karlin_blk_nucl_gapped_calc(
                     buffer_sz = 0;
                 }
                 blast_message_write(
-                    error_return,
+                    error_return.as_deref_mut(),
                     eBlastSevError,
                     kBlastMessageNoContext,
-                    buffer.as_mut_ptr(),
+                    CStr::from_ptr(buffer.as_ptr()),
                 );
                 sfree!(normal);
                 sfree!(linear);
@@ -4776,7 +4776,7 @@ pub unsafe extern "C-unwind" fn blast_get_nucl_alpha_beta(
         &raw mut gap_open_max,
         &raw mut gap_extend_max,
         &raw mut round_down,
-        null_mut(),
+        None,
     );
 
     if status != 0 {

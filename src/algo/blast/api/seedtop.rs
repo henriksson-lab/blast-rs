@@ -144,18 +144,18 @@ impl CSeedTop {
         unsafe {
             lookup_table_options_new(m_Program, lookup_options.as_ptr());
             (*lookup_options.get()).phi_pattern = s_strdup(&self.m_Pattern);
-            lookup_table_wrap_init(null_mut(), lookup_options.get(), null(), null_mut(), self.m_ScoreBlk.get(), self.m_Lookup.as_ptr(), null(), null_mut(), null_mut());
+            lookup_table_wrap_init(null_mut(), lookup_options.get(), null(), null_mut(), self.m_ScoreBlk.get(), self.m_Lookup.as_ptr(), null(), None, null_mut());
         }
     }
 
     fn x_make_score_blk(&self) {
         let score_options = CBlastScoringOptions::default();
-        let msg = CBlast_Message::default();
+        let mut msg = vec![];
         // Safety: there is no query, for which PHI-BLAST doesn't look here
         unsafe {
             blast_scoring_options_new(m_Program, score_options.as_ptr());
             let query_info = CBlastQueryInfo::new(blast_query_info_new(m_Program, 1));
-            blast_setup_score_blk_init(null_mut(), query_info.get(), score_options.get(), m_Program, self.m_ScoreBlk.as_ptr(), 1.0, msg.as_ptr(), Some(blast_find_matrix_path));
+            blast_setup_score_blk_init(null_mut(), query_info.get(), score_options.get(), m_Program, self.m_ScoreBlk.as_ptr(), 1.0, &mut msg, Some(blast_find_matrix_path));
         }
     }
 

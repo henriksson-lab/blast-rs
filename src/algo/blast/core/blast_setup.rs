@@ -1,6 +1,6 @@
 //! Port of `include/algo/blast/core/blast_setup.h` and `src/algo/blast/core/blast_setup.c` (NCBI BLAST+ 2.17.0).
 
-use core::ffi::{c_char, c_long};
+use core::ffi::{CStr, c_char, c_long};
 use core::ptr::null_mut;
 use ncbi_toolkit::corelib::ncbiexpt::abort;
 use libc::{snprintf, strcmp, strdup, strlen};
@@ -20,18 +20,18 @@ use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT4_MAX, MAX, MIN, NUL
 use crate::algo::blast::core::pattern::{SPHIPatternSearchBlk, phi_get_pattern_occurrences, sphi_query_info_new};
 
 /// See description in blast_setup.h
-pub unsafe extern "C-unwind" fn blast_score_blk_kbp_gapped_calc(
+pub unsafe fn blast_score_blk_kbp_gapped_calc(
     sbp: *mut BlastScoreBlk,
     scoring_options: *const BlastScoringOptions,
     program: EBlastProgramType,
     query_info: *const BlastQueryInfo,
-    error_return: *mut *mut Blast_Message,
+    mut error_return: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
     let mut index: i32 = 0;
     let mut retval: i16 = 0;
 
     if sbp.is_null() || scoring_options.is_null() {
-        blast_perror_ex(error_return, BLASTERR_INVALIDPARAM as i16, c"blast_setup.c".as_ptr(), 51, -1);
+        blast_perror_ex(error_return.unwrap(), BLASTERR_INVALIDPARAM as i16, Some(c"blast_setup.c"), 51, -1);
         return 1;
     }
 
@@ -49,7 +49,7 @@ pub unsafe extern "C-unwind" fn blast_score_blk_kbp_gapped_calc(
             (*scoring_options).gap_open,
             (*scoring_options).gap_extend,
             (*sbp).name,
-            error_return,
+            error_return.as_deref_mut(),
         );
     }
     if retval != 0 {
@@ -85,7 +85,7 @@ pub unsafe extern "C-unwind" fn blast_score_blk_kbp_gapped_calc(
                     BLAST_PENALTY,
                     *(*sbp).kbp_std.offset(index as isize),
                     &raw mut (*sbp).round_down,
-                    error_return,
+                    error_return.as_deref_mut(),
                 );
             } else {
                 retval = blast_karlin_blk_nucl_gapped_calc(
@@ -96,7 +96,7 @@ pub unsafe extern "C-unwind" fn blast_score_blk_kbp_gapped_calc(
                     (*scoring_options).penalty as i32,
                     *(*sbp).kbp_std.offset(index as isize),
                     &raw mut (*sbp).round_down,
-                    error_return,
+                    error_return.as_deref_mut(),
                 );
             }
         } else {
@@ -105,7 +105,7 @@ pub unsafe extern "C-unwind" fn blast_score_blk_kbp_gapped_calc(
                 (*scoring_options).gap_open,
                 (*scoring_options).gap_extend,
                 (*sbp).name,
-                error_return,
+                error_return.as_deref_mut(),
             );
         }
         if retval != 0 {
@@ -135,10 +135,10 @@ pub unsafe extern "C-unwind" fn blast_score_blk_kbp_gapped_calc(
 /// @param options Scoring options structure [in]
 /// @param blast_message Structure for reporting errors [out]
 /// @param get_path callback function for matrix path [in]
-pub unsafe extern "C-unwind" fn s_phi_score_blk_fill(
+pub unsafe fn s_phi_score_blk_fill(
     sbp: *mut BlastScoreBlk,
     options: *const BlastScoringOptions,
-    blast_message: *mut *mut Blast_Message,
+    blast_message: Option<&mut Vec<Blast_Message>>,
     get_path: GET_MATRIX_PATH,
 ) -> i16 {
     let kbp: *mut Blast_KarlinBlk;
@@ -318,7 +318,7 @@ pub unsafe extern "C-unwind" fn s_phi_score_blk_fill(
         );
     }
     if status != 0 {
-        blast_message_write(blast_message, eBlastSevWarning, kBlastMessageNoContext, buffer.as_mut_ptr());
+        blast_message_write(blast_message, eBlastSevWarning, kBlastMessageNoContext, CStr::from_ptr(buffer.as_ptr()));
     } else {
         /* fill in the rest of kbp_gap_std */
         index = 1;
@@ -414,10 +414,10 @@ pub unsafe extern "C-unwind" fn blast_score_blk_matrix_init(
     status
 }
 
-pub unsafe extern "C-unwind" fn s_jumper_score_blk_fill(
+pub unsafe fn s_jumper_score_blk_fill(
     sbp: *mut BlastScoreBlk,
     query_info: *const BlastQueryInfo,
-    error_return: *mut *mut Blast_Message,
+    error_return: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
     let mut context: i32;
     let kbp: *mut Blast_KarlinBlk;
@@ -490,19 +490,18 @@ pub unsafe extern "C-unwind" fn s_jumper_score_blk_fill(
 /// @param scale_factor Matrix scaling factor for this search [in]
 /// @param blast_message Error message [out]
 /// @param get_path callback function to get matrix path [in]
-pub unsafe extern "C-unwind" fn blast_setup_score_blk_init(
+pub unsafe fn blast_setup_score_blk_init(
     query_blk: *mut BLAST_SequenceBlk,
     query_info: *const BlastQueryInfo,
     scoring_options: *const BlastScoringOptions,
     program_number: EBlastProgramType,
     sbpp: *mut *mut BlastScoreBlk,
     scale_factor: f64,
-    blast_message: *mut *mut Blast_Message,
+    blast_message: &mut Vec<Blast_Message>,
     get_path: GET_MATRIX_PATH,
 ) -> i16 {
     let sbp: *mut BlastScoreBlk;
     let mut status: i16 = 0; /* return value. */
-    debug_assert!(!blast_message.is_null());
 
     if sbpp.is_null() {
         return 1;
@@ -520,7 +519,7 @@ pub unsafe extern "C-unwind" fn blast_setup_score_blk_init(
     }
 
     if sbp.is_null() {
-        blast_perror_ex(blast_message, BLASTERR_MEMORY as i16, c"blast_setup.c".as_ptr(), 486, -1);
+        blast_perror_ex(blast_message, BLASTERR_MEMORY as i16, Some(c"blast_setup.c"), 486, -1);
         return 1;
     }
 
@@ -534,26 +533,26 @@ pub unsafe extern "C-unwind" fn blast_setup_score_blk_init(
 
     status = blast_score_blk_matrix_init(program_number, scoring_options, sbp, get_path);
     if status != 0 {
-        blast_perror_ex(blast_message, status, c"blast_setup.c".as_ptr(), 500, kBlastMessageNoContext);
+        blast_perror_ex(blast_message, status, Some(c"blast_setup.c"), 500, kBlastMessageNoContext);
         return status;
     }
 
     /* Fills in block for gapped blast. */
     if blast_program_is_phi_blast(program_number) != 0 {
-        status = s_phi_score_blk_fill(sbp, scoring_options, blast_message, get_path);
+        status = s_phi_score_blk_fill(sbp, scoring_options, Some(blast_message), get_path);
     } else if blast_program_is_mapping(program_number) != 0 {
         /* Create fake score blocks for each query without computing base
         frequencies. We do not compute e-values for mapping, so the
         KA statistics are not needed, but the data structures are checked
         and used in BLAST engine. */
-        status = s_jumper_score_blk_fill(sbp, query_info, blast_message);
+        status = s_jumper_score_blk_fill(sbp, query_info, Some(blast_message));
     } else {
         status = blast_score_blk_kbp_ungapped_calc(
             program_number,
             sbp,
             (*query_blk).sequence,
             query_info,
-            blast_message,
+            Some(blast_message),
         );
 
         if (*scoring_options).gapped_calculation != 0 {
@@ -562,7 +561,7 @@ pub unsafe extern "C-unwind" fn blast_setup_score_blk_init(
                 scoring_options,
                 program_number,
                 query_info,
-                blast_message,
+                Some(blast_message),
             );
         } else {
             debug_assert!((*sbp).kbp_gap.is_null());
@@ -626,7 +625,7 @@ pub unsafe extern "C-unwind" fn blast_setup_validate(
 /// @param sbpp Contains scoring information. [out]
 /// @param blast_message error or warning [out]
 /// @param get_path callback function to get matrix path [in]
-pub unsafe extern "C-unwind" fn blast_main_set_up(
+pub unsafe fn blast_main_set_up(
     program_number: EBlastProgramType,
     qsup_options: *const QuerySetUpOptions,
     scoring_options: *const BlastScoringOptions,
@@ -636,7 +635,7 @@ pub unsafe extern "C-unwind" fn blast_main_set_up(
     lookup_segments: *mut *mut BlastSeqLoc,
     mask: *mut *mut BlastMaskLoc,
     sbpp: *mut *mut BlastScoreBlk,
-    blast_message: *mut *mut Blast_Message,
+    blast_message: &mut Vec<Blast_Message>,
     get_path: GET_MATRIX_PATH,
 ) -> i16 {
     let mut mask_at_hash: Boolean = FALSE; /* mask only for making lookup table? */
@@ -646,7 +645,6 @@ pub unsafe extern "C-unwind" fn blast_main_set_up(
     let mut filter_options: *mut SBlastFilterOptions = (*qsup_options).filtering_options;
     let mut filter_options_allocated: Boolean = FALSE;
 
-    debug_assert!(!blast_message.is_null());
 
     if !mask.is_null() {
         *mask = null_mut();
@@ -657,7 +655,7 @@ pub unsafe extern "C-unwind" fn blast_main_set_up(
             program_number,
             (*qsup_options).filter_string,
             &raw mut filter_options,
-            blast_message,
+            Some(blast_message),
         );
         if status != 0 {
             filter_options = s_blast_filter_options_free(filter_options);
@@ -733,8 +731,8 @@ pub unsafe extern "C-unwind" fn blast_main_set_up(
 
     status = (blast_setup_validate(query_info, *sbpp) != 0) as i16;
     if status != 0 {
-        if (*blast_message).is_null() {
-            blast_perror_ex(blast_message, status, c"blast_setup.c".as_ptr(), 661, kBlastMessageNoContext);
+        if blast_message.is_empty() {
+            blast_perror_ex(blast_message, status, Some(c"blast_setup.c"), 661, kBlastMessageNoContext);
         }
         return 1;
     }
@@ -748,10 +746,10 @@ pub unsafe extern "C-unwind" fn blast_main_set_up(
 /// @param context_index Identifier for the search space to return [in]
 /// @param blast_message List of messages, to receive possible warnings [in][out]
 /// @return The selected search space
-pub unsafe extern "C-unwind" fn s_get_effective_search_space_for_context(
+pub unsafe fn s_get_effective_search_space_for_context(
     eff_len_options: *const BlastEffectiveLengthsOptions,
     context_index: i32,
-    blast_message: *mut *mut Blast_Message,
+    blast_message: Option<&mut Vec<Blast_Message>>,
 ) -> i64 {
     let mut retval: i64 = 0;
 
@@ -763,7 +761,7 @@ pub unsafe extern "C-unwind" fn s_get_effective_search_space_for_context(
                 blast_message,
                 eBlastSevWarning,
                 context_index,
-                c"One search space is being used for multiple sequences".as_ptr(),
+                c"One search space is being used for multiple sequences",
             );
         }
         retval = *(*eff_len_options).searchsp_eff.add(0);
@@ -785,13 +783,13 @@ pub unsafe extern "C-unwind" fn s_get_effective_search_space_for_context(
 /// @param query_info The query information block, which stores the effective
 ///                   search spaces for all queries [in] [out]
 /// @param blast_message Error message [out]
-pub unsafe extern "C-unwind" fn blast_calc_eff_lengths(
+pub unsafe fn blast_calc_eff_lengths(
     program_number: EBlastProgramType,
     scoring_options: *const BlastScoringOptions,
     eff_len_params: *const BlastEffectiveLengthsParameters,
     sbp: *const BlastScoreBlk,
     query_info: *mut BlastQueryInfo,
-    blast_message: *mut *mut Blast_Message,
+    mut blast_message: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
     let mut alpha: f64 = 0.0;
     let mut beta: f64 = 0.0; /*alpha and beta for new scoring system */
@@ -869,7 +867,7 @@ pub unsafe extern "C-unwind" fn blast_calc_eff_lengths(
 
         /* Effective search space for a given sequence/strand/frame */
         let mut effective_search_space: i64 =
-            s_get_effective_search_space_for_context(eff_len_options, index, blast_message);
+            s_get_effective_search_space_for_context(eff_len_options, index, blast_message.as_deref_mut());
 
         kbp = *kbp_ptr.offset(index as isize);
 
@@ -1077,7 +1075,7 @@ pub unsafe extern "C-unwind" fn blast_gap_align_set_up(
     blast_effective_lengths_parameters_new(eff_len_options, total_length, num_seqs, eff_len_params);
     /* Effective lengths are calculated for all programs except PHI BLAST. */
     status =
-        blast_calc_eff_lengths(program_number, scoring_options, *eff_len_params, sbp, query_info, null_mut());
+        blast_calc_eff_lengths(program_number, scoring_options, *eff_len_params, sbp, query_info, None);
     if status != 0 {
         *eff_len_params = blast_effective_lengths_parameters_free(*eff_len_params);
         return status;
@@ -1163,7 +1161,7 @@ pub unsafe extern "C-unwind" fn blast_one_subject_update_parameters(
     let mut status: i16 = 0;
     (*eff_len_params).real_db_length = subject_length as i64;
     status =
-        blast_calc_eff_lengths(program_number, scoring_options, eff_len_params, sbp, query_info, null_mut());
+        blast_calc_eff_lengths(program_number, scoring_options, eff_len_params, sbp, query_info, None);
     if status != 0 {
         return status;
     }
@@ -1248,13 +1246,13 @@ pub unsafe extern "C-unwind" fn blast_seq_loc_restrict_to_interval(
 ///                   will be saved. [in][out]
 /// @param blast_message will be filled in if pattern not found on query [in][out]
 /// @return Status, 0 on success, -1 on error.
-pub unsafe extern "C-unwind" fn blast_set_phi_pattern_info(
+pub unsafe fn blast_set_phi_pattern_info(
     program: EBlastProgramType,
     pattern_blk: *const SPHIPatternSearchBlk,
     query: *const BLAST_SequenceBlk,
     lookup_segments: *const BlastSeqLoc,
     query_info: *mut BlastQueryInfo,
-    blast_message: *mut *mut Blast_Message,
+    blast_message: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
     let k_is_na: Boolean = (program == eBlastTypePhiBlastn) as Boolean;
     let mut num_patterns: i32 = 0;
@@ -1274,8 +1272,8 @@ pub unsafe extern "C-unwind" fn blast_set_phi_pattern_info(
             c"The pattern %s was not found in the query.".as_ptr(),
             (*pattern_blk).pattern,
         );
-        if !blast_message.is_null() {
-            blast_message_write(blast_message, eBlastSevWarning, kBlastMessageNoContext, buffer.as_mut_ptr());
+        if blast_message.is_some() {
+            blast_message_write(blast_message, eBlastSevWarning, kBlastMessageNoContext, CStr::from_ptr(buffer.as_ptr()));
         }
         return -1;
     } else if num_patterns == INT4_MAX {
@@ -1286,8 +1284,8 @@ pub unsafe extern "C-unwind" fn blast_set_phi_pattern_info(
             c"The pattern (%s) may not cover the entire query.".as_ptr(),
             (*pattern_blk).pattern,
         );
-        if !blast_message.is_null() {
-            blast_message_write(blast_message, eBlastSevWarning, kBlastMessageNoContext, buffer.as_mut_ptr());
+        if blast_message.is_some() {
+            blast_message_write(blast_message, eBlastSevWarning, kBlastMessageNoContext, CStr::from_ptr(buffer.as_ptr()));
         }
         return -1;
     } else if num_patterns < 0 {

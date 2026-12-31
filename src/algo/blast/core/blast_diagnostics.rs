@@ -1,15 +1,12 @@
 //! Port of `include/algo/blast/core/blast_diagnostics.h` and `src/algo/blast/core/blast_diagnostics.c` (NCBI BLAST+ 2.17.0).
 
-use core::ptr::null_mut;
-use libc::{calloc, memcpy};
-use crate::algo::blast::core::blast_def::sfree;
-use ncbi_toolkit::connect::ncbi_core::{MT_LOCK, eMT_Lock, eMT_Unlock, mt_lock_delete, mt_lock_do_internal};
+use std::sync::{Mutex, PoisonError};
 
 // ===== include/algo/blast/core/blast_diagnostics.h =====
 
 /// Structure holding raw cutoff and gap-x-drop values.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct BlastRawCutoffs {
     /// Raw value of the x-dropoff for ungapped
     /// extensions
@@ -29,7 +26,7 @@ pub struct BlastRawCutoffs {
 /// Structure containing hit counts from the ungapped stage of a BLAST
 /// search
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct BlastUngappedStats {
     /// Number of successful lookup table hits
     pub lookup_hits: i64,
@@ -49,7 +46,7 @@ pub struct BlastUngappedStats {
 /// Structure containing hit counts from the gapped stage of a BLAST
 /// search
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct BlastGappedStats {
     /// Number of sequences with top HSP
     /// after ungapped extension passing the
@@ -65,85 +62,15 @@ pub struct BlastGappedStats {
     pub num_seqs_passed: i32,
 }
 
-/// Return statistics from the BLAST search
-#[repr(C)]
-#[derive(Clone, Copy)]
+/// Return statistics from the BLAST search. Several threads share them in a Mutex.
+#[derive(Clone, Default)]
 pub struct BlastDiagnostics {
     /// Ungapped extension counts
-    pub ungapped_stat: *mut BlastUngappedStats,
+    pub ungapped_stat: BlastUngappedStats,
     /// Gapped extension counts
-    pub gapped_stat: *mut BlastGappedStats,
+    pub gapped_stat: BlastGappedStats,
     /// Various raw values for the cutoffs
-    pub cutoffs: *mut BlastRawCutoffs,
-    /// Mutex for updating diagnostics data in a
-    /// multi-threaded search.
-    pub mt_lock: MT_LOCK,
-}
-
-pub unsafe extern "C-unwind" fn blast_diagnostics_free(
-    mut diagnostics: *mut BlastDiagnostics,
-) -> *mut BlastDiagnostics {
-    if !diagnostics.is_null() {
-        sfree!((*diagnostics).ungapped_stat);
-        sfree!((*diagnostics).gapped_stat);
-        sfree!((*diagnostics).cutoffs);
-        if !(*diagnostics).mt_lock.is_null() {
-            (*diagnostics).mt_lock = mt_lock_delete((*diagnostics).mt_lock);
-        }
-        sfree!(diagnostics);
-    }
-    null_mut()
-}
-
-pub unsafe extern "C-unwind" fn blast_diagnostics_copy(
-    diagnostics: *const BlastDiagnostics,
-) -> *mut BlastDiagnostics {
-    let mut retval: *mut BlastDiagnostics = null_mut();
-    if diagnostics.is_null() {
-        return retval;
-    }
-    retval = blast_diagnostics_init();
-    if !(*diagnostics).ungapped_stat.is_null() {
-        memcpy(
-            (*retval).ungapped_stat.cast(),
-            (*diagnostics).ungapped_stat.cast(),
-            size_of::<BlastUngappedStats>(),
-        );
-    } else {
-        sfree!((*diagnostics.cast_mut()).ungapped_stat);
-    }
-    if !(*diagnostics).gapped_stat.is_null() {
-        memcpy(
-            (*retval).gapped_stat.cast(),
-            (*diagnostics).gapped_stat.cast(),
-            size_of::<BlastGappedStats>(),
-        );
-    } else {
-        sfree!((*diagnostics.cast_mut()).gapped_stat);
-    }
-    if !(*diagnostics).cutoffs.is_null() {
-        memcpy((*retval).cutoffs.cast(), (*diagnostics).cutoffs.cast(), size_of::<BlastRawCutoffs>());
-    } else {
-        sfree!((*diagnostics.cast_mut()).cutoffs);
-    }
-    retval
-}
-
-pub unsafe extern "C-unwind" fn blast_diagnostics_init() -> *mut BlastDiagnostics {
-    let diagnostics: *mut BlastDiagnostics = calloc(1, size_of::<BlastDiagnostics>()).cast();
-
-    (*diagnostics).ungapped_stat = calloc(1, size_of::<BlastUngappedStats>()).cast();
-    (*diagnostics).gapped_stat = calloc(1, size_of::<BlastGappedStats>()).cast();
-    (*diagnostics).cutoffs = calloc(1, size_of::<BlastRawCutoffs>()).cast();
-
-    diagnostics
-}
-
-pub unsafe extern "C-unwind" fn blast_diagnostics_init_mt(mt_lock: MT_LOCK) -> *mut BlastDiagnostics {
-    let retval: *mut BlastDiagnostics = blast_diagnostics_init();
-    (*retval).mt_lock = mt_lock;
-
-    retval
+    pub cutoffs: BlastRawCutoffs,
 }
 
 /// Fill data in the ungapped hits diagnostics structure
@@ -170,46 +97,19 @@ pub unsafe extern "C-unwind" fn blast_ungapped_stats_update(
 /// coming from one of the preliminary search threads.
 /// @param diag_global Diagnostics for the entire BLAST search [in] [out]
 /// @param diag_local Diagnostics from one of the preliminary search threads [in]
-pub unsafe extern "C-unwind" fn blast_diagnostics_update(
-    global: *mut BlastDiagnostics,
-    local: *mut BlastDiagnostics,
-) {
-    if local.is_null() {
-        return;
-    }
+pub fn blast_diagnostics_update(global: &Mutex<BlastDiagnostics>, local: &BlastDiagnostics) {
+    let mut global = global.lock().unwrap_or_else(PoisonError::into_inner);
 
-    if !(*global).mt_lock.is_null() {
-        if !(*global).mt_lock.is_null() {
-            mt_lock_do_internal((*global).mt_lock, eMT_Lock);
-        }
-    }
+    global.ungapped_stat.lookup_hits += local.ungapped_stat.lookup_hits;
+    global.ungapped_stat.num_seqs_lookup_hits += local.ungapped_stat.num_seqs_lookup_hits;
+    global.ungapped_stat.init_extends += local.ungapped_stat.init_extends;
+    global.ungapped_stat.good_init_extends += local.ungapped_stat.good_init_extends;
+    global.ungapped_stat.num_seqs_passed += local.ungapped_stat.num_seqs_passed;
 
-    if !(*global).ungapped_stat.is_null() && !(*local).ungapped_stat.is_null() {
-        (*(*global).ungapped_stat).lookup_hits += (*(*local).ungapped_stat).lookup_hits;
-        (*(*global).ungapped_stat).num_seqs_lookup_hits += (*(*local).ungapped_stat).num_seqs_lookup_hits;
-        (*(*global).ungapped_stat).init_extends += (*(*local).ungapped_stat).init_extends;
-        (*(*global).ungapped_stat).good_init_extends += (*(*local).ungapped_stat).good_init_extends;
-        (*(*global).ungapped_stat).num_seqs_passed += (*(*local).ungapped_stat).num_seqs_passed;
-    }
+    global.gapped_stat.seqs_ungapped_passed += local.gapped_stat.seqs_ungapped_passed;
+    global.gapped_stat.extensions += local.gapped_stat.extensions;
+    global.gapped_stat.good_extensions += local.gapped_stat.good_extensions;
+    global.gapped_stat.num_seqs_passed += local.gapped_stat.num_seqs_passed;
 
-    if !(*global).gapped_stat.is_null() && !(*local).gapped_stat.is_null() {
-        (*(*global).gapped_stat).seqs_ungapped_passed += (*(*local).gapped_stat).seqs_ungapped_passed;
-        (*(*global).gapped_stat).extensions += (*(*local).gapped_stat).extensions;
-        (*(*global).gapped_stat).good_extensions += (*(*local).gapped_stat).good_extensions;
-        (*(*global).gapped_stat).num_seqs_passed += (*(*local).gapped_stat).num_seqs_passed;
-    }
-
-    if !(*global).cutoffs.is_null() && !(*local).cutoffs.is_null() {
-        (*(*global).cutoffs).x_drop_ungapped = (*(*local).cutoffs).x_drop_ungapped;
-        (*(*global).cutoffs).x_drop_gap = (*(*local).cutoffs).x_drop_gap;
-        (*(*global).cutoffs).x_drop_gap_final = (*(*local).cutoffs).x_drop_gap_final;
-        (*(*global).cutoffs).ungapped_cutoff = (*(*local).cutoffs).ungapped_cutoff;
-        (*(*global).cutoffs).cutoff_score = (*(*local).cutoffs).cutoff_score;
-    }
-
-    if !(*global).mt_lock.is_null() {
-        if !(*global).mt_lock.is_null() {
-            mt_lock_do_internal((*global).mt_lock, eMT_Unlock);
-        }
-    }
+    global.cutoffs = local.cutoffs;
 }

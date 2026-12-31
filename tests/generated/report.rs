@@ -89,15 +89,6 @@ pub fn report(out: &mut Report) {
     fld!(out, "BlastQueryInfo", "max_length", blast_rs::algo::blast::core::blast_query_info::BlastQueryInfo, max_length);
     fld!(out, "BlastQueryInfo", "min_length", blast_rs::algo::blast::core::blast_query_info::BlastQueryInfo, min_length);
     fld!(out, "BlastQueryInfo", "pattern_info", blast_rs::algo::blast::core::blast_query_info::BlastQueryInfo, pattern_info);
-    rec!(out, "SMessageOrigin", blast_rs::algo::blast::core::blast_message::SMessageOrigin);
-    fld!(out, "SMessageOrigin", "filename", blast_rs::algo::blast::core::blast_message::SMessageOrigin, filename);
-    fld!(out, "SMessageOrigin", "lineno", blast_rs::algo::blast::core::blast_message::SMessageOrigin, lineno);
-    rec!(out, "Blast_Message", blast_rs::algo::blast::core::blast_message::Blast_Message);
-    fld!(out, "Blast_Message", "next", blast_rs::algo::blast::core::blast_message::Blast_Message, next);
-    fld!(out, "Blast_Message", "severity", blast_rs::algo::blast::core::blast_message::Blast_Message, severity);
-    fld!(out, "Blast_Message", "message", blast_rs::algo::blast::core::blast_message::Blast_Message, message);
-    fld!(out, "Blast_Message", "origin", blast_rs::algo::blast::core::blast_message::Blast_Message, origin);
-    fld!(out, "Blast_Message", "context", blast_rs::algo::blast::core::blast_message::Blast_Message, context);
     rec!(out, "LookupTableOptions", blast_rs::algo::blast::core::blast_options::LookupTableOptions);
     fld!(out, "LookupTableOptions", "threshold", blast_rs::algo::blast::core::blast_options::LookupTableOptions, threshold);
     fld!(out, "LookupTableOptions", "lut_type", blast_rs::algo::blast::core::blast_options::LookupTableOptions, lut_type);
@@ -560,11 +551,6 @@ pub fn report(out: &mut Report) {
     fld!(out, "BlastGappedStats", "extensions", blast_rs::algo::blast::core::blast_diagnostics::BlastGappedStats, extensions);
     fld!(out, "BlastGappedStats", "good_extensions", blast_rs::algo::blast::core::blast_diagnostics::BlastGappedStats, good_extensions);
     fld!(out, "BlastGappedStats", "num_seqs_passed", blast_rs::algo::blast::core::blast_diagnostics::BlastGappedStats, num_seqs_passed);
-    rec!(out, "BlastDiagnostics", blast_rs::algo::blast::core::blast_diagnostics::BlastDiagnostics);
-    fld!(out, "BlastDiagnostics", "ungapped_stat", blast_rs::algo::blast::core::blast_diagnostics::BlastDiagnostics, ungapped_stat);
-    fld!(out, "BlastDiagnostics", "gapped_stat", blast_rs::algo::blast::core::blast_diagnostics::BlastDiagnostics, gapped_stat);
-    fld!(out, "BlastDiagnostics", "cutoffs", blast_rs::algo::blast::core::blast_diagnostics::BlastDiagnostics, cutoffs);
-    fld!(out, "BlastDiagnostics", "mt_lock", blast_rs::algo::blast::core::blast_diagnostics::BlastDiagnostics, mt_lock);
     rec!(out, "AaLookupBackboneCell", blast_rs::algo::blast::core::blast_aalookup::AaLookupBackboneCell);
     fld!(out, "AaLookupBackboneCell", "num_used", blast_rs::algo::blast::core::blast_aalookup::AaLookupBackboneCell, num_used);
     fld!(out, "AaLookupBackboneCell", "payload", blast_rs::algo::blast::core::blast_aalookup::AaLookupBackboneCell, payload);

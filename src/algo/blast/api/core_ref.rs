@@ -8,7 +8,6 @@ use crate::algo::blast::core::blast_encoding::BLASTAA_SIZE;
 use crate::algo::blast::core::blast_hits::*;
 use crate::algo::blast::core::blast_options::BlastEffectiveLengthsOptions;
 use crate::algo::blast::core::blast_query_info::{BlastContextInfo, BlastQueryInfo};
-use crate::algo::blast::core::blast_message::Blast_Message;
 use crate::algo::blast::core::blast_stat::{Blast_GumbelBlk, Blast_KarlinBlk, BlastScoreBlk, s_psi_blast_score_matrix_new};
 use crate::algo::blast::core::pattern::sphi_query_info_copy;
 use crate::algo::blast::core::gapinfo::{EGapAlignOpType, GapEditScript};
@@ -166,17 +165,6 @@ impl CCoreMut<'_, BlastHSP> {
 
     pub fn set_subject_frame(&mut self, frame: i16) {
         self.0.subject.frame = frame;
-    }
-}
-
-impl<'a> CCoreRef<'a, Blast_Message> {
-    /// This message and those after it
-    pub fn messages(self) -> impl Iterator<Item = CCoreRef<'a, Blast_Message>> {
-        core::iter::successors(Some(self), |m| m.x_ref(m.next))
-    }
-
-    pub fn text(self) -> &'a [u8] {
-        self.x_c_str(self.message)
     }
 }
 

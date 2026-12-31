@@ -78,7 +78,7 @@ impl CBlastTracebackSearch {
         // occurrences of the pattern
         let mut m_DBscanInfo = None;
         if blast_program_is_phi_blast(opts.get_program_type()) != 0 {
-            let ungapped_stat = internal_data.borrow().m_Diagnostics.as_ref().and_then(|d| d.ungapped_stat());
+            let ungapped_stat = internal_data.borrow().m_Diagnostics.as_ref().map(|d| s_ungapped_stat(d));
             m_DBscanInfo = ungapped_stat.map(|s| SDatabaseScanData { m_NumPatOccurInDB: s.lookup_hits as i32 });
         }
         let m_OptsMemento = opts.create_snapshot();
@@ -151,7 +151,7 @@ impl CBlastTracebackSearch {
         internal_data.m_ScoreBlk = Some(Arc::new(sbp));
 
         // 6. Create diagnostics
-        internal_data.m_Diagnostics = Some(Arc::new(CSetupFactory::create_diagnostics_structure()));
+        internal_data.m_Diagnostics = Some(Arc::default());
 
         // 7. Attach HSP stream
         internal_data.m_HspStream = Some(hsps);

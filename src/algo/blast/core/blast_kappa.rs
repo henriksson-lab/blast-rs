@@ -1384,7 +1384,7 @@ pub unsafe fn s_do_seg_sequence_data(
         program_name,
         BLASTP_MASK_INSTRUCTIONS.as_ptr(),
         &raw mut filter_options,
-        null_mut(),
+        None,
     ) as i32;
     if status == 0 {
         status = blast_set_up_filter(
@@ -1394,7 +1394,7 @@ pub unsafe fn s_do_seg_sequence_data(
             0,
             filter_options,
             &raw mut mask_seqloc,
-            null_mut(),
+            None,
         ) as i32;
         filter_options = s_blast_filter_options_free(filter_options);
     }

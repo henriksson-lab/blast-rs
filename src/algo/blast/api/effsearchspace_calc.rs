@@ -87,7 +87,7 @@ impl CEffectiveSearchSpaceCalculator {
         // Safety: the options, the statistics and the query data are complete
         let status = unsafe {
             blast_effective_lengths_parameters_new(opts_memento.m_EffLenOpts, db_num_bases, db_num_seqs, eff_len_params.as_ptr());
-            blast_calc_eff_lengths(m_Program, opts_memento.m_ScoringOpts, eff_len_params.get(), sbp.get_pointer(), m_QueryInfo, null_mut())
+            blast_calc_eff_lengths(m_Program, opts_memento.m_ScoringOpts, eff_len_params.get(), sbp.get_pointer(), m_QueryInfo, None)
         };
         if status != 0 {
             NCBI_THROW!(CBlastException, eCoreBlastError, "BLAST_CalcEffLengths failed");

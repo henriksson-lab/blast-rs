@@ -1,6 +1,6 @@
 //! Port of `include/algo/blast/core/blast_options.h` and `src/algo/blast/core/blast_options.c` (NCBI BLAST+ 2.17.0).
 
-use core::ffi::c_char;
+use core::ffi::{CStr, c_char};
 use core::ptr::{null, null_mut};
 use libc::{calloc, free, malloc, realloc, snprintf, strcasecmp, strcmp, strdup, strlen, toupper};
 use crate::algo::blast::composition_adjustment::composition_constants::{eCompositionBasedStats, eNoCompositionBasedStats};
@@ -1150,10 +1150,10 @@ pub unsafe extern "C-unwind" fn s_blast_filter_options_mask_at_hash(
 /// @param filter_options options to add to [in]
 /// @param blast_message error or warning (optional) [out]
 /// @return zero on success
-pub unsafe extern "C-unwind" fn s_blast_filter_options_validate(
+pub unsafe fn s_blast_filter_options_validate(
     program_number: EBlastProgramType,
     filter_options: *const SBlastFilterOptions,
-    blast_message: *mut *mut Blast_Message,
+    blast_message: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
     let status: i16 = 0;
 
@@ -1162,19 +1162,19 @@ pub unsafe extern "C-unwind" fn s_blast_filter_options_validate(
             blast_message,
             eBlastSevWarning,
             kBlastMessageNoContext,
-            c"SBlastFilterOptionsValidate: NULL filter_options".as_ptr(),
+            c"SBlastFilterOptionsValidate: NULL filter_options",
         );
         return BLASTERR_INVALIDPARAM as i16;
     }
 
     if !(*filter_options).repeat_filter_options.is_null() {
         if program_number != eBlastTypeBlastn && program_number != eBlastTypeMapping {
-            if !blast_message.is_null() {
+            if blast_message.is_some() {
                 blast_message_write(
                     blast_message,
                     eBlastSevError,
                     kBlastMessageNoContext,
-                    c"SBlastFilterOptionsValidate: Repeat filtering only supported with blastn".as_ptr(),
+                    c"SBlastFilterOptionsValidate: Repeat filtering only supported with blastn",
                 );
             }
             return BLASTERR_OPTION_PROGRAM_INVALID as i16;
@@ -1182,13 +1182,12 @@ pub unsafe extern "C-unwind" fn s_blast_filter_options_validate(
         if (*(*filter_options).repeat_filter_options).database.is_null()
             || strlen((*(*filter_options).repeat_filter_options).database) == 0
         {
-            if !blast_message.is_null() {
+            if blast_message.is_some() {
                 blast_message_write(
                     blast_message,
                     eBlastSevError,
                     kBlastMessageNoContext,
-                    c"SBlastFilterOptionsValidate: No repeat database specified for repeat filtering"
-                        .as_ptr(),
+                    c"SBlastFilterOptionsValidate: No repeat database specified for repeat filtering",
                 );
             }
             return BLASTERR_INVALIDPARAM as i16;
@@ -1197,12 +1196,12 @@ pub unsafe extern "C-unwind" fn s_blast_filter_options_validate(
 
     if !(*filter_options).dust_options.is_null() {
         if program_number != eBlastTypeBlastn && program_number != eBlastTypeMapping {
-            if !blast_message.is_null() {
+            if blast_message.is_some() {
                 blast_message_write(
                     blast_message,
                     eBlastSevError,
                     kBlastMessageNoContext,
-                    c"SBlastFilterOptionsValidate: Dust filtering only supported with blastn".as_ptr(),
+                    c"SBlastFilterOptionsValidate: Dust filtering only supported with blastn",
                 );
             }
             return BLASTERR_OPTION_PROGRAM_INVALID as i16;
@@ -1211,12 +1210,12 @@ pub unsafe extern "C-unwind" fn s_blast_filter_options_validate(
 
     if !(*filter_options).seg_options.is_null() {
         if program_number == eBlastTypeBlastn && program_number != eBlastTypeMapping {
-            if !blast_message.is_null() {
+            if blast_message.is_some() {
                 blast_message_write(
                     blast_message,
                     eBlastSevError,
                     kBlastMessageNoContext,
-                    c"SBlastFilterOptionsValidate: SEG filtering is not supported with blastn".as_ptr(),
+                    c"SBlastFilterOptionsValidate: SEG filtering is not supported with blastn",
                 );
             }
             return BLASTERR_OPTION_PROGRAM_INVALID as i16;
@@ -1297,7 +1296,7 @@ pub unsafe extern "C-unwind" fn blast_fill_query_set_up_options(
             program,
             filter_string,
             &raw mut (*options).filtering_options,
-            null_mut(),
+            None,
         );
     }
     status
@@ -1349,10 +1348,10 @@ pub unsafe extern "C-unwind" fn blast_initial_word_options_new(
 /// @param options Initial word options [in]
 /// @param blast_msg Describes any validation problems found [out]
 /// @return Validation status
-pub unsafe extern "C-unwind" fn blast_initial_word_options_validate(
+pub unsafe fn blast_initial_word_options_validate(
     program_number: EBlastProgramType,
     options: *const BlastInitialWordOptions,
-    blast_msg: *mut *mut Blast_Message,
+    blast_msg: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
     debug_assert!(!options.is_null());
 
@@ -1367,7 +1366,7 @@ pub unsafe extern "C-unwind" fn blast_initial_word_options_validate(
             blast_msg,
             eBlastSevError,
             kBlastMessageNoContext,
-            c"x_dropoff must be greater than zero".as_ptr(),
+            c"x_dropoff must be greater than zero",
         );
         return BLASTERR_OPTION_VALUE_INVALID as i16;
     }
@@ -1377,7 +1376,7 @@ pub unsafe extern "C-unwind" fn blast_initial_word_options_validate(
             blast_msg,
             eBlastSevError,
             kBlastMessageNoContext,
-            c"off_diagonal_range is only useful in 2-hit algorithm".as_ptr(),
+            c"off_diagonal_range is only useful in 2-hit algorithm",
         );
         return BLASTERR_OPTION_VALUE_INVALID as i16;
     }
@@ -1522,10 +1521,10 @@ pub unsafe extern "C-unwind" fn blast_fill_extension_options(
 /// @param program_number Type of BLAST program [in]
 /// @param options Options to be validated [in]
 /// @param blast_msg Describes any validation problems found [out]
-pub unsafe extern "C-unwind" fn blast_extension_options_validate(
+pub unsafe fn blast_extension_options_validate(
     program_number: EBlastProgramType,
     options: *const BlastExtensionOptions,
-    blast_msg: *mut *mut Blast_Message,
+    blast_msg: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
     if options.is_null() {
         return BLASTERR_INVALIDPARAM as i16;
@@ -1539,7 +1538,7 @@ pub unsafe extern "C-unwind" fn blast_extension_options_validate(
             blast_msg,
             eBlastSevWarning,
             kBlastMessageNoContext,
-            c"Greedy extension only supported for BLASTN".as_ptr(),
+            c"Greedy extension only supported for BLASTN",
         );
         return BLASTERR_OPTION_PROGRAM_INVALID as i16;
     }
@@ -1553,7 +1552,7 @@ pub unsafe extern "C-unwind" fn blast_extension_options_validate(
             blast_msg,
             eBlastSevWarning,
             kBlastMessageNoContext,
-            c"Score-only and traceback Smith-Waterman must both be specified".as_ptr(),
+            c"Score-only and traceback Smith-Waterman must both be specified",
         );
         return BLASTERR_OPTION_VALUE_INVALID as i16;
     }
@@ -1682,10 +1681,10 @@ pub unsafe extern "C-unwind" fn blast_fill_scoring_options(
 /// @param program_number Type of BLAST program [in]
 /// @param options Options to be validated [in]
 /// @param blast_msg Describes any validation problems found [out]
-pub unsafe extern "C-unwind" fn blast_scoring_options_validate(
+pub unsafe fn blast_scoring_options_validate(
     program_number: EBlastProgramType,
     options: *const BlastScoringOptions,
-    blast_msg: *mut *mut Blast_Message,
+    blast_msg: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
     if options.is_null() {
         return BLASTERR_INVALIDPARAM as i16;
@@ -1696,7 +1695,7 @@ pub unsafe extern "C-unwind" fn blast_scoring_options_validate(
             blast_msg,
             eBlastSevError,
             kBlastMessageNoContext,
-            c"Gapped search is not allowed for tblastx".as_ptr(),
+            c"Gapped search is not allowed for tblastx",
         );
         return BLASTERR_OPTION_PROGRAM_INVALID as i16;
     }
@@ -1711,7 +1710,7 @@ pub unsafe extern "C-unwind" fn blast_scoring_options_validate(
                     blast_msg,
                     eBlastSevWarning,
                     kBlastMessageNoContext,
-                    c"BLASTN penalty must be negative".as_ptr(),
+                    c"BLASTN penalty must be negative",
                 );
                 return BLASTERR_OPTION_VALUE_INVALID as i16;
             }
@@ -1726,7 +1725,7 @@ pub unsafe extern "C-unwind" fn blast_scoring_options_validate(
                     blast_msg,
                     eBlastSevWarning,
                     kBlastMessageNoContext,
-                    c"BLASTN reward/penalty combination not supported for gapped search".as_ptr(),
+                    c"BLASTN reward/penalty combination not supported for gapped search",
                 );
                 return BLASTERR_OPTION_VALUE_INVALID as i16;
             }
@@ -1737,7 +1736,7 @@ pub unsafe extern "C-unwind" fn blast_scoring_options_validate(
                 blast_msg,
                 eBlastSevWarning,
                 kBlastMessageNoContext,
-                c"BLASTN gap extension penalty cannot be 0".as_ptr(),
+                c"BLASTN gap extension penalty cannot be 0",
             );
             return BLASTERR_OPTION_VALUE_INVALID as i16;
         }
@@ -1759,7 +1758,7 @@ pub unsafe extern "C-unwind" fn blast_scoring_options_validate(
 
                     buffer = blast_print_matrix_message((*options).matrix, std_matrix_only);
 
-                    blast_message_write(blast_msg, eBlastSevError, kBlastMessageNoContext, buffer);
+                    blast_message_write(blast_msg, eBlastSevError, kBlastMessageNoContext, CStr::from_ptr(buffer));
                     sfree!(buffer);
                     return BLASTERR_OPTION_VALUE_INVALID as i16;
                 } else if status == 2 {
@@ -1770,7 +1769,7 @@ pub unsafe extern "C-unwind" fn blast_scoring_options_validate(
                         (*options).gap_open,
                         (*options).gap_extend,
                     );
-                    blast_message_write(blast_msg, eBlastSevError, kBlastMessageNoContext, buffer);
+                    blast_message_write(blast_msg, eBlastSevError, kBlastMessageNoContext, CStr::from_ptr(buffer));
                     sfree!(buffer);
                     return BLASTERR_OPTION_VALUE_INVALID as i16;
                 }
@@ -1784,7 +1783,7 @@ pub unsafe extern "C-unwind" fn blast_scoring_options_validate(
             blast_msg,
             eBlastSevWarning,
             kBlastMessageNoContext,
-            c"Out-of-frame only permitted for blastx and tblastn".as_ptr(),
+            c"Out-of-frame only permitted for blastx and tblastn",
         );
         return BLASTERR_OPTION_PROGRAM_INVALID as i16;
     }
@@ -2184,11 +2183,11 @@ pub unsafe extern "C-unwind" fn blast_get_suggested_window_size(
 /// @param template_type Discontiguous template type [in]
 /// @param blast_msg Used for storing error messages [in][out]
 /// @return TRUE if options combination valid.
-pub unsafe extern "C-unwind" fn s_disc_word_options_validate(
+pub unsafe fn s_disc_word_options_validate(
     word_size: i32,
     template_length: u8,
     template_type: u8,
-    blast_msg: *mut *mut Blast_Message,
+    blast_msg: Option<&mut Vec<Blast_Message>>,
 ) -> Boolean {
     if template_length == 0 {
         return TRUE;
@@ -2199,7 +2198,7 @@ pub unsafe extern "C-unwind" fn s_disc_word_options_validate(
             blast_msg,
             eBlastSevError,
             kBlastMessageNoContext,
-            c"Invalid discontiguous template parameters: word size must be either 11 or 12".as_ptr(),
+            c"Invalid discontiguous template parameters: word size must be either 11 or 12",
         );
         return FALSE;
     }
@@ -2209,7 +2208,7 @@ pub unsafe extern "C-unwind" fn s_disc_word_options_validate(
             blast_msg,
             eBlastSevError,
             kBlastMessageNoContext,
-            c"Invalid discontiguous template parameters: template length must be 16, 18, or 21".as_ptr(),
+            c"Invalid discontiguous template parameters: template length must be 16, 18, or 21",
         );
         return FALSE;
     }
@@ -2221,7 +2220,7 @@ pub unsafe extern "C-unwind" fn s_disc_word_options_validate(
             blast_msg,
             eBlastSevError,
             kBlastMessageNoContext,
-            c"Invalid discontiguous template parameters: template type must be 0, 1, or 2".as_ptr(),
+            c"Invalid discontiguous template parameters: template type must be 0, 1, or 2",
         );
         return FALSE;
     }
@@ -2233,10 +2232,10 @@ pub unsafe extern "C-unwind" fn s_disc_word_options_validate(
 /// @param program_number BLAST program [in]
 /// @param options The options that have are being returned [in]
 /// @param blast_msg Describes any validation problems found [out]
-pub unsafe extern "C-unwind" fn lookup_table_options_validate(
+pub unsafe fn lookup_table_options_validate(
     program_number: EBlastProgramType,
     options: *const LookupTableOptions,
-    blast_msg: *mut *mut Blast_Message,
+    mut blast_msg: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
     let k_phi_blast: Boolean = blast_program_is_phi_blast(program_number);
 
@@ -2249,7 +2248,7 @@ pub unsafe extern "C-unwind" fn lookup_table_options_validate(
             blast_msg,
             eBlastSevError,
             kBlastMessageNoContext,
-            c"PHI pattern can be specified only for blastp and blastn".as_ptr(),
+            c"PHI pattern can be specified only for blastp and blastn",
         );
         return BLASTERR_OPTION_PROGRAM_INVALID as i16;
     }
@@ -2268,7 +2267,7 @@ pub unsafe extern "C-unwind" fn lookup_table_options_validate(
             blast_msg,
             eBlastSevError,
             kBlastMessageNoContext,
-            c"Non-zero threshold required".as_ptr(),
+            c"Non-zero threshold required",
         );
         return BLASTERR_OPTION_VALUE_INVALID as i16;
     }
@@ -2279,7 +2278,7 @@ pub unsafe extern "C-unwind" fn lookup_table_options_validate(
                 blast_msg,
                 eBlastSevError,
                 kBlastMessageNoContext,
-                c"Word-size must be greater than zero".as_ptr(),
+                c"Word-size must be greater than zero",
             );
             return BLASTERR_OPTION_VALUE_INVALID as i16;
         }
@@ -2292,7 +2291,7 @@ pub unsafe extern "C-unwind" fn lookup_table_options_validate(
             blast_msg,
             eBlastSevError,
             kBlastMessageNoContext,
-            c"Word-size must be 4 or greater for nucleotide comparison".as_ptr(),
+            c"Word-size must be 4 or greater for nucleotide comparison",
         );
         return BLASTERR_OPTION_VALUE_INVALID as i16;
     } else if program_number == eBlastTypeBlastn && (*options).word_size > DBSEQ_CHUNK_OVERLAP {
@@ -2304,7 +2303,7 @@ pub unsafe extern "C-unwind" fn lookup_table_options_validate(
             DBSEQ_CHUNK_OVERLAP,
         );
         debug_assert!((bytes_written as usize) < size_of_val(&buffer) / size_of::<c_char>());
-        blast_message_write(blast_msg, eBlastSevError, kBlastMessageNoContext, buffer.as_mut_ptr());
+        blast_message_write(blast_msg, eBlastSevError, kBlastMessageNoContext, CStr::from_ptr(buffer.as_ptr()));
         return BLASTERR_OPTION_VALUE_INVALID as i16;
     } else if program_number != eBlastTypeBlastn
         && program_number != eBlastTypeMapping
@@ -2319,7 +2318,7 @@ pub unsafe extern "C-unwind" fn lookup_table_options_validate(
                     blast_msg,
                     eBlastSevError,
                     kBlastMessageNoContext,
-                    c"Word-size must be less than 8 for a tblastn, blastp or blastx search".as_ptr(),
+                    c"Word-size must be less than 8 for a tblastn, blastp or blastx search",
                 );
                 return BLASTERR_OPTION_VALUE_INVALID as i16;
             }
@@ -2328,7 +2327,7 @@ pub unsafe extern "C-unwind" fn lookup_table_options_validate(
                 blast_msg,
                 eBlastSevError,
                 kBlastMessageNoContext,
-                c"Word-size must be less than 5 for psiblast".as_ptr(),
+                c"Word-size must be less than 5 for psiblast",
             );
             return BLASTERR_OPTION_VALUE_INVALID as i16;
         } else {
@@ -2336,7 +2335,7 @@ pub unsafe extern "C-unwind" fn lookup_table_options_validate(
                 blast_msg,
                 eBlastSevError,
                 kBlastMessageNoContext,
-                c"Word-size must be less than 6 for protein comparison".as_ptr(),
+                c"Word-size must be less than 6 for protein comparison",
             );
             return BLASTERR_OPTION_VALUE_INVALID as i16;
         }
@@ -2350,7 +2349,7 @@ pub unsafe extern "C-unwind" fn lookup_table_options_validate(
             blast_msg,
             eBlastSevError,
             kBlastMessageNoContext,
-            c"Megablast lookup table only supported with blastn".as_ptr(),
+            c"Megablast lookup table only supported with blastn",
         );
         return BLASTERR_OPTION_PROGRAM_INVALID as i16;
     }
@@ -2364,8 +2363,7 @@ pub unsafe extern "C-unwind" fn lookup_table_options_validate(
                 blast_msg,
                 eBlastSevError,
                 kBlastMessageNoContext,
-                c"Blastp, Blastx or Tblastn with word size > 5 requires a compressed alphabet lookup table"
-                    .as_ptr(),
+                c"Blastp, Blastx or Tblastn with word size > 5 requires a compressed alphabet lookup table",
             );
             return BLASTERR_OPTION_VALUE_INVALID as i16;
         } else if (*options).lut_type == eCompressedAaLookupTable
@@ -2377,7 +2375,7 @@ pub unsafe extern "C-unwind" fn lookup_table_options_validate(
                 blast_msg,
                 eBlastSevError,
                 kBlastMessageNoContext,
-                c"Compressed alphabet lookup table requires word size 5, 6 or 7".as_ptr(),
+                c"Compressed alphabet lookup table requires word size 5, 6 or 7",
             );
             return BLASTERR_OPTION_VALUE_INVALID as i16;
         }
@@ -2392,7 +2390,7 @@ pub unsafe extern "C-unwind" fn lookup_table_options_validate(
             (*options).word_size,
             (*options).mb_template_length as u8,
             (*options).mb_template_type as u8,
-            blast_msg,
+            blast_msg.as_deref_mut(),
         ) == 0
         {
             return BLASTERR_OPTION_VALUE_INVALID as i16;
@@ -2401,7 +2399,7 @@ pub unsafe extern "C-unwind" fn lookup_table_options_validate(
                 blast_msg,
                 eBlastSevError,
                 kBlastMessageNoContext,
-                c"Invalid lookup table type for discontiguous Mega BLAST".as_ptr(),
+                c"Invalid lookup table type for discontiguous Mega BLAST",
             );
             return BLASTERR_OPTION_VALUE_INVALID as i16;
         }
@@ -2412,7 +2410,7 @@ pub unsafe extern "C-unwind" fn lookup_table_options_validate(
             blast_msg,
             eBlastSevError,
             kBlastMessageNoContext,
-            c"The limit_lookup option can only be used for nucleotide searches".as_ptr(),
+            c"The limit_lookup option can only be used for nucleotide searches",
         );
         return BLASTERR_OPTION_VALUE_INVALID as i16;
     }
@@ -2422,7 +2420,7 @@ pub unsafe extern "C-unwind" fn lookup_table_options_validate(
             blast_msg,
             eBlastSevError,
             kBlastMessageNoContext,
-            c"The limit_lookup option can only be used with word size >= 16".as_ptr(),
+            c"The limit_lookup option can only be used with word size >= 16",
         );
         return BLASTERR_OPTION_VALUE_INVALID as i16;
     }
@@ -2529,10 +2527,10 @@ pub unsafe extern "C-unwind" fn blast_fill_hit_saving_options(
 /// @param program_number BLAST program [in]
 /// @param options The options that have are being returned [in]
 /// @param blast_msg Describes any validation problems found [out]
-pub unsafe extern "C-unwind" fn blast_hit_saving_options_validate(
+pub unsafe fn blast_hit_saving_options_validate(
     program_number: EBlastProgramType,
     options: *const BlastHitSavingOptions,
-    blast_msg: *mut *mut Blast_Message,
+    blast_msg: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
     if options.is_null() {
         return BLASTERR_INVALIDPARAM as i16;
@@ -2543,7 +2541,7 @@ pub unsafe extern "C-unwind" fn blast_hit_saving_options_validate(
             blast_msg,
             eBlastSevError,
             kBlastMessageNoContext,
-            c"No hits are being saved".as_ptr(),
+            c"No hits are being saved",
         );
         return BLASTERR_OPTION_VALUE_INVALID as i16;
     }
@@ -2553,7 +2551,7 @@ pub unsafe extern "C-unwind" fn blast_hit_saving_options_validate(
             blast_msg,
             eBlastSevError,
             kBlastMessageNoContext,
-            c"expect value or cutoff score must be greater than zero".as_ptr(),
+            c"expect value or cutoff score must be greater than zero",
         );
         return BLASTERR_OPTION_VALUE_INVALID as i16;
     }
@@ -2568,7 +2566,7 @@ pub unsafe extern "C-unwind" fn blast_hit_saving_options_validate(
             blast_msg,
             eBlastSevError,
             kBlastMessageNoContext,
-            c"Uneven gap linking of HSPs is allowed for blastx, tblastn, and psitblastn only".as_ptr(),
+            c"Uneven gap linking of HSPs is allowed for blastx, tblastn, and psitblastn only",
         );
         return BLASTERR_OPTION_PROGRAM_INVALID as i16;
     }
@@ -2578,7 +2576,7 @@ pub unsafe extern "C-unwind" fn blast_hit_saving_options_validate(
             blast_msg,
             eBlastSevError,
             kBlastMessageNoContext,
-            c"culling limit must be greater than or equal to zero".as_ptr(),
+            c"culling limit must be greater than or equal to zero",
         );
         return BLASTERR_OPTION_VALUE_INVALID as i16;
     }
@@ -2589,7 +2587,7 @@ pub unsafe extern "C-unwind" fn blast_hit_saving_options_validate(
                 blast_msg,
                 eBlastSevError,
                 kBlastMessageNoContext,
-                c"HSP Filtering options invalid".as_ptr(),
+                c"HSP Filtering options invalid",
             );
             return BLASTERR_OPTION_VALUE_INVALID as i16;
         }
@@ -2630,9 +2628,9 @@ pub unsafe extern "C-unwind" fn psi_blast_options_new(psi_options: *mut *mut PSI
 /// @param psi_options structure to validate [in]
 /// @param blast_msg Describes any validation problems found [out]
 /// @return 0 on success 1 on failure
-pub unsafe extern "C-unwind" fn psi_blast_options_validate(
+pub unsafe fn psi_blast_options_validate(
     psi_options: *const PSIBlastOptions,
-    blast_msg: *mut *mut Blast_Message,
+    blast_msg: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
     let mut retval: i16 = 1; /* assume failure */
 
@@ -2645,7 +2643,7 @@ pub unsafe extern "C-unwind" fn psi_blast_options_validate(
             blast_msg,
             eBlastSevError,
             kBlastMessageNoContext,
-            c"Pseudo count must be greater than or equal to 0".as_ptr(),
+            c"Pseudo count must be greater than or equal to 0",
         );
         return retval;
     }
@@ -2655,7 +2653,7 @@ pub unsafe extern "C-unwind" fn psi_blast_options_validate(
             blast_msg,
             eBlastSevError,
             kBlastMessageNoContext,
-            c"Inclusion threshold must be greater than 0".as_ptr(),
+            c"Inclusion threshold must be greater than 0",
         );
         return retval;
     }
@@ -2785,11 +2783,11 @@ pub unsafe extern "C-unwind" fn blast_init_default_options(
 /// @param score_options the scoring options [in]
 /// @param blast_msg returns a message on errors. [in|out]
 /// @return zero on success, an error code otherwise.
-pub unsafe extern "C-unwind" fn s_blast_extension_scoring_options_validate(
+pub unsafe fn s_blast_extension_scoring_options_validate(
     program_number: EBlastProgramType,
     ext_options: *const BlastExtensionOptions,
     score_options: *const BlastScoringOptions,
-    blast_msg: *mut *mut Blast_Message,
+    blast_msg: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
     if ext_options.is_null() || score_options.is_null() {
         return BLASTERR_INVALIDPARAM as i16;
@@ -2804,7 +2802,7 @@ pub unsafe extern "C-unwind" fn s_blast_extension_scoring_options_validate(
                     blast_msg,
                     eBlastSevWarning,
                     kBlastMessageNoContext,
-                    c"Greedy extension must be used if gap existence and extension options are zero".as_ptr(),
+                    c"Greedy extension must be used if gap existence and extension options are zero",
                 );
                 return BLASTERR_OPTION_VALUE_INVALID as i16;
             }
@@ -2817,7 +2815,7 @@ pub unsafe extern "C-unwind" fn s_blast_extension_scoring_options_validate(
                 blast_msg,
                 eBlastSevWarning,
                 kBlastMessageNoContext,
-                c"Jumper extension must be used for mapping".as_ptr(),
+                c"Jumper extension must be used for mapping",
             );
 
             return BLASTERR_OPTION_VALUE_INVALID as i16;
@@ -2837,7 +2835,7 @@ pub unsafe extern "C-unwind" fn s_blast_extension_scoring_options_validate(
                 blast_msg,
                 eBlastSevWarning,
                 kBlastMessageNoContext,
-                c"Compositional adjustments are only supported with blastp, blastx, or tblastn".as_ptr(),
+                c"Compositional adjustments are only supported with blastp, blastx, or tblastn",
             );
             return BLASTERR_OPTION_VALUE_INVALID as i16;
         }
@@ -2846,7 +2844,7 @@ pub unsafe extern "C-unwind" fn s_blast_extension_scoring_options_validate(
                 blast_msg,
                 eBlastSevWarning,
                 kBlastMessageNoContext,
-                c"Compositional adjustments are only supported for gapped searches".as_ptr(),
+                c"Compositional adjustments are only supported for gapped searches",
             );
             return BLASTERR_OPTION_VALUE_INVALID as i16;
         }
@@ -2856,39 +2854,39 @@ pub unsafe extern "C-unwind" fn s_blast_extension_scoring_options_validate(
 }
 
 /// Validate all options
-pub unsafe extern "C-unwind" fn blast_validate_options(
+pub unsafe fn blast_validate_options(
     program_number: EBlastProgramType,
     ext_options: *const BlastExtensionOptions,
     score_options: *const BlastScoringOptions,
     lookup_options: *const LookupTableOptions,
     word_options: *const BlastInitialWordOptions,
     hit_options: *const BlastHitSavingOptions,
-    blast_msg: *mut *mut Blast_Message,
+    mut blast_msg: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
     let mut status: i16 = 0;
 
-    status = blast_extension_options_validate(program_number, ext_options, blast_msg);
+    status = blast_extension_options_validate(program_number, ext_options, blast_msg.as_deref_mut());
     if status != 0 {
         return status;
     }
-    status = blast_scoring_options_validate(program_number, score_options, blast_msg);
+    status = blast_scoring_options_validate(program_number, score_options, blast_msg.as_deref_mut());
     if status != 0 {
         return status;
     }
-    status = lookup_table_options_validate(program_number, lookup_options, blast_msg);
+    status = lookup_table_options_validate(program_number, lookup_options, blast_msg.as_deref_mut());
     if status != 0 {
         return status;
     }
-    status = blast_initial_word_options_validate(program_number, word_options, blast_msg);
+    status = blast_initial_word_options_validate(program_number, word_options, blast_msg.as_deref_mut());
     if status != 0 {
         return status;
     }
-    status = blast_hit_saving_options_validate(program_number, hit_options, blast_msg);
+    status = blast_hit_saving_options_validate(program_number, hit_options, blast_msg.as_deref_mut());
     if status != 0 {
         return status;
     }
     status =
-        s_blast_extension_scoring_options_validate(program_number, ext_options, score_options, blast_msg);
+        s_blast_extension_scoring_options_validate(program_number, ext_options, score_options, blast_msg.as_deref_mut());
     if status != 0 {
         return status;
     }
@@ -2908,7 +2906,7 @@ pub unsafe extern "C-unwind" fn blast_validate_options(
                 blast_msg,
                 eBlastSevError,
                 kBlastMessageNoContext,
-                c"Word size larger than 5 is not supported for the identity scoring matrix".as_ptr(),
+                c"Word size larger than 5 is not supported for the identity scoring matrix",
             );
 
             return BLASTERR_OPTION_VALUE_INVALID as i16;
@@ -2921,7 +2919,7 @@ pub unsafe extern "C-unwind" fn blast_validate_options(
                 blast_msg,
                 eBlastSevError,
                 kBlastMessageNoContext,
-                c"Culling or best hit filtering is not supported".as_ptr(),
+                c"Culling or best hit filtering is not supported",
             );
             return BLASTERR_OPTION_VALUE_INVALID as i16;
         }

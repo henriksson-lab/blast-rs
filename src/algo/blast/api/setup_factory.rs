@@ -20,7 +20,7 @@ use crate::algo::blast::core::blast_def::*;
 use crate::algo::blast::core::blast_diagnostics::*;
 use crate::algo::blast::core::blast_hspfilter::*;
 use crate::algo::blast::core::blast_hspstream::*;
-use crate::algo::blast::core::blast_message::{eBlastSevError, eBlastSevWarning};
+use crate::algo::blast::core::blast_message::{Blast_Message, eBlastSevError, eBlastSevWarning};
 use crate::algo::blast::core::blast_options::*;
 use crate::algo::blast::core::blast_program::*;
 use crate::algo::blast::core::blast_query_info::BlastQueryInfo;
@@ -45,7 +45,7 @@ use core::ptr::{NonNull, null_mut};
 use libc::strcasecmp;
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// Wraps a pointer to a C structure together with the function that frees it. Only this module makes them, from what the core made.
 pub struct CStructWrapper<T> {
@@ -117,7 +117,7 @@ impl CThreadable {
 
 pub type TBlastScoreBlk = CStructWrapper<BlastScoreBlk>;
 pub type TLookupTableWrap = CStructWrapper<LookupTableWrap>;
-pub type TBlastDiagnostics = CStructWrapper<BlastDiagnostics>;
+pub type TBlastDiagnostics = Mutex<BlastDiagnostics>;
 pub type TBlastHSPStream = CStructWrapper<BlastHSPStream>;
 pub type TBlastHSPWriter = CStructWrapper<BlastHSPWriter>;
 pub type TBlastHSPPipe = CStructWrapper<BlastHSPPipe>;
@@ -142,12 +142,9 @@ impl TBlastScoreBlk {
     }
 }
 
-impl TBlastDiagnostics {
-    /// The numbers of the ungapped stage, as they are now
-    pub fn ungapped_stat(&self) -> Option<BlastUngappedStats> {
-        // Safety: this object owns the structure
-        unsafe { (*self.get_pointer()).ungapped_stat.as_ref().copied() }
-    }
+/// The numbers of the ungapped stage, as they are now
+pub fn s_ungapped_stat(diagnostics: &TBlastDiagnostics) -> BlastUngappedStats {
+    diagnostics.lock().unwrap_or_else(PoisonError::into_inner).ungapped_stat
 }
 
 impl TBlastHSPStream {
@@ -243,7 +240,7 @@ fn s_local_query_data2_packed_seqint(query_data: &dyn ILocalQueryData) -> Result
 }
 
 /// The message for a failed function of the core
-fn s_error_text(blast_msg: &CBlast_Message, query_data: &dyn ILocalQueryData, function: &str, status: i16) -> Result<string, CException> {
+fn s_error_text(blast_msg: &[Blast_Message], query_data: &dyn ILocalQueryData, function: &str, status: i16) -> Result<string, CException> {
     let mut search_messages = TSearchMessages::default();
     blast_message2_t_search_messages(blast_msg, deref(query_data.query_info()?)?, &mut search_messages);
     Ok(if search_messages.has_messages() { search_messages.to_string() } else { format!("{function} failed ({status} error code)").into_bytes() })
@@ -276,7 +273,7 @@ impl CSetupFactory {
             rps_scale_factor = rps_info.get_scaling_factor();
         }
 
-        let blast_msg = CBlast_Message::default();
+        let mut blast_msg = vec![];
         let core_masked_query_regions = CBlastMaskLoc::default();
 
         let query_info = query_data.get_query_info()?;
@@ -302,7 +299,7 @@ impl CSetupFactory {
                 if lookup_segments.is_some() { &mut segments } else { null_mut() },
                 core_masked_query_regions.as_ptr(),
                 &mut retval,
-                blast_msg.as_ptr(),
+                &mut blast_msg,
                 Some(blast_find_matrix_path),
             );
 
@@ -314,7 +311,7 @@ impl CSetupFactory {
             blast_message2_t_search_messages(&blast_msg, deref(query_data.query_info()?)?, search_messages);
             // The original looks at the first message only. If that is a warning about another query, it goes on without the
             // statistics and crashes.
-            if status != 0 && blast_msg.view().is_none_or(|m| m.messages().any(|m| m.severity == eBlastSevError)) {
+            if status != 0 && (blast_msg.is_empty() || blast_msg.iter().any(|m| m.severity == eBlastSevError)) {
                 let msg = if search_messages.has_messages() { search_messages.to_string() } else { format!("BLAST_MainSetUp failed ({status} error code)").into_bytes() };
                 NCBI_THROW!(CBlastException, eCoreBlastError, msg);
             }
@@ -333,7 +330,7 @@ impl CSetupFactory {
     /// Initializes the lookup table.
     pub fn create_lookup_table(query_data: &dyn ILocalQueryData, opts_memento: &CBlastOptionsMemento, score_blk: &TBlastScoreBlk, lookup_segments_wrap: &Arc<CBlastSeqLocWrap>, rps_info: Option<&CBlastRPSInfo>, seqsrc: Option<&TBlastSeqSrc>, num_threads: usize) -> Result<TLookupTableWrap, CException> {
         let queries = query_data.get_sequence_blk()?;
-        let blast_msg = CBlast_Message::default();
+        let mut blast_msg = vec![];
         let mut retval: *mut LookupTableWrap = null_mut();
         let lookup_segments = lookup_segments_wrap.get_locs();
 
@@ -346,7 +343,7 @@ impl CSetupFactory {
                 score_blk.get_pointer(),
                 &mut retval,
                 rps_info.map_or(core::ptr::null(), |r| r.get()),
-                blast_msg.as_ptr(),
+                Some(&mut blast_msg),
                 seqsrc.map_or(null_mut(), |s| s.get_pointer()),
                 num_threads as u32,
             ));
@@ -358,7 +355,7 @@ impl CSetupFactory {
             // For PHI BLAST, save information about pattern occurrences in query in the BlastQueryInfo structure
             if blast_program_is_phi_blast(opts_memento.m_ProgramType) != 0 {
                 let phi_lookup_table = (*retval).lut.cast::<SPHIPatternSearchBlk>();
-                let status = blast_set_phi_pattern_info(opts_memento.m_ProgramType, phi_lookup_table, queries, lookup_segments, query_data.get_query_info()?, blast_msg.as_ptr());
+                let status = blast_set_phi_pattern_info(opts_memento.m_ProgramType, phi_lookup_table, queries, lookup_segments, query_data.get_query_info()?, Some(&mut blast_msg));
                 if status != 0 {
                     NCBI_THROW!(CBlastException, eCoreBlastError, s_error_text(&blast_msg, query_data, "Blast_SetPHIPatternInfo", status)?);
                 }
@@ -372,18 +369,6 @@ impl CSetupFactory {
             }
             Ok(CStructWrapper::new(retval, Some(lookup_table_wrap_free)))
         }
-    }
-
-    /// Create and initialize the BlastDiagnostics structure for single-threaded applications
-    pub fn create_diagnostics_structure() -> TBlastDiagnostics {
-        // Safety: it only allocates
-        unsafe { CStructWrapper::new(blast_diagnostics_init(), Some(blast_diagnostics_free)) }
-    }
-
-    /// Create and initialize the BlastDiagnostics structure for multi-threaded applications
-    pub fn create_diagnostics_structure_mt() -> TBlastDiagnostics {
-        // Safety: as above; it owns the lock
-        unsafe { CStructWrapper::new(blast_diagnostics_init_mt(blast_cmt_lockinit()), Some(blast_diagnostics_free)) }
     }
 
     /// Create and initialize the BlastHSPStream structure

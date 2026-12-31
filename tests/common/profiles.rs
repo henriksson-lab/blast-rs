@@ -1,5 +1,6 @@
 //! Position-specific matrices, RPS databases and the output of the mapper, for the search driver.
 #![allow(dead_code)]
+use super::messages::Messages;
 use super::{Rng, search::*};
 use crate::{c_fn, f};
 use blast_rs::algo::blast::composition_adjustment::nlm_linear_algebra::Nlm_DenseMatrix;
@@ -229,8 +230,8 @@ pub unsafe fn rps_database(side: Side, domains: &[Vec<u8>], scale: f64) -> Box<R
             let (blk, info) = setup_queries(side, eBlastTypePsiBlast, std::slice::from_ref(d));
             let mut so = null_mut();
             f!(side, blast_options::blast_scoring_options_new, oracle_blast_options__BlastScoringOptionsNew, (_, _))(eBlastTypePsiBlast, &mut so);
-            let (mut sbp, mut msg) = (null_mut(), null_mut());
-            let st = f!(side, blast_setup::blast_setup_score_blk_init, oracle_blast_setup__BlastSetup_ScoreBlkInit, (_, _, _, _, _, _, _, _))(blk, info, so, eBlastTypePsiBlast, &mut sbp, 1.0, &mut msg, None);
+            let (mut sbp, mut msg) = (null_mut(), Messages::new(side));
+            let st = with_messages!(side, blast_setup::blast_setup_score_blk_init, oracle_blast_setup__BlastSetup_ScoreBlkInit, (A blk, B info, C so, D eBlastTypePsiBlast, E &mut sbp, F 1.0; mut msg; G None));
             assert_eq!(st, 0);
             let p = profile(side, d, 77 + k as u64, 12, From::Msa, sbp, opt);
             karlin.push(p.kappa);

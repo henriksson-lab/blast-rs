@@ -98,15 +98,6 @@ void oracle_report_aa_ungapped(oracle_sink sink, void* ctx)
     F("BlastQueryInfo", "max_length", (*(BlastQueryInfo*)0), max_length);
     F("BlastQueryInfo", "min_length", (*(BlastQueryInfo*)0), min_length);
     F("BlastQueryInfo", "pattern_info", (*(BlastQueryInfo*)0), pattern_info);
-    R("SMessageOrigin", sizeof((*(SMessageOrigin*)0)), 0, _Alignof(__typeof__((*(SMessageOrigin*)0))));
-    F("SMessageOrigin", "filename", (*(SMessageOrigin*)0), filename);
-    F("SMessageOrigin", "lineno", (*(SMessageOrigin*)0), lineno);
-    R("Blast_Message", sizeof((*(Blast_Message*)0)), 0, _Alignof(__typeof__((*(Blast_Message*)0))));
-    F("Blast_Message", "next", (*(Blast_Message*)0), next);
-    F("Blast_Message", "severity", (*(Blast_Message*)0), severity);
-    F("Blast_Message", "message", (*(Blast_Message*)0), message);
-    F("Blast_Message", "origin", (*(Blast_Message*)0), origin);
-    F("Blast_Message", "context", (*(Blast_Message*)0), context);
     R("LookupTableOptions", sizeof((*(LookupTableOptions*)0)), 0, _Alignof(__typeof__((*(LookupTableOptions*)0))));
     F("LookupTableOptions", "threshold", (*(LookupTableOptions*)0), threshold);
     F("LookupTableOptions", "lut_type", (*(LookupTableOptions*)0), lut_type);
@@ -569,11 +560,6 @@ void oracle_report_aa_ungapped(oracle_sink sink, void* ctx)
     F("BlastGappedStats", "extensions", (*(BlastGappedStats*)0), extensions);
     F("BlastGappedStats", "good_extensions", (*(BlastGappedStats*)0), good_extensions);
     F("BlastGappedStats", "num_seqs_passed", (*(BlastGappedStats*)0), num_seqs_passed);
-    R("BlastDiagnostics", sizeof((*(BlastDiagnostics*)0)), 0, _Alignof(__typeof__((*(BlastDiagnostics*)0))));
-    F("BlastDiagnostics", "ungapped_stat", (*(BlastDiagnostics*)0), ungapped_stat);
-    F("BlastDiagnostics", "gapped_stat", (*(BlastDiagnostics*)0), gapped_stat);
-    F("BlastDiagnostics", "cutoffs", (*(BlastDiagnostics*)0), cutoffs);
-    F("BlastDiagnostics", "mt_lock", (*(BlastDiagnostics*)0), mt_lock);
     R("AaLookupBackboneCell", sizeof((*(AaLookupBackboneCell*)0)), 0, _Alignof(__typeof__((*(AaLookupBackboneCell*)0))));
     F("AaLookupBackboneCell", "num_used", (*(AaLookupBackboneCell*)0), num_used);
     F("AaLookupBackboneCell", "payload", (*(AaLookupBackboneCell*)0), payload);

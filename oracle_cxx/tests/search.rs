@@ -115,7 +115,7 @@ fn mode(out: &mut String, args: &[&str], m: SMode) -> Result<(), CException> {
         print_results(out, &*blast.run_ex()?);
         print_messages(out, blast.get_messages());
         aligns.iter().for_each(|a| *out += &string(&asn(&**a.as_ref().unwrap())));
-        let extends = blast.get_diagnostics().and_then(|d| d.ungapped_stat()).map_or(-1, |s| s.init_extends);
+        let extends = blast.get_diagnostics().map_or(-1, |d| d.lock().unwrap().ungapped_stat.init_extends);
         writeln!(out, "{} {extends} {}", blast.get_ancillary_results().len(), blast.get_filtered_query_regions()?.len()).unwrap();
         return Ok(());
     }

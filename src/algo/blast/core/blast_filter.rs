@@ -1,6 +1,6 @@
 //! Port of `include/algo/blast/core/blast_filter.h` and `src/algo/blast/core/blast_filter.c` (NCBI BLAST+ 2.17.0).
 
-use core::ffi::{c_char, c_long, c_void};
+use core::ffi::{CStr, c_char, c_long, c_void};
 use core::ptr::null_mut;
 use libc::{atoi, calloc, memcpy, memset, qsort, realloc, snprintf, sscanf, strcasecmp, strcat, strdup, strlen, strstr};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastMaskLoc, BlastSeqLoc, CODON_LENGTH, NUM_FRAMES, SSeqRange, sfree};
@@ -510,11 +510,11 @@ pub unsafe extern "C-unwind" fn blast_filtering_options_to_string(
 /// @param filtering_options the structure to be filled in [out]
 /// @param blast_message optional field for error messages [out]
 /// @return zero on success
-pub unsafe extern "C-unwind" fn blast_filtering_options_from_string(
+pub unsafe fn blast_filtering_options_from_string(
     program_number: EBlastProgramType,
     instructions: *const c_char,
     filtering_options: *mut *mut SBlastFilterOptions,
-    blast_message: *mut *mut Blast_Message,
+    mut blast_message: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
     let mut mask_at_hash: Boolean = FALSE; /* the default. */
     let mut buffer: *mut c_char;
@@ -527,8 +527,8 @@ pub unsafe extern "C-unwind" fn blast_filtering_options_from_string(
     let mut winmask_options: *mut SWindowMaskerOptions = null_mut();
 
     *filtering_options = null_mut();
-    if !blast_message.is_null() {
-        *blast_message = null_mut();
+    if let Some(blast_message) = blast_message.as_deref_mut() {
+        blast_message.clear();
     }
 
     if instructions.is_null() || strcasecmp(instructions, c"F".as_ptr()) == 0 {
@@ -560,12 +560,12 @@ pub unsafe extern "C-unwind" fn blast_filtering_options_from_string(
                         c"Error parsing filter string: %s".as_ptr(),
                         buffer,
                     );
-                    if !blast_message.is_null() {
+                    if blast_message.is_some() {
                         blast_message_write(
                             blast_message,
                             eBlastSevError,
                             kBlastMessageNoContext,
-                            error_buffer.as_mut_ptr(),
+                            CStr::from_ptr(error_buffer.as_ptr()),
                         );
                     }
                     sfree!(buffer);
@@ -591,12 +591,12 @@ pub unsafe extern "C-unwind" fn blast_filtering_options_from_string(
                         c"Error parsing filter string: %s".as_ptr(),
                         buffer,
                     );
-                    if !blast_message.is_null() {
+                    if blast_message.is_some() {
                         blast_message_write(
                             blast_message,
                             eBlastSevError,
                             kBlastMessageNoContext,
-                            error_buffer.as_mut_ptr(),
+                            CStr::from_ptr(error_buffer.as_ptr()),
                         );
                     }
                     sfree!(buffer);
@@ -620,12 +620,12 @@ pub unsafe extern "C-unwind" fn blast_filtering_options_from_string(
                         c"Error parsing filter string: %s".as_ptr(),
                         buffer,
                     );
-                    if !blast_message.is_null() {
+                    if blast_message.is_some() {
                         blast_message_write(
                             blast_message,
                             eBlastSevError,
                             kBlastMessageNoContext,
-                            error_buffer.as_mut_ptr(),
+                            CStr::from_ptr(error_buffer.as_ptr()),
                         );
                     }
                     sfree!(buffer);
@@ -653,12 +653,12 @@ pub unsafe extern "C-unwind" fn blast_filtering_options_from_string(
                         c"Error parsing filter string: %s".as_ptr(),
                         buffer,
                     );
-                    if !blast_message.is_null() {
+                    if blast_message.is_some() {
                         blast_message_write(
                             blast_message,
                             eBlastSevError,
                             kBlastMessageNoContext,
-                            error_buffer.as_mut_ptr(),
+                            CStr::from_ptr(error_buffer.as_ptr()),
                         );
                     }
 
@@ -1324,14 +1324,14 @@ pub unsafe extern "C-unwind" fn blast_complement_mask_locations(
 /// @param seqloc_retval Resulting locations for filtered region. [out]
 /// @param blast_message error messages on error [out]
 /// @return zero on success
-pub unsafe extern "C-unwind" fn blast_set_up_filter(
+pub unsafe fn blast_set_up_filter(
     program_number: EBlastProgramType,
     sequence: *mut u8,
     length: i32,
     offset: i32,
     filter_options: *const SBlastFilterOptions,
     seqloc_retval: *mut *mut BlastSeqLoc,
-    blast_message: *mut *mut Blast_Message,
+    blast_message: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
     let mut status: i16 = 0; /* return value. */
 
@@ -1396,14 +1396,14 @@ pub unsafe extern "C-unwind" fn blast_seq_loc_reverse(mut masks: *mut BlastSeqLo
 /// @param filter_out results of filtering operations [out]
 /// @param blast_message any error or warning messages [out]
 /// @return zero on success
-pub unsafe extern "C-unwind" fn s_get_filtering_locations_for_one_context(
+pub unsafe fn s_get_filtering_locations_for_one_context(
     query_blk: *mut BLAST_SequenceBlk,
     query_info: *const BlastQueryInfo,
     context: i32,
     program_number: EBlastProgramType,
     filter_options: *const SBlastFilterOptions,
     filter_out: *mut *mut BlastSeqLoc,
-    blast_message: *mut *mut Blast_Message,
+    blast_message: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
     let mut status: i16 = 0;
     let mut query_length: i32 = 0; /* Length of query described by SeqLocPtr. */
@@ -1475,13 +1475,13 @@ pub unsafe extern "C-unwind" fn s_get_filtering_locations_for_one_context(
 /// @param filter_options specifies how filtering is to be done [in]
 /// @param filter_out resulting locations for filtered region. [out]
 /// @param blast_message message that needs to be sent back to user.
-pub unsafe extern "C-unwind" fn blast_set_up_get_filtering_locations(
+pub unsafe fn blast_set_up_get_filtering_locations(
     query_blk: *mut BLAST_SequenceBlk,
     query_info: *const BlastQueryInfo,
     program_number: EBlastProgramType,
     filter_options: *const SBlastFilterOptions,
     filter_maskloc: *mut *mut BlastMaskLoc,
-    blast_message: *mut *mut Blast_Message,
+    blast_message: &mut Vec<Blast_Message>,
 ) -> i16 {
     let mut status: i16 = 0;
     let mut context: i32 = 0; /* loop variable. */
@@ -1489,7 +1489,6 @@ pub unsafe extern "C-unwind" fn blast_set_up_get_filtering_locations(
 
     debug_assert!(!query_info.is_null() && !query_blk.is_null() && !filter_maskloc.is_null());
 
-    debug_assert!(!blast_message.is_null());
     debug_assert!(
         k_num_contexts as u32
             == (*query_info).num_queries as u32 * blast_get_number_of_contexts(program_number)
@@ -1506,10 +1505,10 @@ pub unsafe extern "C-unwind" fn blast_set_up_get_filtering_locations(
             program_number,
             filter_options,
             &raw mut filter_per_context,
-            blast_message,
+            Some(&mut *blast_message),
         );
         if status != 0 {
-            blast_message_write(blast_message, eBlastSevError, context, c"Failure at filtering".as_ptr());
+            blast_message_write(Some(blast_message), eBlastSevError, context, c"Failure at filtering");
             return status;
         }
 

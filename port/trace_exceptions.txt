@@ -55,3 +55,8 @@ s_ShiftGapsRight | return | always 0 in C
 s_ShiftGaps | return | always 0 in C
 s_GapPurgeState | state_struct? | a slice of the arrays, which may be empty
 s_GapPurgeState | return | always TRUE in C
+Blast_MessageFree | function | types that own their memory do not call it, and the original does. Compared directly in tests/diff_direct.rs
+Blast_DiagnosticsFree | function | the counts are values in the port, which need no such call. It returns nothing to compare
+Blast_DiagnosticsCopy | function | the counts are values in the port, which need no such call. It returns nothing to compare
+Blast_DiagnosticsInit | function | the counts are values in the port, which need no such call. It returns nothing to compare
+Blast_DiagnosticsInitMT | function | the counts are values in the port, which need no such call. It returns nothing to compare

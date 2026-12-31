@@ -1,6 +1,6 @@
 //! Port of `include/algo/blast/core/phi_lookup.h` and `src/algo/blast/core/phi_lookup.c` (NCBI BLAST+ 2.17.0).
 
-use core::ffi::{c_char, c_long};
+use core::ffi::{CStr, c_char, c_long};
 use core::ptr::null_mut;
 use libc::{atoi, calloc, malloc, memset, snprintf, sscanf, strlen, toupper};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastOffsetPair, sfree};
@@ -439,12 +439,12 @@ pub unsafe extern "C-unwind" fn s_make_pattern_upper_case(
 /// @param pattern_blk The initialized structure [out]
 /// @param error_msg Error message, if any.
 /// @return 0 on success, -1 on failure.
-pub unsafe extern "C-unwind" fn sphi_pattern_search_blk_new(
+pub unsafe fn sphi_pattern_search_blk_new(
     pattern_in: *mut c_char,
     is_dna: Boolean,
     sbp: *mut BlastScoreBlk,
     pattern_blk_out: *mut *mut SPHIPatternSearchBlk,
-    error_msg: *mut *mut Blast_Message,
+    error_msg: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
     /* Threshold for product of variable-length
     wildcards*/
@@ -510,7 +510,7 @@ pub unsafe extern "C-unwind" fn sphi_pattern_search_blk_new(
 
     pattern_length = strlen(pattern_in) as i32;
     if pattern_length >= PHI_MAX_PATTERN_LENGTH {
-        if !error_msg.is_null() {
+        if error_msg.is_some() {
             let mut message: [c_char; 1024] = [0; 1024];
             snprintf(
                 message.as_mut_ptr(),
@@ -519,7 +519,7 @@ pub unsafe extern "C-unwind" fn sphi_pattern_search_blk_new(
                 pattern_length as c_long,
                 PHI_MAX_PATTERN_LENGTH as c_long,
             );
-            blast_message_write(error_msg, eBlastSevWarning, kBlastMessageNoContext, message.as_mut_ptr());
+            blast_message_write(error_msg, eBlastSevWarning, kBlastMessageNoContext, CStr::from_ptr(message.as_ptr()));
         }
         return -1;
     }
@@ -593,7 +593,7 @@ pub unsafe extern "C-unwind" fn sphi_pattern_search_blk_new(
                                     error_msg,
                                     eBlastSevWarning,
                                     kBlastMessageNoContext,
-                                    c"Pattern too long".as_ptr(),
+                                    c"Pattern too long",
                                 );
                                 return -1;
                             }
@@ -653,7 +653,7 @@ pub unsafe extern "C-unwind" fn sphi_pattern_search_blk_new(
                             error_msg,
                             eBlastSevWarning,
                             kBlastMessageNoContext,
-                            c"pattern description has a non-alphabeticcharacter inside a bracket".as_ptr(),
+                            c"pattern description has a non-alphabeticcharacter inside a bracket",
                         );
 
                         return -1;
@@ -713,7 +713,7 @@ pub unsafe extern "C-unwind" fn sphi_pattern_search_blk_new(
                 error_msg,
                 eBlastSevWarning,
                 kBlastMessageNoContext,
-                c"Pattern is too long".as_ptr(),
+                c"Pattern is too long",
             );
             return -1;
         }
@@ -821,8 +821,7 @@ pub unsafe extern "C-unwind" fn sphi_pattern_search_blk_new(
             error_msg,
             eBlastSevWarning,
             kBlastMessageNoContext,
-            c"Due to variable wildcards pattern is likely to occur too many times in a single sequence\n"
-                .as_ptr(),
+            c"Due to variable wildcards pattern is likely to occur too many times in a single sequence\n",
         );
     }
 

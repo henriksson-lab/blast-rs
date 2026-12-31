@@ -1,6 +1,6 @@
 //! algo/blast/api/blast_aux_priv: auxiliary functions of the C++ side.
 use super::blast_dbindex::{clear_db_index_callbacks, set_up_db_index_callbacks};
-use super::blast_aux::{CBlast_Message, CSBlastProgress};
+use super::blast_aux::CSBlastProgress;
 use crate::algo::blast::core::blast_filter::CBlastSeqLoc;
 use super::core_ref::*;
 use super::blast_exception::CBlastException;
@@ -23,7 +23,6 @@ use ncbi_toolkit::corelib::string;
 use ncbi_toolkit::objects::scoremat::CPssmWithParameters;
 use ncbi_toolkit::objects::seq::seqlocinfo::*;
 use ncbi_toolkit::objects::seqloc::*;
-use core::ffi::CStr;
 use core::ptr::null_mut;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -80,19 +79,19 @@ pub fn masked_query_regions_to_packed_seq_loc(sloc: &TMaskedQueryRegions) -> Opt
 }
 
 /// Converts the Blast_Message structure into a TSearchMessages object.
-pub fn blast_message2_t_search_messages(blmsg: &CBlast_Message, query_info: CCoreRef<BlastQueryInfo>, messages: &mut TSearchMessages) {
-    let Some(blmsg) = blmsg.view() else {
+pub fn blast_message2_t_search_messages(blmsg: &[Blast_Message], query_info: CCoreRef<BlastQueryInfo>, messages: &mut TSearchMessages) {
+    if blmsg.is_empty() {
         return;
-    };
+    }
 
     let num_queries = query_info.num_queries as usize;
     if messages.len() != num_queries {
         messages.resize(num_queries, TQueryMessages::default());
     }
 
-    for blmsg in blmsg.messages() {
+    for blmsg in blmsg {
         let kContext = blmsg.context;
-        let msg = blmsg.text().to_vec();
+        let msg = blmsg.message.to_bytes().to_vec();
         if kContext != kBlastMessageNoContext {
             // applies only to a single query
             let query_index = query_info.contexts()[kContext as usize].query_index;
@@ -110,16 +109,14 @@ pub fn blast_message2_t_search_messages(blmsg: &CBlast_Message, query_info: CCor
 
 /// Converts the return values from CORE functions into a string
 pub fn blast_error_code2_string(error_code: i16) -> string {
-    let blast_msg = CBlast_Message::default();
-    // Safety: it only makes a message
-    unsafe { blast_perror(blast_msg.as_ptr(), error_code, kBlastMessageNoContext) };
-    blast_msg.view().map_or(string::new(), |m| m.text().to_vec())
+    let mut blast_msg = vec![];
+    blast_perror(&mut blast_msg, error_code, kBlastMessageNoContext);
+    blast_msg.first().map_or(string::new(), |m| m.message.to_bytes().to_vec())
 }
 
 /// `kBlastErrMsg_CantCalculateUngappedKAParams`: the message for a query without statistics
 pub fn s_cant_calculate_ungapped_ka_params() -> &'static [u8] {
-    // Safety: it's a constant
-    unsafe { CStr::from_ptr(kBlastErrMsg_CantCalculateUngappedKAParams) }.to_bytes()
+    kBlastErrMsg_CantCalculateUngappedKAParams.to_bytes()
 }
 
 /// Return type of the BlastSetupPreliminarySearch function
@@ -216,8 +213,7 @@ pub fn blast_setup_preliminary_search_ex(qf: &Arc<dyn IQueryFactory>, options: &
         internal_data.m_LookupTable = Some(Arc::new(lut));
     }
 
-    let diags = if is_multi_threaded { CSetupFactory::create_diagnostics_structure_mt() } else { CSetupFactory::create_diagnostics_structure() };
-    internal_data.m_Diagnostics = Some(Arc::new(diags));
+    internal_data.m_Diagnostics = Some(Arc::default());
 
     let hsp_writer = CSetupFactory::create_hsp_writer(&opts_memento, &*query_data)?;
     let hsp_stream = CSetupFactory::create_hsp_stream(&opts_memento, query_data.get_num_queries(), hsp_writer);

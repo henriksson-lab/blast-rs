@@ -130,7 +130,7 @@ for i, r in enumerate(rows):
     def ref(a, t):
         """For a reference: its address, taken before the call, and the type of pointer it would be in C"""
         m = re.match(r'(Option<)?&(?:\'\w+ )?(mut )?(?:\[(\w+)(?:; [^]]*)?\]|(\w+))>?$', t)
-        if not m:
+        if not m or m.group(4) == 'CStr':
             return a, t
         const = f'{a}.as_ptr() as' if m.group(3) else f'core::ptr::from_ref({a}) as' if not m.group(2) else f'core::ptr::from_ref(&*{a}) as'
         if m.group(1):

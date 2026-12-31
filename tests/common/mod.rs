@@ -3,6 +3,8 @@
 #[macro_use]
 pub mod calls;
 pub mod gaps;
+#[macro_use]
+pub mod messages;
 pub mod profiles;
 pub mod search;
 

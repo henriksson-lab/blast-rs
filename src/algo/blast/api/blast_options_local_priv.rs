@@ -10,6 +10,7 @@ use super::blast_types::*;
 use super::core_ref::CCoreRef;
 use ncbi_toolkit::NCBI_THROW;
 use crate::algo::blast::composition_adjustment::composition_constants::{ECompoAdjustModes, eNoCompositionBasedStats};
+use crate::algo::blast::core::blast_message::Blast_Message;
 use crate::algo::blast::core::blast_def::{eBoth, sfree};
 use crate::algo::blast::core::blast_filter::{blast_filtering_options_from_string, blast_filtering_options_to_string};
 use crate::algo::blast::core::blast_options::*;
@@ -318,7 +319,7 @@ impl CBlastOptionsLocal {
 
             let mut new_opts: *mut SBlastFilterOptions = null_mut();
             // Repeat filtering is only allowed for blastn.
-            blast_filtering_options_from_string(self.get_program_type(), f.as_ptr(), &mut new_opts, null_mut());
+            blast_filtering_options_from_string(self.get_program_type(), f.as_ptr(), &mut new_opts, None);
 
             if !(*o).filtering_options.is_null() {
                 let old_opts = (*o).filtering_options;
@@ -659,7 +660,7 @@ impl CBlastOptionsLocal {
     }
 
     pub fn validate(&self) -> Result<bool, CException> {
-        let blmsg = CBlast_Message::default();
+        let mut blmsg = vec![];
         // Safety: the structures exist
         let status = unsafe {
             blast_validate_options(
@@ -669,7 +670,7 @@ impl CBlastOptionsLocal {
                 self.m_LutOpts.get(),
                 self.m_InitWordOpts.get(),
                 self.m_HitSaveOpts.get(),
-                blmsg.as_ptr(),
+                Some(&mut blmsg),
             )
         };
         if status != 0 {
@@ -760,8 +761,8 @@ impl IPlain for BlastDatabaseOptions {}
 
 /// Convert the module's error message, if there is one, to a CBlastException. The original's default
 /// message is never used, because it returns before that if there is no message.
-fn s_blast_message_to_exception(blmsg: &CBlast_Message) -> Result<(), CException> {
-    if let Some(msg) = blmsg.view().and_then(|m| s_c_str(&m.get_ref().message))
+fn s_blast_message_to_exception(blmsg: &[Blast_Message]) -> Result<(), CException> {
+    if let Some(msg) = blmsg.first().map(|m| &m.message)
         && !msg.is_empty()
     {
         NCBI_THROW!(CBlastException, eInvalidOptions, msg.to_bytes().to_vec());

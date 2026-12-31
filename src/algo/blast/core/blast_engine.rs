@@ -1,13 +1,14 @@
 //! Port of `include/algo/blast/core/blast_engine.h` and `src/algo/blast/core/blast_engine.c` (NCBI BLAST+ 2.17.0).
 
 use core::ffi::c_void;
+use std::sync::Mutex;
 use core::ptr::{null, null_mut};
 use libc::{calloc, getenv, malloc, memset};
 use crate::algo::blast::core::aa_ungapped::{blast_aa_word_finder, blast_rps_word_finder};
 use crate::algo::blast::core::blast_aalookup::{BlastAaLookupTable, BlastCompressedAaLookupTable, BlastRPSLookupTable};
 use crate::algo::blast::core::blast_aascan::blast_choose_protein_scan_subject;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastOffsetPair, CODON_LENGTH, COMPRESSION_RATIO, SBlastProgress, SSeqRange, TInterruptFnPtr, eHardSubjMasking, eNoSubjMasking, ePrelimSearch, eSoftSubjMasking, sfree};
-use crate::algo::blast::core::blast_diagnostics::{BlastDiagnostics, BlastGappedStats, BlastRawCutoffs, BlastUngappedStats, blast_diagnostics_free, blast_diagnostics_init, blast_diagnostics_update};
+use crate::algo::blast::core::blast_diagnostics::{BlastDiagnostics, BlastGappedStats, BlastRawCutoffs, BlastUngappedStats, blast_diagnostics_update};
 use crate::algo::blast::core::blast_encoding::{eBlastEncodingNcbi2na, eBlastEncodingProtein};
 use crate::algo::blast::core::blast_extend::{BlastInitHSP, BlastInitHitList, Blast_ExtendWord, blast_extend_word_free, blast_extend_word_new, blast_init_hit_list_free, blast_init_hit_list_new, blast_init_hit_list_reset, blast_init_hit_list_sort_by_score};
 use crate::algo::blast::core::blast_gapalign::{BlastGapAlignStruct, MAX_DBSEQ_LEN, blast_gap_align_struct_free, blast_get_gapped_score, blast_get_ungapped_hsp_list};
@@ -427,7 +428,7 @@ pub unsafe extern "C-unwind" fn s_rps_offset_array_to_context_offsets(
 ///                   search [in, optional]
 /// @param progress_info contains information about the progress of the current
 ///                   BLAST search [in|out]
-pub unsafe extern "C-unwind" fn s_blast_search_engine_one_context(
+pub unsafe fn s_blast_search_engine_one_context(
     program_number: EBlastProgramType,
     query: *mut BLAST_SequenceBlk,
     query_info: *mut BlastQueryInfo,
@@ -439,7 +440,7 @@ pub unsafe extern "C-unwind" fn s_blast_search_engine_one_context(
     word_params: *const BlastInitialWordParameters,
     ext_params: *const BlastExtensionParameters,
     hit_params: *const BlastHitSavingParameters,
-    diagnostics: *mut BlastDiagnostics,
+    diagnostics: &mut BlastDiagnostics,
     aux_struct: *mut BlastCoreAuxStruct,
     hsp_list_out_ptr: *mut *mut BlastHSPList,
     interrupt_search: TInterruptFnPtr,
@@ -450,8 +451,8 @@ pub unsafe extern "C-unwind" fn s_blast_search_engine_one_context(
     let mut hsp_list: *mut BlastHSPList = null_mut();
     let init_hitlist: *mut BlastInitHitList = (*aux_struct).init_hitlist;
     let score_options: *mut BlastScoringOptions = (*score_params).options;
-    let mut ungapped_stats: *mut BlastUngappedStats = null_mut();
-    let mut gapped_stats: *mut BlastGappedStats = null_mut();
+    let ungapped_stats = &raw mut diagnostics.ungapped_stat;
+    let gapped_stats = &raw mut diagnostics.gapped_stat;
     let matrix: *mut *mut i32 = if (*gap_align).position_based != 0 {
         (*(*(*(*gap_align).sbp).psi_matrix).pssm).data
     } else {
@@ -474,11 +475,6 @@ pub unsafe extern "C-unwind" fn s_blast_search_engine_one_context(
         dbseq_chunk_overlap = ((*query_info).max_length + (*query_info).max_length / 2) as i32;
     } else {
         dbseq_chunk_overlap = DBSEQ_CHUNK_OVERLAP;
-    }
-
-    if !diagnostics.is_null() {
-        ungapped_stats = (*diagnostics).ungapped_stat;
-        gapped_stats = (*diagnostics).gapped_stat;
     }
 
     s_backup_subject(subject, &raw mut backup);
@@ -761,7 +757,7 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_list_reap_by_prelim_evalue(
 ///                   search [in, optional]
 /// @param progress_info contains information about the progress of the current
 ///                   BLAST search [in|out]
-pub unsafe extern "C-unwind" fn s_blast_search_engine_core(
+pub unsafe fn s_blast_search_engine_core(
     program_number: EBlastProgramType,
     query: *mut BLAST_SequenceBlk,
     query_info_in: *mut BlastQueryInfo,
@@ -773,7 +769,7 @@ pub unsafe extern "C-unwind" fn s_blast_search_engine_core(
     ext_params: *const BlastExtensionParameters,
     hit_params: *const BlastHitSavingParameters,
     _db_options: *const BlastDatabaseOptions,
-    diagnostics: *mut BlastDiagnostics,
+    diagnostics: &mut BlastDiagnostics,
     aux_struct: *mut BlastCoreAuxStruct,
     hsp_list_out_ptr: *mut *mut BlastHSPList,
     interrupt_search: TInterruptFnPtr,
@@ -1023,14 +1019,9 @@ pub unsafe extern "C-unwind" fn s_blast_search_engine_core(
         *hsp_list_out_ptr = hsp_list_out;
     }
 
-    if !diagnostics.is_null()
-        && !(*diagnostics).gapped_stat.is_null()
-        && !hsp_list_out.is_null()
-        && (*hsp_list_out).hspcnt > 0
-    {
-        let gapped_stats: *mut BlastGappedStats = (*diagnostics).gapped_stat;
-        (*gapped_stats).num_seqs_passed += 1;
-        (*gapped_stats).good_extensions += (*hsp_list_out).hspcnt;
+    if !hsp_list_out.is_null() && (*hsp_list_out).hspcnt > 0 {
+        diagnostics.gapped_stat.num_seqs_passed += 1;
+        diagnostics.gapped_stat.good_extensions += (*hsp_list_out).hspcnt;
     }
 
     s_blast_search_engine_core_clean_up(
@@ -1214,7 +1205,7 @@ pub unsafe extern "C-unwind" fn s_blast_set_up_aux_structures(
 ///                   search [in, optional]
 /// @param progress_info contains information about the progress of the current
 ///                   BLAST search [in|out]
-pub unsafe extern "C-unwind" fn s_rps_preliminary_search_engine(
+pub unsafe fn s_rps_preliminary_search_engine(
     program_number: EBlastProgramType,
     query: *mut BLAST_SequenceBlk,
     query_info: *mut BlastQueryInfo,
@@ -1227,7 +1218,7 @@ pub unsafe extern "C-unwind" fn s_rps_preliminary_search_engine(
     gap_align: *mut BlastGapAlignStruct,
     hit_params: *const BlastHitSavingParameters,
     hsp_stream: *mut BlastHSPStream,
-    diagnostics: *mut BlastDiagnostics,
+    diagnostics: &mut BlastDiagnostics,
     interrupt_search: TInterruptFnPtr,
     progress_info: *mut SBlastProgress,
 ) -> i16 {
@@ -1336,9 +1327,7 @@ pub unsafe extern "C-unwind" fn s_rps_preliminary_search_engine(
     (*gap_align).position_based = FALSE;
 
     /* Fill the cutoff values in the diagnostics structure */
-    if !diagnostics.is_null() && !(*diagnostics).cutoffs.is_null() {
-        s_fill_return_cutoffs_info((*diagnostics).cutoffs, score_params, word_params, ext_params, hit_params);
-    }
+    s_fill_return_cutoffs_info(&mut diagnostics.cutoffs, score_params, word_params, ext_params, hit_params);
 
     status
 }
@@ -1480,7 +1469,7 @@ pub unsafe extern "C-unwind" fn s_get_minimum_subj_seq_len(lookup_wrap: *mut Loo
 /// search [in, optional]
 /// @param progress_info contains information about the progress of the current
 /// BLAST search [in|out]
-pub unsafe extern "C-unwind" fn blast_preliminary_search_engine(
+pub unsafe fn blast_preliminary_search_engine(
     program_number: EBlastProgramType,
     query: *mut BLAST_SequenceBlk,
     query_info: *mut BlastQueryInfo,
@@ -1495,7 +1484,7 @@ pub unsafe extern "C-unwind" fn blast_preliminary_search_engine(
     _psi_options: *const PSIBlastOptions,
     db_options: *const BlastDatabaseOptions,
     hsp_stream: *mut BlastHSPStream,
-    diagnostics: *mut BlastDiagnostics,
+    diagnostics: &mut BlastDiagnostics,
     interrupt_search: TInterruptFnPtr,
     progress_info: *mut SBlastProgress,
 ) -> i32 {
@@ -1855,9 +1844,7 @@ pub unsafe extern "C-unwind" fn blast_preliminary_search_engine(
     itr = blast_seq_src_iterator_free(itr);
 
     /* Fill the cutoff values in the diagnostics structure */
-    if !diagnostics.is_null() && !(*diagnostics).cutoffs.is_null() {
-        s_fill_return_cutoffs_info((*diagnostics).cutoffs, score_params, word_params, ext_params, hit_params);
-    }
+    s_fill_return_cutoffs_info(&mut diagnostics.cutoffs, score_params, word_params, ext_params, hit_params);
 
     word_params = blast_initial_word_parameters_free(word_params);
     s_blast_core_aux_struct_free(aux_struct);
@@ -1882,7 +1869,7 @@ pub unsafe extern "C-unwind" fn blast_preliminary_search_engine(
 /// @param hsp_stream Structure for streaming results [in] [out]
 /// @param diagnostics Return statistics containing numbers of hits on
 ///                    different stages of the search [out]
-pub unsafe extern "C-unwind" fn blast_run_preliminary_search(
+pub unsafe fn blast_run_preliminary_search(
     program: EBlastProgramType,
     query: *mut BLAST_SequenceBlk,
     query_info: *mut BlastQueryInfo,
@@ -1897,7 +1884,7 @@ pub unsafe extern "C-unwind" fn blast_run_preliminary_search(
     psi_options: *const PSIBlastOptions,
     db_options: *const BlastDatabaseOptions,
     hsp_stream: *mut BlastHSPStream,
-    diagnostics: *mut BlastDiagnostics,
+    diagnostics: &Mutex<BlastDiagnostics>,
 ) -> i16 {
     blast_run_preliminary_search_with_interrupt(
         program,
@@ -1939,7 +1926,7 @@ pub unsafe extern "C-unwind" fn blast_run_preliminary_search(
 ///                    different stages of the search [out]
 /// @param interrupt_search User defined function to interrupt search [in]
 /// @param progress_info User supplied data structure to aid interrupt [in]
-pub unsafe extern "C-unwind" fn blast_run_preliminary_search_with_interrupt(
+pub unsafe fn blast_run_preliminary_search_with_interrupt(
     program: EBlastProgramType,
     query: *mut BLAST_SequenceBlk,
     query_info: *mut BlastQueryInfo,
@@ -1954,7 +1941,7 @@ pub unsafe extern "C-unwind" fn blast_run_preliminary_search_with_interrupt(
     psi_options: *const PSIBlastOptions,
     db_options: *const BlastDatabaseOptions,
     hsp_stream: *mut BlastHSPStream,
-    diagnostics: *mut BlastDiagnostics,
+    diagnostics: &Mutex<BlastDiagnostics>,
     interrupt_search: TInterruptFnPtr,
     progress_info: *mut SBlastProgress,
 ) -> i16 {
@@ -1972,7 +1959,7 @@ pub unsafe extern "C-unwind" fn blast_run_preliminary_search_with_interrupt(
     /* Use a local diagnostics structure, because the one passed in an input
     argument can be shared between multiple threads, so we don't want to pass
     it to the engine and have a lot of mutex contention. */
-    let local_diagnostics: *mut BlastDiagnostics = blast_diagnostics_init();
+    let mut local_diagnostics = BlastDiagnostics::default();
 
     status = blast_gap_align_set_up(
         program,
@@ -1991,7 +1978,6 @@ pub unsafe extern "C-unwind" fn blast_run_preliminary_search_with_interrupt(
     );
     if status != 0 {
         /* Blast_DiagnosticsUpdate(diagnostics, local_diagnostics); */
-        blast_diagnostics_free(local_diagnostics);
         return status;
     }
 
@@ -2010,7 +1996,7 @@ pub unsafe extern "C-unwind" fn blast_run_preliminary_search_with_interrupt(
         psi_options,
         db_options,
         hsp_stream,
-        local_diagnostics,
+        &mut local_diagnostics,
         interrupt_search,
         progress_info,
     ) as i16;
@@ -2021,7 +2007,6 @@ pub unsafe extern "C-unwind" fn blast_run_preliminary_search_with_interrupt(
         ext_params = blast_extension_parameters_free(ext_params);
         eff_len_params = blast_effective_lengths_parameters_free(eff_len_params);
         /* Blast_DiagnosticsUpdate(diagnostics, local_diagnostics); */
-        blast_diagnostics_free(local_diagnostics);
         return status;
     }
 
@@ -2035,8 +2020,7 @@ pub unsafe extern "C-unwind" fn blast_run_preliminary_search_with_interrupt(
     eff_len_params = blast_effective_lengths_parameters_free(eff_len_params);
 
     /* Now update the input diagonistics structure. */
-    blast_diagnostics_update(diagnostics, local_diagnostics);
-    blast_diagnostics_free(local_diagnostics);
+    blast_diagnostics_update(diagnostics, &local_diagnostics);
 
     status
 }
@@ -2083,7 +2067,7 @@ pub unsafe extern "C-unwind" fn s_blast_run_full_search_clean_up(
 /// search [in, optional]
 /// @param progress_info contains information about the progress of the current
 /// BLAST search [in|out]
-pub unsafe extern "C-unwind" fn blast_run_full_search(
+pub unsafe fn blast_run_full_search(
     program_number: EBlastProgramType,
     query: *mut BLAST_SequenceBlk,
     query_info: *mut BlastQueryInfo,
@@ -2099,7 +2083,7 @@ pub unsafe extern "C-unwind" fn blast_run_full_search(
     db_options: *const BlastDatabaseOptions,
     hsp_stream: *mut BlastHSPStream,
     rps_info: *const BlastRPSInfo,
-    diagnostics: *mut BlastDiagnostics,
+    diagnostics: &mut BlastDiagnostics,
     results: *mut *mut BlastHSPResults,
     interrupt_search: TInterruptFnPtr,
     progress_info: *mut SBlastProgress,
@@ -2161,7 +2145,7 @@ pub unsafe extern "C-unwind" fn blast_run_full_search(
 
     if blast_program_is_phi_blast(program_number) != 0 {
         pattern_blk = (*lookup_wrap).lut.cast();
-        (*pattern_blk).num_patterns_db = (*(*diagnostics).ungapped_stat).lookup_hits as i32;
+        (*pattern_blk).num_patterns_db = diagnostics.ungapped_stat.lookup_hits as i32;
     }
 
     status = blast_compute_traceback(

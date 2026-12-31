@@ -103,3 +103,6 @@ BLAST_GapAlignStructNew | numbers | with ChainingStructNew
 MBSpaceNew | calls | the memory is a Vec's
 s_BlastGreedyAlignMemAlloc | calls | the memory is a Vec's
 s_CreateTable | numbers | the table's length is in its type
+Blast_PerrorEx | calls | Blast_MessageFree frees the structure that code 0 doesn't need; the port makes none
+Blast_PerrorEx | numbers | 512 is the size of the buffer for the text of an unknown code
+Blast_RunPreliminarySearchWithInterrupt | calls | the local BlastDiagnostics is a value, which needs no Blast_DiagnosticsInit and Blast_DiagnosticsFree
