@@ -2,7 +2,7 @@
 //! what alias files and the user's lists include and exclude.
 //!
 //! The original's `m_Lease` is never used and is left out, with `UnLease`.
-use super::r#impl::seqdbatlas::{CSeqDBAtlas, CSeqDBFileMemMap, TIndx};
+use super::r#impl::seqdbatlas::{CSeqDBAtlas, CSeqDBFileMemMap};
 use super::r#impl::seqdbfile::{CSeqDBRawFile, ReadSwapped};
 use super::r#impl::seqdbgeneral::CSeqDB_Path;
 use super::seqdbbitset::{CSeqDB_BitSet, ESpecialCase};
@@ -326,7 +326,7 @@ impl CSeqDBOIDList {
         lease.init(r#fn.get_path_s())?;
 
         let mut bitset;
-        unsafe {
+        {
             u32::read_swapped(&volmask, &lease, 0, &mut num_oids)?;
 
             // This is the index of the last oid, not the count of oids...
@@ -335,11 +335,11 @@ impl CSeqDBOIDList {
             let file_length = volmask.get_file_length();
 
             // Cast forces signed/unsigned conversion.
-            volmask.get_file_data_ptr(&lease, 4, file_length)?;
+            let data = volmask.get_file_data(&lease, 4, file_length)?;
 
             // A file that is too short for its number of OIDs is not read beyond its end.
             let bytes = (num_oids as usize).wrapping_add(31) as u32 as usize / 32 * 4;
-            let bitmap = std::slice::from_raw_parts(lease.get_file_data_ptr(4), bytes.min((file_length - 4 as TIndx) as usize));
+            let bitmap = &data[..bytes.min(data.len())];
 
             bitset = CSeqDB_BitSet::from_bytes(vol_start, vol_end, bitmap);
         }

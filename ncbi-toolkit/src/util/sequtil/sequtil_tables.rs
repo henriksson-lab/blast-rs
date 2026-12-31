@@ -2076,229 +2076,240 @@ static CNcbi8naAmbig_scm_Table: [bool; 256] = [
 pub struct CIupacnaToIupacna;
 
 impl CIupacnaToIupacna {
-    pub fn get_table() -> *const u8 {
-        CIupacnaToIupacna_scm_Table.as_ptr()
+    pub fn get_table() -> &'static [u8; 256] {
+        &CIupacnaToIupacna_scm_Table
     }
 }
 
 pub struct CIupacnaTo2na;
 
 impl CIupacnaTo2na {
-    pub fn get_table() -> *const u8 {
-        CIupacnaTo2na_scm_Table.as_ptr()
+    pub fn get_table() -> &'static [u8; 1024] {
+        &CIupacnaTo2na_scm_Table
     }
 }
 
 pub struct CIupacnaTo2naExpand;
 
 impl CIupacnaTo2naExpand {
-    pub fn get_table() -> *const u8 {
-        CIupacnaTo2naExpand_scm_Table.as_ptr()
+    pub fn get_table() -> &'static [u8; 256] {
+        &CIupacnaTo2naExpand_scm_Table
     }
 }
 
 pub struct CIupacnaTo4na;
 
 impl CIupacnaTo4na {
-    pub fn get_table() -> *const u8 {
-        CIupacnaTo4na_scm_Table.as_ptr()
+    pub fn get_table() -> &'static [u8; 512] {
+        &CIupacnaTo4na_scm_Table
     }
 }
 
 pub struct CIupacnaTo8na;
 
 impl CIupacnaTo8na {
-    pub fn get_table() -> *const u8 {
-        CIupacnaTo8na_scm_Table.as_ptr()
+    pub fn get_table() -> &'static [u8; 256] {
+        &CIupacnaTo8na_scm_Table
     }
 }
 
 pub struct C2naToIupacna;
 
 impl C2naToIupacna {
-    pub fn get_table() -> *const u8 {
-        C2naToIupacna_scm_Table.as_ptr()
+    pub fn get_table() -> &'static [u8; 1024] {
+        &C2naToIupacna_scm_Table
     }
 }
 
 pub struct C2naTo2naExpand;
 
 impl C2naTo2naExpand {
-    pub fn get_table() -> *const u8 {
-        C2naTo2naExpand_scm_Table.as_ptr()
+    pub fn get_table() -> &'static [u8; 1024] {
+        &C2naTo2naExpand_scm_Table
     }
 }
 
 pub struct C2naTo4na;
 
 impl C2naTo4na {
-    pub fn get_table(boundry: bool) -> *const u8 {
-        if boundry { C2naTo4na_scm_Table0.as_ptr() } else { C2naTo4na_scm_Table1.as_ptr() }
+    /// The table for an offset of 0.
+    pub fn get_table0() -> &'static [u8; 512] {
+        &C2naTo4na_scm_Table0
+    }
+    pub fn get_table1() -> &'static [u8; 768] {
+        &C2naTo4na_scm_Table1
     }
 }
 
 pub struct C2naTo8na;
 
 impl C2naTo8na {
-    pub fn get_table() -> *const u8 {
-        C2naTo8na_scm_Table.as_ptr()
+    pub fn get_table() -> &'static [u8; 1024] {
+        &C2naTo8na_scm_Table
     }
 }
 
 pub struct C2naExpandToIupacna;
 
 impl C2naExpandToIupacna {
-    pub fn get_table() -> *const u8 {
-        C2naExpandToIupacna_scm_Table.as_ptr()
+    pub fn get_table() -> &'static [u8; 256] {
+        &C2naExpandToIupacna_scm_Table
     }
 }
 
 pub struct C4naToIupacna;
 
 impl C4naToIupacna {
-    pub fn get_table() -> *const u8 {
-        C4naToIupacna_scm_Table.as_ptr()
+    pub fn get_table() -> &'static [u8; 512] {
+        &C4naToIupacna_scm_Table
     }
 }
 
 pub struct C4naTo2na;
 
 impl C4naTo2na {
-    pub fn get_table(offset: usize) -> *const u8 {
-        if offset == 0 { C4naTo2na_scm_Table0.as_ptr() } else { C4naTo2na_scm_Table1.as_ptr() }
+    /// The table for an offset of 0.
+    pub fn get_table0() -> &'static [u8; 512] {
+        &C4naTo2na_scm_Table0
+    }
+    pub fn get_table1() -> &'static [u8; 768] {
+        &C4naTo2na_scm_Table1
     }
 }
 
 pub struct C4naTo2naExpand;
 
 impl C4naTo2naExpand {
-    pub fn get_table() -> *const u8 {
-        C4naTo2naExpand_scm_Table.as_ptr()
+    pub fn get_table() -> &'static [u8; 512] {
+        &C4naTo2naExpand_scm_Table
     }
 }
 
 pub struct C4naTo8na;
 
 impl C4naTo8na {
-    pub fn get_table() -> *const u8 {
-        C4naTo8na_scm_Table.as_ptr()
+    pub fn get_table() -> &'static [u8; 512] {
+        &C4naTo8na_scm_Table
     }
 }
 
 pub struct C8naToIupacna;
 
 impl C8naToIupacna {
-    pub fn get_table() -> *const u8 {
-        C8naToIupacna_scm_Table.as_ptr()
+    pub fn get_table() -> &'static [u8; 256] {
+        &C8naToIupacna_scm_Table
     }
 }
 
 pub struct C8naTo2na;
 
 impl C8naTo2na {
-    pub fn get_table() -> *const u8 {
-        C8naTo2na_scm_Table.as_ptr()
+    pub fn get_table() -> &'static [u8; 1024] {
+        &C8naTo2na_scm_Table
     }
 }
 
 pub struct CIupacaaToStdaa;
 
 impl CIupacaaToStdaa {
-    pub fn get_table() -> *const u8 {
-        CIupacaaToStdaa_scm_Table.as_ptr()
+    pub fn get_table() -> &'static [u8; 256] {
+        &CIupacaaToStdaa_scm_Table
     }
 }
 
 pub struct CEaaToIupacaa;
 
 impl CEaaToIupacaa {
-    pub fn get_table() -> *const u8 {
-        CEaaToIupacaa_scm_Table.as_ptr()
+    pub fn get_table() -> &'static [u8; 256] {
+        &CEaaToIupacaa_scm_Table
     }
 }
 
 pub struct CEaaToStdaa;
 
 impl CEaaToStdaa {
-    pub fn get_table() -> *const u8 {
-        CEaaToStdaa_scm_Table.as_ptr()
+    pub fn get_table() -> &'static [u8; 256] {
+        &CEaaToStdaa_scm_Table
     }
 }
 
 pub struct CStdaaToIupacaa;
 
 impl CStdaaToIupacaa {
-    pub fn get_table() -> *const u8 {
-        CStdaaToIupacaa_scm_Table.as_ptr()
+    pub fn get_table() -> &'static [u8; 256] {
+        &CStdaaToIupacaa_scm_Table
     }
 }
 
 pub struct CStdaaToEaa;
 
 impl CStdaaToEaa {
-    pub fn get_table() -> *const u8 {
-        CStdaaToEaa_scm_Table.as_ptr()
+    pub fn get_table() -> &'static [u8; 256] {
+        &CStdaaToEaa_scm_Table
     }
 }
 
 pub struct CIupacnaCmp;
 
 impl CIupacnaCmp {
-    pub fn get_table() -> *const u8 {
-        CIupacnaCmp_scm_Table.as_ptr()
+    pub fn get_table() -> &'static [u8; 256] {
+        &CIupacnaCmp_scm_Table
     }
 }
 
 pub struct C8naCmp;
 
 impl C8naCmp {
-    pub fn get_table() -> *const u8 {
-        C8naCmp_scm_Table.as_ptr()
+    pub fn get_table() -> &'static [u8; 256] {
+        &C8naCmp_scm_Table
     }
 }
 
 pub struct C2naRevCmp;
 
 impl C2naRevCmp {
-    pub fn get_table(offset: usize) -> *const u8 {
-        match offset {
-            0 => C2naRevCmp_scm_Table0.as_ptr(),
-            1 => C2naRevCmp_scm_Table1.as_ptr(),
-            2 => C2naRevCmp_scm_Table2.as_ptr(),
-            _ => C2naRevCmp_scm_Table3.as_ptr(),
-        }
+    /// The table for an offset of 0, 1 or 2.
+    pub fn get_table(offset: usize) -> &'static [u8; 512] {
+        [&C2naRevCmp_scm_Table0, &C2naRevCmp_scm_Table1, &C2naRevCmp_scm_Table2][offset]
+    }
+    pub fn get_table3() -> &'static [u8; 256] {
+        &C2naRevCmp_scm_Table3
     }
 }
 
 pub struct C4naRevCmp;
 
 impl C4naRevCmp {
-    pub fn get_table(offset: usize) -> *const u8 {
-        if offset == 0 { C4naRevCmp_scm_Table0.as_ptr() } else { C4naRevCmp_scm_Table1.as_ptr() }
+    /// The table for an offset of 0.
+    pub fn get_table0() -> &'static [u8; 512] {
+        &C4naRevCmp_scm_Table0
+    }
+    pub fn get_table1() -> &'static [u8; 256] {
+        &C4naRevCmp_scm_Table1
     }
 }
 
 pub struct CIupacnaAmbig;
 
 impl CIupacnaAmbig {
-    pub fn get_table() -> *const bool {
-        CIupacnaAmbig_scm_Table.as_ptr()
+    pub fn get_table() -> &'static [bool; 256] {
+        &CIupacnaAmbig_scm_Table
     }
 }
 
 pub struct CNcbi4naAmbig;
 
 impl CNcbi4naAmbig {
-    pub fn get_table() -> *const bool {
-        CNcbi4naAmbig_scm_Table.as_ptr()
+    pub fn get_table() -> &'static [bool; 256] {
+        &CNcbi4naAmbig_scm_Table
     }
 }
 
 pub struct CNcbi8naAmbig;
 
 impl CNcbi8naAmbig {
-    pub fn get_table() -> *const bool {
-        CNcbi8naAmbig_scm_Table.as_ptr()
+    pub fn get_table() -> &'static [bool; 256] {
+        &CNcbi8naAmbig_scm_Table
     }
 }
 

@@ -34,7 +34,7 @@ pub fn write_blast_seqidlist_file(idlist: &[string], os: &mut CNcbiOfstream, tit
                 vol_names.push(b' ');
             }
             let mut v = string::new();
-            unsafe { CSeqDB_Path::new(itr).find_base_name().get_string(&mut v) };
+            CSeqDB_Path::new(itr).find_base_name().get_string(&mut v);
             vol_names.extend_from_slice(&v);
         }
         db_date = seqdb.get_date()?;

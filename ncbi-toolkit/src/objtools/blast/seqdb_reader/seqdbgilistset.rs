@@ -1,6 +1,6 @@
 //! objtools/blast/seqdb_reader/seqdbgilistset: the id lists that apply to a database: the user's
 //! and those that alias files name.
-use super::r#impl::seqdbatlas::{CSeqDBAtlas, CSeqDBFileMemMap, TIndx};
+use super::r#impl::seqdbatlas::{CSeqDBAtlas, CSeqDBFileMemMap};
 use super::r#impl::seqdbgeneral::CSeqDB_Path;
 use super::r#impl::seqdbvol::CSeqDBVol;
 use super::seqdbcommon::*;
@@ -34,14 +34,10 @@ struct CSeqDBNodeFileIdList;
 
 impl CSeqDBNodeFileIdList {
     fn new(atlas: &'static CSeqDBAtlas, fname: &CSeqDB_Path, list_type: EGiListType) -> Result<CSeqDBGiList, CException> {
-        let mut file_size: TIndx = 0;
-
         // Take exclusive access to the lease; it is released when this returns.
         let memlease = CSeqDBFileMemMap::from_filename(atlas, fname.get_path_s())?;
-        atlas.get_file_size_l(fname.get_path_s(), &mut file_size);
 
-        let fbeginp = memlease.get_file_data_ptr(0);
-        let file = if fbeginp.is_null() { &[][..] } else { unsafe { std::slice::from_raw_parts(fbeginp, file_size as usize) } };
+        let file = memlease.get_file_data();
 
         let list = CSeqDBGiList::new();
         let m = list.m();

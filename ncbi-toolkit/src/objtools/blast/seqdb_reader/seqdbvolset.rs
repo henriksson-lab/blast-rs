@@ -80,7 +80,7 @@ impl CSeqDBVolSet {
     ) -> Result<(), CException> {
         let num_oids = self.x_get_num_oids();
 
-        let new_volp = Box::new(unsafe { CSeqDBVol::new(atlas, nm, pn, user_list, neg_list, num_oids)? });
+        let new_volp = Box::new(CSeqDBVol::new(atlas, nm, pn, user_list, neg_list, num_oids)?);
 
         let mut new_vol = CSeqDBVolEntry::new(new_volp);
         new_vol.set_start_and_end(num_oids);

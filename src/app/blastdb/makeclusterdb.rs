@@ -115,7 +115,7 @@ struct CClusterDBSource<'c> {
     m_Clusters: &'c [Rc<CCluster>],
     m_CurrentCluster: usize,
 
-    m_Blobs: Vec<CBlastDbBlob>,
+    m_Blobs: Vec<CBlastDbBlob<'static>>,
     m_ColumnIds: Vec<i32>,
     m_ColumnNames: Vec<string>,
     m_MaskIds: Vec<i32>,
@@ -195,15 +195,7 @@ impl IRawSequenceSource for CClusterDBSource<'_> {
             NCBI_THROW!(CSeqDBException, eArgErr, "Oid not found");
         }
 
-        let mut seq_ptr = std::ptr::null();
-        let (mut slength, mut alength) = (0, 0);
-        self.m_Source.get_raw_seq_and_ambig(ref_oid, Some(&mut seq_ptr), Some(&mut slength), Some(&mut alength))?;
-
-        // As in the original, the sequence is given back below, but the caller still uses it: the file stays mapped.
-        unsafe {
-            *sequence = std::slice::from_raw_parts(seq_ptr, slength as usize);
-            *ambiguities = std::slice::from_raw_parts(seq_ptr.add(slength as usize), alength as usize);
-        }
+        (*sequence, *ambiguities) = self.m_Source.get_raw_seq_and_ambig(ref_oid)?;
 
         // Process deflines: the one of the reference id, with the taxids of all in the cluster
         let ref_defline_set = self.m_Source.get_hdr(ref_oid)?;
@@ -267,13 +259,14 @@ impl IRawSequenceSource for CClusterDBSource<'_> {
 
         // The column IDs will be the same each time; another approach is to only send back the IDs for those columns that are non-empty.
         *column_ids = self.m_ColumnIds.clone();
-        self.m_Blobs.resize_with(column_ids.len(), || CBlastDbBlob::new(0));
-        for (id, blob) in column_ids.iter().zip(&mut self.m_Blobs) {
-            self.m_Source.get_column_blob(*id, ref_oid, blob)?;
+        self.m_Blobs.clear();
+        for id in column_ids.iter() {
+            let mut blob = CBlastDbBlob::new(0);
+            self.m_Source.get_column_blob(*id, ref_oid, &mut blob)?;
+            self.m_Blobs.push(CBlastDbBlob::from_data(blob.str()));
         }
         column_blobs.extend(self.m_Blobs.iter().map(|b| b.str()));
 
-        self.m_Source.ret_sequence(&mut seq_ptr);
         self.m_CurrentCluster += 1;
 
         Ok(true)

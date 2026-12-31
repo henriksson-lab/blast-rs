@@ -1,6 +1,7 @@
 //! objtools/blast/seqdb_reader/impl/seqdb_lmdb: accessions and taxonomy ids of version 5 databases.
 use crate::{NCBI_THROW, STR};
 use super::super::seqdbcommon::*;
+use super::seqdbfile::s_damaged;
 use super::seqdbgeneral::CSeqDB_Path;
 use crate::corelib::ncbidiag::{eDiag_Info, log_post};
 use crate::corelib::ncbiexpt::CException;
@@ -8,7 +9,7 @@ use crate::corelib::ncbifile::{CFile, CMemoryFile};
 use crate::corelib::string;
 use crate::objects::{CSeq_id, TTaxId};
 use crate::util::lmdbxx::{self as lmdb, *};
-use std::cell::Cell;
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
 use std::collections::BTreeSet;
 use std::sync::Mutex;
 
@@ -142,11 +143,11 @@ impl CBlastLMDBManager {
         })
     }
 
-    pub fn get_read_env_acc(&self, fname: &string, opened: Option<&Cell<bool>>) -> Result<(*mut MDB_env, MDB_dbi), CException> {
+    pub fn get_read_env_acc(&self, fname: &string, opened: Option<&AtomicBool>) -> Result<(*mut MDB_env, MDB_dbi), CException> {
         self.x_with_blast_env(fname, eLMDB, opened, |p| Ok((p.m_env.handle(), p.get_dbi(eDbiAcc2oid)?)))
     }
 
-    pub fn get_read_env_tax(&self, fname: &string, opened: Option<&Cell<bool>>) -> Result<(*mut MDB_env, MDB_dbi), CException> {
+    pub fn get_read_env_tax(&self, fname: &string, opened: Option<&AtomicBool>) -> Result<(*mut MDB_env, MDB_dbi), CException> {
         self.x_with_blast_env(fname, eTaxId2Offsets, opened, |p| Ok((p.m_env.handle(), p.get_dbi(eDbiTaxid2offset)?)))
     }
 
@@ -156,7 +157,7 @@ impl CBlastLMDBManager {
         &self,
         fname: &string,
         file_type: ELMDBFileType,
-        opened: Option<&Cell<bool>>,
+        opened: Option<&AtomicBool>,
         f: impl FnOnce(&CBlastEnv) -> Result<R, CException>,
     ) -> Result<R, CException> {
         let mut list = self.m_env_list.lock().unwrap_or_else(|e| e.into_inner());
@@ -171,9 +172,9 @@ impl CBlastLMDBManager {
             }
         };
         if let Some(opened) = opened {
-            if !opened.get() {
+            if !opened.load(Relaxed) {
                 list[i].m_count += 1;
-                opened.set(true);
+                opened.store(true, Relaxed);
             }
         }
         f(&list[i])
@@ -210,13 +211,9 @@ pub struct CSeqDBLMDB {
     m_oid2tax_ids_file: string,
     m_tax_id2oids_file: string,
     m_tax_id2offsets_file: string,
-    m_lmdb_file_opened: Cell<bool>,
-    m_num_oids: Cell<TOid>,
+    m_lmdb_file_opened: AtomicBool,
+    m_num_oids: AtomicI32,
 }
-// The flag is only touched with the manager's lock held or while opening and closing.
-unsafe impl Send for CSeqDBLMDB {}
-unsafe impl Sync for CSeqDBLMDB {}
-
 fn s_get_oid(d: &[u8]) -> TOid {
     TOid::from_le_bytes([d[0], d[1], d[2], d[3]])
 }
@@ -233,8 +230,8 @@ impl CSeqDBLMDB {
             m_oid2tax_ids_file: get_file_name_from_existing_lmdb_file(fname, eOid2TaxIds)?,
             m_tax_id2oids_file: get_file_name_from_existing_lmdb_file(fname, eTaxId2Oids)?,
             m_tax_id2offsets_file: get_file_name_from_existing_lmdb_file(fname, eTaxId2Offsets)?,
-            m_lmdb_file_opened: Cell::new(false),
-            m_num_oids: Cell::new(0),
+            m_lmdb_file_opened: AtomicBool::new(false),
+            m_num_oids: AtomicI32::new(0),
         })
     }
 
@@ -254,7 +251,7 @@ impl CSeqDBLMDB {
         }
         let mut dbname = string::new();
         let p = CSeqDB_Path::new(file);
-        unsafe { p.find_base_name().get_string(&mut dbname) };
+        p.find_base_name().get_string(&mut dbname);
         let msg = if e.m_err_code == MDB_NOTFOUND { not_found } else { other };
         CException::new(file!(), line!(), "CSeqDBException", CSeqDBException::eArgErr, STR!(msg, dbname))
     }
@@ -323,7 +320,7 @@ impl CSeqDBLMDB {
         }
         CBlastLMDBManager::get_instance().close_env(&self.m_lmdb_file);
         for n in vol_num_oids.iter() {
-            self.m_num_oids.set(self.m_num_oids.get() + n);
+            self.m_num_oids.store(self.m_num_oids.load(Relaxed) + n, Relaxed);
         }
         Ok(())
     }
@@ -372,22 +369,20 @@ impl CSeqDBLMDB {
         }
         pairs.sort_unstable();
         let oid_file = CMemoryFile::new(&self.m_oid2seq_ids_file)?;
-        unsafe {
-            let lookup = CLookupSeqIds::new(&oid_file)?;
+        let lookup = CLookupSeqIds::new(&oid_file, &self.m_oid2seq_ids_file)?;
 
-            let mut i = 0;
-            while i < pairs.len() {
-                let mut file_idlist = Vec::new();
-                let mut input_idlist = Vec::new();
-                let current_oid = pairs[i].0;
-                lookup.get_seq_id_list_for_oid(current_oid, &mut file_idlist);
-                while i < pairs.len() && current_oid == pairs[i].0 {
-                    input_idlist.push(pairs[i].1.clone());
-                    i += 1;
-                }
-                if s_compare_id_list(&file_idlist, &input_idlist)? {
-                    rv.push(current_oid);
-                }
+        let mut i = 0;
+        while i < pairs.len() {
+            let mut file_idlist = Vec::new();
+            let mut input_idlist = Vec::new();
+            let current_oid = pairs[i].0;
+            lookup.get_seq_id_list_for_oid(current_oid, &mut file_idlist)?;
+            while i < pairs.len() && current_oid == pairs[i].0 {
+                input_idlist.push(pairs[i].1.clone());
+                i += 1;
+            }
+            if s_compare_id_list(&file_idlist, &input_idlist)? {
+                rv.push(current_oid);
             }
         }
         Ok(())
@@ -440,29 +435,24 @@ impl CSeqDBLMDB {
         }
         CBlastLMDBManager::get_instance().close_env(&self.m_tax_id2offsets_file);
 
-        let mut oids_set = vec![false; self.m_num_oids.get() as usize];
+        let mut oids_set = vec![false; self.m_num_oids.load(Relaxed) as usize];
         let oid_file = CMemoryFile::new(&self.m_tax_id2oids_file)?;
-        let start_ptr = oid_file.get_ptr() as *const u8;
+        let damaged = || s_damaged(&self.m_tax_id2oids_file);
         for offset in &offsets {
-            unsafe {
-                let mut list_ptr = start_ptr.add(*offset as usize) as *const u32;
-                let num_of_oids = list_ptr.read_unaligned();
-                let mut count = 0;
-                list_ptr = list_ptr.add(1);
-                while count < num_of_oids {
-                    let oid = list_ptr.read_unaligned();
-                    if !oids_set[oid as usize] {
-                        oids.push(oid as TOid);
-                        oids_set[oid as usize] = true;
-                    }
-                    count += 1;
-                    list_ptr = list_ptr.add(1);
+            let list = oid_file.get_data().get(*offset as usize..).and_then(|l| l.split_first_chunk::<4>()).ok_or_else(damaged)?;
+            let num_of_oids = u32::from_ne_bytes(*list.0) as usize;
+            for oid in list.1.get(..num_of_oids * 4).ok_or_else(damaged)?.chunks_exact(4) {
+                let oid = u32::from_ne_bytes(*oid.first_chunk().unwrap());
+                let found = oids_set.get_mut(oid as usize).ok_or_else(damaged)?;
+                if !*found {
+                    oids.push(oid as TOid);
+                    *found = true;
                 }
             }
         }
 
         let oids_sz = oids.len() as i32;
-        if (oids_sz as f64) * (oids_sz as f64).ln() < self.m_num_oids.get() as f64 {
+        if (oids_sz as f64) * (oids_sz as f64).ln() < self.m_num_oids.load(Relaxed) as f64 {
             oids.sort_unstable();
         } else {
             oids.clear();
@@ -483,17 +473,15 @@ impl CSeqDBLMDB {
 
         let oid_file = CMemoryFile::new(&self.m_oid2tax_ids_file)?;
         let tax_id_list: BTreeSet<TTaxId> = tax_ids_found.iter().copied().collect();
-        unsafe {
-            let lookup = CLookupTaxIds::new(&oid_file)?;
+        let lookup = CLookupTaxIds::new(&oid_file, &self.m_oid2tax_ids_file)?;
 
-            for oid in oids {
-                let mut file_list = Vec::new();
-                lookup.get_tax_id_list_for_oid(oid, &mut file_list);
-                if file_list.len() > tax_ids.len() {
-                    continue;
-                } else if file_list.iter().all(|t| tax_id_list.contains(t)) {
-                    rv.push(oid);
-                }
+        for oid in oids {
+            let mut file_list = Vec::new();
+            lookup.get_tax_id_list_for_oid(oid, &mut file_list)?;
+            if file_list.len() > tax_ids.len() {
+                continue;
+            } else if file_list.iter().all(|t| tax_id_list.contains(t)) {
+                rv.push(oid);
             }
         }
         Ok(())
@@ -502,13 +490,11 @@ impl CSeqDBLMDB {
     /// Get the taxonomy ids of OIDs, added to the set.
     pub fn get_tax_ids_for_oids(&self, oids: &[TOid], tax_ids: &mut BTreeSet<TTaxId>) -> Result<(), CException> {
         let oid_file = CMemoryFile::new(&self.m_oid2tax_ids_file)?;
-        unsafe {
-            let lookup = CLookupTaxIds::new(&oid_file)?;
-            let mut taxid_list = Vec::new();
-            for oid in oids {
-                lookup.get_tax_id_list_for_oid(*oid, &mut taxid_list);
-                tax_ids.extend(&taxid_list);
-            }
+        let lookup = CLookupTaxIds::new(&oid_file, &self.m_oid2tax_ids_file)?;
+        let mut taxid_list = Vec::new();
+        for oid in oids {
+            lookup.get_tax_id_list_for_oid(*oid, &mut taxid_list)?;
+            tax_ids.extend(&taxid_list);
         }
         Ok(())
     }
@@ -516,45 +502,69 @@ impl CSeqDBLMDB {
 
 impl Drop for CSeqDBLMDB {
     fn drop(&mut self) {
-        if self.m_lmdb_file_opened.get() {
+        if self.m_lmdb_file_opened.load(Relaxed) {
             CBlastLMDBManager::get_instance().close_env(&self.m_lmdb_file);
-            self.m_lmdb_file_opened.set(false);
+            self.m_lmdb_file_opened.store(false, Relaxed);
         }
     }
 }
 
 /// Reader of the file that lists the Seq-ids of each OID: the number of OIDs, the end of each
 /// one's data, and the data.
-struct CLookupSeqIds {
-    m_index_start: *const u64,
-    m_data_start: *const u8,
+struct CLookupSeqIds<'a> {
+    m_index: &'a [u8],
+    m_data: &'a [u8],
+    m_file: &'a string,
 }
 
-impl CLookupSeqIds {
-    unsafe fn new(file: &CMemoryFile) -> Result<Self, CException> {
-        let mut m_index_start = file.get_ptr() as *const u64;
-        if m_index_start.is_null() {
+/// The two parts of such a file: the ends of the data, and the data.
+fn s_split_lookup_file<'a>(file: &'a CMemoryFile, name: &'a string) -> Result<(&'a [u8], &'a [u8]), CException> {
+    let Some((num_of_oids, rest)) = file.get_data().split_first_chunk::<8>() else {
+        return Err(s_damaged(name));
+    };
+    rest.split_at_checked((u64::from_ne_bytes(*num_of_oids) as usize).saturating_mul(8)).ok_or_else(|| s_damaged(name))
+}
+
+/// The data of an OID, `size` bytes for each element.
+fn s_lookup_data<'a>(index: &[u8], data: &'a [u8], oid: TOid, size: usize, name: &string) -> Result<&'a [u8], CException> {
+    let end = |oid: TOid| index.get(oid as usize * 8..).and_then(|i| i.first_chunk()).map(|i| (u64::from_ne_bytes(*i) as usize).saturating_mul(size));
+    let begin = if oid == 0 { Some(0) } else { end(oid - 1) };
+    let (Some(begin), Some(end)) = (begin, end(oid)) else {
+        return Err(s_damaged(name));
+    };
+    if begin >= end {
+        return Ok(&[]);
+    }
+    data.get(begin..end).ok_or_else(|| s_damaged(name))
+}
+
+impl<'a> CLookupSeqIds<'a> {
+    fn new(file: &'a CMemoryFile, name: &'a string) -> Result<Self, CException> {
+        if file.get_data().is_empty() {
             NCBI_THROW!(CSeqDBException, eArgErr, "Failed to open oid-to-seqid lookup file");
         }
-        let num_of_oids = *m_index_start;
-        m_index_start = m_index_start.add(1);
-        Ok(CLookupSeqIds { m_index_start, m_data_start: (file.get_ptr() as *const u8).add(8 * (num_of_oids as usize + 1)) })
+        let (m_index, m_data) = s_split_lookup_file(file, name)?;
+        Ok(CLookupSeqIds { m_index, m_data, m_file: name })
     }
 
-    unsafe fn get_seq_id_list_for_oid(&self, oid: TOid, idlist: &mut Vec<string>) {
-        let index_ptr = self.m_index_start.offset(oid as isize);
-        let end = self.m_data_start.add(*index_ptr as usize);
-        let mut begin = if oid == 0 { self.m_data_start } else { self.m_data_start.add(*index_ptr.sub(1) as usize) };
-        while begin < end {
-            let mut id_len = *begin as usize;
-            begin = begin.add(1);
+    fn get_seq_id_list_for_oid(&self, oid: TOid, idlist: &mut Vec<string>) -> Result<(), CException> {
+        let mut data = s_lookup_data(self.m_index, self.m_data, oid, 1, self.m_file)?;
+        while let Some((id_len, mut rest)) = data.split_first() {
+            let mut id_len = *id_len as usize;
             if id_len == 0xFF {
-                id_len = (begin as *const u32).read_unaligned() as usize;
-                begin = begin.add(4);
+                let Some((len, r)) = rest.split_first_chunk() else {
+                    return Err(s_damaged(self.m_file));
+                };
+                id_len = u32::from_ne_bytes(*len) as usize;
+                rest = r;
             }
-            idlist.push(std::slice::from_raw_parts(begin, id_len).to_vec());
-            begin = begin.add(id_len);
+            let Some((id, rest)) = rest.split_at_checked(id_len) else {
+                return Err(s_damaged(self.m_file));
+            };
+            idlist.push(id.to_vec());
+            data = rest;
         }
+        Ok(())
     }
 }
 
@@ -608,31 +618,26 @@ fn s_compare_id_list(file_idlist: &[string], input_idlist: &[string]) -> Result<
 }
 
 /// Reader of the file that lists the taxonomy ids of each OID.
-struct CLookupTaxIds {
-    m_index_start: *const u64,
-    m_data_start: *const i32,
+struct CLookupTaxIds<'a> {
+    m_index: &'a [u8],
+    m_data: &'a [u8],
+    m_file: &'a string,
 }
 
-impl CLookupTaxIds {
-    unsafe fn new(file: &CMemoryFile) -> Result<Self, CException> {
-        let mut m_index_start = file.get_ptr() as *const u64;
-        if m_index_start.is_null() {
+impl<'a> CLookupTaxIds<'a> {
+    fn new(file: &'a CMemoryFile, name: &'a string) -> Result<Self, CException> {
+        if file.get_data().is_empty() {
             NCBI_THROW!(CSeqDBException, eArgErr, "Failed to open oid-to-taxids lookup file");
         }
-        let num_of_oids = *m_index_start;
-        m_index_start = m_index_start.add(1);
-        Ok(CLookupTaxIds { m_index_start, m_data_start: (file.get_ptr() as *const i32).add(2 * (num_of_oids as usize + 1)) })
+        let (m_index, m_data) = s_split_lookup_file(file, name)?;
+        Ok(CLookupTaxIds { m_index, m_data, m_file: name })
     }
 
-    unsafe fn get_tax_id_list_for_oid(&self, oid: TOid, taxid_list: &mut Vec<TTaxId>) {
+    fn get_tax_id_list_for_oid(&self, oid: TOid, taxid_list: &mut Vec<TTaxId>) -> Result<(), CException> {
         taxid_list.clear();
-        let index_ptr = self.m_index_start.offset(oid as isize);
-        let end = self.m_data_start.add(*index_ptr as usize);
-        let mut begin = if oid == 0 { self.m_data_start } else { self.m_data_start.add(*index_ptr.sub(1) as usize) };
-        while begin < end {
-            taxid_list.push(*begin);
-            begin = begin.add(1);
-        }
+        let data = s_lookup_data(self.m_index, self.m_data, oid, 4, self.m_file)?;
+        taxid_list.extend(data.chunks_exact(4).map(|t| TTaxId::from_ne_bytes(*t.first_chunk().unwrap())));
+        Ok(())
     }
 }
 

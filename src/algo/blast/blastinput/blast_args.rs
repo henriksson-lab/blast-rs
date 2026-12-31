@@ -1836,7 +1836,7 @@ impl IBlastCmdLineArgs for CIgBlastArgs {
 
                 let arg_seqidlist = arg_db + "_seqidlist";
                 if set(&arg_seqidlist)? {
-                    let fn_ = unsafe { seq_db_resolve_db_path(args.get(&arg_seqidlist)?.as_string()?)? };
+                    let fn_ = seq_db_resolve_db_path(args.get(&arg_seqidlist)?.as_string()?)?;
                     db.set_gi_list(Some(Arc::new(CSeqDBFileGiList::new(&fn_, EIdType::eSiList)?.into())))?;
                 }
 
@@ -2097,7 +2097,7 @@ fn s_open(filename: &[u8]) -> CNcbiIstream {
 fn s_get_tax_id_list(in_: &string, is_file: bool, is_negative_list: bool, sdb: &mut CSearchDatabase, is_target_only: bool) -> Result<(), CException> {
     let mut ids: Vec<string> = Vec::new();
     if is_file {
-        let filename = unsafe { seq_db_resolve_db_path(in_)? };
+        let filename = seq_db_resolve_db_path(in_)?;
         if filename.is_empty() {
             NCBI_THROW!(CInputException, eInvalidInput, STR!("File is not acessible: ", in_));
         }
@@ -2385,7 +2385,7 @@ impl IBlastCmdLineArgs for CBlastDatabaseArgs {
             let mut db = CSearchDatabase::new(&local_dblist, mol_type);
 
             let file_list = |name: &str, idtype: EIdType| -> Result<Option<Arc<CSeqDBGiList>>, CException> {
-                let fn_ = unsafe { seq_db_resolve_db_path(args.get(name)?.as_string()?)? };
+                let fn_ = seq_db_resolve_db_path(args.get(name)?.as_string()?)?;
                 Ok(Some(Arc::new(CSeqDBFileGiList::new(&fn_, idtype)?)))
             };
             let no_expansion = || args.get(kArgNoTaxIdExpansion)?.as_boolean();

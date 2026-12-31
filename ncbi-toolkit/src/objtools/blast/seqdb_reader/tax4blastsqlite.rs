@@ -29,7 +29,7 @@ impl CTaxonomy4BlastSQLite {
     /// An empty name means the default one. The file is searched for like a BLAST database.
     pub fn new(dbname: &string) -> Result<Self, CException> {
         let k_file_name = if dbname.is_empty() { Self::kDefaultName.into() } else { dbname.clone() };
-        let db_name = unsafe { seq_db_resolve_db_path(&k_file_name)? };
+        let db_name = seq_db_resolve_db_path(&k_file_name)?;
         if db_name.is_empty() {
             NCBI_THROW!(CSeqDBException, eFileErr, STR!("Database '", k_file_name, "' not found"));
         }

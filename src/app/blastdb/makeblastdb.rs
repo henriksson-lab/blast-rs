@@ -305,22 +305,13 @@ impl mt19937 {
 /// Raw sequence source: a BLAST database
 struct CRawSeqDBSource {
     m_Source: CSeqDB,
-    m_Sequence: *const u8,
     m_Oid: i32,
     m_RandomOids: Vec<i32>,
-    m_Blobs: Vec<CBlastDbBlob>,
+    m_Blobs: Vec<CBlastDbBlob<'static>>,
     m_ColumnIds: Vec<i32>,
     m_ColumnNames: Vec<string>,
     m_MaskIds: Vec<i32>,
     m_MaskIdMap: BTreeMap<i32, i32>,
-}
-
-impl Drop for CRawSeqDBSource {
-    fn drop(&mut self) {
-        if !self.m_Sequence.is_null() {
-            self.m_Source.ret_sequence(&mut self.m_Sequence);
-        }
-    }
 }
 
 impl CRawSeqDBSource {
@@ -366,7 +357,6 @@ impl CRawSeqDBSource {
 
         Ok(CRawSeqDBSource {
             m_Source: source,
-            m_Sequence: std::ptr::null(),
             m_Oid: 0,
             m_RandomOids: random_oids,
             m_Blobs: Vec::new(),
@@ -393,19 +383,8 @@ impl IRawSequenceSource for CRawSeqDBSource {
             return Ok(false);
         }
 
-        if !self.m_Sequence.is_null() {
-            self.m_Source.ret_sequence(&mut self.m_Sequence);
-            self.m_Sequence = std::ptr::null();
-        }
-
-        let (mut slength, mut alength) = (0, 0);
-        self.m_Source.get_raw_seq_and_ambig(oid, Some(&mut self.m_Sequence), Some(&mut slength), Some(&mut alength))?;
-
-        // The sequence is kept until the next call, or the end.
-        unsafe {
-            *sequence = std::slice::from_raw_parts(self.m_Sequence, slength as usize);
-            *ambiguities = std::slice::from_raw_parts(self.m_Sequence.add(slength as usize), alength as usize);
-        }
+        // The sequence stays in memory, since its file is mapped.
+        (*sequence, *ambiguities) = self.m_Source.get_raw_seq_and_ambig(oid)?;
 
         *deflines = self.m_Source.get_hdr(oid)?.map(|h| CBlast_def_line_set::clone(&h));
 
@@ -423,9 +402,11 @@ impl IRawSequenceSource for CRawSeqDBSource {
 
         // The column IDs will be the same each time; another approach is to only send back the IDs for those columns that are non-empty.
         *column_ids = self.m_ColumnIds.clone();
-        self.m_Blobs.resize_with(column_ids.len(), || CBlastDbBlob::new(0));
-        for (id, blob) in column_ids.iter().zip(&mut self.m_Blobs) {
-            self.m_Source.get_column_blob(*id, oid, blob)?;
+        self.m_Blobs.clear();
+        for id in column_ids.iter() {
+            let mut blob = CBlastDbBlob::new(0);
+            self.m_Source.get_column_blob(*id, oid, &mut blob)?;
+            self.m_Blobs.push(CBlastDbBlob::from_data(blob.str()));
         }
         column_blobs.extend(self.m_Blobs.iter().map(|b| b.str()));
 
@@ -457,7 +438,7 @@ fn s_split_quoted(dbname: &string) -> Vec<string> {
     seq_db_split_quoted(dbname, &mut subs, false);
     let get_string = |s: &CSeqDB_Substring| {
         let mut r = string::new();
-        unsafe { s.get_string(&mut r) };
+        s.get_string(&mut r);
         r
     };
     subs.iter().map(get_string).collect()

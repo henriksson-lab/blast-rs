@@ -177,7 +177,7 @@ impl CWriteDB {
     }
 
     /// Add blob data to a column.
-    pub fn set_blob_data(&mut self, col_id: i32) -> Result<&mut CBlastDbBlob, CException> {
+    pub fn set_blob_data(&mut self, col_id: i32) -> Result<&mut CBlastDbBlob<'static>, CException> {
         self.m_Impl.set_blob_data(col_id)
     }
 }
@@ -275,7 +275,7 @@ fn s_reader_type(is_protein: bool) -> seqdb::ESeqType {
 }
 
 fn s_does_blast_db_exist(dbname: &string, is_protein: bool) -> Result<bool, CException> {
-    let path = unsafe { seq_db_resolve_db_path_no_extension(dbname, if is_protein { b'p' } else { b'n' })? };
+    let path = seq_db_resolve_db_path_no_extension(dbname, if is_protein { b'p' } else { b'n' })?;
     if path.is_empty() {
         NCBI_THROW!(CSeqDBException, eFileErr, STR!("Failed to find ", if is_protein { "protein " } else { "nucleotide " }, dbname, " BLAST database"));
     }
@@ -507,7 +507,7 @@ pub fn write_db_create_oid_mask_db(input_db: &string, output_db: &string, seq_ty
     for (i, vol) in vols.iter().enumerate() {
         let v_path = CSeqDB_Path::new(vol);
         let mut v_basename = string::new();
-        unsafe { v_path.find_base_name().get_string(&mut v_basename) };
+        v_path.find_base_name().get_string(&mut v_basename);
 
         let mut oid_list = string::new();
         if oid_mask_type & fExcludeModel != 0 {

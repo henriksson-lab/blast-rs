@@ -690,6 +690,15 @@ impl CMemoryFile {
         self.m_ptr
     }
 
+    /// Not in the original: the mapped part, empty if there is none.
+    pub fn get_data(&self) -> &[u8] {
+        match self.m_segments.get(&(self.m_ptr as usize)) {
+            // Safety: the segment is mapped for reading until it is taken out of the map, which needs `&mut self`
+            Some(seg) if !self.m_ptr.is_null() => unsafe { std::slice::from_raw_parts(self.m_ptr, seg.m_length) },
+            _ => &[],
+        }
+    }
+
     pub fn get_size(&self) -> Result<usize, CException> {
         // Special case: file is not mapped and its length is zero.
         if self.m_ptr.is_null() && self.get_file_size() == 0 {

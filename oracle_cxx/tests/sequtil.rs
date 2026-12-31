@@ -57,10 +57,10 @@ impl IPackTarget for CTarget {
     fn gaps_ok(&self, _: ECodingType) -> bool {
         self.gaps
     }
-    fn new_segment(&mut self, coding: ECoding, length: u32) -> *mut u8 {
+    fn new_segment(&mut self, coding: ECoding, length: u32) -> &mut [u8] {
         let n = if coding == e_not_set { 0 } else { (length as usize).div_ceil(per_byte(coding)) };
         self.segments.push((coding, length, vec![0; n]));
-        self.segments.last_mut().unwrap().2.as_mut_ptr()
+        &mut self.segments.last_mut().unwrap().2
     }
 }
 

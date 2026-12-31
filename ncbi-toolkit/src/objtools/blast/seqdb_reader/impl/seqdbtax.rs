@@ -6,48 +6,41 @@ use crate::corelib::ncbidiag::{eDiag_Error, err_post};
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::ncbifile::{CFile, CMemoryFile};
 use crate::objects::TTaxId;
-use std::ptr::null;
 use std::sync::Mutex;
 
 /// Entry of the index file, in network byte order.
-#[repr(C)]
-struct CSeqDBTaxId {
-    m_taxid: u32,
-    m_offset: u32,
-}
+struct CSeqDBTaxId<'a>(&'a [u8]);
 
-impl CSeqDBTaxId {
-    unsafe fn get_tax_id(&self) -> TTaxId {
-        seq_db_get_std_ord(&self.m_taxid) as TTaxId
+const kTaxIdSize: usize = 8;
+
+impl CSeqDBTaxId<'_> {
+    fn get_tax_id(&self) -> TTaxId {
+        seq_db_get_std_ord::<u32>(self.0) as TTaxId
     }
     /// Offset of the entry in the data file.
-    unsafe fn get_offset(&self) -> i32 {
-        seq_db_get_std_ord(&self.m_offset) as i32
+    fn get_offset(&self) -> i32 {
+        seq_db_get_std_ord(&self.0[4..])
     }
 }
+
+const kDataStart: usize = 4 + // magic
+    4 + // taxid count
+    16; // 4 reserved fields
 
 /// The two files, opened once.
 struct CTaxDBFileInfo {
     m_all_taxid_count: i32,
     m_index_file_map: Option<CMemoryFile>,
     m_data_file_map: Option<CMemoryFile>,
-    m_index_ptr: *const CSeqDBTaxId,
-    m_data_ptr: *const u8,
-    m_data_file_size: usize,
     m_missing_db: bool,
 }
-unsafe impl Send for CTaxDBFileInfo {}
-unsafe impl Sync for CTaxDBFileInfo {}
 
 impl CTaxDBFileInfo {
-    unsafe fn new() -> Result<Self, CException> {
+    fn new() -> Result<Self, CException> {
         let mut t = CTaxDBFileInfo {
             m_all_taxid_count: 0,
             m_index_file_map: None,
             m_data_file_map: None,
-            m_index_ptr: null(),
-            m_data_ptr: null(),
-            m_data_file_size: 0,
             m_missing_db: false,
         };
         // It is reasonable for this database to not exist.
@@ -63,13 +56,11 @@ impl CTaxDBFileInfo {
         }
 
         // Size for header data plus one taxid object.
-        let data_start = 4 + // magic
-            4 + // taxid count
-            16; // 4 reserved fields
+        let data_start = kDataStart;
 
         let idx_file_len = CFile::new(&index_fn).get_length() as u32;
 
-        if (idx_file_len as usize) < data_start + size_of::<CSeqDBTaxId>() {
+        if (idx_file_len as usize) < data_start + kTaxIdSize {
             t.m_missing_db = true;
             return Ok(t);
         }
@@ -77,25 +68,25 @@ impl CTaxDBFileInfo {
         let index_file_map = CMemoryFile::new(&index_fn)?;
 
         // Last check-up of the database validity
-        let mut magic_num_ptr = index_file_map.get_ptr() as *const u32;
+        let header = index_file_map.get_data();
+        // Not in the original: the file may have become shorter.
+        if header.len() < idx_file_len as usize {
+            t.m_missing_db = true;
+            return Ok(t);
+        }
 
         const TAX_DB_MAGIC_NUMBER: u32 = 0x8739;
 
-        let magic = seq_db_get_std_ord(magic_num_ptr);
-        magic_num_ptr = magic_num_ptr.add(1);
+        let magic: u32 = seq_db_get_std_ord(header);
         if TAX_DB_MAGIC_NUMBER != magic {
             t.m_missing_db = true;
             err_post(eDiag_Error, b"Error: Tax database file has wrong magic number.");
             return Ok(t);
         }
 
-        t.m_all_taxid_count = seq_db_get_std_ord(magic_num_ptr) as i32;
-        magic_num_ptr = magic_num_ptr.add(1);
+        t.m_all_taxid_count = seq_db_get_std_ord(&header[4..]);
 
-        // Skip the four reserved fields
-        magic_num_ptr = magic_num_ptr.add(4);
-
-        let taxid_array_size = ((idx_file_len as usize - data_start) / size_of::<CSeqDBTaxId>()) as i32;
+        let taxid_array_size = ((idx_file_len as usize - data_start) / kTaxIdSize) as i32;
 
         if taxid_array_size != t.m_all_taxid_count {
             t.m_missing_db = true;
@@ -114,9 +105,6 @@ impl CTaxDBFileInfo {
         }
 
         let data_file_map = CMemoryFile::new(&data_fn)?;
-        t.m_data_ptr = data_file_map.get_ptr();
-        t.m_data_file_size = data_file_map.get_size()?;
-        t.m_index_ptr = magic_num_ptr as *const CSeqDBTaxId;
         t.m_index_file_map = Some(index_file_map);
         t.m_data_file_map = Some(data_file_map);
         Ok(t)
@@ -135,7 +123,7 @@ impl CSeqDBTaxInfo {
             match *guard {
                 Some(t) => t,
                 None => {
-                    let t: &'static CTaxDBFileInfo = Box::leak(Box::new(unsafe { CTaxDBFileInfo::new()? }));
+                    let t: &'static CTaxDBFileInfo = Box::leak(Box::new(CTaxDBFileInfo::new()?));
                     *guard = Some(t);
                     t
                 }
@@ -144,14 +132,16 @@ impl CSeqDBTaxInfo {
         if t.m_missing_db {
             return Ok(false);
         }
-        unsafe { Ok(Self::x_get_tax_names(t, tax_id, info)) }
+        Ok(Self::x_get_tax_names(t, tax_id, info))
     }
 
-    unsafe fn x_get_tax_names(t: &CTaxDBFileInfo, tax_id: TTaxId, info: &mut SSeqDBTaxInfo) -> bool {
+    fn x_get_tax_names(t: &CTaxDBFileInfo, tax_id: TTaxId, info: &mut SSeqDBTaxInfo) -> bool {
         let mut low_index: i32 = 0;
         let mut high_index: i32 = t.m_all_taxid_count - 1;
 
-        let index = |i: i32| &*t.m_index_ptr.offset(i as isize);
+        let (Some(index_file), Some(data_file)) = (&t.m_index_file_map, &t.m_data_file_map) else { return false };
+        let (index_data, data) = (&index_file.get_data()[kDataStart..], data_file.get_data());
+        let index = |i: i32| CSeqDBTaxId(&index_data[i as usize * kTaxIdSize..]);
         let low_taxid = index(low_index).get_tax_id();
         let high_taxid = index(high_index).get_tax_id();
 
@@ -192,7 +182,7 @@ impl CSeqDBTaxInfo {
 
             if new_index == high_index {
                 // Last index is a special case...
-                end_data = t.m_data_file_size as u32;
+                end_data = data.len() as u32;
 
                 if end_data < begin_data {
                     // Should not happen.
@@ -203,9 +193,12 @@ impl CSeqDBTaxInfo {
                 end_data = index(new_index + 1).get_offset() as u32;
             }
 
-            let start_ptr = t.m_data_ptr.add(begin_data as usize);
+            let Some(names) = data.get(begin_data as usize..end_data as usize) else {
+                err_post(eDiag_Error, b"Error: Offset error in taxdb file.");
+                return false;
+            };
 
-            let mut buffer = CSeqDB_Substring::from_range(start_ptr, start_ptr.wrapping_add(end_data.wrapping_sub(begin_data) as usize));
+            let mut buffer = CSeqDB_Substring::from_string(names);
             let (mut sci, mut com, mut blast) = (CSeqDB_Substring::new(), CSeqDB_Substring::new(), CSeqDB_Substring::new());
 
             let rc1 = seq_db_split_string(&mut buffer, &mut sci, b'\t');

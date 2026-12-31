@@ -1,99 +1,48 @@
 //! include/objtools/blast/seqdb_reader/impl/seqdbgeneral.hpp
 //!
 //! Defines exception class and several constants for SeqDB.
-use crate::corelib::ncbi_bswap::CByteSwap;
 use crate::corelib::string;
 use crate::objtools::blast::seqdb_reader::seqdbcommon::*;
 use std::collections::BTreeMap;
 
 /// The integer types `SeqDB_GetStdOrd` and `SeqDB_GetBroken` are used with.
 pub trait SeqDBInt: Copy {
-    fn from_i64(v: i64) -> Self;
-    /// `(v << 8) + b`
-    fn append_byte(self, b: u8) -> Self;
+    /// From the first bytes of `b`, which must be long enough.
+    fn from_be(b: &[u8]) -> Self;
+    fn from_le(b: &[u8]) -> Self;
 }
 
 macro_rules! DEFINE_SEQDB_INT {
     ($($t:ty),*) => {$(
         impl SeqDBInt for $t {
             #[inline(always)]
-            fn from_i64(v: i64) -> Self {
-                v as $t
+            fn from_be(b: &[u8]) -> Self {
+                <$t>::from_be_bytes(*b.first_chunk().unwrap())
             }
             #[inline(always)]
-            fn append_byte(self, b: u8) -> Self {
-                (((self as u64) << 8) | b as u64) as $t
+            fn from_le(b: &[u8]) -> Self {
+                <$t>::from_le_bytes(*b.first_chunk().unwrap())
             }
         }
     )*};
 }
 DEFINE_SEQDB_INT!(i8, u8, i16, u16, i32, u32, i64, u64);
 
-/// Reads a network order integer value (host is little-endian).
-#[inline(always)]
-pub unsafe fn seq_db_get_std_ord_unaligned<T: SeqDBInt>(stdord_obj: *const T) -> T {
-    if size_of::<T>() == 8 {
-        return T::from_i64(CByteSwap::get_int8(stdord_obj as *const u8));
-    } else if size_of::<T>() == 4 {
-        return T::from_i64(CByteSwap::get_int4(stdord_obj as *const u8) as i64);
-    } else if size_of::<T>() == 2 {
-        return T::from_i64(CByteSwap::get_int2(stdord_obj as *const u8) as i64);
-    }
-
-    debug_assert!(size_of::<T>() == 1);
-
-    *stdord_obj
-}
-
-/// Reads a network order integer value stored in little-endian order.
-#[inline(always)]
-pub unsafe fn seq_db_get_broken_unaligned<T: SeqDBInt>(stdord_obj: *const T) -> T {
-    let stdord = stdord_obj as *const u8;
-
-    let pend = stdord;
-    let mut pcur = stdord.add(size_of::<T>() - 1);
-
-    let mut retval = T::from_i64(*pcur as i64);
-
-    while pcur > pend {
-        pcur = pcur.sub(1);
-        retval = retval.append_byte(*pcur);
-    }
-
-    retval
-}
-
 #[inline(always)]
 pub const fn IS_POWER_OF_TWO(x: usize) -> bool {
     (x & x.wrapping_sub(1)) == 0
 }
 
+/// Read a network order integer value: the first bytes of `stdord`.
 #[inline(always)]
-pub const fn ALIGNED_TO_POW2(x: usize, y: usize) -> bool {
-    // The original's `x & (0-y)` is nonzero for every pointer of at least `y`, so this says
-    // "unaligned" even for aligned data. Kept; it only chooses between two equal reads.
-    (x & 0usize.wrapping_sub(y)) == 0
+pub fn seq_db_get_std_ord<T: SeqDBInt>(stdord: &[u8]) -> T {
+    T::from_be(stdord)
 }
 
+/// Read a little-endian integer value: the first bytes of `stdord`.
 #[inline(always)]
-pub fn PTR_ALIGNED_TO_SELF_SIZE<T>(x: *const T) -> bool {
-    IS_POWER_OF_TWO(size_of::<T>()) && ALIGNED_TO_POW2(x as usize, size_of::<T>())
-}
-
-/// Read a network order integer value.
-#[inline(always)]
-pub unsafe fn seq_db_get_std_ord<T: SeqDBInt>(stdord_obj: *const T) -> T {
-    seq_db_get_std_ord_unaligned(stdord_obj)
-}
-
-/// Read a little-endian integer value.
-#[inline(always)]
-pub unsafe fn seq_db_get_broken<T: SeqDBInt>(stdord_obj: *const T) -> T {
-    if PTR_ALIGNED_TO_SELF_SIZE(stdord_obj) {
-        *stdord_obj
-    } else {
-        seq_db_get_broken_unaligned(stdord_obj)
-    }
+pub fn seq_db_get_broken<T: SeqDBInt>(stdord: &[u8]) -> T {
+    T::from_le(stdord)
 }
 
 /// Macro for EOL chars.
@@ -122,124 +71,81 @@ pub fn s_seq_db_quick_assign(dst: &mut string, src: &[u8]) {
     dst.extend_from_slice(src);
 }
 
-/// String slicer: a pair of pointers into characters owned by someone else, who must outlive it.
-#[derive(Clone, Copy)]
-pub struct CSeqDB_Substring {
-    /// Points to beginning of memory region.
-    m_begin: *const u8,
-    /// Points to (one past) end of memory region.
-    m_end: *const u8,
+/// String slicer: a part of characters owned by someone else.
+#[derive(Clone, Copy, Default)]
+pub struct CSeqDB_Substring<'a> {
+    m_str: &'a [u8],
 }
 
-impl CSeqDB_Substring {
+impl<'a> CSeqDB_Substring<'a> {
     /// Default constructor
     pub fn new() -> Self {
-        CSeqDB_Substring { m_begin: std::ptr::null(), m_end: std::ptr::null() }
+        CSeqDB_Substring { m_str: &[] }
     }
 
     /// Construct a substring for a string.
-    pub fn from_string(s: &[u8]) -> Self {
-        let r = s.as_ptr_range();
-        CSeqDB_Substring { m_begin: r.start, m_end: r.end }
-    }
-
-    /// Construct a substring for a range in memory.
-    pub fn from_range(b: *const u8, e: *const u8) -> Self {
-        CSeqDB_Substring { m_begin: b, m_end: e }
+    pub fn from_string(s: &'a [u8]) -> Self {
+        CSeqDB_Substring { m_str: s }
     }
 
     /// The characters. Not in the original.
-    pub unsafe fn as_slice<'a>(&self) -> &'a [u8] {
-        if self.m_begin == self.m_end {
-            return &[];
-        }
-        std::slice::from_raw_parts(self.m_begin, self.m_end.offset_from(self.m_begin) as usize)
+    pub fn as_slice(&self) -> &'a [u8] {
+        self.m_str
     }
 
     /// Return the data by assigning it to a string.
-    pub unsafe fn get_string(&self, s: &mut string) {
+    pub fn get_string(&self, s: &mut string) {
         s.clear();
-        if self.m_begin != self.m_end {
-            s.extend_from_slice(self.as_slice());
-        }
+        s.extend_from_slice(self.m_str);
     }
 
     /// Return the data by assigning it to a string, with capacity doubling.
-    pub unsafe fn get_string_quick(&self, s: &mut string) {
-        if self.m_begin != self.m_end {
-            s_seq_db_quick_assign(s, self.as_slice());
-        } else {
-            s.clear();
-        }
+    pub fn get_string_quick(&self, s: &mut string) {
+        s_seq_db_quick_assign(s, self.m_str);
     }
 
     /// Find index of last instance of a character, or -1.
-    pub unsafe fn find_last_of(&self, ch: u8) -> i32 {
-        let mut p = self.size() - 1;
-        while p >= 0 {
-            if self.at(p) == ch {
-                return p;
-            }
-            p -= 1;
-        }
-
-        -1
+    pub fn find_last_of(&self, ch: u8) -> i32 {
+        self.m_str.iter().rposition(|c| *c == ch).map_or(-1, |p| p as i32)
     }
 
     /// Remove `n` characters from the front.
     pub fn erase_front(&mut self, n: i32) {
-        self.m_begin = self.m_begin.wrapping_offset(n as isize);
-
-        if self.m_end <= self.m_begin {
-            self.clear();
-        }
+        self.m_str = self.m_str.get(n as usize..).unwrap_or(&[]);
     }
 
     /// Remove `n` characters from the end.
     pub fn erase_back(&mut self, n: i32) {
-        self.m_end = self.m_end.wrapping_offset(-(n as isize));
-
-        if self.m_end <= self.m_begin {
-            self.clear();
-        }
+        self.m_str = &self.m_str[..self.m_str.len().saturating_sub(n as usize)];
     }
 
-    /// Resize the string; the new size must not reach outside the original memory.
+    /// Make the string shorter.
     pub fn resize(&mut self, n: i32) {
-        self.m_end = self.m_begin.wrapping_offset(n as isize);
+        self.m_str = &self.m_str[..n as usize];
     }
 
     /// Reset the string to an empty state.
     pub fn clear(&mut self) {
-        self.m_begin = std::ptr::null();
-        self.m_end = std::ptr::null();
+        self.m_str = &[];
     }
 
     /// Get the size of the string.
     pub fn size(&self) -> i32 {
-        (self.m_end as isize - self.m_begin as isize) as i32
+        self.m_str.len() as i32
     }
 
     /// `operator[]`
-    pub unsafe fn at(&self, n: i32) -> u8 {
-        *self.m_begin.offset(n as isize)
-    }
-
-    pub fn get_begin(&self) -> *const u8 {
-        self.m_begin
-    }
-
-    pub fn get_end(&self) -> *const u8 {
-        self.m_end
+    pub fn at(&self, n: i32) -> u8 {
+        self.m_str[n as usize]
     }
 
     pub fn empty(&self) -> bool {
-        self.m_begin == self.m_end
+        self.m_str.is_empty()
     }
 
     /// `operator ==`
-    pub unsafe fn eq(&self, other: &CSeqDB_Substring) -> bool {
-        self.as_slice() == other.as_slice()
+    pub fn eq(&self, other: &CSeqDB_Substring) -> bool {
+        self.m_str == other.m_str
     }
 }
 
@@ -254,7 +160,7 @@ impl CSeqDB_BaseName {
         CSeqDB_BaseName { m_value: n.clone() }
     }
 
-    pub unsafe fn from_substring(n: &CSeqDB_Substring) -> Self {
+    pub fn from_substring(n: &CSeqDB_Substring) -> Self {
         let mut m_value = string::new();
         n.get_string(&mut m_value);
         CSeqDB_BaseName { m_value }
@@ -264,7 +170,7 @@ impl CSeqDB_BaseName {
         &self.m_value
     }
 
-    pub fn get_base_name_sub(&self) -> CSeqDB_Substring {
+    pub fn get_base_name_sub(&self) -> CSeqDB_Substring<'_> {
         CSeqDB_Substring::from_string(&self.m_value)
     }
 
@@ -288,11 +194,11 @@ impl CSeqDB_FileName {
         &self.m_value
     }
 
-    pub fn get_file_name_sub(&self) -> CSeqDB_Substring {
+    pub fn get_file_name_sub(&self) -> CSeqDB_Substring<'_> {
         CSeqDB_Substring::from_string(&self.m_value)
     }
 
-    pub unsafe fn assign(&mut self, sub: &CSeqDB_Substring) {
+    pub fn assign(&mut self, sub: &CSeqDB_Substring) {
         sub.get_string_quick(&mut self.m_value);
     }
 
@@ -312,7 +218,7 @@ impl CSeqDB_DirName {
         CSeqDB_DirName { m_value: n.clone() }
     }
 
-    pub unsafe fn from_substring(n: &CSeqDB_Substring) -> Self {
+    pub fn from_substring(n: &CSeqDB_Substring) -> Self {
         let mut m_value = string::new();
         n.get_string(&mut m_value);
         CSeqDB_DirName { m_value }
@@ -322,7 +228,7 @@ impl CSeqDB_DirName {
         &self.m_value
     }
 
-    pub fn get_dir_name_sub(&self) -> CSeqDB_Substring {
+    pub fn get_dir_name_sub(&self) -> CSeqDB_Substring<'_> {
         CSeqDB_Substring::from_string(&self.m_value)
     }
 
@@ -331,7 +237,7 @@ impl CSeqDB_DirName {
         s_seq_db_quick_assign(&mut self.m_value, other.get_dir_name_s());
     }
 
-    pub unsafe fn assign(&mut self, sub: &CSeqDB_Substring) {
+    pub fn assign(&mut self, sub: &CSeqDB_Substring) {
         sub.get_string_quick(&mut self.m_value);
     }
 }
@@ -347,30 +253,30 @@ impl CSeqDB_BasePath {
         CSeqDB_BasePath { m_value: bp.clone() }
     }
 
-    pub unsafe fn from_substring(bp: &CSeqDB_Substring) -> Self {
+    pub fn from_substring(bp: &CSeqDB_Substring) -> Self {
         let mut m_value = string::new();
         bp.get_string(&mut m_value);
         CSeqDB_BasePath { m_value }
     }
 
-    pub unsafe fn from_dir_base_name(d: &CSeqDB_DirName, b: &CSeqDB_BaseName) -> Self {
+    pub fn from_dir_base_name(d: &CSeqDB_DirName, b: &CSeqDB_BaseName) -> Self {
         let mut m_value = string::new();
         seq_db_combine_path(&d.get_dir_name_sub(), &b.get_base_name_sub(), None, &mut m_value);
         CSeqDB_BasePath { m_value }
     }
 
-    pub unsafe fn from_dir_base_path(d: &CSeqDB_DirName, b: &CSeqDB_BasePath) -> Self {
+    pub fn from_dir_base_path(d: &CSeqDB_DirName, b: &CSeqDB_BasePath) -> Self {
         let mut m_value = string::new();
         seq_db_combine_path(&d.get_dir_name_sub(), &b.get_base_path_sub(), None, &mut m_value);
         CSeqDB_BasePath { m_value }
     }
 
-    pub unsafe fn find_dir_name(&self) -> CSeqDB_Substring {
+    pub fn find_dir_name(&self) -> CSeqDB_Substring<'_> {
         debug_assert!(self.valid());
         seq_db_remove_file_name(CSeqDB_Substring::from_string(&self.m_value))
     }
 
-    pub unsafe fn find_base_name(&self) -> CSeqDB_Substring {
+    pub fn find_base_name(&self) -> CSeqDB_Substring<'_> {
         debug_assert!(self.valid());
         seq_db_remove_dir_name(CSeqDB_Substring::from_string(&self.m_value))
     }
@@ -379,7 +285,7 @@ impl CSeqDB_BasePath {
         &self.m_value
     }
 
-    pub fn get_base_path_sub(&self) -> CSeqDB_Substring {
+    pub fn get_base_path_sub(&self) -> CSeqDB_Substring<'_> {
         CSeqDB_Substring::from_string(&self.m_value)
     }
 
@@ -392,7 +298,7 @@ impl CSeqDB_BasePath {
         s_seq_db_quick_assign(&mut self.m_value, other.get_base_path_s());
     }
 
-    pub unsafe fn assign(&mut self, sub: &CSeqDB_Substring) {
+    pub fn assign(&mut self, sub: &CSeqDB_Substring) {
         sub.get_string_quick(&mut self.m_value);
     }
 
@@ -416,13 +322,13 @@ impl CSeqDB_Path {
         CSeqDB_Path { m_value: n.clone() }
     }
 
-    pub unsafe fn from_dir_file_sub(dir: &CSeqDB_Substring, file: &CSeqDB_Substring) -> Self {
+    pub fn from_dir_file_sub(dir: &CSeqDB_Substring, file: &CSeqDB_Substring) -> Self {
         let mut m_value = string::new();
         seq_db_combine_path(dir, file, None, &mut m_value);
         CSeqDB_Path { m_value }
     }
 
-    pub unsafe fn from_dir_file(dir: &CSeqDB_DirName, file: &CSeqDB_FileName) -> Self {
+    pub fn from_dir_file(dir: &CSeqDB_DirName, file: &CSeqDB_FileName) -> Self {
         Self::from_dir_file_sub(&dir.get_dir_name_sub(), &file.get_file_name_sub())
     }
 
@@ -438,7 +344,7 @@ impl CSeqDB_Path {
         CSeqDB_Path { m_value }
     }
 
-    pub unsafe fn from_dir_base_ext(d: &CSeqDB_DirName, b: &CSeqDB_BaseName, ext1: u8, ext2: u8, ext3: u8) -> Self {
+    pub fn from_dir_base_ext(d: &CSeqDB_DirName, b: &CSeqDB_BaseName, ext1: u8, ext2: u8, ext3: u8) -> Self {
         let extn = [ext1, ext2, ext3];
         let extn1 = CSeqDB_Substring::from_string(&extn);
 
@@ -461,22 +367,22 @@ impl CSeqDB_Path {
         &self.m_value
     }
 
-    pub unsafe fn find_dir_name(&self) -> CSeqDB_Substring {
+    pub fn find_dir_name(&self) -> CSeqDB_Substring<'_> {
         debug_assert!(self.valid());
         seq_db_remove_file_name(CSeqDB_Substring::from_string(&self.m_value))
     }
 
-    pub unsafe fn find_base_path(&self) -> CSeqDB_Substring {
+    pub fn find_base_path(&self) -> CSeqDB_Substring<'_> {
         debug_assert!(self.valid());
         seq_db_remove_extn(CSeqDB_Substring::from_string(&self.m_value))
     }
 
-    pub unsafe fn find_base_name(&self) -> CSeqDB_Substring {
+    pub fn find_base_name(&self) -> CSeqDB_Substring<'_> {
         debug_assert!(self.valid());
         seq_db_remove_extn(seq_db_remove_dir_name(CSeqDB_Substring::from_string(&self.m_value)))
     }
 
-    pub unsafe fn find_file_name(&self) -> CSeqDB_Substring {
+    pub fn find_file_name(&self) -> CSeqDB_Substring<'_> {
         debug_assert!(self.valid());
         seq_db_remove_dir_name(CSeqDB_Substring::from_string(&self.m_value))
     }
@@ -491,7 +397,7 @@ impl CSeqDB_Path {
     }
 
     /// Combine the directory of `dir_src` with a file name.
-    pub unsafe fn replace_filename(&mut self, dir_src: &CSeqDB_Path, fname: &CSeqDB_Substring) {
+    pub fn replace_filename(&mut self, dir_src: &CSeqDB_Path, fname: &CSeqDB_Substring) {
         seq_db_combine_path(&dir_src.find_dir_name(), fname, None, &mut self.m_value);
     }
 }

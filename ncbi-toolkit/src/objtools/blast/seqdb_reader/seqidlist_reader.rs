@@ -16,10 +16,10 @@ struct CSeqidlistRead<'a> {
 
 impl<'a> CSeqidlistRead<'a> {
     fn new(file: &'a CMemoryFile) -> Result<Self, CException> {
-        if file.get_ptr().is_null() {
+        if file.get_data().is_empty() {
             NCBI_THROW!(CSeqDBException, eArgErr, "Failed to map seqidlist file ");
         }
-        let data = unsafe { std::slice::from_raw_parts(file.get_ptr(), file.get_size()?) };
+        let data = file.get_data();
         let mut r = CSeqidlistRead { m_ptr: data, m_info: SBlastSeqIdListInfo::default() };
 
         let null_byte = r.x_get_char()?;
@@ -109,7 +109,7 @@ impl CBlastSeqidlistFile {
 
     /// Get seqidlist info only from dbv5 seqidlist file.
     pub fn get_seqidlist_info(filename: &string, list_info: &mut SBlastSeqIdListInfo) -> Result<i32, CException> {
-        let file = unsafe { seq_db_resolve_db_path(filename)? };
+        let file = seq_db_resolve_db_path(filename)?;
         let r#in = CMemoryFile::new(&file)?;
         let list = CSeqidlistRead::new(&r#in)?;
         *list_info = list.m_info;

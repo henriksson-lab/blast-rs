@@ -568,19 +568,11 @@ impl CBuildDatabase {
         while deref(self.m_SourceDb.as_ref())?.check_or_find_oid(&mut oid)? {
             let source_db = self.m_SourceDb.as_ref().unwrap();
             // Get sequence
-            let mut buffer: *const u8 = std::ptr::null();
-            let (mut slength, mut alength) = (0, 0);
-            source_db.get_raw_seq_and_ambig(oid, Some(&mut buffer), Some(&mut slength), Some(&mut alength))?;
+            source_db.get_raw_seq_and_ambig(oid)?;
 
             // Get header
             let headers = source_db.get_hdr(oid);
-            let mut headers = match headers.and_then(|h| Ok(CBlast_def_line_set::clone(deref(h.as_ref())?))) {
-                Ok(headers) => headers,
-                Err(e) => {
-                    source_db.ret_sequence(&mut buffer);
-                    return Err(e);
-                }
-            };
+            let mut headers = headers.and_then(|h| Ok(CBlast_def_line_set::clone(deref(h.as_ref())?)))?;
             self.m_DeflineCount += headers.len() as i32;
             self.m_OIDCount += 1;
 
@@ -589,12 +581,11 @@ impl CBuildDatabase {
             self.m_Taxids.fix_tax_id(&mut headers);
 
             // Add to new database
-            let (sequence, ambig) = unsafe { (std::slice::from_raw_parts(buffer, slength as usize), std::slice::from_raw_parts(buffer.add(slength as usize), alength as usize)) };
+            let (sequence, ambig) = self.m_SourceDb.as_ref().unwrap().get_raw_seq_and_ambig(oid)?;
             let r = self.m_OutputDb.add_sequence_raw(sequence, ambig);
             if r.is_ok() {
                 self.m_OutputDb.set_deflines(headers);
             }
-            self.m_SourceDb.as_ref().unwrap().ret_sequence(&mut buffer);
             r?;
 
             count += 1;

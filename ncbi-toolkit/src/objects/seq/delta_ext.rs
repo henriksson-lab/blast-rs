@@ -21,9 +21,9 @@ impl IPackTarget for CDelta_ext_PackTarget<'_> {
         self.m_GapsOK
     }
 
-    fn new_segment(&mut self, coding: TCoding, length: TSeqPos) -> *mut u8 {
+    fn new_segment(&mut self, coding: TCoding, length: TSeqPos) -> &mut [u8] {
         let len = length as usize;
-        let mut data = match coding {
+        let data = match coding {
             CSeqUtil::e_not_set => None,
             CSeqUtil::e_Ncbi2na => Some(CSeq_data::e_Ncbi2na(CNCBI2na(vec![0; len.div_ceil(4)]))),
             CSeqUtil::e_Ncbi4na => Some(CSeq_data::e_Ncbi4na(CNCBI4na(vec![0; len.div_ceil(2)]))),
@@ -33,19 +33,22 @@ impl IPackTarget for CDelta_ext_PackTarget<'_> {
             CSeqUtil::e_Ncbistdaa => Some(CSeq_data::e_Ncbistdaa(CNCBIstdaa(vec![0; len]))),
             _ => unreachable!("CDelta_ext_PackTarget: unexpected coding"),
         };
-        let dest = match &mut data {
-            Some(
-                CSeq_data::e_Ncbi2na(CNCBI2na(x))
-                | CSeq_data::e_Ncbi4na(CNCBI4na(x))
-                | CSeq_data::e_Iupacaa(CIUPACaa(x))
-                | CSeq_data::e_Ncbi8aa(CNCBI8aa(x))
-                | CSeq_data::e_Ncbieaa(CNCBIeaa(x))
-                | CSeq_data::e_Ncbistdaa(CNCBIstdaa(x)),
-            ) => x.as_mut_ptr(),
-            _ => std::ptr::null_mut(),
-        };
         self.m_Obj.0.push(CDelta_seq::e_Literal(CSeq_literal { length, seq_data: data, ..Default::default() }));
-        dest
+        match self.m_Obj.0.last_mut() {
+            Some(CDelta_seq::e_Literal(CSeq_literal {
+                seq_data:
+                    Some(
+                        CSeq_data::e_Ncbi2na(CNCBI2na(x))
+                        | CSeq_data::e_Ncbi4na(CNCBI4na(x))
+                        | CSeq_data::e_Iupacaa(CIUPACaa(x))
+                        | CSeq_data::e_Ncbi8aa(CNCBI8aa(x))
+                        | CSeq_data::e_Ncbieaa(CNCBIeaa(x))
+                        | CSeq_data::e_Ncbistdaa(CNCBIstdaa(x)),
+                    ),
+                ..
+            })) => x,
+            _ => &mut [],
+        }
     }
 }
 

@@ -220,7 +220,7 @@ impl CIgAnnotationInfo {
         // read domain info from pdm or ndm file
         let suffix = if ig_opt.m_IsProtein { ".pdm." } else { ".ndm." };
         let path = STR!(ig_opt.m_IgDataPath, "/", ig_opt.m_Origin, "/", ig_opt.m_Origin, suffix, ig_opt.m_DomainSystem);
-        let mut r#fn = unsafe { seq_db_resolve_db_path(&path)? };
+        let mut r#fn = seq_db_resolve_db_path(&path)?;
 
         if !ig_opt.m_CustomInternalData.is_empty() {
             // use custom data

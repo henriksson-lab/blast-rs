@@ -197,7 +197,7 @@ impl CSeqDBLMDBSet {
             let p = CSeqDB_Path::new(vol.get_vol_name());
             let mut vol_name = string::new();
             let mut vol_lmdb_full_name = string::new();
-            unsafe {
+            {
                 p.find_base_name().get_string(&mut vol_name);
                 let r#fn = CSeqDB_Substring::from_string(vol_lmdb_name);
                 seq_db_combine_path(&p.find_dir_name(), &r#fn, None, &mut vol_lmdb_full_name);

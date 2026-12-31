@@ -2,7 +2,7 @@
 //! about a database.
 //!
 //! `CSeqDB_MaxLengthWalker`, which the original doesn't use, is left out.
-use super::r#impl::seqdbatlas::{CSeqDBAtlas, CSeqDBFileMemMap, TIndx};
+use super::r#impl::seqdbatlas::{CSeqDBAtlas, CSeqDBFileMemMap};
 use super::r#impl::seqdbgeneral::*;
 use super::r#impl::seqdbvol::CSeqDBVol;
 use super::seqdbcommon::*;
@@ -69,7 +69,7 @@ impl CSeqDBAliasSets {
         let resolved = match self.m_path_lookup.get(dbname) {
             Some(r) => r.clone(),
             None => {
-                let r = unsafe { seq_db_find_blast_db_path(dbname, dbtype, None, exact, self.m_atlas)? };
+                let r = seq_db_find_blast_db_path(dbname, dbtype, None, exact, self.m_atlas)?;
                 self.m_path_lookup.insert(dbname.clone(), r.clone());
                 r
             }
@@ -90,7 +90,7 @@ impl CSeqDBAliasSets {
 
         // Check for the specific alias file.
 
-        let afpath = unsafe { CSeqDB_Path::from_dir_file_sub(&resolved_aset.find_dir_name(), &alias_fname.get_file_name_sub()) };
+        let afpath = CSeqDB_Path::from_dir_file_sub(&resolved_aset.find_dir_name(), &alias_fname.get_file_name_sub());
 
         if self.read_alias_file(&afpath)?.is_none() {
             return Ok(None);
@@ -100,28 +100,23 @@ impl CSeqDBAliasSets {
 
     /// The path of the combined file that an alias file would be in, and its name there.
     fn x_db_to_index_name(dbpath: &CSeqDB_Path) -> (CSeqDB_Path, CSeqDB_FileName) {
-        unsafe {
-            // Remove the extension
+        // Remove the extension
 
-            let mut index_path = CSeqDB_Path::new(&string::new());
-            index_path.replace_filename(dbpath, &CSeqDB_Substring::from_string(kSeqDBGroupAliasFileName));
+        let mut index_path = CSeqDB_Path::new(&string::new());
+        index_path.replace_filename(dbpath, &CSeqDB_Substring::from_string(kSeqDBGroupAliasFileName));
 
-            // Get filename
+        // Get filename
 
-            let mut alias_fname = CSeqDB_FileName::new(&string::new());
-            alias_fname.assign(&dbpath.find_file_name());
-            (index_path, alias_fname)
-        }
+        let mut alias_fname = CSeqDB_FileName::new(&string::new());
+        alias_fname.assign(&dbpath.find_file_name());
+        (index_path, alias_fname)
     }
 
     fn x_read_alias_set_file(&mut self, aset_path: &CSeqDB_Path) -> Result<(), CException> {
         let key = b"ALIAS_FILE";
 
         let lease = CSeqDBFileMemMap::from_filename(self.m_atlas, aset_path.get_path_s())?;
-        let mut length: TIndx = 0;
-        self.m_atlas.get_file_size_l(aset_path.get_path_s(), &mut length);
-        let bp = lease.get_file_data_ptr(0);
-        let data = if bp.is_null() { &[][..] } else { unsafe { std::slice::from_raw_parts(bp, length as usize) } };
+        let data = lease.get_file_data();
 
         // Offsets are stored as a series of start/end pairs, with the end of file added at the
         // end to simplify processing.
@@ -252,13 +247,13 @@ fn s_seq_db_find_offsets(data: &[u8], key: &[u8], offsets: &mut Vec<usize>) {
 }
 
 /// `NormalizePath(dir_name) + '/' + base_name`: a name with symbolic links followed.
-unsafe fn s_normal_name(dir_name: &CSeqDB_Substring, base_name: &CSeqDB_Substring) -> Result<string, CException> {
+fn s_normal_name(dir_name: &CSeqDB_Substring, base_name: &CSeqDB_Substring) -> Result<string, CException> {
     Ok(STR!(CDirEntry::normalize_path(&dir_name.as_slice().to_vec(), eFollowLinks)?, [CDirEntry::get_path_separator()], base_name.as_slice()))
 }
 
 /// Volumes are in the order of `SeqDB_CompareVolume`.
 fn s_sort_volumes(vols: &mut Vec<string>) {
-    std_list_sort(vols, &mut |a, b| unsafe { seq_db_compare_volume(a, b) });
+    std_list_sort(vols, &mut |a, b| seq_db_compare_volume(a, b));
 }
 
 /// A node of the tree of alias files. The top node stands for the names that the user gave.
@@ -338,7 +333,7 @@ impl CSeqDBAliasNode {
         alias_sets: &mut CSeqDBAliasSets,
         expand_links: bool,
     ) -> Result<Self, CException> {
-        let this_name = unsafe { CSeqDB_Path::from_dir_base_ext(&dbpath, dbname, prot_nucl, b'a', b'l') };
+        let this_name = CSeqDB_Path::from_dir_base_ext(&dbpath, dbname, prot_nucl, b'a', b'l');
         let mut node = Self::x_blank(atlas, dbpath, this_name, expand_links);
         recurse.push(node.m_this_name.get_path_s().clone());
 
@@ -346,7 +341,7 @@ impl CSeqDBAliasNode {
         let dblist = node.m_values.entry(b"DBLIST".to_vec()).or_default().clone();
         node.x_tokenize(&dblist);
 
-        let basepath = unsafe { CSeqDB_BasePath::from_substring(&node.m_this_name.find_base_path()) };
+        let basepath = CSeqDB_BasePath::from_substring(&node.m_this_name.find_base_path());
 
         node.x_expand_aliases(&basepath, prot_nucl, recurse, alias_sets)?;
 
@@ -362,7 +357,7 @@ impl CSeqDBAliasNode {
         self.m_skip_local = vec![false; dbs.len()];
 
         for db in &dbs {
-            let mut path = unsafe { CSeqDB_BasePath::from_substring(db) };
+            let mut path = CSeqDB_BasePath::from_substring(db);
             path.fix_delimiters();
             self.m_dblist.push(path);
         }
@@ -382,7 +377,7 @@ impl CSeqDBAliasNode {
 
             let mut resolved_path = alias_sets.find_alias_path(&db_path)?;
             if resolved_path.is_none() {
-                let base = unsafe { CSeqDB_BasePath::from_substring(&db_path.find_base_path()) };
+                let base = CSeqDB_BasePath::from_substring(&db_path.find_base_path());
 
                 // If the path is an alias (.?al) or index (.?in) file, use it.
 
@@ -404,9 +399,9 @@ impl CSeqDBAliasNode {
                 // Do over (to get the search path)
 
                 let mut search_path = string::new();
-                let input_path = unsafe { db_path.find_base_path().as_slice().to_vec() };
+                let input_path = db_path.find_base_path().as_slice().to_vec();
 
-                unsafe { seq_db_find_blast_db_path(&input_path, prot_nucl, Some(&mut search_path), false, self.m_atlas)? };
+                seq_db_find_blast_db_path(&input_path, prot_nucl, Some(&mut search_path), false, self.m_atlas)?;
 
                 let msg = STR!(
                     "No alias or index file found for ",
@@ -420,14 +415,12 @@ impl CSeqDBAliasNode {
                 NCBI_THROW!(CSeqDBException, eFileErr, msg);
             };
 
-            unsafe {
-                if self.m_expand_links {
-                    // Expand symbolic links
-                    let name = s_normal_name(&resolved_path.find_dir_name(), &resolved_path.find_base_name())?;
-                    self.m_dblist[i].assign_string(&name);
-                } else {
-                    self.m_dblist[i].assign(&resolved_path.find_base_path());
-                }
+            if self.m_expand_links {
+                // Expand symbolic links
+                let name = s_normal_name(&resolved_path.find_dir_name(), &resolved_path.find_base_name())?;
+                self.m_dblist[i].assign_string(&name);
+            } else {
+                self.m_dblist[i].assign(&resolved_path.find_base_path());
             }
         }
 
@@ -458,7 +451,7 @@ impl CSeqDBAliasNode {
         if common > 1 {
             // Factor out common path components.
 
-            unsafe { self.m_dbpath.assign(&CSeqDB_Substring::from_string(&first[..common])) };
+            self.m_dbpath.assign(&CSeqDB_Substring::from_string(&first[..common]));
 
             for db in &mut self.m_dblist {
                 let sub = db.get_base_path_s()[common..].to_vec();
@@ -475,12 +468,7 @@ impl CSeqDBAliasNode {
 
         let data = match alias_sets.read_alias_file(&self.m_this_name)? {
             Some(file_data) => &file_data[..],
-            None => {
-                let mut length: TIndx = 0;
-                self.m_atlas.get_file_size_l(path, &mut length);
-                let bp = lease.get_file_data_ptr(0);
-                if bp.is_null() { &[][..] } else { unsafe { std::slice::from_raw_parts(bp, length as usize) } }
-            }
+            None => lease.get_file_data(),
         };
 
         let (mut name_s, mut value_s) = (string::new(), string::new());
@@ -507,7 +495,7 @@ impl CSeqDBAliasNode {
 
     fn x_append_sub_node(&mut self, node_path: &CSeqDB_BasePath, prot_nucl: u8, recurse: &mut CSeqDBAliasStack, alias_sets: &mut CSeqDBAliasSets) -> Result<(), CException> {
         let (dirname, basename) =
-            unsafe { (CSeqDB_DirName::from_substring(&node_path.find_dir_name()), CSeqDB_BaseName::from_substring(&node_path.find_base_name())) };
+            (CSeqDB_DirName::from_substring(&node_path.find_dir_name()), CSeqDB_BaseName::from_substring(&node_path.find_base_name()));
 
         let subnode = Self::x_new_sub_node(self.m_atlas, dirname, &basename, prot_nucl, recurse, alias_sets, self.m_expand_links)?;
 
@@ -517,7 +505,7 @@ impl CSeqDBAliasNode {
 
     /// Add a volume, unless the node has it.
     fn x_add_volume(&mut self, path: &CSeqDB_BasePath) -> Result<(), CException> {
-        let normal_name = if self.m_expand_links { unsafe { s_normal_name(&path.find_dir_name(), &path.find_base_name())? } } else { path.get_base_path_s().clone() };
+        let normal_name = if self.m_expand_links { s_normal_name(&path.find_dir_name(), &path.find_base_name())? } else { path.get_base_path_s().clone() };
 
         if !self.m_vol_names.iter().any(|v| *v.get_base_path_s() == normal_name) {
             self.m_vol_names.push(CSeqDB_BasePath::new(&normal_name));
@@ -540,7 +528,7 @@ impl CSeqDBAliasNode {
             // If the base name of the alias file is also listed in "dblist", it is assumed to
             // refer to a volume instead of to itself.
 
-            let refers_to_self = unsafe { self.m_dblist[i].find_dir_name().empty() && self.m_dblist[i].find_base_name().eq(&this_name.find_base_name()) };
+            let refers_to_self = self.m_dblist[i].find_dir_name().empty() && self.m_dblist[i].find_base_name().eq(&this_name.find_base_name());
             if refers_to_self {
                 self.x_add_volume(this_name)?;
                 continue;
@@ -548,7 +536,7 @@ impl CSeqDBAliasNode {
 
             // Join the "current" directory (the one this file is in) and the name.
 
-            let base = unsafe { CSeqDB_BasePath::from_dir_base_path(&self.m_dbpath, &self.m_dblist[i]) };
+            let base = CSeqDB_BasePath::from_dir_base_path(&self.m_dbpath, &self.m_dblist[i]);
             let new_db_path = CSeqDB_Path::from_base_path_ext(&base, prot_nucl, b'a', b'l');
 
             if recurse.contains(new_db_path.get_path_s()) {
@@ -568,20 +556,18 @@ impl CSeqDBAliasNode {
 
             let mut bp = None;
             if !self.m_skip_local[i] {
-                let local_base = unsafe {
-                    CSeqDB_BasePath::from_dir_base_name(&CSeqDB_DirName::new(&CDir::get_cwd()), &CSeqDB_BaseName::from_substring(&self.m_dblist[i].find_base_name()))
-                };
+                let local_base = CSeqDB_BasePath::from_dir_base_name(&CSeqDB_DirName::new(&CDir::get_cwd()), &CSeqDB_BaseName::from_substring(&self.m_dblist[i].find_base_name()));
                 let new_local_vol_path = CSeqDB_Path::from_base_path_ext(&local_base, prot_nucl, b'i', b'n');
 
                 if self.m_atlas.does_file_exist_path(&new_local_vol_path) {
-                    bp = Some(unsafe { CSeqDB_BasePath::from_substring(&new_local_vol_path.find_base_path()) });
+                    bp = Some(CSeqDB_BasePath::from_substring(&new_local_vol_path.find_base_path()));
                 }
             }
 
             if bp.is_none() {
                 let new_vol_path = CSeqDB_Path::from_base_path_ext(&base, prot_nucl, b'i', b'n');
                 if self.m_atlas.does_file_exist_path(&new_vol_path) {
-                    bp = Some(unsafe { CSeqDB_BasePath::from_substring(&new_db_path.find_base_path()) });
+                    bp = Some(CSeqDB_BasePath::from_substring(&new_db_path.find_base_path()));
                 }
             }
 
@@ -798,7 +784,7 @@ impl CSeqDBAliasNode {
         }
         mask_list.clear();
         let mut masks = Vec::new();
-        unsafe { seq_db_split_quoted_temp(&self.m_sub_nodes[0].m_values[&b"MASKLIST"[..]], &mut masks, false) };
+        seq_db_split_quoted_temp(&self.m_sub_nodes[0].m_values[&b"MASKLIST"[..]], &mut masks, false);
         mask_list.extend(masks.iter().map(|m| m.to_vec()));
     }
 
@@ -823,7 +809,7 @@ impl CSeqDBAliasNode {
             let msg = STR!("Alias file (", self.m_dbpath.get_dir_name_s(), ") has multiple ", what, " lists (", name, ").");
             NCBI_THROW!(CSeqDBException, eFileErr, msg);
         }
-        Ok(unsafe { CSeqDB_Path::from_dir_file(&self.m_dbpath, &CSeqDB_FileName::new(name)) })
+        Ok(CSeqDB_Path::from_dir_file(&self.m_dbpath, &CSeqDB_FileName::new(name)))
     }
 
     /// Find what restricts this node and those below. `has_filters` is set if anything does.
@@ -875,9 +861,9 @@ impl CSeqDBAliasNode {
 
             if let Some(oid_list) = oid_iter {
                 let lst = CSeqDB_FileName::new(oid_list);
-                let mut lst_path = unsafe { CSeqDB_Path::from_dir_file(&self.m_dbpath, &lst) };
+                let mut lst_path = CSeqDB_Path::from_dir_file(&self.m_dbpath, &lst);
                 if !CFile::new(lst_path.get_path_s()).exists() && !self.m_vol_names.is_empty() {
-                    lst_path = unsafe { CSeqDB_Path::from_dir_file_sub(&self.m_vol_names[0].find_dir_name(), &lst.get_file_name_sub()) };
+                    lst_path = CSeqDB_Path::from_dir_file_sub(&self.m_vol_names[0].find_dir_name(), &lst.get_file_name_sub());
                 }
                 let mut oid_mask_type = 0;
                 if let Some(t) = oid_mask_type_iter {

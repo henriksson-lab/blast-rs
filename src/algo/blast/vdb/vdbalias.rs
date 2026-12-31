@@ -41,7 +41,7 @@ fn s_tokenize(dbnames: &string) -> Vec<string> {
     tmp.iter()
         .map(|sub| {
             let mut t = string::new();
-            unsafe { sub.get_string(&mut t) };
+            sub.get_string(&mut t);
             seq_db_convert_os_path(&mut t);
             t
         })
@@ -95,7 +95,7 @@ impl CVDBAliasNode {
     /// For an alias file
     fn from_file(node: &string, prot_nucl: u8, expand_links: bool, vdb_alias: bool, verify_vdbs: bool) -> Result<Self, CException> {
         let this_name = CSeqDB_Path::new(node);
-        let db_path = unsafe { CSeqDB_DirName::from_substring(&this_name.find_dir_name()) };
+        let db_path = CSeqDB_DirName::from_substring(&this_name.find_dir_name());
         let mut r = Self::x_new(this_name, db_path, expand_links, verify_vdbs);
         r.x_read_values()?;
 
@@ -118,12 +118,12 @@ impl CVDBAliasNode {
         let mut vdblist = vec![];
         for db in dblist {
             // Try the directory of this node first: volumes and then aliases
-            let path_db = unsafe { CSeqDB_Path::from_dir_base_ext(&self.m_DBPath, &CSeqDB_BaseName::new(db), prot_nucl, b's', b'q') };
-            if !unsafe { seq_db_resolve_db_path(path_db.get_path_s())? }.is_empty() {
+            let path_db = CSeqDB_Path::from_dir_base_ext(&self.m_DBPath, &CSeqDB_BaseName::new(db), prot_nucl, b's', b'q');
+            if !seq_db_resolve_db_path(path_db.get_path_s())?.is_empty() {
                 continue;
             }
-            let path_alias = unsafe { CSeqDB_Path::from_dir_base_ext(&self.m_DBPath, &CSeqDB_BaseName::new(db), prot_nucl, b'a', b'l') };
-            let mut resolved_path = unsafe { seq_db_resolve_db_path(path_alias.get_path_s())? };
+            let path_alias = CSeqDB_Path::from_dir_base_ext(&self.m_DBPath, &CSeqDB_BaseName::new(db), prot_nucl, b'a', b'l');
+            let mut resolved_path = seq_db_resolve_db_path(path_alias.get_path_s())?;
             if !resolved_path.is_empty() {
                 self.m_DBList.push(resolved_path);
                 continue;
@@ -131,12 +131,12 @@ impl CVDBAliasNode {
 
             // Then everywhere
             let path_alias = CSeqDB_Path::from_base_path_ext(&CSeqDB_BasePath::new(db), prot_nucl, b'a', b'l');
-            resolved_path = unsafe { seq_db_resolve_db_path(path_alias.get_path_s())? };
+            resolved_path = seq_db_resolve_db_path(path_alias.get_path_s())?;
             if !resolved_path.is_empty() {
                 self.m_DBList.push(resolved_path);
                 continue;
             }
-            if !unsafe { seq_db_resolve_db_path_no_extension(db, prot_nucl)? }.is_empty() {
+            if !seq_db_resolve_db_path_no_extension(db, prot_nucl)?.is_empty() {
                 continue;
             }
             vdblist.push(std::mem::take(db));
@@ -148,14 +148,14 @@ impl CVDBAliasNode {
     fn x_resolve_vdb_list(&mut self, vdblist: &[string], prot_nucl: u8) -> Result<(), CException> {
         for vdb in vdblist {
             if !vdb.contains(&CDirEntry::get_path_separator()) {
-                let path_alias = unsafe { CSeqDB_Path::from_dir_base_ext(&self.m_DBPath, &CSeqDB_BaseName::new(vdb), prot_nucl, b'v', b'l') };
-                let resolved_path = unsafe { seq_db_resolve_db_path(path_alias.get_path_s())? };
+                let path_alias = CSeqDB_Path::from_dir_base_ext(&self.m_DBPath, &CSeqDB_BaseName::new(vdb), prot_nucl, b'v', b'l');
+                let resolved_path = seq_db_resolve_db_path(path_alias.get_path_s())?;
                 if !resolved_path.is_empty() {
                     self.m_VDBList.push(resolved_path);
                     continue;
                 }
                 let mut local = string::new();
-                unsafe { seq_db_combine_path(&self.m_DBPath.get_dir_name_sub(), &CSeqDB_Substring::from_string(vdb), None, &mut local) };
+                seq_db_combine_path(&self.m_DBPath.get_dir_name_sub(), &CSeqDB_Substring::from_string(vdb), None, &mut local);
                 if CFile::new(&local).exists() {
                     self.m_VDBNames.push(if self.m_ExpandLinks { CDirEntry::dereference_link(&local)? } else { local });
                     continue;
@@ -163,13 +163,13 @@ impl CVDBAliasNode {
             }
 
             let path_alias = CSeqDB_Path::from_base_path_ext(&CSeqDB_BasePath::new(vdb), prot_nucl, b'v', b'l');
-            let resolved_path = unsafe { seq_db_resolve_db_path(path_alias.get_path_s())? };
+            let resolved_path = seq_db_resolve_db_path(path_alias.get_path_s())?;
             if !resolved_path.is_empty() {
                 self.m_VDBList.push(resolved_path);
                 continue;
             }
 
-            let resolved_path = unsafe { seq_db_resolve_db_path(vdb)? };
+            let resolved_path = seq_db_resolve_db_path(vdb)?;
             if !resolved_path.is_empty() {
                 self.m_VDBNames.push(if self.m_ExpandLinks { CDirEntry::dereference_link(&resolved_path)? } else { resolved_path });
                 continue;

@@ -225,7 +225,7 @@ fn search(out: &mut String, spec: &str, queries_set: &CBioseq_set, subjects_set:
             b'S' => common::set(h.as_ref().unwrap().set_options(), w[0], w[1])?,
             b'Q' => h.as_ref().unwrap().set_options().set_phi_pattern(Some(&CString::new(a).unwrap()), false)?,
             b'D' => {
-                let prot = unsafe { blast_subject_is_protein(h.as_ref().unwrap().get_options().get_program_type()) } != 0;
+                let prot = blast_subject_is_protein(h.as_ref().unwrap().get_options().get_program_type()) != 0;
                 let mut d = CSearchDatabase::new(&w[0].as_bytes().to_vec(), if prot { EMoleculeType::eBlastDbIsProtein } else { EMoleculeType::eBlastDbIsNucleotide });
                 let algo: i32 = w[1].parse().unwrap();
                 if algo >= 0 {

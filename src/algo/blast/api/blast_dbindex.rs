@@ -175,7 +175,7 @@ impl CIndexedDb_Old {
                 start = end.and_then(|end| indexnames[end..].iter().position(|&x| x != b' ').map(|i| i + end));
             }
 
-            dbnames.sort_by(|a, b| unsafe {
+            dbnames.sort_by(|a, b| {
                 if seq_db_compare_volume(a, b) {
                     Ordering::Less
                 } else if seq_db_compare_volume(b, a) {
@@ -218,7 +218,7 @@ impl CIndexedDb_Old {
                     let mut i = start_vol as i64;
                     while i as c_ulong <= stop_vol {
                         let os = STR!(index_base, format!(".{i:02}.idx"));
-                        let name = unsafe { seq_db_resolve_db_path(&os) }?;
+                        let name = seq_db_resolve_db_path(&os)?;
                         if !name.is_empty() {
                             if i - last_i > 1 {
                                 for j in last_i + 1..i {
@@ -396,7 +396,7 @@ impl CIndexedDb_New {
             let mut total_idxvol_oids = 0;
 
             for i in 0..shdr.get_num_vol() as usize {
-                let name = unsafe { seq_db_resolve_db_path(&CIndexSuperHeader_Base::generate_index_volume_name(vol_name, i)) }?;
+                let name = seq_db_resolve_db_path(&CIndexSuperHeader_Base::generate_index_volume_name(vol_name, i))?;
 
                 if name.is_empty() {
                     err_post(eDiag_Error, &STR!("index volume ", name, " not resolved; index will not be used for ", vol_name));

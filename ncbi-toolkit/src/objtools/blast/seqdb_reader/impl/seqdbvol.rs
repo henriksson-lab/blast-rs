@@ -24,7 +24,6 @@ use crate::serial::objostrasnb::CObjectOStreamAsnBinary;
 use crate::{NCBI_THROW, STR};
 use std::cell::{Cell, UnsafeCell};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicBool, Ordering::*};
 use std::sync::{Arc, Mutex, OnceLock};
 
 pub const INVALID_GI: TGi = -1;
@@ -41,11 +40,11 @@ impl CSeqDBGiIndex {
         let mut g = CSeqDBGiIndex { m_lease: CSeqDBFileMemMap::new(atlas), m_size: 0, m_num_oids: 0 };
         g.m_lease.init(&STR!(dbname, ".", [prot_nucl], "og"))?;
         // The original reads these at the first lookup.
-        unsafe {
-            let data = g.m_lease.get_file_data_ptr(0);
-            g.m_size = seq_db_get_std_ord(data.add(8) as *const i32);
-            g.m_num_oids = seq_db_get_std_ord(data.add(12) as *const i32);
-        }
+        let Some(data) = g.m_lease.get_file_data().get(8..16) else {
+            return Err(s_damaged(&STR!(dbname, ".", [prot_nucl], "og")));
+        };
+        g.m_size = seq_db_get_std_ord(data);
+        g.m_num_oids = seq_db_get_std_ord(&data[4..]);
         Ok(g)
     }
 
@@ -54,15 +53,17 @@ impl CSeqDBGiIndex {
     }
 
     /// Get the GI of an oid.
-    unsafe fn get_seq_gi(&self, oid: TOid) -> TGi {
+    fn get_seq_gi(&self, oid: TOid) -> TGi {
         if oid >= self.m_num_oids || oid < 0 {
             return INVALID_GI;
         }
 
-        let offset = (oid * self.m_size + 32) as TIndx;
+        let offset = oid as usize * self.m_size as usize + 32;
 
-        let data = self.m_lease.get_file_data_ptr(offset);
-        seq_db_get_std_ord(data as *const u32) as TGi
+        match self.m_lease.get_file_data().get(offset..) {
+            Some(data) if data.len() >= 4 => seq_db_get_std_ord::<u32>(data) as TGi,
+            _ => INVALID_GI,
+        }
     }
 }
 
@@ -96,15 +97,15 @@ impl CSeqDBRangeList {
 
 /// An ISAM file that is closed when its last user returns it.
 struct SIsamFile {
-    isam: Option<Box<CSeqDBIsam>>,
+    isam: Option<Arc<CSeqDBIsam>>,
     count: i32,
 }
 
 /// `x_OpenPigFile` and `x_UnleasePigFile`, and those of the other files.
 macro_rules! DEFINE_ISAM_FILE {
     ($open:ident, $unlease:ident, $isam:ident, |$s:ident| $make:expr) => {
-        /// Opens the file or adds a reference; the result is valid until it is given back.
-        unsafe fn $open(&self) -> Result<Option<&CSeqDBIsam>, CException> {
+        /// Opens the file or adds a reference, which must be given back.
+        fn $open(&self) -> Result<Option<Arc<CSeqDBIsam>>, CException> {
             let mut m = self.$isam.lock().unwrap_or_else(|e| e.into_inner());
             if m.isam.is_some() {
                 m.count += 1;
@@ -113,7 +114,7 @@ macro_rules! DEFINE_ISAM_FILE {
                 m.isam = $make;
                 m.count = 1;
             }
-            Ok(m.isam.as_ref().map(|i| &*(&**i as *const CSeqDBIsam)))
+            Ok(m.isam.clone())
         }
 
         fn $unlease(&self) {
@@ -151,15 +152,16 @@ pub struct CSeqDBVol {
     m_has_gis: Cell<bool>,
 
     m_idx: CSeqDBIdxFile,
-    m_seq: UnsafeCell<Option<CSeqDBSeqFile>>,
-    m_hdr: UnsafeCell<Option<CSeqDBHdrFile>>,
+    // Empty until they are opened; None if there is no such file.
+    m_seq: OnceLock<Option<CSeqDBSeqFile>>,
+    m_hdr: OnceLock<Option<CSeqDBHdrFile>>,
 
     m_isam_pig: Mutex<SIsamFile>,
     m_isam_gi: Mutex<SIsamFile>,
     m_isam_str: Mutex<SIsamFile>,
     m_isam_ti: Mutex<SIsamFile>,
-    m_isam_hash: UnsafeCell<Option<CSeqDBIsam>>,
-    m_gi_index: UnsafeCell<Option<CSeqDBGiIndex>>,
+    m_isam_hash: OnceLock<Option<Arc<CSeqDBIsam>>>,
+    m_gi_index: OnceLock<Option<CSeqDBGiIndex>>,
 
     d: UnsafeCell<SVolData>,
     /// Cached/partial sequence range lists of OIDs.
@@ -169,10 +171,6 @@ pub struct CSeqDBVol {
     m_vol_start: i32,
     m_vol_end: i32,
 
-    m_seq_file_opened: AtomicBool,
-    m_hdr_file_opened: AtomicBool,
-    m_hash_file_opened: AtomicBool,
-    m_oid_file_opened: AtomicBool,
     m_mtx_seq: Mutex<()>,
     m_mtx_hdr: Mutex<()>,
 
@@ -204,7 +202,7 @@ static s_SeqDBMapNA2ToNA4Table: [u8; 512] = {
 };
 
 /// Convert sequence data from ncbi2na to ncbi4na.
-unsafe fn s_seq_db_map_na2_to_na4(buf2bit: *const u8, buf4bit: &mut Vec<u8>, base_length: i32) {
+fn s_seq_db_map_na2_to_na4(buf2bit: &[u8], buf4bit: &mut Vec<u8>, base_length: i32) {
     let expanded = &s_SeqDBMapNA2ToNA4Table;
 
     let estimated_length = (base_length + 1) / 2;
@@ -213,8 +211,8 @@ unsafe fn s_seq_db_map_na2_to_na4(buf2bit: *const u8, buf4bit: &mut Vec<u8>, bas
 
     let inp_chars = base_length / 4;
 
-    for i in 0..inp_chars {
-        let inp_char = *buf2bit.offset(i as isize) as usize;
+    for inp_char in &buf2bit[..inp_chars as usize] {
+        let inp_char = *inp_char as usize;
 
         buf4bit.push(expanded[inp_char * 2]);
         buf4bit.push(expanded[inp_char * 2 + 1]);
@@ -225,7 +223,7 @@ unsafe fn s_seq_db_map_na2_to_na4(buf2bit: *const u8, buf4bit: &mut Vec<u8>, bas
     if bases_remain != 0 {
         let remainder_bits = 2 * bases_remain;
         let remainder_mask = 0xFFu8 << (8 - remainder_bits);
-        let last_masked = (*buf2bit.offset(inp_chars as isize) & remainder_mask) as usize;
+        let last_masked = (buf2bit[inp_chars as usize] & remainder_mask) as usize;
 
         buf4bit.push(expanded[last_masked * 2]);
 
@@ -238,69 +236,49 @@ unsafe fn s_seq_db_map_na2_to_na4(buf2bit: *const u8, buf4bit: &mut Vec<u8>, bas
 }
 
 /// Four bases to four bytes of ncbi8na.
-static s_SeqDBMapNA2ToNA8Table: [u8; 1024] = {
-    let mut translated = [0; 1024];
+static s_SeqDBMapNA2ToNA8Table: [[u8; 4]; 256] = {
+    let mut translated = [[0; 4]; 256];
     let mut i = 0;
     while i < 256 {
-        translated[i * 4] = 1 << ((i >> 6) & 0x3);
-        translated[i * 4 + 1] = 1 << ((i >> 4) & 0x3);
-        translated[i * 4 + 2] = 1 << ((i >> 2) & 0x3);
-        translated[i * 4 + 3] = 1 << (i & 0x3);
+        translated[i] = [1 << ((i >> 6) & 0x3), 1 << ((i >> 4) & 0x3), 1 << ((i >> 2) & 0x3), 1 << (i & 0x3)];
         i += 1;
     }
     translated
 };
 
-/// Convert sequence data from ncbi2na to ncbi8na: the range's bases, to the same positions.
-unsafe fn s_seq_db_map_na2_to_na8(buf2bit: *const u8, buf8bit: *mut u8, range: &SSeqDBSlice) {
+/// Convert sequence data from ncbi2na to ncbi8na: the range's bases, which `buf8bit` is for.
+fn s_seq_db_map_na2_to_na8(buf2bit: &[u8], buf8bit: &mut [u8], range: &SSeqDBSlice) {
     // The design of this function assumes that the whole bytes are most of the work.
     let expanded = &s_SeqDBMapNA2ToNA8Table;
-    let input = |p: i32| *buf2bit.offset(p as isize) as usize * 4;
-
-    let mut pos = range.begin as isize;
 
     let input_chars_begin = range.begin / 4;
-    let input_chars_end = (range.end + 3) / 4;
 
     let whole_chars_begin = (range.begin + 3) / 4;
     let whole_chars_end = range.end / 4;
 
-    let mut p = input_chars_begin;
+    let mut buf8bit = &mut buf8bit[..(range.end - range.begin) as usize];
 
-    if p < whole_chars_begin {
-        let table_offset = input(input_chars_begin);
+    if input_chars_begin < whole_chars_begin {
+        let bases = &expanded[buf2bit[input_chars_begin as usize] as usize][(range.begin & 0x3) as usize..];
+        let n = bases.len().min(buf8bit.len());
 
-        let mut endpt = (input_chars_begin + 1) * 4;
-
-        if endpt > range.end {
-            endpt = range.end;
-        }
-
-        for k in range.begin..endpt {
-            debug_assert!(k & 0x3 != 0);
-            *buf8bit.wrapping_offset(pos) = expanded[table_offset + (k & 0x3) as usize];
-            pos += 1;
-        }
+        let first;
+        (first, buf8bit) = buf8bit.split_at_mut(n);
+        first.copy_from_slice(&bases[..n]);
     }
 
-    p = whole_chars_begin;
+    if whole_chars_begin <= whole_chars_end {
+        let whole;
+        (whole, buf8bit) = buf8bit.split_at_mut((whole_chars_end - whole_chars_begin) as usize * 4);
+        for (bases, input) in whole.chunks_exact_mut(4).zip(&buf2bit[whole_chars_begin as usize..whole_chars_end as usize]) {
+            bases.copy_from_slice(&expanded[*input as usize]);
+        }
 
-    while p < whole_chars_end {
-        let table_offset = input(p);
-        std::ptr::copy_nonoverlapping(expanded.as_ptr().add(table_offset), buf8bit.wrapping_offset(pos), 4);
-        pos += 4;
-        p += 1;
-    }
+        let remains = buf8bit.len();
 
-    if p < input_chars_end {
-        let table_offset = input(p);
-
-        let remains = range.end & 0x3;
-        debug_assert!(remains != 0);
-
-        for k in 0..remains as usize {
-            *buf8bit.wrapping_offset(pos) = expanded[table_offset + k];
-            pos += 1;
+        if remains != 0 {
+            debug_assert!(remains == (range.end & 0x3) as usize);
+            buf8bit.copy_from_slice(&expanded[buf2bit[whole_chars_end as usize] as usize][..remains]);
         }
     }
 }
@@ -326,9 +304,8 @@ pub static SeqDB_ncbina8_to_blastna8: [u8; 16] = [
 ];
 
 /// Convert sequence data from ncbi8na to blastna8, in place.
-unsafe fn s_seq_db_map_ncbi_na8_to_blast_na8(buf: *mut u8, range: &SSeqDBSlice) {
-    for i in range.begin..range.end {
-        let p = buf.wrapping_offset(i as isize);
+fn s_seq_db_map_ncbi_na8_to_blast_na8(buf: &mut [u8]) {
+    for p in buf {
         *p = SeqDB_ncbina8_to_blastna8[(*p & 0xF) as usize];
     }
 }
@@ -420,9 +397,9 @@ fn s_seq_db_rebuild_dna_na4(buf4bit: &mut [u8], amb_chars: &[i32]) {
     }
 }
 
-/// Put ambiguities into ncbi8na data, as far as they are in the region.
-unsafe fn s_seq_db_rebuild_dna_na8(seq: *mut u8, amb_chars: &[i32], region: &SSeqDBSlice) {
-    if amb_chars.is_empty() || seq.is_null() {
+/// Put ambiguities into ncbi8na data, as far as they are in the region, which `seq` is for.
+fn s_seq_db_rebuild_dna_na8(seq: &mut [u8], amb_chars: &[i32], region: &SSeqDBSlice) {
+    if amb_chars.is_empty() || seq.is_empty() {
         return;
     }
 
@@ -437,7 +414,7 @@ unsafe fn s_seq_db_rebuild_dna_na8(seq: *mut u8, amb_chars: &[i32], region: &SSe
     while i < amb_num + 1 {
         let trans_ch = s_res_val(amb_chars, i) as u8;
         let row_len;
-        let mut position;
+        let position;
 
         if new_format {
             row_len = s_res_len_new(amb_chars, i) as i32 + 1;
@@ -460,34 +437,30 @@ unsafe fn s_seq_db_rebuild_dna_na8(seq: *mut u8, amb_chars: &[i32], region: &SSe
             break;
         }
 
-        for _ in 0..row_len {
-            if position >= region.begin && position < region.end {
-                *seq.wrapping_offset(position as isize) = trans_ch;
-            }
-            position += 1;
-        }
+        let (begin, end) = (position.max(region.begin), (position + row_len).min(region.end));
+        seq[(begin - region.begin) as usize..(end - region.begin) as usize].fill(trans_ch);
     }
 }
 
 /// Add sequence data to a protein Seq-inst.
-unsafe fn s_seq_db_write_seq_data_prot(seqinst: &mut CSeq_inst, seq_buffer: *const u8, length: i32) {
+fn s_seq_db_write_seq_data_prot(seqinst: &mut CSeq_inst, seq_buffer: &[u8], length: i32) {
     // stuff - ncbistdaa
     // mol = aa
-    let aa_data = std::slice::from_raw_parts(seq_buffer, length as usize).to_vec();
+    let aa_data = seq_buffer[..length as usize].to_vec();
 
     seqinst.seq_data = Some(CSeq_data::e_Ncbistdaa(CNCBIstdaa(aa_data)));
     seqinst.mol = CSeq_inst::eMol_aa;
 }
 
 /// Add sequence data without ambiguities to a nucleotide Seq-inst.
-unsafe fn s_seq_db_write_seq_data_nucl(seqinst: &mut CSeq_inst, seq_buffer: *const u8, length: i32) {
+fn s_seq_db_write_seq_data_nucl(seqinst: &mut CSeq_inst, seq_buffer: &[u8], length: i32) {
     let whole_bytes = (length / 4) as usize;
     let partial_byte = (length & 0x3) != 0;
 
-    let mut na_data = std::slice::from_raw_parts(seq_buffer, whole_bytes).to_vec();
+    let mut na_data = seq_buffer[..whole_bytes].to_vec();
 
     if partial_byte {
-        na_data.push(*seq_buffer.add(whole_bytes) & (0xFF - 0x03));
+        na_data.push(seq_buffer[whole_bytes] & (0xFF - 0x03));
     }
 
     seqinst.seq_data = Some(CSeq_data::e_Ncbi2na(CNCBI2na(na_data)));
@@ -495,7 +468,7 @@ unsafe fn s_seq_db_write_seq_data_nucl(seqinst: &mut CSeq_inst, seq_buffer: *con
 }
 
 /// Add sequence data with ambiguities to a nucleotide Seq-inst.
-unsafe fn s_seq_db_write_seq_data_nucl_amb(seqinst: &mut CSeq_inst, seq_buffer: *const u8, length: i32, amb_chars: &[i32]) {
+fn s_seq_db_write_seq_data_nucl_amb(seqinst: &mut CSeq_inst, seq_buffer: &[u8], length: i32, amb_chars: &[i32]) {
     let mut buffer_4na = Vec::new();
     s_seq_db_map_na2_to_na4(seq_buffer, &mut buffer_4na, length); // length is not /4 here
     s_seq_db_rebuild_dna_na4(&mut buffer_4na, amb_chars);
@@ -591,8 +564,8 @@ pub fn extract_blast_defline(descr: Option<&CSeq_descr>) -> Result<Option<CBlast
     Ok(None)
 }
 
-/// Overwrite the masked parts of a sequence, as far as they are in the range.
-unsafe fn s_seq_db_mask_sequence(seq: *mut u8, masks: Option<&TSequenceRanges>, mask_letter: u8, range: &SSeqDBSlice) {
+/// Overwrite the masked parts of a sequence, as far as they are in the range, which `seq` is for.
+fn s_seq_db_mask_sequence(seq: &mut [u8], masks: Option<&TSequenceRanges>, mask_letter: u8, range: &SSeqDBSlice) {
     let Some(masks) = masks else {
         return;
     };
@@ -609,10 +582,38 @@ unsafe fn s_seq_db_mask_sequence(seq: *mut u8, masks: Option<&TSequenceRanges>, 
     }
 
     while i < masks.size() && masks.at(i).first < end {
-        for j in masks.at(i).first.max(begin)..masks.at(i).second.min(end) {
-            *seq.wrapping_offset(j as isize) = mask_letter;
+        let (first, second) = (masks.at(i).first.max(begin), masks.at(i).second.min(end));
+        if first < second {
+            seq[(first - begin) as usize..(second - begin) as usize].fill(mask_letter);
         }
         i += 1;
+    }
+}
+
+/// Mark the ends of a range that is fetched.
+fn s_set_fences(seq: &mut [u8], begin: i32, end: i32) {
+    if begin != 0 {
+        if let Some(c) = seq.get_mut(begin as usize - 1) {
+            *c = FENCE_SENTRY;
+        }
+    }
+    if let Some(c) = seq.get_mut(end as usize) {
+        *c = FENCE_SENTRY;
+    }
+}
+
+/// Fill in a part of the sequence `seq`.
+fn s_unpack_slice(packed: &[u8], seq: &mut [u8], ambchars: &[i32], masks: Option<&TSequenceRanges>, sentinel: bool, slice: &SSeqDBSlice) {
+    if slice.begin >= slice.end {
+        return;
+    }
+    let seq = &mut seq[slice.begin as usize..slice.end as usize];
+
+    s_seq_db_map_na2_to_na8(packed, seq, slice);
+    s_seq_db_rebuild_dna_na8(seq, ambchars, slice);
+    s_seq_db_mask_sequence(seq, masks, 14, slice);
+    if sentinel {
+        s_seq_db_map_ncbi_na8_to_blast_na8(seq);
     }
 }
 
@@ -641,10 +642,8 @@ pub fn seq_db_unpack_ambiguities(sequence: &[u8], ambiguities: &[u8], result: &m
     let range = SSeqDBSlice { begin: 0, end: base_length };
     result.resize(base_length as usize, 0);
 
-    unsafe {
-        s_seq_db_map_na2_to_na8(sequence.as_ptr(), result.as_mut_ptr(), &range);
-        s_seq_db_rebuild_dna_na8(result.as_mut_ptr(), &ambchars, &range);
-    }
+    s_seq_db_map_na2_to_na8(sequence, result, &range);
+    s_seq_db_rebuild_dna_na8(result, &ambchars, &range);
     Ok(())
 }
 
@@ -697,7 +696,7 @@ fn s_seq_db_fits_in_four(id: i64) -> Result<(), CException> {
 impl CSeqDBVol {
     /// Opens the volume's index file; the others are opened when needed. `prot_nucl` is 'p', 'n',
     /// or '-' to try both.
-    pub unsafe fn new(
+    pub fn new(
         atlas: &'static CSeqDBAtlas,
         name: &string,
         prot_nucl: u8,
@@ -716,14 +715,14 @@ impl CSeqDBVol {
             m_vol_start: vol_start,
             m_vol_end: vol_start + m_idx.get_num_oids(),
             m_idx,
-            m_seq: UnsafeCell::new(None),
-            m_hdr: UnsafeCell::new(None),
+            m_seq: OnceLock::new(),
+            m_hdr: OnceLock::new(),
             m_isam_pig: isam(),
             m_isam_gi: isam(),
             m_isam_str: isam(),
             m_isam_ti: isam(),
-            m_isam_hash: UnsafeCell::new(None),
-            m_gi_index: UnsafeCell::new(None),
+            m_isam_hash: OnceLock::new(),
+            m_gi_index: OnceLock::new(),
             d: UnsafeCell::new(SVolData {
                 m_oid_mask_type: user_list.map_or(0, |l| l.get_mask_opts() as i32),
                 m_user_gi_list: user_list.cloned(),
@@ -734,10 +733,6 @@ impl CSeqDBVol {
                 m_defline_cache: CSeqDBIntCache::new(256),
             }),
             m_range_cache: Mutex::new(BTreeMap::new()),
-            m_seq_file_opened: AtomicBool::new(false),
-            m_hdr_file_opened: AtomicBool::new(false),
-            m_hash_file_opened: AtomicBool::new(false),
-            m_oid_file_opened: AtomicBool::new(false),
             m_mtx_seq: Mutex::new(()),
             m_mtx_hdr: Mutex::new(()),
             m_columns: OnceLock::new(),
@@ -754,21 +749,21 @@ impl CSeqDBVol {
 
     /// Open sequence file.
     pub fn open_seq_file(&self) -> Result<(), CException> {
-        if !self.m_seq_file_opened.load(Acquire) { self.x_open_seq_file() } else { Ok(()) }
+        if self.m_seq.get().is_none() { self.x_open_seq_file() } else { Ok(()) }
     }
 
     fn x_open_seq_file(&self) -> Result<(), CException> {
         let _guard = self.m_mtx_seq.lock().unwrap_or_else(|e| e.into_inner());
-        if !self.m_seq_file_opened.load(Relaxed) && self.m_idx.get_num_oids() != 0 {
-            unsafe { *self.m_seq.get() = Some(CSeqDBSeqFile::new(self.m_atlas, &self.m_vol_name, self.x_prot_nucl())?) };
+        if self.m_seq.get().is_none() {
+            let file = if self.m_idx.get_num_oids() != 0 { Some(CSeqDBSeqFile::new(self.m_atlas, &self.m_vol_name, self.x_prot_nucl())?) } else { None };
+            let _ = self.m_seq.set(file);
         }
-        self.m_seq_file_opened.store(true, Release);
         Ok(())
     }
 
     /// `*m_Seq`
     fn x_seq(&self) -> Result<&CSeqDBSeqFile, CException> {
-        deref(unsafe { (*self.m_seq.get()).as_ref() })
+        deref(self.m_seq.get().and_then(|f| f.as_ref()))
     }
 
     /// The offsets of a sequence have to be in the sequence file. In that of proteins, there is a null before each.
@@ -780,17 +775,17 @@ impl CSeqDBVol {
 
     fn x_open_hdr_file(&self) -> Result<(), CException> {
         let _guard = self.m_mtx_hdr.lock().unwrap_or_else(|e| e.into_inner());
-        if !self.m_hdr_file_opened.load(Relaxed) && self.m_idx.get_num_oids() != 0 {
-            unsafe { *self.m_hdr.get() = Some(CSeqDBHdrFile::new(self.m_atlas, &self.m_vol_name, self.x_prot_nucl())?) };
+        if self.m_hdr.get().is_none() {
+            let file = if self.m_idx.get_num_oids() != 0 { Some(CSeqDBHdrFile::new(self.m_atlas, &self.m_vol_name, self.x_prot_nucl())?) } else { None };
+            let _ = self.m_hdr.set(file);
         }
-        self.m_hdr_file_opened.store(true, Release);
         Ok(())
     }
 
     /// Opens an ISAM file if there is one.
-    unsafe fn x_new_isam(&self, file_ext_char: u8, ident_type: ESeqDBIdType) -> Result<Option<Box<CSeqDBIsam>>, CException> {
+    fn x_new_isam(&self, file_ext_char: u8, ident_type: ESeqDBIdType) -> Result<Option<Arc<CSeqDBIsam>>, CException> {
         if CSeqDBIsam::index_exists(&self.m_vol_name, self.x_prot_nucl(), file_ext_char)? && self.m_idx.get_num_oids() != 0 {
-            return Ok(Some(Box::new(CSeqDBIsam::new(self.m_atlas, &self.m_vol_name, self.x_prot_nucl(), file_ext_char, ident_type)?)));
+            return Ok(Some(Arc::new(CSeqDBIsam::new(self.m_atlas, &self.m_vol_name, self.x_prot_nucl(), file_ext_char, ident_type)?)));
         }
         Ok(None)
     }
@@ -801,7 +796,7 @@ impl CSeqDBVol {
     DEFINE_ISAM_FILE!(x_open_gi_file, x_unlease_gi_file, m_isam_gi, |s| {
         if s.m_idx.get_num_oids() != 0 && s.m_has_gis.get() {
             match CSeqDBIsam::new(s.m_atlas, &s.m_vol_name, s.x_prot_nucl(), b'n', eGiId) {
-                Ok(isam) => Some(Box::new(isam)),
+                Ok(isam) => Some(Arc::new(isam)),
                 Err(_) => {
                     s.m_has_gis.set(false);
                     None
@@ -812,26 +807,23 @@ impl CSeqDBVol {
         }
     });
 
-    unsafe fn x_open_hash_file(&self) -> Result<(), CException> {
+    fn x_open_hash_file(&self) -> Result<(), CException> {
         static MTX: Mutex<()> = Mutex::new(());
         let _guard = MTX.lock().unwrap_or_else(|e| e.into_inner());
-        if !self.m_hash_file_opened.load(Relaxed) {
-            *self.m_isam_hash.get() = self.x_new_isam(b'h', eHashId)?.map(|b| *b);
+        if self.m_isam_hash.get().is_none() {
+            let _ = self.m_isam_hash.set(self.x_new_isam(b'h', eHashId)?);
         }
-        self.m_hash_file_opened.store(true, Release);
         Ok(())
     }
 
     fn x_open_oid_file(&self) -> Result<(), CException> {
         static MTX: Mutex<()> = Mutex::new(());
         let _guard = MTX.lock().unwrap_or_else(|e| e.into_inner());
-        if !self.m_oid_file_opened.load(Relaxed)
-            && CSeqDBGiIndex::index_exists(&self.m_vol_name, self.x_prot_nucl())
-            && self.m_idx.get_num_oids() != 0
-        {
-            unsafe { *self.m_gi_index.get() = Some(CSeqDBGiIndex::new(self.m_atlas, &self.m_vol_name, self.x_prot_nucl())?) };
+        if self.m_gi_index.get().is_none() {
+            let has_index = CSeqDBGiIndex::index_exists(&self.m_vol_name, self.x_prot_nucl()) && self.m_idx.get_num_oids() != 0;
+            let file = if has_index { Some(CSeqDBGiIndex::new(self.m_atlas, &self.m_vol_name, self.x_prot_nucl())?) } else { None };
+            let _ = self.m_gi_index.set(file);
         }
-        self.m_oid_file_opened.store(true, Release);
         Ok(())
     }
 
@@ -853,7 +845,7 @@ impl CSeqDBVol {
     pub fn get_seq_length_prot(&self, oid: i32) -> Result<i32, CException> {
         let (mut start_offset, mut end_offset) = (0, 0);
 
-        unsafe { self.m_idx.get_seq_start_end(oid, &mut start_offset, &mut end_offset)? };
+        self.m_idx.get_seq_start_end(oid, &mut start_offset, &mut end_offset)?;
 
         debug_assert!(b'p' == self.m_idx.get_seq_type());
 
@@ -867,7 +859,7 @@ impl CSeqDBVol {
 
         self.open_seq_file()?;
 
-        unsafe { self.m_idx.get_seq_start_end(oid, &mut start_offset, &mut end_offset)? };
+        self.m_idx.get_seq_start_end(oid, &mut start_offset, &mut end_offset)?;
 
         debug_assert!(self.m_idx.get_seq_type() == b'n');
 
@@ -878,7 +870,7 @@ impl CSeqDBVol {
         // Get last byte of the sequence, which has its number of bases.
         let mut amb_char = 0u8;
 
-        unsafe { self.x_seq()?.read_bytes(&mut amb_char, end_offset - 1, end_offset)? };
+        self.x_seq()?.read_bytes(std::slice::from_mut(&mut amb_char), end_offset - 1, end_offset)?;
 
         let remainder = (amb_char & 3) as i32;
         Ok((whole_bytes * 4) + remainder)
@@ -888,7 +880,7 @@ impl CSeqDBVol {
     pub fn get_seq_length_approx(&self, oid: i32) -> Result<i32, CException> {
         let (mut start_offset, mut end_offset) = (0, 0);
 
-        unsafe { self.m_idx.get_seq_start_end(oid, &mut start_offset, &mut end_offset)? };
+        self.m_idx.get_seq_start_end(oid, &mut start_offset, &mut end_offset)?;
 
         debug_assert!(self.m_idx.get_seq_type() == b'n');
 
@@ -1050,8 +1042,8 @@ impl CSeqDBVol {
         let is_prot = self.get_seq_type() == b'p';
 
         if seqdata {
-            let mut seq_buffer = std::ptr::null();
-            let length = unsafe { self.get_sequence(oid, &mut seq_buffer)? };
+            let mut seq_buffer: &[u8] = &[];
+            let length = self.x_get_sequence(oid, &mut seq_buffer)?;
 
             // If protein, we set bsp->mol = Seq_mol_aa, seq_data_type
             // = Seq_code_ncbistdaa; then we write the buffer into the
@@ -1062,20 +1054,18 @@ impl CSeqDBVol {
             }
 
             let seqinst = &mut bioseq.inst;
-            unsafe {
-                if is_prot {
-                    s_seq_db_write_seq_data_prot(seqinst, seq_buffer, length);
-                } else {
-                    // nucl
-                    let ambchars = self.x_get_amb_char(oid)?;
+            if is_prot {
+                s_seq_db_write_seq_data_prot(seqinst, &seq_buffer[1..], length);
+            } else {
+                // nucl
+                let ambchars = self.x_get_amb_char(oid)?;
 
-                    if ambchars.is_empty() {
-                        // keep as 2 bit
-                        s_seq_db_write_seq_data_nucl(seqinst, seq_buffer, length);
-                    } else {
-                        // translate to 4 bit
-                        s_seq_db_write_seq_data_nucl_amb(seqinst, seq_buffer, length, &ambchars);
-                    }
+                if ambchars.is_empty() {
+                    // keep as 2 bit
+                    s_seq_db_write_seq_data_nucl(seqinst, seq_buffer, length);
+                } else {
+                    // translate to 4 bit
+                    s_seq_db_write_seq_data_nucl_amb(seqinst, seq_buffer, length, &ambchars);
                 }
             }
             seqinst.length = Some(length as TSeqPos);
@@ -1100,10 +1090,11 @@ impl CSeqDBVol {
     }
 
     /// Allocate memory in one of several ways. Here they are all the same, `free` releases it.
-    fn x_alloc_type(&self, mut length: usize, _alloc_type: ESeqDBAllocType) -> Result<*mut u8, CException> {
+    /// Returns the first `length` bytes, which are zero.
+    fn x_alloc_type<'a>(&self, length: usize, _alloc_type: ESeqDBAllocType) -> Result<&'a mut [u8], CException> {
         // Allocate slightly larger than needed, for the reads past the end of the search engine.
-        length += 16;
-        CSeqDBAtlas::alloc(length + 16, false)
+        let buffer = CSeqDBAtlas::alloc(length + 32, true)?;
+        Ok(unsafe { std::slice::from_raw_parts_mut(buffer, length) })
     }
 
     /// Fetch data as a sequence with ambiguities, in new memory. Returns the length.
@@ -1111,7 +1102,7 @@ impl CSeqDBVol {
     /// For nucleotides `nucl_code` is `kSeqDBNuclNcbiNA8`, or `kSeqDBNuclBlastNA8` which has
     /// sentinels around it. If the oid has offset ranges, only those are filled in. `masks` are
     /// applied, and cleared.
-    pub unsafe fn get_ambig_seq(
+    pub fn get_ambig_seq(
         &self,
         oid: i32,
         buffer: &mut *mut u8,
@@ -1125,10 +1116,10 @@ impl CSeqDBVol {
         // Note the use of 'region' and 'range'
         // If 'region' is not None, we will operate only on that part of the
         // sequence. 'range' will be set to [0, seqlen) or the same as region.
-        let mut tmp = std::ptr::null();
-        let mut base_length = self.get_sequence(oid, &mut tmp)?;
+        let mut tmp: &[u8] = &[];
+        let mut base_length = self.x_get_sequence(oid, &mut tmp)?;
 
-        if region.is_some_and(|r| r.end > base_length) {
+        if region.is_some_and(|r| r.end > base_length || r.begin < 0) {
             NCBI_THROW!(CSeqDBException, eFileErr, "Error: region beyond sequence range.");
         }
 
@@ -1141,22 +1132,21 @@ impl CSeqDBVol {
         }
 
         if self.m_idx.get_seq_type() == b'p' {
-            tmp = tmp.offset(range.begin as isize);
+            let seq = self.x_alloc_type(base_length as usize, alloc_type)?;
 
-            *buffer = self.x_alloc_type(base_length as usize, alloc_type)?;
+            seq.copy_from_slice(&tmp[1..][range.begin as usize..range.end as usize]);
 
-            std::ptr::copy_nonoverlapping(tmp, *buffer, base_length as usize);
-
-            s_seq_db_mask_sequence((*buffer).wrapping_offset(-range.begin as isize), masks.as_deref(), 21, &range);
+            s_seq_db_mask_sequence(seq, masks.as_deref(), 21, &range);
+            *buffer = seq.as_mut_ptr();
         } else {
             let sentinel = nucl_code == kSeqDBNuclBlastNA8;
 
             // Get the ambiguities first, so that nothing is lost if that fails.
             let ambchars = self.x_get_amb_char(oid)?;
 
-            *buffer = self.x_alloc_type(base_length as usize + if sentinel { 2 } else { 0 }, alloc_type)?;
+            let whole = self.x_alloc_type(base_length as usize + if sentinel { 2 } else { 0 }, alloc_type)?;
 
-            let seq = (*buffer).wrapping_offset(-range.begin as isize + sentinel as isize);
+            let seq = &mut whole[sentinel as usize..][..base_length as usize];
 
             // Get ranges for this sequence, unless they are of no use.
             let mut range_set = None;
@@ -1175,7 +1165,7 @@ impl CSeqDBVol {
                     s_seq_db_rebuild_dna_na8(seq, &ambchars, &range);
                     s_seq_db_mask_sequence(seq, masks.as_deref(), 14, &range);
                     if sentinel {
-                        s_seq_db_map_ncbi_na8_to_blast_na8(seq, &range);
+                        s_seq_db_map_ncbi_na8_to_blast_na8(seq);
                     }
                 }
                 Some(range_set) => {
@@ -1185,32 +1175,23 @@ impl CSeqDBVol {
                     // before any of the range data is loaded so that they are
                     // overwritten if another range includes that byte.
                     for &(begin, end) in &range_set {
-                        if begin != 0 {
-                            *seq.offset(begin as isize - 1) = FENCE_SENTRY;
-                        }
-                        if end < base_length {
-                            *seq.offset(end as isize) = FENCE_SENTRY;
-                        }
+                        s_set_fences(seq, begin, end);
                     }
 
                     for &(begin, end) in &range_set {
                         let slice = SSeqDBSlice { begin: begin.max(0), end: range.end.min(end) };
 
-                        s_seq_db_map_na2_to_na8(tmp, seq, &slice);
-                        s_seq_db_rebuild_dna_na8(seq, &ambchars, &slice);
-                        s_seq_db_mask_sequence(seq, masks.as_deref(), 14, &slice);
-                        if sentinel {
-                            s_seq_db_map_ncbi_na8_to_blast_na8(seq, &slice);
-                        }
+                        s_unpack_slice(tmp, seq, &ambchars, masks.as_deref(), sentinel, &slice);
                     }
                 }
             }
 
             // Put back the sentinel at last
             if sentinel {
-                **buffer = 15;
-                *(*buffer).offset(base_length as isize + 1) = 15;
+                whole[0] = 15;
+                whole[base_length as usize + 1] = 15;
             }
+            *buffer = whole.as_mut_ptr();
         }
 
         // Clear the masks so that they are not applied twice.
@@ -1222,7 +1203,7 @@ impl CSeqDBVol {
     }
 
     /// Like `get_ambig_seq`, but fills in only the given ranges.
-    pub unsafe fn get_ambig_partial_seq(
+    pub fn get_ambig_partial_seq(
         &self,
         oid: i32,
         buffer: &mut *mut u8,
@@ -1235,8 +1216,8 @@ impl CSeqDBVol {
             NCBI_THROW!(CSeqDBException, eFileErr, "Error: Empty partial fetching ranges.");
         }
 
-        let mut tmp = std::ptr::null();
-        let base_length = self.get_sequence(oid, &mut tmp)?;
+        let mut tmp: &[u8] = &[];
+        let base_length = self.x_get_sequence(oid, &mut tmp)?;
 
         if base_length < 1 {
             NCBI_THROW!(CSeqDBException, eFileErr, "Error: could not get sequence or range.");
@@ -1249,35 +1230,24 @@ impl CSeqDBVol {
 
         let sentinel = nucl_code == kSeqDBNuclBlastNA8;
         let ambchars = self.x_get_amb_char(oid)?;
-        *buffer = self.x_alloc_type(base_length as usize + if sentinel { 2 } else { 0 }, alloc_type)?;
-        let seq = (*buffer).offset(sentinel as isize);
+        let whole = self.x_alloc_type(base_length as usize + if sentinel { 2 } else { 0 }, alloc_type)?;
+        let seq = &mut whole[sentinel as usize..][..base_length as usize];
 
         for riter in partial_ranges.iter() {
-            let begin = riter.first as i32;
-            let end = riter.second as i32;
-            if begin != 0 {
-                *seq.offset(begin as isize - 1) = FENCE_SENTRY;
-            }
-            if end < base_length {
-                *seq.offset(end as isize) = FENCE_SENTRY;
-            }
+            s_set_fences(seq, riter.first as i32, riter.second as i32);
         }
 
         for riter in partial_ranges.iter() {
             let slice = SSeqDBSlice { begin: (riter.first as i32).max(0), end: base_length.min(riter.second as i32) };
-            s_seq_db_map_na2_to_na8(tmp, seq, &slice);
-            s_seq_db_rebuild_dna_na8(seq, &ambchars, &slice);
-            s_seq_db_mask_sequence(seq, masks.as_deref(), 14, &slice);
-            if sentinel {
-                s_seq_db_map_ncbi_na8_to_blast_na8(seq, &slice);
-            }
+            s_unpack_slice(tmp, seq, &ambchars, masks.as_deref(), sentinel, &slice);
         }
 
         // Put back the sentinel at last
         if sentinel {
-            **buffer = 15;
-            *(*buffer).offset(base_length as isize + 1) = 15;
+            whole[0] = 15;
+            whole[base_length as usize + 1] = 15;
         }
+        *buffer = whole.as_mut_ptr();
 
         if let Some(masks) = masks.as_deref_mut() {
             masks.clear();
@@ -1287,7 +1257,21 @@ impl CSeqDBVol {
 
     /// Get sequence data as it is in the file: ncbistdaa or ncbi2na. Returns the length in
     /// residues, or -1 if there is no such sequence.
-    pub unsafe fn get_sequence(&self, oid: i32, buffer: &mut *const u8) -> Result<i32, CException> {
+    pub fn get_sequence(&self, oid: i32, buffer: &mut *const u8) -> Result<i32, CException> {
+        let mut data: &[u8] = &[];
+        let length = self.x_get_sequence(oid, &mut data)?;
+
+        if length != -1 {
+            // The normal consumer of this data relies on one byte before and after it, and can
+            // walk off memory if a sequence ends on a slice boundary.
+            *buffer = data.as_ptr().wrapping_add(self.m_is_aa as usize);
+        }
+
+        Ok(length)
+    }
+
+    /// The sequence data of `get_sequence`, for proteins with the null bytes before and after it.
+    fn x_get_sequence<'a>(&'a self, oid: i32, buffer: &mut &'a [u8]) -> Result<i32, CException> {
         let (mut start_offset, mut end_offset) = (0, 0);
 
         let mut length = -1;
@@ -1304,26 +1288,22 @@ impl CSeqDBVol {
 
         if b'p' == seqtype {
             // Subtract one, for the inter-sequence null.
-            end_offset -= 1;
-
-            length = (end_offset - start_offset) as i32;
+            length = (end_offset - 1 - start_offset) as i32;
 
             // Although we subtracted one above to get the correct length,
             // we expand the range here by one byte in both directions.
-            // The normal consumer of this data relies on them, and can
-            // walk off memory if a sequence ends on a slice boundary.
-            *buffer = self.x_seq()?.get_file_data_ptr(start_offset - 1).wrapping_add(1);
+            *buffer = self.x_seq()?.get_file_data(start_offset - 1, end_offset)?;
         } else if b'n' == seqtype {
             // The last byte is partially full; the last two bits of the last
             // byte store the number of nucleotides in the last byte (0 to 3).
-            *buffer = self.x_seq()?.get_file_data_ptr(start_offset);
+            *buffer = self.x_seq()?.get_file_data(start_offset, end_offset)?;
 
             // If we are returning a hold on the sequence (keep), and the caller
             // does not need the lock after this (can_release) we can let go of
             // the lock (because the hold will prevent GC of the underlying data).
             let whole_bytes = (end_offset - start_offset - 1) as i32;
 
-            let last_char = *(*buffer).offset(whole_bytes as isize);
+            let last_char = buffer[whole_bytes as usize];
 
             let remainder = (last_char & 3) as i32;
             length = (whole_bytes * 4) + remainder;
@@ -1347,13 +1327,11 @@ impl CSeqDBVol {
 
     /// Get the GI of an oid from the OID to GI index, if there is one.
     pub fn get_seq_gi(&self, oid: i32) -> Result<TGi, CException> {
-        if !self.m_oid_file_opened.load(Acquire) {
+        if self.m_gi_index.get().is_none() {
             self.x_open_oid_file()?;
         }
-        unsafe {
-            if let Some(gi_index) = &*self.m_gi_index.get() {
-                return Ok(gi_index.get_seq_gi(oid));
-            }
+        if let Some(Some(gi_index)) = self.m_gi_index.get() {
+            return Ok(gi_index.get_seq_gi(oid));
         }
         Ok(INVALID_GI)
     }
@@ -1570,21 +1548,17 @@ impl CSeqDBVol {
     fn x_get_hdr_asn1_binary(&self, oid: i32) -> Result<&[u8], CException> {
         let (mut hdr_start, mut hdr_end) = (0, 0);
 
-        if !self.m_hdr_file_opened.load(Acquire) {
+        if self.m_hdr.get().is_none() {
             self.x_open_hdr_file()?;
         }
 
-        unsafe {
-            self.m_idx.get_hdr_start_end(oid, &mut hdr_start, &mut hdr_end)?;
+        self.m_idx.get_hdr_start_end(oid, &mut hdr_start, &mut hdr_end)?;
 
-            let hdr = deref((*self.m_hdr.get()).as_ref())?;
-            if hdr_end > hdr.m_file.get_file_length() {
-                return Err(s_damaged(&hdr.m_file_name));
-            }
-            let asn_region = hdr.get_file_data_ptr(hdr_start);
-
-            Ok(std::slice::from_raw_parts(asn_region, (hdr_end - hdr_start) as usize))
+        let hdr = deref(self.m_hdr.get().and_then(|f| f.as_ref()))?;
+        if hdr_end > hdr.m_file.get_file_length() {
+            return Err(s_damaged(&hdr.m_file_name));
         }
+        hdr.get_file_data(hdr_start, hdr_end)
     }
 
     /// Get binary sequence header information after filtering.
@@ -1606,34 +1580,32 @@ impl CSeqDBVol {
     fn x_get_amb_char(&self, oid: i32) -> Result<Vec<i32>, CException> {
         let (mut start_offset, mut end_offset) = (0, 0);
 
-        unsafe {
-            let ok = self.m_idx.get_amb_start_end(oid, &mut start_offset, &mut end_offset)?;
+        let ok = self.m_idx.get_amb_start_end(oid, &mut start_offset, &mut end_offset)?;
 
-            if !ok {
-                NCBI_THROW!(CSeqDBException, eFileErr, "File error: could not get ambiguity data.");
+        if !ok {
+            NCBI_THROW!(CSeqDBException, eFileErr, "File error: could not get ambiguity data.");
+        }
+        self.x_check_seq_range(start_offset, end_offset)?;
+
+        let length = (end_offset - start_offset) as i32;
+
+        if length != 0 {
+            let total = length / 4;
+
+            // 'hold' means a hold is acquired, but it is not needed for a mapped file.
+            let buffer = self.x_seq()?.get_file_data(start_offset, end_offset)?;
+
+            // This is probably unnecessary
+            let total = total & 0x7FFFFFFF;
+
+            let amb_chars: Vec<i32> = buffer.chunks_exact(4).take(total as usize).map(seq_db_get_std_ord).collect();
+            // The first number is that of the others, or in the new format of pairs of others.
+            if !amb_chars.first().is_some_and(|&n| (n & 0x7FFFFFFF) as usize <= amb_chars.len() - 1) {
+                return Err(s_damaged(&self.x_seq()?.m_file_name));
             }
-            self.x_check_seq_range(start_offset, end_offset)?;
-
-            let length = (end_offset - start_offset) as i32;
-
-            if length != 0 {
-                let total = length / 4;
-
-                // 'hold' means a hold is acquired, but it is not needed for a mapped file.
-                let buffer = self.x_seq()?.get_file_data_ptr(start_offset) as *const i32;
-
-                // This is probably unnecessary
-                let total = total & 0x7FFFFFFF;
-
-                let amb_chars: Vec<i32> = (0..total as usize).map(|i| seq_db_get_std_ord(buffer.add(i))).collect();
-                // The first number is that of the others, or in the new format of pairs of others.
-                if !amb_chars.first().is_some_and(|&n| (n & 0x7FFFFFFF) as usize <= amb_chars.len() - 1) {
-                    return Err(s_damaged(&self.x_seq()?.m_file_name));
-                }
-                Ok(amb_chars)
-            } else {
-                Ok(Vec::new())
-            }
+            Ok(amb_chars)
+        } else {
+            Ok(Vec::new())
         }
     }
 
@@ -1656,11 +1628,9 @@ impl CSeqDBVol {
     /// Find the OID given a PIG.
     pub fn pig_to_oid(&self, pig: i32, oid: &mut i32) -> Result<bool, CException> {
         let mut rv = false;
-        unsafe {
-            if let Some(isam) = self.x_open_pig_file()? {
-                rv = isam.pig_to_oid(pig as TPig, oid)?;
-                self.x_unlease_pig_file();
-            }
+        if let Some(isam) = self.x_open_pig_file()? {
+            rv = isam.pig_to_oid(pig as TPig, oid)?;
+            self.x_unlease_pig_file();
         }
         Ok(rv)
     }
@@ -1685,79 +1655,73 @@ impl CSeqDBVol {
     pub fn ti_to_oid(&self, ti: i64, oid: &mut i32) -> Result<bool, CException> {
         // Note: this is the (Int8 to OID) mapping layer; it handles 8 byte
         // TIs in general, but if there is no TI index the string index is used.
-        unsafe {
-            match self.x_open_ti_file()? {
-                None => {
-                    let seqid = CSeq_id::from_string(&STR!("gnl|ti|", ti.to_string()), CSeq_id::fParse_RawText | CSeq_id::fParse_ValidLocal)?;
-                    let mut oids = Vec::new();
+        match self.x_open_ti_file()? {
+            None => {
+                let seqid = CSeq_id::from_string(&STR!("gnl|ti|", ti.to_string()), CSeq_id::fParse_RawText | CSeq_id::fParse_ValidLocal)?;
+                let mut oids = Vec::new();
 
-                    self.seqid_to_oids(&seqid, &mut oids)?;
+                self.seqid_to_oids(&seqid, &mut oids)?;
 
-                    if let Some(o) = oids.first() {
-                        *oid = *o;
-                    }
-
-                    Ok(!oids.is_empty())
+                if let Some(o) = oids.first() {
+                    *oid = *o;
                 }
-                Some(isam) => {
-                    let rv = isam.id_to_oid(ti, oid)?;
-                    self.x_unlease_ti_file();
-                    Ok(rv)
-                }
+
+                Ok(!oids.is_empty())
+            }
+            Some(isam) => {
+                let rv = isam.id_to_oid(ti, oid)?;
+                self.x_unlease_ti_file();
+                Ok(rv)
             }
         }
     }
 
     /// Find the OID given a GI.
     pub fn gi_to_oid(&self, gi: TGi, oid: &mut i32) -> Result<bool, CException> {
-        unsafe {
-            let Some(isam) = self.x_open_gi_file()? else {
-                return Ok(false);
-            };
-            let rv = isam.id_to_oid(gi, oid)?;
-            self.x_unlease_gi_file();
-            Ok(rv)
-        }
+        let Some(isam) = self.x_open_gi_file()? else {
+            return Ok(false);
+        };
+        let rv = isam.id_to_oid(gi, oid)?;
+        self.x_unlease_gi_file();
+        Ok(rv)
     }
 
     /// Find OIDs for the ids of a list.
     pub fn ids_to_oids(&self, ids: &CSeqDBGiList) -> Result<(), CException> {
         // Numeric translation is done in batch mode
-        unsafe {
-            if ids.get_num_gis() != 0 {
-                if let Some(isam) = self.x_open_gi_file()? {
-                    isam.ids_to_oids(self.m_vol_start, self.m_vol_end, ids)?;
-                    self.x_unlease_gi_file();
-                } else {
-                    NCBI_THROW!(CSeqDBException, eArgErr, STR!("GI list specified but no ISAM file found for GI in ", self.m_vol_name));
-                }
+        if ids.get_num_gis() != 0 {
+            if let Some(isam) = self.x_open_gi_file()? {
+                isam.ids_to_oids(self.m_vol_start, self.m_vol_end, ids)?;
+                self.x_unlease_gi_file();
+            } else {
+                NCBI_THROW!(CSeqDBException, eArgErr, STR!("GI list specified but no ISAM file found for GI in ", self.m_vol_name));
             }
+        }
 
-            if ids.get_num_tis() != 0 {
-                if let Some(isam) = self.x_open_ti_file()? {
-                    isam.ids_to_oids(self.m_vol_start, self.m_vol_end, ids)?;
-                    self.x_unlease_ti_file();
-                } else {
-                    NCBI_THROW!(CSeqDBException, eArgErr, STR!("TI list specified but no ISAM file found for TI in ", self.m_vol_name));
-                }
+        if ids.get_num_tis() != 0 {
+            if let Some(isam) = self.x_open_ti_file()? {
+                isam.ids_to_oids(self.m_vol_start, self.m_vol_end, ids)?;
+                self.x_unlease_ti_file();
+            } else {
+                NCBI_THROW!(CSeqDBException, eArgErr, STR!("TI list specified but no ISAM file found for TI in ", self.m_vol_name));
             }
+        }
 
-            if ids.get_num_pigs() != 0 {
-                if let Some(isam) = self.x_open_pig_file()? {
-                    isam.ids_to_oids(self.m_vol_start, self.m_vol_end, ids)?;
-                    self.x_unlease_pig_file();
-                } else {
-                    NCBI_THROW!(CSeqDBException, eArgErr, STR!("IPG list specified but no ISAM file found for IPG in ", self.m_vol_name));
-                }
+        if ids.get_num_pigs() != 0 {
+            if let Some(isam) = self.x_open_pig_file()? {
+                isam.ids_to_oids(self.m_vol_start, self.m_vol_end, ids)?;
+                self.x_unlease_pig_file();
+            } else {
+                NCBI_THROW!(CSeqDBException, eArgErr, STR!("IPG list specified but no ISAM file found for IPG in ", self.m_vol_name));
             }
+        }
 
-            if ids.get_num_sis() != 0 && self.get_lmdb_file_name().is_empty() {
-                if let Some(isam) = self.x_open_str_file()? {
-                    isam.ids_to_oids(self.m_vol_start, self.m_vol_end, ids)?;
-                    self.x_unlease_str_file();
-                } else {
-                    NCBI_THROW!(CSeqDBException, eArgErr, STR!("SI list specified but no ISAM file found for SI in ", self.m_vol_name));
-                }
+        if ids.get_num_sis() != 0 && self.get_lmdb_file_name().is_empty() {
+            if let Some(isam) = self.x_open_str_file()? {
+                isam.ids_to_oids(self.m_vol_start, self.m_vol_end, ids)?;
+                self.x_unlease_str_file();
+            } else {
+                NCBI_THROW!(CSeqDBException, eArgErr, STR!("SI list specified but no ISAM file found for SI in ", self.m_vol_name));
             }
         }
         Ok(())
@@ -1766,32 +1730,30 @@ impl CSeqDBVol {
     /// Find OIDs for the ids of a negative list.
     pub fn ids_to_oids_negative(&self, ids: &CSeqDBNegativeList) -> Result<(), CException> {
         // Numeric translation is done in batch mode
-        unsafe {
-            if ids.get_num_gis() != 0 {
-                if let Some(isam) = self.x_open_gi_file()? {
-                    isam.ids_to_oids_negative(self.m_vol_start, self.m_vol_end, ids)?;
-                    self.x_unlease_gi_file();
-                } else {
-                    NCBI_THROW!(CSeqDBException, eArgErr, STR!("GI list specified but no ISAM file found for GI in ", self.m_vol_name));
-                }
+        if ids.get_num_gis() != 0 {
+            if let Some(isam) = self.x_open_gi_file()? {
+                isam.ids_to_oids_negative(self.m_vol_start, self.m_vol_end, ids)?;
+                self.x_unlease_gi_file();
+            } else {
+                NCBI_THROW!(CSeqDBException, eArgErr, STR!("GI list specified but no ISAM file found for GI in ", self.m_vol_name));
             }
+        }
 
-            if ids.get_num_tis() != 0 {
-                if let Some(isam) = self.x_open_ti_file()? {
-                    isam.ids_to_oids_negative(self.m_vol_start, self.m_vol_end, ids)?;
-                    self.x_unlease_ti_file();
-                } else {
-                    NCBI_THROW!(CSeqDBException, eArgErr, STR!("TI list specified but no ISAM file found for TI in ", self.m_vol_name));
-                }
+        if ids.get_num_tis() != 0 {
+            if let Some(isam) = self.x_open_ti_file()? {
+                isam.ids_to_oids_negative(self.m_vol_start, self.m_vol_end, ids)?;
+                self.x_unlease_ti_file();
+            } else {
+                NCBI_THROW!(CSeqDBException, eArgErr, STR!("TI list specified but no ISAM file found for TI in ", self.m_vol_name));
             }
+        }
 
-            if ids.get_num_sis() != 0 {
-                if let Some(isam) = self.x_open_str_file()? {
-                    isam.ids_to_oids_negative(self.m_vol_start, self.m_vol_end, ids)?;
-                    self.x_unlease_str_file();
-                } else {
-                    NCBI_THROW!(CSeqDBException, eArgErr, STR!("SI list specified but no ISAM file found for SI in ", self.m_vol_name));
-                }
+        if ids.get_num_sis() != 0 {
+            if let Some(isam) = self.x_open_str_file()? {
+                isam.ids_to_oids_negative(self.m_vol_start, self.m_vol_end, ids)?;
+                self.x_unlease_str_file();
+            } else {
+                NCBI_THROW!(CSeqDBException, eArgErr, STR!("SI list specified but no ISAM file found for SI in ", self.m_vol_name));
             }
         }
         Ok(())
@@ -1829,63 +1791,61 @@ impl CSeqDBVol {
         let fits_in_four = (ident == -1) || (ident >> 32) == 0;
         let needs_four = true;
 
-        unsafe {
-            match id_type {
-                eStringId => {
+        match id_type {
+            eStringId => {
+                if let Some(isam) = self.x_open_str_file()? {
+                    // Not simplified
+                    vcheck = true;
+                    isam.string_to_oids(str_id, oids, simpler, &mut vcheck)?;
+                    self.x_unlease_str_file();
+                }
+            }
+            ePigId => {
+                // Converted to PIG type.
+                if let Some(isam) = self.x_open_pig_file()? {
+                    let mut oid = -1;
+
+                    if isam.pig_to_oid(ident as TPig, &mut oid)? {
+                        oids.push(oid);
+                    }
+                    self.x_unlease_pig_file();
+                }
+            }
+            eGiId => {
+                // Converted to GI type.
+                if let Some(isam) = self.x_open_gi_file()? {
+                    let mut oid = -1;
+
+                    if isam.id_to_oid(ident, &mut oid)? {
+                        oids.push(oid);
+                    }
+                    self.x_unlease_gi_file();
+                }
+            }
+            eTiId => {
+                // Converted to TI type.
+                if let Some(isam) = self.x_open_ti_file()? {
+                    let mut oid = -1;
+
+                    if isam.id_to_oid(ident, &mut oid)? {
+                        oids.push(oid);
+                    }
+                    self.x_unlease_ti_file();
+                } else {
+                    // TI indices are not present, so try as a string.
                     if let Some(isam) = self.x_open_str_file()? {
-                        // Not simplified
-                        vcheck = true;
-                        isam.string_to_oids(str_id, oids, simpler, &mut vcheck)?;
+                        isam.string_to_oids(acc, oids, true, &mut vcheck)?;
                         self.x_unlease_str_file();
                     }
                 }
-                ePigId => {
-                    // Converted to PIG type.
-                    if let Some(isam) = self.x_open_pig_file()? {
-                        let mut oid = -1;
-
-                        if isam.pig_to_oid(ident as TPig, &mut oid)? {
-                            oids.push(oid);
-                        }
-                        self.x_unlease_pig_file();
-                    }
-                }
-                eGiId => {
-                    // Converted to GI type.
-                    if let Some(isam) = self.x_open_gi_file()? {
-                        let mut oid = -1;
-
-                        if isam.id_to_oid(ident, &mut oid)? {
-                            oids.push(oid);
-                        }
-                        self.x_unlease_gi_file();
-                    }
-                }
-                eTiId => {
-                    // Converted to TI type.
-                    if let Some(isam) = self.x_open_ti_file()? {
-                        let mut oid = -1;
-
-                        if isam.id_to_oid(ident, &mut oid)? {
-                            oids.push(oid);
-                        }
-                        self.x_unlease_ti_file();
-                    } else {
-                        // TI indices are not present, so try as a string.
-                        if let Some(isam) = self.x_open_str_file()? {
-                            isam.string_to_oids(acc, oids, true, &mut vcheck)?;
-                            self.x_unlease_str_file();
-                        }
-                    }
-                }
-                eOID => {
-                    // Converted to OID directly.
-                    oids.push(ident as i32);
-                }
-                eHashId => {
-                    // This should not happen
-                    NCBI_THROW!(CSeqDBException, eArgErr, "Internal error: hashes are not Seq-ids.");
-                }
+            }
+            eOID => {
+                // Converted to OID directly.
+                oids.push(ident as i32);
+            }
+            eHashId => {
+                // This should not happen
+                NCBI_THROW!(CSeqDBException, eArgErr, "Internal error: hashes are not Seq-ids.");
             }
         }
 
@@ -1963,13 +1923,11 @@ impl CSeqDBVol {
     pub fn un_lease(&self) {
         self.m_idx.un_lease();
 
-        unsafe {
-            if let Some(f) = &*self.m_seq.get() {
-                f.un_lease();
-            }
-            if let Some(f) = &*self.m_hdr.get() {
-                f.un_lease();
-            }
+        if let Some(Some(f)) = self.m_seq.get() {
+            f.un_lease();
+        }
+        if let Some(Some(f)) = self.m_hdr.get() {
+            f.un_lease();
         }
         for isam in [&self.m_isam_pig, &self.m_isam_gi, &self.m_isam_str] {
             if let Some(isam) = &isam.lock().unwrap_or_else(|e| e.into_inner()).isam {
@@ -2043,7 +2001,7 @@ impl CSeqDBVol {
 
     fn x_get_seq_residue_offset(&self, oid: i32) -> Result<u64, CException> {
         let mut start_offset = 0;
-        unsafe { self.m_idx.get_seq_start(oid, &mut start_offset)? };
+        self.m_idx.get_seq_start(oid, &mut start_offset)?;
         Ok(start_offset as u64)
     }
 
@@ -2055,14 +2013,14 @@ impl CSeqDBVol {
         // blast database data loader. (jma)
         unsafe {
             if self.m_is_aa {
-                let mut buffer = std::ptr::null();
-                let length = self.get_sequence(oid, &mut buffer)? as TSeqPos;
+                let mut buffer: &[u8] = &[];
+                let length = self.x_get_sequence(oid, &mut buffer)? as TSeqPos;
 
                 if (begin >= end) || (end > length) {
                     NCBI_THROW!(CSeqDBException, eArgErr, "Begin and end offsets are not valid.");
                 }
 
-                Ok(CSeq_data::e_Ncbistdaa(CNCBIstdaa(std::slice::from_raw_parts(buffer.add(begin as usize), (end - begin) as usize).to_vec())))
+                Ok(CSeq_data::e_Ncbistdaa(CNCBIstdaa(buffer[1..][begin as usize..end as usize].to_vec())))
             } else {
                 // This code builds an array and packs the output in 4 bit
                 // format for NA.  No attempt is made to find an optimal
@@ -2085,24 +2043,13 @@ impl CSeqDBVol {
         }
     }
 
-    /// Raw sequence and ambiguity data: a pointer to both, and their lengths in bytes.
-    pub fn get_raw_seq_and_ambig(&self, oid: i32, mut buffer: Option<&mut *const u8>, mut seq_length: Option<&mut i32>, mut amb_length: Option<&mut i32>) -> Result<(), CException> {
-        if let Some(l) = seq_length.as_deref_mut() {
-            *l = 0;
-        }
-        if let Some(l) = amb_length.as_deref_mut() {
-            *l = 0;
-        }
-        if let Some(b) = buffer.as_deref_mut() {
-            *b = std::ptr::null();
-        }
-
+    /// Raw sequence and ambiguity data.
+    pub fn get_raw_seq_and_ambig(&self, oid: i32) -> Result<(&[u8], &[u8]), CException> {
         let (mut start_s, mut end_s) = (0, 0);
         let (mut start_a, mut end_a) = (0, 0);
-        let map_begin;
 
         self.open_seq_file()?;
-        unsafe { self.m_idx.get_seq_start_end(oid, &mut start_s, &mut end_s)? };
+        self.m_idx.get_seq_start_end(oid, &mut start_s, &mut end_s)?;
         self.x_check_seq_range(start_s, end_s)?;
 
         let mut amb_ok = true;
@@ -2114,34 +2061,19 @@ impl CSeqDBVol {
             end_a = start_a;
 
             debug_assert!(start_s > 0);
-
-            map_begin = start_s - 1;
         } else {
-            amb_ok = unsafe { self.m_idx.get_amb_start_end(oid, &mut start_a, &mut end_a)? };
+            amb_ok = self.m_idx.get_amb_start_end(oid, &mut start_a, &mut end_a)?;
             self.x_check_seq_range(start_a, end_a)?;
-
-            map_begin = start_s;
         }
 
         let s_len = (end_s - start_s) as i32;
-        let a_len = (end_a - start_a) as i32;
 
         if !(s_len != 0 && amb_ok) {
             NCBI_THROW!(CSeqDBException, eFileErr, "File error: could not get sequence data.");
         }
 
-        if let Some(amb_length) = amb_length {
-            *amb_length = a_len;
-        }
-
-        if let Some(seq_length) = seq_length {
-            *seq_length = s_len;
-        }
-
-        if let Some(buffer) = buffer {
-            *buffer = self.x_seq()?.get_file_data_ptr(map_begin).wrapping_offset((start_s - map_begin) as isize);
-        }
-        Ok(())
+        let seq = self.x_seq()?;
+        Ok((seq.get_file_data(start_s, end_s)?, seq.get_file_data(start_a, end_a)?))
     }
 
     /// Get the GI bounds of this volume; all 0 if it has no index of GIs.
@@ -2150,14 +2082,12 @@ impl CSeqDBVol {
         *high_id = 0;
         *count = 0;
 
-        unsafe {
-            if let Some(isam) = self.x_open_gi_file()? {
-                isam.get_id_bounds(low_id, high_id, count);
+        if let Some(isam) = self.x_open_gi_file()? {
+            isam.get_id_bounds(low_id, high_id, count);
 
-                s_seq_db_fits_in_four(*low_id)?;
-                s_seq_db_fits_in_four(*high_id)?;
-                self.x_unlease_gi_file();
-            }
+            s_seq_db_fits_in_four(*low_id)?;
+            s_seq_db_fits_in_four(*high_id)?;
+            self.x_unlease_gi_file();
         }
         Ok(())
     }
@@ -2168,19 +2098,17 @@ impl CSeqDBVol {
         *high_id = 0;
         *count = 0;
 
-        unsafe {
-            if let Some(isam) = self.x_open_pig_file()? {
-                let (mut l, mut h) = (0, 0);
+        if let Some(isam) = self.x_open_pig_file()? {
+            let (mut l, mut h) = (0, 0);
 
-                isam.get_id_bounds(&mut l, &mut h, count);
+            isam.get_id_bounds(&mut l, &mut h, count);
 
-                *low_id = l as i32;
-                *high_id = h as i32;
+            *low_id = l as i32;
+            *high_id = h as i32;
 
-                s_seq_db_fits_in_four(l)?;
-                s_seq_db_fits_in_four(h)?;
-                self.x_unlease_pig_file();
-            }
+            s_seq_db_fits_in_four(l)?;
+            s_seq_db_fits_in_four(h)?;
+            self.x_unlease_pig_file();
         }
         Ok(())
     }
@@ -2191,11 +2119,9 @@ impl CSeqDBVol {
         low_id.clear();
         high_id.clear();
 
-        unsafe {
-            if let Some(isam) = self.x_open_str_file()? {
-                isam.get_id_bounds_string(low_id, high_id, count);
-                self.x_unlease_str_file();
-            }
+        if let Some(isam) = self.x_open_str_file()? {
+            isam.get_id_bounds_string(low_id, high_id, count);
+            self.x_unlease_str_file();
         }
         Ok(())
     }
@@ -2256,16 +2182,14 @@ impl CSeqDBVol {
 
     /// Get the OIDs for a given sequence hash; they are added to the list.
     pub fn hash_to_oids(&self, hash: u32, oids: &mut Vec<i32>) -> Result<(), CException> {
-        unsafe {
-            if !self.m_hash_file_opened.load(Acquire) {
-                self.x_open_hash_file()?;
-            }
-            let Some(isam) = &*self.m_isam_hash.get() else {
-                NCBI_THROW!(CSeqDBException, eArgErr, "Hash lookup requested but no hash ISAM file found.");
-            };
-
-            isam.hash_to_oids(hash, oids)
+        if self.m_isam_hash.get().is_none() {
+            self.x_open_hash_file()?;
         }
+        let Some(Some(isam)) = self.m_isam_hash.get() else {
+            NCBI_THROW!(CSeqDBException, eArgErr, "Hash lookup requested but no hash ISAM file found.");
+        };
+
+        isam.hash_to_oids(hash, oids)
     }
 
     /// Attach a volume-level GI list.
@@ -2294,7 +2218,7 @@ impl CSeqDBVol {
     }
 
     /// Fetch the data blob for the given column and oid; it stays empty if there is none.
-    pub fn get_column_blob(&self, col_id: i32, oid: i32, blob: &mut CBlastDbBlob) -> Result<(), CException> {
+    pub fn get_column_blob<'a>(&'a self, col_id: i32, oid: i32, blob: &mut CBlastDbBlob<'a>) -> Result<(), CException> {
         match self.x_open_all_columns()?.get(col_id as usize) {
             None => Ok(()),
             Some(col) => col.get_blob(oid, blob),

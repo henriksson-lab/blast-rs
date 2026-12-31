@@ -715,7 +715,8 @@ impl CSeqDBImpl {
         Ok(())
     }
 
-    unsafe fn x_get_seq_buffer(&self, buffer: &mut SSeqResBuffer, oid: i32, seq: &mut *const u8) -> Result<i32, CException> {
+    /// The address is good until the sequence is returned and another one is fetched.
+    fn x_get_seq_buffer(&self, buffer: &mut SSeqResBuffer, oid: i32, seq: &mut *const u8) -> Result<i32, CException> {
         // Search local cache for oid
         let index = oid.wrapping_sub(buffer.oid_start) as u32 as usize;
         if index < buffer.results.len() {
@@ -745,7 +746,7 @@ impl CSeqDBImpl {
         let mut tot_length = (self.m_atlas.get_slice_size() / (4 * m.m_num_threads) as u64 + 1) as i64;
 
         let mut next = |vol_oid: &mut i32| -> Result<SSeqRes, CException> {
-            let length = unsafe { vol.get_sequence(*vol_oid, &mut seq)? };
+            let length = vol.get_sequence(*vol_oid, &mut seq)?;
             *vol_oid += 1;
             Ok(SSeqRes { length, address: seq })
         };
@@ -767,7 +768,7 @@ impl CSeqDBImpl {
     }
 
     /// Get a sequence as the database has it, in memory that is mapped. Its length is returned.
-    pub unsafe fn get_sequence(&self, oid: i32, buffer: &mut *const u8) -> Result<i32, CException> {
+    pub fn get_sequence(&self, oid: i32, buffer: &mut *const u8) -> Result<i32, CException> {
         let m = self.m();
         if m.m_num_threads != 0 {
             let cache_id = self.x_get_cache_id();
@@ -787,7 +788,7 @@ impl CSeqDBImpl {
     }
 
     /// Get a sequence, or a region of it, with ambiguities, in allocated memory.
-    pub unsafe fn get_ambig_seq(
+    pub fn get_ambig_seq(
         &self,
         oid: i32,
         buffer: &mut *mut u8,
@@ -800,7 +801,7 @@ impl CSeqDBImpl {
         vol.get_ambig_seq(vol_oid, buffer, nucl_code, alloc_type, region, masks)
     }
 
-    pub unsafe fn get_ambig_partial_seq(
+    pub fn get_ambig_partial_seq(
         &self,
         oid: i32,
         buffer: &mut *mut u8,
@@ -1377,9 +1378,9 @@ impl CSeqDBImpl {
     }
 
     /// Get the data of a sequence as it is in the file, without decoding.
-    pub fn get_raw_seq_and_ambig(&self, oid: i32, buffer: Option<&mut *const u8>, seq_length: Option<&mut i32>, ambig_length: Option<&mut i32>) -> Result<(), CException> {
+    pub fn get_raw_seq_and_ambig(&self, oid: i32) -> Result<(&[u8], &[u8]), CException> {
         let (vol, vol_oid) = self.x_find_vol(oid)?;
-        vol.get_raw_seq_and_ambig(vol_oid, buffer, seq_length, ambig_length)
+        vol.get_raw_seq_and_ambig(vol_oid)
     }
 
     pub fn get_gi_bounds(&self, low_id: Option<&mut TGi>, high_id: Option<&mut TGi>, count: Option<&mut i32>) -> Result<(), CException> {
@@ -1623,7 +1624,7 @@ impl CSeqDBImpl {
     }
 
     /// Fetch the data blob for the given column and oid.
-    pub fn get_column_blob(&self, col_id: i32, oid: i32, blob: &mut CBlastDbBlob) -> Result<(), CException> {
+    pub fn get_column_blob<'a>(&'a self, col_id: i32, oid: i32, blob: &mut CBlastDbBlob<'a>) -> Result<(), CException> {
         // This allows the caller to tell whether data was found.
         blob.clear();
 
@@ -2011,7 +2012,7 @@ fn s_read_ranges(vol_algo: i32, ranges: &mut TSequenceRanges, blob: &mut CBlastD
 
         if algo == vol_algo {
             let src = blob.read_raw(num_pairs * 8)?;
-            unsafe { ranges.append_raw(src.as_ptr() as *const TSeqPos, num_pairs as usize) };
+            ranges.append_raw(src);
             break;
         }
 

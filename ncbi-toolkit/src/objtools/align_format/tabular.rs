@@ -223,7 +223,7 @@ impl CBlastTabularInfo {
 
     fn x_check_tax_db(&self) -> Result<(), CException> {
         if self.x_is_any_field_requested(&[eSubjectSciNames, eSubjectCommonNames, eSubjectBlastNames, eSubjectSuperKingdoms]) {
-            let resolved = unsafe { seq_db_resolve_db_path(&b"taxdb.bti".to_vec()) }?;
+            let resolved = seq_db_resolve_db_path(&b"taxdb.bti".to_vec())?;
             if resolved.is_empty() {
                 err_post(eDiag_Warning, b"Taxonomy name lookup from taxid requires installation of taxdb database with ftp://ftp.ncbi.nlm.nih.gov/blast/db/taxdb.tar.gz");
             }

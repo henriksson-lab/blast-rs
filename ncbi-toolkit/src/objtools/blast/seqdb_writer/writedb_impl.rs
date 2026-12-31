@@ -47,7 +47,7 @@ pub struct CWriteDB_Impl {
     m_Lmdbdb: Option<CWriteDB_LMDB>,
     m_MaskAlgoRegistry: CMaskInfoRegistry,
     /// Two blobs for each column; the second one is for the other byte order.
-    m_Blobs: Vec<CBlastDbBlob>,
+    m_Blobs: Vec<CBlastDbBlob<'static>>,
     m_HaveBlob: Vec<i32>,
     m_VolumeList: Vec<CWriteDB_Volume>,
     m_HaveVolume: bool,
@@ -1036,7 +1036,7 @@ impl CWriteDB_Impl {
     }
 
     /// Get a blob to use for a user-defined column.
-    pub fn set_blob_data(&mut self, col_id: i32) -> Result<&mut CBlastDbBlob, CException> {
+    pub fn set_blob_data(&mut self, col_id: i32) -> Result<&mut CBlastDbBlob<'static>, CException> {
         let index = self.x_set_blob_data(col_id)?;
         Ok(&mut self.m_Blobs[index])
     }

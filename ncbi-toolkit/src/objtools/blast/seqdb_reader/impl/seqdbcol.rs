@@ -14,15 +14,6 @@ use std::collections::BTreeMap;
 /// Strings in column files are preceded by their length.
 const kStringFmt: EStringFormat = EStringFormat::eSizeVar;
 
-#[derive(Clone, Copy, PartialEq)]
-enum ESelectFile {
-    /// Use index file.
-    e_Index,
-    /// Use data file.
-    e_Data,
-}
-use ESelectFile::*;
-
 /// Database column: an index file with the metadata and offsets, and a data file.
 pub struct CSeqDBColumn {
     m_index_file: CSeqDBRawFile,
@@ -89,15 +80,8 @@ impl CSeqDBColumn {
     }
 
     /// Get data from a file, without copying it.
-    fn x_get_file_range(&self, begin: TIndx, end: TIndx, select_file: ESelectFile, blob: &mut CBlastDbBlob) -> Result<(), CException> {
-        let index = select_file == e_Index;
-
-        let file = if index { &self.m_index_file } else { &self.m_data_file };
-        let lease = if index { &self.m_index_lease } else { &self.m_data_lease };
-
-        let ptr = file.get_file_data_ptr(lease, begin, end)?;
-
-        unsafe { blob.refer_to(std::ptr::slice_from_raw_parts(ptr, (end - begin) as usize)) };
+    fn x_get_file_range<'a>(begin: TIndx, end: TIndx, file: &CSeqDBRawFile, lease: &'a CSeqDBFileMemMap, blob: &mut CBlastDbBlob<'a>) -> Result<(), CException> {
+        blob.refer_to(file.get_file_data(lease, begin, end)?);
         Ok(())
     }
 
@@ -107,7 +91,7 @@ impl CSeqDBColumn {
 
         // First, get the 32 bytes of fields that are fixed length.
         let mut header = CBlastDbBlob::new(0);
-        self.x_get_file_range(0, kFixedFieldBytes, e_Index, &mut header)?;
+        Self::x_get_file_range(0, kFixedFieldBytes, &self.m_index_file, &self.m_index_lease, &mut header)?;
 
         let fmt_version = header.read_int4()?;
 
@@ -141,7 +125,7 @@ impl CSeqDBColumn {
 
         // Now we know how long those fields actually are, so expand the range to include the
         // string data; the read offset stays where it is.
-        self.x_get_file_range(0, m_MetaDataStart as TIndx, e_Index, &mut header)?;
+        Self::x_get_file_range(0, m_MetaDataStart as TIndx, &self.m_index_file, &self.m_index_lease, &mut header)?;
 
         self.m_title = header.read_string(kStringFmt)?;
         self.m_date = header.read_string(kStringFmt)?;
@@ -164,7 +148,7 @@ impl CSeqDBColumn {
         debug_assert!(begin > 0 && end > begin);
 
         let mut metadata = CBlastDbBlob::new(0);
-        self.x_get_file_range(begin as TIndx, end as TIndx, e_Index, &mut metadata)?;
+        Self::x_get_file_range(begin as TIndx, end as TIndx, &self.m_index_file, &self.m_index_lease, &mut metadata)?;
 
         let count8 = metadata.read_var_int()?;
 
@@ -197,7 +181,7 @@ impl CSeqDBColumn {
     }
 
     /// Fetch the data blob for the given oid; the blob stays empty if it has none.
-    pub fn get_blob(&self, oid: i32, blob: &mut CBlastDbBlob) -> Result<(), CException> {
+    pub fn get_blob<'a>(&'a self, oid: i32, blob: &mut CBlastDbBlob<'a>) -> Result<(), CException> {
         debug_assert!(0 == blob.size());
 
         // Using mmap (or equivalent): the blob refers to the file.
@@ -206,7 +190,7 @@ impl CSeqDBColumn {
         let iend = istart + 2 * item_size as TIndx;
 
         let mut offsets = CBlastDbBlob::new(0);
-        self.x_get_file_range(istart, iend, e_Index, &mut offsets)?;
+        Self::x_get_file_range(istart, iend, &self.m_index_file, &self.m_index_lease, &mut offsets)?;
 
         let dstart = offsets.read_int4()?;
         let dend = offsets.read_int4()?;
@@ -214,7 +198,7 @@ impl CSeqDBColumn {
         SEQDB_FILE_ASSERT!(dend >= dstart);
 
         if dend > dstart {
-            self.x_get_file_range(dstart as TIndx, dend as TIndx, e_Data, blob)?;
+            Self::x_get_file_range(dstart as TIndx, dend as TIndx, &self.m_data_file, &self.m_data_lease, blob)?;
         }
         Ok(())
     }

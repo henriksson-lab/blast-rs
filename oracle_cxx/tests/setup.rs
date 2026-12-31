@@ -323,7 +323,7 @@ fn sequences() {
         for _ in 0..std::env::var("CASES").map_or(20000, |x| x.parse().unwrap()) {
             let subjects = r.below(3) == 0;
             let prog = if subjects { *r.pick(&SUBJECT_PROGRAMS) } else { *r.pick(&QUERY_PROGRAMS) };
-            let prot = unsafe { if subjects { blast_subject_is_protein(prog) } else { blast_query_is_protein(prog) } } != 0;
+            let prot = (if subjects { blast_subject_is_protein(prog) } else { blast_query_is_protein(prog) }) != 0;
             let mut bss = CBioseq_set::default();
             let mut lengths = vec![];
             for _ in 0..1 + r.below(4) {
@@ -493,7 +493,7 @@ fn object_manager() {
         for _ in 0..std::env::var("CASES").map_or(15000, |x| x.parse().unwrap()) {
             let subjects = r.below(3) == 0;
             let prog = if subjects { *r.pick(&SUBJECT_PROGRAMS) } else { *r.pick(&QUERY_PROGRAMS) };
-            let prot = unsafe { if subjects { blast_subject_is_protein(prog) } else { blast_query_is_protein(prog) } } != 0;
+            let prot = (if subjects { blast_subject_is_protein(prog) } else { blast_query_is_protein(prog) }) != 0;
             let mut bss = CBioseq_set::default();
             // Subjects only as a TSeqLocVector, as in the programs: from a query vector the original reads
             // their masks after it has freed them.

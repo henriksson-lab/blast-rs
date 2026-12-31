@@ -73,8 +73,8 @@ const kEntrySize: u64 = 4;
 pub struct CWriteDB_ColumnIndex {
     m_File: CWriteDB_File,
     m_DataFile: Rc<RefCell<CWriteDB_ColumnData>>,
-    m_Header: Option<CBlastDbBlob>,
-    m_Offsets: CBlastDbBlob,
+    m_Header: Option<CBlastDbBlob<'static>>,
+    m_Offsets: CBlastDbBlob<'static>,
     m_MetaData: TColumnMeta,
     m_Date: string,
     m_Title: string,

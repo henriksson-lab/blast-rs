@@ -157,7 +157,7 @@ impl CBlastDBAliasApp {
         } else if args.is_set(kArgDb) {
             let mut orig_db_name = string::new();
             let orig_db = CSeqDB_Path::new(&s_string(args, kArgDb)?);
-            unsafe { orig_db.find_base_name().get_string(&mut orig_db_name) };
+            orig_db.find_base_name().get_string(&mut orig_db_name);
             title = STR!(orig_db_name, " limited by ");
             if args.is_set(kArgGiList) {
                 title.extend(s_string(args, kArgGiList)?);
@@ -290,7 +290,7 @@ impl CBlastDBAliasApp {
             title = s_string(args, "seqid_title")?;
         } else {
             let path = CSeqDB_Path::new(&in_filename);
-            unsafe { path.find_file_name().get_string(&mut title) };
+            path.find_file_name().get_string(&mut title);
         }
 
         let mut output = CNcbiOfstream::new(&out_filename);

@@ -9,7 +9,7 @@ use crate::corelib::ncbiexpt::CException;
 use crate::corelib::string;
 use crate::objects::TGi;
 use crate::{NCBI_THROW, SEQDB_FILE_ASSERT, STR};
-use std::ptr::null;
+use std::ops::Range;
 
 const kStringFmt: EStringFormat = EStringFormat::eSizeVar;
 
@@ -35,21 +35,25 @@ pub struct CSeqDBGiMask {
     /// Number of entries in the index: every `m_page_size`th GI.
     m_num_index: i32,
     m_num_gi: i32,
-    m_gi_index: *const u32,
+    /// Where the index is in its file.
+    m_gi_index: Range<TIndx>,
     m_index_start: i32,
     m_desc: string,
     m_date: string,
 }
-// Used with the atlas locked.
-unsafe impl Send for CSeqDBGiMask {}
+
+/// Number `i` of a file in the byte order of the machine.
+fn s_number(data: &[u8], i: i32) -> u32 {
+    u32::from_ne_bytes(*data[i as usize * 4..].first_chunk().unwrap())
+}
 
 /// Finds `key` in sorted `keys`. If it is not there, `idx` is where the search ended, or -1 if
 /// it is outside of their range.
-unsafe fn s_binary_search<T: PartialOrd + Copy>(keys: *const T, n: i32, key: T, idx: &mut i32) -> bool {
-    let k = |i: i32| *keys.offset(i as isize);
+fn s_binary_search(keys: &[u8], n: i32, key: u32, idx: &mut i32) -> bool {
+    let k = |i: i32| s_number(keys, i);
     let (mut lower, mut upper) = (0, n - 1);
 
-    if key > k(upper) || key < k(lower) {
+    if n <= 0 || key > k(upper) || key < k(lower) {
         // out of range
         *idx = -1;
         return false;
@@ -101,7 +105,7 @@ impl CSeqDBGiMask {
             m_page_size: 0,
             m_num_index: 0,
             m_num_gi: 0,
-            m_gi_index: null(),
+            m_gi_index: 0..0,
             m_index_start: 0,
             m_desc: string::new(),
             m_date: string::new(),
@@ -118,49 +122,45 @@ impl CSeqDBGiMask {
     pub fn get_mask_data(&mut self, algo_id: i32, gi: TGi, ranges: &mut TSequenceRanges) -> Result<(), CException> {
         self.x_open(algo_id)?;
 
-        unsafe {
-            let mut page = 0;
-            let vol: i32;
-            let off: i32;
+        let mut page = 0;
+        let gi_index = self.m_index_file.get_file_data(&self.m_index_lease, self.m_gi_index.start, self.m_gi_index.end)?;
+        let vol: i32;
+        let off: i32;
 
-            if s_binary_search(self.m_gi_index, self.m_num_index, gi as u32, &mut page) {
-                vol = *self.m_gi_index.offset((self.m_num_index + page * 2) as isize) as i32;
-                off = *self.m_gi_index.offset((self.m_num_index + page * 2 + 1) as isize) as i32;
-            } else {
-                if page == -1 {
-                    // no mask
-                    return Ok(());
-                }
-
-                let mut pagesize = self.m_page_size;
-                if page * self.m_page_size + pagesize > self.m_num_gi {
-                    // The last page may be shorter.
-                    pagesize = self.m_num_gi - page * self.m_page_size;
-                }
-
-                let begin = (page * self.m_page_size * (self.m_gi_size + self.m_offset_size)) as TIndx;
-                let end = begin + (pagesize * (self.m_gi_size + self.m_offset_size)) as TIndx;
-                let offset = self.m_offset_file.get_file_data_ptr(&self.m_offset_lease, begin, end)? as *const u32;
-
-                if !s_binary_search(offset, pagesize, gi as u32, &mut page) {
-                    return Ok(());
-                }
-
-                vol = *offset.offset((pagesize + page * 2) as isize) as i32;
-                off = *offset.offset((pagesize + page * 2 + 1) as isize) as i32;
+        if s_binary_search(gi_index, self.m_num_index, gi as u32, &mut page) {
+            vol = s_number(gi_index, self.m_num_index + page * 2) as i32;
+            off = s_number(gi_index, self.m_num_index + page * 2 + 1) as i32;
+        } else {
+            if page == -1 {
+                // no mask
+                return Ok(());
             }
 
-            debug_assert!(vol >= 0);
-            debug_assert!(vol < self.m_num_vols);
+            let mut pagesize = self.m_page_size;
+            if page * self.m_page_size + pagesize > self.m_num_gi {
+                // The last page may be shorter.
+                pagesize = self.m_num_gi - page * self.m_page_size;
+            }
 
-            // Get the size of the mask, then the mask itself.
-            let (file, lease) = (&self.m_data_file[vol as usize], &self.m_data_lease[vol as usize]);
-            let mut datap = file.get_file_data_ptr(lease, off as TIndx, off as TIndx + 4)? as *const i32;
-            let n = datap.read_unaligned();
-            datap = file.get_file_data_ptr(lease, off as TIndx + 4, (off + 8 * n + 4) as TIndx)? as *const i32;
+            let begin = (page * self.m_page_size * (self.m_gi_size + self.m_offset_size)) as TIndx;
+            let end = begin + (pagesize * (self.m_gi_size + self.m_offset_size)) as TIndx;
+            let offset = self.m_offset_file.get_file_data(&self.m_offset_lease, begin, end)?;
 
-            ranges.append_raw(datap as *const u32, n as usize);
+            if !s_binary_search(offset, pagesize, gi as u32, &mut page) {
+                return Ok(());
+            }
+
+            vol = s_number(offset, pagesize + page * 2) as i32;
+            off = s_number(offset, pagesize + page * 2 + 1) as i32;
         }
+
+        debug_assert!(vol >= 0);
+        debug_assert!(vol < self.m_num_vols);
+
+        // Get the size of the mask, then the mask itself.
+        let (file, lease) = (&self.m_data_file[vol as usize], &self.m_data_lease[vol as usize]);
+        let n = s_number(file.get_file_data(lease, off as TIndx, off as TIndx + 4)?, 0) as i32;
+        ranges.append_raw(file.get_file_data(lease, off as TIndx + 4, (off + 8 * n + 4) as TIndx)?);
         Ok(())
     }
 
@@ -211,14 +211,14 @@ impl CSeqDBGiMask {
 
         self.x_verify_algorithm_id(algo_id)?;
 
-        let r = unsafe { self.x_open_files(algo_id) };
+        let r = self.x_open_files(algo_id);
         if r.is_err() {
             self.m_algo_id = -1;
         }
         r
     }
 
-    unsafe fn x_open_files(&mut self, algo_id: i32) -> Result<(), CException> {
+    fn x_open_files(&mut self, algo_id: i32) -> Result<(), CException> {
         // Files in the byte order of the machine.
         let little = cfg!(target_endian = "little");
         let ext_i = if little { ".gni" } else { ".gmi" };
@@ -261,9 +261,8 @@ impl CSeqDBGiMask {
         Ok(())
     }
 
-    fn s_get_file_range(begin: TIndx, end: TIndx, file: &CSeqDBRawFile, lease: &CSeqDBFileMemMap, blob: &mut CBlastDbBlob) -> Result<(), CException> {
-        let ptr = file.get_file_data_ptr(lease, begin, end)?;
-        unsafe { blob.refer_to(std::ptr::slice_from_raw_parts(ptr, (end - begin) as usize)) };
+    fn s_get_file_range<'a>(begin: TIndx, end: TIndx, file: &CSeqDBRawFile, lease: &'a CSeqDBFileMemMap, blob: &mut CBlastDbBlob<'a>) -> Result<(), CException> {
+        blob.refer_to(file.get_file_data(lease, begin, end)?);
         Ok(())
     }
 
@@ -307,7 +306,8 @@ impl CSeqDBGiMask {
         let begin = m_IndexStart;
         let end = begin + (self.m_num_index * (self.m_gi_size + self.m_offset_size)) as TIndx;
 
-        self.m_gi_index = self.m_index_file.get_file_data_ptr(&self.m_index_lease, begin, end)? as *const u32;
+        self.m_index_file.get_file_data(&self.m_index_lease, begin, end)?;
+        self.m_gi_index = begin..end;
         Ok(())
     }
 }

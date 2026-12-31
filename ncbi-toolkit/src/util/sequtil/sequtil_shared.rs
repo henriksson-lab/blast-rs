@@ -5,97 +5,79 @@ use crate::objects::TSeqPos;
 /// `kInvalidSeqPos`
 const kInvalidSeqPos: TSeqPos = TSeqPos::MAX;
 
-pub unsafe fn convert_1_to_1(src: *const u8, pos: TSeqPos, length: TSeqPos, mut dst: *mut u8, table: *const u8) -> usize {
-    let mut iter = src.add(pos as usize);
-    let end = src.add(pos as usize + length as usize);
-    while iter != end {
-        *dst = *table.add(*iter as usize);
-        iter = iter.add(1);
-        dst = dst.add(1);
+/// `length` residues of one byte each from `pos`.
+fn residues(src: &[u8], pos: TSeqPos, length: TSeqPos) -> &[u8] {
+    &src[pos as usize..pos as usize + length as usize]
+}
+
+pub fn convert_1_to_1(src: &[u8], pos: TSeqPos, length: TSeqPos, dst: &mut [u8], table: &[u8; 256]) -> usize {
+    for (d, s) in dst[..length as usize].iter_mut().zip(residues(src, pos, length)) {
+        *d = table[*s as usize];
     }
     length as usize
 }
 
-pub unsafe fn convert_1_to_2(src: *const u8, pos: TSeqPos, length: TSeqPos, mut dst: *mut u8, table: *const u8) -> usize {
-    let mut size = length as usize;
-    let mut iter = src.add((pos / 2) as usize);
+pub fn convert_1_to_2(src: &[u8], pos: TSeqPos, length: TSeqPos, dst: &mut [u8], table: &[u8; 512]) -> usize {
+    let mut dst = &mut dst[..length as usize];
+    let mut src = &src[(pos / 2) as usize..];
     // take care of unaligned position
-    if pos % 2 != 0 {
-        *dst = *table.add(*iter as usize * 2 + 1);
-        dst = dst.add(1);
-        iter = iter.add(1);
-        size -= 1;
+    if pos % 2 != 0 && length != 0 {
+        dst[0] = table[src[0] as usize * 2 + 1];
+        dst = &mut dst[1..];
+        src = &src[1..];
     }
-    let mut out_i = dst as *mut u16;
-    let table2 = table as *const u16;
-    for _ in 0..size / 2 {
-        out_i.write_unaligned(table2.add(*iter as usize).read_unaligned());
-        out_i = out_i.add(1);
-        iter = iter.add(1);
+    let (table2, _) = table.as_chunks::<2>();
+    let (whole, last) = dst.as_chunks_mut::<2>();
+    for (d, s) in whole.iter_mut().zip(src) {
+        *d = table2[*s as usize];
     }
     // take care of overhang
-    if size % 2 != 0 {
-        let last = out_i as *mut u8;
-        *last = *table.add(*iter as usize * 2);
+    if let [last] = last {
+        *last = table[src[whole.len()] as usize * 2];
     }
     length as usize
 }
 
-pub unsafe fn convert_1_to_4(src: *const u8, pos: TSeqPos, length: TSeqPos, mut dst: *mut u8, table: *const u8) -> usize {
-    let mut size = length as usize;
-    let mut iter = src.add((pos / 4) as usize);
-    if pos % 4 != 0 {
-        let to = std::cmp::min(4, (pos % 4) as usize + length as usize);
-        for i in (pos % 4) as usize..to {
-            *dst = *table.add(*iter as usize * 4 + i);
-            dst = dst.add(1);
-        }
-        iter = iter.add(1);
-        size -= to - (pos % 4) as usize;
+pub fn convert_1_to_4(src: &[u8], pos: TSeqPos, length: TSeqPos, dst: &mut [u8], table: &[u8; 1024]) -> usize {
+    let mut dst = &mut dst[..length as usize];
+    let mut src = &src[(pos / 4) as usize..];
+    let (table4, _) = table.as_chunks::<4>();
+    let offset = (pos % 4) as usize;
+    if offset != 0 && length != 0 {
+        let n = (4 - offset).min(length as usize);
+        dst[..n].copy_from_slice(&table4[src[0] as usize][offset..offset + n]);
+        dst = &mut dst[n..];
+        src = &src[1..];
     }
-    let mut out_i = dst as *mut u32;
-    let table4 = table as *const u32;
-    for _ in 0..size / 4 {
-        out_i.write_unaligned(table4.add(*iter as usize).read_unaligned());
-        out_i = out_i.add(1);
-        iter = iter.add(1);
+    let (whole, last) = dst.as_chunks_mut::<4>();
+    for (d, s) in whole.iter_mut().zip(src) {
+        *d = table4[*s as usize];
     }
-    if size % 4 != 0 {
-        let mut last = out_i as *mut u8;
-        for i in 0..size % 4 {
-            *last = *table.add(*iter as usize * 4 + i);
-            last = last.add(1);
-        }
+    if !last.is_empty() {
+        last.copy_from_slice(&table4[src[whole.len()] as usize][..last.len()]);
     }
     length as usize
 }
 
-pub unsafe fn copy_1_to_1_reverse(src: *const u8, pos: TSeqPos, length: TSeqPos, mut dst: *mut u8, table: *const u8) -> usize {
-    let begin = src.add(pos as usize);
-    let mut iter = src.add(pos as usize + length as usize);
-    while iter != begin {
-        iter = iter.sub(1);
-        *dst = *table.add(*iter as usize);
-        dst = dst.add(1);
+pub fn copy_1_to_1_reverse(src: &[u8], pos: TSeqPos, length: TSeqPos, dst: &mut [u8], table: &[u8; 256]) -> usize {
+    for (d, s) in dst[..length as usize].iter_mut().zip(residues(src, pos, length).iter().rev()) {
+        *d = table[*s as usize];
     }
     length as usize
 }
 
 /// Reverse-complements in place; the result is moved to the start of `buf`.
-pub unsafe fn revcmp(buf: *mut u8, pos: TSeqPos, length: TSeqPos, table: *const u8) -> usize {
-    let mut first = buf.add(pos as usize);
-    let mut last = first.add(length as usize).wrapping_sub(1);
-    while first <= last {
-        let temp = *table.add(*first as usize);
-        *first = *table.add(*last as usize);
-        *last = temp;
-        first = first.add(1);
-        last = last.wrapping_sub(1);
+pub fn revcmp(buf: &mut [u8], pos: TSeqPos, length: TSeqPos, table: &[u8; 256]) -> usize {
+    let (pos, length) = (pos as usize, length as usize);
+    let part = &mut buf[pos..pos + length];
+    part.reverse();
+    for c in part {
+        *c = table[*c as usize];
     }
     if pos != 0 {
-        std::ptr::copy(buf.add(pos as usize), buf, length as usize);
+        buf.copy_within(pos..pos + length, 0);
     }
-    length as usize
+    length
 }
 
 pub fn get_bases_per_byte(coding: TCoding) -> usize {

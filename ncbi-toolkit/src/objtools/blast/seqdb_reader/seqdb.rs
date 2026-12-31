@@ -93,9 +93,12 @@ impl TSequenceRanges {
     }
 
     /// Append elements that lie in memory as pairs of numbers.
-    pub unsafe fn append_raw(&mut self, src: *const TSeqPos, num_elements: usize) {
+    pub fn append_raw(&mut self, src: &[u8]) {
+        let num_elements = src.len() / 8;
         self.reserve(self._size + num_elements);
-        std::ptr::copy_nonoverlapping(src as *const u8, self._data.as_mut_ptr().add(1 + 2 * self._size) as *mut u8, num_elements * 8);
+        for (to, from) in self._data[1 + 2 * self._size..].iter_mut().zip(src[..num_elements * 8].chunks_exact(4)) {
+            *to = TSeqPos::from_ne_bytes(*from.first_chunk().unwrap());
+        }
         self._size += num_elements;
     }
 
@@ -320,7 +323,7 @@ impl CSeqDB {
     /// packed bases. The length is returned.
     ///
     /// The data must not be used after the database is dropped.
-    pub unsafe fn get_sequence(&self, oid: i32, buffer: &mut *const u8) -> Result<i32, CException> {
+    pub fn get_sequence(&self, oid: i32, buffer: &mut *const u8) -> Result<i32, CException> {
         self.m_impl.get_sequence(oid, buffer)
     }
 
@@ -329,17 +332,17 @@ impl CSeqDB {
     }
 
     /// Get a sequence with ambiguities, one residue to a byte; give it back to `ret_ambig_seq`.
-    pub unsafe fn get_ambig_seq(&self, oid: i32, buffer: &mut *const u8, nucl_code: i32) -> Result<i32, CException> {
+    pub fn get_ambig_seq(&self, oid: i32, buffer: &mut *const u8, nucl_code: i32) -> Result<i32, CException> {
         self.x_get_ambig_seq(oid, buffer, nucl_code, None)
     }
 
     /// The same for a range.
-    pub unsafe fn get_ambig_seq_range(&self, oid: i32, buffer: &mut *const u8, nucl_code: i32, begin_offset: i32, end_offset: i32) -> Result<i32, CException> {
+    pub fn get_ambig_seq_range(&self, oid: i32, buffer: &mut *const u8, nucl_code: i32, begin_offset: i32, end_offset: i32) -> Result<i32, CException> {
         let region = SSeqDBSlice { begin: begin_offset, end: end_offset };
         self.x_get_ambig_seq(oid, buffer, nucl_code, Some(&region))
     }
 
-    unsafe fn x_get_ambig_seq(&self, oid: i32, buffer: &mut *const u8, nucl_code: i32, region: Option<&SSeqDBSlice>) -> Result<i32, CException> {
+    fn x_get_ambig_seq(&self, oid: i32, buffer: &mut *const u8, nucl_code: i32, region: Option<&SSeqDBSlice>) -> Result<i32, CException> {
         let mut b = *buffer as *mut u8;
         let rv = self.m_impl.get_ambig_seq(oid, &mut b, nucl_code, region, eAtlas, None);
         *buffer = b;
@@ -351,7 +354,7 @@ impl CSeqDB {
     }
 
     /// The same in memory that the caller frees; what `masks` cover is masked.
-    pub unsafe fn get_ambig_seq_alloc(&self, oid: i32, buffer: &mut *mut u8, nucl_code: i32, strategy: ESeqDBAllocType, masks: Option<&mut TSequenceRanges>) -> Result<i32, CException> {
+    pub fn get_ambig_seq_alloc(&self, oid: i32, buffer: &mut *mut u8, nucl_code: i32, strategy: ESeqDBAllocType, masks: Option<&mut TSequenceRanges>) -> Result<i32, CException> {
         if strategy != eMalloc && strategy != eNew {
             NCBI_THROW!(CSeqDBException, eArgErr, "Invalid allocation strategy specified.");
         }
@@ -360,7 +363,7 @@ impl CSeqDB {
     }
 
     /// Get parts of a sequence only.
-    pub unsafe fn get_ambig_partial_seq(
+    pub fn get_ambig_partial_seq(
         &self,
         oid: i32,
         buffer: &mut *mut u8,
@@ -656,7 +659,7 @@ impl CSeqDB {
         self.m_impl.get_column_meta_data_volume(column_id, volname)
     }
 
-    pub fn get_column_blob(&self, col_id: i32, oid: i32, blob: &mut CBlastDbBlob) -> Result<(), CException> {
+    pub fn get_column_blob<'a>(&'a self, col_id: i32, oid: i32, blob: &mut CBlastDbBlob<'a>) -> Result<(), CException> {
         self.m_impl.get_column_blob(col_id, oid, blob)
     }
 

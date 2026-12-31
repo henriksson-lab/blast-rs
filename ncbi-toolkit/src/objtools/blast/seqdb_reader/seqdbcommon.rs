@@ -159,7 +159,7 @@ pub type TSeqDBAliasFileValues = BTreeMap<string, TSeqDBAliasFileVersions>;
 
 pub const kSeqDBGroupAliasFileName: &[u8] = b"index.alx";
 
-pub unsafe fn seq_db_remove_dir_name(mut s: CSeqDB_Substring) -> CSeqDB_Substring {
+pub fn seq_db_remove_dir_name(mut s: CSeqDB_Substring<'_>) -> CSeqDB_Substring<'_> {
     let off = s.find_last_of(CDirEntry::get_path_separator());
 
     if off != -1 {
@@ -169,7 +169,7 @@ pub unsafe fn seq_db_remove_dir_name(mut s: CSeqDB_Substring) -> CSeqDB_Substrin
     s
 }
 
-pub unsafe fn seq_db_remove_file_name(mut s: CSeqDB_Substring) -> CSeqDB_Substring {
+pub fn seq_db_remove_file_name(mut s: CSeqDB_Substring<'_>) -> CSeqDB_Substring<'_> {
     let off = s.find_last_of(CDirEntry::get_path_separator());
 
     if off != -1 {
@@ -181,7 +181,7 @@ pub unsafe fn seq_db_remove_file_name(mut s: CSeqDB_Substring) -> CSeqDB_Substri
     s
 }
 
-pub unsafe fn seq_db_remove_extn(mut s: CSeqDB_Substring) -> CSeqDB_Substring {
+pub fn seq_db_remove_extn(mut s: CSeqDB_Substring<'_>) -> CSeqDB_Substring<'_> {
     // This used to remove anything after the last "." it could find.
     // Then it was changed to only remove the part after the ".", if
     // it did not contain a "/" character.
@@ -192,7 +192,7 @@ pub unsafe fn seq_db_remove_extn(mut s: CSeqDB_Substring) -> CSeqDB_Substring {
     let slen = s.size();
 
     if slen > 4 {
-        let extn = std::slice::from_raw_parts(s.get_end().sub(4), 4);
+        let extn = &s.as_slice()[slen as usize - 4..];
         let extn2 = &extn[2..4];
 
         if extn[0] == b'.' && (extn[1] == b'n' || extn[1] == b'p') && (extn2 == b"al" || extn2 == b"in" || extn2 == b"db") {
@@ -203,7 +203,7 @@ pub unsafe fn seq_db_remove_extn(mut s: CSeqDB_Substring) -> CSeqDB_Substring {
     s
 }
 
-pub unsafe fn seq_db_split_string(buffer: &mut CSeqDB_Substring, front: &mut CSeqDB_Substring, delim: u8) -> bool {
+pub fn seq_db_split_string<'a>(buffer: &mut CSeqDB_Substring<'a>, front: &mut CSeqDB_Substring<'a>, delim: u8) -> bool {
     for i in 0..buffer.size() {
         if buffer.at(i) == delim {
             *front = *buffer;
@@ -217,7 +217,7 @@ pub unsafe fn seq_db_split_string(buffer: &mut CSeqDB_Substring, front: &mut CSe
     false
 }
 
-pub unsafe fn seq_db_combine_path(one: &CSeqDB_Substring, two: &CSeqDB_Substring, extn: Option<&CSeqDB_Substring>, outp: &mut string) {
+pub fn seq_db_combine_path(one: &CSeqDB_Substring, two: &CSeqDB_Substring, extn: Option<&CSeqDB_Substring>, outp: &mut string) {
     let delim = CDirEntry::get_path_separator();
 
     let extn_amt = extn.map_or(0, |e| e.size() + 1);
@@ -265,7 +265,7 @@ pub unsafe fn seq_db_combine_path(one: &CSeqDB_Substring, two: &CSeqDB_Substring
     }
 }
 
-pub unsafe fn seq_db_compare_volume(s1: &string, s2: &string) -> bool {
+pub fn seq_db_compare_volume(s1: &string, s2: &string) -> bool {
     let mut x1 = string::new();
     let mut x2 = string::new();
     CSeqDB_Path::new(s1).find_base_name().get_string(&mut x1);
@@ -338,7 +338,7 @@ pub fn seq_db_make_os_path(dbs: &string) -> string {
 ///
 /// With `exact`, `dbname` holds any needed extension; otherwise the extensions of index and
 /// alias files are tried. Returns the path without added extension, or an empty string.
-unsafe fn s_seq_db_try_paths(
+fn s_seq_db_try_paths(
     blast_paths: &string,
     dbname: &string,
     dbtype: u8,
@@ -374,7 +374,7 @@ unsafe fn s_seq_db_try_paths(
     Ok(result)
 }
 
-unsafe fn s_seq_db_find_blast_db_path(
+fn s_seq_db_find_blast_db_path(
     dbname: &string,
     dbtype: u8,
     sp: Option<&mut string>,
@@ -403,7 +403,7 @@ impl CSeqDB_FileExistence for CSeqDB_AtlasAccessor<'_> {
 }
 
 /// Finds a file in the search path; `sp` receives the path that was searched.
-pub unsafe fn seq_db_find_blast_db_path(dbname: &string, dbtype: u8, sp: Option<&mut string>, exact: bool, atlas: &CSeqDBAtlas) -> Result<string, CException> {
+pub fn seq_db_find_blast_db_path(dbname: &string, dbtype: u8, sp: Option<&mut string>, exact: bool, atlas: &CSeqDBAtlas) -> Result<string, CException> {
     let mut access = CSeqDB_AtlasAccessor { m_atlas: atlas };
 
     s_seq_db_find_blast_db_path(dbname, dbtype, sp, exact, &mut access, atlas.get_search_path())
@@ -421,21 +421,21 @@ impl CSeqDB_FileExistence for CSeqDB_SimpleAccessor {
 }
 
 /// Resolve a file path using SeqDB's path algorithms.
-pub unsafe fn seq_db_resolve_db_path(filename: &string) -> Result<string, CException> {
+pub fn seq_db_resolve_db_path(filename: &string) -> Result<string, CException> {
     let mut access = CSeqDB_SimpleAccessor;
 
     s_seq_db_find_blast_db_path(filename, b'-', None, true, &mut access, b"")
 }
 
 /// Resolve a file path using SeqDB's path algorithms, for a name without extension.
-pub unsafe fn seq_db_resolve_db_path_no_extension(filename: &string, dbtype: u8) -> Result<string, CException> {
+pub fn seq_db_resolve_db_path_no_extension(filename: &string, dbtype: u8) -> Result<string, CException> {
     let mut access = CSeqDB_SimpleAccessor;
 
     s_seq_db_find_blast_db_path(filename, dbtype, None, false, &mut access, b"")
 }
 
 /// Resolve a file path using SeqDB's path algorithms, for the linkout database.
-pub unsafe fn seq_db_resolve_db_path_for_linkout_db(filename: &string) -> Result<string, CException> {
+pub fn seq_db_resolve_db_path_for_linkout_db(filename: &string) -> Result<string, CException> {
     let dbtype = b'p'; // this is determined by blastdb_links application
     let mut access = CSeqDB_SimpleAccessor;
     let pathology = CSeqDBAtlas::generate_search_path()?;
@@ -1261,7 +1261,7 @@ fn s_std_ord<T: SeqDBInt>(file: &[u8], index: usize) -> T {
     let mut b = [0u8; 8];
     let n = (file.len() - begin).min(size_of::<T>());
     b[..n].copy_from_slice(&file[begin..begin + n]);
-    unsafe { seq_db_get_std_ord(b.as_ptr() as *const T) }
+    seq_db_get_std_ord(&b)
 }
 
 /// Reads big-endian numbers from number `begin` to the end of the file, noting whether they ascend.
@@ -1559,7 +1559,7 @@ pub fn seq_db_read_memory_mix_list(
 /// The contents of a mapped file.
 fn s_file_data(mfile: &CMemoryFile) -> Result<&[u8], CException> {
     let n = mfile.get_size()?;
-    Ok(if n == 0 { &[] } else { unsafe { std::slice::from_raw_parts(mfile.get_ptr(), n) } })
+    Ok(&mfile.get_data()[..n])
 }
 
 fn s_contains_binary_numeric_id_list(fname: &string, r#type: EIdType) -> Result<bool, CException> {
@@ -1697,7 +1697,7 @@ pub fn seq_db_combine_and_quote(dbs: &[string], dbname: &mut string) {
 }
 
 /// Combine and quote list of database names (`vector<CTempString>` version).
-pub unsafe fn seq_db_split_quoted_temp<'a>(dbname: &'a string, dbs: &mut Vec<CTempString<'a>>, keep_quote: bool) {
+pub fn seq_db_split_quoted_temp<'a>(dbname: &'a string, dbs: &mut Vec<CTempString<'a>>, keep_quote: bool) {
     let mut subs = Vec::new();
 
     seq_db_split_quoted(dbname, &mut subs, keep_quote);
@@ -1711,10 +1711,9 @@ pub unsafe fn seq_db_split_quoted_temp<'a>(dbname: &'a string, dbs: &mut Vec<CTe
 }
 
 /// Split a (possibly) quoted list of database names into pieces.
-pub fn seq_db_split_quoted(dbname: &string, dbs: &mut Vec<CSeqDB_Substring>, keep_quote: bool) {
+pub fn seq_db_split_quoted<'a>(dbname: &'a string, dbs: &mut Vec<CSeqDB_Substring<'a>>, keep_quote: bool) {
     // split names
-    let sp = dbname.as_ptr();
-    let sub = |b: usize, e: usize| CSeqDB_Substring::from_range(sp.wrapping_add(b), sp.wrapping_add(e));
+    let sub = |b: usize, e: usize| CSeqDB_Substring::from_string(&dbname[b..e]);
 
     let mut quoted = false;
     let mut begin = 0;

@@ -4,6 +4,7 @@
 //! Numeric files hold (key, OID) pairs of big-endian integers; string files hold lines of
 //! `key\x02oid\n`.
 use super::seqdbatlas::*;
+use super::seqdbfile::{s_damaged, s_section};
 use super::seqdbgeneral::*;
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::ncbifile::CFile;
@@ -196,30 +197,29 @@ pub struct CSeqDBIsam {
 
 /// The specialisations of `x_LoadIndex<T>` and `x_LoadData<T>`: how keys are read from the files.
 trait TIsamKey: SGiListKey {
-    unsafe fn x_load_index(isam: &CSeqDBIsam, keys: &mut Vec<Self>, offs: &mut Vec<TIndx>) -> Result<(), CException>;
-    unsafe fn x_load_data(isam: &CSeqDBIsam, keys: &mut Vec<Self>, vals: &mut Vec<i32>, num_keys: i32, begin: TIndx) -> Result<(), CException>;
+    fn x_load_index(isam: &CSeqDBIsam, keys: &mut Vec<Self>, offs: &mut Vec<TIndx>) -> Result<(), CException>;
+    fn x_load_data(isam: &CSeqDBIsam, keys: &mut Vec<Self>, vals: &mut Vec<i32>, num_keys: i32, begin: TIndx) -> Result<(), CException>;
 }
 
 macro_rules! DEFINE_NUMERIC_ISAM_KEY {
     ($($t:ty),*) => {$(
         impl TIsamKey for $t {
-            unsafe fn x_load_index(isam: &CSeqDBIsam, keys: &mut Vec<Self>, offs: &mut Vec<TIndx>) -> Result<(), CException> {
-                let mut keydatap = isam.m_index_lease.get_file_data_ptr(isam.m_key_sample_offset);
-                for index in 0..isam.m_num_samples {
+            fn x_load_index(isam: &CSeqDBIsam, keys: &mut Vec<Self>, offs: &mut Vec<TIndx>) -> Result<(), CException> {
+                let begin = isam.m_key_sample_offset;
+                let samples = isam.x_index_section(begin, begin + isam.m_num_samples as TIndx * isam.m_term_size as TIndx)?;
+                for (index, keydatap) in samples.chunks_exact(isam.m_term_size as usize).enumerate() {
                     keys.push(isam.x_get_numeric_key(keydatap) as $t);
                     offs.push(index as TIndx * isam.m_page_size as TIndx * isam.m_term_size as TIndx);
-                    keydatap = keydatap.add(isam.m_term_size as usize);
                 }
                 offs.push(isam.m_num_terms as TIndx * isam.m_term_size as TIndx);
                 Ok(())
             }
 
-            unsafe fn x_load_data(isam: &CSeqDBIsam, keys: &mut Vec<Self>, vals: &mut Vec<i32>, num_keys: i32, begin: TIndx) -> Result<(), CException> {
-                let mut keydatap = isam.m_data_lease.get_file_data_ptr(begin);
-                for _ in 0..num_keys {
+            fn x_load_data(isam: &CSeqDBIsam, keys: &mut Vec<Self>, vals: &mut Vec<i32>, num_keys: i32, begin: TIndx) -> Result<(), CException> {
+                let page = isam.x_data_section(begin, begin + num_keys as TIndx * isam.m_term_size as TIndx)?;
+                for keydatap in page.chunks_exact(isam.m_term_size as usize) {
                     keys.push(isam.x_get_numeric_key(keydatap) as $t);
                     vals.push(isam.x_get_numeric_data(keydatap));
-                    keydatap = keydatap.add(isam.m_term_size as usize);
                 }
                 Ok(())
             }
@@ -228,47 +228,48 @@ macro_rules! DEFINE_NUMERIC_ISAM_KEY {
 }
 DEFINE_NUMERIC_ISAM_KEY!(TGi, TPig);
 
-/// The characters from `*p` up to `end`; leaves `p` behind it.
-unsafe fn s_read_until(p: &mut *const u8, end: u8) -> &'static [u8] {
-    let begin = *p;
-    while **p != end {
-        *p = p.add(1);
-    }
-    let s = std::slice::from_raw_parts(begin, p.offset_from(begin) as usize);
-    *p = p.add(1);
-    s
+/// The characters of `p` up to `end`; leaves `p` behind it. None if there is no `end`.
+fn s_read_until<'a>(p: &mut &'a [u8], end: u8) -> Option<&'a [u8]> {
+    let n = p.iter().position(|c| *c == end)?;
+    let s = &p[..n];
+    *p = &p[n + 1..];
+    Some(s)
 }
 
 impl TIsamKey for string {
-    unsafe fn x_load_index(isam: &CSeqDBIsam, keys: &mut Vec<Self>, offs: &mut Vec<TIndx>) -> Result<(), CException> {
-        let lease = &isam.m_index_lease;
-        let mut offset_begin = isam.m_key_sample_offset;
-        let sample_begin = offset_begin + 4 * (isam.m_num_samples as TIndx + 1);
+    fn x_load_index(isam: &CSeqDBIsam, keys: &mut Vec<Self>, offs: &mut Vec<TIndx>) -> Result<(), CException> {
+        let offset_begin = isam.m_key_sample_offset;
+        let num_samples = isam.m_num_samples as TIndx;
+        let sample_begin = offset_begin + 4 * (num_samples + 1);
 
         // load offset array
-        let offset = lease.get_file_data_ptr(offset_begin) as *const u32;
-        for index in 0..=isam.m_num_samples {
+        for offset in isam.x_index_section(offset_begin, sample_begin)?.chunks_exact(4) {
             // Get the data_offsets
-            offs.push(seq_db_get_std_ord(offset.add(index as usize)) as TIndx);
+            offs.push(seq_db_get_std_ord::<u32>(offset) as TIndx);
         }
 
         // load sample array
-        let offset = lease.get_file_data_ptr(sample_begin) as *const u32;
-        for index in 0..isam.m_num_samples {
+        for offset in isam.x_index_section(sample_begin, sample_begin + 4 * num_samples)?.chunks_exact(4) {
             // Get the index_offsets
-            offset_begin = seq_db_get_std_ord(offset.add(index as usize)) as TIndx;
+            let offset_begin = seq_db_get_std_ord::<u32>(offset) as TIndx;
             // Lookup the samples
-            let mut keydatap = lease.get_file_data_ptr(offset_begin);
-            keys.push(s_read_until(&mut keydatap, ISAM_DATA_CHAR).to_vec());
+            let mut keydatap = isam.x_index_section(offset_begin, isam.x_index_end())?;
+            let Some(key) = s_read_until(&mut keydatap, ISAM_DATA_CHAR) else {
+                return Err(s_damaged(&isam.m_index_fname));
+            };
+            keys.push(key.to_vec());
         }
         Ok(())
     }
 
-    unsafe fn x_load_data(isam: &CSeqDBIsam, keys: &mut Vec<Self>, vals: &mut Vec<i32>, num_keys: i32, begin: TIndx) -> Result<(), CException> {
-        let mut keydatap = isam.m_data_lease.get_file_data_ptr(begin);
+    fn x_load_data(isam: &CSeqDBIsam, keys: &mut Vec<Self>, vals: &mut Vec<i32>, num_keys: i32, begin: TIndx) -> Result<(), CException> {
+        let mut keydatap = isam.x_data_section(begin, isam.m_data_lease.get_file_data().len() as TIndx)?;
         for _ in 0..num_keys {
-            keys.push(s_read_until(&mut keydatap, ISAM_DATA_CHAR).to_vec());
-            vals.push(NStr::string_to_uint(s_read_until(&mut keydatap, b'\n'), 0, 10)? as i32);
+            let (Some(key), Some(val)) = (s_read_until(&mut keydatap, ISAM_DATA_CHAR), s_read_until(&mut keydatap, b'\n')) else {
+                return Err(s_damaged(&isam.m_data_fname));
+            };
+            keys.push(key.to_vec());
+            vals.push(NStr::string_to_uint(val, 0, 10)? as i32);
         }
         Ok(())
     }
@@ -326,7 +327,7 @@ fn s_atoi(s: &string) -> i32 {
 impl CSeqDBIsam {
     /// An ISAM file object corresponds to an index file and a data file, and converts identifiers
     /// (string, GI, or PIG) into OIDs relative to a particular database volume.
-    pub unsafe fn new(atlas: &'static CSeqDBAtlas, dbname: &string, prot_nucl: u8, file_ext_char: u8, ident_type: ESeqDBIdType) -> Result<Self, CException> {
+    pub fn new(atlas: &'static CSeqDBAtlas, dbname: &string, prot_nucl: u8, file_ext_char: u8, ident_type: ESeqDBIdType) -> Result<Self, CException> {
         // These are the types that readdb.c seems to use.
         let m_type = match ident_type {
             eGiId | ePigId | eTiId => eNumeric,
@@ -376,30 +377,42 @@ impl CSeqDBIsam {
     }
 
     /// PIG translation
-    pub unsafe fn pig_to_oid(&self, pig: TPig, oid: &mut TOid) -> Result<bool, CException> {
+    pub fn pig_to_oid(&self, pig: TPig, oid: &mut TOid) -> Result<bool, CException> {
         debug_assert!(self.m_ident_type == ePigId);
         self.x_ident_to_oid(pig as i64, oid)
     }
 
     /// GI or TI translation
-    pub unsafe fn id_to_oid(&self, id: i64, oid: &mut TOid) -> Result<bool, CException> {
+    pub fn id_to_oid(&self, id: i64, oid: &mut TOid) -> Result<bool, CException> {
         debug_assert!(self.m_ident_type == eGiId || self.m_ident_type == eTiId);
         self.x_ident_to_oid(id, oid)
     }
 
-    unsafe fn x_get_numeric_key(&self, p: *const u8) -> u64 {
-        if self.m_long_id { seq_db_get_std_ord(p as *const u64) } else { seq_db_get_std_ord(p as *const u32) as u64 }
+    /// Part of the index file.
+    fn x_index_section(&self, begin: TIndx, end: TIndx) -> Result<&[u8], CException> {
+        s_section(self.m_index_lease.get_file_data(), begin, end, &self.m_index_fname)
     }
 
-    unsafe fn x_get_numeric_data(&self, p: *const u8) -> i32 {
-        if self.m_long_id {
-            seq_db_get_std_ord((p as *const u32).add(2)) as i32
-        } else {
-            seq_db_get_std_ord((p as *const u32).add(1)) as i32
-        }
+    fn x_index_end(&self) -> TIndx {
+        self.m_index_lease.get_file_data().len() as TIndx
     }
 
-    unsafe fn x_init_search(&mut self) -> EErrorCode {
+    /// Part of the data file.
+    fn x_data_section(&self, begin: TIndx, end: TIndx) -> Result<&[u8], CException> {
+        s_section(self.m_data_lease.get_file_data(), begin, end, &self.m_data_fname)
+    }
+
+    #[inline(always)]
+    fn x_get_numeric_key(&self, p: &[u8]) -> u64 {
+        if self.m_long_id { seq_db_get_std_ord(p) } else { seq_db_get_std_ord::<u32>(p) as u64 }
+    }
+
+    #[inline(always)]
+    fn x_get_numeric_data(&self, p: &[u8]) -> i32 {
+        if self.m_long_id { seq_db_get_std_ord(&p[8..]) } else { seq_db_get_std_ord(&p[4..]) }
+    }
+
+    fn x_init_search(&mut self) -> EErrorCode {
         if self.m_initialized {
             return eNoError;
         }
@@ -414,17 +427,19 @@ impl CSeqDBIsam {
             return eWrongFile;
         }
 
-        let file_info = self.m_index_lease.get_file_data_ptr(0) as *const i32;
+        let Ok(file_info) = self.x_index_section(0, info_needed) else {
+            return eWrongFile;
+        };
+        let file_info = |i: usize| -> i32 { seq_db_get_std_ord(&file_info[4 * i..]) };
+        let (version, mut isam_type) = (file_info(0), file_info(1));
+        let (data_file_length, num_terms, num_samples, page_size) = (file_info(2) as TIndx, file_info(3), file_info(4), file_info(5));
+        let (max_line_size, idx_option) = (file_info(6), file_info(7));
 
         // Check for consistence of files and parameters
-
-        let version = seq_db_get_std_ord(file_info.add(0));
 
         if version != ISAM_VERSION {
             return eBadVersion;
         }
-
-        let mut isam_type = seq_db_get_std_ord(file_info.add(1));
 
         if isam_type == eNumericLongId && self.m_type == eNumeric {
             self.m_long_id = true;
@@ -436,14 +451,14 @@ impl CSeqDBIsam {
             return eBadType;
         }
 
-        self.m_num_terms = seq_db_get_std_ord(file_info.add(3));
-        self.m_num_samples = seq_db_get_std_ord(file_info.add(4));
-        self.m_page_size = seq_db_get_std_ord(file_info.add(5));
-        self.m_max_line_size = seq_db_get_std_ord(file_info.add(6));
+        self.m_num_terms = num_terms;
+        self.m_num_samples = num_samples;
+        self.m_page_size = page_size;
+        self.m_max_line_size = max_line_size;
 
         if self.m_page_size != MEMORY_ONLY_PAGE_SIZE {
             // Special case of memory-only index
-            self.m_data_file_length = seq_db_get_std_ord(file_info.add(2)) as TIndx;
+            self.m_data_file_length = data_file_length;
 
             let mut disk_file_length = 0;
             let found_data_file = self.m_atlas.get_file_size_l(&self.m_data_fname, &mut disk_file_length);
@@ -455,7 +470,7 @@ impl CSeqDBIsam {
 
         // This space reserved for future use
 
-        self.m_idx_option = seq_db_get_std_ord(file_info.add(7));
+        self.m_idx_option = idx_option;
 
         self.m_key_sample_offset = 9 * size_of::<i32>() as TIndx;
 
@@ -473,7 +488,7 @@ impl CSeqDBIsam {
 
     /// Search the sampled numbers of the index file: either finds the number there (or that it is
     /// out of range), or the page where it must be.
-    unsafe fn x_search_index_numeric(
+    fn x_search_index_numeric(
         &self,
         number: i64,
         mut data: Option<&mut i32>,
@@ -504,7 +519,8 @@ impl CSeqDBIsam {
 
             let offset_begin = self.m_key_sample_offset + self.m_term_size as TIndx * *sample_num as TIndx;
 
-            let keydatap = self.m_index_lease.get_file_data_ptr_name(&self.m_index_fname, offset_begin)?;
+            self.m_index_lease.init(&self.m_index_fname)?;
+            let keydatap = self.x_index_section(offset_begin, offset_begin + self.m_term_size as TIndx)?;
             let key = self.x_get_numeric_key(keydatap) as i64;
 
             // If this is an exact match, return the master term number.
@@ -581,7 +597,7 @@ impl CSeqDBIsam {
 
     /// Iterate over the whole ISAM file, noting for each OID whether it has ids that are not in
     /// the negative list.
-    unsafe fn x_search_negative_multi(&self, vol_start: i32, vol_end: i32, ids: &CSeqDBNegativeList, use_tis: bool) -> Result<(), CException> {
+    fn x_search_negative_multi(&self, vol_start: i32, vol_end: i32, ids: &CSeqDBNegativeList, use_tis: bool) -> Result<(), CException> {
         if !self.m_initialized {
             NCBI_THROW!(CSeqDBException, eArgErr, "Error: Unable to use ISAM index in batch mode.");
         }
@@ -643,7 +659,7 @@ impl CSeqDBIsam {
     }
 
     /// The same for a list of Seq-ids.
-    unsafe fn x_search_negative_multi_seq(&self, vol_start: i32, vol_end: i32, ids: &CSeqDBNegativeList) -> Result<(), CException> {
+    fn x_search_negative_multi_seq(&self, vol_start: i32, vol_end: i32, ids: &CSeqDBNegativeList) -> Result<(), CException> {
         let gilist_size = ids.list_size();
         if gilist_size == 0 {
             return Ok(());
@@ -717,7 +733,7 @@ impl CSeqDBIsam {
     }
 
     /// Search one page of the data file.
-    unsafe fn x_search_data_numeric(&self, number: i64, data: Option<&mut i32>, index: Option<&mut u32>, sample_num: i32) -> Result<EErrorCode, CException> {
+    fn x_search_data_numeric(&self, number: i64, data: Option<&mut i32>, index: Option<&mut u32>, sample_num: i32) -> Result<EErrorCode, CException> {
         // Load the appropriate page of numbers into memory.
         debug_assert!(self.m_type != eNumericNoData);
 
@@ -728,8 +744,11 @@ impl CSeqDBIsam {
         let mut last = start + num_elements - 1;
 
         let term_size = self.m_term_size as TIndx;
-        let key_data_page_start = self.m_data_lease.get_file_data_ptr_name(&self.m_data_fname, start as TIndx * term_size)?;
-        let key_data = |current: i32| key_data_page_start.offset(((current - start) as TIndx * term_size) as isize);
+        let key_data_page_start = {
+            self.m_data_lease.init(&self.m_data_fname)?;
+            self.x_data_section(start as TIndx * term_size, (start as TIndx + num_elements as TIndx) * term_size)?
+        };
+        let key_data = |current: i32| &key_data_page_start[((current - start) as TIndx * term_size) as usize..];
 
         let mut found = false;
         let mut current = 0i32;
@@ -776,7 +795,7 @@ impl CSeqDBIsam {
     }
 
     /// Main search function of Numeric ISAM: `data` is the value of the key, `index` its place.
-    unsafe fn x_numeric_search(&self, number: i64, mut data: Option<&mut i32>, mut index: Option<&mut u32>) -> Result<EErrorCode, CException> {
+    fn x_numeric_search(&self, number: i64, mut data: Option<&mut i32>, mut index: Option<&mut u32>) -> Result<EErrorCode, CException> {
         let mut done = false;
         let mut sample_num = 0;
 
@@ -790,7 +809,7 @@ impl CSeqDBIsam {
     }
 
     /// Find the first character where a term differs from the key at `key_offset` in a file.
-    unsafe fn x_diff_char_lease(
+    fn x_diff_char_lease(
         &self,
         term_in: &string,
         lease: &CSeqDBFileMemMap,
@@ -817,9 +836,10 @@ impl CSeqDBIsam {
             }
         }
 
-        let file_data = lease.get_file_data_ptr_name(file_name, offset_begin)?;
+        let file_data = lease.get_file_data_name(file_name)?;
+        let file_data = s_section(file_data, offset_begin, file_data.len() as TIndx, file_name)?;
 
-        let dc_result = Self::x_diff_char(term_in, file_data, file_data.wrapping_add(term_in.len() + 1), ignore_case);
+        let dc_result = Self::x_diff_char(term_in, &file_data[..file_data.len().min(term_in.len() + 1)], ignore_case);
 
         if dc_result != -1 {
             return Ok(dc_result);
@@ -828,15 +848,14 @@ impl CSeqDBIsam {
         Ok(result)
     }
 
-    /// Find the first character to differ in two strings; -1 if the key at `begin` is the term.
-    unsafe fn x_diff_char(term_in: &string, begin: *const u8, end: *const u8, ignore_case: bool) -> i32 {
-        let file_data = begin;
-        let bytes = end as isize - begin as isize;
+    /// Find the first character to differ in two strings; -1 if the key at the begin of `file_data` is the term.
+    fn x_diff_char(term_in: &string, file_data: &[u8], ignore_case: bool) -> i32 {
+        let bytes = file_data.len();
 
-        let mut i = 0isize;
-        while i < bytes && i < term_in.len() as isize {
-            let mut ch1 = term_in[i as usize];
-            let mut ch2 = *file_data.offset(i);
+        let mut i = 0;
+        while i < bytes && i < term_in.len() {
+            let mut ch1 = term_in[i];
+            let mut ch2 = file_data[i];
 
             if ch1 != ch2 {
                 ch1 = s_seq_db_isam_nullify_eols(ch1);
@@ -854,22 +873,21 @@ impl CSeqDBIsam {
             i += 1;
         }
 
-        let mut p = file_data.offset(i);
+        let mut p = i;
 
-        while p < end && *p == b' ' {
-            p = p.add(1);
+        while p < bytes && file_data[p] == b' ' {
+            p += 1;
         }
 
-        if (p == end || ENDS_ISAM_KEY(*p)) && i == term_in.len() as isize { -1 } else { i as i32 }
+        if (p == bytes || ENDS_ISAM_KEY(file_data[p])) && i == term_in.len() { -1 } else { i as i32 }
     }
 
     /// Collects the entries of a page whose key is the term.
-    unsafe fn x_extract_page_data(
+    fn x_extract_page_data(
         &self,
         term_in: &string,
         page_index: TIndx,
-        beginp: *const u8,
-        endp: *const u8,
+        page: &[u8],
         indices_out: &mut Vec<TIndx>,
         keys_out: &mut Vec<string>,
         data_out: &mut Vec<string>,
@@ -880,17 +898,17 @@ impl CSeqDBIsam {
 
         let mut term_num = 0;
 
-        let mut indexp = beginp;
+        let mut indexp = 0;
         let mut found_match = false;
 
-        while indexp < endp {
-            let diff = Self::x_diff_char(term_in, indexp, endp, ignore_case);
+        while indexp < page.len() {
+            let diff = Self::x_diff_char(term_in, &page[indexp..], ignore_case);
 
             if diff == -1 {
                 // Complete match
                 found_match = true;
 
-                Self::x_extract_data(indexp, endp, keys_out, data_out);
+                Self::x_extract_data(&page[indexp..], keys_out, data_out);
 
                 indices_out.push(page_index + term_num);
             } else {
@@ -902,14 +920,14 @@ impl CSeqDBIsam {
                 }
             }
 
-            indexp = s_skip_term(indexp, endp);
+            indexp = s_skip_term(page, indexp);
 
             term_num += 1;
         }
     }
 
     /// Collects all entries around a matching sample whose key is the term.
-    unsafe fn x_extract_all_data(
+    fn x_extract_all_data(
         &self,
         term_in: &string,
         sample_index: TIndx,
@@ -928,7 +946,7 @@ impl CSeqDBIsam {
 
         let (mut done_b, mut done_e) = (false, false);
 
-        let (mut beginp, mut endp) = (std::ptr::null(), std::ptr::null());
+        let mut page: &[u8] = &[];
 
         let mut beg_off = 0;
         let mut end_off;
@@ -948,10 +966,10 @@ impl CSeqDBIsam {
                 end_off = sample_index + post_amt;
             }
 
-            (beginp, endp) = self.x_load_page(beg_off, end_off)?;
+            page = self.x_load_page(beg_off, end_off)?;
 
             if !done_b {
-                let diff_begin = Self::x_diff_char(term_in, beginp, endp, ignore_case);
+                let diff_begin = Self::x_diff_char(term_in, page, ignore_case);
 
                 if diff_begin != -1 {
                     done_b = true;
@@ -961,33 +979,29 @@ impl CSeqDBIsam {
             }
 
             if !done_e {
-                let mut last_term: *const u8 = std::ptr::null();
-                let mut p = endp.sub(1);
+                let mut last_term = 0;
+                let mut p = page.len().saturating_sub(1);
 
                 // Skip over any non-terminating junk at the end
 
                 let mut in_last_term = false; // search_stage == eLastTerm
 
-                while p > beginp {
-                    let terminal = 0 == s_seq_db_isam_nullify_eols(*p);
+                while p > 0 {
+                    let terminal = 0 == s_seq_db_isam_nullify_eols(page[p]);
 
                     if !in_last_term {
                         if !terminal {
                             in_last_term = true;
                         }
                     } else if terminal {
-                        last_term = p.add(1);
+                        last_term = p + 1;
                         break;
                     }
 
-                    p = p.sub(1);
+                    p -= 1;
                 }
 
-                if last_term.is_null() {
-                    last_term = beginp;
-                }
-
-                let diff_end = Self::x_diff_char(term_in, last_term, endp, ignore_case);
+                let diff_end = Self::x_diff_char(term_in, &page[last_term..], ignore_case);
 
                 if diff_end != -1 {
                     done_e = true;
@@ -997,24 +1011,22 @@ impl CSeqDBIsam {
             }
         }
 
-        self.x_extract_page_data(term_in, self.m_page_size as TIndx * beg_off, beginp, endp, indices_out, keys_out, data_out);
+        self.x_extract_page_data(term_in, self.m_page_size as TIndx * beg_off, page, indices_out, keys_out, data_out);
         Ok(())
     }
 
-    /// Extract the data from a key-value pair in memory.
-    unsafe fn x_extract_data(key_start: *const u8, map_end: *const u8, keys_out: &mut Vec<string>, data_out: &mut Vec<string>) {
-        let mut data_ptr: *const u8 = std::ptr::null();
-        let mut p = key_start;
-        let str = |b: *const u8, e: *const u8| std::slice::from_raw_parts(b, e.offset_from(b) as usize).to_vec();
+    /// Extract the data from the key-value pair at the begin of `map`.
+    fn x_extract_data(map: &[u8], keys_out: &mut Vec<string>, data_out: &mut Vec<string>) {
+        let mut data_ptr = None;
 
-        while p < map_end {
-            match s_seq_db_isam_nullify_eols(*p) {
+        for (p, c) in map.iter().enumerate() {
+            match s_seq_db_isam_nullify_eols(*c) {
                 0 => {
-                    if !data_ptr.is_null() {
-                        keys_out.push(str(key_start, data_ptr));
-                        data_out.push(str(data_ptr.add(1), p));
+                    if let Some(data_ptr) = data_ptr {
+                        keys_out.push(map[..data_ptr].to_vec());
+                        data_out.push(map[data_ptr + 1..p].to_vec());
                     } else {
-                        keys_out.push(str(key_start, p));
+                        keys_out.push(map[..p].to_vec());
                         data_out.push(string::new());
                     }
                     return;
@@ -1022,41 +1034,37 @@ impl CSeqDBIsam {
 
                 c => {
                     if c == ISAM_DATA_CHAR {
-                        data_ptr = p;
+                        data_ptr = Some(p);
                     }
-                    p = p.add(1);
                 }
             }
         }
     }
 
     /// Get the offset of the specified sample.
-    unsafe fn x_get_index_key_offset(&self, sample_offset: TIndx, sample_num: u32) -> TIndx {
+    fn x_get_index_key_offset(&self, sample_offset: TIndx, sample_num: u32) -> Result<TIndx, CException> {
         let offset_begin = sample_offset + sample_num as TIndx * 4;
 
-        let key_offset_addr = self.m_index_lease.get_file_data_ptr(offset_begin) as *const i32;
-        seq_db_get_std_ord(key_offset_addr) as TIndx
+        Ok(seq_db_get_std_ord::<i32>(self.x_index_section(offset_begin, offset_begin + 4)?) as TIndx)
     }
 
     /// Read a string from the index file.
-    unsafe fn x_get_index_string(&self, key_offset: TIndx, mut length: i32, str: &mut string, trim_to_null: bool) {
-        let key_offset_addr = self.m_index_lease.get_file_data_ptr(key_offset);
+    fn x_get_index_string(&self, key_offset: TIndx, length: i32, str: &mut string, trim_to_null: bool) -> Result<(), CException> {
+        let mut key = self.x_index_section(key_offset, key_offset + length as TIndx)?;
 
         if trim_to_null {
-            for i in 0..length {
-                if *key_offset_addr.add(i as usize) == 0 {
-                    length = i;
-                    break;
-                }
+            if let Some(i) = key.iter().position(|c| *c == 0) {
+                key = &key[..i];
             }
         }
 
-        *str = std::slice::from_raw_parts(key_offset_addr, length as usize).to_vec();
+        *str = key.to_vec();
+        Ok(())
     }
 
     /// Given an index, this computes the diff from the input term.  It
     /// also returns the offset for that sample's key in KeyOffset.
-    unsafe fn x_diff_sample(&self, term_in: &string, sample_num: u32, key_offset: &mut TIndx) -> Result<i32, CException> {
+    fn x_diff_sample(&self, term_in: &string, sample_num: u32, key_offset: &mut TIndx) -> Result<i32, CException> {
         // Meaning:
         // a. Compute SampleNum*4
         // b. Address this number into SamplePos (indexlease)
@@ -1071,33 +1079,32 @@ impl CSeqDBIsam {
             sample_offset += (self.m_num_samples as TIndx + 1) * 4;
         }
 
-        *key_offset = self.x_get_index_key_offset(sample_offset, sample_num);
+        *key_offset = self.x_get_index_key_offset(sample_offset, sample_num)?;
 
         let max_lines_2 = (self.m_max_line_size * 2) as u32;
 
         self.x_diff_char_lease(term_in, &self.m_index_lease, &self.m_index_fname, self.m_index_file_length, max_lines_2, *key_offset, ignore_case)
     }
 
-    /// Map the pages of terms from one sample to another into memory: their begin and end.
-    unsafe fn x_load_page(&self, sample_num1: TIndx, sample_num2: TIndx) -> Result<(*const u8, *const u8), CException> {
+    /// Map the pages of terms from one sample to another into memory.
+    fn x_load_page(&self, sample_num1: TIndx, sample_num2: TIndx) -> Result<&[u8], CException> {
         // Load the appropriate page of terms into memory.
 
         debug_assert!(sample_num2 > sample_num1);
 
         let begin_offset = self.m_key_sample_offset + sample_num1 * 4;
 
-        let key_offsets = self.m_index_lease.get_file_data_ptr(begin_offset) as *const u32;
+        let key_offsets = self.x_index_section(begin_offset, self.m_key_sample_offset + (sample_num2 + 1) * 4)?;
 
-        let key_off1 = seq_db_get_std_ord(key_offsets);
-        let key_off2 = seq_db_get_std_ord(key_offsets.offset((sample_num2 - sample_num1) as isize));
+        let key_off1: u32 = seq_db_get_std_ord(key_offsets);
+        let key_off2: u32 = seq_db_get_std_ord(&key_offsets[key_offsets.len() - 4..]);
 
-        let beginp = self.m_data_lease.get_file_data_ptr_name(&self.m_data_fname, key_off1 as TIndx)?;
-        let endp = self.m_data_lease.get_file_data_ptr(key_off2 as TIndx);
-        Ok((beginp, endp))
+        self.m_data_lease.init(&self.m_data_fname)?;
+        self.x_data_section(key_off1 as TIndx, key_off2 as TIndx)
     }
 
     /// Main search function of string search.
-    unsafe fn x_string_search(
+    fn x_string_search(
         &self,
         term_in: &string,
         terms_out: &mut Vec<string>,
@@ -1151,7 +1158,7 @@ impl CSeqDBIsam {
 
             // If this is an exact match, return the master term number.
 
-            let key_data = self.m_index_lease.get_file_data_ptr(key_offset);
+            let key_data = self.x_index_section(key_offset, self.x_index_end())?;
             let max_lines_2 = self.m_max_line_size * 2;
 
             if diff == -1 {
@@ -1169,10 +1176,10 @@ impl CSeqDBIsam {
                 }
 
                 while sample_num > 0 {
-                    let key_offset = self.x_get_index_key_offset(sample_offset, sample_num as u32);
+                    let key_offset = self.x_get_index_key_offset(sample_offset, sample_num as u32)?;
 
                     let mut prefix = string::new();
-                    self.x_get_index_string(key_offset, length, &mut prefix, false);
+                    self.x_get_index_string(key_offset, length, &mut prefix, false)?;
 
                     if ignore_case {
                         if NStr::compare_nocase(&prefix, term_in) != 0 {
@@ -1187,9 +1194,9 @@ impl CSeqDBIsam {
 
                 found_short = sample_num + 1;
 
-                let key_offset = self.x_get_index_key_offset(sample_offset, sample_num as u32 + 1);
+                let key_offset = self.x_get_index_key_offset(sample_offset, sample_num as u32 + 1)?;
 
-                self.x_get_index_string(key_offset, max_lines_2, &mut short_term, true);
+                self.x_get_index_string(key_offset, max_lines_2, &mut short_term, true)?;
 
                 break;
             } else {
@@ -1198,14 +1205,14 @@ impl CSeqDBIsam {
                 if follow_match {
                     found_short = sample_num;
 
-                    self.x_get_index_string(key_offset, max_lines_2, &mut short_term, true);
+                    self.x_get_index_string(key_offset, max_lines_2, &mut short_term, true)?;
                 }
             }
 
             // Otherwise, search for the next sample.
 
             let term_char = term_in.get(diff as usize).copied().unwrap_or(0);
-            let key_char = *key_data.add(diff as usize);
+            let key_char = key_data.get(diff as usize).copied().unwrap_or(0);
             if if ignore_case {
                 term_char.to_ascii_lowercase() < key_char.to_ascii_lowercase()
             } else {
@@ -1226,11 +1233,11 @@ impl CSeqDBIsam {
 
         // Load the appropriate page of terms into memory.
 
-        let (beginp, endp) = self.x_load_page(sample_num as TIndx, sample_num as TIndx + 1)?;
+        let page = self.x_load_page(sample_num as TIndx, sample_num as TIndx + 1)?;
 
         // Search the page for the term.
 
-        self.x_extract_page_data(term_in, self.m_page_size as TIndx * sample_num as TIndx, beginp, endp, indices_out, terms_out, values_out);
+        self.x_extract_page_data(term_in, self.m_page_size as TIndx * sample_num as TIndx, page, indices_out, terms_out, values_out);
 
         // For now the short and follow logic is not implemented.
 
@@ -1267,7 +1274,7 @@ impl CSeqDBIsam {
     }
 
     /// Lookup a numeric identifier (Gi, Ti or Pig).
-    unsafe fn x_ident_to_oid(&self, ident: i64, oid: &mut TOid) -> Result<bool, CException> {
+    fn x_ident_to_oid(&self, ident: i64, oid: &mut TOid) -> Result<bool, CException> {
         let err = self.x_numeric_search(ident, Some(oid), None)?;
 
         if err == eNoError {
@@ -1283,7 +1290,7 @@ impl CSeqDBIsam {
     ///
     /// With `version_check`, a version is stripped if the id isn't found otherwise; it is set to
     /// whether that found something. `adjusted` means the string is already in the index's form.
-    pub unsafe fn string_to_oids(&self, acc: &string, oids: &mut Vec<TOid>, adjusted: bool, version_check: &mut bool) -> Result<(), CException> {
+    pub fn string_to_oids(&self, acc: &string, oids: &mut Vec<TOid>, adjusted: bool, version_check: &mut bool) -> Result<(), CException> {
         let strip_version = *version_check;
         *version_check = false;
 
@@ -1406,7 +1413,7 @@ impl CSeqDBIsam {
     }
 
     /// Translate a GI list: finds the OID of each key by walking through both sorted lists.
-    unsafe fn x_translate_gi_list<T: TIsamKey>(&self, vol_start: i32, gis: &CSeqDBGiList) -> Result<(), CException> {
+    fn x_translate_gi_list<T: TIsamKey>(&self, vol_start: i32, gis: &CSeqDBGiList) -> Result<(), CException> {
         let gilist_size = T::size(gis);
         if gilist_size == 0 {
             return Ok(());
@@ -1470,7 +1477,7 @@ impl CSeqDBIsam {
     }
 
     /// Translate identifiers of a list to OIDs.
-    pub unsafe fn ids_to_oids(&self, vol_start: i32, _vol_end: i32, ids: &CSeqDBGiList) -> Result<(), CException> {
+    pub fn ids_to_oids(&self, vol_start: i32, _vol_end: i32, ids: &CSeqDBGiList) -> Result<(), CException> {
         // The vol_start parameter is needed because translations in the
         // GI list should refer to global OIDs, not per-volume OIDs.
 
@@ -1486,7 +1493,7 @@ impl CSeqDBIsam {
     }
 
     /// Compute list of included OIDs based on a negative ID list.
-    pub unsafe fn ids_to_oids_negative(&self, vol_start: i32, vol_end: i32, ids: &CSeqDBNegativeList) -> Result<(), CException> {
+    pub fn ids_to_oids_negative(&self, vol_start: i32, vol_end: i32, ids: &CSeqDBNegativeList) -> Result<(), CException> {
         // The vol_start parameter is needed because translations in the
         // GI list should refer to global OIDs, not per-volume OIDs.
 
@@ -1509,15 +1516,16 @@ impl CSeqDBIsam {
     }
 
     /// Map a page of a numeric data file.
-    unsafe fn x_map_data_page(&self, sample_index: i32, start: &mut i32, num_elements: &mut i32) -> Result<*const u8, CException> {
+    fn x_map_data_page(&self, sample_index: i32, start: &mut i32, num_elements: &mut i32) -> Result<&[u8], CException> {
         *num_elements = self.x_get_page_num_elements(sample_index, start);
         let offset_begin = *start as TIndx * self.m_term_size as TIndx;
-        self.m_data_lease.get_file_data_ptr_name(&self.m_data_fname, offset_begin)
+        self.m_data_lease.init(&self.m_data_fname)?;
+        self.x_data_section(offset_begin, offset_begin + *num_elements as TIndx * self.m_term_size as TIndx)
     }
 
     /// Get a particular data element from a data page: key and OID.
-    unsafe fn x_get_data_element(&self, dpage: *const u8, index: i32) -> (i64, i32) {
-        let p = dpage.add(index as usize * self.m_term_size as usize);
+    fn x_get_data_element(&self, dpage: &[u8], index: i32) -> (i64, i32) {
+        let p = &dpage[index as usize * self.m_term_size as usize..];
         (self.x_get_numeric_key(p) as i64, self.x_get_numeric_data(p))
     }
 
@@ -1525,7 +1533,7 @@ impl CSeqDBIsam {
     ///
     /// The original does this even if the files turned out to be unusable, and then reads
     /// whatever is there; the bounds are not used in that case.
-    unsafe fn x_find_index_bounds(&mut self) -> Result<(), CException> {
+    fn x_find_index_bounds(&mut self) -> Result<(), CException> {
         if !self.m_initialized || self.m_num_samples <= 0 {
             return Ok(());
         }
@@ -1561,33 +1569,33 @@ impl CSeqDBIsam {
             //
             // Load the first page
 
-            let (beginp, endp) = self.x_load_page(start as TIndx, start as TIndx + 1)?;
+            let page = self.x_load_page(start as TIndx, start as TIndx + 1)?;
 
             // Get first term
 
             let mut keys_out = Vec::new();
             let mut data_out = Vec::new(); // not used
 
-            Self::x_extract_data(beginp, endp, &mut keys_out, &mut data_out);
+            Self::x_extract_data(page, &mut keys_out, &mut data_out);
 
             self.m_first_key.set_string(keys_out.first().cloned().unwrap_or_default().to_ascii_lowercase());
 
             //
             // Load the last page
 
-            let (beginp, endp) = self.x_load_page(stop as TIndx, stop as TIndx + 1)?;
+            let page = self.x_load_page(stop as TIndx, stop as TIndx + 1)?;
 
             // Advance to last item
 
-            let mut lastp = beginp;
-            let mut indexp = beginp;
+            let mut lastp = 0;
+            let mut indexp = 0;
 
-            while indexp < endp {
+            while indexp < page.len() {
                 // Remember our new "last term" value.
 
                 lastp = indexp;
 
-                indexp = s_skip_term(indexp, endp);
+                indexp = s_skip_term(page, indexp);
             }
 
             // Get the last key
@@ -1595,7 +1603,7 @@ impl CSeqDBIsam {
             keys_out.clear();
             data_out.clear();
 
-            Self::x_extract_data(lastp, endp, &mut keys_out, &mut data_out);
+            Self::x_extract_data(&page[lastp..], &mut keys_out, &mut data_out);
 
             self.m_last_key.set_string(keys_out.first().cloned().unwrap_or_default().to_ascii_lowercase());
         }
@@ -1667,7 +1675,7 @@ impl CSeqDBIsam {
     }
 
     /// Sequence hash lookup
-    pub unsafe fn hash_to_oids(&self, hash: u32, oids: &mut Vec<TOid>) -> Result<(), CException> {
+    pub fn hash_to_oids(&self, hash: u32, oids: &mut Vec<TOid>) -> Result<(), CException> {
         debug_assert!(self.m_ident_type == eHashId);
         if !self.m_initialized {
             return Ok(());
@@ -1692,12 +1700,12 @@ impl CSeqDBIsam {
 }
 
 /// Skip remainder of term, and any nulls after it.
-unsafe fn s_skip_term(mut indexp: *const u8, endp: *const u8) -> *const u8 {
-    while indexp < endp && s_seq_db_isam_nullify_eols(*indexp) != 0 {
-        indexp = indexp.add(1);
+fn s_skip_term(page: &[u8], mut indexp: usize) -> usize {
+    while indexp < page.len() && s_seq_db_isam_nullify_eols(page[indexp]) != 0 {
+        indexp += 1;
     }
-    while indexp < endp && s_seq_db_isam_nullify_eols(*indexp) == 0 {
-        indexp = indexp.add(1);
+    while indexp < page.len() && s_seq_db_isam_nullify_eols(page[indexp]) == 0 {
+        indexp += 1;
     }
     indexp
 }

@@ -3,6 +3,7 @@ use super::seqdbcommon::CSeqDBException;
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::string;
 use crate::{NCBI_THROW, SEQDB_FILE_ASSERT};
+use std::borrow::Cow;
 
 /// String termination style.
 #[derive(Clone, Copy, PartialEq)]
@@ -30,17 +31,11 @@ use EPadding::*;
 
 /// Blob of data, either its own or a reference to someone else's (usually a mapped file). Big
 /// endian unless a function says otherwise.
-pub struct CBlastDbBlob {
-    m_owner: bool,
+pub struct CBlastDbBlob<'a> {
     m_read_offset: i32,
     m_write_offset: i32,
-    m_data_here: Vec<u8>,
-    /// The caller of `refer_to` sees to it that the data lives long enough.
-    m_data_ref: *const [u8],
+    m_data: Cow<'a, [u8]>,
 }
-unsafe impl Send for CBlastDbBlob {}
-
-const kEmpty: *const [u8] = &[];
 
 /// The pairs of functions that use the internal offset or a given one.
 macro_rules! DEFINE_BLOB_INT {
@@ -69,33 +64,33 @@ macro_rules! DEFINE_BLOB_INT {
     };
 }
 
-impl CBlastDbBlob {
+impl<'a> CBlastDbBlob<'a> {
     /// Create a new empty writable blob; `size` is a hint.
     pub fn new(size: i32) -> Self {
-        CBlastDbBlob { m_owner: true, m_read_offset: 0, m_write_offset: 0, m_data_here: Vec::with_capacity(size as usize), m_data_ref: kEmpty }
+        CBlastDbBlob { m_read_offset: 0, m_write_offset: 0, m_data: Cow::Owned(Vec::with_capacity(size as usize)) }
     }
 
     /// Create a readable blob with a copy of the data.
     pub fn from_data(data: &[u8]) -> Self {
-        CBlastDbBlob { m_owner: true, m_read_offset: 0, m_write_offset: 0, m_data_here: data.to_vec(), m_data_ref: kEmpty }
+        CBlastDbBlob { m_read_offset: 0, m_write_offset: 0, m_data: Cow::Owned(data.to_vec()) }
     }
 
     pub fn clear(&mut self) {
-        self.m_owner = true;
         self.m_read_offset = 0;
         self.m_write_offset = 0;
-        self.m_data_here.clear();
-        self.m_data_ref = kEmpty;
+        match &mut self.m_data {
+            Cow::Owned(data) => data.clear(),
+            data => *data = Cow::Owned(Vec::new()),
+        }
     }
 
     /// Refer to existing memory. The offsets stay.
-    pub unsafe fn refer_to(&mut self, data: *const [u8]) {
-        self.m_owner = false;
-        self.m_data_ref = data;
+    pub fn refer_to(&mut self, data: &'a [u8]) {
+        self.m_data = Cow::Borrowed(data);
     }
 
     pub fn str(&self) -> &[u8] {
-        if self.m_owner { &self.m_data_here } else { unsafe { &*self.m_data_ref } }
+        &self.m_data
     }
 
     pub fn size(&self) -> i32 {
@@ -316,27 +311,17 @@ impl CBlastDbBlob {
         let off = offsetp.as_deref().copied().unwrap_or(self.m_write_offset);
         debug_assert!(off >= 0);
 
-        if !self.m_owner {
-            self.x_copy();
-        }
+        // Copies referenced data to the blob itself.
+        let here = self.m_data.to_mut();
 
         // Overwrite what is there, extend for the rest; a gap is filled with zeros.
         let end = off as usize + data.len();
-        if self.m_data_here.len() < end {
-            self.m_data_here.resize(end, 0);
+        if here.len() < end {
+            here.resize(end, 0);
         }
-        self.m_data_here[off as usize..end].copy_from_slice(data);
+        here[off as usize..end].copy_from_slice(data);
 
         *offsetp.unwrap_or(&mut self.m_write_offset) += data.len() as i32;
-    }
-
-    /// Copy referenced data to the blob itself.
-    fn x_copy(&mut self) {
-        debug_assert!(!self.m_owner);
-
-        self.m_data_here = self.str().to_vec();
-        self.m_owner = true;
-        self.m_data_ref = kEmpty;
     }
 
     pub fn seek_write(&mut self, offset: i32) {

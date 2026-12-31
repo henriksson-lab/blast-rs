@@ -1,7 +1,6 @@
 //! util/sequtil/sequtil_convert: conversion of sequences between encodings.
 //!
-//! `string` and `vector<char>` are the same type here, so that each function of the original is one for a slice
-//! and one (`_ptr`) for memory.
+//! `string`, `vector<char>` and memory are all slices here.
 use super::sequtil::CSeqUtil::{TCoding, TCodingType};
 use super::sequtil_convert_imp::CSeqConvert_imp;
 use crate::corelib::ncbiexpt::CException;
@@ -15,16 +14,8 @@ impl CSeqConvert {
         CSeqConvert_imp::convert(src, src_coding, pos, length, dst, dst_coding)
     }
 
-    pub unsafe fn convert_ptr(src: *const u8, src_coding: TCoding, pos: TSeqPos, length: TSeqPos, dst: *mut u8, dst_coding: TCoding) -> Result<usize, CException> {
-        CSeqConvert_imp::convert_ptr(src, src_coding, pos, length, dst, dst_coding)
-    }
-
     pub fn subseq(src: &[u8], coding: TCoding, pos: TSeqPos, length: TSeqPos, dst: &mut Vec<u8>) -> usize {
         CSeqConvert_imp::subseq(src, coding, pos, length, dst)
-    }
-
-    pub unsafe fn subseq_ptr(src: *const u8, coding: TCoding, pos: TSeqPos, length: TSeqPos, dst: *mut u8) -> usize {
-        CSeqConvert_imp::subseq_ptr(src, coding, pos, length, dst)
     }
 
     /// Converts to ncbi2na if there are no ambiguities, else to ncbi4na. `length`: `TSeqPos::MAX` for all.
@@ -44,6 +35,6 @@ pub trait IPackTarget {
     fn get_overhead(&self, coding: TCoding) -> usize;
     /// Should gaps get segments of their own?
     fn gaps_ok(&self, coding_type: TCodingType) -> bool;
-    /// Makes a segment; `coding` is `e_not_set` for a gap. Returns where to put the data, null for a gap.
-    fn new_segment(&mut self, coding: TCoding, length: TSeqPos) -> *mut u8;
+    /// Makes a segment; `coding` is `e_not_set` for a gap. Returns where to put the data, nothing for a gap.
+    fn new_segment(&mut self, coding: TCoding, length: TSeqPos) -> &mut [u8];
 }

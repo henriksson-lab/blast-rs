@@ -29,26 +29,24 @@ fn round_trip<T: CSerialObject>(data: &[u8], what: &str) -> Vec<T> {
 
 #[test]
 fn deflines() {
-    unsafe {
-        let holder = CSeqDBAtlasHolder::new(true).unwrap();
-        for (db, t, n) in [("prot", b'p', 400), ("nuc", b'n', 150)] {
-            let name = dir(&format!("seqdb/{db}")).into_bytes();
-            let idx = CSeqDBIdxFile::new(holder.get(), &name, t).unwrap();
-            let hr = CSeqDBHdrFile::new(holder.get(), &name, t).unwrap();
-            let fasta = std::fs::read_to_string(dir(&format!("seqdb/{db}.fa"))).unwrap();
-            let titles: Vec<&str> = fasta.lines().filter_map(|l| l.strip_prefix('>')).collect();
-            assert_eq!(titles.len(), n);
-            let (mut start, mut end) = (0, 0);
-            for (oid, title) in titles.iter().enumerate() {
-                idx.get_hdr_start_end(oid as i32, &mut start, &mut end).unwrap();
-                let data = std::slice::from_raw_parts(hr.get_file_data_ptr(start), (end - start) as usize);
-                let set = round_trip::<CBlast_def_line_set>(data, db);
-                assert!(set.len() == 1 && set[0].len() == 1);
-                let d = &set[0][0];
-                let text = String::from_utf8(d.title.clone().unwrap_or_default()).unwrap();
-                assert!(title.ends_with(&text), "{title}: {text}");
-                assert_eq!(d.seqid.len(), 1);
-            }
+    let holder = CSeqDBAtlasHolder::new(true).unwrap();
+    for (db, t, n) in [("prot", b'p', 400), ("nuc", b'n', 150)] {
+        let name = dir(&format!("seqdb/{db}")).into_bytes();
+        let idx = CSeqDBIdxFile::new(holder.get(), &name, t).unwrap();
+        let hr = CSeqDBHdrFile::new(holder.get(), &name, t).unwrap();
+        let fasta = std::fs::read_to_string(dir(&format!("seqdb/{db}.fa"))).unwrap();
+        let titles: Vec<&str> = fasta.lines().filter_map(|l| l.strip_prefix('>')).collect();
+        assert_eq!(titles.len(), n);
+        let (mut start, mut end) = (0, 0);
+        for (oid, title) in titles.iter().enumerate() {
+            idx.get_hdr_start_end(oid as i32, &mut start, &mut end).unwrap();
+            let data = hr.get_file_data(start, end).unwrap();
+            let set = round_trip::<CBlast_def_line_set>(data, db);
+            assert!(set.len() == 1 && set[0].len() == 1);
+            let d = &set[0][0];
+            let text = String::from_utf8(d.title.clone().unwrap_or_default()).unwrap();
+            assert!(title.ends_with(&text), "{title}: {text}");
+            assert_eq!(d.seqid.len(), 1);
         }
     }
 }

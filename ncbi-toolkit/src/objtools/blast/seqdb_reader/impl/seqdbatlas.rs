@@ -372,7 +372,8 @@ impl Drop for CSeqDBAtlasHolder {
 pub struct CSeqDBFileMemMap {
     m_atlas: &'static CSeqDBAtlas,
     m_mtx: Mutex<()>,
-    m_data_ptr: Cell<*const u8>,
+    /// The contents of the file; empty when none is mapped.
+    m_data: Cell<*const [u8]>,
     m_filename: UnsafeCell<string>,
     m_mapped_file: Cell<*const CMemoryFile>,
 }
@@ -385,7 +386,7 @@ impl CSeqDBFileMemMap {
         CSeqDBFileMemMap {
             m_atlas: atlas,
             m_mtx: Mutex::new(()),
-            m_data_ptr: Cell::new(std::ptr::null()),
+            m_data: Cell::new(&[]),
             m_filename: UnsafeCell::new(string::new()),
             m_mapped_file: Cell::new(std::ptr::null()),
         }
@@ -404,7 +405,7 @@ impl CSeqDBFileMemMap {
         if self.m_mapped_file.get().is_null() || m_filename != filename {
             if !self.m_mapped_file.get().is_null() {
                 self.m_mapped_file.set(self.m_atlas.return_memory_file(m_filename)?);
-                self.m_data_ptr.set(std::ptr::null());
+                self.m_data.set(&[]);
             }
             m_filename.clone_from(filename);
             match self.m_atlas.get_memory_file(m_filename) {
@@ -419,7 +420,7 @@ impl CSeqDBFileMemMap {
                     return Err(e);
                 }
             }
-            self.m_data_ptr.set(unsafe { (*self.m_mapped_file.get()).get_ptr() });
+            self.m_data.set(unsafe { (*self.m_mapped_file.get()).get_data() });
         }
         Ok(())
     }
@@ -431,7 +432,7 @@ impl CSeqDBFileMemMap {
             let r = self.m_atlas.return_memory_file(unsafe { &*self.m_filename.get() });
             debug_assert!(r.is_ok());
             self.m_mapped_file.set(std::ptr::null());
-            self.m_data_ptr.set(std::ptr::null());
+            self.m_data.set(&[]);
         }
     }
 
@@ -439,15 +440,15 @@ impl CSeqDBFileMemMap {
         !self.m_mapped_file.get().is_null()
     }
 
-    /// Get a pointer to the specified offset of a file, mapping it first if needed.
-    pub fn get_file_data_ptr_name(&self, fname: &string, offset: TIndx) -> Result<*const u8, CException> {
+    /// `GetFileDataPtr` with a file name: the contents of a file, which is mapped first if needed.
+    pub fn get_file_data_name(&self, fname: &string) -> Result<&[u8], CException> {
         self.init(fname)?;
-        Ok(self.get_file_data_ptr(offset))
+        Ok(self.get_file_data())
     }
 
-    /// Get a pointer to the specified offset of the mapped file.
-    pub fn get_file_data_ptr(&self, offset: TIndx) -> *const u8 {
-        self.m_data_ptr.get().wrapping_offset(offset as isize)
+    /// `GetFileDataPtr`: the contents of the mapped file. Don't call `init` for another file or `clear` while you use them.
+    pub fn get_file_data(&self) -> &[u8] {
+        unsafe { &*self.m_data.get() }
     }
 }
 

@@ -97,11 +97,9 @@ unsafe fn describe_oid(o: &mut Out, db: &CSeqDB, oid: i32, algos: &[i32]) {
         Ok(db.ret_sequence(&mut p))
     });
     o.step("raw", |o| {
-        let (mut p, mut n, mut a) = (std::ptr::null(), 0, 0);
-        db.get_raw_seq_and_ambig(oid, Some(&mut p), Some(&mut n), Some(&mut a))?;
-        o.items([n, a]);
-        o.bytes(slice(p, n + a));
-        Ok(db.ret_sequence(&mut p))
+        let (s, a) = db.get_raw_seq_and_ambig(oid)?;
+        o.items([s.len(), a.len()]);
+        Ok(o.bytes(&[s, a].concat()))
     });
     for code in [kSeqDBNuclNcbiNA8, kSeqDBNuclBlastNA8] {
         o.step("residues", |o| {
@@ -327,7 +325,7 @@ fn describe(o: &mut Out, c: &Case) -> Result<(), CException> {
             let mut sum = 0usize;
             for oid in &all {
                 let mut p = std::ptr::null();
-                let n = unsafe { db.get_sequence(*oid, &mut p)? };
+                let n = db.get_sequence(*oid, &mut p)?;
                 sum = sum.wrapping_mul(31).wrapping_add(n as usize).wrapping_add(unsafe { *p } as i8 as usize);
                 db.ret_sequence(&mut p);
             }

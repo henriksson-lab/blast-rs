@@ -11,7 +11,7 @@ use std::ops::Deref;
 
 /// Types that `CSeqDBRawFile::ReadSwapped` reads.
 pub trait ReadSwapped: Sized {
-    unsafe fn read_swapped(file: &CSeqDBRawFile, lease: &CSeqDBFileMemMap, offset: TIndx, value: &mut Self) -> Result<TIndx, CException>;
+    fn read_swapped(file: &CSeqDBRawFile, lease: &CSeqDBFileMemMap, offset: TIndx, value: &mut Self) -> Result<TIndx, CException>;
 }
 
 /// Raw file.
@@ -39,13 +39,13 @@ impl CSeqDBRawFile {
         success
     }
 
-    /// Get a pointer to a section of the file.
-    pub fn get_file_data_ptr(&self, lease: &CSeqDBFileMemMap, start: TIndx, end: TIndx) -> Result<*const u8, CException> {
+    /// `GetFileDataPtr`: get a section of the file.
+    pub fn get_file_data<'a>(&self, lease: &'a CSeqDBFileMemMap, start: TIndx, end: TIndx) -> Result<&'a [u8], CException> {
         debug_assert!(!self.m_file_name.is_empty());
         SEQDB_FILE_ASSERT!(start < end);
         SEQDB_FILE_ASSERT!(self.m_length >= end);
 
-        lease.get_file_data_ptr_name(&self.m_file_name, start)
+        s_section(lease.get_file_data_name(&self.m_file_name)?, start, end, &self.m_file_name)
     }
 
     pub fn get_file_length(&self) -> TIndx {
@@ -53,16 +53,25 @@ impl CSeqDBRawFile {
     }
 
     /// Read part of the file into a buffer.
-    pub unsafe fn read_bytes(&self, lease: &CSeqDBFileMemMap, buf: *mut u8, start: TIndx, end: TIndx) -> Result<(), CException> {
-        std::ptr::copy_nonoverlapping(lease.get_file_data_ptr_name(&self.m_file_name, start)?, buf, (end - start) as usize);
+    pub fn read_bytes(&self, lease: &CSeqDBFileMemMap, buf: &mut [u8], start: TIndx, end: TIndx) -> Result<(), CException> {
+        buf.copy_from_slice(s_section(lease.get_file_data_name(&self.m_file_name)?, start, end, &self.m_file_name)?);
         Ok(())
     }
 }
 
+/// Part of the contents of a file.
+#[inline]
+pub(super) fn s_section<'a>(data: &'a [u8], start: TIndx, end: TIndx, file: &string) -> Result<&'a [u8], CException> {
+    match data.get(start as usize..end as usize) {
+        Some(section) => Ok(section),
+        None => Err(s_damaged(file)),
+    }
+}
+
 impl ReadSwapped for u32 {
-    unsafe fn read_swapped(file: &CSeqDBRawFile, lease: &CSeqDBFileMemMap, offset: TIndx, value: &mut u32) -> Result<TIndx, CException> {
+    fn read_swapped(file: &CSeqDBRawFile, lease: &CSeqDBFileMemMap, offset: TIndx, value: &mut u32) -> Result<TIndx, CException> {
         SEQDB_FILE_ASSERT!(offset + 4 <= file.m_length);
-        *value = seq_db_get_std_ord(lease.get_file_data_ptr_name(&file.m_file_name, offset)? as *const u32);
+        *value = seq_db_get_std_ord(file.get_file_data(lease, offset, offset + 4)?);
 
         Ok(offset + size_of::<u32>() as TIndx)
     }
@@ -70,25 +79,25 @@ impl ReadSwapped for u32 {
 
 impl ReadSwapped for u64 {
     /// Unlike the other numbers, this one is little-endian in the file.
-    unsafe fn read_swapped(file: &CSeqDBRawFile, lease: &CSeqDBFileMemMap, offset: TIndx, value: &mut u64) -> Result<TIndx, CException> {
+    fn read_swapped(file: &CSeqDBRawFile, lease: &CSeqDBFileMemMap, offset: TIndx, value: &mut u64) -> Result<TIndx, CException> {
         SEQDB_FILE_ASSERT!(offset + 8 <= file.m_length);
-        *value = seq_db_get_broken(lease.get_file_data_ptr_name(&file.m_file_name, offset)? as *const i64) as u64;
+        *value = seq_db_get_broken(file.get_file_data(lease, offset, offset + 8)?);
 
         Ok(offset + size_of::<u64>() as TIndx)
     }
 }
 
 impl ReadSwapped for string {
-    unsafe fn read_swapped(file: &CSeqDBRawFile, lease: &CSeqDBFileMemMap, mut offset: TIndx, value: &mut string) -> Result<TIndx, CException> {
+    fn read_swapped(file: &CSeqDBRawFile, lease: &CSeqDBFileMemMap, mut offset: TIndx, value: &mut string) -> Result<TIndx, CException> {
         SEQDB_FILE_ASSERT!(offset + 4 <= file.m_length);
-        let len = seq_db_get_std_ord(lease.get_file_data_ptr_name(&file.m_file_name, offset)? as *const i32) as u32;
+        let len: u32 = seq_db_get_std_ord(file.get_file_data(lease, offset, offset + 4)?);
 
         offset += size_of::<u32>() as TIndx;
 
         // The original reads past the mapping (or throws std::length_error) if the length is damaged.
         SEQDB_FILE_ASSERT!(offset + len as TIndx <= file.m_length);
         value.clear();
-        value.extend_from_slice(std::slice::from_raw_parts(lease.get_file_data_ptr(offset), len as usize));
+        value.extend_from_slice(s_section(lease.get_file_data(), offset, offset + len as TIndx, &file.m_file_name)?);
 
         Ok(offset + len as TIndx)
     }
@@ -136,11 +145,11 @@ impl CSeqDBExtFile {
         self.m_lease.clear();
     }
 
-    pub(super) unsafe fn x_read_bytes(&self, buf: *mut u8, start: TIndx, end: TIndx) -> Result<(), CException> {
+    pub(super) fn x_read_bytes(&self, buf: &mut [u8], start: TIndx, end: TIndx) -> Result<(), CException> {
         self.m_file.read_bytes(&self.m_lease, buf, start, end)
     }
 
-    pub(super) unsafe fn x_read_swapped<T: ReadSwapped>(&self, lease: &CSeqDBFileMemMap, offset: TIndx, value: &mut T) -> Result<TIndx, CException> {
+    pub(super) fn x_read_swapped<T: ReadSwapped>(&self, lease: &CSeqDBFileMemMap, offset: TIndx, value: &mut T) -> Result<TIndx, CException> {
         T::read_swapped(&self.m_file, lease, offset, value)
     }
 
@@ -193,7 +202,7 @@ pub struct CSeqDBIdxFile {
 }
 
 impl CSeqDBIdxFile {
-    pub unsafe fn new(atlas: &'static CSeqDBAtlas, dbname: &string, prot_nucl: u8) -> Result<Self, CException> {
+    pub fn new(atlas: &'static CSeqDBAtlas, dbname: &string, prot_nucl: u8) -> Result<Self, CException> {
         let mut f = CSeqDBIdxFile {
             base: CSeqDBExtFile::new(atlas, [&dbname[..], b".-in"].concat(), prot_nucl)?,
             m_title: string::new(),
@@ -289,13 +298,22 @@ impl CSeqDBIdxFile {
         if ok && (oid as u32) < self.m_num_oids { Ok(()) } else { Err(s_damaged(&self.base.m_file_name)) }
     }
 
+    /// Number `index` of one of the tables of offsets.
+    #[inline]
+    fn x_entry(&self, table: &[u8], index: i32) -> Result<TIndx, CException> {
+        match table.get(index as usize * 4..) {
+            Some(b) if b.len() >= 4 => Ok(seq_db_get_std_ord::<u32>(b) as TIndx),
+            _ => Err(s_damaged(&self.base.m_file_name)),
+        }
+    }
+
     /// Get the location of a sequence's ambiguity data; false if there can be none.
     #[inline]
-    pub unsafe fn get_amb_start_end(&self, oid: i32, start: &mut TIndx, end: &mut TIndx) -> Result<bool, CException> {
+    pub fn get_amb_start_end(&self, oid: i32, start: &mut TIndx, end: &mut TIndx) -> Result<bool, CException> {
         if b'n' == self.base.x_get_seq_type() {
             self.x_check(oid, true)?;
-            *start = seq_db_get_std_ord(self.x_get_amb()?.offset(oid as isize)) as TIndx;
-            *end = seq_db_get_std_ord(self.x_get_seq()?.offset(oid as isize + 1)) as TIndx;
+            *start = self.x_entry(self.x_get_amb()?, oid)?;
+            *end = self.x_entry(self.x_get_seq()?, oid + 1)?;
 
             return Ok(*start <= *end);
         }
@@ -305,23 +323,23 @@ impl CSeqDBIdxFile {
 
     /// Get the location of a sequence's header data.
     #[inline]
-    pub unsafe fn get_hdr_start_end(&self, oid: i32, start: &mut TIndx, end: &mut TIndx) -> Result<(), CException> {
+    pub fn get_hdr_start_end(&self, oid: i32, start: &mut TIndx, end: &mut TIndx) -> Result<(), CException> {
         self.x_check(oid, true)?;
-        *start = seq_db_get_std_ord(self.x_get_hdr()?.offset(oid as isize)) as TIndx;
-        *end = seq_db_get_std_ord(self.x_get_hdr()?.offset(oid as isize + 1)) as TIndx;
+        *start = self.x_entry(self.x_get_hdr()?, oid)?;
+        *end = self.x_entry(self.x_get_hdr()?, oid + 1)?;
         self.x_check(oid, start <= end)
     }
 
     /// Get the location of a sequence's packed sequence data.
     #[inline]
-    pub unsafe fn get_seq_start_end(&self, oid: i32, start: &mut TIndx, end: &mut TIndx) -> Result<(), CException> {
+    pub fn get_seq_start_end(&self, oid: i32, start: &mut TIndx, end: &mut TIndx) -> Result<(), CException> {
         self.x_check(oid, true)?;
-        *start = seq_db_get_std_ord(self.x_get_seq()?.offset(oid as isize)) as TIndx;
+        *start = self.x_entry(self.x_get_seq()?, oid)?;
 
         if b'p' == self.base.x_get_seq_type() {
-            *end = seq_db_get_std_ord(self.x_get_seq()?.offset(oid as isize + 1)) as TIndx;
+            *end = self.x_entry(self.x_get_seq()?, oid + 1)?;
         } else {
-            *end = seq_db_get_std_ord(self.x_get_amb()?.offset(oid as isize)) as TIndx;
+            *end = self.x_entry(self.x_get_amb()?, oid)?;
         }
         // a sequence has at least the null after it, or the byte with the number of its last bases
         self.x_check(oid, start < end)
@@ -329,8 +347,8 @@ impl CSeqDBIdxFile {
 
     /// Get the start of a sequence's packed sequence data.
     #[inline]
-    pub unsafe fn get_seq_start(&self, oid: i32, start: &mut TIndx) -> Result<(), CException> {
-        *start = seq_db_get_std_ord(self.x_get_seq()?.offset(oid as isize)) as TIndx;
+    pub fn get_seq_start(&self, oid: i32, start: &mut TIndx) -> Result<(), CException> {
+        *start = self.x_entry(self.x_get_seq()?, oid)?;
         Ok(())
     }
 
@@ -369,18 +387,18 @@ impl CSeqDBIdxFile {
         &self.m_lmdb_file
     }
 
-    fn x_get_hdr(&self) -> Result<*const u32, CException> {
-        Ok(self.base.m_lease.get_file_data_ptr_name(&self.base.m_file_name, self.m_off_hdr)? as *const u32)
+    fn x_get_hdr(&self) -> Result<&[u8], CException> {
+        s_section(self.base.m_lease.get_file_data_name(&self.base.m_file_name)?, self.m_off_hdr, self.m_end_hdr, &self.base.m_file_name)
     }
 
-    fn x_get_seq(&self) -> Result<*const u32, CException> {
-        Ok(self.base.m_lease.get_file_data_ptr_name(&self.base.m_file_name, self.m_off_seq)? as *const u32)
+    fn x_get_seq(&self) -> Result<&[u8], CException> {
+        s_section(self.base.m_lease.get_file_data_name(&self.base.m_file_name)?, self.m_off_seq, self.m_end_seq, &self.base.m_file_name)
     }
 
-    fn x_get_amb(&self) -> Result<*const u32, CException> {
+    fn x_get_amb(&self) -> Result<&[u8], CException> {
         debug_assert!(self.base.x_get_seq_type() == b'n');
 
-        Ok(self.base.m_lease.get_file_data_ptr_name(&self.base.m_file_name, self.m_off_amb)? as *const u32)
+        s_section(self.base.m_lease.get_file_data_name(&self.base.m_file_name)?, self.m_off_amb, self.m_end_amb, &self.base.m_file_name)
     }
 }
 
@@ -398,13 +416,13 @@ macro_rules! DEFINE_SEQDB_DATA_FILE {
             }
 
             /// Read bytes [start, end) into `buf`.
-            pub unsafe fn read_bytes(&self, buf: *mut u8, start: TIndx, end: TIndx) -> Result<(), CException> {
+            pub fn read_bytes(&self, buf: &mut [u8], start: TIndx, end: TIndx) -> Result<(), CException> {
                 self.base.x_read_bytes(buf, start, end)
             }
 
-            /// Get a pointer into the file contents.
-            pub fn get_file_data_ptr(&self, start: TIndx) -> *const u8 {
-                self.base.m_lease.get_file_data_ptr(start)
+            /// `GetFileDataPtr`: get a section of the file contents.
+            pub fn get_file_data(&self, start: TIndx, end: TIndx) -> Result<&[u8], CException> {
+                s_section(self.base.m_lease.get_file_data(), start, end, &self.base.m_file_name)
             }
         }
 

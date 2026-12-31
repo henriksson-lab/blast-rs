@@ -12,8 +12,8 @@ pub type CSeqDBExpert = CSeqDB;
 
 impl CSeqDB {
     /// Get raw sequence and ambiguity data.
-    pub fn get_raw_seq_and_ambig(&self, oid: i32, buf: Option<&mut *const u8>, seq_length: Option<&mut i32>, ambig_length: Option<&mut i32>) -> Result<(), CException> {
-        self.m_impl.get_raw_seq_and_ambig(oid, buf, seq_length, ambig_length)
+    pub fn get_raw_seq_and_ambig(&self, oid: i32) -> Result<(&[u8], &[u8]), CException> {
+        self.m_impl.get_raw_seq_and_ambig(oid)
     }
 
     /// Get GI bounds.

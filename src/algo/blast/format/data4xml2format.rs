@@ -99,7 +99,7 @@ impl<'a> CCmdLineBlastXML2ReportData<'a> {
             self.m_Matrix = Some(cblast_formatting_matrix(&matrix)?);
         }
         // Check to see if tax db info is available
-        self.m_TaxDBFound = !unsafe { seq_db_resolve_db_path(&b"taxdb.bti".to_vec()) }?.is_empty();
+        self.m_TaxDBFound = !seq_db_resolve_db_path(&b"taxdb.bti".to_vec())?.is_empty();
         self.m_isIterative = self.m_Options.is_iterative_search();
         Ok(())
     }

@@ -629,7 +629,7 @@ impl CAlignFormatUtil {
             return s_get_remote_blast_db_info(blastdb_names, is_protein, dbfilt_algorithm);
         }
         let mut dbs = Vec::new();
-        unsafe { seq_db_split_quoted_temp(blastdb_names, &mut dbs, true) };
+        seq_db_split_quoted_temp(blastdb_names, &mut dbs, true);
         let mut retval = Vec::with_capacity(dbs.len());
         for i in dbs {
             let mut info = SDbInfo { is_protein, ..Default::default() };

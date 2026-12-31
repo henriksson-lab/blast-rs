@@ -32,7 +32,7 @@ impl CBlastDBCmdApp {
                 }
             }
         } else {
-            let db_location = unsafe { seq_db_resolve_db_path_no_extension(args.get(kArgDb)?.as_string()?, dbtype[0])? };
+            let db_location = seq_db_resolve_db_path_no_extension(args.get(kArgDb)?.as_string()?, dbtype[0])?;
             if db_location.is_empty() {
                 *status = 1;
             }

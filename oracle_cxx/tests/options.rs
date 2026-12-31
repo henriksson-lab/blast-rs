@@ -322,7 +322,20 @@ fn command(out: &mut Vec<u8>, h: &mut Option<CBlastOptionsHandle>, cmd: u8, a: &
             }
             dump(out, o);
         }
-        b'V' => out.extend(format!("{}\n", h.validate()? as i32).bytes()),
+        b'V' => {
+            // Refused here only: the original's searches crash with these.
+            const REFUSED: [&[u8]; 4] = [
+                b"Smith-Waterman alignments are not supported with an ungapped search",
+                b"Ungapped searches are not supported with a database of profiles",
+                b"Ungapped searches are not supported with a PSSM",
+                b"Smith-Waterman alignments are not supported with a PSSM and translated subjects",
+            ];
+            let valid = match h.validate() {
+                Err(e) if REFUSED.iter().any(|r| r == e.get_msg()) => true,
+                r => r?,
+            };
+            out.extend(format!("{}\n", valid as i32).bytes())
+        }
         b'D' => dump(out, o),
         b'C' => {
             let c = o.clone_options();
