@@ -53,7 +53,7 @@ pub struct CPssmEngine<'a> {
 
 /// Performs validation on data provided before invoking the CORE PSSM engine. Should be called after
 /// invoking IPssmInputData::Process()
-unsafe fn s_check_against_null_data(pssm_input_msa: &dyn IPssmInputData) -> Result<(), CException> {
+fn s_check_against_null_data(pssm_input_msa: &dyn IPssmInputData) -> Result<(), CException> {
     if pssm_input_msa.get_options().is_null() {
         NCBI_THROW!(CPssmEngineException, eNullInputData, "IPssmInputData returns NULL PSIBlastOptions");
     }
@@ -96,7 +96,7 @@ unsafe fn s_validate(no_data: bool, options: *const PSIBlastOptions) -> Result<(
 impl<'a> CPssmEngine<'a> {
     /// Constructor to configure the PSSM engine with a PSSM input data strategy object
     pub fn from_data(input: &'a mut dyn IPssmInputData) -> Result<Self, CException> {
-        unsafe { s_check_against_null_data(input)? };
+        s_check_against_null_data(input)?;
         let m_ScoreBlk = Self::x_initialize_score_block(input.get_query(), input.get_matrix_name(), input.get_gap_existence(), input.get_gap_extension())?;
         Ok(CPssmEngine { m_PssmInput: EInput::Data(input), m_ScoreBlk })
     }

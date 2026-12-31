@@ -135,7 +135,7 @@ impl CLocalDbAdapter {
                 None => {
                     let subj_data = subject_factory.make_remote_query_data()?;
                     let subject_bioseqs = subj_data.get_bioseq_set()?;
-                    let is_prot = unsafe { blast_subject_is_protein(opts_handle.get_options().get_program_type()) } != 0;
+                    let is_prot = blast_subject_is_protein(opts_handle.get_options().get_program_type()) != 0;
                     Rc::new(CBioseqSeqInfoSrc::new(&subject_bioseqs, is_prot)?)
                 }
             }

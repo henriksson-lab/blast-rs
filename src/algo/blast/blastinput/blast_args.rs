@@ -1487,7 +1487,7 @@ impl IBlastCmdLineArgs for CPhiBlastArgs {
             if pattern.is_empty() {
                 NCBI_THROW!(CInputException, eInvalidInput, "PHI pattern not read");
             }
-            let is_dna = unsafe { blast_query_is_nucleotide(opt.get_program_type()) } != 0;
+            let is_dna = blast_query_is_nucleotide(opt.get_program_type()) != 0;
             opt.set_phi_pattern(Some(&c_str(&pattern)), is_dna)?;
         }
         Ok(())
@@ -1730,7 +1730,7 @@ impl IBlastCmdLineArgs for CIgBlastArgs {
 
         let mut ig = CIgBlastOptions::default();
 
-        let mol_type = if unsafe { blast_subject_is_nucleotide(opts.get_program_type()) } != 0 { EMoleculeType::eBlastDbIsNucleotide } else { EMoleculeType::eBlastDbIsProtein };
+        let mol_type = if blast_subject_is_nucleotide(opts.get_program_type()) != 0 { EMoleculeType::eBlastDbIsNucleotide } else { EMoleculeType::eBlastDbIsProtein };
 
         ig.m_IsProtein = mol_type == EMoleculeType::eBlastDbIsProtein;
         ig.m_Origin = args.get(kArgGLOrigin)?.as_string()?.clone();
@@ -2033,7 +2033,7 @@ impl IBlastCmdLineArgs for CQueryOptionsArgs {
     fn extract_algorithm_options(&mut self, args: &CArgs, opt: &CBlastOptions) -> Result<(), CException> {
         // Get the strand
         self.m_Strand = eNa_strand_unknown;
-        if unsafe { blast_query_is_protein(opt.get_program_type()) } == 0 {
+        if blast_query_is_protein(opt.get_program_type()) == 0 {
             self.m_Strand = if args.is_set(kArgStrand) {
                 match &args.get(kArgStrand)?.as_string()?[..] {
                     b"both" => eNa_strand_both,
@@ -2376,7 +2376,7 @@ impl IBlastCmdLineArgs for CBlastDatabaseArgs {
     }
 
     fn extract_algorithm_options(&mut self, args: &CArgs, opts: &CBlastOptions) -> Result<(), CException> {
-        let mol_type = if unsafe { blast_subject_is_nucleotide(opts.get_program_type()) } != 0 { EMoleculeType::eBlastDbIsNucleotide } else { EMoleculeType::eBlastDbIsProtein };
+        let mol_type = if blast_subject_is_nucleotide(opts.get_program_type()) != 0 { EMoleculeType::eBlastDbIsNucleotide } else { EMoleculeType::eBlastDbIsProtein };
         self.m_IsProtein = mol_type == EMoleculeType::eBlastDbIsProtein;
 
         if args.is_set(kArgDb) {
@@ -3613,14 +3613,14 @@ impl CBlastAppArgs {
         // this stores the arguments (and their defaults) that cannot be overriden
         let mut has_defaults: BTreeMap<&str, string> = BTreeMap::new();
         let prog = self.m_OptsHandle.as_ref().expect("options").get_options().get_program_type();
-        let is_rps = unsafe { blast_program_is_rps_blast(prog) } != 0;
+        let is_rps = blast_program_is_rps_blast(prog) != 0;
         has_defaults.insert(kArgCompBasedStats, if is_rps { kDfltArgCompBasedStatsDelta } else { kDfltArgCompBasedStats }.into());
         // FIX the line below for igblast, and add igblast options
         has_defaults.insert(kArgEvalue, NStr::double_to_string(BLAST_EXPECT_VALUE));
         has_defaults.insert(kTask, self.m_Task.clone());
         has_defaults.insert(kArgOldStyleIndex, kDfltArgOldStyleIndex.into());
 
-        if unsafe { blast_query_is_protein(prog) } != 0 {
+        if blast_query_is_protein(prog) != 0 {
             let no_filter = NStr::contains(&self.m_Task, b"blastp") || NStr::contains(&self.m_Task, b"psiblast");
             has_defaults.insert(kArgSegFiltering, if no_filter { kDfltArgNoFiltering } else { kDfltArgSegFiltering }.into());
             has_defaults.insert(kArgLookupTableMaskingOnly, kDfltArgLookupTableMaskingOnlyProt.into());

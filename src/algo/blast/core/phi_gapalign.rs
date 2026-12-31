@@ -277,7 +277,7 @@ pub unsafe extern "C-unwind" fn s_align(
 /// @param gap_extend Gap extension cost [in]
 /// @param length Length of a gap [in]
 /// @return Total cost of this gap = gap open + (gap extend)*length.
-pub unsafe extern "C-unwind" fn s_gap_cost(gap_open: i32, gap_extend: i32, length: i32) -> i32 {
+pub extern "C-unwind" fn s_gap_cost(gap_open: i32, gap_extend: i32, length: i32) -> i32 {
     if length <= 0 { 0 } else { gap_open + gap_extend * length }
 }
 

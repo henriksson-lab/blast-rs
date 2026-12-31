@@ -463,7 +463,7 @@ pub unsafe extern "C-unwind" fn blast_romberg_integrate(
 ///  @param a First operand (any integer)
 ///  @param b Second operand (any integer)
 ///  @return The largest integer that evenly divides a and b
-pub unsafe extern "C-unwind" fn blast_gcd(mut a: i32, mut b: i32) -> i32 {
+pub extern "C-unwind" fn blast_gcd(mut a: i32, mut b: i32) -> i32 {
     let mut c: i32;
 
     b = ABS(b);
@@ -505,7 +505,7 @@ pub unsafe extern "C-unwind" fn blast_gdb3(a: *mut i32, b: *mut i32, c: *mut i32
 ///  @param x Input to round (rounded value must be representable
 ///           as a 32-bit signed integer)
 ///  @return floor(x + 0.5);
-pub unsafe extern "C-unwind" fn blast_nint(mut x: f64) -> c_long {
+pub extern "C-unwind" fn blast_nint(mut x: f64) -> c_long {
     x += if x >= 0. { 0.5 } else { -0.5 };
     x as c_long
 }
@@ -514,7 +514,7 @@ pub unsafe extern "C-unwind" fn blast_nint(mut x: f64) -> c_long {
 /// @param x floating-point base of the exponential
 /// @param n (integer) exponent
 /// @return x multiplied by itself n times
-pub unsafe extern "C-unwind" fn blast_powi(mut x: f64, mut n: i32) -> f64 {
+pub extern "C-unwind" fn blast_powi(mut x: f64, mut n: i32) -> f64 {
     let mut y: f64;
 
     if n == 0 {

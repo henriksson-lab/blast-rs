@@ -369,15 +369,15 @@ impl CSeqDBIdxFile {
         &self.m_lmdb_file
     }
 
-    unsafe fn x_get_hdr(&self) -> Result<*const u32, CException> {
+    fn x_get_hdr(&self) -> Result<*const u32, CException> {
         Ok(self.base.m_lease.get_file_data_ptr_name(&self.base.m_file_name, self.m_off_hdr)? as *const u32)
     }
 
-    unsafe fn x_get_seq(&self) -> Result<*const u32, CException> {
+    fn x_get_seq(&self) -> Result<*const u32, CException> {
         Ok(self.base.m_lease.get_file_data_ptr_name(&self.base.m_file_name, self.m_off_seq)? as *const u32)
     }
 
-    unsafe fn x_get_amb(&self) -> Result<*const u32, CException> {
+    fn x_get_amb(&self) -> Result<*const u32, CException> {
         debug_assert!(self.base.x_get_seq_type() == b'n');
 
         Ok(self.base.m_lease.get_file_data_ptr_name(&self.base.m_file_name, self.m_off_amb)? as *const u32)

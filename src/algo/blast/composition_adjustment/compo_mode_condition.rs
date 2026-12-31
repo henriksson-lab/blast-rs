@@ -75,7 +75,7 @@ pub unsafe extern "C-unwind" fn s_high_pair_either_seq(
 }
 
 /// Return eDontAdjustMatrix unconditionally
-pub unsafe extern "C-unwind" fn s_never_adjust_matrix(
+pub extern "C-unwind" fn s_never_adjust_matrix(
     len_query: i32,
     len_match: i32,
     p_query: *const f64,
@@ -93,7 +93,7 @@ pub unsafe extern "C-unwind" fn s_never_adjust_matrix(
 }
 
 /// Return eCompoScaleOldMatrix unconditionally
-pub unsafe extern "C-unwind" fn s_just_scale_old_matrix(
+pub extern "C-unwind" fn s_just_scale_old_matrix(
     len_query: i32,
     len_match: i32,
     p_query: *const f64,
@@ -113,7 +113,7 @@ pub unsafe extern "C-unwind" fn s_just_scale_old_matrix(
 /// A function used to choose a mode for composition-based statistics.
 /// If this function is used relative-entropy score adjustment is
 /// always applied, with a fixed value as the target relative entropy
-pub unsafe extern "C-unwind" fn s_test_to_apply_re_adjustment_unconditional(
+pub extern "C-unwind" fn s_test_to_apply_re_adjustment_unconditional(
     len_query: i32,
     len_match: i32,
     p_query: *const f64,

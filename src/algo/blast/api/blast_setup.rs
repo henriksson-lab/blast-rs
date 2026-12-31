@@ -230,14 +230,14 @@ unsafe fn s_query_info_set_context(qinfo: *mut BlastQueryInfo, index: u32, lengt
 /// (which specified the query strand) and the strand obtained
 /// from the CBlastOptions
 fn s_blast_setup_get_strand(seqloc_strand: ENa_strand, program: EBlastProgramType, strand_opt: ENa_strand) -> ENa_strand {
-    if unsafe { blast_query_is_protein(program) } != 0 {
+    if blast_query_is_protein(program) != 0 {
         return eNa_strand_unknown;
     }
 
     // Only if the strand specified by the options is NOT both or unknown,
     // it takes precedence over what is specified by the query's strand
     let mut retval = if strand_opt == eNa_strand_both || strand_opt == eNa_strand_unknown { seqloc_strand } else { strand_opt };
-    if unsafe { blast_query_is_nucleotide(program) } != 0 && retval == eNa_strand_unknown {
+    if blast_query_is_nucleotide(program) != 0 && retval == eNa_strand_unknown {
         retval = eNa_strand_both;
     }
     retval
@@ -1156,7 +1156,7 @@ pub unsafe extern "C-unwind" fn blast_find_matrix_path(matrix_name: *const c_cha
 
 /// Returns the number of contexts for a given BLAST program
 pub fn get_number_of_contexts(p: EBlastProgramType) -> Result<u32, CException> {
-    let retval = unsafe { blast_get_number_of_contexts(p) };
+    let retval = blast_get_number_of_contexts(p);
     if retval == 0 {
         let debug_value = p as i32;
         let prog_name = blast_program_name_from_type(p);
@@ -1235,7 +1235,7 @@ impl CBlastQueryFilteredFrames {
             let frame = itr.get_frame();
             r.add_seq_loc(intv, frame)?;
 
-            if unsafe { blast_query_is_translated(program) } != 0 {
+            if blast_query_is_translated(program) != 0 {
                 // The masks of the first frame stand for all three of the strand.
                 if frame == eFramePlus1 {
                     r.add_seq_loc(intv, eFramePlus2)?;
@@ -1251,7 +1251,7 @@ impl CBlastQueryFilteredFrames {
 
     /// Get the number of frames for the current program
     pub fn get_num_frames(&self) -> usize {
-        unsafe { blast_get_number_of_contexts(self.m_Program) as usize }
+        blast_get_number_of_contexts(self.m_Program) as usize
     }
 
     /// Release the BlastSeqLoc for the specified frame: someone else owns it now.

@@ -134,7 +134,7 @@ unsafe extern "C-unwind" fn s_multi_seq_get_num_seqs(multiseq_handle: *mut c_voi
 }
 
 /// Returns zero as this implementation does not support alternative statistics.
-unsafe extern "C-unwind" fn s_multi_seq_get_num_seqs_stats(_: *mut c_void, _: *mut c_void) -> i32 {
+extern "C-unwind" fn s_multi_seq_get_num_seqs_stats(_: *mut c_void, _: *mut c_void) -> i32 {
     0
 }
 
@@ -144,12 +144,12 @@ unsafe extern "C-unwind" fn s_multi_seq_get_tot_len(multiseq_handle: *mut c_void
 }
 
 /// Returns 0 as the total statistical length, as this implementation does not use alternative statistics.
-unsafe extern "C-unwind" fn s_multi_seq_get_tot_len_stats(_: *mut c_void, _: *mut c_void) -> i64 {
+extern "C-unwind" fn s_multi_seq_get_tot_len_stats(_: *mut c_void, _: *mut c_void) -> i64 {
     0
 }
 
 /// Always returns an empty string.
-unsafe extern "C-unwind" fn s_multi_seq_get_name(_: *mut c_void, _: *mut c_void) -> *const c_char {
+extern "C-unwind" fn s_multi_seq_get_name(_: *mut c_void, _: *mut c_void) -> *const c_char {
     c"".as_ptr()
 }
 
@@ -222,7 +222,7 @@ pub(super) unsafe fn s_get_next_chunk(num_seqs: u32, itr: *mut BlastSeqSrcIterat
 }
 
 /// Resets the internal bookmark iterator (N/A in this case)
-pub(super) unsafe extern "C-unwind" fn s_multi_seq_reset_chunk_iter(_: *mut c_void) {}
+pub(super) extern "C-unwind" fn s_multi_seq_reset_chunk_iter(_: *mut c_void) {}
 
 /// Gets the next sequence index, given a BlastSeqSrc pointer.
 unsafe extern "C-unwind" fn s_multi_seq_iterator_next(multiseq_handle: *mut c_void, itr: *mut BlastSeqSrcIterator) -> i32 {

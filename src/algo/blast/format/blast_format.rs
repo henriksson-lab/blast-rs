@@ -473,7 +473,7 @@ impl CBlastFormat {
             ..Default::default()
         };
         let mut r = Self::x_new(common, search);
-        r.m_DbIsAA = unsafe { blast_subject_is_nucleotide(opts.get_program_type()) } == 0;
+        r.m_DbIsAA = blast_subject_is_nucleotide(opts.get_program_type()) == 0;
         r.m_IsVdb = is_vdb;
         r.m_DbInfo = dbinfo_list.to_vec();
         let names: Vec<&[u8]> = r.m_DbInfo.iter().map(|i| &i.name[..]).collect();

@@ -347,7 +347,7 @@ pub unsafe extern "C-unwind" fn blast_initial_word_parameters_free(
 /// Compute the default cutoff expect value for ungapped extensions
 /// @param program The blast program type
 /// @return The default per-program expect value
-pub unsafe extern "C-unwind" fn s_get_cutoff_evalue(program: EBlastProgramType) -> f64 {
+pub extern "C-unwind" fn s_get_cutoff_evalue(program: EBlastProgramType) -> f64 {
     match program {
         eBlastTypeMapping | eBlastTypeBlastn => {
             return CUTOFF_E_BLASTN;

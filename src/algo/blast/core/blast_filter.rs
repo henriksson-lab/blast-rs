@@ -60,7 +60,7 @@ pub const REPEAT_MASK_LINK_VALUE: i32 = 5;
 /// @param context offset in the QueryInfo array
 /// @return TRUE if this is minus strand
 #[inline]
-pub unsafe extern "C-unwind" fn blast_is_reverse_strand(is_na: Boolean, context: i32) -> Boolean {
+pub extern "C-unwind" fn blast_is_reverse_strand(is_na: Boolean, context: i32) -> Boolean {
     (is_na != 0 && context & 1 != 0) as Boolean
 }
 

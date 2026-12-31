@@ -507,7 +507,7 @@ impl CBlastOptions {
         let mut do_seg = false;
         let mut do_rep = false;
         let program_type = self.get_program_type();
-        unsafe {
+        {
             if blast_query_is_protein(program_type) != 0 || blast_query_is_translated(program_type) != 0 {
                 do_seg = local.get_seg_filtering();
                 remote.set_value_bool(eBlastOpt_SegFiltering, do_seg)?;

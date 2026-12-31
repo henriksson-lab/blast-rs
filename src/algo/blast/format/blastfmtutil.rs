@@ -352,7 +352,7 @@ impl CBlastFormatUtil {
             } else if NStr::equal_nocase(db_name, b"SRA") {
                 blast_db_info.add_field_bool(db_name, true);
             } else {
-                let is_nucl = unsafe { blast_subject_is_nucleotide(e_program_to_e_blast_program_type(program)) } != 0;
+                let is_nucl = blast_subject_is_nucleotide(e_program_to_e_blast_program_type(program)) != 0;
                 blast_db_info.add_field_bool(db_title, is_nucl);
             }
         }

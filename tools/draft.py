@@ -130,7 +130,7 @@ class Draft:
                 self.const[(md, k.group(1))] = self.const[k.group(1)] = k.group(2)
             for k in re.finditer(r'(?m)^pub static (mut )?(\w+): (.*) = ', s):
                 self.statics[(md, k.group(2))] = self.statics[k.group(2)] = (bool(k.group(1)), k.group(3))
-            for k in re.finditer(r'(?m)^pub unsafe extern "C(?:-unwind)?" fn (\w+)', s):
+            for k in re.finditer(r'(?m)^pub (?:unsafe )?extern "C(?:-unwind)?" fn (\w+)', s):
                 self.have.add((md, k.group(1)))
             for k in re.finditer(r'(?m)^\s*macro_rules! (\w+)', s):
                 self.macros.add(k.group(1))

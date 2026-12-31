@@ -50,7 +50,7 @@ pub fn packed_seq_loc_to_masked_query_regions(sloc_in: Option<&CSeq_loc>, prog: 
 
     let mut mqr = TMaskedQueryRegions::default();
     for iv in psi {
-        if unsafe { blast_query_is_protein(prog) } != 0 {
+        if blast_query_is_protein(prog) != 0 {
             mqr.push(CSeqLocInfo::new(iv.clone(), eFrameNotSet)?);
         } else {
             let (mut do_pos, mut do_neg) = match iv.strand {
@@ -176,7 +176,7 @@ pub fn blast_setup_preliminary_search_ex(qf: &Arc<dyn IQueryFactory>, options: &
     retval.m_Messages.resize(query_data.get_num_queries(), TQueryMessages::default());
     retval.m_Messages.combine(&query_data.get_messages());
 
-    if unsafe { blast_program_is_rps_blast(options.get_program_type()) } != 0 {
+    if blast_program_is_rps_blast(options.get_program_type()) != 0 {
         let name = unsafe { blast_seq_src_get_name(seqsrc) };
         let rps_dbname = if name.is_null() { string::new() } else { unsafe { CStr::from_ptr(name) }.to_bytes().to_vec() };
         internal_data.m_RpsData = Some(CSetupFactory::create_rps_structures(&rps_dbname, options)?);

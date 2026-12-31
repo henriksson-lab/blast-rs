@@ -219,7 +219,7 @@ impl CQuerySplitter {
 
         // For purposes of having an accurate overlap size when stitching back HSPs, the overlap size
         // for translated queries is in protein units
-        let kOverlap = if unsafe { blast_query_is_translated(program) } != 0 { kOverlapSize / CODON_LENGTH as usize } else { kOverlapSize };
+        let kOverlap = if blast_query_is_translated(program) != 0 { kOverlapSize / CODON_LENGTH as usize } else { kOverlapSize };
         split_blk.set_chunk_overlap_size(kOverlap)
     }
 
@@ -284,7 +284,7 @@ impl CQuerySplitter {
         let kProgram = self.m_Options.get_program_type();
         let kNumContexts = get_number_of_contexts(kProgram)?;
         let kStrandOption = self.m_Options.get_strand_option();
-        let translated = unsafe { blast_query_is_translated(kProgram) } != 0;
+        let translated = blast_query_is_translated(kProgram) != 0;
         let mut qdpc = if translated { Some(CQueryDataPerChunk::new(split_blk, kProgram, &*self.m_LocalQueryData)?) } else { None };
 
         for chunk_num in 0..self.m_NumChunks as usize {
@@ -314,14 +314,14 @@ impl CQuerySplitter {
                         };
                         split_blk.add_context_to_chunk(chunk_num, context)?;
                     }
-                } else if unsafe { blast_query_is_nucleotide(kProgram) } != 0 {
+                } else if blast_query_is_nucleotide(kProgram) != 0 {
                     for ctx in 0..kNumContexts {
                         // handle the plus strand, or the negative strand
                         let other_strand = if ctx % NUM_STRANDS as u32 == 0 { eNa_strand_minus } else { eNa_strand_plus };
                         let context = if kStrand == other_strand { kInvalidContext } else { (first_context + ctx) as i32 };
                         split_blk.add_context_to_chunk(chunk_num, context)?;
                     }
-                } else if unsafe { blast_query_is_protein(kProgram) } != 0 {
+                } else if blast_query_is_protein(kProgram) != 0 {
                     split_blk.add_context_to_chunk(chunk_num, first_context as i32)?;
                 } else {
                     ncbi_toolkit::corelib::ncbiexpt::abort();
@@ -333,7 +333,7 @@ impl CQuerySplitter {
 
     /// Compute the context offsets for each of the chunks
     fn x_compute_context_offsets_for_chunks(&self, split_blk: &CSplitQueryBlk) -> Result<(), CException> {
-        if unsafe { blast_query_is_translated(self.m_Options.get_program_type()) } != 0 {
+        if blast_query_is_translated(self.m_Options.get_program_type()) != 0 {
             self.x_compute_context_offsets_translated_queries(split_blk)
         } else {
             self.x_compute_context_offsets_non_translated_queries(split_blk)

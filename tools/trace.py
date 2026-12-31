@@ -91,7 +91,7 @@ for i, r in enumerate(rows):
     f = f"{ROOT}/{r['rust_file']}"
     n = trees[(r['c_file'], r['c_name'])]
     body = next(c for c in n['inner'] if c['kind'] == 'CompoundStmt')
-    k = re.search(r'(?ms)^pub unsafe extern "C(?:-unwind)?" fn ' + r['rust_name'] + r'\(((?:[^()]|\([^()]*\))*)\)(?: -> ([^{]*?))? \{\n', src[f])
+    k = re.search(r'(?ms)^pub (?:unsafe )?extern "C(?:-unwind)?" fn ' + r['rust_name'] + r'\(((?:[^()]|\([^()]*\))*)\)(?: -> ([^{]*?))? \{\n', src[f])
     if n['loc'][2] or body['b'][2] or not k or 'function' in exclude.get(r['c_name'], ()):
         untraced.append(r['c_name'])
         continue
@@ -133,8 +133,8 @@ for i, r in enumerate(rows):
             ptr('trace_r', 'trace_r', ret)
     # Rust: the body becomes a closure
     e = src[f].index('\n}\n', k.end() - 1)
-    rs.setdefault(f, []).append((k.end(), f'    crate::trace::event(1, {i}, 0, &[{", ".join(rv)}], &[]);\n    let trace_r{": " + ret if ret else ""} = (move || {("-> " + ret) if ret else ""} {{\n'))
-    rs[f].append((e + 1, f'    }})();\n    crate::trace::event(1, {i}, 1, &[{", ".join(rr)}], &[{", ".join(rp)}]);\n    trace_r\n'))
+    rs.setdefault(f, []).append((k.end(), f'    unsafe {{ crate::trace::event(1, {i}, 0, &[{", ".join(rv)}], &[]) }};\n    let trace_r{": " + ret if ret else ""} = (move || {("-> " + ret) if ret else ""} {{\n'))
+    rs[f].append((e + 1, f'    }})();\n    unsafe {{ crate::trace::event(1, {i}, 1, &[{", ".join(rr)}], &[{", ".join(rp)}]) }};\n    trace_r\n'))
     # C: the body becomes a function of its own
     a, b, z = n['b'][0][1], body['b'][0][1], body['e'][0][1] + 1
     cs.setdefault(r['c_file'], []).append((a, b, z, i, r['c_name'], [c for c in cps], ret, cv, cr, cp))

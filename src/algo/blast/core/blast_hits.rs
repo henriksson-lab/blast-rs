@@ -1870,7 +1870,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_sort_by_score(hsp_list: *mut Blas
 /// Compares 2 evalues, consider them equal if both are close enough to zero.
 /// @param evalue1 First evalue [in]
 /// @param evalue2 Second evalue [in]
-pub unsafe extern "C-unwind" fn s_evalue_comp(evalue1: f64, evalue2: f64) -> i32 {
+pub extern "C-unwind" fn s_evalue_comp(evalue1: f64, evalue2: f64) -> i32 {
     let epsilon: f64 = 1.0e-180;
     if evalue1 < epsilon && evalue2 < epsilon {
         return 0;

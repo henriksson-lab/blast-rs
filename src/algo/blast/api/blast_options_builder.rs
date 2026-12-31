@@ -330,7 +330,7 @@ impl CBlastOptionsBuilder {
             b'P' => {
                 if m(eBlastOpt_PHIPattern) {
                     if !v.get_string()?.is_empty() {
-                        let is_na = unsafe { blast_query_is_nucleotide(bo.get_program_type()) != 0 };
+                        let is_na = blast_query_is_nucleotide(bo.get_program_type()) != 0;
                         bo.set_phi_pattern(Some(&s_c_str(v.get_string()?)), is_na)?
                     }
                 } else if m(eBlastOpt_PercentIdentity) {

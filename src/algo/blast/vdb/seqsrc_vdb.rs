@@ -172,15 +172,15 @@ unsafe extern "C-unwind" fn s_vdbsrc_iterator_next(vdb_data_handle: *mut c_void,
 }
 
 /// Resets the internal chunk bookmark iterator: nothing to do.
-unsafe extern "C-unwind" fn s_vdbsrc_reset_chunk_iterator(_vdb_data_handle: *mut c_void) {}
+extern "C-unwind" fn s_vdbsrc_reset_chunk_iterator(_vdb_data_handle: *mut c_void) {}
 
 /// Number of sequences for statistics: not known
-unsafe extern "C-unwind" fn s_vdbsrc_get_num_seqs_stats(_vdb_data_handle: *mut c_void, _dummy: *mut c_void) -> i32 {
+extern "C-unwind" fn s_vdbsrc_get_num_seqs_stats(_vdb_data_handle: *mut c_void, _dummy: *mut c_void) -> i32 {
     0
 }
 
 /// Total length for statistics: not known
-unsafe extern "C-unwind" fn s_vdbsrc_get_tot_len_stats(_vdb_data_handle: *mut c_void, _dummy: *mut c_void) -> i64 {
+extern "C-unwind" fn s_vdbsrc_get_tot_len_stats(_vdb_data_handle: *mut c_void, _dummy: *mut c_void) -> i64 {
     0
 }
 

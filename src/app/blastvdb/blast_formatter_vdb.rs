@@ -168,7 +168,7 @@ impl CBlastFormatterVdbApp {
         if fmt_args.get_formatted_output_choice() == eSAM && p != eBlastTypeBlastn {
             NCBI_THROW!(CInputException, eInvalidInput, "SAM format is only applicable to blastn results");
         }
-        let query_is_protein = unsafe { blast_query_is_protein(p) } != 0;
+        let query_is_protein = blast_query_is_protein(p) != 0;
         let mut queries = self.x_extract_queries(query_is_protein)?;
         scope.add_scope(queries.get_scope(0), CObjectManager::kPriority_Default);
 

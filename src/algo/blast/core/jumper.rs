@@ -4991,7 +4991,7 @@ pub unsafe extern "C-unwind" fn filter_queries_for_mapping(
 
 /// Get alignment cutoff score for a given query length. Note that the function
 /// assumes that score for match is 1
-pub unsafe extern "C-unwind" fn get_cutoff_score(query_length: i32) -> i32 {
+pub extern "C-unwind" fn get_cutoff_score(query_length: i32) -> i32 {
     if query_length <= 20 {
         return query_length;
     } else if query_length <= 34 {

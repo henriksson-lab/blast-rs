@@ -182,7 +182,7 @@ static kFlags: [(&core::ffi::CStr, TSERV_Algo, TSERV_Site); 4] =
     [(c"RegularInter", eSERV_Regular, fSERV_Interzone), (c"BlastInter", eSERV_Blast, fSERV_Interzone), (c"Regular", eSERV_Regular, 0), (c"Blast", eSERV_Blast, 0)];
 
 /// Return verbal representation of the server type
-pub unsafe fn serv_type_str(type_: ESERV_Type) -> *const c_char {
+pub fn serv_type_str(type_: ESERV_Type) -> *const c_char {
     match s_get_attr_by_type(type_) {
         Some(attr) => attr.tag.as_ptr(),
         None => c"".as_ptr(),
@@ -814,7 +814,7 @@ unsafe fn s_standalone_read(_str: *mut *const c_char, add: usize) -> *mut SSERV_
     serv_create_standalone_info_ex(0, 0, add)
 }
 
-unsafe fn s_standalone_size_of(_u: *const USERV_Info) -> usize {
+fn s_standalone_size_of(_u: *const USERV_Info) -> usize {
     size_of::<SSERV_StandaloneInfo>()
 }
 
@@ -938,7 +938,7 @@ unsafe fn s_firewall_read(str: *mut *const c_char, add: usize) -> *mut SSERV_Inf
     serv_create_firewall_info_ex(0, 0, type_, add)
 }
 
-unsafe fn s_firewall_size_of(_u: *const USERV_Info) -> usize {
+fn s_firewall_size_of(_u: *const USERV_Info) -> usize {
     size_of::<SSERV_FirewallInfo>()
 }
 
@@ -966,7 +966,7 @@ unsafe fn s_dns_read(_str: *mut *const c_char, add: usize) -> *mut SSERV_Info {
     serv_create_dns_info_ex(0, add)
 }
 
-unsafe fn s_dns_size_of(_u: *const USERV_Info) -> usize {
+fn s_dns_size_of(_u: *const USERV_Info) -> usize {
     size_of::<SSERV_DnsInfo>()
 }
 

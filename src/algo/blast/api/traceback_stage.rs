@@ -84,7 +84,7 @@ impl CBlastTracebackSearch {
         // This is an opportunity to get rid of the lookup table here: PHI-BLAST needs the number of
         // occurrences of the pattern
         let mut m_DBscanInfo = None;
-        if unsafe { blast_program_is_phi_blast(opts.get_program_type()) } != 0 {
+        if blast_program_is_phi_blast(opts.get_program_type()) != 0 {
             let diag = internal_data.borrow().m_Diagnostics.as_ref().map_or(null_mut(), |d| d.get_pointer());
             if !diag.is_null() {
                 let ungapped_stat = unsafe { (*diag).ungapped_stat };
@@ -136,13 +136,13 @@ impl CBlastTracebackSearch {
         *messages = query_data.get_messages();
 
         // 2. Take care of any rps information
-        if unsafe { blast_program_is_rps_blast(opts.get_program_type()) } != 0 {
+        if blast_program_is_rps_blast(opts.get_program_type()) != 0 {
             internal_data.m_RpsData = Some(CSetupFactory::create_rps_structures(dbname, opts)?);
         }
 
         // 3. Create the options memento
         let opts_memento = opts.create_snapshot();
-        let kIsPhiBlast = unsafe { blast_program_is_phi_blast(opts_memento.m_ProgramType) } != 0;
+        let kIsPhiBlast = blast_program_is_phi_blast(opts_memento.m_ProgramType) != 0;
 
         // 4. Create the BlastScoreBlk. Note: we don't need masked query regions, as these are generally
         // created in the preliminary stage of the BLAST search

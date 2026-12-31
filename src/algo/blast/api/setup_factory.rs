@@ -224,7 +224,7 @@ impl CSetupFactory {
     pub fn create_score_block(opts_memento: &CBlastOptionsMemento, query_data: &dyn ILocalQueryData, lookup_segments: *mut *mut BlastSeqLoc, search_messages: &mut TSearchMessages, masked_query_regions: Option<&mut TSeqLocInfoVector>, rps_info: Option<&CBlastRPSInfo>) -> Result<*mut BlastScoreBlk, CException> {
         let mut rps_scale_factor = 1.0;
         if let Some(rps_info) = rps_info {
-            debug_assert!(unsafe { blast_program_is_rps_blast(opts_memento.m_ProgramType) } != 0);
+            debug_assert!(blast_program_is_rps_blast(opts_memento.m_ProgramType) != 0);
             rps_scale_factor = rps_info.get_scaling_factor();
         }
 

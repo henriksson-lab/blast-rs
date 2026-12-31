@@ -37,7 +37,7 @@ struct CQueryFactoryInfo {
 }
 
 impl CQueryFactoryInfo {
-    unsafe fn x_new(program: EBlastProgramType) -> Self {
+    fn x_new(program: EBlastProgramType) -> Self {
         CQueryFactoryInfo { m_IsProt: blast_subject_is_protein(program) != 0, m_SeqBlkVector: vec![], m_MaxLength: 0, m_MinLength: 1, m_AvgLength: AtomicU32::new(0), m_NumSeqs: 0 }
     }
 
@@ -111,22 +111,22 @@ unsafe extern "C-unwind" fn s_query_factory_get_num_seqs(multiseq_handle: *mut c
 }
 
 /// Returns 0 as this implementation does not use alternative statistics.
-unsafe extern "C-unwind" fn s_query_factory_get_num_seqs_stats(_: *mut c_void, _: *mut c_void) -> i32 {
+extern "C-unwind" fn s_query_factory_get_num_seqs_stats(_: *mut c_void, _: *mut c_void) -> i32 {
     0
 }
 
 /// Returns 0 as the total length, indicating that this is NOT a database!
-unsafe extern "C-unwind" fn s_query_factory_get_tot_len(_: *mut c_void, _: *mut c_void) -> i64 {
+extern "C-unwind" fn s_query_factory_get_tot_len(_: *mut c_void, _: *mut c_void) -> i64 {
     0
 }
 
 /// Returns 0 as the total statistical length, as this implementation does not use alternative statistics.
-unsafe extern "C-unwind" fn s_query_factory_get_tot_len_stats(_: *mut c_void, _: *mut c_void) -> i64 {
+extern "C-unwind" fn s_query_factory_get_tot_len_stats(_: *mut c_void, _: *mut c_void) -> i64 {
     0
 }
 
 /// Always returns an empty string.
-unsafe extern "C-unwind" fn s_query_factory_get_name(_: *mut c_void, _: *mut c_void) -> *const c_char {
+extern "C-unwind" fn s_query_factory_get_name(_: *mut c_void, _: *mut c_void) -> *const c_char {
     c"".as_ptr()
 }
 

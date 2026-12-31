@@ -172,7 +172,7 @@ mod provider {
         }
     }
 
-    unsafe fn s_tls_init(pull: FSSLPull, push: FSSLPush) -> EIO_Status {
+    fn s_tls_init(pull: FSSLPull, push: FSSLPush) -> EIO_Status {
         let mut roots = RootCertStore::empty();
         let certs = rustls_native_certs::load_native_certs();
         roots.add_parsable_certificates(certs.certs);

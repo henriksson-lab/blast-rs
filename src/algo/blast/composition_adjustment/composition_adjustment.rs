@@ -864,7 +864,7 @@ pub unsafe extern "C-unwind" fn s_set_xuo_scores(
 }
 
 /// Return the nearest integer to x.
-pub unsafe extern "C-unwind" fn nint(mut x: f64) -> c_long {
+pub extern "C-unwind" fn nint(mut x: f64) -> c_long {
     x += if x >= 0.0 { 0.5 } else { -0.5 };
     x as c_long
 }

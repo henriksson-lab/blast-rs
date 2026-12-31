@@ -10,7 +10,7 @@ use crate::algo::blast::core::ncbi_std::MAX;
 /// @param x x
 /// @param n n
 /// @return x to the n-th power
-pub unsafe extern "C-unwind" fn iexp(x: i32, mut n: i32) -> i32 {
+pub extern "C-unwind" fn iexp(x: i32, mut n: i32) -> i32 {
     let mut r: i32;
     let mut y: i32;
 
@@ -39,7 +39,7 @@ pub unsafe extern "C-unwind" fn iexp(x: i32, mut n: i32) -> i32 {
 ///
 /// @param x x
 /// @return lg(x)
-pub unsafe extern "C-unwind" fn ilog2(mut x: i64) -> i32 {
+pub extern "C-unwind" fn ilog2(mut x: i64) -> i32 {
     let mut lg: i32 = 0;
 
     if x == 0 {

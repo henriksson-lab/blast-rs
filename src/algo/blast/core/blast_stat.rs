@@ -2376,7 +2376,7 @@ pub unsafe extern "C-unwind" fn blast_res_freq_string(
 /// @param lo the lowest permitted value [in]
 /// @param hi the highest permitted value [in]
 /// @return zero on success, 1 otherwise
-pub unsafe extern "C-unwind" fn blast_score_chk(lo: i32, hi: i32) -> i16 {
+pub extern "C-unwind" fn blast_score_chk(lo: i32, hi: i32) -> i16 {
     if lo >= 0 || hi <= 0 || lo < BLAST_SCORE_MIN || hi > BLAST_SCORE_MAX {
         return 1;
     }
@@ -4712,7 +4712,7 @@ pub unsafe extern "C-unwind" fn blast_karlin_blk_nucl_gapped_calc(
 /// @param reward Match reward score [in]
 /// @param penalty Mismatch penalty score [in]
 /// @return The value of the beta parameter.
-pub unsafe extern "C-unwind" fn s_get_ungapped_beta(reward: i32, penalty: i32) -> f64 {
+pub extern "C-unwind" fn s_get_ungapped_beta(reward: i32, penalty: i32) -> f64 {
     let mut beta: f64 = 0.0;
     if reward == 1 && penalty == -1 || reward == 2 && penalty == -3 {
         beta = -2.0;
@@ -4851,7 +4851,7 @@ pub unsafe extern "C-unwind" fn blast_karlin_eto_s_simple(
 ///
 /// The "decayrate" parameter of this routine is a value in the
 /// interval (0,1). Typical values of decayrate are .1 and .5.
-pub unsafe extern "C-unwind" fn blast_gap_decay_divisor(decayrate: f64, nsegs: u32) -> f64 {
+pub extern "C-unwind" fn blast_gap_decay_divisor(decayrate: f64, nsegs: u32) -> f64 {
     (1.0 - decayrate) * blast_powi(decayrate, (nsegs - 1) as i32)
 }
 

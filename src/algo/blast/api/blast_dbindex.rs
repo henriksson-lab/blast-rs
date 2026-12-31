@@ -737,7 +737,7 @@ pub fn get_db_index_run_search_fn() -> DbIndexRunSearchFnType {
     s_Callbacks.read().unwrap_or_else(|e| e.into_inner()).RunSearchFn
 }
 
-unsafe extern "C-unwind" fn s_mb_idx_end_search_indication(last_vol_id: i32) {
+extern "C-unwind" fn s_mb_idx_end_search_indication(last_vol_id: i32) {
     if let Some(idb) = s_instance() {
         idb.end_search_indication(last_vol_id);
     }

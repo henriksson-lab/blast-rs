@@ -28,7 +28,7 @@ pub fn split_query_get_overlap_chunk_size(program: EBlastProgramType) -> Result<
     if !NStr::is_blank(&overlap_sz_str) {
         return Ok(NStr::string_to_int(&overlap_sz_str, 0, 10)? as usize);
     }
-    Ok(if unsafe { blast_query_is_translated(program) } != 0 { 297 } else { 100 })
+    Ok(if blast_query_is_translated(program) != 0 { 297 } else { 100 })
 }
 
 /// Determines whether query needs to be split into chunks. It is a function of the program and the
@@ -39,7 +39,7 @@ pub fn split_query_should_split(program: EBlastProgramType, _chunk_size: usize, 
         return false;
     }
     // do not split RPS-BLAST, PHI-BLAST, or blastx with several queries
-    unsafe { !(blast_subject_is_pssm(program) != 0 || (program == eBlastTypeBlastx && num_queries > 1) || blast_program_is_phi_blast(program) != 0) }
+    !(blast_subject_is_pssm(program) != 0 || (program == eBlastTypeBlastx && num_queries > 1) || blast_program_is_phi_blast(program) != 0)
 }
 
 /// Calculate the number of chunks that a query will be split into; adjusts `chunk_size`
@@ -50,7 +50,7 @@ pub fn split_query_calculate_num_chunks(program: EBlastProgramType, chunk_size: 
 
     let overlap_size = split_query_get_overlap_chunk_size(program)?;
     let mut num_chunks = 0u32;
-    let translated = unsafe { blast_query_is_translated(program) } != 0;
+    let translated = blast_query_is_translated(program) != 0;
 
     // For translated queries the chunk size should be divisible by CODON_LENGTH
     if translated {
@@ -251,7 +251,7 @@ impl CQueryDataPerChunk {
 
     /// Convert a context in a chunk to a query index (within the chunk)
     fn x_context_in_chunk_to_query_index(&self, context_in_chunk: i32) -> usize {
-        let retval = unsafe { blast_get_query_index_from_context(context_in_chunk, self.m_Program) };
+        let retval = blast_get_query_index_from_context(context_in_chunk, self.m_Program);
         debug_assert!(retval != -1);
         retval as usize
     }

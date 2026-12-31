@@ -1455,14 +1455,14 @@ fn s_create_blast_mask(packed_int: &CPacked_seqint, program: EBlastProgramType) 
     }
 
     // The frame can only be notset for protein queries or plus1 for nucleotide queries
-    let nucleotide = unsafe { blast_query_is_nucleotide(program) != 0 || blast_query_is_translated(program) != 0 };
+    let nucleotide = blast_query_is_nucleotide(program) != 0 || blast_query_is_translated(program) != 0;
     let frame = if nucleotide { eBlast4_frame_type_plus1 } else { eBlast4_frame_type_notset };
     CBlast4_mask { locations: vec![seqloc], frame, ..Default::default() }
 }
 
 /// `CRemoteBlast::ConvertToRemoteMasks`. The original's warnings are never set.
 pub fn convert_to_remote_masks(masking_locations: &TSeqLocInfoVector, program: EBlastProgramType) -> Result<Vec<CBlast4_mask>, CException> {
-    let translated = unsafe { blast_query_is_translated(program) != 0 };
+    let translated = blast_query_is_translated(program) != 0;
     let mut retval = Vec::new();
     for query_masks in masking_locations {
         let Some(first) = query_masks.first() else {
@@ -1528,7 +1528,7 @@ pub fn network_program2_blast_program_type(program: &[u8], service: &[u8]) -> EB
 }
 
 pub fn frame_number2_network_frame(frame: i32, program: EBlastProgramType) -> EBlast4_frame_type {
-    unsafe {
+    {
         if blast_query_is_translated(program) != 0 {
             return match frame {
                 1 => eBlast4_frame_type_plus1,
@@ -1547,7 +1547,7 @@ pub fn frame_number2_network_frame(frame: i32, program: EBlastProgramType) -> EB
 
 /// The frame of a mask in the BLAST4 protocol as that of `CSeqLocInfo`
 pub fn network_frame2_frame_number(frame: EBlast4_frame_type, program: EBlastProgramType) -> i32 {
-    if unsafe { blast_query_is_translated(program) } != 0 {
+    if blast_query_is_translated(program) != 0 {
         return match frame {
             eBlast4_frame_type_plus1 => 1,
             eBlast4_frame_type_plus2 => 2,

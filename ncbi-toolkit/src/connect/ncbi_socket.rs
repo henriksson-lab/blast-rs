@@ -1493,7 +1493,7 @@ unsafe fn x_ssl_host(init: &SSOCK_Init) -> Option<string> {
     init.host.filter(|host| !host.is_empty() && !sock_isip(host.as_ptr())).map(|host| host.to_bytes().to_vec())
 }
 
-unsafe fn x_new_sock(x_id: u32, flags: TSOCK_Flags) -> Box<SOCK_struct> {
+fn x_new_sock(x_id: u32, flags: TSOCK_Flags) -> Box<SOCK_struct> {
     Box::new(SOCK_struct {
         sock: SOCK_INVALID,
         id: x_id,

@@ -872,7 +872,7 @@ pub unsafe extern "C" fn s_subject_compare_windows(vp1: *const c_void, vp2: *con
     result
 }
 
-pub unsafe extern "C-unwind" fn s_get_translated_length(length: i32, frame: i32, is_pos_based: i32) -> i32 {
+pub extern "C-unwind" fn s_get_translated_length(length: i32, frame: i32, is_pos_based: i32) -> i32 {
     if is_pos_based != 0 {
         let f: i32 = if frame < 0 { ABS(frame) + 2 } else { frame - 1 };
         let nucl_length: i32 = (length - 5) / 2 + 2;

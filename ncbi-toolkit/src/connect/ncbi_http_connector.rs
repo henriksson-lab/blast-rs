@@ -1601,7 +1601,7 @@ unsafe fn handle<'a>(connector: CONNECTOR) -> &'a mut SHttpConnector {
     &mut *(*connector).handle.cast()
 }
 
-unsafe fn s_vt_get_type(_connector: CONNECTOR) -> *const c_char {
+fn s_vt_get_type(_connector: CONNECTOR) -> *const c_char {
     c"HTTP".as_ptr()
 }
 

@@ -296,7 +296,7 @@ pub unsafe extern "C-unwind" fn s_pack_long_pattern(
 
 /// Return the number of 1 bits in the base 2 representation of a number a.
 /// @param a Value to count bits in [in]
-pub unsafe extern "C-unwind" fn s_num_of_one(mut a: i32) -> i32 {
+pub extern "C-unwind" fn s_num_of_one(mut a: i32) -> i32 {
     let mut return_value: i32;
     return_value = 0;
     while a > 0 {

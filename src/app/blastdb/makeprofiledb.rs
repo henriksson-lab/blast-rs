@@ -812,7 +812,7 @@ impl CMakeProfileDBApp {
                 let mut j = 0;
                 while j < alphabet_size {
                     let Some(fr) = itr_fr.next() else { break };
-                    row[j] = unsafe { blast_nint(*fr * FREQ_RATIO_SCALE as f64) } as i32;
+                    row[j] = (blast_nint(*fr * FREQ_RATIO_SCALE as f64)) as i32;
                     j += 1;
                 }
                 row[j..].fill(0);
@@ -826,7 +826,7 @@ impl CMakeProfileDBApp {
             for i in 0..seq_size as usize {
                 for (j, r) in row.iter_mut().enumerate() {
                     let value = matrix.get_data().get(i * matrix.get_cols() + j).copied().unwrap_or(0.0);
-                    *r = unsafe { blast_nint(value * FREQ_RATIO_SCALE as f64) } as i32;
+                    *r = (blast_nint(value * FREQ_RATIO_SCALE as f64)) as i32;
                 }
                 rps_db_info.freq_file.write(&s_row_bytes(&row));
             }

@@ -242,7 +242,7 @@ pub struct BlastMBLookupTable {
 ///              added to the accumulator are in the low-order bits
 /// @return The 22-bit lookup table index
 #[inline]
-pub unsafe extern "C-unwind" fn discontig_index_11_16_coding(accum: u64) -> i32 {
+pub extern "C-unwind" fn discontig_index_11_16_coding(accum: u64) -> i32 {
     let lo: u32 = accum as u32;
     (lo & 0x00000003
         | (lo & 0x000000f0) >> 2
@@ -259,7 +259,7 @@ pub unsafe extern "C-unwind" fn discontig_index_11_16_coding(accum: u64) -> i32 
 ///              added to the accumulator are in the low-order bits
 /// @return The 22-bit lookup table index
 #[inline]
-pub unsafe extern "C-unwind" fn discontig_index_11_16_optimal(accum: u64) -> i32 {
+pub extern "C-unwind" fn discontig_index_11_16_optimal(accum: u64) -> i32 {
     let lo: u32 = accum as u32;
     (lo & 0x0000003f
         | (lo & 0x00000f00) >> 2
@@ -275,7 +275,7 @@ pub unsafe extern "C-unwind" fn discontig_index_11_16_optimal(accum: u64) -> i32
 ///              added to the accumulator are in the low-order bits
 /// @return The 22-bit lookup table index
 #[inline]
-pub unsafe extern "C-unwind" fn discontig_index_11_18_coding(accum: u64) -> i32 {
+pub extern "C-unwind" fn discontig_index_11_18_coding(accum: u64) -> i32 {
     let lo: u32 = accum as u32;
     let hi: u32 = (accum >> 32) as u32;
     (lo & 0x00000003
@@ -294,7 +294,7 @@ pub unsafe extern "C-unwind" fn discontig_index_11_18_coding(accum: u64) -> i32 
 ///              added to the accumulator are in the low-order bits
 /// @return The 22-bit lookup table index
 #[inline]
-pub unsafe extern "C-unwind" fn discontig_index_11_18_optimal(accum: u64) -> i32 {
+pub extern "C-unwind" fn discontig_index_11_18_optimal(accum: u64) -> i32 {
     let lo: u32 = accum as u32;
     let hi: u32 = (accum >> 32) as u32;
     (lo & 0x0000003f
@@ -313,7 +313,7 @@ pub unsafe extern "C-unwind" fn discontig_index_11_18_optimal(accum: u64) -> i32
 ///              added to the accumulator are in the low-order bits
 /// @return The 22-bit lookup table index
 #[inline]
-pub unsafe extern "C-unwind" fn discontig_index_11_21_coding(accum: u64) -> i32 {
+pub extern "C-unwind" fn discontig_index_11_21_coding(accum: u64) -> i32 {
     let lo: u32 = accum as u32;
     let hi: u32 = (accum >> 32) as u32;
     (lo & 0x00000003
@@ -333,7 +333,7 @@ pub unsafe extern "C-unwind" fn discontig_index_11_21_coding(accum: u64) -> i32 
 ///              added to the accumulator are in the low-order bits
 /// @return The 24-bit lookup table index
 #[inline]
-pub unsafe extern "C-unwind" fn discontig_index_11_21_optimal(accum: u64) -> i32 {
+pub extern "C-unwind" fn discontig_index_11_21_optimal(accum: u64) -> i32 {
     let lo: u32 = accum as u32;
     let hi: u32 = (accum >> 32) as u32;
     (lo & 0x0000003f
@@ -352,7 +352,7 @@ pub unsafe extern "C-unwind" fn discontig_index_11_21_optimal(accum: u64) -> i32
 ///              added to the accumulator are in the low-order bits
 /// @return The 24-bit lookup table index
 #[inline]
-pub unsafe extern "C-unwind" fn discontig_index_12_16_coding(accum: u64) -> i32 {
+pub extern "C-unwind" fn discontig_index_12_16_coding(accum: u64) -> i32 {
     let lo: u32 = accum as u32;
     (lo & 0x00000003
         | (lo & 0x000000f0) >> 2
@@ -368,7 +368,7 @@ pub unsafe extern "C-unwind" fn discontig_index_12_16_coding(accum: u64) -> i32 
 ///              added to the accumulator are in the low-order bits
 /// @return The 24-bit lookup table index
 #[inline]
-pub unsafe extern "C-unwind" fn discontig_index_12_16_optimal(accum: u64) -> i32 {
+pub extern "C-unwind" fn discontig_index_12_16_optimal(accum: u64) -> i32 {
     let lo: u32 = accum as u32;
     (lo & 0x0000003f
         | (lo & 0x00000f00) >> 2
@@ -384,7 +384,7 @@ pub unsafe extern "C-unwind" fn discontig_index_12_16_optimal(accum: u64) -> i32
 ///              added to the accumulator are in the low-order bits
 /// @return The 24-bit lookup table index
 #[inline]
-pub unsafe extern "C-unwind" fn discontig_index_12_18_coding(accum: u64) -> i32 {
+pub extern "C-unwind" fn discontig_index_12_18_coding(accum: u64) -> i32 {
     let lo: u32 = accum as u32;
     let hi: u32 = (accum >> 32) as u32;
     (lo & 0x00000003
@@ -403,7 +403,7 @@ pub unsafe extern "C-unwind" fn discontig_index_12_18_coding(accum: u64) -> i32 
 ///              added to the accumulator are in the low-order bits
 /// @return The 24-bit lookup table index
 #[inline]
-pub unsafe extern "C-unwind" fn discontig_index_12_18_optimal(accum: u64) -> i32 {
+pub extern "C-unwind" fn discontig_index_12_18_optimal(accum: u64) -> i32 {
     let lo: u32 = accum as u32;
     let hi: u32 = (accum >> 32) as u32;
     (lo & 0x0000003f
@@ -422,7 +422,7 @@ pub unsafe extern "C-unwind" fn discontig_index_12_18_optimal(accum: u64) -> i32
 ///              added to the accumulator are in the low-order bits
 /// @return The 24-bit lookup table index
 #[inline]
-pub unsafe extern "C-unwind" fn discontig_index_12_21_coding(accum: u64) -> i32 {
+pub extern "C-unwind" fn discontig_index_12_21_coding(accum: u64) -> i32 {
     let lo: u32 = accum as u32;
     let hi: u32 = (accum >> 32) as u32;
     (lo & 0x00000003
@@ -442,7 +442,7 @@ pub unsafe extern "C-unwind" fn discontig_index_12_21_coding(accum: u64) -> i32 
 ///              added to the accumulator are in the low-order bits
 /// @return The 24-bit lookup table index
 #[inline]
-pub unsafe extern "C-unwind" fn discontig_index_12_21_optimal(accum: u64) -> i32 {
+pub extern "C-unwind" fn discontig_index_12_21_optimal(accum: u64) -> i32 {
     let lo: u32 = accum as u32;
     let hi: u32 = (accum >> 32) as u32;
     (lo & 0x0000003f
@@ -463,7 +463,7 @@ pub unsafe extern "C-unwind" fn discontig_index_12_21_optimal(accum: u64) -> i32
 /// @param template_type What type of discontiguous word template to use [in]
 /// @return The lookup table index of the discontiguous word
 #[inline]
-pub unsafe extern "C-unwind" fn compute_discontiguous_index(accum: u64, template_type: EDiscTemplateType) -> i32 {
+pub extern "C-unwind" fn compute_discontiguous_index(accum: u64, template_type: EDiscTemplateType) -> i32 {
     let index: i32;
 
     match template_type {
@@ -1121,7 +1121,7 @@ pub unsafe extern "C-unwind" fn blast_na_lookup_table_destruct(
 
 /// Convert weight, template length and template type from input options into
 /// an MBTemplateType enum
-pub unsafe extern "C-unwind" fn s_get_disc_template_type(
+pub extern "C-unwind" fn s_get_disc_template_type(
     weight: i32,
     length: u8,
     type_: EDiscWordType,
@@ -2004,7 +2004,7 @@ pub unsafe extern "C-unwind" fn s_na_hash_lookup_fill_pv(
 /// from http://graphics.stanford.edu/~seander/bithacks.html)
 /// @param v Bit vector [in]
 /// @return Number of set bits
-pub unsafe extern "C-unwind" fn s_popcount(mut v: u32) -> u32 {
+pub extern "C-unwind" fn s_popcount(mut v: u32) -> u32 {
     if v == 0 {
         return 0; // early bailout for sparse vectors
     }

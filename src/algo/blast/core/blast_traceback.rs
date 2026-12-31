@@ -918,7 +918,7 @@ pub unsafe extern "C-unwind" fn s_phi_traceback_from_hsp_list(
 
 /// Get the subject sequence encoding type for the traceback,
 /// given a program number.
-pub unsafe extern "C-unwind" fn blast_traceback_get_encoding(program_number: EBlastProgramType) -> EBlastEncoding {
+pub extern "C-unwind" fn blast_traceback_get_encoding(program_number: EBlastProgramType) -> EBlastEncoding {
     if blast_subject_is_protein(program_number) != 0 {
         return eBlastEncodingProtein;
     } else if blast_subject_is_translated(program_number) != 0 {

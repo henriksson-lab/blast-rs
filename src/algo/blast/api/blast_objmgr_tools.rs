@@ -79,7 +79,7 @@ impl CBlastQuerySourceOM {
 
     /// Finds the genetic codes of the sequences that have none yet, if the program translates.
     fn x_auto_detect_genetic_codes(&self) -> Result<(), CException> {
-        if unsafe { blast_query_is_translated(self.m_Program) == 0 && blast_subject_is_translated(self.m_Program) == 0 } {
+        if blast_query_is_translated(self.m_Program) == 0 && blast_subject_is_translated(self.m_Program) == 0 {
             return Ok(());
         }
 
@@ -123,7 +123,7 @@ impl CBlastQuerySourceOM {
         }
         if let Some(opts) = &self.m_Options {
             let program = opts.get_program_type();
-            if unsafe { blast_query_is_nucleotide(program) != 0 && blast_query_is_translated(program) == 0 } {
+            if blast_query_is_nucleotide(program) != 0 && blast_query_is_translated(program) == 0 {
                 if opts.get_dust_filtering() {
                     let (level, window, linker) = (opts.get_dust_filtering_level() as u32, opts.get_dust_filtering_window() as u32, opts.get_dust_filtering_linker() as u32);
                     match &self.m_Queries {

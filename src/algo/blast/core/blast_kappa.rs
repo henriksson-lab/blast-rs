@@ -320,7 +320,7 @@ pub unsafe extern "C-unwind" fn s_hsp_list_from_distinct_alignments(
     0
 }
 
-pub unsafe extern "C-unwind" fn s_get_subject_length(
+pub extern "C-unwind" fn s_get_subject_length(
     total_subj_length: i32,
     program_number: EBlastProgramType,
 ) -> i32 {

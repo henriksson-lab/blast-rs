@@ -459,7 +459,7 @@ pub unsafe extern "C-unwind" fn s_find_fragment_start(chain: *mut HSPChain) -> i
 ///
 /// return hc->hsp->subject.end - 1;
 /// }
-pub unsafe extern "C-unwind" fn s_compute_gap_score(
+pub extern "C-unwind" fn s_compute_gap_score(
     length: i32,
     open_score: i32,
     extend_score: i32,

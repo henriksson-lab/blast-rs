@@ -245,7 +245,7 @@ impl CBlastFormatterApp {
         if fmt_args.get_formatted_output_choice() == eSAM && p != eBlastTypeBlastn {
             NCBI_THROW!(CInputException, eInvalidInput, "SAM format is only applicable to blastn results");
         }
-        let query_is_protein = unsafe { blast_query_is_protein(p) } != 0;
+        let query_is_protein = blast_query_is_protein(p) != 0;
         let mut queries = self.x_extract_queries(query_is_protein)?;
         let mut scope = queries.get_scope(0).clone();
 
@@ -273,7 +273,7 @@ impl CBlastFormatterApp {
             let subjects = s_convert_subjects2_tseq_loc_vector(rmt_blast)?;
             let subject_factory = Arc::new(CObjMgr_QueryFactory::new(&subjects)?);
             let subj_scope = deref(subjects.first())?.scope.clone();
-            db_args.set_subjects(subject_factory, subj_scope, unsafe { blast_subject_is_protein(p) } != 0);
+            db_args.set_subjects(subject_factory, subj_scope, blast_subject_is_protein(p) != 0);
         }
 
         let (db_adapter, isRemoteLoader) = s_initialize_subject(&db_args, &opts_handle, &scope)?;

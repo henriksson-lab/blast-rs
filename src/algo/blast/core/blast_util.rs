@@ -962,7 +962,7 @@ pub unsafe extern "C-unwind" fn get_reverse_nucl_sequence(
 /// @param context_number Context number
 /// @return Sequence frame: -1,1 for nucleotides, -3,-2,-1,1,2,3 for
 /// translations, 0 for proteins and INT1_MAX in case of unsupported program
-pub unsafe extern "C-unwind" fn blast_context_to_frame(
+pub extern "C-unwind" fn blast_context_to_frame(
     prog_number: EBlastProgramType,
     mut context_number: u32,
 ) -> i8 {
@@ -1106,7 +1106,7 @@ pub unsafe extern "C-unwind" fn blast_pack_dna(
 /// [in]
 ///
 /// @return The requested length, or 0 if the nucleotide length is 0
-pub unsafe extern "C-unwind" fn blast_get_translated_protein_length(
+pub extern "C-unwind" fn blast_get_translated_protein_length(
     nucleotide_length: usize,
     context: u32,
 ) -> usize {
@@ -1511,7 +1511,7 @@ pub unsafe extern "C-unwind" fn blast_get_partial_translation(
 /// @return context number: 0 or 1 for nucleotide query/subjects,
 /// a value between 0 and 5 (inclusive) for translated query/subjects, and 0 for
 /// protein query/subjects.
-pub unsafe extern "C-unwind" fn blast_frame_to_context(frame: i16, program: EBlastProgramType) -> i32 {
+pub extern "C-unwind" fn blast_frame_to_context(frame: i16, program: EBlastProgramType) -> i32 {
     if blast_query_is_translated(program) != 0 || blast_subject_is_translated(program) != 0 {
         debug_assert!(frame >= -3 && frame <= 3 && frame != 0);
         if frame > 0 {
@@ -1711,7 +1711,7 @@ pub unsafe extern "C-unwind" fn blast_str_to_upper(string: *const c_char) -> *mu
 /// Get the number of contexts for a given program. This corresponds to the
 /// number of translation frames or strands whenever applicable.
 /// @return 0 on unsupported program, non-zero otherwise
-pub unsafe extern "C-unwind" fn blast_get_number_of_contexts(p: EBlastProgramType) -> u32 {
+pub extern "C-unwind" fn blast_get_number_of_contexts(p: EBlastProgramType) -> u32 {
     if blast_query_is_translated(p) != 0 {
         return NUM_FRAMES as u32;
     } else if blast_query_is_nucleotide(p) != 0 {

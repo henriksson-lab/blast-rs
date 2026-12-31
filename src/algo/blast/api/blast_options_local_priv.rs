@@ -765,10 +765,10 @@ impl CBlastOptionsLocal {
         if ungapped && smith_waterman {
             NCBI_THROW!(CBlastException, eInvalidOptions, "Smith-Waterman alignments are not supported with an ungapped search");
         }
-        if ungapped && unsafe { blast_program_is_rps_blast(program) } != 0 {
+        if ungapped && blast_program_is_rps_blast(program) != 0 {
             NCBI_THROW!(CBlastException, eInvalidOptions, "Ungapped searches are not supported with a database of profiles");
         }
-        if ungapped && unsafe { blast_query_is_pssm(program) } != 0 {
+        if ungapped && blast_query_is_pssm(program) != 0 {
             NCBI_THROW!(CBlastException, eInvalidOptions, "Ungapped searches are not supported with a PSSM");
         }
         if smith_waterman && program == eBlastTypePsiTblastn {

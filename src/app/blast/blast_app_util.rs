@@ -141,7 +141,7 @@ pub fn initialize_subject(db_args: &CBlastDatabaseArgs, opts_hndl: &Arc<CBlastOp
 
     // Initialize the scope...
     let scope = if is_remote_search {
-        let is_protein = unsafe { blast_subject_is_protein(opts_hndl.get_options().get_program_type()) } != 0;
+        let is_protein = blast_subject_is_protein(opts_hndl.get_options().get_program_type()) != 0;
         let config = match &search_db {
             None => SDataLoaderConfig::new(is_protein, SDataLoaderConfig::eDefault),
             Some(search_db) => SDataLoaderConfig::from_db_name(search_db.get_database_name(), is_protein, SDataLoaderConfig::eDefault),
@@ -262,7 +262,7 @@ fn s_import_queries(queries: &CBlast4_queries, opts_hndl: &CBlastOptionsHandle, 
         CBlast4_queries::e_Seq_loc_list(seqlocs) => {
             let mut out = CFastaOstream::new(tmpfile.as_output_file(eIfExists_Throw)?);
             let prog = opts_hndl.get_options().get_program_type();
-            let mut dlconfig = SDataLoaderConfig::new(unsafe { blast_query_is_protein(prog) } != 0, SDataLoaderConfig::eDefault);
+            let mut dlconfig = SDataLoaderConfig::new(blast_query_is_protein(prog) != 0, SDataLoaderConfig::eDefault);
             dlconfig.optimize_for_whole_large_sequence_retrieval(true);
             let mut scope_src = CBlastScopeSource::new(&dlconfig)?;
             let scope = scope_src.new_scope()?;
@@ -360,7 +360,7 @@ fn s_import_search_strategy(r#in: &mut CNcbiIstream, cmdline_args: &mut dyn IBla
     if override_subject {
         err_post(eDiag_Warning, b"Overriding database/subject in saved strategy");
     } else {
-        let subject_is_protein = unsafe { blast_subject_is_protein(prog) } != 0;
+        let subject_is_protein = blast_subject_is_protein(prog) != 0;
         let db_args = match strategy.get_subject() {
             CBlast4_subject::e_Database(db) => s_import_database(db, strategy.get_options_builder()?, subject_is_protein, is_remote_search)?,
             CBlast4_subject::e_Sequences(sequences) => s_import_subjects(sequences, subject_is_protein)?,
@@ -606,7 +606,7 @@ pub fn log_blast_options(report: &mut CBlastUsageReport, opt: &CBlastOptions) {
     report.add_param(EUsageParams::eProgram, &blast_program_name_from_type(prog_type));
     report.add_param(EUsageParams::eEvalueThreshold, &opt.get_evalue_threshold());
     report.add_param(EUsageParams::eHitListSize, &opt.get_hitlist_size());
-    if unsafe { blast_program_is_nucleotide(prog_type) } == 0 {
+    if blast_program_is_nucleotide(prog_type) == 0 {
         report.add_param(EUsageParams::eCompBasedStats, &(opt.get_composition_based_stats() as i32));
     }
 }
@@ -657,7 +657,7 @@ pub fn check_mt_by_queries_query_size(prog: EProgram, batch_size: i32) {
         &STR!(
             "This set of queries is too small to fully benefit from the -mt_mode=1 option. The total number of letters should be at least ",
             batch_size.to_string(),
-            if unsafe { blast_query_is_protein(p) } != 0 { " residues" } else { " bases" },
+            if blast_query_is_protein(p) != 0 { " residues" } else { " bases" },
             " per thread, and there should be at least one query of this length per thread."
         ),
     );

@@ -21,7 +21,7 @@ struct CObjMgrFree_LocalQueryData {
 
 impl CObjMgrFree_LocalQueryData {
     fn new(bioseq_set: &CBioseq_set, options: &Arc<CBlastOptions>) -> Result<Self, CException> {
-        let is_prot = unsafe { blast_query_is_protein(options.get_program_type()) } != 0;
+        let is_prot = blast_query_is_protein(options.get_program_type()) != 0;
         let source = CBlastQuerySourceBioseqSet::from_set(bioseq_set, is_prot)?;
         Ok(CObjMgrFree_LocalQueryData { base: SLocalQueryData::default(), m_Options: options.clone(), m_QuerySource: source })
     }

@@ -78,7 +78,7 @@ raw = 0
 bad, ok, seen, files = [], set(), {}, collections.defaultdict(list)
 for f in sorted({f"{ROOT}/{r['rust_file']}" for r in rows.values()} | set(glob.glob(f'{ROOT}/src/algo/blast/co*/*.rs'))):
     s = strip(expand(open(f, encoding='utf-8').read().replace('extern "C-unwind"', 'extern "C"')))     # C code that can be unwound
-    raw += len(re.findall(r'(?m)^pub unsafe extern "C" fn ', s)) if not f.endswith('/c_compat.rs') else 0
+    raw += len(re.findall(r'(?m)^pub (?:unsafe )?extern "C" fn ', s)) if not f.endswith('/c_compat.rs') else 0
     rf = os.path.relpath(f, ROOT)
     for k in re.finditer(r'\bfn (\w+)\s*(?:<[^(]*>)?\s*\(', s):
         n = k.group(1)
@@ -87,7 +87,7 @@ for f in sorted({f"{ROOT}/{r['rust_file']}" for r in rows.values()} | set(glob.g
             seen[r['c_name'] + '@' + rf] = (s, k.start(), rf)
             files[rf].append(n)
         elif n in exc:
-            raw -= bool(re.search(r'(?m)^pub unsafe extern "C" $', s[:k.start()]))      # accepted by name, with a reason
+            raw -= bool(re.search(r'(?m)^pub (?:unsafe )?extern "C" $', s[:k.start()]))      # accepted by name, with a reason
         elif rf != 'src/c_compat.rs' and n not in exc and (tuple(rf.removeprefix('ncbi-toolkit/')[4:-3].split('/')), n) not in c_macros and s.rfind('impl ', 0, k.start()) <= s.rfind('\n}\n', 0, k.start()):
             bad.append((rf + ':' + n, 'has no C counterpart'))
 if raw != len(seen) and not bad:
@@ -148,7 +148,7 @@ for key, (s, p, rf) in seen.items():
     want = f'fn {n}({ps}){rt}'.replace('extern "C-unwind"', 'extern "C"')
     if re.sub(r'(?<=[(, ])_(?=\w)', '', sig) != re.sub(r'(?<=[(, ])_(?=\w)', '', want):        # _x: unused parameter
         why.append(('signature', f'{sig}  expected  {want}'))
-    if not re.search(r'pub unsafe extern "C" $', s[:p]):
+    if not re.search(r'pub (?:unsafe )?extern "C" $', s[:p]):
         why.append(('signature', 'not pub unsafe extern "C"'))
     b = body(s, p)
     for q in set(re.findall(r'\b(\w+)!', b)):          # code reached through this file's macros

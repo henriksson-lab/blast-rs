@@ -80,7 +80,7 @@ pub struct BlastQueryInfo {
 /// @param context Context saved in a BlastHSP structure [in]
 /// @param program Type of BLAST program [in]
 /// @return Query index in a set of queries or -1 on error
-pub unsafe extern "C-unwind" fn blast_get_query_index_from_context(context: i32, program: EBlastProgramType) -> i32 {
+pub extern "C-unwind" fn blast_get_query_index_from_context(context: i32, program: EBlastProgramType) -> i32 {
     if program == eBlastTypePsiTblastn || blast_query_is_protein(program) != 0 {
         return context;
     } else if blast_query_is_translated(program) != 0 {

@@ -52,7 +52,7 @@ pub fn split_query_get_chunk_size(program: EProgram) -> Result<usize, CException
     };
 
     let prog_type = e_program_to_e_blast_program_type(program);
-    if unsafe { blast_query_is_translated(prog_type) != 0 && blast_subject_is_pssm(prog_type) == 0 } && !retval.is_multiple_of(CODON_LENGTH as usize) {
+    if (blast_query_is_translated(prog_type) != 0 && blast_subject_is_pssm(prog_type) == 0) && !retval.is_multiple_of(CODON_LENGTH as usize) {
         NCBI_THROW!(CBlastException, eInvalidArgument, "Split query chunk size must be divisible by 3");
     }
     Ok(retval)

@@ -212,10 +212,10 @@ impl IBlastXML2ReportData for CCmdLineBlastXML2ReportData<'_> {
         }
     }
     fn get_query_genetic_code(&self) -> i32 {
-        if unsafe { blast_query_is_translated(self.m_Options.get_program_type()) } != 0 { self.m_Options.get_query_genetic_code() } else { 0 }
+        if blast_query_is_translated(self.m_Options.get_program_type()) != 0 { self.m_Options.get_query_genetic_code() } else { 0 }
     }
     fn get_db_genetic_code(&self) -> i32 {
-        if unsafe { blast_subject_is_translated(self.m_Options.get_program_type()) } != 0 { self.m_Options.get_db_genetic_code() } else { 0 }
+        if blast_subject_is_translated(self.m_Options.get_program_type()) != 0 { self.m_Options.get_db_genetic_code() } else { 0 }
     }
     fn get_messages(&self, num: usize) -> string {
         self.m_Errors[num].clone()
