@@ -27,7 +27,6 @@ use crate::algo::blast::api::version::{EPublication, blast_version_print};
 use crate::algo::blast::blastinput::blast_args::*;
 use crate::algo::blast::core::blast_def::eNoSubjMasking;
 use crate::algo::blast::core::blast_program::{blast_subject_is_nucleotide, eBlastTypePsiBlast};
-use crate::algo::blast::core::blast_seqsrc::{blast_seq_src_get_num_seqs, blast_seq_src_get_tot_len};
 use crate::algo::blast::igblast::igblast::{CIgBlastOptions, CIgBlastResults};
 use ncbi_toolkit::corelib::ncbi_param::get_env;
 use ncbi_toolkit::corelib::ncbiapp::CNcbiApplicationAPI;
@@ -432,11 +431,9 @@ impl CBlastFormat {
             let mut num_seqs = 0;
             let mut total_length = 0;
             if !r.m_IsRemoteSearch {
-                unsafe {
-                    let seqsrc = db_adapter.make_seq_src()?;
-                    num_seqs = blast_seq_src_get_num_seqs(seqsrc);
-                    total_length = blast_seq_src_get_tot_len(seqsrc) as i32;
-                }
+                let seqsrc = db_adapter.make_seq_src()?;
+                num_seqs = seqsrc.get_num_seqs();
+                total_length = seqsrc.get_tot_len() as i32;
             }
             r.m_DbInfo = CAlignFormatUtil::fill_scan_mode_blast_db_info(r.m_DbIsAA, num_seqs, total_length as i64, &r.m_SubjectTag);
         } else {

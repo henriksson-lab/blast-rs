@@ -1,15 +1,16 @@
 //! algo/blast/api/blast_memento_priv: snapshots of the options.
 use super::blast_options::CBlastOptions;
-use super::blast_options_local_priv::CBlastOptionsLocal;
 use crate::algo::blast::core::blast_options::*;
 use crate::algo::blast::core::blast_program::EBlastProgramType;
 use core::ptr::null_mut;
 use libc::{malloc, memcpy};
+use std::sync::Arc;
 
 /// Class to capture a snapshot of the CBlastOptions's state. It points to the structures
-/// of the options object, which has to live longer.
-#[derive(Clone, Copy)]
+/// of the options object, which it keeps.
+#[derive(Clone)]
 pub struct CBlastOptionsMemento {
+    _m_Options: Arc<CBlastOptions>,
     pub m_ProgramType: EBlastProgramType,
     pub m_QueryOpts: *mut QuerySetUpOptions,
     pub m_LutOpts: *mut LookupTableOptions,
@@ -26,8 +27,10 @@ unsafe impl Send for CBlastOptionsMemento {}
 unsafe impl Sync for CBlastOptionsMemento {}
 
 impl CBlastOptionsMemento {
-    pub(super) fn new(local_opts: &CBlastOptionsLocal) -> Self {
+    pub(super) fn new(options: &Arc<CBlastOptions>) -> Self {
+        let local_opts = &options.m_Local;
         CBlastOptionsMemento {
+            _m_Options: options.clone(),
             m_ProgramType: local_opts.get_program_type(),
             m_QueryOpts: local_opts.m_QueryOpts.get(),
             m_LutOpts: local_opts.m_LutOpts.get(),
@@ -40,6 +43,25 @@ impl CBlastOptionsMemento {
             m_EffLenOpts: local_opts.m_EffLenOpts.get(),
         }
     }
+}
+
+/// The structures, for reading
+macro_rules! STRUCTURES {
+    ($($f:ident: $member:ident, $t:ty;)*) => {
+        impl CBlastOptionsMemento {
+            $(pub fn $f(&self) -> &$t {
+                // Safety: the options object has the structure from its start to its end
+                unsafe { &*self.$member }
+            })*
+        }
+    };
+}
+STRUCTURES! {
+    lut_opts: m_LutOpts, LookupTableOptions;
+    init_word_opts: m_InitWordOpts, BlastInitialWordOptions;
+    extn_opts: m_ExtnOpts, BlastExtensionOptions;
+    hit_save_opts: m_HitSaveOpts, BlastHitSavingOptions;
+    scoring_opts: m_ScoringOpts, BlastScoringOptions;
 }
 
 /// Auxiliary class to save the effective search spaces while the options hold a copy,

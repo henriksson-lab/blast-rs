@@ -5,11 +5,10 @@
 //! ended; the original's threads only report it, and the search goes on.
 use ncbi_toolkit::corelib::ncbithr::CThread;
 use super::blast_dbindex::*;
-use super::blast_aux::CSBlastProgress;
+use super::blast_aux::{CBlastHSPResults, CBlastQueryInfo, CSBlastProgress};
 use super::blast_aux_priv::*;
 use super::blast_exception::CBlastException;
 use super::blast_memento_priv::{CBlastOptionsMemento, CEffectiveSearchSpacesMemento};
-use super::blast_mtlock::blast_cmt_lockinit;
 use super::blast_options::CBlastOptions;
 use super::blast_seqalign::blast_prelmin_search_hit_list_to_std_seg;
 use super::blast_types::*;
@@ -22,15 +21,13 @@ use super::split_query_aux_priv::*;
 use super::uniform_search::CSearchDatabase;
 use ncbi_toolkit::NCBI_THROW;
 use crate::algo::blast::core::blast_def::TInterruptFnPtr;
-use crate::algo::blast::core::blast_diagnostics::blast_diagnostics_free;
 use crate::algo::blast::core::blast_engine::blast_run_preliminary_search_with_interrupt;
 use crate::algo::blast::core::blast_hits::*;
 use crate::algo::blast::core::blast_hspstream::*;
 use crate::algo::blast::core::blast_message::*;
-use crate::algo::blast::core::blast_query_info::{blast_query_info_dup, blast_query_info_free};
-use crate::algo::blast::core::blast_seqsrc::*;
-use crate::algo::blast::core::blast_stat::{BlastScoreBlk, blast_score_blk_check, blast_score_blk_free};
-use crate::algo::blast::core::blast_util::{s_blast_progress_new, s_blast_progress_reset};
+use crate::algo::blast::core::blast_query_info::blast_query_info_dup;
+use crate::algo::blast::core::blast_stat::BlastScoreBlk;
+use crate::algo::blast::core::blast_util::s_blast_progress_reset;
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE};
 use ncbi_toolkit::corelib::ncbiexpt::{CException, catch_thrown};
 use ncbi_toolkit::corelib::ncbiobj::deref;
@@ -39,7 +36,7 @@ use ncbi_toolkit::objects::scoremat::CPssmWithParameters;
 use ncbi_toolkit::objects::seq::seqlocinfo::TSeqLocInfoVector;
 use ncbi_toolkit::objects::seqalign::CStd_seg;
 use ncbi_toolkit::objtools::blast::seqdb_reader::seqdbcommon::CSeqDBException;
-use core::ffi::{CStr, c_void};
+use core::ffi::c_void;
 use core::ptr::null_mut;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -53,6 +50,7 @@ fn x_prelim_search_runner(internal_data: &SInternalData, opts_memento: &CBlastOp
     let progress = deref(internal_data.m_ProgressMonitor.as_ref())?.get();
     debug_assert!(!internal_data.m_Queries.is_null());
     debug_assert!(!internal_data.m_QueryInfo.is_null());
+    // Safety: the caller has all these structures, and they are complete
     let retval = unsafe {
         s_blast_progress_reset(progress);
         blast_run_preliminary_search_with_interrupt(
@@ -82,31 +80,30 @@ fn x_prelim_search_runner(internal_data: &SInternalData, opts_memento: &CBlastOp
 /// progress information, and query information.
 struct CPrelimSearchThread {
     m_InternalData: SInternalData,
+    /// What `m_InternalData` points to
+    _m_QueryInfo: CBlastQueryInfo,
 }
 
-// The queries are only read
+// Safety: the queries are only read, and the sequence source is a copy
 unsafe impl Send for CPrelimSearchThread {}
 
 impl CPrelimSearchThread {
     fn new(internal_data: &SInternalData) -> Result<Self, CException> {
         let mut m_InternalData = internal_data.clone();
-        unsafe {
-            // The following fields need to be copied to ensure MT-safety
-            let seqsrc = blast_seq_src_copy(deref(m_InternalData.m_SeqSrc.as_ref())?.get_pointer());
-            m_InternalData.m_SeqSrc = Some(Arc::new(TBlastSeqSrc::new(seqsrc, Some(blast_seq_src_free))));
+        // The following fields need to be copied to ensure MT-safety
+        m_InternalData.m_SeqSrc = Some(Arc::new(deref(internal_data.m_SeqSrc.as_ref())?.copy()));
 
-            // The progress field must be copied to ensure MT-safety
-            let progress = deref(m_InternalData.m_ProgressMonitor.as_ref())?.get();
-            if !progress.is_null() {
-                let bp = s_blast_progress_new((*progress).user_data);
-                m_InternalData.m_ProgressMonitor = Some(Arc::new(CSBlastProgress::new(bp)));
-            }
-
-            // The BlastQueryInfo field needs to be copied to silence Thread Sanitizer warnings, and probably
-            // to ensure MT-safety too.
-            m_InternalData.m_QueryInfo = blast_query_info_dup(m_InternalData.m_QueryInfo);
+        // The progress field must be copied to ensure MT-safety
+        if let Some(progress) = deref(internal_data.m_ProgressMonitor.as_ref())?.renew() {
+            m_InternalData.m_ProgressMonitor = Some(Arc::new(progress));
         }
-        Ok(CPrelimSearchThread { m_InternalData })
+
+        // The BlastQueryInfo field needs to be copied to silence Thread Sanitizer warnings, and probably
+        // to ensure MT-safety too.
+        // Safety: it copies the structure
+        let query_info = CBlastQueryInfo::new(unsafe { blast_query_info_dup(internal_data.m_QueryInfo) });
+        m_InternalData.m_QueryInfo = query_info.get();
+        Ok(CPrelimSearchThread { m_InternalData, _m_QueryInfo: query_info })
     }
 
     fn main(self, opts_memento: &CBlastOptionsMemento) -> Result<i32, CException> {
@@ -115,12 +112,6 @@ impl CPrelimSearchThread {
             Err(e) if e.is_a("CSeqDBException") => Ok(BLASTERR_DB_MEMORY_MAP),
             result => result,
         }
-    }
-}
-
-impl Drop for CPrelimSearchThread {
-    fn drop(&mut self) {
-        unsafe { blast_query_info_free(self.m_InternalData.m_QueryInfo) };
     }
 }
 
@@ -145,8 +136,7 @@ impl CBlastPrelimSearch {
     /// Constructor for database searches
     pub fn from_database(query_factory: Arc<dyn IQueryFactory>, options: Arc<CBlastOptions>, dbinfo: &CSearchDatabase) -> Result<Self, CException> {
         let seqsrc = CSetupFactory::create_blast_seq_src(dbinfo)?;
-        let wrapped_src = TBlastSeqSrc::new(seqsrc, Some(blast_seq_src_free));
-        let mut r = Self::x_init(query_factory, options, None, wrapped_src, 1)?;
+        let mut r = Self::x_init(query_factory, options, None, Arc::new(seqsrc), 1)?;
         r.m_DbInfo = Some(dbinfo.clone());
         Ok(r)
     }
@@ -154,7 +144,7 @@ impl CBlastPrelimSearch {
     /// Constructor for database searches and sequence comparisons. The original's default for `num_threads` is 1.
     pub fn from_adapter(query_factory: Arc<dyn IQueryFactory>, options: Arc<CBlastOptions>, db: Rc<CLocalDbAdapter>, num_threads: usize) -> Result<Self, CException> {
         let seqsrc = db.make_seq_src()?;
-        let mut r = Self::x_init(query_factory, options, None, TBlastSeqSrc::new(seqsrc, None), num_threads)?;
+        let mut r = Self::x_init(query_factory, options, None, seqsrc, num_threads)?;
         r.m_DbAdapter = Some(db);
         if num_threads > 1 {
             r.set_number_of_threads(num_threads);
@@ -162,15 +152,15 @@ impl CBlastPrelimSearch {
         Ok(r)
     }
 
-    /// Internal constructor using lower-level structures; `seqsrc` is not freed.
-    pub fn from_seq_src(query_factory: Arc<dyn IQueryFactory>, options: Arc<CBlastOptions>, seqsrc: *mut BlastSeqSrc, pssm: Option<&CPssmWithParameters>) -> Result<Self, CException> {
-        Self::x_init(query_factory, options, pssm, TBlastSeqSrc::new(seqsrc, None), 1)
+    /// Internal constructor using lower-level structures
+    pub fn from_seq_src(query_factory: Arc<dyn IQueryFactory>, options: Arc<CBlastOptions>, seqsrc: Arc<TBlastSeqSrc>, pssm: Option<&CPssmWithParameters>) -> Result<Self, CException> {
+        Self::x_init(query_factory, options, pssm, seqsrc, 1)
     }
 
     /// Internal initialization function
-    fn x_init(query_factory: Arc<dyn IQueryFactory>, options: Arc<CBlastOptions>, pssm: Option<&CPssmWithParameters>, seqsrc: TBlastSeqSrc, num_threads: usize) -> Result<Self, CException> {
-        let setup_data = blast_setup_preliminary_search_ex(&query_factory, &options, pssm, seqsrc.get_pointer(), num_threads)?;
-        setup_data.m_InternalData.borrow_mut().m_SeqSrc = Some(Arc::new(seqsrc));
+    fn x_init(query_factory: Arc<dyn IQueryFactory>, options: Arc<CBlastOptions>, pssm: Option<&CPssmWithParameters>, seqsrc: Arc<TBlastSeqSrc>, num_threads: usize) -> Result<Self, CException> {
+        let setup_data = blast_setup_preliminary_search_ex(&query_factory, &options, pssm, Some(&seqsrc), num_threads)?;
+        setup_data.m_InternalData.borrow_mut().m_SeqSrc = Some(seqsrc);
         Ok(CBlastPrelimSearch {
             base: CThreadable::default(),
             m_QueryFactory: query_factory,
@@ -187,7 +177,7 @@ impl CBlastPrelimSearch {
     /// in progress. Returns the previously set one.
     pub fn set_interrupt_callback(&self, fnptr: TInterruptFnPtr, user_data: *mut c_void) -> TInterruptFnPtr {
         let mut internal_data = self.m_InternalData.borrow_mut();
-        internal_data.m_ProgressMonitor = Some(Arc::new(CSBlastProgress::new(unsafe { s_blast_progress_new(user_data) })));
+        internal_data.m_ProgressMonitor = Some(Arc::new(CSBlastProgress::with_user_data(user_data)));
         std::mem::replace(&mut internal_data.m_FnInterrupt, fnptr)
     }
 
@@ -216,9 +206,9 @@ impl CBlastPrelimSearch {
         if was_multithreaded != is_multi_threaded {
             let diags = if is_multi_threaded { CSetupFactory::create_diagnostics_structure_mt() } else { CSetupFactory::create_diagnostics_structure() };
             let mut internal_data = self.m_InternalData.borrow_mut();
-            internal_data.m_Diagnostics = Some(Arc::new(TBlastDiagnostics::new(diags, Some(blast_diagnostics_free))));
+            internal_data.m_Diagnostics = Some(Arc::new(diags));
             if let (true, Some(hsp_stream)) = (is_multi_threaded, &internal_data.m_HspStream) {
-                unsafe { blast_hsp_stream_register_mt_lock(hsp_stream.get_pointer(), blast_cmt_lockinit()) };
+                hsp_stream.register_mt_lock();
             }
         }
     }
@@ -228,7 +218,7 @@ impl CBlastPrelimSearch {
         let num_threads = self.get_number_of_threads();
         let opts_memento = self.m_Options.create_snapshot();
         let seqsrc = deref(self.m_InternalData.borrow().m_SeqSrc.clone())?;
-        unsafe { blast_seq_src_set_number_of_threads(seqsrc.get_pointer(), num_threads as i32) };
+        seqsrc.set_number_of_threads(num_threads as i32);
 
         // -RMH- This appears to be a problem right now. When used... this can cause all the work to go to a
         // single thread!  (-MN- This is fixed in SB-768)
@@ -257,7 +247,7 @@ impl CBlastPrelimSearch {
             }
         }
 
-        unsafe { blast_seq_src_set_number_of_threads(seqsrc.get_pointer(), 0) };
+        seqsrc.set_number_of_threads(0);
 
         if err_code != 0 {
             let msg = blast_error_code2_string(err_code);
@@ -287,16 +277,13 @@ impl CBlastPrelimSearch {
         let seqsrc = deref(self.m_InternalData.borrow().m_SeqSrc.clone())?;
         // Nobody has looked at the error of a source that the caller made. The original's first use of such a source finds a null
         // pointer, and `CLocalBlast::run` reports that instead of the reason.
-        let error_str = unsafe { blast_seq_src_get_init_error(seqsrc.get_pointer()) };
-        if !error_str.is_null() {
-            let msg = unsafe { std::ffi::CStr::from_ptr(error_str).to_bytes().to_vec() };
-            unsafe { libc::free(error_str.cast()) };
+        if let Some(msg) = seqsrc.get_init_error() {
             NCBI_THROW!(CException, eUnknown, msg);
         }
-        if unsafe { blast_seq_src_get_num_seqs(seqsrc.get_pointer()) } == 0 {
+        if seqsrc.get_num_seqs() == 0 {
             self.m_Messages.add_message_all_queries(eBlastSevWarning, kBlastMessageNoContext, b"Filtering resulted in an empty database.".to_vec());
         }
-        unsafe { blast_seq_src_reset_chunk_iterator(seqsrc.get_pointer()) };
+        seqsrc.reset_chunk_iterator();
 
         let _eff_memento = CEffectiveSearchSpacesMemento::new(&self.m_Options);
         split_query_set_effective_search_space(&self.m_Options, &self.m_QueryFactory, &self.m_InternalData)?;
@@ -313,8 +300,8 @@ impl CBlastPrelimSearch {
                     let query_data = chunk_qf.make_local_query_data(&self.m_Options)?;
                     let chunk_queries = query_data.get_sequence_blk()?;
                     get_db_index_set_using_threads_fn()(self.is_multi_threaded());
-                    // Safety: the options are in the snapshot, and the sequences exist until the search below ends
-                    unsafe { get_db_index_run_search_fn()(chunk_queries, &*opts_memento.m_LutOpts, &*opts_memento.m_InitWordOpts)? };
+                    // Safety: the sequences exist until the search below ends
+                    unsafe { get_db_index_run_search_fn()(chunk_queries, opts_memento.lut_opts(), opts_memento.init_word_opts())? };
 
                     let chunk_data = chunk_data.borrow().clone();
                     self.x_search(&chunk_data, &opts_memento)?;
@@ -322,6 +309,7 @@ impl CBlastPrelimSearch {
                     let from = deref(chunk_data.m_HspStream.as_ref())?.get_pointer();
                     let to = deref(self.m_InternalData.borrow().m_HspStream.clone())?.get_pointer();
                     debug_assert!(!from.is_null() && !to.is_null());
+                    // Safety: these are the streams of the chunk and of the whole search
                     unsafe { blast_hsp_stream_merge(split_query_blk.get_cstruct(), i, from, to) };
 
                     // free this as the query_splitter keeps a reference to the chunk factories, which in turn
@@ -335,7 +323,7 @@ impl CBlastPrelimSearch {
                         // producing a region of the query for which ungapped Karlin-Altschul blocks cannot be
                         // calculated
                         let err_msg1 = b"search cannot proceed due to errors in all contexts/frames of query sequences";
-                        let err_msg2 = unsafe { CStr::from_ptr(kBlastErrMsg_CantCalculateUngappedKAParams) }.to_bytes();
+                        let err_msg2 = s_cant_calculate_ungapped_ka_params();
                         let has = |msg: &[u8]| e.get_msg().windows(msg.len()).any(|w| w == msg);
                         if !has(err_msg1) && !has(err_msg2) {
                             return Err(e);
@@ -349,15 +337,14 @@ impl CBlastPrelimSearch {
             if self.m_InternalData.borrow().m_Queries.is_null() {
                 let query_data = self.m_QueryFactory.make_local_query_data(&self.m_Options)?;
                 // Query masking info is calculated as a side-effect
-                let sbp = CSetupFactory::create_score_block(&opts_memento, &*query_data, null_mut(), &mut self.m_Messages, None, None)?;
-                unsafe { blast_score_blk_free(sbp) };
+                CSetupFactory::create_score_block(&opts_memento, &*query_data, None, &mut self.m_Messages, None, None)?;
                 self.m_InternalData.borrow_mut().m_Queries = query_data.get_sequence_blk()?;
             }
         } else {
             let internal_data = self.m_InternalData.borrow().clone();
             get_db_index_set_using_threads_fn()(self.is_multi_threaded());
-            // Safety: the options are in the snapshot, and the sequences exist until the search below ends
-            unsafe { get_db_index_run_search_fn()(internal_data.m_Queries, &*opts_memento.m_LutOpts, &*opts_memento.m_InitWordOpts)? };
+            // Safety: the sequences exist until the search below ends
+            unsafe { get_db_index_run_search_fn()(internal_data.m_Queries, opts_memento.lut_opts(), opts_memento.init_word_opts())? };
             self.x_search(&internal_data, &opts_memento)?;
         }
         Ok(self.m_InternalData.clone())
@@ -365,23 +352,23 @@ impl CBlastPrelimSearch {
 
     /// Checks that internal data is adequate to run the preliminary search; 0 if so
     pub fn check_internal_data(&self) -> Result<i32, CException> {
-        let sbp = deref(self.m_InternalData.borrow().m_ScoreBlk.as_ref())?.get_pointer();
-        Ok(unsafe { blast_score_blk_check(sbp) })
+        Ok(deref(self.m_InternalData.borrow().m_ScoreBlk.as_ref())?.check())
     }
 
-    /// Return HSPs computed in the preliminary search. The caller owns the results.
+    /// Return HSPs computed in the preliminary search.
     ///
     /// `max_num_hsps`: maximum number of HSPs per database sequence, 0 for no limit; `rm_hsps` is set if
     /// any were removed because of it, and `rm_hsps_info` to the queries that this happened to.
-    pub fn compute_blast_hsp_results(&self, stream: *mut BlastHSPStream, max_num_hsps: u32, rm_hsps: Option<&mut bool>, rm_hsps_info: Option<&mut Vec<bool>>) -> *mut BlastHSPResults {
+    pub fn compute_blast_hsp_results(&self, stream: &TBlastHSPStream, max_num_hsps: u32, rm_hsps: Option<&mut bool>, rm_hsps_info: Option<&mut Vec<bool>>) -> CBlastHSPResults {
         let opts_memento = self.m_Options.create_snapshot();
+        // Safety: the query information and the options are complete; the results are new
         unsafe {
             let num_queries = (*self.m_InternalData.borrow().m_QueryInfo).num_queries;
             debug_assert!(num_queries > 0);
             let mut removed_hsps: Vec<Boolean> = vec![FALSE; num_queries as usize];
             let mut hit_param: *mut SBlastHitsParameters = null_mut();
             s_blast_hits_parameters_new(opts_memento.m_HitSaveOpts, opts_memento.m_ExtnOpts, opts_memento.m_ScoringOpts, &mut hit_param);
-            let retval = blast_hsp_results_from_hsp_stream_with_limit_ex(stream, num_queries as u32, hit_param, max_num_hsps, removed_hsps.as_mut_ptr());
+            let retval = blast_hsp_results_from_hsp_stream_with_limit_ex(stream.get_pointer(), num_queries as u32, hit_param, max_num_hsps, removed_hsps.as_mut_ptr());
 
             let mut any_query_hsp_limited = false;
             if let Some(rm_hsps_info) = rm_hsps_info {
@@ -394,7 +381,7 @@ impl CBlastPrelimSearch {
 
             // applies the fence_hit cutoff
             blast_hsp_results_sort_by_evalue(retval);
-            retval
+            CBlastHSPResults::new(retval)
         }
     }
 
@@ -416,31 +403,23 @@ impl CBlastPrelimSearch {
         let Some(db_adapter) = &self.m_DbAdapter else {
             return Ok(false);
         };
-        let hsp_stream = hsp_stream.get_pointer();
-        if hsp_stream.is_null() {
-            return Ok(false);
-        }
 
         let s_seqInfoSrc = db_adapter.make_seq_info_src()?;
-        let program = unsafe { (*hsp_stream).program };
-        let results = wrap_hsp_results(self.compute_blast_hsp_results(hsp_stream, 0, None, None));
-        if results.get_pointer().is_null() {
+        let program = hsp_stream.get_program();
+        let mut results = self.compute_blast_hsp_results(&hsp_stream, 0, None, None);
+        let Some(mut results) = results.view_mut() else {
             return Ok(false);
-        }
+        };
 
         let local_query_data = self.m_QueryFactory.make_local_query_data(&self.m_Options)?;
         let sbp = deref(self.m_InternalData.borrow().m_ScoreBlk.clone())?;
         let gapped_cal = self.m_Options.get_gapped_mode();
-        // Safety: only this function has the results
-        let mut results = deref(unsafe { CCoreMut::new(results.get_pointer()) })?;
-        // Safety: `sbp` owns it
-        let sbp = deref(unsafe { CCoreRef::new(sbp.get_pointer()) })?;
         l.resize_with(results.num_queries as usize, Vec::new);
         for (i, (seg_list, hit_list)) in l.iter_mut().zip(results.hit_lists()).enumerate() {
             let query_loc = local_query_data.get_seq_loc(i)?;
             let query_length = local_query_data.get_seq_length(i)? as TSeqPos;
             if let Some(mut hit_list) = hit_list {
-                s_get_bit_scores(&mut hit_list, gapped_cal, sbp);
+                s_get_bit_scores(&mut hit_list, gapped_cal, sbp.view());
                 blast_prelmin_search_hit_list_to_std_seg(program, &mut hit_list, &query_loc, query_length, &*s_seqInfoSrc, seg_list)?;
             }
         }

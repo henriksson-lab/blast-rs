@@ -2,7 +2,8 @@
 //!
 //! In the original each source of sequences has C functions that cast the pointer to their data. Here these functions exist once for all types
 //! that implement `ISeqSrc`, and the types need no `unsafe`.
-use super::blast_aux::CBLAST_SequenceBlk;
+use super::blast_aux::{CBLAST_SequenceBlk, CBlastSeqSrcIterator};
+use super::core_ref::CCoreRef;
 use super::seqsrc_multiseq::s_strdup;
 use crate::algo::blast::core::blast_def::*;
 use crate::algo::blast::core::blast_encoding::*;
@@ -15,7 +16,7 @@ use ncbi_toolkit::corelib::string;
 use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::TSequenceRanges;
 use core::ffi::{CStr, c_char, c_void};
 use core::ops::Deref;
-use core::ptr::null_mut;
+use core::ptr::{NonNull, null_mut};
 
 /// The functions of a source of sequences. Exceptions go through the C core to `catch_thrown` in the C++ code that called it, as in the original.
 pub trait ISeqSrc: Sized {
@@ -334,9 +335,150 @@ impl<T: ISeqSrc> SFunctions<T> {
 }
 
 /// `BlastSeqSrcNew()`. If there is an `error`, the core gives it to its callers and only frees the object.
-pub fn seq_src_new<T: ISeqSrc>(data: T, error: Option<string>) -> *mut BlastSeqSrc {
+pub fn seq_src_new<T: ISeqSrc>(data: T, error: Option<string>) -> CSeqSrc {
     let mut args = Some((data, error));
     let bssn_info = BlastSeqSrcNewInfo { constructor: Some(SFunctions::<T>::new), ctor_argument: (&raw mut args).cast() };
     // Safety: the constructor gets the type it expects
-    unsafe { blast_seq_src_new(&bssn_info) }
+    unsafe { CSeqSrc::from_ptr(blast_seq_src_new(&bssn_info)) }.expect("enough memory")
+}
+
+/// `CStructWrapper<BlastSeqSrc>`: owner of a source of sequences.
+///
+/// One thread at a time can use it: it isn't `Sync`. `copy()` makes one for another thread.
+pub struct CSeqSrc(NonNull<BlastSeqSrc>);
+
+// Safety of the functions: that of `from_ptr()`
+impl CSeqSrc {
+    /// Takes ownership. None if the pointer is null.
+    ///
+    /// # Safety
+    /// It has to come from `BlastSeqSrcNew()`, with all functions that the core needs, and nothing else may free it.
+    pub fn from_ptr(p: *mut BlastSeqSrc) -> Option<Self> {
+        NonNull::new(p).map(CSeqSrc)
+    }
+
+    pub fn get_pointer(&self) -> *mut BlastSeqSrc {
+        self.0.as_ptr()
+    }
+
+    /// `BlastSeqSrcCopy()`
+    pub fn copy(&self) -> Self {
+        unsafe { Self::from_ptr(blast_seq_src_copy(self.get_pointer())) }.expect("enough memory")
+    }
+
+    /// `BlastSeqSrcGetInitError()`. A source with an error has nothing else.
+    pub fn get_init_error(&self) -> Option<string> {
+        unsafe {
+            let error_str = blast_seq_src_get_init_error(self.get_pointer());
+            if error_str.is_null() {
+                return None;
+            }
+            let msg = CStr::from_ptr(error_str).to_bytes().to_vec();
+            libc::free(error_str.cast());
+            Some(msg)
+        }
+    }
+
+    /// `BlastSeqSrcGetName()`. Empty if it has none
+    pub fn get_name(&self) -> string {
+        unsafe {
+            let name = blast_seq_src_get_name(self.get_pointer());
+            if name.is_null() { string::new() } else { CStr::from_ptr(name).to_bytes().to_vec() }
+        }
+    }
+
+    pub fn get_is_prot(&self) -> bool {
+        unsafe { blast_seq_src_get_is_prot(self.get_pointer()) != 0 }
+    }
+
+    pub fn get_num_seqs(&self) -> i32 {
+        unsafe { blast_seq_src_get_num_seqs(self.get_pointer()) }
+    }
+
+    pub fn get_num_seqs_stats(&self) -> i32 {
+        unsafe { blast_seq_src_get_num_seqs_stats(self.get_pointer()) }
+    }
+
+    pub fn get_tot_len(&self) -> i64 {
+        unsafe { blast_seq_src_get_tot_len(self.get_pointer()) }
+    }
+
+    pub fn get_tot_len_stats(&self) -> i64 {
+        unsafe { blast_seq_src_get_tot_len_stats(self.get_pointer()) }
+    }
+
+    pub fn get_seq_len(&self, mut oid: i32) -> i32 {
+        unsafe { blast_seq_src_get_seq_len(self.get_pointer(), (&raw mut oid).cast()) }
+    }
+
+    pub fn reset_chunk_iterator(&self) {
+        unsafe { blast_seq_src_reset_chunk_iterator(self.get_pointer()) };
+    }
+
+    pub fn set_number_of_threads(&self, n_threads: i32) {
+        unsafe { blast_seq_src_set_number_of_threads(self.get_pointer(), n_threads) };
+    }
+
+    /// `BlastSeqSrcIteratorNewEx()`; 0 is the default size of a chunk.
+    pub fn iterator(&self, chunk_sz: u32) -> CSeqSrcIterator<'_> {
+        // Safety: it only allocates
+        CSeqSrcIterator { m_SeqSrc: self, m_Itr: CBlastSeqSrcIterator::new(unsafe { blast_seq_src_iterator_new_ex(chunk_sz) }) }
+    }
+
+    /// To get sequences in an encoding
+    pub fn reader(&self, encoding: EBlastEncoding) -> CSeqSrcReader<'_> {
+        // Safety: zeros and null pointers are what a new structure has
+        let mut seq_arg: BlastSeqSrcGetSeqArg = unsafe { core::mem::zeroed() };
+        seq_arg.encoding = encoding;
+        CSeqSrcReader { m_SeqSrc: self, m_Arg: seq_arg }
+    }
+}
+
+impl Drop for CSeqSrc {
+    fn drop(&mut self) {
+        unsafe { blast_seq_src_free(self.get_pointer()) };
+    }
+}
+
+/// Goes through the numbers of the sequences.
+pub struct CSeqSrcIterator<'a> {
+    m_SeqSrc: &'a CSeqSrc,
+    m_Itr: CBlastSeqSrcIterator,
+}
+
+impl CSeqSrcIterator<'_> {
+    /// `BlastSeqSrcIteratorNext()`: the next number, `BLAST_SEQSRC_EOF` or `BLAST_SEQSRC_ERROR`
+    pub fn next_oid(&mut self) -> i32 {
+        // Safety: both exist
+        unsafe { blast_seq_src_iterator_next(self.m_SeqSrc.get_pointer(), self.m_Itr.get()) }
+    }
+}
+
+/// Reads sequences, one after the other into the same structure.
+pub struct CSeqSrcReader<'a> {
+    m_SeqSrc: &'a CSeqSrc,
+    m_Arg: BlastSeqSrcGetSeqArg,
+}
+
+impl CSeqSrcReader<'_> {
+    /// `BlastSeqSrcGetSequence()`, and `BlastSeqSrcReleaseSequence()` after `f` is done with it. None if there is no such sequence.
+    pub fn with_sequence<R>(&mut self, oid: i32, f: impl FnOnce(CCoreRef<BLAST_SequenceBlk>) -> R) -> Option<R> {
+        self.m_Arg.oid = oid;
+        // Safety: the source fills the structure, which is only read until the sequence is released
+        unsafe {
+            if blast_seq_src_get_sequence(self.m_SeqSrc.get_pointer(), &mut self.m_Arg) < 0 {
+                return None;
+            }
+            let r = CCoreRef::new(self.m_Arg.seq).map(f);
+            blast_seq_src_release_sequence(self.m_SeqSrc.get_pointer(), &mut self.m_Arg);
+            r
+        }
+    }
+}
+
+impl Drop for CSeqSrcReader<'_> {
+    fn drop(&mut self) {
+        // Safety: this object owns the structure
+        unsafe { blast_sequence_blk_free(self.m_Arg.seq) };
+    }
 }

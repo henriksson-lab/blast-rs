@@ -307,7 +307,7 @@ impl ISeqSrc for TSeqDBData {
 }
 
 /// Initialize the sequence source structure from a database name, for the ordinal ids from `first_seq` to `last_seq`.
-pub fn seq_db_blast_seq_src_init_name(dbname: &string, is_prot: bool, first_seq: u32, last_seq: u32, mask_algo_id: i32, mask_type: ESubjectMaskingType) -> *mut BlastSeqSrc {
+pub fn seq_db_blast_seq_src_init_name(dbname: &string, is_prot: bool, first_seq: u32, last_seq: u32, mask_algo_id: i32, mask_type: ESubjectMaskingType) -> CSeqSrc {
     let mut datap = TSeqDBData::new(None, mask_algo_id, mask_type, is_prot);
 
     let open = |datap: &mut TSeqDBData| -> Result<(), CException> {
@@ -331,7 +331,7 @@ pub fn seq_db_blast_seq_src_init_name(dbname: &string, is_prot: bool, first_seq:
 }
 
 /// Initialize the sequence source structure from an open database.
-pub fn seq_db_blast_seq_src_init(seqdb: Arc<CSeqDB>, mask_algo_id: i32, mask_type: ESubjectMaskingType) -> Result<*mut BlastSeqSrc, CException> {
+pub fn seq_db_blast_seq_src_init(seqdb: Arc<CSeqDB>, mask_algo_id: i32, mask_type: ESubjectMaskingType) -> Result<CSeqSrc, CException> {
     let is_protein = seqdb.get_sequence_type()? == ESeqType::eProtein;
     Ok(seq_src_new(TSeqDBData::new(Some(seqdb), mask_algo_id, mask_type, is_protein), None))
 }

@@ -8,26 +8,25 @@ use super::blast_mtlock::blast_cmt_lockinit;
 use super::blast_options::CBlastOptions;
 use super::blast_setup::blast_find_matrix_path;
 use super::blast_types::*;
+use super::core_own::CBlastSeqLoc;
+use super::core_ref::{CCoreMut, CCoreRef};
 use super::query_data::ILocalQueryData;
 use super::rps_aux::*;
+use super::seqsrc_object::CSeqSrc;
 use super::seqsrc_seqdb::seq_db_blast_seq_src_init;
 use super::uniform_search::CSearchDatabase;
 use crate::algo::blast::composition_adjustment::composition_constants::eNoCompositionBasedStats;
 use crate::algo::blast::core::blast_def::*;
 use crate::algo::blast::core::blast_diagnostics::*;
-use crate::algo::blast::core::blast_filter::blast_seq_loc_free;
-use crate::algo::blast::core::blast_hits::blast_hsp_results_free;
-use crate::algo::blast::core::blast_hits::BlastHSPResults;
 use crate::algo::blast::core::blast_hspfilter::*;
 use crate::algo::blast::core::blast_hspstream::*;
 use crate::algo::blast::core::blast_message::{eBlastSevError, eBlastSevWarning};
 use crate::algo::blast::core::blast_options::*;
 use crate::algo::blast::core::blast_program::*;
 use crate::algo::blast::core::blast_query_info::BlastQueryInfo;
-use crate::algo::blast::core::blast_seqsrc::*;
 use crate::algo::blast::core::blast_setup::{blast_main_set_up, blast_set_phi_pattern_info};
 use crate::algo::blast::core::pattern::SPHIPatternSearchBlk;
-use crate::algo::blast::core::blast_stat::{BlastScoreBlk, blast_score_blk_free};
+use crate::algo::blast::core::blast_stat::{BlastScoreBlk, blast_score_blk_check, blast_score_blk_free};
 use crate::algo::blast::core::hspfilter_besthit::*;
 use crate::algo::blast::core::hspfilter_collector::*;
 use crate::algo::blast::core::hspfilter_culling::*;
@@ -42,16 +41,15 @@ use ncbi_toolkit::objects::seq::seqlocinfo::TSeqLocInfoVector;
 use ncbi_toolkit::objects::seqloc::*;
 use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::CSeqDB;
 use ncbi_toolkit::{NCBI_THROW, STR};
-use core::ffi::CStr;
-use core::ptr::null_mut;
-use libc::{free, strcasecmp};
+use core::ptr::{NonNull, null_mut};
+use libc::strcasecmp;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// Wraps a pointer to a C structure together with the function that frees it, if this object owns it
+/// Wraps a pointer to a C structure together with the function that frees it. Only this module makes them, from what the core made.
 pub struct CStructWrapper<T> {
-    m_Data: *mut T,
+    m_Data: NonNull<T>,
     m_DeleteFunction: Option<unsafe extern "C-unwind" fn(*mut T) -> *mut T>,
 }
 
@@ -59,20 +57,28 @@ unsafe impl<T> Send for CStructWrapper<T> {}
 unsafe impl<T> Sync for CStructWrapper<T> {}
 
 impl<T> CStructWrapper<T> {
-    pub fn new(obj: *mut T, dfun: Option<unsafe extern "C-unwind" fn(*mut T) -> *mut T>) -> Self {
-        CStructWrapper { m_Data: obj, m_DeleteFunction: dfun }
+    /// # Safety
+    /// The core made the structure, nothing else owns it, and `dfun` frees it.
+    unsafe fn new(obj: *mut T, dfun: Option<unsafe extern "C-unwind" fn(*mut T) -> *mut T>) -> Self {
+        CStructWrapper { m_Data: NonNull::new(obj).expect("the core made the structure"), m_DeleteFunction: dfun }
     }
 
     /// The pointer managed by this object
     pub fn get_pointer(&self) -> *mut T {
-        self.m_Data
+        self.m_Data.as_ptr()
+    }
+
+    /// Gives up the ownership.
+    fn release(self) -> *mut T {
+        core::mem::ManuallyDrop::new(self).get_pointer()
     }
 }
 
 impl<T> Drop for CStructWrapper<T> {
     fn drop(&mut self) {
-        if let (false, Some(delete)) = (self.m_Data.is_null(), self.m_DeleteFunction) {
-            unsafe { delete(self.m_Data) };
+        if let Some(delete) = self.m_DeleteFunction {
+            // Safety: that of `new()`
+            unsafe { delete(self.get_pointer()) };
         }
     }
 }
@@ -113,12 +119,54 @@ pub type TBlastScoreBlk = CStructWrapper<BlastScoreBlk>;
 pub type TLookupTableWrap = CStructWrapper<LookupTableWrap>;
 pub type TBlastDiagnostics = CStructWrapper<BlastDiagnostics>;
 pub type TBlastHSPStream = CStructWrapper<BlastHSPStream>;
-pub type TBlastSeqSrc = CStructWrapper<BlastSeqSrc>;
-pub type TBlastHSPResults = CStructWrapper<BlastHSPResults>;
+pub type TBlastHSPWriter = CStructWrapper<BlastHSPWriter>;
+pub type TBlastHSPPipe = CStructWrapper<BlastHSPPipe>;
+pub type TBlastSeqSrc = CSeqSrc;
 
-/// Frees `results`; for `TBlastHSPResults`
-pub fn wrap_hsp_results(results: *mut BlastHSPResults) -> TBlastHSPResults {
-    CStructWrapper::new(results, Some(blast_hsp_results_free))
+impl TBlastScoreBlk {
+    /// The statistics. They don't change after the setup, except in the core while a stage of the search runs.
+    pub fn view(&self) -> CCoreRef<'_, BlastScoreBlk> {
+        // Safety: this object owns the structure, and nobody looks at it while a stage runs
+        unsafe { CCoreRef::new(self.get_pointer()) }.expect("it's never null")
+    }
+
+    pub fn view_mut(&mut self) -> CCoreMut<'_, BlastScoreBlk> {
+        // Safety: this object owns the structure
+        unsafe { CCoreMut::new(self.get_pointer()) }.expect("it's never null")
+    }
+
+    /// `BlastScoreBlkCheck()`: 0 if there are statistics
+    pub fn check(&self) -> i32 {
+        // Safety: it only reads the structure
+        unsafe { blast_score_blk_check(self.get_pointer()) }
+    }
+}
+
+impl TBlastDiagnostics {
+    /// The numbers of the ungapped stage, as they are now
+    pub fn ungapped_stat(&self) -> Option<BlastUngappedStats> {
+        // Safety: this object owns the structure
+        unsafe { (*self.get_pointer()).ungapped_stat.as_ref().copied() }
+    }
+}
+
+impl TBlastHSPStream {
+    /// `BlastHSPStreamRegisterMTLock()`, for searches with several threads
+    pub fn register_mt_lock(&self) {
+        // Safety: the stream owns the lock
+        unsafe { blast_hsp_stream_register_mt_lock(self.get_pointer(), blast_cmt_lockinit()) };
+    }
+
+    /// `BlastHSPStreamRegisterPipe()`
+    pub fn register_pipe(&self, pipe: Option<TBlastHSPPipe>, stage: EBlastStage) {
+        // Safety: the stream owns the pipe
+        unsafe { blast_hsp_stream_register_pipe(self.get_pointer(), pipe.map_or(null_mut(), CStructWrapper::release), stage) };
+    }
+
+    pub fn get_program(&self) -> EBlastProgramType {
+        // Safety: this object owns the structure
+        unsafe { (*self.get_pointer()).program }
+    }
 }
 
 /// Structure to hold results of the preliminary (databases scanning phase) part of the search that are
@@ -217,11 +265,11 @@ impl CSetupFactory {
         Ok(Arc::new(retval))
     }
 
-    /// Initializes the BlastScoreBlk. Caller owns the return value.
+    /// Initializes the BlastScoreBlk.
     ///
-    /// `lookup_segments`, which may be null, gets the segments of the query for the lookup table;
+    /// `lookup_segments` gets the segments of the query for the lookup table;
     /// `masked_query_regions` those that were filtered out.
-    pub fn create_score_block(opts_memento: &CBlastOptionsMemento, query_data: &dyn ILocalQueryData, lookup_segments: *mut *mut BlastSeqLoc, search_messages: &mut TSearchMessages, masked_query_regions: Option<&mut TSeqLocInfoVector>, rps_info: Option<&CBlastRPSInfo>) -> Result<*mut BlastScoreBlk, CException> {
+    pub fn create_score_block(opts_memento: &CBlastOptionsMemento, query_data: &dyn ILocalQueryData, lookup_segments: Option<&mut CBlastSeqLoc>, search_messages: &mut TSearchMessages, masked_query_regions: Option<&mut TSeqLocInfoVector>, rps_info: Option<&CBlastRPSInfo>) -> Result<TBlastScoreBlk, CException> {
         let mut rps_scale_factor = 1.0;
         if let Some(rps_info) = rps_info {
             debug_assert!(blast_program_is_rps_blast(opts_memento.m_ProgramType) != 0);
@@ -243,6 +291,7 @@ impl CSetupFactory {
             }
 
             let mut retval: *mut BlastScoreBlk = null_mut();
+            let mut segments = null_mut();
             let status = blast_main_set_up(
                 opts_memento.m_ProgramType,
                 opts_memento.m_QueryOpts,
@@ -250,12 +299,16 @@ impl CSetupFactory {
                 queries,
                 query_info,
                 rps_scale_factor,
-                lookup_segments,
+                if lookup_segments.is_some() { &mut segments } else { null_mut() },
                 core_masked_query_regions.as_ptr(),
                 &mut retval,
                 blast_msg.as_ptr(),
                 Some(blast_find_matrix_path),
             );
+
+            // Everything has an owner now, also after an error
+            let segments = CBlastSeqLoc::from_ptr(segments);
+            let retval = CBlastScoreBlk::new(retval);
 
             // Retrieve warnings and/or errors
             blast_message2_t_search_messages(&blast_msg, deref(query_data.query_info()?)?, search_messages);
@@ -263,10 +316,6 @@ impl CSetupFactory {
             // statistics and crashes.
             if status != 0 && blast_msg.view().is_none_or(|m| m.messages().any(|m| m.severity == eBlastSevError)) {
                 let msg = if search_messages.has_messages() { search_messages.to_string() } else { format!("BLAST_MainSetUp failed ({status} error code)").into_bytes() };
-                blast_score_blk_free(retval);
-                if !lookup_segments.is_null() {
-                    *lookup_segments = blast_seq_loc_free(*lookup_segments);
-                }
                 NCBI_THROW!(CBlastException, eCoreBlastError, msg);
             }
 
@@ -274,12 +323,15 @@ impl CSetupFactory {
                 let query_locations = deref(s_local_query_data2_packed_seqint(query_data)?)?;
                 blast_get_seq_loc_info_vector(opts_memento.m_ProgramType, &query_locations, core_masked_query_regions.get(), masked_query_regions)?;
             }
-            Ok(retval)
+            if let Some(lookup_segments) = lookup_segments {
+                *lookup_segments = segments;
+            }
+            Ok(CStructWrapper::new(retval.release(), Some(blast_score_blk_free)))
         }
     }
 
-    /// Initializes the lookup table. Caller owns the return value.
-    pub fn create_lookup_table(query_data: &dyn ILocalQueryData, opts_memento: &CBlastOptionsMemento, score_blk: *mut BlastScoreBlk, lookup_segments_wrap: &Arc<CBlastSeqLocWrap>, rps_info: Option<&CBlastRPSInfo>, seqsrc: *mut BlastSeqSrc, num_threads: usize) -> Result<*mut LookupTableWrap, CException> {
+    /// Initializes the lookup table.
+    pub fn create_lookup_table(query_data: &dyn ILocalQueryData, opts_memento: &CBlastOptionsMemento, score_blk: &TBlastScoreBlk, lookup_segments_wrap: &Arc<CBlastSeqLocWrap>, rps_info: Option<&CBlastRPSInfo>, seqsrc: Option<&TBlastSeqSrc>, num_threads: usize) -> Result<TLookupTableWrap, CException> {
         let queries = query_data.get_sequence_blk()?;
         let blast_msg = CBlast_Message::default();
         let mut retval: *mut LookupTableWrap = null_mut();
@@ -291,11 +343,11 @@ impl CSetupFactory {
                 opts_memento.m_LutOpts,
                 opts_memento.m_QueryOpts,
                 lookup_segments,
-                score_blk,
+                score_blk.get_pointer(),
                 &mut retval,
                 rps_info.map_or(core::ptr::null(), |r| r.get()),
                 blast_msg.as_ptr(),
-                seqsrc,
+                seqsrc.map_or(null_mut(), |s| s.get_pointer()),
                 num_threads as u32,
             ));
             let status = status?;
@@ -313,31 +365,37 @@ impl CSetupFactory {
             }
         }
 
-        if !seqsrc.is_null() {
-            // Safety: the table was just made
-            get_db_index_set_query_info_fn()(unsafe { &mut *retval }, lookup_segments_wrap);
+        // Safety: the table was just made
+        unsafe {
+            if seqsrc.is_some() {
+                get_db_index_set_query_info_fn()(&mut *retval, lookup_segments_wrap);
+            }
+            Ok(CStructWrapper::new(retval, Some(lookup_table_wrap_free)))
         }
-
-        Ok(retval)
     }
 
     /// Create and initialize the BlastDiagnostics structure for single-threaded applications
-    pub fn create_diagnostics_structure() -> *mut BlastDiagnostics {
-        unsafe { blast_diagnostics_init() }
+    pub fn create_diagnostics_structure() -> TBlastDiagnostics {
+        // Safety: it only allocates
+        unsafe { CStructWrapper::new(blast_diagnostics_init(), Some(blast_diagnostics_free)) }
     }
 
     /// Create and initialize the BlastDiagnostics structure for multi-threaded applications
-    pub fn create_diagnostics_structure_mt() -> *mut BlastDiagnostics {
-        unsafe { blast_diagnostics_init_mt(blast_cmt_lockinit()) }
+    pub fn create_diagnostics_structure_mt() -> TBlastDiagnostics {
+        // Safety: as above; it owns the lock
+        unsafe { CStructWrapper::new(blast_diagnostics_init_mt(blast_cmt_lockinit()), Some(blast_diagnostics_free)) }
     }
 
     /// Create and initialize the BlastHSPStream structure
-    pub fn create_hsp_stream(opts_memento: &CBlastOptionsMemento, number_of_queries: usize, writer: *mut BlastHSPWriter) -> *mut BlastHSPStream {
-        unsafe { blast_hsp_stream_new(opts_memento.m_ProgramType, opts_memento.m_ExtnOpts, TRUE, number_of_queries as i32, writer) }
+    pub fn create_hsp_stream(opts_memento: &CBlastOptionsMemento, number_of_queries: usize, writer: TBlastHSPWriter) -> TBlastHSPStream {
+        // Safety: the stream owns the writer
+        unsafe { CStructWrapper::new(blast_hsp_stream_new(opts_memento.m_ProgramType, opts_memento.m_ExtnOpts, TRUE, number_of_queries as i32, writer.release()), Some(blast_hsp_stream_free)) }
     }
 
-    /// Create a writer to be registered for use by stream
-    pub fn create_hsp_writer(opts_memento: &CBlastOptionsMemento, query: *mut BLAST_SequenceBlk, query_info: *mut BlastQueryInfo) -> *mut BlastHSPWriter {
+    /// Create a writer to be registered for use by stream. The query data have to exist as long as the stream.
+    pub fn create_hsp_writer(opts_memento: &CBlastOptionsMemento, query_data: &dyn ILocalQueryData) -> Result<TBlastHSPWriter, CException> {
+        let (query, query_info) = (query_data.get_sequence_blk()?, query_data.get_query_info()?);
+        // Safety: the options are complete, and each structure goes to the one that uses it
         unsafe {
             let hit_opts = opts_memento.m_HitSaveOpts;
             let composition_based_stats = (*opts_memento.m_ExtnOpts).composition_based_stats;
@@ -369,12 +427,14 @@ impl CSetupFactory {
 
             let retval = blast_hsp_writer_new(&mut writer_info, query_info, query);
             debug_assert!(writer_info.is_null());
-            retval
+            Ok(CStructWrapper::new(retval, None))
         }
     }
 
-    /// Create a pipe to be registered for use by stream
-    pub fn create_hsp_pipe(opts_memento: &CBlastOptionsMemento, query_info: *mut BlastQueryInfo) -> *mut BlastHSPPipe {
+    /// Create a pipe to be registered for use by stream. None if the options ask for nothing in the traceback stage. The query data have to exist as long as the stream.
+    pub fn create_hsp_pipe(opts_memento: &CBlastOptionsMemento, query_data: &dyn ILocalQueryData) -> Result<Option<TBlastHSPPipe>, CException> {
+        let query_info = query_data.get_query_info()?;
+        // Safety: as for the writer
         unsafe {
             let mut pipe_info: *mut BlastHSPPipeInfo = null_mut();
             let hit_opts = opts_memento.m_HitSaveOpts;
@@ -393,21 +453,19 @@ impl CSetupFactory {
 
             let retval = blast_hsp_pipe_new(&mut pipe_info, query_info);
             debug_assert!(pipe_info.is_null());
-            retval
+            Ok((!retval.is_null()).then(|| CStructWrapper::new(retval, None)))
         }
     }
 
     /// Create a BlastSeqSrc from a CSearchDatabase
-    pub fn create_blast_seq_src(db: &CSearchDatabase) -> Result<*mut BlastSeqSrc, CException> {
+    pub fn create_blast_seq_src(db: &CSearchDatabase) -> Result<TBlastSeqSrc, CException> {
         Self::create_blast_seq_src_from_seq_db(db.get_seq_db()?, db.get_filtering_algorithm()?, db.get_mask_type())
     }
 
     /// Create a BlastSeqSrc from an existing CSeqDB. The original's defaults are -1 and eNoSubjMasking.
-    pub fn create_blast_seq_src_from_seq_db(db: Arc<CSeqDB>, filt_algo: i32, mask_type: ESubjectMaskingType) -> Result<*mut BlastSeqSrc, CException> {
+    pub fn create_blast_seq_src_from_seq_db(db: Arc<CSeqDB>, filt_algo: i32, mask_type: ESubjectMaskingType) -> Result<TBlastSeqSrc, CException> {
         let retval = seq_db_blast_seq_src_init(db, filt_algo, mask_type)?;
-        s_check_for_blast_seq_src_errors(retval).inspect_err(|_| unsafe {
-            blast_seq_src_free(retval);
-        })?;
+        s_check_for_blast_seq_src_errors(&retval)?;
         Ok(retval)
     }
 
@@ -439,17 +497,9 @@ impl CSetupFactory {
 }
 
 /// Checks if the BlastSeqSrc initialization succeeded
-pub fn s_check_for_blast_seq_src_errors(seqsrc: *const BlastSeqSrc) -> Result<(), CException> {
-    if seqsrc.is_null() {
-        return Ok(());
+pub fn s_check_for_blast_seq_src_errors(seqsrc: &TBlastSeqSrc) -> Result<(), CException> {
+    match seqsrc.get_init_error() {
+        Some(msg) => NCBI_THROW!(CBlastException, eSeqSrcInit, msg),
+        None => Ok(()),
     }
-    unsafe {
-        let error_str = blast_seq_src_get_init_error(seqsrc);
-        if !error_str.is_null() {
-            let msg = CStr::from_ptr(error_str).to_bytes().to_vec();
-            free(error_str.cast());
-            NCBI_THROW!(CBlastException, eSeqSrcInit, msg);
-        }
-    }
-    Ok(())
 }

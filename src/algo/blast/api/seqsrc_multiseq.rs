@@ -171,7 +171,7 @@ pub(super) fn s_strdup(s: &string) -> *mut c_char {
 }
 
 /// Initialize the sequence source structure from a TSeqLocVector. `dbscan_mode`: database mode (not pairwise)
-pub fn multi_seq_blast_seq_src_init(seq_vector: Arc<TSeqLocVector>, program: EBlastProgramType, dbscan_mode: bool) -> *mut BlastSeqSrc {
+pub fn multi_seq_blast_seq_src_init(seq_vector: Arc<TSeqLocVector>, program: EBlastProgramType, dbscan_mode: bool) -> CSeqSrc {
     match CMultiSeqInfo::new(&seq_vector, program, dbscan_mode) {
         Ok(info) => seq_src_new::<THandle>(Some(Arc::new(info)), None),
         Err(e) => seq_src_new::<THandle>(None, Some(e.what())),

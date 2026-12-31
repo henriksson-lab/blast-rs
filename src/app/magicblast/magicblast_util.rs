@@ -592,16 +592,15 @@ pub fn print_tabular(
 pub fn print_sam_header(ostr: &CNcbiOstream, db_adapter: &CLocalDbAdapter, cmd_line_args: &string) -> Result<(), CException> {
     let seq_src = db_adapter.make_seq_src()?;
     let seqinfo_src = db_adapter.make_seq_info_src()?;
-    debug_assert!(!seq_src.is_null());
 
     let seqdb = if db_adapter.is_blast_db() { Some(deref(db_adapter.get_search_database())?.get_seq_db()?) } else { None };
 
     ostr.write("@HD\tVN:1.0\tGO:query\n");
 
-    unsafe { blast_seq_src_reset_chunk_iterator(seq_src) };
-    let it = unsafe { blast_seq_src_iterator_new() };
+    seq_src.reset_chunk_iterator();
+    let mut it = seq_src.iterator(0);
     loop {
-        let oid = unsafe { blast_seq_src_iterator_next(seq_src, it) };
+        let oid = it.next_oid();
         if oid == BLAST_SEQSRC_EOF {
             break;
         }
@@ -621,7 +620,6 @@ pub fn print_sam_header(ostr: &CNcbiOstream, db_adapter: &CLocalDbAdapter, cmd_l
         PUT!(line, "\n");
         ostr.write(line);
     }
-    unsafe { blast_seq_src_iterator_free(it) };
 
     ostr.write(STR!("@PG\tID:magicblast\tPN:magicblast\tCL:", cmd_line_args, "\n"));
     ostr.flush();

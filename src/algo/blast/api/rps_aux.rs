@@ -120,6 +120,37 @@ impl CRpsMmappedFile {
     fn get<T>(&self) -> *mut T {
         self.m_MmappedFile.get_ptr().cast()
     }
+
+    /// The numbers in the file
+    fn words(&self) -> Option<&[u32]> {
+        // Safety: the file is mapped from the start of a page as long as this object exists
+        Some(unsafe { core::slice::from_raw_parts(self.get(), self.m_MmappedFile.get_size().ok()? / size_of::<u32>()) })
+    }
+}
+
+/// A file with something for each position of the profiles
+pub struct CRpsProfiles<'a> {
+    /// Where each profile starts, and where the last one ends
+    m_Offsets: &'a [u32],
+    m_Data: &'a [u32],
+}
+
+impl<'a> CRpsProfiles<'a> {
+    fn new(file: &'a CRpsMmappedFile) -> Option<Self> {
+        // `BlastRPSProfileHeader`: the magic number, the number of profiles, and the offsets
+        let words = file.words()?;
+        let (m_Offsets, m_Data) = words.get(2..)?.split_at_checked(*words.get(1)? as usize + 1)?;
+        Some(CRpsProfiles { m_Offsets, m_Data })
+    }
+
+    /// The data of a profile, with `width` numbers for each unit of the offsets
+    pub fn get(&self, oid: usize, width: usize) -> Result<&'a [u32], CException> {
+        let range = || Some(*self.m_Offsets.get(oid)? as usize * width..*self.m_Offsets.get(oid + 1)? as usize * width);
+        match range().and_then(|r| self.m_Data.get(r)) {
+            Some(data) => Ok(data),
+            None => NCBI_THROW!(CBlastException, eRpsInit, "RPS BLAST profile file is corrupt"),
+        }
+    }
 }
 
 /// `CBlastRPSInfo::EOpenFlags`: which files to open
@@ -139,7 +170,7 @@ pub const fRpsBlastWithCBS: i32 = fRpsBlast | fFreqRatiosFile;
 /// Wrapper class to manage the BlastRPSInfo structure. Its files are its other members.
 pub struct CBlastRPSInfo {
     _m_AuxFile: Option<CRpsAuxFile>,
-    _m_Files: Vec<CRpsMmappedFile>,
+    m_Files: Vec<CRpsMmappedFile>,
     m_RpsInfo: Box<BlastRPSInfo>,
 }
 
@@ -207,12 +238,30 @@ impl CBlastRPSInfo {
             m_RpsInfo.freq_ratios_header = f.get();
             files.push(f);
         }
-        Ok(CBlastRPSInfo { _m_AuxFile: aux_file, _m_Files: files, m_RpsInfo })
+        Ok(CBlastRPSInfo { _m_AuxFile: aux_file, m_Files: files, m_RpsInfo })
     }
 
     /// `operator()`: accessor for the underlying C structure (managed by this object)
     pub fn get(&self) -> *const BlastRPSInfo {
         &*self.m_RpsInfo
+    }
+
+    fn x_profiles<T>(&self, header: *const T) -> Result<CRpsProfiles<'_>, CException> {
+        let file = self.m_Files.iter().find(|f| core::ptr::eq(f.get(), header));
+        match file.and_then(CRpsProfiles::new) {
+            Some(profiles) => Ok(profiles),
+            None => NCBI_THROW!(CBlastException, eRpsInit, "RPS BLAST profile file is missing or corrupt"),
+        }
+    }
+
+    /// The weighted residue counts, with `fFrequenciesFile`
+    pub fn frequencies(&self) -> Result<CRpsProfiles<'_>, CException> {
+        self.x_profiles(self.m_RpsInfo.freq_header)
+    }
+
+    /// The effective numbers of independent observations, with `fObservationsFile`
+    pub fn observations(&self) -> Result<CRpsProfiles<'_>, CException> {
+        self.x_profiles(self.m_RpsInfo.obsr_header)
     }
 
     /// Returns the scaling factor used to build RPS-BLAST database

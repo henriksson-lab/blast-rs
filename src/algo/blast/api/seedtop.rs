@@ -19,7 +19,6 @@ use crate::algo::blast::core::blast_program::*;
 use crate::algo::blast::core::blast_query_info::blast_query_info_new;
 use crate::algo::blast::core::blast_seqsrc::*;
 use crate::algo::blast::core::blast_setup::blast_setup_score_blk_init;
-use crate::algo::blast::core::blast_util::blast_sequence_blk_free;
 use crate::algo::blast::core::lookup_wrap::*;
 use crate::algo::blast::core::phi_lookup::phi_blast_scan_subject;
 use ncbi_toolkit::corelib::ncbiexpt::{CException, catch_thrown};
@@ -167,31 +166,20 @@ impl CSeedTop {
 
     fn x_run(&self, db: &CLocalDbAdapter) -> Result<TSeedTopResults, CException> {
         let mut retv = vec![];
-        unsafe {
-            let mut offset_pairs = vec![core::mem::zeroed::<BlastOffsetPair>(); get_offset_array_size(self.m_Lookup.get()) as usize];
-            let mut seq_arg: BlastSeqSrcGetSeqArg = core::mem::zeroed();
-            seq_arg.encoding = eBlastEncodingProtein;
+        // Safety: the elements are numbers, and the function reads the table
+        let mut offset_pairs = unsafe { vec![core::mem::zeroed::<BlastOffsetPair>(); get_offset_array_size(self.m_Lookup.get()) as usize] };
 
-            let seq_src = db.make_seq_src()?;
-            let seq_info_src = db.make_seq_info_src()?;
-            let itr = CBlastSeqSrcIterator::new(blast_seq_src_iterator_new_ex((blast_seq_src_get_num_seqs(seq_src) / 100).max(1) as u32));
+        let seq_src = db.make_seq_src()?;
+        let seq_info_src = db.make_seq_info_src()?;
+        let mut reader = seq_src.reader(eBlastEncodingProtein);
+        let mut itr = seq_src.iterator((seq_src.get_num_seqs() / 100).max(1) as u32);
 
-            loop {
-                seq_arg.oid = blast_seq_src_iterator_next(seq_src, itr.get());
-                if seq_arg.oid == BLAST_SEQSRC_EOF || seq_arg.oid == BLAST_SEQSRC_ERROR {
-                    break;
-                }
-                if blast_seq_src_get_sequence(seq_src, &mut seq_arg) < 0 {
-                    continue;
-                }
-                let r = deref(CCoreRef::new(seq_arg.seq)).and_then(|seq| self.x_scan(seq, seq_arg.oid, &*seq_info_src, &mut offset_pairs, &mut retv));
-                blast_seq_src_release_sequence(seq_src, &mut seq_arg);
-                if r.is_err() {
-                    blast_sequence_blk_free(seq_arg.seq);
-                    r?;
-                }
+        loop {
+            let oid = itr.next_oid();
+            if oid == BLAST_SEQSRC_EOF || oid == BLAST_SEQSRC_ERROR {
+                break;
             }
-            blast_sequence_blk_free(seq_arg.seq);
+            reader.with_sequence(oid, |seq| self.x_scan(seq, oid, &*seq_info_src, &mut offset_pairs, &mut retv)).transpose()?;
         }
         Ok(retv)
     }

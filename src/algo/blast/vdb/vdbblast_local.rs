@@ -123,8 +123,8 @@ fn s_run_local_vdb_search(
     dbs: &string, query_factory: Arc<dyn IQueryFactory>, opt_handle: &CBlastOptionsHandle, num_extensions: &mut i32, include_filtered_reads: bool,
 ) -> Result<CSearchResultSet, CException> {
     let (dbs, isCSRA) = s_parse_chunk(dbs);
-    let vdbUtil = CVDBBlastUtil::new(&dbs, true, isCSRA, include_filtered_reads)?;
-    let mut lcl_blast = CLocalBlast::from_seq_src(query_factory, opt_handle, vdbUtil.get_sra_seq_src()?, Some(vdbUtil.get_sra_seq_info_src()))?;
+    let vdbUtil = CVDBBlastUtil::new(&dbs, isCSRA, include_filtered_reads)?;
+    let mut lcl_blast = CLocalBlast::from_seq_src(query_factory, opt_handle, vdbUtil.get_sra_seq_src(), Some(vdbUtil.get_sra_seq_info_src()))?;
     lcl_blast.set_number_of_threads(1);
     let results = s_check_results(lcl_blast.run())?;
     *num_extensions = lcl_blast.get_num_extensions();
@@ -133,9 +133,8 @@ fn s_run_local_vdb_search(
 
 fn s_run_psi_vdb_search(dbs: &string, pssm: &CPssmWithParameters, opt_handle: &CBlastOptionsHandle, include_filtered_reads: bool) -> Result<CSearchResultSet, CException> {
     let (dbs, isCSRA) = s_parse_chunk(dbs);
-    // The adapter owns the sequence source
-    let vdbUtil = CVDBBlastUtil::new(&dbs, false, isCSRA, include_filtered_reads)?;
-    let db_adapter = Rc::new(CLocalDbAdapter::from_seq_src(vdbUtil.get_sra_seq_src()?, vdbUtil.get_sra_seq_info_src()));
+    let vdbUtil = CVDBBlastUtil::new(&dbs, isCSRA, include_filtered_reads)?;
+    let db_adapter = Rc::new(CLocalDbAdapter::from_seq_src(vdbUtil.get_sra_seq_src(), vdbUtil.get_sra_seq_info_src()));
     let mut psi_blast = CPsiBlast::from_pssm(pssm.clone(), db_adapter, opt_handle.dynamic_cast::<CPSIBlastOptionsHandle>())?;
     psi_blast.set_number_of_threads(1);
     s_check_results(psi_blast.run())

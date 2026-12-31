@@ -14,7 +14,6 @@ use crate::algo::blast::blastinput::blast_asn1_input::CASN1InputSourceOMF;
 use crate::algo::blast::blastinput::blast_fasta_input::{CShortReadFastaInputSource, EInputFormat};
 use crate::algo::blast::blastinput::blast_input::{CBlastInputOMF, CBlastInputSourceOMF, CInputException};
 use crate::algo::blast::blastinput::magicblast_args::CMagicBlastAppArgs;
-use crate::algo::blast::core::blast_seqsrc::{blast_seq_src_get_num_seqs, blast_seq_src_get_tot_len};
 use crate::app::blast::blast_app_util::{BLAST_EXIT_SUCCESS, catch_all, get_cmdline_args, is_istream_empty};
 use ncbi_toolkit::corelib::ncbi_param::get_env;
 use ncbi_toolkit::corelib::ncbiapp::{CAppSetup, CNcbiApplication, app_main, get_arguments};
@@ -95,8 +94,7 @@ fn s_initialize_subject(db_args: &CBlastDatabaseArgs, opts_hndl: &Arc<CBlastOpti
         let db_adapter = CLocalDbAdapter::from_subjects(Some(subjects), Some(opts_hndl.clone()), true)?;
 
         let seq_src = db_adapter.make_seq_src()?;
-        debug_assert!(!seq_src.is_null());
-        let (subject_length, num_sequences) = unsafe { (blast_seq_src_get_tot_len(seq_src) as u64, blast_seq_src_get_num_seqs(seq_src)) };
+        let (subject_length, num_sequences) = (seq_src.get_tot_len() as u64, seq_src.get_num_seqs());
         Ok((Rc::new(db_adapter), subject_length, num_sequences))
     } else {
         let search_db = deref(search_db)?;

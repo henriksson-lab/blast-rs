@@ -9,6 +9,7 @@ use super::query_data::IQueryFactory;
 use super::seqinfosrc_bioseq::CBioseqSeqInfoSrc;
 use super::seqinfosrc_seqdb::CSeqDbSeqInfoSrc;
 use super::seqinfosrc_seqvec::CSeqVecSeqInfoSrc;
+use super::seqsrc_object::CSeqSrc;
 use super::seqsrc_multiseq::multi_seq_blast_seq_src_init;
 use super::seqsrc_query_factory::query_factory_blast_seq_src_init;
 use super::setup_factory::{CSetupFactory, s_check_for_blast_seq_src_errors};
@@ -16,19 +17,17 @@ use super::sseqloc::TSeqLocVector;
 use super::uniform_search::CSearchDatabase;
 use ncbi_toolkit::NCBI_THROW;
 use crate::algo::blast::core::blast_program::blast_subject_is_protein;
-use crate::algo::blast::core::blast_seqsrc::*;
 use ncbi_toolkit::corelib::ncbiexpt::CException;
 use ncbi_toolkit::corelib::string;
-use core::cell::{Cell, RefCell};
-use core::ptr::null_mut;
+use core::cell::RefCell;
 use ncbi_toolkit::corelib::ncbiexpt::abort;
 use std::rc::Rc;
 use std::sync::Arc;
 
 /// Interface to create a BlastSeqSrc suitable for use in CORE BLAST from a a variety of BLAST database/subject representations
 pub struct CLocalDbAdapter {
-    /// BLAST sequence source object, owned by this one
-    m_SeqSrc: Cell<*mut BlastSeqSrc>,
+    /// BLAST sequence source object
+    m_SeqSrc: RefCell<Option<Arc<CSeqSrc>>>,
     /// Object which provides sequence identifiers, lengths and masks of the subjects
     m_SeqInfoSrc: RefCell<Option<Rc<dyn IBlastSeqInfoSrc>>>,
     /// Database information
@@ -46,13 +45,13 @@ pub struct CLocalDbAdapter {
 }
 
 impl CLocalDbAdapter {
-    fn x_new(m_SeqSrc: *mut BlastSeqSrc) -> Self {
-        CLocalDbAdapter { m_SeqSrc: Cell::new(m_SeqSrc), m_SeqInfoSrc: RefCell::new(None), m_DbInfo: None, m_SubjectFactory: None, m_OptsHandle: None, m_Subjects: None, m_DbName: string::new(), m_DbScanMode: false }
+    fn x_new(m_SeqSrc: Option<Arc<CSeqSrc>>) -> Self {
+        CLocalDbAdapter { m_SeqSrc: RefCell::new(m_SeqSrc), m_SeqInfoSrc: RefCell::new(None), m_DbInfo: None, m_SubjectFactory: None, m_OptsHandle: None, m_Subjects: None, m_DbName: string::new(), m_DbScanMode: false }
     }
 
     /// Constructor for BLAST databases
     pub fn from_database(dbinfo: &CSearchDatabase) -> Self {
-        let mut r = Self::x_new(null_mut());
+        let mut r = Self::x_new(None);
         r.m_DbInfo = Some(Arc::new(dbinfo.clone()));
         r.m_DbName = dbinfo.get_database_name().clone();
         r
@@ -71,7 +70,7 @@ impl CLocalDbAdapter {
             CPsiBlastValidate::query_factory(&*subject_sequences, &opts_handle, EQueryFactoryType::eQFT_Subject)?;
         }
 
-        let mut r = Self::x_new(null_mut());
+        let mut r = Self::x_new(None);
         r.m_Subjects = subject_sequences.as_obj_mgr().map(|objmgr_qf| objmgr_qf.get_t_seq_loc_vector());
         debug_assert!(r.m_Subjects.as_ref().is_none_or(|s| !s.is_empty()));
         r.m_SubjectFactory = Some(subject_sequences);
@@ -80,9 +79,9 @@ impl CLocalDbAdapter {
         Ok(r)
     }
 
-    /// Constructor from an existing sequence source, which this object will own
-    pub fn from_seq_src(seqSrc: *mut BlastSeqSrc, seqInfoSrc: Rc<dyn IBlastSeqInfoSrc>) -> Self {
-        let r = Self::x_new(seqSrc);
+    /// Constructor from an existing sequence source
+    pub fn from_seq_src(seqSrc: Arc<CSeqSrc>, seqInfoSrc: Rc<dyn IBlastSeqInfoSrc>) -> Self {
+        let r = Self::x_new(Some(seqSrc));
         r.m_SeqInfoSrc.replace(Some(seqInfoSrc));
         r
     }
@@ -91,8 +90,8 @@ impl CLocalDbAdapter {
     /// chunks of the database it has assigned to different threads, this can be reset at the start of
     /// a PSI-BLAST iteration (or when reusing the same object to query the same database with different queries).
     pub fn reset_blast_seq_src_iteration(&self) {
-        if !self.m_SeqSrc.get().is_null() {
-            unsafe { blast_seq_src_reset_chunk_iterator(self.m_SeqSrc.get()) };
+        if let Some(seq_src) = &*self.m_SeqSrc.borrow() {
+            seq_src.reset_chunk_iterator();
         }
     }
 
@@ -100,24 +99,26 @@ impl CLocalDbAdapter {
         self.m_Subjects.as_ref().filter(|s| !s.is_empty())
     }
 
-    /// Retrieves or constructs the BlastSeqSrc, which stays the property of this object
-    pub fn make_seq_src(&self) -> Result<*mut BlastSeqSrc, CException> {
-        if self.m_SeqSrc.get().is_null() {
-            if let Some(db_info) = &self.m_DbInfo {
-                self.m_SeqSrc.set(CSetupFactory::create_blast_seq_src(db_info)?);
-            } else if let (Some(subject_factory), Some(opts_handle)) = (&self.m_SubjectFactory, &self.m_OptsHandle) {
-                let program = opts_handle.get_options().get_program_type();
-                self.m_SeqSrc.set(match self.x_subjects() {
-                    Some(subjects) => multi_seq_blast_seq_src_init(subjects.clone(), program, self.m_DbScanMode),
-                    None => query_factory_blast_seq_src_init(Some(subject_factory.clone()), program)?,
-                });
-                debug_assert!(!self.m_SeqSrc.get().is_null());
-            } else {
-                abort();
-            }
-            s_check_for_blast_seq_src_errors(self.m_SeqSrc.get())?;
+    /// Retrieves or constructs the BlastSeqSrc
+    pub fn make_seq_src(&self) -> Result<Arc<CSeqSrc>, CException> {
+        if let Some(seq_src) = &*self.m_SeqSrc.borrow() {
+            return Ok(seq_src.clone());
         }
-        Ok(self.m_SeqSrc.get())
+        let seq_src = Arc::new(if let Some(db_info) = &self.m_DbInfo {
+            CSetupFactory::create_blast_seq_src(db_info)?
+        } else if let (Some(subject_factory), Some(opts_handle)) = (&self.m_SubjectFactory, &self.m_OptsHandle) {
+            let program = opts_handle.get_options().get_program_type();
+            match self.x_subjects() {
+                Some(subjects) => multi_seq_blast_seq_src_init(subjects.clone(), program, self.m_DbScanMode),
+                None => query_factory_blast_seq_src_init(Some(subject_factory.clone()), program)?,
+            }
+        } else {
+            abort();
+        });
+        // It's kept even if there was an error
+        *self.m_SeqSrc.borrow_mut() = Some(seq_src.clone());
+        s_check_for_blast_seq_src_errors(&seq_src)?;
+        Ok(seq_src)
     }
 
     /// Retrieves or constructs the IBlastSeqInfoSrc
@@ -157,16 +158,14 @@ impl CLocalDbAdapter {
 
     /// Auxiliary function to determine if the database/subject sequences are protein
     pub fn is_protein(&self) -> bool {
-        unsafe {
-            if let Some(db_info) = &self.m_DbInfo {
-                db_info.is_protein()
-            } else if let Some(opts_handle) = &self.m_OptsHandle {
-                blast_subject_is_protein(opts_handle.get_options().get_program_type()) != 0
-            } else if !self.m_SeqSrc.get().is_null() {
-                blast_seq_src_get_is_prot(self.m_SeqSrc.get()) != 0
-            } else {
-                abort()
-            }
+        if let Some(db_info) = &self.m_DbInfo {
+            db_info.is_protein()
+        } else if let Some(opts_handle) = &self.m_OptsHandle {
+            blast_subject_is_protein(opts_handle.get_options().get_program_type()) != 0
+        } else if let Some(seq_src) = &*self.m_SeqSrc.borrow() {
+            seq_src.get_is_prot()
+        } else {
+            abort()
         }
     }
 
@@ -188,13 +187,5 @@ impl CLocalDbAdapter {
     /// Get CSearchDatabase object
     pub fn get_search_database(&self) -> Option<&Arc<CSearchDatabase>> {
         self.m_DbInfo.as_ref()
-    }
-}
-
-impl Drop for CLocalDbAdapter {
-    fn drop(&mut self) {
-        if !self.m_SeqSrc.get().is_null() {
-            unsafe { blast_seq_src_free(self.m_SeqSrc.get()) };
-        }
     }
 }

@@ -13,6 +13,7 @@ use crate::algo::blast::core::ncbi_std::{FALSE, TRUE};
 use ncbi_toolkit::corelib::ncbiexpt::CException;
 use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::TSequenceRanges;
 use ncbi_toolkit::{NCBI_THROW, STR};
+use core::ffi::c_void;
 use core::ops::{Deref, DerefMut};
 use core::ptr::null_mut;
 
@@ -79,6 +80,19 @@ impl Default for CBlastSeqLoc {
 
 // Safety of the functions: the lists come from functions of the core, and only the object uses its list
 impl CBlastSeqLoc {
+    /// Takes ownership.
+    ///
+    /// # Safety
+    /// The list has to come from the core, and nothing else may free or change it.
+    pub fn from_ptr(m_Head: *mut BlastSeqLoc) -> Self {
+        CBlastSeqLoc { m_Head, m_Tail: null_mut() }
+    }
+
+    /// For functions of the core that only read it
+    pub fn get(&self) -> *mut BlastSeqLoc {
+        self.m_Head
+    }
+
     pub fn is_empty(&self) -> bool {
         self.m_Head.is_null()
     }
@@ -154,6 +168,19 @@ impl CBlastMaskLoc {
     }
 }
 
+impl CSBlastProgress {
+    /// `SBlastProgressNew()`. `user_data` is for the function that can stop the search.
+    pub fn with_user_data(user_data: *mut c_void) -> Self {
+        // Safety: it only allocates, and keeps the pointer
+        Self::new(unsafe { s_blast_progress_new(user_data) })
+    }
+
+    /// One with the same data for another thread or chunk. None if this is empty
+    pub fn renew(&self) -> Option<Self> {
+        self.view().map(|progress| Self::with_user_data(progress.user_data))
+    }
+}
+
 impl CBlastQueryInfo {
     /// `BlastQueryInfoNew()`. None if there isn't enough memory
     pub fn with_queries(program: EBlastProgramType, num_queries: i32) -> Option<Self> {
@@ -165,6 +192,12 @@ impl CBlastQueryInfo {
 
 // Safety of the functions: that of `CCoreRef::new()`
 impl CCoreRef<'_, BlastQueryInfo> {
+    /// `BlastQueryInfoGetEffSearchSpace()`
+    pub fn eff_search_space(self, program: EBlastProgramType, query_index: i32) -> i64 {
+        assert!((0..self.num_queries).contains(&query_index));
+        unsafe { blast_query_info_get_eff_search_space(&*self, program, query_index) }
+    }
+
     /// `QueryInfo_GetSeqBufLen()`
     pub fn seq_buf_len(self) -> u32 {
         unsafe { query_info_get_seq_buf_len(&*self) }

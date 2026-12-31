@@ -9,7 +9,6 @@ use ncbi_toolkit::NCBI_THROW;
 use crate::algo::blast::core::blast_encoding::AMINOACID_TO_NCBISTDAA;
 use crate::algo::blast::core::blast_options::PSIBlastOptions;
 use crate::algo::blast::core::blast_psi::*;
-use crate::algo::blast::core::blast_rps::BlastRPSProfileHeader;
 use crate::algo::blast::core::ncbi_std::{FALSE, TRUE};
 use ncbi_toolkit::corelib::ncbiexpt::CException;
 use ncbi_toolkit::corelib::ncbiobj::deref;
@@ -72,13 +71,6 @@ impl Clone for CHitSegment {
     }
 }
 
-/// The offsets that follow a header, for `num_profiles` + 1 profiles, and the data after them
-unsafe fn s_profile_data<'a>(header: *const BlastRPSProfileHeader) -> (&'a [i32], *const u32) {
-    let num_offsets = (*header).num_profiles as usize + 1;
-    let start = (&raw const (*header).start_offsets).cast::<i32>();
-    (core::slice::from_raw_parts(start, num_offsets), start.add(num_offsets).cast())
-}
-
 impl CHitSegment {
     fn new(q: TRange, s: TRange) -> Self {
         CHitSegment { m_QueryRange: q, m_SubjectRange: s, m_MsaData: vec![], m_WFreqsData: vec![] }
@@ -86,11 +78,11 @@ impl CHitSegment {
 
     /// Allocate and populate arrays for MSA data (weighted residue counts and effective observations used
     /// for PSSM computation)
-    unsafe fn fill_data(&mut self, db_oid: i32, profile_data: &CBlastRPSInfo) {
+    fn fill_data(&mut self, db_oid: i32, profile_data: &CBlastRPSInfo) -> Result<(), CException> {
         let d = PSICdMsaCellData { wfreqs: null_mut(), iobsr: -1.0 };
         self.m_MsaData.resize((self.m_QueryRange.get_to() - self.m_QueryRange.get_from()) as usize, d);
-        self.x_fill_residue_counts(db_oid as usize, profile_data);
-        self.x_fill_observations(db_oid as usize, profile_data);
+        self.x_fill_residue_counts(db_oid as usize, profile_data)?;
+        self.x_fill_observations(db_oid as usize, profile_data)
     }
 
     /// Validate hit segment
@@ -121,50 +113,37 @@ impl CHitSegment {
         }
     }
 
-    unsafe fn x_fill_residue_counts(&mut self, db_oid: usize, profile_data: &CBlastRPSInfo) {
-        let header = (*profile_data.get()).freq_header;
-        debug_assert!(!header.is_null());
-
+    fn x_fill_residue_counts(&mut self, db_oid: usize, profile_data: &CBlastRPSInfo) -> Result<(), CException> {
         // Get weighted residue counts for CD
-        let (db_seq_offsets, db_counts) = s_profile_data(header);
-        let counts = db_counts.cast::<TFreqs>().add(db_seq_offsets[db_oid] as usize * kAlphabetSize);
+        let counts: &[TFreqs] = profile_data.frequencies()?.get(db_oid, kAlphabetSize)?;
         // correct for the extra sentinel column
-        let db_seq_length = db_seq_offsets[db_oid + 1] - db_seq_offsets[db_oid] - 1;
-        debug_assert!(db_seq_length > 0);
-        debug_assert!(self.m_SubjectRange.get_to() <= db_seq_length);
+        debug_assert!(self.m_SubjectRange.get_to() < (counts.len() / kAlphabetSize) as i32);
 
-        let num_columns = self.m_MsaData.len();
-        self.m_WFreqsData.resize(num_columns * kAlphabetSize, 0.0);
-        let wfreqs = self.m_WFreqsData.as_mut_ptr();
-        for (i, cell) in self.m_MsaData.iter_mut().enumerate() {
-            cell.wfreqs = wfreqs.add(i * kAlphabetSize);
-            let column = core::slice::from_raw_parts(counts.add((self.m_SubjectRange.get_from() as usize + i) * kAlphabetSize), kAlphabetSize);
-
+        self.m_WFreqsData.resize(self.m_MsaData.len() * kAlphabetSize, 0.0);
+        let columns = counts.chunks_exact(kAlphabetSize).skip(self.m_SubjectRange.get_from() as usize);
+        for ((cell, wfreqs), column) in self.m_MsaData.iter_mut().zip(self.m_WFreqsData.chunks_exact_mut(kAlphabetSize)).zip(columns) {
             // column-normalize residue counts
             let sum_freqs = column.iter().fold(0 as TFreqs, |sum, c| sum.wrapping_add(*c));
-            for (j, count) in column.iter().enumerate() {
-                *cell.wfreqs.add(j) = *count as f64 / sum_freqs as f64;
+            for (wfreq, count) in wfreqs.iter_mut().zip(column) {
+                *wfreq = *count as f64 / sum_freqs as f64;
             }
+            cell.wfreqs = wfreqs.as_mut_ptr();
         }
+        Ok(())
     }
 
-    unsafe fn x_fill_observations(&mut self, db_oid: usize, profile_data: &CBlastRPSInfo) {
-        // Get effective numbers of independent observations
-        let header = (*profile_data.get()).obsr_header;
-        debug_assert!(!header.is_null());
-
-        // Obtain and decompress effective observations for CD: pairs of a value and how often it occurs
-        let (offsets, data_start) = s_profile_data(header);
-        let data = core::slice::from_raw_parts(data_start.add(offsets[db_oid] as usize), (offsets[db_oid + 1] - offsets[db_oid]) as usize);
+    fn x_fill_observations(&mut self, db_oid: usize, profile_data: &CBlastRPSInfo) -> Result<(), CException> {
+        // Obtain and decompress effective numbers of independent observations for CD: pairs of a value and how often it occurs
+        let data = profile_data.observations()?.get(db_oid, 1)?;
         let mut obsr: Vec<TObsr> = vec![];
         for run in data.chunks_exact(2) {
             obsr.extend(std::iter::repeat_n(run[0], (run[1] as i32).max(0) as usize));
         }
 
-        let num_columns = self.m_SubjectRange.get_to() - self.m_SubjectRange.get_from();
-        for i in 0..num_columns as usize {
-            self.m_MsaData[i].iobsr = obsr[self.m_SubjectRange.get_from() as usize + i] as f64 / kRpsScaleFactor;
+        for (cell, obsr) in self.m_MsaData.iter_mut().zip(&obsr[self.m_SubjectRange.get_from() as usize..]) {
+            cell.iobsr = *obsr as f64 / kRpsScaleFactor;
         }
+        Ok(())
     }
 }
 
@@ -209,7 +188,7 @@ impl CHit {
         let mut db_oid = -1;
         seqdb.seqid_to_oid(&self.m_SubjectId, &mut db_oid)?;
         for seg in &mut self.m_SegmentList {
-            unsafe { seg.fill_data(db_oid, profile_data) };
+            seg.fill_data(db_oid, profile_data)?;
         }
         Ok(())
     }
@@ -511,16 +490,15 @@ impl CCddInputData {
     /// Validate multiple alignment of CDs; the original does this in debug mode only
     fn x_validate_msa(&self) -> Result<bool, CException> {
         const kGapChar: u8 = AMINOACID_TO_NCBISTDAA[b'-' as usize];
-        for row in self.m_MsaData.chunks(self.m_QueryData.len().max(1)) {
+        // The aligned cells of a row are those of the segments of the hit
+        for hit in &self.m_Hits {
             if self.m_QueryData.contains(&kGapChar) {
                 NCBI_THROW!(CBlastException, eInvalidArgument, "Query sequence cannot contain gaps");
             }
-            for cell in row.iter().filter(|cell| cell.is_aligned != FALSE) {
-                let data = unsafe { &*cell.data };
+            for (data, wfreqs) in hit.m_SegmentList.iter().flat_map(|seg| seg.m_MsaData.iter().zip(seg.m_WFreqsData.chunks_exact(kAlphabetSize))) {
                 if data.iobsr <= 0.0 {
                     NCBI_THROW!(CBlastException, eInvalidArgument, "Zero independent observations in domain model");
                 }
-                let wfreqs = unsafe { core::slice::from_raw_parts(data.wfreqs, kAlphabetSize) };
                 if wfreqs.iter().any(|f| *f < 0.0) {
                     NCBI_THROW!(CBlastException, eInvalidArgument, "Negative residue frequency in a domain model");
                 }

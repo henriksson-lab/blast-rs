@@ -1,33 +1,29 @@
 //! algo/blast/api/traceback_stage: the traceback stage of a search, which computes the alignments.
 //!
 //! The original also sets OMP_WAIT_POLICY for its OpenMP threads, which has no meaning here.
-use super::blast_aux::CSBlastProgress;
+use super::blast_aux::{CBlastHSPResults, CSBlastProgress};
 use super::blast_aux_priv::blast_build_search_result_set;
 use super::blast_exception::CBlastException;
 use super::blast_memento_priv::CBlastOptionsMemento;
 use super::blast_options::CBlastOptions;
 use super::blast_results::{CSearchResultSet, TQueryIdVector};
 use super::blast_seqalign::local_blast_results2_seq_align;
-use super::core_ref::{CCoreMut, CCoreRef};
+use super::core_own::CBlastSeqLoc;
+use super::core_ref::CCoreRef;
 use super::blast_seqinfosrc::IBlastSeqInfoSrc;
 use super::blast_types::*;
 use super::psiblast_aux_priv::psi_blast_setup_score_block;
 use super::query_data::IQueryFactory;
 use super::setup_factory::*;
 use ncbi_toolkit::NCBI_THROW;
-use crate::algo::blast::core::blast_diagnostics::blast_diagnostics_free;
 use crate::algo::blast::core::blast_hits::*;
 use crate::algo::blast::core::blast_program::*;
-use crate::algo::blast::core::blast_seqsrc::{BlastSeqSrc, blast_seq_src_get_name};
-use crate::algo::blast::core::blast_stat::blast_score_blk_free;
 use crate::algo::blast::core::blast_traceback::blast_run_traceback_search_with_interrupt;
-use crate::algo::blast::core::lookup_wrap::lookup_table_wrap_free;
 use crate::algo::blast::core::pattern::SPHIPatternSearchBlk;
 use ncbi_toolkit::corelib::ncbiexpt::{CException, catch_thrown};
 use ncbi_toolkit::corelib::ncbiobj::deref;
 use ncbi_toolkit::corelib::string;
 use ncbi_toolkit::objects::scoremat::CPssmWithParameters;
-use core::ffi::CStr;
 use core::ptr::{null, null_mut};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -56,15 +52,11 @@ pub struct CBlastTracebackSearch {
 }
 
 impl CBlastTracebackSearch {
-    /// Create a BlastSeqSrc wrapping a CSeqDB, for a search whose preliminary stage was run before; `seqsrc`
-    /// is not freed.
-    pub fn from_hsp_stream(qf: Arc<dyn IQueryFactory>, opts: Arc<CBlastOptions>, seqsrc: *mut BlastSeqSrc, seqinfosrc: Rc<dyn IBlastSeqInfoSrc>, hsps: Arc<TBlastHSPStream>, pssm: Option<&CPssmWithParameters>) -> Result<Self, CException> {
-        let name = unsafe { blast_seq_src_get_name(seqsrc) };
-        let dbname = if name.is_null() { string::new() } else { unsafe { CStr::from_ptr(name) }.to_bytes().to_vec() };
-
+    /// For a search whose preliminary stage was run before
+    pub fn from_hsp_stream(qf: Arc<dyn IQueryFactory>, opts: Arc<CBlastOptions>, seqsrc: Arc<TBlastSeqSrc>, seqinfosrc: Rc<dyn IBlastSeqInfoSrc>, hsps: Arc<TBlastHSPStream>, pssm: Option<&CPssmWithParameters>) -> Result<Self, CException> {
         let mut m_Messages = TSearchMessages::default();
-        let (mut internal_data, m_OptsMemento) = Self::x_init(&qf, &opts, pssm, &dbname, hsps, &mut m_Messages)?;
-        internal_data.m_SeqSrc = Some(Arc::new(TBlastSeqSrc::new(seqsrc, None)));
+        let (mut internal_data, m_OptsMemento) = Self::x_init(&qf, &opts, pssm, &seqsrc.get_name(), hsps, &mut m_Messages)?;
+        internal_data.m_SeqSrc = Some(seqsrc);
         internal_data.m_FnInterrupt = None;
         internal_data.m_ProgressMonitor = Some(Arc::new(CSBlastProgress::new(null_mut())));
         Ok(CBlastTracebackSearch {
@@ -86,13 +78,8 @@ impl CBlastTracebackSearch {
         // occurrences of the pattern
         let mut m_DBscanInfo = None;
         if blast_program_is_phi_blast(opts.get_program_type()) != 0 {
-            let diag = internal_data.borrow().m_Diagnostics.as_ref().map_or(null_mut(), |d| d.get_pointer());
-            if !diag.is_null() {
-                let ungapped_stat = unsafe { (*diag).ungapped_stat };
-                if !ungapped_stat.is_null() {
-                    m_DBscanInfo = Some(SDatabaseScanData { m_NumPatOccurInDB: unsafe { (*ungapped_stat).lookup_hits } as i32 });
-                }
-            }
+            let ungapped_stat = internal_data.borrow().m_Diagnostics.as_ref().and_then(|d| d.ungapped_stat());
+            m_DBscanInfo = ungapped_stat.map(|s| SDatabaseScanData { m_NumPatOccurInDB: s.lookup_hits as i32 });
         }
         let m_OptsMemento = opts.create_snapshot();
         CBlastTracebackSearch {
@@ -147,37 +134,37 @@ impl CBlastTracebackSearch {
 
         // 4. Create the BlastScoreBlk. Note: we don't need masked query regions, as these are generally
         // created in the preliminary stage of the BLAST search
-        let mut lookup_segments = null_mut();
-        let sbp = CSetupFactory::create_score_block(&opts_memento, &*query_data, if kIsPhiBlast { &mut lookup_segments } else { null_mut() }, messages, None, internal_data.m_RpsData.as_deref())?;
-        let lookup_segments_wrap = Arc::new(unsafe { CBlastSeqLocWrap::new(lookup_segments) });
-        internal_data.m_ScoreBlk = Some(Arc::new(TBlastScoreBlk::new(sbp, Some(blast_score_blk_free))));
+        let mut lookup_segments = CBlastSeqLoc::default();
+        let mut sbp = CSetupFactory::create_score_block(&opts_memento, &*query_data, kIsPhiBlast.then_some(&mut lookup_segments), messages, None, internal_data.m_RpsData.as_deref())?;
         if let Some(pssm) = pssm {
-            // Safety: nobody else uses it now
-            psi_blast_setup_score_block(deref(unsafe { CCoreMut::new(sbp) })?, pssm, messages, opts)?;
+            psi_blast_setup_score_block(sbp.view_mut(), pssm, messages, opts)?;
         }
 
         // 5. Create lookup table for PHI-BLAST
         if kIsPhiBlast {
-            debug_assert!(!lookup_segments.is_null());
+            debug_assert!(!lookup_segments.is_empty());
             debug_assert!(internal_data.m_RpsData.is_none());
-            let lut = CSetupFactory::create_lookup_table(&*query_data, &opts_memento, sbp, &lookup_segments_wrap, None, null_mut(), 1)?;
-            internal_data.m_LookupTable = Some(Arc::new(TLookupTableWrap::new(lut, Some(lookup_table_wrap_free))));
+            let lut = CSetupFactory::create_lookup_table(&*query_data, &opts_memento, &sbp, &Arc::new(CBlastSeqLocWrap::new(lookup_segments)), None, None, 1)?;
+            internal_data.m_LookupTable = Some(Arc::new(lut));
         }
 
+        internal_data.m_ScoreBlk = Some(Arc::new(sbp));
+
         // 6. Create diagnostics
-        internal_data.m_Diagnostics = Some(Arc::new(TBlastDiagnostics::new(CSetupFactory::create_diagnostics_structure(), Some(blast_diagnostics_free))));
+        internal_data.m_Diagnostics = Some(Arc::new(CSetupFactory::create_diagnostics_structure()));
 
         // 7. Attach HSP stream
         internal_data.m_HspStream = Some(hsps);
         Ok((internal_data, opts_memento))
     }
 
-    /// Run the traceback stage, without conversion of its results; the caller owns them.
-    pub fn run_simple(&mut self) -> Result<*mut BlastHSPResults, CException> {
+    /// Run the traceback stage, without conversion of its results.
+    pub fn run_simple(&mut self) -> Result<CBlastHSPResults, CException> {
         let mut internal_data = self.m_InternalData.borrow_mut();
         let memento = &self.m_OptsMemento;
         let mut phi_lookup_table: *mut SPHIPatternSearchBlk = null_mut();
-        let mut hsp_results: *mut BlastHSPResults = null_mut();
+        let hsp_results = CBlastHSPResults::default();
+        // Safety: this object keeps all these structures, and they are complete
         unsafe {
             // For PHI BLAST we need to pass the pattern search items structure to the traceback code
             if blast_program_is_phi_blast(memento.m_ProgramType) != 0 {
@@ -217,19 +204,12 @@ impl CBlastTracebackSearch {
                 hsp_stream,
                 internal_data.m_RpsData.as_ref().map_or(null(), |r| r.get()),
                 phi_lookup_table,
-                &mut hsp_results,
+                hsp_results.as_ptr(),
                 internal_data.m_FnInterrupt,
                 progress,
                 self.base.get_number_of_threads(),
             ));
-            let status = match status {
-                Ok(status) => status,
-                Err(e) => {
-                    blast_hsp_results_free(hsp_results);
-                    return Err(e);
-                }
-            };
-            if status != 0 {
+            if status? != 0 {
                 NCBI_THROW!(CBlastException, eCoreBlastError, "Traceback failed");
             }
         }
@@ -238,18 +218,17 @@ impl CBlastTracebackSearch {
 
     /// Run the traceback search.
     pub fn run(&mut self) -> Result<CSearchResultSet, CException> {
-        let hitlist_size_backup = unsafe { (*self.m_OptsMemento.m_HitSaveOpts).hitlist_size };
-        let hsp_results = wrap_hsp_results(self.run_simple()?);
-        // This is the data resulting from the traceback phase (before it is converted to ASN.1). We wrap it
-        // this way so it is released even if an exception is thrown below.
+        let hitlist_size_backup = self.m_OptsMemento.hit_save_opts().hitlist_size;
+        // This is the data resulting from the traceback phase (before it is converted to ASN.1).
+        let mut hsp_results = self.run_simple()?;
+        // Safety: the options object has the structure
         unsafe { (*self.m_OptsMemento.m_HitSaveOpts).hitlist_size = hitlist_size_backup };
 
         let qdata = self.m_QueryFactory.make_local_query_data(&self.m_Options)?;
         let mut subj_masks = vec![];
         let program = self.m_OptsMemento.m_ProgramType;
         let aligns = local_blast_results2_seq_align(
-            // Safety: only this function has them
-            unsafe { CCoreMut::new(hsp_results.get_pointer()) },
+            hsp_results.view_mut(),
             &*qdata,
             &*self.m_SeqInfoSrc,
             program,
@@ -267,8 +246,8 @@ impl CBlastTracebackSearch {
         let internal_data = self.m_InternalData.borrow();
         blast_build_search_result_set(
             &query_ids,
-            // Safety: the internal data and the query data keep them
-            deref(unsafe { CCoreRef::new(deref(internal_data.m_ScoreBlk.as_ref())?.get_pointer()) })?,
+            deref(internal_data.m_ScoreBlk.as_ref())?.view(),
+            // Safety: the query data keep it
             deref(unsafe { CCoreRef::new(internal_data.m_QueryInfo) })?,
             program,
             aligns,

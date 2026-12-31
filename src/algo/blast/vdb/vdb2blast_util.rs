@@ -9,7 +9,7 @@ use super::vdb_priv::*;
 use super::vdbsequtil::*;
 use crate::algo::blast::api::blast_seqinfosrc::IBlastSeqInfoSrc;
 use crate::algo::blast::core::blast_seqsrc::*;
-use crate::algo::blast::core::blast_seqsrc::_blast_seq_src_impl_get_data_structure;
+use crate::algo::blast::api::seqsrc_object::CSeqSrc;
 use crate::algo::blast::core::ncbi_std::*;
 use ncbi_toolkit::corelib::ncbi_system::CSystemInfo;
 use ncbi_toolkit::corelib::ncbidiag::*;
@@ -44,12 +44,11 @@ impl IBlastSeqInfoSrc for CVDBSeqInfoSrc {
     }
 
     fn get_length(&self, oid: u32) -> Result<u32, CException> {
-        let mut oid = oid as i32;
-        Ok(unsafe { blast_seq_src_get_seq_len(self.m_sraBlastUtil.get_sra_seq_src()?, (&raw mut oid).cast()) } as u32)
+        Ok(self.m_sraBlastUtil.m_seqSrc.get_seq_len(oid as i32) as u32)
     }
 
     fn size(&self) -> Result<usize, CException> {
-        Ok(unsafe { blast_seq_src_get_num_seqs(self.m_sraBlastUtil.get_sra_seq_src()?) } as usize)
+        Ok(self.m_sraBlastUtil.m_seqSrc.get_num_seqs() as usize)
     }
 
     /// Always false: there are no GI lists for these
@@ -85,12 +84,10 @@ pub use IDType::*;
 /// CVDBBlastUtil: this class allows to construct the VDB BlastSeqSrc and IBlastSeqInfoSrc objects, and CBioseq objects for sequences of
 /// the runs.
 pub struct CVDBBlastUtil {
-    /// Is this object the owner of the BlastSeqSrc?
-    m_bOwnSeqSrc: bool,
     /// List of all runs, separated by spaces
     m_strAllRuns: string,
     /// The sequence source
-    m_seqSrc: *mut BlastSeqSrc,
+    m_seqSrc: Arc<CSeqSrc>,
     /// Of reference sequences instead of reads
     m_isCSRAUtil: bool,
     m_IncludeFilteredReads: bool,
@@ -124,13 +121,15 @@ unsafe fn s_take_string(s: *mut c_char) -> string {
 }
 
 /// Opens the runs. Also returns the names of those that can't be opened, and their number (or -1).
-unsafe fn s_seq_src_init(runs: &[string], is_csra: bool, include_filtered_reads: bool) -> (*mut BlastSeqSrc, Vec<string>, u32) {
+fn s_seq_src_init(runs: &[string], is_csra: bool, include_filtered_reads: bool) -> (Option<CSeqSrc>, Vec<string>, u32) {
     let accessions: Vec<CString> = runs.iter().map(|r| CString::new(r.as_slice()).unwrap_or_default()).collect();
     let pointers: Vec<*const c_char> = accessions.iter().map(|a| a.as_ptr()).collect();
     let mut is_run_excluded = vec![FALSE; runs.len()];
     let mut rc = 0;
-    let seq_src =
-        sra_blast_seq_src_init(pointers.as_ptr(), runs.len() as u32, FALSE, is_run_excluded.as_mut_ptr(), &mut rc, is_csra as Boolean, include_filtered_reads as Boolean);
+    // Safety: there are as many names and flags as runs
+    let seq_src = unsafe {
+        CSeqSrc::from_ptr(sra_blast_seq_src_init(pointers.as_ptr(), runs.len() as u32, FALSE, is_run_excluded.as_mut_ptr(), &mut rc, is_csra as Boolean, include_filtered_reads as Boolean))
+    };
     let excluded = runs.iter().zip(is_run_excluded).filter(|(_, x)| *x != FALSE).map(|(r, _)| r.clone()).collect();
     (seq_src, excluded, rc)
 }
@@ -163,59 +162,49 @@ unsafe fn s_make_bioseq(cstr_seq: *mut c_char, id: CSeq_id, oid: u64) -> Result<
 
 impl CVDBBlastUtil {
     /// Construct from the list of runs, separated by spaces. Throws if the runs can't be opened or have too many sequences.
-    pub fn new(strAllRuns: &string, bOwnSeqSrc: bool, bCSRA: bool, bIncludeFilteredReads: bool) -> Result<Rc<Self>, CException> {
-        let r = Self::x_new(strAllRuns, bOwnSeqSrc, bCSRA, bIncludeFilteredReads)?;
-        if unsafe { blast_seq_src_get_num_seqs(r.m_seqSrc) } == VDBSRC_OVERFLOW_RV {
+    pub fn new(strAllRuns: &string, bCSRA: bool, bIncludeFilteredReads: bool) -> Result<Rc<Self>, CException> {
+        let r = Self::x_new(strAllRuns, bCSRA, bIncludeFilteredReads)?;
+        if r.m_seqSrc.get_num_seqs() == VDBSRC_OVERFLOW_RV {
             NCBI_THROW!(CException, eUnknown, "VDB Num of seqs overflow");
         }
         Ok(r)
     }
 
-    fn x_new(strAllRuns: &string, bOwnSeqSrc: bool, bCSRA: bool, bIncludeFilteredReads: bool) -> Result<Rc<Self>, CException> {
-        let mut r =
-            CVDBBlastUtil { m_bOwnSeqSrc: bOwnSeqSrc, m_strAllRuns: strAllRuns.clone(), m_seqSrc: null_mut(), m_isCSRAUtil: bCSRA, m_IncludeFilteredReads: bIncludeFilteredReads };
-        r.m_seqSrc = r.x_make_vdb_seq_src()?;
-        Ok(Rc::new(r))
+    fn x_new(strAllRuns: &string, bCSRA: bool, bIncludeFilteredReads: bool) -> Result<Rc<Self>, CException> {
+        let m_seqSrc = Arc::new(Self::x_make_vdb_seq_src(strAllRuns, bCSRA, bIncludeFilteredReads)?);
+        Ok(Rc::new(CVDBBlastUtil { m_strAllRuns: strAllRuns.clone(), m_seqSrc, m_isCSRAUtil: bCSRA, m_IncludeFilteredReads: bIncludeFilteredReads }))
     }
 
     /// For statistics: `CVDBBlastUtil(bool, const string&)`, which has no limit of the number of sequences
     fn x_new_for_stats(bCSRA: bool, strAllRuns: &string) -> Result<Rc<Self>, CException> {
-        Self::x_new(strAllRuns, true, bCSRA, false)
+        Self::x_new(strAllRuns, bCSRA, false)
     }
 
     /// Get all the runs, sorted and each only once
-    fn x_get_sra_run_accessions(&self) -> Result<Vec<string>, CException> {
+    fn x_get_sra_run_accessions(strAllRuns: &string) -> Result<Vec<string>, CException> {
         let mut vecSRARunAccessions = vec![];
-        NStr::split(&self.m_strAllRuns, b" ", &mut vecSRARunAccessions, NStr::fSplit_Tokenize)?;
+        NStr::split(strAllRuns, b" ", &mut vecSRARunAccessions, NStr::fSplit_Tokenize)?;
         let string_set: BTreeSet<string> = vecSRARunAccessions.into_iter().filter(|s| !s.is_empty()).collect();
         if string_set.is_empty() {
-            NCBI_THROW!(CException, eUnknown, STR!("Invalid SRA accession list: ", &self.m_strAllRuns));
+            NCBI_THROW!(CException, eUnknown, STR!("Invalid SRA accession list: ", strAllRuns));
         }
         Ok(string_set.into_iter().collect())
     }
 
     /// Construct the sequence source
-    fn x_make_vdb_seq_src(&self) -> Result<*mut BlastSeqSrc, CException> {
-        let vecSRARunAccessions = self.x_get_sra_run_accessions()?;
-        unsafe {
-            let (seqSrc, excluded_runs, rc) = s_seq_src_init(&vecSRARunAccessions, self.m_isCSRAUtil, self.m_IncludeFilteredReads);
-            if rc > 0 && !excluded_runs.is_empty() {
-                if !seqSrc.is_null() {
-                    blast_seq_src_free(seqSrc);
-                }
-                NCBI_THROW!(CException, eUnknown, STR!("Error opening the following db(s): ", s_list(&excluded_runs)));
-            }
-            if seqSrc.is_null() {
-                NCBI_THROW!(CException, eUnknown, "Failed to construct the VDB BlastSeqSrc object");
-            }
-            let errMsg = blast_seq_src_get_init_error(seqSrc);
-            if !errMsg.is_null() {
-                let strErrMsg = s_take_string(errMsg);
-                blast_seq_src_free(seqSrc);
-                NCBI_THROW!(CException, eUnknown, STR!("VDB BlastSeqSrc construction failed: ", strErrMsg));
-            }
-            Ok(seqSrc)
+    fn x_make_vdb_seq_src(strAllRuns: &string, isCSRAUtil: bool, includeFilteredReads: bool) -> Result<CSeqSrc, CException> {
+        let vecSRARunAccessions = Self::x_get_sra_run_accessions(strAllRuns)?;
+        let (seqSrc, excluded_runs, rc) = s_seq_src_init(&vecSRARunAccessions, isCSRAUtil, includeFilteredReads);
+        if rc > 0 && !excluded_runs.is_empty() {
+            NCBI_THROW!(CException, eUnknown, STR!("Error opening the following db(s): ", s_list(&excluded_runs)));
         }
+        let Some(seqSrc) = seqSrc else {
+            NCBI_THROW!(CException, eUnknown, "Failed to construct the VDB BlastSeqSrc object");
+        };
+        if let Some(strErrMsg) = seqSrc.get_init_error() {
+            NCBI_THROW!(CException, eUnknown, STR!("VDB BlastSeqSrc construction failed: ", strErrMsg));
+        }
+        Ok(seqSrc)
     }
 
     /// Initialize the library's manager, whose messages go to stderr
@@ -242,11 +231,8 @@ impl CVDBBlastUtil {
     }
 
     /// Access the VDB BlastSeqSrc
-    pub fn get_sra_seq_src(&self) -> Result<*mut BlastSeqSrc, CException> {
-        if self.m_seqSrc.is_null() {
-            NCBI_THROW!(CException, eUnknown, "VDB BlastSeqSrc is not available");
-        }
-        Ok(self.m_seqSrc)
+    pub fn get_sra_seq_src(&self) -> Arc<CSeqSrc> {
+        self.m_seqSrc.clone()
     }
 
     /// Construct and return the information about the sequences, which keeps this object
@@ -255,7 +241,7 @@ impl CVDBBlastUtil {
     }
 
     fn x_vdb_data(&self) -> Result<*mut TVDBData, CException> {
-        let vdbData = unsafe { _blast_seq_src_impl_get_data_structure(self.get_sra_seq_src()?) }.cast::<TVDBData>();
+        let vdbData = unsafe { _blast_seq_src_impl_get_data_structure(self.m_seqSrc.get_pointer()) }.cast::<TVDBData>();
         if vdbData.is_null() {
             NCBI_THROW!(CException, eUnknown, "Invalid VDB BlastSeqSrc");
         }
@@ -264,7 +250,6 @@ impl CVDBBlastUtil {
 
     /// Get the ordinal number for the VDB sequence ID.
     pub fn get_oid_from_vdb_seq_id(&self, seqId: &CSeq_id) -> Result<u32, CException> {
-        self.get_sra_seq_src()?;
         let nameStr = match seqId {
             CSeq_id::e_General(CDbtag { tag: CObject_id::e_Str(tag), .. }) => tag.clone(),
             CSeq_id::e_General(_) => NCBI_THROW!(CException, eUnknown, "Incomplete SeqID for SRA sequence"),
@@ -422,8 +407,7 @@ impl CVDBBlastUtil {
     /// Check if the runs can be opened; throws if not
     pub fn check_vdbs(vdbs: &[string]) -> Result<(), CException> {
         // The original doesn't free the sequence source
-        let (seqSrc, cannot_open, _) = unsafe { s_seq_src_init(vdbs, false, false) };
-        unsafe { blast_seq_src_free(seqSrc) };
+        let (_, cannot_open, _) = s_seq_src_init(vdbs, false, false);
         if !cannot_open.is_empty() {
             NCBI_THROW!(CException, eInvalid, STR!("Invalid vdbs: ", s_list(&cannot_open)));
         }
@@ -437,13 +421,5 @@ impl CVDBBlastUtil {
             return 0;
         }
         ((mem_size as f64 * 0.5 / VDB_2NA_CHUNK_BUF_SIZE as f64) as u32).max(1)
-    }
-}
-
-impl Drop for CVDBBlastUtil {
-    fn drop(&mut self) {
-        if self.m_bOwnSeqSrc && !self.m_seqSrc.is_null() {
-            unsafe { blast_seq_src_free(self.m_seqSrc) };
-        }
     }
 }

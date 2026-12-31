@@ -16,7 +16,6 @@ use crate::algo::blast::api::seqsrc_multiseq::multi_seq_blast_seq_src_init;
 use crate::algo::blast::api::sseqloc::TSeqLocVector;
 use crate::algo::blast::core::blast_message::*;
 use crate::algo::blast::core::blast_program::eBlastTypeBlastp;
-use crate::algo::blast::core::blast_seqsrc::blast_seq_src_free;
 use ncbi_toolkit::corelib::ncbiexpt::CException;
 use ncbi_toolkit::corelib::ncbiobj::deref;
 use ncbi_toolkit::corelib::ncbistre::CNcbiOstream;
@@ -197,11 +196,9 @@ impl CBlastKmerSearch {
 
                 let seq_src = multi_seq_blast_seq_src_init(subject_tsl.clone(), eBlastTypeBlastp, true);
                 let seqinfo_src = Rc::new(CSeqVecSeqInfoSrc::new(subject_tsl)?);
-                let mut lcl_blast = CLocalBlast::from_seq_src(qfactory, &self.m_OptsHandle, seq_src, Some(seqinfo_src))?;
+                let mut lcl_blast = CLocalBlast::from_seq_src(qfactory, &self.m_OptsHandle, Arc::new(seq_src), Some(seqinfo_src))?;
                 let my_blast_results = lcl_blast.run()?;
                 s_add_new_result_set(&mut search_results, &my_blast_results);
-                drop(lcl_blast);
-                unsafe { blast_seq_src_free(seq_src) };
             } else {
                 let mut msg = TSearchMessages::default();
                 if results.has_errors() || results.has_warnings() {

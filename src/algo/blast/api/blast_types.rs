@@ -3,7 +3,7 @@
 //! The functions this header declares are in `blast_aux.rs`, as in the original.
 use ncbi_toolkit::STR;
 use crate::algo::blast::core::blast_def::BlastSeqLoc;
-use crate::algo::blast::core::blast_filter::blast_seq_loc_free;
+use super::core_own::CBlastSeqLoc;
 use crate::algo::blast::core::blast_message::{EBlastSeverity, eBlastSevError, eBlastSevFatal, eBlastSevInfo, eBlastSevWarning};
 use ncbi_toolkit::corelib::string;
 use ncbi_toolkit::objects::seqalign::CSeq_align_set;
@@ -162,27 +162,17 @@ pub use EResultType::*;
 /// Elements are missing where a query could not be searched.
 pub type TSeqAlignVector = Vec<Option<Arc<CSeq_align_set>>>;
 
-/// Wrapper for BlastSeqLoc structure.
+/// Wrapper for BlastSeqLoc structure: nothing changes it any more.
 pub struct CBlastSeqLocWrap {
-    locs_: *mut BlastSeqLoc,
+    locs_: CBlastSeqLoc,
 }
 
-unsafe impl Send for CBlastSeqLocWrap {}
-unsafe impl Sync for CBlastSeqLocWrap {}
-
 impl CBlastSeqLocWrap {
-    /// Takes ownership of `locs`.
-    pub unsafe fn new(locs: *mut BlastSeqLoc) -> Self {
-        CBlastSeqLocWrap { locs_: locs }
+    pub fn new(locs_: CBlastSeqLoc) -> Self {
+        CBlastSeqLocWrap { locs_ }
     }
 
     pub fn get_locs(&self) -> *mut BlastSeqLoc {
-        self.locs_
-    }
-}
-
-impl Drop for CBlastSeqLocWrap {
-    fn drop(&mut self) {
-        unsafe { blast_seq_loc_free(self.locs_) };
+        self.locs_.get()
     }
 }

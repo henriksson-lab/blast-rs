@@ -1,5 +1,6 @@
 //! algo/blast/api/psiblast_impl: the search of PSI-BLAST with a position-specific scoring matrix (PSSM) or a query, in a
 //! database or in sequences.
+use super::core_ref::EKarlinBlk;
 use super::blast_exception::CBlastException;
 use super::blast_options::CBlastOptions;
 use super::blast_options_handle::CBlastOptionsHandle;
@@ -104,8 +105,8 @@ impl CPsiBlastImpl {
         if let Some(pssm) = &mut self.m_Pssm {
             let pssm = &mut pssm.pssm;
             let core_data = core_data.borrow();
-            let sbp = deref(core_data.m_ScoreBlk.as_ref())?.get_pointer();
-            let (gapped, ungapped) = unsafe { (&**(*sbp).kbp_gap_psi, &**(*sbp).kbp_psi) };
+            let sbp = deref(core_data.m_ScoreBlk.as_ref())?.view();
+            let (gapped, ungapped) = (deref(sbp.karlin_blk(EKarlinBlk::eGapPsi, 0))?, deref(sbp.karlin_blk(EKarlinBlk::ePsi, 0))?);
             pssm.set_lambda(gapped.lambda);
             pssm.set_kappa(gapped.k);
             pssm.set_h(gapped.h);

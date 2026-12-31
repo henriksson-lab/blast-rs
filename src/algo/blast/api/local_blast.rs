@@ -11,23 +11,20 @@ use super::local_db_adapter::CLocalDbAdapter;
 use super::prelim_stage::CBlastPrelimSearch;
 use super::query_data::IQueryFactory;
 use super::seqinfosrc_seqdb::CSeqDbSeqInfoSrc;
-use super::setup_factory::{CRefInternalData, CThreadable};
+use super::seqsrc_object::CSeqSrc;
+use super::setup_factory::{CRefInternalData, CThreadable, TBlastDiagnostics};
 use super::traceback_stage::CBlastTracebackSearch;
 use super::uniform_search::CSearchDatabase;
 use ncbi_toolkit::NCBI_THROW;
 use crate::algo::blast::core::blast_def::{CODON_LENGTH, TInterruptFnPtr};
-use crate::algo::blast::core::blast_diagnostics::{BlastDiagnostics, blast_diagnostics_copy};
 use crate::algo::blast::core::blast_message::*;
 use crate::algo::blast::core::blast_program::*;
-use crate::algo::blast::core::blast_seqsrc::*;
 use ncbi_toolkit::corelib::ncbi_param::get_env;
 use ncbi_toolkit::corelib::ncbiexpt::CException;
 use ncbi_toolkit::corelib::ncbiobj::deref;
 use ncbi_toolkit::corelib::ncbistr::NStr;
-use ncbi_toolkit::corelib::string;
 use ncbi_toolkit::objtools::blast::seqdb_reader::seqdbcommon::CSeqDBException;
-use core::ffi::{CStr, c_void};
-use core::ptr::null_mut;
+use core::ffi::c_void;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -79,14 +76,12 @@ pub struct CLocalBlast {
 }
 
 /// Initialize the IBlastSeqInfoSrc from data obtained from the BlastSeqSrc (for database searches only)
-unsafe fn s_init_seq_info_src(seqsrc: *const BlastSeqSrc) -> Result<Rc<dyn IBlastSeqInfoSrc>, CException> {
-    let seqsrc_name = blast_seq_src_get_name(seqsrc);
-    let db_name = if seqsrc_name.is_null() { string::new() } else { CStr::from_ptr(seqsrc_name).to_bytes().to_vec() };
+fn s_init_seq_info_src(seqsrc: &CSeqSrc) -> Result<Rc<dyn IBlastSeqInfoSrc>, CException> {
+    let db_name = seqsrc.get_name();
     if db_name.is_empty() {
         NCBI_THROW!(CBlastException, eNotSupported, "BlastSeqSrc does not provide a name, probably it is not a BLAST database");
     }
-    let is_prot = blast_seq_src_get_is_prot(seqsrc) != 0;
-    Ok(Rc::new(CSeqDbSeqInfoSrc::from_name(&db_name, is_prot)?))
+    Ok(Rc::new(CSeqDbSeqInfoSrc::from_name(&db_name, seqsrc.get_is_prot())?))
 }
 
 impl CLocalBlast {
@@ -108,8 +103,8 @@ impl CLocalBlast {
         Ok(CLocalBlast { m_LocalDbAdapter: Some(db), ..Self::x_new(qf, opts, prelim) })
     }
 
-    /// Constructor with sequence source, which isn't freed, and information about its sequences
-    pub fn from_seq_src(qf: Arc<dyn IQueryFactory>, opts_handle: &CBlastOptionsHandle, seqsrc: *mut BlastSeqSrc, seqInfoSrc: Option<Rc<dyn IBlastSeqInfoSrc>>) -> Result<Self, CException> {
+    /// Constructor with sequence source and information about its sequences
+    pub fn from_seq_src(qf: Arc<dyn IQueryFactory>, opts_handle: &CBlastOptionsHandle, seqsrc: Arc<CSeqSrc>, seqInfoSrc: Option<Rc<dyn IBlastSeqInfoSrc>>) -> Result<Self, CException> {
         let opts = opts_handle.set_options().clone();
         let prelim = CBlastPrelimSearch::from_seq_src(qf.clone(), opts.clone(), seqsrc, None)?;
         Ok(CLocalBlast { m_SeqInfoSrc: seqInfoSrc, ..Self::x_new(qf, opts, prelim) })
@@ -201,7 +196,7 @@ impl CLocalBlast {
             // filtered GI lists.
             adapter.make_seq_info_src()?
         } else {
-            unsafe { s_init_seq_info_src(deref(internal_data.borrow().m_SeqSrc.as_ref())?.get_pointer())? }
+            s_init_seq_info_src(deref(internal_data.borrow().m_SeqSrc.as_ref())?)?
         };
 
         let mut tback_search = CBlastTracebackSearch::from_internal_data(self.m_QueryFactory.clone(), internal_data, self.m_Opts.clone(), seqinfo_src, search_msgs);
@@ -215,18 +210,13 @@ impl CLocalBlast {
         Ok(retval)
     }
 
-    fn x_diagnostics(&self) -> *mut BlastDiagnostics {
-        self.m_InternalData.as_ref().map_or(null_mut(), |data| data.borrow().m_Diagnostics.as_ref().map_or(null_mut(), |d| d.get_pointer()))
-    }
-
     /// Retrieve the number of extensions performed during the search
     pub fn get_num_extensions(&self) -> i32 {
-        let diag = self.x_diagnostics();
-        unsafe { if !diag.is_null() && !(*diag).ungapped_stat.is_null() { (*(*diag).ungapped_stat).good_init_extends } else { 0 } }
+        self.get_diagnostics().and_then(|d| d.ungapped_stat()).map_or(0, |s| s.good_init_extends)
     }
 
-    /// Retrieve diagnostics from the preliminary search; the caller owns them.
-    pub fn get_diagnostics(&self) -> *mut BlastDiagnostics {
-        if self.m_InternalData.is_none() { null_mut() } else { unsafe { blast_diagnostics_copy(self.x_diagnostics()) } }
+    /// Retrieve diagnostics from the preliminary search
+    pub fn get_diagnostics(&self) -> Option<Arc<TBlastDiagnostics>> {
+        self.m_InternalData.as_ref()?.borrow().m_Diagnostics.clone()
     }
 }

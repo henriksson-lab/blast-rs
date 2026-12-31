@@ -2,21 +2,19 @@
 //!
 //! Left out: `s_PrintVector`, `operator<<` and the members of `CContextTranslator` for them, which only
 //! print traces of debug builds.
-use super::blast_aux::CSBlastProgress;
 use super::blast_aux_priv::blast_setup_preliminary_search_ex;
 use super::blast_options::CBlastOptions;
 use super::effsearchspace_calc::CEffectiveSearchSpaceCalculator;
 use super::query_data::{ILocalQueryData, IQueryFactory};
-use super::setup_factory::{CRefInternalData, TBlastSeqSrc};
+use super::setup_factory::CRefInternalData;
 use super::split_query_blk::CSplitQueryBlk;
 use crate::algo::blast::core::blast_def::CODON_LENGTH;
 use crate::algo::blast::core::blast_program::*;
 use crate::algo::blast::core::blast_query_info::blast_get_query_index_from_context;
-use crate::algo::blast::core::blast_seqsrc::*;
-use crate::algo::blast::core::blast_util::s_blast_progress_new;
 use crate::algo::blast::core::split_query::kInvalidContext;
 use ncbi_toolkit::corelib::ncbi_param::get_env;
 use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiobj::deref;
 use ncbi_toolkit::corelib::ncbistr::NStr;
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -86,49 +84,39 @@ pub fn split_query_set_effective_search_space(options: &Arc<CBlastOptions>, full
     }
     let full_data = full_data.borrow();
 
-    let seqsrc = full_data.m_SeqSrc.as_ref().unwrap().get_pointer();
-    let (num_seqs, total_length) = unsafe {
-        let mut total_length = blast_seq_src_get_tot_len_stats(seqsrc);
-        if total_length <= 0 {
-            total_length = blast_seq_src_get_tot_len(seqsrc);
-        }
-        let mut num_seqs = blast_seq_src_get_num_seqs_stats(seqsrc);
-        if num_seqs <= 0 {
-            num_seqs = blast_seq_src_get_num_seqs(seqsrc);
-        }
-        (num_seqs, total_length)
-    };
-    let sbp = full_data.m_ScoreBlk.as_ref().unwrap().get_pointer();
-    let calc = CEffectiveSearchSpaceCalculator::new(full_query_fact.clone(), options, num_seqs, total_length, sbp)?;
+    let seqsrc = full_data.m_SeqSrc.as_deref().unwrap();
+    let mut total_length = seqsrc.get_tot_len_stats();
+    if total_length <= 0 {
+        total_length = seqsrc.get_tot_len();
+    }
+    let mut num_seqs = seqsrc.get_num_seqs_stats();
+    if num_seqs <= 0 {
+        num_seqs = seqsrc.get_num_seqs();
+    }
+    let calc = CEffectiveSearchSpaceCalculator::new(full_query_fact.clone(), options, num_seqs, total_length, full_data.m_ScoreBlk.as_deref())?;
 
-    let qinfo = full_data.m_QueryInfo;
-    debug_assert!(!qinfo.is_null());
-    let last_context = unsafe { (*qinfo).last_context } as usize;
-    let eff_searchsp: Vec<i64> = (0..=last_context).map(|index| calc.get_eff_search_space_for_context(index)).collect();
+    // The query information of the calculator is that of the full data
+    let eff_searchsp: Vec<i64> = calc.get_query_info().contexts().iter().map(|context| context.eff_searchsp).collect();
     options.set_effective_search_space_vector(&eff_searchsp)
 }
 
 /// Function used by search class to retrieve a query factory for a given chunk
 pub fn split_query_create_chunk_data(qf: &Arc<dyn IQueryFactory>, options: &Arc<CBlastOptions>, full_data: &CRefInternalData, num_threads: usize) -> Result<CRefInternalData, CException> {
     let full_data = full_data.borrow();
-    unsafe {
-        let seqsrc = blast_seq_src_copy(full_data.m_SeqSrc.as_ref().unwrap().get_pointer());
-        let setup_data = blast_setup_preliminary_search_ex(qf, options, None, seqsrc, num_threads)?;
-        blast_seq_src_reset_chunk_iterator(seqsrc);
-        let mut chunk_data = setup_data.m_InternalData.borrow_mut();
-        chunk_data.m_SeqSrc = Some(Arc::new(TBlastSeqSrc::new(seqsrc, Some(blast_seq_src_free))));
+    let seqsrc = deref(full_data.m_SeqSrc.as_ref())?.copy();
+    let setup_data = blast_setup_preliminary_search_ex(qf, options, None, Some(&seqsrc), num_threads)?;
+    seqsrc.reset_chunk_iterator();
+    let mut chunk_data = setup_data.m_InternalData.borrow_mut();
+    chunk_data.m_SeqSrc = Some(Arc::new(seqsrc));
 
-        debug_assert!(!setup_data.m_QuerySplitter.is_query_split());
+    debug_assert!(!setup_data.m_QuerySplitter.is_query_split());
 
-        let progress = full_data.m_ProgressMonitor.as_ref().unwrap().get();
-        if !progress.is_null() {
-            chunk_data.m_FnInterrupt = full_data.m_FnInterrupt;
-            let bp = s_blast_progress_new((*progress).user_data);
-            chunk_data.m_ProgressMonitor = Some(Arc::new(CSBlastProgress::new(bp)));
-        }
-        drop(chunk_data);
-        Ok(setup_data.m_InternalData)
+    if let Some(progress) = deref(full_data.m_ProgressMonitor.as_ref())?.renew() {
+        chunk_data.m_FnInterrupt = full_data.m_FnInterrupt;
+        chunk_data.m_ProgressMonitor = Some(Arc::new(progress));
     }
+    drop(chunk_data);
+    Ok(setup_data.m_InternalData)
 }
 
 /// Auxiliary class to provide convenient and efficient access to conversions between contexts local

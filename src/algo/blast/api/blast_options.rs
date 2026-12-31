@@ -424,8 +424,8 @@ impl CBlastOptions {
     }
 
     /// Create a snapshot of the state of this object for internal use of its data structures (BLAST C++ APIs only)
-    pub fn create_snapshot(&self) -> CBlastOptionsMemento {
-        CBlastOptionsMemento::new(&self.m_Local)
+    pub fn create_snapshot(self: &Arc<Self>) -> CBlastOptionsMemento {
+        CBlastOptionsMemento::new(self)
     }
 
     /// Validate the options contained in this object

@@ -1,9 +1,9 @@
 //! algo/blast/api/blast_aux_priv: auxiliary functions of the C++ side.
 use super::blast_dbindex::{clear_db_index_callbacks, set_up_db_index_callbacks};
 use super::blast_aux::{CBlast_Message, CSBlastProgress};
+use super::core_own::CBlastSeqLoc;
 use super::core_ref::*;
 use super::blast_exception::CBlastException;
-use super::blast_mtlock::blast_cmt_lockinit;
 use super::blast_options::CBlastOptions;
 use super::blast_results::{CBlastAncillaryData, CSearchResultSet, TAncillaryVector, TQueryIdVector};
 use super::blast_types::*;
@@ -13,14 +13,10 @@ use super::setup_factory::*;
 use super::split_query::CQuerySplitter;
 use ncbi_toolkit::NCBI_THROW;
 use crate::algo::blast::core::blast_def::eTracebackSearch;
-use crate::algo::blast::core::blast_diagnostics::blast_diagnostics_free;
-use crate::algo::blast::core::blast_hspstream::*;
 use crate::algo::blast::core::blast_message::*;
 use crate::algo::blast::core::blast_program::*;
 use crate::algo::blast::core::blast_query_info::BlastQueryInfo;
-use crate::algo::blast::core::blast_seqsrc::{BlastSeqSrc, blast_seq_src_get_name};
-use crate::algo::blast::core::blast_stat::{BlastScoreBlk, blast_score_blk_free};
-use crate::algo::blast::core::lookup_wrap::lookup_table_wrap_free;
+use crate::algo::blast::core::blast_stat::BlastScoreBlk;
 use ncbi_toolkit::corelib::ncbiexpt::CException;
 use ncbi_toolkit::corelib::ncbiobj::deref;
 use ncbi_toolkit::corelib::string;
@@ -120,6 +116,12 @@ pub fn blast_error_code2_string(error_code: i16) -> string {
     blast_msg.view().map_or(string::new(), |m| m.text().to_vec())
 }
 
+/// `kBlastErrMsg_CantCalculateUngappedKAParams`: the message for a query without statistics
+pub fn s_cant_calculate_ungapped_ka_params() -> &'static [u8] {
+    // Safety: it's a constant
+    unsafe { CStr::from_ptr(kBlastErrMsg_CantCalculateUngappedKAParams) }.to_bytes()
+}
+
 /// Return type of the BlastSetupPreliminarySearch function
 pub struct SBlastSetupData {
     pub m_InternalData: CRefInternalData,
@@ -143,12 +145,12 @@ impl SBlastSetupData {
 
 /// Set up internal data structures used by the BLAST CORE engine
 pub fn blast_setup_preliminary_search(query_factory: &Arc<dyn IQueryFactory>, options: &Arc<CBlastOptions>, num_threads: usize) -> Result<SBlastSetupData, CException> {
-    blast_setup_preliminary_search_ex(query_factory, options, None, null_mut(), num_threads)
+    blast_setup_preliminary_search_ex(query_factory, options, None, None, num_threads)
 }
 
 /// Extended interface to set up internal data structures used by the BLAST CORE engine: with a PSSM for
 /// PSI-BLAST, and the sequence source that the name of the database and data for the lookup table come from
-pub fn blast_setup_preliminary_search_ex(qf: &Arc<dyn IQueryFactory>, options: &Arc<CBlastOptions>, pssm: Option<&CPssmWithParameters>, seqsrc: *mut BlastSeqSrc, num_threads: usize) -> Result<SBlastSetupData, CException> {
+pub fn blast_setup_preliminary_search_ex(qf: &Arc<dyn IQueryFactory>, options: &Arc<CBlastOptions>, pssm: Option<&CPssmWithParameters>, seqsrc: Option<&TBlastSeqSrc>, num_threads: usize) -> Result<SBlastSetupData, CException> {
     let mut retval = SBlastSetupData::new(qf.clone(), options.clone())?;
     options.validate()?;
 
@@ -174,19 +176,16 @@ pub fn blast_setup_preliminary_search_ex(qf: &Arc<dyn IQueryFactory>, options: &
     retval.m_Messages.combine(&query_data.get_messages());
 
     if blast_program_is_rps_blast(options.get_program_type()) != 0 {
-        let name = unsafe { blast_seq_src_get_name(seqsrc) };
-        let rps_dbname = if name.is_null() { string::new() } else { unsafe { CStr::from_ptr(name) }.to_bytes().to_vec() };
-        internal_data.m_RpsData = Some(CSetupFactory::create_rps_structures(&rps_dbname, options)?);
+        internal_data.m_RpsData = Some(CSetupFactory::create_rps_structures(&deref(seqsrc)?.get_name(), options)?);
     }
 
     let opts_memento = options.create_snapshot();
 
-    let mut lookup_segments = null_mut();
-    let sbp = match CSetupFactory::create_score_block(&opts_memento, &*query_data, &mut lookup_segments, &mut retval.m_Messages, Some(&mut retval.m_Masks), internal_data.m_RpsData.as_deref()) {
+    let mut lookup_segments = CBlastSeqLoc::default();
+    let mut sbp = match CSetupFactory::create_score_block(&opts_memento, &*query_data, Some(&mut lookup_segments), &mut retval.m_Messages, Some(&mut retval.m_Masks), internal_data.m_RpsData.as_deref()) {
         Ok(sbp) => sbp,
         Err(e) if e.is_a("CBlastException") => {
-            let kCatchThisError = unsafe { CStr::from_ptr(kBlastErrMsg_CantCalculateUngappedKAParams) }.to_bytes();
-            if e.get_msg() == kCatchThisError {
+            if e.get_msg() == s_cant_calculate_ungapped_ka_params() {
                 // work around so that the search with invalid queries goes on
                 drop(internal_data);
                 return Ok(retval);
@@ -197,15 +196,15 @@ pub fn blast_setup_preliminary_search_ex(qf: &Arc<dyn IQueryFactory>, options: &
         }
         Err(e) => return Err(e),
     };
-    let lookup_segments_wrap = Arc::new(unsafe { CBlastSeqLocWrap::new(lookup_segments) });
-    internal_data.m_ScoreBlk = Some(Arc::new(TBlastScoreBlk::new(sbp, Some(blast_score_blk_free))));
+    let lookup_segments_wrap = Arc::new(CBlastSeqLocWrap::new(lookup_segments));
     if let Some(pssm) = pssm {
         if query_data.get_num_queries() > 1 {
             NCBI_THROW!(CBlastException, eNotSupported, "Multiple queries cannot be specified with a PSSM");
         }
-        // Safety: nobody else uses it yet
-        psi_blast_setup_score_block(deref(unsafe { CCoreMut::new(sbp) })?, pssm, &mut retval.m_Messages, options)?;
+        psi_blast_setup_score_block(sbp.view_mut(), pssm, &mut retval.m_Messages, options)?;
     }
+    let sbp = Arc::new(sbp);
+    internal_data.m_ScoreBlk = Some(sbp.clone());
 
     // Initialize callbacks needed for indexed search.
     if options.get_use_index() {
@@ -213,22 +212,20 @@ pub fn blast_setup_preliminary_search_ex(qf: &Arc<dyn IQueryFactory>, options: &
     }
 
     if !retval.m_QuerySplitter.is_query_split() {
-        let lut = CSetupFactory::create_lookup_table(&*query_data, &opts_memento, sbp, &lookup_segments_wrap, internal_data.m_RpsData.as_deref(), seqsrc, num_threads)?;
-        internal_data.m_LookupTable = Some(Arc::new(TLookupTableWrap::new(lut, Some(lookup_table_wrap_free))));
+        let lut = CSetupFactory::create_lookup_table(&*query_data, &opts_memento, &sbp, &lookup_segments_wrap, internal_data.m_RpsData.as_deref(), seqsrc, num_threads)?;
+        internal_data.m_LookupTable = Some(Arc::new(lut));
     }
 
     let diags = if is_multi_threaded { CSetupFactory::create_diagnostics_structure_mt() } else { CSetupFactory::create_diagnostics_structure() };
-    internal_data.m_Diagnostics = Some(Arc::new(TBlastDiagnostics::new(diags, Some(blast_diagnostics_free))));
+    internal_data.m_Diagnostics = Some(Arc::new(diags));
 
-    let hsp_writer = CSetupFactory::create_hsp_writer(&opts_memento, queries, query_info);
+    let hsp_writer = CSetupFactory::create_hsp_writer(&opts_memento, &*query_data)?;
     let hsp_stream = CSetupFactory::create_hsp_stream(&opts_memento, query_data.get_num_queries(), hsp_writer);
-    unsafe {
-        if is_multi_threaded {
-            blast_hsp_stream_register_mt_lock(hsp_stream, blast_cmt_lockinit());
-        }
-        blast_hsp_stream_register_pipe(hsp_stream, CSetupFactory::create_hsp_pipe(&opts_memento, query_info), eTracebackSearch);
+    if is_multi_threaded {
+        hsp_stream.register_mt_lock();
     }
-    internal_data.m_HspStream = Some(Arc::new(TBlastHSPStream::new(hsp_stream, Some(blast_hsp_stream_free))));
+    hsp_stream.register_pipe(CSetupFactory::create_hsp_pipe(&opts_memento, &*query_data)?, eTracebackSearch);
+    internal_data.m_HspStream = Some(Arc::new(hsp_stream));
 
     // get any warning messages from the setup
     retval.m_Messages.combine(&query_data.get_messages());

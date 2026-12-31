@@ -136,7 +136,7 @@ impl ISeqSrc for THandle {
     }
 }
 
-fn s_query_factory_blast_seq_src_init(info: Result<CQueryFactoryInfo, CException>) -> *mut BlastSeqSrc {
+fn s_query_factory_blast_seq_src_init(info: Result<CQueryFactoryInfo, CException>) -> CSeqSrc {
     match info {
         Ok(info) => seq_src_new::<THandle>(Some(Arc::new(info)), None),
         Err(e) => seq_src_new::<THandle>(None, Some(e.what())),
@@ -144,7 +144,7 @@ fn s_query_factory_blast_seq_src_init(info: Result<CQueryFactoryInfo, CException
 }
 
 /// Initialize the sequence source structure from a query factory.
-pub fn query_factory_blast_seq_src_init(query_factory: Option<Arc<dyn IQueryFactory>>, program: EBlastProgramType) -> Result<*mut BlastSeqSrc, CException> {
+pub fn query_factory_blast_seq_src_init(query_factory: Option<Arc<dyn IQueryFactory>>, program: EBlastProgramType) -> Result<CSeqSrc, CException> {
     let Some(query_factory) = query_factory else {
         NCBI_THROW!(CBlastException, eInvalidArgument, "Must provide either a query factory or subject sequences");
     };
@@ -152,7 +152,7 @@ pub fn query_factory_blast_seq_src_init(query_factory: Option<Arc<dyn IQueryFact
 }
 
 /// Initialize the sequence source structure from subject sequences.
-pub fn query_factory_blast_seq_src_init_seq_locs(subj_seqs: Arc<TSeqLocVector>, program: EBlastProgramType) -> Result<*mut BlastSeqSrc, CException> {
+pub fn query_factory_blast_seq_src_init_seq_locs(subj_seqs: Arc<TSeqLocVector>, program: EBlastProgramType) -> Result<CSeqSrc, CException> {
     if subj_seqs.is_empty() {
         NCBI_THROW!(CBlastException, eInvalidArgument, "Must provide either a query factory or subject sequences");
     }

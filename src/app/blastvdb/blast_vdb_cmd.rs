@@ -138,11 +138,11 @@ impl CVdbFastaExtractor {
     }
 
     fn dump_all(&self) -> Result<(), CException> {
-        let seqsrc = self.m_VdbBlastDB.get_sra_seq_src()?;
-        let itr = unsafe { blast_seq_src_iterator_new_ex(1) };
+        let seqsrc = self.m_VdbBlastDB.get_sra_seq_src();
+        let mut itr = seqsrc.iterator(1);
         let mut fasta = self.x_fasta();
         loop {
-            let oid = unsafe { blast_seq_src_iterator_next(seqsrc, itr) };
+            let oid = itr.next_oid();
             if oid == BLAST_SEQSRC_EOF {
                 break;
             }
@@ -163,7 +163,6 @@ impl CVdbFastaExtractor {
                 self.write(&bioseq, oid)?;
             }
         }
-        unsafe { blast_seq_src_iterator_free(itr) };
         Ok(())
     }
 }
@@ -357,7 +356,7 @@ impl CBlastVdbCmdApp {
             (&self.m_allDbs, "library")
         };
         let sw = CStopWatch::new(EStart::eStart);
-        let util = CVDBBlastUtil::new(dbs, true, isCSRA, self.m_includeFilteredReads)?;
+        let util = CVDBBlastUtil::new(dbs, isCSRA, self.m_includeFilteredReads)?;
         log_post(eDiag_Info, &STR!("PERF: blast_vdb ", what, " initialization: ", sw.as_smart_string(0)?));
         Ok(Some(util))
     }

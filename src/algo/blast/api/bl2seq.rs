@@ -8,7 +8,7 @@ use super::local_db_adapter::CLocalDbAdapter;
 use super::objmgr_query_data::CObjMgr_QueryFactory;
 use super::sseqloc::TSeqLocVector;
 use crate::algo::blast::core::blast_def::TInterruptFnPtr;
-use crate::algo::blast::core::blast_diagnostics::{BlastDiagnostics, blast_diagnostics_free};
+use super::setup_factory::TBlastDiagnostics;
 use ncbi_toolkit::corelib::ncbiexpt::CException;
 use ncbi_toolkit::corelib::ncbiobj::deref;
 use ncbi_toolkit::objects::seq::seqlocinfo::TSeqLocInfoVector;
@@ -33,7 +33,7 @@ pub struct CBl2Seq {
     /// error and warning messages
     m_Messages: TSearchMessages,
     /// Return search statistics data
-    mi_pDiagnostics: *mut BlastDiagnostics,
+    mi_pDiagnostics: Option<Arc<TBlastDiagnostics>>,
     /// Ancillary BLAST data
     m_AncillaryData: TAncillaryVector,
     /// CLocalBlast results
@@ -53,7 +53,7 @@ impl CBl2Seq {
             m_OptsHandle: opts,
             m_DbScanMode: dbscan_mode,
             m_Messages: TSearchMessages::default(),
-            mi_pDiagnostics: null_mut(),
+            mi_pDiagnostics: None,
             m_AncillaryData: vec![],
             m_Results: None,
             m_InterruptFnx: None,
@@ -91,9 +91,9 @@ impl CBl2Seq {
         &self.m_OptsHandle
     }
 
-    /// Retrieves the diagnostics information returned from the engine; null before a search
-    pub fn get_diagnostics(&self) -> *const BlastDiagnostics {
-        self.mi_pDiagnostics
+    /// Retrieves the diagnostics information returned from the engine; None before a search
+    pub fn get_diagnostics(&self) -> Option<&TBlastDiagnostics> {
+        self.mi_pDiagnostics.as_deref()
     }
 
     /// Get the ancillary results for a BLAST search (to be used with the run method)
@@ -132,7 +132,7 @@ impl CBl2Seq {
     /// Clean up structures and results from any previous search
     fn x_reset_internal_ds(&mut self) {
         self.m_Messages = TSearchMessages::default();
-        self.mi_pDiagnostics = unsafe { blast_diagnostics_free(self.mi_pDiagnostics) };
+        self.mi_pDiagnostics = None;
         self.m_AncillaryData.clear();
         self.m_Results = None;
     }
@@ -186,8 +186,3 @@ impl CBl2Seq {
     }
 }
 
-impl Drop for CBl2Seq {
-    fn drop(&mut self) {
-        self.x_reset_internal_ds();
-    }
-}
