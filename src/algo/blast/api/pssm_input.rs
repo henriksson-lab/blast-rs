@@ -5,7 +5,6 @@ use ncbi_toolkit::corelib::ncbiexpt::CException;
 use ncbi_toolkit::objects::seq::CBioseq;
 use ncbi_toolkit::util::math::matrix::CNcbiMatrix;
 use core::ffi::CStr;
-use core::ptr::null;
 
 /// Base class for the interfaces of the input
 pub trait IPssmInput_Base {
@@ -46,15 +45,15 @@ pub trait IPssmInputData: IPssmInput_Base {
     fn process(&mut self) -> Result<(), CException>;
 
     /// Obtain the multiple sequence alignment structure
-    fn get_data(&self) -> *const PSIMsa;
+    fn get_data(&self) -> Option<&PSIMsa>;
 
     /// Obtain the options for the PSSM engine
-    fn get_options(&self) -> *const PSIBlastOptions;
+    fn get_options(&self) -> Option<&PSIBlastOptions>;
 
     /// Obtain the diagnostics data that is requested from the PSSM engine. Its results will be populated
     /// in the PssmWithParameters ASN.1 object
-    fn get_diagnostics_request(&self) -> *const PSIDiagnosticsRequest {
-        null() // default is not requesting any diagnostics
+    fn get_diagnostics_request(&self) -> Option<&PSIDiagnosticsRequest> {
+        None // default is not requesting any diagnostics
     }
 }
 

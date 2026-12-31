@@ -2,6 +2,7 @@
 use super::bioseq_extract_data_priv::CBlastQuerySourceBioseqSet;
 use super::blast_options::CBlastOptions;
 use super::blast_setup::*;
+use super::core_ref::CCoreMut;
 use super::query_data::*;
 use crate::algo::blast::core::blast_def::BLAST_SequenceBlk;
 use crate::algo::blast::core::blast_program::blast_query_is_protein;
@@ -34,16 +35,17 @@ impl ILocalQueryData for CObjMgrFree_LocalQueryData {
 
     fn get_sequence_blk(&self) -> Result<*mut BLAST_SequenceBlk, CException> {
         if self.base.m_SeqBlk.get().is_null() {
-            let query_info = self.get_query_info()?;
+            // Safety: this object owns it, and gives the pointer away after this
+            let query_info = deref(unsafe { CCoreMut::new(self.get_query_info()?) })?;
             let mut messages = self.base.m_Messages.write().unwrap_or_else(|e| e.into_inner());
-            self.base.m_SeqBlk.reset(unsafe { safe_setup_queries(&self.m_QuerySource, &self.m_Options, query_info, &mut messages)? });
+            self.base.m_SeqBlk.reset(safe_setup_queries(&self.m_QuerySource, &self.m_Options, query_info, &mut messages)?.release());
         }
         Ok(self.base.m_SeqBlk.get())
     }
 
     fn get_query_info(&self) -> Result<*mut BlastQueryInfo, CException> {
         if self.base.m_QueryInfo.get().is_null() {
-            self.base.m_QueryInfo.reset(unsafe { safe_setup_query_info(&self.m_QuerySource, &self.m_Options)? });
+            self.base.m_QueryInfo.reset(safe_setup_query_info(&self.m_QuerySource, &self.m_Options)?.release());
         }
         Ok(self.base.m_QueryInfo.get())
     }

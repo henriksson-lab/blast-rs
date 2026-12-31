@@ -317,8 +317,8 @@ impl CBlastFormatUtil {
 
         s += "\n\n";
         s += "                      K         Lambda\n";
-        let mut print_kbp = |title: &str, kbp: *const Blast_KarlinBlk| {
-            if let Some(kbp) = unsafe { kbp.as_ref() } {
+        let mut print_kbp = |title: &str, kbp: Option<&Blast_KarlinBlk>| {
+            if let Some(kbp) = kbp {
                 s += &format!("{title}{:.4}     {:.4}\n", kbp.k, kbp.lambda);
             }
         };

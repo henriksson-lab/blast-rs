@@ -13,8 +13,8 @@ use ncbi_toolkit::corelib::ncbiobj::deref;
 use ncbi_toolkit::objects::seq::seqlocinfo::*;
 use ncbi_toolkit::objects::*;
 
-fn s_convert_to_cblast_ka_block(kablk: *const Blast_KarlinBlk, gapped: bool) -> CBlast4_ka_block {
-    match unsafe { kablk.as_ref() } {
+fn s_convert_to_cblast_ka_block(kablk: Option<&Blast_KarlinBlk>, gapped: bool) -> CBlast4_ka_block {
+    match kablk {
         Some(kablk) => CBlast4_ka_block { lambda: kablk.lambda, k: kablk.k, h: kablk.h, gapped },
         None => CBlast4_ka_block { lambda: -1.0, k: -1.0, h: -1.0, gapped },
     }

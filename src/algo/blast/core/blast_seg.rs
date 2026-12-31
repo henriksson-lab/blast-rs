@@ -1553,6 +1553,7 @@ pub unsafe extern "C-unwind" fn s_open_win(parent: *mut SSequence, start: i32, l
 /// Calculates entropy of an integer array
 /// @param sv array to be analyzed [in]
 /// @return the entropy
+#[inline(always)]
 pub unsafe extern "C-unwind" fn s_entropy(sv: *mut i32) -> f64 {
     let mut ent: f64;
     let mut i: i32;
@@ -1624,6 +1625,7 @@ pub unsafe extern "C-unwind" fn s_increment_sv(mut sv: *mut i32, class: i32) {
 ///
 /// @param win object to be operated on [in]
 /// @return FALSE if nothing done, TRUE otherwise
+#[inline(always)]
 pub unsafe extern "C-unwind" fn s_shift_win1(win: *mut SSequence) -> Boolean {
     let mut j: u32;
     let length: u32;

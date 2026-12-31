@@ -5,12 +5,12 @@ use super::blast_nucl_options::CBlastNucleotideOptionsHandle;
 use super::blast_options::EAPILocality::eLocal;
 use super::blast_results::CSearchResultSet;
 use super::blast_setup::CBlastQueryFilteredFrames;
+use super::core_own::CBlastSeqLoc;
 use super::local_blast::CLocalBlast;
 use super::objmgr_query_data::CObjMgr_QueryFactory;
 use super::sseqloc::*;
 use super::uniform_search::EMoleculeType::eBlastDbIsNucleotide;
 use super::uniform_search::*;
-use crate::algo::blast::core::blast_def::BlastSeqLoc;
 use crate::algo::blast::core::blast_filter::*;
 use crate::algo::blast::core::blast_program::{EBlastProgramType, eBlastTypeBlastn};
 use ncbi_toolkit::corelib::ncbiexpt::CException;
@@ -18,33 +18,28 @@ use ncbi_toolkit::corelib::string;
 use ncbi_toolkit::objects::*;
 use ncbi_toolkit::objmgr::scope::CScope;
 use ncbi_toolkit::objmgr::util::seq_loc_util as sequence;
-use std::ptr::null_mut;
 use std::sync::Arc;
 
 /// Convert a list of mask locations to a CSeq_loc
-unsafe fn s_blast_seq_loc2_cseqloc(query: &CSeq_loc, scope: &CScope, loc_list: *mut BlastSeqLoc) -> Result<Option<CSeq_loc>, CException> {
-    if loc_list.is_null() {
+fn s_blast_seq_loc2_cseqloc(query: &CSeq_loc, scope: &CScope, loc_list: &CBlastSeqLoc) -> Result<Option<CSeq_loc>, CException> {
+    if loc_list.is_empty() {
         return Ok(None);
     }
     let mut ints = CPacked_seqint::default();
-    let mut loc = loc_list;
-    unsafe {
-        while !loc.is_null() {
-            ints.add_interval(sequence::get_id(query, Some(scope))?, (*(*loc).ssr).left as TSeqPos, (*(*loc).ssr).right as TSeqPos, eNa_strand_unknown);
-            loc = (*loc).next;
-        }
+    for ssr in loc_list.iter() {
+        ints.add_interval(sequence::get_id(query, Some(scope))?, ssr.left as TSeqPos, ssr.right as TSeqPos, eNa_strand_unknown);
     }
     Ok(Some(CSeq_loc::e_Packed_int(ints)))
 }
 
 /// Convert a list of mask locations to a TMaskedQueryRegions object.
-unsafe fn s_blast_seq_loc2_masked_regions(query: &CSeq_loc, scope: &CScope, loc_list: *mut BlastSeqLoc, program: EBlastProgramType) -> Result<TMaskedQueryRegions, CException> {
-    let sloc = unsafe { s_blast_seq_loc2_cseqloc(query, scope, loc_list) }?;
+fn s_blast_seq_loc2_masked_regions(query: &CSeq_loc, scope: &CScope, loc_list: &CBlastSeqLoc, program: EBlastProgramType) -> Result<TMaskedQueryRegions, CException> {
+    let sloc = s_blast_seq_loc2_cseqloc(query, scope, loc_list)?;
     packed_seq_loc_to_masked_query_regions(sloc.as_ref(), program, false)
 }
 
 /// Build a list of BlastSeqLoc's from a set of Dense-seg contained in a Seq-align-set.
-unsafe fn s_seq_align_to_blast_seq_loc(alignment: &CSeq_align_set, locs: &mut *mut BlastSeqLoc) {
+fn s_seq_align_to_blast_seq_loc(alignment: &CSeq_align_set, locs: &mut CBlastSeqLoc) {
     for itr in &alignment.0 {
         let CSeq_align_C_Segs::e_Denseg(seg) = &itr.segs else {
             debug_assert!(false);
@@ -66,7 +61,7 @@ unsafe fn s_seq_align_to_blast_seq_loc(alignment: &CSeq_align_set, locs: &mut *m
             left = starts[(k_num_segments - 1) * 2];
             right = starts[0] + lengths[0] as i32 - 1;
         }
-        unsafe { blast_seq_loc_new(locs, left, right) };
+        locs.push(left, right);
     }
 }
 
@@ -82,18 +77,15 @@ fn s_fill_mask_loc_from_blast_results(query: &TSeqLocVector, results: &CSearchRe
         };
 
         // Get the previously existing mask, and append the repeats
-        unsafe {
-            let mut loc_list = c_seq_loc2_blast_seq_loc(q.mask().as_deref())?;
-            s_seq_align_to_blast_seq_loc(&align, &mut loc_list);
+        let mut loc_list = c_seq_loc2_blast_seq_loc(q.mask().as_deref())?;
+        s_seq_align_to_blast_seq_loc(&align, &mut loc_list);
 
-            // Make the intervals unique
-            blast_seq_loc_combine(&mut loc_list, REPEAT_MASK_LINK_VALUE);
+        // Make the intervals unique
+        loc_list.combine(REPEAT_MASK_LINK_VALUE);
 
-            // Create a CSeq_loc with these locations and fill it for the respective query
-            let filter_seqloc = s_blast_seq_loc2_cseqloc(&q.seqloc, &q.scope, loc_list);
-            blast_seq_loc_free(loc_list);
-            q.set_mask(filter_seqloc?.map(Arc::new));
-        }
+        // Create a CSeq_loc with these locations and fill it for the respective query
+        let filter_seqloc = s_blast_seq_loc2_cseqloc(&q.seqloc, &q.scope, &loc_list);
+        q.set_mask(filter_seqloc?.map(Arc::new));
     }
     Ok(())
 }
@@ -114,30 +106,20 @@ fn s_fill_mask_loc_from_blast_results_vector(query: &CBlastQueryVector, results:
         let mut frames = CBlastQueryFilteredFrames::from_regions(program, &mqr)?;
         let used = frames.list_frames().clone();
 
-        unsafe {
-            let mut loc_list: *mut BlastSeqLoc = null_mut();
-            for pframe in used {
-                // Pick up the masks for this frame, and pull them out of the container
-                let locs1 = *frames.at(pframe)?;
-                frames.release(pframe);
-
-                let mut pplast = &mut loc_list as *mut *mut BlastSeqLoc;
-                while !(*pplast).is_null() {
-                    pplast = &mut (**pplast).next;
-                }
-                *pplast = locs1;
-            }
-
-            s_seq_align_to_blast_seq_loc(&align, &mut loc_list);
-
-            // Make the intervals unique
-            blast_seq_loc_combine(&mut loc_list, REPEAT_MASK_LINK_VALUE);
-
-            // Create a TMaskedQueryRegions with these locations and fill it for the respective query
-            let filter_seqloc = s_blast_seq_loc2_masked_regions(query.get_query_seq_loc(qindex), query.get_scope(qindex), loc_list, program);
-            blast_seq_loc_free(loc_list);
-            query.set_masked_regions(qindex, filter_seqloc?);
+        let mut loc_list = CBlastSeqLoc::default();
+        for pframe in used {
+            // Pick up the masks for this frame, and pull them out of the container
+            loc_list.append(frames.take(pframe)?);
         }
+
+        s_seq_align_to_blast_seq_loc(&align, &mut loc_list);
+
+        // Make the intervals unique
+        loc_list.combine(REPEAT_MASK_LINK_VALUE);
+
+        // Create a TMaskedQueryRegions with these locations and fill it for the respective query
+        let filter_seqloc = s_blast_seq_loc2_masked_regions(query.get_query_seq_loc(qindex), query.get_scope(qindex), &loc_list, program);
+        query.set_masked_regions(qindex, filter_seqloc?);
     }
     Ok(())
 }

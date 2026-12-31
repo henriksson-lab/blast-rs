@@ -369,7 +369,7 @@ impl CIgBlastResults {
 pub type TIgBlastResultSet = Vec<CIgBlastResults>;
 
 fn s_new_search_results(query: Option<CSeq_id>, align: Option<Arc<CSeq_align_set>>, errs: TQueryMessages, ancillary_data: Option<Arc<CBlastAncillaryData>>) -> Rc<CSearchResults> {
-    Rc::new(unsafe { CSearchResults::new(query, align, errs, ancillary_data, None, std::ptr::null()) })
+    Rc::new(CSearchResults::new(query, align, errs, ancillary_data, None, None))
 }
 
 /// `scope.GetBioseqHandle(id).GetBioseqLength()`

@@ -7,11 +7,9 @@ use blast_rs::algo::blast::api::blast_objmgr_tools::*;
 use blast_rs::algo::blast::api::blast_setup::*;
 use blast_rs::algo::blast::api::sseqloc::*;
 use blast_rs::algo::blast::api::blast_types::TSearchMessages;
-use blast_rs::algo::blast::core::blast_def::*;
 use blast_rs::algo::blast::core::blast_encoding::EBlastEncoding;
 use blast_rs::algo::blast::core::blast_program::*;
 use blast_rs::algo::blast::core::blast_query_info::*;
-use blast_rs::algo::blast::core::blast_util::*;
 use blast_rs::algo::blast::core::gencode_singleton::*;
 use ncbi_toolkit::corelib::ncbiexpt::CException;
 use ncbi_toolkit::objects::*;
@@ -21,7 +19,6 @@ use ncbi_toolkit::serial::CSerialObject;
 use ncbi_toolkit::serial::objistrasnb::eFNP_Allow;
 use ncbi_toolkit::serial::objostrasn::CObjectOStreamAsn;
 use std::ffi::CString;
-use std::ptr::null_mut;
 use std::sync::{Arc, Once};
 
 struct Part {
@@ -162,14 +159,15 @@ unsafe fn x_setup(out: &mut String, spec: &str, bss: &CBioseq_set) -> Result<(),
 unsafe fn x_core(out: &mut String, source: &dyn IBlastQuerySource, prog: EBlastProgramType, strand: ENa_strand, subjects: bool) -> Result<(), CException> {
     unsafe {
         if !subjects {
-            let mut qinfo = null_mut();
-            let mut blk: *mut BLAST_SequenceBlk = null_mut();
             let mut messages = TSearchMessages::default();
-            setup_query_info_omf(source, prog, strand, &mut qinfo)?;
+            let mut info = setup_query_info_omf(source, prog, strand)?;
+            let qinfo = info.get();
             let buflen = query_info_get_seq_buf_len(qinfo) as usize;
-            if let Err(e) = setup_queries_omf(source, qinfo, &mut blk, prog, strand, &mut messages) {
+            let queries = setup_queries_omf(source, info.view_mut().unwrap(), prog, strand, &mut messages).unwrap_or_else(|e| {
                 error(out, e);
-            }
+                Default::default()
+            });
+            let blk = queries.get();
             let q = &*qinfo;
             ints(out, &[q.first_context as i64, q.last_context as i64, q.num_queries as i64, q.max_length as i64, q.min_length as i64]);
             *out += "\n";
@@ -193,14 +191,12 @@ unsafe fn x_core(out: &mut String, source: &dyn IBlastQuerySource, prog: EBlastP
                 *out += &(String::from_utf8(it.get_query_id()).unwrap() + ": ");
                 it.iter().for_each(|m| *out += &(String::from_utf8(m.get_message(true)).unwrap() + "\n"));
             }
-            blast_query_info_free(qinfo);
-            blast_sequence_blk_free(blk);
         } else {
             let (mut subj, mut longest) = (vec![], 0);
             let r = setup_subjects_omf(source, prog, &mut subj, &mut longest);
             if r.is_ok() {
                 ints(out, &[longest as i64]);
-                for b in subj.iter().map(|b| &**b) {
+                for b in subj.iter().map(|b| &*b.get()) {
                     ints(out, &[b.length as i64, b.num_seq_ranges as i64, b.mask_type as i64]);
                     for i in 0..b.num_seq_ranges as usize {
                         let s = &*b.seq_ranges.add(i);
@@ -215,7 +211,6 @@ unsafe fn x_core(out: &mut String, source: &dyn IBlastQuerySource, prog: EBlastP
                     }
                 }
             }
-            subj.into_iter().for_each(|b| { blast_sequence_blk_free(b); });
             r?;
         }
     }

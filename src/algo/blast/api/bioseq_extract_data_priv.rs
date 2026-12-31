@@ -106,8 +106,8 @@ impl IBlastSeqVector for CBlastSeqVectorFromCSeq_data {
 
     fn get_compressed_plus_strand(&mut self) -> Result<SBlastSequence, CException> {
         self.set_coding(E::e_Ncbi2na)?;
-        let retval = SBlastSequence::new(self.size()?)?;
-        unsafe { std::ptr::copy_nonoverlapping(self.m_SequenceData.as_ptr(), retval.data.get(), self.m_SequenceData.len()) };
+        let mut retval = SBlastSequence::new(self.size()?)?;
+        retval.data.copy_from_slice(&self.m_SequenceData);
         Ok(retval)
     }
 

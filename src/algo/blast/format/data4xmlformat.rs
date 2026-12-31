@@ -73,7 +73,7 @@ pub(super) fn s_result_messages(results: &CSearchResults) -> string {
 
 /// The gapped Karlin-Altschul parameters if there are any, else the ungapped ones
 pub(super) fn s_karlin_blk(data: &CBlastAncillaryData) -> Option<&Blast_KarlinBlk> {
-    unsafe { data.get_gapped_karlin_blk().as_ref().or_else(|| data.get_ungapped_karlin_blk().as_ref()) }
+    data.get_gapped_karlin_blk().or_else(|| data.get_ungapped_karlin_blk())
 }
 
 pub(super) fn s_c_string(s: Option<&CStr>) -> string {

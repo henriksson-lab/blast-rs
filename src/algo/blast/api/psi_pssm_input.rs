@@ -1,5 +1,6 @@
 //! algo/blast/api/psi_pssm_input: PSSM engine input from PSI-BLAST results and from frequency ratios.
 use super::blast_aux::CPSIMsa;
+use super::core_ref::{CCoreMut, CCoreRef};
 use super::blast_exception::{CBlastException, CBlastSystemException};
 use super::psiblast_aux_priv::{CPsiBlastAlignmentProcessor, get_lowest_evalue};
 use super::pssm_input::*;
@@ -177,16 +178,9 @@ impl CPsiBlastInputData {
         self.m_MsaDimensions.num_seqs
     }
 
-    /// The row of the multiple sequence alignment for one sequence
-    #[allow(clippy::mut_from_ref)]
-    unsafe fn x_msa_row(&self, msa_index: u32) -> &mut [PSIMsaCell] {
-        core::slice::from_raw_parts_mut(*(*self.m_Msa.get()).data.add(msa_index as usize), self.m_Query.len())
-    }
-
     /// Copies query sequence data to multiple alignment data structure
-    fn x_copy_query_to_msa(&self, msa_index: u32) {
-        debug_assert!(!self.m_Msa.get().is_null());
-        for (cell, letter) in unsafe { self.x_msa_row(msa_index) }.iter_mut().zip(&self.m_Query) {
+    fn x_copy_query_to_msa(&self, msa: &mut CCoreMut<PSIMsa>, msa_index: u32) {
+        for (cell, letter) in msa.row_mut(msa_index as usize).iter_mut().zip(&self.m_Query) {
             cell.letter = *letter;
             cell.is_aligned = TRUE;
         }
@@ -194,7 +188,7 @@ impl CPsiBlastInputData {
 
     /// Iterates over the Dense_segs passed to this class and extracts alignment information to multiple
     /// alignment data structure.
-    fn x_extract_alignment_data(&self) -> Result<(), CException> {
+    fn x_extract_alignment_data(&self, msa: &mut CCoreMut<PSIMsa>) -> Result<(), CException> {
         // index into multiple sequence alignment structure, query sequence already processed
         let mut msa_index = kQueryIndex + 1;
         let mut last_sid: Option<&CSeq_id> = None;
@@ -214,7 +208,7 @@ impl CPsiBlastInputData {
                 let CSeq_align_C_Segs::e_Denseg(seg) = &itr.segs else {
                     NCBI_THROW!(CBlastException, eNotSupported, "Segment type not supported");
                 };
-                self.x_process_denseg(seg, msa_index)?;
+                self.x_process_denseg(seg, msa, msa_index)?;
             }
             last_sid = Some(current_sid);
         }
@@ -223,7 +217,7 @@ impl CPsiBlastInputData {
 
     /// Iterates over the CDense_seg passed in and extracts alignment information to multiple alignment
     /// data structure. The original's e-value and bit score are for debugging only.
-    fn x_process_denseg(&self, denseg: &CDense_seg, msa_index: u32) -> Result<(), CException> {
+    fn x_process_denseg(&self, denseg: &CDense_seg, msa: &mut CCoreMut<PSIMsa>, msa_index: u32) -> Result<(), CException> {
         debug_assert!(denseg.get_dim() == 2);
         const GAP: u8 = AMINOACID_TO_NCBISTDAA[b'-' as usize];
 
@@ -237,12 +231,12 @@ impl CPsiBlastInputData {
         // query sequence so that it can be purged in PSIPurgeBiasedSegments -- this is a hack, it would be
         // better to have a way to tell the PSSM engine to ignore this sequence
         if seq.is_empty() {
-            self.x_copy_query_to_msa(msa_index);
+            self.x_copy_query_to_msa(msa, msa_index);
             return Ok(());
         }
 
         // Iterate over all segments
-        let row = unsafe { self.x_msa_row(msa_index) };
+        let row = msa.row_mut(msa_index as usize);
         for (starts, length) in denseg.starts.chunks(2).zip(&denseg.lens).take(denseg.numseg as usize) {
             let length = *length as usize;
             let query_offset = starts[0];
@@ -331,21 +325,22 @@ impl IPssmInputData for CPsiBlastInputData {
         self.m_MsaDimensions.num_seqs = self.x_count_and_select_qualifying_alignments()?;
 
         // Create multiple alignment data structure and populate with query sequence
-        self.m_Msa.reset(unsafe { psi_msa_new(&self.m_MsaDimensions) });
-        if self.m_Msa.get().is_null() {
+        let mut data = CPSIMsa::new(unsafe { psi_msa_new(&self.m_MsaDimensions) });
+        let Some(mut msa) = data.view_mut() else {
             NCBI_THROW!(CBlastSystemException, eOutOfMemory, "Multiple alignment data structure");
-        }
-        self.x_copy_query_to_msa(kQueryIndex);
-        self.x_extract_alignment_data()?;
+        };
+        self.x_copy_query_to_msa(&mut msa, kQueryIndex);
+        self.x_extract_alignment_data(&mut msa)?;
+        self.m_Msa = data;
         self.x_extract_query_for_pssm()
     }
-    fn get_data(&self) -> *const PSIMsa {
-        self.m_Msa.get()
+    fn get_data(&self) -> Option<&PSIMsa> {
+        self.m_Msa.view().map(CCoreRef::get_ref)
     }
-    fn get_options(&self) -> *const PSIBlastOptions {
-        &self.m_Opts
+    fn get_options(&self) -> Option<&PSIBlastOptions> {
+        Some(&self.m_Opts)
     }
-    fn get_diagnostics_request(&self) -> *const PSIDiagnosticsRequest {
-        self.m_DiagnosticsRequest.as_ref().map_or(core::ptr::null(), |d| d)
+    fn get_diagnostics_request(&self) -> Option<&PSIDiagnosticsRequest> {
+        self.m_DiagnosticsRequest.as_ref()
     }
 }

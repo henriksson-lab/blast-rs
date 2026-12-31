@@ -195,9 +195,9 @@ fn s_local_query_data2_packed_seqint(query_data: &dyn ILocalQueryData) -> Result
 }
 
 /// The message for a failed function of the core
-unsafe fn s_error_text(blast_msg: &CBlast_Message, query_data: &dyn ILocalQueryData, function: &str, status: i16) -> Result<string, CException> {
+fn s_error_text(blast_msg: &CBlast_Message, query_data: &dyn ILocalQueryData, function: &str, status: i16) -> Result<string, CException> {
     let mut search_messages = TSearchMessages::default();
-    blast_message2_t_search_messages(blast_msg.get(), query_data.get_query_info()?, &mut search_messages);
+    blast_message2_t_search_messages(blast_msg, deref(query_data.query_info()?)?, &mut search_messages);
     Ok(if search_messages.has_messages() { search_messages.to_string() } else { format!("{function} failed ({status} error code)").into_bytes() })
 }
 
@@ -258,14 +258,10 @@ impl CSetupFactory {
             );
 
             // Retrieve warnings and/or errors
-            blast_message2_t_search_messages(blast_msg.get(), query_info, search_messages);
+            blast_message2_t_search_messages(&blast_msg, deref(query_data.query_info()?)?, search_messages);
             // The original looks at the first message only. If that is a warning about another query, it goes on without the
             // statistics and crashes.
-            let mut message = blast_msg.get();
-            while !message.is_null() && (*message).severity != eBlastSevError {
-                message = (*message).next;
-            }
-            if status != 0 && (blast_msg.get().is_null() || !message.is_null()) {
+            if status != 0 && blast_msg.view().is_none_or(|m| m.messages().any(|m| m.severity == eBlastSevError)) {
                 let msg = if search_messages.has_messages() { search_messages.to_string() } else { format!("BLAST_MainSetUp failed ({status} error code)").into_bytes() };
                 blast_score_blk_free(retval);
                 if !lookup_segments.is_null() {

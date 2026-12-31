@@ -4,6 +4,7 @@
 use super::blast_exception::CBlastException;
 use super::blast_options_handle::{CBlastOptionsFactory, eAll};
 use super::blast_types::*;
+use super::core_own::CBlastSeqLoc;
 use crate::algo::blast::core::blast_def::*;
 use crate::algo::blast::core::blast_extend::*;
 use crate::algo::blast::core::blast_filter::*;
@@ -21,6 +22,7 @@ use crate::algo::blast::core::blast_stat::*;
 use crate::algo::blast::core::blast_util::*;
 use crate::algo::blast::core::gencode_singleton::*;
 use crate::algo::blast::core::lookup_wrap::*;
+use crate::algo::blast::core::pattern::sphi_query_info_free;
 use crate::algo::blast::core::ncbi_std::INT1_MAX;
 use ncbi_toolkit::corelib::ncbidiag::{CDiagHandler, SDiagMessage, get_diag_handler};
 use ncbi_toolkit::corelib::ncbiexpt::CException;
@@ -85,6 +87,18 @@ macro_rules! DECLARE_AUTO_CLASS_WRAPPER {
                 self.m_Ptr.get()
             }
 
+            /// The structure, for reading. None if there is none
+            pub fn view(&self) -> Option<$crate::algo::blast::api::core_ref::CCoreRef<'_, $t>> {
+                // Safety: this object owns the structure
+                unsafe { $crate::algo::blast::api::core_ref::CCoreRef::new(self.get()) }
+            }
+
+            /// The same for changes
+            pub fn view_mut(&mut self) -> Option<$crate::algo::blast::api::core_ref::CCoreMut<'_, $t>> {
+                // Safety: this object owns the structure
+                unsafe { $crate::algo::blast::api::core_ref::CCoreMut::new(self.get()) }
+            }
+
             /// `operator&`: for functions that create the structure.
             pub fn as_ptr(&self) -> *mut *mut $t {
                 self.m_Ptr.as_ptr()
@@ -129,8 +143,8 @@ DECLARE_AUTO_CLASS_WRAPPER! {
     CBlastSeqSrcIterator, BlastSeqSrcIterator, blast_seq_src_iterator_free;
     CBlast_Message, Blast_Message, blast_message_free;
     CBlastMaskLoc, BlastMaskLoc, blast_mask_loc_free;
-    CBlastSeqLoc, BlastSeqLoc, blast_seq_loc_free;
     CSBlastProgress, SBlastProgress, s_blast_progress_free;
+    CSPHIQueryInfo, SPHIQueryInfo, sphi_query_info_free;
 }
 
 /// Function object to assist in finding all CSeqLocInfo objects which corresponds to a given frame:
@@ -139,19 +153,15 @@ pub fn c_frame_finder(frame: i32) -> impl Fn(&CSeqLocInfo) -> bool {
     move |seqlocinfo| seqlocinfo.get_frame() == frame
 }
 
-/// Converts a CSeq_loc into a BlastSeqLoc structure used in NewBlast. The caller owns the result.
-pub fn c_seq_loc2_blast_seq_loc(slp: Option<&CSeq_loc>) -> Result<*mut BlastSeqLoc, CException> {
+/// Converts a CSeq_loc into a BlastSeqLoc structure used in NewBlast.
+pub fn c_seq_loc2_blast_seq_loc(slp: Option<&CSeq_loc>) -> Result<CBlastSeqLoc, CException> {
     let slp = match slp {
-        None | Some(CSeq_loc::e_not_set | CSeq_loc::e_Empty(_) | CSeq_loc::e_Null(_)) => return Ok(null_mut()),
+        None | Some(CSeq_loc::e_not_set | CSeq_loc::e_Empty(_) | CSeq_loc::e_Null(_)) => return Ok(CBlastSeqLoc::default()),
         Some(slp) => slp,
     };
 
-    let retval = CBlastSeqLoc::default();
-    let mut tail: *mut BlastSeqLoc = null_mut(); // Pointer to the last node in the retval linked list
-    let mut add = |from: u32, to: u32| unsafe {
-        let head = if !tail.is_null() { &raw mut tail } else { retval.as_ptr() };
-        tail = blast_seq_loc_new(head, from as i32, to as i32);
-    };
+    let mut retval = CBlastSeqLoc::default();
+    let mut add = |from: u32, to: u32| retval.push(from as i32, to as i32);
     match slp {
         CSeq_loc::e_Int(int) => add(int.from, int.to),
         CSeq_loc::e_Packed_int(ints) => {
@@ -170,7 +180,7 @@ pub fn c_seq_loc2_blast_seq_loc(slp: Option<&CSeq_loc>) -> Result<*mut BlastSeqL
         }
         _ => NCBI_THROW!(CBlastException, eNotSupported, "Unsupported CSeq_loc type"),
     }
-    Ok(retval.release())
+    Ok(retval)
 }
 
 /// Retrieves the requested genetic code in Ncbistdaa format, `None` if there is no such code.

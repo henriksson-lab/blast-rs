@@ -6,6 +6,7 @@ use super::blast_options::CBlastOptions;
 use super::blast_seqalign::make_spliced_seg;
 use super::blast_seqinfosrc::{IBlastSeqInfoSrc, get_sequence_length_and_id_ranked};
 use super::blast_types::TSearchMessages;
+use super::core_ref::CCoreRef;
 use super::local_db_adapter::CLocalDbAdapter;
 use super::magicblast_options::CMagicBlastOptionsHandle;
 use super::prelim_stage::CBlastPrelimSearch;
@@ -59,6 +60,13 @@ impl Drop for SMappingResults {
     }
 }
 
+impl SMappingResults {
+    fn view(&self) -> Result<CCoreRef<'_, BlastMappingResults>, CException> {
+        // Safety: this object owns the structure
+        deref(unsafe { CCoreRef::new(self.0) })
+    }
+}
+
 impl CMagicBlast {
     /// Constructor to map short reads as queries to a genome as BLAST database
     pub fn new(query_factory: Arc<dyn IQueryFactory>, blastdb: Rc<CLocalDbAdapter>, options: &CMagicBlastOptionsHandle) -> Self {
@@ -99,14 +107,14 @@ impl CMagicBlast {
         self.x_run()?;
         let results = self.x_close_stream()?;
         // build and return results
-        unsafe { self.x_build_seq_align_set(results.0) }
+        self.x_build_seq_align_set(results.view()?)
     }
 
     pub fn run_ex(&mut self) -> Result<CMagicBlastResultSet, CException> {
         self.x_run()?;
         let results = self.x_close_stream()?;
         // build and return results
-        unsafe { self.x_build_result_set(results.0) }
+        self.x_build_result_set(results.view()?)
     }
 
     fn x_run(&mut self) -> Result<i32, CException> {
@@ -128,25 +136,24 @@ impl CMagicBlast {
     }
 
     /// Create results
-    unsafe fn x_create_seq_align_set(chains: *const HSPChain, qdata: &dyn ILocalQueryData, seqinfo_src: &dyn IBlastSeqInfoSrc, query_info: *const BlastQueryInfo, btop_splice_signals: bool) -> Result<CSeq_align_set, CException> {
+    fn x_create_seq_align_set(chains: Option<CCoreRef<HSPChain>>, qdata: &dyn ILocalQueryData, seqinfo_src: &dyn IBlastSeqInfoSrc, query_info: CCoreRef<BlastQueryInfo>, btop_splice_signals: bool) -> Result<CSeq_align_set, CException> {
         let mut seq_aligns = CSeq_align_set::default();
 
         // single spliced alignment
         let mut chain = chains;
-        while !chain.is_null() {
-            let this = &*chain;
-            chain = this.next;
+        while let Some(this) = chain {
+            chain = this.next();
 
             // mate pairs are processed together when the first one is encountered, so skip the second of the pair
-            if !this.pair.is_null() && this.context > (*this.pair).context {
+            if this.pair().is_some_and(|pair| this.context > pair.context) {
                 continue;
             }
 
             // pairs are reported as disc seg alignment composed of two spliced segs
-            let align = if !this.pair.is_null() {
+            let align = if let Some(pair) = this.pair() {
                 let disc = vec![
                     Arc::new(s_create_seq_align(this, qdata, seqinfo_src, query_info, btop_splice_signals)?),
-                    Arc::new(s_create_seq_align(this.pair, qdata, seqinfo_src, query_info, btop_splice_signals)?),
+                    Arc::new(s_create_seq_align(pair, qdata, seqinfo_src, query_info, btop_splice_signals)?),
                 ];
                 CSeq_align { type_: CSeq_align::eType_partial, dim: Some(2), segs: CSeq_align_C_Segs::e_Disc(CSeq_align_set(disc)), ..Default::default() }
             } else {
@@ -157,29 +164,35 @@ impl CMagicBlast {
         Ok(seq_aligns)
     }
 
-    unsafe fn x_build_seq_align_set(&self, results: *const BlastMappingResults) -> Result<CSeq_align_set, CException> {
+    /// The queries that were searched. Needs the internal data
+    fn x_query_info(&self) -> Result<CCoreRef<'_, BlastQueryInfo>, CException> {
+        // Safety: the data of the queries, which `m_PrelimSearch` keeps, owns it
+        deref(unsafe { CCoreRef::new(deref(self.m_InternalData.as_ref())?.borrow().m_QueryInfo) })
+    }
+
+    fn x_build_seq_align_set(&self, results: CCoreRef<BlastMappingResults>) -> Result<CSeq_align_set, CException> {
         let query_data = self.m_Queries.make_local_query_data(&self.m_Options)?;
-        let query_info = deref(self.m_InternalData.as_ref())?.borrow().m_QueryInfo;
+        let query_info = self.x_query_info()?;
         let seqinfo_src = self.m_LocalDbAdapter.make_seq_info_src()?;
-        debug_assert!((*results).num_queries as usize == query_data.get_num_queries());
+        debug_assert!(results.num_queries as usize == query_data.get_num_queries());
 
         let mut retval = CSeq_align_set::default();
-        for index in 0..(*results).num_queries as usize {
-            let chains = *(*results).chain_array.add(index);
+        for chains in results.chains() {
             let mut seq_aligns = Self::x_create_seq_align_set(chains, &*query_data, &*seqinfo_src, query_info, self.m_BtopSpliceSignals)?;
             retval.append(&mut seq_aligns);
         }
         Ok(retval)
     }
 
-    unsafe fn x_build_result_set(&self, results: *const BlastMappingResults) -> Result<CMagicBlastResultSet, CException> {
+    fn x_build_result_set(&self, results: CCoreRef<BlastMappingResults>) -> Result<CMagicBlastResultSet, CException> {
         let query_data = self.m_Queries.make_local_query_data(&self.m_Options)?;
         let seqinfo_src = self.m_LocalDbAdapter.make_seq_info_src()?;
 
-        let query_info = deref(self.m_InternalData.as_ref())?.borrow().m_QueryInfo;
-        let num_queries = (*results).num_queries as usize;
+        let query_info = self.x_query_info()?;
+        let num_queries = results.num_queries as usize;
+        let all_chains: Vec<_> = results.chains().collect();
         debug_assert!(num_queries == query_data.get_num_queries());
-        let context = |index: usize| &*(*query_info).contexts.add(index * NUM_STRANDS as usize);
+        let context = |index: usize| &query_info.contexts()[index * NUM_STRANDS as usize];
         let id = |index: usize| -> Result<CSeq_id, CException> { deref(query_data.get_seq_loc(index)?.get_id()).cloned() };
 
         let query_masks = deref(self.m_PrelimSearch.as_ref())?.get_filtered_query_regions();
@@ -189,7 +202,7 @@ impl CMagicBlast {
 
         let mut index = 0;
         while index < num_queries {
-            let chains = *(*results).chain_array.add(index);
+            let chains = all_chains[index];
             let query_id = id(index)?;
             let mut aligns = Self::x_create_seq_align_set(chains, &*query_data, &*seqinfo_src, query_info, self.m_BtopSpliceSignals)?;
             let query_length = context(index).query_length;
@@ -199,7 +212,7 @@ impl CMagicBlast {
                 let mate_id = id(index + 1)?;
                 let mate_length = context(index + 1).query_length;
 
-                let chains = *(*results).chain_array.add(index + 1);
+                let chains = all_chains[index + 1];
                 let mut mate_aligns = Self::x_create_seq_align_set(chains, &*query_data, &*seqinfo_src, query_info, self.m_BtopSpliceSignals)?;
                 aligns.append(&mut mate_aligns);
 
@@ -220,9 +233,8 @@ impl CMagicBlast {
 }
 
 /// Compute BTOP string and percent identity from JumperEdits structure that contains base mismatch infotmation
-unsafe fn s_compute_btop_and_identity(chain: *const HSPChain, btop: &mut string, md_tag: &mut string, btop_splice_signals: bool) -> f64 {
-    debug_assert!(!chain.is_null());
-    debug_assert!(!(*(*chain).hsps).hsp.is_null());
+fn s_compute_btop_and_identity(hsps: &[CCoreRef<BlastHSP>], btop: &mut string, md_tag: &mut string, btop_splice_signals: bool) -> f64 {
+    debug_assert!(!hsps.is_empty());
     const kGap: u8 = 15;
     let base = |b: u8| BLASTNA_TO_IUPACNA[b as usize] as u8;
     let signal = |edge: u8| [base((edge >> 2) & 3).to_ascii_lowercase(), base(edge & 3).to_ascii_lowercase()];
@@ -232,22 +244,21 @@ unsafe fn s_compute_btop_and_identity(chain: *const HSPChain, btop: &mut string,
     let mut num_identical = 0;
     let mut len = 0;
     let mut md_matches = 0;
-    let mut h = (*chain).hsps;
-    let mut prev: *const BlastHSP = core::ptr::null();
-    while !h.is_null() {
-        let hsp = &*(*h).hsp;
-        let hsp_edits = &*(*hsp.map_info).edits;
+    let mut prev: Option<&CCoreRef<BlastHSP>> = None;
+    let left_edge = |hsp: &CCoreRef<BlastHSP>| hsp.mapping().map_or(0, |info| info.left_edge);
+    let right_edge = |hsp: &CCoreRef<BlastHSP>| hsp.mapping().map_or(0, |info| info.right_edge);
+    for hsp in hsps {
+        let hsp_edits = hsp.edits();
 
-        if !prev.is_null() {
-            let prev = &*prev;
+        if let Some(prev) = prev {
             let subject_gap = hsp.subject.offset - prev.subject.end;
-            if subject_gap > 0 && is_splice((*prev.map_info).right_edge) && is_splice((*hsp.map_info).left_edge) {
+            if subject_gap > 0 && is_splice(right_edge(prev)) && is_splice(left_edge(hsp)) {
                 // intron
                 btop.push(b'^');
                 if btop_splice_signals {
-                    btop.extend_from_slice(&signal((*prev.map_info).right_edge));
+                    btop.extend_from_slice(&signal(right_edge(prev)));
                     add_int(btop, subject_gap - 4);
-                    btop.extend_from_slice(&signal((*hsp.map_info).left_edge));
+                    btop.extend_from_slice(&signal(left_edge(hsp)));
                 } else {
                     add_int(btop, subject_gap);
                 }
@@ -268,8 +279,7 @@ unsafe fn s_compute_btop_and_identity(chain: *const HSPChain, btop: &mut string,
         }
 
         let mut query_pos = hsp.query.offset;
-        for i in 0..hsp_edits.num_edits as usize {
-            let edit = &*hsp_edits.edits.add(i);
+        for (i, edit) in hsp_edits.iter().enumerate() {
             let num_matches = edit.query_pos - query_pos;
             query_pos += num_matches;
 
@@ -284,7 +294,7 @@ unsafe fn s_compute_btop_and_identity(chain: *const HSPChain, btop: &mut string,
 
             // assemble SAM MD tag
             if buff[1] != b'-' {
-                if i > 0 && (*hsp_edits.edits.add(i - 1)).query_base == kGap && buff[0] == b'-' && num_matches == 0 {
+                if i > 0 && hsp_edits[i - 1].query_base == kGap && buff[0] == b'-' && num_matches == 0 {
                     md_tag.push(buff[1]);
                 } else {
                     add_int(md_tag, num_matches + md_matches);
@@ -309,8 +319,7 @@ unsafe fn s_compute_btop_and_identity(chain: *const HSPChain, btop: &mut string,
             add_int(btop, num_matches);
             md_matches += num_matches;
         }
-        prev = hsp;
-        h = (*h).next;
+        prev = Some(hsp);
     }
     if md_matches > 0 {
         add_int(md_tag, md_matches);
@@ -320,8 +329,7 @@ unsafe fn s_compute_btop_and_identity(chain: *const HSPChain, btop: &mut string,
     num_identical.wrapping_mul(100) as f64 / len as f64
 }
 
-unsafe fn s_create_seq_align(chain: *const HSPChain, qdata: &dyn ILocalQueryData, seqinfo_src: &dyn IBlastSeqInfoSrc, query_info: *const BlastQueryInfo, btop_splice_signals: bool) -> Result<CSeq_align, CException> {
-    let chain = &*chain;
+fn s_create_seq_align(chain: CCoreRef<HSPChain>, qdata: &dyn ILocalQueryData, seqinfo_src: &dyn IBlastSeqInfoSrc, query_info: CCoreRef<BlastQueryInfo>, btop_splice_signals: bool) -> Result<CSeq_align, CException> {
     let query_index = chain.context as usize / NUM_STRANDS as usize;
     let query_loc: Arc<CSeq_loc> = qdata.get_seq_loc(query_index)?;
     let query_id = deref(query_loc.get_id())?;
@@ -329,8 +337,9 @@ unsafe fn s_create_seq_align(chain: *const HSPChain, qdata: &dyn ILocalQueryData
 
     let (subject_id, _subj_length) = get_sequence_length_and_id_ranked(seqinfo_src, chain.oid, CSeq_id::blast_score)?;
 
+    let hsps: Vec<_> = chain.hsps().collect();
     let mut spliced = CSpliced_seg::default();
-    make_spliced_seg(&mut spliced, query_id, deref(subject_id.as_ref())?, query_length, chain);
+    make_spliced_seg(&mut spliced, query_id, deref(subject_id.as_ref())?, query_length, &hsps);
     let mut align = CSeq_align { type_: CSeq_align::eType_partial, dim: Some(2), segs: CSeq_align_C_Segs::e_Spliced(Box::new(spliced)), ..Default::default() };
 
     // alignment score
@@ -346,13 +355,13 @@ unsafe fn s_create_seq_align(chain: *const HSPChain, qdata: &dyn ILocalQueryData
     // for tabular
     let mut btop = string::new();
     let mut md_tag = string::new();
-    let perc_id = s_compute_btop_and_identity(chain, &mut btop, &mut md_tag, btop_splice_signals);
+    let perc_id = s_compute_btop_and_identity(&hsps, &mut btop, &mut md_tag, btop_splice_signals);
     user_object.add_field_str(b"btop", &btop);
     user_object.add_field_str(b"md_tag", &md_tag);
     align.set_named_score_real(b"pct_identity_gap", perc_id);
 
     // to diffierentiate between the first and last segment of a paired read if sequence ids cannot be trusted
-    user_object.add_field_int(b"segment", (*(*query_info).contexts.add(chain.context as usize)).segment_flags);
+    user_object.add_field_int(b"segment", query_info.contexts()[chain.context as usize].segment_flags);
     align.ext = Some(vec![user_object]);
     Ok(align)
 }

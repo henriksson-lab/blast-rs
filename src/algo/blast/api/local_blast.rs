@@ -27,7 +27,7 @@ use ncbi_toolkit::corelib::ncbistr::NStr;
 use ncbi_toolkit::corelib::string;
 use ncbi_toolkit::objtools::blast::seqdb_reader::seqdbcommon::CSeqDBException;
 use core::ffi::{CStr, c_void};
-use core::ptr::{null, null_mut};
+use core::ptr::null_mut;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -166,7 +166,7 @@ impl CLocalBlast {
             }
         }
         msg_vec.combine(self.m_PrelimSearch.get_search_messages());
-        unsafe { CSearchResultSet::new(seqid_vec, sa_vec, msg_vec, ancill_vec, None, res_type, null()) }
+        CSearchResultSet::new(seqid_vec, sa_vec, msg_vec, ancill_vec, None, res_type, None)
     }
 
     /// Executes the search

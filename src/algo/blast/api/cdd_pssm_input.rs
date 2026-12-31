@@ -30,14 +30,14 @@ const GAP_IN_ALIGNMENT: i32 = -1;
 /// Base class used to compute PSSM from conserved domains
 pub trait IPssmInputCdd: IPssmInput_Base {
     /// Get data for PSSM computation
-    fn get_data(&self) -> *const PSICdMsa;
+    fn get_data(&self) -> Option<&PSICdMsa>;
 
     /// Get options for PSSM computation
-    fn get_options(&self) -> *const PSIBlastOptions;
+    fn get_options(&self) -> Option<&PSIBlastOptions>;
 
     /// Get diagnostics request for PSSM engine
-    fn get_diagnostics_request(&self) -> *const PSIDiagnosticsRequest {
-        core::ptr::null()
+    fn get_diagnostics_request(&self) -> Option<&PSIDiagnosticsRequest> {
+        None
     }
 
     /// Pre-process CDs
@@ -577,14 +577,14 @@ impl IPssmInput_Base for CCddInputData {
 }
 
 impl IPssmInputCdd for CCddInputData {
-    fn get_data(&self) -> *const PSICdMsa {
-        &self.m_CddData
+    fn get_data(&self) -> Option<&PSICdMsa> {
+        Some(&self.m_CddData)
     }
-    fn get_options(&self) -> *const PSIBlastOptions {
-        &self.m_Opts
+    fn get_options(&self) -> Option<&PSIBlastOptions> {
+        Some(&self.m_Opts)
     }
-    fn get_diagnostics_request(&self) -> *const PSIDiagnosticsRequest {
-        self.m_DiagnosticsRequest.as_ref().map_or(core::ptr::null(), |d| d)
+    fn get_diagnostics_request(&self) -> Option<&PSIDiagnosticsRequest> {
+        self.m_DiagnosticsRequest.as_ref()
     }
 
     fn process(&mut self) -> Result<(), CException> {

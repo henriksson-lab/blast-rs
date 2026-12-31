@@ -1,6 +1,7 @@
 //! algo/blast/api/blast_aux_priv: auxiliary functions of the C++ side.
 use super::blast_dbindex::{clear_db_index_callbacks, set_up_db_index_callbacks};
-use super::blast_aux::CSBlastProgress;
+use super::blast_aux::{CBlast_Message, CSBlastProgress};
+use super::core_ref::*;
 use super::blast_exception::CBlastException;
 use super::blast_mtlock::blast_cmt_lockinit;
 use super::blast_options::CBlastOptions;
@@ -83,44 +84,40 @@ pub fn masked_query_regions_to_packed_seq_loc(sloc: &TMaskedQueryRegions) -> Opt
 }
 
 /// Converts the Blast_Message structure into a TSearchMessages object.
-pub unsafe fn blast_message2_t_search_messages(mut blmsg: *const Blast_Message, query_info: *const BlastQueryInfo, messages: &mut TSearchMessages) {
-    if blmsg.is_null() || query_info.is_null() {
+pub fn blast_message2_t_search_messages(blmsg: &CBlast_Message, query_info: CCoreRef<BlastQueryInfo>, messages: &mut TSearchMessages) {
+    let Some(blmsg) = blmsg.view() else {
         return;
-    }
+    };
 
-    let num_queries = (*query_info).num_queries as usize;
+    let num_queries = query_info.num_queries as usize;
     if messages.len() != num_queries {
         messages.resize(num_queries, TQueryMessages::default());
     }
 
-    while !blmsg.is_null() {
-        let kContext = (*blmsg).context;
-        let msg = CStr::from_ptr((*blmsg).message).to_bytes().to_vec();
+    for blmsg in blmsg.messages() {
+        let kContext = blmsg.context;
+        let msg = blmsg.text().to_vec();
         if kContext != kBlastMessageNoContext {
             // applies only to a single query
-            let query_index = (*(*query_info).contexts.add(kContext as usize)).query_index;
-            messages[query_index as usize].push(Arc::new(CSearchMessage::new((*blmsg).severity, query_index, msg)));
+            let query_index = query_info.contexts()[kContext as usize].query_index;
+            messages[query_index as usize].push(Arc::new(CSearchMessage::new(blmsg.severity, query_index, msg)));
         } else {
             // applies to all queries
-            let sm = Arc::new(CSearchMessage::new((*blmsg).severity, kBlastMessageNoContext, msg));
+            let sm = Arc::new(CSearchMessage::new(blmsg.severity, kBlastMessageNoContext, msg));
             for query_messages in messages.iter_mut() {
                 query_messages.push(sm.clone());
             }
         }
-        blmsg = (*blmsg).next;
     }
     messages.remove_duplicates();
 }
 
 /// Converts the return values from CORE functions into a string
 pub fn blast_error_code2_string(error_code: i16) -> string {
-    unsafe {
-        let mut blast_msg: *mut Blast_Message = null_mut();
-        blast_perror(&mut blast_msg, error_code, kBlastMessageNoContext);
-        let retval = if blast_msg.is_null() { string::new() } else { CStr::from_ptr((*blast_msg).message).to_bytes().to_vec() };
-        blast_message_free(blast_msg);
-        retval
-    }
+    let blast_msg = CBlast_Message::default();
+    // Safety: it only makes a message
+    unsafe { blast_perror(blast_msg.as_ptr(), error_code, kBlastMessageNoContext) };
+    blast_msg.view().map_or(string::new(), |m| m.text().to_vec())
 }
 
 /// Return type of the BlastSetupPreliminarySearch function
@@ -206,7 +203,8 @@ pub fn blast_setup_preliminary_search_ex(qf: &Arc<dyn IQueryFactory>, options: &
         if query_data.get_num_queries() > 1 {
             NCBI_THROW!(CBlastException, eNotSupported, "Multiple queries cannot be specified with a PSSM");
         }
-        unsafe { psi_blast_setup_score_block(sbp, pssm, &mut retval.m_Messages, options)? };
+        // Safety: nobody else uses it yet
+        psi_blast_setup_score_block(deref(unsafe { CCoreMut::new(sbp) })?, pssm, &mut retval.m_Messages, options)?;
     }
 
     // Initialize callbacks needed for indexed search.
@@ -247,7 +245,7 @@ pub fn blast_setup_preliminary_search_ex(qf: &Arc<dyn IQueryFactory>, options: &
 }
 
 /// Builds an CBlastAncillaryData for each result
-pub unsafe fn build_blast_ancillary_data(program: EBlastProgramType, query_ids: &TQueryIdVector, sbp: *const BlastScoreBlk, qinfo: *const BlastQueryInfo, alignments: &TSeqAlignVector, result_type: EResultType, retval: &mut TAncillaryVector) {
+pub fn build_blast_ancillary_data(program: EBlastProgramType, query_ids: &TQueryIdVector, sbp: CCoreRef<BlastScoreBlk>, qinfo: CCoreRef<BlastQueryInfo>, alignments: &TSeqAlignVector, result_type: EResultType, retval: &mut TAncillaryVector) {
     retval.clear();
 
     if blast_program_is_phi_blast(program) != 0 {
@@ -268,10 +266,10 @@ pub unsafe fn build_blast_ancillary_data(program: EBlastProgramType, query_ids: 
 }
 
 /// Assembles a result set from the results for all queries
-pub unsafe fn blast_build_search_result_set(
+pub fn blast_build_search_result_set(
     query_ids: &TQueryIdVector,
-    sbp: *const BlastScoreBlk,
-    qinfo: *const BlastQueryInfo,
+    sbp: CCoreRef<BlastScoreBlk>,
+    qinfo: CCoreRef<BlastQueryInfo>,
     program: EBlastProgramType,
     alignments: TSeqAlignVector,
     messages: &mut TSearchMessages,
@@ -304,7 +302,7 @@ pub unsafe fn blast_build_search_result_set(
         messages.resize(alignments.len(), TQueryMessages::default());
     }
 
-    let phi_query_info = if is_phi { (*qinfo).pattern_info } else { null_mut() };
+    let phi_query_info = if is_phi { qinfo.pattern_info() } else { None };
     let retval = CSearchResultSet::new(qlocs, alignments, messages.clone(), ancillary_data, query_masks, result_type, phi_query_info)?;
     if subj_masks.len() == retval.size() {
         for (result, masks) in retval.iter().zip(subj_masks) {

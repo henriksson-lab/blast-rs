@@ -53,8 +53,8 @@ fn asn<T: CSerialObject>(x: &T) -> Vec<u8> {
     os.into_bytes()
 }
 
-fn karlin(k: *const Blast_KarlinBlk) -> String {
-    match unsafe { k.as_ref() } {
+fn karlin(k: Option<&Blast_KarlinBlk>) -> String {
+    match k {
         Some(k) => [k.lambda, k.k, k.log_k, k.h].iter().map(|x| format!("{:016x} ", x.to_bits())).collect(),
         None => "null ".into(),
     }
@@ -85,7 +85,7 @@ fn print_results(out: &mut String, results: &CSearchResultSet) {
             for k in [d.get_ungapped_karlin_blk(), d.get_gapped_karlin_blk(), d.get_psi_ungapped_karlin_blk(), d.get_psi_gapped_karlin_blk()] {
                 *out += &karlin(k);
             }
-            *out += &unsafe { d.get_gumbel_blk().as_ref() }.map_or("null ".into(), |g| format!("{:016x} ", g.lambda.to_bits()));
+            *out += &d.get_gumbel_blk().map_or("null ".into(), |g| format!("{:016x} ", g.lambda.to_bits()));
             writeln!(out, "{} {}", d.get_search_space(), d.get_length_adjustment()).unwrap();
         }
         if let Some(a) = r.get_seq_align() {

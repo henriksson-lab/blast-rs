@@ -1,15 +1,16 @@
 //! algo/blast/api/blast_results: the results of a search.
 //!
 //! Objects of `CSearchResults` are shared by `Rc`, and like the original's can be changed by all who have one.
+use super::blast_aux::CSPHIQueryInfo;
 use super::blast_exception::CBlastException;
 use super::blast_types::*;
+use super::core_ref::*;
 use crate::algo::blast::core::blast_message::{eBlastSevError, eBlastSevWarning};
 use crate::algo::blast::core::blast_program::*;
 use crate::algo::blast::core::blast_def::SPHIQueryInfo;
 use crate::algo::blast::core::blast_query_info::BlastQueryInfo;
 use crate::algo::blast::core::blast_stat::*;
 use crate::algo::blast::core::blast_util::blast_get_number_of_contexts;
-use crate::algo::blast::core::pattern::{sphi_query_info_copy, sphi_query_info_free};
 use ncbi_toolkit::corelib::ncbiexpt::CException;
 use ncbi_toolkit::corelib::ncbiobj::deref;
 use ncbi_toolkit::corelib::string;
@@ -17,105 +18,58 @@ use ncbi_toolkit::objects::seq::seqlocinfo::{TMaskedQueryRegions, TSeqLocInfoVec
 use ncbi_toolkit::objects::seqalign::*;
 use ncbi_toolkit::objects::seqloc::{CSeq_id, seq_id::E_SIC};
 use ncbi_toolkit::{NCBI_THROW, STR};
-use core::ptr::null_mut;
-use libc::{calloc, free};
 use std::cell::{Ref, RefCell, RefMut};
 use std::rc::Rc;
 use std::sync::Arc;
 
 /// Class used to return ancillary data from a blast search, i.e. information that is not the list of
 /// hits/scores but rather some of the statistics
+#[derive(Default)]
 pub struct CBlastAncillaryData {
     /// Gumbel parameters for one query
-    m_GumbelBlk: *mut Blast_GumbelBlk,
+    m_GumbelBlk: Option<Blast_GumbelBlk>,
     /// Ungapped Karlin parameters for one query
-    m_UngappedKarlinBlk: *mut Blast_KarlinBlk,
+    m_UngappedKarlinBlk: Option<Blast_KarlinBlk>,
     /// Gapped Karlin parameters for one query
-    m_GappedKarlinBlk: *mut Blast_KarlinBlk,
+    m_GappedKarlinBlk: Option<Blast_KarlinBlk>,
     /// Ungapped Karlin parameters for one PSI-BLAST query
-    m_PsiUngappedKarlinBlk: *mut Blast_KarlinBlk,
+    m_PsiUngappedKarlinBlk: Option<Blast_KarlinBlk>,
     /// Gapped Karlin parameters for one PSI-BLAST query
-    m_PsiGappedKarlinBlk: *mut Blast_KarlinBlk,
+    m_PsiGappedKarlinBlk: Option<Blast_KarlinBlk>,
     /// Search space used when calculating e-values for one query
     m_SearchSpace: i64,
     /// Length adjustment for boundary conditions
     m_LengthAdjustment: i64,
 }
 
-unsafe impl Send for CBlastAncillaryData {}
-unsafe impl Sync for CBlastAncillaryData {}
-
-unsafe fn s_initialize_karlin_blk(src: *mut Blast_KarlinBlk) -> *mut Blast_KarlinBlk {
-    if !src.is_null() && (*src).lambda >= 0.0 { s_copy_karlin_blk(src) } else { null_mut() }
-}
-
-unsafe fn s_copy_karlin_blk(src: *mut Blast_KarlinBlk) -> *mut Blast_KarlinBlk {
-    if src.is_null() {
-        return null_mut();
-    }
-    let dest = blast_karlin_blk_new();
-    blast_karlin_blk_copy(dest, src);
-    dest
-}
-
-unsafe fn s_initialize_gumbel_blk(src: *mut Blast_GumbelBlk) -> *mut Blast_GumbelBlk {
-    if src.is_null() {
-        return null_mut();
-    }
-    let dest: *mut Blast_GumbelBlk = calloc(1, size_of::<Blast_GumbelBlk>()).cast();
-    core::ptr::copy_nonoverlapping(src, dest, 1);
-    dest
-}
-
 impl CBlastAncillaryData {
-    fn x_new() -> Self {
-        CBlastAncillaryData {
-            m_GumbelBlk: null_mut(),
-            m_UngappedKarlinBlk: null_mut(),
-            m_GappedKarlinBlk: null_mut(),
-            m_PsiUngappedKarlinBlk: null_mut(),
-            m_PsiGappedKarlinBlk: null_mut(),
-            m_SearchSpace: 0,
-            m_LengthAdjustment: 0,
-        }
-    }
-
     /// Constructor from the structures of the C core
-    pub unsafe fn from_core(program_type: EBlastProgramType, query_number: i32, sbp: *const BlastScoreBlk, query_info: *const BlastQueryInfo) -> Self {
-        let mut r = Self::x_new();
-
+    pub fn from_core(program_type: EBlastProgramType, query_number: i32, sbp: CCoreRef<BlastScoreBlk>, query_info: CCoreRef<BlastQueryInfo>) -> Self {
         // find the first valid context corresponding to this query
-        let context_per_query = blast_get_number_of_contexts(program_type) as i32;
-        let first = query_number * context_per_query;
-        let Some(ctx_index) = (first..first + context_per_query).find(|c| (*(*query_info).contexts.add(*c as usize)).is_valid != 0) else {
-            return r; // we didn't find a valid context :(
+        let context_per_query = blast_get_number_of_contexts(program_type) as usize;
+        let first = query_number as usize * context_per_query;
+        let Some((ctx_index, ctx)) = query_info.contexts().iter().enumerate().skip(first).take(context_per_query).find(|(_, ctx)| ctx.is_valid != 0) else {
+            return Self::default(); // we didn't find a valid context :(
         };
-        let ctx = &*(*query_info).contexts.add(ctx_index as usize);
-        r.m_SearchSpace = ctx.eff_searchsp;
-        r.m_LengthAdjustment = ctx.length_adjustment as i64;
 
         // find the ungapped and gapped Karlin blocks
-        let block = |kbp: *mut *mut Blast_KarlinBlk| if kbp.is_null() { null_mut() } else { s_initialize_karlin_blk(*kbp.add(ctx_index as usize)) };
-        r.m_UngappedKarlinBlk = block((*sbp).kbp_std);
-        r.m_GappedKarlinBlk = block((*sbp).kbp_gap);
-        r.m_PsiUngappedKarlinBlk = block((*sbp).kbp_psi);
-        r.m_PsiGappedKarlinBlk = block((*sbp).kbp_gap_psi);
-        r.m_GumbelBlk = s_initialize_gumbel_blk((*sbp).gbp);
-        r
+        let block = |kind| sbp.karlin_blk(kind, ctx_index).filter(|kbp| kbp.lambda >= 0.0).copied();
+        CBlastAncillaryData {
+            m_SearchSpace: ctx.eff_searchsp,
+            m_LengthAdjustment: ctx.length_adjustment as i64,
+            m_UngappedKarlinBlk: block(EKarlinBlk::eStd),
+            m_GappedKarlinBlk: block(EKarlinBlk::eGap),
+            m_PsiUngappedKarlinBlk: block(EKarlinBlk::ePsi),
+            m_PsiGappedKarlinBlk: block(EKarlinBlk::eGapPsi),
+            m_GumbelBlk: sbp.gumbel_blk().copied(),
+        }
     }
 
     /// Constructor from (ungapped, gapped) pairs of the statistical parameters
     pub fn new(lambda: (f64, f64), k: (f64, f64), h: (f64, f64), effective_search_space: i64, is_psiblast: bool) -> Self {
-        let block = |Lambda, K, H| unsafe {
-            let r = blast_karlin_blk_new();
-            (*r).lambda = Lambda;
-            (*r).k = K;
-            (*r).h = H;
-            r
-        };
-        let gapped = block(lambda.1, k.1, h.1);
-        let ungapped = block(lambda.0, k.0, h.0);
-        let mut r = Self::x_new();
+        let gapped = Some(Blast_KarlinBlk { lambda: lambda.1, k: k.1, h: h.1, log_k: 0.0, param_c: 0.0 });
+        let ungapped = Some(Blast_KarlinBlk { lambda: lambda.0, k: k.0, h: h.0, log_k: 0.0, param_c: 0.0 });
+        let mut r = Self { m_SearchSpace: effective_search_space, ..Default::default() };
         if is_psiblast {
             r.m_PsiGappedKarlinBlk = gapped;
             r.m_PsiUngappedKarlinBlk = ungapped;
@@ -123,29 +77,28 @@ impl CBlastAncillaryData {
             r.m_GappedKarlinBlk = gapped;
             r.m_UngappedKarlinBlk = ungapped;
         }
-        r.m_SearchSpace = effective_search_space;
         r
     }
 
     /// Retrieve gumbel parameters
-    pub fn get_gumbel_blk(&self) -> *const Blast_GumbelBlk {
-        self.m_GumbelBlk
+    pub fn get_gumbel_blk(&self) -> Option<&Blast_GumbelBlk> {
+        self.m_GumbelBlk.as_ref()
     }
     /// Retrieve ungapped Karlin parameters
-    pub fn get_ungapped_karlin_blk(&self) -> *const Blast_KarlinBlk {
-        self.m_UngappedKarlinBlk
+    pub fn get_ungapped_karlin_blk(&self) -> Option<&Blast_KarlinBlk> {
+        self.m_UngappedKarlinBlk.as_ref()
     }
     /// Retrieve gapped Karlin parameters
-    pub fn get_gapped_karlin_blk(&self) -> *const Blast_KarlinBlk {
-        self.m_GappedKarlinBlk
+    pub fn get_gapped_karlin_blk(&self) -> Option<&Blast_KarlinBlk> {
+        self.m_GappedKarlinBlk.as_ref()
     }
     /// Retrieve PSI-BLAST ungapped Karlin parameters
-    pub fn get_psi_ungapped_karlin_blk(&self) -> *const Blast_KarlinBlk {
-        self.m_PsiUngappedKarlinBlk
+    pub fn get_psi_ungapped_karlin_blk(&self) -> Option<&Blast_KarlinBlk> {
+        self.m_PsiUngappedKarlinBlk.as_ref()
     }
     /// Retrieve PSI-BLAST gapped Karlin parameters
-    pub fn get_psi_gapped_karlin_blk(&self) -> *const Blast_KarlinBlk {
-        self.m_PsiGappedKarlinBlk
+    pub fn get_psi_gapped_karlin_blk(&self) -> Option<&Blast_KarlinBlk> {
+        self.m_PsiGappedKarlinBlk.as_ref()
     }
     /// Retrieve the search space for this query sequence
     pub fn get_search_space(&self) -> i64 {
@@ -163,29 +116,7 @@ impl CBlastAncillaryData {
 impl Clone for CBlastAncillaryData {
     /// `do_copy`, which leaves out the length adjustment.
     fn clone(&self) -> Self {
-        unsafe {
-            CBlastAncillaryData {
-                m_GumbelBlk: s_initialize_gumbel_blk(self.m_GumbelBlk),
-                m_UngappedKarlinBlk: s_copy_karlin_blk(self.m_UngappedKarlinBlk),
-                m_GappedKarlinBlk: s_copy_karlin_blk(self.m_GappedKarlinBlk),
-                m_PsiUngappedKarlinBlk: s_copy_karlin_blk(self.m_PsiUngappedKarlinBlk),
-                m_PsiGappedKarlinBlk: s_copy_karlin_blk(self.m_PsiGappedKarlinBlk),
-                m_SearchSpace: self.m_SearchSpace,
-                m_LengthAdjustment: 0,
-            }
-        }
-    }
-}
-
-impl Drop for CBlastAncillaryData {
-    fn drop(&mut self) {
-        unsafe {
-            blast_karlin_blk_free(self.m_UngappedKarlinBlk);
-            blast_karlin_blk_free(self.m_GappedKarlinBlk);
-            blast_karlin_blk_free(self.m_PsiUngappedKarlinBlk);
-            blast_karlin_blk_free(self.m_PsiGappedKarlinBlk);
-            free(self.m_GumbelBlk.cast());
-        }
+        CBlastAncillaryData { m_LengthAdjustment: 0, ..*self }
     }
 }
 
@@ -206,12 +137,12 @@ pub struct CSearchResults {
     /// RID.
     m_RID: RefCell<string>,
     /// PHI-BLAST information.
-    m_PhiQueryInfo: *mut SPHIQueryInfo,
+    m_PhiQueryInfo: Option<CSPHIQueryInfo>,
 }
 
 impl CSearchResults {
-    /// `phi_query_info`, which may be null, is copied.
-    pub unsafe fn new(query: Option<CSeq_id>, align: Option<Arc<CSeq_align_set>>, errs: TQueryMessages, ancillary_data: Option<Arc<CBlastAncillaryData>>, query_masks: Option<&TMaskedQueryRegions>, phi_query_info: *const SPHIQueryInfo) -> Self {
+    /// `phi_query_info` is copied.
+    pub fn new(query: Option<CSeq_id>, align: Option<Arc<CSeq_align_set>>, errs: TQueryMessages, ancillary_data: Option<Arc<CBlastAncillaryData>>, query_masks: Option<&TMaskedQueryRegions>, phi_query_info: Option<CCoreRef<SPHIQueryInfo>>) -> Self {
         CSearchResults {
             m_QueryId: query,
             m_Alignment: RefCell::new(align),
@@ -220,7 +151,7 @@ impl CSearchResults {
             m_SubjectMasks: RefCell::default(),
             m_AncillaryData: ancillary_data,
             m_RID: RefCell::default(),
-            m_PhiQueryInfo: if phi_query_info.is_null() { null_mut() } else { sphi_query_info_copy(phi_query_info) },
+            m_PhiQueryInfo: phi_query_info.map(|info| info.copy()),
         }
     }
 
@@ -321,9 +252,9 @@ impl CSearchResults {
         self.m_SubjectMasks.borrow_mut().clone_from(subj_masks);
     }
 
-    /// Accessor for the pattern information; null if there is none
-    pub fn get_phi_query_info(&self) -> *const SPHIQueryInfo {
-        self.m_PhiQueryInfo
+    /// Accessor for the pattern information
+    pub fn get_phi_query_info(&self) -> Option<CCoreRef<'_, SPHIQueryInfo>> {
+        self.m_PhiQueryInfo.as_ref()?.view()
     }
 
     /// Trims the number of subjects to at most `max_size`
@@ -362,14 +293,6 @@ impl CSearchResults {
             }
         }
         Ok(())
-    }
-}
-
-impl Drop for CSearchResults {
-    fn drop(&mut self) {
-        if !self.m_PhiQueryInfo.is_null() {
-            unsafe { sphi_query_info_free(self.m_PhiQueryInfo) };
-        }
     }
 }
 
@@ -422,11 +345,11 @@ impl CSearchResultSet {
     pub fn from_aligns(aligns: TSeqAlignVector, msg_vec: TSearchMessages, res_type: EResultType) -> Result<Self, CException> {
         let queries = aligns.iter().map(|a| s_extract_seq_id(a.as_deref())).collect::<Result<_, _>>()?;
         let ancillary_data = vec![None; aligns.len()]; // no ancillary_data
-        unsafe { Self::new(queries, aligns, msg_vec, ancillary_data, None, res_type, null_mut()) }
+        Self::new(queries, aligns, msg_vec, ancillary_data, None, res_type, None)
     }
 
-    /// Parametrized constructor. `phi_query_info` may be null.
-    pub unsafe fn new(queries: TQueryIdVector, aligns: TSeqAlignVector, msg_vec: TSearchMessages, mut ancillary_data: TAncillaryVector, query_masks: Option<&TSeqLocInfoVector>, res_type: EResultType, phi_query_info: *const SPHIQueryInfo) -> Result<Self, CException> {
+    /// Parametrized constructor.
+    pub fn new(queries: TQueryIdVector, aligns: TSeqAlignVector, msg_vec: TSearchMessages, mut ancillary_data: TAncillaryVector, query_masks: Option<&TSeqLocInfoVector>, res_type: EResultType, phi_query_info: Option<CCoreRef<SPHIQueryInfo>>) -> Result<Self, CException> {
         if ancillary_data.is_empty() {
             ancillary_data.resize(aligns.len(), None);
         }
@@ -435,7 +358,7 @@ impl CSearchResultSet {
         debug_assert!(aligns.len() == ancillary_data.len());
 
         let mut r = Self::with_type(res_type);
-        r.m_IsPhiBlast = !phi_query_info.is_null();
+        r.m_IsPhiBlast = phi_query_info.is_some();
 
         r.m_NumQueries = if res_type == eSequenceComparison {
             // determine how many times the query sequence appears

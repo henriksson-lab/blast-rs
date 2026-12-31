@@ -27,6 +27,22 @@ fn s_check(rv: i16, msg: &str) -> Result<(), CException> {
     Ok(())
 }
 
+/// The `len` elements of an array of the core, which is freed
+unsafe fn s_take<T: Copy>(data: *mut T, len: usize) -> Vec<T> {
+    if data.is_null() {
+        return vec![];
+    }
+    let retval = core::slice::from_raw_parts(data, len).to_vec();
+    free(data.cast());
+    retval
+}
+
+/// The same for an array that ends with UINT4_MAX
+unsafe fn s_take_terminated(data: *mut u32) -> Vec<usize> {
+    let len = (0..).take_while(|&i| *data.add(i) != UINT4_MAX).count();
+    s_take(data, len).into_iter().map(|x| x as usize).collect()
+}
+
 impl CSplitQueryBlk {
     /// Parametrized constructor. The original's default for `gapped_merge` is true.
     pub fn new(num_chunks: u32, gapped_merge: bool) -> Result<Self, CException> {
@@ -52,49 +68,36 @@ impl CSplitQueryBlk {
 
     /// Get the indices of the queries contained in the requested chunk
     pub fn get_query_indices(&self, chunk_num: usize) -> Result<Vec<usize>, CException> {
-        let mut retval = vec![];
         let mut query_indices: *mut u32 = null_mut();
+        // Safety: the array ends with UINT4_MAX
         unsafe {
             let rv = split_query_blk_get_query_indices_for_chunk(self.m_SplitQueryBlk, chunk_num as u32, &mut query_indices);
             s_check(rv, "SplitQueryBlk_GetQueryIndicesForChunk")?;
-            let mut i = 0;
-            while *query_indices.add(i) != UINT4_MAX {
-                retval.push(*query_indices.add(i) as usize);
-                i += 1;
-            }
-            free(query_indices.cast());
+            Ok(s_take_terminated(query_indices))
         }
-        Ok(retval)
     }
 
     /// Get the contexts of the queries contained in the requested chunk
     pub fn get_query_contexts(&self, chunk_num: usize) -> Result<Vec<i32>, CException> {
         let mut query_contexts: *mut i32 = null_mut();
         let mut num_contexts = 0u32;
+        // Safety: the array has `num_contexts` elements
         unsafe {
             let rv = split_query_blk_get_query_contexts_for_chunk(self.m_SplitQueryBlk, chunk_num as u32, &mut query_contexts, &mut num_contexts);
             s_check(rv, "SplitQueryBlk_GetQueryContextsForChunk")?;
-            let retval = (0..num_contexts as usize).map(|i| *query_contexts.add(i)).collect();
-            free(query_contexts.cast());
-            Ok(retval)
+            Ok(s_take(query_contexts, num_contexts as usize))
         }
     }
 
     /// Get the context offsets (for correction inside the BlastHSPStreamMerge function)
     pub fn get_context_offsets(&self, chunk_num: usize) -> Result<Vec<usize>, CException> {
-        let mut retval = vec![];
         let mut context_offsets: *mut u32 = null_mut();
+        // Safety: the array ends with UINT4_MAX
         unsafe {
             let rv = split_query_blk_get_context_offsets_for_chunk(self.m_SplitQueryBlk, chunk_num as u32, &mut context_offsets);
             s_check(rv, "SplitQueryBlk_GetContextOffsetsForChunk")?;
-            let mut i = 0;
-            while *context_offsets.add(i) != UINT4_MAX {
-                retval.push(*context_offsets.add(i) as usize);
-                i += 1;
-            }
-            free(context_offsets.cast());
+            Ok(s_take_terminated(context_offsets))
         }
-        Ok(retval)
     }
 
     /// Get the boundaries of the chunk in the concatenated query

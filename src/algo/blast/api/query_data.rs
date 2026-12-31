@@ -1,11 +1,13 @@
 //! algo/blast/api/query_data: the queries of a search, in the forms that a local and a remote search use.
 use super::blast_aux::{CBLAST_SequenceBlk, CBlastQueryInfo};
 use super::blast_options::CBlastOptions;
+use super::core_ref::CCoreRef;
 use super::blast_types::{TQueryMessages, TSearchMessages};
 use super::objmgr_query_data::CObjMgr_QueryFactory;
 use crate::algo::blast::core::blast_def::BLAST_SequenceBlk;
 use crate::algo::blast::core::blast_query_info::BlastQueryInfo;
 use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiobj::deref;
 use ncbi_toolkit::objects::seqloc::CSeq_loc;
 use ncbi_toolkit::objects::seqset::CBioseq_set;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -29,8 +31,18 @@ pub trait ILocalQueryData: Send + Sync {
 
     /// Accessor for the BLAST_SequenceBlk structure
     fn get_sequence_blk(&self) -> Result<*mut BLAST_SequenceBlk, CException>;
+    /// The same for reading
+    fn sequence_blk(&self) -> Result<Option<CCoreRef<'_, BLAST_SequenceBlk>>, CException> {
+        // Safety: this object owns it, and it doesn't change after it was made
+        Ok(unsafe { CCoreRef::new(self.get_sequence_blk()?) })
+    }
     /// Accessor for the BlastQueryInfo structure
     fn get_query_info(&self) -> Result<*mut BlastQueryInfo, CException>;
+    /// The same for reading
+    fn query_info(&self) -> Result<Option<CCoreRef<'_, BlastQueryInfo>>, CException> {
+        // Safety: this object owns it, and it doesn't change after it was made
+        Ok(unsafe { CCoreRef::new(self.get_query_info()?) })
+    }
     /// Get the number of queries.
     fn get_num_queries(&self) -> usize;
     /// Get the Seq_loc for the sequence indicated by index.
@@ -70,18 +82,8 @@ pub trait ILocalQueryData: Send + Sync {
     fn is_valid_query(&self, index: usize) -> Result<bool, CException> {
         self.x_validate_index(index)?;
 
-        let query_info = self.get_query_info()?;
-        debug_assert!(!query_info.is_null());
-
-        unsafe {
-            for i in (*query_info).first_context..=(*query_info).last_context {
-                let context = &*(*query_info).contexts.add(i as usize);
-                if context.query_index == index as i32 && context.is_valid == 0 {
-                    return Ok(false);
-                }
-            }
-        }
-        Ok(true)
+        let query_info = deref(self.query_info()?)?;
+        Ok(!query_info.contexts()[query_info.first_context as usize..].iter().any(|context| context.query_index == index as i32 && context.is_valid == 0))
     }
 
     /// Determine if at least one query sequence is valid or not

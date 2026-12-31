@@ -612,13 +612,13 @@ impl CBlastFormat {
         let psi = self.m_Program == b"psiblast" || self.m_Program == b"deltablast";
         let kbp_ungap = if psi { summary.get_psi_ungapped_karlin_blk() } else { summary.get_ungapped_karlin_blk() };
         let kbp_gap = if psi { summary.get_psi_gapped_karlin_blk() } else { summary.get_gapped_karlin_blk() };
-        let gbp = unsafe { summary.get_gumbel_blk().as_ref() };
+        let gbp = summary.get_gumbel_blk();
         self.x_out("\n");
-        if let Some(kbp) = unsafe { kbp_ungap.as_ref() } {
+        if let Some(kbp) = kbp_ungap {
             CAlignFormatUtil::print_ka_parameters(kbp.lambda, kbp.k, kbp.h, &self.m_Outfile, false, gbp.map(|g| [g.a_un, g.alpha_un]).as_ref().map(|g| &g[..]));
         }
         self.x_out("\n");
-        if let Some(kbp) = unsafe { kbp_gap.as_ref() } {
+        if let Some(kbp) = kbp_gap {
             CAlignFormatUtil::print_ka_parameters(kbp.lambda, kbp.k, kbp.h, &self.m_Outfile, true, gbp.map(|g| [g.a, g.alpha, g.sigma]).as_ref().map(|g| &g[..]));
         }
         self.x_out("\n");
@@ -1487,12 +1487,11 @@ impl CBlastFormat {
         self.x_out("\n\n");
         self.x_acknowledge_blast_query(deref(bhandle.as_ref())?, first_results)?;
 
-        let phi_query_info = unsafe { first_results.get_phi_query_info().as_ref() };
-        let occurrences = phi_query_info.map_or(&[][..], |info| if info.num_patterns > 0 { unsafe { std::slice::from_raw_parts(info.occurrences, info.num_patterns as usize) } } else { &[] });
+        let phi_query_info = first_results.get_phi_query_info();
+        let occurrences = phi_query_info.map_or(&[][..], |info| info.occurrences());
         if let Some(info) = phi_query_info {
             let offsets: Vec<i32> = occurrences.iter().map(|o| o.offset).collect();
-            let pattern = unsafe { CStr::from_ptr(info.pattern) }.to_bytes();
-            CAlignFormatUtil::print_phi_info(info.num_patterns, pattern, info.probability, &offsets, &self.m_Outfile);
+            CAlignFormatUtil::print_phi_info(info.num_patterns, info.pattern(), info.probability, &offsets, &self.m_Outfile);
         }
 
         // quit early if there are no hits

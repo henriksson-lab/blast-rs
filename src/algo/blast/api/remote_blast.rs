@@ -1343,7 +1343,7 @@ impl CRemoteBlast {
         }
 
         let masks = self.get_masks()?;
-        let retval = unsafe { CSearchResultSet::new(query_ids, alignments, search_messages, ancill_vector, Some(&masks), eDatabaseSearch, core::ptr::null())? };
+        let retval = CSearchResultSet::new(query_ids, alignments, search_messages, ancill_vector, Some(&masks), eDatabaseSearch, None)?;
         retval.set_rid(self.get_rid());
         Ok(retval)
     }

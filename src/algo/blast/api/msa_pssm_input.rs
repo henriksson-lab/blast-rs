@@ -1,6 +1,7 @@
 //! algo/blast/api/msa_pssm_input: PSSM engine input from a multiple sequence alignment file.
 use ncbi_toolkit::serial::CUnassignedMember;
 use super::blast_aux::CPSIMsa;
+use super::core_ref::{CCoreMut, CCoreRef};
 use super::blast_exception::{CBlastException, CBlastSystemException};
 use super::psi_pssm_input::{s_gap_existence, s_gap_extension};
 use super::pssm_input::*;
@@ -19,7 +20,6 @@ use ncbi_toolkit::objects::*;
 use ncbi_toolkit::objtools::readers::aln_reader::CAlnReader;
 use ncbi_toolkit::objtools::readers::reader_exception::CObjReaderParseException;
 use core::ffi::CStr;
-use core::ptr::null;
 use std::ffi::CString;
 
 const kGapChar: u8 = b'-';
@@ -193,16 +193,10 @@ impl CPsiBlastInputClustalW {
         Ok(())
     }
 
-    /// The row of the multiple sequence alignment for one sequence
-    #[allow(clippy::mut_from_ref)]
-    unsafe fn x_msa_row(&self, seq_index: usize) -> &mut [PSIMsaCell] {
-        core::slice::from_raw_parts_mut(*(*self.m_Msa.get()).data.add(seq_index), self.m_Query.len())
-    }
-
     /// Copies query sequence data to multiple alignment data structure
-    fn x_copy_query_to_msa(&self) {
+    fn x_copy_query_to_msa(&self, msa: &mut CCoreMut<PSIMsa>) {
         let residues = self.m_AsciiMsa[0].iter().filter(|&&residue| residue != kGapChar);
-        for ((cell, letter), residue) in unsafe { self.x_msa_row(kQueryIndex as usize) }.iter_mut().zip(&self.m_Query).zip(residues) {
+        for ((cell, letter), residue) in msa.row_mut(kQueryIndex as usize).iter_mut().zip(&self.m_Query).zip(residues) {
             cell.letter = *letter;
             // uppercase letters are aligned
             cell.is_aligned = if residue.is_ascii_uppercase() { TRUE } else { FALSE };
@@ -210,10 +204,10 @@ impl CPsiBlastInputClustalW {
     }
 
     /// Extracts the aligned segments to multiple alignment data structure
-    fn x_extract_alignment_data(&self) {
+    fn x_extract_alignment_data(&self, msa: &mut CCoreMut<PSIMsa>) {
         // index into the multiple sequence alignment structure, query sequence already processed
         for seq_index in kQueryIndex as usize + 1..self.m_AsciiMsa.len() {
-            let mut cells = unsafe { self.x_msa_row(seq_index) }.iter_mut();
+            let mut cells = msa.row_mut(seq_index).iter_mut();
             for (align_idx, &query_res) in self.m_AsciiMsa[0].iter().enumerate() {
                 if query_res == kGapChar {
                     // ignore query gaps
@@ -230,7 +224,7 @@ impl CPsiBlastInputClustalW {
         const kGapResidue: u8 = 0;
         const kLongGapLen: usize = 10;
         for seq_index in kQueryIndex as usize + 1..self.m_MsaDimensions.num_seqs as usize + 1 {
-            let row = unsafe { self.x_msa_row(seq_index) };
+            let row = msa.row_mut(seq_index);
             let query_length = row.len();
             let mut i = 0;
             while i < query_length && row[i].letter == kGapResidue {
@@ -295,21 +289,22 @@ impl IPssmInput_Base for CPsiBlastInputClustalW {
 impl IPssmInputData for CPsiBlastInputClustalW {
     fn process(&mut self) -> Result<(), CException> {
         // Create multiple alignment data structure and populate with query sequence
-        self.m_Msa.reset(unsafe { psi_msa_new(&self.m_MsaDimensions) });
-        if self.m_Msa.get().is_null() {
+        let mut data = CPSIMsa::new(unsafe { psi_msa_new(&self.m_MsaDimensions) });
+        let Some(mut msa) = data.view_mut() else {
             NCBI_THROW!(CBlastSystemException, eOutOfMemory, "Multiple alignment data structure");
-        }
-        self.x_copy_query_to_msa();
-        self.x_extract_alignment_data();
+        };
+        self.x_copy_query_to_msa(&mut msa);
+        self.x_extract_alignment_data(&mut msa);
+        self.m_Msa = data;
         self.x_extract_query_for_pssm()
     }
-    fn get_data(&self) -> *const PSIMsa {
-        self.m_Msa.get()
+    fn get_data(&self) -> Option<&PSIMsa> {
+        self.m_Msa.view().map(CCoreRef::get_ref)
     }
-    fn get_options(&self) -> *const PSIBlastOptions {
-        &self.m_Opts
+    fn get_options(&self) -> Option<&PSIBlastOptions> {
+        Some(&self.m_Opts)
     }
-    fn get_diagnostics_request(&self) -> *const PSIDiagnosticsRequest {
-        self.m_DiagnosticsRequest.as_ref().map_or(null(), |d| d)
+    fn get_diagnostics_request(&self) -> Option<&PSIDiagnosticsRequest> {
+        self.m_DiagnosticsRequest.as_ref()
     }
 }

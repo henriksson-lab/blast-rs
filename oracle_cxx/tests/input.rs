@@ -215,7 +215,7 @@ fn msa(out: &mut Vec<u8>, spec: &str, data: &[u8]) -> bool {
         let mut input = unsafe { CPsiBlastInputClustalW::new(&mut is, &*opts.get(), Some(&matrix), Some(&*diags.get()), None, int(3), int(4), int(0) as u32)? };
         CPssmEngine::from_data(&mut input)?; // may be an error already
         input.process()?;
-        if unsafe { reads_outside(input.get_data(), int(1) != 0) } {
+        if unsafe { reads_outside(input.get_data().unwrap(), int(1) != 0) } {
             return Ok(None);
         }
         CPssmEngine::from_data(&mut input)?.run().map(Some)

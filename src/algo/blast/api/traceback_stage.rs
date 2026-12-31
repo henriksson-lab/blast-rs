@@ -8,6 +8,7 @@ use super::blast_memento_priv::CBlastOptionsMemento;
 use super::blast_options::CBlastOptions;
 use super::blast_results::{CSearchResultSet, TQueryIdVector};
 use super::blast_seqalign::local_blast_results2_seq_align;
+use super::core_ref::{CCoreMut, CCoreRef};
 use super::blast_seqinfosrc::IBlastSeqInfoSrc;
 use super::blast_types::*;
 use super::psiblast_aux_priv::psi_blast_setup_score_block;
@@ -151,7 +152,8 @@ impl CBlastTracebackSearch {
         let lookup_segments_wrap = Arc::new(unsafe { CBlastSeqLocWrap::new(lookup_segments) });
         internal_data.m_ScoreBlk = Some(Arc::new(TBlastScoreBlk::new(sbp, Some(blast_score_blk_free))));
         if let Some(pssm) = pssm {
-            unsafe { psi_blast_setup_score_block(sbp, pssm, messages, opts)? };
+            // Safety: nobody else uses it now
+            psi_blast_setup_score_block(deref(unsafe { CCoreMut::new(sbp) })?, pssm, messages, opts)?;
         }
 
         // 5. Create lookup table for PHI-BLAST
@@ -245,35 +247,35 @@ impl CBlastTracebackSearch {
         let qdata = self.m_QueryFactory.make_local_query_data(&self.m_Options)?;
         let mut subj_masks = vec![];
         let program = self.m_OptsMemento.m_ProgramType;
-        unsafe {
-            let aligns = local_blast_results2_seq_align(
-                hsp_results.get_pointer(),
-                &*qdata,
-                &*self.m_SeqInfoSrc,
-                program,
-                self.m_Options.get_gapped_mode(),
-                self.m_Options.get_out_of_frame_mode(),
-                &mut subj_masks,
-                self.m_ResultType,
-            )?;
+        let aligns = local_blast_results2_seq_align(
+            // Safety: only this function has them
+            unsafe { CCoreMut::new(hsp_results.get_pointer()) },
+            &*qdata,
+            &*self.m_SeqInfoSrc,
+            program,
+            self.m_Options.get_gapped_mode(),
+            self.m_Options.get_out_of_frame_mode(),
+            &mut subj_masks,
+            self.m_ResultType,
+        )?;
 
-            let mut query_ids = TQueryIdVector::with_capacity(aligns.len());
-            for i in 0..qdata.get_num_queries() {
-                query_ids.push(qdata.get_seq_loc(i)?.get_id().cloned());
-            }
-
-            let internal_data = self.m_InternalData.borrow();
-            blast_build_search_result_set(
-                &query_ids,
-                deref(internal_data.m_ScoreBlk.as_ref())?.get_pointer(),
-                internal_data.m_QueryInfo,
-                program,
-                aligns,
-                &mut self.m_Messages,
-                &subj_masks,
-                None,
-                self.m_ResultType,
-            )
+        let mut query_ids = TQueryIdVector::with_capacity(aligns.len());
+        for i in 0..qdata.get_num_queries() {
+            query_ids.push(qdata.get_seq_loc(i)?.get_id().cloned());
         }
+
+        let internal_data = self.m_InternalData.borrow();
+        blast_build_search_result_set(
+            &query_ids,
+            // Safety: the internal data and the query data keep them
+            deref(unsafe { CCoreRef::new(deref(internal_data.m_ScoreBlk.as_ref())?.get_pointer()) })?,
+            deref(unsafe { CCoreRef::new(internal_data.m_QueryInfo) })?,
+            program,
+            aligns,
+            &mut self.m_Messages,
+            &subj_masks,
+            None,
+            self.m_ResultType,
+        )
     }
 }

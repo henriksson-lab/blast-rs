@@ -3,13 +3,14 @@
 use super::blast_aux_priv::*;
 use super::blast_exception::CBlastException;
 use super::blast_options::CBlastOptions;
+use super::blast_aux::{CBLAST_SequenceBlk, CBlastQueryInfo};
 use super::blast_setup::*;
+use super::core_ref::CCoreMut;
 use super::blast_types::TSearchMessages;
 use super::dust_filter::*;
 use super::repeats_filter::*;
 use super::sseqloc::*;
 use super::winmask_filter::*;
-use crate::algo::blast::core::blast_def::*;
 use crate::algo::blast::core::blast_encoding::EBlastEncoding;
 use crate::algo::blast::core::blast_options::BLAST_GENETIC_CODE;
 use crate::algo::blast::core::blast_program::*;
@@ -252,27 +253,20 @@ impl IBlastQuerySource for CBlastQuerySourceOM {
 
 /// Allocates the query information structure and fills the context offsets, in case of multiple
 /// queries, frames, etc.
-pub unsafe fn setup_query_info(queries: Arc<TSeqLocVector>, prog: EBlastProgramType, strand_opt: ENa_strand, qinfo: *mut *mut BlastQueryInfo) -> Result<(), CException> {
-    unsafe { setup_query_info_omf(&CBlastQuerySourceOM::from_seq_locs(queries, prog)?, prog, strand_opt, qinfo) }
+pub fn setup_query_info(queries: Arc<TSeqLocVector>, prog: EBlastProgramType, strand_opt: ENa_strand) -> Result<CBlastQueryInfo, CException> {
+    setup_query_info_omf(&CBlastQuerySourceOM::from_seq_locs(queries, prog)?, prog, strand_opt)
 }
 
 /// Populates BLAST_SequenceBlk with sequence data for use in CORE BLAST
-pub unsafe fn setup_queries(
-    queries: Arc<TSeqLocVector>,
-    qinfo: *mut BlastQueryInfo,
-    seqblk: *mut *mut BLAST_SequenceBlk,
-    prog: EBlastProgramType,
-    strand_opt: ENa_strand,
-    messages: &mut TSearchMessages,
-) -> Result<(), CException> {
+pub fn setup_queries(queries: Arc<TSeqLocVector>, qinfo: CCoreMut<BlastQueryInfo>, prog: EBlastProgramType, strand_opt: ENa_strand, messages: &mut TSearchMessages) -> Result<CBLAST_SequenceBlk, CException> {
     let query_src = CBlastQuerySourceOM::from_seq_locs(queries, prog)?;
-    unsafe { setup_queries_omf(&query_src, qinfo, seqblk, prog, strand_opt, messages) }
+    setup_queries_omf(&query_src, qinfo, prog, strand_opt, messages)
 }
 
 /// Sets up internal subject data structure for the BLAST search.
-pub unsafe fn setup_subjects(subjects: Arc<TSeqLocVector>, prog: EBlastProgramType, seqblk_vec: &mut Vec<*mut BLAST_SequenceBlk>, max_subjlen: &mut u32) -> Result<(), CException> {
+pub fn setup_subjects(subjects: Arc<TSeqLocVector>, prog: EBlastProgramType, seqblk_vec: &mut Vec<CBLAST_SequenceBlk>, max_subjlen: &mut u32) -> Result<(), CException> {
     let subj_src = CBlastQuerySourceOM::from_seq_locs(subjects, prog)?;
-    unsafe { setup_subjects_omf(&subj_src, prog, seqblk_vec, max_subjlen) }
+    setup_subjects_omf(&subj_src, prog, seqblk_vec, max_subjlen)
 }
 
 const ctable: [u8; 16] = [0xFF, 0x00, 0x01, 0xFF, 0x02, 0xFF, 0xFF, 0xFF, 0x03, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
@@ -346,15 +340,15 @@ impl IBlastSeqVector for CBlastSeqVectorOM<'_> {
         self.m_SeqVector.at(pos)
     }
 
-    unsafe fn get_strand_data(&mut self, strand: ENa_strand, mut buf: *mut u8) -> Result<(), CException> {
+    fn get_strand_data(&mut self, strand: ENa_strand, buf: &mut [u8]) -> Result<(), CException> {
         let strand = self.x_fix_strand(strand)?;
         let mut itr = CSeqVector_CI::with_strand(&self.m_SeqVector, strand, 0, eCaseConversion_none)?;
-        while itr.is_valid() {
-            unsafe {
-                // treat gaps within sequence as ambiguities
-                *buf = if itr.is_in_gap() { 0xf } else { itr.get()? };
-                buf = buf.add(1);
-            }
+        let mut buf = buf.iter_mut();
+        while itr.is_valid()
+            && let Some(to) = buf.next()
+        {
+            // treat gaps within sequence as ambiguities
+            *to = if itr.is_in_gap() { 0xf } else { itr.get()? };
             itr.next()?;
         }
         Ok(())
@@ -362,10 +356,10 @@ impl IBlastSeqVector for CBlastSeqVectorOM<'_> {
 
     fn get_compressed_plus_strand(&mut self) -> Result<SBlastSequence, CException> {
         let size = self.size()?;
-        let retval = SBlastSequence::new(size)?;
+        let mut retval = SBlastSequence::new(size)?;
         let mut ncbi4na = string::new();
         self.m_SeqVector.get_seq_data(0, self.m_SeqVector.size(), &mut ncbi4na)?;
-        s_ncbi4na_to_ncbi2na(&ncbi4na, size as i32, unsafe { core::slice::from_raw_parts_mut(retval.data.get(), size as usize) });
+        s_ncbi4na_to_ncbi2na(&ncbi4na, size as i32, &mut retval.data);
         Ok(retval)
     }
 

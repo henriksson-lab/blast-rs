@@ -119,7 +119,7 @@ fn s_make_empty_results(qf: &dyn IQueryFactory, opts: &Arc<CBlastOptions>, db_ad
         }
     }
     msg_vec.resize(seqid_vec.len(), TQueryMessages::default()); // FIXME
-    unsafe { CSearchResultSet::new(seqid_vec, sa_vec, msg_vec.clone(), ancill_vec, None, res_type, std::ptr::null()) }
+    CSearchResultSet::new(seqid_vec, sa_vec, msg_vec.clone(), ancill_vec, None, res_type, None)
 }
 
 impl CBlastKmerSearch {

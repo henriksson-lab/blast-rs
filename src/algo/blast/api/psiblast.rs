@@ -90,7 +90,7 @@ pub fn psi_blast_compute_pssm_from_alignment(
     let query_seq = query_source.get_blast_sequence(0, eBlastEncodingProtein, eNa_strand_unknown, eSentinels, Some(&mut warnings))?;
     debug_assert!(warnings.is_empty());
 
-    let sequence = unsafe { core::slice::from_raw_parts(query_seq.data.get().add(1), query_seq.length as usize - 2) }; // without sentinels
+    let sequence = &query_seq.data[1..query_seq.data.len() - 1]; // without sentinels
     let matrix_name = opts_handle.get_matrix_name();
     let matrix_name: Option<&CStr> = matrix_name.as_deref();
     let mut input = CPsiBlastInputData::new(sequence, alignment, database_scope, opts, matrix_name, opts_handle.get_gap_opening_cost(), opts_handle.get_gap_extension_cost(), diagnostics_request, &query_descr)?;

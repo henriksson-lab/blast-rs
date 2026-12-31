@@ -3,6 +3,7 @@ use super::blast_exception::CBlastException;
 use super::blast_options::CBlastOptions;
 use super::blast_options_handle::CBlastOptionsHandle;
 use super::blast_types::*;
+use super::core_ref::*;
 use super::objmgrfree_query_data::CObjMgrFree_QueryFactory;
 use super::psi_pssm_input::CPsiBlastInputFreqRatios;
 use super::psiblast_iteration::TSeqIds;
@@ -27,17 +28,15 @@ use ncbi_toolkit::{NCBI_THROW, STR};
 use std::sync::Arc;
 
 /// Setup CORE BLAST score block structure with data from the scoremat PSSM.
-pub unsafe fn psi_blast_setup_score_block(score_blk: *mut BlastScoreBlk, pssm: &CPssmWithParameters, messages: &mut TSearchMessages, options: &CBlastOptions) -> Result<(), CException> {
-    debug_assert!(!score_blk.is_null());
-    let score_blk = &mut *score_blk;
+pub fn psi_blast_setup_score_block(mut score_blk: CCoreMut<BlastScoreBlk>, pssm: &CPssmWithParameters, messages: &mut TSearchMessages, options: &CBlastOptions) -> Result<(), CException> {
     if score_blk.protein_alphabet == 0 {
         NCBI_THROW!(CBlastException, eInvalidArgument, "BlastScoreBlk is not configured for a protein alphabet");
     }
     let asn1_pssm = &pssm.pssm;
-    let kbp_psi = &mut **score_blk.kbp_psi;
-    let kbp_std = &**score_blk.kbp_std;
-    let kbp_gap_psi = &mut **score_blk.kbp_gap_psi;
-    let kbp_gap_std = &**score_blk.kbp_gap_std;
+    let kbp_std = *deref(score_blk.as_ref().karlin_blk(EKarlinBlk::eStd, 0))?;
+    let kbp_gap_std = *deref(score_blk.as_ref().karlin_blk(EKarlinBlk::eGapStd, 0))?;
+    let [kbp_psi, kbp_gap_psi] = score_blk.psi_karlin_blks_mut();
+    let (kbp_psi, kbp_gap_psi) = (deref(kbp_psi)?, deref(kbp_gap_psi)?);
 
     // Assign the ungapped Karlin-Altschul block
     if asn1_pssm.get_lambda_ungapped() != CPssm::kInvalidStat {
@@ -77,18 +76,15 @@ pub unsafe fn psi_blast_setup_score_block(score_blk: *mut BlastScoreBlk, pssm: &
 
     // Assign the matrix scores/frequency ratios
     let kQueryLength = asn1_pssm.num_columns as usize;
-    score_blk.psi_matrix = s_psi_blast_score_matrix_new(kQueryLength);
-    let psi_matrix = &*score_blk.psi_matrix;
+    let (mut psi_scores, mut psi_freq_ratios) = deref(score_blk.make_psi_matrix(kQueryLength))?;
 
     // Get the scores
     let mut missing_scores = false;
     match CScorematPssmConverter::get_scores(pssm) {
         Ok(scores) => {
-            debug_assert!((*psi_matrix.pssm).ncols == scores.get_cols());
-            debug_assert!((*psi_matrix.pssm).nrows == scores.get_rows());
             for c in 0..scores.get_cols() {
                 for r in 0..scores.get_rows() {
-                    *(*(*psi_matrix.pssm).data.add(c)).add(r) = scores[(r, c)];
+                    psi_scores[c][r] = scores[(r, c)];
                 }
             }
         }
@@ -102,11 +98,9 @@ pub unsafe fn psi_blast_setup_score_block(score_blk: *mut BlastScoreBlk, pssm: &
     let mut freq_ratios_all_zeros = true;
     match CScorematPssmConverter::get_freq_ratios(pssm) {
         Ok(freq_ratios) => {
-            debug_assert!((*psi_matrix.pssm).ncols == freq_ratios.get_cols());
-            debug_assert!((*psi_matrix.pssm).nrows == freq_ratios.get_rows());
             for c in 0..freq_ratios.get_cols() {
                 for r in 0..freq_ratios.get_rows() {
-                    *(*psi_matrix.freq_ratios.add(c)).add(r) = freq_ratios[(r, c)];
+                    psi_freq_ratios[c][r] = freq_ratios[(r, c)];
                     if freq_ratios[(r, c)] > kEpsilon {
                         freq_ratios_all_zeros = false;
                     }
@@ -265,12 +259,9 @@ pub fn psi_blast_compute_pssm_scores(pssm: &mut CPssmWithParameters, opts: &Arc<
     // the query as the core has it, without sentinels
     let seq_fetcher = CObjMgrFree_QueryFactory::from_bioseq(query);
     let query_data = seq_fetcher.make_local_query_data(opts)?;
-    let query = unsafe {
-        let seqblk = &*query_data.get_sequence_blk()?;
-        debug_assert!(query_data.get_seq_length(0)? == seqblk.length as usize);
-        debug_assert!(query_data.get_seq_length(0)? == pssm.pssm.num_columns as usize);
-        core::slice::from_raw_parts(seqblk.sequence, seqblk.length as usize)
-    };
+    let query = deref(query_data.sequence_blk()?)?.residues();
+    debug_assert!(query_data.get_seq_length(0)? == query.len());
+    debug_assert!(query.len() == pssm.pssm.num_columns as usize);
     let freq_ratios = CScorematPssmConverter::get_freq_ratios(pssm)?;
 
     let mut pssm_engine_input = CPsiBlastInputFreqRatios::new(query, freq_ratios, opts.get_matrix_name(), 0, 0, 0.0);
@@ -385,7 +376,7 @@ impl CPsiBlastValidate {
             NCBI_THROW!(CBlastException, eInvalidArgument, excpt_msg);
         }
 
-        let sblk = match query_data.get_sequence_blk() {
+        let sblk = match query_data.sequence_blk() {
             Ok(sblk) => sblk,
             Err(e) if e.is_a("CBlastException") => {
                 if e.get_msg().windows(29).any(|w| w == b"Incompatible sequence codings") {
@@ -396,10 +387,8 @@ impl CPsiBlastValidate {
             }
             Err(e) => return Err(e),
         };
-        let sequence = unsafe {
-            debug_assert!((*sblk).length > 0);
-            core::slice::from_raw_parts((*sblk).sequence_start, (*sblk).length as usize)
-        };
+        // the original starts at the sentinel byte
+        let sequence = deref(sblk)?.residues_from_start();
 
         if CFormatGuess::sequence_type(sequence, ESTStrictness::eST_Default) == ESequenceType::eNucleotide {
             NCBI_THROW!(CBlastException, eInvalidArgument, STR!("PSI-BLAST cannot accept nucleotide ", if is_query { "queries" } else { "subjects" }));

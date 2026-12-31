@@ -13,6 +13,7 @@ use super::blast_mtlock::blast_cmt_lockinit;
 use super::blast_options::CBlastOptions;
 use super::blast_seqalign::blast_prelmin_search_hit_list_to_std_seg;
 use super::blast_types::*;
+use super::core_ref::{CCoreMut, CCoreRef};
 use super::local_db_adapter::CLocalDbAdapter;
 use super::query_data::IQueryFactory;
 use super::setup_factory::*;
@@ -428,17 +429,17 @@ impl CBlastPrelimSearch {
         let local_query_data = self.m_QueryFactory.make_local_query_data(&self.m_Options)?;
         let sbp = deref(self.m_InternalData.borrow().m_ScoreBlk.clone())?;
         let gapped_cal = self.m_Options.get_gapped_mode();
-        unsafe {
-            let num_queries = (*results.get_pointer()).num_queries as usize;
-            l.resize_with(num_queries, Vec::new);
-            for (i, seg_list) in l.iter_mut().enumerate().take(num_queries) {
-                let query_loc = local_query_data.get_seq_loc(i)?;
-                let query_length = local_query_data.get_seq_length(i)? as TSeqPos;
-                let hit_list = *(*results.get_pointer()).hitlist_array.add(i);
-                if !hit_list.is_null() {
-                    s_get_bit_scores(hit_list, gapped_cal, sbp.get_pointer());
-                    blast_prelmin_search_hit_list_to_std_seg(program, hit_list, &query_loc, query_length, &*s_seqInfoSrc, seg_list)?;
-                }
+        // Safety: only this function has the results
+        let mut results = deref(unsafe { CCoreMut::new(results.get_pointer()) })?;
+        // Safety: `sbp` owns it
+        let sbp = deref(unsafe { CCoreRef::new(sbp.get_pointer()) })?;
+        l.resize_with(results.num_queries as usize, Vec::new);
+        for (i, (seg_list, hit_list)) in l.iter_mut().zip(results.hit_lists()).enumerate() {
+            let query_loc = local_query_data.get_seq_loc(i)?;
+            let query_length = local_query_data.get_seq_length(i)? as TSeqPos;
+            if let Some(mut hit_list) = hit_list {
+                s_get_bit_scores(&mut hit_list, gapped_cal, sbp);
+                blast_prelmin_search_hit_list_to_std_seg(program, &mut hit_list, &query_loc, query_length, &*s_seqInfoSrc, seg_list)?;
             }
         }
         Ok(true)
@@ -446,20 +447,17 @@ impl CBlastPrelimSearch {
 }
 
 /// num_ident values from a gapped preliminary search are not valid
-unsafe fn s_fix_num_ident(hsp_list: *mut BlastHSPList, gapped_calculation: bool) {
-    for i in 0..(*hsp_list).hspcnt.max(0) as usize {
-        if gapped_calculation {
-            (**(*hsp_list).hsp_array.add(i)).num_ident = -1;
+fn s_fix_num_ident(hsp_list: &mut CCoreMut<BlastHSPList>, gapped_calculation: bool) {
+    if gapped_calculation {
+        for mut hsp in hsp_list.hsps() {
+            hsp.set_num_ident(-1);
         }
     }
 }
 
-unsafe fn s_get_bit_scores(hit_list: *mut BlastHitList, gapped_calculation: bool, sbp: *const BlastScoreBlk) {
-    for i in 0..(*hit_list).hsplist_count.max(0) as usize {
-        let hsp_list = *(*hit_list).hsplist_array.add(i);
-        if !hsp_list.is_null() {
-            blast_hsp_list_get_bit_scores(hsp_list, gapped_calculation as Boolean, sbp);
-            s_fix_num_ident(hsp_list, gapped_calculation);
-        }
+fn s_get_bit_scores(hit_list: &mut CCoreMut<BlastHitList>, gapped_calculation: bool, sbp: CCoreRef<BlastScoreBlk>) {
+    for mut hsp_list in hit_list.hsp_lists().flatten() {
+        hsp_list.get_bit_scores(gapped_calculation, sbp);
+        s_fix_num_ident(&mut hsp_list, gapped_calculation);
     }
 }

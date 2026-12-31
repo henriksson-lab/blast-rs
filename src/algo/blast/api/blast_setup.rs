@@ -6,20 +6,21 @@ use super::blast_aux::*;
 use super::blast_exception::{CBlastException, CBlastSystemException};
 use super::blast_options::CBlastOptions;
 use super::blast_types::*;
+use super::core_own::*;
+use super::core_ref::*;
+use super::seqsrc_multiseq::s_strdup;
 use crate::algo::blast::core::blast_def::*;
 use crate::algo::blast::core::blast_encoding::*;
-use crate::algo::blast::core::blast_filter::*;
 use crate::algo::blast::core::blast_message::eBlastSevWarning;
 use crate::algo::blast::core::blast_program::*;
 use crate::algo::blast::core::blast_query_info::*;
-use crate::algo::blast::core::blast_setup::{blast_seq_loc_restrict_to_interval, blast_setup_validate};
 use crate::algo::blast::core::blast_util::*;
-use crate::algo::blast::core::gencode_singleton::*;
-use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT4_MAX, TRUE};
+use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT4_MAX};
 use ncbi_toolkit::corelib::ncbi_param::get_env;
 use ncbi_toolkit::corelib::ncbiapp::CNcbiApplicationAPI;
 use ncbi_toolkit::corelib::ncbidiag::{eDiag_Warning, err_post};
 use ncbi_toolkit::corelib::ncbiexpt::CException;
+use ncbi_toolkit::corelib::ncbiobj::deref;
 use ncbi_toolkit::corelib::ncbifile::{CDir, CDirEntry, CFile};
 use ncbi_toolkit::corelib::string;
 use ncbi_toolkit::objects::seq::seqlocinfo::*;
@@ -29,38 +30,10 @@ use ncbi_toolkit::objects::TSeqPos;
 use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::{TOffsetPair, TSequenceRanges};
 use ncbi_toolkit::util::util_misc::g_find_data_file;
 use ncbi_toolkit::{NCBI_THROW, STR};
-use core::cell::Cell;
 use core::ffi::{CStr, c_char};
 use core::ptr::null_mut;
-use libc::{calloc, free, malloc, strdup};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-
-/// `AutoPtr<Uint1, CDeleter<Uint1> >`: owner of memory allocated with malloc
-pub struct TAutoUint1Ptr(Cell<*mut u8>);
-
-unsafe impl Send for TAutoUint1Ptr {}
-
-impl TAutoUint1Ptr {
-    pub fn new(p: *mut u8) -> Self {
-        TAutoUint1Ptr(Cell::new(p))
-    }
-
-    pub fn get(&self) -> *mut u8 {
-        self.0.get()
-    }
-
-    /// Gives up the ownership.
-    pub fn release(&self) -> *mut u8 {
-        self.0.replace(null_mut())
-    }
-}
-
-impl Drop for TAutoUint1Ptr {
-    fn drop(&mut self) {
-        unsafe { free(self.get().cast()) };
-    }
-}
 
 /// Structure to store sequence data and its length for use in the CORE of BLAST
 /// (it's a malloc'ed array of Uint1 and its length)
@@ -71,25 +44,10 @@ pub struct SBlastSequence {
     pub length: TSeqPos,
 }
 
-impl Default for SBlastSequence {
-    fn default() -> Self {
-        SBlastSequence { data: TAutoUint1Ptr::new(null_mut()), length: 0 }
-    }
-}
-
 impl SBlastSequence {
     /// Allocates a sequence buffer of the specified length, filled with zeros
     pub fn new(buf_len: TSeqPos) -> Result<Self, CException> {
-        let data = TAutoUint1Ptr::new(unsafe { calloc(buf_len as usize, 1) }.cast());
-        if data.get().is_null() {
-            NCBI_THROW!(CBlastSystemException, eOutOfMemory, STR!("Failed to allocate ", (buf_len as i32).to_string(), " bytes"));
-        }
-        Ok(SBlastSequence { data, length: buf_len })
-    }
-
-    /// Takes ownership of `d`, which was allocated with malloc.
-    pub unsafe fn from_raw(d: *mut u8, l: TSeqPos) -> Self {
-        SBlastSequence { data: TAutoUint1Ptr::new(d), length: l }
+        Ok(SBlastSequence { data: s_malloc(buf_len, " bytes")?, length: buf_len })
     }
 }
 
@@ -162,14 +120,14 @@ pub trait IBlastSeqVector {
     /// `operator[]`: allows index-based access to the sequence data
     fn at(&self, pos: TSeqPos) -> Result<u8, CException>;
     /// Retrieve strand data in one chunk; `buf` has room for the sequence length.
-    unsafe fn get_strand_data(&mut self, strand: ENa_strand, buf: *mut u8) -> Result<(), CException> {
+    fn get_strand_data(&mut self, strand: ENa_strand, buf: &mut [u8]) -> Result<(), CException> {
         if is_forward(strand) {
             self.x_set_plus_strand()?;
         } else {
             self.x_set_minus_strand()?;
         }
         for pos in 0..self.x_size() {
-            unsafe { *buf.add(pos as usize) = self.at(pos)? };
+            buf[pos as usize] = self.at(pos)?;
         }
         Ok(())
     }
@@ -200,29 +158,24 @@ pub trait IBlastSeqVector {
 }
 
 /// Now allows query concatenation
-unsafe fn s_query_info_set_context(qinfo: *mut BlastQueryInfo, index: u32, length: u32) {
-    debug_assert!(index <= (*qinfo).last_context as u32);
-    let ctx = (*qinfo).contexts.add(index as usize);
-
-    if index != 0 {
-        let prev = ctx.sub(1);
-        let prev_loc = (*prev).query_offset as u32;
-        let prev_len = (*prev).query_length as u32;
+fn s_query_info_set_context(contexts: &mut [BlastContextInfo], index: u32, length: u32) {
+    let index = index as usize;
+    let query_offset = if index != 0 {
+        let prev = &contexts[index - 1];
+        let prev_loc = prev.query_offset as u32;
+        let prev_len = prev.query_length as u32;
 
         let shift = if prev_len != 0 { prev_len.wrapping_add(1) } else { 0 };
-
-        (*ctx).query_offset = prev_loc.wrapping_add(shift) as i32;
-        (*ctx).query_length = length as i32;
-        if length == 0 {
-            (*ctx).is_valid = FALSE;
-        }
+        prev_loc.wrapping_add(shift) as i32
     } else {
         // First context
-        (*ctx).query_offset = 0;
-        (*ctx).query_length = length as i32;
-        if length == 0 {
-            (*ctx).is_valid = FALSE;
-        }
+        0
+    };
+    let ctx = &mut contexts[index];
+    ctx.query_offset = query_offset;
+    ctx.query_length = length as i32;
+    if length == 0 {
+        ctx.is_valid = FALSE;
     }
 }
 
@@ -253,14 +206,12 @@ fn s_is_na(prog: EBlastProgramType) -> bool {
 }
 
 /// Adjust first context depending on the first query strand
-unsafe fn s_adjust_first_context(
-    query_info: *mut BlastQueryInfo,
+fn s_adjust_first_context(
+    query_info: &mut CCoreMut<BlastQueryInfo>,
     prog: EBlastProgramType,
     strand_opt: ENa_strand,
     queries: &dyn IBlastQuerySource,
 ) -> Result<(), CException> {
-    debug_assert!(!query_info.is_null());
-
     let translate = blast_query_is_translated(prog) != 0;
 
     debug_assert!(s_is_na(prog) || translate);
@@ -270,33 +221,32 @@ unsafe fn s_adjust_first_context(
 
     // Adjust the first context if the requested strand is the minus strand
     if strand == eNa_strand_minus {
-        (*query_info).first_context = if translate { 3 } else { 1 };
+        query_info.set_first_context(if translate { 3 } else { 1 });
     }
     Ok(())
 }
 
 /// Allocates the query information structure and fills the context offsets, in case of multiple
 /// queries, frames or strands. (OMF stands for Object Manager Free, as in the original.)
-pub unsafe fn setup_query_info_omf(
+pub fn setup_query_info_omf(
     queries: &dyn IBlastQuerySource,
     prog: EBlastProgramType,
     strand_opt: ENa_strand,
-    qinfo: *mut *mut BlastQueryInfo,
-) -> Result<(), CException> {
-    debug_assert!(!qinfo.is_null());
-    let query_info = CBlastQueryInfo::new(blast_query_info_new(prog, queries.size() as i32));
-    if query_info.get().is_null() {
+) -> Result<CBlastQueryInfo, CException> {
+    let Some(mut retval) = CBlastQueryInfo::with_queries(prog, queries.size() as i32) else {
         NCBI_THROW!(CBlastSystemException, eOutOfMemory, "Query info");
-    }
+    };
+    let mut query_info = deref(retval.view_mut())?;
 
     let k_num_contexts = get_number_of_contexts(prog)?;
     let is_na = s_is_na(prog);
     let translate = blast_query_is_translated(prog) != 0;
 
     if is_na || translate {
-        s_adjust_first_context(query_info.get(), prog, strand_opt, queries)?;
+        s_adjust_first_context(&mut query_info, prog, strand_opt, queries)?;
     }
 
+    let contexts = query_info.contexts_mut();
     let mut ctx_index: u32 = 0; // index into BlastQueryInfo::contexts array
     // Longest and shortest query length, to be saved in the query information structure.
     let mut max_length: u32 = 0;
@@ -316,14 +266,14 @@ pub unsafe fn setup_query_info_omf(
 
                 match strand {
                     eNa_strand_plus => {
-                        s_query_info_set_context(query_info.get(), ctx_index + i, if i < 3 { prot_length } else { 0 });
+                        s_query_info_set_context(contexts, ctx_index + i, if i < 3 { prot_length } else { 0 });
                         min_length = 0;
                     }
                     eNa_strand_minus => {
-                        s_query_info_set_context(query_info.get(), ctx_index + i, if i < 3 { 0 } else { prot_length });
+                        s_query_info_set_context(contexts, ctx_index + i, if i < 3 { 0 } else { prot_length });
                         min_length = 0;
                     }
-                    eNa_strand_both | eNa_strand_unknown => s_query_info_set_context(query_info.get(), ctx_index + i, prot_length),
+                    eNa_strand_both | eNa_strand_unknown => s_query_info_set_context(contexts, ctx_index + i, prot_length),
                     _ => ncbi_toolkit::corelib::ncbiexpt::abort(),
                 }
             }
@@ -334,24 +284,24 @@ pub unsafe fn setup_query_info_omf(
             if is_na {
                 match strand {
                     eNa_strand_plus => {
-                        s_query_info_set_context(query_info.get(), ctx_index, length);
-                        s_query_info_set_context(query_info.get(), ctx_index + 1, 0);
+                        s_query_info_set_context(contexts, ctx_index, length);
+                        s_query_info_set_context(contexts, ctx_index + 1, 0);
                         min_length = 0;
                     }
                     eNa_strand_minus => {
-                        s_query_info_set_context(query_info.get(), ctx_index, 0);
-                        s_query_info_set_context(query_info.get(), ctx_index + 1, length);
+                        s_query_info_set_context(contexts, ctx_index, 0);
+                        s_query_info_set_context(contexts, ctx_index + 1, length);
                         min_length = 0;
                     }
                     eNa_strand_both | eNa_strand_unknown => {
-                        s_query_info_set_context(query_info.get(), ctx_index, length);
-                        s_query_info_set_context(query_info.get(), ctx_index + 1, length);
+                        s_query_info_set_context(contexts, ctx_index, length);
+                        s_query_info_set_context(contexts, ctx_index + 1, length);
                     }
                     _ => ncbi_toolkit::corelib::ncbiexpt::abort(),
                 }
             } else {
                 // protein
-                s_query_info_set_context(query_info.get(), ctx_index, length);
+                s_query_info_set_context(contexts, ctx_index, length);
             }
         }
 
@@ -359,18 +309,14 @@ pub unsafe fn setup_query_info_omf(
             debug_assert!(!translate);
             // set flag to indicate paired reads
             let seg_flags = queries.get_segment_info(j)?;
-            let contexts = (*query_info.get()).contexts;
-            (*contexts.add(ctx_index as usize)).segment_flags = seg_flags;
-            (*contexts.add(ctx_index as usize + 1)).segment_flags = seg_flags;
+            contexts[ctx_index as usize].segment_flags = seg_flags;
+            contexts[ctx_index as usize + 1].segment_flags = seg_flags;
         }
 
         ctx_index += k_num_contexts;
     }
-    (*query_info.get()).max_length = max_length;
-    (*query_info.get()).min_length = min_length;
-
-    *qinfo = query_info.release();
-    Ok(())
+    query_info.set_lengths(max_length, min_length);
+    Ok(retval)
 }
 
 /// The contexts of a strand: first one and end
@@ -384,17 +330,16 @@ fn s_compute_start_end_contexts(strand: ENa_strand, num_contexts: i32) -> (i32, 
 }
 
 /// Adds the masked regions of a query to `mask`, which takes ownership of them.
-unsafe fn s_add_mask(
+fn s_add_mask(
     prog: EBlastProgramType,
-    mask: *mut BlastMaskLoc,
+    mask: &mut CBlastMaskLoc,
     query_index: i32,
     seqloc_frames: &mut CBlastQueryFilteredFrames,
     strand: ENa_strand,
     query_length: TSeqPos,
 ) -> Result<(), CException> {
-    debug_assert!(query_index < (*mask).total_size);
     let num_contexts = get_number_of_contexts(prog)?;
-    let first = (*mask).seqloc_array.add(query_index as usize * num_contexts as usize);
+    let first = query_index as usize * num_contexts as usize;
 
     if blast_query_is_translated(prog) != 0 {
         debug_assert!(seqloc_frames.query_has_multiple_frames()?);
@@ -407,42 +352,32 @@ unsafe fn s_add_mask(
 
         for i in starting_context..ending_context {
             let frame = blast_context_to_frame(eBlastTypeBlastx, i as u32) as i32;
-            *first.add(i as usize) = *seqloc_frames.at(frame)?;
-            seqloc_frames.release(frame);
+            mask.set(first + i as usize, seqloc_frames.take(frame)?);
         }
     } else if blast_query_is_nucleotide(prog) != 0 && blast_program_is_phi_blast(prog) == 0 {
         let posframe = eFramePlus1;
         let negframe = eFrameMinus1;
 
         match strand {
-            eNa_strand_plus => {
-                *first = *seqloc_frames.at(posframe)?;
-                seqloc_frames.release(posframe);
-            }
-            eNa_strand_minus => {
-                *first.add(1) = *seqloc_frames.at(negframe)?;
-                seqloc_frames.release(negframe);
-            }
+            eNa_strand_plus => mask.set(first, seqloc_frames.take(posframe)?),
+            eNa_strand_minus => mask.set(first + 1, seqloc_frames.take(negframe)?),
             eNa_strand_both => {
-                *first = *seqloc_frames.at(posframe)?;
-                *first.add(1) = *seqloc_frames.at(negframe)?;
-                seqloc_frames.release(posframe);
-                seqloc_frames.release(negframe);
+                mask.set(first, seqloc_frames.take(posframe)?);
+                mask.set(first + 1, seqloc_frames.take(negframe)?);
             }
             _ => ncbi_toolkit::corelib::ncbiexpt::abort(),
         }
     } else {
-        *(*mask).seqloc_array.add(query_index as usize) = *seqloc_frames.at(0)?;
-        seqloc_frames.release(0);
+        mask.set(query_index as usize, seqloc_frames.take(0)?);
     }
     Ok(())
 }
 
-unsafe fn s_restrict_seq_locs_multiframe(
+fn s_restrict_seq_locs_multiframe(
     frame_to_bsl: &mut CBlastQueryFilteredFrames,
     queries: &dyn IBlastQuerySource,
     query_index: i32,
-    qinfo: *const BlastQueryInfo,
+    contexts: &[BlastContextInfo],
 ) -> Result<(), CException> {
     let frames = frame_to_bsl.list_frames().clone();
 
@@ -454,18 +389,13 @@ unsafe fn s_restrict_seq_locs_multiframe(
     for seqloc_frame in frames {
         let bsl = frame_to_bsl.at(seqloc_frame)?;
 
-        for ci in first_ctx..=last_ctx {
-            let ctx = (*qinfo).contexts.add(ci as usize);
-            debug_assert!((*ctx).query_index == query_index);
+        for ctx in &contexts[first_ctx as usize..last_ctx as usize] {
+            debug_assert!(ctx.query_index == query_index);
 
-            if (*ctx).frame as i32 == seqloc_frame {
+            if ctx.frame as i32 == seqloc_frame {
                 let qseqloc = queries.get_seq_loc(query_index)?;
 
-                blast_seq_loc_restrict_to_interval(
-                    bsl,
-                    qseqloc.get_start(eExtreme_Positional)? as i32,
-                    qseqloc.get_stop(eExtreme_Positional)? as i32,
-                );
+                bsl.restrict_to_interval(qseqloc.get_start(eExtreme_Positional)? as i32, qseqloc.get_stop(eExtreme_Positional)? as i32);
                 break;
             }
         }
@@ -473,10 +403,10 @@ unsafe fn s_restrict_seq_locs_multiframe(
     Ok(())
 }
 
-unsafe fn s_get_restricted_blast_seq_locs(
+fn s_get_restricted_blast_seq_locs(
     queries: &dyn IBlastQuerySource,
     query_index: i32,
-    qinfo: *const BlastQueryInfo,
+    contexts: &[BlastContextInfo],
     program: EBlastProgramType,
 ) -> Result<CBlastQueryFilteredFrames, CException> {
     let mqr = queries.get_masked_regions(query_index)?;
@@ -485,41 +415,37 @@ unsafe fn s_get_restricted_blast_seq_locs(
 
     if !frame_to_bsl.empty() {
         if frame_to_bsl.query_has_multiple_frames()? {
-            s_restrict_seq_locs_multiframe(&mut frame_to_bsl, queries, query_index, qinfo)?;
+            s_restrict_seq_locs_multiframe(&mut frame_to_bsl, queries, query_index, contexts)?;
         } else {
             let qseqloc = queries.get_seq_loc(query_index)?;
-            blast_seq_loc_restrict_to_interval(
-                frame_to_bsl.at(0)?,
-                qseqloc.get_start(eExtreme_Positional)? as i32,
-                qseqloc.get_stop(eExtreme_Positional)? as i32,
-            );
+            let bsl = frame_to_bsl.at(0)?;
+            bsl.restrict_to_interval(qseqloc.get_start(eExtreme_Positional)? as i32, qseqloc.get_stop(eExtreme_Positional)? as i32);
         }
     }
     Ok(frame_to_bsl)
 }
 
 /// Mark the contexts corresponding to the query with query_index as invalid
-unsafe fn s_invalidate_query_contexts(qinfo: *mut BlastQueryInfo, query_index: i32) {
-    debug_assert!(!qinfo.is_null());
-    for i in (*qinfo).first_context..=(*qinfo).last_context {
-        let ctx = (*qinfo).contexts.add(i as usize);
-        if (*ctx).query_index == query_index {
-            (*ctx).is_valid = FALSE;
+fn s_invalidate_query_contexts(qinfo: &mut CCoreMut<BlastQueryInfo>, query_index: i32) {
+    let first_context = qinfo.first_context as usize;
+    for ctx in &mut qinfo.contexts_mut()[first_context..] {
+        if ctx.query_index == query_index {
+            ctx.is_valid = FALSE;
         }
     }
 }
 
 /// The part of `setup_queries_omf` for one query; an error becomes a warning for it.
-unsafe fn x_setup_query(
+fn x_setup_query(
     queries: &dyn IBlastQuerySource,
     index: i32,
     ctx_index: u32,
-    qinfo: *mut BlastQueryInfo,
+    qinfo: CCoreRef<BlastQueryInfo>,
     prog: EBlastProgramType,
     strand_opt: ENa_strand,
     encoding: EBlastEncoding,
-    buf: *mut u8,
-    mask: *mut BlastMaskLoc,
+    buf: &mut [u8],
+    mask: &mut CBlastMaskLoc,
     messages: &mut TQueryMessages,
 ) -> Result<(), CException> {
     let is_na = s_is_na(prog);
@@ -531,7 +457,7 @@ unsafe fn x_setup_query(
         strand = eNa_strand_both;
     }
 
-    let mut frame_to_bsl = s_get_restricted_blast_seq_locs(queries, index, qinfo, prog)?;
+    let mut frame_to_bsl = s_get_restricted_blast_seq_locs(queries, index, qinfo.contexts(), prog)?;
 
     // Set the id if this is possible
     if let Some(id) = queries.get_seq_id(index)? {
@@ -554,34 +480,25 @@ unsafe fn x_setup_query(
         debug_assert!(blast_query_is_translated(prog) != 0);
 
         let genetic_code_id = queries.get_genetic_code_id(index)?;
-        let mut gc = gen_code_singleton_find(genetic_code_id);
-        if gc.is_null() {
-            let gc_str = find_genetic_code(genetic_code_id as i32)?;
-            gen_code_singleton_add(genetic_code_id, gc_str.as_ref().map_or(core::ptr::null(), |x| x.as_ptr()));
-            gc = gen_code_singleton_find(genetic_code_id);
-            debug_assert!(!gc.is_null());
+        if !is_gen_code_known(genetic_code_id) {
+            add_gen_code(genetic_code_id)?;
         }
 
         // Get both strands of the original nucleotide sequence with sentinels
         let sequence = queries.get_blast_sequence(index, encoding, strand, eSentinels, None)?;
 
-        let na_length = queries.get_length(index)? as i32;
-        let mut seqbuf_rev: *mut u8 = null_mut(); // negative strand
-        if strand == eNa_strand_both {
-            seqbuf_rev = sequence.data.get().offset(na_length as isize + 1);
-        } else if strand == eNa_strand_minus {
-            seqbuf_rev = sequence.data.get();
-        }
+        let na_length = queries.get_length(index)? as usize;
+        let seqbuf_rev = if strand == eNa_strand_both { na_length + 1 } else { 0 }; // negative strand
 
         // Populate the sequence buffer
         for i in 0..k_num_contexts {
-            let ctx = (*qinfo).contexts.add((ctx_index + i) as usize);
-            if (*ctx).query_length <= 0 {
+            let ctx = &qinfo.contexts()[(ctx_index + i) as usize];
+            if ctx.query_length <= 0 {
                 continue;
             }
 
-            let offset = (*ctx).query_offset;
-            blast_get_translation(sequence.data.get().add(1), seqbuf_rev, na_length, (*ctx).frame as i16, buf.offset(offset as isize), gc);
+            let start = if ctx.frame >= 0 { 1 } else { seqbuf_rev + 1 };
+            get_translation(&sequence.data[start..start + na_length], ctx.frame as i16, &mut buf[ctx.query_offset as usize..], genetic_code_id)?;
         }
     } else if is_na {
         debug_assert!(strand == eNa_strand_both || strand == eNa_strand_plus || strand == eNa_strand_minus);
@@ -590,35 +507,33 @@ unsafe fn x_setup_query(
 
         let idx = if strand == eNa_strand_minus { ctx_index + 1 } else { ctx_index };
 
-        let offset = (*(*qinfo).contexts.add(idx as usize)).query_offset;
-        core::ptr::copy_nonoverlapping(sequence.data.get(), buf.offset(offset as isize), sequence.length as usize);
+        let offset = qinfo.contexts()[idx as usize].query_offset as usize;
+        buf[offset..][..sequence.data.len()].copy_from_slice(&sequence.data);
     } else {
         let mut warnings = string::new();
         let sequence = queries.get_blast_sequence(index, encoding, eNa_strand_unknown, eSentinels, Some(&mut warnings))?;
 
-        let offset = (*(*qinfo).contexts.add(ctx_index as usize)).query_offset;
-        core::ptr::copy_nonoverlapping(sequence.data.get(), buf.offset(offset as isize), sequence.length as usize);
+        let offset = qinfo.contexts()[ctx_index as usize].query_offset as usize;
+        buf[offset..][..sequence.data.len()].copy_from_slice(&sequence.data);
         if !warnings.is_empty() {
             messages.push(Arc::new(CSearchMessage::new(eBlastSevWarning, index, warnings)));
         }
     }
 
-    let qlen = blast_query_info_get_query_length(qinfo, prog, index) as TSeqPos;
+    let qlen = qinfo.query_length(prog, index) as TSeqPos;
 
-    // s_AddMask releases the elements of frame_to_bsl that it uses; the rest are freed by frame_to_bsl.
+    // s_AddMask takes the elements of frame_to_bsl that it uses; the rest are freed by frame_to_bsl.
     s_add_mask(prog, mask, index, &mut frame_to_bsl, strand, qlen)
 }
 
 /// Populates BLAST_SequenceBlk with sequence data for use in CORE BLAST
-pub unsafe fn setup_queries_omf(
+pub fn setup_queries_omf(
     queries: &dyn IBlastQuerySource,
-    qinfo: *mut BlastQueryInfo,
-    seqblk: *mut *mut BLAST_SequenceBlk,
+    mut qinfo: CCoreMut<BlastQueryInfo>,
     prog: EBlastProgramType,
     strand_opt: ENa_strand,
     messages: &mut TSearchMessages,
-) -> Result<(), CException> {
-    debug_assert!(!seqblk.is_null());
+) -> Result<CBLAST_SequenceBlk, CException> {
     debug_assert!(!queries.empty());
     if messages.len() != queries.size() as usize {
         messages.resize(queries.size() as usize, TQueryMessages::default());
@@ -626,43 +541,39 @@ pub unsafe fn setup_queries_omf(
 
     let encoding = get_query_encoding(prog);
 
-    let buflen = query_info_get_seq_buf_len(qinfo) as i32;
-    let buf = TAutoUint1Ptr::new(calloc((buflen + 1) as usize, 1).cast());
-
-    if buf.get().is_null() {
+    let buflen = qinfo.as_ref().seq_buf_len() as i32;
+    let Some(mut buf) = TAutoUint1Ptr::new((buflen + 1) as usize) else {
         NCBI_THROW!(CBlastSystemException, eOutOfMemory, "Query sequence buffer");
-    }
+    };
 
     let mut ctx_index: u32 = 0; // index into context_offsets array
     let k_num_contexts = get_number_of_contexts(prog)?;
 
-    let mask = CBlastMaskLoc::new(blast_mask_loc_new((*qinfo).num_queries * k_num_contexts as i32));
+    let mut mask = CBlastMaskLoc::with_size(qinfo.num_queries * k_num_contexts as i32);
 
     for index in 0..queries.size() as i32 {
         let msg = &mut messages[index as usize];
-        if let Err(e) = x_setup_query(queries, index, ctx_index, qinfo, prog, strand_opt, encoding, buf.get(), mask.get(), msg) {
+        if let Err(e) = x_setup_query(queries, index, ctx_index, qinfo.as_ref(), prog, strand_opt, encoding, &mut buf, &mut mask, msg) {
             // FIXME: is that so?
             msg.push(Arc::new(CSearchMessage::new(eBlastSevWarning, index, e.get_msg().clone())));
-            s_invalidate_query_contexts(qinfo, index);
+            s_invalidate_query_contexts(&mut qinfo, index);
         }
 
         ctx_index += k_num_contexts;
     }
 
-    if blast_seq_blk_new(seqblk) < 0 {
+    let Some(mut seqblk) = CBLAST_SequenceBlk::with_nothing() else {
         NCBI_THROW!(CBlastSystemException, eOutOfMemory, "Query sequence block");
-    }
+    };
 
     // Validate that at least one query context is valid
-    if blast_setup_validate(qinfo, core::ptr::null()) != 0 && messages.has_messages() {
+    if !qinfo.as_ref().is_any_valid() && messages.has_messages() {
         NCBI_THROW!(CBlastException, eSetup, messages.to_string());
     }
 
-    blast_seq_blk_set_sequence(*seqblk, buf.release(), buflen - 2);
-
-    (**seqblk).lcase_mask = mask.release();
-    (**seqblk).lcase_mask_allocated = TRUE;
-    Ok(())
+    seqblk.set_sequence(buf, buflen - 2);
+    seqblk.set_lcase_mask(mask);
+    Ok(seqblk)
 }
 
 fn s_seq_loc2_masked_subj_ranges(
@@ -703,11 +614,11 @@ fn s_seq_loc2_masked_subj_ranges(
     Ok(())
 }
 
-/// Sets up internal subject data structure for the BLAST search. The blocks belong to the caller.
-pub unsafe fn setup_subjects_omf(
+/// Sets up internal subject data structure for the BLAST search.
+pub fn setup_subjects_omf(
     subjects: &dyn IBlastQuerySource,
     prog: EBlastProgramType,
-    seqblk_vec: &mut Vec<*mut BLAST_SequenceBlk>,
+    seqblk_vec: &mut Vec<CBLAST_SequenceBlk>,
     max_subjlen: &mut u32,
 ) -> Result<(), CException> {
     debug_assert!(!subjects.empty());
@@ -727,17 +638,13 @@ pub unsafe fn setup_subjects_omf(
     *max_subjlen = 0;
 
     for i in 0..subjects.size() as i32 {
-        let blk = CBLAST_SequenceBlk::default();
-
-        let r = if blast_seq_blk_new(blk.as_ptr()) < 0 {
-            Err(CException::new(file!(), line!(), "CBlastSystemException", CBlastSystemException::eOutOfMemory, b"Subject sequence block".to_vec()))
-        } else {
-            subjects.get_blast_sequence(i, encoding, eNa_strand_plus, sentinels, None)
+        let Some(mut subj) = CBLAST_SequenceBlk::with_nothing() else {
+            NCBI_THROW!(CBlastSystemException, eOutOfMemory, "Subject sequence block");
         };
-        let sequence = match r {
+        let sequence = match subjects.get_blast_sequence(i, encoding, eNa_strand_plus, sentinels, None) {
             Ok(sequence) => sequence,
             Err(e) if e.is("CBlastException", CBlastException::eInvalidArgument) => {
-                seqblk_vec.push(blk.release());
+                seqblk_vec.push(subj);
                 let mut warning = string::new();
                 if let Some(id) = subjects.get_seq_id(i)? {
                     warning = id.get_seq_id_string(false);
@@ -756,23 +663,17 @@ pub unsafe fn setup_subjects_omf(
                 return Err(e.rethrow_same(file!(), line!(), msg));
             }
         };
-        let subj = blk.get();
 
         if blast_subject_is_translated(prog) != 0 {
             let genetic_code_id = subjects.get_genetic_code_id(i)?;
-            let mut gc = gen_code_singleton_find(genetic_code_id);
             // the test is this way round in the original
-            if !gc.is_null() {
-                let gc_str = find_genetic_code(genetic_code_id as i32)?;
-                gen_code_singleton_add(genetic_code_id, gc_str.as_ref().map_or(core::ptr::null(), |x| x.as_ptr()));
-                gc = gen_code_singleton_find(genetic_code_id);
-                debug_assert!(!gc.is_null());
-                (*subj).gen_code_string = gc;
+            if is_gen_code_known(genetic_code_id) {
+                add_gen_code(genetic_code_id)?;
+                subj.set_gen_code(genetic_code_id);
             }
         }
 
         // Set the lower case mask, if it exists
-        (*subj).num_seq_ranges = 0;
         if let Some(masks) = subjects.get_mask(i)? {
             let range = subjects.get_seq_loc(i)?;
             let length = subjects.get_length(i)? as i32;
@@ -780,38 +681,24 @@ pub unsafe fn setup_subjects_omf(
             let mut masked_ranges = TSequenceRanges::new();
             s_seq_loc2_masked_subj_ranges(Some(&masks), &range, length, &mut masked_ranges)?;
             if !masked_ranges.empty() {
-                (*subj).length = length;
-                blast_seq_blk_set_seq_ranges(
-                    subj,
-                    masked_ranges.get_data().cast(),
-                    masked_ranges.size() as u32 + 1,
-                    TRUE,
-                    eSoftSubjMasking,
-                );
+                subj.set_seq_ranges(length, &mut masked_ranges, eSoftSubjMasking);
             }
         }
-        (*subj).lcase_mask = null_mut(); // unused for subjects
-        (*subj).lcase_mask_allocated = FALSE; // unused for subjects
+        subj.set_no_lcase_mask();
 
         if subj_is_na {
-            blast_seq_blk_set_sequence(
-                subj,
-                sequence.data.release(),
-                if sentinels == eSentinels { sequence.length.wrapping_sub(2) } else { sequence.length } as i32,
-            );
+            subj.set_sequence(sequence.data, if sentinels == eSentinels { sequence.length.wrapping_sub(2) } else { sequence.length } as i32);
 
             // Get the compressed sequence
             match subjects.get_blast_sequence(i, eBlastEncodingNcbi2na, eNa_strand_plus, eNoSentinels, None) {
-                Ok(compressed_seq) => {
-                    blast_seq_blk_set_compressed_sequence(subj, compressed_seq.data.release());
-                }
+                Ok(compressed_seq) => subj.set_compressed_sequence(compressed_seq.data),
                 Err(e) => return Err(e.rethrow_same(file!(), line!(), b"Failed to get compressed nucleotide sequence".to_vec())),
             }
         } else {
-            blast_seq_blk_set_sequence(subj, sequence.data.release(), sequence.length.wrapping_sub(2) as i32);
+            subj.set_sequence(sequence.data, sequence.length.wrapping_sub(2) as i32);
         }
 
-        seqblk_vec.push(blk.release());
+        seqblk_vec.push(subj);
         *max_subjlen = (*max_subjlen).max(subjects.get_length(i)?);
     }
     Ok(())
@@ -824,15 +711,14 @@ fn s_is_valid_residue(res: u8) -> bool {
 }
 
 fn s_malloc(buflen: TSeqPos, bytes: &str) -> Result<TAutoUint1Ptr, CException> {
-    let buf = unsafe { malloc(buflen as usize) }.cast::<u8>();
-    if buf.is_null() {
-        NCBI_THROW!(CBlastSystemException, eOutOfMemory, STR!("Failed to allocate ", (buflen as i32).to_string(), bytes));
+    match TAutoUint1Ptr::new(buflen as usize) {
+        Some(buf) => Ok(buf),
+        None => NCBI_THROW!(CBlastSystemException, eOutOfMemory, STR!("Failed to allocate ", (buflen as i32).to_string(), bytes)),
     }
-    Ok(TAutoUint1Ptr::new(buf))
 }
 
 /// Protein sequence, with sentinels
-unsafe fn get_sequence_protein(sv: &mut dyn IBlastSeqVector, warnings: Option<&mut string>) -> Result<SBlastSequence, CException> {
+fn get_sequence_protein(sv: &mut dyn IBlastSeqVector, warnings: Option<&mut string>) -> Result<SBlastSequence, CException> {
     let mut replaced_residues: Vec<TSeqPos> = Vec::new(); // Substituted residue positions
     let mut invalid_residues: Vec<TSeqPos> = Vec::new(); // Invalid residue positions
     const kMaxResiduesToWarnAbout: usize = 20;
@@ -840,21 +726,23 @@ unsafe fn get_sequence_protein(sv: &mut dyn IBlastSeqVector, warnings: Option<&m
     sv.set_coding(CSeq_data_E_Choice::e_Ncbistdaa)?;
     let buflen = calculate_seq_buffer_length(sv.size()?, eBlastEncodingProtein, eNa_strand_unknown, eSentinels)?;
     debug_assert!(buflen != 0);
-    let safe_buf = s_malloc(buflen, "bytes")?;
-    let mut buf_var = safe_buf.get();
-    *buf_var = get_sentinel_byte(eBlastEncodingProtein)?;
-    buf_var = buf_var.add(1);
+    let mut safe_buf = s_malloc(buflen, "bytes")?;
+    let mut buf_var = safe_buf.iter_mut();
+    let mut put = |x: u8| {
+        if let Some(to) = buf_var.next() {
+            *to = x;
+        }
+    };
+    put(get_sentinel_byte(eBlastEncodingProtein)?);
     for i in 0..sv.size()? {
         let res = sv.at(i)?;
         if res == AMINOACID_TO_NCBISTDAA[b'O' as usize] {
             replaced_residues.push(i);
-            *buf_var = AMINOACID_TO_NCBISTDAA[b'X' as usize];
-            buf_var = buf_var.add(1);
+            put(AMINOACID_TO_NCBISTDAA[b'X' as usize]);
         } else if !s_is_valid_residue(res) {
             invalid_residues.push(i);
         } else {
-            *buf_var = res;
-            buf_var = buf_var.add(1);
+            put(res);
         }
     }
     let list = |to: &mut string, residues: &[TSeqPos]| {
@@ -871,7 +759,7 @@ unsafe fn get_sequence_protein(sv: &mut dyn IBlastSeqVector, warnings: Option<&m
         NCBI_THROW!(CBlastException, eInvalidCharacter, error);
     }
 
-    *buf_var = get_sentinel_byte(eBlastEncodingProtein)?;
+    put(get_sentinel_byte(eBlastEncodingProtein)?);
     if let Some(warnings) = warnings
         && !replaced_residues.is_empty()
     {
@@ -886,7 +774,7 @@ fn get_sequence_compressed_nucleotide(sv: &mut dyn IBlastSeqVector) -> Result<SB
     compress_ncbi2na(&sv.get_compressed_plus_strand()?)
 }
 
-unsafe fn get_sequence_single_nucleotide_strand(
+fn get_sequence_single_nucleotide_strand(
     sv: &mut dyn IBlastSeqVector,
     encoding: EBlastEncoding,
     strand: ENa_strand,
@@ -900,29 +788,25 @@ unsafe fn get_sequence_single_nucleotide_strand(
     sv.set_coding(CSeq_data_E_Choice::e_Ncbi4na)?;
     let buflen = calculate_seq_buffer_length(size, encoding, strand, sentinel)?;
     debug_assert!(buflen != 0);
-    let safe_buf = s_malloc(buflen, " bytes")?;
-    let mut buffer = safe_buf.get();
-    if sentinel == eSentinels {
-        *buffer = get_sentinel_byte(encoding)?;
-        buffer = buffer.add(1);
-    }
-
+    let mut safe_buf = s_malloc(buflen, " bytes")?;
+    let start = if sentinel == eSentinels { 1 } else { 0 };
+    let buffer = &mut safe_buf[start..start + size as usize];
     sv.get_strand_data(strand, buffer)?;
     if encoding == eBlastEncodingNucleotide {
-        for i in 0..size as usize {
-            *buffer.add(i) = NCBI4NA_TO_BLASTNA[*buffer.add(i) as usize];
+        for x in buffer {
+            *x = NCBI4NA_TO_BLASTNA[*x as usize];
         }
     }
-    buffer = buffer.add(size as usize);
 
     if sentinel == eSentinels {
-        *buffer = get_sentinel_byte(encoding)?;
+        safe_buf[0] = get_sentinel_byte(encoding)?;
+        safe_buf[size as usize + 1] = get_sentinel_byte(encoding)?;
     }
 
     Ok(SBlastSequence { data: safe_buf, length: buflen })
 }
 
-unsafe fn get_sequence_nucleotide_both_strands(
+fn get_sequence_nucleotide_both_strands(
     sv: &mut dyn IBlastSeqVector,
     encoding: EBlastEncoding,
     sentinel: ESentinelType,
@@ -932,25 +816,16 @@ unsafe fn get_sequence_nucleotide_both_strands(
 
     // Stitch the two together
     let buflen = calculate_seq_buffer_length(sv.size()?, encoding, eNa_strand_both, sentinel)?;
-    let retval = SBlastSequence { data: s_malloc(buflen, "bytes")?, length: buflen };
-    let mut buf_ptr = retval.data.get();
-
+    let mut data = s_malloc(buflen, "bytes")?;
+    let start = if sentinel == eSentinels { 1 } else { 0 };
+    data[start..][..plus.data.len()].copy_from_slice(&plus.data);
+    data[2 * start + plus.data.len()..][..minus.data.len()].copy_from_slice(&minus.data);
     if sentinel == eSentinels {
-        *buf_ptr = get_sentinel_byte(encoding)?;
-        buf_ptr = buf_ptr.add(1);
+        for at in [0, 1 + plus.data.len(), 2 + plus.data.len() + minus.data.len()] {
+            data[at] = get_sentinel_byte(encoding)?;
+        }
     }
-    core::ptr::copy_nonoverlapping(plus.data.get(), buf_ptr, plus.length as usize);
-    buf_ptr = buf_ptr.add(plus.length as usize);
-    if sentinel == eSentinels {
-        *buf_ptr = get_sentinel_byte(encoding)?;
-        buf_ptr = buf_ptr.add(1);
-    }
-    core::ptr::copy_nonoverlapping(minus.data.get(), buf_ptr, minus.length as usize);
-    buf_ptr = buf_ptr.add(minus.length as usize);
-    if sentinel == eSentinels {
-        *buf_ptr = get_sentinel_byte(encoding)?;
-    }
-    Ok(retval)
+    Ok(SBlastSequence { data, length: buflen })
 }
 
 /// Object manager free version of `GetSequence`: retrieves a sequence using the object that wraps it.
@@ -961,23 +836,21 @@ pub fn get_sequence_omf(
     sentinel: ESentinelType,
     warnings: Option<&mut string>,
 ) -> Result<SBlastSequence, CException> {
-    unsafe {
-        match encoding {
-            eBlastEncodingProtein => get_sequence_protein(sv, warnings),
-            // eBlastEncodingNucleotide is used for nucleotide blastn queries
-            eBlastEncodingNcbi4na | eBlastEncodingNucleotide => {
-                if strand == eNa_strand_both {
-                    get_sequence_nucleotide_both_strands(sv, encoding, sentinel)
-                } else {
-                    get_sequence_single_nucleotide_strand(sv, encoding, strand, sentinel)
-                }
+    match encoding {
+        eBlastEncodingProtein => get_sequence_protein(sv, warnings),
+        // eBlastEncodingNucleotide is used for nucleotide blastn queries
+        eBlastEncodingNcbi4na | eBlastEncodingNucleotide => {
+            if strand == eNa_strand_both {
+                get_sequence_nucleotide_both_strands(sv, encoding, sentinel)
+            } else {
+                get_sequence_single_nucleotide_strand(sv, encoding, strand, sentinel)
             }
-            eBlastEncodingNcbi2na => {
-                debug_assert!(sentinel == eNoSentinels);
-                get_sequence_compressed_nucleotide(sv)
-            }
-            _ => NCBI_THROW!(CBlastException, eNotSupported, "Unsupported encoding"),
         }
+        eBlastEncodingNcbi2na => {
+            debug_assert!(sentinel == eNoSentinels);
+            get_sequence_compressed_nucleotide(sv)
+        }
+        _ => NCBI_THROW!(CBlastException, eNotSupported, "Unsupported encoding"),
     }
 }
 
@@ -1006,45 +879,23 @@ pub fn get_subject_encoding(program: EBlastProgramType) -> EBlastEncoding {
 /// Compresses sequence data on vector to buffer, which should have been allocated and have the
 /// right size: four bases per byte, and in the last byte the number of bases it has.
 pub fn compress_ncbi2na(source: &SBlastSequence) -> Result<SBlastSequence, CException> {
-    debug_assert!(!source.data.get().is_null());
-
     // Allocate the return value
-    let retval = SBlastSequence::new(calculate_seq_buffer_length(source.length, eBlastEncodingNcbi2na, eNa_strand_plus, eNoSentinels)?)?;
-    let k_ratio = COMPRESSION_RATIO as TSeqPos;
+    let mut retval = SBlastSequence::new(calculate_seq_buffer_length(source.length, eBlastEncodingNcbi2na, eNa_strand_plus, eNoSentinels)?)?;
+    const k_ratio: usize = COMPRESSION_RATIO as usize;
     let k_mask = NCBI2NA_MASK as u8;
-    unsafe {
-        let mut source_ptr = source.data.get();
-        let dst = retval.data.get();
 
-        // Populate the compressed sequence up to the last byte
-        let mut ci: TSeqPos = 0; // loop index for compressed sequence
-        let mut i: TSeqPos = 0; // loop index of original sequence
-        while ci < retval.length.wrapping_sub(1) {
-            let a = (*source_ptr & k_mask) << 6;
-            let b = (*source_ptr.add(1) & k_mask) << 4;
-            let c = (*source_ptr.add(2) & k_mask) << 2;
-            let d = *source_ptr.add(3) & k_mask;
-            source_ptr = source_ptr.add(4);
-            *dst.add(ci as usize) = a | b | c | d;
-            ci += 1;
-            i += k_ratio;
-        }
+    // Populate the compressed sequence up to the last byte
+    let (bytes, rest) = source.data.as_chunks::<k_ratio>();
+    for (dst, src) in retval.data.iter_mut().zip(bytes) {
+        *dst = (src[0] & k_mask) << 6 | (src[1] & k_mask) << 4 | (src[2] & k_mask) << 2 | src[3] & k_mask;
+    }
 
-        // Set the last byte in the compressed sequence
-        *dst.add(ci as usize) = 0;
-        while i < source.length {
-            let bit_shift = match i % k_ratio {
-                0 => 6,
-                1 => 4,
-                2 => 2,
-                _ => ncbi_toolkit::corelib::ncbiexpt::abort(), // should never happen
-            };
-            *dst.add(ci as usize) |= (*source_ptr & k_mask) << bit_shift;
-            source_ptr = source_ptr.add(1);
-            i += 1;
+    // Set the last byte in the compressed sequence, with the number of bases in the last 2 bits
+    if let Some(dst) = retval.data.last_mut() {
+        *dst = (source.length as usize % k_ratio) as u8;
+        for (base, bit_shift) in rest.iter().zip([6, 4, 2]) {
+            *dst |= (base & k_mask) << bit_shift;
         }
-        // Set the number of bases in the last 2 bits of the last byte in the compressed sequence
-        *dst.add(ci as usize) |= (source.length % k_ratio) as u8;
     }
     Ok(retval)
 }
@@ -1100,20 +951,23 @@ pub fn get_sentinel_byte(encoding: EBlastEncoding) -> Result<u8, CException> {
 }
 
 /// Get the path to the matrix, without the actual matrix name.
-unsafe fn s_get_c_string_of_matrix_path(mut full_path: string, matrix_name: &[u8]) -> *mut c_char {
+fn s_get_c_string_of_matrix_path(mut full_path: string, matrix_name: &[u8]) -> *mut c_char {
     // The following line erases the actual name of the file, so that the function returns only the path
     full_path.truncate(full_path.len() - matrix_name.len());
-    full_path.push(0);
-    strdup(full_path.as_ptr().cast())
+    s_strdup(&full_path)
 }
 
 /// Returns the path (including a trailing path separator) to the location where the BLAST matrices
 /// can be found, malloc'ed; null if there is no such file. For use as `GET_MATRIX_PATH`.
-pub unsafe extern "C-unwind" fn blast_find_matrix_path(matrix_name: *const c_char, is_prot: Boolean) -> *mut c_char {
+pub extern "C-unwind" fn blast_find_matrix_path(matrix_name: *const c_char, is_prot: Boolean) -> *mut c_char {
     if matrix_name.is_null() {
         return null_mut();
     }
-    let matrix_name = CStr::from_ptr(matrix_name).to_bytes();
+    // Safety: the core gives the name of a matrix
+    x_find_matrix_path(unsafe { CStr::from_ptr(matrix_name) }.to_bytes(), is_prot)
+}
+
+fn x_find_matrix_path(matrix_name: &[u8], is_prot: Boolean) -> *mut c_char {
     let mtx = matrix_name.to_ascii_uppercase();
     let sep = [CDirEntry::get_path_separator()];
 
@@ -1170,31 +1024,19 @@ pub fn get_number_of_contexts(p: EBlastProgramType) -> Result<u32, CException> {
 }
 
 /// Wrapper around SetupQueries
-pub unsafe fn safe_setup_queries(
+pub fn safe_setup_queries(
     queries: &dyn IBlastQuerySource,
     options: &CBlastOptions,
-    query_info: *mut BlastQueryInfo,
+    query_info: CCoreMut<BlastQueryInfo>,
     messages: &mut TSearchMessages,
-) -> Result<*mut BLAST_SequenceBlk, CException> {
-    debug_assert!(!query_info.is_null());
-    debug_assert!(!queries.empty());
-
-    let retval = CBLAST_SequenceBlk::default();
-    setup_queries_omf(queries, query_info, retval.as_ptr(), options.get_program_type(), options.get_strand_option(), messages)?;
-    Ok(retval.release())
+) -> Result<CBLAST_SequenceBlk, CException> {
+    setup_queries_omf(queries, query_info, options.get_program_type(), options.get_strand_option(), messages)
 }
 
 /// Wrapper around SetupQueryInfo
-pub unsafe fn safe_setup_query_info(queries: &dyn IBlastQuerySource, options: &CBlastOptions) -> Result<*mut BlastQueryInfo, CException> {
+pub fn safe_setup_query_info(queries: &dyn IBlastQuerySource, options: &CBlastOptions) -> Result<CBlastQueryInfo, CException> {
     debug_assert!(!queries.empty());
-
-    let retval = CBlastQueryInfo::default();
-    setup_query_info_omf(queries, options.get_program_type(), options.get_strand_option(), retval.as_ptr())?;
-
-    if retval.get().is_null() {
-        NCBI_THROW!(CBlastException, eInvalidArgument, "blast::SetupQueryInfo failed");
-    }
-    Ok(retval.release())
+    setup_query_info_omf(queries, options.get_program_type(), options.get_strand_option())
 }
 
 /// Collection of BlastSeqLoc lists for filtering processing, one for each frame.
@@ -1202,9 +1044,7 @@ pub struct CBlastQueryFilteredFrames {
     /// The type of search being done.
     m_Program: EBlastProgramType,
     /// Frame and BlastSeqLoc information.
-    m_Seqlocs: BTreeMap<i32, *mut BlastSeqLoc>,
-    /// Tails of the lists above, to append in constant time. Not owned.
-    m_SeqlocTails: BTreeMap<i32, *mut BlastSeqLoc>,
+    m_Seqlocs: BTreeMap<i32, CBlastSeqLoc>,
     /// Frame information.
     m_Frames: BTreeSet<i32>,
     /// True if this program needs coordinate translation.
@@ -1221,7 +1061,6 @@ impl CBlastQueryFilteredFrames {
         CBlastQueryFilteredFrames {
             m_Program: program,
             m_Seqlocs: BTreeMap::new(),
-            m_SeqlocTails: BTreeMap::new(),
             m_Frames: BTreeSet::new(),
             m_TranslateCoords: Self::x_needs_trans(program),
         }
@@ -1254,10 +1093,10 @@ impl CBlastQueryFilteredFrames {
         blast_get_number_of_contexts(self.m_Program) as usize
     }
 
-    /// Release the BlastSeqLoc for the specified frame: someone else owns it now.
-    pub fn release(&mut self, frame: i32) {
-        self.m_Seqlocs.remove(&frame);
-        self.m_SeqlocTails.remove(&frame);
+    /// `operator[]` and `Release()`: takes the BlastSeqLocs of a frame out of this object.
+    pub fn take(&mut self, frame: i32) -> Result<CBlastSeqLoc, CException> {
+        self.x_verify_frame(frame)?;
+        Ok(self.m_Seqlocs.remove(&frame).unwrap_or_default())
     }
 
     /// Adjust all frames to use protein coordinates.
@@ -1267,42 +1106,37 @@ impl CBlastQueryFilteredFrames {
         }
         self.m_TranslateCoords = false;
 
-        for (&frame, &bsl) in &self.m_Seqlocs {
+        for (&frame, bsl) in &mut self.m_Seqlocs {
             let k_frame_length = (dna_length.wrapping_sub(frame.unsigned_abs() - 1) / CODON_LENGTH as u32) as i32;
-            unsafe {
-                let mut itr = bsl;
-                while !itr.is_null() {
-                    let ssr = (*itr).ssr;
-                    let (mut from, mut to);
+            for ssr in bsl.iter_mut() {
+                let (mut from, mut to);
 
-                    if frame < 0 {
-                        from = (dna_length as i32 + frame - (*ssr).right) / CODON_LENGTH;
-                        to = (dna_length as i32 + frame - (*ssr).left) / CODON_LENGTH;
-                    } else {
-                        from = ((*ssr).left - frame + 1) / CODON_LENGTH;
-                        to = ((*ssr).right - frame + 1) / CODON_LENGTH;
-                    }
-
-                    if from < 0 {
-                        from = 0;
-                    }
-                    if to < 0 {
-                        to = 0;
-                    }
-                    if from >= k_frame_length {
-                        from = k_frame_length - 1;
-                    }
-                    if to >= k_frame_length {
-                        to = k_frame_length - 1;
-                    }
-
-                    debug_assert!(from >= 0 && to >= 0);
-                    debug_assert!(from < k_frame_length && to < k_frame_length);
-
-                    (*ssr).left = from;
-                    (*ssr).right = to;
-                    itr = (*itr).next;
+                if frame < 0 {
+                    from = (dna_length as i32 + frame - ssr.right) / CODON_LENGTH;
+                    to = (dna_length as i32 + frame - ssr.left) / CODON_LENGTH;
+                } else {
+                    from = (ssr.left - frame + 1) / CODON_LENGTH;
+                    to = (ssr.right - frame + 1) / CODON_LENGTH;
                 }
+
+                if from < 0 {
+                    from = 0;
+                }
+                if to < 0 {
+                    to = 0;
+                }
+                if from >= k_frame_length {
+                    from = k_frame_length - 1;
+                }
+                if to >= k_frame_length {
+                    to = k_frame_length - 1;
+                }
+
+                debug_assert!(from >= 0 && to >= 0);
+                debug_assert!(from < k_frame_length && to < k_frame_length);
+
+                ssr.left = from;
+                ssr.right = to;
             }
         }
     }
@@ -1310,7 +1144,7 @@ impl CBlastQueryFilteredFrames {
     /// Return the set of frames that have masks. The set is computed only once, unless it's empty.
     pub fn list_frames(&mut self) -> &BTreeSet<i32> {
         if self.m_Frames.is_empty() {
-            self.m_Frames.extend(self.m_Seqlocs.iter().filter(|x| !x.1.is_null()).map(|x| *x.0));
+            self.m_Frames.extend(self.m_Seqlocs.iter().filter(|x| !x.1.is_empty()).map(|x| *x.0));
         }
         &self.m_Frames
     }
@@ -1344,10 +1178,7 @@ impl CBlastQueryFilteredFrames {
     }
 
     fn x_append(&mut self, frame: i32, intv: &CSeq_interval) {
-        let tail = self.m_SeqlocTails.entry(frame).or_insert(null_mut());
-        let head = if tail.is_null() { self.m_Seqlocs.entry(frame).or_insert(null_mut()) } else { &mut *tail };
-        let node = unsafe { blast_seq_loc_new(head, intv.from as i32, intv.to as i32) };
-        self.m_SeqlocTails.insert(frame, node);
+        self.m_Seqlocs.entry(frame).or_default().push(intv.from as i32, intv.to as i32);
     }
 
     /// Add a masked interval to the specified frame. The data is copied.
@@ -1368,19 +1199,9 @@ impl CBlastQueryFilteredFrames {
     }
 
     /// `operator[]`: access the BlastSeqLocs for a given frame. The list still belongs to this object.
-    pub fn at(&mut self, frame: i32) -> Result<&mut *mut BlastSeqLoc, CException> {
+    pub fn at(&mut self, frame: i32) -> Result<&mut CBlastSeqLoc, CException> {
         // Asking for a frame verifies that it is a correct value for the type of search you are doing.
         self.x_verify_frame(frame)?;
-        Ok(self.m_Seqlocs.entry(frame).or_insert(null_mut()))
-    }
-}
-
-impl Drop for CBlastQueryFilteredFrames {
-    fn drop(&mut self) {
-        for bsl in self.m_Seqlocs.values() {
-            if !bsl.is_null() {
-                unsafe { blast_seq_loc_free(*bsl) };
-            }
-        }
+        Ok(self.m_Seqlocs.entry(frame).or_default())
     }
 }

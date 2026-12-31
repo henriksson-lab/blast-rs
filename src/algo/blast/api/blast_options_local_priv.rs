@@ -7,11 +7,11 @@
 use super::blast_aux::*;
 use super::blast_exception::CBlastException;
 use super::blast_types::*;
+use super::core_ref::CCoreRef;
 use ncbi_toolkit::NCBI_THROW;
 use crate::algo::blast::composition_adjustment::composition_constants::ECompoAdjustModes;
 use crate::algo::blast::core::blast_def::{eBoth, sfree};
 use crate::algo::blast::core::blast_filter::{blast_filtering_options_from_string, blast_filtering_options_to_string};
-use crate::algo::blast::core::blast_message::{Blast_Message, blast_message_free};
 use crate::algo::blast::core::blast_options::*;
 use crate::algo::blast::core::blast_program::*;
 use crate::algo::blast::core::hspfilter_besthit::*;
@@ -20,16 +20,36 @@ use ncbi_toolkit::corelib::ncbiexpt::CException;
 use ncbi_toolkit::corelib::string;
 use ncbi_toolkit::objects::seqloc::ENa_strand;
 use core::cell::{Cell, RefCell};
-use core::ffi::{CStr, c_char, c_void};
+use core::ffi::{CStr, c_char};
 use core::ptr::null_mut;
-use libc::{calloc, malloc, memcmp, strcmp, strdup};
+use libc::{calloc, memcmp, strdup};
 
 /// Some subject sequences use a value of -1 for "no filtering of this kind".
 const kInvalidFilterValue: i32 = -1;
 
-/// A C string that may be null.
-fn s_c_str<'a>(p: *const c_char) -> Option<&'a CStr> {
-    if p.is_null() { None } else { Some(unsafe { CStr::from_ptr(p) }) }
+/// A C string that may be null, of a structure of the options
+fn s_c_str(p: &*mut c_char) -> Option<&CStr> {
+    // Safety: the strings of the options are null or have an end
+    if p.is_null() { None } else { Some(unsafe { CStr::from_ptr(*p) }) }
+}
+
+/// Puts a copy of a string into a structure of the options, which owns it.
+fn s_set_c_str(p: &Cell<*mut c_char>, s: Option<&CStr>) {
+    // Safety: the strings of the options were allocated with malloc or are null
+    unsafe { libc::free(p.replace(s.map_or(null_mut(), |s| strdup(s.as_ptr()))).cast()) };
+}
+
+/// A member of one of the structures of the options, which always exist
+macro_rules! CELL {
+    ($o:expr, $f:ident) => {
+        // Safety: the structure exists as long as the object it is taken from
+        unsafe { s_cell(&*$o, &raw mut (*$o.get()).$f) }
+    };
+}
+
+/// `p` has to belong to `_owner`.
+unsafe fn s_cell<O, T>(_owner: &O, p: *mut T) -> &Cell<T> {
+    &*p.cast()
 }
 
 /// Encapsulates all blast input parameters
@@ -74,18 +94,18 @@ macro_rules! FIELDS {
     } };
     (@one $get:ident $set:ident $o:ident.$f:ident: bool) => {
         pub fn $get(&self) -> bool {
-            unsafe { (*self.$o.get()).$f != 0 }
+            CELL!(&self.$o, $f).get() != 0
         }
         pub fn $set(&self, x: bool) {
-            unsafe { (*self.$o.get()).$f = x as u8 }
+            CELL!(&self.$o, $f).set(x as u8)
         }
     };
     (@one $get:ident $set:ident $o:ident.$f:ident: $t:ident) => {
         pub fn $get(&self) -> $t {
-            unsafe { (*self.$o.get()).$f as $t }
+            CELL!(&self.$o, $f).get() as $t
         }
         pub fn $set(&self, x: $t) {
-            unsafe { (*self.$o.get()).$f = x as _ }
+            CELL!(&self.$o, $f).set(x as _)
         }
     };
 }
@@ -155,17 +175,12 @@ FIELDS! {
 macro_rules! FILTER_FIELDS {
     ($($get:ident $set:ident $o:ident.$f:ident: $t:ident, $none:expr, $new:ident;)*) => { impl CBlastOptionsLocal {
         $(pub fn $get(&self) -> $t {
-            unsafe {
-                let o = (*self.x_filtering_options()).$o;
-                if o.is_null() {
-                    return $none as $t;
-                }
-                (*o).$f
-            }
+            // Safety: null or a structure of the options
+            unsafe { self.x_filtering_options().$o.as_ref() }.map_or($none as $t, |o| o.$f)
         }
         pub fn $set(&self, x: $t) {
             unsafe {
-                let o = &raw mut (*self.x_filtering_options()).$o;
+                let o = &raw mut (*self.m_QueryOpts_filtering()).$o;
                 if (*o).is_null() {
                     $new(o);
                 }
@@ -191,11 +206,11 @@ FILTER_FIELDS! {
 macro_rules! FILTER_SWITCHES {
     ($($get:ident $set:ident $o:ident, $new:ident, $free:ident;)*) => { impl CBlastOptionsLocal {
         $(pub fn $get(&self) -> bool {
-            unsafe { !(*self.x_filtering_options()).$o.is_null() }
+            !self.x_filtering_options().$o.is_null()
         }
         pub fn $set(&self, val: bool) {
             unsafe {
-                let o = &raw mut (*self.x_filtering_options()).$o;
+                let o = &raw mut (*self.m_QueryOpts_filtering()).$o;
                 if !(*o).is_null() {
                     *o = $free(*o); // free previous structure so we provide defaults.
                 }
@@ -216,8 +231,13 @@ FILTER_SWITCHES! {
 }
 
 impl CBlastOptionsLocal {
-    fn x_filtering_options(&self) -> *mut SBlastFilterOptions {
-        unsafe { (*self.m_QueryOpts.get()).filtering_options }
+    fn m_QueryOpts_filtering(&self) -> *mut SBlastFilterOptions {
+        CELL!(&self.m_QueryOpts, filtering_options).get()
+    }
+
+    fn x_filtering_options(&self) -> CCoreRef<'_, SBlastFilterOptions> {
+        // Safety: the options always have this structure
+        unsafe { CCoreRef::new(self.m_QueryOpts_filtering()) }.expect("there are filtering options")
     }
 
     pub fn get_program(&self) -> EProgram {
@@ -232,58 +252,48 @@ impl CBlastOptionsLocal {
         if prog_type == eBlastTypeUndefined {
             return;
         }
-        unsafe {
-            (*self.m_ScoringOpts.get()).program_number = prog_type;
-            (*self.m_LutOpts.get()).program_number = prog_type;
-            (*self.m_InitWordOpts.get()).program_number = prog_type;
-            (*self.m_ExtnOpts.get()).program_number = prog_type;
-            (*self.m_HitSaveOpts.get()).program_number = prog_type;
-            if blast_subject_is_translated(prog_type) == 0 {
-                (*self.m_DbOpts.get()).genetic_code = 0;
-            }
+        CELL!(&self.m_ScoringOpts, program_number).set(prog_type);
+        CELL!(&self.m_LutOpts, program_number).set(prog_type);
+        CELL!(&self.m_InitWordOpts, program_number).set(prog_type);
+        CELL!(&self.m_ExtnOpts, program_number).set(prog_type);
+        CELL!(&self.m_HitSaveOpts, program_number).set(prog_type);
+        if blast_subject_is_translated(prog_type) == 0 {
+            self.set_db_genetic_code(0);
         }
     }
 
     pub fn get_matrix_name(&self) -> Option<&CStr> {
-        s_c_str(unsafe { (*self.m_ScoringOpts.get()).matrix })
+        s_c_str(&self.m_ScoringOpts.view()?.get_ref().matrix)
     }
 
     pub fn set_matrix_name(&self, matrix: Option<&CStr>) {
-        let Some(matrix) = matrix else { return };
-        unsafe {
-            let o = self.m_ScoringOpts.get();
-            let copy = strdup(matrix.as_ptr());
-            sfree!((*o).matrix);
-            (*o).matrix = copy;
+        if matrix.is_some() {
+            s_set_c_str(CELL!(&self.m_ScoringOpts, matrix), matrix);
         }
     }
 
     pub fn get_lookup_table_type(&self) -> ELookupTableType {
-        unsafe { (*self.m_LutOpts.get()).lut_type }
+        CELL!(&self.m_LutOpts, lut_type).get()
     }
 
     pub fn set_lookup_table_type(&self, r#type: ELookupTableType) {
-        unsafe {
-            (*self.m_LutOpts.get()).lut_type = r#type;
-            if r#type == eMBLookupTable {
-                (*self.m_LutOpts.get()).word_size = BLAST_WORDSIZE_MEGABLAST;
-            }
+        CELL!(&self.m_LutOpts, lut_type).set(r#type);
+        if r#type == eMBLookupTable {
+            CELL!(&self.m_LutOpts, word_size).set(BLAST_WORDSIZE_MEGABLAST);
         }
     }
 
     pub fn get_word_size(&self) -> i32 {
-        unsafe { (*self.m_LutOpts.get()).word_size }
+        CELL!(&self.m_LutOpts, word_size).get()
     }
 
     pub fn set_word_size(&self, ws: i32) {
-        unsafe {
-            let o = self.m_LutOpts.get();
-            (*o).word_size = ws;
-            if (*o).lut_type == eCompressedAaLookupTable && ws <= 4 {
-                (*o).lut_type = eAaLookupTable;
-            } else if (*o).lut_type == eAaLookupTable && ws > 4 {
-                (*o).lut_type = eCompressedAaLookupTable;
-            }
+        CELL!(&self.m_LutOpts, word_size).set(ws);
+        let lut_type = CELL!(&self.m_LutOpts, lut_type);
+        if lut_type.get() == eCompressedAaLookupTable && ws <= 4 {
+            lut_type.set(eAaLookupTable);
+        } else if lut_type.get() == eAaLookupTable && ws > 4 {
+            lut_type.set(eCompressedAaLookupTable);
         }
     }
 
@@ -331,41 +341,32 @@ impl CBlastOptionsLocal {
     }
 
     pub fn get_mask_at_hash(&self) -> bool {
-        unsafe { (*self.x_filtering_options()).mask_at_hash != 0 }
+        self.x_filtering_options().mask_at_hash != 0
     }
 
     pub fn set_mask_at_hash(&self, val: bool) {
-        unsafe { (*self.x_filtering_options()).mask_at_hash = val as u8 }
+        // Safety: the options always have this structure
+        unsafe { (*self.m_QueryOpts_filtering()).mask_at_hash = val as u8 }
     }
 
     pub fn get_repeat_filtering_db(&self) -> Option<&CStr> {
-        unsafe {
-            let o = (*self.x_filtering_options()).repeat_filter_options;
-            if o.is_null() {
-                return None;
-            }
-            s_c_str((*o).database)
-        }
+        // Safety: null or a structure of the options
+        unsafe { self.x_filtering_options().repeat_filter_options.as_ref() }.and_then(|o| s_c_str(&o.database))
     }
 
     pub fn set_repeat_filtering_db(&self, db: Option<&CStr>) {
         let Some(db) = db else { return };
-        unsafe { s_repeat_filter_options_reset_db(&mut (*self.x_filtering_options()).repeat_filter_options, db.as_ptr()) };
+        unsafe { s_repeat_filter_options_reset_db(&mut (*self.m_QueryOpts_filtering()).repeat_filter_options, db.as_ptr()) };
     }
 
     pub fn get_window_masker_database(&self) -> Option<&CStr> {
-        unsafe {
-            let o = (*self.x_filtering_options()).window_masker_options;
-            if o.is_null() {
-                return None;
-            }
-            s_c_str((*o).database)
-        }
+        // Safety: null or a structure of the options, and null or a string
+        unsafe { self.x_filtering_options().window_masker_options.as_ref().and_then(|o| (!o.database.is_null()).then(|| CStr::from_ptr(o.database))) }
     }
 
     pub fn set_window_masker_database(&self, db: Option<&CStr>) {
         unsafe {
-            let o = &raw mut (*self.x_filtering_options()).window_masker_options;
+            let o = &raw mut (*self.m_QueryOpts_filtering()).window_masker_options;
             if (*o).is_null() {
                 s_window_masker_options_new(o);
             }
@@ -374,184 +375,150 @@ impl CBlastOptionsLocal {
     }
 
     pub fn get_smith_waterman_mode(&self) -> bool {
-        unsafe { (*self.m_ExtnOpts.get()).e_tback_ext == eSmithWatermanTbck }
+        CELL!(&self.m_ExtnOpts, e_tback_ext).get() == eSmithWatermanTbck
     }
 
     pub fn set_smith_waterman_mode(&self, m: bool) {
-        unsafe { (*self.m_ExtnOpts.get()).e_tback_ext = if m { eSmithWatermanTbck } else { eDynProgTbck } }
+        CELL!(&self.m_ExtnOpts, e_tback_ext).set(if m { eSmithWatermanTbck } else { eDynProgTbck });
+    }
+
+    fn x_hsp_filt_opt(&self) -> Option<CCoreRef<'_, BlastHSPFilteringOptions>> {
+        let opt = CELL!(&self.m_HitSaveOpts, hsp_filt_opt).get();
+        // Safety: null or a structure of the options
+        unsafe { CCoreRef::new(opt) }
+    }
+
+    /// The same, which this creates if there is none
+    fn x_make_hsp_filt_opt(&self) -> *mut BlastHSPFilteringOptions {
+        let opt = CELL!(&self.m_HitSaveOpts, hsp_filt_opt);
+        if opt.get().is_null() {
+            // Safety: it only allocates
+            opt.set(unsafe { blast_hsp_filtering_options_new() });
+        }
+        opt.get()
     }
 
     pub fn get_culling_limit(&self) -> i32 {
-        unsafe {
-            let o = self.m_HitSaveOpts.get();
-            debug_assert!(
-                ((*o).culling_limit != 0 && (*(*(*o).hsp_filt_opt).culling_opts).max_hits == (*o).culling_limit)
-                    || ((*o).culling_limit == 0 && ((*o).hsp_filt_opt.is_null() || (*(*o).hsp_filt_opt).culling_opts.is_null()))
-            );
-            (*o).culling_limit
-        }
+        let culling_limit = CELL!(&self.m_HitSaveOpts, culling_limit).get();
+        debug_assert!((culling_limit != 0) == self.x_hsp_filt_opt().is_some_and(|o| !o.culling_opts.is_null()));
+        culling_limit
     }
 
     pub fn set_culling_limit(&self, s: i32) {
         if s <= 0 {
             return;
         }
+        // Safety: these are structures of the options
         unsafe {
-            let o = self.m_HitSaveOpts.get();
-            if (*o).hsp_filt_opt.is_null() {
-                (*o).hsp_filt_opt = blast_hsp_filtering_options_new();
-            }
-            if (*(*o).hsp_filt_opt).culling_opts.is_null() {
+            let opt = self.x_make_hsp_filt_opt();
+            if (*opt).culling_opts.is_null() {
                 let mut culling = blast_hsp_culling_options_new(s);
-                blast_hsp_filtering_options_add_culling((*o).hsp_filt_opt, &mut culling, eBoth);
+                blast_hsp_filtering_options_add_culling(opt, &mut culling, eBoth);
                 debug_assert!(culling.is_null());
             } else {
-                (*(*(*o).hsp_filt_opt).culling_opts).max_hits = s;
+                (*(*opt).culling_opts).max_hits = s;
             }
-            (*o).culling_limit = s;
+        }
+        CELL!(&self.m_HitSaveOpts, culling_limit).set(s);
+    }
+
+    fn x_best_hit(&self) -> Option<&BlastHSPBestHitOptions> {
+        // Safety: null or a structure of the options
+        self.x_hsp_filt_opt().and_then(|o| unsafe { o.best_hit.as_ref() })
+    }
+
+    /// Sets the values that are given; the others have defaults if there were no such options.
+    fn x_set_best_hit(&self, overhang: Option<f64>, score_edge: Option<f64>) {
+        // Safety: these are structures of the options
+        unsafe {
+            let opt = self.x_make_hsp_filt_opt();
+            if let Some(best_hit) = (*opt).best_hit.as_mut() {
+                best_hit.overhang = overhang.unwrap_or(best_hit.overhang);
+                best_hit.score_edge = score_edge.unwrap_or(best_hit.score_edge);
+            } else {
+                let mut best_hit_opts = blast_hsp_best_hit_options_new(overhang.unwrap_or(kBestHit_OverhangDflt), score_edge.unwrap_or(kBestHit_ScoreEdgeDflt));
+                blast_hsp_filtering_options_add_best_hit(opt, &mut best_hit_opts, eBoth);
+                debug_assert!(best_hit_opts.is_null());
+            }
         }
     }
 
     pub fn get_best_hit_score_edge(&self) -> f64 {
-        unsafe {
-            let o = self.m_HitSaveOpts.get();
-            if !(*o).hsp_filt_opt.is_null() && !(*(*o).hsp_filt_opt).best_hit.is_null() {
-                (*(*(*o).hsp_filt_opt).best_hit).score_edge
-            } else {
-                kBestHit_ScoreEdgeMin
-            }
-        }
+        self.x_best_hit().map_or(kBestHit_ScoreEdgeMin, |o| o.score_edge)
     }
 
     pub fn set_best_hit_score_edge(&self, score_edge: f64) {
-        unsafe {
-            let o = self.m_HitSaveOpts.get();
-            if (*o).hsp_filt_opt.is_null() {
-                (*o).hsp_filt_opt = blast_hsp_filtering_options_new();
-            }
-            if !(*(*o).hsp_filt_opt).best_hit.is_null() {
-                (*(*(*o).hsp_filt_opt).best_hit).score_edge = score_edge;
-            } else {
-                let mut best_hit_opts = blast_hsp_best_hit_options_new(kBestHit_OverhangDflt, score_edge);
-                blast_hsp_filtering_options_add_best_hit((*o).hsp_filt_opt, &mut best_hit_opts, eBoth);
-                debug_assert!(best_hit_opts.is_null());
-            }
-        }
+        self.x_set_best_hit(None, Some(score_edge));
     }
 
     pub fn get_best_hit_overhang(&self) -> f64 {
-        unsafe {
-            let o = self.m_HitSaveOpts.get();
-            if !(*o).hsp_filt_opt.is_null() && !(*(*o).hsp_filt_opt).best_hit.is_null() {
-                (*(*(*o).hsp_filt_opt).best_hit).overhang
-            } else {
-                kBestHit_OverhangMin
-            }
-        }
+        self.x_best_hit().map_or(kBestHit_OverhangMin, |o| o.overhang)
     }
 
     pub fn set_best_hit_overhang(&self, overhang: f64) {
-        unsafe {
-            let o = self.m_HitSaveOpts.get();
-            if (*o).hsp_filt_opt.is_null() {
-                (*o).hsp_filt_opt = blast_hsp_filtering_options_new();
-            }
-            if !(*(*o).hsp_filt_opt).best_hit.is_null() {
-                (*(*(*o).hsp_filt_opt).best_hit).overhang = overhang;
-            } else {
-                let mut best_hit_opts = blast_hsp_best_hit_options_new(overhang, kBestHit_ScoreEdgeDflt);
-                blast_hsp_filtering_options_add_best_hit((*o).hsp_filt_opt, &mut best_hit_opts, eBoth);
-                debug_assert!(best_hit_opts.is_null());
-            }
-        }
+        self.x_set_best_hit(Some(overhang), None);
     }
 
     pub fn set_subject_best_hit(&self) {
+        // Safety: these are structures of the options
         unsafe {
-            let o = self.m_HitSaveOpts.get();
-            if (*o).hsp_filt_opt.is_null() {
-                (*o).hsp_filt_opt = blast_hsp_filtering_options_new();
-            }
-            if (*(*o).hsp_filt_opt).subject_besthit_opts.is_null() {
+            let opt = self.x_make_hsp_filt_opt();
+            if (*opt).subject_besthit_opts.is_null() {
                 let is_protein = (blast_program_is_nucleotide(e_program_to_e_blast_program_type(self.m_Program.get())) == 0) as u8;
                 let mut besthit = blast_hsp_subject_best_hit_options_new(is_protein);
-                blast_hsp_filtering_options_add_subject_best_hit((*o).hsp_filt_opt, &mut besthit);
+                blast_hsp_filtering_options_add_subject_best_hit(opt, &mut besthit);
                 debug_assert!(besthit.is_null());
             }
         }
     }
 
     pub fn get_subject_best_hit(&self) -> bool {
-        unsafe {
-            let o = self.m_HitSaveOpts.get();
-            !(*o).hsp_filt_opt.is_null() && !(*(*o).hsp_filt_opt).subject_besthit_opts.is_null()
-        }
+        self.x_hsp_filt_opt().is_some_and(|o| !o.subject_besthit_opts.is_null())
     }
 
     pub fn get_cutoff_score_coeffs(&self) -> Vec<f64> {
-        let fun = unsafe { (*self.m_HitSaveOpts.get()).cutoff_score_fun };
-        vec![fun[0] as f64 / 100.0, fun[1] as f64 / 100.0]
+        CELL!(&self.m_HitSaveOpts, cutoff_score_fun).get().map(|x| x as f64 / 100.0).to_vec()
     }
 
     pub fn set_cutoff_score_coeffs(&self, c: &[f64]) {
-        unsafe { (*self.m_HitSaveOpts.get()).cutoff_score_fun = [(c[0] * 100.0) as i32, (c[1] * 100.0) as i32] }
+        CELL!(&self.m_HitSaveOpts, cutoff_score_fun).set([(c[0] * 100.0) as i32, (c[1] * 100.0) as i32]);
     }
 
     pub fn get_effective_search_space(&self) -> i64 {
+        self.m_EffLenOpts.view().and_then(|o| o.searchspaces().first().copied()).unwrap_or(0)
+    }
+
+    /// The search spaces, at least `num` of them. New ones are 0.
+    fn x_searchspaces(&self, num: usize) -> &[Cell<i64>] {
+        let (num_searchspaces, searchsp_eff) = (CELL!(&self.m_EffLenOpts, num_searchspaces), CELL!(&self.m_EffLenOpts, searchsp_eff));
+        // Safety: the array was allocated with malloc or is null
         unsafe {
-            let o = self.m_EffLenOpts.get();
-            if (*o).num_searchspaces == 0 {
-                return 0;
+            if num_searchspaces.get() < num as i32 {
+                num_searchspaces.set(num as i32);
+                libc::free(searchsp_eff.replace(calloc(num, size_of::<i64>()).cast()).cast());
             }
-            *(*o).searchsp_eff
+            core::slice::from_raw_parts(searchsp_eff.get().cast(), num_searchspaces.get() as usize)
         }
     }
 
     pub fn set_effective_search_space(&self, eff: i64) {
-        unsafe {
-            let o = self.m_EffLenOpts.get();
-            if (*o).num_searchspaces < 1 {
-                (*o).num_searchspaces = 1;
-                if !(*o).searchsp_eff.is_null() {
-                    sfree!((*o).searchsp_eff);
-                }
-                (*o).searchsp_eff = malloc(size_of::<i64>()).cast();
-            }
-            for i in 0..(*o).num_searchspaces as usize {
-                *(*o).searchsp_eff.add(i) = eff;
-            }
-        }
+        self.x_searchspaces(1).iter().for_each(|x| x.set(eff));
     }
 
     /// `SetEffectiveSearchSpace(const vector<Int8>&)`
     pub fn set_effective_search_space_vector(&self, eff: &[i64]) {
-        unsafe {
-            let o = self.m_EffLenOpts.get();
-            if (*o).num_searchspaces < eff.len() as i32 {
-                (*o).num_searchspaces = eff.len() as i32;
-                if !(*o).searchsp_eff.is_null() {
-                    sfree!((*o).searchsp_eff);
-                }
-                (*o).searchsp_eff = malloc(size_of_val(eff)).cast();
-            }
-            core::ptr::copy_nonoverlapping(eff.as_ptr(), (*o).searchsp_eff, eff.len());
+        if !eff.is_empty() {
+            self.x_searchspaces(eff.len()).iter().zip(eff).for_each(|(x, eff)| x.set(*eff));
         }
     }
 
     pub fn get_phi_pattern(&self) -> Option<&CStr> {
-        s_c_str(unsafe { (*self.m_LutOpts.get()).phi_pattern })
+        s_c_str(&self.m_LutOpts.view()?.get_ref().phi_pattern)
     }
 
     pub fn set_phi_pattern(&self, pattern: Option<&CStr>, is_dna: bool) {
-        unsafe {
-            let o = self.m_LutOpts.get();
-            (*o).lut_type = if is_dna { ePhiNaLookupTable } else { ePhiLookupTable };
-            if let Some(pattern) = pattern {
-                (*o).phi_pattern = strdup(pattern.as_ptr());
-            } else if !(*o).phi_pattern.is_null() {
-                sfree!((*o).phi_pattern);
-            }
-        }
+        CELL!(&self.m_LutOpts, lut_type).set(if is_dna { ePhiNaLookupTable } else { ePhiLookupTable });
+        s_set_c_str(CELL!(&self.m_LutOpts, phi_pattern), pattern);
     }
 
     pub fn get_use_index(&self) -> bool {
@@ -620,117 +587,69 @@ impl CBlastOptionsLocal {
         }
     }
 
+    // The copies: the structures are copied with their pointers, and these are replaced by copies of what they lead to. Safety: the
+    // structures of the options are valid, and functions of the core free the copies.
+
     fn x_copy_c_query_set_up_options(query_opts_src: &CQuerySetUpOptions) -> CQuerySetUpOptions {
         unsafe {
-            let src = query_opts_src.get();
-            let query_set_up_options_new = s_mem_dup(src);
-            if !(*src).filtering_options.is_null() {
-                let filt = (*src).filtering_options;
-                let blast_filter_options_new = s_mem_dup(filt);
-                let new = &mut *blast_filter_options_new;
-                new.dust_options = null_mut();
-                new.seg_options = null_mut();
-                new.repeat_filter_options = null_mut();
-                new.window_masker_options = null_mut();
-                new.read_quality_options = null_mut();
-                if !(*filt).dust_options.is_null() {
-                    new.dust_options = s_mem_dup((*filt).dust_options);
+            let retval = s_mem_dup(query_opts_src.get());
+            let new = &mut *retval;
+            new.filter_string = s_str_dup(new.filter_string);
+            new.filtering_options = s_mem_dup(new.filtering_options);
+            if let Some(new) = new.filtering_options.as_mut() {
+                new.dust_options = s_mem_dup(new.dust_options);
+                new.seg_options = s_mem_dup(new.seg_options);
+                new.repeat_filter_options = s_mem_dup(new.repeat_filter_options);
+                if let Some(o) = new.repeat_filter_options.as_mut() {
+                    o.database = s_str_dup(o.database);
                 }
-                if !(*filt).seg_options.is_null() {
-                    new.seg_options = s_mem_dup((*filt).seg_options);
+                new.window_masker_options = s_mem_dup(new.window_masker_options);
+                if let Some(o) = new.window_masker_options.as_mut() {
+                    o.database = s_str_dup(o.database);
                 }
-                if !(*filt).repeat_filter_options.is_null() {
-                    new.repeat_filter_options = s_mem_dup((*filt).repeat_filter_options);
-                    if !(*(*filt).repeat_filter_options).database.is_null() {
-                        (*new.repeat_filter_options).database = strdup((*(*filt).repeat_filter_options).database);
-                    }
-                }
-                if !(*filt).window_masker_options.is_null() {
-                    new.window_masker_options = s_mem_dup((*filt).window_masker_options);
-                    if !(*(*filt).window_masker_options).database.is_null() {
-                        (*new.window_masker_options).database = strdup((*(*filt).window_masker_options).database);
-                    }
-                }
-                if !(*filt).read_quality_options.is_null() {
-                    new.read_quality_options = s_mem_dup((*filt).read_quality_options);
-                }
-                (*query_set_up_options_new).filtering_options = blast_filter_options_new;
+                new.read_quality_options = s_mem_dup(new.read_quality_options);
             }
-            if !(*src).filter_string.is_null() {
-                (*query_set_up_options_new).filter_string = strdup((*src).filter_string);
-            }
-            CQuerySetUpOptions::new(query_set_up_options_new)
+            CQuerySetUpOptions::new(retval)
         }
     }
 
     fn x_copy_c_lookup_table_options(lut_opts_src: &CLookupTableOptions) -> CLookupTableOptions {
         unsafe {
-            let src = lut_opts_src.get();
-            let lookup_table_options_new = s_mem_dup(src);
-            if !(*src).phi_pattern.is_null() {
-                (*lookup_table_options_new).phi_pattern = strdup((*src).phi_pattern);
-            }
-            CLookupTableOptions::new(lookup_table_options_new)
+            let retval = s_mem_dup(lut_opts_src.get());
+            (*retval).phi_pattern = s_str_dup((*retval).phi_pattern);
+            CLookupTableOptions::new(retval)
         }
-    }
-
-    fn x_copy_c_blast_initial_word_options(init_word_opts_src: &CBlastInitialWordOptions) -> CBlastInitialWordOptions {
-        CBlastInitialWordOptions::new(unsafe { s_mem_dup(init_word_opts_src.get()) })
-    }
-
-    fn x_copy_c_blast_extension_options(extn_opts_src: &CBlastExtensionOptions) -> CBlastExtensionOptions {
-        CBlastExtensionOptions::new(unsafe { s_mem_dup(extn_opts_src.get()) })
     }
 
     /// The original does not copy the subject best hit options, only the pointer to them, so that both
     /// objects free the same memory. Here they are copied as well.
     fn x_copy_c_blast_hit_saving_options(hit_save_opts_src: &CBlastHitSavingOptions) -> CBlastHitSavingOptions {
         unsafe {
-            let src = hit_save_opts_src.get();
-            let blast_hit_saving_options_new = s_mem_dup(src);
-            if !(*src).hsp_filt_opt.is_null() {
-                let blast_hsp_filtering_options_new = s_mem_dup((*src).hsp_filt_opt);
-                let mut blast_hsp_best_hit_options_new = null_mut();
-                let mut blast_hsp_culling_options_new = null_mut();
-                if !(*(*src).hsp_filt_opt).best_hit.is_null() {
-                    blast_hsp_best_hit_options_new = s_mem_dup((*(*src).hsp_filt_opt).best_hit);
-                }
-                if !(*(*src).hsp_filt_opt).culling_opts.is_null() {
-                    blast_hsp_culling_options_new = s_mem_dup((*(*src).hsp_filt_opt).culling_opts);
-                }
-                if !(*(*src).hsp_filt_opt).subject_besthit_opts.is_null() {
-                    (*blast_hsp_filtering_options_new).subject_besthit_opts = s_mem_dup((*(*src).hsp_filt_opt).subject_besthit_opts);
-                }
-                (*blast_hsp_filtering_options_new).best_hit = blast_hsp_best_hit_options_new;
-                (*blast_hsp_filtering_options_new).culling_opts = blast_hsp_culling_options_new;
-                (*blast_hit_saving_options_new).hsp_filt_opt = blast_hsp_filtering_options_new;
+            let retval = s_mem_dup(hit_save_opts_src.get());
+            (*retval).hsp_filt_opt = s_mem_dup((*retval).hsp_filt_opt);
+            if let Some(new) = (*retval).hsp_filt_opt.as_mut() {
+                new.best_hit = s_mem_dup(new.best_hit);
+                new.culling_opts = s_mem_dup(new.culling_opts);
+                new.subject_besthit_opts = s_mem_dup(new.subject_besthit_opts);
             }
-            CBlastHitSavingOptions::new(blast_hit_saving_options_new)
+            CBlastHitSavingOptions::new(retval)
         }
     }
 
-    fn x_copy_cpsi_blast_options(psi_blast_opts_src: &CPSIBlastOptions) -> CPSIBlastOptions {
-        CPSIBlastOptions::new(unsafe { s_mem_dup(psi_blast_opts_src.get()) })
-    }
-
-    fn x_copy_c_blast_database_options(db_opts_src: &CBlastDatabaseOptions) -> CBlastDatabaseOptions {
-        CBlastDatabaseOptions::new(unsafe { s_mem_dup(db_opts_src.get()) })
-    }
-
     fn x_copy_c_blast_scoring_options(scoring_opts_src: &CBlastScoringOptions) -> CBlastScoringOptions {
-        let mut blast_scoring_options_new = null_mut();
-        unsafe { blast_scoring_options_dup(&mut blast_scoring_options_new, scoring_opts_src.get()) };
-        CBlastScoringOptions::new(blast_scoring_options_new)
+        let retval = CBlastScoringOptions::default();
+        unsafe { blast_scoring_options_dup(retval.as_ptr(), scoring_opts_src.get()) };
+        retval
     }
 
     fn x_copy_c_blast_effective_lengths_options(eff_len_opts_src: &CBlastEffectiveLengthsOptions) -> CBlastEffectiveLengthsOptions {
         unsafe {
-            let src = eff_len_opts_src.get();
-            let new = s_mem_dup(src);
-            if (*src).num_searchspaces > 0 && !(*src).searchsp_eff.is_null() {
-                (*new).searchsp_eff = blast_mem_dup((*src).searchsp_eff.cast(), (*src).num_searchspaces as usize * size_of::<i64>()).cast();
+            let retval = s_mem_dup(eff_len_opts_src.get());
+            let src = &*eff_len_opts_src.get();
+            if src.num_searchspaces > 0 && !src.searchsp_eff.is_null() {
+                (*retval).searchsp_eff = blast_mem_dup(src.searchsp_eff.cast(), src.num_searchspaces as usize * size_of::<i64>()).cast();
             }
-            CBlastEffectiveLengthsOptions::new(new)
+            CBlastEffectiveLengthsOptions::new(retval)
         }
     }
 
@@ -739,21 +658,22 @@ impl CBlastOptionsLocal {
     }
 
     pub fn validate(&self) -> Result<bool, CException> {
-        let mut blmsg: *mut Blast_Message = null_mut();
-        unsafe {
-            if blast_validate_options(
+        let blmsg = CBlast_Message::default();
+        // Safety: the structures exist
+        let status = unsafe {
+            blast_validate_options(
                 self.get_program_type(),
                 self.m_ExtnOpts.get(),
                 self.m_ScoringOpts.get(),
                 self.m_LutOpts.get(),
                 self.m_InitWordOpts.get(),
                 self.m_HitSaveOpts.get(),
-                &mut blmsg,
-            ) != 0
-            {
-                s_blast_message_to_exception(&mut blmsg)?;
-                return Ok(false);
-            }
+                blmsg.as_ptr(),
+            )
+        };
+        if status != 0 {
+            s_blast_message_to_exception(&blmsg)?;
+            return Ok(false);
         }
         let program = self.m_Program.get();
         if self.m_UseMBIndex.get() && (program != eMegablast && program != eBlastn && program != eMapper) {
@@ -784,12 +704,12 @@ impl Clone for CBlastOptionsLocal {
         CBlastOptionsLocal {
             m_QueryOpts: Self::x_copy_c_query_set_up_options(&self.m_QueryOpts),
             m_LutOpts: Self::x_copy_c_lookup_table_options(&self.m_LutOpts),
-            m_InitWordOpts: Self::x_copy_c_blast_initial_word_options(&self.m_InitWordOpts),
-            m_ExtnOpts: Self::x_copy_c_blast_extension_options(&self.m_ExtnOpts),
+            m_InitWordOpts: CBlastInitialWordOptions::new(s_plain_dup(&self.m_InitWordOpts.view())),
+            m_ExtnOpts: CBlastExtensionOptions::new(s_plain_dup(&self.m_ExtnOpts.view())),
             m_HitSaveOpts: Self::x_copy_c_blast_hit_saving_options(&self.m_HitSaveOpts),
-            m_PSIBlastOpts: Self::x_copy_cpsi_blast_options(&self.m_PSIBlastOpts),
-            m_DeltaBlastOpts: Self::x_copy_cpsi_blast_options(&self.m_DeltaBlastOpts),
-            m_DbOpts: Self::x_copy_c_blast_database_options(&self.m_DbOpts),
+            m_PSIBlastOpts: CPSIBlastOptions::new(s_plain_dup(&self.m_PSIBlastOpts.view())),
+            m_DeltaBlastOpts: CPSIBlastOptions::new(s_plain_dup(&self.m_DeltaBlastOpts.view())),
+            m_DbOpts: CBlastDatabaseOptions::new(s_plain_dup(&self.m_DbOpts.view())),
             m_ScoringOpts: Self::x_copy_c_blast_scoring_options(&self.m_ScoringOpts),
             m_EffLenOpts: Self::x_copy_c_blast_effective_lengths_options(&self.m_EffLenOpts),
             m_Program: self.m_Program.clone(),
@@ -802,87 +722,75 @@ impl Clone for CBlastOptionsLocal {
     }
 }
 
-/// `(T*)BlastMemDup(p, sizeof(T))`
+/// `(T*)BlastMemDup(p, sizeof(T))`, null for null
 unsafe fn s_mem_dup<T>(p: *const T) -> *mut T {
-    blast_mem_dup(p.cast(), size_of::<T>()).cast()
+    if p.is_null() { null_mut() } else { blast_mem_dup(p.cast(), size_of::<T>()).cast() }
 }
+
+/// The same for structures without pointers
+fn s_plain_dup<T: IPlain>(p: &Option<CCoreRef<T>>) -> *mut T {
+    // Safety: that of the view
+    p.map_or(null_mut(), |p| unsafe { s_mem_dup(&*p) })
+}
+
+/// `strdup()`, null for null
+unsafe fn s_str_dup(p: *const c_char) -> *mut c_char {
+    if p.is_null() { null_mut() } else { strdup(p) }
+}
+
+/// Structures of the core without pointers in them
+trait IPlain {}
+impl IPlain for BlastInitialWordOptions {}
+impl IPlain for BlastExtensionOptions {}
+impl IPlain for PSIBlastOptions {}
+impl IPlain for BlastDatabaseOptions {}
 
 /// Convert the module's error message, if there is one, to a CBlastException. The original's default
 /// message is never used, because it returns before that if there is no message.
-unsafe fn s_blast_message_to_exception(blmsg_ptr: &mut *mut Blast_Message) -> Result<(), CException> {
-    if blmsg_ptr.is_null() {
-        return Ok(());
-    }
-    let blmsg = *blmsg_ptr;
-    let msg = CStr::from_ptr((*blmsg).message).to_bytes().to_vec();
-    *blmsg_ptr = blast_message_free(blmsg);
-    if !msg.is_empty() {
-        NCBI_THROW!(CBlastException, eInvalidOptions, msg);
+fn s_blast_message_to_exception(blmsg: &CBlast_Message) -> Result<(), CException> {
+    if let Some(msg) = blmsg.view().and_then(|m| s_c_str(&m.get_ref().message))
+        && !msg.is_empty()
+    {
+        NCBI_THROW!(CBlastException, eInvalidOptions, msg.to_bytes().to_vec());
     }
     Ok(())
 }
 
-unsafe fn x_safe_strcmp(a: *const c_char, b: *const c_char) -> i32 {
-    if a != b {
-        if !a.is_null() && !b.is_null() {
-            return strcmp(a, b);
-        } else {
-            return 1;
-        }
-    }
-    0
+/// The original also says that strings differ if only one of them is null.
+fn x_query_setup_options_cmp(a: &QuerySetUpOptions, b: &QuerySetUpOptions) -> bool {
+    s_c_str(&a.filter_string) == s_c_str(&b.filter_string) && a.strand_option == b.strand_option && a.genetic_code == b.genetic_code
 }
 
-unsafe fn x_safe_memcmp(a: *const c_void, b: *const c_void, size: usize) -> i32 {
-    if a != b {
-        if !a.is_null() && !b.is_null() {
-            return memcmp(a, b, size);
-        } else {
-            return 1;
-        }
-    }
-    0
+fn x_lookup_table_options_cmp(a: &LookupTableOptions, b: &LookupTableOptions) -> bool {
+    a.threshold == b.threshold
+        && a.lut_type == b.lut_type
+        && a.word_size == b.word_size
+        && a.mb_template_length == b.mb_template_length
+        && a.mb_template_type == b.mb_template_type
+        && s_c_str(&a.phi_pattern) == s_c_str(&b.phi_pattern)
 }
 
-unsafe fn x_query_setup_options_cmp(a: *const QuerySetUpOptions, b: *const QuerySetUpOptions) -> bool {
-    if x_safe_strcmp((*a).filter_string, (*b).filter_string) != 0 {
-        return false;
-    }
-    (*a).strand_option == (*b).strand_option && (*a).genetic_code == (*b).genetic_code
+fn x_blast_database_options_cmp(a: &BlastDatabaseOptions, b: &BlastDatabaseOptions) -> bool {
+    a.genetic_code == b.genetic_code
 }
 
-unsafe fn x_lookup_table_options_cmp(a: *const LookupTableOptions, b: *const LookupTableOptions) -> bool {
-    (*a).threshold == (*b).threshold
-        && (*a).lut_type == (*b).lut_type
-        && (*a).word_size == (*b).word_size
-        && (*a).mb_template_length == (*b).mb_template_length
-        && (*a).mb_template_type == (*b).mb_template_type
-        && x_safe_strcmp((*a).phi_pattern, (*b).phi_pattern) == 0
-}
-
-unsafe fn x_blast_database_options_cmp(a: *const BlastDatabaseOptions, b: *const BlastDatabaseOptions) -> bool {
-    (*a).genetic_code == (*b).genetic_code
-}
-
-unsafe fn x_blast_scoring_options_cmp(a: *const BlastScoringOptions, b: *const BlastScoringOptions) -> bool {
-    x_safe_strcmp((*a).matrix, (*b).matrix) == 0
-        && x_safe_strcmp((*a).matrix_path, (*b).matrix_path) == 0
-        && (*a).reward == (*b).reward
-        && (*a).penalty == (*b).penalty
-        && (*a).gapped_calculation == (*b).gapped_calculation
-        && (*a).complexity_adjusted_scoring == (*b).complexity_adjusted_scoring
-        && (*a).gap_open == (*b).gap_open
-        && (*a).gap_extend == (*b).gap_extend
-        && (*a).is_ooframe == (*b).is_ooframe
-        && (*a).shift_pen == (*b).shift_pen
+fn x_blast_scoring_options_cmp(a: &BlastScoringOptions, b: &BlastScoringOptions) -> bool {
+    s_c_str(&a.matrix) == s_c_str(&b.matrix)
+        && s_c_str(&a.matrix_path) == s_c_str(&b.matrix_path)
+        && a.reward == b.reward
+        && a.penalty == b.penalty
+        && a.gapped_calculation == b.gapped_calculation
+        && a.complexity_adjusted_scoring == b.complexity_adjusted_scoring
+        && a.gap_open == b.gap_open
+        && a.gap_extend == b.gap_extend
+        && a.is_ooframe == b.is_ooframe
+        && a.shift_pen == b.shift_pen
 }
 
 /// Like the original, it compares as many bytes of the search spaces as there are search spaces.
-unsafe fn x_blast_effective_lengths_options_cmp(a: *const BlastEffectiveLengthsOptions, b: *const BlastEffectiveLengthsOptions) -> bool {
-    (*a).db_length == (*b).db_length
-        && (*a).dbseq_num == (*b).dbseq_num
-        && (*a).num_searchspaces == (*b).num_searchspaces
-        && x_safe_memcmp((*a).searchsp_eff.cast(), (*b).searchsp_eff.cast(), (*a).num_searchspaces.min((*b).num_searchspaces) as usize) == 0
+fn x_blast_effective_lengths_options_cmp(a: CCoreRef<BlastEffectiveLengthsOptions>, b: CCoreRef<BlastEffectiveLengthsOptions>) -> bool {
+    let bytes = |o: CCoreRef<BlastEffectiveLengthsOptions>| -> Vec<u8> { o.searchspaces().iter().flat_map(|x| x.to_ne_bytes()).take(o.num_searchspaces.max(0) as usize).collect() };
+    a.db_length == b.db_length && a.dbseq_num == b.dbseq_num && a.num_searchspaces == b.num_searchspaces && bytes(a) == bytes(b)
 }
 
 impl PartialEq for CBlastOptionsLocal {
@@ -893,20 +801,37 @@ impl PartialEq for CBlastOptionsLocal {
         if self.m_Program != rhs.m_Program {
             return false;
         }
-        unsafe fn s_same_bytes<T>(a: *const T, b: *const T) -> bool {
-            x_safe_memcmp(a.cast(), b.cast(), size_of::<T>()) == 0
+        /// Like the original, it also compares pointers.
+        fn s_same_bytes<T>(a: CCoreRef<T>, b: CCoreRef<T>) -> bool {
+            // Safety: both have this size
+            unsafe { memcmp((&raw const *a).cast(), (&raw const *b).cast(), size_of::<T>()) == 0 }
         }
-        unsafe {
-            x_query_setup_options_cmp(self.m_QueryOpts.get(), rhs.m_QueryOpts.get())
-                && x_lookup_table_options_cmp(self.m_LutOpts.get(), rhs.m_LutOpts.get())
-                && s_same_bytes(self.m_InitWordOpts.get(), rhs.m_InitWordOpts.get())
-                && s_same_bytes(self.m_ExtnOpts.get(), rhs.m_ExtnOpts.get())
-                && s_same_bytes(self.m_HitSaveOpts.get(), rhs.m_HitSaveOpts.get())
-                && s_same_bytes(self.m_PSIBlastOpts.get(), rhs.m_PSIBlastOpts.get())
-                && s_same_bytes(self.m_DeltaBlastOpts.get(), rhs.m_DeltaBlastOpts.get())
-                && x_blast_database_options_cmp(self.m_DbOpts.get(), rhs.m_DbOpts.get())
-                && x_blast_scoring_options_cmp(self.m_ScoringOpts.get(), rhs.m_ScoringOpts.get())
-                && x_blast_effective_lengths_options_cmp(self.m_EffLenOpts.get(), rhs.m_EffLenOpts.get())
+        macro_rules! SAME {
+            ($cmp:ident, $o:ident) => {
+                match (self.$o.view(), rhs.$o.view()) {
+                    (Some(a), Some(b)) => $cmp(a.get_ref(), b.get_ref()),
+                    (a, b) => a.is_none() && b.is_none(),
+                }
+            };
+            ($o:ident) => {
+                match (self.$o.view(), rhs.$o.view()) {
+                    (Some(a), Some(b)) => s_same_bytes(a, b),
+                    (a, b) => a.is_none() && b.is_none(),
+                }
+            };
         }
+        SAME!(x_query_setup_options_cmp, m_QueryOpts)
+            && SAME!(x_lookup_table_options_cmp, m_LutOpts)
+            && SAME!(m_InitWordOpts)
+            && SAME!(m_ExtnOpts)
+            && SAME!(m_HitSaveOpts)
+            && SAME!(m_PSIBlastOpts)
+            && SAME!(m_DeltaBlastOpts)
+            && SAME!(x_blast_database_options_cmp, m_DbOpts)
+            && SAME!(x_blast_scoring_options_cmp, m_ScoringOpts)
+            && match (self.m_EffLenOpts.view(), rhs.m_EffLenOpts.view()) {
+                (Some(a), Some(b)) => x_blast_effective_lengths_options_cmp(a, b),
+                (a, b) => a.is_none() && b.is_none(),
+            }
     }
 }

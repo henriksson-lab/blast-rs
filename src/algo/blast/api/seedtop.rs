@@ -6,6 +6,7 @@ use super::blast_options_handle::CBlastOptionsFactory;
 use super::blast_seqinfosrc::get_sequence_length_and_id;
 use super::blast_setup::blast_find_matrix_path;
 use super::blast_types::eBlastp;
+use super::core_ref::CCoreRef;
 use super::local_db_adapter::CLocalDbAdapter;
 use super::objmgr_query_data::CObjMgr_QueryFactory;
 use super::seqsrc_multiseq::s_strdup;
@@ -113,10 +114,8 @@ impl CSeedTop {
     pub fn new(pattern: &string) -> Result<Self, CException> {
         let mut r = CSeedTop { m_Pattern: pattern.clone(), m_Lookup: CLookupTableWrap::default(), m_ScoreBlk: CBlastScoreBlk::default(), m_Units: vec![] };
         r.x_parse_pattern()?;
-        unsafe {
-            r.x_make_score_blk();
-            r.x_make_lookup_table();
-        }
+        r.x_make_score_blk();
+        r.x_make_lookup_table();
         Ok(r)
     }
 
@@ -140,19 +139,25 @@ impl CSeedTop {
         Ok(())
     }
 
-    unsafe fn x_make_lookup_table(&self) {
+    fn x_make_lookup_table(&self) {
         let lookup_options = CLookupTableOptions::default();
-        lookup_table_options_new(m_Program, lookup_options.as_ptr());
-        (*lookup_options.get()).phi_pattern = s_strdup(&self.m_Pattern);
-        lookup_table_wrap_init(null_mut(), lookup_options.get(), null(), null_mut(), self.m_ScoreBlk.get(), self.m_Lookup.as_ptr(), null(), null_mut(), null_mut());
+        // Safety: the table of PHI-BLAST needs the pattern and the scores only
+        unsafe {
+            lookup_table_options_new(m_Program, lookup_options.as_ptr());
+            (*lookup_options.get()).phi_pattern = s_strdup(&self.m_Pattern);
+            lookup_table_wrap_init(null_mut(), lookup_options.get(), null(), null_mut(), self.m_ScoreBlk.get(), self.m_Lookup.as_ptr(), null(), null_mut(), null_mut());
+        }
     }
 
-    unsafe fn x_make_score_blk(&self) {
+    fn x_make_score_blk(&self) {
         let score_options = CBlastScoringOptions::default();
-        blast_scoring_options_new(m_Program, score_options.as_ptr());
         let msg = CBlast_Message::default();
-        let query_info = CBlastQueryInfo::new(blast_query_info_new(m_Program, 1));
-        blast_setup_score_blk_init(null_mut(), query_info.get(), score_options.get(), m_Program, self.m_ScoreBlk.as_ptr(), 1.0, msg.as_ptr(), Some(blast_find_matrix_path));
+        // Safety: there is no query, for which PHI-BLAST doesn't look here
+        unsafe {
+            blast_scoring_options_new(m_Program, score_options.as_ptr());
+            let query_info = CBlastQueryInfo::new(blast_query_info_new(m_Program, 1));
+            blast_setup_score_blk_init(null_mut(), query_info.get(), score_options.get(), m_Program, self.m_ScoreBlk.as_ptr(), 1.0, msg.as_ptr(), Some(blast_find_matrix_path));
+        }
     }
 
     /// `Run(CRef<CLocalDbAdapter>)`: search in a database or in sequences
@@ -179,7 +184,7 @@ impl CSeedTop {
                 if blast_seq_src_get_sequence(seq_src, &mut seq_arg) < 0 {
                     continue;
                 }
-                let r = self.x_scan(&seq_arg, &*seq_info_src, &mut offset_pairs, &mut retv);
+                let r = deref(CCoreRef::new(seq_arg.seq)).and_then(|seq| self.x_scan(seq, seq_arg.oid, &*seq_info_src, &mut offset_pairs, &mut retv));
                 blast_seq_src_release_sequence(seq_src, &mut seq_arg);
                 if r.is_err() {
                     blast_sequence_blk_free(seq_arg.seq);
@@ -192,11 +197,12 @@ impl CSeedTop {
     }
 
     /// The part of `Run` for one sequence
-    unsafe fn x_scan(&self, seq_arg: &BlastSeqSrcGetSeqArg, seq_info_src: &dyn super::blast_seqinfosrc::IBlastSeqInfoSrc, offset_pairs: &mut [BlastOffsetPair], retv: &mut TSeedTopResults) -> Result<(), CException> {
+    fn x_scan(&self, seq: CCoreRef<BLAST_SequenceBlk>, oid: i32, seq_info_src: &dyn super::blast_seqinfosrc::IBlastSeqInfoSrc, offset_pairs: &mut [BlastOffsetPair], retv: &mut TSeedTopResults) -> Result<(), CException> {
         let mut start_offset = 0;
-        let (sid, _slen) = get_sequence_length_and_id(seq_info_src, seq_arg.oid)?;
-        while start_offset < (*seq_arg.seq).length {
-            let hit_count = phi_blast_scan_subject(self.m_Lookup.get(), null(), seq_arg.seq, &mut start_offset, offset_pairs.as_mut_ptr(), 0);
+        let (sid, _slen) = get_sequence_length_and_id(seq_info_src, oid)?;
+        while start_offset < seq.length {
+            // Safety: there are as many offset pairs as the table says
+            let hit_count = unsafe { phi_blast_scan_subject(self.m_Lookup.get(), null(), seq.as_ptr(), &mut start_offset, offset_pairs.as_mut_ptr(), 0) };
             if hit_count == 0 {
                 break;
             }
@@ -205,9 +211,11 @@ impl CSeedTop {
             while index < hit_count {
                 let mut pos_list = vec![];
                 let mut pos = vec![0; self.m_Units.len()];
-                let start = offset_pairs[index as usize].phi_offsets.s_start;
-                let end = offset_pairs[index as usize].phi_offsets.s_end + 1;
-                self.x_get_pattern_ranges(&mut pos, 0, (*seq_arg.seq).sequence.add(start as usize), end.wrapping_sub(start), &mut pos_list);
+                // Safety: the function for PHI-BLAST writes this member
+                let hit = unsafe { offset_pairs[index as usize].phi_offsets };
+                let start = hit.s_start;
+                let end = hit.s_end + 1;
+                self.x_get_pattern_ranges(&mut pos, 0, &seq.residues()[start as usize..], end.wrapping_sub(start), &mut pos_list);
 
                 for it_pos in &pos_list {
                     let mut ranges: Vec<(i32, i32)> = vec![];
@@ -246,10 +254,10 @@ impl CSeedTop {
         self.run(&db)
     }
 
-    /// Finds all ways to divide `len` letters among the units from `off` on.
-    unsafe fn x_get_pattern_ranges(&self, pos: &mut Vec<i32>, off: u32, seq: *const u8, len: u32, ranges: &mut Vec<Vec<i32>>) {
+    /// Finds all ways to divide `len` letters among the units from `off` on. `seq` goes on to the end of the sequence.
+    fn x_get_pattern_ranges(&self, pos: &mut Vec<i32>, off: u32, seq: &[u8], len: u32, ranges: &mut Vec<Vec<i32>>) {
         let unit = &self.m_Units[off as usize];
-        let test = |rep: u32| unit.test(NCBISTDAA_TO_AMINOACID[*seq.add(rep as usize) as usize] as u8);
+        let test = |rep: u32| seq.get(rep as usize).is_some_and(|&residue| unit.test(NCBISTDAA_TO_AMINOACID[residue as usize] as u8));
 
         // sanity check
         if (len.wrapping_add(off) as usize).wrapping_add(unit.at_least) < self.m_Units.len() + 1 {
@@ -268,7 +276,7 @@ impl CSeedTop {
         // recursive call
         while (off as usize) < self.m_Units.len() - 1 {
             pos[off as usize] = rep as i32;
-            self.x_get_pattern_ranges(pos, off + 1, seq.add(rep as usize), len.wrapping_sub(rep), ranges);
+            self.x_get_pattern_ranges(pos, off + 1, &seq[rep as usize..], len.wrapping_sub(rep), ranges);
             rep += 1;
             if rep as usize >= unit.at_most {
                 return;

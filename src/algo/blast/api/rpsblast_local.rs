@@ -112,7 +112,7 @@ fn s_combine_search_sets(t: &[CSearchResultSet]) -> Result<CSearchResultSet, CEx
 
         let first = &thread_results[0];
         let query_mask: TMaskedQueryRegions = first.get_masked_query_regions().clone();
-        let aggregate_search_results = unsafe { CSearchResults::new(first.get_seq_id().cloned(), Some(Arc::new(align_set)), aggregate_messages, first.get_ancillary_data().cloned(), Some(&query_mask), core::ptr::null()) };
+        let aggregate_search_results = CSearchResults::new(first.get_seq_id().cloned(), Some(Arc::new(align_set)), aggregate_messages, first.get_ancillary_data().cloned(), Some(&query_mask), None);
         aggregate_search_results.set_rid(&first.get_rid());
         aggregate_search_result_set.push_back(Rc::new(aggregate_search_results));
     }
