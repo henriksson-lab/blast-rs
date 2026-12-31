@@ -323,15 +323,16 @@ fn command(out: &mut Vec<u8>, h: &mut Option<CBlastOptionsHandle>, cmd: u8, a: &
             dump(out, o);
         }
         b'V' => {
-            // Refused here only: the original's searches crash with these.
-            const REFUSED: [&[u8]; 4] = [
+            // Refused here only: the original's searches crash with these. The messages start with this.
+            const REFUSED: [&[u8]; 5] = [
                 b"Smith-Waterman alignments are not supported with an ungapped search",
                 b"Ungapped searches are not supported with a database of profiles",
                 b"Ungapped searches are not supported with a PSSM",
                 b"Smith-Waterman alignments are not supported with a PSSM and translated subjects",
+                b"The number of hits to save must not be larger than ",
             ];
             let valid = match h.validate() {
-                Err(e) if REFUSED.iter().any(|r| r == e.get_msg()) => true,
+                Err(e) if REFUSED.iter().any(|r| e.get_msg().starts_with(r)) => true,
                 r => r?,
             };
             out.extend(format!("{}\n", valid as i32).bytes())

@@ -184,6 +184,9 @@ Small made-up data sets. The same searches without the option named here run cle
 - `rpsblast -sum_stats true`: segfault for one query that matches a profile more than once. Our build of
   the C stops in `s_BlastEvenGapLinkHSPs`, which takes the statistics of the query by the number of the profile. The port takes the
   first valid ones, as `Blast_HSPListGetEvalues` does. Not seen with rpstblastn.
+- `-max_target_seqs` from 1073741799 with `blastp`, or from 1073741824 with `blastn` and with `blastp -comp_based_stats 0`: segfault.
+  `getPrelimHitlistSize` doubles the number, which overflows. Some numbers don't crash and lose hits, such as 2147483647 with
+  `blastp`. The port gives an error for all of them; ungapped searches, which don't double it, take any number.
 - `rpstblastn -ungapped`: segfault in `s_RPSComputeTraceback`, for the same reason as with a PSSM. The port gives an error.
 
 - `blastp -db_hard_mask`: loops for ever or aborts when a database sequence has one mask, which reaches its end.

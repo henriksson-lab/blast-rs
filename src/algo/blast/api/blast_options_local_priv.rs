@@ -9,7 +9,7 @@ use super::blast_exception::CBlastException;
 use super::blast_types::*;
 use super::core_ref::CCoreRef;
 use ncbi_toolkit::NCBI_THROW;
-use crate::algo::blast::composition_adjustment::composition_constants::ECompoAdjustModes;
+use crate::algo::blast::composition_adjustment::composition_constants::{ECompoAdjustModes, eNoCompositionBasedStats};
 use crate::algo::blast::core::blast_def::{eBoth, sfree};
 use crate::algo::blast::core::blast_filter::{blast_filtering_options_from_string, blast_filtering_options_to_string};
 use crate::algo::blast::core::blast_options::*;
@@ -693,6 +693,17 @@ impl CBlastOptionsLocal {
         }
         if smith_waterman && program == eBlastTypePsiTblastn {
             NCBI_THROW!(CBlastException, eInvalidOptions, "Smith-Waterman alignments are not supported with a PSSM and translated subjects");
+        }
+        // Nor this: get_prelim_hitlist_size() doubles the number of hits, and an overflow there ends in a crash or in lost hits.
+        let largest_hitlist_size = if self.get_composition_based_stats() != eNoCompositionBasedStats {
+            (i32::MAX - 50) / 2
+        } else if !ungapped {
+            i32::MAX / 2
+        } else {
+            i32::MAX
+        };
+        if self.get_hitlist_size() > largest_hitlist_size {
+            NCBI_THROW!(CBlastException, eInvalidOptions, format!("The number of hits to save must not be larger than {largest_hitlist_size}"));
         }
         Ok(true)
     }
