@@ -98,3 +98,37 @@ INIT_NUM_ELEMENTS | gone | a Vec has its own way to grow
 INIT_NUM_GEN_CODES | gone | a Vec has its own way to grow
 kResizeFactor | gone | a Vec has its own way to grow
 kOutOfMemory | gone | memory that runs out ends the program
+_PSIPackedMsaFree | gone | _PSIPackedMsa owns its memory
+_PSIMsaFree | gone | _PSIMsa owns its memory
+_PSIInternalPssmDataFree | gone | _PSIInternalPssmData owns its memory
+_PSIAlignedBlockFree | gone | _PSIAlignedBlock owns its memory
+_PSISequenceWeightsFree | gone | _PSISequenceWeights owns its memory
+_PSIMatrixFrequencyRatiosFree | gone | SFreqRatios owns its memory
+s_PSIComputeFrequenciesFromCDsCleanup | gone | a Vec
+PSIMsaFree | gone | PSIMsa owns its memory
+PSIMatrixFree | gone | PSIMatrix owns its memory
+PSIDiagnosticsRequestNew | gone | the default
+PSIDiagnosticsRequestFree | gone | PSIDiagnosticsRequest has no other memory
+PSIDiagnosticsResponseFree | gone | PSIDiagnosticsResponse owns its memory
+s_PSICreatePssmCleanUp | gone | the structures own their memory
+s_PSICreatePssmFromFrequencyRatiosCleanUp | gone | the structures own their memory
+Kappa_posSearchItemsFree | gone | Kappa_posSearchItems owns its memory
+Kappa_compactSearchItemsFree | gone | Kappa_compactSearchItems owns its memory
+PSICreatePssm | -pssm | it returns the matrix
+PSICreatePssmWithDiagnostics | -pssm | it returns the matrix
+PSICreatePssmWithDiagnostics | -diagnostics | it returns the diagnostics
+PSICreatePssmFromCDD | -pssm | it returns the matrix
+PSICreatePssmFromCDD | -diagnostics | it returns the diagnostics
+PSICreatePssmFromFrequencyRatios | -pssm | it returns the matrix
+eCounting | gone | a constant: _EPSIPurgeFsmState is an enum
+eResting | gone | a constant: _EPSIPurgeFsmState is an enum
+Kappa_compactSearchItemsNew | -queryLength | the slice has the length
+s_ScalePosMatrix | -queryLength | the slice has the length
+s_GetPosBasedStartFreqRatios | -numPositions | the slice has the length
+PSICreatePssmFromFrequencyRatios | -query_length | the slice has the length
+_PSICreateAndScalePssmFromFrequencyRatios | -query_length | the slice has the length
+_PSICalculateInformationContentFromScoreMatrix | -query_length | the slice has the length
+_PSICalculateInformationContentFromScoreMatrix | -alphabet_sz | the slices have the length
+_PSISequenceLengthWithoutX | -length | the slice has the length
+_PSIComputeScoreProbabilities | -query_length | the slice has the length
+_PSIUpdateLambdaK | -query_length | the slice has the length

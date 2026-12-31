@@ -63,3 +63,20 @@ DynamicSGenCodeNodeArray_Append | calls | one search finds the element and the p
 BlastHSPStreamMerge | calls | the arrays are slices of the block
 keep | place | makes a genetic code static
 s_append | place | what the three functions that add to a chunk have in common
+Kappa_posSearchItemsNew | calls | the matrix is a Vec
+PSIDiagnosticsResponseNew | calls | the matrices are Vecs
+PSIMatrixNew | calls | the matrix is a Vec
+PSIMsaNew | calls | the matrix is a Vec
+_PSICalculateNormalizedSequenceWeights | numbers | the counts have an element for each value of the 7 bits of a letter
+_PSIInternalPssmDataNew | calls | the matrices are Vecs
+_PSIMatrixFrequencyRatiosNew | calls | the matrix is a Box
+_PSIMsaNew | calls | the matrices are Vecs
+_PSIPackedMsaNew | calls | the matrix is a Vec
+_PSISaveCDDiagnostics | calls | a Vec owns the memory
+_PSISaveDiagnostics | calls | a Vec owns the memory
+_PSISequenceWeightsNew | calls | the matrices are Vecs
+impalaScaleMatrix | calls | the scores are a Box and a local variable
+s_GetPosBasedStartFreqRatios | calls | the probabilities are an array
+s_ScalePosMatrix | calls | the frequency ratios don't change, so they aren't copied back
+nlm_rows | place | the rows of a matrix of the core as slices
+s_check | place | the status of a stage of the PSSM engine as a Result

@@ -2,10 +2,6 @@
 #include "src/algo/blast/core/blast_kappa.c"
 #include "oracle.h"
 
-BITFN(blast_kappa_0, __typeof__((*(_PSIPackedMsaCell*)0)), letter)
-BITFN(blast_kappa_1, __typeof__((*(_PSIPackedMsaCell*)0)), is_aligned)
-BITFN(blast_kappa_2, __typeof__((*(_PSIMsaCell*)0)), letter)
-BITFN(blast_kappa_3, __typeof__((*(_PSIMsaCell*)0)), is_aligned)
 
 void oracle_report_blast_kappa(oracle_sink sink, void* ctx)
 {
@@ -15,29 +11,6 @@ void oracle_report_blast_kappa(oracle_sink sink, void* ctx)
     R("PSIMsaDimensions", sizeof((*(PSIMsaDimensions*)0)), 0, _Alignof(__typeof__((*(PSIMsaDimensions*)0))));
     F("PSIMsaDimensions", "query_length", (*(PSIMsaDimensions*)0), query_length);
     F("PSIMsaDimensions", "num_seqs", (*(PSIMsaDimensions*)0), num_seqs);
-    R("PSIMsa", sizeof((*(PSIMsa*)0)), 0, _Alignof(__typeof__((*(PSIMsa*)0))));
-    F("PSIMsa", "dimensions", (*(PSIMsa*)0), dimensions);
-    F("PSIMsa", "data", (*(PSIMsa*)0), data);
-    R("PSICdMsaCellData", sizeof((*(PSICdMsaCellData*)0)), 0, _Alignof(__typeof__((*(PSICdMsaCellData*)0))));
-    F("PSICdMsaCellData", "wfreqs", (*(PSICdMsaCellData*)0), wfreqs);
-    F("PSICdMsaCellData", "iobsr", (*(PSICdMsaCellData*)0), iobsr);
-    R("PSICdMsaCell", sizeof((*(PSICdMsaCell*)0)), 0, _Alignof(__typeof__((*(PSICdMsaCell*)0))));
-    F("PSICdMsaCell", "is_aligned", (*(PSICdMsaCell*)0), is_aligned);
-    F("PSICdMsaCell", "data", (*(PSICdMsaCell*)0), data);
-    R("PSICdMsa", sizeof((*(PSICdMsa*)0)), 0, _Alignof(__typeof__((*(PSICdMsa*)0))));
-    F("PSICdMsa", "query", (*(PSICdMsa*)0), query);
-    F("PSICdMsa", "dimensions", (*(PSICdMsa*)0), dimensions);
-    F("PSICdMsa", "msa", (*(PSICdMsa*)0), msa);
-    R("PSIMatrix", sizeof((*(PSIMatrix*)0)), 0, _Alignof(__typeof__((*(PSIMatrix*)0))));
-    F("PSIMatrix", "ncols", (*(PSIMatrix*)0), ncols);
-    F("PSIMatrix", "nrows", (*(PSIMatrix*)0), nrows);
-    F("PSIMatrix", "pssm", (*(PSIMatrix*)0), pssm);
-    F("PSIMatrix", "lambda", (*(PSIMatrix*)0), lambda);
-    F("PSIMatrix", "kappa", (*(PSIMatrix*)0), kappa);
-    F("PSIMatrix", "h", (*(PSIMatrix*)0), h);
-    F("PSIMatrix", "ung_lambda", (*(PSIMatrix*)0), ung_lambda);
-    F("PSIMatrix", "ung_kappa", (*(PSIMatrix*)0), ung_kappa);
-    F("PSIMatrix", "ung_h", (*(PSIMatrix*)0), ung_h);
     R("PSIDiagnosticsRequest", sizeof((*(PSIDiagnosticsRequest*)0)), 0, _Alignof(__typeof__((*(PSIDiagnosticsRequest*)0))));
     F("PSIDiagnosticsRequest", "information_content", (*(PSIDiagnosticsRequest*)0), information_content);
     F("PSIDiagnosticsRequest", "residue_frequencies", (*(PSIDiagnosticsRequest*)0), residue_frequencies);
@@ -48,79 +21,6 @@ void oracle_report_blast_kappa(oracle_sink sink, void* ctx)
     F("PSIDiagnosticsRequest", "interval_sizes", (*(PSIDiagnosticsRequest*)0), interval_sizes);
     F("PSIDiagnosticsRequest", "num_matching_seqs", (*(PSIDiagnosticsRequest*)0), num_matching_seqs);
     F("PSIDiagnosticsRequest", "independent_observations", (*(PSIDiagnosticsRequest*)0), independent_observations);
-    R("PSIDiagnosticsResponse", sizeof((*(PSIDiagnosticsResponse*)0)), 0, _Alignof(__typeof__((*(PSIDiagnosticsResponse*)0))));
-    F("PSIDiagnosticsResponse", "information_content", (*(PSIDiagnosticsResponse*)0), information_content);
-    F("PSIDiagnosticsResponse", "residue_freqs", (*(PSIDiagnosticsResponse*)0), residue_freqs);
-    F("PSIDiagnosticsResponse", "weighted_residue_freqs", (*(PSIDiagnosticsResponse*)0), weighted_residue_freqs);
-    F("PSIDiagnosticsResponse", "frequency_ratios", (*(PSIDiagnosticsResponse*)0), frequency_ratios);
-    F("PSIDiagnosticsResponse", "gapless_column_weights", (*(PSIDiagnosticsResponse*)0), gapless_column_weights);
-    F("PSIDiagnosticsResponse", "sigma", (*(PSIDiagnosticsResponse*)0), sigma);
-    F("PSIDiagnosticsResponse", "interval_sizes", (*(PSIDiagnosticsResponse*)0), interval_sizes);
-    F("PSIDiagnosticsResponse", "num_matching_seqs", (*(PSIDiagnosticsResponse*)0), num_matching_seqs);
-    F("PSIDiagnosticsResponse", "query_length", (*(PSIDiagnosticsResponse*)0), query_length);
-    F("PSIDiagnosticsResponse", "alphabet_size", (*(PSIDiagnosticsResponse*)0), alphabet_size);
-    F("PSIDiagnosticsResponse", "independent_observations", (*(PSIDiagnosticsResponse*)0), independent_observations);
-    R("SFreqRatios", sizeof((*(SFreqRatios*)0)), 0, _Alignof(__typeof__((*(SFreqRatios*)0))));
-    F("SFreqRatios", "data", (*(SFreqRatios*)0), data);
-    F("SFreqRatios", "bit_scale_factor", (*(SFreqRatios*)0), bit_scale_factor);
-    R("_PSIPackedMsaCell", sizeof((*(_PSIPackedMsaCell*)0)), 0, _Alignof(__typeof__((*(_PSIPackedMsaCell*)0))));
-    B("_PSIPackedMsaCell", "letter", blast_kappa_0);
-    B("_PSIPackedMsaCell", "is_aligned", blast_kappa_1);
-    R("_PSIPackedMsa", sizeof((*(_PSIPackedMsa*)0)), 0, _Alignof(__typeof__((*(_PSIPackedMsa*)0))));
-    F("_PSIPackedMsa", "dimensions", (*(_PSIPackedMsa*)0), dimensions);
-    F("_PSIPackedMsa", "data", (*(_PSIPackedMsa*)0), data);
-    F("_PSIPackedMsa", "use_sequence", (*(_PSIPackedMsa*)0), use_sequence);
-    R("_PSIMsaCell", sizeof((*(_PSIMsaCell*)0)), 0, _Alignof(__typeof__((*(_PSIMsaCell*)0))));
-    B("_PSIMsaCell", "letter", blast_kappa_2);
-    B("_PSIMsaCell", "is_aligned", blast_kappa_3);
-    F("_PSIMsaCell", "extents", (*(_PSIMsaCell*)0), extents);
-    R("_PSIMsa", sizeof((*(_PSIMsa*)0)), 0, _Alignof(__typeof__((*(_PSIMsa*)0))));
-    F("_PSIMsa", "dimensions", (*(_PSIMsa*)0), dimensions);
-    F("_PSIMsa", "cell", (*(_PSIMsa*)0), cell);
-    F("_PSIMsa", "query", (*(_PSIMsa*)0), query);
-    F("_PSIMsa", "residue_counts", (*(_PSIMsa*)0), residue_counts);
-    F("_PSIMsa", "alphabet_size", (*(_PSIMsa*)0), alphabet_size);
-    F("_PSIMsa", "num_matching_seqs", (*(_PSIMsa*)0), num_matching_seqs);
-    R("_PSIInternalPssmData", sizeof((*(_PSIInternalPssmData*)0)), 0, _Alignof(__typeof__((*(_PSIInternalPssmData*)0))));
-    F("_PSIInternalPssmData", "ncols", (*(_PSIInternalPssmData*)0), ncols);
-    F("_PSIInternalPssmData", "nrows", (*(_PSIInternalPssmData*)0), nrows);
-    F("_PSIInternalPssmData", "pssm", (*(_PSIInternalPssmData*)0), pssm);
-    F("_PSIInternalPssmData", "scaled_pssm", (*(_PSIInternalPssmData*)0), scaled_pssm);
-    F("_PSIInternalPssmData", "freq_ratios", (*(_PSIInternalPssmData*)0), freq_ratios);
-    F("_PSIInternalPssmData", "pseudocounts", (*(_PSIInternalPssmData*)0), pseudocounts);
-    R("_PSIAlignedBlock", sizeof((*(_PSIAlignedBlock*)0)), 0, _Alignof(__typeof__((*(_PSIAlignedBlock*)0))));
-    F("_PSIAlignedBlock", "pos_extnt", (*(_PSIAlignedBlock*)0), pos_extnt);
-    F("_PSIAlignedBlock", "size", (*(_PSIAlignedBlock*)0), size);
-    R("_PSISequenceWeights", sizeof((*(_PSISequenceWeights*)0)), 0, _Alignof(__typeof__((*(_PSISequenceWeights*)0))));
-    F("_PSISequenceWeights", "match_weights", (*(_PSISequenceWeights*)0), match_weights);
-    F("_PSISequenceWeights", "match_weights_size", (*(_PSISequenceWeights*)0), match_weights_size);
-    F("_PSISequenceWeights", "norm_seq_weights", (*(_PSISequenceWeights*)0), norm_seq_weights);
-    F("_PSISequenceWeights", "row_sigma", (*(_PSISequenceWeights*)0), row_sigma);
-    F("_PSISequenceWeights", "sigma", (*(_PSISequenceWeights*)0), sigma);
-    F("_PSISequenceWeights", "std_prob", (*(_PSISequenceWeights*)0), std_prob);
-    F("_PSISequenceWeights", "gapless_column_weights", (*(_PSISequenceWeights*)0), gapless_column_weights);
-    F("_PSISequenceWeights", "posDistinctDistrib", (*(_PSISequenceWeights*)0), posDistinctDistrib);
-    F("_PSISequenceWeights", "posDistinctDistrib_size", (*(_PSISequenceWeights*)0), posDistinctDistrib_size);
-    F("_PSISequenceWeights", "posNumParticipating", (*(_PSISequenceWeights*)0), posNumParticipating);
-    F("_PSISequenceWeights", "independent_observations", (*(_PSISequenceWeights*)0), independent_observations);
-    R("Kappa_posSearchItems", sizeof((*(Kappa_posSearchItems*)0)), 0, _Alignof(__typeof__((*(Kappa_posSearchItems*)0))));
-    F("Kappa_posSearchItems", "posMatrix", (*(Kappa_posSearchItems*)0), posMatrix);
-    F("Kappa_posSearchItems", "posPrivateMatrix", (*(Kappa_posSearchItems*)0), posPrivateMatrix);
-    F("Kappa_posSearchItems", "posFreqs", (*(Kappa_posSearchItems*)0), posFreqs);
-    F("Kappa_posSearchItems", "stdFreqRatios", (*(Kappa_posSearchItems*)0), stdFreqRatios);
-    F("Kappa_posSearchItems", "queryLength", (*(Kappa_posSearchItems*)0), queryLength);
-    R("Kappa_compactSearchItems", sizeof((*(Kappa_compactSearchItems*)0)), 0, _Alignof(__typeof__((*(Kappa_compactSearchItems*)0))));
-    F("Kappa_compactSearchItems", "query", (*(Kappa_compactSearchItems*)0), query);
-    F("Kappa_compactSearchItems", "qlength", (*(Kappa_compactSearchItems*)0), qlength);
-    F("Kappa_compactSearchItems", "alphabetSize", (*(Kappa_compactSearchItems*)0), alphabetSize);
-    F("Kappa_compactSearchItems", "matrix", (*(Kappa_compactSearchItems*)0), matrix);
-    F("Kappa_compactSearchItems", "kbp_std", (*(Kappa_compactSearchItems*)0), kbp_std);
-    F("Kappa_compactSearchItems", "kbp_psi", (*(Kappa_compactSearchItems*)0), kbp_psi);
-    F("Kappa_compactSearchItems", "kbp_gap_std", (*(Kappa_compactSearchItems*)0), kbp_gap_std);
-    F("Kappa_compactSearchItems", "kbp_gap_psi", (*(Kappa_compactSearchItems*)0), kbp_gap_psi);
-    F("Kappa_compactSearchItems", "lambda_ideal", (*(Kappa_compactSearchItems*)0), lambda_ideal);
-    F("Kappa_compactSearchItems", "K_ideal", (*(Kappa_compactSearchItems*)0), K_ideal);
-    F("Kappa_compactSearchItems", "standardProb", (*(Kappa_compactSearchItems*)0), standardProb);
     R("SThreadLocalData", sizeof((*(SThreadLocalData*)0)), 0, _Alignof(__typeof__((*(SThreadLocalData*)0))));
     F("SThreadLocalData", "gap_align", (*(SThreadLocalData*)0), gap_align);
     F("SThreadLocalData", "score_params", (*(SThreadLocalData*)0), score_params);

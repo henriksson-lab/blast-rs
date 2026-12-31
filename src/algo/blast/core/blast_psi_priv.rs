@@ -1,123 +1,106 @@
 //! Port of `src/algo/blast/core/blast_psi_priv.c` and `src/algo/blast/core/blast_psi_priv.h` (NCBI BLAST+ 2.17.0).
 
 use core::ffi::{CStr, c_void};
-use core::ptr::{null, null_mut};
-use ncbi_toolkit::corelib::ncbiexpt::abort;
-use libc::{calloc, malloc, memcpy, memset};
+use core::ptr::null_mut;
+use libc::{calloc, malloc};
 use crate::algo::blast::composition_adjustment::matrix_frequency_data::blast_get_matrix_background_freq;
+use crate::algo::blast::composition_adjustment::nlm_linear_algebra::Nlm_DenseMatrix;
 use crate::algo::blast::core::blast_def::{SSeqRange, sfree};
 use crate::algo::blast::core::blast_dynarray::SDynamicUint4Array;
 use crate::algo::blast::core::blast_encoding::{AMINOACID_TO_NCBISTDAA, BLASTAA_SEQ_CODE, BLASTAA_SIZE};
 use crate::algo::blast::core::blast_options::PSIBlastOptions;
-use crate::algo::blast::core::blast_posit::{Kappa_compactSearchItems, Kappa_posSearchItems, kappa_compact_search_items_free, kappa_compact_search_items_new, kappa_impala_scaling, kappa_pos_search_items_free, kappa_pos_search_items_new};
+use crate::algo::blast::core::blast_posit::{kappa_compact_search_items_new, kappa_impala_scaling, kappa_pos_search_items_new};
 use crate::algo::blast::core::blast_psi::{PSICdMsa, PSIDiagnosticsResponse, PSIMsa, PSIMsaDimensions};
 use crate::algo::blast::core::blast_stat::{BLAST_SCORE_MAX, BLAST_SCORE_MIN, BlastScoreBlk, Blast_ScoreFreq, blast_get_std_alphabet, blast_karlin_blk_ungapped_calc, blast_score_freq_free, blast_score_freq_new};
 use crate::algo::blast::core::blast_util::blast_get_standard_aa_probabilities;
-use crate::algo::blast::core::matrix_freq_ratios::{SFreqRatios, _psi_matrix_frequency_ratios_free, _psi_matrix_frequency_ratios_new};
+use crate::algo::blast::core::matrix_freq_ratios::_psi_matrix_frequency_ratios_new;
 use crate::algo::blast::core::ncbi_math::blast_nint;
-use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT2_MAX, INT2_MIN, MAX, MIN, NCBIMATH_LN2, TRUE};
+use crate::algo::blast::core::ncbi_std::{Boolean, INT2_MAX, INT2_MIN, MAX, MIN, NCBIMATH_LN2, TRUE};
 use ncbi_toolkit::c_compat::{exp, log, pow};
 
 // ===== src/algo/blast/core/blast_psi_priv.h =====
 
 /// Compact version of the PSIMsaCell structure
-#[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct _PSIPackedMsaCell {
     /// C bitfields: `letter:7`, `is_aligned:1`.
-    pub bits_letter_is_aligned: u32,
+    bits_letter_is_aligned: u8,
 }
 
 impl _PSIPackedMsaCell {
+    #[inline(always)]
+    pub fn new(letter: u8, is_aligned: bool) -> Self {
+        _PSIPackedMsaCell { bits_letter_is_aligned: letter & 0x7f | (is_aligned as u8) << 7 }
+    }
     /// Preferred letter at this position, in
     /// ncbistdaa encoding
     #[inline(always)]
-    pub fn letter(&self) -> u32 {
-        (self.bits_letter_is_aligned >> 0) & 0x7f
-    }
-    #[inline(always)]
-    pub fn set_letter(&mut self, v: u32) {
-        self.bits_letter_is_aligned = (self.bits_letter_is_aligned & !0x7f) | (((v as u32) << 0) & 0x7f);
+    pub fn letter(self) -> u8 {
+        self.bits_letter_is_aligned & 0x7f
     }
     /// Is this letter part of the alignment?
     #[inline(always)]
-    pub fn is_aligned(&self) -> u32 {
-        (self.bits_letter_is_aligned >> 7) & 0x1
-    }
-    #[inline(always)]
-    pub fn set_is_aligned(&mut self, v: u32) {
-        self.bits_letter_is_aligned = (self.bits_letter_is_aligned & !0x80) | (((v as u32) << 7) & 0x80);
+    pub fn is_aligned(self) -> bool {
+        self.bits_letter_is_aligned >> 7 != 0
     }
 }
 
 /// Compact version of PSIMsa structure
-#[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct _PSIPackedMsa {
     /// dimensions of the msa
-    pub dimensions: *mut PSIMsaDimensions,
+    pub dimensions: PSIMsaDimensions,
     /// actual data, dimensions are
-    /// (dimensions->num_seqs+1) by
-    /// (dimensions->query_length)
-    pub data: *mut *mut _PSIPackedMsaCell,
+    /// (dimensions.num_seqs+1) by
+    /// (dimensions.query_length)
+    pub data: Nlm_DenseMatrix<_PSIPackedMsaCell>,
     /// used to indicate whether a
     /// sequence should be used for
     /// further processing by the engine
     /// (length: num_seqs + 1)
-    pub use_sequence: *mut Boolean,
+    pub use_sequence: Vec<bool>,
 }
 
 /// Internal data structure to represent a position in the multiple sequence
 /// alignment data structure @sa _PSIMsa
-#[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct _PSIMsaCell {
-    /// C bitfields: `letter:7`, `is_aligned:1`.
-    pub bits_letter_is_aligned: u32,
+    /// Preferred letter at this position, and
+    /// is this letter part of the alignment?
+    pub cell: _PSIPackedMsaCell,
     /// Extents of this aligned position
     pub extents: SSeqRange,
 }
 
 impl _PSIMsaCell {
-    /// Preferred letter at this position
     #[inline(always)]
-    pub fn letter(&self) -> u32 {
-        (self.bits_letter_is_aligned >> 0) & 0x7f
+    pub fn letter(&self) -> u8 {
+        self.cell.letter()
     }
     #[inline(always)]
-    pub fn set_letter(&mut self, v: u32) {
-        self.bits_letter_is_aligned = (self.bits_letter_is_aligned & !0x7f) | (((v as u32) << 0) & 0x7f);
-    }
-    /// Is this letter part of the alignment?
-    #[inline(always)]
-    pub fn is_aligned(&self) -> u32 {
-        (self.bits_letter_is_aligned >> 7) & 0x1
-    }
-    #[inline(always)]
-    pub fn set_is_aligned(&mut self, v: u32) {
-        self.bits_letter_is_aligned = (self.bits_letter_is_aligned & !0x80) | (((v as u32) << 7) & 0x80);
+    pub fn is_aligned(&self) -> bool {
+        self.cell.is_aligned()
     }
 }
 
 /// Internal multiple alignment data structure used by the PSSM engine
-#[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct _PSIMsa {
     /// dimensions of field below
-    pub dimensions: *mut PSIMsaDimensions,
+    pub dimensions: PSIMsaDimensions,
     /// multiple sequence alignment
-    /// matrix (dimensions: query_length
-    /// x num_seqs + 1)
-    pub cell: *mut *mut _PSIMsaCell,
+    /// matrix (dimensions: num_seqs + 1
+    /// x query_length)
+    pub cell: Nlm_DenseMatrix<_PSIMsaCell>,
     /// query sequence (length:
     /// query_length)
-    pub query: *mut u8,
+    pub query: Vec<u8>,
     /// matrix to keep track of the
     /// raw residue counts at each
     /// position of the multiple sequence
     /// alignment (dimensions:
     /// query_length x alphabet_size)
-    pub residue_counts: *mut *mut u32,
+    pub residue_counts: Nlm_DenseMatrix<u32>,
     /// number of elements in
     /// alphabet
     pub alphabet_size: u32,
@@ -126,89 +109,83 @@ pub struct _PSIMsa {
     /// sequence alignment (length:
     /// query_length). Corresponds to
     /// posit.h:posSearch->posCount
-    pub num_matching_seqs: *mut u32,
+    pub num_matching_seqs: Vec<u32>,
 }
 
 /// Internal representation of a PSSM in various stages of its creation and its
 /// dimensions.
-#[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct _PSIInternalPssmData {
     /// number of columns (query_length)
     pub ncols: u32,
     /// number of rows (alphabet_size)
     pub nrows: u32,
     /// PSSM (scores)
-    pub pssm: *mut *mut i32,
+    pub pssm: Nlm_DenseMatrix<i32>,
     /// scaled PSSM (scores)
-    pub scaled_pssm: *mut *mut i32,
+    pub scaled_pssm: Nlm_DenseMatrix<i32>,
     /// frequency ratios
-    pub freq_ratios: *mut *mut f64,
+    pub freq_ratios: Nlm_DenseMatrix<f64>,
     /// pseudocount constant for each column
-    pub pseudocounts: *mut f64,
+    pub pseudocounts: Vec<f64>,
 }
 
 /// This structure keeps track of the regions aligned between the query
 /// sequence and those that were not purged. It is used when calculating the
 /// sequence weights (replaces posExtents in old code)
-#[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct _PSIAlignedBlock {
-    /// Dynamically allocated array of size
+    /// Array of size
     /// query_length to keep track of the extents
     /// of each aligned position
-    pub pos_extnt: *mut SSeqRange,
-    /// Dynamically allocated array of size
+    pub pos_extnt: Vec<SSeqRange>,
+    /// Array of size
     /// query_length that contains the size of the
     /// intervals in the array above
-    pub size: *mut u32,
+    pub size: Vec<u32>,
 }
 
 /// Internal data structure to keep computed sequence weights
-#[repr(C)]
-#[derive(Clone, Copy)]
+///
+/// Some notes on how elements of this structures corresponds to elements
+/// of structures defined in posit.h:
+///
+/// _PSISequenceWeights->match_weights is the same as posSearch->posMatchWeights
+/// _PSISequenceWeights->gapless_column_weights is the same as
+/// posSearch->posGaplessColumnWeights
+/// _PSISequenceWeights->norm_seq_weights is the same as posSearch->posA
+/// _PSISequenceWeights->row_sigma is the same as posSearch->posRowSigma
+#[derive(Clone)]
 pub struct _PSISequenceWeights {
-    /// Some notes on how elements of this structures corresponds to elements
-    /// of structures defined in posit.h:
-    ///
-    /// _PSISequenceWeights->match_weights is the same as posSearch->posMatchWeights
-    /// _PSISequenceWeights->gapless_column_weights is the same as
-    /// posSearch->posGaplessColumnWeights
-    /// _PSISequenceWeights->norm_seq_weights is the same as posSearch->posA
-    /// _PSISequenceWeights->row_sigma is the same as posSearch->posRowSigma
     /// weighted observed residue frequencies (f_i
     /// in 2001 paper). (dimensions: query_length
     /// x BlastScoreBlk's alphabet_size)
-    pub match_weights: *mut *mut f64,
-    /// kept for help deallocate the field above
-    pub match_weights_size: u32,
+    pub match_weights: Nlm_DenseMatrix<f64>,
     /// Stores the normalized sequence weights
     /// (length: num_seqs + 1)
-    pub norm_seq_weights: *mut f64,
+    pub norm_seq_weights: Vec<f64>,
     /// array of length num_seqs + 1
-    pub row_sigma: *mut f64,
+    pub row_sigma: Vec<f64>,
     /// Sigma: number of different characters occurring in matches within a
     /// multi-alignment block - FIXME: why is it a double?
     /// array of length query_length
-    pub sigma: *mut f64,
+    pub sigma: Vec<f64>,
     /// standard amino acid probabilities
-    pub std_prob: *mut f64,
+    pub std_prob: [f64; BLASTAA_SIZE as usize],
     /// This fields is required for important diagnostic output, they are
     /// copied into diagnostics structure
     /// FIXME
-    pub gapless_column_weights: *mut f64,
+    pub gapless_column_weights: Vec<f64>,
     /// For position i, how many positions in its block
     /// have j distinct letters.  Copied from
     /// posit.h:posSearchItems.posDistinctDistrib
-    pub pos_distinct_distrib: *mut *mut i32,
-    /// Kept to deallocate field above.
-    pub pos_distinct_distrib_size: u32,
+    pub pos_distinct_distrib: Nlm_DenseMatrix<i32>,
     /// number of sequences at each position.  Copied from
     /// posit.h:posSearchItems.posNumParticipating
-    pub pos_num_participating: *mut i32,
+    pub pos_num_participating: Vec<i32>,
     /// Number of independent sequences
     /// per column
-    pub independent_observations: *mut f64,
+    pub independent_observations: Vec<f64>,
 }
 
 /// Successful operation
@@ -319,19 +296,9 @@ pub unsafe extern "C-unwind" fn _psi_deallocate_matrix(
 /// @param nrows Number of rows to copy      [in]
 macro_rules! DEFINE_COPY_MATRIX_FUNCTION {
     ($type:ty, $name:ident) => {
-        pub unsafe extern "C-unwind" fn $name(dest: *mut *mut $type, src: *mut *mut $type, ncols: u32, nrows: u32) {
-            let mut i: u32 = 0;
-            let mut j: u32 = 0;
-            debug_assert!(!dest.is_null());
-            debug_assert!(!src.is_null());
-            i = 0;
-            while i < ncols {
-                j = 0;
-                while j < nrows {
-                    *(*dest.add(i as usize)).add(j as usize) = *(*src.add(i as usize)).add(j as usize);
-                    j += 1;
-                }
-                i += 1;
+        pub fn $name(dest: &mut Nlm_DenseMatrix<$type>, src: &Nlm_DenseMatrix<$type>, ncols: u32, nrows: u32) {
+            for i in 0..ncols as usize {
+                dest[i][..nrows as usize].copy_from_slice(&src[i][..nrows as usize]);
             }
         }
     };
@@ -341,112 +308,26 @@ DEFINE_COPY_MATRIX_FUNCTION!(i32, _psi_copy_matrix_int);
 DEFINE_COPY_MATRIX_FUNCTION!(f64, _psi_copy_matrix_double);
 
 /// /
-pub unsafe extern "C-unwind" fn _psi_packed_msa_new(msa: *const PSIMsa) -> *mut _PSIPackedMsa {
-    let mut retval: *mut _PSIPackedMsa = null_mut(); /* the return value */
-    let mut s: u32 = 0; /* index on sequences */
-    let mut p: u32 = 0; /* index on positions */
-
-    if msa.is_null() || (*msa).dimensions.is_null() || (*msa).data.is_null() {
-        return null_mut();
-    }
-
-    retval = calloc(1, size_of::<_PSIPackedMsa>()).cast();
-    if retval.is_null() {
-        return _psi_packed_msa_free(retval);
-    }
-
-    (*retval).dimensions = malloc(size_of::<PSIMsaDimensions>()).cast();
-    if (*retval).dimensions.is_null() {
-        return _psi_packed_msa_free(retval);
-    }
-    memcpy((*retval).dimensions.cast(), (*msa).dimensions.cast(), size_of::<PSIMsaDimensions>());
-
-    (*retval).data = _psi_allocate_matrix(
-        (*(*msa).dimensions).num_seqs + 1,
-        (*(*msa).dimensions).query_length,
-        size_of::<_PSIPackedMsaCell>() as u32,
-    )
-    .cast();
-    if (*retval).data.is_null() {
-        return _psi_packed_msa_free(retval);
-    }
+pub fn _psi_packed_msa_new(msa: &PSIMsa) -> _PSIPackedMsa {
+    let mut data = Nlm_DenseMatrix::new(msa.dimensions.num_seqs as i32 + 1, msa.dimensions.query_length as i32);
     /* Copy the multiple sequence alignment data */
-    s = 0;
-    while s < (*(*msa).dimensions).num_seqs + 1 {
-        p = 0;
-        while p < (*(*msa).dimensions).query_length {
-            debug_assert!(((*(*(*msa).data.add(s as usize)).add(p as usize)).letter as i32) <= BLASTAA_SIZE);
-            (*(*(*retval).data.add(s as usize)).add(p as usize))
-                .set_letter((*(*(*msa).data.add(s as usize)).add(p as usize)).letter as u32);
-            (*(*(*retval).data.add(s as usize)).add(p as usize))
-                .set_is_aligned((*(*(*msa).data.add(s as usize)).add(p as usize)).is_aligned as u32);
-            p += 1;
-        }
-        s += 1;
+    for (packed, cell) in data.data_mut().iter_mut().zip(msa.data.data()) {
+        debug_assert!((cell.letter as i32) <= BLASTAA_SIZE);
+        *packed = _PSIPackedMsaCell::new(cell.letter, cell.is_aligned & 1 != 0);
     }
 
-    (*retval).use_sequence =
-        malloc(((*(*msa).dimensions).num_seqs + 1) as usize * size_of::<Boolean>()).cast();
-    if (*retval).use_sequence.is_null() {
-        return _psi_packed_msa_free(retval);
-    }
     /* All sequences are valid candidates for taking part in PSSM construction
      * by default */
-    s = 0;
-    while s < (*(*msa).dimensions).num_seqs + 1 {
-        *(*retval).use_sequence.add(s as usize) = TRUE;
-        s += 1;
-    }
+    let use_sequence = vec![true; msa.dimensions.num_seqs as usize + 1];
 
-    retval
-}
-
-/// Deallocates the _PSIMsa data structure.
-/// @param msa multiple sequence alignment data structure to deallocate [in]
-/// @return NULL
-pub unsafe extern "C-unwind" fn _psi_packed_msa_free(mut msa: *mut _PSIPackedMsa) -> *mut _PSIPackedMsa {
-    if msa.is_null() {
-        return null_mut();
-    }
-
-    if !(*msa).data.is_null() && !(*msa).dimensions.is_null() {
-        _psi_deallocate_matrix((*msa).data.cast(), (*(*msa).dimensions).num_seqs + 1);
-        (*msa).data = null_mut();
-    }
-
-    if !(*msa).dimensions.is_null() {
-        sfree!((*msa).dimensions);
-    }
-
-    if !(*msa).use_sequence.is_null() {
-        sfree!((*msa).use_sequence);
-    }
-
-    sfree!(msa);
-
-    null_mut()
+    _PSIPackedMsa { dimensions: msa.dimensions, data, use_sequence }
 }
 
 /// Retrieve the number of aligned sequences in the compact multiple sequence
 /// alignment
 /// @param msa multiple sequence alignment data structure to deallocate [in]
-pub unsafe extern "C-unwind" fn _psi_packed_msa_get_number_of_aligned_seqs(msa: *const _PSIPackedMsa) -> u32 {
-    let mut retval: u32 = 0;
-    let mut i: u32 = 0;
-
-    if msa.is_null() {
-        return retval;
-    }
-
-    i = 0;
-    while i < (*(*msa).dimensions).num_seqs + 1 {
-        if *(*msa).use_sequence.add(i as usize) != 0 {
-            retval += 1;
-        }
-        i += 1;
-    }
-
-    retval
+pub fn _psi_packed_msa_get_number_of_aligned_seqs(msa: &_PSIPackedMsa) -> u32 {
+    msa.use_sequence.iter().filter(|&&used| used).count() as u32
 }
 
 /// Allocates and initializes the internal version of the PSIMsa structure
@@ -454,265 +335,62 @@ pub unsafe extern "C-unwind" fn _psi_packed_msa_get_number_of_aligned_seqs(msa: 
 /// @param packed_msa compact multiple sequence alignment data structure [in]
 /// @param alphabet_size number of elements in the alphabet that makes up the
 /// aligned characters in the multiple sequence alignment [in]
-/// @return newly allocated structure or NULL in case of memory allocation
-/// failure
-pub unsafe extern "C-unwind" fn _psi_msa_new(msa: *const _PSIPackedMsa, alphabet_size: u32) -> *mut _PSIMsa {
-    let mut retval: *mut _PSIMsa = null_mut(); /* the return value */
-    let mut s: u32 = 0; /* index on sequences */
-    let mut p: u32 = 0; /* index on positions */
+pub fn _psi_msa_new(msa: &_PSIPackedMsa, alphabet_size: u32) -> _PSIMsa {
+    let query_length = msa.dimensions.query_length;
+    let num_seqs = _psi_packed_msa_get_number_of_aligned_seqs(msa);
 
-    if msa.is_null() || (*msa).dimensions.is_null() || (*msa).data.is_null() {
-        return null_mut();
-    }
-
-    retval = calloc(1, size_of::<_PSIMsa>()).cast();
-    if retval.is_null() {
-        return _psi_msa_free(retval);
-    }
-
-    (*retval).alphabet_size = alphabet_size;
-    (*retval).dimensions = malloc(size_of::<PSIMsaDimensions>()).cast();
-    if (*retval).dimensions.is_null() {
-        return _psi_msa_free(retval);
-    }
-    (*(*retval).dimensions).query_length = (*(*msa).dimensions).query_length;
-    (*(*retval).dimensions).num_seqs = _psi_packed_msa_get_number_of_aligned_seqs(msa);
-
-    (*retval).cell = _psi_allocate_matrix(
-        (*(*retval).dimensions).num_seqs + 1,
-        (*(*retval).dimensions).query_length,
-        size_of::<_PSIMsaCell>() as u32,
-    )
-    .cast();
-    if (*retval).cell.is_null() {
-        return _psi_msa_free(retval);
-    }
     /* Copy the multiple sequence alignment data */
-    {
-        let mut ss: u32 = 0; /* column index into retval's _PSIMsaCell matrix */
-        s = 0;
-        while s < (*(*msa).dimensions).num_seqs + 1 {
-            if *(*msa).use_sequence.add(s as usize) == 0 {
-                s += 1;
-                continue;
-            }
-
-            p = 0;
-            while p < (*(*retval).dimensions).query_length {
-                (*(*(*retval).cell.add(ss as usize)).add(p as usize))
-                    .set_letter((*(*(*msa).data.add(s as usize)).add(p as usize)).letter());
-                (*(*(*retval).cell.add(ss as usize)).add(p as usize))
-                    .set_is_aligned((*(*(*msa).data.add(s as usize)).add(p as usize)).is_aligned());
-                (*(*(*retval).cell.add(ss as usize)).add(p as usize)).extents.left = -1;
-                (*(*(*retval).cell.add(ss as usize)).add(p as usize)).extents.right =
-                    (*(*msa).dimensions).query_length as i32;
-                p += 1;
-            }
-            ss += 1;
-            s += 1;
+    let mut cell = Nlm_DenseMatrix::new(num_seqs as i32 + 1, query_length as i32);
+    let used = (0..msa.use_sequence.len()).filter(|&s| msa.use_sequence[s]);
+    for (ss, s) in used.enumerate() {
+        for (to, &from) in cell[ss].iter_mut().zip(&msa.data[s]) {
+            *to = _PSIMsaCell { cell: from, extents: SSeqRange { left: -1, right: query_length as i32 } };
         }
     }
 
-    (*retval).query = malloc((*(*retval).dimensions).query_length as usize * size_of::<u8>()).cast();
-    if (*retval).query.is_null() {
-        return _psi_msa_free(retval);
-    }
     /* Initialize the query according to convention that first sequence in msa
      * data structure corresponds to the query */
-    p = 0;
-    while p < (*(*retval).dimensions).query_length {
-        debug_assert!(((*(*(*msa).data.add(kQueryIndex as usize)).add(p as usize)).letter() as i32) <= 250);
-        *(*retval).query.add(p as usize) =
-            (*(*(*msa).data.add(kQueryIndex as usize)).add(p as usize)).letter() as u8;
-        p += 1;
-    }
+    let query = msa.data[kQueryIndex as usize].iter().map(|cell| cell.letter()).collect();
 
-    (*retval).residue_counts =
-        _psi_allocate_matrix((*(*retval).dimensions).query_length, alphabet_size, size_of::<u32>() as u32)
-            .cast();
-    if (*retval).residue_counts.is_null() {
-        return _psi_msa_free(retval);
-    }
+    let mut retval = _PSIMsa {
+        dimensions: PSIMsaDimensions { query_length, num_seqs },
+        cell,
+        query,
+        residue_counts: Nlm_DenseMatrix::new(query_length as i32, alphabet_size as i32),
+        alphabet_size,
+        num_matching_seqs: vec![0; query_length as usize],
+    };
 
-    (*retval).num_matching_seqs =
-        calloc((*(*retval).dimensions).query_length as usize, size_of::<u32>()).cast();
-    if (*retval).num_matching_seqs.is_null() {
-        return _psi_msa_free(retval);
-    }
-
-    _psi_update_position_counts(retval);
+    _psi_update_position_counts(&mut retval);
     retval
-}
-
-/// Deallocates the _PSIMsa data structure.
-/// @param msa multiple sequence alignment data structure to deallocate [in]
-/// @return NULL
-pub unsafe extern "C-unwind" fn _psi_msa_free(mut msa: *mut _PSIMsa) -> *mut _PSIMsa {
-    if msa.is_null() {
-        return null_mut();
-    }
-
-    if !(*msa).cell.is_null() && !(*msa).dimensions.is_null() {
-        _psi_deallocate_matrix((*msa).cell.cast(), (*(*msa).dimensions).num_seqs + 1);
-        (*msa).cell = null_mut();
-    }
-
-    if !(*msa).query.is_null() {
-        sfree!((*msa).query);
-    }
-
-    if !(*msa).residue_counts.is_null() && !(*msa).dimensions.is_null() {
-        _psi_deallocate_matrix((*msa).residue_counts.cast(), (*(*msa).dimensions).query_length);
-        (*msa).residue_counts = null_mut();
-    }
-
-    if !(*msa).num_matching_seqs.is_null() {
-        sfree!((*msa).num_matching_seqs);
-    }
-
-    if !(*msa).dimensions.is_null() {
-        sfree!((*msa).dimensions);
-    }
-
-    sfree!(msa);
-
-    null_mut()
 }
 
 /// Allocates a new _PSIInternalPssmData structure.
 /// @param query_length number of columns for the PSSM [in]
 /// @param alphabet_size number of rows for the PSSM [in]
-/// @return newly allocated structure or NULL in case of memory allocation
-/// failure
-pub unsafe extern "C-unwind" fn _psi_internal_pssm_data_new(
-    query_length: u32,
-    alphabet_size: u32,
-) -> *mut _PSIInternalPssmData {
-    let mut retval: *mut _PSIInternalPssmData = null_mut();
-
-    retval = calloc(1, size_of::<_PSIInternalPssmData>()).cast();
-    if retval.is_null() {
-        return null_mut();
+pub fn _psi_internal_pssm_data_new(query_length: u32, alphabet_size: u32) -> _PSIInternalPssmData {
+    let (ncols, nrows) = (query_length as i32, alphabet_size as i32);
+    _PSIInternalPssmData {
+        ncols: query_length,
+        nrows: alphabet_size,
+        pssm: Nlm_DenseMatrix::new(ncols, nrows),
+        scaled_pssm: Nlm_DenseMatrix::new(ncols, nrows),
+        freq_ratios: Nlm_DenseMatrix::new(ncols, nrows),
+        pseudocounts: vec![0.0; query_length as usize],
     }
-
-    (*retval).ncols = query_length;
-    (*retval).nrows = alphabet_size;
-
-    (*retval).pssm = _psi_allocate_matrix((*retval).ncols, (*retval).nrows, size_of::<i32>() as u32).cast();
-    if (*retval).pssm.is_null() {
-        return _psi_internal_pssm_data_free(retval);
-    }
-
-    (*retval).scaled_pssm =
-        _psi_allocate_matrix((*retval).ncols, (*retval).nrows, size_of::<i32>() as u32).cast();
-    if (*retval).scaled_pssm.is_null() {
-        return _psi_internal_pssm_data_free(retval);
-    }
-
-    (*retval).freq_ratios =
-        _psi_allocate_matrix((*retval).ncols, (*retval).nrows, size_of::<f64>() as u32).cast();
-    if (*retval).freq_ratios.is_null() {
-        return _psi_internal_pssm_data_free(retval);
-    }
-
-    (*retval).pseudocounts = calloc(query_length as usize, size_of::<f64>()).cast();
-
-    if (*retval).pseudocounts.is_null() {
-        return _psi_internal_pssm_data_free(retval);
-    }
-
-    retval
-}
-
-/// Deallocates the _PSIInternalPssmData structure.
-/// @param pssm data structure to deallocate [in]
-/// @return NULL
-pub unsafe extern "C-unwind" fn _psi_internal_pssm_data_free(
-    mut pssm_data: *mut _PSIInternalPssmData,
-) -> *mut _PSIInternalPssmData {
-    if pssm_data.is_null() {
-        return null_mut();
-    }
-
-    if !(*pssm_data).pssm.is_null() {
-        (*pssm_data).pssm = _psi_deallocate_matrix((*pssm_data).pssm.cast(), (*pssm_data).ncols).cast();
-    }
-
-    if !(*pssm_data).scaled_pssm.is_null() {
-        (*pssm_data).scaled_pssm =
-            _psi_deallocate_matrix((*pssm_data).scaled_pssm.cast(), (*pssm_data).ncols).cast();
-    }
-
-    if !(*pssm_data).freq_ratios.is_null() {
-        (*pssm_data).freq_ratios =
-            _psi_deallocate_matrix((*pssm_data).freq_ratios.cast(), (*pssm_data).ncols).cast();
-    }
-
-    if !(*pssm_data).pseudocounts.is_null() {
-        sfree!((*pssm_data).pseudocounts);
-    }
-
-    sfree!(pssm_data);
-
-    null_mut()
 }
 
 /// Allocates and initializes the _PSIAlignedBlock structure.
 /// @param query_length length of the query sequence of the multiple
 /// sequence alignment [in]
-/// @return newly allocated structure or NULL in case of memory allocation
-/// failure
-pub unsafe extern "C-unwind" fn _psi_aligned_block_new(query_length: u32) -> *mut _PSIAlignedBlock {
-    let mut retval: *mut _PSIAlignedBlock = null_mut();
-    let mut i: u32 = 0;
-
-    retval = calloc(1, size_of::<_PSIAlignedBlock>()).cast();
-    if retval.is_null() {
-        return null_mut();
-    }
-
-    (*retval).size = calloc(query_length as usize, size_of::<u32>()).cast();
-    if (*retval).size.is_null() {
-        return _psi_aligned_block_free(retval);
-    }
-
-    (*retval).pos_extnt = malloc(query_length as usize * size_of::<SSeqRange>()).cast();
-    if (*retval).pos_extnt.is_null() {
-        return _psi_aligned_block_free(retval);
-    }
-
+pub fn _psi_aligned_block_new(query_length: u32) -> _PSIAlignedBlock {
     /* N.B.: these initial values are deliberate so that the retval->size[i]
      * field is initialized with a value that exceeds query_length in
      * _PSIComputeAlignedRegionLengths and can be used as a sanity check */
-    i = 0;
-    while i < query_length {
-        (*(*retval).pos_extnt.add(i as usize)).left = -1;
-        (*(*retval).pos_extnt.add(i as usize)).right = query_length as i32;
-        i += 1;
+    _PSIAlignedBlock {
+        pos_extnt: vec![SSeqRange { left: -1, right: query_length as i32 }; query_length as usize],
+        size: vec![0; query_length as usize],
     }
-    retval
-}
-
-/// Deallocates the _PSIAlignedBlock structure.
-/// @param aligned_blocks data structure to deallocate [in]
-/// @return NULL
-pub unsafe extern "C-unwind" fn _psi_aligned_block_free(
-    mut aligned_blocks: *mut _PSIAlignedBlock,
-) -> *mut _PSIAlignedBlock {
-    if aligned_blocks.is_null() {
-        return null_mut();
-    }
-
-    if !(*aligned_blocks).size.is_null() {
-        sfree!((*aligned_blocks).size);
-    }
-
-    if !(*aligned_blocks).pos_extnt.is_null() {
-        sfree!((*aligned_blocks).pos_extnt);
-    }
-
-    sfree!(aligned_blocks);
-    null_mut()
 }
 
 /// size of alphabet used for pseudocounts calculations
@@ -723,154 +401,32 @@ pub const EFFECTIVE_ALPHABET: i32 = 20;
 /// [in]
 /// @param sbp score block structure initialized for the scoring system used
 /// with the query sequence [in]
-/// @return newly allocated structure or NULL in case of memory allocation
-/// failure
-pub unsafe extern "C-unwind" fn _psi_sequence_weights_new(
-    dimensions: *const PSIMsaDimensions,
-    sbp: *const BlastScoreBlk,
-) -> *mut _PSISequenceWeights {
-    let mut retval: *mut _PSISequenceWeights = null_mut();
-
-    debug_assert!(!dimensions.is_null());
-    debug_assert!(!sbp.is_null());
-
-    retval = calloc(1, size_of::<_PSISequenceWeights>()).cast();
-    if retval.is_null() {
-        return null_mut();
+pub fn _psi_sequence_weights_new(dimensions: &PSIMsaDimensions, sbp: &BlastScoreBlk) -> _PSISequenceWeights {
+    let query_length = dimensions.query_length as usize;
+    let num_seqs = dimensions.num_seqs as usize;
+    _PSISequenceWeights {
+        match_weights: Nlm_DenseMatrix::new(query_length as i32, sbp.alphabet_size as i32),
+        norm_seq_weights: vec![0.0; num_seqs + 1],
+        row_sigma: vec![0.0; num_seqs + 1],
+        sigma: vec![0.0; query_length],
+        std_prob: blast_get_standard_aa_probabilities(),
+        gapless_column_weights: vec![0.0; query_length],
+        pos_distinct_distrib: Nlm_DenseMatrix::new(1 + query_length as i32, 1 + EFFECTIVE_ALPHABET),
+        pos_num_participating: vec![0; 1 + query_length],
+        independent_observations: vec![0.0; 1 + query_length],
     }
-
-    (*retval).row_sigma = calloc(((*dimensions).num_seqs + 1) as usize, size_of::<f64>()).cast();
-    if (*retval).row_sigma.is_null() {
-        return _psi_sequence_weights_free(retval);
-    }
-
-    (*retval).norm_seq_weights = calloc(((*dimensions).num_seqs + 1) as usize, size_of::<f64>()).cast();
-    if (*retval).norm_seq_weights.is_null() {
-        return _psi_sequence_weights_free(retval);
-    }
-
-    (*retval).sigma = calloc((*dimensions).query_length as usize, size_of::<f64>()).cast();
-    if (*retval).sigma.is_null() {
-        return _psi_sequence_weights_free(retval);
-    }
-
-    (*retval).match_weights = _psi_allocate_matrix(
-        (*dimensions).query_length,
-        (*sbp).alphabet_size as u32,
-        size_of::<f64>() as u32,
-    )
-    .cast();
-    (*retval).match_weights_size = (*dimensions).query_length;
-    if (*retval).match_weights.is_null() {
-        return _psi_sequence_weights_free(retval);
-    }
-
-    (*retval).std_prob = blast_get_standard_aa_probabilities();
-    if (*retval).std_prob.is_null() {
-        return _psi_sequence_weights_free(retval);
-    }
-
-    (*retval).gapless_column_weights = calloc((*dimensions).query_length as usize, size_of::<f64>()).cast();
-    if (*retval).gapless_column_weights.is_null() {
-        return _psi_sequence_weights_free(retval);
-    }
-
-    (*retval).pos_distinct_distrib = _psi_allocate_matrix(
-        1 + (*dimensions).query_length,
-        (1 + EFFECTIVE_ALPHABET) as u32,
-        size_of::<i32>() as u32,
-    )
-    .cast();
-    (*retval).pos_distinct_distrib_size = 1 + (*dimensions).query_length;
-    if (*retval).pos_distinct_distrib.is_null() {
-        return _psi_sequence_weights_free(retval);
-    }
-
-    (*retval).pos_num_participating =
-        calloc((1 + (*dimensions).query_length) as usize, size_of::<i32>()).cast();
-    if (*retval).pos_num_participating.is_null() {
-        return _psi_sequence_weights_free(retval);
-    }
-
-    (*retval).independent_observations =
-        calloc((1 + (*dimensions).query_length) as usize, size_of::<f64>()).cast();
-    if (*retval).independent_observations.is_null() {
-        return _psi_sequence_weights_free(retval);
-    }
-
-    retval
-}
-
-/// Deallocates the _PSISequenceWeights structure.
-/// @param seq_weights data structure to deallocate [in]
-/// @return NULL
-pub unsafe extern "C-unwind" fn _psi_sequence_weights_free(
-    mut seq_weights: *mut _PSISequenceWeights,
-) -> *mut _PSISequenceWeights {
-    if seq_weights.is_null() {
-        return null_mut();
-    }
-
-    if !(*seq_weights).row_sigma.is_null() {
-        sfree!((*seq_weights).row_sigma);
-    }
-
-    if !(*seq_weights).norm_seq_weights.is_null() {
-        sfree!((*seq_weights).norm_seq_weights);
-    }
-
-    if !(*seq_weights).sigma.is_null() {
-        sfree!((*seq_weights).sigma);
-    }
-
-    if !(*seq_weights).match_weights.is_null() {
-        _psi_deallocate_matrix((*seq_weights).match_weights.cast(), (*seq_weights).match_weights_size);
-    }
-
-    if !(*seq_weights).std_prob.is_null() {
-        sfree!((*seq_weights).std_prob);
-    }
-
-    if !(*seq_weights).gapless_column_weights.is_null() {
-        sfree!((*seq_weights).gapless_column_weights);
-    }
-
-    if !(*seq_weights).pos_distinct_distrib.is_null() {
-        _psi_deallocate_matrix(
-            (*seq_weights).pos_distinct_distrib.cast(),
-            (*seq_weights).pos_distinct_distrib_size,
-        );
-    }
-
-    if !(*seq_weights).pos_num_participating.is_null() {
-        sfree!((*seq_weights).pos_num_participating);
-    }
-
-    if !(*seq_weights).independent_observations.is_null() {
-        sfree!((*seq_weights).independent_observations);
-    }
-
-    sfree!(seq_weights);
-
-    null_mut()
 }
 
 /// Validate that there are no gaps in the query sequence
 /// @param msa multiple sequence alignment data structure [in]
 /// @return PSIERR_GAPINQUERY if validation fails, else PSI_SUCCESS
-pub unsafe extern "C-unwind" fn s_psi_validate_no_gaps_in_query(msa: *const _PSIMsa) -> i32 {
+pub fn s_psi_validate_no_gaps_in_query(msa: &_PSIMsa) -> i32 {
     let k_gap_residue: u8 = AMINOACID_TO_NCBISTDAA[b'-' as usize];
-    let mut p: u32 = 0; /* index on positions */
-    debug_assert!(!msa.is_null());
 
-    p = 0;
-    while p < (*(*msa).dimensions).query_length {
-        if (*(*(*msa).cell.add(kQueryIndex as usize)).add(p as usize)).letter() as i32 == k_gap_residue as i32
-            || *(*msa).query.add(p as usize) == k_gap_residue
-        {
+    for (cell, &query) in msa.cell[kQueryIndex as usize].iter().zip(&msa.query) {
+        if cell.letter() == k_gap_residue || query == k_gap_residue {
             return PSIERR_GAPINQUERY;
         }
-        p += 1;
     }
     PSI_SUCCESS
 }
@@ -879,50 +435,25 @@ pub unsafe extern "C-unwind" fn s_psi_validate_no_gaps_in_query(msa: *const _PSI
 /// @param msa multiple sequence alignment data structure [in]
 /// @return PSIERR_STARTINGGAP or PSIERR_ENDINGGAP if validation fails,
 /// else PSI_SUCCESS
-pub unsafe extern "C-unwind" fn s_psi_validate_no_flanking_gaps(msa: *const _PSIMsa) -> i32 {
+pub fn s_psi_validate_no_flanking_gaps(msa: &_PSIMsa) -> i32 {
     let k_gap_residue: u8 = AMINOACID_TO_NCBISTDAA[b'-' as usize];
-    let mut s: u32 = 0; /* index on sequences */
-    let mut p: i32 = 0; /* index on positions */
-    debug_assert!(!msa.is_null());
 
     /* Look for starting gaps in alignments */
-    s = 0;
-    while s < (*(*msa).dimensions).num_seqs + 1 {
+    for s in 0..msa.dimensions.num_seqs as usize + 1 {
         /* find the first aligned residue */
-        p = 0;
-        while p < (*(*msa).dimensions).query_length as i32 {
-            if (*(*(*msa).cell.add(s as usize)).offset(p as isize)).is_aligned() != 0 {
-                if (*(*(*msa).cell.add(s as usize)).offset(p as isize)).letter() as i32
-                    == k_gap_residue as i32
-                {
-                    return PSIERR_STARTINGGAP;
-                } else {
-                    break;
-                }
-            }
-            p += 1;
+        let first = msa.cell[s].iter().find(|cell| cell.is_aligned());
+        if first.is_some_and(|cell| cell.letter() == k_gap_residue) {
+            return PSIERR_STARTINGGAP;
         }
-        s += 1;
     }
 
     /* Look for ending gaps in alignments */
-    s = 0;
-    while s < (*(*msa).dimensions).num_seqs + 1 {
-        /* find the first aligned residue */
-        p = ((*(*msa).dimensions).query_length - 1) as i32;
-        while p >= 0 {
-            if (*(*(*msa).cell.add(s as usize)).offset(p as isize)).is_aligned() != 0 {
-                if (*(*(*msa).cell.add(s as usize)).offset(p as isize)).letter() as i32
-                    == k_gap_residue as i32
-                {
-                    return PSIERR_ENDINGGAP;
-                } else {
-                    break;
-                }
-            }
-            p -= 1;
+    for s in 0..msa.dimensions.num_seqs as usize + 1 {
+        /* find the last aligned residue */
+        let last = msa.cell[s].iter().rfind(|cell| cell.is_aligned());
+        if last.is_some_and(|cell| cell.letter() == k_gap_residue) {
+            return PSIERR_ENDINGGAP;
         }
-        s += 1;
     }
 
     PSI_SUCCESS
@@ -936,35 +467,29 @@ pub unsafe extern "C-unwind" fn s_psi_validate_no_flanking_gaps(msa: *const _PSI
 /// @param msa multiple sequence alignment data structure [in]
 /// @return PSIERR_UNALIGNEDCOLUMN or PSIERR_COLUMNOFGAPS if validation fails,
 /// else PSI_SUCCESS
-pub unsafe extern "C-unwind" fn s_psi_validate_aligned_columns(msa: *const _PSIMsa) -> i32 {
+pub fn s_psi_validate_aligned_columns(msa: &_PSIMsa) -> i32 {
     let k_gap_residue: u8 = AMINOACID_TO_NCBISTDAA[b'-' as usize];
-    let mut s: u32 = 0; /* index on sequences */
-    let mut p: u32 = 0; /* index on positions */
-    debug_assert!(!msa.is_null());
 
-    p = 0;
-    while p < (*(*msa).dimensions).query_length {
-        let mut found_aligned_sequence: Boolean = FALSE;
-        let mut found_non_gap_residue: Boolean = FALSE;
+    for p in 0..msa.dimensions.query_length as usize {
+        let mut found_aligned_sequence = false;
+        let mut found_non_gap_residue = false;
 
-        s = kQueryIndex;
-        while s < (*(*msa).dimensions).num_seqs + 1 {
-            if (*(*(*msa).cell.add(s as usize)).add(p as usize)).is_aligned() != 0 {
-                found_aligned_sequence = TRUE;
-                if (*(*(*msa).cell.add(s as usize)).add(p as usize)).letter() as i32 != k_gap_residue as i32 {
-                    found_non_gap_residue = TRUE;
+        for s in kQueryIndex as usize..msa.dimensions.num_seqs as usize + 1 {
+            let cell = msa.cell.at(s, p);
+            if cell.is_aligned() {
+                found_aligned_sequence = true;
+                if cell.letter() != k_gap_residue {
+                    found_non_gap_residue = true;
                     break;
                 }
             }
-            s += 1;
         }
-        if found_aligned_sequence == 0 {
+        if !found_aligned_sequence {
             return PSIERR_UNALIGNEDCOLUMN;
         }
-        if found_non_gap_residue == 0 {
+        if !found_non_gap_residue {
             return PSIERR_COLUMNOFGAPS;
         }
-        p += 1;
     }
 
     PSI_SUCCESS
@@ -974,22 +499,17 @@ pub unsafe extern "C-unwind" fn s_psi_validate_aligned_columns(msa: *const _PSIM
 /// there are still sequences participating in the multiple sequences alignment
 /// @param msa multiple sequence alignment structure [in]
 /// @return PSIERR_NOALIGNEDSEQS if validation fails, else PSI_SUCCESS
-pub unsafe extern "C-unwind" fn s_psi_validate_participating_sequences(msa: *const _PSIMsa) -> i32 {
-    debug_assert!(!msa.is_null());
-    if (*(*msa).dimensions).num_seqs != 0 { PSI_SUCCESS } else { PSIERR_NOALIGNEDSEQS }
+pub fn s_psi_validate_participating_sequences(msa: &_PSIMsa) -> i32 {
+    if msa.dimensions.num_seqs != 0 { PSI_SUCCESS } else { PSIERR_NOALIGNEDSEQS }
 }
 
 /// Enable NCBI structure group customization to discard the query sequence,
 /// as this really isn't the result of a PSI-BLAST iteration, but rather an
 /// artificial consensus sequence of the multiple sequence alignment
 /// constructed by them. This should be called after _PSIPurgeBiasedSegments.
-pub unsafe extern "C-unwind" fn _psi_structure_group_customization(msa: *mut _PSIMsa) {
-    let mut i: u32;
-    i = 0;
-    while i < (*(*msa).dimensions).query_length {
-        (*(*(*msa).cell.add(kQueryIndex as usize)).add(i as usize)).set_letter(0);
-        (*(*(*msa).cell.add(kQueryIndex as usize)).add(i as usize)).set_is_aligned(FALSE as u32);
-        i += 1;
+pub fn _psi_structure_group_customization(msa: &mut _PSIMsa) {
+    for cell in &mut msa.cell[kQueryIndex as usize] {
+        cell.cell = _PSIPackedMsaCell::new(0, false);
     }
     _psi_update_position_counts(msa);
 }
@@ -999,19 +519,8 @@ pub unsafe extern "C-unwind" fn _psi_structure_group_customization(msa: *mut _PS
 /// @param msa multiple sequence alignment data structure [in]
 /// @return One of the errors defined above if validation fails or bad
 /// parameter is passed in, else PSI_SUCCESS
-pub unsafe extern "C-unwind" fn _psi_validate_msa_structure_group(msa: *const _PSIMsa) -> i32 {
-    let mut retval: i32 = PSI_SUCCESS;
-
-    if msa.is_null() {
-        return PSIERR_BADPARAM;
-    }
-
-    retval = s_psi_validate_participating_sequences(msa);
-    if retval != PSI_SUCCESS {
-        return retval;
-    }
-
-    retval
+pub fn _psi_validate_msa_structure_group(msa: &_PSIMsa) -> i32 {
+    s_psi_validate_participating_sequences(msa)
 }
 
 /// Main validation function for multiple sequence alignment structure. Should
@@ -1021,12 +530,8 @@ pub unsafe extern "C-unwind" fn _psi_validate_msa_structure_group(msa: *const _P
 /// positions test should be performend or not [in]
 /// @return One of the errors defined above if validation fails or bad
 /// parameter is passed in, else PSI_SUCCESS
-pub unsafe extern "C-unwind" fn _psi_validate_msa(msa: *const _PSIMsa, ignore_unaligned_positions: Boolean) -> i32 {
-    let mut retval: i32 = PSI_SUCCESS;
-
-    if msa.is_null() {
-        return PSIERR_BADPARAM;
-    }
+pub fn _psi_validate_msa(msa: &_PSIMsa, ignore_unaligned_positions: Boolean) -> i32 {
+    let mut retval: i32;
 
     retval = s_psi_validate_no_flanking_gaps(msa);
     if retval != PSI_SUCCESS {
@@ -1045,12 +550,7 @@ pub unsafe extern "C-unwind" fn _psi_validate_msa(msa: *const _PSIMsa, ignore_un
         return retval;
     }
 
-    retval = s_psi_validate_participating_sequences(msa);
-    if retval != PSI_SUCCESS {
-        return retval;
-    }
-
-    retval
+    s_psi_validate_participating_sequences(msa)
 }
 
 /// Validation of multiple alignment of conserved domains structure
@@ -1058,107 +558,63 @@ pub unsafe extern "C-unwind" fn _psi_validate_msa(msa: *const _PSIMsa, ignore_un
 /// @param alphabet_size alphabet size [in]
 /// @return One of the errors defined above if validation fails or bad
 /// parameter is passed in, else PSI_SUCCESS
-pub unsafe extern "C-unwind" fn _psi_validate_cd_msa(cd_msa: *const PSICdMsa, alphabet_size: u32) -> i32 {
-    let retval: i32 = PSI_SUCCESS;
+pub fn _psi_validate_cd_msa(cd_msa: &PSICdMsa, alphabet_size: u32) -> i32 {
     let k_gap_residue: u8 = AMINOACID_TO_NCBISTDAA[b'-' as usize];
-    let mut p: u32 = 0; /* index on query position */
-    let mut s: u32 = 0; /* index on domains */
-
-    if cd_msa.is_null() || (*cd_msa).dimensions.is_null() {
-        return PSIERR_BADPARAM;
-    }
 
     // validate no gaps in query
-    p = 0;
-    while p < (*(*cd_msa).dimensions).query_length {
-        if *(*cd_msa).query.add(p as usize) == k_gap_residue {
-            return PSIERR_GAPINQUERY;
-        }
-        p += 1;
+    if cd_msa.query.contains(&k_gap_residue) {
+        return PSIERR_GAPINQUERY;
     }
 
     // validate profile data
-    s = 0;
-    while s < (*(*cd_msa).dimensions).num_seqs {
-        p = 0;
-        while p < (*(*cd_msa).dimensions).query_length {
-            let mut sum: f64 = 0.0;
-            let mut k: u32 = 0;
-
-            if (*(*(*cd_msa).msa.add(s as usize)).add(p as usize)).is_aligned != 0 {
-                if (*(*(*cd_msa).msa.add(s as usize)).add(p as usize)).data.is_null() {
-                    return PSIERR_BADPROFILE;
-                }
-                if (*(*(*(*cd_msa).msa.add(s as usize)).add(p as usize)).data).wfreqs.is_null()
-                    || (*(*(*(*cd_msa).msa.add(s as usize)).add(p as usize)).data).iobsr < kEpsilon
-                {
-                    return PSIERR_BADPROFILE;
-                }
-
-                k = 0;
-                while k < alphabet_size {
-                    if *(*(*(*(*cd_msa).msa.add(s as usize)).add(p as usize)).data).wfreqs.add(k as usize)
-                        < 0.0
-                    {
-                        return PSIERR_BADPROFILE;
-                    }
-                    sum +=
-                        *(*(*(*(*cd_msa).msa.add(s as usize)).add(p as usize)).data).wfreqs.add(k as usize);
-                    k += 1;
-                }
-                if (sum - 1.0).abs() > kEpsilon {
-                    return PSIERR_BADPROFILE;
-                }
+    for cell in cd_msa.msa.data() {
+        if cell.is_aligned != 0 {
+            let Some(data) = cell.data else {
+                return PSIERR_BADPROFILE;
+            };
+            if data.iobsr < kEpsilon {
+                return PSIERR_BADPROFILE;
             }
-            p += 1;
+
+            let mut sum: f64 = 0.0;
+            for &wfreq in &data.wfreqs[..alphabet_size as usize] {
+                if wfreq < 0.0 {
+                    return PSIERR_BADPROFILE;
+                }
+                sum += wfreq;
+            }
+            if (sum - 1.0).abs() > kEpsilon {
+                return PSIERR_BADPROFILE;
+            }
         }
-        s += 1;
     }
 
-    retval
+    PSI_SUCCESS
 }
 
 /// PurgeMatches stage of PSSM creation
-pub unsafe extern "C-unwind" fn _psi_purge_biased_segments(msa: *mut _PSIPackedMsa) -> i32 {
-    if msa.is_null() {
-        return PSIERR_BADPARAM;
-    }
-
+pub fn _psi_purge_biased_segments(msa: &mut _PSIPackedMsa) -> i32 {
     s_psi_purge_self_hits(msa);
     s_psi_purge_near_identical_alignments(msa);
 
     PSI_SUCCESS
 }
 
-pub unsafe extern "C-unwind" fn s_psi_purge_self_hits(msa: *mut _PSIPackedMsa) {
-    let mut s: u32 = 0; /* index on sequences */
-
-    debug_assert!(!msa.is_null());
-
-    s = kQueryIndex + 1;
-    while s < (*(*msa).dimensions).num_seqs + 1 {
+pub fn s_psi_purge_self_hits(msa: &mut _PSIPackedMsa) {
+    for s in kQueryIndex + 1..msa.dimensions.num_seqs + 1 {
         s_psi_purge_similar_alignments(msa, kQueryIndex, s, kPSIIdentical);
-        s += 1;
     }
 }
 
-pub unsafe extern "C-unwind" fn s_psi_purge_near_identical_alignments(msa: *mut _PSIPackedMsa) {
-    let mut i: u32 = 0;
-    let mut j: u32 = 0;
-
-    debug_assert!(!msa.is_null());
-
-    i = 1;
-    while i < (*(*msa).dimensions).num_seqs + 1 {
-        j = 1;
-        while i + j < (*(*msa).dimensions).num_seqs + 1 {
+pub fn s_psi_purge_near_identical_alignments(msa: &mut _PSIPackedMsa) {
+    let num_seqs = msa.dimensions.num_seqs;
+    for i in 1..num_seqs + 1 {
+        for j in 1..num_seqs + 1 - i {
             /* N.B.: The order of comparison of sequence pairs is deliberate,
              * tests on real data indicated that this approach allowed more
              * sequences to be purged */
             s_psi_purge_similar_alignments(msa, j, i + j, kPSINearIdentical);
-            j += 1;
         }
-        i += 1;
     }
 }
 
@@ -1168,66 +624,42 @@ pub unsafe extern "C-unwind" fn s_psi_purge_near_identical_alignments(msa: *mut 
 /// Should be called after multiple alignment data has been purged from biased
 /// sequences.
 /// @param msa multiple sequence alignment structure [in|out]
-pub unsafe extern "C-unwind" fn _psi_update_position_counts(msa: *mut _PSIMsa) {
-    let mut k_query_length: u32 = 0; /* length of the query sequence */
-    let mut k_number_of_seqs: u32 = 0; /* number of aligned sequences + 1 */
-    let mut s: u32 = 0; /* index on aligned sequences */
-    let mut p: u32 = 0; /* index on positions */
-
-    debug_assert!(!msa.is_null());
-
-    k_query_length = (*(*msa).dimensions).query_length;
-    k_number_of_seqs = (*(*msa).dimensions).num_seqs + 1;
-
+pub fn _psi_update_position_counts(msa: &mut _PSIMsa) {
     /* Reset the data in case this function is being called multiple times
      * after the initial counts were done (i.e.: structure group's
      * compatibility mode) */
-    memset((*msa).num_matching_seqs.cast(), 0, size_of::<u32>() * k_query_length as usize);
-    p = 0;
-    while p < k_query_length {
-        memset(
-            (*(*msa).residue_counts.add(p as usize)).cast(),
-            0,
-            size_of::<u32>() * (*msa).alphabet_size as usize,
-        );
-        p += 1;
-    }
+    msa.num_matching_seqs.fill(0);
+    msa.residue_counts.data_mut().fill(0);
 
-    s = 0;
-    while s < k_number_of_seqs {
-        let mut pos: *mut _PSIMsaCell = *(*msa).cell.add(s as usize); /* entry in MSA matrix */
-
-        p = 0;
-        while p < k_query_length {
-            if (*pos).is_aligned() != 0 {
-                let res: u8 = (*pos).letter() as u8;
-                if res as u32 >= (*msa).alphabet_size {
-                    p += 1;
-                    pos = pos.add(1);
+    for s in 0..msa.dimensions.num_seqs as usize + 1 {
+        for (p, pos) in msa.cell[s].iter().enumerate() {
+            if pos.is_aligned() {
+                let res = pos.letter() as usize;
+                if res >= msa.alphabet_size as usize {
                     continue;
                 }
-                *(*(*msa).residue_counts.add(p as usize)).add(res as usize) += 1;
-                *(*msa).num_matching_seqs.add(p as usize) += 1;
+                msa.residue_counts[p][res] += 1;
+                msa.num_matching_seqs[p] += 1;
             }
-            p += 1;
-            pos = pos.add(1);
         }
-        s += 1;
     }
 }
 
 /// Defines the states of the finite state machine used in
 /// s_PSIPurgeSimilarAlignments. Successor to posit.c's POS_COUNTING and
 /// POS_RESTING
-pub type _EPSIPurgeFsmState = u32;
-pub const eCounting: _EPSIPurgeFsmState = 0;
-pub const eResting: _EPSIPurgeFsmState = eCounting + 1;
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum _EPSIPurgeFsmState {
+    eCounting,
+    eResting,
+}
+use _EPSIPurgeFsmState::*;
 
 /// Auxiliary structure to maintain information about two aligned regions
 /// between the query and a subject sequence. It is used to store the data
 /// manipulated by the finite state machine used in s_PSIPurgeSimilarAlignments.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct _PSIAlignmentTraits {
     /// starting offset of alignment w.r.t. query
     pub start: u32,
@@ -1244,208 +676,135 @@ pub struct _PSIAlignmentTraits {
 /// @param position position in the multiple sequence alignment to which the
 /// traits structure is initialized [in]
 #[inline]
-pub unsafe extern "C-unwind" fn _psi_reset_alignment_traits(traits: *mut _PSIAlignmentTraits, position: u32) {
-    debug_assert!(!traits.is_null());
-    memset(traits.cast(), 0, size_of::<_PSIAlignmentTraits>());
-    (*traits).start = position;
+pub fn _psi_reset_alignment_traits(traits: &mut _PSIAlignmentTraits, position: u32) {
+    *traits = _PSIAlignmentTraits { start: position, ..Default::default() };
 }
 
 /// Handles neither is aligned event FIXME: document better
 #[inline]
-pub unsafe extern "C-unwind" fn _handle_neither_aligned(
-    traits: *mut _PSIAlignmentTraits,
-    state: *mut _EPSIPurgeFsmState,
-    msa: *mut _PSIPackedMsa,
+pub fn _handle_neither_aligned(
+    traits: &mut _PSIAlignmentTraits,
+    state: &mut _EPSIPurgeFsmState,
+    msa: &mut _PSIPackedMsa,
     seq_index: u32,
     max_percent_identity: f64,
 ) {
-    debug_assert!(!traits.is_null());
-    debug_assert!(!state.is_null());
-
     match *state {
         eCounting => {
             /* Purge aligned region if max_percent_identity is exceeded */
-            {
-                if (*traits).effective_length > 0 {
-                    let percent_identity: f64 =
-                        (*traits).n_identical as f64 / (*traits).effective_length as f64;
-                    if percent_identity >= max_percent_identity {
-                        let align_stop: u32 =
-                            (*traits).start + (*traits).effective_length + (*traits).n_x_residues;
-                        let mut rv: i32 =
-                            _psi_purge_aligned_region(msa, seq_index, (*traits).start, align_stop);
-                        debug_assert!(rv == PSI_SUCCESS);
-                        rv += 0; /* dummy code to avoid warning in release mode */
-                    }
+            if traits.effective_length > 0 {
+                let percent_identity: f64 = traits.n_identical as f64 / traits.effective_length as f64;
+                if percent_identity >= max_percent_identity {
+                    let align_stop: u32 = traits.start + traits.effective_length + traits.n_x_residues;
+                    let rv: i32 = _psi_purge_aligned_region(msa, seq_index, traits.start, align_stop);
+                    debug_assert!(rv == PSI_SUCCESS);
                 }
             }
 
             *state = eResting;
         }
         eResting => { /* No-op */ }
-        _ => {
-            abort();
-        }
     }
 }
 
 /// Handle event when both positions are aligned, using the same residue, but
 /// this residue is not X
 #[inline]
-pub unsafe extern "C-unwind" fn _handle_both_aligned_same_residue_no_x(
-    traits: *mut _PSIAlignmentTraits,
-    state: *mut _EPSIPurgeFsmState,
-) {
-    debug_assert!(!traits.is_null());
-    debug_assert!(!state.is_null());
-
+pub fn _handle_both_aligned_same_residue_no_x(traits: &mut _PSIAlignmentTraits, state: &mut _EPSIPurgeFsmState) {
     match *state {
-        eCounting => {
-            (*traits).n_identical += 1;
-        }
+        eCounting => traits.n_identical += 1,
         eResting => { /* No-op */ }
-        _ => {
-            abort();
-        }
     }
 }
 
 /// Handle the event when either position is aligned and either is X
 #[inline]
-pub unsafe extern "C-unwind" fn _handle_either_aligned_either_x(
-    traits: *mut _PSIAlignmentTraits,
-    state: *mut _EPSIPurgeFsmState,
-) {
-    debug_assert!(!traits.is_null());
-    debug_assert!(!state.is_null());
-
+pub fn _handle_either_aligned_either_x(traits: &mut _PSIAlignmentTraits, state: &mut _EPSIPurgeFsmState) {
     match *state {
-        eCounting => {
-            (*traits).n_x_residues += 1;
-        }
+        eCounting => traits.n_x_residues += 1,
         eResting => { /* No-op */ }
-        _ => {
-            abort();
-        }
     }
 }
 
 /// Handle the event when either position is aligned and neither is X
 #[inline]
-pub unsafe extern "C-unwind" fn _handle_either_aligned_neither_x(
-    traits: *mut _PSIAlignmentTraits,
-    state: *mut _EPSIPurgeFsmState,
-    position: u32,
-) {
-    debug_assert!(!traits.is_null());
-    debug_assert!(!state.is_null());
-
+pub fn _handle_either_aligned_neither_x(traits: &mut _PSIAlignmentTraits, state: &mut _EPSIPurgeFsmState, position: u32) {
     match *state {
-        eCounting => {
-            (*traits).effective_length += 1;
-        }
+        eCounting => traits.effective_length += 1,
         eResting => {
             _psi_reset_alignment_traits(traits, position);
-            (*traits).effective_length = 1; /* count this residue */
+            traits.effective_length = 1; /* count this residue */
             *state = eCounting;
-        }
-        _ => {
-            abort();
         }
     }
 }
 
-pub unsafe extern "C-unwind" fn s_psi_purge_similar_alignments(
-    msa: *mut _PSIPackedMsa,
+pub fn s_psi_purge_similar_alignments(
+    msa: &mut _PSIPackedMsa,
     seq_index1: u32,
     seq_index2: u32,
     max_percent_identity: f64,
 ) {
     let k_x_residue: u8 = AMINOACID_TO_NCBISTDAA[b'X' as usize];
     let mut state: _EPSIPurgeFsmState = eCounting; /* initial state of the fsm */
-    let mut traits: _PSIAlignmentTraits = core::mem::zeroed();
-    let k_query_length: u32 = (*(*msa).dimensions).query_length;
-    let mut seq1: *mut _PSIPackedMsaCell = null_mut(); /* array of cells for sequence 1 in MSA */
-    let mut seq2: *mut _PSIPackedMsaCell = null_mut(); /* array of cells for sequence 2 in MSA */
-    let mut p: u32 = 0; /* position on alignment */
+    let mut traits = _PSIAlignmentTraits::default();
 
     /* Nothing to do if sequences are the same or not selected for further
     processing */
     if seq_index1 == seq_index2
-        || *(*msa).use_sequence.add(seq_index1 as usize) == 0
-        || *(*msa).use_sequence.add(seq_index2 as usize) == 0
+        || !msa.use_sequence[seq_index1 as usize]
+        || !msa.use_sequence[seq_index2 as usize]
     {
         return;
     }
 
-    _psi_reset_alignment_traits(&raw mut traits, p);
-    seq1 = *(*msa).data.add(seq_index1 as usize);
-    seq2 = *(*msa).data.add(seq_index2 as usize);
+    _psi_reset_alignment_traits(&mut traits, 0);
 
     /* Examine each position of the aligned sequences and use the fsm to
      * determine if a region of the alignment should be purged */
-    p = 0;
-    while p < k_query_length {
+    for p in 0..msa.dimensions.query_length {
+        let seq1 = msa.data.at(seq_index1 as usize, p as usize);
+        let seq2 = msa.data.at(seq_index2 as usize, p as usize);
         /* Indicates if the position in seq_index1 currently being examined is
          * aligned. In the special case for seq_index1 == kQueryIndex, this
          * variable is set to FALSE to force the other sequence's position to
          * be used to proceed with processing. */
-        let k_pos1_aligned: Boolean =
-            (if seq_index1 == kQueryIndex { FALSE as i32 } else { (*seq1).is_aligned() as i32 }) as Boolean;
+        let k_pos1_aligned = seq_index1 != kQueryIndex && seq1.is_aligned();
         /* Indicates if the position in seq_index2 currently being examined is
          * aligned. */
-        let k_pos2_aligned: Boolean = (*seq2).is_aligned() as Boolean;
+        let k_pos2_aligned = seq2.is_aligned();
 
         /* Look for events interesting to the finite state machine */
         /* if neither position is aligned */
-        if k_pos1_aligned == 0 && k_pos2_aligned == 0 {
-            _handle_neither_aligned(&raw mut traits, &raw mut state, msa, seq_index2, max_percent_identity);
+        if !k_pos1_aligned && !k_pos2_aligned {
+            _handle_neither_aligned(&mut traits, &mut state, msa, seq_index2, max_percent_identity);
         } else {
             /* Define vars for events interesting to the finite state machine */
-            let neither_is_x: Boolean = ((*seq1).letter() as i32 != k_x_residue as i32
-                && (*seq2).letter() as i32 != k_x_residue as i32)
-                as Boolean;
+            let neither_is_x = seq1.letter() != k_x_residue && seq2.letter() != k_x_residue;
 
             /* Either one of the is aligned*/
-            if neither_is_x != 0 {
-                _handle_either_aligned_neither_x(&raw mut traits, &raw mut state, p);
+            if neither_is_x {
+                _handle_either_aligned_neither_x(&mut traits, &mut state, p);
             } else {
                 /* either is X */
-                _handle_either_aligned_either_x(&raw mut traits, &raw mut state);
+                _handle_either_aligned_either_x(&mut traits, &mut state);
             }
 
-            if neither_is_x != 0
-                && (k_pos2_aligned != 0 && (*seq1).is_aligned() as i32 != 0)
-                && (*seq1).letter() as i32 == (*seq2).letter() as i32
-            {
-                _handle_both_aligned_same_residue_no_x(&raw mut traits, &raw mut state);
+            if neither_is_x && (k_pos2_aligned && seq1.is_aligned()) && seq1.letter() == seq2.letter() {
+                _handle_both_aligned_same_residue_no_x(&mut traits, &mut state);
             }
         }
-        p += 1;
-        seq1 = seq1.add(1);
-        seq2 = seq2.add(1);
     }
-    _handle_neither_aligned(&raw mut traits, &raw mut state, msa, seq_index2, max_percent_identity);
+    _handle_neither_aligned(&mut traits, &mut state, msa, seq_index2, max_percent_identity);
 }
 
 /// posComputeExtents in posit.c
-pub unsafe extern "C-unwind" fn _psi_compute_alignment_blocks(
-    msa: *const _PSIMsa,
-    aligned_blocks: *mut _PSIAlignedBlock,
-) -> i32 {
-    let mut s: u32 = 0; /* index on aligned sequences */
-
-    if msa.is_null() || aligned_blocks.is_null() {
-        return PSIERR_BADPARAM;
-    }
-
+pub fn _psi_compute_alignment_blocks(msa: &mut _PSIMsa, aligned_blocks: &mut _PSIAlignedBlock) -> i32 {
     /* no need to compute extents for query sequence */
-    s = kQueryIndex + 1;
-    while s < (*(*msa).dimensions).num_seqs + 1 {
+    for s in kQueryIndex + 1..msa.dimensions.num_seqs + 1 {
         _psi_get_left_extents(msa, s);
         _psi_get_right_extents(msa, s);
         _psi_compute_position_extents(msa, s, aligned_blocks);
-        s += 1;
     }
 
     _psi_compute_aligned_region_lengths(msa, aligned_blocks);
@@ -1453,170 +812,88 @@ pub unsafe extern "C-unwind" fn _psi_compute_alignment_blocks(
     PSI_SUCCESS
 }
 
-pub unsafe extern "C-unwind" fn _psi_get_left_extents(msa: *const _PSIMsa, seq_index: u32) {
+pub fn _psi_get_left_extents(msa: &mut _PSIMsa, seq_index: u32) {
     let k_gap_residue: u8 = AMINOACID_TO_NCBISTDAA[b'-' as usize];
-    let mut sequence_position: *mut _PSIMsaCell = null_mut();
-    let mut prev: u32 = 0; /* index for the first and previous position */
-    let mut curr: u32 = 0; /* index for the current position */
+    let sequence_position = &mut msa.cell[seq_index as usize];
 
-    debug_assert!(!msa.is_null());
-    debug_assert!(seq_index < (*(*msa).dimensions).num_seqs + 1);
-
-    sequence_position = *(*msa).cell.add(seq_index as usize);
-
-    if (*sequence_position.add(prev as usize)).is_aligned() as i32 != 0
-        && (*sequence_position.add(prev as usize)).letter() as i32 != k_gap_residue as i32
-    {
-        (*sequence_position.add(prev as usize)).extents.left = prev as i32;
+    if sequence_position[0].is_aligned() && sequence_position[0].letter() != k_gap_residue {
+        sequence_position[0].extents.left = 0;
     }
 
-    curr = prev + 1;
-    while curr < (*(*msa).dimensions).query_length {
-        if (*sequence_position.add(curr as usize)).is_aligned() == 0 {
-            curr += 1;
-            prev += 1;
-            continue;
+    for curr in 1..sequence_position.len() {
+        let prev = sequence_position[curr - 1];
+        let position = &mut sequence_position[curr];
+        if position.is_aligned() {
+            position.extents.left = if prev.is_aligned() { prev.extents.left } else { curr as i32 };
         }
-
-        if (*sequence_position.add(prev as usize)).is_aligned() != 0 {
-            (*sequence_position.add(curr as usize)).extents.left =
-                (*sequence_position.add(prev as usize)).extents.left;
-        } else {
-            (*sequence_position.add(curr as usize)).extents.left = curr as i32;
-        }
-        curr += 1;
-        prev += 1;
     }
 }
 
-pub unsafe extern "C-unwind" fn _psi_get_right_extents(msa: *const _PSIMsa, seq_index: u32) {
+pub fn _psi_get_right_extents(msa: &mut _PSIMsa, seq_index: u32) {
     let k_gap_residue: u8 = AMINOACID_TO_NCBISTDAA[b'-' as usize];
-    let mut sequence_position: *mut _PSIMsaCell = null_mut();
-    let mut last: u32 = 0; /* index for the last position */
-    let mut curr: i32 = 0; /* index for the current position */
+    let sequence_position = &mut msa.cell[seq_index as usize];
+    let last = sequence_position.len() - 1;
 
-    debug_assert!(!msa.is_null());
-    debug_assert!(seq_index < (*(*msa).dimensions).num_seqs + 1);
-
-    sequence_position = *(*msa).cell.add(seq_index as usize);
-    last = (*(*msa).dimensions).query_length - 1;
-
-    if (*sequence_position.add(last as usize)).is_aligned() as i32 != 0
-        && (*sequence_position.add(last as usize)).letter() as i32 != k_gap_residue as i32
-    {
-        (*sequence_position.add(last as usize)).extents.right = last as i32;
+    if sequence_position[last].is_aligned() && sequence_position[last].letter() != k_gap_residue {
+        sequence_position[last].extents.right = last as i32;
     }
 
-    curr = (last - 1) as i32;
-    while curr >= 0 {
-        if (*sequence_position.offset(curr as isize)).is_aligned() == 0 {
-            curr -= 1;
-            last -= 1;
-            continue;
+    for curr in (0..last).rev() {
+        let next = sequence_position[curr + 1];
+        let position = &mut sequence_position[curr];
+        if position.is_aligned() {
+            position.extents.right = if next.is_aligned() { next.extents.right } else { curr as i32 };
         }
-
-        if (*sequence_position.add(last as usize)).is_aligned() != 0 {
-            (*sequence_position.offset(curr as isize)).extents.right =
-                (*sequence_position.add(last as usize)).extents.right;
-        } else {
-            (*sequence_position.offset(curr as isize)).extents.right = curr;
-        }
-        curr -= 1;
-        last -= 1;
     }
 }
 
-pub unsafe extern "C-unwind" fn _psi_compute_position_extents(
-    msa: *const _PSIMsa,
-    seq_index: u32,
-    aligned_blocks: *mut _PSIAlignedBlock,
-) {
-    let mut sequence_position: *mut _PSIMsaCell = null_mut();
-    let mut i: u32 = 0;
-
-    debug_assert!(!aligned_blocks.is_null());
-    debug_assert!(!msa.is_null());
-    debug_assert!(seq_index < (*(*msa).dimensions).num_seqs + 1);
-
-    sequence_position = *(*msa).cell.add(seq_index as usize);
-
-    i = 0;
-    while i < (*(*msa).dimensions).query_length {
-        if (*sequence_position.add(i as usize)).is_aligned() != 0 {
-            (*(*aligned_blocks).pos_extnt.add(i as usize)).left = MAX(
-                (*(*aligned_blocks).pos_extnt.add(i as usize)).left,
-                (*sequence_position.add(i as usize)).extents.left,
-            );
-            (*(*aligned_blocks).pos_extnt.add(i as usize)).right = MIN(
-                (*(*aligned_blocks).pos_extnt.add(i as usize)).right,
-                (*sequence_position.add(i as usize)).extents.right,
-            );
+pub fn _psi_compute_position_extents(msa: &_PSIMsa, seq_index: u32, aligned_blocks: &mut _PSIAlignedBlock) {
+    for (extent, position) in aligned_blocks.pos_extnt.iter_mut().zip(&msa.cell[seq_index as usize]) {
+        if position.is_aligned() {
+            extent.left = MAX(extent.left, position.extents.left);
+            extent.right = MIN(extent.right, position.extents.right);
         }
-        i += 1;
     }
 }
 
-pub unsafe extern "C-unwind" fn _psi_compute_aligned_region_lengths(
-    msa: *const _PSIMsa,
-    aligned_blocks: *mut _PSIAlignedBlock,
-) {
+pub fn _psi_compute_aligned_region_lengths(msa: &_PSIMsa, aligned_blocks: &mut _PSIAlignedBlock) {
     let k_x_residue: u8 = AMINOACID_TO_NCBISTDAA[b'X' as usize];
-    let mut k_query_length: u32 = 0; /* length of the query */
-    let mut i: u32 = 0;
 
-    debug_assert!(!msa.is_null());
-    debug_assert!(!aligned_blocks.is_null());
-    k_query_length = (*(*msa).dimensions).query_length;
-
-    i = 0;
-    while i < k_query_length {
-        *(*aligned_blocks).size.add(i as usize) = ((*(*aligned_blocks).pos_extnt.add(i as usize)).right
-            - (*(*aligned_blocks).pos_extnt.add(i as usize)).left
-            + 1) as u32;
+    let _PSIAlignedBlock { pos_extnt, size } = aligned_blocks;
+    for (size, extent) in size.iter_mut().zip(&*pos_extnt) {
+        *size = (extent.right - extent.left + 1) as u32;
         /* Sanity check: if aligned_blocks->pos_extnt[i].{right,left} was
         not modified after initialization, this assertion will fail
         N.B.: This is allowed in the old code, i.e.: the size field will be
         query_length + 2, because of this the assertion below was removed.
         ASSERT(aligned_blocks->size[i] <= msa->dimensions->query_length);
         */
-        i += 1;
     }
 
     /* Do not include X's in aligned region lengths */
-    i = 0;
-    while i < k_query_length {
-        if *(*msa).query.add(i as usize) == k_x_residue {
-            let mut idx: u32 = 0;
-            idx = 0;
-            while idx < i {
-                if (*(*aligned_blocks).pos_extnt.add(idx as usize)).right as u32 >= i
-                    && *(*msa).query.add(idx as usize) != k_x_residue
-                {
-                    *(*aligned_blocks).size.add(idx as usize) -= 1;
+    for i in 0..msa.query.len() {
+        if msa.query[i] == k_x_residue {
+            for idx in 0..i {
+                if pos_extnt[idx].right as u32 >= i as u32 && msa.query[idx] != k_x_residue {
+                    size[idx] = size[idx].wrapping_sub(1);
                 }
-                idx += 1;
             }
-            idx = (*(*msa).dimensions).query_length - 1;
-            while idx > i {
-                if ((*(*aligned_blocks).pos_extnt.add(idx as usize)).left as u32) <= i
-                    && *(*msa).query.add(idx as usize) != k_x_residue
-                {
-                    *(*aligned_blocks).size.add(idx as usize) -= 1;
+            for idx in (i + 1..msa.query.len()).rev() {
+                if (pos_extnt[idx].left as u32) <= i as u32 && msa.query[idx] != k_x_residue {
+                    size[idx] = size[idx].wrapping_sub(1);
                 }
-                idx -= 1;
             }
         }
-        i += 1;
     }
 }
 
 /// Needs the _PSIAlignedBlock structure calculated in previous stage as well
 /// as PSIAlignmentData structure
-pub unsafe extern "C-unwind" fn _psi_compute_sequence_weights(
-    msa: *const _PSIMsa,
-    aligned_blocks: *const _PSIAlignedBlock,
+pub fn _psi_compute_sequence_weights(
+    msa: &_PSIMsa,
+    aligned_blocks: &_PSIAlignedBlock,
     nsg_compatibility_mode: Boolean,
-    seq_weights: *mut _PSISequenceWeights,
+    seq_weights: &mut _PSISequenceWeights,
 ) -> i32 {
     /* list of indices of sequences
     which participate in an
@@ -1626,69 +903,42 @@ pub unsafe extern "C-unwind" fn _psi_compute_sequence_weights(
     sequences for the previous position in
     the query (i.e.: column in MSA). */
     let mut prev_pos_aligned_seqs: SDynamicUint4Array = vec![];
-    let mut k_query_length: u32 = 0; /* length of the query */
-    let mut pos: u32 = 0; /* position index */
-    let mut retval: i32 = PSI_SUCCESS; /* return value */
-    let k_expected_num_matching_seqs: u32 = (if nsg_compatibility_mode != 0 { 0 } else { 1 }) as u32;
-    let mut last_calc_pos: u32 = 0;
+    let mut retval: i32; /* return value */
+    let k_expected_num_matching_seqs: u32 = if nsg_compatibility_mode != 0 { 0 } else { 1 };
+    let mut last_calc_pos: u32;
 
-    if msa.is_null() || aligned_blocks.is_null() || seq_weights.is_null() {
-        return PSIERR_BADPARAM;
-    }
-
-    k_query_length = (*(*msa).dimensions).query_length;
-
-    pos = 0;
-    while pos < k_query_length {
+    for pos in 0..msa.dimensions.query_length {
         /* ignore positions of no interest */
-        if *(*aligned_blocks).size.add(pos as usize) == 0
-            || *(*msa).num_matching_seqs.add(pos as usize) <= k_expected_num_matching_seqs
+        if aligned_blocks.size[pos as usize] == 0
+            || msa.num_matching_seqs[pos as usize] <= k_expected_num_matching_seqs
         {
-            pos += 1;
             continue;
         }
 
         prev_pos_aligned_seqs.clone_from(&aligned_seqs);
         _psi_get_aligned_sequences_for_position(msa, pos, &mut aligned_seqs);
-        debug_assert!(*(*msa).num_matching_seqs.add(pos as usize) == aligned_seqs.len() as u32);
+        debug_assert!(msa.num_matching_seqs[pos as usize] == aligned_seqs.len() as u32);
         if aligned_seqs.len() as u32 <= k_expected_num_matching_seqs {
-            pos += 1;
             continue;
         }
         last_calc_pos = pos;
 
-        if last_calc_pos != pos.wrapping_sub(1) || aligned_seqs != prev_pos_aligned_seqs
-        {
-            memset(
-                (*seq_weights).norm_seq_weights.cast(),
-                0,
-                size_of::<f64>() * ((*(*msa).dimensions).num_seqs + 1) as usize,
-            );
-            memset(
-                (*seq_weights).row_sigma.cast(),
-                0,
-                size_of::<f64>() * ((*(*msa).dimensions).num_seqs + 1) as usize,
-            );
+        if last_calc_pos != pos.wrapping_sub(1) || aligned_seqs != prev_pos_aligned_seqs {
+            seq_weights.norm_seq_weights.fill(0.0);
+            seq_weights.row_sigma.fill(0.0);
 
             _psi_calculate_normalized_sequence_weights(msa, aligned_blocks, pos, &aligned_seqs, seq_weights);
         } else {
-            let mut index: i32;
-            *(*seq_weights).sigma.add(pos as usize) = *(*seq_weights).sigma.add((pos - 1) as usize);
-            index = 0;
-            while index <= EFFECTIVE_ALPHABET {
-                *(*(*seq_weights).pos_distinct_distrib.add(pos as usize)).offset(index as isize) =
-                    *(*(*seq_weights).pos_distinct_distrib.add((pos - 1) as usize)).offset(index as isize);
-                index += 1;
-            }
+            seq_weights.sigma[pos as usize] = seq_weights.sigma[pos as usize - 1];
+            seq_weights.pos_distinct_distrib.copy_row(pos as usize - 1, pos as usize);
             /* seq_weights->norm_seq_weights are unchanged from the previous
              * iteration, leaving them ready to be used in
              * _PSICalculateMatchWeights */
         }
-        *(*seq_weights).pos_num_participating.add(pos as usize) = aligned_seqs.len() as i32;
+        seq_weights.pos_num_participating[pos as usize] = aligned_seqs.len() as i32;
 
         /* Uses seq_weights->norm_seq_weights to populate match_weights */
         _psi_calculate_match_weights(msa, pos, &aligned_seqs, seq_weights);
-        pos += 1;
     }
 
     /* Check that the sequence weights add up to 1 in each column */
@@ -1704,107 +954,68 @@ pub unsafe extern "C-unwind" fn _psi_compute_sequence_weights(
     retval
 }
 
-pub unsafe extern "C-unwind" fn s_psi_compute_frequencies_from_c_ds_cleanup(mut sum_weights: *mut f64) {
-    if !sum_weights.is_null() {
-        sfree!(sum_weights);
-    }
-}
-
 /// Main function to calculate CD weights and combine weighted residue counts
 /// from matched CDs
 /// @param cd_msa multiple alignment of conserved domains data structure [in]
 /// @param sbp BLAST score block [in]
 /// @param options CDD-related options [in]
 /// @param seq_weights data structure with CD frequencies [out]
-pub unsafe extern "C-unwind" fn _psi_compute_frequencies_from_c_ds(
-    cd_msa: *const PSICdMsa,
-    sbp: *mut BlastScoreBlk,
-    options: *const PSIBlastOptions,
-    seq_weights: *mut _PSISequenceWeights,
+pub fn _psi_compute_frequencies_from_c_ds(
+    cd_msa: &PSICdMsa,
+    sbp: &BlastScoreBlk,
+    _options: &PSIBlastOptions,
+    seq_weights: &mut _PSISequenceWeights,
 ) -> i32 {
-    let mut k_query_length: u32 = 0; /* length of the query */
-    let mut pos: u32 = 0; /* position index */
-    let retval: i32 = PSI_SUCCESS; /* return value */
-    let mut sum_weights: *mut f64 = null_mut();
-
     let k_x_residue: u8 = AMINOACID_TO_NCBISTDAA[b'X' as usize];
 
-    if cd_msa.is_null() || seq_weights.is_null() || sbp.is_null() || options.is_null() {
-        return PSIERR_BADPARAM;
-    }
-
     /* quit of no CDs aligned to the query */
-    if (*(*cd_msa).dimensions).num_seqs == 0 {
-        return retval;
+    if cd_msa.dimensions.num_seqs == 0 {
+        return PSI_SUCCESS;
     }
 
-    sum_weights = malloc((*sbp).alphabet_size as usize * size_of::<f64>()).cast();
-
-    if sum_weights.is_null() {
-        s_psi_compute_frequencies_from_c_ds_cleanup(sum_weights);
-
-        return PSIERR_OUTOFMEM;
-    }
-
-    k_query_length = (*(*cd_msa).dimensions).query_length;
+    let mut sum_weights: Vec<f64> = vec![0.0; sbp.alphabet_size as usize];
 
     /* for each position in query */
-    pos = 0;
-    while pos < k_query_length {
+    for (pos, &query_residue) in cd_msa.query.iter().enumerate() {
         let mut total_observations: f64 = 0.0; /* total number of observations */
-        let mut msa_index: u32; /* index of aligned CDs in msa */
-        let mut residue: u32; /* residue index */
-        let query_residue: u32 = *(*cd_msa).query.add(pos as usize) as u32; /* query residue */
 
-        memset(sum_weights.cast(), 0, (*sbp).alphabet_size as usize * size_of::<f64>());
+        sum_weights.fill(0.0);
 
         /* for each matching CD */
-        msa_index = 0;
-        while msa_index < (*(*cd_msa).dimensions).num_seqs {
+        for msa_index in 0..cd_msa.dimensions.num_seqs as usize {
             /* disregard CDs not alined to this position */
-            if (*(*(*cd_msa).msa.add(msa_index as usize)).add(pos as usize)).is_aligned == 0 {
-                msa_index += 1;
+            let cell = cd_msa.msa.at(msa_index, pos);
+            if cell.is_aligned == 0 {
                 continue;
             }
-
-            debug_assert!(!(*(*(*cd_msa).msa.add(msa_index as usize)).add(pos as usize)).data.is_null());
+            let data = cell.data.expect("_PSIValidateCdMSA checked it");
 
             /* add number of independent observations */
-            total_observations += (*(*(*(*cd_msa).msa.add(msa_index as usize)).add(pos as usize)).data).iobsr;
+            total_observations += data.iobsr;
 
             /* for each residue add weighted residue counts weighted by
             number of independent observations for the CD */
-            residue = 0;
-            while residue < (*sbp).alphabet_size as u32 {
-                *sum_weights.add(residue as usize) +=
-                    *(*(*(*(*cd_msa).msa.add(msa_index as usize)).add(pos as usize)).data)
-                        .wfreqs
-                        .add(residue as usize)
-                        * (*(*(*(*cd_msa).msa.add(msa_index as usize)).add(pos as usize)).data).iobsr;
-                residue += 1;
+            for (sum_weight, wfreq) in sum_weights.iter_mut().zip(data.wfreqs) {
+                *sum_weight += wfreq * data.iobsr;
             }
-            msa_index += 1;
         }
 
         /* Include query residue unless it is already observed in a matching
         domain */
         if total_observations > 0.0
-            && query_residue != k_x_residue as u32
-            && *sum_weights.add(query_residue as usize) == 0.0
+            && query_residue != k_x_residue
+            && sum_weights[query_residue as usize] == 0.0
         {
-            *sum_weights.add(query_residue as usize) = 1.0;
+            sum_weights[query_residue as usize] = 1.0;
             total_observations += 1.0;
         }
 
         /* normalize the summed weighted counts */
         if total_observations > 0.0 {
             let mut sum: f64 = 0.0;
-            residue = 0;
-            while residue < (*sbp).alphabet_size as u32 {
-                *(*(*seq_weights).match_weights.add(pos as usize)).add(residue as usize) =
-                    *sum_weights.add(residue as usize) / total_observations;
-                sum += *(*(*seq_weights).match_weights.add(pos as usize)).add(residue as usize);
-                residue += 1;
+            for (match_weight, sum_weight) in seq_weights.match_weights[pos].iter_mut().zip(&sum_weights) {
+                *match_weight = sum_weight / total_observations;
+                sum += *match_weight;
             }
             debug_assert!((sum - 1.0).abs() < 1e-5);
         }
@@ -1813,31 +1024,28 @@ pub unsafe extern "C-unwind" fn _psi_compute_frequencies_from_c_ds(
         counts) was developed for estimation of the effective number of
         independent observations from the 2009 paper, where 400 is the
         maximum estimate */
-        *(*seq_weights).independent_observations.add(pos as usize) = MIN(400.0, total_observations);
-        pos += 1;
+        seq_weights.independent_observations[pos] = MIN(400.0, total_observations);
     }
 
-    s_psi_compute_frequencies_from_c_ds_cleanup(sum_weights);
-
-    retval
+    PSI_SUCCESS
 }
 
-pub unsafe fn _psi_calculate_normalized_sequence_weights(
-    msa: *const _PSIMsa,
-    aligned_blocks: *const _PSIAlignedBlock,
+pub fn _psi_calculate_normalized_sequence_weights(
+    msa: &_PSIMsa,
+    aligned_blocks: &_PSIAlignedBlock,
     position: u32,
     aligned_seqs: &[u32],
-    seq_weights: *mut _PSISequenceWeights,
+    seq_weights: &mut _PSISequenceWeights,
 ) {
     let k_gap_residue: u8 = AMINOACID_TO_NCBISTDAA[b'-' as usize];
     let k_x_residue: u8 = AMINOACID_TO_NCBISTDAA[b'X' as usize];
-    /* Index into aligned block for requested position */
-    let mut i: u32 = 0;
+    /* extent of the aligned block for requested position */
+    let extent = aligned_blocks.pos_extnt[position as usize];
 
     /* This flag will be true if more than one different type of residue is
      * found in a column in the extent of the alignment that corresponds to
      * the position being examined. (replaces Sigma in old code) */
-    let mut distinct_residues_found: Boolean = FALSE;
+    let mut distinct_residues_found = false;
 
     /* Number of different characters occurring in matches within a
      * multi-alignment block including identical columns (replaces
@@ -1848,30 +1056,23 @@ pub unsafe fn _psi_calculate_normalized_sequence_weights(
      */
     let mut sigma: u32 = 0;
 
-    debug_assert!(!msa.is_null());
-    debug_assert!(!aligned_blocks.is_null());
-    debug_assert!(!seq_weights.is_null());
     debug_assert!(!aligned_seqs.is_empty());
-    debug_assert!(position < (*(*msa).dimensions).query_length);
 
-    i = (*(*aligned_blocks).pos_extnt.add(position as usize)).left as u32;
-    while i <= (*(*aligned_blocks).pos_extnt.add(position as usize)).right as u32 {
+    for i in extent.left as u32 as usize..=extent.right as u32 as usize {
         /* Keeps track of how many occurrences of each residue are found in a
-         * column of the alignment extent corresponding to a query position */
-        let mut residue_counts_for_column: [u32; BLASTAA_SIZE as usize] = [0; BLASTAA_SIZE as usize];
+         * column of the alignment extent corresponding to a query position;
+         * there is an element for each value of the 7 bits of a letter */
+        let mut residue_counts_for_column: [u32; 128] = [0; 128];
 
         /* number of distinct residues found in a column of the alignment
          * extent correspoding to a query position */
         let mut num_distinct_residues_for_column: u32 = 0;
         let mut num_local_std_letters: u32 = 0;
 
-        /* Assert that the alignment extents have sane values */
-        debug_assert!(i < (*(*msa).dimensions).query_length);
-
         /* Count number of residues in column i of the alignment extent
          * corresponding to position */
         for &k_seq_idx in aligned_seqs {
-            let k_residue: u8 = (*(*(*msa).cell.add(k_seq_idx as usize)).add(i as usize)).letter() as u8;
+            let k_residue: u8 = msa.cell.at(k_seq_idx as usize, i).letter();
 
             if residue_counts_for_column[k_residue as usize] == 0 {
                 num_distinct_residues_for_column += 1;
@@ -1884,138 +1085,108 @@ pub unsafe fn _psi_calculate_normalized_sequence_weights(
 
         sigma += num_distinct_residues_for_column;
         num_local_std_letters = MIN(num_local_std_letters, EFFECTIVE_ALPHABET as u32);
-        *(*(*seq_weights).pos_distinct_distrib.add(position as usize)).add(num_local_std_letters as usize) +=
-            1;
+        seq_weights.pos_distinct_distrib[position as usize][num_local_std_letters as usize] += 1;
         if num_distinct_residues_for_column > 1 {
             /* num_distinct_residues_for_column == 1 means that all residues in
              * that column of the alignment extent are the same residue */
-            distinct_residues_found = TRUE;
+            distinct_residues_found = true;
         }
 
         /* Calculate row_sigma, an intermediate value to calculate the
          * normalized sequence weights */
         for &seq_idx in aligned_seqs {
-            let residue: u8 = (*(*(*msa).cell.add(seq_idx as usize)).add(i as usize)).letter() as u8;
+            let residue: u8 = msa.cell.at(seq_idx as usize, i).letter();
 
             /* This is a modified version of the Henikoff's idea in
              * "Position-based sequence weights" paper. The modification
              * consists in using the alignment extents. */
-            *(*seq_weights).row_sigma.add(seq_idx as usize) +=
+            seq_weights.row_sigma[seq_idx as usize] +=
                 1.0 / (residue_counts_for_column[residue as usize] * num_distinct_residues_for_column) as f64;
         }
-        i += 1;
     }
 
     /* Save sigma for this position */
-    *(*seq_weights).sigma.add(position as usize) = sigma as f64;
+    seq_weights.sigma[position as usize] = sigma as f64;
 
-    if distinct_residues_found != 0 {
+    if distinct_residues_found {
         let mut weight_sum: f64 = 0.0;
 
         for &seq_idx in aligned_seqs {
-            *(*seq_weights).norm_seq_weights.add(seq_idx as usize) =
-                *(*seq_weights).row_sigma.add(seq_idx as usize)
-                    / ((*(*aligned_blocks).pos_extnt.add(position as usize)).right
-                        - (*(*aligned_blocks).pos_extnt.add(position as usize)).left
-                        + 1) as f64;
-            weight_sum += *(*seq_weights).norm_seq_weights.add(seq_idx as usize);
+            seq_weights.norm_seq_weights[seq_idx as usize] =
+                seq_weights.row_sigma[seq_idx as usize] / (extent.right - extent.left + 1) as f64;
+            weight_sum += seq_weights.norm_seq_weights[seq_idx as usize];
         }
 
         /* Normalize */
         for &seq_idx in aligned_seqs {
-            *(*seq_weights).norm_seq_weights.add(seq_idx as usize) /= weight_sum;
+            seq_weights.norm_seq_weights[seq_idx as usize] /= weight_sum;
         }
     } else {
         /* All residues in the extent of this position's alignment are the same
          * residue, therefore we distribute the sequence weight equally among
          * all participating sequences */
         for &seq_idx in aligned_seqs {
-            *(*seq_weights).norm_seq_weights.add(seq_idx as usize) = 1.0 / aligned_seqs.len() as f64;
+            seq_weights.norm_seq_weights[seq_idx as usize] = 1.0 / aligned_seqs.len() as f64;
         }
     }
 }
 
-pub unsafe fn _psi_calculate_match_weights(
-    msa: *const _PSIMsa,
+pub fn _psi_calculate_match_weights(
+    msa: &_PSIMsa,
     position: u32,
     aligned_seqs: &[u32],
-    seq_weights: *mut _PSISequenceWeights,
+    seq_weights: &mut _PSISequenceWeights,
 ) {
     let k_gap_residue: u8 = AMINOACID_TO_NCBISTDAA[b'-' as usize];
-    debug_assert!(!msa.is_null());
     debug_assert!(!aligned_seqs.is_empty());
-    debug_assert!(!seq_weights.is_null());
 
     for &seq_idx in aligned_seqs {
-        let residue: u8 = (*(*(*msa).cell.add(seq_idx as usize)).add(position as usize)).letter() as u8;
+        let residue: u8 = msa.cell.at(seq_idx as usize, position as usize).letter();
+        let norm_seq_weight = seq_weights.norm_seq_weights[seq_idx as usize];
 
-        *(*(*seq_weights).match_weights.add(position as usize)).add(residue as usize) +=
-            *(*seq_weights).norm_seq_weights.add(seq_idx as usize);
+        seq_weights.match_weights[position as usize][residue as usize] += norm_seq_weight;
 
         /* Collected for diagnostics information, not used elsewhere */
         if residue != k_gap_residue {
-            *(*seq_weights).gapless_column_weights.add(position as usize) +=
-                *(*seq_weights).norm_seq_weights.add(seq_idx as usize);
+            seq_weights.gapless_column_weights[position as usize] += norm_seq_weight;
         }
     }
 }
 
-pub unsafe fn _psi_get_aligned_sequences_for_position(
-    msa: *const _PSIMsa,
+pub fn _psi_get_aligned_sequences_for_position(
+    msa: &_PSIMsa,
     position: u32,
     aligned_sequences: &mut SDynamicUint4Array,
 ) {
-    let mut i: u32 = 0;
-
-    debug_assert!(!msa.is_null());
-    debug_assert!(position < (*(*msa).dimensions).query_length);
     aligned_sequences.clear(); /* reset the array */
-
-    i = 0;
-    while i < (*(*msa).dimensions).num_seqs + 1 {
-        if (*(*(*msa).cell.add(i as usize)).add(position as usize)).is_aligned() != 0 {
-            aligned_sequences.push(i);
-        }
-        i += 1;
-    }
+    aligned_sequences
+        .extend((0..msa.dimensions.num_seqs + 1).filter(|&i| msa.cell.at(i as usize, position as usize).is_aligned()));
 }
 
-pub unsafe extern "C-unwind" fn _psi_spread_gap_weights(
-    msa: *const _PSIMsa,
-    seq_weights: *mut _PSISequenceWeights,
+pub fn _psi_spread_gap_weights(
+    msa: &_PSIMsa,
+    seq_weights: &mut _PSISequenceWeights,
     nsg_compatibility_mode: Boolean,
 ) {
-    let k_gap_residue: u8 = AMINOACID_TO_NCBISTDAA[b'-' as usize];
+    let k_gap_residue: usize = AMINOACID_TO_NCBISTDAA[b'-' as usize] as usize;
     let k_x_residue: u8 = AMINOACID_TO_NCBISTDAA[b'X' as usize];
-    let mut pos: u32 = 0; /* residue position (ie: column number) */
-    let mut res: u32 = 0; /* residue */
-    let k_expected_num_matching_seqs: u32 = (if nsg_compatibility_mode != 0 { 0 } else { 1 }) as u32;
+    let k_expected_num_matching_seqs: u32 = if nsg_compatibility_mode != 0 { 0 } else { 1 };
 
-    debug_assert!(!msa.is_null());
-    debug_assert!(!seq_weights.is_null());
-
-    pos = 0;
-    while pos < (*(*msa).dimensions).query_length {
-        if *(*msa).num_matching_seqs.add(pos as usize) <= k_expected_num_matching_seqs
-            || (*(*(*msa).cell.add(kQueryIndex as usize)).add(pos as usize)).letter() as i32
-                == k_x_residue as i32
+    for pos in 0..msa.dimensions.query_length as usize {
+        if msa.num_matching_seqs[pos] <= k_expected_num_matching_seqs
+            || msa.cell.at(kQueryIndex as usize, pos).letter() == k_x_residue
         {
-            pos += 1;
             continue;
         }
 
         /* Disperse method of spreading the gap weights */
-        res = 0;
-        while res < (*msa).alphabet_size {
-            if *(*seq_weights).std_prob.add(res as usize) > kEpsilon {
-                *(*(*seq_weights).match_weights.add(pos as usize)).add(res as usize) +=
-                    *(*(*seq_weights).match_weights.add(pos as usize)).add(k_gap_residue as usize)
-                        * *(*seq_weights).std_prob.add(res as usize);
+        let match_weights = &mut seq_weights.match_weights[pos];
+        for res in 0..msa.alphabet_size as usize {
+            if seq_weights.std_prob[res] > kEpsilon {
+                match_weights[res] += match_weights[k_gap_residue] * seq_weights.std_prob[res];
             }
-            res += 1;
         }
-        *(*(*seq_weights).match_weights.add(pos as usize)).add(k_gap_residue as usize) = 0.0;
-        pos += 1;
+        match_weights[k_gap_residue] = 0.0;
     }
 }
 
@@ -2029,44 +1200,33 @@ pub const SEQUENCE_WEIGHTS_CHECK__ABORT_ON_FAILURE: i32 = 0;
 
 /// Verifies that each column of the match_weights field in the seq_weights
 /// structure adds up to 1.
-pub unsafe extern "C-unwind" fn _psi_check_sequence_weights(
-    msa: *const _PSIMsa,
-    seq_weights: *const _PSISequenceWeights,
+pub fn _psi_check_sequence_weights(
+    msa: &_PSIMsa,
+    seq_weights: &_PSISequenceWeights,
     nsg_compatibility_mode: Boolean,
 ) -> i32 {
     let k_x_residue: u8 = AMINOACID_TO_NCBISTDAA[b'X' as usize];
-    let mut pos: u32 = 0; /* residue position (ie: column number) */
-    let k_expected_num_matching_seqs: u32 = (if nsg_compatibility_mode != 0 { 0 } else { 1 }) as u32;
-    /* were there any sequences checked? */
-    debug_assert!(!msa.is_null());
-    debug_assert!(!seq_weights.is_null());
+    let k_expected_num_matching_seqs: u32 = if nsg_compatibility_mode != 0 { 0 } else { 1 };
 
-    pos = 0;
-    while pos < (*(*msa).dimensions).query_length {
+    for pos in 0..msa.dimensions.query_length as usize {
         let mut running_total: f64 = 0.0;
-        let mut residue: u32 = 0;
 
-        if *(*msa).num_matching_seqs.add(pos as usize) <= k_expected_num_matching_seqs
-            || (*(*(*msa).cell.add(kQueryIndex as usize)).add(pos as usize)).letter() as i32
-                == k_x_residue as i32
+        if msa.num_matching_seqs[pos] <= k_expected_num_matching_seqs
+            || msa.cell.at(kQueryIndex as usize, pos).letter() == k_x_residue
         {
             /* N.B.: the following statement allows for the sequence weights to
              * go unchecked. To allow more strict checking, enable the
              * SEQUENCE_WEIGHTS_CHECK__ABORT_ON_FAILURE #define above */
-            pos += 1;
             continue;
         }
 
-        residue = 0;
-        while residue < (*msa).alphabet_size {
-            running_total += *(*(*seq_weights).match_weights.add(pos as usize)).add(residue as usize);
-            residue += 1;
+        for match_weight in &seq_weights.match_weights[pos] {
+            running_total += match_weight;
         }
 
         if running_total < 0.99 || running_total > 1.01 {
             return PSIERR_BADSEQWEIGHTS;
         }
-        pos += 1;
     }
     /* This condition should never happen because it means that no sequences
      * were selected to calculate the sequence weights! */
@@ -2081,65 +1241,53 @@ pub const MAX_IND_OBSERVATIONS: i32 = 400;
 pub const PSEUDO_MAX: i32 = 1000000;
 
 /// Compute residue frequencies stage of PSSM creation
-pub unsafe extern "C-unwind" fn _psi_compute_freq_ratios(
-    msa: *const _PSIMsa,
-    seq_weights: *const _PSISequenceWeights,
-    sbp: *const BlastScoreBlk,
-    aligned_blocks: *const _PSIAlignedBlock,
+///
+/// # Safety
+/// The matrix of `sbp` and its name have to be set.
+pub unsafe fn _psi_compute_freq_ratios(
+    msa: &_PSIMsa,
+    seq_weights: &mut _PSISequenceWeights,
+    sbp: &BlastScoreBlk,
+    aligned_blocks: &_PSIAlignedBlock,
     pseudo_count: i32,
     nsg_compatibility_mode: Boolean,
-    internal_pssm: *mut _PSIInternalPssmData,
+    internal_pssm: &mut _PSIInternalPssmData,
 ) -> i32 {
     /* Subscripts are indicated as follows: N_i, where i is a subscript of N */
     let k_x_residue: u8 = AMINOACID_TO_NCBISTDAA[b'X' as usize];
-    let mut freq_ratios: *mut SFreqRatios = null_mut(); /* matrix-specific frequency ratios */
-    let mut p: u32 = 0; /* index on positions */
-    let mut r: u32 = 0; /* index on residues */
     /*arbitrary constant to use for columns with
     zero observations in actual data (ZERO_OBS_PSEUDO in posit.c) */
     let k_zero_obs_pseudo: f64 = 30.0;
-    let mut expno: [f64; (MAX_IND_OBSERVATIONS + 1) as usize] = [0.0; (MAX_IND_OBSERVATIONS + 1) as usize]; /*table of expectations*/
-    let background_probabilities: *const f64 = blast_get_matrix_background_freq(CStr::from_ptr((*sbp).name)).map_or(null(), |freq| freq.as_ptr());
+    let mut expno = [0.0; (MAX_IND_OBSERVATIONS + 1) as usize]; /*table of expectations*/
+    let matrix_name = CStr::from_ptr(sbp.name);
+    let matrix = sbp.matrix_rows();
 
-    if msa.is_null()
-        || seq_weights.is_null()
-        || sbp.is_null()
-        || aligned_blocks.is_null()
-        || internal_pssm.is_null()
-    {
-        return PSIERR_BADPARAM;
-    }
-    debug_assert!((*sbp).alphabet_size as u32 == (*msa).alphabet_size);
+    debug_assert!(sbp.alphabet_size as u32 == msa.alphabet_size);
 
-    freq_ratios = _psi_matrix_frequency_ratios_new((*sbp).name);
+    /* matrix-specific frequency ratios; the original goes on without them */
+    let (Some(background_probabilities), Some(freq_ratios)) =
+        (blast_get_matrix_background_freq(matrix_name), _psi_matrix_frequency_ratios_new(matrix_name))
+    else {
+        return PSIERR_NOFREQRATIOS;
+    };
 
-    s_initialize_exp_num_observations(&raw mut expno[0], background_probabilities);
+    s_initialize_exp_num_observations(&mut expno, background_probabilities);
 
-    p = 0;
-    while p < (*(*msa).dimensions).query_length {
+    for p in 0..msa.dimensions.query_length as usize {
         let mut column_counts: f64 = 0.0; /*column-specific pseudocounts*/
         let mut observations: f64 = 0.0;
         let pseudo_weight: f64; /*multiplier for pseudocounts term*/
-        if (*(*(*msa).cell.add(kQueryIndex as usize)).add(p as usize)).letter() as i32 != k_x_residue as i32 {
-            observations = s_effective_observations(
-                aligned_blocks,
-                seq_weights,
-                p as i32,
-                (*(*msa).dimensions).query_length as i32,
-                expno.as_mut_ptr(),
-            );
+        let query_is_x = msa.cell.at(kQueryIndex as usize, p).letter() == k_x_residue;
+        if !query_is_x {
+            observations =
+                s_effective_observations(aligned_blocks, seq_weights, p as i32, msa.dimensions.query_length as i32, &expno);
 
             // this is done so that effective observations can be reported in
             // diagnostics
-            *(*seq_weights).independent_observations.add(p as usize) = observations;
+            seq_weights.independent_observations[p] = observations;
 
             if 0 == pseudo_count {
-                column_counts = s_column_specific_pseudocounts(
-                    seq_weights,
-                    p as i32,
-                    background_probabilities,
-                    observations,
-                );
+                column_counts = s_column_specific_pseudocounts(seq_weights, p as i32, background_probabilities, observations);
             } else {
                 column_counts = pseudo_count as f64;
             }
@@ -2151,65 +1299,48 @@ pub unsafe extern "C-unwind" fn _psi_compute_freq_ratios(
             pseudo_weight = column_counts;
         }
 
-        r = 0;
-        while r < (*msa).alphabet_size {
+        let match_weights = &seq_weights.match_weights[p];
+        let ratios = &mut internal_pssm.freq_ratios[p];
+        for r in 0..msa.alphabet_size as usize {
             /* If there is an 'X' in the query sequence at position p
             or the standard probability of residue r is close to 0 */
-            if (*(*(*msa).cell.add(kQueryIndex as usize)).add(p as usize)).letter() as i32
-                == k_x_residue as i32
-                || *(*seq_weights).std_prob.add(r as usize) <= kEpsilon
-            {
-                *(*(*internal_pssm).freq_ratios.add(p as usize)).add(r as usize) = 0.0;
+            if query_is_x || seq_weights.std_prob[r] <= kEpsilon {
+                ratios[r] = 0.0;
             } else {
-                let mut i: u32 = 0; /* loop index */
-
                 /* beta( Sum_j(f_j r_ij) ) in formula 2 */
                 let mut pseudo: f64 = 0.0;
                 /* Renamed to match the formula in the paper */
                 let k_beta: f64 = pseudo_weight;
-                let mut numerator: f64 = 0.0; /* intermediate term */
-                let mut denominator: f64 = 0.0; /* intermediate term */
-                let mut q_over_p_estimate: f64 = 0.0; /* intermediate term */
 
                 /* so that it can be saved in diagnostics */
-                *(*internal_pssm).pseudocounts.add(p as usize) = k_beta;
+                internal_pssm.pseudocounts[p] = k_beta;
 
                 /* As specified in 2001 paper, underlying matrix frequency
                 ratios are used here */
-                i = 0;
-                while i < (*msa).alphabet_size {
-                    if *(*(*(*sbp).matrix).data.add(r as usize)).add(i as usize) != BLAST_SCORE_MIN {
-                        pseudo += *(*(*seq_weights).match_weights.add(p as usize)).add(i as usize)
-                            * *(*(*freq_ratios).data.add(r as usize)).add(i as usize);
+                for ((score, match_weight), ratio) in matrix[r].iter().zip(match_weights).zip(&freq_ratios.data[r]) {
+                    if *score != BLAST_SCORE_MIN {
+                        pseudo += match_weight * ratio;
                     }
-                    i += 1;
                 }
                 pseudo *= k_beta;
 
-                numerator = observations * *(*(*seq_weights).match_weights.add(p as usize)).add(r as usize)
-                    / *(*seq_weights).std_prob.add(r as usize)
-                    + pseudo;
+                let numerator: f64 = observations * match_weights[r] / seq_weights.std_prob[r] + pseudo;
 
-                denominator = observations + k_beta;
+                let denominator: f64 = observations + k_beta;
 
                 if nsg_compatibility_mode != 0 && denominator == 0.0 {
                     return PSIERR_UNKNOWN;
                 } else {
                     debug_assert!(denominator != 0.0);
                 }
-                q_over_p_estimate = numerator / denominator;
+                let q_over_p_estimate: f64 = numerator / denominator;
 
                 /* Note artificial multiplication by standard probability
                  * to normalize */
-                *(*(*internal_pssm).freq_ratios.add(p as usize)).add(r as usize) =
-                    q_over_p_estimate * *(*seq_weights).std_prob.add(r as usize);
+                ratios[r] = q_over_p_estimate * seq_weights.std_prob[r];
             }
-            r += 1;
         }
-        p += 1;
     }
-
-    freq_ratios = _psi_matrix_frequency_ratios_free(freq_ratios);
 
     PSI_SUCCESS
 }
@@ -2222,60 +1353,48 @@ pub unsafe extern "C-unwind" fn _psi_compute_freq_ratios(
 /// @param pseudo_count pseudo count constant [in]
 /// @param internal_pssm PSSM [out]
 /// @return status
-pub unsafe extern "C-unwind" fn _psi_compute_freq_ratios_from_c_ds(
-    cd_msa: *const PSICdMsa,
-    seq_weights: *const _PSISequenceWeights,
-    sbp: *const BlastScoreBlk,
+///
+/// # Safety
+/// The matrix of `sbp` and its name have to be set.
+pub unsafe fn _psi_compute_freq_ratios_from_c_ds(
+    cd_msa: &PSICdMsa,
+    seq_weights: &_PSISequenceWeights,
+    sbp: &BlastScoreBlk,
     pseudo_count: i32,
-    internal_pssm: *mut _PSIInternalPssmData,
+    internal_pssm: &mut _PSIInternalPssmData,
 ) -> i32 {
     let k_x_residue: u8 = AMINOACID_TO_NCBISTDAA[b'X' as usize];
-    let mut freq_ratios: *mut SFreqRatios = null_mut(); /* matrix-specific frequency ratios */
-    let mut p: u32 = 0; /* index on positions */
-    let mut r: u32 = 0; /* index on residues */
     /*arbitrary constant to use for columns with
     zero observations in actual data (ZERO_OBS_PSEUDO in posit.c) */
     let k_zero_obs_pseudo: f64 = 30.0;
+    let matrix_name = CStr::from_ptr(sbp.name);
+    let matrix = sbp.matrix_rows();
 
-    let mut background_probabilities: *const f64 = null();
-
-    if cd_msa.is_null()
-        || seq_weights.is_null()
-        || sbp.is_null()
-        || internal_pssm.is_null()
-        || pseudo_count < 0
-    {
+    if pseudo_count < 0 {
         return PSIERR_BADPARAM;
     }
 
-    freq_ratios = _psi_matrix_frequency_ratios_new((*sbp).name);
-    if freq_ratios.is_null() {
+    /* matrix-specific frequency ratios */
+    let Some(freq_ratios) = _psi_matrix_frequency_ratios_new(matrix_name) else {
         return PSIERR_OUTOFMEM;
-    }
+    };
 
-    background_probabilities = blast_get_matrix_background_freq(CStr::from_ptr((*sbp).name)).map_or(null(), |freq| freq.as_ptr());
-    if background_probabilities.is_null() {
+    let Some(background_probabilities) = blast_get_matrix_background_freq(matrix_name) else {
         return PSIERR_OUTOFMEM;
-    }
+    };
 
-    p = 0;
-    while p < (*(*cd_msa).dimensions).query_length {
+    for (p, &query_residue) in cd_msa.query.iter().enumerate() {
         let mut column_counts: f64 = 0.0; /*column-specific pseudocounts*/
         let mut observations: f64 = 0.0;
         let pseudo_weight: f64; /*multiplier for pseudocounts term*/
 
-        if *(*cd_msa).query.add(p as usize) != k_x_residue {
+        if query_residue != k_x_residue {
             /* observations will be used as alpha in equation 2 in the 2001
             paper */
-            observations = MAX(0.0, *(*seq_weights).independent_observations.add(p as usize) - 1.0);
+            observations = MAX(0.0, seq_weights.independent_observations[p] - 1.0);
 
             if 0 == pseudo_count {
-                column_counts = s_column_specific_pseudocounts(
-                    seq_weights,
-                    p as i32,
-                    background_probabilities,
-                    observations,
-                );
+                column_counts = s_column_specific_pseudocounts(seq_weights, p as i32, background_probabilities, observations);
             } else {
                 column_counts = pseudo_count as f64;
             }
@@ -2288,103 +1407,68 @@ pub unsafe extern "C-unwind" fn _psi_compute_freq_ratios_from_c_ds(
             pseudo_weight = column_counts;
         }
 
-        r = 0;
-        while r < (*sbp).alphabet_size as u32 {
+        let match_weights = &seq_weights.match_weights[p];
+        let ratios = &mut internal_pssm.freq_ratios[p];
+        for r in 0..sbp.alphabet_size as usize {
             /* If there is an 'X' in the query sequence at position p
             or the standard probability of residue r is close to 0 */
-            if *(*cd_msa).query.add(p as usize) == k_x_residue
-                || *(*seq_weights).std_prob.add(r as usize) <= kEpsilon
-            {
-                *(*(*internal_pssm).freq_ratios.add(p as usize)).add(r as usize) = 0.0;
+            if query_residue == k_x_residue || seq_weights.std_prob[r] <= kEpsilon {
+                ratios[r] = 0.0;
             } else {
-                let mut i: u32 = 0; /* loop index */
-
                 /* beta( Sum_j(f_j r_ij) ) in formula 2 */
                 let mut pseudo: f64 = 0.0;
                 /* Renamed to match the formula in the paper */
                 let k_beta: f64 = pseudo_weight;
-                let mut numerator: f64 = 0.0; /* intermediate term */
-                let mut denominator: f64 = 0.0; /* intermediate term */
-                let mut q_over_p_estimate: f64 = 0.0; /* intermediate term */
 
                 /* As specified in 2001 paper, underlying matrix frequency
                 ratios are used here */
-                i = 0;
-                while i < (*sbp).alphabet_size as u32 {
-                    if *(*(*(*sbp).matrix).data.add(r as usize)).add(i as usize) != BLAST_SCORE_MIN {
-                        pseudo += *(*(*seq_weights).match_weights.add(p as usize)).add(i as usize)
-                            * *(*(*freq_ratios).data.add(r as usize)).add(i as usize);
+                for ((score, match_weight), ratio) in matrix[r].iter().zip(match_weights).zip(&freq_ratios.data[r]) {
+                    if *score != BLAST_SCORE_MIN {
+                        pseudo += match_weight * ratio;
                     }
-                    i += 1;
                 }
                 pseudo *= k_beta;
 
-                numerator = observations * *(*(*seq_weights).match_weights.add(p as usize)).add(r as usize)
-                    / *(*seq_weights).std_prob.add(r as usize)
-                    + pseudo;
+                let numerator: f64 = observations * match_weights[r] / seq_weights.std_prob[r] + pseudo;
 
-                denominator = observations + k_beta;
+                let denominator: f64 = observations + k_beta;
 
                 debug_assert!(denominator != 0.0);
 
-                q_over_p_estimate = numerator / denominator;
+                let q_over_p_estimate: f64 = numerator / denominator;
 
                 /* Note artificial multiplication by standard probability
                  * to normalize */
-                *(*(*internal_pssm).freq_ratios.add(p as usize)).add(r as usize) =
-                    q_over_p_estimate * *(*seq_weights).std_prob.add(r as usize);
+                ratios[r] = q_over_p_estimate * seq_weights.std_prob[r];
             }
-            r += 1;
         }
-        p += 1;
     }
-
-    freq_ratios = _psi_matrix_frequency_ratios_free(freq_ratios);
 
     PSI_SUCCESS
 }
 
 /// port of posInitializeInformation
-pub unsafe extern "C-unwind" fn _psi_calculate_information_content_from_score_matrix(
-    score_mat: *mut *mut i32,
-    std_prob: *const f64,
-    query: *const u8,
-    query_length: u32,
-    alphabet_sz: u32,
+pub fn _psi_calculate_information_content_from_score_matrix(
+    score_mat: &[&[i32]],
+    std_prob: &[f64; BLASTAA_SIZE as usize],
+    query: &[u8],
     lambda: f64,
-) -> *mut f64 {
-    let mut retval: *mut f64 = null_mut(); /* the return value */
-    let mut p: u32 = 0; /* index on positions */
-    let mut r: u32 = 0; /* index on residues */
+) -> Vec<f64> {
+    query
+        .iter()
+        .map(|&residue| {
+            let mut info_sum: f64 = 0.0;
 
-    if std_prob.is_null() || score_mat.is_null() {
-        return null_mut();
-    }
-
-    retval = calloc(query_length as usize, size_of::<f64>()).cast();
-    if retval.is_null() {
-        return null_mut();
-    }
-
-    p = 0;
-    while p < query_length {
-        let mut info_sum: f64 = 0.0;
-
-        r = 0;
-        while r < alphabet_sz {
-            if *std_prob.add(r as usize) > kEpsilon {
-                let score: i32 = *(*score_mat.add(*query.add(p as usize) as usize)).add(r as usize);
-                let exponent: f64 = exp(score as f64 * lambda);
-                let tmp: f64 = *std_prob.add(r as usize) * exponent;
-                info_sum += tmp * log(tmp / *std_prob.add(r as usize)) / NCBIMATH_LN2;
+            for (&score, &std_prob) in score_mat[residue as usize].iter().zip(std_prob) {
+                if std_prob > kEpsilon {
+                    let exponent: f64 = exp(score as f64 * lambda);
+                    let tmp: f64 = std_prob * exponent;
+                    info_sum += tmp * log(tmp / std_prob) / NCBIMATH_LN2;
+                }
             }
-            r += 1;
-        }
-        *retval.add(p as usize) = info_sum;
-        p += 1;
-    }
-
-    retval
+            info_sum
+        })
+        .collect()
 }
 
 /// Calculates the information content from the residue frequencies calculated
@@ -2397,140 +1481,106 @@ pub unsafe extern "C-unwind" fn _psi_calculate_information_content_from_score_ma
 /// @param query_length length of the query [in]
 /// @param alphabet_sz length of the alphabet used by the query [in]
 /// @return array of length query_length containing the information content per
-/// query position or NULL on error (e.g.: out-of-memory or NULL parameters)
-pub unsafe extern "C-unwind" fn _psi_calculate_information_content_from_freq_ratios(
-    freq_ratios: *mut *mut f64,
-    std_prob: *const f64,
+/// query position
+pub fn _psi_calculate_information_content_from_freq_ratios(
+    freq_ratios: &Nlm_DenseMatrix<f64>,
+    std_prob: &[f64; BLASTAA_SIZE as usize],
     query_length: u32,
     alphabet_sz: u32,
-) -> *mut f64 {
-    let mut retval: *mut f64 = null_mut(); /* the return value */
-    let mut p: u32 = 0; /* index on positions */
-    let mut r: u32 = 0; /* index on residues */
+) -> Vec<f64> {
+    (0..query_length as usize)
+        .map(|p| {
+            let mut info_sum: f64 = 0.0;
 
-    if std_prob.is_null() || freq_ratios.is_null() {
-        return null_mut();
-    }
-
-    retval = calloc(query_length as usize, size_of::<f64>()).cast();
-    if retval.is_null() {
-        return null_mut();
-    }
-
-    p = 0;
-    while p < query_length {
-        let mut info_sum: f64 = 0.0;
-
-        r = 0;
-        while r < alphabet_sz {
-            if *std_prob.add(r as usize) > kEpsilon {
-                /* Division compensates for multiplication in
-                 * _PSIComputeFreqRatios */
-                let q_over_p_estimate: f64 =
-                    *(*freq_ratios.add(p as usize)).add(r as usize) / *std_prob.add(r as usize);
-                if q_over_p_estimate > kEpsilon {
-                    info_sum += *(*freq_ratios.add(p as usize)).add(r as usize) * log(q_over_p_estimate)
-                        / NCBIMATH_LN2;
+            for (&freq_ratio, &std_prob) in freq_ratios[p][..alphabet_sz as usize].iter().zip(std_prob) {
+                if std_prob > kEpsilon {
+                    /* Division compensates for multiplication in
+                     * _PSIComputeFreqRatios */
+                    let q_over_p_estimate: f64 = freq_ratio / std_prob;
+                    if q_over_p_estimate > kEpsilon {
+                        info_sum += freq_ratio * log(q_over_p_estimate) / NCBIMATH_LN2;
+                    }
                 }
             }
-            r += 1;
-        }
-        *retval.add(p as usize) = info_sum;
-        p += 1;
-    }
-
-    retval
+            info_sum
+        })
+        .collect()
 }
 
 /// FIXME: Answer questions
 /// FIXME: need ideal_labmda, regular scoring matrix, length of query
 /// port of posFreqsToMatrix
-pub unsafe extern "C-unwind" fn _psi_convert_freq_ratios_to_pssm(
-    internal_pssm: *mut _PSIInternalPssmData,
-    query: *const u8,
-    sbp: *const BlastScoreBlk,
-    std_probs: *const f64,
+///
+/// # Safety
+/// The matrix of `sbp`, its name and the ideal parameters have to be set.
+pub unsafe fn _psi_convert_freq_ratios_to_pssm(
+    internal_pssm: &mut _PSIInternalPssmData,
+    query: &[u8],
+    sbp: &BlastScoreBlk,
+    std_probs: &[f64; BLASTAA_SIZE as usize],
 ) -> i32 {
-    let k_x_residue: u32 = AMINOACID_TO_NCBISTDAA[b'X' as usize] as u32;
-    let k_star_residue: u32 = AMINOACID_TO_NCBISTDAA[b'*' as usize] as u32;
-    let mut i: u32 = 0;
-    let mut j: u32 = 0;
+    let k_x_residue: usize = AMINOACID_TO_NCBISTDAA[b'X' as usize] as usize;
+    let k_star_residue: usize = AMINOACID_TO_NCBISTDAA[b'*' as usize] as usize;
+    let matrix = sbp.matrix_rows();
+
+    let ideal_lambda: f64 = (*sbp.kbp_ideal).lambda;
     /* only needed when there are not
     residue frequencies for a given
     column */
-    let mut freq_ratios: *mut SFreqRatios = null_mut();
-    let mut ideal_lambda: f64 = 0.0;
-
-    if internal_pssm.is_null() || sbp.is_null() || std_probs.is_null() {
-        return PSIERR_BADPARAM;
-    }
-
-    ideal_lambda = (*(*sbp).kbp_ideal).lambda;
-    freq_ratios = _psi_matrix_frequency_ratios_new((*sbp).name);
+    let freq_ratios = _psi_matrix_frequency_ratios_new(CStr::from_ptr(sbp.name));
 
     /* Each column is a position in the query */
-    i = 0;
-    while i < (*internal_pssm).ncols {
+    for i in 0..internal_pssm.ncols as usize {
         /* True if all frequencies in column i are zero */
-        let mut is_unaligned_column: Boolean = TRUE;
-        let k_residue: u32 = *query.add(i as usize) as u32;
+        let mut is_unaligned_column = true;
+        let k_residue = query[i] as usize;
+        let scaled_pssm = &mut internal_pssm.scaled_pssm[i];
 
-        j = 0;
-        while j < (*sbp).alphabet_size as u32 {
+        for j in 0..sbp.alphabet_size as usize {
             let mut q_over_p_estimate: f64 = 0.0;
 
             /* Division compensates for multiplication in
              * _PSIComputeFreqRatios */
-            if *std_probs.add(j as usize) > kEpsilon {
-                q_over_p_estimate = *(*(*internal_pssm).freq_ratios.add(i as usize)).add(j as usize)
-                    / *std_probs.add(j as usize);
+            if std_probs[j] > kEpsilon {
+                q_over_p_estimate = internal_pssm.freq_ratios[i][j] / std_probs[j];
             }
 
-            if is_unaligned_column != 0 && q_over_p_estimate != 0.0 {
-                is_unaligned_column = FALSE;
+            if is_unaligned_column && q_over_p_estimate != 0.0 {
+                is_unaligned_column = false;
             }
 
             /* Populate scaled matrix */
-            if q_over_p_estimate == 0.0 || *std_probs.add(j as usize) < kEpsilon {
-                *(*(*internal_pssm).scaled_pssm.add(i as usize)).add(j as usize) = BLAST_SCORE_MIN;
+            if q_over_p_estimate == 0.0 || std_probs[j] < kEpsilon {
+                scaled_pssm[j] = BLAST_SCORE_MIN;
             } else {
                 let tmp: f64 = log(q_over_p_estimate) / ideal_lambda;
-                *(*(*internal_pssm).scaled_pssm.add(i as usize)).add(j as usize) =
-                    blast_nint(kPSIScaleFactor as f64 * tmp) as i32;
+                scaled_pssm[j] = blast_nint(kPSIScaleFactor as f64 * tmp) as i32;
             }
 
-            if (j == k_x_residue || j == k_star_residue)
-                && *(*(*(*sbp).matrix).data.add(k_residue as usize)).add(k_x_residue as usize)
-                    != BLAST_SCORE_MIN
-            {
-                *(*(*internal_pssm).scaled_pssm.add(i as usize)).add(j as usize) =
-                    *(*(*(*sbp).matrix).data.add(k_residue as usize)).add(j as usize) * kPSIScaleFactor;
+            if (j == k_x_residue || j == k_star_residue) && matrix[k_residue][k_x_residue] != BLAST_SCORE_MIN {
+                scaled_pssm[j] = matrix[k_residue][j] * kPSIScaleFactor;
             }
-            j += 1;
         }
 
-        if is_unaligned_column != 0 {
-            j = 0;
-            while j < (*sbp).alphabet_size as u32 {
-                *(*(*internal_pssm).pssm.add(i as usize)).add(j as usize) =
-                    *(*(*(*sbp).matrix).data.add(k_residue as usize)).add(j as usize);
+        if is_unaligned_column {
+            let Some(freq_ratios) = &freq_ratios else {
+                return PSIERR_NOFREQRATIOS;
+            };
+            for j in 0..sbp.alphabet_size as usize {
+                internal_pssm.pssm[i][j] = matrix[k_residue][j];
 
-                if *(*(*freq_ratios).data.add(k_residue as usize)).add(j as usize) != 0.0 {
-                    let tmp: f64 = (kPSIScaleFactor * (*freq_ratios).bit_scale_factor) as f64
-                        * log(*(*(*freq_ratios).data.add(k_residue as usize)).add(j as usize))
+                if freq_ratios.data[k_residue][j] != 0.0 {
+                    let tmp: f64 = (kPSIScaleFactor * freq_ratios.bit_scale_factor) as f64
+                        * log(freq_ratios.data[k_residue][j])
                         / NCBIMATH_LN2;
 
-                    *(*(*internal_pssm).scaled_pssm.add(i as usize)).add(j as usize) = blast_nint(tmp) as i32;
+                    scaled_pssm[j] = blast_nint(tmp) as i32;
                 } else {
-                    *(*(*internal_pssm).scaled_pssm.add(i as usize)).add(j as usize) = BLAST_SCORE_MIN;
+                    scaled_pssm[j] = BLAST_SCORE_MIN;
                 }
-                j += 1;
             }
         }
-        i += 1;
     }
-
-    freq_ratios = _psi_matrix_frequency_ratios_free(freq_ratios);
 
     PSI_SUCCESS
 }
@@ -2538,89 +1588,80 @@ pub unsafe extern "C-unwind" fn _psi_convert_freq_ratios_to_pssm(
 /// FIXME: change so that only lambda is calculated inside the loop that scales
 /// the matrix and kappa is calculated before returning from this function.
 /// Scaling factor should be optional argument to accomodate kappa.c's needs?
-pub unsafe extern "C-unwind" fn _psi_scale_matrix(
-    query: *const u8,
-    std_probs: *const f64,
-    internal_pssm: *mut _PSIInternalPssmData,
-    sbp: *mut BlastScoreBlk,
+///
+/// # Safety
+/// The Karlin-Altschul parameters of `sbp` for PSI-BLAST, and the ideal ones, have to be set.
+pub unsafe fn _psi_scale_matrix(
+    query: &[u8],
+    std_probs: &[f64; BLASTAA_SIZE as usize],
+    internal_pssm: &mut _PSIInternalPssmData,
+    sbp: &mut BlastScoreBlk,
 ) -> i32 {
-    let mut first_time: Boolean = TRUE;
-    let mut index: u32 = 0; /* loop index */
-    let mut scaled_pssm: *mut *mut i32 = null_mut();
-    let mut pssm: *mut *mut i32 = null_mut();
+    let mut first_time = true;
     let mut factor: f64;
     let mut factor_low: f64 = 1.0;
     let mut factor_high: f64 = 1.0;
-    /* ideal value of ungapped lambda for
-    underlying scoring matrix */
-    let mut ideal_lambda: f64 = 0.0;
     /* Karlin-Altschul parameter calculated
     from scaled matrix*/
-    let mut new_lambda: f64 = 0.0;
+    let mut new_lambda: f64;
 
-    let mut query_length: u32 = 0;
-    let mut too_high: Boolean = TRUE;
+    let mut too_high = true;
 
-    if internal_pssm.is_null() || sbp.is_null() || query.is_null() || std_probs.is_null() {
+    /* DELTA-BLAST has a null pointer for an empty query, for which there are no Karlin-Altschul parameters */
+    if query.is_empty() {
         return PSIERR_BADPARAM;
     }
 
-    debug_assert!(!(*(*sbp).kbp_psi.add(0)).is_null());
-    debug_assert!(!(*sbp).kbp_ideal.is_null());
+    debug_assert!(!(*sbp.kbp_psi.add(0)).is_null());
+    debug_assert!(!sbp.kbp_ideal.is_null());
 
-    scaled_pssm = (*internal_pssm).scaled_pssm;
-    pssm = (*internal_pssm).pssm;
-    ideal_lambda = (*(*sbp).kbp_ideal).lambda;
-    query_length = (*internal_pssm).ncols;
+    let _PSIInternalPssmData { pssm, scaled_pssm, .. } = internal_pssm;
+    /* ideal value of ungapped lambda for
+    underlying scoring matrix */
+    let ideal_lambda: f64 = (*sbp.kbp_ideal).lambda;
+
+    let mut scale = |factor: f64, sbp: &mut BlastScoreBlk| -> f64 {
+        for (score, &scaled) in pssm.data_mut().iter_mut().zip(scaled_pssm.data()) {
+            *score = if scaled != BLAST_SCORE_MIN {
+                blast_nint(factor * scaled as f64 / kPSIScaleFactor as f64) as i32
+            } else {
+                BLAST_SCORE_MIN
+            };
+        }
+        // Safety: that of this function
+        unsafe {
+            _psi_update_lambda_k(pssm, query, std_probs, sbp);
+            (**sbp.kbp_psi.add(0)).lambda
+        }
+    };
 
     factor = 1.0;
     loop {
-        let mut i: u32 = 0;
-        let mut j: u32 = 0;
-
-        i = 0;
-        while i < (*internal_pssm).ncols {
-            j = 0;
-            while j < (*internal_pssm).nrows {
-                if *(*scaled_pssm.add(i as usize)).add(j as usize) != BLAST_SCORE_MIN {
-                    *(*pssm.add(i as usize)).add(j as usize) = blast_nint(
-                        factor * *(*scaled_pssm.add(i as usize)).add(j as usize) as f64
-                            / kPSIScaleFactor as f64,
-                    ) as i32;
-                } else {
-                    *(*pssm.add(i as usize)).add(j as usize) = BLAST_SCORE_MIN;
-                }
-                j += 1;
-            }
-            i += 1;
-        }
-        _psi_update_lambda_k(pssm.cast(), query, query_length, std_probs, sbp);
-
-        new_lambda = (**(*sbp).kbp_psi.add(0)).lambda;
+        new_lambda = scale(factor, sbp);
 
         if new_lambda > ideal_lambda {
-            if first_time != 0 {
+            if first_time {
                 factor_high = 1.0 + kPositScalingPercent;
                 factor = factor_high;
                 factor_low = 1.0;
-                too_high = TRUE;
-                first_time = FALSE;
+                too_high = true;
+                first_time = false;
             } else {
-                if too_high == FALSE {
+                if !too_high {
                     break;
                 }
                 factor_high += factor_high - 1.0;
                 factor = factor_high;
             }
         } else if new_lambda > 0.0 {
-            if first_time != 0 {
+            if first_time {
                 factor_high = 1.0;
                 factor_low = 1.0 - kPositScalingPercent;
                 factor = factor_low;
-                too_high = FALSE;
-                first_time = FALSE;
+                too_high = false;
+                first_time = false;
             } else {
-                if too_high == TRUE {
+                if too_high {
                     break;
                 }
                 factor_low += factor_low - 1.0;
@@ -2632,40 +1673,16 @@ pub unsafe extern "C-unwind" fn _psi_scale_matrix(
     }
 
     /* Binary search for kPositScalingNumIterations times */
-    index = 0;
-    while index < kPositScalingNumIterations {
-        let mut i: u32 = 0;
-        let mut j: u32 = 0;
-
+    for _ in 0..kPositScalingNumIterations {
         factor = (factor_high + factor_low) / 2.0;
 
-        i = 0;
-        while i < (*internal_pssm).ncols {
-            j = 0;
-            while j < (*internal_pssm).nrows {
-                if *(*scaled_pssm.add(i as usize)).add(j as usize) != BLAST_SCORE_MIN {
-                    *(*pssm.add(i as usize)).add(j as usize) = blast_nint(
-                        factor * *(*scaled_pssm.add(i as usize)).add(j as usize) as f64
-                            / kPSIScaleFactor as f64,
-                    ) as i32;
-                } else {
-                    *(*pssm.add(i as usize)).add(j as usize) = BLAST_SCORE_MIN;
-                }
-                j += 1;
-            }
-            i += 1;
-        }
-
-        _psi_update_lambda_k(pssm.cast(), query, query_length, std_probs, sbp);
-
-        new_lambda = (**(*sbp).kbp_psi.add(0)).lambda;
+        new_lambda = scale(factor, sbp);
 
         if new_lambda > ideal_lambda {
             factor_low = factor;
         } else {
             factor_high = factor;
         }
-        index += 1;
     }
 
     PSI_SUCCESS
@@ -2678,37 +1695,36 @@ pub unsafe extern "C-unwind" fn _psi_scale_matrix(
 /// consolidated, eliminating the need for blast_posit.[hc]. Please note that
 /// blast_kappa.c's scalePosMatrix also does something very similar.
 /// @todo remove std_probs as it's not used
-pub unsafe extern "C-unwind" fn _impala_scale_matrix(
-    query: *const u8,
-    _std_probs: *const f64,
-    internal_pssm: *mut _PSIInternalPssmData,
-    sbp: *mut BlastScoreBlk,
+///
+/// # Safety
+/// The matrix of `sbp`, its name and the Karlin-Altschul parameters have to be set.
+pub unsafe fn _impala_scale_matrix(
+    query: &[u8],
+    _std_probs: &[f64; BLASTAA_SIZE as usize],
+    internal_pssm: &mut _PSIInternalPssmData,
+    sbp: &mut BlastScoreBlk,
     scaling_factor: f64,
 ) -> i32 {
-    let mut pos_search: *mut Kappa_posSearchItems = null_mut();
-    let mut compact_search: *mut Kappa_compactSearchItems = null_mut();
-    let mut retval: i32 = PSI_SUCCESS;
+    let (ncols, nrows) = (internal_pssm.ncols, internal_pssm.nrows);
+    /* the original has no check here, see _psi_scale_matrix() */
+    if query.is_empty() {
+        return PSIERR_BADPARAM;
+    }
+    let matrix_name = CStr::from_ptr(sbp.name);
+    let Some(mut pos_search) = kappa_pos_search_items_new(
+        ncols,
+        matrix_name,
+        &mut internal_pssm.scaled_pssm,
+        internal_pssm.freq_ratios.rows(),
+    ) else {
+        return PSIERR_NOFREQRATIOS;
+    };
+    let compact_search = kappa_compact_search_items_new(query, sbp);
 
-    pos_search = kappa_pos_search_items_new(
-        (*internal_pssm).ncols,
-        (*sbp).name,
-        (*internal_pssm).scaled_pssm,
-        (*internal_pssm).freq_ratios,
-    );
-    compact_search = kappa_compact_search_items_new(query, (*internal_pssm).ncols, sbp);
-
-    retval = kappa_impala_scaling(pos_search, compact_search, scaling_factor, TRUE, sbp);
+    let retval: i32 = kappa_impala_scaling(&mut pos_search, &compact_search, scaling_factor, TRUE, sbp);
 
     /* Overwrite unscaled PSSM with scaled PSSM */
-    _psi_copy_matrix_int(
-        (*internal_pssm).pssm,
-        (*internal_pssm).scaled_pssm,
-        (*internal_pssm).ncols,
-        (*internal_pssm).nrows,
-    );
-
-    pos_search = kappa_pos_search_items_free(pos_search);
-    compact_search = kappa_compact_search_items_free(compact_search);
+    _psi_copy_matrix_int(&mut internal_pssm.pssm, &internal_pssm.scaled_pssm, ncols, nrows);
 
     retval
 }
@@ -2718,22 +1734,9 @@ pub unsafe extern "C-unwind" fn _impala_scale_matrix(
 /// @param seq sequence to examine [in]
 /// @param length length of the sequence above [in]
 /// @return number of non-X residues in the sequence
-pub unsafe extern "C-unwind" fn _psi_sequence_length_without_x(seq: *const u8, length: u32) -> u32 {
+pub fn _psi_sequence_length_without_x(seq: &[u8]) -> u32 {
     let k_x_residue: u8 = AMINOACID_TO_NCBISTDAA[b'X' as usize];
-    let mut retval: u32 = 0; /* the return value */
-    let mut i: u32 = 0; /* loop index */
-
-    debug_assert!(!seq.is_null());
-
-    i = 0;
-    while i < length {
-        if *seq.add(i as usize) != k_x_residue {
-            retval += 1;
-        }
-        i += 1;
-    }
-
-    retval
+    seq.iter().filter(|&&residue| residue != k_x_residue).count() as u32
 }
 
 /// Compute the probabilities for each score in the PSSM.
@@ -2747,102 +1750,70 @@ pub unsafe extern "C-unwind" fn _psi_sequence_length_without_x(seq: *const u8, l
 /// probabilities [in]
 /// @param sbp score block structure initialized for the scoring system used
 /// with the query sequence [in]
-/// @return structure containing the score frequencies, or NULL in case of error
-pub unsafe extern "C-unwind" fn _psi_compute_score_probabilities(
-    pssm: *mut *const i32,
-    query: *const u8,
-    query_length: u32,
-    std_probs: *const f64,
-    sbp: *const BlastScoreBlk,
+/// @return structure containing the score frequencies, or NULL in case of error; the caller owns it
+pub fn _psi_compute_score_probabilities(
+    pssm: &Nlm_DenseMatrix<i32>,
+    query: &[u8],
+    std_probs: &[f64; BLASTAA_SIZE as usize],
+    sbp: &BlastScoreBlk,
 ) -> *mut Blast_ScoreFreq {
     let k_x_residue: u8 = AMINOACID_TO_NCBISTDAA[b'X' as usize];
     let mut aa_alphabet: [u8; BLASTAA_SIZE as usize] = [0; BLASTAA_SIZE as usize]; /* ncbistdaa alphabet */
-    /* number of elements populated
-    in array above */
-    let mut alphabet_size: u32 = 0;
-    let mut effective_length: u32 = 0; /* length of query w/o Xs */
-    let mut p: u32 = 0; /* index on positions */
-    let mut r: u32 = 0; /* index on residues */
-    let mut s: i32 = 0; /* index on scores */
     let mut min_score: i32 = BLAST_SCORE_MAX; /* minimum score in pssm */
     let mut max_score: i32 = BLAST_SCORE_MIN; /* maximum score in pssm */
-    let mut score_freqs: *mut Blast_ScoreFreq = null_mut(); /* score frequencies */
 
-    debug_assert!(!pssm.is_null());
-    debug_assert!(!query.is_null());
-    debug_assert!(!std_probs.is_null());
-    debug_assert!(!sbp.is_null());
-    debug_assert!((*sbp).alphabet_code as i32 == BLASTAA_SEQ_CODE);
+    debug_assert!(sbp.alphabet_code as i32 == BLASTAA_SEQ_CODE);
 
-    alphabet_size =
-        blast_get_std_alphabet((*sbp).alphabet_code, aa_alphabet.as_mut_ptr(), BLASTAA_SIZE as u32) as u32;
+    // Safety: the size is that of the array
+    let alphabet_size = unsafe { blast_get_std_alphabet(sbp.alphabet_code, aa_alphabet.as_mut_ptr(), BLASTAA_SIZE as u32) };
     if alphabet_size <= 0 {
         return null_mut();
     }
-    debug_assert!(alphabet_size < BLASTAA_SIZE as u32);
+    /* number of elements populated
+    in array above */
+    let aa_alphabet = &aa_alphabet[..alphabet_size as usize];
 
-    effective_length = _psi_sequence_length_without_x(query, query_length);
+    let effective_length: u32 = _psi_sequence_length_without_x(query); /* length of query w/o Xs */
+
+    /* the scores of the letters of the alphabet at all positions but Xs */
+    let scores = || {
+        (query.iter().enumerate())
+            .filter(|&(_, &residue)| residue != k_x_residue)
+            .flat_map(|(p, _)| {
+                let column = &pssm[p];
+                aa_alphabet.iter().map(move |&aa| (aa, column[aa as usize]))
+            })
+            .filter(|&(_, k_score)| k_score > BLAST_SCORE_MIN && k_score < BLAST_SCORE_MAX)
+    };
 
     /* Get the minimum and maximum scores */
-    p = 0;
-    while p < query_length {
-        if *query.add(p as usize) == k_x_residue {
-            p += 1;
-            continue;
-        }
-        r = 0;
-        while r < alphabet_size {
-            let k_score: i32 = *(*pssm.add(p as usize)).add(aa_alphabet[r as usize] as usize);
-
-            if k_score <= BLAST_SCORE_MIN || k_score >= BLAST_SCORE_MAX {
-                r += 1;
-                continue;
-            }
-            max_score = MAX(k_score, max_score);
-            min_score = MIN(k_score, min_score);
-            r += 1;
-        }
-        p += 1;
+    for (_, k_score) in scores() {
+        max_score = MAX(k_score, max_score);
+        min_score = MIN(k_score, min_score);
     }
     debug_assert!(min_score != INT2_MAX);
     debug_assert!(max_score != INT2_MIN);
 
-    score_freqs = blast_score_freq_new(min_score, max_score);
-    if score_freqs.is_null() {
-        return null_mut();
+    let score_freqs: *mut Blast_ScoreFreq = unsafe { blast_score_freq_new(min_score, max_score) }; /* score frequencies */
+    // Safety: the structure is new, and `sprob0` has an element for each score from `min_score` to `max_score`
+    let (freqs, sprob) = unsafe {
+        let Some(freqs) = score_freqs.as_mut() else {
+            return null_mut();
+        };
+        let sprob = core::slice::from_raw_parts_mut(freqs.sprob0, (max_score - min_score + 1) as usize);
+        (freqs, sprob)
+    };
+
+    freqs.obs_min = min_score;
+    freqs.obs_max = max_score;
+    for (aa, k_score) in scores() {
+        /* Increment the weight for the score in position p, residue r */
+        sprob[(k_score - min_score) as usize] += std_probs[aa as usize] / effective_length as f64;
     }
 
-    (*score_freqs).obs_min = min_score;
-    (*score_freqs).obs_max = max_score;
-    p = 0;
-    while p < query_length {
-        if *query.add(p as usize) == k_x_residue {
-            p += 1;
-            continue;
-        }
-
-        r = 0;
-        while r < alphabet_size {
-            let k_score: i32 = *(*pssm.add(p as usize)).add(aa_alphabet[r as usize] as usize);
-
-            if k_score <= BLAST_SCORE_MIN || k_score >= BLAST_SCORE_MAX {
-                r += 1;
-                continue;
-            }
-
-            /* Increment the weight for the score in position p, residue r */
-            *(*score_freqs).sprob.offset(k_score as isize) +=
-                *std_probs.add(aa_alphabet[r as usize] as usize) / effective_length as f64;
-            r += 1;
-        }
-        p += 1;
-    }
-
-    debug_assert!((*score_freqs).score_avg == 0.0);
-    s = min_score;
-    while s <= max_score {
-        (*score_freqs).score_avg += s as f64 * *(*score_freqs).sprob.offset(s as isize);
-        s += 1;
+    debug_assert!(freqs.score_avg == 0.0);
+    for (s, sprob) in (min_score..=max_score).zip(sprob) {
+        freqs.score_avg += s as f64 * *sprob;
     }
 
     score_freqs
@@ -2857,47 +1828,38 @@ pub unsafe extern "C-unwind" fn _psi_compute_score_probabilities(
 /// probabilities [in]
 /// @param sbp Score block structure where the calculated lambda and K will be
 /// returned [in|out]
-pub unsafe extern "C-unwind" fn _psi_update_lambda_k(
-    pssm: *mut *const i32,
-    query: *const u8,
-    query_length: u32,
-    std_probs: *const f64,
-    sbp: *mut BlastScoreBlk,
+///
+/// # Safety
+/// The Karlin-Altschul parameters of `sbp` have to be set.
+pub unsafe fn _psi_update_lambda_k(
+    pssm: &Nlm_DenseMatrix<i32>,
+    query: &[u8],
+    std_probs: &[f64; BLASTAA_SIZE as usize],
+    sbp: &mut BlastScoreBlk,
 ) {
-    let mut score_freqs: *mut Blast_ScoreFreq =
-        _psi_compute_score_probabilities(pssm, query, query_length, std_probs, sbp);
+    let score_freqs: *mut Blast_ScoreFreq = _psi_compute_score_probabilities(pssm, query, std_probs, sbp);
 
     /* Calculate lambda and K */
-    blast_karlin_blk_ungapped_calc(*(*sbp).kbp_psi.add(0), score_freqs);
+    blast_karlin_blk_ungapped_calc(*sbp.kbp_psi.add(0), score_freqs);
 
-    debug_assert!(!(*sbp).kbp_ideal.is_null());
-    debug_assert!(!(*(*sbp).kbp_psi.add(0)).is_null());
-    debug_assert!(!(*(*sbp).kbp_gap_std.add(0)).is_null());
-    debug_assert!(!(*(*sbp).kbp_gap_psi.add(0)).is_null());
+    debug_assert!(!sbp.kbp_ideal.is_null());
+    debug_assert!(!(*sbp.kbp_psi.add(0)).is_null());
+    debug_assert!(!(*sbp.kbp_gap_std.add(0)).is_null());
+    debug_assert!(!(*sbp.kbp_gap_psi.add(0)).is_null());
 
-    (**(*sbp).kbp_gap_psi.add(0)).k =
-        (**(*sbp).kbp_psi.add(0)).k * (**(*sbp).kbp_gap_std.add(0)).k / (*(*sbp).kbp_ideal).k;
-    (**(*sbp).kbp_gap_psi.add(0)).log_k = log((**(*sbp).kbp_gap_psi.add(0)).k);
+    let kbp_gap_psi = &mut **sbp.kbp_gap_psi.add(0);
+    kbp_gap_psi.k = (**sbp.kbp_psi.add(0)).k * (**sbp.kbp_gap_std.add(0)).k / (*sbp.kbp_ideal).k;
+    kbp_gap_psi.log_k = log(kbp_gap_psi.k);
 
-    score_freqs = blast_score_freq_free(score_freqs);
+    blast_score_freq_free(score_freqs);
 }
 
 /// Check if we still need this sequence
-pub unsafe extern "C-unwind" fn s_psi_discard_if_unused(msa: *mut _PSIPackedMsa, seq_index: u32) {
-    let mut contains_aligned_regions: Boolean = FALSE;
-    let mut i: u32 = 0;
+pub fn s_psi_discard_if_unused(msa: &mut _PSIPackedMsa, seq_index: u32) {
+    let contains_aligned_regions = msa.data[seq_index as usize].iter().any(|cell| cell.is_aligned());
 
-    i = 0;
-    while i < (*(*msa).dimensions).query_length {
-        if (*(*(*msa).data.add(seq_index as usize)).add(i as usize)).is_aligned() != 0 {
-            contains_aligned_regions = TRUE;
-            break;
-        }
-        i += 1;
-    }
-
-    if contains_aligned_regions == 0 {
-        *(*msa).use_sequence.add(seq_index as usize) = FALSE;
+    if !contains_aligned_regions {
+        msa.use_sequence[seq_index as usize] = false;
     }
 }
 
@@ -2910,30 +1872,12 @@ pub unsafe extern "C-unwind" fn s_psi_discard_if_unused(msa: *mut _PSIPackedMsa,
 /// @param   stop stop of the region to remove [in]
 /// @return  PSIERR_BADPARAM if no alignment is given, or if seq_index or stop
 ///          are invalid, PSI_SUCCESS otherwise
-pub unsafe extern "C-unwind" fn _psi_purge_aligned_region(
-    msa: *mut _PSIPackedMsa,
-    seq_index: u32,
-    start: u32,
-    stop: u32,
-) -> i32 {
-    let mut sequence_position: *mut _PSIPackedMsaCell = null_mut();
-    let mut i: u32 = 0;
-
-    if msa.is_null()
-        || seq_index == 0
-        || seq_index > (*(*msa).dimensions).num_seqs + 1
-        || stop > (*(*msa).dimensions).query_length
-    {
+pub fn _psi_purge_aligned_region(msa: &mut _PSIPackedMsa, seq_index: u32, start: u32, stop: u32) -> i32 {
+    if seq_index == 0 || seq_index > msa.dimensions.num_seqs + 1 || stop > msa.dimensions.query_length {
         return PSIERR_BADPARAM;
     }
 
-    sequence_position = *(*msa).data.add(seq_index as usize);
-    i = start;
-    while i < stop {
-        (*sequence_position.add(i as usize)).set_letter(0);
-        (*sequence_position.add(i as usize)).set_is_aligned(FALSE as u32);
-        i += 1;
-    }
+    msa.data[seq_index as usize][start as usize..stop as usize].fill(_PSIPackedMsaCell::new(0, false));
 
     s_psi_discard_if_unused(msa, seq_index);
 
@@ -2941,137 +1885,65 @@ pub unsafe extern "C-unwind" fn _psi_purge_aligned_region(
 }
 
 /// /
-pub unsafe extern "C-unwind" fn _psi_save_diagnostics(
-    msa: *const _PSIMsa,
-    aligned_block: *const _PSIAlignedBlock,
-    seq_weights: *const _PSISequenceWeights,
-    internal_pssm: *const _PSIInternalPssmData,
-    diagnostics: *mut PSIDiagnosticsResponse,
+pub fn _psi_save_diagnostics(
+    msa: &_PSIMsa,
+    aligned_block: &_PSIAlignedBlock,
+    seq_weights: &_PSISequenceWeights,
+    internal_pssm: &_PSIInternalPssmData,
+    diagnostics: &mut PSIDiagnosticsResponse,
 ) -> i32 {
-    let mut p: u32 = 0; /* index on positions */
-    let mut r: u32 = 0; /* index on residues */
     let k_x_residue: u8 = AMINOACID_TO_NCBISTDAA[b'X' as usize];
+    let (query_length, alphabet_size) = (diagnostics.query_length, diagnostics.alphabet_size);
 
-    if diagnostics.is_null()
-        || msa.is_null()
-        || aligned_block.is_null()
-        || seq_weights.is_null()
-        || internal_pssm.is_null()
-        || (*internal_pssm).freq_ratios.is_null()
-    {
-        return PSIERR_BADPARAM;
-    }
+    debug_assert!(msa.dimensions.query_length == query_length);
 
-    debug_assert!((*(*msa).dimensions).query_length == (*diagnostics).query_length);
-
-    if !(*diagnostics).information_content.is_null() {
-        let mut info: *mut f64 = _psi_calculate_information_content_from_freq_ratios(
-            (*internal_pssm).freq_ratios,
-            (*seq_weights).std_prob,
-            (*diagnostics).query_length,
-            (*diagnostics).alphabet_size,
+    if let Some(information_content) = &mut diagnostics.information_content {
+        *information_content = _psi_calculate_information_content_from_freq_ratios(
+            &internal_pssm.freq_ratios,
+            &seq_weights.std_prob,
+            query_length,
+            alphabet_size,
         );
-        if info.is_null() {
-            return PSIERR_OUTOFMEM;
-        }
-        p = 0;
-        while p < (*diagnostics).query_length {
-            *(*diagnostics).information_content.add(p as usize) = *info.add(p as usize);
-            p += 1;
-        }
-        sfree!(info);
     }
 
-    if !(*diagnostics).residue_freqs.is_null() {
-        p = 0;
-        while p < (*diagnostics).query_length {
-            r = 0;
-            while r < (*diagnostics).alphabet_size {
-                *(*(*diagnostics).residue_freqs.add(p as usize)).add(r as usize) =
-                    *(*(*msa).residue_counts.add(p as usize)).add(r as usize);
-                r += 1;
-            }
-            p += 1;
-        }
+    if let Some(residue_freqs) = &mut diagnostics.residue_freqs {
+        residue_freqs.data_mut().copy_from_slice(msa.residue_counts.data());
     }
 
-    if !(*diagnostics).weighted_residue_freqs.is_null() {
-        p = 0;
-        while p < (*diagnostics).query_length {
-            r = 0;
-            while r < (*diagnostics).alphabet_size {
-                *(*(*diagnostics).weighted_residue_freqs.add(p as usize)).add(r as usize) =
-                    *(*(*seq_weights).match_weights.add(p as usize)).add(r as usize);
-                r += 1;
-            }
-            p += 1;
-        }
+    if let Some(weighted_residue_freqs) = &mut diagnostics.weighted_residue_freqs {
+        weighted_residue_freqs.data_mut().copy_from_slice(seq_weights.match_weights.data());
     }
 
-    if !(*diagnostics).frequency_ratios.is_null() {
-        p = 0;
-        while p < (*diagnostics).query_length {
-            r = 0;
-            while r < (*diagnostics).alphabet_size {
-                *(*(*diagnostics).frequency_ratios.add(p as usize)).add(r as usize) =
-                    *(*(*internal_pssm).freq_ratios.add(p as usize)).add(r as usize);
-                r += 1;
-            }
-            p += 1;
-        }
+    if let Some(frequency_ratios) = &mut diagnostics.frequency_ratios {
+        frequency_ratios.data_mut().copy_from_slice(internal_pssm.freq_ratios.data());
     }
 
-    if !(*diagnostics).gapless_column_weights.is_null() {
-        p = 0;
-        while p < (*diagnostics).query_length {
-            if *(*msa).num_matching_seqs.add(p as usize) > 1
-                && (*(*(*msa).cell.add(0)).add(p as usize)).letter() as i32 != k_x_residue as i32
-            {
-                *(*diagnostics).gapless_column_weights.add(p as usize) =
-                    *(*seq_weights).gapless_column_weights.add(p as usize)
-                        / *(*internal_pssm).pseudocounts.add(p as usize);
+    if let Some(gapless_column_weights) = &mut diagnostics.gapless_column_weights {
+        for (p, weight) in gapless_column_weights.iter_mut().enumerate() {
+            if msa.num_matching_seqs[p] > 1 && msa.cell.at(0, p).letter() != k_x_residue {
+                *weight = seq_weights.gapless_column_weights[p] / internal_pssm.pseudocounts[p];
 
-                *(*diagnostics).gapless_column_weights.add(p as usize) *=
-                    *(*seq_weights).sigma.add(p as usize) / *(*aligned_block).size.add(p as usize) as f64
-                        - 1.0;
+                *weight *= seq_weights.sigma[p] / aligned_block.size[p] as f64 - 1.0;
             } else {
-                *(*diagnostics).gapless_column_weights.add(p as usize) = 0.0;
+                *weight = 0.0;
             }
-            p += 1;
         }
     }
 
-    if !(*diagnostics).sigma.is_null() {
-        p = 0;
-        while p < (*diagnostics).query_length {
-            *(*diagnostics).sigma.add(p as usize) = *(*seq_weights).sigma.add(p as usize);
-            p += 1;
-        }
+    if let Some(sigma) = &mut diagnostics.sigma {
+        sigma.copy_from_slice(&seq_weights.sigma);
     }
 
-    if !(*diagnostics).interval_sizes.is_null() {
-        p = 0;
-        while p < (*diagnostics).query_length {
-            *(*diagnostics).interval_sizes.add(p as usize) = *(*aligned_block).size.add(p as usize);
-            p += 1;
-        }
+    if let Some(interval_sizes) = &mut diagnostics.interval_sizes {
+        interval_sizes.copy_from_slice(&aligned_block.size);
     }
 
-    if !(*diagnostics).num_matching_seqs.is_null() {
-        p = 0;
-        while p < (*diagnostics).query_length {
-            *(*diagnostics).num_matching_seqs.add(p as usize) = *(*msa).num_matching_seqs.add(p as usize);
-            p += 1;
-        }
+    if let Some(num_matching_seqs) = &mut diagnostics.num_matching_seqs {
+        num_matching_seqs.copy_from_slice(&msa.num_matching_seqs);
     }
 
-    if !(*diagnostics).independent_observations.is_null() {
-        p = 0;
-        while p < (*diagnostics).query_length {
-            *(*diagnostics).independent_observations.add(p as usize) =
-                *(*seq_weights).independent_observations.add(p as usize);
-            p += 1;
-        }
+    if let Some(independent_observations) = &mut diagnostics.independent_observations {
+        independent_observations.copy_from_slice(&seq_weights.independent_observations[..query_length as usize]);
     }
     PSI_SUCCESS
 }
@@ -3082,120 +1954,73 @@ pub unsafe extern "C-unwind" fn _psi_save_diagnostics(
 /// @param seq_weights sequence weights data structure [in]
 /// @param internal_pssm structure containing PSSM's frequency ratios [in]
 /// @param diagnostics output parameter [out]
-/// @return PSI_SUCCESS on success, PSIERR_OUTOFMEM if memory allocation fails
-/// or PSIERR_BADPARAM if any of its arguments is NULL
-pub unsafe extern "C-unwind" fn _psi_save_cd_diagnostics(
-    cd_msa: *const PSICdMsa,
-    seq_weights: *const _PSISequenceWeights,
-    internal_pssm: *const _PSIInternalPssmData,
-    diagnostics: *mut PSIDiagnosticsResponse,
+/// @return PSI_SUCCESS
+pub fn _psi_save_cd_diagnostics(
+    cd_msa: &PSICdMsa,
+    seq_weights: &_PSISequenceWeights,
+    internal_pssm: &_PSIInternalPssmData,
+    diagnostics: &mut PSIDiagnosticsResponse,
 ) -> i32 {
-    let mut p: u32 = 0; /* index on positions */
-    let mut r: u32 = 0; /* index on residues */
+    let (query_length, alphabet_size) = (diagnostics.query_length, diagnostics.alphabet_size);
 
-    if diagnostics.is_null()
-        || cd_msa.is_null()
-        || seq_weights.is_null()
-        || internal_pssm.is_null()
-        || (*internal_pssm).freq_ratios.is_null()
-    {
-        return PSIERR_BADPARAM;
-    }
+    debug_assert!(cd_msa.dimensions.query_length == query_length);
 
-    debug_assert!((*(*cd_msa).dimensions).query_length == (*diagnostics).query_length);
-
-    if !(*diagnostics).information_content.is_null() {
-        let mut info: *mut f64 = _psi_calculate_information_content_from_freq_ratios(
-            (*internal_pssm).freq_ratios,
-            (*seq_weights).std_prob,
-            (*diagnostics).query_length,
-            (*diagnostics).alphabet_size,
+    if let Some(information_content) = &mut diagnostics.information_content {
+        *information_content = _psi_calculate_information_content_from_freq_ratios(
+            &internal_pssm.freq_ratios,
+            &seq_weights.std_prob,
+            query_length,
+            alphabet_size,
         );
-        if info.is_null() {
-            return PSIERR_OUTOFMEM;
-        }
-        p = 0;
-        while p < (*diagnostics).query_length {
-            *(*diagnostics).information_content.add(p as usize) = *info.add(p as usize);
-            p += 1;
-        }
-        sfree!(info);
     }
 
-    if !(*diagnostics).weighted_residue_freqs.is_null() {
-        p = 0;
-        while p < (*diagnostics).query_length {
-            r = 0;
-            while r < (*diagnostics).alphabet_size {
-                *(*(*diagnostics).weighted_residue_freqs.add(p as usize)).add(r as usize) =
-                    *(*(*seq_weights).match_weights.add(p as usize)).add(r as usize);
-                r += 1;
-            }
-            p += 1;
-        }
+    if let Some(weighted_residue_freqs) = &mut diagnostics.weighted_residue_freqs {
+        weighted_residue_freqs.data_mut().copy_from_slice(seq_weights.match_weights.data());
     }
 
-    if !(*diagnostics).frequency_ratios.is_null() {
-        p = 0;
-        while p < (*diagnostics).query_length {
-            r = 0;
-            while r < (*diagnostics).alphabet_size {
-                *(*(*diagnostics).frequency_ratios.add(p as usize)).add(r as usize) =
-                    *(*(*internal_pssm).freq_ratios.add(p as usize)).add(r as usize);
-                r += 1;
-            }
-            p += 1;
-        }
+    if let Some(frequency_ratios) = &mut diagnostics.frequency_ratios {
+        frequency_ratios.data_mut().copy_from_slice(internal_pssm.freq_ratios.data());
     }
 
-    if !(*diagnostics).independent_observations.is_null() {
-        p = 0;
-        while p < (*diagnostics).query_length {
-            *(*diagnostics).independent_observations.add(p as usize) =
-                *(*seq_weights).independent_observations.add(p as usize);
-            p += 1;
-        }
+    if let Some(independent_observations) = &mut diagnostics.independent_observations {
+        independent_observations.copy_from_slice(&seq_weights.independent_observations[..query_length as usize]);
     }
     PSI_SUCCESS
 }
 
 /// Reorders in the same manner as returned by Blast_GetMatrixBackgroundFreq
 /// this function is a copy of posit.c:fillColumnProbabilities
-pub unsafe extern "C-unwind" fn s_fill_column_probabilities(
-    probabilities: *mut f64,
-    pos_search: *const _PSISequenceWeights,
+pub fn s_fill_column_probabilities(
+    probabilities: &mut [f64; EFFECTIVE_ALPHABET as usize],
+    pos_search: &_PSISequenceWeights,
     column_number: i32,
 ) {
-    let mut char_order: [i32; EFFECTIVE_ALPHABET as usize] = [0; EFFECTIVE_ALPHABET as usize]; /*standard order of letters according to S. Altschul*/
-    let mut c: i32; /*loop index*/
+    /*standard order of letters according to S. Altschul*/
+    const CHAR_ORDER: [usize; EFFECTIVE_ALPHABET as usize] = [
+        1,  /*A*/
+        16, /*R*/
+        13, /*N*/
+        4,  /*D*/
+        3,  /*C*/
+        15, /*Q*/
+        5,  /*E*/
+        7,  /*G*/
+        8,  /*H*/
+        9,  /*I*/
+        11, /*L*/
+        10, /*K*/
+        12, /*M*/
+        6,  /*F*/
+        14, /*P*/
+        17, /*S*/
+        18, /*T*/
+        20, /*W*/
+        22, /*Y*/
+        19, /*V*/
+    ];
 
-    char_order[0] = 1; /*A*/
-    char_order[1] = 16; /*R*/
-    char_order[2] = 13; /*N*/
-    char_order[3] = 4; /*D*/
-    char_order[4] = 3; /*C*/
-    char_order[5] = 15; /*Q*/
-    char_order[6] = 5; /*E*/
-    char_order[7] = 7; /*G*/
-    char_order[8] = 8; /*H*/
-    char_order[9] = 9; /*I*/
-    char_order[10] = 11; /*L*/
-    char_order[11] = 10; /*K*/
-    char_order[12] = 12; /*M*/
-    char_order[13] = 6; /*F*/
-    char_order[14] = 14; /*P*/
-    char_order[15] = 17; /*S*/
-    char_order[16] = 18; /*T*/
-    char_order[17] = 20; /*W*/
-    char_order[18] = 22; /*Y*/
-    char_order[19] = 19; /*V*/
-
-    c = 0;
-    while c < EFFECTIVE_ALPHABET {
-        *probabilities.offset(c as isize) = *(*(*pos_search).match_weights.offset(column_number as isize))
-            .offset(char_order[c as usize] as isize);
-        c += 1;
-    }
+    let match_weights = &pos_search.match_weights[column_number as usize];
+    *probabilities = CHAR_ORDER.map(|c| match_weights[c]);
 }
 
 /// adjust the probabilities by assigning observations weight
@@ -3207,30 +2032,21 @@ pub unsafe extern "C-unwind" fn s_fill_column_probabilities(
 /// avoid 0 probabilities [in]
 /// @param standardProbabilities  background probabilities [in]
 /// @param observations expected number of observations [in]
-pub unsafe extern "C-unwind" fn s_adjust_column_probabilities(
-    initial_probabilities: *mut f64,
-    probabilities_to_return: *mut f64,
+pub fn s_adjust_column_probabilities(
+    initial_probabilities: &[f64; EFFECTIVE_ALPHABET as usize],
+    probabilities_to_return: &mut [f64; EFFECTIVE_ALPHABET as usize],
     standard_weight: f64,
-    standard_probabilities: *const f64,
+    standard_probabilities: &[f64; EFFECTIVE_ALPHABET as usize],
     observations: f64,
 ) {
     let mut intermediate_sums: [f64; EFFECTIVE_ALPHABET as usize] = [0.0; EFFECTIVE_ALPHABET as usize]; /*weighted sums for each letter*/
-    let mut overall_sum: f64; /*overall sum of weightedSums*/
-    let mut c: i32; /*loop index*/
+    let mut overall_sum: f64 = 0.0; /*overall sum of weightedSums*/
 
-    overall_sum = 0.0;
-    c = 0;
-    while c < EFFECTIVE_ALPHABET {
-        intermediate_sums[c as usize] = *initial_probabilities.offset(c as isize) * observations
-            + *standard_probabilities.offset(c as isize) * standard_weight;
-        overall_sum += intermediate_sums[c as usize];
-        c += 1;
+    for c in 0..EFFECTIVE_ALPHABET as usize {
+        intermediate_sums[c] = initial_probabilities[c] * observations + standard_probabilities[c] * standard_weight;
+        overall_sum += intermediate_sums[c];
     }
-    c = 0;
-    while c < EFFECTIVE_ALPHABET {
-        *probabilities_to_return.offset(c as isize) = intermediate_sums[c as usize] / overall_sum;
-        c += 1;
-    }
+    *probabilities_to_return = intermediate_sums.map(|sum| sum / overall_sum);
 }
 
 /// compute relative entropy of first distribution to second distribution
@@ -3241,21 +2057,16 @@ pub const kPosEpsilon: f64 = 0.0001;
 /// A copy of posit.c:computeRelativeEntropy
 /// @param newDistribution working set [in]
 /// @param backgroundProbabilities standard set [in]
-pub unsafe extern "C-unwind" fn s_compute_relative_entropy(
-    new_distribution: *const f64,
-    background_probabilities: *const f64,
+pub fn s_compute_relative_entropy(
+    new_distribution: &[f64; EFFECTIVE_ALPHABET as usize],
+    background_probabilities: &[f64; EFFECTIVE_ALPHABET as usize],
 ) -> f64 {
-    let mut c: i32; /*loop index*/
-    let mut return_value: f64; /*value to return*/
+    let mut return_value: f64 = 0.0; /*value to return*/
 
-    return_value = 0.0;
-    c = 0;
-    while c < EFFECTIVE_ALPHABET {
-        if *new_distribution.offset(c as isize) > kPosEpsilon {
-            return_value += *new_distribution.offset(c as isize)
-                * log(*new_distribution.offset(c as isize) / *background_probabilities.offset(c as isize));
+    for (&new, &background) in new_distribution.iter().zip(background_probabilities) {
+        if new > kPosEpsilon {
+            return_value += new * log(new / background);
         }
-        c += 1;
     }
     if return_value < kPosEpsilon {
         return_value = kPosEpsilon;
@@ -3267,45 +2078,36 @@ pub unsafe extern "C-unwind" fn s_compute_relative_entropy(
 /// use background probabilities for this matrix
 /// Calculate exp. # of distinct aa's as a function of independent trials
 /// copy of posit.c:initializeExpNumObservations
-pub unsafe extern "C-unwind" fn s_initialize_exp_num_observations(
-    expno: *mut f64,
-    background_probabilities: *const f64,
+pub fn s_initialize_exp_num_observations(
+    expno: &mut [f64; (MAX_IND_OBSERVATIONS + 1) as usize],
+    background_probabilities: &[f64; EFFECTIVE_ALPHABET as usize],
 ) {
-    let mut j: i32;
-    let mut k: i32; /*loop indices*/
     /*20 - this is how many distinct
     amino acids are expected*/
     let mut weighted_sum: f64;
 
-    *expno.add(0) = 0.0;
-    j = 1;
-    while j < MAX_IND_OBSERVATIONS {
+    expno[0] = 0.0;
+    for j in 1..MAX_IND_OBSERVATIONS {
         weighted_sum = 0.0;
-        k = 0;
-        while k < EFFECTIVE_ALPHABET {
-            weighted_sum += exp(j as f64 * log(1.0 - *background_probabilities.offset(k as isize)));
-            k += 1;
+        for background in background_probabilities {
+            weighted_sum += exp(j as f64 * log(1.0 - background));
         }
-        *expno.offset(j as isize) = EFFECTIVE_ALPHABET as f64 - weighted_sum;
-        j += 1;
+        expno[j as usize] = EFFECTIVE_ALPHABET as f64 - weighted_sum;
     }
 }
 
 /// copy of posit.c:columnSpecificPseudocounts
-pub unsafe extern "C-unwind" fn s_column_specific_pseudocounts(
-    pos_search: *const _PSISequenceWeights,
+pub fn s_column_specific_pseudocounts(
+    pos_search: &_PSISequenceWeights,
     column_number: i32,
-    background_probabilities: *const f64,
+    background_probabilities: &[f64; EFFECTIVE_ALPHABET as usize],
     observations: f64,
 ) -> f64 {
-    let mut column_probabilities_initial: [f64; EFFECTIVE_ALPHABET as usize] =
-        [0.0; EFFECTIVE_ALPHABET as usize];
-    let mut column_probabilities_adjusted: [f64; EFFECTIVE_ALPHABET as usize] =
-        [0.0; EFFECTIVE_ALPHABET as usize];
+    let mut column_probabilities_initial: [f64; EFFECTIVE_ALPHABET as usize] = [0.0; EFFECTIVE_ALPHABET as usize];
+    let mut column_probabilities_adjusted: [f64; EFFECTIVE_ALPHABET as usize] = [0.0; EFFECTIVE_ALPHABET as usize];
     let relative_entropy: f64; /*relative entropy of this column to background probs.*/
     let alpha: f64; /*intermediate term*/
     let pseudo_denominator: f64; /*intermediate term*/
-    let return_value: f64;
     /* Constant values, were #defines in posit.c */
     let k_pseudo_mult: f64 = 500.0; /* Was PSEUDO_MULTIPLIER */
     let k_pseudo_numerator: f64 = 0.0457; /*numerator of entropy-based method, was PSEUDO_NUMERATOR */
@@ -3314,33 +2116,30 @@ pub unsafe extern "C-unwind" fn s_column_specific_pseudocounts(
     avoid 0 probabilities in entropy-based method, was PSEUDO_SMALL_INITIAL */
     let k_pseudo_small_initial: f64 = 5.5;
 
-    s_fill_column_probabilities(&raw mut column_probabilities_initial[0], pos_search, column_number);
+    s_fill_column_probabilities(&mut column_probabilities_initial, pos_search, column_number);
     s_adjust_column_probabilities(
-        &raw mut column_probabilities_initial[0],
-        &raw mut column_probabilities_adjusted[0],
+        &column_probabilities_initial,
+        &mut column_probabilities_adjusted,
         k_pseudo_small_initial,
         background_probabilities,
         observations,
     );
-    relative_entropy =
-        s_compute_relative_entropy(&raw mut column_probabilities_adjusted[0], background_probabilities);
+    relative_entropy = s_compute_relative_entropy(&column_probabilities_adjusted, background_probabilities);
     pseudo_denominator = pow(relative_entropy, k_pseudo_exponent);
     alpha = k_pseudo_numerator / pseudo_denominator;
     if alpha < 1.0 - kPosEpsilon {
-        return_value = k_pseudo_mult * alpha / (1.0 - alpha);
+        k_pseudo_mult * alpha / (1.0 - alpha)
     } else {
-        return_value = PSEUDO_MAX as f64;
+        PSEUDO_MAX as f64
     }
-
-    return_value
 }
 
-pub unsafe extern "C-unwind" fn s_effective_observations(
-    align_blk: *const _PSIAlignedBlock,
-    seq_weights: *const _PSISequenceWeights,
+pub fn s_effective_observations(
+    align_blk: &_PSIAlignedBlock,
+    seq_weights: &_PSISequenceWeights,
     column_number: i32,
     query_length: i32,
-    expno: *const f64,
+    expno: &[f64; (MAX_IND_OBSERVATIONS + 1) as usize],
 ) -> f64 {
     let mut i: i32;
     let mut k: i32; /*loop indices*/
@@ -3356,32 +2155,30 @@ pub unsafe extern "C-unwind" fn s_effective_observations(
     distinct count totaled so far*/
     let mut columns_accounted_for: i32;
 
-    if (*(*align_blk).pos_extnt.offset(column_number as isize)).left < 0 {
+    let extent = align_blk.pos_extnt[column_number as usize];
+    if extent.left < 0 {
         return 0.0;
     }
-    if (*(*align_blk).pos_extnt.offset(column_number as isize)).right >= query_length {
+    if extent.right >= query_length {
         return 0.0;
     }
 
     /*  Calculate the average number of distinct amino acids in the half of the
     columns within the block in question with the most distinct amino acids;
     +2 in the parentheses is for rounding up.*/
-    half_num_columns = MAX(
-        1,
-        ((*(*align_blk).pos_extnt.offset(column_number as isize)).right
-            - (*(*align_blk).pos_extnt.offset(column_number as isize)).left
-            + 2)
-            / 2,
-    );
+    half_num_columns = MAX(1, (extent.right - extent.left + 2) / 2);
+    let distinct_distrib = &seq_weights.pos_distinct_distrib[column_number as usize];
     k = EFFECTIVE_ALPHABET;
     columns_accounted_for = 0;
     total_distinct_counts = 0;
     while columns_accounted_for < half_num_columns {
-        debug_assert!(k >= 0);
-        total_distinct_counts +=
-            *(*(*seq_weights).pos_distinct_distrib.offset(column_number as isize)).offset(k as isize) * k;
-        columns_accounted_for +=
-            *(*(*seq_weights).pos_distinct_distrib.offset(column_number as isize)).offset(k as isize);
+        /* There are no weights for a position with one aligned sequence. The original then reads the memory before
+        the row, which leads to a negative average, and so to no observations. */
+        if k < 0 {
+            return 0.0;
+        }
+        total_distinct_counts += distinct_distrib[k as usize] * k;
+        columns_accounted_for += distinct_distrib[k as usize];
         if columns_accounted_for > half_num_columns {
             total_distinct_counts -= (columns_accounted_for - half_num_columns) * k;
             columns_accounted_for = half_num_columns;
@@ -3395,17 +2192,15 @@ pub unsafe extern "C-unwind" fn s_effective_observations(
     aveDistinctAA.
     */
     i = 1;
-    while i < MAX_IND_OBSERVATIONS && *expno.offset(i as isize) <= ave_distinct_aa {
+    while i < MAX_IND_OBSERVATIONS && expno[i as usize] <= ave_distinct_aa {
         i += 1;
     }
     indep = if i == MAX_IND_OBSERVATIONS {
         i as f64
     } else {
-        i as f64
-            - (*expno.offset(i as isize) - ave_distinct_aa)
-                / (*expno.offset(i as isize) - *expno.offset((i - 1) as isize))
+        i as f64 - (expno[i as usize] - ave_distinct_aa) / (expno[i as usize] - expno[i as usize - 1])
     };
-    indep = MIN(indep, *(*seq_weights).pos_num_participating.offset(column_number as isize) as f64);
+    indep = MIN(indep, seq_weights.pos_num_participating[column_number as usize] as f64);
     indep = MAX(0.0, indep - 1.0);
     indep
 }

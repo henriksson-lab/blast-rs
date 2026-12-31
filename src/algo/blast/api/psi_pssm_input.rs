@@ -1,7 +1,5 @@
 //! algo/blast/api/psi_pssm_input: PSSM engine input from PSI-BLAST results and from frequency ratios.
-use super::blast_aux::CPSIMsa;
-use super::core_ref::{CCoreMut, CCoreRef};
-use super::blast_exception::{CBlastException, CBlastSystemException};
+use super::blast_exception::CBlastException;
 use super::psiblast_aux_priv::{CPsiBlastAlignmentProcessor, get_lowest_evalue};
 use super::pssm_input::*;
 use crate::algo::blast::core::blast_encoding::AMINOACID_TO_NCBISTDAA;
@@ -106,7 +104,7 @@ pub struct CPsiBlastInputData {
     /// Scope where to retrieve the sequences in the aligment from
     m_Scope: CScope,
     /// Structure representing the multiple sequence alignment
-    m_Msa: CPSIMsa,
+    m_Msa: Option<PSIMsa>,
     /// Multiple sequence alignment dimensions
     m_MsaDimensions: PSIMsaDimensions,
     /// Pairwise alignment result of a BLAST search
@@ -135,7 +133,7 @@ impl CPsiBlastInputData {
             m_Query: query.to_vec(),
             m_QueryTitle: query_title.clone(),
             m_Scope: scope.clone(),
-            m_Msa: CPSIMsa::default(),
+            m_Msa: None,
             m_MsaDimensions: PSIMsaDimensions { query_length: query.len() as u32, num_seqs: 0 },
             m_SeqAlignSet: sset,
             m_Opts: *opts,
@@ -179,8 +177,8 @@ impl CPsiBlastInputData {
     }
 
     /// Copies query sequence data to multiple alignment data structure
-    fn x_copy_query_to_msa(&self, msa: &mut CCoreMut<PSIMsa>, msa_index: u32) {
-        for (cell, letter) in msa.row_mut(msa_index as usize).iter_mut().zip(&self.m_Query) {
+    fn x_copy_query_to_msa(&self, msa: &mut PSIMsa, msa_index: u32) {
+        for (cell, letter) in msa.data[msa_index as usize].iter_mut().zip(&self.m_Query) {
             cell.letter = *letter;
             cell.is_aligned = TRUE;
         }
@@ -188,7 +186,7 @@ impl CPsiBlastInputData {
 
     /// Iterates over the Dense_segs passed to this class and extracts alignment information to multiple
     /// alignment data structure.
-    fn x_extract_alignment_data(&self, msa: &mut CCoreMut<PSIMsa>) -> Result<(), CException> {
+    fn x_extract_alignment_data(&self, msa: &mut PSIMsa) -> Result<(), CException> {
         // index into multiple sequence alignment structure, query sequence already processed
         let mut msa_index = kQueryIndex + 1;
         let mut last_sid: Option<&CSeq_id> = None;
@@ -217,7 +215,7 @@ impl CPsiBlastInputData {
 
     /// Iterates over the CDense_seg passed in and extracts alignment information to multiple alignment
     /// data structure. The original's e-value and bit score are for debugging only.
-    fn x_process_denseg(&self, denseg: &CDense_seg, msa: &mut CCoreMut<PSIMsa>, msa_index: u32) -> Result<(), CException> {
+    fn x_process_denseg(&self, denseg: &CDense_seg, msa: &mut PSIMsa, msa_index: u32) -> Result<(), CException> {
         debug_assert!(denseg.get_dim() == 2);
         const GAP: u8 = AMINOACID_TO_NCBISTDAA[b'-' as usize];
 
@@ -236,7 +234,7 @@ impl CPsiBlastInputData {
         }
 
         // Iterate over all segments
-        let row = msa.row_mut(msa_index as usize);
+        let row = &mut msa.data[msa_index as usize];
         for (starts, length) in denseg.starts.chunks(2).zip(&denseg.lens).take(denseg.numseg as usize) {
             let length = *length as usize;
             let query_offset = starts[0];
@@ -325,17 +323,14 @@ impl IPssmInputData for CPsiBlastInputData {
         self.m_MsaDimensions.num_seqs = self.x_count_and_select_qualifying_alignments()?;
 
         // Create multiple alignment data structure and populate with query sequence
-        let mut data = unsafe { CPSIMsa::new(psi_msa_new(&self.m_MsaDimensions)) };
-        let Some(mut msa) = data.view_mut() else {
-            NCBI_THROW!(CBlastSystemException, eOutOfMemory, "Multiple alignment data structure");
-        };
+        let mut msa = psi_msa_new(&self.m_MsaDimensions);
         self.x_copy_query_to_msa(&mut msa, kQueryIndex);
         self.x_extract_alignment_data(&mut msa)?;
-        self.m_Msa = data;
+        self.m_Msa = Some(msa);
         self.x_extract_query_for_pssm()
     }
     fn get_data(&self) -> Option<&PSIMsa> {
-        self.m_Msa.view().map(CCoreRef::get_ref)
+        self.m_Msa.as_ref()
     }
     fn get_options(&self) -> Option<&PSIBlastOptions> {
         Some(&self.m_Opts)

@@ -7,8 +7,8 @@ use super::blast_results::CBlastAncillaryData;
 use super::blast_setup::{blast_find_matrix_path, get_sentinel_byte};
 use super::cdd_pssm_input::IPssmInputCdd;
 use super::core_own::TAutoUint1Ptr;
-use super::core_ref::*;
 use super::pssm_input::*;
+use crate::algo::blast::composition_adjustment::nlm_linear_algebra::Nlm_DenseMatrix;
 use crate::algo::blast::core::blast_encoding::eBlastEncodingProtein;
 use crate::algo::blast::core::blast_encoding::BLASTAA_SIZE;
 use crate::algo::blast::core::blast_options::*;
@@ -140,44 +140,49 @@ impl<'a> CPssmEngine<'a> {
     /// Runs the PSSM engine to compute the PSSM
     pub fn run(&mut self) -> Result<CPssmWithParameters, CException> {
         let sbp = self.m_ScoreBlk.get();
-        let check = |status| {
-            if status != PSI_SUCCESS {
-                NCBI_THROW!(CBlastException, eCoreBlastError, Self::x_error_code_to_string(status));
+        fn check<T>(pssm: Result<T, i32>) -> Result<T, CException> {
+            match pssm {
+                Ok(pssm) => Ok(pssm),
+                Err(status) => NCBI_THROW!(CBlastException, eCoreBlastError, CPssmEngine::x_error_code_to_string(status)),
             }
-            Ok(())
-        };
-        let pssm = CPSIMatrix::default();
-        let diagnostics = CPSIDiagnosticsResponse::default();
-        // Safety: the inputs have valid structures after `process()`
-        let (mut retval, query) = unsafe {
-            match &mut self.m_PssmInput {
-                // x_CreatePssmFromMsa
-                EInput::Data(input) => {
-                    input.process()?;
-                    s_validate(input.get_data().is_none(), input.get_options())?;
-                    check(psi_create_pssm_with_diagnostics(s_ptr(input.get_data()), s_ptr(input.get_options()), sbp, s_ptr(input.get_diagnostics_request()), pssm.as_ptr(), diagnostics.as_ptr()))?;
-                    (Self::x_psi_matrix2_asn1(deref(pssm.view())?, input.get_matrix_name(), input.get_options(), diagnostics.view()), input.get_query_for_pssm())
+        }
+        let (mut retval, query) = match &mut self.m_PssmInput {
+            // x_CreatePssmFromMsa
+            EInput::Data(input) => {
+                input.process()?;
+                s_validate(input.get_data().is_none(), input.get_options())?;
+                let (data, options) = (deref(input.get_data())?, deref(input.get_options())?);
+                // Safety: the score block was made for the query of the input
+                let (pssm, diagnostics) = check(unsafe { psi_create_pssm_with_diagnostics(data, options, &mut *sbp, input.get_diagnostics_request()) })?;
+                (Self::x_psi_matrix2_asn1(pssm, input.get_matrix_name(), Some(options), diagnostics), input.get_query_for_pssm())
+            }
+            // x_CreatePssmFromFreqRatios
+            EInput::FreqRatios(input) => {
+                input.process()?;
+                let data = input.get_data();
+                if data.get_data().iter().any(|f| *f < 0.0) {
+                    NCBI_THROW!(CPssmEngineException, eInvalidInputData, "PSSM frequency ratios cannot have negative values");
                 }
-                // x_CreatePssmFromFreqRatios
-                EInput::FreqRatios(input) => {
-                    input.process()?;
-                    let data = input.get_data();
-                    if data.get_data().iter().any(|f| *f < 0.0) {
-                        NCBI_THROW!(CPssmEngineException, eInvalidInputData, "PSSM frequency ratios cannot have negative values");
+                // the matrix by columns, as the core has it
+                let mut freq_ratios = Nlm_DenseMatrix::new(data.get_cols() as i32, data.get_rows() as i32);
+                for (c, column) in freq_ratios.rows_mut().into_iter().enumerate() {
+                    for (r, ratio) in column.iter_mut().enumerate() {
+                        *ratio = data[(r, c)];
                     }
-                    // the matrix by columns, as the core has it
-                    let mut columns: Vec<Vec<f64>> = (0..data.get_cols()).map(|c| (0..data.get_rows()).map(|r| data[(r, c)]).collect()).collect();
-                    let mut freq_ratios: Vec<*mut f64> = columns.iter_mut().map(|c| c.as_mut_ptr()).collect();
-                    check(psi_create_pssm_from_frequency_ratios(input.get_query().as_ptr(), input.get_query_length(), sbp, freq_ratios.as_mut_ptr(), input.get_impala_scale_factor(), pssm.as_ptr()))?;
-                    (Self::x_psi_matrix2_asn1(deref(pssm.view())?, input.get_matrix_name(), None, None), input.get_query_for_pssm())
                 }
-                // x_CreatePssmFromCDD
-                EInput::Cdd(input) => {
-                    input.process()?;
-                    s_validate(input.get_data().is_none(), input.get_options())?;
-                    check(psi_create_pssm_from_cdd(s_ptr(input.get_data()), s_ptr(input.get_options()), sbp, s_ptr(input.get_diagnostics_request()), pssm.as_ptr(), diagnostics.as_ptr()))?;
-                    (Self::x_psi_matrix2_asn1(deref(pssm.view())?, input.get_matrix_name(), input.get_options(), diagnostics.view()), input.get_query_for_pssm())
-                }
+                // Safety: the score block was made for the query of the input
+                let pssm = check(unsafe { psi_create_pssm_from_frequency_ratios(input.get_query(), &mut *sbp, &freq_ratios, input.get_impala_scale_factor()) })?;
+                (Self::x_psi_matrix2_asn1(pssm, input.get_matrix_name(), None, None), input.get_query_for_pssm())
+            }
+            // x_CreatePssmFromCDD
+            EInput::Cdd(input) => {
+                input.process()?;
+                let data = input.get_data();
+                s_validate(data.is_none(), input.get_options())?;
+                let (data, options) = (deref(data)?, deref(input.get_options())?);
+                // Safety: the score block was made for the query of the input
+                let (pssm, diagnostics) = check(unsafe { psi_create_pssm_from_cdd(&data, options, &mut *sbp, input.get_diagnostics_request()) })?;
+                (Self::x_psi_matrix2_asn1(pssm, input.get_matrix_name(), Some(options), diagnostics), input.get_query_for_pssm())
             }
         };
         if let Some(query) = query {
@@ -269,13 +274,10 @@ impl<'a> CPssmEngine<'a> {
     }
 
     /// Convert the PSIMatrix structure into a CPssmWithParameters object
-    fn x_psi_matrix2_asn1(pssm: CCoreRef<PSIMatrix>, matrix_name: &CStr, opts: Option<&PSIBlastOptions>, diagnostics: Option<CCoreRef<PSIDiagnosticsResponse>>) -> CPssmWithParameters {
+    fn x_psi_matrix2_asn1(pssm: PSIMatrix, matrix_name: &CStr, opts: Option<&PSIBlastOptions>, diagnostics: Option<PSIDiagnosticsResponse>) -> CPssmWithParameters {
         /// All values by columns, as ByRow is false
-        fn matrix<T: Copy, U>(data: Option<Vec<&[T]>>, convert: impl Fn(T) -> U) -> Option<Vec<U>> {
-            data.map(|data| data.into_iter().flatten().map(|x| convert(*x)).collect())
-        }
-        fn vector<T: Copy, U>(data: Option<&[T]>, convert: impl Fn(T) -> U) -> Option<Vec<U>> {
-            data.map(|data| data.iter().map(|x| convert(*x)).collect())
+        fn matrix<T: Copy + Default, U>(data: Option<Nlm_DenseMatrix<T>>, convert: impl Fn(T) -> U) -> Option<Vec<U>> {
+            data.map(|data| data.data().iter().map(|x| convert(*x)).collect())
         }
 
         let mut retval = CPssmWithParameters::default();
@@ -301,7 +303,7 @@ impl<'a> CPssmEngine<'a> {
         asn1_pssm.set_kappa_ungapped(pssm.ung_kappa);
         asn1_pssm.set_h_ungapped(pssm.ung_h);
         let final_data = asn1_pssm.final_data.get_or_insert_default();
-        final_data.scores = matrix(pssm.columns(), |x| x).unwrap_or_default();
+        final_data.scores = pssm.pssm.data().to_vec();
         if let Some(opts) = opts
             && opts.impala_scaling_factor != kPSSM_NoImpalaScaling
         {
@@ -315,15 +317,15 @@ impl<'a> CPssmEngine<'a> {
         debug_assert!(pssm.ncols == diagnostics.query_length);
 
         let intermediate = CPssmIntermediateData {
-            information_content: vector(diagnostics.information_content(), |x| x),
-            res_freqs_per_pos: matrix(diagnostics.residue_freqs(), |x| x as i32),
-            weighted_res_freqs_per_pos: matrix(diagnostics.weighted_residue_freqs(), |x| x),
-            freq_ratios: matrix(diagnostics.frequency_ratios(), |x| x).unwrap_or_default(),
-            gapless_column_weights: vector(diagnostics.gapless_column_weights(), |x| x),
-            sigma: vector(diagnostics.sigma(), |x| x),
-            interval_sizes: vector(diagnostics.interval_sizes(), |x| x as i32),
-            num_matching_seqs: vector(diagnostics.num_matching_seqs(), |x| x as i32),
-            num_indept_obsr: vector(diagnostics.independent_observations(), |x| x),
+            information_content: diagnostics.information_content,
+            res_freqs_per_pos: matrix(diagnostics.residue_freqs, |x| x as i32),
+            weighted_res_freqs_per_pos: matrix(diagnostics.weighted_residue_freqs, |x| x),
+            freq_ratios: matrix(diagnostics.frequency_ratios, |x| x).unwrap_or_default(),
+            gapless_column_weights: diagnostics.gapless_column_weights,
+            sigma: diagnostics.sigma,
+            interval_sizes: diagnostics.interval_sizes.map(|data| data.into_iter().map(|x| x as i32).collect()),
+            num_matching_seqs: diagnostics.num_matching_seqs.map(|data| data.into_iter().map(|x| x as i32).collect()),
+            num_indept_obsr: diagnostics.independent_observations,
         };
         if intermediate != CPssmIntermediateData::default() {
             asn1_pssm.intermediate_data = Some(intermediate);

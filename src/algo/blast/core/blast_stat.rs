@@ -1,16 +1,17 @@
 //! Port of `include/algo/blast/core/blast_stat.h` and `src/algo/blast/core/blast_stat.c` (NCBI BLAST+ 2.17.0).
 
-use core::ffi::{c_char, c_long, c_void};
+use core::ffi::{CStr, c_char, c_long, c_void};
 use core::ptr::{null, null_mut};
 use libc::{calloc, getenv, isalpha, isdigit, isspace, malloc, memcpy, memset, snprintf, sscanf, strcasecmp, strchr, strcpy, strdup, strlen, strstr, strtok, toupper};
 use crate::algo::blast::core::blast_def::sfree;
 use crate::algo::blast::core::blast_encoding::{AMINOACID_TO_NCBISTDAA, BLASTAA_SEQ_CODE, BLASTAA_SIZE, BLASTNA_SEQ_CODE, BLASTNA_SIZE, BLASTNA_TO_NCBI4NA, IUPACNA_TO_BLASTNA, IUPACNA_TO_NCBI4NA, NCBI4NA_SEQ_CODE};
 use crate::algo::blast::core::blast_message::{Blast_Message, blast_message_write, eBlastSevError, eBlastSevWarning, kBlastErrMsg_CantCalculateUngappedKAParams, kBlastMessageNoContext};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_query_is_pssm, blast_query_is_translated, eBlastTypeBlastx, eBlastTypeRpsTblastn, eBlastTypeTblastx};
+use crate::algo::blast::composition_adjustment::nlm_linear_algebra::nlm_rows;
 use crate::algo::blast::core::blast_psi_priv::{_psi_allocate_matrix, _psi_deallocate_matrix};
 use crate::algo::blast::core::blast_query_info::{BlastContextInfo, BlastQueryInfo};
 use crate::algo::blast::core::boost_erf::erf_c;
-use crate::algo::blast::core::matrix_freq_ratios::{SFreqRatios, _psi_matrix_frequency_ratios_free, _psi_matrix_frequency_ratios_new};
+use crate::algo::blast::core::matrix_freq_ratios::_psi_matrix_frequency_ratios_new;
 use crate::algo::blast::core::ncbi_math::{blast_expm1, blast_gcd, blast_ln_factorial, blast_ln_gamma_int, blast_log1p, blast_nint, blast_powi, blast_romberg_integrate};
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT2_MAX, INT2_MIN, INT4_MAX, INT4_MIN, ListNode, MAX, NULLB, TRUE, blast_mem_dup, list_node_add_pointer, list_node_copy_str, list_node_free, list_node_free_data};
 use ncbi_toolkit::c_compat::{HUGE_VAL, exp, fclose, fgets, fopen, log, post_dec, post_inc, pre_inc};
@@ -241,6 +242,16 @@ pub struct BlastScoreBlk {
     pub ambig_occupy: i16,
     /// Score must be rounded down to nearest even score if odd.
     pub round_down: Boolean,
+}
+
+impl BlastScoreBlk {
+    /// The rows of the matrix
+    ///
+    /// # Safety
+    /// There has to be a matrix, of `alphabet_size` rows and columns.
+    pub unsafe fn matrix_rows(&self) -> Vec<&[i32]> {
+        nlm_rows((*self.matrix).data, self.alphabet_size as i32, self.alphabet_size as i32)
+    }
 }
 
 /// Scoring matrix data used for compressed protein alphabets
@@ -5711,7 +5722,6 @@ pub unsafe extern "C-unwind" fn s_build_compressed_score_matrix(
 ) -> i16 {
     let mut compressed_prob: [f64; BLASTAA_SIZE as usize] = [0.0; BLASTAA_SIZE as usize];
     let lambda: f64;
-    let std_freqs: *mut SFreqRatios;
     let new_matrix: *mut SBlastScoreMatrix;
     let compressed_alphabet_size: i32 = (*new_alphabet).compressed_alphabet_size;
 
@@ -5724,14 +5734,12 @@ pub unsafe extern "C-unwind" fn s_build_compressed_score_matrix(
     matrix_scale_factor /= lambda;
 
     /* get the frequency ratios for the protein score matrix */
-    std_freqs = _psi_matrix_frequency_ratios_new((*sbp).name);
-    if std_freqs.is_null() {
+    let Some(std_freqs) = _psi_matrix_frequency_ratios_new(CStr::from_ptr((*sbp).name)) else {
         return -2;
-    }
+    };
 
     /* sum the background frequencies of each compressed letter */
     if s_get_compressed_probs(sbp, compressed_prob.as_mut_ptr(), compressed_alphabet_size, rev_table) < 0 {
-        _psi_matrix_frequency_ratios_free(std_freqs);
         return -3;
     }
 
@@ -5760,7 +5768,7 @@ pub unsafe extern "C-unwind" fn s_build_compressed_score_matrix(
 
                     /* find the frequency of the original letter, then
                     adjust using letter's weight */
-                    val += *(*(*std_freqs).data.offset(q as isize)).offset(aa as isize)
+                    val += std_freqs.data[q as usize][aa as usize]
                         * compressed_prob[aa as usize];
                     i += 1;
                 }
@@ -5774,7 +5782,6 @@ pub unsafe extern "C-unwind" fn s_build_compressed_score_matrix(
         }
     }
 
-    _psi_matrix_frequency_ratios_free(std_freqs);
     0
 }
 

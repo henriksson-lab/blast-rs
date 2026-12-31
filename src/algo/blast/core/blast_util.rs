@@ -3,7 +3,7 @@
 use core::ffi::{c_char, c_void};
 use core::ptr::null_mut;
 use ncbi_toolkit::corelib::ncbiexpt::abort;
-use libc::{calloc, free, malloc, memcpy, memset, strcasecmp, strdup, toupper};
+use libc::{calloc, free, malloc, memcpy, strcasecmp, strdup, toupper};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, CODON_LENGTH, COMPRESSION_RATIO, ESubjectMaskingType, NUM_FRAMES, NUM_STRANDS, SBlastProgress, SBlastTargetTranslation, SSeqRange, ePrelimSearch, sfree};
 use crate::algo::blast::core::blast_encoding::{AMINOACID_TO_NCBISTDAA, BLASTAA_SEQ_CODE, BLASTAA_SIZE, EBlastEncoding, NCBI4NA_TO_BLASTNA, eBlastEncodingNcbi2na, eBlastEncodingNcbi4na, eBlastEncodingNucleotide};
 use crate::algo::blast::core::blast_filter::blast_mask_loc_free;
@@ -1647,38 +1647,26 @@ pub unsafe extern "C-unwind" fn blast_target_translation_new(
 /// Get the standard amino acid probabilities. This is basically a wrapper for
 /// BlastScoreBlkNew() and Blast_ResFreqStdComp() from blast_stat.c with a more
 /// intention-revealing name :)
-/// Caller is responsible for deallocating return value via sfree().
-/// @return NULL if there is not enough memory otherwise an array of length
+/// @return an array of length
 /// BLASTAA_SIZE, where each index corresponds to an amino acid as specified in
 /// the NCBIstdaa encoding.
-pub unsafe extern "C-unwind" fn blast_get_standard_aa_probabilities() -> *mut f64 {
-    let mut standard_probabilities: *mut Blast_ResFreq = null_mut();
-    let mut i: u32 = 0;
-    let mut retval: *mut f64 = null_mut();
+pub fn blast_get_standard_aa_probabilities() -> [f64; BLASTAA_SIZE as usize] {
+    // Safety: the functions only need the members that are set here
+    unsafe {
+        /* Manually build a BlastScoreBlk, we only need a few fields populated */
+        let mut sbp: BlastScoreBlk = core::mem::zeroed();
+        sbp.alphabet_code = BLASTAA_SEQ_CODE as u8;
+        sbp.alphabet_size = BLASTAA_SIZE as i16;
+        sbp.protein_alphabet = TRUE;
 
-    /* Manually build a BlastScoreBlk, we only need a few fields populated */
-    let mut sbp: BlastScoreBlk = core::mem::zeroed();
-    memset((&raw mut sbp).cast(), 0, size_of::<BlastScoreBlk>());
-    sbp.alphabet_code = BLASTAA_SEQ_CODE as u8;
-    sbp.alphabet_size = BLASTAA_SIZE as i16;
-    sbp.protein_alphabet = TRUE;
+        let standard_probabilities: *mut Blast_ResFreq = blast_res_freq_new(&raw mut sbp);
+        blast_res_freq_std_comp(&raw mut sbp, standard_probabilities);
 
-    retval = malloc(sbp.alphabet_size as usize * size_of::<f64>()).cast();
-    if retval.is_null() {
-        return null_mut();
+        let retval = core::array::from_fn(|i| *(*standard_probabilities).prob.add(i));
+
+        blast_res_freq_free(standard_probabilities);
+        retval
     }
-
-    standard_probabilities = blast_res_freq_new(&raw mut sbp);
-    blast_res_freq_std_comp(&raw mut sbp, standard_probabilities);
-
-    i = 0;
-    while i < sbp.alphabet_size as u32 {
-        *retval.add(i as usize) = *(*standard_probabilities).prob.add(i as usize);
-        i += 1;
-    }
-
-    blast_res_freq_free(standard_probabilities);
-    retval
 }
 
 /// Returns a copy of the input string with all its characters turned to

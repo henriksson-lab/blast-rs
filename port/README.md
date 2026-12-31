@@ -210,10 +210,16 @@ Small made-up data sets. The same searches without the option named here run cle
 - `deltablast -query_loc` that doesn't start at 1: domains are lost. `-query_loc 84-205` found nothing where the same residues as a
   sequence of their own found 24 alignments (E-value 3e-46). With Apple's guarded allocator it crashes, and the control doesn't.
   The port gives an error instead (`deltablast.rs`).
+- `rpstblastn -strand plus` or `minus` with composition-based statistics (the default): the length of the query is computed as if both
+  strands were there, so hits are lost or cut short. A hit of 98.7 % (E-value 4e-101) of the search with both strands is missing with
+  `-strand plus`. The same in the port.
 - `tblastx -window_size 0 -sum_stats false`: segfault for one set of queries. Cause not traced.
 - `psiblast -in_msa`, lower-case letters in the first sequence where only one other is aligned: `s_effectiveObservations` reads before
   the start of `posDistinctDistrib`. Crashes with Apple's guarded allocator, and the same file in upper case doesn't. Without it 30 of 30
-  runs gave the same output, so an effect on results isn't shown. The same in the port.
+  runs gave the same output, so an effect on results isn't shown. The port takes it as no observations, which gave NCBI's result
+  for all of 160,000 made-up alignments.
+- `psiblast -in_msa -ignore_msa_master` with a query of one residue and `-matrix BLOSUM45 -gapopen 14 -gapextend 2`: doesn't end (stopped
+  after 10 seconds). The loop of `_PSIScaleMatrix` that looks for a scale has no limit. The same in the port.
 - `psiblast -in_msa -msa_master_idx N`, if sequence N is the start of an earlier one: `x_ValidateQueryInMsa` takes the earlier one, and
   `x_CopyQueryToMsa` writes after the end of the row. Crashes with the guarded allocator, and a fragment from the middle doesn't.
   20 of 20 runs without it gave the same output. The port stops at the end of the row.

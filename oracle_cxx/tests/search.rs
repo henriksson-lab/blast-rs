@@ -6,7 +6,6 @@ use blast_rs::algo::blast::api::blast_aux_priv::packed_seq_loc_to_masked_query_r
 use blast_rs::algo::blast::api::blast_options::EAPILocality;
 use blast_rs::algo::blast::api::blast_options_handle::*;
 use blast_rs::algo::blast::api::bl2seq::CBl2Seq;
-use blast_rs::algo::blast::api::blast_aux::CPSIDiagnosticsRequest;
 use blast_rs::algo::blast::api::blast_prot_options::CBlastProteinOptionsHandle;
 use blast_rs::algo::blast::api::blast_results::{CSearchResultSet, CSearchResults};
 use blast_rs::algo::blast::api::blast_types::TSearchMessages;
@@ -161,8 +160,8 @@ fn mode(out: &mut String, args: &[&str], m: SMode) -> Result<(), CException> {
         if !r.has_alignments() {
             return Ok(None);
         }
-        let diags = unsafe { CPSIDiagnosticsRequest::new(psi_diagnostics_request_new_ex(1)) };
-        let pssm = psi_blast_compute_pssm_from_alignment(query.clone(), r.get_seq_align().unwrap(), &m.scope, &psi_opts, r.get_ancillary_data().unwrap(), unsafe { diags.get().as_ref() })?;
+        let diags = psi_diagnostics_request_new_ex(1);
+        let pssm = psi_blast_compute_pssm_from_alignment(query.clone(), r.get_seq_align().unwrap(), &m.scope, &psi_opts, r.get_ancillary_data().unwrap(), Some(&diags))?;
         *out += &string(&asn(&pssm));
         Ok(Some(pssm))
     };

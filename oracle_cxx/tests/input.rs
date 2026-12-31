@@ -1,6 +1,6 @@
 //! Sequences read from FASTA, and PSSMs from multiple alignments.
 use blast_oracle_cxx::*;
-use blast_rs::algo::blast::api::blast_aux::{CPSIBlastOptions, CPSIDiagnosticsRequest};
+use blast_rs::algo::blast::api::blast_aux::CPSIBlastOptions;
 use blast_rs::algo::blast::api::msa_pssm_input::CPsiBlastInputClustalW;
 use blast_rs::algo::blast::api::pssm_engine::CPssmEngine;
 use blast_rs::algo::blast::api::pssm_input::IPssmInputData;
@@ -129,36 +129,32 @@ fn fasta(out: &mut Vec<u8>, spec: &str, data: &[u8]) -> Result<(), CException> {
     }
 }
 
-/// True if the core reads before the start of `posDistinctDistrib` in `s_effectiveObservations`; so does NCBI's
-/// psiblast. This is for a position whose letter in the first sequence is in lower case (or `*`), if of the others only
-/// one is left there after near-identical ones are purged. There is no result to compare then.
-unsafe fn reads_outside(msa: *const PSIMsa, nsg: bool) -> bool {
-    if (*(*msa).dimensions).query_length == 0 {
+/// True if NCBI's core reads before the start of `posDistinctDistrib` in `s_effectiveObservations`. This is for a position
+/// whose letter in the first sequence is in lower case (or `*`), if of the others only one is left there after
+/// near-identical ones are purged. The result is that of no observations, as here; but for a query of one residue neither
+/// NCBI's psiblast nor this one may ever finish the scaling of the matrix.
+fn reads_outside(msa: &PSIMsa, nsg: bool) -> bool {
+    let len = msa.dimensions.query_length;
+    if len == 0 {
         return false; // CPssmEngine refuses it
     }
-    let packed = _psi_packed_msa_new(msa);
-    let mut found = false;
-    if _psi_purge_biased_segments(packed) == 0 {
-        let msa = _psi_msa_new(packed, BLASTAA_SIZE as u32);
-        let len = (*(*msa).dimensions).query_length;
-        if nsg {
-            _psi_structure_group_customization(msa);
-        }
-        let valid = if nsg { _psi_validate_msa_structure_group(msa) } else { _psi_validate_msa(msa, 1) } == 0;
-        if valid {
-            let blocks = _psi_aligned_block_new(len);
-            _psi_compute_alignment_blocks(msa, blocks);
-            found = (0..len as usize).any(|p| {
-                let extent = &*(*blocks).pos_extnt.add(p);
-                let skipped = *(*blocks).size.add(p) == 0 || *(*msa).num_matching_seqs.add(p) <= 1;
-                skipped && extent.left >= 0 && extent.right < len as i32
-            });
-            _psi_aligned_block_free(blocks);
-        }
-        _psi_msa_free(msa);
+    let mut packed = _psi_packed_msa_new(msa);
+    _psi_purge_biased_segments(&mut packed);
+    let mut msa = _psi_msa_new(&packed, BLASTAA_SIZE as u32);
+    if nsg {
+        _psi_structure_group_customization(&mut msa);
     }
-    _psi_packed_msa_free(packed);
-    found
+    let valid = if nsg { _psi_validate_msa_structure_group(&msa) } else { _psi_validate_msa(&msa, 1) } == 0;
+    if !valid {
+        return false;
+    }
+    let mut blocks = _psi_aligned_block_new(len);
+    _psi_compute_alignment_blocks(&mut msa, &mut blocks);
+    (0..len as usize).any(|p| {
+        let extent = blocks.pos_extnt[p];
+        let skipped = blocks.size[p] == 0 || msa.num_matching_seqs[p] <= 1;
+        skipped && extent.left >= 0 && extent.right < len as i32
+    })
 }
 
 /// True if NCBI's code reads or writes memory that isn't its own for these rows of an alignment:
@@ -209,13 +205,13 @@ fn msa(out: &mut Vec<u8>, spec: &str, data: &[u8]) -> bool {
             let mut p = null_mut();
             psi_blast_options_new(&mut p);
             (*p).nsg_compatibility_mode = int(1) as u8;
-            (CPSIBlastOptions::new(p), CPSIDiagnosticsRequest::new(psi_diagnostics_request_new_ex(int(2) as u8)))
+            (CPSIBlastOptions::new(p), psi_diagnostics_request_new_ex(int(2) as u8))
         };
         let matrix = CString::new(v[5]).unwrap();
-        let mut input = unsafe { CPsiBlastInputClustalW::new(&mut is, &*opts.get(), Some(&matrix), Some(&*diags.get()), None, int(3), int(4), int(0) as u32)? };
+        let mut input = unsafe { CPsiBlastInputClustalW::new(&mut is, &*opts.get(), Some(&matrix), Some(&diags), None, int(3), int(4), int(0) as u32)? };
         CPssmEngine::from_data(&mut input)?; // may be an error already
         input.process()?;
-        if unsafe { reads_outside(input.get_data().unwrap(), int(1) != 0) } {
+        if input.get_data().unwrap().dimensions.query_length < 4 && reads_outside(input.get_data().unwrap(), int(1) != 0) {
             return Ok(None);
         }
         CPssmEngine::from_data(&mut input)?.run().map(Some)

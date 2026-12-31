@@ -28,8 +28,6 @@ void oracle_report_blast_psi_priv(oracle_sink sink, void* ctx)
     K("PSIERR_ENDINGGAP@blast_psi_priv", PSIERR_ENDINGGAP);
     K("PSIERR_BADPROFILE@blast_psi_priv", PSIERR_BADPROFILE);
     K("PSIERR_UNKNOWN@blast_psi_priv", PSIERR_UNKNOWN);
-    K("eCounting@blast_psi_priv", eCounting);
-    K("eResting@blast_psi_priv", eResting);
     K("kPSINearIdentical@blast_psi_priv", kPSINearIdentical);
     K("kPSIIdentical@blast_psi_priv", kPSIIdentical);
     K("kQueryIndex@blast_psi_priv", kQueryIndex);

@@ -6,10 +6,11 @@ use super::psi_pssm_input::{s_gap_existence, s_gap_extension};
 use super::pssm_input::*;
 use super::rps_aux::*;
 use ncbi_toolkit::NCBI_THROW;
+use crate::algo::blast::composition_adjustment::nlm_linear_algebra::Nlm_DenseMatrix;
 use crate::algo::blast::core::blast_encoding::AMINOACID_TO_NCBISTDAA;
 use crate::algo::blast::core::blast_options::PSIBlastOptions;
 use crate::algo::blast::core::blast_psi::*;
-use crate::algo::blast::core::ncbi_std::{FALSE, TRUE};
+use crate::algo::blast::core::ncbi_std::TRUE;
 use ncbi_toolkit::corelib::ncbiexpt::CException;
 use ncbi_toolkit::corelib::ncbiobj::deref;
 use ncbi_toolkit::corelib::string;
@@ -20,7 +21,6 @@ use ncbi_toolkit::objects::seqloc::CSeq_id;
 use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType};
 use ncbi_toolkit::util::range::CRange;
 use core::ffi::CStr;
-use core::ptr::null_mut;
 use std::ffi::CString;
 use std::sync::Arc;
 
@@ -29,7 +29,7 @@ const GAP_IN_ALIGNMENT: i32 = -1;
 /// Base class used to compute PSSM from conserved domains
 pub trait IPssmInputCdd: IPssmInput_Base {
     /// Get data for PSSM computation
-    fn get_data(&self) -> Option<&PSICdMsa>;
+    fn get_data(&self) -> Option<PSICdMsa<'_>>;
 
     /// Get options for PSSM computation
     fn get_options(&self) -> Option<&PSIBlastOptions>;
@@ -59,8 +59,8 @@ struct CHitSegment {
     m_QueryRange: TRange,
     /// Segment range on subject
     m_SubjectRange: TRange,
-    /// Data used for PSSM computation; the pointers are to m_WFreqsData
-    m_MsaData: Vec<PSICdMsaCellData>,
+    /// Data used for PSSM computation: the independent observations of each position, and the weighted residue counts
+    m_Iobsr: Vec<f64>,
     m_WFreqsData: Vec<f64>,
 }
 
@@ -73,16 +73,20 @@ impl Clone for CHitSegment {
 
 impl CHitSegment {
     fn new(q: TRange, s: TRange) -> Self {
-        CHitSegment { m_QueryRange: q, m_SubjectRange: s, m_MsaData: vec![], m_WFreqsData: vec![] }
+        CHitSegment { m_QueryRange: q, m_SubjectRange: s, m_Iobsr: vec![], m_WFreqsData: vec![] }
     }
 
     /// Allocate and populate arrays for MSA data (weighted residue counts and effective observations used
     /// for PSSM computation)
     fn fill_data(&mut self, db_oid: i32, profile_data: &CBlastRPSInfo) -> Result<(), CException> {
-        let d = PSICdMsaCellData { wfreqs: null_mut(), iobsr: -1.0 };
-        self.m_MsaData.resize((self.m_QueryRange.get_to() - self.m_QueryRange.get_from()) as usize, d);
+        self.m_Iobsr.resize((self.m_QueryRange.get_to() - self.m_QueryRange.get_from()) as usize, -1.0);
         self.x_fill_residue_counts(db_oid as usize, profile_data)?;
         self.x_fill_observations(db_oid as usize, profile_data)
+    }
+
+    /// The data for each position
+    fn msa_data(&self) -> impl Iterator<Item = PSICdMsaCellData<'_>> {
+        self.m_WFreqsData.chunks_exact(kAlphabetSize).zip(&self.m_Iobsr).map(|(wfreqs, &iobsr)| PSICdMsaCellData { wfreqs, iobsr })
     }
 
     /// Validate hit segment
@@ -95,8 +99,7 @@ impl CHitSegment {
             return false;
         }
         debug_assert!(self.m_WFreqsData.len() == kSubjectLength as usize * kAlphabetSize);
-        debug_assert!(self.m_MsaData.len() == kSubjectLength as usize);
-        debug_assert!(self.m_MsaData.iter().all(|d| !d.wfreqs.is_null()));
+        debug_assert!(self.m_Iobsr.len() == kSubjectLength as usize);
         true
     }
 
@@ -119,15 +122,14 @@ impl CHitSegment {
         // correct for the extra sentinel column
         debug_assert!(self.m_SubjectRange.get_to() < (counts.len() / kAlphabetSize) as i32);
 
-        self.m_WFreqsData.resize(self.m_MsaData.len() * kAlphabetSize, 0.0);
+        self.m_WFreqsData.resize(self.m_Iobsr.len() * kAlphabetSize, 0.0);
         let columns = counts.chunks_exact(kAlphabetSize).skip(self.m_SubjectRange.get_from() as usize);
-        for ((cell, wfreqs), column) in self.m_MsaData.iter_mut().zip(self.m_WFreqsData.chunks_exact_mut(kAlphabetSize)).zip(columns) {
+        for (wfreqs, column) in self.m_WFreqsData.chunks_exact_mut(kAlphabetSize).zip(columns) {
             // column-normalize residue counts
             let sum_freqs = column.iter().fold(0 as TFreqs, |sum, c| sum.wrapping_add(*c));
             for (wfreq, count) in wfreqs.iter_mut().zip(column) {
                 *wfreq = *count as f64 / sum_freqs as f64;
             }
-            cell.wfreqs = wfreqs.as_mut_ptr();
         }
         Ok(())
     }
@@ -140,8 +142,8 @@ impl CHitSegment {
             obsr.extend(std::iter::repeat_n(run[0], (run[1] as i32).max(0) as usize));
         }
 
-        for (cell, obsr) in self.m_MsaData.iter_mut().zip(&obsr[self.m_SubjectRange.get_from() as usize..]) {
-            cell.iobsr = *obsr as f64 / kRpsScaleFactor;
+        for (iobsr, obsr) in self.m_Iobsr.iter_mut().zip(&obsr[self.m_SubjectRange.get_from() as usize..]) {
+            *iobsr = *obsr as f64 / kRpsScaleFactor;
         }
         Ok(())
     }
@@ -343,13 +345,6 @@ pub struct CCddInputData {
     m_SeqalignSet: Arc<CSeq_align_set>,
     /// RPS-BLAST hits in internal representation
     m_Hits: Vec<CHit>,
-    /// Data for PSSM computation; the pointers are to the members below
-    m_CddData: PSICdMsa,
-    m_MsaDimensions: Box<PSIMsaDimensions>,
-    /// MSA data
-    m_MsaData: Vec<PSICdMsaCell>,
-    /// Pointer to MSA
-    m_Msa: Vec<*mut PSICdMsaCell>,
     /// Delta BLAST options for PSSM Engine
     m_Opts: PSIBlastOptions,
     /// Scoring matrix name
@@ -378,10 +373,6 @@ impl CCddInputData {
             m_DbName: dbname.clone(),
             m_SeqalignSet: seqaligns,
             m_Hits: vec![],
-            m_CddData: PSICdMsa { query: null_mut(), dimensions: null_mut(), msa: null_mut() },
-            m_MsaDimensions: Box::new(PSIMsaDimensions { query_length: 0, num_seqs: 0 }),
-            m_MsaData: vec![],
-            m_Msa: vec![],
             m_Opts: *opts,
             m_MatrixName: matrix_name.to_owned(),
             m_DiagnosticsRequest: diags.copied(),
@@ -464,27 +455,22 @@ impl CCddInputData {
     }
 
     /// Create multiple alignment of CDs
-    fn x_create_msa(&mut self) {
-        let kQueryLength = self.m_QueryData.len();
-        let kNumCds = self.m_Hits.len();
+    fn x_create_msa(&self) -> PSICdMsa<'_> {
+        let dimensions = PSIMsaDimensions { query_length: self.m_QueryData.len() as u32, num_seqs: self.m_Hits.len() as u32 };
 
         // initialize msa map
-        self.m_MsaData.resize(kQueryLength * kNumCds, PSICdMsaCell { is_aligned: FALSE, data: null_mut() });
+        let mut msa: Nlm_DenseMatrix<PSICdMsaCell> = Nlm_DenseMatrix::new(dimensions.num_seqs as i32, dimensions.query_length as i32);
 
         // fill in the rows
-        for (hit_idx, hit) in self.m_Hits.iter_mut().enumerate() {
-            let row = &mut self.m_MsaData[hit_idx * kQueryLength..][..kQueryLength];
-            for seg in &mut hit.m_SegmentList {
-                let q_from = seg.m_QueryRange.get_from();
-                let kNumQueryColumns = seg.m_QueryRange.get_to() - q_from;
-                for i in 0..kNumQueryColumns as usize {
-                    row[q_from as usize + i] = PSICdMsaCell { is_aligned: TRUE, data: &mut seg.m_MsaData[i] };
+        for (hit_idx, hit) in self.m_Hits.iter().enumerate() {
+            for seg in &hit.m_SegmentList {
+                let cells = &mut msa[hit_idx][seg.m_QueryRange.get_from() as usize..seg.m_QueryRange.get_to() as usize];
+                for (cell, data) in cells.iter_mut().zip(seg.msa_data()) {
+                    *cell = PSICdMsaCell { is_aligned: TRUE, data: Some(data) };
                 }
             }
-            hit.m_MsaIdx = hit_idx as i32;
         }
-        self.m_Msa = self.m_MsaData.chunks_mut(kQueryLength.max(1)).map(|row| row.as_mut_ptr()).collect();
-        self.m_CddData.msa = self.m_Msa.as_mut_ptr();
+        PSICdMsa { query: &self.m_QueryData, dimensions, msa }
     }
 
     /// Validate multiple alignment of CDs; the original does this in debug mode only
@@ -495,8 +481,8 @@ impl CCddInputData {
             if self.m_QueryData.contains(&kGapChar) {
                 NCBI_THROW!(CBlastException, eInvalidArgument, "Query sequence cannot contain gaps");
             }
-            for (data, wfreqs) in hit.m_SegmentList.iter().flat_map(|seg| seg.m_MsaData.iter().zip(seg.m_WFreqsData.chunks_exact(kAlphabetSize))) {
-                if data.iobsr <= 0.0 {
+            for PSICdMsaCellData { wfreqs, iobsr } in hit.m_SegmentList.iter().flat_map(CHitSegment::msa_data) {
+                if iobsr <= 0.0 {
                     NCBI_THROW!(CBlastException, eInvalidArgument, "Zero independent observations in domain model");
                 }
                 if wfreqs.iter().any(|f| *f < 0.0) {
@@ -555,8 +541,8 @@ impl IPssmInput_Base for CCddInputData {
 }
 
 impl IPssmInputCdd for CCddInputData {
-    fn get_data(&self) -> Option<&PSICdMsa> {
-        Some(&self.m_CddData)
+    fn get_data(&self) -> Option<PSICdMsa<'_>> {
+        Some(self.x_create_msa())
     }
     fn get_options(&self) -> Option<&PSIBlastOptions> {
         Some(&self.m_Opts)
@@ -569,21 +555,17 @@ impl IPssmInputCdd for CCddInputData {
         if self.m_MinEvalue > self.m_Opts.inclusion_ethresh {
             NCBI_THROW!(CBlastException, eInvalidOptions, "Minimum RPS-BLAST e-value is larger than the maximum one");
         }
-        // &m_QueryData[0] of an empty vector is a null pointer
-        self.m_CddData.query = if self.m_QueryData.is_empty() { null_mut() } else { self.m_QueryData.as_mut_ptr() };
-
         // process primary alignments
         self.x_process_alignments(self.m_MinEvalue, self.m_Opts.inclusion_ethresh)?;
 
         // remove overlaping mutliple hits to the same CD
         self.x_remove_multiple_cd_hits();
 
-        *self.m_MsaDimensions = PSIMsaDimensions { query_length: self.m_QueryData.len() as u32, num_seqs: self.m_Hits.len() as u32 };
-        self.m_CddData.dimensions = &mut *self.m_MsaDimensions;
-
         self.x_fill_hits_data()?;
         debug_assert!(self.m_Hits.iter().all(|hit| hit.m_SegmentList.iter().all(CHitSegment::validate)));
-        self.x_create_msa();
+        for (hit_idx, hit) in self.m_Hits.iter_mut().enumerate() {
+            hit.m_MsaIdx = hit_idx as i32;
+        }
         if cfg!(debug_assertions) {
             self.x_validate_msa()?;
         }

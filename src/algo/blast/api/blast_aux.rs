@@ -14,7 +14,6 @@ use crate::algo::blast::core::blast_message::*;
 use crate::algo::blast::core::blast_options::*;
 use crate::algo::blast::core::blast_parameters::*;
 use crate::algo::blast::core::blast_program::*;
-use crate::algo::blast::core::blast_psi::*;
 use crate::algo::blast::core::blast_query_info::*;
 use crate::algo::blast::core::blast_seqsrc::*;
 use crate::algo::blast::core::blast_seqsrc_impl::BlastSeqSrcIterator;
@@ -141,10 +140,6 @@ DECLARE_AUTO_CLASS_WRAPPER! {
     CBlastEffectiveLengthsParameters, BlastEffectiveLengthsParameters, blast_effective_lengths_parameters_free;
     CBlastGapAlignStruct, BlastGapAlignStruct, blast_gap_align_struct_free;
     CBlastHSPResults, BlastHSPResults, blast_hsp_results_free;
-    CPSIMsa, PSIMsa, psi_msa_free;
-    CPSIMatrix, PSIMatrix, psi_matrix_free;
-    CPSIDiagnosticsRequest, PSIDiagnosticsRequest, psi_diagnostics_request_free;
-    CPSIDiagnosticsResponse, PSIDiagnosticsResponse, psi_diagnostics_response_free;
     CBlastSeqSrc, BlastSeqSrc, blast_seq_src_free;
     CBlastSeqSrcIterator, BlastSeqSrcIterator, blast_seq_src_iterator_free;
     CBlast_Message, Blast_Message, blast_message_free;

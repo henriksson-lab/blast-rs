@@ -1,7 +1,8 @@
 //! Position-specific matrices, RPS databases and the output of the mapper, for the search driver.
 #![allow(dead_code)]
 use super::{Rng, search::*};
-use crate::f;
+use crate::{c_fn, f};
+use blast_rs::algo::blast::composition_adjustment::nlm_linear_algebra::Nlm_DenseMatrix;
 use blast_rs::algo::blast::core::{blast_aalookup::*, blast_options::*, blast_program::*, blast_psi::*, blast_rps::*, blast_stat::*, spliced_hits::*};
 use std::fmt::Write;
 use std::ptr::null_mut;
@@ -29,6 +30,68 @@ fn alignment(g: &mut Rng, q: &[u8], rows: usize) -> Vec<Vec<(u8, bool)>> {
 
 pub struct Profile { pub pssm: Vec<Vec<i32>>, pub ratios: Vec<Vec<f64>>, pub kappa: f64, pub text: String }
 
+/// The structures of blast_psi.h, for NCBI's side.
+mod c {
+    use super::{BlastScoreBlk, PSIBlastOptions, PSIDiagnosticsRequest, PSIMsaCell, PSIMsaDimensions};
+    #[repr(C)]
+    pub struct Msa { pub dimensions: *mut PSIMsaDimensions, pub data: *mut *mut PSIMsaCell }
+    #[repr(C)]
+    pub struct CdMsaCellData { pub wfreqs: *const f64, pub iobsr: f64 }
+    #[repr(C)]
+    pub struct CdMsaCell { pub is_aligned: u8, pub data: *const CdMsaCellData }
+    #[repr(C)]
+    pub struct CdMsa { pub query: *const u8, pub dimensions: *mut PSIMsaDimensions, pub msa: *mut *mut CdMsaCell }
+    #[repr(C)]
+    pub struct Matrix { pub ncols: u32, pub nrows: u32, pub pssm: *mut *mut i32, pub karlin: [f64; 6] }
+    #[repr(C)]
+    pub struct Response {
+        pub information_content: *mut f64, pub residue_freqs: *mut *mut u32, pub weighted_residue_freqs: *mut *mut f64, pub frequency_ratios: *mut *mut f64,
+        pub gapless_column_weights: *mut f64, pub sigma: *mut f64, pub interval_sizes: *mut u32, pub num_matching_seqs: *mut u32,
+        pub query_length: u32, pub alphabet_size: u32, pub independent_observations: *mut f64,
+    }
+    pub type Create<T> = unsafe extern "C-unwind" fn(*const T, *const PSIBlastOptions, *mut BlastScoreBlk, *const PSIDiagnosticsRequest, *mut *mut Matrix, *mut *mut Response) -> i32;
+}
+
+/// What the engine returns, of either side.
+struct Made { pssm: Vec<Vec<i32>>, karlin: [f64; 6], diagnostics: Option<PSIDiagnosticsResponse> }
+
+fn dense<T: Copy + Default>(rows: &[Vec<T>], ncols: usize) -> Nlm_DenseMatrix<T> {
+    let mut m = Nlm_DenseMatrix::new(rows.len() as i32, ncols as i32);
+    for (to, from) in m.rows_mut().into_iter().zip(rows) { to.copy_from_slice(from) }
+    m
+}
+
+/// Takes a matrix and its diagnostics from NCBI's side, and frees them.
+unsafe fn take(m: *mut c::Matrix, d: *mut c::Response) -> Made {
+    unsafe {
+        unsafe fn rows<T: Copy>(p: *mut *mut T, n: u32, aa: u32) -> Vec<Vec<T>> { unsafe { (0..n as usize).map(|i| std::slice::from_raw_parts(*p.add(i), aa as usize).to_vec()).collect() } }
+        let x = &*m;
+        let (n, aa) = (x.ncols, x.nrows);
+        let made = Made {
+            pssm: rows(x.pssm, n, aa),
+            karlin: x.karlin,
+            diagnostics: d.as_ref().map(|y| {
+                assert_eq!((y.query_length, y.alphabet_size), (n, aa));
+                let v = |p: *mut f64| (!p.is_null()).then(|| std::slice::from_raw_parts(p, n as usize).to_vec());
+                let u = |p: *mut u32| (!p.is_null()).then(|| std::slice::from_raw_parts(p, n as usize).to_vec());
+                let r = |p: *mut *mut f64| (!p.is_null()).then(|| dense(&rows(p, n, aa), aa as usize));
+                PSIDiagnosticsResponse {
+                    information_content: v(y.information_content), residue_freqs: (!y.residue_freqs.is_null()).then(|| dense(&rows(y.residue_freqs, n, aa), aa as usize)),
+                    weighted_residue_freqs: r(y.weighted_residue_freqs), frequency_ratios: r(y.frequency_ratios), gapless_column_weights: v(y.gapless_column_weights), sigma: v(y.sigma),
+                    interval_sizes: u(y.interval_sizes), num_matching_seqs: u(y.num_matching_seqs), query_length: n, alphabet_size: aa, independent_observations: v(y.independent_observations),
+                }
+            }),
+        };
+        c_fn!(oracle_blast_psi__PSIMatrixFree: unsafe extern "C-unwind" fn(*mut c::Matrix) -> *mut c::Matrix)(m);
+        c_fn!(oracle_blast_psi__PSIDiagnosticsResponseFree: unsafe extern "C-unwind" fn(*mut c::Response) -> *mut c::Response)(d);
+        made
+    }
+}
+
+fn made((m, diagnostics): (PSIMatrix, Option<PSIDiagnosticsResponse>)) -> Made {
+    Made { pssm: m.pssm.rows().into_iter().map(|r| r.to_vec()).collect(), karlin: [m.lambda, m.kappa, m.h, m.ung_lambda, m.ung_kappa, m.ung_h], diagnostics }
+}
+
 /// Makes the matrix of `q` from generated relatives by one of the three routes.
 pub unsafe fn profile(side: Side, q: &[u8], seed: u64, rows: usize, from: From, sbp: *mut BlastScoreBlk, opt: *mut PSIBlastOptions) -> Profile {
     unsafe {
@@ -37,12 +100,20 @@ pub unsafe fn profile(side: Side, q: &[u8], seed: u64, rows: usize, from: From, 
         let n = q.len();
         let aa = (*sbp).alphabet_size as usize;
         let mut o = String::new();
-        let (mut m, mut d): (*mut PSIMatrix, *mut PSIDiagnosticsResponse) = (null_mut(), null_mut());
-        let req = f!(side, blast_psi::psi_diagnostics_request_new_ex, oracle_blast_psi__PSIDiagnosticsRequestNewEx, (_))(1);
-        (*req).residue_frequencies = (from == From::Msa) as u8;
-        (*req).frequency_ratios = 1;
+        let (mut m, mut d): (*mut c::Matrix, *mut c::Response) = (null_mut(), null_mut());
+        let mut req = match side {
+            Side::Rust => psi_diagnostics_request_new_ex(1),
+            Side::C => {
+                let p = c_fn!(oracle_blast_psi__PSIDiagnosticsRequestNewEx: unsafe extern "C-unwind" fn(u8) -> *mut PSIDiagnosticsRequest)(1);
+                let req = *p;
+                c_fn!(oracle_blast_psi__PSIDiagnosticsRequestFree: unsafe extern "C-unwind" fn(*mut PSIDiagnosticsRequest) -> *mut PSIDiagnosticsRequest)(p);
+                req
+            }
+        };
+        req.residue_frequencies = (from == From::Msa) as u8;
+        req.frequency_ratios = 1;
         let mut dims = PSIMsaDimensions { query_length: n as u32, num_seqs: rows as u32 };
-        let st = if from == From::Cdd {
+        let mut result = if from == From::Cdd {
             let mut freq: Vec<Vec<f64>> = vec![];
             for r in &al[1..] {
                 for &(c, _) in r {
@@ -52,50 +123,72 @@ pub unsafe fn profile(side: Side, q: &[u8], seed: u64, rows: usize, from: From, 
                     freq.push(v)
                 }
             }
-            let mut data: Vec<PSICdMsaCellData> = freq.iter_mut().map(|v| PSICdMsaCellData { wfreqs: v.as_mut_ptr(), iobsr: 1. + 12. * g.unit() }).collect();
-            let mut cells: Vec<PSICdMsaCell> = data.iter_mut().enumerate().map(|(i, x)| { let (c, a) = al[1 + i / n][i % n]; PSICdMsaCell { is_aligned: (a && c != 0) as u8, data: x } }).collect();
-            let mut msa: Vec<*mut PSICdMsaCell> = (0..rows).map(|k| cells.as_mut_ptr().add(k * n)).collect();
-            let mut query = q.to_vec();
-            let cd = PSICdMsa { query: query.as_mut_ptr(), dimensions: &mut dims, msa: msa.as_mut_ptr() };
-            f!(side, blast_psi::psi_create_pssm_from_cdd, oracle_blast_psi__PSICreatePssmFromCDD, (_, _, _, _, _, _))(&cd, opt, sbp, req, &mut m, &mut d)
+            let data: Vec<PSICdMsaCellData> = freq.iter().map(|v| PSICdMsaCellData { wfreqs: v, iobsr: 1. + 12. * g.unit() }).collect();
+            let aligned = |i: usize| { let (c, a) = al[1 + i / n][i % n]; (a && c != 0) as u8 };
+            match side {
+                Side::Rust => {
+                    let mut msa = Nlm_DenseMatrix::new(rows as i32, n as i32);
+                    for (i, cell) in msa.data_mut().iter_mut().enumerate() { *cell = PSICdMsaCell { is_aligned: aligned(i), data: Some(data[i]) } }
+                    psi_create_pssm_from_cdd(&PSICdMsa { query: q, dimensions: dims, msa }, &*opt, &mut *sbp, Some(&req)).map(made)
+                }
+                Side::C => {
+                    let data: Vec<c::CdMsaCellData> = data.iter().map(|d| c::CdMsaCellData { wfreqs: d.wfreqs.as_ptr(), iobsr: d.iobsr }).collect();
+                    let mut cells: Vec<c::CdMsaCell> = data.iter().enumerate().map(|(i, x)| c::CdMsaCell { is_aligned: aligned(i), data: x }).collect();
+                    let mut msa: Vec<*mut c::CdMsaCell> = (0..rows).map(|k| cells.as_mut_ptr().add(k * n)).collect();
+                    let cd = c::CdMsa { query: q.as_ptr(), dimensions: &mut dims, msa: msa.as_mut_ptr() };
+                    match c_fn!(oracle_blast_psi__PSICreatePssmFromCDD: c::Create<c::CdMsa>)(&cd, opt, sbp, &req, &mut m, &mut d) { 0 => Ok(take(m, d)), st => Err(st) }
+                }
+            }
         } else {
-            let msa = f!(side, blast_psi::psi_msa_new, oracle_blast_psi__PSIMsaNew, (_))(&dims);
-            for (k, r) in al.iter().enumerate() { for (i, &(c, a)) in r.iter().enumerate() { *(*(*msa).data.add(k)).add(i) = PSIMsaCell { letter: c, is_aligned: a as u8 } } }
-            let st = f!(side, blast_psi::psi_create_pssm_with_diagnostics, oracle_blast_psi__PSICreatePssmWithDiagnostics, (_, _, _, _, _, _))(msa, opt, sbp, req, &mut m, &mut d);
-            let mut again: *mut PSIMatrix = null_mut();
-            writeln!(o, "pssm alone {}", k!(side, psi_create_pssm(msa, opt, sbp, &mut again))).unwrap();
-            for i in 0..n { for j in 0..aa { assert_eq!(*(*(*again).pssm.add(i)).add(j), *(*(*m).pssm.add(i)).add(j)) } }
-            k!(side, psi_matrix_free(again));
-            f!(side, blast_psi::psi_msa_free, oracle_blast_psi__PSIMsaFree, (_))(msa);
-            st
+            let cell = |&(c, a): &(u8, bool)| PSIMsaCell { letter: c, is_aligned: a as u8 };
+            match side {
+                Side::Rust => {
+                    let mut msa = psi_msa_new(&dims);
+                    for (k, r) in al.iter().enumerate() { for (i, c) in r.iter().enumerate() { msa.data[k][i] = cell(c) } }
+                    let r = psi_create_pssm_with_diagnostics(&msa, &*opt, &mut *sbp, Some(&req)).map(made);
+                    let again = psi_create_pssm(&msa, &*opt, &mut *sbp);
+                    writeln!(o, "pssm alone {}", again.as_ref().err().unwrap_or(&0)).unwrap();
+                    assert!(made((again.unwrap(), None)).pssm == r.as_ref().unwrap().pssm);
+                    r
+                }
+                Side::C => {
+                    let msa = c_fn!(oracle_blast_psi__PSIMsaNew: unsafe extern "C-unwind" fn(*const PSIMsaDimensions) -> *mut c::Msa)(&dims);
+                    for (k, r) in al.iter().enumerate() { for (i, c) in r.iter().enumerate() { *(*(*msa).data.add(k)).add(i) = cell(c) } }
+                    let st = c_fn!(oracle_blast_psi__PSICreatePssmWithDiagnostics: c::Create<c::Msa>)(msa, opt, sbp, &req, &mut m, &mut d);
+                    let mut again: *mut c::Matrix = null_mut();
+                    writeln!(o, "pssm alone {}", c_fn!(oracle_blast_psi__PSICreatePssm: unsafe extern "C-unwind" fn(*const c::Msa, *const PSIBlastOptions, *mut BlastScoreBlk, *mut *mut c::Matrix) -> i32)(msa, opt, sbp, &mut again)).unwrap();
+                    let r = if st == 0 { Ok(take(m, d)) } else { Err(st) };
+                    assert!(take(again, null_mut()).pssm == r.as_ref().unwrap().pssm);
+                    c_fn!(oracle_blast_psi__PSIMsaFree: unsafe extern "C-unwind" fn(*mut c::Msa) -> *mut c::Msa)(msa);
+                    r
+                }
+            }
         };
-        writeln!(o, "pssm {st}").unwrap();
-        assert_eq!(st, 0, "{o}");
-        let rows_of = |p: *mut *mut f64| -> Vec<Vec<f64>> { (0..n).map(|i| std::slice::from_raw_parts(*p.add(i), aa).to_vec()).collect() };
-        let ratios = rows_of((*d).frequency_ratios);
+        writeln!(o, "pssm {}", result.as_ref().err().unwrap_or(&0)).unwrap();
+        let y = result.as_mut().unwrap_or_else(|st| panic!("{st} {o}")).diagnostics.take().unwrap();
+        let mut x = result.unwrap_or_else(|_| unreachable!());
+        let ratios = y.frequency_ratios.as_ref().unwrap();
         if from == From::Ratios {
-            f!(side, blast_psi::psi_matrix_free, oracle_blast_psi__PSIMatrixFree, (_))(m);
-            m = null_mut();
-            let st = f!(side, blast_psi::psi_create_pssm_from_frequency_ratios, oracle_blast_psi__PSICreatePssmFromFrequencyRatios, (_, _, _, _, _, _))(q.as_ptr(), n as u32, sbp, (*d).frequency_ratios, (*opt).impala_scaling_factor, &mut m);
-            writeln!(o, "from ratios {st}").unwrap();
+            let r = match side {
+                Side::Rust => psi_create_pssm_from_frequency_ratios(q, &mut *sbp, ratios, (*opt).impala_scaling_factor).map(|m| made((m, None))),
+                Side::C => {
+                    let mut p: Vec<*const f64> = ratios.rows().iter().map(|r| r.as_ptr()).collect();
+                    type F = unsafe extern "C-unwind" fn(*const u8, u32, *mut BlastScoreBlk, *mut *const f64, f64, *mut *mut c::Matrix) -> i32;
+                    match c_fn!(oracle_blast_psi__PSICreatePssmFromFrequencyRatios: F)(q.as_ptr(), n as u32, sbp, p.as_mut_ptr(), (*opt).impala_scaling_factor, &mut m) { 0 => Ok(take(m, null_mut())), st => Err(st) }
+                }
+            };
+            writeln!(o, "from ratios {}", r.as_ref().err().unwrap_or(&0)).unwrap();
+            x = r.unwrap_or_else(|st| panic!("{st} {o}"));
         }
-        let x = &*m;
-        let pssm: Vec<Vec<i32>> = (0..n).map(|i| std::slice::from_raw_parts(*x.pssm.add(i), aa).to_vec()).collect();
-        for v in &pssm { writeln!(o, "{v:?}").unwrap() }
-        writeln!(o, "{:?}", [x.lambda, x.kappa, x.h, x.ung_lambda, x.ung_kappa, x.ung_h].map(hex)).unwrap();
-        let y = &*d;
-        for p in [y.information_content, y.gapless_column_weights, y.sigma, y.independent_observations] {
-            if p.is_null() { o.push_str("-\n") } else { writeln!(o, "{:?}", std::slice::from_raw_parts(p, n).iter().map(|&v| hex(v)).collect::<Vec<_>>()).unwrap() }
+        for v in &x.pssm { writeln!(o, "{v:?}").unwrap() }
+        writeln!(o, "{:?}", x.karlin.map(hex)).unwrap();
+        for p in [&y.information_content, &y.gapless_column_weights, &y.sigma, &y.independent_observations] {
+            match p { None => o.push_str("-\n"), Some(p) => writeln!(o, "{:?}", p.iter().map(|&v| hex(v)).collect::<Vec<_>>()).unwrap() }
         }
-        for p in [y.interval_sizes, y.num_matching_seqs] { if p.is_null() { o.push_str("-\n") } else { writeln!(o, "{:?}", std::slice::from_raw_parts(p, n)).unwrap() } }
-        if !y.residue_freqs.is_null() { for i in 0..n { writeln!(o, "{:?}", std::slice::from_raw_parts(*y.residue_freqs.add(i), aa)).unwrap() } }
-        if !y.weighted_residue_freqs.is_null() { for v in rows_of(y.weighted_residue_freqs) { writeln!(o, "{:?}", v.into_iter().map(hex).collect::<Vec<_>>()).unwrap() } }
-        for v in &ratios { writeln!(o, "{:?}", v.iter().map(|&v| hex(v)).collect::<Vec<_>>()).unwrap() }
-        let kappa = x.kappa;
-        f!(side, blast_psi::psi_matrix_free, oracle_blast_psi__PSIMatrixFree, (_))(m);
-        f!(side, blast_psi::psi_diagnostics_response_free, oracle_blast_psi__PSIDiagnosticsResponseFree, (_))(d);
-        f!(side, blast_psi::psi_diagnostics_request_free, oracle_blast_psi__PSIDiagnosticsRequestFree, (_))(req);
-        Profile { pssm, ratios, kappa, text: o }
+        for p in [&y.interval_sizes, &y.num_matching_seqs] { match p { None => o.push_str("-\n"), Some(p) => writeln!(o, "{p:?}").unwrap() } }
+        if let Some(f) = &y.residue_freqs { for v in f.rows() { writeln!(o, "{v:?}").unwrap() } }
+        for f in [&y.weighted_residue_freqs, &y.frequency_ratios].into_iter().flatten() { for v in f.rows() { writeln!(o, "{:?}", v.iter().map(|&v| hex(v)).collect::<Vec<_>>()).unwrap() } }
+        Profile { ratios: ratios.rows().into_iter().map(|r| r.to_vec()).collect(), pssm: x.pssm, kappa: x.karlin[1], text: o }
     }
 }
 

@@ -69,7 +69,7 @@ pub struct BlastOffsetPair_phi_offsets {
 /// A structure containing two integers, used e.g. for locations for the
 /// lookup table.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct SSeqRange {
     /// left endpoint of range (zero based)
     pub left: i32,

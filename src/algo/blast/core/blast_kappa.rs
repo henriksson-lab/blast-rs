@@ -9,7 +9,7 @@ use crate::algo::blast::composition_adjustment::composition_constants::{ECompoAd
 use crate::algo::blast::composition_adjustment::matrix_frequency_data::blast_frequency_data_is_available;
 use crate::algo::blast::composition_adjustment::redo_alignment::{AlignmentList, BlastCompo_Alignment, BlastCompo_GappingParams, BlastCompo_MatchingSequence, BlastCompo_QueryInfo, BlastCompo_SequenceData, BlastCompo_SequenceRange, Blast_RedoAlignCallbacks, Blast_RedoAlignParams, blast_compo_alignment_new, blast_compo_alignments_free, blast_compo_early_termination, blast_redo_align_params_new, blast_redo_one_match, blast_redo_one_match_smith_waterman};
 use crate::algo::blast::composition_adjustment::smith_waterman::{Blast_ForbiddenRanges, blast_forbidden_ranges_initialize};
-use crate::algo::blast::composition_adjustment::nlm_linear_algebra::{Nlm_DenseMatrix, nlm_rows_mut};
+use crate::algo::blast::composition_adjustment::nlm_linear_algebra::{Nlm_DenseMatrix, nlm_rows, nlm_rows_mut};
 use crate::algo::blast::composition_adjustment::unified_pvalues::blast_overall_p_value;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastSeqLoc, CODON_LENGTH, SBlastTargetTranslation, sfree};
 use crate::algo::blast::core::blast_encoding::{BLASTAA_SIZE, EBlastEncoding, eBlastEncodingNcbi4na, eBlastEncodingProtein};
@@ -20,9 +20,9 @@ use crate::algo::blast::core::blast_hits_priv::CONTAINED_IN_HSP;
 use crate::algo::blast::core::blast_hspstream::{BlastHSPStream, blast_hsp_stream_read, blast_hsp_stream_t_back_close, kBlastHSPStream_Eof};
 use crate::algo::blast::core::blast_options::{BlastExtensionOptions, BlastScoringOptions, PSIBlastOptions, PSI_INCLUSION_ETHRESH, SBlastFilterOptions, eSmithWatermanTbck, s_blast_filter_options_free};
 use crate::algo::blast::core::blast_parameters::{BlastExtensionParameters, BlastHitSavingParameters, BlastScoringParameters};
-use crate::algo::blast::core::blast_posit::{Kappa_compactSearchItems, Kappa_posSearchItems, kappa_compact_search_items_free, kappa_compact_search_items_new, kappa_impala_scaling, kappa_pos_search_items_free, kappa_pos_search_items_new};
+use crate::algo::blast::core::blast_posit::{kappa_compact_search_items_new, kappa_impala_scaling, kappa_pos_search_items_new};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_query_is_pssm, blast_subject_is_translated, eBlastTypeBlastp, eBlastTypeBlastx, eBlastTypePsiBlast, eBlastTypeRpsBlast, eBlastTypeRpsTblastn, eBlastTypeTblastn};
-use crate::algo::blast::core::blast_psi_priv::{_PSIInternalPssmData, _psi_convert_freq_ratios_to_pssm, _psi_copy_matrix_double, _psi_copy_matrix_int, _psi_internal_pssm_data_free, _psi_internal_pssm_data_new};
+use crate::algo::blast::core::blast_psi_priv::{_psi_convert_freq_ratios_to_pssm, _psi_copy_matrix_int, _psi_internal_pssm_data_new};
 use crate::algo::blast::core::blast_query_info::{BlastContextInfo, BlastQueryInfo};
 use crate::algo::blast::core::blast_seqsrc::{BlastSeqSrc, BlastSeqSrcGetSeqArg, BlastSeqSrcSetRangesArg, blast_seq_src_copy, blast_seq_src_free, blast_seq_src_get_max_seq_len, blast_seq_src_get_seq_len, blast_seq_src_get_sequence, blast_seq_src_get_supports_partial_fetching, blast_seq_src_release_sequence};
 use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_GumbelBlk, Blast_KarlinBlk, Blast_ScoreFreq, SBlastScoreMatrix, SPsiBlastScoreMatrix, blast_karlin_blk_copy, blast_karlin_blk_free, blast_karlin_blk_new, blast_karlin_eto_p, blast_karlin_lambda_nr, blast_karlin_pto_e, blast_score_blk_free, blast_score_blk_new, blast_score_freq_new, s_psi_blast_score_matrix_new};
@@ -33,7 +33,7 @@ use crate::algo::blast::core::gapinfo::{EGapAlignOpType, GapEditScript, GapPreli
 use crate::algo::blast::core::gencode_singleton::gen_code_singleton_find;
 use crate::algo::blast::core::greedy_align::SGreedyAlignMem;
 use crate::algo::blast::core::link_hsps::blast_link_hsps;
-use crate::algo::blast::core::matrix_freq_ratios::{SFreqRatios, _psi_matrix_frequency_ratios_free, _psi_matrix_frequency_ratios_new};
+use crate::algo::blast::core::matrix_freq_ratios::_psi_matrix_frequency_ratios_new;
 use crate::algo::blast::core::ncbi_math::blast_nint;
 use crate::algo::blast::core::ncbi_std::{ABS, Boolean, FALSE, MAX, MIN, NCBIMATH_LN2, TRUE};
 use ncbi_toolkit::c_compat::{log, post_inc};
@@ -572,7 +572,6 @@ pub fn s_calc_lambda(probs: &mut [f64], min_score: i32, max_score: i32, lambda0:
 ///
 /// @param returnRatios     a two-dimensional array with BLASTAA_SIZE
 ///                         columns
-/// @param numPositions     the number of rows in returnRatios
 /// @param query            query sequence data, of length numPositions
 /// @param matrixName       the name of the position independent matrix
 ///                         corresponding to this PSSM
@@ -581,65 +580,41 @@ pub fn s_calc_lambda(probs: &mut [f64], min_score: i32, max_score: i32, lambda0:
 /// @return   0 on success; -1 if the named matrix isn't known, or if
 ///           there was a memory error
 /// @todo find out what start numerator is.
-pub unsafe fn s_get_pos_based_start_freq_ratios(
+pub fn s_get_pos_based_start_freq_ratios(
     return_ratios: &mut Nlm_DenseMatrix<f64>,
-    num_positions: i32,
-    query: *mut u8,
-    matrix_name: *const c_char,
-    start_numerator: *mut *mut f64,
+    query: &[u8],
+    matrix_name: &CStr,
+    start_numerator: &[&[f64]],
 ) -> i32 {
-    let mut i: i32;
-    let mut j: i32; /* loop indices */
-    /* frequency ratios for the
-    named matrix. */
-    let mut std_freq_ratios: *mut SFreqRatios = null_mut();
-    /* probabilities of each
-    letter*/
-    let mut standard_prob: *mut f64;
     /* values below this cutoff
     are treated specially */
     let k_pos_epsilon: f64 = 0.0001;
 
-    std_freq_ratios = _psi_matrix_frequency_ratios_new(matrix_name);
-    if std_freq_ratios.is_null() {
+    /* frequency ratios for the
+    named matrix. */
+    let Some(std_freq_ratios) = _psi_matrix_frequency_ratios_new(matrix_name) else {
         return -1;
+    };
+    for (i, &residue) in query.iter().enumerate() {
+        return_ratios[i][..BLASTAA_SIZE as usize].copy_from_slice(&std_freq_ratios.data[residue as usize]);
     }
-    i = 0;
-    while i < num_positions {
-        j = 0;
-        while j < BLASTAA_SIZE {
-            return_ratios[i as usize][j as usize] =
-                *(*(*std_freq_ratios).data.add(*query.offset(i as isize) as usize)).offset(j as isize);
-            j += 1;
-        }
-        i += 1;
-    }
-    std_freq_ratios = _psi_matrix_frequency_ratios_free(std_freq_ratios);
 
-    standard_prob = blast_get_standard_aa_probabilities();
-    if standard_prob.is_null() {
-        return -1;
-    }
+    /* probabilities of each
+    letter*/
+    let standard_prob = blast_get_standard_aa_probabilities();
     /*reverse multiplication done in posit.c*/
-    i = 0;
-    while i < num_positions {
-        j = 0;
-        while j < BLASTAA_SIZE {
-            if *standard_prob.add(*query.offset(i as isize) as usize) > k_pos_epsilon
-                && *standard_prob.offset(j as isize) > k_pos_epsilon
-                && j != eStopChar
-                && j != eXchar
-                && *(*start_numerator.offset(i as isize)).offset(j as isize) > k_pos_epsilon
+    for (i, &residue) in query.iter().enumerate() {
+        for j in 0..BLASTAA_SIZE as usize {
+            if standard_prob[residue as usize] > k_pos_epsilon
+                && standard_prob[j] > k_pos_epsilon
+                && j as i32 != eStopChar
+                && j as i32 != eXchar
+                && start_numerator[i][j] > k_pos_epsilon
             {
-                return_ratios[i as usize][j as usize] =
-                    *(*start_numerator.offset(i as isize)).offset(j as isize)
-                        / *standard_prob.offset(j as isize);
+                return_ratios[i][j] = start_numerator[i][j] / standard_prob[j];
             }
-            j += 1;
         }
-        i += 1;
     }
-    sfree!(standard_prob);
 
     0
 }
@@ -652,31 +627,14 @@ pub unsafe fn s_get_pos_based_start_freq_ratios(
 /// @param matrixName    the name of a matrix
 /// @return   0 on success; -1 if the named matrix isn't known, or if
 ///           there was a memory error
-pub unsafe fn s_get_start_freq_ratios(
-    return_ratios: &mut Nlm_DenseMatrix<f64>,
-    matrix_name: *const c_char,
-) -> i32 {
-    /* Loop indices */
-    let mut i: i32;
-    let mut j: i32;
+pub fn s_get_start_freq_ratios(return_ratios: &mut Nlm_DenseMatrix<f64>, matrix_name: &CStr) -> i32 {
     /* Frequency ratios for the matrix */
-    let mut std_freq_ratios: *mut SFreqRatios = null_mut();
-
-    std_freq_ratios = _psi_matrix_frequency_ratios_new(matrix_name);
-    if std_freq_ratios.is_null() {
+    let Some(std_freq_ratios) = _psi_matrix_frequency_ratios_new(matrix_name) else {
         return -1;
+    };
+    for (i, ratios) in std_freq_ratios.data.iter().enumerate() {
+        return_ratios[i][..BLASTAA_SIZE as usize].copy_from_slice(ratios);
     }
-    i = 0;
-    while i < BLASTAA_SIZE {
-        j = 0;
-        while j < BLASTAA_SIZE {
-            return_ratios[i as usize][j as usize] =
-                *(*(*std_freq_ratios).data.offset(i as isize)).offset(j as isize);
-            j += 1;
-        }
-        i += 1;
-    }
-    std_freq_ratios = _psi_matrix_frequency_ratios_free(std_freq_ratios);
 
     0
 }
@@ -694,85 +652,46 @@ pub const SCALING_FACTOR: i32 = 32;
 /// @param matrixName        name of the standard substitution matrix [in]
 /// @param posFreqs          PSSM's frequency ratios [in]
 /// @param query             Query sequence data [in]
-/// @param queryLength       Length of the query sequence above [in]
 /// @param sbp               stores various parameters of the search
 /// @param scale_factor      amount by which ungapped parameters should be
 ///                          scaled.
 /// @return 0 on success; -1 on failure
-pub unsafe extern "C-unwind" fn s_scale_pos_matrix(
-    fill_pos_matrix: *mut *mut i32,
-    matrix_name: *const c_char,
-    pos_freqs: *mut *mut f64,
-    query: *mut u8,
-    query_length: i32,
-    sbp: *mut BlastScoreBlk,
+///
+/// # Safety
+/// The matrix of `sbp`, its name and the Karlin-Altschul parameters have to be set.
+pub unsafe fn s_scale_pos_matrix(
+    fill_pos_matrix: &mut Nlm_DenseMatrix<i32>,
+    matrix_name: &CStr,
+    pos_freqs: &[&[f64]],
+    query: &[u8],
+    sbp: &mut BlastScoreBlk,
     scale_factor: f64,
 ) -> i32 {
+    let query_length = query.len() as u32;
     /* Data used by scaling routines */
-    let mut pos_search: *mut Kappa_posSearchItems = null_mut();
+    let Some(mut pos_search) = kappa_pos_search_items_new(query_length, matrix_name, fill_pos_matrix, pos_freqs.to_vec()) else {
+        return -1;
+    };
     /* A reduced collection of search parameters used by PSI-blast */
-    let mut compact_search: *mut Kappa_compactSearchItems = null_mut();
+    let compact_search = kappa_compact_search_items_new(query, sbp);
     /* Representation of a PSSM internal to PSI-blast */
-    let mut internal_pssm: *mut _PSIInternalPssmData = null_mut();
-    /* return code */
-    let mut status: i32 = 0;
-    'cleanup: {
-        pos_search = kappa_pos_search_items_new(query_length as u32, matrix_name, fill_pos_matrix, pos_freqs);
-        compact_search = kappa_compact_search_items_new(query, query_length as u32, sbp);
-        /* Copy data into new structures */
-        internal_pssm = _psi_internal_pssm_data_new(query_length as u32, BLASTAA_SIZE as u32);
-        if pos_search.is_null() || compact_search.is_null() || internal_pssm.is_null() {
-            status = -1;
-            break 'cleanup;
-        }
-        _psi_copy_matrix_int(
-            (*internal_pssm).pssm,
-            (*pos_search).pos_matrix,
-            (*internal_pssm).ncols,
-            (*internal_pssm).nrows,
-        );
-        _psi_copy_matrix_int(
-            (*internal_pssm).scaled_pssm,
-            (*pos_search).pos_private_matrix,
-            (*internal_pssm).ncols,
-            (*internal_pssm).nrows,
-        );
-        _psi_copy_matrix_double(
-            (*internal_pssm).freq_ratios,
-            (*pos_search).pos_freqs,
-            (*internal_pssm).ncols,
-            (*internal_pssm).nrows,
-        );
-        status = _psi_convert_freq_ratios_to_pssm(internal_pssm, query, sbp, (*compact_search).standard_prob);
-        if status != 0 {
-            break 'cleanup;
-        }
-        /* Copy data from new structures to posSearchItems */
-        _psi_copy_matrix_int(
-            (*pos_search).pos_matrix,
-            (*internal_pssm).pssm,
-            (*internal_pssm).ncols,
-            (*internal_pssm).nrows,
-        );
-        _psi_copy_matrix_int(
-            (*pos_search).pos_private_matrix,
-            (*internal_pssm).scaled_pssm,
-            (*internal_pssm).ncols,
-            (*internal_pssm).nrows,
-        );
-        _psi_copy_matrix_double(
-            (*pos_search).pos_freqs,
-            (*internal_pssm).freq_ratios,
-            (*internal_pssm).ncols,
-            (*internal_pssm).nrows,
-        );
-        status = kappa_impala_scaling(pos_search, compact_search, scale_factor, FALSE, sbp);
+    let mut internal_pssm = _psi_internal_pssm_data_new(query_length, BLASTAA_SIZE as u32);
+    let (ncols, nrows) = (internal_pssm.ncols, internal_pssm.nrows);
+    /* Copy data into new structures */
+    _psi_copy_matrix_int(&mut internal_pssm.pssm, &pos_search.pos_matrix, ncols, nrows);
+    _psi_copy_matrix_int(&mut internal_pssm.scaled_pssm, pos_search.pos_private_matrix, ncols, nrows);
+    for (ratios, pos_freqs) in internal_pssm.freq_ratios.rows_mut().into_iter().zip(&pos_search.pos_freqs) {
+        ratios.copy_from_slice(pos_freqs);
     }
-    internal_pssm = _psi_internal_pssm_data_free(internal_pssm);
-    pos_search = kappa_pos_search_items_free(pos_search);
-    compact_search = kappa_compact_search_items_free(compact_search);
+    let status: i32 = _psi_convert_freq_ratios_to_pssm(&mut internal_pssm, query, sbp, &compact_search.standard_prob);
+    if status != 0 {
+        return status;
+    }
+    /* Copy data from new structures to posSearchItems; the frequency ratios haven't changed */
+    _psi_copy_matrix_int(&mut pos_search.pos_matrix, &internal_pssm.pssm, ncols, nrows);
+    _psi_copy_matrix_int(pos_search.pos_private_matrix, &internal_pssm.scaled_pssm, ncols, nrows);
 
-    status
+    kappa_impala_scaling(&mut pos_search, &compact_search, scale_factor, FALSE, sbp)
 }
 
 /// Convert an array of HSPs to a list of BlastCompo_Alignment objects.
@@ -2141,26 +2060,15 @@ pub unsafe fn s_matrix_info_init(
 ) -> i32 {
     let mut status: i32 = 0; /* return status */
 
-    self_.matrix_name = CStr::from_ptr(matrix_name).to_owned();
+    let matrix_name = CStr::from_ptr(matrix_name);
+    self_.matrix_name = matrix_name.to_owned();
 
     if self_.position_based {
-        status = s_get_pos_based_start_freq_ratios(
-            &mut self_.start_freq_ratios,
-            (*query_blk).length,
-            (*query_blk).sequence,
-            matrix_name,
-            (*(*sbp).psi_matrix).freq_ratios,
-        );
+        let query = core::slice::from_raw_parts((*query_blk).sequence, (*query_blk).length as usize);
+        let freq_ratios: Vec<&[f64]> = nlm_rows((*(*sbp).psi_matrix).freq_ratios, (*query_blk).length, BLASTAA_SIZE);
+        status = s_get_pos_based_start_freq_ratios(&mut self_.start_freq_ratios, query, matrix_name, &freq_ratios);
         if status == 0 {
-            status = s_scale_pos_matrix(
-                self_.start_matrix.rows_mut().iter_mut().map(|row| row.as_mut_ptr()).collect::<Vec<_>>().as_mut_ptr(),
-                matrix_name,
-                (*(*sbp).psi_matrix).freq_ratios,
-                (*query_blk).sequence,
-                (*query_blk).length,
-                sbp,
-                scale_factor,
-            );
+            status = s_scale_pos_matrix(&mut self_.start_matrix, matrix_name, &freq_ratios, query, &mut *sbp, scale_factor);
             self_.ungapped_lambda = (**(*sbp).kbp_psi.add(0)).lambda / scale_factor;
         }
     } else {

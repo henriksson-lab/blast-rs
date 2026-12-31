@@ -5,7 +5,8 @@
 #[macro_use]
 mod common;
 use blast_rs::algo::blast::core::{blast_def::*, blast_dynarray::*, blast_message::*, blast_options::*, blast_program::*, blast_psi_priv::*, blast_seqsrc::*, blast_stat::*, pattern::*, blast_seg::*};
-use blast_rs::algo::blast::core::blast_encoding::*;
+use blast_rs::algo::blast::composition_adjustment::nlm_linear_algebra::Nlm_DenseMatrix;
+use blast_rs::algo::blast::core::{blast_encoding::*, matrix_freq_ratios::*};
 use ncbi_toolkit::util::tables::raw_scoremat::*;
 use common::{Rng, search::*};
 use safe::MatrixDataC;
@@ -578,18 +579,33 @@ fn composition_helpers() {
     });
     both("PSSM helpers", |s, o| unsafe {
         let mut g = Rng(8);
-        let mut st: _EPSIPurgeFsmState = 0;
-        for start in 0..2 { let mut t: _PSIAlignmentTraits = std::mem::zeroed(); st = start; for _ in 0..3 { k!(s, _handle_either_aligned_either_x(&mut t, &mut st)); say!(o, "{} {} {} {} {}", t.start, t.effective_length, t.n_x_residues, t.n_identical, st) } }
+        for start in 0..2 {
+            let mut t = _PSIAlignmentTraits::default();
+            let mut st: u32 = start;
+            for _ in 0..3 {
+                match s {
+                    Side::C => c_fn!(oracle_blast_psi_priv___handleEitherAlignedEitherX: unsafe extern "C-unwind" fn(*mut _PSIAlignmentTraits, *mut u32))(&mut t, &mut st),
+                    Side::Rust => { let mut state = [_EPSIPurgeFsmState::eCounting, _EPSIPurgeFsmState::eResting][st as usize]; _handle_either_aligned_either_x(&mut t, &mut state); st = state as u32 }
+                }
+                say!(o, "{} {} {} {} {}", t.start, t.effective_length, t.n_x_residues, t.n_identical, st)
+            }
+        }
         let sbp = k!(s, blast_score_blk_new(BLASTAA_SEQ_CODE as u8, 1));
         (*sbp).name = libc::strdup(c"BLOSUM62".as_ptr());
         say!(o, "{}", k!(s, blast_score_blk_matrix_fill(sbp, None)));
         let std = calls_fn!(s, crate::safe::background, oracle_matrix_frequency_data__Blast_GetMatrixBackgroundFreq, (_))(c"BLOSUM62".as_ptr());
         let q = random(&mut g, 60, true);
-        let mut rows: Vec<*mut i32> = q.iter().map(|&c| *(*(*sbp).matrix).data.add(c as usize)).collect();
         let bg: Vec<f64> = (0..28).map(|i| if std.is_null() { 0.05 } else { 0.03 + 0.001 * i as f64 }).collect();
-        let r = k!(s, _psi_calculate_information_content_from_score_matrix(rows.as_mut_ptr(), bg.as_ptr(), q.as_ptr(), 60, 28, 0.3176));
-        for i in 0..60 { say!(o, "{}", hex(*r.add(i))) }
-        libc::free(r.cast());
+        let r = match s {
+            Side::C => {
+                let r = c_fn!(oracle_blast_psi_priv___PSICalculateInformationContentFromScoreMatrix: unsafe extern "C-unwind" fn(*mut *mut i32, *const f64, *const u8, u32, u32, f64) -> *mut f64)((*(*sbp).matrix).data, bg.as_ptr(), q.as_ptr(), 60, 28, 0.3176);
+                let v = std::slice::from_raw_parts(r, 60).to_vec();
+                libc::free(r.cast());
+                v
+            }
+            Side::Rust => _psi_calculate_information_content_from_score_matrix(&(*sbp).matrix_rows(), &bg.try_into().unwrap(), &q, 0.3176),
+        };
+        for x in r { say!(o, "{}", hex(x)) }
         k!(s, blast_score_blk_free(sbp));
     });
 }
@@ -785,16 +801,27 @@ fn macro_made_functions() {
         );
         say!(o, "{:x?}", std::mem::transmute::<BlastSeqSrc, [usize; size_of::<BlastSeqSrc>() / 8]>(src));
     });
+    both("matrices", |s, o| unsafe {
+        for (ncols, nrows, size) in [(3, 4, 8), (1, 28, 4)] {
+            let m = k!(s, _psi_allocate_matrix(ncols, nrows, size));
+            for i in 0..ncols as usize { say!(o, "{:?}", std::slice::from_raw_parts((*m.add(i)).cast::<u8>(), (nrows * size) as usize)) }
+            say!(o, "{}", k!(s, _psi_deallocate_matrix(m, ncols)).is_null());
+        }
+        for (min, max) in [(-4, 11), (3, 2)] {
+            let f = k!(s, blast_score_freq_new(min, max));
+            if !f.is_null() { say!(o, "{} {} {} {}", (*f).score_min, (*f).score_max, *(*f).sprob.offset(min as isize), (*f).sprob.offset(min as isize) == (*f).sprob0) }
+            say!(o, "{}", k!(s, blast_score_freq_free(f)).is_null());
+        }
+    });
     both("matrix copies", |s, o| unsafe {
-        let mut a: Vec<Vec<i32>> = (0..5).map(|i| (0..7).map(|j| i * 10 + j).collect()).collect();
-        let mut b = vec![vec![-1; 8]; 5];
-        let ptrs = |m: &mut Vec<Vec<i32>>| m.iter_mut().map(|r| r.as_mut_ptr()).collect::<Vec<_>>();
-        k!(s, _psi_copy_matrix_int(ptrs(&mut b).as_mut_ptr(), ptrs(&mut a).as_mut_ptr(), 4, 7));
+        fn matrix<T: Copy + Default>(nrows: i32, ncols: i32, f: impl Fn(usize) -> T) -> Nlm_DenseMatrix<T> { let mut m = Nlm_DenseMatrix::new(nrows, ncols); for (i, x) in m.data_mut().iter_mut().enumerate() { *x = f(i) } m }
+        fn ptrs<T: Copy + Default>(m: &mut Nlm_DenseMatrix<T>) -> Vec<*mut T> { m.rows_mut().into_iter().map(|r| r.as_mut_ptr()).collect() }
+        type F<T> = unsafe extern "C-unwind" fn(*mut *mut T, *mut *mut T, u32, u32);
+        let (mut a, mut b) = (matrix(5, 7, |i| i as i32), matrix(5, 8, |_| -1));
+        match s { Side::C => c_fn!(oracle_blast_psi_priv___PSICopyMatrix_int: F<i32>)(ptrs(&mut b).as_mut_ptr(), ptrs(&mut a).as_mut_ptr(), 4, 7), Side::Rust => _psi_copy_matrix_int(&mut b, &a, 4, 7) }
         say!(o, "{b:?}");
-        let mut a: Vec<Vec<f64>> = (0..5).map(|i| (0..7).map(|j| (i * 10 + j) as f64 / 3.).collect()).collect();
-        let mut b = vec![vec![-1.; 8]; 5];
-        let ptrs = |m: &mut Vec<Vec<f64>>| m.iter_mut().map(|r| r.as_mut_ptr()).collect::<Vec<_>>();
-        k!(s, _psi_copy_matrix_double(ptrs(&mut b).as_mut_ptr(), ptrs(&mut a).as_mut_ptr(), 5, 6));
+        let (mut a, mut b) = (matrix(5, 7, |i| i as f64 / 3.), matrix(5, 8, |_| -1.));
+        match s { Side::C => c_fn!(oracle_blast_psi_priv___PSICopyMatrix_double: F<f64>)(ptrs(&mut b).as_mut_ptr(), ptrs(&mut a).as_mut_ptr(), 5, 6), Side::Rust => _psi_copy_matrix_double(&mut b, &a, 5, 6) }
         say!(o, "{b:?}");
     });
 }
@@ -803,9 +830,18 @@ fn macro_made_functions() {
 fn statistics_tables() {
     both("proteins", |s, o| unsafe {
         for m in MATRICES {
-            let r = k!(s, _psi_matrix_frequency_ratios_new(m.as_ptr()));
-            if !r.is_null() { say!(o, "{m:?} {}", (*r).bit_scale_factor); for i in 0..28 { say!(o, "{:?}", std::slice::from_raw_parts(*(*r).data.add(i), 28).iter().map(|&x| hex(x)).collect::<Vec<_>>()) } }
-            k!(s, _psi_matrix_frequency_ratios_free(r));
+            let r = match s {
+                Side::C => {
+                    #[repr(C)]
+                    struct Ratios { data: *mut *mut f64, bit_scale_factor: i32 }
+                    let p = c_fn!(oracle_matrix_freq_ratios___PSIMatrixFrequencyRatiosNew: unsafe extern "C-unwind" fn(*const std::ffi::c_char) -> *mut Ratios)(m.as_ptr());
+                    let r = p.as_ref().map(|r| (r.bit_scale_factor, (0..28).flat_map(|i| std::slice::from_raw_parts(*r.data.add(i), 28).to_vec()).collect::<Vec<_>>()));
+                    c_fn!(oracle_matrix_freq_ratios___PSIMatrixFrequencyRatiosFree: unsafe extern "C-unwind" fn(*mut Ratios) -> *mut Ratios)(p);
+                    r
+                }
+                Side::Rust => _psi_matrix_frequency_ratios_new(m).map(|r| (r.bit_scale_factor, r.data.as_flattened().to_vec())),
+            };
+            if let Some((factor, ratios)) = r { say!(o, "{m:?} {factor}"); for r in ratios.chunks(28) { say!(o, "{:?}", r.iter().map(|&x| hex(x)).collect::<Vec<_>>()) } }
             for (open, extend) in (0..33).flat_map(|a| (0..6).map(move |b| (a, b))).chain([(32767, 32767), (-1, -1)]) {
                 let (mut kbp, mut gbp, mut e): (Blast_KarlinBlk, Blast_GumbelBlk, *mut Blast_Message) = (std::mem::zeroed(), std::mem::zeroed(), null_mut());
                 say!(o, "{m:?} {open} {extend}: {}", k!(s, blast_karlin_blk_gapped_calc(&mut kbp, open, extend, m.as_ptr(), &mut e)));

@@ -7,7 +7,7 @@ use super::blast_input_aux::*;
 use super::cmdline_flags::*;
 use crate::algo::blast::api::blast_options::{CBlastOptions, EAPILocality};
 use crate::algo::blast::api::blast_options_handle::{CBlastOptionsFactory, CBlastOptionsHandle};
-use crate::algo::blast::api::blast_aux::{CPSIBlastOptions, CPSIDiagnosticsRequest};
+use crate::algo::blast::api::blast_aux::{CPSIBlastOptions};
 use crate::algo::blast::api::blast_types::*;
 use crate::algo::blast::api::local_db_adapter::CLocalDbAdapter;
 use crate::algo::blast::api::msa_pssm_input::CPsiBlastInputClustalW;
@@ -1300,10 +1300,10 @@ impl CPsiBlastArgs {
             psi_blast_options_new(&mut p);
             CPSIBlastOptions::new(p)
         };
-        let diags = unsafe { CPSIDiagnosticsRequest::new(psi_diagnostics_request_new_ex(save_ascii_pssm as u8)) };
-        let (psiblast_opts, diags) = unsafe {
+        let diags = psi_diagnostics_request_new_ex(save_ascii_pssm as u8);
+        let psiblast_opts = unsafe {
             (*psiblast_opts.get()).nsg_compatibility_mode = ignore_pssm_tmplt_seq as u8;
-            (*psiblast_opts.get(), *diags.get())
+            *psiblast_opts.get()
         };
         let mut pssm_input =
             CPsiBlastInputClustalW::new(&mut input_stream, &psiblast_opts, opt.get_matrix_name().as_deref(), Some(&diags), None, opt.get_gap_opening_cost(), opt.get_gap_extension_cost(), msa_master_idx)?;

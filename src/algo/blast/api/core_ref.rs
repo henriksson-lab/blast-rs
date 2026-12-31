@@ -9,7 +9,6 @@ use crate::algo::blast::core::blast_hits::*;
 use crate::algo::blast::core::blast_options::BlastEffectiveLengthsOptions;
 use crate::algo::blast::core::blast_query_info::{BlastContextInfo, BlastQueryInfo};
 use crate::algo::blast::core::blast_message::Blast_Message;
-use crate::algo::blast::core::blast_psi::{PSIDiagnosticsResponse, PSIMatrix, PSIMsa, PSIMsaCell};
 use crate::algo::blast::core::blast_stat::{Blast_GumbelBlk, Blast_KarlinBlk, BlastScoreBlk, s_psi_blast_score_matrix_new};
 use crate::algo::blast::core::pattern::sphi_query_info_copy;
 use crate::algo::blast::core::gapinfo::{EGapAlignOpType, GapEditScript};
@@ -221,66 +220,15 @@ impl<'a> CCoreRef<'a, BlastScoreBlk> {
     }
 }
 
-/// Rows or columns of a matrix of the core
-type TColumns<'a, T> = Option<Vec<&'a [T]>>;
-
-impl<'a> CCoreRef<'a, PSIMatrix> {
-    /// The scores of each position of the query
-    pub fn columns(self) -> TColumns<'a, i32> {
-        self.x_columns(self.pssm, self.ncols, self.nrows)
-    }
-}
-
 impl<'a, T> CCoreRef<'a, T> {
     /// For the functions of the core that only read it
     pub fn as_ptr(self) -> *mut T {
         core::ptr::from_ref(self.0).cast_mut()
     }
 
-    fn x_columns<U: 'a>(self, data: *mut *mut U, ncols: u32, nrows: u32) -> TColumns<'a, U> {
-        (!data.is_null()).then(|| self.x_slice(data.cast_const(), ncols as i32).iter().map(|&p| self.x_slice(p.cast_const(), nrows as i32)).collect())
-    }
-
     fn x_c_str(self, p: *const c_char) -> &'a [u8] {
         // Safety: that of `new()`
         if p.is_null() { &[] } else { unsafe { CStr::from_ptr(p) }.to_bytes() }
-    }
-}
-
-impl<'a> CCoreRef<'a, PSIDiagnosticsResponse> {
-    pub fn residue_freqs(self) -> TColumns<'a, u32> {
-        self.x_columns((*self).residue_freqs, self.query_length, self.alphabet_size)
-    }
-    pub fn weighted_residue_freqs(self) -> TColumns<'a, f64> {
-        self.x_columns((*self).weighted_residue_freqs, self.query_length, self.alphabet_size)
-    }
-    pub fn frequency_ratios(self) -> TColumns<'a, f64> {
-        self.x_columns((*self).frequency_ratios, self.query_length, self.alphabet_size)
-    }
-}
-
-/// The members of the diagnostics with a value for each position of the query. None if it wasn't requested
-macro_rules! VECTORS {
-    ($($member:ident: $t:ty),*) => {
-        impl<'a> CCoreRef<'a, PSIDiagnosticsResponse> {
-            $(pub fn $member(self) -> Option<&'a [$t]> {
-                let p = (*self).$member;
-                (!p.is_null()).then(|| self.x_slice(p.cast_const(), self.query_length as i32))
-            })*
-        }
-    };
-}
-VECTORS!(information_content: f64, gapless_column_weights: f64, sigma: f64, interval_sizes: u32, num_matching_seqs: u32, independent_observations: f64);
-
-impl CCoreMut<'_, PSIMsa> {
-    /// The cells of a sequence; the query is the first one
-    pub fn row_mut(&mut self, seq_index: usize) -> &mut [PSIMsaCell] {
-        // Safety: that of `new()`; there is a row for the query and each sequence
-        unsafe {
-            let dimensions = &*self.0.dimensions;
-            assert!(seq_index <= dimensions.num_seqs as usize);
-            core::slice::from_raw_parts_mut(*self.0.data.add(seq_index), dimensions.query_length as usize)
-        }
     }
 }
 
