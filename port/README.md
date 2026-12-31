@@ -97,27 +97,10 @@ Conventions beyond the general ones:
   their order depends on the threads.
 - Compressed files: crates `flate2` (with `zlib-rs`) and `bzip2`.
 
-Output that differs from NCBI's released programs, on purpose or by accepted choice:
-- The last digit of some E-values and real numbers in ASN.1: NCBI's Mac programs are compiled with fused multiply-add. Against
-  our own build of the same source without it there is no difference. If two hits tie but for that digit, their order can change too.
-- IgBLAST: NCBI builds 1.22.0 on a toolkit older than that of BLAST+ 2.17.0, and the port follows 2.17.0. In 2,000 queries the only
-  column that differs is `complete_vdj` of the AIRR format (78 times): 2.17.0 also accepts a J gene without its last base if the query goes on.
-  Against IgBLAST 1.22.0's program linked with the library of 2.17.0 the reports are the same. After an exception in the
-  formatter the original crashes (SIGSEGV), and so does ours. HTML, which no option of the programs offers, is an error.
-- `-version` has no build date. Exception texts have the Rust file and line and no function name.
-- `deltablast -query_loc` that doesn't start at 1, `blastdbcmd -ipg` without such an index, and `blastdbcmd -range ""` give an error
-  (see the faults below).
-- Damaged alignments, with fewer numbers than they should have: ours stops, where the original reads past the end of the list.
-- `staxid` in tabular output for a sequence that isn't found is `N/A`; the original prints a variable it never set.
-- A damaged `.bz2` file is noticed at another place.
-- Titles with characters that aren't ASCII stop archives (`-outfmt 11`) and XML in both. NCBI's message also names the member and the line
-  ("Seq-annot.desc.E.user.data.E.label.str ... at line 5"), and XML gets as far as its first tags. Ours has only "Bad char [0xC3] in string".
-
 Not compared by running: priorities and conflicts of data sources in the object manager, `CSeqDBIdSet`, PIG lists, text with bytes
 above 127 in all formats, most branches of `seqtitle.rs`.
 
-- Deviation: a copy of `CBlastOptions` also copies the subject best hit options; the original copies
-  only the pointer. Hence copies after `SetSubjectBestHit()` are not compared.
+- Copies of `CBlastOptions` after `SetSubjectBestHit()` are not compared (BLAST-B064).
 - Inputs not compared, because the original itself reads or writes invalid memory in our test driver
   (NCBI's programs don't pass them): a translated query without a genetic code, PHI-BLASTn through
   `SetupQueries_OMF`, `GetStart()` of a `Seq-loc-mix` of nulls, locations past the end of a sequence, subjects from a
@@ -166,115 +149,9 @@ above 127 in all formats, most branches of `seqtitle.rs`.
 - `cargo bench --features internals --bench searches`: whole searches, Rust against C.
 
 ## Faults in the original
-The port keeps C's behaviour, except that crashes found so far are errors or give a result, where noted. Each entry says what the evidence is. A crash in our own test driver is
-not evidence: it can set options that no NCBI program sets.
-
-### Reproduced with NCBI's released programs (2.17.0, macOS arm64), valid input
-Small made-up data sets. The same searches without the option named here run clean.
-- `blastp -comp_based_stats 2u`: identical runs print different results (8 runs of one query: 7
-  outputs, one empty). By the source: `Blast_RedoAlignmentCore_MT` passes `context_index` to
-  `s_HitlistEvaluateAndPurge` after its loop has moved it past the query.
-- `blastx -use_sw_tback -sum_stats false`: segfault. `Blast_RedoOneMatchSmithWaterman` indexes an array
-  with one entry per query by reading frame. Clean with the default sum statistics, which skip
-  that branch. NCBI's option code has a FIXME: Smith-Waterman is only for blastp and tblastn. The port uses the entry of the query.
-- `tblastn -in_pssm ... -use_sw_tback`: abort. `blast_kappa.c` tests for `eBlastTypeTblastn` only, so
-  the subject of a PSSM search counts as not translated. The port gives an error.
-- `tblastn -in_pssm ... -ungapped`: segfault. `PsiBlastSetupScoreBlock` uses the statistics for gapped alignments, which aren't there. The
-  port gives an error.
-- `rpsblast -sum_stats true`: segfault for one query that matches a profile more than once. Our build of
-  the C stops in `s_BlastEvenGapLinkHSPs`, which takes the statistics of the query by the number of the profile. The port takes the
-  first valid ones, as `Blast_HSPListGetEvalues` does. Not seen with rpstblastn.
-- `-max_target_seqs` from 1073741799 with `blastp`, or from 1073741824 with `blastn` and with `blastp -comp_based_stats 0`: segfault.
-  `getPrelimHitlistSize` doubles the number, which overflows. Some numbers don't crash and lose hits, such as 2147483647 with
-  `blastp`. The port gives an error for all of them; ungapped searches, which don't double it, take any number.
-- `rpstblastn -ungapped`: segfault in `s_RPSComputeTraceback`, for the same reason as with a PSSM. The port gives an error.
-
-- `blastp -db_hard_mask`: loops for ever or aborts when a database sequence has one mask, which reaches its end.
-  `s_GetNextSubjectChunk` then takes its branch for "no chunking" and scans the full sequence, though the subject was
-  shortened, so hits lie past its end. blastx aborts too. Clean with `-db_soft_mask`, or without masks at the end.
-- `blastp -task blastp-short -use_sw_tback`: doesn't end. `Blast_RedoOneMatchSmithWaterman` goes on while the next alignment is
-  significant, and with an E-value limit of 200000 so is a score of 0, which is all that's left in the end. Or it crashes: an error leaves
-  matches in the heap, whose arrays are freed before `s_ClearHeap`. The port stops at a score of 0, and clears the heap first. In our build `blastp` with Smith-Waterman and sum statistics is
-  also there: `Blast_RedoOneMatchSmithWaterman` goes on while the next alignment reaches `cutoff_s`, with all of the dynamic
-  programming for each. It may be very slow rather than endless.
-- `blastp -use_sw_tback -comp_based_stats F -ungapped`: segfault, for the same reason. The port gives an error.
-- `blastp -task blastp-fast -matrix IDENTITY`: segfault. Clean with BLOSUM62, and IDENTITY is clean with `-task blastp`. The compressed
-  lookup table can't be made for this matrix, and `LookupTableWrapInit_MT` ignores the status. The port gives an error.
-- `blastn -gapopen 0 -gapextend 2` (or other costs that aren't supported), if one query is all N: segfault. Without that query there is an
-  error message. `CreateScoreBlock` looks only at the first message, the warning about that query. The port gives the error.
-- `psiblast -num_iterations 3` with a database that has the same sequence ids twice (an alias of two databases): segfault in 3 of 3
-  runs; each of the two alone works. `CPsiBlastInputData` counts the ids once but fills a row for each time. The same in the port.
-- `deltablast` with a query that is all X among other queries: segfault every time (3 of 3); with one other residue in it, clean. Alone
-  it gives an error message. The core stops in `_PSIUpdateLambdaK`, without the ungapped statistics of the query. The same in the port. In our
-  build of the original also when SEG masks all of one query (not tried with the released program).
-- `deltablast -query_loc` that doesn't start at 1: domains are lost. `-query_loc 84-205` found nothing where the same residues as a
-  sequence of their own found 24 alignments (E-value 3e-46). With Apple's guarded allocator it crashes, and the control doesn't.
-  The port gives an error instead (`deltablast.rs`).
-- `rpstblastn -strand plus` or `minus` with composition-based statistics (the default): the length of the query is computed as if both
-  strands were there, so hits are lost or cut short. A hit of 98.7 % (E-value 4e-101) of the search with both strands is missing with
-  `-strand plus`. The same in the port.
-- `tblastx -window_size 0 -sum_stats false`: segfault for one set of queries. Cause not traced.
-- `psiblast -in_msa`, lower-case letters in the first sequence where only one other is aligned: `s_effectiveObservations` reads before
-  the start of `posDistinctDistrib`. Crashes with Apple's guarded allocator, and the same file in upper case doesn't. Without it 30 of 30
-  runs gave the same output, so an effect on results isn't shown. The port takes it as no observations, which gave NCBI's result
-  for all of 160,000 made-up alignments.
-- `psiblast -in_msa -ignore_msa_master` with a query of one residue and `-matrix BLOSUM45 -gapopen 14 -gapextend 2`: doesn't end (stopped
-  after 10 seconds). The loop of `_PSIScaleMatrix` that looks for a scale has no limit. The same in the port.
-- `psiblast -in_msa -msa_master_idx N`, if sequence N is the start of an earlier one: `x_ValidateQueryInMsa` takes the earlier one, and
-  `x_CopyQueryToMsa` writes after the end of the row. Crashes with the guarded allocator, and a fragment from the middle doesn't.
-  20 of 20 runs without it gave the same output. The port stops at the end of the row.
-- `-num_threads 4` with `-culling_limit` (blastn), `-best_hit_overhang` (tblastx) or `-seg no` (blastx): results differ between
-  identical runs. Always the same with one thread. For blastx one hit scored 33.1 or 29.6 bits (16 runs, 7 different outputs).
-  Test `search` accepts a difference with threads only if the original also differs from itself, and then compares one thread.
-
-- `blastn -use_index true`, if a volume other than the first has no index (`makembindex -legacy false`): crash. The first volume without
-  one gives an error message.
-- `-mt_mode 1 -num_threads 2` with a database of several volumes made without `-parse_seqids`: "oid headers do not contain target
-  gi/seq_id", no results, and exit code 0. The same in the port.
-- `-import_search_strategy` with a strategy made with `-subject`, and `-num_threads` above 1: each thread searches all subjects. The
-  released blastp, blastx and tblastx give each alignment 2 times with 2 threads and 4 times with 4 (12 of 12 runs, 1 time with one
-  thread). tblastx crashed in 7 of 12 runs with 4 threads: `Blast_HSPStreamResultBatchInit` has room for one list per query, and
-  gets one per thread (3 for 1 query in our build). `-subject` itself is safe, as the programs then ignore `-num_threads`. The port also gives
-  each alignment several times, but makes room for the lists, so it doesn't crash.
-- `psiblast -outfmt 16` (also 13, 14, 15): all alignments have coordinates 0, and no query has a title. `blast_formatter` with these formats
-  loses all queries but the first of an archive of several iterations. The same in the port.
-- `makembindex -legacy false -stride 200`: doesn't end. With `-ws_hint 700` it does.
-- `makeblastdb` with several `Seq-entry` objects one after another in an ASN.1 file: only the first is added. The same in the port.
-- `makeblastdb -parse_seqids`, version 5, if a sequence has only a bare `gi` or `bbs` id, and others have another kind: abort, "Input id
-  list not in ascending oid order". The same in the port.
-- `blastdbcmd -ipg` with a database without that index: prints a sequence that has nothing to do with it. The port says that it isn't found.
-- `makeprofiledb` with a PSSM stored by row: `.freq` differs from that of the same PSSM by column, while `.rps`, `.loo` and `.aux` are
-  the same. With `-dbtype delta` a valid domain is left out. The same in the port, up to the end of the data.
-- `dustmasker -infmt blastdb` and `windowmasker -mk_counts` with an alias database that excludes sequences: stops with
-  "CUnassignedMember::eGet". The database itself works. The same in the port.
-- `windowmasker -mk_counts -sformat binary` to standard output starts with 4 bytes too many, and windowmasker can't read the file. With
-  `-out` it can. Also the options `-t_low_pct` etc. are ignored without `-out`. The same in the port.
-
-- `igblastn -query_loc 20-250` (IgBLAST 1.22.0): "Attempt to access NULL pointer", results for 68 of 150 queries, and exit code 0. Without it all
-  150. Cause not traced. The same in the port.
-- `igblastn -outfmt 19 -num_alignments_V 0`: the same message, or none, and a crash. Clean with `-outfmt 7`, or with 1 alignment. The port also ends
-  with a crash or a panic.
-
-### Invalid input, reproduced with the released programs
-- `makeblastdb` with an ASN.1 file whose `.gz` is cut off: a warning, no database, exit code 0. The same in the port.
-- `blastdbcmd -range ""`, `windowmasker -ids` with a line that is a bare `|`, `windowmasker -mk_counts -smem 0`: crash.
-
-### Invalid alignment files (`-in_msa`), seen in our build only
-Nexus with a `;` alone or `begin;` without a name, Phylip of 0 sequences, rows of unequal length: memory outside of the arrays is used. The
-port gives an error, or takes missing residues as gaps.
-
-### Seen in the source only, effect not shown
-- `s_MBChooseScanSubject`: a missing `else` makes `s_MBScanSubject_9_1` unreachable. Harmless: the
-  general routine does the work.
-- `s_SaveSubjectOverhangs`: no check against the subject's length, so it can read up to 60 bases past the
-  end. Not tried with a released Magic-BLAST.
-- Assertions that fail in our build of the C with assertions on, with the same results as Rust when
-  they are off: `HSPChainListTrim` (mapper), `BLAST_AffineGreedyAlign` (megablast, gap costs 0 and 2).
-
-### Invalid input
-- `BLAST_GetAlphaBeta`: frees pointers it never set when the matrix name is unknown. The programs refuse
-  such names first. The Rust starts them as null, so it returns instead: the one deviation.
-- `s_ParseDustOptions`: uses an unset variable when a value isn't a number.
+[`UPSTREAM_BUGS.md`](../UPSTREAM_BUGS.md) lists them, with the evidence for each and whether the port has them too, and
+[`DEVIATIONS.md`](../DEVIATIONS.md) what differs on purpose. The port keeps the behaviour of the original, except that crashes found so far are
+errors or give a result, where noted. A crash in our own test driver is not evidence: it can set options that no NCBI program sets.
 
 ### Not faults: states only our driver or the API can produce
 The random tests leave these out.

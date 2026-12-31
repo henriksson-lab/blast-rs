@@ -86,7 +86,7 @@ fn set_options(x: &mut Opts) {
             if odds(g, 8) && p & 128 == 0 { (*x.ext).chaining = 1 }            // reads past the cutoffs of RPS searches
         }
         if odds(g, 5) || p == eBlastTypeTblastx { x.ungapped(); }
-        // NCBI's rpsblast crashes with sum statistics: port/README.md. FUZZ_RPS_SUM=1 allows them.
+        // NCBI's rpsblast crashes with sum statistics: BLAST-B005 in UPSTREAM_BUGS.md. FUZZ_RPS_SUM=1 allows them.
         if odds(g, 3) && (p & 128 == 0 || std::env::var_os("FUZZ_RPS_SUM").is_some()) { let (n, i) = (odds(g, 2), pick(g, &[0, 0, 50, 2000])); x.sum_stats(n, i); }
         if odds(g, 2) { let e = pick(g, &[1e-20, 1e-3, 1., 10., 1000.]); let n = pick(g, &[1, 2, 5, 50, 500]); let d = pick(g, &[0, 0, 6, 50]); x.hits(e, n, 0, d); }
         match g.below(8) { 0 => { let n = g.range(1, 6); x.culling(n); } 1 => { x.best_hit(pick(g, &[0.05, 0.1, 0.25]), pick(g, &[0.05, 0.1, 0.25])); } 2 => { x.subject_best_hit(); } _ => {} }

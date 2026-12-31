@@ -1,0 +1,840 @@
+# Upstream bugs
+
+Faults of the original that were found by this port. Unless an entry says otherwise, they were seen with NCBI's released programs for macOS arm64 and small made-up data. `sanitizer` stands here for Apple's guarded allocator (libgmalloc).
+
+- Format: 1
+- Upstream: NCBI BLAST+ 2.17.0, commit unknown (release archive); IgBLAST 1.22.0 and Magic-BLAST 1.7.2 where named
+- Audited: 2026-12-31, unknown rounds
+- Not covered: this is what was found while translating and comparing, not a full audit. Input files were fuzzed only for `-query`, `-in_msa`, `-in_pssm`, search strategies, `-seqidlist`, `-gilist`, `-taxidlist`, `-phi_pattern` and `blast_formatter -archive`, for a short time. Only macOS arm64.
+
+### BLAST-B001: blastp -comp_based_stats 2u gives different results in identical runs
+- Type: memory
+- Effect: wrong-result
+- Trigger: option
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: algo/blast/core/blast_kappa.c:3675, Blast_RedoAlignmentCore_MT
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: unknown
+
+8 runs of one query gave 7 different outputs, one of them empty. By the source: `context_index` is passed to `s_HitlistEvaluateAndPurge` after the loop has moved it past the query. It depends on the data: another query gave the same output 4 of 4 times (2026-12-31).
+
+### BLAST-B002: blastx -use_sw_tback -sum_stats false crashes
+- Type: memory
+- Effect: memory-read
+- Trigger: option
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: algo/blast/composition_adjustment/redo_alignment.c:1310, Blast_RedoOneMatchSmithWaterman
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: fixed
+
+Segfault. An array with one entry per query is indexed by reading frame. Clean with the default sum statistics, which skip that branch. NCBI's option code has a FIXME: Smith-Waterman is only for blastp and tblastn. The port uses the entry of the query.
+
+### BLAST-B003: tblastn -in_pssm with -use_sw_tback aborts
+- Type: logic
+- Effect: crash
+- Trigger: option
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: algo/blast/core/blast_kappa.c:493, unknown function
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: fixed
+
+`blast_kappa.c` tests for `eBlastTypeTblastn` only, in several places, so the subject of a PSSM search counts as not translated. The port gives an error.
+
+### BLAST-B004: tblastn -in_pssm with -ungapped crashes
+- Type: logic
+- Effect: crash
+- Trigger: option
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: algo/blast/api/psiblast_aux_priv.cpp:76, PsiBlastSetupScoreBlock
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: fixed
+
+Segfault. The function uses the statistics for gapped alignments, which are not there. The port gives an error.
+
+### BLAST-B005: rpsblast -sum_stats true crashes if a query matches a profile more than once
+- Type: memory
+- Effect: memory-read
+- Trigger: option
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: algo/blast/core/link_hsps.c:415, s_BlastEvenGapLinkHSPs
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: fixed
+
+Segfault for one query. The statistics of the query are taken by the number of the profile (place seen in our build of the source). The port takes the first valid ones, as `Blast_HSPListGetEvalues` does. Not seen with rpstblastn.
+
+### BLAST-B006: Very large -max_target_seqs crashes or loses hits
+- Type: integer (CWE-190)
+- Effect: wrong-result
+- Trigger: option
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: algo/blast/core/blast_hits.c:44, GetPrelimHitlistSize
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: fixed
+
+The number is doubled, which overflows. Segfault from 1073741799 with `blastp`, or from 1073741824 with `blastn` and with `blastp -comp_based_stats 0`. Some numbers don't crash and lose hits, such as 2147483647 with `blastp`. The port gives an error for all of them; ungapped searches, which don't double it, take any number.
+
+### BLAST-B007: rpstblastn -ungapped crashes
+- Type: logic
+- Effect: crash
+- Trigger: option
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: algo/blast/core/blast_traceback.c:1046, s_RPSComputeTraceback
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: fixed
+
+Segfault: the statistics for gapped alignments are not there. The port gives an error.
+
+### BLAST-B008: blastp -db_hard_mask loops for ever or aborts if the only mask reaches the end of a sequence
+- Type: logic
+- Effect: hang
+- Trigger: option
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: algo/blast/core/blast_engine.c:221, s_GetNextSubjectChunk
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: unknown
+
+For a database sequence with one mask, which reaches its end, the branch for "no chunking" is taken and the full sequence scanned, though the subject was shortened, so hits lie past its end. blastx aborts too. Clean with `-db_soft_mask`, or without masks at the end.
+
+### BLAST-B009: blastp -task blastp-short -use_sw_tback does not end
+- Type: logic
+- Effect: hang
+- Trigger: option
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: algo/blast/composition_adjustment/redo_alignment.c:1310, Blast_RedoOneMatchSmithWaterman
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: fixed
+
+It goes on while the next alignment is significant, and with an E-value limit of 200000 so is a score of 0, which is all that is left in the end. The port stops at a score of 0. In our build of the source, `blastp` with Smith-Waterman and sum statistics is also there: it goes on while the next alignment reaches `cutoff_s`, with all of the dynamic programming for each. That may be very slow rather than endless.
+
+### BLAST-B010: An error during Smith-Waterman traceback leads to a crash in the clean-up
+- Type: memory (CWE-416)
+- Effect: memory-error
+- Trigger: option
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: algo/blast/core/blast_kappa.c, Blast_RedoAlignmentCore_MT
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: fixed
+
+Seen with `blastp -task blastp-short -use_sw_tback`: an error leaves matches in the heap, whose arrays are freed before `s_ClearHeap`. The port clears the heap first.
+
+### BLAST-B011: blastp -use_sw_tback -comp_based_stats F -ungapped crashes
+- Type: logic
+- Effect: crash
+- Trigger: option
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: unknown
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: fixed
+
+Segfault. The port gives an error.
+
+### BLAST-B012: blastp -task blastp-fast -matrix IDENTITY crashes
+- Type: error-handling
+- Effect: crash
+- Trigger: option
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: algo/blast/core/lookup_wrap.c:61, LookupTableWrapInit_MT
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: fixed
+
+Segfault. Clean with BLOSUM62, and IDENTITY is clean with `-task blastp`. The compressed lookup table can't be made for this matrix, and the status is ignored. The port gives an error.
+
+### BLAST-B013: blastn with unsupported gap costs crashes if one query is all N
+- Type: error-handling
+- Effect: crash
+- Trigger: invalid-option
+- Severity: low
+- Security: no
+- Evidence: reproduced
+- Location: algo/blast/api/setup_factory.cpp:122, CSetupFactory::CreateScoreBlock
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: fixed
+
+`-gapopen 0 -gapextend 2`, for example: segfault. Without that query there is an error message. Only the first message is looked at, the warning about that query. The port gives the error.
+
+### BLAST-B014: psiblast -num_iterations crashes if the database has the same sequence ids twice
+- Type: memory (CWE-787)
+- Effect: memory-write
+- Trigger: rare-valid-input
+- Severity: high
+- Security: possible
+- Evidence: reproduced
+- Location: algo/blast/api/psi_pssm_input.cpp:77, CPsiBlastInputData
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: unknown
+
+An alias of two databases, 3 iterations: segfault in 3 of 3 runs; each of the two alone works. `CPsiBlastInputData` counts the ids once but fills a row for each time; that this writes outside of the matrix is from the source. The port had the same fault, but its matrix is now checked; not run again since.
+
+### BLAST-B015: deltablast crashes if one of several queries is all X
+- Type: error-handling (CWE-476)
+- Effect: crash
+- Trigger: rare-valid-input
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: algo/blast/core/blast_psi_priv.c:2732, _PSIUpdateLambdaK
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (2026-12-31); reported: unknown
+- Port: fixed
+
+Segfault every time (3 of 3; again 2026-12-31): the ungapped statistics of the query are missing. With one other residue in it, clean. Alone it gives an error message. In our build also when SEG masks all of one query (not tried with the released program). `psiblast -in_msa` with a master of only X reads the same null pointer. The port gives an error.
+
+### BLAST-B016: deltablast -query_loc that does not start at 1 loses domains or crashes
+- Type: memory (CWE-787)
+- Effect: memory-write
+- Trigger: option
+- Severity: medium
+- Security: no
+- Evidence: sanitizer
+- Location: algo/blast/api/cdd_pssm_input.cpp:152, CCddInputData
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (2026-12-31); reported: unknown
+- Port: fixed
+
+Alignments have places in the whole sequence, and `CCddInputData` takes them for places in the part that is searched, so it writes outside of its arrays. `-query_loc 84-205` found nothing where the same residues as a sequence of their own found 24 alignments (E-value 3e-46). `-query_loc 11-90` crashed in 5 of 9 runs without a guarded allocator (2026-12-31). The port gives an error.
+
+### BLAST-B017: rpstblastn with one strand loses hits
+- Type: logic
+- Effect: wrong-result
+- Trigger: option
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: unknown
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: reproduced
+
+`-strand plus` or `minus` with composition-based statistics (the default): the length of the query is computed as if both strands were there, so hits are lost or cut short. A hit of 98.7 % (E-value 4e-101) of the search with both strands is missing with `-strand plus`.
+
+### BLAST-B018: tblastx -window_size 0 -sum_stats false crashes
+- Type: memory
+- Effect: crash
+- Trigger: option
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: unknown
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: unknown
+
+Segfault for one set of queries. Cause not traced, so the type is a guess from the signal.
+
+### BLAST-B019: psiblast -in_msa reads before an array for lower-case letters in the master
+- Type: memory (CWE-125)
+- Effect: memory-read
+- Trigger: rare-valid-input
+- Severity: medium
+- Security: possible
+- Evidence: sanitizer
+- Location: algo/blast/core/blast_psi_priv.c:3121, s_effectiveObservations
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: fixed
+
+For a position whose letter in the first sequence is in lower case (or `*`), if of the others only one is left there after near-identical ones are purged, `posDistinctDistrib` is read before its start. The same file in upper case is clean. 30 of 30 runs without the guarded allocator gave the same output. The port takes it as no observations, which gave NCBI's result for all of 160,000 made-up alignments.
+
+### BLAST-B020: psiblast never finishes scaling the matrix of a query of one residue
+- Type: logic
+- Effect: hang
+- Trigger: rare-valid-input
+- Severity: medium
+- Security: possible
+- Evidence: reproduced
+- Location: algo/blast/core/blast_psi_priv.c:2481, _PSIScaleMatrix
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (2026-12-31); reported: unknown
+- Port: reproduced
+
+`-in_msa` with a master of one residue, `-ignore_msa_master -matrix BLOSUM45 -gapopen 14 -gapextend 2`; stopped after 10 seconds. The loop that looks for a scale has no limit.
+
+### BLAST-B021: psiblast -msa_master_idx writes after the end of a row
+- Type: memory (CWE-787)
+- Effect: memory-write
+- Trigger: option
+- Severity: medium
+- Security: possible
+- Evidence: sanitizer
+- Location: algo/blast/api/msa_pssm_input.cpp:311, CPsiBlastInputClustalW::x_CopyQueryToMsa
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: fixed
+
+If sequence N is the start of an earlier one, `x_ValidateQueryInMsa` takes the earlier one, and `x_CopyQueryToMsa` writes after the end of the row. A fragment from the middle is clean. 20 of 20 runs without the guarded allocator gave the same output. The port stops at the end of the row.
+
+### BLAST-B022: Results with several threads differ between identical runs for some options
+- Type: nondeterminism
+- Effect: wrong-result
+- Trigger: option
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: unknown
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: reproduced
+
+`-num_threads 4` with `-culling_limit` (blastn), `-best_hit_overhang` (tblastx) or `-seg no` (blastx). Always the same with one thread. For blastx one hit scored 33.1 or 29.6 bits (16 runs, 7 different outputs). Cause not traced; it may be more than one.
+
+### BLAST-B023: blastn -use_index crashes if a volume other than the first has no index
+- Type: error-handling
+- Effect: crash
+- Trigger: environment
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: unknown
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: unknown
+
+With an index of `makembindex -legacy false`. The first volume without one gives an error message.
+
+### BLAST-B024: -mt_mode 1 fails with exit code 0 for a database of several volumes without parsed ids
+- Type: error-handling
+- Effect: false-success
+- Trigger: option
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: objtools/blast/seqdb_reader/seqdbvol.cpp:1354, place of the message
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: reproduced
+
+With `-num_threads 2`: "oid headers do not contain target gi/seq_id", no results, and exit code 0.
+
+### BLAST-B025: A search strategy with -subject and several threads gives each alignment several times
+- Type: logic
+- Effect: memory-write
+- Trigger: option
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: algo/blast/core/blast_hspstream.c:617, Blast_HSPStreamResultBatchInit
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: partial
+
+Each thread searches all subjects. The released blastp, blastx and tblastx give each alignment 2 times with 2 threads and 4 times with 4 (12 of 12 runs). tblastx crashed in 7 of 12 runs with 4 threads: there is room for one list per query, and it gets one per thread (3 for 1 query in our build). `-subject` itself is safe, as the programs then ignore `-num_threads`. The port also gives each alignment several times, but makes room for the lists.
+
+### BLAST-B026: psiblast -outfmt 13 to 16 gives all coordinates as 0
+- Type: logic
+- Effect: wrong-result
+- Trigger: option
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: unknown
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: reproduced
+
+And no query has a title.
+
+### BLAST-B027: blast_formatter -outfmt 13 to 16 loses queries of an archive of several iterations
+- Type: logic
+- Effect: wrong-result
+- Trigger: option
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: unknown
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: reproduced
+
+All queries but the first are lost.
+
+### BLAST-B028: makembindex -legacy false -stride 200 does not end
+- Type: logic
+- Effect: hang
+- Trigger: option
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: unknown
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: unknown
+
+With `-ws_hint 700` it does.
+
+### BLAST-B029: makeblastdb adds only the first of several Seq-entry objects in an ASN.1 file
+- Type: logic
+- Effect: false-success
+- Trigger: rare-valid-input
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: unknown
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: reproduced
+
+The objects are one after another in the file.
+
+### BLAST-B030: makeblastdb -parse_seqids aborts for a mix of bare gi or bbs ids and others
+- Type: logic
+- Effect: rejects-valid
+- Trigger: rare-valid-input
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: objtools/blast/seqdb_writer/writedb_lmdb.cpp:390, place of the message
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: reproduced
+
+Version 5, if a sequence has only a bare `gi` or `bbs` id, and others have another kind: "Input id list not in ascending oid order".
+
+### BLAST-B031: blastdbcmd -ipg prints an unrelated sequence if the database lacks that index
+- Type: validation
+- Effect: wrong-result
+- Trigger: option
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: unknown
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: fixed
+
+The port says that it isn't found.
+
+### BLAST-B032: makeprofiledb handles a PSSM stored by row wrongly
+- Type: logic
+- Effect: wrong-result
+- Trigger: rare-valid-input
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: unknown
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: reproduced
+
+`.freq` differs from that of the same PSSM by column, while `.rps`, `.loo` and `.aux` are the same. With `-dbtype delta` a valid domain is left out. The port does the same, up to the end of the data.
+
+### BLAST-B033: dustmasker and windowmasker stop on an alias database that excludes sequences
+- Type: error-handling
+- Effect: rejects-valid
+- Trigger: rare-valid-input
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: unknown
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: reproduced
+
+`dustmasker -infmt blastdb` and `windowmasker -mk_counts`: "CUnassignedMember::eGet". The database itself works.
+
+### BLAST-B034: windowmasker writes 4 bytes too many to standard output in binary format
+- Type: logic
+- Effect: wrong-result
+- Trigger: option
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: unknown
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: reproduced
+
+`-mk_counts -sformat binary`: windowmasker can't read the file. With `-out` it can.
+
+### BLAST-B035: windowmasker ignores -t_low_pct and similar options without -out
+- Type: logic
+- Effect: wrong-result
+- Trigger: option
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: unknown
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: reproduced
+
+In `-mk_counts`.
+
+### BLAST-B036: igblastn -query_loc loses queries with exit code 0
+- Type: error-handling
+- Effect: false-success
+- Trigger: option
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: unknown
+- Upstream: found in IgBLAST 1.22.0; latest checked: IgBLAST 1.22.0 (date unknown); reported: unknown
+- Port: reproduced
+
+IgBLAST 1.22.0, `-query_loc 20-250`: "Attempt to access NULL pointer", results for 68 of 150 queries. Without it all 150. Cause not traced.
+
+### BLAST-B037: igblastn -outfmt 19 -num_alignments_V 0 crashes
+- Type: logic
+- Effect: crash
+- Trigger: option
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: unknown
+- Upstream: found in IgBLAST 1.22.0; latest checked: IgBLAST 1.22.0 (date unknown); reported: unknown
+- Port: reproduced
+
+IgBLAST 1.22.0. The same message as with `-query_loc`, or none, and a crash. Clean with `-outfmt 7`, or with 1 alignment. The port ends with a crash or a panic.
+
+### BLAST-B038: makeblastdb ignores a cut-off compressed ASN.1 file with exit code 0
+- Type: error-handling
+- Effect: false-success
+- Trigger: malformed-file
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: unknown
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: reproduced
+
+A `.gz` that is cut off: a warning, no database, exit code 0.
+
+### BLAST-B039: blastdbcmd -range "" crashes
+- Type: validation
+- Effect: crash
+- Trigger: invalid-option
+- Severity: low
+- Security: no
+- Evidence: reproduced
+- Location: unknown
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: fixed
+
+The port gives an error.
+
+### BLAST-B040: windowmasker -ids crashes on a line that is a bare "|"
+- Type: memory
+- Effect: crash
+- Trigger: malformed-file
+- Severity: medium
+- Security: possible
+- Evidence: reproduced
+- Location: unknown
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (2026-12-31); reported: unknown
+- Port: fixed
+
+SIGBUS, after the message "bad id: |: ignoring" of `CWinMaskConfig::CIdSet_TextMatch::insert()`. Whether it reads or writes is not established. The port ignores the line.
+
+### BLAST-B041: windowmasker -mk_counts -smem 0 crashes
+- Type: validation
+- Effect: crash
+- Trigger: invalid-option
+- Severity: low
+- Security: no
+- Evidence: reproduced
+- Location: unknown
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: fixed
+
+Seen once; not with another input (2026-12-31), where both programs ran to the end.
+
+### BLAST-B042: A Nexus alignment with an empty command makes the reader use the first of no tokens
+- Type: memory (CWE-125)
+- Effect: memory-error
+- Trigger: malformed-file
+- Severity: medium
+- Security: possible
+- Evidence: reproduced
+- Location: unknown
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: fixed
+
+`-in_msa` with a `;` alone. Seen in our build of NCBI's source only. The port gives an error.
+
+### BLAST-B043: A Nexus alignment with "begin;" without a name makes the reader use a missing token
+- Type: memory (CWE-125)
+- Effect: memory-error
+- Trigger: malformed-file
+- Severity: medium
+- Security: possible
+- Evidence: reproduced
+- Location: unknown
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: fixed
+
+`-in_msa`. Seen in our build of NCBI's source only. The port gives an error.
+
+### BLAST-B044: A Phylip alignment of 0 sequences makes the reader use a missing sequence
+- Type: memory (CWE-125)
+- Effect: memory-error
+- Trigger: malformed-file
+- Severity: medium
+- Security: possible
+- Evidence: reproduced
+- Location: unknown
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: fixed
+
+`-in_msa`. Seen in our build of NCBI's source only. The port gives an error.
+
+### BLAST-B045: psiblast -in_msa reads past the end of rows of unequal length
+- Type: memory (CWE-125)
+- Effect: memory-read
+- Trigger: malformed-file
+- Severity: medium
+- Security: possible
+- Evidence: sanitizer
+- Location: algo/blast/api/msa_pssm_input.cpp:330, CPsiBlastInputClustalW::x_ExtractAlignmentData
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (2026-12-31); reported: unknown
+- Port: fixed
+
+The length of the first row is used for all. Without the guarded allocator the released program doesn't crash. Suggested fix: refuse rows of unequal length. The port takes missing residues as gaps.
+
+### BLAST-B046: A PSSM file with too many rows causes writes outside of the matrix
+- Type: memory (CWE-787)
+- Effect: memory-write
+- Trigger: malformed-file
+- Severity: high
+- Security: possible
+- Evidence: sanitizer
+- Location: algo/blast/api/psiblast_aux_priv.cpp:219, Convert2Matrix
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (2026-12-31); reported: unknown
+- Port: fixed
+
+`psiblast` and `tblastn -in_pssm`. `numRows` of the file says how many scores of a column are written to a matrix of 28 rows; only an assertion, which release builds leave out, compares the sizes. `CScorematPssmConverter::GetFreqRatios` does the same. Change `numRows 28` to 32768: the released programs crash on a write, also without the guarded allocator; with 61 there is a write outside and exit code 0. Suggested fix: check the dimensions in `CPsiBlastValidate::Pssm`. The port refuses the file.
+
+### BLAST-B047: A PSSM file whose column count differs from its query causes reads outside of the matrix
+- Type: memory (CWE-125)
+- Effect: memory-read
+- Trigger: malformed-file
+- Severity: medium
+- Security: possible
+- Evidence: sanitizer
+- Location: algo/blast/core/blast_aalookup.c:413, BlastAaLookupIndexQuery
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (2026-12-31); reported: unknown
+- Port: fixed
+
+`psiblast` and `tblastn -in_pssm` with `numColumns` smaller than the query, or a `length` of the query of 32768: segfault. With `numColumns -1` they don't end (stopped after 20 seconds). Suggested fix: check the dimensions in `CPsiBlastValidate::Pssm`. The port refuses the file.
+
+### BLAST-B048: A query whose length is smaller than its residues causes writes after the end of a buffer
+- Type: memory (CWE-787)
+- Effect: memory-write
+- Trigger: malformed-file
+- Severity: high
+- Security: possible
+- Evidence: sanitizer
+- Location: algo/blast/api/blast_setup_cxx.cpp:485, SetupQueries_OMF
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (2026-12-31); reported: unknown
+- Port: fixed
+
+Seen with the query of a PSSM file (`psiblast -in_pssm`), `length 60` changed to 27: all residues are copied to a buffer that is made for the length. The released program is stopped by the system also without the guarded allocator. Suggested fix: compare the two. The port gives an error.
+
+### BLAST-B049: A PSSM file whose query has no id crashes psiblast and tblastn
+- Type: validation (CWE-476)
+- Effect: crash
+- Trigger: malformed-file
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: unknown
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (2026-12-31); reported: unknown
+- Port: fixed
+
+Segfault in `CSeq_id::Assign`. The port reports the null pointer as an error.
+
+### BLAST-B050: A damaged binary seqidlist causes reads after the end of the file
+- Type: memory (CWE-125)
+- Effect: memory-read
+- Trigger: malformed-file
+- Severity: medium
+- Security: possible
+- Evidence: sanitizer
+- Location: objtools/blast/seqdb_reader/seqidlist_reader.cpp:51, CSeqidlistRead
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (2026-12-31); reported: unknown
+- Port: fixed
+
+`-seqidlist` and `-negative_seqidlist`. The lengths of the title, the dates, the names and the ids are taken from the file and not compared with its end. The released blastp crashes, also without the guarded allocator. What is read becomes the title or an id, so memory could be shown to the user; that hasn't been tried. The number of ids is also used unchecked: one file with a changed number ran for more than 20 seconds. Suggested fix: check each length against `m_EndPtr`. The port refuses the file.
+
+### BLAST-B051: A PHI-BLAST pattern with a byte above 127 causes a read before a table
+- Type: memory (CWE-125)
+- Effect: memory-read
+- Trigger: malformed-file
+- Severity: medium
+- Security: possible
+- Evidence: sanitizer
+- Location: algo/blast/core/phi_lookup.c:388, SPHIPatternSearchBlkNew
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (2026-12-31); reported: unknown
+- Port: fixed
+
+`psiblast -phi_pattern`. The letter is a signed `char` and indexes `AMINOACID_TO_NCBISTDAA`; this cause is from the source. Without the guarded allocator the released program says that the pattern wasn't found, and so does the port.
+
+### BLAST-B052: psiblast crashes if the query has no residues
+- Type: error-handling (CWE-476)
+- Effect: crash
+- Trigger: malformed-file
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: algo/blast/api/psiblast_aux_priv.cpp:628, CPsiBlastValidate::QueryFactory
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (2026-12-31); reported: unknown
+- Port: fixed
+
+Segfault for a FASTA file without sequence data. The exception of `GetSequenceBlk` is caught and dropped, and the null pointer used. The port gives the error "Sequence contains no data".
+
+### BLAST-B053: Damaged database files cause reads outside of them
+- Type: memory (CWE-125)
+- Effect: memory-read
+- Trigger: malformed-file
+- Severity: medium
+- Security: possible
+- Evidence: reproduced
+- Location: objtools/blast/seqdb_reader/seqdbfile.cpp, seqdbvol.cpp, and objtools/blast/seqdb_reader for LMDB
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: fixed
+
+Offsets, sizes and residues of a database are not checked. The original crashes, or uses what is in memory after the file. The port checks them. There are several places; they were not recorded one by one.
+
+### BLAST-B054: Alignments with fewer numbers than they should have cause reads after the end of the list
+- Type: memory (CWE-125)
+- Effect: memory-read
+- Trigger: malformed-file
+- Severity: medium
+- Security: possible
+- Evidence: read
+- Location: objtools/alnmgr/alnmap.cpp
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: fixed
+
+For example `blast_formatter` with a damaged archive. The port stops with an internal error (a panic).
+
+### BLAST-B055: staxid in tabular output is an uninitialized number if the sequence is not found
+- Type: uninitialized (CWE-457)
+- Effect: wrong-result
+- Trigger: rare-valid-input
+- Severity: medium
+- Security: no
+- Evidence: read
+- Location: objtools/align_format/tabular.cpp:266, CBlastTabularInfo::x_PrintSubjectTaxId
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: fixed
+
+The port prints `N/A`.
+
+### BLAST-B056: Reading an SRA contig with a clipped sequence and a table of gaps does not end
+- Type: logic
+- Effect: hang
+- Trigger: rare-valid-input
+- Severity: medium
+- Security: possible
+- Evidence: reproduced
+- Location: unknown
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: fixed
+
+WGS project with a clipped sequence that has a table of gaps and more than 256 KiB; checked with the released `blast_formatter_vdb` and made-up projects. The port gives an error.
+
+### BLAST-B057: An unreachable scanner because of a missing else
+- Type: logic
+- Effect: none
+- Trigger: option
+- Severity: low
+- Security: no
+- Evidence: read
+- Location: algo/blast/core/blast_nascan.c:2602, s_MBChooseScanSubject
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: reproduced
+
+`s_MBScanSubject_9_1` is never used. The general routine does the work.
+
+### BLAST-B058: Magic-BLAST may read up to 60 bases after the end of a subject
+- Type: memory (CWE-125)
+- Effect: memory-read
+- Trigger: unknown
+- Severity: unknown
+- Security: possible
+- Evidence: read
+- Location: algo/blast/core/jumper.c:2995, s_SaveSubjectOverhangs
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: unknown
+
+No check against the length of the subject. Not tried with a released Magic-BLAST.
+
+### BLAST-B059: Assertion on the trimmed list fails in the read mapper
+- Type: logic
+- Effect: none
+- Trigger: unknown
+- Severity: low
+- Security: no
+- Evidence: reproduced
+- Location: algo/blast/core/hspfilter_mapper.c:277, HSPChainListTrim
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: reproduced
+
+In our build of the source with assertions on. The results are the same with them off.
+
+### BLAST-B060: Assertion fails in affine greedy alignment for gap costs 0 and 2
+- Type: logic
+- Effect: none
+- Trigger: option
+- Severity: low
+- Security: no
+- Evidence: reproduced
+- Location: algo/blast/core/greedy_align.c:755, BLAST_AffineGreedyAlign
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: reproduced
+
+megablast, in our build of the source with assertions on. The results are the same with them off.
+
+### BLAST-B061: BLAST_GetAlphaBeta frees pointers it never set for an unknown matrix
+- Type: uninitialized (CWE-457)
+- Effect: memory-error
+- Trigger: api
+- Severity: medium
+- Security: no
+- Evidence: read
+- Location: algo/blast/core/blast_stat.c:3094, BLAST_GetAlphaBeta
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: fixed
+
+The programs refuse such names first. The port starts them as null.
+
+### BLAST-B062: Options of dust that are not numbers use an unset variable
+- Type: uninitialized (CWE-457)
+- Effect: wrong-result
+- Trigger: invalid-option
+- Severity: low
+- Security: no
+- Evidence: read
+- Location: unknown
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: unknown
+
+In `s_ParseDustOptions`.
+
+### BLAST-B063: CSeqportUtil::Convert reads after the end for a position with length 0
+- Type: integer (CWE-190)
+- Effect: memory-read
+- Trigger: api
+- Severity: medium
+- Security: no
+- Evidence: read
+- Location: objects/seq/seqport_util.cpp, CSeqportUtil::Convert
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: unknown
+
+Length 0 means "to the end"; position and length are added in 32 bits, which wraps round. No call in BLAST's own code does this.
+
+### BLAST-B064: Copies of CBlastOptions share the subject best hit options
+- Type: memory
+- Effect: memory-error
+- Trigger: api
+- Severity: medium
+- Security: no
+- Evidence: read
+- Location: unknown
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: fixed
+
+The original copies only the pointer. The port copies the options.

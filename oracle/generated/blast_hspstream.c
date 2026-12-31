@@ -5,10 +5,6 @@
 
 void oracle_report_blast_hspstream(oracle_sink sink, void* ctx)
 {
-    R("BlastHSPStreamResultsBatchArray", sizeof((*(BlastHSPStreamResultsBatchArray*)0)), 0, _Alignof(__typeof__((*(BlastHSPStreamResultsBatchArray*)0))));
-    F("BlastHSPStreamResultsBatchArray", "array_of_batches", (*(BlastHSPStreamResultsBatchArray*)0), array_of_batches);
-    F("BlastHSPStreamResultsBatchArray", "num_batches", (*(BlastHSPStreamResultsBatchArray*)0), num_batches);
-    F("BlastHSPStreamResultsBatchArray", "num_allocated", (*(BlastHSPStreamResultsBatchArray*)0), num_allocated);
     K("kBlastHSPStream_Error@blast_hspstream", kBlastHSPStream_Error);
     K("kBlastHSPStream_Success@blast_hspstream", kBlastHSPStream_Success);
     K("kBlastHSPStream_Eof@blast_hspstream", kBlastHSPStream_Eof);

@@ -89,9 +89,6 @@ void oracle_report_blast_engine(oracle_sink sink, void* ctx)
     R("SSortByScoreStruct", sizeof((*(SSortByScoreStruct*)0)), 0, _Alignof(__typeof__((*(SSortByScoreStruct*)0))));
     F("SSortByScoreStruct", "sort_on_read", (*(SSortByScoreStruct*)0), sort_on_read);
     F("SSortByScoreStruct", "first_query_index", (*(SSortByScoreStruct*)0), first_query_index);
-    R("BlastHSPStreamResultBatch", sizeof((*(BlastHSPStreamResultBatch*)0)), 0, _Alignof(__typeof__((*(BlastHSPStreamResultBatch*)0))));
-    F("BlastHSPStreamResultBatch", "num_hsplists", (*(BlastHSPStreamResultBatch*)0), num_hsplists);
-    F("BlastHSPStreamResultBatch", "hsplist_array", (*(BlastHSPStreamResultBatch*)0), hsplist_array);
     R("BlastHSPStream", sizeof((*(BlastHSPStream*)0)), 0, _Alignof(__typeof__((*(BlastHSPStream*)0))));
     F("BlastHSPStream", "program", (*(BlastHSPStream*)0), program);
     F("BlastHSPStream", "num_hsplists", (*(BlastHSPStream*)0), num_hsplists);

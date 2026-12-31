@@ -96,7 +96,7 @@ impl CDeltaBlast {
         // For each query create PSSM and search database
         for i in 0..domain_results.size() {
             // Alignments have places in the whole sequence, and CCddInputData takes them for places in the part that is
-            // searched. The original then writes outside of its arrays and loses the domains (port/README.md).
+            // searched. The original then writes outside of its arrays and loses the domains (BLAST-B016 in UPSTREAM_BUGS.md).
             if query_data.get_seq_loc(i)?.get_start(eExtreme_Positional)? != 0 && domain_results.at(i).has_alignments() {
                 NCBI_THROW!(CBlastException, eNotSupported, "DELTA-BLAST can't search with a part of a query that doesn't start at its first residue");
             }

@@ -1,7 +1,6 @@
 //! Port of `include/algo/blast/core/lookup_util.h` and `src/algo/blast/core/lookup_util.c` (NCBI BLAST+ 2.17.0).
 
-use libc::calloc;
-use crate::algo::blast::core::blast_def::{BlastSeqLoc, sfree};
+use crate::algo::blast::core::blast_def::BlastSeqLoc;
 use crate::algo::blast::core::ncbi_std::MAX;
 
 /// Integer exponentiation using right to left binary algorithm.
@@ -65,26 +64,14 @@ pub extern "C-unwind" fn ilog2(mut x: i64) -> i32 {
 /// @param output the output sequence
 /// @param cursor current location in the output sequence
 /// @param alphabet optional translation alphabet
-pub unsafe extern "C-unwind" fn fkm_output(
-    a: *mut i32,
-    n: i32,
-    p: i32,
-    output: *mut u8,
-    cursor: *mut i32,
-    alphabet: *mut u8,
-) {
-    let mut i: i32;
-
+pub fn fkm_output(a: &[i32], n: i32, p: i32, output: &mut [u8], cursor: &mut i32, alphabet: Option<&[u8]>) {
     if n % p == 0 {
-        i = 1;
-        while i <= p {
-            if !alphabet.is_null() {
-                *output.offset(*cursor as isize) = *alphabet.offset(*a.offset(i as isize) as isize);
-            } else {
-                *output.offset(*cursor as isize) = *a.offset(i as isize) as u8;
-            }
-            *cursor = *cursor + 1;
-            i += 1;
+        for &letter in &a[1..=p as usize] {
+            output[*cursor as usize] = match alphabet {
+                Some(alphabet) => alphabet[letter as usize],
+                None => letter as u8,
+            };
+            *cursor += 1;
         }
     }
 }
@@ -110,38 +97,26 @@ pub unsafe extern "C-unwind" fn fkm_output(
 /// @param output the output sequence
 /// @param cursor the current location in the output sequence
 /// @param alphabet optional translation alphabet
-pub unsafe extern "C-unwind" fn fkm(
-    a: *mut i32,
-    n: i32,
-    k: i32,
-    output: *mut u8,
-    cursor: *mut i32,
-    alphabet: *mut u8,
-) {
-    let mut i: i32;
-    let mut j: i32;
-
+pub fn fkm(a: &mut [i32], n: i32, k: i32, output: &mut [u8], cursor: &mut i32, alphabet: Option<&[u8]>) {
     fkm_output(a, n, 1, output, cursor, alphabet);
 
-    i = n;
+    let mut i = n as usize;
 
     loop {
-        *a.offset(i as isize) = *a.offset(i as isize) + 1;
+        a[i] += 1;
 
-        j = 1;
-        while j <= n - i {
-            *a.offset((j + i) as isize) = *a.offset(j as isize);
-            j += 1;
+        for j in 1..=n as usize - i {
+            a[j + i] = a[j];
         }
 
-        fkm_output(a, n, i, output, cursor, alphabet);
+        fkm_output(a, n, i as i32, output, cursor, alphabet);
 
-        i = n;
+        i = n as usize;
 
-        while *a.offset(i as isize) == k - 1 {
+        while a[i] == k - 1 {
             i -= 1;
         }
-        if !(i > 0) {
+        if i == 0 {
             break;
         }
     }
@@ -158,17 +133,14 @@ pub unsafe extern "C-unwind" fn fkm(
 /// @param k the size of the alphabet
 /// @param output the output sequence
 /// @param alphabet optional translation alphabet
-pub unsafe extern "C-unwind" fn debruijn(n: i32, k: i32, output: *mut u8, alphabet: *mut u8) {
-    let mut a: *mut i32;
-    let mut cursor: i32 = 0;
+pub fn debruijn(n: i32, k: i32, output: &mut [u8], alphabet: Option<&[u8]>) {
+    let mut cursor = 0;
 
     /* n+1 because the array is indexed from one, not zero */
-    a = calloc((n + 1) as usize, size_of::<i32>()).cast();
+    let mut a = vec![0; (n + 1) as usize];
 
     /* compute the (n,k) de Bruijn sequence and store it in output */
-    fkm(a, n, k, output, &raw mut cursor, alphabet);
-
-    sfree!(a);
+    fkm(&mut a, n, k, output, &mut cursor, alphabet);
 }
 
 /// Given a list of query locations, estimate the number of words

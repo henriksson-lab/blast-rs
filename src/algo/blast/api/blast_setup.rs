@@ -509,13 +509,21 @@ fn x_setup_query(
         let idx = if strand == eNa_strand_minus { ctx_index + 1 } else { ctx_index };
 
         let offset = qinfo.contexts()[idx as usize].query_offset as usize;
-        buf[offset..][..sequence.data.len()].copy_from_slice(&sequence.data);
+        // Not in the original: the residues have to fit
+        let Some(to) = buf.get_mut(offset..).and_then(|b| b.get_mut(..sequence.data.len())) else {
+            NCBI_THROW!(CBlastException, eInvalidArgument, "The length of a query differs from that of its residues");
+        };
+        to.copy_from_slice(&sequence.data);
     } else {
         let mut warnings = string::new();
         let sequence = queries.get_blast_sequence(index, encoding, eNa_strand_unknown, eSentinels, Some(&mut warnings))?;
 
         let offset = qinfo.contexts()[ctx_index as usize].query_offset as usize;
-        buf[offset..][..sequence.data.len()].copy_from_slice(&sequence.data);
+        // Not in the original: the residues have to fit
+        let Some(to) = buf.get_mut(offset..).and_then(|b| b.get_mut(..sequence.data.len())) else {
+            NCBI_THROW!(CBlastException, eInvalidArgument, "The length of a query differs from that of its residues");
+        };
+        to.copy_from_slice(&sequence.data);
         if !warnings.is_empty() {
             messages.push(Arc::new(CSearchMessage::new(eBlastSevWarning, index, warnings)));
         }

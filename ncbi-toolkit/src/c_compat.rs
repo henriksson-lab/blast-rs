@@ -23,9 +23,9 @@ unsafe extern "C" {
     pub static mut __stderrp: *mut c_void;
     // Prefixed because boost_erf.c has functions of nearly the same name.
     #[link_name = "erf"]
-    pub fn libm_erf(x: f64) -> f64;
+    pub safe fn libm_erf(x: f64) -> f64;
     #[link_name = "erfc"]
-    pub fn libm_erfc(x: f64) -> f64;
+    pub safe fn libm_erfc(x: f64) -> f64;
 }
 
 /// C's `++` and `--` inside a larger expression, for integers and pointers.

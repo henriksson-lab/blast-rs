@@ -6,7 +6,7 @@
 mod common;
 use blast_rs::algo::blast::core::{blast_def::*, blast_dynarray::*, blast_message::*, blast_options::*, blast_program::*, blast_psi_priv::*, blast_seqsrc::*, blast_stat::*, pattern::*, blast_seg::*};
 use blast_rs::algo::blast::composition_adjustment::nlm_linear_algebra::Nlm_DenseMatrix;
-use blast_rs::algo::blast::core::{blast_encoding::*, matrix_freq_ratios::*};
+use blast_rs::algo::blast::core::{blast_encoding::*, matrix_freq_ratios::*, lookup_util::debruijn};
 use ncbi_toolkit::util::tables::raw_scoremat::*;
 use common::{Rng, search::*};
 use safe::MatrixDataC;
@@ -462,9 +462,10 @@ fn words_and_sequences() {
         for (n, k) in [(2, 4), (3, 4), (4, 4), (2, 20), (3, 5), (8, 2), (6, 4)] {
             let mut out = vec![0u8; (k as usize).pow(n as u32) + n as usize + 5];
             let mut alphabet: Vec<u8> = (b'a'..b'a' + k as u8).collect();
-            k!(s, debruijn(n, k, out.as_mut_ptr(), alphabet.as_mut_ptr()));
+            let c = c_fn!(oracle_lookup_util__debruijn: unsafe extern "C-unwind" fn(i32, i32, *mut u8, *mut u8));
+            match s { Side::C => c(n, k, out.as_mut_ptr(), alphabet.as_mut_ptr()), Side::Rust => debruijn(n, k, &mut out, Some(&alphabet)) }
             say!(o, "{n} {k} {}", String::from_utf8_lossy(&out));
-            k!(s, debruijn(n, k, out.as_mut_ptr(), null_mut()));
+            match s { Side::C => c(n, k, out.as_mut_ptr(), null_mut()), Side::Rust => debruijn(n, k, &mut out, None) }
             say!(o, "{out:?}");
         }
     });
@@ -757,9 +758,6 @@ fn diagnostics_and_batches() {
         say!(o, "{}", (*a).num_elems);
         k!(s, s_thread_local_data_array_trim(null_mut(), 2));
         k!(s, s_thread_local_data_array_free(a));
-        let b = k!(s, blast_hsp_stream_results_batch_new());
-        say!(o, "{} {} {}", b.is_null(), (*b).num_batches, (*b).num_allocated);
-        k!(s, blast_hsp_stream_results_batch_array_free(b));
     });
 }
 /// The functions that C makes with macros.

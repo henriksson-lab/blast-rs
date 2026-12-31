@@ -7,7 +7,7 @@ BLAST_CheckRewardPenaltyScores@src/algo/blast/core/blast_stat.rs 31b5f1e2055cb58
 BLAST_ComplementMaskLocations@src/algo/blast/core/blast_filter.rs cd21f7570eeb826c
 BLAST_ComputeLengthAdjustment@src/algo/blast/core/blast_stat.rs 96d927c437529e27
 BLAST_ComputeTraceback@src/algo/blast/core/blast_traceback.rs b2e08db539214832
-BLAST_ComputeTraceback_MT@src/algo/blast/core/blast_traceback.rs 853b6f18efe9a08a
+BLAST_ComputeTraceback_MT@src/algo/blast/core/blast_traceback.rs bc3a61432df18628
 BLAST_ContextToFrame@src/algo/blast/core/blast_util.rs a5c59aa4083da292
 BLAST_CreateMixedFrameDNATranslation@src/algo/blast/core/blast_util.rs 04ae9fa8f084725f
 BLAST_Cutoffs@src/algo/blast/core/blast_stat.rs 8c4d6b125a3d5ab3
@@ -157,7 +157,7 @@ BlastHSPMappingInfoFree@src/algo/blast/core/blast_hits.rs 6fb672d359074ab0
 BlastHSPMappingInfoNew@src/algo/blast/core/blast_hits.rs 2068aeb67c33acea
 BlastHSPPipeInfo_Add@src/algo/blast/core/blast_hspstream.rs fe06fb1b8c8c2e20
 BlastHSPPipeNew@src/algo/blast/core/blast_hspstream.rs 0dd534302cd156c0
-BlastHSPStreamBatchRead@src/algo/blast/core/blast_hspstream.rs dcdc95f32e78dda8
+BlastHSPStreamBatchRead@src/algo/blast/core/blast_hspstream.rs 47958f20ea87d666
 BlastHSPStreamClose@src/algo/blast/core/blast_hspstream.rs f3a3990732e9a66b
 BlastHSPStreamFree@src/algo/blast/core/blast_hspstream.rs f1d455823656e712
 BlastHSPStreamMappingClose@src/algo/blast/core/blast_hspstream.rs 46a38d0e1a62095d
@@ -166,11 +166,10 @@ BlastHSPStreamNew@src/algo/blast/core/blast_hspstream.rs 296c6810b22bbe8a
 BlastHSPStreamRead@src/algo/blast/core/blast_hspstream.rs a9e16f2e0835862f
 BlastHSPStreamRegisterMTLock@src/algo/blast/core/blast_hspstream.rs 9b98506f429a5fb3
 BlastHSPStreamRegisterPipe@src/algo/blast/core/blast_hspstream.rs f4e622c06bff87a2
-BlastHSPStreamResultsBatchArrayFree@src/algo/blast/core/blast_hspstream_mt_utils.rs 7c357d6639c0f36b
-BlastHSPStreamResultsBatchNew@src/algo/blast/core/blast_hspstream_mt_utils.rs 7aafba289bed81fc
+BlastHSPStreamResultsBatchArrayFree@src/algo/blast/core/blast_hspstream_mt_utils.rs 35c5b55f87e09ae1
 BlastHSPStreamSimpleClose@src/algo/blast/core/blast_hspstream.rs 4cabea1096225cef
 BlastHSPStreamTBackClose@src/algo/blast/core/blast_hspstream.rs 83079133b33da03b
-BlastHSPStreamToHSPStreamResultsBatch@src/algo/blast/core/blast_hspstream_mt_utils.rs 20fe8bb8a17ef2e3
+BlastHSPStreamToHSPStreamResultsBatch@src/algo/blast/core/blast_hspstream_mt_utils.rs a7d7ff5e85c64847
 BlastHSPStreamWrite@src/algo/blast/core/blast_hspstream.rs ce970bcff705fabf
 BlastHSPSubjectBestHitOptionsFree@src/algo/blast/core/blast_options.rs 60d01dc8d921849a
 BlastHSPSubjectBestHitOptionsNew@src/algo/blast/core/blast_options.rs 895e489d2b252895
@@ -395,9 +394,8 @@ Blast_HSPResultsNew@src/algo/blast/core/blast_hits.rs 13e18df18ca4aaf9
 Blast_HSPResultsReverseOrder@src/algo/blast/core/blast_hits.rs f19bbde16af4233c
 Blast_HSPResultsReverseSort@src/algo/blast/core/blast_hits.rs b545623cbcece02a
 Blast_HSPResultsSortByEvalue@src/algo/blast/core/blast_hits.rs f96e8a63e8e5a28e
-Blast_HSPStreamResultBatchFree@src/algo/blast/core/blast_hspstream.rs a7ae1f5194dc5b77
-Blast_HSPStreamResultBatchInit@src/algo/blast/core/blast_hspstream.rs 545fa9a194d1feb7
-Blast_HSPStreamResultBatchReset@src/algo/blast/core/blast_hspstream.rs af8b294a1743af90
+Blast_HSPStreamResultBatchInit@src/algo/blast/core/blast_hspstream.rs bd605df38f1a548c
+Blast_HSPStreamResultBatchReset@src/algo/blast/core/blast_hspstream.rs 387743299515756d
 Blast_HSPTest@src/algo/blast/core/blast_hits.rs d0011560d61c0e21
 Blast_HSPTestIdentityAndLength@src/algo/blast/core/blast_hits.rs 6a5f77913cbb9249
 Blast_HSPUpdateWithTraceback@src/algo/blast/core/blast_traceback.rs ba342e5842ce009d
@@ -710,7 +708,7 @@ SubjectIndexIteratorNew@src/algo/blast/core/jumper.rs 3601e09ab7183e93
 SubjectIndexIteratorNext@src/algo/blast/core/jumper.rs 524ea6f461cb8f15
 SubjectIndexIteratorPrev@src/algo/blast/core/jumper.rs 2b64a4cd66d4bb54
 SubjectIndexNew@src/algo/blast/core/jumper.rs f454132ec5cb40d0
-_IMPALAScaleMatrix@src/algo/blast/core/blast_psi_priv.rs d4512dfc54cf3e3d
+_IMPALAScaleMatrix@src/algo/blast/core/blast_psi_priv.rs 758e6f48c59f8f55
 _PHIBlastFindHitsShort@src/algo/blast/core/pattern.rs b75e0c2f7a95a13c
 _PHIGetRightOneBits@src/algo/blast/core/pattern.rs 6a8bd4351291d3dd
 _PHIPatternWordsBitwiseAnd@src/algo/blast/core/pattern.rs 8df28dcb45be0059
@@ -745,7 +743,7 @@ _PSIPurgeBiasedSegments@src/algo/blast/core/blast_psi_priv.rs 84cf259feb3261de
 _PSIResetAlignmentTraits@src/algo/blast/core/blast_psi_priv.rs f32295a0cda6e248
 _PSISaveCDDiagnostics@src/algo/blast/core/blast_psi_priv.rs 13e03785540c76a4
 _PSISaveDiagnostics@src/algo/blast/core/blast_psi_priv.rs 3fb072c98d6a44b4
-_PSIScaleMatrix@src/algo/blast/core/blast_psi_priv.rs 6f790e37da1b7071
+_PSIScaleMatrix@src/algo/blast/core/blast_psi_priv.rs 306e35bb1bd2ef11
 _PSISequenceLengthWithoutX@src/algo/blast/core/blast_psi_priv.rs 017e35de12440cd2
 _PSISequenceWeightsNew@src/algo/blast/core/blast_psi_priv.rs a327886bc66f8269
 _PSISpreadGapWeights@src/algo/blast/core/blast_psi_priv.rs ead68dc8e52879d9
@@ -759,10 +757,10 @@ _handleBothAlignedSameResidueNoX@src/algo/blast/core/blast_psi_priv.rs d2a39a77c
 _handleEitherAlignedEitherX@src/algo/blast/core/blast_psi_priv.rs 34475c5ea81959c0
 _handleEitherAlignedNeitherX@src/algo/blast/core/blast_psi_priv.rs 1ab5593097717e04
 _handleNeitherAligned@src/algo/blast/core/blast_psi_priv.rs 419e976292ecbd49
-debruijn@src/algo/blast/core/lookup_util.rs a99f4063987c5427
+debruijn@src/algo/blast/core/lookup_util.rs 5bd5c80d0d90c344
 fillSfp@src/algo/blast/core/blast_posit.rs cd9ab235d1c0fc69
-fkm@src/algo/blast/core/lookup_util.rs a502c85bac7bf274
-fkm_output@src/algo/blast/core/lookup_util.rs ac89c4711eafd1b8
+fkm@src/algo/blast/core/lookup_util.rs 13e3026d8eba3528
+fkm_output@src/algo/blast/core/lookup_util.rs 9c3cad40e32c8f0b
 iexp@src/algo/blast/core/lookup_util.rs 8ac14b54f873c2be
 ilog2@src/algo/blast/core/lookup_util.rs 9aa73ba1e6e567c5
 impalaScaleMatrix@src/algo/blast/core/blast_posit.rs 24c2d1fb68839170
@@ -865,9 +863,7 @@ s_BlastHSPMapperSplicedPairedRun@src/algo/blast/core/hspfilter_mapper.rs 0c3ed86
 s_BlastHSPMapperSplicedRunCleanUp@src/algo/blast/core/hspfilter_mapper.rs 59547b5ae3cdecbc
 s_BlastHSPRPSUpdate@src/algo/blast/core/blast_traceback.rs 3110bee1f49f2998
 s_BlastHSPStreamCountNumOids@src/algo/blast/core/blast_hspstream_mt_utils.rs 354d7a88eb8c2fb4
-s_BlastHSPStreamResultsBatchArrayAppend@src/algo/blast/core/blast_hspstream_mt_utils.rs e8d34affc2937404
-s_BlastHSPStreamResultsBatchArrayNew@src/algo/blast/core/blast_hspstream_mt_utils.rs e8bf80ae5b91a6e2
-s_BlastHSPStreamResultsBatchArrayReset@src/algo/blast/core/blast_hspstream_mt_utils.rs 79963489d32b3cbd
+s_BlastHSPStreamResultsBatchArrayNew@src/algo/blast/core/blast_hspstream_mt_utils.rs 86de941ce6201159
 s_BlastHitListInsertHSPListInHeap@src/algo/blast/core/blast_hits.rs 8e1d678a3ccf58d7
 s_BlastHitListPurge@src/algo/blast/core/blast_hits.rs 3ab6c4cc33fce706
 s_BlastInitHitListClean@src/algo/blast/core/blast_extend.rs 53cf3a2c16894bba

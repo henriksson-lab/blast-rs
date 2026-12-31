@@ -1585,6 +1585,14 @@ pub unsafe fn _psi_convert_freq_ratios_to_pssm(
     PSI_SUCCESS
 }
 
+/// False if a parameter that _psi_update_lambda_k() reads isn't there
+///
+/// # Safety
+/// The arrays of Karlin-Altschul parameters of `sbp` have to be set, with null pointers for those that are missing.
+unsafe fn s_has_karlin_blks(sbp: &BlastScoreBlk) -> bool {
+    !sbp.kbp_ideal.is_null() && [sbp.kbp_psi, sbp.kbp_gap_std, sbp.kbp_gap_psi].iter().all(|kbp| !kbp.is_null() && !(**kbp).is_null())
+}
+
 /// FIXME: change so that only lambda is calculated inside the loop that scales
 /// the matrix and kappa is calculated before returning from this function.
 /// Scaling factor should be optional argument to accomodate kappa.c's needs?
@@ -1607,8 +1615,9 @@ pub unsafe fn _psi_scale_matrix(
 
     let mut too_high = true;
 
-    /* DELTA-BLAST has a null pointer for an empty query, for which there are no Karlin-Altschul parameters */
-    if query.is_empty() {
+    /* DELTA-BLAST has a null pointer for an empty query. The original doesn't check the parameters, which are missing
+    for a query of X only */
+    if query.is_empty() || !s_has_karlin_blks(sbp) {
         return PSIERR_BADPARAM;
     }
 
@@ -1707,7 +1716,7 @@ pub unsafe fn _impala_scale_matrix(
 ) -> i32 {
     let (ncols, nrows) = (internal_pssm.ncols, internal_pssm.nrows);
     /* the original has no check here, see _psi_scale_matrix() */
-    if query.is_empty() {
+    if query.is_empty() || !s_has_karlin_blks(sbp) {
         return PSIERR_BADPARAM;
     }
     let matrix_name = CStr::from_ptr(sbp.name);

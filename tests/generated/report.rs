@@ -771,9 +771,6 @@ pub fn report(out: &mut Report) {
     rec!(out, "SSortByScoreStruct", blast_rs::algo::blast::core::blast_hspstream::SSortByScoreStruct);
     fld!(out, "SSortByScoreStruct", "sort_on_read", blast_rs::algo::blast::core::blast_hspstream::SSortByScoreStruct, sort_on_read);
     fld!(out, "SSortByScoreStruct", "first_query_index", blast_rs::algo::blast::core::blast_hspstream::SSortByScoreStruct, first_query_index);
-    rec!(out, "BlastHSPStreamResultBatch", blast_rs::algo::blast::core::blast_hspstream::BlastHSPStreamResultBatch);
-    fld!(out, "BlastHSPStreamResultBatch", "num_hsplists", blast_rs::algo::blast::core::blast_hspstream::BlastHSPStreamResultBatch, num_hsplists);
-    fld!(out, "BlastHSPStreamResultBatch", "hsplist_array", blast_rs::algo::blast::core::blast_hspstream::BlastHSPStreamResultBatch, hsplist_array);
     rec!(out, "BlastHSPStream", blast_rs::algo::blast::core::blast_hspstream::BlastHSPStream);
     fld!(out, "BlastHSPStream", "program", blast_rs::algo::blast::core::blast_hspstream::BlastHSPStream, program);
     fld!(out, "BlastHSPStream", "num_hsplists", blast_rs::algo::blast::core::blast_hspstream::BlastHSPStream, num_hsplists);
@@ -970,10 +967,6 @@ pub fn report(out: &mut Report) {
     rec!(out, "BlastHSPwOid", blast_rs::algo::blast::core::blast_hits::BlastHSPwOid);
     fld!(out, "BlastHSPwOid", "hsp", blast_rs::algo::blast::core::blast_hits::BlastHSPwOid, hsp);
     fld!(out, "BlastHSPwOid", "oid", blast_rs::algo::blast::core::blast_hits::BlastHSPwOid, oid);
-    rec!(out, "BlastHSPStreamResultsBatchArray", blast_rs::algo::blast::core::blast_hspstream_mt_utils::BlastHSPStreamResultsBatchArray);
-    fld!(out, "BlastHSPStreamResultsBatchArray", "array_of_batches", blast_rs::algo::blast::core::blast_hspstream_mt_utils::BlastHSPStreamResultsBatchArray, array_of_batches);
-    fld!(out, "BlastHSPStreamResultsBatchArray", "num_batches", blast_rs::algo::blast::core::blast_hspstream_mt_utils::BlastHSPStreamResultsBatchArray, num_batches);
-    fld!(out, "BlastHSPStreamResultsBatchArray", "num_allocated", blast_rs::algo::blast::core::blast_hspstream_mt_utils::BlastHSPStreamResultsBatchArray, num_allocated);
     rec!(out, "PSIMsaCell", blast_rs::algo::blast::core::blast_psi::PSIMsaCell);
     fld!(out, "PSIMsaCell", "letter", blast_rs::algo::blast::core::blast_psi::PSIMsaCell, letter);
     fld!(out, "PSIMsaCell", "is_aligned", blast_rs::algo::blast::core::blast_psi::PSIMsaCell, is_aligned);

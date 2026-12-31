@@ -33,13 +33,10 @@ pub struct SSortByScoreStruct {
 
 /// structure used to hold a collection of hits
 /// retrieved from the HSPStream
-#[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Default)]
 pub struct BlastHSPStreamResultBatch {
-    /// number of lists of HSPs returned
-    pub num_hsplists: i32,
     /// array of HSP lists returned
-    pub hsplist_array: *mut *mut BlastHSPList,
+    pub hsplist_array: Vec<*mut BlastHSPList>,
 }
 
 /// Default implementation of BlastHSPStream
@@ -604,16 +601,16 @@ pub unsafe fn blast_hsp_stream_merge(
 /// acquires ownership of all HSP lists returned [out]
 /// @return kBlastHSPStream_Success on success, kBlastHSPStream_Error, or
 /// kBlastHSPStream_Eof on end of stream
-pub unsafe extern "C-unwind" fn blast_hsp_stream_batch_read(
+pub unsafe fn blast_hsp_stream_batch_read(
     hsp_stream: *mut BlastHSPStream,
-    batch: *mut BlastHSPStreamResultBatch,
+    batch: &mut BlastHSPStreamResultBatch,
 ) -> i32 {
     let mut i: i32;
     let num_hsplists: i32;
     let target_oid: i32;
     let mut hsplist: *mut BlastHSPList;
 
-    if hsp_stream.is_null() || batch.is_null() {
+    if hsp_stream.is_null() {
         return kBlastHSPStream_Error;
     }
 
@@ -626,7 +623,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_stream_batch_read(
         blast_hsp_stream_close(hsp_stream);
     }
 
-    (*batch).num_hsplists = 0;
+    batch.hsplist_array.clear();
     if (*hsp_stream).results.is_null() {
         return kBlastHSPStream_Eof;
     }
@@ -649,56 +646,27 @@ pub unsafe extern "C-unwind" fn blast_hsp_stream_batch_read(
             break;
         }
 
-        /* There are more if each thread searched all subjects. C writes after the end of the array then. */
-        if i >= (*(*hsp_stream).results).num_queries {
-            (*batch).hsplist_array =
-                realloc((*batch).hsplist_array.cast(), (i as usize + 1) * size_of::<*mut BlastHSPList>()).cast();
-        }
-        *(*batch).hsplist_array.offset(i as isize) = hsplist;
+        /* There may be more than there are queries if each thread searched all subjects */
+        batch.hsplist_array.push(hsplist);
         i += 1;
     }
 
     (*hsp_stream).num_hsplists = num_hsplists - i;
-    (*batch).num_hsplists = i;
 
     kBlastHSPStream_Success
 }
 
-pub unsafe extern "C-unwind" fn blast_hsp_stream_result_batch_init(
-    num_hsplists: i32,
-) -> *mut BlastHSPStreamResultBatch {
-    let retval: *mut BlastHSPStreamResultBatch = calloc(1, size_of::<BlastHSPStreamResultBatch>()).cast();
-
-    (*retval).hsplist_array = calloc(num_hsplists as usize, size_of::<*mut BlastHSPList>()).cast();
-    retval
+pub fn blast_hsp_stream_result_batch_init(num_hsplists: i32) -> BlastHSPStreamResultBatch {
+    BlastHSPStreamResultBatch { hsplist_array: Vec::with_capacity(num_hsplists as usize) }
 }
 
-pub unsafe extern "C-unwind" fn blast_hsp_stream_result_batch_free(
-    mut batch: *mut BlastHSPStreamResultBatch,
-) -> *mut BlastHSPStreamResultBatch {
-    if !batch.is_null() {
-        if !(*batch).hsplist_array.is_null() {
-            sfree!((*batch).hsplist_array);
-        }
-        sfree!(batch);
+///
+/// # Safety
+/// The lists of `batch` have to be valid or null, and nothing else may use them.
+pub unsafe fn blast_hsp_stream_result_batch_reset(batch: &mut BlastHSPStreamResultBatch) {
+    for hsplist in batch.hsplist_array.drain(..) {
+        blast_hsp_list_free(hsplist);
     }
-    null_mut()
-}
-
-pub unsafe extern "C-unwind" fn blast_hsp_stream_result_batch_reset(
-    batch: *mut BlastHSPStreamResultBatch,
-) -> *mut BlastHSPStreamResultBatch {
-    let mut i: i32;
-    if !batch.is_null() {
-        i = 0;
-        while i < (*batch).num_hsplists {
-            *(*batch).hsplist_array.offset(i as isize) =
-                blast_hsp_list_free(*(*batch).hsplist_array.offset(i as isize));
-            i += 1;
-        }
-        (*batch).num_hsplists = 0;
-    }
-    batch
 }
 
 pub unsafe extern "C-unwind" fn blast_hsp_stream_new(

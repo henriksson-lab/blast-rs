@@ -7,8 +7,8 @@ use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, CODON_LENGTH, NUM_F
 use crate::algo::blast::core::blast_encoding::{BLASTAA_SIZE, EBlastEncoding, eBlastEncodingNcbi4na, eBlastEncodingNucleotide, eBlastEncodingProtein};
 use crate::algo::blast::core::blast_gapalign::{BlastGapAlignStruct, adjust_subject_range, blast_gapped_alignment_with_traceback, blast_get_offsets_for_gapped_alignment, blast_get_start_for_gapped_alignment_nucl, blast_greedy_gapped_alignment};
 use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, BlastHSPResults, BlastHitList, BlastSeg, blast_hit_list_purge_null_hsp_lists, blast_hsp_adjust_subject_offset, blast_hsp_free, blast_hsp_get_num_identities_and_positives, blast_hsp_get_target_translation, blast_hsp_list_dup, blast_hsp_list_free, blast_hsp_list_get_bit_scores, blast_hsp_list_get_evalues, blast_hsp_list_is_sorted_by_score, blast_hsp_list_phi_get_bit_scores, blast_hsp_list_phi_get_evalues, blast_hsp_list_purge_hs_ps_with_common_endpoints, blast_hsp_list_purge_null_hs_ps, blast_hsp_list_reap_by_evalue, blast_hsp_list_reap_by_query_coverage, blast_hsp_list_sort_by_score, blast_hsp_list_subject_best_hit, blast_hsp_list_swap, blast_hsp_new, blast_hsp_reevaluate_with_ambiguities_gapped, blast_hsp_results_apply_masklevel, blast_hsp_results_free, blast_hsp_results_insert_hsp_list, blast_hsp_results_new, blast_hsp_results_sort_by_evalue, blast_hsp_test, blast_hsp_test_identity_and_length, blast_trim_hsp_list_by_max_hsps};
-use crate::algo::blast::core::blast_hspstream::{BlastHSPStream, BlastHSPStreamResultBatch, blast_hsp_stream_close, blast_hsp_stream_read, blast_hsp_stream_result_batch_reset, blast_hsp_stream_t_back_close, blast_hspcbs_stream_close, kBlastHSPStream_Eof};
-use crate::algo::blast::core::blast_hspstream_mt_utils::{BlastHSPStreamResultsBatchArray, blast_hsp_stream_results_batch_array_free, blast_hsp_stream_to_hsp_stream_results_batch};
+use crate::algo::blast::core::blast_hspstream::{BlastHSPStream, blast_hsp_stream_close, blast_hsp_stream_read, blast_hsp_stream_result_batch_reset, blast_hsp_stream_t_back_close, blast_hspcbs_stream_close, kBlastHSPStream_Eof};
+use crate::algo::blast::core::blast_hspstream_mt_utils::{blast_hsp_stream_results_batch_array_free, blast_hsp_stream_to_hsp_stream_results_batch};
 use crate::algo::blast::core::blast_itree::{BlastIntervalTree, blast_interval_tree_add_hsp, blast_interval_tree_contains_hsp, blast_interval_tree_free, blast_interval_tree_init, blast_interval_tree_reset, eQueryAndSubject};
 use crate::algo::blast::core::blast_kappa::{blast_redo_alignment_core, blast_redo_alignment_core_mt};
 use crate::algo::blast::core::blast_message::{BLASTERR_INVALIDPARAM, BLASTERR_INTERRUPTED, BLASTERR_MEMORY};
@@ -1745,15 +1745,13 @@ pub unsafe extern "C-unwind" fn blast_compute_traceback_mt(
     } else {
         let mut i: i32;
         let mut actual_num_threads: u32 = 0;
-        let mut batches: *mut BlastHSPStreamResultsBatchArray = null_mut();
         let mut has_been_interrupted: Boolean = FALSE;
 
-        retval = blast_hsp_stream_to_hsp_stream_results_batch(hsp_stream, &raw mut batches) as i16;
-        if retval != 0 {
-            return retval;
-        }
-        debug_assert!(!batches.is_null());
-        actual_num_threads = MAX(1, MIN((*thread_data).num_elems, (*batches).num_batches));
+        let mut batches = match blast_hsp_stream_to_hsp_stream_results_batch(hsp_stream) {
+            Ok(batches) => batches,
+            Err(status) => return status as i16,
+        };
+        actual_num_threads = MAX(1, MIN((*thread_data).num_elems, batches.array_of_batches.len() as u32));
         /* Added for testing purposes only */
         if !getenv(c"NCBI_BLAST_DISABLE_OPENMP".as_ptr()).is_null() {
             actual_num_threads = 1;
@@ -1762,13 +1760,13 @@ pub unsafe extern "C-unwind" fn blast_compute_traceback_mt(
             s_thread_local_data_array_trim(thread_data, actual_num_threads);
         }
         i = 0;
-        while (i as u32) < (*batches).num_batches {
+        while (i as usize) < batches.array_of_batches.len() {
             let mut seq_arg: BlastSeqSrcGetSeqArg = core::mem::zeroed();
             let mut hsplist_itr: i32 = 0;
             let mut status: i16 = 0;
             let tid: i32 = 0;
             let perform_traceback: Boolean = (*(*score_params).options).gapped_calculation;
-            let batch: *mut BlastHSPStreamResultBatch = *(*batches).array_of_batches.offset(i as isize);
+            let batch = &mut batches.array_of_batches[i as usize];
             let encoding: EBlastEncoding = blast_traceback_get_encoding(program_number);
             let mut seqsrc: *mut BlastSeqSrc = null_mut();
             let mut gap_align: *mut BlastGapAlignStruct = null_mut();
@@ -1782,14 +1780,14 @@ pub unsafe extern "C-unwind" fn blast_compute_traceback_mt(
                 && (interrupt_search.unwrap_unchecked())(progress_info) == TRUE
                 && actual_num_threads > 1
             {
-                *(*batches).array_of_batches.offset(i as isize) = blast_hsp_stream_result_batch_reset(batch);
+                blast_hsp_stream_result_batch_reset(batch);
                 {
                     retval = BLASTERR_INTERRUPTED as i16;
                     has_been_interrupted = TRUE;
                 }
             }
             if has_been_interrupted != 0 {
-                *(*batches).array_of_batches.offset(i as isize) = blast_hsp_stream_result_batch_reset(batch);
+                blast_hsp_stream_result_batch_reset(batch);
                 i += 1;
                 continue;
             }
@@ -1802,20 +1800,19 @@ pub unsafe extern "C-unwind" fn blast_compute_traceback_mt(
                     ranges = blast_setup_partial_fetching(
                         program_number,
                         seqsrc,
-                        (*batch).hsplist_array.cast(),
-                        (*batch).num_hsplists,
+                        batch.hsplist_array.as_mut_ptr().cast(),
+                        batch.hsplist_array.len() as i32,
                     );
                 }
 
-                seq_arg.oid = (**(*batch).hsplist_array.add(0)).oid;
+                seq_arg.oid = (*batch.hsplist_array[0]).oid;
                 seq_arg.encoding = encoding;
                 seq_arg.check_oid_exclusion = TRUE;
                 seq_arg.reset_ranges = FALSE;
                 seq_arg.ranges = ranges;
 
                 if blast_seq_src_get_sequence(seqsrc, &raw mut seq_arg) < 0 {
-                    *(*batches).array_of_batches.offset(i as isize) =
-                        blast_hsp_stream_result_batch_reset(batch);
+                    blast_hsp_stream_result_batch_reset(batch);
                     seq_arg.ranges = blast_seq_src_set_ranges_arg_free(ranges);
                     i += 1;
                     continue;
@@ -1864,8 +1861,7 @@ pub unsafe extern "C-unwind" fn blast_compute_traceback_mt(
                         elp,
                     );
                     if status != 0 {
-                        *(*batches).array_of_batches.offset(i as isize) =
-                            blast_hsp_stream_result_batch_reset(batch);
+                        blast_hsp_stream_result_batch_reset(batch);
                         if actual_num_threads > 1 {
                             retval = status;
                             has_been_interrupted = TRUE;
@@ -1881,8 +1877,8 @@ pub unsafe extern "C-unwind" fn blast_compute_traceback_mt(
 
             /* process all the hits to this subject sequence, one list at a time */
             hsplist_itr = 0;
-            while hsplist_itr < (*batch).num_hsplists {
-                let mut hsp_list: *mut BlastHSPList = *(*batch).hsplist_array.offset(hsplist_itr as isize);
+            while hsplist_itr < batch.hsplist_array.len() as i32 {
+                let mut hsp_list: *mut BlastHSPList = batch.hsplist_array[hsplist_itr as usize];
 
                 if perform_traceback != 0 {
                     if blast_program_is_phi_blast(program_number) != 0 {
@@ -1962,7 +1958,7 @@ pub unsafe extern "C-unwind" fn blast_compute_traceback_mt(
                 }
 
                 /* Free HSP list if all HSPs have been deleted. */
-                *(*batch).hsplist_array.offset(hsplist_itr as isize) = null_mut();
+                batch.hsplist_array[hsplist_itr as usize] = null_mut();
                 if (*hsp_list).hspcnt == 0 {
                     hsp_list = blast_hsp_list_free(hsp_list);
                 } else {
@@ -1980,7 +1976,7 @@ pub unsafe extern "C-unwind" fn blast_compute_traceback_mt(
             }
             i += 1;
         } /* end of omp parallel for */
-        batches = blast_hsp_stream_results_batch_array_free(batches);
+        blast_hsp_stream_results_batch_array_free(batches);
 
         /* Reduce results from all threads and continue with business as usual */
         results = s_thread_local_data_array_consolidate_results(thread_data);

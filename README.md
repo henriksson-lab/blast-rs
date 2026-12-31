@@ -85,8 +85,9 @@ Runs and projects that aren't there as files are read from NCBI's servers by tha
 
 ## State
 
-Tested on macOS arm64 only. [`port/README.md`](port/README.md) has the rules of the translation, how it is compared with NCBI's programs, the
-differences that remain, and the faults of the original that were found and kept.
+Tested on macOS arm64 only. [`port/README.md`](port/README.md) has the rules of the translation, how it is compared with NCBI's programs, and what
+isn't covered. [`UPSTREAM_BUGS.md`](UPSTREAM_BUGS.md) has the faults of the original that were found, and [`DEVIATIONS.md`](DEVIATIONS.md) what differs on
+purpose.
 
 ## Licence
 

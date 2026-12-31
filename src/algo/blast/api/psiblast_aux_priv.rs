@@ -362,6 +362,11 @@ impl CPsiBlastValidate {
         if !matrix.get_is_protein() {
             NCBI_THROW!(CBlastException, eInvalidArgument, "PSSM does not represent protein scoring matrix");
         }
+        // Not in the original: the dimensions have to fit
+        let Some(CSeq_entry::e_Seq(query)) = pssm.get_query() else { unreachable!() };
+        if !(1..=BLASTAA_SIZE).contains(&matrix.num_rows) || matrix.num_columns < 1 || query.inst.length != Some(matrix.num_columns as u32) {
+            NCBI_THROW!(CBlastException, eInvalidArgument, format!("PSSM has invalid dimensions: {} rows, {} columns", matrix.num_rows, matrix.num_columns));
+        }
         Ok(())
     }
 

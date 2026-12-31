@@ -80,3 +80,8 @@ s_GetPosBasedStartFreqRatios | calls | the probabilities are an array
 s_ScalePosMatrix | calls | the frequency ratios don't change, so they aren't copied back
 nlm_rows | place | the rows of a matrix of the core as slices
 s_check | place | the status of a stage of the PSSM engine as a Result
+s_has_karlin_blks | place | the original reads parameters that may be missing
+BlastHSPStreamResultsBatchArrayFree | calls | with s_BlastHSPStreamResultsBatchArrayReset, and the memory is a Vec's
+BlastHSPStreamToHSPStreamResultsBatch | calls | the batches free themselves; appending one can't fail
+debruijn | calls | the array is a Vec
+s_BlastHSPStreamResultsBatchArrayNew | calls | making a Vec can't fail

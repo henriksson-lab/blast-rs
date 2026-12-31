@@ -132,3 +132,8 @@ _PSICalculateInformationContentFromScoreMatrix | -alphabet_sz | the slices have 
 _PSISequenceLengthWithoutX | -length | the slice has the length
 _PSIComputeScoreProbabilities | -query_length | the slice has the length
 _PSIUpdateLambdaK | -query_length | the slice has the length
+Blast_HSPStreamResultBatchFree | gone | BlastHSPStreamResultBatch owns its memory
+s_BlastHSPStreamResultsBatchArrayReset | gone | part of BlastHSPStreamResultsBatchArrayFree
+BlastHSPStreamResultsBatchNew | gone | nothing calls it
+s_BlastHSPStreamResultsBatchArrayAppend | gone | the push of a Vec
+BlastHSPStreamToHSPStreamResultsBatch | -batches | it returns the batches
