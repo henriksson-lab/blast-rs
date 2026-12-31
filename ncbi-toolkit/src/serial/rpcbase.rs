@@ -7,9 +7,9 @@ use super::objostrasnb::CObjectOStreamAsnBinary;
 use super::{CSerialException, CSerialObject};
 use crate::connect::ncbi_conn_stream::*;
 use crate::connect::ncbi_connutil::*;
-use crate::connect::ncbi_core::EIO_Status;
+use crate::connect::ncbi_connection::conn_set_timeout;
+use crate::connect::ncbi_core::{EIO_Status, eIO_InvalidArg, eIO_ReadWrite, eIO_Success};
 use crate::connect::ncbi_http_connector::*;
-use crate::connect::ncbi_priv::cs;
 use crate::connect::ncbi_server_info::fSERV_Any;
 use crate::connect::ncbi_service::fSERV_DelayOpen;
 use crate::connect::ncbi_service_connector::SSERVICE_Extra;
@@ -25,10 +25,9 @@ use crate::corelib::ncbitime::CTimeSpan;
 use crate::corelib::string;
 use crate::util::retry_ctx::*;
 use crate::{NCBI_THROW, STR};
-use core::ffi::{CStr, c_char, c_void};
 use core::marker::PhantomData;
-use core::ptr::null;
 use core::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 /// `NCBI_USE_ERRCODE_X`
 const Serial_RPCClient: i32 = 817;
@@ -79,14 +78,13 @@ fn s_get_retry_delay(service: &str) -> f64 {
     0.0
 }
 
-const kContentTypeHeader: &CStr = c"Content-Type: x-ncbi-data/x-asn-binary\r\n";
+const kContentTypeHeader: &str = "Content-Type: x-ncbi-data/x-asn-binary\r\n";
 
 /// `CRPCClient<TRequest, TReply>`
 pub struct CRPCClient<TRequest, TReply> {
-    /// This must be destroyed before the retry context
-    m_Stream: Option<CConn_IOStream>,
+    m_Stream: Option<CReplyStream>,
     /// The stream's callback writes to it
-    m_RetryCtx: *mut CHttpRetryContext,
+    m_RetryCtx: Arc<Mutex<CHttpRetryContext>>,
     m_Service: &'static str,
     /// in seconds
     m_RetryDelay: f64,
@@ -97,11 +95,8 @@ pub struct CRPCClient<TRequest, TReply> {
     m_Types: PhantomData<(TRequest, TReply)>,
 }
 
-// Safety: only the stream has another pointer to the retry context
-unsafe impl<TRequest, TReply> Send for CRPCClient<TRequest, TReply> {}
-
-unsafe fn sx_parse_header(http_header: *const c_char, user_data: *mut c_void, _server_error: i32) -> EHTTP_HeaderParse {
-    if let Err(e) = (*user_data.cast::<CHttpRetryContext>()).parse_header(cs(http_header)) {
+fn sx_parse_header(ctx: &Mutex<CHttpRetryContext>, http_header: &[u8]) -> EHTTP_HeaderParse {
+    if let Err(e) = x_lock(ctx).parse_header(http_header) {
         err_post_exception(&e);
         return eHTTP_HeaderError;
     }
@@ -109,12 +104,54 @@ unsafe fn sx_parse_header(http_header: *const c_char, user_data: *mut c_void, _s
     eHTTP_HeaderContinue
 }
 
+/// It must not be locked when the stream is used
+fn x_lock(ctx: &Mutex<CHttpRetryContext>) -> MutexGuard<'_, CHttpRetryContext> {
+    ctx.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The connection, and what was read from it but isn't used yet: `CIStreamBuffer`
+struct CReplyStream {
+    conn: CConn_IOStream,
+    buffer: Vec<u8>,
+    pos: usize,
+}
+
+impl CReplyStream {
+    fn new(conn: CConn_IOStream) -> Self {
+        CReplyStream { conn, buffer: Vec::new(), pos: 0 }
+    }
+
+    /// Fills `buf`; false at the end
+    fn read(&mut self, mut buf: &mut [u8]) -> bool {
+        while !buf.is_empty() {
+            if self.pos == self.buffer.len() {
+                self.pos = 0;
+                self.buffer.resize(16384, 0);
+                let n = self.conn.readsome(&mut self.buffer);
+                self.buffer.truncate(n);
+                if n == 0 {
+                    return false;
+                }
+            }
+            let n = buf.len().min(self.buffer.len() - self.pos);
+            buf[..n].copy_from_slice(&self.buffer[self.pos..self.pos + n]);
+            self.pos += n;
+            buf = &mut buf[n..];
+        }
+        true
+    }
+}
+
 /// Reads the bytes of one object, of whatever type
-fn x_read_object_data(stream: &mut CConn_IOStream) -> Result<Vec<u8>, CException> {
+fn x_read_object_data(stream: &mut CReplyStream) -> Result<Vec<u8>, CException> {
     let mut data = Vec::new();
     let mut depth = 0;
     loop {
         let tag = x_read_byte(stream, &mut data)?;
+        if data.len() == 1 && tag & 0x20 == 0 {
+            // a reply is always a constructed type; otherwise there may be no more to read
+            NCBI_THROW!(CSerialException, eFormatError, "unexpected tag");
+        }
         if tag & 0x1F == 0x1F {
             while x_read_byte(stream, &mut data)? & 0x80 != 0 {}
         }
@@ -141,12 +178,11 @@ fn x_read_object_data(stream: &mut CConn_IOStream) -> Result<Vec<u8>, CException
             let mut buf = [0; 16384];
             while length != 0 {
                 let part = length.min(buf.len());
-                let n = stream.read(&mut buf[..part]);
-                data.extend(&buf[..n]);
-                if n != part {
+                if !stream.read(&mut buf[..part]) {
                     NCBI_THROW!(CSerialException, eEOF, "end of file");
                 }
-                length -= n;
+                data.extend(&buf[..part]);
+                length -= part;
             }
         }
         if depth <= 0 {
@@ -155,9 +191,9 @@ fn x_read_object_data(stream: &mut CConn_IOStream) -> Result<Vec<u8>, CException
     }
 }
 
-fn x_read_byte(stream: &mut CConn_IOStream, data: &mut Vec<u8>) -> Result<u8, CException> {
+fn x_read_byte(stream: &mut CReplyStream, data: &mut Vec<u8>) -> Result<u8, CException> {
     let mut byte = [0];
-    if stream.read(&mut byte) != 1 {
+    if !stream.read(&mut byte) {
         NCBI_THROW!(CSerialException, eEOF, "end of file");
     }
     data.push(byte[0]);
@@ -168,7 +204,7 @@ impl<TRequest: CSerialObject, TReply: CSerialObject> CRPCClient<TRequest, TReply
     pub fn new(service: &'static str) -> Self {
         CRPCClient {
             m_Stream: None,
-            m_RetryCtx: Box::into_raw(Box::default()),
+            m_RetryCtx: Arc::default(),
             m_Service: service,
             m_RetryDelay: s_get_retry_delay(service),
             m_TryCount: 0,
@@ -182,24 +218,26 @@ impl<TRequest: CSerialObject, TReply: CSerialObject> CRPCClient<TRequest, TReply
         self.m_Service = service;
     }
 
-    fn retry_ctx(&mut self) -> &mut CHttpRetryContext {
-        // Safety: the callback only runs while the stream is used
-        unsafe { &mut *self.m_RetryCtx }
+    fn retry_ctx(&self) -> MutexGuard<'_, CHttpRetryContext> {
+        x_lock(&self.m_RetryCtx)
+    }
+
+    fn x_parse_header(&self) -> FHTTP_ParseHeader<'static> {
+        let ctx = self.m_RetryCtx.clone();
+        Box::new(move |http_header, _server_error| sx_parse_header(&ctx, http_header))
     }
 
     /// `SetTimeout()` for reading and writing
     pub fn set_timeout(&mut self, timeout: STimeout) -> EIO_Status {
         self.m_Timeout = Some(timeout);
-        match &self.m_Stream {
-            Some(stream) => unsafe {
-                crate::connect::ncbi_connection::conn_set_timeout(stream.get_conn(), crate::connect::ncbi_core::eIO_ReadWrite, &timeout)
-            },
-            None => crate::connect::ncbi_core::eIO_Success, // we've saved it, which is the best we can do...
+        match &mut self.m_Stream {
+            Some(stream) => stream.conn.get_conn().map_or(eIO_InvalidArg, |conn| conn_set_timeout(conn, eIO_ReadWrite, timeout)),
+            None => eIO_Success, // we've saved it, which is the best we can do...
         }
     }
 
     fn is_connected(&self) -> bool {
-        self.m_Stream.as_ref().is_some_and(|s| s.good())
+        self.m_Stream.as_ref().is_some_and(|s| s.conn.good())
     }
 
     pub fn connect(&mut self) -> Result<(), CException> {
@@ -222,9 +260,10 @@ impl<TRequest: CSerialObject, TReply: CSerialObject> CRPCClient<TRequest, TReply
         self.x_connect()
     }
 
-    fn x_fill_conn_net_info(&mut self, net_info: &CConnNetInfo) -> Result<(), CException> {
-        if let Some(args) = &self.retry_ctx().m_Args
-            && !unsafe { conn_net_info_append_arg(net_info.0, cstring(args).as_ptr(), null()) }
+    fn x_fill_conn_net_info(&self, net_info: &mut SConnNetInfo) -> Result<(), CException> {
+        let args = self.retry_ctx().m_Args.clone();
+        if let Some(args) = args
+            && !conn_net_info_append_arg(net_info, &args, None)
         {
             NCBI_THROW!(CRPCClientException, eArgs, "Error sending retry context arguments");
         }
@@ -232,36 +271,31 @@ impl<TRequest: CSerialObject, TReply: CSerialObject> CRPCClient<TRequest, TReply
     }
 
     fn x_connect(&mut self) -> Result<(), CException> {
-        let timeout = self.m_Timeout;
-        let timeout = timeout.as_ref().map_or(kDefaultTimeout, |t| t);
+        let timeout = self.m_Timeout.map_or(kDefaultTimeout, TTimeout::Finite);
         self.m_Stream = None;
-        // Safety: the stream is dropped before the retry context
-        unsafe {
-            if let Some(url) = self.retry_ctx().m_Url.clone() {
-                // x_ConnectURL
-                let net_info = CConnNetInfo(conn_net_info_create(null()));
-                if net_info.0.is_null() || !conn_net_info_parse_url(net_info.0, cstring(&url).as_ptr()) {
-                    NCBI_THROW!(CCoreException, eInvalidArg, STR!("Error parsing URL ", url));
-                }
-                self.x_fill_conn_net_info(&net_info)?;
-                let flags = fHTTP_AutoReconnect | fHTTP_NoAutoRetry;
-                self.m_Stream =
-                    Some(CConn_IOStream::new_http(None, net_info.0, kContentTypeHeader, Some(sx_parse_header), None, self.m_RetryCtx.cast(), flags, timeout)?);
-                return Ok(());
-            }
-            let service = cstring(self.m_Service.as_bytes());
-            let net_info = CConnNetInfo(conn_net_info_create(service.as_ptr()));
-            if net_info.0.is_null() {
-                NCBI_THROW!(CRPCClientException, eArgs, "Unable to build connection parameters");
-            }
-            self.x_fill_conn_net_info(&net_info)?;
-            // Install callback for parsing headers.
-            let x_extra = SSERVICE_Extra { data: self.m_RetryCtx.cast(), parse_header: Some(sx_parse_header), flags: fHTTP_NoAutoRetry, ..Default::default() };
-            if !conn_net_info_override_user_header(net_info.0, kContentTypeHeader.as_ptr()) {
-                NCBI_THROW!(CRPCClientException, eArgs, "Error sending user header");
-            }
-            self.m_Stream = Some(CConn_IOStream::new_service(&service, fSERV_Any | fSERV_DelayOpen, net_info.0, &x_extra, timeout)?);
+        let url = self.retry_ctx().m_Url.clone();
+        if let Some(url) = url {
+            // x_ConnectURL
+            let net_info = conn_net_info_create(b"").and_then(|mut net_info| conn_net_info_parse_url(&mut net_info, &url).then_some(net_info));
+            let Some(mut net_info) = net_info else {
+                NCBI_THROW!(CCoreException, eInvalidArg, STR!("Error parsing URL ", url));
+            };
+            self.x_fill_conn_net_info(&mut net_info)?;
+            let flags = fHTTP_AutoReconnect | fHTTP_NoAutoRetry;
+            let conn = CConn_IOStream::new_http(None, Some(&net_info), kContentTypeHeader, Some(self.x_parse_header()), None, flags, timeout)?;
+            self.m_Stream = Some(CReplyStream::new(conn));
+            return Ok(());
         }
+        let service = self.m_Service.as_bytes();
+        let Some(mut net_info) = conn_net_info_create(service) else {
+            NCBI_THROW!(CRPCClientException, eArgs, "Unable to build connection parameters");
+        };
+        self.x_fill_conn_net_info(&mut net_info)?;
+        // Install callback for parsing headers.
+        let x_extra = SSERVICE_Extra { parse_header: Some(self.x_parse_header()), flags: fHTTP_NoAutoRetry, ..Default::default() };
+        conn_net_info_override_user_header(&mut net_info, kContentTypeHeader);
+        let conn = CConn_IOStream::new_service(service, fSERV_Any | fSERV_DelayOpen, Some(&net_info), x_extra, timeout)?;
+        self.m_Stream = Some(CReplyStream::new(conn));
         Ok(())
     }
 
@@ -269,7 +303,8 @@ impl<TRequest: CSerialObject, TReply: CSerialObject> CRPCClient<TRequest, TReply
     fn x_try(&mut self, request: &[u8], request_name: &str) -> Result<Option<TReply>, CException> {
         self.connect()?; // No-op if already connected
         let ctx = self.retry_ctx().clone();
-        let stream = self.m_Stream.as_mut().expect("just connected");
+        let reply_stream = self.m_Stream.as_mut().expect("just connected");
+        let stream = &mut reply_stream.conn;
         let mut ok = true;
         match ctx.m_ContentOverride {
             Some(content) => {
@@ -288,14 +323,14 @@ impl<TRequest: CSerialObject, TReply: CSerialObject> CRPCClient<TRequest, TReply
             NCBI_THROW!(CRPCClientException, eFailed, STR!("Connection stream is in bad state ", request_name));
         }
         let mut reply = None;
-        // Safety: the callback has returned
-        if unsafe { (*self.m_RetryCtx).m_ContentOverride } == Some(EContentOverride::eFromResponse) {
+        let content_override = x_lock(&self.m_RetryCtx).m_ContentOverride;
+        if content_override == Some(EContentOverride::eFromResponse) {
             // store response content to send it with the next retry
             let content = stream.read_rest();
-            self.retry_ctx().m_Content = content;
+            x_lock(&self.m_RetryCtx).m_Content = content;
         } else {
             // read normal response
-            let data = x_read_object_data(stream)?;
+            let data = x_read_object_data(reply_stream)?;
             reply = Some(CObjectIStreamAsnBinary::new(&data, eFNP_Default).read::<TReply>()?);
         }
         // If reading reply succeeded and no retry was requested by the server, break.
@@ -339,7 +374,8 @@ impl<TRequest: CSerialObject, TReply: CSerialObject> CRPCClient<TRequest, TReply
                     NCBI_THROW!(CRPCClientException, eFailed, STR!("Failed to receive reply after ", self.m_TryCount.to_string(), tries, request_name));
                 }
             }
-            if let Some(reason) = self.retry_ctx().m_StopReason.clone() {
+            let stop_reason = self.retry_ctx().m_StopReason.clone();
+            if let Some(reason) = stop_reason {
                 diag_guard.release(ECollectAction::ePrint);
                 NCBI_THROW!(CRPCClientException, eFailed, STR!("Retrying request stopped by the server: ", reason, " ", request_name));
             }
@@ -367,7 +403,7 @@ impl<TRequest: CSerialObject, TReply: CSerialObject> CRPCClient<TRequest, TReply
         Ok(reply)
     }
 
-    fn x_get_retry_delay(&mut self, max_delay: f64) -> f64 {
+    fn x_get_retry_delay(&self, max_delay: f64) -> f64 {
         // If not set by the server, use local delay.
         let local = self.m_RetryDelay;
         match self.retry_ctx().m_Delay {
@@ -376,12 +412,5 @@ impl<TRequest: CSerialObject, TReply: CSerialObject> CRPCClient<TRequest, TReply
             Some(delay) if local != 0.0 && delay > max_delay => max_delay,
             Some(delay) => delay,
         }
-    }
-}
-
-impl<TRequest, TReply> Drop for CRPCClient<TRequest, TReply> {
-    fn drop(&mut self) {
-        self.m_Stream = None;
-        drop(unsafe { Box::from_raw(self.m_RetryCtx) });
     }
 }

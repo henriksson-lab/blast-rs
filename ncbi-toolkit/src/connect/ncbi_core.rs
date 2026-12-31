@@ -1,5 +1,6 @@
 //! Port of `include/connect/ncbi_core.h` (NCBI BLAST+ 2.17.0).
 
+use crate::corelib::string;
 use core::ffi::c_void;
 
 // ===== include/connect/ncbi_core.h =====
@@ -153,27 +154,21 @@ pub const eLOG_Error: ELOG_Level = 3;
 pub const eLOG_Critical: ELOG_Level = 4;
 pub const eLOG_Fatal: ELOG_Level = 5;
 
-pub type FREG_Get = unsafe fn(section: *const core::ffi::c_char, name: *const core::ffi::c_char, value: *mut core::ffi::c_char, value_size: usize) -> i32;
+/// Gets a value of the registry: 1 if found, 0 if it was cut, -1 if there is none
+pub type FREG_Get = fn(section: &[u8], name: &[u8], value: &mut string, value_size: usize) -> i32;
 
-/// `REG_Get()`, with the getter in place of the registry
-pub unsafe fn reg_get(
-    get: FREG_Get, section: *const core::ffi::c_char, name: *const core::ffi::c_char, value: *mut core::ffi::c_char, value_size: usize, def_value: *const core::ffi::c_char,
-) -> *const core::ffi::c_char {
-    if value.is_null() || value_size == 0 {
-        return core::ptr::null(); /* failed */
+/// `REG_Get()`, with the getter in place of the registry. The value has less than "value_size" characters; returns false if it was cut.
+pub fn reg_get(get: FREG_Get, section: &[u8], name: &[u8], value: &mut string, value_size: usize, def_value: &[u8]) -> bool {
+    if value_size == 0 {
+        return false; /* failed */
     }
-    *value = 0;
+    value.clear();
     let mut rv = get(section, name, value, value_size);
 
-    if (rv < 0 || *value == 0) && !def_value.is_null() && *def_value != 0 {
-        let mut len = libc::strlen(def_value);
-        if len >= value_size {
-            len = value_size - 1;
-            rv = 0;
-        } else {
-            rv = 1;
-        }
-        super::ncbi_ansi_ext::strncpy0(value, def_value, len);
+    if (rv < 0 || value.is_empty()) && !def_value.is_empty() {
+        let len = def_value.len().min(value_size - 1);
+        rv = (len == def_value.len()) as i32;
+        *value = def_value[..len].to_vec();
     }
-    if rv != 0 { value } else { core::ptr::null() }
+    rv != 0
 }

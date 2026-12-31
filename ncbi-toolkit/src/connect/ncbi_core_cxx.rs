@@ -10,30 +10,21 @@ use crate::corelib::ncbiapp::CNcbiApplicationAPI;
 use crate::corelib::ncbidiag::*;
 use crate::corelib::request_ctx::CRequestContext;
 use crate::corelib::string;
-use core::ffi::c_char;
 use std::sync::Once;
 use std::sync::atomic::Ordering::Relaxed;
 
-/// `s_REG_Get()`: 1 if found, 0 if it was cut, -1 if there is none
-pub unsafe fn s_reg_get(section: *const c_char, name: *const c_char, value: *mut c_char, value_size: usize) -> i32 {
-    let mut result = 0; /* assume failure, including truncation */
+/// `s_REG_Get()`
+pub fn s_reg_get(section: &[u8], name: &[u8], value: &mut string, value_size: usize) -> i32 {
     let item = match CNcbiApplicationAPI::instance() {
-        Some(app) => app.get_config().get(cs(section), cs(name)),
+        Some(app) => app.get_config().get(section, name),
         None => string::new(),
     };
-    if !item.is_empty() {
-        let mut len = item.len();
-        if len >= value_size {
-            len = value_size - 1;
-        } else {
-            result = 1; /* success */
-        }
-        core::ptr::copy_nonoverlapping(item.as_ptr(), value.cast(), len);
-        *value.add(len) = 0;
-    } else {
-        result = -1; /* success, unmodified */
+    if item.is_empty() {
+        return -1; /* success, unmodified */
     }
-    result
+    let len = item.len().min(value_size - 1);
+    *value = cut0(&item[..len]).to_vec();
+    (len == item.len()) as i32
 }
 
 /// `s_LOG_Handler()`
@@ -67,14 +58,28 @@ pub fn s_get_request_id(reqid: ENcbiRequestID) -> string {
 /// `CConnIniter::CConnIniter()`
 pub fn conn_initer() {
     static s_ConnectInit: Once = Once::new();
-    s_ConnectInit.call_once(|| unsafe {
-        let seed = libc::time(core::ptr::null_mut()) as u32 ^ g_ncbi_connect_srand_addend();
-        g_NCBI_ConnectRandomSeed.store(seed, Relaxed);
-        libc::srand(seed);
-    });
+    s_ConnectInit.call_once(|| x_srand(x_time() ^ g_ncbi_connect_srand_addend()));
 }
 
 /// `g_NCBI_ConnectSrandAddend()`
 pub fn g_ncbi_connect_srand_addend() -> u32 {
-    unsafe { libc::getpid() as u32 }
+    std::process::id()
+}
+
+/// `time(0)`
+pub(super) fn x_time() -> u32 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_secs() as u32)
+}
+
+/// Seeds the random numbers, `srand()`
+pub(super) fn x_srand(seed: u32) {
+    g_NCBI_ConnectRandomSeed.store(seed, Relaxed);
+    // Safety: takes a number
+    unsafe { libc::srand(seed) }
+}
+
+/// `rand()`
+pub(super) fn x_rand() -> usize {
+    // Safety: has no parameters
+    unsafe { libc::rand() as usize }
 }

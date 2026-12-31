@@ -250,13 +250,12 @@ impl CId2ReaderBase for CId2Reader {
         }
 
         conn_info.mark_as_good();
-        let handle = conn_info.m_Stream.as_ref().unwrap().get_conn();
         let tmout = self.m_Connector.set_timeout_to();
         // no wait on close
         let close_tmout = STimeout { sec: 0, usec: 1 };
-        unsafe {
-            conn_set_timeout(handle, eIO_ReadWrite, &tmout);
-            conn_set_timeout(handle, eIO_Close, &close_tmout);
+        if let Some(handle) = conn_info.m_Stream.as_mut().unwrap().get_conn() {
+            conn_set_timeout(handle, eIO_ReadWrite, tmout);
+            conn_set_timeout(handle, eIO_Close, close_tmout);
         }
         *s_lock(&self.x_slot(conn)) = conn_info;
         Ok(())

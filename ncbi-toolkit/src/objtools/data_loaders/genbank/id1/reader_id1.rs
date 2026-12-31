@@ -371,19 +371,18 @@ impl CReader for CId1Reader {
     }
 
     fn x_connect_at_slot(&self, conn: TConn) -> R<()> {
-        let conn_info = self.m_Connector.connect(0)?;
-        let stream = conn_info.m_Stream.as_ref().unwrap();
+        let mut conn_info = self.m_Connector.connect(0)?;
+        let stream = conn_info.m_Stream.as_mut().unwrap();
         if stream.bad() {
             NCBI_THROW!(CLoaderException, eConnectionFailed, STR!("cannot open connection: ", self.x_conn_description(stream)));
         }
 
-        let handle = stream.get_conn();
         let tmout = self.m_Connector.set_timeout_to();
         // no wait on close
         let close_tmout = STimeout { sec: 0, usec: 1 };
-        unsafe {
-            conn_set_timeout(handle, eIO_ReadWrite, &tmout);
-            conn_set_timeout(handle, eIO_Close, &close_tmout);
+        if let Some(handle) = stream.get_conn() {
+            conn_set_timeout(handle, eIO_ReadWrite, tmout);
+            conn_set_timeout(handle, eIO_Close, close_tmout);
         }
         *s_lock(&self.x_slot(conn)) = conn_info;
         Ok(())

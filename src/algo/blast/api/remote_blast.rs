@@ -13,7 +13,6 @@ use super::query_data::IQueryFactory;
 use super::search_strategy::CImportStrategy;
 use super::uniform_search::CSearchDatabase;
 use ncbi_toolkit::connect::ncbi_conn_stream::CConn_IOStream;
-use ncbi_toolkit::connect::ncbi_connutil::cstring;
 use ncbi_toolkit::connect::ncbi_server_info::fSERV_HttpPost;
 use ncbi_toolkit::connect::ncbi_service_connector::SSERVICE_Extra;
 use ncbi_toolkit::connect::ncbi_types::kDefaultTimeout;
@@ -48,7 +47,6 @@ use ncbi_toolkit::util::format_guess::{CFormatGuess, EFormat};
 use std::collections::BTreeSet;
 use std::ffi::CString;
 use std::io::{Read, Seek, Write};
-use std::ptr::null;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::time::Duration;
 use std::sync::Arc;
@@ -766,8 +764,7 @@ impl CRemoteBlast {
         let mut out = CObjectOStreamAsnBinary::new(eFNP_Default);
         out.write(&CBlast4_request { body, ..Default::default() })?;
 
-        // Safety: there are no pointers to data of ours
-        let mut ios = unsafe { CConn_IOStream::new_service(&cstring(&service_name), fSERV_HttpPost, null(), &SSERVICE_Extra::default(), kDefaultTimeout)? };
+        let mut ios = CConn_IOStream::new_service(&service_name, fSERV_HttpPost, None, SSERVICE_Extra::default(), kDefaultTimeout)?;
         ios.write(&out.into_bytes());
         ios.flush();
 

@@ -1,42 +1,34 @@
 //! connect/ncbi_connssl: Private types and hooks for SSL support in SOCK
 use super::ncbi_core::*;
-use super::ncbi_socket::SOCK;
+use super::ncbi_socket::SOCK_struct;
 use crate::corelib::string;
-use core::ffi::c_void;
+
+/// A secure session. It isn't in the socket while it is used, so that it can be given the socket: it reads with `s_pull()` and writes with
+/// `s_send()`.
+pub trait SSSLSession: Send {
+    fn open(&mut self, sock: &mut SOCK_struct, error: &mut i32) -> EIO_Status;
+    fn read(&mut self, sock: &mut SOCK_struct, buf: &mut [u8], done: &mut usize) -> EIO_Status;
+    fn write(&mut self, sock: &mut SOCK_struct, data: &[u8], done: &mut usize) -> EIO_Status;
+    fn close(&mut self, sock: &mut SOCK_struct) -> EIO_Status;
+    /// Text of the session's last error
+    fn error(&self) -> string;
+}
 
 /// Context that a secure session belongs to
 pub struct SNcbiSSLctx {
-    /// secure session handle if SSL, or NULL
-    pub sess: *mut c_void,
-    /// session SOCK back pointer
-    pub sock: SOCK,
+    /// secure session, if it was created and isn't in use
+    pub sess: Option<Box<dyn SSSLSession>>,
     /// for SNI (server name indication)
     pub host: Option<string>,
 }
 
-pub type FSSLPull = unsafe fn(sock: SOCK, buf: &mut [u8], done: &mut usize) -> EIO_Status;
-pub type FSSLPush = unsafe fn(sock: SOCK, data: &[u8], done: &mut usize) -> EIO_Status;
+/// Creates a session with the address (network byte order) and the name of a host
+pub type FSSLCreate = fn(ip: u32, host: Option<&[u8]>, error: &mut i32) -> Option<Box<dyn SSSLSession>>;
 
-pub type FSSLInit = unsafe fn(pull: FSSLPull, push: FSSLPush) -> EIO_Status;
-pub type FSSLCreate = unsafe fn(ctx: *mut SNcbiSSLctx, error: &mut i32) -> *mut c_void;
-pub type FSSLOpen = unsafe fn(session: *mut c_void, error: &mut i32) -> EIO_Status;
-pub type FSSLRead = unsafe fn(session: *mut c_void, buf: &mut [u8], done: &mut usize, error: &mut i32) -> EIO_Status;
-pub type FSSLWrite = unsafe fn(session: *mut c_void, data: &[u8], done: &mut usize, error: &mut i32) -> EIO_Status;
-pub type FSSLClose = unsafe fn(session: *mut c_void, how: i32, error: &mut i32) -> EIO_Status;
-pub type FSSLDelete = unsafe fn(session: *mut c_void);
-/// Text of the session's last error
-pub type FSSLError = unsafe fn(session: *mut c_void, error: i32) -> string;
-
-/// Table of operations: all mandatory
+/// What makes sessions
 pub struct SOCKSSL_struct {
     pub Name: &'static str,
-    pub Init: FSSLInit,
+    pub Init: fn() -> EIO_Status,
     pub Create: FSSLCreate,
-    pub Open: FSSLOpen,
-    pub Read: FSSLRead,
-    pub Write: FSSLWrite,
-    pub Close: FSSLClose,
-    pub Delete: FSSLDelete,
-    pub Error: FSSLError,
 }
 pub type SOCKSSL = &'static SOCKSSL_struct;

@@ -10,27 +10,59 @@ pub struct STimeout {
     pub usec: u32,
 }
 
-/// Default timeout
-pub const kDefaultTimeout: *const STimeout = usize::MAX as *const STimeout;
-/// Infinite timeout
-pub const kInfiniteTimeout: *const STimeout = core::ptr::null();
+impl STimeout {
+    /// `[seconds.microseconds]`, for messages
+    pub(super) fn text(&self) -> String {
+        format!("[{}.{:06}]", (self.usec / 1000000).wrapping_add(self.sec), self.usec % 1000000)
+    }
+
+    pub fn is_zero(&self) -> bool {
+        self.sec | self.usec == 0
+    }
+}
+
+/// A timeout as it is given to a connection: in the original a pointer, with two special values. Where the default makes no sense it is an
+/// `Option<STimeout>`, and none is infinite.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum TTimeout {
+    /// `kDefaultTimeout`
+    #[default]
+    Default,
+    /// `kInfiniteTimeout`
+    Infinite,
+    Finite(STimeout),
+}
+pub const kDefaultTimeout: TTimeout = TTimeout::Default;
+pub const kInfiniteTimeout: TTimeout = TTimeout::Infinite;
+
+impl TTimeout {
+    pub fn or(self, default: Option<STimeout>) -> Option<STimeout> {
+        match self {
+            TTimeout::Default => default,
+            TTimeout::Infinite => None,
+            TTimeout::Finite(timeout) => Some(timeout),
+        }
+    }
+}
+
+impl From<Option<STimeout>> for TTimeout {
+    fn from(timeout: Option<STimeout>) -> Self {
+        timeout.map_or(TTimeout::Infinite, TTimeout::Finite)
+    }
+}
+
+impl From<STimeout> for TTimeout {
+    fn from(timeout: STimeout) -> Self {
+        TTimeout::Finite(timeout)
+    }
+}
+
+/// Whether there is a timeout, which is 0
+pub(super) fn is_zero(timeout: Option<STimeout>) -> bool {
+    timeout.is_some_and(|t| t.is_zero())
+}
 
 pub type TNCBI_Size = u32;
 pub type TNCBI_Time = u32;
 pub const NCBI_TIME_INFINITE: TNCBI_Time = TNCBI_Time::MAX;
 pub type TNCBI_BigCount = u64;
-
-/// Convert STimeout to the number of milliseconds.
-pub unsafe fn ncbi_timeout_to_ms(timeout: *const STimeout) -> u64 {
-    if !timeout.is_null() { (*timeout).sec.wrapping_mul(1000).wrapping_add(((*timeout).usec + 500) / 1000) as u64 } else { u64::MAX }
-}
-
-/// Convert the number of milliseconds to STimeout.
-pub unsafe fn ncbi_ms_to_timeout(timeout: *mut STimeout, ms: u64) -> *mut STimeout {
-    if ms == u64::MAX {
-        return core::ptr::null_mut();
-    }
-    (*timeout).sec = (ms / 1000) as u32;
-    (*timeout).usec = ((ms % 1000) * 1000) as u32;
-    timeout
-}
