@@ -423,7 +423,7 @@ impl CDeltaBlastApp {
     }
 
     fn compute_pssm_for_next_psi_blast_iteration(&mut self, bioseq: Arc<CBioseq>, sset: Arc<CSeq_align_set>, opts_handle: &CPSIBlastOptionsHandle, scope: &CScope, ancillary_data: Option<Arc<CBlastAncillaryData>>) -> Result<CPssmWithParameters, CException> {
-        let diags = CPSIDiagnosticsRequest::new(unsafe { psi_diagnostics_request_new_ex(self.x_args().save_ascii_pssm() as u8) });
+        let diags = unsafe { CPSIDiagnosticsRequest::new(psi_diagnostics_request_new_ex(self.x_args().save_ascii_pssm() as u8)) };
         self.m_AncillaryData = ancillary_data;
         psi_blast_compute_pssm_from_alignment(bioseq, sset, scope, opts_handle, deref(self.m_AncillaryData.as_ref())?, unsafe { diags.get().as_ref() })
     }

@@ -1,13 +1,9 @@
 //! Port of `include/algo/blast/core/blast_seg.h` and `src/algo/blast/core/blast_seg.c` (NCBI BLAST+ 2.17.0).
 
-use core::ffi::{c_char, c_void};
-use core::ptr::null_mut;
-use libc::{calloc, qsort};
-use crate::algo::blast::core::blast_def::{BlastSeqLoc, SSeqRange, sfree};
-use crate::algo::blast::core::blast_filter::blast_seq_loc_free;
+use crate::algo::blast::core::blast_filter::CBlastSeqLoc;
 use crate::algo::blast::core::blast_util::FENCE_SENTRY;
-use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT4_MIN, MIN, NCBIMATH_LN2, TRUE};
-use ncbi_toolkit::c_compat::{log, post_dec, post_inc, pre_inc};
+use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT4_MIN, MIN, NCBIMATH_LN2};
+use ncbi_toolkit::c_compat::log;
 
 // ===== include/algo/blast/core/blast_seg.h =====
 
@@ -1297,221 +1293,91 @@ pub static log_win10: [f64; 11] = [
    -0.22314355, -0.105360515, 0.0
 ];
 
-pub const kProtAlphabet: i32 = 2;
+/// size of the alphabet of seg.
+const kAlphaSize: usize = 20;
 
 /// Information about the alphabet used by seg.
 ///  For proteins this version of seg uses ncbistdaa,
 ///  This keeps track of those.
-#[repr(C)]
-#[derive(Clone, Copy)]
 pub struct Alpha {
-    /// which alphabet, kProtAlphabet for proteins.
-    pub alphabet: i32,
-    /// size of above alphabet.
+    /// size of the alphabet.
     pub alphasize: i32,
     /// nat. log of size of above alphabet.
     pub lnalphasize: f64,
     /// value in ncbistdaa.
-    pub alphaindex: *mut i32,
-    /// array of bools to indicate that letter is (not) valid??
-    pub alphaflag: *mut u8,
+    pub alphaindex: [u8; 256],
+    /// array of bools to indicate that letter is not valid
+    pub alphaflag: [bool; 256],
 }
 
-/// General sequence information
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct SSequence {
-    /// SSequence window that encompasses the current one
-    pub parent: *mut SSequence,
-    /// sequence in ncbistdaa.
-    pub seq: *mut c_char,
+/// "state vector as described on pg. 151 of Wootton and Federhen
+/// (Comput. Chem. 17, 149 (1993)).  Tracks number of each residue,
+/// like composition, but without gaps in array. Ends with a zero.
+pub type TState = [i32; kAlphaSize + 1];
+
+/// A sequence, or a window of it
+pub struct SSequence<'a> {
+    /// what the window can move in
+    pub parent: &'a [u8],
     /// alphabet information
-    pub palpha: *mut Alpha,
+    pub palpha: &'a Alpha,
     /// starting offset to seg.
-    pub start: i32,
+    pub start: usize,
     /// Length of sequence to be segged.
-    pub length: i32,
+    pub length: usize,
     /// tracks number of non-allowed residues (e.g., X)
     pub bogus: i32,
-    /// FIXME: always FALSE, never set to TRUE?
-    pub punctuation: Boolean,
     /// totals number of each type of residue
-    pub composition: *mut i32,
-    /// "state vector as described on pg. 151 of Wootton and Federhen
-    /// (Comput. Chem. 17, 149 (1993)).  Tracks number of each residue,
-    /// like composition, but without gaps in array.
-    pub state: *mut i32,
+    pub composition: [i32; kAlphaSize],
+    pub state: TState,
     /// entropy of what this array refers to.
     pub entropy: f64,
 }
 
-/// List of sequence segments (hits)
-#[repr(C)]
+/// A sequence segment (hit). In a list the last one is the head of the original's list.
 #[derive(Clone, Copy)]
 pub struct SSeg {
     /// beginning of segment (hit).
     pub begin: i32,
     /// end of segment (hit).
     pub end: i32,
-    /// next object in linked list
-    pub next: *mut SSeg,
 }
 
-/// Initializes SSequence structure
-pub unsafe extern "C-unwind" fn s_s_sequence_new() -> *mut SSequence {
-    let seq: *mut SSequence;
-
-    seq = calloc(1, size_of::<SSequence>()).cast();
-    if seq.is_null() {
-        /* raise error flag and etc. */
-        return seq;
+impl<'a> SSequence<'a> {
+    /// The whole sequence, without its composition
+    pub fn new(sequence: &'a [u8], palpha: &'a Alpha) -> Self {
+        SSequence { parent: sequence, palpha, start: 0, length: sequence.len(), bogus: 0, composition: [0; kAlphaSize], state: [0; kAlphaSize + 1], entropy: 0.0 }
     }
 
-    (*seq).parent = null_mut();
-    (*seq).seq = null_mut();
-    (*seq).palpha = null_mut();
-    (*seq).length = 0;
-    (*seq).start = (*seq).length;
-    (*seq).punctuation = FALSE;
-    (*seq).bogus = (*seq).punctuation as i32;
-    (*seq).state = null_mut();
-    (*seq).composition = (*seq).state;
-    (*seq).entropy = 0.0;
-
-    seq
-}
-
-/// Frees the Alpha structure and underlying structures.
-/// @param palpha the object to be freed [in]
-pub unsafe extern "C-unwind" fn s_alpha_free(mut palpha: *mut Alpha) {
-    if palpha.is_null() {
-        return;
+    /// sequence in ncbistdaa.
+    pub fn seq(&self) -> &'a [u8] {
+        &self.parent[self.start..][..self.length]
     }
-
-    sfree!((*palpha).alphaindex);
-    sfree!((*palpha).alphaflag);
-    sfree!(palpha);
-}
-
-/// Frees the SSequence structure and the underlying structure
-/// @param seq the object to be freed [in]
-pub unsafe extern "C-unwind" fn s_s_sequence_free(mut seq: *mut SSequence) {
-    if seq.is_null() {
-        return;
-    }
-
-    sfree!((*seq).seq);
-    s_alpha_free((*seq).palpha);
-    sfree!((*seq).composition);
-    sfree!((*seq).state);
-    sfree!(seq);
-}
-
-/// Frees the SSeg structure
-/// @param seg the object to be freed [in]
-pub unsafe extern "C-unwind" fn s_seg_free(mut seg: *mut SSeg) {
-    let mut nextseg: *mut SSeg;
-
-    while !seg.is_null() {
-        nextseg = (*seg).next;
-        sfree!(seg);
-        seg = nextseg;
-    }
-}
-
-/// Checks if sequence contains a dash.
-/// @param win SSequence structure for a piece of a sequence [in]
-/// @return TRUE if dash is found in the sequence, otherwise FALSE [in]
-pub unsafe extern "C-unwind" fn s_has_dash(win: *mut SSequence) -> Boolean {
-    let mut seq: *mut c_char;
-    let seqmax: *mut c_char;
-
-    seq = (*win).seq;
-    seqmax = seq.offset((*win).length as isize);
-
-    while seq < seqmax {
-        if *post_inc!(seq) == b'-' as c_char {
-            return TRUE;
-        }
-    }
-    FALSE
-}
-
-/// State comparison function
-pub unsafe extern "C" fn s_state_cmp(s1: *const c_void, s2: *const c_void) -> i32 {
-    let np1: *mut i32;
-    let np2: *mut i32;
-
-    np1 = s1.cast_mut().cast();
-    np2 = s2.cast_mut().cast();
-
-    *np2 - *np1
 }
 
 /// Calculates sequence composition array values.
 /// @param win the object to be analyzed [in]
-pub unsafe extern "C-unwind" fn s_comp_on(win: *mut SSequence) {
-    let comp: *mut i32;
-    let mut letter: i32;
-    let mut seq: *mut c_char;
-    let seqmax: *mut c_char;
-    let alphaindex: *mut i32;
-    let alphaflag: *mut u8;
-    let alphasize: i32;
-
-    alphasize = (*(*win).palpha).alphasize;
-    alphaindex = (*(*win).palpha).alphaindex;
-    alphaflag = (*(*win).palpha).alphaflag;
-
-    comp = calloc(alphasize as usize, size_of::<i32>()).cast();
-    (*win).composition = comp;
-    seq = (*win).seq;
-    seqmax = seq.offset((*win).length as isize);
-
-    while seq < seqmax {
-        letter = *post_inc!(seq) as i32;
-        if *alphaflag.offset(letter as isize) == 0 {
-            *comp.offset(*alphaindex.offset(letter as isize) as isize) += 1;
+pub fn s_comp_on(win: &mut SSequence) {
+    for &letter in win.seq() {
+        if !win.palpha.alphaflag[letter as usize] {
+            win.composition[win.palpha.alphaindex[letter as usize] as usize] += 1;
         } else {
-            (*win).bogus += 1;
+            win.bogus += 1;
         }
     }
 }
 
 /// Calculates state array values
 /// @param win the object to be analyzed [in]
-pub unsafe extern "C-unwind" fn s_state_on(win: *mut SSequence) {
-    let mut letter: i32;
-    let mut nel: i32;
-    let mut c: i32;
-    let alphasize: i32;
+pub fn s_state_on(win: &mut SSequence) {
+    s_comp_on(win);
 
-    alphasize = (*(*win).palpha).alphasize;
-
-    if (*win).composition.is_null() {
-        s_comp_on(win);
+    let mut nel = 0;
+    for &c in win.composition.iter().filter(|c| **c != 0) {
+        win.state[nel] = c;
+        nel += 1;
     }
-
-    (*win).state = calloc((alphasize + 1) as usize, size_of::<i32>()).cast();
-
-    nel = 0;
-    letter = nel;
-    while letter < alphasize {
-        c = *(*win).composition.offset(letter as isize);
-        if c == 0 {
-            letter += 1;
-            continue;
-        }
-        *(*win).state.offset(post_inc!(nel) as isize) = c;
-        letter += 1;
-    }
-    letter = nel;
-    while letter < alphasize + 1 {
-        *(*win).state.offset(letter as isize) = 0;
-        letter += 1;
-    }
-
-    qsort((*win).state.cast(), nel as usize, size_of::<i32>(), Some(s_state_cmp));
+    win.state[..nel].sort_unstable_by(|s1, s2| s2.cmp(s1));
 }
 
 /// Initializes an SSequence structure for part of sequence contained in a
@@ -1519,75 +1385,42 @@ pub unsafe extern "C-unwind" fn s_state_on(win: *mut SSequence) {
 /// @param parent Parent (whole) sequence [in]
 /// @param start Window start in parent [in]
 /// @param length Window length in parent [in]
-/// @return Pointer to the resulting SSequence structure.
-pub unsafe extern "C-unwind" fn s_open_win(parent: *mut SSequence, start: i32, length: i32) -> *mut SSequence {
-    let win: *mut SSequence;
-
-    if start < 0 || length < 0 || start + length > (*parent).length {
-        return null_mut();
+/// @return the resulting SSequence structure.
+pub fn s_open_win<'a>(parent: &SSequence<'a>, start: i32, length: i32) -> Option<SSequence<'a>> {
+    if start < 0 || length < 0 || (start + length) as usize > parent.length {
+        return None;
     }
 
-    win = calloc(1, size_of::<SSequence>()).cast();
-
-    /*---                                          ---[set links, up and down]---*/
-    (*win).parent = parent;
-    (*win).palpha = (*parent).palpha;
-
-    /*---                          ---[install the local copy of the sequence]---*/
-    (*win).start = start;
-    (*win).length = length;
-    (*win).seq = (*parent).seq.offset(start as isize);
-
-    (*win).bogus = 0;
-    (*win).punctuation = FALSE;
-
-    (*win).entropy = -2.0;
-    (*win).state = null_mut();
-    (*win).composition = null_mut();
-
-    s_state_on(win);
-
-    win
+    let mut win = SSequence { start: start as usize, length: length as usize, entropy: -2.0, ..SSequence::new(parent.seq(), parent.palpha) };
+    s_state_on(&mut win);
+    Some(win)
 }
 
 /// Calculates entropy of an integer array
 /// @param sv array to be analyzed [in]
 /// @return the entropy
 #[inline(always)]
-pub unsafe extern "C-unwind" fn s_entropy(sv: *mut i32) -> f64 {
-    let mut ent: f64;
-    let mut i: i32;
-    let mut total: i32;
-
-    total = 0;
-    i = 0;
-    while *sv.offset(i as isize) != 0 {
-        total += *sv.offset(i as isize);
-        i += 1;
+pub fn s_entropy(sv: &TState) -> f64 {
+    let mut total = 0;
+    for &s in sv.iter().take_while(|s| **s != 0) {
+        total += s;
     }
     if total == 0 {
         return 0.0;
     }
 
-    ent = 0.0;
+    let mut ent = 0.0;
     if total == 10 {
         /* Use precomputed table. */
-        i = 0;
-        while *sv.offset(i as isize) != 0 {
-            ent += *sv.offset(i as isize) as f64 * log_win10[*sv.offset(i as isize) as usize] / NCBIMATH_LN2;
-            i += 1;
+        for &s in sv.iter().take_while(|s| **s != 0) {
+            ent += s as f64 * log_win10[s as usize] / NCBIMATH_LN2;
         }
     } else {
-        i = 0;
-        while *sv.offset(i as isize) != 0 {
-            ent += *sv.offset(i as isize) as f64 * log(*sv.offset(i as isize) as f64 / total as f64)
-                / NCBIMATH_LN2;
-            i += 1;
+        for &s in sv.iter().take_while(|s| **s != 0) {
+            ent += s as f64 * log(s as f64 / total as f64) / NCBIMATH_LN2;
         }
     }
-    ent = (ent / total as f64).abs();
-
-    ent
+    (ent / total as f64).abs()
 }
 
 /// Decrements the value in the Int4 array for every element that matches class.
@@ -1595,15 +1428,13 @@ pub unsafe extern "C-unwind" fn s_entropy(sv: *mut i32) -> f64 {
 /// less than class.
 /// @param sv the array to be examined and decremented [in|out]
 /// @param class criteria for decrementing an element [in]
-pub unsafe extern "C-unwind" fn s_decrement_sv(mut sv: *mut i32, class: i32) {
-    let mut svi: i32;
-
-    while {
-        svi = *post_inc!(sv);
-        svi != 0
-    } {
-        if svi == class && *sv < class {
-            *sv.sub(1) = svi - 1;
+pub fn s_decrement_sv(sv: &mut TState, class: i32) {
+    for i in 0..kAlphaSize {
+        if sv[i] == 0 {
+            break;
+        }
+        if sv[i] == class && sv[i + 1] < class {
+            sv[i] -= 1;
             break;
         }
     }
@@ -1612,12 +1443,9 @@ pub unsafe extern "C-unwind" fn s_decrement_sv(mut sv: *mut i32, class: i32) {
 /// Increments the value in the Int4 array for every element that matches class.
 /// @param sv the array to be examined and incremented [in|out]
 /// @param class criteria for incrementing an element [in]
-pub unsafe extern "C-unwind" fn s_increment_sv(mut sv: *mut i32, class: i32) {
-    loop {
-        if *post_inc!(sv) == class {
-            *sv.sub(1) += 1;
-            break;
-        }
+pub fn s_increment_sv(sv: &mut TState, class: i32) {
+    if let Some(svi) = sv.iter_mut().find(|svi| **svi == class) {
+        *svi += 1;
     }
 }
 
@@ -1626,76 +1454,43 @@ pub unsafe extern "C-unwind" fn s_increment_sv(mut sv: *mut i32, class: i32) {
 /// @param win object to be operated on [in]
 /// @return FALSE if nothing done, TRUE otherwise
 #[inline(always)]
-pub unsafe extern "C-unwind" fn s_shift_win1(win: *mut SSequence) -> Boolean {
-    let mut j: u32;
-    let length: u32;
-    let comp: *mut i32;
-    let alphaindex: *mut i32;
-    let alphaflag: *mut u8;
-
-    length = (*win).length as u32;
-    comp = (*win).composition;
-    alphaindex = (*(*win).palpha).alphaindex;
-    alphaflag = (*(*win).palpha).alphaflag;
-
-    if *(*win).seq.add(length as usize) as u8 as i32 == FENCE_SENTRY {
-        return FALSE;
+pub fn s_shift_win1(win: &mut SSequence) -> bool {
+    // The original looks for the sentry first, also behind the end of the parent, but the result is the same
+    let (Some(&out), Some(&into)) = (win.parent.get(win.start), win.parent.get(win.start + win.length)) else {
+        return false;
+    };
+    if into as i32 == FENCE_SENTRY {
+        return false;
     }
-    if pre_inc!((*win).start) as u32 + length > (*(*win).parent).length as u32 {
-        (*win).start -= 1;
-        return FALSE;
-    }
+    win.start += 1;
 
-    j = *(*win).seq.add(0) as u8 as u32; /* prevent sign-extension */
-
-    if *alphaflag.add(j as usize) == 0 {
-        s_decrement_sv((*win).state, post_dec!(*comp.offset(*alphaindex.add(j as usize) as isize)));
+    if !win.palpha.alphaflag[out as usize] {
+        let count = &mut win.composition[win.palpha.alphaindex[out as usize] as usize];
+        s_decrement_sv(&mut win.state, *count);
+        *count -= 1;
     } else {
-        (*win).bogus -= 1;
+        win.bogus -= 1;
     }
 
-    j = *(*win).seq.add(length as usize) as u8 as u32; /* prevent sign-extension */
-    (*win).seq = (*win).seq.add(1);
-
-    if *alphaflag.add(j as usize) == 0 {
-        s_increment_sv((*win).state, post_inc!(*comp.offset(*alphaindex.add(j as usize) as isize)));
+    if !win.palpha.alphaflag[into as usize] {
+        let count = &mut win.composition[win.palpha.alphaindex[into as usize] as usize];
+        s_increment_sv(&mut win.state, *count);
+        *count += 1;
     } else {
-        (*win).bogus += 1;
+        win.bogus += 1;
     }
 
-    if (*win).entropy > -2.0 {
-        (*win).entropy = s_entropy((*win).state);
+    if win.entropy > -2.0 {
+        win.entropy = s_entropy(&win.state);
     }
 
-    TRUE
-}
-
-/// Frees the SSequence structure corresponding to a sequence window
-/// Does not free palpha like s_SSequenceFree (two functions needed?).
-/// @param win object to be freed
-pub unsafe extern "C-unwind" fn s_close_win(mut win: *mut SSequence) {
-    if win.is_null() {
-        return;
-    }
-
-    if !(*win).state.is_null() {
-        sfree!((*win).state);
-    }
-    if !(*win).composition.is_null() {
-        sfree!((*win).composition);
-    }
-
-    sfree!(win);
+    true
 }
 
 /// Calculates entropy of a sequence window
 /// @param win object to be analyzed [in]
-pub unsafe extern "C-unwind" fn s_entropy_on(win: *mut SSequence) {
-    if (*win).state.is_null() {
-        s_state_on(win);
-    }
-
-    (*win).entropy = s_entropy((*win).state);
+pub fn s_entropy_on(win: &mut SSequence) {
+    win.entropy = s_entropy(&win.state);
 }
 
 /// Calculates entropy for a given sequence and window
@@ -1704,57 +1499,27 @@ pub unsafe extern "C-unwind" fn s_entropy_on(win: *mut SSequence) {
 /// @param window amount of sequence to examine at once [in]
 /// @param maxbogus limit on non-allowed (e.g., X) characters [in]
 /// @return calculated entropy
-pub unsafe extern "C-unwind" fn s_seq_entropy(seq: *mut SSequence, window: i32, maxbogus: i32) -> *mut f64 {
-    let win: *mut SSequence;
-    let h: *mut f64;
-    let mut i: i32;
-    let first: i32;
-    let last: i32;
-    let downset: i32;
-    let upset: i32;
+pub fn s_seq_entropy(seq: &SSequence, window: i32, maxbogus: i32) -> Option<Vec<f64>> {
+    let downset = (window + 1) / 2 - 1;
+    let upset = window - downset;
 
-    downset = (window + 1) / 2 - 1;
-    upset = window - downset;
-
-    if window > (*seq).length {
-        return null_mut();
+    if window as usize > seq.length {
+        return None;
     }
 
-    h = calloc((*seq).length as usize, size_of::<f64>()).cast();
+    let mut win = s_open_win(seq, 0, window)?;
+    let mut h = vec![-1.0; seq.length];
+    s_entropy_on(&mut win);
 
-    i = 0;
-    while i < (*seq).length {
-        *h.offset(i as isize) = -1.0;
-        i += 1;
-    }
-
-    win = s_open_win(seq, 0, window);
-    s_entropy_on(win);
-
-    first = downset;
-    last = (*seq).length - upset;
-
-    i = first;
-    while i <= last {
-        if (*seq).punctuation != 0 && s_has_dash(win) != 0 {
-            *h.offset(i as isize) = -1.0;
-            s_shift_win1(win);
-            i += 1;
-            continue;
+    let first = downset as usize;
+    let last = seq.length - upset as usize;
+    for i in first..=last {
+        if win.bogus <= maxbogus {
+            h[i] = win.entropy;
         }
-        if (*win).bogus > maxbogus {
-            *h.offset(i as isize) = -1.0;
-            s_shift_win1(win);
-            i += 1;
-            continue;
-        }
-        *h.offset(i as isize) = (*win).entropy;
-        s_shift_win1(win);
-        i += 1;
+        s_shift_win1(&mut win);
     }
-
-    s_close_win(win);
-    h
+    Some(h)
 }
 
 /// Finds the first element above hicut, looks from i to limit.
@@ -1763,15 +1528,10 @@ pub unsafe extern "C-unwind" fn s_seq_entropy(seq: *mut SSequence, window: i32, 
 /// @param hicut value to check for [in]
 /// @param H the array to check.
 /// @return index of last element with value below hicut
-pub unsafe extern "C-unwind" fn s_find_low(i: i32, limit: i32, hicut: f64, h: *mut f64) -> i32 {
-    let mut j: i32;
-
-    j = i;
+pub fn s_find_low(i: i32, limit: i32, hicut: f64, h: &[f64]) -> i32 {
+    let mut j = i;
     while j >= limit {
-        if *h.offset(j as isize) == -1.0 {
-            break;
-        }
-        if *h.offset(j as isize) > hicut {
+        if h[j as usize] == -1.0 || h[j as usize] > hicut {
             break;
         }
         j -= 1;
@@ -1786,15 +1546,10 @@ pub unsafe extern "C-unwind" fn s_find_low(i: i32, limit: i32, hicut: f64, h: *m
 /// @param hicut value to check for [in]
 /// @param H the array to check.
 /// @return index of last element with value below hicut
-pub unsafe extern "C-unwind" fn s_find_high(i: i32, limit: i32, hicut: f64, h: *mut f64) -> i32 {
-    let mut j: i32;
-
-    j = i;
+pub fn s_find_high(i: i32, limit: i32, hicut: f64, h: &[f64]) -> i32 {
+    let mut j = i;
     while j <= limit {
-        if *h.offset(j as isize) == -1.0 {
-            break;
-        }
-        if *h.offset(j as isize) > hicut {
+        if h[j as usize] == -1.0 || h[j as usize] > hicut {
             break;
         }
         j += 1;
@@ -1819,18 +1574,11 @@ pub extern "C-unwind" fn s_lnfact(n: i32) -> f64 {
 /// @param sv state vector [in]
 /// @param window_length length of window being examined
 /// @return K2
-pub unsafe extern "C-unwind" fn s_ln_perm(sv: *const i32, window_length: i32) -> f64 {
-    let mut ans: f64;
-    let mut i: i32;
-
-    ans = s_lnfact(window_length);
-
-    i = 0;
-    while *sv.offset(i as isize) != 0 {
-        ans -= s_lnfact(*sv.offset(i as isize));
-        i += 1;
+pub fn s_ln_perm(sv: &TState, window_length: i32) -> f64 {
+    let mut ans = s_lnfact(window_length);
+    for &svi in sv.iter().take_while(|svi| **svi != 0) {
+        ans -= s_lnfact(svi);
     }
-
     ans
 }
 
@@ -1840,51 +1588,30 @@ pub unsafe extern "C-unwind" fn s_ln_perm(sv: *const i32, window_length: i32) ->
 /// @param sv state vector [in]
 /// @param alphasize total letters in alphabet [in]
 /// @return number of compositions as described above
-pub unsafe extern "C-unwind" fn s_ln_ass(mut sv: *const i32, alphasize: i32) -> f64 {
-    let mut ans: f64;
-    let mut svi: i32;
-    let mut svim1: i32;
-    let mut class: i32;
-    let mut total: i32;
-    let mut i: i32;
-
-    ans = lnfact[alphasize as usize];
-    if *sv.add(0) == 0 {
+pub fn s_ln_ass(sv: &TState, alphasize: i32) -> f64 {
+    let mut ans = lnfact[alphasize as usize];
+    if sv[0] == 0 {
         return ans;
     }
 
-    total = alphasize;
-    class = 1;
-    svi = *sv;
-    svim1 = *sv.add(0);
-    i = 0;
-    loop {
-        if pre_inc!(i) == alphasize {
-            ans -= s_lnfact(class);
-            break;
-        } else {
-            svi = *pre_inc!(sv);
-            if svi == svim1 {
-                class += 1;
-                svim1 = svi;
-                continue;
-            } else {
-                total -= class;
-                ans -= s_lnfact(class);
-                if svi == 0 {
-                    ans -= s_lnfact(total);
-                    break;
-                } else {
-                    class = 1;
-                    svim1 = svi;
-                    continue;
-                }
-            }
+    let mut total = alphasize;
+    let mut class = 1;
+    let mut svim1 = sv[0];
+    for &svi in &sv[1..alphasize as usize] {
+        if svi == svim1 {
+            class += 1;
+            continue;
         }
+        total -= class;
+        ans -= s_lnfact(class);
+        if svi == 0 {
+            return ans - s_lnfact(total);
+        }
+        class = 1;
         svim1 = svi;
     }
 
-    ans
+    ans - s_lnfact(class)
 }
 
 /// This function calculates the natural log of the value P sub 0 from
@@ -1893,22 +1620,15 @@ pub unsafe extern "C-unwind" fn s_ln_ass(mut sv: *const i32, alphasize: i32) -> 
 /// @param total window length of area examined [in]
 /// @param palpha structure for alphabet information [in]
 /// @return log of P sub 0 as mentioned above
-pub unsafe extern "C-unwind" fn s_get_prob(sv: *const i32, total: i32, palpha: *const Alpha) -> f64 {
-    let ans: f64;
-    let ans1: f64;
-    let mut ans2: f64 = 0.0;
-    let totseq: f64;
+pub fn s_get_prob(sv: &TState, total: i32, palpha: &Alpha) -> f64 {
+    let totseq = total as f64 * palpha.lnalphasize;
 
-    totseq = total as f64 * (*palpha).lnalphasize;
-
-    ans1 = s_ln_ass(sv, (*palpha).alphasize);
-    if ans1 > -100000.0 && *sv.add(0) != INT4_MIN {
+    let ans1 = s_ln_ass(sv, palpha.alphasize);
+    let mut ans2 = 0.0;
+    if ans1 > -100000.0 && sv[0] != INT4_MIN {
         ans2 = s_ln_perm(sv, total);
-    } else {
     }
-    ans = ans1 + ans2 - totseq;
-
-    ans
+    ans1 + ans2 - totseq
 }
 
 /// Trims view of sequence so as to minimize the probability returned by s_GetProb
@@ -1916,55 +1636,34 @@ pub unsafe extern "C-unwind" fn s_get_prob(sv: *const i32, total: i32, palpha: *
 /// @param leftend left-most end of sequence [in|out]
 /// @param rightend right-most end of sequence [in|out]
 /// @param sparamsp the SEG parameters [in]
-pub unsafe extern "C-unwind" fn s_trim(
-    seq: *mut SSequence,
-    leftend: *mut i32,
-    rightend: *mut i32,
-    sparamsp: *const SegParameters,
-) -> i16 {
-    let mut prob: f64;
-    let mut minprob: f64;
-    let mut len: i32;
-    let mut lend: i32;
-    let mut rend: i32;
-    let mut minlen: i32;
-    let maxtrim: i32;
-    let status: i16 = 0;
+pub fn s_trim(seq: &SSequence, leftend: &mut i32, rightend: &mut i32, sparamsp: &SegParameters) {
+    let length = seq.length as i32;
+    let mut lend = 0;
+    let mut rend = length - 1;
+    let minlen = (length - sparamsp.maxtrim).max(1);
 
-    lend = 0;
-    rend = (*seq).length - 1;
-    minlen = 1;
-    maxtrim = (*sparamsp).maxtrim;
-    if (*seq).length - maxtrim > minlen {
-        minlen = (*seq).length - maxtrim;
-    }
-
-    minprob = 1.0;
-    len = (*seq).length;
+    let mut minprob = 1.0;
+    let mut len = length;
     while len > minlen {
-        let mut shift: Boolean = TRUE;
-        let mut i: i32 = 0;
-        let win: *mut SSequence = s_open_win(seq, 0, len);
-
-        while shift != 0 {
-            prob = s_get_prob((*win).state, len, (*win).palpha);
+        let mut win = s_open_win(seq, 0, len).expect("it's not longer than the sequence");
+        let mut i = 0;
+        loop {
+            let prob = s_get_prob(&win.state, len, win.palpha);
             if prob < minprob {
                 minprob = prob;
                 lend = i;
                 rend = len + i - 1;
             }
-            shift = s_shift_win1(win);
+            if !s_shift_win1(&mut win) {
+                break;
+            }
             i += 1;
         }
-        s_close_win(win);
         len -= 1;
     }
 
-    *leftend = *leftend + lend;
-    *rightend = *rightend - ((*seq).length - rend - 1);
-
-    s_close_win(seq);
-    status
+    *leftend += lend;
+    *rightend -= length - rend - 1;
 }
 
 /// High-level function to perform calculations to find
@@ -1975,341 +1674,186 @@ pub unsafe extern "C-unwind" fn s_trim(
 /// @param sparamsp seg parameters [in]
 /// @param segs low-complexity segments found [out]
 /// @param offset offset of sequence passed in [in]
-pub unsafe extern "C-unwind" fn s_seg_seq(
-    seq: *mut SSequence,
-    sparamsp: *mut SegParameters,
-    segs: *mut *mut SSeg,
-    offset: i32,
-) -> i16 {
-    let mut seg: *mut SSeg = null_mut();
-    let window: i32;
-    let locut: f64;
-    let hicut: f64;
-    let downset: i32;
-    let upset: i32;
-    let first: i32;
-    let last: i32;
-    let mut lowlim: i32;
-    let mut i: i32;
-    let mut leftend: i32;
-    let mut rightend: i32;
-    let mut h: *mut f64;
-    let mut status: i16 = 0;
-
-    if (*sparamsp).window <= 0 {
-        return status;
+pub fn s_seg_seq(seq: &SSequence, sparamsp: &mut SegParameters, segs: &mut Vec<SSeg>, offset: i32) {
+    if sparamsp.window <= 0 {
+        return;
     }
-    if (*sparamsp).locut <= 0.0 {
-        (*sparamsp).locut = 0.0;
+    if sparamsp.locut <= 0.0 {
+        sparamsp.locut = 0.0;
     }
-    if (*sparamsp).hicut <= 0.0 {
-        (*sparamsp).hicut = 0.0;
+    if sparamsp.hicut <= 0.0 {
+        sparamsp.hicut = 0.0;
     }
 
-    window = (*sparamsp).window;
-    locut = (*sparamsp).locut;
-    hicut = (*sparamsp).hicut;
-    downset = (window + 1) / 2 - 1;
-    upset = window - downset;
+    let SegParameters { window, locut, hicut, .. } = *sparamsp;
+    let downset = (window + 1) / 2 - 1;
+    let upset = window - downset;
 
-    h = s_seq_entropy(seq, window, (*sparamsp).maxbogus);
+    let Some(h) = s_seq_entropy(seq, window, sparamsp.maxbogus) else {
+        return;
+    };
 
-    if h.is_null() {
-        return status;
-    }
+    let first = downset;
+    let last = seq.length as i32 - upset;
+    let mut lowlim = first;
 
-    first = downset;
-    last = (*seq).length - upset;
-    lowlim = first;
-
-    i = first;
+    let mut i = first;
     while i <= last {
-        if *h.offset(i as isize) <= locut && *h.offset(i as isize) != -1.0 {
-            let loi: i32 = s_find_low(i, lowlim, hicut, h);
-            let hii: i32 = s_find_high(i, last, hicut, h);
-            let mut temp_seq: *mut SSequence = null_mut();
+        if h[i as usize] <= locut && h[i as usize] != -1.0 {
+            let loi = s_find_low(i, lowlim, hicut, &h);
+            let hii = s_find_high(i, last, hicut, &h);
 
-            leftend = loi - downset;
-            rightend = hii + upset - 1;
+            let mut leftend = loi - downset;
+            let mut rightend = hii + upset - 1;
 
-            temp_seq = s_open_win(seq, leftend, rightend - leftend + 1);
-            status = s_trim(temp_seq, &raw mut leftend, &raw mut rightend, sparamsp);
-
-            if status < 0 {
-                s_close_win(temp_seq);
-                break;
-            }
+            let temp_seq = s_open_win(seq, leftend, rightend - leftend + 1).expect("the entropy of all its windows is known");
+            s_trim(&temp_seq, &mut leftend, &mut rightend, sparamsp);
 
             if i + upset - 1 < leftend {
                 /* check for trigger window in left trim */
-                let lend: i32 = loi - downset;
-                let rend: i32 = leftend - 1;
+                let lend = loi - downset;
+                let rend = leftend - 1;
 
-                let leftseq: *mut SSequence = s_open_win(seq, lend, rend - lend + 1);
-                let mut leftsegs: *mut SSeg = null_mut();
-                status = s_seg_seq(leftseq, sparamsp, &raw mut leftsegs, offset + lend);
-                if status < 0 {
-                    sfree!(h);
-                    return status;
-                }
+                let leftseq = s_open_win(seq, lend, rend - lend + 1).expect("a part of the sequence above");
+                let mut leftsegs = vec![];
+                s_seg_seq(&leftseq, sparamsp, &mut leftsegs, offset + lend);
 
-                /* prepend here, order will be restored in s_SegToSeqLoc */
-                if !leftsegs.is_null() {
-                    (*leftsegs).next = *segs;
-                    *segs = leftsegs;
-                }
-                s_close_win(leftseq);
+                /* prepend here, order will be restored in s_SegToSeqLoc. The original loses all but the head of the list. */
+                segs.extend(leftsegs.last());
             }
 
-            seg = calloc(1, size_of::<SSeg>()).cast();
-            (*seg).begin = leftend + offset;
-            (*seg).end = rightend + offset;
-            (*seg).next = *segs;
-            *segs = seg;
+            segs.push(SSeg { begin: leftend + offset, end: rightend + offset });
             i = MIN(hii, rightend + downset);
             lowlim = i + 1;
         }
         i += 1;
     }
-    sfree!(h);
-    status
 }
 
 /// merge together overlapping segments,
 /// hilenmin also does something, but we need to ask Scott Federhen what?
 /// @param seq information about sequence [in]
 /// @param segs segment information [in]
-pub unsafe extern "C-unwind" fn s_merge_segs(seq: *mut SSequence, segs: *mut SSeg) {
-    let mut seg: *mut SSeg;
-    let mut nextseg: *mut SSeg;
-    let hilenmin: i32; /* hilenmin yet unset */
+pub fn s_merge_segs(seq: &SSequence, segs: &mut Vec<SSeg>) {
+    let hilenmin = 0; /* hilenmin - temporary default */
 
-    hilenmin = 0; /* hilenmin - temporary default */
-
-    if segs.is_null() {
+    let Some(mut seg) = segs.pop() else {
         return;
+    };
+
+    if seq.length as i32 - 1 - seg.end < hilenmin {
+        seg.end = seq.length as i32 - 1;
     }
 
-    if (*seq).length - 1 - (*segs).end < hilenmin {
-        (*segs).end = (*seq).length - 1;
-    }
-
-    seg = segs;
-    nextseg = (*seg).next;
-
-    while !nextseg.is_null() {
-        if (*seg).begin - (*nextseg).end - 1 < hilenmin {
-            if (*seg).end < (*nextseg).end {
-                (*seg).end = (*nextseg).end;
-            }
-            if (*seg).begin > (*nextseg).begin {
-                (*seg).begin = (*nextseg).begin;
-            }
-            (*seg).next = (*nextseg).next;
-            sfree!(nextseg);
+    let mut merged = vec![];
+    while let Some(nextseg) = segs.pop() {
+        if seg.begin - nextseg.end - 1 < hilenmin {
+            seg.end = seg.end.max(nextseg.end);
+            seg.begin = seg.begin.min(nextseg.begin);
         } else {
+            merged.push(seg);
             seg = nextseg;
         }
-        nextseg = (*seg).next;
     }
 
-    if (*seg).begin < hilenmin {
-        (*seg).begin = 0;
+    if seg.begin < hilenmin {
+        seg.begin = 0;
     }
+    merged.push(seg);
+    merged.reverse();
+    *segs = merged;
 }
 
 /// Converts the internal representation used by seg to that used by BLAST
 ///
 /// @param segs internal representation [in]
 /// @param offset fixed value to add to offsets [in]
-/// @param seg_locs the new BLAST specific representation [out]
-/// @return 0 on success, -1 if memory allocation failed.
-pub unsafe extern "C-unwind" fn s_segs_to_blast_seq_loc(
-    mut segs: *mut SSeg,
-    offset: i32,
-    seg_locs: *mut *mut BlastSeqLoc,
-) -> i16 {
-    while !segs.is_null() {
-        let loc: *mut BlastSeqLoc = calloc(1, size_of::<BlastSeqLoc>()).cast();
-        (*loc).ssr = calloc(1, size_of::<SSeqRange>()).cast();
-        (*(*loc).ssr).left = (*segs).begin + offset;
-        (*(*loc).ssr).right = (*segs).end + offset;
-        (*loc).next = *seg_locs;
-        *seg_locs = loc;
-        segs = (*segs).next;
+/// @return the new BLAST specific representation
+pub fn s_segs_to_blast_seq_loc(segs: &[SSeg], offset: i32) -> CBlastSeqLoc {
+    let mut seg_locs = CBlastSeqLoc::default();
+    for seg in segs.iter().rev() {
+        seg_locs.push_front(seg.begin + offset, seg.end + offset);
     }
-    /* If not all segs have been processed, it means that memory allocation
-    failed, hence return error status. */
-    if !segs.is_null() {
-        *seg_locs = blast_seq_loc_free(*seg_locs);
-        return -1;
-    }
-
-    0
+    seg_locs
 }
 
 /// Creats the Alphabet structure for standard protein alphabet.
-/// @return pointer to the alphabet structure.
-pub unsafe extern "C-unwind" fn s_aa20alpha_std() -> *mut Alpha {
-    let palpha: *mut Alpha;
-    let alphaindex: *mut i32;
-    let alphaflag: *mut u8;
-    let mut c: u8;
-    let mut i: u8;
-    let k_char_set: i32 = 128;
-    let k_ln20: f64 = 2.9957322735539909;
+/// @return the alphabet structure.
+pub fn s_aa20alpha_std() -> Alpha {
+    let k_ln20 = 2.9957322735539909;
+    let k_char_set = 128;
 
-    palpha = calloc(1, size_of::<Alpha>()).cast();
-
-    (*palpha).alphabet = kProtAlphabet;
-    (*palpha).alphasize = 20;
-    (*palpha).lnalphasize = k_ln20;
-
-    alphaindex = calloc(k_char_set as usize, size_of::<i32>()).cast();
-    alphaflag = calloc(k_char_set as usize, size_of::<u8>()).cast();
-
-    c = 0;
-    i = 0;
-    while (c as i32) < k_char_set {
+    // Letters outside the character set, for which the original reads other memory, are not valid
+    let mut palpha = Alpha { alphasize: kAlphaSize as i32, lnalphasize: k_ln20, alphaindex: [20; 256], alphaflag: [true; 256] };
+    let mut i = 0;
+    for c in 0..k_char_set {
         if c == 1 || c >= 3 && c <= 20 || c == 22 {
-            *alphaflag.add(c as usize) = FALSE;
-            *alphaindex.add(c as usize) = i as i32;
+            palpha.alphaflag[c] = false;
+            palpha.alphaindex[c] = i;
             i += 1;
-        } else {
-            *alphaflag.add(c as usize) = TRUE;
-            *alphaindex.add(c as usize) = 20;
         }
-        c += 1;
     }
-
-    (*palpha).alphaindex = alphaindex;
-    (*palpha).alphaflag = alphaflag;
 
     palpha
 }
 
 /// Comments in blast_seg.h
-pub unsafe extern "C-unwind" fn seg_parameters_new_aa() -> *mut SegParameters {
-    let sparamsp: *mut SegParameters;
-
-    sparamsp = calloc(1, size_of::<SegParameters>()).cast();
-
-    (*sparamsp).window = kSegWindow;
-    (*sparamsp).locut = kSegLocut;
-    (*sparamsp).hicut = kSegHicut;
-    (*sparamsp).period = 1;
-    (*sparamsp).hilenmin = 0;
-    (*sparamsp).overlaps = FALSE;
-    (*sparamsp).maxtrim = 50;
-    (*sparamsp).maxbogus = 2;
-
-    sparamsp
+pub fn seg_parameters_new_aa() -> SegParameters {
+    SegParameters { window: kSegWindow, locut: kSegLocut, hicut: kSegHicut, period: 1, hilenmin: 0, overlaps: FALSE, maxtrim: 50, maxbogus: 2 }
 }
 
 /// Checks SeqParameter struct for proteins, sets default values if not set.
 /// @param sparamsp parameters to check [in]
-pub unsafe extern "C-unwind" fn s_seg_parameters_check(sparamsp: *mut SegParameters) {
-    if sparamsp.is_null() {
-        return;
+pub fn s_seg_parameters_check(sparamsp: &mut SegParameters) {
+    if sparamsp.window <= 0 {
+        sparamsp.window = 12;
     }
 
-    if (*sparamsp).window <= 0 {
-        (*sparamsp).window = 12;
+    if sparamsp.locut < 0.0 {
+        sparamsp.locut = 0.0;
     }
 
-    if (*sparamsp).locut < 0.0 {
-        (*sparamsp).locut = 0.0;
+    if sparamsp.hicut < 0.0 {
+        sparamsp.hicut = 0.0;
     }
 
-    if (*sparamsp).hicut < 0.0 {
-        (*sparamsp).hicut = 0.0;
+    if sparamsp.locut > sparamsp.hicut {
+        sparamsp.hicut = sparamsp.locut;
     }
 
-    if (*sparamsp).locut > (*sparamsp).hicut {
-        (*sparamsp).hicut = (*sparamsp).locut;
+    if sparamsp.maxbogus < 0 {
+        sparamsp.maxbogus = 0;
+    }
+    if sparamsp.maxbogus > sparamsp.window {
+        sparamsp.maxbogus = sparamsp.window;
     }
 
-    if (*sparamsp).maxbogus < 0 {
-        (*sparamsp).maxbogus = 0;
+    if sparamsp.period <= 0 {
+        sparamsp.period = 1;
     }
-    if (*sparamsp).maxbogus > (*sparamsp).window {
-        (*sparamsp).maxbogus = (*sparamsp).window;
+    if sparamsp.maxtrim < 0 {
+        sparamsp.maxtrim = 0;
     }
-
-    if (*sparamsp).period <= 0 {
-        (*sparamsp).period = 1;
-    }
-    if (*sparamsp).maxtrim < 0 {
-        (*sparamsp).maxtrim = 0;
-    }
-}
-
-/// Comments in blast_seg.h
-pub unsafe extern "C-unwind" fn seg_parameters_free(mut sparamsp: *mut SegParameters) {
-    if sparamsp.is_null() {
-        return;
-    }
-    sfree!(sparamsp);
 }
 
 /// comments in blast_seg.h
-pub unsafe extern "C-unwind" fn seq_buffer_seg(
-    sequence: *mut u8,
-    length: i32,
-    offset: i32,
-    mut sparamsp: *mut SegParameters,
-    seg_locs: *mut *mut BlastSeqLoc,
-) -> i16 {
-    let seqwin: *mut SSequence;
-    let mut segs: *mut SSeg;
-    let mut params_allocated: Boolean = FALSE;
-    let mut status: i16 = 0;
-
+pub fn seq_buffer_seg(sequence: &[u8], offset: i32, sparamsp: &mut SegParameters) -> CBlastSeqLoc {
+    /* check seg parameters */
     s_seg_parameters_check(sparamsp);
 
-    /* check seg parameters */
-    if sparamsp.is_null() {
-        params_allocated = TRUE;
-        sparamsp = seg_parameters_new_aa();
-        s_seg_parameters_check(sparamsp);
-        if sparamsp.is_null() {
-            return -1;
-        }
-    }
-
     /* make an old-style genwin sequence window object */
-    seqwin = s_s_sequence_new();
-    (*seqwin).seq = sequence.cast();
-    (*seqwin).length = length;
-    (*seqwin).palpha = s_aa20alpha_std();
-
-    *seg_locs = null_mut();
+    let palpha = s_aa20alpha_std();
+    let seqwin = SSequence::new(sequence, &palpha);
 
     /* seg the sequence */
-    segs = null_mut();
-    status = s_seg_seq(seqwin, sparamsp, &raw mut segs, 0);
-    if status < 0 {
-        (*seqwin).seq = null_mut();
-        s_s_sequence_free(seqwin);
-        return status;
-    }
+    let mut segs = vec![];
+    s_seg_seq(&seqwin, sparamsp, &mut segs, 0);
 
     /* merge the segment if desired. */
-    if (*sparamsp).overlaps != 0 {
-        s_merge_segs(seqwin, segs);
+    if sparamsp.overlaps != 0 {
+        s_merge_segs(&seqwin, &mut segs);
     }
 
     /* convert segs to seqlocs */
-    s_segs_to_blast_seq_loc(segs, offset, seg_locs);
-
-    /* clean up & return */
-    (*seqwin).seq = null_mut();
-    s_s_sequence_free(seqwin);
-    s_seg_free(segs);
-
-    if params_allocated != 0 {
-        seg_parameters_free(sparamsp);
-    }
-
-    0
+    s_segs_to_blast_seq_loc(&segs, offset)
 }

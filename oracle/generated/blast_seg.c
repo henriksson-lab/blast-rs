@@ -5,31 +5,9 @@
 
 void oracle_report_blast_seg(oracle_sink sink, void* ctx)
 {
-    R("Alpha", sizeof((*(Alpha*)0)), 0, _Alignof(__typeof__((*(Alpha*)0))));
-    F("Alpha", "alphabet", (*(Alpha*)0), alphabet);
-    F("Alpha", "alphasize", (*(Alpha*)0), alphasize);
-    F("Alpha", "lnalphasize", (*(Alpha*)0), lnalphasize);
-    F("Alpha", "alphaindex", (*(Alpha*)0), alphaindex);
-    F("Alpha", "alphaflag", (*(Alpha*)0), alphaflag);
-    R("SSequence", sizeof((*(SSequence*)0)), 0, _Alignof(__typeof__((*(SSequence*)0))));
-    F("SSequence", "parent", (*(SSequence*)0), parent);
-    F("SSequence", "seq", (*(SSequence*)0), seq);
-    F("SSequence", "palpha", (*(SSequence*)0), palpha);
-    F("SSequence", "start", (*(SSequence*)0), start);
-    F("SSequence", "length", (*(SSequence*)0), length);
-    F("SSequence", "bogus", (*(SSequence*)0), bogus);
-    F("SSequence", "punctuation", (*(SSequence*)0), punctuation);
-    F("SSequence", "composition", (*(SSequence*)0), composition);
-    F("SSequence", "state", (*(SSequence*)0), state);
-    F("SSequence", "entropy", (*(SSequence*)0), entropy);
-    R("SSeg", sizeof((*(SSeg*)0)), 0, _Alignof(__typeof__((*(SSeg*)0))));
-    F("SSeg", "begin", (*(SSeg*)0), begin);
-    F("SSeg", "end", (*(SSeg*)0), end);
-    F("SSeg", "next", (*(SSeg*)0), next);
     K("kSegWindow@blast_seg", kSegWindow);
     K("kSegLocut@blast_seg", kSegLocut);
     K("kSegHicut@blast_seg", kSegHicut);
-    K("kProtAlphabet@blast_seg", kProtAlphabet);
     T("lnfact@blast_seg", lnfact);
     T("log_win10@blast_seg", log_win10);
 }

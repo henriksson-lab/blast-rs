@@ -51,3 +51,15 @@ s_score_only | place | the body of the two functions *ScoreOnly
 s_find_start | place | the body of the two functions *FindStart
 s_is_forbidden | place | the test for forbidden ranges
 s_matrix_row | place | a row of the score matrix, with its length known
+s_EntropyOn | calls | s_OpenWin always sets the state, so C never calls s_StateOn here
+s_MergeSegs | calls | a Vec owns the memory
+s_SegSeq | calls | a Vec owns the memory
+s_SegsToBlastSeqLoc | calls | allocations that fail end the program, so there is nothing to undo
+s_AA20alphaStd | numbers | 256 values, so that any byte can be looked up without a check
+SeqBufferSeg | calls | the parameters always exist, so there are none to make
+s_FindHitProbability | numbers | -4 is for memory that ran out, which ends the program
+s_MatrixDataReset | calls | the matrices are Vecs
+DynamicSGenCodeNodeArray_Append | calls | one search finds the element and the place for it; the string is made static by the singleton
+BlastHSPStreamMerge | calls | the arrays are slices of the block
+keep | place | makes a genetic code static
+s_append | place | what the three functions that add to a chunk have in common

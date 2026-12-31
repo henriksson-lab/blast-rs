@@ -1658,7 +1658,7 @@ pub unsafe extern "C-unwind" fn blast_preliminary_search_engine(
              * doesn't provide a genetic code string, use the default genetic
              * code for all subjects (as in the C toolkit) */
             if (*seq_arg.seq).gen_code_string.is_null() {
-                (*seq_arg.seq).gen_code_string = gen_code_singleton_find((*db_options).genetic_code as u32);
+                (*seq_arg.seq).gen_code_string = gen_code_singleton_find((*db_options).genetic_code as u32).map_or(null_mut(), |s| s.as_ptr().cast_mut());
             }
             debug_assert!(!(*seq_arg.seq).gen_code_string.is_null());
             stat_length /= CODON_LENGTH;

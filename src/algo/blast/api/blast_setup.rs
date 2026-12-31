@@ -2,6 +2,7 @@
 //! masks to the structures of the C core.
 //!
 //! Left out, as only NCBI's unit tests call it: `FindBlastDbPath`.
+use crate::algo::blast::core::blast_filter::CBlastSeqLoc;
 use super::blast_aux::*;
 use super::blast_exception::{CBlastException, CBlastSystemException};
 use super::blast_options::CBlastOptions;

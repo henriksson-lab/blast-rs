@@ -3,7 +3,7 @@
 //! The functions this header declares are in `blast_aux.rs`, as in the original.
 use ncbi_toolkit::STR;
 use crate::algo::blast::core::blast_def::BlastSeqLoc;
-use super::core_own::CBlastSeqLoc;
+use crate::algo::blast::core::blast_filter::CBlastSeqLoc;
 use crate::algo::blast::core::blast_message::{EBlastSeverity, eBlastSevError, eBlastSevFatal, eBlastSevInfo, eBlastSevWarning};
 use ncbi_toolkit::corelib::string;
 use ncbi_toolkit::objects::seqalign::CSeq_align_set;

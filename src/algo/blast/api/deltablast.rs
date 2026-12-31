@@ -89,7 +89,7 @@ impl CDeltaBlast {
         };
         debug_assert!(domain_results.size() == query_data.get_num_queries());
 
-        let diags = CPSIDiagnosticsRequest::new(unsafe { psi_diagnostics_request_new_ex(0) });
+        let diags = unsafe { CPSIDiagnosticsRequest::new(psi_diagnostics_request_new_ex(0)) };
         let mut m_Results: Option<CSearchResultSet> = None;
         let matrix_name = self.m_Options.get_matrix_name();
 

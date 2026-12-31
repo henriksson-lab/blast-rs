@@ -42,7 +42,7 @@ fn gamma_family() {
         for order in -1..=5 {
             let mut u = [x, r.real(), r.real(), r.real(), r.real()];
             unsafe {
-                same(cd(order, u.as_mut_ptr()), s_log_derivative(order, u.as_mut_ptr()), ("s_LogDerivative", order, u));
+                same(cd(order, u.as_mut_ptr()), s_log_derivative(order, &u), ("s_LogDerivative", order, u));
                 same(cp(x, order), s_poly_gamma(x, order), ("s_PolyGamma", x, order));
                 if (0..=4).contains(&order) {
                     same(cg(x, order), s_general_ln_gamma(x, order), ("s_GeneralLnGamma", x, order));
@@ -86,7 +86,7 @@ fn divisors() {
         unsafe {
             assert_eq!(cg(v[0], v[1]), blast_gcd(v[0], v[1]), "BLAST_Gcd {v:?}");
             let a = c3(&raw mut x[0], &raw mut x[1], &raw mut x[2]);
-            let b = blast_gdb3(&raw mut y[0], &raw mut y[1], &raw mut y[2]);
+            let b = { let [a, b, c] = &mut y; blast_gdb3(a, b, c) };
             assert_eq!((a, x), (b, y), "BLAST_Gdb3 {v:?}");
         }
     }
@@ -120,7 +120,7 @@ fn romberg() {
         let (epsit, itmin) = (r.range(-1, 5), r.range(-1, 12));
         let (mut g, mut h) = (Args { kind, a, seen: vec![] }, Args { kind, a, seen: vec![] });
         let x = unsafe { c(Some(integrand), (&raw mut g).cast(), p, q, eps, epsit, itmin) };
-        let y = unsafe { blast_romberg_integrate(Some(integrand), (&raw mut h).cast(), p, q, eps, epsit, itmin) };
+        let y = { let h = &raw mut h; blast_romberg_integrate(|x| unsafe { integrand(x, h.cast()) }, p, q, eps, epsit, itmin) };
         same(x, y, ("BLAST_RombergIntegrate", kind, a, p, q, eps, epsit, itmin));
         assert!(g.seen == h.seen, "different evaluation points");
         gave_up += (x == f64::INFINITY) as i32;

@@ -476,8 +476,8 @@ pub unsafe extern "C-unwind" fn blast_hsp_stream_write(
 /// @param stream1 The stream to merge [in][out]
 /// @param stream2 The stream that will contain the
 ///         HSPLists of the first stream [in][out]
-pub unsafe extern "C-unwind" fn blast_hsp_stream_merge(
-    squery_blk: *mut SSplitQueryBlk,
+pub unsafe fn blast_hsp_stream_merge(
+    squery_blk: &SSplitQueryBlk,
     chunk_num: u32,
     stream1: *mut BlastHSPStream,
     stream2: *mut BlastHSPStream,
@@ -488,11 +488,6 @@ pub unsafe extern "C-unwind" fn blast_hsp_stream_merge(
     let mut results1: *mut BlastHSPResults = null_mut();
     let mut results2: *mut BlastHSPResults = null_mut();
     let mut contexts_per_query: i32 = 0;
-
-    let mut query_list: *mut u32 = null_mut();
-    let mut offset_list: *mut u32 = null_mut();
-    let mut num_contexts: u32 = 0;
-    let mut context_list: *mut i32 = null_mut();
 
     if stream1.is_null() || stream2.is_null() {
         return kBlastHSPStream_Error;
@@ -506,19 +501,18 @@ pub unsafe extern "C-unwind" fn blast_hsp_stream_merge(
 
     contexts_per_query = blast_get_number_of_contexts((*stream2).program) as i32;
 
-    split_query_blk_get_query_indices_for_chunk(squery_blk, chunk_num, &raw mut query_list);
-    split_query_blk_get_query_contexts_for_chunk(
-        squery_blk,
-        chunk_num,
-        &raw mut context_list,
-        &raw mut num_contexts,
-    );
-    split_query_blk_get_context_offsets_for_chunk(squery_blk, chunk_num, &raw mut offset_list);
+    let (Some(query_list), Some(context_list), Some(offset_list)) = (
+        split_query_blk_get_query_indices_for_chunk(squery_blk, chunk_num),
+        split_query_blk_get_query_contexts_for_chunk(squery_blk, chunk_num),
+        split_query_blk_get_context_offsets_for_chunk(squery_blk, chunk_num),
+    ) else {
+        return kBlastHSPStream_Error;
+    };
 
     i = 0;
     while i < (*results1).num_queries {
         let hitlist: *mut BlastHitList = *(*results1).hitlist_array.offset(i as isize);
-        let global_query: i32 = *query_list.offset(i as isize) as i32;
+        let global_query: i32 = query_list[i as usize] as i32;
         let mut split_points: [i32; NUM_FRAMES as usize] = [0; NUM_FRAMES as usize];
 
         if hitlist.is_null() {
@@ -540,9 +534,9 @@ pub unsafe extern "C-unwind" fn blast_hsp_stream_merge(
         j = 0;
         while j < contexts_per_query {
             let local_context: i32 = i * contexts_per_query + j;
-            if *context_list.offset(local_context as isize) >= 0 {
-                split_points[(*context_list.offset(local_context as isize) % contexts_per_query) as usize] =
-                    *offset_list.offset(local_context as isize) as i32;
+            if context_list[local_context as usize] >= 0 {
+                split_points[(context_list[local_context as usize] % contexts_per_query) as usize] =
+                    offset_list[local_context as usize] as i32;
             }
             j += 1;
         }
@@ -556,13 +550,13 @@ pub unsafe extern "C-unwind" fn blast_hsp_stream_merge(
                 let hsp: *mut BlastHSP = *(*hsplist).hsp_array.offset(k as isize);
                 let local_context: i32 = (*hsp).context;
 
-                (*hsp).context = *context_list.offset(local_context as isize);
+                (*hsp).context = context_list[local_context as usize];
                 (*hsp).query.offset =
-                    ((*hsp).query.offset as u32 + *offset_list.offset(local_context as isize)) as i32;
+                    ((*hsp).query.offset as u32 + offset_list[local_context as usize]) as i32;
                 (*hsp).query.end =
-                    ((*hsp).query.end as u32 + *offset_list.offset(local_context as isize)) as i32;
+                    ((*hsp).query.end as u32 + offset_list[local_context as usize]) as i32;
                 (*hsp).query.gapped_start =
-                    ((*hsp).query.gapped_start as u32 + *offset_list.offset(local_context as isize)) as i32;
+                    ((*hsp).query.gapped_start as u32 + offset_list[local_context as usize]) as i32;
                 (*hsp).query.frame = blast_context_to_frame((*stream2).program, (*hsp).context as u32) as i16;
                 k += 1;
             }
@@ -600,10 +594,6 @@ pub unsafe extern "C-unwind" fn blast_hsp_stream_merge(
     }
 
     (*stream2).results_sorted = FALSE;
-
-    sfree!(query_list);
-    sfree!(context_list);
-    sfree!(offset_list);
 
     kBlastHSPStream_Success
 }

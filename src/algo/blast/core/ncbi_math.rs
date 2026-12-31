@@ -1,8 +1,8 @@
 //! Port of `include/algo/blast/core/ncbi_math.h` and `src/algo/blast/core/ncbi_math.c` (NCBI BLAST+ 2.17.0).
 
-use core::ffi::{c_long, c_void};
+use core::ffi::c_long;
 use crate::algo::blast::core::ncbi_std::{ABS, MAX, MIN};
-use ncbi_toolkit::c_compat::{HUGE_VAL, exp, log, pre_dec, sin};
+use ncbi_toolkit::c_compat::{HUGE_VAL, exp, log, sin};
 
 // ===== include/algo/blast/core/ncbi_math.h =====
 
@@ -97,57 +97,37 @@ pub extern "C-unwind" fn blast_log1p(x: f64) -> f64 {
 ///          the same point x, to be used within the computations
 /// @return 'order'-th derivative of ln(f(x)) or HUGE_VAL if
 ///          order is out of range or u[0] is zero
-pub unsafe extern "C-unwind" fn s_log_derivative(order: i32, u: *mut f64) -> f64 {
-    let mut i: i32;
-    let mut y: [f64; (LOGDERIV_ORDER_MAX + 1) as usize] = [0.0; (LOGDERIV_ORDER_MAX + 1) as usize];
-    let mut value: f64;
-    let tmp: f64;
-
+pub fn s_log_derivative(order: i32, u: &[f64; LOGDERIV_ORDER_MAX as usize + 1]) -> f64 {
     if order < 0 || order > LOGDERIV_ORDER_MAX {
         return HUGE_VAL;
     }
 
-    if order > 0 && *u.add(0) == 0.0 {
+    if order > 0 && u[0] == 0.0 {
         return HUGE_VAL;
     }
-    i = 1;
-    while i <= order {
-        y[i as usize] = *u.offset(i as isize) / *u.add(0);
-        i += 1;
+    let mut y = [0.0; LOGDERIV_ORDER_MAX as usize + 1];
+    for i in 1..=order as usize {
+        y[i] = u[i] / u[0];
     }
 
     match order {
         0 => {
-            if *u.add(0) > 0.0 {
-                value = log(*u.add(0));
+            if u[0] > 0.0 {
+                log(u[0])
             } else {
-                return HUGE_VAL;
+                HUGE_VAL
             }
         }
-        1 => {
-            value = y[1];
-        }
-        2 => {
-            value = y[2] - y[1] * y[1];
-        }
-        3 => {
-            value = y[3] - 3.0 * y[2] * y[1] + 2.0 * y[1] * y[1] * y[1];
-        }
+        1 => y[1],
+        2 => y[2] - y[1] * y[1],
+        3 => y[3] - 3.0 * y[2] * y[1] + 2.0 * y[1] * y[1] * y[1],
         4 => {
-            value = y[4] - 4.0 * y[3] * y[1] - 3.0 * y[2] * y[2]
-                + 12.0
-                    * y[2]
-                    * ({
-                        tmp = y[1] * y[1];
-                        tmp
-                    });
-            value -= 6.0 * tmp * tmp;
+            let tmp = y[1] * y[1];
+            let value = y[4] - 4.0 * y[3] * y[1] - 3.0 * y[2] * y[2] + 12.0 * y[2] * tmp;
+            value - 6.0 * tmp * tmp
         }
-        _ => {
-            return HUGE_VAL;
-        }
+        _ => HUGE_VAL,
     }
-    value
 }
 
 /// auxiliary values for computation of derivative of ln(gamma(x))
@@ -171,41 +151,38 @@ pub static _default_gamma_coef: [f64; 11] = [
 ///  @param order Order of derivative (0...POLYGAMMA_ORDER_MAX)
 ///  @return 'order'-th derivative of ln(gamma(x)) at specified x.
 ///          Accuracy is to 10 digits for x >= 1
-pub unsafe extern "C-unwind" fn s_general_ln_gamma(x: f64, order: i32) -> f64 {
-    let mut i: i32;
-    let xx: f64;
-    let tx: f64;
-    let mut y: [f64; (POLYGAMMA_ORDER_MAX + 1) as usize] = [0.0; (POLYGAMMA_ORDER_MAX + 1) as usize];
+pub extern "C-unwind" fn s_general_ln_gamma(x: f64, order: i32) -> f64 {
+    let mut y = [0.0; POLYGAMMA_ORDER_MAX as usize + 1];
     let mut tmp: f64;
     let mut value: f64;
-    let mut coef: *mut f64;
-    let xgamma_dim: i32 = (size_of_val(&_default_gamma_coef) / size_of::<f64>()) as i32;
+    let xgamma_dim: i32 = _default_gamma_coef.len() as i32;
 
-    xx = x - 1.0; /* normalize from gamma(x + 1) to xx! */
-    tx = xx + xgamma_dim as f64;
-    i = 0;
-    while i <= order {
+    let xx = x - 1.0; /* normalize from gamma(x + 1) to xx! */
+    let tx = xx + xgamma_dim as f64;
+    for i in 0..=order {
         tmp = tx;
         /* sum the least significant terms first */
-        coef = _default_gamma_coef.as_ptr().add(xgamma_dim as usize).cast_mut();
+        let mut coef = _default_gamma_coef.iter().rev();
+        let last = coef.next().expect("there are eleven");
         if i == 0 {
-            value = *pre_dec!(coef) / tmp;
-            while coef.cast_const() > _default_gamma_coef.as_ptr() {
-                value += *pre_dec!(coef) / pre_dec!(tmp);
+            value = last / tmp;
+            for c in coef {
+                tmp -= 1.0;
+                value += c / tmp;
             }
         } else {
-            value = *pre_dec!(coef) / blast_powi(tmp, i + 1);
-            while coef.cast_const() > _default_gamma_coef.as_ptr() {
-                value += *pre_dec!(coef) / blast_powi(pre_dec!(tmp), i + 1);
+            value = last / blast_powi(tmp, i + 1);
+            for c in coef {
+                tmp -= 1.0;
+                value += c / blast_powi(tmp, i + 1);
             }
             tmp = blast_factorial(i);
             value *= if i % 2 == 0 { tmp } else { -tmp };
         }
         y[i as usize] = value;
-        i += 1;
     }
     y[0] += 1.0;
-    value = s_log_derivative(order, y.as_mut_ptr());
+    value = s_log_derivative(order, &y);
     tmp = tx + 0.5;
     match order {
         0 => {
@@ -247,7 +224,7 @@ pub unsafe extern "C-unwind" fn s_general_ln_gamma(x: f64, order: i32) -> f64 {
 ///              prefixes of digamma, trigamma, etc. In other words,
 ///              it is truly the order of the derivative.
 ///   @return Computed derivative value, or HUGE_VAL if order is out of range
-pub unsafe extern "C-unwind" fn s_poly_gamma(mut x: f64, order: i32) -> f64 {
+pub extern "C-unwind" fn s_poly_gamma(mut x: f64, order: i32) -> f64 {
     let mut value: f64;
     let mut tmp: f64;
     let mut y = [0f64; POLYGAMMA_ORDER_MAX as usize + 1];
@@ -280,7 +257,7 @@ pub unsafe extern "C-unwind" fn s_poly_gamma(mut x: f64, order: i32) -> f64 {
                 x += NCBIMATH_PI / 2.;
                 y[k] = tmp * sin(x);
             }
-            value -= s_log_derivative(order, y.as_mut_ptr());
+            value -= s_log_derivative(order, &y);
         }
     } else {
         value = s_general_ln_gamma(1. + x, order);
@@ -300,7 +277,7 @@ pub unsafe extern "C-unwind" fn s_poly_gamma(mut x: f64, order: i32) -> f64 {
 /// Compute ln(abs(gamma(x))) to 10-digit accuracy
 ///  @param x Point to evaluate ln(abs(gamma(x)))
 ///  @return The function value
-pub unsafe extern "C-unwind" fn s_ln_gamma(x: f64) -> f64 {
+pub extern "C-unwind" fn s_ln_gamma(x: f64) -> f64 {
     s_poly_gamma(x, 0)
 }
 
@@ -323,7 +300,7 @@ pub static kPrecomputedFactorial: [f64; 35] = [
 /// Factorial function
 ///  @param n input operand
 ///  @return (double)(1 * 2 * 3 * ... * n)
-pub unsafe extern "C-unwind" fn blast_factorial(n: i32) -> f64 {
+pub extern "C-unwind" fn blast_factorial(n: i32) -> f64 {
     if n < 0 {
         return 0.0; /* Undefined! */
     }
@@ -338,7 +315,7 @@ pub unsafe extern "C-unwind" fn blast_factorial(n: i32) -> f64 {
 /// log(gamma(n)), integral n
 ///  @param n input operand
 ///  @return log(1 * 2 * 3 * ... (n-1))
-pub unsafe extern "C-unwind" fn blast_ln_gamma_int(n: i32) -> f64 {
+pub extern "C-unwind" fn blast_ln_gamma_int(n: i32) -> f64 {
     if (n > 1) && ((n as usize) < kPrecomputedFactorial.len()) {
         return log(kPrecomputedFactorial[n as usize - 1]);
     }
@@ -350,13 +327,8 @@ pub unsafe extern "C-unwind" fn blast_ln_gamma_int(n: i32) -> f64 {
 pub const MAX_DIAGS: i32 = 20;
 
 /// Romberg numerical integrator
-///  @param f Pointer to the function to integrate; the first argument
-///               is the variable to integrate over, the second is a pointer
-///               to a list of additional arguments that f may need
-///  @param fargs Pointer to an array of extra arguments or parameters
-///               needed to compute the function to be integrated. None
-///               of the items in this list may vary over the region
-///               of integration
+///  @param f The function to integrate; the argument
+///               is the variable to integrate over
 ///  @param p Left-hand endpoint of the integration interval
 ///  @param q Right-hand endpoint of the integration interval
 ///           (q is assumed > p)
@@ -368,9 +340,8 @@ pub const MAX_DIAGS: i32 = 20;
 ///  @param itmin The minimum number of diagnonal Romberg entries that
 ///               will be computed
 ///  @return The computed integral of f() between p and q
-pub unsafe extern "C-unwind" fn blast_romberg_integrate(
-    f: Option<unsafe extern "C-unwind" fn(f64, *mut c_void) -> f64>,
-    fargs: *mut c_void,
+pub fn blast_romberg_integrate(
+    mut f: impl FnMut(f64) -> f64,
     p: f64,
     q: f64,
     eps: f64,
@@ -403,11 +374,11 @@ pub unsafe extern "C-unwind" fn blast_romberg_integrate(
 
     npts = 1;
     h = q - p;
-    x = (f.unwrap_unchecked())(p, fargs);
+    x = f(p);
     if ABS(x) == HUGE_VAL {
         return x;
     }
-    y = (f.unwrap_unchecked())(q, fargs);
+    y = f(q);
     if ABS(y) == HUGE_VAL {
         return y;
     }
@@ -420,7 +391,7 @@ pub unsafe extern "C-unwind" fn blast_romberg_integrate(
         k = 0;
         x = p + 0.5 * h;
         while k < npts {
-            y = (f.unwrap_unchecked())(x, fargs);
+            y = f(x);
             if ABS(y) == HUGE_VAL {
                 return y;
             }
@@ -486,13 +457,8 @@ pub extern "C-unwind" fn blast_gcd(mut a: i32, mut b: i32) -> i32 {
 /// @param b Second integer [in] [out]
 /// @param c Third integer [in] [out]
 /// @return The greatest common divisor
-pub unsafe extern "C-unwind" fn blast_gdb3(a: *mut i32, b: *mut i32, c: *mut i32) -> i32 {
-    let g: i32;
-    if *b == 0 {
-        g = blast_gcd(*a, *c);
-    } else {
-        g = blast_gcd(*a, blast_gcd(*b, *c));
-    }
+pub fn blast_gdb3(a: &mut i32, b: &mut i32, c: &mut i32) -> i32 {
+    let g = if *b == 0 { blast_gcd(*a, *c) } else { blast_gcd(*a, blast_gcd(*b, *c)) };
     if g > 1 {
         *a /= g;
         *b /= g;
@@ -547,7 +513,7 @@ pub extern "C-unwind" fn blast_powi(mut x: f64, mut n: i32) -> f64 {
 /// Logarithm of the factorial
 ///  @param x input operand
 ///  @return log(1 * 2 * 3 * ... * x)
-pub unsafe extern "C-unwind" fn blast_ln_factorial(x: f64) -> f64 {
+pub extern "C-unwind" fn blast_ln_factorial(x: f64) -> f64 {
     if x <= 0.0 {
         return 0.0;
     } else {

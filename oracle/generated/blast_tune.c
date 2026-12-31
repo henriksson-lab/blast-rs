@@ -5,13 +5,6 @@
 
 void oracle_report_blast_tune(oracle_sink sink, void* ctx)
 {
-    R("MatrixData", sizeof((*(MatrixData*)0)), 0, _Alignof(__typeof__((*(MatrixData*)0))));
-    F("MatrixData", "matrix_dim_alloc", (*(MatrixData*)0), matrix_dim_alloc);
-    F("MatrixData", "matrix_dim", (*(MatrixData*)0), matrix_dim);
-    F("MatrixData", "hit_probability", (*(MatrixData*)0), hit_probability);
-    F("MatrixData", "percent_identity", (*(MatrixData*)0), percent_identity);
-    F("MatrixData", "power_matrix", (*(MatrixData*)0), power_matrix);
-    F("MatrixData", "prod_matrix", (*(MatrixData*)0), prod_matrix);
     K("TARGET_HIT_PROB@blast_tune", TARGET_HIT_PROB);
 }
 

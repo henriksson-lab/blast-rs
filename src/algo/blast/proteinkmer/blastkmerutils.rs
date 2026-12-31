@@ -3,9 +3,7 @@
 use super::mhfile::CMinHashFile;
 use super::pearson::*;
 use ncbi_toolkit::STR;
-use crate::algo::blast::core::blast_def::BlastSeqLoc;
 use crate::algo::blast::core::blast_encoding::AMINOACID_TO_NCBISTDAA;
-use crate::algo::blast::core::blast_filter::blast_seq_loc_free;
 use crate::algo::blast::core::blast_message::*;
 use crate::algo::blast::core::blast_seg::*;
 use ncbi_toolkit::corelib::string;
@@ -262,20 +260,10 @@ pub fn blast_kmer_get_kmer_set(query_sequence: &string, do_seg: bool, range: &TS
 
     // filter the query to remove overrepresented regions
     if do_seg {
-        unsafe {
-            let sp = seg_parameters_new_aa();
-            let mut seq_locs: *mut BlastSeqLoc = std::ptr::null_mut();
-            seq_buffer_seg(query_private.as_mut_ptr(), chunk_length, 0, sp, &mut seq_locs);
-            seg_parameters_free(sp);
-            // mask out low complexity regions with X residues
-            let mut itr = seq_locs;
-            while !itr.is_null() {
-                for i in (*(*itr).ssr).left..=(*(*itr).ssr).right {
-                    query_private[i as usize] = 21;
-                }
-                itr = (*itr).next;
-            }
-            blast_seq_loc_free(seq_locs);
+        let seq_locs = seq_buffer_seg(&query_private, 0, &mut seg_parameters_new_aa());
+        // mask out low complexity regions with X residues
+        for range in seq_locs.iter() {
+            query_private[range.left as usize..=range.right as usize].fill(21);
         }
     }
 

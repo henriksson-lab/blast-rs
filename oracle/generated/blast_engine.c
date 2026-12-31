@@ -51,14 +51,6 @@ void oracle_report_blast_engine(oracle_sink sink, void* ctx)
     F("BlastGapAlignStruct", "score", (*(BlastGapAlignStruct*)0), score);
     F("BlastGapAlignStruct", "jumper", (*(BlastGapAlignStruct*)0), jumper);
     F("BlastGapAlignStruct", "chaining", (*(BlastGapAlignStruct*)0), chaining);
-    R("SSplitQueryBlk", sizeof((*(SSplitQueryBlk*)0)), 0, _Alignof(__typeof__((*(SSplitQueryBlk*)0))));
-    F("SSplitQueryBlk", "num_chunks", (*(SSplitQueryBlk*)0), num_chunks);
-    F("SSplitQueryBlk", "chunk_query_map", (*(SSplitQueryBlk*)0), chunk_query_map);
-    F("SSplitQueryBlk", "chunk_ctx_map", (*(SSplitQueryBlk*)0), chunk_ctx_map);
-    F("SSplitQueryBlk", "chunk_offset_map", (*(SSplitQueryBlk*)0), chunk_offset_map);
-    F("SSplitQueryBlk", "chunk_bounds", (*(SSplitQueryBlk*)0), chunk_bounds);
-    F("SSplitQueryBlk", "chunk_overlap_sz", (*(SSplitQueryBlk*)0), chunk_overlap_sz);
-    F("SSplitQueryBlk", "gapped_merge", (*(SSplitQueryBlk*)0), gapped_merge);
     R("BlastHSPWriter", sizeof((*(struct BlastHSPWriter*)0)), 0, _Alignof(__typeof__((*(struct BlastHSPWriter*)0))));
     F("BlastHSPWriter", "data", (*(struct BlastHSPWriter*)0), data);
     F("BlastHSPWriter", "InitFnPtr", (*(struct BlastHSPWriter*)0), InitFnPtr);

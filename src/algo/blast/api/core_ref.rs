@@ -388,7 +388,7 @@ impl<'a> CCoreRef<'a, SPHIQueryInfo> {
     /// `SPHIQueryInfoCopy()`
     pub fn copy(self) -> CSPHIQueryInfo {
         // Safety: that of `new()`
-        CSPHIQueryInfo::new(unsafe { sphi_query_info_copy(self.0) })
+        unsafe { CSPHIQueryInfo::new(sphi_query_info_copy(self.0)) }
     }
 
     pub fn occurrences(self) -> &'a [SPHIPatternInfo] {

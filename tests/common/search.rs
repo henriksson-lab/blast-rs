@@ -208,10 +208,20 @@ unsafe fn genetic_code(side: Side) -> *mut u8 {
     static ONCE: [std::sync::Once; 2] = [const { std::sync::Once::new() }; 2];
     unsafe {
         ONCE[side as usize].call_once(|| {
-            f!(side, gencode_singleton::gen_code_singleton_init, oracle_gencode_singleton__GenCodeSingletonInit, ())();
-            f!(side, gencode_singleton::gen_code_singleton_add, oracle_gencode_singleton__GenCodeSingletonAdd, (_, _))(1, encode(GENCODE1, true).as_ptr());
+            let code = encode(GENCODE1, true);
+            if side == Side::C {
+                crate::c_fn!(oracle_gencode_singleton__GenCodeSingletonInit: unsafe extern "C-unwind" fn())();
+                crate::c_fn!(oracle_gencode_singleton__GenCodeSingletonAdd: unsafe extern "C-unwind" fn(u32, *const u8) -> i16)(1, code.as_ptr());
+            } else {
+                gencode_singleton::gen_code_singleton_init();
+                gencode_singleton::gen_code_singleton_add(1, code.first_chunk());
+            }
         });
-        f!(side, gencode_singleton::gen_code_singleton_find, oracle_gencode_singleton__GenCodeSingletonFind, (_))(1)
+        if side == Side::C {
+            crate::c_fn!(oracle_gencode_singleton__GenCodeSingletonFind: unsafe extern "C-unwind" fn(u32) -> *mut u8)(1)
+        } else {
+            gencode_singleton::gen_code_singleton_find(1).unwrap().as_ptr().cast_mut()
+        }
     }
 }
 

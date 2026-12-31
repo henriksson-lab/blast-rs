@@ -1,7 +1,7 @@
 //! algo/blast/api/blast_aux_priv: auxiliary functions of the C++ side.
 use super::blast_dbindex::{clear_db_index_callbacks, set_up_db_index_callbacks};
 use super::blast_aux::{CBlast_Message, CSBlastProgress};
-use super::core_own::CBlastSeqLoc;
+use crate::algo::blast::core::blast_filter::CBlastSeqLoc;
 use super::core_ref::*;
 use super::blast_exception::CBlastException;
 use super::blast_options::CBlastOptions;
@@ -236,7 +236,7 @@ pub fn blast_setup_preliminary_search_ex(qf: &Arc<dyn IQueryFactory>, options: &
     }
 
     internal_data.m_FnInterrupt = None;
-    internal_data.m_ProgressMonitor = Some(Arc::new(CSBlastProgress::new(null_mut())));
+    internal_data.m_ProgressMonitor = Some(Arc::new(CSBlastProgress::default()));
     drop(internal_data);
     Ok(retval)
 }

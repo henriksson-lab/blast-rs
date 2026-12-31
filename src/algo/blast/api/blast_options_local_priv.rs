@@ -566,17 +566,18 @@ impl CBlastOptionsLocal {
             unsafe { f(&mut p) };
             p
         }
+        // Safety: the structures are new
         CBlastOptionsLocal {
-            m_QueryOpts: CQuerySetUpOptions::new(s_new(blast_query_set_up_options_new)),
-            m_InitWordOpts: CBlastInitialWordOptions::new(s_calloc()),
-            m_LutOpts: CLookupTableOptions::new(s_calloc()),
-            m_ExtnOpts: CBlastExtensionOptions::new(s_calloc()),
-            m_HitSaveOpts: CBlastHitSavingOptions::new(s_calloc()),
-            m_ScoringOpts: CBlastScoringOptions::new(s_calloc()),
-            m_EffLenOpts: CBlastEffectiveLengthsOptions::new(s_new(blast_effective_lengths_options_new)),
-            m_DbOpts: CBlastDatabaseOptions::new(s_new(blast_database_options_new)),
-            m_PSIBlastOpts: CPSIBlastOptions::new(s_new(psi_blast_options_new)),
-            m_DeltaBlastOpts: CPSIBlastOptions::new(s_new(psi_blast_options_new)),
+            m_QueryOpts: unsafe { CQuerySetUpOptions::new(s_new(blast_query_set_up_options_new)) },
+            m_InitWordOpts: unsafe { CBlastInitialWordOptions::new(s_calloc()) },
+            m_LutOpts: unsafe { CLookupTableOptions::new(s_calloc()) },
+            m_ExtnOpts: unsafe { CBlastExtensionOptions::new(s_calloc()) },
+            m_HitSaveOpts: unsafe { CBlastHitSavingOptions::new(s_calloc()) },
+            m_ScoringOpts: unsafe { CBlastScoringOptions::new(s_calloc()) },
+            m_EffLenOpts: unsafe { CBlastEffectiveLengthsOptions::new(s_new(blast_effective_lengths_options_new)) },
+            m_DbOpts: unsafe { CBlastDatabaseOptions::new(s_new(blast_database_options_new)) },
+            m_PSIBlastOpts: unsafe { CPSIBlastOptions::new(s_new(psi_blast_options_new)) },
+            m_DeltaBlastOpts: unsafe { CPSIBlastOptions::new(s_new(psi_blast_options_new)) },
             m_Program: Cell::new(eBlastNotSet),
             m_UseMBIndex: Cell::new(false),
             m_ForceMBIndex: Cell::new(false),
@@ -712,15 +713,16 @@ impl CBlastOptionsLocal {
 /// `x_DoDeepCopy`. Like the original, it does not copy `m_OldStyleMBIndex` (unset there, false here).
 impl Clone for CBlastOptionsLocal {
     fn clone(&self) -> Self {
+        // Safety: the structures are new
         CBlastOptionsLocal {
             m_QueryOpts: Self::x_copy_c_query_set_up_options(&self.m_QueryOpts),
             m_LutOpts: Self::x_copy_c_lookup_table_options(&self.m_LutOpts),
-            m_InitWordOpts: CBlastInitialWordOptions::new(s_plain_dup(&self.m_InitWordOpts.view())),
-            m_ExtnOpts: CBlastExtensionOptions::new(s_plain_dup(&self.m_ExtnOpts.view())),
+            m_InitWordOpts: unsafe { CBlastInitialWordOptions::new(s_plain_dup(&self.m_InitWordOpts.view())) },
+            m_ExtnOpts: unsafe { CBlastExtensionOptions::new(s_plain_dup(&self.m_ExtnOpts.view())) },
             m_HitSaveOpts: Self::x_copy_c_blast_hit_saving_options(&self.m_HitSaveOpts),
-            m_PSIBlastOpts: CPSIBlastOptions::new(s_plain_dup(&self.m_PSIBlastOpts.view())),
-            m_DeltaBlastOpts: CPSIBlastOptions::new(s_plain_dup(&self.m_DeltaBlastOpts.view())),
-            m_DbOpts: CBlastDatabaseOptions::new(s_plain_dup(&self.m_DbOpts.view())),
+            m_PSIBlastOpts: unsafe { CPSIBlastOptions::new(s_plain_dup(&self.m_PSIBlastOpts.view())) },
+            m_DeltaBlastOpts: unsafe { CPSIBlastOptions::new(s_plain_dup(&self.m_DeltaBlastOpts.view())) },
+            m_DbOpts: unsafe { CBlastDatabaseOptions::new(s_plain_dup(&self.m_DbOpts.view())) },
             m_ScoringOpts: Self::x_copy_c_blast_scoring_options(&self.m_ScoringOpts),
             m_EffLenOpts: Self::x_copy_c_blast_effective_lengths_options(&self.m_EffLenOpts),
             m_Program: self.m_Program.clone(),

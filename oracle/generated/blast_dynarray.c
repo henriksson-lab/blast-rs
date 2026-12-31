@@ -5,24 +5,6 @@
 
 void oracle_report_blast_dynarray(oracle_sink sink, void* ctx)
 {
-    R("SDynamicUint4Array", sizeof((*(SDynamicUint4Array*)0)), 0, _Alignof(__typeof__((*(SDynamicUint4Array*)0))));
-    F("SDynamicUint4Array", "num_used", (*(SDynamicUint4Array*)0), num_used);
-    F("SDynamicUint4Array", "num_allocated", (*(SDynamicUint4Array*)0), num_allocated);
-    F("SDynamicUint4Array", "data", (*(SDynamicUint4Array*)0), data);
-    R("SDynamicInt4Array", sizeof((*(SDynamicInt4Array*)0)), 0, _Alignof(__typeof__((*(SDynamicInt4Array*)0))));
-    F("SDynamicInt4Array", "num_used", (*(SDynamicInt4Array*)0), num_used);
-    F("SDynamicInt4Array", "num_allocated", (*(SDynamicInt4Array*)0), num_allocated);
-    F("SDynamicInt4Array", "data", (*(SDynamicInt4Array*)0), data);
-    R("SGenCodeNode", sizeof((*(SGenCodeNode*)0)), 0, _Alignof(__typeof__((*(SGenCodeNode*)0))));
-    F("SGenCodeNode", "gc_id", (*(SGenCodeNode*)0), gc_id);
-    F("SGenCodeNode", "gc_str", (*(SGenCodeNode*)0), gc_str);
-    R("SDynamicSGenCodeNodeArray", sizeof((*(SDynamicSGenCodeNodeArray*)0)), 0, _Alignof(__typeof__((*(SDynamicSGenCodeNodeArray*)0))));
-    F("SDynamicSGenCodeNodeArray", "num_used", (*(SDynamicSGenCodeNodeArray*)0), num_used);
-    F("SDynamicSGenCodeNodeArray", "num_allocated", (*(SDynamicSGenCodeNodeArray*)0), num_allocated);
-    F("SDynamicSGenCodeNodeArray", "data", (*(SDynamicSGenCodeNodeArray*)0), data);
-    K("INIT_NUM_ELEMENTS@blast_dynarray", INIT_NUM_ELEMENTS);
-    K("INIT_NUM_GEN_CODES@blast_dynarray", INIT_NUM_GEN_CODES);
-    K("kResizeFactor@blast_dynarray", kResizeFactor);
 }
 
 /* Addresses of the functions here, static ones included, for comparison. */

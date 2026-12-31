@@ -101,7 +101,7 @@ impl CPrelimSearchThread {
         // The BlastQueryInfo field needs to be copied to silence Thread Sanitizer warnings, and probably
         // to ensure MT-safety too.
         // Safety: it copies the structure
-        let query_info = CBlastQueryInfo::new(unsafe { blast_query_info_dup(internal_data.m_QueryInfo) });
+        let query_info = unsafe { CBlastQueryInfo::new(blast_query_info_dup(internal_data.m_QueryInfo)) };
         m_InternalData.m_QueryInfo = query_info.get();
         Ok(CPrelimSearchThread { m_InternalData, _m_QueryInfo: query_info })
     }

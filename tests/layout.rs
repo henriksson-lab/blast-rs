@@ -82,5 +82,5 @@ fn declarations_match_c() {
         }
     }
     assert!(bad.is_empty(), "{} mismatches:\n{}", bad.len(), bad.join("\n"));
-    assert!(c.len() > 2000);
+    assert!(c.len() > 1000);
 }

@@ -325,7 +325,7 @@ impl IPssmInputData for CPsiBlastInputData {
         self.m_MsaDimensions.num_seqs = self.x_count_and_select_qualifying_alignments()?;
 
         // Create multiple alignment data structure and populate with query sequence
-        let mut data = CPSIMsa::new(unsafe { psi_msa_new(&self.m_MsaDimensions) });
+        let mut data = unsafe { CPSIMsa::new(psi_msa_new(&self.m_MsaDimensions)) };
         let Some(mut msa) = data.view_mut() else {
             NCBI_THROW!(CBlastSystemException, eOutOfMemory, "Multiple alignment data structure");
         };

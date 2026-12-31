@@ -3,7 +3,7 @@
 #![allow(non_upper_case_globals)]
 #[macro_use]
 mod common;
-use blast_rs::algo::blast::core::{blast_def::*, blast_hits::*, blast_itree::*, blast_nalookup::*, blast_options::*, blast_program::*, blast_query_info::*, gapinfo::*, hspfilter_besthit::*, hspfilter_mapper::*, jumper::*, spliced_hits::*};
+use blast_rs::algo::blast::core::{blast_def::*, blast_hits::*, blast_itree::*, blast_nalookup::*, blast_options::*, blast_program::*, blast_query_info::*, gapinfo::*, blast_hspstream::*, split_query::*, hspfilter_besthit::*, hspfilter_mapper::*, jumper::*, spliced_hits::*};
 use common::{Rng, search::*};
 use std::ffi::c_void;
 use std::fmt::Write;
@@ -284,28 +284,79 @@ fn streams() {
         }
     });
 }
+/// The block of a split query, on either side
+enum Chunks { C(*mut c_void), R(SSplitQueryBlk) }
+impl Chunks {
+    fn new(s: Side) -> Self {
+        if s == Side::C { Chunks::C(unsafe { c_fn!(oracle_split_query__SplitQueryBlkNew: unsafe extern "C-unwind" fn(u32, u8) -> *mut c_void)(2, 1) }) } else { Chunks::R(split_query_blk_new(2, 1).unwrap()) }
+    }
+    fn overlap(&mut self, size: usize) -> (usize, u8) {
+        match self {
+            Chunks::C(b) => unsafe {
+                c_fn!(oracle_split_query__SplitQueryBlk_SetChunkOverlapSize: unsafe extern "C-unwind" fn(*mut c_void, usize) -> i16)(*b, size);
+                (c_fn!(oracle_split_query__SplitQueryBlk_GetChunkOverlapSize: unsafe extern "C-unwind" fn(*mut c_void) -> usize)(*b), c_fn!(oracle_split_query__SplitQueryBlk_AllowGap: unsafe extern "C-unwind" fn(*mut c_void) -> u8)(*b))
+            },
+            Chunks::R(b) => { split_query_blk_set_chunk_overlap_size(b, size); (split_query_blk_get_chunk_overlap_size(b), split_query_blk_allow_gap(b)) }
+        }
+    }
+    fn add_query(&mut self, q: u32, chunk: u32) -> i16 {
+        match self { Chunks::C(b) => unsafe { c_fn!(oracle_split_query__SplitQueryBlk_AddQueryToChunk: unsafe extern "C-unwind" fn(*mut c_void, u32, u32) -> i16)(*b, q, chunk) }, Chunks::R(b) => split_query_blk_add_query_to_chunk(b, q, chunk) }
+    }
+    fn add_context(&mut self, c: i32, chunk: u32) -> i16 {
+        match self { Chunks::C(b) => unsafe { c_fn!(oracle_split_query__SplitQueryBlk_AddContextToChunk: unsafe extern "C-unwind" fn(*mut c_void, i32, u32) -> i16)(*b, c, chunk) }, Chunks::R(b) => split_query_blk_add_context_to_chunk(b, c, chunk) }
+    }
+    fn add_offset(&mut self, c: u32, chunk: u32) -> i16 {
+        match self { Chunks::C(b) => unsafe { c_fn!(oracle_split_query__SplitQueryBlk_AddContextOffsetToChunk: unsafe extern "C-unwind" fn(*mut c_void, u32, u32) -> i16)(*b, c, chunk) }, Chunks::R(b) => split_query_blk_add_context_offset_to_chunk(b, c, chunk) }
+    }
+    fn bounds(&mut self, chunk: u32, from: u32, to: u32) -> i16 {
+        match self { Chunks::C(b) => unsafe { c_fn!(oracle_split_query__SplitQueryBlk_SetChunkBounds: unsafe extern "C-unwind" fn(*mut c_void, u32, u32, u32) -> i16)(*b, chunk, from, to) }, Chunks::R(b) => split_query_blk_set_chunk_bounds(b, chunk, from, to) }
+    }
+    /// Bounds, number of queries, queries, contexts and offsets of a chunk
+    fn all(&self, chunk: u32) -> Option<((usize, usize), usize, Vec<u32>, Vec<i32>, Vec<u32>)> {
+        match self {
+            Chunks::C(b) => unsafe {
+                type G<T> = unsafe extern "C-unwind" fn(*mut c_void, u32, *mut T) -> i16;
+                let (mut x, mut y, mut m, mut q, mut v, mut w, mut k) = (0, 0, 0, null_mut(), null_mut(), null_mut(), 0u32);
+                let r = c_fn!(oracle_split_query__SplitQueryBlk_GetChunkBounds: unsafe extern "C-unwind" fn(*mut c_void, u32, *mut usize, *mut usize) -> i16)(*b, chunk, &mut x, &mut y);
+                assert_eq!(r, c_fn!(oracle_split_query__SplitQueryBlk_GetNumQueriesForChunk: G<usize>)(*b, chunk, &mut m));
+                assert_eq!(r, c_fn!(oracle_split_query__SplitQueryBlk_GetQueryIndicesForChunk: G<*mut u32>)(*b, chunk, &mut q));
+                assert_eq!(r, c_fn!(oracle_split_query__SplitQueryBlk_GetQueryContextsForChunk: unsafe extern "C-unwind" fn(*mut c_void, u32, *mut *mut i32, *mut u32) -> i16)(*b, chunk, &mut v, &mut k));
+                assert_eq!(r, c_fn!(oracle_split_query__SplitQueryBlk_GetContextOffsetsForChunk: G<*mut u32>)(*b, chunk, &mut w));
+                if r != 0 { return None }
+                let ends = |p: *mut u32| (0..).map(|i| *p.add(i)).take_while(|x| *x != u32::MAX).collect();
+                let all = ((x, y), m, ends(q), std::slice::from_raw_parts(v, k as usize).to_vec(), ends(w));
+                for p in [q.cast::<c_void>(), v.cast(), w.cast()] { libc::free(p) }
+                Some(all)
+            },
+            Chunks::R(b) => {
+                let bounds = split_query_blk_get_chunk_bounds(b, chunk);
+                let n = split_query_blk_get_num_queries_for_chunk(b, chunk);
+                let q = split_query_blk_get_query_indices_for_chunk(b, chunk);
+                let v = split_query_blk_get_query_contexts_for_chunk(b, chunk);
+                let w = split_query_blk_get_context_offsets_for_chunk(b, chunk);
+                Some((bounds?, n?, q?.to_vec(), v?.to_vec(), w?.to_vec()))
+            }
+        }
+    }
+    unsafe fn merge(&self, chunk: u32, from: *mut BlastHSPStream, to: *mut BlastHSPStream) -> i32 {
+        unsafe { match self { Chunks::C(b) => c_fn!(oracle_blast_hspstream__BlastHSPStreamMerge: unsafe extern "C-unwind" fn(*mut c_void, u32, *mut BlastHSPStream, *mut BlastHSPStream) -> i32)(*b, chunk, from, to), Chunks::R(b) => blast_hsp_stream_merge(b, chunk, from, to) } }
+    }
+}
+impl Drop for Chunks { fn drop(&mut self) { if let Chunks::C(b) = self { unsafe { c_fn!(oracle_split_query__SplitQueryBlkFree: unsafe extern "C-unwind" fn(*mut c_void) -> *mut c_void)(*b); } } } }
+
 #[test]
 fn query_chunks() {
     both("bookkeeping and merging", |s, o| unsafe {
         for (p, n) in [(eBlastTypeBlastp, 1u32), (eBlastTypeBlastx, 6)] {
             // Three queries, the second one running on into the second chunk.
-            let b = k!(s, split_query_blk_new(2, 1));
-            say!(o, "{}", k!(s, split_query_blk_set_chunk_overlap_size(b, 60)));
-            say!(o, "{} {}", k!(s, split_query_blk_get_chunk_overlap_size(b)), k!(s, split_query_blk_allow_gap(b)));
-            for (chunk, q, from) in [(0, 0, 0), (0, 1, 0), (1, 1, 140), (1, 2, 0)] {
-                say!(o, "{}", k!(s, split_query_blk_add_query_to_chunk(b, q, chunk)));
-                for c in 0..n { say!(o, "{} {}", k!(s, split_query_blk_add_context_to_chunk(b, (q * n + c) as i32, chunk)), k!(s, split_query_blk_add_context_offset_to_chunk(b, if c < 3 { from } else { 0 }, chunk))) }
+            let mut b = Chunks::new(s);
+            say!(o, "{:?}", b.overlap(60));
+            for (chunk, q, from) in [(0, 0, 0), (0, 1, 0), (1, 1, 140), (1, 2, 0), (2, 2, 0)] {
+                say!(o, "{}", b.add_query(q, chunk));
+                for c in 0..n { say!(o, "{} {}", b.add_context((q * n + c) as i32, chunk), b.add_offset(if c < 3 { from } else { 0 }, chunk)) }
             }
-            for (c, lo, hi) in [(0, 0, 500), (1, 440, 900)] { say!(o, "{}", k!(s, split_query_blk_set_chunk_bounds(b, c, lo, hi))) }
-            for c in 0..2 {
-                let (mut x, mut y, mut m) = (0, 0, 0);
-                say!(o, "{} {}", k!(s, split_query_blk_get_chunk_bounds(b, c, &mut x, &mut y)), k!(s, split_query_blk_get_num_queries_for_chunk(b, c, &mut m)));
-                say!(o, "{x} {y} {m}");
-                let (mut q, mut v, mut w, mut k) = (null_mut(), null_mut(), null_mut(), 0);
-                say!(o, "{} {} {}", k!(s, split_query_blk_get_query_indices_for_chunk(b, c, &mut q)), k!(s, split_query_blk_get_query_contexts_for_chunk(b, c, &mut v, &mut k)), k!(s, split_query_blk_get_context_offsets_for_chunk(b, c, &mut w)));
-                say!(o, "{:?} {:?} {:?}", std::slice::from_raw_parts(q, 3), std::slice::from_raw_parts(v, k as usize), std::slice::from_raw_parts(w, k as usize + 1));
-                for p in [q.cast::<c_void>(), v.cast(), w.cast()] { libc::free(p) }
-            }
+            for (c, lo, hi) in [(0, 0, 500), (1, 440, 900), (2, 1, 2)] { say!(o, "{}", b.bounds(c, lo, hi)) }
+            for c in 0..3 { say!(o, "{:?}", b.all(c)) }
             let mut all = setup(s, p, 3, 900);
             all.x.hits(1e9, 100, 0, 0);
             let whole = stream(s, &all, 3);
@@ -315,13 +366,12 @@ fn query_chunks() {
                 let part = stream(s, &t, 2);
                 let mut g = Rng(40);
                 for oid in 0..30 { for q in 0..2 { let v = some_hits(s, &mut g, q, n as i32); if v.is_empty() { continue } let mut l = list(s, oid, q, &v); k!(s, blast_hsp_stream_write(part, &mut l)); } }
-                say!(o, "{}", k!(s, blast_hsp_stream_merge(b, c, part, whole)));
+                say!(o, "{}", b.merge(c, part, whole));
                 k!(s, blast_hsp_stream_free(part));
                 show_results(o, (*whole).results);
             }
-            say!(o, "{}", k!(s, blast_hsp_stream_merge(b, 0, null_mut(), whole)));
+            say!(o, "{}", b.merge(0, null_mut(), whole));
             k!(s, blast_hsp_stream_free(whole));
-            say!(o, "{}", k!(s, split_query_blk_free(b)).is_null());
         }
     });
 }

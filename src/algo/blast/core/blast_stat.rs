@@ -4980,23 +4980,22 @@ pub struct SRombergCbackArgs {
 ///  and Altschul, PNAS USA, 90, 5873-5877 (1993).
 ///
 /// @param x variable to integrate over [in]
-/// @param vp pointer to parameters [in]
+/// @param callback_args parameters [in]
 /// @return value of integrand
-pub unsafe extern "C-unwind" fn s_outer_integral_cback(x: f64, vp: *mut c_void) -> f64 {
-    let callback_args: *mut SRombergCbackArgs = vp.cast();
-    let y: f64 = exp(x - (*callback_args).sdvir);
+pub fn s_outer_integral_cback(x: f64, callback_args: &SRombergCbackArgs) -> f64 {
+    let y = exp(x - callback_args.sdvir);
 
     if y == HUGE_VAL {
         return 0.0;
     }
 
-    if (*callback_args).num_hsps_minus_2 == 0 {
-        return exp((*callback_args).adj2 - y);
+    if callback_args.num_hsps_minus_2 == 0 {
+        return exp(callback_args.adj2 - y);
     }
     if x == 0.0 {
         return 0.0;
     }
-    exp((*callback_args).num_hsps_minus_2 as f64 * log(x) + (*callback_args).adj2 - y)
+    exp(callback_args.num_hsps_minus_2 as f64 * log(x) + callback_args.adj2 - y)
 }
 
 /// Callback for the Romberg integration function.
@@ -5006,16 +5005,13 @@ pub unsafe extern "C-unwind" fn s_outer_integral_cback(x: f64, vp: *mut c_void) 
 ///  and Altschul, PNAS USA, 90, 5873-5877 (1993).
 ///
 /// @param s variable to integrate over [in]
-/// @param vp pointer to parameters [in]
+/// @param callback_args parameters [in]
 /// @return value of integrand
-pub unsafe extern "C-unwind" fn s_inner_integral_cback(s: f64, vp: *mut c_void) -> f64 {
-    let mx: f64;
-    let callback_args: *mut SRombergCbackArgs = vp.cast();
-
-    (*callback_args).adj2 = (*callback_args).adj1 - s;
-    (*callback_args).sdvir = s / (*callback_args).num_hsps as f64;
-    mx = if s > 0.0 { (*callback_args).sdvir + 3.0 } else { 3.0 };
-    blast_romberg_integrate(Some(s_outer_integral_cback), vp, 0.0, mx, (*callback_args).epsilon, 0, 1)
+pub fn s_inner_integral_cback(s: f64, callback_args: &mut SRombergCbackArgs) -> f64 {
+    callback_args.adj2 = callback_args.adj1 - s;
+    callback_args.sdvir = s / callback_args.num_hsps as f64;
+    let mx = if s > 0.0 { callback_args.sdvir + 3.0 } else { 3.0 };
+    blast_romberg_integrate(|x| s_outer_integral_cback(x, callback_args), 0.0, mx, callback_args.epsilon, 0, 1)
 }
 
 ///   Evaluate the following double integral, where r = number of segments
@@ -5030,7 +5026,7 @@ pub unsafe extern "C-unwind" fn s_inner_integral_cback(s: f64, vp: *mut c_void) 
 /// @param r number of segments
 /// @param s adjusted score in nats
 /// @return P value
-pub unsafe extern "C-unwind" fn s_blast_sum_p_calc(r: i32, s: f64) -> f64 {
+pub extern "C-unwind" fn s_blast_sum_p_calc(r: i32, s: f64) -> f64 {
     let r1: i32;
     let mut itmin: i32;
     let t: f64;
@@ -5039,7 +5035,6 @@ pub unsafe extern "C-unwind" fn s_blast_sum_p_calc(r: i32, s: f64) -> f64 {
     let stddev: f64;
     let stddev4: f64;
     let logr: f64;
-    let mut callback_args: SRombergCbackArgs = core::mem::zeroed();
     let k_sump_epsilon: f64 = 0.002;
 
     if r == 1 {
@@ -5103,29 +5098,24 @@ pub unsafe extern "C-unwind" fn s_blast_sum_p_calc(r: i32, s: f64) -> f64 {
         itmin = 2;
     }
 
-    memset((&raw mut callback_args).cast(), 0, size_of::<SRombergCbackArgs>());
-    callback_args.num_hsps = r;
-    callback_args.num_hsps_minus_2 = r - 2;
-    callback_args.adj1 =
-        callback_args.num_hsps_minus_2 as f64 * logr - blast_ln_gamma_int(r1) - blast_ln_gamma_int(r);
-    callback_args.epsilon = k_sump_epsilon;
+    let mut callback_args = SRombergCbackArgs {
+        num_hsps: r,
+        num_hsps_minus_2: r - 2,
+        adj1: (r - 2) as f64 * logr - blast_ln_gamma_int(r1) - blast_ln_gamma_int(r),
+        adj2: 0.0,
+        sdvir: 0.0,
+        epsilon: k_sump_epsilon,
+    };
 
     loop {
-        d = blast_romberg_integrate(
-            Some(s_inner_integral_cback),
-            (&raw mut callback_args).cast(),
-            s,
-            t,
-            callback_args.epsilon,
-            0,
-            itmin,
-        );
+        d = blast_romberg_integrate(|x| s_inner_integral_cback(x, &mut callback_args), s, t, k_sump_epsilon, 0, itmin);
         if d == HUGE_VAL {
             return d;
         }
-        if !(s < mean && d < 0.4 && post_inc!(itmin) < 4) {
+        if !(s < mean && d < 0.4 && itmin < 4) {
             break;
         }
+        itmin += 1;
     }
 
     if d < 1.0 { d } else { 1.0 }

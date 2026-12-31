@@ -1829,11 +1829,11 @@ pub unsafe extern "C-unwind" fn blast_compute_traceback_mt(
                 {
                     if actual_num_threads > 1 {
                         (*seq_arg.seq).gen_code_string =
-                            gen_code_singleton_find(default_db_genetic_code as u32);
+                            gen_code_singleton_find(default_db_genetic_code as u32).map_or(null_mut(), |s| s.as_ptr().cast_mut());
                         debug_assert!(!(*seq_arg.seq).gen_code_string.is_null());
                     } else {
                         (*seq_arg.seq).gen_code_string =
-                            gen_code_singleton_find(default_db_genetic_code as u32);
+                            gen_code_singleton_find(default_db_genetic_code as u32).map_or(null_mut(), |s| s.as_ptr().cast_mut());
                     }
                 }
 
@@ -1928,11 +1928,11 @@ pub unsafe extern "C-unwind" fn blast_compute_traceback_mt(
                             {
                                 if actual_num_threads > 1 {
                                     (*seq_arg.seq).gen_code_string =
-                                        gen_code_singleton_find(default_db_genetic_code as u32);
+                                        gen_code_singleton_find(default_db_genetic_code as u32).map_or(null_mut(), |s| s.as_ptr().cast_mut());
                                     debug_assert!(!(*seq_arg.seq).gen_code_string.is_null());
                                 } else {
                                     (*seq_arg.seq).gen_code_string =
-                                        gen_code_singleton_find(default_db_genetic_code as u32);
+                                        gen_code_singleton_find(default_db_genetic_code as u32).map_or(null_mut(), |s| s.as_ptr().cast_mut());
                                 }
                             }
 

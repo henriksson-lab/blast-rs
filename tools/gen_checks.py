@@ -39,7 +39,7 @@ def record(tu, mod, name, e_, cexpr):
 def same_layout(mod, name):
     """False for a type that is safe Rust now, whose layout is its own"""
     f = f'{ROOT}/{"" if mod[0] == "algo" else "ncbi-toolkit/"}src/{"/".join(mod)}.rs'
-    if os.path.exists(f) and re.search(rf'(?m)^pub trait {name}\b', open(f).read()):
+    if os.path.exists(f) and re.search(rf'(?m)^pub (?:trait {name}\b|type {name} = Vec<)', open(f).read()):
         return False
     k = re.search(rf'(?m)^((?:#\[.*\]\n)*)pub struct {name}(?:<[^{{]*>)? \{{', open(f).read()) if os.path.exists(f) else None
     return not k or 'repr(C' in k.group(1)

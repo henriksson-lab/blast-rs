@@ -100,7 +100,8 @@ pub trait ILocalQueryData: Send + Sync {
     /// to be used in the context of query splitting ONLY, as the sequence data for the full query is
     /// only needed to set up the BlastScoreBlk and Blast_KarlinBlks, and can be deleted afterwards.
     fn flush_sequence_data(&self) {
-        self.base().m_SeqBlk.reset(core::ptr::null_mut());
+        // Safety: nobody uses the pointer from `get_sequence_blk()` any more
+        unsafe { self.base().m_SeqBlk.reset(core::ptr::null_mut()) };
     }
 
     /// Validate offset in query vector; as in the original the number of queries itself passes.

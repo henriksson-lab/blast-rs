@@ -1,14 +1,11 @@
 //! Port of `include/algo/blast/core/blast_tune.h` and `src/algo/blast/core/blast_tune.c` (NCBI BLAST+ 2.17.0).
 
-use libc::{memset, realloc};
-use crate::algo::blast::core::blast_def::sfree;
 use crate::algo::blast::core::ncbi_std::MIN;
 
 // ===== src/algo/blast/core/blast_tune.c =====
 
 /// structure containing intermediate data to be processed
-#[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Default)]
 pub struct MatrixData {
     /// max matrix size
     pub matrix_dim_alloc: i32,
@@ -23,9 +20,9 @@ pub struct MatrixData {
     /// to choose the blastn word size
     pub percent_identity: f64,
     /// space for iterated Markov chain
-    pub power_matrix: *mut f64,
+    pub power_matrix: Vec<f64>,
     /// scratch space for matrix multiply
-    pub prod_matrix: *mut f64,
+    pub prod_matrix: Vec<f64>,
 }
 
 /// the probability that a random alignment will be found.
@@ -34,28 +31,6 @@ pub struct MatrixData {
 /// this probability of finding a random alignment
 pub const TARGET_HIT_PROB: f64 = 0.98;
 
-/// initialize intermediate state. Note that memory for
-///  the matrices gets allocated later.
-/// @param m pointer to intermediate state [in][out]
-/// @return -1 if m is NULL, zero otherwise
-pub unsafe extern "C-unwind" fn s_matrix_data_init(m: *mut MatrixData) -> i16 {
-    if m.is_null() {
-        return -1;
-    }
-
-    memset(m.cast(), 0, size_of::<MatrixData>());
-    0
-}
-
-/// Free previously allocated scratch data
-/// @param m pointer to intermediate state [in][out]
-pub unsafe extern "C-unwind" fn s_matrix_data_free(m: *mut MatrixData) {
-    if !m.is_null() {
-        sfree!((*m).power_matrix);
-        sfree!((*m).prod_matrix);
-    }
-}
-
 /// Set up for the next calculation of hit probability.
 /// @param m Space for the Markov chain calculation [in][out]
 /// @param new_word_size The blastn word size to be used
@@ -63,36 +38,20 @@ pub unsafe extern "C-unwind" fn s_matrix_data_free(m: *mut MatrixData) {
 ///              matrix has dimension one larger than this [in]
 /// @param percent_identity The desired amount of identity in
 ///              alignments. A fractional number (0...1) [in]
-/// @return 0 if successful
-pub unsafe extern "C-unwind" fn s_matrix_data_reset(
-    m: *mut MatrixData,
-    new_word_size: i32,
-    percent_identity: f64,
-) -> i16 {
-    if m.is_null() {
-        return -1;
-    }
-
-    (*m).hit_probability = 0.0;
-    (*m).percent_identity = percent_identity;
-    (*m).matrix_dim = new_word_size + 1;
+pub fn s_matrix_data_reset(m: &mut MatrixData, new_word_size: i32, percent_identity: f64) {
+    m.hit_probability = 0.0;
+    m.percent_identity = percent_identity;
+    m.matrix_dim = new_word_size + 1;
 
     /* reallocate the two scratch matrices only if the new
     matrix dimension exceeds the amount of space previously
     allocated */
-    if (*m).matrix_dim > (*m).matrix_dim_alloc {
-        let num_cells: i32 = (*m).matrix_dim * (*m).matrix_dim;
-        (*m).matrix_dim_alloc = (*m).matrix_dim;
-        (*m).power_matrix = realloc((*m).power_matrix.cast(), num_cells as usize * size_of::<f64>()).cast();
-        (*m).prod_matrix = realloc((*m).prod_matrix.cast(), num_cells as usize * size_of::<f64>()).cast();
-
-        if (*m).power_matrix.is_null() || (*m).prod_matrix.is_null() {
-            sfree!((*m).power_matrix);
-            sfree!((*m).prod_matrix);
-            return -2;
-        }
+    if m.matrix_dim > m.matrix_dim_alloc {
+        let num_cells = (m.matrix_dim * m.matrix_dim) as usize;
+        m.matrix_dim_alloc = m.matrix_dim;
+        m.power_matrix.resize(num_cells, 0.0);
+        m.prod_matrix.resize(num_cells, 0.0);
     }
-    0
 }
 
 /// Loads the initial value for matrix exponentiation. This is
@@ -101,21 +60,19 @@ pub unsafe extern "C-unwind" fn s_matrix_data_reset(
 /// @param matrix_dim Dimension of the matrix [in]
 /// @param identity The desired amount of identity in
 ///              alignments. A fractional number (0...1) [in]
-pub unsafe extern "C-unwind" fn s_set_initial_matrix(matrix: *mut f64, matrix_dim: i32, identity: f64) {
-    let mut i: i32;
-    let mut row: *mut f64;
+pub fn s_set_initial_matrix(matrix: &mut [f64], matrix_dim: i32, identity: f64) {
+    let dim = matrix_dim as usize;
+    let matrix = &mut matrix[..dim * dim];
+    matrix.fill(0.0);
 
-    memset(matrix.cast(), 0, (matrix_dim * matrix_dim) as usize * size_of::<f64>());
-
-    i = 0;
-    row = matrix;
-    while i < matrix_dim - 1 {
-        *row.add(0) = 1.0 - identity;
-        *row.offset((i + 1) as isize) = identity;
-        i += 1;
-        row = row.offset(matrix_dim as isize);
+    for (i, row) in matrix.chunks_exact_mut(dim).enumerate() {
+        if i < dim - 1 {
+            row[0] = 1.0 - identity;
+            row[i + 1] = identity;
+        } else {
+            row[i] = 1.0;
+        }
     }
-    *row.offset(i as isize) = 1.0;
 }
 
 /// Multiply the current exponentiated matrix by the original
@@ -130,55 +87,25 @@ pub unsafe extern "C-unwind" fn s_set_initial_matrix(matrix: *mut f64, matrix_di
 ///              regular that the matrix can be implicitly used [in]
 /// @param prod space for the matrix product [out]
 /// @param dim The dimension of all matrices [in]
-pub unsafe extern "C-unwind" fn s_matrix_multiply(a: *mut f64, identity: f64, prod: *mut f64, dim: i32) {
-    let mut i: i32;
-    let mut j: i32;
-    let mut prod_row: *mut f64;
-    let mut a_row: *mut f64;
-    let comp_identity: f64 = 1.0 - identity;
+pub fn s_matrix_multiply(a: &[f64], identity: f64, prod: &mut [f64], dim: i32) {
+    let dim = dim as usize;
+    let comp_identity = 1.0 - identity;
 
-    /* compute the first column of the product */
-    a_row = a;
-    prod_row = prod;
-    i = 0;
-    while i < dim {
-        let mut accum: f64 = 0.0;
-        j = 0;
-        while j < dim - 1 {
-            accum += *a_row.offset(j as isize);
-            j += 1;
+    for (a_row, prod_row) in a.chunks_exact(dim).zip(prod.chunks_exact_mut(dim)).take(dim) {
+        /* compute the first column of the product */
+        let mut accum = 0.0;
+        for x in &a_row[..dim - 1] {
+            accum += x;
+        }
+        prod_row[0] = comp_identity * accum;
+
+        /* computed the second to the last columns */
+        for j in 1..dim {
+            prod_row[j] = identity * a_row[j - 1];
         }
 
-        *prod_row.add(0) = comp_identity * accum;
-        a_row = a_row.offset(dim as isize);
-        prod_row = prod_row.offset(dim as isize);
-        i += 1;
-    }
-
-    /* computed the second to the last columns */
-    a_row = a;
-    prod_row = prod;
-    i = 0;
-    while i < dim {
-        j = 1;
-        while j < dim {
-            *prod_row.offset(j as isize) = identity * *a_row.offset((j - 1) as isize);
-            j += 1;
-        }
-        a_row = a_row.offset(dim as isize);
-        prod_row = prod_row.offset(dim as isize);
-        i += 1;
-    }
-
-    /* modify the last column slightly */
-    a_row = a.offset(dim as isize).sub(1);
-    prod_row = prod.offset(dim as isize).sub(1);
-    i = 0;
-    while i < dim {
-        *prod_row.add(0) += *a_row.add(0);
-        a_row = a_row.offset(dim as isize);
-        prod_row = prod_row.offset(dim as isize);
-        i += 1;
+        /* modify the last column slightly */
+        prod_row[dim - 1] += a_row[dim - 1];
     }
 }
 
@@ -186,13 +113,9 @@ pub unsafe extern "C-unwind" fn s_matrix_multiply(a: *mut f64, identity: f64, pr
 /// @param a The matrix [in]
 /// @param prod Space to store the product [out]
 /// @param dim The matrix dimesnion [in]
-pub unsafe extern "C-unwind" fn s_matrix_square(a: *mut f64, prod: *mut f64, dim: i32) {
-    let mut i: i32;
-    let mut j: i32;
-    let mut k: i32;
-    let mut prod_row: *mut f64 = prod;
-    let mut a_row: *mut f64 = a;
-    let full_entries: i32 = dim & !3i32;
+pub fn s_matrix_square(a: &[f64], prod: &mut [f64], dim: i32) {
+    let full_entries = (dim & !3) as usize;
+    let dim = dim as usize;
 
     /* matrix multiplication is probably the most heavily
     studied computational problem, and there are many
@@ -203,33 +126,22 @@ pub unsafe extern "C-unwind" fn s_matrix_square(a: *mut f64, prod: *mut f64, dim
     larger than are dealt with here, and 4) are not worth
     adding a dependency on a BLAS implementation just for
     this application. The following is 'fast enough' */
-    i = 0;
-    while i < dim {
-        j = 0;
-        while j < dim {
-            let mut a_col: *mut f64 = a.offset(j as isize);
-            let mut accum: f64 = 0.0;
-            k = 0;
-            while k < full_entries {
-                accum += *a_row.offset(k as isize) * *a_col.add(0)
-                    + *a_row.offset((k + 1) as isize) * *a_col.offset(dim as isize)
-                    + *a_row.offset((k + 2) as isize) * *a_col.offset((2 * dim) as isize)
-                    + *a_row.offset((k + 3) as isize) * *a_col.offset((3 * dim) as isize);
-                k += 4;
-                a_col = a_col.offset((4 * dim) as isize);
+    for (a_row, prod_row) in a.chunks_exact(dim).zip(prod.chunks_exact_mut(dim)).take(dim) {
+        for j in 0..dim {
+            let a_col = |k: usize| a[k * dim + j];
+            let mut accum = 0.0;
+            for k in (0..full_entries).step_by(4) {
+                accum += a_row[k] * a_col(k)
+                    + a_row[k + 1] * a_col(k + 1)
+                    + a_row[k + 2] * a_col(k + 2)
+                    + a_row[k + 3] * a_col(k + 3);
             }
-            while k < dim {
-                accum += *a_row.offset(k as isize) * *a_col.add(0);
-                k += 1;
-                a_col = a_col.offset(dim as isize);
+            for k in full_entries..dim {
+                accum += a_row[k] * a_col(k);
             }
 
-            *prod_row.offset(j as isize) = accum;
-            j += 1;
+            prod_row[j] = accum;
         }
-        i += 1;
-        prod_row = prod_row.offset(dim as isize);
-        a_row = a_row.offset(dim as isize);
     }
 }
 
@@ -246,8 +158,8 @@ pub unsafe extern "C-unwind" fn s_matrix_square(a: *mut f64, prod: *mut f64, dim
 ///              and increases the computed probability that alignments
 ///              will be found [in]
 /// @return 0 if the probability was successfully computed
-pub unsafe extern "C-unwind" fn s_find_hit_probability(
-    m: *mut MatrixData,
+pub fn s_find_hit_probability(
+    m: &mut MatrixData,
     word_size: i32,
     min_percent_identity: f64,
     min_align_length: i32,
@@ -259,12 +171,10 @@ pub unsafe extern "C-unwind" fn s_find_hit_probability(
         return -3;
     }
 
-    if s_matrix_data_reset(m, word_size, min_percent_identity) != 0 {
-        return -4;
-    }
+    s_matrix_data_reset(m, word_size, min_percent_identity);
 
     /* initialize the matrix of state transitions */
-    s_set_initial_matrix((*m).power_matrix, (*m).matrix_dim, min_percent_identity);
+    s_set_initial_matrix(&mut m.power_matrix, m.matrix_dim, min_percent_identity);
 
     /* Exponentiate the starting matrix. The probability desired
     is the top right entry of the resulting matrix. Use left-to-
@@ -280,29 +190,21 @@ pub unsafe extern "C-unwind" fn s_find_hit_probability(
     num_squares = 0;
     while mask != 0 {
         if num_squares == 0 {
-            s_matrix_multiply((*m).power_matrix, (*m).percent_identity, (*m).prod_matrix, (*m).matrix_dim);
+            s_matrix_multiply(&m.power_matrix, m.percent_identity, &mut m.prod_matrix, m.matrix_dim);
         } else {
-            s_matrix_square((*m).power_matrix, (*m).prod_matrix, (*m).matrix_dim);
+            s_matrix_square(&m.power_matrix, &mut m.prod_matrix, m.matrix_dim);
         }
-        {
-            let tmp: *mut f64 = (*m).prod_matrix;
-            (*m).prod_matrix = (*m).power_matrix;
-            (*m).power_matrix = tmp;
-        }
+        core::mem::swap(&mut m.prod_matrix, &mut m.power_matrix);
 
         if min_align_length as u32 & mask != 0 {
-            s_matrix_multiply((*m).power_matrix, (*m).percent_identity, (*m).prod_matrix, (*m).matrix_dim);
-            {
-                let tmp: *mut f64 = (*m).prod_matrix;
-                (*m).prod_matrix = (*m).power_matrix;
-                (*m).power_matrix = tmp;
-            }
+            s_matrix_multiply(&m.power_matrix, m.percent_identity, &mut m.prod_matrix, m.matrix_dim);
+            core::mem::swap(&mut m.prod_matrix, &mut m.power_matrix);
         }
         mask = mask / 2;
         num_squares += 1;
     }
 
-    (*m).hit_probability = *(*m).power_matrix.offset(((*m).matrix_dim - 1) as isize);
+    m.hit_probability = m.power_matrix[m.matrix_dim as usize - 1];
     0
 }
 
@@ -315,8 +217,8 @@ pub unsafe extern "C-unwind" fn s_find_hit_probability(
 /// @param min_align_length The smallest alignment length desired [in]
 /// @return The optimal word size, or zero if the optimization
 ///         process failed
-pub unsafe extern "C-unwind" fn s_find_word_size(
-    m: *mut MatrixData,
+pub fn s_find_word_size(
+    m: &mut MatrixData,
     min_percent_identity: f64,
     min_align_length: i32,
 ) -> i32 {
@@ -341,13 +243,13 @@ pub unsafe extern "C-unwind" fn s_find_word_size(
     if s_find_hit_probability(m, (w1 + 0.5) as i32, min_percent_identity, min_align_length) != 0 {
         return 0;
     }
-    p1 = (*m).hit_probability - TARGET_HIT_PROB;
+    p1 = m.hit_probability - TARGET_HIT_PROB;
 
     w0 = 11.0;
     if s_find_hit_probability(m, (w0 + 0.5) as i32, min_percent_identity, min_align_length) != 0 {
         return 0;
     }
-    p0 = (*m).hit_probability - TARGET_HIT_PROB;
+    p0 = m.hit_probability - TARGET_HIT_PROB;
 
     /* modify the initial range if it does not bracket the
     target probability */
@@ -362,7 +264,7 @@ pub unsafe extern "C-unwind" fn s_find_word_size(
             if s_find_hit_probability(m, (w1 + 0.5) as i32, min_percent_identity, min_align_length) != 0 {
                 return 0;
             }
-            p1 = (*m).hit_probability - TARGET_HIT_PROB;
+            p1 = m.hit_probability - TARGET_HIT_PROB;
         }
 
         /* if the root is still not bracketed, return the
@@ -379,7 +281,7 @@ pub unsafe extern "C-unwind" fn s_find_word_size(
         if s_find_hit_probability(m, (w0 + 0.5) as i32, min_percent_identity, min_align_length) != 0 {
             return 0;
         }
-        p0 = (*m).hit_probability - TARGET_HIT_PROB;
+        p0 = m.hit_probability - TARGET_HIT_PROB;
 
         /* and return that word size if it's still not enough */
         if p0 < 0.0 {
@@ -396,7 +298,7 @@ pub unsafe extern "C-unwind" fn s_find_word_size(
         if s_find_hit_probability(m, (w2 + 0.5) as i32, min_percent_identity, min_align_length) != 0 {
             return 0;
         }
-        p2 = (*m).hit_probability - TARGET_HIT_PROB;
+        p2 = m.hit_probability - TARGET_HIT_PROB;
 
         if p2 > 0.0 {
             w0 = w2;
@@ -413,13 +315,10 @@ pub unsafe extern "C-unwind" fn s_find_word_size(
 }
 
 /// see blast_tune.h
-pub unsafe extern "C-unwind" fn blast_find_best_nucleotide_word_size(
+pub extern "C-unwind" fn blast_find_best_nucleotide_word_size(
     min_percent_identity: f64,
     mut min_align_length: i32,
 ) -> i32 {
-    let mut m: MatrixData = core::mem::zeroed();
-    let retval: i32;
-
     /* perform sanity checks */
     if min_percent_identity >= 1.0 || min_percent_identity < 0.6 {
         return 0;
@@ -434,8 +333,5 @@ pub unsafe extern "C-unwind" fn blast_find_best_nucleotide_word_size(
     }
 
     /* find the best word size */
-    s_matrix_data_init(&raw mut m);
-    retval = s_find_word_size(&raw mut m, min_percent_identity, min_align_length);
-    s_matrix_data_free(&raw mut m);
-    retval
+    s_find_word_size(&mut MatrixData::default(), min_percent_identity, min_align_length)
 }

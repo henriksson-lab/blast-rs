@@ -97,14 +97,18 @@ impl ILocalQueryData for CObjMgr_LocalQueryData {
             // Safety: this object owns it, and gives the pointer away after this
             let query_info = deref(unsafe { CCoreMut::new(self.get_query_info()?) })?;
             let mut messages = self.base.m_Messages.write().unwrap_or_else(|e| e.into_inner());
-            self.base.m_SeqBlk.reset(safe_setup_queries(&self.m_QuerySource, &self.m_Options, query_info, &mut messages)?.release());
+            let new = safe_setup_queries(&self.m_QuerySource, &self.m_Options, query_info, &mut messages)?;
+            // Safety: there was none before
+            unsafe { self.base.m_SeqBlk.reset(new.release()) };
         }
         Ok(self.base.m_SeqBlk.get())
     }
 
     fn get_query_info(&self) -> Result<*mut BlastQueryInfo, CException> {
         if self.base.m_QueryInfo.get().is_null() {
-            self.base.m_QueryInfo.reset(safe_setup_query_info(&self.m_QuerySource, &self.m_Options)?.release());
+            let new = safe_setup_query_info(&self.m_QuerySource, &self.m_Options)?;
+            // Safety: there was none before
+            unsafe { self.base.m_QueryInfo.reset(new.release()) };
         }
         Ok(self.base.m_QueryInfo.get())
     }

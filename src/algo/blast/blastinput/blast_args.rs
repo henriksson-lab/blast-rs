@@ -1300,7 +1300,7 @@ impl CPsiBlastArgs {
             psi_blast_options_new(&mut p);
             CPSIBlastOptions::new(p)
         };
-        let diags = CPSIDiagnosticsRequest::new(unsafe { psi_diagnostics_request_new_ex(save_ascii_pssm as u8) });
+        let diags = unsafe { CPSIDiagnosticsRequest::new(psi_diagnostics_request_new_ex(save_ascii_pssm as u8)) };
         let (psiblast_opts, diags) = unsafe {
             (*psiblast_opts.get()).nsg_compatibility_mode = ignore_pssm_tmplt_seq as u8;
             (*psiblast_opts.get(), *diags.get())

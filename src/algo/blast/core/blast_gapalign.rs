@@ -269,7 +269,7 @@ pub unsafe extern "C-unwind" fn s_blast_greedy_align_mem_alloc(
         max_d_1 = max_d;
         max_d *= ge_cost;
         max_cost = MAX(mis_cost, gap_open + ge_cost);
-        gd = blast_gdb3(&raw mut mis_cost, &raw mut gap_open, &raw mut ge_cost);
+        gd = blast_gdb3(&mut mis_cost, &mut gap_open, &mut ge_cost);
         d_diff = (xdrop + reward / 2) / gd + 1;
         (*gamp).diag_bounds = calloc((2 * (max_d + 1 + max_cost)) as usize, size_of::<i32>()).cast();
         (*gamp).last_seq2_off_affine =

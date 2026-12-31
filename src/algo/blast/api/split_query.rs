@@ -195,7 +195,7 @@ impl CQuerySplitter {
     }
 
     /// Compute the ranges of the chunks and store them in the m_SplitBlk
-    fn x_compute_chunk_ranges(&self, split_blk: &CSplitQueryBlk) -> Result<(), CException> {
+    fn x_compute_chunk_ranges(&self, split_blk: &mut CSplitQueryBlk) -> Result<(), CException> {
         let mut chunk_start = 0usize;
         let program = self.m_Options.get_program_type();
         let kOverlapSize = split_query_get_overlap_chunk_size(program)?;
@@ -220,11 +220,12 @@ impl CQuerySplitter {
         // For purposes of having an accurate overlap size when stitching back HSPs, the overlap size
         // for translated queries is in protein units
         let kOverlap = if blast_query_is_translated(program) != 0 { kOverlapSize / CODON_LENGTH as usize } else { kOverlapSize };
-        split_blk.set_chunk_overlap_size(kOverlap)
+        split_blk.set_chunk_overlap_size(kOverlap);
+        Ok(())
     }
 
     /// Computes the query indices which correspond to each chunk, and the query vectors of the chunks
-    fn x_compute_query_indices_for_chunks(&mut self, split_blk: &CSplitQueryBlk) -> Result<(), CException> {
+    fn x_compute_query_indices_for_chunks(&mut self, split_blk: &mut CSplitQueryBlk) -> Result<(), CException> {
         let query_data = &self.m_LocalQueryData;
         let kNumQueries = query_data.get_num_queries();
         let kProgram = self.m_Options.get_program_type();
@@ -280,7 +281,7 @@ impl CQuerySplitter {
     }
 
     /// Computes the query contexts which correspond to each chunk
-    fn x_compute_query_contexts_for_chunks(&self, split_blk: &CSplitQueryBlk) -> Result<(), CException> {
+    fn x_compute_query_contexts_for_chunks(&self, split_blk: &mut CSplitQueryBlk) -> Result<(), CException> {
         let kProgram = self.m_Options.get_program_type();
         let kNumContexts = get_number_of_contexts(kProgram)?;
         let kStrandOption = self.m_Options.get_strand_option();
@@ -332,7 +333,7 @@ impl CQuerySplitter {
     }
 
     /// Compute the context offsets for each of the chunks
-    fn x_compute_context_offsets_for_chunks(&self, split_blk: &CSplitQueryBlk) -> Result<(), CException> {
+    fn x_compute_context_offsets_for_chunks(&self, split_blk: &mut CSplitQueryBlk) -> Result<(), CException> {
         if blast_query_is_translated(self.m_Options.get_program_type()) != 0 {
             self.x_compute_context_offsets_translated_queries(split_blk)
         } else {
@@ -342,7 +343,7 @@ impl CQuerySplitter {
 
     // Record the correction needed to synchronize with the complete query all the HSPs that are found
     // when this query chunk is searched
-    fn x_compute_context_offsets_non_translated_queries(&self, split_blk: &CSplitQueryBlk) -> Result<(), CException> {
+    fn x_compute_context_offsets_non_translated_queries(&self, split_blk: &mut CSplitQueryBlk) -> Result<(), CException> {
         debug_assert!(!self.m_QueryChunkFactories.is_empty());
         let kProgram = self.m_Options.get_program_type();
         let global_qinfo = self.m_LocalQueryData.get_query_info()?;
@@ -375,7 +376,7 @@ impl CQuerySplitter {
         Ok(())
     }
 
-    fn x_compute_context_offsets_translated_queries(&self, split_blk: &CSplitQueryBlk) -> Result<(), CException> {
+    fn x_compute_context_offsets_translated_queries(&self, split_blk: &mut CSplitQueryBlk) -> Result<(), CException> {
         debug_assert!(!self.m_QueryChunkFactories.is_empty());
         let kProgram = self.m_Options.get_program_type();
         let global_qinfo = self.m_LocalQueryData.get_query_info()?;
@@ -384,7 +385,7 @@ impl CQuerySplitter {
         let mut qdpc = CQueryDataPerChunk::new(split_blk, kProgram, &*self.m_LocalQueryData)?;
         let mut chunk_qinfo: Vec<*const BlastQueryInfo> = vec![core::ptr::null(); self.m_NumChunks as usize];
         let codon = CODON_LENGTH as usize;
-        let last_offset = |chunk_num| split_blk.get_context_offsets(chunk_num).map(|o| *o.last().unwrap());
+        let last_offset = |split_blk: &CSplitQueryBlk, chunk_num| split_blk.get_context_offsets(chunk_num).map(|o| *o.last().unwrap());
 
         for chunk_num in 0..self.m_NumChunks as usize {
             let chunk_qd = self.m_QueryChunkFactories[chunk_num].make_local_query_data(&self.m_Options)?;
@@ -416,23 +417,23 @@ impl CQuerySplitter {
                     0
                 } else if plus && (frame_index == 1 || frame_index == 2) {
                     // The corrections for the contexts corresponding to the plus strand are always the same
-                    last_offset(chunk_num)?
+                    last_offset(split_blk, chunk_num)?
                 } else if length_remainder == 0 && frame_index != 0 && frame_index != 3 {
                     // If the query length is divisible by CODON_LENGTH, the corrections for all contexts
                     // corresponding to a given strand are the same
-                    last_offset(chunk_num)?
+                    last_offset(split_blk, chunk_num)?
                 } else if length_remainder == 1 && !plus && frame_index == 4 {
                     // If the query length % CODON_LENGTH == 1, the corrections for the first two contexts of
                     // the negative strand are the same, and the correction for the last context is one more
-                    last_offset(chunk_num)?
+                    last_offset(split_blk, chunk_num)?
                 } else if length_remainder == 1 && !plus && frame_index == 5 {
-                    last_offset(chunk_num)? + 1
+                    last_offset(split_blk, chunk_num)? + 1
                 } else if length_remainder == 2 && !plus && frame_index == 4 {
                     // If the query length % CODON_LENGTH == 2, the corrections for the last two contexts of
                     // the negative strand are the same, which is one more than the first context
-                    last_offset(chunk_num)? + 1
+                    last_offset(split_blk, chunk_num)? + 1
                 } else if length_remainder == 2 && !plus && frame_index == 5 {
-                    last_offset(chunk_num)?
+                    last_offset(split_blk, chunk_num)?
                 } else {
                     unsafe { s_get_correction(&chunk_qinfo, chunk_num, ctx, starting_chunk, absolute_context, &ctx_translator, global_qinfo, kOverlap) }
                 };
@@ -448,20 +449,21 @@ impl CQuerySplitter {
             return Ok(split_blk.clone());
         }
 
-        let split_blk = Arc::new(CSplitQueryBlk::new(self.m_NumChunks, self.m_Options.get_gapped_mode())?);
-        self.m_SplitBlk = Some(split_blk.clone());
+        let mut split_blk = CSplitQueryBlk::new(self.m_NumChunks, self.m_Options.get_gapped_mode())?;
 
         if self.m_NumChunks == 1 {
             self.m_QueryChunkFactories.push(self.m_QueryFactory.clone());
         } else {
-            self.x_compute_chunk_ranges(&split_blk)?;
-            self.x_compute_query_indices_for_chunks(&split_blk)?;
-            self.x_compute_query_contexts_for_chunks(&split_blk)?;
+            self.x_compute_chunk_ranges(&mut split_blk)?;
+            self.x_compute_query_indices_for_chunks(&mut split_blk)?;
+            self.x_compute_query_contexts_for_chunks(&mut split_blk)?;
             for queries in std::mem::take(&mut self.m_SplitQueriesInChunk) {
                 self.m_QueryChunkFactories.push(Arc::new(CObjMgr_QueryFactory::from_query_vector(Arc::new(deref(queries)?))?));
             }
-            self.x_compute_context_offsets_for_chunks(&split_blk)?;
+            self.x_compute_context_offsets_for_chunks(&mut split_blk)?;
         }
+        let split_blk = Arc::new(split_blk);
+        self.m_SplitBlk = Some(split_blk.clone());
         Ok(split_blk)
     }
 

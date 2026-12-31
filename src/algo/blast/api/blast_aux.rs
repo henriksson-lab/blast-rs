@@ -4,7 +4,7 @@
 use super::blast_exception::CBlastException;
 use super::blast_options_handle::{CBlastOptionsFactory, eAll};
 use super::blast_types::*;
-use super::core_own::CBlastSeqLoc;
+use crate::algo::blast::core::blast_filter::CBlastSeqLoc;
 use crate::algo::blast::core::blast_def::*;
 use crate::algo::blast::core::blast_extend::*;
 use crate::algo::blast::core::blast_filter::*;
@@ -62,17 +62,22 @@ macro_rules! DECLARE_AUTO_CLASS_WRAPPER {
 
         impl Default for $c {
             fn default() -> Self {
-                Self::new(null_mut())
+                $c { m_Ptr: Cell::new(null_mut()) }
             }
         }
 
         impl $c {
             /// Takes ownership of `p`, which can be null.
-            pub fn new(p: *mut $t) -> Self {
+            ///
+            /// # Safety
+            /// The structure has to come from the core, and nothing else may free it.
+            pub unsafe fn new(p: *mut $t) -> Self {
                 $c { m_Ptr: Cell::new(p) }
             }
 
-            pub fn reset(&self, p: *mut $t) {
+            /// # Safety
+            /// As for `new()`. Nobody may use the structure there was.
+            pub unsafe fn reset(&self, p: *mut $t) {
                 let old = self.m_Ptr.replace(p);
                 if !old.is_null() {
                     unsafe { $free(old) };
@@ -107,7 +112,8 @@ macro_rules! DECLARE_AUTO_CLASS_WRAPPER {
 
         impl Drop for $c {
             fn drop(&mut self) {
-                self.reset(null_mut());
+                // Safety: this object owned the structure
+                unsafe { self.reset(null_mut()) };
             }
         }
     )* };
@@ -219,7 +225,7 @@ impl CAutomaticGenCodeSingleton {
         }
         let mut lock = m_RefCounter.lock().unwrap_or_else(|e| e.into_inner());
         *lock += 1;
-        unsafe { gen_code_singleton_init() };
+        gen_code_singleton_init();
         Self::x_add(genetic_code);
         CAutomaticGenCodeSingleton(())
     }
@@ -231,11 +237,9 @@ impl CAutomaticGenCodeSingleton {
     }
 
     fn x_add(genetic_code: i32) {
-        unsafe {
-            if gen_code_singleton_find(genetic_code as u32).is_null() {
-                let gc = find_genetic_code(genetic_code).expect("genetic codes convert to Ncbistdaa");
-                gen_code_singleton_add(genetic_code as u32, gc.as_ref().map_or(core::ptr::null(), |x| x.as_ptr()));
-            }
+        if gen_code_singleton_find(genetic_code as u32).is_none() {
+            let gc = find_genetic_code(genetic_code).expect("genetic codes convert to Ncbistdaa");
+            gen_code_singleton_add(genetic_code as u32, gc.as_ref().and_then(|x| x.first_chunk()));
         }
     }
 }
@@ -245,7 +249,7 @@ impl Drop for CAutomaticGenCodeSingleton {
         let mut lock = m_RefCounter.lock().unwrap_or_else(|e| e.into_inner());
         *lock -= 1;
         if *lock == 0 {
-            unsafe { gen_code_singleton_fini() };
+            gen_code_singleton_fini();
         }
     }
 }

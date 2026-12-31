@@ -6,7 +6,7 @@ use ncbi_toolkit::corelib::ncbiexpt::abort;
 use libc::{calloc, malloc, memcpy, memset};
 use crate::algo::blast::composition_adjustment::matrix_frequency_data::blast_get_matrix_background_freq;
 use crate::algo::blast::core::blast_def::{SSeqRange, sfree};
-use crate::algo::blast::core::blast_dynarray::{SDynamicUint4Array, dynamic_uint4_array_append, dynamic_uint4_array_are_equal, dynamic_uint4_array_copy, dynamic_uint4_array_dup, dynamic_uint4_array_free, dynamic_uint4_array_new_ex};
+use crate::algo::blast::core::blast_dynarray::SDynamicUint4Array;
 use crate::algo::blast::core::blast_encoding::{AMINOACID_TO_NCBISTDAA, BLASTAA_SEQ_CODE, BLASTAA_SIZE};
 use crate::algo::blast::core::blast_options::PSIBlastOptions;
 use crate::algo::blast::core::blast_posit::{Kappa_compactSearchItems, Kappa_posSearchItems, kappa_compact_search_items_free, kappa_compact_search_items_new, kappa_impala_scaling, kappa_pos_search_items_free, kappa_pos_search_items_new};
@@ -1621,11 +1621,11 @@ pub unsafe extern "C-unwind" fn _psi_compute_sequence_weights(
     /* list of indices of sequences
     which participate in an
     aligned position */
-    let mut aligned_seqs: *mut SDynamicUint4Array = null_mut();
+    let mut aligned_seqs: SDynamicUint4Array = vec![];
     /* list of indices of
     sequences for the previous position in
     the query (i.e.: column in MSA). */
-    let mut prev_pos_aligned_seqs: *mut SDynamicUint4Array = null_mut();
+    let mut prev_pos_aligned_seqs: SDynamicUint4Array = vec![];
     let mut k_query_length: u32 = 0; /* length of the query */
     let mut pos: u32 = 0; /* position index */
     let mut retval: i32 = PSI_SUCCESS; /* return value */
@@ -1636,11 +1636,6 @@ pub unsafe extern "C-unwind" fn _psi_compute_sequence_weights(
         return PSIERR_BADPARAM;
     }
 
-    aligned_seqs = dynamic_uint4_array_new_ex((*(*msa).dimensions).num_seqs + 1);
-    prev_pos_aligned_seqs = dynamic_uint4_array_dup(aligned_seqs);
-    if aligned_seqs.is_null() || prev_pos_aligned_seqs.is_null() {
-        return PSIERR_OUTOFMEM;
-    }
     k_query_length = (*(*msa).dimensions).query_length;
 
     pos = 0;
@@ -1653,16 +1648,16 @@ pub unsafe extern "C-unwind" fn _psi_compute_sequence_weights(
             continue;
         }
 
-        dynamic_uint4_array_copy(prev_pos_aligned_seqs, aligned_seqs);
-        _psi_get_aligned_sequences_for_position(msa, pos, aligned_seqs);
-        debug_assert!(*(*msa).num_matching_seqs.add(pos as usize) == (*aligned_seqs).num_used);
-        if (*aligned_seqs).num_used <= k_expected_num_matching_seqs {
+        prev_pos_aligned_seqs.clone_from(&aligned_seqs);
+        _psi_get_aligned_sequences_for_position(msa, pos, &mut aligned_seqs);
+        debug_assert!(*(*msa).num_matching_seqs.add(pos as usize) == aligned_seqs.len() as u32);
+        if aligned_seqs.len() as u32 <= k_expected_num_matching_seqs {
             pos += 1;
             continue;
         }
         last_calc_pos = pos;
 
-        if last_calc_pos != pos.wrapping_sub(1) || dynamic_uint4_array_are_equal(aligned_seqs, prev_pos_aligned_seqs) == 0
+        if last_calc_pos != pos.wrapping_sub(1) || aligned_seqs != prev_pos_aligned_seqs
         {
             memset(
                 (*seq_weights).norm_seq_weights.cast(),
@@ -1675,7 +1670,7 @@ pub unsafe extern "C-unwind" fn _psi_compute_sequence_weights(
                 size_of::<f64>() * ((*(*msa).dimensions).num_seqs + 1) as usize,
             );
 
-            _psi_calculate_normalized_sequence_weights(msa, aligned_blocks, pos, aligned_seqs, seq_weights);
+            _psi_calculate_normalized_sequence_weights(msa, aligned_blocks, pos, &aligned_seqs, seq_weights);
         } else {
             let mut index: i32;
             *(*seq_weights).sigma.add(pos as usize) = *(*seq_weights).sigma.add((pos - 1) as usize);
@@ -1689,15 +1684,12 @@ pub unsafe extern "C-unwind" fn _psi_compute_sequence_weights(
              * iteration, leaving them ready to be used in
              * _PSICalculateMatchWeights */
         }
-        *(*seq_weights).pos_num_participating.add(pos as usize) = (*aligned_seqs).num_used as i32;
+        *(*seq_weights).pos_num_participating.add(pos as usize) = aligned_seqs.len() as i32;
 
         /* Uses seq_weights->norm_seq_weights to populate match_weights */
-        _psi_calculate_match_weights(msa, pos, aligned_seqs, seq_weights);
+        _psi_calculate_match_weights(msa, pos, &aligned_seqs, seq_weights);
         pos += 1;
     }
-
-    dynamic_uint4_array_free(aligned_seqs);
-    dynamic_uint4_array_free(prev_pos_aligned_seqs);
 
     /* Check that the sequence weights add up to 1 in each column */
     retval = _psi_check_sequence_weights(msa, seq_weights, nsg_compatibility_mode);
@@ -1830,11 +1822,11 @@ pub unsafe extern "C-unwind" fn _psi_compute_frequencies_from_c_ds(
     retval
 }
 
-pub unsafe extern "C-unwind" fn _psi_calculate_normalized_sequence_weights(
+pub unsafe fn _psi_calculate_normalized_sequence_weights(
     msa: *const _PSIMsa,
     aligned_blocks: *const _PSIAlignedBlock,
     position: u32,
-    aligned_seqs: *const SDynamicUint4Array,
+    aligned_seqs: &[u32],
     seq_weights: *mut _PSISequenceWeights,
 ) {
     let k_gap_residue: u8 = AMINOACID_TO_NCBISTDAA[b'-' as usize];
@@ -1856,13 +1848,10 @@ pub unsafe extern "C-unwind" fn _psi_calculate_normalized_sequence_weights(
      */
     let mut sigma: u32 = 0;
 
-    /* Index into array of aligned sequences */
-    let mut asi: u32 = 0;
-
     debug_assert!(!msa.is_null());
     debug_assert!(!aligned_blocks.is_null());
     debug_assert!(!seq_weights.is_null());
-    debug_assert!(!aligned_seqs.is_null() && (*aligned_seqs).num_used != 0);
+    debug_assert!(!aligned_seqs.is_empty());
     debug_assert!(position < (*(*msa).dimensions).query_length);
 
     i = (*(*aligned_blocks).pos_extnt.add(position as usize)).left as u32;
@@ -1881,9 +1870,7 @@ pub unsafe extern "C-unwind" fn _psi_calculate_normalized_sequence_weights(
 
         /* Count number of residues in column i of the alignment extent
          * corresponding to position */
-        asi = 0;
-        while asi < (*aligned_seqs).num_used {
-            let k_seq_idx: u32 = *(*aligned_seqs).data.add(asi as usize);
+        for &k_seq_idx in aligned_seqs {
             let k_residue: u8 = (*(*(*msa).cell.add(k_seq_idx as usize)).add(i as usize)).letter() as u8;
 
             if residue_counts_for_column[k_residue as usize] == 0 {
@@ -1893,7 +1880,6 @@ pub unsafe extern "C-unwind" fn _psi_calculate_normalized_sequence_weights(
                 }
             }
             residue_counts_for_column[k_residue as usize] += 1;
-            asi += 1;
         }
 
         sigma += num_distinct_residues_for_column;
@@ -1908,9 +1894,7 @@ pub unsafe extern "C-unwind" fn _psi_calculate_normalized_sequence_weights(
 
         /* Calculate row_sigma, an intermediate value to calculate the
          * normalized sequence weights */
-        asi = 0;
-        while asi < (*aligned_seqs).num_used {
-            let seq_idx: u32 = *(*aligned_seqs).data.add(asi as usize);
+        for &seq_idx in aligned_seqs {
             let residue: u8 = (*(*(*msa).cell.add(seq_idx as usize)).add(i as usize)).letter() as u8;
 
             /* This is a modified version of the Henikoff's idea in
@@ -1918,7 +1902,6 @@ pub unsafe extern "C-unwind" fn _psi_calculate_normalized_sequence_weights(
              * consists in using the alignment extents. */
             *(*seq_weights).row_sigma.add(seq_idx as usize) +=
                 1.0 / (residue_counts_for_column[residue as usize] * num_distinct_residues_for_column) as f64;
-            asi += 1;
         }
         i += 1;
     }
@@ -1929,54 +1912,41 @@ pub unsafe extern "C-unwind" fn _psi_calculate_normalized_sequence_weights(
     if distinct_residues_found != 0 {
         let mut weight_sum: f64 = 0.0;
 
-        asi = 0;
-        while asi < (*aligned_seqs).num_used {
-            let seq_idx: u32 = *(*aligned_seqs).data.add(asi as usize);
+        for &seq_idx in aligned_seqs {
             *(*seq_weights).norm_seq_weights.add(seq_idx as usize) =
                 *(*seq_weights).row_sigma.add(seq_idx as usize)
                     / ((*(*aligned_blocks).pos_extnt.add(position as usize)).right
                         - (*(*aligned_blocks).pos_extnt.add(position as usize)).left
                         + 1) as f64;
             weight_sum += *(*seq_weights).norm_seq_weights.add(seq_idx as usize);
-            asi += 1;
         }
 
         /* Normalize */
-        asi = 0;
-        while asi < (*aligned_seqs).num_used {
-            let seq_idx: u32 = *(*aligned_seqs).data.add(asi as usize);
+        for &seq_idx in aligned_seqs {
             *(*seq_weights).norm_seq_weights.add(seq_idx as usize) /= weight_sum;
-            asi += 1;
         }
     } else {
         /* All residues in the extent of this position's alignment are the same
          * residue, therefore we distribute the sequence weight equally among
          * all participating sequences */
-        asi = 0;
-        while asi < (*aligned_seqs).num_used {
-            let seq_idx: u32 = *(*aligned_seqs).data.add(asi as usize);
-            *(*seq_weights).norm_seq_weights.add(seq_idx as usize) = 1.0 / (*aligned_seqs).num_used as f64;
-            asi += 1;
+        for &seq_idx in aligned_seqs {
+            *(*seq_weights).norm_seq_weights.add(seq_idx as usize) = 1.0 / aligned_seqs.len() as f64;
         }
     }
 }
 
-pub unsafe extern "C-unwind" fn _psi_calculate_match_weights(
+pub unsafe fn _psi_calculate_match_weights(
     msa: *const _PSIMsa,
     position: u32,
-    aligned_seqs: *const SDynamicUint4Array,
+    aligned_seqs: &[u32],
     seq_weights: *mut _PSISequenceWeights,
 ) {
     let k_gap_residue: u8 = AMINOACID_TO_NCBISTDAA[b'-' as usize];
-    let mut asi: u32 = 0; /* index into array of aligned sequences */
-
     debug_assert!(!msa.is_null());
-    debug_assert!(!aligned_seqs.is_null() && (*aligned_seqs).num_used != 0);
+    debug_assert!(!aligned_seqs.is_empty());
     debug_assert!(!seq_weights.is_null());
 
-    asi = 0;
-    while asi < (*aligned_seqs).num_used {
-        let seq_idx: u32 = *(*aligned_seqs).data.add(asi as usize);
+    for &seq_idx in aligned_seqs {
         let residue: u8 = (*(*(*msa).cell.add(seq_idx as usize)).add(position as usize)).letter() as u8;
 
         *(*(*seq_weights).match_weights.add(position as usize)).add(residue as usize) +=
@@ -1987,26 +1957,24 @@ pub unsafe extern "C-unwind" fn _psi_calculate_match_weights(
             *(*seq_weights).gapless_column_weights.add(position as usize) +=
                 *(*seq_weights).norm_seq_weights.add(seq_idx as usize);
         }
-        asi += 1;
     }
 }
 
-pub unsafe extern "C-unwind" fn _psi_get_aligned_sequences_for_position(
+pub unsafe fn _psi_get_aligned_sequences_for_position(
     msa: *const _PSIMsa,
     position: u32,
-    aligned_sequences: *mut SDynamicUint4Array,
+    aligned_sequences: &mut SDynamicUint4Array,
 ) {
     let mut i: u32 = 0;
 
     debug_assert!(!msa.is_null());
     debug_assert!(position < (*(*msa).dimensions).query_length);
-    debug_assert!(!aligned_sequences.is_null() && (*aligned_sequences).num_allocated != 0);
-    (*aligned_sequences).num_used = 0; /* reset the array */
+    aligned_sequences.clear(); /* reset the array */
 
     i = 0;
     while i < (*(*msa).dimensions).num_seqs + 1 {
         if (*(*(*msa).cell.add(i as usize)).add(position as usize)).is_aligned() != 0 {
-            dynamic_uint4_array_append(aligned_sequences, i);
+            aligned_sequences.push(i);
         }
         i += 1;
     }

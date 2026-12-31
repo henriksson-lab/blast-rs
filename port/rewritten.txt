@@ -52,3 +52,49 @@ s_FindNumIdentical | -query_len | the slice has the length
 s_FindNumIdentical | -subject_len | the slice has the length
 s_NewAlignmentUsingXdrop | +context | a void* of gapping_params in C
 s_RedoOneAlignment | +context | a void* of gapping_params in C
+s_SSequenceNew | gone | SSequence::new
+s_SSequenceFree | gone | SSequence owns its memory
+s_AlphaFree | gone | Alpha has no other memory
+s_SegFree | gone | a Vec of SSeg
+s_HasDash | gone | C calls it only for sequences with punctuation, and there are none
+s_StateCmp | gone | a comparison of integers for the sort
+s_CloseWin | gone | SSequence owns its memory
+SegParametersFree | gone | SegParameters is a value
+SeqBufferSeg | -length | the slice has the length
+SeqBufferSeg | -seg_locs | it returns the list
+s_SegsToBlastSeqLoc | -seg_locs | it returns the list
+kProtAlphabet | gone | seg has no other alphabet
+s_MatrixDataInit | gone | MatrixData has a default
+s_MatrixDataFree | gone | MatrixData owns its memory
+BLAST_RombergIntegrate | -fargs | the function is a closure that has them
+DynamicInt4ArrayFree | gone | the array is a Vec
+DynamicInt4ArrayNew | gone | the array is a Vec
+DynamicInt4Array_Append | gone | the array is a Vec
+DynamicSGenCodeNodeArrayFree | gone | the array is a Vec
+DynamicSGenCodeNodeArrayNew | gone | the array is a Vec
+DynamicUint4ArrayFree | gone | the array is a Vec
+DynamicUint4ArrayNew | gone | the array is a Vec
+DynamicUint4ArrayNewEx | gone | the array is a Vec
+DynamicUint4Array_Append | gone | the array is a Vec
+DynamicUint4Array_AreEqual | gone | the array is a Vec
+DynamicUint4Array_Copy | gone | the array is a Vec
+DynamicUint4Array_Dup | gone | the array is a Vec
+s_DynamicInt4Array_ReallocIfNecessary | gone | the array is a Vec
+s_DynamicSGenCodeNodeArray_ReallocIfNecessary | gone | the array is a Vec
+s_DynamicUint4Array_ReallocIfNecessary | gone | the array is a Vec
+s_DynamicSGenCodeNodeArray_BinSearch | gone | binary_search_by_key, whose place for a new element keeps the array sorted
+s_DynamicSGenCodeNodeArray_IsSorted | gone | binary_search_by_key, whose place for a new element keeps the array sorted
+s_DynamicSGenCodeNodeArray_Sort | gone | binary_search_by_key, whose place for a new element keeps the array sorted
+s_SGenCodeNodeCompare | gone | binary_search_by_key, whose place for a new element keeps the array sorted
+SplitQueryBlkFree | gone | SSplitQueryBlk owns its memory
+SplitQueryBlk_GetChunkBounds | -starting_offset | it returns the bounds
+SplitQueryBlk_GetChunkBounds | -ending_offset | it returns the bounds
+SplitQueryBlk_GetNumQueriesForChunk | -num_queries | it returns the number
+SplitQueryBlk_GetQueryIndicesForChunk | -query_indices | it returns a slice
+SplitQueryBlk_GetQueryContextsForChunk | -query_contexts | it returns a slice
+SplitQueryBlk_GetQueryContextsForChunk | -num_query_contexts | it returns a slice
+SplitQueryBlk_GetContextOffsetsForChunk | -context_offsets | it returns a slice
+INIT_NUM_ELEMENTS | gone | a Vec has its own way to grow
+INIT_NUM_GEN_CODES | gone | a Vec has its own way to grow
+kResizeFactor | gone | a Vec has its own way to grow
+kOutOfMemory | gone | memory that runs out ends the program

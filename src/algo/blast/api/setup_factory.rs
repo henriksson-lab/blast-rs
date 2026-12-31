@@ -8,7 +8,7 @@ use super::blast_mtlock::blast_cmt_lockinit;
 use super::blast_options::CBlastOptions;
 use super::blast_setup::blast_find_matrix_path;
 use super::blast_types::*;
-use super::core_own::CBlastSeqLoc;
+use crate::algo::blast::core::blast_filter::CBlastSeqLoc;
 use super::core_ref::{CCoreMut, CCoreRef};
 use super::query_data::ILocalQueryData;
 use super::rps_aux::*;

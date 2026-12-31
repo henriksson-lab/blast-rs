@@ -86,11 +86,11 @@ fn error(out: &mut String, e: CException) {
 
 fn init() {
     static INIT: Once = Once::new();
-    INIT.call_once(|| unsafe {
+    INIT.call_once(|| {
         gen_code_singleton_init();
         for i in 1..40 {
             if let Some(c) = find_genetic_code(i).unwrap() {
-                gen_code_singleton_add(i as u32, c.as_ptr());
+                gen_code_singleton_add(i as u32, c.first_chunk());
             }
         }
     });

@@ -8,9 +8,11 @@ pub mod search;
 /// The original C function behind an oracle symbol, with the port's own type.
 #[macro_export]
 macro_rules! c_fn {
-    ($sym:ident: $t:ty) => {
-        unsafe { std::mem::transmute::<*const std::ffi::c_void, $t>(blast_oracle::generated::$sym) }
-    };
+    ($sym:ident: $t:ty) => {{
+        #[allow(unused_unsafe)]
+        let f = unsafe { std::mem::transmute::<*const std::ffi::c_void, $t>(blast_oracle::generated::$sym) };
+        f
+    }};
 }
 
 /// xorshift64*: small, fixed seeds, reproducible failures.

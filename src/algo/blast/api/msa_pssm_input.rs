@@ -289,7 +289,7 @@ impl IPssmInput_Base for CPsiBlastInputClustalW {
 impl IPssmInputData for CPsiBlastInputClustalW {
     fn process(&mut self) -> Result<(), CException> {
         // Create multiple alignment data structure and populate with query sequence
-        let mut data = CPSIMsa::new(unsafe { psi_msa_new(&self.m_MsaDimensions) });
+        let mut data = unsafe { CPSIMsa::new(psi_msa_new(&self.m_MsaDimensions)) };
         let Some(mut msa) = data.view_mut() else {
             NCBI_THROW!(CBlastSystemException, eOutOfMemory, "Multiple alignment data structure");
         };

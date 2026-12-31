@@ -8,7 +8,7 @@ use super::blast_memento_priv::CBlastOptionsMemento;
 use super::blast_options::CBlastOptions;
 use super::blast_results::{CSearchResultSet, TQueryIdVector};
 use super::blast_seqalign::local_blast_results2_seq_align;
-use super::core_own::CBlastSeqLoc;
+use crate::algo::blast::core::blast_filter::CBlastSeqLoc;
 use super::core_ref::CCoreRef;
 use super::blast_seqinfosrc::IBlastSeqInfoSrc;
 use super::blast_types::*;
@@ -58,7 +58,7 @@ impl CBlastTracebackSearch {
         let (mut internal_data, m_OptsMemento) = Self::x_init(&qf, &opts, pssm, &seqsrc.get_name(), hsps, &mut m_Messages)?;
         internal_data.m_SeqSrc = Some(seqsrc);
         internal_data.m_FnInterrupt = None;
-        internal_data.m_ProgressMonitor = Some(Arc::new(CSBlastProgress::new(null_mut())));
+        internal_data.m_ProgressMonitor = Some(Arc::new(CSBlastProgress::default()));
         Ok(CBlastTracebackSearch {
             base: CThreadable::default(),
             m_QueryFactory: qf,

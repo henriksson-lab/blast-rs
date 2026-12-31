@@ -6,7 +6,6 @@
 void oracle_report_split_query(oracle_sink sink, void* ctx)
 {
     K("kBadParameter@split_query", kBadParameter);
-    K("kOutOfMemory@split_query", kOutOfMemory);
     K("kInvalidContext@split_query", kInvalidContext);
 }
 

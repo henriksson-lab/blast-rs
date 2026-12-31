@@ -161,7 +161,7 @@ fn mode(out: &mut String, args: &[&str], m: SMode) -> Result<(), CException> {
         if !r.has_alignments() {
             return Ok(None);
         }
-        let diags = CPSIDiagnosticsRequest::new(unsafe { psi_diagnostics_request_new_ex(1) });
+        let diags = unsafe { CPSIDiagnosticsRequest::new(psi_diagnostics_request_new_ex(1)) };
         let pssm = psi_blast_compute_pssm_from_alignment(query.clone(), r.get_seq_align().unwrap(), &m.scope, &psi_opts, r.get_ancillary_data().unwrap(), unsafe { diags.get().as_ref() })?;
         *out += &string(&asn(&pssm));
         Ok(Some(pssm))

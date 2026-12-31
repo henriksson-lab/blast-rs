@@ -4,20 +4,38 @@
 #![allow(clippy::missing_transmute_annotations)]
 #[macro_use]
 mod common;
-use blast_rs::algo::blast::core::{blast_def::*, blast_dynarray::*, blast_message::*, blast_options::*, blast_program::*, blast_psi_priv::*, blast_seqsrc::*, blast_stat::*, blast_tune::*, pattern::*, blast_seg::*};
+use blast_rs::algo::blast::core::{blast_def::*, blast_dynarray::*, blast_message::*, blast_options::*, blast_program::*, blast_psi_priv::*, blast_seqsrc::*, blast_stat::*, pattern::*, blast_seg::*};
 use blast_rs::algo::blast::core::blast_encoding::*;
 use ncbi_toolkit::util::tables::raw_scoremat::*;
 use common::{Rng, search::*};
+use safe::MatrixDataC;
 use std::ffi::{CStr, CString, c_char};
 use std::fmt::Write;
 use std::ptr::{null, null_mut};
 
-/// The functions of composition_adjustment that are safe Rust, with the arguments of the original.
+/// Functions that are safe Rust, with the arguments of the original.
 mod safe {
     #![allow(clippy::missing_safety_doc)]
     use blast_rs::algo::blast::composition_adjustment::{compo_heap as h, redo_alignment as r, compo_mode_condition as m, composition_adjustment as c, matrix_frequency_data as d, nlm_linear_algebra::Nlm_DenseMatrix};
+    use blast_rs::algo::blast::core::{blast_def::BlastSeqLoc, blast_seg::SegParameters, blast_tune as t};
     use std::ffi::{CStr, c_char};
     use std::slice::{from_raw_parts as s, from_raw_parts_mut as sm};
+
+    /// `MatrixData` of C
+    #[repr(C)]
+    pub struct MatrixDataC { pub matrix_dim_alloc: i32, pub matrix_dim: i32, pub hit_probability: f64, pub percent_identity: f64, pub power_matrix: *mut f64, pub prod_matrix: *mut f64 }
+    impl Default for MatrixDataC { fn default() -> Self { MatrixDataC { matrix_dim_alloc: 0, matrix_dim: 0, hit_probability: 0., percent_identity: 0., power_matrix: std::ptr::null_mut(), prod_matrix: std::ptr::null_mut() } } }
+    pub unsafe extern "C-unwind" fn find_hit_probability(m: *mut MatrixDataC, w: i32, p: f64, len: i32) -> i16 {
+        let mut d = t::MatrixData::default();
+        let r = t::s_find_hit_probability(&mut d, w, p, len);
+        if r == 0 { unsafe { ((*m).matrix_dim, (*m).hit_probability) = (d.matrix_dim, d.hit_probability) } }
+        r
+    }
+
+    pub unsafe extern "C-unwind" fn seq_buffer_seg(q: *mut u8, len: i32, offset: i32, p: *mut SegParameters, l: *mut *mut BlastSeqLoc) -> i16 { unsafe {
+        *l = blast_rs::algo::blast::core::blast_seg::seq_buffer_seg(s(q, len as usize), offset, &mut *p).release();
+        0
+    } }
 
     unsafe fn dense(p: *mut *mut f64) -> Nlm_DenseMatrix<f64> {
         let mut m = Nlm_DenseMatrix::new(20, 20);
@@ -93,32 +111,46 @@ const PROGRAMS: [u32; 15] = [eBlastTypeBlastp, eBlastTypeBlastn, eBlastTypeBlast
 const MATRICES: [&CStr; 12] = [c"BLOSUM62", c"BLOSUM45", c"BLOSUM50", c"BLOSUM80", c"BLOSUM90", c"PAM30", c"PAM70", c"PAM250", c"IDENTITY", c"blosum62", c"NOSUCH", c""];
 
 #[test]
-fn dynamic_arrays() {
-    both("Int4 and Uint4 arrays", |s, o| unsafe {
-        let a = k!(s, dynamic_int4_array_new());
-        for i in 0..100 { say!(o, "{} {} {}", k!(s, dynamic_int4_array_append(a, i * 7 - 50)), (*a).num_used, (*a).num_allocated) }
-        say!(o, "{:?}", std::slice::from_raw_parts((*a).data, 100));
-        say!(o, "{}", k!(s, dynamic_int4_array_free(a)).is_null());
-        let (a, b) = (k!(s, dynamic_uint4_array_new()), k!(s, dynamic_uint4_array_new()));
-        for i in 0..40u32 {
-            say!(o, "{}", k!(s, dynamic_uint4_array_are_equal(a, b)));
-            k!(s, dynamic_uint4_array_append(a, i));
-            say!(o, "{}", k!(s, dynamic_uint4_array_are_equal(a, b)));
-            k!(s, dynamic_uint4_array_append(b, if i == 30 { 5 } else { i }));
+fn copies() {
+    both("BlastMemDup", |s, o| unsafe {
+        let v: Vec<u8> = (0..100).collect();
+        for n in [0, 1, 64, 100] {
+            let p = k!(s, blast_mem_dup(v.as_ptr().cast(), n));
+            say!(o, "{n} {:?}", if p.is_null() { None } else { Some(std::slice::from_raw_parts(p.cast::<u8>(), n)) });
+            libc::free(p);
         }
-        k!(s, dynamic_uint4_array_free(a)); k!(s, dynamic_uint4_array_free(b));
+        say!(o, "{}", k!(s, blast_mem_dup(null(), 5)).is_null());
     });
-    both("genetic code nodes", |s, o| unsafe {
-        let a = k!(s, dynamic_s_gen_code_node_array_new());
+}
+#[test]
+fn genetic_code_nodes() {
+    both("genetic code nodes", |s, o| {
+        #[repr(C)]
+        struct Node { gc_id: u32, gc_str: *mut u8 }
+        #[repr(C)]
+        struct Array { num_used: u32, num_allocated: u32, data: *mut Node }
         let mut g = Rng(5);
-        for i in 0..70u32 {
-            let id = [1, 11, 4, 11, 90, 3][i as usize % 6] + i / 6 * 100;
-            let code: Vec<u8> = (0..64).map(|_| g.below(26) as u8).collect();
-            say!(o, "{} {} {}", k!(s, dynamic_s_gen_code_node_array_append(a, SGenCodeNode { gc_id: id, gc_str: code.as_ptr().cast_mut() })), (*a).num_used, (*a).num_allocated);
-        }
-        for i in 0..(*a).num_used as usize { let n = &*(*a).data.add(i); say!(o, "{} {:?}", n.gc_id, std::slice::from_raw_parts(n.gc_str, 64)) }
-        for id in [1, 2, 11, 111, 999, 1190] { let p = k!(s, dynamic_s_gen_code_node_array_find(a, id)); say!(o, "{id} {}", if p.is_null() { 99 } else { *p }) }
-        say!(o, "{}", k!(s, dynamic_s_gen_code_node_array_free(a)).is_null());
+        let codes: Vec<(u32, &'static [u8; 64])> = (0..70u32).map(|i| ([1, 11, 4, 11, 90, 3][i as usize % 6] + i / 6 * 100, &*Box::leak(Box::new([(); 64].map(|_| g.below(26) as u8))))).collect();
+        let ids = [0, 1, 2, 11, 111, 999, 1190, u32::MAX];
+        let (nodes, found): (Vec<(u32, [u8; 64])>, Vec<Option<[u8; 64]>>) = if s == Side::C {
+            let new = c_fn!(oracle_blast_dynarray__DynamicSGenCodeNodeArrayNew: unsafe extern "C-unwind" fn() -> *mut Array);
+            let append = c_fn!(oracle_blast_dynarray__DynamicSGenCodeNodeArray_Append: unsafe extern "C-unwind" fn(*mut Array, Node) -> i16);
+            let find = c_fn!(oracle_blast_dynarray__DynamicSGenCodeNodeArray_Find: unsafe extern "C-unwind" fn(*const Array, u32) -> *const [u8; 64]);
+            let free = c_fn!(oracle_blast_dynarray__DynamicSGenCodeNodeArrayFree: unsafe extern "C-unwind" fn(*mut Array) -> *mut Array);
+            unsafe {
+                let a = new();
+                for &(gc_id, c) in &codes { assert_eq!(append(a, Node { gc_id, gc_str: c.as_ptr().cast_mut() }), 0) }
+                let r = (std::slice::from_raw_parts((*a).data, (*a).num_used as usize).iter().map(|n| (n.gc_id, *n.gc_str.cast())).collect(), ids.map(|i| find(a, i).as_ref().copied()).to_vec());
+                free(a);
+                r
+            }
+        } else {
+            let mut a = vec![];
+            for &(gc_id, gc_str) in &codes { dynamic_s_gen_code_node_array_append(&mut a, SGenCodeNode { gc_id, gc_str }) }
+            (a.iter().map(|n| (n.gc_id, *n.gc_str)).collect(), ids.map(|i| dynamic_s_gen_code_node_array_find(&a, i).copied()).to_vec())
+        };
+        for n in nodes { say!(o, "{n:?}") }
+        for n in found { say!(o, "{n:?}") }
     });
 }
 #[test]
@@ -415,10 +447,12 @@ fn matrix_reports() {
 fn best_word_size() {
     both("word sizes", |s, o| unsafe {
         for p in [0.59, 0.6, 0.65, 0.7, 0.77, 0.8, 0.85, 0.9, 0.95, 0.99, 1.] { for l in [-1, 5, 8, 16, 20, 50, 100, 1000, 20000] { say!(o, "{p} {l} {}", k!(s, blast_find_best_nucleotide_word_size(p, l))) } }
-        let mut m: MatrixData = std::mem::zeroed();
-        say!(o, "{}", k!(s, s_matrix_data_init(&mut m)));
-        for w in [4, 11, 28] { say!(o, "{}", k!(s, s_matrix_data_reset(&mut m, w, 0.83))); say!(o, "{} {}", m.matrix_dim, hex(m.percent_identity)); say!(o, "{}", k!(s, s_find_hit_probability(&mut m, w, 0.83, 60))); say!(o, "{}", hex(m.hit_probability)) }
-        k!(s, s_matrix_data_free(&mut m));
+        let mut m = MatrixDataC::default();
+        for w in [4, 11, 28, 6, 29, 30, 31] { for p in [0.6, 0.83, 0.97] { for l in [0, 1, 2, 9, 60, 255, 256, 9999] {
+            let r = calls_fn!(s, crate::safe::find_hit_probability, oracle_blast_tune__s_FindHitProbability, (_, _, _, _))(&mut m, w, p, l);
+            say!(o, "{w} {p} {l} {r} {} {}", m.matrix_dim, hex(m.hit_probability));
+        } } }
+        libc::free(m.power_matrix.cast()); libc::free(m.prod_matrix.cast());
     });
 }
 #[test]
@@ -468,13 +502,34 @@ fn words_and_sequences() {
             k!(s, blast_query_info_free(i));
         }
     });
-    both("dashes and windows", |s, o| unsafe {
-        for t in [&b"ACDEF"[..], b"AC-DE", b"-", b"ACDE-"] {
-            let mut w: SSequence = std::mem::zeroed();
-            (w.seq, w.length) = (t.as_ptr().cast_mut().cast(), t.len() as i32);
-            say!(o, "{}", k!(s, s_has_dash(&mut w)));
-        }
+    both("costs of gaps", |s, o| unsafe {
         for (a, b, c) in [(11, 1, 3), (0, 2, 7), (5, 0, 0)] { say!(o, "{}", k!(s, s_gap_cost(a, b, c))) }
+    });
+}
+/// Low complexity regions of random sequences with few or many kinds of residues, and with all parameters
+#[test]
+fn seg() {
+    both("seg", |s, o| unsafe {
+        let mut g = Rng(77);
+        for round in 0..3000 {
+            let len = if round % 50 == 0 { g.range(1, 1500) } else { g.range(1, 200) };
+            let kinds = g.range(1, 28);
+            // The original reads the residue behind the end
+            let mut q: Vec<u8> = (0..=len).map(|_| if g.below(4) == 0 { g.below(28) } else { g.below(kinds as u64) } as u8).collect();
+            // A sentry inside is undefined in C, which reads its table at -55
+            if g.below(5) == 0 { q[len as usize] = 201 }
+            let mut p = if g.below(2) == 0 { seg_parameters_new_aa() } else {
+                SegParameters { window: g.range(-1, 30), locut: g.unit() * 4. - 0.3, hicut: g.unit() * 4. - 0.3, period: g.range(-1, 2), hilenmin: 0, overlaps: 0, maxtrim: g.range(-1, 100), maxbogus: g.range(-1, 5) }
+            };
+            p.overlaps = g.below(2) as u8;
+            let mut l = null_mut();
+            let r = calls_fn!(s, crate::safe::seq_buffer_seg, oracle_blast_seg__SeqBufferSeg, (_, _, _, _, _))(q.as_mut_ptr(), len, g.range(0, 50), &mut p, &mut l);
+            write!(o, "{round} {r} {} {} {} {} {} {}:", p.window, hex(p.locut), hex(p.hicut), p.period, p.maxtrim, p.maxbogus).unwrap();
+            let mut n = l;
+            while !n.is_null() { write!(o, " {}-{}", (*(*n).ssr).left, (*(*n).ssr).right).unwrap(); n = (*n).next }
+            say!(o, "");
+            blast_rs::algo::blast::core::blast_filter::blast_seq_loc_free(l);
+        }
     });
 }
 #[test]

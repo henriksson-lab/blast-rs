@@ -5,7 +5,7 @@ use super::blast_nucl_options::CBlastNucleotideOptionsHandle;
 use super::blast_options::EAPILocality::eLocal;
 use super::blast_results::CSearchResultSet;
 use super::blast_setup::CBlastQueryFilteredFrames;
-use super::core_own::CBlastSeqLoc;
+use crate::algo::blast::core::blast_filter::CBlastSeqLoc;
 use super::local_blast::CLocalBlast;
 use super::objmgr_query_data::CObjMgr_QueryFactory;
 use super::sseqloc::*;

@@ -1003,7 +1003,7 @@ pub unsafe extern "C-unwind" fn blast_affine_greedy_align(
     op_cost = match_score + mismatch_score;
     gap_open = in_gap_open;
     gap_extend = in_gap_extend + match_score_half;
-    score_common_factor = blast_gdb3(&raw mut op_cost, &raw mut gap_open, &raw mut gap_extend);
+    score_common_factor = blast_gdb3(&mut op_cost, &mut gap_open, &mut gap_extend);
     gap_open_extend = gap_open + gap_extend;
     max_penalty = MAX(op_cost, gap_open_extend);
 

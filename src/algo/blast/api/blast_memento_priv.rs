@@ -89,6 +89,7 @@ impl<'a> CEffectiveSearchSpacesMemento<'a> {
 
 impl Drop for CEffectiveSearchSpacesMemento<'_> {
     fn drop(&mut self) {
-        self.m_Options.m_Local.m_EffLenOpts.reset(self.m_EffLenOrig);
+        // Safety: the options owned this structure before
+        unsafe { self.m_Options.m_Local.m_EffLenOpts.reset(self.m_EffLenOrig) };
     }
 }

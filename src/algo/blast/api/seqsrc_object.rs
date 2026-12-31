@@ -353,7 +353,7 @@ impl CSeqSrc {
     ///
     /// # Safety
     /// It has to come from `BlastSeqSrcNew()`, with all functions that the core needs, and nothing else may free it.
-    pub fn from_ptr(p: *mut BlastSeqSrc) -> Option<Self> {
+    pub unsafe fn from_ptr(p: *mut BlastSeqSrc) -> Option<Self> {
         NonNull::new(p).map(CSeqSrc)
     }
 
@@ -422,7 +422,7 @@ impl CSeqSrc {
     /// `BlastSeqSrcIteratorNewEx()`; 0 is the default size of a chunk.
     pub fn iterator(&self, chunk_sz: u32) -> CSeqSrcIterator<'_> {
         // Safety: it only allocates
-        CSeqSrcIterator { m_SeqSrc: self, m_Itr: CBlastSeqSrcIterator::new(unsafe { blast_seq_src_iterator_new_ex(chunk_sz) }) }
+        CSeqSrcIterator { m_SeqSrc: self, m_Itr: unsafe { CBlastSeqSrcIterator::new(blast_seq_src_iterator_new_ex(chunk_sz)) } }
     }
 
     /// To get sequences in an encoding

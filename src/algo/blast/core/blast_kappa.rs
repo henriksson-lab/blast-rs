@@ -1425,7 +1425,7 @@ pub unsafe fn s_matching_sequence_initialize(
             && (*seq_info.seq_arg.seq).gen_code_string.is_null()
         {
             (*seq_info.seq_arg.seq).gen_code_string =
-                gen_code_singleton_find(default_db_genetic_code as u32);
+                gen_code_singleton_find(default_db_genetic_code as u32).map_or(null_mut(), |s| s.as_ptr().cast_mut());
             debug_assert!(!(*seq_info.seq_arg.seq).gen_code_string.is_null());
         }
     } else {
@@ -3016,7 +3016,7 @@ pub unsafe extern "C-unwind" fn blast_redo_alignment_core_mt(
     /* which test function do we use to see if a composition-adjusted
     p-value is desired; value needs to be passed in eventually*/
     let composition_test_index: i32 = (*(*extend_params).options).unified_p;
-    let genetic_code_string: *mut u8 = gen_code_singleton_find(default_db_genetic_code as u32);
+    let genetic_code_string: *mut u8 = gen_code_singleton_find(default_db_genetic_code as u32).map_or(null_mut(), |s| s.as_ptr().cast_mut());
     let actual_num_threads: i32;
     /* a collection of alignments for each query sequence with
      * sequences from the database */

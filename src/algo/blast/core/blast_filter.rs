@@ -8,7 +8,8 @@ use crate::algo::blast::core::blast_message::{Blast_Message, blast_message_write
 use crate::algo::blast::core::blast_options::{SBlastFilterOptions, SDustOptions, SRepeatFilterOptions, SSegOptions, SWindowMaskerOptions, eEmpty, kDustLevel, kDustLinker, kDustWindow, s_blast_filter_options_mask_at_hash, s_blast_filter_options_new, s_blast_filter_options_validate, s_dust_options_free, s_dust_options_new, s_repeat_filter_options_free, s_repeat_filter_options_new, s_seg_options_free, s_seg_options_new, s_window_masker_options_free, s_window_masker_options_new};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, eBlastTypeBlastn, eBlastTypeBlastx, eBlastTypeMapping};
 use crate::algo::blast::core::blast_query_info::{BlastQueryInfo, blast_query_info_get_query_length};
-use crate::algo::blast::core::blast_seg::{SegParameters, kSegHicut, kSegLocut, kSegWindow, seg_parameters_free, seg_parameters_new_aa, seq_buffer_seg};
+use crate::algo::blast::core::blast_setup::blast_seq_loc_restrict_to_interval;
+use crate::algo::blast::core::blast_seg::{kSegHicut, kSegLocut, kSegWindow, seg_parameters_new_aa, seq_buffer_seg};
 use crate::algo::blast::core::blast_util::{blast_context_to_frame, blast_get_number_of_contexts};
 use crate::algo::blast::core::jumper::filter_queries_for_mapping;
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, MAX, NULLB, TRUE, blast_mem_dup};
@@ -1346,23 +1347,20 @@ pub unsafe extern "C-unwind" fn blast_set_up_filter(
 
     if !(*filter_options).seg_options.is_null() {
         let seg_options: *mut SSegOptions = (*filter_options).seg_options;
-        let mut sparamsp: *mut SegParameters = null_mut();
-
-        sparamsp = seg_parameters_new_aa();
-        (*sparamsp).overlaps = TRUE;
+        let mut sparamsp = seg_parameters_new_aa();
+        sparamsp.overlaps = TRUE;
         if (*seg_options).window > 0 {
-            (*sparamsp).window = (*seg_options).window;
+            sparamsp.window = (*seg_options).window;
         }
         if (*seg_options).locut > 0.0 {
-            (*sparamsp).locut = (*seg_options).locut;
+            sparamsp.locut = (*seg_options).locut;
         }
         if (*seg_options).hicut > 0.0 {
-            (*sparamsp).hicut = (*seg_options).hicut;
+            sparamsp.hicut = (*seg_options).hicut;
         }
 
-        status = seq_buffer_seg(sequence, length, offset, sparamsp, seqloc_retval);
-        seg_parameters_free(sparamsp);
-        sparamsp = null_mut();
+        let sequence = core::slice::from_raw_parts(sequence, length.max(0) as usize);
+        *seqloc_retval = seq_buffer_seg(sequence, offset, &mut sparamsp).release();
     }
 
     if !(*filter_options).read_quality_options.is_null() {
@@ -1664,5 +1662,106 @@ pub unsafe extern "C-unwind" fn blast_set_up_mask_query(
             0,
         );
         context += 1;
+    }
+}
+
+/// Owner of a list of `BlastSeqLoc`
+pub struct CBlastSeqLoc {
+    m_Head: *mut BlastSeqLoc,
+    /// The last node, to append in constant time. Null if it has to be searched for
+    m_Tail: *mut BlastSeqLoc,
+}
+
+unsafe impl Send for CBlastSeqLoc {}
+unsafe impl Sync for CBlastSeqLoc {}
+
+impl Default for CBlastSeqLoc {
+    fn default() -> Self {
+        CBlastSeqLoc { m_Head: null_mut(), m_Tail: null_mut() }
+    }
+}
+
+// Safety of the functions: the lists come from functions of the core, and only the object uses its list
+impl CBlastSeqLoc {
+    /// Takes ownership.
+    ///
+    /// # Safety
+    /// The list has to come from the core, and nothing else may free or change it.
+    pub unsafe fn from_ptr(m_Head: *mut BlastSeqLoc) -> Self {
+        CBlastSeqLoc { m_Head, m_Tail: null_mut() }
+    }
+
+    /// For functions of the core that only read it
+    pub fn get(&self) -> *mut BlastSeqLoc {
+        self.m_Head
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.m_Head.is_null()
+    }
+
+    /// Adds a range before the others
+    pub fn push_front(&mut self, left: i32, right: i32) {
+        // Safety: the new element owns the list there was
+        unsafe {
+            let loc: *mut BlastSeqLoc = calloc(1, size_of::<BlastSeqLoc>()).cast();
+            (*loc).ssr = calloc(1, size_of::<SSeqRange>()).cast();
+            *(*loc).ssr = SSeqRange { left, right };
+            (*loc).next = self.m_Head;
+            self.m_Head = loc;
+            if (*loc).next.is_null() {
+                self.m_Tail = loc;
+            }
+        }
+    }
+
+    /// `BlastSeqLocNew()`
+    pub fn push(&mut self, from: i32, to: i32) {
+        let head = if self.m_Tail.is_null() { &mut self.m_Head } else { &mut self.m_Tail };
+        self.m_Tail = unsafe { blast_seq_loc_new(head, from, to) };
+    }
+
+    /// `BlastSeqLocAppend()`
+    pub fn append(&mut self, other: CBlastSeqLoc) {
+        let tail = other.m_Tail;
+        let head = if self.m_Tail.is_null() { &mut self.m_Head } else { &mut self.m_Tail };
+        unsafe { blast_seq_loc_append(head, other.release()) };
+        self.m_Tail = tail;
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &SSeqRange> {
+        core::iter::successors(unsafe { self.m_Head.as_ref() }, |loc| unsafe { loc.next.as_ref() }).map(|loc| unsafe { &*loc.ssr })
+    }
+
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut SSeqRange> {
+        let mut loc = self.m_Head;
+        core::iter::from_fn(move || {
+            let this = unsafe { loc.as_ref() }?;
+            loc = this.next;
+            Some(unsafe { &mut *this.ssr })
+        })
+    }
+
+    /// `BlastSeqLocCombine()`
+    pub fn combine(&mut self, link_value: i32) {
+        self.m_Tail = null_mut();
+        unsafe { blast_seq_loc_combine(&mut self.m_Head, link_value) };
+    }
+
+    /// `BlastSeqLoc_RestrictToInterval()`
+    pub fn restrict_to_interval(&mut self, from: i32, to: i32) {
+        self.m_Tail = null_mut();
+        unsafe { blast_seq_loc_restrict_to_interval(&mut self.m_Head, from, to) };
+    }
+
+    /// Gives up the ownership.
+    pub fn release(self) -> *mut BlastSeqLoc {
+        core::mem::ManuallyDrop::new(self).m_Head
+    }
+}
+
+impl Drop for CBlastSeqLoc {
+    fn drop(&mut self) {
+        unsafe { blast_seq_loc_free(self.m_Head) };
     }
 }
