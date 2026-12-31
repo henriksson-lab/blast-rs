@@ -97,7 +97,7 @@ for i, r in enumerate(rows):
     f = f"{ROOT}/{r['rust_file']}"
     n = trees[(r['c_file'], r['c_name'])]
     body = next(c for c in n['inner'] if c['kind'] == 'CompoundStmt')
-    k = re.search(r'(?ms)^pub (?:unsafe )?(?:extern "C(?:-unwind)?" )?fn ' + r['rust_name'] + r'\(((?:[^()]|\([^()]*\))*)\)(?: -> ([^{]*?))? \{\n', src[f])
+    k = re.search(r'(?ms)^pub (?:unsafe )?(?:extern "C(?:-unwind)?" )?fn ' + r['rust_name'] + r'(?:<[^(]*?>)?\(((?:[^()]|\([^()]*\))*)\)(?: -> ([^{]*?))? \{\n', src[f])
     if n['loc'][2] or body['b'][2] or not k or 'gone' in rewritten.get(r['c_name'], ()) or 'function' in exclude.get(r['c_name'], ()):
         untraced.append(r['c_name'])
         continue
@@ -105,6 +105,10 @@ for i, r in enumerate(rows):
     ps = [(a, re.sub(r'\s+', ' ', t)) for a, t in ps]
     cps = [c.get('name') for c in n['inner'] if c['kind'] == 'ParmVarDecl']
     left = rewritten.get(r['c_name'], set())
+    more = {x[1:] for x in left if x[0] == '+'}
+    left = {x for x in left if x[0] == '-'}
+    assert more <= {a for a, _ in ps}, (r['c_name'], more)
+    ps = [(a, t) for a, t in ps if a not in more]
     assert left <= {f'-{c}' for c in cps}, (r['c_name'], left, cps)
     kept = [c for c in cps if f'-{c}' not in left]
     assert len(ps) == len(kept), r['c_name']
@@ -160,7 +164,7 @@ for i, r in enumerate(rows):
     rs[f].append((e + 1, f'    }})();\n    unsafe {{ crate::trace::event(1, {i}, 1, &[{", ".join(rr)}], &[{", ".join(rp)}]) }};\n    trace_r\n'))
     # C: the body becomes a function of its own
     a, b, z = n['b'][0][1], body['b'][0][1], body['e'][0][1] + 1
-    cs.setdefault(r['c_file'], []).append((a, b, z, i, r['c_name'], [c for c in cps], ret, cv, cr, cp))
+    cs.setdefault(r['c_file'], []).append((a, b, z, i, r['c_name'], [c for c in cps], n['type']['qualType'].split('(')[0].strip() != 'void', cv, cr, cp))
 
 for d in ('src', 'ncbi-toolkit', 'tests', 'oracle', 'port'):
     shutil.rmtree(f'{OUT}/{d}', ignore_errors=True)

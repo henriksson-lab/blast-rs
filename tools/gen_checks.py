@@ -39,7 +39,9 @@ def record(tu, mod, name, e_, cexpr):
 def same_layout(mod, name):
     """False for a type that is safe Rust now, whose layout is its own"""
     f = f'{ROOT}/{"" if mod[0] == "algo" else "ncbi-toolkit/"}src/{"/".join(mod)}.rs'
-    k = re.search(rf'(?m)^((?:#\[.*\]\n)*)pub struct {name} \{{', open(f).read()) if os.path.exists(f) else None
+    if os.path.exists(f) and re.search(rf'(?m)^pub trait {name}\b', open(f).read()):
+        return False
+    k = re.search(rf'(?m)^((?:#\[.*\]\n)*)pub struct {name}(?:<[^{{]*>)? \{{', open(f).read()) if os.path.exists(f) else None
     return not k or 'repr(C' in k.group(1)
 
 
@@ -47,7 +49,10 @@ for (mod, name), r in m.records.items():
     if e.keep(mod, name) and same_layout(mod, name):
         tag = name if (r['tag'] is None or r.get('typedef_off') is not None) else f'{r["kind"]} {name}'
         record(r['tu'], mod, name, r, f'(*({tag}*)0)')
+gone = {l.split('|')[0].strip() for l in open(f'{ROOT}/port/rewritten.txt') if '| gone |' in l}
 for name, (mod, ty) in e.consts.items():
+    if name in gone:
+        continue
     tu = next((v['tu'] for (md, n), v in m.vars.items() if n == name and md == mod), None)
     tu = tu or next((v['tu'] for (md, _), v in m.enums.items() if md == mod and any(w['name'] == name for w in v['vals'])), None)
     if not tu:

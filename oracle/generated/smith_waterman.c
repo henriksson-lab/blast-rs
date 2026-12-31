@@ -5,9 +5,6 @@
 
 void oracle_report_smith_waterman(oracle_sink sink, void* ctx)
 {
-    R("SwGapInfo", sizeof((*(SwGapInfo*)0)), 0, _Alignof(__typeof__((*(SwGapInfo*)0))));
-    F("SwGapInfo", "noGap", (*(SwGapInfo*)0), noGap);
-    F("SwGapInfo", "gapExists", (*(SwGapInfo*)0), gapExists);
 }
 
 /* Addresses of the functions here, static ones included, for comparison. */

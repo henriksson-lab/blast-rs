@@ -13,3 +13,42 @@ Blast_MatrixInfoFree | gone | Blast_MatrixInfo owns its memory
 Blast_CompositionWorkspaceFree | gone | Blast_CompositionWorkspace owns its memory
 Blast_ReadAaComposition | -length | the slice has the length
 Blast_GetCompositionRange | -length | the slice has the length
+HEAP_RESIZE_FACTOR | gone | a constant: the heap is a Vec
+HEAP_MIN_RESIZE | gone | a constant: the heap is a Vec
+BlastCompo_HeapRelease | gone | BlastCompo_Heap owns its memory
+BlastCompo_HeapInitialize | -self | it returns the heap
+s_CompHeapRecordInsertAtEnd | -length | the Vec has the length
+s_CompHeapRecordInsertAtEnd | -capacity | the Vec has the capacity
+s_CompoHeapifyDown | -n | the slice has the length
+BLSmithWatermanFindStart | -matchSeqLength | the slice has the length
+BLspecialSmithWatermanFindStart | -matchSeqLength | the slice has the length
+BLspecialSmithWatermanFindStart | -numForbidden | the Vecs have the lengths
+BLbasicSmithWatermanScoreOnly | -matchSeqLength | the slice has the length
+BLbasicSmithWatermanScoreOnly | -queryLength | the slice has the length
+BLspecialSmithWatermanScoreOnly | -matchSeqLength | the slice has the length
+BLspecialSmithWatermanScoreOnly | -queryLength | the slice has the length
+BLspecialSmithWatermanScoreOnly | -numForbidden | the Vecs have the lengths
+Blast_SmithWatermanFindStart | -subject_length | the slice has the length
+Blast_SmithWatermanScoreOnly | -subject_length | the slice has the length
+Blast_SmithWatermanScoreOnly | -query_length | the slice has the length
+Blast_ForbiddenRangesRelease | gone | Blast_ForbiddenRanges owns its memory
+Blast_ForbiddenRangesInitialize | -self | it returns the ranges
+BlastCompo_AlignmentsFree | -free_context | the alignments own their context
+s_WithDistinctEnds | -free_align_context | the alignments own their context
+s_WindowsFromTranslatedAligns | -nWindows | the Vec has the length
+s_WindowsFromProteinAligns | -nWindows | the Vec has the length
+s_WindowsFromAligns | -nWindows | the Vec has the length
+BlastCompo_EarlyTermination | -numQueries | the slice has the length
+Blast_RedoAlignParamsNew | -callbacks | an argument of Blast_RedoOneMatch*
+Blast_RedoAlignParamsFree | gone | Blast_RedoAlignParams owns its memory
+s_FreeBlastCompo_QueryInfoArray | gone | a Vec of BlastCompo_QueryInfo, which owns its memory
+s_CreateWordArray | -seq_len | the slice has the length
+s_GetHash | -word_size | the slice has the length
+s_ExtendLeft | -query_len | the slice has the length
+s_ExtendLeft | -subject_len | the slice has the length
+s_ExtendRight | -query_len | the slice has the length
+s_ExtendRight | -subject_len | the slice has the length
+s_FindNumIdentical | -query_len | the slice has the length
+s_FindNumIdentical | -subject_len | the slice has the length
+s_NewAlignmentUsingXdrop | +context | a void* of gapping_params in C
+s_RedoOneAlignment | +context | a void* of gapping_params in C

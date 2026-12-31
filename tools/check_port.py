@@ -34,7 +34,7 @@ for l in open(f'{ROOT}/port/exceptions.txt'):
         fn, what, why = [x.strip() for x in l.split('|')]
         assert why, l
         exc[fn].add(what)
-gone, left = {}, collections.defaultdict(set)      # functions that are safe Rust now
+gone, left, more = {}, collections.defaultdict(set), collections.defaultdict(set)      # functions that are safe Rust now
 for l in open(f'{ROOT}/port/rewritten.txt'):
     if l.strip() and not l.startswith('#'):
         fn, what, why = [x.strip() for x in l.split('|')]
@@ -42,7 +42,8 @@ for l in open(f'{ROOT}/port/rewritten.txt'):
         if what == 'gone':
             gone[fn] = why
         else:
-            left[fn].add(what[1:])
+            (left if what[0] == '-' else more)[fn].add(what[1:])
+gone = {k: v for k, v in gone.items() if k in {r['c_name'] for r in rows.values()}}
 for k in [k for k, r in rows.items() if r['c_name'] in gone]:
     del rows[k]
 tests = '\n'.join(open(f).read() for f in glob.glob(f'{ROOT}/tests/diff_*.rs'))
@@ -163,7 +164,7 @@ for key, (s, p, rf) in seen.items():
     if re.sub(r'(?<=[(, ])_(?=\w)', '', sig) != re.sub(r'(?<=[(, ])_(?=\w)', '', want):        # _x: unused parameter
         why.append(('signature', f'{sig}  expected  {want}'))
     if re.search(r'(?m)^pub (?:unsafe )?$', s[:p]):     # rewritten: tools/trace.py matches the arguments
-        why = [('signature', 'number of parameters')] if len([a for a, _ in fn['params'] if a not in left[cn]]) != len(re.findall(r'\w+: ', sig)) else []
+        why = [('signature', 'number of parameters')] if len([a for a, _ in fn['params'] if a not in left[cn]]) + len(more[cn]) != len(re.findall(r'\w+: ', re.sub(r'^fn \w+<.*?>\(', '(', sig))) else []
     elif not re.search(r'pub (?:unsafe )?extern "C" $', s[:p]):
         why.append(('signature', 'not pub unsafe extern "C"'))
     b = body(s, p)

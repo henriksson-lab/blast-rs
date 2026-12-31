@@ -35,7 +35,7 @@ pub const eJchar: i32 = 27;
 /// Represents the composition of an amino-acid sequence, in the ncbistdaa
 /// alphabet.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct Blast_AminoAcidComposition {
     /// probabilities of each amino acid
     pub prob: [f64; COMPO_LARGEST_ALPHABET as usize],

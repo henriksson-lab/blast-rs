@@ -4,7 +4,6 @@
 #![allow(clippy::missing_transmute_annotations)]
 #[macro_use]
 mod common;
-use blast_rs::algo::blast::composition_adjustment::{compo_heap::*, redo_alignment::*};
 use blast_rs::algo::blast::core::{blast_def::*, blast_dynarray::*, blast_message::*, blast_options::*, blast_program::*, blast_psi_priv::*, blast_seqsrc::*, blast_stat::*, blast_tune::*, pattern::*, blast_seg::*};
 use blast_rs::algo::blast::core::blast_encoding::*;
 use ncbi_toolkit::util::tables::raw_scoremat::*;
@@ -16,7 +15,7 @@ use std::ptr::{null, null_mut};
 /// The functions of composition_adjustment that are safe Rust, with the arguments of the original.
 mod safe {
     #![allow(clippy::missing_safety_doc)]
-    use blast_rs::algo::blast::composition_adjustment::{compo_mode_condition as m, composition_adjustment as c, matrix_frequency_data as d, nlm_linear_algebra::Nlm_DenseMatrix};
+    use blast_rs::algo::blast::composition_adjustment::{compo_heap as h, redo_alignment as r, compo_mode_condition as m, composition_adjustment as c, matrix_frequency_data as d, nlm_linear_algebra::Nlm_DenseMatrix};
     use std::ffi::{CStr, c_char};
     use std::slice::{from_raw_parts as s, from_raw_parts_mut as sm};
 
@@ -38,6 +37,25 @@ mod safe {
     } }
     pub unsafe extern "C-unwind" fn background(name: *const c_char) -> *const f64 { unsafe { d::blast_get_matrix_background_freq(CStr::from_ptr(name)).map_or(std::ptr::null(), |f| f.as_ptr()) } }
     pub unsafe extern "C-unwind" fn entropy_new_context(e: *mut f64, l: *mut f64, n: *mut i32, p: *mut *mut f64, a: *const f64, b: *const f64) -> i32 { unsafe { c::blast_entropy_old_freq_new_context(&mut *e, &mut *l, &mut *n, &dense(p), s(a, 20), s(b, 20)) } }
+
+    /// `BlastCompo_Alignment` and `BlastCompo_HeapRecord` of C
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct Alignment { pub score: i32, pub matrix_adjust_rule: i32, pub query_index: i32, pub query_start: i32, pub query_end: i32, pub match_start: i32, pub match_end: i32, pub frame: i32, pub context: *mut u8, pub next: *mut Alignment }
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct HeapRecord { pub best_evalue: f64, pub best_score: i32, pub subject_index: i32, pub these_alignments: *mut u8 }
+
+    unsafe fn list(p: *const Alignment) -> r::AlignmentList<()> { unsafe {
+        let a = p.as_ref()?;
+        Some(Box::new(r::BlastCompo_Alignment { score: a.score, matrix_adjust_rule: a.matrix_adjust_rule as _, query_start: a.query_start, query_end: a.query_end, query_index: a.query_index, match_start: a.match_start, match_end: a.match_end, frame: a.frame, context: (), next: list(a.next) }))
+    } }
+    pub unsafe extern "C-unwind" fn are_sorted(p: *mut Alignment) -> i32 { unsafe { r::s_alignments_are_sorted(&list(p)) as i32 } }
+    pub unsafe extern "C-unwind" fn list_length(p: *mut Alignment) -> i32 { unsafe { r::s_distinct_alignments_length(&list(p)) } }
+    pub unsafe extern "C-unwind" fn heap_is_valid(p: *mut HeapRecord, i: i32, n: i32) -> i32 { unsafe {
+        let v: Vec<_> = s(p.add(1), n as usize).iter().map(|a| h::BlastCompo_HeapRecord { best_evalue: a.best_evalue, best_score: a.best_score, subject_index: a.subject_index, these_alignments: Some(()) }).collect();
+        h::s_compo_heap_is_valid(&v, i, n) as i32
+    } }
 }
 
 #[track_caller]
@@ -495,12 +513,12 @@ fn composition_helpers() {
     both("alignment lists and heaps", |s, o| unsafe {
         let mut g = Rng(6);
         for n in 1..40 {
-            let mut v: Vec<BlastCompo_Alignment> = (0..n).map(|_| { let mut a: BlastCompo_Alignment = std::mem::zeroed(); a.score = g.range(1, 9); a.query_start = g.range(0, 5); a.query_end = a.query_start + g.range(5, 9); a.match_start = g.range(0, 5); a.match_end = 20; a }).collect();
+            let mut v: Vec<safe::Alignment> = (0..n).map(|_| { let mut a: safe::Alignment = std::mem::zeroed(); a.score = g.range(1, 9); a.query_start = g.range(0, 5); a.query_end = a.query_start + g.range(5, 9); a.match_start = g.range(0, 5); a.match_end = 20; a }).collect();
             if n % 2 == 0 { v.sort_by_key(|a| -a.score) }
             for i in 0..n - 1 { v[i].next = &raw mut v[i + 1] }
-            say!(o, "{} {}", k!(s, s_alignments_are_sorted(&mut v[0])), k!(s, s_distinct_alignments_length(&mut v[0])));
-            let mut h: Vec<BlastCompo_HeapRecord> = (0..n + 1).map(|_| BlastCompo_HeapRecord { best_evalue: g.below(6) as f64, best_score: g.range(0, 5), subject_index: g.range(0, 99), these_alignments: null_mut() }).collect();
-            for i in 1..=n as i32 { say!(o, "{}", k!(s, s_compo_heap_is_valid(h.as_mut_ptr(), i, n as i32))) }
+            say!(o, "{} {}", calls_fn!(s, crate::safe::are_sorted, oracle_redo_alignment__s_AlignmentsAreSorted, (_))(&mut v[0]), calls_fn!(s, crate::safe::list_length, oracle_redo_alignment__s_DistinctAlignmentsLength, (_))(&mut v[0]));
+            let mut h: Vec<safe::HeapRecord> = (0..n + 1).map(|_| safe::HeapRecord { best_evalue: g.below(6) as f64, best_score: g.range(0, 5), subject_index: g.range(0, 99), these_alignments: null_mut() }).collect();
+            for i in 1..=n as i32 { say!(o, "{}", calls_fn!(s, crate::safe::heap_is_valid, oracle_compo_heap__s_CompoHeapIsValid, (_, _, _))(h.as_mut_ptr(), i, n as i32)) }
         }
     });
     both("PSSM helpers", |s, o| unsafe {

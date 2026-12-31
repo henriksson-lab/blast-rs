@@ -72,3 +72,15 @@ macro_rules! pre_dec {
     ($x:expr) => {{ let p = &raw mut $x; *p = $crate::c_compat::Step::step(*p, -1); *p }};
 }
 pub use {post_dec, post_inc, pre_dec, pre_inc};
+
+/// `qsort` of the C library on a slice. As it isn't stable, which of two equal elements comes first
+/// is up to it, and results depend on that. `compare` is a function or a closure without captures.
+pub fn qsort_slice<T, F: Fn(&T, &T) -> i32 + Copy>(elements: &mut [T], _compare: F) {
+    const { assert!(size_of::<F>() == 0) };
+    unsafe extern "C" fn compare_as_c<T, F: Fn(&T, &T) -> i32 + Copy>(a: *const c_void, b: *const c_void) -> i32 {
+        // SAFETY: F has no size and qsort_slice was given one; qsort passes elements of the slice
+        unsafe { core::mem::MaybeUninit::<F>::uninit().assume_init()(&*a.cast(), &*b.cast()) }
+    }
+    // SAFETY: qsort only exchanges the elements, and compare_as_c gets pointers to them
+    unsafe { libc::qsort(elements.as_mut_ptr().cast(), elements.len(), size_of::<T>(), Some(compare_as_c::<T, F>)) }
+}

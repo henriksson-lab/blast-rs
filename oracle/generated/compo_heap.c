@@ -5,14 +5,7 @@
 
 void oracle_report_compo_heap(oracle_sink sink, void* ctx)
 {
-    R("BlastCompo_HeapRecord", sizeof((*(BlastCompo_HeapRecord*)0)), 0, _Alignof(__typeof__((*(BlastCompo_HeapRecord*)0))));
-    F("BlastCompo_HeapRecord", "bestEvalue", (*(BlastCompo_HeapRecord*)0), bestEvalue);
-    F("BlastCompo_HeapRecord", "bestScore", (*(BlastCompo_HeapRecord*)0), bestScore);
-    F("BlastCompo_HeapRecord", "subject_index", (*(BlastCompo_HeapRecord*)0), subject_index);
-    F("BlastCompo_HeapRecord", "theseAlignments", (*(BlastCompo_HeapRecord*)0), theseAlignments);
     K("HEAP_INITIAL_CAPACITY@compo_heap", HEAP_INITIAL_CAPACITY);
-    K("HEAP_RESIZE_FACTOR@compo_heap", HEAP_RESIZE_FACTOR);
-    K("HEAP_MIN_RESIZE@compo_heap", HEAP_MIN_RESIZE);
 }
 
 /* Addresses of the functions here, static ones included, for comparison. */

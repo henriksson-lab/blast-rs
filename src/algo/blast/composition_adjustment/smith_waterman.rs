@@ -1,35 +1,25 @@
 //! Port of `include/algo/blast/composition_adjustment/smith_waterman.h` and `src/algo/blast/composition_adjustment/smith_waterman.c` (NCBI BLAST+ 2.17.0).
 
-use core::ptr::null_mut;
-use libc::{calloc, free, malloc, realloc};
 use crate::algo::blast::composition_adjustment::composition_constants::COMPO_SCORE_MIN;
-use crate::algo::blast::core::ncbi_std::{FALSE, TRUE};
+use crate::algo::blast::core::ncbi_std::MAX;
 
 // ===== include/algo/blast/composition_adjustment/smith_waterman.h =====
 
 /// An instance of Blast_ForbiddenRanges is used by the Smith-Waterman
 /// algorithm to represent ranges in the database that are not to be
 /// aligned.
-#[repr(C)]
-#[derive(Clone, Copy)]
 pub struct Blast_ForbiddenRanges {
     /// True if there are no forbidden ranges
-    pub is_empty: i32,
-    /// how many forbidden ranges at each
-    /// database position
-    pub num_forbidden: *mut i32,
-    /// forbidden ranges for each database
+    pub is_empty: bool,
+    /// forbidden ranges, first and last position in the subject, for each query
     /// position
-    pub ranges: *mut *mut i32,
-    /// length of the query sequence
-    pub capacity: i32,
+    pub ranges: Vec<Vec<[i32; 2]>>,
 }
 
 // ===== src/algo/blast/composition_adjustment/smith_waterman.c =====
 
 /// A structure used internally by the Smith-Waterman algorithm to
 /// represent gaps
-#[repr(C)]
 #[derive(Clone, Copy)]
 pub struct SwGapInfo {
     /// score if opening a gap
@@ -38,129 +28,160 @@ pub struct SwGapInfo {
     pub gap_exists: i32,
 }
 
-/// Compute the score and right-hand endpoints of the locally optimal
-/// Smith-Waterman alignment. Called by Blast_SmithWatermanScoreOnly
-/// when there are no forbidden ranges.  nonempty.  See
-/// Blast_SmithWatermanScoreOnly for the meaning of the parameters to
-/// this routine.
-pub unsafe extern "C-unwind" fn b_lbasic_smith_waterman_score_only(
-    score: *mut i32,
-    match_seq_end: *mut i32,
-    query_end: *mut i32,
-    match_seq: *const u8,
-    match_seq_length: i32,
-    query: *const u8,
-    query_length: i32,
-    matrix: *mut *mut i32,
+/// The scores of a position of the query, with room for each value of 5 bits
+#[inline]
+fn s_matrix_row(matrix: &[&mut [i32]], query: &[u8], query_pos: usize, position_specific: bool) -> [i32; 32] {
+    let row = &matrix[if position_specific { query_pos } else { query[query_pos] as usize }];
+    let mut matrix_row = [COMPO_SCORE_MIN; 32];
+    matrix_row[..row.len()].copy_from_slice(row);
+    matrix_row
+}
+
+/// The body of the two functions `*ScoreOnly`, which differ in the forbidden ranges. The three
+/// results are the score and the ends in the subject and in the query.
+#[inline(always)]
+fn s_score_only(
+    match_seq: &[u8],
+    query: &[u8],
+    matrix: &[&mut [i32]],
     gap_open: i32,
     gap_extend: i32,
-    position_specific: i32,
-) -> i32 {
-    let mut best_score: i32; /* best score seen so far */
-    let mut new_score: i32; /* score of next entry */
-    let mut best_match_seq_pos: i32;
-    /* position ending best score in
+    position_specific: bool,
+    is_forbidden: impl Fn(usize, usize) -> bool,
+) -> (i32, i32, i32) {
+    let mut best_score: i32 = 0; /* best score seen so far */
+    /* position of the best score in
     matchSeq and query sequences */
-    let mut best_query_pos: i32;
+    let mut best_match_seq_pos: usize = 0;
+    let mut best_query_pos: usize = 0;
     /* keeps one row of the
     Smith-Waterman matrix overwrite
     old row with new row */
-    let score_vector: *mut SwGapInfo;
-    let mut matrix_row: *mut i32; /* one row of score matrix */
-    let new_gap_cost: i32; /* cost to have a gap of one character */
-    /* score one row and column up with
-    no gaps */
-    let mut prev_score_no_gap_match_seq: i32;
-    /* score if a gap already started in
-    matchSeq */
-    let mut prev_score_gap_match_seq: i32;
-    let mut continue_gap_score: i32; /* score for continuing a gap in matchSeq */
-    let mut match_seq_pos: i32;
-    let mut query_pos: i32; /* positions in matchSeq and query */
-
-    score_vector = malloc(match_seq_length as usize * size_of::<SwGapInfo>()).cast();
-    if score_vector.is_null() {
-        return -1;
-    }
-    best_match_seq_pos = 0;
-    best_query_pos = 0;
-    best_score = 0;
-    new_gap_cost = gap_open + gap_extend;
-    match_seq_pos = 0;
-    while match_seq_pos < match_seq_length {
-        (*score_vector.offset(match_seq_pos as isize)).no_gap = 0;
-        (*score_vector.offset(match_seq_pos as isize)).gap_exists = -gap_open;
-        match_seq_pos += 1;
-    }
-    query_pos = 0;
-    while query_pos < query_length {
-        if position_specific != 0 {
-            matrix_row = *matrix.offset(query_pos as isize);
-        } else {
-            matrix_row = *matrix.add(*query.offset(query_pos as isize) as usize);
-        }
-        new_score = 0;
-        prev_score_no_gap_match_seq = 0;
-        prev_score_gap_match_seq = -gap_open;
-        match_seq_pos = 0;
-        while match_seq_pos < match_seq_length {
+    let mut score_vector = vec![SwGapInfo { no_gap: 0, gap_exists: -gap_open }; match_seq.len()];
+    let new_gap_cost: i32 = gap_open + gap_extend; /* cost to have a gap of one character */
+    for query_pos in 0..query.len() {
+        let matrix_row = s_matrix_row(matrix, query, query_pos, position_specific);
+        let mut new_score: i32 = 0; /* score of next entry */
+        /* score one row and column up with
+        no gaps */
+        let mut prev_score_no_gap_match_seq: i32 = 0;
+        /* score if a gap already started in
+        matchSeq */
+        let mut prev_score_gap_match_seq: i32 = -gap_open;
+        for (match_seq_pos, (&residue, scores)) in match_seq.iter().zip(&mut score_vector).enumerate() {
             /* testing scores with a gap in matchSeq, either starting a
              * new gap or extending an existing gap*/
-            new_score = new_score - new_gap_cost;
-            if new_score
-                > ({
-                    prev_score_gap_match_seq = prev_score_gap_match_seq - gap_extend;
-                    prev_score_gap_match_seq
-                })
-            {
-                prev_score_gap_match_seq = new_score;
-            }
+            new_score -= new_gap_cost;
+            prev_score_gap_match_seq = MAX(new_score, prev_score_gap_match_seq - gap_extend);
             /* testing scores with a gap in query, either starting a
              * new gap or extending an existing gap*/
-            new_score = (*score_vector.offset(match_seq_pos as isize)).no_gap - new_gap_cost;
-            if new_score
-                > ({
-                    continue_gap_score =
-                        (*score_vector.offset(match_seq_pos as isize)).gap_exists - gap_extend;
-                    continue_gap_score
-                })
-            {
-                continue_gap_score = new_score;
-            }
+            let continue_gap_score = MAX(scores.no_gap - new_gap_cost, scores.gap_exists - gap_extend);
             /* compute new score extending one position in matchSeq
              * and query */
-            new_score = prev_score_no_gap_match_seq
-                + *matrix_row.add(*match_seq.offset(match_seq_pos as isize) as usize);
-            if new_score < 0 {
-                new_score = 0; /*Smith-Waterman locality condition*/
-            }
-            /*test two alternatives*/
-            if new_score < prev_score_gap_match_seq {
-                new_score = prev_score_gap_match_seq;
-            }
-            if new_score < continue_gap_score {
-                new_score = continue_gap_score;
-            }
-            prev_score_no_gap_match_seq = (*score_vector.offset(match_seq_pos as isize)).no_gap;
-            (*score_vector.offset(match_seq_pos as isize)).no_gap = new_score;
-            (*score_vector.offset(match_seq_pos as isize)).gap_exists = continue_gap_score;
+            new_score = if is_forbidden(query_pos, match_seq_pos) {
+                COMPO_SCORE_MIN
+            } else {
+                prev_score_no_gap_match_seq + matrix_row[(residue & 31) as usize]
+            };
+            /*Smith-Waterman locality condition, and test two alternatives*/
+            new_score = MAX(MAX(MAX(new_score, 0), prev_score_gap_match_seq), continue_gap_score);
+            prev_score_no_gap_match_seq = scores.no_gap;
+            *scores = SwGapInfo { no_gap: new_score, gap_exists: continue_gap_score };
             if new_score > best_score {
                 best_score = new_score;
                 best_query_pos = query_pos;
                 best_match_seq_pos = match_seq_pos;
             }
-            match_seq_pos += 1;
         }
-        query_pos += 1;
     }
-    free(score_vector.cast());
-    if best_score < 0 {
-        best_score = 0;
-    }
-    *match_seq_end = best_match_seq_pos;
-    *query_end = best_query_pos;
-    *score = best_score;
+    (best_score, best_match_seq_pos as i32, best_query_pos as i32)
+}
 
+/// The body of the two functions `*FindStart`, see `s_score_only`. It goes from the ends to the
+/// start and stops at `score_in`.
+#[inline(always)]
+fn s_find_start(
+    match_seq: &[u8],
+    query: &[u8],
+    matrix: &[&mut [i32]],
+    gap_open: i32,
+    gap_extend: i32,
+    match_seq_end: i32,
+    query_end: i32,
+    score_in: i32,
+    position_specific: bool,
+    is_forbidden: impl Fn(usize, usize) -> bool,
+) -> (i32, i32, i32) {
+    let mut best_score: i32 = 0; /* best score seen so far */
+    /* position of the best score in
+    matchSeq and query sequences */
+    let mut best_match_seq_pos: usize = 0;
+    let mut best_query_pos: usize = 0;
+    /* keeps one row of the
+    Smith-Waterman matrix overwrite
+    old row with new row */
+    let mut score_vector = vec![SwGapInfo { no_gap: 0, gap_exists: -gap_open }; match_seq.len()];
+    let new_gap_cost: i32 = gap_open + gap_extend; /* cost to have a gap of one character */
+    let match_seq = match_seq.get(..=match_seq_end as usize).unwrap_or(match_seq);
+    'query_pos: for query_pos in (0..query.len().min(query_end as usize + 1)).rev() {
+        let matrix_row = s_matrix_row(matrix, query, query_pos, position_specific);
+        let mut new_score: i32 = 0; /* score of next entry */
+        /* score one row and column up with
+        no gaps */
+        let mut prev_score_no_gap_match_seq: i32 = 0;
+        /* score if a gap already started in
+        matchSeq */
+        let mut prev_score_gap_match_seq: i32 = -gap_open;
+        for (match_seq_pos, (&residue, scores)) in match_seq.iter().zip(&mut score_vector).enumerate().rev() {
+            /* testing scores with a gap in matchSeq, either starting a
+             * new gap or extending an existing gap*/
+            new_score -= new_gap_cost;
+            prev_score_gap_match_seq = MAX(new_score, prev_score_gap_match_seq - gap_extend);
+            /* testing scores with a gap in query, either starting a
+             * new gap or extending an existing gap*/
+            let continue_gap_score = MAX(scores.no_gap - new_gap_cost, scores.gap_exists - gap_extend);
+            /* compute new score extending one position in matchSeq
+             * and query */
+            new_score = if is_forbidden(query_pos, match_seq_pos) {
+                COMPO_SCORE_MIN
+            } else {
+                prev_score_no_gap_match_seq + matrix_row[(residue & 31) as usize]
+            };
+            /*Smith-Waterman locality condition, and test two alternatives*/
+            new_score = MAX(MAX(MAX(new_score, 0), prev_score_gap_match_seq), continue_gap_score);
+            prev_score_no_gap_match_seq = scores.no_gap;
+            *scores = SwGapInfo { no_gap: new_score, gap_exists: continue_gap_score };
+            if new_score > best_score {
+                best_score = new_score;
+                best_query_pos = query_pos;
+                best_match_seq_pos = match_seq_pos;
+            }
+            if best_score >= score_in {
+                break 'query_pos;
+            }
+        }
+    }
+    (best_score, best_match_seq_pos as i32, best_query_pos as i32)
+}
+
+/// Compute the score and right-hand endpoints of the locally optimal
+/// Smith-Waterman alignment. Called by Blast_SmithWatermanScoreOnly
+/// when there are no forbidden ranges.  nonempty.  See
+/// Blast_SmithWatermanScoreOnly for the meaning of the parameters to
+/// this routine.
+pub fn b_lbasic_smith_waterman_score_only(
+    score: &mut i32,
+    match_seq_end: &mut i32,
+    query_end: &mut i32,
+    match_seq: &[u8],
+    query: &[u8],
+    matrix: &[&mut [i32]],
+    gap_open: i32,
+    gap_extend: i32,
+    position_specific: bool,
+) -> i32 {
+    (*score, *match_seq_end, *query_end) =
+        s_score_only(match_seq, query, matrix, gap_open, gap_extend, position_specific, |_, _| false);
     0
 }
 
@@ -168,131 +189,32 @@ pub unsafe extern "C-unwind" fn b_lbasic_smith_waterman_score_only(
 /// alignment. Called by Blast_SmithWatermanFindStart when there are no
 /// forbidden ranges.  See Blast_SmithWatermanFindStartfor the meaning
 /// of the parameters to this routine.
-pub unsafe extern "C-unwind" fn bl_smith_waterman_find_start(
-    score_out: *mut i32,
-    match_seq_start: *mut i32,
-    query_start: *mut i32,
-    match_seq: *const u8,
-    match_seq_length: i32,
-    query: *const u8,
-    matrix: *mut *mut i32,
+pub fn bl_smith_waterman_find_start(
+    score_out: &mut i32,
+    match_seq_start: &mut i32,
+    query_start: &mut i32,
+    match_seq: &[u8],
+    query: &[u8],
+    matrix: &[&mut [i32]],
     gap_open: i32,
     gap_extend: i32,
     match_seq_end: i32,
     query_end: i32,
     score_in: i32,
-    position_specific: i32,
+    position_specific: bool,
 ) -> i32 {
-    let mut best_score: i32; /* best score seen so far*/
-    let mut new_score: i32; /* score of next entry*/
-    let mut best_match_seq_pos: i32;
-    /*position starting best score in
-    matchSeq and database sequences */
-    let mut best_query_pos: i32;
-    /* keeps one row of the Smith-Waterman
-    matrix overwrite old row with new row */
-    let score_vector: *mut SwGapInfo;
-    let mut matrix_row: *mut i32; /* one row of score matrix */
-    let new_gap_cost: i32; /* cost to have a gap of one character */
-    /* score one row and column up
-    with no gaps*/
-    let mut prev_score_no_gap_match_seq: i32;
-    /* score if a gap already started in
-    matchSeq */
-    let mut prev_score_gap_match_seq: i32;
-    let mut continue_gap_score: i32; /* score for continuing a gap in query */
-    let mut match_seq_pos: i32;
-    let mut query_pos: i32; /* positions in matchSeq and query */
-
-    score_vector = malloc(match_seq_length as usize * size_of::<SwGapInfo>()).cast();
-    if score_vector.is_null() {
-        return -1;
-    }
-    best_match_seq_pos = 0;
-    best_query_pos = 0;
-    best_score = 0;
-    new_gap_cost = gap_open + gap_extend;
-    match_seq_pos = 0;
-    while match_seq_pos < match_seq_length {
-        (*score_vector.offset(match_seq_pos as isize)).no_gap = 0;
-        (*score_vector.offset(match_seq_pos as isize)).gap_exists = -gap_open;
-        match_seq_pos += 1;
-    }
-    query_pos = query_end;
-    while query_pos >= 0 {
-        if position_specific != 0 {
-            matrix_row = *matrix.offset(query_pos as isize);
-        } else {
-            matrix_row = *matrix.add(*query.offset(query_pos as isize) as usize);
-        }
-        new_score = 0;
-        prev_score_no_gap_match_seq = 0;
-        prev_score_gap_match_seq = -gap_open;
-        match_seq_pos = match_seq_end;
-        while match_seq_pos >= 0 {
-            /* testing scores with a gap in matchSeq, either starting
-             * a new gap or extending an existing gap */
-            new_score = new_score - new_gap_cost;
-            if new_score
-                > ({
-                    prev_score_gap_match_seq = prev_score_gap_match_seq - gap_extend;
-                    prev_score_gap_match_seq
-                })
-            {
-                prev_score_gap_match_seq = new_score;
-            }
-            /* testing scores with a gap in query, either starting a
-             * new gap or extending an existing gap */
-            new_score = (*score_vector.offset(match_seq_pos as isize)).no_gap - new_gap_cost;
-            if new_score
-                > ({
-                    continue_gap_score =
-                        (*score_vector.offset(match_seq_pos as isize)).gap_exists - gap_extend;
-                    continue_gap_score
-                })
-            {
-                continue_gap_score = new_score;
-            }
-            /* compute new score extending one position in matchSeq
-             * and query */
-            new_score = prev_score_no_gap_match_seq
-                + *matrix_row.add(*match_seq.offset(match_seq_pos as isize) as usize);
-            if new_score < 0 {
-                new_score = 0; /* Smith-Waterman locality condition */
-            }
-            /* test two alternatives */
-            if new_score < prev_score_gap_match_seq {
-                new_score = prev_score_gap_match_seq;
-            }
-            if new_score < continue_gap_score {
-                new_score = continue_gap_score;
-            }
-            prev_score_no_gap_match_seq = (*score_vector.offset(match_seq_pos as isize)).no_gap;
-            (*score_vector.offset(match_seq_pos as isize)).no_gap = new_score;
-            (*score_vector.offset(match_seq_pos as isize)).gap_exists = continue_gap_score;
-            if new_score > best_score {
-                best_score = new_score;
-                best_query_pos = query_pos;
-                best_match_seq_pos = match_seq_pos;
-            }
-            if best_score >= score_in {
-                break;
-            }
-            match_seq_pos -= 1;
-        }
-        if best_score >= score_in {
-            break;
-        }
-        query_pos -= 1;
-    }
-    free(score_vector.cast());
-    if best_score < 0 {
-        best_score = 0;
-    }
-    *match_seq_start = best_match_seq_pos;
-    *query_start = best_query_pos;
-    *score_out = best_score;
-
+    (*score_out, *match_seq_start, *query_start) = s_find_start(
+        match_seq,
+        query,
+        matrix,
+        gap_open,
+        gap_extend,
+        match_seq_end,
+        query_end,
+        score_in,
+        position_specific,
+        |_, _| false,
+    );
     0
 }
 
@@ -301,144 +223,29 @@ pub unsafe extern "C-unwind" fn bl_smith_waterman_find_start(
 /// ranges are forbidden.  Called by Blast_SmithWatermanScoreOnly when
 /// forbiddenRanges is nonempty.  See Blast_SmithWatermanScoreOnly for
 /// the meaning of the parameters to this routine.
-pub unsafe extern "C-unwind" fn b_lspecial_smith_waterman_score_only(
-    score: *mut i32,
-    match_seq_end: *mut i32,
-    query_end: *mut i32,
-    match_seq: *const u8,
-    match_seq_length: i32,
-    query: *const u8,
-    query_length: i32,
-    matrix: *mut *mut i32,
+pub fn b_lspecial_smith_waterman_score_only(
+    score: &mut i32,
+    match_seq_end: &mut i32,
+    query_end: &mut i32,
+    match_seq: &[u8],
+    query: &[u8],
+    matrix: &[&mut [i32]],
     gap_open: i32,
     gap_extend: i32,
-    num_forbidden: *const i32,
-    forbidden_ranges: *mut *mut i32,
-    position_specific: i32,
+    forbidden_ranges: &[Vec<[i32; 2]>],
+    position_specific: bool,
 ) -> i32 {
-    let mut best_score: i32; /* best score seen so far */
-    let mut new_score: i32; /* score of next entry*/
-    let mut best_match_seq_pos: i32;
-    /*position ending best score in
-    matchSeq and database sequences */
-    let mut best_query_pos: i32;
-    /* keeps one row of the Smith-Waterman
-    matrix overwrite old row with new row */
-    let score_vector: *mut SwGapInfo;
-    let mut matrix_row: *mut i32; /* one row of score matrix */
-    let new_gap_cost: i32; /* cost to have a gap of one character */
-    /* score one row and column up
-    with no gaps*/
-    let mut prev_score_no_gap_match_seq: i32;
-    /* score if a gap already started in
-    matchSeq */
-    let mut prev_score_gap_match_seq: i32;
-    let mut continue_gap_score: i32; /* score for continuing a gap in query */
-    let mut match_seq_pos: i32;
-    let mut query_pos: i32; /* positions in matchSeq and query */
-    let mut forbidden: i32; /* is this position forbidden? */
-    let mut f: i32; /* index over forbidden positions */
-
-    score_vector = malloc(match_seq_length as usize * size_of::<SwGapInfo>()).cast();
-    if score_vector.is_null() {
-        return -1;
-    }
-    best_match_seq_pos = 0;
-    best_query_pos = 0;
-    best_score = 0;
-    new_gap_cost = gap_open + gap_extend;
-    match_seq_pos = 0;
-    while match_seq_pos < match_seq_length {
-        (*score_vector.offset(match_seq_pos as isize)).no_gap = 0;
-        (*score_vector.offset(match_seq_pos as isize)).gap_exists = -gap_open;
-        match_seq_pos += 1;
-    }
-    query_pos = 0;
-    while query_pos < query_length {
-        if position_specific != 0 {
-            matrix_row = *matrix.offset(query_pos as isize);
-        } else {
-            matrix_row = *matrix.add(*query.offset(query_pos as isize) as usize);
-        }
-        new_score = 0;
-        prev_score_no_gap_match_seq = 0;
-        prev_score_gap_match_seq = -gap_open;
-        match_seq_pos = 0;
-        while match_seq_pos < match_seq_length {
-            /* testing scores with a gap in matchSeq, either starting
-             * a new gap or extending an existing gap */
-            new_score = new_score - new_gap_cost;
-            if new_score
-                > ({
-                    prev_score_gap_match_seq = prev_score_gap_match_seq - gap_extend;
-                    prev_score_gap_match_seq
-                })
-            {
-                prev_score_gap_match_seq = new_score;
-            }
-            /* testing scores with a gap in query, either starting a
-             * new gap or extending an existing gap */
-            new_score = (*score_vector.offset(match_seq_pos as isize)).no_gap - new_gap_cost;
-            if new_score
-                > ({
-                    continue_gap_score =
-                        (*score_vector.offset(match_seq_pos as isize)).gap_exists - gap_extend;
-                    continue_gap_score
-                })
-            {
-                continue_gap_score = new_score;
-            }
-            /* compute new score extending one position in matchSeq
-             * and query */
-            forbidden = FALSE as i32;
-            f = 0;
-            while f < *num_forbidden.offset(query_pos as isize) {
-                if match_seq_pos >= *(*forbidden_ranges.offset(query_pos as isize)).offset((2 * f) as isize)
-                    && match_seq_pos
-                        <= *(*forbidden_ranges.offset(query_pos as isize)).offset((2 * f + 1) as isize)
-                {
-                    forbidden = TRUE as i32;
-                    break;
-                }
-                f += 1;
-            }
-            if forbidden != 0 {
-                new_score = COMPO_SCORE_MIN;
-            } else {
-                new_score = prev_score_no_gap_match_seq
-                    + *matrix_row.add(*match_seq.offset(match_seq_pos as isize) as usize);
-            }
-            if new_score < 0 {
-                new_score = 0; /* Smith-Waterman locality condition */
-            }
-            /* test two alternatives */
-            if new_score < prev_score_gap_match_seq {
-                new_score = prev_score_gap_match_seq;
-            }
-            if new_score < continue_gap_score {
-                new_score = continue_gap_score;
-            }
-            prev_score_no_gap_match_seq = (*score_vector.offset(match_seq_pos as isize)).no_gap;
-            (*score_vector.offset(match_seq_pos as isize)).no_gap = new_score;
-            (*score_vector.offset(match_seq_pos as isize)).gap_exists = continue_gap_score;
-            if new_score > best_score {
-                best_score = new_score;
-                best_query_pos = query_pos;
-                best_match_seq_pos = match_seq_pos;
-            }
-            match_seq_pos += 1;
-        }
-        query_pos += 1;
-    }
-    free(score_vector.cast());
-    if best_score < 0 {
-        best_score = 0;
-    }
-    *match_seq_end = best_match_seq_pos;
-    *query_end = best_query_pos;
-    *score = best_score;
-
+    (*score, *match_seq_end, *query_end) =
+        s_score_only(match_seq, query, matrix, gap_open, gap_extend, position_specific, |query_pos, match_pos| {
+            s_is_forbidden(&forbidden_ranges[query_pos], match_pos)
+        });
     0
+}
+
+/// Is this position in one of the ranges?
+#[inline]
+fn s_is_forbidden(ranges: &[[i32; 2]], match_seq_pos: usize) -> bool {
+    ranges.iter().any(|&[first, last]| match_seq_pos as i32 >= first && match_seq_pos as i32 <= last)
 }
 
 /// Find the left-hand endpoints of the locally optimal Smith-Waterman
@@ -446,324 +253,126 @@ pub unsafe extern "C-unwind" fn b_lspecial_smith_waterman_score_only(
 /// be aligned. Called by Blast_SmithWatermanFindStart if
 /// forbiddenRanges is nonempty.  See Blast_SmithWatermanFindStartfor
 /// the meaning of the parameters to this routine.
-pub unsafe extern "C-unwind" fn b_lspecial_smith_waterman_find_start(
-    score_out: *mut i32,
-    match_seq_start: *mut i32,
-    query_start: *mut i32,
-    match_seq: *const u8,
-    match_seq_length: i32,
-    query: *const u8,
-    matrix: *mut *mut i32,
+pub fn b_lspecial_smith_waterman_find_start(
+    score_out: &mut i32,
+    match_seq_start: &mut i32,
+    query_start: &mut i32,
+    match_seq: &[u8],
+    query: &[u8],
+    matrix: &[&mut [i32]],
     gap_open: i32,
     gap_extend: i32,
     match_seq_end: i32,
     query_end: i32,
     score_in: i32,
-    num_forbidden: *const i32,
-    forbidden_ranges: *mut *mut i32,
-    position_specific: i32,
+    forbidden_ranges: &[Vec<[i32; 2]>],
+    position_specific: bool,
 ) -> i32 {
-    let mut best_score: i32; /* best score seen so far */
-    let mut new_score: i32; /* score of next entry */
-    let mut best_match_seq_pos: i32;
-    /* position starting best score in
-    matchSeq and database sequences */
-    let mut best_query_pos: i32;
-    /* keeps one row of the
-    Smith-Waterman matrix; overwrite
-    old row with new row*/
-    let score_vector: *mut SwGapInfo;
-    let mut matrix_row: *mut i32; /* one row of score matrix */
-    let new_gap_cost: i32; /* cost to have a gap of one character */
-    /* score one row and column up
-    with no gaps*/
-    let mut prev_score_no_gap_match_seq: i32;
-    /* score if a gap already started in
-    matchSeq */
-    let mut prev_score_gap_match_seq: i32;
-    let mut continue_gap_score: i32; /* score for continuing a gap in query */
-    let mut match_seq_pos: i32;
-    let mut query_pos: i32; /* positions in matchSeq and query */
-    let mut forbidden: i32; /* is this position forbidden? */
-    let mut f: i32; /* index over forbidden positions */
-
-    score_vector = malloc(match_seq_length as usize * size_of::<SwGapInfo>()).cast();
-    if score_vector.is_null() {
-        return -1;
-    }
-    best_match_seq_pos = 0;
-    best_query_pos = 0;
-    best_score = 0;
-    new_gap_cost = gap_open + gap_extend;
-    match_seq_pos = 0;
-    while match_seq_pos < match_seq_length {
-        (*score_vector.offset(match_seq_pos as isize)).no_gap = 0;
-        (*score_vector.offset(match_seq_pos as isize)).gap_exists = -gap_open;
-        match_seq_pos += 1;
-    }
-    query_pos = query_end;
-    while query_pos >= 0 {
-        if position_specific != 0 {
-            matrix_row = *matrix.offset(query_pos as isize);
-        } else {
-            matrix_row = *matrix.add(*query.offset(query_pos as isize) as usize);
-        }
-        new_score = 0;
-        prev_score_no_gap_match_seq = 0;
-        prev_score_gap_match_seq = -gap_open;
-        match_seq_pos = match_seq_end;
-        while match_seq_pos >= 0 {
-            /* testing scores with a gap in matchSeq, either starting a
-             * new gap or extending an existing gap*/
-            new_score = new_score - new_gap_cost;
-            if new_score
-                > ({
-                    prev_score_gap_match_seq = prev_score_gap_match_seq - gap_extend;
-                    prev_score_gap_match_seq
-                })
-            {
-                prev_score_gap_match_seq = new_score;
-            }
-            /* testing scores with a gap in query, either starting a
-             * new gap or extending an existing gap*/
-            new_score = (*score_vector.offset(match_seq_pos as isize)).no_gap - new_gap_cost;
-            if new_score
-                > ({
-                    continue_gap_score =
-                        (*score_vector.offset(match_seq_pos as isize)).gap_exists - gap_extend;
-                    continue_gap_score
-                })
-            {
-                continue_gap_score = new_score;
-            }
-            /* compute new score extending one position in matchSeq
-             * and query */
-            forbidden = FALSE as i32;
-            f = 0;
-            while f < *num_forbidden.offset(query_pos as isize) {
-                if match_seq_pos >= *(*forbidden_ranges.offset(query_pos as isize)).offset((2 * f) as isize)
-                    && match_seq_pos
-                        <= *(*forbidden_ranges.offset(query_pos as isize)).offset((2 * f + 1) as isize)
-                {
-                    forbidden = TRUE as i32;
-                    break;
-                }
-                f += 1;
-            }
-            if forbidden != 0 {
-                new_score = COMPO_SCORE_MIN;
-            } else {
-                new_score = prev_score_no_gap_match_seq
-                    + *matrix_row.add(*match_seq.offset(match_seq_pos as isize) as usize);
-            }
-            if new_score < 0 {
-                new_score = 0; /* Smith-Waterman locality condition */
-            }
-            /* test two alternatives */
-            if new_score < prev_score_gap_match_seq {
-                new_score = prev_score_gap_match_seq;
-            }
-            if new_score < continue_gap_score {
-                new_score = continue_gap_score;
-            }
-            prev_score_no_gap_match_seq = (*score_vector.offset(match_seq_pos as isize)).no_gap;
-            (*score_vector.offset(match_seq_pos as isize)).no_gap = new_score;
-            (*score_vector.offset(match_seq_pos as isize)).gap_exists = continue_gap_score;
-            if new_score > best_score {
-                best_score = new_score;
-                best_query_pos = query_pos;
-                best_match_seq_pos = match_seq_pos;
-            }
-            if best_score >= score_in {
-                break;
-            }
-            match_seq_pos -= 1;
-        }
-        if best_score >= score_in {
-            break;
-        }
-        query_pos -= 1;
-    }
-    free(score_vector.cast());
-    if best_score < 0 {
-        best_score = 0;
-    }
-    *match_seq_start = best_match_seq_pos;
-    *query_start = best_query_pos;
-    *score_out = best_score;
-
+    (*score_out, *match_seq_start, *query_start) = s_find_start(
+        match_seq,
+        query,
+        matrix,
+        gap_open,
+        gap_extend,
+        match_seq_end,
+        query_end,
+        score_in,
+        position_specific,
+        |query_pos, match_pos| s_is_forbidden(&forbidden_ranges[query_pos], match_pos),
+    );
     0
 }
 
 /// Documented in smith_waterman.h.
-pub unsafe extern "C-unwind" fn blast_forbidden_ranges_release(self_: *mut Blast_ForbiddenRanges) {
-    let mut f: i32;
-    if !(*self_).ranges.is_null() {
-        f = 0;
-        while f < (*self_).capacity {
-            free((*(*self_).ranges.offset(f as isize)).cast());
-            f += 1;
-        }
-    }
-    free((*self_).ranges.cast());
-    (*self_).ranges = null_mut();
-    free((*self_).num_forbidden.cast());
-    (*self_).num_forbidden = null_mut();
+pub fn blast_forbidden_ranges_initialize(capacity: i32) -> Blast_ForbiddenRanges {
+    Blast_ForbiddenRanges { is_empty: true, ranges: vec![vec![]; capacity as usize] }
 }
 
 /// Documented in smith_waterman.h.
-pub unsafe extern "C-unwind" fn blast_forbidden_ranges_initialize(
-    self_: *mut Blast_ForbiddenRanges,
-    capacity: i32,
-) -> i32 {
-    let mut f: i32;
-    'error_return: {
-        (*self_).capacity = capacity;
-        (*self_).num_forbidden = null_mut();
-        (*self_).ranges = null_mut();
-        (*self_).is_empty = TRUE as i32;
-
-        (*self_).num_forbidden = calloc(capacity as usize, size_of::<i32>()).cast();
-        if (*self_).num_forbidden.is_null() {
-            break 'error_return;
-        }
-        (*self_).ranges = calloc(capacity as usize, size_of::<*mut i32>()).cast();
-        if (*self_).ranges.is_null() {
-            break 'error_return;
-        }
-        f = 0;
-        while f < capacity {
-            *(*self_).num_forbidden.offset(f as isize) = 0;
-            *(*self_).ranges.offset(f as isize) = malloc(2 * size_of::<i32>()).cast();
-            if (*(*self_).ranges.offset(f as isize)).is_null() {
-                break 'error_return;
-            }
-            *(*(*self_).ranges.offset(f as isize)).add(0) = 0;
-            *(*(*self_).ranges.offset(f as isize)).add(1) = 0;
-            f += 1;
-        }
-        return 0;
-    }
-    blast_forbidden_ranges_release(self_);
-    -1
+pub fn blast_forbidden_ranges_clear(self_: &mut Blast_ForbiddenRanges) {
+    self_.ranges.iter_mut().for_each(Vec::clear);
+    self_.is_empty = true;
 }
 
 /// Documented in smith_waterman.h.
-pub unsafe extern "C-unwind" fn blast_forbidden_ranges_clear(self_: *mut Blast_ForbiddenRanges) {
-    let mut f: i32;
-    f = 0;
-    while f < (*self_).capacity {
-        *(*self_).num_forbidden.offset(f as isize) = 0;
-        f += 1;
-    }
-    (*self_).is_empty = TRUE as i32;
-}
-
-/// Documented in smith_waterman.h.
-pub unsafe extern "C-unwind" fn blast_forbidden_ranges_push(
-    self_: *mut Blast_ForbiddenRanges,
+pub fn blast_forbidden_ranges_push(
+    self_: &mut Blast_ForbiddenRanges,
     query_start: i32,
     query_end: i32,
     match_start: i32,
     match_end: i32,
 ) -> i32 {
-    let mut f: i32;
-    f = query_start;
-    while f < query_end {
-        let last: i32 = 2 * *(*self_).num_forbidden.offset(f as isize);
-        if 0 != last {
-            /* we must resize the array */
-            let new_ranges: *mut i32 =
-                realloc((*(*self_).ranges.offset(f as isize)).cast(), (last + 2) as usize * size_of::<i32>())
-                    .cast();
-            if new_ranges.is_null() {
-                return -1;
-            }
-            *(*self_).ranges.offset(f as isize) = new_ranges;
-        }
-        *(*(*self_).ranges.offset(f as isize)).offset(last as isize) = match_start;
-        *(*(*self_).ranges.offset(f as isize)).offset((last + 1) as isize) = match_end;
-
-        *(*self_).num_forbidden.offset(f as isize) += 1;
-        f += 1;
+    for f in query_start..query_end {
+        self_.ranges[f as usize].push([match_start, match_end]);
     }
-    (*self_).is_empty = FALSE as i32;
+    self_.is_empty = false;
 
     0
 }
 
 /// Documented in smith_waterman.h.
-pub unsafe extern "C-unwind" fn blast_smith_waterman_score_only(
-    score: *mut i32,
-    match_seq_end: *mut i32,
-    query_end: *mut i32,
-    subject_data: *const u8,
-    subject_length: i32,
-    query_data: *const u8,
-    query_length: i32,
-    matrix: *mut *mut i32,
+pub fn blast_smith_waterman_score_only(
+    score: &mut i32,
+    match_seq_end: &mut i32,
+    query_end: &mut i32,
+    subject_data: &[u8],
+    query_data: &[u8],
+    matrix: &[&mut [i32]],
     gap_open: i32,
     gap_extend: i32,
-    position_specific: i32,
-    forbidden_ranges: *const Blast_ForbiddenRanges,
+    position_specific: bool,
+    forbidden_ranges: &Blast_ForbiddenRanges,
 ) -> i32 {
-    if (*forbidden_ranges).is_empty != 0 {
-        return b_lbasic_smith_waterman_score_only(
+    if forbidden_ranges.is_empty {
+        b_lbasic_smith_waterman_score_only(
             score,
             match_seq_end,
             query_end,
             subject_data,
-            subject_length,
             query_data,
-            query_length,
             matrix,
             gap_open,
             gap_extend,
             position_specific,
-        );
+        )
     } else {
-        return b_lspecial_smith_waterman_score_only(
+        b_lspecial_smith_waterman_score_only(
             score,
             match_seq_end,
             query_end,
             subject_data,
-            subject_length,
             query_data,
-            query_length,
             matrix,
             gap_open,
             gap_extend,
-            (*forbidden_ranges).num_forbidden,
-            (*forbidden_ranges).ranges,
+            &forbidden_ranges.ranges,
             position_specific,
-        );
+        )
     }
 }
 
 /// Documented in smith_waterman.h.
-pub unsafe extern "C-unwind" fn blast_smith_waterman_find_start(
-    score_out: *mut i32,
-    match_seq_start: *mut i32,
-    query_start: *mut i32,
-    subject_data: *const u8,
-    subject_length: i32,
-    query_data: *const u8,
-    matrix: *mut *mut i32,
+pub fn blast_smith_waterman_find_start(
+    score_out: &mut i32,
+    match_seq_start: &mut i32,
+    query_start: &mut i32,
+    subject_data: &[u8],
+    query_data: &[u8],
+    matrix: &[&mut [i32]],
     gap_open: i32,
     gap_extend: i32,
     match_seq_end: i32,
     query_end: i32,
     score_in: i32,
-    position_specific: i32,
-    forbidden_ranges: *const Blast_ForbiddenRanges,
+    position_specific: bool,
+    forbidden_ranges: &Blast_ForbiddenRanges,
 ) -> i32 {
-    if (*forbidden_ranges).is_empty != 0 {
-        return bl_smith_waterman_find_start(
+    if forbidden_ranges.is_empty {
+        bl_smith_waterman_find_start(
             score_out,
             match_seq_start,
             query_start,
             subject_data,
-            subject_length,
             query_data,
             matrix,
             gap_open,
@@ -772,14 +381,13 @@ pub unsafe extern "C-unwind" fn blast_smith_waterman_find_start(
             query_end,
             score_in,
             position_specific,
-        );
+        )
     } else {
-        return b_lspecial_smith_waterman_find_start(
+        b_lspecial_smith_waterman_find_start(
             score_out,
             match_seq_start,
             query_start,
             subject_data,
-            subject_length,
             query_data,
             matrix,
             gap_open,
@@ -787,9 +395,8 @@ pub unsafe extern "C-unwind" fn blast_smith_waterman_find_start(
             match_seq_end,
             query_end,
             score_in,
-            (*forbidden_ranges).num_forbidden,
-            (*forbidden_ranges).ranges,
+            &forbidden_ranges.ranges,
             position_specific,
-        );
+        )
     }
 }

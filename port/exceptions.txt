@@ -36,3 +36,18 @@ s_context_of | place | the sums that Blast_TargetFreqEntropy and Blast_EntropyOl
 s_copy_stop_scores | place | the end of s_ScoresStdAlphabet and s_ScaleSquareMatrix
 s_not_supported | place | the message of the functions of matrix_frequency_data.c
 nlm_rows_mut | place | the rows of a matrix of the core as slices
+s_HSPListFromDistinctAlignments | calls | s_Traceback, which owns the edit script, calls s_FreeEditScript
+Blast_RedoAlignmentCore_MT | calls | s_Traceback, which owns the edit script, calls s_FreeEditScript
+s_NewAlignmentUsingXdrop | calls | allocations that fail end the program, so there is nothing to undo
+s_WindowsFromProteinAligns | calls | the windows own their memory
+s_WindowsFromTranslatedAligns | calls | the windows own their memory
+alignments_iter | place | iterator over a list of alignments
+calc_lambda | place | method for a function pointer of Blast_RedoAlignCallbacks
+get_range | place | method for a function pointer of Blast_RedoAlignCallbacks
+new_xdrop_align | place | method for a function pointer of Blast_RedoAlignCallbacks
+redo_one_alignment | place | method for a function pointer of Blast_RedoAlignCallbacks
+matrix | place | method for the matrix that C passes to Blast_RedoOneMatch*
+s_score_only | place | the body of the two functions *ScoreOnly
+s_find_start | place | the body of the two functions *FindStart
+s_is_forbidden | place | the test for forbidden ranges
+s_matrix_row | place | a row of the score matrix, with its length known

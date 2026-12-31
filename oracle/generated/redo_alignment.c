@@ -5,11 +5,6 @@
 
 void oracle_report_redo_alignment(oracle_sink sink, void* ctx)
 {
-    R("s_WindowInfo", sizeof((*(s_WindowInfo*)0)), 0, _Alignof(__typeof__((*(s_WindowInfo*)0))));
-    F("s_WindowInfo", "query_range", (*(s_WindowInfo*)0), query_range);
-    F("s_WindowInfo", "subject_range", (*(s_WindowInfo*)0), subject_range);
-    F("s_WindowInfo", "align", (*(s_WindowInfo*)0), align);
-    F("s_WindowInfo", "hspcnt", (*(s_WindowInfo*)0), hspcnt);
     K("COMPO_INTENSE_DEBUG@redo_alignment", COMPO_INTENSE_DEBUG);
     K("LOCAL_LN2@redo_alignment", LOCAL_LN2);
     K("EVALUE_STRETCH@redo_alignment", EVALUE_STRETCH);

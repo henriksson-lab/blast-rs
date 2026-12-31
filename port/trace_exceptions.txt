@@ -22,3 +22,4 @@ Blast_HSPResultsFromHSPStreamWithLimitEx | hit_param | freed by the function
 s_HSPChainListInsertOne_OLD | chain | freed by the function when it is a duplicate
 ComputeTableIndexIncremental | function | the scan of protein subjects computes a block of indexes before it copies hits, so there are more calls when the array of hits is full
 __sfree | function | types that own their memory do not call it, and the original does. Compared directly in tests/diff_direct.rs
+s_IsContained | alignments? | a reference to the list, which may be empty

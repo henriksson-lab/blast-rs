@@ -1,10 +1,6 @@
 //! Port of `include/algo/blast/composition_adjustment/compo_heap.h` and `src/algo/blast/composition_adjustment/compo_heap.c` (NCBI BLAST+ 2.17.0).
 
-use core::ffi::c_void;
-use core::ptr::null_mut;
-use libc::{calloc, free, memcpy, realloc};
-use crate::algo::blast::core::ncbi_std::{MAX, MIN, TRUE};
-use ncbi_toolkit::c_compat::{pre_dec, pre_inc};
+use crate::algo::blast::core::ncbi_std::MIN;
 
 // ===== include/algo/blast/composition_adjustment/compo_heap.h =====
 
@@ -44,16 +40,9 @@ use ncbi_toolkit::c_compat::{pre_dec, pre_inc};
 /// heap-ordered array as soon as it becomes necessary to order the
 /// matches by evalue.  The routines that operate on a BlastCompo_Heap
 /// should behave properly whichever state the BlastCompo_Heap is in.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct BlastCompo_Heap {
-    /// The current number of elements
-    pub n: i32,
-    /// The maximum number of elements
-    /// that may be inserted before the
-    /// BlastCompo_Heap must be resized, this
-    /// number must be >= heapThreshold
-    pub capacity: i32,
+///
+/// `A` is what holds the alignments, `void*` in the original.
+pub struct BlastCompo_Heap<A> {
     /// see above
     pub heap_threshold: i32,
     /// matches with evalue below ecutoff may
@@ -62,12 +51,9 @@ pub struct BlastCompo_Heap {
     /// the worst (biggest) evalue currently in
     /// the heap
     pub worst_evalue: f64,
-    /// If the data is currently stored in an array, this field points to
-    /// the data.  Otherwise, it is NULL
-    pub array: *mut BlastCompo_HeapRecord,
-    /// If the data is currently stored in as a heap, this field points to
-    /// the data.  Otherwise, it is NULL
-    pub heap_array: *mut BlastCompo_HeapRecord,
+    /// the records, as a heap if is_heap is true and in any order otherwise
+    pub array: Vec<BlastCompo_HeapRecord<A>>,
+    is_heap: bool,
 }
 
 // ===== src/algo/blast/composition_adjustment/compo_heap.c =====
@@ -78,22 +64,11 @@ pub const COMPO_INTENSE_DEBUG: i32 = 0;
 /// and the heap threshold
 pub const HEAP_INITIAL_CAPACITY: i32 = 100;
 
-/// When the heap is about to exceed its capacity, it will be grown by
-/// the minimum of a multiplicative factor of HEAP_RESIZE_FACTOR
-/// and an additive factor of HEAP_MIN_RESIZE. The heap never
-/// decreases in size
-pub const HEAP_RESIZE_FACTOR: f64 = 1.5;
-
-/// @sa HEAP_RESIZE_FACTOR
-pub const HEAP_MIN_RESIZE: i32 = 100;
-
 /// The struct BlastCompo_HeapRecord data type is used below to define
 /// the internal structure of a BlastCompo_Heap (see below).  A
 /// BlastCompo_HeapRecord represents all alignments of a query sequence
 /// to a particular matching sequence.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct BlastCompo_HeapRecord {
+pub struct BlastCompo_HeapRecord<A> {
     /// best (smallest) evalue of all
     /// alignments in the record
     pub best_evalue: f64,
@@ -105,7 +80,7 @@ pub struct BlastCompo_HeapRecord {
     /// the database
     pub subject_index: i32,
     /// a collection of alignments
-    pub these_alignments: *mut c_void,
+    pub these_alignments: Option<A>,
 }
 
 /// Compare two values, for use in sorting functions.
@@ -115,78 +90,42 @@ pub fn CMP<T: PartialOrd>(a: T, b: T) -> i32 {
 }
 
 /// Compare two records in the heap.
-pub unsafe extern "C-unwind" fn s_compo_heap_record_compare(
-    place1: *mut BlastCompo_HeapRecord,
-    place2: *mut BlastCompo_HeapRecord,
-) -> i32 {
-    let mut result: i32;
-    if 0 == ({
-        result = CMP((*place1).best_evalue, (*place2).best_evalue);
-        result
-    }) && 0
-        == ({
-            result = CMP((*place2).best_score, (*place1).best_score);
-            result
-        })
-    {
-        result = CMP((*place2).subject_index, (*place1).subject_index);
+pub fn s_compo_heap_record_compare<A>(place1: &BlastCompo_HeapRecord<A>, place2: &BlastCompo_HeapRecord<A>) -> bool {
+    let mut result: i32 = CMP(place1.best_evalue, place2.best_evalue);
+    if result == 0 {
+        result = CMP(place2.best_score, place1.best_score);
     }
-    (result > 0) as i32
+    if result == 0 {
+        result = CMP(place2.subject_index, place1.subject_index);
+    }
+    result > 0
 }
 
 /// Swap two records in the heap.
-pub unsafe extern "C-unwind" fn s_compo_heap_record_swap(
-    record1: *mut BlastCompo_HeapRecord,
-    record2: *mut BlastCompo_HeapRecord,
-) {
-    /* bestEvalue, bestScore, theseAlignments and subject_index are temporary
-     * variables used to perform the swap. */
-    let best_evalue: f64;
-    let best_score: i32;
-    let subject_index: i32;
-    let these_alignments: *mut c_void;
-
-    best_evalue = (*record1).best_evalue;
-    (*record1).best_evalue = (*record2).best_evalue;
-    (*record2).best_evalue = best_evalue;
-
-    best_score = (*record1).best_score;
-    (*record1).best_score = (*record2).best_score;
-    (*record2).best_score = best_score;
-
-    subject_index = (*record1).subject_index;
-    (*record1).subject_index = (*record2).subject_index;
-    (*record2).subject_index = subject_index;
-
-    these_alignments = (*record1).these_alignments;
-    (*record1).these_alignments = (*record2).these_alignments;
-    (*record2).these_alignments = these_alignments;
+pub fn s_compo_heap_record_swap<A>(record1: &mut BlastCompo_HeapRecord<A>, record2: &mut BlastCompo_HeapRecord<A>) {
+    core::mem::swap(record1, record2);
 }
+
+/* The root of a heap is element 1, so that 2 i and 2 i + 1 are below i; it is at index 0 of the
+ * array. */
 
 /// Verify that the subtree rooted at element i is ordered so as to be
 /// as to be a valid heap.  This routine checks every element in the
 /// subtree, and so is very time consuming.  It is for debugging
 /// purposes only.
-pub unsafe extern "C-unwind" fn s_compo_heap_is_valid(
-    heap_array: *mut BlastCompo_HeapRecord,
-    i: i32,
-    n: i32,
-) -> i32 {
+pub fn s_compo_heap_is_valid<A>(heap_array: &[BlastCompo_HeapRecord<A>], i: i32, n: i32) -> bool {
     /* indices of nodes to the left and right of node i */
     let left: i32 = 2 * i;
     let right: i32 = 2 * i + 1;
+    let element = |i: i32| &heap_array[i as usize - 1];
 
     if right <= n {
-        return (s_compo_heap_record_compare(heap_array.offset(right as isize), heap_array.offset(i as isize))
-            == 0
-            && s_compo_heap_is_valid(heap_array, right, n) != 0) as i32;
+        return !s_compo_heap_record_compare(element(right), element(i)) && s_compo_heap_is_valid(heap_array, right, n);
     }
     if left <= n {
-        return (s_compo_heap_record_compare(heap_array.offset(left as isize), heap_array.offset(i as isize))
-            == 0
-            && s_compo_heap_is_valid(heap_array, left, n) != 0) as i32;
+        return !s_compo_heap_record_compare(element(left), element(i)) && s_compo_heap_is_valid(heap_array, left, n);
     }
-    TRUE as i32
+    true
 }
 
 /// Relocate the top element of a subtree so that on exit the subtree
@@ -196,42 +135,34 @@ pub unsafe extern "C-unwind" fn s_compo_heap_is_valid(
 /// @param heapArray    array representing the heap stored as a binary tree
 /// @param top          the index of the root element of a subtree
 /// @param n            the size of the entire heap.
-pub unsafe extern "C-unwind" fn s_compo_heapify_down(heap_array: *mut BlastCompo_HeapRecord, top: i32, n: i32) {
-    let mut i: i32;
-    let mut left: i32;
-    let mut right: i32;
-    let mut largest: i32; /* placeholders for indices in swapping */
+pub fn s_compo_heapify_down<A>(heap_array: &mut [BlastCompo_HeapRecord<A>], top: i32) {
+    let n = heap_array.len();
+    let mut i: usize;
+    let mut left: usize;
+    let mut right: usize;
+    let mut largest: usize; /* placeholders for indices in swapping */
 
-    largest = top;
+    largest = top as usize;
     loop {
         i = largest;
         left = 2 * i;
         right = 2 * i + 1;
-        if left <= n
-            && s_compo_heap_record_compare(heap_array.offset(left as isize), heap_array.offset(i as isize))
-                != 0
-        {
+        if left <= n && s_compo_heap_record_compare(&heap_array[left - 1], &heap_array[i - 1]) {
             largest = left;
         } else {
             largest = i;
         }
-        if right <= n
-            && s_compo_heap_record_compare(
-                heap_array.offset(right as isize),
-                heap_array.offset(largest as isize),
-            ) != 0
-        {
+        if right <= n && s_compo_heap_record_compare(&heap_array[right - 1], &heap_array[largest - 1]) {
             largest = right;
         }
-        if largest != i {
-            s_compo_heap_record_swap(heap_array.offset(i as isize), heap_array.offset(largest as isize));
-        }
-        if !(largest != i) {
+        if largest == i {
             break;
         }
+        let [record1, record2] = heap_array.get_disjoint_mut([i - 1, largest - 1]).expect("two records");
+        s_compo_heap_record_swap(record1, record2);
     }
     if COMPO_INTENSE_DEBUG != 0 {
-        debug_assert!(s_compo_heap_is_valid(heap_array, top, n) != 0);
+        debug_assert!(s_compo_heap_is_valid(heap_array, top, n as i32));
     }
 }
 
@@ -241,20 +172,20 @@ pub unsafe extern "C-unwind" fn s_compo_heapify_down(heap_array: *mut BlastCompo
 ///
 /// @param heapArray      array representing the heap as a binary tree
 /// @param i              element in heap array that may be out of order [in]
-pub unsafe extern "C-unwind" fn s_compo_heapify_up(heap_array: *mut BlastCompo_HeapRecord, mut i: i32) {
+pub fn s_compo_heapify_up<A>(heap_array: &mut [BlastCompo_HeapRecord<A>], i: i32) {
+    let mut i = i as usize;
     /* index to the node that is the
     parent of node i */
-    let mut parent: i32 = i / 2;
-    while parent >= 1
-        && s_compo_heap_record_compare(heap_array.offset(i as isize), heap_array.offset(parent as isize)) != 0
-    {
-        s_compo_heap_record_swap(heap_array.offset(i as isize), heap_array.offset(parent as isize));
+    let mut parent = i / 2;
+    while parent >= 1 && s_compo_heap_record_compare(&heap_array[i - 1], &heap_array[parent - 1]) {
+        let [record1, record2] = heap_array.get_disjoint_mut([i - 1, parent - 1]).expect("two records");
+        s_compo_heap_record_swap(record1, record2);
 
         i = parent;
         parent /= 2;
     }
     if COMPO_INTENSE_DEBUG != 0 {
-        debug_assert!(s_compo_heap_is_valid(heap_array, 1, i) != 0);
+        debug_assert!(s_compo_heap_is_valid(heap_array, 1, i as i32));
     }
 }
 
@@ -262,254 +193,161 @@ pub unsafe extern "C-unwind" fn s_compo_heapify_up(heap_array: *mut BlastCompo_H
 ///  a representation as a heap-ordered array.
 ///
 ///  @param self         the BlastCompo_Heap to convert
-pub unsafe extern "C-unwind" fn s_convert_to_heap(self_: *mut BlastCompo_Heap) {
-    if !(*self_).array.is_null() {
+pub fn s_convert_to_heap<A>(self_: &mut BlastCompo_Heap<A>) {
+    if !self_.is_heap {
         /* If we aren't already a heap */
-        let mut i: i32; /* heap node index */
-        let n: i32; /* number of elements in the heap */
-        (*self_).heap_array = (*self_).array;
-        (*self_).array = null_mut();
-
-        n = (*self_).n;
-        i = n / 2;
-        while i >= 1 {
-            s_compo_heapify_down((*self_).heap_array, i, n);
-            i -= 1;
+        self_.is_heap = true;
+        for i in (1..=self_.array.len() as i32 / 2).rev() {
+            s_compo_heapify_down(&mut self_.array, i);
         }
     }
     if COMPO_INTENSE_DEBUG != 0 {
-        debug_assert!(s_compo_heap_is_valid((*self_).heap_array, 1, (*self_).n) != 0);
+        debug_assert!(s_compo_heap_is_valid(&self_.array, 1, self_.array.len() as i32));
     }
 }
 
 /// Documented in compo_heap.h.
-pub unsafe extern "C-unwind" fn blast_compo_heap_would_insert(
-    self_: *mut BlastCompo_Heap,
+pub fn blast_compo_heap_would_insert<A>(
+    self_: &mut BlastCompo_Heap<A>,
     e_value: f64,
     score: i32,
     subject_index: i32,
-) -> i32 {
-    if (*self_).n < (*self_).heap_threshold || e_value <= (*self_).ecutoff || e_value < (*self_).worst_evalue
-    {
-        return TRUE as i32;
+) -> bool {
+    if (self_.array.len() as i32) < self_.heap_threshold || e_value <= self_.ecutoff || e_value < self_.worst_evalue {
+        true
     } else {
         /* self is either currently a heap, or must be converted to
          * one; use s_CompoHeapRecordCompare to compare against
          * the worst element in the heap */
-        /* temporary record to
-        compare against */
-        let mut heap_record: BlastCompo_HeapRecord = core::mem::zeroed();
-        if (*self_).heap_array.is_null() {
+        if !self_.is_heap {
             s_convert_to_heap(self_);
         }
+        /* temporary record to
+        compare against */
+        let heap_record =
+            BlastCompo_HeapRecord { best_evalue: e_value, best_score: score, subject_index, these_alignments: None };
 
-        heap_record.best_evalue = e_value;
-        heap_record.best_score = score;
-        heap_record.subject_index = subject_index;
-        heap_record.these_alignments = null_mut();
-
-        return s_compo_heap_record_compare((*self_).heap_array.add(1), &raw mut heap_record);
+        /* C reads behind an empty heap, which is there if the threshold is 0 */
+        self_.array.first().is_some_and(|worst| s_compo_heap_record_compare(worst, &heap_record))
     }
 }
 
-/// Insert a new heap record at the end of *array, possibly resizing
-/// the array to hold the new record.
+/// Insert a new heap record at the end of *array.
 ///
 /// @param *array            the array to receive the new record
-/// @param *length           number of records already in *array
-/// @param *capacity         allocated size of *array
 /// @param alignments        a list of alignments
 /// @param eValue            the best evalue among the alignments
 /// @param score             the best score among the alignments
 /// @param subject_index     the index of the subject sequence in the database
-/// @return 0 on success, -1 on failure (out-of-memory)
-pub unsafe extern "C-unwind" fn s_comp_heap_record_insert_at_end(
-    array: *mut *mut BlastCompo_HeapRecord,
-    length: *mut i32,
-    capacity: *mut i32,
-    alignments: *mut c_void,
+pub fn s_comp_heap_record_insert_at_end<A>(
+    array: &mut Vec<BlastCompo_HeapRecord<A>>,
+    alignments: A,
     e_value: f64,
     score: i32,
     subject_index: i32,
-) -> i32 {
-    /* destination for the new
-    alignments */
-    let heap_record: *mut BlastCompo_HeapRecord;
-    if *length >= *capacity {
-        /* The destination array must be resized */
-        let new_capacity: i32; /* capacity the resized heap */
-        let new_array: *mut BlastCompo_HeapRecord;
-
-        new_capacity = MAX(HEAP_MIN_RESIZE + *capacity, (HEAP_RESIZE_FACTOR * *capacity as f64) as i32);
-        new_array =
-            realloc((*array).cast(), (new_capacity + 1) as usize * size_of::<BlastCompo_HeapRecord>()).cast();
-        if new_array.is_null() {
-            /* out of memory */
-            return -1;
-        }
-        *array = new_array;
-        *capacity = new_capacity;
-    }
-    heap_record = (*array).offset(pre_inc!(*length) as isize);
-    (*heap_record).best_evalue = e_value;
-    (*heap_record).best_score = score;
-    (*heap_record).these_alignments = alignments;
-    (*heap_record).subject_index = subject_index;
-
-    0
+) {
+    array.push(BlastCompo_HeapRecord {
+        best_evalue: e_value,
+        best_score: score,
+        subject_index,
+        these_alignments: Some(alignments),
+    });
 }
 
 /// Documented in compo_heap.h.
-pub unsafe extern "C-unwind" fn blast_compo_heap_insert(
-    self_: *mut BlastCompo_Heap,
-    alignments: *mut c_void,
+pub fn blast_compo_heap_insert<A>(
+    self_: &mut BlastCompo_Heap<A>,
+    alignments: A,
     e_value: f64,
     score: i32,
     subject_index: i32,
-    discarded_alignments: *mut *mut c_void,
-) -> i32 {
-    *discarded_alignments = null_mut();
-    if !(*self_).array.is_null() && (*self_).n >= (*self_).heap_threshold {
+    discarded_alignments: &mut Option<A>,
+) {
+    *discarded_alignments = None;
+    if !self_.is_heap && self_.array.len() as i32 >= self_.heap_threshold {
         s_convert_to_heap(self_);
     }
-    if !(*self_).array.is_null() {
+    if !self_.is_heap {
         /* "self" is currently a list. Add the new alignments to the end */
-        let status: i32 = s_comp_heap_record_insert_at_end(
-            &raw mut (*self_).array,
-            &raw mut (*self_).n,
-            &raw mut (*self_).capacity,
-            alignments,
-            e_value,
-            score,
-            subject_index,
-        );
-        if status != 0 {
-            /* out of memory */
-            return -1;
-        }
-        if (*self_).worst_evalue < e_value {
-            (*self_).worst_evalue = e_value;
+        s_comp_heap_record_insert_at_end(&mut self_.array, alignments, e_value, score, subject_index);
+        if self_.worst_evalue < e_value {
+            self_.worst_evalue = e_value;
         }
     } else {
         /* "self" is currently a heap */
-        if (*self_).n < (*self_).heap_threshold
-            || e_value <= (*self_).ecutoff && (*self_).worst_evalue <= (*self_).ecutoff
+        if (self_.array.len() as i32) < self_.heap_threshold
+            || e_value <= self_.ecutoff && self_.worst_evalue <= self_.ecutoff
         {
             /* The new alignments must be inserted into the heap, and all old
              * alignments retained */
-            let status: i32 = s_comp_heap_record_insert_at_end(
-                &raw mut (*self_).heap_array,
-                &raw mut (*self_).n,
-                &raw mut (*self_).capacity,
-                alignments,
-                e_value,
-                score,
-                subject_index,
-            );
-            if status != 0 {
-                /* out of memory */
-                return -1;
-            }
-            s_compo_heapify_up((*self_).heap_array, (*self_).n);
+            s_comp_heap_record_insert_at_end(&mut self_.array, alignments, e_value, score, subject_index);
+            let n = self_.array.len() as i32;
+            s_compo_heapify_up(&mut self_.array, n);
         } else {
             /* Some set of alignments must be discarded; discardedAlignments
              * will hold a pointer to these alignments. */
             /* Candidate record
             for insertion */
-            let mut heap_record: BlastCompo_HeapRecord = core::mem::zeroed();
-            heap_record.best_evalue = e_value;
-            heap_record.best_score = score;
-            heap_record.these_alignments = alignments;
-            heap_record.subject_index = subject_index;
+            let mut heap_record = BlastCompo_HeapRecord {
+                best_evalue: e_value,
+                best_score: score,
+                subject_index,
+                these_alignments: Some(alignments),
+            };
 
-            if s_compo_heap_record_compare((*self_).heap_array.add(1), &raw mut heap_record) != 0 {
+            if let Some(worst) = self_.array.first_mut()
+                && s_compo_heap_record_compare(worst, &heap_record)
+            {
                 /* The new record should be inserted, and the largest
                  * element currently in the heap may be discarded */
-                *discarded_alignments = (*(*self_).heap_array.add(1)).these_alignments;
-                memcpy(
-                    (*self_).heap_array.add(1).cast(),
-                    (&raw mut heap_record).cast(),
-                    size_of::<BlastCompo_HeapRecord>(),
-                );
-            } else {
-                *discarded_alignments = heap_record.these_alignments;
+                core::mem::swap(worst, &mut heap_record);
             }
-            s_compo_heapify_down((*self_).heap_array, 1, (*self_).n);
+            *discarded_alignments = heap_record.these_alignments;
+            s_compo_heapify_down(&mut self_.array, 1);
         }
         /* end else some set of alignments must be discarded */
-        (*self_).worst_evalue = (*(*self_).heap_array.add(1)).best_evalue;
+        if let Some(worst) = self_.array.first() {
+            self_.worst_evalue = worst.best_evalue;
+        }
         if COMPO_INTENSE_DEBUG != 0 {
-            debug_assert!(s_compo_heap_is_valid((*self_).heap_array, 1, (*self_).n) != 0);
+            debug_assert!(s_compo_heap_is_valid(&self_.array, 1, self_.array.len() as i32));
         }
     }
     /* end else "self" is currently a heap. */
-    return 0; /* success */
 }
 
 /// Documented in compo_heap.h.
-pub unsafe extern "C-unwind" fn blast_compo_heap_filled_to_cutoff(self_: *const BlastCompo_Heap) -> i32 {
-    ((*self_).n >= (*self_).heap_threshold && (*self_).worst_evalue <= (*self_).ecutoff) as i32
+pub fn blast_compo_heap_filled_to_cutoff<A>(self_: &BlastCompo_Heap<A>) -> bool {
+    self_.array.len() as i32 >= self_.heap_threshold && self_.worst_evalue <= self_.ecutoff
 }
 
 /// Documented in compo_heap.h.
-pub unsafe extern "C-unwind" fn blast_compo_heap_initialize(
-    self_: *mut BlastCompo_Heap,
-    heap_threshold: i32,
-    ecutoff: f64,
-) -> i32 {
-    (*self_).n = 0;
-    (*self_).heap_threshold = heap_threshold;
-    (*self_).ecutoff = ecutoff;
-    (*self_).heap_array = null_mut();
-    (*self_).capacity = MIN(HEAP_INITIAL_CAPACITY, heap_threshold);
-    (*self_).worst_evalue = 0.0;
-    /* Begin life as a list */
-    (*self_).array = calloc(((*self_).capacity + 1) as usize, size_of::<BlastCompo_HeapRecord>()).cast();
-
-    if !(*self_).array.is_null() { 0 } else { -1 }
-}
-
-/// Documented in compo_heap.h.
-pub unsafe extern "C-unwind" fn blast_compo_heap_release(self_: *mut BlastCompo_Heap) {
-    if !(*self_).heap_array.is_null() {
-        free((*self_).heap_array.cast());
+pub fn blast_compo_heap_initialize<A>(heap_threshold: i32, ecutoff: f64) -> BlastCompo_Heap<A> {
+    BlastCompo_Heap {
+        heap_threshold,
+        ecutoff,
+        worst_evalue: 0.0,
+        /* Begin life as a list */
+        array: Vec::with_capacity(MIN(HEAP_INITIAL_CAPACITY, heap_threshold).max(0) as usize),
+        is_heap: false,
     }
-    if !(*self_).array.is_null() {
-        free((*self_).array.cast());
-    }
-
-    (*self_).heap_threshold = 0;
-    (*self_).capacity = (*self_).heap_threshold;
-    (*self_).n = (*self_).capacity;
-    (*self_).heap_array = null_mut();
-    (*self_).array = null_mut();
 }
 
 /// Documented in compo_heap.h.
-pub unsafe extern "C-unwind" fn blast_compo_heap_pop(self_: *mut BlastCompo_Heap) -> *mut c_void {
-    let mut results: *mut c_void = null_mut(); /* the list of SeqAligns to be returned */
+pub fn blast_compo_heap_pop<A>(self_: &mut BlastCompo_Heap<A>) -> Option<A> {
+    let mut results: Option<A> = None; /* the list of SeqAligns to be returned */
 
     s_convert_to_heap(self_);
-    if (*self_).n > 0 {
-        /* The heap is not empty */
-        let first: *mut BlastCompo_HeapRecord;
-        /* The first and last
-        elements of the array
-        that represents the
-        heap.  */
-        let last: *mut BlastCompo_HeapRecord;
-        first = (*self_).heap_array.add(1);
-        last = (*self_).heap_array.offset((*self_).n as isize);
-
-        results = (*first).these_alignments;
-        if pre_dec!((*self_).n) > 0 {
+    if !self_.array.is_empty() {
+        /* The heap is not empty; the last element takes the place of the first */
+        results = self_.array.swap_remove(0).these_alignments;
+        if !self_.array.is_empty() {
             /* The heap is still not empty */
-            memcpy(first.cast(), last.cast(), size_of::<BlastCompo_HeapRecord>());
-            s_compo_heapify_down((*self_).heap_array, 1, (*self_).n);
+            s_compo_heapify_down(&mut self_.array, 1);
         }
     }
     if COMPO_INTENSE_DEBUG != 0 {
-        debug_assert!(s_compo_heap_is_valid((*self_).heap_array, 1, (*self_).n) != 0);
+        debug_assert!(s_compo_heap_is_valid(&self_.array, 1, self_.array.len() as i32));
     }
     results
 }
