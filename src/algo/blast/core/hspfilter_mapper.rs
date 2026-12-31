@@ -2913,16 +2913,8 @@ pub unsafe extern "C-unwind" fn s_extend_alignment(
 
     /* gap_align is needed in jumper alignment API calls, we only allocate
     fields that will be needed in these calls */
-    gap_align = calloc(1, size_of::<BlastGapAlignStruct>()).cast();
-    if gap_align.is_null() {
-        s_extend_alignment_cleanup(subject, null_mut(), edit_script, edits);
-        return -1;
-    }
-    (*gap_align).jumper = jumper_gap_align_new(o_len * 2);
-    if (*gap_align).jumper.is_null() {
-        s_extend_alignment_cleanup(subject, gap_align, edit_script, edits);
-        return -1;
-    }
+    gap_align = Box::into_raw(Box::default());
+    let jumper = (*gap_align).jumper.insert(jumper_gap_align_new(o_len * 2));
 
     /* select jumper table based on the number of expected indels; we allow
     only insertions or only deletions */
@@ -2961,7 +2953,7 @@ pub unsafe extern "C-unwind" fn s_extend_alignment(
         20,
         &raw mut query_ext_len,
         &raw mut subject_ext_len,
-        (*(*gap_align).jumper).right_prelim_block,
+        &mut jumper.right_prelim_block,
         &raw mut num_identical,
         FALSE,
         &raw mut ungapped_ext_len,
@@ -2975,19 +2967,13 @@ pub unsafe extern "C-unwind" fn s_extend_alignment(
     or subject base which causes jumper extension to stop prematurely. If
     this is the case, add the missing indel */
     while query_ext_len < query_gap {
-        jumper_prelim_edit_block_add(
-            (*(*gap_align).jumper).right_prelim_block,
-            JUMPER_INSERTION as JumperOpType,
-        );
+        jumper_prelim_edit_block_add(&mut jumper.right_prelim_block, JUMPER_INSERTION as JumperOpType);
 
         query_ext_len += 1;
     }
 
     while subject_ext_len < subject_gap {
-        jumper_prelim_edit_block_add(
-            (*(*gap_align).jumper).right_prelim_block,
-            JUMPER_DELETION as JumperOpType,
-        );
+        jumper_prelim_edit_block_add(&mut jumper.right_prelim_block, JUMPER_DELETION as JumperOpType);
 
         subject_ext_len += 1;
     }
@@ -2995,10 +2981,8 @@ pub unsafe extern "C-unwind" fn s_extend_alignment(
     debug_assert!(subject_ext_len == subject_gap);
 
     /* update gap info in the HSP */
-    edit_script = jumper_prelim_edit_block_to_gap_edit_script(
-        (*(*gap_align).jumper).left_prelim_block,
-        (*(*gap_align).jumper).right_prelim_block,
-    );
+    edit_script =
+        jumper_prelim_edit_block_to_gap_edit_script(&jumper.left_prelim_block, &jumper.right_prelim_block);
     if edit_script.is_null() {
         s_extend_alignment_cleanup(subject, gap_align, edit_script, edits);
         return -1;

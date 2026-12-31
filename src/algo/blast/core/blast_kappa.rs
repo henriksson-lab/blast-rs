@@ -14,7 +14,7 @@ use crate::algo::blast::composition_adjustment::unified_pvalues::blast_overall_p
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastSeqLoc, CODON_LENGTH, SBlastTargetTranslation, sfree};
 use crate::algo::blast::core::blast_encoding::{BLASTAA_SIZE, EBlastEncoding, eBlastEncodingNcbi4na, eBlastEncodingProtein};
 use crate::algo::blast::core::blast_filter::{blast_filtering_options_from_string, blast_mask_the_residues, blast_seq_loc_free, blast_set_up_filter};
-use crate::algo::blast::core::blast_gapalign::{BlastGapAlignStruct, BlastGapDP, align_ex, blast_gap_align_struct_free, blast_gap_align_struct_new, blast_gapped_alignment_with_traceback, blast_prelim_edit_block_to_gap_edit_script};
+use crate::algo::blast::core::blast_gapalign::{BlastGapAlignStruct, align_ex, blast_gap_align_struct_free, blast_gap_align_struct_new, blast_gapped_alignment_with_traceback, blast_prelim_edit_block_to_gap_edit_script};
 use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, BlastHSPResults, BlastHitList, blast_hit_list_free, blast_hit_list_new, blast_hit_list_update, blast_hsp_free, blast_hsp_get_num_identities_and_positives, blast_hsp_get_target_translation, blast_hsp_init, blast_hsp_list_free, blast_hsp_list_get_evalues, blast_hsp_list_new, blast_hsp_list_reap_by_evalue, blast_hsp_list_save_hsp, blast_hsp_list_sort_by_score, blast_hsp_list_swap, blast_hsp_results_free, blast_hsp_results_new, blast_hsp_results_reverse_order};
 use crate::algo::blast::core::blast_hits_priv::CONTAINED_IN_HSP;
 use crate::algo::blast::core::blast_hspstream::{BlastHSPStream, blast_hsp_stream_read, blast_hsp_stream_t_back_close, kBlastHSPStream_Eof};
@@ -29,9 +29,8 @@ use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_GumbelBlk, Blast
 use crate::algo::blast::core::blast_traceback::{blast_setup_partial_fetching, blast_traceback_get_encoding};
 use crate::algo::blast::core::blast_traceback_mt_priv::{SThreadLocalData, SThreadLocalDataArray, s_thread_local_data_array_consolidate_results, s_thread_local_data_array_new, s_thread_local_data_free};
 use crate::algo::blast::core::blast_util::{blast_get_partial_translation, blast_get_standard_aa_probabilities, blast_sequence_blk_free, blast_target_translation_free, blast_target_translation_new};
-use crate::algo::blast::core::gapinfo::{EGapAlignOpType, GapEditScript, GapPrelimEditBlock, GapPrelimEditScript, GapStateArrayStruct, gap_edit_script_delete, gap_prelim_edit_block_reset};
+use crate::algo::blast::core::gapinfo::{GapEditScript, gap_edit_script_dup, gap_edit_script_delete, gap_prelim_edit_block_reset};
 use crate::algo::blast::core::gencode_singleton::gen_code_singleton_find;
-use crate::algo::blast::core::greedy_align::SGreedyAlignMem;
 use crate::algo::blast::core::link_hsps::blast_link_hsps;
 use crate::algo::blast::core::matrix_freq_ratios::_psi_matrix_frequency_ratios_new;
 use crate::algo::blast::core::ncbi_math::blast_nint;
@@ -797,8 +796,8 @@ pub unsafe fn s_sw_find_final_ends_using_xdrop(
     let mut doubling_count: i32 = 0;
     let gap_x_dropoff_orig: i32 = (*gap_align).gap_x_dropoff;
 
-    gap_prelim_edit_block_reset((*gap_align).rev_prelim_tback);
-    gap_prelim_edit_block_reset((*gap_align).fwd_prelim_tback);
+    gap_prelim_edit_block_reset(&mut (*gap_align).rev_prelim_tback);
+    gap_prelim_edit_block_reset(&mut (*gap_align).fwd_prelim_tback);
     loop {
         xdrop_align_score = align_ex(
             query.as_mut_ptr().offset(query_start as isize).sub(1),
@@ -807,7 +806,7 @@ pub unsafe fn s_sw_find_final_ends_using_xdrop(
             match_end - match_start + 1,
             query_alignment_extent,
             match_alignment_extent,
-            (*gap_align).fwd_prelim_tback,
+            &mut (*gap_align).fwd_prelim_tback,
             gap_align,
             scoring_params,
             query_start - 1,
@@ -819,7 +818,7 @@ pub unsafe fn s_sw_find_final_ends_using_xdrop(
         (*gap_align).gap_x_dropoff *= 2;
         doubling_count += 1;
         if xdrop_align_score < score && doubling_count < 3 {
-            gap_prelim_edit_block_reset((*gap_align).fwd_prelim_tback);
+            gap_prelim_edit_block_reset(&mut (*gap_align).fwd_prelim_tback);
         }
         if !(xdrop_align_score < score && doubling_count < 3) {
             break;
@@ -1771,8 +1770,8 @@ pub unsafe fn s_new_alignment_using_xdrop(
 
     /* A structure containing the traceback of a gapped alignment */
     let edit_script: *mut GapEditScript = blast_prelim_edit_block_to_gap_edit_script(
-        (*gap_align).rev_prelim_tback,
-        (*gap_align).fwd_prelim_tback,
+        &(*gap_align).rev_prelim_tback,
+        &(*gap_align).fwd_prelim_tback,
     );
     *pnew_align = None;
     if edit_script.is_null() {
@@ -2439,62 +2438,12 @@ pub unsafe fn s_clear_heap(self_: &mut BlastCompo_Heap<*mut BlastHSPList>) {
 /// Free a BlastGapAlignStruct copy created by s_BlastGapAlignStruct_Copy
 ///
 /// @param copy Pointer to BlastGapAlignStruct to be freed
-pub unsafe extern "C-unwind" fn s_blast_gap_align_struct_free(mut copy: *mut BlastGapAlignStruct) {
-    {
-        while !(*copy).state_struct.is_null() {
-            let mut cur: *mut GapStateArrayStruct = (*copy).state_struct;
-            (*copy).state_struct = (*(*copy).state_struct).next;
-            if !(*cur).state_array.is_null() {
-                sfree!((*cur).state_array);
-            }
-            if !cur.is_null() {
-                sfree!(cur);
-            }
-        }
+pub unsafe extern "C-unwind" fn s_blast_gap_align_struct_free(copy: *mut BlastGapAlignStruct) {
+    if !(*copy).edit_script.is_null() {
+        gap_edit_script_delete((*copy).edit_script);
     }
-    {
-        if !(*copy).edit_script.is_null() {
-            if !(*(*copy).edit_script).op_type.is_null() {
-                sfree!((*(*copy).edit_script).op_type);
-            }
-            if !(*(*copy).edit_script).num.is_null() {
-                sfree!((*(*copy).edit_script).num);
-            }
-            sfree!((*copy).edit_script);
-        }
-    }
-    {
-        if !(*copy).fwd_prelim_tback.is_null() {
-            if !(*(*copy).fwd_prelim_tback).edit_ops.is_null() {
-                sfree!((*(*copy).fwd_prelim_tback).edit_ops);
-            }
-            sfree!((*copy).fwd_prelim_tback);
-        }
-    }
-    {
-        if !(*copy).rev_prelim_tback.is_null() {
-            if !(*(*copy).rev_prelim_tback).edit_ops.is_null() {
-                sfree!((*(*copy).rev_prelim_tback).edit_ops);
-            }
-            sfree!((*copy).rev_prelim_tback);
-        }
-    }
-    {
-        if !(*copy).greedy_align_mem.is_null() {
-            sfree!((*copy).greedy_align_mem);
-        }
-    }
-    {
-        if !(*copy).dp_mem.is_null() {
-            sfree!((*copy).dp_mem);
-        }
-    }
-    {
-        if !(*copy).sbp.is_null() {
-            sfree!((*copy).sbp);
-        }
-    }
-    sfree!(copy);
+    sfree!((*copy).sbp);
+    drop(Box::from_raw(copy));
 }
 
 /// Create a "deep" copy of a BlastGapAlignStruct structure.
@@ -2512,110 +2461,16 @@ pub unsafe extern "C-unwind" fn s_blast_gap_align_struct_copy(
     orig: *mut BlastGapAlignStruct,
     sbp: *mut BlastScoreBlk,
 ) -> *mut BlastGapAlignStruct {
-    let copy: *mut BlastGapAlignStruct = calloc(1, size_of::<BlastGapAlignStruct>()).cast();
-
-    // Copy plain old data (ints, doubles, booleans, ...).
+    // Copy plain old data (ints, doubles, booleans, ...) and what the structure owns.
     // Any pointer members will be processed separately.
-    memcpy(copy.cast(), orig.cast(), size_of::<BlastGapAlignStruct>());
+    let mut copy: Box<BlastGapAlignStruct> = Box::new((*orig).clone());
 
-    {
-        let mut o: *mut GapStateArrayStruct = (*orig).state_struct;
-        if !o.is_null() {
-            let mut c: *mut GapStateArrayStruct = calloc(1, size_of::<GapStateArrayStruct>()).cast();
-            (*copy).state_struct = c;
-            memcpy(c.cast(), o.cast(), size_of::<GapStateArrayStruct>());
-            (*c).state_array = calloc((*c).length as usize, size_of::<u8>()).cast();
-            let mut i: i32;
-            i = 0;
-            while i < (*c).length {
-                *(*c).state_array.offset(i as isize) = *(*o).state_array.offset(i as isize);
-                i += 1;
-            }
-            while !(*o).next.is_null() {
-                (*c).next = calloc(1, size_of::<GapStateArrayStruct>()).cast();
-                c = (*c).next;
-                o = (*o).next;
-                memcpy(c.cast(), o.cast(), size_of::<GapStateArrayStruct>());
-                (*c).state_array = calloc((*c).length as usize, size_of::<u8>()).cast();
-                let mut i: i32;
-                i = 0;
-                while i < (*c).length {
-                    *(*c).state_array.offset(i as isize) = *(*o).state_array.offset(i as isize);
-                    i += 1;
-                }
-            }
-        }
+    if !(*orig).edit_script.is_null() {
+        copy.edit_script = gap_edit_script_dup((*orig).edit_script);
     }
-    {
-        let o: *mut GapEditScript = (*orig).edit_script;
-        if !o.is_null() {
-            let c: *mut GapEditScript = calloc(1, size_of::<GapEditScript>()).cast();
-            (*copy).edit_script = c;
-            memcpy(c.cast(), o.cast(), size_of::<GapEditScript>());
-            (*c).op_type = calloc((*o).size as usize, size_of::<EGapAlignOpType>()).cast();
-            (*c).num = calloc((*o).size as usize, size_of::<i32>()).cast();
-            let mut i: i32;
-            i = 0;
-            while i < (*o).size {
-                *(*c).op_type.offset(i as isize) = *(*o).op_type.offset(i as isize);
-                *(*c).num.offset(i as isize) = *(*o).num.offset(i as isize);
-                i += 1;
-            }
-        }
-    }
-    {
-        let o: *mut GapPrelimEditBlock = (*orig).fwd_prelim_tback;
-        if !o.is_null() {
-            let c: *mut GapPrelimEditBlock = calloc(1, size_of::<GapPrelimEditBlock>()).cast();
-            (*copy).fwd_prelim_tback = c;
-            memcpy(c.cast(), o.cast(), size_of::<GapPrelimEditBlock>());
-            (*c).edit_ops = calloc((*o).num_ops_allocated as usize, size_of::<GapPrelimEditScript>()).cast();
-            let mut i: i32;
-            i = 0;
-            while i < (*o).num_ops_allocated {
-                (*(*c).edit_ops.offset(i as isize)).op_type = (*(*o).edit_ops.offset(i as isize)).op_type;
-                (*(*c).edit_ops.offset(i as isize)).num = (*(*o).edit_ops.offset(i as isize)).num;
-                i += 1;
-            }
-        }
-    }
-    {
-        let o: *mut GapPrelimEditBlock = (*orig).rev_prelim_tback;
-        if !o.is_null() {
-            let c: *mut GapPrelimEditBlock = calloc(1, size_of::<GapPrelimEditBlock>()).cast();
-            (*copy).rev_prelim_tback = c;
-            memcpy(c.cast(), o.cast(), size_of::<GapPrelimEditBlock>());
-            (*c).edit_ops = calloc((*o).num_ops_allocated as usize, size_of::<GapPrelimEditScript>()).cast();
-            let mut i: i32;
-            i = 0;
-            while i < (*o).num_ops_allocated {
-                (*(*c).edit_ops.offset(i as isize)).op_type = (*(*o).edit_ops.offset(i as isize)).op_type;
-                (*(*c).edit_ops.offset(i as isize)).num = (*(*o).edit_ops.offset(i as isize)).num;
-                i += 1;
-            }
-        }
-    }
-    {
-        let o: *mut SGreedyAlignMem = (*orig).greedy_align_mem;
-        if !o.is_null() {
-            let c: *mut SGreedyAlignMem = calloc(1, size_of::<SGreedyAlignMem>()).cast();
-            (*copy).greedy_align_mem = c;
-            memcpy(c.cast(), o.cast(), size_of::<SGreedyAlignMem>());
-        }
-    }
-    {
-        let o: *mut BlastGapDP = (*orig).dp_mem;
-        if !o.is_null() {
-            let c: *mut BlastGapDP = calloc((*orig).dp_mem_alloc as usize, size_of::<BlastGapDP>()).cast();
-            (*copy).dp_mem = c;
-            memcpy(c.cast(), o.cast(), (*orig).dp_mem_alloc as usize * size_of::<BlastGapDP>());
-        }
-    }
-    {
-        (*copy).sbp = sbp;
-    }
+    copy.sbp = sbp;
 
-    copy
+    Box::into_raw(copy)
 }
 
 /// Free a BlastScoreBlk copy created by s_BlastScoreBlk_Copy

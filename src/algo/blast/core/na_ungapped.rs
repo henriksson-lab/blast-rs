@@ -2637,10 +2637,10 @@ pub unsafe extern "C-unwind" fn short_read_indexed_word_finder(
                         let mut new_hsp: *mut BlastHSP = core::ptr::null_mut();
                         let mut status: i32;
 
-                        (*gap_align).edit_script = jumper_prelim_edit_block_to_gap_edit_script(
-                            (*(*gap_align).jumper).left_prelim_block,
-                            (*(*gap_align).jumper).right_prelim_block,
-                        );
+                        (*gap_align).edit_script = match &(*gap_align).jumper {
+                            Some(jumper) => jumper_prelim_edit_block_to_gap_edit_script(&jumper.left_prelim_block, &jumper.right_prelim_block),
+                            None => null_mut(),
+                        };
 
                         status = blast_hsp_init(
                             (*gap_align).query_start,

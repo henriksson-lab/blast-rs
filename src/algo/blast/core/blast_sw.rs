@@ -2,7 +2,7 @@
 
 use core::ptr::null_mut;
 use libc::{calloc, free, malloc, memset};
-use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, NUM_FRAMES, sfree};
+use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, NUM_FRAMES};
 use crate::algo::blast::core::blast_diagnostics::BlastGappedStats;
 use crate::algo::blast::core::blast_extend::BlastInitHitList;
 use crate::algo::blast::core::blast_gapalign::{BlastGapAlignStruct, BlastGapDP};
@@ -12,7 +12,7 @@ use crate::algo::blast::core::blast_parameters::{BlastExtensionParameters, Blast
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_program_is_rps_blast, eBlastTypeBlastn, eBlastTypeMapping, eBlastTypePhiBlastn, eBlastTypeRpsTblastn};
 use crate::algo::blast::core::blast_query_info::{BlastContextInfo, BlastQueryInfo};
 use crate::algo::blast::core::blast_util::{NCBI2NA_UNPACK_BASE, blast_frame_to_context};
-use crate::algo::blast::core::gapinfo::{EGapAlignOpType, GapEditScript, GapPrelimEditBlock, GapPrelimEditScript, eGapAlignDel, eGapAlignIns, eGapAlignSub, gap_edit_script_new, gap_prelim_edit_block_add, gap_prelim_edit_block_reset};
+use crate::algo::blast::core::gapinfo::{EGapAlignOpType, GapEditScript, eGapAlignDel, eGapAlignIns, eGapAlignSub, gap_edit_script_new, gap_prelim_edit_block_add, gap_prelim_edit_block_reset};
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, MAX, TRUE};
 
 // ===== src/algo/blast/core/blast_sw.c =====
@@ -77,12 +77,11 @@ pub unsafe extern "C-unwind" fn s_smith_waterman_score_only(
     }
 
     /* allocate space for scratch structures */
-    if b_size + 1 > (*gap_align).dp_mem_alloc {
-        (*gap_align).dp_mem_alloc = MAX(b_size + 100, 2 * (*gap_align).dp_mem_alloc);
-        sfree!((*gap_align).dp_mem);
-        (*gap_align).dp_mem = malloc((*gap_align).dp_mem_alloc as usize * size_of::<BlastGapDP>()).cast();
+    let dp_mem = &mut (*gap_align).dp_mem;
+    if b_size + 1 > dp_mem.len() as i32 {
+        *dp_mem = vec![BlastGapDP::default(); MAX(b_size + 100, 2 * dp_mem.len() as i32) as usize];
     }
-    scores = (*gap_align).dp_mem;
+    scores = dp_mem.as_mut_ptr();
     memset(scores.cast(), 0, (b_size + 1) as usize * size_of::<BlastGapDP>());
     final_best_score = 0;
 
@@ -181,12 +180,11 @@ pub unsafe extern "C-unwind" fn s_nucl_smith_waterman(
     the loops below assume the score matrix is symmetric */
     matrix = (*(*(*gap_align).sbp).matrix).data;
 
-    if a_size + 1 > (*gap_align).dp_mem_alloc {
-        (*gap_align).dp_mem_alloc = MAX(a_size + 100, 2 * (*gap_align).dp_mem_alloc);
-        sfree!((*gap_align).dp_mem);
-        (*gap_align).dp_mem = malloc((*gap_align).dp_mem_alloc as usize * size_of::<BlastGapDP>()).cast();
+    let dp_mem = &mut (*gap_align).dp_mem;
+    if a_size + 1 > dp_mem.len() as i32 {
+        *dp_mem = vec![BlastGapDP::default(); MAX(a_size + 100, 2 * dp_mem.len() as i32) as usize];
     }
-    scores = (*gap_align).dp_mem;
+    scores = dp_mem.as_mut_ptr();
     memset(scores.cast(), 0, (a_size + 1) as usize * size_of::<BlastGapDP>());
     final_best_score = 0;
 
@@ -310,7 +308,7 @@ pub unsafe extern "C-unwind" fn s_get_traceback(
     let matrix: *mut *mut i32;
     let mut curr_score: i32 = -best_score;
     let is_pssm: Boolean = (*gap_align).position_based;
-    let prelim_tback: *mut GapPrelimEditBlock = (*gap_align).fwd_prelim_tback;
+    let prelim_tback = &mut (*gap_align).fwd_prelim_tback;
     let mut final_tback: *mut GapEditScript;
     let mut new_hsp: *mut BlastHSP = core::ptr::null_mut();
 
@@ -377,21 +375,18 @@ pub unsafe extern "C-unwind" fn s_get_traceback(
     this routine, swap them back */
     a_start = i;
     b_start = j;
-    final_tback = gap_edit_script_new((*prelim_tback).num_ops);
-    i = (*prelim_tback).num_ops - 1;
+    final_tback = gap_edit_script_new(prelim_tback.edit_ops.len() as i32);
     j = 0;
-    while i >= 0 {
-        let p: *mut GapPrelimEditScript = (*prelim_tback).edit_ops.offset(i as isize);
-        *(*final_tback).num.offset(j as isize) = (*p).num;
-        *(*final_tback).op_type.offset(j as isize) = (*p).op_type;
+    for p in prelim_tback.edit_ops.iter().rev() {
+        *(*final_tback).num.offset(j as isize) = p.num;
+        *(*final_tback).op_type.offset(j as isize) = p.op_type;
         if swapped != 0 {
-            if (*p).op_type == eGapAlignIns {
+            if p.op_type == eGapAlignIns {
                 *(*final_tback).op_type.offset(j as isize) = eGapAlignDel;
-            } else if (*p).op_type == eGapAlignDel {
+            } else if p.op_type == eGapAlignDel {
                 *(*final_tback).op_type.offset(j as isize) = eGapAlignIns;
             }
         }
-        i -= 1;
         j += 1;
     }
 

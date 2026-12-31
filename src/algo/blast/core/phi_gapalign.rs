@@ -12,7 +12,7 @@ use crate::algo::blast::core::blast_parameters::{BlastExtensionParameters, Blast
 use crate::algo::blast::core::blast_program::EBlastProgramType;
 use crate::algo::blast::core::blast_query_info::BlastQueryInfo;
 use crate::algo::blast::core::blast_stat::SBlastScoreMatrix;
-use crate::algo::blast::core::gapinfo::{GapPrelimEditBlock, eGapAlignDel, eGapAlignIns, eGapAlignSub, gap_prelim_edit_block_add, gap_prelim_edit_block_append, gap_prelim_edit_block_free, gap_prelim_edit_block_new, gap_prelim_edit_block_reset};
+use crate::algo::blast::core::gapinfo::{GapPrelimEditBlock, eGapAlignDel, eGapAlignIns, eGapAlignSub, gap_prelim_edit_block_add, gap_prelim_edit_block_append, gap_prelim_edit_block_reset};
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT4_MIN, MAX, MIN, TRUE};
 use crate::algo::blast::core::pattern::{PHI_BITS_PACKED_PER_WORD, PHI_MAX_HIT, SExtraLongPatternItems, SLongPatternItems, SPHIPatternSearchBlk, SShortPatternItems, _phi_blast_find_hits_short, _phi_get_right_one_bits, _phi_pattern_words_bitwise_and, _phi_pattern_words_bitwise_or, _phi_pattern_words_left_shift, eMultiWord, eOneWord};
 use crate::algo::blast::core::phi_lookup::kMaskAaAlphabetBits;
@@ -40,7 +40,7 @@ pub const eDeleteCode: EDiagonalState = 20;
 /// @param gapOpen Gap opening cost [in]
 /// @param gapExtend Gap extension cost [in]
 /// @param alignScript Stores traceback information. [out]
-pub unsafe extern "C-unwind" fn s_align(
+pub unsafe fn s_align(
     seq1: *mut u8,
     seq2: *mut u8,
     end1: i32,
@@ -50,7 +50,7 @@ pub unsafe extern "C-unwind" fn s_align(
     matrix: *mut *mut i32,
     gap_open: i32,
     gap_extend: i32,
-    align_script: *mut GapPrelimEditBlock,
+    align_script: &mut GapPrelimEditBlock,
 ) -> i32 {
     let mut next_state: i32; /*stores code for next entry in state*/
     let score: i32; /*score to return*/
@@ -293,7 +293,7 @@ pub extern "C-unwind" fn s_gap_cost(gap_open: i32, gap_extend: i32, length: i32)
 /// @param gapExtend Gap extension penalty [in]
 /// @param alignScript Stores traceback information [in] [out]
 /// @return Alignment score.
-pub unsafe extern "C-unwind" fn s_banded_align(
+pub unsafe fn s_banded_align(
     seq1: *mut u8,
     seq2: *mut u8,
     start1: i32,
@@ -303,7 +303,7 @@ pub unsafe extern "C-unwind" fn s_banded_align(
     matrix: *mut *mut i32,
     gap_open: i32,
     gap_extend: i32,
-    align_script: *mut GapPrelimEditBlock,
+    align_script: &mut GapPrelimEditBlock,
 ) -> i32 {
     let mut score: i32; /*score to return*/
     let mut i: i32; /*index over sequences*/
@@ -567,12 +567,12 @@ pub unsafe extern "C-unwind" fn s_phi_get_extra_long_pattern(
 /// @param score_matrix Scoring matrix [in]
 /// @param pattern_blk Structure with information about pattern [in]
 /// @return Score for this alignment.
-pub unsafe extern "C-unwind" fn s_phi_blast_align_patterns(
+pub unsafe fn s_phi_blast_align_patterns(
     mut query_seq: *mut u8,
     mut db_seq: *mut u8,
     len_query_seq: i32,
     len_db_seq: i32,
-    align_script: *mut GapPrelimEditBlock,
+    align_script: &mut GapPrelimEditBlock,
     score_options: *const BlastScoringOptions,
     score_matrix: *mut SBlastScoreMatrix,
     pattern_blk: *mut SPHIPatternSearchBlk,
@@ -841,8 +841,7 @@ pub unsafe extern "C-unwind" fn s_phi_gapped_alignment(
             s_length,
             &raw mut private_q_start,
             &raw mut private_s_start,
-            TRUE,
-            null_mut(),
+            None,
             gap_align,
             score_params,
             query_offset,
@@ -869,8 +868,7 @@ pub unsafe extern "C-unwind" fn s_phi_gapped_alignment(
             (*subject_blk).length - s_length - 1,
             &raw mut (*gap_align).query_stop,
             &raw mut (*gap_align).subject_stop,
-            TRUE,
-            null_mut(),
+            None,
             gap_align,
             score_params,
             q_length,
@@ -1078,18 +1076,14 @@ pub unsafe extern "C-unwind" fn phi_gapped_alignment_with_traceback(
     let mut private_q_length: i32 = 0;
     let mut private_s_length: i32 = 0;
     let status: i16 = 0;
-    let fwd_prelim_tback: *mut GapPrelimEditBlock;
-    let rev_prelim_tback: *mut GapPrelimEditBlock;
-    let pat_prelim_tback: *mut GapPrelimEditBlock = gap_prelim_edit_block_new();
+    let mut pat_prelim_tback = GapPrelimEditBlock::default();
 
     if gap_align.is_null() || score_params.is_null() || pattern_blk.is_null() {
         return -1;
     }
 
-    fwd_prelim_tback = (*gap_align).fwd_prelim_tback;
-    rev_prelim_tback = (*gap_align).rev_prelim_tback;
-    gap_prelim_edit_block_reset(fwd_prelim_tback);
-    gap_prelim_edit_block_reset(rev_prelim_tback);
+    gap_prelim_edit_block_reset(&mut (*gap_align).fwd_prelim_tback);
+    gap_prelim_edit_block_reset(&mut (*gap_align).rev_prelim_tback);
 
     found_end = FALSE;
 
@@ -1100,8 +1094,7 @@ pub unsafe extern "C-unwind" fn phi_gapped_alignment_with_traceback(
         s_start,
         &raw mut private_q_length,
         &raw mut private_s_length,
-        FALSE,
-        rev_prelim_tback,
+        Some(&mut (*gap_align).rev_prelim_tback),
         gap_align,
         score_params,
         q_start,
@@ -1117,7 +1110,7 @@ pub unsafe extern "C-unwind" fn phi_gapped_alignment_with_traceback(
         subject.offset(s_start as isize),
         q_pat_length,
         s_pat_length,
-        pat_prelim_tback,
+        &mut pat_prelim_tback,
         (*score_params).options,
         (*(*gap_align).sbp).matrix,
         pattern_blk,
@@ -1126,8 +1119,7 @@ pub unsafe extern "C-unwind" fn phi_gapped_alignment_with_traceback(
     /* Pattern traceback and left alignment traceback are both going in forward
     direction, so the former can be simply appended to the end of the
     latter. */
-    gap_prelim_edit_block_append(rev_prelim_tback, pat_prelim_tback);
-    gap_prelim_edit_block_free(pat_prelim_tback);
+    gap_prelim_edit_block_append(&mut (*gap_align).rev_prelim_tback, &pat_prelim_tback);
 
     score_right = 0;
 
@@ -1143,8 +1135,7 @@ pub unsafe extern "C-unwind" fn phi_gapped_alignment_with_traceback(
             subject_length - s_start - 1,
             &raw mut private_q_length,
             &raw mut private_s_length,
-            FALSE,
-            fwd_prelim_tback,
+            Some(&mut (*gap_align).fwd_prelim_tback),
             gap_align,
             score_params,
             q_start,
@@ -1162,7 +1153,7 @@ pub unsafe extern "C-unwind" fn phi_gapped_alignment_with_traceback(
         (*gap_align).subject_stop = s_start;
     }
 
-    (*gap_align).edit_script = blast_prelim_edit_block_to_gap_edit_script(rev_prelim_tback, fwd_prelim_tback);
+    (*gap_align).edit_script = blast_prelim_edit_block_to_gap_edit_script(&(*gap_align).rev_prelim_tback, &(*gap_align).fwd_prelim_tback);
 
     (*gap_align).score = score_right + score_left;
     status

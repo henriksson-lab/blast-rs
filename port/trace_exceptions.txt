@@ -36,3 +36,22 @@ _PSIAllocateMatrix | function | types that own their memory do not call it, and 
 fillSfp | return | a pointer to the last argument in C
 _PSIDeallocateMatrix | function | types that own their memory do not call it, and the original does. Compared directly in tests/diff_direct.rs
 Blast_ScoreFreqFree | function | impalaScaleMatrix has the frequencies in a local variable, and the original frees them. Compared directly in tests/diff_direct.rs
+s_GapPrelimEditBlockRealloc | function | the edit block has a Vec, which grows itself. Compared directly in tests/diff_gapinfo.rs
+s_GapPrelimEditBlockAddNew | function | the push of a Vec. Compared directly in tests/diff_gapinfo.rs
+GapPrelimEditBlockNew | function | types that own their memory do not call it, and the original does. Compared directly in tests/diff_gapinfo.rs
+GapPrelimEditBlockFree | function | types that own their memory do not call it, and the original does. Compared directly in tests/diff_gapinfo.rs
+GapStateFree | function | types that own their memory do not call it, and the original does. Compared directly in tests/diff_gapinfo.rs
+s_BlastGreedyAlignsFree | function | types that own their memory do not call it, and the original does. It returns nothing to compare
+MBSpaceFree | function | types that own their memory do not call it, and the original does. It returns nothing to compare
+ChainingStructNew | function | types that own their memory do not call it, and the original does. It returns nothing to compare
+ChainingStructFree | function | types that own their memory do not call it, and the original does. It returns nothing to compare
+JumperPrelimEditBlockNew | function | types that own their memory do not call it, and the original does. Compared directly in tests/diff_direct_hits.rs
+JumperPrelimEditBlockFree | function | types that own their memory do not call it, and the original does. Compared directly in tests/diff_direct_hits.rs
+JumperGapAlignFree | function | types that own their memory do not call it, and the original does. It returns nothing to compare
+s_ResetJumperPrelimEditBlocks | function | the clear of two Vecs. It returns nothing to compare
+JumperPrelimEditBlockAdd | return | always 0 in C
+s_GetSeqPositions | return | always 0 in C
+s_ShiftGapsRight | return | always 0 in C
+s_ShiftGaps | return | always 0 in C
+s_GapPurgeState | state_struct? | a slice of the arrays, which may be empty
+s_GapPurgeState | return | always TRUE in C

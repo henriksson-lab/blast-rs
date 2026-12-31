@@ -1,59 +1,78 @@
 //! gapinfo.c and sfree against the original, plus NCBI's gapinfo_unit_test.cpp.
 mod common;
-use blast_rs::algo::blast::core::{blast_util::_sfree, gapinfo::*};
-use common::Rng;
+use blast_rs::algo::blast::core::{blast_gapalign::{s_gap_get_state, s_gap_purge_state}, blast_util::_sfree, gapinfo::*};
+use common::{Rng, gaps::{self, Add, Block, Free, New, State}};
 use std::ffi::c_void;
 use std::ptr::null_mut;
 
-type New = unsafe extern "C-unwind" fn() -> *mut GapPrelimEditBlock;
-type Add = unsafe extern "C-unwind" fn(*mut GapPrelimEditBlock, EGapAlignOpType, i32);
-type Two = unsafe extern "C-unwind" fn(*mut GapPrelimEditBlock, *mut GapPrelimEditBlock);
-type AddNew = unsafe extern "C-unwind" fn(*mut GapPrelimEditBlock, EGapAlignOpType, i32) -> i16;
-type Realloc = unsafe extern "C-unwind" fn(*mut GapPrelimEditBlock, i32) -> i16;
-type Reset = unsafe extern "C-unwind" fn(*mut GapPrelimEditBlock);
-type Free = unsafe extern "C-unwind" fn(*mut GapPrelimEditBlock) -> *mut GapPrelimEditBlock;
+type Two = unsafe extern "C-unwind" fn(*mut Block, *mut Block);
+type AddNew = unsafe extern "C-unwind" fn(*mut Block, EGapAlignOpType, i32) -> i16;
+type Realloc = unsafe extern "C-unwind" fn(*mut Block, i32) -> i16;
+type Reset = unsafe extern "C-unwind" fn(*mut Block);
 
-unsafe fn prelim(b: *mut GapPrelimEditBlock) -> (i32, i32, u32, Vec<(u32, i32)>) {
-    unsafe { ((*b).num_ops_allocated, (*b).num_ops, (*b).last_op, (0..(*b).num_ops as usize).map(|i| { let e = *(*b).edit_ops.add(i); (e.op_type, e.num) }).collect()) }
-}
 unsafe fn script(s: *mut GapEditScript) -> Option<(i32, Vec<(u32, i32)>)> {
     unsafe { (!s.is_null()).then(|| ((*s).size, (0..(*s).size as usize).map(|i| (*(*s).op_type.add(i), *(*s).num.add(i))).collect())) }
 }
 
+/// The port has a Vec, so the original's allocation of more operations is only run, not compared.
 #[test]
 fn preliminary_edit_blocks() {
-    let c = (c_fn!(oracle_gapinfo__GapPrelimEditBlockNew: New), c_fn!(oracle_gapinfo__GapPrelimEditBlockAdd: Add), c_fn!(oracle_gapinfo__GapPrelimEditBlockAppend: Two),
-        c_fn!(oracle_gapinfo__s_GapPrelimEditBlockAddNew: AddNew), c_fn!(oracle_gapinfo__s_GapPrelimEditBlockRealloc: Realloc),
-        c_fn!(oracle_gapinfo__GapPrelimEditBlockReset: Reset), c_fn!(oracle_gapinfo__GapPrelimEditBlockFree: Free));
-    let r: (New, Add, Two, AddNew, Realloc, Reset, Free) = (gap_prelim_edit_block_new, gap_prelim_edit_block_add, gap_prelim_edit_block_append,
-        s_gap_prelim_edit_block_add_new, s_gap_prelim_edit_block_realloc, gap_prelim_edit_block_reset, gap_prelim_edit_block_free);
-    let mut grew = false;
+    let (new, add, append) = (c_fn!(oracle_gapinfo__GapPrelimEditBlockNew: New), c_fn!(oracle_gapinfo__GapPrelimEditBlockAdd: Add), c_fn!(oracle_gapinfo__GapPrelimEditBlockAppend: Two));
+    let (add_new, realloc) = (c_fn!(oracle_gapinfo__s_GapPrelimEditBlockAddNew: AddNew), c_fn!(oracle_gapinfo__s_GapPrelimEditBlockRealloc: Realloc));
+    let (reset, free) = (c_fn!(oracle_gapinfo__GapPrelimEditBlockReset: Reset), c_fn!(oracle_gapinfo__GapPrelimEditBlockFree: Free));
+    let mut longest = 0;
     for seed in 1..60 {
-        let run = |f: (New, Add, Two, AddNew, Realloc, Reset, Free)| unsafe {
-            let (mut g, mut log) = (Rng(seed), vec![]);
-            let (a, b) = (f.0(), f.0());
-            for _ in 0..400 {
-                let (op, n) = (g.range(0, 7) as u32, g.range(0, 30));
+        let mut g = Rng(seed);
+        let c = unsafe { [new(), new()] };
+        let mut r = [GapPrelimEditBlock::default(), GapPrelimEditBlock::default()];
+        for step in 0..400 {
+            let (op, n) = (g.range(0, 7) as u32, g.range(0, 30));
+            unsafe {
                 match g.below(60) {
-                    0 => f.2(a, b),
-                    1 => log.push((f.4(a, g.range(0, 600)) as i32, 0, 0, vec![])),
-                    2 => f.5(b),
-                    3..10 => log.push((f.3(b, op, n) as i32, 0, 0, vec![])),
-                    10..30 => f.1(b, op, n),
-                    _ => f.1(a, op, n),
+                    0 => { append(c[0], c[1]); let [a, b] = &mut r; gap_prelim_edit_block_append(a, b) }
+                    1 => assert_eq!(realloc(c[0], g.range(0, 600)), 0),
+                    2 => { reset(c[1]); gap_prelim_edit_block_reset(&mut r[1]) }
+                    3..10 if (*c[1]).last_op != op && n > 0 => { assert_eq!(add_new(c[1], op, n), 0); gap_prelim_edit_block_add(&mut r[1], op, n) }
+                    3..30 => { add(c[1], op, n); gap_prelim_edit_block_add(&mut r[1], op, n) }
+                    _ => { add(c[0], op, n); gap_prelim_edit_block_add(&mut r[0], op, n) }
                 }
-                log.push(prelim(a));
-                log.push(prelim(b));
+                for i in 0..2 { assert_eq!((gaps::block(c[i]), (*c[i]).last_op), (gaps::ops(&r[i].edit_ops), r[i].last_op), "seed {seed}, step {step}") }
             }
-            f.5(null_mut());
-            assert!(f.6(a).is_null() && f.6(b).is_null() && f.6(null_mut()).is_null());
-            log
-        };
-        let (x, y) = (run(c), run(r));
-        grew |= x.iter().any(|l| l.0 > 200);
-        assert!(x == y, "seed {seed}");
+            longest = longest.max(r[0].edit_ops.len());
+        }
+        for b in c { assert!(unsafe { free(b) }.is_null()) }
     }
-    assert!(grew, "reallocation was never exercised");
+    assert!(longest > 200, "reallocation was never exercised");
+}
+
+/// Which array of the traceback each request gets, how long it is and how much of it is in use.
+#[test]
+fn traceback_states() {
+    type Get = unsafe extern "C-unwind" fn(*mut *mut State, i32) -> *mut State;
+    type Purge = unsafe extern "C-unwind" fn(*mut State) -> u8;
+    type Gf = unsafe extern "C-unwind" fn(*mut State) -> *mut State;
+    let (get, purge, free) = (c_fn!(oracle_blast_gapalign__s_GapGetState: Get), c_fn!(oracle_blast_gapalign__s_GapPurgeState: Purge), c_fn!(oracle_gapinfo__GapStateFree: Gf));
+    let (mut most, mut replaced) = (0, 0);
+    for seed in 1..60 {
+        let mut g = Rng(seed);
+        let (mut c, mut r) = (null_mut(), Vec::new());
+        for step in 0..60 {
+            if g.below(12) == 0 { unsafe { purge(c) }; s_gap_purge_state(&mut r) }
+            let length = if g.below(4) == 0 { g.range(1_000_000, 5_000_000) } else { g.range(1, 900_000) };
+            let use_ = g.range(1, length);
+            let lengths: Vec<usize> = r.iter().map(|s| s.state_array.len()).collect();
+            unsafe { (*get(&mut c, length)).used += use_ }
+            s_gap_get_state(&mut r, length).used += use_;
+            let mut all = vec![];
+            let mut s = c;
+            while !s.is_null() { unsafe { all.push(((*s).length as usize, (*s).used)); s = (*s).next } }
+            assert_eq!(all, r.iter().map(|s| (s.state_array.len(), s.used)).collect::<Vec<_>>(), "seed {seed}, step {step}");
+            most = most.max(r.len());
+            replaced += lengths.iter().zip(&r).filter(|(a, b)| **a != b.state_array.len()).count();
+        }
+        assert!(unsafe { free(c) }.is_null());
+    }
+    assert!(most > 5 && replaced > 5, "{most} arrays, {replaced} replaced");
 }
 
 #[test]
@@ -93,25 +112,14 @@ fn edit_scripts() {
 }
 
 #[test]
-fn state_arrays_and_sfree() {
-    type Gf = unsafe extern "C-unwind" fn(*mut GapStateArrayStruct) -> *mut GapStateArrayStruct;
+fn sfree() {
     type Sf = unsafe extern "C-unwind" fn(*mut *mut c_void);
-    let fs: [Gf; 2] = [c_fn!(oracle_gapinfo__GapStateFree: Gf), gap_state_free];
-    let ss: [Sf; 2] = [c_fn!(oracle_blast_util____sfree: Sf), _sfree];
-    for k in 0..2 {
+    for f in [c_fn!(oracle_blast_util____sfree: Sf), _sfree] {
         unsafe {
-            let mut head = null_mut();
-            for i in 0..50 {
-                let s: *mut GapStateArrayStruct = libc::calloc(1, size_of::<GapStateArrayStruct>()).cast();
-                (*s).state_array = if i % 7 == 0 { null_mut() } else { libc::malloc(100).cast() };
-                (*s).next = head;
-                head = s;
-            }
-            assert!(fs[k](head).is_null() && fs[k](null_mut()).is_null());
             let mut p = libc::malloc(10);
-            ss[k](&raw mut p);
+            f(&raw mut p);
             assert!(p.is_null());
-            ss[k](&raw mut p);
+            f(&raw mut p);
         }
     }
 }

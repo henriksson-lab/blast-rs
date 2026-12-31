@@ -4,7 +4,7 @@
 #[macro_use]
 mod common;
 use blast_rs::algo::blast::core::{blast_def::*, blast_hits::*, blast_itree::*, blast_nalookup::*, blast_options::*, blast_program::*, blast_query_info::*, gapinfo::*, blast_hspstream::*, split_query::*, hspfilter_besthit::*, hspfilter_mapper::*, jumper::*, spliced_hits::*};
-use common::{Rng, search::*};
+use common::{Rng, gaps, search::*};
 use std::ffi::c_void;
 use std::fmt::Write;
 use std::ptr::{null, null_mut};
@@ -17,6 +17,10 @@ fn both(name: &str, f: impl Fn(Side, &mut String)) {
     assert_eq!(c.len(), r.len(), "{name}");
     assert!(!c.is_empty(), "{name}: nothing compared");
 }
+type PackedRight = unsafe extern "C-unwind" fn(*const u8, *const u8, i32, i32, i32, i32, i32, i32, i32, i32, *mut u32, *mut i32, *mut i32, *mut gaps::JumperBlock, *mut i32, u8, *mut i32, *mut JUMP) -> i32;
+type PackedLeft = unsafe extern "C-unwind" fn(*const u8, *const u8, i32, i32, i32, i32, i32, i32, i32, i32, *mut u32, *mut i32, *mut i32, *mut gaps::JumperBlock, *mut i32, *mut JUMP) -> i32;
+type ExtendRight = unsafe extern "C-unwind" fn(*const u8, *const u8, i32, i32, i32, i32, i32, i32, i32, i32, *mut i32, *mut i32, *mut gaps::Block, u8) -> i32;
+type ExtendLeft = unsafe extern "C-unwind" fn(*const u8, *const u8, i32, i32, i32, i32, i32, i32, i32, i32, *mut i32, *mut i32, *mut gaps::Block) -> i32;
 macro_rules! say { ($o:expr, $($t:tt)*) => { writeln!($o, $($t)*).unwrap() } }
 
 /// An alignment without gaps.
@@ -524,8 +528,8 @@ type BlastHSPBestHitOptions = blast_rs::algo::blast::core::blast_options::BlastH
 fn jumper_extensions() {
     both("extensions", |s, o| unsafe {
         let mut g = Rng(70);
-        let mut table = vec![0u32; 256];
-        k!(s, s_create_table(table.as_mut_ptr()));
+        let mut table = [0u32; 256];
+        if s == Side::C { c_fn!(oracle_jumper__s_CreateTable: unsafe extern "C-unwind" fn(*mut u32))(table.as_mut_ptr()) } else { s_create_table(&mut table) }
         say!(o, "{table:?}");
         for n in 0..1500 {
             let len = g.range(40, 260) as usize;
@@ -553,18 +557,33 @@ fn jumper_extensions() {
             if a.abs() > 1000 { a = -1 }
             say!(o, "{a} {b} {id}");
             for right in [true, false] {
-                let e = k!(s, jumper_prelim_edit_block_new(200));
                 (a, b, id, un) = (0, 0, 0, 0);
                 let j = jumper_default.as_ptr().cast_mut();
-                let r = if right { k!(s, jumper_extend_right_compressed_with_traceback(qp, packed.as_ptr(), ql, tl, 1, -4, -4, -4, mism, win, table.as_mut_ptr(), &mut a, &mut b, e, &mut id, (n % 2) as u8, &mut un, j)) }
-                    else { k!(s, jumper_extend_left_compressed_with_traceback(qp, packed.as_ptr(), ql - 1, left, 1, -4, -4, -4, mism, win, table.as_mut_ptr(), &mut a, &mut b, e, &mut id, j)) };
-                say!(o, "{r} {a} {b} {id} {un} {:?}", std::slice::from_raw_parts((*e).edit_ops, (*e).num_ops as usize));
-                k!(s, jumper_prelim_edit_block_free(e));
-                let e = k!(s, gap_prelim_edit_block_new());
-                let r = if right { k!(s, jumper_extend_right(qp, tp, ql, tl, 1, -4, -4, -4, mism, win, &mut a, &mut b, e, (n % 2) as u8)) }
-                    else { k!(s, jumper_extend_left(qp, tp, ql - 1, left, 1, -4, -4, -4, mism, win, &mut a, &mut b, e)) };
-                say!(o, "{r} {a} {b} {:?}", (0..(*e).num_ops as usize).map(|i| { let x = &*(*e).edit_ops.add(i); (x.op_type, x.num) }).collect::<Vec<_>>());
-                k!(s, gap_prelim_edit_block_free(e));
+                macro_rules! extend { ($e:expr, $right:expr, $left:expr) => { if right { $right(qp, packed.as_ptr(), ql, tl, 1, -4, -4, -4, mism, win, table.as_mut_ptr(), &mut a, &mut b, $e, &mut id, (n % 2) as u8, &mut un, j) }
+                    else { $left(qp, packed.as_ptr(), ql - 1, left, 1, -4, -4, -4, mism, win, table.as_mut_ptr(), &mut a, &mut b, $e, &mut id, j) } } }
+                let (r, ops) = if s == Side::C {
+                    let e = c_fn!(oracle_jumper__JumperPrelimEditBlockNew: gaps::NewJumper)(200);
+                    let r = extend!(e, c_fn!(oracle_jumper__JumperExtendRightCompressedWithTraceback: PackedRight), c_fn!(oracle_jumper__JumperExtendLeftCompressedWithTraceback: PackedLeft));
+                    let ops = std::slice::from_raw_parts((*e).edit_ops, (*e).num_ops as usize).to_vec();
+                    c_fn!(oracle_jumper__JumperPrelimEditBlockFree: gaps::FreeJumper)(e);
+                    (r, ops)
+                } else {
+                    let mut e = JumperPrelimEditBlock::default();
+                    (extend!(&mut e, jumper_extend_right_compressed_with_traceback, jumper_extend_left_compressed_with_traceback), e.edit_ops)
+                };
+                say!(o, "{r} {a} {b} {id} {un} {ops:?}");
+                macro_rules! extend { ($e:expr, $right:expr, $left:expr) => { if right { $right(qp, tp, ql, tl, 1, -4, -4, -4, mism, win, &mut a, &mut b, $e, (n % 2) as u8) } else { $left(qp, tp, ql - 1, left, 1, -4, -4, -4, mism, win, &mut a, &mut b, $e) } } }
+                let (r, ops) = if s == Side::C {
+                    let e = c_fn!(oracle_gapinfo__GapPrelimEditBlockNew: gaps::New)();
+                    let r = extend!(e, c_fn!(oracle_jumper__JumperExtendRight: ExtendRight), c_fn!(oracle_jumper__JumperExtendLeft: ExtendLeft));
+                    let ops = gaps::block(e);
+                    c_fn!(oracle_gapinfo__GapPrelimEditBlockFree: gaps::Free)(e);
+                    (r, ops)
+                } else {
+                    let mut e = GapPrelimEditBlock::default();
+                    (extend!(&mut e, jumper_extend_right, jumper_extend_left), gaps::ops(&e.edit_ops))
+                };
+                say!(o, "{r} {a} {b} {ops:?}");
             }
         }
     });

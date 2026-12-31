@@ -4,7 +4,7 @@ mod common;
 #[path = "../tests/common/nascan.rs"]
 mod nascan;
 use blast_rs::algo::blast::core::{blast_def::BlastOffsetPair, blast_nascan::*, gapinfo::*, ncbi_math::*};
-use common::Rng;
+use common::{Rng, gaps::{Add, Free, New}};
 use nascan::{Scan, case};
 use std::hint::black_box;
 use std::time::Instant;
@@ -46,12 +46,9 @@ fn main() {
     compare("BLAST_LnFactorial", || sum(black_box(f), &xs), || sum(black_box(blast_ln_factorial), &xs));
     let f = c_fn!(oracle_ncbi_math__BLAST_Expm1: F1);
     compare("BLAST_Expm1", || sum(black_box(f), &small), || sum(black_box(blast_expm1), &small));
-    type New = unsafe extern "C-unwind" fn() -> *mut GapPrelimEditBlock;
-    type Add = unsafe extern "C-unwind" fn(*mut GapPrelimEditBlock, EGapAlignOpType, i32);
-    type Free = unsafe extern "C-unwind" fn(*mut GapPrelimEditBlock) -> *mut GapPrelimEditBlock;
     let ops: Vec<u32> = (0..2000).map(|_| [3, 3, 0, 6][g.below(4) as usize]).collect();
-    let edit = |f: (New, Add, Free)| for _ in 0..500 { unsafe { let b = f.0(); for &o in &ops { f.1(b, o, 1) } black_box((*b).num_ops); f.2(b); } };
-    let fc = (c_fn!(oracle_gapinfo__GapPrelimEditBlockNew: New), c_fn!(oracle_gapinfo__GapPrelimEditBlockAdd: Add), c_fn!(oracle_gapinfo__GapPrelimEditBlockFree: Free));
-    let fr: (New, Add, Free) = (gap_prelim_edit_block_new, gap_prelim_edit_block_add, gap_prelim_edit_block_free);
-    compare("GapPrelimEditBlockAdd", || edit(black_box(fc)), || edit(black_box(fr)));
+    let (new, add, free) = black_box((c_fn!(oracle_gapinfo__GapPrelimEditBlockNew: New), c_fn!(oracle_gapinfo__GapPrelimEditBlockAdd: Add), c_fn!(oracle_gapinfo__GapPrelimEditBlockFree: Free)));
+    let c = || for _ in 0..500 { unsafe { let b = new(); for &o in &ops { add(b, o, 1) } black_box((*b).num_ops); free(b); } };
+    let r = || for _ in 0..500 { let mut b = GapPrelimEditBlock::default(); for &o in &ops { gap_prelim_edit_block_add(&mut b, o, 1) } black_box(b.edit_ops.len()); };
+    compare("GapPrelimEditBlockAdd", c, r);
 }

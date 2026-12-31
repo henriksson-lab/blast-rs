@@ -467,16 +467,6 @@ void oracle_report_aa_ungapped(oracle_sink sink, void* ctx)
     R("GapPrelimEditScript", sizeof((*(GapPrelimEditScript*)0)), 0, _Alignof(__typeof__((*(GapPrelimEditScript*)0))));
     F("GapPrelimEditScript", "op_type", (*(GapPrelimEditScript*)0), op_type);
     F("GapPrelimEditScript", "num", (*(GapPrelimEditScript*)0), num);
-    R("GapPrelimEditBlock", sizeof((*(GapPrelimEditBlock*)0)), 0, _Alignof(__typeof__((*(GapPrelimEditBlock*)0))));
-    F("GapPrelimEditBlock", "edit_ops", (*(GapPrelimEditBlock*)0), edit_ops);
-    F("GapPrelimEditBlock", "num_ops_allocated", (*(GapPrelimEditBlock*)0), num_ops_allocated);
-    F("GapPrelimEditBlock", "num_ops", (*(GapPrelimEditBlock*)0), num_ops);
-    F("GapPrelimEditBlock", "last_op", (*(GapPrelimEditBlock*)0), last_op);
-    R("GapStateArrayStruct", sizeof((*(GapStateArrayStruct*)0)), 0, _Alignof(__typeof__((*(GapStateArrayStruct*)0))));
-    F("GapStateArrayStruct", "length", (*(GapStateArrayStruct*)0), length);
-    F("GapStateArrayStruct", "used", (*(GapStateArrayStruct*)0), used);
-    F("GapStateArrayStruct", "state_array", (*(GapStateArrayStruct*)0), state_array);
-    F("GapStateArrayStruct", "next", (*(GapStateArrayStruct*)0), next);
     R("SDNAShortPatternItems", sizeof((*(SDNAShortPatternItems*)0)), 0, _Alignof(__typeof__((*(SDNAShortPatternItems*)0))));
     F("SDNAShortPatternItems", "DNAwhichPrefixPosPtr", (*(SDNAShortPatternItems*)0), DNAwhichPrefixPosPtr);
     F("SDNAShortPatternItems", "DNAwhichSuffixPosPtr", (*(SDNAShortPatternItems*)0), DNAwhichSuffixPosPtr);

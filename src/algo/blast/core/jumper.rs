@@ -46,23 +46,19 @@ pub const JUMPER_DELETION: i32 = -2;
 pub type JumperOpType = i16;
 
 /// Internal alignment edit script
-#[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Default)]
 pub struct JumperPrelimEditBlock {
-    pub edit_ops: *mut JumperOpType,
-    pub num_ops: i32,
-    pub num_allocated: i32,
+    pub edit_ops: Vec<JumperOpType>,
 }
 
 /// Gapped alignment data needed for jumper
-#[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct JumperGapAlign {
-    pub left_prelim_block: *mut JumperPrelimEditBlock,
-    pub right_prelim_block: *mut JumperPrelimEditBlock,
+    pub left_prelim_block: JumperPrelimEditBlock,
+    pub right_prelim_block: JumperPrelimEditBlock,
     /// Table used for matching 4 bases in compressed subject
     /// to 4 bases in uncompressed query
-    pub table: *mut u32,
+    pub table: [u32; 256],
 }
 
 /// Single alignment error
@@ -191,250 +187,106 @@ pub static jumper_ungapped: [JUMP; 1] = [
  JUMP {dcp: 1, dcq: 1, lng: 0, ok: 0}    /* default is punctual */
 ];
 
-pub unsafe extern "C-unwind" fn jumper_prelim_edit_block_new(size: i32) -> *mut JumperPrelimEditBlock {
-    let retval: *mut JumperPrelimEditBlock = calloc(1, size_of::<JumperPrelimEditBlock>()).cast();
-    if retval.is_null() {
-        return null_mut();
-    }
-
-    (*retval).edit_ops = calloc(size as usize, size_of::<JumperOpType>()).cast();
-    if (*retval).edit_ops.is_null() {
-        free(retval.cast());
-        return null_mut();
-    }
-
-    (*retval).num_allocated = size;
-    retval
-}
-
-pub unsafe extern "C-unwind" fn jumper_prelim_edit_block_free(
-    block: *mut JumperPrelimEditBlock,
-) -> *mut JumperPrelimEditBlock {
-    if !block.is_null() {
-        if !(*block).edit_ops.is_null() {
-            free((*block).edit_ops.cast());
-        }
-
-        free(block.cast());
-    }
-
-    null_mut()
-}
-
-pub unsafe extern "C-unwind" fn jumper_prelim_edit_block_add(
-    block: *mut JumperPrelimEditBlock,
-    op: JumperOpType,
-) -> i32 {
-    if (*block).num_ops >= (*block).num_allocated {
-        (*block).edit_ops = realloc(
-            (*block).edit_ops.cast(),
-            (*block).num_allocated as usize * size_of::<JumperOpType>() * 2,
-        )
-        .cast();
-
-        if (*block).edit_ops.is_null() {
-            return -1;
-        }
-        (*block).num_allocated *= 2;
-    }
-
-    if (*block).num_ops > 0 && *(*block).edit_ops.offset(((*block).num_ops - 1) as isize) > 0 && op > 0 {
-        *(*block).edit_ops.offset(((*block).num_ops - 1) as isize) =
-            (*(*block).edit_ops.offset(((*block).num_ops - 1) as isize) as i32 + op as i32) as i16;
+pub fn jumper_prelim_edit_block_add(block: &mut JumperPrelimEditBlock, op: JumperOpType) {
+    if let Some(last) = block.edit_ops.last_mut()
+        && *last > 0
+        && op > 0
+    {
+        *last = (*last as i32 + op as i32) as i16;
     } else {
-        *(*block).edit_ops.offset(post_inc!((*block).num_ops) as isize) = op;
+        block.edit_ops.push(op);
     }
-
-    0
 }
 
-pub unsafe extern "C-unwind" fn s_create_table(table: *mut u32) {
-    let mut i: i32;
-    let mut k: i32;
-    i = 0;
-    while i < 256 {
-        *table.offset(i as isize) = 0;
-        k = 0;
-        while k < 4 {
+pub fn s_create_table(table: &mut [u32; 256]) {
+    for (i, entry) in table.iter_mut().enumerate() {
+        *entry = 0;
+        for k in 0..4 {
             let cell: u32 = (i >> 2 * k & 3) as u32;
-            match k {
-                0 => {
-                    *table.offset(i as isize) += cell << 3 * 8;
-                }
-                1 => {
-                    *table.offset(i as isize) += cell << 2 * 8;
-                }
-                2 => {
-                    *table.offset(i as isize) += cell << 1 * 8;
-                }
-                3 => {
-                    *table.offset(i as isize) += cell;
-                }
-                _ => {
-                    debug_assert!(false);
-                }
-            }
-            k += 1;
+            *entry += cell << (3 - k) * 8;
         }
-        i += 1;
     }
 }
 
-pub unsafe extern "C-unwind" fn jumper_gap_align_free(mut jgap_align: *mut JumperGapAlign) -> *mut JumperGapAlign {
-    if jgap_align.is_null() {
-        return null_mut();
-    }
-
-    jumper_prelim_edit_block_free((*jgap_align).left_prelim_block);
-    jumper_prelim_edit_block_free((*jgap_align).right_prelim_block);
-    if !(*jgap_align).table.is_null() {
-        free((*jgap_align).table.cast());
-    }
-    sfree!(jgap_align);
-    null_mut()
-}
-
-pub unsafe extern "C-unwind" fn jumper_gap_align_new(size: i32) -> *mut JumperGapAlign {
-    let retval: *mut JumperGapAlign = calloc(1, size_of::<JumperGapAlign>()).cast();
-    if retval.is_null() {
-        return null_mut();
-    }
-
-    (*retval).left_prelim_block = jumper_prelim_edit_block_new(size);
-    if (*retval).left_prelim_block.is_null() {
-        jumper_gap_align_free(retval);
-        return null_mut();
-    }
-
-    (*retval).right_prelim_block = jumper_prelim_edit_block_new(size);
-    if (*retval).right_prelim_block.is_null() {
-        jumper_gap_align_free(retval);
-        return null_mut();
-    }
-
-    (*retval).table = calloc(256, size_of::<u32>()).cast();
-    if (*retval).table.is_null() {
-        jumper_gap_align_free(retval);
-        return null_mut();
-    }
-    s_create_table((*retval).table);
+pub fn jumper_gap_align_new(size: i32) -> Box<JumperGapAlign> {
+    let mut retval = Box::new(JumperGapAlign {
+        left_prelim_block: JumperPrelimEditBlock { edit_ops: Vec::with_capacity(size as usize) },
+        right_prelim_block: JumperPrelimEditBlock { edit_ops: Vec::with_capacity(size as usize) },
+        table: [0; 256],
+    });
+    s_create_table(&mut retval.table);
 
     retval
-}
-
-/// Reset prelim edit blocks so that they can be used for a new alignment
-pub unsafe extern "C-unwind" fn s_reset_jumper_prelim_edit_blocks(
-    left: *mut JumperPrelimEditBlock,
-    right: *mut JumperPrelimEditBlock,
-) {
-    if left.is_null() || right.is_null() {
-        return;
-    }
-
-    (*left).num_ops = 0;
-    (*right).num_ops = 0;
 }
 
 /// Get query and subject position at the edit_index element of the edit script.
 /// The jumper edit script must be going forwadr (from right extension) and
 /// query_pos and *subject_pos must be initialized to start positions of
 /// the HSP. The resulting positions will be in *query_pos and *subject_pos.
-pub unsafe extern "C-unwind" fn s_get_seq_positions(
-    edit_script: *mut JumperPrelimEditBlock,
-    edit_index: i32,
-    query_pos: *mut i32,
-    subject_pos: *mut i32,
-) -> i32 {
-    let mut j: i32;
-
-    debug_assert!(!edit_script.is_null());
-    debug_assert!(!query_pos.is_null());
-    debug_assert!(!subject_pos.is_null());
-    debug_assert!(edit_index < (*edit_script).num_ops);
-
-    if edit_script.is_null() || query_pos.is_null() || subject_pos.is_null() {
-        return -1;
-    }
-
-    j = 0;
-    while j < edit_index {
-        debug_assert!(j < (*edit_script).num_ops);
-
-        if *(*edit_script).edit_ops.offset(j as isize) as i32 == JUMPER_MISMATCH {
+pub fn s_get_seq_positions(edit_script: &[JumperOpType], query_pos: &mut i32, subject_pos: &mut i32) {
+    for &op in edit_script {
+        if op as i32 == JUMPER_MISMATCH {
             *query_pos += 1;
             *subject_pos += 1;
-        } else if *(*edit_script).edit_ops.offset(j as isize) as i32 == JUMPER_INSERTION {
+        } else if op as i32 == JUMPER_INSERTION {
             *query_pos += 1;
-        } else if *(*edit_script).edit_ops.offset(j as isize) as i32 == JUMPER_DELETION {
+        } else if op as i32 == JUMPER_DELETION {
             *subject_pos += 1;
         } else {
-            *query_pos += *(*edit_script).edit_ops.offset(j as isize) as i32;
-            *subject_pos += *(*edit_script).edit_ops.offset(j as isize) as i32;
+            *query_pos += op as i32;
+            *subject_pos += op as i32;
         }
-        j += 1;
     }
-
-    0
 }
 
 /// Shift gaps to the right using the forward edit script (right extension).
 /// Alignment score and number of matches may improve if input the alignment
 /// is not optimal
-pub unsafe extern "C-unwind" fn s_shift_gaps_right(
-    edit_script: *mut JumperPrelimEditBlock,
+pub unsafe fn s_shift_gaps_right(
+    edit_script: &mut JumperPrelimEditBlock,
     query: *const u8,
     subject: *const u8,
     query_offset: i32,
     subject_offset: i32,
     query_length: i32,
     subject_length: i32,
-    score: *mut i32,
+    score: &mut i32,
     err_score: i32,
-    num_identical: *mut i32,
-) -> i32 {
+    num_identical: &mut i32,
+) {
     let mut i: i32;
     let mut q_pos: i32;
     let mut s_pos: i32;
 
-    debug_assert!(!score.is_null() && !num_identical.is_null());
-
     /* iterate over edit script elements */
     i = 0;
-    while i < (*edit_script).num_ops {
+    while i < edit_script.edit_ops.len() as i32 {
         /* if insertion or deltion */
-        if *(*edit_script).edit_ops.offset(i as isize) < 0 {
+        if edit_script.edit_ops[i as usize] < 0 {
             /* find the end of the gap; gap start will be marked with i and
             k will be right after gap end */
             let mut k: i32 = i + 1;
-            while k < (*edit_script).num_ops
-                && *(*edit_script).edit_ops.offset(k as isize) == *(*edit_script).edit_ops.offset(i as isize)
+            while k < edit_script.edit_ops.len() as i32
+                && edit_script.edit_ops[k as usize] == edit_script.edit_ops[i as usize]
             {
                 k += 1;
             }
 
             /* iterate over the next script elements and see if any can switch
             sides with the indel */
-            while k < (*edit_script).num_ops {
-                debug_assert!(*(*edit_script).edit_ops.offset(i as isize) < 0);
+            while k < edit_script.edit_ops.len() as i32 {
+                debug_assert!(edit_script.edit_ops[i as usize] < 0);
 
                 /* if a deletion follows insertion (or the other way around),
                 change it into a mismatch, it is one error instead of two */
-                if *(*edit_script).edit_ops.offset(k as isize) < 0
-                    && *(*edit_script).edit_ops.offset(k as isize)
-                        != *(*edit_script).edit_ops.offset(i as isize)
+                if edit_script.edit_ops[k as usize] < 0
+                    && edit_script.edit_ops[k as usize]
+                        != edit_script.edit_ops[i as usize]
                 {
-                    let mut j: i32;
-
                     /* remove one indel */
-                    j = k;
-                    while j < (*edit_script).num_ops - 1 {
-                        *(*edit_script).edit_ops.offset(j as isize) =
-                            *(*edit_script).edit_ops.offset((j + 1) as isize);
-                        j += 1;
-                    }
-                    (*edit_script).num_ops -= 1;
+                    edit_script.edit_ops.remove(k as usize);
                     /* change the leftmost indel to a mismatch */
-                    *(*edit_script).edit_ops.offset(i as isize) = JUMPER_MISMATCH as JumperOpType;
+                    edit_script.edit_ops[i as usize] = JUMPER_MISMATCH as JumperOpType;
                     /* update poiner to the beginning of the gap */
                     i += 1;
 
@@ -445,9 +297,9 @@ pub unsafe extern "C-unwind" fn s_shift_gaps_right(
                     scores and identity if it is */
                     q_pos = query_offset;
                     s_pos = subject_offset;
-                    s_get_seq_positions(edit_script, i - 1, &raw mut q_pos, &raw mut s_pos);
+                    s_get_seq_positions(&edit_script.edit_ops[..(i - 1) as usize], &mut q_pos, &mut s_pos);
                     if *query.offset(q_pos as isize) as i32 == UNPACK_BASE(subject, s_pos) {
-                        *(*edit_script).edit_ops.offset((i - 1) as isize) = 1;
+                        edit_script.edit_ops[(i - 1) as usize] = 1;
                         *score += 1;
                         *num_identical += 1;
                     }
@@ -461,20 +313,20 @@ pub unsafe extern "C-unwind" fn s_shift_gaps_right(
                 /* if a mismatch follows an indel, move the mismatch to the
                 left; it will result in a different mismatch or a macth,
                 so alignment score will not decrease */
-                if *(*edit_script).edit_ops.offset(k as isize) as i32 == JUMPER_MISMATCH {
+                if edit_script.edit_ops[k as usize] as i32 == JUMPER_MISMATCH {
                     /* shift the mismatch to the left by swapping ops */
-                    let tmp: JumperOpType = *(*edit_script).edit_ops.offset(i as isize);
-                    *(*edit_script).edit_ops.offset(i as isize) = *(*edit_script).edit_ops.offset(k as isize);
-                    *(*edit_script).edit_ops.offset(k as isize) = tmp;
+                    let tmp: JumperOpType = edit_script.edit_ops[i as usize];
+                    edit_script.edit_ops[i as usize] = edit_script.edit_ops[k as usize];
+                    edit_script.edit_ops[k as usize] = tmp;
                     i += 1;
 
                     /* check if mismatch did not change to a match and update
                     scores and identity if it did */
                     q_pos = query_offset;
                     s_pos = subject_offset;
-                    s_get_seq_positions(edit_script, i - 1, &raw mut q_pos, &raw mut s_pos);
+                    s_get_seq_positions(&edit_script.edit_ops[..(i - 1) as usize], &mut q_pos, &mut s_pos);
                     if *query.offset(q_pos as isize) as i32 == UNPACK_BASE(subject, s_pos) {
-                        *(*edit_script).edit_ops.offset((i - 1) as isize) = 1;
+                        edit_script.edit_ops[(i - 1) as usize] = 1;
                         *score -= err_score;
                         *score += 1;
                         *num_identical += 1;
@@ -484,17 +336,17 @@ pub unsafe extern "C-unwind" fn s_shift_gaps_right(
                 /* if matches follow an indel, check if bases to the right
                 of the indel match bases to the left and move the matches
                 if they do */
-                if *(*edit_script).edit_ops.offset(k as isize) > 0 {
-                    let num_matches: i32 = *(*edit_script).edit_ops.offset(k as isize) as i32;
+                if edit_script.edit_ops[k as usize] > 0 {
+                    let num_matches: i32 = edit_script.edit_ops[k as usize] as i32;
                     /*j, */
                     let mut b: i32 = 0;
 
                     q_pos = query_offset;
                     s_pos = subject_offset;
-                    s_get_seq_positions(edit_script, i, &raw mut q_pos, &raw mut s_pos);
+                    s_get_seq_positions(&edit_script.edit_ops[..i as usize], &mut q_pos, &mut s_pos);
 
                     /* find how many bases match */
-                    while b < *(*edit_script).edit_ops.offset(k as isize) as i32
+                    while b < edit_script.edit_ops[k as usize] as i32
                         && *query.offset(q_pos as isize) as i32 == UNPACK_BASE(subject, s_pos)
                     {
                         b += 1;
@@ -513,26 +365,26 @@ pub unsafe extern "C-unwind" fn s_shift_gaps_right(
                     debug_assert!(i > 0);
                     /* if there are no matches preceding the indel, add a new
                     script element */
-                    if *(*edit_script).edit_ops.offset((i - 1) as isize) <= 0 {
+                    if edit_script.edit_ops[(i - 1) as usize] <= 0 {
                         let mut j: i32;
                         /* make space */
                         jumper_prelim_edit_block_add(edit_script, JUMPER_MISMATCH as JumperOpType);
-                        j = (*edit_script).num_ops - 1;
+                        j = edit_script.edit_ops.len() as i32 - 1;
                         while j > i {
-                            *(*edit_script).edit_ops.offset(j as isize) =
-                                *(*edit_script).edit_ops.offset((j - 1) as isize);
+                            edit_script.edit_ops[j as usize] =
+                                edit_script.edit_ops[(j - 1) as usize];
                             j -= 1;
                         }
                         k += 1;
                         i += 1;
                         /* new matches will be here */
-                        *(*edit_script).edit_ops.offset((i - 1) as isize) = 0;
+                        edit_script.edit_ops[(i - 1) as usize] = 0;
                     }
                     /* move matching bases to the left */
-                    *(*edit_script).edit_ops.offset((i - 1) as isize) =
-                        (*(*edit_script).edit_ops.offset((i - 1) as isize) as i32 + b) as i16;
-                    *(*edit_script).edit_ops.offset(k as isize) =
-                        (*(*edit_script).edit_ops.offset(k as isize) as i32 - b) as i16;
+                    edit_script.edit_ops[(i - 1) as usize] =
+                        (edit_script.edit_ops[(i - 1) as usize] as i32 + b) as i16;
+                    edit_script.edit_ops[k as usize] =
+                        (edit_script.edit_ops[k as usize] as i32 - b) as i16;
 
                     /* if not all matches were moved, search for a new indel */
                     if b < num_matches {
@@ -540,16 +392,9 @@ pub unsafe extern "C-unwind" fn s_shift_gaps_right(
                     } else {
                         /* otherwise remove the script element that held the
                         moved matches */
-                        let mut j: i32;
-                        debug_assert!(*(*edit_script).edit_ops.offset(k as isize) == 0);
-                        j = k;
-                        while j < (*edit_script).num_ops - 1 {
-                            *(*edit_script).edit_ops.offset(j as isize) =
-                                *(*edit_script).edit_ops.offset((j + 1) as isize);
-                            j += 1;
-                        }
-                        (*edit_script).num_ops -= 1;
-                        debug_assert!((*edit_script).num_ops > 0);
+                        debug_assert!(edit_script.edit_ops[k as usize] == 0);
+                        edit_script.edit_ops.remove(k as usize);
+                        debug_assert!(!edit_script.edit_ops.is_empty());
                         k -= 1;
                     }
                 }
@@ -561,93 +406,76 @@ pub unsafe extern "C-unwind" fn s_shift_gaps_right(
         }
         i += 1;
     }
-
-    0
 }
 
 /// Shift gaps to the right and update scores and identities
-pub unsafe extern "C-unwind" fn s_shift_gaps(
+pub unsafe fn s_shift_gaps(
     gap_align: *mut BlastGapAlignStruct,
     query: *const u8,
     subject: *const u8,
     query_length: i32,
     subject_length: i32,
     err_score: i32,
-    num_identical: *mut i32,
-) -> i32 {
+    num_identical: &mut i32,
+) {
     let mut i: i32;
-    let left: *mut JumperPrelimEditBlock = (*(*gap_align).jumper).left_prelim_block;
-    let right: *mut JumperPrelimEditBlock = (*(*gap_align).jumper).right_prelim_block;
-    let combined: *mut JumperPrelimEditBlock = jumper_prelim_edit_block_new((*right).num_allocated);
+    let Some(jumper) = &mut (*gap_align).jumper else {
+        return;
+    };
+    let left = &mut jumper.left_prelim_block;
+    let right = &mut jumper.right_prelim_block;
+    let mut combined = JumperPrelimEditBlock { edit_ops: Vec::with_capacity(right.edit_ops.capacity()) };
     /* create a single forward edit script from the scripts for the left
     and right extensions */
-    i = (*left).num_ops - 1;
-    while i >= 0 {
-        JUMPER_EDIT_BLOCK_ADD(combined, *(*left).edit_ops.offset(i as isize));
-        i -= 1;
-    }
-
-    i = 0;
-    while i < (*right).num_ops {
-        JUMPER_EDIT_BLOCK_ADD(combined, *(*right).edit_ops.offset(i as isize));
-        i += 1;
-    }
+    combined.edit_ops.extend(left.edit_ops.iter().rev());
+    combined.edit_ops.extend(&right.edit_ops);
 
     i = 1;
-    while i < (*combined).num_ops {
-        if *(*combined).edit_ops.offset((i - 1) as isize) > 0 && *(*combined).edit_ops.offset(i as isize) > 0
-        {
-            let mut k: i32;
-            *(*combined).edit_ops.offset((i - 1) as isize) =
-                (*(*combined).edit_ops.offset((i - 1) as isize) as i32
-                    + *(*combined).edit_ops.offset(i as isize) as i32) as i16;
-            k = i + 1;
-            while k < (*combined).num_ops {
-                *(*combined).edit_ops.offset((k - 1) as isize) = *(*combined).edit_ops.offset(k as isize);
-                k += 1;
-            }
-            (*combined).num_ops -= 1;
+    while i < combined.edit_ops.len() as i32 {
+        if combined.edit_ops[(i - 1) as usize] > 0 && combined.edit_ops[i as usize] > 0 {
+            combined.edit_ops[(i - 1) as usize] =
+                (combined.edit_ops[(i - 1) as usize] as i32 + combined.edit_ops[i as usize] as i32) as i16;
+            combined.edit_ops.remove(i as usize);
         }
         i += 1;
     }
 
     /* shift gaps */
     s_shift_gaps_right(
-        combined,
+        &mut combined,
         query,
         subject,
         (*gap_align).query_start,
         (*gap_align).subject_start,
         query_length,
         subject_length,
-        &raw mut (*gap_align).score,
+        &mut (*gap_align).score,
         err_score,
         num_identical,
     );
 
     /* trim flanking gaps */
-    while (*combined).num_ops > 0 && *(*combined).edit_ops.offset(((*combined).num_ops - 1) as isize) < 0 {
-        if *(*combined).edit_ops.offset(((*combined).num_ops - 1) as isize) as i32 == JUMPER_DELETION {
+    while let Some(&op) = combined.edit_ops.last()
+        && op < 0
+    {
+        if op as i32 == JUMPER_DELETION {
             (*gap_align).subject_stop -= 1;
         } else {
             (*gap_align).query_stop -= 1;
         }
-        (*combined).num_ops -= 1;
+        combined.edit_ops.pop();
         (*gap_align).score -= err_score;
     }
 
     /* replace edit scripts with the new ones in gap_align */
-    (*left).num_ops = 0;
-    jumper_prelim_edit_block_free(right);
-    (*(*gap_align).jumper).right_prelim_block = combined;
-
-    0
+    left.edit_ops.clear();
+    *right = combined;
 }
 
 /// trimm the extension so that there is at least -mismatch penalty matches
 /// after the last mismatch
-pub unsafe extern "C-unwind" fn s_trim_extension(
-    jops: *mut JumperPrelimEditBlock,
+pub unsafe fn s_trim_extension(
+    jops: &mut JumperPrelimEditBlock,
     margin: i32,
     cp: *mut *const u8,
     cq: *mut i32,
@@ -655,9 +483,9 @@ pub unsafe extern "C-unwind" fn s_trim_extension(
     is_right_ext: Boolean,
 ) {
     let mut num_matches: i32 = 0;
-    let mut index: i32 = (*jops).num_ops - 1;
+    let mut index: i32 = jops.edit_ops.len() as i32 - 1;
 
-    if (*jops).num_ops == 0 || margin == 0 {
+    if jops.edit_ops.is_empty() || margin == 0 {
         return;
     }
 
@@ -669,16 +497,16 @@ pub unsafe extern "C-unwind" fn s_trim_extension(
     /* find number of local matches
     Consequitive match operations are not guaranteed to be combined in the
     preliminary block. This is to facilitate faster extensions */
-    while index >= 1 && *(*jops).edit_ops.offset(index as isize) > 0 {
-        num_matches += *(*jops).edit_ops.offset(index as isize) as i32;
+    while index >= 1 && jops.edit_ops[index as usize] > 0 {
+        num_matches += jops.edit_ops[index as usize] as i32;
         index -= 1;
     }
 
     /* we do not remove the last op; thanks to word hit there will be enough
     matches, but extension starting at word hit edge may not have enugh
     matches */
-    while (*jops).num_ops > 1 && num_matches < margin {
-        let op: JumperOpType = *(*jops).edit_ops.offset(((*jops).num_ops - 1) as isize);
+    while jops.edit_ops.len() as i32 > 1 && num_matches < margin {
+        let op: JumperOpType = jops.edit_ops[(jops.edit_ops.len() as i32 - 1) as usize];
         match JOP_TO_OP(op) {
             eGapAlignSub => {
                 if op > 0 {
@@ -711,30 +539,30 @@ pub unsafe extern "C-unwind" fn s_trim_extension(
                 debug_assert!(false);
             }
         }
-        (*jops).num_ops -= 1;
+        jops.edit_ops.pop();
 
-        if index >= (*jops).num_ops {
+        if index >= jops.edit_ops.len() as i32 {
             num_matches = 0;
-            index = (*jops).num_ops - 1;
-            while index >= 1 && *(*jops).edit_ops.offset(index as isize) > 0 {
-                num_matches += *(*jops).edit_ops.offset(index as isize) as i32;
+            index = jops.edit_ops.len() as i32 - 1;
+            while index >= 1 && jops.edit_ops[index as usize] > 0 {
+                num_matches += jops.edit_ops[index as usize] as i32;
                 index -= 1;
             }
         }
     }
-    debug_assert!((*jops).num_ops > 0);
+    debug_assert!(!jops.edit_ops.is_empty());
     /* remove the last op (closest to the word match) only if it is different
     than match */
-    if (*jops).num_ops == 1 && *(*jops).edit_ops.add(0) <= 0 {
-        (*jops).num_ops -= 1;
+    if jops.edit_ops.len() as i32 == 1 && jops.edit_ops[0] <= 0 {
+        jops.edit_ops.pop();
     }
-    debug_assert!((*jops).num_ops == 0 || *(*jops).edit_ops.offset(((*jops).num_ops - 1) as isize) > 0);
+    debug_assert!(jops.edit_ops.is_empty() || jops.edit_ops[(jops.edit_ops.len() as i32 - 1) as usize] > 0);
 }
 
 /// Create BLAST edit script from jumper scripts for left and right extensions
-pub unsafe extern "C-unwind" fn jumper_prelim_edit_block_to_gap_edit_script(
-    rev_prelim_block: *mut JumperPrelimEditBlock,
-    fwd_prelim_block: *mut JumperPrelimEditBlock,
+pub unsafe fn jumper_prelim_edit_block_to_gap_edit_script(
+    rev_prelim_block: &JumperPrelimEditBlock,
+    fwd_prelim_block: &JumperPrelimEditBlock,
 ) -> *mut GapEditScript {
     let mut size: i32 = 0;
     let mut i: i32;
@@ -742,31 +570,31 @@ pub unsafe extern "C-unwind" fn jumper_prelim_edit_block_to_gap_edit_script(
     let retval: *mut GapEditScript;
     let mut last_op: EGapAlignOpType;
 
-    if (*rev_prelim_block).num_ops == 0 && (*fwd_prelim_block).num_ops == 0 {
+    if rev_prelim_block.edit_ops.is_empty() && fwd_prelim_block.edit_ops.is_empty() {
         return null_mut();
     }
 
     /* find the size of the resulting edit scrtipt */
     size = 1;
-    last_op = (if (*rev_prelim_block).num_ops > 0 {
-        JOP_TO_OP(*(*rev_prelim_block).edit_ops.offset(((*rev_prelim_block).num_ops - 1) as isize)) as i32
+    last_op = (if !rev_prelim_block.edit_ops.is_empty() {
+        JOP_TO_OP(rev_prelim_block.edit_ops[(rev_prelim_block.edit_ops.len() as i32 - 1) as usize]) as i32
     } else {
-        JOP_TO_OP(*(*fwd_prelim_block).edit_ops.add(0)) as i32
+        JOP_TO_OP(fwd_prelim_block.edit_ops[0]) as i32
     }) as EGapAlignOpType;
 
-    i = (*rev_prelim_block).num_ops - 2;
+    i = rev_prelim_block.edit_ops.len() as i32 - 2;
     while i >= 0 {
-        if last_op != JOP_TO_OP(*(*rev_prelim_block).edit_ops.offset(i as isize)) {
+        if last_op != JOP_TO_OP(rev_prelim_block.edit_ops[i as usize]) {
             size += 1;
-            last_op = JOP_TO_OP(*(*rev_prelim_block).edit_ops.offset(i as isize));
+            last_op = JOP_TO_OP(rev_prelim_block.edit_ops[i as usize]);
         }
         i -= 1;
     }
     i = 0;
-    while i < (*fwd_prelim_block).num_ops {
-        if last_op != JOP_TO_OP(*(*fwd_prelim_block).edit_ops.offset(i as isize)) {
+    while i < fwd_prelim_block.edit_ops.len() as i32 {
+        if last_op != JOP_TO_OP(fwd_prelim_block.edit_ops[i as usize]) {
             size += 1;
-            last_op = JOP_TO_OP(*(*fwd_prelim_block).edit_ops.offset(i as isize));
+            last_op = JOP_TO_OP(fwd_prelim_block.edit_ops[i as usize]);
         }
         i += 1;
     }
@@ -776,24 +604,24 @@ pub unsafe extern "C-unwind" fn jumper_prelim_edit_block_to_gap_edit_script(
     /* rev_prelim_block needs to be reveresed, because left extension edit
     operations are collected backwards */
     index = 0;
-    if (*rev_prelim_block).num_ops > 0 {
-        i = (*rev_prelim_block).num_ops - 1;
+    if !rev_prelim_block.edit_ops.is_empty() {
+        i = rev_prelim_block.edit_ops.len() as i32 - 1;
         *(*retval).op_type.offset(index as isize) =
-            JOP_TO_OP(*(*rev_prelim_block).edit_ops.offset(i as isize));
-        *(*retval).num.offset(index as isize) = JOP_TO_NUM(*(*rev_prelim_block).edit_ops.offset(i as isize));
+            JOP_TO_OP(rev_prelim_block.edit_ops[i as usize]);
+        *(*retval).num.offset(index as isize) = JOP_TO_NUM(rev_prelim_block.edit_ops[i as usize]);
         last_op = *(*retval).op_type.offset(index as isize);
         i -= 1;
         while i >= 0 {
-            let current_op: EGapAlignOpType = JOP_TO_OP(*(*rev_prelim_block).edit_ops.offset(i as isize));
+            let current_op: EGapAlignOpType = JOP_TO_OP(rev_prelim_block.edit_ops[i as usize]);
             if current_op == last_op {
                 *(*retval).num.offset(index as isize) +=
-                    JOP_TO_NUM(*(*rev_prelim_block).edit_ops.offset(i as isize));
+                    JOP_TO_NUM(rev_prelim_block.edit_ops[i as usize]);
             } else {
                 index += 1;
                 *(*retval).op_type.offset(index as isize) =
-                    JOP_TO_OP(*(*rev_prelim_block).edit_ops.offset(i as isize));
+                    JOP_TO_OP(rev_prelim_block.edit_ops[i as usize]);
                 *(*retval).num.offset(index as isize) =
-                    JOP_TO_NUM(*(*rev_prelim_block).edit_ops.offset(i as isize));
+                    JOP_TO_NUM(rev_prelim_block.edit_ops[i as usize]);
                 last_op = current_op;
             }
             i -= 1;
@@ -803,22 +631,22 @@ pub unsafe extern "C-unwind" fn jumper_prelim_edit_block_to_gap_edit_script(
     i = 0;
     if index == 0 && *(*retval).num.offset(index as isize) == 0 {
         *(*retval).op_type.offset(index as isize) =
-            JOP_TO_OP(*(*fwd_prelim_block).edit_ops.offset(i as isize));
-        *(*retval).num.offset(index as isize) = JOP_TO_NUM(*(*fwd_prelim_block).edit_ops.offset(i as isize));
+            JOP_TO_OP(fwd_prelim_block.edit_ops[i as usize]);
+        *(*retval).num.offset(index as isize) = JOP_TO_NUM(fwd_prelim_block.edit_ops[i as usize]);
         last_op = *(*retval).op_type.offset(index as isize);
         i += 1;
     }
-    while i < (*fwd_prelim_block).num_ops {
-        let current_op: EGapAlignOpType = JOP_TO_OP(*(*fwd_prelim_block).edit_ops.offset(i as isize));
+    while i < fwd_prelim_block.edit_ops.len() as i32 {
+        let current_op: EGapAlignOpType = JOP_TO_OP(fwd_prelim_block.edit_ops[i as usize]);
         if current_op == last_op {
             *(*retval).num.offset(index as isize) +=
-                JOP_TO_NUM(*(*fwd_prelim_block).edit_ops.offset(i as isize));
+                JOP_TO_NUM(fwd_prelim_block.edit_ops[i as usize]);
         } else {
             index += 1;
             *(*retval).op_type.offset(index as isize) =
-                JOP_TO_OP(*(*fwd_prelim_block).edit_ops.offset(i as isize));
+                JOP_TO_OP(fwd_prelim_block.edit_ops[i as usize]);
             *(*retval).num.offset(index as isize) =
-                JOP_TO_NUM(*(*fwd_prelim_block).edit_ops.offset(i as isize));
+                JOP_TO_NUM(fwd_prelim_block.edit_ops[i as usize]);
             last_op = current_op;
         }
         i += 1;
@@ -828,8 +656,8 @@ pub unsafe extern "C-unwind" fn jumper_prelim_edit_block_to_gap_edit_script(
 }
 
 /// Compute a score for an extension
-pub unsafe extern "C-unwind" fn s_compute_extension_score(
-    edit_script: *mut JumperPrelimEditBlock,
+pub fn s_compute_extension_score(
+    edit_script: &JumperPrelimEditBlock,
     match_score: i32,
     mismatch_score: i32,
     gap_open_score: i32,
@@ -839,8 +667,8 @@ pub unsafe extern "C-unwind" fn s_compute_extension_score(
     let mut i: i32;
 
     i = 0;
-    while i < (*edit_script).num_ops {
-        let op: i32 = *(*edit_script).edit_ops.offset(i as isize) as i32;
+    while i < edit_script.edit_ops.len() as i32 {
+        let op: i32 = edit_script.edit_ops[i as usize] as i32;
 
         /* indel penalty is the same as mismatch penalty
         if (op < 0) {
@@ -853,7 +681,7 @@ pub unsafe extern "C-unwind" fn s_compute_extension_score(
             score += mismatch_score;
         } else {
             score += gap_open_score;
-            while i < (*edit_script).num_ops && *(*edit_script).edit_ops.offset(i as isize) as i32 == op {
+            while i < edit_script.edit_ops.len() as i32 && edit_script.edit_ops[i as usize] as i32 == op {
                 score += gap_extend_score;
                 i += 1;
             }
@@ -1058,7 +886,7 @@ pub unsafe extern "C-unwind" fn jumper_extend_right_compressed(
     best_score
 }
 
-pub unsafe extern "C-unwind" fn jumper_extend_right_compressed_with_traceback(
+pub unsafe fn jumper_extend_right_compressed_with_traceback(
     query: *const u8,
     subject: *const u8,
     query_length: i32,
@@ -1072,7 +900,7 @@ pub unsafe extern "C-unwind" fn jumper_extend_right_compressed_with_traceback(
     table: *mut u32,
     query_ext_len: *mut i32,
     subject_ext_len: *mut i32,
-    edit_script: *mut JumperPrelimEditBlock,
+    edit_script: &mut JumperPrelimEditBlock,
     num_identical: *mut i32,
     left_extension: Boolean,
     ungapped_ext_len: *mut i32,
@@ -1178,7 +1006,6 @@ pub unsafe extern "C-unwind" fn jumper_extend_right_compressed_with_traceback(
         }
 
         if new_matches != 0 {
-            debug_assert!((*edit_script).num_ops < (*edit_script).num_allocated);
             JUMPER_EDIT_BLOCK_ADD(edit_script, new_matches as JumperOpType);
             if trace != 0 {
                 if new_matches < window {
@@ -1203,17 +1030,13 @@ pub unsafe extern "C-unwind" fn jumper_extend_right_compressed_with_traceback(
             }
             i = 0;
             while i < (*jp).dcp {
-                debug_assert!((*edit_script).num_ops < (*edit_script).num_allocated);
-                *(*edit_script).edit_ops.offset(post_inc!((*edit_script).num_ops) as isize) =
-                    JUMPER_MISMATCH as JumperOpType;
+                JUMPER_EDIT_BLOCK_ADD(edit_script, JUMPER_MISMATCH as JumperOpType);
                 i += 1;
             }
         } else if (*jp).dcp > (*jp).dcq {
             i = 0;
             while i < (*jp).dcp - (*jp).dcq {
-                debug_assert!((*edit_script).num_ops < (*edit_script).num_allocated);
-                *(*edit_script).edit_ops.offset(post_inc!((*edit_script).num_ops) as isize) =
-                    JUMPER_INSERTION as JumperOpType;
+                JUMPER_EDIT_BLOCK_ADD(edit_script, JUMPER_INSERTION as JumperOpType);
                 i += 1;
             }
             if (*jp).dcq != 0 {
@@ -1224,9 +1047,7 @@ pub unsafe extern "C-unwind" fn jumper_extend_right_compressed_with_traceback(
         } else {
             i = 0;
             while i < (*jp).dcq - (*jp).dcp {
-                debug_assert!((*edit_script).num_ops < (*edit_script).num_allocated);
-                *(*edit_script).edit_ops.offset(post_inc!((*edit_script).num_ops) as isize) =
-                    JUMPER_DELETION as JumperOpType;
+                JUMPER_EDIT_BLOCK_ADD(edit_script, JUMPER_DELETION as JumperOpType);
                 i += 1;
             }
             if (*jp).dcp != 0 {
@@ -1250,7 +1071,6 @@ pub unsafe extern "C-unwind" fn jumper_extend_right_compressed_with_traceback(
         if (*jp).ok == 0 && (*jp).lng != 0 {
             cp = cp.offset((*jp).lng as isize);
             cq += (*jp).lng;
-            debug_assert!((*edit_script).num_ops < (*edit_script).num_allocated);
             JUMPER_EDIT_BLOCK_ADD(edit_script, (*jp).lng as JumperOpType);
             trace <<= (*jp).lng;
             *num_identical += (*jp).lng;
@@ -1262,7 +1082,6 @@ pub unsafe extern "C-unwind" fn jumper_extend_right_compressed_with_traceback(
 
     /* if matches all the way to the end of a sequence */
     if new_matches != 0 {
-        debug_assert!((*edit_script).num_ops < (*edit_script).num_allocated);
         JUMPER_EDIT_BLOCK_ADD(edit_script, new_matches as JumperOpType);
         *num_identical += new_matches;
     }
@@ -1281,7 +1100,7 @@ pub unsafe extern "C-unwind" fn jumper_extend_right_compressed_with_traceback(
     s_compute_extension_score(edit_script, match_score, mismatch_score, gap_open_score, gap_extend_score)
 }
 
-pub unsafe extern "C-unwind" fn jumper_extend_right_compressed_with_traceback_optimal(
+pub unsafe fn jumper_extend_right_compressed_with_traceback_optimal(
     query: *const u8,
     subject: *const u8,
     query_length: i32,
@@ -1296,7 +1115,7 @@ pub unsafe extern "C-unwind" fn jumper_extend_right_compressed_with_traceback_op
     table: *mut u32,
     query_ext_len: *mut i32,
     subject_ext_len: *mut i32,
-    edit_script: *mut JumperPrelimEditBlock,
+    edit_script: &mut JumperPrelimEditBlock,
     best_num_identical: *mut i32,
     left_extension: Boolean,
     ungapped_ext_len: *mut i32,
@@ -1417,7 +1236,6 @@ pub unsafe extern "C-unwind" fn jumper_extend_right_compressed_with_traceback_op
         }
 
         if new_matches != 0 {
-            debug_assert!((*edit_script).num_ops < (*edit_script).num_allocated);
             JUMPER_EDIT_BLOCK_ADD(edit_script, new_matches as JumperOpType);
             if trace != 0 {
                 if new_matches < window {
@@ -1436,7 +1254,7 @@ pub unsafe extern "C-unwind" fn jumper_extend_right_compressed_with_traceback_op
         if score >= best_score {
             cpstop = cp;
             cqstop = cq;
-            num_ops = (*edit_script).num_ops;
+            num_ops = edit_script.edit_ops.len() as i32;
             best_score = score;
             *best_num_identical = num_identical;
         }
@@ -1458,17 +1276,13 @@ pub unsafe extern "C-unwind" fn jumper_extend_right_compressed_with_traceback_op
             }
             i = 0;
             while i < (*jp).dcp {
-                debug_assert!((*edit_script).num_ops < (*edit_script).num_allocated);
-                *(*edit_script).edit_ops.offset(post_inc!((*edit_script).num_ops) as isize) =
-                    JUMPER_MISMATCH as JumperOpType;
+                JUMPER_EDIT_BLOCK_ADD(edit_script, JUMPER_MISMATCH as JumperOpType);
                 i += 1;
             }
         } else if (*jp).dcp > (*jp).dcq {
             i = 0;
             while i < (*jp).dcp - (*jp).dcq {
-                debug_assert!((*edit_script).num_ops < (*edit_script).num_allocated);
-                *(*edit_script).edit_ops.offset(post_inc!((*edit_script).num_ops) as isize) =
-                    JUMPER_INSERTION as JumperOpType;
+                JUMPER_EDIT_BLOCK_ADD(edit_script, JUMPER_INSERTION as JumperOpType);
                 score += gap_extend_score;
                 i += 1;
             }
@@ -1484,9 +1298,7 @@ pub unsafe extern "C-unwind" fn jumper_extend_right_compressed_with_traceback_op
         } else {
             i = 0;
             while i < (*jp).dcq - (*jp).dcp {
-                debug_assert!((*edit_script).num_ops < (*edit_script).num_allocated);
-                *(*edit_script).edit_ops.offset(post_inc!((*edit_script).num_ops) as isize) =
-                    JUMPER_DELETION as JumperOpType;
+                JUMPER_EDIT_BLOCK_ADD(edit_script, JUMPER_DELETION as JumperOpType);
                 score += gap_extend_score;
                 i += 1;
             }
@@ -1515,7 +1327,6 @@ pub unsafe extern "C-unwind" fn jumper_extend_right_compressed_with_traceback_op
         if cp1 < cpmax && (*jp).ok == 0 && (*jp).lng != 0 {
             cp = cp.offset((*jp).lng as isize);
             cq += (*jp).lng;
-            debug_assert!((*edit_script).num_ops < (*edit_script).num_allocated);
             JUMPER_EDIT_BLOCK_ADD(edit_script, (*jp).lng as JumperOpType);
             trace <<= (*jp).lng;
             num_identical += (*jp).lng;
@@ -1527,7 +1338,7 @@ pub unsafe extern "C-unwind" fn jumper_extend_right_compressed_with_traceback_op
         if score >= best_score {
             cpstop = cp;
             cqstop = cq;
-            num_ops = (*edit_script).num_ops;
+            num_ops = edit_script.edit_ops.len() as i32;
             best_score = score;
             *best_num_identical = num_identical;
         }
@@ -1535,7 +1346,6 @@ pub unsafe extern "C-unwind" fn jumper_extend_right_compressed_with_traceback_op
 
     /* if matches all the way to the end of a sequence */
     if new_matches != 0 {
-        debug_assert!((*edit_script).num_ops < (*edit_script).num_allocated);
         JUMPER_EDIT_BLOCK_ADD(edit_script, new_matches as JumperOpType);
         num_identical += new_matches;
         score += new_matches;
@@ -1545,14 +1355,14 @@ pub unsafe extern "C-unwind" fn jumper_extend_right_compressed_with_traceback_op
     if score >= best_score {
         cpstop = cp;
         cqstop = cq;
-        num_ops = (*edit_script).num_ops;
+        num_ops = edit_script.edit_ops.len() as i32;
         best_score = score;
         *best_num_identical = num_identical;
     }
 
     *query_ext_len = cpstop.offset_from(query) as i32;
     *subject_ext_len = cqstop;
-    (*edit_script).num_ops = num_ops;
+    edit_script.edit_ops.truncate(num_ops as usize);
 
     if is_ungapped != 0 {
         *ungapped_ext_len = *query_ext_len;
@@ -1561,7 +1371,7 @@ pub unsafe extern "C-unwind" fn jumper_extend_right_compressed_with_traceback_op
     best_score
 }
 
-pub unsafe extern "C-unwind" fn jumper_extend_right(
+pub unsafe fn jumper_extend_right(
     query: *const u8,
     subject: *const u8,
     query_length: i32,
@@ -1574,7 +1384,7 @@ pub unsafe extern "C-unwind" fn jumper_extend_right(
     window: i32,
     query_ext_len: *mut i32,
     subject_ext_len: *mut i32,
-    edit_script: *mut GapPrelimEditBlock,
+    edit_script: &mut GapPrelimEditBlock,
     left_extension: Boolean,
 ) -> i32 {
     let mut cp: *const u8;
@@ -1593,7 +1403,7 @@ pub unsafe extern "C-unwind" fn jumper_extend_right(
     let trace_mask: u32 = ((1i32 << max_mismatches) - 1) as u32;
     let jumper: *mut JUMP = jumper_default.as_ptr().cast_mut();
 
-    if query.is_null() || subject.is_null() || edit_script.is_null() {
+    if query.is_null() || subject.is_null() {
         return -1;
     }
 
@@ -1734,7 +1544,7 @@ pub unsafe extern "C-unwind" fn jumper_extend_right(
 }
 
 /// Right extension with traceback
-pub unsafe extern "C-unwind" fn jumper_extend_right_with_traceback(
+pub unsafe fn jumper_extend_right_with_traceback(
     query: *const u8,
     subject: *const u8,
     query_length: i32,
@@ -1747,7 +1557,7 @@ pub unsafe extern "C-unwind" fn jumper_extend_right_with_traceback(
     window: i32,
     query_ext_len: *mut i32,
     subject_ext_len: *mut i32,
-    edit_script: *mut JumperPrelimEditBlock,
+    edit_script: &mut JumperPrelimEditBlock,
     num_identical: *mut i32,
     left_extension: Boolean,
     ungapped_ext_len: *mut i32,
@@ -1838,7 +1648,6 @@ pub unsafe extern "C-unwind" fn jumper_extend_right_with_traceback(
         }
 
         if new_matches != 0 {
-            debug_assert!((*edit_script).num_ops < (*edit_script).num_allocated);
             JUMPER_EDIT_BLOCK_ADD(edit_script, new_matches as JumperOpType);
             if trace != 0 {
                 if new_matches < window {
@@ -1863,17 +1672,13 @@ pub unsafe extern "C-unwind" fn jumper_extend_right_with_traceback(
             }
             i = 0;
             while i < (*jp).dcp {
-                debug_assert!((*edit_script).num_ops < (*edit_script).num_allocated);
-                *(*edit_script).edit_ops.offset(post_inc!((*edit_script).num_ops) as isize) =
-                    JUMPER_MISMATCH as JumperOpType;
+                JUMPER_EDIT_BLOCK_ADD(edit_script, JUMPER_MISMATCH as JumperOpType);
                 i += 1;
             }
         } else if (*jp).dcp > (*jp).dcq {
             i = 0;
             while i < (*jp).dcp - (*jp).dcq {
-                debug_assert!((*edit_script).num_ops < (*edit_script).num_allocated);
-                *(*edit_script).edit_ops.offset(post_inc!((*edit_script).num_ops) as isize) =
-                    JUMPER_INSERTION as JumperOpType;
+                JUMPER_EDIT_BLOCK_ADD(edit_script, JUMPER_INSERTION as JumperOpType);
                 i += 1;
             }
             if (*jp).dcq != 0 {
@@ -1884,9 +1689,7 @@ pub unsafe extern "C-unwind" fn jumper_extend_right_with_traceback(
         } else {
             i = 0;
             while i < (*jp).dcq - (*jp).dcp {
-                debug_assert!((*edit_script).num_ops < (*edit_script).num_allocated);
-                *(*edit_script).edit_ops.offset(post_inc!((*edit_script).num_ops) as isize) =
-                    JUMPER_DELETION as JumperOpType;
+                JUMPER_EDIT_BLOCK_ADD(edit_script, JUMPER_DELETION as JumperOpType);
                 i += 1;
             }
             if (*jp).dcp != 0 {
@@ -1910,7 +1713,6 @@ pub unsafe extern "C-unwind" fn jumper_extend_right_with_traceback(
         if (*jp).ok == 0 && (*jp).lng != 0 {
             cp = cp.offset((*jp).lng as isize);
             cq += (*jp).lng;
-            debug_assert!((*edit_script).num_ops < (*edit_script).num_allocated);
             JUMPER_EDIT_BLOCK_ADD(edit_script, (*jp).lng as JumperOpType);
             trace <<= (*jp).lng;
             *num_identical += (*jp).lng;
@@ -1922,7 +1724,6 @@ pub unsafe extern "C-unwind" fn jumper_extend_right_with_traceback(
 
     /* if matches all the way to the end of a sequence */
     if new_matches != 0 {
-        debug_assert!((*edit_script).num_ops < (*edit_script).num_allocated);
         JUMPER_EDIT_BLOCK_ADD(edit_script, new_matches as JumperOpType);
         *num_identical += new_matches;
     }
@@ -2118,7 +1919,7 @@ pub unsafe extern "C-unwind" fn jumper_extend_left_compressed(
     best_score
 }
 
-pub unsafe extern "C-unwind" fn jumper_extend_left_compressed_with_traceback(
+pub unsafe fn jumper_extend_left_compressed_with_traceback(
     query: *const u8,
     subject: *const u8,
     query_offset: i32,
@@ -2132,7 +1933,7 @@ pub unsafe extern "C-unwind" fn jumper_extend_left_compressed_with_traceback(
     table: *mut u32,
     query_ext_len: *mut i32,
     subject_ext_len: *mut i32,
-    edit_script: *mut JumperPrelimEditBlock,
+    edit_script: &mut JumperPrelimEditBlock,
     num_identical: *mut i32,
     jumper: *mut JUMP,
 ) -> i32 {
@@ -2230,7 +2031,6 @@ pub unsafe extern "C-unwind" fn jumper_extend_left_compressed_with_traceback(
         }
 
         if new_matches != 0 {
-            debug_assert!((*edit_script).num_ops < (*edit_script).num_allocated);
             JUMPER_EDIT_BLOCK_ADD(edit_script, new_matches as JumperOpType);
             if trace != 0 {
                 if new_matches < window {
@@ -2255,17 +2055,13 @@ pub unsafe extern "C-unwind" fn jumper_extend_left_compressed_with_traceback(
             }
             i = 0;
             while i < (*jp).dcp {
-                debug_assert!((*edit_script).num_ops < (*edit_script).num_allocated);
-                *(*edit_script).edit_ops.offset(post_inc!((*edit_script).num_ops) as isize) =
-                    JUMPER_MISMATCH as JumperOpType;
+                JUMPER_EDIT_BLOCK_ADD(edit_script, JUMPER_MISMATCH as JumperOpType);
                 i += 1;
             }
         } else if (*jp).dcp > (*jp).dcq {
             i = 0;
             while i < (*jp).dcp - (*jp).dcq {
-                debug_assert!((*edit_script).num_ops < (*edit_script).num_allocated);
-                *(*edit_script).edit_ops.offset(post_inc!((*edit_script).num_ops) as isize) =
-                    JUMPER_INSERTION as JumperOpType;
+                JUMPER_EDIT_BLOCK_ADD(edit_script, JUMPER_INSERTION as JumperOpType);
                 i += 1;
             }
             if (*jp).dcq != 0 {
@@ -2276,9 +2072,7 @@ pub unsafe extern "C-unwind" fn jumper_extend_left_compressed_with_traceback(
         } else {
             i = 0;
             while i < (*jp).dcq - (*jp).dcp {
-                debug_assert!((*edit_script).num_ops < (*edit_script).num_allocated);
-                *(*edit_script).edit_ops.offset(post_inc!((*edit_script).num_ops) as isize) =
-                    JUMPER_DELETION as JumperOpType;
+                JUMPER_EDIT_BLOCK_ADD(edit_script, JUMPER_DELETION as JumperOpType);
                 i += 1;
             }
             if (*jp).dcp != 0 {
@@ -2296,7 +2090,6 @@ pub unsafe extern "C-unwind" fn jumper_extend_left_compressed_with_traceback(
         if (*jp).ok == 0 && (*jp).lng != 0 {
             cp = cp.offset(-((*jp).lng as isize));
             cq -= (*jp).lng;
-            debug_assert!((*edit_script).num_ops < (*edit_script).num_allocated);
             JUMPER_EDIT_BLOCK_ADD(edit_script, (*jp).lng as JumperOpType);
             trace <<= (*jp).lng;
             *num_identical += (*jp).lng;
@@ -2308,7 +2101,6 @@ pub unsafe extern "C-unwind" fn jumper_extend_left_compressed_with_traceback(
 
     /* if matches all the way to the end of a sequence */
     if new_matches != 0 {
-        debug_assert!((*edit_script).num_ops < (*edit_script).num_allocated);
         JUMPER_EDIT_BLOCK_ADD(edit_script, new_matches as JumperOpType);
         *num_identical += new_matches;
     }
@@ -2323,7 +2115,7 @@ pub unsafe extern "C-unwind" fn jumper_extend_left_compressed_with_traceback(
     s_compute_extension_score(edit_script, match_score, mismatch_score, gap_open_score, gap_extend_score)
 }
 
-pub unsafe extern "C-unwind" fn jumper_extend_left_compressed_with_traceback_optimal(
+pub unsafe fn jumper_extend_left_compressed_with_traceback_optimal(
     query: *const u8,
     subject: *const u8,
     query_offset: i32,
@@ -2338,7 +2130,7 @@ pub unsafe extern "C-unwind" fn jumper_extend_left_compressed_with_traceback_opt
     table: *mut u32,
     query_ext_len: *mut i32,
     subject_ext_len: *mut i32,
-    edit_script: *mut JumperPrelimEditBlock,
+    edit_script: &mut JumperPrelimEditBlock,
     best_num_identical: *mut i32,
 ) -> i32 {
     let mut cp: *const u8;
@@ -2451,7 +2243,6 @@ pub unsafe extern "C-unwind" fn jumper_extend_left_compressed_with_traceback_opt
         }
 
         if new_matches != 0 {
-            debug_assert!((*edit_script).num_ops < (*edit_script).num_allocated);
             JUMPER_EDIT_BLOCK_ADD(edit_script, new_matches as JumperOpType);
             if trace != 0 {
                 if new_matches < window {
@@ -2471,7 +2262,7 @@ pub unsafe extern "C-unwind" fn jumper_extend_left_compressed_with_traceback_opt
             cpstop = cp;
             cqstop = cq;
             best_score = score;
-            num_ops = (*edit_script).num_ops;
+            num_ops = edit_script.edit_ops.len() as i32;
             *best_num_identical = num_identical;
         }
 
@@ -2492,17 +2283,13 @@ pub unsafe extern "C-unwind" fn jumper_extend_left_compressed_with_traceback_opt
             }
             i = 0;
             while i < (*jp).dcp {
-                debug_assert!((*edit_script).num_ops < (*edit_script).num_allocated);
-                *(*edit_script).edit_ops.offset(post_inc!((*edit_script).num_ops) as isize) =
-                    JUMPER_MISMATCH as JumperOpType;
+                JUMPER_EDIT_BLOCK_ADD(edit_script, JUMPER_MISMATCH as JumperOpType);
                 i += 1;
             }
         } else if (*jp).dcp > (*jp).dcq {
             i = 0;
             while i < (*jp).dcp - (*jp).dcq {
-                debug_assert!((*edit_script).num_ops < (*edit_script).num_allocated);
-                *(*edit_script).edit_ops.offset(post_inc!((*edit_script).num_ops) as isize) =
-                    JUMPER_INSERTION as JumperOpType;
+                JUMPER_EDIT_BLOCK_ADD(edit_script, JUMPER_INSERTION as JumperOpType);
                 score += gap_extend_score;
                 i += 1;
             }
@@ -2518,9 +2305,7 @@ pub unsafe extern "C-unwind" fn jumper_extend_left_compressed_with_traceback_opt
         } else {
             i = 0;
             while i < (*jp).dcq - (*jp).dcp {
-                debug_assert!((*edit_script).num_ops < (*edit_script).num_allocated);
-                *(*edit_script).edit_ops.offset(post_inc!((*edit_script).num_ops) as isize) =
-                    JUMPER_DELETION as JumperOpType;
+                JUMPER_EDIT_BLOCK_ADD(edit_script, JUMPER_DELETION as JumperOpType);
                 score += gap_extend_score;
                 i += 1;
             }
@@ -2543,7 +2328,6 @@ pub unsafe extern "C-unwind" fn jumper_extend_left_compressed_with_traceback_opt
         if cp1 > cpmin && (*jp).ok == 0 && (*jp).lng != 0 {
             cp = cp.offset(-((*jp).lng as isize));
             cq -= (*jp).lng;
-            debug_assert!((*edit_script).num_ops < (*edit_script).num_allocated);
             JUMPER_EDIT_BLOCK_ADD(edit_script, (*jp).lng as JumperOpType);
             trace <<= (*jp).lng;
             num_identical += (*jp).lng;
@@ -2556,14 +2340,13 @@ pub unsafe extern "C-unwind" fn jumper_extend_left_compressed_with_traceback_opt
             cpstop = cp;
             cqstop = cq;
             best_score = score;
-            num_ops = (*edit_script).num_ops;
+            num_ops = edit_script.edit_ops.len() as i32;
             *best_num_identical = num_identical;
         }
     }
 
     /* if matches all the way to the end of a sequence */
     if new_matches != 0 {
-        debug_assert!((*edit_script).num_ops < (*edit_script).num_allocated);
         JUMPER_EDIT_BLOCK_ADD(edit_script, new_matches as JumperOpType);
         num_identical += new_matches;
         score += new_matches * match_score;
@@ -2574,19 +2357,19 @@ pub unsafe extern "C-unwind" fn jumper_extend_left_compressed_with_traceback_opt
         cpstop = cp;
         cqstop = cq;
         best_score = score;
-        num_ops = (*edit_script).num_ops;
+        num_ops = edit_script.edit_ops.len() as i32;
         *best_num_identical = num_identical;
     }
 
     *query_ext_len = query.offset(query_offset as isize).offset_from(cpstop) as i32;
     *subject_ext_len = subject_offset - cqstop;
-    (*edit_script).num_ops = num_ops;
+    edit_script.edit_ops.truncate(num_ops as usize);
 
     /* return extension score */
     best_score
 }
 
-pub unsafe extern "C-unwind" fn jumper_extend_left(
+pub unsafe fn jumper_extend_left(
     query: *const u8,
     subject: *const u8,
     query_offset: i32,
@@ -2599,7 +2382,7 @@ pub unsafe extern "C-unwind" fn jumper_extend_left(
     window: i32,
     query_ext_len: *mut i32,
     subject_ext_len: *mut i32,
-    edit_script: *mut GapPrelimEditBlock,
+    edit_script: &mut GapPrelimEditBlock,
 ) -> i32 {
     let mut cp: *const u8;
     let mut cp1: *const u8;
@@ -2617,7 +2400,7 @@ pub unsafe extern "C-unwind" fn jumper_extend_left(
     let trace_mask: u32 = ((1i32 << max_mismatches) - 1) as u32;
     let jumper: *mut JUMP = jumper_default.as_ptr().cast_mut();
 
-    if query.is_null() || subject.is_null() || edit_script.is_null() {
+    if query.is_null() || subject.is_null() {
         return -1;
     }
 
@@ -2772,29 +2555,21 @@ pub unsafe extern "C-unwind" fn jumper_gapped_alignment_compressed_with_tracebac
     let k_base_n: u8 = 14;
     let mut i: i32;
 
-    debug_assert!(!(*gap_align).jumper.is_null());
-
     *num_identical = 0;
 
-    let rev_prelim_block: *mut *mut JumperPrelimEditBlock = &raw mut (*(*gap_align).jumper).left_prelim_block;
-
-    let fwd_prelim_block: *mut *mut JumperPrelimEditBlock =
-        &raw mut (*(*gap_align).jumper).right_prelim_block;
+    let Some(jumper) = &mut (*gap_align).jumper else {
+        return -1;
+    };
+    let rev_prelim_block = &mut jumper.left_prelim_block;
+    let fwd_prelim_block = &mut jumper.right_prelim_block;
 
     /* reallocate gapped preliminary edit blocks if necessary;
     edit scripts should not be longer than 2 times the length of the shorter
     sequence, so memory reallocation will not be necessary */
-    if (*rev_prelim_block).is_null()
-        || (*fwd_prelim_block).is_null()
-        || (**rev_prelim_block).num_allocated < 2 * MIN(query_length, subject_length)
-    {
-        jumper_prelim_edit_block_free(*rev_prelim_block);
-        *rev_prelim_block = jumper_prelim_edit_block_new(2 * MIN(query_length, subject_length));
-
-        jumper_prelim_edit_block_free(*fwd_prelim_block);
-        *fwd_prelim_block = jumper_prelim_edit_block_new(2 * MIN(query_length, subject_length));
-    }
-    s_reset_jumper_prelim_edit_blocks(*rev_prelim_block, *fwd_prelim_block);
+    rev_prelim_block.edit_ops.clear();
+    rev_prelim_block.edit_ops.reserve(2 * MIN(query_length, subject_length) as usize);
+    fwd_prelim_block.edit_ops.clear();
+    fwd_prelim_block.edit_ops.reserve(2 * MIN(query_length, subject_length) as usize);
 
     /* this is currently needed for right extension */
     offset_adjustment = COMPRESSION_RATIO - subject_start % COMPRESSION_RATIO;
@@ -2815,10 +2590,10 @@ pub unsafe extern "C-unwind" fn jumper_gapped_alignment_compressed_with_tracebac
             (*gap_align).max_mismatches,
             (*gap_align).mismatch_window,
             (*gap_align).gap_x_dropoff,
-            (*(*gap_align).jumper).table,
+            jumper.table.as_mut_ptr(),
             &raw mut q_ext_len,
             &raw mut s_ext_len,
-            *rev_prelim_block,
+            rev_prelim_block,
             num_identical,
         );
 
@@ -2845,10 +2620,10 @@ pub unsafe extern "C-unwind" fn jumper_gapped_alignment_compressed_with_tracebac
             (*gap_align).max_mismatches,
             (*gap_align).mismatch_window,
             (*gap_align).gap_x_dropoff,
-            (*(*gap_align).jumper).table,
+            jumper.table.as_mut_ptr(),
             &raw mut q_ext_len,
             &raw mut s_ext_len,
-            *fwd_prelim_block,
+            fwd_prelim_block,
             num_identical,
             left_ext_done,
             right_ungapped_ext_len,
@@ -2864,8 +2639,7 @@ pub unsafe extern "C-unwind" fn jumper_gapped_alignment_compressed_with_tracebac
     (*gap_align).score = score_left + score_right;
 
     if offset_adjustment != 0 && left_ext_done == 0 {
-        debug_assert!((**rev_prelim_block).num_ops < (**rev_prelim_block).num_allocated);
-        JUMPER_EDIT_BLOCK_ADD(*rev_prelim_block, offset_adjustment as JumperOpType);
+        JUMPER_EDIT_BLOCK_ADD(rev_prelim_block, offset_adjustment as JumperOpType);
 
         *num_identical += offset_adjustment;
         (*gap_align).score += offset_adjustment * (*score_params).reward as i32;
@@ -3000,12 +2774,14 @@ pub unsafe extern "C-unwind" fn jumper_find_edits(
     let mut q_pos: i32 = (*gap_align).query_start;
     let mut s_pos: i32 = (*gap_align).subject_start;
 
-    let left_ext: *mut JumperPrelimEditBlock = (*(*gap_align).jumper).left_prelim_block;
-    let right_ext: *mut JumperPrelimEditBlock = (*(*gap_align).jumper).right_prelim_block;
+    let Some(jumper) = &(*gap_align).jumper else {
+        return null_mut();
+    };
+    let left_ops = &jumper.left_prelim_block.edit_ops;
+    let right_ops = &jumper.right_prelim_block.edit_ops;
 
     let mut retval: *mut JumperEditsBlock = null_mut();
-    let len: i32 = (*left_ext).num_ops + (*right_ext).num_ops;
-    let mut i: i32;
+    let len: i32 = (left_ops.len() + right_ops.len()) as i32;
     let mut k: i32;
 
     retval = jumper_edits_block_new(len);
@@ -3013,13 +2789,11 @@ pub unsafe extern "C-unwind" fn jumper_find_edits(
         return null_mut();
     }
     k = 0;
-    i = (*left_ext).num_ops - 1;
-    while i >= 0 {
+    for &edit_op in left_ops.iter().rev().chain(right_ops) {
         debug_assert!(k < len);
 
         let edit: *mut JumperEdit = (*retval).edits.offset(k as isize);
-        let edit_op: *mut JumperOpType = (*left_ext).edit_ops.offset(i as isize);
-        match *edit_op as i32 {
+        match edit_op as i32 {
             JUMPER_MISMATCH => {
                 (*edit).query_pos = q_pos;
                 (*edit).query_base = *query.offset(q_pos as isize);
@@ -3043,48 +2817,10 @@ pub unsafe extern "C-unwind" fn jumper_find_edits(
                 k += 1;
             }
             _ => {
-                q_pos += *edit_op as i32;
-                s_pos += *edit_op as i32;
+                q_pos += edit_op as i32;
+                s_pos += edit_op as i32;
             }
         }
-        i -= 1;
-    }
-
-    i = 0;
-    while i < (*right_ext).num_ops {
-        debug_assert!(k < len);
-
-        let edit: *mut JumperEdit = (*retval).edits.offset(k as isize);
-        let edit_op: *mut JumperOpType = (*right_ext).edit_ops.offset(i as isize);
-        match *edit_op as i32 {
-            JUMPER_MISMATCH => {
-                (*edit).query_pos = q_pos;
-                (*edit).query_base = *query.offset(q_pos as isize);
-                (*edit).subject_base = UNPACK_BASE(subject, s_pos) as u8;
-                q_pos += 1;
-                s_pos += 1;
-                k += 1;
-            }
-            JUMPER_DELETION => {
-                (*edit).query_pos = q_pos;
-                (*edit).query_base = k_gap;
-                (*edit).subject_base = UNPACK_BASE(subject, s_pos) as u8;
-                s_pos += 1;
-                k += 1;
-            }
-            JUMPER_INSERTION => {
-                (*edit).query_pos = q_pos;
-                (*edit).query_base = *query.offset(q_pos as isize);
-                (*edit).subject_base = k_gap;
-                q_pos += 1;
-                k += 1;
-            }
-            _ => {
-                q_pos += *edit_op as i32;
-                s_pos += *edit_op as i32;
-            }
-        }
-        i += 1;
     }
 
     (*retval).num_edits = k;
@@ -3461,14 +3197,14 @@ pub unsafe extern "C-unwind" fn s_create_hsp(
             query_len,
             (*subject).length,
             (*score_params).penalty as i32,
-            &raw mut num_identical,
+            &mut num_identical,
         );
     }
 
-    (*gap_align).edit_script = jumper_prelim_edit_block_to_gap_edit_script(
-        (*(*gap_align).jumper).left_prelim_block,
-        (*(*gap_align).jumper).right_prelim_block,
-    );
+    (*gap_align).edit_script = match &(*gap_align).jumper {
+        Some(jumper) => jumper_prelim_edit_block_to_gap_edit_script(&jumper.left_prelim_block, &jumper.right_prelim_block),
+        None => null_mut(),
+    };
 
     status = blast_hsp_init(
         (*gap_align).query_start,
@@ -3696,14 +3432,14 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                     query_len,
                     (*subject).length,
                     (*score_params).penalty as i32,
-                    &raw mut num_identical,
+                    &mut num_identical,
                 );
             }
 
-            (*gap_align).edit_script = jumper_prelim_edit_block_to_gap_edit_script(
-                (*(*gap_align).jumper).left_prelim_block,
-                (*(*gap_align).jumper).right_prelim_block,
-            );
+            (*gap_align).edit_script = match &(*gap_align).jumper {
+                Some(jumper) => jumper_prelim_edit_block_to_gap_edit_script(&jumper.left_prelim_block, &jumper.right_prelim_block),
+                None => null_mut(),
+            };
 
             status = blast_hsp_init(
                 (*gap_align).query_start,
@@ -4881,9 +4617,8 @@ pub unsafe fn UNPACK_BASE(seq: *const u8, pos: i32) -> i32 {
 
 /// Add an operation to a preliminary edit block
 #[inline(always)]
-pub unsafe fn JUMPER_EDIT_BLOCK_ADD(block: *mut JumperPrelimEditBlock, op: JumperOpType) {
-    *(*block).edit_ops.offset((*block).num_ops as isize) = op;
-    (*block).num_ops += 1;
+pub fn JUMPER_EDIT_BLOCK_ADD(block: &mut JumperPrelimEditBlock, op: JumperOpType) {
+    block.edit_ops.push(op);
 }
 
 /// Convert Jumper's preliminary edit script operation to an EGapAlignOpType

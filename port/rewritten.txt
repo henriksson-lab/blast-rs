@@ -137,3 +137,20 @@ s_BlastHSPStreamResultsBatchArrayReset | gone | part of BlastHSPStreamResultsBat
 BlastHSPStreamResultsBatchNew | gone | nothing calls it
 s_BlastHSPStreamResultsBatchArrayAppend | gone | the push of a Vec
 BlastHSPStreamToHSPStreamResultsBatch | -batches | it returns the batches
+GapStateFree | gone | a Vec of GapStateArrayStruct, which own their memory
+s_GapPrelimEditBlockRealloc | gone | the growth of a Vec
+s_GapPrelimEditBlockAddNew | gone | the push in GapPrelimEditBlockAdd
+GapPrelimEditBlockNew | gone | GapPrelimEditBlock::default(), which owns its memory
+GapPrelimEditBlockFree | gone | GapPrelimEditBlock owns its memory
+Blast_SemiGappedAlign | -score_only | only the score is wanted when there is no edit block
+s_OutOfFrameGappedAlign | -score_only | only the score is wanted when there is no edit block
+s_OutOfFrameSemiGappedAlignWrap | -score_only | only the score is wanted when there is no edit block
+s_BlastGreedyAlignsFree | gone | SGreedyAlignMem owns its memory
+MBSpaceFree | gone | SMBSpace owns its memory
+ChainingStructNew | gone | a ChainingStruct with room for 100 nodes
+ChainingStructFree | gone | ChainingStruct owns its memory
+JumperPrelimEditBlockNew | gone | a JumperPrelimEditBlock with room for the operations
+JumperPrelimEditBlockFree | gone | JumperPrelimEditBlock owns its memory
+JumperGapAlignFree | gone | JumperGapAlign owns its memory
+s_ResetJumperPrelimEditBlocks | gone | the clear of two Vecs
+s_GetSeqPositions | -edit_index | the slice ends there

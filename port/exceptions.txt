@@ -85,3 +85,21 @@ BlastHSPStreamResultsBatchArrayFree | calls | with s_BlastHSPStreamResultsBatchA
 BlastHSPStreamToHSPStreamResultsBatch | calls | the batches free themselves; appending one can't fail
 debruijn | calls | the array is a Vec
 s_BlastHSPStreamResultsBatchArrayNew | calls | making a Vec can't fail
+ALIGN_EX | calls | the memory is a Vec's
+BLAST_GapAlignStructFree | calls | the memory is a Vec's
+Blast_SemiGappedAlign | calls | the memory is a Vec's
+s_BlastAlignPackedNucl | calls | the memory is a Vec's
+s_GapGetState | calls | the memory is a Vec's
+s_NuclSmithWaterman | calls | the memory is a Vec's
+s_OutOfFrameAlignWithTraceback | calls | the memory is a Vec's
+s_OutOfFrameGappedAlign | calls | the memory is a Vec's
+s_RestrictedGappedAlign | calls | the memory is a Vec's
+s_SmithWatermanScoreOnly | calls | the memory is a Vec's
+s_BlastGapAlignStruct_Copy | calls | GapEditScriptDup copies the edit script
+s_BlastGapAlignStruct_Free | calls | GapEditScriptDelete frees the edit script
+BLAST_AffineGreedyAlign | calls | the memory pool always has its first array, from s_BlastGreedyAlignMemAlloc
+BLAST_GreedyAlign | calls | the memory pool always has its first array, from s_BlastGreedyAlignMemAlloc
+BLAST_GapAlignStructNew | numbers | with ChainingStructNew
+MBSpaceNew | calls | the memory is a Vec's
+s_BlastGreedyAlignMemAlloc | calls | the memory is a Vec's
+s_CreateTable | numbers | the table's length is in its type

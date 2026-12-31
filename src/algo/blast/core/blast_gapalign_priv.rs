@@ -10,7 +10,6 @@ use crate::algo::blast::core::blast_extend::BlastInitHSP;
 pub const HSP_MAX_WINDOW: i32 = 11;
 
 /// A node in a path through blast unagpped alignments
-#[repr(C)]
 #[derive(Clone, Copy)]
 pub struct BlastInitHSPNode {
     /// Ungapped alignment
@@ -18,15 +17,13 @@ pub struct BlastInitHSPNode {
     /// Best score for paths that start at this node
     pub best_score: i32,
     /// Next node in the path
-    pub next: *mut BlastInitHSPNode,
+    pub next: Option<usize>,
 }
 
 /// Workspace used for chaining
-#[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct ChainingStruct {
-    pub nodes: *mut BlastInitHSPNode,
-    pub num_allocated: u32,
+    pub nodes: Vec<BlastInitHSPNode>,
 }
 
 /// Are the diagonals of two HSPs closer than c?

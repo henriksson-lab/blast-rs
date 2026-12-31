@@ -1,8 +1,6 @@
 //! Port of `include/algo/blast/core/greedy_align.h` and `src/algo/blast/core/greedy_align.c` (NCBI BLAST+ 2.17.0).
 
 use core::ptr::null_mut;
-use libc::malloc;
-use crate::algo::blast::core::blast_def::sfree;
 use crate::algo::blast::core::blast_util::{FENCE_SENTRY, NCBI2NA_UNPACK_BASE};
 use crate::algo::blast::core::gapinfo::{EGapAlignOpType, GapPrelimEditBlock, eGapAlignDel, eGapAlignIns, eGapAlignSub, gap_prelim_edit_block_add};
 use crate::algo::blast::core::ncbi_math::blast_gdb3;
@@ -23,7 +21,7 @@ pub const GREEDY_MAX_COST: i32 = 1000;
 /// largest offset into the second sequence that leads to a
 /// high-scoring alignment for a given start point
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct SGreedyOffset {
     /// Best offset for a path ending in an insertion
     pub insert_off: i32,
@@ -34,39 +32,37 @@ pub struct SGreedyOffset {
 }
 
 /// Space structure for greedy alignment algorithm
-#[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct SMBSpace {
     /// array of bookkeeping structures
-    pub space_array: *mut SGreedyOffset,
-    /// number of structures allocated
-    pub space_allocated: i32,
+    pub space_array: Vec<SGreedyOffset>,
     /// number of structures actually in use
     pub space_used: i32,
-    /// pointer to next structure in list
-    pub next: *mut SMBSpace,
 }
 
 /// All auxiliary memory needed for the greedy extension algorithm.
-#[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct SGreedyAlignMem {
     /// max distance to search
     pub max_dist: i32,
     /// Xdrop value
     pub xdrop: i32,
-    /// 2-D array of distances
-    pub last_seq2_off: *mut *mut i32,
+    /// 2-D array of distances: rows in last_seq2_off_rows or space
+    pub last_seq2_off: Vec<*mut i32>,
+    /// the memory of the first rows of last_seq2_off
+    pub last_seq2_off_rows: Vec<i32>,
     /// array of maximum scores
-    pub max_score: *mut i32,
+    pub max_score: Vec<i32>,
     /// Like last_seq2_off but for
     /// affine searches
-    pub last_seq2_off_affine: *mut *mut SGreedyOffset,
+    pub last_seq2_off_affine: Vec<*mut SGreedyOffset>,
+    /// the memory of the first rows of last_seq2_off_affine
+    pub last_seq2_off_affine_rows: Vec<SGreedyOffset>,
     /// bounds on ranges of diagonals
-    pub diag_bounds: *mut i32,
+    pub diag_bounds: Vec<i32>,
     /// local memory pool for
     /// SGreedyOffset structs
-    pub space: *mut SMBSpace,
+    pub space: Vec<SMBSpace>,
 }
 
 /// Structure for locating high-scoring seeds for greedy alignment
@@ -84,48 +80,19 @@ pub struct SGreedySeed {
 // ===== src/algo/blast/core/greedy_align.c =====
 
 /// see greedy_align.h for description
-pub unsafe extern "C-unwind" fn mb_space_new(mut num_space_arrays: i32) -> *mut SMBSpace {
-    let mut new_space: *mut SMBSpace;
+pub fn mb_space_new(mut num_space_arrays: i32) -> SMBSpace {
     let k_min_space: i32 = 1000000;
 
     num_space_arrays = MAX(k_min_space, num_space_arrays);
 
-    new_space = malloc(size_of::<SMBSpace>()).cast();
-    if new_space.is_null() {
-        return null_mut();
-    }
-
-    (*new_space).space_array = malloc(num_space_arrays as usize * size_of::<SGreedyOffset>()).cast();
-    if (*new_space).space_array.is_null() {
-        sfree!(new_space);
-        return null_mut();
-    }
-    (*new_space).space_used = 0;
-    (*new_space).space_allocated = num_space_arrays;
-    (*new_space).next = null_mut();
-
-    new_space
+    SMBSpace { space_array: vec![SGreedyOffset::default(); num_space_arrays as usize], space_used: 0 }
 }
 
 /// Mark the input collection of space structures as unused
 /// @param space The space to mark
-pub unsafe extern "C-unwind" fn s_refresh_mb_space(mut space: *mut SMBSpace) {
-    while !space.is_null() {
-        (*space).space_used = 0;
-        space = (*space).next;
-    }
-}
-
-/// Free the space structure
-/// @param sp Linked list of structures to free
-pub unsafe extern "C-unwind" fn mb_space_free(mut space: *mut SMBSpace) {
-    let mut next_space: *mut SMBSpace;
-
-    while !space.is_null() {
-        next_space = (*space).next;
-        sfree!((*space).space_array);
-        sfree!(space);
-        space = next_space;
+pub fn s_refresh_mb_space(space: &mut [SMBSpace]) {
+    for array in space {
+        array.space_used = 0;
     }
 }
 
@@ -135,28 +102,25 @@ pub unsafe extern "C-unwind" fn mb_space_free(mut space: *mut SMBSpace) {
 /// @param pool The memory pool [in]
 /// @param num_alloc The number of structures to allocate [in]
 /// @return Pointer to the allocated memory, or NULL in case of error
-pub unsafe extern "C-unwind" fn s_get_mb_space(mut pool: *mut SMBSpace, num_alloc: i32) -> *mut SGreedyOffset {
-    let out_ptr: *mut SGreedyOffset;
+pub fn s_get_mb_space(pool: &mut Vec<SMBSpace>, num_alloc: i32) -> *mut SGreedyOffset {
+    let mut i = 0;
     if num_alloc < 0 {
         return null_mut();
     }
 
     /* @todo FIXME: Calling code must never ask for more
     than kMinSpace structures (defined in MBSpaceNew()) */
-    while (*pool).space_used + num_alloc > (*pool).space_allocated {
-        if (*pool).next.is_null() {
-            (*pool).next = mb_space_new(num_alloc);
-            if (*pool).next.is_null() {
-                return null_mut();
-            }
+    while pool[i].space_used + num_alloc > pool[i].space_array.len() as i32 {
+        i += 1;
+        if i == pool.len() {
+            pool.push(mb_space_new(num_alloc));
         }
-        pool = (*pool).next;
     }
 
-    out_ptr = (*pool).space_array.offset((*pool).space_used as isize);
-    (*pool).space_used += num_alloc;
+    let start = pool[i].space_used as usize;
+    pool[i].space_used += num_alloc;
 
-    out_ptr
+    pool[i].space_array[start..].as_mut_ptr()
 }
 
 /// Signal that a diagonal is invalid
@@ -523,7 +487,7 @@ pub unsafe extern "C-unwind" fn s_find_first_mismatch(
 /// @param seed Structure to remember longest run of exact matches [out]
 /// @return The minimum distance between the two sequences, i.e.
 ///          the number of mismatches plus gaps in the resulting alignment
-pub unsafe extern "C-unwind" fn blast_greedy_align(
+pub unsafe fn blast_greedy_align(
     seq1: *const u8,
     len1: i32,
     seq2: *const u8,
@@ -534,8 +498,8 @@ pub unsafe extern "C-unwind" fn blast_greedy_align(
     mismatch_cost: i32,
     seq1_align_len: *mut i32,
     seq2_align_len: *mut i32,
-    aux_data: *mut SGreedyAlignMem,
-    edit_block: *mut GapPrelimEditBlock,
+    aux_data: &mut SGreedyAlignMem,
+    mut edit_block: Option<&mut GapPrelimEditBlock>,
     rem: u8,
     fence_hit: *mut Boolean,
     seed: *mut SGreedySeed,
@@ -557,7 +521,7 @@ pub unsafe extern "C-unwind" fn blast_greedy_align(
     let mut longest_match_run: i32;
     let mut end1_reached: Boolean;
     let mut end2_reached: Boolean;
-    let mut mem_pool: *mut SMBSpace;
+    let mem_pool: &mut Vec<SMBSpace>;
     let mut converged: Boolean = FALSE;
     'done: {
         /* ordinary dynamic programming alignment, for each offset
@@ -582,7 +546,7 @@ pub unsafe extern "C-unwind" fn blast_greedy_align(
         O(max_dist**2 + (len1+len2)); for sequences which are
         very similar, the average running time will be sig-
         nificantly better than this */
-        max_dist = (*aux_data).max_dist;
+        max_dist = aux_data.max_dist;
 
         /* the main loop assumes that the index of all diagonals is
         biased to lie in the middle of allocated bookkeeping
@@ -591,7 +555,7 @@ pub unsafe extern "C-unwind" fn blast_greedy_align(
 
         /* last_seq2_off[d][k] is the largest offset into seq2 that
         lies on diagonal k and has distance d */
-        last_seq2_off = (*aux_data).last_seq2_off;
+        last_seq2_off = aux_data.last_seq2_off.as_mut_ptr();
 
         /* Instead of tracking the best alignment score and using
         xdrop_theshold directly, track the best score for each
@@ -618,30 +582,25 @@ pub unsafe extern "C-unwind" fn blast_greedy_align(
 
         if index == len1 || index == len2 {
             /* Return the number of differences, which is zero here */
-            if !edit_block.is_null() {
+            if let Some(edit_block) = edit_block {
                 gap_prelim_edit_block_add(edit_block, eGapAlignSub, index);
             }
             return 0;
         }
 
         /* set up the memory pool */
-        mem_pool = (*aux_data).space;
-        if edit_block.is_null() {
-            mem_pool = null_mut();
-        } else if mem_pool.is_null() {
-            mem_pool = mb_space_new(0);
-            (*aux_data).space = mem_pool;
-        } else {
+        mem_pool = &mut aux_data.space;
+        if edit_block.is_some() {
             s_refresh_mb_space(mem_pool);
         }
 
         /* set up the array of per-distance maximum scores. There
         are max_diags + xdrop_offset distances to track, the first
         xdrop_offset of which are 0 */
-        max_score = (*aux_data).max_score.offset(xdrop_offset as isize);
+        max_score = aux_data.max_score.as_mut_ptr().offset(xdrop_offset as isize);
         index = 0;
         while index < xdrop_offset {
-            *(*aux_data).max_score.offset(index as isize) = 0;
+            aux_data.max_score[index as usize] = 0;
             index += 1;
         }
 
@@ -795,7 +754,7 @@ pub unsafe extern "C-unwind" fn blast_greedy_align(
 
             /* if no traceback is specified, the next row of
             last_seq2_off can reuse previously allocated memory */
-            if edit_block.is_null() {
+            if edit_block.is_none() {
                 /* @todo FIXME The following assumes two arrays of
                 at least max_dist+4 Int4's have already been allocated */
                 *last_seq2_off.offset((d + 1) as isize) = *last_seq2_off.offset((d - 1) as isize);
@@ -819,9 +778,9 @@ pub unsafe extern "C-unwind" fn blast_greedy_align(
             return -1;
         }
 
-        if edit_block.is_null() {
+        let Some(edit_block) = &mut edit_block else {
             return best_dist;
-        }
+        };
 
         /* perform traceback */
         d = best_dist;
@@ -868,11 +827,13 @@ pub unsafe extern "C-unwind" fn blast_greedy_align(
     }
     /* handle the final group of substitutions back to distance zero,
     i.e. back to offset zero of seq1 and seq2 */
-    gap_prelim_edit_block_add(
-        edit_block,
-        eGapAlignSub,
-        *(*last_seq2_off.add(0)).offset(diag_origin as isize),
-    );
+    if let Some(edit_block) = edit_block {
+        gap_prelim_edit_block_add(
+            edit_block,
+            eGapAlignSub,
+            *(*last_seq2_off.add(0)).offset(diag_origin as isize),
+        );
+    }
 
     best_dist
 }
@@ -898,7 +859,7 @@ pub unsafe extern "C-unwind" fn blast_greedy_align(
 /// @param fence_hit True is returned here if overrun is detected. [in]
 /// @param seed Structure to remember longest run of exact matches [out]
 /// @return The score of the alignment
-pub unsafe extern "C-unwind" fn blast_affine_greedy_align(
+pub unsafe fn blast_affine_greedy_align(
     seq1: *const u8,
     len1: i32,
     seq2: *const u8,
@@ -911,8 +872,8 @@ pub unsafe extern "C-unwind" fn blast_affine_greedy_align(
     mut in_gap_extend: i32,
     seq1_align_len: *mut i32,
     seq2_align_len: *mut i32,
-    aux_data: *mut SGreedyAlignMem,
-    edit_block: *mut GapPrelimEditBlock,
+    aux_data: &mut SGreedyAlignMem,
+    edit_block: Option<&mut GapPrelimEditBlock>,
     rem: u8,
     fence_hit: *mut Boolean,
     seed: *mut SGreedySeed,
@@ -933,7 +894,7 @@ pub unsafe extern "C-unwind" fn blast_affine_greedy_align(
     let xdrop_offset: i32;
     let mut end1_diag: i32;
     let mut end2_diag: i32;
-    let mut mem_pool: *mut SMBSpace;
+    let mem_pool: &mut Vec<SMBSpace>;
 
     let mut op_cost: i32;
     let mut gap_open: i32;
@@ -1009,7 +970,7 @@ pub unsafe extern "C-unwind" fn blast_affine_greedy_align(
 
     /* set the number of distinct distances the algorithm will
     examine in the search for an optimal alignment */
-    max_dist = (*aux_data).max_dist;
+    max_dist = aux_data.max_dist;
     scaled_max_dist = max_dist * gap_extend;
 
     /* the main loop assumes that the index of all diagonals is
@@ -1021,7 +982,7 @@ pub unsafe extern "C-unwind" fn blast_affine_greedy_align(
     case, the largest offset for paths ending in an insertion,
     deletion, and match must all be separately saved for
     each d and k */
-    last_seq2_off = (*aux_data).last_seq2_off_affine;
+    last_seq2_off = aux_data.last_seq2_off_affine.as_mut_ptr();
 
     /* Instead of tracking the best alignment score and using
     xdrop_theshold directly, track the best score for each
@@ -1052,30 +1013,25 @@ pub unsafe extern "C-unwind" fn blast_affine_greedy_align(
 
     if index == len1 || index == len2 {
         /* return the score of the run of matches */
-        if !edit_block.is_null() {
+        if let Some(edit_block) = edit_block {
             gap_prelim_edit_block_add(edit_block, eGapAlignSub, index);
         }
         return index * match_score;
     }
 
     /* set up the memory pool */
-    mem_pool = (*aux_data).space;
-    if edit_block.is_null() {
-        mem_pool = null_mut();
-    } else if mem_pool.is_null() {
-        mem_pool = mb_space_new(0);
-        (*aux_data).space = mem_pool;
-    } else {
+    mem_pool = &mut aux_data.space;
+    if edit_block.is_some() {
         s_refresh_mb_space(mem_pool);
     }
 
     /* set up the array of per-distance maximum scores. There
     are scaled_max_dist + xdrop_offset distances to track,
     the first xdrop_offset of which are 0 */
-    max_score = (*aux_data).max_score.offset(xdrop_offset as isize);
+    max_score = aux_data.max_score.as_mut_ptr().offset(xdrop_offset as isize);
     index = 0;
     while index < xdrop_offset {
-        *(*aux_data).max_score.offset(index as isize) = 0;
+        aux_data.max_score[index as usize] = 0;
         index += 1;
     }
 
@@ -1086,8 +1042,8 @@ pub unsafe extern "C-unwind" fn blast_affine_greedy_align(
     to test, the present code must also track the upper and
     lower bounds on diagonals for max_penalty previous distances.
     These share the same preallocated array */
-    diag_lower = (*aux_data).diag_bounds;
-    diag_upper = (*aux_data).diag_bounds.offset(scaled_max_dist as isize).add(1).offset(max_penalty as isize);
+    diag_lower = aux_data.diag_bounds.as_mut_ptr();
+    diag_upper = diag_lower.offset(scaled_max_dist as isize).add(1).offset(max_penalty as isize);
 
     /* the first max_penalty elements correspond to negative
     distances; initialize with an empty range of diagonals */
@@ -1344,7 +1300,7 @@ pub unsafe extern "C-unwind" fn blast_affine_greedy_align(
         }
 
         if d > max_penalty {
-            if edit_block.is_null() {
+            if edit_block.is_none() {
                 /* if no traceback is required, the next row of
                 last_seq2_off can reuse previously allocated memory */
                 *last_seq2_off.offset(d as isize) = *last_seq2_off.offset((d - max_penalty - 1) as isize);
@@ -1363,7 +1319,7 @@ pub unsafe extern "C-unwind" fn blast_affine_greedy_align(
     }
 
     /* compute the traceback if necessary */
-    if !edit_block.is_null() {
+    if let Some(edit_block) = edit_block {
         let mut state: EGapAlignOpType;
 
         d = best_dist;
