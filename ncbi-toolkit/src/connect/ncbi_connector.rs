@@ -15,12 +15,12 @@ pub type FConnectorDescr = unsafe fn(connector: CONNECTOR) -> *mut c_char;
 pub type FConnectorOpen = unsafe fn(connector: CONNECTOR, timeout: *const STimeout) -> EIO_Status;
 /// Wait until either read or write is available
 pub type FConnectorWait = unsafe fn(connector: CONNECTOR, event: EIO_Event, timeout: *const STimeout) -> EIO_Status;
-/// The passed "n_written" is always non-NULL, and "*n_written" always 0
-pub type FConnectorWrite = unsafe fn(connector: CONNECTOR, buf: *const c_void, size: usize, n_written: *mut usize, timeout: *const STimeout) -> EIO_Status;
+/// The passed "*n_written" is always 0
+pub type FConnectorWrite = unsafe fn(connector: CONNECTOR, buf: &[u8], n_written: &mut usize, timeout: *const STimeout) -> EIO_Status;
 /// Flush yet unwritten output data, if any.
 pub type FConnectorFlush = unsafe fn(connector: CONNECTOR, timeout: *const STimeout) -> EIO_Status;
-/// The passed "n_read" is always non-NULL, and "*n_read" always 0
-pub type FConnectorRead = unsafe fn(connector: CONNECTOR, buf: *mut c_void, size: usize, n_read: *mut usize, timeout: *const STimeout) -> EIO_Status;
+/// The passed "*n_read" is always 0
+pub type FConnectorRead = unsafe fn(connector: CONNECTOR, buf: &mut [u8], n_read: &mut usize, timeout: *const STimeout) -> EIO_Status;
 /// Obtain last I/O completion code from the transport level (connector).
 pub type FConnectorStatus = unsafe fn(connector: CONNECTOR, direction: EIO_Event) -> EIO_Status;
 /// Close data link (if any) and cleanup related data structures.
@@ -28,7 +28,7 @@ pub type FConnectorClose = unsafe fn(connector: CONNECTOR, timeout: *const STime
 
 /// Standard set of connector methods to handle a connection (corresponding connectors are also here), part of a connection handle.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct SMetaConnector {
     pub get_type: Option<FConnectorGetType>,
     pub c_get_type: CONNECTOR,

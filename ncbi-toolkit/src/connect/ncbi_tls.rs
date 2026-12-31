@@ -118,7 +118,7 @@ mod provider {
     impl Read for CTransport {
         fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
             let mut x_read = 0;
-            self.status = unsafe { s_PullPush.get().unwrap().0((*self.ctx).sock, buf.as_mut_ptr().cast(), buf.len(), &mut x_read) };
+            self.status = unsafe { s_PullPush.get().unwrap().0((*self.ctx).sock, buf, &mut x_read) };
             if x_read > 0 || self.status == eIO_Success { Ok(x_read) } else { Err(x_status_to_error(self.status)) }
         }
     }
@@ -126,7 +126,7 @@ mod provider {
     impl Write for CTransport {
         fn write(&mut self, data: &[u8]) -> io::Result<usize> {
             let mut x_written = 0;
-            self.status = unsafe { s_PullPush.get().unwrap().1((*self.ctx).sock, data.as_ptr().cast(), data.len(), &mut x_written) };
+            self.status = unsafe { s_PullPush.get().unwrap().1((*self.ctx).sock, data, &mut x_written) };
             if x_written > 0 { Ok(x_written) } else { Err(x_status_to_error(self.status)) }
         }
         fn flush(&mut self) -> io::Result<()> {
@@ -192,7 +192,7 @@ mod provider {
         eIO_Success
     }
 
-    unsafe fn s_tls_create(ctx: *mut SNcbiSSLctx, error: *mut i32) -> *mut c_void {
+    unsafe fn s_tls_create(ctx: *mut SNcbiSSLctx, error: &mut i32) -> *mut c_void {
         *error = kError;
         let name = match &(*ctx).host {
             Some(host) => ServerName::try_from(String::from_utf8_lossy(host).into_owned()).ok(),
@@ -211,7 +211,7 @@ mod provider {
         }
     }
 
-    unsafe fn s_tls_open(session: *mut c_void, error: *mut i32) -> EIO_Status {
+    unsafe fn s_tls_open(session: *mut c_void, error: &mut i32) -> EIO_Status {
         let s = &mut *session.cast::<STlsSession>();
         while s.conn.is_handshaking() {
             let mut status = s.push();
@@ -230,11 +230,8 @@ mod provider {
         status
     }
 
-    unsafe fn s_tls_read(session: *mut c_void, buf: *mut c_void, n_todo: usize, n_done: *mut usize, error: *mut i32) -> EIO_Status {
+    unsafe fn s_tls_read(session: *mut c_void, buf: &mut [u8], n_done: &mut usize, error: &mut i32) -> EIO_Status {
         let s = &mut *session.cast::<STlsSession>();
-        /* the buffer may not have been written to before */
-        buf.cast::<u8>().write_bytes(0, n_todo);
-        let buf = core::slice::from_raw_parts_mut(buf.cast::<u8>(), n_todo);
         *n_done = 0;
         loop {
             match s.conn.reader().read(buf) {
@@ -264,13 +261,13 @@ mod provider {
         }
     }
 
-    unsafe fn s_tls_write(session: *mut c_void, data: *const c_void, n_todo: usize, n_done: *mut usize, error: *mut i32) -> EIO_Status {
+    unsafe fn s_tls_write(session: *mut c_void, data: &[u8], n_done: &mut usize, error: &mut i32) -> EIO_Status {
         let s = &mut *session.cast::<STlsSession>();
         *n_done = 0;
         /* first what couldn't be sent the last time: that was counted as written */
         let mut status = s.push();
         if status == eIO_Success {
-            match s.conn.writer().write(core::slice::from_raw_parts(data.cast(), n_todo)) {
+            match s.conn.writer().write(data) {
                 Ok(n) => {
                     *n_done = n;
                     status = s.push();
@@ -291,7 +288,7 @@ mod provider {
         status
     }
 
-    unsafe fn s_tls_close(session: *mut c_void, _how: i32, error: *mut i32) -> EIO_Status {
+    unsafe fn s_tls_close(session: *mut c_void, _how: i32, error: &mut i32) -> EIO_Status {
         let s = &mut *session.cast::<STlsSession>();
         s.conn.send_close_notify();
         if s.push() != eIO_Success {

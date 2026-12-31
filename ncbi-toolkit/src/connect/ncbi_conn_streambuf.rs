@@ -132,7 +132,7 @@ impl CConn_Streambuf {
         while !self.m_WriteBuf.is_empty() {
             // send buffer
             let mut n_written = 0;
-            self.m_Status = unsafe { conn_write(self.m_Conn, self.m_WriteBuf.as_ptr().cast(), self.m_WriteBuf.len(), &mut n_written, eIO_WritePlain) };
+            self.m_Status = unsafe { conn_write(self.m_Conn, &self.m_WriteBuf, &mut n_written, eIO_WritePlain) };
             // update buffer contents (get rid of the data just sent)
             self.m_WriteBuf.drain(..n_written);
             if n_written == 0 || self.m_Status != eIO_Success {
@@ -166,14 +166,14 @@ impl CConn_Streambuf {
             }
             let mut x_written = 0;
             if !self.m_WriteBuf.is_empty() {
-                self.m_Status = unsafe { conn_write(self.m_Conn, self.m_WriteBuf.as_ptr().cast(), self.m_WriteBuf.len(), &mut x_written, eIO_WritePlain) };
+                self.m_Status = unsafe { conn_write(self.m_Conn, &self.m_WriteBuf, &mut x_written, eIO_WritePlain) };
                 if x_written == 0 {
                     self.x_failed(6, "xsputn", "CONN_Write() failed", eIO_Write);
                     break;
                 }
                 self.m_WriteBuf.drain(..x_written);
             } else {
-                self.m_Status = unsafe { conn_write(self.m_Conn, buf.as_ptr().cast(), buf.len(), &mut x_written, eIO_WritePlain) };
+                self.m_Status = unsafe { conn_write(self.m_Conn, buf, &mut x_written, eIO_WritePlain) };
                 if x_written == 0 {
                     self.x_failed(7, "xsputn", "CONN_Write(direct) failed", eIO_Write);
                     break;
@@ -209,7 +209,7 @@ impl CConn_Streambuf {
         let mut n_read = 0;
         self.m_GPos = 0;
         self.m_ReadBuf.resize(kConn_DefaultBufSize, 0);
-        self.m_Status = unsafe { conn_read(self.m_Conn, self.m_ReadBuf.as_mut_ptr().cast(), kConn_DefaultBufSize, &mut n_read, eIO_ReadPlain) };
+        self.m_Status = unsafe { conn_read(self.m_Conn, &mut self.m_ReadBuf, &mut n_read, eIO_ReadPlain) };
         self.m_ReadBuf.truncate(n_read);
         if n_read == 0 && self.m_Status != eIO_Closed {
             self.x_failed(8, "underflow", "CONN_Read() failed", eIO_Read);

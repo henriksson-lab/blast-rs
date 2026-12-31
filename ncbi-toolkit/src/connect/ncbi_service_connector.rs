@@ -767,7 +767,7 @@ unsafe fn s_vt_open(connector: CONNECTOR, timeout: *const STimeout) -> EIO_Statu
             continue;
         }
         /* Setup the new connector on a temporary meta-connector... */
-        (*uuu).meta = core::mem::zeroed();
+        (*uuu).meta = SMetaConnector::default();
         let meta_status = metaconn_insert(&raw mut (*uuu).meta, c);
         if meta_status != eIO_Success {
             x_destroy_connector(c);
@@ -886,7 +886,7 @@ pub unsafe fn service_create_connector_ex(name: *const c_char, types: TSERV_Type
 
     /* initialize connector structures */
     let xxx = Box::into_raw(Box::new(SServiceConnector {
-        meta: core::mem::zeroed(),
+        meta: SMetaConnector::default(),
         type_: None,
         descr: None,
         net_info: x_net_info,

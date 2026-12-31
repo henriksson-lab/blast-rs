@@ -63,7 +63,7 @@ pub type TCONN_Callback = u32;
 pub type FCONN_Callback = unsafe fn(conn: CONN, type_: TCONN_Callback, data: *mut c_void) -> EIO_Status;
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct SCONN_Callback {
     /// function to call on the event
     pub func: Option<FCONN_Callback>,
@@ -75,6 +75,7 @@ pub struct SCONN_Callback {
 ///
 /// NOTE:  "meta" *must* come first!  (see ncbi_conn_streambuf.cpp)
 #[repr(C)]
+#[derive(Default)]
 pub struct SConnection {
     /// VTable of operations and list
     pub(super) meta: SMetaConnector,
@@ -261,7 +262,7 @@ unsafe fn x_reinit(conn: CONN, connector: CONNECTOR, close: bool) -> EIO_Status 
 
     if !(*conn).meta.list.is_null() {
         /* erase unread data */
-        buf_erase((*conn).buf);
+        buf_erase(&mut (*conn).buf);
 
         if x_conn.is_null() {
             status = x_callback(conn, eCONN_OnClose, 0);
@@ -378,25 +379,22 @@ pub unsafe fn conn_create_ex(connector: CONNECTOR, flags: TCONN_Flags, connectio
     let mut conn: CONN;
 
     if !connector.is_null() {
-        conn = libc::calloc(1, size_of::<SConnection>()).cast();
-
-        if !conn.is_null() {
-            (*conn).flags = flags & !fCONN_Flush;
-            (*conn).state = eCONN_Unusable;
-            (*conn).o_timeout = kDefaultTimeout;
-            (*conn).r_timeout = kDefaultTimeout;
-            (*conn).w_timeout = kDefaultTimeout;
-            (*conn).c_timeout = kDefaultTimeout;
-            (*conn).magic = CONNECTION_MAGIC;
-            (*conn).cb[CONN_N_CALLBACKS].func = Some(x_catchall_callback);
-            status = x_reinit(conn, connector, false);
-            if status != eIO_Success {
-                (*conn).magic = u32::MAX;
-                libc::free(conn.cast());
-                conn = null_mut();
-            }
-        } else {
-            status = eIO_Unknown;
+        conn = Box::into_raw(Box::new(SConnection {
+            flags: flags & !fCONN_Flush,
+            state: eCONN_Unusable,
+            o_timeout: kDefaultTimeout,
+            r_timeout: kDefaultTimeout,
+            w_timeout: kDefaultTimeout,
+            c_timeout: kDefaultTimeout,
+            magic: CONNECTION_MAGIC,
+            ..Default::default()
+        }));
+        (*conn).cb[CONN_N_CALLBACKS].func = Some(x_catchall_callback);
+        status = x_reinit(conn, connector, false);
+        if status != eIO_Success {
+            (*conn).magic = u32::MAX;
+            drop(Box::from_raw(conn));
+            conn = null_mut();
         }
     } else {
         conn = null_mut();
@@ -518,7 +516,7 @@ pub unsafe fn conn_wait(conn: CONN, event: EIO_Event, mut timeout: *const STimeo
     }
 
     /* check if there is a PEEK'ed data in the input */
-    if event == eIO_Read && buf_size((*conn).buf) != 0 {
+    if event == eIO_Read && buf_size(&(*conn).buf) != 0 {
         return eIO_Success;
     }
 
@@ -558,7 +556,7 @@ pub unsafe fn conn_wait(conn: CONN, event: EIO_Event, mut timeout: *const STimeo
     status
 }
 
-unsafe fn s_conn_write(conn: CONN, data: *const c_void, size: usize, n_written: *mut usize) -> EIO_Status {
+unsafe fn s_conn_write(conn: CONN, data: &[u8], n_written: &mut usize) -> EIO_Status {
     let mut timeout;
     let mut status;
 
@@ -576,7 +574,7 @@ unsafe fn s_conn_write(conn: CONN, data: *const c_void, size: usize, n_written: 
             return status;
         };
         timeout = if (*conn).w_timeout == kDefaultTimeout { (*conn).meta.default_timeout } else { (*conn).w_timeout };
-        status = writefunc((*conn).meta.c_write, data, size, n_written, timeout);
+        status = writefunc((*conn).meta.c_write, data, n_written, timeout);
         (*conn).w_status = status;
 
         if *n_written != 0 {
@@ -584,7 +582,7 @@ unsafe fn s_conn_write(conn: CONN, data: *const c_void, size: usize, n_written: 
             (*conn).flags &= !fCONN_Flush;
             break;
         }
-        if size == 0 || status != eIO_Timeout {
+        if data.is_empty() || status != eIO_Timeout {
             break;
         }
 
@@ -594,7 +592,7 @@ unsafe fn s_conn_write(conn: CONN, data: *const c_void, size: usize, n_written: 
         }
     }
 
-    if status != eIO_Success && *n_written == 0 && size != 0 {
+    if status != eIO_Success && *n_written == 0 && !data.is_empty() {
         let level = if status != eIO_Timeout || (*conn).w_timeout == kDefaultTimeout {
             eLOG_Error
         } else if timeout.is_null() || (*timeout).sec | (*timeout).usec != 0 {
@@ -607,17 +605,17 @@ unsafe fn s_conn_write(conn: CONN, data: *const c_void, size: usize, n_written: 
     status
 }
 
-unsafe fn s_conn_write_persist(conn: CONN, data: *const c_void, size: usize, n_written: *mut usize) -> EIO_Status {
+unsafe fn s_conn_write_persist(conn: CONN, data: &[u8], n_written: &mut usize) -> EIO_Status {
     let mut status;
 
     loop {
         let mut x_written = 0;
-        status = s_conn_write(conn, data.cast::<c_char>().add(*n_written).cast(), size - *n_written, &mut x_written);
+        status = s_conn_write(conn, &data[*n_written..], &mut x_written);
         *n_written += x_written;
-        if size == 0 {
+        if data.is_empty() {
             break;
         }
-        if *n_written == size {
+        if *n_written == data.len() {
             return if (*conn).flags & fCONN_Supplement != 0 { status } else { eIO_Success };
         }
         if status != eIO_Success {
@@ -629,16 +627,10 @@ unsafe fn s_conn_write_persist(conn: CONN, data: *const c_void, size: usize, n_w
 }
 
 /// Write up to "size" bytes from the buffer "data" to the connection. Return the number of actually written bytes in "*n_written".
-pub unsafe fn conn_write(conn: CONN, data: *const c_void, size: usize, n_written: *mut usize, how: EIO_WriteMethod) -> EIO_Status {
+pub unsafe fn conn_write(conn: CONN, data: &[u8], n_written: &mut usize, how: EIO_WriteMethod) -> EIO_Status {
     let mut status;
 
-    if n_written.is_null() {
-        return eIO_InvalidArg;
-    }
     *n_written = 0;
-    if size != 0 && data.is_null() {
-        return eIO_InvalidArg;
-    }
 
     if !conn_not_null(conn, 18, "Write") {
         return eIO_InvalidArg;
@@ -653,8 +645,8 @@ pub unsafe fn conn_write(conn: CONN, data: *const c_void, size: usize, n_written
     }
 
     match how {
-        eIO_WritePlain => status = s_conn_write(conn, data, size, n_written),
-        eIO_WritePersist => return s_conn_write_persist(conn, data, size, n_written),
+        eIO_WritePlain => status = s_conn_write(conn, data, n_written),
+        eIO_WritePersist => return s_conn_write_persist(conn, data, n_written),
         _ => return eIO_NotSupported,
     }
 
@@ -665,11 +657,7 @@ pub unsafe fn conn_write(conn: CONN, data: *const c_void, size: usize, n_written
 }
 
 /// Push back "size" bytes from the buffer "data" into the connection.
-pub unsafe fn conn_pushback(conn: CONN, data: *const c_void, size: usize) -> EIO_Status {
-    if size != 0 && data.is_null() {
-        return eIO_InvalidArg;
-    }
-
+pub unsafe fn conn_pushback(conn: CONN, data: &[u8]) -> EIO_Status {
     if !conn_not_null(conn, 19, "Pushback") {
         return eIO_InvalidArg;
     }
@@ -686,7 +674,8 @@ pub unsafe fn conn_pushback(conn: CONN, data: *const c_void, size: usize) -> EIO
         return eIO_Closed;
     }
 
-    if buf_pushback(&mut (*conn).buf, data, size) { eIO_Success } else { eIO_Unknown }
+    buf_pushback(&mut (*conn).buf, data);
+    eIO_Success
 }
 
 /// Explicitly flush connection from any pending data written by "CONN_Write()".
@@ -721,7 +710,8 @@ pub unsafe fn conn_flush(conn: CONN) -> EIO_Status {
 }
 
 /// Read or peek data from the input queue, see CONN_Read()
-unsafe fn s_conn_read(conn: CONN, mut buf: *mut c_void, size: usize, n_read: *mut usize, peek: bool) -> EIO_Status {
+unsafe fn s_conn_read(conn: CONN, buf: &mut [u8], n_read: &mut usize, peek: bool) -> EIO_Status {
+    let size = buf.len();
     let mut timeout;
     let mut status;
 
@@ -740,13 +730,12 @@ unsafe fn s_conn_read(conn: CONN, mut buf: *mut c_void, size: usize, n_read: *mu
 
         /* read data from the internal peek/pushback buffer, if any */
         if size != 0 {
-            x_read = if peek { buf_peek((*conn).buf, buf, size - *n_read) } else { buf_read((*conn).buf, buf, size - *n_read) };
+            x_read = if peek { buf_peek(&(*conn).buf, &mut buf[*n_read..]) } else { buf_read(&mut (*conn).buf, &mut buf[*n_read..]) };
             *n_read += x_read;
             if x_read != 0 && (*n_read == size || !peek) {
                 status = eIO_Success;
                 break;
             }
-            buf = buf.cast::<c_char>().add(x_read).cast();
         }
 
         status = x_callback(conn, eCONN_OnRead, 0);
@@ -766,17 +755,15 @@ unsafe fn s_conn_read(conn: CONN, mut buf: *mut c_void, size: usize, n_read: *mu
         };
         timeout = if (*conn).r_timeout == kDefaultTimeout { (*conn).meta.default_timeout } else { (*conn).r_timeout };
         x_read = 0;
-        status = readfunc((*conn).meta.c_read, buf, size - *n_read, &mut x_read, timeout);
+        status = readfunc((*conn).meta.c_read, &mut buf[*n_read..], &mut x_read, timeout);
         (*conn).r_status = status;
 
         if x_read != 0 {
             *n_read += x_read;
             (*conn).r_pos += x_read as u64;
             /* save data in the internal peek buffer */
-            if (*conn).state == eCONN_Open && peek && !buf_write(&mut (*conn).buf, buf, x_read) {
-                status = eIO_Unknown;
-                conn_log(conn, 32, "Read", eLOG_Critical, "Cannot save peek data", eIO_Success, timeout);
-                (*conn).state = eCONN_Corrupt;
+            if (*conn).state == eCONN_Open && peek {
+                buf_write(&mut (*conn).buf, &buf[*n_read - x_read..*n_read]);
             }
             break;
         }
@@ -804,17 +791,17 @@ unsafe fn s_conn_read(conn: CONN, mut buf: *mut c_void, size: usize, n_read: *mu
 }
 
 /// Persistently read data from the input queue, see CONN_Read()
-unsafe fn s_conn_read_persist(conn: CONN, buf: *mut c_void, size: usize, n_read: *mut usize) -> EIO_Status {
+unsafe fn s_conn_read_persist(conn: CONN, buf: &mut [u8], n_read: &mut usize) -> EIO_Status {
     let mut status;
 
     loop {
         let mut x_read = 0;
-        status = s_conn_read(conn, buf.cast::<c_char>().add(*n_read).cast(), size - *n_read, &mut x_read, false);
+        status = s_conn_read(conn, &mut buf[*n_read..], &mut x_read, false);
         *n_read += x_read;
-        if size == 0 {
+        if buf.is_empty() {
             break;
         }
-        if *n_read == size {
+        if *n_read == buf.len() {
             return if (*conn).flags & fCONN_Supplement != 0 { status } else { eIO_Success };
         }
         if status != eIO_Success {
@@ -826,16 +813,10 @@ unsafe fn s_conn_read_persist(conn: CONN, buf: *mut c_void, size: usize, n_read:
 }
 
 /// Read up to "size" bytes from a connection to the buffer to pointed by "buf". Return the number of actually read bytes in "*n_read".
-pub unsafe fn conn_read(conn: CONN, buf: *mut c_void, size: usize, n_read: *mut usize, how: EIO_ReadMethod) -> EIO_Status {
+pub unsafe fn conn_read(conn: CONN, buf: &mut [u8], n_read: &mut usize, how: EIO_ReadMethod) -> EIO_Status {
     let mut status;
 
-    if n_read.is_null() {
-        return eIO_InvalidArg;
-    }
     *n_read = 0;
-    if size != 0 && buf.is_null() {
-        return eIO_InvalidArg;
-    }
 
     if !conn_not_null(conn, 24, "Read") {
         return eIO_InvalidArg;
@@ -851,9 +832,9 @@ pub unsafe fn conn_read(conn: CONN, buf: *mut c_void, size: usize, n_read: *mut 
 
     /* now do read */
     match how {
-        eIO_ReadPeek => status = s_conn_read(conn, buf, size, n_read, true),
-        eIO_ReadPlain => status = s_conn_read(conn, buf, size, n_read, false),
-        eIO_ReadPersist => return s_conn_read_persist(conn, buf, size, n_read),
+        eIO_ReadPeek => status = s_conn_read(conn, buf, n_read, true),
+        eIO_ReadPlain => status = s_conn_read(conn, buf, n_read, false),
+        eIO_ReadPersist => return s_conn_read_persist(conn, buf, n_read),
         _ => return eIO_NotSupported,
     }
 
@@ -920,10 +901,8 @@ pub unsafe fn conn_close(conn: CONN) -> EIO_Status {
     }
 
     let status = x_reinit(conn, null_mut(), true);
-    buf_destroy((*conn).buf);
     (*conn).magic = 0;
-    (*conn).buf = null_mut();
-    libc::free(conn.cast());
+    drop(Box::from_raw(conn));
     if status == eIO_Closed { eIO_Success } else { status }
 }
 

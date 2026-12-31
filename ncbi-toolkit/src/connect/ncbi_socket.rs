@@ -17,7 +17,7 @@ use super::ncbi_types::*;
 use super::ncbi_util::{ncbi_message_plus_error, strerror};
 use crate::corelib::string;
 use crate::{CORE_LOG_X, STR};
-use core::ffi::{CStr, c_char, c_int, c_long, c_void};
+use core::ffi::{CStr, c_char, c_int, c_long};
 use core::ptr::{null, null_mut};
 use libc::timeval;
 use std::ffi::CString;
@@ -656,7 +656,7 @@ unsafe fn s_is_connected_(sock: SOCK, tv: Option<timeval>, what: &mut &'static s
 /// bytes read). Otherwise (nothing read), return an error code to indicate the problem.
 /// NOTE:  This call is for stream sockets only.  Also, it can return the above mentioned EOF indicator only once, with all successive calls
 /// to return an error (usually, eIO_Closed).
-unsafe fn s_recv(sock: SOCK, buf: *mut c_void, size: usize, n_read: *mut usize) -> EIO_Status {
+unsafe fn s_recv(sock: SOCK, buf: &mut [u8], n_read: &mut usize) -> EIO_Status {
     let s = &mut *sock;
 
     if s.eof {
@@ -669,7 +669,7 @@ unsafe fn s_recv(sock: SOCK, buf: *mut c_void, size: usize, n_read: *mut usize) 
     /* read from the socket */
     loop {
         /* optionally auto-resume if interrupted */
-        let x_read = libc::recv(s.sock, buf, size, 0);
+        let x_read = libc::recv(s.sock, buf.as_mut_ptr().cast(), buf.len(), 0);
         let error = if x_read < 0 { errno() } else { 0 };
 
         /* success/EOF? */
@@ -738,7 +738,8 @@ unsafe fn s_recv(sock: SOCK, buf: *mut c_void, size: usize, n_read: *mut usize) 
 /// (zero bytes read). MSG_PEEK is not implemented on Mac, and it is poorly implemented on Win32, so we had to implement this feature by
 /// ourselves.
 /// NB:  peek = {-1=upread(!buf && !size), 0=read, 1=peek}
-unsafe fn s_read(sock: SOCK, buf: *mut c_void, size: usize, n_read: *mut usize, peek: i32) -> EIO_Status {
+unsafe fn s_read(sock: SOCK, buf: &mut [u8], n_read: &mut usize, peek: i32) -> EIO_Status {
+    let size = buf.len();
     let s = &mut *sock;
     let mut rtv = None;
     let mut status;
@@ -758,7 +759,7 @@ unsafe fn s_read(sock: SOCK, buf: *mut c_void, size: usize, n_read: *mut usize, 
             }
             return status;
         }
-        *n_read = if peek != 0 { buf_peek(s.r_buf, buf, size) } else { buf_read(s.r_buf, buf, size) };
+        *n_read = if peek != 0 { buf_peek(&s.r_buf, buf) } else { buf_read(&mut s.r_buf, buf) };
         if *n_read != 0 && (*n_read == size || peek == 0) {
             return eIO_Success;
         }
@@ -788,41 +789,35 @@ unsafe fn s_read(sock: SOCK, buf: *mut c_void, size: usize, n_read: *mut usize, 
     }
     let mut done = false;
     loop {
-        let x_buf;
-        let mut p_buf: *mut c_char = null_mut();
-        let mut x_todo = size.wrapping_sub(*n_read);
+        /* if the caller's memory is too small */
+        let mut p_buf: Vec<u8> = Vec::new();
+        let mut x_todo = size - *n_read;
         let mut x_read = 0;
 
-        if !buf.is_null() && x_todo >= SOCK_BUF_CHUNK_SIZE {
-            x_buf = buf.cast::<c_char>().add(*n_read);
+        let x_buf = if x_todo >= SOCK_BUF_CHUNK_SIZE {
+            &mut buf[*n_read..]
         } else {
-            p_buf = libc::malloc(SOCK_BUF_CHUNK_SIZE).cast();
-            if p_buf.is_null() {
-                status = eIO_Unknown;
-                break;
-            }
             x_todo = SOCK_BUF_CHUNK_SIZE;
-            x_buf = p_buf;
-        }
+            p_buf.resize(SOCK_BUF_CHUNK_SIZE, 0);
+            &mut p_buf[..]
+        };
         if let Some(ctx) = &s.sslctx {
             let mut error = 0;
             let sess = ctx.sess;
             let Some(ssl) = ssl() else {
-                libc::free(p_buf.cast());
                 status = eIO_NotSupported;
                 break; /* error */
             };
-            status = (ssl.Read)(sess, x_buf.cast(), x_todo, &mut x_read, &mut error);
+            status = (ssl.Read)(sess, x_buf, &mut x_read, &mut error);
 
             if status == eIO_Closed && !(*sock).eof {
                 (*sock).r_status = eIO_Closed;
             }
         } else {
-            status = s_recv(sock, x_buf.cast(), x_todo, &mut x_read);
+            status = s_recv(sock, x_buf, &mut x_read);
         }
         let s = &mut *sock;
         if status != eIO_Success || x_read == 0 {
-            libc::free(p_buf.cast());
             if status == eIO_Success {
                 status = eIO_Closed; /* EOF */
             }
@@ -839,8 +834,8 @@ unsafe fn s_read(sock: SOCK, buf: *mut c_void, size: usize, n_read: *mut usize, 
             if x_todo > x_read {
                 x_todo = x_read;
             }
-            if !buf.is_null() && !p_buf.is_null() {
-                core::ptr::copy_nonoverlapping(x_buf, buf.cast::<c_char>().add(*n_read), x_todo);
+            if !p_buf.is_empty() {
+                buf[*n_read..*n_read + x_todo].copy_from_slice(&p_buf[..x_todo]);
             }
             x_save = if peek != 0 { x_read } else { x_read - x_todo };
         } else {
@@ -848,32 +843,21 @@ unsafe fn s_read(sock: SOCK, buf: *mut c_void, size: usize, n_read: *mut usize, 
         }
         if x_save != 0 {
             /* store the newly read/excess data in the internal input buffer */
-            if p_buf.is_null() || x_save < SOCK_BUF_CHUNK_SIZE / 2 {
-                s.eof = !buf_write(&mut s.r_buf, if peek != 0 { x_buf } else { x_buf.add(x_todo) }.cast(), x_save);
-                libc::free(p_buf.cast());
+            if p_buf.is_empty() {
+                /* only a peek reads right into the caller's memory and saves it */
+                buf_write(&mut s.r_buf, &buf[*n_read..*n_read + x_save]);
             } else {
-                s.eof = !buf_append_ex(
-                    &mut s.r_buf,
-                    p_buf.cast(),
-                    if peek != 0 { SOCK_BUF_CHUNK_SIZE } else { SOCK_BUF_CHUNK_SIZE - x_todo },
-                    if peek != 0 { p_buf } else { p_buf.add(x_todo) }.cast(),
-                    x_save,
-                );
-                if s.eof {
-                    libc::free(p_buf.cast());
+                let skip = if peek != 0 { 0 } else { x_todo };
+                p_buf.truncate(skip + x_save);
+                if x_save < SOCK_BUF_CHUNK_SIZE / 2 {
+                    buf_write(&mut s.r_buf, &p_buf[skip..]);
+                } else {
+                    buf_append_ex(&mut s.r_buf, p_buf, skip);
                 }
             }
-            if s.eof {
-                let plural = if x_save == 1 { "" } else { "s" };
-                log_errno(sock, 8, eLOG_Critical, errno(), format!("[SOCK::Read]  Cannot save {x_save} byte{plural} of unread data").as_bytes());
-                s.r_status = eIO_Closed; /* failure */
-                x_read = if peek >= 0 { x_todo } else { 0 };
-                status = eIO_Unknown;
-            } else if peek >= 0 {
+            if peek >= 0 {
                 x_read = x_todo;
             }
-        } else {
-            libc::free(p_buf.cast());
         }
         *n_read += x_read;
 
@@ -886,7 +870,7 @@ unsafe fn s_read(sock: SOCK, buf: *mut c_void, size: usize, n_read: *mut usize, 
             /*zero timeout*/
             s.r_tv = kZero;
         }
-        if !(peek < 0 /* upread */ || (buf.is_null() && *n_read < size)) {
+        if peek >= 0 /* not upread */ {
             break;
         }
     }
@@ -930,7 +914,7 @@ unsafe fn s_select_stallsafe(poll: &mut SSOCK_Poll, tv: Option<timeval>) -> EIO_
         } else if poll.event == eIO_Write && poll.revent == eIO_Read {
             /* try to upread immediately readable sockets */
             let mut dummy = 0;
-            s_read(sock, null_mut(), 0, &mut dummy, -1 /* upread */);
+            s_read(sock, &mut [], &mut dummy, -1 /* upread */);
             if (*sock).w_status == eIO_Closed {
                 poll.revent = eIO_Write;
                 return eIO_Success; /* ready */
@@ -955,7 +939,7 @@ unsafe fn s_wait(sock: SOCK, event: EIO_Event, timeout: *const STimeout) -> EIO_
 /// Write data to the socket "as is" (as many bytes at once as possible). Return eIO_Success iff at least some bytes have been written
 /// successfully. Otherwise (nothing written), return an error code to indicate the problem.
 /// NOTE: This call is for stream sockets only.
-unsafe fn s_send(sock: SOCK, data: *const c_void, size: usize, n_written: *mut usize) -> EIO_Status {
+unsafe fn s_send(sock: SOCK, data: &[u8], n_written: &mut usize) -> EIO_Status {
     let s = &mut *sock;
     #[cfg(target_os = "linux")]
     const kFlags: c_int = libc::MSG_NOSIGNAL;
@@ -969,7 +953,7 @@ unsafe fn s_send(sock: SOCK, data: *const c_void, size: usize, n_written: *mut u
     /* write to the socket */
     loop {
         /* optionally auto-resume if interrupted */
-        let x_written = libc::send(s.sock, data, size, kFlags);
+        let x_written = libc::send(s.sock, data.as_ptr().cast(), data.len(), kFlags);
         let error = if x_written < 0 { errno() } else { 0 };
 
         if x_written >= 0 || matches!(error, libc::EPIPE | libc::ENOTCONN | libc::ETIMEDOUT | libc::ENETRESET | libc::ECONNRESET | libc::ECONNABORTED) {
@@ -1035,7 +1019,7 @@ unsafe fn s_send(sock: SOCK, data: *const c_void, size: usize, n_written: *mut u
     s.w_status
 }
 
-unsafe fn s_write_data(sock: SOCK, data: *const c_void, size: usize, n_written: *mut usize) -> EIO_Status {
+unsafe fn s_write_data(sock: SOCK, data: &[u8], n_written: &mut usize) -> EIO_Status {
     *n_written = 0;
     if let Some(ctx) = &(*sock).sslctx {
         let mut error = 0;
@@ -1043,35 +1027,28 @@ unsafe fn s_write_data(sock: SOCK, data: *const c_void, size: usize, n_written: 
         let Some(ssl) = ssl() else {
             return eIO_NotSupported;
         };
-        let status = (ssl.Write)(sess, data, size, n_written, &mut error);
+        let status = (ssl.Write)(sess, data, n_written, &mut error);
 
         if status == eIO_Closed {
             (*sock).w_status = eIO_Closed;
         }
         return status;
     }
-    s_send(sock, data, size, n_written)
+    s_send(sock, data, n_written)
 }
 
-struct XWriteBufCtx {
-    sock: SOCK,
-    status: EIO_Status,
-}
-
-unsafe fn x_write_buf(x_ctx: *mut c_void, mut data: *const c_void, mut size: usize) -> usize {
-    let ctx = &mut *x_ctx.cast::<XWriteBufCtx>();
+/// Writes all of the data unless there is an error, which gets into "status"; returns how much was written
+unsafe fn x_write_buf(sock: SOCK, status: &mut EIO_Status, data: &[u8]) -> usize {
     let mut n_written = 0;
 
     loop {
         let mut x_written = 0;
-        ctx.status = s_write_data(ctx.sock, data, size, &mut x_written);
-        if ctx.status != eIO_Success {
+        *status = s_write_data(sock, &data[n_written..], &mut x_written);
+        if *status != eIO_Success {
             break;
         }
         n_written += x_written;
-        size -= x_written;
-        data = data.cast::<c_char>().add(x_written).cast();
-        if size == 0 {
+        if n_written == data.len() {
             break;
         }
     }
@@ -1105,32 +1082,35 @@ unsafe fn s_write_pending(sock: SOCK, tv: Option<timeval>, writeable: bool) -> E
     let wtv = s.w_tv;
     s.w_tv = tv;
 
-    let mut ctx = XWriteBufCtx { sock, status: eIO_Success };
+    let mut status = eIO_Success;
     let w_len = s.w_len;
-    let done = buf_peek_at_cb(s.w_buf, buf_size(s.w_buf) - w_len, Some(x_write_buf), (&raw mut ctx).cast(), w_len);
+    /* writing uses the socket but not this buffer */
+    let w_buf = core::mem::take(&mut s.w_buf);
+    let done = buf_peek_at_cb(&w_buf, buf_size(&w_buf) - w_len, &mut |data| x_write_buf(sock, &mut status, data), w_len);
     let s = &mut *sock;
+    s.w_buf = w_buf;
     s.w_len -= done;
 
     s.w_tv = wtv;
-    ctx.status
+    status
 }
 
 /// Write to the socket.  Return eIO_Success if some data have been written. Return other (error) code only if nothing at all can be written.
-unsafe fn s_write(sock: SOCK, data: *const c_void, size: usize, n_written: *mut usize) -> EIO_Status {
+unsafe fn s_write(sock: SOCK, data: &[u8], n_written: &mut usize) -> EIO_Status {
     *n_written = 0;
     if (*sock).w_status == eIO_Closed {
         return eIO_Closed;
     }
 
     let status = s_write_pending(sock, (*sock).w_tv, false);
-    if status != eIO_Success || size == 0 {
+    if status != eIO_Success || data.is_empty() {
         if status == eIO_Timeout || status == eIO_Closed {
             return status;
         }
-        return if size != 0 { status } else { eIO_Success };
+        return if !data.is_empty() { status } else { eIO_Success };
     }
 
-    s_write_data(sock, data, size, n_written)
+    s_write_data(sock, data, n_written)
 }
 
 unsafe fn s_shutdown(sock: SOCK, dir: EIO_Event, tv: Option<timeval>) -> EIO_Status {
@@ -1207,7 +1187,7 @@ unsafe fn s_shutdown(sock: SOCK, dir: EIO_Event, tv: Option<timeval>) -> EIO_Sta
 
         let s = &mut *sock;
         s.w_len = 0;
-        buf_erase(s.w_buf);
+        buf_erase(&mut s.w_buf);
         if dir != eIO_Write {
             s.eof = false;
             s.r_status = eIO_Closed;
@@ -1287,8 +1267,8 @@ unsafe fn s_close(sock: SOCK, mut abort: i32, mut keep: TSOCK_Keep) -> EIO_Statu
             s.w_len = 0;
             s.pending = false;
             status = eIO_Success;
-            buf_erase(s.r_buf);
-            buf_erase(s.w_buf);
+            buf_erase(&mut s.r_buf);
+            buf_erase(&mut s.w_buf);
             s.w_status = eIO_Closed;
             s.r_status = eIO_Closed;
         } else {
@@ -1464,7 +1444,7 @@ unsafe fn s_connect(sock: SOCK, host: *const c_char, port: u16, timeout: *const 
     }
 
     /* success: do not change any timeouts */
-    (*sock).w_len = buf_size((*sock).w_buf);
+    (*sock).w_len = buf_size(&(*sock).w_buf);
     eIO_Success
 }
 
@@ -1515,8 +1495,8 @@ fn x_new_sock(x_id: u32, flags: TSOCK_Flags) -> Box<SOCK_struct> {
         r_tv: None,
         w_tv: None,
         c_tv: None,
-        r_buf: null_mut(),
-        w_buf: null_mut(),
+        r_buf: BUF::default(),
+        w_buf: BUF::default(),
         w_len: 0,
         n_read: 0,
         n_written: 0,
@@ -1539,11 +1519,9 @@ pub unsafe fn sock_create_internal(host: *const c_char, port: u16, timeout: *con
     /* setup initial data */
     buf_set_chunk_size(&mut (*x_sock).r_buf, SOCK_BUF_CHUNK_SIZE);
     let size = init.data.len();
-    if size != 0 && (buf_set_chunk_size(&mut (*x_sock).w_buf, size) < size || !buf_write(&mut (*x_sock).w_buf, init.data.as_ptr().cast(), size)) {
-        let plural = if size == 1 { "" } else { "s" };
-        log_errno(x_sock, 27, eLOG_Critical, errno(), format!("[SOCK::Create]  Cannot store initial data ({size} byte{plural})").as_bytes());
-        sock_close(x_sock);
-        return eIO_Unknown;
+    if size != 0 {
+        buf_set_chunk_size(&mut (*x_sock).w_buf, size);
+        buf_write(&mut (*x_sock).w_buf, init.data);
     }
 
     /* connect */
@@ -1601,16 +1579,11 @@ pub unsafe fn sock_create_on_top_internal(x_orig: SOCK, sock: *mut SOCK, init: &
     }
 
     /* setup initial data */
-    let mut w_buf: BUF = null_mut();
+    let mut w_buf = BUF::default();
     let size = init.data.len();
-    if size != 0 && (buf_set_chunk_size(&mut w_buf, size) < size || !buf_write(&mut w_buf, init.data.as_ptr().cast(), size)) {
-        let plural = if size == 1 { "" } else { "s" };
-        CORE_LOG_X!(
-            Connect_Socket, 49, eLOG_Critical,
-            format!("SOCK#{x_id}[{fd}]: [SOCK::CreateOnTop]  Cannot store initial data ({size} byte{plural})")
-        );
-        buf_destroy(w_buf);
-        return errout(eIO_Unknown);
+    if size != 0 {
+        buf_set_chunk_size(&mut w_buf, size);
+        buf_write(&mut w_buf, init.data);
     }
 
     /* create and fill in a socket handle */
@@ -1623,7 +1596,6 @@ pub unsafe fn sock_create_on_top_internal(x_orig: SOCK, sock: *mut SOCK, init: &
     s.pending = true; /* have to check at the nearest I/O */
     s.connected = orig.connected;
     /* all timeouts are infinite */
-    s.w_buf = w_buf;
     if flags & fSOCK_Secure != 0 {
         let mut had_session = false;
         if keep_ctx {
@@ -1655,20 +1627,13 @@ pub unsafe fn sock_create_on_top_internal(x_orig: SOCK, sock: *mut SOCK, init: &
     }
 
     let s = &mut *x_sock;
-    let w_len = buf_size(orig.w_buf) - orig.w_len;
-    s.r_buf = orig.r_buf;
-    orig.r_buf = null_mut();
-    s.w_buf = orig.w_buf;
-    orig.w_buf = null_mut();
+    let w_len = buf_size(&orig.w_buf) - orig.w_len;
+    s.r_buf = core::mem::take(&mut orig.r_buf);
+    s.w_buf = core::mem::take(&mut orig.w_buf);
     orig.w_len = 0;
-    buf_read(s.w_buf, null_mut(), w_len);
-    if !s.w_buf.is_null() {
-        buf_splice(&mut s.w_buf, w_buf);
-        buf_destroy(w_buf);
-    } else {
-        s.w_buf = w_buf;
-    }
-    s.w_len = buf_size(s.w_buf);
+    buf_discard(&mut s.w_buf, w_len);
+    buf_splice(&mut s.w_buf, &mut w_buf);
+    s.w_len = buf_size(&s.w_buf);
 
     let cloexec = !s.crossexec || s.sslctx.is_some();
     if (!orig.crossexec || orig.sslctx.is_some()) != cloexec && !s_set_cloexec(fd, cloexec) {
@@ -1705,11 +1670,9 @@ pub unsafe fn sock_close_ex(sock: SOCK, destroy: bool) -> EIO_Status {
     }
     let status = if (*sock).sock == SOCK_INVALID { eIO_Closed } else { s_close(sock, 0, fSOCK_KeepNone) };
     /* likely NOOP */
-    buf_erase((*sock).r_buf);
-    buf_erase((*sock).w_buf);
+    buf_erase(&mut (*sock).r_buf);
+    buf_erase(&mut (*sock).w_buf);
     if destroy {
-        buf_destroy((*sock).r_buf);
-        buf_destroy((*sock).w_buf);
         drop(Box::from_raw(sock));
     }
     status
@@ -1744,7 +1707,7 @@ pub unsafe fn sock_wait(sock: SOCK, mut event: EIO_Event, timeout: *const STimeo
             return eIO_Unknown;
         }
         eIO_Read => {
-            if buf_size(s.r_buf) != 0 {
+            if buf_size(&s.r_buf) != 0 {
                 return eIO_Success;
             }
             if s.r_status == eIO_Closed {
@@ -1763,7 +1726,7 @@ pub unsafe fn sock_wait(sock: SOCK, mut event: EIO_Event, timeout: *const STimeo
             }
         }
         eIO_ReadWrite => {
-            if buf_size(s.r_buf) != 0 {
+            if buf_size(&s.r_buf) != 0 {
                 return eIO_Success;
             }
             if (s.r_status == eIO_Closed || s.eof) && s.w_status == eIO_Closed {
@@ -1820,25 +1783,20 @@ pub unsafe fn sock_get_read_timeout(sock: SOCK) -> Option<STimeout> {
 }
 
 /// Read/peek up to "size" bytes from the socket
-pub unsafe fn sock_read(sock: SOCK, buf: *mut c_void, mut size: usize, n_read: *mut usize, how: EIO_ReadMethod) -> EIO_Status {
+pub unsafe fn sock_read(sock: SOCK, buf: &mut [u8], n_read: &mut usize, how: EIO_ReadMethod) -> EIO_Status {
     let mut status;
     let mut x_read = 0;
 
     if (*sock).sock != SOCK_INVALID {
         match how {
-            eIO_ReadPeek => status = s_read(sock, buf, size, &mut x_read, 1),
-            eIO_ReadPlain => status = s_read(sock, buf, size, &mut x_read, 0),
+            eIO_ReadPeek => status = s_read(sock, buf, &mut x_read, 1),
+            eIO_ReadPlain => status = s_read(sock, buf, &mut x_read, 0),
             eIO_ReadPersist => {
-                let mut x_buf = buf.cast::<c_char>();
                 loop {
                     let mut xx_read = 0;
-                    status = s_read(sock, x_buf.cast(), size, &mut xx_read, 0);
+                    status = s_read(sock, &mut buf[x_read..], &mut xx_read, 0);
                     x_read += xx_read;
-                    if !x_buf.is_null() {
-                        x_buf = x_buf.add(xx_read);
-                    }
-                    size -= xx_read;
-                    if !(size != 0 && status == eIO_Success) {
+                    if !(x_read < buf.len() && status == eIO_Success) {
                         break;
                     }
                 }
@@ -1853,22 +1811,18 @@ pub unsafe fn sock_read(sock: SOCK, buf: *mut c_void, mut size: usize, n_read: *
         status = eIO_Unknown;
     }
 
-    if !n_read.is_null() {
-        *n_read = x_read;
-    }
+    *n_read = x_read;
     status
 }
 
 /// Push the specified data back to the socket input queue (in the socket's internal read buffer).
-pub unsafe fn sock_pushback(sock: SOCK, data: *const c_void, size: usize) -> EIO_Status {
-    if size != 0 && data.is_null() {
-        return eIO_InvalidArg;
-    }
+pub unsafe fn sock_pushback(sock: SOCK, data: &[u8]) -> EIO_Status {
     if (*sock).sock == SOCK_INVALID {
         CORE_LOG_X!(Connect_Socket, 67, eLOG_Error, s_id(sock), "[SOCK::Pushback]  Invalid socket");
         return eIO_Closed;
     }
-    if buf_pushback(&mut (*sock).r_buf, data, size) { eIO_Success } else { eIO_Unknown }
+    buf_pushback(&mut (*sock).r_buf, data);
+    eIO_Success
 }
 
 /// Return low-level socket I/O status of *last* socket operation.
@@ -1896,28 +1850,19 @@ pub unsafe fn sock_status(sock: SOCK, direction: EIO_Event) -> EIO_Status {
 }
 
 /// Write "size" bytes of "data" to the socket.
-pub unsafe fn sock_write(sock: SOCK, data: *const c_void, mut size: usize, n_written: *mut usize, how: EIO_WriteMethod) -> EIO_Status {
+pub unsafe fn sock_write(sock: SOCK, data: &[u8], n_written: &mut usize, how: EIO_WriteMethod) -> EIO_Status {
     let mut status;
     let mut x_written = 0;
 
-    if size != 0 && data.is_null() {
-        if !n_written.is_null() {
-            *n_written = 0;
-        }
-        return eIO_InvalidArg;
-    }
     if (*sock).sock != SOCK_INVALID {
         match how {
-            eIO_WritePlain => status = s_write(sock, data, size, &mut x_written),
+            eIO_WritePlain => status = s_write(sock, data, &mut x_written),
             eIO_WritePersist => {
-                let mut x_data = data.cast::<c_char>();
                 loop {
                     let mut xx_written = 0;
-                    status = s_write(sock, x_data.cast(), size, &mut xx_written);
+                    status = s_write(sock, &data[x_written..], &mut xx_written);
                     x_written += xx_written;
-                    x_data = x_data.add(xx_written);
-                    size -= xx_written;
-                    if !(size != 0 && status == eIO_Success) {
+                    if !(x_written < data.len() && status == eIO_Success) {
                         break;
                     }
                 }
@@ -1932,9 +1877,7 @@ pub unsafe fn sock_write(sock: SOCK, data: *const c_void, mut size: usize, n_wri
         status = eIO_Closed;
     }
 
-    if !n_written.is_null() {
-        *n_written = x_written;
-    }
+    *n_written = x_written;
     status
 }
 

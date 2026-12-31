@@ -6,7 +6,7 @@ use super::ncbi_core::*;
 use super::ncbi_socket::*;
 use super::ncbi_types::*;
 use crate::CONN_SET_METHOD;
-use core::ffi::{CStr, c_char, c_void};
+use core::ffi::{CStr, c_char};
 use core::ptr::null_mut;
 use std::ffi::CString;
 
@@ -38,16 +38,16 @@ unsafe fn s_vt_wait(connector: CONNECTOR, event: EIO_Event, timeout: *const STim
     sock_wait(handle(connector).sock, event, timeout)
 }
 
-unsafe fn s_vt_write(connector: CONNECTOR, buf: *const c_void, size: usize, n_written: *mut usize, timeout: *const STimeout) -> EIO_Status {
+unsafe fn s_vt_write(connector: CONNECTOR, buf: &[u8], n_written: &mut usize, timeout: *const STimeout) -> EIO_Status {
     let xxx = handle(connector);
     sock_set_timeout(xxx.sock, eIO_Write, timeout);
-    sock_write(xxx.sock, buf, size, n_written, eIO_WritePlain)
+    sock_write(xxx.sock, buf, n_written, eIO_WritePlain)
 }
 
-unsafe fn s_vt_read(connector: CONNECTOR, buf: *mut c_void, size: usize, n_read: *mut usize, timeout: *const STimeout) -> EIO_Status {
+unsafe fn s_vt_read(connector: CONNECTOR, buf: &mut [u8], n_read: &mut usize, timeout: *const STimeout) -> EIO_Status {
     let xxx = handle(connector);
     sock_set_timeout(xxx.sock, eIO_Read, timeout);
-    sock_read(xxx.sock, buf, size, n_read, eIO_ReadPlain)
+    sock_read(xxx.sock, buf, n_read, eIO_ReadPlain)
 }
 
 unsafe fn s_vt_status(connector: CONNECTOR, dir: EIO_Event) -> EIO_Status {

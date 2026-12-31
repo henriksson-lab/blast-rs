@@ -432,7 +432,7 @@ unsafe fn x_redirect(uuu: &mut SHttpConnector, retry: &SRetry) -> EHTTP_Redirect
     let port = (*info).port;
 
     if req_method == eReqMethod_Any {
-        req_method = if buf_size(uuu.w_buf) != 0 { eReqMethod_Post } else { eReqMethod_Get };
+        req_method = if buf_size(&uuu.w_buf) != 0 { eReqMethod_Post } else { eReqMethod_Get };
     }
     conn_net_info_set_args(info, c"".as_ptr()); /*arguments not inherited*/
 
@@ -445,9 +445,9 @@ unsafe fn x_redirect(uuu: &mut SHttpConnector, retry: &SRetry) -> EHTTP_Redirect
     if req_method == eReqMethod_Put || req_method == eReqMethod_Post || req_method == eReqMethod_Delete {
         if (*info).req_method == eReqMethod_Post && retry.mode == eRetry_Redirect303 {
             (*info).req_method = eReqMethod_Get;
-            buf_erase(uuu.w_buf);
+            buf_erase(&mut uuu.w_buf);
         } else {
-            if x_is_write_thru(uuu) && buf_size(uuu.w_buf) != 0 {
+            if x_is_write_thru(uuu) && buf_size(&uuu.w_buf) != 0 {
                 return eHTTP_RedirectInvalid;
             }
             if !unsafe_ && !x_redirect_ok((*info).scheme, (&raw const (*info).host).cast(), (*info).port, scheme, host.as_ptr(), port) {
@@ -691,7 +691,7 @@ unsafe fn s_connect(uuu: &mut SHttpConnector, timeout: *const STimeout, extract:
             }
             if x_is_write_thru(uuu) {
                 if req_method == eReqMethod_Any {
-                    req_method = if buf_size(uuu.w_buf) != 0 { eReqMethod_Post } else { eReqMethod_Get };
+                    req_method = if buf_size(&uuu.w_buf) != 0 { eReqMethod_Post } else { eReqMethod_Get };
                 }
                 if req_method != eReqMethod_Head && req_method != eReqMethod_Get {
                     if !conn_net_info_override_user_header(info, c"Transfer-Encoding: chunked".as_ptr()) {
@@ -702,7 +702,7 @@ unsafe fn s_connect(uuu: &mut SHttpConnector, timeout: *const STimeout, extract:
                 }
                 len = usize::MAX;
             } else {
-                len = buf_size(uuu.w_buf);
+                len = buf_size(&uuu.w_buf);
             }
             let (host, port);
             /* storage of path and args */
@@ -727,7 +727,7 @@ unsafe fn s_connect(uuu: &mut SHttpConnector, timeout: *const STimeout, extract:
                 if req_method == eReqMethod_Connect && len != 0 {
                     /* Tunnel (RFC2817) */
                     data.resize(len, 0);
-                    if buf_peek(uuu.w_buf, data.as_mut_ptr().cast(), len) != len {
+                    if buf_peek(&uuu.w_buf, &mut data) != len {
                         status = eIO_Unknown;
                         break;
                     }
@@ -777,7 +777,7 @@ unsafe fn s_connect(uuu: &mut SHttpConnector, timeout: *const STimeout, extract:
             (*info).http_user_header = http_user_header;
 
             if !sock.is_null() {
-                uuu.w_len = if req_method != eReqMethod_Connect { buf_size(uuu.w_buf) } else { 0 };
+                uuu.w_len = if req_method != eReqMethod_Connect { buf_size(&uuu.w_buf) } else { 0 };
                 break;
             }
         }
@@ -816,18 +816,6 @@ unsafe fn s_drop_connection(uuu: &mut SHttpConnector, state: EConnState) {
     uuu.conn_state = state;
 }
 
-struct XBUF_PeekCBCtx {
-    sock: SOCK,
-    status: EIO_Status,
-}
-
-unsafe fn x_write_buf(data: *mut c_void, buf: *const c_void, size: usize) -> usize {
-    let ctx = &mut *data.cast::<XBUF_PeekCBCtx>();
-    let mut written = 0;
-    ctx.status = sock_write(ctx.sock, buf, size, &mut written, eIO_WritePlain);
-    written
-}
-
 /// Connect to the server specified by uuu->net_info, then compose and form relevant HTTP header, and flush the accumulated output
 /// data(uuu->w_buf) after the HTTP header. If connection/write unsuccessful, retry to reconnect and send the data again until permitted by
 /// s_Adjust().
@@ -844,11 +832,15 @@ unsafe fn s_connect_and_send(uuu: &mut SHttpConnector, timeout: *const STimeout,
 
         let mut off = 0;
         if uuu.w_len != 0 {
-            let mut ctx = XBUF_PeekCBCtx { sock: uuu.sock, status: eIO_Success };
-            off = buf_size(uuu.w_buf) - uuu.w_len;
-            sock_set_timeout(ctx.sock, eIO_Write, tmo(&uuu.w_timeout));
-            uuu.w_len -= buf_peek_at_cb(uuu.w_buf, off, Some(x_write_buf), (&raw mut ctx).cast(), uuu.w_len);
-            status = ctx.status;
+            let sock = uuu.sock;
+            off = buf_size(&uuu.w_buf) - uuu.w_len;
+            sock_set_timeout(sock, eIO_Write, tmo(&uuu.w_timeout));
+            let mut x_write_buf = |data: &[u8]| {
+                let mut written = 0;
+                status = sock_write(sock, data, &mut written, eIO_WritePlain);
+                written
+            };
+            uuu.w_len -= buf_peek_at_cb(&uuu.w_buf, off, &mut x_write_buf, uuu.w_len);
         }
 
         if status == eIO_Success {
@@ -863,14 +855,14 @@ unsafe fn s_connect_and_send(uuu: &mut SHttpConnector, timeout: *const STimeout,
             }
             if uuu.conn_state == eCS_FlushRequest {
                 /* "flush" */
-                status = sock_write(uuu.sock, null(), 0, null_mut(), eIO_WritePlain);
+                status = sock_write(uuu.sock, b"", &mut 0, eIO_WritePlain);
                 if status == eIO_Success {
                     uuu.conn_state = eCS_ReadHeader;
                     uuu.keepalive = (*uuu.net_info).http_version;
                     uuu.expected = NO_COUNT;
                     uuu.received = 0;
                     uuu.chunked = false;
-                    buf_erase(uuu.http);
+                    buf_erase(&mut uuu.http);
                     break;
                 }
             } else {
@@ -960,20 +952,14 @@ fn x_is_valid_challenge(text: &[u8]) -> bool {
     retval
 }
 
-unsafe fn x_pushback_buf(data: *mut c_void, buf: *const c_void, size: usize) -> usize {
-    let ctx = &mut *data.cast::<XBUF_PeekCBCtx>();
-    ctx.status = sock_pushback(ctx.sock, buf, size);
-    if ctx.status != eIO_Success { 0 } else { size }
-}
-
-unsafe fn x_pushback(sock: SOCK, buf: BUF) -> bool {
+unsafe fn x_pushback(sock: SOCK, buf: &BUF) -> bool {
     let size = buf_size(buf);
-    let mut ctx = XBUF_PeekCBCtx { sock, status: eIO_Success };
-    size == buf_peek_at_cb(buf, 0, Some(x_pushback_buf), (&raw mut ctx).cast(), size)
+    let mut x_pushback_buf = |data: &[u8]| if sock_pushback(sock, data) != eIO_Success { 0 } else { data.len() };
+    size == buf_peek_at_cb(buf, 0, &mut x_pushback_buf, size)
 }
 
 unsafe fn x_read_chunk_head(uuu: &mut SHttpConnector, first: bool) -> EIO_Status {
-    let mut buf: BUF = null_mut();
+    let mut buf = BUF::default();
     let mut str: Option<Vec<u8>> = None;
     let mut size = 0;
     let mut status;
@@ -981,12 +967,12 @@ unsafe fn x_read_chunk_head(uuu: &mut SHttpConnector, first: bool) -> EIO_Status
         let mut off = 0;
         status = sock_strip_to_pattern(uuu.sock, b"\r\n", &mut buf, &mut off);
         size += off;
-        if status != eIO_Success || size != buf_size(buf) {
+        if status != eIO_Success || size != buf_size(&buf) {
             break;
         }
         if size > 2 {
             let mut s = vec![0u8; size];
-            buf_peek(buf, s.as_mut_ptr().cast(), size);
+            buf_peek(&buf, &mut s);
             if !first && !s.starts_with(b"\r\n") {
                 status = eIO_NotSupported; /*protocol error*/
                 break;
@@ -1008,19 +994,17 @@ unsafe fn x_read_chunk_head(uuu: &mut SHttpConnector, first: bool) -> EIO_Status
                 let skip = if first { 0 } else { 2 };
                 STR!("\"", &str[skip..size - 2], "\"")
             }
-            None if status == eIO_Success => format!("Partial read {} out of {size}", buf_size(buf)).into_bytes(),
+            None if status == eIO_Success => format!("Partial read {} out of {size}", buf_size(&buf)).into_bytes(),
             None if status == eIO_NotSupported => b"Protocol error".to_vec(),
             None => io_status_str(status).into(),
         };
         CORE_LOG_X!(Connect_HTTP, 23, eLOG_Error, x_http(uuu), "Cannot read chunk size: ", err);
-        if status == eIO_Closed || !x_pushback(uuu.sock, buf) {
+        if status == eIO_Closed || !x_pushback(uuu.sock, &buf) {
             status = eIO_Unknown;
         }
-        buf_destroy(buf);
         return if status != eIO_Success { status } else { eIO_Unknown };
     };
 
-    buf_destroy(buf);
     uuu.received = 0;
     uuu.expected = chunk;
     eIO_Success
@@ -1028,13 +1012,12 @@ unsafe fn x_read_chunk_head(uuu: &mut SHttpConnector, first: bool) -> EIO_Status
 
 unsafe fn x_read_chunk_tail(uuu: &mut SHttpConnector) -> EIO_Status {
     let mut status;
-    let mut buf: BUF = null_mut();
+    let mut buf = BUF::default();
     loop {
         let mut n = 0;
         status = sock_strip_to_pattern(uuu.sock, b"\r\n", &mut buf, &mut n);
         if n == 2 {
             /*last trailer*/
-            buf_destroy(buf);
             uuu.conn_state = eCS_Discard;
             return eIO_Closed;
         }
@@ -1045,17 +1028,17 @@ unsafe fn x_read_chunk_tail(uuu: &mut SHttpConnector) -> EIO_Status {
     if status == eIO_Closed {
         CORE_LOG_X!(Connect_HTTP, 25, eLOG_Error, x_http(uuu), "Cannot read chunk tail");
         status = eIO_Unknown;
-    } else if !x_pushback(uuu.sock, buf) {
+    } else if !x_pushback(uuu.sock, &buf) {
         status = eIO_Unknown;
     }
-    buf_destroy(buf);
     status
 }
 
-/// If "size"==0, then the current body is received in uuu->http. Otherwise, "buf" is a non-NULL destination buffer.
-unsafe fn s_read_data(uuu: &mut SHttpConnector, buf: *mut c_void, mut size: usize, n_read: *mut usize, how: EIO_ReadMethod) -> EIO_Status {
+/// If "buf" is empty, then the current body is received in uuu->http.
+unsafe fn s_read_data(uuu: &mut SHttpConnector, buf: &mut [u8], n_read: &mut usize, how: EIO_ReadMethod) -> EIO_Status {
+    let mut size = buf.len();
     if !uuu.chunked || uuu.expected > uuu.received {
-        let mut status;
+        let status;
         if size == 0 {
             size = if uuu.expected != NO_COUNT { (uuu.expected - uuu.received).min(HTTP_SOAK_READ_SIZE as u64) as usize } else { HTTP_SOAK_READ_SIZE };
             if size == 0 {
@@ -1063,11 +1046,8 @@ unsafe fn s_read_data(uuu: &mut SHttpConnector, buf: *mut c_void, mut size: usiz
                 return eIO_Closed;
             }
             let mut data = vec![0u8; size];
-            status = sock_read(uuu.sock, data.as_mut_ptr().cast(), size, n_read, how);
-            if !buf_write(&mut uuu.http, data.as_ptr().cast(), *n_read) {
-                CORE_LOG_X!(Connect_HTTP, 25, eLOG_Error, x_http(uuu), "Cannot collect response body");
-                status = eIO_Unknown;
-            }
+            status = sock_read(uuu.sock, &mut data, n_read, how);
+            buf_write(&mut uuu.http, &data[..*n_read]);
         } else {
             if uuu.chunked {
                 size = (size as u64).min(uuu.expected - uuu.received) as usize;
@@ -1075,7 +1055,7 @@ unsafe fn s_read_data(uuu: &mut SHttpConnector, buf: *mut c_void, mut size: usiz
                 uuu.conn_state = eCS_DoneBody;
                 return eIO_Closed;
             }
-            status = sock_read(uuu.sock, buf, size, n_read, how);
+            status = sock_read(uuu.sock, &mut buf[..size], n_read, how);
         }
         if status == eIO_Closed {
             uuu.conn_state = eCS_Eom;
@@ -1092,7 +1072,7 @@ unsafe fn s_read_data(uuu: &mut SHttpConnector, buf: *mut c_void, mut size: usiz
         if size as u64 > uuu.expected {
             size = uuu.expected as usize;
         }
-        return s_read_data(uuu, buf, size, n_read, how);
+        return s_read_data(uuu, &mut buf[..size], n_read, how);
     }
 
     uuu.conn_state = eCS_DoneBody;
@@ -1131,10 +1111,10 @@ unsafe fn s_read_header(uuu: &mut SHttpConnector, retry: &mut SRetry, extract: E
     let mut hdr;
     loop {
         /* do we have full header yet? */
-        let size = buf_size(uuu.http);
+        let size = buf_size(&uuu.http);
         if size >= 4 {
             hdr = vec![0u8; size];
-            buf_peek(uuu.http, hdr.as_mut_ptr().cast(), size);
+            buf_peek(&uuu.http, &mut hdr);
             if hdr.ends_with(b"\r\n\r\n") {
                 /* full header captured */
                 break;
@@ -1144,7 +1124,7 @@ unsafe fn s_read_header(uuu: &mut SHttpConnector, retry: &mut SRetry, extract: E
         let mut n = 0;
         let status = sock_strip_to_pattern(uuu.sock, b"\r\n", &mut uuu.http, &mut n);
 
-        if status != eIO_Success || size + n != buf_size(uuu.http) {
+        if status != eIO_Success || size + n != buf_size(&uuu.http) {
             let level;
             if status == eIO_Timeout {
                 match sock_get_read_timeout(uuu.sock) {
@@ -1170,7 +1150,7 @@ unsafe fn s_read_header(uuu: &mut SHttpConnector, retry: &mut SRetry, extract: E
     }
     /* the entire header has been read in */
     uuu.conn_state = eCS_ReadBody;
-    buf_erase(uuu.http);
+    buf_erase(&mut uuu.http);
     uuu.reused = false;
 
     /* HTTP status must come on the first line of the response */
@@ -1345,9 +1325,7 @@ unsafe fn s_read_header(uuu: &mut SHttpConnector, retry: &mut SRetry, extract: E
     }
 
     if uuu.flags & fHTTP_KeepHeader != 0 {
-        if !buf_write(&mut uuu.r_buf, hdr.as_ptr().cast(), hdr.len()) {
-            CORE_LOG_X!(Connect_HTTP, 11, eLOG_Error, x_http(uuu), "Cannot save HTTP header");
-        }
+        buf_write(&mut uuu.r_buf, &hdr);
         return eIO_Success;
     }
 
@@ -1363,7 +1341,7 @@ unsafe fn s_read_header(uuu: &mut SHttpConnector, retry: &mut SRetry, extract: E
         let mut status;
         loop {
             let mut n = 0;
-            status = s_read_data(uuu, null_mut(), 0, &mut n, eIO_ReadPlain);
+            status = s_read_data(uuu, &mut [], &mut n, eIO_ReadPlain);
             uuu.received = uuu.received.wrapping_add(n as u64);
             if status != eIO_Success {
                 break;
@@ -1374,7 +1352,7 @@ unsafe fn s_read_header(uuu: &mut SHttpConnector, retry: &mut SRetry, extract: E
         }
         CORE_LOG_X!(Connect_HTTP, 19, eLOG_Warning, x_http(uuu), "Server error message incomplete (", io_status_str(status), ")");
     } else {
-        buf_erase(uuu.http);
+        buf_erase(&mut uuu.http);
     }
     eIO_Unknown
 }
@@ -1395,11 +1373,8 @@ unsafe fn s_pre_read(uuu: &mut SHttpConnector, timeout: *const STimeout, extract
         }
 
         if uuu.conn_state == eCS_WriteRequest {
-            buf_erase(uuu.w_buf);
-            if !buf_write(&mut uuu.w_buf, b"0\r\n\r\n".as_ptr().cast(), 5) {
-                status = eIO_Unknown;
-                break;
-            }
+            buf_erase(&mut uuu.w_buf);
+            buf_write(&mut uuu.w_buf, b"0\r\n\r\n");
             uuu.w_len = 5;
             uuu.conn_state = eCS_FlushRequest;
             status = s_connect_and_send(uuu, timeout, extract);
@@ -1429,7 +1404,7 @@ unsafe fn s_pre_read(uuu: &mut SHttpConnector, timeout: *const STimeout, extract
         status = s_read_header(uuu, &mut retry, extract);
         if status == eIO_Success {
             /* pending output data no longer needed */
-            buf_erase(uuu.w_buf);
+            buf_erase(&mut uuu.w_buf);
             break;
         }
 
@@ -1449,9 +1424,7 @@ unsafe fn s_pre_read(uuu: &mut SHttpConnector, timeout: *const STimeout, extract
         }
     }
 
-    if buf_size(uuu.http) != 0 && !buf_splice(&mut uuu.r_buf, uuu.http) {
-        buf_erase(uuu.http);
-    }
+    buf_splice(&mut uuu.r_buf, &mut uuu.http);
     status
 }
 
@@ -1465,7 +1438,7 @@ unsafe fn x_close(uuu: &mut SHttpConnector) {
 }
 
 /// Read non-header data from connection
-unsafe fn s_read(uuu: &mut SHttpConnector, buf: *mut c_void, size: usize, n_read: *mut usize) -> EIO_Status {
+unsafe fn s_read(uuu: &mut SHttpConnector, buf: &mut [u8], n_read: &mut usize) -> EIO_Status {
     let mut status = eIO_Success;
 
     if uuu.conn_state & eCS_DoneBody == eCS_DoneBody {
@@ -1496,7 +1469,7 @@ unsafe fn s_read(uuu: &mut SHttpConnector, buf: *mut c_void, size: usize, n_read
         status = eIO_Closed;
     } else {
         /* just read, with no URL-decoding */
-        status = s_read_data(uuu, buf, size, n_read, eIO_ReadPlain);
+        status = s_read_data(uuu, buf, n_read, eIO_ReadPlain);
         uuu.received += *n_read as u64;
     }
 
@@ -1535,19 +1508,17 @@ unsafe fn s_read(uuu: &mut SHttpConnector, buf: *mut c_void, size: usize, n_read
 unsafe fn s_disconnect(uuu: &mut SHttpConnector, timeout: *const STimeout, extract: EExtractMode) -> EIO_Status {
     let mut status = eIO_Success;
 
-    buf_erase(uuu.http);
+    buf_erase(&mut uuu.http);
     if extract == eEM_Drop {
-        buf_erase(uuu.r_buf);
+        buf_erase(&mut uuu.r_buf);
     } else if uuu.conn_state != eCS_Eom {
         status = s_pre_read(uuu, timeout, extract);
         if status == eIO_Success {
             let mut x_buf = vec![0u8; HTTP_SOAK_READ_SIZE];
             loop {
                 let mut x_read = 0;
-                status = s_read(uuu, x_buf.as_mut_ptr().cast(), HTTP_SOAK_READ_SIZE, &mut x_read);
-                if !buf_write(&mut uuu.r_buf, x_buf.as_ptr().cast(), x_read) {
-                    status = eIO_Unknown;
-                }
+                status = s_read(uuu, &mut x_buf, &mut x_read);
+                buf_write(&mut uuu.r_buf, &x_buf[..x_read]);
                 if status != eIO_Success {
                     break;
                 }
@@ -1588,9 +1559,6 @@ unsafe fn s_destroy_http_connector(uuu: *mut SHttpConnector) {
         cleanup(uuu.user_data);
     }
     conn_net_info_destroy(uuu.net_info);
-    buf_destroy(uuu.r_buf);
-    buf_destroy(uuu.w_buf);
-    buf_destroy(uuu.http);
 }
 
 /***********************************************************************
@@ -1619,14 +1587,14 @@ unsafe fn s_vt_wait(connector: CONNECTOR, event: EIO_Event, timeout: *const STim
     let uuu = handle(connector);
     match event {
         eIO_Read => {
-            if buf_size(uuu.r_buf) != 0 {
+            if buf_size(&uuu.r_buf) != 0 {
                 return eIO_Success;
             }
             if uuu.can_connect == fCC_None {
                 return eIO_Closed;
             }
             let mut status = s_pre_read(uuu, timeout, eEM_Wait);
-            if buf_size(uuu.r_buf) != 0 {
+            if buf_size(&uuu.r_buf) != 0 {
                 return eIO_Success;
             }
             if status != eIO_Success {
@@ -1645,7 +1613,7 @@ unsafe fn s_vt_wait(connector: CONNECTOR, event: EIO_Event, timeout: *const STim
             if !x_is_write_thru(uuu) {
                 return if !uuu.sock.is_null() && uuu.can_connect == fCC_Once { eIO_Closed } else { eIO_Success };
             }
-            if uuu.sock.is_null() && buf_size(uuu.w_buf) == 0 {
+            if uuu.sock.is_null() && buf_size(&uuu.w_buf) == 0 {
                 return eIO_Success;
             }
             if uuu.sock.is_null() || uuu.conn_state < eCS_ReadHeader {
@@ -1662,7 +1630,8 @@ unsafe fn s_vt_wait(connector: CONNECTOR, event: EIO_Event, timeout: *const STim
     }
 }
 
-unsafe fn s_vt_write(connector: CONNECTOR, buf: *const c_void, size: usize, n_written: *mut usize, timeout: *const STimeout) -> EIO_Status {
+unsafe fn s_vt_write(connector: CONNECTOR, buf: &[u8], n_written: &mut usize, timeout: *const STimeout) -> EIO_Status {
+    let size = buf.len();
     let uuu = handle(connector);
 
     /* store the write timeout */
@@ -1692,7 +1661,7 @@ unsafe fn s_vt_write(connector: CONNECTOR, buf: *const c_void, size: usize, n_wr
 
     /* write-through with HTTP/1.1 */
     if x_is_write_thru(uuu) {
-        if buf_size(uuu.w_buf) != 0 {
+        if buf_size(&uuu.w_buf) != 0 {
             let status = s_connect_and_send(uuu, timeout, eEM_Flush);
             if status != eIO_Success {
                 return status;
@@ -1700,14 +1669,10 @@ unsafe fn s_vt_write(connector: CONNECTOR, buf: *const c_void, size: usize, n_wr
         }
         if size != 0 {
             let prefix = format!("{size:x}\r\n");
-            buf_erase(uuu.w_buf);
-            if !buf_write(&mut uuu.w_buf, prefix.as_ptr().cast(), prefix.len())
-                || !buf_write(&mut uuu.w_buf, buf, size)
-                || !buf_write(&mut uuu.w_buf, b"\r\n".as_ptr().cast(), 2)
-            {
-                buf_erase(uuu.w_buf);
-                return eIO_Unknown;
-            }
+            buf_erase(&mut uuu.w_buf);
+            buf_write(&mut uuu.w_buf, prefix.as_bytes());
+            buf_write(&mut uuu.w_buf, buf);
+            buf_write(&mut uuu.w_buf, b"\r\n");
             *n_written = size;
             uuu.w_len = size + prefix.len() + 2;
             uuu.entity = true;
@@ -1716,9 +1681,7 @@ unsafe fn s_vt_write(connector: CONNECTOR, buf: *const c_void, size: usize, n_wr
     }
 
     /* accumulate all output in a memory buffer "as is" (without URL-encoding) */
-    if !buf_write(&mut uuu.w_buf, buf, size) {
-        return eIO_Unknown;
-    }
+    buf_write(&mut uuu.w_buf, buf);
     *n_written = size;
     eIO_Success
 }
@@ -1743,17 +1706,17 @@ unsafe fn s_vt_flush(connector: CONNECTOR, timeout: *const STimeout) -> EIO_Stat
         return eIO_Success;
     }
     let status = if x_is_write_thru(uuu) { s_connect_and_send(uuu, timeout, eEM_Flush) } else { s_pre_read(uuu, timeout, eEM_Flush) };
-    if buf_size(uuu.r_buf) != 0 { eIO_Success } else { status }
+    if buf_size(&uuu.r_buf) != 0 { eIO_Success } else { status }
 }
 
-unsafe fn s_vt_read(connector: CONNECTOR, buf: *mut c_void, size: usize, n_read: *mut usize, timeout: *const STimeout) -> EIO_Status {
+unsafe fn s_vt_read(connector: CONNECTOR, buf: &mut [u8], n_read: &mut usize, timeout: *const STimeout) -> EIO_Status {
     let uuu = handle(connector);
-    let extract = if buf_size(uuu.r_buf) != 0 { eEM_Flush } else { eEM_Read };
+    let extract = if buf_size(&uuu.r_buf) != 0 { eEM_Flush } else { eEM_Read };
     let mut status = if uuu.can_connect & fCC_Once != 0 { s_pre_read(uuu, timeout, extract) } else { eIO_Unknown };
-    let x_read = buf_read(uuu.r_buf, buf, size);
+    let x_read = buf_read(&mut uuu.r_buf, buf);
 
-    if x_read < size && extract == eEM_Read && status == eIO_Success {
-        status = s_read(uuu, buf.cast::<u8>().add(x_read).cast(), size - x_read, n_read);
+    if x_read < buf.len() && extract == eEM_Read && status == eIO_Success {
+        status = s_read(uuu, &mut buf[x_read..], n_read);
         *n_read += x_read;
     } else {
         *n_read = x_read;
@@ -1778,14 +1741,14 @@ unsafe fn s_vt_close(connector: CONNECTOR, timeout: *const STimeout) -> EIO_Stat
     /* Send the accumulated output data(if any) to server, then close the socket.  Regardless of the flush, clear both input and output
      * buffers.
      */
-    if uuu.can_connect & fCC_Once != 0 && ((uuu.sock.is_null() && buf_size(uuu.w_buf) != 0) || uuu.flags & fHTTP_Flushable != 0) {
+    if uuu.can_connect & fCC_Once != 0 && ((uuu.sock.is_null() && buf_size(&uuu.w_buf) != 0) || uuu.flags & fHTTP_Flushable != 0) {
         /* "WRITE" mode and data (or just flag) is still pending */
         s_pre_read(uuu, timeout, eEM_Drop);
     }
     s_disconnect(uuu, timeout, eEM_Drop);
 
     /* clear pending output data, if any */
-    buf_erase(uuu.w_buf);
+    buf_erase(&mut uuu.w_buf);
     eIO_Success
 }
 
@@ -1948,9 +1911,9 @@ unsafe fn s_create_http_connector(
         sock: null_mut(),
         o_timeout: None,
         w_timeout: None,
-        http: null_mut(),
-        r_buf: null_mut(),
-        w_buf: null_mut(),
+        http: BUF::default(),
+        r_buf: BUF::default(),
+        w_buf: BUF::default(),
         w_len: 0,
         expected: 0,
         received: 0,
@@ -2019,22 +1982,19 @@ pub unsafe fn http_create_tunnel_ex(
 
     let mut http_code = 0;
     let u = &mut *uuu;
-    if init_data.is_empty() || buf_write(&mut u.w_buf, init_data.as_ptr().cast(), init_data.len()) {
-        u.sock = *sock;
-        let timeout = (*u.net_info).timeout;
-        status = s_pre_read(u, timeout, eEM_Wait);
-        if status == eIO_Success {
-            *sock = u.sock;
-            u.sock = null_mut();
-        } else {
-            http_code = u.http_code;
-            if !u.sock.is_null() {
-                s_drop_connection(u, eCS_Eom);
-            }
-            *sock = null_mut();
-        }
+    buf_write(&mut u.w_buf, init_data);
+    u.sock = *sock;
+    let timeout = (*u.net_info).timeout;
+    status = s_pre_read(u, timeout, eEM_Wait);
+    if status == eIO_Success {
+        *sock = u.sock;
+        u.sock = null_mut();
     } else {
-        status = eIO_Unknown;
+        http_code = u.http_code;
+        if !u.sock.is_null() {
+            s_drop_connection(u, eCS_Eom);
+        }
+        *sock = null_mut();
     }
 
     s_destroy_http_connector(uuu);

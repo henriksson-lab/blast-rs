@@ -14,7 +14,7 @@ use super::ncbi_types::*;
 use super::ncbi_util::*;
 use crate::corelib::string;
 use crate::{CORE_LOG_X, STR};
-use core::ffi::{CStr, c_char, c_int, c_void};
+use core::ffi::{CStr, c_char, c_int};
 use core::ptr::{null, null_mut};
 use libc::{free, memchr, memcpy, memmove, strcasecmp, strchr, strcmp, strcspn, strlen, strncasecmp, strspn, strstr, strtol, strtoul};
 use std::ffi::CString;
@@ -1923,16 +1923,12 @@ pub unsafe fn url_connect_ex(
  * StripToPattern()
  */
 
-/// what: eIO_Read | eIO_Write (to pushback)
-type FDoIO = unsafe fn(stream: *mut c_void, buf: *mut c_void, size: usize, n_read: *mut usize, what: EIO_Event) -> EIO_Status;
-
-unsafe fn s_strip_to_pattern(stream: *mut c_void, io_func: FDoIO, pattern: &[u8], discard: *mut BUF, n_discarded: *mut usize) -> EIO_Status {
-    let mut n = 0;
-    let mut retval = eIO_Success;
-    if !n_discarded.is_null() {
-        *n_discarded = 0;
-    }
-    if stream.is_null() {
+/// Discard all input data before (and including) the first occurrence of "pattern", and add the stripped data to "discard".
+/// "*n_discarded" will return the number of actually stripped bytes. (`s_StripToPattern()` for a socket)
+pub unsafe fn sock_strip_to_pattern(sock: SOCK, pattern: &[u8], discard: &mut BUF, n_discarded: &mut usize) -> EIO_Status {
+    let retval;
+    *n_discarded = 0;
+    if sock.is_null() {
         return eIO_InvalidArg;
     }
 
@@ -1941,23 +1937,17 @@ unsafe fn s_strip_to_pattern(stream: *mut c_void, io_func: FDoIO, pattern: &[u8]
     if pattern.is_empty() {
         /* read/discard until EOF */
         loop {
-            let mut status = io_func(stream, buf.as_mut_ptr().cast(), buf.len(), &mut n, eIO_Read);
+            let mut n = 0;
+            let status = sock_read(sock, &mut buf, &mut n, eIO_ReadPlain);
             if n == 0 {
-                retval = status;
-                break;
+                return status;
             }
-            if !discard.is_null() && !buf_write(discard, buf.as_ptr().cast(), n) {
-                status = eIO_Unknown;
-            }
-            if !n_discarded.is_null() {
-                *n_discarded += n;
-            }
+            buf_write(discard, &buf[..n]);
+            *n_discarded += n;
             if status != eIO_Success {
-                retval = status;
-                break;
+                return status;
             }
         }
-        return retval;
     }
 
     /* pattern search case */
@@ -1966,7 +1956,7 @@ unsafe fn s_strip_to_pattern(stream: *mut c_void, io_func: FDoIO, pattern: &[u8]
     loop {
         /* read; search for the pattern; store/count the discarded data */
         let mut x_read = 0;
-        let mut status = io_func(stream, buf.as_mut_ptr().add(n_read).cast(), buf.len() - n_read, &mut x_read, eIO_Read);
+        let status = sock_read(sock, &mut buf[n_read..], &mut x_read, eIO_ReadPlain);
         if x_read == 0 {
             retval = status;
             break;
@@ -1978,29 +1968,17 @@ unsafe fn s_strip_to_pattern(stream: *mut c_void, io_func: FDoIO, pattern: &[u8]
             if let Some(found) = buf[..n_stored].windows(pattern.len()).position(|w| w == pattern) {
                 /* pattern found */
                 let x_discarded = found + pattern.len();
-                if !discard.is_null() && !buf_write(discard, buf.as_ptr().add(n_read).cast(), x_discarded - n_read) {
-                    retval = eIO_Unknown;
-                }
-                if !n_discarded.is_null() {
-                    *n_discarded += x_discarded - n_read;
-                }
+                buf_write(discard, &buf[n_read..x_discarded]);
+                *n_discarded += x_discarded - n_read;
                 /* return the unused portion to the stream */
-                status = io_func(stream, buf.as_mut_ptr().add(x_discarded).cast(), n_stored - x_discarded, null_mut(), eIO_Write);
-                if retval == eIO_Success {
-                    retval = status;
-                }
+                retval = sock_pushback(sock, &buf[x_discarded..n_stored]);
                 break;
             }
         }
 
         /* pattern still not found */
-        if !n_discarded.is_null() {
-            *n_discarded += x_read;
-        }
-        if !discard.is_null() && !buf_write(discard, buf.as_ptr().add(n_read).cast(), x_read) {
-            retval = eIO_Unknown;
-            break;
-        }
+        *n_discarded += x_read;
+        buf_write(discard, &buf[n_read..n_stored]);
         if status != eIO_Success {
             retval = status;
             break;
@@ -2013,19 +1991,6 @@ unsafe fn s_strip_to_pattern(stream: *mut c_void, io_func: FDoIO, pattern: &[u8]
         }
     }
     retval
-}
-
-unsafe fn s_sock_io(stream: *mut c_void, buf: *mut c_void, size: usize, n_read: *mut usize, what: EIO_Event) -> EIO_Status {
-    match what {
-        eIO_Read => sock_read(stream.cast(), buf, size, n_read, eIO_ReadPlain),
-        _ => sock_pushback(stream.cast(), buf, size),
-    }
-}
-
-/// Discard all input data before (and including) the first occurrence of "pattern". If "discard" is not NULL then add the stripped data to
-/// it. If "n_discarded" is not NULL then "*n_discarded" will return the number of actually stripped bytes.
-pub unsafe fn sock_strip_to_pattern(sock: SOCK, pattern: &[u8], discard: *mut BUF, n_discarded: *mut usize) -> EIO_Status {
-    s_strip_to_pattern(sock.cast(), s_sock_io, pattern, discard, n_discarded)
 }
 
 /****************************************************************************
