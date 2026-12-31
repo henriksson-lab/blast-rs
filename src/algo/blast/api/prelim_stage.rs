@@ -313,7 +313,8 @@ impl CBlastPrelimSearch {
                     let query_data = chunk_qf.make_local_query_data(&self.m_Options)?;
                     let chunk_queries = query_data.get_sequence_blk()?;
                     get_db_index_set_using_threads_fn()(self.is_multi_threaded());
-                    get_db_index_run_search_fn()(chunk_queries, opts_memento.m_LutOpts, opts_memento.m_InitWordOpts)?;
+                    // Safety: the options are in the snapshot, and the sequences exist until the search below ends
+                    unsafe { get_db_index_run_search_fn()(chunk_queries, &*opts_memento.m_LutOpts, &*opts_memento.m_InitWordOpts)? };
 
                     let chunk_data = chunk_data.borrow().clone();
                     self.x_search(&chunk_data, &opts_memento)?;
@@ -355,7 +356,8 @@ impl CBlastPrelimSearch {
         } else {
             let internal_data = self.m_InternalData.borrow().clone();
             get_db_index_set_using_threads_fn()(self.is_multi_threaded());
-            get_db_index_run_search_fn()(internal_data.m_Queries, opts_memento.m_LutOpts, opts_memento.m_InitWordOpts)?;
+            // Safety: the options are in the snapshot, and the sequences exist until the search below ends
+            unsafe { get_db_index_run_search_fn()(internal_data.m_Queries, &*opts_memento.m_LutOpts, &*opts_memento.m_InitWordOpts)? };
             self.x_search(&internal_data, &opts_memento)?;
         }
         Ok(self.m_InternalData.clone())

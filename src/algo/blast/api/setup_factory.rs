@@ -314,7 +314,8 @@ impl CSetupFactory {
         }
 
         if !seqsrc.is_null() {
-            get_db_index_set_query_info_fn()(retval, lookup_segments_wrap);
+            // Safety: the table was just made
+            get_db_index_set_query_info_fn()(unsafe { &mut *retval }, lookup_segments_wrap);
         }
 
         Ok(retval)
