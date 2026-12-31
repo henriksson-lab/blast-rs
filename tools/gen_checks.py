@@ -36,8 +36,15 @@ def record(tu, mod, name, e_, cexpr):
             record(tu, mod, f'{name}_{f["name"]}', f['nested'], f'{cexpr}.{f["name"]}')
 
 
+def same_layout(mod, name):
+    """False for a type that is safe Rust now, whose layout is its own"""
+    f = f'{ROOT}/{"" if mod[0] == "algo" else "ncbi-toolkit/"}src/{"/".join(mod)}.rs'
+    k = re.search(rf'(?m)^((?:#\[.*\]\n)*)pub struct {name} \{{', open(f).read()) if os.path.exists(f) else None
+    return not k or 'repr(C' in k.group(1)
+
+
 for (mod, name), r in m.records.items():
-    if e.keep(mod, name):
+    if e.keep(mod, name) and same_layout(mod, name):
         tag = name if (r['tag'] is None or r.get('typedef_off') is not None) else f'{r["kind"]} {name}'
         record(r['tu'], mod, name, r, f'(*({tag}*)0)')
 for name, (mod, ty) in e.consts.items():

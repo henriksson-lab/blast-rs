@@ -30,3 +30,9 @@ s_BlastSmallAaScanSubject | numbers | looks up blocks of 128 words before it cop
 s_BlastCompressedAaScanSubject | numbers | looks up blocks of 128 words before it copies their hits, for speed
 s_BlastEvenGapLinkHSPs | numbers | tests 16 HSPs at once, for speed
 s_FindFirstMismatch | numbers | compares 8 bases at a time, for speed
+s_SavedParametersFree | calls | a Box owns the memory
+s_SavedParametersNew | calls | allocations that fail end the program, so there is nothing to undo
+s_context_of | place | the sums that Blast_TargetFreqEntropy and Blast_EntropyOldFreqNewContext both compute
+s_copy_stop_scores | place | the end of s_ScoresStdAlphabet and s_ScaleSquareMatrix
+s_not_supported | place | the message of the functions of matrix_frequency_data.c
+nlm_rows_mut | place | the rows of a matrix of the core as slices

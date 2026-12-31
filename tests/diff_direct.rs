@@ -13,6 +13,33 @@ use std::ffi::{CStr, CString, c_char};
 use std::fmt::Write;
 use std::ptr::{null, null_mut};
 
+/// The functions of composition_adjustment that are safe Rust, with the arguments of the original.
+mod safe {
+    #![allow(clippy::missing_safety_doc)]
+    use blast_rs::algo::blast::composition_adjustment::{compo_mode_condition as m, composition_adjustment as c, matrix_frequency_data as d, nlm_linear_algebra::Nlm_DenseMatrix};
+    use std::ffi::{CStr, c_char};
+    use std::slice::{from_raw_parts as s, from_raw_parts_mut as sm};
+
+    unsafe fn dense(p: *mut *mut f64) -> Nlm_DenseMatrix<f64> {
+        let mut m = Nlm_DenseMatrix::new(20, 20);
+        for i in 0..20 { m[i].copy_from_slice(unsafe { s(*p.add(i), 20) }) }
+        m
+    }
+    pub unsafe extern "C-unwind" fn matrix_entropy(p: *mut *mut f64, n: i32, a: *const f64, b: *const f64, lambda: f64) -> f64 { unsafe { c::blast_matrix_entropy(&dense(p), n, s(a, 20), s(b, 20), lambda) } }
+    pub unsafe extern "C-unwind" fn target_freq_entropy(p: *mut *mut f64) -> f64 { unsafe { c::blast_target_freq_entropy(&dense(p)) } }
+    pub unsafe extern "C-unwind" fn avg_score(m: *mut f64, n: i32, inc: i32, probs: *const f64) -> f64 { unsafe { c::s_calc_avg_score(s(m, 20), n, inc, s(probs, 20)) } }
+    pub unsafe extern "C-unwind" fn just_scale(q: i32, t: i32, a: *const f64, b: *const f64, name: *const c_char) -> i32 { unsafe { m::s_just_scale_old_matrix(q, t, s(a, 20), s(b, 20), CStr::from_ptr(name)) as i32 } }
+    pub unsafe extern "C-unwind" fn never_adjust(q: i32, t: i32, a: *const f64, b: *const f64, name: *const c_char) -> i32 { unsafe { m::s_never_adjust_matrix(q, t, s(a, 20), s(b, 20), CStr::from_ptr(name)) as i32 } }
+    pub unsafe extern "C-unwind" fn joint_probs(p: *mut *mut f64, a: *mut f64, b: *mut f64, name: *const c_char) -> i32 { unsafe {
+        let mut t = dense(p);
+        let r = d::blast_get_joint_probs_for_matrix(&mut t, sm(a, 20), sm(b, 20), CStr::from_ptr(name));
+        for i in 0..20 { sm(*p.add(i), 20).copy_from_slice(&t[i]) }
+        r
+    } }
+    pub unsafe extern "C-unwind" fn background(name: *const c_char) -> *const f64 { unsafe { d::blast_get_matrix_background_freq(CStr::from_ptr(name)).map_or(std::ptr::null(), |f| f.as_ptr()) } }
+    pub unsafe extern "C-unwind" fn entropy_new_context(e: *mut f64, l: *mut f64, n: *mut i32, p: *mut *mut f64, a: *const f64, b: *const f64) -> i32 { unsafe { c::blast_entropy_old_freq_new_context(&mut *e, &mut *l, &mut *n, &dense(p), s(a, 20), s(b, 20)) } }
+}
+
 #[track_caller]
 fn both(name: &str, f: impl Fn(Side, &mut String)) {
     let run = |s: Side| { let mut o = String::new(); f(s, &mut o); o };
@@ -441,21 +468,28 @@ fn composition_helpers() {
             let mut p: Vec<*mut f64> = v.iter_mut().map(|r| r.as_mut_ptr()).collect();
             let freq = |g: &mut Rng| { let f: Vec<f64> = (0..20).map(|_| 0.01 + g.unit()).collect(); let t: f64 = f.iter().sum(); f.iter().map(|x| x / t).collect::<Vec<_>>() };
             let (a, b) = (freq(&mut g), freq(&mut g));
-            say!(o, "{}", hex(k!(s, blast_matrix_entropy(p.as_mut_ptr(), 20, a.as_ptr(), b.as_ptr(), 0.3176))));
-            if round % 2 == 0 { say!(o, "{}", hex(k!(s, blast_target_freq_entropy(p.as_mut_ptr())))) }
-            say!(o, "{}", hex(k!(s, s_calc_avg_score(v[0].as_mut_ptr(), 20, 1, a.as_ptr()))));
-            say!(o, "{} {}", k!(s, s_just_scale_old_matrix(200, 300, a.as_ptr(), b.as_ptr(), c"BLOSUM62".as_ptr())), k!(s, s_never_adjust_matrix(200, 300, a.as_ptr(), b.as_ptr(), c"BLOSUM62".as_ptr())));
+            say!(o, "{}", hex(calls_fn!(s, crate::safe::matrix_entropy, oracle_composition_adjustment__Blast_MatrixEntropy, (_, _, _, _, _))(p.as_mut_ptr(), 20, a.as_ptr(), b.as_ptr(), 0.3176)));
+            if round % 2 == 0 { say!(o, "{}", hex(calls_fn!(s, crate::safe::target_freq_entropy, oracle_composition_adjustment__Blast_TargetFreqEntropy, (_))(p.as_mut_ptr()))) }
+            say!(o, "{}", hex(calls_fn!(s, crate::safe::avg_score, oracle_composition_adjustment__s_CalcAvgScore, (_, _, _, _))(v[0].as_mut_ptr(), 20, 1, a.as_ptr())));
+            say!(o, "{} {}", calls_fn!(s, crate::safe::just_scale, oracle_compo_mode_condition__s_JustScaleOldMatrix, (_, _, _, _, _))(200, 300, a.as_ptr(), b.as_ptr(), c"BLOSUM62".as_ptr()), calls_fn!(s, crate::safe::never_adjust, oracle_compo_mode_condition__s_NeverAdjustMatrix, (_, _, _, _, _))(200, 300, a.as_ptr(), b.as_ptr(), c"BLOSUM62".as_ptr()));
             // Joint frequencies of a real matrix, contexts further and further away.
             let mut t: Vec<Vec<f64>> = (0..20).map(|_| vec![0.; 20]).collect();
             let mut tp: Vec<*mut f64> = t.iter_mut().map(|r| r.as_mut_ptr()).collect();
             let (mut ra, mut rb) = (vec![0.; 20], vec![0.; 20]);
-            say!(o, "{}", k!(s, blast_get_joint_probs_for_matrix(tp.as_mut_ptr(), ra.as_mut_ptr(), rb.as_mut_ptr(), c"BLOSUM62".as_ptr())));
+            say!(o, "{}", calls_fn!(s, crate::safe::joint_probs, oracle_matrix_frequency_data__Blast_GetJointProbsForMatrix, (_, _, _, _))(tp.as_mut_ptr(), ra.as_mut_ptr(), rb.as_mut_ptr(), c"BLOSUM62".as_ptr()));
             let w = round as f64 / 20.;
             let mix = |x: &[f64], y: &[f64]| x.iter().zip(y).map(|(x, y)| (1. - w) * x + w * y).collect::<Vec<_>>();
             let (qa, qb) = (mix(&ra, &a), mix(&rb, &b));
             let (mut e, mut l, mut n) = (0., 0., 0);
-            say!(o, "{}", k!(s, blast_entropy_old_freq_new_context(&mut e, &mut l, &mut n, tp.as_mut_ptr(), qa.as_ptr(), qb.as_ptr())));
+            say!(o, "{}", calls_fn!(s, crate::safe::entropy_new_context, oracle_composition_adjustment__Blast_EntropyOldFreqNewContext, (_, _, _, _, _, _))(&mut e, &mut l, &mut n, tp.as_mut_ptr(), qa.as_ptr(), qb.as_ptr()));
             say!(o, "{} {} {n}", hex(e), hex(l));
+        }
+    });
+    both("freeing memory", |s, o| unsafe {
+        for size in [0, 8] {
+            let mut p: *mut std::ffi::c_void = if size == 0 { null_mut() } else { libc::malloc(size) };
+            k!(s, _sfree(&mut p));
+            say!(o, "{}", p.is_null());
         }
     });
     both("alignment lists and heaps", |s, o| unsafe {
@@ -476,7 +510,7 @@ fn composition_helpers() {
         let sbp = k!(s, blast_score_blk_new(BLASTAA_SEQ_CODE as u8, 1));
         (*sbp).name = libc::strdup(c"BLOSUM62".as_ptr());
         say!(o, "{}", k!(s, blast_score_blk_matrix_fill(sbp, None)));
-        let std = k!(s, blast_get_matrix_background_freq(c"BLOSUM62".as_ptr()));
+        let std = calls_fn!(s, crate::safe::background, oracle_matrix_frequency_data__Blast_GetMatrixBackgroundFreq, (_))(c"BLOSUM62".as_ptr());
         let q = random(&mut g, 60, true);
         let mut rows: Vec<*mut i32> = q.iter().map(|&c| *(*(*sbp).matrix).data.add(c as usize)).collect();
         let bg: Vec<f64> = (0..28).map(|i| if std.is_null() { 0.05 } else { 0.03 + 0.001 * i as f64 }).collect();

@@ -1,10 +1,9 @@
 //! Port of `include/algo/blast/composition_adjustment/compo_mode_condition.h` and `src/algo/blast/composition_adjustment/compo_mode_condition.c` (NCBI BLAST+ 2.17.0).
 
-use core::ffi::c_char;
+use core::ffi::CStr;
 use crate::algo::blast::composition_adjustment::composition_adjustment::blast_get_relative_entropy;
 use crate::algo::blast::composition_adjustment::composition_constants::{COMPO_NUM_TRUE_AA, ECompoAdjustModes, EMatrixAdjustRule, eCompoScaleOldMatrix, eDontAdjustMatrix, eUserSpecifiedRelEntropy};
 use crate::algo::blast::composition_adjustment::matrix_frequency_data::blast_get_matrix_background_freq;
-use crate::algo::blast::core::ncbi_std::FALSE;
 use ncbi_toolkit::c_compat::acos;
 
 // ===== src/algo/blast/composition_adjustment/compo_mode_condition.c =====
@@ -29,59 +28,42 @@ pub const LENGTH_LOWER_THRESHOLD: i32 = 50;
 /// type of function used to choose a mode for composition-based
 /// statistics. The variables are Queryseq_length, Matchseq_length,
 /// query_amino_count, match_amino_account and matrix_name.
-pub type Condition = Option<unsafe extern "C-unwind" fn(i32, i32, *const f64, *const f64, *const c_char) -> EMatrixAdjustRule>;
+pub type Condition = Option<fn(i32, i32, &[f64], &[f64], &CStr) -> EMatrixAdjustRule>;
 
 /// Return true if length > 50 and the two most frequent letters
 /// occur a total of more that 40% of the time.
-pub unsafe extern "C-unwind" fn s_high_pair_frequencies(letter_probs: *const f64, length: i32) -> i32 {
-    let mut i: i32; /*index*/
+pub fn s_high_pair_frequencies(letter_probs: &[f64], length: i32) -> bool {
     let mut max: f64;
     let mut second: f64; /*two highest letter probabilities*/
 
     if length <= LENGTH_LOWER_THRESHOLD {
-        return FALSE as i32;
+        return false;
     }
     max = 0.0;
     second = 0.0;
-    i = 0;
-    while i < COMPO_NUM_TRUE_AA {
-        if *letter_probs.offset(i as isize) > second {
-            second = *letter_probs.offset(i as isize);
-            if *letter_probs.offset(i as isize) > max {
+    for &prob in letter_probs {
+        if prob > second {
+            second = prob;
+            if prob > max {
                 second = max;
-                max = *letter_probs.offset(i as isize);
+                max = prob;
             }
         }
-        i += 1;
     }
-    (max + second > HIGH_PAIR_THRESHOLD) as i32
+    max + second > HIGH_PAIR_THRESHOLD
 }
 
 /// Return true if either the query or the matching sequences
 /// passes the test in s_HighPairFrequencies.
-pub unsafe extern "C-unwind" fn s_high_pair_either_seq(
-    p_query: *const f64,
-    length1: i32,
-    p_match: *const f64,
-    length2: i32,
-) -> i32 {
-    let result1: i32;
-    let result2: i32;
+pub fn s_high_pair_either_seq(p_query: &[f64], length1: i32, p_match: &[f64], length2: i32) -> bool {
+    let result1 = s_high_pair_frequencies(p_query, length1);
+    let result2 = s_high_pair_frequencies(p_match, length2);
 
-    result1 = s_high_pair_frequencies(p_query, length1);
-    result2 = s_high_pair_frequencies(p_match, length2);
-
-    (result1 != 0 || result2 != 0) as i32
+    result1 || result2
 }
 
 /// Return eDontAdjustMatrix unconditionally
-pub extern "C-unwind" fn s_never_adjust_matrix(
-    len_query: i32,
-    len_match: i32,
-    p_query: *const f64,
-    p_match: *const f64,
-    matrix_name: *const c_char,
-) -> EMatrixAdjustRule {
+pub fn s_never_adjust_matrix(len_query: i32, len_match: i32, p_query: &[f64], p_match: &[f64], matrix_name: &CStr) -> EMatrixAdjustRule {
     /* Suppress unused variable warnings */
     let _ = len_query;
     let _ = len_match;
@@ -93,13 +75,7 @@ pub extern "C-unwind" fn s_never_adjust_matrix(
 }
 
 /// Return eCompoScaleOldMatrix unconditionally
-pub extern "C-unwind" fn s_just_scale_old_matrix(
-    len_query: i32,
-    len_match: i32,
-    p_query: *const f64,
-    p_match: *const f64,
-    matrix_name: *const c_char,
-) -> EMatrixAdjustRule {
+pub fn s_just_scale_old_matrix(len_query: i32, len_match: i32, p_query: &[f64], p_match: &[f64], matrix_name: &CStr) -> EMatrixAdjustRule {
     /* Suppress unused variable warnings */
     let _ = len_query;
     let _ = len_match;
@@ -113,13 +89,7 @@ pub extern "C-unwind" fn s_just_scale_old_matrix(
 /// A function used to choose a mode for composition-based statistics.
 /// If this function is used relative-entropy score adjustment is
 /// always applied, with a fixed value as the target relative entropy
-pub extern "C-unwind" fn s_test_to_apply_re_adjustment_unconditional(
-    len_query: i32,
-    len_match: i32,
-    p_query: *const f64,
-    p_match: *const f64,
-    matrix_name: *const c_char,
-) -> EMatrixAdjustRule {
+pub fn s_test_to_apply_re_adjustment_unconditional(len_query: i32, len_match: i32, p_query: &[f64], p_match: &[f64], matrix_name: &CStr) -> EMatrixAdjustRule {
     /* Suppress unused variable warnings */
     let _ = len_query;
     let _ = len_match;
@@ -134,24 +104,17 @@ pub extern "C-unwind" fn s_test_to_apply_re_adjustment_unconditional(
 /// Decide whether a relative-entropy score adjustment should be used
 /// based on lengths and letter counts of the two matched sequences;
 /// matrix_name is the underlying score matrix
-pub unsafe extern "C-unwind" fn s_test_to_apply_re_adjustment_conditional(
-    len_query: i32,
-    len_match: i32,
-    p_query: *const f64,
-    p_match: *const f64,
-    matrix_name: *const c_char,
-) -> EMatrixAdjustRule {
+pub fn s_test_to_apply_re_adjustment_conditional(len_query: i32, len_match: i32, p_query: &[f64], p_match: &[f64], matrix_name: &CStr) -> EMatrixAdjustRule {
     /* which relative entropy mode to
     return */
     let which_rule: EMatrixAdjustRule;
-    let mut i: i32; /* loop indices */
     let mut p_query_: [f64; COMPO_NUM_TRUE_AA as usize] = [0.0; COMPO_NUM_TRUE_AA as usize];
     /*letter probabilities
     for query and match*/
     let mut p_match_: [f64; COMPO_NUM_TRUE_AA as usize] = [0.0; COMPO_NUM_TRUE_AA as usize];
     /* letter probabilities used in
     constructing matrix name*/
-    let p_matrix: *const f64;
+    let p_matrix: &[f64; COMPO_NUM_TRUE_AA as usize];
     let d_m_mat: f64;
     let d_q_mat: f64;
     /* distances between match and
@@ -176,19 +139,17 @@ pub unsafe extern "C-unwind" fn s_test_to_apply_re_adjustment_conditional(
     probabilities */
     let mut angle: f64;
 
-    p_matrix = blast_get_matrix_background_freq(matrix_name);
+    /* the caller has the data of the matrix already */
+    p_matrix = blast_get_matrix_background_freq(matrix_name).expect("a supported matrix");
 
-    i = 0;
-    while i < COMPO_NUM_TRUE_AA {
-        p_query_[i as usize] = *p_query.offset(i as isize);
-        p_match_[i as usize] = *p_match.offset(i as isize);
-        corr_factor += (p_query_[i as usize] - *p_matrix.offset(i as isize))
-            * (p_match_[i as usize] - *p_matrix.offset(i as isize));
-        i += 1;
+    p_query_.copy_from_slice(p_query);
+    p_match_.copy_from_slice(p_match);
+    for i in 0..COMPO_NUM_TRUE_AA as usize {
+        corr_factor += (p_query_[i] - p_matrix[i]) * (p_match_[i] - p_matrix[i]);
     }
-    d_m_mat = blast_get_relative_entropy(p_match_.as_mut_ptr(), p_matrix);
-    d_q_mat = blast_get_relative_entropy(p_query_.as_mut_ptr(), p_matrix);
-    d_m_q = blast_get_relative_entropy(p_match_.as_mut_ptr(), p_query_.as_mut_ptr());
+    d_m_mat = blast_get_relative_entropy(&p_match_, p_matrix);
+    d_q_mat = blast_get_relative_entropy(&p_query_, p_matrix);
+    d_m_q = blast_get_relative_entropy(&p_match_, &p_query_);
 
     angle = acos((d_m_mat * d_m_mat + d_q_mat * d_q_mat - d_m_q * d_m_q) / 2.0 / d_m_mat / d_q_mat);
     /* convert from radians to degrees */
@@ -203,7 +164,7 @@ pub unsafe extern "C-unwind" fn s_test_to_apply_re_adjustment_conditional(
         len_large = len_m;
         len_small = len_q;
     }
-    if s_high_pair_either_seq(p_query, len_query, p_match, len_match) != 0 {
+    if s_high_pair_either_seq(p_query, len_query, p_match, len_match) {
         which_rule = eUserSpecifiedRelEntropy;
     } else {
         if d_m_q > QUERY_MATCH_DISTANCE_THRESHOLD
@@ -218,7 +179,7 @@ pub unsafe extern "C-unwind" fn s_test_to_apply_re_adjustment_conditional(
     which_rule
 }
 
-pub static mut Cond_func: [Condition; 5] = [
+pub static Cond_func: [Condition; 5] = [
     Some(s_never_adjust_matrix),
     Some(s_just_scale_old_matrix),
     Some(s_test_to_apply_re_adjustment_conditional),
@@ -227,21 +188,15 @@ pub static mut Cond_func: [Condition; 5] = [
 ];
 
 /// Documented in compo_mode_condition.h.
-pub unsafe extern "C-unwind" fn blast_choose_matrix_adjust_rule(
+pub fn blast_choose_matrix_adjust_rule(
     length1: i32,
     length2: i32,
-    prob_array1: *const f64,
-    prob_array2: *const f64,
-    matrix_name: *const c_char,
+    prob_array1: &[f64],
+    prob_array2: &[f64],
+    matrix_name: &CStr,
     composition_adjust_mode: ECompoAdjustModes,
 ) -> EMatrixAdjustRule {
     let test_function_index: i32 = composition_adjust_mode as i32;
 
-    (Cond_func[test_function_index as usize].unwrap_unchecked())(
-        length1,
-        length2,
-        prob_array1,
-        prob_array2,
-        matrix_name,
-    )
+    Cond_func[test_function_index as usize].expect("one of the modes")(length1, length2, prob_array1, prob_array2, matrix_name)
 }

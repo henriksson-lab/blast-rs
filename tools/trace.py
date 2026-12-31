@@ -38,7 +38,7 @@ for f, s in src.items():
     for n, t in re.findall(r'(?m)^pub type (\w+) = (\w+);', s):
         alias[n] = t
     for k in re.finditer(r'(?ms)^pub (struct|union) (\w+) \{\n(.*?)^\}', s):
-        if k.group(1) == 'struct':
+        if k.group(1) == 'struct' and '#[repr(C)]' in s[s.rfind('\n\n', 0, k.start()):k.start()]:
             structs[k.group(2)] = (mod, [(a, t.strip()) for a, t in re.findall(r'(?m)^    pub (\w+): (.*),$', k.group(3))])
 
 
@@ -85,26 +85,37 @@ for l in open(f'{ROOT}/port/trace_exceptions.txt'):
     if len(p) == 3:
         exclude.setdefault(p[0], set()).add(p[1])
 
+rewritten = {}                                       # what differs from C besides the types
+for l in open(f'{ROOT}/port/rewritten.txt'):
+    p = [x.strip() for x in l.split('|')]
+    if len(p) == 3:
+        rewritten.setdefault(p[0], set()).add(p[1])
+
 rs, cs, names, untraced = {}, {}, [], []
 for i, r in enumerate(rows):
     names.append(r['c_name'])
     f = f"{ROOT}/{r['rust_file']}"
     n = trees[(r['c_file'], r['c_name'])]
     body = next(c for c in n['inner'] if c['kind'] == 'CompoundStmt')
-    k = re.search(r'(?ms)^pub (?:unsafe )?extern "C(?:-unwind)?" fn ' + r['rust_name'] + r'\(((?:[^()]|\([^()]*\))*)\)(?: -> ([^{]*?))? \{\n', src[f])
-    if n['loc'][2] or body['b'][2] or not k or 'function' in exclude.get(r['c_name'], ()):
+    k = re.search(r'(?ms)^pub (?:unsafe )?(?:extern "C(?:-unwind)?" )?fn ' + r['rust_name'] + r'\(((?:[^()]|\([^()]*\))*)\)(?: -> ([^{]*?))? \{\n', src[f])
+    if n['loc'][2] or body['b'][2] or not k or 'gone' in rewritten.get(r['c_name'], ()) or 'function' in exclude.get(r['c_name'], ()):
         untraced.append(r['c_name'])
         continue
     ps = [re.match(r'(?:mut )?(\w+): (.*)', p, re.S).groups() for p in split(k.group(1))]
     ps = [(a, re.sub(r'\s+', ' ', t)) for a, t in ps]
     cps = [c.get('name') for c in n['inner'] if c['kind'] == 'ParmVarDecl']
-    assert len(ps) == len(cps), r['c_name']
+    left = rewritten.get(r['c_name'], set())
+    assert left <= {f'-{c}' for c in cps}, (r['c_name'], left, cps)
+    kept = [c for c in cps if f'-{c}' not in left]
+    assert len(ps) == len(kept), r['c_name']
     ret = (k.group(2) or '').strip()
-    rv, cv, rp, cp = [], [], [], []
+    rv, cv, rp, cp, pre = [], [], [], [], []
 
     def add(a, c, t, dst_r, dst_c):
         if base(t) in SCALAR:
             dst_r.append(bits(a, t)); dst_c.append(f'TB({c})')
+        elif t.startswith('&'):
+            dst_r.append('1'); dst_c.append(f'({c}) != 0')
         elif t.startswith('*'):
             dst_r.append(f'!{a}.is_null() as u64'); dst_c.append(f'({c}) != 0')
         elif t.startswith('Option<') or base(t).startswith('Option<'):
@@ -112,16 +123,28 @@ for i, r in enumerate(rows):
 
     dead = bool(skip_dump.search(r['c_name']))
 
+    def ref(a, t):
+        """For a reference: its address, taken before the call, and the type of pointer it would be in C"""
+        m = re.match(r'(Option<)?&(?:\'\w+ )?(mut )?(?:\[(\w+)(?:; [^]]*)?\]|(\w+))>?$', t)
+        if not m:
+            return a, t
+        const = f'{a}.as_ptr() as' if m.group(3) else f'core::ptr::from_ref({a}) as' if not m.group(2) else f'core::ptr::from_ref(&*{a}) as'
+        if m.group(1):
+            const = f'{a}.as_ref().map_or(core::ptr::null(), |p| {"p.as_ptr()" if m.group(3) else "core::ptr::from_ref(&**p)"}) as'
+        pre.append(f'let trace_{a} = {const} *const core::ffi::c_void;')
+        return f'trace_{a}', f'*{"mut" if m.group(2) else "const"} {m.group(3) or m.group(4)}'
+
     def ptr(a, c, t):
+        a0, (a, t) = a, ref(a, t) if a != 'trace_r' else (a, t)
         m = re.match(r'\*(?:mut|const) (\w+)$', t)
-        if not m or dead or a in exclude.get(r['c_name'], ()):
+        if not m or dead or a0 in exclude.get(r['c_name'], ()):
             return
         b = base(m.group(1))
         ty = TYPES.get(b, PRIMS.get(b) if t.startswith('*mut') else None)
         if ty is not None:
             rp.append(f'({ty}, {a} as *const c_void)'); cp.append((ty, c))
 
-    for (a, t), c in zip(ps, cps):
+    for (a, t), c in zip(ps, kept):
         if c:
             if a + '?' not in exclude.get(r['c_name'], ()):          # `name?`: not even whether it is null
                 add(a, c, t, rv, cv)
@@ -133,7 +156,7 @@ for i, r in enumerate(rows):
             ptr('trace_r', 'trace_r', ret)
     # Rust: the body becomes a closure
     e = src[f].index('\n}\n', k.end() - 1)
-    rs.setdefault(f, []).append((k.end(), f'    unsafe {{ crate::trace::event(1, {i}, 0, &[{", ".join(rv)}], &[]) }};\n    let trace_r{": " + ret if ret else ""} = (move || {("-> " + ret) if ret else ""} {{\n'))
+    rs.setdefault(f, []).append((k.end(), f'    {" ".join(pre)}\n    unsafe {{ crate::trace::event(1, {i}, 0, &[{", ".join(rv)}], &[]) }};\n    let trace_r{": " + ret if ret else ""} = (move || {("-> " + ret) if ret else ""} {{\n'))
     rs[f].append((e + 1, f'    }})();\n    unsafe {{ crate::trace::event(1, {i}, 1, &[{", ".join(rr)}], &[{", ".join(rp)}]) }};\n    trace_r\n'))
     # C: the body becomes a function of its own
     a, b, z = n['b'][0][1], body['b'][0][1], body['e'][0][1] + 1

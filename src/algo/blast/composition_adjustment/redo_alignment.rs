@@ -4,7 +4,8 @@ use core::ffi::c_void;
 use core::ptr::null_mut;
 use libc::{calloc, free, malloc, qsort, realloc};
 use crate::algo::blast::composition_adjustment::compo_heap::{BlastCompo_Heap, blast_compo_heap_filled_to_cutoff, blast_compo_heap_would_insert};
-use crate::algo::blast::composition_adjustment::composition_adjustment::{Blast_AminoAcidComposition, Blast_CompositionWorkspace, Blast_MatrixInfo, blast_adjust_scores, blast_get_composition_range, blast_matrix_info_free, blast_read_aa_composition};
+use crate::algo::blast::composition_adjustment::nlm_linear_algebra::nlm_rows_mut;
+use crate::algo::blast::composition_adjustment::composition_adjustment::{Blast_AminoAcidComposition, Blast_CompositionWorkspace, Blast_MatrixInfo, blast_adjust_scores, blast_get_composition_range, blast_read_aa_composition};
 use crate::algo::blast::composition_adjustment::composition_constants::{ECompoAdjustModes, EMatrixAdjustRule, eDontAdjustMatrix, eNoCompositionBasedStats};
 use crate::algo::blast::composition_adjustment::smith_waterman::{Blast_ForbiddenRanges, blast_forbidden_ranges_clear, blast_forbidden_ranges_push, blast_smith_waterman_find_start, blast_smith_waterman_score_only};
 use crate::algo::blast::core::ncbi_std::{ABS, Boolean, FALSE, MAX, MIN, TRUE};
@@ -149,7 +150,7 @@ pub struct BlastCompo_QueryInfo {
 /// @param max_score        the largest score in the probs array
 /// @param lambda0          an initial guess for Lambda
 /// @return Lambda
-pub type calc_lambda_type = Option<unsafe extern "C-unwind" fn(*mut f64, i32, i32, f64) -> f64>;
+pub type calc_lambda_type = fn(&mut [f64], i32, i32, f64) -> f64;
 
 /// Function type: Get a range of data for a sequence.
 ///
@@ -244,12 +245,10 @@ pub struct Blast_RedoAlignCallbacks {
 
 /// A parameter block for the Blast_RedoOneMatch and
 /// Blast_RedoOneMatchSmithWaterman routines
-#[repr(C)]
-#[derive(Clone, Copy)]
 pub struct Blast_RedoAlignParams {
     /// information about the scoring
     /// matrix used
-    pub matrix_info: *mut Blast_MatrixInfo,
+    pub matrix_info: Blast_MatrixInfo,
     /// parameters for performing a
     /// gapped alignment
     pub gapping_params: *mut BlastCompo_GappingParams,
@@ -1218,7 +1217,7 @@ pub unsafe extern "C-unwind" fn s_get_composition(
     query_is_translated: Boolean,
     subject_is_translated: Boolean,
 ) {
-    let data: *mut u8; /* sequence data for the subject */
+    let data: &[u8]; /* sequence data for the subject */
     let length: i32; /* length of the subject portion of the alignment */
     /* [left, right) is the interval of the subject to use when
      * computing composition. The endpoints are offsets into the
@@ -1226,8 +1225,8 @@ pub unsafe extern "C-unwind" fn s_get_composition(
     let mut left: i32 = 0;
     let mut right: i32 = 0;
 
-    data = (*seq).data;
     length = (*range).end - (*range).begin;
+    data = core::slice::from_raw_parts((*seq).data, MAX(length, 0) as usize); /* negative when the range is empty */
     if query_is_translated != 0 || subject_is_translated != 0 {
         let start: i32;
         let end: i32;
@@ -1235,17 +1234,17 @@ pub unsafe extern "C-unwind" fn s_get_composition(
             - (*range).begin;
         end =
             (if query_is_translated != 0 { (*align).query_end } else { (*align).match_end }) - (*range).begin;
-        blast_get_composition_range(&raw mut left, &raw mut right, data, length, start, end);
+        blast_get_composition_range(&mut left, &mut right, data, start, end);
     } else {
         /* Use the whole subject to compute the composition */
         left = 0;
         right = length;
     }
-    blast_read_aa_composition(composition, alphsize, data.offset(left as isize), right - left);
+    blast_read_aa_composition(&mut *composition, alphsize, data.get(left as usize..right as usize).unwrap_or_default());
 }
 
 /// Compute an e-value from a score and a set of statistical parameters
-pub unsafe extern "C-unwind" fn s_evalue_from_score(score: i32, lambda: f64, log_k: f64, searchsp: f64) -> f64 {
+pub extern "C-unwind" fn s_evalue_from_score(score: i32, lambda: f64, log_k: f64, searchsp: f64) -> f64 {
     searchsp * exp(-(lambda * score as f64) + log_k)
 }
 
@@ -1309,16 +1308,15 @@ pub unsafe extern "C-unwind" fn s_is_contained(
 /// Documented in redo_alignment.h.
 pub unsafe extern "C-unwind" fn blast_redo_align_params_free(pparams: *mut *mut Blast_RedoAlignParams) {
     if !(*pparams).is_null() {
-        blast_matrix_info_free(&raw mut (**pparams).matrix_info);
         free((**pparams).gapping_params.cast());
-        free((*pparams).cast());
+        drop(Box::from_raw(*pparams));
         *pparams = null_mut();
     }
 }
 
 /// Documented in redo_alignment.h.
-pub unsafe extern "C-unwind" fn blast_redo_align_params_new(
-    pmatrix_info: *mut *mut Blast_MatrixInfo,
+pub unsafe fn blast_redo_align_params_new(
+    matrix_info: Blast_MatrixInfo,
     pgapping_params: *mut *mut BlastCompo_GappingParams,
     compo_adjust_mode: ECompoAdjustModes,
     position_based: i32,
@@ -1331,31 +1329,23 @@ pub unsafe extern "C-unwind" fn blast_redo_align_params_new(
     callbacks: *const Blast_RedoAlignCallbacks,
     near_identical_cutoff: f64,
 ) -> *mut Blast_RedoAlignParams {
-    let params: *mut Blast_RedoAlignParams = malloc(size_of::<Blast_RedoAlignParams>()).cast();
-    if !params.is_null() {
-        (*params).matrix_info = *pmatrix_info;
-        *pmatrix_info = null_mut();
-        (*params).gapping_params = *pgapping_params;
-        *pgapping_params = null_mut();
-
-        (*params).compo_adjust_mode = compo_adjust_mode;
-        (*params).position_based = position_based;
-        (*params).re_pseudocounts = kReMatrixAdjustmentPseudocounts;
-        (*params).query_is_translated = query_is_translated;
-        (*params).subject_is_translated = subject_is_translated;
-        (*params).ccat_query_length = ccat_query_length;
-        (*params).cutoff_s = cutoff_s;
-        (*params).cutoff_e = cutoff_e;
-        (*params).do_link_hsps = do_link_hsps;
-        (*params).callbacks = callbacks;
-        (*params).near_identical_cutoff = near_identical_cutoff;
-    } else {
-        free((*pmatrix_info).cast());
-        *pmatrix_info = null_mut();
-        free((*pgapping_params).cast());
-        *pgapping_params = null_mut();
-    }
-    params
+    let params = Blast_RedoAlignParams {
+        matrix_info,
+        gapping_params: *pgapping_params,
+        compo_adjust_mode,
+        position_based,
+        re_pseudocounts: kReMatrixAdjustmentPseudocounts,
+        subject_is_translated,
+        query_is_translated,
+        ccat_query_length,
+        cutoff_s,
+        cutoff_e,
+        do_link_hsps,
+        callbacks,
+        near_identical_cutoff,
+    };
+    *pgapping_params = null_mut();
+    Box::into_raw(Box::new(params))
 }
 
 pub const MINIMUM_LENGTH_NEAR_IDENTICAL: i32 = 50;
@@ -1426,7 +1416,7 @@ pub unsafe extern "C-unwind" fn s_preliminary_test_near_identical(
 }
 
 /// Documented in redo_alignment.h.
-pub unsafe extern "C-unwind" fn blast_redo_one_match(
+pub unsafe fn blast_redo_one_match(
     alignments: *mut *mut BlastCompo_Alignment,
     params: *mut Blast_RedoAlignParams,
     incoming_aligns: *mut BlastCompo_Alignment,
@@ -1438,7 +1428,7 @@ pub unsafe extern "C-unwind" fn blast_redo_one_match(
     num_queries: i32,
     matrix: *mut *mut i32,
     alphsize: i32,
-    n_rrecord: *mut Blast_CompositionWorkspace,
+    mut n_rrecord: Option<&mut Blast_CompositionWorkspace>,
     pvalue_for_this_pair: *mut f64,
     composition_test_index: i32,
     lambda_ratio: *mut f64,
@@ -1453,7 +1443,7 @@ pub unsafe extern "C-unwind" fn blast_redo_one_match(
     let mut matrix_adjust_rule: EMatrixAdjustRule = eDontAdjustMatrix;
 
     /* fields of params, as local variables */
-    let scaled_matrix_info: *mut Blast_MatrixInfo = (*params).matrix_info;
+    let scaled_matrix_info: &Blast_MatrixInfo = &(*params).matrix_info;
     let compo_adjust_mode: ECompoAdjustModes = (*params).compo_adjust_mode;
     let re_pseudocounts: i32 = (*params).re_pseudocounts;
     let query_is_translated: i32 = (*params).query_is_translated;
@@ -1598,20 +1588,20 @@ pub unsafe extern "C-unwind" fn blast_redo_one_match(
                                 subject_is_translated as Boolean,
                             );
                             adjust_search_failed = blast_adjust_scores(
-                                matrix,
-                                query_composition,
+                                &mut nlm_rows_mut(matrix, scaled_matrix_info.rows, scaled_matrix_info.cols),
+                                &*query_composition,
                                 query.length,
-                                &raw mut subject_composition,
+                                &subject_composition,
                                 subject.length,
                                 scaled_matrix_info,
                                 compo_adjust_mode,
                                 re_pseudocounts,
-                                n_rrecord,
-                                &raw mut matrix_adjust_rule,
+                                n_rrecord.as_deref_mut(),
+                                &mut matrix_adjust_rule,
                                 (*callbacks).calc_lambda,
-                                pvalue_for_this_pair,
+                                &mut *pvalue_for_this_pair,
                                 composition_test_index,
-                                lambda_ratio,
+                                &mut *lambda_ratio,
                             );
                             if adjust_search_failed < 0 {
                                 /* fatal error */
@@ -1686,7 +1676,7 @@ pub unsafe extern "C-unwind" fn blast_redo_one_match(
 }
 
 /// Documented in redo_alignment.h.
-pub unsafe extern "C-unwind" fn blast_redo_one_match_smith_waterman(
+pub unsafe fn blast_redo_one_match_smith_waterman(
     alignments: *mut *mut BlastCompo_Alignment,
     params: *mut Blast_RedoAlignParams,
     incoming_aligns: *mut BlastCompo_Alignment,
@@ -1698,7 +1688,7 @@ pub unsafe extern "C-unwind" fn blast_redo_one_match_smith_waterman(
     num_queries: i32,
     matrix: *mut *mut i32,
     alphsize: i32,
-    n_rrecord: *mut Blast_CompositionWorkspace,
+    mut n_rrecord: Option<&mut Blast_CompositionWorkspace>,
     forbidden: *mut Blast_ForbiddenRanges,
     significant_matches: *mut BlastCompo_Heap,
     pvalue_for_this_pair: *mut f64,
@@ -1714,7 +1704,7 @@ pub unsafe extern "C-unwind" fn blast_redo_one_match_smith_waterman(
     let mut matrix_adjust_rule: EMatrixAdjustRule = eDontAdjustMatrix;
 
     /* fields of params, as local variables */
-    let scaled_matrix_info: *mut Blast_MatrixInfo = (*params).matrix_info;
+    let scaled_matrix_info: &Blast_MatrixInfo = &(*params).matrix_info;
     let compo_adjust_mode: ECompoAdjustModes = (*params).compo_adjust_mode;
     let position_based: i32 = (*params).position_based;
     let re_pseudocounts: i32 = (*params).re_pseudocounts;
@@ -1826,20 +1816,20 @@ pub unsafe extern "C-unwind" fn blast_redo_one_match_smith_waterman(
                         subject_is_translated as Boolean,
                     );
                     adjust_search_failed = blast_adjust_scores(
-                        matrix,
-                        query_composition,
+                        &mut nlm_rows_mut(matrix, scaled_matrix_info.rows, scaled_matrix_info.cols),
+                        &*query_composition,
                         query.length,
-                        &raw mut subject_composition,
+                        &subject_composition,
                         subject.length,
                         scaled_matrix_info,
                         compo_adjust_mode,
                         re_pseudocounts,
-                        n_rrecord,
-                        &raw mut matrix_adjust_rule,
+                        n_rrecord.as_deref_mut(),
+                        &mut matrix_adjust_rule,
                         (*callbacks).calc_lambda,
-                        pvalue_for_this_pair,
+                        &mut *pvalue_for_this_pair,
                         composition_test_index,
-                        lambda_ratio,
+                        &mut *lambda_ratio,
                     );
                     if adjust_search_failed < 0 {
                         /* fatal error */

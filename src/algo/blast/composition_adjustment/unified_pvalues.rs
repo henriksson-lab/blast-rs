@@ -176,7 +176,7 @@ pub static P_lambda_table: [f64; LAMBDA_BIN_TOTAL as usize] = [ 1.247750e-07, 1.
     ];
 
 /// Documented in unified_pvalues.h
-pub extern "C-unwind" fn blast_composition_pvalue(lambda: f64) -> f64 {
+pub fn blast_composition_pvalue(lambda: f64) -> f64 {
     /* Let initialUScore be lambda, scaled and shifted to fit the
      * bins of P_lambda_table. */
     let initial_u_score: f64 = (lambda - COMPO_MIN_LAMBDA) / LAMBDA_BIN_SIZE;
@@ -209,7 +209,7 @@ pub extern "C-unwind" fn blast_composition_pvalue(lambda: f64) -> f64 {
 }
 
 /// Documented in unified_pvalues.h
-pub unsafe extern "C-unwind" fn blast_overall_p_value(p_comp: f64, p_alignment: f64) -> f64 {
+pub fn blast_overall_p_value(p_comp: f64, p_alignment: f64) -> f64 {
     let product: f64; /* the product of the two input p-values */
 
     product = p_comp * p_alignment;

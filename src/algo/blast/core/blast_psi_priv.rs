@@ -1,6 +1,6 @@
 //! Port of `src/algo/blast/core/blast_psi_priv.c` and `src/algo/blast/core/blast_psi_priv.h` (NCBI BLAST+ 2.17.0).
 
-use core::ffi::c_void;
+use core::ffi::{CStr, c_void};
 use core::ptr::{null, null_mut};
 use ncbi_toolkit::corelib::ncbiexpt::abort;
 use libc::{calloc, malloc, memcpy, memset};
@@ -2131,7 +2131,7 @@ pub unsafe extern "C-unwind" fn _psi_compute_freq_ratios(
     zero observations in actual data (ZERO_OBS_PSEUDO in posit.c) */
     let k_zero_obs_pseudo: f64 = 30.0;
     let mut expno: [f64; (MAX_IND_OBSERVATIONS + 1) as usize] = [0.0; (MAX_IND_OBSERVATIONS + 1) as usize]; /*table of expectations*/
-    let background_probabilities: *const f64 = blast_get_matrix_background_freq((*sbp).name);
+    let background_probabilities: *const f64 = blast_get_matrix_background_freq(CStr::from_ptr((*sbp).name)).map_or(null(), |freq| freq.as_ptr());
 
     if msa.is_null()
         || seq_weights.is_null()
@@ -2285,7 +2285,7 @@ pub unsafe extern "C-unwind" fn _psi_compute_freq_ratios_from_c_ds(
         return PSIERR_OUTOFMEM;
     }
 
-    background_probabilities = blast_get_matrix_background_freq((*sbp).name);
+    background_probabilities = blast_get_matrix_background_freq(CStr::from_ptr((*sbp).name)).map_or(null(), |freq| freq.as_ptr());
     if background_probabilities.is_null() {
         return PSIERR_OUTOFMEM;
     }

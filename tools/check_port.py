@@ -5,6 +5,8 @@
   calls      the same project functions are called or referenced
   numbers    the same numeric literals appear (0, 1 and 2 excepted)
   complete   no todo!/unimplemented!/unreachable!, and every callee is ported
+  rewritten  a function that isn't extern "C" is safe Rust now: its arguments may have other types,
+             and those left out are in port/rewritten.txt, with the functions that Rust types replace
   compared   a test in tests/diff_*.rs calls it and the C original directly, or
              port/compared.txt lists it: tools/trace_all.sh ran the tests with every
              call traced, and arguments and results were the same bits on both sides.
@@ -32,6 +34,17 @@ for l in open(f'{ROOT}/port/exceptions.txt'):
         fn, what, why = [x.strip() for x in l.split('|')]
         assert why, l
         exc[fn].add(what)
+gone, left = {}, collections.defaultdict(set)      # functions that are safe Rust now
+for l in open(f'{ROOT}/port/rewritten.txt'):
+    if l.strip() and not l.startswith('#'):
+        fn, what, why = [x.strip() for x in l.split('|')]
+        assert why, l
+        if what == 'gone':
+            gone[fn] = why
+        else:
+            left[fn].add(what[1:])
+for k in [k for k, r in rows.items() if r['c_name'] in gone]:
+    del rows[k]
 tests = '\n'.join(open(f).read() for f in glob.glob(f'{ROOT}/tests/diff_*.rs'))
 
 
@@ -85,10 +98,11 @@ for f in sorted({f"{ROOT}/{r['rust_file']}" for r in rows.values()} | set(glob.g
         r = next((r for r in rows.values() if r['rust_name'] == n and r['rust_file'] == rf), None)
         if r:
             seen[r['c_name'] + '@' + rf] = (s, k.start(), rf)
+            raw += not re.search(r'(?m)^pub (?:unsafe )?extern "C" $', s[:k.start()])
             files[rf].append(n)
         elif n in exc:
             raw -= bool(re.search(r'(?m)^pub (?:unsafe )?extern "C" $', s[:k.start()]))      # accepted by name, with a reason
-        elif rf != 'src/c_compat.rs' and n not in exc and (tuple(rf.removeprefix('ncbi-toolkit/')[4:-3].split('/')), n) not in c_macros and s.rfind('impl ', 0, k.start()) <= s.rfind('\n}\n', 0, k.start()):
+        elif rf != 'src/c_compat.rs' and n not in exc and (tuple(rf.removeprefix('ncbi-toolkit/')[4:-3].split('/')), n) not in c_macros and max(s.rfind('impl ', 0, k.start()), s.rfind('impl<', 0, k.start())) <= s.rfind('\n}\n', 0, k.start()):
             bad.append((rf + ':' + n, 'has no C counterpart'))
 if raw != len(seen) and not bad:
     sys.exit(f'checker lost track: {raw} functions in src/, {len(seen)} matched to C')
@@ -148,7 +162,9 @@ for key, (s, p, rf) in seen.items():
     want = f'fn {n}({ps}){rt}'.replace('extern "C-unwind"', 'extern "C"')
     if re.sub(r'(?<=[(, ])_(?=\w)', '', sig) != re.sub(r'(?<=[(, ])_(?=\w)', '', want):        # _x: unused parameter
         why.append(('signature', f'{sig}  expected  {want}'))
-    if not re.search(r'pub (?:unsafe )?extern "C" $', s[:p]):
+    if re.search(r'(?m)^pub (?:unsafe )?$', s[:p]):     # rewritten: tools/trace.py matches the arguments
+        why = [('signature', 'number of parameters')] if len([a for a, _ in fn['params'] if a not in left[cn]]) != len(re.findall(r'\w+: ', sig)) else []
+    elif not re.search(r'pub (?:unsafe )?extern "C" $', s[:p]):
         why.append(('signature', 'not pub unsafe extern "C"'))
     b = body(s, p)
     for q in set(re.findall(r'\b(\w+)!', b)):          # code reached through this file's macros
@@ -159,7 +175,7 @@ for key, (s, p, rf) in seen.items():
     blank = re.sub(r'/\*.*?\*/|//[^\n]*|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)\'', lambda k: re.sub(r'[^\n]', ' ', k.group()), ct, flags=re.S)
     a, z, macro = c_body[(fn['file'], cn)]           # range known to clang
     c = None if macro else blank[a:z]
-    want_calls = {rows[k]['rust_name']: x for x in set(r['calls'].split() + r['takes_address_of'].split())
+    want_calls = {rows[k]['rust_name']: x for x in set(r['calls'].split() + r['takes_address_of'].split()) - set(gone)
                   for k in rows if k.startswith(x + '@')}
     for rn, x in want_calls.items():
         tok = MACROS.get(x, rn)
@@ -196,7 +212,7 @@ while change:
     change = False
     for key in list(ok):
         r = rows[key]
-        for x in r['calls'].split() + r['takes_address_of'].split():
+        for x in set(r['calls'].split() + r['takes_address_of'].split()) - set(gone):
             if not any(k.startswith(x + '@') for k in ok) and not any(rows[k]['recursion_group'] and k.startswith(x + '@') and k in seen for k in rows):
                 bad.append((r['c_name'], f'complete: callee {x} is not ported'))
                 ok.discard(key)
@@ -206,7 +222,7 @@ for rf, ns in files.items():
     off = [next((k['c_file'].startswith('src'), int(k['c_line'])) for k in rows.values() if k['rust_file'] == rf and k['rust_name'] == n) for n in ns]
     if off != sorted(off):
         bad.append((rf, 'place: functions are not in C order'))
-print(f'{len(ok)} of {len(rows)} functions ported and compared, {sum(int(rows[k]["loc"]) for k in ok)} of {sum(int(r["loc"]) for r in rows.values())} lines')
+print(f'{len(ok)} of {len(rows)} functions ported and compared, {len(gone)} replaced by types, {sum(int(rows[k]["loc"]) for k in ok)} of {sum(int(r["loc"]) for r in rows.values())} lines')
 for a, b in sorted(bad):
     print('  NOT DONE', a, '-', b)
 sys.exit(bool(bad))

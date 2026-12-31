@@ -1806,7 +1806,7 @@ pub unsafe extern "C-unwind" fn s_find_high(i: i32, limit: i32, hicut: f64, h: *
 /// calculate log(n!) using either tabulated data or Sterling's formula
 /// @param n [in]
 /// @return log(n!)
-pub unsafe extern "C-unwind" fn s_lnfact(n: i32) -> f64 {
+pub extern "C-unwind" fn s_lnfact(n: i32) -> f64 {
     if (n as usize) < size_of_val(&lnfact) / size_of::<f64>() {
         return lnfact[n as usize];
     } else {

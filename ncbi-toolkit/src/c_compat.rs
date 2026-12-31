@@ -7,12 +7,12 @@ pub const HUGE_VAL: f64 = f64::INFINITY;
 
 unsafe extern "C" {
     // The system math library, so results are the same bits C gets.
-    pub fn exp(x: f64) -> f64;
-    pub fn log(x: f64) -> f64;
-    pub fn sin(x: f64) -> f64;
-    pub fn pow(x: f64, y: f64) -> f64;
-    pub fn log10(x: f64) -> f64;
-    pub fn acos(x: f64) -> f64;
+    pub safe fn exp(x: f64) -> f64;
+    pub safe fn log(x: f64) -> f64;
+    pub safe fn sin(x: f64) -> f64;
+    pub safe fn pow(x: f64, y: f64) -> f64;
+    pub safe fn log10(x: f64) -> f64;
+    pub safe fn acos(x: f64) -> f64;
 
     // stdio, with FILE as an opaque pointer.
     pub fn fprintf(stream: *mut c_void, format: *const c_char, ...) -> c_int;

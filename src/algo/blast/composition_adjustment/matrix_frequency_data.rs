@@ -1,10 +1,9 @@
 //! Port of `include/algo/blast/composition_adjustment/matrix_frequency_data.h` and `src/algo/blast/composition_adjustment/matrix_frequency_data.c` (NCBI BLAST+ 2.17.0).
 
-use core::ffi::c_char;
-use core::ptr::{null, null_mut};
-use libc::strcasecmp;
+use core::ffi::CStr;
+use std::io::{Write, stderr};
 use crate::algo::blast::composition_adjustment::composition_constants::COMPO_NUM_TRUE_AA;
-use ncbi_toolkit::c_compat::{__stderrp, fprintf};
+use crate::algo::blast::composition_adjustment::nlm_linear_algebra::Nlm_DenseMatrix;
 
 // ===== src/algo/blast/composition_adjustment/matrix_frequency_data.c =====
 
@@ -1223,27 +1222,25 @@ pub static PAM250_bg: [f64; COMPO_NUM_TRUE_AA as usize] = [8.7126757718998679e-0
 
 /// The structure used to store frequency data; used only in
 /// matrix_frequency_data.c .
-#[repr(C)]
-#[derive(Clone, Copy)]
 pub struct Compo_FrequencyData {
     /// name of the matrix
-    pub name: *const c_char,
+    pub name: &'static CStr,
     /// joint probabilities
-    pub joint_probs: *const [f64; 20],
+    pub joint_probs: &'static [[f64; COMPO_NUM_TRUE_AA as usize]; COMPO_NUM_TRUE_AA as usize],
     /// background frequencies
-    pub background: *const f64,
+    pub background: &'static [f64; COMPO_NUM_TRUE_AA as usize],
 }
 
 macro_rules! MATRIX_DATA {
     ($name:literal, $joint_probs:ident, $bg:ident) => {
-        Compo_FrequencyData { name: $name.as_ptr(), joint_probs: $joint_probs.as_ptr(), background: $bg.as_ptr() }
+        Compo_FrequencyData { name: $name, joint_probs: &$joint_probs, background: &$bg }
     };
 }
 
 /// Number of matrices for which frequency data is available
 pub const NUM_SUPPORTED_MATRICES: i32 = 8;
 
-pub static mut s_FrequencyData: [Compo_FrequencyData; NUM_SUPPORTED_MATRICES as usize] = [
+pub static s_FrequencyData: [Compo_FrequencyData; NUM_SUPPORTED_MATRICES as usize] = [
     MATRIX_DATA!(c"BLOSUM62", BLOSUM62_JOINT_PROBS, BLOSUM62_bg),
     MATRIX_DATA!(c"BLOSUM80", BLOSUM80_JOINT_PROBS, BLOSUM80_bg),
     MATRIX_DATA!(c"BLOSUM50", BLOSUM50_JOINT_PROBS, BLOSUM50_bg),
@@ -1256,65 +1253,48 @@ pub static mut s_FrequencyData: [Compo_FrequencyData; NUM_SUPPORTED_MATRICES as 
 
 /// Given a standard matrix name, locate the static frequency data
 /// for the matrix
-pub unsafe extern "C-unwind" fn s_locate_frequency_data(matrix: *const c_char) -> *mut Compo_FrequencyData {
-    let mut i: i32;
-    i = 0;
-    while i < NUM_SUPPORTED_MATRICES {
-        if 0 == strcasecmp(s_FrequencyData[i as usize].name, matrix) {
-            return &raw mut s_FrequencyData[i as usize];
-        }
-        i += 1;
+pub fn s_locate_frequency_data(matrix: &CStr) -> Option<&'static Compo_FrequencyData> {
+    s_FrequencyData.iter().find(|data| data.name.to_bytes().eq_ignore_ascii_case(matrix.to_bytes()))
+}
+
+fn s_not_supported(matrix_name: &CStr) {
+    let message = [b"matrix ", matrix_name.to_bytes(), b" is not supported for RE based adjustment\n"].concat();
+    let _ = stderr().write_all(&message);
+}
+
+/// Documented in matrix_frequency_data.h.
+pub fn blast_frequency_data_is_available(matrix_name: &CStr) -> bool {
+    s_locate_frequency_data(matrix_name).is_some()
+}
+
+/// Documented in matrix_frequency_data.h.
+pub fn blast_get_matrix_background_freq(matrix_name: &CStr) -> Option<&'static [f64; COMPO_NUM_TRUE_AA as usize]> {
+    let data = s_locate_frequency_data(matrix_name);
+    if data.is_none() {
+        s_not_supported(matrix_name);
     }
-    null_mut()
+    data.map(|data| data.background)
 }
 
 /// Documented in matrix_frequency_data.h.
-pub unsafe extern "C-unwind" fn blast_frequency_data_is_available(matrix_name: *const c_char) -> i32 {
-    (!s_locate_frequency_data(matrix_name).is_null()) as i32
-}
-
-/// Documented in matrix_frequency_data.h.
-pub unsafe extern "C-unwind" fn blast_get_matrix_background_freq(matrix_name: *const c_char) -> *const f64 {
-    let data: *mut Compo_FrequencyData = s_locate_frequency_data(matrix_name);
-    if !data.is_null() {
-        return (*data).background;
-    } else {
-        fprintf(__stderrp, c"matrix %s is not supported for RE based adjustment\n".as_ptr(), matrix_name);
-        return null();
-    }
-}
-
-/// Documented in matrix_frequency_data.h.
-pub unsafe extern "C-unwind" fn blast_get_joint_probs_for_matrix(
-    probs: *mut *mut f64,
-    row_sums: *mut f64,
-    col_sums: *mut f64,
-    matrix_name: *const c_char,
+pub fn blast_get_joint_probs_for_matrix(
+    probs: &mut Nlm_DenseMatrix<f64>,
+    row_sums: &mut [f64],
+    col_sums: &mut [f64],
+    matrix_name: &CStr,
 ) -> i32 {
-    let mut i: i32;
-    let mut j: i32;
-    let data: *mut Compo_FrequencyData = s_locate_frequency_data(matrix_name);
-    if data.is_null() {
-        fprintf(__stderrp, c"matrix %s is not supported for RE based adjustment\n".as_ptr(), matrix_name);
+    let Some(data) = s_locate_frequency_data(matrix_name) else {
+        s_not_supported(matrix_name);
         return -1;
-    }
-    j = 0;
-    while j < COMPO_NUM_TRUE_AA {
-        *col_sums.offset(j as isize) = 0.0;
-        j += 1;
-    }
-    i = 0;
-    while i < COMPO_NUM_TRUE_AA {
-        *row_sums.offset(i as isize) = 0.0;
-        j = 0;
-        while j < COMPO_NUM_TRUE_AA {
-            *(*probs.offset(i as isize)).offset(j as isize) =
-                (*(*data).joint_probs.offset(i as isize))[j as usize];
-            *row_sums.offset(i as isize) += *(*probs.offset(i as isize)).offset(j as isize);
-            *col_sums.offset(j as isize) += *(*probs.offset(i as isize)).offset(j as isize);
-            j += 1;
+    };
+    col_sums.fill(0.0);
+    for (i, joint_probs) in data.joint_probs.iter().enumerate() {
+        probs[i].copy_from_slice(joint_probs);
+        row_sums[i] = 0.0;
+        for (prob, col_sum) in joint_probs.iter().zip(&mut *col_sums) {
+            row_sums[i] += prob;
+            *col_sum += prob;
         }
-        i += 1;
     }
     0
 }

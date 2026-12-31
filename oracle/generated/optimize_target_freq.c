@@ -5,12 +5,6 @@
 
 void oracle_report_optimize_target_freq(oracle_sink sink, void* ctx)
 {
-    R("ReNewtonSystem", sizeof((*(ReNewtonSystem*)0)), 0, _Alignof(__typeof__((*(ReNewtonSystem*)0))));
-    F("ReNewtonSystem", "alphsize", (*(ReNewtonSystem*)0), alphsize);
-    F("ReNewtonSystem", "constrain_rel_entropy", (*(ReNewtonSystem*)0), constrain_rel_entropy);
-    F("ReNewtonSystem", "W", (*(ReNewtonSystem*)0), W);
-    F("ReNewtonSystem", "Dinv", (*(ReNewtonSystem*)0), Dinv);
-    F("ReNewtonSystem", "grad_re", (*(ReNewtonSystem*)0), grad_re);
 }
 
 /* Addresses of the functions here, static ones included, for comparison. */

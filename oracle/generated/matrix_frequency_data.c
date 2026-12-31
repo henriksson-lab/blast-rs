@@ -5,10 +5,6 @@
 
 void oracle_report_matrix_frequency_data(oracle_sink sink, void* ctx)
 {
-    R("Compo_FrequencyData", sizeof((*(Compo_FrequencyData*)0)), 0, _Alignof(__typeof__((*(Compo_FrequencyData*)0))));
-    F("Compo_FrequencyData", "name", (*(Compo_FrequencyData*)0), name);
-    F("Compo_FrequencyData", "joint_probs", (*(Compo_FrequencyData*)0), joint_probs);
-    F("Compo_FrequencyData", "background", (*(Compo_FrequencyData*)0), background);
     K("NUM_SUPPORTED_MATRICES@matrix_frequency_data", NUM_SUPPORTED_MATRICES);
     T("BLOSUM45_JOINT_PROBS@matrix_frequency_data", BLOSUM45_JOINT_PROBS);
     T("BLOSUM45_bg@matrix_frequency_data", BLOSUM45_bg);

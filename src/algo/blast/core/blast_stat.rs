@@ -4940,7 +4940,7 @@ pub unsafe extern "C-unwind" fn blast_karlin_sto_e_simple(s: i32, kbp: *mut Blas
 }
 
 /// Convert a P-value to an E-value.
-pub unsafe extern "C-unwind" fn blast_karlin_pto_e(p: f64) -> f64 {
+pub extern "C-unwind" fn blast_karlin_pto_e(p: f64) -> f64 {
     if p < 0.0 || p > 1.0 {
         return INT4_MIN as f64;
     }
@@ -4952,7 +4952,7 @@ pub unsafe extern "C-unwind" fn blast_karlin_pto_e(p: f64) -> f64 {
 }
 
 /// Convert an E-value to a P-value.
-pub unsafe extern "C-unwind" fn blast_karlin_eto_p(x: f64) -> f64 {
+pub extern "C-unwind" fn blast_karlin_eto_p(x: f64) -> f64 {
     -blast_expm1(-x)
 }
 

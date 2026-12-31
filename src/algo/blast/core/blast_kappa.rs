@@ -1,15 +1,15 @@
 //! Port of `include/algo/blast/core/blast_kappa.h` and `src/algo/blast/core/blast_kappa.c` (NCBI BLAST+ 2.17.0).
 
-use core::ffi::{c_char, c_void};
+use core::ffi::{CStr, c_char, c_void};
 use core::ptr::null_mut;
-use libc::{calloc, free, malloc, memcpy, memset, strcmp, strdup, strlen};
+use libc::{calloc, free, malloc, memcpy, memset, strcmp, strdup};
 use crate::algo::blast::composition_adjustment::compo_heap::{BlastCompo_Heap, blast_compo_heap_initialize, blast_compo_heap_insert, blast_compo_heap_pop, blast_compo_heap_release, blast_compo_heap_would_insert};
-use crate::algo::blast::composition_adjustment::composition_adjustment::{Blast_CompositionWorkspace, Blast_MatrixInfo, blast_composition_workspace_free, blast_composition_workspace_init, blast_composition_workspace_new, blast_int4_matrix_from_freq, blast_matrix_info_new, blast_read_aa_composition, eStopChar, eXchar};
+use crate::algo::blast::composition_adjustment::composition_adjustment::{Blast_CompositionWorkspace, Blast_MatrixInfo, blast_composition_workspace_init, blast_composition_workspace_new, blast_int4_matrix_from_freq, blast_matrix_info_new, blast_read_aa_composition, eStopChar, eXchar};
 use crate::algo::blast::composition_adjustment::composition_constants::{ECompoAdjustModes, EMatrixAdjustRule, eCompoScaleOldMatrix, eCompositionBasedStats, eCompositionMatrixAdjust, eDontAdjustMatrix, eNoCompositionBasedStats};
 use crate::algo::blast::composition_adjustment::matrix_frequency_data::blast_frequency_data_is_available;
-use crate::algo::blast::composition_adjustment::nlm_linear_algebra::{nlm_int4_matrix_free, nlm_int4_matrix_new};
 use crate::algo::blast::composition_adjustment::redo_alignment::{BlastCompo_Alignment, BlastCompo_GappingParams, BlastCompo_MatchingSequence, BlastCompo_QueryInfo, BlastCompo_SequenceData, BlastCompo_SequenceRange, Blast_RedoAlignCallbacks, Blast_RedoAlignParams, blast_compo_alignment_new, blast_compo_alignments_free, blast_compo_early_termination, blast_redo_align_params_free, blast_redo_align_params_new, blast_redo_one_match, blast_redo_one_match_smith_waterman};
 use crate::algo::blast::composition_adjustment::smith_waterman::{Blast_ForbiddenRanges, blast_forbidden_ranges_initialize, blast_forbidden_ranges_release};
+use crate::algo::blast::composition_adjustment::nlm_linear_algebra::Nlm_DenseMatrix;
 use crate::algo::blast::composition_adjustment::unified_pvalues::blast_overall_p_value;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastSeqLoc, CODON_LENGTH, SBlastTargetTranslation, sfree};
 use crate::algo::blast::core::blast_encoding::{BLASTAA_SIZE, EBlastEncoding, eBlastEncodingNcbi4na, eBlastEncodingProtein};
@@ -541,28 +541,26 @@ pub unsafe extern "C-unwind" fn s_compute_num_identities(
 /// A callback routine: compute lambda for the given score
 /// probabilities.
 /// (@sa calc_lambda_type).
-pub unsafe extern "C-unwind" fn s_calc_lambda(probs: *mut f64, min_score: i32, max_score: i32, lambda0: f64) -> f64 {
-    let mut i: i32; /* loop index */
-    let score_range: i32; /* range of possible scores */
+pub fn s_calc_lambda(probs: &mut [f64], min_score: i32, max_score: i32, lambda0: f64) -> f64 {
     let mut avg: f64; /* expected score of aligning two characters */
-    let mut freq: Blast_ScoreFreq = core::mem::zeroed(); /* score frequency data */
+    /* SAFETY: numbers and pointers, for which zero is a value */
+    let mut freq: Blast_ScoreFreq = unsafe { core::mem::zeroed() }; /* score frequency data */
 
-    score_range = max_score - min_score + 1;
+    assert!(min_score <= 0 && probs.len() == (max_score - min_score + 1) as usize);
     avg = 0.0;
-    i = 0;
-    while i < score_range {
-        avg += (min_score + i) as f64 * *probs.offset(i as isize);
-        i += 1;
+    for (i, prob) in probs.iter().enumerate() {
+        avg += (min_score + i as i32) as f64 * prob;
     }
     freq.score_min = min_score;
     freq.score_max = max_score;
     freq.obs_min = min_score;
     freq.obs_max = max_score;
-    freq.sprob0 = probs;
-    freq.sprob = probs.offset(-min_score as isize);
+    freq.sprob0 = probs.as_mut_ptr();
+    freq.sprob = probs.as_mut_ptr().wrapping_offset(-min_score as isize);
     freq.score_avg = avg;
 
-    blast_karlin_lambda_nr(&raw mut freq, lambda0)
+    /* SAFETY: there is a probability of each score from obs_min to obs_max */
+    unsafe { blast_karlin_lambda_nr(&raw mut freq, lambda0) }
 }
 
 /// Fill a two-dimensional array with the frequency ratios that
@@ -579,8 +577,8 @@ pub unsafe extern "C-unwind" fn s_calc_lambda(probs: *mut f64, min_score: i32, m
 /// @return   0 on success; -1 if the named matrix isn't known, or if
 ///           there was a memory error
 /// @todo find out what start numerator is.
-pub unsafe extern "C-unwind" fn s_get_pos_based_start_freq_ratios(
-    return_ratios: *mut *mut f64,
+pub unsafe fn s_get_pos_based_start_freq_ratios(
+    return_ratios: &mut Nlm_DenseMatrix<f64>,
     num_positions: i32,
     query: *mut u8,
     matrix_name: *const c_char,
@@ -606,7 +604,7 @@ pub unsafe extern "C-unwind" fn s_get_pos_based_start_freq_ratios(
     while i < num_positions {
         j = 0;
         while j < BLASTAA_SIZE {
-            *(*return_ratios.offset(i as isize)).offset(j as isize) =
+            return_ratios[i as usize][j as usize] =
                 *(*(*std_freq_ratios).data.add(*query.offset(i as isize) as usize)).offset(j as isize);
             j += 1;
         }
@@ -629,7 +627,7 @@ pub unsafe extern "C-unwind" fn s_get_pos_based_start_freq_ratios(
                 && j != eXchar
                 && *(*start_numerator.offset(i as isize)).offset(j as isize) > k_pos_epsilon
             {
-                *(*return_ratios.offset(i as isize)).offset(j as isize) =
+                return_ratios[i as usize][j as usize] =
                     *(*start_numerator.offset(i as isize)).offset(j as isize)
                         / *standard_prob.offset(j as isize);
             }
@@ -650,8 +648,8 @@ pub unsafe extern "C-unwind" fn s_get_pos_based_start_freq_ratios(
 /// @param matrixName    the name of a matrix
 /// @return   0 on success; -1 if the named matrix isn't known, or if
 ///           there was a memory error
-pub unsafe extern "C-unwind" fn s_get_start_freq_ratios(
-    return_ratios: *mut *mut f64,
+pub unsafe fn s_get_start_freq_ratios(
+    return_ratios: &mut Nlm_DenseMatrix<f64>,
     matrix_name: *const c_char,
 ) -> i32 {
     /* Loop indices */
@@ -668,7 +666,7 @@ pub unsafe extern "C-unwind" fn s_get_start_freq_ratios(
     while i < BLASTAA_SIZE {
         j = 0;
         while j < BLASTAA_SIZE {
-            *(*return_ratios.offset(i as isize)).offset(j as isize) =
+            return_ratios[i as usize][j as usize] =
                 *(*(*std_freq_ratios).data.offset(i as isize)).offset(j as isize);
             j += 1;
         }
@@ -2082,8 +2080,6 @@ pub unsafe extern "C-unwind" fn s_redo_one_alignment(
 /// A BlastKappa_SavedParameters holds the value of certain search
 /// parameters on entry to RedoAlignmentCore.  These values are
 /// restored on exit.
-#[repr(C)]
-#[derive(Clone, Copy)]
 pub struct BlastKappa_SavedParameters {
     /// a penalty for the existence of a gap
     pub gap_open: i32,
@@ -2093,40 +2089,25 @@ pub struct BlastKappa_SavedParameters {
     /// the original scale factor
     pub scale_factor: f64,
     /// The original matrix values
-    pub orig_matrix: *mut *mut i32,
+    pub orig_matrix: Option<Nlm_DenseMatrix<i32>>,
     /// expect value on entry
     pub original_expect_value: f64,
     /// copy of the original gapped Karlin-Altschul block
     /// corresponding to the first context
-    pub kbp_gap_orig: *mut *mut Blast_KarlinBlk,
-    /// Number of queries in this search
-    pub num_queries: i32,
+    pub kbp_gap_orig: Vec<*mut Blast_KarlinBlk>,
 }
 
 /// Release the data associated with a BlastKappa_SavedParameters and
 /// delete the object
 /// @param searchParams the object to be deleted [in][out]
 pub unsafe extern "C-unwind" fn s_saved_parameters_free(search_params: *mut *mut BlastKappa_SavedParameters) {
-    /* for convenience, remove one level of indirection from searchParams */
-    let sp: *mut BlastKappa_SavedParameters = *search_params;
-
-    if !sp.is_null() {
-        if !(*sp).kbp_gap_orig.is_null() {
-            let mut i: i32;
-            i = 0;
-            while i < (*sp).num_queries {
-                if !(*(*sp).kbp_gap_orig.offset(i as isize)).is_null() {
-                    blast_karlin_blk_free(*(*sp).kbp_gap_orig.offset(i as isize));
-                }
-                i += 1;
+    if !(*search_params).is_null() {
+        for kbp in Box::from_raw(*search_params).kbp_gap_orig {
+            if !kbp.is_null() {
+                blast_karlin_blk_free(kbp);
             }
-            free((*sp).kbp_gap_orig.cast());
-        }
-        if !(*sp).orig_matrix.is_null() {
-            nlm_int4_matrix_free(&raw mut (*sp).orig_matrix);
         }
     }
-    sfree!(*search_params);
     *search_params = null_mut();
 }
 
@@ -2136,47 +2117,22 @@ pub unsafe extern "C-unwind" fn s_saved_parameters_free(search_params: *mut *mut
 /// @param numQueries         number of queries in this search
 /// @param compo_adjust_mode  if >0, use composition-based statistics
 /// @param positionBased      if true, the search is position-based
-pub unsafe extern "C-unwind" fn s_saved_parameters_new(
+pub fn s_saved_parameters_new(
     rows: i32,
     num_queries: i32,
     compo_adjust_mode: ECompoAdjustModes,
     position_based: Boolean,
 ) -> *mut BlastKappa_SavedParameters {
-    let mut i: i32;
-    let mut sp: *mut BlastKappa_SavedParameters; /* the new object */
-    'error_return: {
-        sp = malloc(size_of::<BlastKappa_SavedParameters>()).cast();
+    let rows = if position_based != 0 { rows } else { BLASTAA_SIZE };
 
-        if sp.is_null() {
-            break 'error_return;
-        }
-        (*sp).kbp_gap_orig = null_mut();
-        (*sp).orig_matrix = null_mut();
-
-        (*sp).kbp_gap_orig = calloc(num_queries as usize, size_of::<*mut Blast_KarlinBlk>()).cast();
-        if (*sp).kbp_gap_orig.is_null() {
-            break 'error_return;
-        }
-        (*sp).num_queries = num_queries;
-        i = 0;
-        while i < num_queries {
-            *(*sp).kbp_gap_orig.offset(i as isize) = null_mut();
-            i += 1;
-        }
-        if compo_adjust_mode != eNoCompositionBasedStats {
-            if position_based != 0 {
-                (*sp).orig_matrix = nlm_int4_matrix_new(rows, BLASTAA_SIZE);
-            } else {
-                (*sp).orig_matrix = nlm_int4_matrix_new(BLASTAA_SIZE, BLASTAA_SIZE);
-            }
-            if (*sp).orig_matrix.is_null() {
-                break 'error_return;
-            }
-        }
-        return sp;
-    }
-    s_saved_parameters_free(&raw mut sp);
-    null_mut()
+    Box::into_raw(Box::new(BlastKappa_SavedParameters {
+        gap_open: 0,
+        gap_extend: 0,
+        scale_factor: 0.0,
+        orig_matrix: (compo_adjust_mode != eNoCompositionBasedStats).then(|| Nlm_DenseMatrix::new(rows, BLASTAA_SIZE)),
+        original_expect_value: 0.0,
+        kbp_gap_orig: vec![null_mut(); num_queries as usize],
+    }))
 }
 
 /// Record the initial value of the search parameters that are to be
@@ -2188,39 +2144,31 @@ pub unsafe extern "C-unwind" fn s_saved_parameters_new(
 /// @param query_length       length of the concatenated query [in]
 /// @param compo_adjust_mode  composition adjustment mode [in]
 /// @param positionBased     is this search position-based [in]
-pub unsafe extern "C-unwind" fn s_record_initial_search(
-    search_params: *mut BlastKappa_SavedParameters,
+pub unsafe fn s_record_initial_search(
+    search_params: &mut BlastKappa_SavedParameters,
     sbp: *mut BlastScoreBlk,
     scoring: *const BlastScoringParameters,
     query_length: i32,
-    compo_adjust_mode: ECompoAdjustModes,
+    _compo_adjust_mode: ECompoAdjustModes,
     position_based: Boolean,
 ) -> i32 {
-    let mut i: i32;
+    search_params.gap_open = (*scoring).gap_open;
+    search_params.gap_extend = (*scoring).gap_extend;
+    search_params.scale_factor = (*scoring).scale_factor;
 
-    (*search_params).gap_open = (*scoring).gap_open;
-    (*search_params).gap_extend = (*scoring).gap_extend;
-    (*search_params).scale_factor = (*scoring).scale_factor;
-
-    i = 0;
-    while i < (*search_params).num_queries {
-        if !(*(*sbp).kbp_gap.offset(i as isize)).is_null() {
+    for (i, kbp_gap_orig) in search_params.kbp_gap_orig.iter_mut().enumerate() {
+        if !(*(*sbp).kbp_gap.add(i)).is_null() {
             /* There is a kbp_gap for query i and it must be copied */
-            *(*search_params).kbp_gap_orig.offset(i as isize) = blast_karlin_blk_new();
-            if (*(*search_params).kbp_gap_orig.offset(i as isize)).is_null() {
+            *kbp_gap_orig = blast_karlin_blk_new();
+            if (*kbp_gap_orig).is_null() {
                 return -1;
             }
-            blast_karlin_blk_copy(
-                *(*search_params).kbp_gap_orig.offset(i as isize),
-                *(*sbp).kbp_gap.offset(i as isize),
-            );
+            blast_karlin_blk_copy(*kbp_gap_orig, *(*sbp).kbp_gap.add(i));
         }
-        i += 1;
     }
 
-    if compo_adjust_mode != eNoCompositionBasedStats {
+    if let Some(orig_matrix) = &mut search_params.orig_matrix {
         let matrix: *mut *mut i32; /* scoring matrix */
-        let mut j: i32; /* iteration index */
         let rows: i32; /* number of rows in matrix */
         if position_based != 0 {
             matrix = (*(*(*sbp).psi_matrix).pssm).data;
@@ -2230,15 +2178,8 @@ pub unsafe extern "C-unwind" fn s_record_initial_search(
             rows = BLASTAA_SIZE;
         }
 
-        i = 0;
-        while i < rows {
-            j = 0;
-            while j < BLASTAA_SIZE {
-                *(*(*search_params).orig_matrix.offset(i as isize)).offset(j as isize) =
-                    *(*matrix.offset(i as isize)).offset(j as isize);
-                j += 1;
-            }
-            i += 1;
+        for i in 0..rows as usize {
+            orig_matrix[i].copy_from_slice(core::slice::from_raw_parts(*matrix.add(i), BLASTAA_SIZE as usize));
         }
     }
     0
@@ -2281,32 +2222,24 @@ pub unsafe extern "C-unwind" fn s_rescale_search(
 /// @param query_length       the concatenated query length
 /// @param positionBased      is this search position-based
 /// @param compo_adjust_mode  mode of composition adjustment
-pub unsafe extern "C-unwind" fn s_restore_search(
+pub unsafe fn s_restore_search(
     sbp: *mut BlastScoreBlk,
     scoring: *mut BlastScoringParameters,
-    search_params: *const BlastKappa_SavedParameters,
+    search_params: &BlastKappa_SavedParameters,
     query_length: i32,
     position_based: Boolean,
-    compo_adjust_mode: ECompoAdjustModes,
+    _compo_adjust_mode: ECompoAdjustModes,
 ) {
-    let mut i: i32;
+    (*scoring).gap_open = search_params.gap_open;
+    (*scoring).gap_extend = search_params.gap_extend;
+    (*scoring).scale_factor = search_params.scale_factor;
 
-    (*scoring).gap_open = (*search_params).gap_open;
-    (*scoring).gap_extend = (*search_params).gap_extend;
-    (*scoring).scale_factor = (*search_params).scale_factor;
-
-    i = 0;
-    while i < (*search_params).num_queries {
-        if !(*(*sbp).kbp_gap.offset(i as isize)).is_null() {
-            blast_karlin_blk_copy(
-                *(*sbp).kbp_gap.offset(i as isize),
-                *(*search_params).kbp_gap_orig.offset(i as isize),
-            );
+    for (i, kbp_gap_orig) in search_params.kbp_gap_orig.iter().enumerate() {
+        if !(*(*sbp).kbp_gap.add(i)).is_null() {
+            blast_karlin_blk_copy(*(*sbp).kbp_gap.add(i), *kbp_gap_orig);
         }
-        i += 1;
     }
-    if compo_adjust_mode != eNoCompositionBasedStats {
-        let mut j: i32; /* iteration index */
+    if let Some(orig_matrix) = &search_params.orig_matrix {
         let matrix: *mut *mut i32; /* matrix to be restored */
         let rows: i32; /* number of rows in the matrix */
 
@@ -2317,15 +2250,8 @@ pub unsafe extern "C-unwind" fn s_restore_search(
             matrix = (*(*sbp).matrix).data;
             rows = BLASTAA_SIZE;
         }
-        i = 0;
-        while i < rows {
-            j = 0;
-            while j < BLASTAA_SIZE {
-                *(*matrix.offset(i as isize)).offset(j as isize) =
-                    *(*(*search_params).orig_matrix.offset(i as isize)).offset(j as isize);
-                j += 1;
-            }
-            i += 1;
+        for i in 0..rows as usize {
+            core::slice::from_raw_parts_mut(*matrix.add(i), BLASTAA_SIZE as usize).copy_from_slice(&orig_matrix[i]);
         }
     }
 }
@@ -2338,31 +2264,20 @@ pub unsafe extern "C-unwind" fn s_restore_search(
 /// @param scale_factor    amount by which ungapped parameters should be
 ///                        scaled
 /// @param matrixName      name of the matrix
-pub unsafe extern "C-unwind" fn s_matrix_info_init(
-    self_: *mut Blast_MatrixInfo,
+pub unsafe fn s_matrix_info_init(
+    self_: &mut Blast_MatrixInfo,
     query_blk: *mut BLAST_SequenceBlk,
     sbp: *mut BlastScoreBlk,
     scale_factor: f64,
     matrix_name: *const c_char,
 ) -> i32 {
     let mut status: i32 = 0; /* return status */
-    let len_name: usize; /* length of matrixName as a string */
 
-    /* copy the matrix name (strdup is not standard C) */
-    len_name = strlen(matrix_name);
-    if ({
-        (*self_).matrix_name = malloc(len_name + 1).cast();
-        (*self_).matrix_name
-    })
-    .is_null()
-    {
-        return -1;
-    }
-    memcpy((*self_).matrix_name.cast(), matrix_name.cast(), len_name + 1);
+    self_.matrix_name = CStr::from_ptr(matrix_name).to_owned();
 
-    if (*self_).position_based != 0 {
+    if self_.position_based {
         status = s_get_pos_based_start_freq_ratios(
-            (*self_).start_freq_ratios,
+            &mut self_.start_freq_ratios,
             (*query_blk).length,
             (*query_blk).sequence,
             matrix_name,
@@ -2370,7 +2285,7 @@ pub unsafe extern "C-unwind" fn s_matrix_info_init(
         );
         if status == 0 {
             status = s_scale_pos_matrix(
-                (*self_).start_matrix,
+                self_.start_matrix.rows_mut().iter_mut().map(|row| row.as_mut_ptr()).collect::<Vec<_>>().as_mut_ptr(),
                 matrix_name,
                 (*(*sbp).psi_matrix).freq_ratios,
                 (*query_blk).sequence,
@@ -2378,17 +2293,17 @@ pub unsafe extern "C-unwind" fn s_matrix_info_init(
                 sbp,
                 scale_factor,
             );
-            (*self_).ungapped_lambda = (**(*sbp).kbp_psi.add(0)).lambda / scale_factor;
+            self_.ungapped_lambda = (**(*sbp).kbp_psi.add(0)).lambda / scale_factor;
         }
     } else {
-        (*self_).ungapped_lambda = (*(*sbp).kbp_ideal).lambda / scale_factor;
-        status = s_get_start_freq_ratios((*self_).start_freq_ratios, matrix_name);
+        self_.ungapped_lambda = (*(*sbp).kbp_ideal).lambda / scale_factor;
+        status = s_get_start_freq_ratios(&mut self_.start_freq_ratios, matrix_name);
         if status == 0 {
             blast_int4_matrix_from_freq(
-                (*self_).start_matrix,
-                (*self_).cols,
-                (*self_).start_freq_ratios,
-                (*self_).ungapped_lambda,
+                &mut self_.start_matrix.rows_mut(),
+                self_.cols,
+                &self_.start_freq_ratios,
+                self_.ungapped_lambda,
             );
         }
     }
@@ -2493,10 +2408,9 @@ pub unsafe extern "C-unwind" fn s_get_query_info(
             );
             if skip == 0 {
                 blast_read_aa_composition(
-                    &raw mut (*query_info).composition,
+                    &mut (*query_info).composition,
                     BLASTAA_SIZE,
-                    (*query_info).seq.data,
-                    (*query_info).seq.length,
+                    core::slice::from_raw_parts((*query_info).seq.data, (*query_info).seq.length as usize),
                 );
             }
             i += 1;
@@ -2553,7 +2467,7 @@ pub unsafe extern "C-unwind" fn s_gapping_params_new(
 }
 
 pub static mut redo_align_callbacks: Blast_RedoAlignCallbacks = Blast_RedoAlignCallbacks {
-    calc_lambda: Some(s_calc_lambda),
+    calc_lambda: s_calc_lambda,
     get_range: Some(s_sequence_get_range),
     redo_one_alignment: Some(s_redo_one_alignment),
     new_xdrop_align: Some(s_new_alignment_using_xdrop),
@@ -2589,7 +2503,7 @@ pub unsafe extern "C-unwind" fn s_get_align_params(
     /* parameters needed to compute a gapped
     alignment */
     let mut gapping_params: *mut BlastCompo_GappingParams = null_mut();
-    let mut scaled_matrix_info: *mut Blast_MatrixInfo; /* information about the scoring matrix */
+    let mut scaled_matrix_info: Blast_MatrixInfo; /* information about the scoring matrix */
     /* does this kind of search translate the database sequence */
     let subject_is_translated: i32 = ((*context).prog_number == eBlastTypeTblastn
         || (*context).prog_number == eBlastTypeRpsTblastn) as i32;
@@ -2627,9 +2541,9 @@ pub unsafe extern "C-unwind" fn s_get_align_params(
     }
     cutoff_e = (*(*hit_params).options).expect_value;
     rows = (if position_based != 0 { (*query_info).max_length } else { BLASTAA_SIZE as u32 }) as i32;
-    scaled_matrix_info = blast_matrix_info_new(rows, BLASTAA_SIZE, position_based as i32);
+    scaled_matrix_info = blast_matrix_info_new(rows, BLASTAA_SIZE, position_based != 0);
     status = s_matrix_info_init(
-        scaled_matrix_info,
+        &mut scaled_matrix_info,
         query_blk,
         (*context).sbp,
         (*context).local_scaling_factor,
@@ -2643,7 +2557,7 @@ pub unsafe extern "C-unwind" fn s_get_align_params(
         return null_mut();
     } else {
         return blast_redo_align_params_new(
-            &raw mut scaled_matrix_info,
+            scaled_matrix_info,
             &raw mut gapping_params,
             compo_adjust_mode,
             position_based as i32,
@@ -3172,7 +3086,7 @@ pub unsafe extern "C-unwind" fn blast_redo_alignment_core_mt(
     let mut redone_matches: *mut BlastCompo_Heap = null_mut();
     /* stores all fields needed for computing a compositionally
      * adjusted score matrix using Newton's method */
-    let mut n_rrecord_tld: *mut *mut Blast_CompositionWorkspace = null_mut();
+    let mut n_rrecord_tld: Vec<Option<Blast_CompositionWorkspace>> = vec![];
     /* loop index */
     let mut query_index: i32;
     /* number of queries in the concatenated query */
@@ -3253,7 +3167,7 @@ pub unsafe extern "C-unwind" fn blast_redo_alignment_core_mt(
         }
 
         if compo_adjust_mode as i32 > 1
-            && blast_frequency_data_is_available((*(*scoring_params).options).matrix) == 0
+            && !blast_frequency_data_is_available(CStr::from_ptr((*(*scoring_params).options).matrix))
         {
             return -1; /* Unsupported matrix */
         }
@@ -3277,7 +3191,7 @@ pub unsafe extern "C-unwind" fn blast_redo_alignment_core_mt(
             break 'function_cleanup;
         }
         status_code = s_record_initial_search(
-            saved_params,
+            &mut *saved_params,
             sbp,
             scoring_params,
             (*query_info).max_length as i32,
@@ -3340,8 +3254,7 @@ pub unsafe extern "C-unwind" fn blast_redo_alignment_core_mt(
             calloc(actual_num_threads as usize, size_of::<BlastKappa_GappingParamsContext>()).cast();
         matrix_tld = calloc(actual_num_threads as usize, size_of::<*mut *mut i32>()).cast();
 
-        n_rrecord_tld =
-            calloc(actual_num_threads as usize, size_of::<*mut Blast_CompositionWorkspace>()).cast();
+        n_rrecord_tld.resize_with(actual_num_threads as usize, || None);
 
         subject_blk_tld = calloc(actual_num_threads as usize, size_of::<*mut BLAST_SequenceBlk>()).cast();
         redo_align_params_tld =
@@ -3432,7 +3345,7 @@ pub unsafe extern "C-unwind" fn blast_redo_alignment_core_mt(
                 break 'function_cleanup;
             }
             status_code = s_record_initial_search(
-                *saved_params_tld.offset(i as isize),
+                &mut **saved_params_tld.offset(i as isize),
                 sbp,
                 scoring_params,
                 (*query_info).max_length as i32,
@@ -3444,10 +3357,9 @@ pub unsafe extern "C-unwind" fn blast_redo_alignment_core_mt(
             }
 
             if compo_adjust_mode as i32 > 1 && position_based == 0 {
-                *n_rrecord_tld.offset(i as isize) = blast_composition_workspace_new();
                 status_code = blast_composition_workspace_init(
-                    *n_rrecord_tld.offset(i as isize),
-                    (*(*scoring_params).options).matrix,
+                    n_rrecord_tld[i as usize].insert(blast_composition_workspace_new()),
+                    CStr::from_ptr((*(*scoring_params).options).matrix),
                 );
                 if status_code != 0 {
                     break 'function_cleanup;
@@ -3543,7 +3455,7 @@ pub unsafe extern "C-unwind" fn blast_redo_alignment_core_mt(
                 if interrupt == 0 {
                     let mut alignments: *mut *mut BlastCompo_Alignment = null_mut();
                     let mut incoming_align_set: *mut *mut BlastCompo_Alignment = null_mut();
-                    let mut n_rrecord: *mut Blast_CompositionWorkspace = null_mut();
+                    let mut n_rrecord: Option<&mut Blast_CompositionWorkspace> = None;
                     let mut query_info_: *mut BlastCompo_QueryInfo = null_mut();
 
                     let mut num_aligns: [i32; 6] = [0; 6];
@@ -3586,7 +3498,7 @@ pub unsafe extern "C-unwind" fn blast_redo_alignment_core_mt(
                         redone_matches = *redone_matches_tld.offset(tid as isize);
                         alignments = *alignments_tld.offset(tid as isize);
                         incoming_align_set = *incoming_align_set_tld.offset(tid as isize);
-                        n_rrecord = *n_rrecord_tld.offset(tid as isize);
+                        n_rrecord = n_rrecord_tld[tid as usize].as_mut();
                         sbp = *sbp_tld.offset(tid as isize);
                         redo_align_params = *redo_align_params_tld.offset(tid as isize);
                         matrix = *matrix_tld.offset(tid as isize);
@@ -3711,7 +3623,7 @@ pub unsafe extern "C-unwind" fn blast_redo_alignment_core_mt(
                                     num_queries,
                                     matrix,
                                     BLASTAA_SIZE,
-                                    n_rrecord,
+                                    n_rrecord.as_deref_mut(),
                                     forbidden,
                                     redone_matches,
                                     &raw mut pvalue_for_this_pair,
@@ -3746,7 +3658,7 @@ pub unsafe extern "C-unwind" fn blast_redo_alignment_core_mt(
                                     num_contexts,
                                     matrix,
                                     BLASTAA_SIZE,
-                                    n_rrecord,
+                                    n_rrecord.as_deref_mut(),
                                     &raw mut pvalue_for_this_pair,
                                     composition_test_index,
                                     &raw mut lambda_ratio,
@@ -4022,7 +3934,7 @@ pub unsafe extern "C-unwind" fn blast_redo_alignment_core_mt(
     s_restore_search(
         sbp,
         scoring_params,
-        saved_params,
+        &*saved_params,
         (*query_blk).length,
         position_based,
         compo_adjust_mode,
@@ -4037,7 +3949,6 @@ pub unsafe extern "C-unwind" fn blast_redo_alignment_core_mt(
         blast_redo_align_params_free(redo_align_params_tld.offset(i as isize));
         sfree!(*alignments_tld.offset(i as isize));
         sfree!(*incoming_align_set_tld.offset(i as isize));
-        blast_composition_workspace_free(n_rrecord_tld.offset(i as isize));
         s_saved_parameters_free(saved_params_tld.offset(i as isize));
         blast_seq_src_free(*seqsrc_tld.offset(i as isize));
         *results_tld.offset(i as isize) = blast_hsp_results_free(*results_tld.offset(i as isize));
@@ -4054,7 +3965,6 @@ pub unsafe extern "C-unwind" fn blast_redo_alignment_core_mt(
     sfree!(hit_params_tld);
     sfree!(incoming_align_set_tld);
     sfree!(matrix_tld);
-    sfree!(n_rrecord_tld);
     sfree!(num_contexts_tld);
     sfree!(num_queries_tld);
     sfree!(query_info_tld);

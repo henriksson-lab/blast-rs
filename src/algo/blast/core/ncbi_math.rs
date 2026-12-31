@@ -29,7 +29,7 @@ pub const NCBIMATH_LNPI: f64 = 1.1447298858494001741434273513531;
 ///  @param x input operand
 ///  @return exp(x) - 1
 #[rustfmt::skip] // rustfmt never finishes on this nesting
-pub unsafe extern "C-unwind" fn blast_expm1(x: f64) -> f64 {
+pub extern "C-unwind" fn blast_expm1(x: f64) -> f64 {
     let absx: f64 = ABS(x);
 
     if absx > 0.33 {
@@ -60,7 +60,7 @@ pub const DBL_EPSILON: f64 = 2.2204460492503131e-16;
 /// Natural logarithm with shifted input
 ///  @param x input operand (x > -1)
 ///  @return log(x+1)
-pub unsafe extern "C-unwind" fn blast_log1p(x: f64) -> f64 {
+pub extern "C-unwind" fn blast_log1p(x: f64) -> f64 {
     let mut i: i32;
     let mut sum: f64;
     let mut y: f64;

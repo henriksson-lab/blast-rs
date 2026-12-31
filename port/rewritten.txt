@@ -1,0 +1,15 @@
+# Functions of the core that are safe Rust now, where that changed more than the types of the arguments:
+# function | `gone` or -parameter | why
+Nlm_LtriangMatrixNew | gone | Nlm_LtriangMatrix::new(), which owns its memory
+ReNewtonSystemFree | gone | ReNewtonSystem owns its memory
+Nlm_EuclideanNorm | -n | the slice has the length
+Nlm_StepBound | -n | the slices have the length
+EvaluateReFunctions | -alphsize | the slices have the length
+Nlm_DenseMatrixNew | gone | Nlm_DenseMatrix::new(), which owns its memory
+Nlm_DenseMatrixFree | gone | Nlm_DenseMatrix owns its memory
+Nlm_Int4MatrixNew | gone | Nlm_DenseMatrix::new() of i32
+Nlm_Int4MatrixFree | gone | Nlm_DenseMatrix owns its memory
+Blast_MatrixInfoFree | gone | Blast_MatrixInfo owns its memory
+Blast_CompositionWorkspaceFree | gone | Blast_CompositionWorkspace owns its memory
+Blast_ReadAaComposition | -length | the slice has the length
+Blast_GetCompositionRange | -length | the slice has the length
