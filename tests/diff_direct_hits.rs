@@ -200,7 +200,7 @@ fn lists_of_hits() {
         for p in [eBlastTypeBlastp, eBlastTypeBlastn] { for level in [10, 50, 80, 101] {
             let n = if p == eBlastTypeBlastn { 2 } else { 1 };
             let t = setup(s, p, 3, 300);
-            for i in 0..3 * n { (*(*t.info).contexts.add(i as usize)).frame = if n == 2 && i % 2 == 1 { -1 } else { n as i8 - 1 } as _ }
+            for i in 0..3 * n { (*t.info).contexts_mut()[i as usize].frame = if n == 2 && i % 2 == 1 { -1 } else { n as i8 - 1 } as _ }
             let r = results(s, 9, 3, n, 25, 100);
             say!(o, "{}", k!(s, blast_hsp_results_apply_masklevel(r, t.info, level, 2000)));
             show_results(o, r);

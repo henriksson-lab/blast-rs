@@ -934,14 +934,14 @@ pub unsafe extern "C-unwind" fn blast_mask_loc_dna_to_protein(
 
     /* Check that the array size in BlastMaskLoc corresponds to the number
     of contexts in BlastQueryInfo. */
-    debug_assert!((*mask_loc).total_size == (*query_info).last_context + 1);
+    debug_assert!((*mask_loc).total_size == (*query_info).last_context() + 1);
 
     /* Loop over multiple DNA sequences */
     seq_index = 0;
     while seq_index < (*query_info).num_queries as u32 {
         let ctx_idx: u32 = NUM_FRAMES as u32 * seq_index;
         let dna_length: i32 =
-            blast_query_info_get_query_length(query_info, eBlastTypeBlastx, seq_index as i32);
+            blast_query_info_get_query_length(&*query_info, eBlastTypeBlastx, seq_index as i32);
         let mut context: i32;
 
         /* Save the DNA masking locations, as they'll be freed and overwritten
@@ -988,21 +988,21 @@ pub unsafe extern "C-unwind" fn blast_mask_loc_dna_to_protein(
                 if to < 0 {
                     to = 0;
                 }
-                if from >= (*(*query_info).contexts.add((ctx_idx + context as u32) as usize)).query_length {
+                if from >= (*query_info).contexts()[(ctx_idx + context as u32) as usize].query_length {
                     from =
-                        (*(*query_info).contexts.add((ctx_idx + context as u32) as usize)).query_length - 1;
+                        (*query_info).contexts()[(ctx_idx + context as u32) as usize].query_length - 1;
                 }
-                if to >= (*(*query_info).contexts.add((ctx_idx + context as u32) as usize)).query_length {
-                    to = (*(*query_info).contexts.add((ctx_idx + context as u32) as usize)).query_length - 1;
+                if to >= (*query_info).contexts()[(ctx_idx + context as u32) as usize].query_length {
+                    to = (*query_info).contexts()[(ctx_idx + context as u32) as usize].query_length - 1;
                 }
 
                 debug_assert!(from >= 0);
                 debug_assert!(to >= 0);
                 debug_assert!(
-                    from < (*(*query_info).contexts.add((ctx_idx + context as u32) as usize)).query_length
+                    from < (*query_info).contexts()[(ctx_idx + context as u32) as usize].query_length
                 );
                 debug_assert!(
-                    to < (*(*query_info).contexts.add((ctx_idx + context as u32) as usize)).query_length
+                    to < (*query_info).contexts()[(ctx_idx + context as u32) as usize].query_length
                 );
 
                 /* Cache the tail of the list to avoid the overhead of
@@ -1050,14 +1050,14 @@ pub unsafe extern "C-unwind" fn blast_mask_loc_protein_to_dna(
 
     /* Check that the array size in BlastMaskLoc corresponds to the number
     of contexts in BlastQueryInfo. */
-    debug_assert!((*mask_loc).total_size == (*query_info).last_context + 1);
+    debug_assert!((*mask_loc).total_size == (*query_info).last_context() + 1);
 
     /* Loop over all DNA sequences */
     index = 0;
     while index < (*query_info).num_queries {
         let frame_start: i32 = index * NUM_FRAMES;
         let mut frame_index: i32;
-        let dna_length: i32 = blast_query_info_get_query_length(query_info, eBlastTypeBlastx, index);
+        let dna_length: i32 = blast_query_info_get_query_length(&*query_info, eBlastTypeBlastx, index);
         /* Loop over all frames of one DNA sequence */
         frame_index = frame_start;
         while frame_index < frame_start + NUM_FRAMES {
@@ -1215,7 +1215,7 @@ pub unsafe extern "C-unwind" fn blast_complement_mask_locations(
     *complement_mask = null_mut();
 
     context = (*query_info).first_context;
-    while context <= (*query_info).last_context {
+    while context <= (*query_info).last_context() {
         let mut first: Boolean = TRUE; /* Specifies beginning of query. */
         let mut last_interval_open: Boolean = TRUE; /* if TRUE last interval needs to be closed. */
         let start_offset: i32;
@@ -1226,13 +1226,13 @@ pub unsafe extern "C-unwind" fn blast_complement_mask_locations(
         let mut right: i32; /* Used for left/right extent of a region. */
         let mut loc: *mut BlastSeqLoc = null_mut();
 
-        if (*(*query_info).contexts.offset(context as isize)).is_valid == FALSE {
+        if (*query_info).contexts()[context as usize].is_valid == FALSE {
             context += 1;
             continue;
         }
 
-        start_offset = (*(*query_info).contexts.offset(context as isize)).query_offset;
-        end_offset = (*(*query_info).contexts.offset(context as isize)).query_length + start_offset - 1;
+        start_offset = (*query_info).contexts()[context as usize].query_offset;
+        end_offset = (*query_info).contexts()[context as usize].query_length + start_offset - 1;
         debug_assert!(start_offset <= end_offset);
 
         /* mask_loc NULL is simply the case that NULL was passed in, which we
@@ -1413,14 +1413,14 @@ pub unsafe fn s_get_filtering_locations_for_one_context(
     let k_is_nucl: Boolean =
         (program_number == eBlastTypeBlastn || program_number == eBlastTypeMapping) as Boolean;
 
-    context_offset = (*(*query_info).contexts.offset(context as isize)).query_offset;
+    context_offset = (*query_info).contexts()[context as usize].query_offset;
     buffer = (*query_blk).sequence.offset(context_offset as isize);
 
-    if (*(*query_info).contexts.offset(context as isize)).is_valid == FALSE {
+    if (*query_info).contexts()[context as usize].is_valid == FALSE {
         return 0;
     }
 
-    query_length = (*(*query_info).contexts.offset(context as isize)).query_length;
+    query_length = (*query_info).contexts()[context as usize].query_length;
 
     status = blast_set_up_filter(
         program_number,
@@ -1485,7 +1485,7 @@ pub unsafe fn blast_set_up_get_filtering_locations(
 ) -> i16 {
     let mut status: i16 = 0;
     let mut context: i32 = 0; /* loop variable. */
-    let k_num_contexts: i32 = (*query_info).last_context + 1;
+    let k_num_contexts: i32 = (*query_info).last_context() + 1;
 
     debug_assert!(!query_info.is_null() && !query_blk.is_null() && !filter_maskloc.is_null());
 
@@ -1496,7 +1496,7 @@ pub unsafe fn blast_set_up_get_filtering_locations(
     *filter_maskloc = blast_mask_loc_new(k_num_contexts);
 
     context = (*query_info).first_context;
-    while context <= (*query_info).last_context {
+    while context <= (*query_info).last_context() {
         let mut filter_per_context: *mut BlastSeqLoc = null_mut();
         status = s_get_filtering_locations_for_one_context(
             query_blk,
@@ -1627,8 +1627,8 @@ pub unsafe extern "C-unwind" fn blast_set_up_mask_query(
         return;
     }
 
-    total_length = (*(*query_info).contexts.offset((*query_info).last_context as isize)).query_offset
-        + (*(*query_info).contexts.offset((*query_info).last_context as isize)).query_length
+    total_length = (*query_info).contexts()[(*query_info).last_context() as usize].query_offset
+        + (*query_info).contexts()[(*query_info).last_context() as usize].query_length
         + 2;
     (*query_blk).sequence_start_nomask =
         blast_mem_dup((*query_blk).sequence_start.cast(), total_length as usize).cast();
@@ -1636,19 +1636,19 @@ pub unsafe extern "C-unwind" fn blast_set_up_mask_query(
     (*query_blk).nomask_allocated = TRUE;
 
     context = (*query_info).first_context;
-    while context <= (*query_info).last_context {
+    while context <= (*query_info).last_context() {
         let mut query_length: i32 = 0;
         let mut context_offset: i32 = 0;
         let mut buffer: *mut u8 = null_mut(); /* holds sequence */
 
-        if (*(*query_info).contexts.offset(context as isize)).is_valid == FALSE {
+        if (*query_info).contexts()[context as usize].is_valid == FALSE {
             context += 1;
             continue;
         }
 
-        query_length = (*(*query_info).contexts.offset(context as isize)).query_length;
+        query_length = (*query_info).contexts()[context as usize].query_length;
 
-        context_offset = (*(*query_info).contexts.offset(context as isize)).query_offset;
+        context_offset = (*query_info).contexts()[context as usize].query_offset;
         buffer = (*query_blk).sequence.offset(context_offset as isize);
         debug_assert!(!buffer.is_null());
 

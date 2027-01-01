@@ -2314,7 +2314,7 @@ pub unsafe extern "C-unwind" fn s_get_ungapped_hsp_context(
     query_info: *const BlastQueryInfo,
     init_hsp: *const BlastInitHSP,
 ) -> i32 {
-    b_search_context_info((*init_hsp).offsets.qs_offsets.q_off as i32, query_info)
+    b_search_context_info((*init_hsp).offsets.qs_offsets.q_off as i32, &*query_info)
 }
 
 /// Adjust the HSP offsets in the initial ungapped HSP structure given the
@@ -2353,17 +2353,17 @@ pub unsafe extern "C-unwind" fn s_set_up_local_blast_sequence_blk(
         let mut query_end_pt: i32 = 0;
         let mixed_frame_context: i32 = context - context % CODON_LENGTH;
 
-        *query_start = (*(*query_info).contexts.offset(mixed_frame_context as isize)).query_offset;
-        query_end_pt = (*(*query_info).contexts.offset((mixed_frame_context + CODON_LENGTH - 1) as isize))
+        *query_start = (*query_info).contexts()[mixed_frame_context as usize].query_offset;
+        query_end_pt = (*query_info).contexts()[(mixed_frame_context + CODON_LENGTH - 1) as usize]
             .query_offset
-            + (*(*query_info).contexts.offset((mixed_frame_context + CODON_LENGTH - 1) as isize))
+            + (*query_info).contexts()[(mixed_frame_context + CODON_LENGTH - 1) as usize]
                 .query_length;
         query_length = query_end_pt - *query_start;
         (*single_query).sequence = null_mut();
         (*single_query).oof_sequence = (*concatenated_query).oof_sequence.offset(*query_start as isize);
     } else {
-        *query_start = (*(*query_info).contexts.offset(context as isize)).query_offset;
-        query_length = (*(*query_info).contexts.offset(context as isize)).query_length;
+        *query_start = (*query_info).contexts()[context as usize].query_offset;
+        query_length = (*query_info).contexts()[context as usize].query_length;
         (*single_query).sequence = (*concatenated_query).sequence.offset(*query_start as isize);
         (*single_query).oof_sequence = null_mut();
     }
@@ -2413,7 +2413,7 @@ pub unsafe extern "C-unwind" fn s_adjust_hsp_offsets_and_get_query_data(
 ///  @param fwd_prelim_tback Traceback from extension to the right [in]
 ///  @return Pointer to the resulting edit script, or NULL if there
 ///          are no traceback actions specified
-pub unsafe fn blast_prelim_edit_block_to_gap_edit_script(
+pub fn blast_prelim_edit_block_to_gap_edit_script(
     rev_prelim_tback: &GapPrelimEditBlock,
     fwd_prelim_tback: &GapPrelimEditBlock,
 ) -> Option<Box<GapEditScript>> {
@@ -2626,7 +2626,7 @@ pub fn s_rebuild_edit_script(esp: &mut GapEditScript) {
             num[j as usize] = num[i as usize];
         } else {
             let d: i32 = num[j as usize] - num[i as usize];
-            /* The original doesn't check that there is an element before j, and then changes memory before the array. */
+            /* The original doesn't check that there is an element before j. No search was found that gets here without one. */
             if d > 0 {
                 if j > 0 {
                     num[(j - 1) as usize] += num[i as usize];
@@ -3724,17 +3724,17 @@ pub unsafe extern "C-unwind" fn s_chaining_alignment(
 
         /* find context of the first ungapped alignment */
         while (*init_array.offset(i as isize)).offsets.qs_offsets.q_off
-            > ((*(*query_info).contexts.offset(context as isize)).query_offset
-                + (*(*query_info).contexts.offset(context as isize)).query_length) as u32
-            && context <= (*query_info).last_context
+            > ((*query_info).contexts()[context as usize].query_offset
+                + (*query_info).contexts()[context as usize].query_length) as u32
+            && context <= (*query_info).last_context()
         {
             context += 1;
         }
-        debug_assert!(context <= (*query_info).last_context);
-        if context > (*query_info).last_context {
+        debug_assert!(context <= (*query_info).last_context());
+        if context > (*query_info).last_context() {
             return -1;
         }
-        pctx = (*query_info).contexts.offset(context as isize);
+        pctx = &(*query_info).contexts()[context as usize];
 
         nodes.clear();
         nodes.push(BlastInitHSPNode {
@@ -3976,10 +3976,10 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
     if (*hit_params).restricted_align != 0 && (*(*score_params).options).is_ooframe == 0 {
         let mut i: i32;
         let found: *mut Boolean =
-            calloc(((*query_info).last_context + 1) as usize, size_of::<Boolean>()).cast();
+            calloc(((*query_info).last_context() + 1) as usize, size_of::<Boolean>()).cast();
 
         restricted_align_array = calloc(
-            (blast_get_query_index_from_context((*query_info).last_context, program_number) + 1) as usize,
+            (blast_get_query_index_from_context((*query_info).last_context(), program_number) + 1) as usize,
             size_of::<Boolean>(),
         )
         .cast();
@@ -3996,11 +3996,11 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
             /* find query index */
             q_off = (*init_hsp).offsets.qs_offsets.q_off as i32;
             contxt = (*query_info).first_context;
-            while contxt <= (*query_info).last_context {
-                if q_off >= (*(*query_info).contexts.offset(contxt as isize)).query_offset
+            while contxt <= (*query_info).last_context() {
+                if q_off >= (*query_info).contexts()[contxt as usize].query_offset
                     && q_off
-                        < (*(*query_info).contexts.offset(contxt as isize)).query_offset
-                            + (*(*query_info).contexts.offset(contxt as isize)).query_length
+                        < (*query_info).contexts()[contxt as usize].query_offset
+                            + (*query_info).contexts()[contxt as usize].query_length
                 {
                     query_index = blast_get_query_index_from_context(contxt, program_number);
                     break;
@@ -4085,7 +4085,7 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
             let query_index: i32 = blast_get_query_index_from_query_offset(
                 (*init_hsp_array.offset(index as isize)).offsets.qs_offsets.q_off as i32,
                 program_number,
-                query_info,
+                &*query_info,
             );
             if (*(*init_hsp_array.offset(index as isize)).ungapped_data).score
                 > *(*hit_params).low_score.offset(query_index as isize)
@@ -4145,7 +4145,7 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
 
         if !rpsblast_pssms.is_null() {
             (*(*(*(*gap_align).sbp).psi_matrix).pssm).data = rpsblast_pssms
-                .offset((*(*query_info).contexts.offset(context as isize)).query_offset as isize);
+                .offset((*query_info).contexts()[context as usize].query_offset as isize);
         }
 
         if (*init_hsp).ungapped_data.is_null() {
@@ -4166,7 +4166,7 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
         tmp_hsp.context = context;
         tmp_hsp.query.offset = q_start;
         tmp_hsp.query.end = q_end;
-        tmp_hsp.query.frame = (*(*query_info).contexts.offset(context as isize)).frame as i16;
+        tmp_hsp.query.frame = (*query_info).contexts()[context as usize].frame as i16;
         tmp_hsp.subject.offset = s_start;
         tmp_hsp.subject.end = s_end;
         tmp_hsp.subject.frame = (*subject).frame;
@@ -4348,7 +4348,7 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
                         query_frame = -(query_frame as i32) as i16;
                     }
                 } else {
-                    query_frame = (*(*query_info).contexts.offset(context as isize)).frame as i16;
+                    query_frame = (*query_info).contexts()[context as usize].frame as i16;
                 }
 
                 status = blast_hsp_init(
@@ -4738,7 +4738,7 @@ pub unsafe extern "C-unwind" fn s_blast_prot_gapped_alignment(
 ///                          nucleotide sequence [in]
 /// @param edit_script_ptr The resulting edit block [out]
 /// @return Always zero
-pub unsafe fn s_blast_oof_traceback_to_gap_edit_script(
+pub fn s_blast_oof_traceback_to_gap_edit_script(
     rev_prelim_tback: &GapPrelimEditBlock,
     fwd_prelim_tback: &mut GapPrelimEditBlock,
     nucl_align_length: i32,
@@ -5182,7 +5182,7 @@ pub unsafe extern "C-unwind" fn blast_get_ungapped_hsp_list(
         context = s_get_ungapped_hsp_context(query_info, init_hsp);
         s_adjust_initial_hsp_offsets(
             init_hsp,
-            (*(*query_info).contexts.offset(context as isize)).query_offset,
+            (*query_info).contexts()[context as usize].query_offset,
         );
         ungapped_data = (*init_hsp).ungapped_data;
         blast_hsp_init(
@@ -5193,7 +5193,7 @@ pub unsafe extern "C-unwind" fn blast_get_ungapped_hsp_list(
             (*init_hsp).offsets.qs_offsets.q_off as i32,
             (*init_hsp).offsets.qs_offsets.s_off as i32,
             context,
-            (*(*query_info).contexts.offset(context as isize)).frame as i16,
+            (*query_info).contexts()[context as usize].frame as i16,
             (*subject).frame,
             (*ungapped_data).score,
             None,

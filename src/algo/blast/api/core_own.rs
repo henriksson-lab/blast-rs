@@ -109,18 +109,18 @@ impl CCoreRef<'_, BlastQueryInfo> {
     /// `BlastQueryInfoGetEffSearchSpace()`
     pub fn eff_search_space(self, program: EBlastProgramType, query_index: i32) -> i64 {
         assert!((0..self.num_queries).contains(&query_index));
-        unsafe { blast_query_info_get_eff_search_space(&*self, program, query_index) }
+        blast_query_info_get_eff_search_space(&*self, program, query_index)
     }
 
     /// `QueryInfo_GetSeqBufLen()`
     pub fn seq_buf_len(self) -> u32 {
-        unsafe { query_info_get_seq_buf_len(&*self) }
+        query_info_get_seq_buf_len(&*self)
     }
 
     /// `BlastQueryInfoGetQueryLength()`
     pub fn query_length(self, program: EBlastProgramType, query_index: i32) -> i32 {
         assert!((0..self.num_queries).contains(&query_index));
-        unsafe { blast_query_info_get_query_length(&*self, program, query_index) }
+        blast_query_info_get_query_length(&*self, program, query_index)
     }
 
     /// `BlastSetup_Validate()` without statistics: is there a valid context?

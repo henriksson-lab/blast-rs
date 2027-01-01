@@ -500,14 +500,14 @@ fn words_and_sequences() {
         k!(s, blast_mask_unsupported_aa(blk, 26));
         for b in [blk, c] { say!(o, "{:?} {} {} {}", std::slice::from_raw_parts((*b).sequence, 200), (*b).length, (*b).sequence_allocated, (*b).sequence_start_allocated) }
         libc::free(c.cast());
-        for (i, p) in [(0, eBlastTypeBlastp)] { k!(s, blast_query_info_set_eff_search_space(info, p, i, 123456789012)); say!(o, "{} {}", k!(s, blast_query_info_get_eff_search_space(info, p, i)), (*(*info).contexts).eff_searchsp) }
+        for (i, p) in [(0, eBlastTypeBlastp)] { k!(s, blast_query_info_set_eff_search_space(&mut *info, p, i, 123456789012)); say!(o, "{} {}", k!(s, blast_query_info_get_eff_search_space(&*info, p, i)), (*info).contexts()[0].eff_searchsp) }
         k!(s, blast_sequence_blk_free(blk)); k!(s, blast_query_info_free(info));
         for p in [eBlastTypeBlastn, eBlastTypeBlastx] {
             let i = k!(s, blast_query_info_new(p, 3));
-            for n in 0..=(*i).last_context as usize { (*(*i).contexts.add(n)).is_valid = (n % 4 != 0) as u8 }
-            k!(s, blast_query_info_set_eff_search_space(i, p, 1, 55));
-            for n in 0..3 { say!(o, "{}", k!(s, blast_query_info_get_eff_search_space(i, p, n))) }
-            for n in 0..=(*i).last_context as usize { say!(o, "{}", (*(*i).contexts.add(n)).eff_searchsp) }
+            for n in 0..=(*i).last_context() as usize { (*i).contexts_mut()[n].is_valid = (n % 4 != 0) as u8 }
+            k!(s, blast_query_info_set_eff_search_space(&mut *i, p, 1, 55));
+            for n in 0..3 { say!(o, "{}", k!(s, blast_query_info_get_eff_search_space(&*i, p, n))) }
+            for n in 0..=(*i).last_context() as usize { say!(o, "{}", (*i).contexts()[n].eff_searchsp) }
             k!(s, blast_query_info_free(i));
         }
     });

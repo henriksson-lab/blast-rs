@@ -392,7 +392,8 @@ pub unsafe extern "C-unwind" fn s_hitlist_evaluate_and_purge(
                 pvalue_for_this_pair,
                 seq_src,
                 subject_length,
-                (*query_info).contexts.offset(context_index as isize),
+                // no slice: with a unified P value it may be past the last one, as in the original
+                (*query_info).contexts_ptr().offset(context_index as isize),
                 lambda_ratio,
                 subject_id,
             );
@@ -477,17 +478,17 @@ pub unsafe extern "C-unwind" fn s_compute_num_identities(
         /* Initialize the query */
         if program_number == eBlastTypeBlastx && k_is_out_of_frame != 0 {
             let context: i32 = (*hsp).context - (*hsp).context % CODON_LENGTH;
-            let context_offset: i32 = (*(*query_info).contexts.offset(context as isize)).query_offset;
+            let context_offset: i32 = (*query_info).contexts()[context as usize].query_offset;
             query = (*query_blk).oof_sequence.offset(CODON_LENGTH as isize).offset(context_offset as isize);
             query_nomask =
                 (*query_blk).oof_sequence.offset(CODON_LENGTH as isize).offset(context_offset as isize);
         } else {
             query = (*query_blk)
                 .sequence
-                .offset((*(*query_info).contexts.offset((*hsp).context as isize)).query_offset as isize);
+                .offset((*query_info).contexts()[(*hsp).context as usize].query_offset as isize);
             query_nomask = (*query_blk)
                 .sequence_nomask
-                .offset((*(*query_info).contexts.offset((*hsp).context as isize)).query_offset as isize);
+                .offset((*query_info).contexts()[(*hsp).context as usize].query_offset as isize);
         }
 
         /* Translate subject if needed. */
@@ -2108,19 +2109,19 @@ pub unsafe fn s_get_query_info<'a>(
 ) -> Vec<BlastCompo_QueryInfo<'a>> {
     /* the number of queries/elements in
     compo_query_info */
-    let num_queries: i32 = (*blast_query_info).last_context + 1;
+    let num_queries: i32 = (*blast_query_info).last_context() + 1;
     (0..num_queries)
         .map(|i| {
-            let query_context: *const BlastContextInfo = (*blast_query_info).contexts.offset(i as isize);
-            let origin = (*query_context).query_offset;
+            let query_context: &BlastContextInfo = &(*blast_query_info).contexts()[i as usize];
+            let origin = query_context.query_offset;
             let mut query_info = BlastCompo_QueryInfo {
                 origin,
                 seq: core::slice::from_raw_parts(
                     query_data.offset(origin as isize),
-                    (*query_context).query_length as usize,
+                    query_context.query_length as usize,
                 ),
                 composition: Default::default(),
-                eff_search_space: (*query_context).eff_searchsp as f64,
+                eff_search_space: query_context.eff_searchsp as f64,
                 words: vec![],
             };
 
@@ -2339,8 +2340,8 @@ pub unsafe fn s_get_align_params(
     let mut near_identical_cutoff: f64 = 0.0;
     let mut index: i32;
     index = (*query_info).first_context;
-    while index <= (*query_info).last_context {
-        if (*(*query_info).contexts.offset(index as isize)).is_valid != 0 {
+    while index <= (*query_info).last_context() {
+        if (*query_info).contexts()[index as usize].is_valid != 0 {
             near_identical_cutoff = near_identical_cutoff_bits * NCBIMATH_LN2
                 / (**(*context.sbp).kbp_gap.offset(index as isize)).lambda;
             break;
@@ -2370,7 +2371,7 @@ pub unsafe fn s_get_align_params(
     }
     /* parameters needed to compute a gapped
     alignment */
-    let gapping_params = s_gapping_params_new(context, extend_params, (*query_info).last_context + 1);
+    let gapping_params = s_gapping_params_new(context, extend_params, (*query_info).last_context() + 1);
     Some(blast_redo_align_params_new(
         scaled_matrix_info,
         gapping_params,
@@ -2728,7 +2729,7 @@ pub unsafe extern "C-unwind" fn blast_redo_alignment_core_mt(
     /* number of queries in the concatenated query */
     let num_queries: i32 = (*query_info).num_queries;
     /* number of contexts in the concatenated query */
-    let num_contexts: i32 = (*query_info).last_context + 1;
+    let num_contexts: i32 = (*query_info).last_context() + 1;
     /* number of contexts within a query */
     let num_frames: i32 = if program_number == eBlastTypeBlastx { 6 } else { 1 };
     /* keeps track of gapped alignment params */

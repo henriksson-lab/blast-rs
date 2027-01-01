@@ -646,8 +646,8 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
         (**hp_frame_start.offset(frame_index as isize)).prev = hp_start;
         number_of_hsps = *hp_frame_number.offset(frame_index as isize);
         query_context = (*(*(*hp_start).next).hsp).context;
-        length_adjustment = (*(*query_info).contexts.offset(query_context as isize)).length_adjustment;
-        query_length = (*(*query_info).contexts.offset(query_context as isize)).query_length;
+        length_adjustment = (*query_info).contexts()[query_context as usize].length_adjustment;
+        query_length = (*query_info).contexts()[query_context as usize].query_length;
         query_length = MAX(query_length - length_adjustment, 1);
         subject_length = subject_length_orig; /* in nucleotides even for tblast[nx] */
         /* If subject is translated, length adjustment is given in nucleotide
@@ -1065,7 +1065,7 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
                     (*best[0]).hsp_link.xsum[0],
                     query_length,
                     subject_length,
-                    (*(*query_info).contexts.offset(query_context as isize)).eff_searchsp,
+                    (*query_info).contexts()[query_context as usize].eff_searchsp,
                     blast_gap_decay_divisor(gap_decay_rate, (*best[0]).hsp_link.num[0] as u32),
                 );
 
@@ -1086,7 +1086,7 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
                     (*best[1]).hsp_link.xsum[1],
                     query_length,
                     subject_length,
-                    (*(*query_info).contexts.offset(query_context as isize)).eff_searchsp,
+                    (*query_info).contexts()[query_context as usize].eff_searchsp,
                     blast_gap_decay_divisor(gap_decay_rate, (*best[1]).hsp_link.num[1] as u32),
                 );
 
@@ -1112,7 +1112,7 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
                     (*best[1]).hsp_link.xsum[1],
                     query_length,
                     subject_length,
-                    (*(*query_info).contexts.offset(query_context as isize)).eff_searchsp,
+                    (*query_info).contexts()[query_context as usize].eff_searchsp,
                     blast_gap_decay_divisor(gap_decay_rate, (*best[1]).hsp_link.num[1] as u32),
                 );
                 ordering_method = eLinkLargeGaps;
@@ -1349,9 +1349,9 @@ pub unsafe extern "C-unwind" fn s_sum_hsp_evalue(
 
     num = ((*(*head_hsp).hsp).num + (*(*new_hsp).hsp).num) as i16;
 
-    len_adj = (*(*query_info).contexts.offset(context as isize)).length_adjustment;
+    len_adj = (*query_info).contexts()[context as usize].length_adjustment;
 
-    query_eff_length = MAX((*(*query_info).contexts.offset(context as isize)).query_length - len_adj, 1);
+    query_eff_length = MAX((*query_info).contexts()[context as usize].query_length - len_adj, 1);
 
     subject_eff_length = MAX(subject_eff_length - len_adj, 1);
 
@@ -1367,7 +1367,7 @@ pub unsafe extern "C-unwind" fn s_sum_hsp_evalue(
         *sum_score,
         query_eff_length,
         subject_eff_length,
-        (*(*query_info).contexts.offset(context as isize)).eff_searchsp,
+        (*query_info).contexts()[context as usize].eff_searchsp,
         blast_gap_decay_divisor(gap_decay_rate, num as u32),
     );
 

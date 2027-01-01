@@ -83,9 +83,7 @@ pub fn report(out: &mut Report) {
     fld!(out, "BlastContextInfo", "segment_flags", blast_rs::algo::blast::core::blast_query_info::BlastContextInfo, segment_flags);
     rec!(out, "BlastQueryInfo", blast_rs::algo::blast::core::blast_query_info::BlastQueryInfo);
     fld!(out, "BlastQueryInfo", "first_context", blast_rs::algo::blast::core::blast_query_info::BlastQueryInfo, first_context);
-    fld!(out, "BlastQueryInfo", "last_context", blast_rs::algo::blast::core::blast_query_info::BlastQueryInfo, last_context);
     fld!(out, "BlastQueryInfo", "num_queries", blast_rs::algo::blast::core::blast_query_info::BlastQueryInfo, num_queries);
-    fld!(out, "BlastQueryInfo", "contexts", blast_rs::algo::blast::core::blast_query_info::BlastQueryInfo, contexts);
     fld!(out, "BlastQueryInfo", "max_length", blast_rs::algo::blast::core::blast_query_info::BlastQueryInfo, max_length);
     fld!(out, "BlastQueryInfo", "min_length", blast_rs::algo::blast::core::blast_query_info::BlastQueryInfo, min_length);
     fld!(out, "BlastQueryInfo", "pattern_info", blast_rs::algo::blast::core::blast_query_info::BlastQueryInfo, pattern_info);

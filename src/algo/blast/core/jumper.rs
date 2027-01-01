@@ -560,7 +560,7 @@ pub unsafe fn s_trim_extension(
 }
 
 /// Create BLAST edit script from jumper scripts for left and right extensions
-pub unsafe fn jumper_prelim_edit_block_to_gap_edit_script(
+pub fn jumper_prelim_edit_block_to_gap_edit_script(
     rev_prelim_block: &JumperPrelimEditBlock,
     fwd_prelim_block: &JumperPrelimEditBlock,
 ) -> Option<Box<GapEditScript>> {
@@ -2668,7 +2668,7 @@ pub unsafe extern "C-unwind" fn jumper_good_align(
     gap_align: *const BlastGapAlignStruct,
     hit_params: *const BlastHitSavingParameters,
     num_identical: i32,
-    context_info: *mut BlastContextInfo,
+    context_info: &BlastContextInfo,
 ) -> Boolean {
     let align_len: i32;
     let mut cutoff_score: i32;
@@ -2694,10 +2694,10 @@ pub unsafe extern "C-unwind" fn jumper_good_align(
     cutoff_score = 0;
     if (*(*hit_params).options).cutoff_score_fun[1] != 0 {
         cutoff_score = ((*(*hit_params).options).cutoff_score_fun[0]
-            + (*context_info).query_length * (*(*hit_params).options).cutoff_score_fun[1])
+            + context_info.query_length * (*(*hit_params).options).cutoff_score_fun[1])
             / 100;
     } else if (*(*hit_params).options).cutoff_score == 0 {
-        cutoff_score = get_cutoff_score((*context_info).query_length);
+        cutoff_score = get_cutoff_score(context_info.query_length);
     } else {
         cutoff_score = (*(*hit_params).options).cutoff_score;
     }
@@ -3082,7 +3082,7 @@ pub unsafe extern "C-unwind" fn s_create_hsp_for_word_hit(
         q_offset,
         s_offset,
         context,
-        (*(*query_info).contexts.offset(context as isize)).frame as i16,
+        (*query_info).contexts()[context as usize].frame as i16,
         (*subject).frame,
         length,
         Some(&mut edit_script),
@@ -3184,7 +3184,7 @@ pub unsafe extern "C-unwind" fn s_create_hsp(
         (*gap_align).query_start,
         (*gap_align).subject_start,
         context,
-        (*(*query_info).contexts.offset(context as isize)).frame as i16,
+        (*query_info).contexts()[context as usize].frame as i16,
         (*subject).frame,
         (*gap_align).score,
         Some(&mut (*gap_align).edit_script),
@@ -3341,12 +3341,12 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
         s_offset -= ext_left;
 
         /* adjust query offset */
-        context = b_search_context_info(q_offset, query_info);
-        query_start = (*(*query_info).contexts.offset(context as isize)).query_offset;
+        context = b_search_context_info(q_offset, &*query_info);
+        query_start = (*query_info).contexts()[context as usize].query_offset;
         q_offset -= query_start;
         debug_assert!(q_offset >= 0);
 
-        let query_len: i32 = (*(*query_info).contexts.offset(context as isize)).query_length;
+        let query_len: i32 = (*query_info).contexts()[context as usize].query_length;
         let query_seq: *mut u8 = (*query).sequence.offset(query_start as isize);
         let mut right_ungapped_ext_len: i32 = 0;
 
@@ -3377,7 +3377,7 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
             gap_align,
             hit_params,
             num_identical,
-            (*query_info).contexts.offset(context as isize),
+            &(*query_info).contexts()[context as usize],
         ) != 0
         {
             let mut new_hsp: *mut BlastHSP = core::ptr::null_mut();
@@ -3419,7 +3419,7 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                 q_offset,
                 s_offset,
                 context,
-                (*(*query_info).contexts.offset(context as isize)).frame as i16,
+                (*query_info).contexts()[context as usize].frame as i16,
                 (*subject).frame,
                 (*gap_align).score,
                 Some(&mut (*gap_align).edit_script),
@@ -4517,8 +4517,8 @@ pub unsafe extern "C-unwind" fn do_anchored_search(
         let context: i32 = (*(*h).hsp).context;
         let query_seq: *mut u8 = (*query)
             .sequence
-            .offset((*(*query_info).contexts.offset(context as isize)).query_offset as isize);
-        let query_len: i32 = (*(*query_info).contexts.offset(context as isize)).query_length;
+            .offset((*query_info).contexts()[context as usize].query_offset as isize);
+        let query_len: i32 = (*query_info).contexts()[context as usize].query_length;
         let mut num: i32 = 0;
 
         if (*(*h).hsp).query.offset >= 12 {

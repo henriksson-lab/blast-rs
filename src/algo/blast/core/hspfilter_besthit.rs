@@ -175,7 +175,7 @@ pub unsafe extern "C-unwind" fn s_import_from_hitlist(
     let mut list: *mut BlastHSPList;
     let mut hsp: *mut BlastHSP;
     let qlen: i32 =
-        blast_query_info_get_query_length((*bh_data).query_info, (*(*bh_data).params).program, qid);
+        blast_query_info_get_query_length(&*(*bh_data).query_info, (*(*bh_data).params).program, qid);
 
     sid = 0;
     while sid < (*hit_list).hsplist_count {
@@ -186,7 +186,7 @@ pub unsafe extern "C-unwind" fn s_import_from_hitlist(
             r = malloc(size_of::<LinkedHSP_BH>()).cast();
             (*r).hsp = hsp;
             (*r).sid = (*list).oid;
-            (*r).begin = if (*(*(*bh_data).query_info).contexts.offset((*hsp).context as isize)).frame < 0 {
+            (*r).begin = if (*(*bh_data).query_info).contexts()[(*hsp).context as usize].frame < 0 {
                 qlen - (*hsp).query.end
             } else {
                 (*hsp).query.offset
@@ -312,9 +312,9 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_best_hit_run(data: *mut c_void, hsp_
     while i < (*hsp_list).hspcnt {
         hsp = *(*hsp_list).hsp_array.offset(i as isize);
         qid = blast_get_query_index_from_context((*hsp).context, program);
-        qlen = blast_query_info_get_query_length((*bh_data).query_info, program, qid);
+        qlen = blast_query_info_get_query_length(&*(*bh_data).query_info, program, qid);
 
-        begin = if (*(*(*bh_data).query_info).contexts.offset((*hsp).context as isize)).frame < 0 {
+        begin = if (*(*bh_data).query_info).contexts()[(*hsp).context as usize].frame < 0 {
             qlen - (*hsp).query.end
         } else {
             (*hsp).query.offset

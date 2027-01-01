@@ -2183,7 +2183,7 @@ pub unsafe extern "C-unwind" fn blast_get_suggested_window_size(
 /// @param template_type Discontiguous template type [in]
 /// @param blast_msg Used for storing error messages [in][out]
 /// @return TRUE if options combination valid.
-pub unsafe fn s_disc_word_options_validate(
+pub fn s_disc_word_options_validate(
     word_size: i32,
     template_length: u8,
     template_type: u8,

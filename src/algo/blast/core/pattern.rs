@@ -830,7 +830,7 @@ pub unsafe extern "C-unwind" fn phi_get_pattern_occurrences(
         while i < twice_num_hits {
             if *hit_array.offset((i + 1) as isize) + from == 0
                 && *hit_array.offset(i as isize) - *hit_array.offset((i + 1) as isize) + 1
-                    == blast_query_info_get_query_length(query_info, program, 0)
+                    == blast_query_info_get_query_length(&*query_info, program, 0)
             {
                 return INT4_MAX;
             }

@@ -785,27 +785,27 @@ pub unsafe extern "C-unwind" fn blast_smith_waterman_get_gapped_score(
     all contexts against the subject sequence, one context
     at a time */
     context = (*query_info).first_context;
-    while context <= (*query_info).last_context {
-        let curr_ctx: *mut BlastContextInfo = (*query_info).contexts.offset(context as isize);
+    while context <= (*query_info).last_context() {
+        let curr_ctx: &BlastContextInfo = &(*query_info).contexts()[context as usize];
         let score: i32;
         let mut new_hsp: *mut BlastHSP = core::ptr::null_mut();
 
-        if (*curr_ctx).is_valid == 0 {
+        if curr_ctx.is_valid == 0 {
             context += 1;
             continue;
         }
 
         if !rpsblast_pssms.is_null() {
             (*(*(*(*gap_align).sbp).psi_matrix).pssm).data =
-                rpsblast_pssms.offset((*curr_ctx).query_offset as isize);
+                rpsblast_pssms.offset(curr_ctx.query_offset as isize);
         } else {
             cutoff_score = (*(*hit_params).cutoffs.offset(context as isize)).cutoff_score;
         }
 
         if is_prot != 0 {
             score = s_smith_waterman_score_only(
-                (*query).sequence.offset((*curr_ctx).query_offset as isize),
-                (*curr_ctx).query_length,
+                (*query).sequence.offset(curr_ctx.query_offset as isize),
+                curr_ctx.query_length,
                 (*subject).sequence,
                 (*subject).length,
                 (*score_params).gap_open,
@@ -816,8 +816,8 @@ pub unsafe extern "C-unwind" fn blast_smith_waterman_get_gapped_score(
             score = s_nucl_smith_waterman(
                 (*subject).sequence,
                 (*subject).length,
-                (*query).sequence.offset((*curr_ctx).query_offset as isize),
-                (*curr_ctx).query_length,
+                (*query).sequence.offset(curr_ctx.query_offset as isize),
+                curr_ctx.query_length,
                 (*score_params).gap_open,
                 (*score_params).gap_extend,
                 gap_align,
@@ -830,13 +830,13 @@ pub unsafe extern "C-unwind" fn blast_smith_waterman_get_gapped_score(
             score, context and frame information to the traceback phase */
             blast_hsp_init(
                 0,
-                (*curr_ctx).query_length,
+                curr_ctx.query_length,
                 0,
                 (*subject).length,
                 0,
                 0,
                 context,
-                (*curr_ctx).frame as i16,
+                curr_ctx.frame as i16,
                 (*subject).frame,
                 score,
                 None,

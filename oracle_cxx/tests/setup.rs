@@ -162,17 +162,17 @@ unsafe fn x_core(out: &mut String, source: &dyn IBlastQuerySource, prog: EBlastP
             let mut messages = TSearchMessages::default();
             let mut info = setup_query_info_omf(source, prog, strand)?;
             let qinfo = info.get();
-            let buflen = query_info_get_seq_buf_len(qinfo) as usize;
+            let buflen = query_info_get_seq_buf_len(&*qinfo) as usize;
             let queries = setup_queries_omf(source, info.view_mut().unwrap(), prog, strand, &mut messages).unwrap_or_else(|e| {
                 error(out, e);
                 Default::default()
             });
             let blk = queries.get();
             let q = &*qinfo;
-            ints(out, &[q.first_context as i64, q.last_context as i64, q.num_queries as i64, q.max_length as i64, q.min_length as i64]);
+            ints(out, &[q.first_context as i64, q.last_context() as i64, q.num_queries as i64, q.max_length as i64, q.min_length as i64]);
             *out += "\n";
-            for i in 0..=q.last_context as usize {
-                let c = &*q.contexts.add(i);
+            for i in 0..=q.last_context() as usize {
+                let c = &q.contexts()[i];
                 ints(out, &[c.query_offset as i64, c.query_length as i64, c.query_index as i64, c.frame as i64, c.is_valid as i64, c.segment_flags as i64]);
                 if !blk.is_null() && !(*blk).lcase_mask.is_null() {
                     let mut s = *(*(*blk).lcase_mask).seqloc_array.add(i);

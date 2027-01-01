@@ -92,9 +92,7 @@ void oracle_report_aa_ungapped(oracle_sink sink, void* ctx)
     F("BlastContextInfo", "segment_flags", (*(BlastContextInfo*)0), segment_flags);
     R("BlastQueryInfo", sizeof((*(BlastQueryInfo*)0)), 0, _Alignof(__typeof__((*(BlastQueryInfo*)0))));
     F("BlastQueryInfo", "first_context", (*(BlastQueryInfo*)0), first_context);
-    F("BlastQueryInfo", "last_context", (*(BlastQueryInfo*)0), last_context);
     F("BlastQueryInfo", "num_queries", (*(BlastQueryInfo*)0), num_queries);
-    F("BlastQueryInfo", "contexts", (*(BlastQueryInfo*)0), contexts);
     F("BlastQueryInfo", "max_length", (*(BlastQueryInfo*)0), max_length);
     F("BlastQueryInfo", "min_length", (*(BlastQueryInfo*)0), min_length);
     F("BlastQueryInfo", "pattern_info", (*(BlastQueryInfo*)0), pattern_info);

@@ -769,7 +769,7 @@ fn print_sam_align(ostr: &mut string, align: &CSeq_align, a: &SSamArgs, first_se
     }
 
     let segment_flags = match info.context {
-        Some(context) if context >= 0 => unsafe { (*(*a.query_info).contexts.add(context as usize)).segment_flags },
+        Some(context) if context >= 0 => unsafe { (*a.query_info).contexts()[context as usize].segment_flags },
         _ => 0,
     };
     if segment_flags != 0 {

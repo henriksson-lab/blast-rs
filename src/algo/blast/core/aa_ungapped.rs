@@ -454,13 +454,14 @@ pub unsafe extern "C-unwind" fn s_blast_aa_word_finder_two_hit(
 
                 To use the cutoff and X-drop values appropriate for this
                 extension, the query context must first be found */
-                curr_context = b_search_context_info(query_offset as i32, query_info);
+                curr_context = b_search_context_info(query_offset as i32, &*query_info);
 
                 /* Check if the last hit hits current query. Because last_hit
                 is never reset, it may contain a hit to the previous
                 concatenated query */
                 if (query_offset - diff as u32)
-                    < (*(*query_info).contexts.offset(curr_context as isize)).query_offset as u32
+                    // b_search_context_info() gives one of the contexts; a check for each hit would cost time
+                    < (*(*query_info).contexts_ptr().offset(curr_context as isize)).query_offset as u32
                 {
                     /* there was no last hit for this diagnol; start a new hit */
                     (*diag_array.offset(diag_coord as isize))
@@ -724,7 +725,7 @@ pub unsafe extern "C-unwind" fn s_blast_aa_word_finder_one_hit(
             /* do an extension, but only if we have not already extended this
             far */
             if diff >= 0 {
-                let curr_context: i32 = b_search_context_info(query_offset as i32, query_info);
+                let curr_context: i32 = b_search_context_info(query_offset as i32, &*query_info);
                 let cutoffs: *mut BlastUngappedCutoffs = (*word_params).cutoffs.offset(curr_context as isize);
                 score = s_blast_aa_extend_one_hit(
                     matrix,

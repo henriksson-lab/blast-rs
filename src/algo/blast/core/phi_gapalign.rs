@@ -1017,7 +1017,7 @@ pub unsafe extern "C-unwind" fn phi_get_gapped_score(
                     q_pat_offset as i32,
                     s_pat_offset,
                     0,
-                    (*(*query_info).contexts.add(0)).frame as i16,
+                    (*query_info).contexts()[0].frame as i16,
                     (*subject).frame,
                     (*gap_align).score,
                     Some(&mut (*gap_align).edit_script),

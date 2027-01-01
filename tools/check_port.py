@@ -159,12 +159,13 @@ for key, (s, p, rf) in seen.items():
     sig = sig.replace('( ', '(').replace(', )', ')').replace(',)', ')').replace(' )', ')')
     sig = re.sub(r'Option<Box<(\w+)>>', r'*mut \1', sig)                                  # what is passed like a pointer
     sig = re.sub(r'Option<&mut ((?:\*mut )?\w+)>|&mut ((?:\*mut )?\w+)', lambda k: '*mut ' + (k[1] or k[2]), sig)
-    sig = re.sub(r'Option<&(\w+)>|&(\w+)', lambda k: '*const ' + (k[1] or k[2]), sig)
+    sig = re.sub(r'Option<&(\w+)>|&(\w+)', lambda k: '*ref ' + (k[1] or k[2]), sig)
     ret = fn['type'].split('(')[0].strip()
     ps = ', '.join(f'{ident(a) if a else "_"}: {e.rs(g.parse_type(t), mod)}' for a, t in fn['params'])
     rt = '' if ret == 'void' else ' -> ' + e.rs(g.parse_type(ret), mod)
     want = f'fn {n}({ps}){rt}'.replace('extern "C-unwind"', 'extern "C"')
-    if re.sub(r'(?<=[(, ])_(?=\w)', '', sig) != re.sub(r'(?<=[(, ])_(?=\w)', '', want):        # _x: unused parameter
+    have = re.escape(re.sub(r'(?<=[(, ])_(?=\w)', '', sig)).replace(re.escape('*ref '), r'\*(?:const|mut)\ ')  # a & also where C forgot const
+    if not re.fullmatch(have, re.sub(r'(?<=[(, ])_(?=\w)', '', want)):        # _x: unused parameter
         why.append(('signature', f'{sig}  expected  {want}'))
     if re.search(r'(?m)^pub (?:unsafe )?$', s[:p]):     # rewritten: tools/trace.py matches the arguments
         why = [('signature', 'number of parameters')] if len([a for a, _ in fn['params'] if a not in left[cn]]) + len(more[cn]) != len(re.findall(r'\w+: ', re.sub(r'^fn \w+<.*?>\(', '(', sig))) else []

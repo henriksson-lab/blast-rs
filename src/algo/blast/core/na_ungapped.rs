@@ -612,9 +612,9 @@ pub unsafe extern "C-unwind" fn s_type_of_word(
     }
 
     /* Find the query context boundary */
-    context = b_search_context_info(q_end, query_info);
-    q_range = (*(*query_info).contexts.offset(context as isize)).query_offset
-        + (*(*query_info).contexts.offset(context as isize)).query_length;
+    context = b_search_context_info(q_end, &*query_info);
+    q_range = (*query_info).contexts()[context as usize].query_offset
+        + (*query_info).contexts()[context as usize].query_length;
 
     /* check query mask at two ends */
     if !locations.is_null() {
@@ -858,7 +858,7 @@ pub unsafe extern "C-unwind" fn s_blastn_diag_table_extend_initial_hit(
 
     if hit_ready != 0 {
         if (*word_params).ungapped_extension != 0 {
-            let context: i32 = b_search_context_info(q_off, query_info);
+            let context: i32 = b_search_context_info(q_off, &*query_info);
             cutoffs = (*word_params).cutoffs.offset(context as isize);
             ungapped_data = &raw mut dummy_ungapped_data;
 
@@ -1086,7 +1086,7 @@ pub unsafe extern "C-unwind" fn s_blastn_diag_hash_extend_initial_hit(
     if hit_ready != 0 {
         if (*word_params).ungapped_extension != 0 {
             /* Perform ungapped extension */
-            let context: i32 = b_search_context_info(q_off, query_info);
+            let context: i32 = b_search_context_info(q_off, &*query_info);
             cutoffs = (*word_params).cutoffs.offset(context as isize);
             ungapped_data = &raw mut dummy_ungapped_data;
 
@@ -1680,9 +1680,9 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_extend_aligned_one_byte(
         let mut q_offset: i32 = (*offset_pairs.offset(index as isize)).qs_offsets.q_off as i32;
         let mut ext_left: i32 = 0;
 
-        let context: i32 = b_search_context_info(q_offset, query_info);
-        let q_start: i32 = (*(*query_info).contexts.offset(context as isize)).query_offset;
-        let q_range: i32 = q_start + (*(*query_info).contexts.offset(context as isize)).query_length;
+        let context: i32 = b_search_context_info(q_offset, &*query_info);
+        let q_start: i32 = (*query_info).contexts()[context as usize].query_offset;
+        let q_range: i32 = q_start + (*query_info).contexts()[context as usize].query_length;
 
         /* the seed is assumed to start on a multiple of 4 bases
         in the subject sequence. Look for up to 4 exact matches
@@ -1802,9 +1802,9 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_extend(
         let mut q_off: i32;
         let mut ext_left: i32 = 0;
         let mut ext_right: i32 = 0;
-        let context: i32 = b_search_context_info(q_offset, query_info);
-        let q_start: i32 = (*(*query_info).contexts.offset(context as isize)).query_offset;
-        let q_range: i32 = q_start + (*(*query_info).contexts.offset(context as isize)).query_length;
+        let context: i32 = b_search_context_info(q_offset, &*query_info);
+        let q_start: i32 = (*query_info).contexts()[context as usize].query_offset;
+        let q_range: i32 = q_start + (*query_info).contexts()[context as usize].query_length;
         let mut ext_max: i32 = MIN(MIN(word_length - lut_word_length, s_offset), q_offset - q_start);
 
         /* Start the extension at the first multiple of 4 bases in
@@ -2096,7 +2096,7 @@ pub unsafe extern "C-unwind" fn mb_indexed_word_finder(
             e = IR_LOCATE(hash, diag, key);
             if !e.is_null() {
                 if q_off + word_size - 1 > (*e).diag_data.qend {
-                    context = b_search_context_info(q_off as i32, query_info);
+                    context = b_search_context_info(q_off as i32, &*query_info);
                     cutoffs = (*word_params).cutoffs.offset(context as isize);
                     s_nucl_ungapped_extend(
                         query,
@@ -2269,13 +2269,13 @@ pub unsafe extern "C-unwind" fn mapper_word_hits_new(
     (*wh).array_size = array_size;
     (*wh).divisor = (*query).length / (*wh).num_arrays + 1;
 
-    (*wh).last_diag = calloc(((*query_info).last_context + 1) as usize, size_of::<i32>()).cast();
+    (*wh).last_diag = calloc(((*query_info).last_context() + 1) as usize, size_of::<i32>()).cast();
     if wh.is_null() {
         mapper_word_hits_free(wh);
         return null_mut();
     }
 
-    (*wh).last_pos = malloc(((*query_info).last_context + 1) as usize * size_of::<i32>()).cast();
+    (*wh).last_pos = malloc(((*query_info).last_context() + 1) as usize * size_of::<i32>()).cast();
     if wh.is_null() {
         mapper_word_hits_free(wh);
         return null_mut();
@@ -2380,7 +2380,7 @@ pub unsafe extern "C-unwind" fn jumper_na_word_finder(
     debug_assert!(scansub.is_some());
 
     if !word_hits.is_null() {
-        memset((*word_hits).last_pos.cast(), 0, ((*query_info).last_context + 1) as usize * size_of::<i32>());
+        memset((*word_hits).last_pos.cast(), 0, ((*query_info).last_context() + 1) as usize * size_of::<i32>());
     }
 
     if !getenv(c"MAPPER_USE_SMALL_WORDS".as_ptr()).is_null() {
@@ -2407,7 +2407,7 @@ pub unsafe extern "C-unwind" fn jumper_na_word_finder(
                     let s_off: i32 = (*offset_pairs.offset(i as isize)).qs_offsets.s_off as i32;
                     let index: i32 = q_off / (*word_hits).divisor;
 
-                    let context: i32 = b_search_context_info(q_off, query_info);
+                    let context: i32 = b_search_context_info(q_off, &*query_info);
                     let diag: i32 = s_off - q_off;
                     let last_d: i32 = *(*word_hits).last_diag.offset(context as isize);
                     let last_p: i32 = *(*word_hits).last_pos.offset(context as isize);
@@ -2604,9 +2604,9 @@ pub unsafe extern "C-unwind" fn short_read_indexed_word_finder(
             e = IR_LOCATE(hash, diag, key);
 
             if !e.is_null() {
-                let context: i32 = b_search_context_info(q_off as i32, query_info);
-                let query_start: i32 = (*(*query_info).contexts.offset(context as isize)).query_offset;
-                let query_len: i32 = (*(*query_info).contexts.offset(context as isize)).query_length;
+                let context: i32 = b_search_context_info(q_off as i32, &*query_info);
+                let query_start: i32 = (*query_info).contexts()[context as usize].query_offset;
+                let query_len: i32 = (*query_info).contexts()[context as usize].query_length;
                 let query_seq: *mut u8 = (*query).sequence.offset(query_start as isize);
 
                 if q_off + word_size - 1 > (*e).diag_data.qend {
@@ -2631,7 +2631,7 @@ pub unsafe extern "C-unwind" fn short_read_indexed_word_finder(
                         gap_align,
                         hit_params,
                         num_identical,
-                        (*query_info).contexts.offset(context as isize),
+                        &(*query_info).contexts()[context as usize],
                     ) != 0
                     {
                         let mut new_hsp: *mut BlastHSP = core::ptr::null_mut();
@@ -2650,7 +2650,7 @@ pub unsafe extern "C-unwind" fn short_read_indexed_word_finder(
                             (q_off - query_start as u32) as i32,
                             s_off as i32,
                             context,
-                            (*(*query_info).contexts.offset(context as isize)).frame as i16,
+                            (*query_info).contexts()[context as usize].frame as i16,
                             (*subject).frame,
                             (*gap_align).score,
                             Some(&mut (*gap_align).edit_script),

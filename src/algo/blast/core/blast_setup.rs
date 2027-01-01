@@ -60,8 +60,8 @@ pub unsafe fn blast_score_blk_kbp_gapped_calc(
     options, then copy it for all the query contexts, as long as they're
     contexts that will be searched (i.e.: valid) */
     index = (*query_info).first_context;
-    while index <= (*query_info).last_context {
-        if (*(*query_info).contexts.offset(index as isize)).is_valid == 0 {
+    while index <= (*query_info).last_context() {
+        if (*query_info).contexts()[index as usize].is_valid == 0 {
             index += 1;
             continue;
         }
@@ -430,8 +430,8 @@ pub unsafe fn s_jumper_score_blk_fill(
     }
 
     context = (*query_info).first_context;
-    while context <= (*query_info).last_context {
-        if (*(*query_info).contexts.offset(context as isize)).is_valid == 0 {
+    while context <= (*query_info).last_context() {
+        if (*query_info).contexts()[context as usize].is_valid == 0 {
             context += 1;
             continue;
         }
@@ -445,7 +445,7 @@ pub unsafe fn s_jumper_score_blk_fill(
 
     /* Create gapped block */
     context = (*query_info).first_context;
-    while (*(*query_info).contexts.offset(context as isize)).is_valid == 0 {
+    while (*query_info).contexts()[context as usize].is_valid == 0 {
         context += 1;
     }
 
@@ -466,8 +466,8 @@ pub unsafe fn s_jumper_score_blk_fill(
     }
 
     context += 1;
-    while context <= (*query_info).last_context {
-        if (*(*query_info).contexts.offset(context as isize)).is_valid == 0 {
+    while context <= (*query_info).last_context() {
+        if (*query_info).contexts()[context as usize].is_valid == 0 {
             context += 1;
             continue;
         }
@@ -508,14 +508,14 @@ pub unsafe fn blast_setup_score_blk_init(
     }
 
     if program_number == eBlastTypeBlastn || program_number == eBlastTypeMapping {
-        sbp = blast_score_blk_new(BLASTNA_SEQ_CODE as u8, (*query_info).last_context + 1);
+        sbp = blast_score_blk_new(BLASTNA_SEQ_CODE as u8, (*query_info).last_context() + 1);
         /* disable new FSC rules for nucleotide case for now */
         if !sbp.is_null() && !(*sbp).gbp.is_null() {
             sfree!((*sbp).gbp);
             (*sbp).gbp = null_mut();
         }
     } else {
-        sbp = blast_score_blk_new(BLASTAA_SEQ_CODE as u8, (*query_info).last_context + 1);
+        sbp = blast_score_blk_new(BLASTAA_SEQ_CODE as u8, (*query_info).last_context() + 1);
     }
 
     if sbp.is_null() {
@@ -590,8 +590,8 @@ pub unsafe extern "C-unwind" fn blast_setup_validate(
     debug_assert!(!query_info.is_null());
 
     index = (*query_info).first_context;
-    while index <= (*query_info).last_context {
-        if (*(*query_info).contexts.offset(index as isize)).is_valid != 0 {
+    while index <= (*query_info).last_context() {
+        if (*query_info).contexts()[index as usize].is_valid != 0 {
             valid_context_found = TRUE;
         } else if !score_blk.is_null() {
             debug_assert!((*(*score_blk).kbp.offset(index as isize)).is_null());
@@ -834,8 +834,8 @@ pub unsafe fn blast_calc_eff_lengths(
     /* Mapping does not need length correction */
     if blast_program_is_mapping(program_number) != 0 {
         index = (*query_info).first_context;
-        while index <= (*query_info).last_context {
-            (*(*query_info).contexts.offset(index as isize)).eff_searchsp = db_length;
+        while index <= (*query_info).last_context() {
+            (*query_info).contexts_mut()[index as usize].eff_searchsp = db_length;
             index += 1;
         }
 
@@ -845,10 +845,10 @@ pub unsafe fn blast_calc_eff_lengths(
     /* PHI BLAST search space calculation is different. */
     if blast_program_is_phi_blast(program_number) != 0 {
         index = (*query_info).first_context;
-        while index <= (*query_info).last_context {
+        while index <= (*query_info).last_context() {
             let effective_search_space: i64 = db_length
-                - (db_num_seqs * (*(*query_info).contexts.offset(index as isize)).length_adjustment) as i64;
-            (*(*query_info).contexts.offset(index as isize)).eff_searchsp = effective_search_space;
+                - (db_num_seqs * (*query_info).contexts()[index as usize].length_adjustment) as i64;
+            (*query_info).contexts_mut()[index as usize].eff_searchsp = effective_search_space;
             index += 1;
         }
 
@@ -860,7 +860,7 @@ pub unsafe fn blast_calc_eff_lengths(
     kbp_ptr = if (*scoring_options).gapped_calculation != 0 { (*sbp).kbp_gap_std } else { (*sbp).kbp };
 
     index = (*query_info).first_context;
-    while index <= (*query_info).last_context {
+    while index <= (*query_info).last_context() {
         let kbp: *mut Blast_KarlinBlk; /* statistical parameters for the current context */
         let mut length_adjustment: i32 = 0; /* length adjustment for current iteration. */
         let query_length: i32; /* length of an individual query sequence */
@@ -871,9 +871,9 @@ pub unsafe fn blast_calc_eff_lengths(
 
         kbp = *kbp_ptr.offset(index as isize);
 
-        if (*(*query_info).contexts.offset(index as isize)).is_valid != 0
+        if (*query_info).contexts()[index as usize].is_valid != 0
             && ({
-                query_length = (*(*query_info).contexts.offset(index as isize)).query_length;
+                query_length = (*query_info).contexts()[index as usize].query_length;
                 query_length
             }) > 0
         {
@@ -949,8 +949,8 @@ pub unsafe fn blast_calc_eff_lengths(
                 effective_search_space = effective_db_length * (query_length - length_adjustment) as i64;
             }
         }
-        (*(*query_info).contexts.offset(index as isize)).eff_searchsp = effective_search_space;
-        (*(*query_info).contexts.offset(index as isize)).length_adjustment = length_adjustment;
+        (*query_info).contexts_mut()[index as usize].eff_searchsp = effective_search_space;
+        (*query_info).contexts_mut()[index as usize].length_adjustment = length_adjustment;
         index += 1;
     }
     0
@@ -1302,7 +1302,7 @@ pub unsafe fn blast_set_phi_pattern_info(
 
     /* Save minimal pattern length in the length adjustment field, because
     that is essentially its meaning. */
-    (*(*query_info).contexts.add(0)).length_adjustment = (*pattern_blk).min_pattern_match_length;
+    (*query_info).contexts_mut()[0].length_adjustment = (*pattern_blk).min_pattern_match_length;
 
     0
 }

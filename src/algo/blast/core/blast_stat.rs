@@ -3104,7 +3104,8 @@ pub unsafe fn blast_score_blk_kbp_ungapped_calc(
     let mut context: i32; /* loop variable. */
     let mut rfp: *mut Blast_ResFreq;
     let mut stdrfp: *mut Blast_ResFreq;
-    let contexts: *mut BlastContextInfo = (*query_info).contexts;
+    /* As the original, this changes `is_valid` though `query_info` is const. */
+    let contexts: *mut BlastContextInfo = (*query_info).contexts_ptr().cast_mut();
     let check_ideal: Boolean = (program == eBlastTypeBlastx
         || program == eBlastTypeTblastx
         || program == eBlastTypeRpsTblastn) as Boolean;
@@ -3123,7 +3124,7 @@ pub unsafe fn blast_score_blk_kbp_ungapped_calc(
     rfp = blast_res_freq_new(sbp);
 
     context = (*query_info).first_context;
-    while context <= (*query_info).last_context {
+    while context <= (*query_info).last_context() {
         let context_offset: i32;
         let query_length: i32;
         let buffer: *mut u8; /* holds sequence */

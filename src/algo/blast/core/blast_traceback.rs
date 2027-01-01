@@ -336,9 +336,7 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
         /* Create a local BlastQueryInfo structure for this subject sequence
         that has been switched with the query. */
         let qi: *mut BlastQueryInfo = blast_mem_dup(query_info_in.cast(), size_of::<BlastQueryInfo>()).cast();
-        (*qi).last_context = 0;
-        (*qi).first_context = (*qi).last_context;
-        (*qi).num_queries = 1;
+        (*qi).set_one_context();
         offsets[0] = 0;
         offsets[1] = (*query_blk).length + 1;
         offset_array_to_context_offsets(qi, offsets.as_mut_ptr(), program_number);
@@ -364,21 +362,21 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
         hsp = *hsp_array.offset(index as isize);
         if program_number == eBlastTypeBlastx && k_is_out_of_frame != 0 {
             let context: i32 = (*hsp).context - (*hsp).context % CODON_LENGTH;
-            let context_offset: i32 = (*(*query_info).contexts.offset(context as isize)).query_offset;
+            let context_offset: i32 = (*query_info).contexts()[context as usize].query_offset;
 
             query = (*query_blk).oof_sequence.offset(CODON_LENGTH as isize).offset(context_offset as isize);
             query_nomask = query;
-            query_length = (*(*query_info).contexts.offset((context + 2) as isize)).query_offset
-                + (*(*query_info).contexts.offset((context + 2) as isize)).query_length
+            query_length = (*query_info).contexts()[(context + 2) as usize].query_offset
+                + (*query_info).contexts()[(context + 2) as usize].query_length
                 - context_offset;
         } else {
             query = (*query_blk)
                 .sequence
-                .offset((*(*query_info).contexts.offset((*hsp).context as isize)).query_offset as isize);
+                .offset((*query_info).contexts()[(*hsp).context as usize].query_offset as isize);
             query_nomask = (*query_blk)
                 .sequence_nomask
-                .offset((*(*query_info).contexts.offset((*hsp).context as isize)).query_offset as isize);
-            query_length = (*(*query_info).contexts.offset((*hsp).context as isize)).query_length;
+                .offset((*query_info).contexts()[(*hsp).context as usize].query_offset as isize);
+            query_length = (*query_info).contexts()[(*hsp).context as usize].query_length;
         }
 
         /* preliminary RPS blast alignments have not had
@@ -697,11 +695,11 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
             }
             query = (*query_blk)
                 .sequence
-                .offset((*(*query_info).contexts.offset((*hsp).context as isize)).query_offset as isize);
+                .offset((*query_info).contexts()[(*hsp).context as usize].query_offset as isize);
             query_nomask = (*query_blk)
                 .sequence_nomask
-                .offset((*(*query_info).contexts.offset((*hsp).context as isize)).query_offset as isize);
-            query_length = (*(*query_info).contexts.offset((*hsp).context as isize)).query_length;
+                .offset((*query_info).contexts()[(*hsp).context as usize].query_offset as isize);
+            query_length = (*query_info).contexts()[(*hsp).context as usize].query_length;
             /* the remaining part of the hsp may be extended further */
             delete_hsp = blast_hsp_reevaluate_with_ambiguities_gapped(
                 hsp,
@@ -1227,7 +1225,7 @@ pub unsafe extern "C-unwind" fn s_rps_compute_traceback(
     at a time, and as such only knows about the first six Karlin blocks. */
     /* find the first valid Karlin block */
     index = (*query_info).first_context;
-    while index <= (*query_info).last_context {
+    while index <= (*query_info).last_context() {
         if !(*(*sbp).kbp_gap.offset(index as isize)).is_null() {
             valid_kb_index = index;
             break;
@@ -1312,7 +1310,7 @@ pub unsafe extern "C-unwind" fn s_rps_compute_traceback(
             continue;
         }
 
-        db_seq_start = (*(*concat_db_info).contexts.offset((*hsp_list).oid as isize)).query_offset;
+        db_seq_start = (*concat_db_info).contexts()[(*hsp_list).oid as usize].query_offset;
 
         /* Update the statistics for this database sequence
         (if not a translated search) */
@@ -1383,9 +1381,7 @@ pub unsafe extern "C-unwind" fn s_rps_compute_traceback(
                 rpsblast_freqs.offset(db_seq_start as isize),
                 (*seq_arg.seq).length,
             );
-            (*one_query_info).last_context = 0;
-            (*one_query_info).first_context = (*one_query_info).last_context;
-            (*one_query_info).num_queries = 1;
+            (*one_query_info).set_one_context();
             offsets[0] = 0;
             offsets[1] = (*seq_arg.seq).length + 1;
             (*one_query_info).max_length = (*seq_arg.seq).length as u32;

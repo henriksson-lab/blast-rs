@@ -279,10 +279,10 @@ pub unsafe extern "C-unwind" fn s_blast_find_valid_karlin_blk(
     debug_assert!(!kbp_in.is_null() && !query_info.is_null() && !kbp_ret.is_null());
 
     i = (*query_info).first_context;
-    while i <= (*query_info).last_context {
+    while i <= (*query_info).last_context() {
         debug_assert!(
             s_blast_karlin_blk_is_valid(*kbp_in.offset(i as isize))
-                == (*(*query_info).contexts.offset(i as isize)).is_valid
+                == (*query_info).contexts()[i as usize].is_valid
         );
         if s_blast_karlin_blk_is_valid(*kbp_in.offset(i as isize)) != 0 {
             *kbp_ret = *kbp_in.offset(i as isize);
@@ -312,10 +312,10 @@ pub unsafe extern "C-unwind" fn s_blast_find_smallest_lambda(
     debug_assert!(!kbp_in.is_null() && !query_info.is_null());
 
     i = (*query_info).first_context;
-    while i <= (*query_info).last_context {
+    while i <= (*query_info).last_context() {
         debug_assert!(
             s_blast_karlin_blk_is_valid(*kbp_in.offset(i as isize))
-                == (*(*query_info).contexts.offset(i as isize)).is_valid
+                == (*query_info).contexts()[i as usize].is_valid
         );
         if s_blast_karlin_blk_is_valid(*kbp_in.offset(i as isize)) != 0 {
             if min_lambda > (**kbp_in.offset(i as isize)).lambda {
@@ -431,14 +431,14 @@ pub unsafe extern "C-unwind" fn blast_initial_word_parameters_new(
     }
 
     (*p).cutoffs =
-        calloc(((*query_info).last_context + 1) as usize, size_of::<BlastUngappedCutoffs>()).cast();
+        calloc(((*query_info).last_context() + 1) as usize, size_of::<BlastUngappedCutoffs>()).cast();
 
     (*p).options = word_options.cast_mut();
 
     /* for each context, compute the expected X-dropoff value */
     context = (*query_info).first_context;
-    while context <= (*query_info).last_context {
-        if (*(*query_info).contexts.offset(context as isize)).is_valid == 0 {
+    while context <= (*query_info).last_context() {
+        if (*query_info).contexts()[context as usize].is_valid == 0 {
             context += 1;
             continue;
         }
@@ -463,8 +463,8 @@ pub unsafe extern "C-unwind" fn blast_initial_word_parameters_new(
 
     if blast_program_is_nucleotide(program_number) != 0
         && blast_query_is_pattern(program_number) == 0
-        && (*(*query_info).contexts.offset((*query_info).last_context as isize)).query_offset
-            + (*(*query_info).contexts.offset((*query_info).last_context as isize)).query_length
+        && (*query_info).contexts()[(*query_info).last_context() as usize].query_offset
+            + (*query_info).contexts()[(*query_info).last_context() as usize].query_length
             > k_query_len_for_hash_table
     {
         (*p).container_type = eDiagHash;
@@ -580,13 +580,13 @@ pub unsafe extern "C-unwind" fn blast_initial_word_parameters_update(
     /* determine the cutoff values for each context, and
     the smallest cutoff score across all contexts */
     context = (*query_info).first_context;
-    while context <= (*query_info).last_context {
+    while context <= (*query_info).last_context() {
         let mut gap_trigger: i32 = INT4_MAX;
         let mut kbp: *mut Blast_KarlinBlk;
         let mut new_cutoff: i32 = 1;
         let curr_cutoffs: *mut BlastUngappedCutoffs = (*parameters).cutoffs.offset(context as isize);
 
-        if (*(*query_info).contexts.offset(context as isize)).is_valid == 0 {
+        if (*query_info).contexts()[context as usize].is_valid == 0 {
             /* either this context was never valid, or it was
             valid at the beginning of the search but is not
             valid now. The latter means that ungapped
@@ -613,7 +613,7 @@ pub unsafe extern "C-unwind" fn blast_initial_word_parameters_update(
 
         if gapped_calculation == 0 || (*sbp).matrix_only_scoring != 0 {
             let mut cutoff_e: f64 = s_get_cutoff_evalue(program_number);
-            let mut query_length: i32 = (*(*query_info).contexts.offset(context as isize)).query_length;
+            let mut query_length: i32 = (*query_info).contexts()[context as usize].query_length;
 
             /* include the length of reverse complement for blastn searchs. */
             debug_assert!(query_length > 0);
@@ -972,7 +972,7 @@ pub unsafe extern "C-unwind" fn s_get_estimated_phi_expect(
     param_c = (**(*sbp).kbp.add(0)).param_c;
     lambda = (**(*sbp).kbp.add(0)).lambda;
 
-    pattern_space = (*(*query_info).contexts.add(0)).eff_searchsp;
+    pattern_space = (*query_info).contexts()[0].eff_searchsp;
 
     /* We estimate the number of times pattern will occur. */
     evalue = pattern_space as f64
@@ -1102,7 +1102,7 @@ pub unsafe extern "C-unwind" fn blast_hit_saving_parameters_new(
     (*params).options = options.cast_mut();
     /* Each context gets its own gapped cutoff data */
     (*params).cutoffs =
-        calloc(((*query_info).last_context + 1) as usize, size_of::<BlastGappedCutoffs>()).cast();
+        calloc(((*query_info).last_context() + 1) as usize, size_of::<BlastGappedCutoffs>()).cast();
 
     if (*params).do_sum_stats != 0 {
         blast_link_hsp_parameters_new(program_number, gapped_calculation, &raw mut (*params).link_hsp_params);
@@ -1224,7 +1224,7 @@ pub unsafe extern "C-unwind" fn blast_hit_saving_parameters_update(
     if (*options).cutoff_score > 0 {
         let new_cutoff: i32 = (*options).cutoff_score * (*sbp).scale_factor as i32;
         context = (*query_info).first_context;
-        while context <= (*query_info).last_context {
+        while context <= (*query_info).last_context() {
             (*(*params).cutoffs.offset(context as isize)).cutoff_score = new_cutoff;
             (*(*params).cutoffs.offset(context as isize)).cutoff_score_max = new_cutoff;
             if program_number == eBlastTypeBlastn && (*sbp).matrix_only_scoring != 0 {
@@ -1246,7 +1246,7 @@ pub unsafe extern "C-unwind" fn blast_hit_saving_parameters_update(
         let new_cutoff: i32 = (*sbp).scale_factor as i32
             * s_phi_blast_cutoff_score(5.0 * (*options).expect_value, query_info, sbp);
         context = (*query_info).first_context;
-        while context <= (*query_info).last_context {
+        while context <= (*query_info).last_context() {
             (*(*params).cutoffs.offset(context as isize)).cutoff_score = new_cutoff;
             (*(*params).cutoffs.offset(context as isize)).cutoff_score_max = new_cutoff;
             context += 1;
@@ -1257,12 +1257,12 @@ pub unsafe extern "C-unwind" fn blast_hit_saving_parameters_update(
         let mut kbp: *mut Blast_KarlinBlk;
 
         context = (*query_info).first_context;
-        while context <= (*query_info).last_context {
+        while context <= (*query_info).last_context() {
             let mut searchsp: i64;
             let mut new_cutoff: i32 = 1;
             let mut evalue: f64 = (*options).expect_value;
 
-            if (*(*query_info).contexts.offset(context as isize)).is_valid == 0 {
+            if (*query_info).contexts()[context as usize].is_valid == 0 {
                 (*(*params).cutoffs.offset(context as isize)).cutoff_score = INT4_MAX;
                 context += 1;
                 continue;
@@ -1270,7 +1270,7 @@ pub unsafe extern "C-unwind" fn blast_hit_saving_parameters_update(
 
             kbp = *kbp_array.offset(context as isize);
             debug_assert!(s_blast_karlin_blk_is_valid(kbp) != 0);
-            searchsp = (*(*query_info).contexts.offset(context as isize)).eff_searchsp;
+            searchsp = (*query_info).contexts()[context as usize].eff_searchsp;
 
             /* translated RPS searches must scale the search space down */
             /* @todo FIXME why only scale down rpstblastn search space?  */
@@ -1288,7 +1288,7 @@ pub unsafe extern "C-unwind" fn blast_hit_saving_parameters_update(
                     cbs_stretch as f64 * evalue,
                     kbp,
                     (*sbp).gbp,
-                    (*(*query_info).contexts.offset(context as isize)).query_length,
+                    (*query_info).contexts()[context as usize].query_length,
                     avg_subject_length,
                 );
             } else {
@@ -1303,19 +1303,19 @@ pub unsafe extern "C-unwind" fn blast_hit_saving_parameters_update(
         if that turns out smaller */
         if !(*params).link_hsp_params.is_null() && gapped_calculation != 0 {
             let mut evalue_hsp: f64 = 1.0;
-            let concat_qlen: i32 = (*(*query_info).contexts.offset((*query_info).last_context as isize))
+            let concat_qlen: i32 = (*query_info).contexts()[(*query_info).last_context() as usize]
                 .query_offset
-                + (*(*query_info).contexts.offset((*query_info).last_context as isize)).query_length;
-            let avg_qlen: i32 = concat_qlen / ((*query_info).last_context + 1);
+                + (*query_info).contexts()[(*query_info).last_context() as usize].query_length;
+            let avg_qlen: i32 = concat_qlen / ((*query_info).last_context() + 1);
             let searchsp: i64 = MIN(avg_qlen, avg_subject_length) as i64 * avg_subject_length as i64;
 
             debug_assert!(!(*params).link_hsp_params.is_null());
 
             context = (*query_info).first_context;
-            while context <= (*query_info).last_context {
+            while context <= (*query_info).last_context() {
                 let mut new_cutoff: i32 = 1;
 
-                if (*(*query_info).contexts.offset(context as isize)).is_valid == 0 {
+                if (*query_info).contexts()[context as usize].is_valid == 0 {
                     context += 1;
                     continue;
                 }
@@ -1338,8 +1338,8 @@ pub unsafe extern "C-unwind" fn blast_hit_saving_parameters_update(
 
         /* scale up the computed cutoffs, and find the smallest one */
         context = (*query_info).first_context;
-        while context <= (*query_info).last_context {
-            if (*(*query_info).contexts.offset(context as isize)).is_valid != 0 {
+        while context <= (*query_info).last_context() {
+            if (*query_info).contexts()[context as usize].is_valid != 0 {
                 (*(*params).cutoffs.offset(context as isize)).cutoff_score *= scale_factor as i32;
                 (*(*params).cutoffs.offset(context as isize)).cutoff_score_max *= scale_factor as i32;
                 cutoff_min = MIN(cutoff_min, (*(*params).cutoffs.offset(context as isize)).cutoff_score);
@@ -1388,10 +1388,10 @@ pub unsafe extern "C-unwind" fn calculate_link_hsp_cutoffs(
     gap_prob = (*link_hsp_params).gap_prob;
     gap_decay_rate = (*link_hsp_params).gap_decay_rate;
     /* Use average query length */
-    query_length = ((*(*query_info).contexts.offset((*query_info).last_context as isize)).query_offset
-        + (*(*query_info).contexts.offset((*query_info).last_context as isize)).query_length
+    query_length = ((*query_info).contexts()[(*query_info).last_context() as usize].query_offset
+        + (*query_info).contexts()[(*query_info).last_context() as usize].query_length
         - 1)
-        / ((*query_info).last_context + 1);
+        / ((*query_info).last_context() + 1);
 
     if blast_subject_is_translated(program) != 0 || program == eBlastTypeRpsTblastn {
         /* Lengths in subsequent calculations should be on the protein scale */
@@ -1454,8 +1454,8 @@ pub unsafe extern "C-unwind" fn print_blast_initial_word_paramters(
     printf(c"  cutoff_score_min = %d\n".as_ptr(), (*word_params).cutoff_score_min);
     printf(c"  cutoffs:\n".as_ptr());
     context = (*query_info).first_context;
-    while context <= (*query_info).last_context {
-        if (*(*query_info).contexts.offset(context as isize)).is_valid == 0 {
+    while context <= (*query_info).last_context() {
+        if (*query_info).contexts()[context as usize].is_valid == 0 {
             context += 1;
             continue;
         }
@@ -1499,8 +1499,8 @@ pub unsafe extern "C-unwind" fn print_blast_hit_saving_parameters(
     printf(c"BlastHitSavingParameters:\n".as_ptr());
     printf(c"  cutoff_score_min = %d\n".as_ptr(), (*hit_params).cutoff_score_min);
     context = (*query_info).first_context;
-    while context <= (*query_info).last_context {
-        if (*(*query_info).contexts.offset(context as isize)).is_valid == 0 {
+    while context <= (*query_info).last_context() {
+        if (*query_info).contexts()[context as usize].is_valid == 0 {
             context += 1;
             continue;
         }

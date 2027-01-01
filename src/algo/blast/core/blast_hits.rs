@@ -539,7 +539,7 @@ pub unsafe extern "C-unwind" fn phi_blast_get_effective_number_of_patterns(
     let pat_info: *mut SPHIQueryInfo;
 
     debug_assert!(
-        !query_info.is_null() && !(*query_info).pattern_info.is_null() && !(*query_info).contexts.is_null()
+        !query_info.is_null() && !(*query_info).pattern_info.is_null() && !(*query_info).contexts_ptr().is_null()
     );
 
     pat_info = (*query_info).pattern_info;
@@ -549,7 +549,7 @@ pub unsafe extern "C-unwind" fn phi_blast_get_effective_number_of_patterns(
     }
 
     /* Minimal length of a pattern is saved in the length adjustment field. */
-    min_pattern_length = (*(*query_info).contexts.add(0)).length_adjustment;
+    min_pattern_length = (*query_info).contexts()[0].length_adjustment;
 
     count = 1;
     last_effective_occurrence = (*(*pat_info).occurrences.add(0)).offset;
@@ -2402,7 +2402,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_get_evalues(
                     score,
                     *kbp.offset(kbp_context as isize),
                     (*sbp).gbp,
-                    (*(*query_info).contexts.offset((*hsp).context as isize)).query_length,
+                    (*query_info).contexts()[(*hsp).context as usize].query_length,
                     subject_length,
                 );
             } else {
@@ -2412,7 +2412,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_get_evalues(
                     *kbp.offset(kbp_context as isize),
                     (*sbp).gbp,
                     subject_length,
-                    (*(*query_info).contexts.offset((*hsp).context as isize)).query_length,
+                    (*query_info).contexts()[(*hsp).context as usize].query_length,
                 );
             }
         } else {
@@ -2420,7 +2420,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_get_evalues(
             (*hsp).evalue = blast_karlin_sto_e_simple(
                 score,
                 *kbp.offset(kbp_context as isize),
-                (*(*query_info).contexts.offset((*hsp).context as isize)).eff_searchsp,
+                (*query_info).contexts()[(*hsp).context as usize].eff_searchsp,
             );
         }
 
@@ -2600,7 +2600,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_reap_by_query_coverage(
         if blast_hsp_query_coverage_test(
             hsp,
             (*hit_options).query_cov_hsp_perc,
-            (*(*query_info).contexts.offset((*hsp).context as isize)).query_length,
+            (*query_info).contexts()[(*hsp).context as usize].query_length,
         ) != 0
         {
             *hsp_array.offset(index as isize) = blast_hsp_free(*hsp_array.offset(index as isize));
@@ -3293,7 +3293,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_subject_best_hit(
             // Flip query offsets of current hsp to target context frame
             j = 1;
             curr_context = (**hsp_array.add(i as usize)).context;
-            qlen = (*(*query_info).contexts.offset(curr_context as isize)).query_length;
+            qlen = (*query_info).contexts()[curr_context as usize].query_length;
             target_context = if (**hsp_array.add(i as usize)).query.frame > 0 {
                 curr_context + 1
             } else {
@@ -3450,7 +3450,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_reevaluate_ungapped(
 
         query_start = (*query_blk)
             .sequence
-            .offset((*(*query_info).contexts.offset(context as isize)).query_offset as isize);
+            .offset((*query_info).contexts()[context as usize].query_offset as isize);
 
         if k_translate_subject != 0 {
             subject_start = blast_hsp_get_target_translation(target_t, hsp, null_mut());
@@ -3470,7 +3470,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_reevaluate_ungapped(
         if delete_hsp == 0 {
             let query_nomask: *const u8 = (*query_blk)
                 .sequence_nomask
-                .offset((*(*query_info).contexts.offset(context as isize)).query_offset as isize);
+                .offset((*query_info).contexts()[context as usize].query_offset as isize);
             let mut align_length: i32 = 0;
             blast_hsp_get_num_identities_and_positives(
                 query_nomask,

@@ -120,8 +120,7 @@ impl CCoreMut<'_, BlastHSPResults> {
 
 impl CCoreMut<'_, BlastQueryInfo> {
     pub fn contexts_mut(&mut self) -> &mut [BlastContextInfo] {
-        // Safety: that of `new()`; there are contexts up to the last one, and they have no pointers
-        unsafe { core::slice::from_raw_parts_mut(self.0.contexts, (self.0.last_context + 1).max(0) as usize) }
+        self.0.contexts_mut()
     }
 
     pub fn set_first_context(&mut self, first_context: i32) {
@@ -308,7 +307,7 @@ impl<'a> CCoreRef<'a, HSPChain> {
 
 impl<'a> CCoreRef<'a, BlastQueryInfo> {
     pub fn contexts(self) -> &'a [BlastContextInfo] {
-        self.x_slice(self.contexts, self.last_context + 1)
+        self.0.contexts()
     }
 
     pub fn pattern_info(self) -> Option<CCoreRef<'a, SPHIQueryInfo>> {

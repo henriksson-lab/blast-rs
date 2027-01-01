@@ -1269,10 +1269,10 @@ pub unsafe extern "C-unwind" fn s_find_adapters(
 
         /* we search for adapters and  only in the plus strand of the query */
         query = (*query_blk).sequence.offset(
-            (*(*query_info).contexts.offset((query_idx * NUM_STRANDS) as isize)).query_offset as isize,
+            (*query_info).contexts()[(query_idx * NUM_STRANDS) as usize].query_offset as isize,
         );
         debug_assert!(!query.is_null());
-        query_len = (*(*query_info).contexts.offset((query_idx * NUM_STRANDS) as isize)).query_length;
+        query_len = (*query_info).contexts()[(query_idx * NUM_STRANDS) as usize].query_length;
 
         /* find the best scoring chain */
         chain = *saved.offset(query_idx as isize);
@@ -1484,7 +1484,7 @@ pub unsafe extern "C-unwind" fn s_find_poly_a_tails(
             continue;
         }
 
-        query_len = (*(*query_info).contexts.offset((query_idx * NUM_STRANDS) as isize)).query_length;
+        query_len = (*query_info).contexts()[(query_idx * NUM_STRANDS) as usize].query_length;
 
         /* find the best scoring chain */
         chain = *saved.offset(query_idx as isize);
@@ -1524,13 +1524,13 @@ pub unsafe extern "C-unwind" fn s_find_poly_a_tails(
 
         /* search for polyA tail on the positive strand */
         query = (*query_blk).sequence.offset(
-            (*(*query_info).contexts.offset((query_idx * NUM_STRANDS) as isize)).query_offset as isize,
+            (*query_info).contexts()[(query_idx * NUM_STRANDS) as usize].query_offset as isize,
         );
         positive_start = s_find_poly_a_in_sequence(query, query_len);
 
         /* search for the polyA tail on the negative strand */
         query = (*query_blk).sequence.offset(
-            (*(*query_info).contexts.offset((query_idx * NUM_STRANDS + 1) as isize)).query_offset as isize,
+            (*query_info).contexts()[(query_idx * NUM_STRANDS + 1) as usize].query_offset as isize,
         );
         negative_start = s_find_poly_a_in_sequence(query, query_len);
 
@@ -1805,7 +1805,7 @@ pub unsafe extern "C-unwind" fn s_find_rearranged_pairs(
         }
 
         /* skip queries that do not have pairs */
-        if (*(*query_info).contexts.offset((query_idx * NUM_STRANDS) as isize)).segment_flags
+        if (*query_info).contexts()[(query_idx * NUM_STRANDS) as usize].segment_flags
             != eFirstSegment as i32
         {
             query_idx += 1;
@@ -2273,7 +2273,7 @@ pub unsafe extern "C-unwind" fn s_finalize(
                 continue;
             }
 
-            query_len = (*(*query_info).contexts.offset((*chain).context as isize)).query_length;
+            query_len = (*query_info).contexts()[(*chain).context as usize].query_length;
             while !chain.is_null() {
                 s_remove_overlaps(chain, score_opts, query_len);
                 chain = (*chain).next;
@@ -3540,8 +3540,8 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions(
         context = (*(*h).hsp).context;
         query = (*query_blk)
             .sequence
-            .offset((*(*query_info).contexts.offset(context as isize)).query_offset as isize);
-        query_len = (*(*query_info).contexts.offset(context as isize)).query_length;
+            .offset((*query_info).contexts()[context as usize].query_offset as isize);
+        query_len = (*query_info).contexts()[context as usize].query_length;
 
         while !(*h).next.is_null() {
             let next: *mut HSPContainer = (*h).next;
@@ -4094,7 +4094,7 @@ pub unsafe extern "C-unwind" fn s_trim_chain_start_to_subj_pos(
 
     query = (*query_blk)
         .sequence
-        .offset((*(*query_info).contexts.offset((*chain).context as isize)).query_offset as isize);
+        .offset((*query_info).contexts()[(*chain).context as usize].query_offset as isize);
 
     /* first remove HSPs that are fully below the subject position */
     h = (*chain).hsps;
@@ -4171,7 +4171,7 @@ pub unsafe extern "C-unwind" fn s_trim_chain_end_to_subj_pos(
 
     query = (*query_blk)
         .sequence
-        .offset((*(*query_info).contexts.offset((*chain).context as isize)).query_offset as isize);
+        .offset((*query_info).contexts()[(*chain).context as usize].query_offset as isize);
 
     /* first remove HSPs that are full above the subject position */
     h = (*chain).hsps;
@@ -4657,7 +4657,7 @@ pub unsafe extern "C-unwind" fn find_partialy_covered_queries(
             while !(*h).next.is_null() {
                 h = (*h).next;
             }
-            if (*(*query_info).contexts.offset((*(*h).hsp).context as isize)).query_length
+            if (*query_info).contexts()[(*(*h).hsp).context as usize].query_length
                 - (*(*h).hsp).query.end
                 > word_size
             {
@@ -4751,7 +4751,7 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_mapper_spliced_paired_run(
     while i < (*hsp_list).hspcnt {
         let mut context: i32 = (**hsp_array.offset(i as isize)).context;
         /* is this query the first segment of a pair */
-        let has_pair: Boolean = ((*(*query_info).contexts.offset(context as isize)).segment_flags
+        let has_pair: Boolean = ((*query_info).contexts()[context as usize].segment_flags
             == eFirstSegment as i32) as Boolean;
         let query_idx: i32 = context / NUM_STRANDS;
         let first_context: i32 = query_idx * NUM_STRANDS;
@@ -4812,11 +4812,11 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_mapper_spliced_paired_run(
 
             /* find cutoff score for the query */
             if *cutoff_score_fun.add(1) != 0 {
-                let query_len: i32 = (*(*query_info).contexts.offset(context as isize)).query_length;
+                let query_len: i32 = (*query_info).contexts()[context as usize].query_length;
                 cutoff_score = (*cutoff_score_fun.add(0) + *cutoff_score_fun.add(1) * query_len) / 100;
             } else if (*params).cutoff_score == 0 {
                 cutoff_score =
-                    get_cutoff_score((*(*query_info).contexts.offset(context as isize)).query_length);
+                    get_cutoff_score((*query_info).contexts()[context as usize].query_length);
             }
 
             /* find the best scoring chain of HSPs that align to exons

@@ -1,6 +1,8 @@
 //! Port of `include/algo/blast/core/blast_query_info.h` and `src/algo/blast/core/blast_query_info.c` (NCBI BLAST+ 2.17.0).
 
+use core::mem::offset_of;
 use core::ptr::null_mut;
+use core::slice::{from_raw_parts, from_raw_parts_mut};
 use libc::{calloc, malloc, memcpy, memset};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, NUM_FRAMES, NUM_STRANDS, SPHIQueryInfo, sfree};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_program_is_mapping, blast_query_is_protein, blast_query_is_translated, eBlastTypeBlastn, eBlastTypeMapping, eBlastTypePsiTblastn};
@@ -54,17 +56,18 @@ pub struct BlastContextInfo {
 }
 
 /// The query related information
+///
+/// It is the same in memory as the original's: the tests give both the same functions.
 #[repr(C)]
-#[derive(Clone, Copy)]
 pub struct BlastQueryInfo {
     /// Index of the first element of the context array
     pub first_context: i32,
     /// Index of the last element of the context array
-    pub last_context: i32,
+    last_context: i32,
     /// Number of query sequences
     pub num_queries: i32,
-    /// Information per context
-    pub contexts: *mut BlastContextInfo,
+    /// Information per context: at least last_context + 1, from `calloc`
+    contexts: *mut BlastContextInfo,
     /// Length of the longest among the concatenated
     /// queries
     pub max_length: u32,
@@ -74,6 +77,47 @@ pub struct BlastQueryInfo {
     /// Counts of PHI BLAST pattern
     /// occurrences, used in PHI BLAST only.
     pub pattern_info: *mut SPHIQueryInfo,
+}
+
+// As in the original; tests/layout.rs can't see the fields.
+const _: () = assert!(offset_of!(BlastQueryInfo, last_context) == 4 && offset_of!(BlastQueryInfo, contexts) == 2 * size_of::<usize>());
+
+impl BlastQueryInfo {
+    /// Index of the last element of the context array
+    pub fn last_context(&self) -> i32 {
+        self.last_context
+    }
+
+    /// Information per context
+    #[inline]
+    pub fn contexts(&self) -> &[BlastContextInfo] {
+        if self.contexts.is_null() {
+            return &[];
+        }
+        // SAFETY: there are as many, which only this module allocates
+        unsafe { from_raw_parts(self.contexts, (self.last_context + 1) as usize) }
+    }
+
+    pub fn contexts_mut(&mut self) -> &mut [BlastContextInfo] {
+        if self.contexts.is_null() {
+            return &mut [];
+        }
+        // SAFETY: as above
+        unsafe { from_raw_parts_mut(self.contexts, (self.last_context + 1) as usize) }
+    }
+
+    /// The context array without its length
+    pub fn contexts_ptr(&self) -> *const BlastContextInfo {
+        self.contexts
+    }
+
+    /// Leaves only the first context, of the only query.
+    pub fn set_one_context(&mut self) {
+        assert!(self.last_context >= 0);
+        self.last_context = 0;
+        self.first_context = self.last_context;
+        self.num_queries = 1;
+    }
 }
 
 /// Given a context from BLAST engine core, return the query index.
@@ -96,10 +140,10 @@ pub extern "C-unwind" fn blast_get_query_index_from_context(context: i32, progra
 /// @param program EBlastProgramType [in]
 /// @param query_info information about all the queries [in]
 /// @return Query Index in a set of queries
-pub unsafe extern "C-unwind" fn blast_get_query_index_from_query_offset(
+pub extern "C-unwind" fn blast_get_query_index_from_query_offset(
     query_offset: i32,
     program: EBlastProgramType,
-    query_info: *const BlastQueryInfo,
+    query_info: &BlastQueryInfo,
 ) -> i32 {
     let context: i32 = b_search_context_info(query_offset, query_info);
 
@@ -186,8 +230,8 @@ pub unsafe extern "C-unwind" fn blast_query_info_dup(query_info: *const BlastQue
 /// @return DNA length of the query, calculated as sum of 3 protein frame lengths,
 ///         plus 2, because 2 last nucleotide residues do not have a
 ///         corresponding codon.
-pub unsafe extern "C-unwind" fn s_get_translated_query_dna_length(
-    query_info: *const BlastQueryInfo,
+pub extern "C-unwind" fn s_get_translated_query_dna_length(
+    query_info: &BlastQueryInfo,
     query_index: i32,
 ) -> i32 {
     let mut start_context: i32 = NUM_FRAMES * query_index;
@@ -196,18 +240,18 @@ pub unsafe extern "C-unwind" fn s_get_translated_query_dna_length(
 
     /* Make sure that query index is within appropriate range, and that this is
     really a translated search */
-    debug_assert!(query_index < (*query_info).num_queries);
-    debug_assert!(start_context < (*query_info).last_context);
+    debug_assert!(query_index < query_info.num_queries);
+    debug_assert!(start_context < query_info.last_context);
 
     /* If only reverse strand is searched, then forward strand contexts don't
     have lengths information */
-    if (*(*query_info).contexts.offset(start_context as isize)).query_length == 0 {
+    if query_info.contexts()[start_context as usize].query_length == 0 {
         start_context += 3;
     }
 
     index = start_context;
     while index < start_context + 3 {
-        dna_length += (*(*query_info).contexts.offset(index as isize)).query_length;
+        dna_length += query_info.contexts()[index as usize].query_length;
         index += 1;
     }
 
@@ -221,45 +265,45 @@ pub unsafe extern "C-unwind" fn s_get_translated_query_dna_length(
 /// @param query_index number of the query
 /// (query_index < BlastQueryInfo::num_queries) [in]
 /// @return the length of the query sequence requested
-pub unsafe extern "C-unwind" fn blast_query_info_get_query_length(
-    qinfo: *const BlastQueryInfo,
+pub extern "C-unwind" fn blast_query_info_get_query_length(
+    qinfo: &BlastQueryInfo,
     program: EBlastProgramType,
     query_index: i32,
 ) -> i32 {
     let k_num_contexts: u32 = blast_get_number_of_contexts(program);
-    debug_assert!(query_index < (*qinfo).num_queries);
+    debug_assert!(query_index < qinfo.num_queries);
 
     if blast_query_is_translated(program) != 0 {
         return s_get_translated_query_dna_length(qinfo, query_index);
     } else if program == eBlastTypeBlastn || program == eBlastTypeMapping {
         let mut retval: i32 =
-            (*(*qinfo).contexts.add((query_index as u32 * k_num_contexts) as usize)).query_length;
+            qinfo.contexts()[(query_index as u32 * k_num_contexts) as usize].query_length;
         if retval <= 0 {
             retval =
-                (*(*qinfo).contexts.add((query_index as u32 * k_num_contexts + 1) as usize)).query_length;
+                qinfo.contexts()[(query_index as u32 * k_num_contexts + 1) as usize].query_length;
         }
         return retval;
     } else {
-        return (*(*qinfo).contexts.add((query_index as u32 * k_num_contexts) as usize)).query_length;
+        return qinfo.contexts()[(query_index as u32 * k_num_contexts) as usize].query_length;
     }
 }
 
 /// FIXME: should the EBlastProgramType be added as a member of the
 /// BlastQueryInfo structure? Without it, there's many operations that can't be
 /// done, so it doesn't make sense to have them separate...
-pub unsafe extern "C-unwind" fn blast_query_info_get_eff_search_space(
-    qinfo: *const BlastQueryInfo,
+pub extern "C-unwind" fn blast_query_info_get_eff_search_space(
+    qinfo: &BlastQueryInfo,
     program: EBlastProgramType,
     query_index: i32,
 ) -> i64 {
     let mut retval: i64 = 0;
     let mut i: i32 = 0;
     let k_num_contexts: i32 = blast_get_number_of_contexts(program) as i32;
-    debug_assert!(query_index < (*qinfo).num_queries);
+    debug_assert!(query_index < qinfo.num_queries);
 
     i = query_index * k_num_contexts;
     while i < (query_index + 1) * k_num_contexts {
-        retval = (*(*qinfo).contexts.offset(i as isize)).eff_searchsp;
+        retval = qinfo.contexts()[i as usize].eff_searchsp;
         if retval != 0 {
             break;
         }
@@ -274,35 +318,35 @@ pub unsafe extern "C-unwind" fn blast_query_info_get_eff_search_space(
 /// @param query_index number of the query
 /// (query_index < BlastQueryInfo::num_queries) [in]
 /// @param eff_searchsp the effective search space to use [in]
-pub unsafe extern "C-unwind" fn blast_query_info_set_eff_search_space(
-    qinfo: *mut BlastQueryInfo,
+pub extern "C-unwind" fn blast_query_info_set_eff_search_space(
+    qinfo: &mut BlastQueryInfo,
     program: EBlastProgramType,
     query_index: i32,
     eff_searchsp: i64,
 ) {
     let mut i: i32 = 0;
     let k_num_contexts: i32 = blast_get_number_of_contexts(program) as i32;
-    debug_assert!(query_index < (*qinfo).num_queries);
+    debug_assert!(query_index < qinfo.num_queries);
 
     i = query_index * k_num_contexts;
     while i < (query_index + 1) * k_num_contexts {
-        (*(*qinfo).contexts.offset(i as isize)).eff_searchsp = eff_searchsp;
+        qinfo.contexts_mut()[i as usize].eff_searchsp = eff_searchsp;
         i += 1;
     }
 }
 
 /// Search BlastContextInfo structures for the specified offset
-pub unsafe extern "C-unwind" fn b_search_context_info(n: i32, a: *const BlastQueryInfo) -> i32 {
+pub extern "C-unwind" fn b_search_context_info(n: i32, a: &BlastQueryInfo) -> i32 {
     let mut m: i32 = 0;
     let mut b: i32 = 0;
     let mut e: i32 = 0;
     let mut size: i32 = 0;
 
-    size = (*a).last_context + 1;
+    size = a.last_context + 1;
 
-    if (*a).min_length > 0 && (*a).max_length > 0 && (*a).first_context == 0 {
-        b = MIN(n as u32 / ((*a).max_length + 1), (size - 1) as u32) as i32;
-        e = MIN(n as u32 / ((*a).min_length + 1) + 1, size as u32) as i32;
+    if a.min_length > 0 && a.max_length > 0 && a.first_context == 0 {
+        b = MIN(n as u32 / (a.max_length + 1), (size - 1) as u32) as i32;
+        e = MIN(n as u32 / (a.min_length + 1) + 1, size as u32) as i32;
         debug_assert!(e <= size);
     } else {
         b = 0;
@@ -311,7 +355,8 @@ pub unsafe extern "C-unwind" fn b_search_context_info(n: i32, a: *const BlastQue
 
     while b < e - 1 {
         m = (b + e) / 2;
-        if (*(*a).contexts.offset(m as isize)).query_offset > n {
+        // SAFETY: 0 <= b <= m < e <= size, and there are `size` contexts. This runs for each word hit, so without a check
+        if unsafe { (*a.contexts.add(m as usize)).query_offset } > n {
             e = m;
         } else {
             b = m;
@@ -325,9 +370,9 @@ pub unsafe extern "C-unwind" fn b_search_context_info(n: i32, a: *const BlastQue
 /// already be assigned.
 /// @param qinfo  Query info structure. [in/out]
 /// @return Number of bytes for all queries and inter-query marks.
-pub unsafe extern "C-unwind" fn query_info_get_seq_buf_len(qinfo: *const BlastQueryInfo) -> u32 {
-    let cinfo: *mut BlastContextInfo = (*qinfo).contexts.offset((*qinfo).last_context as isize);
-    ((*cinfo).query_offset + (*cinfo).query_length + (if (*cinfo).query_length != 0 { 2 } else { 1 })) as u32
+pub extern "C-unwind" fn query_info_get_seq_buf_len(qinfo: &BlastQueryInfo) -> u32 {
+    let cinfo: &BlastContextInfo = &qinfo.contexts()[qinfo.last_context as usize];
+    (cinfo.query_offset + cinfo.query_length + (if cinfo.query_length != 0 { 2 } else { 1 })) as u32
 }
 
 pub unsafe extern "C-unwind" fn context_offsets_to_offset_array(info: *const BlastQueryInfo) -> *mut i32 {

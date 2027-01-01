@@ -1129,7 +1129,7 @@ pub unsafe extern "C-unwind" fn blast_create_mixed_frame_dna_translation(
     let mut seq: *mut u8 = null_mut();
     let mut index: i32;
     let mut length: [i32; CODON_LENGTH as usize] = [0; CODON_LENGTH as usize];
-    let total_length: i32 = query_info_get_seq_buf_len(query_info) as i32;
+    let total_length: i32 = query_info_get_seq_buf_len(&*query_info) as i32;
 
     /* Allocate 1 extra byte for a final sentinel. */
     buffer = malloc((total_length + 1) as usize).cast();
@@ -1138,21 +1138,21 @@ pub unsafe extern "C-unwind" fn blast_create_mixed_frame_dna_translation(
     }
 
     index = 0;
-    while index <= (*query_info).last_context {
+    while index <= (*query_info).last_context() {
         let mut i: i32;
 
-        if (*(*query_info).contexts.offset(index as isize)).query_length == 0 {
+        if (*query_info).contexts()[index as usize].query_length == 0 {
             /* Indicates this context is not searched. */
             index += CODON_LENGTH;
             continue;
         }
 
-        seq = buffer.offset((*(*query_info).contexts.offset(index as isize)).query_offset as isize);
+        seq = buffer.offset((*query_info).contexts()[index as usize].query_offset as isize);
 
         i = 0;
         while i < CODON_LENGTH {
             *post_inc!(seq) = NULLB as u8;
-            length[i as usize] = (*(*query_info).contexts.offset((index + i) as isize)).query_length;
+            length[i as usize] = (*query_info).contexts()[(index + i) as usize].query_length;
             i += 1;
         }
 
@@ -1167,7 +1167,7 @@ pub unsafe extern "C-unwind" fn blast_create_mixed_frame_dna_translation(
             }
             tmp_seq = (*query_blk)
                 .sequence
-                .offset((*(*query_info).contexts.offset((index + context) as isize)).query_offset as isize);
+                .offset((*query_info).contexts()[(index + context) as usize].query_offset as isize);
             *post_inc!(seq) = *tmp_seq.offset(offset as isize);
             i += 1;
         }

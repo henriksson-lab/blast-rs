@@ -89,7 +89,7 @@ fn s_get_shift_for_translated_neg_strand(query_length: usize) -> i32 {
 
 /// Auxiliary function to determine if a context in the chunk belongs to the plus strand
 unsafe fn s_is_plus_strand(qinfo: *const BlastQueryInfo, context_number: i32) -> bool {
-    (*(*qinfo).contexts.add(context_number as usize)).frame >= 0
+    (*qinfo).contexts()[context_number as usize].frame >= 0
 }
 
 /// Get the length of the context absolute_context (i.e.: context in the full, non-split sequence) in chunk chunk_num
@@ -99,7 +99,7 @@ unsafe fn s_get_absolute_context_length(chunk_qinfo: &[*const BlastQueryInfo], c
     }
     let pos = ctx_translator.get_context_in_chunk(chunk_num as usize, absolute_context);
     if pos != kInvalidContext {
-        return (*(*chunk_qinfo[chunk_num as usize]).contexts.add(pos as usize)).query_length as usize;
+        return (*chunk_qinfo[chunk_num as usize]).contexts()[pos as usize].query_length as usize;
     }
     0
 }
@@ -128,7 +128,7 @@ unsafe fn s_get_correction(chunk_qinfo: &[*const BlastQueryInfo], chunk_num: usi
             subtrahend = subtrahend.wrapping_add(curr_len - overlap.min(prev_len));
             c -= 1;
         }
-        ((*(*global_qinfo).contexts.add(absolute_context as usize)).query_length as usize).wrapping_sub(subtrahend)
+        ((*global_qinfo).contexts()[absolute_context as usize].query_length as usize).wrapping_sub(subtrahend)
     }
 }
 
@@ -355,7 +355,7 @@ impl CQuerySplitter {
             let chunk_qd = self.m_QueryChunkFactories[chunk_num].make_local_query_data(&self.m_Options)?;
             // BlastQueryInfo is the property of the query data, which its factory keeps
             chunk_qinfo[chunk_num] = chunk_qd.get_query_info()?;
-            let (first_context, last_context) = unsafe { ((*chunk_qinfo[chunk_num]).first_context, (*chunk_qinfo[chunk_num]).last_context) };
+            let (first_context, last_context) = unsafe { ((*chunk_qinfo[chunk_num]).first_context, (*chunk_qinfo[chunk_num]).last_context()) };
 
             // In case the first context differs from 0, for consistency with the other data returned by this class...
             for _ in 0..first_context {
@@ -391,7 +391,7 @@ impl CQuerySplitter {
             let chunk_qd = self.m_QueryChunkFactories[chunk_num].make_local_query_data(&self.m_Options)?;
             // BlastQueryInfo is the property of the query data, which its factory keeps
             chunk_qinfo[chunk_num] = chunk_qd.get_query_info()?;
-            let (first_context, last_context) = unsafe { ((*chunk_qinfo[chunk_num]).first_context, (*chunk_qinfo[chunk_num]).last_context) };
+            let (first_context, last_context) = unsafe { ((*chunk_qinfo[chunk_num]).first_context, (*chunk_qinfo[chunk_num]).last_context()) };
 
             // In case the first context differs from 0, for consistency with the other data returned by this class...
             for _ in 0..first_context {

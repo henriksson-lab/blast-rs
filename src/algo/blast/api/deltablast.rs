@@ -84,7 +84,7 @@ impl CDeltaBlast {
         let seq_blk = query_data.get_sequence_blk()?;
         let query_info = query_data.get_query_info()?;
         let query_seq = |i: usize| unsafe {
-            let context = &*(*query_info).contexts.add(i);
+            let context = &(*query_info).contexts()[i];
             core::slice::from_raw_parts((*seq_blk).sequence_start.add(context.query_offset as usize + 1), context.query_length as usize)
         };
         debug_assert!(domain_results.size() == query_data.get_num_queries());

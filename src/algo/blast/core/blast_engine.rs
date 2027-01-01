@@ -343,7 +343,7 @@ pub unsafe extern "C-unwind" fn s_translate_hs_ps_to_dnap_coord(
 
     index = 0;
     while index < (*init_hitlist).total {
-        let contexts: *mut BlastContextInfo = (*query_info).contexts;
+        let contexts: &[BlastContextInfo] = (*query_info).contexts();
         init_hsp = (*init_hitlist).init_hsp_array.offset(index as isize);
 
         if program == eBlastTypeBlastx {
@@ -355,20 +355,20 @@ pub unsafe extern "C-unwind" fn s_translate_hs_ps_to_dnap_coord(
             let mut frame_pos: i32 = 0; /* Start of this frame in DNA */
 
             /* Find context containing this HSP */
-            context_idx = b_search_context_info((*init_hsp).offsets.qs_offsets.q_off as i32, query_info);
+            context_idx = b_search_context_info((*init_hsp).offsets.qs_offsets.q_off as i32, &*query_info);
 
             frame_idx = context_idx % CODON_LENGTH;
             init_frame_idx = context_idx - frame_idx;
 
-            frame_pos = (*contexts.offset(init_frame_idx as isize)).query_offset + frame_idx;
+            frame_pos = contexts[init_frame_idx as usize].query_offset + frame_idx;
 
             (*init_hsp).offsets.qs_offsets.q_off = ((*init_hsp).offsets.qs_offsets.q_off
-                - (*contexts.offset(context_idx as isize)).query_offset as u32)
+                - contexts[context_idx as usize].query_offset as u32)
                 * CODON_LENGTH as u32
                 + frame_pos as u32;
 
             (*(*init_hsp).ungapped_data).q_start = ((*(*init_hsp).ungapped_data).q_start
-                - (*contexts.offset(context_idx as isize)).query_offset)
+                - contexts[context_idx as usize].query_offset)
                 * CODON_LENGTH
                 + frame_pos;
         } else {

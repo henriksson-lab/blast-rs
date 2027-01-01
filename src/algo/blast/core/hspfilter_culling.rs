@@ -636,7 +636,7 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_culling_run(data: *mut c_void, hsp_l
             if is_blastn != 0 { (*a.hsp).context - (*a.hsp).context % NUM_STRANDS } else { (*a.hsp).context };
         a.sid = (*hsp_list).oid;
         a.merit = (*params).culling_max;
-        qlen = (*(*(*cull_data).query_info).contexts.offset((*a.hsp).context as isize)).query_length;
+        qlen = (*(*cull_data).query_info).contexts()[(*a.hsp).context as usize].query_length;
         if is_blastn != 0 && (*a.hsp).context % NUM_STRANDS != 0 {
             a.begin = qlen - (*a.hsp).query.end;
             a.end = qlen - (*a.hsp).query.offset;
@@ -703,7 +703,7 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_culling_new(
     (*writer).data = malloc(size_of::<BlastHSPCullingData>());
     data.params = params.cast();
     data.query_info = query_info;
-    data.num_contexts = (*query_info).last_context + 1;
+    data.num_contexts = (*query_info).last_context() + 1;
     memcpy((*writer).data, (&raw mut data).cast(), size_of::<BlastHSPCullingData>());
     writer
 }
@@ -802,7 +802,7 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_culling_pipe_new(
     (*pipe).data = malloc(size_of::<BlastHSPCullingData>());
     data.params = params.cast();
     data.query_info = query_info;
-    data.num_contexts = (*query_info).last_context + 1;
+    data.num_contexts = (*query_info).last_context() + 1;
     memcpy((*pipe).data, (&raw mut data).cast(), size_of::<BlastHSPCullingData>());
     (*pipe).next = null_mut();
 

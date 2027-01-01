@@ -251,13 +251,14 @@ pub unsafe fn setup_queries(side: Side, program: EBlastProgramType, queries: &[V
             }
         }
         // Spare zeroed contexts: with unified_p the C core reads past the last one (see port/README.md).
-        let n = (*info).last_context as usize + 1;
-        (*info).contexts = libc::realloc((*info).contexts.cast(), (n + 6) * size_of::<BlastContextInfo>()).cast();
-        std::ptr::write_bytes((*info).contexts.add(n), 0, 6);
+        let n = (*info).last_context() as usize + 1;
+        let contexts = info.cast::<*mut BlastContextInfo>().add(2); // the field is private
+        *contexts = libc::realloc((*contexts).cast(), (n + 6) * size_of::<BlastContextInfo>()).cast();
+        std::ptr::write_bytes((*contexts).add(n), 0, 6);
         let edge = if protein || translated { 0 } else { 15 };
         let mut all = vec![];
         for (i, s) in frames.iter().enumerate() {
-            let c = &mut *(*info).contexts.add(i);
+            let c = &mut (*info).contexts_mut()[i];
             if i > 0 { all.push(edge) }
             (c.query_offset, c.query_length, c.is_valid) = (all.len() as i32, s.len() as i32, (!s.is_empty()) as u8);
             all.extend_from_slice(s);
@@ -300,8 +301,8 @@ pub unsafe fn show_results(o: &mut String, r: *mut BlastHSPResults) {
 }
 unsafe fn show_stats(o: &mut String, sbp: *mut BlastScoreBlk, info: *mut BlastQueryInfo) {
     unsafe {
-        for i in 0..=(*info).last_context as usize {
-            let c = &*(*info).contexts.add(i);
+        for i in 0..=(*info).last_context() as usize {
+            let c = &(*info).contexts()[i];
             write!(o, "ctx {i}: valid {} len {} space {} adj {}", c.is_valid, c.query_length, c.eff_searchsp, c.length_adjustment).unwrap();
             for t in [(*sbp).kbp_std, (*sbp).kbp_gap_std, (*sbp).kbp_psi, (*sbp).kbp_gap_psi] {
                 if t.is_null() || (*t.add(i)).is_null() { o.push_str(" -"); continue }
@@ -335,13 +336,13 @@ pub fn search(side: Side, spec: &Spec) -> String {
         let src = source(side, &mut db);
         let (blk, info) = setup_queries(side, p, &spec.queries);
         if let Some((a, b)) = spec.lower {
-            let m = k!(side, blast_mask_loc_new((*info).last_context + 1));
+            let m = k!(side, blast_mask_loc_new((*info).last_context() + 1));
             for i in 0..(*m).total_size as usize { k!(side, blast_seq_loc_new((*m).seqloc_array.add(i), a, b)); }
             ((*blk).lcase_mask, (*blk).lcase_mask_allocated) = (m, 1);
         }
         let mapping = p == eBlastTypeMapping;
         if mapping && (*x.hit).paired != 0 {
-            for i in 0..=(*info).last_context as usize { (*(*info).contexts.add(i)).segment_flags = if i / 2 % 2 == 0 { eFirstSegment } else { eLastSegment } as i32 }
+            for i in 0..=(*info).last_context() as usize { (*info).contexts_mut()[i].segment_flags = if i / 2 % 2 == 0 { eFirstSegment } else { eLastSegment } as i32 }
         }
         let rps = (p & 128 != 0).then(|| rps_database(side, &spec.db, 100.));
         let rps_info = rps.as_ref().map_or(null(), |r| &raw const r.info);

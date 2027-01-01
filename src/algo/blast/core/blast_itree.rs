@@ -261,15 +261,15 @@ pub unsafe extern "C-unwind" fn s_get_query_strand_offset(query_info: *const Bla
     let mut c: i32 = context;
 
     while c != 0 {
-        let frame: i32 = (*(*query_info).contexts.offset(c as isize)).frame as i32;
-        if frame == 0 || SIGN(frame) != SIGN((*(*query_info).contexts.offset((c - 1) as isize)).frame as i32)
+        let frame: i32 = (*query_info).contexts()[c as usize].frame as i32;
+        if frame == 0 || SIGN(frame) != SIGN((*query_info).contexts()[(c - 1) as usize].frame as i32)
         {
             break;
         }
         c -= 1;
     }
 
-    (*(*query_info).contexts.offset(c as isize)).query_offset
+    (*query_info).contexts()[c as usize].query_offset
 }
 
 /// Determine whether an input HSP shares a common start- or
@@ -595,14 +595,14 @@ pub unsafe extern "C-unwind" fn blast_interval_tree_add_hsp(
     query_start = s_get_query_strand_offset(query_info, (*hsp).context);
 
     if index_method == eQueryOnlyStrandIndifferent
-        && (*(*query_info).contexts.offset((*hsp).context as isize)).frame == -1
+        && (*query_info).contexts()[(*hsp).context as usize].frame == -1
     {
         /* translate the ranges to the + (frame=1) strand for storage
         and comparison. -RMH- */
         region_end = query_start - (*hsp).query.offset;
         region_start = query_start - (*hsp).query.end;
         query_start =
-            query_start - (*(*query_info).contexts.offset((*hsp).context as isize)).query_length - 1;
+            query_start - (*query_info).contexts()[(*hsp).context as usize].query_length - 1;
     } else {
         region_start = query_start + (*hsp).query.offset;
         region_end = query_start + (*hsp).query.end;
@@ -767,7 +767,7 @@ pub unsafe extern "C-unwind" fn blast_interval_tree_add_hsp(
         } else {
             // -RMH-
             if index_method == eQueryOnlyStrandIndifferent
-                && (*(*query_info).contexts.offset((*old_hsp).context as isize)).frame == -1
+                && (*query_info).contexts()[(*old_hsp).context as usize].frame == -1
             {
                 /* Translate the old_hsp coordinates to the + strand
                 (frame=1) for storage and comparison. -RMH- */
@@ -1125,7 +1125,7 @@ pub unsafe extern "C-unwind" fn s_hsp_query_range_is_masklevel_contained(
 
     tree_q_start = s_get_query_strand_offset(query_info, (*tree_hsp).context);
 
-    if (*(*query_info).contexts.offset((*tree_hsp).context as isize)).frame == -1 {
+    if (*query_info).contexts()[(*tree_hsp).context as usize].frame == -1 {
         tree_hsp_end = tree_q_start - (*tree_hsp).query.offset;
         tree_hsp_offset = tree_q_start - (*tree_hsp).query.end;
     } else {
@@ -1167,11 +1167,11 @@ pub unsafe extern "C-unwind" fn blast_interval_tree_masks_hsp(
 
     in_query_start = s_get_query_strand_offset(query_info, (*hsp).context);
 
-    if (*(*query_info).contexts.offset((*hsp).context as isize)).frame == -1 {
+    if (*query_info).contexts()[(*hsp).context as usize].frame == -1 {
         region_end = in_query_start - (*hsp).query.offset;
         region_start = in_query_start - (*hsp).query.end;
         in_query_start =
-            in_query_start - (*(*query_info).contexts.offset((*hsp).context as isize)).query_length - 1;
+            in_query_start - (*query_info).contexts()[(*hsp).context as usize].query_length - 1;
     } else {
         region_start = in_query_start + (*hsp).query.offset;
         region_end = in_query_start + (*hsp).query.end;
