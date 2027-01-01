@@ -189,3 +189,4 @@ BlastHitSavingOptionsFree | gone | BlastHitSavingOptions owns its memory
 BlastHSPFilteringOptionsFree | gone | BlastHSPFilteringOptions owns its memory
 BlastScoringOptionsDup | gone | BlastScoringOptions::clone()
 BLAST_FillEffectiveLengthsOptions | -num_searchsp | the slice has a length
+s_SafeStrCat | gone | a Vec grows by itself

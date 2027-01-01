@@ -256,6 +256,17 @@ fn sequence_locations() {
         say!(o, "{}", k!(s, blast_mask_loc_dup(null())).is_null());
     });
 }
+/// NCBI's function writes one byte after the end for the first of these lengths (BLAST-B065), so only ours runs
+#[test]
+fn long_filter_strings() {
+    for n in [40, 41, 42, 120] {
+        let text = CString::new(format!("L;R -d {};W -d {};", "a".repeat(27), "b".repeat(n))).unwrap();
+        let mut options = None;
+        assert_eq!(blast_rs::algo::blast::core::blast_filter::blast_filtering_options_from_string(eBlastTypeBlastn, Some(text.as_c_str().into()), &mut options, None), 0);
+        let out = blast_rs::algo::blast::core::blast_filter::blast_filtering_options_to_string(options.as_deref());
+        assert_eq!(text_of(&out), text.to_str().unwrap());
+    }
+}
 #[test]
 fn filter_strings() {
     both("parsing", |s, o| unsafe {
@@ -311,10 +322,6 @@ fn filter_strings() {
         say!(o, "{}", k!(s, s_read_quality_options_new(&mut q)));
         { let q = q.as_ref().unwrap(); say!(o, "{} {}", q.frac_ambig, q.entropy); }
         give_back(s, oracle_blast_options__SReadQualityOptionsFree as _, q);
-        let mut p = libc::calloc(8, 1) as *mut c_char;
-        let mut n = 8u32;
-        for t in ["abc", "def", "0123456789", "", &"x".repeat(300)] { let c = CString::new(t).unwrap(); say!(o, "{}", text(k!(s, s_safe_str_cat(&mut p, &mut n, c.as_ptr())))); say!(o, "{n}") }
-        libc::free(p.cast());
     });
 }
 #[test]

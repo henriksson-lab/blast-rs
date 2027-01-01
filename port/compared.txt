@@ -116,7 +116,7 @@ BlastExtensionOptionsNew@src/algo/blast/core/blast_options.rs 8efd0b0aea111cbc
 BlastExtensionOptionsValidate@src/algo/blast/core/blast_options.rs a91a50ddaf2cd75a
 BlastExtensionParametersNew@src/algo/blast/core/blast_parameters.rs c7c759482a39b3eb
 BlastFilteringOptionsFromString@src/algo/blast/core/blast_filter.rs 047204d0fda3cf0f
-BlastFilteringOptionsToString@src/algo/blast/core/blast_filter.rs 9148dec0aa46360c
+BlastFilteringOptionsToString@src/algo/blast/core/blast_filter.rs 625c10f39358067b
 BlastGetOffsetsForGappedAlignment@src/algo/blast/core/blast_gapalign.rs 2c20f0b5ca2d93e2
 BlastGetStartForGappedAlignment@src/algo/blast/core/blast_gapalign.rs 77f4a9b1d5549220
 BlastGetStartForGappedAlignmentNucl@src/algo/blast/core/blast_gapalign.rs 2ce3185b20d7af08
@@ -1200,7 +1200,6 @@ s_RipHSPOffCTree@src/algo/blast/core/hspfilter_culling.rs fcd85f53dbc2d74a
 s_RoundScoreMatrix@src/algo/blast/composition_adjustment/composition_adjustment.rs 6fbe6bc7dd5da434
 s_SThreadLocalDataArraySetGapXDropoffFinal@src/algo/blast/core/blast_traceback.rs 1920e03d3717bd28
 s_SWFindFinalEndsUsingXdrop@src/algo/blast/core/blast_kappa.rs bc408b4634336ece
-s_SafeStrCat@src/algo/blast/core/blast_filter.rs 36c7d8c1f13467f4
 s_SaveHSP@src/algo/blast/core/hspfilter_culling.rs c08785849c6b263d
 s_SaveSubjectOverhangs@src/algo/blast/core/jumper.rs 47f194e363f983c5
 s_SavedParametersFree@src/algo/blast/core/blast_kappa.rs 41c01a088c80b21f

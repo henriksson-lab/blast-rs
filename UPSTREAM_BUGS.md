@@ -838,3 +838,16 @@ Length 0 means "to the end"; position and length are added in 32 bits, which wra
 - Port: fixed
 
 The original copies only the pointer. The port copies the options.
+
+### BLAST-B065: BlastFilteringOptionsToString writes one byte after the end of its text
+- Type: memory (CWE-787)
+- Effect: memory-write
+- Trigger: api
+- Severity: medium
+- Security: no
+- Evidence: sanitizer
+- Location: algo/blast/core/blast_filter.c:307, s_SafeStrCat
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Port: fixed
+
+If the text is as long as what is appended, and there is no room, n + n bytes are allocated for 2n characters and the 0. Seen with `BlastFilteringOptionsFromString`, then `BlastFilteringOptionsToString`, for `L;R -d <27 characters>;W -d <40 characters>;`: a crash in the guarded allocator, none with 42 characters. It was our build of NCBI's library (2027-01-01). The programs don't get there: they refuse `-filtering_db` together with `-window_masker_db`. Suggested fix: `+ 1` after the multiplication.
