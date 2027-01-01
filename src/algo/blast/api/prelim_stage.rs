@@ -51,7 +51,7 @@ fn x_prelim_search_runner(internal_data: &SInternalData, opts_memento: &CBlastOp
     debug_assert!(!internal_data.m_QueryInfo.is_null());
     // Safety: the caller has all these structures, and they are complete
     let retval = unsafe {
-        s_blast_progress_reset(progress);
+        s_blast_progress_reset(progress.as_mut());
         blast_run_preliminary_search_with_interrupt(
             opts_memento.m_ProgramType,
             internal_data.m_Queries,

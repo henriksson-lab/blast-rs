@@ -233,3 +233,10 @@ pssm_rows_new | place | of blast_stat.rs: _PSIAllocateMatrix with a type
 pssm_rows_ptr | place | of blast_stat.rs: owned rows as the pointer of C
 pssm_data | place | of blast_stat.rs: the field of a score block
 lend_pssm_data | place | of blast_stat.rs: sets that field
+BLAST_GetAllTranslations | calls | the arrays free themselves
+BlastTargetTranslationNew | calls | the arrays free themselves
+Blast_GetPartialTranslation | calls | the arrays free themselves
+Blast_HSPGetPartialSubjectTranslation | calls | the arrays free themselves
+Blast_HSPGetTargetTranslation | calls | the arrays free themselves
+BLAST_GetAllTranslations | numbers | the slice of the genetic code has a length
+Blast_HSPGetPartialSubjectTranslation | signature | the buffer is an owned array, which is the pointer of C in memory

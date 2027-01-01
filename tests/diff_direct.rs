@@ -211,12 +211,12 @@ fn programs_and_ranges() {
     });
     both("progress", |s, o| unsafe {
         let mut x = 5i32;
-        let p = k!(s, s_blast_progress_new((&raw mut x).cast()));
+        let mut p = Box::into_raw(k!(s, s_blast_progress_new((&raw mut x).cast())));
         say!(o, "{} {}", (*p).stage, (*p).user_data == (&raw mut x).cast());
         (*p).stage = eTracebackSearch;
-        k!(s, s_blast_progress_reset(p));
+        k!(s, s_blast_progress_reset(p.as_mut()));
         say!(o, "{}", (*p).stage);
-        say!(o, "{}", k!(s, s_blast_progress_free(p)).is_null());
+        give_back(s, blast_oracle::generated::oracle_blast_util__SBlastProgressFree as _, own(&mut p).take());
     });
 }
 #[test]

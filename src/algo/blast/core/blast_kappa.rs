@@ -2,7 +2,7 @@
 
 use core::ffi::{CStr, c_char, c_void};
 use core::ptr::null_mut;
-use libc::{calloc, free, memset};
+use libc::{calloc, memset};
 use crate::algo::blast::composition_adjustment::compo_heap::{BlastCompo_Heap, blast_compo_heap_initialize, blast_compo_heap_insert, blast_compo_heap_pop, blast_compo_heap_would_insert};
 use crate::algo::blast::composition_adjustment::composition_adjustment::{Blast_CompositionWorkspace, Blast_MatrixInfo, blast_composition_workspace_init, blast_composition_workspace_new, blast_int4_matrix_from_freq, blast_matrix_info_new, blast_read_aa_composition, eStopChar, eXchar};
 use crate::algo::blast::composition_adjustment::composition_constants::{ECompoAdjustModes, EMatrixAdjustRule, eCompoScaleOldMatrix, eCompositionBasedStats, eCompositionMatrixAdjust, eDontAdjustMatrix, eNoCompositionBasedStats};
@@ -29,7 +29,7 @@ use crate::algo::blast::core::blast_seqsrc::{BlastSeqSrc, BlastSeqSrcGetSeqArg, 
 use crate::algo::blast::core::blast_stat::{pssm_data, BlastScoreBlk, Blast_KarlinBlk, Blast_ScoreFreq, blast_karlin_blk_copy, blast_karlin_eto_p, blast_karlin_lambda_nr, blast_karlin_pto_e, blast_score_blk_free, blast_score_blk_new, blast_score_freq_new, karlin_blk, karlin_blks_alias, s_psi_blast_score_matrix_new, score_matrix};
 use crate::algo::blast::core::blast_traceback::{blast_setup_partial_fetching, blast_traceback_get_encoding};
 use crate::algo::blast::core::blast_traceback_mt_priv::{SThreadLocalData, SThreadLocalDataArray, s_thread_local_data_array_consolidate_results, s_thread_local_data_array_new, s_thread_local_data_free};
-use crate::algo::blast::core::blast_util::{blast_get_partial_translation, blast_get_standard_aa_probabilities, blast_sequence_blk_free, blast_target_translation_free, blast_target_translation_new};
+use crate::algo::blast::core::blast_util::{blast_get_partial_translation, blast_get_standard_aa_probabilities, blast_sequence_blk_free, blast_target_translation_new};
 use crate::algo::blast::core::gapinfo::{GapEditScript, gap_prelim_edit_block_reset};
 use crate::algo::blast::core::gencode_singleton::gen_code_singleton_find;
 use crate::algo::blast::core::link_hsps::blast_link_hsps;
@@ -439,7 +439,7 @@ pub unsafe extern "C-unwind" fn s_compute_num_identities(
     let mut seq_arg: BlastSeqSrcGetSeqArg = core::mem::zeroed();
     let mut status: i16 = 0;
     let mut i: i32;
-    let mut target_t: *mut SBlastTargetTranslation = null_mut();
+    let mut target_t: Option<Box<SBlastTargetTranslation>> = None;
 
     if hsp_list.is_null() {
         return;
@@ -463,7 +463,7 @@ pub unsafe extern "C-unwind" fn s_compute_num_identities(
                 gen_code_string,
                 eBlastTypeTblastn,
                 k_is_out_of_frame,
-                &raw mut target_t,
+                &mut target_t,
             );
         } else {
             subject = (*seq_arg.seq).sequence;
@@ -494,7 +494,7 @@ pub unsafe extern "C-unwind" fn s_compute_num_identities(
 
         /* Translate subject if needed. */
         if program_number == eBlastTypeTblastn {
-            let target_sequence: *const u8 = blast_hsp_get_target_translation(target_t, hsp, null_mut());
+            let target_sequence: *const u8 = blast_hsp_get_target_translation(target_t.as_mut().unwrap(), hsp, null_mut());
             status = blast_hsp_get_num_identities_and_positives(
                 query,
                 target_sequence,
@@ -517,7 +517,6 @@ pub unsafe extern "C-unwind" fn s_compute_num_identities(
         debug_assert!(status == 0);
         i += 1;
     }
-    target_t = blast_target_translation_free(target_t);
     if !seq_src.is_null() {
         // ranges allocated outside of this fcuntion
         seq_arg.ranges = null_mut();
@@ -1421,7 +1420,7 @@ pub unsafe fn s_sequence_get_translated_range(
     let mut status: i32;
     /* a buffer for the translated,
     amino-acid sequence */
-    let mut translation_buffer: *mut u8 = null_mut();
+    let mut translation_buffer: Option<CArray<u8>> = None;
     let mut translated_length: i32 = 0; /* length of the translated sequence */
     /* location in na_sequence to start
     translating */
@@ -1452,16 +1451,15 @@ pub unsafe fn s_sequence_get_translated_range(
         num_nucleotides,
         translation_frame as i16,
         (*local_data.seq_arg.seq).gen_code_string,
-        &raw mut translation_buffer,
+        Some(&mut translation_buffer),
         &raw mut translated_length,
-        null_mut(),
+        None,
     );
     if status == 0 {
         /* the translation has a zero before and after it */
         *seq_data = BlastCompo_SequenceData::new(
-            core::slice::from_raw_parts(translation_buffer, translated_length as usize + 2).to_vec(),
+            translation_buffer.unwrap()[..translated_length as usize + 2].to_vec(),
         );
-        free(translation_buffer.cast());
 
         if KAPPA_TBLASTN_NO_SEG_SEQUENCE == 0
             && compo_adjust_mode != 0

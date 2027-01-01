@@ -23,7 +23,7 @@ use crate::algo::blast::core::blast_setup::blast_one_subject_update_parameters;
 use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_KarlinBlk, PssmRows, SPositionMatrix, SPsiBlastScoreMatrix, lend_pssm_data, pssm_rows_new, pssm_rows_ptr, rps_rescale_pssm, score_matrix};
 use crate::algo::blast::core::blast_sw::smith_waterman_score_with_traceback;
 use crate::algo::blast::core::blast_traceback_mt_priv::{SThreadLocalDataArray, s_thread_local_data_array_consolidate_results, s_thread_local_data_array_free, s_thread_local_data_array_new, s_thread_local_data_array_setup, s_thread_local_data_array_trim};
-use crate::algo::blast::core::blast_util::{blast_frame_to_context, blast_sequence_blk_free, blast_target_translation_free, blast_target_translation_new};
+use crate::algo::blast::core::blast_util::{blast_frame_to_context, blast_sequence_blk_free, blast_target_translation_new};
 use crate::algo::blast::core::gapinfo::{eGapAlignDel, eGapAlignIns, eGapAlignSub};
 use crate::algo::blast::core::gencode_singleton::gen_code_singleton_find;
 use crate::algo::blast::core::link_hsps::blast_link_hsps;
@@ -281,7 +281,7 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
     let mut orig_hsplist: *mut BlastHSPList = null_mut();
     let mut input_hsps: Option<CArray<Option<Box<BlastHSP>>>> = None; /* for Smith-Waterman */
     let mut fence_error: Boolean = FALSE;
-    let mut target_t: *mut SBlastTargetTranslation = null_mut();
+    let mut target_t: Option<Box<SBlastTargetTranslation>> = None;
     let mut status: i16 = 0;
 
     if num_initial_hsps == 0 {
@@ -321,7 +321,7 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
                 gen_code_string,
                 program_number,
                 k_is_out_of_frame,
-                &raw mut target_t,
+                &mut target_t,
             );
         }
         if k_is_out_of_frame != 0 {
@@ -421,10 +421,10 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
                     let mut hsp_new: *mut BlastHSP = blast_hsp_new();
                     (*hsp_new).subject.frame = (*hsp).subject.frame;
                     (*hsp_new).subject.offset = -1;
-                    subject = blast_hsp_get_target_translation(target_t, hsp_new, &raw mut subject_length);
+                    subject = blast_hsp_get_target_translation(target_t.as_mut().unwrap(), hsp_new, &raw mut subject_length);
                     hsp_new = blast_hsp_free(hsp_new);
                 } else {
-                    subject = blast_hsp_get_target_translation(target_t, hsp, &raw mut subject_length);
+                    subject = blast_hsp_get_target_translation(target_t.as_mut().unwrap(), hsp, &raw mut subject_length);
                 }
                 if subject_length > 0 {
                     stat_length = subject_length;
@@ -657,7 +657,6 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
 
     blast_hsp_list_purge_null_hs_ps(hsp_list);
 
-    target_t = blast_target_translation_free(target_t);
 
     if k_smith_waterman != 0 {
         /* switch over to the result of the traceback */

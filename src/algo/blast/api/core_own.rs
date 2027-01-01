@@ -81,7 +81,7 @@ impl CSBlastProgress {
     /// `SBlastProgressNew()`. `user_data` is for the function that can stop the search.
     pub fn with_user_data(user_data: *mut c_void) -> Self {
         // Safety: it only allocates, and keeps the pointer
-        unsafe { Self::new(s_blast_progress_new(user_data)) }
+        unsafe { Self::new(Box::into_raw(s_blast_progress_new(user_data))) }
     }
 
     /// One with the same data for another thread or chunk. None if this is empty

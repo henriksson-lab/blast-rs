@@ -312,3 +312,7 @@ SPsiBlastScoreMatrixFree | gone | a Box
 _PSIAllocateMatrix | gone | PssmRows, or a dense matrix
 _PSIDeallocateMatrix | gone | PssmRows, or a dense matrix
 s_RPSGapAlignDataPrepare | +rps_pssm | the caller owns the array
+BlastTargetTranslationFree | gone | a Box
+SBlastProgressFree | gone | a Box
+GetReverseNuclSequence | -length | the slice has the length
+GetReverseNuclSequence | -rev_sequence_ptr | it returns the sequence

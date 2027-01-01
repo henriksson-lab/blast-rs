@@ -287,20 +287,19 @@ pub struct SPHIQueryInfo {
 
 /// Information about target translations.
 #[repr(C)]
-#[derive(Clone, Copy)]
 pub struct SBlastTargetTranslation {
     /// Program being run.
     pub program_number: EBlastProgramType,
     /// Genetic code string for translation.
     pub gen_code_string: *const u8,
     /// two dimensional array for translations.
-    pub translations: *mut *mut u8,
+    pub translations: CArray<Option<CArray<u8>>>,
     /// specifies that nucleotide sequence is too long to translated.
     pub partial: Boolean,
     /// how many frames, one dimension of translation_buffer.
     pub num_frames: i32,
     /// start and stop of translated sequences.
-    pub range: *mut i32,
+    pub range: Option<CArray<i32>>,
     /// target sequence being translated.
     pub subject_blk: *mut BLAST_SequenceBlk,
 }

@@ -149,11 +149,12 @@ fn single_alignments() {
             let at = g.range(0, len / unit - 60);
             let h = hit(s, 0, 50, 0, at, 50, 0.);
             (*h).subject.frame = [1, 2, 3, -1, -2, -3][n % 6];
-            let (mut buf, mut sub, mut l, mut sh) = (null_mut(), null_mut(), 0, 0);
+            let (mut buf, mut sub, mut l, mut sh) = (None, null_mut(), 0, 0);
             say!(o, "{}", k!(s, blast_hsp_get_partial_subject_translation(&mut b, h, oof as u8, code.as_ptr(), &mut buf, &mut sub, &mut l, &mut sh)));
-            say!(o, "{l} {sh} {} {:?}", sub.offset_from(buf), std::slice::from_raw_parts(sub, l as usize - if oof { 2 } else { 0 }));
+            say!(o, "{l} {sh} {} {:?}", sub.offset_from(buf.as_ref().unwrap().as_ptr()), std::slice::from_raw_parts(sub, l as usize - if oof { 2 } else { 0 }));
             show_hsp(o, h);
-            libc::free(buf.cast()); k!(s, blast_hsp_free(h));
+            if s == Side::C { let buf = std::mem::ManuallyDrop::new(buf); libc::free(buf.as_ref().unwrap().as_ptr().cast_mut().cast()) }
+            k!(s, blast_hsp_free(h));
         }
     });
 }

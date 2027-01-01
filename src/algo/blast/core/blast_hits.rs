@@ -18,7 +18,7 @@ use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_program_i
 use crate::algo::blast::core::blast_query_info::BlastQueryInfo;
 use crate::algo::blast::core::blast_seqsrc::{BLAST_SEQSRC_EXCLUDED, BlastSeqSrc, BlastSeqSrcGetSeqArg, blast_seq_src_get_sequence, blast_seq_src_release_sequence};
 use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_KarlinBlk, blast_gap_decay_divisor, blast_karlin_sto_e_simple, blast_spouge_sto_e, score_matrix};
-use crate::algo::blast::core::blast_util::{FENCE_SENTRY, MAX_FULL_TRANSLATION, blast_frame_to_context, blast_get_partial_translation, blast_get_translation, blast_target_translation_free, blast_target_translation_new, get_reverse_nucl_sequence};
+use crate::algo::blast::core::blast_util::{FENCE_SENTRY, MAX_FULL_TRANSLATION, blast_frame_to_context, blast_get_partial_translation, blast_get_translation, blast_target_translation_new, get_reverse_nucl_sequence};
 use crate::algo::blast::core::gapinfo::{GapEditScript, eGapAlignDel, eGapAlignDel1, eGapAlignDel2, eGapAlignIns, eGapAlignIns1, eGapAlignIns2, eGapAlignSub, gap_edit_script_dup, gap_edit_script_new, gap_edit_script_partial_copy};
 use crate::algo::blast::core::jumper::{JumperEdit, JumperEditsBlock, SequenceOverhangs, jumper_edits_block_dup};
 use crate::algo::blast::core::ncbi_std::{ABS, Boolean, FALSE, INT4_MAX, MAX, MIN, NCBIMATH_LN2, TRUE};
@@ -1655,7 +1655,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_get_adjusted_offsets(
 /// @param hsp The hit to work on [in]
 /// @param translated_length length of the protein sequence [in]
 pub unsafe extern "C-unwind" fn blast_hsp_get_target_translation(
-    target_t: *mut SBlastTargetTranslation,
+    target_t: &mut SBlastTargetTranslation,
     hsp: *const BlastHSP,
     translated_length: *mut i32,
 ) -> *const u8 {
@@ -1663,15 +1663,14 @@ pub unsafe extern "C-unwind" fn blast_hsp_get_target_translation(
     let start: i32;
     let stop: i32;
 
-    debug_assert!(!target_t.is_null());
-
     if hsp.is_null() {
         return null();
     }
 
     context = blast_frame_to_context((*hsp).subject.frame, (*target_t).program_number);
-    start = *(*target_t).range.offset((2 * context) as isize);
-    stop = *(*target_t).range.offset((2 * context + 1) as isize);
+    let range = &mut target_t.range.as_mut().unwrap()[2 * context as usize..][..2];
+    start = range[0];
+    stop = range[1];
 
     /* skip translation if full translation has already been done */
     if (*target_t).partial != 0 && (start != 0 || stop < (*(*target_t).subject_blk).length / CODON_LENGTH - 3)
@@ -1712,51 +1711,45 @@ pub unsafe extern "C-unwind" fn blast_hsp_get_target_translation(
             /* needs re-translation */
             let mut length: i32 = 0; /* actual translation length */
             let nucl_seq: *mut u8 = (*(*target_t).subject_blk).sequence.offset(nucl_shift as isize);
-            let mut nucl_seq_rev: *mut u8 = null_mut();
+            let mut nucl_seq_rev: Option<Vec<u8>> = None;
 
-            *(*target_t).range.offset((2 * context) as isize) = start_shift;
+            range[0] = start_shift;
 
             if translation_length > stop - start {
                 /* needs re-allocation */
-                sfree!(*(*target_t).translations.offset(context as isize));
-                *(*target_t).translations.offset(context as isize) =
-                    malloc((translation_length + 2) as usize).cast();
+                target_t.translations[context as usize] = Some(CArray::with_defaults((translation_length + 2) as usize));
             }
+            let translation = target_t.translations[context as usize].as_mut().unwrap();
 
             if (*hsp).subject.frame < 0 {
                 /* needs reverse sequence */
-                get_reverse_nucl_sequence(nucl_seq, nucl_length, &raw mut nucl_seq_rev);
+                nucl_seq_rev = Some(get_reverse_nucl_sequence(core::slice::from_raw_parts(nucl_seq, nucl_length as usize)));
             }
 
             length = blast_get_translation(
                 nucl_seq,
-                nucl_seq_rev,
+                nucl_seq_rev.as_ref().map_or(null(), |s| s.as_ptr()),
                 nucl_length,
                 (*hsp).subject.frame,
-                *(*target_t).translations.offset(context as isize),
+                translation.as_mut_ptr(),
                 (*target_t).gen_code_string,
             );
 
-            *(*target_t).range.offset((2 * context + 1) as isize) = start_shift + length;
-
-            sfree!(nucl_seq_rev);
+            range[1] = start_shift + length;
 
             /* partial translation needs to be fenced */
             if (*hsp).subject.offset >= 0 {
-                *(*(*target_t).translations.offset(context as isize)).add(0) = FENCE_SENTRY as u8;
-                *(*(*target_t).translations.offset(context as isize)).offset((length + 1) as isize) =
-                    FENCE_SENTRY as u8;
+                translation[0] = FENCE_SENTRY as u8;
+                translation[(length + 1) as usize] = FENCE_SENTRY as u8;
             }
         }
     }
     if !translated_length.is_null() {
-        *translated_length = *(*target_t).range.offset((2 * context + 1) as isize);
+        *translated_length = range[1];
     }
 
     /* +1 as the first byte is a sentinel. */
-    (*(*target_t).translations.offset(context as isize))
-        .offset(-(*(*target_t).range.offset((2 * context) as isize) as isize))
-        .add(1)
+    target_t.translations[context as usize].as_ref().unwrap().as_ptr().offset(1 - range[0] as isize)
 }
 
 /// Performs the translation and coordinates adjustment, if only part of the
@@ -1776,13 +1769,12 @@ pub unsafe extern "C-unwind" fn blast_hsp_get_partial_subject_translation(
     hsp: *mut BlastHSP,
     is_ooframe: Boolean,
     gen_code_string: *const u8,
-    translation_buffer_ptr: *mut *mut u8,
+    translation_buffer_ptr: &mut Option<CArray<u8>>,
     subject_ptr: *mut *mut u8,
     subject_length_ptr: *mut i32,
     start_shift_ptr: *mut i32,
 ) -> i16 {
     let translation_length: i32;
-    let mut translation_buffer: *mut u8;
     let subject: *mut u8;
     let mut start_shift: i32;
     let nucl_shift: i32;
@@ -1792,14 +1784,12 @@ pub unsafe extern "C-unwind" fn blast_hsp_get_partial_subject_translation(
         !subject_blk.is_null()
             && !hsp.is_null()
             && !gen_code_string.is_null()
-            && !translation_buffer_ptr.is_null()
             && !subject_ptr.is_null()
             && !subject_length_ptr.is_null()
             && !start_shift_ptr.is_null()
     );
 
-    translation_buffer = *translation_buffer_ptr;
-    sfree!(translation_buffer);
+    *translation_buffer_ptr = None;
 
     if is_ooframe == 0 {
         start_shift = MAX(0, 3 * (*hsp).subject.offset - MAX_FULL_TRANSLATION);
@@ -1815,9 +1805,9 @@ pub unsafe extern "C-unwind" fn blast_hsp_get_partial_subject_translation(
             translation_length,
             (*hsp).subject.frame,
             gen_code_string,
-            &raw mut translation_buffer,
+            Some(translation_buffer_ptr),
             subject_length_ptr,
-            null_mut(),
+            None,
         ) as i16;
         /* Below, the start_shift will be used for the protein
         coordinates, so need to divide it by 3 */
@@ -1838,21 +1828,20 @@ pub unsafe extern "C-unwind" fn blast_hsp_get_partial_subject_translation(
             translation_length,
             (*hsp).subject.frame,
             gen_code_string,
-            null_mut(),
+            None,
             subject_length_ptr,
-            &raw mut translation_buffer,
+            Some(translation_buffer_ptr),
         ) as i16;
     }
     (*hsp).subject.offset -= start_shift;
     (*hsp).subject.end -= start_shift;
     (*hsp).subject.gapped_start -= start_shift;
-    *translation_buffer_ptr = translation_buffer;
     *start_shift_ptr = start_shift;
 
     if is_ooframe == 0 {
-        subject = translation_buffer.add(1);
+        subject = translation_buffer_ptr.as_mut().unwrap().as_mut_ptr().add(1);
     } else {
-        subject = translation_buffer.offset(CODON_LENGTH as isize);
+        subject = translation_buffer_ptr.as_mut().unwrap().as_mut_ptr().offset(CODON_LENGTH as isize);
     }
     *subject_ptr = subject;
 
@@ -3285,7 +3274,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_reevaluate_ungapped(
     let status: i16 = 0;
     let k_translate_subject: Boolean = blast_subject_is_translated(program);
     let k_nucleotide_subject: Boolean = blast_subject_is_nucleotide(program);
-    let mut target_t: *mut SBlastTargetTranslation = null_mut();
+    let mut target_t: Option<Box<SBlastTargetTranslation>> = None;
 
     debug_assert!((*(*score_params).options).gapped_calculation == 0);
 
@@ -3347,7 +3336,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_reevaluate_ungapped(
             gen_code_string,
             program,
             (*(*score_params).options).is_ooframe,
-            &raw mut target_t,
+            &mut target_t,
         );
     } else {
         /* Store sequence in blastna encoding in sequence_start */
@@ -3376,7 +3365,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_reevaluate_ungapped(
             .offset((*query_info).contexts()[context as usize].query_offset as isize);
 
         if k_translate_subject != 0 {
-            subject_start = blast_hsp_get_target_translation(target_t, hsp, null_mut());
+            subject_start = blast_hsp_get_target_translation(target_t.as_mut().unwrap(), hsp, null_mut());
         }
 
         if k_nucleotide_subject != 0 {
@@ -3412,10 +3401,6 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_reevaluate_ungapped(
             purge = TRUE;
         }
         index += 1;
-    }
-
-    if !target_t.is_null() {
-        target_t = blast_target_translation_free(target_t);
     }
 
     if purge != 0 {

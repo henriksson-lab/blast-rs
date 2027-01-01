@@ -136,7 +136,7 @@ DECLARE_AUTO_CLASS_WRAPPER! {
     CBlastSeqSrc, BlastSeqSrc, blast_seq_src_free;
     CBlastSeqSrcIterator, BlastSeqSrcIterator, blast_seq_src_iterator_free;
     CBlastMaskLoc, BlastMaskLoc, free_box;
-    CSBlastProgress, SBlastProgress, s_blast_progress_free;
+    CSBlastProgress, SBlastProgress, free_box;
     CSPHIQueryInfo, SPHIQueryInfo, free_box;
 }
 

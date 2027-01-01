@@ -4,7 +4,8 @@ use core::ffi::c_void;
 use core::ptr::null_mut;
 use ncbi_toolkit::corelib::ncbiexpt::abort;
 use libc::{calloc, free, malloc, memcpy};
-use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, CODON_LENGTH, COMPRESSION_RATIO, ESubjectMaskingType, NUM_FRAMES, NUM_STRANDS, SBlastProgress, SBlastTargetTranslation, SSeqRange, ePrelimSearch, sfree};
+use std::ptr::null;
+use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, CODON_LENGTH, COMPRESSION_RATIO, ESubjectMaskingType, GENCODE_STRLEN, NUM_FRAMES, NUM_STRANDS, SBlastProgress, SBlastTargetTranslation, SSeqRange, eNone, ePrelimSearch, sfree};
 use crate::algo::blast::core::blast_encoding::{AMINOACID_TO_NCBISTDAA, BLASTAA_SEQ_CODE, BLASTAA_SIZE, EBlastEncoding, NCBI4NA_TO_BLASTNA, eBlastEncodingNcbi2na, eBlastEncodingNcbi4na, eBlastEncodingNucleotide};
 use crate::algo::blast::core::c_array::{CArray, CText, TextRef, free_box};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_program_is_valid, blast_query_is_nucleotide, blast_query_is_protein, blast_query_is_translated, blast_subject_is_nucleotide, blast_subject_is_translated, eBlastTypeBlastn, eBlastTypeBlastp, eBlastTypeBlastx, eBlastTypeMapping, eBlastTypePhiBlastn, eBlastTypePhiBlastp, eBlastTypePsiBlast, eBlastTypePsiTblastn, eBlastTypeRpsBlast, eBlastTypeRpsTblastn, eBlastTypeTblastn, eBlastTypeTblastx, eBlastTypeUndefined};
@@ -553,8 +554,8 @@ pub unsafe extern "C-unwind" fn blast_compress_blastna_sequence(seq_blk: *mut BL
 }
 
 /// Translate a compressed nucleotide sequence without ambiguity codes.
-pub unsafe extern "C-unwind" fn blast_translate_compressed_sequence(
-    translation: *mut u8,
+pub unsafe fn blast_translate_compressed_sequence(
+    translation: &[u8; 64],
     length: i32,
     mut nt_seq: *const u8,
     frame: i16,
@@ -611,7 +612,7 @@ pub unsafe extern "C-unwind" fn blast_translate_compressed_sequence(
                 };
                 if case <= 0 {
                     codon = byte_value >> 2;
-                    *prot_seq = *translation.offset(codon as isize);
+                    *prot_seq = translation[(codon & 63) as usize];
                     prot_seq = prot_seq.add(1);
                 }
                 if case <= 1 {
@@ -620,7 +621,7 @@ pub unsafe extern "C-unwind" fn blast_translate_compressed_sequence(
                     nt_seq = nt_seq.add(1);
                     byte_value = *nt_seq as i32;
                     codon += byte_value >> 4;
-                    *prot_seq = *translation.offset(codon as isize);
+                    *prot_seq = translation[(codon & 63) as usize];
                     prot_seq = prot_seq.add(1);
                     if nt_seq >= nt_seq_end.cast_const() {
                         state = 2;
@@ -633,7 +634,7 @@ pub unsafe extern "C-unwind" fn blast_translate_compressed_sequence(
                     nt_seq = nt_seq.add(1);
                     byte_value = *nt_seq as i32;
                     codon += byte_value >> 6;
-                    *prot_seq = *translation.offset(codon as isize);
+                    *prot_seq = translation[(codon & 63) as usize];
                     prot_seq = prot_seq.add(1);
                     if nt_seq >= nt_seq_end.cast_const() {
                         state = 1;
@@ -643,7 +644,7 @@ pub unsafe extern "C-unwind" fn blast_translate_compressed_sequence(
                 if case <= 3 {
                     /* Go on to state = 1 if not at end. */
                     codon = byte_value & 63;
-                    *prot_seq = *translation.offset(codon as isize);
+                    *prot_seq = translation[(codon & 63) as usize];
                     prot_seq = prot_seq.add(1);
                     nt_seq = nt_seq.add(1);
                     byte_value = *nt_seq as i32;
@@ -659,13 +660,13 @@ pub unsafe extern "C-unwind" fn blast_translate_compressed_sequence(
                 byte_value3 = *pre_inc!(nt_seq) as i32;
                 /* case 0: */
                 codon = byte_value >> 2;
-                *prot_seq = *translation.offset(codon as isize);
+                *prot_seq = translation[(codon & 63) as usize];
                 prot_seq = prot_seq.add(1);
 
                 /* case 3: */
                 codon = (byte_value & 3) << 4;
                 codon += byte_value1 >> 4;
-                *prot_seq = *translation.offset(codon as isize);
+                *prot_seq = translation[(codon & 63) as usize];
                 prot_seq = prot_seq.add(1);
 
                 byte_value4 = *pre_inc!(nt_seq) as i32;
@@ -673,32 +674,32 @@ pub unsafe extern "C-unwind" fn blast_translate_compressed_sequence(
                 codon = (byte_value1 & 15) << 2;
 
                 codon += byte_value2 >> 6;
-                *prot_seq = *translation.offset(codon as isize);
+                *prot_seq = translation[(codon & 63) as usize];
                 prot_seq = prot_seq.add(1);
                 /* case 1: */
                 codon = byte_value2 & 63;
                 byte_value5 = *pre_inc!(nt_seq) as i32;
-                *prot_seq = *translation.offset(codon as isize);
+                *prot_seq = translation[(codon & 63) as usize];
                 prot_seq = prot_seq.add(1);
 
                 /* case 0: */
                 codon = byte_value3 >> 2;
-                *prot_seq = *translation.offset(codon as isize);
+                *prot_seq = translation[(codon & 63) as usize];
                 prot_seq = prot_seq.add(1);
                 /* case 3: */
                 byte_value = *pre_inc!(nt_seq) as i32;
                 codon = (byte_value3 & 3) << 4;
                 codon += byte_value4 >> 4;
-                *prot_seq = *translation.offset(codon as isize);
+                *prot_seq = translation[(codon & 63) as usize];
                 prot_seq = prot_seq.add(1);
                 /* case 2: */
                 codon = (byte_value4 & 15) << 2;
                 codon += byte_value5 >> 6;
-                *prot_seq = *translation.offset(codon as isize);
+                *prot_seq = translation[(codon & 63) as usize];
                 prot_seq = prot_seq.add(1);
                 /* case 1: */
                 codon = byte_value5 & 63;
-                *prot_seq = *translation.offset(codon as isize);
+                *prot_seq = translation[(codon & 63) as usize];
                 prot_seq = prot_seq.add(1);
                 state = 0;
             } /* end optimized while */
@@ -711,14 +712,14 @@ pub unsafe extern "C-unwind" fn blast_translate_compressed_sequence(
             byte_value = *nt_seq as i32;
             codon = byte_value & 63;
             state = 0;
-            *prot_seq = *translation.offset(codon as isize);
+            *prot_seq = translation[(codon & 63) as usize];
             prot_seq = prot_seq.add(1);
         } else if state == 0 {
             /* This one doesn't get done above. */
             byte_value = *nt_seq as i32;
             codon = byte_value >> 2;
             state = 3;
-            *prot_seq = *translation.offset(codon as isize);
+            *prot_seq = translation[(codon & 63) as usize];
             prot_seq = prot_seq.add(1);
         }
 
@@ -734,7 +735,7 @@ pub unsafe extern "C-unwind" fn blast_translate_compressed_sequence(
                 codon = (byte_value & 3) << 4;
                 codon += last_byte as i32 >> 4;
             }
-            *prot_seq = *translation.offset(codon as isize);
+            *prot_seq = translation[(codon & 63) as usize];
             prot_seq = prot_seq.add(1);
         }
     } else {
@@ -760,7 +761,7 @@ pub unsafe extern "C-unwind" fn blast_translate_compressed_sequence(
                 codon = last_byte as i32 >> 2;
                 state = 3;
             }
-            *prot_seq = *translation.offset(codon as isize);
+            *prot_seq = translation[(codon & 63) as usize];
             prot_seq = prot_seq.add(1);
         } else {
             state = 3 + (remainder as i32 + frame as i32 + 1);
@@ -782,7 +783,7 @@ pub unsafe extern "C-unwind" fn blast_translate_compressed_sequence(
                 };
                 if case <= 0 {
                     codon = byte_value & 63;
-                    *prot_seq = *translation.offset(codon as isize);
+                    *prot_seq = translation[(codon & 63) as usize];
                     prot_seq = prot_seq.add(1);
                 }
                 if case <= 1 {
@@ -791,7 +792,7 @@ pub unsafe extern "C-unwind" fn blast_translate_compressed_sequence(
                     nt_seq = nt_seq.sub(1);
                     byte_value = *nt_seq as i32;
                     codon += (byte_value & 15) << 2;
-                    *prot_seq = *translation.offset(codon as isize);
+                    *prot_seq = translation[(codon & 63) as usize];
                     prot_seq = prot_seq.add(1);
                     if nt_seq <= nt_seq_start.cast_const() {
                         state = 1;
@@ -804,7 +805,7 @@ pub unsafe extern "C-unwind" fn blast_translate_compressed_sequence(
                     nt_seq = nt_seq.sub(1);
                     byte_value = *nt_seq as i32;
                     codon += (byte_value & 3) << 4;
-                    *prot_seq = *translation.offset(codon as isize);
+                    *prot_seq = translation[(codon & 63) as usize];
                     prot_seq = prot_seq.add(1);
                     if nt_seq <= nt_seq_start.cast_const() {
                         state = 2;
@@ -814,7 +815,7 @@ pub unsafe extern "C-unwind" fn blast_translate_compressed_sequence(
                 if case <= 3 {
                     /* Go on to state = 2 if not at end. */
                     codon = byte_value >> 2;
-                    *prot_seq = *translation.offset(codon as isize);
+                    *prot_seq = translation[(codon & 63) as usize];
                     prot_seq = prot_seq.add(1);
                     nt_seq = nt_seq.sub(1);
                     byte_value = *nt_seq as i32;
@@ -830,36 +831,36 @@ pub unsafe extern "C-unwind" fn blast_translate_compressed_sequence(
                 byte_value3 = *pre_dec!(nt_seq) as i32;
 
                 codon = byte_value & 63;
-                *prot_seq = *translation.offset(codon as isize);
+                *prot_seq = translation[(codon & 63) as usize];
                 prot_seq = prot_seq.add(1);
                 codon = byte_value >> 6;
                 codon += (byte_value1 & 15) << 2;
-                *prot_seq = *translation.offset(codon as isize);
+                *prot_seq = translation[(codon & 63) as usize];
                 prot_seq = prot_seq.add(1);
                 byte_value4 = *pre_dec!(nt_seq) as i32;
                 codon = byte_value1 >> 4;
                 codon += (byte_value2 & 3) << 4;
-                *prot_seq = *translation.offset(codon as isize);
+                *prot_seq = translation[(codon & 63) as usize];
                 prot_seq = prot_seq.add(1);
                 codon = byte_value2 >> 2;
-                *prot_seq = *translation.offset(codon as isize);
+                *prot_seq = translation[(codon & 63) as usize];
                 prot_seq = prot_seq.add(1);
                 byte_value5 = *pre_dec!(nt_seq) as i32;
 
                 codon = byte_value3 & 63;
-                *prot_seq = *translation.offset(codon as isize);
+                *prot_seq = translation[(codon & 63) as usize];
                 prot_seq = prot_seq.add(1);
                 byte_value = *pre_dec!(nt_seq) as i32;
                 codon = byte_value3 >> 6;
                 codon += (byte_value4 & 15) << 2;
-                *prot_seq = *translation.offset(codon as isize);
+                *prot_seq = translation[(codon & 63) as usize];
                 prot_seq = prot_seq.add(1);
                 codon = byte_value4 >> 4;
                 codon += (byte_value5 & 3) << 4;
-                *prot_seq = *translation.offset(codon as isize);
+                *prot_seq = translation[(codon & 63) as usize];
                 prot_seq = prot_seq.add(1);
                 codon = byte_value5 >> 2;
-                *prot_seq = *translation.offset(codon as isize);
+                *prot_seq = translation[(codon & 63) as usize];
                 prot_seq = prot_seq.add(1);
             } /* end optimized while */
             /**/
@@ -868,11 +869,11 @@ pub unsafe extern "C-unwind" fn blast_translate_compressed_sequence(
         byte_value = *nt_seq as i32;
         if state == 3 {
             codon = byte_value & 63;
-            *prot_seq = *translation.offset(codon as isize);
+            *prot_seq = translation[(codon & 63) as usize];
             prot_seq = prot_seq.add(1);
         } else if state == 2 {
             codon = byte_value >> 2;
-            *prot_seq = *translation.offset(codon as isize);
+            *prot_seq = translation[(codon & 63) as usize];
             prot_seq = prot_seq.add(1);
         }
     }
@@ -883,39 +884,19 @@ pub unsafe extern "C-unwind" fn blast_translate_compressed_sequence(
 }
 
 /// Reverse a nucleotide sequence in the ncbi4na encoding
-pub unsafe extern "C-unwind" fn get_reverse_nucl_sequence(
-    sequence: *const u8,
-    length: i32,
-    rev_sequence_ptr: *mut *mut u8,
-) -> i16 {
-    let rev_sequence: *mut u8;
-    let mut index: i32;
+pub fn get_reverse_nucl_sequence(sequence: &[u8]) -> Vec<u8> {
     /* Conversion table from forward to reverse strand residue in the blastna
     encoding */
     let conversion_table: [u8; 16] = [0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15];
 
-    if rev_sequence_ptr.is_null() {
-        return -1;
+    let length = sequence.len();
+    let mut rev_sequence = vec![NULLB as u8; length + 2];
+
+    for (reverse, &residue) in rev_sequence[1..=length].iter_mut().rev().zip(sequence) {
+        *reverse = if residue as i32 == FENCE_SENTRY { FENCE_SENTRY as u8 } else { conversion_table[residue as usize] };
     }
 
-    rev_sequence = malloc((length + 2) as usize).cast();
-
-    *rev_sequence.offset((length + 1) as isize) = NULLB as u8;
-    *rev_sequence.add(0) = *rev_sequence.offset((length + 1) as isize);
-
-    index = 0;
-    while index < length {
-        if *sequence.offset(index as isize) as i32 == FENCE_SENTRY {
-            *rev_sequence.offset((length - index) as isize) = FENCE_SENTRY as u8;
-        } else {
-            *rev_sequence.offset((length - index) as isize) =
-                conversion_table[*sequence.offset(index as isize) as usize];
-        }
-        index += 1;
-    }
-
-    *rev_sequence_ptr = rev_sequence;
-    0
+    rev_sequence
 }
 
 /// This function translates the context number of a context into the frame of
@@ -1154,18 +1135,8 @@ pub unsafe extern "C-unwind" fn blast_create_mixed_frame_dna_translation(
 /// @param genetic_code Genetic code string in ncbistdaa encoding [in]
 /// @param reverse_complement Get translation table for the reverse strand? [in]
 /// @return The translation table.
-pub unsafe extern "C-unwind" fn s_blast_get_translation_table(
-    genetic_code: *const u8,
-    reverse_complement: Boolean,
-) -> *mut u8 {
-    let mut index1: i16;
-    let mut index2: i16;
-    let mut index3: i16;
-    let mut bp1: i16;
-    let mut bp2: i16;
-    let mut bp3: i16;
-    let mut codon: i16;
-    let translation: *mut u8;
+pub fn s_blast_get_translation_table(genetic_code: &[u8], reverse_complement: Boolean) -> [u8; 64] {
+    let mut translation = [0u8; 64];
     /* The next array translate between the ncbi2na rep's and
     the rep's used by the genetic_code tables.  The rep used by the
     genetic code arrays is in mapping: T=0, C=1, A=2, G=3 */
@@ -1173,51 +1144,26 @@ pub unsafe extern "C-unwind" fn s_blast_get_translation_table(
     /* C in ncbi2na. */
     /* G in ncbi2na. */
     /* T in ncbi2na. */
-    static mut mapping: [u8; 4] = [2, 1, 3, 0];
+    const mapping: [u8; 4] = [2, 1, 3, 0];
 
-    if genetic_code.is_null() {
-        return null_mut();
-    }
-
-    translation = calloc(64, size_of::<u8>()).cast();
-    if translation.is_null() {
-        return null_mut();
-    }
-
-    index1 = 0;
-    while index1 < 4 {
-        index2 = 0;
-        while index2 < 4 {
-            index3 = 0;
-            while index3 < 4 {
+    for index1 in 0..4 {
+        for index2 in 0..4 {
+            for index3 in 0..4 {
                 /* The reverse complement codon is saved in it's orginal
                 (non-complement) form AND with the high-order bits reversed
                 from the non-complement form, as this is how they appear in
                 the sequence.
                 */
                 if reverse_complement != 0 {
-                    bp1 = (3 - index1 as i32) as i16;
-                    bp2 = (3 - index2 as i32) as i16;
-                    bp3 = (3 - index3 as i32) as i16;
-                    codon = (((mapping[bp1 as usize] as i32) << 4)
-                        + ((mapping[bp2 as usize] as i32) << 2)
-                        + mapping[bp3 as usize] as i32) as i16;
-                    *translation
-                        .offset((((index3 as i32) << 4) + ((index2 as i32) << 2) + index1 as i32) as isize) =
-                        *genetic_code.offset(codon as isize);
+                    let (bp1, bp2, bp3) = (3 - index1, 3 - index2, 3 - index3);
+                    let codon = (mapping[bp1] << 4) + (mapping[bp2] << 2) + mapping[bp3];
+                    translation[(index3 << 4) + (index2 << 2) + index1] = genetic_code[codon as usize];
                 } else {
-                    codon = (((mapping[index1 as usize] as i32) << 4)
-                        + ((mapping[index2 as usize] as i32) << 2)
-                        + mapping[index3 as usize] as i32) as i16;
-                    *translation
-                        .offset((((index1 as i32) << 4) + ((index2 as i32) << 2) + index3 as i32) as isize) =
-                        *genetic_code.offset(codon as isize);
+                    let codon = (mapping[index1] << 4) + (mapping[index2] << 2) + mapping[index3];
+                    translation[(index1 << 4) + (index2 << 2) + index3] = genetic_code[codon as usize];
                 }
-                index3 += 1;
             }
-            index2 += 1;
         }
-        index1 += 1;
     }
     translation
 }
@@ -1246,9 +1192,9 @@ pub unsafe fn blast_get_all_translations(
     mixed_seq_ptr: *mut *mut u8,
 ) -> i16 {
     let mixed_seq: *mut u8;
-    let mut translation_table: *mut u8 = null_mut();
-    let mut translation_table_rc: *mut u8 = null_mut();
-    let mut nucl_seq_rev: *mut u8 = core::ptr::null_mut();
+    let mut translation_table = [0; 64];
+    let mut translation_table_rc = [0; 64];
+    let mut nucl_seq_rev: Option<Vec<u8>> = None;
     let mut offset: u32 = 0;
     let mut length: u32;
     let mut context: i32;
@@ -1264,8 +1210,9 @@ pub unsafe fn blast_get_all_translations(
 
     if encoding == eBlastEncodingNcbi4na {
         /* First produce the reverse strand of the nucleotide sequence */
-        get_reverse_nucl_sequence(nucl_seq, nucl_length, &raw mut nucl_seq_rev);
+        nucl_seq_rev = Some(get_reverse_nucl_sequence(core::slice::from_raw_parts(nucl_seq, nucl_length as usize)));
     } else {
+        let genetic_code = core::slice::from_raw_parts(genetic_code, GENCODE_STRLEN as usize);
         translation_table = s_blast_get_translation_table(genetic_code, FALSE);
         translation_table_rc = s_blast_get_translation_table(genetic_code, TRUE);
     }
@@ -1278,7 +1225,7 @@ pub unsafe fn blast_get_all_translations(
         if encoding == eBlastEncodingNcbi2na {
             if frame > 0 {
                 length = blast_translate_compressed_sequence(
-                    translation_table,
+                    &translation_table,
                     nucl_length,
                     nucl_seq,
                     frame,
@@ -1286,7 +1233,7 @@ pub unsafe fn blast_get_all_translations(
                 ) as u32;
             } else {
                 length = blast_translate_compressed_sequence(
-                    translation_table_rc,
+                    &translation_table_rc,
                     nucl_length,
                     nucl_seq,
                     frame,
@@ -1296,7 +1243,7 @@ pub unsafe fn blast_get_all_translations(
         } else {
             length = blast_get_translation(
                 nucl_seq,
-                nucl_seq_rev,
+                nucl_seq_rev.as_ref().map_or(null(), |s| s.as_ptr()),
                 nucl_length,
                 frame,
                 translation_buffer[offset as usize..].as_mut_ptr(),
@@ -1309,13 +1256,6 @@ pub unsafe fn blast_get_all_translations(
         offset += length + 1;
         frame_offsets[(context + 1) as usize] = offset;
         context += 1;
-    }
-
-    if encoding == eBlastEncodingNcbi4na {
-        sfree!(nucl_seq_rev);
-    } else {
-        free(translation_table.cast());
-        sfree!(translation_table_rc);
     }
 
     /* All frames are ready. For the out-of-frame gapping option, allocate
@@ -1364,63 +1304,40 @@ pub unsafe fn blast_get_all_translations(
 /// @param mixed_seq_ptr Pointer to buffer with mixed frame sequence, in case
 ///                      of out-of-frame gapping; buffer filled only if argument
 ///                      not NULL. [out]
-pub unsafe extern "C-unwind" fn blast_get_partial_translation(
+pub unsafe fn blast_get_partial_translation(
     nucl_seq: *const u8,
     nucl_length: i32,
     frame: i16,
     genetic_code: *const u8,
-    translation_buffer_ptr: *mut *mut u8,
+    translation_buffer_ptr: Option<&mut Option<CArray<u8>>>,
     protein_length: *mut i32,
-    mixed_seq_ptr: *mut *mut u8,
+    mixed_seq_ptr: Option<&mut Option<CArray<u8>>>,
 ) -> i32 {
-    let mut translation_buffer: *mut u8;
-    let mut nucl_seq_rev: *mut u8 = null_mut();
+    let mut translation_buffer: CArray<u8>;
+    let mut nucl_seq_rev: Option<Vec<u8>> = None;
     let mut length: i32;
 
     if frame < 0 {
         /* First produce the reverse strand of the nucleotide sequence */
-        get_reverse_nucl_sequence(nucl_seq, nucl_length, &raw mut nucl_seq_rev);
+        nucl_seq_rev = Some(get_reverse_nucl_sequence(core::slice::from_raw_parts(nucl_seq, nucl_length as usize)));
     }
 
-    if mixed_seq_ptr.is_null() {
-        translation_buffer = malloc((nucl_length / CODON_LENGTH + 2) as usize).cast();
-        if translation_buffer.is_null() {
-            sfree!(nucl_seq_rev);
-            return -1;
-        }
-
-        length = blast_get_translation(
-            nucl_seq,
-            nucl_seq_rev,
-            nucl_length,
-            frame,
-            translation_buffer,
-            genetic_code,
-        );
-        if !protein_length.is_null() {
-            *protein_length = length;
-        }
-    } else {
+    if let Some(mixed_seq_ptr) = mixed_seq_ptr {
         let mut index: i16;
         let frame_sign: i16 = (if frame < 0 { -1 } else { 1 }) as i16;
         let mut offset: u32 = 0;
         let mut frame_offsets: [u32; CODON_LENGTH as usize] = [0; CODON_LENGTH as usize];
-        let mut seq: *mut u8;
 
-        translation_buffer = malloc((nucl_length + 2) as usize).cast();
-        if translation_buffer.is_null() {
-            sfree!(nucl_seq_rev);
-            return -1;
-        }
+        translation_buffer = CArray::with_defaults((nucl_length + 2) as usize);
 
         index = 1;
         while (index as i32) <= CODON_LENGTH {
             length = blast_get_translation(
                 nucl_seq,
-                nucl_seq_rev,
+                nucl_seq_rev.as_ref().map_or(null(), |s| s.as_ptr()),
                 nucl_length,
                 (frame_sign as i32 * index as i32) as i16,
-                translation_buffer.add(offset as usize),
+                translation_buffer[offset as usize..].as_mut_ptr(),
                 genetic_code,
             );
             frame_offsets[(index as i32 - 1) as usize] = offset;
@@ -1428,27 +1345,31 @@ pub unsafe extern "C-unwind" fn blast_get_partial_translation(
             index += 1;
         }
 
-        *mixed_seq_ptr = malloc((nucl_length + 2) as usize).cast();
+        let mixed_seq = mixed_seq_ptr.insert(CArray::with_defaults((nucl_length + 2) as usize));
         if !protein_length.is_null() {
             *protein_length = nucl_length;
         }
-        index = 0;
-        seq = *mixed_seq_ptr;
-        while (index as i32) <= nucl_length {
-            *seq = *translation_buffer.add(
-                (frame_offsets[(index as i32 % CODON_LENGTH) as usize] + (index as i32 / CODON_LENGTH) as u32)
-                    as usize,
-            );
-            index += 1;
-            seq = seq.add(1);
+        for (index, residue) in mixed_seq[..=nucl_length as usize].iter_mut().enumerate() {
+            *residue = translation_buffer[frame_offsets[index % CODON_LENGTH as usize] as usize + index / CODON_LENGTH as usize];
+        }
+    } else {
+        translation_buffer = CArray::with_defaults((nucl_length / CODON_LENGTH + 2) as usize);
+
+        length = blast_get_translation(
+            nucl_seq,
+            nucl_seq_rev.as_ref().map_or(null(), |s| s.as_ptr()),
+            nucl_length,
+            frame,
+            translation_buffer.as_mut_ptr(),
+            genetic_code,
+        );
+        if !protein_length.is_null() {
+            *protein_length = length;
         }
     }
 
-    sfree!(nucl_seq_rev);
-    if !translation_buffer_ptr.is_null() {
-        *translation_buffer_ptr = translation_buffer;
-    } else {
-        sfree!(translation_buffer);
+    if let Some(out) = translation_buffer_ptr {
+        *out = Some(translation_buffer);
     }
 
     0
@@ -1497,29 +1418,6 @@ pub unsafe extern "C-unwind" fn b_search_int4(n: i32, a: *mut i32, size: i32) ->
     b
 }
 
-/// Free SBlastTargetTranslation
-/// @param target_t object to be freed [in]
-pub unsafe extern "C-unwind" fn blast_target_translation_free(
-    mut target_t: *mut SBlastTargetTranslation,
-) -> *mut SBlastTargetTranslation {
-    if !target_t.is_null() {
-        if !(*target_t).translations.is_null() {
-            let mut index: i32;
-            index = 0;
-            while index < (*target_t).num_frames {
-                sfree!(*(*target_t).translations.offset(index as isize));
-                index += 1;
-            }
-            sfree!((*target_t).translations);
-        }
-        if !(*target_t).range.is_null() {
-            sfree!((*target_t).range);
-        }
-        sfree!(target_t);
-    }
-    null_mut()
-}
-
 /// Sets up structure for target translation.
 /// @param subject_blk Target sequence information [in]
 /// @param gen_code_string Genetic code translation information [in]
@@ -1531,22 +1429,21 @@ pub unsafe extern "C-unwind" fn blast_target_translation_new(
     gen_code_string: *const u8,
     program_number: EBlastProgramType,
     is_ooframe: Boolean,
-    target: *mut *mut SBlastTargetTranslation,
+    target: &mut Option<Box<SBlastTargetTranslation>>,
 ) -> i16 {
-    let retval: *mut SBlastTargetTranslation = calloc(1, size_of::<SBlastTargetTranslation>()).cast();
-    (*retval).num_frames = NUM_FRAMES;
-    let num_frames: i32 = (*retval).num_frames;
-    *target = retval;
+    let num_frames: i32 = NUM_FRAMES;
+    let retval = target.insert(Box::new(SBlastTargetTranslation {
+        program_number,
+        gen_code_string,
+        translations: CArray::with_defaults(num_frames as usize),
+        /* If target is OOF do translation now, otherwise do it as needed. */
+        partial: (is_ooframe == 0) as Boolean,
+        num_frames,
+        range: None,
+        subject_blk: null_mut(),
+    }));
 
-    (*retval).gen_code_string = gen_code_string;
-    (*retval).program_number = program_number;
-
-    /* If target is OOF do translation now, otherwise do it as needed. */
-    (*retval).partial = (is_ooframe == 0) as Boolean;
-
-    (*retval).translations = calloc(num_frames as usize, size_of::<*mut u8>()).cast();
-
-    if (*retval).partial == 0 {
+    if retval.partial == 0 {
         if is_ooframe != 0 {
             blast_get_all_translations(
                 (*subject_blk).sequence_start,
@@ -1559,36 +1456,29 @@ pub unsafe extern "C-unwind" fn blast_target_translation_new(
             );
             (*subject_blk).oof_sequence_allocated = TRUE;
         } else {
-            let mut context: i32 = 0;
-            let mut nucl_seq_rev: *mut u8 = null_mut();
-
             /* First produce the reverse strand of the nucleotide sequence */
-            get_reverse_nucl_sequence(
+            let nucl_seq_rev = get_reverse_nucl_sequence(core::slice::from_raw_parts(
                 (*subject_blk).sequence_start,
-                (*subject_blk).length,
-                &raw mut nucl_seq_rev,
-            );
+                (*subject_blk).length as usize,
+            ));
 
-            context = 0;
-            while context < num_frames {
+            for context in 0..num_frames {
                 let frame: i32 = blast_context_to_frame(eBlastTypeBlastx, context as u32) as i32;
-                *(*retval).translations.offset(context as isize) =
-                    malloc((2 + (*subject_blk).length / 3) as usize * size_of::<u8>()).cast();
+                let translation = retval.translations[context as usize]
+                    .insert(CArray::with_defaults((2 + (*subject_blk).length / 3) as usize));
                 blast_get_translation(
                     (*subject_blk).sequence_start,
-                    nucl_seq_rev,
+                    nucl_seq_rev.as_ptr(),
                     (*subject_blk).length,
                     frame as i16,
-                    *(*retval).translations.offset(context as isize),
+                    translation.as_mut_ptr(),
                     gen_code_string,
                 );
-                context += 1;
             }
-            sfree!(nucl_seq_rev);
         }
     } else {
-        (*retval).range = calloc((2 * num_frames) as usize, size_of::<i32>()).cast();
-        (*retval).subject_blk = subject_blk; /* Get pointer for later translations. */
+        retval.range = Some(CArray::with_defaults((2 * num_frames) as usize));
+        retval.subject_blk = subject_blk; /* Get pointer for later translations. */
     }
 
     0
@@ -1641,28 +1531,12 @@ pub extern "C-unwind" fn blast_get_number_of_contexts(p: EBlastProgramType) -> u
     }
 }
 
-pub unsafe extern "C-unwind" fn s_blast_progress_new(user_data: *mut c_void) -> *mut SBlastProgress {
-    let retval: *mut SBlastProgress = calloc(1, size_of::<SBlastProgress>()).cast();
-    if retval.is_null() {
-        return null_mut();
-    }
-    (*retval).user_data = user_data;
-    retval
+pub extern "C-unwind" fn s_blast_progress_new(user_data: *mut c_void) -> Box<SBlastProgress> {
+    Box::new(SBlastProgress { stage: eNone, user_data })
 }
 
-pub unsafe extern "C-unwind" fn s_blast_progress_free(
-    mut progress_info: *mut SBlastProgress,
-) -> *mut SBlastProgress {
-    if progress_info.is_null() {
-        return null_mut();
+pub extern "C-unwind" fn s_blast_progress_reset(progress_info: Option<&mut SBlastProgress>) {
+    if let Some(progress_info) = progress_info {
+        progress_info.stage = ePrelimSearch;
     }
-    sfree!(progress_info);
-    null_mut()
-}
-
-pub unsafe extern "C-unwind" fn s_blast_progress_reset(progress_info: *mut SBlastProgress) {
-    if progress_info.is_null() {
-        return;
-    }
-    (*progress_info).stage = ePrelimSearch;
 }
