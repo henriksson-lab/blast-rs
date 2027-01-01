@@ -2,7 +2,7 @@
 
 use core::ptr::null_mut;
 use libc::{calloc, free, malloc, memset};
-use crate::algo::blast::core::blast_stat::score_matrix;
+use crate::algo::blast::core::blast_stat::{lend_pssm_data, pssm_data, score_matrix};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, NUM_FRAMES};
 use crate::algo::blast::core::blast_diagnostics::BlastGappedStats;
 use crate::algo::blast::core::blast_extend::BlastInitHitList;
@@ -55,7 +55,7 @@ pub unsafe extern "C-unwind" fn s_smith_waterman_score_only(
 
     /* choose the score matrix */
     if is_pssm != 0 {
-        matrix = (*(*(*(*gap_align).sbp).psi_matrix).pssm).data;
+        matrix = pssm_data((*gap_align).sbp);
     } else {
         /* for square score matrices, assume the matrix
         is symmetric. This means that A and B can be
@@ -319,7 +319,7 @@ pub unsafe extern "C-unwind" fn s_get_traceback(
     gap_prelim_edit_block_reset(prelim_tback);
 
     if is_pssm != 0 {
-        matrix = (*(*(*(*gap_align).sbp).psi_matrix).pssm).data;
+        matrix = pssm_data((*gap_align).sbp);
     } else {
         matrix = score_matrix((*gap_align).sbp).rows_ptr();
     }
@@ -498,7 +498,7 @@ pub unsafe extern "C-unwind" fn smith_waterman_score_with_traceback(
 
     /* choose the score matrix */
     if is_pssm != 0 {
-        matrix = (*(*(*(*gap_align).sbp).psi_matrix).pssm).data;
+        matrix = pssm_data((*gap_align).sbp);
     } else {
         /* for square score matrices, assume the matrix
         is symmetric. This means that A and B can be
@@ -767,7 +767,7 @@ pub unsafe extern "C-unwind" fn blast_smith_waterman_get_gapped_score(
 
     if blast_program_is_rps_blast(program_number) != 0 {
         let mut rps_context: i32 = (*subject).oid;
-        rpsblast_pssms = (*(*(*(*gap_align).sbp).psi_matrix).pssm).data;
+        rpsblast_pssms = pssm_data((*gap_align).sbp);
         if program_number == eBlastTypeRpsTblastn {
             rps_context = rps_context * NUM_FRAMES + blast_frame_to_context((*subject).frame, program_number);
         }
@@ -797,8 +797,7 @@ pub unsafe extern "C-unwind" fn blast_smith_waterman_get_gapped_score(
         }
 
         if !rpsblast_pssms.is_null() {
-            (*(*(*(*gap_align).sbp).psi_matrix).pssm).data =
-                rpsblast_pssms.offset(curr_ctx.query_offset as isize);
+            lend_pssm_data((*gap_align).sbp, rpsblast_pssms.offset(curr_ctx.query_offset as isize));
         } else {
             cutoff_score = (&(*hit_params).cutoffs)[context as usize].cutoff_score;
         }
@@ -849,7 +848,7 @@ pub unsafe extern "C-unwind" fn blast_smith_waterman_get_gapped_score(
     }
 
     if !rpsblast_pssms.is_null() {
-        (*(*(*(*gap_align).sbp).psi_matrix).pssm).data = rpsblast_pssms;
+        lend_pssm_data((*gap_align).sbp, rpsblast_pssms);
     }
 
     *hsp_list_ptr = hsp_list;

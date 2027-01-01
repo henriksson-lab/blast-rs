@@ -2,7 +2,7 @@
 
 use core::ffi::{CStr, c_char, c_void};
 use core::ptr::null_mut;
-use libc::{calloc, free, memcpy, memset};
+use libc::{calloc, free, memset};
 use crate::algo::blast::composition_adjustment::compo_heap::{BlastCompo_Heap, blast_compo_heap_initialize, blast_compo_heap_insert, blast_compo_heap_pop, blast_compo_heap_would_insert};
 use crate::algo::blast::composition_adjustment::composition_adjustment::{Blast_CompositionWorkspace, Blast_MatrixInfo, blast_composition_workspace_init, blast_composition_workspace_new, blast_int4_matrix_from_freq, blast_matrix_info_new, blast_read_aa_composition, eStopChar, eXchar};
 use crate::algo::blast::composition_adjustment::composition_constants::{ECompoAdjustModes, EMatrixAdjustRule, eCompoScaleOldMatrix, eCompositionBasedStats, eCompositionMatrixAdjust, eDontAdjustMatrix, eNoCompositionBasedStats};
@@ -26,7 +26,7 @@ use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_query_is_
 use crate::algo::blast::core::blast_psi_priv::{_psi_convert_freq_ratios_to_pssm, _psi_copy_matrix_int, _psi_internal_pssm_data_new};
 use crate::algo::blast::core::blast_query_info::{BlastContextInfo, BlastQueryInfo};
 use crate::algo::blast::core::blast_seqsrc::{BlastSeqSrc, BlastSeqSrcGetSeqArg, BlastSeqSrcSetRangesArg, blast_seq_src_copy, blast_seq_src_free, blast_seq_src_get_max_seq_len, blast_seq_src_get_seq_len, blast_seq_src_get_sequence, blast_seq_src_get_supports_partial_fetching, blast_seq_src_release_sequence};
-use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_KarlinBlk, Blast_ScoreFreq, SPositionMatrix, SPsiBlastScoreMatrix, blast_karlin_blk_copy, blast_karlin_eto_p, blast_karlin_lambda_nr, blast_karlin_pto_e, blast_score_blk_free, blast_score_blk_new, blast_score_freq_new, karlin_blk, karlin_blks_alias, s_psi_blast_score_matrix_new, score_matrix};
+use crate::algo::blast::core::blast_stat::{pssm_data, BlastScoreBlk, Blast_KarlinBlk, Blast_ScoreFreq, blast_karlin_blk_copy, blast_karlin_eto_p, blast_karlin_lambda_nr, blast_karlin_pto_e, blast_score_blk_free, blast_score_blk_new, blast_score_freq_new, karlin_blk, karlin_blks_alias, s_psi_blast_score_matrix_new, score_matrix};
 use crate::algo::blast::core::blast_traceback::{blast_setup_partial_fetching, blast_traceback_get_encoding};
 use crate::algo::blast::core::blast_traceback_mt_priv::{SThreadLocalData, SThreadLocalDataArray, s_thread_local_data_array_consolidate_results, s_thread_local_data_array_new, s_thread_local_data_free};
 use crate::algo::blast::core::blast_util::{blast_get_partial_translation, blast_get_standard_aa_probabilities, blast_sequence_blk_free, blast_target_translation_free, blast_target_translation_new};
@@ -1927,7 +1927,7 @@ pub unsafe fn s_record_initial_search(
         let matrix: *mut *mut i32; /* scoring matrix */
         let rows: i32; /* number of rows in matrix */
         if position_based != 0 {
-            matrix = (*(*(*sbp).psi_matrix).pssm).data;
+            matrix = pssm_data(sbp);
             rows = query_length;
         } else {
             matrix = score_matrix(sbp).rows_ptr();
@@ -2000,7 +2000,7 @@ pub unsafe fn s_restore_search(
         let rows: i32; /* number of rows in the matrix */
 
         if position_based != 0 {
-            matrix = (*(*(*sbp).psi_matrix).pssm).data;
+            matrix = pssm_data(sbp);
             rows = query_length;
         } else {
             matrix = score_matrix(sbp).rows_ptr();
@@ -2034,7 +2034,7 @@ pub unsafe fn s_matrix_info_init(
 
     if self_.position_based {
         let query = core::slice::from_raw_parts((*query_blk).sequence, (*query_blk).length as usize);
-        let freq_ratios: Vec<&[f64]> = nlm_rows((*(*sbp).psi_matrix).freq_ratios, (*query_blk).length, BLASTAA_SIZE);
+        let freq_ratios: Vec<&[f64]> = (&(*sbp).psi_matrix).as_ref().unwrap().freq_ratios.as_ref().unwrap().iter().map(|ratios| &ratios[..]).collect();
         status = s_get_pos_based_start_freq_ratios(&mut self_.start_freq_ratios, query, matrix_name, &freq_ratios);
         if status == 0 {
             status = s_scale_pos_matrix(&mut self_.start_matrix, matrix_name, &freq_ratios, query, &mut *sbp, scale_factor);
@@ -2312,7 +2312,7 @@ pub unsafe fn s_get_align_params(
         || context.prog_number == eBlastTypeRpsTblastn;
     let query_is_translated = context.prog_number == eBlastTypeBlastx;
     /* is this a positiion-based search */
-    let position_based = !(*context.sbp).psi_matrix.is_null();
+    let position_based = (*context.sbp).psi_matrix.is_some();
     /* will BLAST_LinkHsps be called to assign e-values */
     let do_link_hsps: Boolean = (*hit_params).do_sum_stats;
     let compo_adjust_mode: ECompoAdjustModes =
@@ -2477,48 +2477,27 @@ pub unsafe extern "C-unwind" fn s_blast_score_blk_copy(
     (*copy).comments = (&(*orig).comments).clone();
     (*copy).matrix = (&(*orig).matrix).clone();
     /* Deep-copy orig->psi_matrix */
-    if !(*orig).psi_matrix.is_null() && !(*(*orig).psi_matrix).pssm.is_null() {
-        (*copy).psi_matrix = s_psi_blast_score_matrix_new((*(*(*orig).psi_matrix).pssm).ncols);
-        if (*copy).psi_matrix.is_null() {
-            return blast_score_blk_free(copy);
-        }
-        let pm: *mut SPsiBlastScoreMatrix = (*copy).psi_matrix;
-        let m: *mut SPositionMatrix = (*pm).pssm;
-        if !(*m).data.is_null() && !(*(*(*orig).psi_matrix).pssm).data.is_null() {
-            let mut i: i32;
-            i = 0;
-            while (i as usize) < (*(*(*orig).psi_matrix).pssm).ncols {
-                memcpy(
-                    (*(*m).data.offset(i as isize)).cast(),
-                    (*(*(*(*orig).psi_matrix).pssm).data.offset(i as isize)).cast(),
-                    (*m).nrows * size_of::<i32>(),
-                );
-                i += 1;
+    if let Some(psi_matrix) = &(*orig).psi_matrix
+        && let Some(pssm) = &psi_matrix.pssm
+    {
+        let mut pm = s_psi_blast_score_matrix_new(pssm.ncols);
+        let m = pm.pssm.as_mut().unwrap();
+        if !pssm.data.is_null() {
+            for (to, from) in nlm_rows_mut(m.data, m.ncols as i32, m.nrows as i32).into_iter().zip(nlm_rows(pssm.data, m.ncols as i32, m.nrows as i32)) {
+                to.copy_from_slice(from);
             }
         }
-        if !(*m).freqs.is_null() && !(*(*(*orig).psi_matrix).pssm).freqs.is_null() {
-            memcpy(
-                (*m).freqs.cast(),
-                (*(*(*orig).psi_matrix).pssm).freqs.cast(),
-                (*m).ncols * size_of::<f64>(),
-            );
+        if pssm.freqs.is_some() {
+            m.freqs = pssm.freqs.clone();
         }
-        (*m).lambda = (*(*(*orig).psi_matrix).pssm).lambda;
-        if !(*pm).freq_ratios.is_null() && !(*(*orig).psi_matrix).freq_ratios.is_null() {
-            let mut i: i32;
-            i = 0;
-            while (i as usize) < (*(*(*orig).psi_matrix).pssm).ncols {
-                memcpy(
-                    (*(*pm).freq_ratios.offset(i as isize)).cast(),
-                    (*(*(*orig).psi_matrix).freq_ratios.offset(i as isize)).cast(),
-                    (*(*(*orig).psi_matrix).pssm).nrows * size_of::<f64>(),
-                );
-                i += 1;
-            }
+        m.lambda = pssm.lambda;
+        if psi_matrix.freq_ratios.is_some() {
+            pm.freq_ratios = psi_matrix.freq_ratios.clone();
         }
-        if let Some(kbp) = &(*(*orig).psi_matrix).kbp {
-            (*pm).kbp = Some(kbp.clone());
+        if let Some(kbp) = &psi_matrix.kbp {
+            pm.kbp = Some(kbp.clone());
         }
+        (*copy).psi_matrix = Some(pm);
     }
     (*copy).matrix_only_scoring = (*orig).matrix_only_scoring;
     (*copy).complexity_adjusted_scoring = (*orig).complexity_adjusted_scoring;
@@ -2654,7 +2633,7 @@ pub unsafe extern "C-unwind" fn blast_redo_alignment_core_mt(
     let mut composition_test_index_tld: *mut i32 = null_mut();
     let mut redo_align_params_tld: Vec<Blast_RedoAlignParams> = vec![];
     let mut subject_blk_tld: *mut *mut BLAST_SequenceBlk = null_mut();
-    let position_based: Boolean = (!(*sbp).psi_matrix.is_null()) as Boolean;
+    let position_based: Boolean = (*sbp).psi_matrix.is_some() as Boolean;
     let mut compo_adjust_mode: ECompoAdjustModes =
         (*(*extend_params).options).composition_based_stats as ECompoAdjustModes;
     let smith_waterman: Boolean = ((*(*extend_params).options).e_tback_ext == eSmithWatermanTbck) as Boolean;
@@ -2710,7 +2689,7 @@ pub unsafe extern "C-unwind" fn blast_redo_alignment_core_mt(
             }
             /* A position-based search can only have one query */
             debug_assert!((*query_info).num_queries == 1);
-            debug_assert!((*query_blk).length == (*(*(*sbp).psi_matrix).pssm).ncols as i32);
+            debug_assert!((*query_blk).length == (&(*sbp).psi_matrix).as_ref().unwrap().pssm.as_ref().unwrap().ncols as i32);
         }
 
         if compo_adjust_mode as i32 > 1
@@ -2885,7 +2864,7 @@ pub unsafe extern "C-unwind" fn blast_redo_alignment_core_mt(
             redo_align_params_tld.push(redo_align_params);
 
             if position_based != 0 {
-                *matrix_tld.offset(i as isize) = (*(*(**sbp_tld.offset(i as isize)).psi_matrix).pssm).data;
+                *matrix_tld.offset(i as isize) = pssm_data(*sbp_tld.offset(i as isize));
             } else {
                 *matrix_tld.offset(i as isize) = score_matrix(*sbp_tld.offset(i as isize)).rows_ptr();
             }

@@ -3,14 +3,13 @@
 use core::ffi::{CStr, c_char, c_long};
 use std::io::BufRead;
 use core::ptr::{null, null_mut};
-use libc::{calloc, memset};
+use libc::memset;
 use crate::algo::blast::core::blast_def::sfree;
 use crate::algo::blast::core::c_array::{CArray, CText, TextRef, free_box, ptr_mut, text_ptr};
 use crate::algo::blast::core::blast_encoding::{AMINOACID_TO_NCBISTDAA, BLASTAA_SEQ_CODE, BLASTAA_SIZE, BLASTNA_SEQ_CODE, BLASTNA_SIZE, BLASTNA_TO_NCBI4NA, IUPACNA_TO_BLASTNA, IUPACNA_TO_NCBI4NA, NCBI4NA_SEQ_CODE};
 use crate::algo::blast::core::blast_message::{Blast_Message, blast_message_write, eBlastSevError, eBlastSevWarning, kBlastErrMsg_CantCalculateUngappedKAParams, kBlastMessageNoContext};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_query_is_pssm, blast_query_is_translated, eBlastTypeBlastx, eBlastTypeRpsTblastn, eBlastTypeTblastx};
 use crate::algo::blast::composition_adjustment::nlm_linear_algebra::nlm_rows;
-use crate::algo::blast::core::blast_psi_priv::{_psi_allocate_matrix, _psi_deallocate_matrix};
 use crate::algo::blast::core::blast_query_info::{BlastContextInfo, BlastQueryInfo};
 use crate::algo::blast::core::boost_erf::erf_c;
 use crate::algo::blast::core::matrix_freq_ratios::_psi_matrix_frequency_ratios_new;
@@ -165,9 +164,22 @@ pub unsafe fn score_matrix<'a>(sbp: *const BlastScoreBlk) -> &'a SBlastScoreMatr
     (&(*sbp).matrix).as_deref().expect("a score block has a matrix")
 }
 
-/// `SBlastScoreMatrix` with scores for each position. It doesn't own them: in RPS searches `data` points to a part of the database
+/// Scores of each position of a query or profile, the row of each position after the other
+pub type PssmRows<T> = CArray<CArray<T>>;
+
+/// For `ncols` positions, all 0
+pub fn pssm_rows_new<T: Clone + Default>(ncols: usize) -> PssmRows<T> {
+    CArray::new(CArray::with_defaults(BLASTAA_SIZE as usize), ncols)
+}
+
+/// For functions that take pointers
+pub fn pssm_rows_ptr<T>(rows: &mut PssmRows<T>) -> *mut *mut T {
+    // That is what they are in memory
+    rows.as_mut_ptr().cast()
+}
+
+/// `SBlastScoreMatrix` with scores for each position. In RPS searches `data` are those of somebody else, such as a part of the database.
 #[repr(C)]
-#[derive(Clone, Copy)]
 pub struct SPositionMatrix {
     /// actual scoring matrix data, stored in row-major
     /// form
@@ -176,20 +188,46 @@ pub struct SPositionMatrix {
     pub ncols: usize,
     /// number of rows
     pub nrows: usize,
-    /// array of assumed matrix background frequencies -RMH-
-    pub freqs: *mut f64,
+    /// array of assumed matrix background frequencies -RMH-: only there if `data` is its own
+    pub freqs: Option<CArray<f64>>,
     /// derived value of the matrix lambda -RMH-
     pub lambda: f64,
+}
+
+impl Drop for SPositionMatrix {
+    fn drop(&mut self) {
+        if self.freqs.is_some() && !self.data.is_null() {
+            // SAFETY: with `freqs` it is from s_psi_blast_score_matrix_new(), which forgot the PssmRows
+            drop(unsafe { core::mem::transmute::<*mut *mut i32, PssmRows<i32>>(self.data) });
+        }
+    }
+}
+
+/// The scores of each position of the PSSM, which there has to be
+///
+/// # Safety
+/// `sbp` has to be valid.
+#[inline]
+pub unsafe fn pssm_data(sbp: *const BlastScoreBlk) -> *mut *mut i32 {
+    (&(*sbp).psi_matrix).as_ref().unwrap().pssm.as_ref().unwrap().data
+}
+
+/// Lets the PSSM have the scores of somebody else, for RPS searches
+///
+/// # Safety
+/// As for `pssm_data()`, the PSSM has to be from `rps_psi_matrix_attach()`, and `data` is valid until the next call.
+pub unsafe fn lend_pssm_data(sbp: *mut BlastScoreBlk, data: *mut *mut i32) {
+    (&mut (*sbp).psi_matrix).as_mut().unwrap().pssm.as_mut().unwrap().data = data;
 }
 
 /// Scoring matrix data used in PSI-BLAST
 #[repr(C)]
 pub struct SPsiBlastScoreMatrix {
     /// position-specific score matrix
-    pub pssm: *mut SPositionMatrix,
+    pub pssm: Option<Box<SPositionMatrix>>,
     /// PSSM's frequency ratios, dimensions are
     /// specified in pssm data above
-    pub freq_ratios: *mut *mut f64,
+    pub freq_ratios: Option<PssmRows<f64>>,
     /// Karlin-Altschul block associated with this
     /// PSSM
     pub kbp: Option<Box<Blast_KarlinBlk>>,
@@ -234,7 +272,7 @@ pub struct BlastScoreBlk {
     /// PSSM and associated data. If this
     /// is not NULL, then the BLAST search is
     /// position specific (i.e.: PSI-BLAST)
-    pub psi_matrix: *mut SPsiBlastScoreMatrix,
+    pub psi_matrix: Option<Box<SPsiBlastScoreMatrix>>,
     /// Score ungapped/gapped alignment only
     /// using the matrix parameters and
     /// with raw scores. Ignore
@@ -981,61 +1019,26 @@ pub fn s_blast_score_matrix_new(ncols: usize, nrows: usize) -> Box<SBlastScoreMa
     })
 }
 
-/// Deallocates a SPsiBlastScoreMatrix structure.
-/// @param matrix structure to deallocate [in]
-/// @return NULL
-pub unsafe extern "C-unwind" fn s_psi_blast_score_matrix_free(
-    mut matrix: *mut SPsiBlastScoreMatrix,
-) -> *mut SPsiBlastScoreMatrix {
-    if matrix.is_null() {
-        return null_mut();
-    }
-
-    if !(*matrix).freq_ratios.is_null() {
-        (*matrix).freq_ratios =
-            _psi_deallocate_matrix((*matrix).freq_ratios.cast(), (*(*matrix).pssm).ncols as u32).cast();
-    }
-
-    let pssm = (*matrix).pssm;
-    if !pssm.is_null() {
-        _psi_deallocate_matrix((*pssm).data.cast(), (*pssm).ncols as u32);
-        sfree!((*pssm).freqs);
-        sfree!((*matrix).pssm);
-    }
-    (*matrix).kbp = None;
-    sfree!(matrix);
-    null_mut()
-}
-
 /// Allocates a new SPsiBlastScoreMatrix structure of dimensions ncols by
 /// BLASTAA_SIZE.
 /// @param ncols number of columns (i.e.: query length) [in]
 /// @return NULL in case of memory allocation failure, else new
 /// SPsiBlastScoreMatrix structure
-pub unsafe extern "C-unwind" fn s_psi_blast_score_matrix_new(ncols: usize) -> *mut SPsiBlastScoreMatrix {
-    let mut retval: *mut SPsiBlastScoreMatrix = null_mut();
+pub extern "C-unwind" fn s_psi_blast_score_matrix_new(ncols: usize) -> Box<SPsiBlastScoreMatrix> {
+    let mut data = core::mem::ManuallyDrop::new(pssm_rows_new(ncols));
+    let pssm = SPositionMatrix {
+        data: pssm_rows_ptr(&mut data),
+        ncols,
+        nrows: BLASTAA_SIZE as usize,
+        freqs: Some(CArray::with_defaults(ncols)),
+        lambda: 0.0,
+    };
 
-    retval = calloc(1, size_of::<SPsiBlastScoreMatrix>()).cast();
-    if retval.is_null() {
-        return s_psi_blast_score_matrix_free(retval);
-    }
-
-    let pssm: *mut SPositionMatrix = calloc(1, size_of::<SPositionMatrix>()).cast();
-    (*pssm).data = _psi_allocate_matrix(ncols as u32, BLASTAA_SIZE as u32, size_of::<i32>() as u32).cast();
-    (*pssm).freqs = calloc(ncols, size_of::<f64>()).cast();
-    (*pssm).ncols = ncols;
-    (*pssm).nrows = BLASTAA_SIZE as usize;
-    (*retval).pssm = pssm;
-
-    (*retval).freq_ratios =
-        _psi_allocate_matrix(ncols as u32, BLASTAA_SIZE as u32, size_of::<f64>() as u32).cast();
-    if (*retval).freq_ratios.is_null() {
-        return s_psi_blast_score_matrix_free(retval);
-    }
-
-    (*retval).kbp = Some(Box::default());
-
-    retval
+    Box::new(SPsiBlastScoreMatrix {
+        pssm: Some(Box::new(pssm)),
+        freq_ratios: Some(pssm_rows_new(ncols)),
+        kbp: Some(Box::default()),
+    })
 }
 
 /// Check that score blk is valid, returns zero if it is.
@@ -1123,7 +1126,6 @@ pub unsafe extern "C-unwind" fn blast_score_blk_free(sbp: *mut BlastScoreBlk) ->
         return null_mut();
     }
 
-    (*sbp).psi_matrix = s_psi_blast_score_matrix_free((*sbp).psi_matrix);
     free_box(sbp);
 
     null_mut()
@@ -4209,16 +4211,15 @@ pub unsafe extern "C-unwind" fn rps_fill_scores(
     }
 }
 
-pub unsafe extern "C-unwind" fn rps_rescale_pssm(
+pub unsafe fn rps_rescale_pssm(
     scaling_factor: f64,
     rps_query_length: i32,
     rps_query_seq: *const u8,
     db_seq_length: i32,
     pos_matrix: *mut *mut i32,
     sbp: *mut BlastScoreBlk,
-) -> *mut *mut i32 {
+) -> Option<PssmRows<i32>> {
     let mut return_sfp: Blast_ScoreFreq = core::mem::zeroed(); /*score frequency pointers to compute lambda*/
-    let return_matrix: *mut *mut i32; /*the PSSM to return */
     let initial_ungapped_lambda: f64;
     let scaled_initial_ungapped_lambda: f64;
     let correct_ungapped_lambda: f64;
@@ -4233,7 +4234,7 @@ pub unsafe extern "C-unwind" fn rps_rescale_pssm(
 
     blast_fill_residue_probability(rps_query_seq, rps_query_length, res_prob.as_mut_ptr());
 
-    alphabet_size = (*(*(*sbp).psi_matrix).pssm).nrows as i32;
+    alphabet_size = (&(*sbp).psi_matrix).as_ref().unwrap().pssm.as_ref().unwrap().nrows as i32;
     rps_fill_scores(
         pos_matrix,
         db_seq_length,
@@ -4249,7 +4250,7 @@ pub unsafe extern "C-unwind" fn rps_rescale_pssm(
     scaled_initial_ungapped_lambda = initial_ungapped_lambda / scaling_factor;
     correct_ungapped_lambda = blast_karlin_lambda_nr(&mut return_sfp, scaled_initial_ungapped_lambda);
     if correct_ungapped_lambda == -1.0 {
-        return null_mut();
+        return None;
     }
 
     final_lambda = correct_ungapped_lambda / scaled_initial_ungapped_lambda;
@@ -4257,8 +4258,7 @@ pub unsafe extern "C-unwind" fn rps_rescale_pssm(
     /* note that the final score matrix returned has an
     alphabet size of BLASTAA_SIZE, even if the initial
     PSSM has a smaller alphabet*/
-    return_matrix =
-        _psi_allocate_matrix(db_seq_length as u32, BLASTAA_SIZE as u32, size_of::<i32>() as u32).cast();
+    let mut return_matrix: PssmRows<i32> = pssm_rows_new(db_seq_length as usize); /*the PSSM to return */
 
     index = 0;
     while index < db_seq_length {
@@ -4267,24 +4267,24 @@ pub unsafe extern "C-unwind" fn rps_rescale_pssm(
             if *(*pos_matrix.offset(index as isize)).offset(inner_index as isize) <= BLAST_SCORE_MIN
                 || inner_index == AMINOACID_TO_NCBISTDAA[b'X' as usize] as i32
             {
-                *(*return_matrix.offset(index as isize)).offset(inner_index as isize) =
+                return_matrix[index as usize][inner_index as usize] =
                     *(*pos_matrix.offset(index as isize)).offset(inner_index as isize);
             } else {
                 temp =
                     *(*pos_matrix.offset(index as isize)).offset(inner_index as isize) as f64 * final_lambda;
-                *(*return_matrix.offset(index as isize)).offset(inner_index as isize) =
+                return_matrix[index as usize][inner_index as usize] =
                     blast_nint(temp) as i32;
             }
             inner_index += 1;
         }
         while inner_index < BLASTAA_SIZE {
-            *(*return_matrix.offset(index as isize)).offset(inner_index as isize) = BLAST_SCORE_MIN;
+            return_matrix[index as usize][inner_index as usize] = BLAST_SCORE_MIN;
             inner_index += 1;
         }
         index += 1;
     }
 
-    return_matrix
+    Some(return_matrix)
 }
 
 /// 2-D array mapping compressed letters to sets

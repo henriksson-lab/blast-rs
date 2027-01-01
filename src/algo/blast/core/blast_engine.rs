@@ -26,7 +26,7 @@ use crate::algo::blast::core::blast_rps::BlastRPSInfo;
 use crate::algo::blast::core::blast_seqsrc::{BLAST_SEQSRC_EOF, BLAST_SEQSRC_ERROR, BlastSeqSrc, BlastSeqSrcGetSeqArg, blast_seq_src_get_avg_seq_len, blast_seq_src_get_num_seqs, blast_seq_src_get_sequence, blast_seq_src_get_tot_len, blast_seq_src_iterator_free, blast_seq_src_iterator_new_ex, blast_seq_src_iterator_next, blast_seq_src_release_sequence};
 use crate::algo::blast::core::blast_seqsrc_impl::BlastSeqSrcIterator;
 use crate::algo::blast::core::blast_setup::{blast_gap_align_set_up, blast_one_subject_update_parameters};
-use crate::algo::blast::core::blast_stat::{BlastScoreBlk, score_matrix};
+use crate::algo::blast::core::blast_stat::{BlastScoreBlk, pssm_data, score_matrix};
 use crate::algo::blast::core::blast_sw::blast_smith_waterman_get_gapped_score;
 use crate::algo::blast::core::blast_traceback::{blast_compute_traceback, rps_psi_matrix_attach, rps_psi_matrix_detach};
 use crate::algo::blast::core::blast_util::{blast_context_to_frame, blast_get_all_translations, blast_sequence_blk_free};
@@ -456,7 +456,7 @@ pub unsafe fn s_blast_search_engine_one_context(
     let ungapped_stats = &raw mut diagnostics.ungapped_stat;
     let gapped_stats = &raw mut diagnostics.gapped_stat;
     let matrix: *mut *mut i32 = if (*gap_align).position_based != 0 {
-        (*(*(*(*gap_align).sbp).psi_matrix).pssm).data
+        pssm_data((*gap_align).sbp)
     } else {
         score_matrix((*gap_align).sbp).rows_ptr()
     };

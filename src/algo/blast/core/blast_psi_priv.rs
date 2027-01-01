@@ -1,12 +1,10 @@
 //! Port of `src/algo/blast/core/blast_psi_priv.c` and `src/algo/blast/core/blast_psi_priv.h` (NCBI BLAST+ 2.17.0).
 
-use core::ffi::c_void;
 use core::ptr::null_mut;
-use libc::{calloc, malloc};
 use crate::algo::blast::composition_adjustment::matrix_frequency_data::blast_get_matrix_background_freq;
 use crate::algo::blast::composition_adjustment::nlm_linear_algebra::Nlm_DenseMatrix;
 use crate::algo::blast::core::c_array::ptr_mut;
-use crate::algo::blast::core::blast_def::{SSeqRange, sfree};
+use crate::algo::blast::core::blast_def::SSeqRange;
 use crate::algo::blast::core::blast_dynarray::SDynamicUint4Array;
 use crate::algo::blast::core::blast_encoding::{AMINOACID_TO_NCBISTDAA, BLASTAA_SEQ_CODE, BLASTAA_SIZE};
 use crate::algo::blast::core::blast_options::PSIBlastOptions;
@@ -247,47 +245,6 @@ pub const kPSIScaleFactor: i32 = 200;
 pub const kPositScalingPercent: f64 = 0.05;
 
 pub const kPositScalingNumIterations: u32 = 10;
-
-/// /
-pub unsafe extern "C-unwind" fn _psi_allocate_matrix(ncols: u32, nrows: u32, data_type_sz: u32) -> *mut *mut c_void {
-    let mut retval: *mut *mut c_void = null_mut();
-    let mut i: u32 = 0;
-
-    retval = malloc(size_of::<*mut c_void>() * ncols as usize).cast();
-    if retval.is_null() {
-        return null_mut();
-    }
-
-    i = 0;
-    while i < ncols {
-        *retval.add(i as usize) = calloc(nrows as usize, data_type_sz as usize);
-        if (*retval.add(i as usize)).is_null() {
-            retval = _psi_deallocate_matrix(retval, i);
-            break;
-        }
-        i += 1;
-    }
-    retval
-}
-
-pub unsafe extern "C-unwind" fn _psi_deallocate_matrix(
-    mut matrix: *mut *mut c_void,
-    ncols: u32,
-) -> *mut *mut c_void {
-    let mut i: u32 = 0;
-
-    if matrix.is_null() {
-        return null_mut();
-    }
-
-    i = 0;
-    while i < ncols {
-        sfree!(*matrix.add(i as usize));
-        i += 1;
-    }
-    sfree!(matrix);
-    null_mut()
-}
 
 /// Copies src matrix into dest matrix, both of which must be matrices of this type with
 /// dimensions ncols by nrows

@@ -927,11 +927,6 @@ fn macro_made_functions() {
         say!(o, "{:x?}", std::mem::transmute::<BlastSeqSrc, [usize; size_of::<BlastSeqSrc>() / 8]>(src));
     });
     both("matrices", |s, o| unsafe {
-        for (ncols, nrows, size) in [(3, 4, 8), (1, 28, 4)] {
-            let m = k!(s, _psi_allocate_matrix(ncols, nrows, size));
-            for i in 0..ncols as usize { say!(o, "{:?}", std::slice::from_raw_parts((*m.add(i)).cast::<u8>(), (nrows * size) as usize)) }
-            say!(o, "{}", k!(s, _psi_deallocate_matrix(m, ncols)).is_null());
-        }
         for (min, max) in [(-4, 11), (3, 2)] {
             let f = k!(s, blast_score_freq_new(min, max));
             say!(o, "{}", f.is_some());
@@ -1210,7 +1205,7 @@ fn new_score_matrix() {
             let m: *const SPositionMatrix = match side { Side::C => c(ncols, nrows), Side::Rust => (&raw const *owned).cast() };
             say!(o, "{} {} {}", (*m).ncols, (*m).nrows, hex((*m).lambda));
             for i in 0..ncols {
-                say!(o, "{} {:?}", hex(*(*m).freqs.add(i)), std::slice::from_raw_parts(*(*m).data.add(i), nrows));
+                say!(o, "{} {:?}", hex(*(*m).freqs.as_ref().unwrap().as_ptr().add(i)), std::slice::from_raw_parts(*(*m).data.add(i), nrows));
             }
             if let Side::C = side { free(m.cast_mut()); }
         }

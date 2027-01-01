@@ -3,6 +3,7 @@
 //! A view is made once from a pointer, which is the unsafe step; what the structure points to is then reached without `unsafe`. A view derefs
 //! to its structure for the plain members, but can't replace pointers in it.
 use super::blast_aux::{CBlastHSPResults, CSPHIQueryInfo};
+use crate::algo::blast::composition_adjustment::nlm_linear_algebra::nlm_rows_mut;
 use crate::algo::blast::core::c_array::ptr;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, SPHIPatternInfo, SPHIQueryInfo};
 use crate::algo::blast::core::blast_encoding::BLASTAA_SIZE;
@@ -224,17 +225,10 @@ impl CCoreMut<'_, BlastScoreBlk> {
     /// `SPsiBlastScoreMatrixNew()`: a matrix for a query of `ncols` residues, which `score_blk` owns. Returns the scores and the frequency
     /// ratios of each position.
     pub fn make_psi_matrix(&mut self, ncols: usize) -> Option<(Vec<&mut [i32]>, Vec<&mut [f64]>)> {
-        // Safety: the arrays have `ncols` columns of `BLASTAA_SIZE` elements
-        unsafe {
-            self.0.psi_matrix = s_psi_blast_score_matrix_new(ncols);
-            let psi_matrix = self.0.psi_matrix.as_ref()?;
-            let (scores, ratios) = ((*psi_matrix.pssm).data, psi_matrix.freq_ratios);
-            let len = BLASTAA_SIZE as usize;
-            Some((
-                (0..ncols).map(|c| core::slice::from_raw_parts_mut(*scores.add(c), len)).collect(),
-                (0..ncols).map(|c| core::slice::from_raw_parts_mut(*ratios.add(c), len)).collect(),
-            ))
-        }
+        let psi_matrix = self.0.psi_matrix.insert(s_psi_blast_score_matrix_new(ncols));
+        // Safety: the matrix has `ncols` positions of `BLASTAA_SIZE` elements
+        let scores = unsafe { nlm_rows_mut(psi_matrix.pssm.as_ref()?.data, ncols as i32, BLASTAA_SIZE) };
+        Some((scores, psi_matrix.freq_ratios.as_mut()?.iter_mut().map(|ratios| &mut ratios[..]).collect()))
     }
 }
 

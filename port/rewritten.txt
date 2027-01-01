@@ -308,3 +308,7 @@ BlastQueryInfoDup | gone | Clone
 s_BlastSearchEngineCoreCleanUp | gone | all of it is owned
 BlastResCompStr | -length | the slice has the length
 Blast_ResFreqString | -length | the slice has the length
+SPsiBlastScoreMatrixFree | gone | a Box
+_PSIAllocateMatrix | gone | PssmRows, or a dense matrix
+_PSIDeallocateMatrix | gone | PssmRows, or a dense matrix
+s_RPSGapAlignDataPrepare | +rps_pssm | the caller owns the array

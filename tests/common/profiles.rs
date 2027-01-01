@@ -197,13 +197,14 @@ pub unsafe fn profile(side: Side, q: &[u8], seed: u64, rows: usize, from: From, 
 pub unsafe fn use_profile(side: Side, p: &Profile, sbp: *mut BlastScoreBlk) {
     unsafe {
         let m = f!(side, blast_stat::s_psi_blast_score_matrix_new, oracle_blast_stat__SPsiBlastScoreMatrixNew, (_))(p.pssm.len());
+        let (data, ratios) = (m.pssm.as_ref().unwrap().data, (&raw const m.freq_ratios).cast::<*mut *mut f64>().read());
         for (i, r) in p.pssm.iter().enumerate() {
             for (j, &v) in r.iter().enumerate() {
-                *(*(*(*m).pssm).data.add(i)).add(j) = v;
-                *(*(*m).freq_ratios.add(i)).add(j) = p.ratios[i][j];
+                *(*data.add(i)).add(j) = v;
+                *(*ratios.add(i)).add(j) = p.ratios[i][j];
             }
         }
-        (*sbp).psi_matrix = m;
+        (*sbp).psi_matrix = Some(m);
         for (to, of) in [(karlin(&(*sbp).kbp_psi), karlin(&(*sbp).kbp_std)), (karlin(&(*sbp).kbp_gap_psi), karlin(&(*sbp).kbp_gap_std))] {
             if to.is_null() || (*to).is_null() || (*of).is_null() { continue }          // ungapped searches have no gapped block
             f!(side, blast_stat::blast_karlin_blk_copy, oracle_blast_stat__Blast_KarlinBlkCopy, (_, _))((*to).as_mut(), (*of).as_ref());

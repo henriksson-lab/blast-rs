@@ -31,9 +31,7 @@ DynamicSGenCodeNodeArray_Find | function | C calls it before it adds an element,
 s_MergeSegs | segs? | a reference to the list, which may be empty
 s_SegsToBlastSeqLoc | segs? | a slice, which may be empty
 BlastMemDup | function | the genetic codes are copied with it in C. Compared directly in tests/diff_direct.rs
-_PSIAllocateMatrix | function | types that own their memory do not call it, and the original does. Compared directly in tests/diff_direct.rs
 fillSfp | return | a pointer to the last argument in C
-_PSIDeallocateMatrix | function | types that own their memory do not call it, and the original does. Compared directly in tests/diff_direct.rs
 Blast_ScoreFreqFree | function | impalaScaleMatrix has the frequencies in a local variable, and the original frees them. Compared directly in tests/diff_direct.rs
 s_GapPrelimEditBlockRealloc | function | the edit block has a Vec, which grows itself. Compared directly in tests/diff_gapinfo.rs
 s_GapPrelimEditBlockAddNew | function | the push of a Vec. Compared directly in tests/diff_gapinfo.rs
