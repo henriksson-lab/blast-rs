@@ -2,10 +2,11 @@
 
 use core::ffi::{c_long, c_void};
 use core::ptr::{null, null_mut};
-use libc::{calloc, free, memcpy, memset, realloc};
+use libc::{calloc, free, memset};
 use ncbi_toolkit::c_compat::qsort_array;
 use ncbi_toolkit::c_compat::getenv;
-use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastOffsetPair, BlastSeqLoc, COMPRESSION_RATIO, sfree};
+use crate::algo::blast::core::c_array::CArray;
+use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastOffsetPair, BlastSeqLoc, COMPRESSION_RATIO};
 use crate::algo::blast::core::blast_gapalign::BlastGapAlignStruct;
 use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, blast_hsp_free, blast_hsp_init, blast_hsp_list_free, blast_hsp_list_new, blast_hsp_list_save_hsp, blast_hsp_mapping_info_new};
 use crate::algo::blast::core::blast_hspstream::{BlastHSPStream, blast_hsp_stream_write};
@@ -65,7 +66,7 @@ pub struct JumperGapAlign {
 
 /// Single alignment error
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct JumperEdit {
     /// Query position
     pub query_pos: i32,
@@ -77,10 +78,37 @@ pub struct JumperEdit {
 
 /// Alignment edit script for gapped alignment
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Default)]
 pub struct JumperEditsBlock {
-    pub edits: *mut JumperEdit,
+    /// There may be room for more than `num_edits`
+    pub edits: Option<CArray<JumperEdit>>,
     pub num_edits: i32,
+}
+
+impl JumperEditsBlock {
+    pub fn edits(&self) -> &[JumperEdit] {
+        self.edits.as_ref().map_or(&[], |edits| &edits[..self.num_edits as usize])
+    }
+
+    /// Makes room for `size` edits
+    pub fn reserve(&mut self, size: i32) {
+        let mut edits = CArray::with_defaults(size as usize);
+        edits[..self.num_edits as usize].copy_from_slice(self.edits());
+        self.edits = Some(edits);
+    }
+
+    /// There has to be room for it
+    pub fn add(&mut self, edit: JumperEdit) {
+        self.edits.as_mut().expect("the block has edits")[self.num_edits as usize] = edit;
+        self.num_edits += 1;
+    }
+
+    pub fn remove_first(&mut self, n: i32) {
+        if let Some(edits) = &mut self.edits {
+            edits.copy_within(n as usize..self.num_edits as usize, 0);
+        }
+        self.num_edits -= n;
+    }
 }
 
 pub const SUBJECT_INDEX_WORD_LENGTH: i32 = 4;
@@ -129,16 +157,27 @@ pub const MAPPER_FLAGS_PAIR: i32 = MAPPER_FLAGS_PAIR_CONVERGENT | MAPPER_FLAGS_P
 
 /// Structure to save short unaligned subsequences outside an HSP
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Default)]
 pub struct SequenceOverhangs {
     /// Length of the left subsequence
     pub left_len: i32,
     /// Length of the right subsequence
     pub right_len: i32,
     /// Left subsequence
-    pub left: *mut u8,
+    pub left: Option<CArray<u8>>,
     /// Rught subsequence
-    pub right: *mut u8,
+    pub right: Option<CArray<u8>>,
+}
+
+impl SequenceOverhangs {
+    pub fn left(&self) -> &[u8] {
+        self.left.as_deref().unwrap_or_default()
+    }
+
+    /// It may have more than `right_len` bases
+    pub fn right(&self) -> &[u8] {
+        self.right.as_deref().unwrap_or_default()
+    }
 }
 
 // ===== src/algo/blast/core/jumper.c =====
@@ -2717,106 +2756,49 @@ pub unsafe extern "C-unwind" fn jumper_good_align(
     TRUE
 }
 
-pub unsafe extern "C-unwind" fn jumper_edits_block_free(mut block: *mut JumperEditsBlock) -> *mut JumperEditsBlock {
-    if block.is_null() {
-        return null_mut();
-    }
-
-    if !(*block).edits.is_null() {
-        sfree!((*block).edits);
-    }
-    sfree!(block);
-
-    null_mut()
+pub extern "C-unwind" fn jumper_edits_block_new(num: i32) -> Option<Box<JumperEditsBlock>> {
+    Some(Box::new(JumperEditsBlock { edits: Some(CArray::with_defaults(num as usize)), num_edits: 0 }))
 }
 
-pub unsafe extern "C-unwind" fn jumper_edits_block_new(num: i32) -> *mut JumperEditsBlock {
-    let retval: *mut JumperEditsBlock = calloc(1, size_of::<JumperEditsBlock>()).cast();
-
-    if retval.is_null() {
-        return null_mut();
+pub extern "C-unwind" fn jumper_edits_block_dup(block: Option<&JumperEditsBlock>) -> Option<Box<JumperEditsBlock>> {
+    let block = block?;
+    let mut retval = jumper_edits_block_new(block.num_edits)?;
+    for &edit in block.edits() {
+        retval.add(edit);
     }
-
-    (*retval).edits = calloc(num as usize, size_of::<JumperEdit>()).cast();
-    if (*retval).edits.is_null() {
-        jumper_edits_block_free(retval);
-        return null_mut();
-    }
-
-    (*retval).num_edits = 0;
-    retval
-}
-
-pub unsafe extern "C-unwind" fn jumper_edits_block_dup(block: *const JumperEditsBlock) -> *mut JumperEditsBlock {
-    let mut retval: *mut JumperEditsBlock = null_mut();
-
-    if block.is_null() {
-        return null_mut();
-    }
-
-    retval = jumper_edits_block_new((*block).num_edits);
-    if !retval.is_null() {
-        memcpy(
-            (*retval).edits.cast(),
-            (*block).edits.cast(),
-            (*block).num_edits as usize * size_of::<JumperEdit>(),
-        );
-        (*retval).num_edits = (*block).num_edits;
-    }
-
-    retval
+    Some(retval)
 }
 
 pub unsafe extern "C-unwind" fn jumper_find_edits(
     query: *const u8,
     subject: *const u8,
     gap_align: *mut BlastGapAlignStruct,
-) -> *mut JumperEditsBlock {
+) -> Option<Box<JumperEditsBlock>> {
     let k_gap: u8 = 15;
     let mut q_pos: i32 = (*gap_align).query_start;
     let mut s_pos: i32 = (*gap_align).subject_start;
 
-    let Some(jumper) = &(*gap_align).jumper else {
-        return null_mut();
-    };
+    let jumper = (&(*gap_align).jumper).as_ref()?;
     let left_ops = &jumper.left_prelim_block.edit_ops;
     let right_ops = &jumper.right_prelim_block.edit_ops;
 
-    let mut retval: *mut JumperEditsBlock = null_mut();
     let len: i32 = (left_ops.len() + right_ops.len()) as i32;
-    let mut k: i32;
 
-    retval = jumper_edits_block_new(len);
-    if retval.is_null() {
-        return null_mut();
-    }
-    k = 0;
+    let mut retval = jumper_edits_block_new(len)?;
     for &edit_op in left_ops.iter().rev().chain(right_ops) {
-        debug_assert!(k < len);
-
-        let edit: *mut JumperEdit = (*retval).edits.offset(k as isize);
         match edit_op as i32 {
             JUMPER_MISMATCH => {
-                (*edit).query_pos = q_pos;
-                (*edit).query_base = *query.offset(q_pos as isize);
-                (*edit).subject_base = UNPACK_BASE(subject, s_pos) as u8;
+                retval.add(JumperEdit { query_pos: q_pos, query_base: *query.offset(q_pos as isize), subject_base: UNPACK_BASE(subject, s_pos) as u8 });
                 q_pos += 1;
                 s_pos += 1;
-                k += 1;
             }
             JUMPER_DELETION => {
-                (*edit).query_pos = q_pos;
-                (*edit).query_base = k_gap;
-                (*edit).subject_base = UNPACK_BASE(subject, s_pos) as u8;
+                retval.add(JumperEdit { query_pos: q_pos, query_base: k_gap, subject_base: UNPACK_BASE(subject, s_pos) as u8 });
                 s_pos += 1;
-                k += 1;
             }
             JUMPER_INSERTION => {
-                (*edit).query_pos = q_pos;
-                (*edit).query_base = *query.offset(q_pos as isize);
-                (*edit).subject_base = k_gap;
+                retval.add(JumperEdit { query_pos: q_pos, query_base: *query.offset(q_pos as isize), subject_base: k_gap });
                 q_pos += 1;
-                k += 1;
             }
             _ => {
                 q_pos += edit_op as i32;
@@ -2825,53 +2807,29 @@ pub unsafe extern "C-unwind" fn jumper_find_edits(
         }
     }
 
-    (*retval).num_edits = k;
-
-    debug_assert!(k <= len);
+    debug_assert!(retval.num_edits <= len);
     debug_assert!(q_pos == (*gap_align).query_stop);
     debug_assert!(s_pos == (*gap_align).subject_stop);
 
-    retval
+    Some(retval)
 }
 
-pub unsafe extern "C-unwind" fn jumper_edits_block_combine(
-    block_ptr: *mut *mut JumperEditsBlock,
-    append_ptr: *mut *mut JumperEditsBlock,
-) -> *mut JumperEditsBlock {
-    let mut i: i32;
-    let mut block: *mut JumperEditsBlock = null_mut();
-    let mut append: *mut JumperEditsBlock = null_mut();
+pub extern "C-unwind" fn jumper_edits_block_combine(
+    block_ptr: &mut Option<Box<JumperEditsBlock>>,
+    append_ptr: &mut Option<Box<JumperEditsBlock>>,
+) -> Option<Box<JumperEditsBlock>> {
+    let mut block = block_ptr.take()?;
 
-    if block_ptr.is_null() || (*block_ptr).is_null() || append_ptr.is_null() {
-        return null_mut();
+    if let Some(append) = append_ptr.take()
+        && append.num_edits != 0
+    {
+        block.reserve(block.num_edits + append.num_edits);
+        for &edit in append.edits() {
+            block.add(edit);
+        }
     }
 
-    block = *block_ptr;
-    append = *append_ptr;
-
-    if append.is_null() || (*append).num_edits == 0 {
-        *append_ptr = jumper_edits_block_free(*append_ptr);
-        return block;
-    }
-
-    (*block).edits = realloc(
-        (*block).edits.cast(),
-        ((*block).num_edits + (*append).num_edits) as usize * size_of::<JumperEdit>(),
-    )
-    .cast();
-
-    if (*block).edits.is_null() {
-        return null_mut();
-    }
-    i = 0;
-    while i < (*append).num_edits {
-        *(*block).edits.offset(post_inc!((*block).num_edits) as isize) = *(*append).edits.offset(i as isize);
-        i += 1;
-    }
-
-    *append_ptr = jumper_edits_block_free(*append_ptr);
-
-    block
+    Some(block)
 }
 
 pub fn gap_edit_script_combine(
@@ -2914,39 +2872,20 @@ pub unsafe extern "C-unwind" fn jumper_find_splice_signals(
     }
 
     if (*hsp).query.offset == 0 || (*hsp).subject.offset < 2 {
-        (*(*hsp).map_info).left_edge = MAPPER_EXON as u8;
+        (*hsp).mapping_mut().left_edge = MAPPER_EXON as u8;
     } else {
-        (*(*hsp).map_info).left_edge = (UNPACK_BASE(subject, (*hsp).subject.offset - 2) << 2
+        (*hsp).mapping_mut().left_edge = (UNPACK_BASE(subject, (*hsp).subject.offset - 2) << 2
             | UNPACK_BASE(subject, (*hsp).subject.offset - 1)) as u8;
     }
 
     if (*hsp).query.end == query_len || (*hsp).subject.end == subject_len {
-        (*(*hsp).map_info).right_edge = MAPPER_EXON as u8;
+        (*hsp).mapping_mut().right_edge = MAPPER_EXON as u8;
     } else {
-        (*(*hsp).map_info).right_edge = (UNPACK_BASE(subject, (*hsp).subject.end) << 2
+        (*hsp).mapping_mut().right_edge = (UNPACK_BASE(subject, (*hsp).subject.end) << 2
             | UNPACK_BASE(subject, (*hsp).subject.end + 1)) as u8;
     }
 
     0
-}
-
-pub unsafe extern "C-unwind" fn sequence_overhangs_free(
-    mut overhangs: *mut SequenceOverhangs,
-) -> *mut SequenceOverhangs {
-    if overhangs.is_null() {
-        return null_mut();
-    }
-
-    if !(*overhangs).left.is_null() {
-        sfree!((*overhangs).left);
-    }
-
-    if !(*overhangs).right.is_null() {
-        sfree!((*overhangs).right);
-    }
-
-    sfree!(overhangs);
-    null_mut()
 }
 
 pub unsafe extern "C-unwind" fn s_save_subject_overhangs(
@@ -2954,7 +2893,6 @@ pub unsafe extern "C-unwind" fn s_save_subject_overhangs(
     subject: *mut u8,
     query_len: i32,
 ) -> i32 {
-    let mut overhangs: *mut SequenceOverhangs = null_mut();
     let k_min_overhang_length: i32 = 0;
     let k_max_subject_overhang: i32 = if query_len < 400 { 30 } else { 60 };
 
@@ -2962,31 +2900,24 @@ pub unsafe extern "C-unwind" fn s_save_subject_overhangs(
         return 0;
     }
 
-    overhangs = calloc(1, size_of::<SequenceOverhangs>()).cast();
-    if overhangs.is_null() {
-        return -1;
-    }
+    let mut overhangs: Box<SequenceOverhangs> = Box::default();
 
     if (*hsp).query.offset >= k_min_overhang_length {
         let mut i: i32;
         /* at least two subject bases are needed for the search for splice
         signals */
         let mut len: i32 = MIN(MAX((*hsp).query.offset, 2), k_max_subject_overhang);
-        let overhang: *mut u8 = calloc(len as usize, size_of::<u8>()).cast();
-        if overhang.is_null() {
-            sequence_overhangs_free(overhangs);
-            return -1;
-        }
+        let mut overhang: CArray<u8> = CArray::with_defaults(len as usize);
         if (*hsp).subject.offset < len {
             len = (*hsp).subject.offset;
         }
         i = 0;
         while i < len {
-            *overhang.offset(i as isize) = UNPACK_BASE(subject, (*hsp).subject.offset - len + i) as u8;
+            overhang[i as usize] = UNPACK_BASE(subject, (*hsp).subject.offset - len + i) as u8;
             i += 1;
         }
-        (*overhangs).left = overhang;
-        (*overhangs).left_len = len;
+        overhangs.left = Some(overhang);
+        overhangs.left_len = len;
     }
 
     if (*hsp).query.end <= query_len - k_min_overhang_length {
@@ -3000,22 +2931,18 @@ pub unsafe extern "C-unwind" fn s_save_subject_overhangs(
         } else {
             len = k_max_subject_overhang;
         }
-        let overhang: *mut u8 = calloc(len as usize, size_of::<u8>()).cast();
-        if overhang.is_null() {
-            sequence_overhangs_free(overhangs);
-            return -1;
-        }
+        let mut overhang: CArray<u8> = CArray::with_defaults(len as usize);
         i = 0;
         while i < len {
             /* hsp->subject.end is an open limit */
-            *overhang.offset(i as isize) = UNPACK_BASE(subject, (*hsp).subject.end + i) as u8;
+            overhang[i as usize] = UNPACK_BASE(subject, (*hsp).subject.end + i) as u8;
             i += 1;
         }
-        (*overhangs).right = overhang;
-        (*overhangs).right_len = len;
+        overhangs.right = Some(overhang);
+        overhangs.right_len = len;
     }
 
-    (*(*hsp).map_info).subject_overhangs = overhangs;
+    (*hsp).mapping_mut().subject_overhangs = Some(overhangs);
 
     0
 }
@@ -3097,11 +3024,7 @@ pub unsafe extern "C-unwind" fn s_create_hsp_for_word_hit(
         return null_mut();
     }
 
-    (*retval).map_info = blast_hsp_mapping_info_new();
-    if (*retval).map_info.is_null() {
-        blast_hsp_free(retval);
-        return null_mut();
-    }
+    (*retval).map_info = Some(blast_hsp_mapping_info_new());
 
     /* ambiguous bases in query are allowed for extending small word matches,
     so there can be Ns within the word hit */
@@ -3115,25 +3038,17 @@ pub unsafe extern "C-unwind" fn s_create_hsp_for_word_hit(
 
     (*retval).num_ident = length - num_ns;
     (*retval).evalue = 0.0;
-    (*(*retval).map_info).edits = jumper_edits_block_new(num_ns);
-    if (*(*retval).map_info).edits.is_null() {
-        blast_hsp_free(retval);
-        return null_mut();
-    }
+    (*retval).mapping_mut().edits = jumper_edits_block_new(num_ns);
 
     /* add edits for ambiguous bases */
     i = 0;
     while i < length {
         if *query.offset((q_offset + i) as isize) & 0xfc != 0 {
-            let edit: *mut JumperEdit = (*(*(*retval).map_info).edits)
-                .edits
-                .offset((*(*(*retval).map_info).edits).num_edits as isize);
-
-            debug_assert!((*(*(*retval).map_info).edits).num_edits < num_ns);
-            (*edit).query_pos = q_offset + i;
-            (*edit).query_base = *query.offset((q_offset + i) as isize);
-            (*edit).subject_base = UNPACK_BASE((*subject).sequence, s_offset + i) as u8;
-            (*(*(*retval).map_info).edits).num_edits += 1;
+            (*retval).edits_mut().add(JumperEdit {
+                query_pos: q_offset + i,
+                query_base: *query.offset((q_offset + i) as isize),
+                subject_base: UNPACK_BASE((*subject).sequence, s_offset + i) as u8,
+            });
         }
         i += 1;
     }
@@ -3196,14 +3111,11 @@ pub unsafe extern "C-unwind" fn s_create_hsp(
     if new_hsp.is_null() || status != 0 {
         return null_mut();
     }
-    (*new_hsp).map_info = blast_hsp_mapping_info_new();
-    if (*new_hsp).map_info.is_null() {
-        return null_mut();
-    }
+    (*new_hsp).map_info = Some(blast_hsp_mapping_info_new());
 
     (*new_hsp).num_ident = num_identical;
     (*new_hsp).evalue = 0.0;
-    (*(*new_hsp).map_info).edits = jumper_find_edits(query_seq, (*subject).sequence, gap_align);
+    (*new_hsp).mapping_mut().edits = jumper_find_edits(query_seq, (*subject).sequence, gap_align);
 
     if (*(*hit_params).options).splice != 0 {
         /* FIXME: This is currently needed because these splice
@@ -3425,13 +3337,10 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
             if new_hsp.is_null() {
                 return -1;
             }
-            (*new_hsp).map_info = blast_hsp_mapping_info_new();
-            if (*new_hsp).map_info.is_null() {
-                return -1;
-            }
+            (*new_hsp).map_info = Some(blast_hsp_mapping_info_new());
             (*new_hsp).num_ident = num_identical;
             (*new_hsp).evalue = 0.0;
-            (*(*new_hsp).map_info).edits = jumper_find_edits(query_seq, (*subject).sequence, gap_align);
+            (*new_hsp).mapping_mut().edits = jumper_find_edits(query_seq, (*subject).sequence, gap_align);
 
             if (*(*hit_params).options).splice != 0 {
                 /* FIXME: This is currently needed because these splice

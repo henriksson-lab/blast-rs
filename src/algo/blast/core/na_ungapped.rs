@@ -2660,13 +2660,10 @@ pub unsafe extern "C-unwind" fn short_read_indexed_word_finder(
                         if new_hsp.is_null() {
                             return -1;
                         }
-                        (*new_hsp).map_info = blast_hsp_mapping_info_new();
-                        if (*new_hsp).map_info.is_null() {
-                            return -1;
-                        }
+                        (*new_hsp).map_info = Some(blast_hsp_mapping_info_new());
                         (*new_hsp).num_ident = num_identical;
                         (*new_hsp).evalue = 0.0;
-                        (*(*new_hsp).map_info).edits =
+                        (*new_hsp).mapping_mut().edits =
                             jumper_find_edits(query_seq, (*subject).sequence, gap_align);
 
                         if (*(*hit_params).options).splice != 0 {

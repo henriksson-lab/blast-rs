@@ -3,7 +3,7 @@
 #![allow(non_upper_case_globals)]
 #[macro_use]
 mod common;
-use blast_rs::algo::blast::core::{blast_def::*, blast_hits::*, blast_itree::*, blast_nalookup::*, blast_options::*, blast_program::*, blast_query_info::*, gapinfo::*, blast_hspstream::*, split_query::*, hspfilter_besthit::*, hspfilter_mapper::*, jumper::*, spliced_hits::*};
+use blast_rs::algo::blast::core::{blast_def::*, c_array::CArray, blast_hits::*, blast_itree::*, blast_nalookup::*, blast_options::*, blast_program::*, blast_query_info::*, gapinfo::*, blast_hspstream::*, split_query::*, hspfilter_besthit::*, hspfilter_mapper::*, jumper::*, spliced_hits::*};
 use common::messages::Messages;
 use common::{Rng, gaps, search::*};
 use std::ffi::c_void;
@@ -381,6 +381,10 @@ fn query_chunks() {
         }
     });
 }
+/// The pointer that it is in memory: an array of the C side has no length in front
+fn raw<T>(array: &Option<CArray<T>>) -> *mut T {
+    unsafe { (&raw const *array).cast::<*mut T>().read() }
+}
 /// A mapped stretch without gaps; the letters at `bad` differ.
 unsafe fn mapped(s: Side, query: &[u8], q: i32, t: i32, len: i32, bad: &[i32]) -> *mut BlastHSP {
     unsafe {
@@ -390,16 +394,24 @@ unsafe fn mapped(s: Side, query: &[u8], q: i32, t: i32, len: i32, bad: &[i32]) -
         let (op_type, num) = e.as_mut().unwrap().arrays();
         (op_type[0], num[0]) = (eGapAlignSub, len);
         (*h).gap_info = e;
-        let m = k!(s, blast_hsp_mapping_info_new());
-        let d = k!(s, jumper_edits_block_new(bad.len() as i32 + 1));
-        for (i, &b) in bad.iter().enumerate() { let c = query[(q + b) as usize]; *(*d).edits.add(i) = JumperEdit { query_pos: q + b, query_base: c, subject_base: c ^ 1 } }
-        (*d).num_edits = bad.len() as i32;
-        (*m).edits = d;
-        ((*m).left_edge, (*m).right_edge) = (0xb3, 0xc7);
-        let v: *mut SequenceOverhangs = libc::calloc(1, size_of::<SequenceOverhangs>()).cast();
-        for (p, n) in [(&raw mut (*v).left, &raw mut (*v).left_len), (&raw mut (*v).right, &raw mut (*v).right_len)] { *n = 40; *p = libc::malloc(40).cast(); for i in 0..40 { *(*p).add(i) = (i as u8 % 9 * 7 + 1) % 4 } }
-        (*m).subject_overhangs = v;
-        (*h).map_info = m;
+        let mut m = k!(s, blast_hsp_mapping_info_new());
+        let mut d = k!(s, jumper_edits_block_new(bad.len() as i32 + 1)).unwrap();
+        let edits = raw(&d.edits);
+        for (i, &b) in bad.iter().enumerate() { let c = query[(q + b) as usize]; *edits.add(i) = JumperEdit { query_pos: q + b, query_base: c, subject_base: c ^ 1 } }
+        d.num_edits = bad.len() as i32;
+        m.edits = Some(d);
+        (m.left_edge, m.right_edge) = (0xb3, 0xc7);
+        let bases: Vec<u8> = (0..40).map(|i| (i % 9 * 7 + 1) % 4).collect();
+        let side_bases = || match s {
+            Side::Rust => Some(CArray::from(&bases[..])),
+            Side::C => {
+                let p: *mut u8 = libc::malloc(40).cast();
+                p.copy_from_nonoverlapping(bases.as_ptr(), 40);
+                std::mem::transmute::<*mut u8, Option<CArray<u8>>>(p)
+            }
+        };
+        m.subject_overhangs = Some(Box::new(SequenceOverhangs { left_len: 40, right_len: 40, left: side_bases(), right: side_bases() }));
+        (*h).map_info = Some(m);
         h
     }
 }
@@ -424,9 +436,10 @@ unsafe fn show_chain(o: &mut String, mut c: *mut HSPChain) {
 unsafe fn show_mapped(o: &mut String, h: *mut BlastHSP) {
     unsafe {
         show_hsp(o, h);
-        let m = &*(*h).map_info;
-        say!(o, "  edges {:x} {:x} edits {:?}", m.left_edge, m.right_edge, (0..(*m.edits).num_edits as usize).map(|i| { let e = &*(*m.edits).edits.add(i); (e.query_pos, e.query_base, e.subject_base) }).collect::<Vec<_>>());
-        if !m.subject_overhangs.is_null() { let v = &*m.subject_overhangs; say!(o, "  overhangs {} {}", v.left_len, v.right_len) }
+        let m = (*h).mapping();
+        let edits = m.edits.as_deref().unwrap();
+        say!(o, "  edges {:x} {:x} edits {:?}", m.left_edge, m.right_edge, (0..edits.num_edits as usize).map(|i| { let e = &*raw(&edits.edits).add(i); (e.query_pos, e.query_base, e.subject_base) }).collect::<Vec<_>>());
+        if let Some(v) = &m.subject_overhangs { say!(o, "  overhangs {} {}", v.left_len, v.right_len) }
     }
 }
 #[test]
@@ -488,7 +501,6 @@ fn mapped_chains() {
         let mut m: Vec<HSPNode> = (0..9).map(|_| HSPNode { hsp: null_mut(), best_score: 0, path_next: null_mut() }).collect();
         say!(o, "{} {}", k!(s, s_hsp_node_array_copy(m.as_mut_ptr(), n.as_mut_ptr(), 9)), k!(s, s_hsp_node_array_copy(null_mut(), n.as_mut_ptr(), 9)));
         for x in &m { say!(o, "{} {}", x.best_score, if x.path_next.is_null() { -1 } else { x.path_next.offset_from(m.as_ptr()) }) }
-        k!(s, s_extend_alignment_cleanup(libc::malloc(9).cast(), null_mut(), k!(s, gap_edit_script_new(3)), k!(s, jumper_edits_block_new(3))));
         let t = setup(s, eBlastTypeMapping, 1, 100);
         say!(o, "{}", k!(s, blast_hsp_mapper_params_free(k!(s, blast_hsp_mapper_params_new(t.x.hit, t.x.score)))).is_null());
     });

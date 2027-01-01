@@ -301,14 +301,12 @@ pub unsafe fn show_mapping(o: &mut String, r: *mut BlastMappingResults) {
                 let mut h = x.hsps;
                 while !h.is_null() {
                     show_hsp(o, (*h).hsp);
-                    let i = (*(*h).hsp).map_info;
-                    if !i.is_null() {
-                        let i = &*i;
+                    let i = &(*(*h).hsp).map_info;
+                    if let Some(i) = i {
                         write!(o, "    edges {} {} flags {}", i.left_edge, i.right_edge, i.flags).unwrap();
-                        if !i.edits.is_null() { for k in 0..(*i.edits).num_edits as usize { let e = &*(*i.edits).edits.add(k); write!(o, " {}:{}>{}", e.query_pos, e.query_base, e.subject_base).unwrap() } }
-                        if !i.subject_overhangs.is_null() {
-                            let v = &*i.subject_overhangs;
-                            for (p, n) in [(v.left, v.left_len), (v.right, v.right_len)] { write!(o, " {:?}", if p.is_null() { &[][..] } else { std::slice::from_raw_parts(p, n as usize) }).unwrap() }
+                        if let Some(b) = &i.edits { for k in 0..b.num_edits as usize { let e = &*(&raw const b.edits).cast::<*const blast_rs::algo::blast::core::jumper::JumperEdit>().read().add(k); write!(o, " {}:{}>{}", e.query_pos, e.query_base, e.subject_base).unwrap() } }
+                        if let Some(v) = &i.subject_overhangs {
+                            for (p, n) in [(&v.left, v.left_len), (&v.right, v.right_len)] { let p = (&raw const *p).cast::<*const u8>().read(); write!(o, " {:?}", if p.is_null() { &[][..] } else { std::slice::from_raw_parts(p, n as usize) }).unwrap() }
                         }
                         o.push('\n');
                     }

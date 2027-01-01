@@ -1,19 +1,21 @@
 //! Port of `include/algo/blast/core/hspfilter_mapper.h` and `src/algo/blast/core/hspfilter_mapper.c` (NCBI BLAST+ 2.17.0).
 
 use core::ffi::c_void;
+use core::slice::from_raw_parts;
 use core::ptr::null_mut;
 use libc::{calloc, free, malloc, memcpy, memset, realloc};
 use ncbi_toolkit::c_compat::qsort_array;
 use ncbi_toolkit::c_compat::getenv;
+use crate::algo::blast::core::c_array::CArray;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, NUM_STRANDS, sfree};
-use crate::algo::blast::core::blast_gapalign::{BlastGapAlignStruct, blast_gap_align_struct_free};
+use crate::algo::blast::core::blast_gapalign::BlastGapAlignStruct;
 use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, BlastHSPResults, blast_hsp_clone, blast_hsp_free, blast_hsp_list_free};
 use crate::algo::blast::core::blast_hspfilter::{BlastHSPWriter, BlastHSPWriterInfo};
 use crate::algo::blast::core::blast_options::{BlastHitSavingOptions, BlastScoringOptions, MAGICBLAST_MAX_INSERT_SIZE_NONSPLICED, MAGICBLAST_MAX_INSERT_SIZE_SPLICED};
 use crate::algo::blast::core::blast_program::EBlastProgramType;
 use crate::algo::blast::core::blast_query_info::{BlastQueryInfo, eFirstSegment};
-use crate::algo::blast::core::gapinfo::{GapEditScript, eGapAlignDel, eGapAlignIns, eGapAlignSub};
-use crate::algo::blast::core::jumper::{JUMP, JUMPER_DELETION, JUMPER_INSERTION, JumperEdit, JumperEditsBlock, JumperOpType, MAPPER_ADAPTER, MAPPER_EXON, MAPPER_POLY_A, MAPPER_SPLICE_SIGNAL, SequenceOverhangs, gap_edit_script_combine, get_cutoff_score, jumper_edits_block_combine, jumper_edits_block_free, jumper_extend_right_with_traceback, jumper_find_edits, jumper_gap_align_new, jumper_prelim_edit_block_add, jumper_prelim_edit_block_to_gap_edit_script};
+use crate::algo::blast::core::gapinfo::{eGapAlignDel, eGapAlignIns, eGapAlignSub};
+use crate::algo::blast::core::jumper::{JUMP, JUMPER_DELETION, JUMPER_INSERTION, JumperEdit, JumperOpType, MAPPER_ADAPTER, MAPPER_EXON, MAPPER_POLY_A, MAPPER_SPLICE_SIGNAL, gap_edit_script_combine, get_cutoff_score, jumper_edits_block_combine, jumper_extend_right_with_traceback, jumper_find_edits, jumper_gap_align_new, jumper_prelim_edit_block_add, jumper_prelim_edit_block_to_gap_edit_script};
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, MAX, MIN, SIGN, TRUE};
 use crate::algo::blast::core::spliced_hits::{BlastMappingResults, HSPChain, HSPContainer, clone_chain, hsp_chain_free, hsp_chain_new, hsp_container_free, hsp_container_new};
 use ncbi_toolkit::c_compat::post_inc;
@@ -490,23 +492,23 @@ pub unsafe extern "C-unwind" fn s_compute_alignment_score(
     let mut subject_gap: i32 = 0;
 
     i = 0;
-    while i < (*(*(*hsp).map_info).edits).num_edits {
-        let e: *mut JumperEdit = (*(*(*hsp).map_info).edits).edits.offset(i as isize);
-        let num_matches: i32 = (*e).query_pos - last_pos;
+    while i < (*hsp).num_edits() {
+        let e = &(*hsp).edits()[i as usize];
+        let num_matches: i32 = e.query_pos - last_pos;
         debug_assert!(num_matches >= 0);
-        last_pos = (*e).query_pos;
+        last_pos = e.query_pos;
         score += num_matches;
         num_identical += num_matches;
 
-        if (*e).query_base as i32 == k_gap {
-            debug_assert!((*e).subject_base as i32 != k_gap);
+        if e.query_base as i32 == k_gap {
+            debug_assert!(e.subject_base as i32 != k_gap);
             query_gap += 1;
 
             if subject_gap > 0 {
                 score += s_compute_gap_score(subject_gap, -12, -1, -4);
                 subject_gap = 0;
             }
-        } else if (*e).subject_base as i32 == k_gap {
+        } else if e.subject_base as i32 == k_gap {
             subject_gap += 1;
             last_pos += 1;
 
@@ -590,15 +592,15 @@ pub unsafe extern "C-unwind" fn s_get_overlap_cost(
     debug_assert!(overlap_f >= 0 && overlap_s >= 0);
     /* subtract penalties for mismatches and gaps in the overlap region */
     i = 0;
-    while i < (*(*(*f).map_info).edits).num_edits {
-        if (*(*(*(*f).map_info).edits).edits.offset(i as isize)).query_pos >= (*s).query.offset {
+    while i < (*f).num_edits() {
+        if (*f).edits()[i as usize].query_pos >= (*s).query.offset {
             overlap_f -= edit_penalty;
         }
         i += 1;
     }
     i = 0;
-    while i < (*(*(*s).map_info).edits).num_edits {
-        if (*(*(*(*s).map_info).edits).edits.offset(i as isize)).query_pos < (*f).query.end {
+    while i < (*s).num_edits() {
+        if (*s).edits()[i as usize].query_pos < (*f).query.end {
             overlap_s -= edit_penalty;
         }
         i += 1;
@@ -650,8 +652,8 @@ pub unsafe extern "C-unwind" fn s_compute_chain_score(
         }
         retval += (*(*h).hsp).score;
 
-        if (*(*(*h).hsp).map_info).left_edge as i32 & MAPPER_SPLICE_SIGNAL == 0
-            || (*(*(*prev).hsp).map_info).right_edge as i32 & MAPPER_SPLICE_SIGNAL == 0
+        if (*(*h).hsp).mapping().left_edge as i32 & MAPPER_SPLICE_SIGNAL == 0
+            || (*(*prev).hsp).mapping().right_edge as i32 & MAPPER_SPLICE_SIGNAL == 0
         {
             let query_gap: i32 = MAX((*(*h).hsp).query.offset - (*(*prev).hsp).query.end, 0);
 
@@ -687,7 +689,6 @@ pub unsafe extern "C-unwind" fn s_trim_hsp(
     let mut delta_subject: i32 = 0;
     let is_subject: Boolean = (is_query == 0) as Boolean;
     let is_end: Boolean = (is_start == 0) as Boolean;
-    let mut k: i32;
     let k_gap: u8 = 15;
 
     debug_assert!(!hsp.is_null() && num > 0);
@@ -771,125 +772,79 @@ pub unsafe extern "C-unwind" fn s_trim_hsp(
         esp.truncate(i + 1);
     }
 
-    if (*(*hsp).map_info).subject_overhangs.is_null() {
-        (*(*hsp).map_info).subject_overhangs = calloc(1, size_of::<SequenceOverhangs>()).cast();
-        if (*(*hsp).map_info).subject_overhangs.is_null() {
-            return -1;
-        }
-    }
+    let info = (*hsp).mapping_mut();
+    let edits = info.edits.as_deref().expect("the HSP has no edits").edits();
+    let overhangs = info.subject_overhangs.get_or_insert_default();
 
     /* update subject overhangs */
     if is_start != 0 {
-        let overhangs: *mut SequenceOverhangs = (*(*hsp).map_info).subject_overhangs;
-        let mut subject_bases: *mut u8 = null_mut();
         let mut offset: i32 = 0; /* query pos -> subject pos */
 
-        debug_assert!(
-            !(*overhangs).left.is_null() && (*overhangs).left_len > 0
-                || (*overhangs).left.is_null() && (*overhangs).left_len == 0
-        );
+        debug_assert!(overhangs.left.is_some() == (overhangs.left_len > 0));
 
-        (*overhangs).left = realloc(
-            (*overhangs).left.cast(),
-            ((*overhangs).left_len + delta_subject) as usize * size_of::<u8>(),
-        )
-        .cast();
-        if (*overhangs).left.is_null() {
-            return -1;
-        }
-        subject_bases = (*overhangs).left.offset((*overhangs).left_len as isize);
-        (*overhangs).left_len += delta_subject;
+        /* where the new bases begin */
+        let subject_bases: i32 = overhangs.left_len;
+        let new_bases = from_raw_parts(query_seq.offset((*hsp).query.offset as isize), delta_subject as usize);
+        let mut left = CArray::from(&[&overhangs.left()[..overhangs.left_len as usize], new_bases].concat()[..]);
+        overhangs.left_len += delta_subject;
 
-        memcpy(
-            subject_bases.cast(),
-            query_seq.offset((*hsp).query.offset as isize).cast(),
-            delta_subject as usize,
-        );
-        k = 0;
-        while k < (*(*(*hsp).map_info).edits).num_edits
-            && (*(*(*(*hsp).map_info).edits).edits.offset(k as isize)).query_pos < (*hsp).query.offset
-        {
-            let edits: *mut JumperEdit = (*(*(*hsp).map_info).edits).edits.offset(k as isize);
-            if (*edits).subject_base == k_gap {
+        for edit in edits.iter().take_while(|edit| edit.query_pos < (*hsp).query.offset) {
+            if edit.subject_base == k_gap {
                 offset -= 1;
             } else {
-                debug_assert!((*edits).query_pos + offset >= 0);
-                debug_assert!((*edits).query_pos + offset < delta_subject);
-                *subject_bases.offset(((*edits).query_pos + offset) as isize) = (*edits).subject_base;
+                debug_assert!(edit.query_pos + offset >= 0);
+                debug_assert!(edit.query_pos + offset < delta_subject);
+                /* the original writes outside of the array if that isn't so */
+                if let Some(base) = left.get_mut((subject_bases + edit.query_pos + offset) as usize) {
+                    *base = edit.subject_base;
+                }
             }
-            k += 1;
         }
+        overhangs.left = Some(left);
     } else {
-        let overhangs: *mut SequenceOverhangs = (*(*hsp).map_info).subject_overhangs;
-        let mut subject_bases: *mut u8 = null_mut();
         /*= hsp->subject.offset - hsp->query.offset*/
         let mut offset: i32;
-        let mut tmp: *mut u8 = null_mut();
 
-        debug_assert!(
-            !(*overhangs).right.is_null() && (*overhangs).right_len > 0
-                || (*overhangs).right.is_null() && (*overhangs).right_len == 0
-        );
+        debug_assert!(overhangs.right.is_some() == (overhangs.right_len > 0));
 
-        tmp = malloc(((*overhangs).right_len + delta_subject) as usize * size_of::<u8>()).cast();
-        if tmp.is_null() {
-            return -1;
-        }
-        memcpy(
-            tmp.offset(delta_subject as isize).cast(),
-            (*overhangs).right.cast(),
-            (*overhangs).right_len as usize,
-        );
-        free((*overhangs).right.cast());
-        (*overhangs).right = tmp;
-        subject_bases = (*overhangs).right;
-
-        memcpy(
-            subject_bases.cast(),
-            query_seq.offset((*hsp).query.end as isize).offset(-(delta_subject as isize)).cast(),
+        let new_bases = from_raw_parts(
+            query_seq.offset((*hsp).query.end as isize).offset(-(delta_subject as isize)),
             delta_subject as usize,
         );
-
-        k = 0;
-        while k < (*(*(*hsp).map_info).edits).num_edits
-            && (*(*(*(*hsp).map_info).edits).edits.offset(k as isize)).query_pos
-                < (*hsp).query.end - delta_query
-        {
-            k += 1;
-        }
+        let mut right = CArray::from(&[new_bases, &overhangs.right()[..overhangs.right_len as usize]].concat()[..]);
 
         offset = -((*hsp).query.end - delta_query);
-        while k < (*(*(*hsp).map_info).edits).num_edits {
-            let edits: *mut JumperEdit = (*(*(*hsp).map_info).edits).edits.offset(k as isize);
-
-            if (*edits).query_pos >= (*hsp).query.end {
-                debug_assert!((*edits).query_base == k_gap);
-                k += 1;
+        for edit in edits.iter().skip_while(|edit| edit.query_pos < (*hsp).query.end - delta_query) {
+            if edit.query_pos >= (*hsp).query.end {
+                debug_assert!(edit.query_base == k_gap);
                 continue;
             }
 
-            if (*edits).subject_base == k_gap {
+            if edit.subject_base == k_gap {
                 offset -= 1;
             } else {
-                debug_assert!((*edits).query_pos + offset >= 0);
-                debug_assert!((*edits).query_pos + offset < delta_subject);
-                *subject_bases.offset(((*edits).query_pos + offset) as isize) = (*edits).subject_base;
+                debug_assert!(edit.query_pos + offset >= 0);
+                debug_assert!(edit.query_pos + offset < delta_subject);
+                /* as above */
+                if let Some(base) = right.get_mut((edit.query_pos + offset) as usize) {
+                    *base = edit.subject_base;
+                }
             }
-            k += 1;
         }
+        overhangs.right = Some(right);
     }
 
     /* update the Jumper edit script */
     if is_start != 0 {
-        let mut k: i32 = (*(*(*hsp).map_info).edits).num_edits - 1;
+        let mut k: i32 = (*hsp).num_edits() - 1;
         let mut p: i32 = (*hsp).query.end - 1;
         i = (*hsp).gaps().size() - 1;
         while i >= 0 {
             if (*hsp).gaps().op_type()[i as usize] != eGapAlignDel {
                 p -= (*hsp).gaps().num()[i as usize];
                 while k >= 0
-                    && (*(*(*(*hsp).map_info).edits).edits.offset(k as isize)).query_pos > p
-                    && (*(*(*(*hsp).map_info).edits).edits.offset(k as isize)).query_base != k_gap
+                    && (*hsp).edits()[k as usize].query_pos > p
+                    && (*hsp).edits()[k as usize].query_base != k_gap
                 {
                     k -= 1;
                 }
@@ -899,7 +854,7 @@ pub unsafe extern "C-unwind" fn s_trim_hsp(
                 while j < (*hsp).gaps().num()[i as usize] {
                     debug_assert!(k >= 0);
                     debug_assert!(
-                        (*(*(*(*hsp).map_info).edits).edits.offset(k as isize)).query_base == k_gap
+                        (*hsp).edits()[k as usize].query_base == k_gap
                     );
                     k -= 1;
                     j += 1;
@@ -909,14 +864,8 @@ pub unsafe extern "C-unwind" fn s_trim_hsp(
         }
         k += 1;
         if k > 0 {
-            i = 0;
-            while i < (*(*(*hsp).map_info).edits).num_edits - k {
-                *(*(*(*hsp).map_info).edits).edits.offset(i as isize) =
-                    *(*(*(*hsp).map_info).edits).edits.offset((i + k) as isize);
-                i += 1;
-            }
-            (*(*(*hsp).map_info).edits).num_edits -= k;
-            debug_assert!((*(*(*hsp).map_info).edits).num_edits >= 0);
+            (*hsp).edits_mut().remove_first(k);
+            debug_assert!((*hsp).num_edits() >= 0);
         }
     } else {
         let mut k: i32 = 0;
@@ -927,9 +876,9 @@ pub unsafe extern "C-unwind" fn s_trim_hsp(
         while i < (*hsp).gaps().size() {
             if (*hsp).gaps().op_type()[i as usize] != eGapAlignDel {
                 p += (*hsp).gaps().num()[i as usize];
-                while k < (*(*(*hsp).map_info).edits).num_edits
-                    && (*(*(*(*hsp).map_info).edits).edits.offset(k as isize)).query_pos < p
-                    && (*(*(*(*hsp).map_info).edits).edits.offset(k as isize)).query_base != k_gap
+                while k < (*hsp).num_edits()
+                    && (*hsp).edits()[k as usize].query_pos < p
+                    && (*hsp).edits()[k as usize].query_base != k_gap
                 {
                     k += 1;
                 }
@@ -938,7 +887,7 @@ pub unsafe extern "C-unwind" fn s_trim_hsp(
                 j = 0;
                 while j < (*hsp).gaps().num()[i as usize] {
                     debug_assert!(
-                        (*(*(*(*hsp).map_info).edits).edits.offset(k as isize)).query_base == k_gap
+                        (*hsp).edits()[k as usize].query_base == k_gap
                     );
                     k += 1;
                     j += 1;
@@ -946,7 +895,7 @@ pub unsafe extern "C-unwind" fn s_trim_hsp(
             }
             i += 1;
         }
-        (*(*(*hsp).map_info).edits).num_edits = k;
+        (*hsp).edits_mut().num_edits = k;
     }
 
     /* update HSP start positions */
@@ -1161,8 +1110,8 @@ pub unsafe extern "C-unwind" fn s_set_adapter(
             while !(*h).next.is_null() {
                 h = (*h).next;
             }
-            (*(*(*h).hsp).map_info).right_edge |= MAPPER_ADAPTER as u8;
-            (*(*(*h).hsp).map_info).right_edge |= MAPPER_EXON as u8;
+            (*(*h).hsp).mapping_mut().right_edge |= MAPPER_ADAPTER as u8;
+            (*(*h).hsp).mapping_mut().right_edge |= MAPPER_EXON as u8;
         } else {
             /* negative strand: adapter is in the beginning of the chain */
             let pos_minus: i32 = query_len - adapter_pos - 1;
@@ -1214,8 +1163,8 @@ pub unsafe extern "C-unwind" fn s_set_adapter(
 
             /* set adapter information */
             hsp = (*(*chain).hsps).hsp;
-            (*(*hsp).map_info).left_edge |= MAPPER_ADAPTER as u8;
-            (*(*hsp).map_info).left_edge |= MAPPER_EXON as u8;
+            (*hsp).mapping_mut().left_edge |= MAPPER_ADAPTER as u8;
+            (*hsp).mapping_mut().left_edge |= MAPPER_EXON as u8;
 
             /* trim HSP if necessary */
             if pos_minus >= (*hsp).query.offset {
@@ -1445,8 +1394,8 @@ pub unsafe extern "C-unwind" fn s_set_poly_a_tail(
         if (*(*h).hsp).query.frame < 0 && negative_start >= 0
             || (*(*h).hsp).query.frame > 0 && positive_start >= 0
         {
-            (*(*(*h).hsp).map_info).right_edge |= MAPPER_POLY_A as u8;
-            (*(*(*h).hsp).map_info).right_edge |= MAPPER_EXON as u8;
+            (*(*h).hsp).mapping_mut().right_edge |= MAPPER_POLY_A as u8;
+            (*(*h).hsp).mapping_mut().right_edge |= MAPPER_EXON as u8;
 
             if (*(*h).hsp).query.frame > 0 {
                 (*ch).poly_a = MAX(positive_start, (*(*h).hsp).query.end);
@@ -1589,24 +1538,15 @@ pub unsafe extern "C-unwind" fn s_merge_hs_ps(
 
     gap_info_size = (*first).gaps().size() + (*second).gaps().size() + 3;
 
-    edits_size = (*(*(*first).map_info).edits).num_edits
-        + (*(*(*second).map_info).edits).num_edits
+    edits_size = (*first).num_edits()
+        + (*second).num_edits()
         + mismatches
         + query_gap
         + subject_gap;
 
     /* FIXME: should be done through an API */
     /* reallocate memory for edit scripts */
-    (*(*(*merged_hsp).map_info).edits).edits = realloc(
-        (*(*(*merged_hsp).map_info).edits).edits.cast(),
-        edits_size as usize * size_of::<JumperEdit>(),
-    )
-    .cast();
-
-    if (*(*(*merged_hsp).map_info).edits).edits.is_null() {
-        blast_hsp_free(merged_hsp);
-        return null_mut();
-    }
+    (*merged_hsp).edits_mut().reserve(edits_size);
 
     let gap_info = (*merged_hsp).gaps_mut();
 
@@ -1635,10 +1575,10 @@ pub unsafe extern "C-unwind" fn s_merge_hs_ps(
     query pos + offset = subject pos */
     offset = (*merged_hsp).subject.offset - (*merged_hsp).query.offset;
     k = 0;
-    while k < (*(*(*merged_hsp).map_info).edits).num_edits {
-        if (*(*(*(*merged_hsp).map_info).edits).edits.offset(k as isize)).query_base == k_gap {
+    while k < (*merged_hsp).num_edits() {
+        if (*merged_hsp).edits()[k as usize].query_base == k_gap {
             offset += 1;
-        } else if (*(*(*(*merged_hsp).map_info).edits).edits.offset(k as isize)).subject_base == k_gap {
+        } else if (*merged_hsp).edits()[k as usize].subject_base == k_gap {
             offset -= 1;
         }
         k += 1;
@@ -1649,27 +1589,25 @@ pub unsafe extern "C-unwind" fn s_merge_hs_ps(
         k = 0;
         while k < mismatches {
             let subject_pos: i32;
-            let edit: *mut JumperEdit = (*(*(*merged_hsp).map_info).edits)
-                .edits
-                .offset(post_inc!((*(*(*merged_hsp).map_info).edits).num_edits) as isize);
+            let mut edit = JumperEdit::default();
 
-            (*edit).query_pos = (*merged_hsp).query.end + k;
+            edit.query_pos = (*merged_hsp).query.end + k;
             /* FIXME: Mismatch bases cannot be currently set because there is
             no access to query or subject sequence in this function. */
-            (*edit).query_base = *query.offset((*edit).query_pos as isize);
+            edit.query_base = *query.offset(edit.query_pos as isize);
 
-            subject_pos = (*edit).query_pos + offset - (*merged_hsp).subject.end;
-            if !(*(*merged_hsp).map_info).subject_overhangs.is_null()
-                && !(*(*(*merged_hsp).map_info).subject_overhangs).right.is_null()
-                && subject_pos < (*(*(*merged_hsp).map_info).subject_overhangs).right_len
+            subject_pos = edit.query_pos + offset - (*merged_hsp).subject.end;
+            if let Some(overhangs) = &(*merged_hsp).mapping().subject_overhangs
+                && overhangs.right.is_some()
+                && subject_pos < overhangs.right_len
             {
-                (*edit).subject_base =
-                    *(*(*(*merged_hsp).map_info).subject_overhangs).right.offset(subject_pos as isize);
+                edit.subject_base = overhangs.right()[subject_pos as usize];
             } else {
-                (*edit).subject_base = (*edit).query_base;
+                edit.subject_base = edit.query_base;
             }
+            (*merged_hsp).edits_mut().add(edit);
 
-            debug_assert!((*(*(*merged_hsp).map_info).edits).num_edits <= edits_size);
+            debug_assert!((*merged_hsp).num_edits() <= edits_size);
             k += 1;
         }
     }
@@ -1679,28 +1617,26 @@ pub unsafe extern "C-unwind" fn s_merge_hs_ps(
         k = 0;
         while k < query_gap {
             let subject_pos: i32;
-            let edit: *mut JumperEdit = (*(*(*merged_hsp).map_info).edits)
-                .edits
-                .offset(post_inc!((*(*(*merged_hsp).map_info).edits).num_edits) as isize);
+            let mut edit = JumperEdit::default();
 
-            (*edit).query_pos = (*merged_hsp).query.end + mismatches;
+            edit.query_pos = (*merged_hsp).query.end + mismatches;
             /* FIXME: Mismatch bases cannot be currently set because there is
             no access to query or subject sequence in this function. */
-            (*edit).query_base = k_gap;
+            edit.query_base = k_gap;
 
-            subject_pos = (*edit).query_pos + offset - (*merged_hsp).subject.end;
-            if !(*(*merged_hsp).map_info).subject_overhangs.is_null()
-                && !(*(*(*merged_hsp).map_info).subject_overhangs).right.is_null()
-                && subject_pos < (*(*(*merged_hsp).map_info).subject_overhangs).right_len
+            subject_pos = edit.query_pos + offset - (*merged_hsp).subject.end;
+            if let Some(overhangs) = &(*merged_hsp).mapping().subject_overhangs
+                && overhangs.right.is_some()
+                && subject_pos < overhangs.right_len
             {
-                (*edit).subject_base =
-                    *(*(*(*merged_hsp).map_info).subject_overhangs).right.offset(subject_pos as isize);
+                edit.subject_base = overhangs.right()[subject_pos as usize];
             } else {
-                (*edit).subject_base = 0;
+                edit.subject_base = 0;
             }
+            (*merged_hsp).edits_mut().add(edit);
             offset += 1;
 
-            debug_assert!((*(*(*merged_hsp).map_info).edits).num_edits <= edits_size);
+            debug_assert!((*merged_hsp).num_edits() <= edits_size);
             k += 1;
         }
     }
@@ -1709,39 +1645,23 @@ pub unsafe extern "C-unwind" fn s_merge_hs_ps(
     if subject_gap > 0 {
         k = 0;
         while k < subject_gap {
-            let edit: *mut JumperEdit = (*(*(*merged_hsp).map_info).edits)
-                .edits
-                .offset(post_inc!((*(*(*merged_hsp).map_info).edits).num_edits) as isize);
+            let mut edit = JumperEdit::default();
 
-            (*edit).query_pos = (*merged_hsp).query.end + mismatches + k;
+            edit.query_pos = (*merged_hsp).query.end + mismatches + k;
             /* FIXME: Mismatch bases cannot be currently set because there is
             no access to query or subject sequence in this function. */
-            (*edit).query_base = *query.offset((*edit).query_pos as isize);
-            (*edit).subject_base = k_gap;
+            edit.query_base = *query.offset(edit.query_pos as isize);
+            edit.subject_base = k_gap;
+            (*merged_hsp).edits_mut().add(edit);
 
-            debug_assert!((*(*(*merged_hsp).map_info).edits).num_edits <= edits_size);
+            debug_assert!((*merged_hsp).num_edits() <= edits_size);
             k += 1;
         }
     }
 
     /* merge jumper edits */
-    if (*(*(*hsp).map_info).edits).num_edits != 0 {
-        let edit: *mut JumperEdit = (*(*(*merged_hsp).map_info).edits)
-            .edits
-            .offset((*(*(*merged_hsp).map_info).edits).num_edits as isize);
-
-        debug_assert!(
-            (*(*(*merged_hsp).map_info).edits).num_edits + (*(*(*hsp).map_info).edits).num_edits
-                <= edits_size
-        );
-
-        memcpy(
-            edit.cast(),
-            (*(*(*hsp).map_info).edits).edits.cast(),
-            (*(*(*hsp).map_info).edits).num_edits as usize * size_of::<JumperEdit>(),
-        );
-
-        (*(*(*merged_hsp).map_info).edits).num_edits += (*(*(*hsp).map_info).edits).num_edits;
+    for &edit in (*hsp).edits() {
+        (*merged_hsp).edits_mut().add(edit);
     }
 
     /* update alignment extents, scores, etc */
@@ -1754,34 +1674,24 @@ pub unsafe extern "C-unwind" fn s_merge_hs_ps(
         (*score_opts).gap_extend,
     );
 
-    (*(*merged_hsp).map_info).right_edge = (*(*hsp).map_info).right_edge;
-    if (*(*merged_hsp).map_info).subject_overhangs.is_null() {
+    (*merged_hsp).mapping_mut().right_edge = (*hsp).mapping().right_edge;
+    let Some(overhangs) = &mut (*merged_hsp).mapping_mut().subject_overhangs else {
         return merged_hsp;
-    }
+    };
 
-    if (*(*hsp).map_info).subject_overhangs.is_null()
-        || (*(*(*hsp).map_info).subject_overhangs).right_len == 0
-        || (*(*(*hsp).map_info).subject_overhangs).right.is_null()
-    {
-        (*(*(*merged_hsp).map_info).subject_overhangs).right_len = 0;
-        if !(*(*(*merged_hsp).map_info).subject_overhangs).right.is_null() {
-            sfree!((*(*(*merged_hsp).map_info).subject_overhangs).right);
-            (*(*(*merged_hsp).map_info).subject_overhangs).right = null_mut();
+    match &(*hsp).mapping().subject_overhangs {
+        Some(new) if new.right_len != 0 && new.right.is_some() => {
+            let new_right = &new.right()[..new.right_len as usize];
+            /* `right_len` isn't updated in the original either */
+            match &mut overhangs.right {
+                Some(right) if overhangs.right_len >= new.right_len => right[..new_right.len()].copy_from_slice(new_right),
+                right => *right = Some(CArray::from(new_right)),
+            }
         }
-    } else {
-        let new_right_len: i32 = (*(*(*hsp).map_info).subject_overhangs).right_len;
-        if (*(*(*merged_hsp).map_info).subject_overhangs).right_len < new_right_len {
-            (*(*(*merged_hsp).map_info).subject_overhangs).right = realloc(
-                (*(*(*merged_hsp).map_info).subject_overhangs).right.cast(),
-                new_right_len as usize * size_of::<u8>(),
-            )
-            .cast();
+        _ => {
+            overhangs.right_len = 0;
+            overhangs.right = None;
         }
-        memcpy(
-            (*(*(*merged_hsp).map_info).subject_overhangs).right.cast(),
-            (*(*(*hsp).map_info).subject_overhangs).right.cast(),
-            new_right_len as usize * size_of::<u8>(),
-        );
     }
 
     merged_hsp
@@ -2496,14 +2406,11 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_overlaps(
     /* if there are edits within the overlap region, then try to maximize
     the chain score by assigning a part of the overlap region to the
     HSP that has fewer edits in the overlap */
-    if (*(*(*first).map_info).edits).num_edits > 0
-        && (*(*(*(*first).map_info).edits)
-            .edits
-            .offset(((*(*(*first).map_info).edits).num_edits - 1) as isize))
-        .query_pos
+    if (*first).num_edits() > 0
+        && (*first).edits()[((*first).num_edits() - 1) as usize].query_pos
             >= (*second).query.offset
-        || (*(*(*second).map_info).edits).num_edits > 0
-            && (*(*(*(*second).map_info).edits).edits.add(0)).query_pos <= (*first).query.end
+        || (*second).num_edits() > 0
+            && (*second).edits()[0].query_pos <= (*first).query.end
     {
         /* find nummer of  edits in both HSPs within the overlap and assign
         overlap to the HSP that has fewer edits */
@@ -2511,10 +2418,10 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_overlaps(
         let mut num_second: i32 = 0;
 
         /* find number of edits */
-        i = (*(*(*first).map_info).edits).num_edits - 1;
+        i = (*first).num_edits() - 1;
         while i >= 0 {
-            let edits: *mut JumperEdit = (*(*(*first).map_info).edits).edits;
-            if (*edits.offset(i as isize)).query_pos < (*second).query.offset {
+            let edits = (*first).edits();
+            if edits[i as usize].query_pos < (*second).query.offset {
                 break;
             }
             num_first += 1;
@@ -2522,9 +2429,9 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_overlaps(
         }
 
         i = 0;
-        while i < (*(*(*second).map_info).edits).num_edits {
-            let edits: *mut JumperEdit = (*(*(*second).map_info).edits).edits;
-            if (*edits.offset(i as isize)).query_pos >= (*first).query.end {
+        while i < (*second).num_edits() {
+            let edits = (*second).edits();
+            if edits[i as usize].query_pos >= (*first).query.end {
                 break;
             }
             num_second += 1;
@@ -2532,99 +2439,96 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_overlaps(
         }
 
         if num_first > num_second {
-            while (*(*(*first).map_info).edits).num_edits > 0
-                && (*(*(*(*first).map_info).edits)
-                    .edits
-                    .offset(((*(*(*first).map_info).edits).num_edits - 1) as isize))
-                .query_pos
+            while (*first).num_edits() > 0
+                && (*first).edits()[((*first).num_edits() - 1) as usize].query_pos
                     >= (*second).query.offset
             {
-                let edits: *mut JumperEdit = (*(*(*first).map_info).edits).edits;
-                let mut edge: u8 = (*(*first).map_info).right_edge;
-                let num_edits: i32 = (*(*(*first).map_info).edits).num_edits;
+                let edits = (*first).edits();
+                let mut edge: u8 = (*first).mapping().right_edge;
+                let num_edits: i32 = (*first).num_edits();
                 let mut trim_by: i32;
 
-                if (*edits.offset((num_edits - 1) as isize)).query_pos >= (*first).query.end - 1 {
-                    if (*edits.offset((num_edits - 1) as isize)).subject_base != k_gap {
+                if edits[(num_edits - 1) as usize].query_pos >= (*first).query.end - 1 {
+                    if edits[(num_edits - 1) as usize].subject_base != k_gap {
                         edge = (edge as i32 >> 2) as u8;
-                        edge |= (((*edits.offset((num_edits - 1) as isize)).subject_base as i32) << 2) as u8;
+                        edge |= ((edits[(num_edits - 1) as usize].subject_base as i32) << 2) as u8;
                     }
-                } else if (*edits.offset((num_edits - 1) as isize)).query_pos == query_len - 2
-                    && (*edits.offset((num_edits - 1) as isize)).subject_base == k_gap
+                } else if edits[(num_edits - 1) as usize].query_pos == query_len - 2
+                    && edits[(num_edits - 1) as usize].subject_base == k_gap
                 {
                     edge = ((edge as i32) << 2 | *query.offset((query_len - 1) as isize) as i32) as u8;
                 } else {
-                    if (*edits.offset((num_edits - 1) as isize)).subject_base != k_gap
-                        && (*edits.offset((num_edits - 1) as isize)).query_base != k_gap
+                    if edits[(num_edits - 1) as usize].subject_base != k_gap
+                        && edits[(num_edits - 1) as usize].query_base != k_gap
                     {
-                        edge = (((*edits.offset((num_edits - 1) as isize)).subject_base as i32) << 2
+                        edge = ((edits[(num_edits - 1) as usize].subject_base as i32) << 2
                             | *query
-                                .offset(((*edits.offset((num_edits - 1) as isize)).query_pos + 1) as isize)
+                                .offset((edits[(num_edits - 1) as usize].query_pos + 1) as isize)
                                 as i32) as u8;
-                    } else if (*edits.offset((num_edits - 1) as isize)).subject_base == k_gap {
+                    } else if edits[(num_edits - 1) as usize].subject_base == k_gap {
                         edge = ((*query
-                            .offset(((*edits.offset((num_edits - 1) as isize)).query_pos + 1) as isize)
+                            .offset((edits[(num_edits - 1) as usize].query_pos + 1) as isize)
                             as i32)
                             << 2
                             | *query
-                                .offset(((*edits.offset((num_edits - 1) as isize)).query_pos + 2) as isize)
+                                .offset((edits[(num_edits - 1) as usize].query_pos + 2) as isize)
                                 as i32) as u8;
                     } else {
-                        edge = (((*edits.offset((num_edits - 1) as isize)).subject_base as i32) << 2
-                            | *query.offset((*edits.offset((num_edits - 1) as isize)).query_pos as isize)
+                        edge = ((edits[(num_edits - 1) as usize].subject_base as i32) << 2
+                            | *query.offset(edits[(num_edits - 1) as usize].query_pos as isize)
                                 as i32) as u8;
                     }
                 }
 
                 trim_by = (*first).query.end
-                    - (*edits.offset(((*(*(*first).map_info).edits).num_edits - 1) as isize)).query_pos;
+                    - edits[(num_edits - 1) as usize].query_pos;
                 /* if the edit is an insert in the genome, count genome bases
                 when trimming the HSP */
-                if (*edits.offset((num_edits - 1) as isize)).query_base == k_gap {
+                if edits[(num_edits - 1) as usize].query_base == k_gap {
                     trim_by += 1;
                     /* FIXME: use proper scores here */
                     s_trim_hsp(first, trim_by, FALSE, FALSE, -4, -4, -4, query);
                 } else {
                     s_trim_hsp(first, trim_by, TRUE, FALSE, -4, -4, -4, query);
                 }
-                (*(*first).map_info).right_edge = edge;
+                (*first).mapping_mut().right_edge = edge;
             }
         } else if num_second > num_first {
-            while (*(*(*second).map_info).edits).num_edits > 0
-                && (*(*(*(*second).map_info).edits).edits.add(0)).query_pos < (*first).query.end
+            while (*second).num_edits() > 0
+                && (*second).edits()[0].query_pos < (*first).query.end
             {
-                let edits: *mut JumperEdit = (*(*(*second).map_info).edits).edits;
-                let mut edge: u8 = (*(*second).map_info).left_edge;
+                let edits = (*second).edits();
+                let mut edge: u8 = (*second).mapping().left_edge;
                 #[allow(unused_variables)] // as in the original
                 let mut trim_by: i32;
 
-                if (*edits.add(0)).query_pos == 0 {
-                    if (*edits.add(0)).subject_base != k_gap {
+                if edits[0].query_pos == 0 {
+                    if edits[0].subject_base != k_gap {
                         edge = ((edge as i32) << 2) as u8;
-                        edge |= (*edits.add(0)).subject_base;
+                        edge |= edits[0].subject_base;
                     }
-                } else if (*edits.add(0)).query_pos == 1 && (*edits.add(0)).subject_base == k_gap {
+                } else if edits[0].query_pos == 1 && edits[0].subject_base == k_gap {
                     edge = ((edge as i32) << 2 | *query.add(0) as i32) as u8;
                 } else {
-                    edge = ((*query.offset(((*edits.add(0)).query_pos - 1) as isize) as i32) << 2
-                        | (*edits.add(0)).subject_base as i32) as u8;
+                    edge = ((*query.offset((edits[0].query_pos - 1) as isize) as i32) << 2
+                        | edits[0].subject_base as i32) as u8;
 
-                    if (*edits.add(0)).subject_base == k_gap {
-                        edge = ((*query.offset(((*edits.add(0)).query_pos - 2) as isize) as i32) << 2
-                            | *query.offset(((*edits.add(0)).query_pos - 1) as isize) as i32)
+                    if edits[0].subject_base == k_gap {
+                        edge = ((*query.offset((edits[0].query_pos - 2) as isize) as i32) << 2
+                            | *query.offset((edits[0].query_pos - 1) as isize) as i32)
                             as u8;
                     }
                 }
 
-                trim_by = (*edits.add(0)).query_pos - (*second).query.offset + 1;
+                trim_by = edits[0].query_pos - (*second).query.offset + 1;
                 /* if the edit is an insert in the genome, count genome bases
                 when trimming the HSP */
-                if (*edits.add(0)).query_base == k_gap {
+                if edits[0].query_base == k_gap {
                     trim_by += 1;
                     /* FIXME: use proper scores here */
                     s_trim_hsp(
                         second,
-                        (*edits.add(0)).query_pos - (*second).query.offset + 1,
+                        edits[0].query_pos - (*second).query.offset + 1,
                         FALSE,
                         TRUE,
                         -4,
@@ -2635,7 +2539,7 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_overlaps(
                 } else {
                     s_trim_hsp(
                         second,
-                        (*edits.add(0)).query_pos - (*second).query.offset + 1,
+                        edits[0].query_pos - (*second).query.offset + 1,
                         TRUE,
                         TRUE,
                         -4,
@@ -2644,30 +2548,27 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_overlaps(
                         query,
                     );
                 }
-                (*(*second).map_info).left_edge = edge;
+                (*second).mapping_mut().left_edge = edge;
             }
         } else {
             /* if the number of edits is the same we do not know how to
             divide the overlap */
-            (*(*first).map_info).right_edge &= !MAPPER_SPLICE_SIGNAL as u8;
-            (*(*second).map_info).left_edge &= !MAPPER_SPLICE_SIGNAL as u8;
+            (*first).mapping_mut().right_edge &= !MAPPER_SPLICE_SIGNAL as u8;
+            (*second).mapping_mut().left_edge &= !MAPPER_SPLICE_SIGNAL as u8;
             return 0;
         }
     }
 
     /* give up if there are gaps in the alignments or mismatches still left in
     the overlapping parts */
-    if (*(*(*first).map_info).edits).num_edits > 0
-        && (*(*(*(*first).map_info).edits)
-            .edits
-            .offset(((*(*(*first).map_info).edits).num_edits - 1) as isize))
-        .query_pos
+    if (*first).num_edits() > 0
+        && (*first).edits()[((*first).num_edits() - 1) as usize].query_pos
             >= (*second).query.offset
-        || (*(*(*second).map_info).edits).num_edits > 0
-            && (*(*(*(*second).map_info).edits).edits.add(0)).query_pos <= (*first).query.end
+        || (*second).num_edits() > 0
+            && (*second).edits()[0].query_pos <= (*first).query.end
     {
-        (*(*first).map_info).right_edge &= !MAPPER_SPLICE_SIGNAL as u8;
-        (*(*second).map_info).left_edge &= !MAPPER_SPLICE_SIGNAL as u8;
+        (*first).mapping_mut().right_edge &= !MAPPER_SPLICE_SIGNAL as u8;
+        (*second).mapping_mut().left_edge &= !MAPPER_SPLICE_SIGNAL as u8;
         return 0;
     }
 
@@ -2679,16 +2580,16 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_overlaps(
     }
 
     /* FIXME: lef_edge and right_edge should be changed to subject_overhangs */
-    *subject.add(0) = (((*(*second).map_info).left_edge & 0xf) as i32 >> 2) as u8;
-    *subject.add(1) = (*(*second).map_info).left_edge & 3;
+    *subject.add(0) = (((*second).mapping().left_edge & 0xf) as i32 >> 2) as u8;
+    *subject.add(1) = (*second).mapping().left_edge & 3;
     memcpy(
         subject.add(2).cast(),
         query.offset((*second).query.offset as isize).cast(),
         overlap_len as usize * size_of::<u8>(),
     );
 
-    *subject.offset((2 + overlap_len) as isize) = (((*(*first).map_info).right_edge & 0xf) as i32 >> 2) as u8;
-    *subject.offset((2 + overlap_len + 1) as isize) = (*(*first).map_info).right_edge & 3;
+    *subject.offset((2 + overlap_len) as isize) = (((*first).mapping().right_edge & 0xf) as i32 >> 2) as u8;
+    *subject.offset((2 + overlap_len + 1) as isize) = (*first).mapping().right_edge & 3;
 
     /* search for matching splice signals in the subject sequence */
     k = 0;
@@ -2708,8 +2609,8 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_overlaps(
                 *(*first).gaps_mut().num_mut().last_mut().expect("the edit script is empty") -= d;
                 (*first).score -= d;
                 (*first).num_ident -= d;
-                (*(*first).map_info).right_edge = ((seq & 0xf0) as i32 >> 4) as u8;
-                (*(*first).map_info).right_edge |= MAPPER_SPLICE_SIGNAL as u8;
+                (*first).mapping_mut().right_edge = ((seq & 0xf0) as i32 >> 4) as u8;
+                (*first).mapping_mut().right_edge |= MAPPER_SPLICE_SIGNAL as u8;
 
                 d = i;
                 (*second).query.offset += d;
@@ -2717,8 +2618,8 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_overlaps(
                 (*second).gaps_mut().num_mut()[0] -= d;
                 (*second).score -= d;
                 (*second).num_ident -= d;
-                (*(*second).map_info).left_edge = seq & 0xf;
-                (*(*second).map_info).left_edge |= MAPPER_SPLICE_SIGNAL as u8;
+                (*second).mapping_mut().left_edge = seq & 0xf;
+                (*second).mapping_mut().left_edge |= MAPPER_SPLICE_SIGNAL as u8;
 
                 debug_assert!(
                     (*first).gaps().size() > 1
@@ -2741,8 +2642,8 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_overlaps(
     }
 
     if found == 0 {
-        (*(*first).map_info).right_edge &= !MAPPER_SPLICE_SIGNAL as u8;
-        (*(*second).map_info).left_edge &= !MAPPER_SPLICE_SIGNAL as u8;
+        (*first).mapping_mut().right_edge &= !MAPPER_SPLICE_SIGNAL as u8;
+        (*second).mapping_mut().left_edge &= !MAPPER_SPLICE_SIGNAL as u8;
     }
 
     if !subject.is_null() {
@@ -2753,21 +2654,6 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_overlaps(
     debug_assert!((*second).query.offset < (*second).query.end);
 
     0
-}
-
-pub unsafe extern "C-unwind" fn s_extend_alignment_cleanup(
-    subject: *mut u8,
-    gap_align: *mut BlastGapAlignStruct,
-    edit_script: Option<Box<GapEditScript>>,
-    edits: *mut JumperEditsBlock,
-) {
-    if !subject.is_null() {
-        free(subject.cast());
-    }
-
-    blast_gap_align_struct_free(gap_align);
-    drop(edit_script);
-    jumper_edits_block_free(edits);
 }
 
 /// Extend alignment on one side of an HSP up to a given point (a splice site)
@@ -2782,11 +2668,6 @@ pub unsafe extern "C-unwind" fn s_extend_alignment(
     is_left: Boolean,
 ) -> i32 {
     let o_len: i32;
-    let mut o_seq: *mut u8 = null_mut();
-    let mut subject: *mut u8 = null_mut();
-    let mut gap_align: *mut BlastGapAlignStruct = null_mut();
-    let mut edit_script: Option<Box<GapEditScript>> = None;
-    let mut edits: *mut JumperEditsBlock = null_mut();
     let mut i: i32;
     let mut k: i32;
     let mut s: i32;
@@ -2817,38 +2698,31 @@ pub unsafe extern "C-unwind" fn s_extend_alignment(
 
     if hsp.is_null()
         || query.is_null()
-        || (*hsp).map_info.is_null()
-        || (*(*hsp).map_info).subject_overhangs.is_null()
+        || (*hsp).map_info.is_none()
+        || (*hsp).mapping().subject_overhangs.is_none()
     {
         return -1;
     }
 
     /* length of the subject overgang sequence saved in the HSP */
     o_len = if is_left != 0 {
-        (*(*(*hsp).map_info).subject_overhangs).left_len
+        (*hsp).overhangs().left_len
     } else {
-        (*(*(*hsp).map_info).subject_overhangs).right_len
+        (*hsp).overhangs().right_len
     };
     /* subject sequence */
-    o_seq = if is_left != 0 {
-        (*(*(*hsp).map_info).subject_overhangs).left
-    } else {
-        (*(*(*hsp).map_info).subject_overhangs).right
-    };
-    debug_assert!(!o_seq.is_null());
+    let o_seq = if is_left != 0 { (*hsp).overhangs().left() } else { (*hsp).overhangs().right() };
+    debug_assert!(!o_seq.is_empty());
 
     /* compressed subject sequence (needed for computig jumper edits) */
-    subject = calloc((o_len / 4 + 1) as usize, size_of::<u8>()).cast();
-    if subject.is_null() {
-        return -1;
-    }
+    let mut subject: Vec<u8> = vec![0; (o_len / 4 + 1) as usize];
 
     /* compress subject sequence  */
     k = 6;
     s = 0;
     i = 0;
     while i < o_len {
-        *subject.offset(s as isize) |= ((*o_seq.offset(i as isize) as i32) << k) as u8;
+        subject[s as usize] |= ((o_seq[i as usize] as i32) << k) as u8;
         if k == 0 {
             s += 1;
             k = 8;
@@ -2859,8 +2733,8 @@ pub unsafe extern "C-unwind" fn s_extend_alignment(
 
     /* gap_align is needed in jumper alignment API calls, we only allocate
     fields that will be needed in these calls */
-    gap_align = Box::into_raw(Box::default());
-    let jumper = (*gap_align).jumper.insert(jumper_gap_align_new(o_len * 2));
+    let mut gap_align: Box<BlastGapAlignStruct> = Box::default();
+    let jumper = gap_align.jumper.insert(jumper_gap_align_new(o_len * 2));
 
     /* select jumper table based on the number of expected indels; we allow
     only insertions or only deletions */
@@ -2876,7 +2750,6 @@ pub unsafe extern "C-unwind" fn s_extend_alignment(
         }
         _ => {
             debug_assert!(false);
-            s_extend_alignment_cleanup(subject, gap_align, edit_script, edits);
             return -1;
         }
     }
@@ -2888,7 +2761,7 @@ pub unsafe extern "C-unwind" fn s_extend_alignment(
     required number of macthes at the ends of the alignment. */
     jumper_extend_right_with_traceback(
         query.offset(query_from as isize),
-        o_seq.offset(subject_from as isize),
+        o_seq.as_ptr().offset(subject_from as isize),
         query_gap,
         subject_gap,
         1,
@@ -2927,10 +2800,9 @@ pub unsafe extern "C-unwind" fn s_extend_alignment(
     debug_assert!(subject_ext_len == subject_gap);
 
     /* update gap info in the HSP */
-    edit_script =
+    let mut edit_script =
         jumper_prelim_edit_block_to_gap_edit_script(&jumper.left_prelim_block, &jumper.right_prelim_block);
     if edit_script.is_none() {
-        s_extend_alignment_cleanup(subject, gap_align, edit_script, edits);
         return -1;
     }
 
@@ -2942,33 +2814,26 @@ pub unsafe extern "C-unwind" fn s_extend_alignment(
     }
     debug_assert!((*hsp).gap_info.is_some());
     if (*hsp).gap_info.is_none() {
-        s_extend_alignment_cleanup(subject, gap_align, edit_script, edits);
         return -1;
     }
 
     /* update jumper edits */
-    (*gap_align).query_start = query_from;
-    (*gap_align).query_stop = query_from + query_ext_len;
-    (*gap_align).subject_start = subject_from;
-    (*gap_align).subject_stop = subject_from + subject_ext_len;
-    edits = jumper_find_edits(query, subject, gap_align);
-    debug_assert!(!edits.is_null());
-    if edits.is_null() {
-        s_extend_alignment_cleanup(subject, gap_align, None, edits);
-        return -1;
-    }
+    gap_align.query_start = query_from;
+    gap_align.query_stop = query_from + query_ext_len;
+    gap_align.subject_start = subject_from;
+    gap_align.subject_stop = subject_from + subject_ext_len;
+    let mut edits = jumper_find_edits(query, subject.as_ptr(), &raw mut *gap_align);
+    debug_assert!(edits.is_some());
 
+    let info = (*hsp).mapping_mut();
     if is_left != 0 {
-        (*(*hsp).map_info).edits =
-            jumper_edits_block_combine(&raw mut edits, &raw mut (*(*hsp).map_info).edits);
+        info.edits = jumper_edits_block_combine(&mut edits, &mut info.edits);
     } else {
-        (*(*hsp).map_info).edits =
-            jumper_edits_block_combine(&raw mut (*(*hsp).map_info).edits, &raw mut edits);
-        debug_assert!(edits.is_null());
+        info.edits = jumper_edits_block_combine(&mut info.edits, &mut edits);
+        debug_assert!(edits.is_none());
     }
-    debug_assert!(!(*(*hsp).map_info).edits.is_null());
-    if (*(*hsp).map_info).edits.is_null() {
-        s_extend_alignment_cleanup(subject, gap_align, None, edits);
+    debug_assert!(info.edits.is_some());
+    if info.edits.is_none() {
         return -1;
     }
 
@@ -2989,15 +2854,6 @@ pub unsafe extern "C-unwind" fn s_extend_alignment(
     );
 
     debug_assert!((*hsp).gap_info.is_some());
-    debug_assert!(!(*(*hsp).map_info).edits.is_null());
-
-    debug_assert!(!subject.is_null());
-
-    if !subject.is_null() {
-        free(subject.cast());
-    }
-    blast_gap_align_struct_free(gap_align);
-
     0
 }
 
@@ -3034,10 +2890,10 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_gap(
         return -1;
     }
 
-    if (*(*first).map_info).subject_overhangs.is_null()
-        || (*(*(*first).map_info).subject_overhangs).right.is_null()
-        || (*(*second).map_info).subject_overhangs.is_null()
-        || (*(*(*second).map_info).subject_overhangs).left.is_null()
+    if (*first).mapping().subject_overhangs.is_none()
+        || (*first).overhangs().right.is_none()
+        || (*second).mapping().subject_overhangs.is_none()
+        || (*second).overhangs().left.is_none()
     {
         return -1;
     }
@@ -3047,14 +2903,14 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_gap(
 
     /* we do not have enough subject sequence saved (-1 because we allow up to
     one indel) */
-    if query_gap > (*(*(*first).map_info).subject_overhangs).right_len - 2
-        || query_gap > (*(*(*second).map_info).subject_overhangs).left_len - 2
+    if query_gap > (*first).overhangs().right_len - 2
+        || query_gap > (*second).overhangs().left_len - 2
     {
         return 0;
     }
 
-    first_len = (*(*(*first).map_info).subject_overhangs).right_len;
-    second_len = (*(*(*second).map_info).subject_overhangs).left_len;
+    first_len = (*first).overhangs().right_len;
+    second_len = (*second).overhangs().left_len;
 
     /* assume that the begining of intron was found, search for the splice
     signal at the end of the first HSP */
@@ -3072,12 +2928,12 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_gap(
             let mut seq: u8;
 
             if q == 0 {
-                seq = ((*(*(*(*first).map_info).subject_overhangs).right.add(0) as i32) << 6
-                    | (*(*(*(*first).map_info).subject_overhangs).right.add(1) as i32) << 4)
+                seq = (((*first).overhangs().right()[0] as i32) << 6
+                    | ((*first).overhangs().right()[1] as i32) << 4)
                     as u8;
             } else if q == 1 {
                 seq = ((*query.offset(((*first).query.end - 1) as isize) as i32) << 6
-                    | (*(*(*(*first).map_info).subject_overhangs).right.add(0) as i32) << 4)
+                    | ((*first).overhangs().right()[0] as i32) << 4)
                     as u8;
             } else if q > 1 {
                 seq = ((*query.offset(((*first).query.end - q) as isize) as i32) << 6
@@ -3094,15 +2950,15 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_gap(
 
             /* location of the splice signa in subject overhang if there are no
             indels */
-            start = (*(*(*second).map_info).subject_overhangs).left_len - 1 - query_gap - 2 - q;
+            start = (*second).overhangs().left_len - 1 - query_gap - 2 - q;
 
             /* search for the splice signal at the end of intron;
             allow for up to 1 indel */
             i = MAX(start - 1, 0);
             while i <= MIN(start + 1, second_len - 2) {
                 seq &= 0xf0;
-                seq |= ((*(*(*(*second).map_info).subject_overhangs).left.offset(i as isize) as i32) << 2
-                    | *(*(*(*second).map_info).subject_overhangs).left.offset((i + 1) as isize) as i32)
+                seq |= (((*second).overhangs().left()[i as usize] as i32) << 2
+                    | (*second).overhangs().left()[(i + 1) as usize] as i32)
                     as u8;
 
                 /* if the splice signal found extend the alignment */
@@ -3133,7 +2989,7 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_gap(
                         (*first).query.end,
                         (*second).query.offset - 1,
                         i + 2,
-                        (*(*(*second).map_info).subject_overhangs).left_len - 1,
+                        (*second).overhangs().left_len - 1,
                         score_options,
                         TRUE,
                     );
@@ -3167,19 +3023,19 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_gap(
             let end: i32;
             let mut seq: u8;
             if q == 0 {
-                seq = ((*(*(*(*second).map_info).subject_overhangs).left.offset((second_len - 2) as isize)
+                seq = (((*second).overhangs().left()[(second_len - 2) as usize]
                     as i32)
                     << 2
-                    | *(*(*(*second).map_info).subject_overhangs).left.offset((second_len - 1) as isize)
+                    | (*second).overhangs().left()[(second_len - 1) as usize]
                         as i32) as u8;
             } else if q == 1 {
-                seq = ((*(*(*(*second).map_info).subject_overhangs).left.offset((second_len - 1) as isize)
+                seq = (((*second).overhangs().left()[(second_len - 1) as usize]
                     as i32)
                     << 2
                     | *query.offset((*second).query.offset as isize) as i32) as u8;
             } else if q > 1 {
-                if (*(*(*second).map_info).edits).num_edits > 0
-                    && (*(*(*(*second).map_info).edits).edits.add(0)).query_pos < q - 2
+                if (*second).num_edits() > 0
+                    && (*second).edits()[0].query_pos < q - 2
                 {
                     break;
                 }
@@ -3204,8 +3060,8 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_gap(
             i = MAX(end - 1, 0);
             while i <= MIN(end + 1, first_len - 2) {
                 seq &= 0xf;
-                seq |= ((*(*(*(*first).map_info).subject_overhangs).right.offset(i as isize) as i32) << 6
-                    | (*(*(*(*first).map_info).subject_overhangs).right.offset((i + 1) as isize) as i32) << 4)
+                seq |= (((*first).overhangs().right()[i as usize] as i32) << 6
+                    | ((*first).overhangs().right()[(i + 1) as usize] as i32) << 4)
                     as u8;
 
                 if seq == signals[k as usize] {
@@ -3256,10 +3112,10 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_gap(
     }
 
     if found != 0 {
-        (*(*first).map_info).right_edge = ((signal & 0xf0) as i32 >> 4) as u8;
-        (*(*first).map_info).right_edge |= MAPPER_SPLICE_SIGNAL as u8;
-        (*(*second).map_info).left_edge = signal & 0xf;
-        (*(*second).map_info).left_edge |= MAPPER_SPLICE_SIGNAL as u8;
+        (*first).mapping_mut().right_edge = ((signal & 0xf0) as i32 >> 4) as u8;
+        (*first).mapping_mut().right_edge |= MAPPER_SPLICE_SIGNAL as u8;
+        (*second).mapping_mut().left_edge = signal & 0xf;
+        (*second).mapping_mut().left_edge |= MAPPER_SPLICE_SIGNAL as u8;
 
         debug_assert!(
             (*first).gaps().size() > 1
@@ -3273,8 +3129,8 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_gap(
                     == (*second).subject.end - (*second).subject.offset
         );
     } else {
-        (*(*first).map_info).right_edge &= !MAPPER_SPLICE_SIGNAL as u8;
-        (*(*second).map_info).left_edge &= !MAPPER_SPLICE_SIGNAL as u8;
+        (*first).mapping_mut().right_edge &= !MAPPER_SPLICE_SIGNAL as u8;
+        (*second).mapping_mut().left_edge &= !MAPPER_SPLICE_SIGNAL as u8;
     }
 
     0
@@ -3500,8 +3356,8 @@ pub unsafe extern "C-unwind" fn s_intron_to_gap(
     } else {
         /* something went wrong with merging, use the initial HSPs */
         /* remove splice signal */
-        (*(*(*h).hsp).map_info).right_edge &= !MAPPER_SPLICE_SIGNAL as u8;
-        (*(*(*next).hsp).map_info).left_edge &= !MAPPER_SPLICE_SIGNAL as u8;
+        (*(*h).hsp).mapping_mut().right_edge &= !MAPPER_SPLICE_SIGNAL as u8;
+        (*(*next).hsp).mapping_mut().left_edge &= !MAPPER_SPLICE_SIGNAL as u8;
 
         (*(*h).next).next = following;
         h = (*h).next;
@@ -3557,7 +3413,7 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions(
                 - ((*(*next).hsp).query.offset - (*(*h).hsp).query.end)
                 < 30
                 && (*(*next).hsp).subject.offset - (*(*h).hsp).subject.end
-                    < (*(*(*(*h).hsp).map_info).subject_overhangs).right_len
+                    < (*(*h).hsp).overhangs().right_len
             {
                 /* this condition is needed to align unaligned query bases */
 
@@ -3626,13 +3482,13 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions(
                         consensus_only,
                     );
 
-                    if (*(*(*h).hsp).map_info).right_edge as i32 & MAPPER_SPLICE_SIGNAL == 0 {
+                    if (*(*h).hsp).mapping().right_edge as i32 & MAPPER_SPLICE_SIGNAL == 0 {
                         s_trim_overlap((*h).hsp, (*next).hsp, query);
                     }
 
                     /* if the intron is shorter than 30 bases, replace it with
                     deletion and merge HSPs */
-                    if (*(*(*h).hsp).map_info).right_edge as i32 & MAPPER_SPLICE_SIGNAL != 0
+                    if (*(*h).hsp).mapping().right_edge as i32 & MAPPER_SPLICE_SIGNAL != 0
                         && (*(*next).hsp).subject.offset - (*(*h).hsp).subject.end < 30
                     {
                         s_intron_to_gap(h, next, query, scoring_opts);
@@ -3641,17 +3497,17 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions(
                     }
                 } else if (*(*next).hsp).query.offset - (*(*h).hsp).query.end > 0
                     && (*(*next).hsp).query.offset - (*(*h).hsp).query.end
-                        < (*(*(*(*h).hsp).map_info).subject_overhangs).right_len
+                        < (*(*h).hsp).overhangs().right_len
                 {
                     s_find_splice_junctions_for_gap((*h).hsp, (*next).hsp, query, query_len, scoring_opts);
 
-                    if (*(*(*h).hsp).map_info).right_edge as i32 & MAPPER_SPLICE_SIGNAL == 0 {
+                    if (*(*h).hsp).mapping().right_edge as i32 & MAPPER_SPLICE_SIGNAL == 0 {
                         s_trim_overlap((*h).hsp, (*next).hsp, query);
                     }
 
                     /* if the intron is shorter than 30 bases, replace it with
                     deletion and merge HSPs */
-                    if (*(*(*h).hsp).map_info).right_edge as i32 & MAPPER_SPLICE_SIGNAL != 0
+                    if (*(*h).hsp).mapping().right_edge as i32 & MAPPER_SPLICE_SIGNAL != 0
                         && (*(*next).hsp).subject.offset - (*(*h).hsp).subject.end < 30
                     {
                         s_intron_to_gap(h, next, query, scoring_opts);
@@ -4131,8 +3987,8 @@ pub unsafe extern "C-unwind" fn s_trim_chain_start_to_subj_pos(
     (*chain).score -= old_score - (*hsp).score;
 
     /* remove splice signals and exon flags */
-    (*(*hsp).map_info).left_edge &= (0xff ^ MAPPER_SPLICE_SIGNAL) as u8;
-    (*(*hsp).map_info).left_edge &= (0xff ^ MAPPER_EXON) as u8;
+    (*hsp).mapping_mut().left_edge &= (0xff ^ MAPPER_SPLICE_SIGNAL) as u8;
+    (*hsp).mapping_mut().left_edge &= (0xff ^ MAPPER_EXON) as u8;
 
     /* check whether the HSP is contained within the next one and remove it
     if it is */
@@ -4215,8 +4071,8 @@ pub unsafe extern "C-unwind" fn s_trim_chain_end_to_subj_pos(
     (*chain).score -= old_score - (*hsp).score;
 
     /* remove splice signals and exon flags */
-    (*(*hsp).map_info).right_edge &= (0xff ^ MAPPER_SPLICE_SIGNAL) as u8;
-    (*(*hsp).map_info).right_edge &= (0xff ^ MAPPER_EXON) as u8;
+    (*hsp).mapping_mut().right_edge &= (0xff ^ MAPPER_SPLICE_SIGNAL) as u8;
+    (*hsp).mapping_mut().right_edge &= (0xff ^ MAPPER_EXON) as u8;
 
     /* check whether the HSP is contained within the next one and remove it
     if it is */

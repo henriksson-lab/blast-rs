@@ -5,7 +5,7 @@ use core::ptr::{null, null_mut};
 use libc::{calloc, free, malloc, memcpy, memset, realloc};
 use ncbi_toolkit::c_compat::qsort_array;
 use ncbi_toolkit::c_compat::getenv;
-use crate::algo::blast::core::c_array::ptr;
+use crate::algo::blast::core::c_array::{CArray, ptr};
 use crate::algo::blast::core::blast_def::{BLAST_CMP, BLAST_SequenceBlk, CODON_LENGTH, SBlastTargetTranslation, SPHIQueryInfo, sfree};
 use crate::algo::blast::core::blast_encoding::{EBlastEncoding, eBlastEncodingNcbi4na, eBlastEncodingNucleotide};
 use crate::algo::blast::core::blast_hits_priv::CONTAINED_IN_HSP;
@@ -20,7 +20,7 @@ use crate::algo::blast::core::blast_seqsrc::{BLAST_SEQSRC_EXCLUDED, BlastSeqSrc,
 use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_KarlinBlk, blast_gap_decay_divisor, blast_karlin_sto_e_simple, blast_spouge_sto_e, score_matrix};
 use crate::algo::blast::core::blast_util::{FENCE_SENTRY, MAX_FULL_TRANSLATION, blast_frame_to_context, blast_get_partial_translation, blast_get_translation, blast_target_translation_free, blast_target_translation_new, get_reverse_nucl_sequence};
 use crate::algo::blast::core::gapinfo::{GapEditScript, eGapAlignDel, eGapAlignDel1, eGapAlignDel2, eGapAlignIns, eGapAlignIns1, eGapAlignIns2, eGapAlignSub, gap_edit_script_dup, gap_edit_script_new, gap_edit_script_partial_copy};
-use crate::algo::blast::core::jumper::{JumperEditsBlock, SequenceOverhangs, jumper_edits_block_dup, jumper_edits_block_free, sequence_overhangs_free};
+use crate::algo::blast::core::jumper::{JumperEdit, JumperEditsBlock, SequenceOverhangs, jumper_edits_block_dup};
 use crate::algo::blast::core::ncbi_std::{ABS, Boolean, FALSE, INT4_MAX, MAX, MIN, NCBIMATH_LN2, TRUE};
 use crate::algo::blast::core::pattern::SPHIPatternSearchBlk;
 use ncbi_toolkit::c_compat::{exp, log, post_inc, pre_dec};
@@ -65,11 +65,11 @@ pub struct SPHIHspInfo {
 
 /// Mapping information for an HSP
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Default)]
 pub struct BlastHSPMappingInfo {
     /// Information about mismatches and gaps, used
     /// for mapping short reads
-    pub edits: *mut JumperEditsBlock,
+    pub edits: Option<Box<JumperEditsBlock>>,
     /// Two subject bases before the alignment in the four
     /// least significant bits and flags in most significat
     /// bits (for RNA-seq mapping)
@@ -80,7 +80,7 @@ pub struct BlastHSPMappingInfo {
     /// Additional information about this HSP
     pub flags: i32,
     /// Unaligned subject subsequence
-    pub subject_overhangs: *mut SequenceOverhangs,
+    pub subject_overhangs: Option<Box<SequenceOverhangs>>,
 }
 
 /// Structure holding all information about an HSP
@@ -115,10 +115,36 @@ pub struct BlastHSP {
     /// match.
     pub pat_info: Option<Box<SPHIHspInfo>>,
     pub num_positives: i32,
-    pub map_info: *mut BlastHSPMappingInfo,
+    pub map_info: Option<Box<BlastHSPMappingInfo>>,
 }
 
 impl BlastHSP {
+    /// In Magic-BLAST, where every HSP has one
+    pub fn mapping(&self) -> &BlastHSPMappingInfo {
+        self.map_info.as_deref().expect("the HSP has no mapping information")
+    }
+
+    pub fn mapping_mut(&mut self) -> &mut BlastHSPMappingInfo {
+        self.map_info.as_deref_mut().expect("the HSP has no mapping information")
+    }
+
+    /// Those of `mapping()`
+    pub fn edits(&self) -> &[JumperEdit] {
+        self.mapping().edits.as_deref().expect("the HSP has no edits").edits()
+    }
+
+    pub fn num_edits(&self) -> i32 {
+        self.mapping().edits.as_deref().expect("the HSP has no edits").num_edits
+    }
+
+    pub fn edits_mut(&mut self) -> &mut JumperEditsBlock {
+        self.mapping_mut().edits.as_deref_mut().expect("the HSP has no edits")
+    }
+
+    pub fn overhangs(&self) -> &SequenceOverhangs {
+        self.mapping().subject_overhangs.as_deref().expect("the HSP has no overhangs")
+    }
+
     /// In PHI BLAST, where every HSP has one
     pub fn pattern(&self) -> &SPHIHspInfo {
         self.pat_info.as_deref().expect("the HSP has no pattern")
@@ -296,7 +322,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_free(mut hsp: *mut BlastHSP) -> *mut B
         return null_mut();
     }
     (*hsp).gap_info = None;
-    (*hsp).map_info = blast_hsp_mapping_info_free((*hsp).map_info);
+    (*hsp).map_info = None;
     (*hsp).pat_info = None;
     sfree!(hsp);
     null_mut()
@@ -356,25 +382,8 @@ pub unsafe extern "C-unwind" fn blast_hsp_init(
     0
 }
 
-pub unsafe extern "C-unwind" fn blast_hsp_mapping_info_free(
-    mut info: *mut BlastHSPMappingInfo,
-) -> *mut BlastHSPMappingInfo {
-    if info.is_null() {
-        return null_mut();
-    }
-
-    (*info).edits = jumper_edits_block_free((*info).edits);
-    if !(*info).subject_overhangs.is_null() {
-        sequence_overhangs_free((*info).subject_overhangs);
-    }
-    sfree!(info);
-
-    null_mut()
-}
-
-pub unsafe extern "C-unwind" fn blast_hsp_mapping_info_new() -> *mut BlastHSPMappingInfo {
-    let retval: *mut BlastHSPMappingInfo = calloc(1, size_of::<BlastHSPMappingInfo>()).cast();
-    retval
+pub extern "C-unwind" fn blast_hsp_mapping_info_new() -> Box<BlastHSPMappingInfo> {
+    Box::default()
 }
 
 /// Calculated the number of HSPs that should be saved.
@@ -468,59 +477,32 @@ pub unsafe extern "C-unwind" fn blast_hsp_clone(hsp: *const BlastHSP) -> *mut Bl
         }
 
         /* copy short read mapping data */
-        if !(*hsp).map_info.is_null() {
-            (*retval).map_info = blast_hsp_mapping_info_new();
-            if (*retval).map_info.is_null() {
+        if let Some(old) = &(*hsp).map_info {
+            let mut info = blast_hsp_mapping_info_new();
+            info.edits = jumper_edits_block_dup(old.edits.as_deref());
+            if info.edits.is_none() {
                 blast_hsp_free(retval);
                 return null_mut();
             }
-            (*(*retval).map_info).edits = jumper_edits_block_dup((*(*hsp).map_info).edits);
-            if (*(*retval).map_info).edits.is_null() {
-                blast_hsp_free(retval);
-                return null_mut();
+            info.left_edge = old.left_edge;
+            info.right_edge = old.right_edge;
+
+            if let Some(old) = &old.subject_overhangs {
+                let mut copy: Box<SequenceOverhangs> = Box::default();
+
+                if old.left.is_some() && old.left_len > 0 {
+                    copy.left_len = old.left_len;
+                    copy.left = Some(CArray::from(&old.left()[..old.left_len as usize]));
+                }
+
+                if old.right.is_some() && old.right_len > 0 {
+                    copy.right_len = old.right_len;
+                    copy.right = Some(CArray::from(&old.right()[..old.right_len as usize]));
+                }
+
+                info.subject_overhangs = Some(copy);
             }
-            (*(*retval).map_info).left_edge = (*(*hsp).map_info).left_edge;
-            (*(*retval).map_info).right_edge = (*(*hsp).map_info).right_edge;
-
-            if !(*(*hsp).map_info).subject_overhangs.is_null() {
-                let old: *mut SequenceOverhangs = (*(*hsp).map_info).subject_overhangs;
-                let copy: *mut SequenceOverhangs = calloc(1, size_of::<SequenceOverhangs>()).cast();
-                if copy.is_null() {
-                    blast_hsp_free(retval);
-                    return null_mut();
-                }
-
-                if !(*old).left.is_null() && (*old).left_len > 0 {
-                    (*copy).left_len = (*old).left_len;
-                    (*copy).left = malloc((*copy).left_len as usize * size_of::<u8>()).cast();
-                    if (*copy).left.is_null() {
-                        sequence_overhangs_free(copy);
-                        blast_hsp_free(retval);
-                        return null_mut();
-                    }
-                    memcpy(
-                        (*copy).left.cast(),
-                        (*old).left.cast(),
-                        (*copy).left_len as usize * size_of::<u8>(),
-                    );
-                }
-
-                if !(*old).right.is_null() && (*old).right_len > 0 {
-                    (*copy).right_len = (*old).right_len;
-                    (*copy).right = malloc((*copy).right_len as usize * size_of::<u8>()).cast();
-                    if (*copy).right.is_null() {
-                        sequence_overhangs_free(copy);
-                        blast_hsp_free(retval);
-                    }
-                    memcpy(
-                        (*copy).right.cast(),
-                        (*old).right.cast(),
-                        (*copy).right_len as usize * size_of::<u8>(),
-                    );
-                }
-
-                (*(*retval).map_info).subject_overhangs = copy;
-            }
+            (*retval).map_info = Some(info);
         }
 
         /* copy phi-blast pattern data */

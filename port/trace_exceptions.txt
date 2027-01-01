@@ -75,3 +75,4 @@ Blast_KarlinBlkCopy | function | the blocks are cloned in most places where C co
 Blast_QueryIsPssm | function | s_BlastScoreBlk_Copy asks once, and C again for each context. Compared directly in tests/diff_direct.rs
 Blast_KarlinLambdaNR | sfp | that of s_CalcLambda has no array of its own, and the function only reads it
 SBlastScoreMatrixNew | function | in C SPsiBlastScoreMatrixNew calls it, the port allocates that matrix in place. Compared directly in tests/diff_direct.rs
+BLAST_GapAlignStructFree | function | s_ExtendAlignment owns the structure, and the original frees it. It returns nothing to compare

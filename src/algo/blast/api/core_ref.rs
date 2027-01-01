@@ -3,6 +3,7 @@
 //! A view is made once from a pointer, which is the unsafe step; what the structure points to is then reached without `unsafe`. A view derefs
 //! to its structure for the plain members, but can't replace pointers in it.
 use super::blast_aux::{CBlastHSPResults, CSPHIQueryInfo};
+use crate::algo::blast::core::c_array::ptr;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, SPHIPatternInfo, SPHIQueryInfo};
 use crate::algo::blast::core::blast_encoding::BLASTAA_SIZE;
 use crate::algo::blast::core::blast_hits::*;
@@ -11,7 +12,7 @@ use crate::algo::blast::core::blast_query_info::{BlastContextInfo, BlastQueryInf
 use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_GumbelBlk, Blast_KarlinBlk, karlin_blk, s_psi_blast_score_matrix_new};
 use crate::algo::blast::core::pattern::sphi_query_info_copy;
 use crate::algo::blast::core::gapinfo::EGapAlignOpType;
-use crate::algo::blast::core::jumper::{JumperEdit, JumperEditsBlock};
+use crate::algo::blast::core::jumper::JumperEdit;
 use crate::algo::blast::core::ncbi_std::Boolean;
 use crate::algo::blast::core::spliced_hits::{BlastMappingResults, HSPChain};
 use core::ffi::{CStr, c_char};
@@ -266,13 +267,13 @@ impl<'a> CCoreRef<'a, BlastHSP> {
     }
 
     pub fn mapping(self) -> Option<CCoreRef<'a, BlastHSPMappingInfo>> {
-        self.x_ref(self.map_info)
+        self.x_ref(ptr(&self.get_ref().map_info))
     }
 
     /// Mismatches and gaps of a mapped read
     pub fn edits(self) -> &'a [JumperEdit] {
-        match self.mapping().and_then(|info| self.x_ref::<JumperEditsBlock>(info.edits)) {
-            Some(block) => self.x_slice(block.edits, block.num_edits),
+        match &self.get_ref().map_info {
+            Some(info) => info.edits.as_deref().map_or(&[], |block| block.edits()),
             None => &[],
         }
     }

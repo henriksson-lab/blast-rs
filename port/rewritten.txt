@@ -250,3 +250,7 @@ ListNodeFree | gone | the lists are vectors
 ListNodeFreeData | gone | the lists are vectors
 ListNode | gone | the lists are vectors
 SBlastScoreMatrixFree | gone | the matrix owns its memory
+JumperEditsBlockFree | gone | JumperEditsBlock owns its memory
+SequenceOverhangsFree | gone | SequenceOverhangs owns its memory
+BlastHSPMappingInfoFree | gone | BlastHSPMappingInfo owns its memory
+s_ExtendAlignmentCleanup | gone | everything it frees is owned

@@ -182,3 +182,7 @@ score_matrix | place | of blast_stat.rs: the field of a score block
 BlastScoreBlkNew | calls | memory that can't be allocated ends the program in Rust
 SBlastScoreMatrixNew | calls | the rows are owned
 SPsiBlastScoreMatrixNew | calls | the matrix of it has another type, which doesn't own the rows
+Blast_HSPClone | calls | the pattern information is cloned
+s_BlastHSPCopy | calls | the pattern information is cloned
+s_ExtendAlignment | calls | the structure is owned
+s_MergeHSPs | calls | memory that can't be allocated ends the program in Rust, and the overhangs are owned
