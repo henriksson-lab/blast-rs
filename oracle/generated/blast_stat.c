@@ -5,11 +5,6 @@
 
 void oracle_report_blast_stat(oracle_sink sink, void* ctx)
 {
-    R("MatrixInfo", sizeof((*(MatrixInfo*)0)), 0, _Alignof(__typeof__((*(MatrixInfo*)0))));
-    F("MatrixInfo", "name", (*(MatrixInfo*)0), name);
-    F("MatrixInfo", "values", (*(MatrixInfo*)0), values);
-    F("MatrixInfo", "prefs", (*(MatrixInfo*)0), prefs);
-    F("MatrixInfo", "max_number_values", (*(MatrixInfo*)0), max_number_values);
     R("BLAST_LetterProb", sizeof((*(BLAST_LetterProb*)0)), 0, _Alignof(__typeof__((*(BLAST_LetterProb*)0))));
     F("BLAST_LetterProb", "ch", (*(BLAST_LetterProb*)0), ch);
     F("BLAST_LetterProb", "p", (*(BLAST_LetterProb*)0), p);

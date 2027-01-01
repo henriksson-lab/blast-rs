@@ -39,7 +39,6 @@ use ncbi_toolkit::objects::seqloc::*;
 use ncbi_toolkit::util::range::{CRange, TSeqRange};
 use ncbi_toolkit::{NCBI_THROW, STR};
 use core::cell::Cell;
-use core::ffi::{CStr, c_char};
 use core::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
@@ -325,16 +324,9 @@ pub fn program_name_to_enum(program_name: &[u8]) -> Result<EProgram, CException>
 
 /// Returns a string program name, given a blast::EBlastProgramType enumeration.
 pub fn blast_program_name_from_type(program: EBlastProgramType) -> string {
-    unsafe {
-        let mut program_string: *mut c_char = null_mut();
-        if blast_number2_program(program, &mut program_string) == 0 {
-            let retval = CStr::from_ptr(program_string).to_bytes().to_vec();
-            sfree!(program_string);
-            retval
-        } else {
-            string::new()
-        }
-    }
+    let mut program_string = None;
+    blast_number2_program(program, Some(&mut program_string));
+    program_string.map_or(string::new(), |name| name.to_bytes().to_vec())
 }
 
 /// Map a range within the target range to coordinates of the whole; the target itself if it lies outside.

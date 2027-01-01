@@ -142,6 +142,7 @@ above 127 in all formats, most branches of `seqtitle.rs`.
   runs without network, as NCBI's would ask GenBank.
 - `tools/programs/igblast/setup.sh WORK`, then `cases.py` and `compare.py WORK CASES`: the same for IgBLAST.
 - `tools/programs/links.sh DIR`: makes `blastp` etc. next to `blast-rs`, for tools that expect NCBI's file names.
+- `tools/programs/bench.py WORK NCBI_BIN BLAST_RS`: the benchmarks in the main README, with larger queries and several threads.
 - `tools/programs/speed.py WORK REPO`: cycles of the programs, ours and NCBI's. `builds.py` compares builds of ours, `profile.py`
   shows where the time goes.
 - `tools/programs/search/damage.py`: cuts or changes archives, PSSMs and search strategies at random, and compares again.

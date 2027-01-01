@@ -2,7 +2,9 @@
 
 use core::ffi::{c_long, c_void};
 use core::ptr::{null, null_mut};
-use libc::{calloc, free, getenv, memcpy, memset, qsort, realloc};
+use libc::{calloc, free, memcpy, memset, realloc};
+use ncbi_toolkit::c_compat::qsort_array;
+use ncbi_toolkit::c_compat::getenv;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastOffsetPair, BlastSeqLoc, COMPRESSION_RATIO, sfree};
 use crate::algo::blast::core::blast_gapalign::BlastGapAlignStruct;
 use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, blast_hsp_free, blast_hsp_init, blast_hsp_list_free, blast_hsp_list_new, blast_hsp_list_save_hsp, blast_hsp_mapping_info_new};
@@ -3159,7 +3161,7 @@ pub unsafe extern "C-unwind" fn s_create_hsp(
     let status: i32;
     let mut new_hsp: *mut BlastHSP = null_mut();
 
-    if getenv(c"MAPPER_NO_GAP_SHIFT".as_ptr()).is_null() {
+    if !getenv("MAPPER_NO_GAP_SHIFT").is_some() {
         s_shift_gaps(
             gap_align,
             query_seq,
@@ -3264,12 +3266,7 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
     is critical to reduce as much as possible all work that is not the
     actual examination of sequence data */
     /* Sort word hits by diagnal, query, and subject position */
-    qsort(
-        offset_pairs.cast(),
-        num_hits as usize,
-        size_of::<BlastOffsetPair>(),
-        Some(s_compare_offset_pairs_by_diag_query),
-    );
+    qsort_array::<BlastOffsetPair>(offset_pairs, num_hits as usize, |a, b| s_compare_offset_pairs_by_diag_query(a.cast(), b.cast()));
 
     while index < num_hits {
         let mut s_offset: i32 = (*offset_pairs.offset(index as isize)).qs_offsets.s_off as i32;
@@ -3394,7 +3391,7 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
             gap positions in the alignment are arbitrary. Here we ensure
             that gaps will be at the same postitions for all reads
             that map to the same place in the genome. */
-            if getenv(c"MAPPER_NO_GAP_SHIFT".as_ptr()).is_null() {
+            if !getenv("MAPPER_NO_GAP_SHIFT").is_some() {
                 s_shift_gaps(
                     gap_align,
                     query_seq,
@@ -3458,7 +3455,7 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
             does not succeed, then look for 4-base word matches from
             query overhangs. */
             /* first for the right end of the query */
-            if !getenv(c"MAPPER_USE_SMALL_WORDS".as_ptr()).is_null()
+            if getenv("MAPPER_USE_SMALL_WORDS").is_some()
                 && query_len - (*new_hsp).query.end < 16
                 && query_len - (*new_hsp).query.end >= SUBJECT_INDEX_WORD_LENGTH
                 && (*subject).length - (*new_hsp).subject.end >= k_min_subject_overhang
@@ -3652,7 +3649,7 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                 }
             }
 
-            if !getenv(c"MAPPER_USE_SMALL_WORDS".as_ptr()).is_null()
+            if getenv("MAPPER_USE_SMALL_WORDS").is_some()
                 && (*new_hsp).query.offset < 16
                 && (*new_hsp).query.offset >= SUBJECT_INDEX_WORD_LENGTH
                 && (*new_hsp).subject.offset >= k_min_subject_overhang

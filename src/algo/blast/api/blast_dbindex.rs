@@ -285,10 +285,7 @@ impl CIndexedDb_Old {
 
 /// `atoi`
 fn s_atoi(s: &[u8]) -> i32 {
-    let mut z = s.to_vec();
-    z.push(0);
-    // Safety: it ends with a zero
-    unsafe { libc::atoi(z.as_ptr() as *const _) }
+    ncbi_toolkit::c_number::atoi(s)
 }
 
 impl CIndexedDb for CIndexedDb_Old {

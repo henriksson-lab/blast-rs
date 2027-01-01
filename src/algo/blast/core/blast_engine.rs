@@ -3,7 +3,8 @@
 use core::ffi::c_void;
 use std::sync::Mutex;
 use core::ptr::{null, null_mut};
-use libc::{calloc, getenv, malloc, memset};
+use libc::{calloc, malloc, memset};
+use ncbi_toolkit::c_compat::getenv;
 use crate::algo::blast::core::c_array::{ptr, ptr_mut};
 use crate::algo::blast::core::aa_ungapped::{blast_aa_word_finder, blast_rps_word_finder};
 use crate::algo::blast::core::blast_aalookup::{BlastAaLookupTable, BlastCompressedAaLookupTable, BlastRPSLookupTable};
@@ -1786,7 +1787,7 @@ pub unsafe fn blast_preliminary_search_engine(
             }
 
             /* Do anchored search for mapping */
-            if blast_program_is_mapping(program_number) != 0 && !getenv(c"MAPPER_ANCHOR".as_ptr()).is_null() {
+            if blast_program_is_mapping(program_number) != 0 && getenv("MAPPER_ANCHOR").is_some() {
                 let word_size: i32 = 12;
 
                 do_anchored_search(

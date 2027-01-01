@@ -541,7 +541,7 @@ impl IBlastCmdLineArgs for CGenericSearchArgs {
         let has_matrix = args.is_set(kArgMatrixName);
         if has_matrix {
             let name = c_str(args.get(kArgMatrixName)?.as_string()?);
-            unsafe { blast_get_protein_gap_existence_extend_params(name.as_ptr(), &mut gap_open, &mut gap_extend) };
+            blast_get_protein_gap_existence_extend_params(Some(name.as_c_str().into()), &mut gap_open, &mut gap_extend);
         }
 
         if args.is_set(kArgGapOpen) {
@@ -582,7 +582,8 @@ impl IBlastCmdLineArgs for CGenericSearchArgs {
         }
 
         if args.is_set(kArgEffSearchSpace) {
-            unsafe { libc::setenv(c"OLD_FSC".as_ptr(), c"true".as_ptr(), 1) };
+            // SAFETY: as in the original, before the search starts its threads
+            unsafe { std::env::set_var("OLD_FSC", "true") };
             opt.set_effective_search_space(args.get(kArgEffSearchSpace)?.as_int8()?)?;
         }
 
@@ -3046,7 +3047,7 @@ pub const eSplitByDB: EMTMode = 2;
 
 /// `CSystemInfo::GetCpuCount()`
 pub fn get_cpu_count() -> u32 {
-    (unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) }).max(1) as u32
+    std::thread::available_parallelism().map_or(1, |n| n.get() as u32)
 }
 
 /// Argument class to collect formatting options for Magic-BLAST

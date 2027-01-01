@@ -61,7 +61,7 @@ pub static s_Pam70PSM: [TNCBIScore; 625] = [
 ];
 
 pub static NCBISM_Pam70: SNCBIPackedScoreMatrix = SNCBIPackedScoreMatrix {
-    symbols: c"ARNDCQEGHILKMFPSTWYVBJZX*".as_ptr(),
-    scores: (&raw const s_Pam70PSM).cast(),
+    symbols: b"ARNDCQEGHILKMFPSTWYVBJZX*",
+    scores: &s_Pam70PSM,
     defscore: -11
 };

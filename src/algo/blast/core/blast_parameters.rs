@@ -2,8 +2,8 @@
 
 use core::ptr::null_mut;
 use ncbi_toolkit::corelib::ncbiexpt::abort;
-use libc::printf;
-use crate::algo::blast::core::c_array::{CArray, text_ptr};
+use std::io::Write;
+use crate::algo::blast::core::c_array::{CText, CArray};
 use crate::algo::blast::core::blast_def::{CODON_LENGTH, DEFAULT_LONGEST_INTRON, NUM_FRAMES};
 use crate::algo::blast::core::blast_hits::phi_blast_get_effective_number_of_patterns;
 use crate::algo::blast::core::blast_message::BLASTERR_NOVALIDKARLINALTSCHUL;
@@ -740,39 +740,45 @@ pub unsafe extern "C-unwind" fn blast_extension_parameters_new(
     0
 }
 
+/// `printf()`
+macro_rules! say {
+    ($($t:tt)*) => {{ let _ = write!(std::io::stdout(), $($t)*); }};
+}
+
+fn printed(text: &Option<CText>) -> std::borrow::Cow<'_, str> {
+    text.as_ref().map_or("(null)".into(), |t| t.to_string_lossy())
+}
+
 /// -RMH-: Added new function ( for debuging )
 pub unsafe extern "C-unwind" fn print_blast_scoring_parameters(params: *mut BlastScoringParameters) {
     if params.is_null() {
-        printf(c"parameters{ null }\n".as_ptr());
+        say!("parameters{{ null }}\n");
         return;
     }
-    printf(c"BlastScoringParameters:\n".as_ptr());
+    say!("BlastScoringParameters:\n");
     if (*params).options.is_null() {
-        printf(c"  options = NULL\n".as_ptr());
+        say!("  options = NULL\n");
     } else {
         let options: *mut BlastScoringOptions = (*params).options;
-        printf(c"  options:\n".as_ptr());
-        printf(c"    matrix = %s\n".as_ptr(), text_ptr(&(*options).matrix));
-        printf(c"    matrix_path = %s\n".as_ptr(), text_ptr(&(*options).matrix_path));
-        printf(c"    reward = %d\n".as_ptr(), (*options).reward as i32);
-        printf(c"    penalty = %d\n".as_ptr(), (*options).penalty as i32);
-        printf(c"    gapped_calculation = %d\n".as_ptr(), (*options).gapped_calculation as i32);
-        printf(
-            c"    complexity_adjusted_scoring = %d\n".as_ptr(),
-            (*options).complexity_adjusted_scoring as i32,
-        );
-        printf(c"    gap_open = %d\n".as_ptr(), (*options).gap_open);
-        printf(c"    gap_extend = %d\n".as_ptr(), (*options).gap_extend);
-        printf(c"    is_ooframe = %d\n".as_ptr(), (*options).is_ooframe as i32);
-        printf(c"    shift_pen = %d\n".as_ptr(), (*options).shift_pen);
-        printf(c"    program_number = %d\n".as_ptr(), (*options).program_number);
+        say!("  options:\n");
+        say!("    matrix = {}\n", printed(&(*options).matrix));
+        say!("    matrix_path = {}\n", printed(&(*options).matrix_path));
+        say!("    reward = {}\n", (*options).reward as i32);
+        say!("    penalty = {}\n", (*options).penalty as i32);
+        say!("    gapped_calculation = {}\n", (*options).gapped_calculation as i32);
+        say!("    complexity_adjusted_scoring = {}\n", (*options).complexity_adjusted_scoring as i32);
+        say!("    gap_open = {}\n", (*options).gap_open);
+        say!("    gap_extend = {}\n", (*options).gap_extend);
+        say!("    is_ooframe = {}\n", (*options).is_ooframe as i32);
+        say!("    shift_pen = {}\n", (*options).shift_pen);
+        say!("    program_number = {}\n", (*options).program_number);
     }
-    printf(c"  reward = %d\n".as_ptr(), (*params).reward as i32);
-    printf(c"  penalty = %d\n".as_ptr(), (*params).penalty as i32);
-    printf(c"  gap_open = %d\n".as_ptr(), (*params).gap_open);
-    printf(c"  gap_extend = %d\n".as_ptr(), (*params).gap_extend);
-    printf(c"  shift_pen = %d\n".as_ptr(), (*params).shift_pen);
-    printf(c"  scale_factor = %f\n\n".as_ptr(), (*params).scale_factor);
+    say!("  reward = {}\n", (*params).reward as i32);
+    say!("  penalty = {}\n", (*params).penalty as i32);
+    say!("  gap_open = {}\n", (*params).gap_open);
+    say!("  gap_extend = {}\n", (*params).gap_extend);
+    say!("  shift_pen = {}\n", (*params).shift_pen);
+    say!("  scale_factor = {:.6}\n\n", (*params).scale_factor);
 }
 
 /// Calculate scaled cutoff scores and gap penalties
@@ -1327,45 +1333,29 @@ pub unsafe extern "C-unwind" fn print_blast_initial_word_paramters(
     query_info: *mut BlastQueryInfo,
 ) {
     let mut context: i32;
-    printf(c"BlastInitialWordParamters:\n".as_ptr());
-    printf(c"  x_dropoff_max = %d\n".as_ptr(), word_params.x_dropoff_max);
-    printf(c"  cutoff_score_min = %d\n".as_ptr(), word_params.cutoff_score_min);
-    printf(c"  cutoffs:\n".as_ptr());
+    say!("BlastInitialWordParamters:\n");
+    say!("  x_dropoff_max = {}\n", word_params.x_dropoff_max);
+    say!("  cutoff_score_min = {}\n", word_params.cutoff_score_min);
+    say!("  cutoffs:\n");
     context = (*query_info).first_context;
     while context <= (*query_info).last_context() {
         if (*query_info).contexts()[context as usize].is_valid == 0 {
             context += 1;
             continue;
         }
-        printf(
-            c"    %d x_dropoff_init = %d\n".as_ptr(),
-            context,
-            word_params.cutoffs[context as usize].x_dropoff_init,
-        );
-        printf(
-            c"    %d x_dropoff = %d\n".as_ptr(),
-            context,
-            word_params.cutoffs[context as usize].x_dropoff,
-        );
-        printf(
-            c"    %d cutoff_score = %d\n".as_ptr(),
-            context,
-            word_params.cutoffs[context as usize].cutoff_score,
-        );
-        printf(
-            c"    %d reduced_nucl_cutoff_score = %d\n".as_ptr(),
-            context,
-            word_params.cutoffs[context as usize].reduced_nucl_cutoff_score,
-        );
+        say!("    {} x_dropoff_init = {}\n", context, word_params.cutoffs[context as usize].x_dropoff_init);
+        say!("    {} x_dropoff = {}\n", context, word_params.cutoffs[context as usize].x_dropoff);
+        say!("    {} cutoff_score = {}\n", context, word_params.cutoffs[context as usize].cutoff_score);
+        say!("    {} reduced_nucl_cutoff_score = {}\n", context, word_params.cutoffs[context as usize].reduced_nucl_cutoff_score);
         context += 1;
     }
 }
 
 /// For debugging within the C core -RMH-
 pub unsafe extern "C-unwind" fn print_blast_extension_parameters(ext_params: &BlastExtensionParameters) {
-    printf(c"BlastExtensionParameters:\n".as_ptr());
-    printf(c"  gap_x_dropoff = %d\n".as_ptr(), ext_params.gap_x_dropoff);
-    printf(c"  gap_x_dropoff_final = %d\n".as_ptr(), ext_params.gap_x_dropoff_final);
+    say!("BlastExtensionParameters:\n");
+    say!("  gap_x_dropoff = {}\n", ext_params.gap_x_dropoff);
+    say!("  gap_x_dropoff_final = {}\n", ext_params.gap_x_dropoff_final);
 }
 
 /// For debugging within the C core -RMH-
@@ -1374,24 +1364,16 @@ pub unsafe extern "C-unwind" fn print_blast_hit_saving_parameters(
     query_info: *mut BlastQueryInfo,
 ) {
     let mut context: i32;
-    printf(c"BlastHitSavingParameters:\n".as_ptr());
-    printf(c"  cutoff_score_min = %d\n".as_ptr(), hit_params.cutoff_score_min);
+    say!("BlastHitSavingParameters:\n");
+    say!("  cutoff_score_min = {}\n", hit_params.cutoff_score_min);
     context = (*query_info).first_context;
     while context <= (*query_info).last_context() {
         if (*query_info).contexts()[context as usize].is_valid == 0 {
             context += 1;
             continue;
         }
-        printf(
-            c"    %d cutoff_score = %d\n".as_ptr(),
-            context,
-            hit_params.cutoffs[context as usize].cutoff_score,
-        );
-        printf(
-            c"    %d cutoff_score_max = %d\n".as_ptr(),
-            context,
-            hit_params.cutoffs[context as usize].cutoff_score_max,
-        );
+        say!("    {} cutoff_score = {}\n", context, hit_params.cutoffs[context as usize].cutoff_score);
+        say!("    {} cutoff_score_max = {}\n", context, hit_params.cutoffs[context as usize].cutoff_score_max);
         context += 1;
     }
 }

@@ -2,7 +2,8 @@
 
 use core::ffi::{c_char, c_void};
 use core::ptr::null_mut;
-use libc::{calloc, malloc, qsort, realloc, strdup};
+use libc::{calloc, malloc, realloc, strdup};
+use ncbi_toolkit::c_compat::qsort_array;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, sfree};
 use crate::algo::blast::core::blast_encoding::EBlastEncoding;
 use crate::algo::blast::core::blast_seqsrc_impl::{AdvanceIteratorFnPtr, BlastSeqSrcConstructor, BlastSeqSrcCopier, BlastSeqSrcDestructor, BlastSeqSrcIterator, BlastSeqSrcNewInfo, GetBoolFnPtr, GetInt4FnPtr, GetInt8FnPtr, GetSeqBlkFnPtr, GetStrFnPtr, ReleaseSeqBlkFnPtr, ResetChunkIteratorFnPtr, SetInt4FnPtr, SetSeqRangeFnPtr};
@@ -502,7 +503,7 @@ pub unsafe extern "C-unwind" fn blast_seq_src_set_ranges_arg_build(arg: *mut Bla
     if (*arg).num_ranges <= 1 {
         return;
     }
-    qsort((*arg).ranges.cast(), (*arg).num_ranges as usize, 2 * size_of::<i32>(), Some(begin_compare_hs_ps));
+    qsort_array::<[i32; 2]>((*arg).ranges.cast(), (*arg).num_ranges as usize, |a, b| begin_compare_hs_ps(a.cast(), b.cast()));
     i = 0;
     j = 1;
     while j < (*arg).num_ranges {

@@ -2,7 +2,9 @@
 
 use core::ffi::{c_char, c_long, c_void};
 use core::ptr::{null, null_mut};
-use libc::{calloc, free, getenv, malloc, memcpy, memset, qsort, realloc};
+use libc::{calloc, free, malloc, memcpy, memset, realloc};
+use ncbi_toolkit::c_compat::qsort_array;
+use ncbi_toolkit::c_compat::getenv;
 use crate::algo::blast::core::blast_def::{BLAST_CMP, BLAST_SequenceBlk, CODON_LENGTH, SBlastTargetTranslation, SPHIQueryInfo, sfree};
 use crate::algo::blast::core::blast_encoding::{EBlastEncoding, eBlastEncodingNcbi4na, eBlastEncodingNucleotide};
 use crate::algo::blast::core::blast_hits_priv::CONTAINED_IN_HSP;
@@ -200,9 +202,9 @@ pub unsafe extern "C-unwind" fn get_prelim_hitlist_size(
     gapped_calculation: Boolean,
 ) -> i32 {
     let mut prelim_hitlist_size: i32 = hitlist_size;
-    let adaptive_cbs_env: *mut c_char = getenv(c"ADAPTIVE_CBS".as_ptr());
+    let adaptive_cbs_env: bool = getenv("ADAPTIVE_CBS").is_some();
     if composition_based_stats != 0 {
-        if !adaptive_cbs_env.is_null() {
+        if adaptive_cbs_env {
             if hitlist_size < 1000 {
                 prelim_hitlist_size = MAX(prelim_hitlist_size + 1000, 1500);
             } else {
@@ -1869,12 +1871,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_sort_by_score(hsp_list: *mut Blas
     }
 
     if blast_hsp_list_is_sorted_by_score(hsp_list) == 0 {
-        qsort(
-            (*hsp_list).hsp_array.cast(),
-            (*hsp_list).hspcnt as usize,
-            size_of::<*mut BlastHSP>(),
-            Some(score_compare_hs_ps),
-        );
+        qsort_array::<*mut BlastHSP>((*hsp_list).hsp_array, (*hsp_list).hspcnt as usize, |a, b| score_compare_hs_ps(a.cast(), b.cast()));
     }
 }
 
@@ -1954,12 +1951,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_sort_by_evalue(hsp_list: *mut Bla
         }
         /* Sort the HSP array if it is not sorted yet. */
         if index < (*hsp_list).hspcnt - 1 {
-            qsort(
-                (*hsp_list).hsp_array.cast(),
-                (*hsp_list).hspcnt as usize,
-                size_of::<*mut BlastHSP>(),
-                Some(s_evalue_compare_hs_ps),
-            );
+            qsort_array::<*mut BlastHSP>((*hsp_list).hsp_array, (*hsp_list).hspcnt as usize, |a, b| s_evalue_compare_hs_ps(a.cast(), b.cast()));
         }
     }
 }
@@ -2745,20 +2737,10 @@ pub unsafe extern "C-unwind" fn blast_hit_list_merge(
 
     /* sort the lists of HSPs by oid */
     if num_hsplists1 > 1 {
-        qsort(
-            (*hitlist1).hsplist_array.cast(),
-            num_hsplists1 as usize,
-            size_of::<*mut BlastHSPList>(),
-            Some(s_sort_hsp_list_by_oid),
-        );
+        qsort_array::<*mut BlastHSPList>((*hitlist1).hsplist_array, num_hsplists1 as usize, |a, b| s_sort_hsp_list_by_oid(a.cast(), b.cast()));
     }
     if num_hsplists2 > 1 {
-        qsort(
-            (*hitlist2).hsplist_array.cast(),
-            num_hsplists2 as usize,
-            size_of::<*mut BlastHSPList>(),
-            Some(s_sort_hsp_list_by_oid),
-        );
+        qsort_array::<*mut BlastHSPList>((*hitlist2).hsplist_array, num_hsplists2 as usize, |a, b| s_sort_hsp_list_by_oid(a.cast(), b.cast()));
     }
 
     /* find out if the two hitlists contain hits for a single
@@ -3139,12 +3121,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_purge_hs_ps_with_common_endpoints
     hsp_array = (*hsp_list).hsp_array;
     hsp_count = (*hsp_list).hspcnt;
 
-    qsort(
-        hsp_array.cast(),
-        hsp_count as usize,
-        size_of::<*mut BlastHSP>(),
-        Some(s_query_offset_compare_hs_ps),
-    );
+    qsort_array::<*mut BlastHSP>(hsp_array, hsp_count as usize, |a, b| s_query_offset_compare_hs_ps(a.cast(), b.cast()));
     i = 0;
     while i < hsp_count {
         j = 1;
@@ -3181,7 +3158,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_purge_hs_ps_with_common_endpoints
         i += j;
     }
 
-    qsort(hsp_array.cast(), hsp_count as usize, size_of::<*mut BlastHSP>(), Some(s_query_end_compare_hs_ps));
+    qsort_array::<*mut BlastHSP>(hsp_array, hsp_count as usize, |a, b| s_query_end_compare_hs_ps(a.cast(), b.cast()));
     i = 0;
     while i < hsp_count {
         j = 1;
@@ -4207,12 +4184,7 @@ pub unsafe extern "C-unwind" fn blast_hit_list_purge_null_hsp_lists(hit_list: *m
 ///  @param hit_lsit BLAST hit list to be sorted [in] [out]
 pub unsafe extern "C-unwind" fn blast_hit_list_sort_by_evalue(hit_list: *mut BlastHitList) -> i16 {
     if !hit_list.is_null() && (*hit_list).hsplist_count > 1 {
-        qsort(
-            (*hit_list).hsplist_array.cast(),
-            (*hit_list).hsplist_count as usize,
-            size_of::<*mut BlastHSPList>(),
-            Some(s_evalue_compare_hsp_lists),
-        );
+        qsort_array::<*mut BlastHSPList>((*hit_list).hsplist_array, (*hit_list).hsplist_count as usize, |a, b| s_evalue_compare_hsp_lists(a.cast(), b.cast()));
     }
     s_blast_hit_list_purge(hit_list);
     0
@@ -4269,12 +4241,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_results_sort_by_evalue(results: *mut B
     while index < (*results).num_queries {
         hit_list = *(*results).hitlist_array.offset(index as isize);
         if !hit_list.is_null() && (*hit_list).hsplist_count > 1 && !(*hit_list).hsplist_array.is_null() {
-            qsort(
-                (*hit_list).hsplist_array.cast(),
-                (*hit_list).hsplist_count as usize,
-                size_of::<*mut BlastHSPList>(),
-                Some(s_evalue_compare_hsp_lists),
-            );
+            qsort_array::<*mut BlastHSPList>((*hit_list).hsplist_array, (*hit_list).hsplist_count as usize, |a, b| s_evalue_compare_hsp_lists(a.cast(), b.cast()));
         }
         s_blast_hit_list_purge(hit_list);
         index += 1;
@@ -4292,12 +4259,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_results_reverse_sort(results: *mut Bla
     while index < (*results).num_queries {
         hit_list = *(*results).hitlist_array.offset(index as isize);
         if !hit_list.is_null() && (*hit_list).hsplist_count > 1 {
-            qsort(
-                (*hit_list).hsplist_array.cast(),
-                (*hit_list).hsplist_count as usize,
-                size_of::<*mut BlastHSPList>(),
-                Some(s_evalue_compare_hsp_lists_rev),
-            );
+            qsort_array::<*mut BlastHSPList>((*hit_list).hsplist_array, (*hit_list).hsplist_count as usize, |a, b| s_evalue_compare_hsp_lists_rev(a.cast(), b.cast()));
         }
         s_blast_hit_list_purge(hit_list);
         index += 1;
@@ -4415,7 +4377,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_results_apply_masklevel(
             j += 1;
         }
 
-        qsort(hsp_array.cast(), hsp_count as usize, size_of::<SHspWrap>(), Some(s_sort_hsp_wrap_raw_score));
+        qsort_array::<SHspWrap>(hsp_array, hsp_count as usize, |a, b| s_sort_hsp_wrap_raw_score(a.cast(), b.cast()));
 
         /* Starting with the best HSP, use the interval tree to
         check that the query range of each HSP in the list has
@@ -4654,12 +4616,7 @@ pub unsafe extern "C-unwind" fn s_trim_results_by_total_hsp_limit(
             subj_index += 1;
         }
 
-        qsort(
-            hsplist_array.cast(),
-            hsplist_count as usize,
-            size_of::<*mut BlastHSPList>(),
-            Some(s_compare_hsplist_hspcnt),
-        );
+        qsort_array::<*mut BlastHSPList>(hsplist_array, hsplist_count as usize, |a, b| s_compare_hsplist_hspcnt(a.cast(), b.cast()));
 
         {
             let mut tot_hsps: i32 = 0; /* total number of HSPs */
@@ -4777,12 +4734,7 @@ pub unsafe extern "C-unwind" fn s_trim_results_by_total_hsp_limit_ex(
                 subj_index += 1;
             }
             *(*results).hitlist_array.offset(query_index as isize) = blast_hit_list_free(hit_list);
-            qsort(
-                everything_list.cast(),
-                total_hsps as usize,
-                size_of::<BlastHSPwOid>(),
-                Some(s_compare_score_hs_pw_oid),
-            );
+            qsort_array::<BlastHSPwOid>(everything_list, total_hsps as usize, |a, b| s_compare_score_hs_pw_oid(a.cast(), b.cast()));
 
             hsp_counter = total_hsp_limit as i32;
             while hsp_counter < total_hsps {
@@ -4792,12 +4744,7 @@ pub unsafe extern "C-unwind" fn s_trim_results_by_total_hsp_limit_ex(
                 hsp_counter += 1;
             }
 
-            qsort(
-                everything_list.cast(),
-                total_hsp_limit as usize,
-                size_of::<BlastHSPwOid>(),
-                Some(s_compare_oid_hs_pw_oid),
-            );
+            qsort_array::<BlastHSPwOid>(everything_list, total_hsp_limit as usize, |a, b| s_compare_oid_hs_pw_oid(a.cast(), b.cast()));
             subj_list = null_mut();
             hsp_counter = 0;
             while (hsp_counter as u32) < total_hsp_limit {

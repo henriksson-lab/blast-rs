@@ -62,3 +62,14 @@ Blast_DiagnosticsInit | function | the counts are values in the port, which need
 Blast_DiagnosticsInitMT | function | the counts are values in the port, which need no such call. It returns nothing to compare
 BlastSeqLocNew | head? | NULL for a copy, which is not in a list yet; the port has an empty list for it
 BlastSeqLocAppend | head? | as for BlastSeqLocNew
+BlastLoadMatrixValues | function | C calls it in each function that searches for a matrix, the port in one of them. Compared through its callers in tests/diff_direct.rs
+Blast_GetMatrixValues | function | the port calls it where C has the same search in place. Compared through its callers in tests/diff_direct.rs
+BLAST_Nint | function | the searches of the tables stop at the same row, and the messages are made of a copy of each value. Compared directly in tests/diff_ncbi_math.rs
+NCBISM_GetStandardMatrix | return | None or a reference in the port
+NCBISM_GetIndex | return | None is -1 in C
+s_GetNuclValuesArray | return | a Result in the port
+s_SplitArrayOf8 | return | the values in the port
+ListNodeNew | function | C has the list of matrices, which is a constant table in the port. Compared directly in tests/diff_direct.rs
+ListNodeAdd | function | C has the list of matrices, which is a constant table in the port. Compared directly in tests/diff_direct.rs
+ListNodeAddPointer | function | C has the list of matrices, which is a constant table in the port. Compared directly in tests/diff_direct.rs
+ListNodeFree | function | C has the list of matrices, which is a constant table in the port. Compared directly in tests/diff_direct.rs

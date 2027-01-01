@@ -472,7 +472,7 @@ impl CMakeProfileDBApp {
         let mut default_gap_extend = 0;
         // matrix
         self.m_Matrix = args.get(kArgMatrixName)?.as_string()?.clone();
-        unsafe { blast_get_protein_gap_existence_extend_params(s_c_string(&self.m_Matrix).as_ptr(), &mut default_gap_open, &mut default_gap_extend) };
+        blast_get_protein_gap_existence_extend_params(Some(s_c_string(&self.m_Matrix).as_c_str().into()), &mut default_gap_open, &mut default_gap_extend);
 
         // gapopen
         self.m_GapOpenPenalty = if args.is_set(kArgGapOpen) { args.get(kArgGapOpen)?.as_integer()? } else { default_gap_open };

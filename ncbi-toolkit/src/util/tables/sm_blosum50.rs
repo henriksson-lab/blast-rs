@@ -61,7 +61,7 @@ pub static s_Blosum50PSM: [TNCBIScore; 625] = [
 ];
 
 pub static NCBISM_Blosum50: SNCBIPackedScoreMatrix = SNCBIPackedScoreMatrix {
-    symbols: c"ARNDCQEGHILKMFPSTWYVBJZX*".as_ptr(),
-    scores: (&raw const s_Blosum50PSM).cast(),
+    symbols: b"ARNDCQEGHILKMFPSTWYVBJZX*",
+    scores: &s_Blosum50PSM,
     defscore: -5
 };

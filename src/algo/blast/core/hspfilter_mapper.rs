@@ -2,7 +2,9 @@
 
 use core::ffi::c_void;
 use core::ptr::null_mut;
-use libc::{calloc, free, getenv, malloc, memcpy, memset, qsort, realloc};
+use libc::{calloc, free, malloc, memcpy, memset, realloc};
+use ncbi_toolkit::c_compat::qsort_array;
+use ncbi_toolkit::c_compat::getenv;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, NUM_STRANDS, sfree};
 use crate::algo::blast::core::blast_gapalign::{BlastGapAlignStruct, blast_gap_align_struct_free};
 use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, BlastHSPResults, blast_hsp_clone, blast_hsp_free, blast_hsp_list_free};
@@ -1974,7 +1976,7 @@ pub unsafe extern "C-unwind" fn s_prune_chains(saved: *mut *mut HSPChain, num_qu
 
         /* sort chains by scores in descending order */
         debug_assert!(num_chains > 1);
-        qsort(array.cast(), num_chains as usize, size_of::<*mut HSPChain>(), Some(s_compare_chains_by_score));
+        qsort_array::<*mut HSPChain>(array, num_chains as usize, |a, b| s_compare_chains_by_score(a.cast(), b.cast()));
 
         /* find multiplicity for each chain: number of chains with same or
         larger score */
@@ -2111,7 +2113,7 @@ pub unsafe extern "C-unwind" fn s_sort_chains(
 
         if num_chains > 1 {
             /* sort chains */
-            qsort(chain_array.cast(), num_chains as usize, size_of::<*mut HSPChain>(), comp);
+            qsort_array::<*mut HSPChain>(chain_array, num_chains as usize, |a, b| comp.unwrap()(a.cast(), b.cast()));
 
             /* create the list of chains in the new order */
             k = 0;
@@ -2243,7 +2245,7 @@ pub unsafe extern "C-unwind" fn s_finalize(
     let k_pair_bonus: i32 = 21;
 
     /* remove poor scoring chains and find chain multiplicity */
-    if getenv(c"MAPPER_NO_PRUNNING".as_ptr()).is_null() {
+    if !getenv("MAPPER_NO_PRUNNING").is_some() {
         s_prune_chains(saved, (*query_info).num_queries, k_pair_bonus);
     }
 
@@ -2262,7 +2264,7 @@ pub unsafe extern "C-unwind" fn s_finalize(
     s_sort_chains(saved, (*query_info).num_queries, Some(s_compare_chains_by_oid));
 
     /* separate HSPs that overlap on the query into different chains */
-    if !getenv(c"MAPPER_NO_OVERLAPPED_HSP_MERGE".as_ptr()).is_null() {
+    if getenv("MAPPER_NO_OVERLAPPED_HSP_MERGE").is_some() {
         query_idx = 0;
         while query_idx < (*query_info).num_queries {
             let mut chain: *mut HSPChain = *saved.offset(query_idx as isize);
@@ -4420,7 +4422,7 @@ pub unsafe extern "C-unwind" fn s_find_best_pairs(
         let mut convergent_found: Boolean = FALSE;
 
         /* sort pair information by score, configuration distance */
-        qsort(pair_info.cast(), num_pairs as usize, size_of::<Pairinfo>(), Some(s_compare_pairs));
+        qsort_array::<Pairinfo>(pair_info, num_pairs as usize, |a, b| s_compare_pairs(a.cast(), b.cast()));
 
         /* iterate over pair information and collect pairs */
         i = 0;
@@ -4729,20 +4731,10 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_mapper_spliced_paired_run(
 
     /* sort HSPs by query context and subject position for spliced aligments */
     if is_spliced != 0 {
-        qsort(
-            hsp_array.cast(),
-            (*hsp_list).hspcnt as usize,
-            size_of::<*mut BlastHSP>(),
-            Some(s_compare_hs_ps_by_context_subject_offset),
-        );
+        qsort_array::<*mut BlastHSP>(hsp_array, (*hsp_list).hspcnt as usize, |a, b| s_compare_hs_ps_by_context_subject_offset(a.cast(), b.cast()));
     } else {
         /* for non spliced alignments, sort HSPs by query context and score */
-        qsort(
-            hsp_array.cast(),
-            (*hsp_list).hspcnt as usize,
-            size_of::<*mut BlastHSP>(),
-            Some(s_compare_hs_ps_by_context_score),
-        );
+        qsort_array::<*mut BlastHSP>(hsp_array, (*hsp_list).hspcnt as usize, |a, b| s_compare_hs_ps_by_context_score(a.cast(), b.cast()));
     }
 
     i = 0;

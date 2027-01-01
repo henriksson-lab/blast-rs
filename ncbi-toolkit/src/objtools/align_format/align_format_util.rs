@@ -131,9 +131,7 @@ pub fn ostream_double(value: f64) -> string {
 
 /// `snprintf(buf, n, format, value)`; the format has one conversion, for a double.
 pub fn snprintf_double(format: &CStr, value: f64) -> string {
-    let mut buf = [0u8; 400];
-    let n = unsafe { libc::snprintf(buf.as_mut_ptr().cast(), buf.len(), format.as_ptr(), value) };
-    buf[..(n.max(0) as usize).min(buf.len() - 1)].to_vec()
+    crate::c_number::format_double(format.to_bytes(), value)
 }
 
 /// amino acid symbol
@@ -1379,14 +1377,13 @@ impl CAlignFormatUtil {
     pub fn get_ascii_protein_matrix(matrix_name: Option<&CStr>) -> CNcbiMatrix<i32> {
         let mut retval = CNcbiMatrix::new(0, 0, -1);
         let Some(matrix_name) = matrix_name.filter(|n| !NStr::truncate_spaces(n.to_bytes()).is_empty()) else { return retval };
-        let packed_mtx = unsafe { ncbism_get_standard_matrix(matrix_name.as_ptr()) };
-        if packed_mtx.is_null() {
+        let Some(packed_mtx) = ncbism_get_standard_matrix(matrix_name) else {
             return retval;
-        }
+        };
         retval = CNcbiMatrix::new(k_NumAsciiChar, k_NumAsciiChar, -1000);
 
         let mut mtx = Box::new(SNCBIFullScoreMatrix { s: [[0; NCBI_FSM_DIM as usize]; NCBI_FSM_DIM as usize] });
-        unsafe { ncbism_unpack(packed_mtx, &mut *mtx) };
+        ncbism_unpack(packed_mtx, &mut mtx);
         for &i in k_PSymbol {
             for &j in k_PSymbol {
                 retval[(i as usize, j as usize)] = mtx.s[i as usize][j as usize] as i32;

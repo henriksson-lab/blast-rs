@@ -61,7 +61,7 @@ pub static s_IdentityPSM: [TNCBIScore; 625] = [
 ];
 
 pub static NCBISM_Identity: SNCBIPackedScoreMatrix = SNCBIPackedScoreMatrix {
-    symbols: c"ARNDCQEGHILKMFPSTWYVBJZX*".as_ptr(),
-    scores: (&raw const s_IdentityPSM).cast(),
+    symbols: b"ARNDCQEGHILKMFPSTWYVBJZX*",
+    scores: &s_IdentityPSM,
     defscore: -5
 };

@@ -8,6 +8,7 @@ use core::ffi::{CStr, c_char};
 use core::marker::PhantomData;
 use core::ops::{Deref, DerefMut};
 use core::ptr::{NonNull, drop_in_place, null, null_mut};
+use std::ffi::CString;
 use core::slice::{from_raw_parts, from_raw_parts_mut};
 use std::alloc::{alloc, dealloc, handle_alloc_error};
 
@@ -117,7 +118,7 @@ pub unsafe fn free_box<T>(p: *mut T) {
     }
 }
 
-/// A string that is owned: `char*` in C, which is null where this is None. It is allocated with malloc(), as in C.
+/// A string that is owned: `char*` in C, which is null where this is None. It is a `CString` that has the size of a pointer.
 #[repr(transparent)]
 pub struct CText(NonNull<c_char>);
 
@@ -126,10 +127,10 @@ unsafe impl Send for CText {}
 unsafe impl Sync for CText {}
 
 impl CText {
-    /// # Safety
-    /// `p` is null or a string from malloc(), which nothing else frees.
-    pub unsafe fn from_raw(p: *mut c_char) -> Option<Self> {
-        NonNull::new(p).map(CText)
+    /// Up to the first 0, and no more than fits in a buffer of this size, as `snprintf()` writes it
+    pub fn within(text: impl AsRef<[u8]>, size: usize) -> Self {
+        let text = text.as_ref();
+        text[..text.len().min(size - 1)].into()
     }
 
     pub fn as_text(&self) -> TextRef<'_> {
@@ -139,18 +140,15 @@ impl CText {
 
 impl From<&CStr> for CText {
     fn from(text: &CStr) -> Self {
-        // SAFETY: it copies a string
-        let copy = unsafe { libc::strdup(text.as_ptr()) };
-        CText(NonNull::new(copy).unwrap_or_else(|| handle_alloc_error(Layout::for_value(text))))
+        CText(NonNull::new(text.to_owned().into_raw()).unwrap())
     }
 }
 
 /// Up to the first 0, if there is one
 impl From<&[u8]> for CText {
     fn from(text: &[u8]) -> Self {
-        // SAFETY: it copies no more than the text, and adds the 0
-        let copy = unsafe { libc::strndup(text.as_ptr().cast(), text.len()) };
-        CText(NonNull::new(copy).unwrap_or_else(|| handle_alloc_error(Layout::for_value(text))))
+        let end = text.iter().position(|&c| c == 0).unwrap_or(text.len());
+        CText(NonNull::new(CString::new(&text[..end]).unwrap().into_raw()).unwrap())
     }
 }
 
@@ -176,8 +174,8 @@ impl PartialEq for CText {
 
 impl Drop for CText {
     fn drop(&mut self) {
-        // SAFETY: it comes from malloc()
-        unsafe { libc::free(self.0.as_ptr().cast()) }
+        // SAFETY: it comes from CString::into_raw(), and nobody changes the length
+        drop(unsafe { CString::from_raw(self.0.as_ptr()) })
     }
 }
 

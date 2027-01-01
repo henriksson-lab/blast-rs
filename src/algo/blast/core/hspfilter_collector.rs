@@ -2,7 +2,8 @@
 
 use core::ffi::c_void;
 use core::ptr::null_mut;
-use libc::{calloc, malloc, qsort};
+use libc::{calloc, malloc};
+use ncbi_toolkit::c_compat::qsort_array;
 use crate::algo::blast::core::blast_def::{BLAST_CMP, BLAST_SequenceBlk, sfree};
 use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, BlastHSPResults, BlastHitList, blast_hit_list_new, blast_hit_list_update, blast_hsp_list_free, blast_hsp_list_is_sorted_by_score, blast_hsp_list_new, blast_hsp_list_save_hsp, blast_hsp_num_max, get_prelim_hitlist_size, score_compare_hs_ps};
 use crate::algo::blast::core::blast_hspfilter::{BlastHSPWriter, BlastHSPWriterInfo};
@@ -215,12 +216,7 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_collector_run_rps(
 
     /* Sort the input HSPList with context (i.e. oid) as the first priority,
     and then score, etc. */
-    qsort(
-        (*hsplist_in).hsp_array.cast(),
-        (*hsplist_in).hspcnt as usize,
-        size_of::<*mut BlastHSP>(),
-        Some(s_score_compare_hsp_with_context),
-    );
+    qsort_array::<*mut BlastHSP>((*hsplist_in).hsp_array, (*hsplist_in).hspcnt as usize, |a, b| s_score_compare_hsp_with_context(a.cast(), b.cast()));
 
     /* Sequentially extract HSPs corresponding to one subject into a new
     HSPList, and save these new HSPLists in a normal way, as in all other

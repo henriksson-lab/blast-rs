@@ -45,7 +45,7 @@ pub(super) fn x_fill_score_matrix(matrix_name: Option<&CStr>, program: EBlastPro
         }
     };
     let mut m = Box::new(SNCBIFullScoreMatrix { s: [[0; NCBI_FSM_DIM as usize]; NCBI_FSM_DIM as usize] });
-    unsafe { ncbism_unpack(packed_matrix, &mut *m) };
+    ncbism_unpack(packed_matrix, &mut m);
     let mut matrix = [[0; kMatrixCols]; kMatrixCols];
     for i in 0..kMatrixCols {
         matrix[i].copy_from_slice(&m.s[i][..kMatrixCols]);

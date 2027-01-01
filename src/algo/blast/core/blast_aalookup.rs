@@ -2,7 +2,8 @@
 
 use core::ffi::c_void;
 use core::ptr::null_mut;
-use libc::{calloc, free, malloc, qsort};
+use libc::{calloc, free, malloc};
+use ncbi_toolkit::c_compat::qsort_array;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastOffsetPair, BlastSeqLoc, sfree};
 use crate::algo::blast::core::blast_encoding::BLASTAA_SIZE;
 use crate::algo::blast::core::blast_lookup::{PV_ARRAY_BTS, PV_ARRAY_MASK, PV_SET, blast_lookup_add_word_hit, blast_lookup_index_query_exact_matches};
@@ -1358,12 +1359,7 @@ pub unsafe extern "C-unwind" fn s_load_sorted_matrix(info: *mut CompressedNeighb
             short_char += 1;
         }
 
-        qsort(
-            sort_table.as_mut_ptr().cast(),
-            (*info).compressed_alphabet_size as usize,
-            size_of::<LetterAndScoreDifferencePair>(),
-            Some(score_difference_sort),
-        );
+        qsort_array::<LetterAndScoreDifferencePair>(sort_table.as_mut_ptr(), (*info).compressed_alphabet_size as usize, |a, b| score_difference_sort(a.cast(), b.cast()));
 
         i = 0;
         while i < (*info).compressed_alphabet_size {

@@ -1,10 +1,10 @@
 //! Port of `include/algo/blast/core/blast_filter.h` and `src/algo/blast/core/blast_filter.c` (NCBI BLAST+ 2.17.0).
 
 use ncbi_toolkit::objtools::align_format::align_format_util::snprintf_double;
-use core::ffi::{CStr, c_char, c_long};
+use core::ffi::{CStr, c_char};
 use std::ffi::CString;
 use core::ptr::null_mut;
-use libc::{atoi, sscanf};
+use ncbi_toolkit::c_number::{atoi, sscanf_int, strtod};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastMaskLoc, BlastSeqLoc, CODON_LENGTH, NUM_FRAMES, SSeqRange, end_of, ranges, ranges_mut};
 use crate::algo::blast::core::blast_message::{Blast_Message, blast_message_write, eBlastSevError, kBlastMessageNoContext};
 use crate::algo::blast::core::blast_options::{SBlastFilterOptions, SDustOptions, SRepeatFilterOptions, SSegOptions, SWindowMaskerOptions, eEmpty, kDustLevel, kDustLinker, kDustWindow, s_blast_filter_options_mask_at_hash, s_blast_filter_options_new, s_blast_filter_options_validate, s_dust_options_new, s_repeat_filter_options_new, s_seg_options_new, s_window_masker_options_new};
@@ -158,8 +158,7 @@ pub extern "C-unwind" fn s_parse_window_masker_options(
         let name = ptr.to_bytes().split(|&c| c == b' ' || c == b'\t').next().unwrap_or_default();
         *dbname = Some(name.into());
     } else if let Some(ptr) = winmask_options.after(b"-t") {
-        // SAFETY: it is a string
-        *taxid = unsafe { atoi(ptr.as_ptr()) };
+        *taxid = atoi(ptr.to_bytes());
     }
 
     0
@@ -178,7 +177,7 @@ pub extern "C-unwind" fn s_parse_dust_options(
 ) -> i16 {
     let text = ptr.get().to_bytes_with_nul();
     let mut at: usize = 0;
-    let mut buffer: [c_char; BLASTOPTIONS_BUFFER_SIZE as usize] = [0; BLASTOPTIONS_BUFFER_SIZE as usize];
+    let mut buffer: [u8; BLASTOPTIONS_BUFFER_SIZE as usize] = [0; BLASTOPTIONS_BUFFER_SIZE as usize];
     let mut arg: i32;
     let mut index: i32;
     let mut index1: i32;
@@ -191,23 +190,20 @@ pub extern "C-unwind" fn s_parse_dust_options(
     index = 0;
     while index < BLASTOPTIONS_BUFFER_SIZE {
         if text[at] == b' ' || text[at] == 0 {
-            let mut tmplong: c_long = 0;
-            buffer[index1 as usize] = NULLB;
+            let mut tmplong: i64 = 0;
+            let end = index1 as usize;
             index1 = 0;
             match arg {
                 0 => {
-                    // SAFETY: the buffer has a string, and the format is for this number
-                    unsafe { sscanf(buffer.as_mut_ptr(), c"%ld".as_ptr(), &raw mut tmplong) };
+                    tmplong = sscanf_int(&buffer[..end]).unwrap_or(tmplong);
                     level_pri = tmplong as i32;
                 }
                 1 => {
-                    // SAFETY: the buffer has a string, and the format is for this number
-                    unsafe { sscanf(buffer.as_mut_ptr(), c"%ld".as_ptr(), &raw mut tmplong) };
+                    tmplong = sscanf_int(&buffer[..end]).unwrap_or(tmplong);
                     window_pri = tmplong as i32;
                 }
                 2 => {
-                    // SAFETY: the buffer has a string, and the format is for this number
-                    unsafe { sscanf(buffer.as_mut_ptr(), c"%ld".as_ptr(), &raw mut tmplong) };
+                    tmplong = sscanf_int(&buffer[..end]).unwrap_or(tmplong);
                     linker_pri = tmplong as i32;
                 }
                 _ => {}
@@ -223,7 +219,7 @@ pub extern "C-unwind" fn s_parse_dust_options(
                 break;
             }
         } else {
-            buffer[index1 as usize] = text[at] as c_char;
+            buffer[index1 as usize] = text[at];
             at += 1;
             index1 += 1;
         }
@@ -253,7 +249,7 @@ pub extern "C-unwind" fn s_parse_seg_options(
 ) -> i16 {
     let text = ptr.get().to_bytes_with_nul();
     let mut at: usize = 0;
-    let mut buffer: [c_char; BLASTOPTIONS_BUFFER_SIZE as usize] = [0; BLASTOPTIONS_BUFFER_SIZE as usize];
+    let mut buffer: [u8; BLASTOPTIONS_BUFFER_SIZE as usize] = [0; BLASTOPTIONS_BUFFER_SIZE as usize];
     let mut arg: i32;
     let mut index: i32;
     let mut index1: i32;
@@ -263,24 +259,21 @@ pub extern "C-unwind" fn s_parse_seg_options(
     index = 0;
     while index < BLASTOPTIONS_BUFFER_SIZE {
         if text[at] == b' ' || text[at] == 0 {
-            let mut tmplong: c_long = 0;
+            let mut tmplong: i64 = 0;
             let mut tmpdouble: f64 = 0.0;
-            buffer[index1 as usize] = NULLB;
+            let end = index1 as usize;
             index1 = 0;
             match arg {
                 0 => {
-                    // SAFETY: the buffer has a string, and the format is for this number
-                    unsafe { sscanf(buffer.as_mut_ptr(), c"%ld".as_ptr(), &raw mut tmplong) };
+                    tmplong = sscanf_int(&buffer[..end]).unwrap_or(tmplong);
                     *window = tmplong as i32;
                 }
                 1 => {
-                    // SAFETY: the buffer has a string, and the format is for this number
-                    unsafe { sscanf(buffer.as_mut_ptr(), c"%le".as_ptr(), &raw mut tmpdouble) };
+                    tmpdouble = strtod(&buffer[..end]).0;
                     *locut = tmpdouble;
                 }
                 2 => {
-                    // SAFETY: the buffer has a string, and the format is for this number
-                    unsafe { sscanf(buffer.as_mut_ptr(), c"%le".as_ptr(), &raw mut tmpdouble) };
+                    tmpdouble = strtod(&buffer[..end]).0;
                     *hicut = tmpdouble;
                 }
                 _ => {}
@@ -296,7 +289,7 @@ pub extern "C-unwind" fn s_parse_seg_options(
                 break;
             }
         } else {
-            buffer[index1 as usize] = text[at] as c_char;
+            buffer[index1 as usize] = text[at];
             at += 1;
             index1 += 1;
         }

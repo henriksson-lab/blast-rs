@@ -1,8 +1,8 @@
 //! Port of `include/algo/blast/core/blast_traceback.h` and `src/algo/blast/core/blast_traceback.c` (NCBI BLAST+ 2.17.0).
 
-use core::ffi::c_char;
 use core::ptr::{null, null_mut};
-use libc::{calloc, getenv, malloc, memset};
+use libc::{calloc, malloc, memset};
+use ncbi_toolkit::c_compat::getenv;
 use crate::algo::blast::core::c_array::{ptr, ptr_mut};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, CODON_LENGTH, NUM_FRAMES, SBlastProgress, SBlastTargetTranslation, SPHIQueryInfo, TInterruptFnPtr, eTracebackSearch, sfree};
 use crate::algo::blast::core::blast_encoding::{BLASTAA_SIZE, EBlastEncoding, eBlastEncodingNcbi4na, eBlastEncodingNucleotide, eBlastEncodingProtein};
@@ -1241,24 +1241,15 @@ pub unsafe extern "C-unwind" fn s_rps_compute_traceback(
     while index < 6 && index < (*sbp).number_of_contexts {
         if (*(*sbp).kbp_gap.offset(index as isize)).is_null() {
             *(*sbp).kbp_gap.offset(index as isize) = blast_karlin_blk_new();
-            blast_karlin_blk_copy(
-                *(*sbp).kbp_gap.offset(index as isize),
-                *(*sbp).kbp_gap.offset(valid_kb_index as isize),
-            );
+            blast_karlin_blk_copy((*(*sbp).kbp_gap.offset(index as isize)).as_mut(), (*(*sbp).kbp_gap.offset(valid_kb_index as isize)).as_ref());
         }
         if (*(*sbp).kbp_gap_psi.offset(index as isize)).is_null() {
             *(*sbp).kbp_gap_psi.offset(index as isize) = blast_karlin_blk_new();
-            blast_karlin_blk_copy(
-                *(*sbp).kbp_gap_psi.offset(index as isize),
-                *(*sbp).kbp_gap_psi.offset(valid_kb_index as isize),
-            );
+            blast_karlin_blk_copy((*(*sbp).kbp_gap_psi.offset(index as isize)).as_mut(), (*(*sbp).kbp_gap_psi.offset(valid_kb_index as isize)).as_ref());
         }
         if (*(*sbp).kbp_psi.offset(index as isize)).is_null() {
             *(*sbp).kbp_psi.offset(index as isize) = blast_karlin_blk_new();
-            blast_karlin_blk_copy(
-                *(*sbp).kbp_psi.offset(index as isize),
-                *(*sbp).kbp_psi.offset(valid_kb_index as isize),
-            );
+            blast_karlin_blk_copy((*(*sbp).kbp_psi.offset(index as isize)).as_mut(), (*(*sbp).kbp_psi.offset(valid_kb_index as isize)).as_ref());
         }
         index += 1;
     }
@@ -1742,7 +1733,7 @@ pub unsafe extern "C-unwind" fn blast_compute_traceback_mt(
         };
         actual_num_threads = MAX(1, MIN((*thread_data).num_elems, batches.array_of_batches.len() as u32));
         /* Added for testing purposes only */
-        if !getenv(c"NCBI_BLAST_DISABLE_OPENMP".as_ptr()).is_null() {
+        if getenv("NCBI_BLAST_DISABLE_OPENMP").is_some() {
             actual_num_threads = 1;
         }
         if actual_num_threads != (*thread_data).num_elems {
@@ -2157,7 +2148,7 @@ pub unsafe extern "C-unwind" fn blast_run_traceback_search_with_interrupt(
     let n_t: i32 = if num_threads == 0 { 1 } else { num_threads as i32 };
     let mut status: i16 = 0;
     let mut thread_data: *mut SThreadLocalDataArray = s_thread_local_data_array_new(n_t as u32);
-    let adaptive_cbs_env: *mut c_char = getenv(c"ADAPTIVE_CBS".as_ptr());
+    let adaptive_cbs_env: bool = getenv("ADAPTIVE_CBS").is_some();
 
     if thread_data.is_null() {
         return BLASTERR_MEMORY as i16;
@@ -2179,7 +2170,7 @@ pub unsafe extern "C-unwind" fn blast_run_traceback_search_with_interrupt(
     }
 
     /* Prohibit any subsequent writing to the HSP stream. */
-    if !adaptive_cbs_env.is_null()
+    if adaptive_cbs_env
         && (*ext_options).composition_based_stats != 0
         && (*hit_options).hitlist_size < 1000
     {

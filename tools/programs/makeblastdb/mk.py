@@ -46,7 +46,7 @@ def norm(t):
     t=re.sub(rb'\[makeblastdb\] [\w.-]+\nBad char (\[\w+\]) in string at byte \d+',rb'[makeblastdb] Bad char \1 in string',t)
     t=t.replace(b'libc++abi: ',b''); t=re.sub(rb', build \w+ \d+ \d+ [\d:]+',b'',t); t=re.sub(rb'"[^"\n]*\.(cpp|hpp|rs)", line \d+: (\w+: \([\w: ]+\))( ([\w:~<>]+\([^\n()]*\)( const)? )?-)?',rb'\2',t); t=re.sub(rb'in [\d.e-]+ seconds',b'in X seconds',t); return re.sub(rb'current time: [\d/: ]+',b'current time: X',t)
 def fnorm(f,b): 
-    b=re.sub(rb'(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [\d ]\d, \d{4}  [\d ]?\d:\d\d [AP]M',lambda m:b'D'*len(m[0]),b); b=re.sub(rb'\d\d/\d\d/\d{4} \d\d:\d\d:\d\d',b'D',b); b=re.sub(rb'(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [\d ]\d, \d{4} +\d\d:\d\d:\d\d',lambda m:b'D'*len(m[0]),b); b=re.sub(rb'(/MDB[rw]).{12}',rb'\1',b,flags=re.S) if f.endswith('-lock') else b; return re.sub(rb'"\d{4}-\d\d-\d\dT[\d:]{8}"',b'"D"',b) if f.endswith('js') else norm(b) if f.startswith('log') or f.endswith('.pjs') else b
+    b=re.sub(rb'(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [\d ]?\d, \d{4}  [\d ]?\d:\d\d [AP]M',lambda m:b'D'*len(m[0]),b); b=re.sub(rb'\d\d/\d\d/\d{4} \d\d:\d\d:\d\d',b'D',b); b=re.sub(rb'(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [\d ]?\d, \d{4} +\d\d:\d\d:\d\d',lambda m:b'D'*len(m[0]),b); b=re.sub(rb'(/MDB[rw]).{12}',rb'\1',b,flags=re.S) if f.endswith('-lock') else b; return re.sub(rb'"\d{4}-\d\d-\d\dT[\d:]{8}"',b'"D"',b) if f.endswith('js') else norm(b) if f.startswith('log') or f.endswith('.pjs') else b
 def snap(d):
     r={}
     for p,_,fs in os.walk(d):

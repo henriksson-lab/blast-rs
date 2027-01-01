@@ -1,8 +1,8 @@
 //! Port of `include/algo/blast/core/pattern.h` and `src/algo/blast/core/pattern.c` (NCBI BLAST+ 2.17.0).
 
-use core::ffi::c_char;
+use core::ffi::{CStr, c_char};
 use core::ptr::null_mut;
-use libc::{calloc, realloc, strlen};
+use libc::{calloc, realloc};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastSeqLoc, SPHIPatternInfo, SPHIQueryInfo, sfree};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, eBlastTypePhiBlastn, eBlastTypePhiBlastp};
 use crate::algo::blast::core::blast_query_info::{BlastQueryInfo, blast_query_info_get_query_length};
@@ -739,7 +739,7 @@ pub unsafe extern "C-unwind" fn sphi_query_info_copy(pat_info: *const SPHIQueryI
     }
 
     retval = blast_mem_dup(pat_info.cast(), size_of::<SPHIQueryInfo>()).cast();
-    (*retval).pattern = blast_mem_dup((*pat_info).pattern.cast(), 1 + strlen((*pat_info).pattern)).cast();
+    (*retval).pattern = blast_mem_dup((*pat_info).pattern.cast(), 1 + CStr::from_ptr((*pat_info).pattern).count_bytes()).cast();
     (*retval).occurrences = blast_mem_dup(
         (*pat_info).occurrences.cast(),
         (*pat_info).num_patterns as usize * size_of::<SPHIPatternInfo>(),

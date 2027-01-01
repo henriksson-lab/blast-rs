@@ -1,7 +1,6 @@
 //! What the C core gets from its compiler and system libraries.
 //! This module has no counterpart in the C tree.
 
-use core::ffi::{c_char, c_int, c_void};
 
 pub const HUGE_VAL: f64 = f64::INFINITY;
 
@@ -15,13 +14,6 @@ unsafe extern "C" {
     pub safe fn acos(x: f64) -> f64;
 
     // stdio, with FILE as an opaque pointer.
-    pub fn fprintf(stream: *mut c_void, format: *const c_char, ...) -> c_int;
-    pub fn fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
-    pub fn fclose(stream: *mut c_void) -> c_int;
-    pub fn fgets(s: *mut c_char, n: c_int, stream: *mut c_void) -> *mut c_char;
-    #[cfg_attr(not(target_vendor = "apple"), link_name = "stderr")]
-    pub static mut __stderrp: *mut c_void;
-    // Prefixed because boost_erf.c has functions of nearly the same name.
     #[link_name = "erf"]
     pub safe fn libm_erf(x: f64) -> f64;
     #[link_name = "erfc"]
@@ -73,14 +65,21 @@ macro_rules! pre_dec {
 }
 pub use {post_dec, post_inc, pre_dec, pre_inc};
 
-/// `qsort` of the C library on a slice. As it isn't stable, which of two equal elements comes first
-/// is up to it, and results depend on that. `compare` is a function or a closure without captures.
-pub fn qsort_slice<T, F: Fn(&T, &T) -> i32 + Copy>(elements: &mut [T], _compare: F) {
-    const { assert!(size_of::<F>() == 0) };
-    unsafe extern "C" fn compare_as_c<T, F: Fn(&T, &T) -> i32 + Copy>(a: *const c_void, b: *const c_void) -> i32 {
-        // SAFETY: F has no size and qsort_slice was given one; qsort passes elements of the slice
-        unsafe { core::mem::MaybeUninit::<F>::uninit().assume_init()(&*a.cast(), &*b.cast()) }
+pub use crate::c_qsort::{qsort_array, qsort_slice};
+
+/// `getenv()`
+pub fn getenv(name: &str) -> Option<std::ffi::OsString> {
+    std::env::var_os(name)
+}
+
+/// The path that is written with these bytes
+pub fn path_of_bytes(path: &[u8]) -> std::borrow::Cow<'_, std::path::Path> {
+    #[cfg(unix)]
+    {
+        std::path::Path::new(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(path)).into()
     }
-    // SAFETY: qsort only exchanges the elements, and compare_as_c gets pointers to them
-    unsafe { libc::qsort(elements.as_mut_ptr().cast(), elements.len(), size_of::<T>(), Some(compare_as_c::<T, F>)) }
+    #[cfg(not(unix))]
+    {
+        std::path::PathBuf::from(String::from_utf8_lossy(path).into_owned()).into()
+    }
 }

@@ -1,9 +1,12 @@
 //! Port of `include/algo/blast/core/blast_stat.h` and `src/algo/blast/core/blast_stat.c` (NCBI BLAST+ 2.17.0).
 
-use core::ffi::{CStr, c_char, c_long, c_void};
-use core::ptr::{null, null_mut};
-use libc::{calloc, getenv, isalpha, isdigit, isspace, malloc, memcpy, memset, snprintf, sscanf, strcasecmp, strchr, strcpy, strdup, strlen, strstr, strtok, toupper};
+use core::ffi::{CStr, c_char, c_long};
+use std::ffi::CString;
+use std::io::BufRead;
+use core::ptr::null_mut;
+use libc::{calloc, malloc, memset};
 use crate::algo::blast::core::blast_def::sfree;
+use crate::algo::blast::core::c_array::{CText, TextRef, text_ptr};
 use crate::algo::blast::core::blast_encoding::{AMINOACID_TO_NCBISTDAA, BLASTAA_SEQ_CODE, BLASTAA_SIZE, BLASTNA_SEQ_CODE, BLASTNA_SIZE, BLASTNA_TO_NCBI4NA, IUPACNA_TO_BLASTNA, IUPACNA_TO_NCBI4NA, NCBI4NA_SEQ_CODE};
 use crate::algo::blast::core::blast_message::{Blast_Message, blast_message_write, eBlastSevError, eBlastSevWarning, kBlastErrMsg_CantCalculateUngappedKAParams, kBlastMessageNoContext};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_query_is_pssm, blast_query_is_translated, eBlastTypeBlastx, eBlastTypeRpsTblastn, eBlastTypeTblastx};
@@ -13,9 +16,11 @@ use crate::algo::blast::core::blast_query_info::{BlastContextInfo, BlastQueryInf
 use crate::algo::blast::core::boost_erf::erf_c;
 use crate::algo::blast::core::matrix_freq_ratios::_psi_matrix_frequency_ratios_new;
 use crate::algo::blast::core::ncbi_math::{blast_expm1, blast_gcd, blast_ln_factorial, blast_ln_gamma_int, blast_log1p, blast_nint, blast_powi, blast_romberg_integrate};
-use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT2_MAX, INT2_MIN, INT4_MAX, INT4_MIN, ListNode, MAX, NULLB, TRUE, blast_mem_dup, list_node_add_pointer, list_node_copy_str, list_node_free, list_node_free_data};
-use ncbi_toolkit::c_compat::{HUGE_VAL, exp, fclose, fgets, fopen, log, post_dec, post_inc, pre_inc};
-use ncbi_toolkit::util::tables::raw_scoremat::{SNCBIPackedScoreMatrix, ncbism_get_score, ncbism_get_standard_matrix};
+use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT2_MAX, INT2_MIN, INT4_MAX, INT4_MIN, ListNode, MAX, TRUE, list_node_copy_str, list_node_free_data};
+use ncbi_toolkit::c_compat::{HUGE_VAL, exp, getenv, log, path_of_bytes, post_dec, post_inc, pre_inc};
+use ncbi_toolkit::c_number::{sscanf_int, strtod};
+use ncbi_toolkit::STR;
+use ncbi_toolkit::util::tables::raw_scoremat::{ncbism_get_score, ncbism_get_standard_matrix};
 
 // ===== include/algo/blast/core/blast_stat.h =====
 
@@ -160,7 +165,6 @@ pub struct SPsiBlastScoreMatrix {
 
 /// Structure used for scoring calculations.
 #[repr(C)]
-#[derive(Clone, Copy)]
 pub struct BlastScoreBlk {
     /// TRUE if alphabet_code is for a
     /// protein alphabet (e.g., ncbistdaa etc.), FALSE for nt. alphabets.
@@ -172,7 +176,7 @@ pub struct BlastScoreBlk {
     /// numerical value of 1st letter.
     pub alphabet_start: i16,
     /// name of scoring matrix.
-    pub name: *mut c_char,
+    pub name: Option<CText>,
     /// Comments about scoring matrix.
     pub comments: *mut ListNode,
     /// scoring matrix data
@@ -309,18 +313,14 @@ pub const BLAST_NUM_STAT_VALUES: i32 = 11;
 /// Holds values (gap-opening, extension, etc.) for a matrix.
 pub type array_of_8 = [f64; BLAST_NUM_STAT_VALUES as usize];
 
-/// Used to temporarily store matrix values for retrieval.
-#[repr(C)]
-#[derive(Clone, Copy)]
+/// Values of a matrix, and which of them are preferred
 pub struct MatrixInfo {
     /// name of matrix (e.g., BLOSUM90).
-    pub name: *mut c_char,
+    pub name: &'static str,
     /// The values (gap-opening, extension etc.).
-    pub values: *mut array_of_8,
+    pub values: &'static [array_of_8],
     /// Preferences for display.
-    pub prefs: *mut i32,
-    /// number of values (e.g., BLOSUM90_VALUES_MAX).
-    pub max_number_values: i32,
+    pub prefs: &'static [i32],
 }
 
 /// How the statistical parameters for the matrices are stored:
@@ -1072,7 +1072,7 @@ pub unsafe extern "C-unwind" fn blast_score_blk_check(sbp: *mut BlastScoreBlk) -
 /// Allocates memory for the BlastScoreBlk*.
 pub unsafe extern "C-unwind" fn blast_score_blk_new(alphabet: u8, number_of_contexts: i32) -> *mut BlastScoreBlk {
     let sbp: *mut BlastScoreBlk;
-    let use_old_fsc: *mut c_char;
+    let use_old_fsc: bool;
 
     sbp = calloc(1, size_of::<BlastScoreBlk>()).cast();
 
@@ -1105,8 +1105,8 @@ pub unsafe extern "C-unwind" fn blast_score_blk_new(alphabet: u8, number_of_cont
     (*sbp).scale_factor = 1.0;
 
     /* FSCOLD: to switch back to original FSC, comment out the following line */
-    use_old_fsc = getenv(c"OLD_FSC".as_ptr());
-    if use_old_fsc.is_null() {
+    use_old_fsc = getenv("OLD_FSC").is_some();
+    if !use_old_fsc {
         (*sbp).gbp = s_blast_gumbel_blk_new();
     }
 
@@ -1186,9 +1186,7 @@ pub unsafe extern "C-unwind" fn blast_score_blk_free(mut sbp: *mut BlastScoreBlk
     sfree!((*sbp).kbp_gap_psi);
     (*sbp).matrix = s_blast_score_matrix_free((*sbp).matrix);
     (*sbp).comments = list_node_free_data((*sbp).comments);
-    if !(*sbp).name.is_null() {
-        sfree!((*sbp).name);
-    }
+    (*sbp).name = None;
     (*sbp).psi_matrix = s_psi_blast_score_matrix_free((*sbp).psi_matrix);
     sfree!((*sbp).ambiguous_res);
     sfree!(sbp);
@@ -1220,14 +1218,14 @@ pub unsafe extern "C-unwind" fn blast_score_set_ambig_res(sbp: *mut BlastScoreBl
 
     if (*sbp).alphabet_code as i32 == BLASTAA_SEQ_CODE {
         *(*sbp).ambiguous_res.offset((*sbp).ambig_occupy as isize) =
-            AMINOACID_TO_NCBISTDAA[toupper(ambiguous_res as u8 as i32) as usize];
+            AMINOACID_TO_NCBISTDAA[(ambiguous_res as u8).to_ascii_uppercase() as usize];
     } else {
         if (*sbp).alphabet_code as i32 == BLASTNA_SEQ_CODE {
             *(*sbp).ambiguous_res.offset((*sbp).ambig_occupy as isize) =
-                IUPACNA_TO_BLASTNA[toupper(ambiguous_res as u8 as i32) as usize];
+                IUPACNA_TO_BLASTNA[(ambiguous_res as u8).to_ascii_uppercase() as usize];
         } else if (*sbp).alphabet_code as i32 == NCBI4NA_SEQ_CODE {
             *(*sbp).ambiguous_res.offset((*sbp).ambig_occupy as isize) =
-                IUPACNA_TO_NCBI4NA[toupper(ambiguous_res as u8 as i32) as usize];
+                IUPACNA_TO_NCBI4NA[(ambiguous_res as u8).to_ascii_uppercase() as usize];
         }
     }
     (*sbp).ambig_occupy += 1;
@@ -1336,6 +1334,34 @@ pub unsafe extern "C-unwind" fn blast_score_blk_nucl_matrix_create(sbp: *mut Bla
     0
 }
 
+/// `fgets()` with a buffer of this size. Returns None at the end, and Some(None) if the line doesn't fit or
+/// has no end, which both readers of matrices refuse.
+fn read_line(fp: &mut dyn BufRead, size: usize) -> Option<Option<Vec<u8>>> {
+    let mut line = Vec::new();
+    if fp.read_until(b'\n', &mut line).unwrap_or(0) == 0 {
+        return None;
+    }
+    Some((line.len() < size && line.ends_with(b"\n") && !line.contains(&0)).then_some(line))
+}
+
+/// `isspace()`
+fn is_space(c: u8) -> bool {
+    c == b' ' || (b'\t'..=b'\r').contains(&c)
+}
+
+fn skip_spaces(text: &[u8]) -> &[u8] {
+    &text[text.iter().take_while(|&&c| is_space(c)).count()..]
+}
+
+/// `strtok()` with the delimiters of matrix files
+fn tokens(text: &[u8]) -> impl Iterator<Item = &[u8]> {
+    text.split(|c| b" \t\n\r".contains(c)).filter(|t| !t.is_empty())
+}
+
+fn before_comment(line: &[u8]) -> &[u8] {
+    line.split(|&c| c == b'#').next().unwrap_or_default()
+}
+
 /// Read in a custom nucleotide matrix from the FILE *fp.
 /// This function ASSUMES that the matrices are in the
 /// format:
@@ -1351,35 +1377,24 @@ pub unsafe extern "C-unwind" fn blast_score_blk_nucl_matrix_create(sbp: *mut Bla
 /// @return zero on success
 ///
 /// -RMH-
-pub unsafe extern "C-unwind" fn blast_score_blk_nucleotide_matrix_read(
+pub unsafe fn blast_score_blk_nucleotide_matrix_read(
     sbp: *mut BlastScoreBlk,
-    fp: *mut c_void,
+    fp: &mut dyn BufRead,
 ) -> i16 {
     let matrix: *mut *mut i32;
     let freqs: *mut f64;
     let mut i: i32 = 0;
     let mut j: i32 = 0;
-    let mut row_idx: i32;
-    let mut col_idx: i32;
-    let mut val: i32 = 0;
-    let mut base: i32;
     let mut num_freqs: i32 = 0;
     let mut alpha_size: i32 = 0;
-    let mut fval: f64 = 0.0;
     let mut index1: i32;
     let mut index2: i32;
-    let mut fbuf: [c_char; 512 + 3] = [0; 512 + 3];
-    let mut alphabet: [c_char; 24] = [0; 24];
-    let mut cp: *mut c_char;
-    let mut ncp: *mut c_char;
-    let mut lp: *mut c_char;
+    let mut alphabet: [u8; 24] = [0; 24];
     let mut lambda_upper: f64 = 0.0;
     let mut lambda_lower: f64 = 0.0;
     let mut lambda: f64 = 0.5;
     let mut sum: f64;
     let mut check: f64;
-    let k_comment_char: c_char = b'#' as c_char;
-    let k_token_str: *const c_char = c" \t\n\r".as_ptr();
 
     // Initialize matrix to default values
     matrix = (*(*sbp).matrix).data;
@@ -1401,98 +1416,77 @@ pub unsafe extern "C-unwind" fn blast_score_blk_nucleotide_matrix_read(
         index1 += 1;
     }
 
-    alphabet[0] = 0;
-    while !fgets(fbuf.as_mut_ptr(), size_of_val(&fbuf) as i32, fp).is_null() {
-        if strchr(fbuf.as_mut_ptr(), i32::from(b'\n')).is_null() {
+    while let Some(line) = read_line(fp, 512 + 3) {
+        let Some(line) = line else {
             return 2;
-        }
-
-        /* initialize column pointer */
-        cp = fbuf.as_mut_ptr();
+        };
 
         /* eat whitespace */
-        while *cp != 0 && isspace(*cp as i32) != 0 {
-            cp = cp.add(1);
-        }
+        let text = skip_spaces(&line);
 
-        if *cp == k_comment_char {
+        if text.first() == Some(&b'#') {
             /* special case FREQS line ( must exist ) */
-            ncp = strstr(cp, c"FREQS".as_ptr());
-            if !ncp.is_null() {
-                cp = ncp.add(5);
-                /* eat whitespace */
-                while *cp != 0 && isspace(*cp as i32) != 0 {
-                    cp = cp.add(1);
-                }
-
-                lp = strtok(cp, k_token_str);
+            if let Some(at) = text.windows(5).position(|w| w == b"FREQS") {
+                let mut tokens = tokens(&text[at + 5..]).peekable();
                 /* Missing values */
-                if lp.is_null() {
+                if tokens.peek().is_none() {
                     return 2;
                 }
 
                 num_freqs = 0;
-                while !lp.is_null() {
+                while let Some(nucleotide) = tokens.next() {
                     // Read Nucleotide
-                    base = IUPACNA_TO_BLASTNA[toupper(*lp as u8 as i32) as usize] as i32;
+                    let base = IUPACNA_TO_BLASTNA[nucleotide[0].to_ascii_uppercase() as usize];
 
-                    lp = strtok(null_mut(), k_token_str);
                     /* Expected a token pair */
-                    if lp.is_null() {
+                    let Some(frequency) = tokens.next() else {
                         return 2;
-                    }
+                    };
 
                     // Read Frequency
-                    if sscanf(lp, c"%lf".as_ptr(), &raw mut fval) != 1 {
+                    let (fval, length) = strtod(frequency);
+                    if length == 0 {
                         return 2;
                     }
 
                     // Store base/fval
-                    *freqs.offset(base as isize) = fval;
+                    *freqs.add(base as usize) = fval;
                     num_freqs += 1;
-                    lp = strtok(null_mut(), k_token_str);
                 }
             } else {
                 /* save the comment line in a linked list */
-                *strchr(cp, i32::from(b'\n')) = NULLB;
-                list_node_copy_str(&raw mut (*sbp).comments, 0, cp);
+                let comment = CString::new(text.strip_suffix(b"\n").unwrap_or(text)).unwrap();
+                list_node_copy_str(&raw mut (*sbp).comments, 0, comment.as_ptr());
             }
             continue;
         }
 
         /* alphabet line */
-        if isalpha(*cp as i32) != 0 && alphabet[0] == 0 {
+        let mut text = text;
+        let is_letter = text.first().is_some_and(u8::is_ascii_alphabetic);
+        if is_letter && alphabet[0] == 0 {
             j = 0;
-            lp = strtok(cp, k_token_str);
-            while !lp.is_null() {
-                alphabet[post_inc!(j) as usize] = toupper(*lp as u8 as i32) as c_char;
-                lp = strtok(null_mut(), k_token_str);
+            for letter in tokens(text) {
+                alphabet[post_inc!(j) as usize] = letter[0].to_ascii_uppercase();
             }
             alphabet[j as usize] = 0;
             alpha_size = j;
             continue;
-        } else if isalpha(*cp as i32) != 0 {
-            /* Chew off first alphabet character */
-            cp = cp.add(1);
-            /* eat whitespace */
-            while *cp != 0 && isspace(*cp as i32) != 0 {
-                cp = cp.add(1);
-            }
+        } else if is_letter {
+            /* Chew off first alphabet character, eat whitespace */
+            text = skip_spaces(&text[1..]);
         }
 
         /* Matrix data */
-        if isdigit(*cp as i32) != 0 || *cp == b'-' as c_char {
+        if text.first().is_some_and(|c| c.is_ascii_digit() || *c == b'-') {
             j = 0;
-            lp = strtok(cp, k_token_str);
-            row_idx = IUPACNA_TO_BLASTNA[toupper(alphabet[i as usize] as u8 as i32) as usize] as i32;
-            while !lp.is_null() {
-                if sscanf(lp, c"%d".as_ptr(), &raw mut val) != 1 {
+            let row_idx = IUPACNA_TO_BLASTNA[alphabet[i as usize] as usize];
+            for value in tokens(text) {
+                let Some(val) = sscanf_int(value) else {
                     return 2;
-                }
-                col_idx =
-                    IUPACNA_TO_BLASTNA[toupper(alphabet[post_inc!(j) as usize] as u8 as i32) as usize] as i32;
-                *(*matrix.offset(row_idx as isize)).offset(col_idx as isize) = val;
-                lp = strtok(null_mut(), k_token_str);
+                };
+                let col_idx = IUPACNA_TO_BLASTNA[alphabet[post_inc!(j) as usize] as usize];
+                *(*matrix.add(row_idx as usize)).add(col_idx as usize) = val as i32;
             }
             /* We should have as many values as we do characters in the
             alphabet */
@@ -1590,33 +1584,21 @@ pub unsafe extern "C-unwind" fn blast_score_blk_nucleotide_matrix_read(
 /// @param sbp the BlastScoreBlk with the matrix to be populated [in|out]
 /// @param fp the file pointer to read from [in]
 /// @return zero on success
-pub unsafe extern "C-unwind" fn blast_score_blk_protein_matrix_read(
+pub unsafe fn blast_score_blk_protein_matrix_read(
     sbp: *mut BlastScoreBlk,
-    fp: *mut c_void,
+    fp: &mut dyn BufRead,
 ) -> i16 {
-    let mut buf: [c_char; 512 + 3] = [0; 512 + 3];
-    let mut temp: [c_char; 512] = [0; 512];
-    let mut cp: *mut c_char;
-    let mut lp: *mut c_char;
-    let mut ch: c_char;
     let matrix: *mut *mut i32;
-    let mut m: *mut i32;
-    let mut score: i32;
     let mut a1cnt: u32 = 0;
     let mut a2cnt: u32 = 0;
     let mut a1chars: [c_char; BLASTAA_SIZE as usize] = [0; BLASTAA_SIZE as usize];
     let mut a2chars: [c_char; BLASTAA_SIZE as usize] = [0; BLASTAA_SIZE as usize];
-    #[allow(unused_variables)] // as in the original
-    let mut lineno: c_long = 0;
-    let mut xscore: f64 = 0.0;
     let mut index1: i32;
     let mut index2: i32;
     let x_index: i32;
     let u_index: i32;
     let o_index: i32;
     let c_index: i32;
-    let k_comment_char: c_char = b'#' as c_char;
-    let k_token_str: *const c_char = c" \t\n\r".as_ptr();
 
     debug_assert!((*sbp).alphabet_size as i32 == BLASTAA_SIZE);
     debug_assert!(!(*sbp).matrix.is_null());
@@ -1637,38 +1619,35 @@ pub unsafe extern "C-unwind" fn blast_score_blk_protein_matrix_read(
         }
     }
 
-    /* Read the residue names for the second alphabet */
-    while !fgets(buf.as_mut_ptr(), size_of_val(&buf) as i32, fp).is_null() {
-        lineno += 1;
-        if strchr(buf.as_mut_ptr(), i32::from(b'\n')).is_null() {
-            return 2;
+    let alphabet_code = (*sbp).alphabet_code as i32;
+    let code = |letter: u8| -> c_char {
+        if alphabet_code == BLASTAA_SEQ_CODE {
+            AMINOACID_TO_NCBISTDAA[letter.to_ascii_uppercase() as usize] as c_char
+        } else if alphabet_code == BLASTNA_SEQ_CODE {
+            IUPACNA_TO_BLASTNA[letter.to_ascii_uppercase() as usize] as c_char
+        } else {
+            letter as c_char
         }
+    };
 
-        if buf[0] == k_comment_char {
+    /* Read the residue names for the second alphabet */
+    while let Some(line) = read_line(fp, 512 + 3) {
+        let Some(line) = line else {
+            return 2;
+        };
+
+        if line[0] == b'#' {
             /* save the comment line in a linked list */
-            *strchr(buf.as_mut_ptr(), i32::from(b'\n')) = NULLB;
-            list_node_copy_str(&raw mut (*sbp).comments, 0, buf.as_mut_ptr().add(1));
+            let comment = CString::new(&line[1..line.len() - 1]).unwrap();
+            list_node_copy_str(&raw mut (*sbp).comments, 0, comment.as_ptr());
             continue;
         }
-        cp = strchr(buf.as_mut_ptr(), k_comment_char as i32);
-        if !cp.is_null() {
-            *cp = NULLB;
+        for letter in tokens(before_comment(&line)) {
+            a2chars[post_inc!(a2cnt) as usize] = code(letter[0]);
         }
-        lp = strtok(buf.as_mut_ptr(), k_token_str);
-        if lp.is_null() {
+        if a2cnt == 0 {
             /* skip blank lines */
             continue;
-        }
-        while !lp.is_null() {
-            if (*sbp).alphabet_code as i32 == BLASTAA_SEQ_CODE {
-                ch = AMINOACID_TO_NCBISTDAA[toupper(*lp as u8 as i32) as usize] as c_char;
-            } else if (*sbp).alphabet_code as i32 == BLASTNA_SEQ_CODE {
-                ch = IUPACNA_TO_BLASTNA[toupper(*lp as u8 as i32) as usize] as c_char;
-            } else {
-                ch = *lp;
-            }
-            a2chars[post_inc!(a2cnt) as usize] = ch;
-            lp = strtok(null_mut(), k_token_str);
         }
 
         break; /* Exit loop after reading one line. */
@@ -1678,49 +1657,34 @@ pub unsafe extern "C-unwind" fn blast_score_blk_protein_matrix_read(
         return 2;
     }
 
-    while !fgets(buf.as_mut_ptr(), size_of_val(&buf) as i32, fp).is_null() {
-        lineno += 1;
-        cp = strchr(buf.as_mut_ptr(), i32::from(b'\n'));
-        if cp.is_null() {
+    while let Some(line) = read_line(fp, 512 + 3) {
+        let Some(line) = line else {
             return 2;
-        }
-        cp = strchr(buf.as_mut_ptr(), k_comment_char as i32);
-        if !cp.is_null() {
-            *cp = NULLB;
-        }
-        lp = strtok(buf.as_mut_ptr(), k_token_str);
-        if lp.is_null() {
+        };
+        let mut tokens = tokens(before_comment(&line)).peekable();
+        let Some(letter) = tokens.next() else {
             continue;
-        }
-        ch = *lp;
-        cp = strtok(null_mut(), k_token_str);
-        if cp.is_null() {
+        };
+        if tokens.peek().is_none() {
             return 2;
         }
-        if a1cnt as usize >= size_of_val(&a1chars) / size_of::<c_char>() {
+        if a1cnt as usize >= a1chars.len() {
             return 2;
         }
 
-        if (*sbp).alphabet_code as i32 == BLASTAA_SEQ_CODE {
-            ch = AMINOACID_TO_NCBISTDAA[toupper(ch as u8 as i32) as usize] as c_char;
-        } else {
-            if (*sbp).alphabet_code as i32 == BLASTNA_SEQ_CODE {
-                ch = IUPACNA_TO_BLASTNA[toupper(ch as u8 as i32) as usize] as c_char;
-            }
-        }
+        let ch: c_char = code(letter[0]);
         a1chars[post_inc!(a1cnt) as usize] = ch;
-        m = (*matrix.offset(ch as isize)).add(0);
-        index2 = 0;
-        while !cp.is_null() {
-            if index2 >= a2cnt as i32 {
+        let m: *mut i32 = *matrix.offset(ch as isize);
+        let mut index2: u32 = 0;
+        for value in tokens {
+            if index2 >= a2cnt {
                 return 2;
             }
-            strcpy(temp.as_mut_ptr(), cp);
-
-            if strcasecmp(temp.as_mut_ptr(), c"na".as_ptr()) == 0 {
-                score = BLAST_SCORE_MIN;
+            let score: i32 = if value.eq_ignore_ascii_case(b"na") {
+                BLAST_SCORE_MIN
             } else {
-                if sscanf(temp.as_mut_ptr(), c"%lg".as_ptr(), &raw mut xscore) != 1 {
+                let (mut xscore, length) = strtod(value);
+                if length == 0 {
                     return 2;
                 }
                 /*xscore = MAX(xscore, BLAST_SCORE_1MIN);*/
@@ -1728,12 +1692,10 @@ pub unsafe extern "C-unwind" fn blast_score_blk_protein_matrix_read(
                     return 2;
                 }
                 xscore += if xscore >= 0.0 { 0.5 } else { -0.5 };
-                score = xscore as i32;
-            }
+                xscore as i32
+            };
 
             *m.offset(a2chars[post_inc!(index2) as usize] as isize) = score;
-
-            cp = strtok(null_mut(), k_token_str);
         }
     }
 
@@ -1821,13 +1783,11 @@ pub unsafe extern "C-unwind" fn blast_score_blk_protein_matrix_load(sbp: *mut Bl
     let u_index: i32;
     let o_index: i32;
     let c_index: i32;
-    let psm: *const SNCBIPackedScoreMatrix;
 
     debug_assert!(!sbp.is_null());
-    psm = ncbism_get_standard_matrix((*sbp).name);
-    if psm.is_null() {
+    let Some(psm) = ncbism_get_standard_matrix((&(*sbp).name).as_deref().unwrap()) else {
         return 1;
-    }
+    };
 
     debug_assert!((*sbp).alphabet_size as i32 == BLASTAA_SIZE);
     debug_assert!(!(*sbp).matrix.is_null());
@@ -1932,48 +1892,30 @@ pub unsafe extern "C-unwind" fn blast_score_blk_matrix_fill(
 
     if matrix_found == FALSE && (*sbp).read_in_matrix != 0 && get_path.is_some() {
         // -RMH- Changed to FALSE
-        let mut matrix_path: *mut c_char = (get_path.unwrap_unchecked())((*sbp).name, FALSE);
+        let name = text_ptr(&(*sbp).name);
+        let mut matrix_path: *mut c_char = (get_path.unwrap_unchecked())(name, FALSE);
         if !matrix_path.is_null() {
-            let mut fp: *mut c_void = null_mut();
-            let mut full_matrix_path: *mut c_char = null_mut();
-            let path_len: usize = strlen(matrix_path);
-            let buflen: usize = path_len + strlen((*sbp).name);
-
-            full_matrix_path = malloc((buflen + 1) * size_of::<c_char>()).cast();
-            if full_matrix_path.is_null() {
-                return -1;
-            }
-            memcpy(full_matrix_path.cast(), matrix_path.cast(), path_len);
-            memcpy(full_matrix_path.add(path_len).cast(), (*sbp).name.cast(), buflen - path_len);
-            *full_matrix_path.add(buflen) = 0;
-
+            let full_matrix_path = [CStr::from_ptr(matrix_path).to_bytes(), CStr::from_ptr(name).to_bytes()].concat();
             sfree!(matrix_path);
 
-            fp = fopen(full_matrix_path, c"r".as_ptr());
-            if fp.is_null() {
+            let Ok(file) = std::fs::File::open(path_of_bytes(&full_matrix_path)) else {
                 return -1;
-            }
-            sfree!(full_matrix_path);
+            };
+            let mut fp = std::io::BufReader::new(file);
 
             if (*sbp).alphabet_code as i32 == BLASTNA_SEQ_CODE {
                 /* nucleotide blast ( rmblastn ) which can utilize a
                  * a custom matrix -RMH-
                  */
-                status = blast_score_blk_nucleotide_matrix_read(sbp, fp);
-                if status != 0 {
-                    fclose(fp);
-                    return status;
-                }
+                status = blast_score_blk_nucleotide_matrix_read(sbp, &mut fp);
             } else {
                 /* protein blast */
-                status = blast_score_blk_protein_matrix_read(sbp, fp);
-                if status != 0 {
-                    fclose(fp);
-                    return status;
-                }
+                status = blast_score_blk_protein_matrix_read(sbp, &mut fp);
+            }
+            if status != 0 {
+                return status;
             }
 
-            fclose(fp);
             matrix_found = TRUE;
         }
     }
@@ -2136,7 +2078,7 @@ pub unsafe extern "C-unwind" fn blast_get_std_alphabet(
     while (index as i32) < (size_of_val(&Robinson_prob) / size_of::<BLAST_LetterProb>()) as i32 {
         if alphabet_code as i32 == BLASTAA_SEQ_CODE {
             *residues.offset(index as isize) =
-                AMINOACID_TO_NCBISTDAA[toupper(Robinson_prob[index as usize].ch as u8 as i32) as usize];
+                AMINOACID_TO_NCBISTDAA[(Robinson_prob[index as usize].ch as u8).to_ascii_uppercase() as usize];
         } else {
             *residues.offset(index as isize) = Robinson_prob[index as usize].ch as u8;
         }
@@ -3167,7 +3109,7 @@ pub unsafe fn blast_score_blk_kbp_ungapped_calc(
         should be substituted instead of calculated values, so a more
         conservative (smaller) Lambda is used. */
         if check_ideal != 0 && (*kbp).lambda >= (*(*sbp).kbp_ideal).lambda {
-            blast_karlin_blk_copy(kbp, (*sbp).kbp_ideal);
+            blast_karlin_blk_copy(kbp.as_mut(), (*sbp).kbp_ideal.as_ref());
         }
 
         *(*sbp).kbp_psi.offset(context as isize) = blast_karlin_blk_new();
@@ -3257,440 +3199,145 @@ pub unsafe extern "C-unwind" fn blast_karlin_blk_new() -> *mut Blast_KarlinBlk {
 /// @param kbp_to Karlin block to copy values to [in] [out]
 /// @param kbp_from Karlin block to copy values from [in]
 /// @return 0 on success; -1 if either argument is NULL on input.
-pub unsafe extern "C-unwind" fn blast_karlin_blk_copy(
-    kbp_to: *mut Blast_KarlinBlk,
-    kbp_from: *mut Blast_KarlinBlk,
-) -> i16 {
-    if kbp_to.is_null() || kbp_from.is_null() {
+pub extern "C-unwind" fn blast_karlin_blk_copy(kbp_to: Option<&mut Blast_KarlinBlk>, kbp_from: Option<&Blast_KarlinBlk>) -> i16 {
+    let (Some(kbp_to), Some(kbp_from)) = (kbp_to, kbp_from) else {
         return -1;
-    }
+    };
 
-    (*kbp_to).lambda = (*kbp_from).lambda;
-    (*kbp_to).k = (*kbp_from).k;
-    (*kbp_to).log_k = (*kbp_from).log_k;
-    (*kbp_to).h = (*kbp_from).h;
-    (*kbp_to).param_c = (*kbp_from).param_c;
+    kbp_to.lambda = kbp_from.lambda;
+    kbp_to.k = kbp_from.k;
+    kbp_to.log_k = kbp_from.log_k;
+    kbp_to.h = kbp_from.h;
+    kbp_to.param_c = kbp_from.param_c;
     0
 }
 
-/// Deallocates MatrixInfo as well as name string.
-/// @param matrix_info the object to be deallocated [in]
-/// @return NULL pointer
-pub unsafe extern "C-unwind" fn matrix_info_destruct(mut matrix_info: *mut MatrixInfo) -> *mut MatrixInfo {
-    if matrix_info.is_null() {
-        return null_mut();
-    }
-
-    sfree!((*matrix_info).name);
-    sfree!(matrix_info);
-    null_mut()
+/// The name of the matrix, for functions that take one
+///
+/// # Safety
+/// `sbp` points to a score block, which isn't changed while the name is used.
+pub unsafe fn matrix_name<'a>(sbp: *const BlastScoreBlk) -> Option<TextRef<'a>> {
+    (&(*sbp).name).as_ref().map(CText::as_text)
 }
 
-/// Allocates New MatrixInfo*
-/// @param name name of matrix [in]
-/// @param values array contains information about a matrix [in]
-/// @param prefs contains information on a which values are preferred [in]
-/// @param max_number size of those arrays [in]
-/// @return pointer to the allocated MatrixInfo
-pub unsafe extern "C-unwind" fn matrix_info_new(
-    name: *const c_char,
-    values: *mut array_of_8,
-    prefs: *mut i32,
-    max_number: i32,
-) -> *mut MatrixInfo {
-    let matrix_info: *mut MatrixInfo;
+/// The values of all matrices, or of those that aren't for special purposes
+pub fn blast_load_matrix_values(standard_only: Boolean) -> &'static [MatrixInfo] {
+    static MATRICES: [MatrixInfo; 9] = [
+        MatrixInfo { name: "BLOSUM80", values: &blosum80_values, prefs: &blosum80_prefs },
+        MatrixInfo { name: "BLOSUM62", values: &blosum62_values, prefs: &blosum62_prefs },
+        MatrixInfo { name: "BLOSUM50", values: &blosum50_values, prefs: &blosum50_prefs },
+        MatrixInfo { name: "BLOSUM45", values: &blosum45_values, prefs: &blosum45_prefs },
+        MatrixInfo { name: "PAM250", values: &pam250_values, prefs: &pam250_prefs },
+        MatrixInfo { name: "BLOSUM90", values: &blosum90_values, prefs: &blosum90_prefs },
+        MatrixInfo { name: "PAM30", values: &pam30_values, prefs: &pam30_prefs },
+        MatrixInfo { name: "PAM70", values: &pam70_values, prefs: &pam70_prefs },
+        MatrixInfo { name: "IDENTITY", values: &prot_idenity_values, prefs: &prot_identity_prefs },
+    ];
 
-    matrix_info = calloc(1, size_of::<MatrixInfo>()).cast();
-    (*matrix_info).name = strdup(name);
-    (*matrix_info).values = values;
-    (*matrix_info).prefs = prefs;
-    (*matrix_info).max_number_values = max_number;
-
-    matrix_info
+    if standard_only == 0 { &MATRICES } else { &MATRICES[..8] }
 }
 
-/// Free linked list of MatrixValues and all associated data
-/// @param vnp linked list of MatrixValues [in]
-/// @return NULL pointer
-pub unsafe extern "C-unwind" fn blast_matrix_values_destruct(mut vnp: *mut ListNode) -> *mut ListNode {
-    let mut head: *mut ListNode;
-
-    head = vnp;
-    while !vnp.is_null() {
-        matrix_info_destruct((*vnp).ptr.cast());
-        vnp = (*vnp).next;
-    }
-
-    head = list_node_free(head);
-
-    head
-}
-
-/// Loads all the matrix values, returns a ListNode* chain that contains
-///  MatrixInfo*'s.
-/// @return list of MatrixInfos.
-pub unsafe extern "C-unwind" fn blast_load_matrix_values(standard_only: Boolean) -> *mut ListNode {
-    let mut matrix_info: *mut MatrixInfo;
-    let mut retval: *mut ListNode = null_mut();
-
-    matrix_info = matrix_info_new(
-        c"BLOSUM80".as_ptr(),
-        blosum80_values.as_ptr().cast_mut(),
-        blosum80_prefs.as_ptr().cast_mut(),
-        BLOSUM80_VALUES_MAX,
-    );
-    list_node_add_pointer(&raw mut retval, 0, matrix_info.cast());
-
-    matrix_info = matrix_info_new(
-        c"BLOSUM62".as_ptr(),
-        blosum62_values.as_ptr().cast_mut(),
-        blosum62_prefs.as_ptr().cast_mut(),
-        BLOSUM62_VALUES_MAX,
-    );
-    list_node_add_pointer(&raw mut retval, 0, matrix_info.cast());
-
-    matrix_info = matrix_info_new(
-        c"BLOSUM50".as_ptr(),
-        blosum50_values.as_ptr().cast_mut(),
-        blosum50_prefs.as_ptr().cast_mut(),
-        BLOSUM50_VALUES_MAX,
-    );
-    list_node_add_pointer(&raw mut retval, 0, matrix_info.cast());
-
-    matrix_info = matrix_info_new(
-        c"BLOSUM45".as_ptr(),
-        blosum45_values.as_ptr().cast_mut(),
-        blosum45_prefs.as_ptr().cast_mut(),
-        BLOSUM45_VALUES_MAX,
-    );
-    list_node_add_pointer(&raw mut retval, 0, matrix_info.cast());
-
-    matrix_info = matrix_info_new(
-        c"PAM250".as_ptr(),
-        pam250_values.as_ptr().cast_mut(),
-        pam250_prefs.as_ptr().cast_mut(),
-        PAM250_VALUES_MAX,
-    );
-    list_node_add_pointer(&raw mut retval, 0, matrix_info.cast());
-
-    matrix_info = matrix_info_new(
-        c"BLOSUM90".as_ptr(),
-        blosum90_values.as_ptr().cast_mut(),
-        blosum90_prefs.as_ptr().cast_mut(),
-        BLOSUM90_VALUES_MAX,
-    );
-    list_node_add_pointer(&raw mut retval, 0, matrix_info.cast());
-
-    matrix_info = matrix_info_new(
-        c"PAM30".as_ptr(),
-        pam30_values.as_ptr().cast_mut(),
-        pam30_prefs.as_ptr().cast_mut(),
-        PAM30_VALUES_MAX,
-    );
-    list_node_add_pointer(&raw mut retval, 0, matrix_info.cast());
-
-    matrix_info = matrix_info_new(
-        c"PAM70".as_ptr(),
-        pam70_values.as_ptr().cast_mut(),
-        pam70_prefs.as_ptr().cast_mut(),
-        PAM70_VALUES_MAX,
-    );
-    list_node_add_pointer(&raw mut retval, 0, matrix_info.cast());
-
-    if standard_only == 0 {
-        matrix_info = matrix_info_new(
-            c"IDENTITY".as_ptr(),
-            prot_idenity_values.as_ptr().cast_mut(),
-            prot_identity_prefs.as_ptr().cast_mut(),
-            PROT_IDENTITY_VALUES_MAX,
-        );
-        list_node_add_pointer(&raw mut retval, 0, matrix_info.cast());
-    }
-
-    retval
-}
-
-/// Obtains arrays of the allowed opening and extension penalties for gapped BLAST for
-/// the given matrix.  Also obtains arrays of Lambda, K, and H.  Any of these fields that
-/// are not required should be set to NULL.  The Int2 return value is the length of the arrays.
+/// The values of a matrix, by its name in capital or small letters: the allowed opening and extension
+/// penalties for gapped BLAST, Lambda, K, and H, and which are preferred.
 /// @param matrix name of the matrix [in]
-/// @param open gap existence parameter [in|out]
-/// @param extension cost to extend a gap by one letter [in|out]
-/// @param lambda Karlin-Altschul parameter [in|out]
-/// @param K Karlin-Altschul parameter [in|out]
-/// @param H Karlin-Altschul parameter [in|out]
-/// @param alpha Karlin-Altschul parameter [in|out]
-/// @param beta Karlin-Altschul parameter [in|out]
-/// @param pref_flags describes preferred values [in|out]
-/// @return maximum number of values (length of arrays).
-pub unsafe extern "C-unwind" fn blast_get_matrix_values(
-    matrix: *const c_char,
-    open: *mut *mut i32,
-    extension: *mut *mut i32,
-    lambda: *mut *mut f64,
-    k: *mut *mut f64,
-    h: *mut *mut f64,
-    alpha: *mut *mut f64,
-    beta: *mut *mut f64,
-    pref_flags: *mut *mut i32,
-) -> i16 {
-    let mut values: *mut array_of_8 = null_mut();
-    let mut found_matrix: Boolean = FALSE;
-    let mut index: i32;
-    let mut max_number_values: i32 = 0;
-    let mut open_array: *mut i32 = null_mut();
-    let mut extension_array: *mut i32 = null_mut();
-    let mut pref_flags_array: *mut i32 = null_mut();
-    let mut prefs: *mut i32 = null_mut();
-    let mut lambda_array: *mut f64 = null_mut();
-    let mut k_array: *mut f64 = null_mut();
-    let mut h_array: *mut f64 = null_mut();
-    let mut alpha_array: *mut f64 = null_mut();
-    let mut beta_array: *mut f64 = null_mut();
-    let mut matrix_info: *mut MatrixInfo;
-    let mut vnp: *mut ListNode;
-    let head: *mut ListNode;
-
-    if matrix.is_null() {
-        return 0;
-    }
-
-    head = blast_load_matrix_values(FALSE);
-    vnp = head;
-
-    while !vnp.is_null() {
-        matrix_info = (*vnp).ptr.cast();
-        if strcasecmp((*matrix_info).name, matrix) == 0 {
-            values = (*matrix_info).values;
-            max_number_values = (*matrix_info).max_number_values;
-            prefs = (*matrix_info).prefs;
-            found_matrix = TRUE;
-            break;
-        }
-        vnp = (*vnp).next;
-    }
-
-    if found_matrix != 0 {
-        if !open.is_null() {
-            open_array = calloc(max_number_values as usize, size_of::<i32>()).cast();
-            *open = open_array;
-        }
-        if !extension.is_null() {
-            extension_array = calloc(max_number_values as usize, size_of::<i32>()).cast();
-            *extension = extension_array;
-        }
-        if !lambda.is_null() {
-            lambda_array = calloc(max_number_values as usize, size_of::<f64>()).cast();
-            *lambda = lambda_array;
-        }
-        if !k.is_null() {
-            k_array = calloc(max_number_values as usize, size_of::<f64>()).cast();
-            *k = k_array;
-        }
-        if !h.is_null() {
-            h_array = calloc(max_number_values as usize, size_of::<f64>()).cast();
-            *h = h_array;
-        }
-        if !alpha.is_null() {
-            alpha_array = calloc(max_number_values as usize, size_of::<f64>()).cast();
-            *alpha = alpha_array;
-        }
-        if !beta.is_null() {
-            beta_array = calloc(max_number_values as usize, size_of::<f64>()).cast();
-            *beta = beta_array;
-        }
-        if !pref_flags.is_null() {
-            pref_flags_array = calloc(max_number_values as usize, size_of::<i32>()).cast();
-            *pref_flags = pref_flags_array;
-        }
-
-        index = 0;
-        while index < max_number_values {
-            if !open.is_null() {
-                *open_array.offset(index as isize) = (*values.offset(index as isize))[0] as i32;
-            }
-            if !extension.is_null() {
-                *extension_array.offset(index as isize) = (*values.offset(index as isize))[1] as i32;
-            }
-            /* decline_align value is skipped */
-            if !lambda.is_null() {
-                *lambda_array.offset(index as isize) = (*values.offset(index as isize))[3];
-            }
-            if !k.is_null() {
-                *k_array.offset(index as isize) = (*values.offset(index as isize))[4];
-            }
-            if !h.is_null() {
-                *h_array.offset(index as isize) = (*values.offset(index as isize))[5];
-            }
-            if !alpha.is_null() {
-                *alpha_array.offset(index as isize) = (*values.offset(index as isize))[6];
-            }
-            if !beta.is_null() {
-                *beta_array.offset(index as isize) = (*values.offset(index as isize))[7];
-            }
-            if !pref_flags.is_null() {
-                *pref_flags_array.offset(index as isize) = *prefs.offset(index as isize);
-            }
-            index += 1;
-        }
-    }
-
-    blast_matrix_values_destruct(head);
-
-    max_number_values as i16
+pub fn blast_get_matrix_values(matrix: Option<TextRef>, standard_only: Boolean) -> Option<&'static MatrixInfo> {
+    let matrix = matrix?;
+    blast_load_matrix_values(standard_only).iter().find(|m| matrix.is(m.name))
 }
 
 /// Extract the alpha and beta settings for this matrixName, and these
 /// gap open and gap extension costs
-pub unsafe extern "C-unwind" fn blast_get_alpha_beta(
-    matrix_name: *const c_char,
-    alpha: *mut f64,
-    beta: *mut f64,
+pub extern "C-unwind" fn blast_get_alpha_beta(
+    matrix_name: Option<TextRef>,
+    alpha: &mut f64,
+    beta: &mut f64,
     gapped: Boolean,
     gap_open: i32,
     gap_extend: i32,
-    kbp_ungapped: *const Blast_KarlinBlk,
+    kbp_ungapped: Option<&Blast_KarlinBlk>,
 ) {
-    let mut gap_open_arr: *mut i32 = core::ptr::null_mut();
-    let mut gap_extend_arr: *mut i32 = core::ptr::null_mut();
-    let mut pref_flags: *mut i32 = core::ptr::null_mut();
-    let mut alpha_arr: *mut f64 = core::ptr::null_mut();
-    let mut beta_arr: *mut f64 = core::ptr::null_mut();
-    let num_values: i16;
-    let mut i: i32; /*loop index*/
+    let info = blast_get_matrix_values(matrix_name, FALSE);
 
-    num_values = blast_get_matrix_values(
-        matrix_name,
-        &raw mut gap_open_arr,
-        &raw mut gap_extend_arr,
-        null_mut(),
-        null_mut(),
-        null_mut(),
-        &raw mut alpha_arr,
-        &raw mut beta_arr,
-        &raw mut pref_flags,
-    );
-
-    if gapped != 0 {
-        if 0 == gap_open && 0 == gap_extend {
-            i = 1;
-            while i < num_values as i32 {
-                if *pref_flags.offset(i as isize) == BLAST_MATRIX_BEST {
-                    *alpha = *alpha_arr.offset(i as isize);
-                    *beta = *beta_arr.offset(i as isize);
-                    break;
-                }
-                i += 1;
+    let found = if gapped != 0 {
+        info.and_then(|m| {
+            let mut rows = m.values.iter().zip(m.prefs).skip(1);
+            if 0 == gap_open && 0 == gap_extend {
+                rows.find(|(_, pref)| **pref == BLAST_MATRIX_BEST)
+            } else {
+                rows.find(|(v, _)| v[0] as i32 == gap_open && v[1] as i32 == gap_extend)
             }
-        } else {
-            i = 1;
-            while i < num_values as i32 {
-                if *gap_open_arr.offset(i as isize) == gap_open
-                    && *gap_extend_arr.offset(i as isize) == gap_extend
-                {
-                    *alpha = *alpha_arr.offset(i as isize);
-                    *beta = *beta_arr.offset(i as isize);
-                    break;
-                }
-                i += 1;
-            }
-        }
-    } else if num_values > 0 {
-        *alpha = *alpha_arr.add(0);
-        *beta = *beta_arr.add(0);
+        })
+        .map(|(v, _)| v)
+    } else if let Some(m) = info {
+        Some(&m.values[0])
     } else {
-        *alpha = (*kbp_ungapped).lambda / (*kbp_ungapped).h;
+        let kbp_ungapped = kbp_ungapped.unwrap();
+        *alpha = kbp_ungapped.lambda / kbp_ungapped.h;
         *beta = 0.0;
-    }
+        None
+    };
 
-    sfree!(gap_open_arr);
-    sfree!(gap_extend_arr);
-    sfree!(pref_flags);
-    sfree!(alpha_arr);
-    sfree!(beta_arr);
+    if let Some(v) = found {
+        *alpha = v[6];
+        *beta = v[7];
+    }
 }
 
 /// Splits an ArrayOf8 into two arrays of supported gap costs.  One is for non-affine
 /// (megablast linear values) and the other is for standard (typically affine) values.
 /// @param input the array to be split [in]
-/// @param normal the standard (typically affine) values [out]
-/// @param non_affine the megablast (linear) values [out]
-/// @param split Boolean specifying whether the non-affine values are populated [out]
-/// @return 0 on success, -1 on error
-pub unsafe extern "C-unwind" fn s_split_array_of8(
-    input: *const array_of_8,
-    normal: *mut *const array_of_8,
-    non_affine: *mut *const array_of_8,
-    split: *mut Boolean,
-) -> i16 {
-    if input.is_null() || normal.is_null() || non_affine.is_null() {
-        return -1;
-    }
-
-    *normal = null();
-    *non_affine = null();
-
-    if (*input.add(0))[0] == 0.0 && (*input.add(0))[1] == 0.0 {
-        *normal = input.add(1);
-        *non_affine = input;
-        *split = TRUE;
-    } else {
-        *normal = input;
-        *split = FALSE;
-    }
-    0
+/// @return the standard (typically affine) values, and the megablast (linear) values if there are any
+pub fn s_split_array_of8(input: &'static [array_of_8]) -> (&'static [array_of_8], Option<array_of_8>) {
+    if input[0][0] == 0.0 && input[0][1] == 0.0 { (&input[1..], Some(input[0])) } else { (input, None) }
 }
 
 /// Adjust Lambda and H if reward and penalty have a non-1 gcd.
 /// the two arrays (normal and linear) should be filled in with values already.
 /// @param normal the values for normal (e.g, "affine") gap costs [in|out]
 /// @param linear specialized values used for megablast [in|out]
-/// @param size Number of supported combinations for this match/mismatch pair [out]
 /// @param gap_existence_max start of infinite regime for gap existence [in|out]
 /// @param gap_extend_max start of infinite regime for gap extension [in|out]
 /// @param divisor divisor for gap costs [out]
-pub unsafe extern "C-unwind" fn s_adjust_gap_parameters_by_gcd(
-    normal: *mut array_of_8,
-    linear: *mut array_of_8,
-    size: i32,
-    gap_existence_max: *mut i32,
-    gap_extend_max: *mut i32,
+pub fn s_adjust_gap_parameters_by_gcd(
+    normal: &mut [array_of_8],
+    linear: Option<&mut array_of_8>,
+    gap_existence_max: &mut i32,
+    gap_extend_max: &mut i32,
     divisor: i32,
 ) -> i16 {
     if divisor == 1 {
         return 0;
     }
 
-    if size <= 0 {
+    if normal.is_empty() {
         return 1;
     }
 
     *gap_existence_max *= divisor;
     *gap_extend_max *= divisor;
 
-    if !normal.is_null() {
-        let mut i: i32;
-
-        i = 0;
-        while i < size {
-            /* divide lambda and alpha by divisor. */
-            /* multiply gap existence and extension by divisor. */
-            (*normal.offset(i as isize))[0] *= divisor as f64;
-            (*normal.offset(i as isize))[1] *= divisor as f64;
-            (*normal.offset(i as isize))[2] /= divisor as f64;
-            (*normal.offset(i as isize))[5] /= divisor as f64;
-            i += 1;
-        }
-    }
-    if !linear.is_null() {
-        /* divide lambda and alpha by divisor. */
-        (*linear.add(0))[0] *= divisor as f64;
-        (*linear.add(0))[1] *= divisor as f64;
-        (*linear.add(0))[2] /= divisor as f64;
-        (*linear.add(0))[5] /= divisor as f64;
+    /* divide lambda and alpha by divisor. */
+    /* multiply gap existence and extension by divisor. */
+    for v in normal.iter_mut().chain(linear) {
+        v[0] *= divisor as f64;
+        v[1] *= divisor as f64;
+        v[2] /= divisor as f64;
+        v[5] /= divisor as f64;
     }
 
     0
+}
+
+/// What [`s_get_nucl_values_array`] finds
+pub struct SNuclValues {
+    /// the values for normal (e.g, "affine") gap costs
+    pub normal: Vec<array_of_8>,
+    /// specialized values used for megablast
+    pub non_affine: Option<array_of_8>,
+    /// Gap opening cost threshold for infinite gap costs
+    pub gap_open_max: i32,
+    /// Gap extension cost threshold for infinite gap costs
+    pub gap_extend_max: i32,
 }
 
 /// Returns the array of values corresponding to the given match/mismatch
@@ -3698,254 +3345,62 @@ pub unsafe extern "C-unwind" fn s_adjust_gap_parameters_by_gcd(
 /// the gap costs, beyond which the ungapped statistics can be applied.
 /// @param reward Match reward score [in]
 /// @param penalty Mismatch penalty score [in]
-/// @param array_size Number of supported combinations for this match/mismatch
-///                   pair [out]
-/// @param normal the values for normal (e.g, "affine") gap costs [out]
-/// @param non_affine specialized values used for megablast [out]
-/// @param gap_open_max Gap opening cost threshold for infinite gap costs [out]
-/// @param gap_extend_max Gap extension cost threshold for infinite gap costs [out]
 /// @param round_down if set to TRUE only even scores should be used for calculation
 ///    of expect value or bit scores [out]
 /// @param error_return Pointer to error message [out]
-/// @return zero on success, other values if error
-pub unsafe fn s_get_nucl_values_array(
+/// @return the values, or a status that isn't zero
+pub fn s_get_nucl_values_array(
     mut reward: i32,
     mut penalty: i32,
-    array_size: *mut i32,
-    normal: *mut *mut array_of_8,
-    non_affine: *mut *mut array_of_8,
-    gap_open_max: *mut i32,
-    gap_extend_max: *mut i32,
-    round_down: *mut Boolean,
+    round_down: &mut Boolean,
     error_return: Option<&mut Vec<Blast_Message>>,
-) -> i16 {
-    let mut status: i16 = 0;
-    let mut k_values: *const array_of_8 = null();
-    let mut k_values_non_affine: *const array_of_8 = null();
-    let mut split: Boolean = FALSE;
+) -> Result<SNuclValues, i16> {
     let divisor: i32 = blast_gcd(reward, penalty);
 
     *round_down = FALSE;
-
-    *array_size = 0;
-    *normal = null_mut();
-    *non_affine = null_mut();
 
     if divisor != 1 {
         reward /= divisor;
         penalty /= divisor;
     }
 
-    if reward == 1 && penalty == -5 {
-        status = s_split_array_of8(
-            blastn_values_1_5.as_ptr(),
-            &raw mut k_values,
-            &raw mut k_values_non_affine,
-            &raw mut split,
-        );
-        if status != 0 {
-            return status;
+    let (k_values, gap_open_max, gap_extend_max, is_even): (&'static [array_of_8], i32, i32, Boolean) = match (reward, penalty) {
+        (1, -5) => (&blastn_values_1_5, 3, 3, FALSE),
+        (1, -4) => (&blastn_values_1_4, 2, 2, FALSE),
+        (2, -7) => (&blastn_values_2_7, 4, 4, TRUE),
+        (1, -3) => (&blastn_values_1_3, 2, 2, FALSE),
+        (2, -5) => (&blastn_values_2_5, 4, 4, TRUE),
+        (1, -2) => (&blastn_values_1_2, 2, 2, FALSE),
+        (2, -3) => (&blastn_values_2_3, 6, 4, TRUE),
+        (3, -4) => (&blastn_values_3_4, 6, 3, TRUE),
+        (1, -1) => (&blastn_values_1_1, 4, 2, FALSE),
+        (3, -2) => (&blastn_values_3_2, 5, 5, FALSE),
+        (4, -5) => (&blastn_values_4_5, 12, 8, FALSE),
+        (5, -4) => (&blastn_values_5_4, 25, 10, FALSE),
+        _ => {
+            /* Unsupported reward-penalty */
+            if error_return.is_some() {
+                let text = format!("Substitution scores {reward} and {penalty} are not supported");
+                blast_message_write(error_return, eBlastSevError, kBlastMessageNoContext, &CText::within(text, 256));
+            }
+            return Err(-1);
         }
+    };
+    *round_down = is_even;
 
-        *array_size = (size_of_val(&blastn_values_1_5) / size_of::<array_of_8>()) as i32;
-        *gap_open_max = 3;
-        *gap_extend_max = 3;
-    } else if reward == 1 && penalty == -4 {
-        status = s_split_array_of8(
-            blastn_values_1_4.as_ptr(),
-            &raw mut k_values,
-            &raw mut k_values_non_affine,
-            &raw mut split,
-        );
-        if status != 0 {
-            return status;
-        }
+    let (normal, non_affine) = s_split_array_of8(k_values);
+    let mut values = SNuclValues { normal: normal.to_vec(), non_affine, gap_open_max, gap_extend_max };
 
-        *array_size = (size_of_val(&blastn_values_1_4) / size_of::<array_of_8>()) as i32;
-        *gap_open_max = 2;
-        *gap_extend_max = 2;
-    } else if reward == 2 && penalty == -7 {
-        status = s_split_array_of8(
-            blastn_values_2_7.as_ptr(),
-            &raw mut k_values,
-            &raw mut k_values_non_affine,
-            &raw mut split,
-        );
-        if status != 0 {
-            return status;
-        }
-
-        *round_down = TRUE;
-        *array_size = (size_of_val(&blastn_values_2_7) / size_of::<array_of_8>()) as i32;
-        *gap_open_max = 4;
-        *gap_extend_max = 4;
-    } else if reward == 1 && penalty == -3 {
-        status = s_split_array_of8(
-            blastn_values_1_3.as_ptr(),
-            &raw mut k_values,
-            &raw mut k_values_non_affine,
-            &raw mut split,
-        );
-        if status != 0 {
-            return status;
-        }
-
-        *array_size = (size_of_val(&blastn_values_1_3) / size_of::<array_of_8>()) as i32;
-        *gap_open_max = 2;
-        *gap_extend_max = 2;
-    } else if reward == 2 && penalty == -5 {
-        status = s_split_array_of8(
-            blastn_values_2_5.as_ptr(),
-            &raw mut k_values,
-            &raw mut k_values_non_affine,
-            &raw mut split,
-        );
-        if status != 0 {
-            return status;
-        }
-
-        *round_down = TRUE;
-        *array_size = (size_of_val(&blastn_values_2_5) / size_of::<array_of_8>()) as i32;
-        *gap_open_max = 4;
-        *gap_extend_max = 4;
-    } else if reward == 1 && penalty == -2 {
-        status = s_split_array_of8(
-            blastn_values_1_2.as_ptr(),
-            &raw mut k_values,
-            &raw mut k_values_non_affine,
-            &raw mut split,
-        );
-        if status != 0 {
-            return status;
-        }
-
-        *array_size = (size_of_val(&blastn_values_1_2) / size_of::<array_of_8>()) as i32;
-        *gap_open_max = 2;
-        *gap_extend_max = 2;
-    } else if reward == 2 && penalty == -3 {
-        status = s_split_array_of8(
-            blastn_values_2_3.as_ptr(),
-            &raw mut k_values,
-            &raw mut k_values_non_affine,
-            &raw mut split,
-        );
-        if status != 0 {
-            return status;
-        }
-
-        *round_down = TRUE;
-        *array_size = (size_of_val(&blastn_values_2_3) / size_of::<array_of_8>()) as i32;
-        *gap_open_max = 6;
-        *gap_extend_max = 4;
-    } else if reward == 3 && penalty == -4 {
-        status = s_split_array_of8(
-            blastn_values_3_4.as_ptr(),
-            &raw mut k_values,
-            &raw mut k_values_non_affine,
-            &raw mut split,
-        );
-        if status != 0 {
-            return status;
-        }
-
-        *round_down = TRUE;
-        *array_size = (size_of_val(&blastn_values_3_4) / size_of::<array_of_8>()) as i32;
-        *gap_open_max = 6;
-        *gap_extend_max = 3;
-    } else if reward == 1 && penalty == -1 {
-        status = s_split_array_of8(
-            blastn_values_1_1.as_ptr(),
-            &raw mut k_values,
-            &raw mut k_values_non_affine,
-            &raw mut split,
-        );
-        if status != 0 {
-            return status;
-        }
-
-        *array_size = (size_of_val(&blastn_values_1_1) / size_of::<array_of_8>()) as i32;
-        *gap_open_max = 4;
-        *gap_extend_max = 2;
-    } else if reward == 3 && penalty == -2 {
-        status = s_split_array_of8(
-            blastn_values_3_2.as_ptr(),
-            &raw mut k_values,
-            &raw mut k_values_non_affine,
-            &raw mut split,
-        );
-        if status != 0 {
-            return status;
-        }
-
-        *array_size = (size_of_val(&blastn_values_3_2) / size_of::<array_of_8>()) as i32;
-        *gap_open_max = 5;
-        *gap_extend_max = 5;
-    } else if reward == 4 && penalty == -5 {
-        status = s_split_array_of8(
-            blastn_values_4_5.as_ptr(),
-            &raw mut k_values,
-            &raw mut k_values_non_affine,
-            &raw mut split,
-        );
-        if status != 0 {
-            return status;
-        }
-
-        *array_size = (size_of_val(&blastn_values_4_5) / size_of::<array_of_8>()) as i32;
-        *gap_open_max = 12;
-        *gap_extend_max = 8;
-    } else if reward == 5 && penalty == -4 {
-        status = s_split_array_of8(
-            blastn_values_5_4.as_ptr(),
-            &raw mut k_values,
-            &raw mut k_values_non_affine,
-            &raw mut split,
-        );
-        if status != 0 {
-            return status;
-        }
-
-        *array_size = (size_of_val(&blastn_values_5_4) / size_of::<array_of_8>()) as i32;
-        *gap_open_max = 25;
-        *gap_extend_max = 10;
-    } else {
-        /* Unsupported reward-penalty */
-        status = -1;
-        if error_return.is_some() {
-            let mut buffer: [c_char; 256] = [0; 256];
-            snprintf(
-                buffer.as_mut_ptr(),
-                size_of_val(&buffer),
-                c"Substitution scores %d and %d are not supported".as_ptr(),
-                reward,
-                penalty,
-            );
-            blast_message_write(error_return, eBlastSevError, kBlastMessageNoContext, CStr::from_ptr(buffer.as_ptr()));
-        }
+    match s_adjust_gap_parameters_by_gcd(
+        &mut values.normal,
+        values.non_affine.as_mut(),
+        &mut values.gap_open_max,
+        &mut values.gap_extend_max,
+        divisor,
+    ) {
+        0 => Ok(values),
+        status => Err(status),
     }
-    if split != 0 {
-        *array_size -= 1;
-    }
-
-    if status == 0 {
-        if *array_size > 0 {
-            *normal = blast_mem_dup(k_values.cast(), *array_size as usize * size_of::<array_of_8>()).cast();
-        }
-        if !k_values_non_affine.is_null() {
-            *non_affine = blast_mem_dup(k_values_non_affine.cast(), size_of::<array_of_8>()).cast();
-        }
-
-        status = s_adjust_gap_parameters_by_gcd(
-            *normal,
-            *non_affine,
-            *array_size,
-            gap_open_max,
-            gap_extend_max,
-            divisor,
-        );
-    }
-
-    status
 }
 
 /// Extract the recommended gap existence and extension values.
@@ -3954,44 +3409,19 @@ pub unsafe fn s_get_nucl_values_array(
 /// @param gap_existence returns recommended existence cost [in|out]
 /// @param gap_extension returns recommended extension cost [in|out]
 /// @return zero on success
-pub unsafe extern "C-unwind" fn blast_get_protein_gap_existence_extend_params(
-    matrix_name: *const c_char,
-    gap_existence: *mut i32,
-    gap_extension: *mut i32,
+pub extern "C-unwind" fn blast_get_protein_gap_existence_extend_params(
+    matrix_name: Option<TextRef>,
+    gap_existence: &mut i32,
+    gap_extension: &mut i32,
 ) -> i16 {
-    let mut gap_open_arr: *mut i32 = core::ptr::null_mut();
-    let mut gap_extend_arr: *mut i32 = core::ptr::null_mut();
-    let mut pref_flags: *mut i32 = core::ptr::null_mut();
-    let mut i: i32; /*loop index*/
-    let num_values: i16 = blast_get_matrix_values(
-        matrix_name,
-        &raw mut gap_open_arr,
-        &raw mut gap_extend_arr,
-        null_mut(),
-        null_mut(),
-        null_mut(),
-        null_mut(),
-        null_mut(),
-        &raw mut pref_flags,
-    );
-
-    if num_values <= 0 {
+    let Some(m) = blast_get_matrix_values(matrix_name, FALSE) else {
         return -1;
-    }
+    };
 
-    i = 1;
-    while i < num_values as i32 {
-        if *pref_flags.offset(i as isize) == BLAST_MATRIX_BEST {
-            *gap_existence = *gap_open_arr.offset(i as isize);
-            *gap_extension = *gap_extend_arr.offset(i as isize);
-            break;
-        }
-        i += 1;
+    if let Some((v, _)) = m.values.iter().zip(m.prefs).skip(1).find(|(_, pref)| **pref == BLAST_MATRIX_BEST) {
+        *gap_existence = v[0] as i32;
+        *gap_extension = v[1] as i32;
     }
-
-    sfree!(gap_open_arr);
-    sfree!(gap_extend_arr);
-    sfree!(pref_flags);
 
     0
 }
@@ -4003,63 +3433,31 @@ pub unsafe extern "C-unwind" fn blast_get_protein_gap_existence_extend_params(
 /// @param gap_existence returns recommended existence cost [in|out]
 /// @param gap_extension returns recommended extension cost [in|out]
 /// @return zero on success
-pub unsafe extern "C-unwind" fn blast_get_nucleotide_gap_existence_extend_params(
+pub extern "C-unwind" fn blast_get_nucleotide_gap_existence_extend_params(
     reward: i32,
     penalty: i32,
-    gap_existence: *mut i32,
-    gap_extension: *mut i32,
+    gap_existence: &mut i32,
+    gap_extension: &mut i32,
 ) -> i16 {
-    let mut array_size: i32 = 0; /* dummy parameter. */
-    let mut normal: *mut array_of_8 = null_mut(); /* dummy parameter */
-    let mut non_affine: *mut array_of_8 = null_mut(); /* dummy parameter */
-    let mut round_down: Boolean = FALSE;
-    let mut gap_existence_max: i32 = 0;
-    let mut gap_extension_max: i32 = 0;
-    let mut status: i16 = s_get_nucl_values_array(
-        reward,
-        penalty,
-        &raw mut array_size,
-        &raw mut normal,
-        &raw mut non_affine,
-        &raw mut gap_existence_max,
-        &raw mut gap_extension_max,
-        &raw mut round_down,
-        None,
-    );
+    let mut round_down: Boolean = FALSE; /* dummy parameter */
+    let values = match s_get_nucl_values_array(reward, penalty, &mut round_down, None) {
+        Ok(values) => values,
+        Err(status) => return status,
+    };
 
-    if status != 0 {
-        sfree!(normal);
-        sfree!(non_affine);
-        return status;
+    if *gap_existence == 0 && *gap_extension == 0 && values.non_affine.is_some() {
+        return 0; /* these values are supported. */
     }
+    let found = values.normal.iter().any(|v| *gap_existence as f64 == v[0] && *gap_extension as f64 == v[1]);
 
-    if *gap_existence == 0 && *gap_extension == 0 && !non_affine.is_null() {
-        status = 0; /* these values are supported. */
-    } else {
-        let mut index: i32 = 0;
-        let mut found: Boolean = FALSE;
-        while index < array_size {
-            if *gap_existence as f64 == (*normal.offset(index as isize))[0]
-                && *gap_extension as f64 == (*normal.offset(index as isize))[1]
-            {
-                found = TRUE;
-                break; /* these values are supported. */
-            }
-            index += 1;
+    if !found {
+        /* If values are above max, then use. Otherwise set max values. */
+        if *gap_existence < values.gap_open_max || *gap_extension < values.gap_extend_max {
+            *gap_existence = values.gap_open_max;
+            *gap_extension = values.gap_extend_max;
         }
-
-        if found == 0 {
-            /* If values are above max, then use. Otherwise set max values. */
-            if *gap_existence < gap_existence_max || *gap_extension < gap_extension_max {
-                *gap_existence = gap_existence_max;
-                *gap_extension = gap_extension_max;
-            }
-        }
-        status = 0;
     }
-    sfree!(normal);
-    sfree!(non_affine);
-    status
+    0
 }
 
 /// Check the validity of the reward and penalty scores.
@@ -4068,157 +3466,69 @@ pub unsafe extern "C-unwind" fn blast_get_nucleotide_gap_existence_extend_params
 /// @param penalty mismatch score [in]
 /// @return TRUE on success
 pub extern "C-unwind" fn blast_check_reward_penalty_scores(reward: i32, penalty: i32) -> Boolean {
-    let mut array_size: i32 = 0; /* dummy parameter. */
-    let mut normal: *mut array_of_8 = null_mut(); /* dummy parameter */
-    let mut non_affine: *mut array_of_8 = null_mut(); /* dummy parameter */
-    let mut round_down: Boolean = FALSE;
-    let mut gap_existence_max: i32 = 0;
-    let mut gap_extension_max: i32 = 0;
-    let status: i16;
-    // SAFETY: the function sets these, and the arrays come from malloc()
-    unsafe {
-        status = s_get_nucl_values_array(
-            reward,
-            penalty,
-            &raw mut array_size,
-            &raw mut normal,
-            &raw mut non_affine,
-            &raw mut gap_existence_max,
-            &raw mut gap_extension_max,
-            &raw mut round_down,
-            None,
-        );
-
-        sfree!(normal);
-        sfree!(non_affine);
-    }
-
-    (status == 0) as Boolean
+    let mut round_down: Boolean = FALSE; /* dummy parameter */
+    s_get_nucl_values_array(reward, penalty, &mut round_down, None).is_ok() as Boolean
 }
 
 /// Fills in error_return with strings describing the allowed values.
 /// @param matrix_name name of the matrix [in]
 /// @param error_return object to be filled in [in|out]
 /// @return zero on success.
-pub unsafe fn blast_karlin_report_allowed_values(
-    matrix_name: *const c_char,
+pub fn blast_karlin_report_allowed_values(
+    matrix_name: Option<TextRef>,
     mut error_return: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
-    let mut values: *mut array_of_8 = null_mut();
-    let mut found_matrix: Boolean = FALSE;
-    let mut max_number_values: i32 = 0;
-    let mut vnp: *mut ListNode;
-    let head: *mut ListNode;
-    let mut matrix_info: *mut MatrixInfo;
-
-    head = blast_load_matrix_values(FALSE);
-    vnp = head;
-    while !vnp.is_null() {
-        matrix_info = (*vnp).ptr.cast();
-        if strcasecmp((*matrix_info).name, matrix_name) == 0 {
-            values = (*matrix_info).values;
-            max_number_values = (*matrix_info).max_number_values;
-            found_matrix = TRUE;
-            break;
-        }
-        vnp = (*vnp).next;
+    for v in blast_get_matrix_values(matrix_name, FALSE).map_or(&[][..], |m| m.values) {
+        let (open, extend, decline) = (blast_nint(v[0]), blast_nint(v[1]), blast_nint(v[2]));
+        let text = if decline == INT2_MAX as c_long {
+            format!("Gap existence and extension values of {open} and {extend} are supported")
+        } else {
+            format!("Gap existence, extension and decline-to-align values of {open}, {extend} and {decline} are supported")
+        };
+        blast_message_write(error_return.as_deref_mut(), eBlastSevError, kBlastMessageNoContext, &CText::within(text, 256));
     }
-
-    if found_matrix != 0 {
-        let mut index: i32;
-        let mut buffer: [c_char; 256] = [0; 256];
-        index = 0;
-        while index < max_number_values {
-            if blast_nint((*values.offset(index as isize))[2]) == INT2_MAX as c_long {
-                snprintf(
-                    buffer.as_mut_ptr(),
-                    size_of_val(&buffer),
-                    c"Gap existence and extension values of %ld and %ld are supported".as_ptr(),
-                    blast_nint((*values.offset(index as isize))[0]),
-                    blast_nint((*values.offset(index as isize))[1]),
-                );
-            } else {
-                snprintf(
-                    buffer.as_mut_ptr(),
-                    size_of_val(&buffer),
-                    c"Gap existence, extension and decline-to-align values of %ld, %ld and %ld are supported"
-                        .as_ptr(),
-                    blast_nint((*values.offset(index as isize))[0]),
-                    blast_nint((*values.offset(index as isize))[1]),
-                    blast_nint((*values.offset(index as isize))[2]),
-                );
-            }
-            blast_message_write(error_return.as_deref_mut(), eBlastSevError, kBlastMessageNoContext, CStr::from_ptr(buffer.as_ptr()));
-            index += 1;
-        }
-    }
-
-    blast_matrix_values_destruct(head);
 
     0
+}
+
+/// The messages of the two functions that take values from the tables, which are the same in both
+fn report_unsupported(
+    status: i16,
+    gap_open: i32,
+    gap_extend: i32,
+    matrix_name: Option<TextRef>,
+    error_return: &mut Vec<Blast_Message>,
+) {
+    let name = matrix_name.map_or(&b"(null)"[..], |m| m.get().to_bytes());
+    let mut write = |text: Vec<u8>| {
+        blast_message_write(Some(&mut *error_return), eBlastSevError, kBlastMessageNoContext, &CText::within(text, 256));
+    };
+    if status == 1 {
+        write(STR!(name, " is not a supported matrix"));
+        for m in blast_load_matrix_values(FALSE) {
+            write(STR!(m.name, " is a supported matrix"));
+        }
+    } else if status == 2 {
+        write(STR!("Gap existence and extension values of ", gap_open.to_string(), " and ", gap_extend.to_string(), " not supported for ", name));
+        blast_karlin_report_allowed_values(matrix_name, Some(error_return));
+    }
 }
 
 /// Supplies lambda, H, and K values, as calcualted by Stephen Altschul
 /// in Methods in Enzy. (vol 266, page 474).
 ///
 /// if kbp is NULL, then a validation is perfomed.
-pub unsafe fn blast_karlin_blk_gapped_calc(
-    kbp: *mut Blast_KarlinBlk,
+pub fn blast_karlin_blk_gapped_calc(
+    kbp: Option<&mut Blast_KarlinBlk>,
     gap_open: i32,
     gap_extend: i32,
-    matrix_name: *const c_char,
-    mut error_return: Option<&mut Vec<Blast_Message>>,
+    matrix_name: Option<TextRef>,
+    error_return: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
-    let mut buffer: [c_char; 256] = [0; 256];
     let status: i16 = blast_karlin_blk_gapped_load_from_tables(kbp, gap_open, gap_extend, matrix_name, FALSE);
 
-    if status != 0 && error_return.is_some() {
-        if status == 1 {
-            let mut matrix_info: *mut MatrixInfo;
-            let mut vnp: *mut ListNode;
-            let head: *mut ListNode;
-
-            head = blast_load_matrix_values(FALSE);
-            vnp = head;
-
-            snprintf(
-                buffer.as_mut_ptr(),
-                size_of_val(&buffer),
-                c"%s is not a supported matrix".as_ptr(),
-                matrix_name,
-            );
-            blast_message_write(error_return.as_deref_mut(), eBlastSevError, kBlastMessageNoContext, CStr::from_ptr(buffer.as_ptr()));
-
-            while !vnp.is_null() {
-                matrix_info = (*vnp).ptr.cast();
-                snprintf(
-                    buffer.as_mut_ptr(),
-                    size_of_val(&buffer),
-                    c"%s is a supported matrix".as_ptr(),
-                    (*matrix_info).name,
-                );
-                blast_message_write(
-                    error_return.as_deref_mut(),
-                    eBlastSevError,
-                    kBlastMessageNoContext,
-                    CStr::from_ptr(buffer.as_ptr()),
-                );
-                vnp = (*vnp).next;
-            }
-
-            blast_matrix_values_destruct(head);
-        } else if status == 2 {
-            snprintf(
-                buffer.as_mut_ptr(),
-                size_of_val(&buffer),
-                c"Gap existence and extension values of %ld and %ld not supported for %s".as_ptr(),
-                gap_open as c_long,
-                gap_extend as c_long,
-                matrix_name,
-            );
-            blast_message_write(error_return.as_deref_mut(), eBlastSevError, kBlastMessageNoContext, CStr::from_ptr(buffer.as_ptr()));
-            blast_karlin_report_allowed_values(matrix_name, error_return.as_deref_mut());
-        }
+    if let Some(error_return) = error_return {
+        report_unsupported(status, gap_open, gap_extend, matrix_name, error_return);
     }
 
     status
@@ -4230,132 +3540,48 @@ pub unsafe fn blast_karlin_blk_gapped_calc(
 /// return values: -1 if matrix_name is NULL;
 /// 1 if matrix not found
 /// 2 if matrix found, but open, extend etc. values not supported.
-pub unsafe extern "C-unwind" fn blast_karlin_blk_gapped_load_from_tables(
-    kbp: *mut Blast_KarlinBlk,
+pub extern "C-unwind" fn blast_karlin_blk_gapped_load_from_tables(
+    kbp: Option<&mut Blast_KarlinBlk>,
     gap_open: i32,
     gap_extend: i32,
-    matrix_name: *const c_char,
+    matrix_name: Option<TextRef>,
     standard_only: Boolean,
 ) -> i16 {
-    let mut found_matrix: Boolean = FALSE;
-    let mut values: *mut array_of_8;
-    let mut status: i16 = 0;
-    let mut max_number_values: i32 = 0;
-    let mut matrix_info: *mut MatrixInfo;
-    let mut vnp: *mut ListNode;
-    let head: *mut ListNode;
-
-    if matrix_name.is_null() {
+    if matrix_name.is_none() {
         return -1;
     }
 
-    values = null_mut();
-
-    head = blast_load_matrix_values(standard_only);
-    vnp = head;
-    while !vnp.is_null() {
-        matrix_info = (*vnp).ptr.cast();
-        if strcasecmp((*matrix_info).name, matrix_name) == 0 {
-            values = (*matrix_info).values;
-            max_number_values = (*matrix_info).max_number_values;
-            found_matrix = TRUE;
-            break;
-        }
-        vnp = (*vnp).next;
+    let Some(m) = blast_get_matrix_values(matrix_name, standard_only) else {
+        return 1;
+    };
+    let Some(v) = find_gap_costs(m, gap_open, gap_extend) else {
+        return 2;
+    };
+    if let Some(kbp) = kbp {
+        kbp.lambda = v[3];
+        kbp.k = v[4];
+        kbp.log_k = log(kbp.k);
+        kbp.h = v[5];
     }
+    0
+}
 
-    if found_matrix != 0 {
-        let mut found_values: Boolean = FALSE;
-        let mut index: i32;
-        index = 0;
-        while index < max_number_values {
-            if blast_nint((*values.offset(index as isize))[0]) == gap_open as c_long
-                && blast_nint((*values.offset(index as isize))[1]) == gap_extend as c_long
-            {
-                if !kbp.is_null() {
-                    (*kbp).lambda = (*values.offset(index as isize))[3];
-                    (*kbp).k = (*values.offset(index as isize))[4];
-                    (*kbp).log_k = log((*kbp).k);
-                    (*kbp).h = (*values.offset(index as isize))[5];
-                }
-                found_values = TRUE;
-                break;
-            }
-            index += 1;
-        }
-
-        if found_values == TRUE {
-            status = 0;
-        } else {
-            status = 2;
-        }
-    } else {
-        status = 1;
-    }
-
-    blast_matrix_values_destruct(head);
-
-    status
+fn find_gap_costs(m: &MatrixInfo, gap_open: i32, gap_extend: i32) -> Option<&array_of_8> {
+    m.values.iter().find(|v| blast_nint(v[0]) == gap_open as c_long && blast_nint(v[1]) == gap_extend as c_long)
 }
 
 /// Supplies Gumbel parameters for p-value estimation with FSC
-pub unsafe fn blast_gumbel_blk_calc(
-    gbp: *mut Blast_GumbelBlk,
+pub fn blast_gumbel_blk_calc(
+    gbp: Option<&mut Blast_GumbelBlk>,
     gap_open: i32,
     gap_extend: i32,
-    matrix_name: *const c_char,
-    mut error_return: Option<&mut Vec<Blast_Message>>,
+    matrix_name: Option<TextRef>,
+    error_return: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
-    let mut buffer: [c_char; 256] = [0; 256];
     let status: i16 = blast_gumbel_blk_load_from_tables(gbp, gap_open, gap_extend, matrix_name);
 
-    if status != 0 && error_return.is_some() {
-        if status == 1 {
-            let mut matrix_info: *mut MatrixInfo;
-            let mut vnp: *mut ListNode;
-            let head: *mut ListNode;
-
-            head = blast_load_matrix_values(FALSE);
-            vnp = head;
-
-            snprintf(
-                buffer.as_mut_ptr(),
-                size_of_val(&buffer),
-                c"%s is not a supported matrix".as_ptr(),
-                matrix_name,
-            );
-            blast_message_write(error_return.as_deref_mut(), eBlastSevError, kBlastMessageNoContext, CStr::from_ptr(buffer.as_ptr()));
-
-            while !vnp.is_null() {
-                matrix_info = (*vnp).ptr.cast();
-                snprintf(
-                    buffer.as_mut_ptr(),
-                    size_of_val(&buffer),
-                    c"%s is a supported matrix".as_ptr(),
-                    (*matrix_info).name,
-                );
-                blast_message_write(
-                    error_return.as_deref_mut(),
-                    eBlastSevError,
-                    kBlastMessageNoContext,
-                    CStr::from_ptr(buffer.as_ptr()),
-                );
-                vnp = (*vnp).next;
-            }
-
-            blast_matrix_values_destruct(head);
-        } else if status == 2 {
-            snprintf(
-                buffer.as_mut_ptr(),
-                size_of_val(&buffer),
-                c"Gap existence and extension values of %ld and %ld not supported for %s".as_ptr(),
-                gap_open as c_long,
-                gap_extend as c_long,
-                matrix_name,
-            );
-            blast_message_write(error_return.as_deref_mut(), eBlastSevError, kBlastMessageNoContext, CStr::from_ptr(buffer.as_ptr()));
-            blast_karlin_report_allowed_values(matrix_name, error_return.as_deref_mut());
-        }
+    if let Some(error_return) = error_return {
+        report_unsupported(status, gap_open, gap_extend, matrix_name, error_return);
     }
 
     status
@@ -4367,205 +3593,85 @@ pub unsafe fn blast_gumbel_blk_calc(
 /// return values: -1 if matrix_name is NULL;
 /// 1 if matrix not found
 /// 2 if matrix found, but open, extend etc. values not supported.
-pub unsafe extern "C-unwind" fn blast_gumbel_blk_load_from_tables(
-    gbp: *mut Blast_GumbelBlk,
+pub extern "C-unwind" fn blast_gumbel_blk_load_from_tables(
+    gbp: Option<&mut Blast_GumbelBlk>,
     gap_open: i32,
     gap_extend: i32,
-    matrix_name: *const c_char,
+    matrix_name: Option<TextRef>,
 ) -> i16 {
-    let mut found_matrix: Boolean = FALSE;
-    let mut values: *mut array_of_8;
-    let mut status: i16 = 0;
-    let mut max_number_values: i32 = 0;
-    let mut matrix_info: *mut MatrixInfo;
-    let mut vnp: *mut ListNode;
-    let head: *mut ListNode;
-
-    if matrix_name.is_null() {
+    if matrix_name.is_none() {
         return -1;
     }
 
-    values = null_mut();
-
-    head = blast_load_matrix_values(FALSE);
-    vnp = head;
-    while !vnp.is_null() {
-        matrix_info = (*vnp).ptr.cast();
-        if strcasecmp((*matrix_info).name, matrix_name) == 0 {
-            values = (*matrix_info).values;
-            max_number_values = (*matrix_info).max_number_values;
-            found_matrix = TRUE;
-            break;
-        }
-        vnp = (*vnp).next;
+    let Some(m) = blast_get_matrix_values(matrix_name, FALSE) else {
+        return 1;
+    };
+    let Some(v) = find_gap_costs(m, gap_open, gap_extend) else {
+        return 2;
+    };
+    if let Some(gbp) = gbp {
+        gbp.lambda = v[3];
+        gbp.c = v[8];
+        gbp.g = (gap_open + gap_extend) as f64;
+        gbp.a = v[6];
+        gbp.alpha = v[9];
+        gbp.sigma = v[10];
+        gbp.a_un = m.values[0][6];
+        gbp.alpha_un = m.values[0][9];
+        gbp.b = 2.0 * gbp.g * (gbp.a_un - gbp.a);
+        gbp.beta = 2.0 * gbp.g * (gbp.alpha_un - gbp.alpha);
+        gbp.tau = 2.0 * gbp.g * (gbp.alpha_un - gbp.sigma);
+        gbp.filled = TRUE;
     }
-
-    if found_matrix != 0 {
-        let mut found_values: Boolean = FALSE;
-        let mut index: i32;
-        index = 0;
-        while index < max_number_values {
-            if blast_nint((*values.offset(index as isize))[0]) == gap_open as c_long
-                && blast_nint((*values.offset(index as isize))[1]) == gap_extend as c_long
-            {
-                if !gbp.is_null() {
-                    (*gbp).lambda = (*values.offset(index as isize))[3];
-                    (*gbp).c = (*values.offset(index as isize))[8];
-                    (*gbp).g = (gap_open + gap_extend) as f64;
-                    (*gbp).a = (*values.offset(index as isize))[6];
-                    (*gbp).alpha = (*values.offset(index as isize))[9];
-                    (*gbp).sigma = (*values.offset(index as isize))[10];
-                    (*gbp).a_un = (*values.add(0))[6];
-                    (*gbp).alpha_un = (*values.add(0))[9];
-                    (*gbp).b = 2.0 * (*gbp).g * ((*gbp).a_un - (*gbp).a);
-                    (*gbp).beta = 2.0 * (*gbp).g * ((*gbp).alpha_un - (*gbp).alpha);
-                    (*gbp).tau = 2.0 * (*gbp).g * ((*gbp).alpha_un - (*gbp).sigma);
-                    (*gbp).filled = TRUE;
-                }
-                found_values = TRUE;
-                break;
-            }
-            index += 1;
-        }
-
-        status = (if found_values != 0 { 0 } else { 2 }) as i16;
-    } else {
-        status = 1;
-    }
-
-    blast_matrix_values_destruct(head);
-
-    status
+    0
 }
 
-pub unsafe extern "C-unwind" fn blast_print_matrix_message(
-    matrix_name: *const c_char,
-    standard_only: Boolean,
-) -> *mut c_char {
-    let mut buffer_sz: i32 = BUF_SZ_1024;
-    let mut out_sz: i32;
-    let buffer: *mut c_char = calloc(buffer_sz as usize, size_of::<c_char>()).cast(); // buffer_sz!
-    let mut ptr: *mut c_char;
-    let mut matrix_info: *mut MatrixInfo;
-    let mut vnp: *mut ListNode;
-    let head: *mut ListNode;
+/// A buffer that `snprintf()` fills piece by piece; what doesn't fit is left out
+struct Buffer {
+    text: Vec<u8>,
+    left: usize,
+}
 
-    ptr = buffer;
-    out_sz = snprintf(
-        ptr,
-        buffer_sz as usize,
-        c"%s is not a supported matrix, supported matrices are:\n".as_ptr(),
-        matrix_name,
-    );
-    buffer_sz -= 1 + out_sz;
-    if buffer_sz < 0 {
-        buffer_sz = 0; // decrease out buffer size first, "+1" for null termination , once.
+impl Buffer {
+    fn new(size: usize, mut text: Vec<u8>) -> Self {
+        // decrease out buffer size first, "+1" for null termination , once.
+        let left = size.saturating_sub(1 + text.len());
+        text.truncate(size - 1);
+        Buffer { text, left }
     }
 
-    ptr = ptr.add(strlen(ptr));
-
-    head = blast_load_matrix_values(standard_only);
-    vnp = head;
-
-    while !vnp.is_null() {
-        matrix_info = (*vnp).ptr.cast();
-        out_sz = snprintf(ptr, buffer_sz as usize, c"%s \n".as_ptr(), (*matrix_info).name);
-        buffer_sz -= out_sz;
-        if buffer_sz < 0 {
-            buffer_sz = 0;
-        }
-        ptr = ptr.add(strlen(ptr));
-        vnp = (*vnp).next;
+    fn add(&mut self, piece: &str) {
+        self.text.extend_from_slice(&piece.as_bytes()[..piece.len().min(self.left.saturating_sub(1))]);
+        self.left = self.left.saturating_sub(piece.len());
     }
-    blast_matrix_values_destruct(head);
+}
 
-    buffer
+pub extern "C-unwind" fn blast_print_matrix_message(matrix_name: Option<TextRef>, standard_only: Boolean) -> Option<CText> {
+    let name = matrix_name.map_or(&b"(null)"[..], |m| m.get().to_bytes());
+    let mut buffer = Buffer::new(BUF_SZ_1024 as usize, STR!(name, " is not a supported matrix, supported matrices are:\n"));
+    for m in blast_load_matrix_values(standard_only) {
+        buffer.add(&format!("{} \n", m.name));
+    }
+    Some(buffer.text[..].into())
 }
 
 pub const BUF_SZ_1024: i32 = 1024;
 
-pub unsafe extern "C-unwind" fn blast_print_allowed_values(
-    matrix_name: *const c_char,
-    gap_open: i32,
-    gap_extend: i32,
-) -> *mut c_char {
-    let mut values: *mut array_of_8 = null_mut();
-    let mut found_matrix: Boolean = FALSE;
-    let buffer: *mut c_char;
-    let mut ptr: *mut c_char;
-    let mut index: i32;
-    let mut max_number_values: i32 = 0;
-    let mut matrix_info: *mut MatrixInfo;
-    let mut vnp: *mut ListNode;
-    let head: *mut ListNode;
-    let mut buffer_sz: i32 = BUF_SZ_2048;
-    let mut out_sz: i32 = 0;
-
-    buffer = calloc(buffer_sz as usize, size_of::<c_char>()).cast();
-    ptr = buffer;
-
-    out_sz = snprintf(
-        ptr,
-        buffer_sz as usize,
-        c"Gap existence and extension values of %ld and %ld not supported for %s\nsupported values are:\n"
-            .as_ptr(),
-        gap_open as c_long,
-        gap_extend as c_long,
-        matrix_name,
+pub extern "C-unwind" fn blast_print_allowed_values(matrix_name: Option<TextRef>, gap_open: i32, gap_extend: i32) -> Option<CText> {
+    let name = matrix_name.map_or(&b"(null)"[..], |m| m.get().to_bytes());
+    let mut buffer = Buffer::new(
+        BUF_SZ_2048 as usize,
+        STR!("Gap existence and extension values of ", gap_open.to_string(), " and ", gap_extend.to_string(), " not supported for ", name, "\nsupported values are:\n"),
     );
-
-    buffer_sz -= 1 + out_sz;
-    if buffer_sz < 0 {
-        buffer_sz = 0; // decrease out buffer size first, "+1" for null termination , once.
+    for v in blast_get_matrix_values(matrix_name, FALSE).map_or(&[][..], |m| m.values) {
+        let (open, extend, decline) = (blast_nint(v[0]), blast_nint(v[1]), blast_nint(v[2]));
+        buffer.add(&if decline == INT2_MAX as c_long {
+            format!("{open}, {extend}\n")
+        } else {
+            format!("{open}, {extend}, {decline}\n")
+        });
     }
-    ptr = ptr.add(strlen(ptr)); // advance writing buffer position
-
-    head = blast_load_matrix_values(FALSE);
-    vnp = head;
-    while !vnp.is_null() {
-        matrix_info = (*vnp).ptr.cast();
-        if strcasecmp((*matrix_info).name, matrix_name) == 0 {
-            values = (*matrix_info).values;
-            max_number_values = (*matrix_info).max_number_values;
-            found_matrix = TRUE;
-            break;
-        }
-        vnp = (*vnp).next;
-    }
-
-    if found_matrix != 0 {
-        index = 0;
-        while index < max_number_values {
-            if blast_nint((*values.offset(index as isize))[2]) == INT2_MAX as c_long {
-                out_sz = snprintf(
-                    ptr,
-                    buffer_sz as usize,
-                    c"%ld, %ld\n".as_ptr(),
-                    blast_nint((*values.offset(index as isize))[0]),
-                    blast_nint((*values.offset(index as isize))[1]),
-                );
-            } else {
-                out_sz = snprintf(
-                    ptr,
-                    buffer_sz as usize,
-                    c"%ld, %ld, %ld\n".as_ptr(),
-                    blast_nint((*values.offset(index as isize))[0]),
-                    blast_nint((*values.offset(index as isize))[1]),
-                    blast_nint((*values.offset(index as isize))[2]),
-                );
-            }
-            buffer_sz -= out_sz;
-            if buffer_sz < 0 {
-                buffer_sz = 0; // decrease out buffer size first, "+1" for null termination , once.
-            }
-            ptr = ptr.add(strlen(ptr));
-            index += 1;
-        }
-    }
-
-    blast_matrix_values_destruct(head);
-
-    buffer
+    Some(buffer.text[..].into())
 }
 
 pub const BUF_SZ_2048: i32 = 2048;
@@ -4584,142 +3690,61 @@ pub const BUF_SZ_2048: i32 = 2048;
 /// @param round_down specifies that the score should be rounded down to nearest even
 ///      score in some cases [in|out]
 /// @param error_return Pointer to error message. [in] [out]
-pub unsafe fn blast_karlin_blk_nucl_gapped_calc(
-    kbp: *mut Blast_KarlinBlk,
+pub fn blast_karlin_blk_nucl_gapped_calc(
+    kbp: &mut Blast_KarlinBlk,
     gap_open: i32,
     gap_extend: i32,
     reward: i32,
     penalty: i32,
-    kbp_ungap: *mut Blast_KarlinBlk,
-    round_down: *mut Boolean,
+    kbp_ungap: Option<&Blast_KarlinBlk>,
+    round_down: &mut Boolean,
     mut error_return: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
-    let k_gap_open_index: i32 = 0;
-    let k_gap_ext_index: i32 = 1;
-    let k_lambda_index: i32 = 2;
-    let k_k_index: i32 = 3;
-    let k_h_index: i32 = 4;
-    let mut num_combinations: i32 = 0;
-    let mut gap_open_max: i32 = 0;
-    let mut gap_extend_max: i32 = 0;
-    let mut normal: *mut array_of_8 = null_mut();
-    let mut linear: *mut array_of_8 = null_mut();
-    let status: i16 = s_get_nucl_values_array(
-        reward,
-        penalty,
-        &raw mut num_combinations,
-        &raw mut normal,
-        &raw mut linear,
-        &raw mut gap_open_max,
-        &raw mut gap_extend_max,
-        round_down,
-        error_return.as_deref_mut(),
-    );
+    const k_gap_open_index: usize = 0;
+    const k_gap_ext_index: usize = 1;
+    const k_lambda_index: usize = 2;
+    const k_k_index: usize = 3;
+    const k_h_index: usize = 4;
+    let SNuclValues { normal, non_affine: linear, gap_open_max, gap_extend_max } =
+        match s_get_nucl_values_array(reward, penalty, round_down, error_return.as_deref_mut()) {
+            Ok(values) => values,
+            Err(status) => return status,
+        };
 
-    if status != 0 {
-        sfree!(normal);
-        sfree!(linear);
-        return status;
-    }
-
-    debug_assert!(!kbp.is_null() && !kbp_ungap.is_null());
+    debug_assert!(kbp_ungap.is_some());
 
     /* Try to find the table entry corresponding to input gap costs. */
-    if gap_open == 0 && gap_extend == 0 && !linear.is_null() {
-        (*kbp).lambda = (*linear.add(0))[k_lambda_index as usize];
-        (*kbp).k = (*linear.add(0))[k_k_index as usize];
-        (*kbp).log_k = log((*kbp).k);
-        (*kbp).h = (*linear.add(0))[k_h_index as usize];
+    let found = if gap_open == 0 && gap_extend == 0 && linear.is_some() {
+        linear.as_ref()
     } else {
-        let mut index: i32 = 0;
-        index = 0;
-        while index < num_combinations {
-            if (*normal.offset(index as isize))[k_gap_open_index as usize] == gap_open as f64
-                && (*normal.offset(index as isize))[k_gap_ext_index as usize] == gap_extend as f64
-            {
-                (*kbp).lambda = (*normal.offset(index as isize))[k_lambda_index as usize];
-                (*kbp).k = (*normal.offset(index as isize))[k_k_index as usize];
-                (*kbp).log_k = log((*kbp).k);
-                (*kbp).h = (*normal.offset(index as isize))[k_h_index as usize];
-                break;
-            }
-            index += 1;
-        }
-
+        normal.iter().find(|v| v[k_gap_open_index] == gap_open as f64 && v[k_gap_ext_index] == gap_extend as f64)
+    };
+    if let Some(v) = found {
+        kbp.lambda = v[k_lambda_index];
+        kbp.k = v[k_k_index];
+        kbp.log_k = log(kbp.k);
+        kbp.h = v[k_h_index];
+    } else if gap_open >= gap_open_max && gap_extend >= gap_extend_max {
         /* If gap costs are not found in the table, check if they belong to the
-        infinite domain, where ungapped values of the parameters can be used. */
-        if index == num_combinations {
-            /* If gap costs are larger than maximal provided in tables, copy
-            the values from the ungapped Karlin block. */
-            if gap_open >= gap_open_max && gap_extend >= gap_extend_max {
-                blast_karlin_blk_copy(kbp, kbp_ungap);
-            } else if error_return.is_some() {
-                let mut buffer_sz: i32 = 8192;
-                let mut out_sz: i32;
-                let mut buffer: [c_char; 8192] = [0; 8192]; // buffer_sz
-                let mut i: i32 = 0;
-                let mut len: usize = 0;
-                /* Unsupported gap costs combination. */
-                out_sz = snprintf(buffer.as_mut_ptr(), buffer_sz as usize, c"Gap existence and extension values %ld and %ld are not supported for substitution scores %ld and %ld\n".as_ptr(), gap_open as c_long, gap_extend as c_long, reward as c_long, penalty as c_long);
-                buffer_sz -= 1 + out_sz;
-                if buffer_sz < 0 {
-                    buffer_sz = 0; // decrease out buffer size, "+1" for null termination , once.
-                }
-                i = 0;
-                while i < num_combinations {
-                    len = strlen(buffer.as_mut_ptr());
-                    out_sz = snprintf(
-                        buffer.as_mut_ptr().add(len),
-                        buffer_sz as usize,
-                        c"%ld and %ld are supported existence and extension values\n".as_ptr(),
-                        (*normal.offset(i as isize))[k_gap_open_index as usize] as c_long,
-                        (*normal.offset(i as isize))[k_gap_ext_index as usize] as c_long,
-                    );
-                    buffer_sz -= out_sz;
-                    if buffer_sz < 0 {
-                        buffer_sz = 0;
-                    }
-                    i += 1;
-                }
-                len = strlen(buffer.as_mut_ptr());
-                out_sz = snprintf(
-                    buffer.as_mut_ptr().add(len),
-                    buffer_sz as usize,
-                    c"%ld and %ld are supported existence and extension values\n".as_ptr(),
-                    gap_open_max as c_long,
-                    gap_extend_max as c_long,
-                );
-                buffer_sz -= out_sz;
-                if buffer_sz < 0 {
-                    buffer_sz = 0;
-                }
-                len = strlen(buffer.as_mut_ptr());
-                out_sz = snprintf(
-                    buffer.as_mut_ptr().add(len),
-                    buffer_sz as usize,
-                    c"Any values more stringent than %ld and %ld are supported\n".as_ptr(),
-                    gap_open_max as c_long,
-                    gap_extend_max as c_long,
-                );
-                buffer_sz -= out_sz;
-                if buffer_sz < 0 {
-                    buffer_sz = 0;
-                }
-                blast_message_write(
-                    error_return.as_deref_mut(),
-                    eBlastSevError,
-                    kBlastMessageNoContext,
-                    CStr::from_ptr(buffer.as_ptr()),
-                );
-                sfree!(normal);
-                sfree!(linear);
-                return 1;
-            }
+        infinite domain, where ungapped values of the parameters can be used.
+        If gap costs are larger than maximal provided in tables, copy
+        the values from the ungapped Karlin block. */
+        blast_karlin_blk_copy(Some(kbp), kbp_ungap);
+    } else if error_return.is_some() {
+        /* Unsupported gap costs combination. */
+        let mut buffer = Buffer::new(8192, format!("Gap existence and extension values {gap_open} and {gap_extend} are not supported for substitution scores {reward} and {penalty}\n").into_bytes());
+        for v in &normal {
+            buffer.add(&format!(
+                "{} and {} are supported existence and extension values\n",
+                v[k_gap_open_index] as c_long, v[k_gap_ext_index] as c_long
+            ));
         }
+        buffer.add(&format!("{gap_open_max} and {gap_extend_max} are supported existence and extension values\n"));
+        buffer.add(&format!("Any values more stringent than {gap_open_max} and {gap_extend_max} are supported\n"));
+        blast_message_write(error_return, eBlastSevError, kBlastMessageNoContext, &CText::from(&buffer.text[..]));
+        return 1;
     }
 
-    sfree!(normal);
-    sfree!(linear);
     0
 }
 
@@ -4750,77 +3775,46 @@ pub extern "C-unwind" fn s_get_ungapped_beta(reward: i32, penalty: i32) -> f64 {
 /// @param gapped_calculation Is this a gapped search? [in]
 /// @param alpha Alpha parameter for this scoring system [out]
 /// @param beta Beta parameter for this scoring system [out]
-pub unsafe extern "C-unwind" fn blast_get_nucl_alpha_beta(
+pub extern "C-unwind" fn blast_get_nucl_alpha_beta(
     reward: i32,
     penalty: i32,
     gap_open: i32,
     gap_extend: i32,
-    kbp: *mut Blast_KarlinBlk,
+    kbp: Option<&Blast_KarlinBlk>,
     gapped_calculation: Boolean,
-    alpha: *mut f64,
-    beta: *mut f64,
+    alpha: &mut f64,
+    beta: &mut f64,
 ) -> i16 {
-    let k_gap_open_index: i32 = 0;
-    let k_gap_ext_index: i32 = 1;
-    let k_alpha_index: i32 = 5;
-    let k_beta_index: i32 = 6;
-    let mut num_combinations: i32 = 0;
-    let mut gap_open_max: i32 = 0;
-    let mut gap_extend_max: i32 = 0;
-    let mut index: i32 = 0;
-    let mut normal: *mut array_of_8 = null_mut();
-    let mut linear: *mut array_of_8 = null_mut();
+    const k_gap_open_index: usize = 0;
+    const k_gap_ext_index: usize = 1;
+    const k_alpha_index: usize = 5;
+    const k_beta_index: usize = 6;
     let mut round_down: Boolean = FALSE;
-    let mut found: Boolean = FALSE;
-    let status: i16 = s_get_nucl_values_array(
-        reward,
-        penalty,
-        &raw mut num_combinations,
-        &raw mut normal,
-        &raw mut linear,
-        &raw mut gap_open_max,
-        &raw mut gap_extend_max,
-        &raw mut round_down,
-        None,
-    );
-
-    if status != 0 {
-        return status;
-    }
-
-    debug_assert!(!alpha.is_null() && !beta.is_null() && !kbp.is_null());
+    let SNuclValues { normal, non_affine: linear, .. } = match s_get_nucl_values_array(reward, penalty, &mut round_down, None) {
+        Ok(values) => values,
+        Err(status) => return status,
+    };
 
     /* For ungapped search return ungapped values of alpha and beta. */
-    if gapped_calculation != 0 && !normal.is_null() {
-        if gap_open == 0 && gap_extend == 0 && !linear.is_null() {
-            *alpha = (*linear.add(0))[k_alpha_index as usize];
-            *beta = (*linear.add(0))[k_beta_index as usize];
-            found = TRUE;
-        } else {
-            index = 0;
-            while index < num_combinations {
-                if (*normal.offset(index as isize))[k_gap_open_index as usize] == gap_open as f64
-                    && (*normal.offset(index as isize))[k_gap_ext_index as usize] == gap_extend as f64
-                {
-                    *alpha = (*normal.offset(index as isize))[k_alpha_index as usize];
-                    *beta = (*normal.offset(index as isize))[k_beta_index as usize];
-                    found = TRUE;
-                    break;
-                }
-                index += 1;
-            }
-        }
-    }
+    let found = if gapped_calculation == 0 || normal.is_empty() {
+        None
+    } else if gap_open == 0 && gap_extend == 0 && linear.is_some() {
+        linear.as_ref()
+    } else {
+        normal.iter().find(|v| v[k_gap_open_index] == gap_open as f64 && v[k_gap_ext_index] == gap_extend as f64)
+    };
 
-    /* If input values not found in tables, or if this is an ungapped search,
-    return the ungapped values of alpha and beta. */
-    if found == 0 {
-        *alpha = (*kbp).lambda / (*kbp).h;
+    if let Some(v) = found {
+        *alpha = v[k_alpha_index];
+        *beta = v[k_beta_index];
+    } else {
+        /* If input values not found in tables, or if this is an ungapped search,
+        return the ungapped values of alpha and beta. */
+        let kbp = kbp.unwrap();
+        *alpha = kbp.lambda / kbp.h;
         *beta = s_get_ungapped_beta(reward, penalty);
     }
 
-    sfree!(linear);
-    sfree!(normal);
     0
 }
 
@@ -5397,27 +4391,8 @@ pub unsafe extern "C-unwind" fn blast_fill_residue_probability(
 /// standard residue composition for both query and subject sequences.
 /// @param matrixName name of amino acid substitution matrix [in]
 /// @return lambda ungapped or 0.0 if matrix is not supported
-pub unsafe extern "C-unwind" fn rp_sfind_ungapped_lambda(matrix_name: *const c_char) -> f64 {
-    let mut lambda_array: *mut f64 = null_mut();
-    let num_lambdas: i32 = blast_get_matrix_values(
-        matrix_name,
-        null_mut(),
-        null_mut(),
-        &raw mut lambda_array,
-        null_mut(),
-        null_mut(),
-        null_mut(),
-        null_mut(),
-        null_mut(),
-    ) as i32;
-    if num_lambdas > 0 {
-        let retval: f64 = *lambda_array.add(0);
-        sfree!(lambda_array);
-        return retval;
-    } else {
-        sfree!(lambda_array);
-        return 0.0;
-    }
+pub extern "C-unwind" fn rp_sfind_ungapped_lambda(matrix_name: Option<TextRef>) -> f64 {
+    blast_get_matrix_values(matrix_name, FALSE).map_or(0.0, |m| m.values[0][3])
 }
 
 ///  the routine RPSFillScores computes the probability of each score weighted
@@ -5546,7 +4521,7 @@ pub unsafe extern "C-unwind" fn rps_rescale_pssm(
         alphabet_size,
     );
 
-    initial_ungapped_lambda = rp_sfind_ungapped_lambda((*sbp).name);
+    initial_ungapped_lambda = rp_sfind_ungapped_lambda(matrix_name(sbp));
     debug_assert!(initial_ungapped_lambda > 0.0);
     scaled_initial_ungapped_lambda = initial_ungapped_lambda / scaling_factor;
     correct_ungapped_lambda = blast_karlin_lambda_nr(return_sfp, scaled_initial_ungapped_lambda);
@@ -5629,10 +4604,10 @@ pub unsafe extern "C-unwind" fn s_build_compressed_translation(
     while *trans_string.offset(i as isize) != 0 {
         let c: i32 = *trans_string.offset(i as isize) as i32;
 
-        if isspace(c) != 0 {
+        if is_space(c as u8) {
             compressed_letter += 1;
             j = 0;
-        } else if isalpha(c) != 0 {
+        } else if (c as u8).is_ascii_alphabetic() {
             let aa_letter: i32 = AMINOACID_TO_NCBISTDAA[c as usize] as i32;
             *table.offset(aa_letter as isize) = compressed_letter as u8;
             (*rev_table.offset(compressed_letter as isize))[post_inc!(j) as usize] = aa_letter as i8;
@@ -5731,7 +4706,7 @@ pub unsafe extern "C-unwind" fn s_build_compressed_score_matrix(
     let compressed_alphabet_size: i32 = (*new_alphabet).compressed_alphabet_size;
 
     /* get the ungapped lambda for the protein score matrix */
-    lambda = rp_sfind_ungapped_lambda((*sbp).name);
+    lambda = rp_sfind_ungapped_lambda(matrix_name(sbp));
     if lambda <= 0.0 {
         return -1;
     }
@@ -5739,7 +4714,7 @@ pub unsafe extern "C-unwind" fn s_build_compressed_score_matrix(
     matrix_scale_factor /= lambda;
 
     /* get the frequency ratios for the protein score matrix */
-    let Some(std_freqs) = _psi_matrix_frequency_ratios_new(CStr::from_ptr((*sbp).name)) else {
+    let Some(std_freqs) = _psi_matrix_frequency_ratios_new((&(*sbp).name).as_deref().unwrap()) else {
         return -2;
     };
 

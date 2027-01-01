@@ -2,7 +2,8 @@
 
 use core::ffi::c_void;
 use core::ptr::null_mut;
-use libc::{calloc, malloc, memcpy, memset, qsort};
+use libc::{calloc, malloc, memcpy, memset};
+use ncbi_toolkit::c_compat::qsort_array;
 use crate::algo::blast::core::blast_def::{CODON_LENGTH, NUM_FRAMES, NUM_STRANDS, sfree};
 use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, blast_hsp_list_adjust_odd_blastn_scores, blast_hsp_list_get_evalues, blast_hsp_list_sort_by_score, score_compare_hs_ps};
 use crate::algo::blast::core::blast_parameters::BlastLinkHSPParameters;
@@ -554,19 +555,9 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
 
     /* Sort by (reverse) position. */
     if k_translated_query != 0 {
-        qsort(
-            link_hsp_array.cast(),
-            total_number_of_hsps as usize,
-            size_of::<*mut LinkHSPStruct>(),
-            Some(s_rev_compare_hs_ps_tbx),
-        );
+        qsort_array::<*mut LinkHSPStruct>(link_hsp_array, total_number_of_hsps as usize, |a, b| s_rev_compare_hs_ps_tbx(a.cast(), b.cast()));
     } else {
-        qsort(
-            link_hsp_array.cast(),
-            total_number_of_hsps as usize,
-            size_of::<*mut LinkHSPStruct>(),
-            Some(s_rev_compare_hs_ps_tbn),
-        );
+        qsort_array::<*mut LinkHSPStruct>(link_hsp_array, total_number_of_hsps as usize, |a, b| s_rev_compare_hs_ps_tbn(a.cast(), b.cast()));
     }
 
     cutoff[0] = (*link_hsp_params).cutoff_small_gap;
@@ -1161,31 +1152,11 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
     sfree!(hp_start);
 
     if k_translated_query != 0 {
-        qsort(
-            link_hsp_array.cast(),
-            total_number_of_hsps as usize,
-            size_of::<*mut LinkHSPStruct>(),
-            Some(s_rev_compare_hs_ps_transl),
-        );
-        qsort(
-            link_hsp_array.cast(),
-            total_number_of_hsps as usize,
-            size_of::<*mut LinkHSPStruct>(),
-            Some(s_fwd_compare_hs_ps_transl),
-        );
+        qsort_array::<*mut LinkHSPStruct>(link_hsp_array, total_number_of_hsps as usize, |a, b| s_rev_compare_hs_ps_transl(a.cast(), b.cast()));
+        qsort_array::<*mut LinkHSPStruct>(link_hsp_array, total_number_of_hsps as usize, |a, b| s_fwd_compare_hs_ps_transl(a.cast(), b.cast()));
     } else {
-        qsort(
-            link_hsp_array.cast(),
-            total_number_of_hsps as usize,
-            size_of::<*mut LinkHSPStruct>(),
-            Some(s_rev_compare_hs_ps),
-        );
-        qsort(
-            link_hsp_array.cast(),
-            total_number_of_hsps as usize,
-            size_of::<*mut LinkHSPStruct>(),
-            Some(s_fwd_compare_hs_ps),
-        );
+        qsort_array::<*mut LinkHSPStruct>(link_hsp_array, total_number_of_hsps as usize, |a, b| s_rev_compare_hs_ps(a.cast(), b.cast()));
+        qsort_array::<*mut LinkHSPStruct>(link_hsp_array, total_number_of_hsps as usize, |a, b| s_fwd_compare_hs_ps(a.cast(), b.cast()));
     }
 
     /* Sort by starting position. */
@@ -1930,24 +1901,14 @@ pub unsafe extern "C-unwind" fn s_blast_uneven_gap_link_hs_ps(
         link_hsp_array.cast(),
         hspcnt as usize * size_of::<*mut BlastLinkedHSPSet>(),
     );
-    qsort(
-        score_hsp_array.cast(),
-        hspcnt as usize,
-        size_of::<*mut BlastLinkedHSPSet>(),
-        Some(s_sum_score_compare_linked_hsp_sets),
-    );
+    qsort_array::<*mut BlastLinkedHSPSet>(score_hsp_array, hspcnt as usize, |a, b| s_sum_score_compare_linked_hsp_sets(a.cast(), b.cast()));
     offset_hsp_array = malloc(hspcnt as usize * size_of::<*mut BlastLinkedHSPSet>()).cast();
     memcpy(
         offset_hsp_array.cast(),
         link_hsp_array.cast(),
         hspcnt as usize * size_of::<*mut BlastLinkedHSPSet>(),
     );
-    qsort(
-        offset_hsp_array.cast(),
-        hspcnt as usize,
-        size_of::<*mut BlastLinkedHSPSet>(),
-        Some(s_fwd_compare_linked_hsp_sets),
-    );
+    qsort_array::<*mut BlastLinkedHSPSet>(offset_hsp_array, hspcnt as usize, |a, b| s_fwd_compare_linked_hsp_sets(a.cast(), b.cast()));
 
     s_linked_hsp_set_array_index_query_ends(offset_hsp_array, hspcnt, &raw mut qend_index_array);
 

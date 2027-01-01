@@ -196,3 +196,24 @@ BlastSeqLocFree | gone | BlastSeqLoc owns the rest of the list
 BlastMaskLocFree | gone | BlastMaskLoc owns its memory
 s_BlastSeqLocListToArrayOfPointers | -count | the Vec has a length
 s_SubjectIndexNewCleanup | -seqloc | its caller owns it
+MatrixInfoNew | gone | MatrixInfo is a constant
+MatrixInfoDestruct | gone | MatrixInfo is a constant
+BlastMatrixValuesDestruct | gone | the values are constants
+Blast_GetMatrixValues | -open | returns the entry of the table, which has all of these
+Blast_GetMatrixValues | -extension | returns the entry of the table, which has all of these
+Blast_GetMatrixValues | -lambda | returns the entry of the table, which has all of these
+Blast_GetMatrixValues | -K | returns the entry of the table, which has all of these
+Blast_GetMatrixValues | -H | returns the entry of the table, which has all of these
+Blast_GetMatrixValues | -alpha | returns the entry of the table, which has all of these
+Blast_GetMatrixValues | -beta | returns the entry of the table, which has all of these
+Blast_GetMatrixValues | -pref_flags | returns the entry of the table, which has all of these
+Blast_GetMatrixValues | +standard_only | returns the entry of the table, which has all of these
+s_SplitArrayOf8 | -normal | returns them
+s_SplitArrayOf8 | -non_affine | returns them
+s_SplitArrayOf8 | -split | returns them
+s_AdjustGapParametersByGcd | -size | the slice has a length
+s_GetNuclValuesArray | -array_size | returns them
+s_GetNuclValuesArray | -normal | returns them
+s_GetNuclValuesArray | -non_affine | returns them
+s_GetNuclValuesArray | -gap_open_max | returns them
+s_GetNuclValuesArray | -gap_extend_max | returns them

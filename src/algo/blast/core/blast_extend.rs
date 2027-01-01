@@ -2,7 +2,8 @@
 
 use core::ffi::c_void;
 use core::ptr::null_mut;
-use libc::{calloc, malloc, memmove, memset, qsort, realloc};
+use libc::{calloc, malloc, memmove, memset, realloc};
+use ncbi_toolkit::c_compat::qsort_array;
 use crate::algo::blast::core::blast_def::{BLAST_CMP, BlastOffsetPair, sfree};
 use crate::algo::blast::core::blast_parameters::{BlastInitialWordParameters, eDiagHash};
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT4_MAX, TRUE};
@@ -476,12 +477,7 @@ pub unsafe extern "C" fn score_compare_match(v1: *const c_void, v2: *const c_voi
 /// Sort array of initial HSPs by score.
 /// @param init_hitlist Initial hit list structure to check. [in]
 pub unsafe extern "C-unwind" fn blast_init_hit_list_sort_by_score(init_hitlist: *mut BlastInitHitList) {
-    qsort(
-        (*init_hitlist).init_hsp_array.cast(),
-        (*init_hitlist).total as usize,
-        size_of::<BlastInitHSP>(),
-        Some(score_compare_match),
-    );
+    qsort_array::<BlastInitHSP>((*init_hitlist).init_hsp_array, (*init_hitlist).total as usize, |a, b| score_compare_match(a.cast(), b.cast()));
 }
 
 /// Check if array of initial HSPs is sorted by score.

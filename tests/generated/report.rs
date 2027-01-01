@@ -204,10 +204,6 @@ pub fn report(out: &mut Report) {
     fld!(out, "PSIBlastOptions", "ignore_unaligned_positions", blast_rs::algo::blast::core::blast_options::PSIBlastOptions, ignore_unaligned_positions);
     rec!(out, "BlastDatabaseOptions", blast_rs::algo::blast::core::blast_options::BlastDatabaseOptions);
     fld!(out, "BlastDatabaseOptions", "genetic_code", blast_rs::algo::blast::core::blast_options::BlastDatabaseOptions, genetic_code);
-    rec!(out, "SNCBIPackedScoreMatrix", ncbi_toolkit::util::tables::raw_scoremat::SNCBIPackedScoreMatrix);
-    fld!(out, "SNCBIPackedScoreMatrix", "symbols", ncbi_toolkit::util::tables::raw_scoremat::SNCBIPackedScoreMatrix, symbols);
-    fld!(out, "SNCBIPackedScoreMatrix", "scores", ncbi_toolkit::util::tables::raw_scoremat::SNCBIPackedScoreMatrix, scores);
-    fld!(out, "SNCBIPackedScoreMatrix", "defscore", ncbi_toolkit::util::tables::raw_scoremat::SNCBIPackedScoreMatrix, defscore);
     rec!(out, "SNCBIFullScoreMatrix", ncbi_toolkit::util::tables::raw_scoremat::SNCBIFullScoreMatrix);
     fld!(out, "SNCBIFullScoreMatrix", "s", ncbi_toolkit::util::tables::raw_scoremat::SNCBIFullScoreMatrix, s);
     rec!(out, "Blast_KarlinBlk", blast_rs::algo::blast::core::blast_stat::Blast_KarlinBlk);
@@ -999,11 +995,6 @@ pub fn report(out: &mut Report) {
     fld!(out, "BlastSeqSrc", "ResetChunkIterator", blast_rs::algo::blast::core::blast_seqsrc::BlastSeqSrc, reset_chunk_iterator);
     fld!(out, "BlastSeqSrc", "DataStructure", blast_rs::algo::blast::core::blast_seqsrc::BlastSeqSrc, data_structure);
     fld!(out, "BlastSeqSrc", "InitErrorStr", blast_rs::algo::blast::core::blast_seqsrc::BlastSeqSrc, init_error_str);
-    rec!(out, "MatrixInfo", blast_rs::algo::blast::core::blast_stat::MatrixInfo);
-    fld!(out, "MatrixInfo", "name", blast_rs::algo::blast::core::blast_stat::MatrixInfo, name);
-    fld!(out, "MatrixInfo", "values", blast_rs::algo::blast::core::blast_stat::MatrixInfo, values);
-    fld!(out, "MatrixInfo", "prefs", blast_rs::algo::blast::core::blast_stat::MatrixInfo, prefs);
-    fld!(out, "MatrixInfo", "max_number_values", blast_rs::algo::blast::core::blast_stat::MatrixInfo, max_number_values);
     rec!(out, "BLAST_LetterProb", blast_rs::algo::blast::core::blast_stat::BLAST_LetterProb);
     fld!(out, "BLAST_LetterProb", "ch", blast_rs::algo::blast::core::blast_stat::BLAST_LetterProb, ch);
     fld!(out, "BLAST_LetterProb", "p", blast_rs::algo::blast::core::blast_stat::BLAST_LetterProb, p);

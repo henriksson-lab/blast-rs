@@ -1,6 +1,6 @@
 //! Port of `src/algo/blast/core/blast_psi_priv.c` and `src/algo/blast/core/blast_psi_priv.h` (NCBI BLAST+ 2.17.0).
 
-use core::ffi::{CStr, c_void};
+use core::ffi::c_void;
 use core::ptr::null_mut;
 use libc::{calloc, malloc};
 use crate::algo::blast::composition_adjustment::matrix_frequency_data::blast_get_matrix_background_freq;
@@ -1259,7 +1259,7 @@ pub unsafe fn _psi_compute_freq_ratios(
     zero observations in actual data (ZERO_OBS_PSEUDO in posit.c) */
     let k_zero_obs_pseudo: f64 = 30.0;
     let mut expno = [0.0; (MAX_IND_OBSERVATIONS + 1) as usize]; /*table of expectations*/
-    let matrix_name = CStr::from_ptr(sbp.name);
+    let matrix_name = sbp.name.as_deref().unwrap();
     let matrix = sbp.matrix_rows();
 
     debug_assert!(sbp.alphabet_size as u32 == msa.alphabet_size);
@@ -1367,7 +1367,7 @@ pub unsafe fn _psi_compute_freq_ratios_from_c_ds(
     /*arbitrary constant to use for columns with
     zero observations in actual data (ZERO_OBS_PSEUDO in posit.c) */
     let k_zero_obs_pseudo: f64 = 30.0;
-    let matrix_name = CStr::from_ptr(sbp.name);
+    let matrix_name = sbp.name.as_deref().unwrap();
     let matrix = sbp.matrix_rows();
 
     if pseudo_count < 0 {
@@ -1527,7 +1527,7 @@ pub unsafe fn _psi_convert_freq_ratios_to_pssm(
     /* only needed when there are not
     residue frequencies for a given
     column */
-    let freq_ratios = _psi_matrix_frequency_ratios_new(CStr::from_ptr(sbp.name));
+    let freq_ratios = _psi_matrix_frequency_ratios_new(sbp.name.as_deref().unwrap());
 
     /* Each column is a position in the query */
     for i in 0..internal_pssm.ncols as usize {
@@ -1719,7 +1719,7 @@ pub unsafe fn _impala_scale_matrix(
     if query.is_empty() || !s_has_karlin_blks(sbp) {
         return PSIERR_BADPARAM;
     }
-    let matrix_name = CStr::from_ptr(sbp.name);
+    let matrix_name = sbp.name.as_deref().unwrap();
     let Some(mut pos_search) = kappa_pos_search_items_new(
         ncols,
         matrix_name,

@@ -1,6 +1,5 @@
 //! Port of `include/algo/blast/core/blast_options.h` and `src/algo/blast/core/blast_options.c` (NCBI BLAST+ 2.17.0).
 
-use core::ptr::null_mut;
 use std::ffi::CString;
 use crate::algo::blast::composition_adjustment::composition_constants::{eCompositionBasedStats, eNoCompositionBasedStats};
 use crate::algo::blast::core::blast_def::{EBlastStage, ePrelimSearch};
@@ -11,7 +10,7 @@ use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_program_i
 use crate::algo::blast::core::blast_seg::{kSegHicut, kSegLocut, kSegWindow};
 use crate::algo::blast::core::blast_stat::{blast_check_reward_penalty_scores, blast_karlin_blk_gapped_load_from_tables, blast_print_allowed_values, blast_print_matrix_message};
 use crate::algo::blast::core::blast_util::blast_str_to_upper;
-use crate::algo::blast::core::c_array::{CArray, CText, TextRef, text_ptr};
+use crate::algo::blast::core::c_array::{CArray, CText, TextRef};
 use crate::algo::blast::core::hspfilter_besthit::{kBestHit_OverhangMax, kBestHit_OverhangMin, kBestHit_ScoreEdgeMax, kBestHit_ScoreEdgeMin};
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT2_MAX, INT4_MAX, MAX, TRUE};
 
@@ -1518,23 +1517,15 @@ pub fn blast_scoring_options_validate(
         if options.gapped_calculation != 0 && blast_program_is_rps_blast(program_number) == 0 {
             let std_matrix_only: Boolean =
                 (program_number != eBlastTypeBlastp && program_number != eBlastTypeTblastn) as Boolean;
-            let matrix = text_ptr(&options.matrix);
-            // SAFETY: the name of the matrix is a string or null, and the messages are strings from malloc()
-            let message = unsafe {
-                let status: i16 = blast_karlin_blk_gapped_load_from_tables(
-                    null_mut(),
-                    options.gap_open,
-                    options.gap_extend,
-                    matrix,
-                    std_matrix_only,
-                );
-                CText::from_raw(if status == 1 {
-                    blast_print_matrix_message(matrix, std_matrix_only)
-                } else if status == 2 {
-                    blast_print_allowed_values(matrix, options.gap_open, options.gap_extend)
-                } else {
-                    null_mut()
-                })
+            let matrix = options.matrix.as_ref().map(CText::as_text);
+            let status: i16 =
+                blast_karlin_blk_gapped_load_from_tables(None, options.gap_open, options.gap_extend, matrix, std_matrix_only);
+            let message = if status == 1 {
+                blast_print_matrix_message(matrix, std_matrix_only)
+            } else if status == 2 {
+                blast_print_allowed_values(matrix, options.gap_open, options.gap_extend)
+            } else {
+                None
             };
             if let Some(buffer) = message {
                 blast_message_write(blast_msg, eBlastSevError, kBlastMessageNoContext, &buffer);
@@ -2481,8 +2472,7 @@ pub fn blast_validate_options(
     /* Word sizes larger than 5 are not suported for IDENTITY scoring matrix.
     Identity matrix is only supported for blastp and tblastn. */
     if program_number == eBlastTypeBlastp || program_number == eBlastTypeTblastn {
-        // SAFETY: the name of the matrix is a string or null, and so is the copy
-        let matrix = unsafe { CText::from_raw(blast_str_to_upper(text_ptr(&score_options.matrix))) };
+        let matrix = blast_str_to_upper(score_options.matrix.as_ref().map(CText::as_text));
         let is_identity: Boolean = matrix.is_some_and(|m| *m == *c"IDENTITY") as Boolean;
 
         if lookup_options.word_size > 5 && is_identity != 0 {

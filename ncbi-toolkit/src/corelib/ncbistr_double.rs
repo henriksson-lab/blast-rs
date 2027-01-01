@@ -53,9 +53,7 @@ impl NStr {
 
     /// `DoubleToString(value)` with the default precision and flags: `%g`
     pub fn double_to_string(value: f64) -> string {
-        let mut buffer = [0u8; 64];
-        let n = unsafe { libc::snprintf(buffer.as_mut_ptr().cast(), buffer.len(), c"%g".as_ptr(), value) };
-        buffer[..n.max(0) as usize].to_vec()
+        crate::c_number::format_double(b"%g", value)
     }
 
     /// `StringToDouble()`, for the flags 0, fDecimalPosix and fDecimalPosixOrLocal. The locale is always "C" here.
@@ -76,12 +74,7 @@ impl NStr {
         if flags & Self::fDecimalPosix != 0 {
             (n, endptr) = Self::string_to_double_posix(str, flags);
         } else {
-            let begptr = buf.as_ptr().cast::<libc::c_char>();
-            let mut end = std::ptr::null_mut();
-            unsafe {
-                n = libc::strtod(begptr, &mut end);
-                endptr = end.offset_from(begptr) as usize;
-            }
+            (n, endptr) = crate::c_number::strtod(&buf);
         }
         if flags & Self::fDecimalPosixOrLocal != 0 {
             let (n2, endptr2) = Self::string_to_double_posix(str, flags);

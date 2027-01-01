@@ -2,7 +2,8 @@
 
 use core::ffi::c_void;
 use core::ptr::null_mut;
-use libc::{calloc, malloc, qsort, realloc};
+use libc::{calloc, malloc, realloc};
+use ncbi_toolkit::c_compat::qsort_array;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, EBlastStage, NUM_FRAMES, ePrelimSearch, eTracebackSearch, sfree};
 use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, BlastHSPResults, BlastHitList, blast_hit_list_merge, blast_hit_list_sort_by_evalue, blast_hsp_list_free, blast_hsp_list_sort_by_score, blast_hsp_results_free, blast_hsp_results_new, blast_hsp_results_reverse_order, blast_hsp_results_reverse_sort};
 use crate::algo::blast::core::blast_hspfilter::{BlastHSPPipe, BlastHSPPipeInfo, BlastHSPWriter, BlastHSPWriterInfo};
@@ -241,12 +242,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_stream_close(hsp_stream: *mut BlastHSP
     read out from the end of hsplist_array later */
     (*hsp_stream).num_hsplists = num_hsplists;
     if num_hsplists > 1 {
-        qsort(
-            (*hsp_stream).sorted_hsplists.cast(),
-            num_hsplists as usize,
-            size_of::<*mut BlastHSPList>(),
-            Some(s_sort_hsp_list_by_oid),
-        );
+        qsort_array::<*mut BlastHSPList>((*hsp_stream).sorted_hsplists, num_hsplists as usize, |a, b| s_sort_hsp_list_by_oid(a.cast(), b.cast()));
     }
 
     (*hsp_stream).results_sorted = TRUE;

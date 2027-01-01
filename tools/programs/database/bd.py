@@ -16,8 +16,8 @@ def norm(t):
     t=re.sub(rb'in [\d.e-]+ seconds',b'in X seconds',t); return re.sub(rb'current time: [\d/: ]+',b'current time: X',t)
 def fnorm(f,b):
     M=rb'(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)'; k=lambda m:b'D'*len(m[0])
-    b=re.sub(M+rb' [\d ]\d, \d{4}  [\d ]?\d:\d\d [AP]M',k,b); b=re.sub(rb'\d\d/\d\d/\d{4} \d\d:\d\d:\d\d',b'D',b); b=re.sub(M+rb' [\d ]\d, \d{4} +\d\d:\d\d:\d\d',k,b)
-    b=re.sub(M+rb' [\d ]\d \d\d:\d\d:\d\d \d{4}',k,b)
+    b=re.sub(M+rb' [\d ]?\d, \d{4}  [\d ]?\d:\d\d [AP]M',k,b); b=re.sub(rb'\d\d/\d\d/\d{4} \d\d:\d\d:\d\d',b'D',b); b=re.sub(M+rb' [\d ]?\d, \d{4} +\d\d:\d\d:\d\d',k,b)
+    b=re.sub(M+rb' [\d ]?\d \d\d:\d\d:\d\d \d{4}',k,b)
     if f.endswith('-lock'): b=re.sub(rb'(/MDB[rw]).{12}',rb'\1',b,flags=re.S)
     b=re.sub(rb'"\d{4}-\d\d-\d\dT[\d:]{8}"',b'"D"',b)
     return norm(b) if b[:200].isascii() and b'\0' not in b[:200] else b

@@ -2,7 +2,8 @@
 
 use core::ffi::{c_long, c_void};
 use core::ptr::{null, null_mut};
-use libc::{calloc, getenv, malloc, memset, realloc};
+use libc::{calloc, malloc, memset, realloc};
+use ncbi_toolkit::c_compat::getenv;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastOffsetPair, BlastSeqLoc, COMPRESSION_RATIO, eNoSubjMasking, sfree};
 use crate::algo::blast::core::blast_diagnostics::{BlastGappedStats, BlastUngappedStats, blast_ungapped_stats_update};
 use crate::algo::blast::core::blast_extend::{BLAST_DiagHash, BLAST_DiagTable, BlastInitHSP, BlastInitHitList, BlastUngappedData, Blast_ExtendWord, DIAGHASH_NUM_BUCKETS, DiagHashCell, DiagStruct, blast_extend_word_exit, blast_init_hit_list_sort_by_score, blast_save_initial_hit};
@@ -2383,7 +2384,7 @@ pub unsafe extern "C-unwind" fn jumper_na_word_finder(
         memset((*word_hits).last_pos.cast(), 0, ((*query_info).last_context() + 1) as usize * size_of::<i32>());
     }
 
-    if !getenv(c"MAPPER_USE_SMALL_WORDS".as_ptr()).is_null() {
+    if getenv("MAPPER_USE_SMALL_WORDS").is_some() {
         s_index = subject_index_new(subject, 10000, SUBJECT_INDEX_WORD_LENGTH);
     }
     while s_determine_scanning_offsets(subject, word_length, lut_word_length, scan_range.as_mut_ptr()) != 0 {

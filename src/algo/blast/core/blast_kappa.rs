@@ -2,7 +2,7 @@
 
 use core::ffi::{CStr, c_char, c_void};
 use core::ptr::null_mut;
-use libc::{calloc, free, memcpy, memset, strcmp, strdup};
+use libc::{calloc, free, memcpy, memset};
 use crate::algo::blast::composition_adjustment::compo_heap::{BlastCompo_Heap, blast_compo_heap_initialize, blast_compo_heap_insert, blast_compo_heap_pop, blast_compo_heap_would_insert};
 use crate::algo::blast::composition_adjustment::composition_adjustment::{Blast_CompositionWorkspace, Blast_MatrixInfo, blast_composition_workspace_init, blast_composition_workspace_new, blast_int4_matrix_from_freq, blast_matrix_info_new, blast_read_aa_composition, eStopChar, eXchar};
 use crate::algo::blast::composition_adjustment::composition_constants::{ECompoAdjustModes, EMatrixAdjustRule, eCompoScaleOldMatrix, eCompositionBasedStats, eCompositionMatrixAdjust, eDontAdjustMatrix, eNoCompositionBasedStats};
@@ -1930,7 +1930,7 @@ pub unsafe fn s_record_initial_search(
             if (*kbp_gap_orig).is_null() {
                 return -1;
             }
-            blast_karlin_blk_copy(*kbp_gap_orig, *(*sbp).kbp_gap.add(i));
+            blast_karlin_blk_copy((*kbp_gap_orig).as_mut(), (*(*sbp).kbp_gap.add(i)).as_ref());
         }
     }
 
@@ -2003,7 +2003,7 @@ pub unsafe fn s_restore_search(
 
     for (i, kbp_gap_orig) in search_params.kbp_gap_orig.iter().enumerate() {
         if !(*(*sbp).kbp_gap.add(i)).is_null() {
-            blast_karlin_blk_copy(*(*sbp).kbp_gap.add(i), *kbp_gap_orig);
+            blast_karlin_blk_copy((*(*sbp).kbp_gap.add(i)).as_mut(), (*kbp_gap_orig).as_ref());
         }
     }
     if let Some(orig_matrix) = &search_params.orig_matrix {
@@ -2484,7 +2484,7 @@ pub unsafe extern "C-unwind" fn s_blast_score_blk_copy(
     }
 
     (*copy).alphabet_start = (*orig).alphabet_start;
-    (*copy).name = strdup((*orig).name);
+    (*copy).name = (&(*orig).name).clone();
     (*copy).comments = (*orig).comments;
     /* Deep-copy orig->matrix */
     if !(*orig).matrix.is_null() {
@@ -2595,40 +2595,28 @@ pub unsafe extern "C-unwind" fn s_blast_score_blk_copy(
         }
         if !(*orig).kbp_std.is_null() && !(*(*orig).kbp_std.offset(ctx as isize)).is_null() {
             *(*copy).kbp_std.offset(ctx as isize) = blast_karlin_blk_new();
-            if blast_karlin_blk_copy(
-                *(*copy).kbp_std.offset(ctx as isize),
-                *(*orig).kbp_std.offset(ctx as isize),
-            ) != 0
+            if blast_karlin_blk_copy((*(*copy).kbp_std.offset(ctx as isize)).as_mut(), (*(*orig).kbp_std.offset(ctx as isize)).as_ref()) != 0
             {
                 return blast_score_blk_free(copy);
             }
         }
         if !(*orig).kbp_gap_std.is_null() && !(*(*orig).kbp_gap_std.offset(ctx as isize)).is_null() {
             *(*copy).kbp_gap_std.offset(ctx as isize) = blast_karlin_blk_new();
-            if blast_karlin_blk_copy(
-                *(*copy).kbp_gap_std.offset(ctx as isize),
-                *(*orig).kbp_gap_std.offset(ctx as isize),
-            ) != 0
+            if blast_karlin_blk_copy((*(*copy).kbp_gap_std.offset(ctx as isize)).as_mut(), (*(*orig).kbp_gap_std.offset(ctx as isize)).as_ref()) != 0
             {
                 return blast_score_blk_free(copy);
             }
         }
         if !(*orig).kbp_psi.is_null() && !(*(*orig).kbp_psi.offset(ctx as isize)).is_null() {
             *(*copy).kbp_psi.offset(ctx as isize) = blast_karlin_blk_new();
-            if blast_karlin_blk_copy(
-                *(*copy).kbp_psi.offset(ctx as isize),
-                *(*orig).kbp_psi.offset(ctx as isize),
-            ) != 0
+            if blast_karlin_blk_copy((*(*copy).kbp_psi.offset(ctx as isize)).as_mut(), (*(*orig).kbp_psi.offset(ctx as isize)).as_ref()) != 0
             {
                 return blast_score_blk_free(copy);
             }
         }
         if !(*orig).kbp_gap_psi.is_null() && !(*(*orig).kbp_gap_psi.offset(ctx as isize)).is_null() {
             *(*copy).kbp_gap_psi.offset(ctx as isize) = blast_karlin_blk_new();
-            if blast_karlin_blk_copy(
-                *(*copy).kbp_gap_psi.offset(ctx as isize),
-                *(*orig).kbp_gap_psi.offset(ctx as isize),
-            ) != 0
+            if blast_karlin_blk_copy((*(*copy).kbp_gap_psi.offset(ctx as isize)).as_mut(), (*(*orig).kbp_gap_psi.offset(ctx as isize)).as_ref()) != 0
             {
                 return blast_score_blk_free(copy);
             }
@@ -2644,7 +2632,7 @@ pub unsafe extern "C-unwind" fn s_blast_score_blk_copy(
     }
     if !(*orig).kbp_ideal.is_null() {
         (*copy).kbp_ideal = blast_karlin_blk_new();
-        if blast_karlin_blk_copy((*copy).kbp_ideal, (*orig).kbp_ideal) != 0 {
+        if blast_karlin_blk_copy((*copy).kbp_ideal.as_mut(), (*orig).kbp_ideal.as_ref()) != 0 {
             return blast_score_blk_free(copy);
         }
     }
@@ -2787,7 +2775,7 @@ pub unsafe extern "C-unwind" fn blast_redo_alignment_core_mt(
                 || program_number == eBlastTypeRpsTblastn
         );
 
-        if 0 == strcmp(text_ptr(&(*(*scoring_params).options).matrix), c"BLOSUM62_20".as_ptr())
+        if (&(*(*scoring_params).options).matrix).as_deref() == Some(c"BLOSUM62_20")
             && compo_adjust_mode == eNoCompositionBasedStats
         {
             /* BLOSUM62_20 only makes sense if
@@ -2842,7 +2830,7 @@ pub unsafe extern "C-unwind" fn blast_redo_alignment_core_mt(
         }
 
         if compo_adjust_mode != eNoCompositionBasedStats {
-            if 0 == strcmp(text_ptr(&(*(*scoring_params).options).matrix), c"BLOSUM62_20".as_ptr()) {
+            if (&(*(*scoring_params).options).matrix).as_deref() == Some(c"BLOSUM62_20") {
                 local_scaling_factor = (SCALING_FACTOR / 10) as f64;
             } else {
                 local_scaling_factor = SCALING_FACTOR as f64;

@@ -1,12 +1,12 @@
 //! Port of `include/algo/blast/core/blast_util.h` and `src/algo/blast/core/blast_util.c` (NCBI BLAST+ 2.17.0).
 
-use core::ffi::{c_char, c_void};
+use core::ffi::c_void;
 use core::ptr::null_mut;
 use ncbi_toolkit::corelib::ncbiexpt::abort;
-use libc::{calloc, free, malloc, memcpy, strcasecmp, strdup, toupper};
+use libc::{calloc, free, malloc, memcpy};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, CODON_LENGTH, COMPRESSION_RATIO, ESubjectMaskingType, NUM_FRAMES, NUM_STRANDS, SBlastProgress, SBlastTargetTranslation, SSeqRange, ePrelimSearch, sfree};
 use crate::algo::blast::core::blast_encoding::{AMINOACID_TO_NCBISTDAA, BLASTAA_SEQ_CODE, BLASTAA_SIZE, EBlastEncoding, NCBI4NA_TO_BLASTNA, eBlastEncodingNcbi2na, eBlastEncodingNcbi4na, eBlastEncodingNucleotide};
-use crate::algo::blast::core::c_array::free_box;
+use crate::algo::blast::core::c_array::{CText, TextRef, free_box};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_program_is_valid, blast_query_is_nucleotide, blast_query_is_protein, blast_query_is_translated, blast_subject_is_nucleotide, blast_subject_is_translated, eBlastTypeBlastn, eBlastTypeBlastp, eBlastTypeBlastx, eBlastTypeMapping, eBlastTypePhiBlastn, eBlastTypePhiBlastp, eBlastTypePsiBlast, eBlastTypePsiTblastn, eBlastTypeRpsBlast, eBlastTypeRpsTblastn, eBlastTypeTblastn, eBlastTypeTblastx, eBlastTypeUndefined};
 use crate::algo::blast::core::blast_query_info::{BlastQueryInfo, query_info_get_seq_buf_len};
 use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_ResFreq, blast_res_freq_free, blast_res_freq_new, blast_res_freq_std_comp};
@@ -320,93 +320,55 @@ pub unsafe extern "C-unwind" fn blast_sequence_blk_copy(
 /// Set number for a given program type.  Return is zero on success.
 /// @param program string name of program [in]
 /// @param number Enumerated value of program [out]
-pub unsafe extern "C-unwind" fn blast_program2_number(
-    program: *const c_char,
-    number: *mut EBlastProgramType,
-) -> i16 {
+pub extern "C-unwind" fn blast_program2_number(program: Option<TextRef>, number: &mut EBlastProgramType) -> i16 {
     *number = eBlastTypeUndefined;
-    if program.is_null() {
+    let Some(program) = program else {
         return 1;
-    }
+    };
 
-    if strcasecmp(c"blastn".as_ptr(), program) == 0 {
-        *number = eBlastTypeBlastn;
-    } else if strcasecmp(c"blastp".as_ptr(), program) == 0 {
-        *number = eBlastTypeBlastp;
-    } else if strcasecmp(c"blastx".as_ptr(), program) == 0 {
-        *number = eBlastTypeBlastx;
-    } else if strcasecmp(c"tblastn".as_ptr(), program) == 0 {
-        *number = eBlastTypeTblastn;
-    } else if strcasecmp(c"tblastx".as_ptr(), program) == 0 {
-        *number = eBlastTypeTblastx;
-    } else if strcasecmp(c"rpsblast".as_ptr(), program) == 0 {
-        *number = eBlastTypeRpsBlast;
-    } else if strcasecmp(c"rpstblastn".as_ptr(), program) == 0 {
-        *number = eBlastTypeRpsTblastn;
-    } else if strcasecmp(c"psiblast".as_ptr(), program) == 0 {
-        *number = eBlastTypePsiBlast;
-    } else if strcasecmp(c"psitblastn".as_ptr(), program) == 0 {
-        *number = eBlastTypePsiTblastn;
-    } else if strcasecmp(c"phiblastn".as_ptr(), program) == 0 {
-        *number = eBlastTypePhiBlastn;
-    } else if strcasecmp(c"phiblastp".as_ptr(), program) == 0 {
-        *number = eBlastTypePhiBlastp;
-    } else if strcasecmp(c"mapper".as_ptr(), program) == 0 {
-        *number = eBlastTypeMapping;
-    }
+    *number = match &program.get().to_bytes().to_ascii_lowercase()[..] {
+        b"blastn" => eBlastTypeBlastn,
+        b"blastp" => eBlastTypeBlastp,
+        b"blastx" => eBlastTypeBlastx,
+        b"tblastn" => eBlastTypeTblastn,
+        b"tblastx" => eBlastTypeTblastx,
+        b"rpsblast" => eBlastTypeRpsBlast,
+        b"rpstblastn" => eBlastTypeRpsTblastn,
+        b"psiblast" => eBlastTypePsiBlast,
+        b"psitblastn" => eBlastTypePsiTblastn,
+        b"phiblastn" => eBlastTypePhiBlastn,
+        b"phiblastp" => eBlastTypePhiBlastp,
+        b"mapper" => eBlastTypeMapping,
+        _ => eBlastTypeUndefined,
+    };
 
     0
 }
 
 /// Return string name for program given a number.  Return is zero on success.
 /// @param number Enumerated value of program [in]
-/// @param program string name of program (memory should be deallocated by called) [out]
-pub unsafe extern "C-unwind" fn blast_number2_program(number: EBlastProgramType, program: *mut *mut c_char) -> i16 {
-    if program.is_null() {
+/// @param program string name of program [out]
+pub extern "C-unwind" fn blast_number2_program(number: EBlastProgramType, program: Option<&mut Option<CText>>) -> i16 {
+    let Some(program) = program else {
         return 1;
-    }
+    };
 
-    match number {
-        eBlastTypeBlastn => {
-            *program = strdup(c"blastn".as_ptr());
-        }
-        eBlastTypeBlastp => {
-            *program = strdup(c"blastp".as_ptr());
-        }
-        eBlastTypeBlastx => {
-            *program = strdup(c"blastx".as_ptr());
-        }
-        eBlastTypeTblastn => {
-            *program = strdup(c"tblastn".as_ptr());
-        }
-        eBlastTypeTblastx => {
-            *program = strdup(c"tblastx".as_ptr());
-        }
-        eBlastTypeRpsBlast => {
-            *program = strdup(c"rpsblast".as_ptr());
-        }
-        eBlastTypeRpsTblastn => {
-            *program = strdup(c"rpstblastn".as_ptr());
-        }
-        eBlastTypePsiBlast => {
-            *program = strdup(c"psiblast".as_ptr());
-        }
-        eBlastTypePsiTblastn => {
-            *program = strdup(c"psitblastn".as_ptr());
-        }
-        eBlastTypePhiBlastp => {
-            *program = strdup(c"phiblastp".as_ptr());
-        }
-        eBlastTypePhiBlastn => {
-            *program = strdup(c"phiblastn".as_ptr());
-        }
-        eBlastTypeMapping => {
-            *program = strdup(c"mapper".as_ptr());
-        }
-        _ => {
-            *program = strdup(c"unknown".as_ptr());
-        }
-    }
+    let name = match number {
+        eBlastTypeBlastn => c"blastn",
+        eBlastTypeBlastp => c"blastp",
+        eBlastTypeBlastx => c"blastx",
+        eBlastTypeTblastn => c"tblastn",
+        eBlastTypeTblastx => c"tblastx",
+        eBlastTypeRpsBlast => c"rpsblast",
+        eBlastTypeRpsTblastn => c"rpstblastn",
+        eBlastTypePsiBlast => c"psiblast",
+        eBlastTypePsiTblastn => c"psitblastn",
+        eBlastTypePhiBlastn => c"phiblastn",
+        eBlastTypePhiBlastp => c"phiblastp",
+        eBlastTypeMapping => c"mapper",
+        _ => c"unknown",
+    };
+    *program = Some(name.into());
 
     0
 }
@@ -1675,25 +1637,8 @@ pub fn blast_get_standard_aa_probabilities() -> [f64; BLASTAA_SIZE as usize] {
 /// @param string string to copy [in]
 /// @return newly allocated string in upper case or NULL if string is NULL or
 /// out of memory
-pub unsafe extern "C-unwind" fn blast_str_to_upper(string: *const c_char) -> *mut c_char {
-    let mut retval: *mut c_char = null_mut(); /* the return value */
-    let mut p: *mut c_char = null_mut(); /* auxiliary pointer */
-
-    if string.is_null() {
-        return null_mut();
-    }
-
-    retval = strdup(string);
-    if retval.is_null() {
-        return null_mut();
-    }
-
-    p = retval;
-    while *p != NULLB {
-        *p = toupper(*p as u8 as i32) as c_char;
-        p = p.add(1);
-    }
-    retval
+pub extern "C-unwind" fn blast_str_to_upper(string: Option<TextRef>) -> Option<CText> {
+    string.map(|s| s.get().to_bytes().to_ascii_uppercase()[..].into())
 }
 
 /// Get the number of contexts for a given program. This corresponds to the

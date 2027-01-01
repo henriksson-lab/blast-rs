@@ -18,6 +18,7 @@ macro_rules! ints { ($($t:ty)*) => { $(impl Num for $t { fn put(self) -> (&'stat
 ints!(i8 u8 i16 u16 i32 u32 i64 u64 usize);
 impl Num for f64 { fn put(self) -> (&'static str, Vec<u8>) { ("f", self.to_ne_bytes().to_vec()) } }
 trait Str { fn get(self) -> Vec<u8>; }
+impl Str for &[u8] { fn get(self) -> Vec<u8> { self.to_vec() } }
 impl Str for &CStr { fn get(self) -> Vec<u8> { self.to_bytes().to_vec() } }
 impl Str for *const c_char { fn get(self) -> Vec<u8> { unsafe { CStr::from_ptr(self) }.to_bytes().to_vec() } }
 fn bytes<T>(p: *const T) -> Vec<u8> { unsafe { std::slice::from_raw_parts(p.cast::<u8>(), size_of::<T>()) }.to_vec() }
@@ -46,7 +47,7 @@ macro_rules! konst { ($o:ident, $n:literal, $e:expr) => {{ let (k, b) = Num::put
 macro_rules! string { ($o:ident, $n:literal, $e:expr) => { put($o, ('S', $n, ""), (0, 0, Str::get($e))) } }
 macro_rules! table { ($o:ident, $n:literal, $e:expr) => { put($o, ('T', $n, ""), (0, 0, bytes(&raw const $e))) } }
 macro_rules! ptrtab { ($o:ident, $n:literal, $e:expr, $l:expr) => {
-    put($o, ('T', $n, ""), (0, 0, unsafe { std::slice::from_raw_parts($e.cast::<u8>(), $l) }.to_vec()))
+    put($o, ('T', $n, ""), (0, 0, unsafe { std::slice::from_raw_parts($e.as_ptr().cast::<u8>(), $l) }.to_vec()))
 } }
 
 include!("generated/report.rs");

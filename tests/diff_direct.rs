@@ -13,7 +13,7 @@ use ncbi_toolkit::util::tables::raw_scoremat::*;
 use common::messages::{CMessage, COrigin, Messages};
 use common::{Rng, search::*};
 use safe::MatrixDataC;
-use std::ffi::{CStr, CString, c_char};
+use std::ffi::{CStr, CString, c_char, c_void};
 use std::fmt::Write;
 use std::ptr::{null, null_mut};
 
@@ -93,7 +93,6 @@ unsafe fn text(p: *const c_char) -> String { if p.is_null() { "NULL".into() } el
 /// A string of a structure, and one that is freed
 fn text_of(p: &Option<CText>) -> String { p.as_ref().map_or("NULL".into(), |p| p.to_string_lossy().into_owned()) }
 fn taken(p: Option<CText>) -> String { text_of(&p) }
-unsafe fn take(p: *mut c_char) -> String { unsafe { let t = text(p); libc::free(p.cast()); t } }
 unsafe fn loc(side: Side, r: &[(i32, i32)]) -> *mut BlastSeqLoc {
     let mut h = null_mut();
     for &(a, b) in r { unsafe { add_range(side, &mut h, a, b); } }
@@ -117,6 +116,45 @@ fn copies() {
             libc::free(p);
         }
         say!(o, "{}", k!(s, blast_mem_dup(null(), 5)).is_null());
+    });
+}
+#[test]
+fn lists() {
+    use blast_rs::algo::blast::core::ncbi_std::ListNode;
+    both("ListNode", |s, o| unsafe {
+        let mut values = [10i32, 20, 30];
+        let base = values.as_mut_ptr();
+        let show = |o: &mut String, mut p: *mut ListNode| {
+            while !p.is_null() {
+                let v = (*p).ptr.cast::<i32>();
+                say!(o, "{} {:?}", (*p).choice, if v.is_null() { None } else { Some(*v) });
+                p = (*p).next;
+            }
+        };
+        // alone, and after the last one of a list
+        let first = k!(s, list_node_new(null_mut()));
+        let second = k!(s, list_node_new(first));
+        let third = k!(s, list_node_new(first));
+        say!(o, "{} {} {}", (*first).next == second, (*second).next == third, (*third).next.is_null());
+        show(o, first);
+        say!(o, "{}", k!(s, list_node_free(first)).is_null());
+        // with a head: an empty list, one that is not, and none
+        let mut head: *mut ListNode = null_mut();
+        let a = k!(s, list_node_add(&mut head));
+        say!(o, "{}", head == a);
+        for i in 0..3 {
+            let n = k!(s, list_node_add_pointer(&mut head, 250 + i as u8, base.add(i).cast()));
+            say!(o, "{} {}", head == a, (*n).next.is_null());
+        }
+        show(o, head);
+        say!(o, "{}", k!(s, list_node_free(head)).is_null());
+        let lone = k!(s, list_node_add(null_mut()));
+        show(o, lone);
+        k!(s, list_node_free(lone));
+        let lone = k!(s, list_node_add_pointer(null_mut(), 7, base.cast()));
+        show(o, lone);
+        k!(s, list_node_free(lone));
+        say!(o, "{}", k!(s, list_node_free(null_mut())).is_null());
     });
 }
 #[test]
@@ -179,14 +217,14 @@ fn programs_and_ranges() {
     both("programs", |s, o| unsafe {
         for p in PROGRAMS {
             say!(o, "{p} {} {}", k!(s, blast_program_is_psi_blast(p)), k!(s, blast_subject_is_pssm(p)));
-            let mut n: *mut c_char = null_mut();
-            say!(o, "{} {}", k!(s, blast_number2_program(p, &mut n)), text(n));
+            let mut n: Option<CText> = None;
+            say!(o, "{} {}", k!(s, blast_number2_program(p, Some(&mut n))), text_of(&n));
             let mut back = 0;
-            say!(o, "{} {back}", k!(s, blast_program2_number(n, &mut back)));
+            say!(o, "{} {back}", k!(s, blast_program2_number(n.as_ref().map(CText::as_text), &mut back)));
             say!(o, "{back}");
         }
-        say!(o, "{}", k!(s, blast_number2_program(1, null_mut())));
-        for t in [c"BLASTP", c"blastn", c"phiblastp", c"nonsense", c"mapper", c"rpstblastn"] { let mut n = 7; say!(o, "{} {n}", k!(s, blast_program2_number(t.as_ptr(), &mut n))); say!(o, "{n}") }
+        say!(o, "{}", k!(s, blast_number2_program(1, None)));
+        for t in [c"BLASTP", c"blastn", c"phiblastp", c"nonsense", c"mapper", c"rpstblastn"] { let mut n = 7; say!(o, "{} {n}", k!(s, blast_program2_number(Some(t.into()), &mut n))); say!(o, "{n}") }
         for (n, c) in [(0, 0), (1, 0), (100, 0), (100, 1), (100, 2), (100, 3), (100, 4), (101, 5), (3, 2)] { say!(o, "{}", k!(s, blast_get_translated_protein_length(n, c))) }
         let mut a = [1, 5, 9, 9, 30, 77];
         for n in -1..90 { if n >= 1 { say!(o, "{}", k!(s, b_search_int4(n, a.as_mut_ptr(), 6))) } }
@@ -406,16 +444,93 @@ fn error_messages() {
         }
     });
 }
+unsafe fn read_matrix(s: Side, sbp: *mut BlastScoreBlk, file: &std::path::Path, protein: bool) -> i16 {
+    unsafe {
+        if s == Side::Rust {
+            let mut fp = std::io::BufReader::new(std::fs::File::open(file).unwrap());
+            return if protein { blast_rs::algo::blast::core::blast_stat::blast_score_blk_protein_matrix_read(sbp, &mut fp) } else { blast_rs::algo::blast::core::blast_stat::blast_score_blk_nucleotide_matrix_read(sbp, &mut fp) };
+        }
+        type Read = unsafe extern "C-unwind" fn(*mut BlastScoreBlk, *mut libc::FILE) -> i16;
+        let read = if protein { c_fn!(oracle_blast_stat__BlastScoreBlkProteinMatrixRead: Read) } else { c_fn!(oracle_blast_stat__BlastScoreBlkNucleotideMatrixRead: Read) };
+        let fp = libc::fopen(CString::new(file.to_str().unwrap()).unwrap().as_ptr(), c"r".as_ptr());
+        let status = read(sbp, fp);
+        libc::fclose(fp);
+        status
+    }
+}
+/// the constant tables against the lists and arrays that C makes of its own
+#[test]
+fn matrix_tables() {
+    use blast_rs::algo::blast::core::{blast_stat::{blast_get_matrix_values, blast_load_matrix_values}, ncbi_std::ListNode};
+    use std::ffi::{c_int, c_void};
+    #[repr(C)]
+    struct Info { name: *const c_char, values: *const [f64; 11], prefs: *const i32, max_number_values: i32 }
+    fn show(o: &mut String, name: &str, values: &[[f64; 11]], prefs: &[i32]) {
+        say!(o, "{name} {prefs:?}");
+        for v in values { say!(o, "{:?}", v.map(f64::to_bits)) }
+    }
+    for std in [0u8, 1] {
+        both("BlastLoadMatrixValues", |s, o| {
+            if s == Side::Rust {
+                for m in blast_load_matrix_values(std as _) { show(o, m.name, m.values, m.prefs) }
+                return;
+            }
+            let load = c_fn!(oracle_blast_stat__BlastLoadMatrixValues: unsafe extern "C-unwind" fn(u8) -> *mut ListNode);
+            let free = c_fn!(oracle_blast_stat__BlastMatrixValuesDestruct: unsafe extern "C-unwind" fn(*mut ListNode) -> *mut ListNode);
+            unsafe {
+                let head = load(std);
+                let mut p = head;
+                while !p.is_null() {
+                    let m = &*(*p).ptr.cast::<Info>();
+                    let n = m.max_number_values as usize;
+                    show(o, CStr::from_ptr(m.name).to_str().unwrap(), std::slice::from_raw_parts(m.values, n), std::slice::from_raw_parts(m.prefs, n));
+                    p = (*p).next;
+                }
+                free(head);
+            }
+        });
+    }
+    both("Blast_GetMatrixValues", |s, o| {
+        for name in MATRICES.map(Some).into_iter().chain([None]) {
+            say!(o, "{name:?}");
+            let columns = [3, 4, 5, 6, 7];
+            if s == Side::Rust {
+                let m = blast_get_matrix_values(name.map(|n| n.into()), 0);
+                say!(o, "{}", m.map_or(0, |m| m.values.len()));
+                if let Some(m) = m {
+                    say!(o, "{:?} {:?} {:?}", m.values.iter().map(|v| v[0] as i32).collect::<Vec<_>>(), m.values.iter().map(|v| v[1] as i32).collect::<Vec<_>>(), m.prefs);
+                    for c in columns { say!(o, "{:?}", m.values.iter().map(|v| v[c].to_bits()).collect::<Vec<_>>()) }
+                }
+                continue;
+            }
+            type Get = unsafe extern "C-unwind" fn(*const c_char, *mut *mut i32, *mut *mut i32, *mut *mut f64, *mut *mut f64, *mut *mut f64, *mut *mut f64, *mut *mut f64, *mut *mut i32) -> i16;
+            let get = c_fn!(oracle_blast_stat__Blast_GetMatrixValues: Get);
+            let (mut open, mut extend, mut prefs) = (null_mut(), null_mut(), null_mut());
+            let mut x = [null_mut::<f64>(); 5];
+            let [a, b, c, d, e] = &mut x;
+            unsafe {
+                let n = get(name.map_or(null(), |n| n.as_ptr()), &mut open, &mut extend, a, b, c, d, e, &mut prefs) as c_int as usize;
+                say!(o, "{n}");
+                if n == 0 { continue }
+                let ints = |p: *mut i32| std::slice::from_raw_parts(p, n);
+                say!(o, "{:?} {:?} {:?}", ints(open), ints(extend), ints(prefs));
+                for p in x { say!(o, "{:?}", std::slice::from_raw_parts(p, n).iter().map(|v| v.to_bits()).collect::<Vec<_>>()) }
+                for p in [open, extend, prefs] { libc::free(p.cast::<c_void>()) }
+                for p in x { libc::free(p.cast::<c_void>()) }
+            }
+        }
+    });
+}
 #[test]
 fn matrix_reports() {
     both("allowed values", |s, o| unsafe {
         for m in MATRICES {
-            say!(o, "{m:?} {}", take(k!(s, blast_print_allowed_values(m.as_ptr(), 11, 1))));
-            for std in [0, 1] { say!(o, "{}", take(k!(s, blast_print_matrix_message(m.as_ptr(), std)))) }
+            say!(o, "{m:?} {}", taken(k!(s, blast_print_allowed_values(Some(m.into()), 11, 1))));
+            for std in [0, 1] { say!(o, "{}", taken(k!(s, blast_print_matrix_message(Some(m.into()), std)))) }
             let mut e = Messages::new(s);
-            say!(o, "{} {}", with_messages!(s, blast_stat::blast_karlin_report_allowed_values, oracle_blast_stat__BlastKarlinReportAllowedValues, (A m.as_ptr(); e)), e.text());
+            say!(o, "{} {}", with_messages!(s, blast_stat::blast_karlin_report_allowed_values, oracle_blast_stat__BlastKarlinReportAllowedValues, (A Some(m.into()); e)), e.text());
             let (mut a, mut b) = (-1, -1);
-            say!(o, "{} {a} {b}", k!(s, blast_get_protein_gap_existence_extend_params(m.as_ptr(), &mut a, &mut b)));
+            say!(o, "{} {a} {b}", k!(s, blast_get_protein_gap_existence_extend_params(Some(m.into()), &mut a, &mut b)));
             say!(o, "{a} {b}");
         }
         for r in -1..12 { for p in -12..2 {
@@ -438,11 +553,27 @@ fn matrix_reports() {
             let f = dir.join(format!("m{i}"));
             std::fs::write(&f, t).unwrap();
             let sbp = k!(s, blast_score_blk_new(BLASTAA_SEQ_CODE as u8, 1));
-            let fp = libc::fopen(CString::new(f.to_str().unwrap()).unwrap().as_ptr(), c"r".as_ptr());
-            say!(o, "{i} {}", k!(s, blast_score_blk_protein_matrix_read(sbp, fp.cast())));
-            libc::fclose(fp);
+            say!(o, "{i} {}", read_matrix(s, sbp, &f, true));
             if i < 2 { for r in 0..28 { say!(o, "{:?}", std::slice::from_raw_parts(*(*(*sbp).matrix).data.add(r), 28)) } }
             say!(o, "{}", k!(s, blast_score_blk_check(sbp)));
+            k!(s, blast_score_blk_free(sbp));
+        }
+        // And one of nucleotides, as RepeatMasker has them
+        let good = "# made up\n  # FREQS A 0.285 C 0.215 G 0.215 T 0.285\n    A   R   G   C   Y   T   K   M   S   W   N   X\nA   8   0 -10 -18 -19 -21 -14  -4 -14  -5  -1 -30\nR   2   1   1 -18 -18 -19  -8  -8  -8  -8  -1 -30\nG  -6   1  10 -18 -18 -18  -4 -15  -4 -15  -1 -30\nC -18 -18 -18  10   1  -6 -15  -4  -4 -15  -1 -30\nY -19 -18 -18   1   1   2  -8  -8  -8  -8  -1 -30\nT -21 -19 -18 -10   0   8  -4 -14 -14  -5  -1 -30\nK -14  -8  -4 -14  -7  -4  -4 -14  -9  -9  -1 -30\nM  -4  -7 -14  -4  -8 -14 -14  -4  -9  -9  -1 -30\nS -12  -8  -4  -4  -8 -12  -8  -8  -4 -13  -1 -30\nW  -5  -9 -16 -16  -9  -5 -10 -10 -16  -5  -1 -30\nN  -1  -1  -1  -1  -1  -1  -1  -1  -1  -1  -1 -30\nX -30 -30 -30 -30 -30 -30 -30 -30 -30 -30 -30 -30\n";
+        let damaged = [
+            good.to_string(), good.replace("0.285 C", ""), good.replace("FREQS", "FREQ"), good.replace("FREQS A 0.285 C 0.215 G 0.215 T 0.285", "FREQS"), good.replace("0.215 G", "x G"),
+            good.replace("-21 -14", "-21 z"), good.replace("-21 -14", "-21"), good.replace("Y -19", "  -19"), good.trim_end().to_string(), good.replace('#', "\x0b#").replace("-18", "-18.7"), String::new(),
+            good.replace("X -30", "99999999999 -30"),
+        ];
+        for (i, t) in damaged.iter().enumerate() {
+            let f = dir.join(format!("n{i}"));
+            std::fs::write(&f, t).unwrap();
+            let sbp = k!(s, blast_score_blk_new(BLASTNA_SEQ_CODE as u8, 1));
+            let status = read_matrix(s, sbp, &f, false);
+            say!(o, "{i} {status}");
+            if status == 0 { say!(o, "{}", hex((*(*sbp).matrix).lambda)); for r in 0..16 { say!(o, "{:?}", std::slice::from_raw_parts(*(*(*sbp).matrix).data.add(r), 16)) } }
+            let mut c = (*sbp).comments;
+            while !c.is_null() { say!(o, "{:?}", CStr::from_ptr((*c).ptr.cast())); c = (*c).next }
             k!(s, blast_score_blk_free(sbp));
         }
         std::fs::remove_dir_all(&dir).unwrap();
@@ -456,10 +587,16 @@ fn matrix_reports() {
     });
     both("packed matrix", |s, o| unsafe {
         for n in MATRICES {
-            let p = k!(s, ncbism_get_standard_matrix(n.as_ptr()));
-            if p.is_null() { say!(o, "{n:?} none"); continue }
             let mut m: Box<SNCBIFullScoreMatrix> = Box::new(std::mem::zeroed());
-            k!(s, ncbism_unpack(p, &mut *m));
+            let found = match s {
+                Side::C => {
+                    let p = c_fn!(oracle_raw_scoremat__NCBISM_GetStandardMatrix: unsafe extern "C-unwind" fn(*const c_char) -> *const c_void)(n.as_ptr());
+                    if !p.is_null() { c_fn!(oracle_raw_scoremat__NCBISM_Unpack: unsafe extern "C-unwind" fn(*const c_void, *mut SNCBIFullScoreMatrix))(p, &mut *m); }
+                    !p.is_null()
+                }
+                Side::Rust => ncbism_get_standard_matrix(n).map(|p| ncbism_unpack(p, &mut m)).is_some(),
+            };
+            if !found { say!(o, "{n:?} none"); continue }
             for r in m.s { say!(o, "{r:?}") }
         }
     });
@@ -611,7 +748,7 @@ fn composition_helpers() {
             }
         }
         let sbp = k!(s, blast_score_blk_new(BLASTAA_SEQ_CODE as u8, 1));
-        (*sbp).name = libc::strdup(c"BLOSUM62".as_ptr());
+        (*sbp).name = Some(c"BLOSUM62".into());
         say!(o, "{}", k!(s, blast_score_blk_matrix_fill(sbp, None)));
         let std = calls_fn!(s, crate::safe::background, oracle_matrix_frequency_data__Blast_GetMatrixBackgroundFreq, (_))(c"BLOSUM62".as_ptr());
         let q = random(&mut g, 60, true);
@@ -854,15 +991,15 @@ fn statistics_tables() {
             if let Some((factor, ratios)) = r { say!(o, "{m:?} {factor}"); for r in ratios.chunks(28) { say!(o, "{:?}", r.iter().map(|&x| hex(x)).collect::<Vec<_>>()) } }
             for (open, extend) in (0..33).flat_map(|a| (0..6).map(move |b| (a, b))).chain([(32767, 32767), (-1, -1)]) {
                 let (mut kbp, mut gbp, mut e): (Blast_KarlinBlk, Blast_GumbelBlk, _) = (std::mem::zeroed(), std::mem::zeroed(), Messages::new(s));
-                say!(o, "{m:?} {open} {extend}: {}", with_messages!(s, blast_stat::blast_karlin_blk_gapped_calc, oracle_blast_stat__Blast_KarlinBlkGappedCalc, (A &mut kbp, B open, C extend, D m.as_ptr(); e)));
+                say!(o, "{m:?} {open} {extend}: {}", with_messages!(s, blast_stat::blast_karlin_blk_gapped_calc, oracle_blast_stat__Blast_KarlinBlkGappedCalc, (A Some(&mut kbp), B open, C extend, D Some(m.into()); e)));
                 say!(o, "{:?} {}", [kbp.lambda, kbp.k, kbp.log_k, kbp.h].map(hex), e.text());
                 e = Messages::new(s);
-                say!(o, "{}", with_messages!(s, blast_stat::blast_gumbel_blk_calc, oracle_blast_stat__Blast_GumbelBlkCalc, (A &mut gbp, B open, C extend, D m.as_ptr(); e)));
+                say!(o, "{}", with_messages!(s, blast_stat::blast_gumbel_blk_calc, oracle_blast_stat__Blast_GumbelBlkCalc, (A Some(&mut gbp), B open, C extend, D Some(m.into()); e)));
                 say!(o, "{:?} {} {}", [gbp.lambda, gbp.c, gbp.g, gbp.a, gbp.alpha, gbp.sigma, gbp.a_un, gbp.alpha_un, gbp.b, gbp.beta, gbp.tau].map(hex), gbp.filled, e.text());
-                for std in [0, 1] { say!(o, "{}", k!(s, blast_karlin_blk_gapped_load_from_tables(null_mut(), open, extend, m.as_ptr(), std))) }
+                for std in [0, 1] { say!(o, "{}", k!(s, blast_karlin_blk_gapped_load_from_tables(None, open, extend, Some(m.into()), std))) }
                 let (mut a, mut b) = (0., 0.);
                 // For a name it doesn't know, the C function frees pointers it never set.
-                if m != c"NOSUCH" && m != c"" { k!(s, blast_get_alpha_beta(m.as_ptr(), &mut a, &mut b, 1, open, extend, &kbp)); }
+                if m != c"NOSUCH" && m != c"" { k!(s, blast_get_alpha_beta(Some(m.into()), &mut a, &mut b, 1, open, extend, Some(&kbp))); }
                 say!(o, "{} {}", hex(a), hex(b));
             }
         }
@@ -872,10 +1009,10 @@ fn statistics_tables() {
         (u.lambda, u.k, u.h, u.log_k) = (1.28, 0.46, 0.85, 0.46f64.ln());
         for r in 1..11 { for p in -12..0 { for open in [0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 25] { for extend in [0, 1, 2, 3, 4, 5, 6, 10] {
             let (mut kbp, mut round, mut e): (Blast_KarlinBlk, u8, _) = (std::mem::zeroed(), 7, Messages::new(s));
-            say!(o, "{r} {p} {open} {extend}: {}", with_messages!(s, blast_stat::blast_karlin_blk_nucl_gapped_calc, oracle_blast_stat__Blast_KarlinBlkNuclGappedCalc, (A &mut kbp, B open, C extend, D r, E p, F &mut u, G &mut round; e)));
+            say!(o, "{r} {p} {open} {extend}: {}", with_messages!(s, blast_stat::blast_karlin_blk_nucl_gapped_calc, oracle_blast_stat__Blast_KarlinBlkNuclGappedCalc, (A &mut kbp, B open, C extend, D r, E p, F Some(&u), G &mut round; e)));
             say!(o, "{:?} {round} {}", [kbp.lambda, kbp.k, kbp.log_k, kbp.h].map(hex), e.text());
             let (mut a, mut b) = (0., 0.);
-            say!(o, "{}", k!(s, blast_get_nucl_alpha_beta(r, p, open, extend, &mut u, 1, &mut a, &mut b)));
+            say!(o, "{}", k!(s, blast_get_nucl_alpha_beta(r, p, open, extend, Some(&u), 1, &mut a, &mut b)));
             say!(o, "{} {}", hex(a), hex(b));
         } } } }
     });
@@ -957,7 +1094,7 @@ fn very_long_patterns() {
             }
             let text = CString::new(*pattern).unwrap();
             let sbp = k!(s, blast_score_blk_new(BLASTAA_SEQ_CODE as u8, 1));
-            (*sbp).name = libc::strdup(c"BLOSUM62".as_ptr());
+            (*sbp).name = Some(c"BLOSUM62".into());
             k!(s, blast_score_blk_matrix_fill(sbp, None));
             k!(s, blast_score_blk_kbp_ideal_calc(sbp));
             let (mut e, buf, mut blk) = (Messages::new(s), libc::strdup(text.as_ptr()), null_mut());

@@ -319,9 +319,7 @@ fn s_is_same_accession_next(keys: &[string], num_keys: i32, curr_index: i32) -> 
 
 /// `atoi`
 fn s_atoi(s: &string) -> i32 {
-    let mut z = s.clone();
-    z.push(0);
-    unsafe { libc::atoi(z.as_ptr() as *const _) }
+    crate::c_number::atoi(s)
 }
 
 impl CSeqDBIsam {

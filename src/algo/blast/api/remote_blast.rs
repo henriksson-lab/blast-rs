@@ -1506,7 +1506,7 @@ pub fn network_program2_blast_program_type(program: &[u8], service: &[u8]) -> EB
 
     let mut retval = eBlastTypeUndefined;
     if let Ok(name) = CString::new(program) {
-        unsafe { blast_program2_number(name.as_ptr(), &mut retval) };
+        blast_program2_number(Some(name.as_c_str().into()), &mut retval);
     }
     debug_assert!(retval != eBlastTypeUndefined);
 

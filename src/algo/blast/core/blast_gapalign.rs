@@ -2,7 +2,8 @@
 
 use core::ffi::{c_long, c_void};
 use core::ptr::null_mut;
-use libc::{calloc, free, qsort, strcmp};
+use libc::{calloc, free};
+use ncbi_toolkit::c_compat::qsort_array;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, CODON_LENGTH, COMPRESSION_RATIO, NUM_FRAMES, sfree};
 use crate::algo::blast::core::blast_diagnostics::BlastGappedStats;
 use crate::algo::blast::core::blast_extend::{BlastInitHSP, BlastInitHitList, BlastUngappedData, blast_init_hit_list_is_sorted_by_score, blast_init_hit_list_sort_by_score};
@@ -10,7 +11,6 @@ use crate::algo::blast::core::blast_gapalign_priv::{BlastInitHSPNode, ChainingSt
 use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, blast_hsp_free, blast_hsp_init, blast_hsp_list_free, blast_hsp_list_new, blast_hsp_list_save_hsp, blast_hsp_list_sort_by_score, blast_hsp_num_max};
 use crate::algo::blast::core::blast_itree::{BlastIntervalTree, blast_interval_tree_add_hsp, blast_interval_tree_contains_hsp, blast_interval_tree_free, blast_interval_tree_init, blast_interval_tree_reset, eQueryAndSubject};
 use crate::algo::blast::core::blast_message::BLASTERR_MEMORY;
-use crate::algo::blast::core::c_array::text_ptr;
 use crate::algo::blast::core::blast_options::{BlastHitSavingOptions, BlastScoringOptions, eDynProgScoreOnly, eGreedyScoreOnly, eJumperWithTraceback};
 use crate::algo::blast::core::blast_parameters::{BlastExtensionParameters, BlastHitSavingParameters, BlastInitialWordParameters, BlastScoringParameters};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_program_is_rps_blast, blast_subject_is_translated, eBlastTypeBlastn, eBlastTypeBlastx, eBlastTypeMapping, eBlastTypePhiBlastn, eBlastTypeRpsBlast, eBlastTypeTblastn};
@@ -3711,12 +3711,7 @@ pub unsafe extern "C-unwind" fn s_chaining_alignment(
 
     /* sort ungapped HSPs by query position, we need to group ungapped
     alignments by context */
-    qsort(
-        (*init_hitlist).init_hsp_array.cast(),
-        (*init_hitlist).total as usize,
-        size_of::<BlastInitHSP>(),
-        Some(s_compare_init_hs_ps_by_query_offset_score),
-    );
+    qsort_array::<BlastInitHSP>((*init_hitlist).init_hsp_array, (*init_hitlist).total as usize, |a, b| s_compare_init_hs_ps_by_query_offset_score(a.cast(), b.cast()));
 
     while i < (*init_hitlist).total {
         let pctx: *const BlastContextInfo;
@@ -3958,7 +3953,7 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
     alignments and drop ungapped alignments that score below the gapped cutoff */
     if (*(*ext_params).options).chaining != 0
         && is_prot != 0
-        && strcmp(text_ptr(&(*(*score_params).options).matrix), c"BLOSUM62".as_ptr()) == 0
+        && (&(*(*score_params).options).matrix).as_deref() == Some(c"BLOSUM62")
     {
         /* Chaining has only been tested for protein searches with BLOSUM62. */
         status =

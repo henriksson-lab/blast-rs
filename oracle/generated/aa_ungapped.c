@@ -213,10 +213,6 @@ void oracle_report_aa_ungapped(oracle_sink sink, void* ctx)
     F("PSIBlastOptions", "ignore_unaligned_positions", (*(PSIBlastOptions*)0), ignore_unaligned_positions);
     R("BlastDatabaseOptions", sizeof((*(BlastDatabaseOptions*)0)), 0, _Alignof(__typeof__((*(BlastDatabaseOptions*)0))));
     F("BlastDatabaseOptions", "genetic_code", (*(BlastDatabaseOptions*)0), genetic_code);
-    R("SNCBIPackedScoreMatrix", sizeof((*(SNCBIPackedScoreMatrix*)0)), 0, _Alignof(__typeof__((*(SNCBIPackedScoreMatrix*)0))));
-    F("SNCBIPackedScoreMatrix", "symbols", (*(SNCBIPackedScoreMatrix*)0), symbols);
-    F("SNCBIPackedScoreMatrix", "scores", (*(SNCBIPackedScoreMatrix*)0), scores);
-    F("SNCBIPackedScoreMatrix", "defscore", (*(SNCBIPackedScoreMatrix*)0), defscore);
     R("SNCBIFullScoreMatrix", sizeof((*(SNCBIFullScoreMatrix*)0)), 0, _Alignof(__typeof__((*(SNCBIFullScoreMatrix*)0))));
     F("SNCBIFullScoreMatrix", "s", (*(SNCBIFullScoreMatrix*)0), s);
     R("Blast_KarlinBlk", sizeof((*(Blast_KarlinBlk*)0)), 0, _Alignof(__typeof__((*(Blast_KarlinBlk*)0))));

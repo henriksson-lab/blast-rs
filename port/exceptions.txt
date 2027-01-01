@@ -124,3 +124,36 @@ s_SubjectIndexNewCleanup | signature | the caller owns the location
 end_of | place | of blast_def.rs: where the next element of a list goes, for the pointer to the tail in C
 ranges | place | of blast_def.rs: the loop over a list
 ranges_mut | place | of blast_def.rs: the loop over a list
+BLAST_CheckRewardPenaltyScores | calls | the arrays are owned
+BLAST_GetAlphaBeta | calls | the values are constants, nothing to free
+BLAST_GetAlphaBeta | numbers | the columns of alpha and beta, which Blast_GetMatrixValues copies in C
+BLAST_GetNucleotideGapExistenceExtendParams | calls | the arrays are owned
+BLAST_GetProteinGapExistenceExtendParams | calls | the values are constants, nothing to free
+BLAST_PrintAllowedValues | calls | blast_get_matrix_values() has the search for the matrix, which C repeats
+BLAST_PrintMatrixMessage | calls | the values are constants, nothing to free
+BlastKarlinReportAllowedValues | calls | blast_get_matrix_values() has the search for the matrix, which C repeats
+BlastLoadMatrixValues | calls | a constant table instead of a list
+BlastLoadMatrixValues | numbers | the size of that table
+Blast_GetMatrixValues | calls | the values are constants, nothing to free
+Blast_GetMatrixValues | numbers | its callers take the columns they want
+Blast_GetNuclAlphaBeta | calls | the arrays are owned
+Blast_GumbelBlkCalc | calls | report_unsupported() writes the messages
+Blast_GumbelBlkCalc | numbers | the buffer of 256 bytes is in report_unsupported()
+Blast_GumbelBlkLoadFromTables | calls | blast_get_matrix_values() and find_gap_costs() have the searches that C repeats
+Blast_KarlinBlkGappedCalc | calls | report_unsupported() writes the messages
+Blast_KarlinBlkGappedCalc | numbers | the buffer of 256 bytes is in report_unsupported()
+Blast_KarlinBlkGappedLoadFromTables | calls | blast_get_matrix_values() and find_gap_costs() have the searches that C repeats
+Blast_KarlinBlkNuclGappedCalc | calls | the arrays are owned
+NCBISM_GetStandardMatrix | numbers | the lengths of the prefixes, which are taken off
+RPSfindUngappedLambda | calls | the values are constants, nothing to free
+RPSfindUngappedLambda | numbers | the column of lambda, which Blast_GetMatrixValues copies in C
+s_GetNuclValuesArray | calls | to_vec() copies the values
+printed | place | of blast_parameters.rs: what printf() makes of a null string
+before_comment | place | of blast_stat.rs: strchr() and a 0 written there in C
+find_gap_costs | place | of blast_stat.rs: a loop that is twice in C
+is_space | place | of blast_stat.rs: isspace()
+matrix_name | place | of blast_stat.rs: the field as an argument
+read_line | place | of blast_stat.rs: fgets()
+report_unsupported | place | of blast_stat.rs: messages that are twice in C
+skip_spaces | place | of blast_stat.rs: a loop over isspace() in C
+tokens | place | of blast_stat.rs: strtok()
