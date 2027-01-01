@@ -938,21 +938,21 @@ pub unsafe extern "C-unwind" fn s_filter_blast_results(
 
     query_index = 0;
     while query_index < (*results).num_queries {
-        hit_list = *(*results).hitlist_array.offset(query_index as isize);
+        hit_list = *(*results).hit_lists_ptr().offset(query_index as isize);
         if hit_list.is_null() {
             query_index += 1;
             continue;
         }
         subject_index = 0;
         while subject_index < (*hit_list).hsplist_count {
-            let hsp_list: *mut BlastHSPList = *(*hit_list).hsplist_array.offset(subject_index as isize);
+            let hsp_list: *mut BlastHSPList = *(*hit_list).lists_ptr().offset(subject_index as isize);
             if (*hit_options).max_hsps_per_subject != 0 {
                 blast_trim_hsp_list_by_max_hsps(hsp_list, hit_options);
             }
             if (*hit_options).query_cov_hsp_perc != 0.0 {
                 blast_hsp_list_reap_by_query_coverage(hsp_list, hit_options, query_info, program_number);
                 if (*hsp_list).hspcnt == 0 {
-                    *(*hit_list).hsplist_array.offset(subject_index as isize) = blast_hsp_list_free(hsp_list);
+                    *(*hit_list).lists_ptr().offset(subject_index as isize) = blast_hsp_list_free(hsp_list);
                 }
             }
             let subject_besthit_opts =
@@ -986,15 +986,15 @@ pub unsafe extern "C-unwind" fn s_blast_prune_extra_hits(results: *mut BlastHSPR
 
     query_index = 0;
     while query_index < (*results).num_queries {
-        hit_list = *(*results).hitlist_array.offset(query_index as isize);
+        hit_list = *(*results).hit_lists_ptr().offset(query_index as isize);
         if hit_list.is_null() {
             query_index += 1;
             continue;
         }
         subject_index = hitlist_size;
         while subject_index < (*hit_list).hsplist_count {
-            *(*hit_list).hsplist_array.offset(subject_index as isize) =
-                blast_hsp_list_free(*(*hit_list).hsplist_array.offset(subject_index as isize));
+            *(*hit_list).lists_ptr().offset(subject_index as isize) =
+                blast_hsp_list_free(*(*hit_list).lists_ptr().offset(subject_index as isize));
             subject_index += 1;
         }
         (*hit_list).hsplist_count = MIN((*hit_list).hsplist_count, hitlist_size);
@@ -1977,14 +1977,14 @@ pub unsafe extern "C-unwind" fn blast_compute_traceback_mt(
         let mut hsp_idx: i32;
         rm_idx = 0;
         while rm_idx < (*results).num_queries {
-            if (*(*results).hitlist_array.offset(rm_idx as isize)).is_null() {
+            if (*(*results).hit_lists_ptr().offset(rm_idx as isize)).is_null() {
                 rm_idx += 1;
                 continue;
             }
             hsp_idx = 0;
-            while hsp_idx < (**(*results).hitlist_array.offset(rm_idx as isize)).hsplist_count {
-                total_cnt += (**(**(*results).hitlist_array.offset(rm_idx as isize))
-                    .hsplist_array
+            while hsp_idx < (**(*results).hit_lists_ptr().offset(rm_idx as isize)).hsplist_count {
+                total_cnt += (**(**(*results).hit_lists_ptr().offset(rm_idx as isize))
+                    .lists_ptr()
                     .offset(hsp_idx as isize))
                 .hspcnt;
                 hsp_idx += 1;
@@ -1997,14 +1997,14 @@ pub unsafe extern "C-unwind" fn blast_compute_traceback_mt(
         total_cnt = 0;
         rm_idx = 0;
         while rm_idx < (*results).num_queries {
-            if (*(*results).hitlist_array.offset(rm_idx as isize)).is_null() {
+            if (*(*results).hit_lists_ptr().offset(rm_idx as isize)).is_null() {
                 rm_idx += 1;
                 continue;
             }
             hsp_idx = 0;
-            while hsp_idx < (**(*results).hitlist_array.offset(rm_idx as isize)).hsplist_count {
-                total_cnt += (**(**(*results).hitlist_array.offset(rm_idx as isize))
-                    .hsplist_array
+            while hsp_idx < (**(*results).hit_lists_ptr().offset(rm_idx as isize)).hsplist_count {
+                total_cnt += (**(**(*results).hit_lists_ptr().offset(rm_idx as isize))
+                    .lists_ptr()
                     .offset(hsp_idx as isize))
                 .hspcnt;
                 hsp_idx += 1;

@@ -11,12 +11,12 @@ use crate::algo::blast::composition_adjustment::redo_alignment::{AlignmentList, 
 use crate::algo::blast::composition_adjustment::smith_waterman::{Blast_ForbiddenRanges, blast_forbidden_ranges_initialize};
 use crate::algo::blast::composition_adjustment::nlm_linear_algebra::{Nlm_DenseMatrix, nlm_rows, nlm_rows_mut};
 use crate::algo::blast::composition_adjustment::unified_pvalues::blast_overall_p_value;
-use crate::algo::blast::core::c_array::{free_box, ptr, text_ptr};
+use crate::algo::blast::core::c_array::{CArray, free_box, ptr, text_ptr};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastSeqLoc, CODON_LENGTH, SBlastTargetTranslation, sfree};
 use crate::algo::blast::core::blast_encoding::{BLASTAA_SIZE, EBlastEncoding, eBlastEncodingNcbi4na, eBlastEncodingProtein};
 use crate::algo::blast::core::blast_filter::{blast_filtering_options_from_string, blast_mask_the_residues, blast_set_up_filter};
 use crate::algo::blast::core::blast_gapalign::{BlastGapAlignStruct, align_ex, blast_gap_align_struct_free, blast_gap_align_struct_new, blast_gapped_alignment_with_traceback, blast_prelim_edit_block_to_gap_edit_script};
-use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, BlastHSPResults, BlastHitList, blast_hit_list_free, blast_hit_list_new, blast_hit_list_update, blast_hsp_free, blast_hsp_get_num_identities_and_positives, blast_hsp_get_target_translation, blast_hsp_init, blast_hsp_list_free, blast_hsp_list_get_evalues, blast_hsp_list_new, blast_hsp_list_reap_by_evalue, blast_hsp_list_save_hsp, blast_hsp_list_sort_by_score, blast_hsp_list_swap, blast_hsp_results_free, blast_hsp_results_new, blast_hsp_results_reverse_order};
+use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, BlastHSPResults, BlastHitList, blast_hit_list_new, blast_hit_list_update, blast_hsp_free, blast_hsp_get_num_identities_and_positives, blast_hsp_get_target_translation, blast_hsp_init, blast_hsp_list_free, blast_hsp_list_get_evalues, blast_hsp_list_new, blast_hsp_list_reap_by_evalue, blast_hsp_list_save_hsp, blast_hsp_list_sort_by_score, blast_hsp_list_swap, blast_hsp_results_free, blast_hsp_results_new, blast_hsp_results_reverse_order};
 use crate::algo::blast::core::blast_hits_priv::CONTAINED_IN_HSP;
 use crate::algo::blast::core::blast_hspstream::{BlastHSPStream, blast_hsp_stream_read, blast_hsp_stream_t_back_close, kBlastHSPStream_Eof};
 use crate::algo::blast::core::blast_options::{BlastExtensionOptions, BlastScoringOptions, PSIBlastOptions, PSI_INCLUSION_ETHRESH, SBlastFilterOptions, eSmithWatermanTbck};
@@ -2388,7 +2388,7 @@ pub unsafe fn s_fill_results_from_compo_heaps(
 
     for (query_index, heap) in heaps[..num_queries as usize].iter_mut().enumerate() {
         let hitlist: *mut BlastHitList = blast_hit_list_new(hitlist_size);
-        *(*results).hitlist_array.add(query_index) = hitlist;
+        *(*results).hit_lists_ptr().add(query_index) = hitlist;
 
         while let Some(hsp_list) = blast_compo_heap_pop(heap) {
             blast_hit_list_update(hitlist, hsp_list);
@@ -3328,16 +3328,16 @@ pub unsafe extern "C-unwind" fn blast_redo_alignment_core_mt(
             let rdi: *mut BlastHSPResults = *results_tld.offset(i as isize);
             /* A copy, where the original lends its own for some time. */
             (*tdi).hit_params = Some(Box::new((**hit_params_tld.offset(i as isize)).clone()));
-            (*tdi).results = calloc(1, size_of::<BlastHSPResults>()).cast();
-            (*(*tdi).results).num_queries = (*rdi).num_queries;
-            (*(*tdi).results).hitlist_array =
-                calloc((*(*tdi).results).num_queries as usize, size_of::<*mut BlastHitList>()).cast();
+            (*tdi).results = Box::into_raw(Box::new(BlastHSPResults {
+                num_queries: (*rdi).num_queries,
+                hitlist_array: Some(CArray::with_defaults((*rdi).num_queries as usize)),
+            }));
             let mut j: i32;
             j = 0;
             while j < (*(*tdi).results).num_queries {
-                *(*(*tdi).results).hitlist_array.offset(j as isize) =
-                    *(*rdi).hitlist_array.offset(j as isize);
-                *(*rdi).hitlist_array.offset(j as isize) = null_mut();
+                *(*(*tdi).results).hit_lists_ptr().offset(j as isize) =
+                    *(*rdi).hit_lists_ptr().offset(j as isize);
+                *(*rdi).hit_lists_ptr().offset(j as isize) = null_mut();
                 j += 1;
             }
             i += 1;
@@ -3350,25 +3350,14 @@ pub unsafe extern "C-unwind" fn blast_redo_alignment_core_mt(
 
         i = 0;
         while i < (*local_results).num_queries {
-            *(*results).hitlist_array.offset(i as isize) = *(*local_results).hitlist_array.offset(i as isize);
-            *(*local_results).hitlist_array.offset(i as isize) = null_mut();
+            *(*results).hit_lists_ptr().offset(i as isize) = *(*local_results).hit_lists_ptr().offset(i as isize);
+            *(*local_results).hit_lists_ptr().offset(i as isize) = null_mut();
             i += 1;
         }
         i = 0;
         while i < actual_num_threads {
-            let mut j: i32;
-            j = 0;
-            while j < (*local_results).num_queries {
-                *(*(**(*thread_data).tld.offset(i as isize)).results).hitlist_array.offset(j as isize) =
-                    blast_hit_list_free(
-                        *(*(**(*thread_data).tld.offset(i as isize)).results)
-                            .hitlist_array
-                            .offset(j as isize),
-                    );
-                j += 1;
-            }
-            sfree!((*(**(*thread_data).tld.offset(i as isize)).results).hitlist_array);
-            sfree!((**(*thread_data).tld.offset(i as isize)).results);
+            let tdi: *mut SThreadLocalData = *(*thread_data).tld.offset(i as isize);
+            free_box(core::mem::replace(&mut (*tdi).results, null_mut()));
             *(*thread_data).tld.offset(i as isize) =
                 s_thread_local_data_free(*(*thread_data).tld.offset(i as isize));
             i += 1;

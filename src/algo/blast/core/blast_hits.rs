@@ -2,7 +2,7 @@
 
 use core::ffi::{c_char, c_long, c_void};
 use core::ptr::{null, null_mut};
-use libc::{calloc, free, malloc, memcpy, memset, realloc};
+use libc::{calloc, free, malloc, memcpy, memset};
 use ncbi_toolkit::c_compat::qsort_array;
 use ncbi_toolkit::c_compat::getenv;
 use crate::algo::blast::core::c_array::{CArray, free_box, ptr};
@@ -247,7 +247,7 @@ impl Drop for BlastHSPList {
 
 /// The structure to contain all BLAST results for one query sequence
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Default)]
 pub struct BlastHitList {
     /// Filled size of the HSP lists array
     pub hsplist_count: i32,
@@ -262,22 +262,71 @@ pub struct BlastHitList {
     pub heapified: Boolean,
     /// Array of HSP lists for individual
     /// database hits
-    pub hsplist_array: *mut *mut BlastHSPList,
+    pub hsplist_array: Option<CArray<Option<Box<BlastHSPList>>>>,
     /// Number of allocated HSP list arrays.
     pub hsplist_current: i32,
     /// Number of similar hits for the query (for mapping)
     pub num_hits: i32,
 }
 
+impl BlastHitList {
+    /// The lists saved
+    pub fn lists_mut(&mut self) -> &mut [Option<Box<BlastHSPList>>] {
+        let n = self.hsplist_count as usize;
+        self.hsplist_array.as_mut().map_or(&mut [], |lists| &mut lists[..n])
+    }
+
+    /// The array, for functions that take pointers
+    #[inline]
+    pub fn lists_ptr(&self) -> *mut *mut BlastHSPList {
+        // Safety: that is what it is in memory, for the lists as well
+        unsafe { (&raw const self.hsplist_array).cast::<*mut *mut BlastHSPList>().read() }
+    }
+
+    /// Makes room for `allocated` lists, as realloc()
+    pub fn reallocate(&mut self, allocated: i32) {
+        let mut lists: CArray<Option<Box<BlastHSPList>>> = CArray::with_defaults(allocated as usize);
+        for (new, old) in lists.iter_mut().zip(self.lists_mut()) {
+            *new = old.take();
+        }
+        self.forget_unused();
+        self.hsplist_array = Some(lists);
+        self.hsplist_current = allocated;
+    }
+
+    /// Functions that move lists with pointers leave them in the array after the first `hsplist_count`, where they don't count
+    fn forget_unused(&mut self) {
+        let n = self.hsplist_count as usize;
+        for list in self.hsplist_array.iter_mut().flat_map(|lists| &mut lists[n..]) {
+            core::mem::forget(list.take());
+        }
+    }
+}
+
+impl Drop for BlastHitList {
+    fn drop(&mut self) {
+        self.forget_unused();
+    }
+}
+
 /// The structure to contain all BLAST results, for multiple queries
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Default)]
 pub struct BlastHSPResults {
     /// Number of query sequences
     pub num_queries: i32,
     /// Array of results for individual
     /// query sequences
-    pub hitlist_array: *mut *mut BlastHitList,
+    pub hitlist_array: Option<CArray<Option<Box<BlastHitList>>>>,
+}
+
+impl BlastHSPResults {
+    /// The array, for functions that take pointers
+    #[inline]
+    pub fn hit_lists_ptr(&self) -> *mut *mut BlastHitList {
+        // Safety: that is what it is in memory, for the lists as well
+        unsafe { (&raw const self.hitlist_array).cast::<*mut *mut BlastHitList>().read() }
+    }
 }
 
 /// By how much should the chunks of a subject sequence overlap if it is
@@ -2666,10 +2715,10 @@ pub unsafe extern "C-unwind" fn blast_hit_list_merge(
 
     /* sort the lists of HSPs by oid */
     if num_hsplists1 > 1 {
-        qsort_array::<*mut BlastHSPList>((*hitlist1).hsplist_array, num_hsplists1 as usize, |a, b| s_sort_hsp_list_by_oid(a.cast(), b.cast()));
+        qsort_array::<*mut BlastHSPList>((*hitlist1).lists_ptr(), num_hsplists1 as usize, |a, b| s_sort_hsp_list_by_oid(a.cast(), b.cast()));
     }
     if num_hsplists2 > 1 {
-        qsort_array::<*mut BlastHSPList>((*hitlist2).hsplist_array, num_hsplists2 as usize, |a, b| s_sort_hsp_list_by_oid(a.cast(), b.cast()));
+        qsort_array::<*mut BlastHSPList>((*hitlist2).lists_ptr(), num_hsplists2 as usize, |a, b| s_sort_hsp_list_by_oid(a.cast(), b.cast()));
     }
 
     /* find out if the two hitlists contain hits for a single
@@ -2689,8 +2738,8 @@ pub unsafe extern "C-unwind" fn blast_hit_list_merge(
     j = 0;
     i = j;
     while i < num_hsplists1 && j < num_hsplists2 {
-        let hsplist1: *mut BlastHSPList = *(*hitlist1).hsplist_array.offset(i as isize);
-        let hsplist2: *mut BlastHSPList = *(*hitlist2).hsplist_array.offset(j as isize);
+        let hsplist1: *mut BlastHSPList = *(*hitlist1).lists_ptr().offset(i as isize);
+        let hsplist2: *mut BlastHSPList = *(*hitlist2).lists_ptr().offset(j as isize);
 
         if (*hsplist1).oid < (*hsplist2).oid {
             blast_hit_list_update(new_hitlist, hsplist1);
@@ -2703,8 +2752,8 @@ pub unsafe extern "C-unwind" fn blast_hit_list_merge(
             DB sequence, and these must be merged. */
             if query_is_split != 0 {
                 blast_hsp_lists_merge(
-                    (*hitlist1).hsplist_array.offset(i as isize),
-                    (*hitlist2).hsplist_array.offset(j as isize),
+                    (*hitlist1).lists_ptr().offset(i as isize),
+                    (*hitlist2).lists_ptr().offset(j as isize),
                     (*hsplist2).hsp_max,
                     split_offsets,
                     contexts_per_query,
@@ -2714,23 +2763,23 @@ pub unsafe extern "C-unwind" fn blast_hit_list_merge(
                 );
             } else {
                 blast_hsp_list_append(
-                    (*hitlist1).hsplist_array.offset(i as isize),
-                    (*hitlist2).hsplist_array.offset(j as isize),
+                    (*hitlist1).lists_ptr().offset(i as isize),
+                    (*hitlist2).lists_ptr().offset(j as isize),
                     (*hsplist2).hsp_max,
                 );
             }
-            blast_hit_list_update(new_hitlist, *(*hitlist2).hsplist_array.offset(j as isize));
+            blast_hit_list_update(new_hitlist, *(*hitlist2).lists_ptr().offset(j as isize));
             i += 1;
             j += 1;
         }
     }
     while i < num_hsplists1 {
-        let hsplist1: *mut BlastHSPList = *(*hitlist1).hsplist_array.offset(i as isize);
+        let hsplist1: *mut BlastHSPList = *(*hitlist1).lists_ptr().offset(i as isize);
         blast_hit_list_update(new_hitlist, hsplist1);
         i += 1;
     }
     while j < num_hsplists2 {
-        let hsplist2: *mut BlastHSPList = *(*hitlist2).hsplist_array.offset(j as isize);
+        let hsplist2: *mut BlastHSPList = *(*hitlist2).lists_ptr().offset(j as isize);
         blast_hit_list_update(new_hitlist, hsplist2);
         j += 1;
     }
@@ -3814,41 +3863,34 @@ pub unsafe extern "C" fn s_evalue_compare_hsp_lists_rev(v1: *const c_void, v2: *
 
 /// description in blast_hits.h
 pub unsafe extern "C-unwind" fn blast_hit_list_new(hitlist_size: i32) -> *mut BlastHitList {
-    let new_hitlist: *mut BlastHitList = calloc(1, size_of::<BlastHitList>()).cast();
-    (*new_hitlist).hsplist_max = hitlist_size;
-    (*new_hitlist).low_score = INT4_MAX;
-    (*new_hitlist).hsplist_count = 0;
-    (*new_hitlist).hsplist_current = 0;
-    new_hitlist
+    Box::into_raw(Box::new(BlastHitList {
+        hsplist_count: 0,
+        hsplist_max: hitlist_size,
+        worst_evalue: 0.0,
+        low_score: INT4_MAX,
+        heapified: FALSE,
+        hsplist_array: None,
+        hsplist_current: 0,
+        num_hits: 0,
+    }))
 }
 
 /// description in blast_hits.h
-pub unsafe extern "C-unwind" fn blast_hit_list_free(mut hitlist: *mut BlastHitList) -> *mut BlastHitList {
-    if hitlist.is_null() {
-        return null_mut();
+pub unsafe extern "C-unwind" fn blast_hit_list_free(hitlist: *mut BlastHitList) -> *mut BlastHitList {
+    if !hitlist.is_null() {
+        free_box(hitlist);
     }
-
-    blast_hit_list_hsp_lists_free(hitlist);
-    sfree!(hitlist);
     null_mut()
 }
 
 /// description in blast_hits.h
 pub unsafe extern "C-unwind" fn blast_hit_list_hsp_lists_free(hitlist: *mut BlastHitList) -> i16 {
-    let mut index: i32;
-
     if hitlist.is_null() {
         return 0;
     }
 
-    index = 0;
-    while index < (*hitlist).hsplist_count {
-        *(*hitlist).hsplist_array.offset(index as isize) =
-            blast_hsp_list_free(*(*hitlist).hsplist_array.offset(index as isize));
-        index += 1;
-    }
-
-    sfree!((*hitlist).hsplist_array);
+    (*hitlist).forget_unused();
+    (*hitlist).hsplist_array = None;
 
     (*hitlist).hsplist_count = 0;
 
@@ -3858,25 +3900,15 @@ pub unsafe extern "C-unwind" fn blast_hit_list_hsp_lists_free(hitlist: *mut Blas
 /// Purge a BlastHitList of empty HSP lists.
 /// @param hit_list BLAST hit list structure. [in] [out]
 pub unsafe extern "C-unwind" fn s_blast_hit_list_purge(hit_list: *mut BlastHitList) {
-    let mut index: i32;
-    let hsplist_count: i32;
-
     if hit_list.is_null() {
         return;
     }
 
-    hsplist_count = (*hit_list).hsplist_count;
-    index = 0;
-    while index < hsplist_count && (**(*hit_list).hsplist_array.offset(index as isize)).hspcnt > 0 {
-        index += 1;
-    }
-
-    (*hit_list).hsplist_count = index;
+    let lists = (*hit_list).lists_mut();
+    let index = lists.iter().take_while(|list| list.as_ref().unwrap().hspcnt > 0).count();
     /* Free all empty HSP lists */
-    while index < hsplist_count {
-        blast_hsp_list_free(*(*hit_list).hsplist_array.offset(index as isize));
-        index += 1;
-    }
+    lists[index..].fill_with(|| None);
+    (*hit_list).hsplist_count = index as i32;
 }
 
 /// Given a BlastHitList* with a heapified HSP list array, remove
@@ -3887,20 +3919,20 @@ pub unsafe extern "C-unwind" fn s_blast_hit_list_insert_hsp_list_in_heap(
     hit_list: *mut BlastHitList,
     hsp_list: *mut BlastHSPList,
 ) {
-    blast_hsp_list_free(*(*hit_list).hsplist_array.add(0));
-    *(*hit_list).hsplist_array.add(0) = hsp_list;
+    blast_hsp_list_free(*(*hit_list).lists_ptr().add(0));
+    *(*hit_list).lists_ptr().add(0) = hsp_list;
     if (*hit_list).hsplist_count >= 2 {
         s_heapify(
-            (*hit_list).hsplist_array.cast(),
-            (*hit_list).hsplist_array.cast(),
-            (*hit_list).hsplist_array.offset(((*hit_list).hsplist_count / 2 - 1) as isize).cast(),
-            (*hit_list).hsplist_array.offset(((*hit_list).hsplist_count - 1) as isize).cast(),
+            (*hit_list).lists_ptr().cast(),
+            (*hit_list).lists_ptr().cast(),
+            (*hit_list).lists_ptr().offset(((*hit_list).hsplist_count / 2 - 1) as isize).cast(),
+            (*hit_list).lists_ptr().offset(((*hit_list).hsplist_count - 1) as isize).cast(),
             size_of::<*mut BlastHSPList>(),
             Some(s_evalue_compare_hsp_lists),
         );
     }
-    (*hit_list).worst_evalue = (**(*hit_list).hsplist_array.add(0)).best_evalue;
-    (*hit_list).low_score = (**(**(*hit_list).hsplist_array.add(0)).hsps_ptr().add(0)).score;
+    (*hit_list).worst_evalue = (**(*hit_list).lists_ptr().add(0)).best_evalue;
+    (*hit_list).low_score = (**(**(*hit_list).lists_ptr().add(0)).hsps_ptr().add(0)).score;
 }
 
 /// Given a BlastHitList pointer this function makes the
@@ -3918,21 +3950,12 @@ pub unsafe extern "C-unwind" fn s_blast_hit_list_grow_hsp_list_array(hit_list: *
         return 1;
     }
 
-    if (*hit_list).hsplist_current <= 0 {
-        (*hit_list).hsplist_current = k_start_value;
+    let allocated: i32 = if (*hit_list).hsplist_current <= 0 {
+        k_start_value
     } else {
-        (*hit_list).hsplist_current = MIN(2 * (*hit_list).hsplist_current, (*hit_list).hsplist_max);
-    }
-
-    (*hit_list).hsplist_array = realloc(
-        (*hit_list).hsplist_array.cast(),
-        (*hit_list).hsplist_current as usize * size_of::<*mut BlastHSPList>(),
-    )
-    .cast();
-
-    if (*hit_list).hsplist_array.is_null() {
-        return BLASTERR_MEMORY as i16;
-    }
+        MIN(2 * (*hit_list).hsplist_current, (*hit_list).hsplist_max)
+    };
+    (*hit_list).reallocate(allocated);
 
     0
 }
@@ -3961,7 +3984,7 @@ pub unsafe extern "C-unwind" fn blast_hit_list_update(
             }
         }
         /* Just add to the end; sort later */
-        *(*hit_list).hsplist_array.offset(post_inc!((*hit_list).hsplist_count) as isize) = hsp_list;
+        *(*hit_list).lists_ptr().offset(post_inc!((*hit_list).hsplist_count) as isize) = hsp_list;
         (*hit_list).worst_evalue = MAX((*hsp_list).best_evalue, (*hit_list).worst_evalue);
         (*hit_list).low_score = MIN((**(*hsp_list).hsps_ptr().add(0)).score, (*hit_list).low_score);
     } else {
@@ -3971,13 +3994,13 @@ pub unsafe extern "C-unwind" fn blast_hit_list_update(
             let mut index: i32;
             index = 0;
             while index < (*hit_list).hsplist_count {
-                blast_hsp_list_sort_by_evalue(*(*hit_list).hsplist_array.offset(index as isize));
-                (**(*hit_list).hsplist_array.offset(index as isize)).best_evalue =
-                    s_blast_get_best_evalue(*(*hit_list).hsplist_array.offset(index as isize));
+                blast_hsp_list_sort_by_evalue(*(*hit_list).lists_ptr().offset(index as isize));
+                (**(*hit_list).lists_ptr().offset(index as isize)).best_evalue =
+                    s_blast_get_best_evalue(*(*hit_list).lists_ptr().offset(index as isize));
                 index += 1;
             }
             s_create_heap(
-                (*hit_list).hsplist_array.cast(),
+                (*hit_list).lists_ptr().cast(),
                 (*hit_list).hsplist_count as usize,
                 size_of::<*mut BlastHSPList>(),
                 Some(s_evalue_compare_hsp_lists),
@@ -3991,7 +4014,7 @@ pub unsafe extern "C-unwind" fn blast_hit_list_update(
         blast_hsp_list_sort_by_evalue(hsp_list);
         (*hsp_list).best_evalue = s_blast_get_best_evalue(hsp_list);
         evalue_order =
-            s_evalue_compare_hsp_lists((*hit_list).hsplist_array.add(0).cast(), (&raw mut hsp_list).cast());
+            s_evalue_compare_hsp_lists((*hit_list).lists_ptr().add(0).cast(), (&raw mut hsp_list).cast());
         if evalue_order < 0 {
             /* This hit list is less significant than any of those already saved;
             discard it. Note that newer hits with score and e-value both equal
@@ -4009,35 +4032,20 @@ pub unsafe extern "C-unwind" fn blast_hit_list_update(
 /// Purges a BlastHitList of NULL HSP lists.
 /// @param hit_list BLAST hit list to purge. [in] [out]
 pub unsafe extern "C-unwind" fn blast_hit_list_purge_null_hsp_lists(hit_list: *mut BlastHitList) -> i16 {
-    let mut index: i32;
-    let mut index1: i32; /* loop indices. */
-    let hsplist_count: i32; /* total number of HSPList's to iterate over. */
-    let hsplist_array: *mut *mut BlastHSPList; /* hsplist_array to purge. */
-
     if hit_list.is_null() || (*hit_list).hsplist_count == 0 {
         return 0;
     }
 
-    hsplist_array = (*hit_list).hsplist_array;
-    hsplist_count = (*hit_list).hsplist_count;
-
-    index1 = 0;
-    index = 0;
-    while index < hsplist_count {
-        if !(*hsplist_array.offset(index as isize)).is_null() {
-            *hsplist_array.offset(index1 as isize) = *hsplist_array.offset(index as isize);
-            index1 += 1;
+    let mut kept = 0;
+    let lists = (*hit_list).lists_mut();
+    for index in 0..lists.len() {
+        if lists[index].is_some() {
+            lists.swap(kept, index);
+            kept += 1;
         }
-        index += 1;
     }
 
-    index = index1;
-    while index < hsplist_count {
-        *hsplist_array.offset(index as isize) = null_mut();
-        index += 1;
-    }
-
-    (*hit_list).hsplist_count = index1;
+    (*hit_list).hsplist_count = kept as i32;
 
     0
 }
@@ -4046,7 +4054,7 @@ pub unsafe extern "C-unwind" fn blast_hit_list_purge_null_hsp_lists(hit_list: *m
 ///  @param hit_lsit BLAST hit list to be sorted [in] [out]
 pub unsafe extern "C-unwind" fn blast_hit_list_sort_by_evalue(hit_list: *mut BlastHitList) -> i16 {
     if !hit_list.is_null() && (*hit_list).hsplist_count > 1 {
-        qsort_array::<*mut BlastHSPList>((*hit_list).hsplist_array, (*hit_list).hsplist_count as usize, |a, b| s_evalue_compare_hsp_lists(a.cast(), b.cast()));
+        qsort_array::<*mut BlastHSPList>((*hit_list).lists_ptr(), (*hit_list).hsplist_count as usize, |a, b| s_evalue_compare_hsp_lists(a.cast(), b.cast()));
     }
     s_blast_hit_list_purge(hit_list);
     0
@@ -4054,39 +4062,16 @@ pub unsafe extern "C-unwind" fn blast_hit_list_sort_by_evalue(hit_list: *mut Bla
 
 /// Functions manipulating BlastHSPResults
 pub unsafe extern "C-unwind" fn blast_hsp_results_new(num_queries: i32) -> *mut BlastHSPResults {
-    let mut retval: *mut BlastHSPResults = null_mut();
-
-    retval = calloc(1, size_of::<BlastHSPResults>()).cast();
-    if retval.is_null() {
-        return null_mut();
-    }
-
-    (*retval).num_queries = num_queries;
-    (*retval).hitlist_array = calloc(num_queries as usize, size_of::<*mut BlastHitList>()).cast();
-
-    if (*retval).hitlist_array.is_null() {
-        return blast_hsp_results_free(retval);
-    }
-
-    retval
+    Box::into_raw(Box::new(BlastHSPResults {
+        num_queries,
+        hitlist_array: Some(CArray::with_defaults(num_queries as usize)),
+    }))
 }
 
-pub unsafe extern "C-unwind" fn blast_hsp_results_free(mut results: *mut BlastHSPResults) -> *mut BlastHSPResults {
-    let mut index: i32;
-
-    if results.is_null() {
-        return null_mut();
+pub unsafe extern "C-unwind" fn blast_hsp_results_free(results: *mut BlastHSPResults) -> *mut BlastHSPResults {
+    if !results.is_null() {
+        free_box(results);
     }
-
-    if !(*results).hitlist_array.is_null() {
-        index = 0;
-        while index < (*results).num_queries {
-            blast_hit_list_free(*(*results).hitlist_array.offset(index as isize));
-            index += 1;
-        }
-        sfree!((*results).hitlist_array);
-    }
-    sfree!(results);
     null_mut()
 }
 
@@ -4101,9 +4086,9 @@ pub unsafe extern "C-unwind" fn blast_hsp_results_sort_by_evalue(results: *mut B
 
     index = 0;
     while index < (*results).num_queries {
-        hit_list = *(*results).hitlist_array.offset(index as isize);
-        if !hit_list.is_null() && (*hit_list).hsplist_count > 1 && !(*hit_list).hsplist_array.is_null() {
-            qsort_array::<*mut BlastHSPList>((*hit_list).hsplist_array, (*hit_list).hsplist_count as usize, |a, b| s_evalue_compare_hsp_lists(a.cast(), b.cast()));
+        hit_list = *(*results).hit_lists_ptr().offset(index as isize);
+        if !hit_list.is_null() && (*hit_list).hsplist_count > 1 && !(*hit_list).lists_ptr().is_null() {
+            qsort_array::<*mut BlastHSPList>((*hit_list).lists_ptr(), (*hit_list).hsplist_count as usize, |a, b| s_evalue_compare_hsp_lists(a.cast(), b.cast()));
         }
         s_blast_hit_list_purge(hit_list);
         index += 1;
@@ -4119,9 +4104,9 @@ pub unsafe extern "C-unwind" fn blast_hsp_results_reverse_sort(results: *mut Bla
 
     index = 0;
     while index < (*results).num_queries {
-        hit_list = *(*results).hitlist_array.offset(index as isize);
+        hit_list = *(*results).hit_lists_ptr().offset(index as isize);
         if !hit_list.is_null() && (*hit_list).hsplist_count > 1 {
-            qsort_array::<*mut BlastHSPList>((*hit_list).hsplist_array, (*hit_list).hsplist_count as usize, |a, b| s_evalue_compare_hsp_lists_rev(a.cast(), b.cast()));
+            qsort_array::<*mut BlastHSPList>((*hit_list).lists_ptr(), (*hit_list).hsplist_count as usize, |a, b| s_evalue_compare_hsp_lists_rev(a.cast(), b.cast()));
         }
         s_blast_hit_list_purge(hit_list);
         index += 1;
@@ -4138,7 +4123,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_results_reverse_order(results: *mut Bl
 
     index = 0;
     while index < (*results).num_queries {
-        hit_list = *(*results).hitlist_array.offset(index as isize);
+        hit_list = *(*results).hit_lists_ptr().offset(index as isize);
         if !hit_list.is_null() && (*hit_list).hsplist_count > 1 {
             let mut hsplist: *mut BlastHSPList;
             let mut index1: i32;
@@ -4146,10 +4131,10 @@ pub unsafe extern "C-unwind" fn blast_hsp_results_reverse_order(results: *mut Bl
             etc. */
             index1 = 0;
             while index1 < (*hit_list).hsplist_count / 2 {
-                hsplist = *(*hit_list).hsplist_array.offset(index1 as isize);
-                *(*hit_list).hsplist_array.offset(index1 as isize) =
-                    *(*hit_list).hsplist_array.offset(((*hit_list).hsplist_count - index1 - 1) as isize);
-                *(*hit_list).hsplist_array.offset(((*hit_list).hsplist_count - index1 - 1) as isize) =
+                hsplist = *(*hit_list).lists_ptr().offset(index1 as isize);
+                *(*hit_list).lists_ptr().offset(index1 as isize) =
+                    *(*hit_list).lists_ptr().offset(((*hit_list).hsplist_count - index1 - 1) as isize);
+                *(*hit_list).lists_ptr().offset(((*hit_list).hsplist_count - index1 - 1) as isize) =
                     hsplist;
                 index1 += 1;
             }
@@ -4205,7 +4190,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_results_apply_masklevel(
 
     i = 0;
     while i < (*results).num_queries {
-        let hitlist: *mut BlastHitList = *(*results).hitlist_array.offset(i as isize);
+        let hitlist: *mut BlastHitList = *(*results).hit_lists_ptr().offset(i as isize);
         if hitlist.is_null() {
             i += 1;
             continue;
@@ -4214,7 +4199,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_results_apply_masklevel(
         hsp_count = 0;
         j = hsp_count;
         while j < (*hitlist).hsplist_count {
-            let hsplist: *mut BlastHSPList = *(*hitlist).hsplist_array.offset(j as isize);
+            let hsplist: *mut BlastHSPList = *(*hitlist).lists_ptr().offset(j as isize);
             hsp_count += (*hsplist).hspcnt;
             j += 1;
         }
@@ -4226,7 +4211,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_results_apply_masklevel(
         k = 0;
         j = k;
         while j < (*hitlist).hsplist_count {
-            let hsplist: *mut BlastHSPList = *(*hitlist).hsplist_array.offset(j as isize);
+            let hsplist: *mut BlastHSPList = *(*hitlist).lists_ptr().offset(j as isize);
             m = 0;
             while m < (*hsplist).hspcnt {
                 let hsp: *mut BlastHSP = *(*hsplist).hsps_ptr().offset(m as isize);
@@ -4273,12 +4258,12 @@ pub unsafe extern "C-unwind" fn blast_hsp_results_apply_masklevel(
         culling process. Sort any remaining lists by score */
         j = 0;
         while j < (*hitlist).hsplist_count {
-            let hsplist: *mut BlastHSPList = *(*hitlist).hsplist_array.offset(j as isize);
+            let hsplist: *mut BlastHSPList = *(*hitlist).lists_ptr().offset(j as isize);
             if (*hsplist).hspcnt == 0 {
-                *(*hitlist).hsplist_array.offset(j as isize) =
-                    blast_hsp_list_free(*(*hitlist).hsplist_array.offset(j as isize));
+                *(*hitlist).lists_ptr().offset(j as isize) =
+                    blast_hsp_list_free(*(*hitlist).lists_ptr().offset(j as isize));
             } else {
-                blast_hsp_list_sort_by_score(*(*hitlist).hsplist_array.offset(j as isize));
+                blast_hsp_list_sort_by_score(*(*hitlist).lists_ptr().offset(j as isize));
             }
             j += 1;
         }
@@ -4308,10 +4293,10 @@ pub unsafe extern "C-unwind" fn blast_hsp_results_insert_hsp_list(
 
     debug_assert!((*hsp_list).query_index < (*results).num_queries);
 
-    if (*(*results).hitlist_array.offset((*hsp_list).query_index as isize)).is_null() {
-        *(*results).hitlist_array.offset((*hsp_list).query_index as isize) = blast_hit_list_new(hitlist_size);
+    if (*(*results).hit_lists_ptr().offset((*hsp_list).query_index as isize)).is_null() {
+        *(*results).hit_lists_ptr().offset((*hsp_list).query_index as isize) = blast_hit_list_new(hitlist_size);
     }
-    blast_hit_list_update(*(*results).hitlist_array.offset((*hsp_list).query_index as isize), hsp_list);
+    blast_hit_list_update(*(*results).hit_lists_ptr().offset((*hsp_list).query_index as isize), hsp_list);
     0
 }
 
@@ -4334,16 +4319,16 @@ pub unsafe extern "C-unwind" fn phi_blast_hsp_results_split(
 
     phi_results = calloc(num_patterns as usize, size_of::<*mut BlastHSPResults>()).cast();
 
-    if results.is_null() || (*(*results).hitlist_array.add(0)).is_null() {
+    if results.is_null() || (*(*results).hit_lists_ptr().add(0)).is_null() {
         return phi_results; /* An empty results set is expected if no hits. */
     }
 
     hsplist_array = calloc(num_patterns as usize, size_of::<*mut BlastHSPList>()).cast();
-    hit_list = *(*results).hitlist_array.add(0);
+    hit_list = *(*results).hit_lists_ptr().add(0);
 
     hit_index = 0;
     while hit_index < (*hit_list).hsplist_count {
-        let hsp_list: *mut BlastHSPList = *(*hit_list).hsplist_array.offset(hit_index as isize);
+        let hsp_list: *mut BlastHSPList = *(*hit_list).lists_ptr().offset(hit_index as isize);
         let mut hsp_index: i32;
         /* Copy HSPs corresponding to different pattern occurrences into
         separate HSP lists. */
@@ -4461,7 +4446,7 @@ pub unsafe extern "C-unwind" fn s_trim_results_by_total_hsp_limit(
         let mut hsplist_count: i32 = 0;
         let mut subj_index: i32;
 
-        hit_list = *(*results).hitlist_array.offset(query_index as isize);
+        hit_list = *(*results).hit_lists_ptr().offset(query_index as isize);
         if hit_list.is_null() {
             query_index += 1;
             continue;
@@ -4474,7 +4459,7 @@ pub unsafe extern "C-unwind" fn s_trim_results_by_total_hsp_limit(
         subj_index = 0;
         while subj_index < hsplist_count {
             *hsplist_array.offset(subj_index as isize) =
-                *(*hit_list).hsplist_array.offset(subj_index as isize);
+                *(*hit_list).lists_ptr().offset(subj_index as isize);
             subj_index += 1;
         }
 
@@ -4554,7 +4539,7 @@ pub unsafe extern "C-unwind" fn s_trim_results_by_total_hsp_limit_ex(
             *hsp_limit_exceeded.offset(query_index as isize) = FALSE;
         }
 
-        hit_list = *(*results).hitlist_array.offset(query_index as isize);
+        hit_list = *(*results).hit_lists_ptr().offset(query_index as isize);
         if hit_list.is_null() {
             query_index += 1;
             continue;
@@ -4564,7 +4549,7 @@ pub unsafe extern "C-unwind" fn s_trim_results_by_total_hsp_limit_ex(
 
         subj_index = 0;
         while subj_index < hsplist_count {
-            total_hsps += (**(*hit_list).hsplist_array.offset(subj_index as isize)).hspcnt;
+            total_hsps += (**(*hit_list).lists_ptr().offset(subj_index as isize)).hspcnt;
             subj_index += 1;
         }
 
@@ -4582,7 +4567,7 @@ pub unsafe extern "C-unwind" fn s_trim_results_by_total_hsp_limit_ex(
             while subj_index < hsplist_count {
                 let mut subj_hsp: i32;
                 let hsps_per_subj: *mut *mut BlastHSP;
-                subj_list = *(*hit_list).hsplist_array.offset(subj_index as isize);
+                subj_list = *(*hit_list).lists_ptr().offset(subj_index as isize);
                 hsps_per_subj = (*subj_list).hsps_ptr();
                 subj_hsp = 0;
                 while subj_hsp < (*subj_list).hspcnt {
@@ -4595,7 +4580,7 @@ pub unsafe extern "C-unwind" fn s_trim_results_by_total_hsp_limit_ex(
                 }
                 subj_index += 1;
             }
-            *(*results).hitlist_array.offset(query_index as isize) = blast_hit_list_free(hit_list);
+            *(*results).hit_lists_ptr().offset(query_index as isize) = blast_hit_list_free(hit_list);
             qsort_array::<BlastHSPwOid>(everything_list, total_hsps as usize, |a, b| s_compare_score_hs_pw_oid(a.cast(), b.cast()));
 
             hsp_counter = total_hsp_limit as i32;

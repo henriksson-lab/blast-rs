@@ -3,6 +3,7 @@
 use core::ffi::c_void;
 use core::ptr::null_mut;
 use libc::{calloc, free, malloc, memcpy};
+use crate::algo::blast::core::c_array::CArray;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, sfree};
 use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, BlastHSPResults, BlastHitList, blast_hit_list_free, blast_hit_list_new, blast_hit_list_sort_by_evalue, blast_hit_list_update, blast_hsp_free, blast_hsp_list_free, blast_hsp_list_new, blast_hsp_list_save_hsp, blast_hsp_list_sort_by_score, blast_hsp_num_max, blast_hsp_results_sort_by_evalue, get_prelim_hitlist_size};
 use crate::algo::blast::core::blast_hspfilter::{BlastHSPPipe, BlastHSPPipeInfo, BlastHSPWriter, BlastHSPWriterInfo};
@@ -113,15 +114,14 @@ pub unsafe extern "C-unwind" fn s_export_to_hitlist(
     let mut list: *mut BlastHSPList = core::ptr::null_mut();
     let tmp_hit_list: *mut BlastHitList = blast_hit_list_new(*(*bh_data).num_hsps.offset(qid as isize));
     (*tmp_hit_list).hsplist_current = *(*bh_data).num_hsps.offset(qid as isize);
-    (*tmp_hit_list).hsplist_array =
-        calloc((*tmp_hit_list).hsplist_current as usize, size_of::<*mut BlastHSPList>()).cast();
+    (*tmp_hit_list).hsplist_array = Some(CArray::with_defaults((*tmp_hit_list).hsplist_current as usize));
 
     while !best_list.is_null() {
         p = best_list;
         allocated = FALSE;
         sid = 0;
         while sid < (*tmp_hit_list).hsplist_count {
-            list = *(*tmp_hit_list).hsplist_array.offset(sid as isize);
+            list = *(*tmp_hit_list).lists_ptr().offset(sid as isize);
             if (*p).sid == (*list).oid {
                 allocated = TRUE;
                 break;
@@ -134,7 +134,7 @@ pub unsafe extern "C-unwind" fn s_export_to_hitlist(
             (*list).oid = (*p).sid;
             (*list).query_index = qid;
             debug_assert!(sid < (*tmp_hit_list).hsplist_current);
-            *(*tmp_hit_list).hsplist_array.offset(sid as isize) = list;
+            *(*tmp_hit_list).lists_ptr().offset(sid as isize) = list;
             (*tmp_hit_list).hsplist_count += 1;
         }
 
@@ -148,8 +148,8 @@ pub unsafe extern "C-unwind" fn s_export_to_hitlist(
 
     sid = 0;
     while sid < (*tmp_hit_list).hsplist_count {
-        blast_hit_list_update(hit_list, *(*tmp_hit_list).hsplist_array.offset(sid as isize));
-        *(*tmp_hit_list).hsplist_array.offset(sid as isize) = null_mut();
+        blast_hit_list_update(hit_list, *(*tmp_hit_list).lists_ptr().offset(sid as isize));
+        *(*tmp_hit_list).lists_ptr().offset(sid as isize) = null_mut();
         sid += 1;
     }
 
@@ -179,7 +179,7 @@ pub unsafe extern "C-unwind" fn s_import_from_hitlist(
 
     sid = 0;
     while sid < (*hit_list).hsplist_count {
-        list = *(*hit_list).hsplist_array.offset(sid as isize);
+        list = *(*hit_list).lists_ptr().offset(sid as isize);
         id = 0;
         while id < (*list).hspcnt {
             hsp = *(*list).hsps_ptr().offset(id as isize);
@@ -210,7 +210,7 @@ pub unsafe extern "C-unwind" fn s_import_from_hitlist(
             *(*bh_data).num_hsps.offset(qid as isize) += 1;
             id += 1;
         }
-        *(*hit_list).hsplist_array.offset(sid as isize) = blast_hsp_list_free(list);
+        *(*hit_list).lists_ptr().offset(sid as isize) = blast_hsp_list_free(list);
         sid += 1;
     }
 
@@ -235,8 +235,8 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_best_hit_final(data: *mut c_void, hs
     qid = 0;
     while qid < (*results).num_queries {
         if !(*best_list.offset(qid as isize)).is_null() {
-            if (*(*results).hitlist_array.offset(qid as isize)).is_null() {
-                *(*results).hitlist_array.offset(qid as isize) =
+            if (*(*results).hit_lists_ptr().offset(qid as isize)).is_null() {
+                *(*results).hit_lists_ptr().offset(qid as isize) =
                     blast_hit_list_new((*(*bh_data).params).prelim_hitlist_size);
             }
             hitlist = blast_hit_list_new(*(*bh_data).num_hsps.offset(qid as isize));
@@ -245,17 +245,17 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_best_hit_final(data: *mut c_void, hs
             /* sort hsplists */
             sid = 0;
             while sid < (*hitlist).hsplist_count {
-                blast_hsp_list_sort_by_score(*(*hitlist).hsplist_array.offset(sid as isize));
+                blast_hsp_list_sort_by_score(*(*hitlist).lists_ptr().offset(sid as isize));
                 sid += 1;
             }
             blast_hit_list_sort_by_evalue(hitlist);
             sid = 0;
             while sid < (*hitlist).hsplist_count {
                 blast_hit_list_update(
-                    *(*results).hitlist_array.offset(qid as isize),
-                    *(*hitlist).hsplist_array.offset(sid as isize),
+                    *(*results).hit_lists_ptr().offset(qid as isize),
+                    *(*hitlist).lists_ptr().offset(sid as isize),
                 );
-                *(*hitlist).hsplist_array.offset(sid as isize) = null_mut();
+                *(*hitlist).lists_ptr().offset(sid as isize) = null_mut();
                 sid += 1;
             }
             blast_hit_list_free(hitlist);
@@ -646,24 +646,24 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_best_hit_pipe_run(
     blast_hsp_results_sort_by_evalue(results);
     qid = 0;
     while qid < (*results).num_queries {
-        if (*(*results).hitlist_array.offset(qid as isize)).is_null() {
+        if (*(*results).hit_lists_ptr().offset(qid as isize)).is_null() {
             qid += 1;
             continue;
         }
-        num_list = (**(*results).hitlist_array.offset(qid as isize)).hsplist_count;
+        num_list = (**(*results).hit_lists_ptr().offset(qid as isize)).hsplist_count;
         sid = 0;
         while sid < num_list {
             s_blast_hsp_best_hit_run(
                 data,
-                *(**(*results).hitlist_array.offset(qid as isize)).hsplist_array.offset(sid as isize),
+                *(**(*results).hit_lists_ptr().offset(qid as isize)).lists_ptr().offset(sid as isize),
             );
-            *(**(*results).hitlist_array.offset(qid as isize)).hsplist_array.offset(sid as isize) =
+            *(**(*results).hit_lists_ptr().offset(qid as isize)).lists_ptr().offset(sid as isize) =
                 null_mut();
             sid += 1;
         }
-        (**(*results).hitlist_array.offset(qid as isize)).hsplist_count = 0;
-        blast_hit_list_free(*(*results).hitlist_array.offset(qid as isize));
-        *(*results).hitlist_array.offset(qid as isize) = null_mut();
+        (**(*results).hit_lists_ptr().offset(qid as isize)).hsplist_count = 0;
+        blast_hit_list_free(*(*results).hit_lists_ptr().offset(qid as isize));
+        *(*results).hit_lists_ptr().offset(qid as isize) = null_mut();
         qid += 1;
     }
     s_blast_hsp_best_hit_final(data, results.cast());

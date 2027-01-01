@@ -1780,14 +1780,14 @@ pub unsafe fn blast_preliminary_search_engine(
             if (*hit_params).low_score.is_some() {
                 query_index = 0;
                 while query_index < (*(*hsp_stream).results).num_queries {
-                    if !(*(*(*hsp_stream).results).hitlist_array.offset(query_index as isize)).is_null()
-                        && (**(*(*hsp_stream).results).hitlist_array.offset(query_index as isize)).heapified
+                    if !(*(*(*hsp_stream).results).hit_lists_ptr().offset(query_index as isize)).is_null()
+                        && (**(*(*hsp_stream).results).hit_lists_ptr().offset(query_index as isize)).heapified
                             != 0
                     {
                         (*hit_params).low_score.as_mut().unwrap()[query_index as usize] = MAX(
                             (*hit_params).low_score.as_ref().unwrap()[query_index as usize] as f64,
                             (*(*hit_params).options).low_score_perc
-                                * (**(*(*hsp_stream).results).hitlist_array.offset(query_index as isize))
+                                * (**(*(*hsp_stream).results).hit_lists_ptr().offset(query_index as isize))
                                     .low_score as f64,
                         )
                             as i32;

@@ -194,3 +194,9 @@ Blast_HSPListReapByRawScore | calls | the list owns its HSPs
 s_Blast_HSPListReapByPrelimEvalue | calls | the list owns its HSPs
 Blast_TrimHSPListByMaxHsps | calls | the list owns its HSPs
 s_BlastHSPListsCombineByScore | calls | the lists own their HSPs
+Blast_HitListFree | calls | the hit list owns its lists
+Blast_HitListHSPListsFree | calls | the hit list owns its lists
+s_BlastHitListPurge | calls | the hit list owns its lists
+Blast_HSPResultsFree | calls | the results own their hit lists
+Blast_HSPResultsNew | calls | allocating does not fail
+Blast_RedoAlignmentCore_MT | calls | the results of each thread own their hit lists

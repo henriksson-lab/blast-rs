@@ -302,11 +302,11 @@ pub unsafe fn show_results(o: &mut String, r: *mut BlastHSPResults) {
     unsafe {
         if r.is_null() { o.push_str("no results\n"); return }
         for q in 0..(*r).num_queries as usize {
-            let l = *(*r).hitlist_array.add(q);
+            let l = *(*r).hit_lists_ptr().add(q);
             if l.is_null() { writeln!(o, "query {q}: -").unwrap(); continue }
             writeln!(o, "query {q}: {} lists, worst {} low {} heap {}", (*l).hsplist_count, hex((*l).worst_evalue), (*l).low_score, (*l).heapified).unwrap();
             for i in 0..(*l).hsplist_count as usize {
-                let h = &**(*l).hsplist_array.add(i);
+                let h = &**(*l).lists_ptr().add(i);
                 writeln!(o, " oid {} q {} n {} best {}", h.oid, h.query_index, h.hspcnt, hex(h.best_evalue)).unwrap();
                 for j in 0..h.hspcnt as usize { show_hsp(o, *h.hsps_ptr().add(j)) }
             }

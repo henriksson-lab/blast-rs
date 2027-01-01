@@ -2,9 +2,10 @@
 
 use core::ptr::null_mut;
 use libc::{calloc, malloc};
+use crate::algo::blast::core::c_array::CArray;
 use crate::algo::blast::core::blast_def::sfree;
 use crate::algo::blast::core::blast_gapalign::{BlastGapAlignStruct, blast_gap_align_struct_free};
-use crate::algo::blast::core::blast_hits::{BlastHSPList, BlastHSPResults, BlastHitList, blast_hit_list_new, blast_hsp_list_is_empty, blast_hsp_results_free, blast_hsp_results_new};
+use crate::algo::blast::core::blast_hits::{BlastHSPResults, BlastHitList, blast_hit_list_new, blast_hsp_list_is_empty, blast_hsp_results_free, blast_hsp_results_new};
 use crate::algo::blast::core::blast_message::{BLASTERR_INVALIDPARAM, BLASTERR_MEMORY};
 use crate::algo::blast::core::blast_options::{BlastEffectiveLengthsOptions, BlastExtensionOptions, BlastHitSavingOptions, BlastScoringOptions};
 use crate::algo::blast::core::blast_parameters::{BlastEffectiveLengthsParameters, BlastExtensionParameters, BlastHitSavingParameters, BlastScoringParameters};
@@ -162,7 +163,7 @@ pub unsafe extern "C-unwind" fn s_count_hsp_lists_per_query(
         debug_assert!(*num_queries == (*thread_results).num_queries);
         query_idx = 0;
         while query_idx < *num_queries {
-            let hitlist: *const BlastHitList = *(*thread_results).hitlist_array.offset(query_idx as isize);
+            let hitlist: *const BlastHitList = *(*thread_results).hit_lists_ptr().offset(query_idx as isize);
             if !hitlist.is_null() {
                 *retval.offset(query_idx as isize) += (*hitlist).hsplist_count as u32;
             }
@@ -197,29 +198,22 @@ pub unsafe extern "C-unwind" fn s_thread_local_data_array_consolidate_results(
     query_idx = 0;
     while query_idx < num_queries {
         let mut tid: u32 = 0;
-        *(*retval).hitlist_array.offset(query_idx as isize) = blast_hit_list_new(hitlist_size);
-        let hits4query: *mut BlastHitList = *(*retval).hitlist_array.offset(query_idx as isize);
+        *(*retval).hit_lists_ptr().offset(query_idx as isize) = blast_hit_list_new(hitlist_size);
+        let hits4query: *mut BlastHitList = *(*retval).hit_lists_ptr().offset(query_idx as isize);
         if hits4query.is_null() {
             retval = blast_hsp_results_free(retval);
             break;
         }
 
-        (*hits4query).hsplist_array = calloc(
-            *num_hsplists_per_query.offset(query_idx as isize) as usize,
-            size_of::<*mut BlastHSPList>(),
-        )
-        .cast();
-        if (*hits4query).hsplist_array.is_null() {
-            retval = blast_hsp_results_free(retval);
-            break;
-        }
+        (*hits4query).hsplist_array =
+            Some(CArray::with_defaults(*num_hsplists_per_query.offset(query_idx as isize) as usize));
 
         /* Consolidate the results for query_idx from all threads */
         tid = 0;
         while tid < (*array).num_elems {
             let thread_results: *mut BlastHSPResults = (**(*array).tld.add(tid as usize)).results;
             let thread_hitlist: *mut BlastHitList =
-                *(*thread_results).hitlist_array.offset(query_idx as isize);
+                *(*thread_results).hit_lists_ptr().offset(query_idx as isize);
             let mut i: i32;
 
             if thread_hitlist.is_null() {
@@ -229,10 +223,10 @@ pub unsafe extern "C-unwind" fn s_thread_local_data_array_consolidate_results(
             /* transfer the BlastHSPList to the consolidated structure */
             i = 0;
             while i < (*thread_hitlist).hsplist_count {
-                if blast_hsp_list_is_empty(*(*thread_hitlist).hsplist_array.offset(i as isize)) == 0 {
-                    *(*hits4query).hsplist_array.offset(post_inc!((*hits4query).hsplist_count) as isize) =
-                        *(*thread_hitlist).hsplist_array.offset(i as isize);
-                    *(*thread_hitlist).hsplist_array.offset(i as isize) = null_mut();
+                if blast_hsp_list_is_empty(*(*thread_hitlist).lists_ptr().offset(i as isize)) == 0 {
+                    *(*hits4query).lists_ptr().offset(post_inc!((*hits4query).hsplist_count) as isize) =
+                        *(*thread_hitlist).lists_ptr().offset(i as isize);
+                    *(*thread_hitlist).lists_ptr().offset(i as isize) = null_mut();
                 }
                 i += 1;
             }

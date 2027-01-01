@@ -126,12 +126,12 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_collector_run(data: *mut c_void, hsp
         index = 0;
         while index < (*results).num_queries {
             if !(*hsp_list_array.offset(index as isize)).is_null() {
-                if (*(*results).hitlist_array.offset(index as isize)).is_null() {
-                    *(*results).hitlist_array.offset(index as isize) =
+                if (*(*results).hit_lists_ptr().offset(index as isize)).is_null() {
+                    *(*results).hit_lists_ptr().offset(index as isize) =
                         blast_hit_list_new((*params).prelim_hitlist_size);
                 }
                 blast_hit_list_update(
-                    *(*results).hitlist_array.offset(index as isize),
+                    *(*results).hit_lists_ptr().offset(index as isize),
                     *hsp_list_array.offset(index as isize),
                 );
             }
@@ -141,10 +141,10 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_collector_run(data: *mut c_void, hsp
     } else if (*hsp_list).hspcnt > 0 {
         /* Single query; save the HSP list directly into the results
         structure */
-        if (*(*results).hitlist_array.add(0)).is_null() {
-            *(*results).hitlist_array.add(0) = blast_hit_list_new((*params).prelim_hitlist_size);
+        if (*(*results).hit_lists_ptr().add(0)).is_null() {
+            *(*results).hit_lists_ptr().add(0) = blast_hit_list_new((*params).prelim_hitlist_size);
         }
-        blast_hit_list_update(*(*results).hitlist_array.add(0), hsp_list);
+        blast_hit_list_update(*(*results).hit_lists_ptr().add(0), hsp_list);
     } else {
         /* Empty HSPList - free it. */
         blast_hsp_list_free(hsp_list);
@@ -208,10 +208,10 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_collector_run_rps(
     debug_assert!(blast_program_is_rps_blast((*params).program) != 0);
 
     /* If hit list for this query has not yet been allocated, do it here. */
-    hit_list = *(*results).hitlist_array.offset((*hsplist_in).query_index as isize);
+    hit_list = *(*results).hit_lists_ptr().offset((*hsplist_in).query_index as isize);
     if hit_list.is_null() {
         hit_list = blast_hit_list_new((*params).prelim_hitlist_size);
-        *(*results).hitlist_array.offset((*hsplist_in).query_index as isize) = hit_list;
+        *(*results).hit_lists_ptr().offset((*hsplist_in).query_index as isize) = hit_list;
     }
 
     /* Sort the input HSPList with context (i.e. oid) as the first priority,

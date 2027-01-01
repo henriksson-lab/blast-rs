@@ -223,9 +223,9 @@ fn lists_of_hits() {
     });
     both("patterns apart", |s, o| unsafe {
         let r = results(s, 12, 1, 1, 30, 100);
-        let l = &**(*r).hitlist_array;
+        let l = &**(*r).hit_lists_ptr();
         let mut n = 0;
-        for i in 0..l.hsplist_count as usize { let h = &**l.hsplist_array.add(i); for j in 0..h.hspcnt as usize { (**h.hsps_ptr().add(j)).pat_info = Some(Box::new(SPHIHspInfo { index: n % 4, length: 0 })); n += 3 } }
+        for i in 0..l.hsplist_count as usize { let h = &**l.lists_ptr().add(i); for j in 0..h.hspcnt as usize { (**h.hsps_ptr().add(j)).pat_info = Some(Box::new(SPHIHspInfo { index: n % 4, length: 0 })); n += 3 } }
         let mut q: SPHIQueryInfo = std::mem::zeroed();
         say!(o, "{} {}", k!(s, phi_blast_hsp_results_split(r, null())).is_null(), k!(s, phi_blast_hsp_results_split(r, &q)).is_null());
         q.num_patterns = 5;
@@ -241,11 +241,11 @@ fn lists_of_hits() {
         for (split, gap) in [([-1, -1], 1), ([120, -1], 1), ([120, 90], 0), ([60, 60], 1)] {
             let (a, b) = (results(s, 20, 1, 2, 40, 100), results(s, 21, 1, 2, 30, 100));
             let mut sp = split;
-            say!(o, "{}", k!(s, blast_hit_list_merge((*a).hitlist_array, (*b).hitlist_array, 2, sp.as_mut_ptr(), 40, gap)));
-            say!(o, "{}", (*(*a).hitlist_array).is_null());
+            say!(o, "{}", k!(s, blast_hit_list_merge((*a).hit_lists_ptr(), (*b).hit_lists_ptr(), 2, sp.as_mut_ptr(), 40, gap)));
+            say!(o, "{}", (*(*a).hit_lists_ptr()).is_null());
             show_results(o, b);
-            say!(o, "{}", k!(s, blast_hit_list_merge((*a).hitlist_array, (*b).hitlist_array, 2, sp.as_mut_ptr(), 40, gap)));
-            say!(o, "{}", k!(s, blast_hit_list_merge((*b).hitlist_array, (*a).hitlist_array, 2, sp.as_mut_ptr(), 40, gap)));
+            say!(o, "{}", k!(s, blast_hit_list_merge((*a).hit_lists_ptr(), (*b).hit_lists_ptr(), 2, sp.as_mut_ptr(), 40, gap)));
+            say!(o, "{}", k!(s, blast_hit_list_merge((*b).hit_lists_ptr(), (*a).hit_lists_ptr(), 2, sp.as_mut_ptr(), 40, gap)));
             show_results(o, a);
             k!(s, blast_hsp_results_free(a)); k!(s, blast_hsp_results_free(b));
         }
@@ -284,7 +284,7 @@ fn streams() {
             } }
             if step == 0.004 { k!(s, blast_hsp_stream_simple_close(st)) }
             k!(s, blast_hspcbs_stream_close(st, 500));
-            for i in 0..2 { let h = &**(*(*st).results).hitlist_array.add(i); say!(o, "{}", h.hsplist_count) }
+            for i in 0..2 { let h = &**(*(*st).results).hit_lists_ptr().add(i); say!(o, "{}", h.hsplist_count) }
             loop { let mut l = null_mut(); let r = k!(s, blast_hsp_stream_read(st, &mut l)); if r != 0 && l.is_null() { say!(o, "end {r}"); break } say!(o, "{r} {} {}", (*l).oid, (*l).query_index); k!(s, blast_hsp_list_free(l)); if r == 0 { say!(o, "eof"); break } }
             k!(s, blast_hsp_stream_free(st));
         }
@@ -528,7 +528,7 @@ fn best_hits_of_profiles() {
         let (mut best, mut num, mut max) = ([null_mut::<LinkedHSP_BH>(); 2], [0; 2], [0; 2]);
         let mut d = BlastHSPBestHitData { params: &mut p, query_info: t.info, best_list: best.as_mut_ptr(), num_hsps: num.as_mut_ptr(), max_hsps: max.as_mut_ptr() };
         let r = results(s, 61, 2, 1, 20, 100);
-        for q in 0..2 { say!(o, "{}", k!(s, s_import_from_hitlist(q, &mut d, *(*r).hitlist_array.add(q as usize)))) }
+        for q in 0..2 { say!(o, "{}", k!(s, s_import_from_hitlist(q, &mut d, *(*r).hit_lists_ptr().add(q as usize)))) }
         say!(o, "{num:?} {max:?}");
         for b in best { let mut p = b; while !p.is_null() { let x = &*p; say!(o, "{} {} {} {}", x.sid, x.begin, x.end, x.len); show_hsp(o, x.hsp); p = x.next } say!(o, "-") }
         let t = setup(s, eBlastTypeBlastp, 2, 300);
@@ -749,5 +749,35 @@ fn copied_lists() {
         }
         say!(o, "{}", k!(s, blast_hsp_list_dup(null())).is_null());
         say!(o, "{}", k!(s, blast_gap_align_struct_free(null_mut())).is_null());
+    });
+}
+
+/// Hit lists with missing and empty lists of HSPs, and freeing of lists and hit lists
+#[test]
+fn freed_hit_lists() {
+    both("freed hit lists", |s, o| unsafe {
+        let r = results(s, 21, 4, 1, 130, 200);
+        for q in 0..4 {
+            let hits = std::mem::replace(&mut *(*r).hit_lists_ptr().add(q), null_mut());
+            let lists = (*hits).lists_ptr();
+            let n = (*hits).hsplist_count as usize;
+            say!(o, "{n} {} {}", (*hits).hsplist_current, (*hits).hsplist_max);
+            for i in (q..n).step_by(q + 2) { *lists.add(i) = k!(s, blast_hsp_list_free(*lists.add(i))); }
+            say!(o, "{}", k!(s, blast_hit_list_purge_null_hsp_lists(hits)));
+            let n = (*hits).hsplist_count as usize;
+            for i in 0..n { show_list(o, *lists.add(i)) }
+            for i in n - q..n {
+                let l = *lists.add(i);
+                for j in 0..(*l).hspcnt as usize { let h = (*l).hsps_ptr().add(j); *h = k!(s, blast_hsp_free(*h)); }
+                (*l).hspcnt = 0;
+            }
+            k!(s, s_blast_hit_list_purge(hits));
+            say!(o, "{n} {}", (*hits).hsplist_count);
+            if q % 2 == 1 { say!(o, "{} {} {}", k!(s, blast_hit_list_hsp_lists_free(hits)), (*hits).hsplist_count, (*hits).lists_ptr().is_null()) }
+            say!(o, "{}", k!(s, blast_hit_list_free(hits)).is_null());
+        }
+        say!(o, "{}", k!(s, blast_hsp_results_free(r)).is_null());
+        say!(o, "{} {} {}", k!(s, blast_hit_list_free(null_mut())).is_null(), k!(s, blast_hsp_list_free(null_mut())).is_null(), k!(s, blast_hsp_results_free(null_mut())).is_null());
+        say!(o, "{} {}", k!(s, blast_hit_list_hsp_lists_free(null_mut())), k!(s, blast_hit_list_purge_null_hsp_lists(null_mut())));
     });
 }

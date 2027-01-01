@@ -101,7 +101,7 @@ impl<'a, T> CCoreMut<'a, T> {
 impl CCoreMut<'_, BlastHSPResults> {
     /// The hits of each query
     pub fn hit_lists(&mut self) -> impl Iterator<Item = Option<CCoreMut<'_, BlastHitList>>> {
-        self.x_array(self.hitlist_array, self.num_queries)
+        self.x_array(self.hit_lists_ptr(), self.num_queries)
     }
 
     /// `PHIBlast_HSPResultsSplit()`: results of their own for each occurrence of the pattern. Empty if there are no results
@@ -136,7 +136,7 @@ impl CCoreMut<'_, BlastQueryInfo> {
 
 impl CCoreMut<'_, BlastHitList> {
     pub fn hsp_lists(&mut self) -> impl Iterator<Item = Option<CCoreMut<'_, BlastHSPList>>> {
-        self.x_array(self.hsplist_array, self.hsplist_count)
+        self.x_array(self.lists_ptr(), self.hsplist_count)
     }
 }
 

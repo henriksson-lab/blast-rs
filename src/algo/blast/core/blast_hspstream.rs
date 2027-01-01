@@ -200,7 +200,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_stream_close(hsp_stream: *mut BlastHSP
     /* concatenate all the HSPLists from 'results' */
     i = 0;
     while i < (*results).num_queries {
-        let hitlist: *mut BlastHitList = *(*results).hitlist_array.offset(i as isize);
+        let hitlist: *mut BlastHitList = *(*results).hit_lists_ptr().offset(i as isize);
         if hitlist.is_null() {
             i += 1;
             continue;
@@ -221,7 +221,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_stream_close(hsp_stream: *mut BlastHSP
         k = 0;
         j = k;
         while j < (*hitlist).hsplist_count {
-            let hsplist: *mut BlastHSPList = *(*hitlist).hsplist_array.offset(j as isize);
+            let hsplist: *mut BlastHSPList = *(*hitlist).lists_ptr().offset(j as isize);
             if hsplist.is_null() {
                 j += 1;
                 continue;
@@ -354,8 +354,8 @@ pub unsafe extern "C-unwind" fn blast_hsp_stream_read(
         /* Find index of the first query that has results. */
         index = (*(*hsp_stream).sort_by_score).first_query_index;
         while index < (*results).num_queries {
-            if !(*(*results).hitlist_array.offset(index as isize)).is_null()
-                && (**(*results).hitlist_array.offset(index as isize)).hsplist_count > 0
+            if !(*(*results).hit_lists_ptr().offset(index as isize)).is_null()
+                && (**(*results).hit_lists_ptr().offset(index as isize)).hsplist_count > 0
             {
                 break;
             }
@@ -367,10 +367,10 @@ pub unsafe extern "C-unwind" fn blast_hsp_stream_read(
 
         (*(*hsp_stream).sort_by_score).first_query_index = index;
 
-        hit_list = *(*results).hitlist_array.offset(index as isize);
+        hit_list = *(*results).hit_lists_ptr().offset(index as isize);
         last_hsplist_index = (*hit_list).hsplist_count - 1;
 
-        *hsp_list_out = *(*hit_list).hsplist_array.offset(last_hsplist_index as isize);
+        *hsp_list_out = *(*hit_list).lists_ptr().offset(last_hsplist_index as isize);
         /* Assign the query index here so the caller knows which query this HSP
         list comes from */
         (**hsp_list_out).query_index = index;
@@ -504,7 +504,7 @@ pub unsafe fn blast_hsp_stream_merge(
 
     i = 0;
     while i < (*results1).num_queries {
-        let hitlist: *mut BlastHitList = *(*results1).hitlist_array.offset(i as isize);
+        let hitlist: *mut BlastHitList = *(*results1).hit_lists_ptr().offset(i as isize);
         let global_query: i32 = query_list[i as usize] as i32;
         let mut split_points: [i32; NUM_FRAMES as usize] = [0; NUM_FRAMES as usize];
 
@@ -536,7 +536,7 @@ pub unsafe fn blast_hsp_stream_merge(
 
         j = 0;
         while j < (*hitlist).hsplist_count {
-            let hsplist: *mut BlastHSPList = *(*hitlist).hsplist_array.offset(j as isize);
+            let hsplist: *mut BlastHSPList = *(*hitlist).lists_ptr().offset(j as isize);
 
             k = 0;
             while k < (*hsplist).hspcnt {
@@ -559,8 +559,8 @@ pub unsafe fn blast_hsp_stream_merge(
         }
 
         blast_hit_list_merge(
-            (*results1).hitlist_array.offset(i as isize),
-            (*results2).hitlist_array.offset(global_query as isize),
+            (*results1).hit_lists_ptr().offset(i as isize),
+            (*results2).hit_lists_ptr().offset(global_query as isize),
             contexts_per_query,
             split_points.as_mut_ptr(),
             split_query_blk_get_chunk_overlap_size(squery_blk) as i32,
@@ -572,7 +572,7 @@ pub unsafe fn blast_hsp_stream_merge(
     /* Sort to the canonical order, which the merge may not have done. */
     i = 0;
     while i < (*results2).num_queries {
-        let hitlist: *mut BlastHitList = *(*results2).hitlist_array.offset(i as isize);
+        let hitlist: *mut BlastHitList = *(*results2).hit_lists_ptr().offset(i as isize);
         if hitlist.is_null() {
             i += 1;
             continue;
@@ -580,7 +580,7 @@ pub unsafe fn blast_hsp_stream_merge(
 
         j = 0;
         while j < (*hitlist).hsplist_count {
-            blast_hsp_list_sort_by_score(*(*hitlist).hsplist_array.offset(j as isize));
+            blast_hsp_list_sort_by_score(*(*hitlist).lists_ptr().offset(j as isize));
             j += 1;
         }
         i += 1;
@@ -834,8 +834,8 @@ pub unsafe extern "C-unwind" fn s_trim_hit_list(hitlist: *mut BlastHitList, coun
     let mut index: i32 = 0;
     index = count;
     while index < old_count {
-        *(*hitlist).hsplist_array.offset(index as isize) =
-            blast_hsp_list_free(*(*hitlist).hsplist_array.offset(index as isize));
+        *(*hitlist).lists_ptr().offset(index as isize) =
+            blast_hsp_list_free(*(*hitlist).lists_ptr().offset(index as isize));
         index += 1;
     }
     (*hitlist).hsplist_count = count;
@@ -856,7 +856,7 @@ pub unsafe extern "C-unwind" fn blast_hspcbs_stream_close(hsp_stream: *mut Blast
 
     index = 0;
     while index < (*results).num_queries {
-        hit_list = *(*results).hitlist_array.offset(index as isize);
+        hit_list = *(*results).hit_lists_ptr().offset(index as isize);
         if !hit_list.is_null() {
             let ref_hit_num: i32 = MAX(500, hitlist_size);
             let min_buf_sz: i32 = ref_hit_num + 600;
@@ -868,10 +868,10 @@ pub unsafe extern "C-unwind" fn blast_hspcbs_stream_close(hsp_stream: *mut Blast
                 let pct: i32 = 90;
                 let mut i: i32 = 0;
                 blast_hit_list_sort_by_evalue(hit_list);
-                best_evalue = (**(*hit_list).hsplist_array.offset(ref_hit_num as isize)).best_evalue;
+                best_evalue = (**(*hit_list).lists_ptr().offset(ref_hit_num as isize)).best_evalue;
                 if best_evalue != 0.0 {
                     mag =
-                        log10((**(*hit_list).hsplist_array.offset(ref_hit_num as isize)).best_evalue) as i32;
+                        log10((**(*hit_list).lists_ptr().offset(ref_hit_num as isize)).best_evalue) as i32;
                 }
                 if mag < -20 {
                     mag = MAX(mag * pct / 100, mag + 10);
@@ -882,8 +882,8 @@ pub unsafe extern "C-unwind" fn blast_hspcbs_stream_close(hsp_stream: *mut Blast
 
                 i = min_buf_sz;
                 while i < max_index {
-                    if (**(*hit_list).hsplist_array.offset(i as isize)).best_evalue != 0.0
-                        && evalue_limit < (**(*hit_list).hsplist_array.offset(i as isize)).best_evalue
+                    if (**(*hit_list).lists_ptr().offset(i as isize)).best_evalue != 0.0
+                        && evalue_limit < (**(*hit_list).lists_ptr().offset(i as isize)).best_evalue
                     {
                         s_trim_hit_list(hit_list, i);
                         break;
