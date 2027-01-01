@@ -493,7 +493,11 @@ pub unsafe extern "C-unwind" fn s_phi_get_extra_long_pattern(
     /*hits for one word of
     pattern representation*/
     let mut one_word_hit_array: [i32; MAX_HITS_IN_WORD as usize] = [0; MAX_HITS_IN_WORD as usize];
-    let one_word_items: *mut SShortPatternItems = (*pattern_blk).one_word_items;
+    // copies, as in s_find_hits_very_long()
+    let mut own_word: SShortPatternItems = *(*pattern_blk).one_word_items;
+    let one_word_items: *mut SShortPatternItems = &raw mut own_word;
+    let own_blk = SPHIPatternSearchBlk { one_word_items, ..*pattern_blk };
+    let pattern_blk: *const SPHIPatternSearchBlk = &raw const own_blk;
     let multiword_items: *mut SLongPatternItems = (*pattern_blk).multi_word_items;
     let extra_items: *mut SExtraLongPatternItems = (*multiword_items).extra_long_items;
     let num_words: i32 = (*multiword_items).num_words;

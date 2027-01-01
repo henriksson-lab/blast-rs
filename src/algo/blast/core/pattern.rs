@@ -551,7 +551,16 @@ pub unsafe extern "C-unwind" fn s_find_hits_very_long(
     let mut hit_index1: i32;
     let mut hit_index2: i32; /*indices over hitArray1*/
     let multiword_items: *mut SLongPatternItems = (*pattern_blk).multi_word_items;
-    let word_items: *mut SShortPatternItems = (*pattern_blk).one_word_items;
+    // The word that is searched for goes into copies: C has it in `pattern_blk`, which all threads share, and so loses hits (BLAST-B066)
+    let mut own_word: SShortPatternItems = *(*pattern_blk).one_word_items;
+    let mut own_dna: SDNAShortPatternItems;
+    if !own_word.dna_items.is_null() {
+        own_dna = *own_word.dna_items;
+        own_word.dna_items = &raw mut own_dna;
+    }
+    let word_items: *mut SShortPatternItems = &raw mut own_word;
+    let own_blk = SPHIPatternSearchBlk { one_word_items: word_items, ..*pattern_blk };
+    let pattern_blk: *const SPHIPatternSearchBlk = &raw const own_blk;
     let extra_items: *mut SExtraLongPatternItems = (*multiword_items).extra_long_items;
     let most_specific_word: i32 = (*extra_items).which_most_specific;
 

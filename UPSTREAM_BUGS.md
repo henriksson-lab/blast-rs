@@ -851,3 +851,20 @@ The original copies only the pointer. The port copies the options.
 - Port: fixed
 
 If the text is as long as what is appended, and there is no room, n + n bytes are allocated for 2n characters and the 0. Seen with `BlastFilteringOptionsFromString`, then `BlastFilteringOptionsToString`, for `L;R -d <27 characters>;W -d <40 characters>;`: a crash in the guarded allocator, none with 42 characters. It was our build of NCBI's library (2027-01-01). The programs don't get there: they refuse `-filtering_db` together with `-window_masker_db`. Suggested fix: `+ 1` after the multiplication.
+
+### BLAST-B066: PHI-BLAST loses most hits of a long pattern with several threads
+- Type: concurrency
+- Effect: false-success
+- Trigger: option
+- Severity: medium
+- Security: possible
+- Evidence: reproduced
+- Location: algo/blast/core/pattern.c:384, s_FindHitsVeryLong
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (2027-01-01); reported: unknown
+- Port: fixed
+
+`psiblast -phi_pattern` with the pattern `G-x-G-x-[FY]-G-x(10,40)-K-x(60,90)-H-[RG]-D-[LIVM]-K-x(2)-N`, a kinase (AAIP_WHEAT) against Swiss-Prot, `-outfmt 6 -max_target_seqs 5000`: 9753 lines with 1 thread, 5280 with 2, 3561 with 3, 2604 with 4, and with 8 from 1956 to 2307, different in each run. No message, exit code 0. A short pattern (`H-[RG]-D-[LIVM]-K-x(2)-N`) gives the same 2655 lines with 1 and 8 threads.
+
+Patterns that are too long when all variants are written out (`eVeryLong`) are searched word by word, and the current word is put into `pattern_blk->one_word_items`, which all threads share. `phi_gapalign.c:451` (`s_PHIGetExtraLongPattern`) does the same. Workaround: `-num_threads 1`. Suggested fix: local copies of `SShortPatternItems` and, for DNA, of its `dna_items`.
+
+Security: before it was fixed, the port stopped with several threads as an index passed the end of `hitArray1` (`PHI_MAX_HIT` elements, on the stack). C has no check there, so it may write past the array; that wasn't looked for.

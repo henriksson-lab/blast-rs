@@ -963,7 +963,7 @@ s_FindHitProbability@src/algo/blast/core/blast_tune.rs 558aff9b0c58747b
 s_FindHitsLong@src/algo/blast/core/pattern.rs f40bae5a7ca5e6d8
 s_FindHitsShortDNA@src/algo/blast/core/pattern.rs 9a830d5d0419286a
 s_FindHitsShortHead@src/algo/blast/core/pattern.rs 5afd6f34e1af0487
-s_FindHitsVeryLong@src/algo/blast/core/pattern.rs e6d84b34a81fe9bc
+s_FindHitsVeryLong@src/algo/blast/core/pattern.rs e84a3a923ce0b3c9
 s_FindLow@src/algo/blast/core/blast_seg.rs 79f9de7219cf6351
 s_FindNumIdentical@src/algo/blast/core/blast_kappa.rs 11b68a6eac55d872
 s_FindPolyAInSequence@src/algo/blast/core/hspfilter_mapper.rs b156c926818a9b47
@@ -1130,7 +1130,7 @@ s_OuterIntegralCback@src/algo/blast/core/blast_stat.rs c3acb05f35359baa
 s_PHIBlastAddPatternHit@src/algo/blast/core/pattern.rs 1378e085082b6e28
 s_PHIBlastAlignPatterns@src/algo/blast/core/phi_gapalign.rs bc5b3e7cde1a98ee
 s_PHIGappedAlignment@src/algo/blast/core/phi_gapalign.rs bd774c76e0b79e9f
-s_PHIGetExtraLongPattern@src/algo/blast/core/phi_gapalign.rs 3ca91a6e254d1a18
+s_PHIGetExtraLongPattern@src/algo/blast/core/phi_gapalign.rs 06af0a3ab84f841d
 s_PHIGetLongPattern@src/algo/blast/core/phi_gapalign.rs 178e18ca7a9a004e
 s_PHIGetShortPattern@src/algo/blast/core/phi_gapalign.rs 1d83670355ffe3fb
 s_PHISaveInitialHit@src/algo/blast/core/phi_extend.rs bfefe9af777fcbe6

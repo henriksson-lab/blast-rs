@@ -1118,3 +1118,45 @@ fn very_long_patterns() {
     }
     assert!(found > 50);
 }
+
+/// C keeps the word that is searched for in the pattern itself, so threads disturb each other (BLAST-B066). Only the port is tested.
+#[test]
+fn very_long_pattern_in_threads() {
+    struct Shared(*mut SPHIPatternSearchBlk);
+    unsafe impl Sync for Shared {}
+    let s = Side::Rust;
+    let mut g = Rng(77);
+    let seqs: Vec<Vec<u8>> = (0..200).map(|_| {
+        let mut q = random(&mut g, 40, true);
+        for _ in 0..4 {
+            for (word, gap) in [("GAC", (3, 31)), ("HKLY", (3, 31)), ("DRW", (0, 20))] {
+                q.extend(encode(word, true));
+                let k = g.range(gap.0, gap.1) as usize;
+                q.extend(random(&mut g, k, true));
+            }
+        }
+        q
+    }).collect();
+    unsafe {
+        let sbp = k!(s, blast_score_blk_new(BLASTAA_SEQ_CODE as u8, 1));
+        (*sbp).name = Some(c"BLOSUM62".into());
+        k!(s, blast_score_blk_matrix_fill(sbp, None));
+        k!(s, blast_score_blk_kbp_ideal_calc(sbp));
+        let (buf, mut blk) = (libc::strdup(c"G-A-C-x(3,30)-H-K-L-Y-x(3,30)-D-R-W".as_ptr()), null_mut());
+        assert_eq!(blast_rs::algo::blast::core::phi_lookup::sphi_pattern_search_blk_new(buf, 0, sbp, &mut blk, None), 0);
+        let shared = Shared(blk);
+        let search = |q: &Vec<u8>| {
+            let mut v = vec![0i32; 20000];
+            let shared = &shared;
+            let n = blast_rs::algo::blast::core::pattern::find_pattern_hits(v.as_mut_ptr(), q.as_ptr(), q.len() as i32, 0, shared.0);
+            v.truncate(n as usize);
+            v
+        };
+        let alone: Vec<_> = seqs.iter().map(search).collect();
+        assert!(alone.iter().filter(|v| !v.is_empty()).count() > 100);
+        std::thread::scope(|t| for _ in 0..8 { t.spawn(|| for _ in 0..50 { for (q, v) in seqs.iter().zip(&alone) { assert!(search(q) == *v) } }); });
+        k!(s, sphi_pattern_search_blk_free(blk));
+        k!(s, blast_score_blk_free(sbp));
+        libc::free(buf.cast());
+    }
+}
