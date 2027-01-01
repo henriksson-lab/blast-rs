@@ -192,6 +192,10 @@ for f, ed in rs.items():
     s = s.replace('use libc::malloc;', 'use crate::trace::malloc;').replace('libc::malloc(', 'crate::trace::malloc(')
     if 'use core::ffi::c_void' not in s and not re.search(r'use (core|std)::ffi::\{[^}]*\bc_void\b', s):
         s = s.replace('as *const c_void)', 'as *const core::ffi::c_void)')
+    if f.endswith('/core/pattern.rs'):                 # unset locals are 0 in C too, see build.rs below
+        old = '.unwrap_or_else(|| vec![0; PHI_MAX_HIT as usize])'
+        assert s.count(old) == 1
+        s = s.replace(old, '.map_or_else(|| vec![0; PHI_MAX_HIT as usize], |mut hits| { hits.fill(0); hits })')
     open(f.replace(ROOT, OUT, 1), 'w').write(s)
 
 for r in rows:                                       # without any, it has to be as the original again

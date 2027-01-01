@@ -2,6 +2,8 @@
 
 use core::ffi::CStr;
 use core::ptr::null_mut;
+use core::cell::RefCell;
+use core::ops::{Deref, DerefMut};
 use libc::{calloc, realloc};
 use crate::algo::blast::core::c_array::CText;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastSeqLoc, SPHIPatternInfo, SPHIQueryInfo, sfree};
@@ -33,6 +35,41 @@ pub const PHI_MAX_WORDS_IN_PATTERN: i32 = 100;
 /// @todo FIXME This limit can be avoided by using
 /// dynamically allocated arrays!
 pub const PHI_MAX_HIT: i32 = 20000;
+
+/// An array of `PHI_MAX_HIT` numbers, with what the last user left in it: the original doesn't clear them either, and that would take
+/// longer than most searches of a sequence. Each thread keeps those it had.
+pub struct HitArray(Vec<i32>);
+
+thread_local! {
+    static HIT_ARRAYS: RefCell<Vec<Vec<i32>>> = const { RefCell::new(Vec::new()) };
+}
+
+impl HitArray {
+    pub fn new() -> Self {
+        HitArray(HIT_ARRAYS.with_borrow_mut(Vec::pop).unwrap_or_else(|| vec![0; PHI_MAX_HIT as usize]))
+    }
+}
+
+impl Drop for HitArray {
+    fn drop(&mut self) {
+        let hits = core::mem::take(&mut self.0);
+        // not any more if the thread ends
+        let _ = HIT_ARRAYS.try_with(|kept| kept.borrow_mut().push(hits));
+    }
+}
+
+impl Deref for HitArray {
+    type Target = [i32];
+    fn deref(&self) -> &[i32] {
+        &self.0
+    }
+}
+
+impl DerefMut for HitArray {
+    fn deref_mut(&mut self) -> &mut [i32] {
+        &mut self.0
+    }
+}
 
 /// Options for running the pattern search.
 pub type EPatternProgram = u32;
@@ -480,7 +517,7 @@ pub fn s_find_hits_very_long(hit_array: &mut [i32], seq: &[u8], len: i32, is_dna
     /*twice the number of hits in one call to
     _PHIBlastFindHitsShort */
     let mut twice_hits_one_call: i32;
-    let mut hit_array1 = vec![0i32; PHI_MAX_HIT as usize]; /*used to get hits against different words*/
+    let mut hit_array1 = HitArray::new(); /*used to get hits against different words*/
     let mut next_pos_in_hit_array: i32; /*next available position in hitArray1 */
     let multiword_items = pattern_blk.long_items();
     let extra_items = multiword_items.extra_long_items.as_deref().unwrap();

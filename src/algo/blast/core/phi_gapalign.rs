@@ -14,7 +14,7 @@ use crate::algo::blast::core::blast_query_info::BlastQueryInfo;
 use crate::algo::blast::core::blast_stat::SBlastScoreMatrix;
 use crate::algo::blast::core::gapinfo::{GapPrelimEditBlock, eGapAlignDel, eGapAlignIns, eGapAlignSub, gap_prelim_edit_block_add, gap_prelim_edit_block_append, gap_prelim_edit_block_reset};
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT4_MIN, MAX, MIN, TRUE};
-use crate::algo::blast::core::pattern::{PHI_BITS_PACKED_PER_WORD, PHI_MAX_HIT, SPHIPatternSearchBlk, _phi_blast_find_hits_short, _phi_get_right_one_bits, _phi_pattern_words_bitwise_and, _phi_pattern_words_bitwise_or, _phi_pattern_words_left_shift, eMultiWord, eOneWord};
+use crate::algo::blast::core::pattern::{HitArray, PHI_MAX_HIT, PHI_BITS_PACKED_PER_WORD, SPHIPatternSearchBlk, _phi_blast_find_hits_short, _phi_get_right_one_bits, _phi_pattern_words_bitwise_and, _phi_pattern_words_bitwise_or, _phi_pattern_words_left_shift, eMultiWord, eOneWord};
 use crate::algo::blast::core::phi_lookup::kMaskAaAlphabetBits;
 use ncbi_toolkit::c_compat::post_inc;
 
@@ -436,7 +436,7 @@ pub const MAX_HITS_IN_WORD: i32 = 64;
 pub fn s_phi_get_extra_long_pattern(seq: &[u8], hit_array: &mut [i32], pattern_blk: &SPHIPatternSearchBlk) -> i16 {
     let len = seq.len() as i32;
     let mut pos: usize = 0; /*keeps track of how many intermediate hits*/
-    let mut hit_array1 = vec![0i32; PHI_MAX_HIT as usize];
+    let mut hit_array1 = HitArray::new();
     /*hits for one word of
     pattern representation*/
     let mut one_word_hit_array: [i32; MAX_HITS_IN_WORD as usize] = [0; MAX_HITS_IN_WORD as usize];

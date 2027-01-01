@@ -9,7 +9,7 @@ use crate::algo::blast::core::blast_util::NCBI2NA_UNPACK_BASE;
 use crate::algo::blast::core::c_array::{CText, TextRef};
 use crate::algo::blast::core::lookup_wrap::LookupTableWrap;
 use crate::algo::blast::core::ncbi_std::Boolean;
-use crate::algo::blast::core::pattern::{PHI_ASCII_SIZE, PHI_BITS_PACKED_PER_WORD, PHI_BUF_SIZE, PHI_MAX_HIT, PHI_MAX_PATTERN_LENGTH, PHI_MAX_WORD_SIZE, PHI_MAX_WORDS_IN_PATTERN, SExtraLongPatternItems, SLongPatternItems, SPHIPatternSearchBlk, SShortPatternItems, eMultiWord, eOneWord, eVeryLong, find_pattern_hits};
+use crate::algo::blast::core::pattern::{HitArray, PHI_ASCII_SIZE, PHI_BITS_PACKED_PER_WORD, PHI_BUF_SIZE, PHI_MAX_PATTERN_LENGTH, PHI_MAX_WORD_SIZE, PHI_MAX_WORDS_IN_PATTERN, SExtraLongPatternItems, SLongPatternItems, SPHIPatternSearchBlk, SShortPatternItems, eMultiWord, eOneWord, eVeryLong, find_pattern_hits};
 use ncbi_toolkit::STR;
 use ncbi_toolkit::c_number::{atoi, sscanf_int};
 
@@ -795,7 +795,7 @@ pub unsafe extern "C-unwind" fn phi_blast_scan_subject(
     offset_pairs: *mut BlastOffsetPair,
     _array_size: i32,
 ) -> i32 {
-    let mut hit_array: [i32; PHI_MAX_HIT as usize] = [0; PHI_MAX_HIT as usize];
+    let mut hit_array = HitArray::new();
     let k_is_dna: Boolean = ((*lookup_wrap).lut_type == ePhiNaLookupTable) as Boolean;
 
     debug_assert!((*lookup_wrap).lut_type == ePhiNaLookupTable || (*lookup_wrap).lut_type == ePhiLookupTable);
