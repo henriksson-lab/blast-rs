@@ -795,11 +795,11 @@ pub unsafe extern "C-unwind" fn s_phi_blast_add_pattern_hit(
 pub unsafe extern "C-unwind" fn phi_get_pattern_occurrences(
     pattern_blk: *const SPHIPatternSearchBlk,
     query: *const BLAST_SequenceBlk,
-    location: *const BlastSeqLoc,
+    location: Option<&BlastSeqLoc>,
     is_dna: Boolean,
     query_info: *mut BlastQueryInfo,
 ) -> i32 {
-    let mut loc: *const BlastSeqLoc;
+    let mut loc: Option<&BlastSeqLoc>;
     let mut hit_array: *mut i32;
     let program: EBlastProgramType =
         (if is_dna != 0 { eBlastTypePhiBlastn as i32 } else { eBlastTypePhiBlastp as i32 })
@@ -811,7 +811,7 @@ pub unsafe extern "C-unwind" fn phi_get_pattern_occurrences(
     hit_array = calloc((2 * (*query).length) as usize, size_of::<i32>()).cast();
 
     loc = location;
-    while !loc.is_null() {
+    while let Some(here) = loc {
         let mut i: i32;
         let twice_num_hits: i32;
         let from: i32;
@@ -819,8 +819,8 @@ pub unsafe extern "C-unwind" fn phi_get_pattern_occurrences(
         let loc_length: i32;
         let sequence: *mut u8;
 
-        from = (*(*loc).ssr).left;
-        to = (*(*loc).ssr).right;
+        from = here.ssr.left;
+        to = here.ssr.right;
         loc_length = to - from + 1;
         sequence = (*query).sequence.offset(from as isize);
 
@@ -841,7 +841,7 @@ pub unsafe extern "C-unwind" fn phi_get_pattern_occurrences(
             );
             i += 2;
         }
-        loc = (*loc).next;
+        loc = here.next.as_deref();
     }
 
     sfree!(hit_array);

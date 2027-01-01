@@ -7,7 +7,6 @@ use super::blast_types::*;
 use crate::algo::blast::core::blast_filter::CBlastSeqLoc;
 use crate::algo::blast::core::blast_def::*;
 use crate::algo::blast::core::blast_extend::*;
-use crate::algo::blast::core::blast_filter::*;
 use crate::algo::blast::core::blast_gapalign::*;
 use crate::algo::blast::core::blast_hits::*;
 use crate::algo::blast::core::blast_message::*;
@@ -138,7 +137,7 @@ DECLARE_AUTO_CLASS_WRAPPER! {
     CBlastHSPResults, BlastHSPResults, blast_hsp_results_free;
     CBlastSeqSrc, BlastSeqSrc, blast_seq_src_free;
     CBlastSeqSrcIterator, BlastSeqSrcIterator, blast_seq_src_iterator_free;
-    CBlastMaskLoc, BlastMaskLoc, blast_mask_loc_free;
+    CBlastMaskLoc, BlastMaskLoc, free_box;
     CSBlastProgress, SBlastProgress, s_blast_progress_free;
     CSPHIQueryInfo, SPHIQueryInfo, sphi_query_info_free;
 }
@@ -353,17 +352,16 @@ fn map(target: &TSeqRange, range: &TSeqRange) -> Result<TSeqRange, CException> {
 }
 
 /// Retrieves the first non-null mask of a query of blastn, and whether it has to be reversed.
-unsafe fn s_get_blastn_mask(mask: *const BlastMaskLoc, query_index: u32) -> (*mut BlastSeqLoc, bool) {
+fn s_get_blastn_mask(mask: &BlastMaskLoc, query_index: u32) -> (Option<&BlastSeqLoc>, bool) {
     let num_contexts = blast_get_number_of_contexts(eBlastTypeBlastn);
-    debug_assert!(query_index * num_contexts < (*mask).total_size as u32);
+    debug_assert!(query_index * num_contexts < mask.total_size as u32);
     let context_index = (query_index * num_contexts) as usize;
 
     // Unless the first context (plus strand) is null, the second one (negative strand) is not used.
-    let core_seqloc = *(*mask).seqloc_array.add(context_index);
-    if core_seqloc.is_null() {
-        return (*(*mask).seqloc_array.add(context_index + 1), true);
+    match mask.locs()[context_index].as_deref() {
+        None => (mask.locs()[context_index + 1].as_deref(), true),
+        core_seqloc => (core_seqloc, false),
     }
-    (core_seqloc, false)
 }
 
 /// One masked region of a query, unless it is the whole query or outside of it.
@@ -377,16 +375,15 @@ fn s_masked_region(query_interval: &CSeq_interval, target: &TSeqRange, loc: &SSe
 }
 
 /// Converts a BlastMaskLoc internal structure into an object returned by the C++ API, for blastn.
-unsafe fn s_convert_blastn_masks(query_intervals: &[CSeq_interval], mask: *const BlastMaskLoc, retval: &mut TSeqLocInfoVector) -> Result<(), CException> {
+fn s_convert_blastn_masks(query_intervals: &[CSeq_interval], mask: &BlastMaskLoc, retval: &mut TSeqLocInfoVector) -> Result<(), CException> {
     for (i, query_interval) in query_intervals.iter().enumerate() {
         let target = TSeqRange::new(query_interval.from, query_interval.to);
         let mut query_masks = TMaskedQueryRegions::default();
-        let (mut loc, needs_reversing) = s_get_blastn_mask(mask, i as u32);
-        while !loc.is_null() {
-            if let Some(seqint) = s_masked_region(query_interval, &target, &*(*loc).ssr)? {
+        let (loc, needs_reversing) = s_get_blastn_mask(mask, i as u32);
+        for loc in ranges(loc) {
+            if let Some(seqint) = s_masked_region(query_interval, &target, loc)? {
                 query_masks.push(CSeqLocInfo::new(seqint, eFrameNotSet)?);
             }
-            loc = (*loc).next;
         }
         if needs_reversing {
             query_masks.reverse();
@@ -397,22 +394,21 @@ unsafe fn s_convert_blastn_masks(query_intervals: &[CSeq_interval], mask: *const
 }
 
 /// Converts a BlastMaskLoc internal structure into an object returned by the C++ API.
-pub unsafe fn blast_get_seq_loc_info_vector(
+pub fn blast_get_seq_loc_info_vector(
     program: EBlastProgramType,
     queries: &CPacked_seqint,
-    mask: *const BlastMaskLoc,
+    mask: &BlastMaskLoc,
     mask_v: &mut TSeqLocInfoVector,
 ) -> Result<(), CException> {
-    debug_assert!(!mask.is_null());
     let num_contexts = blast_get_number_of_contexts(program);
     let query_intervals: &[CSeq_interval] = queries;
 
-    if query_intervals.len() != ((*mask).total_size as u32 / num_contexts) as usize {
+    if query_intervals.len() != (mask.total_size as u32 / num_contexts) as usize {
         let msg = STR!(
             "Blast_GetSeqLocInfoVector: number of query ids ",
             query_intervals.len().to_string(),
             " not equal to number of queries in mask ",
-            ((*mask).total_size as u32 / num_contexts).to_string()
+            (mask.total_size as u32 / num_contexts).to_string()
         );
         NCBI_THROW!(CBlastException, eInvalidArgument, msg);
     }
@@ -425,9 +421,8 @@ pub unsafe fn blast_get_seq_loc_info_vector(
         let target = TSeqRange::new(query_interval.from, query_interval.to);
         let mut query_masks = TMaskedQueryRegions::default();
         for index in 0..num_contexts {
-            let mut loc = *(*mask).seqloc_array.add(qindex * num_contexts as usize + index as usize);
-            while !loc.is_null() {
-                if let Some(seqint) = s_masked_region(query_interval, &target, &*(*loc).ssr)? {
+            for loc in ranges(mask.locs()[qindex * num_contexts as usize + index as usize].as_deref()) {
+                if let Some(seqint) = s_masked_region(query_interval, &target, loc)? {
                     let frame = blast_context_to_frame(program, index) as i32;
                     if frame == INT1_MAX as i32 {
                         let msg = STR!("Conversion from context to frame failed ", "for '", blast_program_name_from_type(program), "'");
@@ -435,7 +430,6 @@ pub unsafe fn blast_get_seq_loc_info_vector(
                     }
                     query_masks.push(CSeqLocInfo::new(seqint, frame)?);
                 }
-                loc = (*loc).next;
             }
         }
         mask_v.push(query_masks);

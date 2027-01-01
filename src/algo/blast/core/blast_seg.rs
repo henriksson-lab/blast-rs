@@ -1771,8 +1771,8 @@ pub fn s_merge_segs(seq: &SSequence, segs: &mut Vec<SSeg>) {
 /// @return the new BLAST specific representation
 pub fn s_segs_to_blast_seq_loc(segs: &[SSeg], offset: i32) -> CBlastSeqLoc {
     let mut seg_locs = CBlastSeqLoc::default();
-    for seg in segs.iter().rev() {
-        seg_locs.push_front(seg.begin + offset, seg.end + offset);
+    for seg in segs {
+        seg_locs.push(seg.begin + offset, seg.end + offset);
     }
     seg_locs
 }

@@ -239,9 +239,9 @@ pub unsafe fn rps_database(side: Side, domains: &[Vec<u8>], scale: f64) -> Box<R
             rows.push(vec![-BLAST_SCORE_MAX; 28]);
             let mut ptrs: Vec<*mut i32> = rows.iter_mut().map(|r| r.as_mut_ptr()).collect();
             let mut loc = null_mut();
-            f!(side, blast_filter::blast_seq_loc_new, oracle_blast_filter__BlastSeqLocNew, (_, _, _))(&mut loc, 0, d.len() as i32 - 1);
-            f!(side, blast_aalookup::blast_aa_lookup_index_query, oracle_blast_aalookup__BlastAaLookupIndexQuery, (_, _, _, _, _))(lut, ptrs.as_mut_ptr(), null_mut(), loc, *offsets.last().unwrap());
-            f!(side, blast_filter::blast_seq_loc_free, oracle_blast_filter__BlastSeqLocFree, (_))(loc);
+            add_range(side, &mut loc, 0, d.len() as i32 - 1);
+            f!(side, blast_aalookup::blast_aa_lookup_index_query, oracle_blast_aalookup__BlastAaLookupIndexQuery, (_, _, _, _, _))(lut, ptrs.as_mut_ptr(), null_mut(), loc.as_ref(), *offsets.last().unwrap());
+            give_back(side, blast_oracle::generated::oracle_blast_filter__BlastSeqLocFree as _, own(&mut loc).take());
             pssm.extend(rows.concat());
             for r in &p.ratios { freq.extend(r.iter().map(|&v| (v * 1e9).round() as i32)) }
             freq.extend([0; 28]);

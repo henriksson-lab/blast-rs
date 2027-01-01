@@ -273,7 +273,7 @@ impl CSetupFactory {
         }
 
         let mut blast_msg = vec![];
-        let core_masked_query_regions = CBlastMaskLoc::default();
+        let mut core_masked_query_regions = None;
 
         let query_info = query_data.get_query_info()?;
         let queries = query_data.get_sequence_blk()?;
@@ -287,7 +287,7 @@ impl CSetupFactory {
             }
 
             let mut retval: *mut BlastScoreBlk = null_mut();
-            let mut segments = null_mut();
+            let mut segments = None;
             let status = blast_main_set_up(
                 opts_memento.m_ProgramType,
                 opts_memento.m_QueryOpts,
@@ -295,15 +295,15 @@ impl CSetupFactory {
                 queries,
                 query_info,
                 rps_scale_factor,
-                if lookup_segments.is_some() { &mut segments } else { null_mut() },
-                core_masked_query_regions.as_ptr(),
+                lookup_segments.is_some().then_some(&mut segments),
+                Some(&mut core_masked_query_regions),
                 &mut retval,
                 &mut blast_msg,
                 Some(blast_find_matrix_path),
             );
 
             // Everything has an owner now, also after an error
-            let segments = CBlastSeqLoc::from_ptr(segments);
+            let segments = CBlastSeqLoc::from_list(segments);
             let retval = CBlastScoreBlk::new(retval);
 
             // Retrieve warnings and/or errors
@@ -315,9 +315,9 @@ impl CSetupFactory {
                 NCBI_THROW!(CBlastException, eCoreBlastError, msg);
             }
 
-            if let Some(masked_query_regions) = masked_query_regions {
+            if let (Some(masked_query_regions), Some(core_masked_query_regions)) = (masked_query_regions, &core_masked_query_regions) {
                 let query_locations = deref(s_local_query_data2_packed_seqint(query_data)?)?;
-                blast_get_seq_loc_info_vector(opts_memento.m_ProgramType, &query_locations, core_masked_query_regions.get(), masked_query_regions)?;
+                blast_get_seq_loc_info_vector(opts_memento.m_ProgramType, &query_locations, core_masked_query_regions, masked_query_regions)?;
             }
             if let Some(lookup_segments) = lookup_segments {
                 *lookup_segments = segments;

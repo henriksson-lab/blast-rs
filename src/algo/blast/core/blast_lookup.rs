@@ -151,23 +151,23 @@ pub unsafe extern "C-unwind" fn blast_lookup_index_query_exact_matches(
     charsize: i32,
     lut_word_length: i32,
     query: *mut BLAST_SequenceBlk,
-    locations: *mut BlastSeqLoc,
+    locations: Option<&BlastSeqLoc>,
 ) {
-    let mut loc: *mut BlastSeqLoc;
+    let mut loc: Option<&BlastSeqLoc>;
     let mut offset: i32;
     let mut seq: *mut u8;
     let mut word_target: *mut u8;
     let invalid_mask: u8 = (0xffi32 << charsize) as u8;
 
     loc = locations;
-    while !loc.is_null() {
-        let from: i32 = (*(*loc).ssr).left;
-        let to: i32 = (*(*loc).ssr).right;
+    while let Some(here) = loc {
+        let from: i32 = here.ssr.left;
+        let to: i32 = here.ssr.right;
 
         /* if this location is too small to fit a complete word, skip the
         location */
         if word_length > to - from + 1 {
-            loc = (*loc).next;
+            loc = here.next.as_deref();
             continue;
         }
 
@@ -208,7 +208,7 @@ pub unsafe extern "C-unwind" fn blast_lookup_index_query_exact_matches(
                 offset - lut_word_length,
             );
         }
-        loc = (*loc).next;
+        loc = here.next.as_deref();
     }
 }
 
@@ -340,26 +340,26 @@ pub unsafe extern "C-unwind" fn blast_hash_lookup_index_query_exact_matches(
     charsize: i32,
     lut_word_length: i32,
     query: *mut BLAST_SequenceBlk,
-    locations: *mut BlastSeqLoc,
+    locations: Option<&BlastSeqLoc>,
     hash_func: TNaLookupHashFunction,
     mask: u32,
     pv_array: *mut u32,
 ) {
-    let mut loc: *mut BlastSeqLoc;
+    let mut loc: Option<&BlastSeqLoc>;
     let mut offset: i32;
     let mut seq: *mut u8;
     let mut word_target: *mut u8;
     let invalid_mask: u8 = (0xffi32 << charsize) as u8;
 
     loc = locations;
-    while !loc.is_null() {
-        let from: i32 = (*(*loc).ssr).left;
-        let to: i32 = (*(*loc).ssr).right;
+    while let Some(here) = loc {
+        let from: i32 = here.ssr.left;
+        let to: i32 = here.ssr.right;
 
         /* if this location is too small to fit a complete word, skip the
         location */
         if word_length > to - from + 1 {
-            loc = (*loc).next;
+            loc = here.next.as_deref();
             continue;
         }
 
@@ -408,6 +408,6 @@ pub unsafe extern "C-unwind" fn blast_hash_lookup_index_query_exact_matches(
                 pv_array,
             );
         }
-        loc = (*loc).next;
+        loc = here.next.as_deref();
     }
 }

@@ -1,11 +1,11 @@
 //! Port of `include/algo/blast/core/blast_filter.h` and `src/algo/blast/core/blast_filter.c` (NCBI BLAST+ 2.17.0).
 
 use ncbi_toolkit::objtools::align_format::align_format_util::snprintf_double;
-use core::ffi::{CStr, c_char, c_long, c_void};
+use core::ffi::{CStr, c_char, c_long};
 use std::ffi::CString;
 use core::ptr::null_mut;
-use libc::{atoi, calloc, memcpy, memset, qsort, sscanf};
-use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastMaskLoc, BlastSeqLoc, CODON_LENGTH, NUM_FRAMES, SSeqRange, sfree};
+use libc::{atoi, sscanf};
+use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastMaskLoc, BlastSeqLoc, CODON_LENGTH, NUM_FRAMES, SSeqRange, end_of, ranges, ranges_mut};
 use crate::algo::blast::core::blast_message::{Blast_Message, blast_message_write, eBlastSevError, kBlastMessageNoContext};
 use crate::algo::blast::core::blast_options::{SBlastFilterOptions, SDustOptions, SRepeatFilterOptions, SSegOptions, SWindowMaskerOptions, eEmpty, kDustLevel, kDustLinker, kDustWindow, s_blast_filter_options_mask_at_hash, s_blast_filter_options_new, s_blast_filter_options_validate, s_dust_options_new, s_repeat_filter_options_new, s_seg_options_new, s_window_masker_options_new};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, eBlastTypeBlastn, eBlastTypeBlastx, eBlastTypeMapping};
@@ -13,7 +13,8 @@ use crate::algo::blast::core::blast_query_info::{BlastQueryInfo, blast_query_inf
 use crate::algo::blast::core::blast_setup::blast_seq_loc_restrict_to_interval;
 use crate::algo::blast::core::blast_seg::{kSegHicut, kSegLocut, kSegWindow, seg_parameters_new_aa, seq_buffer_seg};
 use crate::algo::blast::core::blast_util::{blast_context_to_frame, blast_get_number_of_contexts};
-use crate::algo::blast::core::c_array::{CText, TextRef};
+use crate::algo::blast::core::c_array::{CArray, CText, TextRef};
+use ncbi_toolkit::c_compat::qsort_slice;
 use crate::algo::blast::core::jumper::filter_queries_for_mapping;
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, MAX, NULLB, TRUE, blast_mem_dup};
 
@@ -540,71 +541,21 @@ pub fn blast_filtering_options_from_string(
     status
 }
 
-pub unsafe extern "C-unwind" fn blast_seq_loc_new(
-    head: *mut *mut BlastSeqLoc,
-    from: i32,
-    to: i32,
-) -> *mut BlastSeqLoc {
-    let loc: *mut BlastSeqLoc = calloc(1, size_of::<BlastSeqLoc>()).cast();
-    if loc.is_null() {
-        return null_mut();
-    }
-    (*loc).ssr = calloc(1, size_of::<SSeqRange>()).cast();
-    (*(*loc).ssr).left = from;
-    (*(*loc).ssr).right = to;
-
-    blast_seq_loc_append(head, loc)
+pub fn blast_seq_loc_new(head: &mut Option<Box<BlastSeqLoc>>, from: i32, to: i32) {
+    blast_seq_loc_append(head, Some(BlastSeqLoc::new(from, to)));
 }
 
-pub unsafe extern "C-unwind" fn blast_seq_loc_append(
-    head: *mut *mut BlastSeqLoc,
-    node: *mut BlastSeqLoc,
-) -> *mut BlastSeqLoc {
-    if node.is_null() {
-        return null_mut();
+pub fn blast_seq_loc_append(head: &mut Option<Box<BlastSeqLoc>>, node: Option<Box<BlastSeqLoc>>) {
+    if node.is_some() {
+        *end_of(head) = node;
     }
-
-    if !head.is_null() {
-        if !(*head).is_null() {
-            let mut tmp: *mut BlastSeqLoc = *head;
-            while !(*tmp).next.is_null() {
-                tmp = (*tmp).next;
-            }
-            (*tmp).next = node;
-        } else {
-            *head = node;
-        }
-    }
-
-    node
-}
-
-/// Makes a copy of the BlastSeqLoc and also a copy of the
-/// SSRange element.  Does not copy BlastSeqLoc that is pointed
-/// to by "next".
-/// @param source the object to be copied [in]
-/// @return another BlastSeqLoc*
-pub unsafe extern "C-unwind" fn s_blast_seq_loc_node_dup(source: *mut BlastSeqLoc) -> *mut BlastSeqLoc {
-    if source.is_null() {
-        return null_mut();
-    }
-    debug_assert!(!(*source).ssr.is_null());
-    blast_seq_loc_new(null_mut(), (*(*source).ssr).left, (*(*source).ssr).right)
 }
 
 /// Calculates number of links in a chain of BlastSeqLoc's.
 /// @param var Chain of BlastSeqLoc structures [in]
 /// @return Number of links in the chain.
-pub unsafe extern "C-unwind" fn s_blast_seq_loc_len(var: *const BlastSeqLoc) -> i32 {
-    let mut itr: *mut BlastSeqLoc = null_mut();
-    let mut retval: i32 = 0;
-
-    itr = var.cast_mut();
-    while !itr.is_null() {
-        itr = (*itr).next;
-        retval += 1;
-    }
-    retval
+pub extern "C-unwind" fn s_blast_seq_loc_len(var: Option<&BlastSeqLoc>) -> i32 {
+    ranges(var).count() as i32
 }
 
 /// Converts a BlastSeqLoc list to an array of pointers, each pointing to an
@@ -612,27 +563,15 @@ pub unsafe extern "C-unwind" fn s_blast_seq_loc_len(var: *const BlastSeqLoc) -> 
 /// to NULL
 /// @param list List to convert to an array of pointers [in]
 /// @param count number of elements populated in the array [out]
-pub unsafe extern "C-unwind" fn s_blast_seq_loc_list_to_array_of_pointers(
-    list: *const BlastSeqLoc,
-    count: *mut i32,
-) -> *mut *mut BlastSeqLoc {
-    let mut tmp: *mut BlastSeqLoc;
-    let retval: *mut *mut BlastSeqLoc;
-    let mut i: i32;
-    *count = 0;
-
-    if list.is_null() {
-        return null_mut();
+pub fn s_blast_seq_loc_list_to_array_of_pointers(mut list: Option<Box<BlastSeqLoc>>) -> Vec<Box<BlastSeqLoc>> {
+    if list.is_none() {
+        return vec![];
     }
 
-    *count = s_blast_seq_loc_len(list);
-    retval = calloc(*count as usize + 1, size_of::<*mut BlastSeqLoc>()).cast();
-    tmp = list.cast_mut();
-    i = 0;
-    while !tmp.is_null() && i < *count {
-        *retval.offset(i as isize) = tmp;
-        tmp = (*tmp).next;
-        i += 1;
+    let mut retval = Vec::with_capacity(s_blast_seq_loc_len(list.as_deref()) as usize);
+    while let Some(mut loc) = list {
+        list = loc.next.take();
+        retval.push(loc);
     }
     retval
 }
@@ -640,109 +579,38 @@ pub unsafe extern "C-unwind" fn s_blast_seq_loc_list_to_array_of_pointers(
 /// Reverse elements in the list
 /// @param head pointer to pointer to the head of the list. [in|out]
 /// (this is not declared static so that it can be tested in the unit tests
-pub unsafe extern "C-unwind" fn blast_seq_loc_list_reverse(head: *mut *mut BlastSeqLoc) {
-    let mut ptrs: *mut *mut BlastSeqLoc = null_mut(); /* array of pointers to BlastSeqLoc elements */
-    let mut num_elems: i32 = 0;
-    let mut i: i32 = 0;
-
-    if head.is_null() {
-        return;
+pub extern "C-unwind" fn blast_seq_loc_list_reverse(head: &mut Option<Box<BlastSeqLoc>>) {
+    for mut loc in s_blast_seq_loc_list_to_array_of_pointers(head.take()) {
+        loc.next = head.take();
+        *head = Some(loc);
     }
-
-    ptrs = s_blast_seq_loc_list_to_array_of_pointers(*head, &raw mut num_elems);
-    if num_elems == 0 {
-        return;
-    }
-    debug_assert!(!ptrs.is_null());
-    *head = *ptrs.offset((num_elems - 1) as isize);
-    i = num_elems - 1;
-    while i > 0 {
-        (**ptrs.offset(i as isize)).next = *ptrs.offset((i - 1) as isize);
-        i -= 1;
-    }
-    (**ptrs.add(0)).next = null_mut();
-    sfree!(ptrs);
 }
 
-pub unsafe extern "C-unwind" fn blast_seq_loc_node_free(mut loc: *mut BlastSeqLoc) -> *mut BlastSeqLoc {
-    if loc.is_null() {
-        return null_mut();
-    }
-    sfree!((*loc).ssr);
-    sfree!(loc);
-    null_mut()
-}
-
-pub unsafe extern "C-unwind" fn blast_seq_loc_free(mut loc: *mut BlastSeqLoc) -> *mut BlastSeqLoc {
-    while !loc.is_null() {
-        let next_loc: *mut BlastSeqLoc = (*loc).next;
-        loc = blast_seq_loc_node_free(loc);
-        loc = next_loc;
-    }
-    null_mut()
-}
-
-pub unsafe extern "C-unwind" fn blast_seq_loc_list_dup(mut head: *mut BlastSeqLoc) -> *mut BlastSeqLoc {
-    let mut retval: *mut BlastSeqLoc = null_mut();
-    let mut retval_tail: *mut BlastSeqLoc = null_mut();
-
-    while !head.is_null() {
-        retval_tail = blast_seq_loc_append(
-            if !retval_tail.is_null() { &raw mut retval_tail } else { &raw mut retval },
-            s_blast_seq_loc_node_dup(head),
-        );
-        head = (*head).next;
-    }
-
-    retval
-}
-
-pub unsafe extern "C-unwind" fn blast_mask_loc_new(total: i32) -> *mut BlastMaskLoc {
-    let retval: *mut BlastMaskLoc = calloc(1, size_of::<BlastMaskLoc>()).cast();
-    (*retval).total_size = total;
-    if total > 0 {
-        (*retval).seqloc_array = calloc(total as usize, size_of::<*mut BlastSeqLoc>()).cast();
+pub extern "C-unwind" fn blast_seq_loc_list_dup(head: Option<&BlastSeqLoc>) -> Option<Box<BlastSeqLoc>> {
+    let mut retval = None;
+    let mut retval_tail = &mut retval;
+    for ssr in ranges(head) {
+        let mut node = None;
+        blast_seq_loc_new(&mut node, ssr.left, ssr.right);
+        retval_tail = end_of(retval_tail);
+        blast_seq_loc_append(retval_tail, node);
     }
     retval
 }
 
-pub unsafe extern "C-unwind" fn blast_mask_loc_dup(mask_loc: *const BlastMaskLoc) -> *mut BlastMaskLoc {
-    let mut retval: *mut BlastMaskLoc = null_mut();
-    let mut index: i32 = 0;
-
-    if mask_loc.is_null() {
-        return null_mut();
-    }
-
-    retval = blast_mask_loc_new((*mask_loc).total_size);
-
-    index = 0;
-    while index < (*mask_loc).total_size {
-        *(*retval).seqloc_array.offset(index as isize) =
-            blast_seq_loc_list_dup(*(*mask_loc).seqloc_array.offset(index as isize));
-        index += 1;
-    }
-
-    retval
+pub extern "C-unwind" fn blast_mask_loc_new(total: i32) -> Box<BlastMaskLoc> {
+    Box::new(BlastMaskLoc { total_size: total, seqloc_array: (total > 0).then(|| CArray::with_defaults(total as usize)) })
 }
 
-pub unsafe extern "C-unwind" fn blast_mask_loc_free(mut mask_loc: *mut BlastMaskLoc) -> *mut BlastMaskLoc {
-    let mut index: i32;
+pub extern "C-unwind" fn blast_mask_loc_dup(mask_loc: Option<&BlastMaskLoc>) -> Option<Box<BlastMaskLoc>> {
+    let mask_loc = mask_loc?;
 
-    if mask_loc.is_null() {
-        return null_mut();
+    let mut retval = blast_mask_loc_new(mask_loc.total_size);
+    for (copy, locs) in retval.locs_mut().iter_mut().zip(mask_loc.locs()) {
+        *copy = blast_seq_loc_list_dup(locs.as_deref());
     }
 
-    index = 0;
-    while index < (*mask_loc).total_size {
-        if !(*mask_loc).seqloc_array.is_null() {
-            blast_seq_loc_free(*(*mask_loc).seqloc_array.offset(index as isize));
-        }
-        index += 1;
-    }
-    sfree!((*mask_loc).seqloc_array);
-    sfree!(mask_loc);
-    null_mut()
+    Some(retval)
 }
 
 /// Given a BlastMaskLoc with an array of lists of DNA mask locations,
@@ -756,65 +624,54 @@ pub unsafe extern "C-unwind" fn blast_mask_loc_free(mut mask_loc: *mut BlastMask
 /// @param query_info Query information structure, containing contexts data [in]
 /// @note This function does NOT take into consideration the strands requested
 /// to be searched, which is INCONSISTENT with what the C++ API does.
-pub unsafe extern "C-unwind" fn blast_mask_loc_dna_to_protein(
-    mask_loc: *mut BlastMaskLoc,
-    query_info: *const BlastQueryInfo,
+pub extern "C-unwind" fn blast_mask_loc_dna_to_protein(
+    mask_loc: Option<&mut BlastMaskLoc>,
+    query_info: &BlastQueryInfo,
 ) -> i16 {
     let mut seq_index: u32;
-    let mut dna_seqlocs: [*mut BlastSeqLoc; NUM_FRAMES as usize] = core::mem::zeroed();
 
-    if mask_loc.is_null() {
+    let Some(mask_loc) = mask_loc else {
         return 0;
-    }
+    };
 
     /* Check that the array size in BlastMaskLoc corresponds to the number
     of contexts in BlastQueryInfo. */
-    debug_assert!((*mask_loc).total_size == (*query_info).last_context() + 1);
+    debug_assert!(mask_loc.total_size == query_info.last_context() + 1);
 
     /* Loop over multiple DNA sequences */
     seq_index = 0;
-    while seq_index < (*query_info).num_queries as u32 {
+    while seq_index < query_info.num_queries as u32 {
         let ctx_idx: u32 = NUM_FRAMES as u32 * seq_index;
         let dna_length: i32 =
-            blast_query_info_get_query_length(&*query_info, eBlastTypeBlastx, seq_index as i32);
+            blast_query_info_get_query_length(query_info, eBlastTypeBlastx, seq_index as i32);
         let mut context: i32;
 
         /* Save the DNA masking locations, as they'll be freed and overwritten
          * by their translations */
-        memset((&raw mut dna_seqlocs).cast(), 0, size_of_val(&dna_seqlocs));
-        memcpy(
-            (&raw mut dna_seqlocs).cast(),
-            (*mask_loc).seqloc_array.add(ctx_idx as usize).cast(),
-            size_of_val(&dna_seqlocs),
-        );
-        memset((*mask_loc).seqloc_array.add(ctx_idx as usize).cast(), 0, size_of_val(&dna_seqlocs));
+        let seqlocs = &mut mask_loc.locs_mut()[ctx_idx as usize..];
+        let dna_seqlocs: [Option<Box<BlastSeqLoc>>; NUM_FRAMES as usize] =
+            core::array::from_fn(|frame| seqlocs[frame].take());
 
         /* Reproduce this mask for all 6 frames, with translated coordinates */
         context = 0;
         while context < NUM_FRAMES {
             let frame: i16 = blast_context_to_frame(eBlastTypeBlastx, context as u32) as i16;
-            let mut frame_seqloc: *mut BlastSeqLoc = dna_seqlocs[context as usize];
-            let mut prot_tail: *mut BlastSeqLoc = null_mut();
-            let mut itr: *mut BlastSeqLoc = null_mut();
+            let mut prot_tail = &mut seqlocs[context as usize];
 
             /* If no masks were provided for some frames, use the first one */
-            if frame_seqloc.is_null() && !dna_seqlocs[0].is_null() {
-                frame_seqloc = dna_seqlocs[0];
-            }
-            itr = frame_seqloc;
-            while !itr.is_null() {
+            let frame_seqloc = dna_seqlocs[context as usize].as_deref().or(dna_seqlocs[0].as_deref());
+            for seq_range in ranges(frame_seqloc) {
                 let mut from: i32;
                 let mut to: i32;
-                let seq_range: *mut SSeqRange = (*itr).ssr;
                 /* masks should be 0-offset */
-                debug_assert!((*seq_range).right < dna_length);
-                debug_assert!((*seq_range).left >= 0);
+                debug_assert!(seq_range.right < dna_length);
+                debug_assert!(seq_range.left >= 0);
                 if frame < 0 {
-                    from = (dna_length + frame as i32 - (*seq_range).right) / CODON_LENGTH;
-                    to = (dna_length + frame as i32 - (*seq_range).left) / CODON_LENGTH;
+                    from = (dna_length + frame as i32 - seq_range.right) / CODON_LENGTH;
+                    to = (dna_length + frame as i32 - seq_range.left) / CODON_LENGTH;
                 } else {
-                    from = ((*seq_range).left - frame as i32 + 1) / CODON_LENGTH;
-                    to = ((*seq_range).right - frame as i32 + 1) / CODON_LENGTH;
+                    from = (seq_range.left - frame as i32 + 1) / CODON_LENGTH;
+                    to = (seq_range.right - frame as i32 + 1) / CODON_LENGTH;
                 }
 
                 if from < 0 {
@@ -823,41 +680,28 @@ pub unsafe extern "C-unwind" fn blast_mask_loc_dna_to_protein(
                 if to < 0 {
                     to = 0;
                 }
-                if from >= (*query_info).contexts()[(ctx_idx + context as u32) as usize].query_length {
+                if from >= query_info.contexts()[(ctx_idx + context as u32) as usize].query_length {
                     from =
-                        (*query_info).contexts()[(ctx_idx + context as u32) as usize].query_length - 1;
+                        query_info.contexts()[(ctx_idx + context as u32) as usize].query_length - 1;
                 }
-                if to >= (*query_info).contexts()[(ctx_idx + context as u32) as usize].query_length {
-                    to = (*query_info).contexts()[(ctx_idx + context as u32) as usize].query_length - 1;
+                if to >= query_info.contexts()[(ctx_idx + context as u32) as usize].query_length {
+                    to = query_info.contexts()[(ctx_idx + context as u32) as usize].query_length - 1;
                 }
 
                 debug_assert!(from >= 0);
                 debug_assert!(to >= 0);
                 debug_assert!(
-                    from < (*query_info).contexts()[(ctx_idx + context as u32) as usize].query_length
+                    from < query_info.contexts()[(ctx_idx + context as u32) as usize].query_length
                 );
                 debug_assert!(
-                    to < (*query_info).contexts()[(ctx_idx + context as u32) as usize].query_length
+                    to < query_info.contexts()[(ctx_idx + context as u32) as usize].query_length
                 );
 
                 /* Cache the tail of the list to avoid the overhead of
                  * traversing the list when appending to it */
-                prot_tail = blast_seq_loc_new(
-                    if !prot_tail.is_null() {
-                        &raw mut prot_tail
-                    } else {
-                        (*mask_loc).seqloc_array.add((ctx_idx + context as u32) as usize)
-                    },
-                    from,
-                    to,
-                );
-                itr = (*itr).next;
+                prot_tail = end_of(prot_tail);
+                blast_seq_loc_new(prot_tail, from, to);
             }
-            context += 1;
-        }
-        context = 0;
-        while context < NUM_FRAMES {
-            blast_seq_loc_free(dna_seqlocs[context as usize]);
             context += 1;
         }
         seq_index += 1;
@@ -870,47 +714,44 @@ pub unsafe extern "C-unwind" fn blast_mask_loc_dna_to_protein(
 /// frame, recalculates all mask offsets in terms of the DNA sequence.
 /// @param mask_loc Mask locations structure [in|out]
 /// @param query_info Query information structure, containing contexts data [in]
-pub unsafe extern "C-unwind" fn blast_mask_loc_protein_to_dna(
-    mask_loc: *mut BlastMaskLoc,
-    query_info: *const BlastQueryInfo,
+pub extern "C-unwind" fn blast_mask_loc_protein_to_dna(
+    mask_loc: Option<&mut BlastMaskLoc>,
+    query_info: &BlastQueryInfo,
 ) -> i16 {
     let status: i16 = 0;
     let mut index: i32;
 
     /* If there is not mask, there is nothing to convert to DNA coordinates,
     hence just return. */
-    if mask_loc.is_null() {
+    let Some(mask_loc) = mask_loc else {
         return 0;
-    }
+    };
 
     /* Check that the array size in BlastMaskLoc corresponds to the number
     of contexts in BlastQueryInfo. */
-    debug_assert!((*mask_loc).total_size == (*query_info).last_context() + 1);
+    debug_assert!(mask_loc.total_size == query_info.last_context() + 1);
 
     /* Loop over all DNA sequences */
     index = 0;
-    while index < (*query_info).num_queries {
+    while index < query_info.num_queries {
         let frame_start: i32 = index * NUM_FRAMES;
         let mut frame_index: i32;
-        let dna_length: i32 = blast_query_info_get_query_length(&*query_info, eBlastTypeBlastx, index);
+        let dna_length: i32 = blast_query_info_get_query_length(query_info, eBlastTypeBlastx, index);
         /* Loop over all frames of one DNA sequence */
         frame_index = frame_start;
         while frame_index < frame_start + NUM_FRAMES {
-            let mut loc: *mut BlastSeqLoc;
             let frame: i16 =
                 blast_context_to_frame(eBlastTypeBlastx, (frame_index % NUM_FRAMES) as u32) as i16;
             /* Loop over all mask locations for a given frame */
-            loc = *(*mask_loc).seqloc_array.offset(frame_index as isize);
-            while !loc.is_null() {
+            for seq_range in ranges_mut(mask_loc.locs_mut()[frame_index as usize].as_deref_mut()) {
                 let mut from: i32 = 0;
                 let mut to: i32 = 0;
-                let seq_range: *mut SSeqRange = (*loc).ssr;
                 if frame < 0 {
-                    to = dna_length - CODON_LENGTH * (*seq_range).left + frame as i32;
-                    from = dna_length - CODON_LENGTH * (*seq_range).right + frame as i32 + 1;
+                    to = dna_length - CODON_LENGTH * seq_range.left + frame as i32;
+                    from = dna_length - CODON_LENGTH * seq_range.right + frame as i32 + 1;
                 } else {
-                    from = CODON_LENGTH * (*seq_range).left + frame as i32 - 1;
-                    to = CODON_LENGTH * (*seq_range).right + frame as i32 - 1;
+                    from = CODON_LENGTH * seq_range.left + frame as i32 - 1;
+                    to = CODON_LENGTH * seq_range.right + frame as i32 - 1;
                 }
 
                 if from < 0 {
@@ -931,9 +772,8 @@ pub unsafe extern "C-unwind" fn blast_mask_loc_protein_to_dna(
                 debug_assert!(from < dna_length);
                 debug_assert!(to < dna_length);
 
-                (*seq_range).left = from;
-                (*seq_range).right = to;
-                loc = (*loc).next;
+                seq_range.left = from;
+                seq_range.right = to;
             }
             frame_index += 1;
         }
@@ -943,15 +783,13 @@ pub unsafe extern "C-unwind" fn blast_mask_loc_protein_to_dna(
 }
 
 /// Used for qsort, compares two SeqLoc's by starting position.
-pub unsafe extern "C" fn s_seq_range_sort_by_start_position(vp1: *const c_void, vp2: *const c_void) -> i32 {
-    let v1: *mut BlastSeqLoc = *vp1.cast_mut().cast();
-    let v2: *mut BlastSeqLoc = *vp2.cast_mut().cast();
-    let loc1: *mut SSeqRange = (*v1).ssr;
-    let loc2: *mut SSeqRange = (*v2).ssr;
+pub fn s_seq_range_sort_by_start_position(v1: &Box<BlastSeqLoc>, v2: &Box<BlastSeqLoc>) -> i32 {
+    let loc1 = &v1.ssr;
+    let loc2 = &v2.ssr;
 
-    if (*loc1).left < (*loc2).left {
+    if loc1.left < loc2.left {
         return -1;
-    } else if (*loc1).left > (*loc2).left {
+    } else if loc1.left > loc2.left {
         return 1;
     } else {
         return 0;
@@ -963,57 +801,28 @@ pub unsafe extern "C" fn s_seq_range_sort_by_start_position(vp1: *const c_void, 
 /// @param mask_loc The list of masks to be merged (in place) [in|out]
 /// @param link_value Largest gap size between locations for which they
 ///                   should be linked together [in]
-pub unsafe extern "C-unwind" fn blast_seq_loc_combine(mask_loc: *mut *mut BlastSeqLoc, link_value: i32) {
-    let mut ptrs: *mut *mut BlastSeqLoc = null_mut();
-    let mut i: i32 = 0;
-    let mut num_elems: i32 = 0;
-
+pub extern "C-unwind" fn blast_seq_loc_combine(mask_loc: &mut Option<Box<BlastSeqLoc>>, link_value: i32) {
     /* Break up the list into an array of pointers and sort it */
-    ptrs = s_blast_seq_loc_list_to_array_of_pointers(*mask_loc, &raw mut num_elems);
-    if num_elems == 0 {
+    let mut ptrs = s_blast_seq_loc_list_to_array_of_pointers(mask_loc.take());
+    qsort_slice(&mut ptrs, s_seq_range_sort_by_start_position);
+
+    /* Merge the overlapping elements, and rebuild the linked list */
+    let mut ptrs = ptrs.into_iter();
+    let Some(mut curr_tail) = ptrs.next() else {
         return;
-    }
-    debug_assert!(!ptrs.is_null());
-    qsort(
-        ptrs.cast(),
-        num_elems as usize,
-        size_of::<*mut BlastSeqLoc>(),
-        Some(s_seq_range_sort_by_start_position),
-    );
+    };
+    let mut tail = mask_loc;
+    for next in ptrs {
+        let stop: i32 = curr_tail.ssr.right;
 
-    /* Merge the overlapping elements */
-    {
-        *mask_loc = *ptrs.add(0);
-        let mut curr_tail: *mut BlastSeqLoc = *mask_loc;
-        i = 0;
-        while i < num_elems - 1 {
-            let next_ssr: *const SSeqRange = (**ptrs.offset((i + 1) as isize)).ssr;
-            let stop: i32 = (*(*curr_tail).ssr).right;
-
-            if stop + link_value > (*next_ssr).left {
-                (*(*curr_tail).ssr).right = MAX(stop, (*next_ssr).right);
-                *ptrs.offset((i + 1) as isize) = blast_seq_loc_node_free(*ptrs.offset((i + 1) as isize));
-            } else {
-                curr_tail = *ptrs.offset((i + 1) as isize);
-            }
-            i += 1;
+        if stop + link_value > next.ssr.left {
+            curr_tail.ssr.right = MAX(stop, next.ssr.right);
+        } else {
+            *tail = Some(core::mem::replace(&mut curr_tail, next));
+            tail = end_of(tail);
         }
     }
-
-    /* Rebuild the linked list */
-    {
-        let mut tail: *mut BlastSeqLoc = *mask_loc;
-        i = 1;
-        while i < num_elems {
-            if !(*ptrs.offset(i as isize)).is_null() {
-                (*tail).next = *ptrs.offset(i as isize);
-                tail = *ptrs.offset(i as isize);
-            }
-            i += 1;
-        }
-        (*tail).next = null_mut();
-    }
-    sfree!(ptrs);
+    *tail = Some(curr_tail);
 }
 
 /// This function takes the list of mask locations (i.e., regions that
@@ -1030,27 +839,22 @@ pub unsafe extern "C-unwind" fn blast_seq_loc_combine(mask_loc: *mut *mut BlastS
 /// @param mask_loc All mask locations [in]
 /// @param complement_mask Linked list of SSeqRange*s in the concatenated
 ///                        sequence to be indexed in the lookup table . [out]
-pub unsafe extern "C-unwind" fn blast_complement_mask_locations(
+pub extern "C-unwind" fn blast_complement_mask_locations(
     program_number: EBlastProgramType,
-    query_info: *const BlastQueryInfo,
-    mask_loc: *const BlastMaskLoc,
-    complement_mask: *mut *mut BlastSeqLoc,
+    query_info: &BlastQueryInfo,
+    mut mask_loc: Option<&mut BlastMaskLoc>,
+    complement_mask: &mut Option<Box<BlastSeqLoc>>,
 ) -> i16 {
     let mut context: i32;
     let k_is_nucl: Boolean =
         (program_number == eBlastTypeBlastn || program_number == eBlastTypeMapping) as Boolean;
     /* Pointer to the tail of the complement_mask
     linked list */
-    let mut tail: *mut BlastSeqLoc = null_mut();
+    *complement_mask = None;
+    let mut tail = complement_mask;
 
-    if complement_mask.is_null() {
-        return -1;
-    }
-
-    *complement_mask = null_mut();
-
-    context = (*query_info).first_context;
-    while context <= (*query_info).last_context() {
+    context = query_info.first_context;
+    while context <= query_info.last_context() {
         let mut first: Boolean = TRUE; /* Specifies beginning of query. */
         let mut last_interval_open: Boolean = TRUE; /* if TRUE last interval needs to be closed. */
         let start_offset: i32;
@@ -1059,45 +863,39 @@ pub unsafe extern "C-unwind" fn blast_complement_mask_locations(
         let mut filter_end: i32;
         let mut left: i32 = 0;
         let mut right: i32; /* Used for left/right extent of a region. */
-        let mut loc: *mut BlastSeqLoc = null_mut();
 
-        if (*query_info).contexts()[context as usize].is_valid == FALSE {
+        if query_info.contexts()[context as usize].is_valid == FALSE {
             context += 1;
             continue;
         }
 
-        start_offset = (*query_info).contexts()[context as usize].query_offset;
-        end_offset = (*query_info).contexts()[context as usize].query_length + start_offset - 1;
+        start_offset = query_info.contexts()[context as usize].query_offset;
+        end_offset = query_info.contexts()[context as usize].query_length + start_offset - 1;
         debug_assert!(start_offset <= end_offset);
 
         /* mask_loc NULL is simply the case that NULL was passed in, which we
         take to mean that nothing on query is masked. */
-        if mask_loc.is_null() || (*(*mask_loc).seqloc_array.offset(context as isize)).is_null() {
+        let Some(mask) = mask_loc.as_deref_mut().map(|m| &mut m.locs_mut()[context as usize]).filter(|m| m.is_some()) else {
             /* Cache the tail of the list to avoid the overhead of traversing the
              * list when appending to it */
-            tail = blast_seq_loc_new(
-                if !tail.is_null() { &raw mut tail } else { complement_mask },
-                start_offset,
-                end_offset,
-            );
+            tail = end_of(tail);
+            blast_seq_loc_new(tail, start_offset, end_offset);
             context += 1;
             continue;
-        }
+        };
 
         if blast_is_reverse_strand(k_is_nucl, context) != 0 {
-            blast_seq_loc_list_reverse((*mask_loc).seqloc_array.offset(context as isize));
+            blast_seq_loc_list_reverse(mask);
         }
-        loc = *(*mask_loc).seqloc_array.offset(context as isize);
 
         first = TRUE;
-        while !loc.is_null() {
-            let seq_range: *mut SSeqRange = (*loc).ssr;
+        for seq_range in ranges(mask.as_deref()) {
             if blast_is_reverse_strand(k_is_nucl, context) != 0 {
-                filter_start = end_offset - (*seq_range).right;
-                filter_end = end_offset - (*seq_range).left;
+                filter_start = end_offset - seq_range.right;
+                filter_end = end_offset - seq_range.left;
             } else {
-                filter_start = start_offset + (*seq_range).left;
-                filter_end = start_offset + (*seq_range).right;
+                filter_start = start_offset + seq_range.left;
+                filter_end = start_offset + seq_range.right;
             }
             /* The canonical "state" at the top of this
             while loop is that both "left" and "right" have
@@ -1115,7 +913,6 @@ pub unsafe extern "C-unwind" fn blast_complement_mask_locations(
                 } else {
                     /* beginning of sequence filtered */
                     left = filter_end + 1;
-                    loc = (*loc).next;
                     continue;
                 }
             }
@@ -1124,8 +921,8 @@ pub unsafe extern "C-unwind" fn blast_complement_mask_locations(
 
             /* Cache the tail of the list to avoid the overhead of traversing the
              * list when appending to it */
-            tail =
-                blast_seq_loc_new(if !tail.is_null() { &raw mut tail } else { complement_mask }, left, right);
+            tail = end_of(tail);
+            blast_seq_loc_new(tail, left, right);
             if filter_end >= end_offset {
                 /* last masked region at end of sequence */
                 last_interval_open = FALSE;
@@ -1133,7 +930,6 @@ pub unsafe extern "C-unwind" fn blast_complement_mask_locations(
             } else {
                 left = filter_end + 1;
             }
-            loc = (*loc).next;
         }
 
         if last_interval_open != 0 {
@@ -1141,8 +937,8 @@ pub unsafe extern "C-unwind" fn blast_complement_mask_locations(
             right = end_offset;
             /* Cache the tail of the list to avoid the overhead of traversing the
              * list when appending to it */
-            tail =
-                blast_seq_loc_new(if !tail.is_null() { &raw mut tail } else { complement_mask }, left, right);
+            tail = end_of(tail);
+            blast_seq_loc_new(tail, left, right);
         }
         context += 1;
     }
@@ -1164,23 +960,19 @@ pub unsafe fn blast_set_up_filter(
     sequence: *mut u8,
     length: i32,
     offset: i32,
-    filter_options: *const SBlastFilterOptions,
-    seqloc_retval: *mut *mut BlastSeqLoc,
+    filter_options: &SBlastFilterOptions,
+    seqloc_retval: &mut Option<Box<BlastSeqLoc>>,
     blast_message: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
     let mut status: i16 = 0; /* return value. */
 
-    debug_assert!(!filter_options.is_null());
-    debug_assert!(!seqloc_retval.is_null());
+    *seqloc_retval = None;
 
-    *seqloc_retval = null_mut();
-
-    status = s_blast_filter_options_validate(program_number, filter_options.as_ref(), blast_message);
+    status = s_blast_filter_options_validate(program_number, Some(filter_options), blast_message);
     if status != 0 {
         return status;
     }
 
-    let filter_options = &*filter_options;
     if let Some(seg_options) = &filter_options.seg_options {
         let mut sparamsp = seg_parameters_new_aa();
         sparamsp.overlaps = TRUE;
@@ -1195,7 +987,7 @@ pub unsafe fn blast_set_up_filter(
         }
 
         let sequence = core::slice::from_raw_parts(sequence, length.max(0) as usize);
-        *seqloc_retval = seq_buffer_seg(sequence, offset, &mut sparamsp).release();
+        *seqloc_retval = seq_buffer_seg(sequence, offset, &mut sparamsp).into_list();
     }
 
     if let Some(read_quality_options) = &filter_options.read_quality_options {
@@ -1203,7 +995,7 @@ pub unsafe fn blast_set_up_filter(
             sequence,
             length,
             offset,
-            &**read_quality_options,
+            read_quality_options,
             seqloc_retval,
         );
     }
@@ -1214,11 +1006,10 @@ pub unsafe fn blast_set_up_filter(
 /// Converts reverse strand coordinates to forward strand in place.
 /// @param masks BlastSeqLoc to be reversed [in|out]
 /// @param query_length length of query [in]
-pub unsafe extern "C-unwind" fn blast_seq_loc_reverse(mut masks: *mut BlastSeqLoc, query_length: i32) {
-    while !masks.is_null() {
-        (*(*masks).ssr).left = query_length - 1 - (*(*masks).ssr).right;
-        (*(*masks).ssr).right = query_length - 1 - (*(*masks).ssr).left;
-        masks = (*masks).next;
+pub extern "C-unwind" fn blast_seq_loc_reverse(masks: Option<&mut BlastSeqLoc>, query_length: i32) {
+    for ssr in ranges_mut(masks) {
+        ssr.left = query_length - 1 - ssr.right;
+        ssr.right = query_length - 1 - ssr.left;
     }
 }
 
@@ -1233,11 +1024,11 @@ pub unsafe extern "C-unwind" fn blast_seq_loc_reverse(mut masks: *mut BlastSeqLo
 /// @return zero on success
 pub unsafe fn s_get_filtering_locations_for_one_context(
     query_blk: *mut BLAST_SequenceBlk,
-    query_info: *const BlastQueryInfo,
+    query_info: &BlastQueryInfo,
     context: i32,
     program_number: EBlastProgramType,
-    filter_options: *const SBlastFilterOptions,
-    filter_out: *mut *mut BlastSeqLoc,
+    filter_options: &SBlastFilterOptions,
+    filter_out: &mut Option<Box<BlastSeqLoc>>,
     blast_message: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
     let mut status: i16 = 0;
@@ -1272,7 +1063,7 @@ pub unsafe fn s_get_filtering_locations_for_one_context(
 
     if blast_is_reverse_strand(k_is_nucl, context) == TRUE {
         /* Reverse this as it's on minus strand. */
-        blast_seq_loc_reverse(*filter_out, query_length);
+        blast_seq_loc_reverse(filter_out.as_deref_mut(), query_length);
     }
 
     /* Extract the mask locations corresponding to this query
@@ -1284,13 +1075,14 @@ pub unsafe fn s_get_filtering_locations_for_one_context(
     {
         /* Auxiliary locations for lower-case masking or any other masking
          * which occurred outside of CORE BLAST */
-        let mut lcase_mask_slp: *mut BlastSeqLoc = null_mut();
-        if !(*query_blk).lcase_mask.is_null() && !(*(*query_blk).lcase_mask).seqloc_array.is_null() {
-            debug_assert!(context < (*(*query_blk).lcase_mask).total_size);
-            lcase_mask_slp = *(*(*query_blk).lcase_mask).seqloc_array.offset(context as isize);
+        let mut lcase_mask_slp = None;
+        if let Some(lcase_mask) = (*query_blk).lcase_mask.as_mut()
+            && let Some(seqloc_array) = lcase_mask.seqloc_array.as_deref_mut()
+        {
+            debug_assert!(context < lcase_mask.total_size);
             /* Set location list to NULL, to allow safe memory deallocation,
             ownership transferred to filter_out below. */
-            *(*(*query_blk).lcase_mask).seqloc_array.offset(context as isize) = null_mut();
+            lcase_mask_slp = seqloc_array[context as usize].take();
         }
 
         /* Attach the lower case mask locations to the filter locations and
@@ -1312,34 +1104,34 @@ pub unsafe fn s_get_filtering_locations_for_one_context(
 /// @param blast_message message that needs to be sent back to user.
 pub unsafe fn blast_set_up_get_filtering_locations(
     query_blk: *mut BLAST_SequenceBlk,
-    query_info: *const BlastQueryInfo,
+    query_info: &BlastQueryInfo,
     program_number: EBlastProgramType,
-    filter_options: *const SBlastFilterOptions,
-    filter_maskloc: *mut *mut BlastMaskLoc,
+    filter_options: &SBlastFilterOptions,
+    filter_maskloc: &mut Option<Box<BlastMaskLoc>>,
     blast_message: &mut Vec<Blast_Message>,
 ) -> i16 {
     let mut status: i16 = 0;
     let mut context: i32 = 0; /* loop variable. */
     let k_num_contexts: i32 = (*query_info).last_context() + 1;
 
-    debug_assert!(!query_info.is_null() && !query_blk.is_null() && !filter_maskloc.is_null());
+    debug_assert!(!query_blk.is_null());
 
     debug_assert!(
         k_num_contexts as u32
             == (*query_info).num_queries as u32 * blast_get_number_of_contexts(program_number)
     );
-    *filter_maskloc = blast_mask_loc_new(k_num_contexts);
+    let filter_maskloc = filter_maskloc.insert(blast_mask_loc_new(k_num_contexts));
 
     context = (*query_info).first_context;
     while context <= (*query_info).last_context() {
-        let mut filter_per_context: *mut BlastSeqLoc = null_mut();
+        let mut filter_per_context: Option<Box<BlastSeqLoc>> = None;
         status = s_get_filtering_locations_for_one_context(
             query_blk,
             query_info,
             context,
             program_number,
             filter_options,
-            &raw mut filter_per_context,
+            &mut filter_per_context,
             Some(&mut *blast_message),
         );
         if status != 0 {
@@ -1351,7 +1143,7 @@ pub unsafe fn blast_set_up_get_filtering_locations(
         protein coordinates, because the DNA lengths of sequences are
         not available here. The caller must take care of converting
         them back to nucleotide coordinates. */
-        *(**filter_maskloc).seqloc_array.offset(context as isize) = filter_per_context;
+        filter_maskloc.locs_mut()[context as usize] = filter_per_context;
         context += 1;
     }
     0
@@ -1371,23 +1163,23 @@ pub unsafe extern "C-unwind" fn blast_mask_the_residues(
     buffer: *mut u8,
     length: i32,
     is_na: Boolean,
-    mut mask_loc: *const BlastSeqLoc,
+    mask_loc: Option<&BlastSeqLoc>,
     reverse: Boolean,
     offset: i32,
 ) {
     let k_masking_letter: u8 = (if is_na != 0 { kNuclMask as i32 } else { kProtMask as i32 }) as u8;
     debug_assert!(!buffer.is_null());
-    while !mask_loc.is_null() {
+    for ssr in ranges(mask_loc) {
         let mut index: i32;
         let mut start: i32;
         let mut stop: i32;
 
         if reverse != 0 {
-            start = length - 1 - (*(*mask_loc).ssr).right;
-            stop = length - 1 - (*(*mask_loc).ssr).left;
+            start = length - 1 - ssr.right;
+            stop = length - 1 - ssr.left;
         } else {
-            start = (*(*mask_loc).ssr).left;
-            stop = (*(*mask_loc).ssr).right;
+            start = ssr.left;
+            stop = ssr.right;
         }
 
         start -= offset;
@@ -1401,7 +1193,6 @@ pub unsafe extern "C-unwind" fn blast_mask_the_residues(
             *buffer.offset(index as isize) = k_masking_letter;
             index += 1;
         }
-        mask_loc = (*mask_loc).next;
     }
 }
 
@@ -1435,30 +1226,19 @@ pub unsafe extern "C-unwind" fn blast_mask_unsupported_aa(seq: *mut BLAST_Sequen
 /// @param program_number one of blastn,blastp,blastx,etc. [in]
 pub unsafe extern "C-unwind" fn blast_set_up_mask_query(
     query_blk: *mut BLAST_SequenceBlk,
-    query_info: *const BlastQueryInfo,
-    filter_maskloc: *const BlastMaskLoc,
+    query_info: &BlastQueryInfo,
+    filter_maskloc: &BlastMaskLoc,
     program_number: EBlastProgramType,
 ) {
     let k_is_nucl: Boolean =
         (program_number == eBlastTypeBlastn || program_number == eBlastTypeMapping) as Boolean;
     let mut context: i32; /* loop variable. */
     let total_length: i32;
-    let mut has_mask: Boolean = FALSE; /* Check for whether filter_maskloc is empty. */
-    let mut index: i32; /* loop variable. */
 
     debug_assert!(!query_blk.is_null());
-    debug_assert!(!query_info.is_null());
-    debug_assert!(!filter_maskloc.is_null());
 
-    index = 0;
-    while index < (*filter_maskloc).total_size {
-        if !(*(*filter_maskloc).seqloc_array.offset(index as isize)).is_null() {
-            has_mask = TRUE;
-            break;
-        }
-        index += 1;
-    }
-    if has_mask == FALSE {
+    /* Check for whether filter_maskloc is empty. */
+    if filter_maskloc.locs().iter().all(|loc| loc.is_none()) {
         return;
     }
 
@@ -1491,7 +1271,7 @@ pub unsafe extern "C-unwind" fn blast_set_up_mask_query(
             buffer,
             query_length,
             k_is_nucl,
-            *(*filter_maskloc).seqloc_array.offset(context as isize),
+            filter_maskloc.locs()[context as usize].as_deref(),
             blast_is_reverse_strand(k_is_nucl, context),
             0,
         );
@@ -1499,103 +1279,59 @@ pub unsafe extern "C-unwind" fn blast_set_up_mask_query(
     }
 }
 
-/// Owner of a list of `BlastSeqLoc`
-pub struct CBlastSeqLoc {
-    m_Head: *mut BlastSeqLoc,
-    /// The last node, to append in constant time. Null if it has to be searched for
-    m_Tail: *mut BlastSeqLoc,
-}
+/// For making a list of `BlastSeqLoc`
+#[derive(Default)]
+pub struct CBlastSeqLoc(Vec<SSeqRange>);
 
-unsafe impl Send for CBlastSeqLoc {}
-unsafe impl Sync for CBlastSeqLoc {}
-
-impl Default for CBlastSeqLoc {
-    fn default() -> Self {
-        CBlastSeqLoc { m_Head: null_mut(), m_Tail: null_mut() }
-    }
-}
-
-// Safety of the functions: the lists come from functions of the core, and only the object uses its list
 impl CBlastSeqLoc {
-    /// Takes ownership.
-    ///
-    /// # Safety
-    /// The list has to come from the core, and nothing else may free or change it.
-    pub unsafe fn from_ptr(m_Head: *mut BlastSeqLoc) -> Self {
-        CBlastSeqLoc { m_Head, m_Tail: null_mut() }
+    pub fn from_list(list: Option<Box<BlastSeqLoc>>) -> Self {
+        CBlastSeqLoc(ranges(list.as_deref()).copied().collect())
     }
 
-    /// For functions of the core that only read it
-    pub fn get(&self) -> *mut BlastSeqLoc {
-        self.m_Head
+    /// For functions of the core
+    pub fn into_list(self) -> Option<Box<BlastSeqLoc>> {
+        let mut list = None;
+        for range in self.0.into_iter().rev() {
+            let mut loc = BlastSeqLoc::new(range.left, range.right);
+            loc.next = list;
+            list = Some(loc);
+        }
+        list
     }
 
     pub fn is_empty(&self) -> bool {
-        self.m_Head.is_null()
-    }
-
-    /// Adds a range before the others
-    pub fn push_front(&mut self, left: i32, right: i32) {
-        // Safety: the new element owns the list there was
-        unsafe {
-            let loc: *mut BlastSeqLoc = calloc(1, size_of::<BlastSeqLoc>()).cast();
-            (*loc).ssr = calloc(1, size_of::<SSeqRange>()).cast();
-            *(*loc).ssr = SSeqRange { left, right };
-            (*loc).next = self.m_Head;
-            self.m_Head = loc;
-            if (*loc).next.is_null() {
-                self.m_Tail = loc;
-            }
-        }
+        self.0.is_empty()
     }
 
     /// `BlastSeqLocNew()`
-    pub fn push(&mut self, from: i32, to: i32) {
-        let head = if self.m_Tail.is_null() { &mut self.m_Head } else { &mut self.m_Tail };
-        self.m_Tail = unsafe { blast_seq_loc_new(head, from, to) };
+    pub fn push(&mut self, left: i32, right: i32) {
+        self.0.push(SSeqRange { left, right });
     }
 
     /// `BlastSeqLocAppend()`
     pub fn append(&mut self, other: CBlastSeqLoc) {
-        let tail = other.m_Tail;
-        let head = if self.m_Tail.is_null() { &mut self.m_Head } else { &mut self.m_Tail };
-        unsafe { blast_seq_loc_append(head, other.release()) };
-        self.m_Tail = tail;
+        self.0.extend(other.0);
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &SSeqRange> {
-        core::iter::successors(unsafe { self.m_Head.as_ref() }, |loc| unsafe { loc.next.as_ref() }).map(|loc| unsafe { &*loc.ssr })
+        self.0.iter()
     }
 
     pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut SSeqRange> {
-        let mut loc = self.m_Head;
-        core::iter::from_fn(move || {
-            let this = unsafe { loc.as_ref() }?;
-            loc = this.next;
-            Some(unsafe { &mut *this.ssr })
-        })
+        self.0.iter_mut()
     }
 
     /// `BlastSeqLocCombine()`
     pub fn combine(&mut self, link_value: i32) {
-        self.m_Tail = null_mut();
-        unsafe { blast_seq_loc_combine(&mut self.m_Head, link_value) };
+        let mut list = core::mem::take(self).into_list();
+        blast_seq_loc_combine(&mut list, link_value);
+        *self = Self::from_list(list);
     }
 
     /// `BlastSeqLoc_RestrictToInterval()`
     pub fn restrict_to_interval(&mut self, from: i32, to: i32) {
-        self.m_Tail = null_mut();
-        unsafe { blast_seq_loc_restrict_to_interval(&mut self.m_Head, from, to) };
-    }
-
-    /// Gives up the ownership.
-    pub fn release(self) -> *mut BlastSeqLoc {
-        core::mem::ManuallyDrop::new(self).m_Head
-    }
-}
-
-impl Drop for CBlastSeqLoc {
-    fn drop(&mut self) {
-        unsafe { blast_seq_loc_free(self.m_Head) };
+        let mut list = core::mem::take(self).into_list();
+        blast_seq_loc_restrict_to_interval(&mut list, from, to);
+        *self = Self::from_list(list);
     }
 }

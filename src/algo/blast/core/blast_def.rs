@@ -1,5 +1,6 @@
 //! Port of `include/algo/blast/core/blast_def.h` (NCBI BLAST+ 2.17.0).
 
+use crate::algo::blast::core::c_array::CArray;
 use core::ffi::{c_char, c_void};
 use crate::algo::blast::core::blast_program::EBlastProgramType;
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, TRUE};
@@ -97,17 +98,53 @@ pub unsafe extern "C-unwind" fn s_seq_range_intersects_with(a: *const SSeqRange,
 /// Used to hold a set of positions, mostly used for filtering.
 /// oid holds the index of the query sequence.
 #[repr(C)]
-#[derive(Clone, Copy)]
 pub struct BlastSeqLoc {
     /// next in linked list
-    pub next: *mut BlastSeqLoc,
+    pub next: Option<Box<BlastSeqLoc>>,
     /// location data on the sequence.
-    pub ssr: *mut SSeqRange,
+    pub ssr: Box<SSeqRange>,
+}
+
+impl BlastSeqLoc {
+    pub fn new(left: i32, right: i32) -> Box<Self> {
+        Box::new(BlastSeqLoc { next: None, ssr: Box::new(SSeqRange { left, right }) })
+    }
+}
+
+/// One after the other, as a list can be long
+impl Drop for BlastSeqLoc {
+    fn drop(&mut self) {
+        let mut rest = self.next.take();
+        while let Some(mut loc) = rest {
+            rest = loc.next.take();
+        }
+    }
+}
+
+/// The ranges of a list
+pub fn ranges(list: Option<&BlastSeqLoc>) -> impl Iterator<Item = &SSeqRange> {
+    core::iter::successors(list, |loc| loc.next.as_deref()).map(|loc| &*loc.ssr)
+}
+
+/// The same for changes
+pub fn ranges_mut(mut list: Option<&mut BlastSeqLoc>) -> impl Iterator<Item = &mut SSeqRange> {
+    core::iter::from_fn(move || {
+        let loc = list.take()?;
+        list = loc.next.as_deref_mut();
+        Some(&mut *loc.ssr)
+    })
+}
+
+/// Where the next element of a list goes
+pub fn end_of(mut list: &mut Option<Box<BlastSeqLoc>>) -> &mut Option<Box<BlastSeqLoc>> {
+    while list.is_some() {
+        list = &mut list.as_mut().unwrap().next;
+    }
+    list
 }
 
 /// Structure for keeping the query masking information
 #[repr(C)]
-#[derive(Clone, Copy)]
 pub struct BlastMaskLoc {
     /// Total size of the BlastSeqLoc array below. This is always the number
     /// of queries times the number of contexts. Note that in the case of
@@ -126,7 +163,19 @@ pub struct BlastMaskLoc {
     /// The C++ API does follow the convention which populates each element, only
     /// if so dictated by the strand(s) to search for each query.
     /// @sa BLAST_GetNumberOfContexts
-    pub seqloc_array: *mut *mut BlastSeqLoc,
+    pub seqloc_array: Option<CArray<Option<Box<BlastSeqLoc>>>>,
+}
+
+impl BlastMaskLoc {
+    /// The masks of each context
+    pub fn locs(&self) -> &[Option<Box<BlastSeqLoc>>] {
+        self.seqloc_array.as_deref().unwrap_or_default()
+    }
+
+    /// The same for changes
+    pub fn locs_mut(&mut self) -> &mut [Option<Box<BlastSeqLoc>>] {
+        self.seqloc_array.as_deref_mut().unwrap_or_default()
+    }
 }
 
 /// Define the possible subject masking types

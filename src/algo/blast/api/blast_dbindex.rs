@@ -257,7 +257,7 @@ impl CIndexedDb_Old {
     }
 
     /// Invoke the seed search procedure on each of the loaded index volumes.
-    fn pre_search(&self, queries: *mut BLAST_SequenceBlk, locs: *mut BlastSeqLoc, lut_options: &LookupTableOptions, word_options: &BlastInitialWordOptions) -> Result<(), CException> {
+    fn pre_search(&self, queries: *mut BLAST_SequenceBlk, locs: Option<&BlastSeqLoc>, lut_options: &LookupTableOptions, word_options: &BlastInitialWordOptions) -> Result<(), CException> {
         let sopt = SSearchOptions { word_size: lut_options.word_size as c_ulong, two_hits: word_options.window_size as c_ulong };
         let mut data = s_write(&self.data);
         let data = &mut *data;

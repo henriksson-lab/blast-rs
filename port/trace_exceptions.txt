@@ -60,3 +60,5 @@ Blast_DiagnosticsFree | function | the counts are values in the port, which need
 Blast_DiagnosticsCopy | function | the counts are values in the port, which need no such call. It returns nothing to compare
 Blast_DiagnosticsInit | function | the counts are values in the port, which need no such call. It returns nothing to compare
 Blast_DiagnosticsInitMT | function | the counts are values in the port, which need no such call. It returns nothing to compare
+BlastSeqLocNew | head? | NULL for a copy, which is not in a list yet; the port has an empty list for it
+BlastSeqLocAppend | head? | as for BlastSeqLocNew

@@ -3,9 +3,9 @@
 use core::ffi::c_void;
 use core::ptr::null_mut;
 use libc::{calloc, free, malloc, memcpy, memset};
-use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastSeqLoc, COMPRESSION_RATIO, sfree};
+use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastSeqLoc, COMPRESSION_RATIO, end_of, ranges, sfree};
 use crate::algo::blast::core::blast_encoding::eBlastEncodingProtein;
-use crate::algo::blast::core::blast_filter::{blast_seq_loc_free, blast_seq_loc_new};
+use crate::algo::blast::core::blast_filter::blast_seq_loc_new;
 use crate::algo::blast::core::blast_lookup::{BackboneCell, PV_ARRAY_BTS, PV_ARRAY_BYTES, PV_ARRAY_MASK, PV_SET, PV_TEST, TNaLookupHashFunction, backbone_cell_free, blast_hash_lookup_index_query_exact_matches, blast_lookup_index_query_exact_matches};
 use crate::algo::blast::core::blast_message::BLASTERR_MEMORY;
 use crate::algo::blast::core::blast_options::{ELookupTableType, LookupTableOptions, QuerySetUpOptions, eMBLookupTable, eNaHashLookupTable, eNaLookupTable, eSmallNaLookupTable, s_blast_filter_options_mask_at_hash};
@@ -21,7 +21,6 @@ use ncbi_toolkit::c_compat::{post_inc, pre_inc};
 
 /// Lookup table structure for blastn searches with small queries
 #[repr(C)]
-#[derive(Clone, Copy)]
 pub struct BlastSmallNaLookupTable {
     /// part of index to mask off, that is, top
     /// (wordsize*charsize) bits should be discarded.
@@ -51,7 +50,7 @@ pub struct BlastSmallNaLookupTable {
     /// function for extending hits
     pub extend_callback: *mut c_void,
     /// masked locations, only non-NULL for soft-masking.
-    pub masked_locations: *mut BlastSeqLoc,
+    pub masked_locations: Option<Box<BlastSeqLoc>>,
 }
 
 /// ----------------------- Standard lookup table -------------------------
@@ -88,7 +87,6 @@ pub union NaLookupBackboneCell_payload {
 
 /// The basic lookup table structure for blastn searches
 #[repr(C)]
-#[derive(Clone, Copy)]
 pub struct BlastNaLookupTable {
     /// part of index to mask off, that is, top
     /// (wordsize*charsize) bits should be discarded.
@@ -126,7 +124,7 @@ pub struct BlastNaLookupTable {
     /// function for extending hits
     pub extend_callback: *mut c_void,
     /// masked locations, only non-NULL for soft-masking.
-    pub masked_locations: *mut BlastSeqLoc,
+    pub masked_locations: Option<Box<BlastSeqLoc>>,
 }
 
 /// General types of discontiguous word templates
@@ -181,7 +179,6 @@ pub const eDiscTemplate_12_21_Optimal: EDiscTemplateType = 12;
 
 /// The lookup table structure used for Mega BLAST
 #[repr(C)]
-#[derive(Clone, Copy)]
 pub struct BlastMBLookupTable {
     /// number of exact letter matches that will trigger
     /// an ungapped extension
@@ -232,7 +229,7 @@ pub struct BlastMBLookupTable {
     /// Number of words added to the l.t.
     pub num_words_added: i32,
     /// masked locations, only non-NULL for soft-masking.
-    pub masked_locations: *mut BlastSeqLoc,
+    pub masked_locations: Option<Box<BlastSeqLoc>>,
 }
 
 /// Forms a lookup table index for the 11-of-16 coding template in
@@ -527,7 +524,6 @@ pub struct NaHashLookupBackboneCell {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy)]
 pub struct BlastNaHashLookupTable {
     /// part of index to mask off, that is, top
     /// (wordsize*charsize) bits should be discarded.
@@ -569,7 +565,7 @@ pub struct BlastNaHashLookupTable {
     pub hash_callback: *mut c_void,
     /// masked locations, only non-NULL for
     /// soft-masking.
-    pub masked_locations: *mut BlastSeqLoc,
+    pub masked_locations: Option<Box<BlastSeqLoc>>,
 }
 
 /// Maximum number of words and offsets that can be strored in thich backbone
@@ -841,39 +837,36 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_lookup_finalize(
 /// @param locations input list [in]
 /// @param length (query) sequence length [in]
 /// @return inverted BlastSeqLoc
-pub unsafe extern "C-unwind" fn s_seq_loc_list_invert(
-    mut locations: *const BlastSeqLoc,
+pub extern "C-unwind" fn s_seq_loc_list_invert(
+    locations: Option<&BlastSeqLoc>,
     length: i32,
-) -> *mut BlastSeqLoc {
-    let mut retval: *mut BlastSeqLoc = null_mut();
-    let mut tail: *mut BlastSeqLoc = null_mut(); /* Tail of the list. */
+) -> Option<Box<BlastSeqLoc>> {
+    let mut retval = None;
+    let mut tail = &mut retval; /* Tail of the list. */
     let mut start: i32;
     let mut stop: i32;
 
-    debug_assert!(!locations.is_null());
+    debug_assert!(locations.is_some());
 
     start = 0;
-    stop = MAX(0, (*(*locations).ssr).left - 1);
+    stop = ranges(locations).next().map_or(0, |ssr| MAX(0, ssr.left - 1));
 
     if stop - start > 2 {
-        tail = blast_seq_loc_new(&raw mut retval, start, stop);
+        blast_seq_loc_new(tail, start, stop);
     }
 
-    while !locations.is_null() {
-        start = (*(*locations).ssr).right + 1;
-        locations = (*locations).next;
+    let mut ssrs = ranges(locations).peekable();
+    while let Some(ssr) = ssrs.next() {
+        start = ssr.right + 1;
 
-        if !locations.is_null() {
-            stop = (*(*locations).ssr).left - 1;
+        if let Some(ssr) = ssrs.peek() {
+            stop = ssr.left - 1;
         } else {
             stop = length - 1;
         }
 
-        if retval.is_null() {
-            tail = blast_seq_loc_new(&raw mut retval, start, stop);
-        } else {
-            tail = blast_seq_loc_new(&raw mut tail, start, stop);
-        }
+        tail = end_of(tail);
+        blast_seq_loc_new(tail, start, stop);
     }
     retval
 }
@@ -904,7 +897,7 @@ pub extern "C-unwind" fn s_has_mask_at_hash_enabled(query_options: Option<&Query
 /// @return 0 if successful, nonzero on failure
 pub unsafe extern "C-unwind" fn blast_small_na_lookup_table_new(
     query: *mut BLAST_SequenceBlk,
-    locations: *mut BlastSeqLoc,
+    locations: Option<&BlastSeqLoc>,
     lut: *mut *mut BlastSmallNaLookupTable,
     opt: *const LookupTableOptions,
     _query_options: *const QuerySetUpOptions,
@@ -934,7 +927,7 @@ pub unsafe extern "C-unwind" fn blast_small_na_lookup_table_new(
         query,
         locations,
     );
-    if !locations.is_null() && (*lookup).word_length > (*lookup).lut_word_length {
+    if locations.is_some() && (*lookup).word_length > (*lookup).lut_word_length {
         /* because we use compressed query, we must always check masked location*/
         (*lookup).masked_locations = s_seq_loc_list_invert(locations, (*query).length);
     }
@@ -954,9 +947,7 @@ pub unsafe extern "C-unwind" fn blast_small_na_lookup_table_destruct(
 ) -> *mut BlastSmallNaLookupTable {
     sfree!((*lookup).final_backbone);
     sfree!((*lookup).overflow);
-    if !(*lookup).masked_locations.is_null() {
-        (*lookup).masked_locations = blast_seq_loc_free((*lookup).masked_locations);
-    }
+    (*lookup).masked_locations = None;
     sfree!(lookup);
     null_mut()
 }
@@ -1063,7 +1054,7 @@ pub unsafe extern "C-unwind" fn s_blast_na_lookup_finalize(
 /// @return 0 if successful, nonzero on failure
 pub unsafe extern "C-unwind" fn blast_na_lookup_table_new(
     query: *mut BLAST_SequenceBlk,
-    locations: *mut BlastSeqLoc,
+    locations: Option<&BlastSeqLoc>,
     lut: *mut *mut BlastNaLookupTable,
     opt: *const LookupTableOptions,
     query_options: *const QuerySetUpOptions,
@@ -1093,7 +1084,7 @@ pub unsafe extern "C-unwind" fn blast_na_lookup_table_new(
         query,
         locations,
     );
-    if !locations.is_null()
+    if locations.is_some()
         && (*lookup).word_length > (*lookup).lut_word_length
         && s_has_mask_at_hash_enabled(query_options.as_ref()) != 0
     {
@@ -1109,9 +1100,7 @@ pub unsafe extern "C-unwind" fn blast_na_lookup_table_destruct(
 ) -> *mut BlastNaLookupTable {
     sfree!((*lookup).thick_backbone);
     sfree!((*lookup).overflow);
-    if !(*lookup).masked_locations.is_null() {
-        (*lookup).masked_locations = blast_seq_loc_free((*lookup).masked_locations);
-    }
+    (*lookup).masked_locations = None;
     sfree!((*lookup).pv);
     sfree!(lookup);
     null_mut()
@@ -1179,11 +1168,11 @@ pub extern "C-unwind" fn s_get_disc_template_type(
 /// @return zero on success, negative number on failure.
 pub unsafe extern "C-unwind" fn s_fill_disc_mb_table(
     query: *mut BLAST_SequenceBlk,
-    location: *mut BlastSeqLoc,
+    location: Option<&BlastSeqLoc>,
     mb_lt: *mut BlastMBLookupTable,
     lookup_options: *const LookupTableOptions,
 ) -> i16 {
-    let mut loc: *mut BlastSeqLoc;
+    let mut loc: Option<&BlastSeqLoc>;
     let template_type: EDiscTemplateType;
     let mut second_template_type: EDiscTemplateType = eDiscTemplateContiguous;
     let k_two_templates: Boolean =
@@ -1256,7 +1245,7 @@ pub unsafe extern "C-unwind" fn s_fill_disc_mb_table(
     pv_array_bts = (*mb_lt).pv_array_bts;
 
     loc = location;
-    while !loc.is_null() {
+    while let Some(here) = loc {
         let from: i32;
         let to: i32;
         let mut accum: u64 = 0;
@@ -1271,9 +1260,9 @@ pub unsafe extern "C-unwind" fn s_fill_disc_mb_table(
         offset of the word is (template_length-1) positions
         behind. This index is also incremented, because
         lookup table indices are 1-based (offset 0 is reserved). */
-        from = (*(*loc).ssr).left - (template_length - 2);
-        to = (*(*loc).ssr).right - (template_length - 2);
-        seq = (*query).sequence_start.offset((*(*loc).ssr).left as isize);
+        from = here.ssr.left - (template_length - 2);
+        to = here.ssr.right - (template_length - 2);
+        seq = (*query).sequence_start.offset(here.ssr.left as isize);
         pos = seq.offset(template_length as isize);
 
         index = from;
@@ -1321,7 +1310,7 @@ pub unsafe extern "C-unwind" fn s_fill_disc_mb_table(
             *(*mb_lt).hashtable2.offset(ecode2 as isize) = index;
             index += 1;
         }
-        loc = (*loc).next;
+        loc = here.next.as_deref();
     }
 
     longest_chain = 2;
@@ -1352,11 +1341,11 @@ pub unsafe extern "C-unwind" fn s_fill_disc_mb_table(
 
 pub unsafe extern "C-unwind" fn s_fill_pv(
     query: *mut BLAST_SequenceBlk,
-    location: *mut BlastSeqLoc,
+    location: Option<&BlastSeqLoc>,
     mb_lt: *mut BlastMBLookupTable,
     _lookup_options: *const LookupTableOptions,
 ) -> i16 {
-    let mut loc: *mut BlastSeqLoc;
+    let mut loc: Option<&BlastSeqLoc>;
     /* 12-mers (or perhaps 8-mers) are used to build the lookup table
     and this is what kLutWordLength specifies. */
     let k_lut_word_length: i32 = (*mb_lt).lut_word_length;
@@ -1374,12 +1363,12 @@ pub unsafe extern "C-unwind" fn s_fill_pv(
     pv_array_bts = (*mb_lt).pv_array_bts;
 
     loc = location;
-    while !loc.is_null() {
+    while let Some(here) = loc {
         /* We want index to be always pointing to the start of the word.
         Since sequence pointer points to the end of the word, subtract
         word length from the loop boundaries.  */
-        let mut from: i32 = (*(*loc).ssr).left;
-        let to: i32 = (*(*loc).ssr).right - k_lut_word_length;
+        let mut from: i32 = here.ssr.left;
+        let to: i32 = here.ssr.right - k_lut_word_length;
         let mut ecode: i64 = 0;
         let last_offset: i32;
         let mut pos: *mut u8;
@@ -1388,8 +1377,8 @@ pub unsafe extern "C-unwind" fn s_fill_pv(
         //      int counter = 1; /* collect this many adjacent words */
         /* case of unmasked region >=  kLutWordLength but < full_word_size,
         so no hits should be generated. */
-        if full_word_size > (*(*loc).ssr).right - (*(*loc).ssr).left + 1 {
-            loc = (*loc).next;
+        if full_word_size > here.ssr.right - here.ssr.left + 1 {
+            loc = here.next.as_deref();
             continue;
         }
 
@@ -1423,7 +1412,7 @@ pub unsafe extern "C-unwind" fn s_fill_pv(
             PV_SET(pv_array, ecode, pv_array_bts);
             index += 1;
         }
-        loc = (*loc).next;
+        loc = here.next.as_deref();
     }
 
     0
@@ -1483,12 +1472,12 @@ pub unsafe extern "C-unwind" fn s_remove_poly_a_words(mb_lt: *mut BlastMBLookupT
 /// @return zero on success, negative number on failure.
 pub unsafe extern "C-unwind" fn s_fill_contig_mb_table(
     query: *mut BLAST_SequenceBlk,
-    location: *mut BlastSeqLoc,
+    location: Option<&BlastSeqLoc>,
     mb_lt: *mut BlastMBLookupTable,
     lookup_options: *const LookupTableOptions,
     counts: *mut u8,
 ) -> i16 {
-    let mut loc: *mut BlastSeqLoc;
+    let mut loc: Option<&BlastSeqLoc>;
     /* 12-mers (or perhaps 8-mers) are used to build the lookup table
     and this is what kLutWordLength specifies. */
     let k_lut_word_length: i32 = (*mb_lt).lut_word_length;
@@ -1537,12 +1526,12 @@ pub unsafe extern "C-unwind" fn s_fill_contig_mb_table(
     }
 
     loc = location;
-    while !loc.is_null() {
+    while let Some(here) = loc {
         /* We want index to be always pointing to the start of the word.
         Since sequence pointer points to the end of the word, subtract
         word length from the loop boundaries.  */
-        let mut from: i32 = (*(*loc).ssr).left;
-        let to: i32 = (*(*loc).ssr).right - k_lut_word_length;
+        let mut from: i32 = here.ssr.left;
+        let to: i32 = here.ssr.right - k_lut_word_length;
         let mut ecode: i64 = 0;
         let last_offset: i32;
         let mut pos: *mut u8;
@@ -1559,8 +1548,8 @@ pub unsafe extern "C-unwind" fn s_fill_contig_mb_table(
 
         /* case of unmasked region >=  kLutWordLength but < full_word_size,
         so no hits should be generated. */
-        if full_word_size > (*(*loc).ssr).right - (*(*loc).ssr).left + 1 {
-            loc = (*loc).next;
+        if full_word_size > here.ssr.right - here.ssr.left + 1 {
+            loc = here.next.as_deref();
             continue;
         }
 
@@ -1633,7 +1622,7 @@ pub unsafe extern "C-unwind" fn s_fill_contig_mb_table(
             pos = seq.offset(pos_shift as isize);
             index += 1;
         }
-        loc = (*loc).next;
+        loc = here.next.as_deref();
     }
 
     if blast_program_is_mapping((*lookup_options).program_number) != 0 {
@@ -1765,7 +1754,7 @@ pub unsafe extern "C-unwind" fn s_scan_subject_for_word_counts(
 /// Documentation in mb_lookup.h
 pub unsafe extern "C-unwind" fn blast_mb_lookup_table_new(
     query: *mut BLAST_SequenceBlk,
-    location: *mut BlastSeqLoc,
+    location: Option<&BlastSeqLoc>,
     mb_lt_ptr: *mut *mut BlastMBLookupTable,
     lookup_options: *const LookupTableOptions,
     query_options: *const QuerySetUpOptions,
@@ -1783,7 +1772,7 @@ pub unsafe extern "C-unwind" fn blast_mb_lookup_table_new(
 
     *mb_lt_ptr = null_mut();
 
-    if location.is_null() || query.is_null() {
+    if location.is_none() || query.is_null() {
         /* Empty sequence location provided */
         return -1;
     }
@@ -1806,7 +1795,7 @@ pub unsafe extern "C-unwind" fn blast_mb_lookup_table_new(
         return -1;
     }
 
-    if !location.is_null()
+    if location.is_some()
         && (*mb_lt).word_length > (*mb_lt).lut_word_length
         && s_has_mask_at_hash_enabled(query_options.as_ref()) != 0
     {
@@ -1903,9 +1892,7 @@ pub unsafe extern "C-unwind" fn blast_mb_lookup_table_destruct(
     sfree!((*mb_lt).hashtable2);
     sfree!((*mb_lt).next_pos2);
     sfree!((*mb_lt).pv_array);
-    if !(*mb_lt).masked_locations.is_null() {
-        (*mb_lt).masked_locations = blast_seq_loc_free((*mb_lt).masked_locations);
-    }
+    (*mb_lt).masked_locations = None;
     sfree!(mb_lt);
     mb_lt
 }
@@ -1931,10 +1918,10 @@ pub unsafe extern "C-unwind" fn fnv_hash(seq: *mut u8, mask: u32) -> u32 {
 
 pub unsafe extern "C-unwind" fn s_na_hash_lookup_fill_pv(
     query: *mut BLAST_SequenceBlk,
-    locations: *mut BlastSeqLoc,
+    locations: Option<&BlastSeqLoc>,
     lookup: *mut BlastNaHashLookupTable,
 ) -> i16 {
-    let mut loc: *mut BlastSeqLoc;
+    let mut loc: Option<&BlastSeqLoc>;
     let word_length: i32;
     let lut_word_length: i32;
     let mut pv: *mut u32 = null_mut();
@@ -1948,12 +1935,12 @@ pub unsafe extern "C-unwind" fn s_na_hash_lookup_fill_pv(
     debug_assert!(!pv.is_null());
 
     loc = locations;
-    while !loc.is_null() {
+    while let Some(here) = loc {
         /* We want index to be always pointing to the start of the word.
         Since sequence pointer points to the end of the word, subtract
         word length from the loop boundaries.  */
-        let from: i32 = (*(*loc).ssr).left;
-        let to: i32 = (*(*loc).ssr).right;
+        let from: i32 = here.ssr.left;
+        let to: i32 = here.ssr.right;
         let mut ecode: u32 = 0;
         let mut pos: *mut u8;
         let mut seq: *mut u8;
@@ -1962,8 +1949,8 @@ pub unsafe extern "C-unwind" fn s_na_hash_lookup_fill_pv(
 
         /* case of unmasked region >=  kLutWordLength but < full_word_size,
         so no hits should be generated. */
-        if word_length > (*(*loc).ssr).right - (*(*loc).ssr).left + 1 {
-            loc = (*loc).next;
+        if word_length > here.ssr.right - here.ssr.left + 1 {
+            loc = here.next.as_deref();
             continue;
         }
 
@@ -1992,7 +1979,7 @@ pub unsafe extern "C-unwind" fn s_na_hash_lookup_fill_pv(
             PV_SET(pv, ecode as i64, pv_array_bts);
             seq = seq.add(1);
         }
-        loc = (*loc).next;
+        loc = here.next.as_deref();
     }
 
     0
@@ -2748,9 +2735,7 @@ pub unsafe extern "C-unwind" fn blast_na_hash_lookup_table_destruct(
 ) -> *mut BlastNaHashLookupTable {
     sfree!((*lookup).thick_backbone);
     sfree!((*lookup).overflow);
-    if !(*lookup).masked_locations.is_null() {
-        (*lookup).masked_locations = blast_seq_loc_free((*lookup).masked_locations);
-    }
+    (*lookup).masked_locations = None;
     if !(*lookup).pv.is_null() {
         sfree!((*lookup).pv);
     }
@@ -2761,7 +2746,7 @@ pub unsafe extern "C-unwind" fn blast_na_hash_lookup_table_destruct(
 
 pub unsafe extern "C-unwind" fn blast_na_hash_lookup_table_new(
     query: *mut BLAST_SequenceBlk,
-    locations: *mut BlastSeqLoc,
+    locations: Option<&BlastSeqLoc>,
     lut: *mut *mut BlastNaHashLookupTable,
     opt: *const LookupTableOptions,
     query_options: *const QuerySetUpOptions,
@@ -2852,7 +2837,7 @@ pub unsafe extern "C-unwind" fn blast_na_hash_lookup_table_new(
         (*lookup).pv,
     );
 
-    if !locations.is_null()
+    if locations.is_some()
         && (*lookup).word_length > (*lookup).lut_word_length
         && s_has_mask_at_hash_enabled(query_options.as_ref()) != 0
     {

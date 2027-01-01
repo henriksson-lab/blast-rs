@@ -164,15 +164,15 @@ pub type TSeqAlignVector = Vec<Option<Arc<CSeq_align_set>>>;
 
 /// Wrapper for BlastSeqLoc structure: nothing changes it any more.
 pub struct CBlastSeqLocWrap {
-    locs_: CBlastSeqLoc,
+    locs_: Option<Box<BlastSeqLoc>>,
 }
 
 impl CBlastSeqLocWrap {
     pub fn new(locs_: CBlastSeqLoc) -> Self {
-        CBlastSeqLocWrap { locs_ }
+        CBlastSeqLocWrap { locs_: locs_.into_list() }
     }
 
-    pub fn get_locs(&self) -> *mut BlastSeqLoc {
-        self.locs_.get()
+    pub fn get_locs(&self) -> Option<&BlastSeqLoc> {
+        self.locs_.as_deref()
     }
 }

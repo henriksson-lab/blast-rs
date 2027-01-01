@@ -606,8 +606,8 @@ fn word_counts() {
         let mut pv = vec![0u32; 1 << 27];
         lt.pv_array = pv.as_mut_ptr();
         let mut l = null_mut();
-        for (a, b) in [(0, 1500), (1600, 1610), (1700, 3999), (4001, 8000)] { k!(s, blast_seq_loc_new(&mut l, a, b)); }
-        say!(o, "{}", k!(s, s_fill_pv(blk, l, &mut lt, null())));
+        for (a, b) in [(0, 1500), (1600, 1610), (1700, 3999), (4001, 8000)] { add_range(s, &mut l, a, b); }
+        say!(o, "{}", k!(s, s_fill_pv(blk, l.as_ref(), &mut lt, null())));
         say!(o, "{}", pv.iter().map(|x| x.count_ones()).sum::<u32>());
         let mut counts = vec![0u8; 1 << 31];
         let mut db = Db { seqs, protein: false, side: s, source: Source::Plain };
@@ -625,10 +625,12 @@ fn unreachable_scanner() {
         let mut g = Rng(90);
         let mut t = setup(s, eBlastTypeBlastn, 1, 14000);
         t.x.blastn().lookup(false, 0., 9);
-        let (mut segs, mut mask, mut sbp, mut lut, mut msg) = (null_mut(), null_mut(), null_mut(), null_mut::<LookupTableWrap>(), Messages::new(s));
+        let (mut segs, mut mask, mut sbp, mut lut, mut msg) = (None, None, null_mut(), null_mut::<LookupTableWrap>(), Messages::new(s));
         (*t.x.qsup).filter_string = Some(c"F".into());
-        say!(o, "{}", with_messages!(s, blast_setup::blast_main_set_up, oracle_blast_setup__BLAST_MainSetUp, (A eBlastTypeBlastn, B t.x.qsup, C t.x.score, D t.blk, E t.info, F 1.0, G &mut segs, H &mut mask, I &mut sbp; mut msg; J None)));
-        say!(o, "{}", with_messages!(s, lookup_wrap::lookup_table_wrap_init, oracle_lookup_wrap__LookupTableWrapInit, (A t.blk, B t.x.lut, C t.x.qsup, D segs, E sbp, F &mut lut, G null(); msg; H null_mut())));
+        say!(o, "{}", with_messages!(s, blast_setup::blast_main_set_up, oracle_blast_setup__BLAST_MainSetUp, (A eBlastTypeBlastn, B t.x.qsup, C t.x.score, D t.blk, E t.info, F 1.0, G Some(&mut segs), H Some(&mut mask), I &mut sbp; mut msg; J None)));
+        say!(o, "{}", with_messages!(s, lookup_wrap::lookup_table_wrap_init, oracle_lookup_wrap__LookupTableWrapInit, (A t.blk, B t.x.lut, C t.x.qsup, D segs.as_deref(), E sbp, F &mut lut, G null(); msg; H null_mut())));
+        give_back(s, blast_oracle::generated::oracle_blast_filter__BlastSeqLocFree as _, segs);
+        give_back(s, blast_oracle::generated::oracle_blast_filter__BlastMaskLocFree as _, mask);
         let m = &mut *(*lut).lut.cast::<BlastMBLookupTable>();
         say!(o, "{} {} {} {}", (*lut).lut_type, m.lut_word_length, m.scan_step, m.longest_chain);
         k!(s, blast_choose_nucleotide_scan_subject(lut));
@@ -669,11 +671,13 @@ fn all_nucleotide_scanners() {
                     let mut t = setup(s, eBlastTypeBlastn, 1, len);
                     t.x.blastn().lookup(word >= 12 || template > 0, 0., word);
                     if template > 0 { t.x.template(template, kind); }
-                    if let Some((a, b)) = lower { let m = k!(s, blast_mask_loc_new(2)); for i in 0..2 { k!(s, blast_seq_loc_new((*m).seqloc_array.add(i), a, b)); } ((*t.blk).lcase_mask, (*t.blk).lcase_mask_allocated) = (m, 1) }
-                    let (mut segs, mut mask, mut sbp, mut lut, mut msg) = (null_mut(), null_mut(), null_mut(), null_mut::<LookupTableWrap>(), Messages::new(s));
+                    if let Some((a, b)) = lower { let m = Box::into_raw(k!(s, blast_mask_loc_new(2))); for i in 0..2 { add_range(s, slot(m, i), a, b); } ((*t.blk).lcase_mask, (*t.blk).lcase_mask_allocated) = (m, 1) }
+                    let (mut segs, mut mask, mut sbp, mut lut, mut msg) = (None, None, null_mut(), null_mut::<LookupTableWrap>(), Messages::new(s));
                     (*t.x.qsup).filter_string = Some(c"F".into());
-                    with_messages!(s, blast_setup::blast_main_set_up, oracle_blast_setup__BLAST_MainSetUp, (A eBlastTypeBlastn, B t.x.qsup, C t.x.score, D t.blk, E t.info, F 1.0, G &mut segs, H &mut mask, I &mut sbp; mut msg; J None));
-                    say!(o, "{}", with_messages!(s, lookup_wrap::lookup_table_wrap_init, oracle_lookup_wrap__LookupTableWrapInit, (A t.blk, B t.x.lut, C t.x.qsup, D segs, E sbp, F &mut lut, G null(); msg; H null_mut())));
+                    with_messages!(s, blast_setup::blast_main_set_up, oracle_blast_setup__BLAST_MainSetUp, (A eBlastTypeBlastn, B t.x.qsup, C t.x.score, D t.blk, E t.info, F 1.0, G Some(&mut segs), H Some(&mut mask), I &mut sbp; mut msg; J None));
+                    say!(o, "{}", with_messages!(s, lookup_wrap::lookup_table_wrap_init, oracle_lookup_wrap__LookupTableWrapInit, (A t.blk, B t.x.lut, C t.x.qsup, D segs.as_deref(), E sbp, F &mut lut, G null(); msg; H null_mut())));
+                    give_back(s, blast_oracle::generated::oracle_blast_filter__BlastSeqLocFree as _, segs);
+                    give_back(s, blast_oracle::generated::oracle_blast_filter__BlastMaskLocFree as _, mask);
                     k!(s, blast_choose_nucleotide_scan_subject(lut));
                     let (chosen, step, width, chain) = match (*lut).lut_type {
                         eMBLookupTable => { let l = &*(*lut).lut.cast::<BlastMBLookupTable>(); (l.scansub_callback, l.scan_step, if l.discontiguous != 0 { l.template_length } else { l.lut_word_length }, l.longest_chain) }

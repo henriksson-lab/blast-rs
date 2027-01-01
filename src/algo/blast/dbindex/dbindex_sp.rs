@@ -275,7 +275,7 @@ impl<const LEGACY: bool> IDbIndex for CDbIndex_Impl<LEGACY> {
         &self.base
     }
 
-    unsafe fn search(&self, query: *const BLAST_SequenceBlk, locs: *const BlastSeqLoc, search_options: &SSearchOptions) -> CSearchResults {
+    unsafe fn search(&self, query: *const BLAST_SequenceBlk, locs: Option<&BlastSeqLoc>, search_options: &SSearchOptions) -> CSearchResults {
         s_search(self, query, locs, search_options)
     }
 

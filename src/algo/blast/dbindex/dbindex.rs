@@ -559,7 +559,7 @@ pub trait IDbIndex: Send + Sync {
 
     /// Search the index: `query` and `locs` tell what to search, seeds go to the results. (In the original this method isn't
     /// virtual, but looks at the type of the index.)
-    unsafe fn search(&self, query: *const BLAST_SequenceBlk, locs: *const BlastSeqLoc, search_options: &SSearchOptions) -> CSearchResults;
+    unsafe fn search(&self, query: *const BLAST_SequenceBlk, locs: Option<&BlastSeqLoc>, search_options: &SSearchOptions) -> CSearchResults;
 
     /// Get the length of the subject sequence.
     fn get_seq_len(&self, _oid: TSeqNum) -> Result<TSeqPos, CException> {

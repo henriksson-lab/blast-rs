@@ -146,7 +146,7 @@ impl CSeedTop {
         }
         // Safety: the table of PHI-BLAST needs the pattern and the scores only
         unsafe {
-            lookup_table_wrap_init(null_mut(), ptr(&lookup_options), null(), null_mut(), self.m_ScoreBlk.get(), self.m_Lookup.as_ptr(), null(), None, null_mut());
+            lookup_table_wrap_init(null_mut(), ptr(&lookup_options), null(), None, self.m_ScoreBlk.get(), self.m_Lookup.as_ptr(), null(), None, null_mut());
         }
     }
 

@@ -726,7 +726,7 @@ pub unsafe extern "C-unwind" fn blast_aa_lookup_index_query(
     lookup: *mut BlastAaLookupTable,
     matrix: *mut *mut i32,
     query: *mut BLAST_SequenceBlk,
-    location: *mut BlastSeqLoc,
+    location: Option<&BlastSeqLoc>,
     query_bias: i32,
 ) {
     if (*lookup).use_pssm != 0 {
@@ -742,7 +742,7 @@ pub unsafe extern "C-unwind" fn s_add_neighboring_words(
     matrix: *mut *mut i32,
     query: *mut BLAST_SequenceBlk,
     query_bias: i32,
-    location: *mut BlastSeqLoc,
+    location: Option<&BlastSeqLoc>,
 ) {
     let mut i: i32;
     let mut j: i32;
@@ -944,12 +944,12 @@ pub unsafe extern "C-unwind" fn s_add_pssm_neighboring_words(
     lookup: *mut BlastAaLookupTable,
     matrix: *mut *mut i32,
     query_bias: i32,
-    location: *mut BlastSeqLoc,
+    location: Option<&BlastSeqLoc>,
 ) {
     let mut offset: i32;
     let mut i: i32;
     let mut j: i32;
-    let mut loc: *mut BlastSeqLoc;
+    let mut loc: Option<&BlastSeqLoc>;
     let mut row_max: *mut i32;
     let wordsize: i32 = (*lookup).word_length;
 
@@ -959,9 +959,9 @@ pub unsafe extern "C-unwind" fn s_add_pssm_neighboring_words(
     debug_assert!(!row_max.is_null());
 
     loc = location;
-    while !loc.is_null() {
-        let from: i32 = (*(*loc).ssr).left;
-        let to: i32 = (*(*loc).ssr).right - wordsize + 1;
+    while let Some(here) = loc {
+        let from: i32 = here.ssr.left;
+        let to: i32 = here.ssr.right - wordsize + 1;
         let mut row: *mut *mut i32 = matrix.offset(from as isize);
 
         /* prepare to start another run of adjacent query words. Find the
@@ -1006,7 +1006,7 @@ pub unsafe extern "C-unwind" fn s_add_pssm_neighboring_words(
             offset += 1;
             row = row.add(1);
         }
-        loc = (*loc).next;
+        loc = here.next.as_deref();
     }
 
     sfree!(row_max);
@@ -1509,12 +1509,12 @@ pub unsafe extern "C-unwind" fn s_compressed_add_neighboring_words(
     lookup: *mut BlastCompressedAaLookupTable,
     compressed_matrix: *mut *mut i32,
     query: *mut BLAST_SequenceBlk,
-    location: *mut BlastSeqLoc,
+    location: Option<&BlastSeqLoc>,
 ) {
     let mut i: i32;
     let mut j: i32;
     let mut info: CompressedNeighborInfo = core::mem::zeroed();
-    let mut loc: *mut BlastSeqLoc;
+    let mut loc: Option<&BlastSeqLoc>;
     let mut offset: i32;
 
     debug_assert!((*lookup).alphabet_size <= BLASTAA_SIZE);
@@ -1544,16 +1544,16 @@ pub unsafe extern "C-unwind" fn s_compressed_add_neighboring_words(
 
     /* Walk through the query and index all the words */
     loc = location;
-    while !loc.is_null() {
-        let from: i32 = (*(*loc).ssr).left;
-        let to: i32 = (*(*loc).ssr).right - (*lookup).word_length + 1;
+    while let Some(here) = loc {
+        let from: i32 = here.ssr.left;
+        let to: i32 = here.ssr.right - (*lookup).word_length + 1;
 
         offset = from;
         while offset <= to {
             s_compressed_add_word_hits(&raw mut info, (*query).sequence, offset);
             offset += 1;
         }
-        loc = (*loc).next;
+        loc = here.next.as_deref();
     }
 }
 
@@ -1623,7 +1623,7 @@ pub unsafe extern "C-unwind" fn s_compressed_lookup_finalize(lookup: *mut BlastC
 /// @return 0 if successful, nonzero on failure
 pub unsafe extern "C-unwind" fn blast_compressed_aa_lookup_table_new(
     query: *mut BLAST_SequenceBlk,
-    locations: *mut BlastSeqLoc,
+    locations: Option<&BlastSeqLoc>,
     lut: *mut *mut BlastCompressedAaLookupTable,
     opt: *const LookupTableOptions,
     sbp: *mut BlastScoreBlk,

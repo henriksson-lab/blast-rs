@@ -36,13 +36,12 @@ pub fn case(r: &mut Rng, word: i32, lut_width: i32, query_len: usize, period: us
         query.sequence_start = seq.as_mut_ptr();
         query.sequence = seq.as_mut_ptr().add(1);
         query.length = query_len as i32;
-        let mut range = SSeqRange { left: 0, right: query_len as i32 - 1 };
-        let mut loc = BlastSeqLoc { next: std::ptr::null_mut(), ssr: &mut range };
+        let mut loc = BlastSeqLoc::new(0, query_len as i32 - 1);
         let mut opt: LookupTableOptions = std::mem::zeroed();
         opt.word_size = word;
         opt.lut_type = eSmallNaLookupTable;
         let mut lut = std::ptr::null_mut();
-        assert_eq!(new(&mut query, &mut loc, &mut lut, &opt, std::ptr::null(), lut_width), 0);
+        assert_eq!(new(&mut query, &mut *loc, &mut lut, &opt, std::ptr::null(), lut_width), 0);
         let mut wrap: LookupTableWrap = std::mem::zeroed();
         wrap.lut_type = eSmallNaLookupTable;
         wrap.lut = lut.cast();

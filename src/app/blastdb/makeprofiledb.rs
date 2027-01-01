@@ -17,7 +17,7 @@ use crate::algo::blast::blastinput::blast_input_aux::CArgAllowValuesGreaterThanO
 use crate::algo::blast::blastinput::cmdline_flags::{kArgDbTitle, kArgGapExtend, kArgGapOpen, kArgMatrixName, kArgWordScoreThreshold};
 use crate::algo::blast::core::blast_aalookup::*;
 use crate::algo::blast::core::blast_encoding::BLASTAA_SIZE;
-use crate::algo::blast::core::blast_filter::{blast_seq_loc_free, blast_seq_loc_new};
+use crate::algo::blast::core::blast_def::BlastSeqLoc;
 use crate::algo::blast::core::blast_options::*;
 use crate::algo::blast::core::blast_rps::{BlastRPSLookupFileHeader, FREQ_RATIO_SCALE, RPS_MAGIC_NUM_28};
 use crate::algo::blast::core::blast_stat::{BLAST_SCORE_MAX, blast_get_protein_gap_existence_extend_params};
@@ -838,19 +838,16 @@ impl CMakeProfileDBApp {
     /// Incrementally update the BLAST lookup table with words derived from the current sequence
     fn x_rpsupdate_lookup(&self, rps_db_info: &mut CRPS_DbInfo, seq_size: i32) -> Result<(), CException> {
         unsafe {
-            let mut lookup_segment = null_mut();
-
             // Tell the blast engine to index the entire input sequence. Since only the PSSM matters for lookup table creation,
             // the process does not require actually extracting the sequence data
-            blast_seq_loc_new(&mut lookup_segment, 0, seq_size - 1);
+            let lookup_segment = BlastSeqLoc::new(0, seq_size - 1);
 
             let pos_matrix = rps_db_info.pos_matrix.get();
             if pos_matrix.is_null() {
                 NCBI_THROW!(CBlastException, eCoreBlastError, "Empty pos matrix");
             }
 
-            blast_aa_lookup_index_query(rps_db_info.lookup, pos_matrix, null_mut(), lookup_segment, rps_db_info.curr_seq_offset);
-            blast_seq_loc_free(lookup_segment);
+            blast_aa_lookup_index_query(rps_db_info.lookup, pos_matrix, null_mut(), Some(&lookup_segment), rps_db_info.curr_seq_offset);
         }
         Ok(())
     }

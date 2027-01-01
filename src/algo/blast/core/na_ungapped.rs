@@ -584,7 +584,7 @@ pub unsafe extern "C-unwind" fn s_type_of_word(
     subject: *mut BLAST_SequenceBlk,
     q_off: *mut i32,
     s_off: *mut i32,
-    locations: *mut BlastSeqLoc,
+    locations: Option<&BlastSeqLoc>,
     query_info: *mut BlastQueryInfo,
     s_range: u32,
     word_length: u32,
@@ -617,7 +617,7 @@ pub unsafe extern "C-unwind" fn s_type_of_word(
         + (*query_info).contexts()[context as usize].query_length;
 
     /* check query mask at two ends */
-    if !locations.is_null() {
+    if locations.is_some() {
         /* check for right end first */
         if s_is_seed_masked(
             lookup_wrap,
@@ -644,7 +644,7 @@ pub unsafe extern "C-unwind" fn s_type_of_word(
     ext_max = MIN((q_range - q_end) as u32, s_range - s_end as u32) as i32;
 
     /* shift to the right, and check query mask inside */
-    if ext_to != 0 || !locations.is_null() {
+    if ext_to != 0 || locations.is_some() {
         if ext_to > ext_max {
             return 0;
         }
@@ -728,7 +728,7 @@ pub unsafe extern "C-unwind" fn s_blastn_diag_table_extend_initial_hit(
     subject: *mut BLAST_SequenceBlk,
     mut q_off: i32,
     mut s_off: i32,
-    query_mask: *mut BlastSeqLoc,
+    query_mask: Option<&BlastSeqLoc>,
     query_info: *mut BlastQueryInfo,
     s_range: i32,
     word_length: i32,
@@ -944,7 +944,7 @@ pub unsafe extern "C-unwind" fn s_blastn_diag_hash_extend_initial_hit(
     subject: *mut BLAST_SequenceBlk,
     mut q_off: i32,
     mut s_off: i32,
-    query_mask: *mut BlastSeqLoc,
+    query_mask: Option<&BlastSeqLoc>,
     query_info: *mut BlastQueryInfo,
     s_range: i32,
     word_length: i32,
@@ -1207,7 +1207,7 @@ pub unsafe extern "C-unwind" fn s_blast_na_extend_direct(
                 subject,
                 q_offset,
                 s_offset,
-                null_mut(),
+                None,
                 query_info,
                 s_range as i32,
                 word_length,
@@ -1231,7 +1231,7 @@ pub unsafe extern "C-unwind" fn s_blast_na_extend_direct(
                 subject,
                 q_offset,
                 s_offset,
-                null_mut(),
+                None,
                 query_info,
                 s_range as i32,
                 word_length,
@@ -1285,20 +1285,20 @@ pub unsafe extern "C-unwind" fn s_blast_na_extend(
     let word_length: i32;
     let lut_word_length: i32;
     let ext_to: i32;
-    let mut masked_locations: *mut BlastSeqLoc = null_mut();
+    let mut masked_locations: Option<&BlastSeqLoc> = None;
     let mut check_masks: Boolean = TRUE;
 
     if (*lookup_wrap).lut_type == eMBLookupTable {
         let lut: *mut BlastMBLookupTable = (*lookup_wrap).lut.cast();
         word_length = (*lut).word_length;
         lut_word_length = (*lut).lut_word_length;
-        masked_locations = (*lut).masked_locations;
+        masked_locations = (&(*lut).masked_locations).as_deref();
         check_masks = ((*lut).stride == 0) as Boolean;
     } else {
         let lut: *mut BlastNaLookupTable = (*lookup_wrap).lut.cast();
         word_length = (*lut).word_length;
         lut_word_length = (*lut).lut_word_length;
-        masked_locations = (*lut).masked_locations;
+        masked_locations = (&(*lut).masked_locations).as_deref();
     }
     ext_to = word_length - lut_word_length;
 
@@ -1450,20 +1450,20 @@ pub unsafe extern "C-unwind" fn s_blast_na_extend_aligned(
     let word_length: i32;
     let lut_word_length: i32;
     let ext_to: i32;
-    let mut masked_locations: *mut BlastSeqLoc = null_mut();
+    let mut masked_locations: Option<&BlastSeqLoc> = None;
     let mut check_masks: Boolean = TRUE;
 
     if (*lookup_wrap).lut_type == eMBLookupTable {
         let lut: *mut BlastMBLookupTable = (*lookup_wrap).lut.cast();
         word_length = (*lut).word_length;
         lut_word_length = (*lut).lut_word_length;
-        masked_locations = (*lut).masked_locations;
+        masked_locations = (&(*lut).masked_locations).as_deref();
         check_masks = ((*lut).stride == 0) as Boolean;
     } else {
         let lut: *mut BlastNaLookupTable = (*lookup_wrap).lut.cast();
         word_length = (*lut).word_length;
         lut_word_length = (*lut).lut_word_length;
-        masked_locations = (*lut).masked_locations;
+        masked_locations = (&(*lut).masked_locations).as_deref();
     }
     ext_to = word_length - lut_word_length;
 
@@ -1720,7 +1720,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_extend_aligned_one_byte(
                 subject,
                 q_offset,
                 s_offset,
-                (*lut).masked_locations,
+                (&(*lut).masked_locations).as_deref(),
                 query_info,
                 s_range as i32,
                 word_length,
@@ -1738,7 +1738,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_extend_aligned_one_byte(
                 subject,
                 q_offset,
                 s_offset,
-                (*lut).masked_locations,
+                (&(*lut).masked_locations).as_deref(),
                 query_info,
                 s_range as i32,
                 word_length,
@@ -1868,7 +1868,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_extend(
                 subject,
                 q_offset,
                 s_offset,
-                (*lut).masked_locations,
+                (&(*lut).masked_locations).as_deref(),
                 query_info,
                 s_range as i32,
                 word_length,
@@ -1886,7 +1886,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_extend(
                 subject,
                 q_offset,
                 s_offset,
-                (*lut).masked_locations,
+                (&(*lut).masked_locations).as_deref(),
                 query_info,
                 s_range as i32,
                 word_length,

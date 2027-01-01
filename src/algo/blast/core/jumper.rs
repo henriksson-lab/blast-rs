@@ -2,8 +2,8 @@
 
 use core::ffi::{c_long, c_void};
 use core::ptr::{null, null_mut};
-use libc::{calloc, free, getenv, malloc, memcpy, memset, qsort, realloc};
-use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastOffsetPair, BlastSeqLoc, COMPRESSION_RATIO, SSeqRange, sfree};
+use libc::{calloc, free, getenv, memcpy, memset, qsort, realloc};
+use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastOffsetPair, BlastSeqLoc, COMPRESSION_RATIO, sfree};
 use crate::algo::blast::core::blast_gapalign::BlastGapAlignStruct;
 use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, blast_hsp_free, blast_hsp_init, blast_hsp_list_free, blast_hsp_list_new, blast_hsp_list_save_hsp, blast_hsp_mapping_info_new};
 use crate::algo::blast::core::blast_hspstream::{BlastHSPStream, blast_hsp_stream_write};
@@ -3867,7 +3867,6 @@ pub unsafe extern "C-unwind" fn subject_index_free(sindex: *mut SubjectIndex) ->
 
 pub unsafe extern "C-unwind" fn s_subject_index_new_cleanup(
     sequence: *mut BLAST_SequenceBlk,
-    mut seqloc: *mut BlastSeqLoc,
     opt: *mut LookupTableOptions,
     query_opt: *mut QuerySetUpOptions,
     sindex: *mut SubjectIndex,
@@ -3877,15 +3876,6 @@ pub unsafe extern "C-unwind" fn s_subject_index_new_cleanup(
             free((*sequence).sequence.cast());
         }
         free(sequence.cast());
-    }
-
-    while !seqloc.is_null() {
-        let s: *mut BlastSeqLoc = (*seqloc).next;
-        if !(*seqloc).ssr.is_null() {
-            free((*seqloc).ssr.cast());
-        }
-        free(seqloc.cast());
-        seqloc = s;
     }
 
     if !opt.is_null() {
@@ -3906,8 +3896,6 @@ pub unsafe extern "C-unwind" fn subject_index_new(
 ) -> *mut SubjectIndex {
     let mut i: i32;
     let mut sequence: *mut BLAST_SequenceBlk = null_mut();
-    let mut seqloc: *mut BlastSeqLoc = null_mut();
-    let mut ssr: *mut SSeqRange = null_mut();
     let mut opt: *mut LookupTableOptions = null_mut();
     let mut query_opt: *mut QuerySetUpOptions = null_mut();
     let mut retval: *mut SubjectIndex = null_mut();
@@ -3939,54 +3927,39 @@ pub unsafe extern "C-unwind" fn subject_index_new(
 
     retval = calloc(1, size_of::<SubjectIndex>()).cast();
     if retval.is_null() {
-        s_subject_index_new_cleanup(sequence, seqloc, opt, query_opt, retval);
+        s_subject_index_new_cleanup(sequence, opt, query_opt, retval);
         return null_mut();
     }
 
     (*retval).lookups = calloc(num_lookups as usize, size_of::<*mut BlastNaLookupTable>()).cast();
     if (*retval).lookups.is_null() {
-        s_subject_index_new_cleanup(sequence, seqloc, opt, query_opt, retval);
+        s_subject_index_new_cleanup(sequence, opt, query_opt, retval);
         return null_mut();
     }
 
-    ssr = malloc(size_of::<SSeqRange>()).cast();
-    if ssr.is_null() {
-        s_subject_index_new_cleanup(sequence, seqloc, opt, query_opt, retval);
-        return null_mut();
-    }
-
-    seqloc = calloc(1, size_of::<BlastSeqLoc>()).cast();
-    if seqloc.is_null() {
-        if !ssr.is_null() {
-            free(ssr.cast());
-        }
-        s_subject_index_new_cleanup(sequence, seqloc, opt, query_opt, retval);
-        return null_mut();
-    }
+    let mut seqloc = BlastSeqLoc::new(0, 0);
 
     opt = calloc(1, size_of::<LookupTableOptions>()).cast();
     if opt.is_null() {
-        s_subject_index_new_cleanup(sequence, seqloc, opt, query_opt, retval);
+        s_subject_index_new_cleanup(sequence, opt, query_opt, retval);
         return null_mut();
     }
     (*opt).word_size = 4;
 
     query_opt = calloc(1, size_of::<QuerySetUpOptions>()).cast();
     if query_opt.is_null() {
-        s_subject_index_new_cleanup(sequence, seqloc, opt, query_opt, retval);
+        s_subject_index_new_cleanup(sequence, opt, query_opt, retval);
         return null_mut();
     }
 
     i = 0;
     while i < num_lookups {
-        (*ssr).left = width * i;
-        (*ssr).right = MIN((*ssr).left + width, (*subject).length - 1);
-
-        (*seqloc).ssr = ssr;
+        seqloc.ssr.left = width * i;
+        seqloc.ssr.right = MIN(seqloc.ssr.left + width, (*subject).length - 1);
 
         blast_na_lookup_table_new(
             sequence,
-            seqloc,
+            Some(&seqloc),
             (*retval).lookups.offset(i as isize),
             opt,
             query_opt,
@@ -3994,7 +3967,7 @@ pub unsafe extern "C-unwind" fn subject_index_new(
         );
 
         if (*(*retval).lookups.offset(i as isize)).is_null() {
-            s_subject_index_new_cleanup(sequence, seqloc, opt, query_opt, retval);
+            s_subject_index_new_cleanup(sequence, opt, query_opt, retval);
         }
 
         debug_assert!(i < num_lookups);
@@ -4003,7 +3976,7 @@ pub unsafe extern "C-unwind" fn subject_index_new(
     (*retval).num_lookups = i;
     (*retval).width = width;
 
-    s_subject_index_new_cleanup(sequence, seqloc, opt, query_opt, null_mut());
+    s_subject_index_new_cleanup(sequence, opt, query_opt, null_mut());
 
     retval
 }
@@ -4643,19 +4616,8 @@ pub unsafe extern "C-unwind" fn s_find_dimer_entropy(sequence: *mut u8, length: 
     (-sum * (1.0 / log(16.0)) + 0.5) as i32
 }
 
-pub unsafe extern "C-unwind" fn s_mask_sequence(offset: i32, length: i32, seq_locs: *mut *mut BlastSeqLoc) -> i16 {
-    let loc: *mut BlastSeqLoc = calloc(1, size_of::<BlastSeqLoc>()).cast();
-    if loc.is_null() {
-        return BLASTERR_MEMORY as i16;
-    }
-    (*loc).ssr = calloc(1, size_of::<SSeqRange>()).cast();
-    if (*loc).ssr.is_null() {
-        free(loc.cast());
-        return BLASTERR_MEMORY as i16;
-    }
-    (*(*loc).ssr).left = offset;
-    (*(*loc).ssr).right = offset + length - 1;
-    *seq_locs = loc;
+pub extern "C-unwind" fn s_mask_sequence(offset: i32, length: i32, seq_locs: &mut Option<Box<BlastSeqLoc>>) -> i16 {
+    *seq_locs = Some(BlastSeqLoc::new(offset, offset + length - 1));
 
     0
 }
@@ -4664,10 +4626,10 @@ pub unsafe extern "C-unwind" fn filter_queries_for_mapping(
     sequence: *mut u8,
     length: i32,
     offset: i32,
-    options: *const SReadQualityOptions,
-    seq_loc: *mut *mut BlastSeqLoc,
+    options: &SReadQualityOptions,
+    seq_loc: &mut Option<Box<BlastSeqLoc>>,
 ) -> i16 {
-    let k_max_fraction_of_ambiguous_bases: f64 = (*options).frac_ambig;
+    let k_max_fraction_of_ambiguous_bases: f64 = options.frac_ambig;
     let mut i: i32;
     let mut num: i32 = 0;
     let entropy: i32;
@@ -4687,7 +4649,7 @@ pub unsafe extern "C-unwind" fn filter_queries_for_mapping(
     }
 
     entropy = s_find_dimer_entropy(sequence, length);
-    if entropy <= (*options).entropy {
+    if entropy <= options.entropy {
         status = s_mask_sequence(offset, length, seq_loc);
     }
 

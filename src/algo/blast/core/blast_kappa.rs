@@ -14,7 +14,7 @@ use crate::algo::blast::composition_adjustment::unified_pvalues::blast_overall_p
 use crate::algo::blast::core::c_array::{ptr, text_ptr};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastSeqLoc, CODON_LENGTH, SBlastTargetTranslation, sfree};
 use crate::algo::blast::core::blast_encoding::{BLASTAA_SIZE, EBlastEncoding, eBlastEncodingNcbi4na, eBlastEncodingProtein};
-use crate::algo::blast::core::blast_filter::{blast_filtering_options_from_string, blast_mask_the_residues, blast_seq_loc_free, blast_set_up_filter};
+use crate::algo::blast::core::blast_filter::{blast_filtering_options_from_string, blast_mask_the_residues, blast_set_up_filter};
 use crate::algo::blast::core::blast_gapalign::{BlastGapAlignStruct, align_ex, blast_gap_align_struct_free, blast_gap_align_struct_new, blast_gapped_alignment_with_traceback, blast_prelim_edit_block_to_gap_edit_script};
 use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, BlastHSPResults, BlastHitList, blast_hit_list_free, blast_hit_list_new, blast_hit_list_update, blast_hsp_free, blast_hsp_get_num_identities_and_positives, blast_hsp_get_target_translation, blast_hsp_init, blast_hsp_list_free, blast_hsp_list_get_evalues, blast_hsp_list_new, blast_hsp_list_reap_by_evalue, blast_hsp_list_save_hsp, blast_hsp_list_sort_by_score, blast_hsp_list_swap, blast_hsp_results_free, blast_hsp_results_new, blast_hsp_results_reverse_order};
 use crate::algo::blast::core::blast_hits_priv::CONTAINED_IN_HSP;
@@ -1362,7 +1362,7 @@ pub unsafe fn s_do_seg_sequence_data(
     is_seq_biased: Option<&mut bool>,
 ) -> i32 {
     let mut status: i32 = 0;
-    let mut mask_seqloc: *mut BlastSeqLoc = null_mut();
+    let mut mask_seqloc: Option<Box<BlastSeqLoc>> = None;
     let mut filter_options: Option<Box<SBlastFilterOptions>> = None;
 
     status = blast_filtering_options_from_string(
@@ -1371,25 +1371,22 @@ pub unsafe fn s_do_seg_sequence_data(
         &mut filter_options,
         None,
     ) as i32;
-    if status == 0 {
+    if let Some(filter_options) = filter_options.as_deref().filter(|_| status == 0) {
         status = blast_set_up_filter(
             program_name,
             seq_data.as_mut_ptr(),
             seq_data.length,
             0,
-            ptr(&filter_options),
-            &raw mut mask_seqloc,
+            filter_options,
+            &mut mask_seqloc,
             None,
         ) as i32;
     }
     if let Some(is_seq_biased) = is_seq_biased {
-        *is_seq_biased = !mask_seqloc.is_null();
+        *is_seq_biased = mask_seqloc.is_some();
     }
     if status == 0 {
-        blast_mask_the_residues(seq_data.as_mut_ptr(), seq_data.length, FALSE, mask_seqloc, FALSE, 0);
-    }
-    if !mask_seqloc.is_null() {
-        mask_seqloc = blast_seq_loc_free(mask_seqloc);
+        blast_mask_the_residues(seq_data.as_mut_ptr(), seq_data.length, FALSE, mask_seqloc.as_deref(), FALSE, 0);
     }
     status
 }

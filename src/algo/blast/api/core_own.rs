@@ -66,19 +66,14 @@ impl CBlastMaskLoc {
     /// `BlastMaskLocNew()`
     pub fn with_size(total: i32) -> Self {
         // Safety: it only allocates
-        unsafe { Self::new(blast_mask_loc_new(total)) }
+        unsafe { Self::new(Box::into_raw(blast_mask_loc_new(total))) }
     }
 
     /// Sets the masks of a context
     pub fn set(&mut self, index: usize, locs: CBlastSeqLoc) {
-        let this = self.view().expect("the structure exists");
-        assert!(index < this.total_size.max(0) as usize);
-        // Safety: the array has `total_size` elements
-        unsafe {
-            let to = this.seqloc_array.add(index);
-            blast_seq_loc_free(*to);
-            *to = locs.release();
-        }
+        // Safety: this object owns the structure
+        let this = unsafe { self.get().as_mut() }.expect("the structure exists");
+        this.locs_mut()[index] = locs.into_list();
     }
 }
 

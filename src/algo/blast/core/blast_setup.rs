@@ -5,9 +5,9 @@ use core::ptr::null_mut;
 use ncbi_toolkit::corelib::ncbiexpt::abort;
 use libc::{snprintf, strcmp, strdup, strlen};
 use crate::algo::blast::core::c_array::{CText, ptr, text_ptr};
-use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastMaskLoc, BlastSeqLoc, sfree};
+use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastMaskLoc, BlastSeqLoc, end_of, sfree};
 use crate::algo::blast::core::blast_encoding::{BLASTAA_SEQ_CODE, BLASTNA_SEQ_CODE};
-use crate::algo::blast::core::blast_filter::{blast_complement_mask_locations, blast_filtering_options_from_string, blast_mask_loc_free, blast_mask_loc_protein_to_dna, blast_seq_loc_node_free, blast_set_up_get_filtering_locations, blast_set_up_mask_query};
+use crate::algo::blast::core::blast_filter::{blast_complement_mask_locations, blast_filtering_options_from_string, blast_mask_loc_protein_to_dna, blast_set_up_get_filtering_locations, blast_set_up_mask_query};
 use crate::algo::blast::core::blast_gapalign::{BlastGapAlignStruct, blast_gap_align_struct_new};
 use crate::algo::blast::core::blast_message::{BLASTERR_INVALIDPARAM, BLASTERR_MEMORY, BLASTERR_SUBJECT_LENGTH_INVALID, Blast_Message, blast_message_write, blast_perror_ex, eBlastSevWarning, kBlastMessageNoContext};
 use crate::algo::blast::core::blast_options::{BLAST_GAP_EXTN_MEGABLAST, BLAST_GAP_OPEN_MEGABLAST, BLAST_PENALTY, BLAST_REWARD, BlastEffectiveLengthsOptions, BlastExtensionOptions, BlastHitSavingOptions, BlastScoringOptions, QuerySetUpOptions, SBlastFilterOptions, blast_effective_lengths_options_is_search_space_set, s_blast_filter_options_mask_at_hash};
@@ -634,26 +634,26 @@ pub unsafe fn blast_main_set_up(
     query_blk: *mut BLAST_SequenceBlk,
     query_info: *const BlastQueryInfo,
     scale_factor: f64,
-    lookup_segments: *mut *mut BlastSeqLoc,
-    mask: *mut *mut BlastMaskLoc,
+    lookup_segments: Option<&mut Option<Box<BlastSeqLoc>>>,
+    mut mask: Option<&mut Option<Box<BlastMaskLoc>>>,
     sbpp: *mut *mut BlastScoreBlk,
     blast_message: &mut Vec<Blast_Message>,
     get_path: GET_MATRIX_PATH,
 ) -> i16 {
     let mut mask_at_hash: Boolean = FALSE; /* mask only for making lookup table? */
     let mut status: i16 = 0; /* return value */
-    let mut filter_maskloc: *mut BlastMaskLoc = null_mut(); /* Local variable for mask locs. */
+    let mut filter_maskloc: Option<Box<BlastMaskLoc>> = None; /* Local variable for mask locs. */
 
-    let mut filter_options: *const SBlastFilterOptions = ptr(&(*qsup_options).filtering_options);
+    let mut filter_options = (&(*qsup_options).filtering_options).as_deref();
     let mut filter_options_allocated: Option<Box<SBlastFilterOptions>> = None;
 
 
-    if !mask.is_null() {
-        *mask = null_mut();
+    if let Some(mask) = mask.as_deref_mut() {
+        *mask = None;
     }
 
     let filter_string = (&(*qsup_options).filter_string).as_ref();
-    if filter_options.is_null() && filter_string.is_some() {
+    if filter_options.is_none() && filter_string.is_some() {
         status = blast_filtering_options_from_string(
             program_number,
             filter_string.map(CText::as_text),
@@ -663,16 +663,16 @@ pub unsafe fn blast_main_set_up(
         if status != 0 {
             return status;
         }
-        filter_options = ptr(&filter_options_allocated);
+        filter_options = filter_options_allocated.as_deref();
     }
-    debug_assert!(!filter_options.is_null());
+    let filter_options = filter_options.expect("there are filtering options");
 
     status = blast_set_up_get_filtering_locations(
         query_blk,
-        query_info,
+        &*query_info,
         program_number,
         filter_options,
-        &raw mut filter_maskloc,
+        &mut filter_maskloc,
         blast_message,
     );
 
@@ -680,10 +680,12 @@ pub unsafe fn blast_main_set_up(
         return status;
     }
 
-    mask_at_hash = s_blast_filter_options_mask_at_hash(filter_options.as_ref());
+    mask_at_hash = s_blast_filter_options_mask_at_hash(Some(filter_options));
 
-    if mask_at_hash == 0 {
-        blast_set_up_mask_query(query_blk, query_info, filter_maskloc, program_number);
+    if mask_at_hash == 0
+        && let Some(filter_maskloc) = filter_maskloc.as_deref()
+    {
+        blast_set_up_mask_query(query_blk, &*query_info, filter_maskloc, program_number);
     }
 
     if program_number == eBlastTypeBlastx && (*scoring_options).is_ooframe != 0 {
@@ -694,20 +696,17 @@ pub unsafe fn blast_main_set_up(
      * created. This should only be done if we do want to create a lookup table,
      * i.e. if it is a full search, not a traceback-only search.
      */
-    if !lookup_segments.is_null() {
-        blast_complement_mask_locations(program_number, query_info, filter_maskloc, lookup_segments);
+    if let Some(lookup_segments) = lookup_segments {
+        blast_complement_mask_locations(program_number, &*query_info, filter_maskloc.as_deref_mut(), lookup_segments);
     }
 
-    if !mask.is_null() {
+    if let Some(mask) = mask {
         if blast_query_is_translated(program_number) != 0 {
             /* Filter locations so far are in protein coordinates;
             convert them back to nucleotide here. */
-            blast_mask_loc_protein_to_dna(filter_maskloc, query_info);
+            blast_mask_loc_protein_to_dna(filter_maskloc.as_deref_mut(), &*query_info);
         }
         *mask = filter_maskloc;
-        filter_maskloc = null_mut();
-    } else {
-        filter_maskloc = blast_mask_loc_free(filter_maskloc);
     }
 
     status = blast_setup_score_blk_init(
@@ -1187,49 +1186,33 @@ pub unsafe extern "C-unwind" fn blast_one_subject_update_parameters(
 /// @param mask Structure containing a mask location. [in] [out]
 /// @param from Starting offset of a sequence interval [in]
 /// @param to Ending offset of a sequence interval [in]
-pub unsafe extern "C-unwind" fn blast_seq_loc_restrict_to_interval(
-    mask: *mut *mut BlastSeqLoc,
+pub extern "C-unwind" fn blast_seq_loc_restrict_to_interval(
+    mask: &mut Option<Box<BlastSeqLoc>>,
     from: i32,
     mut to: i32,
 ) {
-    let mut head_loc: *mut BlastSeqLoc = null_mut();
-    let mut last_loc: *mut BlastSeqLoc = null_mut();
-    let mut next_loc: *mut BlastSeqLoc;
-    let mut seqloc: *mut BlastSeqLoc;
-
     to = MAX(to, 0);
 
     /* If there is no mask, or if both coordinates passed are 0, which indicates
     the full sequence, just return - there is nothing to be done. */
-    if mask.is_null() || (*mask).is_null() || from == 0 && to == 0 {
+    if mask.is_none() || from == 0 && to == 0 {
         return;
     }
 
-    seqloc = *mask;
-    while !seqloc.is_null() {
-        next_loc = (*seqloc).next;
-        (*(*seqloc).ssr).left = MAX(0, (*(*seqloc).ssr).left - from);
-        (*(*seqloc).ssr).right = MIN((*(*seqloc).ssr).right, to) - from;
+    let mut next_loc = mask.take();
+    let mut last_loc = mask;
+    while let Some(mut seqloc) = next_loc {
+        next_loc = seqloc.next.take();
+        seqloc.ssr.left = MAX(0, seqloc.ssr.left - from);
+        seqloc.ssr.right = MIN(seqloc.ssr.right, to) - from;
         /* If this mask location does not intersect the [from,to] interval,
         do not add it to the newly constructed list and free its contents. */
-        if (*(*seqloc).ssr).left > (*(*seqloc).ssr).right {
-            /* Shift the pointer to the next link in chain and free this link. */
-            if !last_loc.is_null() {
-                (*last_loc).next = (*seqloc).next;
-            }
-            seqloc = blast_seq_loc_node_free(seqloc);
-        } else if head_loc.is_null() {
-            /* First time a mask was found within the range. */
-            last_loc = seqloc;
-            head_loc = last_loc;
-        } else {
+        if seqloc.ssr.left <= seqloc.ssr.right {
             /* Append to the previous masks. */
-            (*last_loc).next = seqloc;
-            last_loc = (*last_loc).next;
+            *last_loc = Some(seqloc);
+            last_loc = end_of(last_loc);
         }
-        seqloc = next_loc;
     }
-    *mask = head_loc;
 }
 
 /// In a PHI BLAST search, adds pattern information to the BlastQueryInfo
@@ -1246,7 +1229,7 @@ pub unsafe fn blast_set_phi_pattern_info(
     program: EBlastProgramType,
     pattern_blk: *const SPHIPatternSearchBlk,
     query: *const BLAST_SequenceBlk,
-    lookup_segments: *const BlastSeqLoc,
+    lookup_segments: Option<&BlastSeqLoc>,
     query_info: *mut BlastQueryInfo,
     blast_message: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {

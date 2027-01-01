@@ -116,3 +116,11 @@ SWindowMaskerOptionsResetDB | calls | a new value frees the old string
 BlastFilteringOptionsFromString | numbers | the message has no buffer of 1024 bytes
 LookupTableOptionsValidate | numbers | the message has no buffer of 256 bytes
 BlastFilteringOptionsToString | numbers | 23 characters fit in C's buffer of 24
+BLAST_ComplementMaskLocations | signature | C takes the masks as const, and then reverses those of a minus strand
+BlastSeqLocCombine | calls | the array of nodes is a Vec
+BlastSeqLocListReverse | calls | the array of nodes is a Vec
+BlastSeqLocListDup | calls | the copy of a node is only its call of blast_seq_loc_new()
+s_SubjectIndexNewCleanup | signature | the caller owns the location
+end_of | place | of blast_def.rs: where the next element of a list goes, for the pointer to the tail in C
+ranges | place | of blast_def.rs: the loop over a list
+ranges_mut | place | of blast_def.rs: the loop over a list

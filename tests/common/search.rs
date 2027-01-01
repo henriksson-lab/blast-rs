@@ -27,6 +27,12 @@ macro_rules! f {
 }
 /// What functions that create a structure take
 pub unsafe fn own<T>(p: &mut *mut T) -> &mut Option<Box<T>> { unsafe { &mut *(&raw mut *p).cast() } }
+/// Adds a range to a list
+pub unsafe fn add_range(side: Side, list: *mut *mut BlastSeqLoc, a: i32, b: i32) {
+    unsafe { if side == Side::C { let new: unsafe extern "C-unwind" fn(*mut *mut BlastSeqLoc, i32, i32) -> *mut BlastSeqLoc = crate::c_fn!(oracle_blast_filter__BlastSeqLocNew: _); new(list, a, b); } else { blast_filter::blast_seq_loc_new(own(&mut *list), a, b) } }
+}
+/// The list of a context, of either side
+pub unsafe fn slot(m: *mut BlastMaskLoc, i: usize) -> *mut *mut BlastSeqLoc { unsafe { (*(&raw const (*m).seqloc_array).cast::<*mut *mut BlastSeqLoc>()).add(i) } }
 /// Frees a structure: with NCBI's function, or as the port does
 pub unsafe fn give_back<T>(side: Side, c: *const c_void, p: Option<Box<T>>) {
     if side == Side::C { unsafe { std::mem::transmute::<*const c_void, unsafe extern "C-unwind" fn(Option<Box<T>>) -> *mut T>(c)(p) }; }
@@ -341,8 +347,8 @@ pub fn search(side: Side, spec: &Spec) -> String {
         let src = source(side, &mut db);
         let (blk, info) = setup_queries(side, p, &spec.queries);
         if let Some((a, b)) = spec.lower {
-            let m = k!(side, blast_mask_loc_new((*info).last_context() + 1));
-            for i in 0..(*m).total_size as usize { k!(side, blast_seq_loc_new((*m).seqloc_array.add(i), a, b)); }
+            let m = Box::into_raw(k!(side, blast_mask_loc_new((*info).last_context() + 1)));
+            for i in 0..(*m).total_size as usize { add_range(side, slot(m, i), a, b); }
             ((*blk).lcase_mask, (*blk).lcase_mask_allocated) = (m, 1);
         }
         let mapping = p == eBlastTypeMapping;
@@ -351,8 +357,8 @@ pub fn search(side: Side, spec: &Spec) -> String {
         }
         let rps = (p & 128 != 0).then(|| rps_database(side, &spec.db, 100.));
         let rps_info = rps.as_ref().map_or(null(), |r| &raw const r.info);
-        let (mut segs, mut mask, mut sbp, mut lut) = (null_mut(), null_mut(), null_mut(), null_mut::<lookup_wrap::LookupTableWrap>());
-        let st0 = with_messages!(side, blast_setup::blast_main_set_up, oracle_blast_setup__BLAST_MainSetUp, (A p, B x.qsup, C x.score, D blk, E info, F if rps.is_some() { 100. } else { 1.0 }, G &mut segs, H &mut mask, I &mut sbp; mut msg; J Some(matrix_dir)));
+        let (mut segs, mut mask, mut sbp, mut lut) = (None, None, null_mut(), null_mut::<lookup_wrap::LookupTableWrap>());
+        let st0 = with_messages!(side, blast_setup::blast_main_set_up, oracle_blast_setup__BLAST_MainSetUp, (A p, B x.qsup, C x.score, D blk, E info, F if rps.is_some() { 100. } else { 1.0 }, G Some(&mut segs), H Some(&mut mask), I &mut sbp; mut msg; J Some(matrix_dir)));
         writeln!(o, "setup {st0}").unwrap();
         for (severity, context, message, _) in msg.list() { writeln!(o, "message {severity} {context} {message:?}").unwrap() }
         if st == 0 && st0 == 0 {
@@ -368,10 +374,10 @@ pub fn search(side: Side, spec: &Spec) -> String {
                 o.push_str(&made.text);
                 use_profile(side, &made, sbp);
             }
-            let st = with_messages!(side, lookup_wrap::lookup_table_wrap_init, oracle_lookup_wrap__LookupTableWrapInit, (A blk, B x.lut, C x.qsup, D segs, E sbp, F &mut lut, G rps_info; msg; H if mapping { src } else { null_mut() }));
+            let st = with_messages!(side, lookup_wrap::lookup_table_wrap_init, oracle_lookup_wrap__LookupTableWrapInit, (A blk, B x.lut, C x.qsup, D segs.as_deref(), E sbp, F &mut lut, G rps_info; msg; H if mapping { src } else { null_mut() }));
             writeln!(o, "lookup {st} type {}", if lut.is_null() { 99 } else { (*lut).lut_type }).unwrap();
             if p & 256 != 0 {
-                let st = with_messages!(side, blast_setup::blast_set_phi_pattern_info, oracle_blast_setup__Blast_SetPHIPatternInfo, (A p, B (*lut).lut.cast(), C blk, D segs, E info; msg));
+                let st = with_messages!(side, blast_setup::blast_set_phi_pattern_info, oracle_blast_setup__Blast_SetPHIPatternInfo, (A p, B (*lut).lut.cast(), C blk, D segs.as_deref(), E info; msg));
                 let i = &*(*info).pattern_info;
                 writeln!(o, "pattern {st} {} {}", i.num_patterns, hex(i.probability)).unwrap();
                 for k in 0..i.num_patterns as usize { writeln!(o, "  at {} {}", (*i.occurrences.add(k)).offset, (*i.occurrences.add(k)).length).unwrap() }
@@ -449,8 +455,8 @@ pub fn search(side: Side, spec: &Spec) -> String {
             f!(side, lookup_wrap::lookup_table_wrap_free, oracle_lookup_wrap__LookupTableWrapFree, (_))(lut);
         }
         let _ = code;
-        f!(side, blast_filter::blast_seq_loc_free, oracle_blast_filter__BlastSeqLocFree, (_))(segs);
-        f!(side, blast_filter::blast_mask_loc_free, oracle_blast_filter__BlastMaskLocFree, (_))(mask);
+        give_back(side, blast_oracle::generated::oracle_blast_filter__BlastSeqLocFree as _, segs);
+        give_back(side, blast_oracle::generated::oracle_blast_filter__BlastMaskLocFree as _, mask);
         f!(side, blast_stat::blast_score_blk_free, oracle_blast_stat__BlastScoreBlkFree, (_))(sbp);
         f!(side, blast_util::blast_sequence_blk_free, oracle_blast_util__BlastSequenceBlkFree, (_))(blk);
         f!(side, blast_query_info::blast_query_info_free, oracle_blast_query_info__BlastQueryInfoFree, (_))(info);

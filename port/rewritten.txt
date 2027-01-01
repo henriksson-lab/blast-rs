@@ -190,3 +190,9 @@ BlastHSPFilteringOptionsFree | gone | BlastHSPFilteringOptions owns its memory
 BlastScoringOptionsDup | gone | BlastScoringOptions::clone()
 BLAST_FillEffectiveLengthsOptions | -num_searchsp | the slice has a length
 s_SafeStrCat | gone | a Vec grows by itself
+s_BlastSeqLocNodeDup | gone | BlastSeqLoc::new()
+BlastSeqLocNodeFree | gone | a Box owns it
+BlastSeqLocFree | gone | BlastSeqLoc owns the rest of the list
+BlastMaskLocFree | gone | BlastMaskLoc owns its memory
+s_BlastSeqLocListToArrayOfPointers | -count | the Vec has a length
+s_SubjectIndexNewCleanup | -seqloc | its caller owns it

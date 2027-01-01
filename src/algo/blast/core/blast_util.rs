@@ -6,7 +6,7 @@ use ncbi_toolkit::corelib::ncbiexpt::abort;
 use libc::{calloc, free, malloc, memcpy, strcasecmp, strdup, toupper};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, CODON_LENGTH, COMPRESSION_RATIO, ESubjectMaskingType, NUM_FRAMES, NUM_STRANDS, SBlastProgress, SBlastTargetTranslation, SSeqRange, ePrelimSearch, sfree};
 use crate::algo::blast::core::blast_encoding::{AMINOACID_TO_NCBISTDAA, BLASTAA_SEQ_CODE, BLASTAA_SIZE, EBlastEncoding, NCBI4NA_TO_BLASTNA, eBlastEncodingNcbi2na, eBlastEncodingNcbi4na, eBlastEncodingNucleotide};
-use crate::algo::blast::core::blast_filter::blast_mask_loc_free;
+use crate::algo::blast::core::c_array::free_box;
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_program_is_valid, blast_query_is_nucleotide, blast_query_is_protein, blast_query_is_translated, blast_subject_is_nucleotide, blast_subject_is_translated, eBlastTypeBlastn, eBlastTypeBlastp, eBlastTypeBlastx, eBlastTypeMapping, eBlastTypePhiBlastn, eBlastTypePhiBlastp, eBlastTypePsiBlast, eBlastTypePsiTblastn, eBlastTypeRpsBlast, eBlastTypeRpsTblastn, eBlastTypeTblastn, eBlastTypeTblastx, eBlastTypeUndefined};
 use crate::algo::blast::core::blast_query_info::{BlastQueryInfo, query_info_get_seq_buf_len};
 use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_ResFreq, blast_res_freq_free, blast_res_freq_new, blast_res_freq_std_comp};
@@ -283,7 +283,7 @@ pub unsafe extern "C-unwind" fn blast_sequence_blk_free(
 
     blast_sequence_blk_clean(seq_blk);
     if (*seq_blk).lcase_mask_allocated != 0 {
-        blast_mask_loc_free((*seq_blk).lcase_mask);
+        free_box((*seq_blk).lcase_mask);
     }
     if !(*seq_blk).compressed_nuc_seq_start.is_null() {
         sfree!((*seq_blk).compressed_nuc_seq_start);

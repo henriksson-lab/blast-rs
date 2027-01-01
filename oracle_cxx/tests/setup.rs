@@ -1,5 +1,6 @@
 //! Query and subject sequences of Bioseqs in the structures of the C core; locations.
 use blast_oracle_cxx::*;
+use blast_rs::algo::blast::core::blast_def::ranges;
 use blast_rs::algo::blast::api::bioseq_extract_data_priv::CBlastQuerySourceBioseqSet;
 use blast_rs::algo::blast::api::blast_aux::find_genetic_code;
 use blast_rs::algo::blast::api::blast_aux_priv::packed_seq_loc_to_masked_query_regions;
@@ -175,10 +176,8 @@ unsafe fn x_core(out: &mut String, source: &dyn IBlastQuerySource, prog: EBlastP
                 let c = &q.contexts()[i];
                 ints(out, &[c.query_offset as i64, c.query_length as i64, c.query_index as i64, c.frame as i64, c.is_valid as i64, c.segment_flags as i64]);
                 if !blk.is_null() && !(*blk).lcase_mask.is_null() {
-                    let mut s = *(*(*blk).lcase_mask).seqloc_array.add(i);
-                    while !s.is_null() {
-                        ints(out, &[(*(*s).ssr).left as i64, (*(*s).ssr).right as i64]);
-                        s = (*s).next;
+                    for r in ranges((&*(*blk).lcase_mask).locs()[i].as_deref()) {
+                        ints(out, &[r.left as i64, r.right as i64]);
                     }
                 }
                 *out += "\n";

@@ -37,7 +37,7 @@ mod safe {
     }
 
     pub unsafe extern "C-unwind" fn seq_buffer_seg(q: *mut u8, len: i32, offset: i32, p: *mut SegParameters, l: *mut *mut BlastSeqLoc) -> i16 { unsafe {
-        *l = blast_rs::algo::blast::core::blast_seg::seq_buffer_seg(s(q, len as usize), offset, &mut *p).release();
+        *l = blast_rs::algo::blast::core::blast_seg::seq_buffer_seg(s(q, len as usize), offset, &mut *p).into_list().map_or(std::ptr::null_mut(), Box::into_raw);
         0
     } }
 
@@ -96,12 +96,12 @@ fn taken(p: Option<CText>) -> String { text_of(&p) }
 unsafe fn take(p: *mut c_char) -> String { unsafe { let t = text(p); libc::free(p.cast()); t } }
 unsafe fn loc(side: Side, r: &[(i32, i32)]) -> *mut BlastSeqLoc {
     let mut h = null_mut();
-    for &(a, b) in r { unsafe { k!(side, blast_seq_loc_new(&mut h, a, b)); } }
+    for &(a, b) in r { unsafe { add_range(side, &mut h, a, b); } }
     h
 }
-unsafe fn show_loc(mut l: *mut BlastSeqLoc) -> String {
+unsafe fn show_loc(l: *const BlastSeqLoc) -> String {
     let mut o = String::new();
-    unsafe { while !l.is_null() { if (*l).ssr.is_null() { o += "null " } else { write!(o, "{}-{} ", (*(*l).ssr).left, (*(*l).ssr).right).unwrap() } l = (*l).next } }
+    for r in ranges(unsafe { l.as_ref() }) { write!(o, "{}-{} ", r.left, r.right).unwrap() }
     o
 }
 const PROGRAMS: [u32; 15] = [eBlastTypeBlastp, eBlastTypeBlastn, eBlastTypeBlastx, eBlastTypeTblastn, eBlastTypeTblastx, eBlastTypePsiBlast, eBlastTypePsiTblastn, eBlastTypeRpsBlast, eBlastTypeRpsTblastn, eBlastTypePhiBlastp, eBlastTypePhiBlastn, eBlastTypeMapping, eBlastTypeUndefined, 1, 77];
@@ -216,26 +216,35 @@ fn programs_and_ranges() {
 #[test]
 fn sequence_locations() {
     both("lists and masks", |s, o| unsafe {
+        let free = |l| give_back(s, oracle_blast_filter__BlastSeqLocFree as _, l);
+        let show = |l: &Option<Box<BlastSeqLoc>>| ranges(l.as_deref()).map(|r| format!("{}-{} ", r.left, r.right)).collect::<String>();
         let mut g = Rng(12);
-        for n in 0..6 {
-            let r: Vec<(i32, i32)> = (0..n).map(|_| { let a = g.range(0, 200); (a, a + g.range(0, 40)) }).collect();
+        for n in 0..60 {
+            let most = [20, 200][n % 2];
+            let r: Vec<(i32, i32)> = (0..n / 2).map(|_| { let a = g.range(0, most); (a, a + g.range(0, 40)) }).collect();
             let mut l = loc(s, &r);
-            let d = k!(s, blast_seq_loc_list_dup(l));
-            say!(o, "{} {}| {}", k!(s, s_blast_seq_loc_len(l)), show_loc(l), show_loc(d));
-            k!(s, blast_seq_loc_list_reverse(&mut l));
-            say!(o, "{}", show_loc(l));
+            let l = own(&mut l);
+            let d = k!(s, blast_seq_loc_list_dup(l.as_deref()));
+            say!(o, "{} {}| {}", k!(s, s_blast_seq_loc_len(l.as_deref())), show(l), show(&d));
+            k!(s, blast_seq_loc_list_reverse(l));
+            say!(o, "{}", show(l));
             for (a, b) in [(0, 0), (50, 120), (0, 100), (100, 500), (60, 61)] {
-                let mut e = k!(s, blast_seq_loc_list_dup(l));
+                let mut e = k!(s, blast_seq_loc_list_dup(l.as_deref()));
                 k!(s, blast_seq_loc_restrict_to_interval(&mut e, a, b));
-                say!(o, "{a} {b}: {}", show_loc(e));
-                k!(s, blast_seq_loc_free(e));
+                say!(o, "{a} {b}: {}", show(&e));
+                free(e);
             }
-            k!(s, blast_seq_loc_free(l)); k!(s, blast_seq_loc_free(d));
+            for link in [0, 1, 7] {
+                let mut e = k!(s, blast_seq_loc_list_dup(l.as_deref()));
+                k!(s, blast_seq_loc_combine(&mut e, link));
+                say!(o, "joined {link}: {}", show(&e));
+                if e.is_some() { let i = k!(s, s_seq_loc_list_invert(e.as_deref(), 250)); say!(o, "others: {}", show(&i)); free(i); }
+                k!(s, blast_seq_loc_reverse(e.as_deref_mut(), 250));
+                say!(o, "reversed: {}", show(&e));
+                free(e);
+            }
+            free(l.take()); free(d);
         }
-        let (a, b) = (loc(s, &[(3, 9)]), loc(s, &[(3, 7)]));
-        let c = loc(s, &[(5, 7)]);
-        for (x, y) in [(a, b), (b, a), (a, c), (c, a), (a, a)] { say!(o, "{}", k!(s, s_seq_range_sort_by_start_position((&raw const x).cast(), (&raw const y).cast()))) }
-        for x in [a, b, c] { k!(s, blast_seq_loc_free(x)); }
     });
     both("masks of translated queries", |s, o| unsafe {
         let mut g = Rng(31);
@@ -243,17 +252,17 @@ fn sequence_locations() {
             let info = k!(s, blast_query_info_new(eBlastTypeBlastx, 2));
             let q: Vec<Vec<u8>> = (0..2).map(|_| random(&mut g, len, false)).collect();
             let (blk, info2) = setup_queries(s, eBlastTypeBlastx, &q);
-            let m = k!(s, blast_mask_loc_new(12));
-            for i in 0..2usize { *(*m).seqloc_array.add(6 * i) = loc(s, &[(0, 14), (30, 95), (150, 151), (290, len as i32 - 1)]); }
-            let d = k!(s, blast_mask_loc_dup(m));
-            say!(o, "{}", k!(s, blast_mask_loc_dna_to_protein(m, info2)));
-            for x in [m, d] { for i in 0..(*x).total_size as usize { say!(o, "{i}: {}", show_loc(*(*x).seqloc_array.add(i))) } }
-            say!(o, "{}", k!(s, blast_mask_loc_protein_to_dna(m, info2)));
-            for i in 0..12 { say!(o, "{i}: {}", show_loc(*(*m).seqloc_array.add(i))) }
-            k!(s, blast_mask_loc_free(m)); k!(s, blast_mask_loc_free(d));
+            let m = Box::into_raw(k!(s, blast_mask_loc_new(12)));
+            for i in 0..2usize { *slot(m, 6 * i) = loc(s, &[(0, 14), (30, 95), (150, 151), (290, len as i32 - 1)]); }
+            let d = k!(s, blast_mask_loc_dup(m.as_ref())).map_or(null_mut(), Box::into_raw);
+            say!(o, "{}", k!(s, blast_mask_loc_dna_to_protein(m.as_mut(), &*info2)));
+            for x in [m, d] { for i in 0..(*x).total_size as usize { say!(o, "{i}: {}", show_loc(*slot(x, i))) } }
+            say!(o, "{}", k!(s, blast_mask_loc_protein_to_dna(m.as_mut(), &*info2)));
+            for i in 0..12 { say!(o, "{i}: {}", show_loc(*slot(m, i))) }
+            for mut x in [m, d] { give_back(s, oracle_blast_filter__BlastMaskLocFree as _, own(&mut x).take()); }
             k!(s, blast_query_info_free(info)); k!(s, blast_query_info_free(info2)); k!(s, blast_sequence_blk_free(blk));
         }
-        say!(o, "{}", k!(s, blast_mask_loc_dup(null())).is_null());
+        say!(o, "{}", k!(s, blast_mask_loc_dup(None)).is_none());
     });
 }
 /// NCBI's function writes one byte after the end for the first of these lengths (BLAST-B065), so only ours runs
@@ -488,10 +497,10 @@ fn words_and_sequences() {
             for _ in 0..(i % 30) { let at = g.below(n as u64) as usize; q[at] = 14 }
             say!(o, "{}", k!(s, s_find_dimer_entropy(q.as_mut_ptr(), n as i32)));
             for (f, e) in [(0.5, 16), (0.1, 20), (0.0, 0), (0.05, 28)] {
-                let mut l = null_mut();
+                let mut l = None;
                 let q_opt = SReadQualityOptions { frac_ambig: f, entropy: e };
-                say!(o, "{} {}", k!(s, filter_queries_for_mapping(q.as_mut_ptr(), n as i32, 7, &q_opt, &mut l)), show_loc(l));
-                k!(s, blast_seq_loc_free(l));
+                say!(o, "{} {}", k!(s, filter_queries_for_mapping(q.as_mut_ptr(), n as i32, 7, &q_opt, &mut l)), show_loc(l.as_deref().map_or(null(), |l| l)));
+                give_back(s, oracle_blast_filter__BlastSeqLocFree as _, l);
             }
         }
     });
@@ -538,10 +547,9 @@ fn seg() {
             let mut l = null_mut();
             let r = calls_fn!(s, crate::safe::seq_buffer_seg, oracle_blast_seg__SeqBufferSeg, (_, _, _, _, _))(q.as_mut_ptr(), len, g.range(0, 50), &mut p, &mut l);
             write!(o, "{round} {r} {} {} {} {} {} {}:", p.window, hex(p.locut), hex(p.hicut), p.period, p.maxtrim, p.maxbogus).unwrap();
-            let mut n = l;
-            while !n.is_null() { write!(o, " {}-{}", (*(*n).ssr).left, (*(*n).ssr).right).unwrap(); n = (*n).next }
+            for r in ranges(l.as_ref()) { write!(o, " {}-{}", r.left, r.right).unwrap() }
             say!(o, "");
-            blast_rs::algo::blast::core::blast_filter::blast_seq_loc_free(l);
+            give_back(s, oracle_blast_filter__BlastSeqLocFree as _, own(&mut l).take());
         }
     });
 }

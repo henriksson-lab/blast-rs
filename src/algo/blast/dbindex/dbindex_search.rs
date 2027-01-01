@@ -543,7 +543,7 @@ struct CSearch<'a, const LEGACY: bool, N: NHits> {
     /// The query sequence encoded in BLASTNA.
     query_: *const BLAST_SequenceBlk,
     /// Set of query locations to search.
-    locs_: *const BlastSeqLoc,
+    locs_: Option<&'a BlastSeqLoc>,
     /// Search options.
     options_: SSearchOptions,
     /// The set of candidate seeds of each logical sequence.
@@ -571,7 +571,7 @@ struct CSearch<'a, const LEGACY: bool, N: NHits> {
 }
 
 impl<'a, const LEGACY: bool, N: NHits> CSearch<'a, LEGACY, N> {
-    unsafe fn new(index_impl: &'a CDbIndex_Impl<LEGACY>, query: *const BLAST_SequenceBlk, locs: *const BlastSeqLoc, options: &SSearchOptions) -> Self {
+    unsafe fn new(index_impl: &'a CDbIndex_Impl<LEGACY>, query: *const BLAST_SequenceBlk, locs: Option<&'a BlastSeqLoc>, options: &SSearchOptions) -> Self {
         let subject_map = index_impl.get_subject_map();
         let seeds_ = (0..index_impl.num_subjects() - 1)
             .map(|i| {
@@ -918,14 +918,10 @@ impl<'a, const LEGACY: bool, N: NHits> CSearch<'a, LEGACY, N> {
 
     /// `operator()`: performs the search.
     unsafe fn run(&mut self) -> CSearchResults {
-        let mut curloc = self.locs_;
-        while !curloc.is_null() {
-            if !(*curloc).ssr.is_null() {
-                self.qstart_ = (*(*curloc).ssr).left as TSeqPos;
-                self.qstop_ = ((*(*curloc).ssr).right + 1) as TSeqPos;
-                self.search_int();
-            }
-            curloc = (*curloc).next;
+        for ssr in ranges(self.locs_) {
+            self.qstart_ = ssr.left as TSeqPos;
+            self.qstop_ = (ssr.right + 1) as TSeqPos;
+            self.search_int();
         }
 
         self.compute_seeds();
@@ -953,7 +949,7 @@ impl<'a, const LEGACY: bool, N: NHits> CSearch<'a, LEGACY, N> {
 }
 
 /// `CDbIndex::Search`
-pub(super) unsafe fn s_search<const LEGACY: bool>(index: &CDbIndex_Impl<LEGACY>, query: *const BLAST_SequenceBlk, locs: *const BlastSeqLoc, search_options: &SSearchOptions) -> CSearchResults {
+pub(super) unsafe fn s_search<const LEGACY: bool>(index: &CDbIndex_Impl<LEGACY>, query: *const BLAST_SequenceBlk, locs: Option<&BlastSeqLoc>, search_options: &SSearchOptions) -> CSearchResults {
     if search_options.two_hits == 0 {
         CSearch::<LEGACY, OneHit>::new(index, query, locs, search_options).run()
     } else {
