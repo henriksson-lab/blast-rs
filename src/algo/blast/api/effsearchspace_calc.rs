@@ -1,5 +1,4 @@
 //! algo/blast/api/effsearchspace_calc: calculation of the effective search space.
-use super::blast_aux::CBlastEffectiveLengthsParameters;
 use super::blast_exception::CBlastException;
 use super::blast_memento_priv::CBlastOptionsMemento;
 use super::blast_options::CBlastOptions;
@@ -9,6 +8,7 @@ use super::query_data::{ILocalQueryData, IQueryFactory};
 use super::setup_factory::{CSetupFactory, TBlastScoreBlk};
 use ncbi_toolkit::NCBI_THROW;
 use crate::algo::blast::core::blast_options::*;
+use crate::algo::blast::core::c_array::ptr;
 use crate::algo::blast::core::blast_parameters::blast_effective_lengths_parameters_new;
 use crate::algo::blast::core::blast_program::EBlastProgramType;
 use crate::algo::blast::core::blast_query_info::*;
@@ -82,12 +82,12 @@ impl CEffectiveSearchSpaceCalculator {
             sbp
         };
 
-        let eff_len_params = CBlastEffectiveLengthsParameters::default();
+        let mut eff_len_params = None;
         // Initialize the effective length parameters with real values of database length and number of sequences
+        blast_effective_lengths_parameters_new(opts_memento.m_EffLenOpts, db_num_bases, db_num_seqs, &mut eff_len_params);
         // Safety: the options, the statistics and the query data are complete
         let status = unsafe {
-            blast_effective_lengths_parameters_new(opts_memento.m_EffLenOpts, db_num_bases, db_num_seqs, eff_len_params.as_ptr());
-            blast_calc_eff_lengths(m_Program, opts_memento.m_ScoringOpts, eff_len_params.get(), sbp.get_pointer(), m_QueryInfo, None)
+            blast_calc_eff_lengths(m_Program, opts_memento.m_ScoringOpts, ptr(&eff_len_params), sbp.get_pointer(), m_QueryInfo, None)
         };
         if status != 0 {
             NCBI_THROW!(CBlastException, eCoreBlastError, "BLAST_CalcEffLengths failed");

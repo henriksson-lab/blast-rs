@@ -162,3 +162,9 @@ Blast_DiagnosticsInit | gone | BlastDiagnostics::default()
 Blast_DiagnosticsInitMT | gone | the lock is a Mutex around BlastDiagnostics
 GapEditScriptDelete | gone | GapEditScript owns its arrays
 s_FreeEditScript | gone | BlastCompo_Alignment owns the edit script
+BlastInitialWordParametersFree | gone | BlastInitialWordParameters owns its memory
+BlastExtensionParametersFree | gone | a Box owns it
+BlastScoringParametersFree | gone | a Box owns it
+BlastEffectiveLengthsParametersFree | gone | a Box owns it
+BlastLinkHSPParametersFree | gone | a Box owns it
+BlastHitSavingParametersFree | gone | BlastHitSavingParameters owns its memory

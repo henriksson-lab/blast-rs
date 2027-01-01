@@ -710,11 +710,9 @@ fn sequence_source() {
 #[test]
 fn diagonal_tables_and_hits() {
     both("diagonals", |s, o| unsafe {
-        let mut words: blast_rs::algo::blast::core::blast_parameters::BlastInitialWordParameters = std::mem::zeroed();
         let mut opt: BlastInitialWordOptions = std::mem::zeroed();
         opt.window_size = 40;
-        words.options = &mut opt;
-        words.container_type = 0;
+        let words = blast_rs::algo::blast::core::blast_parameters::BlastInitialWordParameters { options: &mut opt, x_dropoff_max: 0, cutoff_score_min: 0, cutoffs: [][..].into(), container_type: 0, nucl_score_table: [0; 256], matrix_only_scoring: 0, ungapped_extension: 0 };
         let mut e = null_mut();
         say!(o, "{}", k!(s, blast_extend_word_new(3000, &words, &mut e)));
         let d = (*e).diag_table;

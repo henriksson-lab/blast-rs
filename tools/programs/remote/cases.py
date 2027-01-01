@@ -305,7 +305,10 @@ def more(work, run, delta, ig):
         write(f"{d}/{name}q.fa", seqs[:6])
         write(f"{d}/{name}1.fa", seqs[:1])
         subjects = [s for _, s in seqs[:6] for _ in range(3)] + [s for _, s in seqs[6:60]]
+        made = open(f"{d}/{name}.fa").read() if os.path.exists(f"{d}/{name}.{kind[0]}db") else None
         write(f"{d}/{name}.fa", [(f"ref|{id}_{200000 + i}.1| subject {i} [Homo sapiens]", mutate(r, s.replace("N", "A"), 0.03, letters)) for i, s in enumerate(subjects)])
+        if open(f"{d}/{name}.fa").read() == made:  # the same database is there
+            continue
         x = run(["makeblastdb", "-in", f"{d}/{name}.fa", "-dbtype", kind, "-out", f"{d}/{name}", "-parse_seqids", "-title", "all of " + name])
         assert x.returncode == 0, x.stderr
     write(d + "/pq1.fa", [("query1 first", open(d + "/pq.fa").read().split(">")[1].partition("\n")[2].replace("\n", ""))])

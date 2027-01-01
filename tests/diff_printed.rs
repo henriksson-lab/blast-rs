@@ -28,12 +28,12 @@ fn printed_parameters() {
         let c = CString::new(path.to_str().unwrap()).unwrap();
         let mut x = Opts { lut: null_mut(), qsup: null_mut(), word: null_mut(), ext: null_mut(), hit: null_mut(), score: null_mut(), eff: null_mut(), psi: null_mut(), db: null_mut(), side: s, program: 3 };
         k!(s, blast_init_default_options(3, &mut x.lut, &mut x.qsup, &mut x.word, &mut x.ext, &mut x.hit, &mut x.score, &mut x.eff, &mut x.psi, &mut x.db));
-        let mut cut: Vec<BlastUngappedCutoffs> = (0..2).map(|i| { let mut c: BlastUngappedCutoffs = std::mem::zeroed(); c.cutoff_score = 40 + i; c.x_dropoff = 16; c }).collect();
-        let mut gc: Vec<BlastGappedCutoffs> = (0..2).map(|i| BlastGappedCutoffs { cutoff_score: 50 + i, cutoff_score_max: 60 }).collect();
-        let mut w: BlastInitialWordParameters = std::mem::zeroed(); w.options = x.word; w.cutoffs = cut.as_mut_ptr(); w.x_dropoff_max = 16; w.cutoff_score_min = 40;
-        let mut h: BlastHitSavingParameters = std::mem::zeroed(); h.options = x.hit; h.cutoffs = gc.as_mut_ptr(); h.cutoff_score_min = 50; h.link_hsp_params = libc::calloc(1, size_of::<BlastLinkHSPParameters>()).cast();
-        let mut e: BlastExtensionParameters = std::mem::zeroed(); e.options = x.ext; e.gap_x_dropoff = 38; e.gap_x_dropoff_final = 64;
-        let mut p: BlastScoringParameters = std::mem::zeroed(); p.options = x.score; p.gap_open = 11; p.gap_extend = 1; p.scale_factor = 1.5;
+        let cut: Vec<_> = (0..2).map(|i| BlastUngappedCutoffs { cutoff_score: 40 + i, x_dropoff: 16, ..Default::default() }).collect();
+        let gc: Vec<_> = (0..2).map(|i| BlastGappedCutoffs { cutoff_score: 50 + i, cutoff_score_max: 60 }).collect();
+        let mut w = BlastInitialWordParameters { options: x.word, x_dropoff_max: 16, cutoff_score_min: 40, cutoffs: cut[..].into(), container_type: 0, nucl_score_table: [0; 256], matrix_only_scoring: 0, ungapped_extension: 0 };
+        let mut h = BlastHitSavingParameters { options: x.hit, cutoff_score_min: 50, cutoffs: gc[..].into(), link_hsp_params: None, restricted_align: 0, do_sum_stats: 0, mask_level: 0, low_score: None, prelim_evalue: 0.0 };
+        let mut e = BlastExtensionParameters { options: x.ext, gap_x_dropoff: 38, gap_x_dropoff_final: 64 };
+        let mut p = BlastScoringParameters { options: x.score, reward: 0, penalty: 0, gap_open: 11, gap_extend: 1, shift_pen: 0, scale_factor: 1.5 };
         libc::fflush(null_mut());
         let fd = libc::open(c.as_ptr(), libc::O_CREAT | libc::O_TRUNC | libc::O_RDWR, 0o600);
         let kept = [libc::dup(1), libc::dup(2)];
@@ -46,7 +46,6 @@ fn printed_parameters() {
         let t = std::fs::read_to_string(&path).unwrap();
         std::fs::remove_file(&path).unwrap();
         say!(o, "{}", t.lines().filter(|l| l.contains("lambda") || !l.contains("0x")).collect::<Vec<_>>().join("\n"));
-        say!(o, "{}", k!(s, blast_link_hsp_parameters_free(h.link_hsp_params)).is_null());
         k!(s, blast_sequence_blk_free(blk)); k!(s, blast_query_info_free(info));
     });
 }

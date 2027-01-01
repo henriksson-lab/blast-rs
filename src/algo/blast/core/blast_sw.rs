@@ -771,7 +771,7 @@ pub unsafe extern "C-unwind" fn blast_smith_waterman_get_gapped_score(
             rps_context = rps_context * NUM_FRAMES + blast_frame_to_context((*subject).frame, program_number);
         }
         /* only one cutoff applies to an RPS search */
-        cutoff_score = (*(*hit_params).cutoffs.offset(rps_context as isize)).cutoff_score;
+        cutoff_score = (&(*hit_params).cutoffs)[rps_context as usize].cutoff_score;
     }
 
     if (*hsp_list_ptr).is_null() {
@@ -799,7 +799,7 @@ pub unsafe extern "C-unwind" fn blast_smith_waterman_get_gapped_score(
             (*(*(*(*gap_align).sbp).psi_matrix).pssm).data =
                 rpsblast_pssms.offset(curr_ctx.query_offset as isize);
         } else {
-            cutoff_score = (*(*hit_params).cutoffs.offset(context as isize)).cutoff_score;
+            cutoff_score = (&(*hit_params).cutoffs)[context as usize].cutoff_score;
         }
 
         if is_prot != 0 {

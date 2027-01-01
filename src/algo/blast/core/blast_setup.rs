@@ -4,13 +4,14 @@ use core::ffi::{CStr, c_char, c_long};
 use core::ptr::null_mut;
 use ncbi_toolkit::corelib::ncbiexpt::abort;
 use libc::{snprintf, strcmp, strdup, strlen};
+use crate::algo::blast::core::c_array::ptr;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastMaskLoc, BlastSeqLoc, sfree};
 use crate::algo::blast::core::blast_encoding::{BLASTAA_SEQ_CODE, BLASTNA_SEQ_CODE};
 use crate::algo::blast::core::blast_filter::{blast_complement_mask_locations, blast_filtering_options_from_string, blast_mask_loc_free, blast_mask_loc_protein_to_dna, blast_seq_loc_node_free, blast_set_up_get_filtering_locations, blast_set_up_mask_query};
 use crate::algo::blast::core::blast_gapalign::{BlastGapAlignStruct, blast_gap_align_struct_new};
 use crate::algo::blast::core::blast_message::{BLASTERR_INVALIDPARAM, BLASTERR_MEMORY, BLASTERR_SUBJECT_LENGTH_INVALID, Blast_Message, blast_message_write, blast_perror_ex, eBlastSevWarning, kBlastMessageNoContext};
 use crate::algo::blast::core::blast_options::{BLAST_GAP_EXTN_MEGABLAST, BLAST_GAP_OPEN_MEGABLAST, BLAST_PENALTY, BLAST_REWARD, BlastEffectiveLengthsOptions, BlastExtensionOptions, BlastHitSavingOptions, BlastScoringOptions, QuerySetUpOptions, SBlastFilterOptions, blast_effective_lengths_options_is_search_space_set, s_blast_filter_options_free, s_blast_filter_options_mask_at_hash};
-use crate::algo::blast::core::blast_parameters::{BlastEffectiveLengthsParameters, BlastExtensionParameters, BlastHitSavingParameters, BlastInitialWordParameters, BlastScoringParameters, blast_effective_lengths_parameters_free, blast_effective_lengths_parameters_new, blast_extension_parameters_free, blast_extension_parameters_new, blast_hit_saving_parameters_new, blast_hit_saving_parameters_update, blast_initial_word_parameters_update, blast_link_hsp_parameters_update, blast_scoring_parameters_free, blast_scoring_parameters_new};
+use crate::algo::blast::core::blast_parameters::{BlastEffectiveLengthsParameters, BlastExtensionParameters, BlastHitSavingParameters, BlastInitialWordParameters, BlastScoringParameters, blast_effective_lengths_parameters_new, blast_extension_parameters_new, blast_hit_saving_parameters_new, blast_hit_saving_parameters_update, blast_initial_word_parameters_update, blast_link_hsp_parameters_update, blast_scoring_parameters_new};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_program_is_mapping, blast_program_is_phi_blast, blast_query_is_pssm, blast_query_is_translated, blast_subject_is_translated, eBlastTypeBlastn, eBlastTypeBlastx, eBlastTypeMapping, eBlastTypePhiBlastn};
 use crate::algo::blast::core::blast_query_info::BlastQueryInfo;
 use crate::algo::blast::core::blast_seqsrc::{BlastSeqSrc, blast_seq_src_get_max_seq_len, blast_seq_src_get_min_seq_len, blast_seq_src_get_num_seqs, blast_seq_src_get_num_seqs_stats, blast_seq_src_get_seq_len, blast_seq_src_get_tot_len, blast_seq_src_get_tot_len_stats};
@@ -1023,10 +1024,10 @@ pub unsafe extern "C-unwind" fn blast_gap_align_set_up(
     hit_options: *const BlastHitSavingOptions,
     query_info: *mut BlastQueryInfo,
     sbp: *mut BlastScoreBlk,
-    score_params: *mut *mut BlastScoringParameters,
-    ext_params: *mut *mut BlastExtensionParameters,
-    hit_params: *mut *mut BlastHitSavingParameters,
-    eff_len_params: *mut *mut BlastEffectiveLengthsParameters,
+    score_params: &mut Option<Box<BlastScoringParameters>>,
+    ext_params: &mut Option<Box<BlastExtensionParameters>>,
+    hit_params: &mut Option<Box<BlastHitSavingParameters>>,
+    eff_len_params: &mut Option<Box<BlastEffectiveLengthsParameters>>,
     gap_align: *mut *mut BlastGapAlignStruct,
 ) -> i16 {
     let mut status: i16 = 0;
@@ -1075,24 +1076,24 @@ pub unsafe extern "C-unwind" fn blast_gap_align_set_up(
     blast_effective_lengths_parameters_new(eff_len_options, total_length, num_seqs, eff_len_params);
     /* Effective lengths are calculated for all programs except PHI BLAST. */
     status =
-        blast_calc_eff_lengths(program_number, scoring_options, *eff_len_params, sbp, query_info, None);
+        blast_calc_eff_lengths(program_number, scoring_options, ptr(eff_len_params), sbp, query_info, None);
     if status != 0 {
-        *eff_len_params = blast_effective_lengths_parameters_free(*eff_len_params);
+        *eff_len_params = None;
         return status;
     }
 
-    status = blast_scoring_parameters_new(scoring_options, sbp, score_params);
+    status = blast_scoring_parameters_new(scoring_options.as_ref(), &*sbp, score_params);
     if status != 0 {
-        *eff_len_params = blast_effective_lengths_parameters_free(*eff_len_params);
-        *score_params = blast_scoring_parameters_free(*score_params);
+        *eff_len_params = None;
+        *score_params = None;
         return status;
     }
 
     status = blast_extension_parameters_new(program_number, ext_options, sbp, query_info, ext_params);
     if status != 0 {
-        *eff_len_params = blast_effective_lengths_parameters_free(*eff_len_params);
-        *score_params = blast_scoring_parameters_free(*score_params);
-        *ext_params = blast_extension_parameters_free(*ext_params);
+        *eff_len_params = None;
+        *score_params = None;
+        *ext_params = None;
         return status;
     }
 
@@ -1115,7 +1116,7 @@ pub unsafe extern "C-unwind" fn blast_gap_align_set_up(
         sbp,
         query_info,
         min_subject_length as i32,
-        (*(**ext_params).options).composition_based_stats,
+        (*ext_options).composition_based_stats,
         hit_params,
     );
     if status != 0 {
@@ -1126,7 +1127,7 @@ pub unsafe extern "C-unwind" fn blast_gap_align_set_up(
     maximal subject sequence length */
     max_subject_length = blast_seq_src_get_max_seq_len(seq_src) as u32;
 
-    status = blast_gap_align_struct_new(*score_params, *ext_params, max_subject_length, sbp, gap_align);
+    status = blast_gap_align_struct_new(ptr(score_params), ptr(ext_params), max_subject_length, sbp, gap_align);
     if status != 0 {
         return status;
     }
@@ -1167,20 +1168,20 @@ pub unsafe extern "C-unwind" fn blast_one_subject_update_parameters(
     }
     /* Update cutoff scores in hit saving parameters */
     /* FIXME */
-    blast_hit_saving_parameters_update(program_number, sbp, query_info, subject_length as i32, 0, hit_params);
+    blast_hit_saving_parameters_update(program_number, sbp, query_info, subject_length as i32, 0, &mut *hit_params);
 
     if !word_params.is_null() {
         /* Update cutoff scores in initial word parameters */
         blast_initial_word_parameters_update(
             program_number,
-            hit_params,
+            &*hit_params,
             sbp,
             query_info,
             subject_length,
-            word_params,
+            &mut *word_params,
         );
         /* Update the parameters for linking HSPs, if necessary. */
-        blast_link_hsp_parameters_update(word_params, hit_params, (*scoring_options).gapped_calculation);
+        blast_link_hsp_parameters_update(&*word_params, &mut *hit_params, (*scoring_options).gapped_calculation);
     }
     status
 }

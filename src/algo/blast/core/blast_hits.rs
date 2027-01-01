@@ -722,7 +722,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_reevaluate_with_ambiguities_gapped(
     let matrix: *mut *mut i32;
     let mut factor: i16 = 1;
     let k_residue_mask: u8 = 0x0f;
-    let cutoff_score: i32 = (*(*hit_params).cutoffs.offset((*hsp).context as isize)).cutoff_score;
+    let cutoff_score: i32 = (&(*hit_params).cutoffs)[(*hsp).context as usize].cutoff_score;
 
     matrix = (*(*sbp).matrix).data;
 
@@ -964,7 +964,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_reevaluate_with_ambiguities_ungapped(
     let mut index: i32;
     let k_residue_mask: u8 = (if translated != 0 { 0xff } else { 0x0f }) as u8;
     let hsp_length: i32 = (*hsp).query.end - (*hsp).query.offset;
-    let cutoff_score: i32 = (*(*word_params).cutoffs.offset((*hsp).context as isize)).cutoff_score;
+    let cutoff_score: i32 = (&(*word_params).cutoffs)[(*hsp).context as usize].cutoff_score;
 
     matrix = (*(*sbp).matrix).data;
 

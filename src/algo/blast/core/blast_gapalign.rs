@@ -3789,7 +3789,7 @@ pub unsafe extern "C-unwind" fn s_chaining_alignment(
                 that score less than ungapped alignment score cutoff */
                 new_score += MIN(
                     MIN(q_diff, s_diff) * 3,
-                    (*(*word_params).cutoffs.offset(context as isize)).cutoff_score,
+                    (&(*word_params).cutoffs)[context as usize].cutoff_score,
                 );
 
                 /* there must be at least one gap, because there are two
@@ -3815,9 +3815,9 @@ pub unsafe extern "C-unwind" fn s_chaining_alignment(
             that this works for alignments with identity above 60% and may
             not work for very low percent identities. */
             if nodes[k as usize].best_score - gap_score
-                + (*(*word_params).cutoffs.offset(context as isize)).cutoff_score
+                + (&(*word_params).cutoffs)[context as usize].cutoff_score
                 - 1
-                < (*(*hit_params).cutoffs.offset(context as isize)).cutoff_score
+                < (&(*hit_params).cutoffs)[context as usize].cutoff_score
             {
                 /* ungapped_data == NULL indicates removed init_hsp */
                 if !(*nodes[k as usize].init_hsp).ungapped_data.is_null() {
@@ -4022,7 +4022,7 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
             if !(*init_hsp).ungapped_data.is_null()
                 && (*(*init_hsp).ungapped_data).score
                     < (k_restricted_mult
-                        * (*(*hit_params).cutoffs.offset(contxt as isize)).cutoff_score as f64)
+                        * (&(*hit_params).cutoffs)[contxt as usize].cutoff_score as f64)
                         as i32
             {
                 *restricted_align_array.offset(query_index as isize) = TRUE;
@@ -4079,7 +4079,7 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
 
     init_hsp_array = (*init_hitlist).init_hsp_array;
     found_high_score = calloc((*query_info).num_queries as usize, size_of::<i32>()).cast();
-    if !(*hit_params).low_score.is_null() {
+    if (*hit_params).low_score.is_some() {
         index = 0;
         while index < (*init_hitlist).total {
             let query_index: i32 = blast_get_query_index_from_query_offset(
@@ -4088,7 +4088,7 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
                 &*query_info,
             );
             if (*(*init_hsp_array.offset(index as isize)).ungapped_data).score
-                > *(*hit_params).low_score.offset(query_index as isize)
+                > (*hit_params).low_score.as_ref().unwrap()[query_index as usize]
             {
                 *found_high_score.offset(query_index as isize) = 1;
             }
@@ -4136,7 +4136,7 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
             restricted_alignment = TRUE;
         }
 
-        if !(*hit_params).low_score.is_null() {
+        if (*hit_params).low_score.is_some() {
             if *found_high_score.offset(query_index as isize) == 0 {
                 index += 1;
                 continue;
@@ -4184,9 +4184,9 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
             let mut restricted_cutoff: i32 = 0;
 
             if is_rpsblast != 0 {
-                cutoff = (*(*hit_params).cutoffs.offset(rps_cutoff_index as isize)).cutoff_score;
+                cutoff = (&(*hit_params).cutoffs)[rps_cutoff_index as usize].cutoff_score;
             } else {
-                cutoff = (*(*hit_params).cutoffs.offset(context as isize)).cutoff_score;
+                cutoff = (&(*hit_params).cutoffs)[context as usize].cutoff_score;
             }
 
             if restricted_alignment != 0 {

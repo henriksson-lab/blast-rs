@@ -3,6 +3,7 @@
 use core::ffi::c_char;
 use core::ptr::{null, null_mut};
 use libc::{calloc, getenv, malloc, memset};
+use crate::algo::blast::core::c_array::{ptr, ptr_mut};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, CODON_LENGTH, NUM_FRAMES, SBlastProgress, SBlastTargetTranslation, SPHIQueryInfo, TInterruptFnPtr, eTracebackSearch, sfree};
 use crate::algo::blast::core::blast_encoding::{BLASTAA_SIZE, EBlastEncoding, eBlastEncodingNcbi4na, eBlastEncodingNucleotide, eBlastEncodingProtein};
 use crate::algo::blast::core::blast_gapalign::{BlastGapAlignStruct, adjust_subject_range, blast_gapped_alignment_with_traceback, blast_get_offsets_for_gapped_alignment, blast_get_start_for_gapped_alignment_nucl, blast_greedy_gapped_alignment};
@@ -176,14 +177,14 @@ pub unsafe extern "C-unwind" fn s_hsp_list_post_traceback_update(
     s_blast_hsp_list_rps_update(program_number, hsp_list);
 
     /* Relink and rereap the HSP list, if needed. */
-    if !(*hit_params).link_hsp_params.is_null() {
+    if (*hit_params).link_hsp_params.is_some() {
         blast_link_hsps(
             program_number,
             hsp_list,
             query_info,
             subject_length,
             sbp,
-            (*hit_params).link_hsp_params,
+            ptr(&(*hit_params).link_hsp_params),
             k_gapped,
         );
     } else {
@@ -483,9 +484,9 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
                     rps_context = (*hsp_list).query_index * NUM_FRAMES
                         + blast_frame_to_context((*hsp).subject.frame, program_number);
                 }
-                cutoff = (*(*hit_params).cutoffs.offset(rps_context as isize)).cutoff_score;
+                cutoff = (&(*hit_params).cutoffs)[rps_context as usize].cutoff_score;
             } else {
-                cutoff = (*(*hit_params).cutoffs.offset((*hsp).context as isize)).cutoff_score;
+                cutoff = (&(*hit_params).cutoffs)[(*hsp).context as usize].cutoff_score;
             }
 
             /* Perform the gapped extension with traceback */
@@ -1633,7 +1634,7 @@ pub unsafe extern "C-unwind" fn s_s_thread_local_data_array_set_gap_x_dropoff_fi
         i = 0;
         while i < (*array).num_elems {
             (*(**(*array).tld.add(i as usize)).gap_align).gap_x_dropoff =
-                (*(**(*array).tld.add(i as usize)).ext_params).gap_x_dropoff_final;
+                (**(*array).tld.add(i as usize)).ext_params.as_ref().unwrap().gap_x_dropoff_final;
             i += 1;
         }
     }
@@ -1670,9 +1671,9 @@ pub unsafe extern "C-unwind" fn blast_compute_traceback_mt(
     debug_assert!((*thread_data).num_elems != 0);
     seq_src = (**(*thread_data).tld.add(0)).seqsrc;
     gap_align = (**(*thread_data).tld.add(0)).gap_align;
-    score_params = (**(*thread_data).tld.add(0)).score_params;
-    ext_params = (**(*thread_data).tld.add(0)).ext_params;
-    hit_params = (**(*thread_data).tld.add(0)).hit_params;
+    score_params = ptr_mut(&mut (**(*thread_data).tld.add(0)).score_params);
+    ext_params = ptr(&(**(*thread_data).tld.add(0)).ext_params);
+    hit_params = ptr(&(**(*thread_data).tld.add(0)).hit_params);
 
     s_s_thread_local_data_array_set_gap_x_dropoff_final(thread_data);
 
@@ -1825,9 +1826,9 @@ pub unsafe extern "C-unwind" fn blast_compute_traceback_mt(
                 if blast_seq_src_get_tot_len(seqsrc) == 0 {
                     let qi: *mut BlastQueryInfo = (**(*thread_data).tld.offset(tid as isize)).query_info;
                     let elp: *mut BlastEffectiveLengthsParameters =
-                        (**(*thread_data).tld.offset(tid as isize)).eff_len_params;
+                        ptr_mut(&mut (**(*thread_data).tld.offset(tid as isize)).eff_len_params);
                     let hp: *mut BlastHitSavingParameters =
-                        (**(*thread_data).tld.offset(tid as isize)).hit_params;
+                        ptr_mut(&mut (**(*thread_data).tld.offset(tid as isize)).hit_params);
                     /* This is not a database search, so effective search spaces
                      * need to be recalculated based on this subject sequence
                      * length.

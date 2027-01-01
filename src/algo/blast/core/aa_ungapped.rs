@@ -104,7 +104,7 @@ pub unsafe extern "C-unwind" fn blast_rps_word_finder(
     ungapped_stats: *mut BlastUngappedStats,
 ) -> i16 {
     let mut status: i16 = 0;
-    let cutoffs: *mut BlastUngappedCutoffs;
+    let cutoffs: *const BlastUngappedCutoffs;
     let mut context: i32 = (*subject).oid;
 
     /* for rpsblast, query contains the concatenated database
@@ -115,7 +115,7 @@ pub unsafe extern "C-unwind" fn blast_rps_word_finder(
         context =
             (*subject).oid * NUM_FRAMES + blast_frame_to_context((*subject).frame, eBlastTypeRpsTblastn);
     }
-    cutoffs = (*word_params).cutoffs.offset(context as isize);
+    cutoffs = (*word_params).cutoffs.as_ptr().offset(context as isize);
 
     if (*(*ewp).diag_table).multiple_hits != 0 {
         status = s_blast_rps_word_finder_two_hit(
@@ -357,7 +357,7 @@ pub unsafe extern "C-unwind" fn s_blast_aa_word_finder_two_hit(
     let mut right_extend: Boolean = 0;
     let mut hits_extended: i32 = 0;
     let mut curr_context: i32;
-    let mut cutoffs: *mut BlastUngappedCutoffs;
+    let mut cutoffs: *const BlastUngappedCutoffs;
     let diag: *mut BLAST_DiagTable = (*ewp).diag_table;
     let scansub: TAaScanSubjectFunction;
     let mut scan_range: [i32; 3] = [0; 3];
@@ -470,7 +470,7 @@ pub unsafe extern "C-unwind" fn s_blast_aa_word_finder_two_hit(
                     continue;
                 }
 
-                cutoffs = (*word_params).cutoffs.offset(curr_context as isize);
+                cutoffs = (*word_params).cutoffs.as_ptr().offset(curr_context as isize);
                 score = s_blast_aa_extend_two_hit(
                     matrix,
                     subject,
@@ -726,7 +726,7 @@ pub unsafe extern "C-unwind" fn s_blast_aa_word_finder_one_hit(
             far */
             if diff >= 0 {
                 let curr_context: i32 = b_search_context_info(query_offset as i32, &*query_info);
-                let cutoffs: *mut BlastUngappedCutoffs = (*word_params).cutoffs.offset(curr_context as isize);
+                let cutoffs: *const BlastUngappedCutoffs = (*word_params).cutoffs.as_ptr().offset(curr_context as isize);
                 score = s_blast_aa_extend_one_hit(
                     matrix,
                     subject,

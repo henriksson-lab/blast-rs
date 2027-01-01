@@ -104,3 +104,5 @@ s_CreateTable | numbers | the table's length is in its type
 Blast_PerrorEx | calls | Blast_MessageFree frees the structure that code 0 doesn't need; the port makes none
 Blast_PerrorEx | numbers | 512 is the size of the buffer for the text of an unknown code
 Blast_RunPreliminarySearchWithInterrupt | calls | the local BlastDiagnostics is a value, which needs no Blast_DiagnosticsInit and Blast_DiagnosticsFree
+ptr | place | of c_array.rs, which isn't in the original: the pointer of an Option<Box>
+ptr_mut | place | of c_array.rs, which isn't in the original: the pointer of an Option<Box>

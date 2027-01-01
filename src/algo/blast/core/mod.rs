@@ -42,6 +42,7 @@ pub mod blast_traceback_mt_priv;
 pub mod blast_tune;
 pub mod blast_util;
 pub mod boost_erf;
+pub mod c_array;
 pub mod gapinfo;
 pub mod gencode_singleton;
 pub mod greedy_align;

@@ -2,8 +2,9 @@
 
 use core::ptr::null_mut;
 use ncbi_toolkit::corelib::ncbiexpt::abort;
-use libc::{calloc, printf};
-use crate::algo::blast::core::blast_def::{CODON_LENGTH, DEFAULT_LONGEST_INTRON, NUM_FRAMES, sfree};
+use libc::printf;
+use crate::algo::blast::core::c_array::CArray;
+use crate::algo::blast::core::blast_def::{CODON_LENGTH, DEFAULT_LONGEST_INTRON, NUM_FRAMES};
 use crate::algo::blast::core::blast_hits::phi_blast_get_effective_number_of_patterns;
 use crate::algo::blast::core::blast_message::BLASTERR_NOVALIDKARLINALTSCHUL;
 use crate::algo::blast::core::blast_options::{BlastEffectiveLengthsOptions, BlastExtensionOptions, BlastHitSavingOptions, BlastInitialWordOptions, BlastScoringOptions};
@@ -67,7 +68,7 @@ pub const eMaxContainerType: ESeedContainerType = eDiagHash + 1;
 /// All the ungapped cutoff values that can change
 ///  from context to context
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct BlastUngappedCutoffs {
     /// Raw X-dropoff value specified by the
     /// bit score in BlastInitialWordOptions
@@ -85,7 +86,7 @@ pub struct BlastUngappedCutoffs {
 /// Parameter block that contains a pointer to BlastInitialWordOptions
 /// and the values derived from it.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct BlastInitialWordParameters {
     /// The original (unparsed) options.
     pub options: *mut BlastInitialWordOptions,
@@ -94,7 +95,7 @@ pub struct BlastInitialWordParameters {
     /// smallest cutoff score across all contexts
     pub cutoff_score_min: i32,
     /// cutoff values (one per context)
-    pub cutoffs: *mut BlastUngappedCutoffs,
+    pub cutoffs: CArray<BlastUngappedCutoffs>,
     /// How to store offset pairs for initial
     /// seeds?
     pub container_type: ESeedContainerType,
@@ -153,7 +154,7 @@ pub struct BlastLinkHSPParameters {
 /// All the gapped cutoff values that can change
 ///  from context to context
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct BlastGappedCutoffs {
     /// Raw cutoff score corresponding to the e-value
     /// provided by the user if no sum stats, the lowest score
@@ -167,18 +168,18 @@ pub struct BlastGappedCutoffs {
 /// Parameter block that contains a pointer to BlastHitSavingOptions
 /// and the values derived from it.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct BlastHitSavingParameters {
     /// The original (unparsed) options.
     pub options: *mut BlastHitSavingOptions,
     /// smallest cutoff score across all contexts
     pub cutoff_score_min: i32,
     /// per-context gapped cutoff information
-    pub cutoffs: *mut BlastGappedCutoffs,
+    pub cutoffs: CArray<BlastGappedCutoffs>,
     /// Parameters for linking HSPs
     /// with sum statistics; linking
     /// is not done if NULL.
-    pub link_hsp_params: *mut BlastLinkHSPParameters,
+    pub link_hsp_params: Option<Box<BlastLinkHSPParameters>>,
     /// TRUE if approximate score-only gapped
     /// alignment is used
     pub restricted_align: Boolean,
@@ -193,7 +194,7 @@ pub struct BlastHitSavingParameters {
     /// lowest ungapped score that can trigger a
     /// gapped alignment if the histlist is already full.
     /// One value for each query.
-    pub low_score: *mut i32,
+    pub low_score: Option<CArray<i32>>,
     /// evalue for preliminary search (may be higher for CBS).
     pub prelim_evalue: f64,
 }
@@ -251,11 +252,10 @@ pub struct BlastEffectiveLengthsParameters {
 /// example.
 /// @param kbp Karlin-Altschul block to examine [in]
 /// @return TRUE if its valid, else FALSE
-pub unsafe extern "C-unwind" fn s_blast_karlin_blk_is_valid(kbp: *const Blast_KarlinBlk) -> Boolean {
-    if kbp.is_null() {
-        return FALSE;
-    } else {
-        return ((*kbp).lambda > 0.0 && (*kbp).k > 0.0 && (*kbp).h > 0.0) as Boolean;
+pub extern "C-unwind" fn s_blast_karlin_blk_is_valid(kbp: Option<&Blast_KarlinBlk>) -> Boolean {
+    match kbp {
+        None => FALSE,
+        Some(kbp) => (kbp.lambda > 0.0 && kbp.k > 0.0 && kbp.h > 0.0) as Boolean,
     }
 }
 
@@ -281,10 +281,10 @@ pub unsafe extern "C-unwind" fn s_blast_find_valid_karlin_blk(
     i = (*query_info).first_context;
     while i <= (*query_info).last_context() {
         debug_assert!(
-            s_blast_karlin_blk_is_valid(*kbp_in.offset(i as isize))
+            s_blast_karlin_blk_is_valid((*kbp_in.offset(i as isize)).as_ref())
                 == (*query_info).contexts()[i as usize].is_valid
         );
-        if s_blast_karlin_blk_is_valid(*kbp_in.offset(i as isize)) != 0 {
+        if s_blast_karlin_blk_is_valid((*kbp_in.offset(i as isize)).as_ref()) != 0 {
             *kbp_ret = *kbp_in.offset(i as isize);
             status = 0;
             break;
@@ -314,10 +314,10 @@ pub unsafe extern "C-unwind" fn s_blast_find_smallest_lambda(
     i = (*query_info).first_context;
     while i <= (*query_info).last_context() {
         debug_assert!(
-            s_blast_karlin_blk_is_valid(*kbp_in.offset(i as isize))
+            s_blast_karlin_blk_is_valid((*kbp_in.offset(i as isize)).as_ref())
                 == (*query_info).contexts()[i as usize].is_valid
         );
-        if s_blast_karlin_blk_is_valid(*kbp_in.offset(i as isize)) != 0 {
+        if s_blast_karlin_blk_is_valid((*kbp_in.offset(i as isize)).as_ref()) != 0 {
             if min_lambda > (**kbp_in.offset(i as isize)).lambda {
                 min_lambda = (**kbp_in.offset(i as isize)).lambda;
                 if !kbp_out.is_null() {
@@ -330,18 +330,6 @@ pub unsafe extern "C-unwind" fn s_blast_find_smallest_lambda(
 
     debug_assert!(min_lambda > 0.0);
     min_lambda
-}
-
-/// Deallocate memory for BlastInitialWordParameters.
-/// @param parameters Structure to free [in]
-pub unsafe extern "C-unwind" fn blast_initial_word_parameters_free(
-    mut parameters: *mut BlastInitialWordParameters,
-) -> *mut BlastInitialWordParameters {
-    if !parameters.is_null() {
-        sfree!((*parameters).cutoffs);
-        sfree!(parameters);
-    }
-    null_mut()
 }
 
 /// Compute the default cutoff expect value for ungapped extensions
@@ -392,14 +380,13 @@ pub extern "C-unwind" fn s_get_cutoff_evalue(program: EBlastProgramType) -> f64 
 pub unsafe extern "C-unwind" fn blast_initial_word_parameters_new(
     program_number: EBlastProgramType,
     word_options: *const BlastInitialWordOptions,
-    hit_params: *const BlastHitSavingParameters,
+    hit_params: &BlastHitSavingParameters,
     _lookup_wrap: *const LookupTableWrap,
     sbp: *const BlastScoreBlk,
     query_info: *mut BlastQueryInfo,
     subject_length: u32,
-    parameters: *mut *mut BlastInitialWordParameters,
+    parameters: &mut Option<Box<BlastInitialWordParameters>>,
 ) -> i16 {
-    let p: *mut BlastInitialWordParameters;
     let mut kbp: *mut Blast_KarlinBlk = core::ptr::null_mut();
     let mut status: i16 = 0;
     let mut context: i32;
@@ -408,12 +395,6 @@ pub unsafe extern "C-unwind" fn blast_initial_word_parameters_new(
     than this */
     let k_query_len_for_hash_table: i32 = 8000;
 
-    /* If parameters pointer is NULL, there is nothing to fill,
-    so don't do anything */
-    if parameters.is_null() {
-        return 0;
-    }
-
     debug_assert!(!word_options.is_null());
     debug_assert!(!sbp.is_null());
     status = s_blast_find_valid_karlin_blk((*sbp).kbp, query_info, &raw mut kbp);
@@ -421,19 +402,22 @@ pub unsafe extern "C-unwind" fn blast_initial_word_parameters_new(
         return status;
     }
 
-    *parameters = calloc(1, size_of::<BlastInitialWordParameters>()).cast();
-    p = *parameters;
+    let p = parameters.insert(Box::new(BlastInitialWordParameters {
+        options: word_options.cast_mut(),
+        x_dropoff_max: 0,
+        cutoff_score_min: 0,
+        cutoffs: CArray::new(BlastUngappedCutoffs::default(), ((*query_info).last_context() + 1) as usize),
+        container_type: eDiagArray,
+        nucl_score_table: [0; 256],
+        matrix_only_scoring: FALSE,
+        ungapped_extension: FALSE,
+    }));
 
     if blast_program_is_phi_blast(program_number) != 0 {
-        (*p).ungapped_extension = FALSE;
+        p.ungapped_extension = FALSE;
     } else {
-        (*p).ungapped_extension = TRUE;
+        p.ungapped_extension = TRUE;
     }
-
-    (*p).cutoffs =
-        calloc(((*query_info).last_context() + 1) as usize, size_of::<BlastUngappedCutoffs>()).cast();
-
-    (*p).options = word_options.cast_mut();
 
     /* for each context, compute the expected X-dropoff value */
     context = (*query_info).first_context;
@@ -443,7 +427,7 @@ pub unsafe extern "C-unwind" fn blast_initial_word_parameters_new(
             continue;
         }
         kbp = *(*sbp).kbp.offset(context as isize);
-        debug_assert!(s_blast_karlin_blk_is_valid(kbp) != 0);
+        debug_assert!(s_blast_karlin_blk_is_valid(kbp.as_ref()) != 0);
         if program_number == eBlastTypeBlastn && (*sbp).matrix_only_scoring != 0 {
             /* In this mode our scoring system is matrix only.  Reward/Penalty
              * parameters are shutoff.  Also as the matrix parameters of
@@ -452,9 +436,9 @@ pub unsafe extern "C-unwind" fn blast_initial_word_parameters_new(
              * rmblastn app.
              * -RMH-
              */
-            (*(*p).cutoffs.offset(context as isize)).x_dropoff_init = (*word_options).x_dropoff as i32;
+            p.cutoffs[context as usize].x_dropoff_init = (*word_options).x_dropoff as i32;
         } else {
-            (*(*p).cutoffs.offset(context as isize)).x_dropoff_init = ((*sbp).scale_factor
+            p.cutoffs[context as usize].x_dropoff_init = ((*sbp).scale_factor
                 * ((*word_options).x_dropoff * NCBIMATH_LN2 / (*kbp).lambda).ceil())
                 as i32;
         }
@@ -467,9 +451,9 @@ pub unsafe extern "C-unwind" fn blast_initial_word_parameters_new(
             + (*query_info).contexts()[(*query_info).last_context() as usize].query_length
             > k_query_len_for_hash_table
     {
-        (*p).container_type = eDiagHash;
+        p.container_type = eDiagHash;
     } else {
-        (*p).container_type = eDiagArray;
+        p.container_type = eDiagArray;
     }
 
     status =
@@ -479,7 +463,7 @@ pub unsafe extern "C-unwind" fn blast_initial_word_parameters_new(
         let mut i: i32;
         let reward: i32 = (*sbp).reward;
         let penalty: i32 = (*sbp).penalty;
-        let table: *mut i32 = (&raw mut (*p).nucl_score_table).cast();
+        let table = &mut p.nucl_score_table;
 
         /* nucleotide ungapped extensions are first computed
         approximately, and then recomputed exactly if the
@@ -513,7 +497,7 @@ pub unsafe extern "C-unwind" fn blast_initial_word_parameters_new(
             } else {
                 score += reward;
             }
-            *table.offset(i as isize) = score;
+            table[i as usize] = score;
             i += 1;
         }
     }
@@ -525,9 +509,9 @@ pub unsafe extern "C-unwind" fn blast_initial_word_parameters_new(
      * -RMH-
      */
     if program_number == eBlastTypeBlastn && (*sbp).matrix_only_scoring != 0 {
-        (*p).matrix_only_scoring = TRUE;
+        p.matrix_only_scoring = TRUE;
     } else {
-        (*p).matrix_only_scoring = FALSE;
+        p.matrix_only_scoring = FALSE;
     }
 
     status
@@ -544,11 +528,11 @@ pub unsafe extern "C-unwind" fn blast_initial_word_parameters_new(
 /// @param parameters Preallocated parameters [in] [out]
 pub unsafe extern "C-unwind" fn blast_initial_word_parameters_update(
     program_number: EBlastProgramType,
-    hit_params: *const BlastHitSavingParameters,
+    hit_params: &BlastHitSavingParameters,
     sbp: *const BlastScoreBlk,
     query_info: *mut BlastQueryInfo,
     subj_length: u32,
-    parameters: *mut BlastInitialWordParameters,
+    parameters: &mut BlastInitialWordParameters,
 ) -> i16 {
     let kbp_array: *mut *mut Blast_KarlinBlk;
     let mut gapped_calculation: Boolean = TRUE;
@@ -556,10 +540,9 @@ pub unsafe extern "C-unwind" fn blast_initial_word_parameters_update(
     let mut cutoff_min: i32 = INT4_MAX;
     let mut xdrop_max: i32 = 0;
     let mut context: i32;
-    let k_options: *const BlastInitialWordOptions = (*parameters).options;
+    let k_options: *const BlastInitialWordOptions = parameters.options;
 
     debug_assert!(!sbp.is_null());
-    debug_assert!(!hit_params.is_null());
     debug_assert!(!query_info.is_null());
 
     if !(*sbp).kbp_gap.is_null() {
@@ -573,8 +556,8 @@ pub unsafe extern "C-unwind" fn blast_initial_word_parameters_update(
 
     /* @todo FIXME hit_params->link_hsp_params is NULL for
     gapped blastn, and so is gap_decay_rate. */
-    if !hit_params.is_null() && !(*hit_params).link_hsp_params.is_null() {
-        gap_decay_rate = (*(*hit_params).link_hsp_params).gap_decay_rate;
+    if let Some(link_hsp_params) = &hit_params.link_hsp_params {
+        gap_decay_rate = link_hsp_params.gap_decay_rate;
     }
 
     /* determine the cutoff values for each context, and
@@ -584,7 +567,7 @@ pub unsafe extern "C-unwind" fn blast_initial_word_parameters_update(
         let mut gap_trigger: i32 = INT4_MAX;
         let mut kbp: *mut Blast_KarlinBlk;
         let mut new_cutoff: i32 = 1;
-        let curr_cutoffs: *mut BlastUngappedCutoffs = (*parameters).cutoffs.offset(context as isize);
+        let curr_cutoffs: &mut BlastUngappedCutoffs = &mut parameters.cutoffs[context as usize];
 
         if (*query_info).contexts()[context as usize].is_valid == 0 {
             /* either this context was never valid, or it was
@@ -592,7 +575,7 @@ pub unsafe extern "C-unwind" fn blast_initial_word_parameters_update(
             valid now. The latter means that ungapped
             alignments can still occur to this context,
             so we set the cutoff score to be infinite */
-            (*curr_cutoffs).cutoff_score = INT4_MAX;
+            curr_cutoffs.cutoff_score = INT4_MAX;
             context += 1;
             continue;
         }
@@ -605,7 +588,7 @@ pub unsafe extern "C-unwind" fn blast_initial_word_parameters_update(
         if !(*sbp).kbp_std.is_null() {
             /* this may not be set for gapped blastn */
             kbp = *(*sbp).kbp_std.offset(context as isize);
-            if s_blast_karlin_blk_is_valid(kbp) != 0 {
+            if s_blast_karlin_blk_is_valid(kbp.as_ref()) != 0 {
                 gap_trigger =
                     (((*k_options).gap_trigger * NCBIMATH_LN2 + (*kbp).log_k) / (*kbp).lambda) as i32;
             }
@@ -622,7 +605,7 @@ pub unsafe extern "C-unwind" fn blast_initial_word_parameters_update(
             }
 
             kbp = *kbp_array.offset(context as isize);
-            debug_assert!(s_blast_karlin_blk_is_valid(kbp) != 0);
+            debug_assert!(s_blast_karlin_blk_is_valid(kbp.as_ref()) != 0);
             blast_cutoffs(
                 &raw mut new_cutoff,
                 &raw mut cutoff_e,
@@ -640,16 +623,16 @@ pub unsafe extern "C-unwind" fn blast_initial_word_parameters_update(
             new_cutoff = gap_trigger;
         }
         new_cutoff *= (*sbp).scale_factor as i32;
-        new_cutoff = MIN(new_cutoff, (*(*hit_params).cutoffs.offset(context as isize)).cutoff_score_max);
-        (*curr_cutoffs).cutoff_score = new_cutoff;
+        new_cutoff = MIN(new_cutoff, hit_params.cutoffs[context as usize].cutoff_score_max);
+        curr_cutoffs.cutoff_score = new_cutoff;
 
         /* Note that x_dropoff_init stays constant throughout the search,
         but the cutoff_score and x_dropoff parameters may be updated
         multiple times, if every subject sequence is treated individually */
-        if (*curr_cutoffs).x_dropoff_init == 0 {
-            (*curr_cutoffs).x_dropoff = new_cutoff;
+        if curr_cutoffs.x_dropoff_init == 0 {
+            curr_cutoffs.x_dropoff = new_cutoff;
         } else {
-            (*curr_cutoffs).x_dropoff = (*curr_cutoffs).x_dropoff_init;
+            curr_cutoffs.x_dropoff = curr_cutoffs.x_dropoff_init;
         }
 
         if program_number == eBlastTypeBlastn && (*sbp).matrix_only_scoring != 0 {
@@ -661,7 +644,7 @@ pub unsafe extern "C-unwind" fn blast_initial_word_parameters_update(
              * initial value.
              * -RMH-
              */
-            (*curr_cutoffs).x_dropoff = (*curr_cutoffs).x_dropoff_init;
+            curr_cutoffs.x_dropoff = curr_cutoffs.x_dropoff_init;
         }
 
         /* Check if this is the smallest cutoff seen so far, and
@@ -670,20 +653,20 @@ pub unsafe extern "C-unwind" fn blast_initial_word_parameters_update(
             cutoff_min = new_cutoff;
         }
 
-        if xdrop_max < (*curr_cutoffs).x_dropoff {
-            xdrop_max = (*curr_cutoffs).x_dropoff;
+        if xdrop_max < curr_cutoffs.x_dropoff {
+            xdrop_max = curr_cutoffs.x_dropoff;
         }
 
         /* Nucleotide searches first compute an approximate ungapped
         alignment and compare it to a reduced ungapped cutoff score */
         if program_number == eBlastTypeBlastn || program_number == eBlastTypeMapping {
-            (*curr_cutoffs).reduced_nucl_cutoff_score = (0.8 * new_cutoff as f64) as i32;
+            curr_cutoffs.reduced_nucl_cutoff_score = (0.8 * new_cutoff as f64) as i32;
         }
         context += 1;
     }
 
-    (*parameters).cutoff_score_min = cutoff_min;
-    (*parameters).x_dropoff_max = xdrop_max;
+    parameters.cutoff_score_min = cutoff_min;
+    parameters.x_dropoff_max = xdrop_max;
     0
 }
 
@@ -699,16 +682,8 @@ pub unsafe extern "C-unwind" fn blast_extension_parameters_new(
     options: *const BlastExtensionOptions,
     sbp: *mut BlastScoreBlk,
     query_info: *mut BlastQueryInfo,
-    parameters: *mut *mut BlastExtensionParameters,
+    parameters: &mut Option<Box<BlastExtensionParameters>>,
 ) -> i16 {
-    let params: *mut BlastExtensionParameters;
-
-    /* If parameters pointer is NULL, there is nothing to fill,
-    so don't do anything */
-    if parameters.is_null() {
-        return 0;
-    }
-
     if !(*sbp).kbp.is_null() {
         let mut kbp: *mut Blast_KarlinBlk = null_mut();
         let mut status: i16 = 0;
@@ -718,14 +693,11 @@ pub unsafe extern "C-unwind" fn blast_extension_parameters_new(
         }
     } else {
         /* The Karlin block is not found, can't do any calculations */
-        *parameters = null_mut();
+        *parameters = None;
         return -1;
     }
 
-    params = calloc(1, size_of::<BlastExtensionParameters>()).cast();
-    *parameters = params;
-
-    (*params).options = options.cast_mut();
+    let params = parameters.insert(Box::new(BlastExtensionParameters { options: options.cast_mut(), gap_x_dropoff: 0, gap_x_dropoff_final: 0 }));
 
     /* Set gapped X-dropoffs only if it is a gapped search. */
     /* @todo FIXME there are no per-context X-dropoff structures
@@ -734,19 +706,19 @@ pub unsafe extern "C-unwind" fn blast_extension_parameters_new(
      */
     if !(*sbp).kbp_gap.is_null() {
         let min_lambda: f64 = s_blast_find_smallest_lambda((*sbp).kbp_gap, query_info, null_mut());
-        (*params).gap_x_dropoff = ((*options).gap_x_dropoff * NCBIMATH_LN2 / min_lambda) as i32;
+        params.gap_x_dropoff = ((*options).gap_x_dropoff * NCBIMATH_LN2 / min_lambda) as i32;
         /* Note that this conversion from bits to raw score is done prematurely
         when rescaling and composition based statistics is applied, as we
         lose precision. Therefore this is redone in Kappa_RedoAlignmentCore */
-        (*params).gap_x_dropoff_final =
-            MAX((*options).gap_x_dropoff_final * NCBIMATH_LN2 / min_lambda, (*params).gap_x_dropoff as f64)
+        params.gap_x_dropoff_final =
+            MAX((*options).gap_x_dropoff_final * NCBIMATH_LN2 / min_lambda, params.gap_x_dropoff as f64)
                 as i32;
     }
 
     if (*sbp).scale_factor > 1.0 {
         debug_assert!(blast_program_is_rps_blast(program_number) != 0);
-        (*params).gap_x_dropoff *= (*sbp).scale_factor as i32;
-        (*params).gap_x_dropoff_final *= (*sbp).scale_factor as i32;
+        params.gap_x_dropoff *= (*sbp).scale_factor as i32;
+        params.gap_x_dropoff_final *= (*sbp).scale_factor as i32;
     }
 
     if program_number == eBlastTypeBlastn && (*sbp).matrix_only_scoring != 0 {
@@ -757,31 +729,15 @@ pub unsafe extern "C-unwind" fn blast_extension_parameters_new(
          * rmblastn app.
          * -RMH-
          */
-        (*params).gap_x_dropoff = (*options).gap_x_dropoff as i32;
-        (*params).gap_x_dropoff_final = (*options).gap_x_dropoff_final as i32;
+        params.gap_x_dropoff = (*options).gap_x_dropoff as i32;
+        params.gap_x_dropoff_final = (*options).gap_x_dropoff_final as i32;
     }
 
     if program_number == eBlastTypeMapping {
-        (*params).gap_x_dropoff = (*options).gap_x_dropoff as i32;
+        params.gap_x_dropoff = (*options).gap_x_dropoff as i32;
     }
 
     0
-}
-
-/// Deallocate memory for BlastExtensionParameters.
-/// @param parameters Structure to free [in]
-pub unsafe extern "C-unwind" fn blast_extension_parameters_free(
-    mut parameters: *mut BlastExtensionParameters,
-) -> *mut BlastExtensionParameters {
-    sfree!(parameters);
-    null_mut()
-}
-
-pub unsafe extern "C-unwind" fn blast_scoring_parameters_free(
-    mut parameters: *mut BlastScoringParameters,
-) -> *mut BlastScoringParameters {
-    sfree!(parameters);
-    null_mut()
 }
 
 /// -RMH-: Added new function ( for debuging )
@@ -823,43 +779,26 @@ pub unsafe extern "C-unwind" fn print_blast_scoring_parameters(params: *mut Blas
 /// @param options Already allocated scoring options [in]
 /// @param sbp Structure containing scale factor [in]
 /// @param parameters Scoring parameters [out]
-pub unsafe extern "C-unwind" fn blast_scoring_parameters_new(
-    score_options: *const BlastScoringOptions,
-    sbp: *mut BlastScoreBlk,
-    parameters: *mut *mut BlastScoringParameters,
+pub extern "C-unwind" fn blast_scoring_parameters_new(
+    score_options: Option<&BlastScoringOptions>,
+    sbp: &BlastScoreBlk,
+    parameters: &mut Option<Box<BlastScoringParameters>>,
 ) -> i16 {
-    let params: *mut BlastScoringParameters;
-    let scale_factor: f64;
-
-    if score_options.is_null() {
+    let Some(score_options) = score_options else {
         return 1;
-    }
+    };
 
-    params = calloc(1, size_of::<BlastScoringParameters>()).cast();
-    *parameters = params;
-    if params.is_null() {
-        return 2;
-    }
-
-    (*params).options = score_options.cast_mut();
-    scale_factor = (*sbp).scale_factor;
-    (*params).scale_factor = scale_factor;
-    (*params).reward = (*score_options).reward;
-    (*params).penalty = (*score_options).penalty;
-    (*params).gap_open = (*score_options).gap_open * scale_factor as i32;
-    (*params).gap_extend = (*score_options).gap_extend * scale_factor as i32;
-    (*params).shift_pen = (*score_options).shift_pen * scale_factor as i32;
+    let scale_factor: f64 = sbp.scale_factor;
+    *parameters = Some(Box::new(BlastScoringParameters {
+        options: core::ptr::from_ref(score_options).cast_mut(),
+        scale_factor,
+        reward: score_options.reward,
+        penalty: score_options.penalty,
+        gap_open: score_options.gap_open * scale_factor as i32,
+        gap_extend: score_options.gap_extend * scale_factor as i32,
+        shift_pen: score_options.shift_pen * scale_factor as i32,
+    }));
     0
-}
-
-/// Deallocate memory for BlastEffectiveLengthsParameters*.
-/// @param parameters Structure to free [in]
-pub unsafe extern "C-unwind" fn blast_effective_lengths_parameters_free(
-    mut parameters: *mut BlastEffectiveLengthsParameters,
-) -> *mut BlastEffectiveLengthsParameters {
-    sfree!(parameters);
-
-    null_mut()
 }
 
 /// Allocate memory for BlastEffectiveLengthsParameters
@@ -867,56 +806,39 @@ pub unsafe extern "C-unwind" fn blast_effective_lengths_parameters_free(
 /// @param db_length The database length [in]
 /// @param num_seqs Number of sequences in database [in]
 /// @param parameters The parameters structure returned [out]
-pub unsafe extern "C-unwind" fn blast_effective_lengths_parameters_new(
+pub extern "C-unwind" fn blast_effective_lengths_parameters_new(
     options: *const BlastEffectiveLengthsOptions,
     db_length: i64,
     num_seqs: i32,
-    parameters: *mut *mut BlastEffectiveLengthsParameters,
+    parameters: &mut Option<Box<BlastEffectiveLengthsParameters>>,
 ) -> i16 {
-    *parameters = calloc(1, size_of::<BlastEffectiveLengthsParameters>()).cast();
-    (**parameters).options = options.cast_mut();
-    (**parameters).real_db_length = db_length;
-    (**parameters).real_num_seqs = num_seqs;
+    *parameters = Some(Box::new(BlastEffectiveLengthsParameters {
+        options: options.cast_mut(),
+        real_db_length: db_length,
+        real_num_seqs: num_seqs,
+    }));
     0
-}
-
-/// Deallocate memory for BlastLinkHSPParameters;
-/// @param parameters Structure to free [in]
-pub unsafe extern "C-unwind" fn blast_link_hsp_parameters_free(
-    mut parameters: *mut BlastLinkHSPParameters,
-) -> *mut BlastLinkHSPParameters {
-    sfree!(parameters);
-    null_mut()
 }
 
 /// Initialize the linking HSPs parameters with default values.
 /// @param program_number Type of BLAST program [in]
 /// @param gapped_calculation Is this a gapped search? [in]
 /// @param link_hsp_params Initialized parameters structure [out]
-pub unsafe extern "C-unwind" fn blast_link_hsp_parameters_new(
+pub extern "C-unwind" fn blast_link_hsp_parameters_new(
     program_number: EBlastProgramType,
     gapped_calculation: Boolean,
-    link_hsp_params: *mut *mut BlastLinkHSPParameters,
+    link_hsp_params: &mut Option<Box<BlastLinkHSPParameters>>,
 ) -> i16 {
-    let params: *mut BlastLinkHSPParameters;
-
-    if link_hsp_params.is_null() {
-        return -1;
-    }
-
-    params = calloc(1, size_of::<BlastLinkHSPParameters>()).cast();
-
-    if program_number == eBlastTypeBlastn || gapped_calculation == 0 {
-        (*params).gap_prob = BLAST_GAP_PROB;
-        (*params).gap_decay_rate = BLAST_GAP_DECAY_RATE;
-    } else {
-        (*params).gap_prob = BLAST_GAP_PROB_GAPPED;
-        (*params).gap_decay_rate = BLAST_GAP_DECAY_RATE_GAPPED;
-    }
-    (*params).gap_size = BLAST_GAP_SIZE;
-    (*params).overlap_size = BLAST_OVERLAP_SIZE;
-
-    *link_hsp_params = params;
+    let ungapped = program_number == eBlastTypeBlastn || gapped_calculation == 0;
+    *link_hsp_params = Some(Box::new(BlastLinkHSPParameters {
+        gap_prob: if ungapped { BLAST_GAP_PROB } else { BLAST_GAP_PROB_GAPPED },
+        gap_size: BLAST_GAP_SIZE,
+        overlap_size: BLAST_OVERLAP_SIZE,
+        gap_decay_rate: if ungapped { BLAST_GAP_DECAY_RATE } else { BLAST_GAP_DECAY_RATE_GAPPED },
+        cutoff_small_gap: 0,
+        cutoff_big_gap: 0,
+        longest_intron: 0,
+    }));
     0
 }
 
@@ -925,26 +847,15 @@ pub unsafe extern "C-unwind" fn blast_link_hsp_parameters_new(
 /// @param hit_params Hit saving parameters, including the link HSP
 ///                   parameters [in] [out]
 /// @param gapped_calculation Is this a gapped search? [in]
-pub unsafe extern "C-unwind" fn blast_link_hsp_parameters_update(
-    word_params: *const BlastInitialWordParameters,
-    hit_params: *const BlastHitSavingParameters,
-    gapped_calculation: Boolean,
+pub fn blast_link_hsp_parameters_update(
+    word_params: &BlastInitialWordParameters,
+    hit_params: &mut BlastHitSavingParameters,
+    _gapped_calculation: Boolean,
 ) -> i16 {
-    if word_params.is_null() || hit_params.is_null() {
-        return -1;
-    }
-    if (*hit_params).link_hsp_params.is_null() {
-        return 0;
-    }
-
-    if gapped_calculation != 0 {
-        /* FIXME, is this correct?? */
-        (*(*hit_params).link_hsp_params).cutoff_small_gap = (*word_params).cutoff_score_min;
-    } else {
-        /* For all ungapped programs other than blastn, this value will be
-        recalculated anyway in CalculateLinkHSPCutoffs, but for blastn
-        this will be the final value. */
-        (*(*hit_params).link_hsp_params).cutoff_small_gap = (*word_params).cutoff_score_min;
+    /* FIXME, is this correct for a gapped calculation?? For all ungapped programs other than blastn, this value will be
+    recalculated anyway in CalculateLinkHSPCutoffs, but for blastn this will be the final value. */
+    if let Some(link_hsp_params) = &mut hit_params.link_hsp_params {
+        link_hsp_params.cutoff_small_gap = word_params.cutoff_score_min;
     }
 
     0
@@ -1025,22 +936,6 @@ pub unsafe extern "C-unwind" fn s_phi_blast_cutoff_score(
     low_score
 }
 
-/// Deallocate memory for BlastHitSavingOptions*.
-/// @param parameters Structure to free [in]
-pub unsafe extern "C-unwind" fn blast_hit_saving_parameters_free(
-    mut parameters: *mut BlastHitSavingParameters,
-) -> *mut BlastHitSavingParameters {
-    if !parameters.is_null() {
-        sfree!((*parameters).cutoffs);
-        sfree!((*parameters).link_hsp_params);
-        if !(*parameters).low_score.is_null() {
-            sfree!((*parameters).low_score);
-        }
-        sfree!(parameters);
-    }
-    null_mut()
-}
-
 /// Allocate memory and initialize the BlastHitSavingParameters structure.
 /// Calculates the (raw) score cutoff given an expect value and puts
 /// it in the "cutoff_score" field of the returned BlastHitSavingParameters*
@@ -1061,19 +956,12 @@ pub unsafe extern "C-unwind" fn blast_hit_saving_parameters_new(
     query_info: *const BlastQueryInfo,
     avg_subj_length: i32,
     composition_based_stats: i32,
-    parameters: *mut *mut BlastHitSavingParameters,
+    parameters: &mut Option<Box<BlastHitSavingParameters>>,
 ) -> i16 {
     let mut gapped_calculation: Boolean = TRUE;
     let mut status: i16 = 0;
-    let params: *mut BlastHitSavingParameters;
 
-    /* If parameters pointer is NULL, there is nothing to fill,
-    so don't do anything */
-    if parameters.is_null() {
-        return 0;
-    }
-
-    *parameters = null_mut();
+    *parameters = None;
 
     debug_assert!(!options.is_null());
     debug_assert!(!sbp.is_null());
@@ -1088,24 +976,22 @@ pub unsafe extern "C-unwind" fn blast_hit_saving_parameters_new(
 
     /* If parameters have not yet been created, allocate and fill all
     parameters that are constant throughout the search */
-    params = calloc(1, size_of::<BlastHitSavingParameters>()).cast();
-    *parameters = params;
+    let params = parameters.insert(Box::new(BlastHitSavingParameters {
+        options: options.cast_mut(),
+        cutoff_score_min: 0,
+        /* Each context gets its own gapped cutoff data */
+        cutoffs: CArray::new(BlastGappedCutoffs::default(), ((*query_info).last_context() + 1) as usize),
+        link_hsp_params: None,
+        restricted_align: FALSE,
+        do_sum_stats: (*options).do_sum_stats,
+        // -RMH-  Initialize mask_level to default
+        mask_level: 101,
+        low_score: ((*options).low_score_perc > 0.00001).then(|| CArray::new(0, (*query_info).num_queries as usize)),
+        prelim_evalue: 0.0,
+    }));
 
-    if params.is_null() {
-        return 1;
-    }
-
-    // -RMH-  Initialize mask_level to default
-    (*params).mask_level = 101;
-
-    (*params).do_sum_stats = (*options).do_sum_stats;
-    (*params).options = options.cast_mut();
-    /* Each context gets its own gapped cutoff data */
-    (*params).cutoffs =
-        calloc(((*query_info).last_context() + 1) as usize, size_of::<BlastGappedCutoffs>()).cast();
-
-    if (*params).do_sum_stats != 0 {
-        blast_link_hsp_parameters_new(program_number, gapped_calculation, &raw mut (*params).link_hsp_params);
+    if params.do_sum_stats != 0 {
+        blast_link_hsp_parameters_new(program_number, gapped_calculation, &mut params.link_hsp_params);
 
         if (blast_query_is_translated(program_number) != 0
             || blast_subject_is_translated(program_number) != 0)
@@ -1123,29 +1009,23 @@ pub unsafe extern "C-unwind" fn blast_hit_saving_parameters_new(
                     /* a zero value of longest_intron invokes the
                      * default behavior, which for gapped calculation is
                      * to set longest_intron to a predefined value. */
-                    (*(*params).link_hsp_params).longest_intron = (DEFAULT_LONGEST_INTRON - 2) / 3;
+                    params.link_hsp_params.as_mut().unwrap().longest_intron = (DEFAULT_LONGEST_INTRON - 2) / 3;
                 } else if max_protein_gap <= 0 {
                     /* A nonpositive value of max_protein_gap disables linking */
-                    (*params).link_hsp_params = blast_link_hsp_parameters_free((*params).link_hsp_params);
-                    (*params).do_sum_stats = FALSE;
+                    params.link_hsp_params = None;
+                    params.do_sum_stats = FALSE;
                 } else {
                     /* the value of max_protein_gap is positive */
-                    (*(*params).link_hsp_params).longest_intron = max_protein_gap;
+                    params.link_hsp_params.as_mut().unwrap().longest_intron = max_protein_gap;
                 }
             } else {
                 /* This is an ungapped calculation. */
                 /* For ungapped calculations, we preserve the old behavior
                  * of the longest_intron parameter to maintain
                  * backward-compatibility with older versions of BLAST. */
-                (*(*params).link_hsp_params).longest_intron = MAX(max_protein_gap, 0);
+                params.link_hsp_params.as_mut().unwrap().longest_intron = MAX(max_protein_gap, 0);
             }
         }
-    }
-
-    if (*options).low_score_perc > 0.00001 {
-        (*params).low_score = calloc((*query_info).num_queries as usize, size_of::<i32>()).cast();
-    } else {
-        (*params).low_score = null_mut();
     }
 
     status = blast_hit_saving_parameters_update(
@@ -1176,7 +1056,7 @@ pub unsafe extern "C-unwind" fn blast_hit_saving_parameters_update(
     query_info: *const BlastQueryInfo,
     avg_subject_length: i32,
     composition_based_stats: i32,
-    params: *mut BlastHitSavingParameters,
+    params: &mut BlastHitSavingParameters,
 ) -> i16 {
     let options: *mut BlastHitSavingOptions;
     let kbp_array: *mut *mut Blast_KarlinBlk;
@@ -1184,10 +1064,9 @@ pub unsafe extern "C-unwind" fn blast_hit_saving_parameters_update(
     let mut gapped_calculation: Boolean = TRUE;
     let mut context: i32;
 
-    debug_assert!(!params.is_null());
     debug_assert!(!query_info.is_null());
 
-    options = (*params).options;
+    options = params.options;
 
     /* if there is a performance benefit to doing so, perform
     approximate score-only gapped alignment. While this can
@@ -1197,7 +1076,7 @@ pub unsafe extern "C-unwind" fn blast_hit_saving_parameters_update(
         && gapped_calculation != 0
         && (*options).expect_value <= RESTRICTED_ALIGNMENT_WORST_EVALUE
     {
-        (*params).restricted_align = TRUE;
+        params.restricted_align = TRUE;
     }
 
     /* Scoring options are not available here, but we can determine whether
@@ -1211,13 +1090,13 @@ pub unsafe extern "C-unwind" fn blast_hit_saving_parameters_update(
     } else {
         return -1;
     }
-    (*params).prelim_evalue = (*options).expect_value; /* evalue and prelim_evalue same if no CBS. */
+    params.prelim_evalue = (*options).expect_value; /* evalue and prelim_evalue same if no CBS. */
 
     // Set masklevel parameter -RMH-
     if (program_number == eBlastTypeBlastn || program_number == eBlastTypeMapping)
         && (*options).mask_level >= 0
     {
-        (*params).mask_level = (*options).mask_level;
+        params.mask_level = (*options).mask_level;
     }
 
     /* Calculate cutoffs based on effective length information */
@@ -1225,8 +1104,8 @@ pub unsafe extern "C-unwind" fn blast_hit_saving_parameters_update(
         let new_cutoff: i32 = (*options).cutoff_score * (*sbp).scale_factor as i32;
         context = (*query_info).first_context;
         while context <= (*query_info).last_context() {
-            (*(*params).cutoffs.offset(context as isize)).cutoff_score = new_cutoff;
-            (*(*params).cutoffs.offset(context as isize)).cutoff_score_max = new_cutoff;
+            params.cutoffs[context as usize].cutoff_score = new_cutoff;
+            params.cutoffs[context as usize].cutoff_score_max = new_cutoff;
             if program_number == eBlastTypeBlastn && (*sbp).matrix_only_scoring != 0 {
                 /* In this mode our scoring system is matrix only.  Reward/Penalty
                  * parameters are shutoff.  Also as the matrix parameters of
@@ -1236,22 +1115,22 @@ pub unsafe extern "C-unwind" fn blast_hit_saving_parameters_update(
                  * initial value.
                  * -RMH-
                  */
-                (*(*params).cutoffs.offset(context as isize)).cutoff_score = (*options).cutoff_score;
-                (*(*params).cutoffs.offset(context as isize)).cutoff_score_max = (*options).cutoff_score / 2;
+                params.cutoffs[context as usize].cutoff_score = (*options).cutoff_score;
+                params.cutoffs[context as usize].cutoff_score_max = (*options).cutoff_score / 2;
             }
             context += 1;
         }
-        (*params).cutoff_score_min = new_cutoff;
+        params.cutoff_score_min = new_cutoff;
     } else if blast_program_is_phi_blast(program_number) != 0 {
         let new_cutoff: i32 = (*sbp).scale_factor as i32
             * s_phi_blast_cutoff_score(5.0 * (*options).expect_value, query_info, sbp);
         context = (*query_info).first_context;
         while context <= (*query_info).last_context() {
-            (*(*params).cutoffs.offset(context as isize)).cutoff_score = new_cutoff;
-            (*(*params).cutoffs.offset(context as isize)).cutoff_score_max = new_cutoff;
+            params.cutoffs[context as usize].cutoff_score = new_cutoff;
+            params.cutoffs[context as usize].cutoff_score_max = new_cutoff;
             context += 1;
         }
-        (*params).cutoff_score_min = new_cutoff;
+        params.cutoff_score_min = new_cutoff;
     } else {
         let mut cutoff_min: i32 = INT4_MAX;
         let mut kbp: *mut Blast_KarlinBlk;
@@ -1263,13 +1142,13 @@ pub unsafe extern "C-unwind" fn blast_hit_saving_parameters_update(
             let mut evalue: f64 = (*options).expect_value;
 
             if (*query_info).contexts()[context as usize].is_valid == 0 {
-                (*(*params).cutoffs.offset(context as isize)).cutoff_score = INT4_MAX;
+                params.cutoffs[context as usize].cutoff_score = INT4_MAX;
                 context += 1;
                 continue;
             }
 
             kbp = *kbp_array.offset(context as isize);
-            debug_assert!(s_blast_karlin_blk_is_valid(kbp) != 0);
+            debug_assert!(s_blast_karlin_blk_is_valid(kbp.as_ref()) != 0);
             searchsp = (*query_info).contexts()[context as usize].eff_searchsp;
 
             /* translated RPS searches must scale the search space down */
@@ -1278,12 +1157,12 @@ pub unsafe extern "C-unwind" fn blast_hit_saving_parameters_update(
                 searchsp /= NUM_FRAMES as i64;
             }
 
-            (*params).prelim_evalue = evalue; /* evalue and prelim_evalue same if no CBS. */
+            params.prelim_evalue = evalue; /* evalue and prelim_evalue same if no CBS. */
             /* Get cutoff_score for specified evalue. */
             if !(*sbp).gbp.is_null() && (*(*sbp).gbp).filled != 0 {
                 /* If cbs greater than 1 (2 or 3), then increase expect value by 5 for preliminary search. */
                 let cbs_stretch: i32 = if composition_based_stats > 1 { 5 } else { 1 };
-                (*params).prelim_evalue = cbs_stretch as f64 * evalue;
+                params.prelim_evalue = cbs_stretch as f64 * evalue;
                 new_cutoff = blast_spouge_eto_s(
                     cbs_stretch as f64 * evalue,
                     kbp,
@@ -1294,22 +1173,21 @@ pub unsafe extern "C-unwind" fn blast_hit_saving_parameters_update(
             } else {
                 blast_cutoffs(&raw mut new_cutoff, &raw mut evalue, kbp, searchsp, FALSE, 0.0);
             }
-            (*(*params).cutoffs.offset(context as isize)).cutoff_score = new_cutoff;
-            (*(*params).cutoffs.offset(context as isize)).cutoff_score_max = new_cutoff;
+            params.cutoffs[context as usize].cutoff_score = new_cutoff;
+            params.cutoffs[context as usize].cutoff_score_max = new_cutoff;
             context += 1;
         }
 
         /* If using sum statistics, use a modified cutoff score
         if that turns out smaller */
-        if !(*params).link_hsp_params.is_null() && gapped_calculation != 0 {
+        if let Some(link_hsp_params) = params.link_hsp_params.as_deref().filter(|_| gapped_calculation != 0) {
+            let gap_decay_rate: f64 = link_hsp_params.gap_decay_rate;
             let mut evalue_hsp: f64 = 1.0;
             let concat_qlen: i32 = (*query_info).contexts()[(*query_info).last_context() as usize]
                 .query_offset
                 + (*query_info).contexts()[(*query_info).last_context() as usize].query_length;
             let avg_qlen: i32 = concat_qlen / ((*query_info).last_context() + 1);
             let searchsp: i64 = MIN(avg_qlen, avg_subject_length) as i64 * avg_subject_length as i64;
-
-            debug_assert!(!(*params).link_hsp_params.is_null());
 
             context = (*query_info).first_context;
             while context <= (*query_info).last_context() {
@@ -1321,17 +1199,17 @@ pub unsafe extern "C-unwind" fn blast_hit_saving_parameters_update(
                 }
 
                 kbp = *kbp_array.offset(context as isize);
-                debug_assert!(s_blast_karlin_blk_is_valid(kbp) != 0);
+                debug_assert!(s_blast_karlin_blk_is_valid(kbp.as_ref()) != 0);
                 blast_cutoffs(
                     &raw mut new_cutoff,
                     &raw mut evalue_hsp,
                     kbp,
                     searchsp,
                     TRUE,
-                    (*(*params).link_hsp_params).gap_decay_rate,
+                    gap_decay_rate,
                 );
-                (*(*params).cutoffs.offset(context as isize)).cutoff_score =
-                    MIN(new_cutoff, (*(*params).cutoffs.offset(context as isize)).cutoff_score);
+                params.cutoffs[context as usize].cutoff_score =
+                    MIN(new_cutoff, params.cutoffs[context as usize].cutoff_score);
                 context += 1;
             }
         }
@@ -1340,13 +1218,13 @@ pub unsafe extern "C-unwind" fn blast_hit_saving_parameters_update(
         context = (*query_info).first_context;
         while context <= (*query_info).last_context() {
             if (*query_info).contexts()[context as usize].is_valid != 0 {
-                (*(*params).cutoffs.offset(context as isize)).cutoff_score *= scale_factor as i32;
-                (*(*params).cutoffs.offset(context as isize)).cutoff_score_max *= scale_factor as i32;
-                cutoff_min = MIN(cutoff_min, (*(*params).cutoffs.offset(context as isize)).cutoff_score);
+                params.cutoffs[context as usize].cutoff_score *= scale_factor as i32;
+                params.cutoffs[context as usize].cutoff_score_max *= scale_factor as i32;
+                cutoff_min = MIN(cutoff_min, params.cutoffs[context as usize].cutoff_score);
             }
             context += 1;
         }
-        (*params).cutoff_score_min = cutoff_min;
+        params.cutoff_score_min = cutoff_min;
     }
 
     0
@@ -1445,13 +1323,13 @@ pub unsafe extern "C-unwind" fn calculate_link_hsp_cutoffs(
 
 /// For debugging within the C core -RMH-
 pub unsafe extern "C-unwind" fn print_blast_initial_word_paramters(
-    word_params: *mut BlastInitialWordParameters,
+    word_params: &BlastInitialWordParameters,
     query_info: *mut BlastQueryInfo,
 ) {
     let mut context: i32;
     printf(c"BlastInitialWordParamters:\n".as_ptr());
-    printf(c"  x_dropoff_max = %d\n".as_ptr(), (*word_params).x_dropoff_max);
-    printf(c"  cutoff_score_min = %d\n".as_ptr(), (*word_params).cutoff_score_min);
+    printf(c"  x_dropoff_max = %d\n".as_ptr(), word_params.x_dropoff_max);
+    printf(c"  cutoff_score_min = %d\n".as_ptr(), word_params.cutoff_score_min);
     printf(c"  cutoffs:\n".as_ptr());
     context = (*query_info).first_context;
     while context <= (*query_info).last_context() {
@@ -1462,42 +1340,42 @@ pub unsafe extern "C-unwind" fn print_blast_initial_word_paramters(
         printf(
             c"    %d x_dropoff_init = %d\n".as_ptr(),
             context,
-            (*(*word_params).cutoffs.offset(context as isize)).x_dropoff_init,
+            word_params.cutoffs[context as usize].x_dropoff_init,
         );
         printf(
             c"    %d x_dropoff = %d\n".as_ptr(),
             context,
-            (*(*word_params).cutoffs.offset(context as isize)).x_dropoff,
+            word_params.cutoffs[context as usize].x_dropoff,
         );
         printf(
             c"    %d cutoff_score = %d\n".as_ptr(),
             context,
-            (*(*word_params).cutoffs.offset(context as isize)).cutoff_score,
+            word_params.cutoffs[context as usize].cutoff_score,
         );
         printf(
             c"    %d reduced_nucl_cutoff_score = %d\n".as_ptr(),
             context,
-            (*(*word_params).cutoffs.offset(context as isize)).reduced_nucl_cutoff_score,
+            word_params.cutoffs[context as usize].reduced_nucl_cutoff_score,
         );
         context += 1;
     }
 }
 
 /// For debugging within the C core -RMH-
-pub unsafe extern "C-unwind" fn print_blast_extension_parameters(ext_params: *mut BlastExtensionParameters) {
+pub unsafe extern "C-unwind" fn print_blast_extension_parameters(ext_params: &BlastExtensionParameters) {
     printf(c"BlastExtensionParameters:\n".as_ptr());
-    printf(c"  gap_x_dropoff = %d\n".as_ptr(), (*ext_params).gap_x_dropoff);
-    printf(c"  gap_x_dropoff_final = %d\n".as_ptr(), (*ext_params).gap_x_dropoff_final);
+    printf(c"  gap_x_dropoff = %d\n".as_ptr(), ext_params.gap_x_dropoff);
+    printf(c"  gap_x_dropoff_final = %d\n".as_ptr(), ext_params.gap_x_dropoff_final);
 }
 
 /// For debugging within the C core -RMH-
 pub unsafe extern "C-unwind" fn print_blast_hit_saving_parameters(
-    hit_params: *mut BlastHitSavingParameters,
+    hit_params: &BlastHitSavingParameters,
     query_info: *mut BlastQueryInfo,
 ) {
     let mut context: i32;
     printf(c"BlastHitSavingParameters:\n".as_ptr());
-    printf(c"  cutoff_score_min = %d\n".as_ptr(), (*hit_params).cutoff_score_min);
+    printf(c"  cutoff_score_min = %d\n".as_ptr(), hit_params.cutoff_score_min);
     context = (*query_info).first_context;
     while context <= (*query_info).last_context() {
         if (*query_info).contexts()[context as usize].is_valid == 0 {
@@ -1507,12 +1385,12 @@ pub unsafe extern "C-unwind" fn print_blast_hit_saving_parameters(
         printf(
             c"    %d cutoff_score = %d\n".as_ptr(),
             context,
-            (*(*hit_params).cutoffs.offset(context as isize)).cutoff_score,
+            hit_params.cutoffs[context as usize].cutoff_score,
         );
         printf(
             c"    %d cutoff_score_max = %d\n".as_ptr(),
             context,
-            (*(*hit_params).cutoffs.offset(context as isize)).cutoff_score_max,
+            hit_params.cutoffs[context as usize].cutoff_score_max,
         );
         context += 1;
     }
@@ -1520,9 +1398,9 @@ pub unsafe extern "C-unwind" fn print_blast_hit_saving_parameters(
 
 /// For debugging within the C core -RMH-
 pub unsafe extern "C-unwind" fn print_all_parameters(
-    hit_params: *mut BlastHitSavingParameters,
-    ext_params: *mut BlastExtensionParameters,
-    word_params: *mut BlastInitialWordParameters,
+    hit_params: &BlastHitSavingParameters,
+    ext_params: &BlastExtensionParameters,
+    word_params: &BlastInitialWordParameters,
     query_info: *mut BlastQueryInfo,
 ) {
     print_blast_initial_word_paramters(word_params, query_info);

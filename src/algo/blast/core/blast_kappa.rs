@@ -11,6 +11,7 @@ use crate::algo::blast::composition_adjustment::redo_alignment::{AlignmentList, 
 use crate::algo::blast::composition_adjustment::smith_waterman::{Blast_ForbiddenRanges, blast_forbidden_ranges_initialize};
 use crate::algo::blast::composition_adjustment::nlm_linear_algebra::{Nlm_DenseMatrix, nlm_rows, nlm_rows_mut};
 use crate::algo::blast::composition_adjustment::unified_pvalues::blast_overall_p_value;
+use crate::algo::blast::core::c_array::ptr;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastSeqLoc, CODON_LENGTH, SBlastTargetTranslation, sfree};
 use crate::algo::blast::core::blast_encoding::{BLASTAA_SIZE, EBlastEncoding, eBlastEncodingNcbi4na, eBlastEncodingProtein};
 use crate::algo::blast::core::blast_filter::{blast_filtering_options_from_string, blast_mask_the_residues, blast_seq_loc_free, blast_set_up_filter};
@@ -363,7 +364,7 @@ pub unsafe extern "C-unwind" fn s_hitlist_evaluate_and_purge(
             query_info,
             subject_length,
             sbp,
-            (*hit_params).link_hsp_params,
+            ptr(&(*hit_params).link_hsp_params),
             TRUE,
         ) as i32;
     } else {
@@ -2350,7 +2351,7 @@ pub unsafe fn s_get_align_params(
     }
 
     if do_link_hsps != 0 {
-        debug_assert!(!(*hit_params).link_hsp_params.is_null());
+        debug_assert!((*hit_params).link_hsp_params.is_some());
         cutoff_s = ((*hit_params).cutoff_score_min as f64 * context.local_scaling_factor) as i32;
     } else {
         /* There is no cutoff score; we consider e-values instead */
@@ -3421,8 +3422,8 @@ pub unsafe extern "C-unwind" fn blast_redo_alignment_core_mt(
         while i < actual_num_threads {
             let tdi: *mut SThreadLocalData = *(*thread_data).tld.offset(i as isize);
             let rdi: *mut BlastHSPResults = *results_tld.offset(i as isize);
-            (*tdi).hit_params = *hit_params_tld.offset(i as isize);
-            *hit_params_tld.offset(i as isize) = null_mut();
+            /* A copy, where the original lends its own for some time. */
+            (*tdi).hit_params = Some(Box::new((**hit_params_tld.offset(i as isize)).clone()));
             (*tdi).results = calloc(1, size_of::<BlastHSPResults>()).cast();
             (*(*tdi).results).num_queries = (*rdi).num_queries;
             (*(*tdi).results).hitlist_array =
@@ -3451,7 +3452,6 @@ pub unsafe extern "C-unwind" fn blast_redo_alignment_core_mt(
         }
         i = 0;
         while i < actual_num_threads {
-            (**(*thread_data).tld.offset(i as isize)).hit_params = null_mut();
             let mut j: i32;
             j = 0;
             while j < (*local_results).num_queries {

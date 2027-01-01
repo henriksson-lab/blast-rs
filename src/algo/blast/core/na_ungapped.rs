@@ -1,7 +1,7 @@
 //! Port of `include/algo/blast/core/na_ungapped.h` and `src/algo/blast/core/na_ungapped.c` (NCBI BLAST+ 2.17.0).
 
 use core::ffi::{c_long, c_void};
-use core::ptr::null_mut;
+use core::ptr::{null, null_mut};
 use libc::{calloc, getenv, malloc, memset, realloc};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastOffsetPair, BlastSeqLoc, COMPRESSION_RATIO, eNoSubjMasking, sfree};
 use crate::algo::blast::core::blast_diagnostics::{BlastGappedStats, BlastUngappedStats, blast_ungapped_stats_update};
@@ -754,7 +754,7 @@ pub unsafe extern "C-unwind" fn s_blastn_diag_table_extend_initial_hit(
     let last_hit: i32;
     let hit_saved: i32;
     let hit_level_array: *mut DiagStruct;
-    let mut cutoffs: *mut BlastUngappedCutoffs = null_mut();
+    let mut cutoffs: *const BlastUngappedCutoffs = null();
     let two_hits: Boolean = (window_size > 0) as Boolean;
     let mut off_found: Boolean = FALSE;
     let mut delta: i32 = MIN((*(*word_params).options).scan_range, window_size - word_length);
@@ -859,7 +859,7 @@ pub unsafe extern "C-unwind" fn s_blastn_diag_table_extend_initial_hit(
     if hit_ready != 0 {
         if (*word_params).ungapped_extension != 0 {
             let context: i32 = b_search_context_info(q_off, &*query_info);
-            cutoffs = (*word_params).cutoffs.offset(context as isize);
+            cutoffs = (*word_params).cutoffs.as_ptr().offset(context as isize);
             ungapped_data = &raw mut dummy_ungapped_data;
 
             /*
@@ -969,7 +969,7 @@ pub unsafe extern "C-unwind" fn s_blastn_diag_hash_extend_initial_hit(
     let mut hit_ready: i32 = 1;
     let mut last_hit: i32 = 0;
     let mut hit_saved: i32 = 0;
-    let mut cutoffs: *mut BlastUngappedCutoffs = null_mut();
+    let mut cutoffs: *const BlastUngappedCutoffs = null();
     let two_hits: Boolean = (window_size > 0) as Boolean;
     let mut off_found: Boolean = FALSE;
     let mut delta: i32 = MIN((*(*word_params).options).scan_range, window_size - word_length);
@@ -1087,7 +1087,7 @@ pub unsafe extern "C-unwind" fn s_blastn_diag_hash_extend_initial_hit(
         if (*word_params).ungapped_extension != 0 {
             /* Perform ungapped extension */
             let context: i32 = b_search_context_info(q_off, &*query_info);
-            cutoffs = (*word_params).cutoffs.offset(context as isize);
+            cutoffs = (*word_params).cutoffs.as_ptr().offset(context as isize);
             ungapped_data = &raw mut dummy_ungapped_data;
 
             /*
@@ -2052,7 +2052,7 @@ pub unsafe extern "C-unwind" fn mb_indexed_word_finder(
     let oid: i32 = (*subject).oid;
     let chunk: i32 = (*subject).chunk;
     let mut context: i32;
-    let mut cutoffs: *mut BlastUngappedCutoffs;
+    let mut cutoffs: *const BlastUngappedCutoffs;
     let check_oid: T_MB_IdbCheckOid =
         core::mem::transmute::<*mut c_void, T_MB_IdbCheckOid>((*lookup_wrap).check_index_oid);
     let get_results: T_MB_IdbGetResults =
@@ -2097,7 +2097,7 @@ pub unsafe extern "C-unwind" fn mb_indexed_word_finder(
             if !e.is_null() {
                 if q_off + word_size - 1 > (*e).diag_data.qend {
                     context = b_search_context_info(q_off as i32, &*query_info);
-                    cutoffs = (*word_params).cutoffs.offset(context as isize);
+                    cutoffs = (*word_params).cutoffs.as_ptr().offset(context as isize);
                     s_nucl_ungapped_extend(
                         query,
                         subject,

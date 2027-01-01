@@ -7,7 +7,7 @@ use crate::algo::blast::core::blast_gapalign::{BlastGapAlignStruct, blast_gap_al
 use crate::algo::blast::core::blast_hits::{BlastHSPList, BlastHSPResults, BlastHitList, blast_hit_list_new, blast_hsp_list_is_empty, blast_hsp_results_free, blast_hsp_results_new};
 use crate::algo::blast::core::blast_message::{BLASTERR_INVALIDPARAM, BLASTERR_MEMORY};
 use crate::algo::blast::core::blast_options::{BlastEffectiveLengthsOptions, BlastExtensionOptions, BlastHitSavingOptions, BlastScoringOptions};
-use crate::algo::blast::core::blast_parameters::{BlastEffectiveLengthsParameters, BlastExtensionParameters, BlastHitSavingParameters, BlastScoringParameters, blast_effective_lengths_parameters_free, blast_extension_parameters_free, blast_hit_saving_parameters_free, blast_scoring_parameters_free};
+use crate::algo::blast::core::blast_parameters::{BlastEffectiveLengthsParameters, BlastExtensionParameters, BlastHitSavingParameters, BlastScoringParameters};
 use crate::algo::blast::core::blast_program::EBlastProgramType;
 use crate::algo::blast::core::blast_query_info::{BlastQueryInfo, blast_query_info_dup, blast_query_info_free};
 use crate::algo::blast::core::blast_seqsrc::{BlastSeqSrc, blast_seq_src_copy, blast_seq_src_free};
@@ -21,18 +21,17 @@ use ncbi_toolkit::c_compat::post_inc;
 /// Data structure to support MT traceback: this encapsulates the data that
 /// each thread modifies
 #[repr(C)]
-#[derive(Clone, Copy)]
 pub struct SThreadLocalData {
     /// Gapped alignment structure
     pub gap_align: *mut BlastGapAlignStruct,
     /// Scoring parameters, allocated anew in BLAST_GapAlignSetUp
-    pub score_params: *mut BlastScoringParameters,
+    pub score_params: Option<Box<BlastScoringParameters>>,
     /// Gapped extension parameters, allocated anew in BLAST_GapAlignSetUp
-    pub ext_params: *mut BlastExtensionParameters,
+    pub ext_params: Option<Box<BlastExtensionParameters>>,
     /// Hit saving parameters
-    pub hit_params: *mut BlastHitSavingParameters,
+    pub hit_params: Option<Box<BlastHitSavingParameters>>,
     /// Parameters for effective lengths calculations
-    pub eff_len_params: *mut BlastEffectiveLengthsParameters,
+    pub eff_len_params: Option<Box<BlastEffectiveLengthsParameters>>,
     /// The effective search space is modified
     pub query_info: *mut BlastQueryInfo,
     /// BlastSeqSrc so that each thread can set its own partial fetching
@@ -62,10 +61,10 @@ pub unsafe extern "C-unwind" fn s_thread_local_data_free(mut tld: *mut SThreadLo
             (*(*tld).gap_align).sbp = null_mut();
         }
         (*tld).gap_align = blast_gap_align_struct_free((*tld).gap_align);
-        (*tld).score_params = blast_scoring_parameters_free((*tld).score_params);
-        (*tld).ext_params = blast_extension_parameters_free((*tld).ext_params);
-        (*tld).hit_params = blast_hit_saving_parameters_free((*tld).hit_params);
-        (*tld).eff_len_params = blast_effective_lengths_parameters_free((*tld).eff_len_params);
+        (*tld).score_params = None;
+        (*tld).ext_params = None;
+        (*tld).hit_params = None;
+        (*tld).eff_len_params = None;
         (*tld).query_info = blast_query_info_free((*tld).query_info);
         (*tld).seqsrc = blast_seq_src_free((*tld).seqsrc);
         (*tld).results = blast_hsp_results_free((*tld).results);
@@ -193,7 +192,7 @@ pub unsafe extern "C-unwind" fn s_thread_local_data_array_consolidate_results(
         sfree!(num_hsplists_per_query);
         return retval;
     }
-    hitlist_size = (*(*(**(*array).tld.add(0)).hit_params).options).hitlist_size;
+    hitlist_size = (*(**(*array).tld.add(0)).hit_params.as_ref().unwrap().options).hitlist_size;
 
     query_idx = 0;
     while query_idx < num_queries {
@@ -297,10 +296,10 @@ pub unsafe extern "C-unwind" fn s_thread_local_data_array_setup(
             hit_options,
             query_info,
             sbp,
-            &raw mut (**(*array).tld.add(i as usize)).score_params,
-            &raw mut (**(*array).tld.add(i as usize)).ext_params,
-            &raw mut (**(*array).tld.add(i as usize)).hit_params,
-            &raw mut (**(*array).tld.add(i as usize)).eff_len_params,
+            &mut (**(*array).tld.add(i as usize)).score_params,
+            &mut (**(*array).tld.add(i as usize)).ext_params,
+            &mut (**(*array).tld.add(i as usize)).hit_params,
+            &mut (**(*array).tld.add(i as usize)).eff_len_params,
             &raw mut (**(*array).tld.add(i as usize)).gap_align,
         );
         if status != 0 {

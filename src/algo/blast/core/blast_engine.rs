@@ -4,6 +4,7 @@ use core::ffi::c_void;
 use std::sync::Mutex;
 use core::ptr::{null, null_mut};
 use libc::{calloc, getenv, malloc, memset};
+use crate::algo::blast::core::c_array::{ptr, ptr_mut};
 use crate::algo::blast::core::aa_ungapped::{blast_aa_word_finder, blast_rps_word_finder};
 use crate::algo::blast::core::blast_aalookup::{BlastAaLookupTable, BlastCompressedAaLookupTable, BlastRPSLookupTable};
 use crate::algo::blast::core::blast_aascan::blast_choose_protein_scan_subject;
@@ -17,7 +18,7 @@ use crate::algo::blast::core::blast_hspstream::{BlastHSPStream, blast_hsp_stream
 use crate::algo::blast::core::blast_message::{BLASTERR_INTERRUPTED, BLASTERR_SEQSRC};
 use crate::algo::blast::core::blast_nascan::blast_choose_nucleotide_scan_subject;
 use crate::algo::blast::core::blast_options::{BlastDatabaseOptions, BlastEffectiveLengthsOptions, BlastExtensionOptions, BlastHitSavingOptions, BlastInitialWordOptions, BlastScoringOptions, PSIBlastOptions, eAaLookupTable, eCompressedAaLookupTable, eIndexedMBLookupTable, eJumperWithTraceback, ePhiLookupTable, ePhiNaLookupTable, eRPSLookupTable, eSmithWatermanScoreOnly};
-use crate::algo::blast::core::blast_parameters::{BlastEffectiveLengthsParameters, BlastExtensionParameters, BlastHitSavingParameters, BlastInitialWordParameters, BlastScoringParameters, blast_effective_lengths_parameters_free, blast_extension_parameters_free, blast_hit_saving_parameters_free, blast_initial_word_parameters_free, blast_initial_word_parameters_new, blast_link_hsp_parameters_update, blast_scoring_parameters_free, calculate_link_hsp_cutoffs};
+use crate::algo::blast::core::blast_parameters::{BlastEffectiveLengthsParameters, BlastExtensionParameters, BlastHitSavingParameters, BlastInitialWordParameters, BlastScoringParameters, blast_initial_word_parameters_new, blast_link_hsp_parameters_update, calculate_link_hsp_cutoffs};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_program_is_mapping, blast_program_is_nucleotide, blast_program_is_phi_blast, blast_program_is_rps_blast, blast_subject_is_translated, eBlastTypeBlastp, eBlastTypeBlastx, eBlastTypeMapping, eBlastTypeRpsBlast, eBlastTypeRpsTblastn};
 use crate::algo::blast::core::blast_query_info::{BlastContextInfo, BlastQueryInfo, b_search_context_info, blast_get_one_query_structs, blast_query_info_free, blast_query_info_new, context_offsets_to_offset_array, offset_array_to_context_offsets};
 use crate::algo::blast::core::blast_rps::BlastRPSInfo;
@@ -968,14 +969,14 @@ pub unsafe fn s_blast_search_engine_core(
         return status;
     }
 
-    if !(*hit_params).link_hsp_params.is_null() {
+    if (*hit_params).link_hsp_params.is_some() {
         status = blast_link_hsps(
             program_number,
             hsp_list_out,
             query_info,
             (*subject).length,
             (*gap_align).sbp,
-            (*hit_params).link_hsp_params,
+            ptr(&(*hit_params).link_hsp_params),
             (*score_options).gapped_calculation,
         );
     } else if blast_program_is_phi_blast(program_number) == 0
@@ -1497,7 +1498,6 @@ pub unsafe fn blast_preliminary_search_engine(
     let score_options: *const BlastScoringOptions = (*score_params).options;
     let hit_options: *const BlastHitSavingOptions = (*hit_params).options;
     let ext_options: *const BlastExtensionOptions = (*ext_params).options;
-    let mut word_params: *mut BlastInitialWordParameters = null_mut();
     let gapped_calculation: Boolean = (*score_options).gapped_calculation;
     let sbp: *mut BlastScoreBlk = (*gap_align).sbp;
     let mut itr: *mut BlastSeqSrcIterator;
@@ -1511,16 +1511,18 @@ pub unsafe fn blast_preliminary_search_engine(
         min_subj_seq_length = s_get_minimum_subj_seq_len(lookup_wrap);
     }
 
+    let mut word_params_owner = None;
     blast_initial_word_parameters_new(
         program_number,
         word_options,
-        hit_params,
+        &*hit_params,
         lookup_wrap,
         sbp,
         query_info,
         blast_seq_src_get_avg_seq_len(seq_src) as u32,
-        &raw mut word_params,
+        &mut word_params_owner,
     );
+    let word_params: *mut BlastInitialWordParameters = ptr_mut(&mut word_params_owner);
 
     status = s_blast_set_up_aux_structures(
         seq_src,
@@ -1561,13 +1563,12 @@ pub unsafe fn blast_preliminary_search_engine(
             interrupt_search,
             progress_info,
         );
-        word_params = blast_initial_word_parameters_free(word_params);
         s_blast_core_aux_struct_free(aux_struct);
         return status as i32;
     }
 
     /* Update the parameters for linking HSPs, if necessary. */
-    blast_link_hsp_parameters_update(word_params, hit_params, gapped_calculation);
+    blast_link_hsp_parameters_update(&*word_params, &mut *hit_params, gapped_calculation);
 
     memset((&raw mut seq_arg).cast(), 0, size_of::<BlastSeqSrcGetSeqArg>());
 
@@ -1630,12 +1631,12 @@ pub unsafe fn blast_preliminary_search_engine(
         /* Calculate cutoff scores for linking HSPs. Do this only for
         ungapped protein searches and ungapped translated
         searches. */
-        if !(*hit_params).link_hsp_params.is_null() && k_nucleotide == 0 && gapped_calculation == 0 {
+        if (*hit_params).link_hsp_params.is_some() && k_nucleotide == 0 && gapped_calculation == 0 {
             calculate_link_hsp_cutoffs(
                 program_number,
                 query_info,
                 sbp,
-                (*hit_params).link_hsp_params,
+                ptr_mut(&mut (*hit_params).link_hsp_params),
                 word_params,
                 db_length,
                 (*seq_arg.seq).length,
@@ -1722,14 +1723,14 @@ pub unsafe fn blast_preliminary_search_engine(
                  * will be no traceback stage where relinking is done normally.
                  * If sum statistics are not used, just recalculate e-values.
                  */
-                if !(*hit_params).link_hsp_params.is_null() {
+                if (*hit_params).link_hsp_params.is_some() {
                     status = blast_link_hsps(
                         program_number,
                         hsp_list,
                         query_info,
                         (*seq_arg.seq).length,
                         sbp,
-                        (*hit_params).link_hsp_params,
+                        ptr(&(*hit_params).link_hsp_params),
                         gapped_calculation,
                     );
                 } else {
@@ -1800,15 +1801,15 @@ pub unsafe fn blast_preliminary_search_engine(
                 );
             }
 
-            if !(*hit_params).low_score.is_null() {
+            if (*hit_params).low_score.is_some() {
                 query_index = 0;
                 while query_index < (*(*hsp_stream).results).num_queries {
                     if !(*(*(*hsp_stream).results).hitlist_array.offset(query_index as isize)).is_null()
                         && (**(*(*hsp_stream).results).hitlist_array.offset(query_index as isize)).heapified
                             != 0
                     {
-                        *(*hit_params).low_score.offset(query_index as isize) = MAX(
-                            *(*hit_params).low_score.offset(query_index as isize) as f64,
+                        (*hit_params).low_score.as_mut().unwrap()[query_index as usize] = MAX(
+                            (*hit_params).low_score.as_ref().unwrap()[query_index as usize] as f64,
                             (*(*hit_params).options).low_score_perc
                                 * (**(*(*hsp_stream).results).hitlist_array.offset(query_index as isize))
                                     .low_score as f64,
@@ -1846,7 +1847,6 @@ pub unsafe fn blast_preliminary_search_engine(
     /* Fill the cutoff values in the diagnostics structure */
     s_fill_return_cutoffs_info(&mut diagnostics.cutoffs, score_params, word_params, ext_params, hit_params);
 
-    word_params = blast_initial_word_parameters_free(word_params);
     s_blast_core_aux_struct_free(aux_struct);
     status as i32
 }
@@ -1946,14 +1946,14 @@ pub unsafe fn blast_run_preliminary_search_with_interrupt(
     progress_info: *mut SBlastProgress,
 ) -> i16 {
     let mut status: i16 = 0;
-    let mut score_params: *mut BlastScoringParameters = null_mut(); /*< Scoring parameters */
+    let mut score_params: Option<Box<BlastScoringParameters>> = None; /*< Scoring parameters */
     /*< Gapped extension
     parameters */
-    let mut ext_params: *mut BlastExtensionParameters = null_mut();
-    let mut hit_params: *mut BlastHitSavingParameters = null_mut(); /*< Hit saving parameters */
+    let mut ext_params: Option<Box<BlastExtensionParameters>> = None;
+    let mut hit_params: Option<Box<BlastHitSavingParameters>> = None; /*< Hit saving parameters */
     /*< Parameters
     for effective lengths calculations */
-    let mut eff_len_params: *mut BlastEffectiveLengthsParameters = null_mut();
+    let mut eff_len_params: Option<Box<BlastEffectiveLengthsParameters>> = None;
     let mut gap_align: *mut BlastGapAlignStruct = null_mut(); /*< Gapped alignment structure */
 
     /* Use a local diagnostics structure, because the one passed in an input
@@ -1970,10 +1970,10 @@ pub unsafe fn blast_run_preliminary_search_with_interrupt(
         hit_options,
         query_info,
         sbp,
-        &raw mut score_params,
-        &raw mut ext_params,
-        &raw mut hit_params,
-        &raw mut eff_len_params,
+        &mut score_params,
+        &mut ext_params,
+        &mut hit_params,
+        &mut eff_len_params,
         &raw mut gap_align,
     );
     if status != 0 {
@@ -1987,12 +1987,12 @@ pub unsafe fn blast_run_preliminary_search_with_interrupt(
         query_info,
         seq_src,
         gap_align,
-        score_params,
+        ptr_mut(&mut score_params),
         lookup_wrap,
         word_options,
-        ext_params,
-        hit_params,
-        eff_len_params,
+        ptr_mut(&mut ext_params),
+        ptr_mut(&mut hit_params),
+        ptr_mut(&mut eff_len_params),
         psi_options,
         db_options,
         hsp_stream,
@@ -2002,10 +2002,6 @@ pub unsafe fn blast_run_preliminary_search_with_interrupt(
     ) as i16;
     if status != 0 {
         gap_align = blast_gap_align_struct_free(gap_align);
-        score_params = blast_scoring_parameters_free(score_params);
-        hit_params = blast_hit_saving_parameters_free(hit_params);
-        ext_params = blast_extension_parameters_free(ext_params);
-        eff_len_params = blast_effective_lengths_parameters_free(eff_len_params);
         /* Blast_DiagnosticsUpdate(diagnostics, local_diagnostics); */
         return status;
     }
@@ -2014,10 +2010,6 @@ pub unsafe fn blast_run_preliminary_search_with_interrupt(
     (*gap_align).sbp = null_mut();
     gap_align = blast_gap_align_struct_free(gap_align);
 
-    score_params = blast_scoring_parameters_free(score_params);
-    hit_params = blast_hit_saving_parameters_free(hit_params);
-    ext_params = blast_extension_parameters_free(ext_params);
-    eff_len_params = blast_effective_lengths_parameters_free(eff_len_params);
 
     /* Now update the input diagonistics structure. */
     blast_diagnostics_update(diagnostics, &local_diagnostics);
@@ -2028,19 +2020,15 @@ pub unsafe fn blast_run_preliminary_search_with_interrupt(
 /// Function to deallocate data structures allocated in Blast_RunFullSearch
 pub unsafe extern "C-unwind" fn s_blast_run_full_search_clean_up(
     gap_align: *mut BlastGapAlignStruct,
-    score_params: *mut BlastScoringParameters,
-    ext_params: *mut BlastExtensionParameters,
-    hit_params: *mut BlastHitSavingParameters,
-    eff_len_params: *mut BlastEffectiveLengthsParameters,
+    _score_params: Option<Box<BlastScoringParameters>>,
+    _ext_params: Option<Box<BlastExtensionParameters>>,
+    _hit_params: Option<Box<BlastHitSavingParameters>>,
+    _eff_len_params: Option<Box<BlastEffectiveLengthsParameters>>,
 ) {
     /* Do not destruct score block here */
     (*gap_align).sbp = null_mut();
     blast_gap_align_struct_free(gap_align);
 
-    blast_scoring_parameters_free(score_params);
-    blast_hit_saving_parameters_free(hit_params);
-    blast_extension_parameters_free(ext_params);
-    blast_effective_lengths_parameters_free(eff_len_params);
 }
 
 /// The high level function performing the BLAST search against a BLAST
@@ -2089,10 +2077,10 @@ pub unsafe fn blast_run_full_search(
     progress_info: *mut SBlastProgress,
 ) -> i32 {
     let mut status: i32 = 0;
-    let mut score_params: *mut BlastScoringParameters = null_mut();
-    let mut ext_params: *mut BlastExtensionParameters = null_mut();
-    let mut hit_params: *mut BlastHitSavingParameters = null_mut();
-    let mut eff_len_params: *mut BlastEffectiveLengthsParameters = null_mut();
+    let mut score_params: Option<Box<BlastScoringParameters>> = None;
+    let mut ext_params: Option<Box<BlastExtensionParameters>> = None;
+    let mut hit_params: Option<Box<BlastHitSavingParameters>> = None;
+    let mut eff_len_params: Option<Box<BlastEffectiveLengthsParameters>> = None;
     let mut gap_align: *mut BlastGapAlignStruct = null_mut();
     let mut pattern_blk: *mut SPHIPatternSearchBlk = null_mut();
 
@@ -2105,10 +2093,10 @@ pub unsafe fn blast_run_full_search(
         hit_options,
         query_info,
         sbp,
-        &raw mut score_params,
-        &raw mut ext_params,
-        &raw mut hit_params,
-        &raw mut eff_len_params,
+        &mut score_params,
+        &mut ext_params,
+        &mut hit_params,
+        &mut eff_len_params,
         &raw mut gap_align,
     ) as i32;
     if status != 0 {
@@ -2122,12 +2110,12 @@ pub unsafe fn blast_run_full_search(
         query_info,
         seq_src,
         gap_align,
-        score_params,
+        ptr_mut(&mut score_params),
         lookup_wrap,
         word_options,
-        ext_params,
-        hit_params,
-        eff_len_params,
+        ptr_mut(&mut ext_params),
+        ptr_mut(&mut hit_params),
+        ptr_mut(&mut eff_len_params),
         psi_options,
         db_options,
         hsp_stream,
@@ -2155,10 +2143,10 @@ pub unsafe fn blast_run_full_search(
         query_info,
         seq_src,
         gap_align,
-        score_params,
-        ext_params,
-        hit_params,
-        eff_len_params,
+        ptr_mut(&mut score_params),
+        ptr_mut(&mut ext_params),
+        ptr_mut(&mut hit_params),
+        ptr_mut(&mut eff_len_params),
         db_options,
         psi_options,
         rps_info,
