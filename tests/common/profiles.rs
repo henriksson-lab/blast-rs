@@ -293,15 +293,14 @@ pub unsafe fn rps_database(side: Side, domains: &[Vec<u8>], scale: f64) -> Box<R
 pub unsafe fn show_mapping(o: &mut String, r: *mut BlastMappingResults) {
     unsafe {
         for q in 0..(*r).num_queries as usize {
-            let mut c = *(*r).chain_array.add(q);
+            let mut c = *(&raw const (*r).chain_array).cast::<*const *mut blast_rs::algo::blast::core::spliced_hits::HSPChain>().read().add(q);
             writeln!(o, "read {q}").unwrap();
             while !c.is_null() {
                 let x = &*c;
                 writeln!(o, " chain ctx {} oid {} score {} count {} conf {} adapter {} polyA {} pair {}", x.context, x.oid, x.score, x.count, x.pair_conf, x.adapter, x.poly_a, if x.pair.is_null() { -1 } else { (*x.pair).score }).unwrap();
-                let mut h = x.hsps;
-                while !h.is_null() {
-                    show_hsp(o, (*h).hsp);
-                    let i = &(*(*h).hsp).map_info;
+                for h in x.hits() {
+                    show_hsp(o, (&raw const *h).cast_mut());
+                    let i = &h.map_info;
                     if let Some(i) = i {
                         write!(o, "    edges {} {} flags {}", i.left_edge, i.right_edge, i.flags).unwrap();
                         if let Some(b) = &i.edits { for k in 0..b.num_edits as usize { let e = &*(&raw const b.edits).cast::<*const blast_rs::algo::blast::core::jumper::JumperEdit>().read().add(k); write!(o, " {}:{}>{}", e.query_pos, e.query_base, e.subject_base).unwrap() } }
@@ -310,7 +309,6 @@ pub unsafe fn show_mapping(o: &mut String, r: *mut BlastMappingResults) {
                         }
                         o.push('\n');
                     }
-                    h = (*h).next;
                 }
                 c = x.next;
             }

@@ -422,15 +422,14 @@ unsafe fn chain(s: Side, context: i32, oid: i32, hits: &[*mut BlastHSP]) -> *mut
         (*c).oid = oid;
         (*c).score = hits.iter().map(|&h| (*h).score).sum();
         let mut at = &raw mut (*c).hsps;
-        for &h in hits { let mut h = h; *at = k!(s, hsp_container_new(&mut h)); at = &raw mut (**at).next }
+        for &h in hits { at = &raw mut (*at).insert(k!(s, hsp_container_new(&mut Some(Box::from_raw(h))))).next }
         c
     }
 }
 unsafe fn show_chain(o: &mut String, mut c: *mut HSPChain) {
     unsafe { while !c.is_null() {
         say!(o, "chain {} {} {}", (*c).context, (*c).oid, (*c).score);
-        let mut h = (*c).hsps;
-        while !h.is_null() { show_mapped(o, (*h).hsp); h = (*h).next }
+        for h in (*c).hits() { show_mapped(o, (&raw const *h).cast_mut()) }
         c = (*c).next;
     } }
 }
@@ -452,7 +451,7 @@ fn mapped_chains() {
             let mk = || chain(s, 0, 4, &[mapped(s, q, 10, 1000, 40, &[4, 9]), mapped(s, q, 50, 2000, 60, &[31]), mapped(s, q, if close { 100 } else { 110 }, 3000, if close { 10 } else { 50 }, &[5])]);
             let c = mk();
             say!(o, "{pos} {}", k!(s, s_find_fragment_start(c)));
-            (*(*(*c).hsps).hsp).query.frame = -1;
+            (*c).first_mut().query.frame = -1;
             say!(o, "{}", k!(s, s_find_fragment_start(c)));
             if pos > 1000 { say!(o, "{}", k!(s, s_trim_chain_end_to_subj_pos(c, pos, -4, -4, -4, t.blk, t.info))); show_chain(o, c) }
             k!(s, hsp_chain_free(c));
@@ -464,13 +463,15 @@ fn mapped_chains() {
     both("introns closed", |s, o| unsafe {
         let t = setup(s, eBlastTypeMapping, 1, 300);
         let q = std::slice::from_raw_parts((*t.blk).sequence, 300);
+        let intron_to_gap_c = c_fn!(oracle_hspfilter_mapper__s_IntronToGap: unsafe extern "C-unwind" fn(*mut HSPContainer, *mut HSPContainer, *const u8, *const ScoringOptions) -> i32);
         let so = ScoringOptions { reward: 1, penalty: -4, gap_open: 0, gap_extend: 4, no_splice_signal: -2 };
         for (dq, dt) in [(0, 0), (0, 12), (2, 2), (3, 1), (1, 3), (5, 0), (0, 29), (-4, 10), (-4, -4), (3, -3), (10, 25)] { for third in [false, true] {
             let mut v = vec![mapped(s, q, 10, 1000, 40, &[4, 9]), mapped(s, q, 50 + dq, 1040 + dt, 60, &[31])];
             if third { v.push(mapped(s, q, 130, 3000, 50, &[])) }
             let c = chain(s, 0, 4, &v);
-            let h = (*c).hsps;
-            say!(o, "{dq} {dt} {}", k!(s, s_intron_to_gap(h, (*h).next, q.as_ptr(), &so)));
+            let h: *mut HSPContainer = (*c).hsps.as_deref_mut().unwrap();
+            let next: *mut HSPContainer = (*h).next.as_deref_mut().unwrap();
+            say!(o, "{dq} {dt} {}", if s == Side::C { intron_to_gap_c(h, next, q.as_ptr(), &so) } else { s_intron_to_gap(&mut *h, q.as_ptr(), &so) });
             show_chain(o, c);
             k!(s, hsp_chain_free(c));
         } }
@@ -497,11 +498,6 @@ fn mapped_chains() {
             let (a, b) = (p(), p());
             say!(o, "{}", k!(s, s_compare_pairs((&raw const a).cast(), (&raw const b).cast())));
         }
-        let mut n: Vec<HSPNode> = (0..9).map(|i| HSPNode { hsp: null_mut(), best_score: i * 3, path_next: null_mut() }).collect();
-        for i in 0..6 { n[i].path_next = &raw mut n[(i * 5 + 1) % 9] }
-        let mut m: Vec<HSPNode> = (0..9).map(|_| HSPNode { hsp: null_mut(), best_score: 0, path_next: null_mut() }).collect();
-        say!(o, "{} {}", k!(s, s_hsp_node_array_copy(m.as_mut_ptr(), n.as_mut_ptr(), 9)), k!(s, s_hsp_node_array_copy(null_mut(), n.as_mut_ptr(), 9)));
-        for x in &m { say!(o, "{} {}", x.best_score, if x.path_next.is_null() { -1 } else { x.path_next.offset_from(m.as_ptr()) }) }
         let t = setup(s, eBlastTypeMapping, 1, 100);
         let p = ManuallyDrop::new(k!(s, blast_hsp_mapper_params_new(t.x.hit, t.x.score)).unwrap());
         say!(o, "{} {} {} {} {} {:?} {}", p.hitlist_size, p.paired, p.splice, p.longest_intron, p.cutoff_score, p.cutoff_score_fun, p.cutoff_edit_dist);

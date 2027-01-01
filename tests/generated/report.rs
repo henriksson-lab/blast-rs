@@ -1072,14 +1072,6 @@ pub fn report(out: &mut Report) {
     fld!(out, "BlastHSPMapperData", "query", blast_rs::algo::blast::core::hspfilter_mapper::BlastHSPMapperData, query);
     fld!(out, "BlastHSPMapperData", "query_info", blast_rs::algo::blast::core::hspfilter_mapper::BlastHSPMapperData, query_info);
     fld!(out, "BlastHSPMapperData", "saved_chains", blast_rs::algo::blast::core::hspfilter_mapper::BlastHSPMapperData, saved_chains);
-    rec!(out, "HSPNode", blast_rs::algo::blast::core::hspfilter_mapper::HSPNode);
-    fld!(out, "HSPNode", "hsp", blast_rs::algo::blast::core::hspfilter_mapper::HSPNode, hsp);
-    fld!(out, "HSPNode", "best_score", blast_rs::algo::blast::core::hspfilter_mapper::HSPNode, best_score);
-    fld!(out, "HSPNode", "path_next", blast_rs::algo::blast::core::hspfilter_mapper::HSPNode, path_next);
-    rec!(out, "HSPPath", blast_rs::algo::blast::core::hspfilter_mapper::HSPPath);
-    fld!(out, "HSPPath", "start", blast_rs::algo::blast::core::hspfilter_mapper::HSPPath, start);
-    fld!(out, "HSPPath", "num_paths", blast_rs::algo::blast::core::hspfilter_mapper::HSPPath, num_paths);
-    fld!(out, "HSPPath", "score", blast_rs::algo::blast::core::hspfilter_mapper::HSPPath, score);
     rec!(out, "Pairinfo", blast_rs::algo::blast::core::hspfilter_mapper::Pairinfo);
     fld!(out, "Pairinfo", "first", blast_rs::algo::blast::core::hspfilter_mapper::Pairinfo, first);
     fld!(out, "Pairinfo", "second", blast_rs::algo::blast::core::hspfilter_mapper::Pairinfo, second);

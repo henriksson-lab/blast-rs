@@ -1,23 +1,30 @@
 //! Port of `include/algo/blast/core/spliced_hits.h` and `src/algo/blast/core/spliced_hits.c` (NCBI BLAST+ 2.17.0).
 
 use core::ptr::null_mut;
-use libc::calloc;
-use crate::algo::blast::core::blast_def::sfree;
-use crate::algo::blast::core::blast_hits::{BlastHSP, blast_hsp_clone, blast_hsp_free};
+use crate::algo::blast::core::c_array::{CArray, free_box};
+use crate::algo::blast::core::blast_hits::{BlastHSP, blast_hsp_clone};
 
 // ===== include/algo/blast/core/spliced_hits.h =====
 
 /// A container to create a list of HSPs
 #[repr(C)]
-#[derive(Clone, Copy)]
 pub struct HSPContainer {
-    pub hsp: *mut BlastHSP,
-    pub next: *mut HSPContainer,
+    pub hsp: Option<Box<BlastHSP>>,
+    pub next: Option<Box<HSPContainer>>,
+}
+
+impl HSPContainer {
+    pub fn hsp(&self) -> &BlastHSP {
+        self.hsp.as_ref().unwrap()
+    }
+
+    pub fn hsp_mut(&mut self) -> &mut BlastHSP {
+        self.hsp.as_mut().unwrap()
+    }
 }
 
 /// A chain of HSPs: spliced alignment
 #[repr(C)]
-#[derive(Clone, Copy)]
 pub struct HSPChain {
     /// Contex number of query sequence
     pub context: i32,
@@ -26,7 +33,7 @@ pub struct HSPChain {
     /// Alignment score for the chain
     pub score: i32,
     /// A list of HSPs that belong to this chain
-    pub hsps: *mut HSPContainer,
+    pub hsps: Option<Box<HSPContainer>>,
     /// Number of placements for the read
     pub count: i32,
     /// Pointer to mapped mate alignmemt
@@ -42,81 +49,65 @@ pub struct HSPChain {
     pub next: *mut HSPChain,
 }
 
+impl HSPChain {
+    /// Its HSPs, of which there is at least one
+    pub fn hits(&self) -> impl Iterator<Item = &BlastHSP> {
+        core::iter::successors(self.hsps.as_deref(), |h| h.next.as_deref()).map(HSPContainer::hsp)
+    }
+
+    pub fn first(&self) -> &BlastHSP {
+        self.hsps.as_ref().unwrap().hsp()
+    }
+
+    pub fn first_mut(&mut self) -> &mut BlastHSP {
+        self.hsps.as_mut().unwrap().hsp_mut()
+    }
+
+    pub fn last(&self) -> &BlastHSP {
+        self.hits().last().unwrap()
+    }
+
+    pub fn last_mut(&mut self) -> &mut BlastHSP {
+        let mut h = self.hsps.as_mut().unwrap();
+        while h.next.is_some() {
+            h = h.next.as_mut().unwrap();
+        }
+        h.hsp_mut()
+    }
+}
+
 /// Structure that contains BLAST mapping results
 #[repr(C)]
-#[derive(Clone, Copy)]
 pub struct BlastMappingResults {
     pub num_queries: i32,
-    pub chain_array: *mut *mut HSPChain,
+    pub chain_array: Option<CArray<*mut HSPChain>>,
+}
+
+impl Drop for BlastMappingResults {
+    fn drop(&mut self) {
+        for &chain in self.chain_array.iter().flat_map(|chains| chains.iter()) {
+            // Safety: the results own the chains
+            unsafe { hsp_chain_free(chain) };
+        }
+    }
 }
 
 /// Create HSPContainer and take ownership of the HSP
-pub unsafe extern "C-unwind" fn hsp_container_new(hsp: *mut *mut BlastHSP) -> *mut HSPContainer {
-    let retval: *mut HSPContainer = calloc(1, size_of::<HSPContainer>()).cast();
-    if retval.is_null() {
-        return null_mut();
-    }
-    (*retval).hsp = *hsp;
+pub extern "C-unwind" fn hsp_container_new(hsp: &mut Option<Box<BlastHSP>>) -> Box<HSPContainer> {
     /* take ownership of this HSP */
-    *hsp = null_mut();
-
-    retval
-}
-
-/// Free the list of HSPs, along with the stored HSPs
-pub unsafe extern "C-unwind" fn hsp_container_free(hc: *mut HSPContainer) -> *mut HSPContainer {
-    let mut h: *mut HSPContainer = hc;
-    while !h.is_null() {
-        let next: *mut HSPContainer = (*h).next;
-        if !(*h).hsp.is_null() {
-            blast_hsp_free((*h).hsp);
-        }
-
-        sfree!(h);
-        h = next;
-    }
-
-    null_mut()
+    Box::new(HSPContainer { hsp: hsp.take(), next: None })
 }
 
 /// Clone a list of HSP containers
-pub unsafe extern "C-unwind" fn hsp_container_dup(inh: *mut HSPContainer) -> *mut HSPContainer {
-    let mut retval: *mut HSPContainer = null_mut();
-    let mut hi: *mut HSPContainer = null_mut();
-    let mut ho: *mut HSPContainer = null_mut();
-    let mut new_hsp: *mut BlastHSP = null_mut();
-
-    if inh.is_null() || (*inh).hsp.is_null() {
-        return null_mut();
-    }
-
-    new_hsp = blast_hsp_clone((*inh).hsp);
-    if new_hsp.is_null() {
-        return null_mut();
-    }
-    retval = hsp_container_new(&raw mut new_hsp);
-    if retval.is_null() {
-        blast_hsp_free(new_hsp);
-        return null_mut();
-    }
-
-    hi = (*inh).next;
-    ho = retval;
-    while !hi.is_null() {
-        new_hsp = blast_hsp_clone((*hi).hsp);
-        if new_hsp.is_null() {
-            blast_hsp_free(new_hsp);
-            hsp_container_free(retval);
-            return null_mut();
-        }
-        (*ho).next = hsp_container_new(&raw mut new_hsp);
-        if (*ho).next.is_null() {
-            blast_hsp_free(new_hsp);
-            hsp_container_free(retval);
-            return null_mut();
-        }
-        hi = (*hi).next;
-        ho = (*ho).next;
+pub fn hsp_container_dup(inh: Option<&HSPContainer>) -> Option<Box<HSPContainer>> {
+    let mut retval = None;
+    let mut ho = &mut retval;
+    let mut hi = inh;
+    while let Some(h) = hi {
+        // Safety: the HSP is valid, and the clone belongs to nobody else
+        let mut new_hsp = Some(unsafe { Box::from_raw(blast_hsp_clone(h.hsp())) });
+        ho = &mut ho.insert(hsp_container_new(&mut new_hsp)).next;
+        hi = h.next.as_deref();
     }
 
     retval
@@ -129,9 +120,8 @@ pub unsafe extern "C-unwind" fn hsp_chain_free(chain_list: *mut HSPChain) -> *mu
         if !(*chain).pair.is_null() {
             (*(*chain).pair).pair = null_mut();
         }
-        debug_assert!(!(*chain).hsps.is_null());
-        (*chain).hsps = hsp_container_free((*chain).hsps);
-        sfree!(chain);
+        debug_assert!((*chain).hsps.is_some());
+        free_box(chain);
         chain = next;
     }
 
@@ -139,14 +129,18 @@ pub unsafe extern "C-unwind" fn hsp_chain_free(chain_list: *mut HSPChain) -> *mu
 }
 
 pub unsafe extern "C-unwind" fn hsp_chain_new(context: i32) -> *mut HSPChain {
-    let retval: *mut HSPChain = calloc(1, size_of::<HSPChain>()).cast();
-    if retval.is_null() {
-        return null_mut();
-    }
-    (*retval).context = context;
-    (*retval).adapter = -1;
-
-    retval
+    Box::into_raw(Box::new(HSPChain {
+        context,
+        oid: 0,
+        score: 0,
+        hsps: None,
+        count: 0,
+        pair: null_mut(),
+        pair_conf: 0,
+        adapter: -1,
+        poly_a: 0,
+        next: null_mut(),
+    }))
 }
 
 /// Clone a single HSP chain
@@ -158,14 +152,7 @@ pub unsafe extern "C-unwind" fn clone_chain(chain: *const HSPChain) -> *mut HSPC
     }
 
     retval = hsp_chain_new((*chain).context);
-    if retval.is_null() {
-        return null_mut();
-    }
-    (*retval).hsps = hsp_container_dup((*chain).hsps);
-    if (*retval).hsps.is_null() {
-        hsp_chain_free(retval);
-        return null_mut();
-    }
+    (*retval).hsps = hsp_container_dup((&(*chain).hsps).as_deref());
     (*retval).oid = (*chain).oid;
     (*retval).score = (*chain).score;
     (*retval).adapter = (*chain).adapter;
@@ -175,27 +162,13 @@ pub unsafe extern "C-unwind" fn clone_chain(chain: *const HSPChain) -> *mut HSPC
 }
 
 pub unsafe extern "C-unwind" fn blast_mapping_results_new() -> *mut BlastMappingResults {
-    let retval: *mut BlastMappingResults = calloc(1, size_of::<BlastMappingResults>()).cast();
-    retval
+    Box::into_raw(Box::new(BlastMappingResults { num_queries: 0, chain_array: None }))
 }
 
-pub unsafe extern "C-unwind" fn blast_mapping_results_free(
-    mut results: *mut BlastMappingResults,
-) -> *mut BlastMappingResults {
-    if results.is_null() {
-        return null_mut();
+pub unsafe extern "C-unwind" fn blast_mapping_results_free(results: *mut BlastMappingResults) -> *mut BlastMappingResults {
+    if !results.is_null() {
+        free_box(results);
     }
-
-    if !(*results).chain_array.is_null() {
-        let mut i: i32;
-        i = 0;
-        while i < (*results).num_queries {
-            hsp_chain_free(*(*results).chain_array.offset(i as isize));
-            i += 1;
-        }
-        sfree!((*results).chain_array);
-    }
-    sfree!(results);
 
     null_mut()
 }

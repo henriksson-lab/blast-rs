@@ -217,3 +217,11 @@ s_BlastHSPMapperFree | calls | Boxes own the writer and its data
 s_ExportToHitlist | calls | a Box owns the temporary hit list
 s_ImportFromHitlist | calls | the hit list owns its lists
 s_TrimHitList | calls | the hit list owns its lists
+CloneChain | calls | it frees the chain when memory is short, which cannot happen
+HSPChainFree | calls | HSPChain owns its HSPs
+HSPContainerDup | calls | a Box owns what it frees when memory is short
+s_FindSpliceJunctions | calls | HSPContainer owns its HSP
+s_FindSpliceJunctionsForOverlaps | calls | a Vec owns the sequence
+s_IntronToGap | calls | HSPContainer owns its HSP
+s_PruneChains | calls | a Vec has the chains
+Blast_MappingResultsFree | calls | BlastMappingResults owns its chains

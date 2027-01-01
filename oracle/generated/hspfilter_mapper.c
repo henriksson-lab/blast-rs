@@ -26,14 +26,6 @@ void oracle_report_hspfilter_mapper(oracle_sink sink, void* ctx)
     F("BlastHSPMapperData", "query", (*(BlastHSPMapperData*)0), query);
     F("BlastHSPMapperData", "query_info", (*(BlastHSPMapperData*)0), query_info);
     F("BlastHSPMapperData", "saved_chains", (*(BlastHSPMapperData*)0), saved_chains);
-    R("HSPNode", sizeof((*(HSPNode*)0)), 0, _Alignof(__typeof__((*(HSPNode*)0))));
-    F("HSPNode", "hsp", (*(HSPNode*)0), hsp);
-    F("HSPNode", "best_score", (*(HSPNode*)0), best_score);
-    F("HSPNode", "path_next", (*(HSPNode*)0), path_next);
-    R("HSPPath", sizeof((*(HSPPath*)0)), 0, _Alignof(__typeof__((*(HSPPath*)0))));
-    F("HSPPath", "start", (*(HSPPath*)0), start);
-    F("HSPPath", "num_paths", (*(HSPPath*)0), num_paths);
-    F("HSPPath", "score", (*(HSPPath*)0), score);
     R("Pairinfo", sizeof((*(Pairinfo*)0)), 0, _Alignof(__typeof__((*(Pairinfo*)0))));
     F("Pairinfo", "first", (*(Pairinfo*)0), first);
     F("Pairinfo", "second", (*(Pairinfo*)0), second);

@@ -4392,23 +4392,23 @@ pub unsafe extern "C-unwind" fn do_anchored_search(
     /* Search uncovered parts of the queries */
     ch = chains;
     while !ch.is_null() {
-        let mut h: *mut HSPContainer = (*ch).hsps;
-        let context: i32 = (*(*h).hsp).context;
+        let first: &BlastHSP = (*ch).first();
+        let context: i32 = first.context;
         let query_seq: *mut u8 = (*query)
             .sequence
             .offset((*query_info).contexts()[context as usize].query_offset as isize);
         let query_len: i32 = (*query_info).contexts()[context as usize].query_length;
         let mut num: i32 = 0;
 
-        if (*(*h).hsp).query.offset >= 12 {
+        if first.query.offset >= 12 {
             num = do_anchored_scan(
                 query_seq,
                 query_len,
-                (*(*h).hsp).query.offset - 1,
+                first.query.offset - 1,
                 context,
                 subject,
-                (*(*h).hsp).subject.offset - 1,
-                (*(*h).hsp).subject.offset - 1 - (*(*hit_params).options).longest_intron,
+                first.subject.offset - 1,
+                first.subject.offset - 1 - (*(*hit_params).options).longest_intron,
                 query_info,
                 gap_align,
                 score_params,
@@ -4417,19 +4417,17 @@ pub unsafe extern "C-unwind" fn do_anchored_search(
             );
         }
 
-        while !(*h).next.is_null() {
-            h = (*h).next;
-        }
+        let last: &BlastHSP = (*ch).last();
 
-        if query_len - (*(*h).hsp).query.end > 12 {
+        if query_len - last.query.end > 12 {
             num += do_anchored_scan(
                 query_seq,
                 query_len,
-                (*(*h).hsp).query.end,
+                last.query.end,
                 context,
                 subject,
-                (*(*h).hsp).subject.end,
-                (*(*h).hsp).subject.end + (*(*hit_params).options).longest_intron,
+                last.subject.end,
+                last.subject.end + (*(*hit_params).options).longest_intron,
                 query_info,
                 gap_align,
                 score_params,
@@ -4439,11 +4437,10 @@ pub unsafe extern "C-unwind" fn do_anchored_search(
         }
 
         if num != 0 {
-            h = (*ch).hsps;
-            while !h.is_null() {
-                blast_hsp_list_save_hsp(hsp_list, (*h).hsp);
-                (*h).hsp = null_mut();
-                h = (*h).next;
+            let mut h = (&mut (*ch).hsps).as_deref_mut();
+            while let Some(HSPContainer { hsp, next }) = h {
+                blast_hsp_list_save_hsp(hsp_list, Box::into_raw(hsp.take().unwrap()));
+                h = next.as_deref_mut();
             }
         }
         ch = (*ch).next;

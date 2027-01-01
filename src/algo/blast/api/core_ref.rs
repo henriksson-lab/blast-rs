@@ -288,7 +288,7 @@ impl<'a> CCoreRef<'a, BlastHSP> {
 impl<'a> CCoreRef<'a, BlastMappingResults> {
     /// The first of the chains of each query
     pub fn chains(self) -> impl ExactSizeIterator<Item = Option<CCoreRef<'a, HSPChain>>> + Clone {
-        self.x_array(self.chain_array, self.num_queries)
+        self.x_array(self.chain_array.as_ref().map_or(core::ptr::null_mut(), |chains| chains.as_ptr().cast_mut()), self.num_queries)
     }
 }
 
@@ -303,7 +303,7 @@ impl<'a> CCoreRef<'a, HSPChain> {
     }
 
     pub fn hsps(self) -> impl Iterator<Item = CCoreRef<'a, BlastHSP>> {
-        core::iter::successors(self.x_ref(self.hsps), move |h| self.x_ref(h.next)).filter_map(move |h| self.x_ref(h.hsp))
+        self.0.hits().map(CCoreRef)
     }
 }
 

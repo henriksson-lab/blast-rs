@@ -264,3 +264,14 @@ BlastHSPCollectorParamsFree | gone | a Box owns it
 BlastHSPBestHitParamsFree | gone | a Box owns it
 BlastHSPCullingParamsFree | gone | a Box owns it
 BlastHSPMapperParamsFree | gone | a Box owns it
+HSPContainerFree | gone | HSPContainer owns its memory
+HSPPathNew | gone | a HSPPath with a vector
+HSPPathFree | gone | HSPPath owns its memory
+s_HSPNodeArrayCopy | gone | the nodes are in a vector, and refer to each other by their number
+s_BlastHSPMapperSplicedRunCleanUp | gone | everything it frees is owned
+HSPPath | gone | a vector instead of an array of pointers
+HSPNode | gone | numbers of nodes and HSPs instead of pointers
+s_IntronToGap | -next | it follows h
+s_FindBestPath | -num | the slice has the length
+s_FindBestPath | +hsps | what the nodes refer to
+s_FindBestPairs | -max_num_pairs | the Vec has the capacity
