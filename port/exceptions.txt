@@ -223,3 +223,8 @@ s_BlastHSPBestHitPipeNew | calls | the functions are in the methods of BlastHSPP
 s_BlastHSPCullingNew | calls | the functions are in the methods of BlastHSPWriter
 s_BlastHSPCullingPipeNew | calls | the functions are in the methods of BlastHSPPipe
 s_BlastHSPMapperPairedNew | calls | the functions are in the methods of BlastHSPWriter
+BlastKarlinLHtoK | calls | a Vec frees the probabilities
+Blast_ResFreqStdComp | calls | the letters are an array on the stack
+Blast_SetPHIPatternInfo | calls | the pattern is cloned
+Blast_TracebackFromHSPList | calls | the local query information is a clone, and it and the offsets of the frames are freed by their owners
+RPSRescalePssm | calls | a Vec and an array on the stack

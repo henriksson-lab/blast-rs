@@ -25,7 +25,6 @@ use crate::algo::blast::core::blast_engine::blast_run_preliminary_search_with_in
 use crate::algo::blast::core::blast_hits::*;
 use crate::algo::blast::core::blast_hspstream::*;
 use crate::algo::blast::core::blast_message::*;
-use crate::algo::blast::core::blast_query_info::blast_query_info_dup;
 use crate::algo::blast::core::blast_stat::BlastScoreBlk;
 use crate::algo::blast::core::blast_util::s_blast_progress_reset;
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE};
@@ -101,7 +100,7 @@ impl CPrelimSearchThread {
         // The BlastQueryInfo field needs to be copied to silence Thread Sanitizer warnings, and probably
         // to ensure MT-safety too.
         // Safety: it copies the structure
-        let query_info = unsafe { CBlastQueryInfo::new(blast_query_info_dup(internal_data.m_QueryInfo)) };
+        let query_info = unsafe { CBlastQueryInfo::new(Box::into_raw(Box::new((*internal_data.m_QueryInfo).clone()))) };
         m_InternalData.m_QueryInfo = query_info.get();
         Ok(CPrelimSearchThread { m_InternalData, _m_QueryInfo: query_info })
     }

@@ -894,7 +894,7 @@ pub unsafe extern "C-unwind" fn s_get_estimated_phi_expect(
         * param_c
         * (1.0 + lambda * score as f64)
         * eff_num_patterns as f64
-        * (*(*query_info).pattern_info).probability
+        * (&(*query_info).pattern_info).as_ref().unwrap().probability
         * exp(-lambda * score as f64);
 
     evalue
@@ -918,9 +918,9 @@ pub unsafe extern "C-unwind" fn s_phi_blast_cutoff_score(
     let k_max_iter: i32 = 20;
     let mut eff_num_patterns: i32 = 0;
 
-    debug_assert!(!query_info.is_null() && !(*query_info).pattern_info.is_null() && !sbp.is_null());
+    debug_assert!(!query_info.is_null() && (*query_info).pattern_info.is_some() && !sbp.is_null());
 
-    eff_num_patterns = phi_blast_get_effective_number_of_patterns(query_info);
+    eff_num_patterns = phi_blast_get_effective_number_of_patterns(&*query_info);
 
     iteration = 0;
     while iteration < k_max_iter {

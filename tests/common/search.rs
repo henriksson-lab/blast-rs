@@ -40,6 +40,10 @@ pub unsafe fn give_back<T>(side: Side, c: *const c_void, p: Option<Box<T>>) {
 }
 /// The parameters of each context, of either side
 pub unsafe fn karlin(blks: *const blast_rs::algo::blast::core::blast_stat::KarlinBlks) -> *mut *mut Blast_KarlinBlk { unsafe { blks.cast::<*mut *mut Blast_KarlinBlk>().read() } }
+/// A structure of either side as a pointer, for `give_back()`
+pub fn given<T>(p: Option<Box<T>>) -> *mut T { p.map_or(null_mut(), Box::into_raw) }
+/// Frees what `setup_queries()` or `blast_query_info_new()` made
+pub unsafe fn free_info(side: Side, mut info: *mut BlastQueryInfo) { unsafe { give_back(side, blast_oracle::generated::oracle_blast_query_info__BlastQueryInfoFree as _, own(&mut info).take()) } }
 pub unsafe fn same_type<T: Copy>(_: T, p: *const c_void) -> T {
     assert_eq!(size_of::<T>(), size_of_val(&p));
     unsafe { std::mem::transmute_copy(&p) }
@@ -246,7 +250,7 @@ unsafe fn genetic_code(side: Side) -> *mut u8 {
 /// Query block and query info as setup_queries in blast_setup_cxx.cpp makes them.
 pub unsafe fn setup_queries(side: Side, program: EBlastProgramType, queries: &[Vec<u8>]) -> (*mut BLAST_SequenceBlk, *mut BlastQueryInfo) {
     unsafe {
-        let info = f!(side, blast_query_info::blast_query_info_new, oracle_blast_query_info__BlastQueryInfoNew, (_, _))(program, queries.len() as i32);
+        let info = given(f!(side, blast_query_info::blast_query_info_new, oracle_blast_query_info__BlastQueryInfoNew, (_, _))(program, queries.len() as i32));
         let translated = f!(side, blast_program::blast_query_is_translated, oracle_blast_program__Blast_QueryIsTranslated, (_))(program) != 0;
         let protein = program & 1 != 0;
         let mut frames: Vec<Vec<u8>> = vec![];
@@ -254,12 +258,20 @@ pub unsafe fn setup_queries(side: Side, program: EBlastProgramType, queries: &[V
             if translated {
                 let na4 = buffer(&q.iter().map(|&b| TO_4NA[b as usize]).collect::<Vec<_>>(), 0);
                 let (mut out, mut off): (*mut u8, *mut u32) = (null_mut(), null_mut());
-                f!(side, blast_util::blast_get_all_translations, oracle_blast_util__BLAST_GetAllTranslations, (_, _, _, _, _, _, _))(na4.add(1), eBlastEncodingNcbi4na, q.len() as i32, genetic_code(side), &mut out, &mut off, null_mut());
+                let (mut out_owner, mut off_owner) = (None, None);
+                let (len, code) = (q.len() as i32, genetic_code(side));
+                if side == Side::C {
+                    crate::c_fn!(oracle_blast_util__BLAST_GetAllTranslations: unsafe extern "C-unwind" fn(*const u8, EBlastEncoding, i32, *const u8, *mut *mut u8, *mut *mut u32, *mut *mut u8) -> i16)(na4.add(1), eBlastEncodingNcbi4na, len, code, &mut out, &mut off, null_mut());
+                } else {
+                    blast_rs::algo::blast::core::blast_util::blast_get_all_translations(na4.add(1), eBlastEncodingNcbi4na, len, code, Some(&mut out_owner), Some(&mut off_owner), null_mut());
+                    (out, off) = (out_owner.as_mut().unwrap().as_mut_ptr(), off_owner.as_mut().unwrap().as_mut_ptr());
+                }
                 for i in 0..6 {
                     let (a, b) = (*off.add(i) as usize, *off.add(i + 1) as usize);
                     frames.push(std::slice::from_raw_parts(out.add(a + 1), b - a - 1).to_vec());
                 }
-                for p in [na4 as *mut c_void, out.cast(), off.cast()] { libc::free(p) }
+                libc::free(na4 as *mut c_void);
+                if side == Side::C { libc::free(out.cast()); libc::free(off.cast()) }
             } else {
                 frames.push(q.clone());
                 if !protein { frames.push(q.iter().rev().map(|&b| [3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 13, 12, 11, 10, 14, 15][b as usize]).collect()) }
@@ -268,8 +280,15 @@ pub unsafe fn setup_queries(side: Side, program: EBlastProgramType, queries: &[V
         // Spare zeroed contexts: with unified_p the C core reads past the last one (see port/README.md).
         let n = (*info).last_context() as usize + 1;
         let contexts = info.cast::<*mut BlastContextInfo>().add(2); // the field is private
-        *contexts = libc::realloc((*contexts).cast(), (n + 6) * size_of::<BlastContextInfo>()).cast();
-        std::ptr::write_bytes((*contexts).add(n), 0, 6);
+        if side == Side::C {
+            *contexts = libc::realloc((*contexts).cast(), (n + 6) * size_of::<BlastContextInfo>()).cast();
+            std::ptr::write_bytes((*contexts).add(n), 0, 6);
+        } else {
+            let contexts = &mut *contexts.cast::<blast_rs::algo::blast::core::c_array::CArray<BlastContextInfo>>();
+            let mut more = contexts.to_vec();
+            more.resize(n + 6, BlastContextInfo::default());
+            *contexts = more[..].into();
+        }
         let edge = if protein || translated { 0 } else { 15 };
         let mut all = vec![];
         for (i, s) in frames.iter().enumerate() {
@@ -381,9 +400,10 @@ pub fn search(side: Side, spec: &Spec) -> String {
             writeln!(o, "lookup {st} type {}", if lut.is_null() { 99 } else { (*lut).lut_type }).unwrap();
             if p & 256 != 0 {
                 let st = with_messages!(side, blast_setup::blast_set_phi_pattern_info, oracle_blast_setup__Blast_SetPHIPatternInfo, (A p, B (*lut).lut.cast(), C blk, D segs.as_deref(), E info; msg));
-                let i = &*(*info).pattern_info;
+                let i = (&(*info).pattern_info).as_ref().unwrap();
+                let occurrences = i.occurrences.as_ptr();
                 writeln!(o, "pattern {st} {} {}", i.num_patterns, hex(i.probability)).unwrap();
-                for k in 0..i.num_patterns as usize { writeln!(o, "  at {} {}", (*i.occurrences.add(k)).offset, (*i.occurrences.add(k)).length).unwrap() }
+                for k in 0..i.num_patterns as usize { writeln!(o, "  at {} {}", (*occurrences.add(k)).offset, (*occurrences.add(k)).length).unwrap() }
             }
             if spec.steps == Steps::Index {
                 (*lut).check_index_oid = index_check as *mut c_void;
@@ -459,7 +479,7 @@ pub fn search(side: Side, spec: &Spec) -> String {
         give_back(side, blast_oracle::generated::oracle_blast_filter__BlastMaskLocFree as _, mask);
         f!(side, blast_stat::blast_score_blk_free, oracle_blast_stat__BlastScoreBlkFree, (_))(sbp);
         f!(side, blast_util::blast_sequence_blk_free, oracle_blast_util__BlastSequenceBlkFree, (_))(blk);
-        f!(side, blast_query_info::blast_query_info_free, oracle_blast_query_info__BlastQueryInfoFree, (_))(info);
+        free_info(side, info);
         f!(side, blast_seqsrc::blast_seq_src_free, oracle_blast_seqsrc__BlastSeqSrcFree, (_))(src);
     }
     o

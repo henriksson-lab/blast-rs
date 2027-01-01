@@ -255,7 +255,7 @@ fn sequence_locations() {
     both("masks of translated queries", |s, o| unsafe {
         let mut g = Rng(31);
         for len in [299, 300, 301] {
-            let info = k!(s, blast_query_info_new(eBlastTypeBlastx, 2));
+            let info = given(k!(s, blast_query_info_new(eBlastTypeBlastx, 2)));
             let q: Vec<Vec<u8>> = (0..2).map(|_| random(&mut g, len, false)).collect();
             let (blk, info2) = setup_queries(s, eBlastTypeBlastx, &q);
             let m = Box::into_raw(k!(s, blast_mask_loc_new(12)));
@@ -266,7 +266,7 @@ fn sequence_locations() {
             say!(o, "{}", k!(s, blast_mask_loc_protein_to_dna(m.as_mut(), &*info2)));
             for i in 0..12 { say!(o, "{i}: {}", show_loc(*slot(m, i))) }
             for mut x in [m, d] { give_back(s, oracle_blast_filter__BlastMaskLocFree as _, own(&mut x).take()); }
-            k!(s, blast_query_info_free(info)); k!(s, blast_query_info_free(info2)); k!(s, blast_sequence_blk_free(blk));
+            free_info(s, info); free_info(s, info2); k!(s, blast_sequence_blk_free(blk));
         }
         say!(o, "{}", k!(s, blast_mask_loc_dup(None)).is_none());
     });
@@ -549,10 +549,8 @@ fn matrix_reports() {
         std::fs::remove_dir_all(&dir).unwrap();
         say!(o, "{}", k!(s, blast_score_blk_check(null_mut())));
         let sbp = k!(s, blast_score_blk_new(BLASTAA_SEQ_CODE as u8, 1));
-        let mut f = std::array::from_fn::<f64, 28, _>(|i| i as f64);
-        let mut rf = Blast_ResFreq { alphabet_code: BLASTAA_SEQ_CODE as u8, prob: f.as_mut_ptr(), prob0: f.as_mut_ptr() };
-        say!(o, "{} {:?}", k!(s, blast_res_freq_clr(sbp, &mut rf)), f);
-        say!(o, "{f:?}");
+        let mut rf = letter_freqs(28, BLASTAA_SEQ_CODE);
+        say!(o, "{} {:?}", k!(s, blast_res_freq_clr(&*sbp, &mut rf)), &rf.prob0[..]);
         k!(s, blast_score_blk_free(sbp));
     });
     both("packed matrix", |s, o| unsafe {
@@ -621,14 +619,14 @@ fn words_and_sequences() {
         for b in [blk, c] { say!(o, "{:?} {} {} {}", std::slice::from_raw_parts((*b).sequence, 200), (*b).length, (*b).sequence_allocated, (*b).sequence_start_allocated) }
         libc::free(c.cast());
         for (i, p) in [(0, eBlastTypeBlastp)] { k!(s, blast_query_info_set_eff_search_space(&mut *info, p, i, 123456789012)); say!(o, "{} {}", k!(s, blast_query_info_get_eff_search_space(&*info, p, i)), (*info).contexts()[0].eff_searchsp) }
-        k!(s, blast_sequence_blk_free(blk)); k!(s, blast_query_info_free(info));
+        k!(s, blast_sequence_blk_free(blk)); free_info(s, info);
         for p in [eBlastTypeBlastn, eBlastTypeBlastx] {
-            let i = k!(s, blast_query_info_new(p, 3));
+            let i = given(k!(s, blast_query_info_new(p, 3)));
             for n in 0..=(*i).last_context() as usize { (*i).contexts_mut()[n].is_valid = (n % 4 != 0) as u8 }
             k!(s, blast_query_info_set_eff_search_space(&mut *i, p, 1, 55));
             for n in 0..3 { say!(o, "{}", k!(s, blast_query_info_get_eff_search_space(&*i, p, n))) }
             for n in 0..=(*i).last_context() as usize { say!(o, "{}", (*i).contexts()[n].eff_searchsp) }
-            k!(s, blast_query_info_free(i));
+            free_info(s, i);
         }
     });
     both("costs of gaps", |s, o| unsafe {
@@ -736,6 +734,11 @@ fn composition_helpers() {
         k!(s, blast_score_blk_free(sbp));
     });
 }
+/// Frequencies of letters for either side: the number of each
+fn letter_freqs(size: usize, code: i32) -> Blast_ResFreq {
+    let prob0: blast_rs::algo::blast::core::c_array::CArray<f64> = (0..size).map(|i| i as f64).collect::<Vec<_>>()[..].into();
+    Blast_ResFreq { alphabet_code: code as u8, prob: prob0.as_ptr(), prob0 }
+}
 /// Nucleotide patterns: NCBI never allocates `dna_items`, so whole searches crash in C. With
 /// the memory in place the functions themselves work.
 #[test]
@@ -745,8 +748,10 @@ fn nucleotide_patterns() {
         for (n, t) in [c"A-C-G-T-T-G", c"A-C-x(3)-G", c"[AC]-G-T-x-A-A-C", c"T-T-[AG]-A"].into_iter().enumerate() {
             let mut sbp = k!(s, blast_score_blk_new(BLASTNA_SEQ_CODE as u8, 1));
             (*sbp).reward = 1; (*sbp).penalty = -3;
-            let rf = k!(s, blast_res_freq_new(sbp));
-            k!(s, blast_res_freq_std_comp(sbp, rf));
+            let mut rf = letter_freqs(16, BLASTNA_SEQ_CODE);
+            rf.prob0.fill(0.0);
+            k!(s, blast_res_freq_std_comp(&*sbp, &mut rf));
+            say!(o, "{:?}", &rf.prob0[..]);
             let mut short = Box::new(SShortPatternItems { match_mask: 0, which_position_ptr: None, dna_items: None });
             // whichPositionPtr as s_ParsePattern leaves it: for each letter, bits of the positions it fits.
             let text = t.to_str().unwrap();
@@ -783,7 +788,6 @@ fn nucleotide_patterns() {
             }
             assert!(total > 0, "{t:?}");
             let _ = n;
-            k!(s, blast_res_freq_free(rf));
             sbp = k!(s, blast_score_blk_free(sbp));
             assert!(sbp.is_null());
         }

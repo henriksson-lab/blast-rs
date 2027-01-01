@@ -68,7 +68,6 @@ NCBISM_GetStandardMatrix | return | None or a reference in the port
 NCBISM_GetIndex | return | None is -1 in C
 s_GetNuclValuesArray | return | a Result in the port
 s_SplitArrayOf8 | return | the values in the port
-Blast_ResFreqFree | function | in SPHIPatternSearchBlkNew it is called before the pattern is read, so also if that fails. It returns nothing to compare
 s_PackPattern | function | also called by s_PackLongPattern, which has the same loop in C. Compared directly in tests/diff_direct.rs
 Blast_KarlinBlkCopy | function | the blocks are cloned in most places where C copies them. Compared directly in tests/diff_direct.rs
 Blast_QueryIsPssm | function | s_BlastScoreBlk_Copy asks once, and C again for each context. Compared directly in tests/diff_direct.rs

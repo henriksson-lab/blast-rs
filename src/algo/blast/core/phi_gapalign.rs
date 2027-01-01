@@ -862,14 +862,14 @@ pub unsafe extern "C-unwind" fn phi_get_gapped_score(
         hsp_list = *hsp_list_ptr;
     }
 
-    num_patterns = (*(*query_info).pattern_info).num_patterns;
+    num_patterns = (&(*query_info).pattern_info).as_ref().unwrap().num_patterns;
 
     pattern_index = 0;
     while pattern_index < num_patterns {
-        let query_pattern: *mut SPHIPatternInfo =
-            (*(*query_info).pattern_info).occurrences.offset(pattern_index as isize);
-        let q_pat_offset: u32 = (*query_pattern).offset as u32;
-        let q_pat_length: u32 = (*query_pattern).length as u32;
+        let query_pattern: SPHIPatternInfo =
+            (&(*query_info).pattern_info).as_ref().unwrap().occurrences[pattern_index as usize];
+        let q_pat_offset: u32 = query_pattern.offset as u32;
+        let q_pat_length: u32 = query_pattern.length as u32;
 
         index = 0;
         while index < (*init_hitlist).total {

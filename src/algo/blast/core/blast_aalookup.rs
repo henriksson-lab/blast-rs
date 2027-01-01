@@ -9,7 +9,7 @@ use crate::algo::blast::core::blast_encoding::BLASTAA_SIZE;
 use crate::algo::blast::core::blast_lookup::{PV_ARRAY_BTS, PV_ARRAY_MASK, PV_SET, blast_lookup_add_word_hit, blast_lookup_index_query_exact_matches};
 use crate::algo::blast::core::blast_options::{BLAST_WORDSIZE_PROT, LookupTableOptions};
 use crate::algo::blast::core::blast_rps::{BlastRPSInfo, BlastRPSLookupFileHeader, BlastRPSProfileHeader, RPS_MAGIC_NUM, RPS_MAGIC_NUM_28};
-use crate::algo::blast::core::blast_stat::{BlastScoreBlk, SCompressedAlphabet, s_compressed_alphabet_free, s_compressed_alphabet_new};
+use crate::algo::blast::core::blast_stat::{BlastScoreBlk, s_compressed_alphabet_new};
 use crate::algo::blast::core::lookup_util::{iexp, ilog2};
 use crate::algo::blast::core::ncbi_std::{Boolean, MAX};
 use ncbi_toolkit::c_compat::{post_inc, pow};
@@ -1625,7 +1625,6 @@ pub unsafe extern "C-unwind" fn blast_compressed_aa_lookup_table_new(
     sbp: *mut BlastScoreBlk,
 ) -> i32 {
     let mut i: i32;
-    let new_alphabet: *mut SCompressedAlphabet;
     let k_matrix_scale: f64 = 100.0;
     let word_size: i32 = (*opt).word_size;
     let table_scale: i32;
@@ -1652,12 +1651,11 @@ pub unsafe extern "C-unwind" fn blast_compressed_aa_lookup_table_new(
     with lookup table creation. The matrix dimensions
     are BLASTAA_SIZE x compressed_alphabet_size, and
     the score entries are scaled up by kMatrixScale */
-    new_alphabet = s_compressed_alphabet_new(sbp, (*lookup).compressed_alphabet_size, k_matrix_scale);
-    if new_alphabet.is_null() {
+    let Some(new_alphabet) = s_compressed_alphabet_new(sbp, (*lookup).compressed_alphabet_size, k_matrix_scale) else {
         /* so that the table can be freed */
         (*lookup).curr_overflow_bank = -1;
         return -1;
-    }
+    };
 
     /* allocate the backbone and overflow array */
     (*lookup).backbone_size = pow((*lookup).compressed_alphabet_size as f64, word_size as f64) as i32 + 1;
@@ -1681,7 +1679,7 @@ pub unsafe extern "C-unwind" fn blast_compressed_aa_lookup_table_new(
     table_scale = iexp((*lookup).compressed_alphabet_size, word_size - 1);
     i = 0;
     while i < BLASTAA_SIZE {
-        let letter: u8 = *(*new_alphabet).compress_table.offset(i as isize);
+        let letter: u8 = new_alphabet.compress_table[i as usize];
         *(*lookup).compress_table.offset(i as isize) = letter;
 
         if letter as i32 >= (*lookup).compressed_alphabet_size {
@@ -1693,9 +1691,8 @@ pub unsafe extern "C-unwind" fn blast_compressed_aa_lookup_table_new(
     }
 
     /* index the query and finish up */
-    s_compressed_add_neighboring_words(lookup, (&(*new_alphabet).matrix).as_ref().unwrap().rows_ptr(), query, locations);
+    s_compressed_add_neighboring_words(lookup, new_alphabet.matrix.as_ref().unwrap().rows_ptr(), query, locations);
     s_compressed_lookup_finalize(lookup);
-    s_compressed_alphabet_free(new_alphabet);
     0
 }
 

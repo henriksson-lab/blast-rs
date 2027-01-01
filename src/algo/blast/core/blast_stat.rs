@@ -3,7 +3,7 @@
 use core::ffi::{CStr, c_char, c_long};
 use std::io::BufRead;
 use core::ptr::{null, null_mut};
-use libc::{calloc, malloc, memset};
+use libc::{calloc, memset};
 use crate::algo::blast::core::blast_def::sfree;
 use crate::algo::blast::core::c_array::{CArray, CText, TextRef, free_box, ptr_mut, text_ptr};
 use crate::algo::blast::core::blast_encoding::{AMINOACID_TO_NCBISTDAA, BLASTAA_SEQ_CODE, BLASTAA_SIZE, BLASTNA_SEQ_CODE, BLASTNA_SIZE, BLASTNA_TO_NCBI4NA, IUPACNA_TO_BLASTNA, IUPACNA_TO_NCBI4NA, NCBI4NA_SEQ_CODE};
@@ -316,19 +316,18 @@ pub struct SCompressedAlphabet {
     /// score matrix
     pub matrix: Option<Box<SBlastScoreMatrix>>,
     /// translation table (AA->compressed)
-    pub compress_table: *mut u8,
+    pub compress_table: CArray<u8>,
 }
 
 /// Stores the letter frequency of a sequence or database.
 #[repr(C)]
-#[derive(Clone, Copy)]
 pub struct Blast_ResFreq {
     /// indicates alphabet.
     pub alphabet_code: u8,
-    /// letter probs, (possible) non-zero offset.
-    pub prob: *mut f64,
+    /// letter probs, (possible) non-zero offset: for the original, as all alphabets start at 0
+    pub prob: *const f64,
     /// probs, zero offset.
-    pub prob0: *mut f64,
+    pub prob0: CArray<f64>,
 }
 
 // ===== src/algo/blast/core/blast_stat.c =====
@@ -1859,44 +1858,11 @@ pub unsafe extern "C-unwind" fn blast_score_blk_matrix_fill(
     status
 }
 
-pub unsafe extern "C-unwind" fn blast_res_freq_free(mut rfp: *mut Blast_ResFreq) -> *mut Blast_ResFreq {
-    if rfp.is_null() {
-        return null_mut();
-    }
-
-    if !(*rfp).prob0.is_null() {
-        sfree!((*rfp).prob0);
-    }
-
-    sfree!(rfp);
-
-    rfp
-}
-
 /// Allocates the Blast_ResFreq* and then fills in the frequencies
 /// in the probabilities.
-pub unsafe extern "C-unwind" fn blast_res_freq_new(sbp: *const BlastScoreBlk) -> *mut Blast_ResFreq {
-    let mut rfp: *mut Blast_ResFreq;
-
-    if sbp.is_null() {
-        return null_mut();
-    }
-
-    rfp = calloc(1, size_of::<Blast_ResFreq>()).cast();
-    if rfp.is_null() {
-        return null_mut();
-    }
-
-    (*rfp).alphabet_code = (*sbp).alphabet_code;
-
-    (*rfp).prob0 = calloc((*sbp).alphabet_size as usize, size_of::<f64>()).cast();
-    if (*rfp).prob0.is_null() {
-        rfp = blast_res_freq_free(rfp);
-        return rfp;
-    }
-    (*rfp).prob = (*rfp).prob0.offset(-((*sbp).alphabet_start as isize));
-
-    rfp
+pub extern "C-unwind" fn blast_res_freq_new(sbp: &BlastScoreBlk) -> Box<Blast_ResFreq> {
+    let prob0 = CArray::with_defaults(sbp.alphabet_size as usize);
+    Box::new(Blast_ResFreq { alphabet_code: sbp.alphabet_code, prob: prob0.as_ptr(), prob0 })
 }
 
 /// Records probability of letter appearing in sequence.
@@ -1946,39 +1912,31 @@ pub static nt_prob: [BLAST_LetterProb; 4] = [
 /// @param rfp array of residue frequencies to be normalized [in|out]
 /// @param norm value to normalize to [in]
 /// @return zero on success, 1 otherwise
-pub unsafe extern "C-unwind" fn blast_res_freq_normalize(
-    sbp: *const BlastScoreBlk,
-    rfp: *mut Blast_ResFreq,
+pub extern "C-unwind" fn blast_res_freq_normalize(
+    sbp: &BlastScoreBlk,
+    rfp: &mut Blast_ResFreq,
     norm: f64,
 ) -> i16 {
-    let alphabet_stop: i16;
-    let mut index: i16;
     let mut sum: f64 = 0.0;
-    let mut p: f64;
 
     if norm == 0.0 {
         return 1;
     }
 
-    alphabet_stop = ((*sbp).alphabet_start as i32 + (*sbp).alphabet_size as i32) as i16;
-    index = (*sbp).alphabet_start;
-    while index < alphabet_stop {
-        p = *(*rfp).prob.offset(index as isize);
+    let probs = &mut rfp.prob0[..sbp.alphabet_size as usize];
+    for &p in &*probs {
         if p < 0.0 {
             return 1;
         }
         sum += p;
-        index += 1;
     }
     if sum <= 0.0 {
         return 0;
     }
 
-    index = (*sbp).alphabet_start;
-    while index < alphabet_stop {
-        *(*rfp).prob.offset(index as isize) /= sum;
-        *(*rfp).prob.offset(index as isize) *= norm;
-        index += 1;
+    for p in probs {
+        *p /= sum;
+        *p *= norm;
     }
     0
 }
@@ -2019,35 +1977,23 @@ pub unsafe extern "C-unwind" fn blast_get_std_alphabet(
 /// @param sbp the BlastScoreBlk provides information on alphabet.
 /// @param rfp the prob element on this Blast_ResFreq is used.
 /// @return zero on success
-pub unsafe extern "C-unwind" fn blast_res_freq_std_comp(sbp: *const BlastScoreBlk, rfp: *mut Blast_ResFreq) -> i16 {
-    let mut index: u32;
-
-    if (*sbp).protein_alphabet == TRUE {
-        let retval: i16;
-        let mut residues: *mut u8 =
-            calloc(size_of_val(&Robinson_prob) / size_of::<BLAST_LetterProb>(), size_of::<u8>()).cast();
-        retval = blast_get_std_alphabet(
-            (*sbp).alphabet_code,
-            residues,
-            (size_of_val(&Robinson_prob) / size_of::<BLAST_LetterProb>()) as u32,
-        );
+pub extern "C-unwind" fn blast_res_freq_std_comp(sbp: &BlastScoreBlk, rfp: &mut Blast_ResFreq) -> i16 {
+    if sbp.protein_alphabet == TRUE {
+        let mut residues = [0u8; Robinson_prob.len()];
+        // SAFETY: the array has the length that is given
+        let retval: i16 = unsafe { blast_get_std_alphabet(sbp.alphabet_code, residues.as_mut_ptr(), residues.len() as u32) };
         if retval < 1 {
             return retval;
         }
 
-        index = 0;
-        while (index as usize) < size_of_val(&Robinson_prob) / size_of::<BLAST_LetterProb>() {
-            *(*rfp).prob.add(*residues.add(index as usize) as usize) = Robinson_prob[index as usize].p;
-            index += 1;
+        for (&residue, letter) in residues.iter().zip(&Robinson_prob) {
+            rfp.prob0[residue as usize] = letter.p;
         }
-        sfree!(residues);
     } else {
         /* beginning of blastna and ncbi2na are the same. */
         /* Only blastna used  for nucleotides. */
-        index = 0;
-        while (index as usize) < size_of_val(&nt_prob) / size_of::<BLAST_LetterProb>() {
-            *(*rfp).prob.add(index as usize) = nt_prob[index as usize].p;
-            index += 1;
+        for (prob, letter) in rfp.prob0.iter_mut().zip(&nt_prob) {
+            *prob = letter.p;
         }
     }
 
@@ -2058,108 +2004,46 @@ pub unsafe extern "C-unwind" fn blast_res_freq_std_comp(sbp: *const BlastScoreBl
 
 /// Intermediate structure to store the composition of a sequence
 #[repr(C)]
-#[derive(Clone, Copy)]
 pub struct Blast_ResComp {
     /// indicates alphabet.
     pub alphabet_code: u8,
-    /// store composition of a string.
-    pub comp: *mut i32,
+    /// store composition of a string: for the original, as all alphabets start at 0
+    pub comp: *const i32,
     /// Same array as above, starts at zero.
-    pub comp0: *mut i32,
-}
-
-/// Deallocates Blast_ResComp structure and
-/// associated arrays.
-/// @param rcp the object to be freed [in|out]
-/// @return NULL
-pub unsafe extern "C-unwind" fn blast_res_comp_destruct(mut rcp: *mut Blast_ResComp) -> *mut Blast_ResComp {
-    if rcp.is_null() {
-        return null_mut();
-    }
-
-    if !(*rcp).comp0.is_null() {
-        sfree!((*rcp).comp0);
-    }
-
-    sfree!(rcp);
-    null_mut()
+    pub comp0: CArray<i32>,
 }
 
 /// Allocated the Blast_ResComp* for a given alphabet.  Only the
 ///  alphabets ncbistdaa and ncbi4na should be used by BLAST.
 /// @param sbp contains alphabet code and size.
 /// @return pointer to Blast_ResComp, corectly initialized.
-pub unsafe extern "C-unwind" fn blast_res_comp_new(sbp: *const BlastScoreBlk) -> *mut Blast_ResComp {
-    let mut rcp: *mut Blast_ResComp;
-
-    rcp = calloc(1, size_of::<Blast_ResComp>()).cast();
-    if rcp.is_null() {
-        return null_mut();
-    }
-
-    (*rcp).alphabet_code = (*sbp).alphabet_code;
-
-    /* comp0 has zero offset, comp starts at 0, only one
-    array is allocated.  */
-    (*rcp).comp0 = calloc((*sbp).alphabet_size as usize, size_of::<i32>()).cast();
-    if (*rcp).comp0.is_null() {
-        rcp = blast_res_comp_destruct(rcp);
-        return rcp;
-    }
-
-    (*rcp).comp = (*rcp).comp0.offset(-((*sbp).alphabet_start as isize));
-
-    rcp
+pub extern "C-unwind" fn blast_res_comp_new(sbp: &BlastScoreBlk) -> Box<Blast_ResComp> {
+    let comp0 = CArray::with_defaults(sbp.alphabet_size as usize);
+    Box::new(Blast_ResComp { alphabet_code: sbp.alphabet_code, comp: comp0.as_ptr(), comp0 })
 }
 
 /// Store the composition of a (query) string.
 /// @param sbp needed for alphabet information [in]
 /// @param rcp object to be filled in [in|out]
 /// @param str sequence to have composition calculated for [in]
-/// @param length length of sequence [in]
 /// @return zero on success, 1 otherwise.
-pub unsafe extern "C-unwind" fn blast_res_comp_str(
-    sbp: *const BlastScoreBlk,
-    rcp: *mut Blast_ResComp,
-    str: *mut c_char,
-    length: i32,
-) -> i16 {
-    let mut lp: *mut c_char;
-    let lpmax: *mut c_char;
-    let mut index: i16;
-    let mask: u8;
-
-    if sbp.is_null() || rcp.is_null() || str.is_null() {
-        return 1;
-    }
-
-    if (*rcp).alphabet_code != (*sbp).alphabet_code {
+pub fn blast_res_comp_str(sbp: &BlastScoreBlk, rcp: &mut Blast_ResComp, str: &[u8]) -> i16 {
+    if rcp.alphabet_code != sbp.alphabet_code {
         return 1;
     }
 
     /* For megablast, check only the first 4 bits of the sequence values */
-    mask = (if (*sbp).protein_alphabet != 0 { 0xff } else { 0x0f }) as u8;
+    let mask: u8 = if sbp.protein_alphabet != 0 { 0xff } else { 0x0f };
 
-    /* comp0 starts at zero and extends for "num", comp is the same array, but
-    "start_at" offset. */
-    index = 0;
-    while index < (*sbp).alphabet_size {
-        *(*rcp).comp0.offset(index as isize) = 0;
-        index += 1;
-    }
+    rcp.comp0.fill(0);
 
-    lp = str;
-    lpmax = lp.offset(length as isize);
-    while lp < lpmax {
-        *(*rcp).comp.offset((*lp as i32 & mask as i32) as isize) += 1;
-        lp = lp.add(1);
+    for &letter in str {
+        rcp.comp0[(letter & mask) as usize] += 1;
     }
 
     /* Don't count ambig. residues. */
-    index = 0;
-    while index < (*sbp).ambig_occupy {
-        *(*rcp).comp.add((&(*sbp).ambiguous_res).as_ref().unwrap()[index as usize] as usize) = 0;
-        index += 1;
+    for &residue in sbp.ambiguous_res.iter().flat_map(|all| &all[..sbp.ambig_occupy as usize]) {
+        rcp.comp0[residue as usize] = 0;
     }
 
     0
@@ -2169,16 +2053,8 @@ pub unsafe extern "C-unwind" fn blast_res_comp_str(
 /// @param sbp needed for alphabet information [in]
 /// @param rfp contains elements to be zeroed [in|out]
 /// @return zero on success.
-pub unsafe extern "C-unwind" fn blast_res_freq_clr(sbp: *const BlastScoreBlk, rfp: *mut Blast_ResFreq) -> i16 {
-    let alphabet_max: i16;
-    let mut index: i16;
-
-    alphabet_max = ((*sbp).alphabet_start as i32 + (*sbp).alphabet_size as i32) as i16;
-    index = (*sbp).alphabet_start;
-    while index < alphabet_max {
-        *(*rfp).prob.offset(index as isize) = 0.0;
-        index += 1;
-    }
+pub extern "C-unwind" fn blast_res_freq_clr(sbp: &BlastScoreBlk, rfp: &mut Blast_ResFreq) -> i16 {
+    rfp.prob0[..sbp.alphabet_size as usize].fill(0.0);
 
     0
 }
@@ -2190,28 +2066,19 @@ pub unsafe extern "C-unwind" fn blast_res_freq_clr(sbp: *const BlastScoreBlk, rf
 /// @param rfp object to be filled in [in|out]
 /// @param rcp object with composition information [in]
 /// @return zero on success, 1 on failure
-pub unsafe extern "C-unwind" fn blast_res_freq_res_comp(
-    sbp: *const BlastScoreBlk,
-    rfp: *mut Blast_ResFreq,
-    rcp: *const Blast_ResComp,
+pub extern "C-unwind" fn blast_res_freq_res_comp(
+    sbp: &BlastScoreBlk,
+    rfp: &mut Blast_ResFreq,
+    rcp: &Blast_ResComp,
 ) -> i16 {
-    let alphabet_max: i16;
-    let mut index: i16;
+    if rfp.alphabet_code != rcp.alphabet_code {
+        return 1;
+    }
+
+    let comp = &rcp.comp0[..sbp.alphabet_size as usize];
     let mut sum: f64 = 0.0;
-
-    if rfp.is_null() || rcp.is_null() {
-        return 1;
-    }
-
-    if (*rfp).alphabet_code != (*rcp).alphabet_code {
-        return 1;
-    }
-
-    alphabet_max = ((*sbp).alphabet_start as i32 + (*sbp).alphabet_size as i32) as i16;
-    index = (*sbp).alphabet_start;
-    while index < alphabet_max {
-        sum += *(*rcp).comp.offset(index as isize) as f64;
-        index += 1;
+    for &count in comp {
+        sum += count as f64;
     }
 
     if sum == 0.0 {
@@ -2219,10 +2086,8 @@ pub unsafe extern "C-unwind" fn blast_res_freq_res_comp(
         return 0;
     }
 
-    index = (*sbp).alphabet_start;
-    while index < alphabet_max {
-        *(*rfp).prob.offset(index as isize) = *(*rcp).comp.offset(index as isize) as f64 / sum;
-        index += 1;
+    for (prob, &count) in rfp.prob0.iter_mut().zip(comp) {
+        *prob = count as f64 / sum;
     }
 
     0
@@ -2232,22 +2097,12 @@ pub unsafe extern "C-unwind" fn blast_res_freq_res_comp(
 /// @param sbp needed for alphabet information [in]
 /// @param rfp object to be populated [in|out]
 /// @param string sequence for calculation [in]
-/// @param length length of above sequence [in]
-pub unsafe extern "C-unwind" fn blast_res_freq_string(
-    sbp: *const BlastScoreBlk,
-    rfp: *mut Blast_ResFreq,
-    string: *mut c_char,
-    length: i32,
-) -> i16 {
-    let mut rcp: *mut Blast_ResComp;
+pub fn blast_res_freq_string(sbp: &BlastScoreBlk, rfp: &mut Blast_ResFreq, string: &[u8]) -> i16 {
+    let mut rcp = blast_res_comp_new(sbp);
 
-    rcp = blast_res_comp_new(sbp);
+    blast_res_comp_str(sbp, &mut rcp, string);
 
-    blast_res_comp_str(sbp, rcp, string, length);
-
-    blast_res_freq_res_comp(sbp, rfp, rcp);
-
-    rcp = blast_res_comp_destruct(rcp);
+    blast_res_freq_res_comp(sbp, rfp, &rcp);
 
     0
 }
@@ -2293,8 +2148,8 @@ pub extern "C-unwind" fn blast_score_freq_new(score_min: i32, score_max: i32) ->
 pub unsafe extern "C-unwind" fn blast_score_freq_calc(
     sbp: *const BlastScoreBlk,
     sfp: *mut Blast_ScoreFreq,
-    rfp1: *mut Blast_ResFreq,
-    rfp2: *mut Blast_ResFreq,
+    rfp1: &Blast_ResFreq,
+    rfp2: &Blast_ResFreq,
 ) -> i16 {
     let matrix: *mut *mut i32;
     let mut score: i32;
@@ -2332,7 +2187,7 @@ pub unsafe extern "C-unwind" fn blast_score_freq_calc(
             score = *(*matrix.offset(index1 as isize)).offset(index2 as isize);
             if score >= (*sbp).loscore {
                 *(*sfp).sprob.offset(score as isize) +=
-                    *(*rfp1).prob.offset(index1 as isize) * *(*rfp2).prob.offset(index2 as isize);
+                    rfp1.prob0[index1 as usize] * rfp2.prob0[index2 as usize];
             }
             index2 += 1;
         }
@@ -2405,7 +2260,7 @@ pub unsafe extern "C-unwind" fn blast_karlin_l_hto_k(sfp: *mut Blast_ScoreFreq, 
     score in an alignment of fixed length; the array is shifted
     during part of the computation, so that
     entry 0 is for score 0.  */
-    let mut alignment_score_probabilities: *mut f64 = null_mut();
+    let alignment_score_probabilities: *mut f64;
     let mut low: i32; /* Lowest score (must be negative) */
     let mut high: i32; /* Highest score (must be positive) */
     let mut range: i32; /* range of scores, computed as high - low*/
@@ -2505,10 +2360,8 @@ pub unsafe extern "C-unwind" fn blast_karlin_l_hto_k(sfp: *mut Blast_ScoreFreq, 
     sumlimit = BLAST_KARLIN_K_SUMLIMIT_DEFAULT;
     iterlimit = BLAST_KARLIN_K_ITER_MAX;
 
-    alignment_score_probabilities = calloc((iterlimit * range + 1) as usize, size_of::<f64>()).cast();
-    if alignment_score_probabilities.is_null() {
-        return -1.0;
-    }
+    let mut probabilities = vec![0.0f64; (iterlimit * range + 1) as usize];
+    alignment_score_probabilities = probabilities.as_mut_ptr();
 
     outer_sum = 0.0;
     high_alignment_score = 0;
@@ -2576,10 +2429,6 @@ pub unsafe extern "C-unwind" fn blast_karlin_l_hto_k(sfp: *mut Blast_ScoreFreq, 
     /* fraction used to generate the
     geometric progression */
     k = -exp(-2.0 * outer_sum) / (first_term_closed_form * blast_expm1(-lambda));
-
-    if !alignment_score_probabilities.is_null() {
-        sfree!(alignment_score_probabilities);
-    }
 
     k
 }
@@ -2951,8 +2800,6 @@ pub unsafe fn blast_score_blk_kbp_ungapped_calc(
 ) -> i16 {
     let mut status: i16 = 0;
     let mut context: i32; /* loop variable. */
-    let mut rfp: *mut Blast_ResFreq;
-    let mut stdrfp: *mut Blast_ResFreq;
     /* As the original, this changes `is_valid` though `query_info` is const. */
     let contexts: *mut BlastContextInfo = (*query_info).contexts_ptr().cast_mut();
     let check_ideal: Boolean = (program == eBlastTypeBlastx
@@ -2968,9 +2815,9 @@ pub unsafe fn blast_score_blk_kbp_ungapped_calc(
         return status;
     }
 
-    stdrfp = blast_res_freq_new(sbp);
-    blast_res_freq_std_comp(sbp, stdrfp);
-    rfp = blast_res_freq_new(sbp);
+    let mut stdrfp = blast_res_freq_new(&*sbp);
+    blast_res_freq_std_comp(&*sbp, &mut stdrfp);
+    let mut rfp = blast_res_freq_new(&*sbp);
 
     context = (*query_info).first_context;
     while context <= (*query_info).last_context() {
@@ -2990,9 +2837,9 @@ pub unsafe fn blast_score_blk_kbp_ungapped_calc(
         context_offset = (*contexts.offset(context as isize)).query_offset;
         buffer = query.offset(context_offset as isize);
 
-        blast_res_freq_string(sbp, rfp, buffer.cast(), query_length);
+        blast_res_freq_string(&*sbp, &mut rfp, core::slice::from_raw_parts(buffer, query_length as usize));
         let mut sfp = blast_score_freq_new((*sbp).loscore, (*sbp).hiscore);
-        blast_score_freq_calc(sbp, ptr_mut(&mut sfp), rfp, stdrfp);
+        blast_score_freq_calc(sbp, ptr_mut(&mut sfp), &rfp, &stdrfp);
         loop_status = blast_karlin_blk_ungapped_calc(&mut *kbp, ptr_mut(&mut sfp));
         if loop_status != 0 {
             (*contexts.offset(context as isize)).is_valid = FALSE;
@@ -3028,9 +2875,6 @@ pub unsafe fn blast_score_blk_kbp_ungapped_calc(
         context += 1;
     }
 
-    rfp = blast_res_freq_free(rfp);
-    stdrfp = blast_res_freq_free(stdrfp);
-
     if valid_context == FALSE {
         /* No valid contexts were found. */
         /* Message for non-translated search issued above. */
@@ -3059,7 +2903,6 @@ pub unsafe fn blast_score_blk_kbp_ungapped_calc(
 /// @param sbp ScoreBlk used to calculate "ideal" values. [in|out]
 /// @return 0 on success, 1 on failure
 pub unsafe extern "C-unwind" fn blast_score_blk_kbp_ideal_calc(sbp: *mut BlastScoreBlk) -> i16 {
-    let mut stdrfp: *mut Blast_ResFreq = null_mut();
     let mut status: i16 = 0;
 
     if sbp.is_null() {
@@ -3067,14 +2910,12 @@ pub unsafe extern "C-unwind" fn blast_score_blk_kbp_ideal_calc(sbp: *mut BlastSc
         return status;
     }
 
-    stdrfp = blast_res_freq_new(sbp);
-    blast_res_freq_std_comp(sbp, stdrfp);
+    let mut stdrfp = blast_res_freq_new(&*sbp);
+    blast_res_freq_std_comp(&*sbp, &mut stdrfp);
     let mut sfp = blast_score_freq_new((*sbp).loscore, (*sbp).hiscore);
-    blast_score_freq_calc(sbp, ptr_mut(&mut sfp), stdrfp, stdrfp);
+    blast_score_freq_calc(sbp, ptr_mut(&mut sfp), &stdrfp, &stdrfp);
     (*sbp).kbp_ideal = Some(Box::default());
     blast_karlin_blk_ungapped_calc(ptr_mut(&mut (*sbp).kbp_ideal), ptr_mut(&mut sfp));
-
-    stdrfp = blast_res_freq_free(stdrfp);
 
     status
 }
@@ -4376,8 +4217,6 @@ pub unsafe extern "C-unwind" fn rps_rescale_pssm(
     pos_matrix: *mut *mut i32,
     sbp: *mut BlastScoreBlk,
 ) -> *mut *mut i32 {
-    let mut score_array: *mut f64; /*array of score probabilities*/
-    let mut res_prob: *mut f64; /*array of probabilities for each residue*/
     let mut return_sfp: Blast_ScoreFreq = core::mem::zeroed(); /*score frequency pointers to compute lambda*/
     let return_matrix: *mut *mut i32; /*the PSSM to return */
     let initial_ungapped_lambda: f64;
@@ -4389,17 +4228,17 @@ pub unsafe extern "C-unwind" fn rps_rescale_pssm(
     let mut inner_index: i32;
     let alphabet_size: i32;
 
-    res_prob = malloc(BLASTAA_SIZE as usize * size_of::<f64>()).cast();
-    score_array = malloc(BLAST_SCORE_RANGE_MAX as usize * size_of::<f64>()).cast();
+    let mut res_prob = [0.0f64; BLASTAA_SIZE as usize]; /*array of probabilities for each residue*/
+    let mut score_array = vec![0.0f64; BLAST_SCORE_RANGE_MAX as usize]; /*array of score probabilities*/
 
-    blast_fill_residue_probability(rps_query_seq, rps_query_length, res_prob);
+    blast_fill_residue_probability(rps_query_seq, rps_query_length, res_prob.as_mut_ptr());
 
     alphabet_size = (*(*(*sbp).psi_matrix).pssm).nrows as i32;
     rps_fill_scores(
         pos_matrix,
         db_seq_length,
-        res_prob,
-        score_array,
+        res_prob.as_mut_ptr(),
+        score_array.as_mut_ptr(),
         &mut return_sfp,
         BLAST_SCORE_RANGE_MAX,
         alphabet_size,
@@ -4409,8 +4248,6 @@ pub unsafe extern "C-unwind" fn rps_rescale_pssm(
     debug_assert!(initial_ungapped_lambda > 0.0);
     scaled_initial_ungapped_lambda = initial_ungapped_lambda / scaling_factor;
     correct_ungapped_lambda = blast_karlin_lambda_nr(&mut return_sfp, scaled_initial_ungapped_lambda);
-    sfree!(res_prob);
-    sfree!(score_array);
     if correct_ungapped_lambda == -1.0 {
         return null_mut();
     }
@@ -4465,9 +4302,9 @@ pub type CompressedReverseLookup = [[i8; (BLASTAA_SIZE+1) as usize]; (BLASTAA_SI
 /// @param rev_table A (one-to-many) mapping from compressed letter to
 ///              protein letter. The list of protein letters in each
 ///              row of the table ends with a negative value [out]
-pub unsafe extern "C-unwind" fn s_build_compressed_translation(
+pub unsafe fn s_build_compressed_translation(
     trans_string: *const c_char,
-    table: *mut u8,
+    table: &mut CArray<u8>,
     compressed_alphabet_size: i32,
     rev_table: *mut [i8; 29],
 ) {
@@ -4477,7 +4314,7 @@ pub unsafe extern "C-unwind" fn s_build_compressed_translation(
 
     i = 0;
     while i < BLASTAA_SIZE {
-        *table.offset(i as isize) = compressed_alphabet_size as u8;
+        table[i as usize] = compressed_alphabet_size as u8;
         i += 1;
     }
 
@@ -4492,7 +4329,7 @@ pub unsafe extern "C-unwind" fn s_build_compressed_translation(
             j = 0;
         } else if (c as u8).is_ascii_alphabetic() {
             let aa_letter: i32 = AMINOACID_TO_NCBISTDAA[c as usize] as i32;
-            *table.offset(aa_letter as isize) = compressed_letter as u8;
+            table[aa_letter as usize] = compressed_letter as u8;
             (*rev_table.offset(compressed_letter as isize))[post_inc!(j) as usize] = aa_letter as i8;
             (*rev_table.offset(compressed_letter as isize))[j as usize] = -1;
         }
@@ -4517,16 +4354,11 @@ pub unsafe extern "C-unwind" fn s_get_compressed_probs(
 ) -> i16 {
     let mut i: i32;
     let mut letter: i32;
-    let rfp: *mut Blast_ResFreq;
-
-    rfp = blast_res_freq_new(sbp);
-    if rfp.is_null() {
-        return -1;
-    }
+    let mut rfp = blast_res_freq_new(&*sbp);
 
     /* get the normalized background residue frequencies
     for the protein alphabet */
-    blast_res_freq_std_comp(sbp, rfp);
+    blast_res_freq_std_comp(&*sbp, &mut rfp);
 
     i = 0;
     while i < BLASTAA_SIZE {
@@ -4547,7 +4379,7 @@ pub unsafe extern "C-unwind" fn s_get_compressed_probs(
             if aa < 0 {
                 break;
             }
-            prob_sum += *(*rfp).prob.offset(aa as isize);
+            prob_sum += rfp.prob0[aa as usize];
             i += 1;
         }
 
@@ -4559,13 +4391,12 @@ pub unsafe extern "C-unwind" fn s_get_compressed_probs(
             if aa < 0 {
                 break;
             }
-            *compressed_prob.offset(aa as isize) = *(*rfp).prob.offset(aa as isize) / prob_sum;
+            *compressed_prob.offset(aa as isize) = rfp.prob0[aa as usize] / prob_sum;
             i += 1;
         }
         letter += 1;
     }
 
-    blast_res_freq_free(rfp);
     0
 }
 
@@ -4579,7 +4410,7 @@ pub unsafe extern "C-unwind" fn s_get_compressed_probs(
 ///              row of the table ends with a negative value [in]
 pub unsafe extern "C-unwind" fn s_build_compressed_score_matrix(
     sbp: *mut BlastScoreBlk,
-    new_alphabet: *mut SCompressedAlphabet,
+    new_alphabet: &mut SCompressedAlphabet,
     mut matrix_scale_factor: f64,
     rev_table: *mut [i8; 29],
 ) -> i16 {
@@ -4661,47 +4492,29 @@ pub unsafe extern "C-unwind" fn s_compressed_alphabet_new(
     sbp: *mut BlastScoreBlk,
     compressed_alphabet_size: i32,
     matrix_scale_factor: f64,
-) -> *mut SCompressedAlphabet {
-    let new_alphabet: *mut SCompressedAlphabet;
+) -> Option<Box<SCompressedAlphabet>> {
     let mut rev_table: CompressedReverseLookup = core::mem::zeroed();
     let alphabet_string: *const c_char =
         if compressed_alphabet_size == 10 { s_alphabet10 } else { s_alphabet15 };
 
     debug_assert!(compressed_alphabet_size == 10 || compressed_alphabet_size == 15);
 
-    new_alphabet = calloc(1, size_of::<SCompressedAlphabet>()).cast();
-
     /* parse the compressed alphabet */
-    (*new_alphabet).compressed_alphabet_size = compressed_alphabet_size;
-    (*new_alphabet).compress_table = malloc(BLASTAA_SIZE as usize * size_of::<u8>()).cast();
+    let mut new_alphabet = Box::new(SCompressedAlphabet { compressed_alphabet_size, matrix: None, compress_table: CArray::with_defaults(BLASTAA_SIZE as usize) });
 
     s_build_compressed_translation(
         alphabet_string,
-        (*new_alphabet).compress_table,
+        &mut new_alphabet.compress_table,
         compressed_alphabet_size,
         rev_table.as_mut_ptr(),
     );
 
     /* build the corresponding score matrix */
-    if s_build_compressed_score_matrix(sbp, new_alphabet, matrix_scale_factor, rev_table.as_mut_ptr()) < 0 {
-        return s_compressed_alphabet_free(new_alphabet);
+    if s_build_compressed_score_matrix(sbp, &mut new_alphabet, matrix_scale_factor, rev_table.as_mut_ptr()) < 0 {
+        return None;
     }
 
-    new_alphabet
-}
-
-/// Free a compressed alphabet and score matrix
-/// @param alphabet The compressed alphabet structure
-/// @return Always NULL
-pub unsafe extern "C-unwind" fn s_compressed_alphabet_free(
-    mut alphabet: *mut SCompressedAlphabet,
-) -> *mut SCompressedAlphabet {
-    if !alphabet.is_null() {
-        (*alphabet).matrix = None;
-        sfree!((*alphabet).compress_table);
-        sfree!(alphabet);
-    }
-    null_mut()
+    Some(new_alphabet)
 }
 
 /// Computes the adjustment to the lengths of the query and database sequences

@@ -10,12 +10,10 @@ use crate::algo::blast::core::blast_hits::*;
 use crate::algo::blast::core::blast_options::BlastEffectiveLengthsOptions;
 use crate::algo::blast::core::blast_query_info::{BlastContextInfo, BlastQueryInfo};
 use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_GumbelBlk, Blast_KarlinBlk, karlin_blk, s_psi_blast_score_matrix_new};
-use crate::algo::blast::core::pattern::sphi_query_info_copy;
 use crate::algo::blast::core::gapinfo::EGapAlignOpType;
 use crate::algo::blast::core::jumper::JumperEdit;
 use crate::algo::blast::core::ncbi_std::Boolean;
 use crate::algo::blast::core::spliced_hits::{BlastMappingResults, HSPChain};
-use core::ffi::{CStr, c_char};
 use core::ops::Deref;
 
 /// A structure of the core that nothing changes while the view exists
@@ -214,11 +212,6 @@ impl<'a, T> CCoreRef<'a, T> {
     pub fn as_ptr(self) -> *mut T {
         core::ptr::from_ref(self.0).cast_mut()
     }
-
-    fn x_c_str(self, p: *const c_char) -> &'a [u8] {
-        // Safety: that of `new()`
-        if p.is_null() { &[] } else { unsafe { CStr::from_ptr(p) }.to_bytes() }
-    }
 }
 
 impl CCoreMut<'_, BlastScoreBlk> {
@@ -313,22 +306,22 @@ impl<'a> CCoreRef<'a, BlastQueryInfo> {
     }
 
     pub fn pattern_info(self) -> Option<CCoreRef<'a, SPHIQueryInfo>> {
-        self.x_ref(self.pattern_info)
+        self.x_ref(ptr(&self.0.pattern_info).cast_mut())
     }
 }
 
 impl<'a> CCoreRef<'a, SPHIQueryInfo> {
     pub fn pattern(self) -> &'a [u8] {
-        self.x_c_str((*self).pattern)
+        self.0.pattern.as_ref().map_or(&[], |pattern| pattern.to_bytes())
     }
 
     /// `SPHIQueryInfoCopy()`
     pub fn copy(self) -> CSPHIQueryInfo {
         // Safety: that of `new()`
-        unsafe { CSPHIQueryInfo::new(sphi_query_info_copy(self.0)) }
+        unsafe { CSPHIQueryInfo::new(Box::into_raw(Box::new(self.0.clone()))) }
     }
 
     pub fn occurrences(self) -> &'a [SPHIPatternInfo] {
-        self.x_slice(self.occurrences, self.num_patterns)
+        &self.0.occurrences[..self.num_patterns as usize]
     }
 }

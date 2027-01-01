@@ -1,14 +1,14 @@
 //! Port of `include/algo/blast/core/blast_query_info.h` and `src/algo/blast/core/blast_query_info.c` (NCBI BLAST+ 2.17.0).
 
 use core::mem::offset_of;
-use core::ptr::null_mut;
+use core::ptr::{null, null_mut};
 use core::slice::{from_raw_parts, from_raw_parts_mut};
-use libc::{calloc, malloc, memcpy, memset};
-use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, NUM_FRAMES, NUM_STRANDS, SPHIQueryInfo, sfree};
+use libc::{calloc, memset};
+use crate::algo::blast::core::c_array::CArray;
+use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, NUM_FRAMES, NUM_STRANDS, SPHIQueryInfo};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_program_is_mapping, blast_query_is_protein, blast_query_is_translated, eBlastTypeBlastn, eBlastTypeMapping, eBlastTypePsiTblastn};
 use crate::algo::blast::core::blast_util::{blast_context_to_frame, blast_get_number_of_contexts};
-use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT1_MAX, MIN, TRUE, blast_mem_dup};
-use crate::algo::blast::core::pattern::{sphi_query_info_copy, sphi_query_info_free};
+use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT1_MAX, MIN, TRUE};
 
 // ===== include/algo/blast/core/blast_query_info.h =====
 
@@ -32,7 +32,7 @@ pub const eLastSegment: EMagicBlastSegmentInfo = fLastSegmentFlag;
 
 /// The context related information
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct BlastContextInfo {
     /// Offset of this query, strand or frame in the
     /// concatenated super-query.
@@ -59,6 +59,7 @@ pub struct BlastContextInfo {
 ///
 /// It is the same in memory as the original's: the tests give both the same functions.
 #[repr(C)]
+#[derive(Clone)]
 pub struct BlastQueryInfo {
     /// Index of the first element of the context array
     pub first_context: i32,
@@ -66,8 +67,8 @@ pub struct BlastQueryInfo {
     last_context: i32,
     /// Number of query sequences
     pub num_queries: i32,
-    /// Information per context: at least last_context + 1, from `calloc`
-    contexts: *mut BlastContextInfo,
+    /// Information per context: at least last_context + 1
+    contexts: Option<CArray<BlastContextInfo>>,
     /// Length of the longest among the concatenated
     /// queries
     pub max_length: u32,
@@ -76,7 +77,7 @@ pub struct BlastQueryInfo {
     pub min_length: u32,
     /// Counts of PHI BLAST pattern
     /// occurrences, used in PHI BLAST only.
-    pub pattern_info: *mut SPHIQueryInfo,
+    pub pattern_info: Option<Box<SPHIQueryInfo>>,
 }
 
 // As in the original; tests/layout.rs can't see the fields.
@@ -91,24 +92,24 @@ impl BlastQueryInfo {
     /// Information per context
     #[inline]
     pub fn contexts(&self) -> &[BlastContextInfo] {
-        if self.contexts.is_null() {
+        let Some(contexts) = &self.contexts else {
             return &[];
-        }
-        // SAFETY: there are as many, which only this module allocates
-        unsafe { from_raw_parts(self.contexts, (self.last_context + 1) as usize) }
+        };
+        // SAFETY: there are as many, which only this module allocates. The tests read those of the original too, whose array has no length
+        unsafe { from_raw_parts(contexts.as_ptr(), (self.last_context + 1) as usize) }
     }
 
     pub fn contexts_mut(&mut self) -> &mut [BlastContextInfo] {
-        if self.contexts.is_null() {
+        let Some(contexts) = &mut self.contexts else {
             return &mut [];
-        }
+        };
         // SAFETY: as above
-        unsafe { from_raw_parts_mut(self.contexts, (self.last_context + 1) as usize) }
+        unsafe { from_raw_parts_mut(contexts.as_mut_ptr(), (self.last_context + 1) as usize) }
     }
 
     /// The context array without its length
     pub fn contexts_ptr(&self) -> *const BlastContextInfo {
-        self.contexts
+        self.contexts.as_ref().map_or(null(), |contexts| contexts.as_ptr())
     }
 
     /// Leaves only the first context, of the only query.
@@ -150,77 +151,43 @@ pub extern "C-unwind" fn blast_get_query_index_from_query_offset(
     blast_get_query_index_from_context(context, program)
 }
 
-pub unsafe extern "C-unwind" fn blast_query_info_new(
+pub extern "C-unwind" fn blast_query_info_new(
     program: EBlastProgramType,
     num_queries: i32,
-) -> *mut BlastQueryInfo {
+) -> Option<Box<BlastQueryInfo>> {
     let k_num_contexts: u32 = blast_get_number_of_contexts(program);
-    let mut retval: *mut BlastQueryInfo = null_mut();
 
     if num_queries <= 0 {
-        return retval;
+        return None;
     }
     debug_assert!(k_num_contexts != 0);
 
-    retval = calloc(1, size_of::<BlastQueryInfo>()).cast();
-    if retval.is_null() {
-        return blast_query_info_free(retval);
-    }
+    let last_context = (num_queries as u32 * k_num_contexts - 1) as i32;
+    let mut contexts: CArray<BlastContextInfo> = CArray::with_defaults((last_context + 1) as usize);
 
-    (*retval).num_queries = num_queries;
+    for (i, context) in contexts.iter_mut().enumerate() {
+        context.query_index = blast_get_query_index_from_context(i as i32, program);
+        debug_assert!(context.query_index != -1);
 
-    (*retval).first_context = 0;
-    (*retval).last_context = ((*retval).num_queries as u32 * k_num_contexts - 1) as i32;
+        context.frame = blast_context_to_frame(program, i as u32);
+        debug_assert!(context.frame as i32 != INT1_MAX);
 
-    (*retval).contexts = calloc(((*retval).last_context + 1) as usize, size_of::<BlastContextInfo>()).cast();
+        context.is_valid = TRUE;
 
-    if (*retval).contexts.is_null() {
-        return blast_query_info_free(retval);
-    } else {
-        let mut i: i32;
-        i = 0;
-        while i < (*retval).last_context + 1 {
-            (*(*retval).contexts.offset(i as isize)).query_index =
-                blast_get_query_index_from_context(i, program);
-            debug_assert!((*(*retval).contexts.offset(i as isize)).query_index != -1);
-
-            (*(*retval).contexts.offset(i as isize)).frame = blast_context_to_frame(program, i as u32);
-            debug_assert!((*(*retval).contexts.offset(i as isize)).frame as i32 != INT1_MAX);
-
-            (*(*retval).contexts.offset(i as isize)).is_valid = TRUE;
-
-            if blast_program_is_mapping(program) != 0 {
-                (*(*retval).contexts.offset(i as isize)).segment_flags = eNoSegments as i32;
-            }
-            i += 1;
+        if blast_program_is_mapping(program) != 0 {
+            context.segment_flags = eNoSegments as i32;
         }
     }
 
-    retval
-}
-
-pub unsafe extern "C-unwind" fn blast_query_info_free(mut query_info: *mut BlastQueryInfo) -> *mut BlastQueryInfo {
-    if !query_info.is_null() {
-        sfree!((*query_info).contexts);
-        (*query_info).pattern_info = sphi_query_info_free((*query_info).pattern_info);
-        sfree!(query_info);
-    }
-    null_mut()
-}
-
-pub unsafe extern "C-unwind" fn blast_query_info_dup(query_info: *const BlastQueryInfo) -> *mut BlastQueryInfo {
-    let retval: *mut BlastQueryInfo = blast_mem_dup(query_info.cast(), size_of::<BlastQueryInfo>()).cast();
-    let num_contexts: i32 = (*query_info).last_context + 1;
-
-    (*retval).contexts =
-        blast_mem_dup((*query_info).contexts.cast(), num_contexts as usize * size_of::<BlastContextInfo>())
-            .cast();
-
-    if !(*query_info).pattern_info.is_null() {
-        (*retval).pattern_info = sphi_query_info_copy((*query_info).pattern_info);
-    }
-
-    retval
+    Some(Box::new(BlastQueryInfo {
+        first_context: 0,
+        last_context,
+        num_queries,
+        contexts: Some(contexts),
+        max_length: 0,
+        min_length: 0,
+        pattern_info: None,
+    }))
 }
 
 /// Calculates length of the DNA query from the BlastQueryInfo structure that
@@ -356,7 +323,7 @@ pub extern "C-unwind" fn b_search_context_info(n: i32, a: &BlastQueryInfo) -> i3
     while b < e - 1 {
         m = (b + e) / 2;
         // SAFETY: 0 <= b <= m < e <= size, and there are `size` contexts. This runs for each word hit, so without a check
-        if unsafe { (*a.contexts.add(m as usize)).query_offset } > n {
+        if unsafe { (*a.contexts_ptr().add(m as usize)).query_offset } > n {
             e = m;
         } else {
             b = m;
@@ -375,7 +342,7 @@ pub extern "C-unwind" fn query_info_get_seq_buf_len(qinfo: &BlastQueryInfo) -> u
     (cinfo.query_offset + cinfo.query_length + (if cinfo.query_length != 0 { 2 } else { 1 })) as u32
 }
 
-pub unsafe extern "C-unwind" fn context_offsets_to_offset_array(info: *const BlastQueryInfo) -> *mut i32 {
+pub fn context_offsets_to_offset_array(info: &BlastQueryInfo) -> CArray<i32> {
     /* The Many Values of 'Length'
      *
      * 1. info->last_context: the index of the last query offset.
@@ -384,31 +351,21 @@ pub unsafe extern "C-unwind" fn context_offsets_to_offset_array(info: *const Bla
      *
      * 3. count + 1: the size of the output array (has an 'extra'
      *    member so as to communicate the last sequence length).
-     *
-     * 4. sz: the size of the context object array
      */
-    let count: u32 = ((*info).last_context + 1) as u32;
-    let sz: u32 = (size_of::<i32>() * (count + 1) as usize) as u32;
-    let mut frame: u32 = 0;
-    let mut result: *mut i32 = null_mut();
+    let contexts = info.contexts();
+    let count = contexts.len();
+    let mut result: CArray<i32> = CArray::with_defaults(count + 1);
 
-    debug_assert!(!info.is_null());
-    debug_assert!(!(*info).contexts.is_null());
-
-    result = malloc(sz as usize).cast();
-    memset(result.cast(), 0, sz as usize);
-
-    frame = 0;
-    while frame < count {
-        *result.add(frame as usize) = (*(*info).contexts.add(frame as usize)).query_offset;
-        frame += 1;
+    for (offset, context) in result.iter_mut().zip(contexts) {
+        *offset = context.query_offset;
     }
 
     /* One more entry, provides length info for last element. */
-    *result.add(count as usize) = (*(*info).contexts.add((count - 1) as usize)).query_offset;
+    let last = &contexts[count - 1];
+    result[count] = last.query_offset;
 
-    if (*(*info).contexts.add((count - 1) as usize)).query_length != 0 {
-        *result.add(count as usize) += (*(*info).contexts.add((count - 1) as usize)).query_length + 1;
+    if last.query_length != 0 {
+        result[count] += last.query_length + 1;
     }
 
     result
@@ -419,35 +376,27 @@ pub unsafe extern "C-unwind" fn context_offsets_to_offset_array(info: *const Bla
 /// @param info Destination for the values.
 /// @param new_offsets Array of values to copy from.
 /// @param prog        The blast program type.
-pub unsafe extern "C-unwind" fn offset_array_to_context_offsets(
-    info: *mut BlastQueryInfo,
-    new_offsets: *mut i32,
+pub fn offset_array_to_context_offsets(
+    info: &mut BlastQueryInfo,
+    new_offsets: &[i32],
     prog: EBlastProgramType,
 ) {
-    let count: u32 = ((*info).last_context + 1) as u32;
-    let mut i: u32 = 0;
+    let count = (info.last_context + 1) as usize;
 
-    debug_assert!(!info.is_null());
-    debug_assert!(!new_offsets.is_null());
-
-    if (*info).contexts.is_null() {
-        (*info).contexts = calloc(count as usize, size_of::<BlastContextInfo>()).cast();
+    if info.contexts.is_none() {
+        info.contexts = Some(CArray::with_defaults(count));
     }
 
-    i = 0;
-    while i < count {
-        let mut distance: i32 = 0;
+    for (i, context) in info.contexts_mut().iter_mut().enumerate() {
+        context.query_offset = new_offsets[i];
 
-        (*(*info).contexts.add(i as usize)).query_offset = *new_offsets.add(i as usize);
-
-        distance = *new_offsets.add((i + 1) as usize) - *new_offsets.add(i as usize);
-        (*(*info).contexts.add(i as usize)).query_length = if distance != 0 { distance - 1 } else { 0 };
+        let distance: i32 = new_offsets[i + 1] - new_offsets[i];
+        context.query_length = if distance != 0 { distance - 1 } else { 0 };
 
         /* Set the frame and query index */
-        (*(*info).contexts.add(i as usize)).frame = blast_context_to_frame(prog, i);
+        context.frame = blast_context_to_frame(prog, i as u32);
 
-        (*(*info).contexts.add(i as usize)).query_index = blast_get_query_index_from_context(i as i32, prog);
-        i += 1;
+        context.query_index = blast_get_query_index_from_context(i as i32, prog);
     }
 }
 
@@ -470,21 +419,18 @@ pub unsafe extern "C-unwind" fn offset_array_to_context_offsets(
 ///                    for? [in]
 /// @return -1 if memory allocation failed; 0 on success
 pub unsafe extern "C-unwind" fn blast_get_one_query_structs(
-    one_query_info_ptr: *mut *mut BlastQueryInfo,
+    one_query_info_ptr: &mut Option<Box<BlastQueryInfo>>,
     one_query_ptr: *mut *mut BLAST_SequenceBlk,
     query_info: *const BlastQueryInfo,
     query: *mut BLAST_SequenceBlk,
     query_index: i32,
 ) -> i16 {
     let num_frames: i32;
-    let mut index: i32;
     let first_context: i32;
     let query_offset: i32;
-    let mut one_query_info: *mut BlastQueryInfo = null_mut();
     let mut one_query: *mut BLAST_SequenceBlk = null_mut();
 
-    if one_query_info_ptr.is_null()
-        || one_query_ptr.is_null()
+    if one_query_ptr.is_null()
         || query_info.is_null()
         || query.is_null()
         || query_index >= (*query_info).num_queries
@@ -494,47 +440,47 @@ pub unsafe extern "C-unwind" fn blast_get_one_query_structs(
 
     num_frames = (*query_info).last_context / (*query_info).num_queries + 1;
     first_context = query_index * num_frames;
-    query_offset = (*(*query_info).contexts.offset(first_context as isize)).query_offset;
+    query_offset = (*query_info).contexts()[first_context as usize].query_offset;
 
-    one_query_info = *one_query_info_ptr;
     /* If this hasn't been already done, allocate new query information
     structure. */
-    if one_query_info.is_null() {
-        one_query_info = calloc(1, size_of::<BlastQueryInfo>()).cast();
-        *one_query_info_ptr = one_query_info;
-        (*one_query_info).contexts = calloc(num_frames as usize, size_of::<BlastContextInfo>()).cast();
-    }
+    let one_query_info = one_query_info_ptr.get_or_insert_with(|| {
+        Box::new(BlastQueryInfo {
+            first_context: 0,
+            last_context: num_frames - 1,
+            num_queries: 1,
+            contexts: Some(CArray::with_defaults(num_frames as usize)),
+            max_length: 0,
+            min_length: 0,
+            pattern_info: None,
+        })
+    });
     one_query = *one_query_ptr;
     /* If this hasn't been already done, allocate new sequence block. */
     if one_query.is_null() {
         one_query = calloc(1, size_of::<BLAST_SequenceBlk>()).cast();
         *one_query_ptr = one_query;
     }
-    if one_query_info.is_null() || one_query.is_null() {
+    if one_query.is_null() {
         return -1;
     }
 
-    (*one_query_info).num_queries = 1;
-    (*one_query_info).last_context = num_frames - 1;
+    one_query_info.num_queries = 1;
+    one_query_info.last_context = num_frames - 1;
 
-    memcpy(
-        (*one_query_info).contexts.cast(),
-        (*query_info).contexts.offset(first_context as isize).cast(),
-        num_frames as usize * size_of::<BlastContextInfo>(),
-    );
+    let contexts = one_query_info.contexts_mut();
+    contexts.copy_from_slice(&(*query_info).contexts()[first_context as usize..(first_context + num_frames) as usize]);
 
     /* Make context offsets relative to this query. */
-    index = 0;
-    while index < num_frames {
-        (*(*one_query_info).contexts.offset(index as isize)).query_offset -= query_offset;
-        index += 1;
+    for context in &mut *contexts {
+        context.query_offset -= query_offset;
     }
 
     /* Fill the sequence block information for this one query. */
     memset(one_query.cast(), 0, size_of::<BLAST_SequenceBlk>());
     (*one_query).sequence = (*query).sequence.offset(query_offset as isize);
-    (*one_query).length = (*(*one_query_info).contexts.offset((num_frames - 1) as isize)).query_offset
-        + (*(*one_query_info).contexts.offset((num_frames - 1) as isize)).query_length;
+    let last = &contexts[(num_frames - 1) as usize];
+    (*one_query).length = last.query_offset + last.query_length;
     (*one_query).sequence_allocated = FALSE;
     (*one_query).oid = query_index;
 

@@ -249,7 +249,7 @@ pub unsafe fn rps_database(side: Side, domains: &[Vec<u8>], scale: f64) -> Box<R
             f!(side, blast_stat::blast_score_blk_free, oracle_blast_stat__BlastScoreBlkFree, (_))(sbp);
             give_back(side, blast_oracle::generated::oracle_blast_options__BlastScoringOptionsFree as _, own(&mut so).take());
             f!(side, blast_util::blast_sequence_blk_free, oracle_blast_util__BlastSequenceBlkFree, (_))(blk);
-            f!(side, blast_query_info::blast_query_info_free, oracle_blast_query_info__BlastQueryInfoFree, (_))(info);
+            free_info(side, info);
         }
         f!(side, blast_aalookup::blast_aa_lookup_finalize, oracle_blast_aalookup__BlastAaLookupFinalize, (_, _))(lut, eBackbone);
         // The legacy layout: hits point at the end of the word, holes in the overflow array closed.

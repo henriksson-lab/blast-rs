@@ -156,7 +156,7 @@ impl CSeedTop {
         let mut msg = vec![];
         // Safety: there is no query, for which PHI-BLAST doesn't look here
         unsafe {
-            let query_info = CBlastQueryInfo::new(blast_query_info_new(m_Program, 1));
+            let query_info = CBlastQueryInfo::new(blast_query_info_new(m_Program, 1).map_or(null_mut(), Box::into_raw));
             blast_setup_score_blk_init(null_mut(), query_info.get(), ptr(&score_options), m_Program, self.m_ScoreBlk.as_ptr(), 1.0, &mut msg, Some(blast_find_matrix_path));
         }
     }

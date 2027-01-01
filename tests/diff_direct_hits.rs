@@ -225,7 +225,7 @@ fn lists_of_hits() {
         let l = &**(*r).hit_lists_ptr();
         let mut n = 0;
         for i in 0..l.hsplist_count as usize { let h = &**l.lists_ptr().add(i); for j in 0..h.hspcnt as usize { (**h.hsps_ptr().add(j)).pat_info = Some(Box::new(SPHIHspInfo { index: n % 4, length: 0 })); n += 3 } }
-        let mut q: SPHIQueryInfo = std::mem::zeroed();
+        let mut q: SPHIQueryInfo = *blast_rs::algo::blast::core::pattern::sphi_query_info_new();
         say!(o, "{} {}", k!(s, phi_blast_hsp_results_split(r, null())).is_null(), k!(s, phi_blast_hsp_results_split(r, &q)).is_null());
         q.num_patterns = 5;
         let v = k!(s, phi_blast_hsp_results_split(r, &q));

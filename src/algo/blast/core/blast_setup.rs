@@ -16,7 +16,7 @@ use crate::algo::blast::core::blast_query_info::BlastQueryInfo;
 use crate::algo::blast::core::blast_seqsrc::{BlastSeqSrc, blast_seq_src_get_max_seq_len, blast_seq_src_get_min_seq_len, blast_seq_src_get_num_seqs, blast_seq_src_get_num_seqs_stats, blast_seq_src_get_seq_len, blast_seq_src_get_tot_len, blast_seq_src_get_tot_len_stats};
 use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_KarlinBlk, GET_MATRIX_PATH, blast_compute_length_adjustment, blast_get_alpha_beta, blast_get_nucl_alpha_beta, blast_gumbel_blk_calc, blast_karlin_blk_gapped_calc, blast_karlin_blk_nucl_gapped_calc, blast_score_blk_kbp_ideal_calc, blast_score_blk_kbp_ungapped_calc, blast_score_blk_matrix_fill, blast_score_blk_new, blast_score_freq_new, blast_score_set_ambig_res, karlin_blk, karlin_blks_alias, karlin_blks_ptr, matrix_name};
 use crate::algo::blast::core::blast_util::{blast_create_mixed_frame_dna_translation, blast_str_to_upper};
-use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT4_MAX, MAX, MIN, TRUE, blast_mem_dup};
+use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT4_MAX, MAX, MIN, TRUE};
 use crate::algo::blast::core::pattern::{SPHIPatternSearchBlk, phi_get_pattern_occurrences, sphi_query_info_new};
 
 /// See description in blast_setup.h
@@ -1142,7 +1142,7 @@ pub unsafe fn blast_set_phi_pattern_info(
     debug_assert!(blast_program_is_phi_blast(program) != 0);
     debug_assert!(!query_info.is_null() && !pattern_blk.is_null());
 
-    (*query_info).pattern_info = sphi_query_info_new();
+    (*query_info).pattern_info = Some(sphi_query_info_new());
 
     /* If pattern is not found in query, return failure status. */
     let pattern_blk = &*pattern_blk;
@@ -1166,11 +1166,11 @@ pub unsafe fn blast_set_phi_pattern_info(
 
     /* Save pattern probability, because it needs to be passed back to
     formatting stage, where lookup table will not be available. */
-    (*(*query_info).pattern_info).probability = (*pattern_blk).pattern_probability;
+    let pattern_info = (&mut (*query_info).pattern_info).as_mut().unwrap();
+    pattern_info.probability = (*pattern_blk).pattern_probability;
 
     /* Also needed for formatting. */
-    (*(*query_info).pattern_info).pattern =
-        blast_mem_dup(pattern.as_ptr().cast(), 1 + pattern.count_bytes()).cast();
+    pattern_info.pattern = Some(pattern.clone());
 
     /* Save minimal pattern length in the length adjustment field, because
     that is essentially its meaning. */

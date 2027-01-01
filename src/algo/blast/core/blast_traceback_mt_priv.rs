@@ -10,7 +10,7 @@ use crate::algo::blast::core::blast_message::{BLASTERR_INVALIDPARAM, BLASTERR_ME
 use crate::algo::blast::core::blast_options::{BlastEffectiveLengthsOptions, BlastExtensionOptions, BlastHitSavingOptions, BlastScoringOptions};
 use crate::algo::blast::core::blast_parameters::{BlastEffectiveLengthsParameters, BlastExtensionParameters, BlastHitSavingParameters, BlastScoringParameters};
 use crate::algo::blast::core::blast_program::EBlastProgramType;
-use crate::algo::blast::core::blast_query_info::{BlastQueryInfo, blast_query_info_dup, blast_query_info_free};
+use crate::algo::blast::core::blast_query_info::BlastQueryInfo;
 use crate::algo::blast::core::blast_seqsrc::{BlastSeqSrc, blast_seq_src_copy, blast_seq_src_free};
 use crate::algo::blast::core::blast_setup::blast_gap_align_set_up;
 use crate::algo::blast::core::blast_stat::BlastScoreBlk;
@@ -34,7 +34,7 @@ pub struct SThreadLocalData {
     /// Parameters for effective lengths calculations
     pub eff_len_params: Option<Box<BlastEffectiveLengthsParameters>>,
     /// The effective search space is modified
-    pub query_info: *mut BlastQueryInfo,
+    pub query_info: Option<Box<BlastQueryInfo>>,
     /// BlastSeqSrc so that each thread can set its own partial fetching
     pub seqsrc: *mut BlastSeqSrc,
     /// Structure to store results from this thread
@@ -66,7 +66,7 @@ pub unsafe extern "C-unwind" fn s_thread_local_data_free(mut tld: *mut SThreadLo
         (*tld).ext_params = None;
         (*tld).hit_params = None;
         (*tld).eff_len_params = None;
-        (*tld).query_info = blast_query_info_free((*tld).query_info);
+        (*tld).query_info = None;
         (*tld).seqsrc = blast_seq_src_free((*tld).seqsrc);
         (*tld).results = blast_hsp_results_free((*tld).results);
         sfree!(tld);
@@ -299,10 +299,7 @@ pub unsafe extern "C-unwind" fn s_thread_local_data_array_setup(
         if status != 0 {
             return status;
         }
-        (**(*array).tld.add(i as usize)).query_info = blast_query_info_dup(query_info);
-        if (**(*array).tld.add(i as usize)).query_info.is_null() {
-            return BLASTERR_MEMORY as i16;
-        }
+        (**(*array).tld.add(i as usize)).query_info = Some(Box::new((*query_info).clone()));
         (**(*array).tld.add(i as usize)).seqsrc = blast_seq_src_copy(seqsrc);
         if (**(*array).tld.add(i as usize)).seqsrc.is_null() {
             return BLASTERR_MEMORY as i16;

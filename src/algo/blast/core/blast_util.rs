@@ -6,10 +6,10 @@ use ncbi_toolkit::corelib::ncbiexpt::abort;
 use libc::{calloc, free, malloc, memcpy};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, CODON_LENGTH, COMPRESSION_RATIO, ESubjectMaskingType, NUM_FRAMES, NUM_STRANDS, SBlastProgress, SBlastTargetTranslation, SSeqRange, ePrelimSearch, sfree};
 use crate::algo::blast::core::blast_encoding::{AMINOACID_TO_NCBISTDAA, BLASTAA_SEQ_CODE, BLASTAA_SIZE, EBlastEncoding, NCBI4NA_TO_BLASTNA, eBlastEncodingNcbi2na, eBlastEncodingNcbi4na, eBlastEncodingNucleotide};
-use crate::algo::blast::core::c_array::{CText, TextRef, free_box};
+use crate::algo::blast::core::c_array::{CArray, CText, TextRef, free_box};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_program_is_valid, blast_query_is_nucleotide, blast_query_is_protein, blast_query_is_translated, blast_subject_is_nucleotide, blast_subject_is_translated, eBlastTypeBlastn, eBlastTypeBlastp, eBlastTypeBlastx, eBlastTypeMapping, eBlastTypePhiBlastn, eBlastTypePhiBlastp, eBlastTypePsiBlast, eBlastTypePsiTblastn, eBlastTypeRpsBlast, eBlastTypeRpsTblastn, eBlastTypeTblastn, eBlastTypeTblastx, eBlastTypeUndefined};
 use crate::algo::blast::core::blast_query_info::{BlastQueryInfo, query_info_get_seq_buf_len};
-use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_ResFreq, blast_res_freq_free, blast_res_freq_new, blast_res_freq_std_comp};
+use crate::algo::blast::core::blast_stat::{BlastScoreBlk, blast_res_freq_new, blast_res_freq_std_comp};
 use crate::algo::blast::core::ncbi_std::{ABS, Boolean, FALSE, INT1_MAX, MIN, NULLB, TRUE, blast_mem_dup};
 use ncbi_toolkit::c_compat::{post_inc, pre_dec, pre_inc};
 
@@ -1236,16 +1236,15 @@ pub unsafe extern "C-unwind" fn s_blast_get_translation_table(
 /// @param frame_offsets_ptr Offsets into the translation buffer for each
 ///                          frame. [out]
 /// @param mixed_seq_ptr Pointer to buffer for the mixed frame sequence [out]
-pub unsafe extern "C-unwind" fn blast_get_all_translations(
+pub unsafe fn blast_get_all_translations(
     nucl_seq: *const u8,
     encoding: EBlastEncoding,
     nucl_length: i32,
     genetic_code: *const u8,
-    translation_buffer_ptr: *mut *mut u8,
-    frame_offsets_ptr: *mut *mut u32,
+    translation_buffer_ptr: Option<&mut Option<CArray<u8>>>,
+    frame_offsets_ptr: Option<&mut Option<CArray<u32>>>,
     mixed_seq_ptr: *mut *mut u8,
 ) -> i16 {
-    let mut translation_buffer: *mut u8;
     let mixed_seq: *mut u8;
     let mut translation_table: *mut u8 = null_mut();
     let mut translation_table_rc: *mut u8 = null_mut();
@@ -1253,7 +1252,6 @@ pub unsafe extern "C-unwind" fn blast_get_all_translations(
     let mut offset: u32 = 0;
     let mut length: u32;
     let mut context: i32;
-    let mut frame_offsets: *mut u32;
     let mut frame: i16;
 
     let buffer_length: u32 = (2 * (nucl_length + 1) + 2) as u32;
@@ -1262,10 +1260,7 @@ pub unsafe extern "C-unwind" fn blast_get_all_translations(
         return -1;
     }
 
-    translation_buffer = malloc(buffer_length as usize).cast();
-    if translation_buffer.is_null() {
-        return -1;
-    }
+    let mut translation_buffer: CArray<u8> = CArray::with_defaults(buffer_length as usize);
 
     if encoding == eBlastEncodingNcbi4na {
         /* First produce the reverse strand of the nucleotide sequence */
@@ -1275,9 +1270,7 @@ pub unsafe extern "C-unwind" fn blast_get_all_translations(
         translation_table_rc = s_blast_get_translation_table(genetic_code, TRUE);
     }
 
-    frame_offsets = malloc((NUM_FRAMES + 1) as usize * size_of::<u32>()).cast();
-
-    *frame_offsets.add(0) = 0;
+    let mut frame_offsets: CArray<u32> = CArray::with_defaults((NUM_FRAMES + 1) as usize);
 
     context = 0;
     while context < NUM_FRAMES {
@@ -1289,7 +1282,7 @@ pub unsafe extern "C-unwind" fn blast_get_all_translations(
                     nucl_length,
                     nucl_seq,
                     frame,
-                    translation_buffer.add(offset as usize),
+                    translation_buffer[offset as usize..].as_mut_ptr(),
                 ) as u32;
             } else {
                 length = blast_translate_compressed_sequence(
@@ -1297,7 +1290,7 @@ pub unsafe extern "C-unwind" fn blast_get_all_translations(
                     nucl_length,
                     nucl_seq,
                     frame,
-                    translation_buffer.add(offset as usize),
+                    translation_buffer[offset as usize..].as_mut_ptr(),
                 ) as u32;
             }
         } else {
@@ -1306,7 +1299,7 @@ pub unsafe extern "C-unwind" fn blast_get_all_translations(
                 nucl_seq_rev,
                 nucl_length,
                 frame,
-                translation_buffer.add(offset as usize),
+                translation_buffer[offset as usize..].as_mut_ptr(),
                 genetic_code,
             ) as u32;
         }
@@ -1314,7 +1307,7 @@ pub unsafe extern "C-unwind" fn blast_get_all_translations(
         /* Increment offset by 1 extra byte for the sentinel NULLB
         between frames. */
         offset += length + 1;
-        *frame_offsets.offset((context + 1) as isize) = offset;
+        frame_offsets[(context + 1) as usize] = offset;
         context += 1;
     }
 
@@ -1341,24 +1334,19 @@ pub unsafe extern "C-unwind" fn blast_get_all_translations(
             while i <= nucl_length {
                 context = i % CODON_LENGTH;
                 offset = (i / CODON_LENGTH) as u32;
-                *post_inc!(seq) = *translation_buffer
-                    .add((*frame_offsets.offset((index + context) as isize) + offset) as usize);
+                *post_inc!(seq) = translation_buffer[(frame_offsets[(index + context) as usize] + offset) as usize];
                 i += 1;
             }
             index += CODON_LENGTH;
         }
         *seq = NULLB as u8;
     }
-    if !translation_buffer_ptr.is_null() {
-        *translation_buffer_ptr = translation_buffer;
-    } else {
-        sfree!(translation_buffer);
+    if let Some(out) = translation_buffer_ptr {
+        *out = Some(translation_buffer);
     }
 
-    if !frame_offsets_ptr.is_null() {
-        *frame_offsets_ptr = frame_offsets;
-    } else {
-        sfree!(frame_offsets);
+    if let Some(out) = frame_offsets_ptr {
+        *out = Some(frame_offsets);
     }
 
     0
@@ -1565,8 +1553,8 @@ pub unsafe extern "C-unwind" fn blast_target_translation_new(
                 eBlastEncodingNcbi4na,
                 (*subject_blk).length,
                 gen_code_string,
-                null_mut(),
-                null_mut(),
+                None,
+                None,
                 &raw mut (*subject_blk).oof_sequence,
             );
             (*subject_blk).oof_sequence_allocated = TRUE;
@@ -1621,13 +1609,10 @@ pub fn blast_get_standard_aa_probabilities() -> [f64; BLASTAA_SIZE as usize] {
         sbp.alphabet_size = BLASTAA_SIZE as i16;
         sbp.protein_alphabet = TRUE;
 
-        let standard_probabilities: *mut Blast_ResFreq = blast_res_freq_new(&raw mut sbp);
-        blast_res_freq_std_comp(&raw mut sbp, standard_probabilities);
+        let mut standard_probabilities = blast_res_freq_new(&sbp);
+        blast_res_freq_std_comp(&sbp, &mut standard_probabilities);
 
-        let retval = core::array::from_fn(|i| *(*standard_probabilities).prob.add(i));
-
-        blast_res_freq_free(standard_probabilities);
-        retval
+        core::array::from_fn(|i| standard_probabilities.prob0[i])
     }
 }
 

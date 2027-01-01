@@ -623,39 +623,26 @@ pub unsafe extern "C-unwind" fn blast_hsp_clone(hsp: *const BlastHSP) -> *mut Bl
 /// Count the number of occurrences of pattern in sequence, which
 /// do not overlap by more than half the pattern match length.
 /// @param query_info Query information structure, containing pattern info. [in]
-pub unsafe extern "C-unwind" fn phi_blast_get_effective_number_of_patterns(
-    query_info: *const BlastQueryInfo,
-) -> i32 {
-    let mut index: i32; /*loop index*/
+pub extern "C-unwind" fn phi_blast_get_effective_number_of_patterns(query_info: &BlastQueryInfo) -> i32 {
     let mut last_effective_occurrence: i32; /*last nonoverlapping occurrence*/
     let mut count: i32; /* Count of effective (nonoverlapping) occurrences */
-    let min_pattern_length: i32;
-    let pat_info: *mut SPHIQueryInfo;
 
-    debug_assert!(
-        !query_info.is_null() && !(*query_info).pattern_info.is_null() && !(*query_info).contexts_ptr().is_null()
-    );
+    let pat_info = query_info.pattern_info.as_ref().unwrap();
 
-    pat_info = (*query_info).pattern_info;
-
-    if (*pat_info).num_patterns <= 1 {
-        return (*pat_info).num_patterns;
+    if pat_info.num_patterns <= 1 {
+        return pat_info.num_patterns;
     }
 
     /* Minimal length of a pattern is saved in the length adjustment field. */
-    min_pattern_length = (*query_info).contexts()[0].length_adjustment;
+    let min_pattern_length: i32 = query_info.contexts()[0].length_adjustment;
 
     count = 1;
-    last_effective_occurrence = (*(*pat_info).occurrences.add(0)).offset;
-    index = 1;
-    while index < (*pat_info).num_patterns {
-        if ((*(*pat_info).occurrences.offset(index as isize)).offset - last_effective_occurrence) * 2
-            > min_pattern_length
-        {
-            last_effective_occurrence = (*(*pat_info).occurrences.offset(index as isize)).offset;
+    last_effective_occurrence = pat_info.occurrences[0].offset;
+    for occurrence in &pat_info.occurrences[1..pat_info.num_patterns as usize] {
+        if (occurrence.offset - last_effective_occurrence) * 2 > min_pattern_length {
+            last_effective_occurrence = occurrence.offset;
             count += 1;
         }
-        index += 1;
     }
 
     count
@@ -683,7 +670,7 @@ pub unsafe extern "C-unwind" fn s_hspphi_get_evalue(
     /* We have the actual number of occurrences of pattern in db. */
     (*hsp).evalue = param_c
         * (1.0 + lambda * (*hsp).score as f64)
-        * phi_blast_get_effective_number_of_patterns(query_info) as f64
+        * phi_blast_get_effective_number_of_patterns(&*query_info) as f64
         * (*pattern_blk).num_patterns_db as f64
         * exp(-lambda * (*hsp).score as f64);
 }

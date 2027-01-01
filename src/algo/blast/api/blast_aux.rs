@@ -19,7 +19,6 @@ use crate::algo::blast::core::blast_stat::*;
 use crate::algo::blast::core::blast_util::*;
 use crate::algo::blast::core::gencode_singleton::*;
 use crate::algo::blast::core::lookup_wrap::*;
-use crate::algo::blast::core::pattern::sphi_query_info_free;
 use crate::algo::blast::core::ncbi_std::INT1_MAX;
 use ncbi_toolkit::corelib::ncbidiag::{CDiagHandler, SDiagMessage, get_diag_handler};
 use ncbi_toolkit::corelib::ncbiexpt::CException;
@@ -119,7 +118,7 @@ use crate::algo::blast::core::c_array::free_box;
 
 DECLARE_AUTO_CLASS_WRAPPER! {
     CBLAST_SequenceBlk, BLAST_SequenceBlk, blast_sequence_blk_free;
-    CBlastQueryInfo, BlastQueryInfo, blast_query_info_free;
+    CBlastQueryInfo, BlastQueryInfo, free_box;
     CQuerySetUpOptions, QuerySetUpOptions, free_box;
     CLookupTableOptions, LookupTableOptions, free_box;
     CLookupTableWrap, LookupTableWrap, lookup_table_wrap_free;
@@ -138,7 +137,7 @@ DECLARE_AUTO_CLASS_WRAPPER! {
     CBlastSeqSrcIterator, BlastSeqSrcIterator, blast_seq_src_iterator_free;
     CBlastMaskLoc, BlastMaskLoc, free_box;
     CSBlastProgress, SBlastProgress, s_blast_progress_free;
-    CSPHIQueryInfo, SPHIQueryInfo, sphi_query_info_free;
+    CSPHIQueryInfo, SPHIQueryInfo, free_box;
 }
 
 /// Function object to assist in finding all CSeqLocInfo objects which corresponds to a given frame:

@@ -4,7 +4,7 @@ use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastOffsetPair};
 use crate::algo::blast::core::blast_encoding::{AMINOACID_TO_NCBISTDAA, BLASTAA_SIZE, IUPACNA_TO_NCBI4NA};
 use crate::algo::blast::core::blast_message::{Blast_Message, blast_message_write, eBlastSevWarning, kBlastMessageNoContext};
 use crate::algo::blast::core::blast_options::{ePhiLookupTable, ePhiNaLookupTable};
-use crate::algo::blast::core::blast_stat::{BlastScoreBlk, blast_res_freq_free, blast_res_freq_new, blast_res_freq_std_comp};
+use crate::algo::blast::core::blast_stat::{BlastScoreBlk, blast_res_freq_new, blast_res_freq_std_comp};
 use crate::algo::blast::core::blast_util::NCBI2NA_UNPACK_BASE;
 use crate::algo::blast::core::c_array::{CText, TextRef};
 use crate::algo::blast::core::lookup_wrap::LookupTableWrap;
@@ -450,12 +450,9 @@ pub unsafe fn sphi_pattern_search_blk_new(
 
     let mut prob = [0.0; PHI_ASCII_SIZE as usize];
     {
-        let rfp = blast_res_freq_new(sbp);
-        blast_res_freq_std_comp(sbp, rfp);
-        let size = (*sbp).alphabet_size as usize;
-        prob[..size].copy_from_slice(core::slice::from_raw_parts((*rfp).prob, size));
-        /* Free the residue frequencies structure - it's no longer needed */
-        blast_res_freq_free(rfp);
+        let mut rfp = blast_res_freq_new(&*sbp);
+        blast_res_freq_std_comp(&*sbp, &mut rfp);
+        prob[..rfp.prob0.len()].copy_from_slice(&rfp.prob0);
     }
 
     wildcard_product = 1;

@@ -46,6 +46,6 @@ fn printed_parameters() {
         let t = std::fs::read_to_string(&path).unwrap();
         std::fs::remove_file(&path).unwrap();
         say!(o, "{}", t.lines().filter(|l| l.contains("lambda") || !l.contains("0x")).collect::<Vec<_>>().join("\n"));
-        k!(s, blast_sequence_blk_free(blk)); k!(s, blast_query_info_free(info));
+        k!(s, blast_sequence_blk_free(blk)); free_info(s, info);
     });
 }

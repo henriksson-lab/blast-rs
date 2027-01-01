@@ -1,15 +1,12 @@
 //! Port of `include/algo/blast/core/pattern.h` and `src/algo/blast/core/pattern.c` (NCBI BLAST+ 2.17.0).
 
-use core::ffi::CStr;
-use core::ptr::null_mut;
 use core::cell::RefCell;
 use core::ops::{Deref, DerefMut};
-use libc::{calloc, realloc};
-use crate::algo::blast::core::c_array::CText;
-use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastSeqLoc, SPHIPatternInfo, SPHIQueryInfo, sfree};
+use crate::algo::blast::core::c_array::{CArray, CText};
+use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastSeqLoc, SPHIPatternInfo, SPHIQueryInfo};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, eBlastTypePhiBlastn, eBlastTypePhiBlastp};
 use crate::algo::blast::core::blast_query_info::{BlastQueryInfo, blast_query_info_get_query_length};
-use crate::algo::blast::core::ncbi_std::{Boolean, INT4_MAX, MIN, blast_mem_dup};
+use crate::algo::blast::core::ncbi_std::{Boolean, INT4_MAX, MIN};
 
 // ===== include/algo/blast/core/pattern.h =====
 
@@ -594,84 +591,40 @@ pub fn find_pattern_hits(hit_array: &mut [i32], seq: &[u8], len: i32, is_dna: Bo
     s_find_hits_very_long(hit_array, seq, len, is_dna, pattern_blk)
 }
 
-pub unsafe extern "C-unwind" fn sphi_query_info_new() -> *mut SPHIQueryInfo {
-    let pattern_info: *mut SPHIQueryInfo;
+pub extern "C-unwind" fn sphi_query_info_new() -> Box<SPHIQueryInfo> {
     /* Minimal allocation size for the array
     of pattern occurrences. */
     let k_min_phi_lookup_size: i32 = 8;
 
-    pattern_info = calloc(1, size_of::<SPHIQueryInfo>()).cast();
-    if pattern_info.is_null() {
-        return null_mut();
-    }
-    (*pattern_info).allocated_size = k_min_phi_lookup_size;
-    (*pattern_info).occurrences = calloc(k_min_phi_lookup_size as usize, size_of::<SPHIPatternInfo>()).cast();
-    if (*pattern_info).occurrences.is_null() {
-        return null_mut();
-    }
-    pattern_info
-}
-
-/// Frees the pattern information structure.
-/// @param pat_info Structure to free. [in]
-/// @return NULL.
-pub unsafe extern "C-unwind" fn sphi_query_info_free(mut pat_info: *mut SPHIQueryInfo) -> *mut SPHIQueryInfo {
-    if !pat_info.is_null() {
-        sfree!((*pat_info).occurrences);
-        sfree!((*pat_info).pattern);
-        sfree!(pat_info);
-    }
-    null_mut()
-}
-
-/// Copies the SPHIQueryInfo structure.
-/// @param pat_info Structure to copy [in]
-/// @return New structure.
-pub unsafe extern "C-unwind" fn sphi_query_info_copy(pat_info: *const SPHIQueryInfo) -> *mut SPHIQueryInfo {
-    let mut retval: *mut SPHIQueryInfo = null_mut();
-
-    if pat_info.is_null() {
-        return retval;
-    }
-
-    retval = blast_mem_dup(pat_info.cast(), size_of::<SPHIQueryInfo>()).cast();
-    (*retval).pattern = blast_mem_dup((*pat_info).pattern.cast(), 1 + CStr::from_ptr((*pat_info).pattern).count_bytes()).cast();
-    (*retval).occurrences = blast_mem_dup(
-        (*pat_info).occurrences.cast(),
-        (*pat_info).num_patterns as usize * size_of::<SPHIPatternInfo>(),
-    )
-    .cast();
-    retval
+    Box::new(SPHIQueryInfo {
+        num_patterns: 0,
+        occurrences: CArray::with_defaults(k_min_phi_lookup_size as usize),
+        allocated_size: k_min_phi_lookup_size,
+        probability: 0.0,
+        pattern: None,
+    })
 }
 
 /// Adds a new pattern hit to the PHI BLAST pseudo lookup table.
 /// @param pattern_info The query pattern information structure. [in] [out]
 /// @param offset Offset in query at which pattern was found. [in]
 /// @param length Length of the pattern at this offset. [in]
-pub unsafe extern "C-unwind" fn s_phi_blast_add_pattern_hit(
-    pattern_info: *mut SPHIQueryInfo,
+pub extern "C-unwind" fn s_phi_blast_add_pattern_hit(
+    pattern_info: &mut SPHIQueryInfo,
     offset: i32,
     length: i32,
 ) -> i16 {
-    let occurrence_array: *mut SPHIPatternInfo;
-    let pat_index: i32 = (*pattern_info).num_patterns;
+    let pat_index: i32 = pattern_info.num_patterns;
 
-    if pat_index >= (*pattern_info).allocated_size {
-        occurrence_array = realloc(
-            (*pattern_info).occurrences.cast(),
-            (2 * (*pattern_info).allocated_size) as usize * size_of::<SPHIPatternInfo>(),
-        )
-        .cast();
-        if occurrence_array.is_null() {
-            return -1;
-        }
-        (*pattern_info).occurrences = occurrence_array;
-        (*pattern_info).allocated_size *= 2;
+    if pat_index >= pattern_info.allocated_size {
+        pattern_info.allocated_size *= 2;
+        let mut occurrence_array: CArray<SPHIPatternInfo> = CArray::with_defaults(pattern_info.allocated_size as usize);
+        occurrence_array[..pat_index as usize].copy_from_slice(&pattern_info.occurrences[..pat_index as usize]);
+        pattern_info.occurrences = occurrence_array;
     }
 
-    (*(*pattern_info).occurrences.offset(pat_index as isize)).offset = offset;
-    (*(*pattern_info).occurrences.offset(pat_index as isize)).length = length;
-    (*pattern_info).num_patterns += 1;
+    pattern_info.occurrences[pat_index as usize] = SPHIPatternInfo { offset, length };
+    pattern_info.num_patterns += 1;
 
     0
 }
@@ -699,10 +652,6 @@ pub unsafe fn phi_get_pattern_occurrences(
     let program: EBlastProgramType =
         (if is_dna != 0 { eBlastTypePhiBlastn as i32 } else { eBlastTypePhiBlastp as i32 })
             as EBlastProgramType;
-    let pattern_info: *mut SPHIQueryInfo = (*query_info).pattern_info;
-
-    debug_assert!(!pattern_info.is_null());
-
     let mut hit_array = vec![0i32; 2 * (*query).length as usize];
 
     loc = location;
@@ -720,10 +669,10 @@ pub unsafe fn phi_get_pattern_occurrences(
             if hit[1] + from == 0 && length == blast_query_info_get_query_length(&*query_info, program, 0) {
                 return INT4_MAX;
             }
-            s_phi_blast_add_pattern_hit(pattern_info, hit[1] + from, length);
+            s_phi_blast_add_pattern_hit((&mut (*query_info).pattern_info).as_mut().unwrap(), hit[1] + from, length);
         }
         loc = here.next.as_deref();
     }
 
-    (*pattern_info).num_patterns
+    (&(*query_info).pattern_info).as_ref().unwrap().num_patterns
 }

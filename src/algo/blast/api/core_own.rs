@@ -93,9 +93,8 @@ impl CSBlastProgress {
 impl CBlastQueryInfo {
     /// `BlastQueryInfoNew()`. None if there isn't enough memory
     pub fn with_queries(program: EBlastProgramType, num_queries: i32) -> Option<Self> {
-        // Safety: it only allocates
-        let r = unsafe { Self::new(blast_query_info_new(program, num_queries)) };
-        (!r.get().is_null()).then_some(r)
+        // Safety: nothing else has it
+        blast_query_info_new(program, num_queries).map(|info| unsafe { Self::new(Box::into_raw(info)) })
     }
 }
 

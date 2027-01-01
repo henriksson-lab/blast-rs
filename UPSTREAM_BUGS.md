@@ -948,3 +948,18 @@ When the end of an alignment is trimmed, the subject bases that were removed are
 - Port: reproduced
 
 The right overhang of the second alignment is copied over that of the first, but `right_len` of the merged alignment isn't set to the new length. If the new one is longer, its end isn't used; if it is shorter, old bases follow it. Whether this changes an alignment hasn't been tested. Suggested fix: set `right_len` to `new_right_len`.
+
+### BLAST-B073: igblastn counts matches of a domain with letters of another alignment
+- Type: logic
+- Effect: wrong-result
+- Trigger: option
+- Severity: medium
+- Security: possible
+- Evidence: reproduced
+- Location: objtools/align_format/tabular.cpp:3115, CIgBlastTabularInfo::x_ComputeIgDomain
+- Upstream: found in IgBLAST 1.22.0 (line 3069) and 2.17.0; latest checked: 2.17.0 (2027-01-01); reported: unknown
+- Port: partial
+
+Where the query and the V gene differ, the function looks for a gap in `m_SubjectSeq[i]` instead of `m_VAlign[i]`. That is the subject of the alignment that was set last, and it may be shorter, so this also reads past its end. The answer decides whether a mismatch or a gap is counted and where the domain ends. That changes the identity.
+
+IgBLAST 1.22.0, `-outfmt 19 -clonotype_out`, the same command 25 times: the minimum, maximum and mean identity of one clonotype were 87.6, 87.6, 87.6 in 21 runs, 87.1, 87.6, 87.5 in 2 and 87.1, 87.2, 87.2 in 2. That the line above is the cause follows from reading the code. The port uses the same string but takes a position after its end as no gap, and gave the first result in 25 of 25 runs. Suggested fix: use `m_VAlign[i]`.

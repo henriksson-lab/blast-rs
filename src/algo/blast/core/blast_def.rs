@@ -1,7 +1,7 @@
 //! Port of `include/algo/blast/core/blast_def.h` (NCBI BLAST+ 2.17.0).
 
-use crate::algo::blast::core::c_array::CArray;
-use core::ffi::{c_char, c_void};
+use crate::algo::blast::core::c_array::{CArray, CText};
+use core::ffi::c_void;
 use crate::algo::blast::core::blast_program::EBlastProgramType;
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, TRUE};
 
@@ -259,7 +259,7 @@ pub struct BLAST_SequenceBlk {
 
 /// Information about a single pattern occurence in the query.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct SPHIPatternInfo {
     /// Starting offset of this pattern occurrence.
     pub offset: i32,
@@ -270,19 +270,19 @@ pub struct SPHIPatternInfo {
 /// In PHI BLAST, structure containing information about all pattern
 /// occurrences in query.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct SPHIQueryInfo {
     /// Number of pattern occurrences in query.
     pub num_patterns: i32,
     /// Array of pattern occurrence information
     /// structures.
-    pub occurrences: *mut SPHIPatternInfo,
+    pub occurrences: CArray<SPHIPatternInfo>,
     /// Allocated size of the occurrences array.
     pub allocated_size: i32,
     /// Estimated probability of the pattern
     pub probability: f64,
     /// Pattern used, saved here for formatting purposes.
-    pub pattern: *mut c_char,
+    pub pattern: Option<CText>,
 }
 
 /// Information about target translations.

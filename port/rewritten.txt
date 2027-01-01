@@ -298,3 +298,13 @@ s_BlastHSPCollectorNew | -query_info | not used
 s_BlastHSPCollectorNew | -sequence | not used
 s_BlastHSPBestHitNew | -sequence | not used
 s_BlastHSPCullingNew | -sequence | not used
+Blast_ResFreqFree | gone | a Box
+BlastResCompDestruct | gone | a Box
+SCompressedAlphabetFree | gone | a Box
+SPHIQueryInfoFree | gone | a Box
+SPHIQueryInfoCopy | gone | Clone
+BlastQueryInfoFree | gone | a Box
+BlastQueryInfoDup | gone | Clone
+s_BlastSearchEngineCoreCleanUp | gone | all of it is owned
+BlastResCompStr | -length | the slice has the length
+Blast_ResFreqString | -length | the slice has the length
