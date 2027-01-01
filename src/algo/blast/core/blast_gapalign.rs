@@ -15,7 +15,7 @@ use crate::algo::blast::core::blast_options::{BlastHitSavingOptions, BlastScorin
 use crate::algo::blast::core::blast_parameters::{BlastExtensionParameters, BlastHitSavingParameters, BlastInitialWordParameters, BlastScoringParameters};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_program_is_rps_blast, blast_subject_is_translated, eBlastTypeBlastn, eBlastTypeBlastx, eBlastTypeMapping, eBlastTypePhiBlastn, eBlastTypeRpsBlast, eBlastTypeTblastn};
 use crate::algo::blast::core::blast_query_info::{BlastContextInfo, BlastQueryInfo, b_search_context_info, blast_get_query_index_from_context, blast_get_query_index_from_query_offset};
-use crate::algo::blast::core::blast_stat::BlastScoreBlk;
+use crate::algo::blast::core::blast_stat::{BlastScoreBlk, score_matrix};
 use crate::algo::blast::core::blast_util::{FENCE_SENTRY, NCBI2NA_UNPACK_BASE, blast_frame_to_context};
 use crate::algo::blast::core::gapinfo::{EGapAlignOpType, GapEditScript, GapPrelimEditBlock, GapStateArrayStruct, eGapAlignDel, eGapAlignIns, eGapAlignSub, gap_edit_script_new, gap_prelim_edit_block_add, gap_prelim_edit_block_reset};
 use crate::algo::blast::core::greedy_align::{GREEDY_MAX_COST, GREEDY_MAX_COST_FRACTION, SGreedyAlignMem, SGreedyOffset, SGreedySeed, blast_affine_greedy_align, mb_space_new};
@@ -402,7 +402,7 @@ pub unsafe fn align_ex(
     let mut script_col: u8;
     let num_extra_cells: i32;
     'done: {
-        matrix = (*(*(*gap_align).sbp).matrix).data;
+        matrix = score_matrix((*gap_align).sbp).rows_ptr();
         if (*gap_align).position_based != 0 {
             pssm = (*(*(*(*gap_align).sbp).psi_matrix).pssm).data;
         }
@@ -759,7 +759,7 @@ pub unsafe fn blast_semi_gapped_align(
     }
 
     /* do initialization and sanity-checking */
-    matrix = (*(*(*gap_align).sbp).matrix).data;
+    matrix = score_matrix((*gap_align).sbp).rows_ptr();
     if (*gap_align).position_based != 0 {
         pssm = (*(*(*(*gap_align).sbp).psi_matrix).pssm).data;
     }
@@ -1011,7 +1011,7 @@ pub unsafe extern "C-unwind" fn s_restricted_gapped_align(
     let mut best_score: i32;
     let num_extra_cells: i32;
 
-    matrix = (*(*(*gap_align).sbp).matrix).data;
+    matrix = score_matrix((*gap_align).sbp).rows_ptr();
     if (*gap_align).position_based != 0 {
         pssm = (*(*(*(*gap_align).sbp).psi_matrix).pssm).data;
     }
@@ -1366,7 +1366,7 @@ pub unsafe fn s_out_of_frame_align_with_traceback(
     let num_extra_cells: i32;
 
     /* do initialization and sanity-checking */
-    matrix = (*(*(*gap_align).sbp).matrix).data;
+    matrix = score_matrix((*gap_align).sbp).rows_ptr();
     if (*gap_align).position_based != 0 {
         pssm = (*(*(*(*gap_align).sbp).psi_matrix).pssm).data;
     }
@@ -1963,7 +1963,7 @@ pub unsafe fn s_out_of_frame_gapped_align(
     }
 
     /* do initialization and sanity-checking */
-    matrix = (*(*(*gap_align).sbp).matrix).data;
+    matrix = score_matrix((*gap_align).sbp).rows_ptr();
     if (*gap_align).position_based != 0 {
         pssm = (*(*(*(*gap_align).sbp).psi_matrix).pssm).data;
     }
@@ -3185,7 +3185,7 @@ pub unsafe extern "C-unwind" fn s_blast_align_packed_nucl(
     let mut best_score: i32;
 
     /* do initialization and sanity-checking */
-    matrix = (*(*(*gap_align).sbp).matrix).data;
+    matrix = score_matrix((*gap_align).sbp).rows_ptr();
     *a_offset = 0;
     *b_offset = 0;
     gap_open = (*score_params).gap_open;
@@ -3409,7 +3409,7 @@ pub unsafe extern "C-unwind" fn blast_get_offsets_for_gapped_alignment(
     index1 = q_start;
     while index1 < hsp_end {
         if position_based == 0 {
-            score += *(*(*(*sbp).matrix).data.add(*query_var as usize)).add(*subject_var as usize);
+            score += *(*score_matrix(sbp).rows_ptr().add(*query_var as usize)).add(*subject_var as usize);
         } else {
             score += *(*(*(*(*sbp).psi_matrix).pssm).data.offset(index1 as isize)).add(*subject_var as usize);
         }
@@ -3423,9 +3423,9 @@ pub unsafe extern "C-unwind" fn blast_get_offsets_for_gapped_alignment(
     index1 = q_start + HSP_MAX_WINDOW;
     while index1 < hsp_end {
         if position_based == 0 {
-            score -= *(*(*(*sbp).matrix).data.add(*query_var.offset(-(HSP_MAX_WINDOW as isize)) as usize))
+            score -= *(*score_matrix(sbp).rows_ptr().add(*query_var.offset(-(HSP_MAX_WINDOW as isize)) as usize))
                 .add(*subject_var.offset(-(HSP_MAX_WINDOW as isize)) as usize);
-            score += *(*(*(*sbp).matrix).data.add(*query_var as usize)).add(*subject_var as usize);
+            score += *(*score_matrix(sbp).rows_ptr().add(*query_var as usize)).add(*subject_var as usize);
         } else {
             score -= *(*(*(*(*sbp).psi_matrix).pssm).data.offset((index1 - HSP_MAX_WINDOW) as isize))
                 .add(*subject_var.offset(-(HSP_MAX_WINDOW as isize)) as usize);
@@ -3454,7 +3454,7 @@ pub unsafe extern "C-unwind" fn blast_get_offsets_for_gapped_alignment(
         index1 = (*hsp).query.end - HSP_MAX_WINDOW;
         while index1 < (*hsp).query.end {
             if position_based == 0 {
-                score += *(*(*(*sbp).matrix).data.add(*query_var as usize)).add(*subject_var as usize);
+                score += *(*score_matrix(sbp).rows_ptr().add(*query_var as usize)).add(*subject_var as usize);
             } else {
                 score +=
                     *(*(*(*(*sbp).psi_matrix).pssm).data.offset(index1 as isize)).add(*subject_var as usize);
@@ -3606,7 +3606,7 @@ pub unsafe extern "C-unwind" fn blast_get_start_for_gapped_alignment(
     index1 = q_start as i32;
     while index1 < hsp_end {
         if position_based == 0 {
-            score += *(*(*(*sbp).matrix).data.add(*query_var as usize)).add(*subject_var as usize);
+            score += *(*score_matrix(sbp).rows_ptr().add(*query_var as usize)).add(*subject_var as usize);
         } else {
             score += *(*(*(*(*sbp).psi_matrix).pssm).data.offset(index1 as isize)).add(*subject_var as usize);
         }
@@ -3620,9 +3620,9 @@ pub unsafe extern "C-unwind" fn blast_get_start_for_gapped_alignment(
     index1 = (q_start + HSP_MAX_WINDOW as u32) as i32;
     while index1 < hsp_end {
         if position_based == 0 {
-            score -= *(*(*(*sbp).matrix).data.add(*query_var.offset(-(HSP_MAX_WINDOW as isize)) as usize))
+            score -= *(*score_matrix(sbp).rows_ptr().add(*query_var.offset(-(HSP_MAX_WINDOW as isize)) as usize))
                 .add(*subject_var.offset(-(HSP_MAX_WINDOW as isize)) as usize);
-            score += *(*(*(*sbp).matrix).data.add(*query_var as usize)).add(*subject_var as usize);
+            score += *(*score_matrix(sbp).rows_ptr().add(*query_var as usize)).add(*subject_var as usize);
         } else {
             score -= *(*(*(*(*sbp).psi_matrix).pssm).data.offset((index1 - HSP_MAX_WINDOW) as isize))
                 .add(*subject_var.offset(-(HSP_MAX_WINDOW as isize)) as usize);

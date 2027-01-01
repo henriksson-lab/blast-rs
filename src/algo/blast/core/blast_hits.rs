@@ -17,7 +17,7 @@ use crate::algo::blast::core::blast_parameters::{BlastHitSavingParameters, Blast
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_program_is_phi_blast, blast_program_is_rps_blast, blast_query_is_translated, blast_subject_is_nucleotide, blast_subject_is_translated, eBlastTypeBlastn, eBlastTypeRpsTblastn, eBlastTypeTblastn};
 use crate::algo::blast::core::blast_query_info::BlastQueryInfo;
 use crate::algo::blast::core::blast_seqsrc::{BLAST_SEQSRC_EXCLUDED, BlastSeqSrc, BlastSeqSrcGetSeqArg, blast_seq_src_get_sequence, blast_seq_src_release_sequence};
-use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_KarlinBlk, blast_gap_decay_divisor, blast_karlin_sto_e_simple, blast_spouge_sto_e};
+use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_KarlinBlk, blast_gap_decay_divisor, blast_karlin_sto_e_simple, blast_spouge_sto_e, score_matrix};
 use crate::algo::blast::core::blast_util::{FENCE_SENTRY, MAX_FULL_TRANSLATION, blast_frame_to_context, blast_get_partial_translation, blast_get_translation, blast_target_translation_free, blast_target_translation_new, get_reverse_nucl_sequence};
 use crate::algo::blast::core::gapinfo::{GapEditScript, eGapAlignDel, eGapAlignDel1, eGapAlignDel2, eGapAlignIns, eGapAlignIns1, eGapAlignIns2, eGapAlignSub, gap_edit_script_dup, gap_edit_script_new, gap_edit_script_partial_copy};
 use crate::algo::blast::core::jumper::{JumperEditsBlock, SequenceOverhangs, jumper_edits_block_dup, jumper_edits_block_free, sequence_overhangs_free};
@@ -727,7 +727,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_reevaluate_with_ambiguities_gapped(
     let k_residue_mask: u8 = 0x0f;
     let cutoff_score: i32 = (&(*hit_params).cutoffs)[(*hsp).context as usize].cutoff_score;
 
-    matrix = (*(*sbp).matrix).data;
+    matrix = score_matrix(sbp).rows_ptr();
 
     /* For a non-affine greedy case, calculate the real value of the gap
     extension penalty. Multiply all scores by 2 if it is not integer. */
@@ -969,7 +969,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_reevaluate_with_ambiguities_ungapped(
     let hsp_length: i32 = (*hsp).query.end - (*hsp).query.offset;
     let cutoff_score: i32 = (&(*word_params).cutoffs)[(*hsp).context as usize].cutoff_score;
 
-    matrix = (*(*sbp).matrix).data;
+    matrix = score_matrix(sbp).rows_ptr();
 
     query = query_start.offset((*hsp).query.offset as isize);
     subject = subject_start.offset((*hsp).subject.offset as isize);
@@ -1074,7 +1074,7 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_get_num_identities_and_positives(
 
     if !sbp.is_null() {
         if (*sbp).protein_alphabet != 0 {
-            matrix = (*(*sbp).matrix).data;
+            matrix = score_matrix(sbp).rows_ptr();
         }
     }
 
@@ -1185,7 +1185,7 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_get_oof_num_identities_and_positives
 
     if !sbp.is_null() {
         if (*sbp).protein_alphabet != 0 {
-            matrix = (*(*sbp).matrix).data;
+            matrix = score_matrix(sbp).rows_ptr();
         }
     }
 

@@ -522,7 +522,7 @@ fn matrix_reports() {
             std::fs::write(&f, t).unwrap();
             let sbp = k!(s, blast_score_blk_new(BLASTAA_SEQ_CODE as u8, 1));
             say!(o, "{i} {}", read_matrix(s, sbp, &f, true));
-            if i < 2 { for r in 0..28 { say!(o, "{:?}", std::slice::from_raw_parts(*(*(*sbp).matrix).data.add(r), 28)) } }
+            if i < 2 { for r in 0..28 { say!(o, "{:?}", std::slice::from_raw_parts(*score_matrix(sbp).rows_ptr().add(r), 28)) } }
             say!(o, "{}", k!(s, blast_score_blk_check(sbp)));
             k!(s, blast_score_blk_free(sbp));
         }
@@ -539,7 +539,7 @@ fn matrix_reports() {
             let sbp = k!(s, blast_score_blk_new(BLASTNA_SEQ_CODE as u8, 1));
             let status = read_matrix(s, sbp, &f, false);
             say!(o, "{i} {status}");
-            if status == 0 { say!(o, "{}", hex((*(*sbp).matrix).lambda)); for r in 0..16 { say!(o, "{:?}", std::slice::from_raw_parts(*(*(*sbp).matrix).data.add(r), 16)) } }
+            if status == 0 { say!(o, "{}", hex(score_matrix(sbp).lambda)); for r in 0..16 { say!(o, "{:?}", std::slice::from_raw_parts(*score_matrix(sbp).rows_ptr().add(r), 16)) } }
             if s == Side::C {
                 let mut c = (&raw const (*sbp).comments).cast::<*mut ListNode>().read();
                 while !c.is_null() { say!(o, "{:?}", CStr::from_ptr((*c).ptr.cast())); c = (*c).next }
@@ -725,7 +725,7 @@ fn composition_helpers() {
         let bg: Vec<f64> = (0..28).map(|i| if std.is_null() { 0.05 } else { 0.03 + 0.001 * i as f64 }).collect();
         let r = match s {
             Side::C => {
-                let r = c_fn!(oracle_blast_psi_priv___PSICalculateInformationContentFromScoreMatrix: unsafe extern "C-unwind" fn(*mut *mut i32, *const f64, *const u8, u32, u32, f64) -> *mut f64)((*(*sbp).matrix).data, bg.as_ptr(), q.as_ptr(), 60, 28, 0.3176);
+                let r = c_fn!(oracle_blast_psi_priv___PSICalculateInformationContentFromScoreMatrix: unsafe extern "C-unwind" fn(*mut *mut i32, *const f64, *const u8, u32, u32, f64) -> *mut f64)(score_matrix(sbp).rows_ptr(), bg.as_ptr(), q.as_ptr(), 60, 28, 0.3176);
                 let v = std::slice::from_raw_parts(r, 60).to_vec();
                 libc::free(r.cast());
                 v
@@ -1193,4 +1193,22 @@ fn patterns_that_c_cannot_take() {
         assert!(n % 2 == 0 && v[..n as usize].chunks(2).all(|h| 0 <= h[1] && h[1] <= h[0] && h[0] < 35000), "{p:?}");
     }
     unsafe { k!(s, blast_score_blk_free(sbp)) };
+}
+
+/// A new matrix: the sizes, and zeros everywhere
+#[test]
+fn new_score_matrix() {
+    both("new score matrix", |side, o| unsafe {
+        for (ncols, nrows) in [(28usize, 28usize), (16, 16), (28, 10), (28, 15), (1, 28), (300, 28)] {
+            let c = c_fn!(oracle_blast_stat__SBlastScoreMatrixNew: unsafe extern "C-unwind" fn(usize, usize) -> *mut SPositionMatrix);
+            let free = c_fn!(oracle_blast_stat__SBlastScoreMatrixFree: unsafe extern "C-unwind" fn(*mut SPositionMatrix) -> *mut SPositionMatrix);
+            let owned = s_blast_score_matrix_new(ncols, nrows);
+            let m: *const SPositionMatrix = match side { Side::C => c(ncols, nrows), Side::Rust => (&raw const *owned).cast() };
+            say!(o, "{} {} {}", (*m).ncols, (*m).nrows, hex((*m).lambda));
+            for i in 0..ncols {
+                say!(o, "{} {:?}", hex(*(*m).freqs.add(i)), std::slice::from_raw_parts(*(*m).data.add(i), nrows));
+            }
+            if let Side::C = side { free(m.cast_mut()); }
+        }
+    });
 }

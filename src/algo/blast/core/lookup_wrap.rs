@@ -12,7 +12,7 @@ use crate::algo::blast::core::blast_nalookup::{BlastMBLookupTable, BlastNaHashLo
 use crate::algo::blast::core::blast_options::{ELookupTableType, LookupTableOptions, QuerySetUpOptions, eAaLookupTable, eCompressedAaLookupTable, eIndexedMBLookupTable, eMBLookupTable, eMixedMBLookupTable, eNaHashLookupTable, eNaLookupTable, ePhiLookupTable, ePhiNaLookupTable, eRPSLookupTable, eSmallNaLookupTable};
 use crate::algo::blast::core::blast_rps::BlastRPSInfo;
 use crate::algo::blast::core::blast_seqsrc::BlastSeqSrc;
-use crate::algo::blast::core::blast_stat::BlastScoreBlk;
+use crate::algo::blast::core::blast_stat::{BlastScoreBlk, score_matrix};
 use crate::algo::blast::core::lookup_util::estimate_num_table_entries;
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT2_MAX, TRUE};
 use crate::algo::blast::core::pattern::SPHIPatternSearchBlk;
@@ -133,7 +133,7 @@ pub unsafe fn lookup_table_wrap_init_mt(
                     matrix = (*(*(*sbp).psi_matrix).pssm).data;
                     has_pssm = TRUE;
                 } else {
-                    matrix = (*(*sbp).matrix).data;
+                    matrix = score_matrix(sbp).rows_ptr();
                 }
                 blast_aa_lookup_table_new(lookup_options, (&raw mut (*lookup_wrap).lut).cast());
                 (*(*lookup_wrap).lut.cast::<BlastAaLookupTable>()).use_pssm = has_pssm;

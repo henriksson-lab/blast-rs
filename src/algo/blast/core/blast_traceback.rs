@@ -21,7 +21,7 @@ use crate::algo::blast::core::blast_query_info::{BlastQueryInfo, blast_get_one_q
 use crate::algo::blast::core::blast_rps::{BlastRPSFreqRatiosHeader, BlastRPSInfo, BlastRPSProfileHeader, FREQ_RATIO_SCALE, RPS_MAGIC_NUM};
 use crate::algo::blast::core::blast_seqsrc::{BlastSeqSrc, BlastSeqSrcGetSeqArg, BlastSeqSrcSetRangesArg, blast_seq_src_get_seq_len, blast_seq_src_get_sequence, blast_seq_src_get_supports_partial_fetching, blast_seq_src_get_tot_len, blast_seq_src_release_sequence, blast_seq_src_set_ranges_arg_add_range, blast_seq_src_set_ranges_arg_build, blast_seq_src_set_ranges_arg_free, blast_seq_src_set_ranges_arg_new};
 use crate::algo::blast::core::blast_setup::blast_one_subject_update_parameters;
-use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_KarlinBlk, SBlastScoreMatrix, SPsiBlastScoreMatrix, rps_rescale_pssm};
+use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_KarlinBlk, SPositionMatrix, SPsiBlastScoreMatrix, rps_rescale_pssm, score_matrix};
 use crate::algo::blast::core::blast_sw::smith_waterman_score_with_traceback;
 use crate::algo::blast::core::blast_traceback_mt_priv::{SThreadLocalDataArray, s_thread_local_data_array_consolidate_results, s_thread_local_data_array_free, s_thread_local_data_array_new, s_thread_local_data_array_setup, s_thread_local_data_array_trim};
 use crate::algo::blast::core::blast_util::{blast_frame_to_context, blast_sequence_blk_free, blast_target_translation_free, blast_target_translation_new};
@@ -549,7 +549,7 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
 
             // -RMH- Complexity adjusted scoring
             if (*sbp).complexity_adjusted_scoring != 0
-                && !(*(*sbp).matrix).freqs.is_null()
+                && score_matrix(sbp).freqs.is_some()
                 && let Some(esp) = &(*gap_align).edit_script
             {
                 query_idx = 0;
@@ -586,19 +586,19 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
                 ridx = 0;
                 while ridx < (*sbp).alphabet_size as i32 {
                     if matcounts[ridx as usize] != 0
-                        && *(*(*sbp).matrix).freqs.offset(ridx as isize) > 0.0
-                        && log(*(*(*sbp).matrix).freqs.offset(ridx as isize)) != 0.0
+                        && score_matrix(sbp).freqs.as_ref().unwrap()[ridx as usize] > 0.0
+                        && log(score_matrix(sbp).freqs.as_ref().unwrap()[ridx as usize]) != 0.0
                     {
                         count = matcounts[ridx as usize];
                         t_factor += count as f64 * log(count as f64);
-                        t_sum += count as f64 * log(*(*(*sbp).matrix).freqs.offset(ridx as isize));
+                        t_sum += count as f64 * log(score_matrix(sbp).freqs.as_ref().unwrap()[ridx as usize]);
                         t_counts += count;
                     }
                     ridx += 1;
                 }
                 t_factor -= t_counts as f64 * log(t_counts as f64);
                 t_sum -= t_factor;
-                adj_score = (*gap_align).score as f64 + t_sum / (*(*sbp).matrix).lambda + 0.999;
+                adj_score = (*gap_align).score as f64 + t_sum / score_matrix(sbp).lambda + 0.999;
 
                 if adj_score < 0.0 {
                     adj_score = 0.0;
@@ -1013,7 +1013,7 @@ pub unsafe extern "C-unwind" fn rps_psi_matrix_attach(
     (*sbp).psi_matrix = calloc(1, size_of::<SPsiBlastScoreMatrix>()).cast();
     debug_assert!(!(*sbp).psi_matrix.is_null());
 
-    (*(*sbp).psi_matrix).pssm = calloc(1, size_of::<SBlastScoreMatrix>()).cast();
+    (*(*sbp).psi_matrix).pssm = calloc(1, size_of::<SPositionMatrix>()).cast();
     debug_assert!(!(*(*sbp).psi_matrix).pssm.is_null());
 
     /* The only data fields that RPS-BLAST really needs */

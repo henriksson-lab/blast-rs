@@ -2,6 +2,7 @@
 
 use core::ptr::null_mut;
 use libc::{calloc, malloc};
+use crate::algo::blast::core::c_array::ptr;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, SPHIPatternInfo, sfree};
 use crate::algo::blast::core::blast_diagnostics::BlastGappedStats;
 use crate::algo::blast::core::blast_extend::{BlastInitHSP, BlastInitHitList};
@@ -491,7 +492,7 @@ pub unsafe fn s_phi_blast_align_patterns(
     len_db_seq: i32,
     align_script: &mut GapPrelimEditBlock,
     score_options: *const BlastScoringOptions,
-    score_matrix: *mut SBlastScoreMatrix,
+    score_matrix: *const SBlastScoreMatrix,
     pattern_blk: *mut SPHIPatternSearchBlk,
 ) -> i32 {
     let k_band_low: i32 = -5;
@@ -519,7 +520,7 @@ pub unsafe fn s_phi_blast_align_patterns(
     let mut place_index: i32; /*index over places in pattern*/
     let gap_open: i32; /*gap opening penalty*/
     let gap_extend: i32; /*gap extension penalty*/
-    let matrix: *mut *mut i32 = (*score_matrix).data;
+    let matrix: *mut *mut i32 = (*score_matrix).rows_ptr();
     let pattern_blk: &SPHIPatternSearchBlk = &*pattern_blk;
     let multiword_items = pattern_blk.long_items();
     let query = core::slice::from_raw_parts(query_seq, len_query_seq.max(0) as usize);
@@ -1006,7 +1007,7 @@ pub unsafe extern "C-unwind" fn phi_gapped_alignment_with_traceback(
         s_pat_length,
         &mut pat_prelim_tback,
         (*score_params).options,
-        (*(*gap_align).sbp).matrix,
+        ptr(&(*(*gap_align).sbp).matrix),
         pattern_blk,
     );
 

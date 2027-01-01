@@ -249,3 +249,4 @@ ListNodeCopyStr | gone | the lists are vectors
 ListNodeFree | gone | the lists are vectors
 ListNodeFreeData | gone | the lists are vectors
 ListNode | gone | the lists are vectors
+SBlastScoreMatrixFree | gone | the matrix owns its memory

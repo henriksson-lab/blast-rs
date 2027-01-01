@@ -132,8 +132,43 @@ pub struct Blast_ScoreFreq {
 
 /// Scoring matrix used in BLAST
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct SBlastScoreMatrix {
+    /// actual scoring matrix data, stored in row-major
+    /// form
+    pub data: Option<CArray<CArray<i32>>>,
+    /// number of columns
+    pub ncols: usize,
+    /// number of rows
+    pub nrows: usize,
+    /// array of assumed matrix background frequencies -RMH-
+    pub freqs: Option<CArray<f64>>,
+    /// derived value of the matrix lambda -RMH-
+    pub lambda: f64,
+}
+
+impl SBlastScoreMatrix {
+    /// For functions that take pointers
+    #[inline]
+    pub fn rows_ptr(&self) -> *mut *mut i32 {
+        // Safety: that is what it is in memory, for the arrays as well
+        unsafe { (&raw const self.data).cast::<*mut *mut i32>().read() }
+    }
+}
+
+/// The scoring matrix, which there always is
+///
+/// # Safety
+/// `sbp` points to a score block, whose matrix isn't replaced meanwhile.
+#[inline]
+pub unsafe fn score_matrix<'a>(sbp: *const BlastScoreBlk) -> &'a SBlastScoreMatrix {
+    (&(*sbp).matrix).as_deref().expect("a score block has a matrix")
+}
+
+/// `SBlastScoreMatrix` with scores for each position. It doesn't own them: in RPS searches `data` points to a part of the database
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SPositionMatrix {
     /// actual scoring matrix data, stored in row-major
     /// form
     pub data: *mut *mut i32,
@@ -151,7 +186,7 @@ pub struct SBlastScoreMatrix {
 #[repr(C)]
 pub struct SPsiBlastScoreMatrix {
     /// position-specific score matrix
-    pub pssm: *mut SBlastScoreMatrix,
+    pub pssm: *mut SPositionMatrix,
     /// PSSM's frequency ratios, dimensions are
     /// specified in pssm data above
     pub freq_ratios: *mut *mut f64,
@@ -195,7 +230,7 @@ pub struct BlastScoreBlk {
     /// Comments about scoring matrix.
     pub comments: Option<Box<Vec<CText>>>,
     /// scoring matrix data
-    pub matrix: *mut SBlastScoreMatrix,
+    pub matrix: Option<Box<SBlastScoreMatrix>>,
     /// PSSM and associated data. If this
     /// is not NULL, then the BLAST search is
     /// position specific (i.e.: PSI-BLAST)
@@ -269,18 +304,17 @@ impl BlastScoreBlk {
     /// # Safety
     /// There has to be a matrix, of `alphabet_size` rows and columns.
     pub unsafe fn matrix_rows(&self) -> Vec<&[i32]> {
-        nlm_rows((*self.matrix).data, self.alphabet_size as i32, self.alphabet_size as i32)
+        nlm_rows(score_matrix(self).rows_ptr(), self.alphabet_size as i32, self.alphabet_size as i32)
     }
 }
 
 /// Scoring matrix data used for compressed protein alphabets
 #[repr(C)]
-#[derive(Clone, Copy)]
 pub struct SCompressedAlphabet {
     /// letters in the compressed alphabet
     pub compressed_alphabet_size: i32,
     /// score matrix
-    pub matrix: *mut SBlastScoreMatrix,
+    pub matrix: Option<Box<SBlastScoreMatrix>>,
     /// translation table (AA->compressed)
     pub compress_table: *mut u8,
 }
@@ -930,58 +964,22 @@ pub static blastn_values_5_4: [array_of_8; 2] = [
 ]
 ];
 
-/// Deallocates SBlastScoreMatrix structure
-/// @param matrix structure to deallocate [in]
-/// @return NULL
-pub unsafe extern "C-unwind" fn s_blast_score_matrix_free(
-    mut matrix: *mut SBlastScoreMatrix,
-) -> *mut SBlastScoreMatrix {
-    if matrix.is_null() {
-        return null_mut();
-    }
-
-    if !(*matrix).data.is_null() {
-        (*matrix).data = _psi_deallocate_matrix((*matrix).data.cast(), (*matrix).ncols as u32).cast();
-    }
-
-    /* Deallocate the matrix frequencies which is used by the
-     * nucleotide custom matrix reader. -RMH-
-     */
-    if !(*matrix).freqs.is_null() {
-        sfree!((*matrix).freqs);
-    }
-
-    sfree!(matrix);
-    null_mut()
-}
-
 /// Allocates a new SBlastScoreMatrix structure of the specified dimensions.
 /// @param ncols number of columns [in]
 /// @param nrows number of rows [in]
 /// @return NULL in case of memory allocation failure, else new
 /// SBlastScoreMatrix structure
-pub unsafe extern "C-unwind" fn s_blast_score_matrix_new(ncols: usize, nrows: usize) -> *mut SBlastScoreMatrix {
-    let mut retval: *mut SBlastScoreMatrix = null_mut();
-
-    retval = calloc(1, size_of::<SBlastScoreMatrix>()).cast();
-    if retval.is_null() {
-        return s_blast_score_matrix_free(retval);
-    }
-
-    (*retval).data = _psi_allocate_matrix(ncols as u32, nrows as u32, size_of::<i32>() as u32).cast();
-    if (*retval).data.is_null() {
-        return s_blast_score_matrix_free(retval);
-    }
-
-    /* Allocate additional attributes for use with custom
-     * nucleotide matrices. -RMH-
-     */
-    (*retval).freqs = calloc(ncols, size_of::<f64>()).cast();
-    (*retval).lambda = 0.0;
-
-    (*retval).ncols = ncols;
-    (*retval).nrows = nrows;
-    retval
+pub fn s_blast_score_matrix_new(ncols: usize, nrows: usize) -> Box<SBlastScoreMatrix> {
+    Box::new(SBlastScoreMatrix {
+        data: Some(CArray::new(CArray::with_defaults(nrows), ncols)),
+        ncols,
+        nrows,
+        /* Allocate additional attributes for use with custom
+         * nucleotide matrices. -RMH-
+         */
+        freqs: Some(CArray::with_defaults(ncols)),
+        lambda: 0.0,
+    })
 }
 
 /// Deallocates a SPsiBlastScoreMatrix structure.
@@ -999,7 +997,12 @@ pub unsafe extern "C-unwind" fn s_psi_blast_score_matrix_free(
             _psi_deallocate_matrix((*matrix).freq_ratios.cast(), (*(*matrix).pssm).ncols as u32).cast();
     }
 
-    (*matrix).pssm = s_blast_score_matrix_free((*matrix).pssm);
+    let pssm = (*matrix).pssm;
+    if !pssm.is_null() {
+        _psi_deallocate_matrix((*pssm).data.cast(), (*pssm).ncols as u32);
+        sfree!((*pssm).freqs);
+        sfree!((*matrix).pssm);
+    }
     (*matrix).kbp = None;
     sfree!(matrix);
     null_mut()
@@ -1018,11 +1021,12 @@ pub unsafe extern "C-unwind" fn s_psi_blast_score_matrix_new(ncols: usize) -> *m
         return s_psi_blast_score_matrix_free(retval);
     }
 
-    (*retval).pssm = s_blast_score_matrix_new(ncols, BLASTAA_SIZE as usize);
-
-    if (*retval).pssm.is_null() {
-        return s_psi_blast_score_matrix_free(retval);
-    }
+    let pssm: *mut SPositionMatrix = calloc(1, size_of::<SPositionMatrix>()).cast();
+    (*pssm).data = _psi_allocate_matrix(ncols as u32, BLASTAA_SIZE as u32, size_of::<i32>() as u32).cast();
+    (*pssm).freqs = calloc(ncols, size_of::<f64>()).cast();
+    (*pssm).ncols = ncols;
+    (*pssm).nrows = BLASTAA_SIZE as usize;
+    (*retval).pssm = pssm;
 
     (*retval).freq_ratios =
         _psi_allocate_matrix(ncols as u32, BLASTAA_SIZE as u32, size_of::<f64>() as u32).cast();
@@ -1095,10 +1099,7 @@ pub unsafe extern "C-unwind" fn blast_score_blk_new(alphabet: u8, number_of_cont
         _ => {}
     }
 
-    (*sbp).matrix = s_blast_score_matrix_new((*sbp).alphabet_size as usize, (*sbp).alphabet_size as usize);
-    if (*sbp).matrix.is_null() {
-        return blast_score_blk_free(sbp);
-    }
+    (*sbp).matrix = Some(s_blast_score_matrix_new((*sbp).alphabet_size as usize, (*sbp).alphabet_size as usize));
     (*sbp).scale_factor = 1.0;
 
     /* FSCOLD: to switch back to original FSC, comment out the following line */
@@ -1123,7 +1124,6 @@ pub unsafe extern "C-unwind" fn blast_score_blk_free(sbp: *mut BlastScoreBlk) ->
         return null_mut();
     }
 
-    (*sbp).matrix = s_blast_score_matrix_free((*sbp).matrix);
     (*sbp).psi_matrix = s_psi_blast_score_matrix_free((*sbp).psi_matrix);
     free_box(sbp);
 
@@ -1181,13 +1181,13 @@ pub unsafe extern "C-unwind" fn blast_score_blk_nucl_matrix_create(sbp: *mut Bla
 
     debug_assert!(!sbp.is_null());
     debug_assert!((*sbp).alphabet_size as i32 == BLASTNA_SIZE);
-    debug_assert!(!(*sbp).matrix.is_null());
-    debug_assert!((*(*sbp).matrix).ncols == BLASTNA_SIZE as usize);
-    debug_assert!((*(*sbp).matrix).nrows == BLASTNA_SIZE as usize);
+    debug_assert!((*sbp).matrix.is_some());
+    debug_assert!(score_matrix(sbp).ncols == BLASTNA_SIZE as usize);
+    debug_assert!(score_matrix(sbp).nrows == BLASTNA_SIZE as usize);
 
     reward = (*sbp).reward;
     penalty = (*sbp).penalty;
-    matrix = (*(*sbp).matrix).data;
+    matrix = score_matrix(sbp).rows_ptr();
 
     index1 = 0;
     while (index1 as i32) < BLASTNA_SIZE {
@@ -1326,7 +1326,7 @@ pub unsafe fn blast_score_blk_nucleotide_matrix_read(
     let mut check: f64;
 
     // Initialize matrix to default values
-    matrix = (*(*sbp).matrix).data;
+    matrix = score_matrix(sbp).rows_ptr();
     index1 = 0;
     while index1 < (*sbp).alphabet_size as i32 {
         index2 = 0;
@@ -1338,7 +1338,7 @@ pub unsafe fn blast_score_blk_nucleotide_matrix_read(
     }
 
     // Initialize matrix freqs to default values
-    freqs = (*(*sbp).matrix).freqs;
+    freqs = (&mut (*sbp).matrix).as_mut().unwrap().freqs.as_mut().unwrap().as_mut_ptr();
     index1 = 0;
     while index1 < (*sbp).alphabet_size as i32 {
         *freqs.offset(index1 as isize) = 0.0;
@@ -1489,7 +1489,7 @@ pub unsafe fn blast_score_blk_nucleotide_matrix_read(
             lambda_lower = lambda;
         }
     }
-    (*(*sbp).matrix).lambda = lambda;
+    (&mut (*sbp).matrix).as_mut().unwrap().lambda = lambda;
 
     /* The value of 15 is a gap, which is a sentinel between strands in
     the ungapped extension algorithm. */
@@ -1529,11 +1529,11 @@ pub unsafe fn blast_score_blk_protein_matrix_read(
     let c_index: i32;
 
     debug_assert!((*sbp).alphabet_size as i32 == BLASTAA_SIZE);
-    debug_assert!(!(*sbp).matrix.is_null());
-    debug_assert!((*(*sbp).matrix).ncols == BLASTAA_SIZE as usize);
-    debug_assert!((*(*sbp).matrix).nrows == BLASTAA_SIZE as usize);
+    debug_assert!((*sbp).matrix.is_some());
+    debug_assert!(score_matrix(sbp).ncols == BLASTAA_SIZE as usize);
+    debug_assert!(score_matrix(sbp).nrows == BLASTAA_SIZE as usize);
 
-    matrix = (*(*sbp).matrix).data;
+    matrix = score_matrix(sbp).rows_ptr();
 
     if (*sbp).alphabet_code as i32 != BLASTNA_SEQ_CODE {
         index1 = 0;
@@ -1665,7 +1665,7 @@ pub unsafe extern "C-unwind" fn blast_score_blk_max_score_set(sbp: *mut BlastSco
 
     (*sbp).loscore = BLAST_SCORE_MAX;
     (*sbp).hiscore = BLAST_SCORE_MIN;
-    matrix = (*(*sbp).matrix).data;
+    matrix = score_matrix(sbp).rows_ptr();
     index1 = 0;
     while index1 < (*sbp).alphabet_size {
         index2 = 0;
@@ -1717,11 +1717,11 @@ pub unsafe extern "C-unwind" fn blast_score_blk_protein_matrix_load(sbp: *mut Bl
     };
 
     debug_assert!((*sbp).alphabet_size as i32 == BLASTAA_SIZE);
-    debug_assert!(!(*sbp).matrix.is_null());
-    debug_assert!((*(*sbp).matrix).ncols == BLASTAA_SIZE as usize);
-    debug_assert!((*(*sbp).matrix).nrows == BLASTAA_SIZE as usize);
+    debug_assert!((*sbp).matrix.is_some());
+    debug_assert!(score_matrix(sbp).ncols == BLASTAA_SIZE as usize);
+    debug_assert!(score_matrix(sbp).nrows == BLASTAA_SIZE as usize);
 
-    matrix = (*(*sbp).matrix).data;
+    matrix = score_matrix(sbp).rows_ptr();
 
     /* Initialize with BLAST_SCORE_MIN */
     i = 0;
@@ -2321,7 +2321,7 @@ pub unsafe extern "C-unwind" fn blast_score_freq_calc(
         score += 1;
     }
 
-    matrix = (*(*sbp).matrix).data;
+    matrix = score_matrix(sbp).rows_ptr();
 
     alphabet_start = (*sbp).alphabet_start;
     alphabet_end = (alphabet_start as i32 + (*sbp).alphabet_size as i32) as i16;
@@ -4585,7 +4585,6 @@ pub unsafe extern "C-unwind" fn s_build_compressed_score_matrix(
 ) -> i16 {
     let mut compressed_prob: [f64; BLASTAA_SIZE as usize] = [0.0; BLASTAA_SIZE as usize];
     let lambda: f64;
-    let new_matrix: *mut SBlastScoreMatrix;
     let compressed_alphabet_size: i32 = (*new_alphabet).compressed_alphabet_size;
 
     /* get the ungapped lambda for the protein score matrix */
@@ -4606,11 +4605,9 @@ pub unsafe extern "C-unwind" fn s_build_compressed_score_matrix(
         return -3;
     }
 
-    (*new_alphabet).matrix =
-        s_blast_score_matrix_new(BLASTAA_SIZE as usize, compressed_alphabet_size as usize);
-    new_matrix = (*new_alphabet).matrix;
-    if !new_matrix.is_null() {
-        let scores: *mut *mut i32 = (*new_matrix).data;
+    {
+        let new_matrix = (*new_alphabet).matrix.insert(s_blast_score_matrix_new(BLASTAA_SIZE as usize, compressed_alphabet_size as usize));
+        let scores: *mut *mut i32 = new_matrix.rows_ptr();
         let mut i: i32;
         let mut q: i32;
         let mut s: i32;
@@ -4700,7 +4697,7 @@ pub unsafe extern "C-unwind" fn s_compressed_alphabet_free(
     mut alphabet: *mut SCompressedAlphabet,
 ) -> *mut SCompressedAlphabet {
     if !alphabet.is_null() {
-        s_blast_score_matrix_free((*alphabet).matrix);
+        (*alphabet).matrix = None;
         sfree!((*alphabet).compress_table);
         sfree!(alphabet);
     }

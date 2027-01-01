@@ -1693,7 +1693,7 @@ pub unsafe extern "C-unwind" fn blast_compressed_aa_lookup_table_new(
     }
 
     /* index the query and finish up */
-    s_compressed_add_neighboring_words(lookup, (*(*new_alphabet).matrix).data, query, locations);
+    s_compressed_add_neighboring_words(lookup, (&(*new_alphabet).matrix).as_ref().unwrap().rows_ptr(), query, locations);
     s_compressed_lookup_finalize(lookup);
     s_compressed_alphabet_free(new_alphabet);
     0

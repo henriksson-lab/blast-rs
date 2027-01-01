@@ -2,6 +2,7 @@
 
 use core::ptr::null_mut;
 use libc::{calloc, free, malloc, memset};
+use crate::algo::blast::core::blast_stat::score_matrix;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, NUM_FRAMES};
 use crate::algo::blast::core::blast_diagnostics::BlastGappedStats;
 use crate::algo::blast::core::blast_extend::BlastInitHitList;
@@ -73,7 +74,7 @@ pub unsafe extern "C-unwind" fn s_smith_waterman_score_only(
                 b_size = tmp;
             }
         }
-        matrix = (*(*(*gap_align).sbp).matrix).data;
+        matrix = score_matrix((*gap_align).sbp).rows_ptr();
     }
 
     /* allocate space for scratch structures */
@@ -178,7 +179,7 @@ pub unsafe extern "C-unwind" fn s_nucl_smith_waterman(
 
     /* position-specific scoring is not allowed, because
     the loops below assume the score matrix is symmetric */
-    matrix = (*(*(*gap_align).sbp).matrix).data;
+    matrix = score_matrix((*gap_align).sbp).rows_ptr();
 
     let dp_mem = &mut (*gap_align).dp_mem;
     if a_size + 1 > dp_mem.len() as i32 {
@@ -320,7 +321,7 @@ pub unsafe extern "C-unwind" fn s_get_traceback(
     if is_pssm != 0 {
         matrix = (*(*(*(*gap_align).sbp).psi_matrix).pssm).data;
     } else {
-        matrix = (*(*(*gap_align).sbp).matrix).data;
+        matrix = score_matrix((*gap_align).sbp).rows_ptr();
     }
 
     /* Only the start point of the alignment is unknown, but
@@ -517,7 +518,7 @@ pub unsafe extern "C-unwind" fn smith_waterman_score_with_traceback(
                 b_size = tmp;
             }
         }
-        matrix = (*(*(*gap_align).sbp).matrix).data;
+        matrix = score_matrix((*gap_align).sbp).rows_ptr();
     }
 
     /* allocate space for scratch structures */

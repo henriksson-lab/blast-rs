@@ -26,7 +26,7 @@ use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_query_is_
 use crate::algo::blast::core::blast_psi_priv::{_psi_convert_freq_ratios_to_pssm, _psi_copy_matrix_int, _psi_internal_pssm_data_new};
 use crate::algo::blast::core::blast_query_info::{BlastContextInfo, BlastQueryInfo};
 use crate::algo::blast::core::blast_seqsrc::{BlastSeqSrc, BlastSeqSrcGetSeqArg, BlastSeqSrcSetRangesArg, blast_seq_src_copy, blast_seq_src_free, blast_seq_src_get_max_seq_len, blast_seq_src_get_seq_len, blast_seq_src_get_sequence, blast_seq_src_get_supports_partial_fetching, blast_seq_src_release_sequence};
-use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_KarlinBlk, Blast_ScoreFreq, SBlastScoreMatrix, SPsiBlastScoreMatrix, blast_karlin_blk_copy, blast_karlin_eto_p, blast_karlin_lambda_nr, blast_karlin_pto_e, blast_score_blk_free, blast_score_blk_new, blast_score_freq_new, karlin_blk, karlin_blks_alias, s_psi_blast_score_matrix_new};
+use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_KarlinBlk, Blast_ScoreFreq, SPositionMatrix, SPsiBlastScoreMatrix, blast_karlin_blk_copy, blast_karlin_eto_p, blast_karlin_lambda_nr, blast_karlin_pto_e, blast_score_blk_free, blast_score_blk_new, blast_score_freq_new, karlin_blk, karlin_blks_alias, s_psi_blast_score_matrix_new, score_matrix};
 use crate::algo::blast::core::blast_traceback::{blast_setup_partial_fetching, blast_traceback_get_encoding};
 use crate::algo::blast::core::blast_traceback_mt_priv::{SThreadLocalData, SThreadLocalDataArray, s_thread_local_data_array_consolidate_results, s_thread_local_data_array_new, s_thread_local_data_free};
 use crate::algo::blast::core::blast_util::{blast_get_partial_translation, blast_get_standard_aa_probabilities, blast_sequence_blk_free, blast_target_translation_free, blast_target_translation_new};
@@ -1930,7 +1930,7 @@ pub unsafe fn s_record_initial_search(
             matrix = (*(*(*sbp).psi_matrix).pssm).data;
             rows = query_length;
         } else {
-            matrix = (*(*sbp).matrix).data;
+            matrix = score_matrix(sbp).rows_ptr();
             rows = BLASTAA_SIZE;
         }
 
@@ -2003,7 +2003,7 @@ pub unsafe fn s_restore_search(
             matrix = (*(*(*sbp).psi_matrix).pssm).data;
             rows = query_length;
         } else {
-            matrix = (*(*sbp).matrix).data;
+            matrix = score_matrix(sbp).rows_ptr();
             rows = BLASTAA_SIZE;
         }
         for i in 0..rows as usize {
@@ -2475,29 +2475,7 @@ pub unsafe extern "C-unwind" fn s_blast_score_blk_copy(
     (*copy).alphabet_start = (*orig).alphabet_start;
     (*copy).name = (&(*orig).name).clone();
     (*copy).comments = (&(*orig).comments).clone();
-    /* Deep-copy orig->matrix */
-    if !(*orig).matrix.is_null() {
-        if (*copy).matrix.is_null() {
-            return blast_score_blk_free(copy);
-        }
-        let m: *mut SBlastScoreMatrix = (*copy).matrix;
-        if !(*m).data.is_null() && !(*(*orig).matrix).data.is_null() {
-            let mut i: i32;
-            i = 0;
-            while (i as usize) < (*(*orig).matrix).ncols {
-                memcpy(
-                    (*(*m).data.offset(i as isize)).cast(),
-                    (*(*(*orig).matrix).data.offset(i as isize)).cast(),
-                    (*m).nrows * size_of::<i32>(),
-                );
-                i += 1;
-            }
-        }
-        if !(*m).freqs.is_null() && !(*(*orig).matrix).freqs.is_null() {
-            memcpy((*m).freqs.cast(), (*(*orig).matrix).freqs.cast(), (*m).ncols * size_of::<f64>());
-        }
-        (*m).lambda = (*(*orig).matrix).lambda;
-    }
+    (*copy).matrix = (&(*orig).matrix).clone();
     /* Deep-copy orig->psi_matrix */
     if !(*orig).psi_matrix.is_null() && !(*(*orig).psi_matrix).pssm.is_null() {
         (*copy).psi_matrix = s_psi_blast_score_matrix_new((*(*(*orig).psi_matrix).pssm).ncols);
@@ -2505,7 +2483,7 @@ pub unsafe extern "C-unwind" fn s_blast_score_blk_copy(
             return blast_score_blk_free(copy);
         }
         let pm: *mut SPsiBlastScoreMatrix = (*copy).psi_matrix;
-        let m: *mut SBlastScoreMatrix = (*pm).pssm;
+        let m: *mut SPositionMatrix = (*pm).pssm;
         if !(*m).data.is_null() && !(*(*(*orig).psi_matrix).pssm).data.is_null() {
             let mut i: i32;
             i = 0;
@@ -2909,7 +2887,7 @@ pub unsafe extern "C-unwind" fn blast_redo_alignment_core_mt(
             if position_based != 0 {
                 *matrix_tld.offset(i as isize) = (*(*(**sbp_tld.offset(i as isize)).psi_matrix).pssm).data;
             } else {
-                *matrix_tld.offset(i as isize) = (*(**sbp_tld.offset(i as isize)).matrix).data;
+                *matrix_tld.offset(i as isize) = score_matrix(*sbp_tld.offset(i as isize)).rows_ptr();
             }
             /* Validate parameters *************/
             if (*matrix_tld.offset(i as isize)).is_null() {
