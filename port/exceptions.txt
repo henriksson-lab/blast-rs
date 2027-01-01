@@ -166,3 +166,15 @@ s_PHIGetLongPattern | calls | the arrays are Vecs
 s_PackLongPattern | calls | the loop that s_PackPattern has too
 save_hit | place | of pattern.rs: checks the size of the array, and has the two lines that are in each search in C
 scan_range | place | of phi_lookup.rs: sscanf() with "%d,%d"
+BLAST_ScoreSetAmbigRes | calls | the array is owned
+BlastScoreBlkFree | calls | the structure owns its parts
+BlastSetup_ScoreBlkInit | calls | the Gumbel block is owned
+Blast_ScoreBlkKbpGappedCalc | calls | the blocks are owned, and cloned
+s_BlastScoreBlk_Copy | calls | the blocks are owned, and cloned
+s_JumperScoreBlkFill | calls | the blocks are owned, and cloned
+s_PHIScoreBlkFill | calls | the blocks are owned, and cloned
+s_RPSComputeTraceback | calls | the blocks are owned, and cloned
+s_RecordInitialSearch | calls | the blocks are owned, and cloned
+karlin_blk | place | of blast_stat.rs: an element of an owned array
+karlin_blks_alias | place | of blast_stat.rs: an owned array as the pointer of `kbp` and `kbp_gap`
+karlin_blks_ptr | place | of blast_stat.rs: an owned array as a pointer

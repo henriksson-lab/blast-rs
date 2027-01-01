@@ -21,7 +21,7 @@ use crate::algo::blast::core::blast_query_info::{BlastQueryInfo, blast_get_one_q
 use crate::algo::blast::core::blast_rps::{BlastRPSFreqRatiosHeader, BlastRPSInfo, BlastRPSProfileHeader, FREQ_RATIO_SCALE, RPS_MAGIC_NUM};
 use crate::algo::blast::core::blast_seqsrc::{BlastSeqSrc, BlastSeqSrcGetSeqArg, BlastSeqSrcSetRangesArg, blast_seq_src_get_seq_len, blast_seq_src_get_sequence, blast_seq_src_get_supports_partial_fetching, blast_seq_src_get_tot_len, blast_seq_src_release_sequence, blast_seq_src_set_ranges_arg_add_range, blast_seq_src_set_ranges_arg_build, blast_seq_src_set_ranges_arg_free, blast_seq_src_set_ranges_arg_new};
 use crate::algo::blast::core::blast_setup::blast_one_subject_update_parameters;
-use crate::algo::blast::core::blast_stat::{BlastScoreBlk, SBlastScoreMatrix, SPsiBlastScoreMatrix, blast_karlin_blk_copy, blast_karlin_blk_new, rps_rescale_pssm};
+use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_KarlinBlk, SBlastScoreMatrix, SPsiBlastScoreMatrix, rps_rescale_pssm};
 use crate::algo::blast::core::blast_sw::smith_waterman_score_with_traceback;
 use crate::algo::blast::core::blast_traceback_mt_priv::{SThreadLocalDataArray, s_thread_local_data_array_consolidate_results, s_thread_local_data_array_free, s_thread_local_data_array_new, s_thread_local_data_array_setup, s_thread_local_data_array_trim};
 use crate::algo::blast::core::blast_util::{blast_frame_to_context, blast_sequence_blk_free, blast_target_translation_free, blast_target_translation_new};
@@ -1240,16 +1240,15 @@ pub unsafe extern "C-unwind" fn s_rps_compute_traceback(
     index = 0;
     while index < 6 && index < (*sbp).number_of_contexts {
         if (*(*sbp).kbp_gap.offset(index as isize)).is_null() {
-            *(*sbp).kbp_gap.offset(index as isize) = blast_karlin_blk_new();
-            blast_karlin_blk_copy((*(*sbp).kbp_gap.offset(index as isize)).as_mut(), (*(*sbp).kbp_gap.offset(valid_kb_index as isize)).as_ref());
+            // `kbp_gap` is one of the arrays below, which owns it
+            let valid = **(*sbp).kbp_gap.offset(valid_kb_index as isize);
+            (*sbp).kbp_gap.cast::<Option<Box<Blast_KarlinBlk>>>().offset(index as isize).write(Some(Box::new(valid)));
         }
-        if (*(*sbp).kbp_gap_psi.offset(index as isize)).is_null() {
-            *(*sbp).kbp_gap_psi.offset(index as isize) = blast_karlin_blk_new();
-            blast_karlin_blk_copy((*(*sbp).kbp_gap_psi.offset(index as isize)).as_mut(), (*(*sbp).kbp_gap_psi.offset(valid_kb_index as isize)).as_ref());
-        }
-        if (*(*sbp).kbp_psi.offset(index as isize)).is_null() {
-            *(*sbp).kbp_psi.offset(index as isize) = blast_karlin_blk_new();
-            blast_karlin_blk_copy((*(*sbp).kbp_psi.offset(index as isize)).as_mut(), (*(*sbp).kbp_psi.offset(valid_kb_index as isize)).as_ref());
+        for blks in [&mut (*sbp).kbp_gap_psi, &mut (*sbp).kbp_psi] {
+            let blks = blks.as_mut().unwrap();
+            if blks[index as usize].is_none() {
+                blks[index as usize] = Some(Box::new(blks[valid_kb_index as usize].as_deref().copied().unwrap_or_default()));
+            }
         }
         index += 1;
     }

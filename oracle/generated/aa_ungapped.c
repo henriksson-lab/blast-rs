@@ -9,10 +9,6 @@ BITFN(aa_ungapped_3, __typeof__((*(DiagHashCell*)0)), hit_saved)
 
 void oracle_report_aa_ungapped(oracle_sink sink, void* ctx)
 {
-    R("ListNode", sizeof((*(ListNode*)0)), 0, _Alignof(__typeof__((*(ListNode*)0))));
-    F("ListNode", "choice", (*(ListNode*)0), choice);
-    F("ListNode", "ptr", (*(ListNode*)0), ptr);
-    F("ListNode", "next", (*(ListNode*)0), next);
     R("BlastOffsetPair", sizeof((*(BlastOffsetPair*)0)), 0, _Alignof(__typeof__((*(BlastOffsetPair*)0))));
     F("BlastOffsetPair", "qs_offsets", (*(BlastOffsetPair*)0), qs_offsets);
     R("BlastOffsetPair_qs_offsets", sizeof((*(BlastOffsetPair*)0).qs_offsets), 0, _Alignof(__typeof__((*(BlastOffsetPair*)0).qs_offsets)));

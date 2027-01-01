@@ -204,7 +204,7 @@ pub unsafe fn use_profile(side: Side, p: &Profile, sbp: *mut BlastScoreBlk) {
             }
         }
         (*sbp).psi_matrix = m;
-        for (to, of) in [((*sbp).kbp_psi, (*sbp).kbp_std), ((*sbp).kbp_gap_psi, (*sbp).kbp_gap_std)] {
+        for (to, of) in [(karlin(&(*sbp).kbp_psi), karlin(&(*sbp).kbp_std)), (karlin(&(*sbp).kbp_gap_psi), karlin(&(*sbp).kbp_gap_std))] {
             if to.is_null() || (*to).is_null() || (*of).is_null() { continue }          // ungapped searches have no gapped block
             f!(side, blast_stat::blast_karlin_blk_copy, oracle_blast_stat__Blast_KarlinBlkCopy, (_, _))((*to).as_mut(), (*of).as_ref());
         }

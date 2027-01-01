@@ -5,13 +5,14 @@ use core::ptr::null_mut;
 use libc::{calloc, malloc};
 use crate::algo::blast::composition_adjustment::matrix_frequency_data::blast_get_matrix_background_freq;
 use crate::algo::blast::composition_adjustment::nlm_linear_algebra::Nlm_DenseMatrix;
+use crate::algo::blast::core::c_array::ptr_mut;
 use crate::algo::blast::core::blast_def::{SSeqRange, sfree};
 use crate::algo::blast::core::blast_dynarray::SDynamicUint4Array;
 use crate::algo::blast::core::blast_encoding::{AMINOACID_TO_NCBISTDAA, BLASTAA_SEQ_CODE, BLASTAA_SIZE};
 use crate::algo::blast::core::blast_options::PSIBlastOptions;
 use crate::algo::blast::core::blast_posit::{kappa_compact_search_items_new, kappa_impala_scaling, kappa_pos_search_items_new};
 use crate::algo::blast::core::blast_psi::{PSICdMsa, PSIDiagnosticsResponse, PSIMsa, PSIMsaDimensions};
-use crate::algo::blast::core::blast_stat::{BLAST_SCORE_MAX, BLAST_SCORE_MIN, BlastScoreBlk, Blast_ScoreFreq, blast_get_std_alphabet, blast_karlin_blk_ungapped_calc, blast_score_freq_free, blast_score_freq_new};
+use crate::algo::blast::core::blast_stat::{BLAST_SCORE_MAX, BLAST_SCORE_MIN, BlastScoreBlk, Blast_ScoreFreq, blast_get_std_alphabet, blast_karlin_blk_ungapped_calc, blast_score_freq_new, karlin_blk};
 use crate::algo::blast::core::blast_util::blast_get_standard_aa_probabilities;
 use crate::algo::blast::core::matrix_freq_ratios::_psi_matrix_frequency_ratios_new;
 use crate::algo::blast::core::ncbi_math::blast_nint;
@@ -1523,7 +1524,7 @@ pub unsafe fn _psi_convert_freq_ratios_to_pssm(
     let k_star_residue: usize = AMINOACID_TO_NCBISTDAA[b'*' as usize] as usize;
     let matrix = sbp.matrix_rows();
 
-    let ideal_lambda: f64 = (*sbp.kbp_ideal).lambda;
+    let ideal_lambda: f64 = sbp.kbp_ideal.as_ref().unwrap().lambda;
     /* only needed when there are not
     residue frequencies for a given
     column */
@@ -1590,7 +1591,7 @@ pub unsafe fn _psi_convert_freq_ratios_to_pssm(
 /// # Safety
 /// The arrays of Karlin-Altschul parameters of `sbp` have to be set, with null pointers for those that are missing.
 unsafe fn s_has_karlin_blks(sbp: &BlastScoreBlk) -> bool {
-    !sbp.kbp_ideal.is_null() && [sbp.kbp_psi, sbp.kbp_gap_std, sbp.kbp_gap_psi].iter().all(|kbp| !kbp.is_null() && !(**kbp).is_null())
+    sbp.kbp_ideal.is_some() && [&sbp.kbp_psi, &sbp.kbp_gap_std, &sbp.kbp_gap_psi].into_iter().all(|kbp| karlin_blk(kbp, 0).is_some())
 }
 
 /// FIXME: change so that only lambda is calculated inside the loop that scales
@@ -1621,13 +1622,13 @@ pub unsafe fn _psi_scale_matrix(
         return PSIERR_BADPARAM;
     }
 
-    debug_assert!(!(*sbp.kbp_psi.add(0)).is_null());
-    debug_assert!(!sbp.kbp_ideal.is_null());
+    debug_assert!(karlin_blk(&sbp.kbp_psi, 0).is_some());
+    debug_assert!(sbp.kbp_ideal.is_some());
 
     let _PSIInternalPssmData { pssm, scaled_pssm, .. } = internal_pssm;
     /* ideal value of ungapped lambda for
     underlying scoring matrix */
-    let ideal_lambda: f64 = (*sbp.kbp_ideal).lambda;
+    let ideal_lambda: f64 = sbp.kbp_ideal.as_ref().unwrap().lambda;
 
     let mut scale = |factor: f64, sbp: &mut BlastScoreBlk| -> f64 {
         for (score, &scaled) in pssm.data_mut().iter_mut().zip(scaled_pssm.data()) {
@@ -1640,7 +1641,7 @@ pub unsafe fn _psi_scale_matrix(
         // Safety: that of this function
         unsafe {
             _psi_update_lambda_k(pssm, query, std_probs, sbp);
-            (**sbp.kbp_psi.add(0)).lambda
+            karlin_blk(&sbp.kbp_psi, 0).unwrap().lambda
         }
     };
 
@@ -1765,7 +1766,7 @@ pub fn _psi_compute_score_probabilities(
     query: &[u8],
     std_probs: &[f64; BLASTAA_SIZE as usize],
     sbp: &BlastScoreBlk,
-) -> *mut Blast_ScoreFreq {
+) -> Option<Box<Blast_ScoreFreq>> {
     let k_x_residue: u8 = AMINOACID_TO_NCBISTDAA[b'X' as usize];
     let mut aa_alphabet: [u8; BLASTAA_SIZE as usize] = [0; BLASTAA_SIZE as usize]; /* ncbistdaa alphabet */
     let mut min_score: i32 = BLAST_SCORE_MAX; /* minimum score in pssm */
@@ -1776,7 +1777,7 @@ pub fn _psi_compute_score_probabilities(
     // Safety: the size is that of the array
     let alphabet_size = unsafe { blast_get_std_alphabet(sbp.alphabet_code, aa_alphabet.as_mut_ptr(), BLASTAA_SIZE as u32) };
     if alphabet_size <= 0 {
-        return null_mut();
+        return None;
     }
     /* number of elements populated
     in array above */
@@ -1803,15 +1804,9 @@ pub fn _psi_compute_score_probabilities(
     debug_assert!(min_score != INT2_MAX);
     debug_assert!(max_score != INT2_MIN);
 
-    let score_freqs: *mut Blast_ScoreFreq = unsafe { blast_score_freq_new(min_score, max_score) }; /* score frequencies */
-    // Safety: the structure is new, and `sprob0` has an element for each score from `min_score` to `max_score`
-    let (freqs, sprob) = unsafe {
-        let Some(freqs) = score_freqs.as_mut() else {
-            return null_mut();
-        };
-        let sprob = core::slice::from_raw_parts_mut(freqs.sprob0, (max_score - min_score + 1) as usize);
-        (freqs, sprob)
-    };
+    let mut score_freqs = blast_score_freq_new(min_score, max_score)?; /* score frequencies */
+    let freqs = &mut *score_freqs;
+    let sprob = freqs.sprob0.as_mut()?;
 
     freqs.obs_min = min_score;
     freqs.obs_max = max_score;
@@ -1821,11 +1816,11 @@ pub fn _psi_compute_score_probabilities(
     }
 
     debug_assert!(freqs.score_avg == 0.0);
-    for (s, sprob) in (min_score..=max_score).zip(sprob) {
+    for (s, sprob) in (min_score..=max_score).zip(&sprob[..]) {
         freqs.score_avg += s as f64 * *sprob;
     }
 
-    score_freqs
+    Some(score_freqs)
 }
 
 /// Updates the Karlin-Altschul parameters based on the query sequence and
@@ -1846,21 +1841,20 @@ pub unsafe fn _psi_update_lambda_k(
     std_probs: &[f64; BLASTAA_SIZE as usize],
     sbp: &mut BlastScoreBlk,
 ) {
-    let score_freqs: *mut Blast_ScoreFreq = _psi_compute_score_probabilities(pssm, query, std_probs, sbp);
+    let mut score_freqs = _psi_compute_score_probabilities(pssm, query, std_probs, sbp);
 
     /* Calculate lambda and K */
-    blast_karlin_blk_ungapped_calc(*sbp.kbp_psi.add(0), score_freqs);
+    blast_karlin_blk_ungapped_calc(sbp.kbp_psi.as_mut().map_or(null_mut(), |blks| ptr_mut(&mut blks[0])), ptr_mut(&mut score_freqs));
 
-    debug_assert!(!sbp.kbp_ideal.is_null());
-    debug_assert!(!(*sbp.kbp_psi.add(0)).is_null());
-    debug_assert!(!(*sbp.kbp_gap_std.add(0)).is_null());
-    debug_assert!(!(*sbp.kbp_gap_psi.add(0)).is_null());
+    debug_assert!(sbp.kbp_ideal.is_some());
+    debug_assert!(karlin_blk(&sbp.kbp_psi, 0).is_some());
+    debug_assert!(karlin_blk(&sbp.kbp_gap_std, 0).is_some());
+    debug_assert!(karlin_blk(&sbp.kbp_gap_psi, 0).is_some());
 
-    let kbp_gap_psi = &mut **sbp.kbp_gap_psi.add(0);
-    kbp_gap_psi.k = (**sbp.kbp_psi.add(0)).k * (**sbp.kbp_gap_std.add(0)).k / (*sbp.kbp_ideal).k;
+    let k = karlin_blk(&sbp.kbp_psi, 0).unwrap().k * karlin_blk(&sbp.kbp_gap_std, 0).unwrap().k;
+    let kbp_gap_psi = sbp.kbp_gap_psi.as_mut().unwrap()[0].as_mut().unwrap();
+    kbp_gap_psi.k = k / sbp.kbp_ideal.as_ref().unwrap().k;
     kbp_gap_psi.log_k = log(kbp_gap_psi.k);
-
-    blast_score_freq_free(score_freqs);
 }
 
 /// Check if we still need this sequence

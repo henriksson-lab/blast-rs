@@ -1,8 +1,7 @@
 //! Port of `include/algo/blast/core/ncbi_std.h` and `src/algo/blast/core/ncbi_std.c` (NCBI BLAST+ 2.17.0).
 
 use core::ptr::null_mut;
-use libc::{calloc, malloc, memcpy, strdup};
-use crate::algo::blast::core::blast_def::sfree;
+use libc::{malloc, memcpy};
 use core::ffi::{c_char, c_void};
 
 // ===== include/algo/blast/core/ncbi_std.h =====
@@ -67,18 +66,6 @@ pub const INT1_MIN: i32 = -128;
 /// terminating byte of a char* string.
 pub const NULLB: c_char = 0;
 
-/// A generic linked list node structure
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct ListNode {
-    /// to pick a choice
-    pub choice: u8,
-    /// attached data
-    pub ptr: *mut c_void,
-    /// next in linked list
-    pub next: *mut ListNode,
-}
-
 pub unsafe extern "C-unwind" fn blast_mem_dup(orig: *const c_void, size: usize) -> *mut c_void {
     let copy: *mut c_void;
 
@@ -95,105 +82,3 @@ pub unsafe extern "C-unwind" fn blast_mem_dup(orig: *const c_void, size: usize) 
     copy
 }
 
-///   ListNodeNew(vnp)
-///      adds after last node in list if vnp not NULL
-pub unsafe extern "C-unwind" fn list_node_new(mut vnp: *mut ListNode) -> *mut ListNode {
-    let newnode: *mut ListNode;
-
-    newnode = calloc(1, size_of::<ListNode>()).cast();
-    if !vnp.is_null() {
-        while !(*vnp).next.is_null() {
-            vnp = (*vnp).next;
-        }
-        (*vnp).next = newnode;
-    }
-    newnode
-}
-
-///   ListNodeAdd(head)
-///      adds after last node in list if *head not NULL
-///      If *head is NULL, sets it to the new ListNode
-///      returns pointer to the NEW node added
-pub unsafe extern "C-unwind" fn list_node_add(head: *mut *mut ListNode) -> *mut ListNode {
-    let newnode: *mut ListNode;
-
-    if !head.is_null() {
-        newnode = list_node_new(*head);
-        if (*head).is_null() {
-            *head = newnode;
-        }
-    } else {
-        newnode = list_node_new(null_mut());
-    }
-
-    newnode
-}
-
-/// ListNodeAddPointer (head, choice, value)
-///      adds like ListNodeAdd()
-///      sets newnode->choice = choice (if choice does not matter, use 0)
-///      sets newnode->ptr = value
-pub unsafe extern "C-unwind" fn list_node_add_pointer(head: *mut *mut ListNode, choice: u8, value: *mut c_void) -> *mut ListNode {
-    let newnode: *mut ListNode;
-
-    newnode = list_node_add(head);
-    if !newnode.is_null() {
-        (*newnode).choice = choice;
-        (*newnode).ptr = value;
-    }
-
-    newnode
-}
-
-///   ListNodeCopyStr (head, choice, str)
-///      adds like ListNodeAdd()
-///      sets newnode->choice = choice (if choice does not matter, use 0)
-///      sets newnode->ptr = str
-///         makes a COPY of str
-///      if str == NULL, does not add a ListNode
-pub unsafe extern "C-unwind" fn list_node_copy_str(head: *mut *mut ListNode, choice: u8, str: *const c_char) -> *mut ListNode {
-    let newnode: *mut ListNode;
-
-    if str.is_null() {
-        return null_mut();
-    }
-
-    newnode = list_node_add(head);
-    if !newnode.is_null() {
-        (*newnode).choice = choice;
-        (*newnode).ptr = strdup(str).cast();
-    }
-
-    newnode
-}
-
-///   ListNodeFree(vnp)
-///   	frees whole chain of ListNodes
-///       Does NOT free associated data pointers
-///           see ListNodeFreeData()
-pub unsafe extern "C-unwind" fn list_node_free(mut vnp: *mut ListNode) -> *mut ListNode {
-    let mut next: *mut ListNode;
-
-    while !vnp.is_null() {
-        next = (*vnp).next;
-        sfree!(vnp);
-        vnp = next;
-    }
-    null_mut()
-}
-
-///   ListNodeFreeData(vnp)
-///   	frees whole chain of ListNodes
-///       frees associated data pointers - BEWARE of this if these are not
-///           allocated single memory block structures.
-pub unsafe extern "C-unwind" fn list_node_free_data(mut vnp: *mut ListNode) -> *mut ListNode {
-    let mut next: *mut ListNode;
-
-    while !vnp.is_null() {
-        sfree!((*vnp).ptr);
-        next = (*vnp).next;
-        sfree!(vnp);
-        vnp = next;
-    }
-    null_mut()
-}

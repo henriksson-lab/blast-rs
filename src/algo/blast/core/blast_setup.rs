@@ -1,11 +1,10 @@
 //! Port of `include/algo/blast/core/blast_setup.h` and `src/algo/blast/core/blast_setup.c` (NCBI BLAST+ 2.17.0).
 
-use core::ffi::{CStr, c_char};
-use core::ptr::null_mut;
+use core::ffi::CStr;
 use ncbi_toolkit::corelib::ncbiexpt::abort;
 use ncbi_toolkit::STR;
 use crate::algo::blast::core::c_array::{CText, ptr};
-use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastMaskLoc, BlastSeqLoc, end_of, sfree};
+use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastMaskLoc, BlastSeqLoc, end_of};
 use crate::algo::blast::core::blast_encoding::{BLASTAA_SEQ_CODE, BLASTNA_SEQ_CODE};
 use crate::algo::blast::core::blast_filter::{blast_complement_mask_locations, blast_filtering_options_from_string, blast_mask_loc_protein_to_dna, blast_set_up_get_filtering_locations, blast_set_up_mask_query};
 use crate::algo::blast::core::blast_gapalign::{BlastGapAlignStruct, blast_gap_align_struct_new};
@@ -15,7 +14,7 @@ use crate::algo::blast::core::blast_parameters::{BlastEffectiveLengthsParameters
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_program_is_mapping, blast_program_is_phi_blast, blast_query_is_pssm, blast_query_is_translated, blast_subject_is_translated, eBlastTypeBlastn, eBlastTypeBlastx, eBlastTypeMapping, eBlastTypePhiBlastn};
 use crate::algo::blast::core::blast_query_info::BlastQueryInfo;
 use crate::algo::blast::core::blast_seqsrc::{BlastSeqSrc, blast_seq_src_get_max_seq_len, blast_seq_src_get_min_seq_len, blast_seq_src_get_num_seqs, blast_seq_src_get_num_seqs_stats, blast_seq_src_get_seq_len, blast_seq_src_get_tot_len, blast_seq_src_get_tot_len_stats};
-use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_KarlinBlk, GET_MATRIX_PATH, matrix_name, blast_compute_length_adjustment, blast_get_alpha_beta, blast_get_nucl_alpha_beta, blast_gumbel_blk_calc, blast_karlin_blk_copy, blast_karlin_blk_gapped_calc, blast_karlin_blk_new, blast_karlin_blk_nucl_gapped_calc, blast_score_blk_kbp_ideal_calc, blast_score_blk_kbp_ungapped_calc, blast_score_blk_matrix_fill, blast_score_blk_new, blast_score_freq_new, blast_score_set_ambig_res};
+use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_KarlinBlk, GET_MATRIX_PATH, blast_compute_length_adjustment, blast_get_alpha_beta, blast_get_nucl_alpha_beta, blast_gumbel_blk_calc, blast_karlin_blk_gapped_calc, blast_karlin_blk_nucl_gapped_calc, blast_score_blk_kbp_ideal_calc, blast_score_blk_kbp_ungapped_calc, blast_score_blk_matrix_fill, blast_score_blk_new, blast_score_freq_new, blast_score_set_ambig_res, karlin_blk, karlin_blks_alias, karlin_blks_ptr, matrix_name};
 use crate::algo::blast::core::blast_util::{blast_create_mixed_frame_dna_translation, blast_str_to_upper};
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT4_MAX, MAX, MIN, TRUE, blast_mem_dup};
 use crate::algo::blast::core::pattern::{SPHIPatternSearchBlk, phi_get_pattern_occurrences, sphi_query_info_new};
@@ -44,8 +43,8 @@ pub unsafe fn blast_score_blk_kbp_gapped_calc(
         scoring_options->gap_open, scoring_options->gap_extend,
         scoring_options->reward, scoring_options->penalty,
         sbp->kbp_std[index], &(sbp->round_down), error_return); */
-    } else if !(*sbp).gbp.is_null() {
-        retval = blast_gumbel_blk_calc((*sbp).gbp.as_mut(), (*scoring_options).gap_open, (*scoring_options).gap_extend, matrix_name(sbp), error_return.as_deref_mut());
+    } else if (*sbp).gbp.is_some() {
+        retval = blast_gumbel_blk_calc((*sbp).gbp.as_deref_mut(), (*scoring_options).gap_open, (*scoring_options).gap_extend, matrix_name(sbp), error_return.as_deref_mut());
     }
     if retval != 0 {
         return retval;
@@ -61,7 +60,8 @@ pub unsafe fn blast_score_blk_kbp_gapped_calc(
             continue;
         }
 
-        *(*sbp).kbp_gap_std.offset(index as isize) = blast_karlin_blk_new();
+        let kbp_std = karlin_blk(&(*sbp).kbp_std, index as usize);
+        let mut kbp_gap: Box<Blast_KarlinBlk> = Box::default();
 
         /* At this stage query sequences are nucleotide only for blastn */
         if program == eBlastTypeBlastn {
@@ -72,13 +72,14 @@ pub unsafe fn blast_score_blk_kbp_gapped_calc(
              * KA stats can be performed without error. -RMH-
              */
             if (*scoring_options).reward == 0 && (*scoring_options).penalty == 0 {
-                retval = blast_karlin_blk_nucl_gapped_calc(&mut **(*sbp).kbp_gap_std.offset(index as isize), (*scoring_options).gap_open, (*scoring_options).gap_extend, BLAST_REWARD, BLAST_PENALTY, (*(*sbp).kbp_std.offset(index as isize)).as_ref(), &mut (*sbp).round_down, error_return.as_deref_mut());
+                retval = blast_karlin_blk_nucl_gapped_calc(&mut kbp_gap, (*scoring_options).gap_open, (*scoring_options).gap_extend, BLAST_REWARD, BLAST_PENALTY, kbp_std, &mut (*sbp).round_down, error_return.as_deref_mut());
             } else {
-                retval = blast_karlin_blk_nucl_gapped_calc(&mut **(*sbp).kbp_gap_std.offset(index as isize), (*scoring_options).gap_open, (*scoring_options).gap_extend, (*scoring_options).reward as i32, (*scoring_options).penalty as i32, (*(*sbp).kbp_std.offset(index as isize)).as_ref(), &mut (*sbp).round_down, error_return.as_deref_mut());
+                retval = blast_karlin_blk_nucl_gapped_calc(&mut kbp_gap, (*scoring_options).gap_open, (*scoring_options).gap_extend, (*scoring_options).reward as i32, (*scoring_options).penalty as i32, kbp_std, &mut (*sbp).round_down, error_return.as_deref_mut());
             }
         } else {
-            retval = blast_karlin_blk_gapped_calc((*(*sbp).kbp_gap_std.offset(index as isize)).as_mut(), (*scoring_options).gap_open, (*scoring_options).gap_extend, matrix_name(sbp), error_return.as_deref_mut());
+            retval = blast_karlin_blk_gapped_calc(Some(&mut *kbp_gap), (*scoring_options).gap_open, (*scoring_options).gap_extend, matrix_name(sbp), error_return.as_deref_mut());
         }
+        (&mut (*sbp).kbp_gap_std).as_mut().unwrap()[index as usize] = Some(kbp_gap.clone());
         if retval != 0 {
             return retval;
         }
@@ -86,14 +87,13 @@ pub unsafe fn blast_score_blk_kbp_gapped_calc(
         /* For right now, copy the contents from kbp_gap_std to
          * kbp_gap_psi (as in old code - BLASTSetUpSearchInternalByLoc) */
         if program != eBlastTypeBlastn && program != eBlastTypeMapping {
-            *(*sbp).kbp_gap_psi.offset(index as isize) = blast_karlin_blk_new();
-            blast_karlin_blk_copy((*(*sbp).kbp_gap_psi.offset(index as isize)).as_mut(), (*(*sbp).kbp_gap_std.offset(index as isize)).as_ref());
+            (&mut (*sbp).kbp_gap_psi).as_mut().unwrap()[index as usize] = Some(kbp_gap);
         }
         index += 1;
     }
 
     /* Set gapped Blast_KarlinBlk* alias */
-    (*sbp).kbp_gap = if blast_query_is_pssm(program) != 0 { (*sbp).kbp_gap_psi } else { (*sbp).kbp_gap_std };
+    (*sbp).kbp_gap = karlin_blks_alias(if blast_query_is_pssm(program) != 0 { &mut (*sbp).kbp_gap_psi } else { &mut (*sbp).kbp_gap_std });
 
     0
 }
@@ -111,25 +111,21 @@ pub unsafe fn s_phi_score_blk_fill(
 ) -> i16 {
     let kbp: *mut Blast_KarlinBlk;
     let mut status: i16 = 0;
-    let mut index: i32;
 
     (*sbp).read_in_matrix = TRUE;
     status = blast_score_blk_matrix_fill(sbp, get_path);
     if status != 0 {
         return status;
     }
-    *(*sbp).kbp_gap_std.add(0) = blast_karlin_blk_new();
-    kbp = *(*sbp).kbp_gap_std.add(0);
-    /* Point both non-allocated Karlin block arrays to kbp_gap_std. */
-    (*sbp).kbp_gap = (*sbp).kbp_gap_std;
-
     /* For PHI BLAST, the H value is not used, but it is not allowed to be 0,
     so set it to 1. */
-    (*kbp).h = 1.0;
+    kbp = &raw mut **(&mut (*sbp).kbp_gap_std).as_mut().unwrap()[0].insert(Box::new(Blast_KarlinBlk { h: 1.0, ..Default::default() }));
+    /* Point both non-allocated Karlin block arrays to kbp_gap_std. */
+    (*sbp).kbp_gap = karlin_blks_alias(&mut (*sbp).kbp_gap_std);
 
     /* This is populated so that the checks for valid contexts don't fail,
      * note that this field is not used at all during a PHI-BLAST search */
-    *(*sbp).sfp.add(0) = blast_score_freq_new((*sbp).loscore, (*sbp).hiscore);
+    (&mut (*sbp).sfp).as_mut().unwrap()[0] = blast_score_freq_new((*sbp).loscore, (*sbp).hiscore);
 
     /* Ideal Karlin block is filled unconditionally. */
     status = blast_score_blk_kbp_ideal_calc(sbp);
@@ -284,23 +280,15 @@ pub unsafe fn s_phi_score_blk_fill(
         };
         blast_message_write(blast_message, eBlastSevWarning, kBlastMessageNoContext, &CText::within(text, 1024));
     } else {
-        /* fill in the rest of kbp_gap_std */
-        index = 1;
-        while index < (*sbp).number_of_contexts {
-            *(*sbp).kbp_gap_std.offset(index as isize) =
-                blast_mem_dup((*(*sbp).kbp_gap_std.add(0)).cast(), size_of::<Blast_KarlinBlk>()).cast();
-            index += 1;
+        /* fill in the rest of kbp_gap_std, and copy it to kbp_std */
+        let kbp = *kbp;
+        for blks in [&mut (*sbp).kbp_gap_std, &mut (*sbp).kbp_std] {
+            for blk in &mut blks.as_mut().unwrap()[..] {
+                *blk = Some(Box::new(kbp));
+            }
         }
 
-        /* copy kbp_gap_std to kbp_std */
-        index = 0;
-        while index < (*sbp).number_of_contexts {
-            *(*sbp).kbp_std.offset(index as isize) =
-                blast_mem_dup((*(*sbp).kbp_gap_std.add(0)).cast(), size_of::<Blast_KarlinBlk>()).cast();
-            index += 1;
-        }
-
-        (*sbp).kbp = (*sbp).kbp_std;
+        (*sbp).kbp = karlin_blks_alias(&mut (*sbp).kbp_std);
     }
 
     status
@@ -331,8 +319,8 @@ pub unsafe extern "C-unwind" fn blast_score_blk_matrix_init(
     (*sbp).matrix_only_scoring = FALSE;
 
     if program_number == eBlastTypeBlastn || program_number == eBlastTypeMapping {
-        blast_score_set_ambig_res(sbp, b'N' as c_char);
-        blast_score_set_ambig_res(sbp, b'-' as c_char);
+        blast_score_set_ambig_res(sbp.as_mut(), b'N');
+        blast_score_set_ambig_res(sbp.as_mut(), b'-');
 
         /* If reward/penalty are both zero the calling program is
          * indicating that a matrix must be used to score both the
@@ -360,7 +348,7 @@ pub unsafe extern "C-unwind" fn blast_score_blk_matrix_init(
         }
     } else {
         (*sbp).read_in_matrix = TRUE;
-        blast_score_set_ambig_res(sbp, b'X' as c_char);
+        blast_score_set_ambig_res(sbp.as_mut(), b'X');
         (*sbp).name = blast_str_to_upper((&(*scoring_options).matrix).as_ref().map(CText::as_text));
     }
     status = blast_score_blk_matrix_fill(sbp, get_path);
@@ -377,7 +365,6 @@ pub unsafe fn s_jumper_score_blk_fill(
     error_return: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
     let mut context: i32;
-    let kbp: *mut Blast_KarlinBlk;
     let mut status: i16;
 
     /* Create ungapped block */
@@ -393,12 +380,11 @@ pub unsafe fn s_jumper_score_blk_fill(
             continue;
         }
 
-        *(*sbp).sfp.offset(context as isize) = null_mut();
-        *(*sbp).kbp_std.offset(context as isize) = blast_karlin_blk_new();
-        blast_karlin_blk_copy((*(*sbp).kbp_std.offset(context as isize)).as_mut(), (*sbp).kbp_ideal.as_ref());
+        (&mut (*sbp).sfp).as_mut().unwrap()[context as usize] = None;
+        (&mut (*sbp).kbp_std).as_mut().unwrap()[context as usize] = (&(*sbp).kbp_ideal).clone();
         context += 1;
     }
-    (*sbp).kbp = (*sbp).kbp_std;
+    (*sbp).kbp = karlin_blks_alias(&mut (*sbp).kbp_std);
 
     /* Create gapped block */
     context = (*query_info).first_context;
@@ -406,9 +392,9 @@ pub unsafe fn s_jumper_score_blk_fill(
         context += 1;
     }
 
-    kbp = blast_karlin_blk_new();
-    *(*sbp).kbp_gap_std.offset(context as isize) = kbp;
-    status = blast_karlin_blk_nucl_gapped_calc(&mut *kbp, BLAST_GAP_OPEN_MEGABLAST, BLAST_GAP_EXTN_MEGABLAST, BLAST_REWARD, BLAST_PENALTY, (*(*sbp).kbp_std.offset(context as isize)).as_ref(), &mut (*sbp).round_down, error_return);
+    let mut kbp: Box<Blast_KarlinBlk> = Box::default();
+    status = blast_karlin_blk_nucl_gapped_calc(&mut kbp, BLAST_GAP_OPEN_MEGABLAST, BLAST_GAP_EXTN_MEGABLAST, BLAST_REWARD, BLAST_PENALTY, karlin_blk(&(*sbp).kbp_std, context as usize), &mut (*sbp).round_down, error_return);
+    (&mut (*sbp).kbp_gap_std).as_mut().unwrap()[context as usize] = Some(kbp.clone());
     if status != 0 {
         return status;
     }
@@ -420,11 +406,10 @@ pub unsafe fn s_jumper_score_blk_fill(
             continue;
         }
 
-        *(*sbp).kbp_gap_std.offset(context as isize) = blast_karlin_blk_new();
-        blast_karlin_blk_copy((*(*sbp).kbp_gap_std.offset(context as isize)).as_mut(), kbp.as_ref());
+        (&mut (*sbp).kbp_gap_std).as_mut().unwrap()[context as usize] = Some(kbp.clone());
         context += 1;
     }
-    (*sbp).kbp_gap = (*sbp).kbp_gap_std;
+    (*sbp).kbp_gap = karlin_blks_alias(&mut (*sbp).kbp_gap_std);
 
     status
 }
@@ -458,9 +443,8 @@ pub unsafe fn blast_setup_score_blk_init(
     if program_number == eBlastTypeBlastn || program_number == eBlastTypeMapping {
         sbp = blast_score_blk_new(BLASTNA_SEQ_CODE as u8, (*query_info).last_context() + 1);
         /* disable new FSC rules for nucleotide case for now */
-        if !sbp.is_null() && !(*sbp).gbp.is_null() {
-            sfree!((*sbp).gbp);
-            (*sbp).gbp = null_mut();
+        if !sbp.is_null() && (*sbp).gbp.is_some() {
+            (*sbp).gbp = None;
         }
     } else {
         sbp = blast_score_blk_new(BLASTAA_SEQ_CODE as u8, (*query_info).last_context() + 1);
@@ -514,9 +498,8 @@ pub unsafe fn blast_setup_score_blk_init(
         } else {
             debug_assert!((*sbp).kbp_gap.is_null());
             /* for ungapped cases we do not have gbp filled */
-            if !(*sbp).gbp.is_null() {
-                sfree!((*sbp).gbp);
-                (*sbp).gbp = null_mut();
+            if (*sbp).gbp.is_some() {
+                (*sbp).gbp = None;
             }
         }
     }
@@ -543,7 +526,7 @@ pub unsafe extern "C-unwind" fn blast_setup_validate(
             valid_context_found = TRUE;
         } else if !score_blk.is_null() {
             debug_assert!((*(*score_blk).kbp.offset(index as isize)).is_null());
-            debug_assert!((*(*score_blk).sfp.offset(index as isize)).is_null());
+            debug_assert!((&(*score_blk).sfp).as_ref().unwrap()[index as usize].is_none());
             if !(*score_blk).kbp_gap.is_null() {
                 debug_assert!((*(*score_blk).kbp_gap.offset(index as isize)).is_null());
             }
@@ -798,7 +781,7 @@ pub unsafe fn blast_calc_eff_lengths(
 
     /* N.B.: the old code used kbp_gap_std instead of the kbp_gap alias (which
      * could be kbp_gap_psi), hence we duplicate that behavior here */
-    kbp_ptr = if (*scoring_options).gapped_calculation != 0 { (*sbp).kbp_gap_std } else { (*sbp).kbp };
+    kbp_ptr = if (*scoring_options).gapped_calculation != 0 { karlin_blks_ptr(&(*sbp).kbp_gap_std).cast_mut() } else { (*sbp).kbp };
 
     index = (*query_info).first_context;
     while index <= (*query_info).last_context() {
@@ -828,12 +811,12 @@ pub unsafe fn blast_calc_eff_lengths(
                  * alignment.  For now reward/penalty are being reset to the
                  * default blastn values to not disturb the KA calcs  -RMH- */
                 if (*scoring_options).reward == 0 && (*scoring_options).penalty == 0 {
-                    blast_get_nucl_alpha_beta(BLAST_REWARD, BLAST_PENALTY, (*scoring_options).gap_open, (*scoring_options).gap_extend, (*(*sbp).kbp_std.offset(index as isize)).as_ref(), (*scoring_options).gapped_calculation, &mut alpha, &mut beta);
+                    blast_get_nucl_alpha_beta(BLAST_REWARD, BLAST_PENALTY, (*scoring_options).gap_open, (*scoring_options).gap_extend, karlin_blk(&(*sbp).kbp_std, index as usize), (*scoring_options).gapped_calculation, &mut alpha, &mut beta);
                 } else {
-                    blast_get_nucl_alpha_beta((*scoring_options).reward as i32, (*scoring_options).penalty as i32, (*scoring_options).gap_open, (*scoring_options).gap_extend, (*(*sbp).kbp_std.offset(index as isize)).as_ref(), (*scoring_options).gapped_calculation, &mut alpha, &mut beta);
+                    blast_get_nucl_alpha_beta((*scoring_options).reward as i32, (*scoring_options).penalty as i32, (*scoring_options).gap_open, (*scoring_options).gap_extend, karlin_blk(&(*sbp).kbp_std, index as usize), (*scoring_options).gapped_calculation, &mut alpha, &mut beta);
                 }
             } else {
-                blast_get_alpha_beta(matrix_name(sbp), &mut alpha, &mut beta, (*scoring_options).gapped_calculation, (*scoring_options).gap_open, (*scoring_options).gap_extend, (*(*sbp).kbp_std.offset(index as isize)).as_ref());
+                blast_get_alpha_beta(matrix_name(sbp), &mut alpha, &mut beta, (*scoring_options).gapped_calculation, (*scoring_options).gap_open, (*scoring_options).gap_extend, karlin_blk(&(*sbp).kbp_std, index as usize));
             }
             blast_compute_length_adjustment(
                 (*kbp).k,
@@ -957,13 +940,13 @@ pub unsafe extern "C-unwind" fn blast_gap_align_set_up(
         }
 
         /* Set the database length for new FSC */
-        if !(*sbp).gbp.is_null() {
+        if (*sbp).gbp.is_some() {
             let mut dbl: i64 = total_length;
             /* Override the database length or set one (e.g., blast2seq). */
             if (*eff_len_options).db_length != 0 {
                 dbl = (*eff_len_options).db_length;
             }
-            (*(*sbp).gbp).db_length =
+            (&mut (*sbp).gbp).as_mut().unwrap().db_length =
                 if blast_subject_is_translated(program_number) != 0 { dbl / 3 } else { dbl };
         }
 
@@ -1011,7 +994,7 @@ pub unsafe extern "C-unwind" fn blast_gap_align_set_up(
         return status;
     }
 
-    if !(*sbp).gbp.is_null() {
+    if (*sbp).gbp.is_some() {
         min_subject_length = blast_seq_src_get_min_seq_len(seq_src) as u32;
         if blast_subject_is_translated(program_number) != 0 {
             min_subject_length /= 3;

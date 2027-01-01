@@ -53,11 +53,11 @@ def same_layout(mod, name):
     return not k or 'repr(C' in k.group(1)
 
 
+gone = {l.split('|')[0].strip() for l in open(f'{ROOT}/port/rewritten.txt') if '| gone |' in l}
 for (mod, name), r in m.records.items():
-    if e.keep(mod, name) and same_layout(mod, name):
+    if name not in gone and e.keep(mod, name) and same_layout(mod, name):
         tag = name if (r['tag'] is None or r.get('typedef_off') is not None) else f'{r["kind"]} {name}'
         record(r['tu'], mod, name, r, f'(*({tag}*)0)')
-gone = {l.split('|')[0].strip() for l in open(f'{ROOT}/port/rewritten.txt') if '| gone |' in l}
 for name, (mod, ty) in e.consts.items():
     if name in gone:
         continue

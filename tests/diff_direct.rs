@@ -106,6 +106,13 @@ unsafe fn show_loc(l: *const BlastSeqLoc) -> String {
 const PROGRAMS: [u32; 15] = [eBlastTypeBlastp, eBlastTypeBlastn, eBlastTypeBlastx, eBlastTypeTblastn, eBlastTypeTblastx, eBlastTypePsiBlast, eBlastTypePsiTblastn, eBlastTypeRpsBlast, eBlastTypeRpsTblastn, eBlastTypePhiBlastp, eBlastTypePhiBlastn, eBlastTypeMapping, eBlastTypeUndefined, 1, 77];
 const MATRICES: [&CStr; 12] = [c"BLOSUM62", c"BLOSUM45", c"BLOSUM50", c"BLOSUM80", c"BLOSUM90", c"PAM30", c"PAM70", c"PAM250", c"IDENTITY", c"blosum62", c"NOSUCH", c""];
 
+/// The list of C; the port has a table of the matrices, and vectors
+#[repr(C)]
+struct ListNode {
+    choice: u8,
+    ptr: *mut c_void,
+    next: *mut ListNode,
+}
 #[test]
 fn copies() {
     both("BlastMemDup", |s, o| unsafe {
@@ -116,45 +123,6 @@ fn copies() {
             libc::free(p);
         }
         say!(o, "{}", k!(s, blast_mem_dup(null(), 5)).is_null());
-    });
-}
-#[test]
-fn lists() {
-    use blast_rs::algo::blast::core::ncbi_std::ListNode;
-    both("ListNode", |s, o| unsafe {
-        let mut values = [10i32, 20, 30];
-        let base = values.as_mut_ptr();
-        let show = |o: &mut String, mut p: *mut ListNode| {
-            while !p.is_null() {
-                let v = (*p).ptr.cast::<i32>();
-                say!(o, "{} {:?}", (*p).choice, if v.is_null() { None } else { Some(*v) });
-                p = (*p).next;
-            }
-        };
-        // alone, and after the last one of a list
-        let first = k!(s, list_node_new(null_mut()));
-        let second = k!(s, list_node_new(first));
-        let third = k!(s, list_node_new(first));
-        say!(o, "{} {} {}", (*first).next == second, (*second).next == third, (*third).next.is_null());
-        show(o, first);
-        say!(o, "{}", k!(s, list_node_free(first)).is_null());
-        // with a head: an empty list, one that is not, and none
-        let mut head: *mut ListNode = null_mut();
-        let a = k!(s, list_node_add(&mut head));
-        say!(o, "{}", head == a);
-        for i in 0..3 {
-            let n = k!(s, list_node_add_pointer(&mut head, 250 + i as u8, base.add(i).cast()));
-            say!(o, "{} {}", head == a, (*n).next.is_null());
-        }
-        show(o, head);
-        say!(o, "{}", k!(s, list_node_free(head)).is_null());
-        let lone = k!(s, list_node_add(null_mut()));
-        show(o, lone);
-        k!(s, list_node_free(lone));
-        let lone = k!(s, list_node_add_pointer(null_mut(), 7, base.cast()));
-        show(o, lone);
-        k!(s, list_node_free(lone));
-        say!(o, "{}", k!(s, list_node_free(null_mut())).is_null());
     });
 }
 #[test]
@@ -216,7 +184,7 @@ fn word_index() {
 fn programs_and_ranges() {
     both("programs", |s, o| unsafe {
         for p in PROGRAMS {
-            say!(o, "{p} {} {}", k!(s, blast_program_is_psi_blast(p)), k!(s, blast_subject_is_pssm(p)));
+            say!(o, "{p} {} {} {}", k!(s, blast_program_is_psi_blast(p)), k!(s, blast_query_is_pssm(p)), k!(s, blast_subject_is_pssm(p)));
             let mut n: Option<CText> = None;
             say!(o, "{} {}", k!(s, blast_number2_program(p, Some(&mut n))), text_of(&n));
             let mut back = 0;
@@ -461,7 +429,7 @@ unsafe fn read_matrix(s: Side, sbp: *mut BlastScoreBlk, file: &std::path::Path, 
 /// the constant tables against the lists and arrays that C makes of its own
 #[test]
 fn matrix_tables() {
-    use blast_rs::algo::blast::core::{blast_stat::{blast_get_matrix_values, blast_load_matrix_values}, ncbi_std::ListNode};
+    use blast_rs::algo::blast::core::blast_stat::{blast_get_matrix_values, blast_load_matrix_values};
     use std::ffi::{c_int, c_void};
     #[repr(C)]
     struct Info { name: *const c_char, values: *const [f64; 11], prefs: *const i32, max_number_values: i32 }
@@ -572,8 +540,10 @@ fn matrix_reports() {
             let status = read_matrix(s, sbp, &f, false);
             say!(o, "{i} {status}");
             if status == 0 { say!(o, "{}", hex((*(*sbp).matrix).lambda)); for r in 0..16 { say!(o, "{:?}", std::slice::from_raw_parts(*(*(*sbp).matrix).data.add(r), 16)) } }
-            let mut c = (*sbp).comments;
-            while !c.is_null() { say!(o, "{:?}", CStr::from_ptr((*c).ptr.cast())); c = (*c).next }
+            if s == Side::C {
+                let mut c = (&raw const (*sbp).comments).cast::<*mut ListNode>().read();
+                while !c.is_null() { say!(o, "{:?}", CStr::from_ptr((*c).ptr.cast())); c = (*c).next }
+            } else if let Some(comments) = &(*sbp).comments { for c in &comments[..] { say!(o, "{:?}", &**c) } }
             k!(s, blast_score_blk_free(sbp));
         }
         std::fs::remove_dir_all(&dir).unwrap();
@@ -960,8 +930,9 @@ fn macro_made_functions() {
         }
         for (min, max) in [(-4, 11), (3, 2)] {
             let f = k!(s, blast_score_freq_new(min, max));
-            if !f.is_null() { say!(o, "{} {} {} {}", (*f).score_min, (*f).score_max, *(*f).sprob.offset(min as isize), (*f).sprob.offset(min as isize) == (*f).sprob0) }
-            say!(o, "{}", k!(s, blast_score_freq_free(f)).is_null());
+            say!(o, "{}", f.is_some());
+            if let Some(f) = &f { say!(o, "{} {} {} {}", f.score_min, f.score_max, *f.sprob.offset(min as isize), f.sprob.offset(min as isize) == (&raw const f.sprob0).cast::<*mut f64>().read()) }
+            give_back(s, blast_oracle::generated::oracle_blast_stat__Blast_ScoreFreqFree as _, f);
         }
     });
     both("matrix copies", |s, o| unsafe {
@@ -1031,7 +1002,7 @@ fn statistics_tables() {
             let mut e = Messages::new(s);
             say!(o, "{m:?} {open} {extend} {}", with_messages!(s, blast_setup::s_phi_score_blk_fill, oracle_blast_setup__s_PHIScoreBlkFill, (A sbp, B x.score; e; C None)));
             say!(o, "{}", e.text());
-            for v in [(*sbp).kbp_std, (*sbp).kbp_gap_std] { for i in 0..2 { let k = *v.add(i); if k.is_null() { say!(o, "-") } else { say!(o, "{:?}", [(*k).lambda, (*k).k, (*k).h, (*k).log_k, (*k).param_c].map(hex)) } } }
+            for v in [karlin(&(*sbp).kbp_std), karlin(&(*sbp).kbp_gap_std)] { for i in 0..2 { let k = *v.add(i); if k.is_null() { say!(o, "-") } else { say!(o, "{:?}", [(*k).lambda, (*k).k, (*k).h, (*k).log_k, (*k).param_c].map(hex)) } } }
             k!(s, blast_score_blk_free(sbp)); x.free();
         } } }
     });
@@ -1072,6 +1043,17 @@ fn option_checks() {
     });
 }
 /// Patterns too long for a table of words that are extended over all their variants.
+#[test]
+fn karlin_blocks() {
+    both("Blast_KarlinBlkCopy", |s, o| unsafe {
+        let from = Blast_KarlinBlk { lambda: 0.267, k: 0.041, log_k: -3.19, h: 0.14, param_c: 0.5 };
+        for (have_to, have_from) in [(true, true), (true, false), (false, true), (false, false)] {
+            let mut to = Blast_KarlinBlk { lambda: 1.0, k: 2.0, log_k: 3.0, h: 4.0, param_c: 5.0 };
+            let status = k!(s, blast_karlin_blk_copy(have_to.then_some(&mut to), have_from.then_some(&from)));
+            say!(o, "{status} {:?}", [to.lambda, to.k, to.log_k, to.h, to.param_c]);
+        }
+    });
+}
 #[test]
 fn packed_patterns() {
     both("s_PackPattern", |s, o| {

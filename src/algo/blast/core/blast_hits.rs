@@ -5,6 +5,7 @@ use core::ptr::{null, null_mut};
 use libc::{calloc, free, malloc, memcpy, memset, realloc};
 use ncbi_toolkit::c_compat::qsort_array;
 use ncbi_toolkit::c_compat::getenv;
+use crate::algo::blast::core::c_array::ptr;
 use crate::algo::blast::core::blast_def::{BLAST_CMP, BLAST_SequenceBlk, CODON_LENGTH, SBlastTargetTranslation, SPHIQueryInfo, sfree};
 use crate::algo::blast::core::blast_encoding::{EBlastEncoding, eBlastEncodingNcbi4na, eBlastEncodingNucleotide};
 use crate::algo::blast::core::blast_hits_priv::CONTAINED_IN_HSP;
@@ -2387,13 +2388,13 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_get_evalues(
             score &= !1i32;
         }
 
-        if !(*sbp).gbp.is_null() {
+        if (*sbp).gbp.is_some() {
             /* Only try Spouge's method if gumbel parameters are available */
             if is_rps == 0 {
                 (*hsp).evalue = blast_spouge_sto_e(
                     score,
                     *kbp.offset(kbp_context as isize),
-                    (*sbp).gbp,
+                    ptr(&(*sbp).gbp).cast_mut(),
                     (*query_info).contexts()[(*hsp).context as usize].query_length,
                     subject_length,
                 );
@@ -2402,7 +2403,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_get_evalues(
                 (*hsp).evalue = blast_spouge_sto_e(
                     score,
                     *kbp.offset(kbp_context as isize),
-                    (*sbp).gbp,
+                    ptr(&(*sbp).gbp).cast_mut(),
                     subject_length,
                     (*query_info).contexts()[(*hsp).context as usize].query_length,
                 );

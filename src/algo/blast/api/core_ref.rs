@@ -8,7 +8,7 @@ use crate::algo::blast::core::blast_encoding::BLASTAA_SIZE;
 use crate::algo::blast::core::blast_hits::*;
 use crate::algo::blast::core::blast_options::BlastEffectiveLengthsOptions;
 use crate::algo::blast::core::blast_query_info::{BlastContextInfo, BlastQueryInfo};
-use crate::algo::blast::core::blast_stat::{Blast_GumbelBlk, Blast_KarlinBlk, BlastScoreBlk, s_psi_blast_score_matrix_new};
+use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_GumbelBlk, Blast_KarlinBlk, karlin_blk, s_psi_blast_score_matrix_new};
 use crate::algo::blast::core::pattern::sphi_query_info_copy;
 use crate::algo::blast::core::gapinfo::EGapAlignOpType;
 use crate::algo::blast::core::jumper::{JumperEdit, JumperEditsBlock};
@@ -192,18 +192,19 @@ pub enum EKarlinBlk {
 impl<'a> CCoreRef<'a, BlastScoreBlk> {
     /// The parameters for a context, one of `number_of_contexts`. None if there are none
     pub fn karlin_blk(self, kind: EKarlinBlk, context: usize) -> Option<&'a Blast_KarlinBlk> {
+        let score_blk = self.get_ref();
         let kbp = match kind {
-            EKarlinBlk::eStd => self.kbp_std,
-            EKarlinBlk::ePsi => self.kbp_psi,
-            EKarlinBlk::eGap => self.kbp_gap,
-            EKarlinBlk::eGapStd => self.kbp_gap_std,
-            EKarlinBlk::eGapPsi => self.kbp_gap_psi,
+            EKarlinBlk::eStd => &score_blk.kbp_std,
+            EKarlinBlk::ePsi => &score_blk.kbp_psi,
+            EKarlinBlk::eGapStd => &score_blk.kbp_gap_std,
+            EKarlinBlk::eGapPsi => &score_blk.kbp_gap_psi,
+            EKarlinBlk::eGap => return self.x_array(self.kbp_gap, self.number_of_contexts).nth(context).flatten().map(CCoreRef::get_ref),
         };
-        self.x_array(kbp, self.number_of_contexts).nth(context).flatten().map(CCoreRef::get_ref)
+        karlin_blk(kbp, context)
     }
 
     pub fn gumbel_blk(self) -> Option<&'a Blast_GumbelBlk> {
-        self.x_ref(self.gbp).map(CCoreRef::get_ref)
+        self.get_ref().gbp.as_deref()
     }
 }
 
@@ -222,8 +223,8 @@ impl<'a, T> CCoreRef<'a, T> {
 impl CCoreMut<'_, BlastScoreBlk> {
     /// The parameters for PSI-BLAST of the only query, ungapped and gapped
     pub fn psi_karlin_blks_mut(&mut self) -> [Option<&mut Blast_KarlinBlk>; 2] {
-        // Safety: that of `new()`; these are different structures
-        [self.0.kbp_psi, self.0.kbp_gap_psi].map(|kbp| unsafe { kbp.as_ref().and_then(|p| p.as_mut()) })
+        let score_blk = &mut *self.0;
+        [&mut score_blk.kbp_psi, &mut score_blk.kbp_gap_psi].map(|blks| blks.as_mut()?.first_mut()?.as_deref_mut())
     }
 
     /// `SPsiBlastScoreMatrixNew()`: a matrix for a query of `ncols` residues, which `score_blk` owns. Returns the scores and the frequency

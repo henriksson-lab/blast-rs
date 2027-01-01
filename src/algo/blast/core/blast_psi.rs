@@ -4,7 +4,7 @@ use crate::algo::blast::composition_adjustment::nlm_linear_algebra::Nlm_DenseMat
 use crate::algo::blast::core::blast_encoding::BLASTAA_SIZE;
 use crate::algo::blast::core::blast_options::{PSIBlastOptions, kPSSM_NoImpalaScaling};
 use crate::algo::blast::core::blast_psi_priv::{PSI_SUCCESS, _PSIInternalPssmData, _impala_scale_matrix, _psi_aligned_block_new, _psi_compute_alignment_blocks, _psi_compute_freq_ratios, _psi_compute_freq_ratios_from_c_ds, _psi_compute_frequencies_from_c_ds, _psi_compute_sequence_weights, _psi_convert_freq_ratios_to_pssm, _psi_copy_matrix_double, _psi_copy_matrix_int, _psi_internal_pssm_data_new, _psi_msa_new, _psi_packed_msa_new, _psi_purge_biased_segments, _psi_save_cd_diagnostics, _psi_save_diagnostics, _psi_scale_matrix, _psi_sequence_weights_new, _psi_structure_group_customization, _psi_validate_cd_msa, _psi_validate_msa, _psi_validate_msa_structure_group};
-use crate::algo::blast::core::blast_stat::BlastScoreBlk;
+use crate::algo::blast::core::blast_stat::{BlastScoreBlk, karlin_blk};
 use crate::algo::blast::core::blast_util::blast_get_standard_aa_probabilities;
 use crate::algo::blast::core::ncbi_std::{Boolean, TRUE};
 
@@ -388,7 +388,7 @@ pub unsafe fn s_psi_save_pssm(internal_pssm: &_PSIInternalPssmData, sbp: &BlastS
     let (ncols, nrows) = (pssm.ncols, pssm.nrows);
     _psi_copy_matrix_int(&mut pssm.pssm, &internal_pssm.pssm, ncols, nrows);
 
-    let (kbp_gap_psi, kbp_psi) = (&**sbp.kbp_gap_psi.add(0), &**sbp.kbp_psi.add(0));
+    let (kbp_gap_psi, kbp_psi) = (karlin_blk(&sbp.kbp_gap_psi, 0).unwrap(), karlin_blk(&sbp.kbp_psi, 0).unwrap());
     pssm.lambda = kbp_gap_psi.lambda;
     pssm.kappa = kbp_gap_psi.k;
     pssm.h = kbp_gap_psi.h;

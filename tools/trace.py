@@ -194,6 +194,8 @@ for f, ed in rs.items():
         s = s.replace('as *const c_void)', 'as *const core::ffi::c_void)')
     open(f.replace(ROOT, OUT, 1), 'w').write(s)
 
+for r in rows:                                       # without any, it has to be as the original again
+    cs.setdefault(r['c_file'], [])
 for f, fs in cs.items():
     s = open(f'{CXX}/{f}', 'rb').read()
     for a, b, z, i, n, ps, ret, cv, cr, cp in sorted(fs, reverse=True):

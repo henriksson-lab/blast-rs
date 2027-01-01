@@ -237,3 +237,15 @@ s_MakePatternUpperCase | -length | returns the text
 s_PHIGetShortPattern | -len | the slice has a length
 s_PHIGetLongPattern | -len | the slice has a length
 s_PHIGetExtraLongPattern | -len | the slice has a length
+Blast_KarlinBlkNew | gone | the blocks are owned
+Blast_KarlinBlkFree | gone | the blocks are owned
+Blast_ScoreFreqFree | gone | the structure owns its array
+s_BlastGumbelBlkNew | gone | the block is owned
+s_BlastGumbelBlkFree | gone | the block is owned
+ListNodeNew | gone | the lists are vectors
+ListNodeAdd | gone | the lists are vectors
+ListNodeAddPointer | gone | the lists are vectors
+ListNodeCopyStr | gone | the lists are vectors
+ListNodeFree | gone | the lists are vectors
+ListNodeFreeData | gone | the lists are vectors
+ListNode | gone | the lists are vectors

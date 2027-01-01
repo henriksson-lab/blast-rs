@@ -22,7 +22,6 @@ macro_rules! k {
     ($s:expr, s_compressed_list_get_new_cell($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_aalookup::s_compressed_list_get_new_cell, oracle_blast_aalookup__s_CompressedListGetNewCell, (_))($($a),*) };
     ($s:expr, s_compute_compressed_index($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_aalookup::s_compute_compressed_index, oracle_blast_aalookup__s_ComputeCompressedIndex, (_, _, _, _, _))($($a),*) };
     ($s:expr, score_difference_sort($($a:expr),* $(,)?)) => { $crate::calls_cmp!($s, blast_rs::algo::blast::core::blast_aalookup::score_difference_sort, oracle_blast_aalookup__ScoreDifferenceSort, (_, _))($($a),*) };
-    ($s:expr, list_node_new($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::ncbi_std::list_node_new, oracle_ncbi_std__ListNodeNew, (_))($($a),*) };
     ($s:expr, blast_get_std_alphabet($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_stat::blast_get_std_alphabet, oracle_blast_stat__Blast_GetStdAlphabet, (_, _, _))($($a),*) };
     ($s:expr, blast_res_freq_normalize($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_stat::blast_res_freq_normalize, oracle_blast_stat__Blast_ResFreqNormalize, (_, _, _))($($a),*) };
     ($s:expr, blast_nint($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::ncbi_math::blast_nint, oracle_ncbi_math__BLAST_Nint, (_))($($a),*) };
@@ -183,9 +182,7 @@ macro_rules! k {
     ($s:expr, blast_hsp_list_swap($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_hits::blast_hsp_list_swap, oracle_blast_hits__Blast_HSPListSwap, (_, _))($($a),*) };
     ($s:expr, s_blast_gap_align_struct_copy($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_kappa::s_blast_gap_align_struct_copy, oracle_blast_kappa__s_BlastGapAlignStruct_Copy, (_, _))($($a),*) };
     ($s:expr, blast_query_is_pssm($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_program::blast_query_is_pssm, oracle_blast_program__Blast_QueryIsPssm, (_))($($a),*) };
-    ($s:expr, s_blast_gumbel_blk_new($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_stat::s_blast_gumbel_blk_new, oracle_blast_stat__s_BlastGumbelBlkNew, ())($($a),*) };
     ($s:expr, blast_karlin_blk_copy($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_stat::blast_karlin_blk_copy, oracle_blast_stat__Blast_KarlinBlkCopy, (_, _))($($a),*) };
-    ($s:expr, blast_karlin_blk_new($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_stat::blast_karlin_blk_new, oracle_blast_stat__Blast_KarlinBlkNew, ())($($a),*) };
     ($s:expr, blast_score_chk($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_stat::blast_score_chk, oracle_blast_stat__BlastScoreChk, (_, _))($($a),*) };
     ($s:expr, blast_subject_is_protein($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_program::blast_subject_is_protein, oracle_blast_program__Blast_SubjectIsProtein, (_))($($a),*) };
     ($s:expr, nlm_karlin_lambda_nr($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_stat::nlm_karlin_lambda_nr, oracle_blast_stat__NlmKarlinLambdaNR, (_, _, _, _, _, _, _, _, _))($($a),*) };
@@ -401,8 +398,6 @@ macro_rules! k {
     ($s:expr, s_load_sorted_matrix($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_aalookup::s_load_sorted_matrix, oracle_blast_aalookup__s_loadSortedMatrix, (_))($($a),*) };
     ($s:expr, s_compressed_lookup_finalize($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_aalookup::s_compressed_lookup_finalize, oracle_blast_aalookup__s_CompressedLookupFinalize, (_))($($a),*) };
     ($s:expr, _psi_deallocate_matrix($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_psi_priv::_psi_deallocate_matrix, oracle_blast_psi_priv___PSIDeallocateMatrix, (_, _))($($a),*) };
-    ($s:expr, list_node_add($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::ncbi_std::list_node_add, oracle_ncbi_std__ListNodeAdd, (_))($($a),*) };
-    ($s:expr, list_node_free($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::ncbi_std::list_node_free, oracle_ncbi_std__ListNodeFree, (_))($($a),*) };
     ($s:expr, blast_res_freq_free($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_stat::blast_res_freq_free, oracle_blast_stat__Blast_ResFreqFree, (_))($($a),*) };
     ($s:expr, blast_res_freq_std_comp($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_stat::blast_res_freq_std_comp, oracle_blast_stat__Blast_ResFreqStdComp, (_, _))($($a),*) };
     ($s:expr, rps_lookup_table_destruct($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_aalookup::rps_lookup_table_destruct, oracle_blast_aalookup__RPSLookupTableDestruct, (_))($($a),*) };
@@ -500,10 +495,6 @@ macro_rules! k {
     ($s:expr, s_hsp_query_range_is_masklevel_contained($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_itree::s_hsp_query_range_is_masklevel_contained, oracle_blast_itree__s_HSPQueryRangeIsMasklevelContained, (_, _, _, _, _, _, _, _))($($a),*) };
     ($s:expr, s_evalue_compare_hs_ps($($a:expr),* $(,)?)) => { $crate::calls_cmp!($s, blast_rs::algo::blast::core::blast_hits::s_evalue_compare_hs_ps, oracle_blast_hits__s_EvalueCompareHSPs, (_, _))($($a),*) };
     ($s:expr, s_blast_gap_align_struct_free($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_kappa::s_blast_gap_align_struct_free, oracle_blast_kappa__s_BlastGapAlignStruct_Free, (_))($($a),*) };
-    ($s:expr, blast_karlin_blk_free($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_stat::blast_karlin_blk_free, oracle_blast_stat__Blast_KarlinBlkFree, (_))($($a),*) };
-    ($s:expr, blast_score_freq_free($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_stat::blast_score_freq_free, oracle_blast_stat__Blast_ScoreFreqFree, (_))($($a),*) };
-    ($s:expr, s_blast_gumbel_blk_free($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_stat::s_blast_gumbel_blk_free, oracle_blast_stat__s_BlastGumbelBlkFree, (_))($($a),*) };
-    ($s:expr, list_node_free_data($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::ncbi_std::list_node_free_data, oracle_ncbi_std__ListNodeFreeData, (_))($($a),*) };
     ($s:expr, blast_traceback_get_encoding($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_traceback::blast_traceback_get_encoding, oracle_blast_traceback__Blast_TracebackGetEncoding, (_))($($a),*) };
     ($s:expr, blast_karlin_lambda_nr($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_stat::blast_karlin_lambda_nr, oracle_blast_stat__Blast_KarlinLambdaNR, (_, _))($($a),*) };
     ($s:expr, blast_karlin_l_hto_k($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_stat::blast_karlin_l_hto_k, oracle_blast_stat__BlastKarlinLHtoK, (_, _, _))($($a),*) };
@@ -547,7 +538,6 @@ macro_rules! k {
     ($s:expr, print_all_parameters($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_parameters::print_all_parameters, oracle_blast_parameters__printAllParameters, (_, _, _, _))($($a),*) };
     ($s:expr, blast_seq_src_new($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_seqsrc::blast_seq_src_new, oracle_blast_seqsrc__BlastSeqSrcNew, (_))($($a),*) };
     ($s:expr, blast_get_subject_totals($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_setup::blast_get_subject_totals, oracle_blast_setup__BLAST_GetSubjectTotals, (_, _, _))($($a),*) };
-    ($s:expr, blast_score_set_ambig_res($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_stat::blast_score_set_ambig_res, oracle_blast_stat__BLAST_ScoreSetAmbigRes, (_, _))($($a),*) };
     ($s:expr, blast_score_blk_nucl_matrix_create($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_stat::blast_score_blk_nucl_matrix_create, oracle_blast_stat__BlastScoreBlkNuclMatrixCreate, (_))($($a),*) };
     ($s:expr, blast_res_comp_destruct($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_stat::blast_res_comp_destruct, oracle_blast_stat__BlastResCompDestruct, (_))($($a),*) };
     ($s:expr, blast_res_freq_res_comp($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_stat::blast_res_freq_res_comp, oracle_blast_stat__Blast_ResFreqResComp, (_, _, _))($($a),*) };
@@ -586,7 +576,6 @@ macro_rules! k {
     ($s:expr, s_compressed_lookup_add_encoded($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_aalookup::s_compressed_lookup_add_encoded, oracle_blast_aalookup__s_CompressedLookupAddEncoded, (_, _, _))($($a),*) };
     ($s:expr, s_compressed_lookup_add_unencoded($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_aalookup::s_compressed_lookup_add_unencoded, oracle_blast_aalookup__s_CompressedLookupAddUnencoded, (_, _, _))($($a),*) };
     ($s:expr, s_blast_score_matrix_free($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_stat::s_blast_score_matrix_free, oracle_blast_stat__SBlastScoreMatrixFree, (_))($($a),*) };
-    ($s:expr, list_node_add_pointer($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::ncbi_std::list_node_add_pointer, oracle_ncbi_std__ListNodeAddPointer, (_, _, _))($($a),*) };
     ($s:expr, _psi_allocate_matrix($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_psi_priv::_psi_allocate_matrix, oracle_blast_psi_priv___PSIAllocateMatrix, (_, _, _))($($a),*) };
     ($s:expr, blast_res_freq_new($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_stat::blast_res_freq_new, oracle_blast_stat__Blast_ResFreqNew, (_))($($a),*) };
     ($s:expr, blast_choose_protein_scan_subject($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_aascan::blast_choose_protein_scan_subject, oracle_blast_aascan__BlastChooseProteinScanSubject, (_))($($a),*) };
@@ -663,7 +652,6 @@ macro_rules! k {
     ($s:expr, blast_query_info_get_eff_search_space($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_query_info::blast_query_info_get_eff_search_space, oracle_blast_query_info__BlastQueryInfoGetEffSearchSpace, (_, _, _))($($a),*) };
     ($s:expr, blast_query_info_set_eff_search_space($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_query_info::blast_query_info_set_eff_search_space, oracle_blast_query_info__BlastQueryInfoSetEffSearchSpace, (_, _, _, _))($($a),*) };
     ($s:expr, blast_seq_src_iterator_new($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_seqsrc::blast_seq_src_iterator_new, oracle_blast_seqsrc__BlastSeqSrcIteratorNew, ())($($a),*) };
-    ($s:expr, list_node_copy_str($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::ncbi_std::list_node_copy_str, oracle_ncbi_std__ListNodeCopyStr, (_, _, _))($($a),*) };
     ($s:expr, blast_score_blk_protein_matrix_load($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_stat::blast_score_blk_protein_matrix_load, oracle_blast_stat__BlastScoreBlkProteinMatrixLoad, (_))($($a),*) };
     ($s:expr, blast_res_comp_new($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_stat::blast_res_comp_new, oracle_blast_stat__BlastResCompNew, (_))($($a),*) };
     ($s:expr, blast_seq_loc_restrict_to_interval($($a:expr),* $(,)?)) => { $crate::calls_fn!($s, blast_rs::algo::blast::core::blast_setup::blast_seq_loc_restrict_to_interval, oracle_blast_setup__BlastSeqLoc_RestrictToInterval, (_, _, _))($($a),*) };

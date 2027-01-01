@@ -11,7 +11,7 @@ use crate::algo::blast::composition_adjustment::redo_alignment::{AlignmentList, 
 use crate::algo::blast::composition_adjustment::smith_waterman::{Blast_ForbiddenRanges, blast_forbidden_ranges_initialize};
 use crate::algo::blast::composition_adjustment::nlm_linear_algebra::{Nlm_DenseMatrix, nlm_rows, nlm_rows_mut};
 use crate::algo::blast::composition_adjustment::unified_pvalues::blast_overall_p_value;
-use crate::algo::blast::core::c_array::{ptr, text_ptr};
+use crate::algo::blast::core::c_array::{free_box, ptr, text_ptr};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastSeqLoc, CODON_LENGTH, SBlastTargetTranslation, sfree};
 use crate::algo::blast::core::blast_encoding::{BLASTAA_SIZE, EBlastEncoding, eBlastEncodingNcbi4na, eBlastEncodingProtein};
 use crate::algo::blast::core::blast_filter::{blast_filtering_options_from_string, blast_mask_the_residues, blast_set_up_filter};
@@ -26,7 +26,7 @@ use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_query_is_
 use crate::algo::blast::core::blast_psi_priv::{_psi_convert_freq_ratios_to_pssm, _psi_copy_matrix_int, _psi_internal_pssm_data_new};
 use crate::algo::blast::core::blast_query_info::{BlastContextInfo, BlastQueryInfo};
 use crate::algo::blast::core::blast_seqsrc::{BlastSeqSrc, BlastSeqSrcGetSeqArg, BlastSeqSrcSetRangesArg, blast_seq_src_copy, blast_seq_src_free, blast_seq_src_get_max_seq_len, blast_seq_src_get_seq_len, blast_seq_src_get_sequence, blast_seq_src_get_supports_partial_fetching, blast_seq_src_release_sequence};
-use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_GumbelBlk, Blast_KarlinBlk, Blast_ScoreFreq, SBlastScoreMatrix, SPsiBlastScoreMatrix, blast_karlin_blk_copy, blast_karlin_blk_free, blast_karlin_blk_new, blast_karlin_eto_p, blast_karlin_lambda_nr, blast_karlin_pto_e, blast_score_blk_free, blast_score_blk_new, blast_score_freq_new, s_psi_blast_score_matrix_new};
+use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_KarlinBlk, Blast_ScoreFreq, SBlastScoreMatrix, SPsiBlastScoreMatrix, blast_karlin_blk_copy, blast_karlin_eto_p, blast_karlin_lambda_nr, blast_karlin_pto_e, blast_score_blk_free, blast_score_blk_new, blast_score_freq_new, karlin_blk, karlin_blks_alias, s_psi_blast_score_matrix_new};
 use crate::algo::blast::core::blast_traceback::{blast_setup_partial_fetching, blast_traceback_get_encoding};
 use crate::algo::blast::core::blast_traceback_mt_priv::{SThreadLocalData, SThreadLocalDataArray, s_thread_local_data_array_consolidate_results, s_thread_local_data_array_new, s_thread_local_data_free};
 use crate::algo::blast::core::blast_util::{blast_get_partial_translation, blast_get_standard_aa_probabilities, blast_sequence_blk_free, blast_target_translation_free, blast_target_translation_new};
@@ -531,21 +531,22 @@ pub unsafe extern "C-unwind" fn s_compute_num_identities(
 /// (@sa calc_lambda_type).
 pub fn s_calc_lambda(probs: &mut [f64], min_score: i32, max_score: i32, lambda0: f64) -> f64 {
     let mut avg: f64; /* expected score of aligning two characters */
-    /* SAFETY: numbers and pointers, for which zero is a value */
-    let mut freq: Blast_ScoreFreq = unsafe { core::mem::zeroed() }; /* score frequency data */
 
     assert!(min_score <= 0 && probs.len() == (max_score - min_score + 1) as usize);
     avg = 0.0;
     for (i, prob) in probs.iter().enumerate() {
         avg += (min_score + i as i32) as f64 * prob;
     }
-    freq.score_min = min_score;
-    freq.score_max = max_score;
-    freq.obs_min = min_score;
-    freq.obs_max = max_score;
-    freq.sprob0 = probs.as_mut_ptr();
-    freq.sprob = probs.as_mut_ptr().wrapping_offset(-min_score as isize);
-    freq.score_avg = avg;
+    /* score frequency data, whose array is that of the caller */
+    let mut freq = Blast_ScoreFreq {
+        score_min: min_score,
+        score_max: max_score,
+        obs_min: min_score,
+        obs_max: max_score,
+        score_avg: avg,
+        sprob0: None,
+        sprob: probs.as_mut_ptr().wrapping_offset(-min_score as isize),
+    };
 
     /* SAFETY: there is a probability of each score from obs_min to obs_max */
     unsafe { blast_karlin_lambda_nr(&raw mut freq, lambda0) }
@@ -1861,20 +1862,14 @@ pub struct BlastKappa_SavedParameters {
     pub original_expect_value: f64,
     /// copy of the original gapped Karlin-Altschul block
     /// corresponding to the first context
-    pub kbp_gap_orig: Vec<*mut Blast_KarlinBlk>,
+    pub kbp_gap_orig: Vec<Option<Box<Blast_KarlinBlk>>>,
 }
 
 /// Release the data associated with a BlastKappa_SavedParameters and
 /// delete the object
 /// @param searchParams the object to be deleted [in][out]
 pub unsafe extern "C-unwind" fn s_saved_parameters_free(search_params: *mut *mut BlastKappa_SavedParameters) {
-    if !(*search_params).is_null() {
-        for kbp in Box::from_raw(*search_params).kbp_gap_orig {
-            if !kbp.is_null() {
-                blast_karlin_blk_free(kbp);
-            }
-        }
-    }
+    free_box(*search_params);
     *search_params = null_mut();
 }
 
@@ -1898,7 +1893,7 @@ pub fn s_saved_parameters_new(
         scale_factor: 0.0,
         orig_matrix: (compo_adjust_mode != eNoCompositionBasedStats).then(|| Nlm_DenseMatrix::new(rows, BLASTAA_SIZE)),
         original_expect_value: 0.0,
-        kbp_gap_orig: vec![null_mut(); num_queries as usize],
+        kbp_gap_orig: vec![None; num_queries as usize],
     }))
 }
 
@@ -1924,14 +1919,8 @@ pub unsafe fn s_record_initial_search(
     search_params.scale_factor = (*scoring).scale_factor;
 
     for (i, kbp_gap_orig) in search_params.kbp_gap_orig.iter_mut().enumerate() {
-        if !(*(*sbp).kbp_gap.add(i)).is_null() {
-            /* There is a kbp_gap for query i and it must be copied */
-            *kbp_gap_orig = blast_karlin_blk_new();
-            if (*kbp_gap_orig).is_null() {
-                return -1;
-            }
-            blast_karlin_blk_copy((*kbp_gap_orig).as_mut(), (*(*sbp).kbp_gap.add(i)).as_ref());
-        }
+        /* If there is a kbp_gap for query i it must be copied */
+        *kbp_gap_orig = (*(*sbp).kbp_gap.add(i)).as_ref().map(|kbp| Box::new(*kbp));
     }
 
     if let Some(orig_matrix) = &mut search_params.orig_matrix {
@@ -2003,7 +1992,7 @@ pub unsafe fn s_restore_search(
 
     for (i, kbp_gap_orig) in search_params.kbp_gap_orig.iter().enumerate() {
         if !(*(*sbp).kbp_gap.add(i)).is_null() {
-            blast_karlin_blk_copy((*(*sbp).kbp_gap.add(i)).as_mut(), (*kbp_gap_orig).as_ref());
+            blast_karlin_blk_copy((*(*sbp).kbp_gap.add(i)).as_mut(), kbp_gap_orig.as_deref());
         }
     }
     if let Some(orig_matrix) = &search_params.orig_matrix {
@@ -2049,10 +2038,10 @@ pub unsafe fn s_matrix_info_init(
         status = s_get_pos_based_start_freq_ratios(&mut self_.start_freq_ratios, query, matrix_name, &freq_ratios);
         if status == 0 {
             status = s_scale_pos_matrix(&mut self_.start_matrix, matrix_name, &freq_ratios, query, &mut *sbp, scale_factor);
-            self_.ungapped_lambda = (**(*sbp).kbp_psi.add(0)).lambda / scale_factor;
+            self_.ungapped_lambda = karlin_blk(&(*sbp).kbp_psi, 0).unwrap().lambda / scale_factor;
         }
     } else {
-        self_.ungapped_lambda = (*(*sbp).kbp_ideal).lambda / scale_factor;
+        self_.ungapped_lambda = (&(*sbp).kbp_ideal).as_ref().unwrap().lambda / scale_factor;
         status = s_get_start_freq_ratios(&mut self_.start_freq_ratios, matrix_name);
         if status == 0 {
             blast_int4_matrix_from_freq(
@@ -2485,7 +2474,7 @@ pub unsafe extern "C-unwind" fn s_blast_score_blk_copy(
 
     (*copy).alphabet_start = (*orig).alphabet_start;
     (*copy).name = (&(*orig).name).clone();
-    (*copy).comments = (*orig).comments;
+    (*copy).comments = (&(*orig).comments).clone();
     /* Deep-copy orig->matrix */
     if !(*orig).matrix.is_null() {
         if (*copy).matrix.is_null() {
@@ -2549,8 +2538,8 @@ pub unsafe extern "C-unwind" fn s_blast_score_blk_copy(
                 i += 1;
             }
         }
-        if !(*(*orig).psi_matrix).kbp.is_null() {
-            memcpy((*pm).kbp.cast(), (*(*orig).psi_matrix).kbp.cast(), size_of::<Blast_KarlinBlk>());
+        if let Some(kbp) = &(*(*orig).psi_matrix).kbp {
+            (*pm).kbp = Some(kbp.clone());
         }
     }
     (*copy).matrix_only_scoring = (*orig).matrix_only_scoring;
@@ -2560,86 +2549,39 @@ pub unsafe extern "C-unwind" fn s_blast_score_blk_copy(
     (*copy).penalty = (*orig).penalty;
     (*copy).reward = (*orig).reward;
     (*copy).read_in_matrix = (*orig).read_in_matrix;
-    if blast_query_is_pssm(program) != 0 {
-        (*copy).kbp = (*copy).kbp_psi;
-        (*copy).kbp_gap = (*copy).kbp_gap_psi;
+    (*copy).kbp_std = (&(*orig).kbp_std).clone();
+    (*copy).kbp_gap_std = (&(*orig).kbp_gap_std).clone();
+    (*copy).kbp_psi = (&(*orig).kbp_psi).clone();
+    (*copy).kbp_gap_psi = (&(*orig).kbp_gap_psi).clone();
+    let (kbp, kbp_gap) = if blast_query_is_pssm(program) != 0 {
+        (&mut (*copy).kbp_psi, &mut (*copy).kbp_gap_psi)
     } else {
-        (*copy).kbp = (*copy).kbp_std;
-        (*copy).kbp_gap = (*copy).kbp_gap_std;
+        (&mut (*copy).kbp_std, &mut (*copy).kbp_gap_std)
+    };
+    (*copy).kbp = karlin_blks_alias(kbp);
+    (*copy).kbp_gap = karlin_blks_alias(kbp_gap);
+    if let Some(gbp) = &(*orig).gbp {
+        (*copy).gbp = Some(gbp.clone());
     }
-    if !(*orig).gbp.is_null() {
-        memcpy((*copy).gbp.cast(), (*orig).gbp.cast(), size_of::<Blast_GumbelBlk>());
-    }
-    let mut ctx: i32;
-    ctx = 0;
-    while ctx < (*orig).number_of_contexts {
-        if !(*orig).sfp.is_null() && !(*(*orig).sfp.offset(ctx as isize)).is_null() {
-            *(*copy).sfp.offset(ctx as isize) = blast_score_freq_new(
-                (**(*orig).sfp.offset(ctx as isize)).score_min,
-                (**(*orig).sfp.offset(ctx as isize)).score_max,
-            );
-            if (*(*copy).sfp.offset(ctx as isize)).is_null() {
+    if let (Some(orig_sfp), Some(copy_sfp)) = (&(*orig).sfp, &mut (*copy).sfp) {
+        for (orig_sfp, copy_sfp) in orig_sfp.iter().zip(&mut copy_sfp[..]) {
+            let Some(orig_sfp) = orig_sfp else {
+                continue;
+            };
+            let Some(mut sfp) = blast_score_freq_new(orig_sfp.score_min, orig_sfp.score_max) else {
                 return blast_score_blk_free(copy);
+            };
+            sfp.obs_min = orig_sfp.obs_min;
+            sfp.obs_max = orig_sfp.obs_max;
+            sfp.score_avg = orig_sfp.score_avg;
+            if let (Some(to), Some(from)) = (&mut sfp.sprob0, &orig_sfp.sprob0) {
+                to.copy_from_slice(from);
             }
-            (**(*copy).sfp.offset(ctx as isize)).obs_min = (**(*orig).sfp.offset(ctx as isize)).obs_min;
-            (**(*copy).sfp.offset(ctx as isize)).obs_max = (**(*orig).sfp.offset(ctx as isize)).obs_max;
-            (**(*copy).sfp.offset(ctx as isize)).score_avg = (**(*orig).sfp.offset(ctx as isize)).score_avg;
-            let r: i32 = (**(*orig).sfp.offset(ctx as isize)).score_max
-                - (**(*orig).sfp.offset(ctx as isize)).score_min
-                + 1;
-            memcpy(
-                (**(*copy).sfp.offset(ctx as isize)).sprob0.cast(),
-                (**(*orig).sfp.offset(ctx as isize)).sprob0.cast(),
-                r as usize * size_of::<f64>(),
-            );
-        }
-        if !(*orig).kbp_std.is_null() && !(*(*orig).kbp_std.offset(ctx as isize)).is_null() {
-            *(*copy).kbp_std.offset(ctx as isize) = blast_karlin_blk_new();
-            if blast_karlin_blk_copy((*(*copy).kbp_std.offset(ctx as isize)).as_mut(), (*(*orig).kbp_std.offset(ctx as isize)).as_ref()) != 0
-            {
-                return blast_score_blk_free(copy);
-            }
-        }
-        if !(*orig).kbp_gap_std.is_null() && !(*(*orig).kbp_gap_std.offset(ctx as isize)).is_null() {
-            *(*copy).kbp_gap_std.offset(ctx as isize) = blast_karlin_blk_new();
-            if blast_karlin_blk_copy((*(*copy).kbp_gap_std.offset(ctx as isize)).as_mut(), (*(*orig).kbp_gap_std.offset(ctx as isize)).as_ref()) != 0
-            {
-                return blast_score_blk_free(copy);
-            }
-        }
-        if !(*orig).kbp_psi.is_null() && !(*(*orig).kbp_psi.offset(ctx as isize)).is_null() {
-            *(*copy).kbp_psi.offset(ctx as isize) = blast_karlin_blk_new();
-            if blast_karlin_blk_copy((*(*copy).kbp_psi.offset(ctx as isize)).as_mut(), (*(*orig).kbp_psi.offset(ctx as isize)).as_ref()) != 0
-            {
-                return blast_score_blk_free(copy);
-            }
-        }
-        if !(*orig).kbp_gap_psi.is_null() && !(*(*orig).kbp_gap_psi.offset(ctx as isize)).is_null() {
-            *(*copy).kbp_gap_psi.offset(ctx as isize) = blast_karlin_blk_new();
-            if blast_karlin_blk_copy((*(*copy).kbp_gap_psi.offset(ctx as isize)).as_mut(), (*(*orig).kbp_gap_psi.offset(ctx as isize)).as_ref()) != 0
-            {
-                return blast_score_blk_free(copy);
-            }
-        }
-        if blast_query_is_pssm(program) != 0 {
-            *(*copy).kbp.offset(ctx as isize) = *(*copy).kbp_psi.offset(ctx as isize);
-            *(*copy).kbp_gap.offset(ctx as isize) = *(*copy).kbp_gap_psi.offset(ctx as isize);
-        } else {
-            *(*copy).kbp.offset(ctx as isize) = *(*copy).kbp_std.offset(ctx as isize);
-            *(*copy).kbp_gap.offset(ctx as isize) = *(*copy).kbp_gap_std.offset(ctx as isize);
-        }
-        ctx += 1;
-    }
-    if !(*orig).kbp_ideal.is_null() {
-        (*copy).kbp_ideal = blast_karlin_blk_new();
-        if blast_karlin_blk_copy((*copy).kbp_ideal.as_mut(), (*orig).kbp_ideal.as_ref()) != 0 {
-            return blast_score_blk_free(copy);
+            *copy_sfp = Some(sfp);
         }
     }
-    (*copy).ambiguous_res = calloc((*orig).ambig_size as usize, size_of::<u8>()).cast();
-    if !(*orig).ambiguous_res.is_null() {
-        memcpy((*copy).ambiguous_res.cast(), (*orig).ambiguous_res.cast(), (*orig).ambig_size as usize);
-    }
+    (*copy).kbp_ideal = (&(*orig).kbp_ideal).clone();
+    (*copy).ambiguous_res = (&(*orig).ambiguous_res).clone();
     (*copy).ambig_size = (*orig).ambig_size;
     (*copy).ambig_occupy = (*orig).ambig_occupy;
     (*copy).round_down = (*orig).round_down;

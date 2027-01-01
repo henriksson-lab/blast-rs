@@ -37,6 +37,8 @@ pub unsafe fn slot(m: *mut BlastMaskLoc, i: usize) -> *mut *mut BlastSeqLoc { un
 pub unsafe fn give_back<T>(side: Side, c: *const c_void, p: Option<Box<T>>) {
     if side == Side::C { unsafe { std::mem::transmute::<*const c_void, unsafe extern "C-unwind" fn(Option<Box<T>>) -> *mut T>(c)(p) }; }
 }
+/// The parameters of each context, of either side
+pub unsafe fn karlin(blks: *const blast_rs::algo::blast::core::blast_stat::KarlinBlks) -> *mut *mut Blast_KarlinBlk { unsafe { blks.cast::<*mut *mut Blast_KarlinBlk>().read() } }
 pub unsafe fn same_type<T: Copy>(_: T, p: *const c_void) -> T {
     assert_eq!(size_of::<T>(), size_of_val(&p));
     unsafe { std::mem::transmute_copy(&p) }
@@ -316,7 +318,7 @@ unsafe fn show_stats(o: &mut String, sbp: *mut BlastScoreBlk, info: *mut BlastQu
         for i in 0..=(*info).last_context() as usize {
             let c = &(*info).contexts()[i];
             write!(o, "ctx {i}: valid {} len {} space {} adj {}", c.is_valid, c.query_length, c.eff_searchsp, c.length_adjustment).unwrap();
-            for t in [(*sbp).kbp_std, (*sbp).kbp_gap_std, (*sbp).kbp_psi, (*sbp).kbp_gap_psi] {
+            for t in [karlin(&(*sbp).kbp_std), karlin(&(*sbp).kbp_gap_std), karlin(&(*sbp).kbp_psi), karlin(&(*sbp).kbp_gap_psi)] {
                 if t.is_null() || (*t.add(i)).is_null() { o.push_str(" -"); continue }
                 let k = &**t.add(i);
                 write!(o, " [{} {} {} {} {}]", hex(k.lambda), hex(k.k), hex(k.log_k), hex(k.h), hex(k.param_c)).unwrap();

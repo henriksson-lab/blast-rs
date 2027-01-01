@@ -4,7 +4,7 @@ use core::ffi::CStr;
 use crate::algo::blast::composition_adjustment::nlm_linear_algebra::Nlm_DenseMatrix;
 use crate::algo::blast::core::blast_encoding::{BLASTAA_SEQ_CODE, BLASTAA_SIZE};
 use crate::algo::blast::core::blast_psi_priv::{_psi_update_lambda_k, kPSIScaleFactor, kPositScalingNumIterations, kPositScalingPercent};
-use crate::algo::blast::core::blast_stat::{BLAST_SCORE_MAX, BLAST_SCORE_MIN, BlastScoreBlk, Blast_ScoreFreq, blast_karlin_lambda_nr};
+use crate::algo::blast::core::blast_stat::{BLAST_SCORE_MAX, BLAST_SCORE_MIN, BlastScoreBlk, Blast_ScoreFreq, blast_karlin_lambda_nr, karlin_blk};
 use crate::algo::blast::core::blast_util::blast_get_standard_aa_probabilities;
 use crate::algo::blast::core::matrix_freq_ratios::{SFreqRatios, _psi_matrix_frequency_ratios_new};
 use crate::algo::blast::core::ncbi_math::blast_nint;
@@ -95,8 +95,8 @@ pub unsafe fn kappa_compact_search_items_new<'a>(query: &'a [u8], sbp: &BlastSco
     Kappa_compactSearchItems {
         query,
         alphabet_size: BLASTAA_SIZE,
-        lambda_ideal: (*sbp.kbp_ideal).lambda,
-        k_ideal: (*sbp.kbp_ideal).k,
+        lambda_ideal: sbp.kbp_ideal.as_ref().unwrap().lambda,
+        k_ideal: sbp.kbp_ideal.as_ref().unwrap().k,
         standard_prob: blast_get_standard_aa_probabilities(),
     }
 }
@@ -203,7 +203,7 @@ pub unsafe fn impala_scale_matrix(
     factor = 1.0;
 
     if do_binary_search != 0 {
-        let initial_lambda_guess = (**sbp.kbp_psi.add(0)).lambda / scaling_factor;
+        let initial_lambda_guess = karlin_blk(&sbp.kbp_psi, 0).unwrap().lambda / scaling_factor;
         /* Karlin-Altschul parameter of the matrix with this factor; None if its scores differ too much */
         let mut new_lambda = |factor: f64| {
             for (score, &private) in pos_matrix.data_mut().iter_mut().zip(pos_private_matrix.data()) {
@@ -303,8 +303,8 @@ pub unsafe fn kappa_impala_scaling(
     do_binary_search: Boolean,
     sbp: &mut BlastScoreBlk,
 ) -> i32 {
-    debug_assert!((*sbp.kbp_ideal).lambda == compact_search.lambda_ideal);
-    debug_assert!((*sbp.kbp_ideal).k == compact_search.k_ideal);
+    debug_assert!(sbp.kbp_ideal.as_ref().unwrap().lambda == compact_search.lambda_ideal);
+    debug_assert!(sbp.kbp_ideal.as_ref().unwrap().k == compact_search.k_ideal);
 
     if impala_scale_matrix(
         compact_search,

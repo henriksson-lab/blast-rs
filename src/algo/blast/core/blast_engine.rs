@@ -981,7 +981,7 @@ pub unsafe fn s_blast_search_engine_core(
             (*score_options).gapped_calculation,
         );
     } else if blast_program_is_phi_blast(program_number) == 0
-        && !(is_rps != 0 && (*sbp).gbp.is_null())
+        && !(is_rps != 0 && (*sbp).gbp.is_none())
         && program_number != eBlastTypeMapping
     {
         /* do not calculate E-values for mapping */

@@ -3,14 +3,14 @@
 use core::ptr::null_mut;
 use ncbi_toolkit::corelib::ncbiexpt::abort;
 use std::io::Write;
-use crate::algo::blast::core::c_array::{CText, CArray};
+use crate::algo::blast::core::c_array::{CArray, CText, ptr};
 use crate::algo::blast::core::blast_def::{CODON_LENGTH, DEFAULT_LONGEST_INTRON, NUM_FRAMES};
 use crate::algo::blast::core::blast_hits::phi_blast_get_effective_number_of_patterns;
 use crate::algo::blast::core::blast_message::BLASTERR_NOVALIDKARLINALTSCHUL;
 use crate::algo::blast::core::blast_options::{BlastEffectiveLengthsOptions, BlastExtensionOptions, BlastHitSavingOptions, BlastInitialWordOptions, BlastScoringOptions};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_program_is_nucleotide, blast_program_is_phi_blast, blast_program_is_rps_blast, blast_query_is_pattern, blast_query_is_translated, blast_subject_is_translated, eBlastTypeBlastn, eBlastTypeBlastp, eBlastTypeBlastx, eBlastTypeMapping, eBlastTypePsiTblastn, eBlastTypeRpsBlast, eBlastTypeRpsTblastn, eBlastTypeTblastn, eBlastTypeTblastx};
 use crate::algo::blast::core::blast_query_info::BlastQueryInfo;
-use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_KarlinBlk, blast_cutoffs, blast_spouge_eto_s};
+use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_KarlinBlk, blast_cutoffs, blast_spouge_eto_s, karlin_blk, karlin_blks_ptr};
 use crate::algo::blast::core::lookup_wrap::LookupTableWrap;
 use crate::algo::blast::core::ncbi_math::blast_nint;
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT4_MAX, MAX, MIN, NCBIMATH_LN2, TRUE};
@@ -547,8 +547,8 @@ pub unsafe extern "C-unwind" fn blast_initial_word_parameters_update(
 
     if !(*sbp).kbp_gap.is_null() {
         kbp_array = (*sbp).kbp_gap;
-    } else if !(*sbp).kbp_std.is_null() {
-        kbp_array = (*sbp).kbp_std;
+    } else if (*sbp).kbp_std.is_some() {
+        kbp_array = karlin_blks_ptr(&(*sbp).kbp_std).cast_mut();
         gapped_calculation = FALSE;
     } else {
         return -1;
@@ -565,7 +565,7 @@ pub unsafe extern "C-unwind" fn blast_initial_word_parameters_update(
     context = (*query_info).first_context;
     while context <= (*query_info).last_context() {
         let mut gap_trigger: i32 = INT4_MAX;
-        let mut kbp: *mut Blast_KarlinBlk;
+        let kbp: *mut Blast_KarlinBlk;
         let mut new_cutoff: i32 = 1;
         let curr_cutoffs: &mut BlastUngappedCutoffs = &mut parameters.cutoffs[context as usize];
 
@@ -585,12 +585,10 @@ pub unsafe extern "C-unwind" fn blast_initial_word_parameters_update(
         is also a maximum value for the cutoff in an ungapped search.
         Ungapped blastn is an exception, and it's not clear that it
         should be exceptional. */
-        if !(*sbp).kbp_std.is_null() {
-            /* this may not be set for gapped blastn */
-            kbp = *(*sbp).kbp_std.offset(context as isize);
-            if s_blast_karlin_blk_is_valid(kbp.as_ref()) != 0 {
-                gap_trigger =
-                    (((*k_options).gap_trigger * NCBIMATH_LN2 + (*kbp).log_k) / (*kbp).lambda) as i32;
+        /* this may not be set for gapped blastn */
+        if let Some(kbp) = karlin_blk(&(*sbp).kbp_std, context as usize) {
+            if s_blast_karlin_blk_is_valid(Some(kbp)) != 0 {
+                gap_trigger = (((*k_options).gap_trigger * NCBIMATH_LN2 + kbp.log_k) / kbp.lambda) as i32;
             }
         }
 
@@ -1165,14 +1163,14 @@ pub unsafe extern "C-unwind" fn blast_hit_saving_parameters_update(
 
             params.prelim_evalue = evalue; /* evalue and prelim_evalue same if no CBS. */
             /* Get cutoff_score for specified evalue. */
-            if !(*sbp).gbp.is_null() && (*(*sbp).gbp).filled != 0 {
+            if (*sbp).gbp.is_some() && (&(*sbp).gbp).as_ref().unwrap().filled != 0 {
                 /* If cbs greater than 1 (2 or 3), then increase expect value by 5 for preliminary search. */
                 let cbs_stretch: i32 = if composition_based_stats > 1 { 5 } else { 1 };
                 params.prelim_evalue = cbs_stretch as f64 * evalue;
                 new_cutoff = blast_spouge_eto_s(
                     cbs_stretch as f64 * evalue,
                     kbp,
-                    (*sbp).gbp,
+                    ptr(&(*sbp).gbp).cast_mut(),
                     (*query_info).contexts()[context as usize].query_length,
                     avg_subject_length,
                 );

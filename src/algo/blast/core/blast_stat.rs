@@ -1,12 +1,11 @@
 //! Port of `include/algo/blast/core/blast_stat.h` and `src/algo/blast/core/blast_stat.c` (NCBI BLAST+ 2.17.0).
 
 use core::ffi::{CStr, c_char, c_long};
-use std::ffi::CString;
 use std::io::BufRead;
-use core::ptr::null_mut;
+use core::ptr::{null, null_mut};
 use libc::{calloc, malloc, memset};
 use crate::algo::blast::core::blast_def::sfree;
-use crate::algo::blast::core::c_array::{CText, TextRef, text_ptr};
+use crate::algo::blast::core::c_array::{CArray, CText, TextRef, free_box, ptr_mut, text_ptr};
 use crate::algo::blast::core::blast_encoding::{AMINOACID_TO_NCBISTDAA, BLASTAA_SEQ_CODE, BLASTAA_SIZE, BLASTNA_SEQ_CODE, BLASTNA_SIZE, BLASTNA_TO_NCBI4NA, IUPACNA_TO_BLASTNA, IUPACNA_TO_NCBI4NA, NCBI4NA_SEQ_CODE};
 use crate::algo::blast::core::blast_message::{Blast_Message, blast_message_write, eBlastSevError, eBlastSevWarning, kBlastErrMsg_CantCalculateUngappedKAParams, kBlastMessageNoContext};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_query_is_pssm, blast_query_is_translated, eBlastTypeBlastx, eBlastTypeRpsTblastn, eBlastTypeTblastx};
@@ -16,7 +15,7 @@ use crate::algo::blast::core::blast_query_info::{BlastContextInfo, BlastQueryInf
 use crate::algo::blast::core::boost_erf::erf_c;
 use crate::algo::blast::core::matrix_freq_ratios::_psi_matrix_frequency_ratios_new;
 use crate::algo::blast::core::ncbi_math::{blast_expm1, blast_gcd, blast_ln_factorial, blast_ln_gamma_int, blast_log1p, blast_nint, blast_powi, blast_romberg_integrate};
-use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT2_MAX, INT2_MIN, INT4_MAX, INT4_MIN, ListNode, MAX, TRUE, list_node_copy_str, list_node_free_data};
+use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT2_MAX, INT2_MIN, INT4_MAX, INT4_MIN, MAX, TRUE, };
 use ncbi_toolkit::c_compat::{HUGE_VAL, exp, getenv, log, path_of_bytes, post_dec, post_inc, pre_inc};
 use ncbi_toolkit::c_number::{sscanf_int, strtod};
 use ncbi_toolkit::STR;
@@ -43,7 +42,7 @@ pub type GET_MATRIX_PATH = Option<unsafe extern "C-unwind" fn(*const c_char, Boo
 
 /// Structure to hold the Karlin-Altschul parameters.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct Blast_KarlinBlk {
     /// Lambda value used in statistics
     pub lambda: f64,
@@ -75,7 +74,7 @@ pub struct erfc_table {
 
 /// Structure to hold the Gumbel parameters (for FSC).
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct Blast_GumbelBlk {
     /// the unscaled Lambda value
     pub lambda: f64,
@@ -114,7 +113,6 @@ pub const BLAST_SCORE_MAX: i32 = INT2_MAX;
 /// Holds score frequencies used in calculation
 /// of Karlin-Altschul parameters for an ungapped search.
 #[repr(C)]
-#[derive(Clone, Copy)]
 pub struct Blast_ScoreFreq {
     /// lowest allowed scores
     pub score_min: i32,
@@ -127,7 +125,7 @@ pub struct Blast_ScoreFreq {
     /// average score, must be negative for local alignment.
     pub score_avg: f64,
     /// arrays for frequency of given score
-    pub sprob0: *mut f64,
+    pub sprob0: Option<CArray<f64>>,
     /// arrays for frequency of given score, shifted down by score_min.
     pub sprob: *mut f64,
 }
@@ -151,7 +149,6 @@ pub struct SBlastScoreMatrix {
 
 /// Scoring matrix data used in PSI-BLAST
 #[repr(C)]
-#[derive(Clone, Copy)]
 pub struct SPsiBlastScoreMatrix {
     /// position-specific score matrix
     pub pssm: *mut SBlastScoreMatrix,
@@ -160,7 +157,25 @@ pub struct SPsiBlastScoreMatrix {
     pub freq_ratios: *mut *mut f64,
     /// Karlin-Altschul block associated with this
     /// PSSM
-    pub kbp: *mut Blast_KarlinBlk,
+    pub kbp: Option<Box<Blast_KarlinBlk>>,
+}
+
+/// Karlin-Altschul parameters of each context that has them
+pub type KarlinBlks = Option<CArray<Option<Box<Blast_KarlinBlk>>>>;
+
+/// Those of one context
+pub fn karlin_blk(blks: &KarlinBlks, context: usize) -> Option<&Blast_KarlinBlk> {
+    blks.as_ref()?.get(context)?.as_deref()
+}
+
+/// For `kbp` and `kbp_gap` of `BlastScoreBlk`, which are one of the other arrays
+pub fn karlin_blks_alias(blks: &mut KarlinBlks) -> *mut *mut Blast_KarlinBlk {
+    blks.as_deref_mut().map_or(null_mut(), |blks| blks.as_mut_ptr().cast())
+}
+
+/// As `karlin_blks_alias()`, to read them only
+pub fn karlin_blks_ptr(blks: &KarlinBlks) -> *const *mut Blast_KarlinBlk {
+    blks.as_deref().map_or(null(), |blks| blks.as_ptr().cast())
 }
 
 /// Structure used for scoring calculations.
@@ -178,7 +193,7 @@ pub struct BlastScoreBlk {
     /// name of scoring matrix.
     pub name: Option<CText>,
     /// Comments about scoring matrix.
-    pub comments: *mut ListNode,
+    pub comments: Option<Box<Vec<CText>>>,
     /// scoring matrix data
     pub matrix: *mut SBlastScoreMatrix,
     /// PSSM and associated data. If this
@@ -210,36 +225,36 @@ pub struct BlastScoreBlk {
     /// an allowed way of specifying the matrix to use?
     pub read_in_matrix: Boolean,
     /// score frequencies for scoring matrix.
-    pub sfp: *mut *mut Blast_ScoreFreq,
+    pub sfp: Option<CArray<Option<Box<Blast_ScoreFreq>>>>,
     /// kbp & kbp_gap are ptrs that should be set to kbp_std, kbp_psi, etc.
     /// Karlin-Altschul parameters. Actually just a placeholder.
     pub kbp: *mut *mut Blast_KarlinBlk,
     /// K-A parameters for gapped alignments.  Actually just a placeholder.
     pub kbp_gap: *mut *mut Blast_KarlinBlk,
     /// Gumbel parameters for FSC.
-    pub gbp: *mut Blast_GumbelBlk,
+    pub gbp: Option<Box<Blast_GumbelBlk>>,
     /// Below are the Karlin-Altschul parameters for non-position based ('std')
     /// and position based ('psi') searches.
     /// K-A parameters for ungapped alignments
-    pub kbp_std: *mut *mut Blast_KarlinBlk,
+    pub kbp_std: KarlinBlks,
     /// Below are the Karlin-Altschul parameters for non-position based ('std')
     /// and position based ('psi') searches.
     /// K-A parameters for position-based alignments.
-    pub kbp_psi: *mut *mut Blast_KarlinBlk,
+    pub kbp_psi: KarlinBlks,
     /// Below are the Karlin-Altschul parameters for non-position based ('std')
     /// and position based ('psi') searches.
     /// K-A parameters for std (not position-based) alignments
-    pub kbp_gap_std: *mut *mut Blast_KarlinBlk,
+    pub kbp_gap_std: KarlinBlks,
     /// Below are the Karlin-Altschul parameters for non-position based ('std')
     /// and position based ('psi') searches.
     /// K-A parameters for psi alignments.
-    pub kbp_gap_psi: *mut *mut Blast_KarlinBlk,
+    pub kbp_gap_psi: KarlinBlks,
     /// Ideal values (for query with average database composition).
-    pub kbp_ideal: *mut Blast_KarlinBlk,
+    pub kbp_ideal: Option<Box<Blast_KarlinBlk>>,
     /// Used by sfp and kbp, how large are these
     pub number_of_contexts: i32,
     /// Array of ambiguous res. (e.g, 'X', 'N')
-    pub ambiguous_res: *mut u8,
+    pub ambiguous_res: Option<CArray<u8>>,
     /// size of array above. FIXME: not needed here?
     pub ambig_size: i16,
     /// How many occupied?
@@ -985,7 +1000,7 @@ pub unsafe extern "C-unwind" fn s_psi_blast_score_matrix_free(
     }
 
     (*matrix).pssm = s_blast_score_matrix_free((*matrix).pssm);
-    (*matrix).kbp = blast_karlin_blk_free((*matrix).kbp);
+    (*matrix).kbp = None;
     sfree!(matrix);
     null_mut()
 }
@@ -1015,26 +1030,9 @@ pub unsafe extern "C-unwind" fn s_psi_blast_score_matrix_new(ncols: usize) -> *m
         return s_psi_blast_score_matrix_free(retval);
     }
 
-    (*retval).kbp = blast_karlin_blk_new();
-    if (*retval).kbp.is_null() {
-        return s_psi_blast_score_matrix_free(retval);
-    }
+    (*retval).kbp = Some(Box::default());
 
     retval
-}
-
-/// allocate space for gumbel block
-pub unsafe extern "C-unwind" fn s_blast_gumbel_blk_new() -> *mut Blast_GumbelBlk {
-    calloc(1, size_of::<Blast_GumbelBlk>()).cast()
-}
-
-/// free space for gumbel blcok
-pub unsafe extern "C-unwind" fn s_blast_gumbel_blk_free(mut gbp: *mut Blast_GumbelBlk) -> *mut Blast_GumbelBlk {
-    if gbp.is_null() {
-        return null_mut();
-    }
-    sfree!(gbp);
-    null_mut()
 }
 
 /// Check that score blk is valid, returns zero if it is.
@@ -1048,14 +1046,16 @@ pub unsafe extern "C-unwind" fn blast_score_blk_check(sbp: *mut BlastScoreBlk) -
         return -1;
     }
 
-    if (*sbp).kbp.is_null() || (*sbp).sfp.is_null() {
+    let Some(sfp) = &(*sbp).sfp else {
+        return 1;
+    };
+    if (*sbp).kbp.is_null() {
         return 1;
     }
 
     index = 0;
     while index < (*sbp).number_of_contexts {
-        if !(*(*sbp).kbp.offset(index as isize)).is_null() || !(*(*sbp).sfp.offset(index as isize)).is_null()
-        {
+        if !(*(*sbp).kbp.offset(index as isize)).is_null() || sfp[index as usize].is_some() {
             found = TRUE;
             break;
         }
@@ -1074,11 +1074,8 @@ pub unsafe extern "C-unwind" fn blast_score_blk_new(alphabet: u8, number_of_cont
     let sbp: *mut BlastScoreBlk;
     let use_old_fsc: bool;
 
-    sbp = calloc(1, size_of::<BlastScoreBlk>()).cast();
-
-    if sbp.is_null() {
-        return null_mut();
-    }
+    // Safety: 0 is None, null and FALSE
+    sbp = Box::into_raw(Box::new(core::mem::zeroed()));
 
     (*sbp).alphabet_code = alphabet;
     if alphabet as i32 != BLASTNA_SEQ_CODE {
@@ -1107,128 +1104,60 @@ pub unsafe extern "C-unwind" fn blast_score_blk_new(alphabet: u8, number_of_cont
     /* FSCOLD: to switch back to original FSC, comment out the following line */
     use_old_fsc = getenv("OLD_FSC").is_some();
     if !use_old_fsc {
-        (*sbp).gbp = s_blast_gumbel_blk_new();
+        (*sbp).gbp = Some(Box::default());
     }
 
     (*sbp).number_of_contexts = number_of_contexts;
-    (*sbp).sfp = calloc((*sbp).number_of_contexts as usize, size_of::<*mut Blast_ScoreFreq>()).cast();
-    (*sbp).kbp_std = calloc((*sbp).number_of_contexts as usize, size_of::<*mut Blast_KarlinBlk>()).cast();
-    (*sbp).kbp_gap_std = calloc((*sbp).number_of_contexts as usize, size_of::<*mut Blast_KarlinBlk>()).cast();
-    (*sbp).kbp_psi = calloc((*sbp).number_of_contexts as usize, size_of::<*mut Blast_KarlinBlk>()).cast();
-    (*sbp).kbp_gap_psi = calloc((*sbp).number_of_contexts as usize, size_of::<*mut Blast_KarlinBlk>()).cast();
+    let contexts = number_of_contexts as usize;
+    (*sbp).sfp = Some(CArray::with_defaults(contexts));
+    (*sbp).kbp_std = Some(CArray::with_defaults(contexts));
+    (*sbp).kbp_gap_std = Some(CArray::with_defaults(contexts));
+    (*sbp).kbp_psi = Some(CArray::with_defaults(contexts));
+    (*sbp).kbp_gap_psi = Some(CArray::with_defaults(contexts));
 
     sbp
 }
 
-/// Deallocates the score frequencies structure
-/// @param sfp the structure to deallocate [in]
-/// @return NULL
-pub unsafe extern "C-unwind" fn blast_score_freq_free(mut sfp: *mut Blast_ScoreFreq) -> *mut Blast_ScoreFreq {
-    if sfp.is_null() {
-        return null_mut();
-    }
-
-    if !(*sfp).sprob0.is_null() {
-        sfree!((*sfp).sprob0);
-    }
-    sfree!(sfp);
-    sfp
-}
-
-/// Deallocates the Karlin Block.
-pub unsafe extern "C-unwind" fn blast_karlin_blk_free(mut kbp: *mut Blast_KarlinBlk) -> *mut Blast_KarlinBlk {
-    sfree!(kbp);
-
-    kbp
-}
-
-pub unsafe extern "C-unwind" fn blast_score_blk_free(mut sbp: *mut BlastScoreBlk) -> *mut BlastScoreBlk {
-    let mut index: i32;
+pub unsafe extern "C-unwind" fn blast_score_blk_free(sbp: *mut BlastScoreBlk) -> *mut BlastScoreBlk {
     if sbp.is_null() {
         return null_mut();
     }
 
-    index = 0;
-    while index < (*sbp).number_of_contexts {
-        if !(*sbp).sfp.is_null() {
-            *(*sbp).sfp.offset(index as isize) = blast_score_freq_free(*(*sbp).sfp.offset(index as isize));
-        }
-        if !(*sbp).kbp_std.is_null() {
-            *(*sbp).kbp_std.offset(index as isize) =
-                blast_karlin_blk_free(*(*sbp).kbp_std.offset(index as isize));
-        }
-        if !(*sbp).kbp_gap_std.is_null() {
-            *(*sbp).kbp_gap_std.offset(index as isize) =
-                blast_karlin_blk_free(*(*sbp).kbp_gap_std.offset(index as isize));
-        }
-        if !(*sbp).kbp_psi.is_null() {
-            *(*sbp).kbp_psi.offset(index as isize) =
-                blast_karlin_blk_free(*(*sbp).kbp_psi.offset(index as isize));
-        }
-        if !(*sbp).kbp_gap_psi.is_null() {
-            *(*sbp).kbp_gap_psi.offset(index as isize) =
-                blast_karlin_blk_free(*(*sbp).kbp_gap_psi.offset(index as isize));
-        }
-        index += 1;
-    }
-    if !(*sbp).kbp_ideal.is_null() {
-        (*sbp).kbp_ideal = blast_karlin_blk_free((*sbp).kbp_ideal);
-    }
-    if !(*sbp).gbp.is_null() {
-        (*sbp).gbp = s_blast_gumbel_blk_free((*sbp).gbp);
-    }
-    sfree!((*sbp).sfp);
-    (*sbp).kbp = null_mut();
-    (*sbp).kbp_gap = null_mut();
-    sfree!((*sbp).kbp_std);
-    sfree!((*sbp).kbp_psi);
-    sfree!((*sbp).kbp_gap_std);
-    sfree!((*sbp).kbp_gap_psi);
     (*sbp).matrix = s_blast_score_matrix_free((*sbp).matrix);
-    (*sbp).comments = list_node_free_data((*sbp).comments);
-    (*sbp).name = None;
     (*sbp).psi_matrix = s_psi_blast_score_matrix_free((*sbp).psi_matrix);
-    sfree!((*sbp).ambiguous_res);
-    sfree!(sbp);
+    free_box(sbp);
 
     null_mut()
 }
 
 /// Set the ambiguous residue (e.g, 'N', 'X') in the BlastScoreBlk*.
 /// Convert from ncbieaa to sbp->alphabet_code (i.e., ncbistdaa) first.
-pub unsafe extern "C-unwind" fn blast_score_set_ambig_res(sbp: *mut BlastScoreBlk, ambiguous_res: c_char) -> i16 {
-    let mut index: i16;
-    let ambig_buffer: *mut u8;
-
-    if sbp.is_null() {
+pub fn blast_score_set_ambig_res(sbp: Option<&mut BlastScoreBlk>, ambiguous_res: u8) -> i16 {
+    let Some(sbp) = sbp else {
         return 1;
+    };
+    let occupied = sbp.ambig_occupy as usize;
+
+    if sbp.ambig_occupy >= sbp.ambig_size {
+        sbp.ambig_size += 5;
+        let mut ambig_buffer = CArray::new(0, sbp.ambig_size as usize);
+        if let Some(old) = &sbp.ambiguous_res {
+            ambig_buffer[..occupied].copy_from_slice(&old[..occupied]);
+        }
+        sbp.ambiguous_res = Some(ambig_buffer);
     }
 
-    if (*sbp).ambig_occupy >= (*sbp).ambig_size {
-        (*sbp).ambig_size = ((*sbp).ambig_size as i32 + 5) as i16;
-        ambig_buffer = calloc((*sbp).ambig_size as usize, size_of::<u8>()).cast();
-        index = 0;
-        while index < (*sbp).ambig_occupy {
-            *ambig_buffer.offset(index as isize) = *(*sbp).ambiguous_res.offset(index as isize);
-            index += 1;
-        }
-        sfree!((*sbp).ambiguous_res);
-        (*sbp).ambiguous_res = ambig_buffer;
+    let letter = ambiguous_res.to_ascii_uppercase() as usize;
+    let code = match sbp.alphabet_code as i32 {
+        BLASTAA_SEQ_CODE => Some(AMINOACID_TO_NCBISTDAA[letter]),
+        BLASTNA_SEQ_CODE => Some(IUPACNA_TO_BLASTNA[letter]),
+        NCBI4NA_SEQ_CODE => Some(IUPACNA_TO_NCBI4NA[letter]),
+        _ => None,
+    };
+    if let (Some(code), Some(ambiguous_res)) = (code, &mut sbp.ambiguous_res) {
+        ambiguous_res[occupied] = code;
     }
-
-    if (*sbp).alphabet_code as i32 == BLASTAA_SEQ_CODE {
-        *(*sbp).ambiguous_res.offset((*sbp).ambig_occupy as isize) =
-            AMINOACID_TO_NCBISTDAA[(ambiguous_res as u8).to_ascii_uppercase() as usize];
-    } else {
-        if (*sbp).alphabet_code as i32 == BLASTNA_SEQ_CODE {
-            *(*sbp).ambiguous_res.offset((*sbp).ambig_occupy as isize) =
-                IUPACNA_TO_BLASTNA[(ambiguous_res as u8).to_ascii_uppercase() as usize];
-        } else if (*sbp).alphabet_code as i32 == NCBI4NA_SEQ_CODE {
-            *(*sbp).ambiguous_res.offset((*sbp).ambig_occupy as isize) =
-                IUPACNA_TO_NCBI4NA[(ambiguous_res as u8).to_ascii_uppercase() as usize];
-        }
-    }
-    (*sbp).ambig_occupy += 1;
+    sbp.ambig_occupy += 1;
 
     0
 }
@@ -1455,8 +1384,7 @@ pub unsafe fn blast_score_blk_nucleotide_matrix_read(
                 }
             } else {
                 /* save the comment line in a linked list */
-                let comment = CString::new(text.strip_suffix(b"\n").unwrap_or(text)).unwrap();
-                list_node_copy_str(&raw mut (*sbp).comments, 0, comment.as_ptr());
+                (*sbp).comments.get_or_insert_default().push(text.strip_suffix(b"\n").unwrap_or(text).into());
             }
             continue;
         }
@@ -1638,8 +1566,7 @@ pub unsafe fn blast_score_blk_protein_matrix_read(
 
         if line[0] == b'#' {
             /* save the comment line in a linked list */
-            let comment = CString::new(&line[1..line.len() - 1]).unwrap();
-            list_node_copy_str(&raw mut (*sbp).comments, 0, comment.as_ptr());
+            (*sbp).comments.get_or_insert_default().push(line[1..line.len() - 1].into());
             continue;
         }
         for letter in tokens(before_comment(&line)) {
@@ -2231,7 +2158,7 @@ pub unsafe extern "C-unwind" fn blast_res_comp_str(
     /* Don't count ambig. residues. */
     index = 0;
     while index < (*sbp).ambig_occupy {
-        *(*rcp).comp.add(*(*sbp).ambiguous_res.offset(index as isize) as usize) = 0;
+        *(*rcp).comp.add((&(*sbp).ambiguous_res).as_ref().unwrap()[index as usize] as usize) = 0;
         index += 1;
     }
 
@@ -2346,34 +2273,14 @@ pub extern "C-unwind" fn blast_score_chk(lo: i32, hi: i32) -> i16 {
 /// @param score_min Minimum score [in]
 /// @param score_max Maximum score [in]
 /// @return allocated and initialized pointer to Blast_ScoreFreq
-pub unsafe extern "C-unwind" fn blast_score_freq_new(score_min: i32, score_max: i32) -> *mut Blast_ScoreFreq {
-    let sfp: *mut Blast_ScoreFreq;
-    let range: i32;
-
+pub extern "C-unwind" fn blast_score_freq_new(score_min: i32, score_max: i32) -> Option<Box<Blast_ScoreFreq>> {
     if blast_score_chk(score_min, score_max) != 0 {
-        return null_mut();
+        return None;
     }
 
-    sfp = calloc(1, size_of::<Blast_ScoreFreq>()).cast();
-    if sfp.is_null() {
-        return null_mut();
-    }
-
-    range = score_max - score_min + 1;
-    (*sfp).sprob = calloc(range as usize, size_of::<f64>()).cast();
-    if (*sfp).sprob.is_null() {
-        blast_score_freq_free(sfp);
-        return null_mut();
-    }
-
-    (*sfp).sprob0 = (*sfp).sprob;
-    (*sfp).sprob = (*sfp).sprob.offset(-(score_min as isize)); /* center around 0 */
-    (*sfp).score_min = score_min;
-    (*sfp).score_max = score_max;
-    (*sfp).obs_max = 0;
-    (*sfp).obs_min = (*sfp).obs_max;
-    (*sfp).score_avg = 0.0;
-    sfp
+    let mut sprob0: CArray<f64> = CArray::with_defaults((score_max - score_min + 1) as usize);
+    let sprob = sprob0.as_mut_ptr().wrapping_offset(-(score_min as isize)); /* center around 0 */
+    Some(Box::new(Blast_ScoreFreq { score_min, score_max, obs_min: 0, obs_max: 0, score_avg: 0.0, sprob0: Some(sprob0), sprob }))
 }
 
 /// Calculates the score frequencies.
@@ -3070,7 +2977,8 @@ pub unsafe fn blast_score_blk_kbp_ungapped_calc(
         let context_offset: i32;
         let query_length: i32;
         let buffer: *mut u8; /* holds sequence */
-        let kbp: *mut Blast_KarlinBlk;
+        let mut kbp: Box<Blast_KarlinBlk> = Box::default();
+        let mut kbp_psi: Box<Blast_KarlinBlk> = Box::default();
         let mut loop_status: i16; /* status flag for functions in this loop. */
 
         if (*contexts.offset(context as isize)).is_valid == 0 {
@@ -3083,17 +2991,11 @@ pub unsafe fn blast_score_blk_kbp_ungapped_calc(
         buffer = query.offset(context_offset as isize);
 
         blast_res_freq_string(sbp, rfp, buffer.cast(), query_length);
-        *(*sbp).sfp.offset(context as isize) = blast_score_freq_new((*sbp).loscore, (*sbp).hiscore);
-        blast_score_freq_calc(sbp, *(*sbp).sfp.offset(context as isize), rfp, stdrfp);
-        kbp = blast_karlin_blk_new();
-        *(*sbp).kbp_std.offset(context as isize) = kbp;
-        loop_status = blast_karlin_blk_ungapped_calc(kbp, *(*sbp).sfp.offset(context as isize));
+        let mut sfp = blast_score_freq_new((*sbp).loscore, (*sbp).hiscore);
+        blast_score_freq_calc(sbp, ptr_mut(&mut sfp), rfp, stdrfp);
+        loop_status = blast_karlin_blk_ungapped_calc(&mut *kbp, ptr_mut(&mut sfp));
         if loop_status != 0 {
             (*contexts.offset(context as isize)).is_valid = FALSE;
-            *(*sbp).sfp.offset(context as isize) =
-                blast_score_freq_free(*(*sbp).sfp.offset(context as isize));
-            *(*sbp).kbp_std.offset(context as isize) =
-                blast_karlin_blk_free(*(*sbp).kbp_std.offset(context as isize));
             if blast_query_is_translated(program) == 0 {
                 blast_message_write(
                     blast_message.as_deref_mut(),
@@ -3108,26 +3010,20 @@ pub unsafe fn blast_score_blk_kbp_ungapped_calc(
         /* For searches with translated queries, check whether ideal values
         should be substituted instead of calculated values, so a more
         conservative (smaller) Lambda is used. */
-        if check_ideal != 0 && (*kbp).lambda >= (*(*sbp).kbp_ideal).lambda {
-            blast_karlin_blk_copy(kbp.as_mut(), (*sbp).kbp_ideal.as_ref());
+        if check_ideal != 0 && kbp.lambda >= (&(*sbp).kbp_ideal).as_ref().unwrap().lambda {
+            blast_karlin_blk_copy(Some(&mut *kbp), (*sbp).kbp_ideal.as_deref());
         }
 
-        *(*sbp).kbp_psi.offset(context as isize) = blast_karlin_blk_new();
-        loop_status = blast_karlin_blk_ungapped_calc(
-            *(*sbp).kbp_psi.offset(context as isize),
-            *(*sbp).sfp.offset(context as isize),
-        );
+        loop_status = blast_karlin_blk_ungapped_calc(&mut *kbp_psi, ptr_mut(&mut sfp));
         if loop_status != 0 {
             (*contexts.offset(context as isize)).is_valid = FALSE;
-            *(*sbp).sfp.offset(context as isize) =
-                blast_score_freq_free(*(*sbp).sfp.offset(context as isize));
-            *(*sbp).kbp_std.offset(context as isize) =
-                blast_karlin_blk_free(*(*sbp).kbp_std.offset(context as isize));
-            *(*sbp).kbp_psi.offset(context as isize) =
-                blast_karlin_blk_free(*(*sbp).kbp_psi.offset(context as isize));
             context += 1;
             continue;
         }
+        let i = context as usize;
+        (&mut (*sbp).sfp).as_mut().unwrap()[i] = sfp;
+        (&mut (*sbp).kbp_std).as_mut().unwrap()[i] = Some(kbp);
+        (&mut (*sbp).kbp_psi).as_mut().unwrap()[i] = Some(kbp_psi);
         valid_context = TRUE;
         context += 1;
     }
@@ -3150,7 +3046,7 @@ pub unsafe fn blast_score_blk_kbp_ungapped_calc(
     }
 
     /* Set ungapped Blast_KarlinBlk* alias */
-    (*sbp).kbp = if blast_query_is_pssm(program) != 0 { (*sbp).kbp_psi } else { (*sbp).kbp_std };
+    (*sbp).kbp = karlin_blks_alias(if blast_query_is_pssm(program) != 0 { &mut (*sbp).kbp_psi } else { &mut (*sbp).kbp_std });
 
     status
 }
@@ -3164,7 +3060,6 @@ pub unsafe fn blast_score_blk_kbp_ungapped_calc(
 /// @return 0 on success, 1 on failure
 pub unsafe extern "C-unwind" fn blast_score_blk_kbp_ideal_calc(sbp: *mut BlastScoreBlk) -> i16 {
     let mut stdrfp: *mut Blast_ResFreq = null_mut();
-    let mut sfp: *mut Blast_ScoreFreq = null_mut();
     let mut status: i16 = 0;
 
     if sbp.is_null() {
@@ -3174,24 +3069,14 @@ pub unsafe extern "C-unwind" fn blast_score_blk_kbp_ideal_calc(sbp: *mut BlastSc
 
     stdrfp = blast_res_freq_new(sbp);
     blast_res_freq_std_comp(sbp, stdrfp);
-    sfp = blast_score_freq_new((*sbp).loscore, (*sbp).hiscore);
-    blast_score_freq_calc(sbp, sfp, stdrfp, stdrfp);
-    (*sbp).kbp_ideal = blast_karlin_blk_new();
-    blast_karlin_blk_ungapped_calc((*sbp).kbp_ideal, sfp);
+    let mut sfp = blast_score_freq_new((*sbp).loscore, (*sbp).hiscore);
+    blast_score_freq_calc(sbp, ptr_mut(&mut sfp), stdrfp, stdrfp);
+    (*sbp).kbp_ideal = Some(Box::default());
+    blast_karlin_blk_ungapped_calc(ptr_mut(&mut (*sbp).kbp_ideal), ptr_mut(&mut sfp));
 
     stdrfp = blast_res_freq_free(stdrfp);
-    sfp = blast_score_freq_free(sfp);
 
     status
-}
-
-/// Creates the Karlin Block.
-pub unsafe extern "C-unwind" fn blast_karlin_blk_new() -> *mut Blast_KarlinBlk {
-    let kbp: *mut Blast_KarlinBlk;
-
-    kbp = calloc(1, size_of::<Blast_KarlinBlk>()).cast();
-
-    kbp
 }
 
 /// Copies contents of one Karlin block to another. Both must be allocated
@@ -4493,7 +4378,7 @@ pub unsafe extern "C-unwind" fn rps_rescale_pssm(
 ) -> *mut *mut i32 {
     let mut score_array: *mut f64; /*array of score probabilities*/
     let mut res_prob: *mut f64; /*array of probabilities for each residue*/
-    let mut return_sfp: *mut Blast_ScoreFreq; /*score frequency pointers to compute lambda*/
+    let mut return_sfp: Blast_ScoreFreq = core::mem::zeroed(); /*score frequency pointers to compute lambda*/
     let return_matrix: *mut *mut i32; /*the PSSM to return */
     let initial_ungapped_lambda: f64;
     let scaled_initial_ungapped_lambda: f64;
@@ -4506,7 +4391,6 @@ pub unsafe extern "C-unwind" fn rps_rescale_pssm(
 
     res_prob = malloc(BLASTAA_SIZE as usize * size_of::<f64>()).cast();
     score_array = malloc(BLAST_SCORE_RANGE_MAX as usize * size_of::<f64>()).cast();
-    return_sfp = malloc(size_of::<Blast_ScoreFreq>()).cast();
 
     blast_fill_residue_probability(rps_query_seq, rps_query_length, res_prob);
 
@@ -4516,7 +4400,7 @@ pub unsafe extern "C-unwind" fn rps_rescale_pssm(
         db_seq_length,
         res_prob,
         score_array,
-        return_sfp,
+        &mut return_sfp,
         BLAST_SCORE_RANGE_MAX,
         alphabet_size,
     );
@@ -4524,10 +4408,9 @@ pub unsafe extern "C-unwind" fn rps_rescale_pssm(
     initial_ungapped_lambda = rp_sfind_ungapped_lambda(matrix_name(sbp));
     debug_assert!(initial_ungapped_lambda > 0.0);
     scaled_initial_ungapped_lambda = initial_ungapped_lambda / scaling_factor;
-    correct_ungapped_lambda = blast_karlin_lambda_nr(return_sfp, scaled_initial_ungapped_lambda);
+    correct_ungapped_lambda = blast_karlin_lambda_nr(&mut return_sfp, scaled_initial_ungapped_lambda);
     sfree!(res_prob);
     sfree!(score_array);
-    sfree!(return_sfp);
     if correct_ungapped_lambda == -1.0 {
         return null_mut();
     }

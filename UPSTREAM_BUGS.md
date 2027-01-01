@@ -789,16 +789,16 @@ megablast, in our build of the source with assertions on. The results are the sa
 
 ### BLAST-B061: BLAST_GetAlphaBeta frees pointers it never set for an unknown matrix
 - Type: uninitialized (CWE-457)
-- Effect: memory-error
-- Trigger: api
+- Effect: crash
+- Trigger: option
 - Severity: medium
 - Security: no
-- Evidence: read
+- Evidence: reproduced
 - Location: algo/blast/core/blast_stat.c:3094, BLAST_GetAlphaBeta
-- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (2027-01-01); reported: unknown
 - Port: fixed
 
-The programs refuse such names first. The port starts them as null.
+`blastp -ungapped -comp_based_stats 0 -matrix MYMAT`, with a matrix file `MYMAT` in the directory of `BLASTMAT`: abort, as `free()` gets what was on the stack. `Blast_GetMatrixValues` sets the pointers only for the matrices it knows. With gaps the programs refuse other names first. Suggested fix: start them as NULL. The port has no such arrays, and the search works.
 
 ### BLAST-B062: Options of dust that are not numbers use an unset variable
 - Type: uninitialized (CWE-457)
