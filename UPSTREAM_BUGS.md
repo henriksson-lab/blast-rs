@@ -922,3 +922,29 @@ The port keeps the first 10000 matches of a subject, as the original does for sh
 - Port: fixed
 
 `psiblast -phi_pattern` with `A-x(a,b)-A`: segfault. The result of `sscanf` isn't checked, and `minWildcard` and `maxWildcard` have no value; that this is the cause of the crash is from the source. The port takes them as 0. Suggested fix: an error unless `sscanf` returns 2.
+
+### BLAST-B071: Magic-BLAST doesn't update the length of the right overhang when it trims an alignment
+- Type: logic
+- Effect: unknown
+- Trigger: unknown
+- Severity: unknown
+- Security: no
+- Evidence: read
+- Location: algo/blast/core/hspfilter_mapper.c:899, s_TrimHSP
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (2027-01-01); reported: unknown
+- Port: reproduced
+
+When the end of an alignment is trimmed, the subject bases that were removed are put in front of `overhangs->right`, but `right_len` stays as it was. For the start of an alignment `left_len` is updated (line 872). Later steps then use only the first `right_len` bases, and none if there was no overhang before. Whether this changes an alignment hasn't been tested. Suggested fix: `overhangs->right_len += delta_subject` after the copy.
+
+### BLAST-B072: Magic-BLAST keeps the old length of the right overhang when it merges two alignments
+- Type: logic
+- Effect: unknown
+- Trigger: unknown
+- Severity: unknown
+- Security: no
+- Evidence: read
+- Location: algo/blast/core/hspfilter_mapper.c:1855, s_MergeHSPs
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (2027-01-01); reported: unknown
+- Port: reproduced
+
+The right overhang of the second alignment is copied over that of the first, but `right_len` of the merged alignment isn't set to the new length. If the new one is longer, its end isn't used; if it is shorter, old bases follow it. Whether this changes an alignment hasn't been tested. Suggested fix: set `right_len` to `new_right_len`.

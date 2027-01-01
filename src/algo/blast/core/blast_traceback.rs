@@ -867,7 +867,7 @@ pub unsafe extern "C-unwind" fn s_phi_traceback_from_hsp_list(
         q_start = (*hsp).query.gapped_start;
         s_start = (*hsp).subject.gapped_start;
         query_pattern_length =
-            (*(*pattern_info).occurrences.offset((*(*hsp).pat_info).index as isize)).length;
+            (*(*pattern_info).occurrences.offset((*hsp).pattern().index as isize)).length;
 
         /* Perform the gapped extension with traceback */
         phi_gapped_alignment_with_traceback(
@@ -880,7 +880,7 @@ pub unsafe extern "C-unwind" fn s_phi_traceback_from_hsp_list(
             query_length,
             subject_length,
             query_pattern_length,
-            (*(*hsp).pat_info).length,
+            (*hsp).pattern().length,
             pattern_blk,
         );
 

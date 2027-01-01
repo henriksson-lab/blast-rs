@@ -112,10 +112,10 @@ fn single_alignments() {
                     (*h).gap_info = e;
                 }
             }
-            if n % 2 == 0 { (*h).pat_info = libc::calloc(1, size_of::<SPHIHspInfo>()).cast(); (*(*h).pat_info).index = n }
+            if n % 2 == 0 { (*h).pat_info = Some(Box::new(SPHIHspInfo { index: n, length: 0 })) }
             let c = k!(s, s_blast_hsp_copy(h));
             show_hsp(o, c);
-            say!(o, "{}", if (*c).pat_info.is_null() { -1 } else { (*(*c).pat_info).index });
+            say!(o, "{}", (&(*c).pat_info).as_ref().map_or(-1, |p| p.index));
             k!(s, blast_hsp_free(c)); k!(s, blast_hsp_free(h));
         }
     });
@@ -225,7 +225,7 @@ fn lists_of_hits() {
         let r = results(s, 12, 1, 1, 30, 100);
         let l = &**(*r).hitlist_array;
         let mut n = 0;
-        for i in 0..l.hsplist_count as usize { let h = &**l.hsplist_array.add(i); for j in 0..h.hspcnt as usize { let p: *mut SPHIHspInfo = libc::calloc(1, size_of::<SPHIHspInfo>()).cast(); (*p).index = n % 4; n += 3; (**h.hsp_array.add(j)).pat_info = p } }
+        for i in 0..l.hsplist_count as usize { let h = &**l.hsplist_array.add(i); for j in 0..h.hspcnt as usize { (**h.hsp_array.add(j)).pat_info = Some(Box::new(SPHIHspInfo { index: n % 4, length: 0 })); n += 3 } }
         let mut q: SPHIQueryInfo = std::mem::zeroed();
         say!(o, "{} {}", k!(s, phi_blast_hsp_results_split(r, null())).is_null(), k!(s, phi_blast_hsp_results_split(r, &q)).is_null());
         q.num_patterns = 5;

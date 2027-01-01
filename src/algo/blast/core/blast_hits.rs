@@ -21,7 +21,7 @@ use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_KarlinBlk, blast
 use crate::algo::blast::core::blast_util::{FENCE_SENTRY, MAX_FULL_TRANSLATION, blast_frame_to_context, blast_get_partial_translation, blast_get_translation, blast_target_translation_free, blast_target_translation_new, get_reverse_nucl_sequence};
 use crate::algo::blast::core::gapinfo::{GapEditScript, eGapAlignDel, eGapAlignDel1, eGapAlignDel2, eGapAlignIns, eGapAlignIns1, eGapAlignIns2, eGapAlignSub, gap_edit_script_dup, gap_edit_script_new, gap_edit_script_partial_copy};
 use crate::algo::blast::core::jumper::{JumperEditsBlock, SequenceOverhangs, jumper_edits_block_dup, jumper_edits_block_free, sequence_overhangs_free};
-use crate::algo::blast::core::ncbi_std::{ABS, Boolean, FALSE, INT4_MAX, MAX, MIN, NCBIMATH_LN2, TRUE, blast_mem_dup};
+use crate::algo::blast::core::ncbi_std::{ABS, Boolean, FALSE, INT4_MAX, MAX, MIN, NCBIMATH_LN2, TRUE};
 use crate::algo::blast::core::pattern::SPHIPatternSearchBlk;
 use ncbi_toolkit::c_compat::{exp, log, post_inc, pre_dec};
 
@@ -113,12 +113,17 @@ pub struct BlastHSP {
     pub comp_adjustment_method: i16,
     /// In PHI BLAST, information about this pattern
     /// match.
-    pub pat_info: *mut SPHIHspInfo,
+    pub pat_info: Option<Box<SPHIHspInfo>>,
     pub num_positives: i32,
     pub map_info: *mut BlastHSPMappingInfo,
 }
 
 impl BlastHSP {
+    /// In PHI BLAST, where every HSP has one
+    pub fn pattern(&self) -> &SPHIHspInfo {
+        self.pat_info.as_deref().expect("the HSP has no pattern")
+    }
+
     /// The edit script of an HSP that has one
     pub fn gaps(&self) -> &GapEditScript {
         self.gap_info.as_deref().expect("the HSP has no edit script")
@@ -292,7 +297,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_free(mut hsp: *mut BlastHSP) -> *mut B
     }
     (*hsp).gap_info = None;
     (*hsp).map_info = blast_hsp_mapping_info_free((*hsp).map_info);
-    sfree!((*hsp).pat_info);
+    (*hsp).pat_info = None;
     sfree!(hsp);
     null_mut()
 }
@@ -423,10 +428,8 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_copy(hsp: *const BlastHSP) -> *mut B
         (*new_hsp).gap_info = gap_edit_script_dup((*hsp).gap_info.as_deref());
     }
 
-    if !(*hsp).pat_info.is_null() {
-        /* Copy this HSP's pattern data. */
-        (*new_hsp).pat_info = blast_mem_dup((*hsp).pat_info.cast(), size_of::<SPHIHspInfo>()).cast();
-    }
+    /* Copy this HSP's pattern data. */
+    (*new_hsp).pat_info = (&(*hsp).pat_info).clone();
     new_hsp
 }
 
@@ -521,9 +524,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_clone(hsp: *const BlastHSP) -> *mut Bl
         }
 
         /* copy phi-blast pattern data */
-        if !(*hsp).pat_info.is_null() {
-            (*retval).pat_info = blast_mem_dup((*hsp).pat_info.cast(), size_of::<SPHIHspInfo>()).cast();
-        }
+        (*retval).pat_info = (&(*hsp).pat_info).clone();
     }
 
     retval
@@ -4489,7 +4490,7 @@ pub unsafe extern "C-unwind" fn phi_blast_hsp_results_split(
         hsp_index = 0;
         while hsp_index < (*hsp_list).hspcnt {
             let hsp: *mut BlastHSP = s_blast_hsp_copy(*(*hsp_list).hsp_array.offset(hsp_index as isize));
-            pattern_index = (*(*hsp).pat_info).index;
+            pattern_index = (*hsp).pattern().index;
             if (*hsplist_array.offset(pattern_index as isize)).is_null() {
                 *hsplist_array.offset(pattern_index as isize) = blast_hsp_list_new(0);
             }

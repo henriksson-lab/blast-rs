@@ -920,10 +920,7 @@ pub unsafe extern "C-unwind" fn phi_get_gapped_score(
                 );
 
                 /* Save pattern index and subject length in the HSP structure. */
-                (*new_hsp).pat_info = malloc(size_of::<SPHIHspInfo>()).cast();
-
-                (*(*new_hsp).pat_info).index = pattern_index;
-                (*(*new_hsp).pat_info).length = s_pat_length;
+                (*new_hsp).pat_info = Some(Box::new(SPHIHspInfo { index: pattern_index, length: s_pat_length }));
 
                 blast_hsp_list_save_hsp(hsp_list, new_hsp);
             }
