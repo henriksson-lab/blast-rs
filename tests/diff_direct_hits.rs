@@ -80,10 +80,8 @@ unsafe fn setup(s: Side, p: EBlastProgramType, queries: usize, len: usize) -> Se
 }
 unsafe fn stream(s: Side, t: &Setup, queries: i32) -> *mut blast_rs::algo::blast::core::blast_hspstream::BlastHSPStream {
     unsafe {
-        let q = k!(s, blast_hsp_collector_params_new(t.x.hit, 0, 1));
-        let mut w = k!(s, blast_hsp_collector_info_new(q));
-        let w = k!(s, blast_hsp_writer_new(&mut w, t.info, t.blk));
-        k!(s, blast_hsp_stream_new(t.x.program, t.x.ext, 1, queries, w))
+        let w = common::search::collector(s, t.x.hit, 0, 1, t.info, t.blk);
+        k!(s, blast_hsp_stream_new(t.x.program, t.x.ext, 1, queries, Some(w)))
     }
 }
 
@@ -513,16 +511,18 @@ unsafe fn show_best(o: &mut String, d: &BlastHSPBestHitData) {
 #[test]
 fn best_hits_of_profiles() {
     both("writer for profile searches", |s, o| unsafe {
+        let run_c = c_fn!(oracle_hspfilter_besthit__s_BlastHSPBestHitRun_RPS: unsafe extern "C-unwind" fn(&mut BlastHSPBestHitData, *mut BlastHSPList) -> i32);
+        let run = |d: &mut BlastHSPBestHitData, l: *mut BlastHSPList| if s == Side::C { run_c(d, l) } else { s_blast_hsp_best_hit_run_rps(d, l) };
         for (overhang, edge) in [(0.1, 0.1), (0.25, 0.05), (0.4, 0.3)] {
             let t = setup(s, eBlastTypeRpsBlast, 2, 300);
             let p = BlastHSPBestHitParams { program: eBlastTypeRpsBlast, prelim_hitlist_size: 500, hsp_num_max: 100, overhang, score_edge: edge };
             let mut d = ManuallyDrop::new(BlastHSPBestHitData { params: Some(Box::new(p)), query_info: t.info, best_list: Some(CArray::with_defaults(2)), num_hsps: None, max_hsps: None });
             let mut g = Rng(60);
-            say!(o, "{}", k!(s, s_blast_hsp_best_hit_run_rps((&raw mut *d).cast(), null_mut())));
+            say!(o, "{}", run(&mut d, null_mut()));
             for oid in 0..60 { for q in 0..2 {
                 let v = some_hits(s, &mut g, 0, 1);
                 if v.is_empty() { continue }
-                say!(o, "{}", k!(s, s_blast_hsp_best_hit_run_rps((&raw mut *d).cast(), list(s, oid, q, &v))));
+                say!(o, "{}", run(&mut d, list(s, oid, q, &v)));
                 show_best(o, &d);
             } }
         }

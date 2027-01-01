@@ -4,12 +4,11 @@ use core::ffi::c_void;
 use core::ptr::null_mut;
 use ncbi_toolkit::c_compat::qsort_array;
 use crate::algo::blast::core::c_array::{CArray, free_box};
-use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, EBlastStage, NUM_FRAMES, ePrelimSearch, eTracebackSearch};
+use crate::algo::blast::core::blast_def::{EBlastStage, NUM_FRAMES, ePrelimSearch, eTracebackSearch};
 use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, BlastHSPResults, BlastHitList, blast_hit_list_merge, blast_hit_list_sort_by_evalue, blast_hsp_list_free, blast_hsp_list_sort_by_score, blast_hsp_results_free, blast_hsp_results_new, blast_hsp_results_reverse_order, blast_hsp_results_reverse_sort};
-use crate::algo::blast::core::blast_hspfilter::{BlastHSPPipe, BlastHSPPipeInfo, BlastHSPWriter, BlastHSPWriterInfo};
+use crate::algo::blast::core::blast_hspfilter::{BlastHSPPipe, BlastHSPWriter};
 use crate::algo::blast::core::blast_options::BlastExtensionOptions;
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_query_is_protein, blast_query_is_pssm};
-use crate::algo::blast::core::blast_query_info::BlastQueryInfo;
 use crate::algo::blast::core::blast_util::{blast_context_to_frame, blast_get_number_of_contexts};
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, MAX, TRUE};
 use crate::algo::blast::core::spliced_hits::BlastMappingResults;
@@ -63,16 +62,16 @@ pub struct BlastHSPStream {
     pub x_lock: MT_LOCK,
     /// support for writer and pipes
     /// writer to be applied when writing
-    pub writer: *mut BlastHSPWriter,
+    pub writer: Option<Box<BlastHSPWriter>>,
     /// Is writer already initialized?
     pub writer_initialized: Boolean,
     /// Is writer ever finalized?
     pub writer_finalized: Boolean,
     /// registered preliminary pipeline (unused
     /// for now)
-    pub pre_pipe: *mut BlastHSPPipe,
+    pub pre_pipe: Option<Box<BlastHSPPipe>>,
     /// registered traceback pipeline
-    pub tback_pipe: *mut BlastHSPPipe,
+    pub tback_pipe: Option<Box<BlastHSPPipe>>,
 }
 
 // ===== src/algo/blast/core/blast_hspstream.c =====
@@ -81,31 +80,12 @@ pub struct BlastHSPStream {
 /// @param hsp_stream The HSP stream to free [in]
 /// @return NULL.
 pub unsafe extern "C-unwind" fn blast_hsp_stream_free(hsp_stream: *mut BlastHSPStream) -> *mut BlastHSPStream {
-    let mut p: *mut BlastHSPPipe;
-
     if hsp_stream.is_null() {
         return null_mut();
     }
 
     (*hsp_stream).x_lock = mt_lock_delete((*hsp_stream).x_lock);
     blast_hsp_results_free((*hsp_stream).results);
-    if !(*hsp_stream).writer.is_null() {
-        ((*(*hsp_stream).writer).free_fn_ptr.unwrap_unchecked())((*hsp_stream).writer);
-        (*hsp_stream).writer = null_mut();
-    }
-
-    /* free un-used pipes */
-    while !(*hsp_stream).pre_pipe.is_null() {
-        p = (*hsp_stream).pre_pipe;
-        (*hsp_stream).pre_pipe = (*p).next;
-        free_box(p);
-    }
-    while !(*hsp_stream).tback_pipe.is_null() {
-        p = (*hsp_stream).tback_pipe;
-        (*hsp_stream).tback_pipe = (*p).next;
-        free_box(p);
-    }
-
     free_box(hsp_stream);
     null_mut()
 }
@@ -123,32 +103,23 @@ pub unsafe extern "C" fn s_sort_hsp_list_by_oid(x: *const c_void, y: *const c_vo
 /// certain hspstreams (such as besthit and culling) uses its own data structure
 /// and therefore must be finalized before reading/merging
 pub unsafe extern "C-unwind" fn s_finalize_writer(hsp_stream: *mut BlastHSPStream) {
-    let mut pipe: *mut BlastHSPPipe;
     if hsp_stream.is_null() || (*hsp_stream).results.is_null() || (*hsp_stream).writer_finalized != 0 {
         return;
     }
 
     /* perform post-writer clean ups */
-    if !(*hsp_stream).writer.is_null() {
+    if let Some(writer) = (&mut (*hsp_stream).writer).as_deref_mut() {
         if (*hsp_stream).writer_initialized == 0 {
             /* some filter (e.g. hsp_queue) always needs finalization */
-            ((*(*hsp_stream).writer).init_fn_ptr.unwrap_unchecked())(
-                (*(*hsp_stream).writer).data,
-                (*hsp_stream).results.cast(),
-            );
+            writer.init((*hsp_stream).results);
         }
-        ((*(*hsp_stream).writer).final_fn_ptr.unwrap_unchecked())(
-            (*(*hsp_stream).writer).data,
-            (*hsp_stream).results.cast(),
-        );
+        writer.finalize((*hsp_stream).results);
     }
 
     /* apply preliminary stage pipes */
-    while !(*hsp_stream).pre_pipe.is_null() {
-        pipe = (*hsp_stream).pre_pipe;
-        (*hsp_stream).pre_pipe = (*pipe).next;
-        ((*pipe).run_fn_ptr.unwrap_unchecked())((*pipe).data, (*hsp_stream).results);
-        ((*pipe).free_fn_ptr.unwrap_unchecked())(pipe);
+    while let Some(mut pipe) = (*hsp_stream).pre_pipe.take() {
+        (*hsp_stream).pre_pipe = pipe.next.take();
+        pipe.run((*hsp_stream).results);
     }
 
     (*hsp_stream).writer_finalized = TRUE;
@@ -231,17 +202,17 @@ pub unsafe extern "C-unwind" fn blast_hsp_stream_mapping_close(
     hsp_stream: *mut BlastHSPStream,
     results: *mut BlastMappingResults,
 ) {
-    if hsp_stream.is_null() || (*hsp_stream).writer.is_null() {
+    if hsp_stream.is_null() {
         return;
     }
+    let Some(writer) = (&mut (*hsp_stream).writer).as_deref_mut() else {
+        return;
+    };
 
     if (*hsp_stream).writer_initialized == 0 {
-        ((*(*hsp_stream).writer).init_fn_ptr.unwrap_unchecked())(
-            (*(*hsp_stream).writer).data,
-            (*hsp_stream).results.cast(),
-        );
+        writer.init((*hsp_stream).results);
     }
-    ((*(*hsp_stream).writer).final_fn_ptr.unwrap_unchecked())((*(*hsp_stream).writer).data, results.cast());
+    writer.finalize_mapping(results);
 
     (*hsp_stream).writer_finalized = TRUE;
     (*hsp_stream).x_lock = mt_lock_delete((*hsp_stream).x_lock);
@@ -269,18 +240,14 @@ pub unsafe extern "C-unwind" fn blast_hsp_stream_t_back_close(
     hsp_stream: *mut BlastHSPStream,
     results: *mut BlastHSPResults,
 ) {
-    let mut pipe: *mut BlastHSPPipe;
-
     if hsp_stream.is_null() || results.is_null() {
         return;
     }
 
     /* apply traceback stage pipes */
-    while !(*hsp_stream).tback_pipe.is_null() {
-        pipe = (*hsp_stream).tback_pipe;
-        (*hsp_stream).tback_pipe = (*pipe).next;
-        ((*pipe).run_fn_ptr.unwrap_unchecked())((*pipe).data, results);
-        ((*pipe).free_fn_ptr.unwrap_unchecked())(pipe);
+    while let Some(mut pipe) = (*hsp_stream).tback_pipe.take() {
+        (*hsp_stream).tback_pipe = pipe.next.take();
+        pipe.run(results);
     }
 }
 
@@ -396,20 +363,15 @@ pub unsafe extern "C-unwind" fn blast_hsp_stream_write(
         return kBlastHSPStream_Error;
     }
 
-    if !(*hsp_stream).writer.is_null() {
+    if let Some(writer) = (&mut (*hsp_stream).writer).as_deref_mut() {
         /* if writer has not been initialized, initialize it first */
         if (*hsp_stream).writer_initialized == 0 {
-            ((*(*hsp_stream).writer).init_fn_ptr.unwrap_unchecked())(
-                (*(*hsp_stream).writer).data,
-                (*hsp_stream).results.cast(),
-            );
+            writer.init((*hsp_stream).results);
             (*hsp_stream).writer_initialized = TRUE;
         }
 
         /* filtering processing */
-        status =
-            ((*(*hsp_stream).writer).run_fn_ptr.unwrap_unchecked())((*(*hsp_stream).writer).data, *hsp_list)
-                as i16;
+        status = writer.run(*hsp_list) as i16;
     }
 
     if status != 0 {
@@ -632,7 +594,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_stream_new(
     extn_opts: *const BlastExtensionOptions,
     sort_on_read: Boolean,
     num_queries: i32,
-    writer: *mut BlastHSPWriter,
+    writer: Option<Box<BlastHSPWriter>>,
 ) -> *mut BlastHSPStream {
     let num_hsplists_alloc: i32 = 100;
 
@@ -658,8 +620,8 @@ pub unsafe extern "C-unwind" fn blast_hsp_stream_new(
         writer,
         writer_initialized: FALSE,
         writer_finalized: FALSE,
-        pre_pipe: null_mut(),
-        tback_pipe: null_mut(),
+        pre_pipe: None,
+        tback_pipe: None,
     }))
 }
 
@@ -686,102 +648,33 @@ pub unsafe extern "C-unwind" fn blast_hsp_stream_register_mt_lock(
 /// @param stage At what stage should this pipeline be applied [in]
 pub unsafe extern "C-unwind" fn blast_hsp_stream_register_pipe(
     hsp_stream: *mut BlastHSPStream,
-    pipe: *mut BlastHSPPipe,
+    pipe: Option<Box<BlastHSPPipe>>,
     stage: EBlastStage,
 ) -> i32 {
-    let mut p: *mut BlastHSPPipe;
-
-    if hsp_stream.is_null() || pipe.is_null() {
+    let Some(mut pipe) = pipe else {
+        return -1;
+    };
+    if hsp_stream.is_null() {
         return -1;
     }
 
-    (*pipe).next = null_mut();
+    pipe.next = None;
 
-    match stage {
-        ePrelimSearch => {
-            p = (*hsp_stream).pre_pipe;
-            if p.is_null() {
-                (*hsp_stream).pre_pipe = pipe;
-                return 0;
-            }
-        }
-        eTracebackSearch => {
-            p = (*hsp_stream).tback_pipe;
-            if p.is_null() {
-                (*hsp_stream).tback_pipe = pipe;
-                return 0;
-            }
-        }
+    let mut p = match stage {
+        ePrelimSearch => &mut (*hsp_stream).pre_pipe,
+        eTracebackSearch => &mut (*hsp_stream).tback_pipe,
         _ => {
             return -1;
         }
-    }
+    };
 
     /* insert the pipe at the end */
-    while !p.is_null() && !(*p).next.is_null() {
-        p = (*p).next;
+    while let Some(next) = p {
+        p = &mut next.next;
     }
-    (*p).next = pipe;
+    *p = Some(pipe);
 
     0
-}
-
-pub unsafe extern "C-unwind" fn blast_hsp_writer_new(
-    writer_info: *mut *mut BlastHSPWriterInfo,
-    query_info: *mut BlastQueryInfo,
-    query: *mut BLAST_SequenceBlk,
-) -> *mut BlastHSPWriter {
-    let mut writer: *mut BlastHSPWriter = null_mut();
-    if !writer_info.is_null() && !(*writer_info).is_null() {
-        writer = ((**writer_info).new_fn_ptr.unwrap_unchecked())((**writer_info).params, query_info, query);
-        free_box(core::mem::replace(&mut *writer_info, null_mut()));
-    }
-    debug_assert!(!writer_info.is_null() && (*writer_info).is_null());
-    writer
-}
-
-pub unsafe extern "C-unwind" fn blast_hsp_pipe_info_add(
-    head: *mut *mut BlastHSPPipeInfo,
-    node: *mut BlastHSPPipeInfo,
-) -> *mut BlastHSPPipeInfo {
-    if !head.is_null() {
-        if !(*head).is_null() {
-            let mut tmp: *mut BlastHSPPipeInfo = *head;
-            while !(*tmp).next.is_null() {
-                tmp = (*tmp).next;
-            }
-            (*tmp).next = node;
-        } else {
-            *head = node;
-        }
-    }
-    node
-}
-
-pub unsafe extern "C-unwind" fn blast_hsp_pipe_new(
-    pipe_info: *mut *mut BlastHSPPipeInfo,
-    query_info: *mut BlastQueryInfo,
-) -> *mut BlastHSPPipe {
-    let mut pipe: *mut BlastHSPPipe = null_mut();
-    let mut p: *mut BlastHSPPipe = pipe;
-    let mut info: *mut BlastHSPPipeInfo = *pipe_info;
-    let mut q: *mut BlastHSPPipeInfo = info;
-
-    while !info.is_null() {
-        if !p.is_null() {
-            (*p).next = ((*info).new_fn_ptr.unwrap_unchecked())((*info).params, query_info);
-            p = (*p).next;
-        } else {
-            pipe = ((*info).new_fn_ptr.unwrap_unchecked())((*info).params, query_info);
-            p = pipe;
-        }
-        (*p).next = null_mut();
-        q = info;
-        info = (*info).next;
-        free_box(q);
-    }
-    *pipe_info = null_mut();
-    pipe
 }
 
 pub unsafe extern "C-unwind" fn s_trim_hit_list(hitlist: *mut BlastHitList, count: i32) {

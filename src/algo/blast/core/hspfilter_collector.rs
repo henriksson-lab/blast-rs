@@ -3,13 +3,12 @@
 use core::ffi::c_void;
 use core::ptr::null_mut;
 use ncbi_toolkit::c_compat::qsort_array;
-use crate::algo::blast::core::c_array::free_box;
-use crate::algo::blast::core::blast_def::{BLAST_CMP, BLAST_SequenceBlk};
+use crate::algo::blast::core::blast_def::BLAST_CMP;
 use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, BlastHSPResults, BlastHitList, blast_hit_list_new, blast_hit_list_update, blast_hsp_list_free, blast_hsp_list_is_sorted_by_score, blast_hsp_list_new, blast_hsp_list_save_hsp, blast_hsp_num_max, get_prelim_hitlist_size, score_compare_hs_ps};
-use crate::algo::blast::core::blast_hspfilter::{BlastHSPWriter, BlastHSPWriterInfo};
+use crate::algo::blast::core::blast_hspfilter::BlastHSPWriter;
 use crate::algo::blast::core::blast_options::BlastHitSavingOptions;
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_program_is_rps_blast};
-use crate::algo::blast::core::blast_query_info::{BlastQueryInfo, blast_get_query_index_from_context};
+use crate::algo::blast::core::blast_query_info::blast_get_query_index_from_context;
 use crate::algo::blast::core::ncbi_std::Boolean;
 
 // ===== include/algo/blast/core/hspfilter_collector.h =====
@@ -41,8 +40,8 @@ pub struct BlastHSPCollectorData {
 /// Perform pre-run stage-specific initialization
 /// @param data The internal data structure [in][out]
 /// @param results The HSP results to operate on  [in]
-pub unsafe extern "C-unwind" fn s_blast_hsp_collector_init(data: *mut c_void, hsp_results: *mut c_void) -> i32 {
-    let col_data: *mut BlastHSPCollectorData = data.cast();
+pub unsafe fn s_blast_hsp_collector_init(data: &mut BlastHSPCollectorData, hsp_results: *mut BlastHSPResults) -> i32 {
+    let col_data: *mut BlastHSPCollectorData = data;
     let results: *mut BlastHSPResults = hsp_results.cast();
     /* grab the results as destination to store collected hsps */
     (*col_data).results = results;
@@ -52,8 +51,8 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_collector_init(data: *mut c_void, hs
 /// Perform post-run clean-ups
 /// @param data The buffered data structure [in]
 /// @param results The HSP results to propagate [in][out]
-pub unsafe extern "C-unwind" fn s_blast_hsp_collector_final(data: *mut c_void, _results: *mut c_void) -> i32 {
-    let col_data: *mut BlastHSPCollectorData = data.cast();
+pub unsafe fn s_blast_hsp_collector_final(data: &mut BlastHSPCollectorData, _results: *mut BlastHSPResults) -> i32 {
+    let col_data: *mut BlastHSPCollectorData = data;
     /* results already stored during run, no action needed */
     (*col_data).results = null_mut();
     0
@@ -63,8 +62,8 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_collector_final(data: *mut c_void, _
 /// ownership of the HSP list and sets the dereferenced pointer to NULL.
 /// @param data To store results to [in][out]
 /// @param hsp_list Pointer to the HSP list to save in the collector. [in]
-pub unsafe extern "C-unwind" fn s_blast_hsp_collector_run(data: *mut c_void, hsp_list: *mut BlastHSPList) -> i32 {
-    let col_data = &*data.cast::<BlastHSPCollectorData>();
+pub unsafe fn s_blast_hsp_collector_run(data: &mut BlastHSPCollectorData, hsp_list: *mut BlastHSPList) -> i32 {
+    let col_data = data;
 
     if hsp_list.is_null() {
         return 0;
@@ -159,14 +158,14 @@ pub unsafe extern "C" fn s_score_compare_hsp_with_context(h1: *const c_void, h2:
 /// ownership of the HSP list and sets the dereferenced pointer to NULL.
 /// @param data To store results to [in][out]
 /// @param hsp_list Pointer to the HSP list to save in the collector. [in]
-pub unsafe extern "C-unwind" fn s_blast_hsp_collector_run_rps(
-    data: *mut c_void,
+pub unsafe fn s_blast_hsp_collector_run_rps(
+    data: &mut BlastHSPCollectorData,
     hsplist_in: *mut BlastHSPList,
 ) -> i32 {
     let mut index: i32;
     let mut next_index: i32;
     let mut hit_list: *mut BlastHitList;
-    let col_data: *mut BlastHSPCollectorData = data.cast();
+    let col_data: *mut BlastHSPCollectorData = data;
     let results: *mut BlastHSPResults = (*col_data).results;
     let params: &BlastHSPCollectorParams = (&(*col_data).params).as_deref().unwrap();
 
@@ -237,39 +236,14 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_collector_run_rps(
     0
 }
 
-/// Free the writer
-/// @param writer The writer to free [in]
-/// @return NULL.
-pub unsafe extern "C-unwind" fn s_blast_hsp_collector_free(writer: *mut BlastHSPWriter) -> *mut BlastHSPWriter {
-    free_box((*writer).data.cast::<BlastHSPCollectorData>());
-    free_box(writer);
-    null_mut()
-}
-
 /// create the writer
 /// @param params Pointer to the hit paramters [in]
 /// @param query_info BlastQueryInfo (not used) [in]
 /// @return writer
-pub unsafe extern "C-unwind" fn s_blast_hsp_collector_new(
-    params: *mut c_void,
-    _query_info: *mut BlastQueryInfo,
-    _sequence: *mut BLAST_SequenceBlk,
-) -> *mut BlastHSPWriter {
-    let params: Box<BlastHSPCollectorParams> = Box::from_raw(params.cast());
-
-    Box::into_raw(Box::new(BlastHSPWriter {
-        /* fill up the function pointers */
-        init_fn_ptr: Some(s_blast_hsp_collector_init),
-        final_fn_ptr: Some(s_blast_hsp_collector_final),
-        free_fn_ptr: Some(s_blast_hsp_collector_free),
-        run_fn_ptr: if blast_program_is_rps_blast(params.program) != 0 {
-            Some(s_blast_hsp_collector_run_rps)
-        } else {
-            Some(s_blast_hsp_collector_run)
-        },
-        /* allocate for data structure */
-        data: Box::into_raw(Box::new(BlastHSPCollectorData { params: Some(params), results: null_mut() })).cast(),
-    }))
+pub fn s_blast_hsp_collector_new(params: Box<BlastHSPCollectorParams>) -> Box<BlastHSPWriter> {
+    let rps = blast_program_is_rps_blast(params.program) != 0;
+    let data = BlastHSPCollectorData { params: Some(params), results: null_mut() };
+    Box::new(if rps { BlastHSPWriter::CollectorRps(data) } else { BlastHSPWriter::Collector(data) })
 }
 
 /// The following are exported functions to be used by APP
@@ -289,12 +263,3 @@ pub unsafe extern "C-unwind" fn blast_hsp_collector_params_new(
     }))
 }
 
-/// WriterInfo to create a default writer: the collecter
-/// @param params The collector parameters.
-/// @return pointer to WriterInfo
-pub unsafe extern "C-unwind" fn blast_hsp_collector_info_new(params: Option<Box<BlastHSPCollectorParams>>) -> *mut BlastHSPWriterInfo {
-    Box::into_raw(Box::new(BlastHSPWriterInfo {
-        new_fn_ptr: Some(s_blast_hsp_collector_new),
-        params: params.map_or(null_mut(), |params| Box::into_raw(params).cast()),
-    }))
-}

@@ -1,68 +1,100 @@
 //! Port of `include/algo/blast/core/blast_hspfilter.h` (NCBI BLAST+ 2.17.0).
 
-use core::ffi::c_void;
-use crate::algo::blast::core::blast_def::BLAST_SequenceBlk;
 use crate::algo::blast::core::blast_hits::{BlastHSPList, BlastHSPResults};
-use crate::algo::blast::core::blast_query_info::BlastQueryInfo;
+use crate::algo::blast::core::hspfilter_besthit::{BlastHSPBestHitData, s_blast_hsp_best_hit_final, s_blast_hsp_best_hit_init, s_blast_hsp_best_hit_pipe_run, s_blast_hsp_best_hit_run, s_blast_hsp_best_hit_run_rps};
+use crate::algo::blast::core::hspfilter_collector::{BlastHSPCollectorData, s_blast_hsp_collector_final, s_blast_hsp_collector_init, s_blast_hsp_collector_run, s_blast_hsp_collector_run_rps};
+use crate::algo::blast::core::hspfilter_culling::{BlastHSPCullingData, s_blast_hsp_culling_final, s_blast_hsp_culling_init, s_blast_hsp_culling_pipe_run, s_blast_hsp_culling_run};
+use crate::algo::blast::core::hspfilter_mapper::{BlastHSPMapperData, s_blast_hsp_mapper_final, s_blast_hsp_mapper_paired_init, s_blast_hsp_mapper_spliced_paired_run};
+use crate::algo::blast::core::spliced_hits::BlastMappingResults;
 
 // ===== include/algo/blast/core/blast_hspfilter.h =====
 
-/// Function pointer typedef to implement hsp_writer
-pub type BlastHSPWriterNewFn = Option<unsafe extern "C-unwind" fn(*mut c_void, *mut BlastQueryInfo, *mut BLAST_SequenceBlk) -> *mut BlastHSPWriter>;
-
-pub type BlastHSPWriterFreeFn = Option<unsafe extern "C-unwind" fn(*mut BlastHSPWriter) -> *mut BlastHSPWriter>;
-
-pub type BlastHSPWriterInitFn = Option<unsafe extern "C-unwind" fn(*mut c_void, *mut c_void) -> i32>;
-
-pub type BlastHSPWriterRunFn = Option<unsafe extern "C-unwind" fn(*mut c_void, *mut BlastHSPList) -> i32>;
-
-pub type BlastHSPWriterFinalFn = Option<unsafe extern "C-unwind" fn(*mut c_void, *mut c_void) -> i32>;
-
-/// ADT definition of BlastHSPWriter
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct BlastHSPWriter {
-    /// data structure
-    pub data: *mut c_void,
-    pub init_fn_ptr: BlastHSPWriterInitFn,
-    pub run_fn_ptr: BlastHSPWriterRunFn,
-    pub final_fn_ptr: BlastHSPWriterFinalFn,
-    pub free_fn_ptr: BlastHSPWriterFreeFn,
+/// What a stream does with the hits that are written to it. The original has a table of functions and untyped data.
+pub enum BlastHSPWriter {
+    Collector(BlastHSPCollectorData),
+    /// For profiles, where a list has the hits of several subjects
+    CollectorRps(BlastHSPCollectorData),
+    BestHit(BlastHSPBestHitData),
+    /// For profiles, where a list has the hits of several subjects
+    BestHitRps(BlastHSPBestHitData),
+    Culling(BlastHSPCullingData),
+    Mapper(BlastHSPMapperData),
 }
 
-/// A wrap of data structure used to create a writer
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct BlastHSPWriterInfo {
-    pub params: *mut c_void,
-    pub new_fn_ptr: BlastHSPWriterNewFn,
+impl BlastHSPWriter {
+    /// # Safety
+    /// The results have to be valid as long as the writer is used
+    pub unsafe fn init(&mut self, results: *mut BlastHSPResults) -> i32 {
+        unsafe {
+            match self {
+                Self::Collector(data) | Self::CollectorRps(data) => s_blast_hsp_collector_init(data, results),
+                Self::BestHit(data) | Self::BestHitRps(data) => s_blast_hsp_best_hit_init(data, results),
+                Self::Culling(data) => s_blast_hsp_culling_init(data, results),
+                Self::Mapper(data) => s_blast_hsp_mapper_paired_init(data, results),
+            }
+        }
+    }
+
+    /// # Safety
+    /// The list has to be valid; the writer owns it from here on
+    pub unsafe fn run(&mut self, hsp_list: *mut BlastHSPList) -> i32 {
+        unsafe {
+            match self {
+                Self::Collector(data) => s_blast_hsp_collector_run(data, hsp_list),
+                Self::CollectorRps(data) => s_blast_hsp_collector_run_rps(data, hsp_list),
+                Self::BestHit(data) => s_blast_hsp_best_hit_run(data, hsp_list),
+                Self::BestHitRps(data) => s_blast_hsp_best_hit_run_rps(data, hsp_list),
+                Self::Culling(data) => s_blast_hsp_culling_run(data, hsp_list),
+                Self::Mapper(data) => s_blast_hsp_mapper_spliced_paired_run(data, hsp_list),
+            }
+        }
+    }
+
+    /// # Safety
+    /// The results have to be those of `init()`
+    pub unsafe fn finalize(&mut self, results: *mut BlastHSPResults) -> i32 {
+        unsafe {
+            match self {
+                Self::Collector(data) | Self::CollectorRps(data) => s_blast_hsp_collector_final(data, results),
+                Self::BestHit(data) | Self::BestHitRps(data) => s_blast_hsp_best_hit_final(data, results),
+                Self::Culling(data) => s_blast_hsp_culling_final(data, results),
+                Self::Mapper(_) => panic!("the results of a mapping are BlastMappingResults"),
+            }
+        }
+    }
+
+    /// The same for a mapping
+    ///
+    /// # Safety
+    /// The results have to be valid
+    pub unsafe fn finalize_mapping(&mut self, results: *mut BlastMappingResults) -> i32 {
+        let Self::Mapper(data) = self else { panic!("only a mapping has BlastMappingResults") };
+        unsafe { s_blast_hsp_mapper_final(data, results) }
+    }
 }
 
-/// Function pointer typedef to implement hsp_pipe
-pub type BlastHSPPipeNewFn = Option<unsafe extern "C-unwind" fn(*mut c_void, *mut BlastQueryInfo) -> *mut BlastHSPPipe>;
-
-pub type BlastHSPPipeFreeFn = Option<unsafe extern "C-unwind" fn(*mut BlastHSPPipe) -> *mut BlastHSPPipe>;
-
-pub type BlastHSPPipeRunFn = Option<unsafe extern "C-unwind" fn(*mut c_void, *mut BlastHSPResults) -> i32>;
+/// What a pipe does with the results of a stage
+pub enum BlastHSPPipeFilter {
+    BestHit(BlastHSPBestHitData),
+    Culling(BlastHSPCullingData),
+}
 
 /// ADT definition of BlastHSPPipe
-#[repr(C)]
-#[derive(Clone, Copy)]
 pub struct BlastHSPPipe {
-    /// data structure
-    pub data: *mut c_void,
-    pub run_fn_ptr: BlastHSPPipeRunFn,
-    pub free_fn_ptr: BlastHSPPipeFreeFn,
+    pub filter: BlastHSPPipeFilter,
     /// the next pipe in chain
-    pub next: *mut BlastHSPPipe,
+    pub next: Option<Box<BlastHSPPipe>>,
 }
 
-/// A wrap of data structure used to create a pipe
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct BlastHSPPipeInfo {
-    pub params: *mut c_void,
-    pub new_fn_ptr: BlastHSPPipeNewFn,
-    /// the next pipe inf in chain
-    pub next: *mut BlastHSPPipeInfo,
+impl BlastHSPPipe {
+    /// # Safety
+    /// The results have to be valid
+    pub unsafe fn run(&mut self, results: *mut BlastHSPResults) -> i32 {
+        unsafe {
+            match &mut self.filter {
+                BlastHSPPipeFilter::BestHit(data) => s_blast_hsp_best_hit_pipe_run(data, results),
+                BlastHSPPipeFilter::Culling(data) => s_blast_hsp_culling_pipe_run(data, results),
+            }
+        }
+    }
 }

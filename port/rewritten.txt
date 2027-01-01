@@ -275,3 +275,26 @@ s_IntronToGap | -next | it follows h
 s_FindBestPath | -num | the slice has the length
 s_FindBestPath | +hsps | what the nodes refer to
 s_FindBestPairs | -max_num_pairs | the Vec has the capacity
+BlastHSPWriter | gone | an enum of the filters instead of functions and untyped data
+BlastHSPPipe | gone | an enum of the filters instead of functions and untyped data
+BlastHSPWriterInfo | gone | writers and pipes are made directly
+BlastHSPPipeInfo | gone | writers and pipes are made directly
+BlastHSPWriterNew | gone | writers and pipes are made directly
+BlastHSPPipeNew | gone | writers and pipes are made directly
+BlastHSPPipeInfo_Add | gone | writers and pipes are made directly
+BlastHSPCollectorInfoNew | gone | writers and pipes are made directly
+BlastHSPBestHitInfoNew | gone | writers and pipes are made directly
+BlastHSPBestHitPipeInfoNew | gone | writers and pipes are made directly
+BlastHSPCullingInfoNew | gone | writers and pipes are made directly
+BlastHSPCullingPipeInfoNew | gone | writers and pipes are made directly
+BlastHSPMapperInfoNew | gone | writers and pipes are made directly
+s_BlastHSPCollectorFree | gone | BlastHSPWriter owns its data
+s_BlastHSPBestHitFree | gone | BlastHSPWriter owns its data
+s_BlastHSPBestHitPipeFree | gone | BlastHSPPipe owns its data
+s_BlastHSPCullingFree | gone | BlastHSPWriter owns its data
+s_BlastHSPCullingPipeFree | gone | BlastHSPPipe owns its data
+s_BlastHSPMapperFree | gone | BlastHSPWriter owns its data
+s_BlastHSPCollectorNew | -query_info | not used
+s_BlastHSPCollectorNew | -sequence | not used
+s_BlastHSPBestHitNew | -sequence | not used
+s_BlastHSPCullingNew | -sequence | not used

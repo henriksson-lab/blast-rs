@@ -9,6 +9,7 @@ use crate::algo::blast::core::c_array::CArray;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastOffsetPair, BlastSeqLoc, COMPRESSION_RATIO};
 use crate::algo::blast::core::blast_gapalign::BlastGapAlignStruct;
 use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, blast_hsp_free, blast_hsp_init, blast_hsp_list_free, blast_hsp_list_new, blast_hsp_list_save_hsp, blast_hsp_mapping_info_new};
+use crate::algo::blast::core::blast_hspfilter::BlastHSPWriter;
 use crate::algo::blast::core::blast_hspstream::{BlastHSPStream, blast_hsp_stream_write};
 use crate::algo::blast::core::blast_message::BLASTERR_MEMORY;
 use crate::algo::blast::core::blast_nalookup::{BlastMBLookupTable, BlastNaLookupTable, NA_HITS_PER_CELL, blast_na_lookup_table_destruct, blast_na_lookup_table_new};
@@ -4384,7 +4385,10 @@ pub unsafe extern "C-unwind" fn do_anchored_search(
     if !(*hsp_stream).x_lock.is_null() {
         mt_lock_do_internal((*hsp_stream).x_lock, eMT_Lock);
     }
-    chains = find_partialy_covered_queries((*(*hsp_stream).writer).data, (*hsp_list).oid, word_size);
+    let Some(BlastHSPWriter::Mapper(data)) = (&mut (*hsp_stream).writer).as_deref_mut() else {
+        panic!("the search is not a mapping");
+    };
+    chains = find_partialy_covered_queries(data, (*hsp_list).oid, word_size);
     if !(*hsp_stream).x_lock.is_null() {
         mt_lock_do_internal((*hsp_stream).x_lock, eMT_Unlock);
     }

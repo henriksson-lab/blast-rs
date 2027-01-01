@@ -5,11 +5,11 @@ use core::slice::from_raw_parts;
 use core::ptr::null_mut;
 use ncbi_toolkit::c_compat::qsort_array;
 use ncbi_toolkit::c_compat::getenv;
-use crate::algo::blast::core::c_array::{CArray, free_box};
+use crate::algo::blast::core::c_array::CArray;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, NUM_STRANDS};
 use crate::algo::blast::core::blast_gapalign::BlastGapAlignStruct;
 use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, BlastHSPResults, blast_hsp_clone, blast_hsp_list_free};
-use crate::algo::blast::core::blast_hspfilter::{BlastHSPWriter, BlastHSPWriterInfo};
+use crate::algo::blast::core::blast_hspfilter::BlastHSPWriter;
 use crate::algo::blast::core::blast_options::{BlastHitSavingOptions, BlastScoringOptions, MAGICBLAST_MAX_INSERT_SIZE_NONSPLICED, MAGICBLAST_MAX_INSERT_SIZE_SPLICED};
 use crate::algo::blast::core::blast_program::EBlastProgramType;
 use crate::algo::blast::core::blast_query_info::{BlastQueryInfo, eFirstSegment};
@@ -362,8 +362,8 @@ impl Drop for BlastHSPMapperData {
 /// Perform pre-run stage-specific initialization
 /// @param data The internal data structure [in][out]
 /// @param results The HSP results to operate on  [in]
-pub unsafe extern "C-unwind" fn s_blast_hsp_mapper_paired_init(data: *mut c_void, results: *mut c_void) -> i32 {
-    let spl_data: *mut BlastHSPMapperData = data.cast();
+pub unsafe fn s_blast_hsp_mapper_paired_init(data: &mut BlastHSPMapperData, results: *mut BlastHSPResults) -> i32 {
+    let spl_data: *mut BlastHSPMapperData = data;
     let r: *mut BlastHSPResults = results.cast();
     (*spl_data).saved_chains = Some(CArray::new(null_mut(), (*r).num_queries as usize));
 
@@ -2058,8 +2058,8 @@ pub unsafe fn s_finalize(
 /// Perform post-run clean-ups
 /// @param data The buffered data structure [in]
 /// @param results The HSP results to propagate [in][out]
-pub unsafe extern "C-unwind" fn s_blast_hsp_mapper_final(data: *mut c_void, mapping_results: *mut c_void) -> i32 {
-    let spl_data = &mut *data.cast::<BlastHSPMapperData>();
+pub unsafe fn s_blast_hsp_mapper_final(data: &mut BlastHSPMapperData, mapping_results: *mut BlastMappingResults) -> i32 {
+    let spl_data = data;
     let params: &BlastHSPMapperParams = spl_data.params.as_deref().unwrap();
     let results: *mut BlastMappingResults = mapping_results.cast();
 
@@ -4011,12 +4011,12 @@ pub unsafe fn s_find_best_pairs(
 
 /// Find HSP chains that do not cover full extend of queries for a given
 /// subject
-pub unsafe extern "C-unwind" fn find_partialy_covered_queries(
-    data: *mut c_void,
+pub unsafe fn find_partialy_covered_queries(
+    data: &mut BlastHSPMapperData,
     oid: i32,
     word_size: i32,
 ) -> *mut HSPChain {
-    let spl_data: *mut BlastHSPMapperData = data.cast();
+    let spl_data: *mut BlastHSPMapperData = data;
     let query_info: *mut BlastQueryInfo = (*spl_data).query_info;
     let saved: &[*mut HSPChain] = (&(*spl_data).saved_chains).as_deref().unwrap();
     let mut retval: *mut HSPChain = null_mut();
@@ -4062,11 +4062,11 @@ pub unsafe extern "C-unwind" fn find_partialy_covered_queries(
 /// ownership of the HSP list and sets the dereferenced pointer to NULL.
 /// @param data To store results to [in][out]
 /// @param hsp_list Pointer to the HSP list to save in the collector. [in]
-pub unsafe extern "C-unwind" fn s_blast_hsp_mapper_spliced_paired_run(
-    data: *mut c_void,
+pub unsafe fn s_blast_hsp_mapper_spliced_paired_run(
+    data: &mut BlastHSPMapperData,
     hsp_list: *mut BlastHSPList,
 ) -> i32 {
-    let spl_data = &mut *data.cast::<BlastHSPMapperData>();
+    let spl_data = data;
     let params: &BlastHSPMapperParams = spl_data.params.as_deref().unwrap();
     let scoring_opts: *const ScoringOptions = &params.scoring_options;
     let is_spliced: Boolean = params.splice;
@@ -4254,36 +4254,16 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_mapper_spliced_paired_run(
     0
 }
 
-/// Free the writer
-/// @param writer The writer to free [in]
-/// @return NULL.
-pub unsafe extern "C-unwind" fn s_blast_hsp_mapper_free(writer: *mut BlastHSPWriter) -> *mut BlastHSPWriter {
-    free_box((*writer).data.cast::<BlastHSPMapperData>());
-    free_box(writer);
-    null_mut()
-}
-
 /// create the writer
 /// @param params Pointer to the hit paramters [in]
 /// @param query_info BlastQueryInfo (not used) [in]
 /// @return writer
-pub unsafe extern "C-unwind" fn s_blast_hsp_mapper_paired_new(
-    params: *mut c_void,
+pub fn s_blast_hsp_mapper_paired_new(
+    params: Box<BlastHSPMapperParams>,
     query_info: *mut BlastQueryInfo,
     query: *mut BLAST_SequenceBlk,
-) -> *mut BlastHSPWriter {
-    let params: Box<BlastHSPMapperParams> = Box::from_raw(params.cast());
-
-    Box::into_raw(Box::new(BlastHSPWriter {
-        /* fill up the function pointers */
-        init_fn_ptr: Some(s_blast_hsp_mapper_paired_init),
-        final_fn_ptr: Some(s_blast_hsp_mapper_final),
-        free_fn_ptr: Some(s_blast_hsp_mapper_free),
-        run_fn_ptr: Some(s_blast_hsp_mapper_spliced_paired_run),
-        /* allocate for data structure */
-        data: Box::into_raw(Box::new(BlastHSPMapperData { params: Some(params), query, query_info, saved_chains: None }))
-            .cast(),
-    }))
+) -> Box<BlastHSPWriter> {
+    Box::new(BlastHSPWriter::Mapper(BlastHSPMapperData { params: Some(params), query, query_info, saved_chains: None }))
 }
 
 /// The following are exported functions to be used by APP
@@ -4313,12 +4293,3 @@ pub unsafe extern "C-unwind" fn blast_hsp_mapper_params_new(
     Some(retval)
 }
 
-/// WriterInfo to create a default writer: the collecter
-/// @param params The collector parameters.
-/// @return pointer to WriterInfo
-pub unsafe extern "C-unwind" fn blast_hsp_mapper_info_new(params: Option<Box<BlastHSPMapperParams>>) -> *mut BlastHSPWriterInfo {
-    Box::into_raw(Box::new(BlastHSPWriterInfo {
-        new_fn_ptr: Some(s_blast_hsp_mapper_paired_new),
-        params: params.map_or(null_mut(), |params| Box::into_raw(params).cast()),
-    }))
-}

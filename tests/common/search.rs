@@ -2,6 +2,7 @@
 //! writes everything that comes out as text, floating point numbers as their bits.
 #![allow(dead_code)]
 use super::messages::{CDiagnostics, FreeDiagnostics, Messages, NewDiagnostics};
+use blast_rs::algo::blast::core::blast_hspfilter::{BlastHSPPipe, BlastHSPWriter};
 use blast_rs::algo::blast::core::blast_diagnostics::BlastDiagnostics;
 use std::sync::Mutex;
 use super::{Rng, profiles::*};
@@ -393,35 +394,32 @@ pub fn search(side: Side, spec: &Spec) -> String {
             let gapped = (*x.score).gapped_calculation;
             let filt = (&(*x.hit).hsp_filt_opt).as_deref();
             let stage = |s: EBlastStage| s & filt.map_or(0, |f| if f.best_hit.is_none() { f.culling_stage } else { f.best_hit_stage });
-            let mut wi = if mapping {
-                let q = f!(side, hspfilter_mapper::blast_hsp_mapper_params_new, oracle_hspfilter_mapper__BlastHSPMapperParamsNew, (_, _))(x.hit, x.score);
-                f!(side, hspfilter_mapper::blast_hsp_mapper_info_new, oracle_hspfilter_mapper__BlastHSPMapperInfoNew, (_))(q)
-            } else if let Some(best_hit) = filt.and_then(|f| f.best_hit.as_deref()).filter(|_| stage(ePrelimSearch) != 0) {
-                let q = f!(side, hspfilter_besthit::blast_hsp_best_hit_params_new, oracle_hspfilter_besthit__BlastHSPBestHitParamsNew, (_, _, _, _))(x.hit, best_hit, (*x.ext).composition_based_stats, gapped);
-                f!(side, hspfilter_besthit::blast_hsp_best_hit_info_new, oracle_hspfilter_besthit__BlastHSPBestHitInfoNew, (_))(Some(q))
-            } else if let Some(culling_opts) = filt.and_then(|f| f.culling_opts.as_deref()).filter(|_| stage(ePrelimSearch) != 0) {
-                let q = f!(side, hspfilter_culling::blast_hsp_culling_params_new, oracle_hspfilter_culling__BlastHSPCullingParamsNew, (_, _, _, _))(x.hit, culling_opts, (*x.ext).composition_based_stats, gapped);
-                f!(side, hspfilter_culling::blast_hsp_culling_info_new, oracle_hspfilter_culling__BlastHSPCullingInfoNew, (_))(Some(q))
+            let (cbs, program) = ((*x.ext).composition_based_stats, p);
+            let (best_hit, culling) = (filt.and_then(|f| f.best_hit.as_deref()), filt.and_then(|f| f.culling_opts.as_deref()));
+            let best_hit_params = |o| f!(side, hspfilter_besthit::blast_hsp_best_hit_params_new, oracle_hspfilter_besthit__BlastHSPBestHitParamsNew, (_, _, _, _))(x.hit, o, cbs, gapped);
+            let culling_params = |o| f!(side, hspfilter_culling::blast_hsp_culling_params_new, oracle_hspfilter_culling__BlastHSPCullingParamsNew, (_, _, _, _))(x.hit, o, cbs, gapped);
+            let writer = if mapping {
+                let q = f!(side, hspfilter_mapper::blast_hsp_mapper_params_new, oracle_hspfilter_mapper__BlastHSPMapperParamsNew, (_, _))(x.hit, x.score).unwrap();
+                if side == Side::C { c_writer(crate::c_fn!(oracle_hspfilter_mapper__BlastHSPMapperInfoNew: CInfo<_>)(q), info, blk) } else { hspfilter_mapper::s_blast_hsp_mapper_paired_new(q, info, blk) }
+            } else if let Some(best_hit) = best_hit.filter(|_| stage(ePrelimSearch) != 0) {
+                let q = best_hit_params(best_hit);
+                if side == Side::C { c_writer(crate::c_fn!(oracle_hspfilter_besthit__BlastHSPBestHitInfoNew: CInfo<_>)(q), info, blk) } else { hspfilter_besthit::s_blast_hsp_best_hit_new(q, info) }
+            } else if let Some(culling) = culling.filter(|_| stage(ePrelimSearch) != 0) {
+                let q = culling_params(culling);
+                if side == Side::C { c_writer(crate::c_fn!(oracle_hspfilter_culling__BlastHSPCullingInfoNew: CInfo<_>)(q), info, blk) } else { hspfilter_culling::s_blast_hsp_culling_new(q, info) }
             } else {
-                let q = f!(side, hspfilter_collector::blast_hsp_collector_params_new, oracle_hspfilter_collector__BlastHSPCollectorParamsNew, (_, _, _))(x.hit, (*x.ext).composition_based_stats, gapped);
-                f!(side, hspfilter_collector::blast_hsp_collector_info_new, oracle_hspfilter_collector__BlastHSPCollectorInfoNew, (_))(q)
+                collector(side, x.hit, cbs, gapped, info, blk)
             };
-            let writer = f!(side, blast_hspstream::blast_hsp_writer_new, oracle_blast_hspstream__BlastHSPWriterNew, (_, _, _))(&mut wi, info, blk);
-            let stream = f!(side, blast_hspstream::blast_hsp_stream_new, oracle_blast_hspstream__BlastHSPStreamNew, (_, _, _, _, _))(p, x.ext, 1, spec.queries.len() as i32, writer);
+            let stream = f!(side, blast_hspstream::blast_hsp_stream_new, oracle_blast_hspstream__BlastHSPStreamNew, (_, _, _, _, _))(program, x.ext, 1, spec.queries.len() as i32, Some(writer));
             if stage(eTracebackSearch) != 0 {
-                let filt = filt.unwrap();
-                let mut pi = if let Some(culling_opts) = filt.culling_opts.as_deref().filter(|_| filt.best_hit.is_none()) {
-                    let q = f!(side, hspfilter_culling::blast_hsp_culling_params_new, oracle_hspfilter_culling__BlastHSPCullingParamsNew, (_, _, _, _))(x.hit, culling_opts, (*x.ext).composition_based_stats, gapped);
-                    f!(side, hspfilter_culling::blast_hsp_culling_pipe_info_new, oracle_hspfilter_culling__BlastHSPCullingPipeInfoNew, (_))(Some(q))
+                let pipe = if let Some(culling) = culling.filter(|_| best_hit.is_none()) {
+                    let q = culling_params(culling);
+                    if side == Side::C { c_pipe(crate::c_fn!(oracle_hspfilter_culling__BlastHSPCullingPipeInfoNew: CInfo<_>)(q), info) } else { hspfilter_culling::s_blast_hsp_culling_pipe_new(q, info) }
                 } else {
-                    let q = f!(side, hspfilter_besthit::blast_hsp_best_hit_params_new, oracle_hspfilter_besthit__BlastHSPBestHitParamsNew, (_, _, _, _))(x.hit, filt.best_hit.as_deref().unwrap(), (*x.ext).composition_based_stats, gapped);
-                    f!(side, hspfilter_besthit::blast_hsp_best_hit_pipe_info_new, oracle_hspfilter_besthit__BlastHSPBestHitPipeInfoNew, (_))(Some(q))
+                    let q = best_hit_params(best_hit.unwrap());
+                    if side == Side::C { c_pipe(crate::c_fn!(oracle_hspfilter_besthit__BlastHSPBestHitPipeInfoNew: CInfo<_>)(q), info) } else { hspfilter_besthit::s_blast_hsp_best_hit_pipe_new(q, info) }
                 };
-                let mut chain = null_mut();
-                f!(side, blast_hspstream::blast_hsp_pipe_info_add, oracle_blast_hspstream__BlastHSPPipeInfo_Add, (_, _))(&mut chain, pi);
-                pi = chain;
-                let pipe = f!(side, blast_hspstream::blast_hsp_pipe_new, oracle_blast_hspstream__BlastHSPPipeNew, (_, _))(&mut pi, info);
-                f!(side, blast_hspstream::blast_hsp_stream_register_pipe, oracle_blast_hspstream__BlastHSPStreamRegisterPipe, (_, _, _))(stream, pipe, eTracebackSearch);
+                f!(side, blast_hspstream::blast_hsp_stream_register_pipe, oracle_blast_hspstream__BlastHSPStreamRegisterPipe, (_, _, _))(stream, Some(pipe), eTracebackSearch);
             }
             let cdiag = if side == Side::C { crate::c_fn!(oracle_blast_diagnostics__Blast_DiagnosticsInit: NewDiagnostics)() } else { null_mut() };
             let shared = Mutex::new(BlastDiagnostics::default());
@@ -595,5 +593,30 @@ impl Opts {
             (h.hitlist_size, h.cutoff_score, h.max_edit_distance, h.longest_intron, h.splice, h.paired) = (500, 0, i32::MAX, 500000, 1, 0);
         }
         self
+    }
+}
+
+/// The original's description of a writer or pipe, from the parameters
+type CInfo<P> = unsafe extern "C-unwind" fn(Box<P>) -> *mut c_void;
+
+/// A writer of the original, which only the original looks into
+unsafe fn c_writer(mut info: *mut c_void, query_info: *mut BlastQueryInfo, query: *mut BLAST_SequenceBlk) -> Box<BlastHSPWriter> {
+    unsafe { crate::c_fn!(oracle_blast_hspstream__BlastHSPWriterNew: unsafe extern "C-unwind" fn(&mut *mut c_void, *mut BlastQueryInfo, *mut BLAST_SequenceBlk) -> Box<BlastHSPWriter>)(&mut info, query_info, query) }
+}
+
+/// A pipe of the original, which only the original looks into
+unsafe fn c_pipe(info: *mut c_void, query_info: *mut BlastQueryInfo) -> Box<BlastHSPPipe> {
+    unsafe {
+        let mut chain = null_mut();
+        crate::c_fn!(oracle_blast_hspstream__BlastHSPPipeInfo_Add: unsafe extern "C-unwind" fn(&mut *mut c_void, *mut c_void) -> *mut c_void)(&mut chain, info);
+        crate::c_fn!(oracle_blast_hspstream__BlastHSPPipeNew: unsafe extern "C-unwind" fn(&mut *mut c_void, *mut BlastQueryInfo) -> Box<BlastHSPPipe>)(&mut chain, query_info)
+    }
+}
+
+/// The writer that keeps all hits, on either side
+pub unsafe fn collector(side: Side, hit: *const BlastHitSavingOptions, composition_based_stats: i32, gapped: u8, info: *mut BlastQueryInfo, blk: *mut BLAST_SequenceBlk) -> Box<BlastHSPWriter> {
+    unsafe {
+        let q = f!(side, hspfilter_collector::blast_hsp_collector_params_new, oracle_hspfilter_collector__BlastHSPCollectorParamsNew, (_, _, _))(hit, composition_based_stats, gapped).unwrap();
+        if side == Side::C { c_writer(crate::c_fn!(oracle_hspfilter_collector__BlastHSPCollectorInfoNew: CInfo<_>)(q), info, blk) } else { hspfilter_collector::s_blast_hsp_collector_new(q) }
     }
 }

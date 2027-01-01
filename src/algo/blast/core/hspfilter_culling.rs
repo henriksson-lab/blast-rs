@@ -1,11 +1,10 @@
 //! Port of `include/algo/blast/core/hspfilter_culling.h` and `src/algo/blast/core/hspfilter_culling.c` (NCBI BLAST+ 2.17.0).
 
-use core::ffi::c_void;
 use core::ptr::null_mut;
-use crate::algo::blast::core::c_array::{CArray, free_box};
-use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, NUM_STRANDS};
+use crate::algo::blast::core::c_array::CArray;
+use crate::algo::blast::core::blast_def::NUM_STRANDS;
 use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, BlastHSPResults, BlastHitList, blast_hit_list_free, blast_hit_list_new, blast_hit_list_sort_by_evalue, blast_hsp_list_free, blast_hsp_list_new, blast_hsp_list_sort_by_evalue, blast_hsp_list_sort_by_score};
-use crate::algo::blast::core::blast_hspfilter::{BlastHSPPipe, BlastHSPPipeInfo, BlastHSPWriter, BlastHSPWriterInfo};
+use crate::algo::blast::core::blast_hspfilter::{BlastHSPPipe, BlastHSPPipeFilter, BlastHSPWriter};
 use crate::algo::blast::core::blast_options::{BlastHSPCullingOptions, BlastHitSavingOptions};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, eBlastTypeBlastn};
 use crate::algo::blast::core::blast_query_info::{BlastQueryInfo, blast_get_query_index_from_context};
@@ -359,8 +358,8 @@ pub struct BlastHSPCullingData {
 /// Perform pre-run stage-specific initialization
 /// @param data The internal data structure [in][out]
 /// @param results The HSP results to operate on  [in]
-pub unsafe extern "C-unwind" fn s_blast_hsp_culling_init(data: *mut c_void, _results: *mut c_void) -> i32 {
-    let cull_data: *mut BlastHSPCullingData = data.cast();
+pub unsafe fn s_blast_hsp_culling_init(data: &mut BlastHSPCullingData, _results: *mut BlastHSPResults) -> i32 {
+    let cull_data: *mut BlastHSPCullingData = data;
     (*cull_data).c_tree = Some(CArray::with_defaults((*cull_data).num_contexts as usize));
     0
 }
@@ -368,13 +367,13 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_culling_init(data: *mut c_void, _res
 /// Perform post-run clean-ups
 /// @param data The buffered data structure [in]
 /// @param results The HSP results to propagate [in][out]
-pub unsafe extern "C-unwind" fn s_blast_hsp_culling_final(data: *mut c_void, hsp_results: *mut c_void) -> i32 {
+pub unsafe fn s_blast_hsp_culling_final(data: &mut BlastHSPCullingData, hsp_results: *mut BlastHSPResults) -> i32 {
     let mut cid: i32;
     let mut qid: i32;
     let mut sid: i32;
     let mut id: i32;
     let mut new_allocated: i32;
-    let cull_data: *mut BlastHSPCullingData = data.cast();
+    let cull_data: *mut BlastHSPCullingData = data;
     let results: *mut BlastHSPResults = hsp_results.cast();
     let params: BlastHSPCullingParams = **(&(*cull_data).params).as_ref().unwrap();
     let mut c_tree = (*cull_data).c_tree.take().unwrap();
@@ -471,8 +470,8 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_culling_final(data: *mut c_void, hsp
 /// the culling function.
 /// @param data To store results to [in][out]
 /// @param hsplist Pointer to the HSP list to save in the collector. [in]
-pub unsafe extern "C-unwind" fn s_blast_hsp_culling_run(data: *mut c_void, hsp_list: *mut BlastHSPList) -> i32 {
-    let cull_data = &mut *data.cast::<BlastHSPCullingData>();
+pub unsafe fn s_blast_hsp_culling_run(data: &mut BlastHSPCullingData, hsp_list: *mut BlastHSPList) -> i32 {
+    let cull_data = data;
     let params: BlastHSPCullingParams = **cull_data.params.as_ref().unwrap();
     let query_info = &*cull_data.query_info;
     let is_blastn = params.program == eBlastTypeBlastn;
@@ -503,58 +502,31 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_culling_run(data: *mut c_void, hsp_l
     0
 }
 
-/// Free the writer
-/// @param writer The writer to free [in]
-/// @return NULL.
-pub unsafe extern "C-unwind" fn s_blast_hsp_culling_free(writer: *mut BlastHSPWriter) -> *mut BlastHSPWriter {
-    free_box((*writer).data.cast::<BlastHSPCullingData>());
-    free_box(writer);
-    null_mut()
-}
-
 /// create the writer
 /// @param params Pointer to the besthit parameter [in]
 /// @param query_info BlastQueryInfo [in]
 /// @return writer
-pub unsafe extern "C-unwind" fn s_blast_hsp_culling_new(
-    params: *mut c_void,
-    query_info: *mut BlastQueryInfo,
-    _sequence: *mut BLAST_SequenceBlk,
-) -> *mut BlastHSPWriter {
-    /* culling algo needs query_info */
-    if query_info.is_null() {
-        return null_mut();
-    }
-    let params: Box<BlastHSPCullingParams> = Box::from_raw(params.cast());
-
-    Box::into_raw(Box::new(BlastHSPWriter {
-        /* fill up the function pointers */
-        init_fn_ptr: Some(s_blast_hsp_culling_init),
-        final_fn_ptr: Some(s_blast_hsp_culling_final),
-        free_fn_ptr: Some(s_blast_hsp_culling_free),
-        run_fn_ptr: Some(s_blast_hsp_culling_run),
-        /* allocate for data structure */
-        data: Box::into_raw(Box::new(BlastHSPCullingData {
-            params: Some(params),
-            query_info,
-            num_contexts: (*query_info).last_context() + 1,
-            c_tree: None,
-        })).cast(),
+pub unsafe fn s_blast_hsp_culling_new(params: Box<BlastHSPCullingParams>, query_info: *mut BlastQueryInfo) -> Box<BlastHSPWriter> {
+    Box::new(BlastHSPWriter::Culling(BlastHSPCullingData {
+        params: Some(params),
+        query_info,
+        num_contexts: (*query_info).last_context() + 1,
+        c_tree: None,
     }))
 }
 
 /// The pipe version of best-hit writer.
 /// @param data To store results to [in][out]
 /// @param hsp_list Pointer to the HSP list to save in the collector. [in]
-pub unsafe extern "C-unwind" fn s_blast_hsp_culling_pipe_run(
-    data: *mut c_void,
+pub unsafe fn s_blast_hsp_culling_pipe_run(
+    data: &mut BlastHSPCullingData,
     results: *mut BlastHSPResults,
 ) -> i32 {
     let mut qid: i32;
     let mut sid: i32;
     let mut num_list: i32;
     let mut hsp_list: *mut BlastHSPList = null_mut();
-    s_blast_hsp_culling_init(data, results.cast());
+    s_blast_hsp_culling_init(data, results);
     qid = 0;
     while qid < (*results).num_queries {
         if (*(*results).hit_lists_ptr().offset(qid as isize)).is_null() {
@@ -595,46 +567,24 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_culling_pipe_run(
         *(*results).hit_lists_ptr().offset(qid as isize) = null_mut();
         qid += 1;
     }
-    s_blast_hsp_culling_final(data, results.cast());
+    s_blast_hsp_culling_final(data, results);
     0
-}
-
-/// Free the pipe
-/// @param pipe The pipe to free [in]
-/// @return NULL.
-pub unsafe extern "C-unwind" fn s_blast_hsp_culling_pipe_free(pipe: *mut BlastHSPPipe) -> *mut BlastHSPPipe {
-    free_box((*pipe).data.cast::<BlastHSPCullingData>());
-    free_box(pipe);
-    null_mut()
 }
 
 /// create the pipe
 /// @param params Pointer to the besthit parameter [in]
 /// @param query_info BlastQueryInfo [in]
 /// @return pipe
-pub unsafe extern "C-unwind" fn s_blast_hsp_culling_pipe_new(
-    params: *mut c_void,
-    query_info: *mut BlastQueryInfo,
-) -> *mut BlastHSPPipe {
-    /* culling algo needs query_info */
-    if query_info.is_null() {
-        return null_mut();
-    }
-    let params: Box<BlastHSPCullingParams> = Box::from_raw(params.cast());
-
-    Box::into_raw(Box::new(BlastHSPPipe {
-        /* fill up the function pointers */
-        run_fn_ptr: Some(s_blast_hsp_culling_pipe_run),
-        free_fn_ptr: Some(s_blast_hsp_culling_pipe_free),
-        /* allocate for data structure */
-        data: Box::into_raw(Box::new(BlastHSPCullingData {
+pub unsafe fn s_blast_hsp_culling_pipe_new(params: Box<BlastHSPCullingParams>, query_info: *mut BlastQueryInfo) -> Box<BlastHSPPipe> {
+    Box::new(BlastHSPPipe {
+        filter: BlastHSPPipeFilter::Culling(BlastHSPCullingData {
             params: Some(params),
             query_info,
             num_contexts: (*query_info).last_context() + 1,
             c_tree: None,
-        })).cast(),
-        next: null_mut(),
-    }))
+        }),
+        next: None,
+    })
 }
 
 /// The following are exported functions to be used by APP
@@ -655,20 +605,3 @@ pub unsafe extern "C-unwind" fn blast_hsp_culling_params_new(
     })
 }
 
-/// WriterInfo and PipeInfo to create a best hit writer/pipe
-/// @param params Specifies writer parameters. [in]
-/// @return the newly allocated writer/pipe info
-pub unsafe extern "C-unwind" fn blast_hsp_culling_info_new(params: Option<Box<BlastHSPCullingParams>>) -> *mut BlastHSPWriterInfo {
-    Box::into_raw(Box::new(BlastHSPWriterInfo {
-        new_fn_ptr: Some(s_blast_hsp_culling_new),
-        params: params.map_or(null_mut(), |params| Box::into_raw(params).cast()),
-    }))
-}
-
-pub unsafe extern "C-unwind" fn blast_hsp_culling_pipe_info_new(params: Option<Box<BlastHSPCullingParams>>) -> *mut BlastHSPPipeInfo {
-    Box::into_raw(Box::new(BlastHSPPipeInfo {
-        new_fn_ptr: Some(s_blast_hsp_culling_pipe_new),
-        params: params.map_or(null_mut(), |params| Box::into_raw(params).cast()),
-        next: null_mut(),
-    }))
-}

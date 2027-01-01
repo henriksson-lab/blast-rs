@@ -66,11 +66,6 @@ impl<T> CStructWrapper<T> {
     pub fn get_pointer(&self) -> *mut T {
         self.m_Data.as_ptr()
     }
-
-    /// Gives up the ownership.
-    fn release(self) -> *mut T {
-        core::mem::ManuallyDrop::new(self).get_pointer()
-    }
 }
 
 impl<T> Drop for CStructWrapper<T> {
@@ -118,8 +113,8 @@ pub type TBlastScoreBlk = CStructWrapper<BlastScoreBlk>;
 pub type TLookupTableWrap = CStructWrapper<LookupTableWrap>;
 pub type TBlastDiagnostics = Mutex<BlastDiagnostics>;
 pub type TBlastHSPStream = CStructWrapper<BlastHSPStream>;
-pub type TBlastHSPWriter = CStructWrapper<BlastHSPWriter>;
-pub type TBlastHSPPipe = CStructWrapper<BlastHSPPipe>;
+pub type TBlastHSPWriter = Box<BlastHSPWriter>;
+pub type TBlastHSPPipe = Box<BlastHSPPipe>;
 pub type TBlastSeqSrc = CSeqSrc;
 
 impl TBlastScoreBlk {
@@ -156,7 +151,7 @@ impl TBlastHSPStream {
     /// `BlastHSPStreamRegisterPipe()`
     pub fn register_pipe(&self, pipe: Option<TBlastHSPPipe>, stage: EBlastStage) {
         // Safety: the stream owns the pipe
-        unsafe { blast_hsp_stream_register_pipe(self.get_pointer(), pipe.map_or(null_mut(), CStructWrapper::release), stage) };
+        unsafe { blast_hsp_stream_register_pipe(self.get_pointer(), pipe, stage) };
     }
 
     pub fn get_program(&self) -> EBlastProgramType {
@@ -373,7 +368,7 @@ impl CSetupFactory {
     /// Create and initialize the BlastHSPStream structure
     pub fn create_hsp_stream(opts_memento: &CBlastOptionsMemento, number_of_queries: usize, writer: TBlastHSPWriter) -> TBlastHSPStream {
         // Safety: the stream owns the writer
-        unsafe { CStructWrapper::new(blast_hsp_stream_new(opts_memento.m_ProgramType, opts_memento.m_ExtnOpts, TRUE, number_of_queries as i32, writer.release()), Some(blast_hsp_stream_free)) }
+        unsafe { CStructWrapper::new(blast_hsp_stream_new(opts_memento.m_ProgramType, opts_memento.m_ExtnOpts, TRUE, number_of_queries as i32, Some(writer)), Some(blast_hsp_stream_free)) }
     }
 
     /// Create a writer to be registered for use by stream. The query data have to exist as long as the stream.
@@ -388,29 +383,25 @@ impl CSetupFactory {
             let best_hit = filt_opts.filter(|o| (o.best_hit_stage & ePrelimSearch) != 0).and_then(|o| o.best_hit.as_deref());
             let culling_opts = filt_opts.filter(|o| (o.culling_stage & ePrelimSearch) != 0).and_then(|o| o.culling_opts.as_deref());
 
-            let mut writer_info = if blast_program_is_mapping(opts_memento.m_ProgramType) != 0 {
+            Ok(if blast_program_is_mapping(opts_memento.m_ProgramType) != 0 {
                 let params = blast_hsp_mapper_params_new(hit_opts, opts_memento.m_ScoringOpts);
-                blast_hsp_mapper_info_new(params)
+                s_blast_hsp_mapper_paired_new(params.expect("there are options"), query_info, query)
             } else if let Some(best_hit) = best_hit {
                 let mut params = blast_hsp_best_hit_params_new(hit_opts, best_hit, composition_based_stats, gapped_calculation);
                 params.overhang = 0.0;
-                blast_hsp_best_hit_info_new(Some(params))
+                s_blast_hsp_best_hit_new(params, query_info)
             } else if let Some(culling_opts) = culling_opts {
                 let mut params = blast_hsp_culling_params_new(hit_opts, culling_opts, composition_based_stats, gapped_calculation);
                 // An extra hit is kept
                 if params.culling_max > 1 {
                     params.culling_max += 3;
                 }
-                blast_hsp_culling_info_new(Some(params))
+                s_blast_hsp_culling_new(params, query_info)
             } else {
                 // default hit writer is collector
                 let params = blast_hsp_collector_params_new(hit_opts, composition_based_stats, gapped_calculation);
-                blast_hsp_collector_info_new(params)
-            };
-
-            let retval = blast_hsp_writer_new(&mut writer_info, query_info, query);
-            debug_assert!(writer_info.is_null());
-            Ok(CStructWrapper::new(retval, None))
+                s_blast_hsp_collector_new(params.expect("there are options"))
+            })
         }
     }
 
@@ -419,23 +410,21 @@ impl CSetupFactory {
         let query_info = query_data.get_query_info()?;
         // Safety: as for the writer
         unsafe {
-            let mut pipe_info: *mut BlastHSPPipeInfo = null_mut();
+            let mut pipe = None;
             let hit_opts = opts_memento.m_HitSaveOpts;
             if let Some(filt_opts) = (&(*hit_opts).hsp_filt_opt).as_deref() {
                 let composition_based_stats = (*opts_memento.m_ExtnOpts).composition_based_stats;
                 let gapped_calculation = (*opts_memento.m_ScoringOpts).gapped_calculation;
                 if let Some(best_hit) = filt_opts.best_hit.as_deref().filter(|_| (filt_opts.best_hit_stage & eTracebackSearch) != 0) {
                     let params = blast_hsp_best_hit_params_new(hit_opts, best_hit, composition_based_stats, gapped_calculation);
-                    blast_hsp_pipe_info_add(&mut pipe_info, blast_hsp_best_hit_pipe_info_new(Some(params)));
+                    pipe = Some(s_blast_hsp_best_hit_pipe_new(params, query_info));
                 } else if let Some(culling_opts) = filt_opts.culling_opts.as_deref().filter(|_| (filt_opts.culling_stage & eTracebackSearch) != 0) {
                     let params = blast_hsp_culling_params_new(hit_opts, culling_opts, composition_based_stats, gapped_calculation);
-                    blast_hsp_pipe_info_add(&mut pipe_info, blast_hsp_culling_pipe_info_new(Some(params)));
+                    pipe = Some(s_blast_hsp_culling_pipe_new(params, query_info));
                 }
             }
 
-            let retval = blast_hsp_pipe_new(&mut pipe_info, query_info);
-            debug_assert!(pipe_info.is_null());
-            Ok((!retval.is_null()).then(|| CStructWrapper::new(retval, None)))
+            Ok(pipe)
         }
     }
 
