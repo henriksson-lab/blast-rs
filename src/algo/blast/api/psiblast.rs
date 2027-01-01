@@ -1,6 +1,5 @@
 //! algo/blast/api/psiblast: PSI-BLAST for a single iteration, and the PSSM for the next one.
 use super::bioseq_extract_data_priv::CBlastQuerySourceBioseqSet;
-use super::blast_aux::CPSIBlastOptions;
 use super::blast_results::{CBlastAncillaryData, CSearchResultSet};
 use super::blast_setup::*;
 use super::local_db_adapter::CLocalDbAdapter;
@@ -70,11 +69,9 @@ pub fn psi_blast_compute_pssm_from_alignment(
     diagnostics_request: Option<&PSIDiagnosticsRequest>,
 ) -> Result<CPssmWithParameters, CException> {
     // Extract PSSM engine options from options handle
-    let opts = CPSIBlastOptions::default();
-    let opts = unsafe {
-        psi_blast_options_new(opts.as_ptr());
-        &mut *opts.get()
-    };
+    let mut opts = None;
+    psi_blast_options_new(&mut opts);
+    let mut opts = opts.unwrap_or_default();
     opts.pseudo_count = opts_handle.get_pseudo_count();
     opts.inclusion_ethresh = opts_handle.get_inclusion_threshold();
 
@@ -93,7 +90,7 @@ pub fn psi_blast_compute_pssm_from_alignment(
     let sequence = &query_seq.data[1..query_seq.data.len() - 1]; // without sentinels
     let matrix_name = opts_handle.get_matrix_name();
     let matrix_name: Option<&CStr> = matrix_name.as_deref();
-    let mut input = CPsiBlastInputData::new(sequence, alignment, database_scope, opts, matrix_name, opts_handle.get_gap_opening_cost(), opts_handle.get_gap_extension_cost(), diagnostics_request, &query_descr)?;
+    let mut input = CPsiBlastInputData::new(sequence, alignment, database_scope, &opts, matrix_name, opts_handle.get_gap_opening_cost(), opts_handle.get_gap_extension_cost(), diagnostics_request, &query_descr)?;
     let mut engine = CPssmEngine::from_data(&mut input)?;
     engine.set_ungapped_statistical_params(ancillary_data);
     let mut retval = engine.run()?;

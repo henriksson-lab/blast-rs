@@ -2,7 +2,7 @@
 
 use core::ffi::c_void;
 use core::ptr::null_mut;
-use libc::{calloc, free, malloc, memcpy, memset, strstr};
+use libc::{calloc, free, malloc, memcpy, memset};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastSeqLoc, COMPRESSION_RATIO, sfree};
 use crate::algo::blast::core::blast_encoding::eBlastEncodingProtein;
 use crate::algo::blast::core::blast_filter::{blast_seq_loc_free, blast_seq_loc_new};
@@ -879,16 +879,14 @@ pub unsafe extern "C-unwind" fn s_seq_loc_list_invert(
 }
 
 /// Determine whether mask at hash is enabled from the QuerySetUpOptions
-pub unsafe extern "C-unwind" fn s_has_mask_at_hash_enabled(query_options: *const QuerySetUpOptions) -> Boolean {
-    if query_options.is_null() {
+pub extern "C-unwind" fn s_has_mask_at_hash_enabled(query_options: Option<&QuerySetUpOptions>) -> Boolean {
+    let Some(query_options) = query_options else {
         return FALSE;
-    }
-    if s_blast_filter_options_mask_at_hash((*query_options).filtering_options) != 0 {
+    };
+    if s_blast_filter_options_mask_at_hash(query_options.filtering_options.as_deref()) != 0 {
         return TRUE;
     }
-    if !(*query_options).filter_string.is_null()
-        && !strstr((*query_options).filter_string, c"m".as_ptr()).is_null()
-    {
+    if query_options.filter_string.as_ref().is_some_and(|s| s.to_bytes().contains(&b'm')) {
         return TRUE;
     }
     FALSE
@@ -1097,7 +1095,7 @@ pub unsafe extern "C-unwind" fn blast_na_lookup_table_new(
     );
     if !locations.is_null()
         && (*lookup).word_length > (*lookup).lut_word_length
-        && s_has_mask_at_hash_enabled(query_options) != 0
+        && s_has_mask_at_hash_enabled(query_options.as_ref()) != 0
     {
         (*lookup).masked_locations = s_seq_loc_list_invert(locations, (*query).length);
     }
@@ -1810,7 +1808,7 @@ pub unsafe extern "C-unwind" fn blast_mb_lookup_table_new(
 
     if !location.is_null()
         && (*mb_lt).word_length > (*mb_lt).lut_word_length
-        && s_has_mask_at_hash_enabled(query_options) != 0
+        && s_has_mask_at_hash_enabled(query_options.as_ref()) != 0
     {
         (*mb_lt).masked_locations = s_seq_loc_list_invert(location, (*query).length);
     }
@@ -2856,7 +2854,7 @@ pub unsafe extern "C-unwind" fn blast_na_hash_lookup_table_new(
 
     if !locations.is_null()
         && (*lookup).word_length > (*lookup).lut_word_length
-        && s_has_mask_at_hash_enabled(query_options) != 0
+        && s_has_mask_at_hash_enabled(query_options.as_ref()) != 0
     {
         (*lookup).masked_locations = s_seq_loc_list_invert(locations, (*query).length);
     }

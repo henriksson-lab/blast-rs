@@ -4067,27 +4067,31 @@ pub unsafe extern "C-unwind" fn blast_get_nucleotide_gap_existence_extend_params
 /// @param reward match score [in]
 /// @param penalty mismatch score [in]
 /// @return TRUE on success
-pub unsafe extern "C-unwind" fn blast_check_reward_penalty_scores(reward: i32, penalty: i32) -> Boolean {
+pub extern "C-unwind" fn blast_check_reward_penalty_scores(reward: i32, penalty: i32) -> Boolean {
     let mut array_size: i32 = 0; /* dummy parameter. */
     let mut normal: *mut array_of_8 = null_mut(); /* dummy parameter */
     let mut non_affine: *mut array_of_8 = null_mut(); /* dummy parameter */
     let mut round_down: Boolean = FALSE;
     let mut gap_existence_max: i32 = 0;
     let mut gap_extension_max: i32 = 0;
-    let status: i16 = s_get_nucl_values_array(
-        reward,
-        penalty,
-        &raw mut array_size,
-        &raw mut normal,
-        &raw mut non_affine,
-        &raw mut gap_existence_max,
-        &raw mut gap_extension_max,
-        &raw mut round_down,
-        None,
-    );
+    let status: i16;
+    // SAFETY: the function sets these, and the arrays come from malloc()
+    unsafe {
+        status = s_get_nucl_values_array(
+            reward,
+            penalty,
+            &raw mut array_size,
+            &raw mut normal,
+            &raw mut non_affine,
+            &raw mut gap_existence_max,
+            &raw mut gap_extension_max,
+            &raw mut round_down,
+            None,
+        );
 
-    sfree!(normal);
-    sfree!(non_affine);
+        sfree!(normal);
+        sfree!(non_affine);
+    }
 
     (status == 0) as Boolean
 }

@@ -1,6 +1,5 @@
 //! Sequences read from FASTA, and PSSMs from multiple alignments.
 use blast_oracle_cxx::*;
-use blast_rs::algo::blast::api::blast_aux::CPSIBlastOptions;
 use blast_rs::algo::blast::api::msa_pssm_input::CPsiBlastInputClustalW;
 use blast_rs::algo::blast::api::pssm_engine::CPssmEngine;
 use blast_rs::algo::blast::api::pssm_input::IPssmInputData;
@@ -23,7 +22,6 @@ use ncbi_toolkit::serial::objostrasn::CObjectOStreamAsn;
 use ncbi_toolkit::util::range::TSeqRange;
 use std::cell::RefCell;
 use std::ffi::CString;
-use std::ptr::null_mut;
 use std::sync::{Arc, Once};
 
 thread_local!(static MESSAGES: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) });
@@ -201,14 +199,13 @@ fn msa(out: &mut Vec<u8>, spec: &str, data: &[u8]) -> bool {
     let messages = MESSAGES.with_borrow(|m| m.clone());
     let run = || {
         let mut is = CNcbiIstream::from_string(data.to_vec());
-        let (opts, diags) = unsafe {
-            let mut p = null_mut();
-            psi_blast_options_new(&mut p);
-            (*p).nsg_compatibility_mode = int(1) as u8;
-            (CPSIBlastOptions::new(p), psi_diagnostics_request_new_ex(int(2) as u8))
-        };
+        let mut opts = None;
+        psi_blast_options_new(&mut opts);
+        let mut opts = opts.unwrap();
+        opts.nsg_compatibility_mode = int(1) as u8;
+        let diags = psi_diagnostics_request_new_ex(int(2) as u8);
         let matrix = CString::new(v[5]).unwrap();
-        let mut input = unsafe { CPsiBlastInputClustalW::new(&mut is, &*opts.get(), Some(&matrix), Some(&diags), None, int(3), int(4), int(0) as u32)? };
+        let mut input = CPsiBlastInputClustalW::new(&mut is, &opts, Some(&matrix), Some(&diags), None, int(3), int(4), int(0) as u32)?;
         CPssmEngine::from_data(&mut input)?; // may be an error already
         input.process()?;
         if input.get_data().unwrap().dimensions.query_length < 4 && reads_outside(input.get_data().unwrap(), int(1) != 0) {

@@ -637,12 +637,12 @@ pub unsafe fn s_blast_search_engine_one_context(
             blast_program_is_mapping(program_number),
         );
 
-        if !(*(*hit_params).options).hsp_filt_opt.is_null()
-            && !(*(*(*hit_params).options).hsp_filt_opt).subject_besthit_opts.is_null()
-        {
+        let subject_besthit_opts =
+            (&(*(*hit_params).options).hsp_filt_opt).as_ref().and_then(|o| o.subject_besthit_opts.as_deref());
+        if let Some(subject_besthit_opts) = subject_besthit_opts {
             blast_hsp_list_subject_best_hit(
                 program_number,
-                (*(*(*hit_params).options).hsp_filt_opt).subject_besthit_opts,
+                subject_besthit_opts,
                 query_info,
                 combined_hsp_list,
             );

@@ -217,11 +217,11 @@ pub unsafe fn rps_database(side: Side, domains: &[Vec<u8>], scale: f64) -> Box<R
     unsafe {
         let n = domains.len();
         let mut opt = null_mut();
-        f!(side, blast_options::psi_blast_options_new, oracle_blast_options__PSIBlastOptionsNew, (_))(&mut opt);
+        f!(side, blast_options::psi_blast_options_new, oracle_blast_options__PSIBlastOptionsNew, (_))(own(&mut opt));
         (*opt).impala_scaling_factor = scale;
         let mut lo = null_mut();
-        f!(side, blast_options::lookup_table_options_new, oracle_blast_options__LookupTableOptionsNew, (_, _))(eBlastTypeBlastp, &mut lo);
-        f!(side, blast_options::blast_fill_lookup_table_options, oracle_blast_options__BLAST_FillLookupTableOptions, (_, _, _, _, _))(lo, eBlastTypePsiBlast, 0, 11. * scale, 3);
+        f!(side, blast_options::lookup_table_options_new, oracle_blast_options__LookupTableOptionsNew, (_, _))(eBlastTypeBlastp, own(&mut lo));
+        f!(side, blast_options::blast_fill_lookup_table_options, oracle_blast_options__BLAST_FillLookupTableOptions, (_, _, _, _, _))(&mut *lo, eBlastTypePsiBlast, 0, 11. * scale, 3);
         let mut lut: *mut BlastAaLookupTable = null_mut();
         f!(side, blast_aalookup::blast_aa_lookup_table_new, oracle_blast_aalookup__BlastAaLookupTableNew, (_, _))(lo, &mut lut);
         (*lut).use_pssm = 1;
@@ -229,7 +229,7 @@ pub unsafe fn rps_database(side: Side, domains: &[Vec<u8>], scale: f64) -> Box<R
         for (k, d) in domains.iter().enumerate() {
             let (blk, info) = setup_queries(side, eBlastTypePsiBlast, std::slice::from_ref(d));
             let mut so = null_mut();
-            f!(side, blast_options::blast_scoring_options_new, oracle_blast_options__BlastScoringOptionsNew, (_, _))(eBlastTypePsiBlast, &mut so);
+            f!(side, blast_options::blast_scoring_options_new, oracle_blast_options__BlastScoringOptionsNew, (_, _))(eBlastTypePsiBlast, own(&mut so));
             let (mut sbp, mut msg) = (null_mut(), Messages::new(side));
             let st = with_messages!(side, blast_setup::blast_setup_score_blk_init, oracle_blast_setup__BlastSetup_ScoreBlkInit, (A blk, B info, C so, D eBlastTypePsiBlast, E &mut sbp, F 1.0; mut msg; G None));
             assert_eq!(st, 0);
@@ -247,7 +247,7 @@ pub unsafe fn rps_database(side: Side, domains: &[Vec<u8>], scale: f64) -> Box<R
             freq.extend([0; 28]);
             offsets.push(offsets.last().unwrap() + d.len() as i32 + 1);
             f!(side, blast_stat::blast_score_blk_free, oracle_blast_stat__BlastScoreBlkFree, (_))(sbp);
-            f!(side, blast_options::blast_scoring_options_free, oracle_blast_options__BlastScoringOptionsFree, (_))(so);
+            give_back(side, blast_oracle::generated::oracle_blast_options__BlastScoringOptionsFree as _, own(&mut so).take());
             f!(side, blast_util::blast_sequence_blk_free, oracle_blast_util__BlastSequenceBlkFree, (_))(blk);
             f!(side, blast_query_info::blast_query_info_free, oracle_blast_query_info__BlastQueryInfoFree, (_))(info);
         }
@@ -276,8 +276,8 @@ pub unsafe fn rps_database(side: Side, domains: &[Vec<u8>], scale: f64) -> Box<R
         lookup.extend(overflow);
         let head = [vec![RPS_MAGIC_NUM_28 as i32, n as i32], offsets].concat();
         f!(side, blast_aalookup::blast_aa_lookup_table_destruct, oracle_blast_aalookup__BlastAaLookupTableDestruct, (_))(lut);
-        f!(side, blast_options::lookup_table_options_free, oracle_blast_options__LookupTableOptionsFree, (_))(lo);
-        f!(side, blast_options::psi_blast_options_free, oracle_blast_options__PSIBlastOptionsFree, (_))(opt);
+        give_back(side, blast_oracle::generated::oracle_blast_options__LookupTableOptionsFree as _, own(&mut lo).take());
+        give_back(side, blast_oracle::generated::oracle_blast_options__PSIBlastOptionsFree as _, own(&mut opt).take());
         let mut r = Box::new(Rps { info: std::mem::zeroed(), lookup, pssm: [head.clone(), pssm].concat(), freq: [head, freq].concat(), karlin });
         r.info.lookup_header = r.lookup.as_mut_ptr().cast();
         r.info.profile_header = r.pssm.as_mut_ptr().cast();

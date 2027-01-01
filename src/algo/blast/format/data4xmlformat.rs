@@ -82,15 +82,7 @@ pub(super) fn s_c_string(s: Option<&CStr>) -> string {
 
 /// `GetFilterString`: the options return allocated memory
 pub(super) fn s_filter_string(options: &CBlastOptions) -> string {
-    unsafe {
-        let tmp = options.get_filter_string();
-        if tmp.is_null() {
-            return string::new();
-        }
-        let retval = CStr::from_ptr(tmp).to_bytes().to_vec();
-        libc::free(tmp.cast());
-        retval
-    }
+    options.get_filter_string().map_or(string::new(), |s| s.to_bytes().to_vec())
 }
 
 /// `GetBlastProgramName`

@@ -9,6 +9,7 @@ use crate::algo::blast::core::blast_encoding::BLASTAA_SIZE;
 use crate::algo::blast::core::blast_filter::blast_mask_unsupported_aa;
 use crate::algo::blast::core::blast_message::{Blast_Message, blast_message_write, eBlastSevError, kBlastMessageNoContext};
 use crate::algo::blast::core::blast_nalookup::{BlastMBLookupTable, BlastNaHashLookupTable, BlastNaLookupTable, BlastSmallNaLookupTable, blast_choose_na_lookup_table, blast_mb_lookup_table_destruct, blast_mb_lookup_table_new, blast_na_hash_lookup_table_destruct, blast_na_hash_lookup_table_new, blast_na_lookup_table_destruct, blast_na_lookup_table_new, blast_small_na_lookup_table_destruct, blast_small_na_lookup_table_new};
+use crate::algo::blast::core::c_array::text_ptr;
 use crate::algo::blast::core::blast_options::{ELookupTableType, LookupTableOptions, QuerySetUpOptions, eAaLookupTable, eCompressedAaLookupTable, eIndexedMBLookupTable, eMBLookupTable, eMixedMBLookupTable, eNaHashLookupTable, eNaLookupTable, ePhiLookupTable, ePhiNaLookupTable, eRPSLookupTable, eSmallNaLookupTable};
 use crate::algo::blast::core::blast_rps::BlastRPSInfo;
 use crate::algo::blast::core::blast_seqsrc::BlastSeqSrc;
@@ -238,7 +239,7 @@ pub unsafe fn lookup_table_wrap_init_mt(
         ePhiLookupTable | ePhiNaLookupTable => {
             let k_is_dna: Boolean = ((*lookup_options).lut_type == ePhiNaLookupTable) as Boolean;
             status = sphi_pattern_search_blk_new(
-                (*lookup_options).phi_pattern,
+                text_ptr(&(*lookup_options).phi_pattern).cast_mut(),
                 k_is_dna,
                 sbp,
                 (&raw mut (*lookup_wrap).lut).cast(),

@@ -245,7 +245,7 @@ impl CCoreMut<'_, BlastScoreBlk> {
 
 impl<'a> CCoreRef<'a, BlastEffectiveLengthsOptions> {
     pub fn searchspaces(self) -> &'a [i64] {
-        self.x_slice(self.searchsp_eff, self.num_searchspaces)
+        self.get_ref().searchsp_eff.as_deref().unwrap_or_default()
     }
 }
 

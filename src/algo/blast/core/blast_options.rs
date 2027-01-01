@@ -1,19 +1,19 @@
 //! Port of `include/algo/blast/core/blast_options.h` and `src/algo/blast/core/blast_options.c` (NCBI BLAST+ 2.17.0).
 
-use core::ffi::{CStr, c_char};
-use core::ptr::{null, null_mut};
-use libc::{calloc, free, malloc, realloc, snprintf, strcasecmp, strcmp, strdup, strlen, toupper};
+use core::ptr::null_mut;
+use std::ffi::CString;
 use crate::algo::blast::composition_adjustment::composition_constants::{eCompositionBasedStats, eNoCompositionBasedStats};
-use crate::algo::blast::core::blast_def::{EBlastStage, ePrelimSearch, sfree};
+use crate::algo::blast::core::blast_def::{EBlastStage, ePrelimSearch};
 use crate::algo::blast::core::blast_filter::blast_filtering_options_from_string;
 use crate::algo::blast::core::blast_hits::DBSEQ_CHUNK_OVERLAP;
-use crate::algo::blast::core::blast_message::{BLASTERR_INVALIDPARAM, BLASTERR_MEMORY, BLASTERR_OPTION_PROGRAM_INVALID, BLASTERR_OPTION_VALUE_INVALID, Blast_Message, blast_message_write, eBlastSevError, eBlastSevWarning, kBlastMessageNoContext};
+use crate::algo::blast::core::blast_message::{BLASTERR_INVALIDPARAM, BLASTERR_OPTION_PROGRAM_INVALID, BLASTERR_OPTION_VALUE_INVALID, Blast_Message, blast_message_write, eBlastSevError, eBlastSevWarning, kBlastMessageNoContext};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_program_is_mapping, blast_program_is_nucleotide, blast_program_is_phi_blast, blast_program_is_rps_blast, blast_query_is_pattern, blast_query_is_pssm, blast_query_is_translated, blast_subject_is_translated, eBlastTypeBlastn, eBlastTypeBlastp, eBlastTypeBlastx, eBlastTypeMapping, eBlastTypePhiBlastn, eBlastTypePhiBlastp, eBlastTypePsiBlast, eBlastTypePsiTblastn, eBlastTypeRpsBlast, eBlastTypeRpsTblastn, eBlastTypeTblastn, eBlastTypeTblastx};
 use crate::algo::blast::core::blast_seg::{kSegHicut, kSegLocut, kSegWindow};
 use crate::algo::blast::core::blast_stat::{blast_check_reward_penalty_scores, blast_karlin_blk_gapped_load_from_tables, blast_print_allowed_values, blast_print_matrix_message};
 use crate::algo::blast::core::blast_util::blast_str_to_upper;
+use crate::algo::blast::core::c_array::{CArray, CText, TextRef, text_ptr};
 use crate::algo::blast::core::hspfilter_besthit::{kBestHit_OverhangMax, kBestHit_OverhangMin, kBestHit_ScoreEdgeMax, kBestHit_ScoreEdgeMin};
-use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT2_MAX, INT4_MAX, MAX, TRUE, blast_mem_dup};
+use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT2_MAX, INT4_MAX, MAX, TRUE};
 
 // ===== include/algo/blast/core/blast_options.h =====
 
@@ -238,7 +238,7 @@ pub const eNaHashLookupTable: ELookupTableType = eMixedMBLookupTable + 1;
 /// Options needed to construct a lookup table
 /// Also needed: query sequence and query length.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Default, PartialEq)]
 pub struct LookupTableOptions {
     /// Score threshold for putting words in a lookup table
     /// (fractional values are allowed, and could be
@@ -253,7 +253,7 @@ pub struct LookupTableOptions {
     /// Type of a discontiguous word template
     pub mb_template_type: i32,
     /// PHI-BLAST pattern
-    pub phi_pattern: *mut c_char,
+    pub phi_pattern: Option<CText>,
     /// indicates blastn, blastp, etc.
     pub program_number: EBlastProgramType,
     /// number of words to skip after collecting each word
@@ -272,7 +272,7 @@ pub struct LookupTableOptions {
 /// Options for dust algorithm, applies only to nucl.-nucl. comparisons.
 ///  value of less than zero means default value will be applied.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub struct SDustOptions {
     pub level: i32,
     pub window: i32,
@@ -283,7 +283,7 @@ pub struct SDustOptions {
 /// Options for SEG algorithm, applies only to protein-protein comparisons.
 ///  value of less than zero means default value will be applied.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub struct SSegOptions {
     /// initial window to trigger further work.
     pub window: i32,
@@ -297,27 +297,27 @@ pub const kDefaultRepeatFilterDb: &core::ffi::CStr = c"repeat/repeat_9606";
 /// Currently this consist of only the db name but could be expanded
 /// in the future to include other types of filtering or other options.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Default, PartialEq)]
 pub struct SRepeatFilterOptions {
     /// Nucleotide database for mini BLAST search.
-    pub database: *mut c_char,
+    pub database: Option<CText>,
 }
 
 /// Filtering options for organism-specific filtering with Window
 /// Masker.  The taxid and filename are alternative means of choosing
 /// which Window Masker database to use.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Default, PartialEq)]
 pub struct SWindowMaskerOptions {
     /// Select masking database for this TaxID.
     pub taxid: i32,
     /// Use winmasker database at this location.
-    pub database: *const c_char,
+    pub database: Option<CText>,
 }
 
 /// Filtering options for mapping next-generation sequences
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub struct SReadQualityOptions {
     /// Fraction of ambiguous bases
     pub frac_ambig: f64,
@@ -327,32 +327,32 @@ pub struct SReadQualityOptions {
 
 /// All filtering options
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Default, PartialEq)]
 pub struct SBlastFilterOptions {
     /// mask query only for lookup table creation
     pub mask_at_hash: Boolean,
     /// low-complexity filtering for nucleotides.
-    pub dust_options: *mut SDustOptions,
+    pub dust_options: Option<Box<SDustOptions>>,
     /// low-complexity filtering for proteins sequences
     /// (includes translated nucleotides).
-    pub seg_options: *mut SSegOptions,
+    pub seg_options: Option<Box<SSegOptions>>,
     /// for organism specific repeat filtering.
-    pub repeat_filter_options: *mut SRepeatFilterOptions,
+    pub repeat_filter_options: Option<Box<SRepeatFilterOptions>>,
     /// organism specific filtering with window masker.
-    pub window_masker_options: *mut SWindowMaskerOptions,
+    pub window_masker_options: Option<Box<SWindowMaskerOptions>>,
     /// quality filtering for mapping next-generation sequences
-    pub read_quality_options: *mut SReadQualityOptions,
+    pub read_quality_options: Option<Box<SReadQualityOptions>>,
 }
 
 /// Options required for setting up the query sequence
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Default, PartialEq)]
 pub struct QuerySetUpOptions {
     /// structured options for all filtering
     /// offered from algo/blast/core for BLAST.
-    pub filtering_options: *mut SBlastFilterOptions,
+    pub filtering_options: Option<Box<SBlastFilterOptions>>,
     /// DEPRECATED, filtering options above.
-    pub filter_string: *mut c_char,
+    pub filter_string: Option<CText>,
     /// In blastn: which strand to search: 1 = forward;
     /// 2 = reverse; 3 = both
     pub strand_option: u8,
@@ -363,7 +363,7 @@ pub struct QuerySetUpOptions {
 
 /// Options needed for initial word finding and processing
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub struct BlastInitialWordOptions {
     /// Score in bits for starting gapped extension
     pub gap_trigger: f64,
@@ -411,7 +411,7 @@ pub const eSmithWatermanTbckFull: EBlastTbackExt = eSmithWatermanTbck + 1;
 ///  c. Parameters identifying what kind of extension algorithm(s) should
 ///     be used.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub struct BlastExtensionOptions {
     /// X-dropoff value for gapped extension (in bits)
     pub gap_x_dropoff: f64,
@@ -441,7 +441,7 @@ pub struct BlastExtensionOptions {
 
 /// Options for the Best Hit HSP collection algorithm
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub struct BlastHSPBestHitOptions {
     pub overhang: f64,
     pub score_edge: f64,
@@ -449,32 +449,32 @@ pub struct BlastHSPBestHitOptions {
 
 /// Options for the HSP culling algorithm
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub struct BlastHSPCullingOptions {
     /// Maximum number of hits per area of query.
     pub max_hits: i32,
 }
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub struct BlastHSPSubjectBestHitOptions {
     pub max_range_diff: u32,
 }
 
 /// Structure containing the HSP filtering/writing options
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Default, PartialEq)]
 pub struct BlastHSPFilteringOptions {
     /// Best Hit algorithm
-    pub best_hit: *mut BlastHSPBestHitOptions,
+    pub best_hit: Option<Box<BlastHSPBestHitOptions>>,
     /// < when to apply the best hit algorithm
     pub best_hit_stage: EBlastStage,
     /// culling algorithm
-    pub culling_opts: *mut BlastHSPCullingOptions,
+    pub culling_opts: Option<Box<BlastHSPCullingOptions>>,
     /// < when to apply the culling algorithm
     pub culling_stage: EBlastStage,
     /// Subject Culling
-    pub subject_besthit_opts: *mut BlastHSPSubjectBestHitOptions,
+    pub subject_besthit_opts: Option<Box<BlastHSPSubjectBestHitOptions>>,
 }
 
 /// Options used when evaluating and saving hits
@@ -483,7 +483,7 @@ pub struct BlastHSPFilteringOptions {
 ///  b. Restrictions on the quality and positions of hits to be saved;
 ///  c. Parameters used to evaluate the quality of hits.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Default, PartialEq)]
 pub struct BlastHitSavingOptions {
     /// The expect value cut-off threshold for an HSP, or
     /// a combined hit if sum statistics is used
@@ -533,7 +533,7 @@ pub struct BlastHitSavingOptions {
     pub program_number: EBlastProgramType,
     /// Contains options to configure the HSP filtering/writering structures
     /// If not set, the default HSP filtering strategy is used.
-    pub hsp_filt_opt: *mut BlastHSPFilteringOptions,
+    pub hsp_filt_opt: Option<Box<BlastHSPFilteringOptions>>,
     /// Low-score option.  Do not pass ungapped alignments on for later processing if
     /// the hitlist is already full of other alignments unless the ungapped aligment
     /// is above the fraction X of the least significant database match.
@@ -556,13 +556,13 @@ pub struct BlastHitSavingOptions {
 ///  This structure may be needed for lookup table construction (proteins only),
 ///  and for evaluating alignments.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Default, PartialEq)]
 pub struct BlastScoringOptions {
     /// Name of the matrix containing all scores: needed for
     /// finding neighboring words
-    pub matrix: *mut c_char,
+    pub matrix: Option<CText>,
     /// Directory path to where matrices are stored.
-    pub matrix_path: *mut c_char,
+    pub matrix_path: Option<CText>,
     /// Reward for a match
     pub reward: i16,
     /// Penalty for a mismatch
@@ -590,7 +590,7 @@ pub struct BlastScoringOptions {
 /// Options for setting up effective lengths and search spaces.
 /// The values are those the user has specified to override the real sizes.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Default)]
 pub struct BlastEffectiveLengthsOptions {
     /// Database length to be used for statistical
     /// calculations
@@ -603,13 +603,13 @@ pub struct BlastEffectiveLengthsOptions {
     pub num_searchspaces: i32,
     /// Search space to be used for statistical
     /// calculations (one such per query context)
-    pub searchsp_eff: *mut i64,
+    pub searchsp_eff: Option<CArray<i64>>,
 }
 
 /// Options used in protein BLAST only (PSI, PHI, RPS and translated BLAST)
 ///  Some of these possibly should be transfered elsewhere
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub struct PSIBlastOptions {
     /// Pseudocount constant. Needed for the computing the PSSM residue
     /// frequencies
@@ -657,7 +657,7 @@ pub struct PSIBlastOptions {
 ///  Include database name and various information for restricting the database
 ///  to a subset.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub struct BlastDatabaseOptions {
     /// Genetic code to use for translation,
     /// tblast[nx] only
@@ -692,48 +692,20 @@ pub const kDustWindow: i32 = 64;
 
 pub const kDustLinker: i32 = 1;
 
-pub unsafe extern "C-unwind" fn s_dust_options_free(mut dust_options: *mut SDustOptions) -> *mut SDustOptions {
-    if !dust_options.is_null() {
-        sfree!(dust_options);
-    }
-    null_mut()
-}
-
 /// Allocates memory for SDustOptions, fills in defaults.
 /// @param dust_options options that are being returned [in|out]
 /// @return zero on sucess
-pub unsafe extern "C-unwind" fn s_dust_options_new(dust_options: *mut *mut SDustOptions) -> i16 {
-    if dust_options.is_null() {
-        return 1;
-    }
-
-    *dust_options = malloc(size_of::<SDustOptions>()).cast();
-    (**dust_options).level = kDustLevel;
-    (**dust_options).window = kDustWindow;
-    (**dust_options).linker = kDustLinker;
+pub extern "C-unwind" fn s_dust_options_new(dust_options: &mut Option<Box<SDustOptions>>) -> i16 {
+    *dust_options = Some(Box::new(SDustOptions { level: kDustLevel, window: kDustWindow, linker: kDustLinker }));
 
     0
-}
-
-pub unsafe extern "C-unwind" fn s_seg_options_free(mut seg_options: *mut SSegOptions) -> *mut SSegOptions {
-    if !seg_options.is_null() {
-        sfree!(seg_options);
-    }
-    null_mut()
 }
 
 /// Allocates memory for SSegOptions, fills in defaults. [in|out]
 /// @param seg_options options that are being returned [in|out]
 /// @return zero on sucess
-pub unsafe extern "C-unwind" fn s_seg_options_new(seg_options: *mut *mut SSegOptions) -> i16 {
-    if seg_options.is_null() {
-        return 1;
-    }
-
-    *seg_options = malloc(size_of::<SSegOptions>()).cast();
-    (**seg_options).window = kSegWindow;
-    (**seg_options).locut = kSegLocut;
-    (**seg_options).hicut = kSegHicut;
+pub extern "C-unwind" fn s_seg_options_new(seg_options: &mut Option<Box<SSegOptions>>) -> i16 {
+    *seg_options = Some(Box::new(SSegOptions { window: kSegWindow, locut: kSegLocut, hicut: kSegHicut }));
 
     0
 }
@@ -741,59 +713,16 @@ pub unsafe extern "C-unwind" fn s_seg_options_new(seg_options: *mut *mut SSegOpt
 /// Allocates memory for SWindowMaskerOptions, fills in defaults.
 /// @param winmask_options options that are being returned [in|out]
 /// @return zero on sucess
-pub unsafe extern "C-unwind" fn s_window_masker_options_new(winmask_options: *mut *mut SWindowMaskerOptions) -> i16 {
-    if !winmask_options.is_null() {
-        *winmask_options = calloc(1, size_of::<SWindowMaskerOptions>()).cast();
-        if (*winmask_options).is_null() {
-            return BLASTERR_MEMORY as i16;
-        }
-
-        (**winmask_options).taxid = 0;
-        (**winmask_options).database = null();
-        return 0;
-    }
-    1
-}
-
-/// Frees SWindowMaskerOptions.
-/// @param winmask_options object to free [in]
-/// @return NULL pointer
-pub unsafe extern "C-unwind" fn s_window_masker_options_free(
-    mut winmask_options: *mut SWindowMaskerOptions,
-) -> *mut SWindowMaskerOptions {
-    if !winmask_options.is_null() {
-        if !(*winmask_options).database.is_null() {
-            sfree!((*winmask_options).database);
-        }
-        sfree!(winmask_options);
-    }
-    null_mut()
-}
-
-pub unsafe extern "C-unwind" fn s_repeat_filter_options_free(
-    mut repeat_options: *mut SRepeatFilterOptions,
-) -> *mut SRepeatFilterOptions {
-    if !repeat_options.is_null() {
-        sfree!((*repeat_options).database);
-        sfree!(repeat_options);
-    }
-    null_mut()
+pub extern "C-unwind" fn s_window_masker_options_new(winmask_options: &mut Option<Box<SWindowMaskerOptions>>) -> i16 {
+    *winmask_options = Some(Box::new(SWindowMaskerOptions { taxid: 0, database: None }));
+    0
 }
 
 /// Allocates memory for SRepeatFilterOptions, fills in defaults.
 /// @param repeat_options options that are being returned [in|out]
 /// @return zero on sucess
-pub unsafe extern "C-unwind" fn s_repeat_filter_options_new(repeat_options: *mut *mut SRepeatFilterOptions) -> i16 {
-    if repeat_options.is_null() {
-        return 1;
-    }
-
-    *repeat_options = calloc(1, size_of::<SRepeatFilterOptions>()).cast();
-    if (*repeat_options).is_null() {
-        return BLASTERR_MEMORY as i16;
-    }
-
-    (**repeat_options).database = strdup(kDefaultRepeatFilterDb.as_ptr());
+pub extern "C-unwind" fn s_repeat_filter_options_new(repeat_options: &mut Option<Box<SRepeatFilterOptions>>) -> i16 {
+    *repeat_options = Some(Box::new(SRepeatFilterOptions { database: Some(kDefaultRepeatFilterDb.into()) }));
 
     0
 }
@@ -802,22 +731,19 @@ pub unsafe extern "C-unwind" fn s_repeat_filter_options_new(repeat_options: *mut
 /// @param repeat_options already allocated options constaining field to be reset [in|out]
 /// @param dbname name of the database(s) [in]
 /// @return zero on sucess
-pub unsafe extern "C-unwind" fn s_repeat_filter_options_reset_db(
-    repeat_options: *mut *mut SRepeatFilterOptions,
-    db: *const c_char,
+pub extern "C-unwind" fn s_repeat_filter_options_reset_db(
+    repeat_options: &mut Option<Box<SRepeatFilterOptions>>,
+    db: Option<TextRef>,
 ) -> i16 {
     let mut status: i16 = 0;
 
-    if (*repeat_options).is_null() {
+    if repeat_options.is_none() {
         status = s_repeat_filter_options_new(repeat_options);
     }
 
-    if status != 0 {
-        return status;
+    if let Some(repeat_options) = repeat_options {
+        repeat_options.database = db.map(|db| db.get().into());
     }
-
-    sfree!((**repeat_options).database);
-    (**repeat_options).database = strdup(db);
 
     status
 }
@@ -826,105 +752,56 @@ pub unsafe extern "C-unwind" fn s_repeat_filter_options_reset_db(
 /// @param winmask_options options block constaining field to be reset [in|out]
 /// @param dbname name of the database(s) [in]
 /// @return zero on sucess
-pub unsafe extern "C-unwind" fn s_window_masker_options_reset_db(
-    winmask_options: *mut *mut SWindowMaskerOptions,
-    db: *const c_char,
+pub extern "C-unwind" fn s_window_masker_options_reset_db(
+    winmask_options: &mut Option<Box<SWindowMaskerOptions>>,
+    db: Option<TextRef>,
 ) -> i16 {
     let mut status: i16 = 0;
 
-    if (*winmask_options).is_null() {
+    if winmask_options.is_none() {
         status = s_window_masker_options_new(winmask_options);
     }
 
-    if status != 0 {
-        return status;
-    }
-
-    sfree!((**winmask_options).database);
-
-    if !db.is_null() {
-        (**winmask_options).database = strdup(db);
+    if let Some(winmask_options) = winmask_options {
+        winmask_options.database = db.map(|db| db.get().into());
     }
 
     status
 }
 
-pub unsafe extern "C-unwind" fn s_read_quality_options_free(
-    read_quality_options: *mut SReadQualityOptions,
-) -> *mut SReadQualityOptions {
-    if !read_quality_options.is_null() {
-        free(read_quality_options.cast());
-    }
-
-    null_mut()
-}
-
 /// Allocates memory for SReadQualityOptions, fills in defaults.
 /// @param read_quality_ptions options that are being returned [in|out]
 /// @return zero on sucess
-pub unsafe extern "C-unwind" fn s_read_quality_options_new(
-    read_quality_options: *mut *mut SReadQualityOptions,
+pub extern "C-unwind" fn s_read_quality_options_new(
+    read_quality_options: &mut Option<Box<SReadQualityOptions>>,
 ) -> i16 {
-    if read_quality_options.is_null() {
-        return 1;
-    }
-
-    *read_quality_options = calloc(1, size_of::<SReadQualityOptions>()).cast();
-    if (*read_quality_options).is_null() {
-        return 1;
-    }
-
-    (**read_quality_options).frac_ambig = 0.5;
-    (**read_quality_options).entropy = 16;
+    *read_quality_options = Some(Box::new(SReadQualityOptions { frac_ambig: 0.5, entropy: 16 }));
 
     0
-}
-
-pub unsafe extern "C-unwind" fn s_blast_filter_options_free(
-    mut filter_options: *mut SBlastFilterOptions,
-) -> *mut SBlastFilterOptions {
-    if !filter_options.is_null() {
-        (*filter_options).dust_options = s_dust_options_free((*filter_options).dust_options);
-        (*filter_options).seg_options = s_seg_options_free((*filter_options).seg_options);
-        (*filter_options).repeat_filter_options =
-            s_repeat_filter_options_free((*filter_options).repeat_filter_options);
-        (*filter_options).window_masker_options =
-            s_window_masker_options_free((*filter_options).window_masker_options);
-        (*filter_options).read_quality_options =
-            s_read_quality_options_free((*filter_options).read_quality_options);
-        sfree!(filter_options);
-    }
-
-    null_mut()
 }
 
 /// Allocates memory for SBlastFilterOptions and
 /// @param filter_options options that are being returned [in|out]
 /// @param type specify either dust or seg (now) with EFilterOptions [in]
 /// @return zero on sucess
-pub unsafe extern "C-unwind" fn s_blast_filter_options_new(
-    filter_options: *mut *mut SBlastFilterOptions,
+pub extern "C-unwind" fn s_blast_filter_options_new(
+    filter_options: &mut Option<Box<SBlastFilterOptions>>,
     type_: EFilterOptions,
 ) -> i16 {
-    let mut status: i16 = 0;
+    let mut options = Box::<SBlastFilterOptions>::default();
 
-    if !filter_options.is_null() {
-        *filter_options = calloc(1, size_of::<SBlastFilterOptions>()).cast();
-        (**filter_options).mask_at_hash = FALSE;
-        if type_ == eSeg {
-            s_seg_options_new(&raw mut (**filter_options).seg_options);
-        }
-        if type_ == eDust || type_ == eDustRepeats {
-            s_dust_options_new(&raw mut (**filter_options).dust_options);
-        }
-        if type_ == eRepeats || type_ == eDustRepeats {
-            s_repeat_filter_options_new(&raw mut (**filter_options).repeat_filter_options);
-        }
-    } else {
-        status = 1;
+    if type_ == eSeg {
+        s_seg_options_new(&mut options.seg_options);
     }
+    if type_ == eDust || type_ == eDustRepeats {
+        s_dust_options_new(&mut options.dust_options);
+    }
+    if type_ == eRepeats || type_ == eDustRepeats {
+        s_repeat_filter_options_new(&mut options.repeat_filter_options);
+    }
+    *filter_options = Some(options);
 
-    status
+    0
 }
 
 /// Merges together two sets of dust options, choosing the most non-default one.
@@ -932,33 +809,39 @@ pub unsafe extern "C-unwind" fn s_blast_filter_options_new(
 /// @param opt1 first set to be merged [in]
 /// @param opt2 second set to be merged [in]
 /// @return the merged options.
-pub unsafe extern "C-unwind" fn s_merge_dust_options(
-    opt1: *const SDustOptions,
-    opt2: *const SDustOptions,
-) -> *mut SDustOptions {
-    let mut retval: *mut SDustOptions = null_mut();
+pub extern "C-unwind" fn s_merge_dust_options(
+    opt1: Option<&SDustOptions>,
+    opt2: Option<&SDustOptions>,
+) -> Option<Box<SDustOptions>> {
+    let mut options: Option<Box<SDustOptions>> = None;
 
-    if opt1.is_null() && opt2.is_null() {
-        return null_mut();
+    if opt1.is_none() && opt2.is_none() {
+        return None;
     }
 
-    s_dust_options_new(&raw mut retval);
+    s_dust_options_new(&mut options);
+    let retval = options.as_deref_mut()?;
 
-    if !opt1.is_null() && opt2.is_null() {
-        (*retval).level = (*opt1).level;
-        (*retval).window = (*opt1).window;
-        (*retval).linker = (*opt1).linker;
-    } else if opt1.is_null() && !opt2.is_null() {
-        (*retval).level = (*opt2).level;
-        (*retval).window = (*opt2).window;
-        (*retval).linker = (*opt2).linker;
-    } else {
-        (*retval).level = if (*opt1).level != kDustLevel { (*opt1).level } else { (*opt2).level };
-        (*retval).window = if (*opt1).window != kDustWindow { (*opt1).window } else { (*opt2).window };
-        (*retval).linker = if (*opt1).linker != kDustLinker { (*opt1).linker } else { (*opt2).linker };
+    match (opt1, opt2) {
+        (Some(opt1), None) => {
+            retval.level = opt1.level;
+            retval.window = opt1.window;
+            retval.linker = opt1.linker;
+        }
+        (None, Some(opt2)) => {
+            retval.level = opt2.level;
+            retval.window = opt2.window;
+            retval.linker = opt2.linker;
+        }
+        (Some(opt1), Some(opt2)) => {
+            retval.level = if opt1.level != kDustLevel { opt1.level } else { opt2.level };
+            retval.window = if opt1.window != kDustWindow { opt1.window } else { opt2.window };
+            retval.linker = if opt1.linker != kDustLinker { opt1.linker } else { opt2.linker };
+        }
+        (None, None) => {}
     }
 
-    retval
+    options
 }
 
 /// Merges together two sets of SEG options, choosing the most non-default one.
@@ -966,32 +849,39 @@ pub unsafe extern "C-unwind" fn s_merge_dust_options(
 /// @param opt1 first set to be merged [in]
 /// @param opt2 second set to be merged [in]
 /// @return the merged options.
-pub unsafe extern "C-unwind" fn s_merge_seg_options(
-    opt1: *const SSegOptions,
-    opt2: *const SSegOptions,
-) -> *mut SSegOptions {
-    let mut retval: *mut SSegOptions = null_mut();
+pub extern "C-unwind" fn s_merge_seg_options(
+    opt1: Option<&SSegOptions>,
+    opt2: Option<&SSegOptions>,
+) -> Option<Box<SSegOptions>> {
+    let mut options: Option<Box<SSegOptions>> = None;
 
-    if opt1.is_null() && opt2.is_null() {
-        return null_mut();
+    if opt1.is_none() && opt2.is_none() {
+        return None;
     }
 
-    s_seg_options_new(&raw mut retval);
+    s_seg_options_new(&mut options);
+    let retval = options.as_deref_mut()?;
 
-    if !opt1.is_null() && opt2.is_null() {
-        (*retval).window = (*opt1).window;
-        (*retval).locut = (*opt1).locut;
-        (*retval).hicut = (*opt1).hicut;
-    } else if opt1.is_null() && !opt2.is_null() {
-        (*retval).window = (*opt2).window;
-        (*retval).locut = (*opt2).locut;
-        (*retval).hicut = (*opt2).hicut;
-    } else {
-        (*retval).window = if (*opt1).window != kSegWindow { (*opt1).window } else { (*opt2).window };
-        (*retval).locut = if (*opt1).locut != kSegLocut { (*opt1).locut } else { (*opt2).locut };
-        (*retval).hicut = if (*opt1).hicut != kSegHicut { (*opt1).hicut } else { (*opt2).hicut };
+    match (opt1, opt2) {
+        (Some(opt1), None) => {
+            retval.window = opt1.window;
+            retval.locut = opt1.locut;
+            retval.hicut = opt1.hicut;
+        }
+        (None, Some(opt2)) => {
+            retval.window = opt2.window;
+            retval.locut = opt2.locut;
+            retval.hicut = opt2.hicut;
+        }
+        (Some(opt1), Some(opt2)) => {
+            retval.window = if opt1.window != kSegWindow { opt1.window } else { opt2.window };
+            retval.locut = if opt1.locut != kSegLocut { opt1.locut } else { opt2.locut };
+            retval.hicut = if opt1.hicut != kSegHicut { opt1.hicut } else { opt2.hicut };
+        }
+        (None, None) => {}
     }
-    retval
+
+    options
 }
 
 /// Merges together two sets of repeat filter options, choosing the most non-default one.
@@ -999,26 +889,17 @@ pub unsafe extern "C-unwind" fn s_merge_seg_options(
 /// @param opt1 first set to be merged [in]
 /// @param opt2 second set to be merged [in]
 /// @return the merged options.
-pub unsafe extern "C-unwind" fn s_merge_repeat_options(
-    opt1: *const SRepeatFilterOptions,
-    opt2: *const SRepeatFilterOptions,
-) -> *mut SRepeatFilterOptions {
-    let mut retval: *mut SRepeatFilterOptions = null_mut();
+pub extern "C-unwind" fn s_merge_repeat_options(
+    opt1: Option<&SRepeatFilterOptions>,
+    opt2: Option<&SRepeatFilterOptions>,
+) -> Option<Box<SRepeatFilterOptions>> {
+    let mut retval: Option<Box<SRepeatFilterOptions>> = None;
 
-    if opt1.is_null() && opt2.is_null() {
-        return null_mut();
-    }
+    /* TODO : handle different db's. */
+    let src = opt2.or(opt1)?;
 
-    s_repeat_filter_options_new(&raw mut retval);
-
-    if !opt1.is_null() && opt2.is_null() {
-        s_repeat_filter_options_reset_db(&raw mut retval, (*opt1).database);
-    } else if opt1.is_null() && !opt2.is_null() {
-        s_repeat_filter_options_reset_db(&raw mut retval, (*opt2).database);
-    } else {
-        /* TODO : handle different db's. */
-        s_repeat_filter_options_reset_db(&raw mut retval, (*opt2).database);
-    }
+    s_repeat_filter_options_new(&mut retval);
+    s_repeat_filter_options_reset_db(&mut retval, src.database.as_ref().map(CText::as_text));
     retval
 }
 
@@ -1027,38 +908,24 @@ pub unsafe extern "C-unwind" fn s_merge_repeat_options(
 /// @param opt1 first set to be merged [in]
 /// @param opt2 second set to be merged [in]
 /// @return the merged options.
-pub unsafe extern "C-unwind" fn s_merge_window_masker_options(
-    opt1: *const SWindowMaskerOptions,
-    opt2: *const SWindowMaskerOptions,
-) -> *mut SWindowMaskerOptions {
-    let mut retval: *mut SWindowMaskerOptions = null_mut();
-    let mut src: *const SWindowMaskerOptions = null();
-    let mut have1: Boolean = FALSE;
-    let mut have2: Boolean = FALSE;
+pub extern "C-unwind" fn s_merge_window_masker_options(
+    opt1: Option<&SWindowMaskerOptions>,
+    opt2: Option<&SWindowMaskerOptions>,
+) -> Option<Box<SWindowMaskerOptions>> {
+    let mut retval: Option<Box<SWindowMaskerOptions>> = None;
 
-    have1 = (!opt1.is_null() && (!(*opt1).database.is_null() || (*opt1).taxid != 0)) as Boolean;
-    have2 = (!opt2.is_null() && (!(*opt2).database.is_null() || (*opt2).taxid != 0)) as Boolean;
+    let have1 = opt1.filter(|o| o.database.is_some() || o.taxid != 0);
+    let have2 = opt2.filter(|o| o.database.is_some() || o.taxid != 0);
 
-    if !(have1 != 0 || have2 != 0) {
-        return null_mut();
+    // If we have data structures with some kind of content, prefer
+    // structure 2 as repeat filter options do.
+    let src = have2.or(have1)?;
+
+    s_window_masker_options_new(&mut retval);
+    s_window_masker_options_reset_db(&mut retval, src.database.as_ref().map(CText::as_text));
+    if let Some(retval) = &mut retval {
+        retval.taxid = src.taxid;
     }
-
-    if have1 != 0 && have2 == 0 {
-        src = opt1;
-    } else if have1 == 0 && have2 != 0 {
-        src = opt2;
-    } else {
-        // We have data structures with some kind of content, so
-        // prefer structure 2 as repeat filter options do.
-        src = opt2;
-    }
-
-    debug_assert!(!src.is_null());
-    debug_assert!(!(*src).database.is_null() || (*src).taxid != 0);
-
-    s_window_masker_options_new(&raw mut retval);
-    s_window_masker_options_reset_db(&raw mut retval, (*src).database);
-    (*retval).taxid = (*src).taxid;
 
     retval
 }
@@ -1069,46 +936,41 @@ pub unsafe extern "C-unwind" fn s_merge_window_masker_options(
 /// @param opt1 first set of options [in]
 /// @param opt2 second set of options [in]
 /// @return zero on success.
-pub unsafe extern "C-unwind" fn s_blast_filter_options_merge(
-    combined: *mut *mut SBlastFilterOptions,
-    opt1: *const SBlastFilterOptions,
-    opt2: *const SBlastFilterOptions,
+pub extern "C-unwind" fn s_blast_filter_options_merge(
+    combined: &mut Option<Box<SBlastFilterOptions>>,
+    opt1: Option<&SBlastFilterOptions>,
+    opt2: Option<&SBlastFilterOptions>,
 ) -> i16 {
-    let mut retval: *mut SBlastFilterOptions = null_mut();
-    let mut status: i16 = 0;
+    *combined = None;
 
-    *combined = null_mut();
-
-    if opt1.is_null() && opt2.is_null() {
+    if opt1.is_none() && opt2.is_none() {
         return 0;
     }
 
-    status = s_blast_filter_options_new(&raw mut retval, eEmpty);
-    if status != 0 {
+    let status: i16 = s_blast_filter_options_new(combined, eEmpty);
+    let Some(retval) = combined else {
         return status;
+    };
+
+    if opt1.is_some_and(|o| o.mask_at_hash != 0) || opt2.is_some_and(|o| o.mask_at_hash != 0) {
+        retval.mask_at_hash = TRUE;
     }
 
-    *combined = retval;
-
-    if !opt1.is_null() && (*opt1).mask_at_hash != 0 || !opt2.is_null() && (*opt2).mask_at_hash != 0 {
-        (*retval).mask_at_hash = TRUE;
-    }
-
-    (*retval).dust_options = s_merge_dust_options(
-        if !opt1.is_null() { (*opt1).dust_options } else { null_mut() },
-        if !opt2.is_null() { (*opt2).dust_options } else { null_mut() },
+    retval.dust_options = s_merge_dust_options(
+        opt1.and_then(|o| o.dust_options.as_deref()),
+        opt2.and_then(|o| o.dust_options.as_deref()),
     );
-    (*retval).seg_options = s_merge_seg_options(
-        if !opt1.is_null() { (*opt1).seg_options } else { null_mut() },
-        if !opt2.is_null() { (*opt2).seg_options } else { null_mut() },
+    retval.seg_options = s_merge_seg_options(
+        opt1.and_then(|o| o.seg_options.as_deref()),
+        opt2.and_then(|o| o.seg_options.as_deref()),
     );
-    (*retval).repeat_filter_options = s_merge_repeat_options(
-        if !opt1.is_null() { (*opt1).repeat_filter_options } else { null_mut() },
-        if !opt2.is_null() { (*opt2).repeat_filter_options } else { null_mut() },
+    retval.repeat_filter_options = s_merge_repeat_options(
+        opt1.and_then(|o| o.repeat_filter_options.as_deref()),
+        opt2.and_then(|o| o.repeat_filter_options.as_deref()),
     );
-    (*retval).window_masker_options = s_merge_window_masker_options(
-        if !opt1.is_null() { (*opt1).window_masker_options } else { null_mut() },
-        if !opt2.is_null() { (*opt2).window_masker_options } else { null_mut() },
+    retval.window_masker_options = s_merge_window_masker_options(
+        opt1.and_then(|o| o.window_masker_options.as_deref()),
+        opt2.and_then(|o| o.window_masker_options.as_deref()),
     );
 
     0
@@ -1118,30 +980,26 @@ pub unsafe extern "C-unwind" fn s_blast_filter_options_merge(
 /// @param filter_options the object to be queried [in]
 /// @return TRUE if no filtering is required or argument is NULL, FALSE
 /// otherwise
-pub unsafe extern "C-unwind" fn s_blast_filter_options_no_filtering(
-    filter_options: *const SBlastFilterOptions,
+pub extern "C-unwind" fn s_blast_filter_options_no_filtering(
+    filter_options: Option<&SBlastFilterOptions>,
 ) -> Boolean {
-    if filter_options.is_null() {
+    let Some(filter_options) = filter_options else {
         return TRUE;
-    }
+    };
 
-    ((*filter_options).dust_options.is_null()
-        && (*filter_options).seg_options.is_null()
-        && (*filter_options).repeat_filter_options.is_null()
-        && (*filter_options).window_masker_options.is_null()) as Boolean
+    (filter_options.dust_options.is_none()
+        && filter_options.seg_options.is_none()
+        && filter_options.repeat_filter_options.is_none()
+        && filter_options.window_masker_options.is_none()) as Boolean
 }
 
 /// Queries whether masking should be done only for the lookup table or for the entire search.
 /// @param filter_options the object to be queried [in]
 /// @return TRUE or FALSE, FALSE if filter_options is NULL.
-pub unsafe extern "C-unwind" fn s_blast_filter_options_mask_at_hash(
-    filter_options: *const SBlastFilterOptions,
+pub extern "C-unwind" fn s_blast_filter_options_mask_at_hash(
+    filter_options: Option<&SBlastFilterOptions>,
 ) -> Boolean {
-    if filter_options.is_null() {
-        return FALSE;
-    }
-
-    (*filter_options).mask_at_hash
+    filter_options.map_or(FALSE, |o| o.mask_at_hash)
 }
 
 /// Validates filter options to ensure that program and options are consistent
@@ -1150,14 +1008,14 @@ pub unsafe extern "C-unwind" fn s_blast_filter_options_mask_at_hash(
 /// @param filter_options options to add to [in]
 /// @param blast_message error or warning (optional) [out]
 /// @return zero on success
-pub unsafe fn s_blast_filter_options_validate(
+pub fn s_blast_filter_options_validate(
     program_number: EBlastProgramType,
-    filter_options: *const SBlastFilterOptions,
+    filter_options: Option<&SBlastFilterOptions>,
     blast_message: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
     let status: i16 = 0;
 
-    if filter_options.is_null() {
+    let Some(filter_options) = filter_options else {
         blast_message_write(
             blast_message,
             eBlastSevWarning,
@@ -1165,9 +1023,9 @@ pub unsafe fn s_blast_filter_options_validate(
             c"SBlastFilterOptionsValidate: NULL filter_options",
         );
         return BLASTERR_INVALIDPARAM as i16;
-    }
+    };
 
-    if !(*filter_options).repeat_filter_options.is_null() {
+    if let Some(repeat_filter_options) = &filter_options.repeat_filter_options {
         if program_number != eBlastTypeBlastn && program_number != eBlastTypeMapping {
             if blast_message.is_some() {
                 blast_message_write(
@@ -1179,9 +1037,7 @@ pub unsafe fn s_blast_filter_options_validate(
             }
             return BLASTERR_OPTION_PROGRAM_INVALID as i16;
         }
-        if (*(*filter_options).repeat_filter_options).database.is_null()
-            || strlen((*(*filter_options).repeat_filter_options).database) == 0
-        {
+        if repeat_filter_options.database.as_ref().is_none_or(|db| db.is_empty()) {
             if blast_message.is_some() {
                 blast_message_write(
                     blast_message,
@@ -1194,7 +1050,7 @@ pub unsafe fn s_blast_filter_options_validate(
         }
     }
 
-    if !(*filter_options).dust_options.is_null() {
+    if filter_options.dust_options.is_some() {
         if program_number != eBlastTypeBlastn && program_number != eBlastTypeMapping {
             if blast_message.is_some() {
                 blast_message_write(
@@ -1208,7 +1064,7 @@ pub unsafe fn s_blast_filter_options_validate(
         }
     }
 
-    if !(*filter_options).seg_options.is_null() {
+    if filter_options.seg_options.is_some() {
         if program_number == eBlastTypeBlastn && program_number != eBlastTypeMapping {
             if blast_message.is_some() {
                 blast_message_write(
@@ -1225,36 +1081,19 @@ pub unsafe fn s_blast_filter_options_validate(
     status
 }
 
-pub unsafe extern "C-unwind" fn blast_query_set_up_options_free(
-    mut options: *mut QuerySetUpOptions,
-) -> *mut QuerySetUpOptions {
-    if !options.is_null() {
-        sfree!((*options).filter_string);
-        (*options).filtering_options = s_blast_filter_options_free((*options).filtering_options);
-        sfree!(options);
-    }
-    null_mut()
-}
-
 /// Allocate memory for QuerySetUpOptions and fill with default values.
 /// @param options The options that have are being returned [out]
-pub unsafe extern "C-unwind" fn blast_query_set_up_options_new(options: *mut *mut QuerySetUpOptions) -> i16 {
+pub extern "C-unwind" fn blast_query_set_up_options_new(options: &mut Option<Box<QuerySetUpOptions>>) -> i16 {
     let mut status: i16 = 0;
 
-    if options.is_null() {
-        return BLASTERR_INVALIDPARAM as i16;
-    }
+    let mut new = Box::<QuerySetUpOptions>::default();
 
-    *options = calloc(1, size_of::<QuerySetUpOptions>()).cast();
-
-    if (*options).is_null() {
-        return BLASTERR_MEMORY as i16;
-    }
-
-    (**options).genetic_code = BLAST_GENETIC_CODE;
+    new.genetic_code = BLAST_GENETIC_CODE;
 
     /* @todo the code below should be deprecated */
-    status = s_blast_filter_options_new(&raw mut (**options).filtering_options, eEmpty);
+    status = s_blast_filter_options_new(&mut new.filtering_options, eEmpty);
+
+    *options = Some(new);
 
     status
 }
@@ -1264,17 +1103,13 @@ pub unsafe extern "C-unwind" fn blast_query_set_up_options_new(options: *mut *mu
 /// @param program Program number (blastn, blastp, etc.) [in]
 /// @param filter_string Parsable string of filtering options [in]
 /// @param strand_option which strand to search [in]
-pub unsafe extern "C-unwind" fn blast_fill_query_set_up_options(
-    options: *mut QuerySetUpOptions,
+pub extern "C-unwind" fn blast_fill_query_set_up_options(
+    options: &mut QuerySetUpOptions,
     program: EBlastProgramType,
-    filter_string: *const c_char,
+    filter_string: Option<TextRef>,
     strand_option: u8,
 ) -> i16 {
     let mut status: i16 = 0;
-
-    if options.is_null() {
-        return BLASTERR_INVALIDPARAM as i16;
-    }
 
     if strand_option != 0
         && (program == eBlastTypeBlastn
@@ -1283,62 +1118,51 @@ pub unsafe extern "C-unwind" fn blast_fill_query_set_up_options(
             || program == eBlastTypeTblastx
             || program == eBlastTypeMapping)
     {
-        (*options).strand_option = strand_option;
+        options.strand_option = strand_option;
     }
 
-    if !filter_string.is_null() {
+    if filter_string.is_some() {
         /* Free whatever filter string has been set before. */
-        sfree!((*options).filter_string);
+        options.filter_string = None;
         /* Free whatever filtering options have been set. */
-        (*options).filtering_options = s_blast_filter_options_free((*options).filtering_options);
+        options.filtering_options = None;
         /* Parse the filter_string for options, do not save the string. */
         status = blast_filtering_options_from_string(
             program,
             filter_string,
-            &raw mut (*options).filtering_options,
+            &mut options.filtering_options,
             None,
         );
     }
     status
 }
 
-/// Deallocate memory for BlastInitialWordOptions.
-/// @param options Structure to free [in]
-pub unsafe extern "C-unwind" fn blast_initial_word_options_free(
-    mut options: *mut BlastInitialWordOptions,
-) -> *mut BlastInitialWordOptions {
-    sfree!(options);
-
-    null_mut()
-}
-
 /// Allocate memory for BlastInitialWordOptions and fill with default values.
 /// @param program Program number (blastn, blastp, etc.) [in]
 /// @param options The options that have are being returned [out]
-pub unsafe extern "C-unwind" fn blast_initial_word_options_new(
+pub extern "C-unwind" fn blast_initial_word_options_new(
     program: EBlastProgramType,
-    options: *mut *mut BlastInitialWordOptions,
+    options: &mut Option<Box<BlastInitialWordOptions>>,
 ) -> i16 {
-    *options = calloc(1, size_of::<BlastInitialWordOptions>()).cast();
-    if (*options).is_null() {
-        return BLASTERR_MEMORY as i16;
-    }
+    let mut new = Box::<BlastInitialWordOptions>::default();
 
     if blast_program_is_nucleotide(program) == 0 {
         /*program != eBlastTypeBlastn &&
         program != eBlastTypePhiBlastn */
         /* protein-protein options. */
-        (**options).window_size = BLAST_WINDOW_SIZE_PROT;
-        (**options).x_dropoff = BLAST_UNGAPPED_X_DROPOFF_PROT as f64;
-        (**options).gap_trigger = BLAST_GAP_TRIGGER_PROT;
+        new.window_size = BLAST_WINDOW_SIZE_PROT;
+        new.x_dropoff = BLAST_UNGAPPED_X_DROPOFF_PROT as f64;
+        new.gap_trigger = BLAST_GAP_TRIGGER_PROT;
     } else {
-        (**options).window_size = BLAST_WINDOW_SIZE_NUCL;
-        (**options).scan_range = BLAST_SCAN_RANGE_NUCL;
-        (**options).gap_trigger = BLAST_GAP_TRIGGER_NUCL;
-        (**options).x_dropoff = BLAST_UNGAPPED_X_DROPOFF_NUCL as f64;
+        new.window_size = BLAST_WINDOW_SIZE_NUCL;
+        new.scan_range = BLAST_SCAN_RANGE_NUCL;
+        new.gap_trigger = BLAST_GAP_TRIGGER_NUCL;
+        new.x_dropoff = BLAST_UNGAPPED_X_DROPOFF_NUCL as f64;
     }
 
-    (**options).program_number = program;
+    new.program_number = program;
+
+    *options = Some(new);
 
     0
 }
@@ -1348,19 +1172,17 @@ pub unsafe extern "C-unwind" fn blast_initial_word_options_new(
 /// @param options Initial word options [in]
 /// @param blast_msg Describes any validation problems found [out]
 /// @return Validation status
-pub unsafe fn blast_initial_word_options_validate(
+pub fn blast_initial_word_options_validate(
     program_number: EBlastProgramType,
-    options: *const BlastInitialWordOptions,
+    options: &BlastInitialWordOptions,
     blast_msg: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
-    debug_assert!(!options.is_null());
-
     /* PHI-BLAST has no ungapped extension phase.  Megablast may not have it,
     but generally does now. */
     if program_number != eBlastTypeBlastn
         && program_number != eBlastTypeMapping
         && blast_program_is_phi_blast(program_number) == 0
-        && (*options).x_dropoff <= 0.0
+        && options.x_dropoff <= 0.0
     {
         blast_message_write(
             blast_msg,
@@ -1371,7 +1193,7 @@ pub unsafe fn blast_initial_word_options_validate(
         return BLASTERR_OPTION_VALUE_INVALID as i16;
     }
 
-    if program_number == eBlastTypeBlastn && (*options).scan_range != 0 && (*options).window_size == 0 {
+    if program_number == eBlastTypeBlastn && options.scan_range != 0 && options.window_size == 0 {
         blast_message_write(
             blast_msg,
             eBlastSevError,
@@ -1390,75 +1212,59 @@ pub unsafe fn blast_initial_word_options_validate(
 /// @param window_size Size of a largest window between 2 words for the two-hit
 ///                    version [in]
 /// @param xdrop_ungapped The value of the X-dropoff for ungapped extensions [in]
-pub unsafe extern "C-unwind" fn blast_fill_initial_word_options(
-    options: *mut BlastInitialWordOptions,
+pub extern "C-unwind" fn blast_fill_initial_word_options(
+    options: &mut BlastInitialWordOptions,
     _program: EBlastProgramType,
     window_size: i32,
     xdrop_ungapped: f64,
 ) -> i16 {
-    if options.is_null() {
-        return BLASTERR_INVALIDPARAM as i16;
-    }
-
     if window_size != 0 {
-        (*options).window_size = window_size;
+        options.window_size = window_size;
     }
     if xdrop_ungapped != 0.0 {
-        (*options).x_dropoff = xdrop_ungapped;
+        options.x_dropoff = xdrop_ungapped;
     }
 
     0
-}
-
-/// Deallocate memory for BlastExtensionOptions.
-/// @param options Structure to free [in]
-pub unsafe extern "C-unwind" fn blast_extension_options_free(
-    mut options: *mut BlastExtensionOptions,
-) -> *mut BlastExtensionOptions {
-    sfree!(options);
-
-    null_mut()
 }
 
 /// Allocate memory for BlastExtensionOptions and fill with default values.
 /// @param program Program number (blastn, blastp, etc.) [in]
 /// @param options The options that are being returned [out]
 /// @param gapped The search is gapped [in]
-pub unsafe extern "C-unwind" fn blast_extension_options_new(
+pub extern "C-unwind" fn blast_extension_options_new(
     program: EBlastProgramType,
-    options: *mut *mut BlastExtensionOptions,
+    options: &mut Option<Box<BlastExtensionOptions>>,
     gapped: Boolean,
 ) -> i16 {
-    *options = calloc(1, size_of::<BlastExtensionOptions>()).cast();
-
-    if (*options).is_null() {
-        return BLASTERR_MEMORY as i16;
-    }
+    let mut new = Box::<BlastExtensionOptions>::default();
 
     if blast_program_is_nucleotide(program) == 0 {
         /* program != eBlastTypeBlastn &&
         program != eBlastTypePhiBlastn*/
         /* protein-protein options. */
-        (**options).gap_x_dropoff = BLAST_GAP_X_DROPOFF_PROT as f64;
-        (**options).gap_x_dropoff_final = BLAST_GAP_X_DROPOFF_FINAL_PROT as f64;
+        new.gap_x_dropoff = BLAST_GAP_X_DROPOFF_PROT as f64;
+        new.gap_x_dropoff_final = BLAST_GAP_X_DROPOFF_FINAL_PROT as f64;
     } else {
-        (**options).gap_x_dropoff = BLAST_GAP_X_DROPOFF_NUCL as f64;
-        (**options).gap_x_dropoff_final = BLAST_GAP_X_DROPOFF_FINAL_NUCL as f64;
+        new.gap_x_dropoff = BLAST_GAP_X_DROPOFF_NUCL as f64;
+        new.gap_x_dropoff_final = BLAST_GAP_X_DROPOFF_FINAL_NUCL as f64;
     }
 
-    (**options).e_prelim_gap_ext = eDynProgScoreOnly;
-    (**options).e_tback_ext = eDynProgTbck;
-    (**options).composition_based_stats = eNoCompositionBasedStats as i32;
+    new.e_prelim_gap_ext = eDynProgScoreOnly;
+    new.e_tback_ext = eDynProgTbck;
+    new.composition_based_stats = eNoCompositionBasedStats as i32;
 
     /* @todo how to determine this for PSI-BLAST bootstrap run (i.e. when
      * program is blastp? */
     if gapped != 0 && (blast_query_is_pssm(program) != 0 && blast_subject_is_translated(program) == 0) {
-        (**options).composition_based_stats = eCompositionBasedStats as i32;
+        new.composition_based_stats = eCompositionBasedStats as i32;
     }
 
-    (**options).max_mismatches = 5;
-    (**options).mismatch_window = 10;
-    (**options).program_number = program;
+    new.max_mismatches = 5;
+    new.mismatch_window = 10;
+    new.program_number = program;
+
+    *options = Some(new);
 
     0
 }
@@ -1474,44 +1280,40 @@ pub unsafe extern "C-unwind" fn blast_extension_options_new(
 ///                        extensions with traceback [in]
 /// @todo the greedy parameter to this function is tied to the blast_driver's
 /// command line argument for greedy... couldn't this be EBlastPrelimGapExt?
-pub unsafe extern "C-unwind" fn blast_fill_extension_options(
-    options: *mut BlastExtensionOptions,
+pub extern "C-unwind" fn blast_fill_extension_options(
+    options: &mut BlastExtensionOptions,
     program: EBlastProgramType,
     greedy: i32,
     x_dropoff: f64,
     x_dropoff_final: f64,
 ) -> i16 {
-    if options.is_null() {
-        return BLASTERR_INVALIDPARAM as i16;
-    }
-
     if blast_program_is_nucleotide(program) != 0 {
         /*program == eBlastTypeBlastn || program == eBlastTypePhiBlastn*/
         if greedy != 0 {
-            (*options).gap_x_dropoff = BLAST_GAP_X_DROPOFF_GREEDY as f64;
-            (*options).gap_x_dropoff_final = BLAST_GAP_X_DROPOFF_FINAL_NUCL as f64;
-            (*options).e_prelim_gap_ext = eGreedyScoreOnly;
-            (*options).e_tback_ext = eGreedyTbck;
+            options.gap_x_dropoff = BLAST_GAP_X_DROPOFF_GREEDY as f64;
+            options.gap_x_dropoff_final = BLAST_GAP_X_DROPOFF_FINAL_NUCL as f64;
+            options.e_prelim_gap_ext = eGreedyScoreOnly;
+            options.e_tback_ext = eGreedyTbck;
         } else {
-            (*options).gap_x_dropoff = BLAST_GAP_X_DROPOFF_NUCL as f64;
-            (*options).gap_x_dropoff_final = BLAST_GAP_X_DROPOFF_FINAL_NUCL as f64;
-            (*options).e_prelim_gap_ext = eDynProgScoreOnly;
-            (*options).e_tback_ext = eDynProgTbck;
+            options.gap_x_dropoff = BLAST_GAP_X_DROPOFF_NUCL as f64;
+            options.gap_x_dropoff_final = BLAST_GAP_X_DROPOFF_FINAL_NUCL as f64;
+            options.e_prelim_gap_ext = eDynProgScoreOnly;
+            options.e_tback_ext = eDynProgTbck;
         }
     }
 
     if blast_query_is_pssm(program) != 0 && blast_subject_is_translated(program) == 0 {
-        (*options).composition_based_stats = eCompositionBasedStats as i32;
+        options.composition_based_stats = eCompositionBasedStats as i32;
     }
 
     if x_dropoff != 0.0 {
-        (*options).gap_x_dropoff = x_dropoff;
+        options.gap_x_dropoff = x_dropoff;
     }
     if x_dropoff_final != 0.0 {
-        (*options).gap_x_dropoff_final = x_dropoff_final;
+        options.gap_x_dropoff_final = x_dropoff_final;
     } else {
         /* Final X-dropoff can't be smaller than preliminary X-dropoff */
-        (*options).gap_x_dropoff_final = MAX((*options).gap_x_dropoff_final, x_dropoff);
+        options.gap_x_dropoff_final = MAX(options.gap_x_dropoff_final, x_dropoff);
     }
 
     0
@@ -1521,18 +1323,14 @@ pub unsafe extern "C-unwind" fn blast_fill_extension_options(
 /// @param program_number Type of BLAST program [in]
 /// @param options Options to be validated [in]
 /// @param blast_msg Describes any validation problems found [out]
-pub unsafe fn blast_extension_options_validate(
+pub fn blast_extension_options_validate(
     program_number: EBlastProgramType,
-    options: *const BlastExtensionOptions,
+    options: &BlastExtensionOptions,
     blast_msg: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
-    if options.is_null() {
-        return BLASTERR_INVALIDPARAM as i16;
-    }
-
     if program_number != eBlastTypeBlastn
         && program_number != eBlastTypeMapping
-        && ((*options).e_prelim_gap_ext == eGreedyScoreOnly || (*options).e_tback_ext == eGreedyTbck)
+        && (options.e_prelim_gap_ext == eGreedyScoreOnly || options.e_tback_ext == eGreedyTbck)
     {
         blast_message_write(
             blast_msg,
@@ -1543,10 +1341,10 @@ pub unsafe fn blast_extension_options_validate(
         return BLASTERR_OPTION_PROGRAM_INVALID as i16;
     }
 
-    if (*options).e_prelim_gap_ext == eSmithWatermanScoreOnly
-        && (*options).e_tback_ext != eSmithWatermanTbckFull
-        || (*options).e_prelim_gap_ext != eSmithWatermanScoreOnly
-            && (*options).e_tback_ext == eSmithWatermanTbckFull
+    if options.e_prelim_gap_ext == eSmithWatermanScoreOnly
+        && options.e_tback_ext != eSmithWatermanTbckFull
+        || options.e_prelim_gap_ext != eSmithWatermanScoreOnly
+            && options.e_tback_ext == eSmithWatermanTbckFull
     {
         blast_message_write(
             blast_msg,
@@ -1560,58 +1358,42 @@ pub unsafe fn blast_extension_options_validate(
     0
 }
 
-pub unsafe extern "C-unwind" fn blast_scoring_options_free(
-    mut options: *mut BlastScoringOptions,
-) -> *mut BlastScoringOptions {
-    if options.is_null() {
-        return null_mut();
-    }
-
-    sfree!((*options).matrix);
-    sfree!((*options).matrix_path);
-    sfree!(options);
-
-    null_mut()
-}
-
 /// Allocate memory for BlastScoringOptions and fill with default values.
 /// @param program Program number (blastn, blastp, etc.) [in]
 /// @param options The options that are being returned [out]
-pub unsafe extern "C-unwind" fn blast_scoring_options_new(
+pub extern "C-unwind" fn blast_scoring_options_new(
     program_number: EBlastProgramType,
-    options: *mut *mut BlastScoringOptions,
+    options: &mut Option<Box<BlastScoringOptions>>,
 ) -> i16 {
-    *options = calloc(1, size_of::<BlastScoringOptions>()).cast();
-
-    if (*options).is_null() {
-        return BLASTERR_INVALIDPARAM as i16;
-    }
+    let mut new = Box::<BlastScoringOptions>::default();
 
     if blast_program_is_nucleotide(program_number) == 0 {
         /*program_number != eBlastTypeBlastn &&
         program_number != eBlastTypePhiBlastn*/
         /*protein-protein options.*/
-        (**options).shift_pen = INT2_MAX;
-        (**options).is_ooframe = FALSE;
-        (**options).gap_open = BLAST_GAP_OPEN_PROT;
-        (**options).gap_extend = BLAST_GAP_EXTN_PROT;
-        (**options).matrix = strdup(BLAST_DEFAULT_MATRIX.as_ptr());
+        new.shift_pen = INT2_MAX;
+        new.is_ooframe = FALSE;
+        new.gap_open = BLAST_GAP_OPEN_PROT;
+        new.gap_extend = BLAST_GAP_EXTN_PROT;
+        new.matrix = Some(BLAST_DEFAULT_MATRIX.into());
     } else {
         /* nucleotide-nucleotide options. */
-        (**options).penalty = BLAST_PENALTY as i16;
-        (**options).reward = BLAST_REWARD as i16;
+        new.penalty = BLAST_PENALTY as i16;
+        new.reward = BLAST_REWARD as i16;
         /* This is correct except when greedy extension is used. In that case
         these values would have to be reset. */
-        (**options).gap_open = BLAST_GAP_OPEN_NUCL;
-        (**options).gap_extend = BLAST_GAP_EXTN_NUCL;
+        new.gap_open = BLAST_GAP_OPEN_NUCL;
+        new.gap_extend = BLAST_GAP_EXTN_NUCL;
     }
     if program_number != eBlastTypeTblastx {
-        (**options).gapped_calculation = TRUE;
+        new.gapped_calculation = TRUE;
     }
-    (**options).program_number = program_number;
+    new.program_number = program_number;
     /* By default cross_match-like complexity adjusted scoring is
     turned off.  RMBlastN is currently the only program to use this. -RMH */
-    (**options).complexity_adjusted_scoring = FALSE;
+    new.complexity_adjusted_scoring = FALSE;
+
+    *options = Some(new);
 
     0
 }
@@ -1625,54 +1407,50 @@ pub unsafe extern "C-unwind" fn blast_scoring_options_new(
 /// @param matrix Name of the BLAST matrix (all except blastn) [in]
 /// @param gap_open Extra cost for opening a gap [in]
 /// @param gap_extend Cost of a gap [in]
-pub unsafe extern "C-unwind" fn blast_fill_scoring_options(
-    options: *mut BlastScoringOptions,
+pub extern "C-unwind" fn blast_fill_scoring_options(
+    options: &mut BlastScoringOptions,
     program_number: EBlastProgramType,
     greedy_extension: Boolean,
     penalty: i32,
     reward: i32,
-    matrix: *const c_char,
+    matrix: Option<TextRef>,
     gap_open: i32,
     gap_extend: i32,
 ) -> i16 {
-    if options.is_null() {
-        return BLASTERR_INVALIDPARAM as i16;
-    }
-
     if blast_program_is_nucleotide(program_number) == 0 {
         /*program_number != eBlastTypeBlastn &&
         program_number != eBlastTypePhiBlastn*/
         /* protein-protein options. */
         /* If matrix name is not provided, keep the default "BLOSUM62" value filled in
         BlastScoringOptionsNew, otherwise reset it. */
-        if !matrix.is_null() {
+        if matrix.is_some() {
             blast_scoring_options_set_matrix(options, matrix);
         }
     } else {
         /* nucleotide-nucleotide options. */
         if penalty != 0 {
-            (*options).penalty = penalty as i16;
+            options.penalty = penalty as i16;
         }
         if reward != 0 {
-            (*options).reward = reward as i16;
+            options.reward = reward as i16;
         }
 
         if greedy_extension != 0 {
-            (*options).gap_open = BLAST_GAP_OPEN_MEGABLAST;
-            (*options).gap_extend = BLAST_GAP_EXTN_MEGABLAST;
+            options.gap_open = BLAST_GAP_OPEN_MEGABLAST;
+            options.gap_extend = BLAST_GAP_EXTN_MEGABLAST;
         } else {
-            (*options).gap_open = BLAST_GAP_OPEN_NUCL;
-            (*options).gap_extend = BLAST_GAP_EXTN_NUCL;
+            options.gap_open = BLAST_GAP_OPEN_NUCL;
+            options.gap_extend = BLAST_GAP_EXTN_NUCL;
         }
     }
     if gap_open >= 0 {
-        (*options).gap_open = gap_open;
+        options.gap_open = gap_open;
     }
     if gap_extend >= 0 {
-        (*options).gap_extend = gap_extend;
+        options.gap_extend = gap_extend;
     }
 
-    (*options).program_number = program_number;
+    options.program_number = program_number;
 
     0
 }
@@ -1681,16 +1459,12 @@ pub unsafe extern "C-unwind" fn blast_fill_scoring_options(
 /// @param program_number Type of BLAST program [in]
 /// @param options Options to be validated [in]
 /// @param blast_msg Describes any validation problems found [out]
-pub unsafe fn blast_scoring_options_validate(
+pub fn blast_scoring_options_validate(
     program_number: EBlastProgramType,
-    options: *const BlastScoringOptions,
+    options: &BlastScoringOptions,
     blast_msg: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
-    if options.is_null() {
-        return BLASTERR_INVALIDPARAM as i16;
-    }
-
-    if program_number == eBlastTypeTblastx && (*options).gapped_calculation != 0 {
+    if program_number == eBlastTypeTblastx && options.gapped_calculation != 0 {
         blast_message_write(
             blast_msg,
             eBlastSevError,
@@ -1704,8 +1478,8 @@ pub unsafe fn blast_scoring_options_validate(
         /*program_number == eBlastTypeBlastn || program_number == eBlastTypePhiBlastn*/
         // A penalty/reward of 0/0 is a signal that this is rmblastn
         // which allows specification of penalties as positive integers.
-        if !((*options).penalty == 0 && (*options).reward == 0) {
-            if (*options).penalty >= 0 {
+        if !(options.penalty == 0 && options.reward == 0) {
+            if options.penalty >= 0 {
                 blast_message_write(
                     blast_msg,
                     eBlastSevWarning,
@@ -1717,9 +1491,9 @@ pub unsafe fn blast_scoring_options_validate(
 
             /* !!! this is temporary until there is jumper or mapping options handle */
             if false
-                && (*options).gapped_calculation != 0
+                && options.gapped_calculation != 0
                 && blast_program_is_mapping(program_number) == 0
-                && blast_check_reward_penalty_scores((*options).reward as i32, (*options).penalty as i32) == 0
+                && blast_check_reward_penalty_scores(options.reward as i32, options.penalty as i32) == 0
             {
                 blast_message_write(
                     blast_msg,
@@ -1731,7 +1505,7 @@ pub unsafe fn blast_scoring_options_validate(
             }
         }
 
-        if (*options).gapped_calculation != 0 && (*options).gap_open > 0 && (*options).gap_extend == 0 {
+        if options.gapped_calculation != 0 && options.gap_open > 0 && options.gap_extend == 0 {
             blast_message_write(
                 blast_msg,
                 eBlastSevWarning,
@@ -1741,43 +1515,35 @@ pub unsafe fn blast_scoring_options_validate(
             return BLASTERR_OPTION_VALUE_INVALID as i16;
         }
     } else {
-        if (*options).gapped_calculation != 0 && blast_program_is_rps_blast(program_number) == 0 {
-            let mut status: i16 = 0;
+        if options.gapped_calculation != 0 && blast_program_is_rps_blast(program_number) == 0 {
             let std_matrix_only: Boolean =
                 (program_number != eBlastTypeBlastp && program_number != eBlastTypeTblastn) as Boolean;
-            status = blast_karlin_blk_gapped_load_from_tables(
-                null_mut(),
-                (*options).gap_open,
-                (*options).gap_extend,
-                (*options).matrix,
-                std_matrix_only,
-            );
-            if status != 0 {
-                if status == 1 {
-                    let mut buffer: *mut c_char;
-
-                    buffer = blast_print_matrix_message((*options).matrix, std_matrix_only);
-
-                    blast_message_write(blast_msg, eBlastSevError, kBlastMessageNoContext, CStr::from_ptr(buffer));
-                    sfree!(buffer);
-                    return BLASTERR_OPTION_VALUE_INVALID as i16;
+            let matrix = text_ptr(&options.matrix);
+            // SAFETY: the name of the matrix is a string or null, and the messages are strings from malloc()
+            let message = unsafe {
+                let status: i16 = blast_karlin_blk_gapped_load_from_tables(
+                    null_mut(),
+                    options.gap_open,
+                    options.gap_extend,
+                    matrix,
+                    std_matrix_only,
+                );
+                CText::from_raw(if status == 1 {
+                    blast_print_matrix_message(matrix, std_matrix_only)
                 } else if status == 2 {
-                    let mut buffer: *mut c_char;
-
-                    buffer = blast_print_allowed_values(
-                        (*options).matrix,
-                        (*options).gap_open,
-                        (*options).gap_extend,
-                    );
-                    blast_message_write(blast_msg, eBlastSevError, kBlastMessageNoContext, CStr::from_ptr(buffer));
-                    sfree!(buffer);
-                    return BLASTERR_OPTION_VALUE_INVALID as i16;
-                }
+                    blast_print_allowed_values(matrix, options.gap_open, options.gap_extend)
+                } else {
+                    null_mut()
+                })
+            };
+            if let Some(buffer) = message {
+                blast_message_write(blast_msg, eBlastSevError, kBlastMessageNoContext, &buffer);
+                return BLASTERR_OPTION_VALUE_INVALID as i16;
             }
         }
     }
 
-    if program_number != eBlastTypeBlastx && program_number != eBlastTypeTblastn && (*options).is_ooframe != 0
+    if program_number != eBlastTypeBlastx && program_number != eBlastTypeTblastn && options.is_ooframe != 0
     {
         blast_message_write(
             blast_msg,
@@ -1791,85 +1557,30 @@ pub unsafe fn blast_scoring_options_validate(
     0
 }
 
-/// Produces copy of "old" options, with new memory allocated.
-/// @param new_opt Contains copied BlastScoringOptions upon return [out]
-/// @param old_opt BlastScoringOptions to be copied [in]
-pub unsafe extern "C-unwind" fn blast_scoring_options_dup(
-    new_opt: *mut *mut BlastScoringOptions,
-    old_opt: *const BlastScoringOptions,
-) -> i16 {
-    if old_opt.is_null() || new_opt.is_null() {
-        return BLASTERR_INVALIDPARAM as i16;
-    }
-
-    *new_opt = blast_mem_dup(old_opt.cast(), size_of::<BlastScoringOptions>()).cast();
-    if (*new_opt).is_null() {
-        return BLASTERR_MEMORY as i16;
-    }
-
-    if !(*old_opt).matrix.is_null() {
-        (**new_opt).matrix = strdup((*old_opt).matrix);
-    }
-
-    if !(*old_opt).matrix_path.is_null() {
-        (**new_opt).matrix_path = strdup((*old_opt).matrix_path);
-    }
-
-    0
-}
-
 /// Resets matrix name option. Automatically converts the name to upper case.
 /// @param opts Options structure to update. [in] [out]
 /// @param matrix_name New matrix name. If NULL, old matrix name is left
 ///                    as is. [in]
-pub unsafe extern "C-unwind" fn blast_scoring_options_set_matrix(
-    opts: *mut BlastScoringOptions,
-    matrix_name: *const c_char,
+pub extern "C-unwind" fn blast_scoring_options_set_matrix(
+    opts: &mut BlastScoringOptions,
+    matrix_name: Option<TextRef>,
 ) -> i16 {
-    let mut i: u32;
-
-    if !matrix_name.is_null() {
-        sfree!((*opts).matrix);
-        (*opts).matrix = strdup(matrix_name);
+    if let Some(matrix_name) = matrix_name {
         /* Make it all upper case */
-        i = 0;
-        while (i as usize) < strlen((*opts).matrix) {
-            *(*opts).matrix.add(i as usize) = toupper(*(*opts).matrix.add(i as usize) as u8 as i32) as c_char;
-            i += 1;
-        }
+        opts.matrix = Some(matrix_name.get().to_bytes().to_ascii_uppercase()[..].into());
     }
     0
-}
-
-/// Deallocate memory for BlastEffectiveLengthsOptions*.
-/// @param options Structure to free [in]
-pub unsafe extern "C-unwind" fn blast_effective_lengths_options_free(
-    mut options: *mut BlastEffectiveLengthsOptions,
-) -> *mut BlastEffectiveLengthsOptions {
-    if options.is_null() {
-        return null_mut();
-    }
-
-    sfree!((*options).searchsp_eff);
-    sfree!(options);
-    null_mut()
 }
 
 /// Allocate memory for BlastEffectiveLengthsOptions* and fill with
 /// default values.
 /// @param options The options that are being returned [out]
-pub unsafe extern "C-unwind" fn blast_effective_lengths_options_new(
-    options: *mut *mut BlastEffectiveLengthsOptions,
+pub extern "C-unwind" fn blast_effective_lengths_options_new(
+    options: &mut Option<Box<BlastEffectiveLengthsOptions>>,
 ) -> i16 {
-    if options.is_null() {
-        return BLASTERR_INVALIDPARAM as i16;
-    }
+    let new = Box::<BlastEffectiveLengthsOptions>::default();
 
-    *options = calloc(1, size_of::<BlastEffectiveLengthsOptions>()).cast();
-
-    if (*options).is_null() {
-        return BLASTERR_MEMORY as i16;
-    }
+    *options = Some(new);
 
     0
 }
@@ -1877,22 +1588,10 @@ pub unsafe extern "C-unwind" fn blast_effective_lengths_options_new(
 /// Return true if the search spaces is set for any of the queries in the
 /// search
 /// @param options The options to examine [in]
-pub unsafe extern "C-unwind" fn blast_effective_lengths_options_is_search_space_set(
-    options: *const BlastEffectiveLengthsOptions,
+pub extern "C-unwind" fn blast_effective_lengths_options_is_search_space_set(
+    options: Option<&BlastEffectiveLengthsOptions>,
 ) -> Boolean {
-    let mut i: i32;
-    if options.is_null() || (*options).searchsp_eff.is_null() {
-        return FALSE;
-    }
-
-    i = 0;
-    while i < (*options).num_searchspaces {
-        if *(*options).searchsp_eff.offset(i as isize) != 0 {
-            return TRUE;
-        }
-        i += 1;
-    }
-    FALSE
+    options.and_then(|o| o.searchsp_eff.as_ref()).is_some_and(|spaces| spaces.iter().any(|&x| x != 0)) as Boolean
 }
 
 /// Fill the non-default values in the BlastEffectiveLengthsOptions structure.
@@ -1905,66 +1604,35 @@ pub unsafe extern "C-unwind" fn blast_effective_lengths_options_is_search_space_
 ///                   If array has multiple elements, the number must match
 ///                   the number of contexts in the search [in]
 /// @param num_searchsp The number of elements in searchsp_eff [in]
-pub unsafe extern "C-unwind" fn blast_fill_effective_lengths_options(
-    options: *mut BlastEffectiveLengthsOptions,
+pub fn blast_fill_effective_lengths_options(
+    options: &mut BlastEffectiveLengthsOptions,
     dbseq_num: i32,
     db_length: i64,
-    searchsp_eff: *mut i64,
-    num_searchsp: i32,
+    searchsp_eff: &[i64],
 ) -> i16 {
-    let mut index: i32;
-    if options.is_null() {
-        return BLASTERR_INVALIDPARAM as i16;
-    }
-
-    if num_searchsp > (*options).num_searchspaces {
-        (*options).num_searchspaces = num_searchsp;
-        (*options).searchsp_eff =
-            realloc((*options).searchsp_eff.cast(), num_searchsp as usize * size_of::<i64>()).cast();
-        if (*options).searchsp_eff.is_null() {
-            return BLASTERR_MEMORY as i16;
+    if searchsp_eff.len() as i32 > options.num_searchspaces {
+        options.num_searchspaces = searchsp_eff.len() as i32;
+        options.searchsp_eff = Some(searchsp_eff.into());
+    } else if let Some(spaces) = &mut options.searchsp_eff {
+        for (to, &from) in spaces.iter_mut().zip(searchsp_eff) {
+            *to = from;
         }
     }
 
-    index = 0;
-    while index < (*options).num_searchspaces {
-        *(*options).searchsp_eff.offset(index as isize) = *searchsp_eff.offset(index as isize);
-        index += 1;
-    }
-
-    (*options).dbseq_num = dbseq_num;
-    (*options).db_length = db_length;
+    options.dbseq_num = dbseq_num;
+    options.db_length = db_length;
 
     0
-}
-
-/// Deallocates memory for LookupTableOptions*.
-/// @param options Structure to free [in]
-pub unsafe extern "C-unwind" fn lookup_table_options_free(
-    mut options: *mut LookupTableOptions,
-) -> *mut LookupTableOptions {
-    if options.is_null() {
-        return null_mut();
-    }
-
-    sfree!((*options).phi_pattern);
-
-    sfree!(options);
-    null_mut()
 }
 
 /// Allocate memory for lookup table options and fill with default values.
 /// @param program Program number (blastn, blastp, etc.) [in]
 /// @param options The options that are being returned [out]
-pub unsafe extern "C-unwind" fn lookup_table_options_new(
+pub extern "C-unwind" fn lookup_table_options_new(
     program_number: EBlastProgramType,
-    options: *mut *mut LookupTableOptions,
+    options: &mut Option<Box<LookupTableOptions>>,
 ) -> i16 {
-    *options = calloc(1, size_of::<LookupTableOptions>()).cast();
-
-    if (*options).is_null() {
-        return BLASTERR_INVALIDPARAM as i16;
-    }
+    let mut new = Box::<LookupTableOptions>::default();
 
     'sw1: {
         /* C cases fall through: enter at `case` and run on until a break */
@@ -1977,49 +1645,51 @@ pub unsafe extern "C-unwind" fn lookup_table_options_new(
             _ => 5,
         };
         if case <= 0 {
-            (**options).max_db_word_count = MAX_DB_WORD_COUNT_MAPPER as u8;
+            new.max_db_word_count = MAX_DB_WORD_COUNT_MAPPER as u8;
         }
         if case <= 1 {
             /* Blastn default is megablast. */
-            (**options).word_size = BLAST_WORDSIZE_MEGABLAST;
-            (**options).lut_type = eMBLookupTable;
+            new.word_size = BLAST_WORDSIZE_MEGABLAST;
+            new.lut_type = eMBLookupTable;
             break 'sw1;
         }
         if case <= 2 {
-            (**options).word_size = BLAST_WORDSIZE_PROT;
-            (**options).lut_type = eRPSLookupTable;
+            new.word_size = BLAST_WORDSIZE_PROT;
+            new.lut_type = eRPSLookupTable;
 
             if program_number == eBlastTypeRpsBlast {
-                (**options).threshold = BLAST_WORD_THRESHOLD_BLASTP as f64;
+                new.threshold = BLAST_WORD_THRESHOLD_BLASTP as f64;
             } else {
-                (**options).threshold = BLAST_WORD_THRESHOLD_TBLASTN as f64;
+                new.threshold = BLAST_WORD_THRESHOLD_TBLASTN as f64;
             }
             break 'sw1;
         }
         if case <= 3 {
-            (**options).lut_type = ePhiNaLookupTable;
+            new.lut_type = ePhiNaLookupTable;
             break 'sw1;
         }
         if case <= 4 {
-            (**options).lut_type = ePhiLookupTable;
+            new.lut_type = ePhiLookupTable;
             break 'sw1;
         }
-        (**options).word_size = BLAST_WORDSIZE_PROT;
-        (**options).lut_type = eAaLookupTable;
+        new.word_size = BLAST_WORDSIZE_PROT;
+        new.lut_type = eAaLookupTable;
 
         if program_number == eBlastTypeBlastp {
-            (**options).threshold = BLAST_WORD_THRESHOLD_BLASTP as f64;
+            new.threshold = BLAST_WORD_THRESHOLD_BLASTP as f64;
         } else if program_number == eBlastTypeBlastx {
-            (**options).threshold = BLAST_WORD_THRESHOLD_BLASTX as f64;
+            new.threshold = BLAST_WORD_THRESHOLD_BLASTX as f64;
         } else if program_number == eBlastTypeTblastn {
-            (**options).threshold = BLAST_WORD_THRESHOLD_TBLASTN as f64;
+            new.threshold = BLAST_WORD_THRESHOLD_TBLASTN as f64;
         } else if program_number == eBlastTypeTblastx {
-            (**options).threshold = BLAST_WORD_THRESHOLD_TBLASTX as f64;
+            new.threshold = BLAST_WORD_THRESHOLD_TBLASTX as f64;
         }
     }
 
-    (**options).program_number = program_number;
-    (**options).stride = 0;
+    new.program_number = program_number;
+    new.stride = 0;
+
+    *options = Some(new);
 
     0
 }
@@ -2033,55 +1703,51 @@ pub unsafe extern "C-unwind" fn lookup_table_options_new(
 /// the engine scales up alignment scores a fractional
 /// threshold will be rounded down) [in]
 /// @param word_size Number of matched residues in an initial word [in]
-pub unsafe extern "C-unwind" fn blast_fill_lookup_table_options(
-    options: *mut LookupTableOptions,
+pub extern "C-unwind" fn blast_fill_lookup_table_options(
+    options: &mut LookupTableOptions,
     program_number: EBlastProgramType,
     is_megablast: Boolean,
     threshold: f64,
     word_size: i32,
 ) -> i16 {
-    if options.is_null() {
-        return BLASTERR_INVALIDPARAM as i16;
-    }
-
     if program_number == eBlastTypeBlastn {
         if is_megablast != 0 {
-            (*options).lut_type = eMBLookupTable;
-            (*options).word_size = BLAST_WORDSIZE_MEGABLAST;
+            options.lut_type = eMBLookupTable;
+            options.word_size = BLAST_WORDSIZE_MEGABLAST;
         } else {
-            (*options).lut_type = eNaLookupTable;
-            (*options).word_size = BLAST_WORDSIZE_NUCL;
+            options.lut_type = eNaLookupTable;
+            options.word_size = BLAST_WORDSIZE_NUCL;
         }
     } else if program_number == eBlastTypeMapping {
-        (*options).lut_type = eNaHashLookupTable;
-        (*options).word_size = BLAST_WORDSIZE_MAPPER;
-        (*options).max_db_word_count = MAX_DB_WORD_COUNT_MAPPER as u8;
+        options.lut_type = eNaHashLookupTable;
+        options.word_size = BLAST_WORDSIZE_MAPPER;
+        options.max_db_word_count = MAX_DB_WORD_COUNT_MAPPER as u8;
     } else {
-        (*options).lut_type = eAaLookupTable;
+        options.lut_type = eAaLookupTable;
     }
 
     /* if the supplied threshold is negative, disable neighboring words */
     if threshold < 0.0 {
-        (*options).threshold = 0.0;
+        options.threshold = 0.0;
     }
 
     /* if the supplied threshold is > 0, use it otherwise, use the default */
     if threshold > 0.0 {
-        (*options).threshold = threshold;
+        options.threshold = threshold;
     }
 
     if blast_program_is_rps_blast(program_number) != 0 {
-        (*options).lut_type = eRPSLookupTable;
+        options.lut_type = eRPSLookupTable;
     }
     if word_size != 0 {
-        (*options).word_size = word_size;
+        options.word_size = word_size;
     }
     if (program_number == eBlastTypeTblastn
         || program_number == eBlastTypeBlastp
         || program_number == eBlastTypeBlastx)
         && word_size > 5
     {
-        (*options).lut_type = eCompressedAaLookupTable;
+        options.lut_type = eCompressedAaLookupTable;
     }
 
     0
@@ -2094,10 +1760,10 @@ pub unsafe extern "C-unwind" fn blast_fill_lookup_table_options(
 /// @param matrixName matrix, e.g., BLOSUM62 [in]
 /// @param threshold returns suggested value [in|out]
 /// @return zero on success
-pub unsafe extern "C-unwind" fn blast_get_suggested_threshold(
+pub extern "C-unwind" fn blast_get_suggested_threshold(
     program_number: EBlastProgramType,
-    matrix_name: *const c_char,
-    threshold: *mut f64,
+    matrix_name: Option<TextRef>,
+    threshold: &mut f64,
 ) -> i16 {
     let k_b62_threshold: f64 = 11.0;
 
@@ -2105,23 +1771,23 @@ pub unsafe extern "C-unwind" fn blast_get_suggested_threshold(
         return 0;
     }
 
-    if matrix_name.is_null() {
+    let Some(matrix_name) = matrix_name else {
         return BLASTERR_INVALIDPARAM as i16;
-    }
+    };
 
-    if strcasecmp(matrix_name, c"BLOSUM62".as_ptr()) == 0 {
+    if matrix_name.is("BLOSUM62") {
         *threshold = k_b62_threshold;
-    } else if strcasecmp(matrix_name, c"BLOSUM45".as_ptr()) == 0 {
+    } else if matrix_name.is("BLOSUM45") {
         *threshold = 14.0;
-    } else if strcasecmp(matrix_name, c"BLOSUM62_20".as_ptr()) == 0 {
+    } else if matrix_name.is("BLOSUM62_20") {
         *threshold = 100.0;
-    } else if strcasecmp(matrix_name, c"BLOSUM80".as_ptr()) == 0 {
+    } else if matrix_name.is("BLOSUM80") {
         *threshold = 12.0;
-    } else if strcasecmp(matrix_name, c"PAM30".as_ptr()) == 0 {
+    } else if matrix_name.is("PAM30") {
         *threshold = 16.0;
-    } else if strcasecmp(matrix_name, c"PAM70".as_ptr()) == 0 {
+    } else if matrix_name.is("PAM70") {
         *threshold = 14.0;
-    } else if strcasecmp(matrix_name, c"IDENTITY".as_ptr()) == 0 {
+    } else if matrix_name.is("IDENTITY") {
         *threshold = 27.0;
     } else {
         *threshold = k_b62_threshold;
@@ -2143,10 +1809,10 @@ pub unsafe extern "C-unwind" fn blast_get_suggested_threshold(
 /// @param matrixName matrix, e.g., BLOSUM62 [in]
 /// @param window_size returns suggested value [in|out]
 /// @return zero on success
-pub unsafe extern "C-unwind" fn blast_get_suggested_window_size(
+pub extern "C-unwind" fn blast_get_suggested_window_size(
     program_number: EBlastProgramType,
-    matrix_name: *const c_char,
-    window_size: *mut i32,
+    matrix_name: Option<TextRef>,
+    window_size: &mut i32,
 ) -> i16 {
     let k_b62_windowsize: i32 = 40;
 
@@ -2154,19 +1820,19 @@ pub unsafe extern "C-unwind" fn blast_get_suggested_window_size(
         return 0;
     }
 
-    if matrix_name.is_null() {
+    let Some(matrix_name) = matrix_name else {
         return BLASTERR_INVALIDPARAM as i16;
-    }
+    };
 
-    if strcasecmp(matrix_name, c"BLOSUM62".as_ptr()) == 0 {
+    if matrix_name.is("BLOSUM62") {
         *window_size = k_b62_windowsize;
-    } else if strcasecmp(matrix_name, c"BLOSUM45".as_ptr()) == 0 {
+    } else if matrix_name.is("BLOSUM45") {
         *window_size = 60;
-    } else if strcasecmp(matrix_name, c"BLOSUM80".as_ptr()) == 0 {
+    } else if matrix_name.is("BLOSUM80") {
         *window_size = 25;
-    } else if strcasecmp(matrix_name, c"PAM30".as_ptr()) == 0 {
+    } else if matrix_name.is("PAM30") {
         *window_size = 15;
-    } else if strcasecmp(matrix_name, c"PAM70".as_ptr()) == 0 {
+    } else if matrix_name.is("PAM70") {
         *window_size = 20;
     } else {
         *window_size = k_b62_windowsize;
@@ -2232,18 +1898,14 @@ pub fn s_disc_word_options_validate(
 /// @param program_number BLAST program [in]
 /// @param options The options that have are being returned [in]
 /// @param blast_msg Describes any validation problems found [out]
-pub unsafe fn lookup_table_options_validate(
+pub fn lookup_table_options_validate(
     program_number: EBlastProgramType,
-    options: *const LookupTableOptions,
+    options: &LookupTableOptions,
     mut blast_msg: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
     let k_phi_blast: Boolean = blast_program_is_phi_blast(program_number);
 
-    if options.is_null() {
-        return BLASTERR_INVALIDPARAM as i16;
-    }
-
-    if !(*options).phi_pattern.is_null() && k_phi_blast == 0 {
+    if options.phi_pattern.is_some() && k_phi_blast == 0 {
         blast_message_write(
             blast_msg,
             eBlastSevError,
@@ -2261,7 +1923,7 @@ pub unsafe fn lookup_table_options_validate(
     if program_number != eBlastTypeBlastn
         && program_number != eBlastTypeMapping
         && blast_program_is_rps_blast(program_number) == 0
-        && (*options).threshold <= 0.0
+        && options.threshold <= 0.0
     {
         blast_message_write(
             blast_msg,
@@ -2272,7 +1934,7 @@ pub unsafe fn lookup_table_options_validate(
         return BLASTERR_OPTION_VALUE_INVALID as i16;
     }
 
-    if (*options).word_size <= 0 {
+    if options.word_size <= 0 {
         if blast_program_is_rps_blast(program_number) == 0 {
             blast_message_write(
                 blast_msg,
@@ -2284,7 +1946,7 @@ pub unsafe fn lookup_table_options_validate(
         }
     } else if blast_program_is_nucleotide(program_number) != 0
         && blast_query_is_pattern(program_number) == 0
-        && (*options).word_size < 4
+        && options.word_size < 4
     {
         /*program_number == eBlastTypeBlastn*/
         blast_message_write(
@@ -2294,26 +1956,19 @@ pub unsafe fn lookup_table_options_validate(
             c"Word-size must be 4 or greater for nucleotide comparison",
         );
         return BLASTERR_OPTION_VALUE_INVALID as i16;
-    } else if program_number == eBlastTypeBlastn && (*options).word_size > DBSEQ_CHUNK_OVERLAP {
-        let mut buffer: [c_char; 256] = [0; 256];
-        let bytes_written: i32 = snprintf(
-            buffer.as_mut_ptr(),
-            size_of_val(&buffer) / size_of::<c_char>(),
-            c"Word-size must be less than or equal to %d".as_ptr(),
-            DBSEQ_CHUNK_OVERLAP,
-        );
-        debug_assert!((bytes_written as usize) < size_of_val(&buffer) / size_of::<c_char>());
-        blast_message_write(blast_msg, eBlastSevError, kBlastMessageNoContext, CStr::from_ptr(buffer.as_ptr()));
+    } else if program_number == eBlastTypeBlastn && options.word_size > DBSEQ_CHUNK_OVERLAP {
+        let buffer = CString::new(format!("Word-size must be less than or equal to {DBSEQ_CHUNK_OVERLAP}")).unwrap_or_default();
+        blast_message_write(blast_msg, eBlastSevError, kBlastMessageNoContext, &buffer);
         return BLASTERR_OPTION_VALUE_INVALID as i16;
     } else if program_number != eBlastTypeBlastn
         && program_number != eBlastTypeMapping
-        && (*options).word_size > 4
+        && options.word_size > 4
     {
         if program_number == eBlastTypeBlastp
             || program_number == eBlastTypeTblastn
             || program_number == eBlastTypeBlastx
         {
-            if (*options).word_size > 7 {
+            if options.word_size > 7 {
                 blast_message_write(
                     blast_msg,
                     eBlastSevError,
@@ -2322,7 +1977,7 @@ pub unsafe fn lookup_table_options_validate(
                 );
                 return BLASTERR_OPTION_VALUE_INVALID as i16;
             }
-        } else if program_number == eBlastTypePsiBlast && (*options).word_size > 4 {
+        } else if program_number == eBlastTypePsiBlast && options.word_size > 4 {
             blast_message_write(
                 blast_msg,
                 eBlastSevError,
@@ -2343,7 +1998,7 @@ pub unsafe fn lookup_table_options_validate(
 
     if program_number != eBlastTypeBlastn
         && program_number != eBlastTypeMapping
-        && (*options).lut_type == eMBLookupTable
+        && options.lut_type == eMBLookupTable
     {
         blast_message_write(
             blast_msg,
@@ -2358,7 +2013,7 @@ pub unsafe fn lookup_table_options_validate(
         || program_number == eBlastTypeTblastn
         || program_number == eBlastTypeBlastx
     {
-        if (*options).word_size > 5 && (*options).lut_type != eCompressedAaLookupTable {
+        if options.word_size > 5 && options.lut_type != eCompressedAaLookupTable {
             blast_message_write(
                 blast_msg,
                 eBlastSevError,
@@ -2366,10 +2021,10 @@ pub unsafe fn lookup_table_options_validate(
                 c"Blastp, Blastx or Tblastn with word size > 5 requires a compressed alphabet lookup table",
             );
             return BLASTERR_OPTION_VALUE_INVALID as i16;
-        } else if (*options).lut_type == eCompressedAaLookupTable
-            && (*options).word_size != 5
-            && (*options).word_size != 6
-            && (*options).word_size != 7
+        } else if options.lut_type == eCompressedAaLookupTable
+            && options.word_size != 5
+            && options.word_size != 6
+            && options.word_size != 7
         {
             blast_message_write(
                 blast_msg,
@@ -2383,18 +2038,18 @@ pub unsafe fn lookup_table_options_validate(
 
     if blast_program_is_nucleotide(program_number) != 0
         && blast_query_is_pattern(program_number) == 0
-        && (*options).mb_template_length > 0
+        && options.mb_template_length > 0
     {
         /*program_number == eBlastTypeBlastn &&*/
         if s_disc_word_options_validate(
-            (*options).word_size,
-            (*options).mb_template_length as u8,
-            (*options).mb_template_type as u8,
+            options.word_size,
+            options.mb_template_length as u8,
+            options.mb_template_type as u8,
             blast_msg.as_deref_mut(),
         ) == 0
         {
             return BLASTERR_OPTION_VALUE_INVALID as i16;
-        } else if (*options).lut_type != eMBLookupTable {
+        } else if options.lut_type != eMBLookupTable {
             blast_message_write(
                 blast_msg,
                 eBlastSevError,
@@ -2405,7 +2060,7 @@ pub unsafe fn lookup_table_options_validate(
         }
     }
 
-    if blast_program_is_nucleotide(program_number) == 0 && (*options).db_filter != 0 {
+    if blast_program_is_nucleotide(program_number) == 0 && options.db_filter != 0 {
         blast_message_write(
             blast_msg,
             eBlastSevError,
@@ -2415,7 +2070,7 @@ pub unsafe fn lookup_table_options_validate(
         return BLASTERR_OPTION_VALUE_INVALID as i16;
     }
 
-    if (*options).db_filter != 0 && (*options).word_size < 16 {
+    if options.db_filter != 0 && options.word_size < 16 {
         blast_message_write(
             blast_msg,
             eBlastSevError,
@@ -2428,57 +2083,41 @@ pub unsafe fn lookup_table_options_validate(
     0
 }
 
-/// Deallocate memory for BlastHitSavingOptions.
-/// @param options Structure to free [in]
-pub unsafe extern "C-unwind" fn blast_hit_saving_options_free(
-    mut options: *mut BlastHitSavingOptions,
-) -> *mut BlastHitSavingOptions {
-    if !options.is_null() {
-        (*options).hsp_filt_opt = blast_hsp_filtering_options_free((*options).hsp_filt_opt);
-    }
-    sfree!(options);
-    null_mut()
-}
-
 /// Allocate memory for BlastHitSavingOptions.
 /// @param program Program number (blastn, blastp, etc.) [in]
 /// @param options The options that are being returned [out]
 /// @param gapped_calculation is this search gapped? [in]
-pub unsafe extern "C-unwind" fn blast_hit_saving_options_new(
+pub extern "C-unwind" fn blast_hit_saving_options_new(
     program_number: EBlastProgramType,
-    options: *mut *mut BlastHitSavingOptions,
+    options: &mut Option<Box<BlastHitSavingOptions>>,
     gapped_calculation: Boolean,
 ) -> i16 {
-    *options = calloc(1, size_of::<BlastHitSavingOptions>()).cast();
+    let mut new = Box::<BlastHitSavingOptions>::default();
 
-    if (*options).is_null() {
-        return BLASTERR_INVALIDPARAM as i16;
-    }
-
-    (**options).hitlist_size = BLAST_HITLIST_SIZE;
-    (**options).expect_value = BLAST_EXPECT_VALUE;
-    (**options).program_number = program_number;
+    new.hitlist_size = BLAST_HITLIST_SIZE;
+    new.expect_value = BLAST_EXPECT_VALUE;
+    new.program_number = program_number;
 
     // Initialize mask_level parameter -RMH-
-    (**options).mask_level = 101;
+    new.mask_level = 101;
 
     /* By default, sum statistics is used for all translated searches
      * (except RPS BLAST), and for all ungapped searches.
      */
     if program_number == eBlastTypeRpsTblastn {
-        (**options).do_sum_stats = FALSE;
+        new.do_sum_stats = FALSE;
     } else if gapped_calculation == 0
         || blast_query_is_translated(program_number) != 0
         || blast_subject_is_translated(program_number) != 0
     {
-        (**options).do_sum_stats = TRUE;
+        new.do_sum_stats = TRUE;
     } else {
-        (**options).do_sum_stats = FALSE;
+        new.do_sum_stats = FALSE;
     }
 
-    (**options).hsp_filt_opt = null_mut();
+    new.max_edit_distance = INT4_MAX;
 
-    (**options).max_edit_distance = INT4_MAX;
+    *options = Some(new);
 
     0
 }
@@ -2495,30 +2134,26 @@ pub unsafe extern "C-unwind" fn blast_hit_saving_options_new(
 ///                       many diagonals from a higher-scoring HSP. If zero,
 ///                       delete HSPs whose query and subject ranges are
 ///                       enveloped by those of a higher-scoring HSP [in]
-pub unsafe extern "C-unwind" fn blast_fill_hit_saving_options(
-    options: *mut BlastHitSavingOptions,
+pub extern "C-unwind" fn blast_fill_hit_saving_options(
+    options: &mut BlastHitSavingOptions,
     evalue: f64,
     hitlist_size: i32,
     _is_gapped: Boolean,
     culling_limit: i32,
     min_diag_separation: i32,
 ) -> i16 {
-    if options.is_null() {
-        return BLASTERR_INVALIDPARAM as i16;
-    }
-
     if hitlist_size != 0 {
-        (*options).hitlist_size = hitlist_size;
+        options.hitlist_size = hitlist_size;
     }
     if evalue != 0.0 {
-        (*options).expect_value = evalue;
+        options.expect_value = evalue;
     }
     if min_diag_separation != 0 {
-        (*options).min_diag_separation = min_diag_separation;
+        options.min_diag_separation = min_diag_separation;
     }
-    (*options).culling_limit = culling_limit;
-    (*options).hsp_filt_opt = null_mut();
-    (*options).max_edit_distance = INT4_MAX;
+    options.culling_limit = culling_limit;
+    options.hsp_filt_opt = None;
+    options.max_edit_distance = INT4_MAX;
 
     0
 }
@@ -2527,16 +2162,12 @@ pub unsafe extern "C-unwind" fn blast_fill_hit_saving_options(
 /// @param program_number BLAST program [in]
 /// @param options The options that have are being returned [in]
 /// @param blast_msg Describes any validation problems found [out]
-pub unsafe fn blast_hit_saving_options_validate(
+pub fn blast_hit_saving_options_validate(
     program_number: EBlastProgramType,
-    options: *const BlastHitSavingOptions,
+    options: &BlastHitSavingOptions,
     blast_msg: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
-    if options.is_null() {
-        return BLASTERR_INVALIDPARAM as i16;
-    }
-
-    if (*options).hitlist_size < 1 {
+    if options.hitlist_size < 1 {
         blast_message_write(
             blast_msg,
             eBlastSevError,
@@ -2546,7 +2177,7 @@ pub unsafe fn blast_hit_saving_options_validate(
         return BLASTERR_OPTION_VALUE_INVALID as i16;
     }
 
-    if (*options).expect_value <= 0.0 && (*options).cutoff_score <= 0 {
+    if options.expect_value <= 0.0 && options.cutoff_score <= 0 {
         blast_message_write(
             blast_msg,
             eBlastSevError,
@@ -2556,7 +2187,7 @@ pub unsafe fn blast_hit_saving_options_validate(
         return BLASTERR_OPTION_VALUE_INVALID as i16;
     }
 
-    if (*options).longest_intron != 0
+    if options.longest_intron != 0
         && program_number != eBlastTypeTblastn
         && program_number != eBlastTypePsiTblastn
         && program_number != eBlastTypeBlastx
@@ -2571,7 +2202,7 @@ pub unsafe fn blast_hit_saving_options_validate(
         return BLASTERR_OPTION_PROGRAM_INVALID as i16;
     }
 
-    if (*options).culling_limit < 0 {
+    if options.culling_limit < 0 {
         blast_message_write(
             blast_msg,
             eBlastSevError,
@@ -2581,8 +2212,8 @@ pub unsafe fn blast_hit_saving_options_validate(
         return BLASTERR_OPTION_VALUE_INVALID as i16;
     }
 
-    if !(*options).hsp_filt_opt.is_null() {
-        if blast_hsp_filtering_options_validate((*options).hsp_filt_opt) != 0 {
+    if let Some(hsp_filt_opt) = &options.hsp_filt_opt {
+        if blast_hsp_filtering_options_validate(hsp_filt_opt) != 0 {
             blast_message_write(
                 blast_msg,
                 eBlastSevError,
@@ -2600,26 +2231,16 @@ pub unsafe fn blast_hit_saving_options_validate(
 /// @param psi_options pointer to pointer where structure will be allocated [in]
 /// @return 1 in case of memory allocation failure or if psi_options is NULL, 0
 /// in case of success
-pub unsafe extern "C-unwind" fn psi_blast_options_new(psi_options: *mut *mut PSIBlastOptions) -> i16 {
-    let mut options: *mut PSIBlastOptions = null_mut();
+pub extern "C-unwind" fn psi_blast_options_new(psi_options: &mut Option<Box<PSIBlastOptions>>) -> i16 {
+    *psi_options = Some(Box::new(PSIBlastOptions {
+        inclusion_ethresh: PSI_INCLUSION_ETHRESH,
+        pseudo_count: PSI_PSEUDO_COUNT_CONST,
+        use_best_alignment: TRUE,
 
-    if psi_options.is_null() {
-        return BLASTERR_INVALIDPARAM as i16;
-    }
-
-    options = calloc(1, size_of::<PSIBlastOptions>()).cast();
-    if options.is_null() {
-        return BLASTERR_MEMORY as i16;
-    }
-
-    *psi_options = options;
-    (*options).inclusion_ethresh = PSI_INCLUSION_ETHRESH;
-    (*options).pseudo_count = PSI_PSEUDO_COUNT_CONST;
-    (*options).use_best_alignment = TRUE;
-
-    (*options).nsg_compatibility_mode = FALSE;
-    (*options).impala_scaling_factor = kPSSM_NoImpalaScaling;
-    (*options).ignore_unaligned_positions = FALSE;
+        nsg_compatibility_mode: FALSE,
+        impala_scaling_factor: kPSSM_NoImpalaScaling,
+        ignore_unaligned_positions: FALSE,
+    }));
 
     0
 }
@@ -2628,17 +2249,17 @@ pub unsafe extern "C-unwind" fn psi_blast_options_new(psi_options: *mut *mut PSI
 /// @param psi_options structure to validate [in]
 /// @param blast_msg Describes any validation problems found [out]
 /// @return 0 on success 1 on failure
-pub unsafe fn psi_blast_options_validate(
-    psi_options: *const PSIBlastOptions,
+pub fn psi_blast_options_validate(
+    psi_options: Option<&PSIBlastOptions>,
     blast_msg: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
     let mut retval: i16 = 1; /* assume failure */
 
-    if psi_options.is_null() {
+    let Some(psi_options) = psi_options else {
         return retval;
-    }
+    };
 
-    if (*psi_options).pseudo_count < 0 {
+    if psi_options.pseudo_count < 0 {
         blast_message_write(
             blast_msg,
             eBlastSevError,
@@ -2648,7 +2269,7 @@ pub unsafe fn psi_blast_options_validate(
         return retval;
     }
 
-    if (*psi_options).inclusion_ethresh <= 0.0 {
+    if psi_options.inclusion_ethresh <= 0.0 {
         blast_message_write(
             blast_msg,
             eBlastSevError,
@@ -2662,44 +2283,13 @@ pub unsafe fn psi_blast_options_validate(
     retval
 }
 
-pub unsafe extern "C-unwind" fn psi_blast_options_free(
-    mut psi_options: *mut PSIBlastOptions,
-) -> *mut PSIBlastOptions {
-    sfree!(psi_options);
-    null_mut()
-}
-
 /// Allocates the BlastDatabase options structure and sets the default
 /// database genetic code value (BLAST_GENETIC_CODE). Genetic code string in
 /// ncbistdaa must be populated by client code
-pub unsafe extern "C-unwind" fn blast_database_options_new(db_options: *mut *mut BlastDatabaseOptions) -> i16 {
-    let mut options: *mut BlastDatabaseOptions = null_mut();
-
-    if db_options.is_null() {
-        return BLASTERR_INVALIDPARAM as i16;
-    }
-
-    options = calloc(1, size_of::<BlastDatabaseOptions>()).cast();
-    if options.is_null() {
-        return BLASTERR_MEMORY as i16;
-    }
-
-    (*options).genetic_code = BLAST_GENETIC_CODE;
-    *db_options = options;
+pub extern "C-unwind" fn blast_database_options_new(db_options: &mut Option<Box<BlastDatabaseOptions>>) -> i16 {
+    *db_options = Some(Box::new(BlastDatabaseOptions { genetic_code: BLAST_GENETIC_CODE }));
 
     0
-}
-
-/// Deallocate database options
-pub unsafe extern "C-unwind" fn blast_database_options_free(
-    mut db_options: *mut BlastDatabaseOptions,
-) -> *mut BlastDatabaseOptions {
-    if db_options.is_null() {
-        return null_mut();
-    }
-
-    sfree!(db_options);
-    null_mut()
 }
 
 /// Initialize all the BLAST search options structures with the default
@@ -2715,17 +2305,17 @@ pub unsafe extern "C-unwind" fn blast_database_options_free(
 /// @param eff_len_options Effective length options [out]
 /// @param protein_options Protein BLAST options [out]
 /// @param db_options BLAST database options [out]
-pub unsafe extern "C-unwind" fn blast_init_default_options(
+pub extern "C-unwind" fn blast_init_default_options(
     program_number: EBlastProgramType,
-    lookup_options: *mut *mut LookupTableOptions,
-    query_setup_options: *mut *mut QuerySetUpOptions,
-    word_options: *mut *mut BlastInitialWordOptions,
-    ext_options: *mut *mut BlastExtensionOptions,
-    hit_options: *mut *mut BlastHitSavingOptions,
-    score_options: *mut *mut BlastScoringOptions,
-    eff_len_options: *mut *mut BlastEffectiveLengthsOptions,
-    psi_options: *mut *mut PSIBlastOptions,
-    db_options: *mut *mut BlastDatabaseOptions,
+    lookup_options: &mut Option<Box<LookupTableOptions>>,
+    query_setup_options: &mut Option<Box<QuerySetUpOptions>>,
+    word_options: &mut Option<Box<BlastInitialWordOptions>>,
+    ext_options: &mut Option<Box<BlastExtensionOptions>>,
+    hit_options: &mut Option<Box<BlastHitSavingOptions>>,
+    score_options: &mut Option<Box<BlastScoringOptions>>,
+    eff_len_options: &mut Option<Box<BlastEffectiveLengthsOptions>>,
+    psi_options: &mut Option<Box<PSIBlastOptions>>,
+    db_options: &mut Option<Box<BlastDatabaseOptions>>,
 ) -> i16 {
     let mut status: i16;
 
@@ -2749,12 +2339,13 @@ pub unsafe extern "C-unwind" fn blast_init_default_options(
         return status;
     }
 
-    status = blast_extension_options_new(program_number, ext_options, (**score_options).gapped_calculation);
+    let gapped_calculation: Boolean = score_options.as_ref().map_or(FALSE, |o| o.gapped_calculation);
+    status = blast_extension_options_new(program_number, ext_options, gapped_calculation);
     if status != 0 {
         return status;
     }
 
-    status = blast_hit_saving_options_new(program_number, hit_options, (**score_options).gapped_calculation);
+    status = blast_hit_saving_options_new(program_number, hit_options, gapped_calculation);
     if status != 0 {
         return status;
     }
@@ -2783,20 +2374,16 @@ pub unsafe extern "C-unwind" fn blast_init_default_options(
 /// @param score_options the scoring options [in]
 /// @param blast_msg returns a message on errors. [in|out]
 /// @return zero on success, an error code otherwise.
-pub unsafe fn s_blast_extension_scoring_options_validate(
+pub fn s_blast_extension_scoring_options_validate(
     program_number: EBlastProgramType,
-    ext_options: *const BlastExtensionOptions,
-    score_options: *const BlastScoringOptions,
+    ext_options: &BlastExtensionOptions,
+    score_options: &BlastScoringOptions,
     blast_msg: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
-    if ext_options.is_null() || score_options.is_null() {
-        return BLASTERR_INVALIDPARAM as i16;
-    }
-
     if program_number == eBlastTypeBlastn {
-        if (*score_options).gap_open == 0 && (*score_options).gap_extend == 0 {
-            if (*ext_options).e_prelim_gap_ext != eGreedyScoreOnly
-                && (*ext_options).e_tback_ext != eGreedyTbck
+        if score_options.gap_open == 0 && score_options.gap_extend == 0 {
+            if ext_options.e_prelim_gap_ext != eGreedyScoreOnly
+                && ext_options.e_tback_ext != eGreedyTbck
             {
                 blast_message_write(
                     blast_msg,
@@ -2810,7 +2397,7 @@ pub unsafe fn s_blast_extension_scoring_options_validate(
     }
 
     if program_number == eBlastTypeMapping {
-        if (*ext_options).e_prelim_gap_ext != eJumperWithTraceback {
+        if ext_options.e_prelim_gap_ext != eJumperWithTraceback {
             blast_message_write(
                 blast_msg,
                 eBlastSevWarning,
@@ -2822,7 +2409,7 @@ pub unsafe fn s_blast_extension_scoring_options_validate(
         }
     }
 
-    if (*ext_options).composition_based_stats != eNoCompositionBasedStats as i32 {
+    if ext_options.composition_based_stats != eNoCompositionBasedStats as i32 {
         if blast_query_is_pssm(program_number) == 0
             && program_number != eBlastTypeTblastn
             && program_number != eBlastTypeBlastp
@@ -2839,7 +2426,7 @@ pub unsafe fn s_blast_extension_scoring_options_validate(
             );
             return BLASTERR_OPTION_VALUE_INVALID as i16;
         }
-        if (*score_options).gapped_calculation == 0 {
+        if score_options.gapped_calculation == 0 {
             blast_message_write(
                 blast_msg,
                 eBlastSevWarning,
@@ -2854,13 +2441,13 @@ pub unsafe fn s_blast_extension_scoring_options_validate(
 }
 
 /// Validate all options
-pub unsafe fn blast_validate_options(
+pub fn blast_validate_options(
     program_number: EBlastProgramType,
-    ext_options: *const BlastExtensionOptions,
-    score_options: *const BlastScoringOptions,
-    lookup_options: *const LookupTableOptions,
-    word_options: *const BlastInitialWordOptions,
-    hit_options: *const BlastHitSavingOptions,
+    ext_options: &BlastExtensionOptions,
+    score_options: &BlastScoringOptions,
+    lookup_options: &LookupTableOptions,
+    word_options: &BlastInitialWordOptions,
+    hit_options: &BlastHitSavingOptions,
     mut blast_msg: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
     let mut status: i16 = 0;
@@ -2894,14 +2481,11 @@ pub unsafe fn blast_validate_options(
     /* Word sizes larger than 5 are not suported for IDENTITY scoring matrix.
     Identity matrix is only supported for blastp and tblastn. */
     if program_number == eBlastTypeBlastp || program_number == eBlastTypeTblastn {
-        let matrix: *mut c_char = blast_str_to_upper((*score_options).matrix);
-        let is_identity: Boolean = (strcmp(matrix, c"IDENTITY".as_ptr()) == 0) as Boolean;
+        // SAFETY: the name of the matrix is a string or null, and so is the copy
+        let matrix = unsafe { CText::from_raw(blast_str_to_upper(text_ptr(&score_options.matrix))) };
+        let is_identity: Boolean = matrix.is_some_and(|m| *m == *c"IDENTITY") as Boolean;
 
-        if !matrix.is_null() {
-            free(matrix.cast());
-        }
-
-        if (*lookup_options).word_size > 5 && is_identity != 0 {
+        if lookup_options.word_size > 5 && is_identity != 0 {
             blast_message_write(
                 blast_msg,
                 eBlastSevError,
@@ -2914,7 +2498,7 @@ pub unsafe fn blast_validate_options(
     }
 
     if program_number == eBlastTypeRpsBlast || program_number == eBlastTypeRpsTblastn {
-        if (*hit_options).culling_limit != 0 || !(*hit_options).hsp_filt_opt.is_null() {
+        if hit_options.culling_limit != 0 || hit_options.hsp_filt_opt.is_some() {
             blast_message_write(
                 blast_msg,
                 eBlastSevError,
@@ -2928,86 +2512,55 @@ pub unsafe fn blast_validate_options(
     status
 }
 
-pub unsafe extern "C-unwind" fn blast_hsp_best_hit_options_new(
+pub extern "C-unwind" fn blast_hsp_best_hit_options_new(
     overhang: f64,
     score_edge: f64,
-) -> *mut BlastHSPBestHitOptions {
-    let retval: *mut BlastHSPBestHitOptions = calloc(1, size_of::<BlastHSPBestHitOptions>()).cast();
-    (*retval).overhang = overhang;
-    (*retval).score_edge = score_edge;
-    retval
+) -> Box<BlastHSPBestHitOptions> {
+    Box::new(BlastHSPBestHitOptions { overhang, score_edge })
 }
 
 /// Validate the best hit algorithm parameters (if any) in the
 /// @param opts BlastHSPFilteringOptions structure
 /// @return 0 on success, else non-zero
-pub unsafe extern "C-unwind" fn blast_hsp_best_hit_options_validate(opts: *const BlastHSPFilteringOptions) -> i16 {
+pub extern "C-unwind" fn blast_hsp_best_hit_options_validate(opts: &BlastHSPFilteringOptions) -> i16 {
     let retval: i16 = 0; /* assume success */
-    let best_hit: *mut BlastHSPBestHitOptions = (*opts).best_hit;
-
-    if best_hit.is_null() {
+    let Some(best_hit) = &opts.best_hit else {
         return retval;
-    }
+    };
 
-    if (*best_hit).overhang <= kBestHit_OverhangMin || (*best_hit).overhang >= kBestHit_OverhangMax {
+    if best_hit.overhang <= kBestHit_OverhangMin || best_hit.overhang >= kBestHit_OverhangMax {
         return -1;
     }
 
-    if (*best_hit).score_edge <= kBestHit_ScoreEdgeMin || (*best_hit).score_edge >= kBestHit_ScoreEdgeMax {
+    if best_hit.score_edge <= kBestHit_ScoreEdgeMin || best_hit.score_edge >= kBestHit_ScoreEdgeMax {
         return -1;
     }
 
     retval
 }
 
-pub unsafe extern "C-unwind" fn blast_hsp_best_hit_options_free(
-    mut opt: *mut BlastHSPBestHitOptions,
-) -> *mut BlastHSPBestHitOptions {
-    if opt.is_null() {
-        return null_mut();
-    }
-    sfree!(opt);
-    null_mut()
-}
-
-pub unsafe extern "C-unwind" fn blast_hsp_culling_options_new(max: i32) -> *mut BlastHSPCullingOptions {
-    let retval: *mut BlastHSPCullingOptions = calloc(1, size_of::<BlastHSPCullingOptions>()).cast();
-    (*retval).max_hits = max;
-    retval
+pub extern "C-unwind" fn blast_hsp_culling_options_new(max: i32) -> Box<BlastHSPCullingOptions> {
+    Box::new(BlastHSPCullingOptions { max_hits: max })
 }
 
 /// Validate culling options.
 /// @param opts BlastHSPFilteringOptions structure
 /// @return 0 on success, else non-zero
-pub unsafe extern "C-unwind" fn blast_hsp_culling_options_validate(opts: *const BlastHSPFilteringOptions) -> i16 {
+pub extern "C-unwind" fn blast_hsp_culling_options_validate(opts: &BlastHSPFilteringOptions) -> i16 {
     let retval: i16 = 0;
-    let culling_opts: *mut BlastHSPCullingOptions = (*opts).culling_opts;
-    if culling_opts.is_null() {
+    let Some(culling_opts) = &opts.culling_opts else {
         return retval;
-    }
+    };
 
-    if (*culling_opts).max_hits < 0 {
+    if culling_opts.max_hits < 0 {
         return -1;
     }
 
     retval
 }
 
-/// Deallocates culling options structure.
-/// @param culling_opts object to be deallocated. [in]
-pub unsafe extern "C-unwind" fn blast_hsp_culling_options_free(
-    mut culling_opts: *mut BlastHSPCullingOptions,
-) -> *mut BlastHSPCullingOptions {
-    if culling_opts.is_null() {
-        return null_mut();
-    }
-
-    sfree!(culling_opts);
-    null_mut()
-}
-
-pub unsafe extern "C-unwind" fn blast_hsp_filtering_options_new() -> *mut BlastHSPFilteringOptions {
-    calloc(1, size_of::<BlastHSPFilteringOptions>()).cast()
+pub extern "C-unwind" fn blast_hsp_filtering_options_new() -> Box<BlastHSPFilteringOptions> {
+    Box::default()
 }
 
 /// Add the best hit options. Responsibility for best_hit is taken over by the
@@ -3015,41 +2568,39 @@ pub unsafe extern "C-unwind" fn blast_hsp_filtering_options_new() -> *mut BlastH
 /// @param filt_opts HSP filtering options [in]
 /// @param best_hit Best Hit algorithm options. Ownership of this is taken by
 /// the BlastHSPFilteringOptions structure [in|out]
-pub unsafe extern "C-unwind" fn blast_hsp_filtering_options_add_best_hit(
-    filt_opts: *mut BlastHSPFilteringOptions,
-    best_hit: *mut *mut BlastHSPBestHitOptions,
+pub extern "C-unwind" fn blast_hsp_filtering_options_add_best_hit(
+    filt_opts: &mut BlastHSPFilteringOptions,
+    best_hit: &mut Option<Box<BlastHSPBestHitOptions>>,
     stage: EBlastStage,
 ) -> i16 {
-    if filt_opts.is_null() || best_hit.is_null() || (*best_hit).is_null() {
+    if best_hit.is_none() {
         return 1;
     }
 
-    (*filt_opts).best_hit = *best_hit;
-    *best_hit = null_mut();
-    (*filt_opts).best_hit_stage = stage;
+    filt_opts.best_hit = best_hit.take();
+    filt_opts.best_hit_stage = stage;
 
     0
 }
 
 /// Validates the BlastHSPFilteringOptions structure
-pub unsafe extern "C-unwind" fn blast_hsp_filtering_options_add_culling(
-    filt_opts: *mut BlastHSPFilteringOptions,
-    culling: *mut *mut BlastHSPCullingOptions,
+pub extern "C-unwind" fn blast_hsp_filtering_options_add_culling(
+    filt_opts: &mut BlastHSPFilteringOptions,
+    culling: &mut Option<Box<BlastHSPCullingOptions>>,
     stage: EBlastStage,
 ) -> i16 {
-    if filt_opts.is_null() || culling.is_null() || (*culling).is_null() {
+    if culling.is_none() {
         return 1;
     }
 
-    (*filt_opts).culling_opts = *culling;
-    *culling = null_mut();
-    (*filt_opts).culling_stage = stage;
+    filt_opts.culling_opts = culling.take();
+    filt_opts.culling_stage = stage;
 
     0
 }
 
 /// Validates the BlastHSPFilteringOptions structure
-pub unsafe extern "C-unwind" fn blast_hsp_filtering_options_validate(opts: *const BlastHSPFilteringOptions) -> i16 {
+pub extern "C-unwind" fn blast_hsp_filtering_options_validate(opts: &BlastHSPFilteringOptions) -> i16 {
     let mut retval: i16 = 0; /* assume success */
     let mut writer_found: Boolean = FALSE;
 
@@ -3057,7 +2608,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_filtering_options_validate(opts: *cons
     if retval != 0 {
         return retval;
     }
-    if (*opts).best_hit_stage & ePrelimSearch != 0 {
+    if opts.best_hit_stage & ePrelimSearch != 0 {
         writer_found = TRUE;
     }
 
@@ -3065,78 +2616,42 @@ pub unsafe extern "C-unwind" fn blast_hsp_filtering_options_validate(opts: *cons
     if retval != 0 {
         return retval;
     }
-    if (*opts).culling_stage & ePrelimSearch != 0 && writer_found != 0 {
+    if opts.culling_stage & ePrelimSearch != 0 && writer_found != 0 {
         return 1;
     }
 
     retval
 }
 
-/// Deallocate a BlastHSPFilteringOptions structure
-pub unsafe extern "C-unwind" fn blast_hsp_filtering_options_free(
-    mut opts: *mut BlastHSPFilteringOptions,
-) -> *mut BlastHSPFilteringOptions {
-    if opts.is_null() {
-        return null_mut();
-    }
-    (*opts).best_hit = blast_hsp_best_hit_options_free((*opts).best_hit);
-    (*opts).culling_opts = blast_hsp_culling_options_free((*opts).culling_opts);
-    (*opts).subject_besthit_opts = blast_hsp_subject_best_hit_options_free((*opts).subject_besthit_opts);
-    sfree!(opts);
-    opts
-}
-
-pub unsafe extern "C-unwind" fn blast_hsp_subject_best_hit_options_new(
+pub extern "C-unwind" fn blast_hsp_subject_best_hit_options_new(
     is_protein: Boolean,
-) -> *mut BlastHSPSubjectBestHitOptions {
-    let retval: *mut BlastHSPSubjectBestHitOptions =
-        calloc(1, size_of::<BlastHSPSubjectBestHitOptions>()).cast();
-    if is_protein != 0 {
-        (*retval).max_range_diff = DEFAULT_SUBJECT_BESTHIT_PROT_MAX_RANGE_DIFF as u32;
+) -> Box<BlastHSPSubjectBestHitOptions> {
+    let max_range_diff = if is_protein != 0 {
+        DEFAULT_SUBJECT_BESTHIT_PROT_MAX_RANGE_DIFF as u32
     } else {
-        (*retval).max_range_diff = DEFAULT_SUBJECT_BESTHIT_NUCL_MAX_RANGE_DIFF as u32;
-    }
-    retval
+        DEFAULT_SUBJECT_BESTHIT_NUCL_MAX_RANGE_DIFF as u32
+    };
+    Box::new(BlastHSPSubjectBestHitOptions { max_range_diff })
 }
 
 /// Validate subject besthit options.
 /// @param opts BlastHSPFilteringOptions structure
 /// @return 0 on success, else non-zero
-pub unsafe extern "C-unwind" fn blast_hsp_subject_best_hit_options_validate(
-    opts: *const BlastHSPFilteringOptions,
+pub extern "C-unwind" fn blast_hsp_subject_best_hit_options_validate(
+    _opts: &BlastHSPFilteringOptions,
 ) -> i16 {
-    let retval: i16 = 0;
-    let besthit_opts: *mut BlastHSPSubjectBestHitOptions = (*opts).subject_besthit_opts;
-    if besthit_opts.is_null() {
-        return retval;
-    }
-
-    retval
+    0
 }
 
-/// Deallocates subject besthit structure.
-/// @param subject_besthit object to be deallocated. [in]
-pub unsafe extern "C-unwind" fn blast_hsp_subject_best_hit_options_free(
-    mut subject_besthit_opts: *mut BlastHSPSubjectBestHitOptions,
-) -> *mut BlastHSPSubjectBestHitOptions {
-    if subject_besthit_opts.is_null() {
-        return null_mut();
-    }
-
-    sfree!(subject_besthit_opts);
-    null_mut()
-}
-
-pub unsafe extern "C-unwind" fn blast_hsp_filtering_options_add_subject_best_hit(
-    filt_opts: *mut BlastHSPFilteringOptions,
-    subject_besthit: *mut *mut BlastHSPSubjectBestHitOptions,
+pub extern "C-unwind" fn blast_hsp_filtering_options_add_subject_best_hit(
+    filt_opts: &mut BlastHSPFilteringOptions,
+    subject_besthit: &mut Option<Box<BlastHSPSubjectBestHitOptions>>,
 ) -> i16 {
-    if filt_opts.is_null() || subject_besthit.is_null() || (*subject_besthit).is_null() {
+    if subject_besthit.is_none() {
         return 1;
     }
 
-    (*filt_opts).subject_besthit_opts = *subject_besthit;
-    *subject_besthit = null_mut();
+    filt_opts.subject_besthit_opts = subject_besthit.take();
 
     0
 }

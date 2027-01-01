@@ -953,12 +953,12 @@ pub unsafe extern "C-unwind" fn s_filter_blast_results(
                     *(*hit_list).hsplist_array.offset(subject_index as isize) = blast_hsp_list_free(hsp_list);
                 }
             }
-            if !(*hit_options).hsp_filt_opt.is_null()
-                && !(*(*hit_options).hsp_filt_opt).subject_besthit_opts.is_null()
-            {
+            let subject_besthit_opts =
+                (&(*hit_options).hsp_filt_opt).as_ref().and_then(|o| o.subject_besthit_opts.as_deref());
+            if let Some(subject_besthit_opts) = subject_besthit_opts {
                 blast_hsp_list_subject_best_hit(
                     program_number,
-                    (*(*hit_options).hsp_filt_opt).subject_besthit_opts,
+                    subject_besthit_opts,
                     query_info,
                     hsp_list,
                 );
@@ -2024,8 +2024,7 @@ pub unsafe extern "C-unwind" fn blast_compute_traceback_mt(
     // -RMH-: end of change
     if (*(*hit_params).options).query_cov_hsp_perc > 0.0
         || (*(*hit_params).options).max_hsps_per_subject > 0
-        || !(*(*hit_params).options).hsp_filt_opt.is_null()
-            && !(*(*(*hit_params).options).hsp_filt_opt).subject_besthit_opts.is_null()
+        || (&(*(*hit_params).options).hsp_filt_opt).as_ref().is_some_and(|o| o.subject_besthit_opts.is_some())
     {
         s_filter_blast_results(results, (*hit_params).options, query_info, program_number);
     }

@@ -5,6 +5,7 @@
 //! Data with the wrong number of frequencies, for which the original reads after the end of a list, gives an error.
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
 use ncbi_toolkit::serial::CUnassignedMember;
+use crate::algo::blast::core::c_array::ptr;
 use crate::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParams};
 use crate::algo::blast::api::blast_exception::CBlastException;
 use crate::algo::blast::api::psi_pssm_input::CPsiBlastInputFreqRatios;
@@ -154,8 +155,8 @@ struct CRPS_DbInfo {
     gap_extend: i32,
     scale_factor: i32,
     curr_seq_offset: i32,
-    query_options: *mut QuerySetUpOptions,
-    lookup_options: *mut LookupTableOptions,
+    query_options: Option<Box<QuerySetUpOptions>>,
+    lookup_options: Option<Box<LookupTableOptions>>,
     lookup: *mut BlastAaLookupTable,
 
     matrix: string,
@@ -177,8 +178,8 @@ impl CRPS_DbInfo {
             gap_extend: 0,
             scale_factor: 0,
             curr_seq_offset: 0,
-            query_options: null_mut(),
-            lookup_options: null_mut(),
+            query_options: None,
+            lookup_options: None,
             lookup: null_mut(),
             matrix: string::new(),
             output_db: None,
@@ -189,14 +190,8 @@ impl CRPS_DbInfo {
 impl Drop for CRPS_DbInfo {
     fn drop(&mut self) {
         unsafe {
-            if !self.query_options.is_null() {
-                blast_query_set_up_options_free(self.query_options);
-            }
             if !self.lookup.is_null() {
                 blast_aa_lookup_table_destruct(self.lookup);
-            }
-            if !self.lookup_options.is_null() {
-                lookup_table_options_free(self.lookup_options);
             }
         }
     }
@@ -739,11 +734,11 @@ impl CMakeProfileDBApp {
                 NCBI_THROW!(CBlastException, eCoreBlastError, "Cannot create lookup options");
             }
 
-            if blast_fill_lookup_table_options(rps_db_info.lookup_options, eBlastTypePsiBlast, 0, threshold, BLAST_WORDSIZE_PROT) != 0 {
+            if rps_db_info.lookup_options.as_mut().is_none_or(|o| blast_fill_lookup_table_options(o, eBlastTypePsiBlast, 0, threshold, BLAST_WORDSIZE_PROT) != 0) {
                 NCBI_THROW!(CBlastException, eCoreBlastError, "Cannot set lookup table options");
             }
 
-            if blast_aa_lookup_table_new(rps_db_info.lookup_options, &mut rps_db_info.lookup) != 0 {
+            if blast_aa_lookup_table_new(ptr(&rps_db_info.lookup_options), &mut rps_db_info.lookup) != 0 {
                 NCBI_THROW!(CBlastException, eCoreBlastError, "Cannot allocate lookup table");
             }
 
@@ -754,7 +749,7 @@ impl CMakeProfileDBApp {
             }
 
             // no filtering, no strand option
-            if blast_fill_query_set_up_options(rps_db_info.query_options, eBlastTypeBlastp, std::ptr::null(), 0) != 0 {
+            if rps_db_info.query_options.as_mut().is_none_or(|o| blast_fill_query_set_up_options(o, eBlastTypeBlastp, None, 0) != 0) {
                 NCBI_THROW!(CBlastException, eCoreBlastError, "Cannot fill query options");
             }
         }
@@ -1016,7 +1011,7 @@ impl CMakeProfileDBApp {
 
             // Free data, close files
             rps_db_info.lookup = blast_aa_lookup_table_destruct(rps_db_info.lookup);
-            rps_db_info.query_options = blast_query_set_up_options_free(rps_db_info.query_options);
+            rps_db_info.query_options = None;
         }
         rps_db_info.lookup_file.flush();
         rps_db_info.lookup_file.close();

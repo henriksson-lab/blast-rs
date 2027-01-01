@@ -11,7 +11,7 @@ use crate::algo::blast::composition_adjustment::redo_alignment::{AlignmentList, 
 use crate::algo::blast::composition_adjustment::smith_waterman::{Blast_ForbiddenRanges, blast_forbidden_ranges_initialize};
 use crate::algo::blast::composition_adjustment::nlm_linear_algebra::{Nlm_DenseMatrix, nlm_rows, nlm_rows_mut};
 use crate::algo::blast::composition_adjustment::unified_pvalues::blast_overall_p_value;
-use crate::algo::blast::core::c_array::ptr;
+use crate::algo::blast::core::c_array::{ptr, text_ptr};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastSeqLoc, CODON_LENGTH, SBlastTargetTranslation, sfree};
 use crate::algo::blast::core::blast_encoding::{BLASTAA_SIZE, EBlastEncoding, eBlastEncodingNcbi4na, eBlastEncodingProtein};
 use crate::algo::blast::core::blast_filter::{blast_filtering_options_from_string, blast_mask_the_residues, blast_seq_loc_free, blast_set_up_filter};
@@ -19,7 +19,7 @@ use crate::algo::blast::core::blast_gapalign::{BlastGapAlignStruct, align_ex, bl
 use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, BlastHSPResults, BlastHitList, blast_hit_list_free, blast_hit_list_new, blast_hit_list_update, blast_hsp_free, blast_hsp_get_num_identities_and_positives, blast_hsp_get_target_translation, blast_hsp_init, blast_hsp_list_free, blast_hsp_list_get_evalues, blast_hsp_list_new, blast_hsp_list_reap_by_evalue, blast_hsp_list_save_hsp, blast_hsp_list_sort_by_score, blast_hsp_list_swap, blast_hsp_results_free, blast_hsp_results_new, blast_hsp_results_reverse_order};
 use crate::algo::blast::core::blast_hits_priv::CONTAINED_IN_HSP;
 use crate::algo::blast::core::blast_hspstream::{BlastHSPStream, blast_hsp_stream_read, blast_hsp_stream_t_back_close, kBlastHSPStream_Eof};
-use crate::algo::blast::core::blast_options::{BlastExtensionOptions, BlastScoringOptions, PSIBlastOptions, PSI_INCLUSION_ETHRESH, SBlastFilterOptions, eSmithWatermanTbck, s_blast_filter_options_free};
+use crate::algo::blast::core::blast_options::{BlastExtensionOptions, BlastScoringOptions, PSIBlastOptions, PSI_INCLUSION_ETHRESH, SBlastFilterOptions, eSmithWatermanTbck};
 use crate::algo::blast::core::blast_parameters::{BlastExtensionParameters, BlastHitSavingParameters, BlastScoringParameters};
 use crate::algo::blast::core::blast_posit::{kappa_compact_search_items_new, kappa_impala_scaling, kappa_pos_search_items_new};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_query_is_pssm, blast_subject_is_translated, eBlastTypeBlastp, eBlastTypeBlastx, eBlastTypePsiBlast, eBlastTypeRpsBlast, eBlastTypeRpsTblastn, eBlastTypeTblastn};
@@ -1363,12 +1363,12 @@ pub unsafe fn s_do_seg_sequence_data(
 ) -> i32 {
     let mut status: i32 = 0;
     let mut mask_seqloc: *mut BlastSeqLoc = null_mut();
-    let mut filter_options: *mut SBlastFilterOptions = null_mut();
+    let mut filter_options: Option<Box<SBlastFilterOptions>> = None;
 
     status = blast_filtering_options_from_string(
         program_name,
-        BLASTP_MASK_INSTRUCTIONS.as_ptr(),
-        &raw mut filter_options,
+        Some(BLASTP_MASK_INSTRUCTIONS.into()),
+        &mut filter_options,
         None,
     ) as i32;
     if status == 0 {
@@ -1377,11 +1377,10 @@ pub unsafe fn s_do_seg_sequence_data(
             seq_data.as_mut_ptr(),
             seq_data.length,
             0,
-            filter_options,
+            ptr(&filter_options),
             &raw mut mask_seqloc,
             None,
         ) as i32;
-        filter_options = s_blast_filter_options_free(filter_options);
     }
     if let Some(is_seq_biased) = is_seq_biased {
         *is_seq_biased = !mask_seqloc.is_null();
@@ -2365,7 +2364,7 @@ pub unsafe fn s_get_align_params(
         query_blk,
         context.sbp,
         context.local_scaling_factor,
-        (*(*context.scoring_params).options).matrix,
+        text_ptr(&(*(*context.scoring_params).options).matrix),
     );
     if status != 0 {
         return None;
@@ -2791,7 +2790,7 @@ pub unsafe extern "C-unwind" fn blast_redo_alignment_core_mt(
                 || program_number == eBlastTypeRpsTblastn
         );
 
-        if 0 == strcmp((*(*scoring_params).options).matrix, c"BLOSUM62_20".as_ptr())
+        if 0 == strcmp(text_ptr(&(*(*scoring_params).options).matrix), c"BLOSUM62_20".as_ptr())
             && compo_adjust_mode == eNoCompositionBasedStats
         {
             /* BLOSUM62_20 only makes sense if
@@ -2810,7 +2809,7 @@ pub unsafe extern "C-unwind" fn blast_redo_alignment_core_mt(
         }
 
         if compo_adjust_mode as i32 > 1
-            && !blast_frequency_data_is_available(CStr::from_ptr((*(*scoring_params).options).matrix))
+            && !blast_frequency_data_is_available(CStr::from_ptr(text_ptr(&(*(*scoring_params).options).matrix)))
         {
             return -1; /* Unsupported matrix */
         }
@@ -2846,7 +2845,7 @@ pub unsafe extern "C-unwind" fn blast_redo_alignment_core_mt(
         }
 
         if compo_adjust_mode != eNoCompositionBasedStats {
-            if 0 == strcmp((*(*scoring_params).options).matrix, c"BLOSUM62_20".as_ptr()) {
+            if 0 == strcmp(text_ptr(&(*(*scoring_params).options).matrix), c"BLOSUM62_20".as_ptr()) {
                 local_scaling_factor = (SCALING_FACTOR / 10) as f64;
             } else {
                 local_scaling_factor = SCALING_FACTOR as f64;
@@ -2954,7 +2953,7 @@ pub unsafe extern "C-unwind" fn blast_redo_alignment_core_mt(
             if compo_adjust_mode as i32 > 1 && position_based == 0 {
                 status_code = blast_composition_workspace_init(
                     n_rrecord_tld[i as usize].insert(blast_composition_workspace_new()),
-                    CStr::from_ptr((*(*scoring_params).options).matrix),
+                    CStr::from_ptr(text_ptr(&(*(*scoring_params).options).matrix)),
                 );
                 if status_code != 0 {
                     break 'function_cleanup;

@@ -23,11 +23,12 @@ use super::rpstblastn_options::CRPSTBlastnOptionsHandle;
 use super::tblastn_options::CTBlastnOptionsHandle;
 use super::tblastx_options::CTBlastxOptionsHandle;
 use ncbi_toolkit::NCBI_THROW;
+use crate::algo::blast::core::c_array::CText;
 use crate::algo::blast::core::blast_options::*;
 use ncbi_toolkit::corelib::ncbiexpt::CException;
 use ncbi_toolkit::corelib::string;
 use core::cell::Cell;
-use core::ffi::{CStr, c_char};
+use core::ffi::CStr;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -297,7 +298,7 @@ impl CBlastOptionsHandle {
     }
 
     /// The caller has to free the string.
-    pub fn get_filter_string(&self) -> *mut c_char {
+    pub fn get_filter_string(&self) -> Option<CText> {
         self.m_Opts.get_filter_string()
     }
 

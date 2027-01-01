@@ -8,31 +8,28 @@ use super::query_data::{ILocalQueryData, IQueryFactory};
 use super::setup_factory::{CSetupFactory, TBlastScoreBlk};
 use ncbi_toolkit::NCBI_THROW;
 use crate::algo::blast::core::blast_options::*;
-use crate::algo::blast::core::c_array::ptr;
+use crate::algo::blast::core::c_array::{CText, ptr};
 use crate::algo::blast::core::blast_parameters::blast_effective_lengths_parameters_new;
 use crate::algo::blast::core::blast_program::EBlastProgramType;
 use crate::algo::blast::core::blast_query_info::*;
 use crate::algo::blast::core::blast_setup::blast_calc_eff_lengths;
 use ncbi_toolkit::corelib::ncbiexpt::CException;
-use core::ffi::c_char;
-use core::ptr::null_mut;
 use std::sync::Arc;
 
 /// Auxiliary class to disable filtering for efficiency, as the effective search space calculation
 /// doesn't care about filtering, and to put it back.
 struct CFilteringMemento<'a> {
     m_OptsMemento: &'a CBlastOptionsMemento,
-    m_FilterString: *mut c_char,
-    m_FilterOpts: *mut SBlastFilterOptions,
+    m_FilterString: Option<CText>,
+    m_FilterOpts: Option<Box<SBlastFilterOptions>>,
 }
 
 impl<'a> CFilteringMemento<'a> {
     fn new(opts_memento: &'a CBlastOptionsMemento) -> Self {
         unsafe {
-            let query_opts = opts_memento.m_QueryOpts;
-            let retval = CFilteringMemento { m_OptsMemento: opts_memento, m_FilterString: (*query_opts).filter_string, m_FilterOpts: (*query_opts).filtering_options };
-            (*query_opts).filter_string = null_mut();
-            s_blast_filter_options_new(&mut (*query_opts).filtering_options, eEmpty);
+            let query_opts = &mut *opts_memento.m_QueryOpts;
+            let retval = CFilteringMemento { m_OptsMemento: opts_memento, m_FilterString: query_opts.filter_string.take(), m_FilterOpts: query_opts.filtering_options.take() };
+            s_blast_filter_options_new(&mut query_opts.filtering_options, eEmpty);
             retval
         }
     }
@@ -41,10 +38,9 @@ impl<'a> CFilteringMemento<'a> {
 impl Drop for CFilteringMemento<'_> {
     fn drop(&mut self) {
         unsafe {
-            let query_opts = self.m_OptsMemento.m_QueryOpts;
-            (*query_opts).filter_string = self.m_FilterString;
-            s_blast_filter_options_free((*query_opts).filtering_options);
-            (*query_opts).filtering_options = self.m_FilterOpts;
+            let query_opts = &mut *self.m_OptsMemento.m_QueryOpts;
+            query_opts.filter_string = self.m_FilterString.take();
+            query_opts.filtering_options = self.m_FilterOpts.take();
         }
     }
 }

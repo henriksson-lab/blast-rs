@@ -7,7 +7,6 @@ use super::blast_input_aux::*;
 use super::cmdline_flags::*;
 use crate::algo::blast::api::blast_options::{CBlastOptions, EAPILocality};
 use crate::algo::blast::api::blast_options_handle::{CBlastOptionsFactory, CBlastOptionsHandle};
-use crate::algo::blast::api::blast_aux::{CPSIBlastOptions};
 use crate::algo::blast::api::blast_types::*;
 use crate::algo::blast::api::local_db_adapter::CLocalDbAdapter;
 use crate::algo::blast::api::msa_pssm_input::CPsiBlastInputClustalW;
@@ -52,10 +51,9 @@ use ncbi_toolkit::util::format_guess::{CFormatGuess, EFormat};
 use ncbi_toolkit::util::line_reader::{CStreamLineReader, EEOLStyle, ILineReader};
 use ncbi_toolkit::util::range::TSeqRange;
 use ncbi_toolkit::{NCBI_THROW, STR};
-use core::ptr::null_mut;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::{CStr, CString};
+use std::ffi::CString;
 use std::os::unix::ffi::OsStrExt;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -284,7 +282,7 @@ impl IBlastCmdLineArgs for CWindowSizeArg {
             opt.set_window_size(args.get(kArgWindowSize)?.as_integer()?)?;
         } else {
             let mut window = -1;
-            unsafe { blast_get_suggested_window_size(opt.get_program_type(), opt.get_matrix_name().map_or(std::ptr::null(), CStr::as_ptr), &mut window) };
+            blast_get_suggested_window_size(opt.get_program_type(), opt.get_matrix_name().map(|m| m.into()), &mut window);
             if window != -1 {
                 opt.set_window_size(window)?;
             }
@@ -352,7 +350,7 @@ impl IBlastCmdLineArgs for CWordThresholdArg {
             opt.set_word_threshold(args.get(kArgWordScoreThreshold)?.as_double()?)?;
         } else if s_is_default_word_threshold(opt.get_program(), opt.get_word_threshold()) {
             let mut threshold = -1.0;
-            unsafe { blast_get_suggested_threshold(opt.get_program_type(), opt.get_matrix_name().map_or(std::ptr::null(), CStr::as_ptr), &mut threshold) };
+            blast_get_suggested_threshold(opt.get_program_type(), opt.get_matrix_name().map(|m| m.into()), &mut threshold);
             if threshold != -1.0 {
                 opt.set_word_threshold(threshold)?;
             }
@@ -1295,16 +1293,11 @@ impl CPsiBlastArgs {
 
     /// Auxiliary function to create a PSSM from a multiple sequence alignment file
     fn x_create_pssm_from_msa(mut input_stream: CNcbiIstreamRef, opt: &CBlastOptions, save_ascii_pssm: bool, msa_master_idx: u32, ignore_pssm_tmplt_seq: bool) -> Result<Arc<CPssmWithParameters>, CException> {
-        let psiblast_opts = unsafe {
-            let mut p = null_mut();
-            psi_blast_options_new(&mut p);
-            CPSIBlastOptions::new(p)
-        };
+        let mut psiblast_opts = None;
+        psi_blast_options_new(&mut psiblast_opts);
+        let mut psiblast_opts = psiblast_opts.unwrap_or_default();
         let diags = psi_diagnostics_request_new_ex(save_ascii_pssm as u8);
-        let psiblast_opts = unsafe {
-            (*psiblast_opts.get()).nsg_compatibility_mode = ignore_pssm_tmplt_seq as u8;
-            *psiblast_opts.get()
-        };
+        psiblast_opts.nsg_compatibility_mode = ignore_pssm_tmplt_seq as u8;
         let mut pssm_input =
             CPsiBlastInputClustalW::new(&mut input_stream, &psiblast_opts, opt.get_matrix_name().as_deref(), Some(&diags), None, opt.get_gap_opening_cost(), opt.get_gap_extension_cost(), msa_master_idx)?;
         Ok(Arc::new(CPssmEngine::from_data(&mut pssm_input)?.run()?))

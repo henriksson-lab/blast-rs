@@ -121,7 +121,7 @@ for i, r in enumerate(rows):
     def add(a, c, t, dst_r, dst_c):
         if base(t) in SCALAR:
             dst_r.append(bits(a, t)); dst_c.append(f'TB({c})')
-        elif t.startswith('&'):
+        elif t.startswith('&') or t.startswith('Box<') or t == 'TextRef':
             dst_r.append('1'); dst_c.append(f'({c}) != 0')
         elif t.startswith('*'):
             dst_r.append(f'!{a}.is_null() as u64'); dst_c.append(f'({c}) != 0')
@@ -160,7 +160,9 @@ for i, r in enumerate(rows):
     if ret and ret != '!':
         if 'return' not in exclude.get(r['c_name'], ()):
             add('trace_r', 'trace_r', ret, rr, cr)
-            if m := re.match(r'Option<Box<(\w+)>>$', ret):
+            if m := re.match(r'Box<(\w+)>$', ret):
+                ptr('core::ptr::from_ref(&*trace_r)', 'trace_r', f'*mut {m.group(1)}')
+            elif m := re.match(r'Option<Box<(\w+)>>$', ret):
                 ptr('trace_r.as_deref().map_or(core::ptr::null(), |p| core::ptr::from_ref(p))', 'trace_r', f'*mut {m.group(1)}')
             else:
                 ptr('trace_r', 'trace_r', ret)

@@ -42,7 +42,6 @@ use ncbi_toolkit::objects::seqloc::*;
 use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::CSeqDB;
 use ncbi_toolkit::{NCBI_THROW, STR};
 use core::ptr::{NonNull, null_mut};
-use libc::strcasecmp;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -280,8 +279,8 @@ impl CSetupFactory {
         let queries = query_data.get_sequence_blk()?;
 
         unsafe {
-            let matrix = (*opts_memento.m_ScoringOpts).matrix;
-            if !matrix.is_null() && strcasecmp(c"identity".as_ptr(), matrix) == 0 && (*opts_memento.m_ExtnOpts).composition_based_stats > 0 {
+            let matrix = (&(*opts_memento.m_ScoringOpts).matrix).as_ref();
+            if matrix.is_some_and(|m| m.as_text().is("identity")) && (*opts_memento.m_ExtnOpts).composition_based_stats > 0 {
                 (*opts_memento.m_ExtnOpts).composition_based_stats = 0;
                 let os = b"Composition-based statistics cannot be used with the IDENTITY matrix, resetting the composition-based statistics option to 0".to_vec();
                 search_messages.add_message_all_queries(eBlastSevWarning, 0, os);
@@ -385,20 +384,19 @@ impl CSetupFactory {
             let hit_opts = opts_memento.m_HitSaveOpts;
             let composition_based_stats = (*opts_memento.m_ExtnOpts).composition_based_stats;
             let gapped_calculation = (*opts_memento.m_ScoringOpts).gapped_calculation;
-            let mut filt_opts = (*hit_opts).hsp_filt_opt;
-            if !filt_opts.is_null() && !(*filt_opts).best_hit.is_null() && (*(*filt_opts).best_hit).score_edge == 0.0 {
-                filt_opts = null_mut();
-            }
+            let filt_opts = (&(*hit_opts).hsp_filt_opt).as_deref().filter(|o| o.best_hit.as_ref().is_none_or(|b| b.score_edge != 0.0));
+            let best_hit = filt_opts.filter(|o| (o.best_hit_stage & ePrelimSearch) != 0).and_then(|o| o.best_hit.as_deref());
+            let culling_opts = filt_opts.filter(|o| (o.culling_stage & ePrelimSearch) != 0).and_then(|o| o.culling_opts.as_deref());
 
             let mut writer_info = if blast_program_is_mapping(opts_memento.m_ProgramType) != 0 {
                 let params = blast_hsp_mapper_params_new(hit_opts, opts_memento.m_ScoringOpts);
                 blast_hsp_mapper_info_new(params)
-            } else if !filt_opts.is_null() && !(*filt_opts).best_hit.is_null() && ((*filt_opts).best_hit_stage & ePrelimSearch) != 0 {
-                let params = blast_hsp_best_hit_params_new(hit_opts, (*filt_opts).best_hit, composition_based_stats, gapped_calculation);
+            } else if let Some(best_hit) = best_hit {
+                let params = blast_hsp_best_hit_params_new(hit_opts, best_hit, composition_based_stats, gapped_calculation);
                 (*params).overhang = 0.0;
                 blast_hsp_best_hit_info_new(params)
-            } else if !filt_opts.is_null() && !(*filt_opts).culling_opts.is_null() && ((*filt_opts).culling_stage & ePrelimSearch) != 0 {
-                let params = blast_hsp_culling_params_new(hit_opts, (*filt_opts).culling_opts, composition_based_stats, gapped_calculation);
+            } else if let Some(culling_opts) = culling_opts {
+                let params = blast_hsp_culling_params_new(hit_opts, culling_opts, composition_based_stats, gapped_calculation);
                 // An extra hit is kept
                 if (*params).culling_max > 1 {
                     (*params).culling_max += 3;
@@ -423,15 +421,14 @@ impl CSetupFactory {
         unsafe {
             let mut pipe_info: *mut BlastHSPPipeInfo = null_mut();
             let hit_opts = opts_memento.m_HitSaveOpts;
-            let filt_opts = (*hit_opts).hsp_filt_opt;
-            if !filt_opts.is_null() {
+            if let Some(filt_opts) = (&(*hit_opts).hsp_filt_opt).as_deref() {
                 let composition_based_stats = (*opts_memento.m_ExtnOpts).composition_based_stats;
                 let gapped_calculation = (*opts_memento.m_ScoringOpts).gapped_calculation;
-                if !(*filt_opts).best_hit.is_null() && ((*filt_opts).best_hit_stage & eTracebackSearch) != 0 {
-                    let params = blast_hsp_best_hit_params_new(hit_opts, (*filt_opts).best_hit, composition_based_stats, gapped_calculation);
+                if let Some(best_hit) = filt_opts.best_hit.as_deref().filter(|_| (filt_opts.best_hit_stage & eTracebackSearch) != 0) {
+                    let params = blast_hsp_best_hit_params_new(hit_opts, best_hit, composition_based_stats, gapped_calculation);
                     blast_hsp_pipe_info_add(&mut pipe_info, blast_hsp_best_hit_pipe_info_new(params));
-                } else if !(*filt_opts).culling_opts.is_null() && ((*filt_opts).culling_stage & eTracebackSearch) != 0 {
-                    let params = blast_hsp_culling_params_new(hit_opts, (*filt_opts).culling_opts, composition_based_stats, gapped_calculation);
+                } else if let Some(culling_opts) = filt_opts.culling_opts.as_deref().filter(|_| (filt_opts.culling_stage & eTracebackSearch) != 0) {
+                    let params = blast_hsp_culling_params_new(hit_opts, culling_opts, composition_based_stats, gapped_calculation);
                     blast_hsp_pipe_info_add(&mut pipe_info, blast_hsp_culling_pipe_info_new(params));
                 }
             }

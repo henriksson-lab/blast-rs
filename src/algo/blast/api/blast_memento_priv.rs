@@ -2,8 +2,6 @@
 use super::blast_options::CBlastOptions;
 use crate::algo::blast::core::blast_options::*;
 use crate::algo::blast::core::blast_program::EBlastProgramType;
-use core::ptr::null_mut;
-use libc::{malloc, memcpy};
 use std::sync::Arc;
 
 /// Class to capture a snapshot of the CBlastOptions's state. It points to the structures
@@ -75,12 +73,7 @@ impl<'a> CEffectiveSearchSpacesMemento<'a> {
     pub fn new(options: &'a CBlastOptions) -> Self {
         unsafe {
             let eff_len_orig = options.m_Local.m_EffLenOpts.release();
-            let mut eff_len_replace: *mut BlastEffectiveLengthsOptions = null_mut();
-            blast_effective_lengths_options_new(&mut eff_len_replace);
-            memcpy(eff_len_replace.cast(), eff_len_orig.cast(), size_of::<BlastEffectiveLengthsOptions>());
-            let bytes = size_of::<i64>().wrapping_mul((*eff_len_orig).num_searchspaces as usize);
-            (*eff_len_replace).searchsp_eff = malloc(bytes).cast();
-            memcpy((*eff_len_replace).searchsp_eff.cast(), (*eff_len_orig).searchsp_eff.cast(), bytes);
+            let eff_len_replace = Box::into_raw(Box::new((*eff_len_orig).clone()));
             options.m_Local.m_EffLenOpts.reset(eff_len_replace);
             CEffectiveSearchSpacesMemento { m_Options: options, m_EffLenOrig: eff_len_orig }
         }

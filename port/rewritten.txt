@@ -168,3 +168,24 @@ BlastScoringParametersFree | gone | a Box owns it
 BlastEffectiveLengthsParametersFree | gone | a Box owns it
 BlastLinkHSPParametersFree | gone | a Box owns it
 BlastHitSavingParametersFree | gone | BlastHitSavingParameters owns its memory
+SDustOptionsFree | gone | a Box owns it
+SSegOptionsFree | gone | a Box owns it
+SWindowMaskerOptionsFree | gone | a Box owns it
+SRepeatFilterOptionsFree | gone | a Box owns it
+SReadQualityOptionsFree | gone | a Box owns it
+BlastInitialWordOptionsFree | gone | a Box owns it
+BlastExtensionOptionsFree | gone | a Box owns it
+PSIBlastOptionsFree | gone | a Box owns it
+BlastDatabaseOptionsFree | gone | a Box owns it
+BlastHSPBestHitOptionsFree | gone | a Box owns it
+BlastHSPCullingOptionsFree | gone | a Box owns it
+BlastHSPSubjectBestHitOptionsFree | gone | a Box owns it
+SBlastFilterOptionsFree | gone | SBlastFilterOptions owns its memory
+BlastQuerySetUpOptionsFree | gone | QuerySetUpOptions owns its memory
+BlastScoringOptionsFree | gone | BlastScoringOptions owns its memory
+BlastEffectiveLengthsOptionsFree | gone | BlastEffectiveLengthsOptions owns its memory
+LookupTableOptionsFree | gone | LookupTableOptions owns its memory
+BlastHitSavingOptionsFree | gone | BlastHitSavingOptions owns its memory
+BlastHSPFilteringOptionsFree | gone | BlastHSPFilteringOptions owns its memory
+BlastScoringOptionsDup | gone | BlastScoringOptions::clone()
+BLAST_FillEffectiveLengthsOptions | -num_searchsp | the slice has a length

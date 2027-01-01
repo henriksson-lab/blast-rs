@@ -11,33 +11,32 @@ use super::core_ref::CCoreRef;
 use ncbi_toolkit::NCBI_THROW;
 use crate::algo::blast::composition_adjustment::composition_constants::{ECompoAdjustModes, eNoCompositionBasedStats};
 use crate::algo::blast::core::blast_message::Blast_Message;
-use crate::algo::blast::core::blast_def::{eBoth, sfree};
+use crate::algo::blast::core::blast_def::eBoth;
 use crate::algo::blast::core::blast_filter::{blast_filtering_options_from_string, blast_filtering_options_to_string};
 use crate::algo::blast::core::blast_options::*;
 use crate::algo::blast::core::blast_program::*;
 use crate::algo::blast::core::hspfilter_besthit::*;
-use crate::algo::blast::core::ncbi_std::blast_mem_dup;
+use crate::algo::blast::core::c_array::{CArray, CText, TextRef};
 use ncbi_toolkit::corelib::ncbiexpt::CException;
 use ncbi_toolkit::corelib::string;
 use ncbi_toolkit::objects::seqloc::ENa_strand;
 use core::cell::{Cell, RefCell};
-use core::ffi::{CStr, c_char};
+use core::ffi::CStr;
 use core::ptr::null_mut;
-use libc::{calloc, memcmp, strdup};
 
 /// Some subject sequences use a value of -1 for "no filtering of this kind".
 const kInvalidFilterValue: i32 = -1;
 
-/// A C string that may be null, of a structure of the options
-fn s_c_str(p: &*mut c_char) -> Option<&CStr> {
-    // Safety: the strings of the options are null or have an end
-    if p.is_null() { None } else { Some(unsafe { CStr::from_ptr(*p) }) }
+fn s_c_str(s: &Option<CText>) -> Option<&CStr> {
+    s.as_deref()
 }
 
-/// Puts a copy of a string into a structure of the options, which owns it.
-fn s_set_c_str(p: &Cell<*mut c_char>, s: Option<&CStr>) {
-    // Safety: the strings of the options were allocated with malloc or are null
-    unsafe { libc::free(p.replace(s.map_or(null_mut(), |s| strdup(s.as_ptr()))).cast()) };
+/// One of the structures of the options, for changes
+macro_rules! OPTS {
+    ($o:expr) => {
+        // Safety: the structure exists as long as the object it is taken from, and a setter is the only one that uses it then
+        unsafe { &mut *$o.get() }
+    };
 }
 
 /// A member of one of the structures of the options, which always exist
@@ -176,16 +175,15 @@ FIELDS! {
 macro_rules! FILTER_FIELDS {
     ($($get:ident $set:ident $o:ident.$f:ident: $t:ident, $none:expr, $new:ident;)*) => { impl CBlastOptionsLocal {
         $(pub fn $get(&self) -> $t {
-            // Safety: null or a structure of the options
-            unsafe { self.x_filtering_options().$o.as_ref() }.map_or($none as $t, |o| o.$f)
+            self.x_filtering_options().$o.as_ref().map_or($none as $t, |o| o.$f)
         }
         pub fn $set(&self, x: $t) {
-            unsafe {
-                let o = &raw mut (*self.m_QueryOpts_filtering()).$o;
-                if (*o).is_null() {
-                    $new(o);
-                }
-                (**o).$f = x;
+            let o = &mut self.x_set_filtering_options().$o;
+            if o.is_none() {
+                $new(o);
+            }
+            if let Some(o) = o {
+                o.$f = x;
             }
         })*
     } };
@@ -205,40 +203,35 @@ FILTER_FIELDS! {
 
 /// Getter and setter that switch a kind of filtering on, with its defaults, or off.
 macro_rules! FILTER_SWITCHES {
-    ($($get:ident $set:ident $o:ident, $new:ident, $free:ident;)*) => { impl CBlastOptionsLocal {
+    ($($get:ident $set:ident $o:ident, $new:ident;)*) => { impl CBlastOptionsLocal {
         $(pub fn $get(&self) -> bool {
-            !self.x_filtering_options().$o.is_null()
+            self.x_filtering_options().$o.is_some()
         }
         pub fn $set(&self, val: bool) {
-            unsafe {
-                let o = &raw mut (*self.m_QueryOpts_filtering()).$o;
-                if !(*o).is_null() {
-                    *o = $free(*o); // free previous structure so we provide defaults.
-                }
-                if !val {
-                    return; // filtering should be turned off
-                }
-                $new(o);
+            let o = &mut self.x_set_filtering_options().$o;
+            *o = None; // free previous structure so we provide defaults.
+            if !val {
+                return; // filtering should be turned off
             }
+            $new(o);
         })*
     } };
 }
 
 FILTER_SWITCHES! {
-    get_dust_filtering set_dust_filtering dust_options, s_dust_options_new, s_dust_options_free;
-    get_seg_filtering set_seg_filtering seg_options, s_seg_options_new, s_seg_options_free;
-    get_repeat_filtering set_repeat_filtering repeat_filter_options, s_repeat_filter_options_new, s_repeat_filter_options_free;
-    get_read_quality_filtering set_read_quality_filtering read_quality_options, s_read_quality_options_new, s_read_quality_options_free;
+    get_dust_filtering set_dust_filtering dust_options, s_dust_options_new;
+    get_seg_filtering set_seg_filtering seg_options, s_seg_options_new;
+    get_repeat_filtering set_repeat_filtering repeat_filter_options, s_repeat_filter_options_new;
+    get_read_quality_filtering set_read_quality_filtering read_quality_options, s_read_quality_options_new;
 }
 
 impl CBlastOptionsLocal {
-    fn m_QueryOpts_filtering(&self) -> *mut SBlastFilterOptions {
-        CELL!(&self.m_QueryOpts, filtering_options).get()
+    fn x_filtering_options(&self) -> &SBlastFilterOptions {
+        self.x_set_filtering_options()
     }
 
-    fn x_filtering_options(&self) -> CCoreRef<'_, SBlastFilterOptions> {
-        // Safety: the options always have this structure
-        unsafe { CCoreRef::new(self.m_QueryOpts_filtering()) }.expect("there are filtering options")
+    fn x_set_filtering_options(&self) -> &mut SBlastFilterOptions {
+        OPTS!(self.m_QueryOpts).filtering_options.as_mut().expect("there are filtering options")
     }
 
     pub fn get_program(&self) -> EProgram {
@@ -268,8 +261,8 @@ impl CBlastOptionsLocal {
     }
 
     pub fn set_matrix_name(&self, matrix: Option<&CStr>) {
-        if matrix.is_some() {
-            s_set_c_str(CELL!(&self.m_ScoringOpts, matrix), matrix);
+        if let Some(matrix) = matrix {
+            OPTS!(self.m_ScoringOpts).matrix = Some(matrix.into());
         }
     }
 
@@ -298,46 +291,36 @@ impl CBlastOptionsLocal {
         }
     }
 
-    /// The caller has to free the string.
-    pub fn get_filter_string(&self) -> *mut c_char {
-        unsafe {
-            let o = self.m_QueryOpts.get();
-            if (*o).filter_string.is_null() {
-                return blast_filtering_options_to_string((*o).filtering_options);
-            }
-            strdup((*o).filter_string)
+    pub fn get_filter_string(&self) -> Option<CText> {
+        let o = OPTS!(self.m_QueryOpts);
+        if o.filter_string.is_none() {
+            return blast_filtering_options_to_string(o.filtering_options.as_deref());
         }
+        o.filter_string.clone()
     }
 
     pub fn set_filter_string(&self, f: Option<&CStr>) {
         let Some(f) = f else { return };
-        unsafe {
-            let o = self.m_QueryOpts.get();
-            // Free if there is something here already.
-            sfree!((*o).filter_string);
-            (*o).filter_string = strdup(f.as_ptr());
+        let o = OPTS!(self.m_QueryOpts);
+        // Free if there is something here already.
+        o.filter_string = Some(f.into());
 
-            let mut new_opts: *mut SBlastFilterOptions = null_mut();
-            // Repeat filtering is only allowed for blastn.
-            blast_filtering_options_from_string(self.get_program_type(), f.as_ptr(), &mut new_opts, None);
+        let mut new_opts = None;
+        // Repeat filtering is only allowed for blastn.
+        blast_filtering_options_from_string(self.get_program_type(), Some(f.into()), &mut new_opts, None);
 
-            if !(*o).filtering_options.is_null() {
-                let old_opts = (*o).filtering_options;
-                (*o).filtering_options = null_mut();
-                s_blast_filter_options_merge(&mut (*o).filtering_options, old_opts, new_opts);
-                s_blast_filter_options_free(old_opts);
-                s_blast_filter_options_free(new_opts);
-            } else {
-                (*o).filtering_options = new_opts;
-            }
+        if let Some(old_opts) = o.filtering_options.take() {
+            s_blast_filter_options_merge(&mut o.filtering_options, Some(&old_opts), new_opts.as_deref());
+        } else {
+            o.filtering_options = new_opts;
+        }
 
-            let program_type = self.get_program_type();
-            if program_type != eBlastTypeBlastn
-                && program_type != eBlastTypeMapping
-                && !(*(*o).filtering_options).repeat_filter_options.is_null()
-            {
-                (*(*o).filtering_options).repeat_filter_options = s_repeat_filter_options_free((*(*o).filtering_options).repeat_filter_options);
-            }
+        let program_type = self.get_program_type();
+        if program_type != eBlastTypeBlastn
+            && program_type != eBlastTypeMapping
+            && let Some(o) = &mut o.filtering_options
+        {
+            o.repeat_filter_options = None;
         }
     }
 
@@ -346,33 +329,24 @@ impl CBlastOptionsLocal {
     }
 
     pub fn set_mask_at_hash(&self, val: bool) {
-        // Safety: the options always have this structure
-        unsafe { (*self.m_QueryOpts_filtering()).mask_at_hash = val as u8 }
+        self.x_set_filtering_options().mask_at_hash = val as u8;
     }
 
     pub fn get_repeat_filtering_db(&self) -> Option<&CStr> {
-        // Safety: null or a structure of the options
-        unsafe { self.x_filtering_options().repeat_filter_options.as_ref() }.and_then(|o| s_c_str(&o.database))
+        self.x_filtering_options().repeat_filter_options.as_ref().and_then(|o| s_c_str(&o.database))
     }
 
     pub fn set_repeat_filtering_db(&self, db: Option<&CStr>) {
         let Some(db) = db else { return };
-        unsafe { s_repeat_filter_options_reset_db(&mut (*self.m_QueryOpts_filtering()).repeat_filter_options, db.as_ptr()) };
+        s_repeat_filter_options_reset_db(&mut self.x_set_filtering_options().repeat_filter_options, Some(db.into()));
     }
 
     pub fn get_window_masker_database(&self) -> Option<&CStr> {
-        // Safety: null or a structure of the options, and null or a string
-        unsafe { self.x_filtering_options().window_masker_options.as_ref().and_then(|o| (!o.database.is_null()).then(|| CStr::from_ptr(o.database))) }
+        self.x_filtering_options().window_masker_options.as_ref().and_then(|o| s_c_str(&o.database))
     }
 
     pub fn set_window_masker_database(&self, db: Option<&CStr>) {
-        unsafe {
-            let o = &raw mut (*self.m_QueryOpts_filtering()).window_masker_options;
-            if (*o).is_null() {
-                s_window_masker_options_new(o);
-            }
-            s_window_masker_options_reset_db(o, db.map_or(null_mut(), |x| x.as_ptr().cast_mut()));
-        }
+        s_window_masker_options_reset_db(&mut self.x_set_filtering_options().window_masker_options, db.map(TextRef::from));
     }
 
     pub fn get_smith_waterman_mode(&self) -> bool {
@@ -383,25 +357,18 @@ impl CBlastOptionsLocal {
         CELL!(&self.m_ExtnOpts, e_tback_ext).set(if m { eSmithWatermanTbck } else { eDynProgTbck });
     }
 
-    fn x_hsp_filt_opt(&self) -> Option<CCoreRef<'_, BlastHSPFilteringOptions>> {
-        let opt = CELL!(&self.m_HitSaveOpts, hsp_filt_opt).get();
-        // Safety: null or a structure of the options
-        unsafe { CCoreRef::new(opt) }
+    fn x_hsp_filt_opt(&self) -> Option<&BlastHSPFilteringOptions> {
+        OPTS!(self.m_HitSaveOpts).hsp_filt_opt.as_deref()
     }
 
     /// The same, which this creates if there is none
-    fn x_make_hsp_filt_opt(&self) -> *mut BlastHSPFilteringOptions {
-        let opt = CELL!(&self.m_HitSaveOpts, hsp_filt_opt);
-        if opt.get().is_null() {
-            // Safety: it only allocates
-            opt.set(unsafe { blast_hsp_filtering_options_new() });
-        }
-        opt.get()
+    fn x_make_hsp_filt_opt(&self) -> &mut BlastHSPFilteringOptions {
+        OPTS!(self.m_HitSaveOpts).hsp_filt_opt.get_or_insert_with(blast_hsp_filtering_options_new)
     }
 
     pub fn get_culling_limit(&self) -> i32 {
         let culling_limit = CELL!(&self.m_HitSaveOpts, culling_limit).get();
-        debug_assert!((culling_limit != 0) == self.x_hsp_filt_opt().is_some_and(|o| !o.culling_opts.is_null()));
+        debug_assert!((culling_limit != 0) == self.x_hsp_filt_opt().is_some_and(|o| o.culling_opts.is_some()));
         culling_limit
     }
 
@@ -409,38 +376,31 @@ impl CBlastOptionsLocal {
         if s <= 0 {
             return;
         }
-        // Safety: these are structures of the options
-        unsafe {
-            let opt = self.x_make_hsp_filt_opt();
-            if (*opt).culling_opts.is_null() {
-                let mut culling = blast_hsp_culling_options_new(s);
-                blast_hsp_filtering_options_add_culling(opt, &mut culling, eBoth);
-                debug_assert!(culling.is_null());
-            } else {
-                (*(*opt).culling_opts).max_hits = s;
-            }
+        let opt = self.x_make_hsp_filt_opt();
+        if let Some(culling_opts) = &mut opt.culling_opts {
+            culling_opts.max_hits = s;
+        } else {
+            let mut culling = Some(blast_hsp_culling_options_new(s));
+            blast_hsp_filtering_options_add_culling(opt, &mut culling, eBoth);
+            debug_assert!(culling.is_none());
         }
         CELL!(&self.m_HitSaveOpts, culling_limit).set(s);
     }
 
     fn x_best_hit(&self) -> Option<&BlastHSPBestHitOptions> {
-        // Safety: null or a structure of the options
-        self.x_hsp_filt_opt().and_then(|o| unsafe { o.best_hit.as_ref() })
+        self.x_hsp_filt_opt().and_then(|o| o.best_hit.as_deref())
     }
 
     /// Sets the values that are given; the others have defaults if there were no such options.
     fn x_set_best_hit(&self, overhang: Option<f64>, score_edge: Option<f64>) {
-        // Safety: these are structures of the options
-        unsafe {
-            let opt = self.x_make_hsp_filt_opt();
-            if let Some(best_hit) = (*opt).best_hit.as_mut() {
-                best_hit.overhang = overhang.unwrap_or(best_hit.overhang);
-                best_hit.score_edge = score_edge.unwrap_or(best_hit.score_edge);
-            } else {
-                let mut best_hit_opts = blast_hsp_best_hit_options_new(overhang.unwrap_or(kBestHit_OverhangDflt), score_edge.unwrap_or(kBestHit_ScoreEdgeDflt));
-                blast_hsp_filtering_options_add_best_hit(opt, &mut best_hit_opts, eBoth);
-                debug_assert!(best_hit_opts.is_null());
-            }
+        let opt = self.x_make_hsp_filt_opt();
+        if let Some(best_hit) = &mut opt.best_hit {
+            best_hit.overhang = overhang.unwrap_or(best_hit.overhang);
+            best_hit.score_edge = score_edge.unwrap_or(best_hit.score_edge);
+        } else {
+            let mut best_hit_opts = Some(blast_hsp_best_hit_options_new(overhang.unwrap_or(kBestHit_OverhangDflt), score_edge.unwrap_or(kBestHit_ScoreEdgeDflt)));
+            blast_hsp_filtering_options_add_best_hit(opt, &mut best_hit_opts, eBoth);
+            debug_assert!(best_hit_opts.is_none());
         }
     }
 
@@ -461,20 +421,17 @@ impl CBlastOptionsLocal {
     }
 
     pub fn set_subject_best_hit(&self) {
-        // Safety: these are structures of the options
-        unsafe {
-            let opt = self.x_make_hsp_filt_opt();
-            if (*opt).subject_besthit_opts.is_null() {
-                let is_protein = (blast_program_is_nucleotide(e_program_to_e_blast_program_type(self.m_Program.get())) == 0) as u8;
-                let mut besthit = blast_hsp_subject_best_hit_options_new(is_protein);
-                blast_hsp_filtering_options_add_subject_best_hit(opt, &mut besthit);
-                debug_assert!(besthit.is_null());
-            }
+        let opt = self.x_make_hsp_filt_opt();
+        if opt.subject_besthit_opts.is_none() {
+            let is_protein = (blast_program_is_nucleotide(e_program_to_e_blast_program_type(self.m_Program.get())) == 0) as u8;
+            let mut besthit = Some(blast_hsp_subject_best_hit_options_new(is_protein));
+            blast_hsp_filtering_options_add_subject_best_hit(opt, &mut besthit);
+            debug_assert!(besthit.is_none());
         }
     }
 
     pub fn get_subject_best_hit(&self) -> bool {
-        self.x_hsp_filt_opt().is_some_and(|o| !o.subject_besthit_opts.is_null())
+        self.x_hsp_filt_opt().is_some_and(|o| o.subject_besthit_opts.is_some())
     }
 
     pub fn get_cutoff_score_coeffs(&self) -> Vec<f64> {
@@ -491,15 +448,12 @@ impl CBlastOptionsLocal {
 
     /// The search spaces, at least `num` of them. New ones are 0.
     fn x_searchspaces(&self, num: usize) -> &[Cell<i64>] {
-        let (num_searchspaces, searchsp_eff) = (CELL!(&self.m_EffLenOpts, num_searchspaces), CELL!(&self.m_EffLenOpts, searchsp_eff));
-        // Safety: the array was allocated with malloc or is null
-        unsafe {
-            if num_searchspaces.get() < num as i32 {
-                num_searchspaces.set(num as i32);
-                libc::free(searchsp_eff.replace(calloc(num, size_of::<i64>()).cast()).cast());
-            }
-            core::slice::from_raw_parts(searchsp_eff.get().cast(), num_searchspaces.get() as usize)
+        let o = OPTS!(self.m_EffLenOpts);
+        if o.num_searchspaces < num as i32 {
+            o.num_searchspaces = num as i32;
+            o.searchsp_eff = Some(CArray::new(0, num));
         }
+        Cell::from_mut(o.searchsp_eff.as_deref_mut().unwrap_or_default()).as_slice_of_cells()
     }
 
     pub fn set_effective_search_space(&self, eff: i64) {
@@ -519,7 +473,7 @@ impl CBlastOptionsLocal {
 
     pub fn set_phi_pattern(&self, pattern: Option<&CStr>, is_dna: bool) {
         CELL!(&self.m_LutOpts, lut_type).set(if is_dna { ePhiNaLookupTable } else { ePhiLookupTable });
-        s_set_c_str(CELL!(&self.m_LutOpts, phi_pattern), pattern);
+        OPTS!(self.m_LutOpts).phi_pattern = pattern.map(CText::from);
     }
 
     pub fn get_use_index(&self) -> bool {
@@ -559,13 +513,13 @@ impl CBlastOptionsLocal {
 
     /// All structures zeroed, except those whose constructors only set defaults that suit any program.
     pub fn new() -> Self {
-        fn s_calloc<T>() -> *mut T {
-            unsafe { calloc(1, size_of::<T>()).cast() }
+        fn s_calloc<T: Default>() -> *mut T {
+            Box::into_raw(Box::default())
         }
-        fn s_new<T>(f: unsafe extern "C-unwind" fn(*mut *mut T) -> i16) -> *mut T {
-            let mut p = null_mut();
-            unsafe { f(&mut p) };
-            p
+        fn s_new<T>(f: extern "C-unwind" fn(&mut Option<Box<T>>) -> i16) -> *mut T {
+            let mut p = None;
+            f(&mut p);
+            p.map_or(null_mut(), Box::into_raw)
         }
         // Safety: the structures are new
         CBlastOptionsLocal {
@@ -589,87 +543,20 @@ impl CBlastOptionsLocal {
         }
     }
 
-    // The copies: the structures are copied with their pointers, and these are replaced by copies of what they lead to. Safety: the
-    // structures of the options are valid, and functions of the core free the copies.
-
-    fn x_copy_c_query_set_up_options(query_opts_src: &CQuerySetUpOptions) -> CQuerySetUpOptions {
-        unsafe {
-            let retval = s_mem_dup(query_opts_src.get());
-            let new = &mut *retval;
-            new.filter_string = s_str_dup(new.filter_string);
-            new.filtering_options = s_mem_dup(new.filtering_options);
-            if let Some(new) = new.filtering_options.as_mut() {
-                new.dust_options = s_mem_dup(new.dust_options);
-                new.seg_options = s_mem_dup(new.seg_options);
-                new.repeat_filter_options = s_mem_dup(new.repeat_filter_options);
-                if let Some(o) = new.repeat_filter_options.as_mut() {
-                    o.database = s_str_dup(o.database);
-                }
-                new.window_masker_options = s_mem_dup(new.window_masker_options);
-                if let Some(o) = new.window_masker_options.as_mut() {
-                    o.database = s_str_dup(o.database);
-                }
-                new.read_quality_options = s_mem_dup(new.read_quality_options);
-            }
-            CQuerySetUpOptions::new(retval)
-        }
-    }
-
-    fn x_copy_c_lookup_table_options(lut_opts_src: &CLookupTableOptions) -> CLookupTableOptions {
-        unsafe {
-            let retval = s_mem_dup(lut_opts_src.get());
-            (*retval).phi_pattern = s_str_dup((*retval).phi_pattern);
-            CLookupTableOptions::new(retval)
-        }
-    }
-
-    /// The original does not copy the subject best hit options, only the pointer to them, so that both
-    /// objects free the same memory. Here they are copied as well.
-    fn x_copy_c_blast_hit_saving_options(hit_save_opts_src: &CBlastHitSavingOptions) -> CBlastHitSavingOptions {
-        unsafe {
-            let retval = s_mem_dup(hit_save_opts_src.get());
-            (*retval).hsp_filt_opt = s_mem_dup((*retval).hsp_filt_opt);
-            if let Some(new) = (*retval).hsp_filt_opt.as_mut() {
-                new.best_hit = s_mem_dup(new.best_hit);
-                new.culling_opts = s_mem_dup(new.culling_opts);
-                new.subject_besthit_opts = s_mem_dup(new.subject_besthit_opts);
-            }
-            CBlastHitSavingOptions::new(retval)
-        }
-    }
-
-    fn x_copy_c_blast_scoring_options(scoring_opts_src: &CBlastScoringOptions) -> CBlastScoringOptions {
-        let retval = CBlastScoringOptions::default();
-        unsafe { blast_scoring_options_dup(retval.as_ptr(), scoring_opts_src.get()) };
-        retval
-    }
-
-    fn x_copy_c_blast_effective_lengths_options(eff_len_opts_src: &CBlastEffectiveLengthsOptions) -> CBlastEffectiveLengthsOptions {
-        unsafe {
-            let retval = s_mem_dup(eff_len_opts_src.get());
-            let src = &*eff_len_opts_src.get();
-            if src.num_searchspaces > 0 && !src.searchsp_eff.is_null() {
-                (*retval).searchsp_eff = blast_mem_dup(src.searchsp_eff.cast(), src.num_searchspaces as usize * size_of::<i64>()).cast();
-            }
-            CBlastEffectiveLengthsOptions::new(retval)
-        }
-    }
-
     pub fn get_program_type(&self) -> EBlastProgramType {
         e_program_to_e_blast_program_type(self.m_Program.get())
     }
 
     pub fn validate(&self) -> Result<bool, CException> {
         let mut blmsg = vec![];
-        // Safety: the structures exist
-        let status = unsafe {
+        let status = {
             blast_validate_options(
                 self.get_program_type(),
-                self.m_ExtnOpts.get(),
-                self.m_ScoringOpts.get(),
-                self.m_LutOpts.get(),
-                self.m_InitWordOpts.get(),
-                self.m_HitSaveOpts.get(),
+                OPTS!(self.m_ExtnOpts),
+                OPTS!(self.m_ScoringOpts),
+                OPTS!(self.m_LutOpts),
+                OPTS!(self.m_InitWordOpts),
+                OPTS!(self.m_HitSaveOpts),
                 Some(&mut blmsg),
             )
         };
@@ -711,21 +598,22 @@ impl CBlastOptionsLocal {
     }
 }
 
-/// `x_DoDeepCopy`. Like the original, it does not copy `m_OldStyleMBIndex` (unset there, false here).
+/// `x_DoDeepCopy`. The original does not copy the subject best hit options, only the pointer to them, so that both
+/// objects free the same memory. Here they are copied as well. Like the original, it does not copy `m_OldStyleMBIndex` (unset there, false here).
 impl Clone for CBlastOptionsLocal {
     fn clone(&self) -> Self {
         // Safety: the structures are new
         CBlastOptionsLocal {
-            m_QueryOpts: Self::x_copy_c_query_set_up_options(&self.m_QueryOpts),
-            m_LutOpts: Self::x_copy_c_lookup_table_options(&self.m_LutOpts),
-            m_InitWordOpts: unsafe { CBlastInitialWordOptions::new(s_plain_dup(&self.m_InitWordOpts.view())) },
-            m_ExtnOpts: unsafe { CBlastExtensionOptions::new(s_plain_dup(&self.m_ExtnOpts.view())) },
-            m_HitSaveOpts: Self::x_copy_c_blast_hit_saving_options(&self.m_HitSaveOpts),
-            m_PSIBlastOpts: unsafe { CPSIBlastOptions::new(s_plain_dup(&self.m_PSIBlastOpts.view())) },
-            m_DeltaBlastOpts: unsafe { CPSIBlastOptions::new(s_plain_dup(&self.m_DeltaBlastOpts.view())) },
-            m_DbOpts: unsafe { CBlastDatabaseOptions::new(s_plain_dup(&self.m_DbOpts.view())) },
-            m_ScoringOpts: Self::x_copy_c_blast_scoring_options(&self.m_ScoringOpts),
-            m_EffLenOpts: Self::x_copy_c_blast_effective_lengths_options(&self.m_EffLenOpts),
+            m_QueryOpts: unsafe { CQuerySetUpOptions::new(s_dup(&self.m_QueryOpts.view())) },
+            m_LutOpts: unsafe { CLookupTableOptions::new(s_dup(&self.m_LutOpts.view())) },
+            m_InitWordOpts: unsafe { CBlastInitialWordOptions::new(s_dup(&self.m_InitWordOpts.view())) },
+            m_ExtnOpts: unsafe { CBlastExtensionOptions::new(s_dup(&self.m_ExtnOpts.view())) },
+            m_HitSaveOpts: unsafe { CBlastHitSavingOptions::new(s_dup(&self.m_HitSaveOpts.view())) },
+            m_PSIBlastOpts: unsafe { CPSIBlastOptions::new(s_dup(&self.m_PSIBlastOpts.view())) },
+            m_DeltaBlastOpts: unsafe { CPSIBlastOptions::new(s_dup(&self.m_DeltaBlastOpts.view())) },
+            m_DbOpts: unsafe { CBlastDatabaseOptions::new(s_dup(&self.m_DbOpts.view())) },
+            m_ScoringOpts: unsafe { CBlastScoringOptions::new(s_dup(&self.m_ScoringOpts.view())) },
+            m_EffLenOpts: unsafe { CBlastEffectiveLengthsOptions::new(s_dup(&self.m_EffLenOpts.view())) },
             m_Program: self.m_Program.clone(),
             m_UseMBIndex: self.m_UseMBIndex.clone(),
             m_ForceMBIndex: self.m_ForceMBIndex.clone(),
@@ -736,28 +624,10 @@ impl Clone for CBlastOptionsLocal {
     }
 }
 
-/// `(T*)BlastMemDup(p, sizeof(T))`, null for null
-unsafe fn s_mem_dup<T>(p: *const T) -> *mut T {
-    if p.is_null() { null_mut() } else { blast_mem_dup(p.cast(), size_of::<T>()).cast() }
+/// A copy with all that the structure owns, null for null
+fn s_dup<T: Clone>(p: &Option<CCoreRef<T>>) -> *mut T {
+    p.map_or(null_mut(), |p| Box::into_raw(Box::new(T::clone(p.get_ref()))))
 }
-
-/// The same for structures without pointers
-fn s_plain_dup<T: IPlain>(p: &Option<CCoreRef<T>>) -> *mut T {
-    // Safety: that of the view
-    p.map_or(null_mut(), |p| unsafe { s_mem_dup(&*p) })
-}
-
-/// `strdup()`, null for null
-unsafe fn s_str_dup(p: *const c_char) -> *mut c_char {
-    if p.is_null() { null_mut() } else { strdup(p) }
-}
-
-/// Structures of the core without pointers in them
-trait IPlain {}
-impl IPlain for BlastInitialWordOptions {}
-impl IPlain for BlastExtensionOptions {}
-impl IPlain for PSIBlastOptions {}
-impl IPlain for BlastDatabaseOptions {}
 
 /// Convert the module's error message, if there is one, to a CBlastException. The original's default
 /// message is never used, because it returns before that if there is no message.
@@ -782,6 +652,11 @@ fn x_lookup_table_options_cmp(a: &LookupTableOptions, b: &LookupTableOptions) ->
         && a.mb_template_length == b.mb_template_length
         && a.mb_template_type == b.mb_template_type
         && s_c_str(&a.phi_pattern) == s_c_str(&b.phi_pattern)
+}
+
+/// The original compares pointers to the filtering options, which are different if both objects have some.
+fn x_blast_hit_saving_options_cmp(a: &BlastHitSavingOptions, b: &BlastHitSavingOptions) -> bool {
+    a.hsp_filt_opt.is_none() && a == b
 }
 
 fn x_blast_database_options_cmp(a: &BlastDatabaseOptions, b: &BlastDatabaseOptions) -> bool {
@@ -815,11 +690,6 @@ impl PartialEq for CBlastOptionsLocal {
         if self.m_Program != rhs.m_Program {
             return false;
         }
-        /// Like the original, it also compares pointers.
-        fn s_same_bytes<T>(a: CCoreRef<T>, b: CCoreRef<T>) -> bool {
-            // Safety: both have this size
-            unsafe { memcmp((&raw const *a).cast(), (&raw const *b).cast(), size_of::<T>()) == 0 }
-        }
         macro_rules! SAME {
             ($cmp:ident, $o:ident) => {
                 match (self.$o.view(), rhs.$o.view()) {
@@ -829,7 +699,7 @@ impl PartialEq for CBlastOptionsLocal {
             };
             ($o:ident) => {
                 match (self.$o.view(), rhs.$o.view()) {
-                    (Some(a), Some(b)) => s_same_bytes(a, b),
+                    (Some(a), Some(b)) => a.get_ref() == b.get_ref(),
                     (a, b) => a.is_none() && b.is_none(),
                 }
             };
@@ -838,7 +708,7 @@ impl PartialEq for CBlastOptionsLocal {
             && SAME!(x_lookup_table_options_cmp, m_LutOpts)
             && SAME!(m_InitWordOpts)
             && SAME!(m_ExtnOpts)
-            && SAME!(m_HitSaveOpts)
+            && SAME!(x_blast_hit_saving_options_cmp, m_HitSaveOpts)
             && SAME!(m_PSIBlastOpts)
             && SAME!(m_DeltaBlastOpts)
             && SAME!(x_blast_database_options_cmp, m_DbOpts)

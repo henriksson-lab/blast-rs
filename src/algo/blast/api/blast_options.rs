@@ -12,6 +12,7 @@ use super::blast_memento_priv::CBlastOptionsMemento;
 use super::blast_options_local_priv::CBlastOptionsLocal;
 use super::blast_types::*;
 use ncbi_toolkit::NCBI_THROW;
+use crate::algo::blast::core::c_array::CText;
 use crate::algo::blast::composition_adjustment::composition_constants::ECompoAdjustModes;
 use crate::algo::blast::core::blast_options::*;
 use crate::algo::blast::core::blast_program::*;
@@ -20,7 +21,7 @@ use ncbi_toolkit::corelib::string;
 use ncbi_toolkit::objects::blast::*;
 use ncbi_toolkit::objects::seqloc::ENa_strand;
 use core::cell::{Cell, RefCell, RefMut};
-use core::ffi::{CStr, c_char};
+use core::ffi::CStr;
 use std::sync::Arc;
 
 /// Encapsulates all blast input parameters in the form of the BLAST4 protocol
@@ -480,8 +481,7 @@ impl CBlastOptions {
         self.set_window_masker_database(None)
     }
 
-    /// The caller has to free the string.
-    pub fn get_filter_string(&self) -> *mut c_char {
+    pub fn get_filter_string(&self) -> Option<CText> {
         self.m_Local.get_filter_string()
     }
 

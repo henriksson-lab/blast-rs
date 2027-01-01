@@ -9,12 +9,12 @@ use super::blast_types::eBlastp;
 use super::core_ref::CCoreRef;
 use super::local_db_adapter::CLocalDbAdapter;
 use super::objmgr_query_data::CObjMgr_QueryFactory;
-use super::seqsrc_multiseq::s_strdup;
 use super::sseqloc::SSeqLoc;
 use ncbi_toolkit::NCBI_THROW;
 use crate::algo::blast::core::blast_def::*;
 use crate::algo::blast::core::blast_encoding::{NCBISTDAA_TO_AMINOACID, eBlastEncodingProtein};
 use crate::algo::blast::core::blast_options::*;
+use crate::algo::blast::core::c_array::ptr;
 use crate::algo::blast::core::blast_program::*;
 use crate::algo::blast::core::blast_query_info::blast_query_info_new;
 use crate::algo::blast::core::blast_seqsrc::*;
@@ -139,23 +139,25 @@ impl CSeedTop {
     }
 
     fn x_make_lookup_table(&self) {
-        let lookup_options = CLookupTableOptions::default();
+        let mut lookup_options = None;
+        lookup_table_options_new(m_Program, &mut lookup_options);
+        if let Some(lookup_options) = &mut lookup_options {
+            lookup_options.phi_pattern = Some(self.m_Pattern[..].into());
+        }
         // Safety: the table of PHI-BLAST needs the pattern and the scores only
         unsafe {
-            lookup_table_options_new(m_Program, lookup_options.as_ptr());
-            (*lookup_options.get()).phi_pattern = s_strdup(&self.m_Pattern);
-            lookup_table_wrap_init(null_mut(), lookup_options.get(), null(), null_mut(), self.m_ScoreBlk.get(), self.m_Lookup.as_ptr(), null(), None, null_mut());
+            lookup_table_wrap_init(null_mut(), ptr(&lookup_options), null(), null_mut(), self.m_ScoreBlk.get(), self.m_Lookup.as_ptr(), null(), None, null_mut());
         }
     }
 
     fn x_make_score_blk(&self) {
-        let score_options = CBlastScoringOptions::default();
+        let mut score_options = None;
+        blast_scoring_options_new(m_Program, &mut score_options);
         let mut msg = vec![];
         // Safety: there is no query, for which PHI-BLAST doesn't look here
         unsafe {
-            blast_scoring_options_new(m_Program, score_options.as_ptr());
             let query_info = CBlastQueryInfo::new(blast_query_info_new(m_Program, 1));
-            blast_setup_score_blk_init(null_mut(), query_info.get(), score_options.get(), m_Program, self.m_ScoreBlk.as_ptr(), 1.0, &mut msg, Some(blast_find_matrix_path));
+            blast_setup_score_blk_init(null_mut(), query_info.get(), ptr(&score_options), m_Program, self.m_ScoreBlk.as_ptr(), 1.0, &mut msg, Some(blast_find_matrix_path));
         }
     }
 

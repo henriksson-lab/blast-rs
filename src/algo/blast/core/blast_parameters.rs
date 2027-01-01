@@ -3,7 +3,7 @@
 use core::ptr::null_mut;
 use ncbi_toolkit::corelib::ncbiexpt::abort;
 use libc::printf;
-use crate::algo::blast::core::c_array::CArray;
+use crate::algo::blast::core::c_array::{CArray, text_ptr};
 use crate::algo::blast::core::blast_def::{CODON_LENGTH, DEFAULT_LONGEST_INTRON, NUM_FRAMES};
 use crate::algo::blast::core::blast_hits::phi_blast_get_effective_number_of_patterns;
 use crate::algo::blast::core::blast_message::BLASTERR_NOVALIDKARLINALTSCHUL;
@@ -752,8 +752,8 @@ pub unsafe extern "C-unwind" fn print_blast_scoring_parameters(params: *mut Blas
     } else {
         let options: *mut BlastScoringOptions = (*params).options;
         printf(c"  options:\n".as_ptr());
-        printf(c"    matrix = %s\n".as_ptr(), (*options).matrix);
-        printf(c"    matrix_path = %s\n".as_ptr(), (*options).matrix_path);
+        printf(c"    matrix = %s\n".as_ptr(), text_ptr(&(*options).matrix));
+        printf(c"    matrix_path = %s\n".as_ptr(), text_ptr(&(*options).matrix_path));
         printf(c"    reward = %d\n".as_ptr(), (*options).reward as i32);
         printf(c"    penalty = %d\n".as_ptr(), (*options).penalty as i32);
         printf(c"    gapped_calculation = %d\n".as_ptr(), (*options).gapped_calculation as i32);

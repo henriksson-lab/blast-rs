@@ -27,7 +27,7 @@ fn printed_parameters() {
         let path = std::env::temp_dir().join(format!("blast-print-{}-{s:?}", std::process::id()));
         let c = CString::new(path.to_str().unwrap()).unwrap();
         let mut x = Opts { lut: null_mut(), qsup: null_mut(), word: null_mut(), ext: null_mut(), hit: null_mut(), score: null_mut(), eff: null_mut(), psi: null_mut(), db: null_mut(), side: s, program: 3 };
-        k!(s, blast_init_default_options(3, &mut x.lut, &mut x.qsup, &mut x.word, &mut x.ext, &mut x.hit, &mut x.score, &mut x.eff, &mut x.psi, &mut x.db));
+        k!(s, blast_init_default_options(3, own(&mut x.lut), own(&mut x.qsup), own(&mut x.word), own(&mut x.ext), own(&mut x.hit), own(&mut x.score), own(&mut x.eff), own(&mut x.psi), own(&mut x.db)));
         let cut: Vec<_> = (0..2).map(|i| BlastUngappedCutoffs { cutoff_score: 40 + i, x_dropoff: 16, ..Default::default() }).collect();
         let gc: Vec<_> = (0..2).map(|i| BlastGappedCutoffs { cutoff_score: 50 + i, cutoff_score_max: 60 }).collect();
         let mut w = BlastInitialWordParameters { options: x.word, x_dropoff_max: 16, cutoff_score_min: 40, cutoffs: cut[..].into(), container_type: 0, nucl_score_table: [0; 256], matrix_only_scoring: 0, ungapped_extension: 0 };

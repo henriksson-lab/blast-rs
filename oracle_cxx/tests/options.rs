@@ -1,5 +1,6 @@
 //! Options of all programs and tasks: defaults, setters, validation, filter strings, their remote form.
 use blast_oracle_cxx::*;
+use blast_rs::algo::blast::core::blast_options::*;
 use common::{c_str, set};
 use ncbi_toolkit::STR;
 use blast_rs::algo::blast::api::blast_advprot_options::CBlastAdvancedProteinOptionsHandle;
@@ -115,9 +116,13 @@ fn line(out: &mut Vec<u8>, name: &str, v: String) {
     out.extend(format!("{name} {v}\n").bytes());
 }
 
-unsafe fn bytes<T>(out: &mut Vec<u8>, name: &str, x: T) {
-    let p = unsafe { std::slice::from_raw_parts((&raw const x).cast::<u8>(), size_of::<T>()) };
-    line(out, name, p.iter().map(|b| format!("{b:02x}")).collect());
+/// The memory of a structure: these members, and 0 for the others and between them
+macro_rules! bytes {
+    ($out:expr, $name:expr, $x:expr, $t:ident: $($f:ident),*) => {{
+        let (x, mut memory): (&$t, _) = (&*$x, [0u8; size_of::<$t>()]);
+        $(std::ptr::copy_nonoverlapping((&raw const x.$f).cast::<u8>(), memory.as_mut_ptr().add(std::mem::offset_of!($t, $f)), size_of_val(&x.$f));)*
+        line($out, $name, memory.iter().map(|b| format!("{b:02x}")).collect());
+    }};
 }
 
 fn dump(out: &mut Vec<u8>, o: &CBlastOptions) {
@@ -198,9 +203,7 @@ fn dump(out: &mut Vec<u8>, o: &CBlastOptions) {
     line(out, "IgnoreMsaMaster", (o.get_ignore_msa_master() as i32).to_string());
     line(out, "DomainInclusionThreshold", num(o.get_domain_inclusion_threshold()));
     unsafe {
-        let f = o.get_filter_string();
-        line(out, "FilterString", string(if f.is_null() { None } else { Some(CStr::from_ptr(f)) }));
-        libc::free(f.cast());
+        line(out, "FilterString", string(o.get_filter_string().as_deref()));
         line(out, "PHIPattern", string(o.get_phi_pattern()));
         line(out, "SubjectBestHit", (o.get_subject_best_hit() as i32).to_string());
         let c = o.get_cutoff_score_coeffs();
@@ -210,31 +213,21 @@ fn dump(out: &mut Vec<u8>, o: &CBlastOptions) {
         let (p, s) = o.x_remote_names();
         let (p, s) = (String::from_utf8(p).unwrap(), String::from_utf8(s).unwrap());
         line(out, "Remote", format!("{p} {s} {}{}", o.get_defaults_mode() as i32, o.get_locality() as i32));
-        let mut lut = std::ptr::read(o.get_lut_opts());
-        lut.phi_pattern = std::ptr::null_mut();
-        bytes(out, "lut", lut);
-        bytes(out, "word", std::ptr::read(o.get_init_word_opts()));
-        bytes(out, "extn", std::ptr::read(o.get_extn_opts()));
-        let mut hit = std::ptr::read(o.get_hit_save_opts());
-        if let Some(p) = hit.hsp_filt_opt.as_ref() {
+        bytes!(out, "lut", o.get_lut_opts(), LookupTableOptions: threshold, lut_type, word_size, mb_template_length, mb_template_type, program_number, stride, db_filter, max_db_word_count);
+        bytes!(out, "word", o.get_init_word_opts(), BlastInitialWordOptions: gap_trigger, window_size, scan_range, x_dropoff, program_number);
+        bytes!(out, "extn", o.get_extn_opts(), BlastExtensionOptions: gap_x_dropoff, gap_x_dropoff_final, e_prelim_gap_ext, e_tback_ext, composition_based_stats, unified_p, max_mismatches, mismatch_window, chaining, program_number);
+        bytes!(out, "hit", o.get_hit_save_opts(), BlastHitSavingOptions: expect_value, cutoff_score, cutoff_score_fun, percent_identity, max_edit_distance, hitlist_size, hsp_num_max, total_hsp_limit, culling_limit, mask_level, do_sum_stats, longest_intron, min_hit_length, min_diag_separation, program_number, low_score_perc, query_cov_hsp_perc, max_hsps_per_subject, paired, splice);
+        if let Some(p) = &(&*o.get_hit_save_opts()).hsp_filt_opt {
             let s = p.subject_besthit_opts.as_ref().map_or(String::new(), |x| format!(" {}", x.max_range_diff));
-            hit.hsp_filt_opt = std::ptr::null_mut();
-            bytes(out, "hit", hit);
             line(out, "filt", format!("{} {}{s}", p.best_hit_stage, p.culling_stage));
-        } else {
-            bytes(out, "hit", hit);
         }
-        bytes(out, "psi", std::ptr::read(o.get_psi_blast_opts()));
-        bytes(out, "delta", std::ptr::read(o.x_delta_blast_opts()));
-        bytes(out, "db", std::ptr::read(o.get_db_opts()));
-        let mut sc = std::ptr::read(o.get_scoring_opts());
-        line(out, "path", string(sc.matrix_path.as_ref().map(|p| CStr::from_ptr(p))));
-        sc.matrix = std::ptr::null_mut();
-        sc.matrix_path = std::ptr::null_mut();
-        bytes(out, "scoring", sc);
-        let e = o.get_eff_len_opts();
-        for i in 0..(*e).num_searchspaces as usize {
-            out.extend(format!("{} ", *(*e).searchsp_eff.add(i)).bytes());
+        bytes!(out, "psi", o.get_psi_blast_opts(), PSIBlastOptions: pseudo_count, inclusion_ethresh, use_best_alignment, nsg_compatibility_mode, impala_scaling_factor, ignore_unaligned_positions);
+        bytes!(out, "delta", o.x_delta_blast_opts(), PSIBlastOptions: pseudo_count, inclusion_ethresh, use_best_alignment, nsg_compatibility_mode, impala_scaling_factor, ignore_unaligned_positions);
+        bytes!(out, "db", o.get_db_opts(), BlastDatabaseOptions: genetic_code);
+        line(out, "path", string((&*o.get_scoring_opts()).matrix_path.as_deref()));
+        bytes!(out, "scoring", o.get_scoring_opts(), BlastScoringOptions: reward, penalty, gapped_calculation, complexity_adjusted_scoring, gap_open, gap_extend, is_ooframe, shift_pen, program_number);
+        for space in (&*o.get_eff_len_opts()).searchsp_eff.iter().flat_map(|s| s.iter()) {
+            out.extend(format!("{space} ").bytes());
         }
         out.push(b'\n');
     }

@@ -1,6 +1,5 @@
 //! algo/blast/api/deltablast: DELTA-BLAST, which makes a PSSM from the conserved domains found in the query and searches
 //! with it.
-use super::blast_aux::{CPSIBlastOptions};
 use super::blast_exception::CBlastException;
 use super::blast_options::EAPILocality;
 use super::blast_options_handle::{CBlastOptionsFactory, CBlastOptionsHandle};
@@ -68,11 +67,9 @@ impl CDeltaBlast {
 
     /// Run DELTA-BLAST: RPS-BLAST search, compute PSSM, and PSI-BLAST search
     pub fn run(&mut self) -> Result<CSearchResultSet, CException> {
-        let opts = CPSIBlastOptions::default();
-        let opts = unsafe {
-            psi_blast_options_new(opts.as_ptr());
-            &mut *opts.get()
-        };
+        let mut opts = None;
+        psi_blast_options_new(&mut opts);
+        let mut opts = opts.unwrap_or_default();
         opts.inclusion_ethresh = self.m_Options.get_domain_inclusion_threshold();
 
         // Make domain search
@@ -103,7 +100,7 @@ impl CDeltaBlast {
             let mut pssm_input = CCddInputData::new(
                 query_seq(i),
                 domain_results.at(i).get_seq_align(),
-                opts,
+                &opts,
                 self.m_DomainDb.get_database_name(),
                 matrix_name.as_deref().unwrap_or_default(),
                 self.m_Options.get_gap_opening_cost(),

@@ -1,16 +1,18 @@
 //! Port of `include/algo/blast/core/blast_filter.h` and `src/algo/blast/core/blast_filter.c` (NCBI BLAST+ 2.17.0).
 
 use core::ffi::{CStr, c_char, c_long, c_void};
+use std::ffi::CString;
 use core::ptr::null_mut;
-use libc::{atoi, calloc, memcpy, memset, qsort, realloc, snprintf, sscanf, strcasecmp, strcat, strdup, strlen, strstr};
+use libc::{atoi, calloc, memcpy, memset, qsort, realloc, snprintf, sscanf, strcat, strlen};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastMaskLoc, BlastSeqLoc, CODON_LENGTH, NUM_FRAMES, SSeqRange, sfree};
 use crate::algo::blast::core::blast_message::{Blast_Message, blast_message_write, eBlastSevError, kBlastMessageNoContext};
-use crate::algo::blast::core::blast_options::{SBlastFilterOptions, SDustOptions, SRepeatFilterOptions, SSegOptions, SWindowMaskerOptions, eEmpty, kDustLevel, kDustLinker, kDustWindow, s_blast_filter_options_mask_at_hash, s_blast_filter_options_new, s_blast_filter_options_validate, s_dust_options_free, s_dust_options_new, s_repeat_filter_options_free, s_repeat_filter_options_new, s_seg_options_free, s_seg_options_new, s_window_masker_options_free, s_window_masker_options_new};
+use crate::algo::blast::core::blast_options::{SBlastFilterOptions, SDustOptions, SRepeatFilterOptions, SSegOptions, SWindowMaskerOptions, eEmpty, kDustLevel, kDustLinker, kDustWindow, s_blast_filter_options_mask_at_hash, s_blast_filter_options_new, s_blast_filter_options_validate, s_dust_options_new, s_repeat_filter_options_new, s_seg_options_new, s_window_masker_options_new};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, eBlastTypeBlastn, eBlastTypeBlastx, eBlastTypeMapping};
 use crate::algo::blast::core::blast_query_info::{BlastQueryInfo, blast_query_info_get_query_length};
 use crate::algo::blast::core::blast_setup::blast_seq_loc_restrict_to_interval;
 use crate::algo::blast::core::blast_seg::{kSegHicut, kSegLocut, kSegWindow, seg_parameters_new_aa, seq_buffer_seg};
 use crate::algo::blast::core::blast_util::{blast_context_to_frame, blast_get_number_of_contexts};
+use crate::algo::blast::core::c_array::{CText, TextRef, text_ptr};
 use crate::algo::blast::core::jumper::filter_queries_for_mapping;
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, MAX, NULLB, TRUE, blast_mem_dup};
 
@@ -127,27 +129,11 @@ pub unsafe extern "C-unwind" fn s_load_options_to_buffer(
 /// Parses repeat filtering options string.
 /// @param repeat_options Input character string [in]
 /// @param dbname Database name for repeats filtering [out]
-pub unsafe extern "C-unwind" fn s_parse_repeat_options(
-    repeat_options: *const c_char,
-    dbname: *mut *mut c_char,
+pub extern "C-unwind" fn s_parse_repeat_options(
+    repeat_options: Option<TextRef>,
+    dbname: &mut Option<CText>,
 ) -> i16 {
-    let mut ptr: *mut c_char;
-
-    debug_assert!(!dbname.is_null());
-    *dbname = null_mut();
-
-    if repeat_options.is_null() {
-        return 0;
-    }
-
-    ptr = strstr(repeat_options, c"-d".as_ptr());
-    if !ptr.is_null() {
-        ptr = ptr.add(2);
-        while *ptr == b' ' as c_char || *ptr == b'\t' as c_char {
-            ptr = ptr.add(1);
-        }
-        *dbname = strdup(ptr);
-    }
+    *dbname = repeat_options.and_then(|o| o.after(b"-d")).map(CText::from);
     0
 }
 
@@ -155,50 +141,23 @@ pub unsafe extern "C-unwind" fn s_parse_repeat_options(
 /// @param winmask_options Input character string [in]
 /// @param dbname Database name for window masker filtering [out]
 /// @param taxid Taxonomic ID for window masker filtering [out]
-pub unsafe extern "C-unwind" fn s_parse_window_masker_options(
-    winmask_options: *const c_char,
-    dbname: *mut *mut c_char,
-    taxid: *mut i32,
+pub extern "C-unwind" fn s_parse_window_masker_options(
+    winmask_options: Option<TextRef>,
+    dbname: &mut Option<CText>,
+    taxid: &mut i32,
 ) -> i16 {
-    let mut ptr: *mut c_char = null_mut();
+    *dbname = None;
 
-    debug_assert!(!dbname.is_null());
-    *dbname = null_mut();
-
-    if winmask_options.is_null() {
+    let Some(winmask_options) = winmask_options else {
         return 0;
-    }
+    };
 
-    ptr = strstr(winmask_options, c"-d".as_ptr());
-
-    if !ptr.is_null() {
-        let mut endp: *mut c_char = null_mut();
-
-        ptr = ptr.add(2);
-        while *ptr == b' ' as c_char || *ptr == b'\t' as c_char {
-            ptr = ptr.add(1);
-        }
-
-        *dbname = strdup(ptr);
-
-        endp = *dbname;
-        while *endp != 0 {
-            if *endp == b' ' as c_char || *endp == b'\t' as c_char {
-                *endp = 0;
-                break;
-            }
-            endp = endp.add(1);
-        }
-    } else {
-        ptr = strstr(winmask_options, c"-t".as_ptr());
-
-        if !ptr.is_null() {
-            ptr = ptr.add(2);
-            while *ptr == b' ' as c_char || *ptr == b'\t' as c_char {
-                ptr = ptr.add(1);
-            }
-            *taxid = atoi(ptr);
-        }
+    if let Some(ptr) = winmask_options.after(b"-d") {
+        let name = ptr.to_bytes().split(|&c| c == b' ' || c == b'\t').next().unwrap_or_default();
+        *dbname = Some(name.into());
+    } else if let Some(ptr) = winmask_options.after(b"-t") {
+        // SAFETY: it is a string
+        *taxid = unsafe { atoi(ptr.as_ptr()) };
     }
 
     0
@@ -209,12 +168,14 @@ pub unsafe extern "C-unwind" fn s_parse_window_masker_options(
 /// @param level sets level for dust. [out]
 /// @param window sets window for dust [out]
 /// @param linker sets linker for dust. [out]
-pub unsafe extern "C-unwind" fn s_parse_dust_options(
-    mut ptr: *const c_char,
-    level: *mut i32,
-    window: *mut i32,
-    linker: *mut i32,
+pub extern "C-unwind" fn s_parse_dust_options(
+    ptr: TextRef,
+    level: &mut i32,
+    window: &mut i32,
+    linker: &mut i32,
 ) -> i16 {
+    let text = ptr.get().to_bytes_with_nul();
+    let mut at: usize = 0;
     let mut buffer: [c_char; BLASTOPTIONS_BUFFER_SIZE as usize] = [0; BLASTOPTIONS_BUFFER_SIZE as usize];
     let mut arg: i32;
     let mut index: i32;
@@ -227,38 +188,41 @@ pub unsafe extern "C-unwind" fn s_parse_dust_options(
     index1 = 0;
     index = 0;
     while index < BLASTOPTIONS_BUFFER_SIZE {
-        if *ptr == b' ' as c_char || *ptr == NULLB {
+        if text[at] == b' ' || text[at] == 0 {
             let mut tmplong: c_long = 0;
             buffer[index1 as usize] = NULLB;
             index1 = 0;
             match arg {
                 0 => {
-                    sscanf(buffer.as_mut_ptr(), c"%ld".as_ptr(), &raw mut tmplong);
+                    // SAFETY: the buffer has a string, and the format is for this number
+                    unsafe { sscanf(buffer.as_mut_ptr(), c"%ld".as_ptr(), &raw mut tmplong) };
                     level_pri = tmplong as i32;
                 }
                 1 => {
-                    sscanf(buffer.as_mut_ptr(), c"%ld".as_ptr(), &raw mut tmplong);
+                    // SAFETY: the buffer has a string, and the format is for this number
+                    unsafe { sscanf(buffer.as_mut_ptr(), c"%ld".as_ptr(), &raw mut tmplong) };
                     window_pri = tmplong as i32;
                 }
                 2 => {
-                    sscanf(buffer.as_mut_ptr(), c"%ld".as_ptr(), &raw mut tmplong);
+                    // SAFETY: the buffer has a string, and the format is for this number
+                    unsafe { sscanf(buffer.as_mut_ptr(), c"%ld".as_ptr(), &raw mut tmplong) };
                     linker_pri = tmplong as i32;
                 }
                 _ => {}
             }
 
             arg += 1;
-            while *ptr == b' ' as c_char {
-                ptr = ptr.add(1);
+            while text[at] == b' ' {
+                at += 1;
             }
 
             /* end of the buffer. */
-            if *ptr == NULLB {
+            if text[at] == 0 {
                 break;
             }
         } else {
-            buffer[index1 as usize] = *ptr;
-            ptr = ptr.add(1);
+            buffer[index1 as usize] = text[at] as c_char;
+            at += 1;
             index1 += 1;
         }
         index += 1;
@@ -279,12 +243,14 @@ pub unsafe extern "C-unwind" fn s_parse_dust_options(
 /// @param window returns "window" for seg algorithm. [out]
 /// @param locut returns "locut" for seg. [out]
 /// @param hicut returns "hicut" for seg. [out]
-pub unsafe extern "C-unwind" fn s_parse_seg_options(
-    mut ptr: *const c_char,
-    window: *mut i32,
-    locut: *mut f64,
-    hicut: *mut f64,
+pub extern "C-unwind" fn s_parse_seg_options(
+    ptr: TextRef,
+    window: &mut i32,
+    locut: &mut f64,
+    hicut: &mut f64,
 ) -> i16 {
+    let text = ptr.get().to_bytes_with_nul();
+    let mut at: usize = 0;
     let mut buffer: [c_char; BLASTOPTIONS_BUFFER_SIZE as usize] = [0; BLASTOPTIONS_BUFFER_SIZE as usize];
     let mut arg: i32;
     let mut index: i32;
@@ -294,39 +260,42 @@ pub unsafe extern "C-unwind" fn s_parse_seg_options(
     index1 = 0;
     index = 0;
     while index < BLASTOPTIONS_BUFFER_SIZE {
-        if *ptr == b' ' as c_char || *ptr == NULLB {
+        if text[at] == b' ' || text[at] == 0 {
             let mut tmplong: c_long = 0;
             let mut tmpdouble: f64 = 0.0;
             buffer[index1 as usize] = NULLB;
             index1 = 0;
             match arg {
                 0 => {
-                    sscanf(buffer.as_mut_ptr(), c"%ld".as_ptr(), &raw mut tmplong);
+                    // SAFETY: the buffer has a string, and the format is for this number
+                    unsafe { sscanf(buffer.as_mut_ptr(), c"%ld".as_ptr(), &raw mut tmplong) };
                     *window = tmplong as i32;
                 }
                 1 => {
-                    sscanf(buffer.as_mut_ptr(), c"%le".as_ptr(), &raw mut tmpdouble);
+                    // SAFETY: the buffer has a string, and the format is for this number
+                    unsafe { sscanf(buffer.as_mut_ptr(), c"%le".as_ptr(), &raw mut tmpdouble) };
                     *locut = tmpdouble;
                 }
                 2 => {
-                    sscanf(buffer.as_mut_ptr(), c"%le".as_ptr(), &raw mut tmpdouble);
+                    // SAFETY: the buffer has a string, and the format is for this number
+                    unsafe { sscanf(buffer.as_mut_ptr(), c"%le".as_ptr(), &raw mut tmpdouble) };
                     *hicut = tmpdouble;
                 }
                 _ => {}
             }
 
             arg += 1;
-            while *ptr == b' ' as c_char {
-                ptr = ptr.add(1);
+            while text[at] == b' ' {
+                at += 1;
             }
 
             /* end of the buffer. */
-            if *ptr == NULLB {
+            if text[at] == 0 {
                 break;
             }
         } else {
-            buffer[index1 as usize] = *ptr;
-            ptr = ptr.add(1);
+            buffer[index1 as usize] = text[at] as c_char;
+            at += 1;
             index1 += 1;
         }
         index += 1;
@@ -359,147 +328,150 @@ pub unsafe extern "C-unwind" fn s_safe_str_cat(
     *dest
 }
 
-pub unsafe extern "C-unwind" fn blast_filtering_options_to_string(
-    filtering_options: *const SBlastFilterOptions,
-) -> *mut c_char {
+pub extern "C-unwind" fn blast_filtering_options_to_string(
+    filtering_options: Option<&SBlastFilterOptions>,
+) -> Option<CText> {
     let mut retval: *mut c_char = null_mut();
     let mut retval_size: u32 = 0;
 
-    if filtering_options.is_null() {
-        return strdup(c"F".as_ptr());
-    }
+    let Some(filtering_options) = filtering_options else {
+        return Some(c"F".into());
+    };
 
-    retval_size = 64; /* Usually this will suffice */
-    retval = calloc(retval_size as usize, size_of::<c_char>()).cast();
+    // SAFETY: what is appended are strings, and s_safe_str_cat() makes room for them
+    unsafe {
+        retval_size = 64; /* Usually this will suffice */
+        retval = calloc(retval_size as usize, size_of::<c_char>()).cast();
 
-    if !(*filtering_options).dust_options.is_null() {
-        if (*(*filtering_options).dust_options).level == kDustLevel
-            && (*(*filtering_options).dust_options).window == kDustWindow
-            && (*(*filtering_options).dust_options).linker == kDustLinker
-        {
-            if s_safe_str_cat(&raw mut retval, &raw mut retval_size, c"L;".as_ptr()).is_null() {
-                return null_mut();
-            }
-        } else {
-            let mut buffer: [c_char; 24] =
-                [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-            snprintf(
-                buffer.as_mut_ptr(),
-                size_of_val(&buffer),
-                c"D %d %d %d;".as_ptr(),
-                (*(*filtering_options).dust_options).level,
-                (*(*filtering_options).dust_options).window,
-                (*(*filtering_options).dust_options).linker,
-            );
-            if s_safe_str_cat(&raw mut retval, &raw mut retval_size, buffer.as_mut_ptr()).is_null() {
-                return null_mut();
-            }
-        }
-    }
-
-    if !(*filtering_options).seg_options.is_null() {
-        if (*(*filtering_options).seg_options).window == kSegWindow
-            && (*(*filtering_options).seg_options).locut == kSegLocut
-            && (*(*filtering_options).seg_options).hicut == kSegHicut
-        {
-            if s_safe_str_cat(&raw mut retval, &raw mut retval_size, c"L;".as_ptr()).is_null() {
-                return null_mut();
-            }
-        } else {
-            let mut buffer: [c_char; 24] =
-                [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-            snprintf(
-                buffer.as_mut_ptr(),
-                size_of_val(&buffer),
-                c"S %d %1.1f %1.1f;".as_ptr(),
-                (*(*filtering_options).seg_options).window,
-                (*(*filtering_options).seg_options).locut,
-                (*(*filtering_options).seg_options).hicut,
-            );
-            if s_safe_str_cat(&raw mut retval, &raw mut retval_size, buffer.as_mut_ptr()).is_null() {
-                return null_mut();
-            }
-        }
-    }
-
-    if !(*filtering_options).repeat_filter_options.is_null() {
-        if !(*(*filtering_options).repeat_filter_options).database.is_null() {
-            if s_safe_str_cat(&raw mut retval, &raw mut retval_size, c"R -d ".as_ptr()).is_null() {
-                return null_mut();
-            }
-            if s_safe_str_cat(
-                &raw mut retval,
-                &raw mut retval_size,
-                (*(*filtering_options).repeat_filter_options).database,
-            )
-            .is_null()
+        if let Some(dust_options) = &filtering_options.dust_options {
+            if dust_options.level == kDustLevel
+                && dust_options.window == kDustWindow
+                && dust_options.linker == kDustLinker
             {
-                return null_mut();
-            }
-            if s_safe_str_cat(&raw mut retval, &raw mut retval_size, c";".as_ptr()).is_null() {
-                return null_mut();
-            }
-        } else {
-            if s_safe_str_cat(&raw mut retval, &raw mut retval_size, c"R;".as_ptr()).is_null() {
-                return null_mut();
+                if s_safe_str_cat(&raw mut retval, &raw mut retval_size, c"L;".as_ptr()).is_null() {
+                    return None;
+                }
+            } else {
+                let mut buffer: [c_char; 24] =
+                    [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+                snprintf(
+                    buffer.as_mut_ptr(),
+                    size_of_val(&buffer),
+                    c"D %d %d %d;".as_ptr(),
+                    dust_options.level,
+                    dust_options.window,
+                    dust_options.linker,
+                );
+                if s_safe_str_cat(&raw mut retval, &raw mut retval_size, buffer.as_mut_ptr()).is_null() {
+                    return None;
+                }
             }
         }
-    }
 
-    if !(*filtering_options).window_masker_options.is_null() {
-        if (*(*filtering_options).window_masker_options).taxid != 0 {
-            let mut buffer: [c_char; 24] =
-                [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-            snprintf(
-                buffer.as_mut_ptr(),
-                size_of_val(&buffer),
-                c"W -t %d;".as_ptr(),
-                (*(*filtering_options).window_masker_options).taxid,
-            );
-            if s_safe_str_cat(&raw mut retval, &raw mut retval_size, buffer.as_mut_ptr()).is_null() {
-                return null_mut();
-            }
-        } else if !(*(*filtering_options).window_masker_options).database.is_null() {
-            if s_safe_str_cat(&raw mut retval, &raw mut retval_size, c"W -d ".as_ptr()).is_null() {
-                return null_mut();
-            }
-            if s_safe_str_cat(
-                &raw mut retval,
-                &raw mut retval_size,
-                (*(*filtering_options).window_masker_options).database,
-            )
-            .is_null()
+        if let Some(seg_options) = &filtering_options.seg_options {
+            if seg_options.window == kSegWindow
+                && seg_options.locut == kSegLocut
+                && seg_options.hicut == kSegHicut
             {
-                return null_mut();
-            }
-            if s_safe_str_cat(&raw mut retval, &raw mut retval_size, c";".as_ptr()).is_null() {
-                return null_mut();
+                if s_safe_str_cat(&raw mut retval, &raw mut retval_size, c"L;".as_ptr()).is_null() {
+                    return None;
+                }
+            } else {
+                let mut buffer: [c_char; 24] =
+                    [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+                snprintf(
+                    buffer.as_mut_ptr(),
+                    size_of_val(&buffer),
+                    c"S %d %1.1f %1.1f;".as_ptr(),
+                    seg_options.window,
+                    seg_options.locut,
+                    seg_options.hicut,
+                );
+                if s_safe_str_cat(&raw mut retval, &raw mut retval_size, buffer.as_mut_ptr()).is_null() {
+                    return None;
+                }
             }
         }
-    }
 
-    /* Mask at hash is a modifier for other filtering options, as such it
-     * doesn't make sense to apply it by itself */
-    if s_blast_filter_options_mask_at_hash(filtering_options) != 0 {
-        if strlen(retval) != 0 {
-            /* Add mask at hash as a modifier for other filtering options */
-            if s_safe_str_cat(&raw mut retval, &raw mut retval_size, c"m;".as_ptr()).is_null() {
-                return null_mut();
+        if let Some(repeat_filter_options) = &filtering_options.repeat_filter_options {
+            if repeat_filter_options.database.is_some() {
+                if s_safe_str_cat(&raw mut retval, &raw mut retval_size, c"R -d ".as_ptr()).is_null() {
+                    return None;
+                }
+                if s_safe_str_cat(
+                    &raw mut retval,
+                    &raw mut retval_size,
+                    text_ptr(&repeat_filter_options.database),
+                )
+                .is_null()
+                {
+                    return None;
+                }
+                if s_safe_str_cat(&raw mut retval, &raw mut retval_size, c";".as_ptr()).is_null() {
+                    return None;
+                }
+            } else {
+                if s_safe_str_cat(&raw mut retval, &raw mut retval_size, c"R;".as_ptr()).is_null() {
+                    return None;
+                }
             }
+        }
+
+        if let Some(window_masker_options) = &filtering_options.window_masker_options {
+            if window_masker_options.taxid != 0 {
+                let mut buffer: [c_char; 24] =
+                    [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+                snprintf(
+                    buffer.as_mut_ptr(),
+                    size_of_val(&buffer),
+                    c"W -t %d;".as_ptr(),
+                    window_masker_options.taxid,
+                );
+                if s_safe_str_cat(&raw mut retval, &raw mut retval_size, buffer.as_mut_ptr()).is_null() {
+                    return None;
+                }
+            } else if window_masker_options.database.is_some() {
+                if s_safe_str_cat(&raw mut retval, &raw mut retval_size, c"W -d ".as_ptr()).is_null() {
+                    return None;
+                }
+                if s_safe_str_cat(
+                    &raw mut retval,
+                    &raw mut retval_size,
+                    text_ptr(&window_masker_options.database),
+                )
+                .is_null()
+                {
+                    return None;
+                }
+                if s_safe_str_cat(&raw mut retval, &raw mut retval_size, c";".as_ptr()).is_null() {
+                    return None;
+                }
+            }
+        }
+
+        /* Mask at hash is a modifier for other filtering options, as such it
+         * doesn't make sense to apply it by itself */
+        if s_blast_filter_options_mask_at_hash(Some(filtering_options)) != 0 {
+            if strlen(retval) != 0 {
+                /* Add mask at hash as a modifier for other filtering options */
+                if s_safe_str_cat(&raw mut retval, &raw mut retval_size, c"m;".as_ptr()).is_null() {
+                    return None;
+                }
+            } else {
+                /* We still need to set "m" in a filter string (WB-391, WB-394) */
+                /* The string below can be modified into "mF" or "mL" or
+                whatever is decided to be the conventional meaning */
+                if s_safe_str_cat(&raw mut retval, &raw mut retval_size, c"m;".as_ptr()).is_null() {
+                    return None;
+                }
+            }
+        }
+
+        if strlen(retval) == 0 {
+            CText::from_raw(s_safe_str_cat(&raw mut retval, &raw mut retval_size, c"F".as_ptr()))
         } else {
-            /* We still need to set "m" in a filter string (WB-391, WB-394) */
-            /* The string below can be modified into "mF" or "mL" or
-            whatever is decided to be the conventional meaning */
-            if s_safe_str_cat(&raw mut retval, &raw mut retval_size, c"m;".as_ptr()).is_null() {
-                return null_mut();
-            }
+            CText::from_raw(retval)
         }
-    }
-
-    if strlen(retval) == 0 {
-        s_safe_str_cat(&raw mut retval, &raw mut retval_size, c"F".as_ptr())
-    } else {
-        retval
     }
 }
 
@@ -510,197 +482,151 @@ pub unsafe extern "C-unwind" fn blast_filtering_options_to_string(
 /// @param filtering_options the structure to be filled in [out]
 /// @param blast_message optional field for error messages [out]
 /// @return zero on success
-pub unsafe fn blast_filtering_options_from_string(
+pub fn blast_filtering_options_from_string(
     program_number: EBlastProgramType,
-    instructions: *const c_char,
-    filtering_options: *mut *mut SBlastFilterOptions,
+    instructions: Option<TextRef>,
+    filtering_options: &mut Option<Box<SBlastFilterOptions>>,
     mut blast_message: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
     let mut mask_at_hash: Boolean = FALSE; /* the default. */
-    let mut buffer: *mut c_char;
-    let mut ptr: *const c_char = instructions;
-    let mut error_buffer: [c_char; 1024] = [0; 1024];
     let mut status: i16 = 0;
-    let mut seg_options: *mut SSegOptions = null_mut();
-    let mut dust_options: *mut SDustOptions = null_mut();
-    let mut repeat_options: *mut SRepeatFilterOptions = null_mut();
-    let mut winmask_options: *mut SWindowMaskerOptions = null_mut();
+    let mut seg_options: Option<Box<SSegOptions>> = None;
+    let mut dust_options: Option<Box<SDustOptions>> = None;
+    let mut repeat_options: Option<Box<SRepeatFilterOptions>> = None;
+    let mut winmask_options: Option<Box<SWindowMaskerOptions>> = None;
 
-    *filtering_options = null_mut();
+    *filtering_options = None;
     if let Some(blast_message) = blast_message.as_deref_mut() {
         blast_message.clear();
     }
 
-    if instructions.is_null() || strcasecmp(instructions, c"F".as_ptr()) == 0 {
+    let Some(instructions) = instructions.filter(|i| !i.is("F")) else {
         s_blast_filter_options_new(filtering_options, eEmpty);
         return status;
-    }
+    };
 
-    buffer = calloc(strlen(instructions), size_of::<c_char>()).cast();
+    let text = instructions.get().to_bytes_with_nul();
+    let mut ptr: usize = 0;
+    let mut memory: Vec<u8> = vec![0; text.len()];
+    /* the options of the letter before `at`, and where they end */
+    let mut load = |at: usize| {
+        // SAFETY: both are strings of this length, and the options are shorter than the text
+        let end = unsafe {
+            s_load_options_to_buffer(text[at..].as_ptr().cast(), memory.as_mut_ptr().cast()).offset_from(text.as_ptr().cast())
+        };
+        (CString::from(CStr::from_bytes_until_nul(&memory).unwrap_or_default()), end as usize)
+    };
+    let error = |buffer: &CStr, blast_message: Option<&mut Vec<Blast_Message>>| {
+        let error_buffer = [b"Error parsing filter string: ", buffer.to_bytes()].concat();
+        if blast_message.is_some() {
+            blast_message_write(
+                blast_message,
+                eBlastSevError,
+                kBlastMessageNoContext,
+                &CString::new(error_buffer).unwrap_or_default(),
+            );
+        }
+    };
     /* allow old-style filters when m cannot be followed by the ';' */
-    if *ptr.add(0) == b'm' as c_char && *ptr.add(1) == b' ' as c_char {
+    if text.starts_with(b"m ") {
         mask_at_hash = TRUE;
-        ptr = ptr.add(2);
+        ptr += 2;
     }
 
-    while *ptr != NULLB {
-        if *ptr == b'S' as c_char {
-            s_seg_options_new(&raw mut seg_options);
-            ptr = s_load_options_to_buffer(ptr.add(1), buffer);
-            if *buffer.add(0) != NULLB {
+    while text[ptr] != 0 {
+        if text[ptr] == b'S' {
+            s_seg_options_new(&mut seg_options);
+            let (buffer, end) = load(ptr + 1);
+            ptr = end;
+            if !buffer.is_empty() {
                 let mut window: i32 = 0;
                 let mut locut: f64 = 0.0;
                 let mut hicut: f64 = 0.0;
-                status = s_parse_seg_options(buffer, &raw mut window, &raw mut locut, &raw mut hicut);
+                status = s_parse_seg_options(buffer.as_c_str().into(), &mut window, &mut locut, &mut hicut);
                 if status != 0 {
-                    seg_options = s_seg_options_free(seg_options);
-                    snprintf(
-                        error_buffer.as_mut_ptr(),
-                        size_of_val(&error_buffer),
-                        c"Error parsing filter string: %s".as_ptr(),
-                        buffer,
-                    );
-                    if blast_message.is_some() {
-                        blast_message_write(
-                            blast_message,
-                            eBlastSevError,
-                            kBlastMessageNoContext,
-                            CStr::from_ptr(error_buffer.as_ptr()),
-                        );
-                    }
-                    sfree!(buffer);
+                    error(&buffer, blast_message);
                     return status;
                 }
-                (*seg_options).window = window;
-                (*seg_options).locut = locut;
-                (*seg_options).hicut = hicut;
+                seg_options = Some(Box::new(SSegOptions { window, locut, hicut }));
             }
-        } else if *ptr == b'D' as c_char {
-            s_dust_options_new(&raw mut dust_options);
-            ptr = s_load_options_to_buffer(ptr.add(1), buffer);
-            if *buffer.add(0) != NULLB {
+        } else if text[ptr] == b'D' {
+            s_dust_options_new(&mut dust_options);
+            let (buffer, end) = load(ptr + 1);
+            ptr = end;
+            if !buffer.is_empty() {
                 let mut window: i32 = 0;
                 let mut level: i32 = 0;
                 let mut linker: i32 = 0;
-                status = s_parse_dust_options(buffer, &raw mut level, &raw mut window, &raw mut linker);
+                status = s_parse_dust_options(buffer.as_c_str().into(), &mut level, &mut window, &mut linker);
                 if status != 0 {
-                    dust_options = s_dust_options_free(dust_options);
-                    snprintf(
-                        error_buffer.as_mut_ptr(),
-                        size_of_val(&error_buffer),
-                        c"Error parsing filter string: %s".as_ptr(),
-                        buffer,
-                    );
-                    if blast_message.is_some() {
-                        blast_message_write(
-                            blast_message,
-                            eBlastSevError,
-                            kBlastMessageNoContext,
-                            CStr::from_ptr(error_buffer.as_ptr()),
-                        );
-                    }
-                    sfree!(buffer);
+                    error(&buffer, blast_message);
                     return status;
                 }
-                (*dust_options).level = level;
-                (*dust_options).window = window;
-                (*dust_options).linker = linker;
+                dust_options = Some(Box::new(SDustOptions { level, window, linker }));
             }
-        } else if *ptr == b'R' as c_char {
-            s_repeat_filter_options_new(&raw mut repeat_options);
-            ptr = s_load_options_to_buffer(ptr.add(1), buffer);
-            if *buffer.add(0) != NULLB {
-                let mut dbname: *mut c_char = null_mut();
-                status = s_parse_repeat_options(buffer, &raw mut dbname);
+        } else if text[ptr] == b'R' {
+            s_repeat_filter_options_new(&mut repeat_options);
+            let (buffer, end) = load(ptr + 1);
+            ptr = end;
+            if !buffer.is_empty() {
+                let mut dbname: Option<CText> = None;
+                status = s_parse_repeat_options(Some(buffer.as_c_str().into()), &mut dbname);
                 if status != 0 {
-                    repeat_options = s_repeat_filter_options_free(repeat_options);
-                    snprintf(
-                        error_buffer.as_mut_ptr(),
-                        size_of_val(&error_buffer),
-                        c"Error parsing filter string: %s".as_ptr(),
-                        buffer,
-                    );
-                    if blast_message.is_some() {
-                        blast_message_write(
-                            blast_message,
-                            eBlastSevError,
-                            kBlastMessageNoContext,
-                            CStr::from_ptr(error_buffer.as_ptr()),
-                        );
-                    }
-                    sfree!(buffer);
+                    error(&buffer, blast_message);
                     return status;
                 }
-                if !dbname.is_null() {
-                    sfree!((*repeat_options).database);
-                    (*repeat_options).database = dbname;
+                if let Some(repeat_options) = repeat_options.as_mut().filter(|_| dbname.is_some()) {
+                    repeat_options.database = dbname;
                 }
             }
-        } else if *ptr == b'W' as c_char {
-            s_window_masker_options_new(&raw mut winmask_options);
+        } else if text[ptr] == b'W' {
+            s_window_masker_options_new(&mut winmask_options);
 
-            ptr = s_load_options_to_buffer(ptr.add(1), buffer);
-            if *buffer.add(0) != NULLB {
-                let mut dbname: *mut c_char = null_mut();
+            let (buffer, end) = load(ptr + 1);
+            ptr = end;
+            if !buffer.is_empty() {
+                let mut dbname: Option<CText> = None;
                 let mut taxid: i32 = 0;
 
-                status = s_parse_window_masker_options(buffer, &raw mut dbname, &raw mut taxid);
+                status = s_parse_window_masker_options(Some(buffer.as_c_str().into()), &mut dbname, &mut taxid);
                 if status != 0 {
-                    winmask_options = s_window_masker_options_free(winmask_options);
-                    snprintf(
-                        error_buffer.as_mut_ptr(),
-                        size_of_val(&error_buffer),
-                        c"Error parsing filter string: %s".as_ptr(),
-                        buffer,
-                    );
-                    if blast_message.is_some() {
-                        blast_message_write(
-                            blast_message,
-                            eBlastSevError,
-                            kBlastMessageNoContext,
-                            CStr::from_ptr(error_buffer.as_ptr()),
-                        );
-                    }
-
-                    sfree!(buffer);
+                    error(&buffer, blast_message);
                     return status;
                 }
-                if !dbname.is_null() {
-                    sfree!((*winmask_options).database);
-                    (*winmask_options).database = dbname;
-                }
-                if taxid != 0 {
-                    (*winmask_options).taxid = taxid;
+                if let Some(winmask_options) = &mut winmask_options {
+                    if dbname.is_some() {
+                        winmask_options.database = dbname;
+                    }
+                    if taxid != 0 {
+                        winmask_options.taxid = taxid;
+                    }
                 }
             }
-        } else if *ptr == b'L' as c_char || *ptr == b'T' as c_char {
+        } else if text[ptr] == b'L' || text[ptr] == b'T' {
             /* do low-complexity filtering; dust for blastn, otherwise seg.*/
             if program_number == eBlastTypeBlastn || program_number == eBlastTypeMapping {
-                s_dust_options_new(&raw mut dust_options);
+                s_dust_options_new(&mut dust_options);
             } else {
-                s_seg_options_new(&raw mut seg_options);
+                s_seg_options_new(&mut seg_options);
             }
-            ptr = ptr.add(1);
-        } else if *ptr == b'm' as c_char {
+            ptr += 1;
+        } else if text[ptr] == b'm' {
             mask_at_hash = TRUE;
-            ptr = ptr.add(1);
+            ptr += 1;
         } else {
             /* Nothing applied */
-            ptr = ptr.add(1);
+            ptr += 1;
         }
     }
-    sfree!(buffer);
 
     status = s_blast_filter_options_new(filtering_options, eEmpty);
-    if status != 0 {
-        return status;
+    if let Some(filtering_options) = filtering_options {
+        filtering_options.dust_options = dust_options;
+        filtering_options.seg_options = seg_options;
+        filtering_options.repeat_filter_options = repeat_options;
+        filtering_options.window_masker_options = winmask_options;
+        filtering_options.mask_at_hash = mask_at_hash;
     }
-
-    (**filtering_options).dust_options = dust_options;
-    (**filtering_options).seg_options = seg_options;
-    (**filtering_options).repeat_filter_options = repeat_options;
-    (**filtering_options).window_masker_options = winmask_options;
-    (**filtering_options).mask_at_hash = mask_at_hash;
 
     status
 }
@@ -1340,35 +1266,35 @@ pub unsafe fn blast_set_up_filter(
 
     *seqloc_retval = null_mut();
 
-    status = s_blast_filter_options_validate(program_number, filter_options, blast_message);
+    status = s_blast_filter_options_validate(program_number, filter_options.as_ref(), blast_message);
     if status != 0 {
         return status;
     }
 
-    if !(*filter_options).seg_options.is_null() {
-        let seg_options: *mut SSegOptions = (*filter_options).seg_options;
+    let filter_options = &*filter_options;
+    if let Some(seg_options) = &filter_options.seg_options {
         let mut sparamsp = seg_parameters_new_aa();
         sparamsp.overlaps = TRUE;
-        if (*seg_options).window > 0 {
-            sparamsp.window = (*seg_options).window;
+        if seg_options.window > 0 {
+            sparamsp.window = seg_options.window;
         }
-        if (*seg_options).locut > 0.0 {
-            sparamsp.locut = (*seg_options).locut;
+        if seg_options.locut > 0.0 {
+            sparamsp.locut = seg_options.locut;
         }
-        if (*seg_options).hicut > 0.0 {
-            sparamsp.hicut = (*seg_options).hicut;
+        if seg_options.hicut > 0.0 {
+            sparamsp.hicut = seg_options.hicut;
         }
 
         let sequence = core::slice::from_raw_parts(sequence, length.max(0) as usize);
         *seqloc_retval = seq_buffer_seg(sequence, offset, &mut sparamsp).release();
     }
 
-    if !(*filter_options).read_quality_options.is_null() {
+    if let Some(read_quality_options) = &filter_options.read_quality_options {
         status = filter_queries_for_mapping(
             sequence,
             length,
             offset,
-            (*filter_options).read_quality_options,
+            &**read_quality_options,
             seqloc_retval,
         );
     }

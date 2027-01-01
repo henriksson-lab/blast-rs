@@ -106,3 +106,12 @@ Blast_PerrorEx | numbers | 512 is the size of the buffer for the text of an unkn
 Blast_RunPreliminarySearchWithInterrupt | calls | the local BlastDiagnostics is a value, which needs no Blast_DiagnosticsInit and Blast_DiagnosticsFree
 ptr | place | of c_array.rs, which isn't in the original: the pointer of an Option<Box>
 ptr_mut | place | of c_array.rs, which isn't in the original: the pointer of an Option<Box>
+text_ptr | place | of c_array.rs, which isn't in the original: the pointer of an Option<CText>
+free_box | place | of c_array.rs, which isn't in the original: frees what a Box gave away
+BLAST_FillQuerySetUpOptions | calls | a new value frees the old string
+BlastFilteringOptionsFromString | calls | a new value frees the old string
+BlastScoringOptionsSetMatrix | calls | a new value frees the old string
+SRepeatFilterOptionsResetDB | calls | a new value frees the old string
+SWindowMaskerOptionsResetDB | calls | a new value frees the old string
+BlastFilteringOptionsFromString | numbers | the message has no buffer of 1024 bytes
+LookupTableOptionsValidate | numbers | the message has no buffer of 256 bytes

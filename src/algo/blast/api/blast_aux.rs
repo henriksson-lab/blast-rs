@@ -117,21 +117,23 @@ macro_rules! DECLARE_AUTO_CLASS_WRAPPER {
     )* };
 }
 
+use crate::algo::blast::core::c_array::free_box;
+
 DECLARE_AUTO_CLASS_WRAPPER! {
     CBLAST_SequenceBlk, BLAST_SequenceBlk, blast_sequence_blk_free;
     CBlastQueryInfo, BlastQueryInfo, blast_query_info_free;
-    CQuerySetUpOptions, QuerySetUpOptions, blast_query_set_up_options_free;
-    CLookupTableOptions, LookupTableOptions, lookup_table_options_free;
+    CQuerySetUpOptions, QuerySetUpOptions, free_box;
+    CLookupTableOptions, LookupTableOptions, free_box;
     CLookupTableWrap, LookupTableWrap, lookup_table_wrap_free;
-    CBlastInitialWordOptions, BlastInitialWordOptions, blast_initial_word_options_free;
+    CBlastInitialWordOptions, BlastInitialWordOptions, free_box;
     CBlast_ExtendWord, Blast_ExtendWord, blast_extend_word_free;
-    CBlastExtensionOptions, BlastExtensionOptions, blast_extension_options_free;
-    CBlastHitSavingOptions, BlastHitSavingOptions, blast_hit_saving_options_free;
-    CPSIBlastOptions, PSIBlastOptions, psi_blast_options_free;
-    CBlastDatabaseOptions, BlastDatabaseOptions, blast_database_options_free;
+    CBlastExtensionOptions, BlastExtensionOptions, free_box;
+    CBlastHitSavingOptions, BlastHitSavingOptions, free_box;
+    CPSIBlastOptions, PSIBlastOptions, free_box;
+    CBlastDatabaseOptions, BlastDatabaseOptions, free_box;
     CBlastScoreBlk, BlastScoreBlk, blast_score_blk_free;
-    CBlastScoringOptions, BlastScoringOptions, blast_scoring_options_free;
-    CBlastEffectiveLengthsOptions, BlastEffectiveLengthsOptions, blast_effective_lengths_options_free;
+    CBlastScoringOptions, BlastScoringOptions, free_box;
+    CBlastEffectiveLengthsOptions, BlastEffectiveLengthsOptions, free_box;
     CBlastGapAlignStruct, BlastGapAlignStruct, blast_gap_align_struct_free;
     CBlastHSPResults, BlastHSPResults, blast_hsp_results_free;
     CBlastSeqSrc, BlastSeqSrc, blast_seq_src_free;

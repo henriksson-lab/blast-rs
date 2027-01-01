@@ -4,13 +4,13 @@ use core::ffi::{CStr, c_char, c_long};
 use core::ptr::null_mut;
 use ncbi_toolkit::corelib::ncbiexpt::abort;
 use libc::{snprintf, strcmp, strdup, strlen};
-use crate::algo::blast::core::c_array::ptr;
+use crate::algo::blast::core::c_array::{CText, ptr, text_ptr};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastMaskLoc, BlastSeqLoc, sfree};
 use crate::algo::blast::core::blast_encoding::{BLASTAA_SEQ_CODE, BLASTNA_SEQ_CODE};
 use crate::algo::blast::core::blast_filter::{blast_complement_mask_locations, blast_filtering_options_from_string, blast_mask_loc_free, blast_mask_loc_protein_to_dna, blast_seq_loc_node_free, blast_set_up_get_filtering_locations, blast_set_up_mask_query};
 use crate::algo::blast::core::blast_gapalign::{BlastGapAlignStruct, blast_gap_align_struct_new};
 use crate::algo::blast::core::blast_message::{BLASTERR_INVALIDPARAM, BLASTERR_MEMORY, BLASTERR_SUBJECT_LENGTH_INVALID, Blast_Message, blast_message_write, blast_perror_ex, eBlastSevWarning, kBlastMessageNoContext};
-use crate::algo::blast::core::blast_options::{BLAST_GAP_EXTN_MEGABLAST, BLAST_GAP_OPEN_MEGABLAST, BLAST_PENALTY, BLAST_REWARD, BlastEffectiveLengthsOptions, BlastExtensionOptions, BlastHitSavingOptions, BlastScoringOptions, QuerySetUpOptions, SBlastFilterOptions, blast_effective_lengths_options_is_search_space_set, s_blast_filter_options_free, s_blast_filter_options_mask_at_hash};
+use crate::algo::blast::core::blast_options::{BLAST_GAP_EXTN_MEGABLAST, BLAST_GAP_OPEN_MEGABLAST, BLAST_PENALTY, BLAST_REWARD, BlastEffectiveLengthsOptions, BlastExtensionOptions, BlastHitSavingOptions, BlastScoringOptions, QuerySetUpOptions, SBlastFilterOptions, blast_effective_lengths_options_is_search_space_set, s_blast_filter_options_mask_at_hash};
 use crate::algo::blast::core::blast_parameters::{BlastEffectiveLengthsParameters, BlastExtensionParameters, BlastHitSavingParameters, BlastInitialWordParameters, BlastScoringParameters, blast_effective_lengths_parameters_new, blast_extension_parameters_new, blast_hit_saving_parameters_new, blast_hit_saving_parameters_update, blast_initial_word_parameters_update, blast_link_hsp_parameters_update, blast_scoring_parameters_new};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_program_is_mapping, blast_program_is_phi_blast, blast_query_is_pssm, blast_query_is_translated, blast_subject_is_translated, eBlastTypeBlastn, eBlastTypeBlastx, eBlastTypeMapping, eBlastTypePhiBlastn};
 use crate::algo::blast::core::blast_query_info::BlastQueryInfo;
@@ -171,7 +171,7 @@ pub unsafe fn s_phi_score_blk_fill(
         return status;
     }
 
-    if 0 == strcmp(c"BLOSUM62".as_ptr(), (*options).matrix) {
+    if 0 == strcmp(c"BLOSUM62".as_ptr(), text_ptr(&(*options).matrix)) {
         (*kbp).param_c = 0.50;
         if 11 == (*options).gap_open && 1 == (*options).gap_extend {
             (*kbp).lambda = 0.270;
@@ -194,7 +194,7 @@ pub unsafe fn s_phi_score_blk_fill(
         } else {
             status = -1;
         }
-    } else if 0 == strcmp(c"PAM30".as_ptr(), (*options).matrix) {
+    } else if 0 == strcmp(c"PAM30".as_ptr(), text_ptr(&(*options).matrix)) {
         (*kbp).param_c = 0.30;
         if 9 == (*options).gap_open && 1 == (*options).gap_extend {
             (*kbp).lambda = 0.295;
@@ -217,7 +217,7 @@ pub unsafe fn s_phi_score_blk_fill(
         } else {
             status = -1;
         }
-    } else if 0 == strcmp(c"PAM70".as_ptr(), (*options).matrix) {
+    } else if 0 == strcmp(c"PAM70".as_ptr(), text_ptr(&(*options).matrix)) {
         (*kbp).param_c = 0.35;
         if 10 == (*options).gap_open && 1 == (*options).gap_extend {
             (*kbp).lambda = 0.291;
@@ -240,7 +240,7 @@ pub unsafe fn s_phi_score_blk_fill(
         } else {
             status = -1;
         }
-    } else if 0 == strcmp(c"BLOSUM80".as_ptr(), (*options).matrix) {
+    } else if 0 == strcmp(c"BLOSUM80".as_ptr(), text_ptr(&(*options).matrix)) {
         (*kbp).param_c = 0.40;
         if 10 == (*options).gap_open && 1 == (*options).gap_extend {
             (*kbp).lambda = 0.300;
@@ -263,7 +263,7 @@ pub unsafe fn s_phi_score_blk_fill(
         } else {
             status = -1;
         }
-    } else if 0 == strcmp(c"BLOSUM45".as_ptr(), (*options).matrix) {
+    } else if 0 == strcmp(c"BLOSUM45".as_ptr(), text_ptr(&(*options).matrix)) {
         (*kbp).param_c = 0.60;
         if 14 == (*options).gap_open && 2 == (*options).gap_extend {
             (*kbp).lambda = 0.199;
@@ -309,13 +309,13 @@ pub unsafe fn s_phi_score_blk_fill(
     }
 
     if status == -1 {
-        snprintf(buffer.as_mut_ptr(), size_of_val(&buffer), c"The combination %d for gap opening cost and %d for gap extension is not supported in PHI-BLAST with matrix %s\n".as_ptr(), (*options).gap_open, (*options).gap_extend, (*options).matrix);
+        snprintf(buffer.as_mut_ptr(), size_of_val(&buffer), c"The combination %d for gap opening cost and %d for gap extension is not supported in PHI-BLAST with matrix %s\n".as_ptr(), (*options).gap_open, (*options).gap_extend, text_ptr(&(*options).matrix));
     } else if status == -2 {
         snprintf(
             buffer.as_mut_ptr(),
             size_of_val(&buffer),
             c"Matrix %s not allowed in PHI-BLAST\n".as_ptr(),
-            (*options).matrix,
+            text_ptr(&(*options).matrix),
         );
     }
     if status != 0 {
@@ -387,9 +387,10 @@ pub unsafe extern "C-unwind" fn blast_score_blk_matrix_init(
             (*sbp).reward = (*scoring_options).reward as i32;
         }
 
-        if !(*scoring_options).matrix.is_null() && *(*scoring_options).matrix != NULLB {
+        let matrix = text_ptr(&(*scoring_options).matrix);
+        if !matrix.is_null() && *matrix != NULLB {
             (*sbp).read_in_matrix = TRUE;
-            (*sbp).name = strdup((*scoring_options).matrix);
+            (*sbp).name = strdup(matrix);
         } else {
             let mut buffer: [c_char; 50] = [0; 50];
             (*sbp).read_in_matrix = FALSE;
@@ -405,7 +406,7 @@ pub unsafe extern "C-unwind" fn blast_score_blk_matrix_init(
     } else {
         (*sbp).read_in_matrix = TRUE;
         blast_score_set_ambig_res(sbp, b'X' as c_char);
-        (*sbp).name = blast_str_to_upper((*scoring_options).matrix);
+        (*sbp).name = blast_str_to_upper(text_ptr(&(*scoring_options).matrix));
     }
     status = blast_score_blk_matrix_fill(sbp, get_path);
     if status != 0 {
@@ -643,26 +644,26 @@ pub unsafe fn blast_main_set_up(
     let mut status: i16 = 0; /* return value */
     let mut filter_maskloc: *mut BlastMaskLoc = null_mut(); /* Local variable for mask locs. */
 
-    let mut filter_options: *mut SBlastFilterOptions = (*qsup_options).filtering_options;
-    let mut filter_options_allocated: Boolean = FALSE;
+    let mut filter_options: *const SBlastFilterOptions = ptr(&(*qsup_options).filtering_options);
+    let mut filter_options_allocated: Option<Box<SBlastFilterOptions>> = None;
 
 
     if !mask.is_null() {
         *mask = null_mut();
     }
 
-    if filter_options.is_null() && !(*qsup_options).filter_string.is_null() {
+    let filter_string = (&(*qsup_options).filter_string).as_ref();
+    if filter_options.is_null() && filter_string.is_some() {
         status = blast_filtering_options_from_string(
             program_number,
-            (*qsup_options).filter_string,
-            &raw mut filter_options,
+            filter_string.map(CText::as_text),
+            &mut filter_options_allocated,
             Some(blast_message),
         );
         if status != 0 {
-            filter_options = s_blast_filter_options_free(filter_options);
             return status;
         }
-        filter_options_allocated = TRUE;
+        filter_options = ptr(&filter_options_allocated);
     }
     debug_assert!(!filter_options.is_null());
 
@@ -676,17 +677,10 @@ pub unsafe fn blast_main_set_up(
     );
 
     if status != 0 {
-        if filter_options_allocated != 0 {
-            filter_options = s_blast_filter_options_free(filter_options);
-        }
         return status;
     }
 
-    mask_at_hash = s_blast_filter_options_mask_at_hash(filter_options);
-
-    if filter_options_allocated != 0 {
-        filter_options = s_blast_filter_options_free(filter_options);
-    }
+    mask_at_hash = s_blast_filter_options_mask_at_hash(filter_options.as_ref());
 
     if mask_at_hash == 0 {
         blast_set_up_mask_query(query_blk, query_info, filter_maskloc, program_number);
@@ -747,16 +741,17 @@ pub unsafe fn blast_main_set_up(
 /// @param context_index Identifier for the search space to return [in]
 /// @param blast_message List of messages, to receive possible warnings [in][out]
 /// @return The selected search space
-pub unsafe fn s_get_effective_search_space_for_context(
-    eff_len_options: *const BlastEffectiveLengthsOptions,
+pub fn s_get_effective_search_space_for_context(
+    eff_len_options: &BlastEffectiveLengthsOptions,
     context_index: i32,
     blast_message: Option<&mut Vec<Blast_Message>>,
 ) -> i64 {
     let mut retval: i64 = 0;
+    let searchsp_eff = eff_len_options.searchsp_eff.as_deref().unwrap_or_default();
 
-    if (*eff_len_options).num_searchspaces == 0 {
+    if eff_len_options.num_searchspaces == 0 {
         retval = 0;
-    } else if (*eff_len_options).num_searchspaces == 1 {
+    } else if eff_len_options.num_searchspaces == 1 {
         if context_index != 0 {
             blast_message_write(
                 blast_message,
@@ -765,10 +760,10 @@ pub unsafe fn s_get_effective_search_space_for_context(
                 c"One search space is being used for multiple sequences",
             );
         }
-        retval = *(*eff_len_options).searchsp_eff.add(0);
-    } else if (*eff_len_options).num_searchspaces > 1 {
-        debug_assert!(context_index < (*eff_len_options).num_searchspaces);
-        retval = *(*eff_len_options).searchsp_eff.offset(context_index as isize);
+        retval = searchsp_eff[0];
+    } else if eff_len_options.num_searchspaces > 1 {
+        debug_assert!(context_index < eff_len_options.num_searchspaces);
+        retval = searchsp_eff[context_index as usize];
     } else {
         abort(); /* should never happen */
     }
@@ -818,7 +813,7 @@ pub unsafe fn blast_calc_eff_lengths(
      * This situation can occur in the initial set up for a non-database search,
      * where each subject is treated as an individual database.
      */
-    if db_length == 0 && blast_effective_lengths_options_is_search_space_set(eff_len_options) == 0 {
+    if db_length == 0 && blast_effective_lengths_options_is_search_space_set(eff_len_options.as_ref()) == 0 {
         return 0;
     }
 
@@ -868,7 +863,7 @@ pub unsafe fn blast_calc_eff_lengths(
 
         /* Effective search space for a given sequence/strand/frame */
         let mut effective_search_space: i64 =
-            s_get_effective_search_space_for_context(eff_len_options, index, blast_message.as_deref_mut());
+            s_get_effective_search_space_for_context(&*eff_len_options, index, blast_message.as_deref_mut());
 
         kbp = *kbp_ptr.offset(index as isize);
 

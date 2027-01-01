@@ -10,6 +10,7 @@ use crate::algo::blast::core::blast_gapalign_priv::{BlastInitHSPNode, ChainingSt
 use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, blast_hsp_free, blast_hsp_init, blast_hsp_list_free, blast_hsp_list_new, blast_hsp_list_save_hsp, blast_hsp_list_sort_by_score, blast_hsp_num_max};
 use crate::algo::blast::core::blast_itree::{BlastIntervalTree, blast_interval_tree_add_hsp, blast_interval_tree_contains_hsp, blast_interval_tree_free, blast_interval_tree_init, blast_interval_tree_reset, eQueryAndSubject};
 use crate::algo::blast::core::blast_message::BLASTERR_MEMORY;
+use crate::algo::blast::core::c_array::text_ptr;
 use crate::algo::blast::core::blast_options::{BlastHitSavingOptions, BlastScoringOptions, eDynProgScoreOnly, eGreedyScoreOnly, eJumperWithTraceback};
 use crate::algo::blast::core::blast_parameters::{BlastExtensionParameters, BlastHitSavingParameters, BlastInitialWordParameters, BlastScoringParameters};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_program_is_rps_blast, blast_subject_is_translated, eBlastTypeBlastn, eBlastTypeBlastx, eBlastTypeMapping, eBlastTypePhiBlastn, eBlastTypeRpsBlast, eBlastTypeTblastn};
@@ -3957,7 +3958,7 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
     alignments and drop ungapped alignments that score below the gapped cutoff */
     if (*(*ext_params).options).chaining != 0
         && is_prot != 0
-        && strcmp((*(*score_params).options).matrix, c"BLOSUM62".as_ptr()) == 0
+        && strcmp(text_ptr(&(*(*score_params).options).matrix), c"BLOSUM62".as_ptr()) == 0
     {
         /* Chaining has only been tested for protein searches with BLOSUM62. */
         status =

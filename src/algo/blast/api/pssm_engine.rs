@@ -76,10 +76,6 @@ fn s_check_against_null_data_freq_ratios(pssm_input_freqratios: &dyn IPssmInputF
     Ok(())
 }
 
-fn s_ptr<T>(p: Option<&T>) -> *const T {
-    p.map_or(core::ptr::null(), |p| p)
-}
-
 /// The message of `errors`
 fn s_message(errors: &[Blast_Message]) -> string {
     errors.first().map_or(string::new(), |m| m.message.to_bytes().to_vec())
@@ -91,7 +87,7 @@ fn s_validate(no_data: bool, options: Option<&PSIBlastOptions>) -> Result<(), CE
     }
     let mut errors = vec![];
     // Safety: it reads the options, and says if they are null
-    if unsafe { psi_blast_options_validate(s_ptr(options), Some(&mut errors)) } != 0 {
+    if psi_blast_options_validate(options, Some(&mut errors)) != 0 {
         NCBI_THROW!(CBlastException, eInvalidOptions, STR!("IPssmInputData returns invalid PSIBlastOptions: ", s_message(&errors)));
     }
     Ok(())
@@ -237,18 +233,14 @@ impl<'a> CPssmEngine<'a> {
     /// Initializes the BlastScoreBlk data member required to run the PSSM engine.
     fn x_initialize_score_block(query: &[u8], matrix_name: &CStr, gap_existence: i32, gap_extension: i32) -> Result<CBlastScoreBlk, CException> {
         const kProgramType: u32 = eBlastTypePsiBlast;
-        // Safety: the options are only used here
-        let opts = unsafe {
-            let opts = CBlastScoringOptions::default();
-            if blast_scoring_options_new(kProgramType, opts.as_ptr()) != 0 {
-                NCBI_THROW!(CBlastSystemException, eOutOfMemory, "BlastScoringOptions");
-            }
-            blast_scoring_options_set_matrix(opts.get(), matrix_name.as_ptr());
-            (*opts.get()).gap_open = gap_existence;
-            (*opts.get()).gap_extend = gap_extension;
-
-            opts
-        };
+        let mut opts = None;
+        if blast_scoring_options_new(kProgramType, &mut opts) != 0 {
+            NCBI_THROW!(CBlastSystemException, eOutOfMemory, "BlastScoringOptions");
+        }
+        let mut opts = opts.unwrap_or_default();
+        blast_scoring_options_set_matrix(&mut opts, Some(matrix_name.into()));
+        opts.gap_open = gap_existence;
+        opts.gap_extend = gap_extension;
 
         // Setup the sequence block structure, which owns the guarded query then
         let Some(mut query_blk) = CBLAST_SequenceBlk::with_nothing() else {
@@ -263,7 +255,7 @@ impl<'a> CPssmEngine<'a> {
         let mut errors = vec![];
         const kScaleFactor: f64 = 1.0;
         // Safety: the structures were made above
-        let status = unsafe { blast_setup_score_blk_init(query_blk.get(), query_info.get(), opts.get(), kProgramType, retval.as_ptr(), kScaleFactor, &mut errors, Some(blast_find_matrix_path)) };
+        let status = unsafe { blast_setup_score_blk_init(query_blk.get(), query_info.get(), &*opts, kProgramType, retval.as_ptr(), kScaleFactor, &mut errors, Some(blast_find_matrix_path)) };
         if status != 0 {
             if !errors.is_empty() {
                 NCBI_THROW!(CBlastException, eCoreBlastError, s_message(&errors));

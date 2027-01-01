@@ -25,6 +25,12 @@ macro_rules! f {
         } else { r }
     }};
 }
+/// What functions that create a structure take
+pub unsafe fn own<T>(p: &mut *mut T) -> &mut Option<Box<T>> { unsafe { &mut *(&raw mut *p).cast() } }
+/// Frees a structure: with NCBI's function, or as the port does
+pub unsafe fn give_back<T>(side: Side, c: *const c_void, p: Option<Box<T>>) {
+    if side == Side::C { unsafe { std::mem::transmute::<*const c_void, unsafe extern "C-unwind" fn(Option<Box<T>>) -> *mut T>(c)(p) }; }
+}
 pub unsafe fn same_type<T: Copy>(_: T, p: *const c_void) -> T {
     assert_eq!(size_of::<T>(), size_of_val(&p));
     unsafe { std::mem::transmute_copy(&p) }
@@ -322,15 +328,14 @@ pub fn search(side: Side, spec: &Spec) -> String {
     unsafe {
         let code = genetic_code(side);
         let mut x = Opts { lut: null_mut(), qsup: null_mut(), word: null_mut(), ext: null_mut(), hit: null_mut(), score: null_mut(), eff: null_mut(), psi: null_mut(), db: null_mut(), side, program: p };
-        f!(side, blast_options::blast_init_default_options, oracle_blast_options__BLAST_InitDefaultOptions, (_, _, _, _, _, _, _, _, _, _))(p, &mut x.lut, &mut x.qsup, &mut x.word, &mut x.ext, &mut x.hit, &mut x.score, &mut x.eff, &mut x.psi, &mut x.db);
+        f!(side, blast_options::blast_init_default_options, oracle_blast_options__BLAST_InitDefaultOptions, (_, _, _, _, _, _, _, _, _, _))(p, own(&mut x.lut), own(&mut x.qsup), own(&mut x.word), own(&mut x.ext), own(&mut x.hit), own(&mut x.score), own(&mut x.eff), own(&mut x.psi), own(&mut x.db));
         (*x.db).genetic_code = 1;
-        libc::free((*x.qsup).filter_string.cast());
-        (*x.qsup).filter_string = libc::strdup(CString::new(spec.filter).unwrap().as_ptr());
+        (*x.qsup).filter_string = Some(CString::new(spec.filter).unwrap().as_c_str().into());
         // The C++ option handles set the thresholds the core leaves at 0 for profiles.
         if p & 64 != 0 { (*x.lut).threshold = if p & 32 != 0 { 13. } else { 11. } }
         (spec.tune)(&mut x);
         let mut msg = Messages::new(side);
-        let st = with_messages!(side, blast_options::blast_validate_options, oracle_blast_options__BLAST_ValidateOptions, (A p, B x.ext, C x.score, D x.lut, E x.word, F x.hit; msg));
+        let st = with_messages!(side, blast_options::blast_validate_options, oracle_blast_options__BLAST_ValidateOptions, (A p, B &*x.ext, C &*x.score, D &*x.lut, E &*x.word, F &*x.hit; msg));
         writeln!(o, "validate {st}").unwrap();
         let mut db = Db { seqs: spec.db.clone(), protein: p & 2 != 0, side, source: spec.source };
         let src = source(side, &mut db);
@@ -353,15 +358,13 @@ pub fn search(side: Side, spec: &Spec) -> String {
         if st == 0 && st0 == 0 {
             if p & 64 != 0 {
                 // As CPssmEngine does: scores of its own, always for gapped alignments.
-                let mut so = null_mut();
-                f!(side, blast_options::blast_scoring_options_dup, oracle_blast_options__BlastScoringOptionsDup, (_, _))(&mut so, x.score);
-                (*so).gapped_calculation = 1;
+                let mut so = (*x.score).clone();
+                so.gapped_calculation = 1;
                 let mut own = null_mut();
-                let st = with_messages!(side, blast_setup::blast_setup_score_blk_init, oracle_blast_setup__BlastSetup_ScoreBlkInit, (A blk, B info, C so, D eBlastTypePsiBlast, E &mut own, F 1.0; mut msg; G None));
+                let st = with_messages!(side, blast_setup::blast_setup_score_blk_init, oracle_blast_setup__BlastSetup_ScoreBlkInit, (A blk, B info, C &so, D eBlastTypePsiBlast, E &mut own, F 1.0; mut msg; G None));
                 writeln!(o, "own scores {st}").unwrap();
                 let made = profile(side, &spec.queries[0], 5, 14, spec.from, own, x.psi);
                 f!(side, blast_stat::blast_score_blk_free, oracle_blast_stat__BlastScoreBlkFree, (_))(own);
-                f!(side, blast_options::blast_scoring_options_free, oracle_blast_options__BlastScoringOptionsFree, (_))(so);
                 o.push_str(&made.text);
                 use_profile(side, &made, sbp);
             }
@@ -380,16 +383,16 @@ pub fn search(side: Side, spec: &Spec) -> String {
                 INDEX.with(|i| *i.borrow_mut() = (std::slice::from_raw_parts((*blk).sequence, (*blk).length as usize).to_vec(), spec.db.clone(), side, mapping));
             }
             let gapped = (*x.score).gapped_calculation;
-            let filt = (*x.hit).hsp_filt_opt;
-            let stage = |s: EBlastStage| s & if filt.is_null() { 0 } else if (*filt).best_hit.is_null() { (*filt).culling_stage } else { (*filt).best_hit_stage };
+            let filt = (&(*x.hit).hsp_filt_opt).as_deref();
+            let stage = |s: EBlastStage| s & filt.map_or(0, |f| if f.best_hit.is_none() { f.culling_stage } else { f.best_hit_stage });
             let mut wi = if mapping {
                 let q = f!(side, hspfilter_mapper::blast_hsp_mapper_params_new, oracle_hspfilter_mapper__BlastHSPMapperParamsNew, (_, _))(x.hit, x.score);
                 f!(side, hspfilter_mapper::blast_hsp_mapper_info_new, oracle_hspfilter_mapper__BlastHSPMapperInfoNew, (_))(q)
-            } else if !filt.is_null() && !(*filt).best_hit.is_null() && stage(ePrelimSearch) != 0 {
-                let q = f!(side, hspfilter_besthit::blast_hsp_best_hit_params_new, oracle_hspfilter_besthit__BlastHSPBestHitParamsNew, (_, _, _, _))(x.hit, (*filt).best_hit, (*x.ext).composition_based_stats, gapped);
+            } else if let Some(best_hit) = filt.and_then(|f| f.best_hit.as_deref()).filter(|_| stage(ePrelimSearch) != 0) {
+                let q = f!(side, hspfilter_besthit::blast_hsp_best_hit_params_new, oracle_hspfilter_besthit__BlastHSPBestHitParamsNew, (_, _, _, _))(x.hit, best_hit, (*x.ext).composition_based_stats, gapped);
                 f!(side, hspfilter_besthit::blast_hsp_best_hit_info_new, oracle_hspfilter_besthit__BlastHSPBestHitInfoNew, (_))(q)
-            } else if !filt.is_null() && !(*filt).culling_opts.is_null() && stage(ePrelimSearch) != 0 {
-                let q = f!(side, hspfilter_culling::blast_hsp_culling_params_new, oracle_hspfilter_culling__BlastHSPCullingParamsNew, (_, _, _, _))(x.hit, (*filt).culling_opts, (*x.ext).composition_based_stats, gapped);
+            } else if let Some(culling_opts) = filt.and_then(|f| f.culling_opts.as_deref()).filter(|_| stage(ePrelimSearch) != 0) {
+                let q = f!(side, hspfilter_culling::blast_hsp_culling_params_new, oracle_hspfilter_culling__BlastHSPCullingParamsNew, (_, _, _, _))(x.hit, culling_opts, (*x.ext).composition_based_stats, gapped);
                 f!(side, hspfilter_culling::blast_hsp_culling_info_new, oracle_hspfilter_culling__BlastHSPCullingInfoNew, (_))(q)
             } else {
                 let q = f!(side, hspfilter_collector::blast_hsp_collector_params_new, oracle_hspfilter_collector__BlastHSPCollectorParamsNew, (_, _, _))(x.hit, (*x.ext).composition_based_stats, gapped);
@@ -398,11 +401,12 @@ pub fn search(side: Side, spec: &Spec) -> String {
             let writer = f!(side, blast_hspstream::blast_hsp_writer_new, oracle_blast_hspstream__BlastHSPWriterNew, (_, _, _))(&mut wi, info, blk);
             let stream = f!(side, blast_hspstream::blast_hsp_stream_new, oracle_blast_hspstream__BlastHSPStreamNew, (_, _, _, _, _))(p, x.ext, 1, spec.queries.len() as i32, writer);
             if stage(eTracebackSearch) != 0 {
-                let mut pi = if (*filt).best_hit.is_null() {
-                    let q = f!(side, hspfilter_culling::blast_hsp_culling_params_new, oracle_hspfilter_culling__BlastHSPCullingParamsNew, (_, _, _, _))(x.hit, (*filt).culling_opts, (*x.ext).composition_based_stats, gapped);
+                let filt = filt.unwrap();
+                let mut pi = if let Some(culling_opts) = filt.culling_opts.as_deref().filter(|_| filt.best_hit.is_none()) {
+                    let q = f!(side, hspfilter_culling::blast_hsp_culling_params_new, oracle_hspfilter_culling__BlastHSPCullingParamsNew, (_, _, _, _))(x.hit, culling_opts, (*x.ext).composition_based_stats, gapped);
                     f!(side, hspfilter_culling::blast_hsp_culling_pipe_info_new, oracle_hspfilter_culling__BlastHSPCullingPipeInfoNew, (_))(q)
                 } else {
-                    let q = f!(side, hspfilter_besthit::blast_hsp_best_hit_params_new, oracle_hspfilter_besthit__BlastHSPBestHitParamsNew, (_, _, _, _))(x.hit, (*filt).best_hit, (*x.ext).composition_based_stats, gapped);
+                    let q = f!(side, hspfilter_besthit::blast_hsp_best_hit_params_new, oracle_hspfilter_besthit__BlastHSPBestHitParamsNew, (_, _, _, _))(x.hit, filt.best_hit.as_deref().unwrap(), (*x.ext).composition_based_stats, gapped);
                     f!(side, hspfilter_besthit::blast_hsp_best_hit_pipe_info_new, oracle_hspfilter_besthit__BlastHSPBestHitPipeInfoNew, (_))(q)
                 };
                 let mut chain = null_mut();
@@ -496,7 +500,7 @@ pub fn compare(what: &str, spec: &Spec) -> String {
 /// The options calls of the C++ option handles.
 impl Opts {
     pub fn lookup(&mut self, megablast: bool, threshold: f64, word: i32) -> &mut Self {
-        unsafe { f!(self.side, blast_options::blast_fill_lookup_table_options, oracle_blast_options__BLAST_FillLookupTableOptions, (_, _, _, _, _))(self.lut, self.program, megablast as u8, threshold, word); }
+        unsafe { f!(self.side, blast_options::blast_fill_lookup_table_options, oracle_blast_options__BLAST_FillLookupTableOptions, (_, _, _, _, _))(&mut *self.lut, self.program, megablast as u8, threshold, word); }
         self
     }
     pub fn template(&mut self, length: i32, kind: i32) -> &mut Self {
@@ -504,47 +508,62 @@ impl Opts {
         self
     }
     pub fn word(&mut self, window: i32, x: f64) -> &mut Self {
-        unsafe { f!(self.side, blast_options::blast_fill_initial_word_options, oracle_blast_options__BLAST_FillInitialWordOptions, (_, _, _, _))(self.word, self.program, window, x); }
+        unsafe { f!(self.side, blast_options::blast_fill_initial_word_options, oracle_blast_options__BLAST_FillInitialWordOptions, (_, _, _, _))(&mut *self.word, self.program, window, x); }
         self
     }
     pub fn extend(&mut self, greedy: i32, x: f64, x_final: f64) -> &mut Self {
-        unsafe { f!(self.side, blast_options::blast_fill_extension_options, oracle_blast_options__BLAST_FillExtensionOptions, (_, _, _, _, _))(self.ext, self.program, greedy, x, x_final); }
+        unsafe { f!(self.side, blast_options::blast_fill_extension_options, oracle_blast_options__BLAST_FillExtensionOptions, (_, _, _, _, _))(&mut *self.ext, self.program, greedy, x, x_final); }
         self
     }
     pub fn scores(&mut self, greedy: bool, penalty: i32, reward: i32, matrix: Option<&std::ffi::CStr>, open: i32, extend: i32) -> &mut Self {
-        unsafe { f!(self.side, blast_options::blast_fill_scoring_options, oracle_blast_options__BLAST_FillScoringOptions, (_, _, _, _, _, _, _, _))(self.score, self.program, greedy as u8, penalty, reward, matrix.map_or(null(), |m| m.as_ptr()), open, extend); }
+        unsafe { f!(self.side, blast_options::blast_fill_scoring_options, oracle_blast_options__BLAST_FillScoringOptions, (_, _, _, _, _, _, _, _))(&mut *self.score, self.program, greedy as u8, penalty, reward, matrix.map(|m| m.into()), open, extend); }
         self
     }
     pub fn hits(&mut self, evalue: f64, size: i32, culling: i32, min_diag: i32) -> &mut Self {
-        unsafe { f!(self.side, blast_options::blast_fill_hit_saving_options, oracle_blast_options__BLAST_FillHitSavingOptions, (_, _, _, _, _, _))(self.hit, evalue, size, (*self.score).gapped_calculation, culling, min_diag); }
+        unsafe { f!(self.side, blast_options::blast_fill_hit_saving_options, oracle_blast_options__BLAST_FillHitSavingOptions, (_, _, _, _, _, _))(&mut *self.hit, evalue, size, (*self.score).gapped_calculation, culling, min_diag); }
         self
     }
     pub fn composition(&mut self, mode: i32) -> &mut Self { unsafe { (*self.ext).composition_based_stats = mode } self }
     pub fn ungapped(&mut self) -> &mut Self { unsafe { (*self.score).gapped_calculation = 0; (*self.hit).do_sum_stats = 1 } self }
     pub fn sum_stats(&mut self, on: bool, intron: i32) -> &mut Self { unsafe { (*self.hit).do_sum_stats = on as u8; (*self.hit).longest_intron = intron } self }
-    fn filtering(&mut self) -> *mut BlastHSPFilteringOptions {
+    fn filtering(&mut self) -> &mut BlastHSPFilteringOptions {
         unsafe {
-            if (*self.hit).hsp_filt_opt.is_null() { (*self.hit).hsp_filt_opt = f!(self.side, blast_options::blast_hsp_filtering_options_new, oracle_blast_options__BlastHSPFilteringOptionsNew, ())(); }
-            (*self.hit).hsp_filt_opt
+            if (*self.hit).hsp_filt_opt.is_none() { (*self.hit).hsp_filt_opt = Some(f!(self.side, blast_options::blast_hsp_filtering_options_new, oracle_blast_options__BlastHSPFilteringOptionsNew, ())()); }
+            (&mut (*self.hit).hsp_filt_opt).as_deref_mut().unwrap()
+        }
+    }
+    /// Frees all of them.
+    pub unsafe fn free(&mut self) {
+        use blast_oracle::generated::*;
+        unsafe {
+            give_back(self.side, oracle_blast_options__BlastQuerySetUpOptionsFree as _, own(&mut self.qsup).take());
+            give_back(self.side, oracle_blast_options__BlastEffectiveLengthsOptionsFree as _, own(&mut self.eff).take());
+            give_back(self.side, oracle_blast_options__BlastHitSavingOptionsFree as _, own(&mut self.hit).take());
+            give_back(self.side, oracle_blast_options__BlastExtensionOptionsFree as _, own(&mut self.ext).take());
+            give_back(self.side, oracle_blast_options__BlastInitialWordOptionsFree as _, own(&mut self.word).take());
+            give_back(self.side, oracle_blast_options__BlastDatabaseOptionsFree as _, own(&mut self.db).take());
+            give_back(self.side, oracle_blast_options__LookupTableOptionsFree as _, own(&mut self.lut).take());
+            give_back(self.side, oracle_blast_options__BlastScoringOptionsFree as _, own(&mut self.score).take());
+            give_back(self.side, oracle_blast_options__PSIBlastOptionsFree as _, own(&mut self.psi).take());
         }
     }
     pub fn culling(&mut self, n: i32) -> &mut Self {
         unsafe {
-            let mut c = f!(self.side, blast_options::blast_hsp_culling_options_new, oracle_blast_options__BlastHSPCullingOptionsNew, (_))(n);
+            let mut c = Some(f!(self.side, blast_options::blast_hsp_culling_options_new, oracle_blast_options__BlastHSPCullingOptionsNew, (_))(n));
             f!(self.side, blast_options::blast_hsp_filtering_options_add_culling, oracle_blast_options__BlastHSPFilteringOptions_AddCulling, (_, _, _))(self.filtering(), &mut c, eBoth);
         }
         self
     }
     pub fn best_hit(&mut self, overhang: f64, edge: f64) -> &mut Self {
         unsafe {
-            let mut c = f!(self.side, blast_options::blast_hsp_best_hit_options_new, oracle_blast_options__BlastHSPBestHitOptionsNew, (_, _))(overhang, edge);
+            let mut c = Some(f!(self.side, blast_options::blast_hsp_best_hit_options_new, oracle_blast_options__BlastHSPBestHitOptionsNew, (_, _))(overhang, edge));
             f!(self.side, blast_options::blast_hsp_filtering_options_add_best_hit, oracle_blast_options__BlastHSPFilteringOptions_AddBestHit, (_, _, _))(self.filtering(), &mut c, eBoth);
         }
         self
     }
     pub fn subject_best_hit(&mut self) -> &mut Self {
         unsafe {
-            let mut c = f!(self.side, blast_options::blast_hsp_subject_best_hit_options_new, oracle_blast_options__BlastHSPSubjectBestHitOptionsNew, (_))((self.program & 1) as u8);
+            let mut c = Some(f!(self.side, blast_options::blast_hsp_subject_best_hit_options_new, oracle_blast_options__BlastHSPSubjectBestHitOptionsNew, (_))((self.program & 1) as u8));
             f!(self.side, blast_options::blast_hsp_filtering_options_add_subject_best_hit, oracle_blast_options__BlastHSPFilteringOptions_AddSubjectBestHit, (_, _))(self.filtering(), &mut c);
         }
         self
@@ -553,7 +572,7 @@ impl Opts {
     pub fn megablast(&mut self) -> &mut Self { self.lookup(true, 0., 28).word(0, 20.).extend(1, 25., 100.).scores(true, -2, 1, None, 0, 0) }
     pub fn discontiguous(&mut self, word: i32, length: i32, kind: i32) -> &mut Self { self.lookup(true, 0., word).template(length, kind).word(40, 20.).extend(0, 30., 100.).scores(false, -3, 2, None, 5, 2) }
     pub fn pattern(&mut self, p: &std::ffi::CStr) -> &mut Self {
-        unsafe { (*self.lut).phi_pattern = libc::strdup(p.as_ptr()); (*self.lut).lut_type = if self.program & 1 != 0 { ePhiLookupTable } else { ePhiNaLookupTable } }
+        unsafe { (*self.lut).phi_pattern = Some(p.into()); (*self.lut).lut_type = if self.program & 1 != 0 { ePhiLookupTable } else { ePhiNaLookupTable } }
         self
     }
     /// CMagicBlastOptionsHandle::SetRNAToGenomeDefaults
@@ -561,7 +580,7 @@ impl Opts {
         unsafe {
             let (l, e, h) = (&mut *self.lut, &mut *self.ext, &mut *self.hit);
             (l.lut_type, l.word_size, l.threshold, l.max_db_word_count, l.stride, l.db_filter) = (eNaHashLookupTable, 18, 0., 30, 0, 1);
-            (*(*self.qsup).filtering_options).mask_at_hash = 1;
+            (&mut (*self.qsup).filtering_options).as_mut().unwrap().mask_at_hash = 1;
             (e.e_prelim_gap_ext, e.max_mismatches, e.mismatch_window, e.gap_x_dropoff) = (eJumperWithTraceback, 5, 10, 0.);
             let s = &mut *self.score;
             (s.gap_open, s.gap_extend, s.reward, s.penalty, s.gapped_calculation, s.complexity_adjusted_scoring) = (0, 4, 1, -4, 1, 0);

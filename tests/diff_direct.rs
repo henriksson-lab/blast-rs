@@ -4,6 +4,8 @@
 #![allow(clippy::missing_transmute_annotations)]
 #[macro_use]
 mod common;
+use blast_rs::algo::blast::core::c_array::CText;
+use blast_oracle::generated::*;
 use blast_rs::algo::blast::core::{blast_def::*, blast_dynarray::*, blast_message::*, blast_options::*, blast_program::*, blast_psi_priv::*, blast_seqsrc::*, blast_stat::*, pattern::*, blast_seg::*};
 use blast_rs::algo::blast::composition_adjustment::nlm_linear_algebra::Nlm_DenseMatrix;
 use blast_rs::algo::blast::core::{blast_encoding::*, matrix_freq_ratios::*, lookup_util::debruijn};
@@ -88,6 +90,9 @@ fn both(name: &str, f: impl Fn(Side, &mut String)) {
 }
 macro_rules! say { ($o:expr, $($t:tt)*) => { writeln!($o, $($t)*).unwrap() } }
 unsafe fn text(p: *const c_char) -> String { if p.is_null() { "NULL".into() } else { unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned() } }
+/// A string of a structure, and one that is freed
+fn text_of(p: &Option<CText>) -> String { p.as_ref().map_or("NULL".into(), |p| p.to_string_lossy().into_owned()) }
+fn taken(p: Option<CText>) -> String { text_of(&p) }
 unsafe fn take(p: *mut c_char) -> String { unsafe { let t = text(p); libc::free(p.cast()); t } }
 unsafe fn loc(side: Side, r: &[(i32, i32)]) -> *mut BlastSeqLoc {
     let mut h = null_mut();
@@ -257,56 +262,55 @@ fn filter_strings() {
         for t in [c"", c" 20 64 1", c"20 64 1 ", c" 20", c"20 64", c"1 2 3 4", c"x", c" -d repeats", c"-d some/db ", c" -t 9606", c"-t 9606 ", c" -d 9606/wmasker.obinary", c"-t", c"-d", c" -x 7"] {
             let (mut a, mut b, mut c) = (-1, -1, -1);
             // Text that is no number leaves a variable unset in C.
-            if t.to_bytes().iter().all(|c| b" 0123456789".contains(c)) && !t.is_empty() && t.to_bytes()[0] != b' ' { say!(o, "{t:?} {}", k!(s, s_parse_dust_options(t.as_ptr(), &mut a, &mut b, &mut c))); }
+            if t.to_bytes().iter().all(|c| b" 0123456789".contains(c)) && !t.is_empty() && t.to_bytes()[0] != b' ' { say!(o, "{t:?} {}", k!(s, s_parse_dust_options(t.into(), &mut a, &mut b, &mut c))); }
             say!(o, "{a} {b} {c}");
-            let mut d: *mut c_char = null_mut();
-            say!(o, "{}", k!(s, s_parse_repeat_options(t.as_ptr(), &mut d)));
-            say!(o, "{}", take(d));
-            let (mut d, mut x): (*mut c_char, i32) = (null_mut(), -5);
-            say!(o, "{}", k!(s, s_parse_window_masker_options(t.as_ptr(), &mut d, &mut x)));
-            say!(o, "{} {x}", take(d));
+            let mut d: Option<CText> = None;
+            say!(o, "{}", k!(s, s_parse_repeat_options(Some(t.into()), &mut d)));
+            say!(o, "{}", taken(d));
+            let (mut d, mut x): (Option<CText>, i32) = (None, -5);
+            say!(o, "{}", k!(s, s_parse_window_masker_options(Some(t.into()), &mut d, &mut x)));
+            say!(o, "{} {x}", taken(d));
         }
     });
     let strings: [&CStr; 24] = [c"F", c"T", c"L", c"D", c"m", c"m L;", c"D 20 64 1;", c"D 15 60 2", c"S 12 2.2 2.5;", c"S 10 1.8 2.1", c"R", c"R -d repeat/repeat_9606;", c"W -t 9606;", c"W -d some/path/db;", c"L;R;W -t 10090;m;", c"D;m;R -d a;W -d b", c"m F", c"mL", c"", c"X", c"S;D;", c"D 1 2 3;S 1 2 3;", c"C", c"S 10 1.8 2.1;m;"];
     both("filter strings", |s, o| unsafe {
         let mut kept = vec![];
         for p in [eBlastTypeBlastp, eBlastTypeBlastn] { for t in strings {
-            let (mut f, mut msg): (*mut SBlastFilterOptions, _) = (null_mut(), Messages::new(s));
-            let st = with_messages!(s, blast_filter::blast_filtering_options_from_string, oracle_blast_filter__BlastFilteringOptionsFromString, (A p, B t.as_ptr(), C &mut f; msg));
-            say!(o, "{t:?} {st} {} -> {}", msg.text(), if f.is_null() { "none".into() } else { take(k!(s, blast_filtering_options_to_string(f))) });
-            say!(o, "{} {}", k!(s, s_blast_filter_options_no_filtering(f)), with_messages!(s, blast_options::s_blast_filter_options_validate, oracle_blast_options__SBlastFilterOptionsValidate, (A p, B f; msg)));
-            if !f.is_null() { kept.push(f) }
+            let (mut f, mut msg): (Option<Box<SBlastFilterOptions>>, _) = (None, Messages::new(s));
+            let st = with_messages!(s, blast_filter::blast_filtering_options_from_string, oracle_blast_filter__BlastFilteringOptionsFromString, (A p, B Some(t.into()), C &mut f; msg));
+            say!(o, "{t:?} {st} {} -> {}", msg.text(), if f.is_none() { "none".into() } else { taken(k!(s, blast_filtering_options_to_string(f.as_deref()))) });
+            say!(o, "{} {}", k!(s, s_blast_filter_options_no_filtering(f.as_deref())), with_messages!(s, blast_options::s_blast_filter_options_validate, oracle_blast_options__SBlastFilterOptionsValidate, (A p, B f.as_deref(); msg)));
+            if f.is_some() { kept.push(f) }
         } }
-        say!(o, "{}", take(k!(s, blast_filtering_options_to_string(null()))));
+        say!(o, "{}", taken(k!(s, blast_filtering_options_to_string(None))));
         // Every pair merged.
-        for &a in kept.iter().chain([&null_mut()]) { for &b in kept.iter().chain([&null_mut()]) {
-            let mut c = null_mut();
-            say!(o, "{}", k!(s, s_blast_filter_options_merge(&mut c, a, b)));
-            say!(o, "{}", take(k!(s, blast_filtering_options_to_string(c))));
-            k!(s, s_blast_filter_options_free(c));
+        for a in kept.iter().chain([&None]) { for b in kept.iter().chain([&None]) {
+            let mut c = None;
+            say!(o, "{}", k!(s, s_blast_filter_options_merge(&mut c, a.as_deref(), b.as_deref())));
+            say!(o, "{}", taken(k!(s, blast_filtering_options_to_string(c.as_deref()))));
+            give_back(s, oracle_blast_options__SBlastFilterOptionsFree as _, c);
         } }
-        for f in kept { k!(s, s_blast_filter_options_free(f)); }
+        for f in kept { give_back(s, oracle_blast_options__SBlastFilterOptionsFree as _, f); }
     });
     both("filter option structures", |s, o| unsafe {
-        let mut d = null_mut();
+        let mut d = None;
         say!(o, "{}", k!(s, s_dust_options_new(&mut d)));
-        say!(o, "{} {} {}", (*d).level, (*d).window, (*d).linker);
-        k!(s, s_dust_options_free(d));
-        let mut r = null_mut();
+        { let d = d.as_ref().unwrap(); say!(o, "{} {} {}", d.level, d.window, d.linker); }
+        give_back(s, oracle_blast_options__SDustOptionsFree as _, d);
+        let mut r = None;
         say!(o, "{}", k!(s, s_repeat_filter_options_new(&mut r)));
-        say!(o, "{}", text((*r).database));
-        for t in [c"one", c"another/longer/path", c""] { say!(o, "{}", k!(s, s_repeat_filter_options_reset_db(&mut r, t.as_ptr()))); say!(o, "{}", text((*r).database)) }
-        k!(s, s_repeat_filter_options_free(r));
-        let mut w = null_mut();
+        say!(o, "{}", text_of(&r.as_ref().unwrap().database));
+        for t in [c"one", c"another/longer/path", c""] { say!(o, "{}", k!(s, s_repeat_filter_options_reset_db(&mut r, Some(t.into())))); say!(o, "{}", text_of(&r.as_ref().unwrap().database)) }
+        give_back(s, oracle_blast_options__SRepeatFilterOptionsFree as _, r);
+        let mut w = None;
         say!(o, "{}", k!(s, s_window_masker_options_new(&mut w)));
-        say!(o, "{} {}", (*w).taxid, text((*w).database));
-        for t in [c"one".as_ptr(), c"two".as_ptr(), null()] { say!(o, "{}", k!(s, s_window_masker_options_reset_db(&mut w, t))); say!(o, "{}", text((*w).database)) }
-        k!(s, s_window_masker_options_free(w));
-        let mut q = null_mut();
+        { let w = w.as_ref().unwrap(); say!(o, "{} {}", w.taxid, text_of(&w.database)); }
+        for t in [Some(c"one"), Some(c"two"), None] { say!(o, "{}", k!(s, s_window_masker_options_reset_db(&mut w, t.map(|t| t.into())))); say!(o, "{}", text_of(&w.as_ref().unwrap().database)) }
+        give_back(s, oracle_blast_options__SWindowMaskerOptionsFree as _, w);
+        let mut q = None;
         say!(o, "{}", k!(s, s_read_quality_options_new(&mut q)));
-        say!(o, "{} {}", (*q).frac_ambig, (*q).entropy);
-        k!(s, s_read_quality_options_free(q));
-        say!(o, "{} {} {} {}", k!(s, s_dust_options_new(null_mut())), k!(s, s_repeat_filter_options_new(null_mut())), k!(s, s_window_masker_options_new(null_mut())), k!(s, s_read_quality_options_new(null_mut())));
+        { let q = q.as_ref().unwrap(); say!(o, "{} {}", q.frac_ambig, q.entropy); }
+        give_back(s, oracle_blast_options__SReadQualityOptionsFree as _, q);
         let mut p = libc::calloc(8, 1) as *mut c_char;
         let mut n = 8u32;
         for t in ["abc", "def", "0123456789", "", &"x".repeat(300)] { let c = CString::new(t).unwrap(); say!(o, "{}", text(k!(s, s_safe_str_cat(&mut p, &mut n, c.as_ptr())))); say!(o, "{n}") }
@@ -319,42 +323,35 @@ fn search_options() {
         for p in PROGRAMS {
             if p == 77 || p == 0 || p == 1 { continue }
             let mut x = Opts { lut: null_mut(), qsup: null_mut(), word: null_mut(), ext: null_mut(), hit: null_mut(), score: null_mut(), eff: null_mut(), psi: null_mut(), db: null_mut(), side: s, program: p };
-            say!(o, "{p}: {}", k!(s, blast_init_default_options(p, &mut x.lut, &mut x.qsup, &mut x.word, &mut x.ext, &mut x.hit, &mut x.score, &mut x.eff, &mut x.psi, &mut x.db)));
-            for (f, strand) in [(null(), 0), (c"T".as_ptr(), 1), (c"L;m;".as_ptr(), 2), (c"D".as_ptr(), 3), (c"F".as_ptr(), 9)] {
-                say!(o, "{}", k!(s, blast_fill_query_set_up_options(x.qsup, p, f, strand)));
-                say!(o, "{} {}", text((*x.qsup).filter_string), (*x.qsup).strand_option);
+            say!(o, "{p}: {}", k!(s, blast_init_default_options(p, own(&mut x.lut), own(&mut x.qsup), own(&mut x.word), own(&mut x.ext), own(&mut x.hit), own(&mut x.score), own(&mut x.eff), own(&mut x.psi), own(&mut x.db))));
+            for (f, strand) in [(None, 0), (Some(c"T"), 1), (Some(c"L;m;"), 2), (Some(c"D"), 3), (Some(c"F"), 9)] {
+                say!(o, "{}", k!(s, blast_fill_query_set_up_options(&mut *x.qsup, p, f.map(|f| f.into()), strand)));
+                say!(o, "{} {}", text_of(&(*x.qsup).filter_string), (*x.qsup).strand_option);
             }
             let mut sp = [7i64, 9];
-            say!(o, "{}", k!(s, blast_effective_lengths_options_is_search_space_set(x.eff)));
-            say!(o, "{}", k!(s, blast_fill_effective_lengths_options(x.eff, 5, 1000, sp.as_mut_ptr(), 2)));
+            let fill: unsafe extern "C-unwind" fn(*mut BlastEffectiveLengthsOptions, i32, i64, *mut i64, i32) -> i16 = c_fn!(oracle_blast_options__BLAST_FillEffectiveLengthsOptions: _);
+            say!(o, "{}", k!(s, blast_effective_lengths_options_is_search_space_set(x.eff.as_ref())));
+            say!(o, "{}", if s == Side::C { fill(x.eff, 5, 1000, sp.as_mut_ptr(), 2) } else { blast_fill_effective_lengths_options(&mut *x.eff, 5, 1000, &sp) });
             let e = &*x.eff;
-            say!(o, "{} {} {} {:?}", e.db_length, e.dbseq_num, e.num_searchspaces, std::slice::from_raw_parts(e.searchsp_eff, e.num_searchspaces as usize));
-            say!(o, "{}", k!(s, blast_effective_lengths_options_is_search_space_set(x.eff)));
-            say!(o, "{}", k!(s, blast_fill_effective_lengths_options(null_mut(), 5, 1000, sp.as_mut_ptr(), 2)));
+            say!(o, "{} {} {} {:?}", e.db_length, e.dbseq_num, e.num_searchspaces, std::slice::from_raw_parts(*(&raw const e.searchsp_eff).cast::<*const i64>(), e.num_searchspaces as usize));
+            say!(o, "{}", k!(s, blast_effective_lengths_options_is_search_space_set(x.eff.as_ref())));
             x.culling(3).best_hit(0.1, 0.2).subject_best_hit();
-            say!(o, "{}", k!(s, blast_hsp_subject_best_hit_options_validate((*x.hit).hsp_filt_opt)));
+            say!(o, "{}", k!(s, blast_hsp_subject_best_hit_options_validate((&(*x.hit).hsp_filt_opt).as_ref().unwrap())));
             for (i, bad) in [(0, 0.), (1, -1.), (2, 0.)] {
                 let mut m = Messages::new(s);
                 if i == 1 { (*x.psi).pseudo_count = -3 }
                 if i == 2 { (*x.psi).pseudo_count = 0; (*x.psi).inclusion_ethresh = bad }
-                say!(o, "{} {}", with_messages!(s, blast_options::psi_blast_options_validate, oracle_blast_options__PSIBlastOptionsValidate, (A x.psi; m)), m.text());
+                say!(o, "{} {}", with_messages!(s, blast_options::psi_blast_options_validate, oracle_blast_options__PSIBlastOptionsValidate, (A x.psi.as_ref(); m)), m.text());
             }
-            say!(o, "{}", with_messages!(s, blast_options::psi_blast_options_validate, oracle_blast_options__PSIBlastOptionsValidate, (A null(); Messages::new(s))));
-            say!(o, "{}", [k!(s, blast_query_set_up_options_free(x.qsup)).is_null(), k!(s, blast_effective_lengths_options_free(x.eff)).is_null(), k!(s, blast_hit_saving_options_free(x.hit)).is_null(), k!(s, blast_extension_options_free(x.ext)).is_null(), k!(s, blast_initial_word_options_free(x.word)).is_null(), k!(s, blast_database_options_free(x.db)).is_null(), k!(s, lookup_table_options_free(x.lut)).is_null(), k!(s, blast_scoring_options_free(x.score)).is_null(), k!(s, psi_blast_options_free(x.psi)).is_null()].iter().all(|&x| x));
+            say!(o, "{}", with_messages!(s, blast_options::psi_blast_options_validate, oracle_blast_options__PSIBlastOptionsValidate, (A None; Messages::new(s))));
+            x.free();
         }
         for p in PROGRAMS { for m in MATRICES {
             let (mut w, mut t) = (-1, -1.);
-            say!(o, "{p} {m:?} {} {}", k!(s, blast_get_suggested_window_size(p, m.as_ptr(), &mut w)), k!(s, blast_get_suggested_threshold(p, m.as_ptr(), &mut t)));
+            say!(o, "{p} {m:?} {} {}", k!(s, blast_get_suggested_window_size(p, Some(m.into()), &mut w)), k!(s, blast_get_suggested_threshold(p, Some(m.into()), &mut t)));
             say!(o, "{w} {t}");
         } }
-        say!(o, "{}", k!(s, blast_get_suggested_threshold(eBlastTypeBlastp, null(), &mut 0.)));
-    });
-    both("filters freed", |s, o| unsafe {
-        say!(o, "{}", k!(s, blast_hsp_culling_options_free(k!(s, blast_hsp_culling_options_new(3)))).is_null());
-        say!(o, "{}", k!(s, blast_hsp_best_hit_options_free(k!(s, blast_hsp_best_hit_options_new(0.1, 0.1)))).is_null());
-        say!(o, "{}", k!(s, blast_hsp_subject_best_hit_options_free(k!(s, blast_hsp_subject_best_hit_options_new(1)))).is_null());
-        say!(o, "{}", k!(s, blast_hsp_filtering_options_free(k!(s, blast_hsp_filtering_options_new()))).is_null());
-        say!(o, "{}", k!(s, blast_hsp_filtering_options_free(null_mut())).is_null());
+        say!(o, "{}", k!(s, blast_get_suggested_threshold(eBlastTypeBlastp, None, &mut 0.)));
     });
 }
 #[test]
@@ -870,16 +867,16 @@ fn statistics_tables() {
     both("pattern searches", |s, o| unsafe {
         for m in MATRICES { for open in 1..22 { for extend in 1..5 {
             let mut x = Opts { lut: null_mut(), qsup: null_mut(), word: null_mut(), ext: null_mut(), hit: null_mut(), score: null_mut(), eff: null_mut(), psi: null_mut(), db: null_mut(), side: s, program: eBlastTypePhiBlastp };
-            k!(s, blast_scoring_options_new(eBlastTypePhiBlastp, &mut x.score));
+            k!(s, blast_scoring_options_new(eBlastTypePhiBlastp, own(&mut x.score)));
             x.scores(false, 0, 0, Some(m), open, extend);
             let sbp = k!(s, blast_score_blk_new(BLASTAA_SEQ_CODE as u8, 2));
             say!(o, "{}", k!(s, blast_score_blk_matrix_init(eBlastTypePhiBlastp, x.score, sbp, None)));
-            if m == c"NOSUCH" || m == c"" { k!(s, blast_score_blk_free(sbp)); k!(s, blast_scoring_options_free(x.score)); continue }
+            if m == c"NOSUCH" || m == c"" { k!(s, blast_score_blk_free(sbp)); x.free(); continue }
             let mut e = Messages::new(s);
             say!(o, "{m:?} {open} {extend} {}", with_messages!(s, blast_setup::s_phi_score_blk_fill, oracle_blast_setup__s_PHIScoreBlkFill, (A sbp, B x.score; e; C None)));
             say!(o, "{}", e.text());
             for v in [(*sbp).kbp_std, (*sbp).kbp_gap_std] { for i in 0..2 { let k = *v.add(i); if k.is_null() { say!(o, "-") } else { say!(o, "{:?}", [(*k).lambda, (*k).k, (*k).h, (*k).log_k, (*k).param_c].map(hex)) } } }
-            k!(s, blast_score_blk_free(sbp)); k!(s, blast_scoring_options_free(x.score));
+            k!(s, blast_score_blk_free(sbp)); x.free();
         } } }
     });
 }
@@ -892,7 +889,7 @@ fn option_checks() {
         for n in 0..60000 {
             let p = PROGRAMS[n % 12];
             let mut x = Opts { lut: null_mut(), qsup: null_mut(), word: null_mut(), ext: null_mut(), hit: null_mut(), score: null_mut(), eff: null_mut(), psi: null_mut(), db: null_mut(), side: s, program: p };
-            k!(s, blast_init_default_options(p, &mut x.lut, &mut x.qsup, &mut x.word, &mut x.ext, &mut x.hit, &mut x.score, &mut x.eff, &mut x.psi, &mut x.db));
+            k!(s, blast_init_default_options(p, own(&mut x.lut), own(&mut x.qsup), own(&mut x.word), own(&mut x.ext), own(&mut x.hit), own(&mut x.score), own(&mut x.eff), own(&mut x.psi), own(&mut x.db)));
             for _ in 0..1 + n % 3 {
                 let (l, w, e, h, c) = (&mut *x.lut, &mut *x.word, &mut *x.ext, &mut *x.hit, &mut *x.score);
                 let i = g.range(-3, 30);
@@ -904,16 +901,16 @@ fn option_checks() {
                     11 => e.e_prelim_gap_ext = g.below(5) as _, 12 => e.e_tback_ext = g.below(4) as _, 13 => e.composition_based_stats = i, 14 => e.unified_p = i,
                     15 => h.expect_value = f, 16 => h.cutoff_score = i, 17 => h.hitlist_size = i, 18 => h.percent_identity = f, 19 => h.longest_intron = i, 20 => h.do_sum_stats = g.below(2) as u8,
                     21 => c.gap_open = i, 22 => c.gap_extend = i, 23 => c.reward = i as i16, 24 => c.penalty = i as i16, 25 => (c.penalty, c.reward) = (0, 0), 26 => c.gapped_calculation = g.below(2) as u8,
-                    27 => c.is_ooframe = 1, 28 => { libc::free(c.matrix.cast()); c.matrix = libc::strdup(MATRICES[g.below(12) as usize].as_ptr()) } 29 => h.min_diag_separation = i, 30 => { x.culling(i); } 31 => { x.best_hit(f / 20., f / 25.); }
+                    27 => c.is_ooframe = 1, 28 => c.matrix = Some(MATRICES[g.below(12) as usize].into()), 29 => h.min_diag_separation = i, 30 => { x.culling(i); } 31 => { x.best_hit(f / 20., f / 25.); }
                     32 => l.stride = i as u32, 33 => h.query_cov_hsp_perc = f * 10., 34 => h.max_hsps_per_subject = i, _ => { x.culling(3).best_hit(0.1, 0.1); }
                 }
             }
             let mut m = Messages::new(s);
-            let st = with_messages!(s, blast_options::blast_validate_options, oracle_blast_options__BLAST_ValidateOptions, (A p, B x.ext, C x.score, D x.lut, E x.word, F x.hit; m));
+            let st = with_messages!(s, blast_options::blast_validate_options, oracle_blast_options__BLAST_ValidateOptions, (A p, B &*x.ext, C &*x.score, D &*x.lut, E &*x.word, F &*x.hit; m));
             let t = m.text();
             say!(o, "{n} {p} {st} {t}");
             if !t.is_empty() { messages_seen.insert(t); }
-            k!(s, blast_query_set_up_options_free(x.qsup)); k!(s, blast_effective_lengths_options_free(x.eff)); k!(s, blast_hit_saving_options_free(x.hit)); k!(s, blast_extension_options_free(x.ext)); k!(s, blast_initial_word_options_free(x.word)); k!(s, blast_database_options_free(x.db)); k!(s, lookup_table_options_free(x.lut)); k!(s, blast_scoring_options_free(x.score)); k!(s, psi_blast_options_free(x.psi));
+            x.free();
         }
         assert!(messages_seen.len() > 25, "{messages_seen:?}");
     });
