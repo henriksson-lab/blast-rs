@@ -78,7 +78,7 @@ pub struct JumperEdit {
 
 /// Alignment edit script for gapped alignment
 #[repr(C)]
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct JumperEditsBlock {
     /// There may be room for more than `num_edits`
     pub edits: Option<CArray<JumperEdit>>,
@@ -157,7 +157,7 @@ pub const MAPPER_FLAGS_PAIR: i32 = MAPPER_FLAGS_PAIR_CONVERGENT | MAPPER_FLAGS_P
 
 /// Structure to save short unaligned subsequences outside an HSP
 #[repr(C)]
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct SequenceOverhangs {
     /// Length of the left subsequence
     pub left_len: i32,

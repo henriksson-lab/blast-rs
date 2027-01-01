@@ -731,3 +731,23 @@ fn all_nucleotide_scanners() {
     println!("{} combinations of table, width and step: {kinds:?}", kinds.len());
     assert!(kinds.len() > 30);
 }
+
+/// A copy of a list of HSPs, and freeing of a structure for gapped alignments
+#[test]
+fn copied_lists() {
+    both("copied lists", |s, o| unsafe {
+        let mut g = Rng(77);
+        for n in 1..40 {
+            let v = some_hits(s, &mut g, 0, n);
+            if v.is_empty() { continue }
+            let l = list(s, n, 0, &v);
+            let c = k!(s, blast_hsp_list_dup(l));
+            say!(o, "{} {} {} {}", (*c).oid, (*c).hspcnt, (*c).hsp_max, (*c).allocated);
+            for i in 0..(*c).hspcnt as usize { assert!(*(*c).hsp_array.add(i) != *(*l).hsp_array.add(i)); show_hsp(o, *(*c).hsp_array.add(i)) }
+            k!(s, blast_hsp_list_free(l));
+            k!(s, blast_hsp_list_free(c));
+        }
+        say!(o, "{}", k!(s, blast_hsp_list_dup(null())).is_null());
+        say!(o, "{}", k!(s, blast_gap_align_struct_free(null_mut())).is_null());
+    });
+}

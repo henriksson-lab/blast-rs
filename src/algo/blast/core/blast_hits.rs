@@ -5,7 +5,7 @@ use core::ptr::{null, null_mut};
 use libc::{calloc, free, malloc, memcpy, memset, realloc};
 use ncbi_toolkit::c_compat::qsort_array;
 use ncbi_toolkit::c_compat::getenv;
-use crate::algo::blast::core::c_array::{CArray, ptr};
+use crate::algo::blast::core::c_array::{CArray, free_box, ptr};
 use crate::algo::blast::core::blast_def::{BLAST_CMP, BLAST_SequenceBlk, CODON_LENGTH, SBlastTargetTranslation, SPHIQueryInfo, sfree};
 use crate::algo::blast::core::blast_encoding::{EBlastEncoding, eBlastEncodingNcbi4na, eBlastEncodingNucleotide};
 use crate::algo::blast::core::blast_hits_priv::CONTAINED_IN_HSP;
@@ -41,7 +41,7 @@ pub struct SBlastHitsParameters {
 
 /// One sequence segment within an HSP
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct BlastSeg {
     /// Translation frame
     pub frame: i16,
@@ -65,7 +65,7 @@ pub struct SPHIHspInfo {
 
 /// Mapping information for an HSP
 #[repr(C)]
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct BlastHSPMappingInfo {
     /// Information about mismatches and gaps, used
     /// for mapping short reads
@@ -85,6 +85,7 @@ pub struct BlastHSPMappingInfo {
 
 /// Structure holding all information about an HSP
 #[repr(C)]
+#[derive(Clone, Default)]
 pub struct BlastHSP {
     /// This HSP's raw score
     pub score: i32,
@@ -317,20 +318,16 @@ pub unsafe extern "C-unwind" fn s_blast_hits_parameters_free(
 }
 
 /// Functions manipulating BlastHSP's
-pub unsafe extern "C-unwind" fn blast_hsp_free(mut hsp: *mut BlastHSP) -> *mut BlastHSP {
+pub unsafe extern "C-unwind" fn blast_hsp_free(hsp: *mut BlastHSP) -> *mut BlastHSP {
     if hsp.is_null() {
         return null_mut();
     }
-    (*hsp).gap_info = None;
-    (*hsp).map_info = None;
-    (*hsp).pat_info = None;
-    sfree!(hsp);
+    free_box(hsp);
     null_mut()
 }
 
 pub unsafe extern "C-unwind" fn blast_hsp_new() -> *mut BlastHSP {
-    let new_hsp: *mut BlastHSP = calloc(1, size_of::<BlastHSP>()).cast();
-    new_hsp
+    Box::into_raw(Box::default())
 }
 
 /// Comments in blast_hits.h
@@ -2083,13 +2080,8 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_dup(hsp_list: *const BlastHSPList
                 let h: *mut BlastHSP = *(*hsp_list).hsp_array.offset(index as isize);
                 let h2: *mut *mut BlastHSP = (*rv).hsp_array.offset(index as isize);
 
-                if !h.is_null() {
-                    *h2 = malloc(size_of::<BlastHSP>()).cast();
-                    /* what the HSP points to is shared, as in the original */
-                    core::ptr::copy_nonoverlapping(h, *h2, 1);
-                } else {
-                    *h2 = null_mut();
-                }
+                /* In the original both share what the HSP points to. There is nothing of that when it is called, before the traceback */
+                *h2 = h.as_ref().map_or(null_mut(), |h| Box::into_raw(Box::new(h.clone())));
                 index += 1;
             }
         }

@@ -186,3 +186,4 @@ Blast_HSPClone | calls | the pattern information is cloned
 s_BlastHSPCopy | calls | the pattern information is cloned
 s_ExtendAlignment | calls | the structure is owned
 s_MergeHSPs | calls | memory that can't be allocated ends the program in Rust, and the overhangs are owned
+Blast_HSPFree | calls | a Box owns it

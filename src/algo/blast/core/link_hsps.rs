@@ -4,6 +4,7 @@ use core::ffi::c_void;
 use core::ptr::null_mut;
 use libc::{calloc, malloc, memcpy, memset};
 use ncbi_toolkit::c_compat::qsort_array;
+use crate::algo::blast::core::c_array::free_box;
 use crate::algo::blast::core::blast_def::{CODON_LENGTH, NUM_FRAMES, NUM_STRANDS, sfree};
 use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, blast_hsp_list_adjust_odd_blastn_scores, blast_hsp_list_get_evalues, blast_hsp_list_sort_by_score, score_compare_hs_ps};
 use crate::algo::blast::core::blast_parameters::BlastLinkHSPParameters;
@@ -415,13 +416,13 @@ pub unsafe extern "C-unwind" fn s_link_hsp_struct_reset(mut lhsp: *mut LinkHSPSt
 
     if lhsp.is_null() {
         lhsp = calloc(1, size_of::<LinkHSPStruct>()).cast();
-        (*lhsp).hsp = calloc(1, size_of::<BlastHSP>()).cast();
+        (*lhsp).hsp = Box::into_raw(Box::default());
     } else {
         if (*lhsp).hsp.is_null() {
-            hsp = calloc(1, size_of::<BlastHSP>()).cast();
+            hsp = Box::into_raw(Box::default());
         } else {
             hsp = (*lhsp).hsp;
-            memset(hsp.cast(), 0, size_of::<BlastHSP>());
+            *hsp = BlastHSP::default();
         }
         memset(lhsp.cast(), 0, size_of::<LinkHSPStruct>());
         (*lhsp).hsp = hsp;
@@ -1148,7 +1149,7 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
 
     sfree!(hp_frame_start);
     sfree!(hp_frame_number);
-    sfree!((*hp_start).hsp);
+    free_box((*hp_start).hsp);
     sfree!(hp_start);
 
     if k_translated_query != 0 {
