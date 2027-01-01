@@ -1,5 +1,6 @@
 """compares makeblastdb of NCBI and ours: messages, exit code, all bytes of all files (dates and times masked)"""
 import sys,os,subprocess,tempfile,shutil,re,concurrent.futures as cf,time,shlex
+import importlib.util as iu; sp_=iu.spec_from_file_location('semaphores',os.path.dirname(os.path.dirname(os.path.abspath(__file__)))+'/semaphores.py'); sem=iu.module_from_spec(sp_); sp_.loader.exec_module(sem)
 O,repo=sys.argv[1:3]; P=os.environ.get('P','quick'); filt=sys.argv[3] if len(sys.argv)>3 else ''
 N=os.environ.get('N',O+'/ncbi-bin/ncbi-blast-2.17.0+/bin/')+'makeblastdb'; R=repo+'/target/'+P+'/makeblastdb'; D=O+'/mk/db/'
 cs=[]
@@ -64,8 +65,8 @@ def one(b,args,env,d):
     return(r.returncode,norm(r.stdout).replace(b.encode(),b''),norm(r.stderr).replace(b.encode(),b''),fs,t)
 def run(a):
     d=tempfile.mkdtemp(dir=O+'/mk')
-    try: x=one(N,a[0],a[1],d+'/a'); shutil.rmtree(d+'/a'); y=one(R,a[0],a[1],d+'/a')
-    finally: shutil.rmtree(d)
+    try: x=one(N,a[0],a[1],d+'/a'); sem.rmtree(d+'/a'); y=one(R,a[0],a[1],d+'/a')
+    finally: sem.rmtree(d)
     o=[]; k=[]
     for i,n in enumerate(['exit','stdout','stderr']):
         if x[i]!=y[i]:

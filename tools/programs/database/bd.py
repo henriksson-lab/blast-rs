@@ -1,5 +1,6 @@
 """usage: bd.py O REPO SET[,SET] [filter]: compares programs of app/blastdb and the maskers with NCBI's: messages, exit code, all files made. Each case runs in its own copy of bd/db."""
 import sys,os,subprocess,tempfile,shutil,re,concurrent.futures as cf,time,shlex,json,importlib.util
+import importlib.util as iu; sp_=iu.spec_from_file_location('semaphores',os.path.dirname(os.path.dirname(os.path.abspath(__file__)))+'/semaphores.py'); sem=iu.module_from_spec(sp_); sp_.loader.exec_module(sem)
 O,repo,sets=sys.argv[1:4]; P=os.environ.get('P','quick'); filt=sys.argv[4] if len(sys.argv)>4 else ''
 NB=os.environ.get('N',O+'/ncbi-bin/ncbi-blast-2.17.0+/bin/'); RB=os.environ.get('R',repo+'/target/'+P+'/'); D=O+'/bd/db'
 sp=importlib.util.spec_from_file_location('cases',os.path.dirname(os.path.abspath(__file__))+'/cases.py'); m=importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
@@ -47,7 +48,7 @@ def one(b,cmd,files,wr,shared):
         z=lambda x:norm(x).replace(b.encode(),b'').replace(d.encode(),b'CWD')
         return(r.returncode,z(r.stdout),z(r.stderr),{k:v.replace(d.encode(),b'CWD') for k,v in fs.items()},t)
     finally:
-        if top: shutil.rmtree(top)
+        if top: sem.rmtree(top)
 def run(c):
     cmd,files,wr=c; x=one(NB,cmd,files,wr,D); y=one(RB,cmd,files,wr,D); o=[]; k=[]
     for i,n in enumerate(['exit','stdout','stderr']):
