@@ -3,10 +3,10 @@
 use core::ffi::c_void;
 use core::slice::from_raw_parts;
 use core::ptr::null_mut;
-use libc::{calloc, free, malloc, memcpy, memset, realloc};
+use libc::{calloc, free, memcpy, memset, realloc};
 use ncbi_toolkit::c_compat::qsort_array;
 use ncbi_toolkit::c_compat::getenv;
-use crate::algo::blast::core::c_array::CArray;
+use crate::algo::blast::core::c_array::{CArray, free_box};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, NUM_STRANDS, sfree};
 use crate::algo::blast::core::blast_gapalign::BlastGapAlignStruct;
 use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, BlastHSPResults, blast_hsp_clone, blast_hsp_free, blast_hsp_list_free};
@@ -4768,11 +4768,11 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_mapper_spliced_paired_run(
 /// Free the writer
 /// @param writer The writer to free [in]
 /// @return NULL.
-pub unsafe extern "C-unwind" fn s_blast_hsp_mapper_free(mut writer: *mut BlastHSPWriter) -> *mut BlastHSPWriter {
+pub unsafe extern "C-unwind" fn s_blast_hsp_mapper_free(writer: *mut BlastHSPWriter) -> *mut BlastHSPWriter {
     let data: *mut BlastHSPMapperData = (*writer).data.cast();
-    sfree!((*data).params);
-    sfree!((*writer).data);
-    sfree!(writer);
+    free_box((*data).params);
+    free_box(data);
+    free_box(writer);
     null_mut()
 }
 
@@ -4789,7 +4789,7 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_mapper_paired_new(
     let mut data: *mut BlastHSPMapperData = null_mut();
     /*   BlastHSPMapperParams * spl_param = params; */
     /* allocate space for writer */
-    writer = malloc(size_of::<BlastHSPWriter>()).cast();
+    writer = Box::into_raw(Box::new(core::mem::zeroed()));
 
     /* fill up the function pointers */
     (*writer).init_fn_ptr = Some(s_blast_hsp_mapper_paired_init);
@@ -4798,7 +4798,7 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_mapper_paired_new(
     (*writer).run_fn_ptr = Some(s_blast_hsp_mapper_spliced_paired_run);
 
     /* allocate for data structure */
-    (*writer).data = calloc(1, size_of::<BlastHSPMapperData>());
+    (*writer).data = Box::into_raw(Box::new(core::mem::zeroed::<BlastHSPMapperData>())).cast();
     data = (*writer).data.cast();
     (*data).params = params.cast();
     (*data).query_info = query_info;
@@ -4811,54 +4811,35 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_mapper_paired_new(
 pub unsafe extern "C-unwind" fn blast_hsp_mapper_params_new(
     hit_options: *const BlastHitSavingOptions,
     scoring_options: *const BlastScoringOptions,
-) -> *mut BlastHSPMapperParams {
-    let mut retval: *mut BlastHSPMapperParams = null_mut();
-
+) -> Option<Box<BlastHSPMapperParams>> {
     if hit_options.is_null() {
-        return null_mut();
+        return None;
     }
 
-    retval = malloc(size_of::<BlastHSPMapperParams>()).cast();
-    (*retval).hitlist_size = MAX((*hit_options).hitlist_size, 10);
-    (*retval).paired = (*hit_options).paired;
-    (*retval).splice = (*hit_options).splice;
-    (*retval).longest_intron = (*hit_options).longest_intron;
-    (*retval).cutoff_score = (*hit_options).cutoff_score;
-    (*retval).cutoff_score_fun[0] = (*hit_options).cutoff_score_fun[0];
-    (*retval).cutoff_score_fun[1] = (*hit_options).cutoff_score_fun[1];
-    (*retval).cutoff_edit_dist = (*hit_options).max_edit_distance;
-    (*retval).program = (*hit_options).program_number;
-    (*retval).scoring_options.reward = (*scoring_options).reward as i32;
-    (*retval).scoring_options.penalty = (*scoring_options).penalty as i32;
-    (*retval).scoring_options.gap_open = -(*scoring_options).gap_open;
-    (*retval).scoring_options.gap_extend = -(*scoring_options).gap_extend;
-    (*retval).scoring_options.no_splice_signal = -2;
-    retval
-}
-
-/// Deallocates the BlastHSPMapperParams structure passed in
-/// @param opts structure to deallocate [in]
-/// @return NULL
-pub unsafe extern "C-unwind" fn blast_hsp_mapper_params_free(
-    mut opts: *mut BlastHSPMapperParams,
-) -> *mut BlastHSPMapperParams {
-    if opts.is_null() {
-        return null_mut();
-    }
-    sfree!(opts);
-    null_mut()
+    let mut retval: Box<BlastHSPMapperParams> = Box::new(core::mem::zeroed());
+    retval.hitlist_size = MAX((*hit_options).hitlist_size, 10);
+    retval.paired = (*hit_options).paired;
+    retval.splice = (*hit_options).splice;
+    retval.longest_intron = (*hit_options).longest_intron;
+    retval.cutoff_score = (*hit_options).cutoff_score;
+    retval.cutoff_score_fun[0] = (*hit_options).cutoff_score_fun[0];
+    retval.cutoff_score_fun[1] = (*hit_options).cutoff_score_fun[1];
+    retval.cutoff_edit_dist = (*hit_options).max_edit_distance;
+    retval.program = (*hit_options).program_number;
+    retval.scoring_options.reward = (*scoring_options).reward as i32;
+    retval.scoring_options.penalty = (*scoring_options).penalty as i32;
+    retval.scoring_options.gap_open = -(*scoring_options).gap_open;
+    retval.scoring_options.gap_extend = -(*scoring_options).gap_extend;
+    retval.scoring_options.no_splice_signal = -2;
+    Some(retval)
 }
 
 /// WriterInfo to create a default writer: the collecter
 /// @param params The collector parameters.
 /// @return pointer to WriterInfo
-pub unsafe extern "C-unwind" fn blast_hsp_mapper_info_new(
-    params: *mut BlastHSPMapperParams,
-) -> *mut BlastHSPWriterInfo {
-    let writer_info: *mut BlastHSPWriterInfo = malloc(size_of::<BlastHSPWriterInfo>()).cast();
-
-    (*writer_info).new_fn_ptr = Some(s_blast_hsp_mapper_paired_new);
-
-    (*writer_info).params = params.cast();
-    writer_info
+pub unsafe extern "C-unwind" fn blast_hsp_mapper_info_new(params: Option<Box<BlastHSPMapperParams>>) -> *mut BlastHSPWriterInfo {
+    Box::into_raw(Box::new(BlastHSPWriterInfo {
+        new_fn_ptr: Some(s_blast_hsp_mapper_paired_new),
+        params: params.map_or(null_mut(), |params| Box::into_raw(params).cast()),
+    }))
 }

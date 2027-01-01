@@ -2,9 +2,9 @@
 
 use core::ffi::c_void;
 use core::ptr::null_mut;
-use libc::{calloc, malloc};
 use ncbi_toolkit::c_compat::qsort_array;
-use crate::algo::blast::core::blast_def::{BLAST_CMP, BLAST_SequenceBlk, sfree};
+use crate::algo::blast::core::c_array::free_box;
+use crate::algo::blast::core::blast_def::{BLAST_CMP, BLAST_SequenceBlk};
 use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, BlastHSPResults, BlastHitList, blast_hit_list_new, blast_hit_list_update, blast_hsp_list_free, blast_hsp_list_is_sorted_by_score, blast_hsp_list_new, blast_hsp_list_save_hsp, blast_hsp_num_max, get_prelim_hitlist_size, score_compare_hs_ps};
 use crate::algo::blast::core::blast_hspfilter::{BlastHSPWriter, BlastHSPWriterInfo};
 use crate::algo::blast::core::blast_options::BlastHitSavingOptions;
@@ -31,10 +31,9 @@ pub struct BlastHSPCollectorParams {
 
 /// Data structure used by the writer
 #[repr(C)]
-#[derive(Clone, Copy)]
 pub struct BlastHSPCollectorData {
     /// how many hits to save
-    pub params: *mut BlastHSPCollectorParams,
+    pub params: Option<Box<BlastHSPCollectorParams>>,
     /// place to store hits
     pub results: *mut BlastHSPResults,
 }
@@ -65,55 +64,38 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_collector_final(data: *mut c_void, _
 /// @param data To store results to [in][out]
 /// @param hsp_list Pointer to the HSP list to save in the collector. [in]
 pub unsafe extern "C-unwind" fn s_blast_hsp_collector_run(data: *mut c_void, hsp_list: *mut BlastHSPList) -> i32 {
-    let col_data: *mut BlastHSPCollectorData = data.cast();
-    let results: *mut BlastHSPResults = (*col_data).results;
-    let params: *mut BlastHSPCollectorParams = (*col_data).params;
-    let program: EBlastProgramType = (*params).program;
+    let col_data = &*data.cast::<BlastHSPCollectorData>();
 
     if hsp_list.is_null() {
         return 0;
     }
 
-    if results.is_null() || params.is_null() {
+    let (Some(results), Some(params)) = (col_data.results.as_mut(), col_data.params.as_deref()) else {
         return -1;
-    }
+    };
+    let program: EBlastProgramType = params.program;
 
     /* The HSP list should already be sorted by score coming into this function.
      * Still check that this assumption is true. Note that HSP list does not need to be
      * sorted after preliminary stage for vdb search becuase of offset adjustment.
      */
     /* Rearrange HSPs into multiple hit lists if more than one query */
-    if (*results).num_queries > 1 {
-        let mut hsp: *mut BlastHSP;
-        let mut hsp_list_array: *mut *mut BlastHSPList;
-        let mut tmp_hsp_list: *mut BlastHSPList;
-        let mut index: i32;
+    if results.num_queries > 1 {
+        let mut hsp_list_array: Vec<Option<Box<BlastHSPList>>> = Vec::new();
+        hsp_list_array.resize_with(results.num_queries as usize, || None);
 
-        hsp_list_array = calloc((*results).num_queries as usize, size_of::<*mut BlastHSPList>()).cast();
-        if hsp_list_array.is_null() {
-            return -1;
-        }
+        let oid = (*hsp_list).oid;
+        for hsp in (*hsp_list).hsps_mut() {
+            let hsp = hsp.take().unwrap();
+            let query_index: i32 = blast_get_query_index_from_context(hsp.context, program);
 
-        index = 0;
-        while index < (*hsp_list).hspcnt {
-            let query_index: i32;
-            hsp = *(*hsp_list).hsps_ptr().offset(index as isize);
-            query_index = blast_get_query_index_from_context((*hsp).context, program);
+            let tmp_hsp_list = hsp_list_array[query_index as usize].get_or_insert_with(|| {
+                let mut tmp_hsp_list = Box::from_raw(blast_hsp_list_new(params.hsp_num_max));
+                tmp_hsp_list.oid = oid;
+                tmp_hsp_list
+            });
 
-            tmp_hsp_list = *hsp_list_array.offset(query_index as isize);
-            if tmp_hsp_list.is_null() {
-                tmp_hsp_list = blast_hsp_list_new((*params).hsp_num_max);
-                *hsp_list_array.offset(query_index as isize) = tmp_hsp_list;
-                if tmp_hsp_list.is_null() {
-                    sfree!(hsp_list_array);
-                    return -1;
-                }
-                (*tmp_hsp_list).oid = (*hsp_list).oid;
-            }
-
-            blast_hsp_list_save_hsp(tmp_hsp_list, hsp);
-            *(*hsp_list).hsps_ptr().offset(index as isize) = null_mut();
-            index += 1;
+            blast_hsp_list_save_hsp(&raw mut **tmp_hsp_list, Box::into_raw(hsp));
         }
 
         /* All HSPs from the hsp_list structure are now moved to the results
@@ -123,28 +105,19 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_collector_run(data: *mut c_void, hsp
 
         /* Insert the hit list(s) into the appropriate places in the results
         structure */
-        index = 0;
-        while index < (*results).num_queries {
-            if !(*hsp_list_array.offset(index as isize)).is_null() {
-                if (*(*results).hit_lists_ptr().offset(index as isize)).is_null() {
-                    *(*results).hit_lists_ptr().offset(index as isize) =
-                        blast_hit_list_new((*params).prelim_hitlist_size);
-                }
-                blast_hit_list_update(
-                    *(*results).hit_lists_ptr().offset(index as isize),
-                    *hsp_list_array.offset(index as isize),
-                );
+        for (hit_list, hsp_list) in results.hit_lists_mut().iter_mut().zip(hsp_list_array) {
+            if let Some(hsp_list) = hsp_list {
+                let hit_list =
+                    hit_list.get_or_insert_with(|| Box::from_raw(blast_hit_list_new(params.prelim_hitlist_size)));
+                blast_hit_list_update(&raw mut **hit_list, Box::into_raw(hsp_list));
             }
-            index += 1;
         }
-        sfree!(hsp_list_array);
     } else if (*hsp_list).hspcnt > 0 {
         /* Single query; save the HSP list directly into the results
         structure */
-        if (*(*results).hit_lists_ptr().add(0)).is_null() {
-            *(*results).hit_lists_ptr().add(0) = blast_hit_list_new((*params).prelim_hitlist_size);
-        }
-        blast_hit_list_update(*(*results).hit_lists_ptr().add(0), hsp_list);
+        let hit_list = results.hit_lists_mut()[0]
+            .get_or_insert_with(|| Box::from_raw(blast_hit_list_new(params.prelim_hitlist_size)));
+        blast_hit_list_update(&raw mut **hit_list, hsp_list);
     } else {
         /* Empty HSPList - free it. */
         blast_hsp_list_free(hsp_list);
@@ -195,7 +168,7 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_collector_run_rps(
     let mut hit_list: *mut BlastHitList;
     let col_data: *mut BlastHSPCollectorData = data.cast();
     let results: *mut BlastHSPResults = (*col_data).results;
-    let params: *mut BlastHSPCollectorParams = (*col_data).params;
+    let params: &BlastHSPCollectorParams = (&(*col_data).params).as_deref().unwrap();
 
     if hsplist_in.is_null() || (*hsplist_in).hspcnt == 0 {
         return 0;
@@ -267,11 +240,9 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_collector_run_rps(
 /// Free the writer
 /// @param writer The writer to free [in]
 /// @return NULL.
-pub unsafe extern "C-unwind" fn s_blast_hsp_collector_free(mut writer: *mut BlastHSPWriter) -> *mut BlastHSPWriter {
-    let data: *mut BlastHSPCollectorData = (*writer).data.cast();
-    sfree!((*data).params);
-    sfree!((*writer).data);
-    sfree!(writer);
+pub unsafe extern "C-unwind" fn s_blast_hsp_collector_free(writer: *mut BlastHSPWriter) -> *mut BlastHSPWriter {
+    free_box((*writer).data.cast::<BlastHSPCollectorData>());
+    free_box(writer);
     null_mut()
 }
 
@@ -284,29 +255,21 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_collector_new(
     _query_info: *mut BlastQueryInfo,
     _sequence: *mut BLAST_SequenceBlk,
 ) -> *mut BlastHSPWriter {
-    let mut writer: *mut BlastHSPWriter = null_mut();
-    let mut data: *mut BlastHSPCollectorData = null_mut();
-    let col_param: *mut BlastHSPCollectorParams = params.cast();
+    let params: Box<BlastHSPCollectorParams> = Box::from_raw(params.cast());
 
-    /* allocate space for writer */
-    writer = malloc(size_of::<BlastHSPWriter>()).cast();
-
-    /* fill up the function pointers */
-    (*writer).init_fn_ptr = Some(s_blast_hsp_collector_init);
-    (*writer).final_fn_ptr = Some(s_blast_hsp_collector_final);
-    (*writer).free_fn_ptr = Some(s_blast_hsp_collector_free);
-    (*writer).run_fn_ptr = if blast_program_is_rps_blast((*col_param).program) != 0 {
-        Some(s_blast_hsp_collector_run_rps as _)
-    } else {
-        Some(s_blast_hsp_collector_run as _)
-    };
-
-    /* allocate for data structure */
-    (*writer).data = malloc(size_of::<BlastHSPCollectorData>());
-    data = (*writer).data.cast();
-    (*data).params = params.cast();
-
-    writer
+    Box::into_raw(Box::new(BlastHSPWriter {
+        /* fill up the function pointers */
+        init_fn_ptr: Some(s_blast_hsp_collector_init),
+        final_fn_ptr: Some(s_blast_hsp_collector_final),
+        free_fn_ptr: Some(s_blast_hsp_collector_free),
+        run_fn_ptr: if blast_program_is_rps_blast(params.program) != 0 {
+            Some(s_blast_hsp_collector_run_rps)
+        } else {
+            Some(s_blast_hsp_collector_run)
+        },
+        /* allocate for data structure */
+        data: Box::into_raw(Box::new(BlastHSPCollectorData { params: Some(params), results: null_mut() })).cast(),
+    }))
 }
 
 /// The following are exported functions to be used by APP
@@ -314,43 +277,24 @@ pub unsafe extern "C-unwind" fn blast_hsp_collector_params_new(
     hit_options: *const BlastHitSavingOptions,
     composition_based_stats: i32,
     gapped_calculation: Boolean,
-) -> *mut BlastHSPCollectorParams {
-    let mut retval: *mut BlastHSPCollectorParams = null_mut();
-
+) -> Option<Box<BlastHSPCollectorParams>> {
     if hit_options.is_null() {
-        return null_mut();
+        return None;
     }
 
-    retval = malloc(size_of::<BlastHSPCollectorParams>()).cast();
-
-    (*retval).prelim_hitlist_size =
-        get_prelim_hitlist_size((*hit_options).hitlist_size, composition_based_stats, gapped_calculation);
-    (*retval).hsp_num_max = blast_hsp_num_max(gapped_calculation, hit_options);
-    (*retval).program = (*hit_options).program_number;
-    retval
-}
-
-/// Deallocates the BlastHSPCollectorParams structure passed in
-/// @param opts structure to deallocate [in]
-/// @return NULL
-pub unsafe extern "C-unwind" fn blast_hsp_collector_params_free(
-    mut opts: *mut BlastHSPCollectorParams,
-) -> *mut BlastHSPCollectorParams {
-    if opts.is_null() {
-        return null_mut();
-    }
-    sfree!(opts);
-    null_mut()
+    Some(Box::new(BlastHSPCollectorParams {
+        prelim_hitlist_size: get_prelim_hitlist_size((*hit_options).hitlist_size, composition_based_stats, gapped_calculation),
+        hsp_num_max: blast_hsp_num_max(gapped_calculation, hit_options),
+        program: (*hit_options).program_number,
+    }))
 }
 
 /// WriterInfo to create a default writer: the collecter
 /// @param params The collector parameters.
 /// @return pointer to WriterInfo
-pub unsafe extern "C-unwind" fn blast_hsp_collector_info_new(
-    params: *mut BlastHSPCollectorParams,
-) -> *mut BlastHSPWriterInfo {
-    let writer_info: *mut BlastHSPWriterInfo = malloc(size_of::<BlastHSPWriterInfo>()).cast();
-    (*writer_info).new_fn_ptr = Some(s_blast_hsp_collector_new);
-    (*writer_info).params = params.cast();
-    writer_info
+pub unsafe extern "C-unwind" fn blast_hsp_collector_info_new(params: Option<Box<BlastHSPCollectorParams>>) -> *mut BlastHSPWriterInfo {
+    Box::into_raw(Box::new(BlastHSPWriterInfo {
+        new_fn_ptr: Some(s_blast_hsp_collector_new),
+        params: params.map_or(null_mut(), |params| Box::into_raw(params).cast()),
+    }))
 }

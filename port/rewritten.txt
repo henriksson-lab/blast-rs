@@ -254,3 +254,13 @@ JumperEditsBlockFree | gone | JumperEditsBlock owns its memory
 SequenceOverhangsFree | gone | SequenceOverhangs owns its memory
 BlastHSPMappingInfoFree | gone | BlastHSPMappingInfo owns its memory
 s_ExtendAlignmentCleanup | gone | everything it frees is owned
+s_HSPCopy | gone | the hit is moved into the tree
+s_HSPFree | gone | LinkedHSP owns its memory
+s_GetNode | gone | a Box
+s_RetNode | gone | CTreeNode owns its memory
+s_CTreeNodeFree | gone | CTreeNode owns its memory
+s_CTreeFree | gone | CTreeNode owns its memory
+BlastHSPCollectorParamsFree | gone | a Box owns it
+BlastHSPBestHitParamsFree | gone | a Box owns it
+BlastHSPCullingParamsFree | gone | a Box owns it
+BlastHSPMapperParamsFree | gone | a Box owns it

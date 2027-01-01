@@ -2,9 +2,9 @@
 
 use core::ffi::c_void;
 use core::ptr::null_mut;
-use libc::{calloc, malloc, realloc};
 use ncbi_toolkit::c_compat::qsort_array;
-use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, EBlastStage, NUM_FRAMES, ePrelimSearch, eTracebackSearch, sfree};
+use crate::algo::blast::core::c_array::{CArray, free_box};
+use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, EBlastStage, NUM_FRAMES, ePrelimSearch, eTracebackSearch};
 use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, BlastHSPResults, BlastHitList, blast_hit_list_merge, blast_hit_list_sort_by_evalue, blast_hsp_list_free, blast_hsp_list_sort_by_score, blast_hsp_results_free, blast_hsp_results_new, blast_hsp_results_reverse_order, blast_hsp_results_reverse_sort};
 use crate::algo::blast::core::blast_hspfilter::{BlastHSPPipe, BlastHSPPipeInfo, BlastHSPWriter, BlastHSPWriterInfo};
 use crate::algo::blast::core::blast_options::BlastExtensionOptions;
@@ -14,7 +14,7 @@ use crate::algo::blast::core::blast_util::{blast_context_to_frame, blast_get_num
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, MAX, TRUE};
 use crate::algo::blast::core::spliced_hits::BlastMappingResults;
 use crate::algo::blast::core::split_query::{SSplitQueryBlk, split_query_blk_allow_gap, split_query_blk_get_chunk_overlap_size, split_query_blk_get_context_offsets_for_chunk, split_query_blk_get_query_contexts_for_chunk, split_query_blk_get_query_indices_for_chunk};
-use ncbi_toolkit::c_compat::{log10, pow, pre_dec};
+use ncbi_toolkit::c_compat::{log10, pow};
 use ncbi_toolkit::connect::ncbi_core::{MT_LOCK, eMT_Lock, eMT_Unlock, mt_lock_delete, mt_lock_do_internal};
 
 // ===== include/algo/blast/core/blast_hspstream.h =====
@@ -42,7 +42,6 @@ pub struct BlastHSPStreamResultBatch {
 
 /// Default implementation of BlastHSPStream
 #[repr(C)]
-#[derive(Clone, Copy)]
 pub struct BlastHSPStream {
     /// BLAST program type
     pub program: EBlastProgramType,
@@ -53,13 +52,13 @@ pub struct BlastHSPStream {
     /// list of all HSPlists from 'results'
     /// combined, sorted in order of
     /// decreasing subject OID
-    pub sorted_hsplists: *mut *mut BlastHSPList,
+    pub sorted_hsplists: Option<CArray<Option<Box<BlastHSPList>>>>,
     /// Structure for saving HSP lists
     pub results: *mut BlastHSPResults,
     /// Have the results already been sorted?
     /// Set to true after the first read call.
     pub results_sorted: Boolean,
-    pub sort_by_score: *mut SSortByScoreStruct,
+    pub sort_by_score: Option<Box<SSortByScoreStruct>>,
     /// Mutex for writing and reading results.
     pub x_lock: MT_LOCK,
     /// support for writer and pipes
@@ -81,8 +80,7 @@ pub struct BlastHSPStream {
 /// Free the BlastHSPStream with its HSP list collector data structure.
 /// @param hsp_stream The HSP stream to free [in]
 /// @return NULL.
-pub unsafe extern "C-unwind" fn blast_hsp_stream_free(mut hsp_stream: *mut BlastHSPStream) -> *mut BlastHSPStream {
-    let mut index: i32 = 0;
+pub unsafe extern "C-unwind" fn blast_hsp_stream_free(hsp_stream: *mut BlastHSPStream) -> *mut BlastHSPStream {
     let mut p: *mut BlastHSPPipe;
 
     if hsp_stream.is_null() {
@@ -91,15 +89,6 @@ pub unsafe extern "C-unwind" fn blast_hsp_stream_free(mut hsp_stream: *mut Blast
 
     (*hsp_stream).x_lock = mt_lock_delete((*hsp_stream).x_lock);
     blast_hsp_results_free((*hsp_stream).results);
-    index = 0;
-    while index < (*hsp_stream).num_hsplists {
-        *(*hsp_stream).sorted_hsplists.offset(index as isize) =
-            blast_hsp_list_free(*(*hsp_stream).sorted_hsplists.offset(index as isize));
-        index += 1;
-    }
-    sfree!((*hsp_stream).sort_by_score);
-    sfree!((*hsp_stream).sorted_hsplists);
-
     if !(*hsp_stream).writer.is_null() {
         ((*(*hsp_stream).writer).free_fn_ptr.unwrap_unchecked())((*hsp_stream).writer);
         (*hsp_stream).writer = null_mut();
@@ -109,15 +98,15 @@ pub unsafe extern "C-unwind" fn blast_hsp_stream_free(mut hsp_stream: *mut Blast
     while !(*hsp_stream).pre_pipe.is_null() {
         p = (*hsp_stream).pre_pipe;
         (*hsp_stream).pre_pipe = (*p).next;
-        sfree!(p);
+        free_box(p);
     }
     while !(*hsp_stream).tback_pipe.is_null() {
         p = (*hsp_stream).tback_pipe;
         (*hsp_stream).tback_pipe = (*p).next;
-        sfree!(p);
+        free_box(p);
     }
 
-    sfree!(hsp_stream);
+    free_box(hsp_stream);
     null_mut()
 }
 
@@ -169,11 +158,7 @@ pub unsafe extern "C-unwind" fn s_finalize_writer(hsp_stream: *mut BlastHSPStrea
 /// Also perform sorting of results here to prepare them for reading.
 /// @param hsp_stream The HSP stream to close [in] [out]
 pub unsafe extern "C-unwind" fn blast_hsp_stream_close(hsp_stream: *mut BlastHSPStream) {
-    let mut i: i32;
-    let mut j: i32;
-    let mut k: i32;
     let mut num_hsplists: i32;
-    let results: *mut BlastHSPResults;
 
     if hsp_stream.is_null() || (*hsp_stream).results.is_null() || (*hsp_stream).results_sorted != 0 {
         return;
@@ -181,8 +166,8 @@ pub unsafe extern "C-unwind" fn blast_hsp_stream_close(hsp_stream: *mut BlastHSP
 
     s_finalize_writer(hsp_stream);
 
-    if !(*hsp_stream).sort_by_score.is_null() {
-        if (*(*hsp_stream).sort_by_score).sort_on_read != 0 {
+    if let Some(sort_by_score) = (&(*hsp_stream).sort_by_score).as_deref() {
+        if sort_by_score.sort_on_read != 0 {
             blast_hsp_results_reverse_sort((*hsp_stream).results);
         } else {
             /* Reverse the order of HSP lists, because they will be returned
@@ -194,55 +179,44 @@ pub unsafe extern "C-unwind" fn blast_hsp_stream_close(hsp_stream: *mut BlastHSP
         return;
     }
 
-    results = (*hsp_stream).results;
-    num_hsplists = (*hsp_stream).num_hsplists;
+    let stream = &mut *hsp_stream;
+    num_hsplists = stream.num_hsplists;
 
     /* concatenate all the HSPLists from 'results' */
-    i = 0;
-    while i < (*results).num_queries {
-        let hitlist: *mut BlastHitList = *(*results).hit_lists_ptr().offset(i as isize);
-        if hitlist.is_null() {
-            i += 1;
+    for (i, hitlist) in (*stream.results).hit_lists_mut().iter_mut().enumerate() {
+        let Some(hitlist) = hitlist else {
             continue;
-        }
+        };
 
         /* grow the list if necessary */
-        if num_hsplists + (*hitlist).hsplist_count > (*hsp_stream).num_hsplists_alloc {
-            let alloc: i32 =
-                MAX(num_hsplists + (*hitlist).hsplist_count + 100, 2 * (*hsp_stream).num_hsplists_alloc);
-            (*hsp_stream).num_hsplists_alloc = alloc;
-            (*hsp_stream).sorted_hsplists = realloc(
-                (*hsp_stream).sorted_hsplists.cast(),
-                alloc as usize * size_of::<*mut BlastHSPList>(),
-            )
-            .cast();
-        }
-
-        k = 0;
-        j = k;
-        while j < (*hitlist).hsplist_count {
-            let hsplist: *mut BlastHSPList = *(*hitlist).lists_ptr().offset(j as isize);
-            if hsplist.is_null() {
-                j += 1;
-                continue;
+        if num_hsplists + hitlist.hsplist_count > stream.num_hsplists_alloc {
+            let alloc: i32 = MAX(num_hsplists + hitlist.hsplist_count + 100, 2 * stream.num_hsplists_alloc);
+            stream.num_hsplists_alloc = alloc;
+            let mut sorted_hsplists = CArray::with_defaults(alloc as usize);
+            for (new, old) in sorted_hsplists.iter_mut().zip(stream.sorted_hsplists.as_mut().unwrap().iter_mut()) {
+                *new = old.take();
             }
-
-            (*hsplist).query_index = i;
-            *(*hsp_stream).sorted_hsplists.offset((num_hsplists + k) as isize) = hsplist;
-            k += 1;
-            j += 1;
+            stream.sorted_hsplists = Some(sorted_hsplists);
         }
 
-        (*hitlist).hsplist_count = 0;
-        num_hsplists += k;
-        i += 1;
+        for hsplist in hitlist.lists_mut() {
+            let Some(mut hsplist) = hsplist.take() else {
+                continue;
+            };
+
+            hsplist.query_index = i as i32;
+            stream.sorted_hsplists.as_mut().unwrap()[num_hsplists as usize] = Some(hsplist);
+            num_hsplists += 1;
+        }
+
+        hitlist.hsplist_count = 0;
     }
 
     /* sort in order of decreasing subject OID. HSPLists will be
     read out from the end of hsplist_array later */
     (*hsp_stream).num_hsplists = num_hsplists;
     if num_hsplists > 1 {
-        qsort_array::<*mut BlastHSPList>((*hsp_stream).sorted_hsplists, num_hsplists as usize, |a, b| s_sort_hsp_list_by_oid(a.cast(), b.cast()));
+        qsort_array::<Option<Box<BlastHSPList>>>(stream.sorted_hsplists.as_mut().unwrap().as_mut_ptr(), num_hsplists as usize, |a, b| s_sort_hsp_list_by_oid(a.cast(), b.cast()));
     }
 
     (*hsp_stream).results_sorted = TRUE;
@@ -345,49 +319,47 @@ pub unsafe extern "C-unwind" fn blast_hsp_stream_read(
         blast_hsp_stream_close(hsp_stream);
     }
 
-    if !(*hsp_stream).sort_by_score.is_null() {
-        let mut last_hsplist_index: i32 = -1;
-        let mut index: i32 = 0;
-        let mut hit_list: *mut BlastHitList = null_mut();
-        let results: *mut BlastHSPResults = (*hsp_stream).results;
+    let stream = &mut *hsp_stream;
+    if let Some(sort_by_score) = stream.sort_by_score.as_deref_mut() {
+        let results: &mut BlastHSPResults = &mut *stream.results;
 
         /* Find index of the first query that has results. */
-        index = (*(*hsp_stream).sort_by_score).first_query_index;
-        while index < (*results).num_queries {
-            if !(*(*results).hit_lists_ptr().offset(index as isize)).is_null()
-                && (**(*results).hit_lists_ptr().offset(index as isize)).hsplist_count > 0
-            {
+        let mut index: i32 = sort_by_score.first_query_index;
+        while index < results.num_queries {
+            if results.hit_lists_mut()[index as usize].as_ref().is_some_and(|hit_list| hit_list.hsplist_count > 0) {
                 break;
             }
             index += 1;
         }
-        if index >= (*results).num_queries {
+        if index >= results.num_queries {
             return kBlastHSPStream_Eof;
         }
 
-        (*(*hsp_stream).sort_by_score).first_query_index = index;
+        sort_by_score.first_query_index = index;
 
-        hit_list = *(*results).hit_lists_ptr().offset(index as isize);
-        last_hsplist_index = (*hit_list).hsplist_count - 1;
+        let hit_list = results.hit_lists_mut()[index as usize].as_mut().unwrap();
 
-        *hsp_list_out = *(*hit_list).lists_ptr().offset(last_hsplist_index as isize);
+        let mut hsp_list = hit_list.lists_mut().last_mut().unwrap().take().unwrap();
         /* Assign the query index here so the caller knows which query this HSP
         list comes from */
-        (**hsp_list_out).query_index = index;
+        hsp_list.query_index = index;
+        *hsp_list_out = Box::into_raw(hsp_list);
         /* Dequeue this HSP list by decrementing the HSPList count */
-        (*hit_list).hsplist_count -= 1;
-        if (*hit_list).hsplist_count == 0 {
+        hit_list.hsplist_count -= 1;
+        if hit_list.hsplist_count == 0 {
             /* Advance the first query index, without checking that the next
              * query has results - that will be done on the next call. */
-            (*(*hsp_stream).sort_by_score).first_query_index += 1;
+            sort_by_score.first_query_index += 1;
         }
     } else {
         /* return the next HSPlist out of the collection stored */
-        if (*hsp_stream).num_hsplists == 0 {
+        if stream.num_hsplists == 0 {
             return kBlastHSPStream_Eof;
         }
 
-        *hsp_list_out = *(*hsp_stream).sorted_hsplists.offset(pre_dec!((*hsp_stream).num_hsplists) as isize);
+        stream.num_hsplists -= 1;
+        let hsp_list = stream.sorted_hsplists.as_mut().unwrap()[stream.num_hsplists as usize].take();
+        *hsp_list_out = Box::into_raw(hsp_list.unwrap());
     }
     kBlastHSPStream_Success
 }
@@ -601,11 +573,6 @@ pub unsafe fn blast_hsp_stream_batch_read(
     hsp_stream: *mut BlastHSPStream,
     batch: &mut BlastHSPStreamResultBatch,
 ) -> i32 {
-    let mut i: i32;
-    let num_hsplists: i32;
-    let target_oid: i32;
-    let mut hsplist: *mut BlastHSPList;
-
     if hsp_stream.is_null() {
         return kBlastHSPStream_Error;
     }
@@ -627,27 +594,22 @@ pub unsafe fn blast_hsp_stream_batch_read(
     /* return all the HSPlists with the same subject OID as the
     last HSPList in the collection stored. We assume there is
     at most one HSPList per query sequence */
-    num_hsplists = (*hsp_stream).num_hsplists;
+    let num_hsplists = (*hsp_stream).num_hsplists as usize;
     if num_hsplists == 0 {
         return kBlastHSPStream_Eof;
     }
 
-    hsplist = *(*hsp_stream).sorted_hsplists.offset((num_hsplists - 1) as isize);
-    target_oid = (*hsplist).oid;
+    let lists = &mut (&mut (*hsp_stream).sorted_hsplists).as_mut().unwrap()[..num_hsplists];
+    let target_oid: i32 = lists[num_hsplists - 1].as_ref().unwrap().oid;
 
-    i = 0;
-    while i < num_hsplists {
-        hsplist = *(*hsp_stream).sorted_hsplists.offset((num_hsplists - 1 - i) as isize);
-        if (*hsplist).oid != target_oid {
+    /* There may be more than there are queries if each thread searched all subjects */
+    for hsplist in lists.iter_mut().rev() {
+        let Some(hsplist) = hsplist.take_if(|hsplist| hsplist.oid == target_oid) else {
             break;
-        }
-
-        /* There may be more than there are queries if each thread searched all subjects */
-        batch.hsplist_array.push(hsplist);
-        i += 1;
+        };
+        batch.hsplist_array.push(Box::into_raw(hsplist));
+        (*hsp_stream).num_hsplists -= 1;
     }
-
-    (*hsp_stream).num_hsplists = num_hsplists - i;
 
     kBlastHSPStream_Success
 }
@@ -672,40 +634,33 @@ pub unsafe extern "C-unwind" fn blast_hsp_stream_new(
     num_queries: i32,
     writer: *mut BlastHSPWriter,
 ) -> *mut BlastHSPStream {
-    let hsp_stream: *mut BlastHSPStream = malloc(size_of::<BlastHSPStream>()).cast();
+    let num_hsplists_alloc: i32 = 100;
 
-    (*hsp_stream).program = program;
-
-    (*hsp_stream).num_hsplists = 0;
-    (*hsp_stream).num_hsplists_alloc = 100;
-    (*hsp_stream).sorted_hsplists =
-        malloc((*hsp_stream).num_hsplists_alloc as usize * size_of::<*mut BlastHSPList>()).cast();
-
-    /* FIXME: This will not be needed for mapper when the new mapping
-    results structure is implemented */
-    (*hsp_stream).results = blast_hsp_results_new(num_queries);
-
-    (*hsp_stream).results_sorted = FALSE;
-
-    /* This is needed to meet a pre-condition of the composition-based
-     * statistics code */
-    if (blast_query_is_protein(program) != 0 || blast_query_is_pssm(program) != 0)
-        && (*extn_opts).composition_based_stats != 0
-    {
-        (*hsp_stream).sort_by_score = calloc(1, size_of::<SSortByScoreStruct>()).cast();
-        (*(*hsp_stream).sort_by_score).sort_on_read = sort_on_read;
-        (*(*hsp_stream).sort_by_score).first_query_index = 0;
-    } else {
-        (*hsp_stream).sort_by_score = null_mut();
-    }
-    (*hsp_stream).x_lock = null_mut();
-    (*hsp_stream).writer = writer;
-    (*hsp_stream).writer_initialized = FALSE;
-    (*hsp_stream).writer_finalized = FALSE;
-    (*hsp_stream).pre_pipe = null_mut();
-    (*hsp_stream).tback_pipe = null_mut();
-
-    hsp_stream
+    Box::into_raw(Box::new(BlastHSPStream {
+        program,
+        num_hsplists: 0,
+        num_hsplists_alloc,
+        sorted_hsplists: Some(CArray::with_defaults(num_hsplists_alloc as usize)),
+        /* FIXME: This will not be needed for mapper when the new mapping
+        results structure is implemented */
+        results: blast_hsp_results_new(num_queries),
+        results_sorted: FALSE,
+        /* This is needed to meet a pre-condition of the composition-based
+         * statistics code */
+        sort_by_score: if (blast_query_is_protein(program) != 0 || blast_query_is_pssm(program) != 0)
+            && (*extn_opts).composition_based_stats != 0
+        {
+            Some(Box::new(SSortByScoreStruct { sort_on_read, first_query_index: 0 }))
+        } else {
+            None
+        },
+        x_lock: null_mut(),
+        writer,
+        writer_initialized: FALSE,
+        writer_finalized: FALSE,
+        pre_pipe: null_mut(),
+        tback_pipe: null_mut(),
+    }))
 }
 
 /// Attach a mutex lock to a stream to protect multiple access during writing
@@ -779,7 +734,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_writer_new(
     let mut writer: *mut BlastHSPWriter = null_mut();
     if !writer_info.is_null() && !(*writer_info).is_null() {
         writer = ((**writer_info).new_fn_ptr.unwrap_unchecked())((**writer_info).params, query_info, query);
-        sfree!(*writer_info);
+        free_box(core::mem::replace(&mut *writer_info, null_mut()));
     }
     debug_assert!(!writer_info.is_null() && (*writer_info).is_null());
     writer
@@ -823,20 +778,15 @@ pub unsafe extern "C-unwind" fn blast_hsp_pipe_new(
         (*p).next = null_mut();
         q = info;
         info = (*info).next;
-        sfree!(q);
+        free_box(q);
     }
     *pipe_info = null_mut();
     pipe
 }
 
 pub unsafe extern "C-unwind" fn s_trim_hit_list(hitlist: *mut BlastHitList, count: i32) {
-    let old_count: i32 = (*hitlist).hsplist_count;
-    let mut index: i32 = 0;
-    index = count;
-    while index < old_count {
-        *(*hitlist).lists_ptr().offset(index as isize) =
-            blast_hsp_list_free(*(*hitlist).lists_ptr().offset(index as isize));
-        index += 1;
+    for hsp_list in (*hitlist).lists_mut().iter_mut().skip(count as usize) {
+        *hsp_list = None;
     }
     (*hitlist).hsplist_count = count;
 }

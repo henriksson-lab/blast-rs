@@ -398,10 +398,10 @@ pub fn search(side: Side, spec: &Spec) -> String {
                 f!(side, hspfilter_mapper::blast_hsp_mapper_info_new, oracle_hspfilter_mapper__BlastHSPMapperInfoNew, (_))(q)
             } else if let Some(best_hit) = filt.and_then(|f| f.best_hit.as_deref()).filter(|_| stage(ePrelimSearch) != 0) {
                 let q = f!(side, hspfilter_besthit::blast_hsp_best_hit_params_new, oracle_hspfilter_besthit__BlastHSPBestHitParamsNew, (_, _, _, _))(x.hit, best_hit, (*x.ext).composition_based_stats, gapped);
-                f!(side, hspfilter_besthit::blast_hsp_best_hit_info_new, oracle_hspfilter_besthit__BlastHSPBestHitInfoNew, (_))(q)
+                f!(side, hspfilter_besthit::blast_hsp_best_hit_info_new, oracle_hspfilter_besthit__BlastHSPBestHitInfoNew, (_))(Some(q))
             } else if let Some(culling_opts) = filt.and_then(|f| f.culling_opts.as_deref()).filter(|_| stage(ePrelimSearch) != 0) {
                 let q = f!(side, hspfilter_culling::blast_hsp_culling_params_new, oracle_hspfilter_culling__BlastHSPCullingParamsNew, (_, _, _, _))(x.hit, culling_opts, (*x.ext).composition_based_stats, gapped);
-                f!(side, hspfilter_culling::blast_hsp_culling_info_new, oracle_hspfilter_culling__BlastHSPCullingInfoNew, (_))(q)
+                f!(side, hspfilter_culling::blast_hsp_culling_info_new, oracle_hspfilter_culling__BlastHSPCullingInfoNew, (_))(Some(q))
             } else {
                 let q = f!(side, hspfilter_collector::blast_hsp_collector_params_new, oracle_hspfilter_collector__BlastHSPCollectorParamsNew, (_, _, _))(x.hit, (*x.ext).composition_based_stats, gapped);
                 f!(side, hspfilter_collector::blast_hsp_collector_info_new, oracle_hspfilter_collector__BlastHSPCollectorInfoNew, (_))(q)
@@ -412,10 +412,10 @@ pub fn search(side: Side, spec: &Spec) -> String {
                 let filt = filt.unwrap();
                 let mut pi = if let Some(culling_opts) = filt.culling_opts.as_deref().filter(|_| filt.best_hit.is_none()) {
                     let q = f!(side, hspfilter_culling::blast_hsp_culling_params_new, oracle_hspfilter_culling__BlastHSPCullingParamsNew, (_, _, _, _))(x.hit, culling_opts, (*x.ext).composition_based_stats, gapped);
-                    f!(side, hspfilter_culling::blast_hsp_culling_pipe_info_new, oracle_hspfilter_culling__BlastHSPCullingPipeInfoNew, (_))(q)
+                    f!(side, hspfilter_culling::blast_hsp_culling_pipe_info_new, oracle_hspfilter_culling__BlastHSPCullingPipeInfoNew, (_))(Some(q))
                 } else {
                     let q = f!(side, hspfilter_besthit::blast_hsp_best_hit_params_new, oracle_hspfilter_besthit__BlastHSPBestHitParamsNew, (_, _, _, _))(x.hit, filt.best_hit.as_deref().unwrap(), (*x.ext).composition_based_stats, gapped);
-                    f!(side, hspfilter_besthit::blast_hsp_best_hit_pipe_info_new, oracle_hspfilter_besthit__BlastHSPBestHitPipeInfoNew, (_))(q)
+                    f!(side, hspfilter_besthit::blast_hsp_best_hit_pipe_info_new, oracle_hspfilter_besthit__BlastHSPBestHitPipeInfoNew, (_))(Some(q))
                 };
                 let mut chain = null_mut();
                 f!(side, blast_hspstream::blast_hsp_pipe_info_add, oracle_blast_hspstream__BlastHSPPipeInfo_Add, (_, _))(&mut chain, pi);

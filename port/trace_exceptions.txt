@@ -2,7 +2,6 @@
 s_BlastHSPCollectorRun | hsp_list | freed or handed over by the function
 s_CalcAvgScore | function | the macro MIN evaluates this call twice in C, the port once; it has no side effects. Compared directly in tests/diff_direct.rs
 s_CloseWin | win | freed by the function
-s_RetNode | node | freed by the function
 s_BlastHSPCullingRun | hsp_list | freed by the function
 s_BlastHSPBestHitRun | hsp_list | freed by the function
 Blast_HitListUpdate | hsp_list | freed by the function when it is not good enough
@@ -80,3 +79,9 @@ Blast_HSPFree | function | lists that own their HSPs do not call it, and the ori
 Blast_HSPListFree | function | hit lists that own their lists do not call it, and the original does. Compared directly in tests/diff_direct_hits.rs
 Blast_HitListFree | function | results that own their hit lists do not call it, and the original does. Compared directly in tests/diff_direct_hits.rs
 Blast_HitListHSPListsFree | function | freeing a hit list does not call it, and the original does. Compared directly in tests/diff_direct_hits.rs
+s_AddHSPtoList | function | a new hit is added after the others have been compared with it, not before, because it is borrowed for that. Compared directly in tests/diff_direct_hits.rs
+s_ProcessHSPList | return | the new hit is not in the list yet, so it is not counted
+s_ProcessHSPList | y | the new hit is not in the list yet, so its `next` is null
+s_DominateTest | p | may be the new hit, which is not in the list yet, so its `next` is null
+s_ProcessCTree | x | the new hit is not in the list yet, so its `next` is null
+s_CTreeNodeNew | parent | its list is taken out while it is distributed, so `hsplist` is null

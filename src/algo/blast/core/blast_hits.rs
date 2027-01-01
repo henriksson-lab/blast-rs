@@ -321,6 +321,11 @@ pub struct BlastHSPResults {
 }
 
 impl BlastHSPResults {
+    /// The hit list of each query
+    pub fn hit_lists_mut(&mut self) -> &mut [Option<Box<BlastHitList>>] {
+        self.hitlist_array.as_deref_mut().unwrap_or(&mut [])
+    }
+
     /// The array, for functions that take pointers
     #[inline]
     pub fn hit_lists_ptr(&self) -> *mut *mut BlastHitList {

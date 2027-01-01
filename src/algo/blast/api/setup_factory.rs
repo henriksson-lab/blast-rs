@@ -392,16 +392,16 @@ impl CSetupFactory {
                 let params = blast_hsp_mapper_params_new(hit_opts, opts_memento.m_ScoringOpts);
                 blast_hsp_mapper_info_new(params)
             } else if let Some(best_hit) = best_hit {
-                let params = blast_hsp_best_hit_params_new(hit_opts, best_hit, composition_based_stats, gapped_calculation);
-                (*params).overhang = 0.0;
-                blast_hsp_best_hit_info_new(params)
+                let mut params = blast_hsp_best_hit_params_new(hit_opts, best_hit, composition_based_stats, gapped_calculation);
+                params.overhang = 0.0;
+                blast_hsp_best_hit_info_new(Some(params))
             } else if let Some(culling_opts) = culling_opts {
-                let params = blast_hsp_culling_params_new(hit_opts, culling_opts, composition_based_stats, gapped_calculation);
+                let mut params = blast_hsp_culling_params_new(hit_opts, culling_opts, composition_based_stats, gapped_calculation);
                 // An extra hit is kept
-                if (*params).culling_max > 1 {
-                    (*params).culling_max += 3;
+                if params.culling_max > 1 {
+                    params.culling_max += 3;
                 }
-                blast_hsp_culling_info_new(params)
+                blast_hsp_culling_info_new(Some(params))
             } else {
                 // default hit writer is collector
                 let params = blast_hsp_collector_params_new(hit_opts, composition_based_stats, gapped_calculation);
@@ -426,10 +426,10 @@ impl CSetupFactory {
                 let gapped_calculation = (*opts_memento.m_ScoringOpts).gapped_calculation;
                 if let Some(best_hit) = filt_opts.best_hit.as_deref().filter(|_| (filt_opts.best_hit_stage & eTracebackSearch) != 0) {
                     let params = blast_hsp_best_hit_params_new(hit_opts, best_hit, composition_based_stats, gapped_calculation);
-                    blast_hsp_pipe_info_add(&mut pipe_info, blast_hsp_best_hit_pipe_info_new(params));
+                    blast_hsp_pipe_info_add(&mut pipe_info, blast_hsp_best_hit_pipe_info_new(Some(params)));
                 } else if let Some(culling_opts) = filt_opts.culling_opts.as_deref().filter(|_| (filt_opts.culling_stage & eTracebackSearch) != 0) {
                     let params = blast_hsp_culling_params_new(hit_opts, culling_opts, composition_based_stats, gapped_calculation);
-                    blast_hsp_pipe_info_add(&mut pipe_info, blast_hsp_culling_pipe_info_new(params));
+                    blast_hsp_pipe_info_add(&mut pipe_info, blast_hsp_culling_pipe_info_new(Some(params)));
                 }
             }
 

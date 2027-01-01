@@ -3,10 +3,11 @@
 #![allow(non_upper_case_globals)]
 #[macro_use]
 mod common;
-use blast_rs::algo::blast::core::{blast_def::*, c_array::CArray, blast_hits::*, blast_itree::*, blast_nalookup::*, blast_options::*, blast_program::*, blast_query_info::*, gapinfo::*, blast_hspstream::*, split_query::*, hspfilter_besthit::*, hspfilter_mapper::*, jumper::*, spliced_hits::*};
+use blast_rs::algo::blast::core::{blast_def::*, c_array::CArray, blast_hits::*, blast_itree::*, blast_nalookup::*, blast_options::*, blast_program::*, blast_query_info::*, gapinfo::*, blast_hspstream::*, split_query::*, hspfilter_besthit::*, hspfilter_culling::{LinkedHSP, s_add_hs_pto_list}, hspfilter_mapper::*, jumper::*, spliced_hits::*};
 use common::messages::Messages;
 use common::{Rng, gaps, search::*};
 use std::ffi::c_void;
+use std::mem::ManuallyDrop;
 use std::fmt::Write;
 use std::ptr::{null, null_mut};
 
@@ -502,40 +503,49 @@ fn mapped_chains() {
         say!(o, "{} {}", k!(s, s_hsp_node_array_copy(m.as_mut_ptr(), n.as_mut_ptr(), 9)), k!(s, s_hsp_node_array_copy(null_mut(), n.as_mut_ptr(), 9)));
         for x in &m { say!(o, "{} {}", x.best_score, if x.path_next.is_null() { -1 } else { x.path_next.offset_from(m.as_ptr()) }) }
         let t = setup(s, eBlastTypeMapping, 1, 100);
-        say!(o, "{}", k!(s, blast_hsp_mapper_params_free(k!(s, blast_hsp_mapper_params_new(t.x.hit, t.x.score)))).is_null());
+        let p = ManuallyDrop::new(k!(s, blast_hsp_mapper_params_new(t.x.hit, t.x.score)).unwrap());
+        say!(o, "{} {} {} {} {} {:?} {}", p.hitlist_size, p.paired, p.splice, p.longest_intron, p.cutoff_score, p.cutoff_score_fun, p.cutoff_edit_dist);
     });
+}
+unsafe fn show_best(o: &mut String, d: &BlastHSPBestHitData) {
+    for best in d.best_list.as_ref().unwrap().iter() {
+        let mut p = best;
+        while let Some(x) = p { say!(o, "{} {} {} {}", x.sid, x.begin, x.end, x.len); unsafe { show_hsp(o, (&raw const *x.hsp).cast_mut()) }; p = &x.next }
+        say!(o, "-");
+    }
 }
 #[test]
 fn best_hits_of_profiles() {
     both("writer for profile searches", |s, o| unsafe {
         for (overhang, edge) in [(0.1, 0.1), (0.25, 0.05), (0.4, 0.3)] {
             let t = setup(s, eBlastTypeRpsBlast, 2, 300);
-            let mut p = BlastHSPBestHitParams { program: eBlastTypeRpsBlast, prelim_hitlist_size: 500, hsp_num_max: 100, overhang, score_edge: edge };
-            let mut best = [null_mut::<LinkedHSP_BH>(); 2];
-            let mut d = BlastHSPBestHitData { params: &mut p, query_info: t.info, best_list: best.as_mut_ptr(), num_hsps: null_mut(), max_hsps: null_mut() };
+            let p = BlastHSPBestHitParams { program: eBlastTypeRpsBlast, prelim_hitlist_size: 500, hsp_num_max: 100, overhang, score_edge: edge };
+            let mut d = ManuallyDrop::new(BlastHSPBestHitData { params: Some(Box::new(p)), query_info: t.info, best_list: Some(CArray::with_defaults(2)), num_hsps: None, max_hsps: None });
             let mut g = Rng(60);
-            say!(o, "{}", k!(s, s_blast_hsp_best_hit_run_rps((&raw mut d).cast(), null_mut())));
+            say!(o, "{}", k!(s, s_blast_hsp_best_hit_run_rps((&raw mut *d).cast(), null_mut())));
             for oid in 0..60 { for q in 0..2 {
                 let v = some_hits(s, &mut g, 0, 1);
                 if v.is_empty() { continue }
-                say!(o, "{}", k!(s, s_blast_hsp_best_hit_run_rps((&raw mut d).cast(), list(s, oid, q, &v))));
-                for b in best { let mut p = b; while !p.is_null() { let x = &*p; say!(o, "{} {} {} {}", x.sid, x.begin, x.end, x.len); show_hsp(o, x.hsp); p = x.next } say!(o, "-") }
+                say!(o, "{}", k!(s, s_blast_hsp_best_hit_run_rps((&raw mut *d).cast(), list(s, oid, q, &v))));
+                show_best(o, &d);
             } }
         }
         // Results that exist already are taken over.
         let t = setup(s, eBlastTypeBlastp, 2, 300);
-        let mut p = BlastHSPBestHitParams { program: eBlastTypeBlastp, prelim_hitlist_size: 500, hsp_num_max: 100, overhang: 0.1, score_edge: 0.1 };
-        let (mut best, mut num, mut max) = ([null_mut::<LinkedHSP_BH>(); 2], [0; 2], [0; 2]);
-        let mut d = BlastHSPBestHitData { params: &mut p, query_info: t.info, best_list: best.as_mut_ptr(), num_hsps: num.as_mut_ptr(), max_hsps: max.as_mut_ptr() };
+        let p = BlastHSPBestHitParams { program: eBlastTypeBlastp, prelim_hitlist_size: 500, hsp_num_max: 100, overhang: 0.1, score_edge: 0.1 };
+        // The one of C has its own nodes, so it can't be dropped
+        let mut d = ManuallyDrop::new(BlastHSPBestHitData { params: Some(Box::new(p)), query_info: t.info, best_list: Some(CArray::with_defaults(2)), num_hsps: Some(CArray::new(0, 2)), max_hsps: Some(CArray::new(0, 2)) });
         let r = results(s, 61, 2, 1, 20, 100);
-        for q in 0..2 { say!(o, "{}", k!(s, s_import_from_hitlist(q, &mut d, *(*r).hit_lists_ptr().add(q as usize)))) }
-        say!(o, "{num:?} {max:?}");
-        for b in best { let mut p = b; while !p.is_null() { let x = &*p; say!(o, "{} {} {} {}", x.sid, x.begin, x.end, x.len); show_hsp(o, x.hsp); p = x.next } say!(o, "-") }
+        for q in 0..2 { say!(o, "{}", k!(s, s_import_from_hitlist(q, &mut *d, *(*r).hit_lists_ptr().add(q as usize)))) }
+        say!(o, "{:?} {:?}", d.num_hsps.as_deref(), d.max_hsps.as_deref());
+        show_best(o, &d);
         let t = setup(s, eBlastTypeBlastp, 2, 300);
         let b = BlastHSPBestHitOptions { overhang: 0.1, score_edge: 0.2 };
-        say!(o, "{}", k!(s, blast_hsp_best_hit_params_free(k!(s, blast_hsp_best_hit_params_new(t.x.hit, &b, 0, 1)))).is_null());
+        let p = ManuallyDrop::new(k!(s, blast_hsp_best_hit_params_new(t.x.hit, &b, 0, 1)));
+        say!(o, "{} {} {} {} {}", p.program, p.prelim_hitlist_size, p.hsp_num_max, p.overhang, p.score_edge);
         let c = BlastHSPCullingOptions { max_hits: 4 };
-        say!(o, "{}", k!(s, blast_hsp_culling_params_free(k!(s, blast_hsp_culling_params_new(t.x.hit, &c, 0, 1)))).is_null());
+        let p = ManuallyDrop::new(k!(s, blast_hsp_culling_params_new(t.x.hit, &c, 0, 1)));
+        say!(o, "{} {} {} {}", p.program, p.prelim_hitlist_size, p.hsp_num_max, p.culling_max);
     });
 }
 type BlastHSPBestHitOptions = blast_rs::algo::blast::core::blast_options::BlastHSPBestHitOptions;
@@ -779,5 +789,23 @@ fn freed_hit_lists() {
         say!(o, "{}", k!(s, blast_hsp_results_free(r)).is_null());
         say!(o, "{} {} {}", k!(s, blast_hit_list_free(null_mut())).is_null(), k!(s, blast_hsp_list_free(null_mut())).is_null(), k!(s, blast_hsp_results_free(null_mut())).is_null());
         say!(o, "{} {}", k!(s, blast_hit_list_hsp_lists_free(null_mut())), k!(s, blast_hit_list_purge_null_hsp_lists(null_mut())));
+    });
+}
+
+/// Adding hits to the front of a list of the culling tree. Both sides only link nodes, so the ones of C are made here as well.
+#[test]
+fn culling_lists() {
+    both("culling lists", |s, o| {
+        let add_c = c_fn!(oracle_hspfilter_culling__s_AddHSPtoList: unsafe extern "C-unwind" fn(&mut Option<Box<LinkedHSP>>, Box<LinkedHSP>));
+        let mut g = Rng(5);
+        let mut list = None;
+        for cid in 0..30 {
+            let begin = g.range(0, 200);
+            let y = Box::new(LinkedHSP { hsp: Box::default(), cid, sid: g.range(0, 9), begin, end: begin + 30, merit: g.range(1, 5), next: None });
+            if s == Side::C { unsafe { add_c(&mut list, y) } } else { s_add_hs_pto_list(&mut list, y) }
+            let mut p = &list;
+            while let Some(x) = p { say!(o, "{} {} {} {} {}", x.cid, x.sid, x.begin, x.end, x.merit); p = &x.next }
+            say!(o, "-");
+        }
     });
 }

@@ -200,3 +200,20 @@ s_BlastHitListPurge | calls | the hit list owns its lists
 Blast_HSPResultsFree | calls | the results own their hit lists
 Blast_HSPResultsNew | calls | allocating does not fail
 Blast_RedoAlignmentCore_MT | calls | the results of each thread own their hit lists
+BlastHSPPipeNew | calls | a Box owns the information
+BlastHSPWriterNew | calls | a Box owns the information
+BlastHSPStreamFree | calls | the stream owns its lists
+s_BlastHSPBestHitFinal | calls | the data own their arrays
+s_BlastHSPBestHitFree | calls | Boxes own the writer and its data
+s_BlastHSPBestHitPipeFree | calls | Boxes own the pipe and its data
+s_BlastHSPBestHitRun | calls | the list of best hits owns its HSPs
+s_BlastHSPBestHitRun_RPS | calls | the list of best hits owns its HSPs
+s_BlastHSPCollectorFree | calls | Boxes own the writer and its data
+s_BlastHSPCollectorRun | calls | a Vec owns the lists of HSPs
+s_BlastHSPCullingFinal | calls | the data own their trees
+s_BlastHSPCullingFree | calls | Boxes own the writer and its data
+s_BlastHSPCullingPipeFree | calls | Boxes own the pipe and its data
+s_BlastHSPMapperFree | calls | Boxes own the writer and its data
+s_ExportToHitlist | calls | a Box owns the temporary hit list
+s_ImportFromHitlist | calls | the hit list owns its lists
+s_TrimHitList | calls | the hit list owns its lists

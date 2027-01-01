@@ -2,14 +2,14 @@
 
 use core::ffi::c_void;
 use core::ptr::null_mut;
-use libc::{calloc, free, malloc, memcpy};
-use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, NUM_STRANDS, sfree};
-use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, BlastHSPResults, BlastHitList, blast_hit_list_free, blast_hit_list_new, blast_hit_list_sort_by_evalue, blast_hsp_free, blast_hsp_list_free, blast_hsp_list_new, blast_hsp_list_sort_by_evalue, blast_hsp_list_sort_by_score};
+use crate::algo::blast::core::c_array::{CArray, free_box};
+use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, NUM_STRANDS};
+use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, BlastHSPResults, BlastHitList, blast_hit_list_free, blast_hit_list_new, blast_hit_list_sort_by_evalue, blast_hsp_list_free, blast_hsp_list_new, blast_hsp_list_sort_by_evalue, blast_hsp_list_sort_by_score};
 use crate::algo::blast::core::blast_hspfilter::{BlastHSPPipe, BlastHSPPipeInfo, BlastHSPWriter, BlastHSPWriterInfo};
 use crate::algo::blast::core::blast_options::{BlastHSPCullingOptions, BlastHitSavingOptions};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, eBlastTypeBlastn};
 use crate::algo::blast::core::blast_query_info::{BlastQueryInfo, blast_get_query_index_from_context};
-use crate::algo::blast::core::hspfilter_collector::{BlastHSPCollectorParams, blast_hsp_collector_params_free, blast_hsp_collector_params_new};
+use crate::algo::blast::core::hspfilter_collector::blast_hsp_collector_params_new;
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT4_MAX, MAX, MIN, TRUE};
 
 // ===== include/algo/blast/core/hspfilter_culling.h =====
@@ -34,9 +34,8 @@ pub struct BlastHSPCullingParams {
 /// linked list of HSPs
 ///  used to store hsps in culling tree.
 #[repr(C)]
-#[derive(Clone, Copy)]
 pub struct LinkedHSP {
-    pub hsp: *mut BlastHSP,
+    pub hsp: Box<BlastHSP>,
     /// context id for hsp
     pub cid: i32,
     /// OID for hsp
@@ -47,31 +46,17 @@ pub struct LinkedHSP {
     pub end: i32,
     /// how many other hsps in the tree dominates me?
     pub merit: i32,
-    pub next: *mut LinkedHSP,
-}
-
-/// copy x to y
-pub unsafe extern "C-unwind" fn s_hsp_copy(x: *mut LinkedHSP) -> *mut LinkedHSP {
-    let y: *mut LinkedHSP = malloc(size_of::<LinkedHSP>()).cast();
-    memcpy(y.cast(), x.cast(), size_of::<LinkedHSP>());
-    y
-}
-
-/// free x
-pub unsafe extern "C-unwind" fn s_hsp_free(mut x: *mut LinkedHSP) -> *mut LinkedHSP {
-    blast_hsp_free((*x).hsp);
-    sfree!(x);
-    null_mut()
+    pub next: Option<Box<LinkedHSP>>,
 }
 
 /// return true if p dominates y
-pub unsafe extern "C-unwind" fn s_dominate_test(p: *mut LinkedHSP, y: *mut LinkedHSP) -> Boolean {
-    let b1: i64 = (*p).begin as i64;
-    let b2: i64 = (*y).begin as i64;
-    let e1: i64 = (*p).end as i64;
-    let e2: i64 = (*y).end as i64;
-    let s1: i64 = (*(*p).hsp).score as i64;
-    let s2: i64 = (*(*y).hsp).score as i64;
+pub fn s_dominate_test(p: &LinkedHSP, y: &LinkedHSP) -> Boolean {
+    let b1: i64 = p.begin as i64;
+    let b2: i64 = y.begin as i64;
+    let e1: i64 = p.end as i64;
+    let e2: i64 = y.end as i64;
+    let s1: i64 = p.hsp.score as i64;
+    let s2: i64 = y.hsp.score as i64;
     let l1: i64 = e1 - b1;
     let l2: i64 = e2 - b2;
     let overlap: i64 = MIN(e1, e2) - MAX(b1, b2);
@@ -91,11 +76,11 @@ pub unsafe extern "C-unwind" fn s_dominate_test(p: *mut LinkedHSP, y: *mut Linke
         if s1 != s2 {
             return (s1 > s2) as Boolean;
         }
-        if (*p).sid != (*y).sid {
-            return ((*p).sid < (*y).sid) as Boolean;
+        if p.sid != y.sid {
+            return (p.sid < y.sid) as Boolean;
         }
 
-        if (*(*p).hsp).subject.offset > (*(*y).hsp).subject.offset {
+        if p.hsp.subject.offset > y.hsp.subject.offset {
             return FALSE;
         }
         return TRUE;
@@ -109,110 +94,74 @@ pub unsafe extern "C-unwind" fn s_dominate_test(p: *mut LinkedHSP, y: *mut Linke
 }
 
 /// check how many hsps in list dominates y, and update merit of y accordingly
-pub unsafe extern "C-unwind" fn s_full_pass(list: *mut LinkedHSP, y: *mut LinkedHSP) -> Boolean {
-    let mut p: *mut LinkedHSP = list;
-    while !p.is_null() {
+pub fn s_full_pass(list: Option<&LinkedHSP>, y: &mut LinkedHSP) -> Boolean {
+    let mut list = list;
+    while let Some(p) = list {
         if s_dominate_test(p, y) != 0 {
-            (*y).merit -= 1;
-            if (*y).merit <= 0 {
+            y.merit -= 1;
+            if y.merit <= 0 {
                 return FALSE;
             }
         }
-        p = (*p).next;
+        list = p.next.as_deref();
     }
     TRUE
 }
 
-/// update merit for hsps in list; also returns the number of hsps in list
-pub unsafe extern "C-unwind" fn s_process_hsp_list(list: *mut *mut LinkedHSP, y: *mut LinkedHSP) -> i32 {
+/// update merit for hsps in list, which y is not part of yet; also returns the number of hsps in list
+pub fn s_process_hsp_list(list: &mut Option<Box<LinkedHSP>>, y: &LinkedHSP) -> i32 {
     let mut num: i32 = 0;
-    let mut p: *mut LinkedHSP = *list;
-    let mut q: *mut LinkedHSP;
-    let mut r: *mut LinkedHSP;
-    q = p;
-    while !p.is_null() {
-        num += 1;
-        r = p;
-        p = (*p).next;
-        if r != y && s_dominate_test(y, r) != 0 {
-            (*r).merit -= 1;
-            if (*r).merit <= 0 {
-                if r == *list {
-                    *list = p;
-                    q = p;
-                } else {
-                    (*q).next = p;
-                }
-                num -= 1;
-                s_hsp_free(r);
-            } else {
-                q = r;
+    let mut p = list;
+    while let Some(r) = p.as_deref_mut() {
+        if s_dominate_test(y, r) != 0 {
+            r.merit -= 1;
+            if r.merit <= 0 {
+                *p = r.next.take();
+                continue;
             }
-        } else {
-            q = r;
         }
+        num += 1;
+        p = &mut p.as_mut().unwrap().next;
     }
     num
 }
 
 /// decrease merit for all hsps in list; also returns the number of hsps in list
-pub unsafe extern "C-unwind" fn s_mark_down_hsp_list(list: *mut *mut LinkedHSP) -> i32 {
+pub fn s_mark_down_hsp_list(list: &mut Option<Box<LinkedHSP>>) -> i32 {
     let mut num: i32 = 0;
-    let mut p: *mut LinkedHSP = *list;
-    let mut q: *mut LinkedHSP;
-    let mut r: *mut LinkedHSP;
-    q = p;
-    while !p.is_null() {
-        num += 1;
-        r = p;
-        p = (*p).next;
-        (*r).merit -= 1;
-        if (*r).merit <= 0 {
-            if r == *list {
-                *list = p;
-                q = p;
-            } else {
-                (*q).next = p;
-            }
-            num -= 1;
-            s_hsp_free(r);
+    let mut p = list;
+    while let Some(r) = p.as_deref_mut() {
+        r.merit -= 1;
+        if r.merit <= 0 {
+            *p = r.next.take();
         } else {
-            q = r;
+            num += 1;
+            p = &mut p.as_mut().unwrap().next;
         }
     }
     num
 }
 
 /// add an hsp to the front of hsp list
-pub unsafe extern "C-unwind" fn s_add_hs_pto_list(list: *mut *mut LinkedHSP, y: *mut LinkedHSP) {
-    (*y).next = *list;
-    *list = y;
+pub fn s_add_hs_pto_list(list: &mut Option<Box<LinkedHSP>>, mut y: Box<LinkedHSP>) {
+    y.next = list.take();
+    *list = Some(y);
 }
 
 /// definition of a Culling tree
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Default)]
 pub struct CTreeNode {
     /// left endpoint
     pub begin: i32,
     /// right endpoint
     pub end: i32,
     /// left child
-    pub left: *mut CTreeNode,
+    pub left: Option<Box<CTreeNode>>,
     /// right child
-    pub right: *mut CTreeNode,
+    pub right: Option<Box<CTreeNode>>,
     /// hsps belong to this node, start with low merits
-    pub hsplist: *mut LinkedHSP,
-}
-
-/// Memory management layer (may be changed later)
-pub unsafe extern "C-unwind" fn s_get_node() -> *mut CTreeNode {
-    calloc(1, size_of::<CTreeNode>()).cast()
-}
-
-pub unsafe extern "C-unwind" fn s_ret_node(mut node: *mut CTreeNode) -> *mut CTreeNode {
-    sfree!(node);
-    null_mut()
+    pub hsplist: Option<Box<LinkedHSP>>,
 }
 
 /// functions to manipulate Culling Tree (private)
@@ -221,198 +170,126 @@ pub const eLeft: ECTreeChild = 0;
 pub const eRight: ECTreeChild = eLeft + 1;
 
 /// Allocate and return a new node for use
-pub unsafe extern "C-unwind" fn s_c_tree_node_new(parent: *mut CTreeNode, dir: ECTreeChild) -> *mut CTreeNode {
-    let midpt: i32;
-    let node: *mut CTreeNode = s_get_node();
+pub fn s_c_tree_node_new(parent: Option<&CTreeNode>, dir: ECTreeChild) -> Box<CTreeNode> {
+    let mut node: Box<CTreeNode> = Box::default();
 
-    (*node).left = null_mut();
-    (*node).right = null_mut();
-    (*node).hsplist = null_mut();
-
-    if parent.is_null() {
+    let Some(parent) = parent else {
         return node;
-    }
+    };
 
-    midpt = ((*parent).begin + (*parent).end) / 2;
+    let midpt: i32 = (parent.begin + parent.end) / 2;
     if dir == eLeft {
-        (*node).begin = (*parent).begin;
-        (*node).end = midpt;
+        node.begin = parent.begin;
+        node.end = midpt;
     } else {
-        (*node).begin = midpt;
-        (*node).end = (*parent).end;
+        node.begin = midpt;
+        node.end = parent.end;
     }
     node
 }
 
-/// Free an individual node
-pub unsafe extern "C-unwind" fn s_c_tree_node_free(node: *mut CTreeNode) -> *mut CTreeNode {
-    debug_assert!((*node).left.is_null());
-    debug_assert!((*node).right.is_null());
-    debug_assert!((*node).hsplist.is_null());
-    s_ret_node(node)
-}
-
 /// Fork children from a node
-pub unsafe extern "C-unwind" fn s_fork_children(node: *mut CTreeNode) {
-    let mut child: *mut CTreeNode;
-    let mut p: *mut LinkedHSP;
-    let mut q: *mut LinkedHSP;
-    let mut r: *mut LinkedHSP;
-    let midpt: i32;
+pub fn s_fork_children(node: &mut CTreeNode) {
+    debug_assert!(node.left.is_none());
+    debug_assert!(node.right.is_none());
 
-    debug_assert!(!node.is_null());
-    debug_assert!((*node).left.is_null());
-    debug_assert!((*node).right.is_null());
-
-    p = (*node).hsplist;
-    q = p; /* q is predecessor of p */
-    midpt = ((*node).begin + (*node).end) / 2;
-    while !p.is_null() {
-        child = null_mut();
-        r = p;
-        if (*p).end < midpt {
-            if (*node).left.is_null() {
-                (*node).left = s_c_tree_node_new(node, eLeft);
+    let mut hsplist = node.hsplist.take();
+    let mut p = &mut hsplist;
+    let midpt: i32 = (node.begin + node.end) / 2;
+    while let Some(r) = p.as_deref() {
+        let child = if r.end < midpt {
+            if node.left.is_none() {
+                node.left = Some(s_c_tree_node_new(Some(node), eLeft));
             }
-            child = (*node).left;
-        } else if (*p).begin > midpt {
-            if (*node).right.is_null() {
-                (*node).right = s_c_tree_node_new(node, eRight);
+            &mut node.left
+        } else if r.begin > midpt {
+            if node.right.is_none() {
+                node.right = Some(s_c_tree_node_new(Some(node), eRight));
             }
-            child = (*node).right;
-        }
-        p = (*p).next;
-        if !child.is_null() {
-            /* remove r from parent list */
-            if r == (*node).hsplist {
-                (*node).hsplist = p;
-                q = p;
-            } else {
-                (*q).next = p;
-            }
-            /* and put it on the child */
-            s_add_hs_pto_list(&raw mut (*child).hsplist, r);
+            &mut node.right
         } else {
-            q = r;
-        }
+            p = &mut p.as_mut().unwrap().next;
+            continue;
+        };
+        /* remove r from parent list */
+        let mut r = p.take().unwrap();
+        *p = r.next.take();
+        /* and put it on the child */
+        s_add_hs_pto_list(&mut child.as_mut().unwrap().hsplist, r);
     }
+    node.hsplist = hsplist;
 }
 
 /// recursively decrease the merit of all hsps within a subtree,
 /// return TRUE if whole node is empty and should be deleted
-pub unsafe extern "C-unwind" fn s_mark_down_c_tree(node: *mut *mut CTreeNode) {
-    if (*node).is_null() {
+pub fn s_mark_down_c_tree(node: &mut Option<Box<CTreeNode>>) {
+    let Some(n) = node.as_deref_mut() else {
         return;
-    }
+    };
 
-    s_mark_down_c_tree(&raw mut (**node).left);
-    s_mark_down_c_tree(&raw mut (**node).right);
-    if s_mark_down_hsp_list(&raw mut (**node).hsplist) <= 0
-        && (**node).left.is_null()
-        && (**node).right.is_null()
-    {
-        s_c_tree_node_free(*node);
-        *node = null_mut();
+    s_mark_down_c_tree(&mut n.left);
+    s_mark_down_c_tree(&mut n.right);
+    if s_mark_down_hsp_list(&mut n.hsplist) <= 0 && n.left.is_none() && n.right.is_none() {
+        *node = None;
     }
 }
 
 /// recursively search and update merit hsps in culling tree
 /// due to addition of hsp x
-pub unsafe extern "C-unwind" fn s_process_c_tree(node: *mut *mut CTreeNode, x: *mut LinkedHSP) {
-    let midpt: i32;
-
-    if (*node).is_null() {
+pub fn s_process_c_tree(node: &mut Option<Box<CTreeNode>>, x: &LinkedHSP) {
+    let Some(n) = node.as_deref_mut() else {
         return;
-    }
+    };
 
     /* first test if x includes the full range covered by node */
-    if (*x).begin <= (**node).begin && (*x).end >= (**node).end {
+    if x.begin <= n.begin && x.end >= n.end {
         s_mark_down_c_tree(node);
         return;
     }
 
     /* if node reaches the leaves*/
-    if (**node).left.is_null() && (**node).right.is_null() {
-        if s_process_hsp_list(&raw mut (**node).hsplist, x) <= 0 {
-            s_c_tree_node_free(*node);
-            *node = null_mut();
+    if n.left.is_none() && n.right.is_none() {
+        if s_process_hsp_list(&mut n.hsplist, x) <= 0 {
+            *node = None;
         }
         return;
     }
 
     /* recursive case */
-    midpt = ((**node).begin + (**node).end) / 2;
-    if (*x).end < midpt {
-        s_process_c_tree(&raw mut (**node).left, x);
-    } else if (*x).begin > midpt {
-        s_process_c_tree(&raw mut (**node).right, x);
+    let midpt: i32 = (n.begin + n.end) / 2;
+    if x.end < midpt {
+        s_process_c_tree(&mut n.left, x);
+    } else if x.begin > midpt {
+        s_process_c_tree(&mut n.right, x);
     } else {
-        s_process_c_tree(&raw mut (**node).left, x);
-        s_process_c_tree(&raw mut (**node).right, x);
-        if s_process_hsp_list(&raw mut (**node).hsplist, x) <= 0
-            && (**node).left.is_null()
-            && (**node).right.is_null()
-        {
-            s_c_tree_node_free(*node);
-            *node = null_mut();
+        s_process_c_tree(&mut n.left, x);
+        s_process_c_tree(&mut n.right, x);
+        if s_process_hsp_list(&mut n.hsplist, x) <= 0 && n.left.is_none() && n.right.is_none() {
+            *node = None;
         }
     }
 }
 
 /// Allocate a tree
-pub unsafe extern "C-unwind" fn s_c_tree_new(qlen: i32) -> *mut CTreeNode {
-    let tree: *mut CTreeNode = s_c_tree_node_new(null_mut(), eLeft);
-    (*tree).begin = 0;
-    (*tree).end = qlen;
+pub fn s_c_tree_new(qlen: i32) -> Box<CTreeNode> {
+    let mut tree: Box<CTreeNode> = s_c_tree_node_new(None, eLeft);
+    tree.begin = 0;
+    tree.end = qlen;
     tree
 }
 
-/// Recursively deallocate a tree, assuming all hsps are already ripped off
-pub unsafe extern "C-unwind" fn s_c_tree_free(tree: *mut CTreeNode) -> *mut CTreeNode {
-    if tree.is_null() {
-        return null_mut();
-    }
-
-    debug_assert!((*tree).hsplist.is_null());
-
-    (*tree).left = s_c_tree_free((*tree).left);
-    (*tree).right = s_c_tree_free((*tree).right);
-    s_c_tree_node_free(tree);
-    null_mut()
-}
-
 /// Recursively rip off hsps into a link list
-pub unsafe extern "C-unwind" fn s_rip_hsp_off_c_tree(tree: *mut CTreeNode) -> *mut LinkedHSP {
-    let mut q: *mut LinkedHSP;
-    let mut p: *mut LinkedHSP;
+pub fn s_rip_hsp_off_c_tree(tree: Option<&mut CTreeNode>) -> Option<Box<LinkedHSP>> {
+    let tree = tree?;
+    let mut q = tree.hsplist.take();
 
-    if tree.is_null() {
-        return null_mut();
-    }
-
-    q = (*tree).hsplist;
-    (*tree).hsplist = null_mut();
-
-    /* grab left child */
-    if q.is_null() {
-        q = s_rip_hsp_off_c_tree((*tree).left);
-        p = q;
-    } else {
-        p = q;
-        while !(*p).next.is_null() {
-            p = (*p).next;
+    /* grab left child, then right child, and put each at the end */
+    let mut p = &mut q;
+    for child in [&mut tree.left, &mut tree.right] {
+        while p.is_some() {
+            p = &mut p.as_mut().unwrap().next;
         }
-        (*p).next = s_rip_hsp_off_c_tree((*tree).left);
-    }
-
-    /* grab right child */
-    if q.is_null() {
-        q = s_rip_hsp_off_c_tree((*tree).right);
-    } else {
-        while !(*p).next.is_null() {
-            p = (*p).next;
-        }
-        (*p).next = s_rip_hsp_off_c_tree((*tree).right);
+        *p = s_rip_hsp_off_c_tree(child.as_deref_mut());
     }
 
     q
@@ -421,41 +298,37 @@ pub unsafe extern "C-unwind" fn s_rip_hsp_off_c_tree(tree: *mut CTreeNode) -> *m
 /// A full traverse to determine the merit of A,
 /// in addition, insert A to the proper place if A is valid,
 /// or return FALSE if A's merit decreases to zero
-pub unsafe extern "C-unwind" fn s_save_hsp(mut tree: *mut CTreeNode, a: *mut LinkedHSP) -> Boolean {
-    let mut midpt: i32;
-
-    let x: *mut LinkedHSP;
-    let mut node: *mut CTreeNode = core::ptr::null_mut();
+pub fn s_save_hsp(tree: &mut CTreeNode, mut a: LinkedHSP) -> Boolean {
     let k_num_hs_pto_fork: i32 = 20; /* number of HSP to trig forking children */
 
-    debug_assert!(!tree.is_null());
     /* Descend the tree */
-    while !tree.is_null() {
-        debug_assert!((*tree).begin <= (*a).begin);
-        debug_assert!((*tree).end >= (*a).end);
+    let mut node = tree; /* the last valid position */
+    loop {
+        debug_assert!(node.begin <= a.begin);
+        debug_assert!(node.end >= a.end);
 
-        if s_full_pass((*tree).hsplist, a) == 0 {
+        if s_full_pass(node.hsplist.as_deref(), &mut a) == 0 {
             return FALSE;
         }
-        midpt = ((*tree).begin + (*tree).end) / 2;
-        node = tree; /* record the last valid position */
-        if (*a).end < midpt {
-            tree = (*tree).left;
-        } else if (*a).begin > midpt {
-            tree = (*tree).right;
+        let midpt: i32 = (node.begin + node.end) / 2;
+        if a.end < midpt && node.left.is_some() {
+            node = node.left.as_mut().unwrap();
+        } else if a.begin > midpt && node.right.is_some() {
+            node = node.right.as_mut().unwrap();
         } else {
             break;
         }
     }
 
-    /* if we get here, A is valid. copy and insert A at node */
-    x = s_hsp_copy(a);
-    s_add_hs_pto_list(&raw mut (*node).hsplist, x);
+    /* if we get here, A is valid. insert A at node, after the check for domination */
+    let x = Box::new(a);
 
     /* if this is the leaf, calculate update hsp number */
-    if (*node).left.is_null() && (*node).right.is_null() {
+    if node.left.is_none() && node.right.is_none() {
         /* check for domination */
-        if s_process_hsp_list(&raw mut (*node).hsplist, x) >= k_num_hs_pto_fork {
+        let num = s_process_hsp_list(&mut node.hsplist, &x) + 1;
+        s_add_hs_pto_list(&mut node.hsplist, x);
+        if num >= k_num_hs_pto_fork {
             /* fork this node into sub trees */
             s_fork_children(node);
         }
@@ -463,24 +336,24 @@ pub unsafe extern "C-unwind" fn s_save_hsp(mut tree: *mut CTreeNode, a: *mut Lin
     }
 
     /* check domination */
-    s_process_hsp_list(&raw mut (*node).hsplist, x);
-    s_process_c_tree(&raw mut (*node).left, x);
-    s_process_c_tree(&raw mut (*node).right, x);
+    s_process_hsp_list(&mut node.hsplist, &x);
+    s_process_c_tree(&mut node.left, &x);
+    s_process_c_tree(&mut node.right, &x);
+    s_add_hs_pto_list(&mut node.hsplist, x);
     TRUE
 }
 
 /// Auxillary data structure used by culling
 #[repr(C)]
-#[derive(Clone, Copy)]
 pub struct BlastHSPCullingData {
     /// parameters for culling.
-    pub params: *mut BlastHSPCullingParams,
+    pub params: Option<Box<BlastHSPCullingParams>>,
     /// information about queries
     pub query_info: *mut BlastQueryInfo,
     /// number of contexts
     pub num_contexts: i32,
     /// forest of culling trees
-    pub c_tree: *mut *mut CTreeNode,
+    pub c_tree: Option<CArray<Option<Box<CTreeNode>>>>,
 }
 
 /// Perform pre-run stage-specific initialization
@@ -488,7 +361,7 @@ pub struct BlastHSPCullingData {
 /// @param results The HSP results to operate on  [in]
 pub unsafe extern "C-unwind" fn s_blast_hsp_culling_init(data: *mut c_void, _results: *mut c_void) -> i32 {
     let cull_data: *mut BlastHSPCullingData = data.cast();
-    (*cull_data).c_tree = calloc((*cull_data).num_contexts as usize, size_of::<*mut CTreeNode>()).cast();
+    (*cull_data).c_tree = Some(CArray::with_defaults((*cull_data).num_contexts as usize));
     0
 }
 
@@ -503,10 +376,8 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_culling_final(data: *mut c_void, hsp
     let mut new_allocated: i32;
     let cull_data: *mut BlastHSPCullingData = data.cast();
     let results: *mut BlastHSPResults = hsp_results.cast();
-    let params: *mut BlastHSPCullingParams = (*cull_data).params;
-    let c_tree: *mut *mut CTreeNode = (*cull_data).c_tree;
-    let mut cull_list: *mut LinkedHSP;
-    let mut p: *mut LinkedHSP;
+    let params: BlastHSPCullingParams = **(&(*cull_data).params).as_ref().unwrap();
+    let mut c_tree = (*cull_data).c_tree.take().unwrap();
     let mut hitlist: *mut BlastHitList;
     let mut list: *mut BlastHSPList = core::ptr::null_mut();
     let mut allocated: Boolean;
@@ -518,27 +389,26 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_culling_final(data: *mut c_void, hsp
     /* rip best hits off the best_list and put them to results */
     cid = 0;
     while cid < (*cull_data).num_contexts {
-        if !(*c_tree.offset(cid as isize)).is_null() {
-            qid = blast_get_query_index_from_context(cid, (*params).program);
+        if let Some(mut tree) = c_tree[cid as usize].take() {
+            qid = blast_get_query_index_from_context(cid, params.program);
             if (*(*results).hit_lists_ptr().offset(qid as isize)).is_null() {
                 *(*results).hit_lists_ptr().offset(qid as isize) =
-                    blast_hit_list_new((*params).prelim_hitlist_size);
+                    blast_hit_list_new(params.prelim_hitlist_size);
             }
             hitlist = *(*results).hit_lists_ptr().offset(qid as isize);
 
             /* collapse the linked hsps tree into one list and free the tree */
-            cull_list = s_rip_hsp_off_c_tree(*c_tree.offset(cid as isize));
-            *c_tree.offset(cid as isize) = s_c_tree_free(*c_tree.offset(cid as isize));
+            let mut cull_list = s_rip_hsp_off_c_tree(Some(&mut tree));
+            drop(tree);
 
             /* insert hsp list into results */
-            while !cull_list.is_null() {
-                p = cull_list;
+            while let Some(p) = cull_list {
                 /* test to see if new hsplist has already been allocated */
                 allocated = FALSE;
                 sid = 0;
                 while sid < (*hitlist).hsplist_count {
                     list = *(*hitlist).lists_ptr().offset(sid as isize);
-                    if (*p).sid == (*list).oid {
+                    if p.sid == (*list).oid {
                         allocated = TRUE;
                         break;
                     }
@@ -547,7 +417,7 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_culling_final(data: *mut c_void, hsp
                 if allocated == 0 {
                     /* we must allocate a new hsplist*/
                     list = blast_hsp_list_new(0);
-                    (*list).oid = (*p).sid;
+                    (*list).oid = p.sid;
                     (*list).query_index = qid;
                     if sid >= (*hitlist).hsplist_current {
                         /* we must increase the pool size as well */
@@ -564,11 +434,9 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_culling_final(data: *mut c_void, hsp
                     new_allocated = 2 * id;
                     (*list).reallocate(new_allocated);
                 }
-                p = cull_list;
-                *(*list).hsps_ptr().offset(id as isize) = (*p).hsp;
+                *(*list).hsps_ptr().offset(id as isize) = Box::into_raw(p.hsp);
                 (*list).hspcnt += 1;
-                cull_list = (*p).next;
-                free(p.cast());
+                cull_list = p.next;
             }
 
             /* sort hsplist */
@@ -594,8 +462,6 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_culling_final(data: *mut c_void, hsp
         }
         cid += 1;
     }
-    sfree!((*cull_data).c_tree);
-    (*cull_data).c_tree = null_mut();
     0
 }
 
@@ -606,44 +472,29 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_culling_final(data: *mut c_void, hsp
 /// @param data To store results to [in][out]
 /// @param hsplist Pointer to the HSP list to save in the collector. [in]
 pub unsafe extern "C-unwind" fn s_blast_hsp_culling_run(data: *mut c_void, hsp_list: *mut BlastHSPList) -> i32 {
-    let mut i: i32;
-    let mut qlen: i32;
-    let mut a: LinkedHSP = core::mem::zeroed();
-
-    let cull_data: *mut BlastHSPCullingData = data.cast();
-    let params: *mut BlastHSPCullingParams = (*cull_data).params;
-    let c_tree: *mut *mut CTreeNode = (*cull_data).c_tree;
-    let is_blastn: Boolean = ((*params).program == eBlastTypeBlastn) as Boolean;
+    let cull_data = &mut *data.cast::<BlastHSPCullingData>();
+    let params: BlastHSPCullingParams = **cull_data.params.as_ref().unwrap();
+    let query_info = &*cull_data.query_info;
+    let is_blastn = params.program == eBlastTypeBlastn;
     if hsp_list.is_null() {
         return 0;
     }
 
-    i = 0;
-    while i < (*hsp_list).hspcnt {
+    let sid = (*hsp_list).oid;
+    for hsp in (*hsp_list).hsps_mut() {
         /* wrap the hsp with a LinkedHSP structure */
-        a.hsp = *(*hsp_list).hsps_ptr().offset(i as isize);
-        a.cid =
-            if is_blastn != 0 { (*a.hsp).context - (*a.hsp).context % NUM_STRANDS } else { (*a.hsp).context };
-        a.sid = (*hsp_list).oid;
-        a.merit = (*params).culling_max;
-        qlen = (*(*cull_data).query_info).contexts()[(*a.hsp).context as usize].query_length;
-        if is_blastn != 0 && (*a.hsp).context % NUM_STRANDS != 0 {
-            a.begin = qlen - (*a.hsp).query.end;
-            a.end = qlen - (*a.hsp).query.offset;
+        let hsp = hsp.take().unwrap();
+        let cid = if is_blastn { hsp.context - hsp.context % NUM_STRANDS } else { hsp.context };
+        let qlen: i32 = query_info.contexts()[hsp.context as usize].query_length;
+        let (begin, end) = if is_blastn && hsp.context % NUM_STRANDS != 0 {
+            (qlen - hsp.query.end, qlen - hsp.query.offset)
         } else {
-            a.begin = (*a.hsp).query.offset;
-            a.end = (*a.hsp).query.end;
-        }
-        a.next = null_mut();
+            (hsp.query.offset, hsp.query.end)
+        };
+        let a = LinkedHSP { hsp, cid, sid, begin, end, merit: params.culling_max, next: None };
 
-        if (*c_tree.offset(a.cid as isize)).is_null() {
-            *c_tree.offset(a.cid as isize) = s_c_tree_new(qlen);
-        }
-
-        if s_save_hsp(*c_tree.offset(a.cid as isize), &raw mut a) != 0 {
-            *(*hsp_list).hsps_ptr().offset(i as isize) = null_mut();
-        }
-        i += 1;
+        let tree = cull_data.c_tree.as_mut().unwrap()[cid as usize].get_or_insert_with(|| s_c_tree_new(qlen));
+        s_save_hsp(tree, a);
     }
 
     /* now all good hits have moved to tree, we can remove hsp_list */
@@ -655,11 +506,9 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_culling_run(data: *mut c_void, hsp_l
 /// Free the writer
 /// @param writer The writer to free [in]
 /// @return NULL.
-pub unsafe extern "C-unwind" fn s_blast_hsp_culling_free(mut writer: *mut BlastHSPWriter) -> *mut BlastHSPWriter {
-    let data: *mut BlastHSPCullingData = (*writer).data.cast();
-    sfree!((*data).params);
-    sfree!((*writer).data);
-    sfree!(writer);
+pub unsafe extern "C-unwind" fn s_blast_hsp_culling_free(writer: *mut BlastHSPWriter) -> *mut BlastHSPWriter {
+    free_box((*writer).data.cast::<BlastHSPCullingData>());
+    free_box(writer);
     null_mut()
 }
 
@@ -672,30 +521,26 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_culling_new(
     query_info: *mut BlastQueryInfo,
     _sequence: *mut BLAST_SequenceBlk,
 ) -> *mut BlastHSPWriter {
-    let mut writer: *mut BlastHSPWriter = null_mut();
-    let mut data: BlastHSPCullingData = core::mem::zeroed();
-
     /* culling algo needs query_info */
     if query_info.is_null() {
         return null_mut();
     }
+    let params: Box<BlastHSPCullingParams> = Box::from_raw(params.cast());
 
-    /* allocate space for writer */
-    writer = malloc(size_of::<BlastHSPWriter>()).cast();
-
-    /* fill up the function pointers */
-    (*writer).init_fn_ptr = Some(s_blast_hsp_culling_init);
-    (*writer).final_fn_ptr = Some(s_blast_hsp_culling_final);
-    (*writer).free_fn_ptr = Some(s_blast_hsp_culling_free);
-    (*writer).run_fn_ptr = Some(s_blast_hsp_culling_run);
-
-    /* allocate for data structure */
-    (*writer).data = malloc(size_of::<BlastHSPCullingData>());
-    data.params = params.cast();
-    data.query_info = query_info;
-    data.num_contexts = (*query_info).last_context() + 1;
-    memcpy((*writer).data, (&raw mut data).cast(), size_of::<BlastHSPCullingData>());
-    writer
+    Box::into_raw(Box::new(BlastHSPWriter {
+        /* fill up the function pointers */
+        init_fn_ptr: Some(s_blast_hsp_culling_init),
+        final_fn_ptr: Some(s_blast_hsp_culling_final),
+        free_fn_ptr: Some(s_blast_hsp_culling_free),
+        run_fn_ptr: Some(s_blast_hsp_culling_run),
+        /* allocate for data structure */
+        data: Box::into_raw(Box::new(BlastHSPCullingData {
+            params: Some(params),
+            query_info,
+            num_contexts: (*query_info).last_context() + 1,
+            c_tree: None,
+        })).cast(),
+    }))
 }
 
 /// The pipe version of best-hit writer.
@@ -757,11 +602,9 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_culling_pipe_run(
 /// Free the pipe
 /// @param pipe The pipe to free [in]
 /// @return NULL.
-pub unsafe extern "C-unwind" fn s_blast_hsp_culling_pipe_free(mut pipe: *mut BlastHSPPipe) -> *mut BlastHSPPipe {
-    let data: *mut BlastHSPCullingData = (*pipe).data.cast();
-    sfree!((*data).params);
-    sfree!((*pipe).data);
-    sfree!(pipe);
+pub unsafe extern "C-unwind" fn s_blast_hsp_culling_pipe_free(pipe: *mut BlastHSPPipe) -> *mut BlastHSPPipe {
+    free_box((*pipe).data.cast::<BlastHSPCullingData>());
+    free_box(pipe);
     null_mut()
 }
 
@@ -773,30 +616,25 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_culling_pipe_new(
     params: *mut c_void,
     query_info: *mut BlastQueryInfo,
 ) -> *mut BlastHSPPipe {
-    let mut pipe: *mut BlastHSPPipe = null_mut();
-    let mut data: BlastHSPCullingData = core::mem::zeroed();
-
     /* culling algo needs query_info */
     if query_info.is_null() {
         return null_mut();
     }
+    let params: Box<BlastHSPCullingParams> = Box::from_raw(params.cast());
 
-    /* allocate space for writer */
-    pipe = malloc(size_of::<BlastHSPPipe>()).cast();
-
-    /* fill up the function pointers */
-    (*pipe).run_fn_ptr = Some(s_blast_hsp_culling_pipe_run);
-    (*pipe).free_fn_ptr = Some(s_blast_hsp_culling_pipe_free);
-
-    /* allocate for data structure */
-    (*pipe).data = malloc(size_of::<BlastHSPCullingData>());
-    data.params = params.cast();
-    data.query_info = query_info;
-    data.num_contexts = (*query_info).last_context() + 1;
-    memcpy((*pipe).data, (&raw mut data).cast(), size_of::<BlastHSPCullingData>());
-    (*pipe).next = null_mut();
-
-    pipe
+    Box::into_raw(Box::new(BlastHSPPipe {
+        /* fill up the function pointers */
+        run_fn_ptr: Some(s_blast_hsp_culling_pipe_run),
+        free_fn_ptr: Some(s_blast_hsp_culling_pipe_free),
+        /* allocate for data structure */
+        data: Box::into_raw(Box::new(BlastHSPCullingData {
+            params: Some(params),
+            query_info,
+            num_contexts: (*query_info).last_context() + 1,
+            c_tree: None,
+        })).cast(),
+        next: null_mut(),
+    }))
 }
 
 /// The following are exported functions to be used by APP
@@ -805,53 +643,32 @@ pub unsafe extern "C-unwind" fn blast_hsp_culling_params_new(
     culling_opts: *const BlastHSPCullingOptions,
     composition_based_stats: i32,
     gapped_calculation: Boolean,
-) -> *mut BlastHSPCullingParams {
-    let mut collector_params: *mut BlastHSPCollectorParams =
-        blast_hsp_collector_params_new(hit_options, composition_based_stats, gapped_calculation);
+) -> Box<BlastHSPCullingParams> {
+    let collector_params =
+        blast_hsp_collector_params_new(hit_options, composition_based_stats, gapped_calculation).unwrap();
 
-    let mut retval: *mut BlastHSPCullingParams = null_mut();
-    retval = malloc(size_of::<BlastHSPCullingParams>()).cast();
-    (*retval).culling_max = (*culling_opts).max_hits;
-
-    (*retval).prelim_hitlist_size = (*collector_params).prelim_hitlist_size;
-    (*retval).hsp_num_max = (*collector_params).hsp_num_max;
-    (*retval).program = (*collector_params).program;
-    collector_params = blast_hsp_collector_params_free(collector_params);
-
-    retval
-}
-
-/// Deallocates the BlastHSPCullingParams structure passed in
-/// @param opts structure to deallocate [in]
-/// @return NULL
-pub unsafe extern "C-unwind" fn blast_hsp_culling_params_free(
-    mut opts: *mut BlastHSPCullingParams,
-) -> *mut BlastHSPCullingParams {
-    if opts.is_null() {
-        return null_mut();
-    }
-    sfree!(opts);
-    null_mut()
+    Box::new(BlastHSPCullingParams {
+        culling_max: (*culling_opts).max_hits,
+        prelim_hitlist_size: collector_params.prelim_hitlist_size,
+        hsp_num_max: collector_params.hsp_num_max,
+        program: collector_params.program,
+    })
 }
 
 /// WriterInfo and PipeInfo to create a best hit writer/pipe
 /// @param params Specifies writer parameters. [in]
 /// @return the newly allocated writer/pipe info
-pub unsafe extern "C-unwind" fn blast_hsp_culling_info_new(
-    params: *mut BlastHSPCullingParams,
-) -> *mut BlastHSPWriterInfo {
-    let writer_info: *mut BlastHSPWriterInfo = malloc(size_of::<BlastHSPWriterInfo>()).cast();
-    (*writer_info).new_fn_ptr = Some(s_blast_hsp_culling_new);
-    (*writer_info).params = params.cast();
-    writer_info
+pub unsafe extern "C-unwind" fn blast_hsp_culling_info_new(params: Option<Box<BlastHSPCullingParams>>) -> *mut BlastHSPWriterInfo {
+    Box::into_raw(Box::new(BlastHSPWriterInfo {
+        new_fn_ptr: Some(s_blast_hsp_culling_new),
+        params: params.map_or(null_mut(), |params| Box::into_raw(params).cast()),
+    }))
 }
 
-pub unsafe extern "C-unwind" fn blast_hsp_culling_pipe_info_new(
-    params: *mut BlastHSPCullingParams,
-) -> *mut BlastHSPPipeInfo {
-    let pipe_info: *mut BlastHSPPipeInfo = malloc(size_of::<BlastHSPPipeInfo>()).cast();
-    (*pipe_info).new_fn_ptr = Some(s_blast_hsp_culling_pipe_new);
-    (*pipe_info).params = params.cast();
-    (*pipe_info).next = null_mut();
-    pipe_info
+pub unsafe extern "C-unwind" fn blast_hsp_culling_pipe_info_new(params: Option<Box<BlastHSPCullingParams>>) -> *mut BlastHSPPipeInfo {
+    Box::into_raw(Box::new(BlastHSPPipeInfo {
+        new_fn_ptr: Some(s_blast_hsp_culling_pipe_new),
+        params: params.map_or(null_mut(), |params| Box::into_raw(params).cast()),
+        next: null_mut(),
+    }))
 }

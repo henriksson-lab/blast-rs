@@ -33,14 +33,12 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_stream_count_num_oids(hsp_stream: *c
     let mut retval: u32 = 0;
     if !hsp_stream.is_null() && (*hsp_stream).num_hsplists > 0 {
         let mut current_oid: i32 = -1;
-        let mut i: i32;
-        i = (*hsp_stream).num_hsplists - 1;
-        while i >= 0 {
-            if current_oid != (**(*hsp_stream).sorted_hsplists.offset(i as isize)).oid {
-                current_oid = (**(*hsp_stream).sorted_hsplists.offset(i as isize)).oid;
+        let lists = (&(*hsp_stream).sorted_hsplists).as_ref().unwrap();
+        for list in lists[..(*hsp_stream).num_hsplists as usize].iter().rev().flatten() {
+            if current_oid != list.oid {
+                current_oid = list.oid;
                 retval += 1;
             }
-            i -= 1;
         }
     }
     retval
