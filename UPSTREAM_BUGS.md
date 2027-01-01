@@ -11,6 +11,7 @@ Faults of the original that were found by this port. Unless an entry says otherw
 - Type: memory
 - Effect: wrong-result
 - Trigger: option
+- Input: option
 - Severity: medium
 - Security: no
 - Evidence: reproduced
@@ -24,6 +25,7 @@ Faults of the original that were found by this port. Unless an entry says otherw
 - Type: memory
 - Effect: memory-read
 - Trigger: option
+- Input: option
 - Severity: medium
 - Security: no
 - Evidence: reproduced
@@ -37,6 +39,7 @@ Segfault. An array with one entry per query is indexed by reading frame. Clean w
 - Type: logic
 - Effect: crash
 - Trigger: option
+- Input: option
 - Severity: medium
 - Security: no
 - Evidence: reproduced
@@ -50,6 +53,7 @@ Segfault. An array with one entry per query is indexed by reading frame. Clean w
 - Type: logic
 - Effect: crash
 - Trigger: option
+- Input: option
 - Severity: medium
 - Security: no
 - Evidence: reproduced
@@ -63,6 +67,7 @@ Segfault. The function uses the statistics for gapped alignments, which are not 
 - Type: memory
 - Effect: memory-read
 - Trigger: option
+- Input: option
 - Severity: medium
 - Security: no
 - Evidence: reproduced
@@ -76,6 +81,7 @@ Segfault for one query. The statistics of the query are taken by the number of t
 - Type: integer (CWE-190)
 - Effect: wrong-result
 - Trigger: option
+- Input: option
 - Severity: medium
 - Security: no
 - Evidence: reproduced
@@ -89,6 +95,7 @@ The number is doubled, which overflows. Segfault from 1073741799 with `blastp`, 
 - Type: logic
 - Effect: crash
 - Trigger: option
+- Input: option
 - Severity: medium
 - Security: no
 - Evidence: reproduced
@@ -102,6 +109,7 @@ Segfault: the statistics for gapped alignments are not there. The port gives an 
 - Type: logic
 - Effect: hang
 - Trigger: option
+- Input: database
 - Severity: medium
 - Security: no
 - Evidence: reproduced
@@ -115,6 +123,7 @@ For a database sequence with one mask, which reaches its end, the branch for "no
 - Type: logic
 - Effect: hang
 - Trigger: option
+- Input: option
 - Severity: medium
 - Security: no
 - Evidence: reproduced
@@ -128,6 +137,7 @@ It goes on while the next alignment is significant, and with an E-value limit of
 - Type: memory (CWE-416)
 - Effect: memory-error
 - Trigger: option
+- Input: option
 - Severity: medium
 - Security: no
 - Evidence: reproduced
@@ -141,6 +151,7 @@ Seen with `blastp -task blastp-short -use_sw_tback`: an error leaves matches in 
 - Type: logic
 - Effect: crash
 - Trigger: option
+- Input: option
 - Severity: medium
 - Security: no
 - Evidence: reproduced
@@ -154,6 +165,7 @@ Segfault. The port gives an error.
 - Type: error-handling
 - Effect: crash
 - Trigger: option
+- Input: option
 - Severity: medium
 - Security: no
 - Evidence: reproduced
@@ -167,6 +179,7 @@ Segfault. Clean with BLOSUM62, and IDENTITY is clean with `-task blastp`. The co
 - Type: error-handling
 - Effect: crash
 - Trigger: invalid-option
+- Input: option
 - Severity: low
 - Security: no
 - Evidence: reproduced
@@ -180,6 +193,7 @@ Segfault. Clean with BLOSUM62, and IDENTITY is clean with `-task blastp`. The co
 - Type: memory (CWE-787)
 - Effect: memory-write
 - Trigger: rare-valid-input
+- Input: database
 - Severity: high
 - Security: possible
 - Evidence: reproduced
@@ -193,6 +207,7 @@ An alias of two databases, 3 iterations: segfault in 3 of 3 runs; each of the tw
 - Type: error-handling (CWE-476)
 - Effect: crash
 - Trigger: rare-valid-input
+- Input: user
 - Severity: medium
 - Security: no
 - Evidence: reproduced
@@ -206,6 +221,7 @@ Segfault every time (3 of 3; again 2026-12-31): the ungapped statistics of the q
 - Type: memory (CWE-787)
 - Effect: memory-write
 - Trigger: option
+- Input: option
 - Severity: medium
 - Security: no
 - Evidence: sanitizer
@@ -219,6 +235,7 @@ Alignments have places in the whole sequence, and `CCddInputData` takes them for
 - Type: logic
 - Effect: wrong-result
 - Trigger: option
+- Input: option
 - Severity: medium
 - Security: no
 - Evidence: reproduced
@@ -232,6 +249,7 @@ Alignments have places in the whole sequence, and `CCddInputData` takes them for
 - Type: memory
 - Effect: crash
 - Trigger: option
+- Input: option
 - Severity: medium
 - Security: no
 - Evidence: reproduced
@@ -245,6 +263,7 @@ Segfault for one set of queries. Cause not traced, so the type is a guess from t
 - Type: memory (CWE-125)
 - Effect: memory-read
 - Trigger: rare-valid-input
+- Input: user
 - Severity: medium
 - Security: possible
 - Evidence: sanitizer
@@ -258,6 +277,7 @@ For a position whose letter in the first sequence is in lower case (or `*`), if 
 - Type: logic
 - Effect: hang
 - Trigger: rare-valid-input
+- Input: user
 - Severity: medium
 - Security: possible
 - Evidence: reproduced
@@ -271,6 +291,7 @@ For a position whose letter in the first sequence is in lower case (or `*`), if 
 - Type: memory (CWE-787)
 - Effect: memory-write
 - Trigger: option
+- Input: option
 - Severity: medium
 - Security: possible
 - Evidence: sanitizer
@@ -284,6 +305,7 @@ If sequence N is the start of an earlier one, `x_ValidateQueryInMsa` takes the e
 - Type: nondeterminism
 - Effect: wrong-result
 - Trigger: option
+- Input: option
 - Severity: medium
 - Security: no
 - Evidence: reproduced
@@ -297,6 +319,7 @@ If sequence N is the start of an earlier one, `x_ValidateQueryInMsa` takes the e
 - Type: error-handling
 - Effect: crash
 - Trigger: environment
+- Input: database
 - Severity: medium
 - Security: no
 - Evidence: reproduced
@@ -310,6 +333,7 @@ With an index of `makembindex -legacy false`. The first volume without one gives
 - Type: error-handling
 - Effect: false-success
 - Trigger: option
+- Input: option
 - Severity: medium
 - Security: no
 - Evidence: reproduced
@@ -323,6 +347,7 @@ With `-num_threads 2`: "oid headers do not contain target gi/seq_id", no results
 - Type: logic
 - Effect: memory-write
 - Trigger: option
+- Input: option
 - Severity: medium
 - Security: no
 - Evidence: reproduced
@@ -336,6 +361,7 @@ Each thread searches all subjects. The released blastp, blastx and tblastx give 
 - Type: logic
 - Effect: wrong-result
 - Trigger: option
+- Input: option
 - Severity: medium
 - Security: no
 - Evidence: reproduced
@@ -349,6 +375,7 @@ And no query has a title.
 - Type: logic
 - Effect: wrong-result
 - Trigger: option
+- Input: option
 - Severity: medium
 - Security: no
 - Evidence: reproduced
@@ -362,6 +389,7 @@ All queries but the first are lost.
 - Type: logic
 - Effect: hang
 - Trigger: option
+- Input: option
 - Severity: medium
 - Security: no
 - Evidence: reproduced
@@ -375,6 +403,7 @@ With `-ws_hint 700` it does.
 - Type: logic
 - Effect: false-success
 - Trigger: rare-valid-input
+- Input: database
 - Severity: medium
 - Security: no
 - Evidence: reproduced
@@ -388,6 +417,7 @@ The objects are one after another in the file.
 - Type: logic
 - Effect: rejects-valid
 - Trigger: rare-valid-input
+- Input: database
 - Severity: medium
 - Security: no
 - Evidence: reproduced
@@ -401,6 +431,7 @@ Version 5, if a sequence has only a bare `gi` or `bbs` id, and others have anoth
 - Type: validation
 - Effect: wrong-result
 - Trigger: option
+- Input: option
 - Severity: medium
 - Security: no
 - Evidence: reproduced
@@ -414,6 +445,7 @@ The port says that it isn't found.
 - Type: logic
 - Effect: wrong-result
 - Trigger: rare-valid-input
+- Input: database
 - Severity: medium
 - Security: no
 - Evidence: reproduced
@@ -427,6 +459,7 @@ The port says that it isn't found.
 - Type: error-handling
 - Effect: rejects-valid
 - Trigger: rare-valid-input
+- Input: database
 - Severity: medium
 - Security: no
 - Evidence: reproduced
@@ -440,6 +473,7 @@ The port says that it isn't found.
 - Type: logic
 - Effect: wrong-result
 - Trigger: option
+- Input: option
 - Severity: medium
 - Security: no
 - Evidence: reproduced
@@ -453,6 +487,7 @@ The port says that it isn't found.
 - Type: logic
 - Effect: wrong-result
 - Trigger: option
+- Input: option
 - Severity: medium
 - Security: no
 - Evidence: reproduced
@@ -466,6 +501,7 @@ In `-mk_counts`.
 - Type: error-handling
 - Effect: false-success
 - Trigger: option
+- Input: option
 - Severity: medium
 - Security: no
 - Evidence: reproduced
@@ -479,6 +515,7 @@ IgBLAST 1.22.0, `-query_loc 20-250`: "Attempt to access NULL pointer", results f
 - Type: logic
 - Effect: crash
 - Trigger: option
+- Input: option
 - Severity: medium
 - Security: no
 - Evidence: reproduced
@@ -492,6 +529,7 @@ IgBLAST 1.22.0. The same message as with `-query_loc`, or none, and a crash. Cle
 - Type: error-handling
 - Effect: false-success
 - Trigger: malformed-file
+- Input: database
 - Severity: medium
 - Security: no
 - Evidence: reproduced
@@ -505,6 +543,7 @@ A `.gz` that is cut off: a warning, no database, exit code 0.
 - Type: validation
 - Effect: crash
 - Trigger: invalid-option
+- Input: option
 - Severity: low
 - Security: no
 - Evidence: reproduced
@@ -518,6 +557,7 @@ The port gives an error.
 - Type: memory
 - Effect: crash
 - Trigger: malformed-file
+- Input: user
 - Severity: medium
 - Security: possible
 - Evidence: reproduced
@@ -531,6 +571,7 @@ SIGBUS, after the message "bad id: |: ignoring" of `CWinMaskConfig::CIdSet_TextM
 - Type: validation
 - Effect: crash
 - Trigger: invalid-option
+- Input: option
 - Severity: low
 - Security: no
 - Evidence: reproduced
@@ -544,6 +585,7 @@ Seen once; not with another input (2026-12-31), where both programs ran to the e
 - Type: memory (CWE-125)
 - Effect: memory-error
 - Trigger: malformed-file
+- Input: user
 - Severity: medium
 - Security: possible
 - Evidence: reproduced
@@ -557,6 +599,7 @@ Seen once; not with another input (2026-12-31), where both programs ran to the e
 - Type: memory (CWE-125)
 - Effect: memory-error
 - Trigger: malformed-file
+- Input: user
 - Severity: medium
 - Security: possible
 - Evidence: reproduced
@@ -570,6 +613,7 @@ Seen once; not with another input (2026-12-31), where both programs ran to the e
 - Type: memory (CWE-125)
 - Effect: memory-error
 - Trigger: malformed-file
+- Input: user
 - Severity: medium
 - Security: possible
 - Evidence: reproduced
@@ -583,6 +627,7 @@ Seen once; not with another input (2026-12-31), where both programs ran to the e
 - Type: memory (CWE-125)
 - Effect: memory-read
 - Trigger: malformed-file
+- Input: user
 - Severity: medium
 - Security: possible
 - Evidence: sanitizer
@@ -596,6 +641,7 @@ The length of the first row is used for all. Without the guarded allocator the r
 - Type: memory (CWE-787)
 - Effect: memory-write
 - Trigger: malformed-file
+- Input: user
 - Severity: high
 - Security: possible
 - Evidence: sanitizer
@@ -609,6 +655,7 @@ The length of the first row is used for all. Without the guarded allocator the r
 - Type: memory (CWE-125)
 - Effect: memory-read
 - Trigger: malformed-file
+- Input: user
 - Severity: medium
 - Security: possible
 - Evidence: sanitizer
@@ -622,6 +669,7 @@ The length of the first row is used for all. Without the guarded allocator the r
 - Type: memory (CWE-787)
 - Effect: memory-write
 - Trigger: malformed-file
+- Input: user
 - Severity: high
 - Security: possible
 - Evidence: sanitizer
@@ -635,6 +683,7 @@ Seen with the query of a PSSM file (`psiblast -in_pssm`), `length 60` changed to
 - Type: validation (CWE-476)
 - Effect: crash
 - Trigger: malformed-file
+- Input: user
 - Severity: medium
 - Security: no
 - Evidence: reproduced
@@ -648,6 +697,7 @@ Segfault in `CSeq_id::Assign`. The port reports the null pointer as an error.
 - Type: memory (CWE-125)
 - Effect: memory-read
 - Trigger: malformed-file
+- Input: user
 - Severity: medium
 - Security: possible
 - Evidence: sanitizer
@@ -661,6 +711,7 @@ Segfault in `CSeq_id::Assign`. The port reports the null pointer as an error.
 - Type: memory (CWE-125)
 - Effect: memory-read
 - Trigger: malformed-file
+- Input: user
 - Severity: medium
 - Security: possible
 - Evidence: sanitizer
@@ -674,6 +725,7 @@ Segfault in `CSeq_id::Assign`. The port reports the null pointer as an error.
 - Type: error-handling (CWE-476)
 - Effect: crash
 - Trigger: malformed-file
+- Input: user
 - Severity: medium
 - Security: no
 - Evidence: reproduced
@@ -687,6 +739,7 @@ Segfault for a FASTA file without sequence data. The exception of `GetSequenceBl
 - Type: memory (CWE-125)
 - Effect: memory-read
 - Trigger: malformed-file
+- Input: database
 - Severity: medium
 - Security: possible
 - Evidence: reproduced
@@ -700,6 +753,7 @@ Offsets, sizes and residues of a database are not checked. The original crashes,
 - Type: memory (CWE-125)
 - Effect: memory-read
 - Trigger: malformed-file
+- Input: user
 - Severity: medium
 - Security: possible
 - Evidence: read
@@ -713,6 +767,7 @@ For example `blast_formatter` with a damaged archive. The port stops with an int
 - Type: uninitialized (CWE-457)
 - Effect: wrong-result
 - Trigger: rare-valid-input
+- Input: user
 - Severity: medium
 - Security: no
 - Evidence: read
@@ -726,6 +781,7 @@ The port prints `N/A`.
 - Type: logic
 - Effect: hang
 - Trigger: rare-valid-input
+- Input: database
 - Severity: medium
 - Security: possible
 - Evidence: reproduced
@@ -739,6 +795,7 @@ WGS project with a clipped sequence that has a table of gaps and more than 256 K
 - Type: logic
 - Effect: none
 - Trigger: option
+- Input: option
 - Severity: low
 - Security: no
 - Evidence: read
@@ -752,6 +809,7 @@ WGS project with a clipped sequence that has a table of gaps and more than 256 K
 - Type: memory (CWE-125)
 - Effect: memory-read
 - Trigger: unknown
+- Input: user
 - Severity: unknown
 - Security: possible
 - Evidence: read
@@ -765,6 +823,7 @@ No check against the length of the subject. Not tried with a released Magic-BLAS
 - Type: logic
 - Effect: none
 - Trigger: unknown
+- Input: unknown
 - Severity: low
 - Security: no
 - Evidence: reproduced
@@ -778,6 +837,7 @@ In our build of the source with assertions on. The results are the same with the
 - Type: logic
 - Effect: none
 - Trigger: option
+- Input: option
 - Severity: low
 - Security: no
 - Evidence: reproduced
@@ -791,6 +851,7 @@ megablast, in our build of the source with assertions on. The results are the sa
 - Type: uninitialized (CWE-457)
 - Effect: memory-error
 - Trigger: api
+- Input: option
 - Severity: medium
 - Security: no
 - Evidence: read
@@ -804,6 +865,7 @@ The programs refuse such names first. The port starts them as null.
 - Type: uninitialized (CWE-457)
 - Effect: wrong-result
 - Trigger: invalid-option
+- Input: option
 - Severity: low
 - Security: no
 - Evidence: read
@@ -817,6 +879,7 @@ In `s_ParseDustOptions`.
 - Type: integer (CWE-190)
 - Effect: memory-read
 - Trigger: api
+- Input: option
 - Severity: medium
 - Security: no
 - Evidence: read
@@ -830,6 +893,7 @@ Length 0 means "to the end"; position and length are added in 32 bits, which wra
 - Type: memory
 - Effect: memory-error
 - Trigger: api
+- Input: option
 - Severity: medium
 - Security: no
 - Evidence: read
@@ -843,6 +907,7 @@ The original copies only the pointer. The port copies the options.
 - Type: memory (CWE-787)
 - Effect: memory-write
 - Trigger: api
+- Input: option
 - Severity: medium
 - Security: no
 - Evidence: sanitizer
