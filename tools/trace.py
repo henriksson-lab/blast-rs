@@ -42,6 +42,9 @@ for f, s in src.items():
             structs[k.group(2)] = (mod, [(a, t.strip()) for a, t in re.findall(r'(?m)^    pub (\w+): (.*),$', k.group(3))])
 
 
+structs['GapEditScript'][1].append(('size()', 'i32'))  # its fields are private
+
+
 def base(t):
     while t in alias and t not in SCALAR:
         t = alias[t]
@@ -157,7 +160,10 @@ for i, r in enumerate(rows):
     if ret and ret != '!':
         if 'return' not in exclude.get(r['c_name'], ()):
             add('trace_r', 'trace_r', ret, rr, cr)
-            ptr('trace_r', 'trace_r', ret)
+            if m := re.match(r'Option<Box<(\w+)>>$', ret):
+                ptr('trace_r.as_deref().map_or(core::ptr::null(), |p| core::ptr::from_ref(p))', 'trace_r', f'*mut {m.group(1)}')
+            else:
+                ptr('trace_r', 'trace_r', ret)
     # Rust: the body becomes a closure
     e = src[f].index('\n}\n', k.end() - 1)
     rs.setdefault(f, []).append((k.end(), f'    {" ".join(pre)}\n    unsafe {{ crate::trace::event(1, {i}, 0, &[{", ".join(rv)}], &[]) }};\n    let trace_r{": " + ret if ret else ""} = (move || {("-> " + ret) if ret else ""} {{\n'))

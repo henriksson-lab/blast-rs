@@ -157,6 +157,9 @@ for key, (s, p, rf) in seen.items():
     why = []
     sig = re.sub(r'\s+', ' ', re.sub(r'\bmut (?=\w+:)', '', s[p:s.index('{', p)])).strip()
     sig = sig.replace('( ', '(').replace(', )', ')').replace(',)', ')').replace(' )', ')')
+    sig = re.sub(r'Option<Box<(\w+)>>', r'*mut \1', sig)                                  # what is passed like a pointer
+    sig = re.sub(r'Option<&mut ((?:\*mut )?\w+)>|&mut ((?:\*mut )?\w+)', lambda k: '*mut ' + (k[1] or k[2]), sig)
+    sig = re.sub(r'Option<&(\w+)>|&(\w+)', lambda k: '*const ' + (k[1] or k[2]), sig)
     ret = fn['type'].split('(')[0].strip()
     ps = ', '.join(f'{ident(a) if a else "_"}: {e.rs(g.parse_type(t), mod)}' for a, t in fn['params'])
     rt = '' if ret == 'void' else ' -> ' + e.rs(g.parse_type(ret), mod)

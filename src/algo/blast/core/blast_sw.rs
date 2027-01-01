@@ -309,7 +309,6 @@ pub unsafe extern "C-unwind" fn s_get_traceback(
     let mut curr_score: i32 = -best_score;
     let is_pssm: Boolean = (*gap_align).position_based;
     let prelim_tback = &mut (*gap_align).fwd_prelim_tback;
-    let mut final_tback: *mut GapEditScript;
     let mut new_hsp: *mut BlastHSP = core::ptr::null_mut();
 
     i = a_end;
@@ -375,16 +374,17 @@ pub unsafe extern "C-unwind" fn s_get_traceback(
     this routine, swap them back */
     a_start = i;
     b_start = j;
-    final_tback = gap_edit_script_new(prelim_tback.edit_ops.len() as i32);
+    let mut final_tback: Option<Box<GapEditScript>> = gap_edit_script_new(prelim_tback.edit_ops.len() as i32);
+    let (op_type, num) = final_tback.as_mut().map_or((&mut [][..], &mut [][..]), |script| script.arrays());
     j = 0;
     for p in prelim_tback.edit_ops.iter().rev() {
-        *(*final_tback).num.offset(j as isize) = p.num;
-        *(*final_tback).op_type.offset(j as isize) = p.op_type;
+        num[j as usize] = p.num;
+        op_type[j as usize] = p.op_type;
         if swapped != 0 {
             if p.op_type == eGapAlignIns {
-                *(*final_tback).op_type.offset(j as isize) = eGapAlignDel;
+                op_type[j as usize] = eGapAlignDel;
             } else if p.op_type == eGapAlignDel {
-                *(*final_tback).op_type.offset(j as isize) = eGapAlignIns;
+                op_type[j as usize] = eGapAlignIns;
             }
         }
         j += 1;
@@ -421,7 +421,7 @@ pub unsafe extern "C-unwind" fn s_get_traceback(
         (*template_hsp).query.frame,
         (*template_hsp).subject.frame,
         best_score,
-        &raw mut final_tback,
+        Some(&mut final_tback),
         &raw mut new_hsp,
     );
 
@@ -839,7 +839,7 @@ pub unsafe extern "C-unwind" fn blast_smith_waterman_get_gapped_score(
                 (*curr_ctx).frame as i16,
                 (*subject).frame,
                 score,
-                null_mut(),
+                None,
                 &raw mut new_hsp,
             );
             blast_hsp_list_save_hsp(hsp_list, new_hsp);

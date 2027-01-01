@@ -2639,7 +2639,7 @@ pub unsafe extern "C-unwind" fn short_read_indexed_word_finder(
 
                         (*gap_align).edit_script = match &(*gap_align).jumper {
                             Some(jumper) => jumper_prelim_edit_block_to_gap_edit_script(&jumper.left_prelim_block, &jumper.right_prelim_block),
-                            None => null_mut(),
+                            None => None,
                         };
 
                         status = blast_hsp_init(
@@ -2653,7 +2653,7 @@ pub unsafe extern "C-unwind" fn short_read_indexed_word_finder(
                             (*(*query_info).contexts.offset(context as isize)).frame as i16,
                             (*subject).frame,
                             (*gap_align).score,
-                            &raw mut (*gap_align).edit_script,
+                            Some(&mut (*gap_align).edit_script),
                             &raw mut new_hsp,
                         ) as i32;
                         if new_hsp.is_null() {

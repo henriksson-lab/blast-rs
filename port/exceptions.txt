@@ -36,8 +36,6 @@ s_context_of | place | the sums that Blast_TargetFreqEntropy and Blast_EntropyOl
 s_copy_stop_scores | place | the end of s_ScoresStdAlphabet and s_ScaleSquareMatrix
 s_not_supported | place | the message of the functions of matrix_frequency_data.c
 nlm_rows_mut | place | the rows of a matrix of the core as slices
-s_HSPListFromDistinctAlignments | calls | s_Traceback, which owns the edit script, calls s_FreeEditScript
-Blast_RedoAlignmentCore_MT | calls | s_Traceback, which owns the edit script, calls s_FreeEditScript
 s_NewAlignmentUsingXdrop | calls | allocations that fail end the program, so there is nothing to undo
 s_WindowsFromProteinAligns | calls | the windows own their memory
 s_WindowsFromTranslatedAligns | calls | the windows own their memory

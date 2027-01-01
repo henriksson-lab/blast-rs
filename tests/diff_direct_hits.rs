@@ -105,9 +105,10 @@ fn single_alignments() {
                     k!(s, blast_hsp_get_adjusted_offsets(p, h, 400, 500, v2, v2.add(1), v2.add(2), v2.add(3)));
                     say!(o, "{v:?}");
                 }
-                if (*h).gap_info.is_null() {
-                    let e = k!(s, gap_edit_script_new(5));
-                    for i in 0..5 { *(*e).op_type.add(i) = [eGapAlignSub, eGapAlignIns, eGapAlignSub, eGapAlignDel, eGapAlignSub][i]; *(*e).num.add(i) = g.range(1, 9) }
+                if (*h).gap_info.is_none() {
+                    let mut e = k!(s, gap_edit_script_new(5));
+                    let (op_type, num) = e.as_mut().unwrap().arrays();
+                    for i in 0..5 { op_type[i] = [eGapAlignSub, eGapAlignIns, eGapAlignSub, eGapAlignDel, eGapAlignSub][i]; num[i] = g.range(1, 9) }
                     (*h).gap_info = e;
                 }
             }
@@ -385,8 +386,9 @@ unsafe fn mapped(s: Side, query: &[u8], q: i32, t: i32, len: i32, bad: &[i32]) -
     unsafe {
         let h = hit(s, 0, len - 5 * bad.len() as i32, q, t, len, 0.);
         (*h).query.frame = 1;
-        let e = k!(s, gap_edit_script_new(1));
-        *(*e).op_type = eGapAlignSub; *(*e).num = len;
+        let mut e = k!(s, gap_edit_script_new(1));
+        let (op_type, num) = e.as_mut().unwrap().arrays();
+        (op_type[0], num[0]) = (eGapAlignSub, len);
         (*h).gap_info = e;
         let m = k!(s, blast_hsp_mapping_info_new());
         let d = k!(s, jumper_edits_block_new(bad.len() as i32 + 1));

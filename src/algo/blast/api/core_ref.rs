@@ -10,7 +10,7 @@ use crate::algo::blast::core::blast_options::BlastEffectiveLengthsOptions;
 use crate::algo::blast::core::blast_query_info::{BlastContextInfo, BlastQueryInfo};
 use crate::algo::blast::core::blast_stat::{Blast_GumbelBlk, Blast_KarlinBlk, BlastScoreBlk, s_psi_blast_score_matrix_new};
 use crate::algo::blast::core::pattern::sphi_query_info_copy;
-use crate::algo::blast::core::gapinfo::{EGapAlignOpType, GapEditScript};
+use crate::algo::blast::core::gapinfo::EGapAlignOpType;
 use crate::algo::blast::core::jumper::{JumperEdit, JumperEditsBlock};
 use crate::algo::blast::core::ncbi_std::Boolean;
 use crate::algo::blast::core::spliced_hits::{BlastMappingResults, HSPChain};
@@ -259,10 +259,10 @@ impl<'a> CCoreRef<'a, BlastHSPList> {
 impl<'a> CCoreRef<'a, BlastHSP> {
     /// The operations of the alignment, and how often each is repeated
     pub fn edit_script(self) -> (&'a [EGapAlignOpType], &'a [i32]) {
-        let Some(esp) = self.x_ref::<GapEditScript>(self.gap_info) else {
-            return (&[], &[]);
-        };
-        (self.x_slice(esp.op_type, esp.size), self.x_slice(esp.num, esp.size))
+        match &self.0.gap_info {
+            Some(esp) => (esp.op_type(), esp.num()),
+            None => (&[], &[]),
+        }
     }
 
     pub fn mapping(self) -> Option<CCoreRef<'a, BlastHSPMappingInfo>> {

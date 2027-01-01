@@ -10,7 +10,7 @@ use crate::algo::blast::core::blast_hspfilter::{BlastHSPWriter, BlastHSPWriterIn
 use crate::algo::blast::core::blast_options::{BlastHitSavingOptions, BlastScoringOptions, MAGICBLAST_MAX_INSERT_SIZE_NONSPLICED, MAGICBLAST_MAX_INSERT_SIZE_SPLICED};
 use crate::algo::blast::core::blast_program::EBlastProgramType;
 use crate::algo::blast::core::blast_query_info::{BlastQueryInfo, eFirstSegment};
-use crate::algo::blast::core::gapinfo::{EGapAlignOpType, GapEditScript, eGapAlignDel, eGapAlignIns, eGapAlignSub, gap_edit_script_delete};
+use crate::algo::blast::core::gapinfo::{GapEditScript, eGapAlignDel, eGapAlignIns, eGapAlignSub};
 use crate::algo::blast::core::jumper::{JUMP, JUMPER_DELETION, JUMPER_INSERTION, JumperEdit, JumperEditsBlock, JumperOpType, MAPPER_ADAPTER, MAPPER_EXON, MAPPER_POLY_A, MAPPER_SPLICE_SIGNAL, SequenceOverhangs, gap_edit_script_combine, get_cutoff_score, jumper_edits_block_combine, jumper_edits_block_free, jumper_extend_right_with_traceback, jumper_find_edits, jumper_gap_align_new, jumper_prelim_edit_block_add, jumper_prelim_edit_block_to_gap_edit_script};
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, MAX, MIN, SIGN, TRUE};
 use crate::algo::blast::core::spliced_hits::{BlastMappingResults, HSPChain, HSPContainer, clone_chain, hsp_chain_free, hsp_chain_new, hsp_container_free, hsp_container_new};
@@ -329,7 +329,7 @@ pub unsafe extern "C-unwind" fn s_test_chains(mut chain: *mut HSPChain) -> Boole
     debug_assert!((*(*hc).hsp).context == (*chain).context);
 
     debug_assert!(
-        (*(*(*hc).hsp).gap_info).size > 1
+        (*(*hc).hsp).gaps().size() > 1
             || (*(*hc).hsp).query.end - (*(*hc).hsp).query.offset
                 == (*(*hc).hsp).subject.end - (*(*hc).hsp).subject.offset
     );
@@ -340,7 +340,7 @@ pub unsafe extern "C-unwind" fn s_test_chains(mut chain: *mut HSPChain) -> Boole
         debug_assert!((*(*hc).hsp).context == (*chain).context);
 
         debug_assert!(
-            (*(*(*hc).hsp).gap_info).size > 1
+            (*(*hc).hsp).gaps().size() > 1
                 || (*(*hc).hsp).query.end - (*(*hc).hsp).query.offset
                     == (*(*hc).hsp).subject.end - (*(*hc).hsp).subject.offset
         );
@@ -360,7 +360,7 @@ pub unsafe extern "C-unwind" fn s_test_chains(mut chain: *mut HSPChain) -> Boole
         debug_assert!((*(*hc).hsp).context == (*chain).context);
 
         debug_assert!(
-            (*(*(*hc).hsp).gap_info).size > 1
+            (*(*hc).hsp).gaps().size() > 1
                 || (*(*hc).hsp).query.end - (*(*hc).hsp).query.offset
                     == (*(*hc).hsp).subject.end - (*(*hc).hsp).subject.offset
         );
@@ -372,7 +372,7 @@ pub unsafe extern "C-unwind" fn s_test_chains(mut chain: *mut HSPChain) -> Boole
             debug_assert!((*(*hc).hsp).context == (*chain).context);
 
             debug_assert!(
-                (*(*(*hc).hsp).gap_info).size > 1
+                (*(*hc).hsp).gaps().size() > 1
                     || (*(*hc).hsp).query.end - (*(*hc).hsp).query.offset
                         == (*(*hc).hsp).subject.end - (*(*hc).hsp).subject.offset
             );
@@ -678,9 +678,9 @@ pub unsafe extern "C-unwind" fn s_trim_hsp(
     query_seq: *const u8,
 ) -> i32 {
     let mut num_left: i32 = num;
-    let mut i: i32 = if is_start != 0 { 0 } else { (*(*hsp).gap_info).size - 1 };
+    let mut i: i32 = if is_start != 0 { 0 } else { (*hsp).gaps().size() - 1 };
     let d: i32 = if is_start != 0 { 1 } else { -1 };
-    let end: i32 = if is_start != 0 { (*(*hsp).gap_info).size } else { -1 };
+    let end: i32 = if is_start != 0 { (*hsp).gaps().size() } else { -1 };
     let mut delta_query: i32 = 0;
     let mut delta_subject: i32 = 0;
     let is_subject: Boolean = (is_query == 0) as Boolean;
@@ -700,18 +700,21 @@ pub unsafe extern "C-unwind" fn s_trim_hsp(
         return 0;
     }
 
+    let esp = (*hsp).gap_info.as_deref_mut().expect("the HSP has no edit script");
+    let (op_type, num) = esp.arrays();
+
     /* itereate over the edit script and remove the required number
     of subject bases */
     while i != end && num_left > 0 {
-        match *(*(*hsp).gap_info).op_type.offset(i as isize) {
+        match op_type[i as usize] {
             eGapAlignSub => {
-                if *(*(*hsp).gap_info).num.offset(i as isize) > num_left {
-                    *(*(*hsp).gap_info).num.offset(i as isize) -= num_left;
+                if num[i as usize] > num_left {
+                    num[i as usize] -= num_left;
                     delta_query += num_left;
                     delta_subject += num_left;
                     num_left = 0;
                 } else {
-                    let n: i32 = *(*(*hsp).gap_info).num.offset(i as isize);
+                    let n: i32 = num[i as usize];
 
                     delta_query += n;
                     delta_subject += n;
@@ -721,33 +724,33 @@ pub unsafe extern "C-unwind" fn s_trim_hsp(
             }
             eGapAlignDel => {
                 if is_subject != 0 {
-                    if *(*(*hsp).gap_info).num.offset(i as isize) > num_left {
-                        *(*(*hsp).gap_info).num.offset(i as isize) -= num_left;
+                    if num[i as usize] > num_left {
+                        num[i as usize] -= num_left;
                         delta_subject += num_left;
                         num_left = 0;
                     } else {
-                        delta_subject += *(*(*hsp).gap_info).num.offset(i as isize);
-                        num_left -= *(*(*hsp).gap_info).num.offset(i as isize);
+                        delta_subject += num[i as usize];
+                        num_left -= num[i as usize];
                         i += d;
                     }
                 } else {
-                    delta_subject += *(*(*hsp).gap_info).num.offset(i as isize);
+                    delta_subject += num[i as usize];
                     i += d;
                 }
             }
             eGapAlignIns => {
                 if is_query != 0 {
-                    if *(*(*hsp).gap_info).num.offset(i as isize) > num_left {
-                        *(*(*hsp).gap_info).num.offset(i as isize) -= num_left;
+                    if num[i as usize] > num_left {
+                        num[i as usize] -= num_left;
                         delta_query += num_left;
                         num_left = 0;
                     } else {
-                        delta_query += *(*(*hsp).gap_info).num.offset(i as isize);
-                        num_left -= *(*(*hsp).gap_info).num.offset(i as isize);
+                        delta_query += num[i as usize];
+                        num_left -= num[i as usize];
                         i += d;
                     }
                 } else {
-                    delta_query += *(*(*hsp).gap_info).num.offset(i as isize);
+                    delta_query += num[i as usize];
                     i += d;
                 }
             }
@@ -759,18 +762,11 @@ pub unsafe extern "C-unwind" fn s_trim_hsp(
 
     /* shift edit script elements to fill the removed ones */
     if is_start != 0 && i > 0 {
-        k = 0;
-        while k < (*(*hsp).gap_info).size - i {
-            *(*(*hsp).gap_info).op_type.offset(k as isize) =
-                *(*(*hsp).gap_info).op_type.offset((k + i) as isize);
-            *(*(*hsp).gap_info).num.offset(k as isize) = *(*(*hsp).gap_info).num.offset((k + i) as isize);
-            k += 1;
-        }
-        (*(*hsp).gap_info).size -= i;
+        esp.remove_first(i);
     }
 
     if is_end != 0 {
-        (*(*hsp).gap_info).size = i + 1;
+        esp.truncate(i + 1);
     }
 
     if (*(*hsp).map_info).subject_overhangs.is_null() {
@@ -885,10 +881,10 @@ pub unsafe extern "C-unwind" fn s_trim_hsp(
     if is_start != 0 {
         let mut k: i32 = (*(*(*hsp).map_info).edits).num_edits - 1;
         let mut p: i32 = (*hsp).query.end - 1;
-        i = (*(*hsp).gap_info).size - 1;
+        i = (*hsp).gaps().size() - 1;
         while i >= 0 {
-            if *(*(*hsp).gap_info).op_type.offset(i as isize) != eGapAlignDel {
-                p -= *(*(*hsp).gap_info).num.offset(i as isize);
+            if (*hsp).gaps().op_type()[i as usize] != eGapAlignDel {
+                p -= (*hsp).gaps().num()[i as usize];
                 while k >= 0
                     && (*(*(*(*hsp).map_info).edits).edits.offset(k as isize)).query_pos > p
                     && (*(*(*(*hsp).map_info).edits).edits.offset(k as isize)).query_base != k_gap
@@ -898,7 +894,7 @@ pub unsafe extern "C-unwind" fn s_trim_hsp(
             } else {
                 let mut j: i32;
                 j = 0;
-                while j < *(*(*hsp).gap_info).num.offset(i as isize) {
+                while j < (*hsp).gaps().num()[i as usize] {
                     debug_assert!(k >= 0);
                     debug_assert!(
                         (*(*(*(*hsp).map_info).edits).edits.offset(k as isize)).query_base == k_gap
@@ -926,9 +922,9 @@ pub unsafe extern "C-unwind" fn s_trim_hsp(
         let k_gap: u8 = 15;
 
         i = 0;
-        while i < (*(*hsp).gap_info).size {
-            if *(*(*hsp).gap_info).op_type.offset(i as isize) != eGapAlignDel {
-                p += *(*(*hsp).gap_info).num.offset(i as isize);
+        while i < (*hsp).gaps().size() {
+            if (*hsp).gaps().op_type()[i as usize] != eGapAlignDel {
+                p += (*hsp).gaps().num()[i as usize];
                 while k < (*(*(*hsp).map_info).edits).num_edits
                     && (*(*(*(*hsp).map_info).edits).edits.offset(k as isize)).query_pos < p
                     && (*(*(*(*hsp).map_info).edits).edits.offset(k as isize)).query_base != k_gap
@@ -938,7 +934,7 @@ pub unsafe extern "C-unwind" fn s_trim_hsp(
             } else {
                 let mut j: i32;
                 j = 0;
-                while j < *(*(*hsp).gap_info).num.offset(i as isize) {
+                while j < (*hsp).gaps().num()[i as usize] {
                     debug_assert!(
                         (*(*(*(*hsp).map_info).edits).edits.offset(k as isize)).query_base == k_gap
                     );
@@ -1589,7 +1585,7 @@ pub unsafe extern "C-unwind" fn s_merge_hs_ps(
         subject_gap -= mismatches;
     }
 
-    gap_info_size = (*(*first).gap_info).size + (*(*second).gap_info).size + 3;
+    gap_info_size = (*first).gaps().size() + (*second).gaps().size() + 3;
 
     edits_size = (*(*(*first).map_info).edits).num_edits
         + (*(*(*second).map_info).edits).num_edits
@@ -1599,91 +1595,39 @@ pub unsafe extern "C-unwind" fn s_merge_hs_ps(
 
     /* FIXME: should be done through an API */
     /* reallocate memory for edit scripts */
-    (*(*merged_hsp).gap_info).op_type = realloc(
-        (*(*merged_hsp).gap_info).op_type.cast(),
-        gap_info_size as usize * size_of::<EGapAlignOpType>(),
-    )
-    .cast();
-
-    (*(*merged_hsp).gap_info).num =
-        realloc((*(*merged_hsp).gap_info).num.cast(), gap_info_size as usize * size_of::<i32>()).cast();
-
     (*(*(*merged_hsp).map_info).edits).edits = realloc(
         (*(*(*merged_hsp).map_info).edits).edits.cast(),
         edits_size as usize * size_of::<JumperEdit>(),
     )
     .cast();
 
-    if (*(*merged_hsp).gap_info).op_type.is_null()
-        || (*(*merged_hsp).gap_info).num.is_null()
-        || (*(*(*merged_hsp).map_info).edits).edits.is_null()
-    {
+    if (*(*(*merged_hsp).map_info).edits).edits.is_null() {
         blast_hsp_free(merged_hsp);
         return null_mut();
     }
 
+    let gap_info = (*merged_hsp).gaps_mut();
+
     /* add mismatches to gap_info */
     if mismatches > 0 {
-        if *(*(*merged_hsp).gap_info).op_type.offset(((*(*merged_hsp).gap_info).size - 1) as isize)
-            == eGapAlignSub
-        {
-            *(*(*merged_hsp).gap_info).num.offset(((*(*merged_hsp).gap_info).size - 1) as isize) +=
-                mismatches;
-        } else {
-            *(*(*merged_hsp).gap_info).op_type.offset((*(*merged_hsp).gap_info).size as isize) = eGapAlignSub;
-            *(*(*merged_hsp).gap_info).num.offset((*(*merged_hsp).gap_info).size as isize) = mismatches;
-            (*(*merged_hsp).gap_info).size += 1;
-        }
-        debug_assert!((*(*merged_hsp).gap_info).size <= gap_info_size);
+        gap_info.add(eGapAlignSub, mismatches);
     }
 
     /* add query gap to gap info */
     if query_gap > 0 {
-        if *(*(*merged_hsp).gap_info).op_type.offset(((*(*merged_hsp).gap_info).size - 1) as isize)
-            == eGapAlignDel
-        {
-            *(*(*merged_hsp).gap_info).num.offset(((*(*merged_hsp).gap_info).size - 1) as isize) += query_gap;
-        } else {
-            *(*(*merged_hsp).gap_info).op_type.offset((*(*merged_hsp).gap_info).size as isize) = eGapAlignDel;
-            *(*(*merged_hsp).gap_info).num.offset((*(*merged_hsp).gap_info).size as isize) = query_gap;
-            (*(*merged_hsp).gap_info).size += 1;
-        }
-        debug_assert!((*(*merged_hsp).gap_info).size <= gap_info_size);
+        gap_info.add(eGapAlignDel, query_gap);
     }
 
     /* add subject gap to gap info */
     if subject_gap > 0 {
-        if *(*(*merged_hsp).gap_info).op_type.offset(((*(*merged_hsp).gap_info).size - 1) as isize)
-            == eGapAlignIns
-        {
-            *(*(*merged_hsp).gap_info).num.offset(((*(*merged_hsp).gap_info).size - 1) as isize) +=
-                subject_gap;
-        } else {
-            *(*(*merged_hsp).gap_info).op_type.offset((*(*merged_hsp).gap_info).size as isize) = eGapAlignIns;
-            *(*(*merged_hsp).gap_info).num.offset((*(*merged_hsp).gap_info).size as isize) = subject_gap;
-            (*(*merged_hsp).gap_info).size += 1;
-        }
-        debug_assert!((*(*merged_hsp).gap_info).size <= gap_info_size);
+        gap_info.add(eGapAlignIns, subject_gap);
     }
 
     /* merge gap_info */
-    k = 0;
-    while k < (*(*hsp).gap_info).size {
-        if *(*(*merged_hsp).gap_info).op_type.offset(((*(*merged_hsp).gap_info).size - 1) as isize)
-            == *(*(*hsp).gap_info).op_type.offset(k as isize)
-        {
-            *(*(*merged_hsp).gap_info).num.offset(((*(*merged_hsp).gap_info).size - 1) as isize) +=
-                *(*(*hsp).gap_info).num.offset(k as isize);
-        } else {
-            *(*(*merged_hsp).gap_info).op_type.offset((*(*merged_hsp).gap_info).size as isize) =
-                *(*(*hsp).gap_info).op_type.offset(k as isize);
-
-            *(*(*merged_hsp).gap_info).num.offset(post_inc!((*(*merged_hsp).gap_info).size) as isize) =
-                *(*(*hsp).gap_info).num.offset(k as isize);
-        }
-        debug_assert!((*(*merged_hsp).gap_info).size <= gap_info_size);
-        k += 1;
+    for (&op_type, &num) in (*hsp).gaps().op_type().iter().zip((*hsp).gaps().num()) {
+        gap_info.add(op_type, num);
     }
+    debug_assert!(gap_info.size() <= gap_info_size);
 
     /* find translation of a query into the subject position:
     query pos + offset = subject pos */
@@ -2759,7 +2703,7 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_overlaps(
                 let mut d: i32 = (*first).query.end - ((*second).query.offset + i);
                 (*first).query.end -= d;
                 (*first).subject.end -= d;
-                *(*(*first).gap_info).num.offset(((*(*first).gap_info).size - 1) as isize) -= d;
+                *(*first).gaps_mut().num_mut().last_mut().expect("the edit script is empty") -= d;
                 (*first).score -= d;
                 (*first).num_ident -= d;
                 (*(*first).map_info).right_edge = ((seq & 0xf0) as i32 >> 4) as u8;
@@ -2768,20 +2712,20 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_overlaps(
                 d = i;
                 (*second).query.offset += d;
                 (*second).subject.offset += d;
-                *(*(*second).gap_info).num.add(0) -= d;
+                (*second).gaps_mut().num_mut()[0] -= d;
                 (*second).score -= d;
                 (*second).num_ident -= d;
                 (*(*second).map_info).left_edge = seq & 0xf;
                 (*(*second).map_info).left_edge |= MAPPER_SPLICE_SIGNAL as u8;
 
                 debug_assert!(
-                    (*(*first).gap_info).size > 1
+                    (*first).gaps().size() > 1
                         || (*first).query.end - (*first).query.offset
                             == (*first).subject.end - (*first).subject.offset
                 );
 
                 debug_assert!(
-                    (*(*second).gap_info).size > 1
+                    (*second).gaps().size() > 1
                         || (*second).query.end - (*second).query.offset
                             == (*second).subject.end - (*second).subject.offset
                 );
@@ -2812,7 +2756,7 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_overlaps(
 pub unsafe extern "C-unwind" fn s_extend_alignment_cleanup(
     subject: *mut u8,
     gap_align: *mut BlastGapAlignStruct,
-    edit_script: *mut GapEditScript,
+    edit_script: Option<Box<GapEditScript>>,
     edits: *mut JumperEditsBlock,
 ) {
     if !subject.is_null() {
@@ -2820,7 +2764,7 @@ pub unsafe extern "C-unwind" fn s_extend_alignment_cleanup(
     }
 
     blast_gap_align_struct_free(gap_align);
-    gap_edit_script_delete(edit_script);
+    drop(edit_script);
     jumper_edits_block_free(edits);
 }
 
@@ -2839,7 +2783,7 @@ pub unsafe extern "C-unwind" fn s_extend_alignment(
     let mut o_seq: *mut u8 = null_mut();
     let mut subject: *mut u8 = null_mut();
     let mut gap_align: *mut BlastGapAlignStruct = null_mut();
-    let mut edit_script: *mut GapEditScript = null_mut();
+    let mut edit_script: Option<Box<GapEditScript>> = None;
     let mut edits: *mut JumperEditsBlock = null_mut();
     let mut i: i32;
     let mut k: i32;
@@ -2983,19 +2927,19 @@ pub unsafe extern "C-unwind" fn s_extend_alignment(
     /* update gap info in the HSP */
     edit_script =
         jumper_prelim_edit_block_to_gap_edit_script(&jumper.left_prelim_block, &jumper.right_prelim_block);
-    if edit_script.is_null() {
+    if edit_script.is_none() {
         s_extend_alignment_cleanup(subject, gap_align, edit_script, edits);
         return -1;
     }
 
     if is_left != 0 {
-        (*hsp).gap_info = gap_edit_script_combine(&raw mut edit_script, &raw mut (*hsp).gap_info);
+        (*hsp).gap_info = gap_edit_script_combine(&mut edit_script, &mut (*hsp).gap_info);
     } else {
-        (*hsp).gap_info = gap_edit_script_combine(&raw mut (*hsp).gap_info, &raw mut edit_script);
-        debug_assert!(edit_script.is_null());
+        (*hsp).gap_info = gap_edit_script_combine(&mut (*hsp).gap_info, &mut edit_script);
+        debug_assert!(edit_script.is_none());
     }
-    debug_assert!(!(*hsp).gap_info.is_null());
-    if (*hsp).gap_info.is_null() {
+    debug_assert!((*hsp).gap_info.is_some());
+    if (*hsp).gap_info.is_none() {
         s_extend_alignment_cleanup(subject, gap_align, edit_script, edits);
         return -1;
     }
@@ -3008,7 +2952,7 @@ pub unsafe extern "C-unwind" fn s_extend_alignment(
     edits = jumper_find_edits(query, subject, gap_align);
     debug_assert!(!edits.is_null());
     if edits.is_null() {
-        s_extend_alignment_cleanup(subject, gap_align, null_mut(), edits);
+        s_extend_alignment_cleanup(subject, gap_align, None, edits);
         return -1;
     }
 
@@ -3022,7 +2966,7 @@ pub unsafe extern "C-unwind" fn s_extend_alignment(
     }
     debug_assert!(!(*(*hsp).map_info).edits.is_null());
     if (*(*hsp).map_info).edits.is_null() {
-        s_extend_alignment_cleanup(subject, gap_align, null_mut(), edits);
+        s_extend_alignment_cleanup(subject, gap_align, None, edits);
         return -1;
     }
 
@@ -3042,7 +2986,7 @@ pub unsafe extern "C-unwind" fn s_extend_alignment(
         (*score_options).gap_extend,
     );
 
-    debug_assert!(!(*hsp).gap_info.is_null());
+    debug_assert!((*hsp).gap_info.is_some());
     debug_assert!(!(*(*hsp).map_info).edits.is_null());
 
     debug_assert!(!subject.is_null());
@@ -3316,13 +3260,13 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_gap(
         (*(*second).map_info).left_edge |= MAPPER_SPLICE_SIGNAL as u8;
 
         debug_assert!(
-            (*(*first).gap_info).size > 1
+            (*first).gaps().size() > 1
                 || (*first).query.end - (*first).query.offset
                     == (*first).subject.end - (*first).subject.offset
         );
 
         debug_assert!(
-            (*(*second).gap_info).size > 1
+            (*second).gaps().size() > 1
                 || (*second).query.end - (*second).query.offset
                     == (*second).subject.end - (*second).subject.offset
         );

@@ -17,6 +17,12 @@ rust = lambda mod, n: ('blast_rs::' if mod[0] == 'algo' else 'ncbi_toolkit::') +
 count = collections.Counter()
 
 
+def private(mod, name, field):
+    f = f'{ROOT}/{"" if mod[0] == "algo" else "ncbi-toolkit/"}src/{"/".join(mod)}.rs'
+    k = re.search(rf'(?ms)^pub struct {name} \{{\n(.*?)^\}}', open(f).read()) if os.path.exists(f) else None
+    return bool(k and re.search(rf'(?m)^    {field}: ', k.group(1)))
+
+
 def record(tu, mod, name, e_, cexpr):
     """cexpr: C lvalue of the record, from a null pointer."""
     C[tu].append(f'R("{name}", sizeof({cexpr}), 0, _Alignof(__typeof__({cexpr})))')
@@ -28,6 +34,8 @@ def record(tu, mod, name, e_, cexpr):
             C[tu].append(f'B("{name}", "{f["name"]}", __typeof__({cexpr}), {f["name"]})')
             R.append(f'    bits!(out, "{name}", "{f["name"]}", {path}, set_{ident(f["name"])}, {ident(f["name"])});')
             count['bitfields'] += 1
+            continue
+        if private(mod, name, f['name']):                     # the module has an assertion of its own for these
             continue
         C[tu].append(f'F("{name}", "{f["name"]}", {cexpr}, {f["name"]})')
         R.append(f'    fld!(out, "{name}", "{f["name"]}", {path}, {ident(f["name"])});')

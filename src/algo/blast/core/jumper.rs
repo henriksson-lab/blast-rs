@@ -13,7 +13,7 @@ use crate::algo::blast::core::blast_options::{LookupTableOptions, QuerySetUpOpti
 use crate::algo::blast::core::blast_parameters::{BlastHitSavingParameters, BlastInitialWordParameters, BlastScoringParameters};
 use crate::algo::blast::core::blast_query_info::{BlastContextInfo, BlastQueryInfo, b_search_context_info};
 use crate::algo::blast::core::blast_util::NCBI2NA_UNPACK_BASE;
-use crate::algo::blast::core::gapinfo::{EGapAlignOpType, GapEditScript, GapPrelimEditBlock, eGapAlignDel, eGapAlignIns, eGapAlignSub, gap_edit_script_delete, gap_edit_script_new, gap_prelim_edit_block_add};
+use crate::algo::blast::core::gapinfo::{EGapAlignOpType, GapEditScript, GapPrelimEditBlock, eGapAlignDel, eGapAlignIns, eGapAlignSub, gap_edit_script_new, gap_prelim_edit_block_add};
 use crate::algo::blast::core::hspfilter_mapper::find_partialy_covered_queries;
 use crate::algo::blast::core::lookup_wrap::LookupTableWrap;
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, MAX, MIN, TRUE};
@@ -563,15 +563,14 @@ pub unsafe fn s_trim_extension(
 pub unsafe fn jumper_prelim_edit_block_to_gap_edit_script(
     rev_prelim_block: &JumperPrelimEditBlock,
     fwd_prelim_block: &JumperPrelimEditBlock,
-) -> *mut GapEditScript {
+) -> Option<Box<GapEditScript>> {
     let mut size: i32 = 0;
     let mut i: i32;
     let mut index: i32;
-    let retval: *mut GapEditScript;
     let mut last_op: EGapAlignOpType;
 
     if rev_prelim_block.edit_ops.is_empty() && fwd_prelim_block.edit_ops.is_empty() {
-        return null_mut();
+        return None;
     }
 
     /* find the size of the resulting edit scrtipt */
@@ -599,28 +598,29 @@ pub unsafe fn jumper_prelim_edit_block_to_gap_edit_script(
         i += 1;
     }
 
-    retval = gap_edit_script_new(size);
+    let mut retval: Box<GapEditScript> = gap_edit_script_new(size)?;
+    let (op_type, num) = retval.arrays();
 
     /* rev_prelim_block needs to be reveresed, because left extension edit
     operations are collected backwards */
     index = 0;
     if !rev_prelim_block.edit_ops.is_empty() {
         i = rev_prelim_block.edit_ops.len() as i32 - 1;
-        *(*retval).op_type.offset(index as isize) =
+        op_type[index as usize] =
             JOP_TO_OP(rev_prelim_block.edit_ops[i as usize]);
-        *(*retval).num.offset(index as isize) = JOP_TO_NUM(rev_prelim_block.edit_ops[i as usize]);
-        last_op = *(*retval).op_type.offset(index as isize);
+        num[index as usize] = JOP_TO_NUM(rev_prelim_block.edit_ops[i as usize]);
+        last_op = op_type[index as usize];
         i -= 1;
         while i >= 0 {
             let current_op: EGapAlignOpType = JOP_TO_OP(rev_prelim_block.edit_ops[i as usize]);
             if current_op == last_op {
-                *(*retval).num.offset(index as isize) +=
+                num[index as usize] +=
                     JOP_TO_NUM(rev_prelim_block.edit_ops[i as usize]);
             } else {
                 index += 1;
-                *(*retval).op_type.offset(index as isize) =
+                op_type[index as usize] =
                     JOP_TO_OP(rev_prelim_block.edit_ops[i as usize]);
-                *(*retval).num.offset(index as isize) =
+                num[index as usize] =
                     JOP_TO_NUM(rev_prelim_block.edit_ops[i as usize]);
                 last_op = current_op;
             }
@@ -629,30 +629,30 @@ pub unsafe fn jumper_prelim_edit_block_to_gap_edit_script(
     }
 
     i = 0;
-    if index == 0 && *(*retval).num.offset(index as isize) == 0 {
-        *(*retval).op_type.offset(index as isize) =
+    if index == 0 && num[index as usize] == 0 {
+        op_type[index as usize] =
             JOP_TO_OP(fwd_prelim_block.edit_ops[i as usize]);
-        *(*retval).num.offset(index as isize) = JOP_TO_NUM(fwd_prelim_block.edit_ops[i as usize]);
-        last_op = *(*retval).op_type.offset(index as isize);
+        num[index as usize] = JOP_TO_NUM(fwd_prelim_block.edit_ops[i as usize]);
+        last_op = op_type[index as usize];
         i += 1;
     }
     while i < fwd_prelim_block.edit_ops.len() as i32 {
         let current_op: EGapAlignOpType = JOP_TO_OP(fwd_prelim_block.edit_ops[i as usize]);
         if current_op == last_op {
-            *(*retval).num.offset(index as isize) +=
+            num[index as usize] +=
                 JOP_TO_NUM(fwd_prelim_block.edit_ops[i as usize]);
         } else {
             index += 1;
-            *(*retval).op_type.offset(index as isize) =
+            op_type[index as usize] =
                 JOP_TO_OP(fwd_prelim_block.edit_ops[i as usize]);
-            *(*retval).num.offset(index as isize) =
+            num[index as usize] =
                 JOP_TO_NUM(fwd_prelim_block.edit_ops[i as usize]);
             last_op = current_op;
         }
         i += 1;
     }
 
-    retval
+    Some(retval)
 }
 
 /// Compute a score for an extension
@@ -2872,57 +2872,29 @@ pub unsafe extern "C-unwind" fn jumper_edits_block_combine(
     block
 }
 
-pub unsafe extern "C-unwind" fn gap_edit_script_combine(
-    edit_script_ptr: *mut *mut GapEditScript,
-    append_ptr: *mut *mut GapEditScript,
-) -> *mut GapEditScript {
-    let mut i: i32 = 0;
-    let mut edit_script: *mut GapEditScript = null_mut();
-    let mut append: *mut GapEditScript = null_mut();
+pub fn gap_edit_script_combine(
+    edit_script_ptr: &mut Option<Box<GapEditScript>>,
+    append_ptr: &mut Option<Box<GapEditScript>>,
+) -> Option<Box<GapEditScript>> {
+    let mut i: usize = 0;
+    let mut edit_script: Box<GapEditScript> = edit_script_ptr.take()?;
 
-    if edit_script_ptr.is_null() || (*edit_script_ptr).is_null() || append_ptr.is_null() {
-        return null_mut();
+    if let Some(append) = append_ptr.take()
+        && append.size() != 0
+    {
+        if let (Some(last), Some(n)) = (edit_script.op_type().last(), edit_script.size().checked_sub(1))
+            && *last == append.op_type()[0]
+        {
+            edit_script.num_mut()[n as usize] += append.num()[0];
+            i = 1;
+        }
+        while i < append.size() as usize {
+            edit_script.push(append.op_type()[i], append.num()[i]);
+            i += 1;
+        }
     }
 
-    edit_script = *edit_script_ptr;
-    append = *append_ptr;
-
-    if append.is_null() || (*append).size == 0 {
-        *append_ptr = gap_edit_script_delete(*append_ptr);
-        return edit_script;
-    }
-
-    (*edit_script).op_type = realloc(
-        (*edit_script).op_type.cast(),
-        ((*edit_script).size + (*append).size) as usize * size_of::<EGapAlignOpType>(),
-    )
-    .cast();
-    if (*edit_script).op_type.is_null() {
-        return null_mut();
-    }
-    (*edit_script).num = realloc(
-        (*edit_script).num.cast(),
-        ((*edit_script).size + (*append).size) as usize * size_of::<i32>(),
-    )
-    .cast();
-    if (*edit_script).num.is_null() {
-        return null_mut();
-    }
-
-    if *(*edit_script).op_type.offset(((*edit_script).size - 1) as isize) == *(*append).op_type.add(0) {
-        *(*edit_script).num.offset(((*edit_script).size - 1) as isize) += *(*append).num.add(0);
-        i = 1;
-    }
-    while i < (*append).size {
-        *(*edit_script).op_type.offset((*edit_script).size as isize) = *(*append).op_type.offset(i as isize);
-        *(*edit_script).num.offset((*edit_script).size as isize) = *(*append).num.offset(i as isize);
-        (*edit_script).size += 1;
-        i += 1;
-    }
-
-    *append_ptr = gap_edit_script_delete(*append_ptr);
-
-    edit_script
+    Some(edit_script)
 }
 
 pub const NUM_SIGNALS: i32 = 8;
@@ -3089,18 +3061,18 @@ pub unsafe extern "C-unwind" fn s_create_hsp_for_word_hit(
     query_len: i32,
 ) -> *mut BlastHSP {
     let mut retval: *mut BlastHSP = null_mut();
-    let mut edit_script: *mut GapEditScript = null_mut();
+    let mut edit_script: Option<Box<GapEditScript>> = gap_edit_script_new(1);
     let status: i16;
     let mut i: i32;
     let mut num_ns: i32 = 0;
 
-    edit_script = gap_edit_script_new(1);
-    if edit_script.is_null() {
+    let Some(script) = &mut edit_script else {
         return null_mut();
-    }
+    };
+    let (op_type, num) = script.arrays();
 
-    *(*edit_script).num.add(0) = length;
-    *(*edit_script).op_type.add(0) = eGapAlignSub;
+    num[0] = length;
+    op_type[0] = eGapAlignSub;
 
     status = blast_hsp_init(
         q_offset,
@@ -3113,14 +3085,12 @@ pub unsafe extern "C-unwind" fn s_create_hsp_for_word_hit(
         (*(*query_info).contexts.offset(context as isize)).frame as i16,
         (*subject).frame,
         length,
-        &raw mut edit_script,
+        Some(&mut edit_script),
         &raw mut retval,
     );
     if status != 0 {
         if !retval.is_null() {
             blast_hsp_free(retval);
-        } else {
-            gap_edit_script_delete(edit_script);
         }
         return null_mut();
     }
@@ -3203,7 +3173,7 @@ pub unsafe extern "C-unwind" fn s_create_hsp(
 
     (*gap_align).edit_script = match &(*gap_align).jumper {
         Some(jumper) => jumper_prelim_edit_block_to_gap_edit_script(&jumper.left_prelim_block, &jumper.right_prelim_block),
-        None => null_mut(),
+        None => None,
     };
 
     status = blast_hsp_init(
@@ -3217,7 +3187,7 @@ pub unsafe extern "C-unwind" fn s_create_hsp(
         (*(*query_info).contexts.offset(context as isize)).frame as i16,
         (*subject).frame,
         (*gap_align).score,
-        &raw mut (*gap_align).edit_script,
+        Some(&mut (*gap_align).edit_script),
         &raw mut new_hsp,
     ) as i32;
 
@@ -3438,7 +3408,7 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
 
             (*gap_align).edit_script = match &(*gap_align).jumper {
                 Some(jumper) => jumper_prelim_edit_block_to_gap_edit_script(&jumper.left_prelim_block, &jumper.right_prelim_block),
-                None => null_mut(),
+                None => None,
             };
 
             status = blast_hsp_init(
@@ -3452,7 +3422,7 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                 (*(*query_info).contexts.offset(context as isize)).frame as i16,
                 (*subject).frame,
                 (*gap_align).score,
-                &raw mut (*gap_align).edit_script,
+                Some(&mut (*gap_align).edit_script),
                 &raw mut new_hsp,
             ) as i32;
             if new_hsp.is_null() {

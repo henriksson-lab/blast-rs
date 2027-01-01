@@ -1020,7 +1020,7 @@ pub unsafe extern "C-unwind" fn phi_get_gapped_score(
                     (*(*query_info).contexts.add(0)).frame as i16,
                     (*subject).frame,
                     (*gap_align).score,
-                    &raw mut (*gap_align).edit_script,
+                    Some(&mut (*gap_align).edit_script),
                     &raw mut new_hsp,
                 );
 

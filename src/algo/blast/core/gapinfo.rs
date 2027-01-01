@@ -1,8 +1,9 @@
 //! Port of `include/algo/blast/core/gapinfo.h` and `src/algo/blast/core/gapinfo.c` (NCBI BLAST+ 2.17.0).
 
-use core::ptr::null_mut;
-use libc::{calloc, memcpy};
-use crate::algo::blast::core::blast_def::sfree;
+use core::mem::offset_of;
+use core::ptr::NonNull;
+use core::slice::{from_raw_parts, from_raw_parts_mut};
+use libc::{calloc, free, realloc};
 
 // ===== include/algo/blast/core/gapinfo.h =====
 
@@ -28,15 +29,121 @@ pub const eGapAlignDecline: EGapAlignOpType = 7;
 pub const eGapAlignInvalid: EGapAlignOpType = 8;
 
 /// Edit script: linked list of correspondencies between two sequences
+///
+/// It owns the two arrays. They are not `Vec`s so that the structure, and with it an HSP, is the same in memory as the
+/// original's: the tests give both the same functions.
 #[repr(C)]
-#[derive(Clone, Copy)]
 pub struct GapEditScript {
     /// Array of type of operation
-    pub op_type: *mut EGapAlignOpType,
+    op_type: NonNull<EGapAlignOpType>,
     /// Array of number of operations
-    pub num: *mut i32,
+    num: NonNull<i32>,
     /// Size of above arrays.
-    pub size: i32,
+    size: i32,
+}
+
+// As in the original; tests/layout.rs can't see the fields.
+const _: () = assert!(offset_of!(GapEditScript, op_type) == 0 && offset_of!(GapEditScript, num) == size_of::<usize>() && offset_of!(GapEditScript, size) == 2 * size_of::<usize>());
+
+// SAFETY: nothing else has the arrays
+unsafe impl Send for GapEditScript {}
+// SAFETY: as above; they only change through `&mut`
+unsafe impl Sync for GapEditScript {}
+
+impl GapEditScript {
+    fn with_size(size: i32) -> GapEditScript {
+        // SAFETY: at least one element is asked for, and the memory is set to 0
+        unsafe {
+            let n = size.max(1) as usize;
+            GapEditScript {
+                op_type: NonNull::new(calloc(n, size_of::<EGapAlignOpType>()).cast()).expect("out of memory"),
+                num: NonNull::new(calloc(n, size_of::<i32>()).cast()).expect("out of memory"),
+                size,
+            }
+        }
+    }
+
+    pub fn size(&self) -> i32 {
+        self.size
+    }
+
+    /// The type of each operation
+    pub fn op_type(&self) -> &[EGapAlignOpType] {
+        // SAFETY: both arrays have at least `size` elements, which were set to 0 or later to something else
+        unsafe { from_raw_parts(self.op_type.as_ptr(), self.size as usize) }
+    }
+
+    /// The number of operations of each
+    pub fn num(&self) -> &[i32] {
+        // SAFETY: as above
+        unsafe { from_raw_parts(self.num.as_ptr(), self.size as usize) }
+    }
+
+    pub fn num_mut(&mut self) -> &mut [i32] {
+        self.arrays().1
+    }
+
+    /// Both arrays, `op_type` and `num`
+    pub fn arrays(&mut self) -> (&mut [EGapAlignOpType], &mut [i32]) {
+        // SAFETY: as above, and the arrays don't overlap
+        unsafe { (from_raw_parts_mut(self.op_type.as_ptr(), self.size as usize), from_raw_parts_mut(self.num.as_ptr(), self.size as usize)) }
+    }
+
+    /// Leaves only the first `size` elements.
+    pub fn truncate(&mut self, size: i32) {
+        assert!((0..=self.size).contains(&size));
+        self.size = size;
+    }
+
+    /// Leaves out the first `n` elements.
+    pub fn remove_first(&mut self, n: i32) {
+        let (op_type, num) = self.arrays();
+        op_type.copy_within(n as usize.., 0);
+        num.copy_within(n as usize.., 0);
+        self.truncate(self.size - n);
+    }
+
+    /// Adds an element at the end.
+    pub fn push(&mut self, op_type: EGapAlignOpType, num: i32) {
+        let n = self.size as usize;
+        // SAFETY: the arrays are from `calloc` or `realloc`, and have room for element n afterwards
+        unsafe {
+            self.op_type = NonNull::new(realloc(self.op_type.as_ptr().cast(), (n + 1) * size_of::<EGapAlignOpType>()).cast()).expect("out of memory");
+            self.num = NonNull::new(realloc(self.num.as_ptr().cast(), (n + 1) * size_of::<i32>()).cast()).expect("out of memory");
+            self.op_type.add(n).write(op_type);
+            self.num.add(n).write(num);
+        }
+        self.size += 1;
+    }
+
+    /// Adds `num` operations at the end, to the last element if that has the same type.
+    pub fn add(&mut self, op_type: EGapAlignOpType, num: i32) {
+        let (ops, nums) = self.arrays();
+        match (ops.last(), nums.last_mut()) {
+            (Some(&last), Some(n)) if last == op_type => *n += num,
+            _ => self.push(op_type, num),
+        }
+    }
+}
+
+impl Clone for GapEditScript {
+    fn clone(&self) -> Self {
+        let mut new = GapEditScript::with_size(self.size);
+        let (op_type, num) = new.arrays();
+        op_type.copy_from_slice(self.op_type());
+        num.copy_from_slice(self.num());
+        new
+    }
+}
+
+impl Drop for GapEditScript {
+    fn drop(&mut self) {
+        // SAFETY: the arrays are from `calloc` or `realloc`, and this structure's alone
+        unsafe {
+            free(self.op_type.as_ptr().cast());
+            free(self.num.as_ptr().cast());
+        }
+    }
 }
 
 /// A version of GapEditScript used to store initial results
@@ -78,47 +185,24 @@ pub struct GapStateArrayStruct {
 /// Initialize the edit script structure.
 ///  @param size number of elements to allocate.
 ///  @return Pointer to the new edit script
-pub unsafe extern "C-unwind" fn gap_edit_script_new(size: i32) -> *mut GapEditScript {
-    let new: *mut GapEditScript;
-
+pub extern "C-unwind" fn gap_edit_script_new(size: i32) -> Option<Box<GapEditScript>> {
     if size <= 0 {
-        return null_mut();
+        return None;
     }
 
-    new = calloc(1, size_of::<GapEditScript>()).cast();
-    if !new.is_null() {
-        (*new).size = size;
-        (*new).op_type = calloc(size as usize, size_of::<EGapAlignOpType>()).cast();
-        (*new).num = calloc(size as usize, size_of::<i32>()).cast();
-    }
-    new
-}
-
-/// Free edit script structure.
-///  @param esp Pointer to the edit script [in]
-///  @return NULL
-pub unsafe extern "C-unwind" fn gap_edit_script_delete(mut old: *mut GapEditScript) -> *mut GapEditScript {
-    if !old.is_null() {
-        sfree!((*old).op_type);
-        sfree!((*old).num);
-        sfree!(old);
-    }
-    old
+    Some(Box::new(GapEditScript::with_size(size)))
 }
 
 /// Duplicates the edit script structure.
 ///  @param old object to be duplicated [in]
 ///  @return Pointer to the new edit script
-pub unsafe extern "C-unwind" fn gap_edit_script_dup(old: *const GapEditScript) -> *mut GapEditScript {
-    let mut new: *mut GapEditScript = null_mut();
-    if !old.is_null() {
-        new = gap_edit_script_new((*old).size);
-        if !new.is_null() {
-            memcpy((*new).op_type.cast(), (*old).op_type.cast(), (*old).size as usize * size_of::<EGapAlignOpType>());
-            memcpy((*new).num.cast(), (*old).num.cast(), (*old).size as usize * size_of::<i32>());
-        }
-    }
-    new
+pub extern "C-unwind" fn gap_edit_script_dup(old: Option<&GapEditScript>) -> Option<Box<GapEditScript>> {
+    let old = old?;
+    let mut new = gap_edit_script_new(old.size)?;
+    let (op_type, num) = new.arrays();
+    op_type.copy_from_slice(old.op_type());
+    num.copy_from_slice(old.num());
+    Some(new)
 }
 
 /// Copies the portion of the GapEditScript specified by start and stop to a new one
@@ -129,23 +213,17 @@ pub unsafe extern "C-unwind" fn gap_edit_script_dup(old: *const GapEditScript) -
 ///  @param start first element to copy from (zero-offset) [in]
 ///  @param stop last element to copy [in]
 ///  @return 0 on success
-pub unsafe extern "C-unwind" fn gap_edit_script_partial_copy(new: *mut GapEditScript, offset: i32, old: *const GapEditScript, start: i32, stop: i32) -> i16 {
+pub extern "C-unwind" fn gap_edit_script_partial_copy(new: &mut GapEditScript, offset: i32, old: &GapEditScript, start: i32, stop: i32) -> i16 {
     let size: i32 = 1 + stop - start;
-    let mut new_index: i32;
-    let mut old_index: i32;
 
-    if old.is_null() || new.is_null() || stop - start + 1 > (*new).size {
+    if stop - start + 1 > new.size {
         return -1;
     }
 
-    old_index = start;
-    new_index = offset;
-    while new_index < size + offset {
-        *(*new).num.offset(new_index as isize) = *(*old).num.offset(old_index as isize);
-        *(*new).op_type.offset(new_index as isize) = *(*old).op_type.offset(old_index as isize);
-        old_index += 1;
-        new_index += 1;
-    }
+    let (op_type, num) = new.arrays();
+    let (to, from) = (offset as usize..(offset + size) as usize, start as usize..(start + size) as usize);
+    num[to.clone()].copy_from_slice(&old.num()[from.clone()]);
+    op_type[to].copy_from_slice(&old.op_type()[from]);
 
     0
 }

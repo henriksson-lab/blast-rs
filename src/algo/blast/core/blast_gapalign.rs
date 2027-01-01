@@ -16,12 +16,12 @@ use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_program_i
 use crate::algo::blast::core::blast_query_info::{BlastContextInfo, BlastQueryInfo, b_search_context_info, blast_get_query_index_from_context, blast_get_query_index_from_query_offset};
 use crate::algo::blast::core::blast_stat::BlastScoreBlk;
 use crate::algo::blast::core::blast_util::{FENCE_SENTRY, NCBI2NA_UNPACK_BASE, blast_frame_to_context};
-use crate::algo::blast::core::gapinfo::{EGapAlignOpType, GapEditScript, GapPrelimEditBlock, GapStateArrayStruct, eGapAlignDel, eGapAlignIns, eGapAlignSub, gap_edit_script_delete, gap_edit_script_new, gap_prelim_edit_block_add, gap_prelim_edit_block_reset};
+use crate::algo::blast::core::gapinfo::{EGapAlignOpType, GapEditScript, GapPrelimEditBlock, GapStateArrayStruct, eGapAlignDel, eGapAlignIns, eGapAlignSub, gap_edit_script_new, gap_prelim_edit_block_add, gap_prelim_edit_block_reset};
 use crate::algo::blast::core::greedy_align::{GREEDY_MAX_COST, GREEDY_MAX_COST_FRACTION, SGreedyAlignMem, SGreedyOffset, SGreedySeed, blast_affine_greedy_align, mb_space_new};
 use crate::algo::blast::core::jumper::{JumperGapAlign, jumper_gap_align_new};
 use crate::algo::blast::core::ncbi_math::blast_gdb3;
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT4_MIN, MAX, MIN, TRUE};
-use ncbi_toolkit::c_compat::{post_dec, post_inc, pre_dec, pre_inc};
+use ncbi_toolkit::c_compat::{post_dec, post_inc, pre_inc};
 
 // ===== include/algo/blast/core/blast_gapalign.h =====
 
@@ -52,7 +52,7 @@ pub struct BlastGapAlignStruct {
     /// kept from one alignment to the next, as the original allocates them for each
     pub edit_script_rows: Vec<(*mut u8, i32)>,
     /// The traceback (gap) information
-    pub edit_script: *mut GapEditScript,
+    pub edit_script: Option<Box<GapEditScript>>,
     /// traceback from right extensions
     pub fwd_prelim_tback: GapPrelimEditBlock,
     /// traceback from left extensions
@@ -98,7 +98,7 @@ impl Default for BlastGapAlignStruct {
             position_based: FALSE,
             state_struct: Vec::new(),
             edit_script_rows: Vec::new(),
-            edit_script: null_mut(),
+            edit_script: None,
             fwd_prelim_tback: GapPrelimEditBlock::default(),
             rev_prelim_tback: GapPrelimEditBlock::default(),
             greedy_align_mem: None,
@@ -264,8 +264,6 @@ pub unsafe extern "C-unwind" fn blast_gap_align_struct_free(
     if gap_align.is_null() {
         return null_mut();
     }
-
-    gap_edit_script_delete((*gap_align).edit_script);
 
     drop(Box::from_raw(gap_align));
     null_mut()
@@ -2418,9 +2416,8 @@ pub unsafe extern "C-unwind" fn s_adjust_hsp_offsets_and_get_query_data(
 pub unsafe fn blast_prelim_edit_block_to_gap_edit_script(
     rev_prelim_tback: &GapPrelimEditBlock,
     fwd_prelim_tback: &GapPrelimEditBlock,
-) -> *mut GapEditScript {
+) -> Option<Box<GapEditScript>> {
     let mut merge_ops: Boolean = FALSE;
-    let esp: *mut GapEditScript;
     let mut index: i32 = 0;
     let mut size: i32 = 0;
     let mut fwd_ops = &fwd_prelim_tback.edit_ops[..];
@@ -2440,28 +2437,29 @@ pub unsafe fn blast_prelim_edit_block_to_gap_edit_script(
         size -= 1;
     }
 
-    esp = gap_edit_script_new(size);
+    let mut esp = gap_edit_script_new(size)?;
+    let (op_type, num) = esp.arrays();
 
     index = 0;
     for op in rev_ops {
-        *(*esp).op_type.offset(index as isize) = op.op_type;
-        *(*esp).num.offset(index as isize) = op.num;
+        op_type[index as usize] = op.op_type;
+        num[index as usize] = op.num;
         index += 1;
     }
 
     /* If we merge, then we skip the first one. */
     if merge_ops != 0 && let Some((op, rest)) = fwd_ops.split_last() {
-        *(*esp).num.offset((index - 1) as isize) += op.num;
+        num[(index - 1) as usize] += op.num;
         fwd_ops = rest;
     }
 
     for op in fwd_ops.iter().rev() {
-        *(*esp).op_type.offset(index as isize) = op.op_type;
-        *(*esp).num.offset(index as isize) = op.num;
+        op_type[index as usize] = op.op_type;
+        num[index as usize] = op.num;
         index += 1;
     }
 
-    esp
+    Some(esp)
 }
 
 /// Fills the BlastGapAlignStruct structure with the results
@@ -2484,7 +2482,7 @@ pub unsafe extern "C-unwind" fn s_blast_greedy_gap_align_struct_fill(
     q_seed_start: i32,
     s_seed_start: i32,
     score: i32,
-    esp: *mut GapEditScript,
+    esp: Option<Box<GapEditScript>>,
 ) -> i16 {
     (*gap_align).query_start = q_start;
     (*gap_align).query_stop = q_end;
@@ -2494,45 +2492,47 @@ pub unsafe extern "C-unwind" fn s_blast_greedy_gap_align_struct_fill(
     (*gap_align).greedy_subject_seed_start = s_seed_start;
     (*gap_align).score = score;
 
-    if !esp.is_null() {
+    if esp.is_some() {
         (*gap_align).edit_script = esp;
     }
 
     0
 }
 
-pub unsafe extern "C-unwind" fn s_update_edit_script(esp: *mut GapEditScript, pos: i32, bf: i32, af: i32) {
+pub fn s_update_edit_script(esp: &mut GapEditScript, pos: i32, bf: i32, af: i32) {
     let mut op: i32;
     let mut qd: i32;
     let mut sd: i32;
+    let (op_type, num) = esp.arrays();
 
     if bf > 0 {
         op = pos;
         sd = bf;
         qd = sd;
         loop {
-            if pre_dec!(op) < 0 {
+            op -= 1;
+            if op < 0 {
                 return;
             }
             'sw2: {
                 /* C cases fall through: enter at `case` and run on until a break */
-                let case: i32 = match *(*esp).op_type.offset(op as isize) {
+                let case: i32 = match op_type[op as usize] {
                     eGapAlignSub => 0,
                     eGapAlignIns => 1,
                     eGapAlignDel => 2,
                     _ => 3,
                 };
                 if case <= 0 {
-                    qd -= *(*esp).num.offset(op as isize);
-                    sd -= *(*esp).num.offset(op as isize);
+                    qd -= num[op as usize];
+                    sd -= num[op as usize];
                     break 'sw2;
                 }
                 if case <= 1 {
-                    qd -= *(*esp).num.offset(op as isize);
+                    qd -= num[op as usize];
                     break 'sw2;
                 }
                 if case <= 2 {
-                    sd -= *(*esp).num.offset(op as isize);
+                    sd -= num[op as usize];
                 }
             }
             if !(qd > 0 || sd > 0) {
@@ -2540,17 +2540,18 @@ pub unsafe extern "C-unwind" fn s_update_edit_script(esp: *mut GapEditScript, po
             }
         }
 
-        *(*esp).num.offset(op as isize) = -MAX(qd, sd);
-        *(*esp).op_type.offset(post_inc!(op) as isize) = eGapAlignSub;
+        num[op as usize] = -MAX(qd, sd);
+        op_type[op as usize] = eGapAlignSub;
+        op += 1;
         while op < pos - 1 {
-            *(*esp).num.offset(op as isize) = 0;
+            num[op as usize] = 0;
             op += 1;
         }
-        *(*esp).num.offset(pos as isize) += bf;
+        num[pos as usize] += bf;
         qd -= sd;
-        *(*esp).op_type.offset((pos - 1) as isize) =
+        op_type[(pos - 1) as usize] =
             (if qd > 0 { eGapAlignDel as i32 } else { eGapAlignIns as i32 }) as EGapAlignOpType;
-        *(*esp).num.offset((pos - 1) as isize) = if qd > 0 { qd } else { -qd };
+        num[(pos - 1) as usize] = if qd > 0 { qd } else { -qd };
     }
 
     if af > 0 {
@@ -2558,28 +2559,29 @@ pub unsafe extern "C-unwind" fn s_update_edit_script(esp: *mut GapEditScript, po
         sd = af;
         qd = sd;
         loop {
-            if pre_inc!(op) >= (*esp).size {
+            op += 1;
+            if op >= op_type.len() as i32 {
                 return;
             }
             'sw5: {
                 /* C cases fall through: enter at `case` and run on until a break */
-                let case: i32 = match *(*esp).op_type.offset(op as isize) {
+                let case: i32 = match op_type[op as usize] {
                     eGapAlignSub => 0,
                     eGapAlignIns => 1,
                     eGapAlignDel => 2,
                     _ => 3,
                 };
                 if case <= 0 {
-                    qd -= *(*esp).num.offset(op as isize);
-                    sd -= *(*esp).num.offset(op as isize);
+                    qd -= num[op as usize];
+                    sd -= num[op as usize];
                     break 'sw5;
                 }
                 if case <= 1 {
-                    qd -= *(*esp).num.offset(op as isize);
+                    qd -= num[op as usize];
                     break 'sw5;
                 }
                 if case <= 2 {
-                    sd -= *(*esp).num.offset(op as isize);
+                    sd -= num[op as usize];
                 }
             }
             if !(qd > 0 || sd > 0) {
@@ -2587,64 +2589,72 @@ pub unsafe extern "C-unwind" fn s_update_edit_script(esp: *mut GapEditScript, po
             }
         }
 
-        *(*esp).num.offset(op as isize) = -MAX(qd, sd);
-        *(*esp).op_type.offset(post_dec!(op) as isize) = eGapAlignSub;
+        num[op as usize] = -MAX(qd, sd);
+        op_type[op as usize] = eGapAlignSub;
+        op -= 1;
         while op > pos + 1 {
-            *(*esp).num.offset(op as isize) = 0;
+            num[op as usize] = 0;
             op -= 1;
         }
-        *(*esp).num.offset(pos as isize) += af;
+        num[pos as usize] += af;
         qd -= sd;
-        *(*esp).op_type.offset((pos + 1) as isize) =
+        op_type[(pos + 1) as usize] =
             (if qd > 0 { eGapAlignDel as i32 } else { eGapAlignIns as i32 }) as EGapAlignOpType;
-        *(*esp).num.offset((pos + 1) as isize) = if qd > 0 { qd } else { -qd };
+        num[(pos + 1) as usize] = if qd > 0 { qd } else { -qd };
     }
 }
 
-pub unsafe extern "C-unwind" fn s_rebuild_edit_script(esp: *mut GapEditScript) {
+pub fn s_rebuild_edit_script(esp: &mut GapEditScript) {
     let mut i: i32;
     let mut j: i32;
+    let (op_type, num) = esp.arrays();
     i = 0;
     j = -1;
-    while i < (*esp).size {
-        if *(*esp).num.offset(i as isize) == 0 {
+    while i < op_type.len() as i32 {
+        if num[i as usize] == 0 {
             i += 1;
             continue;
         }
-        if j >= 0 && *(*esp).op_type.offset(i as isize) == *(*esp).op_type.offset(j as isize) {
-            *(*esp).num.offset(j as isize) += *(*esp).num.offset(i as isize);
+        if j >= 0 && op_type[i as usize] == op_type[j as usize] {
+            num[j as usize] += num[i as usize];
         } else if j == -1
-            || *(*esp).op_type.offset(i as isize) == eGapAlignSub
-            || *(*esp).op_type.offset(j as isize) == eGapAlignSub
+            || op_type[i as usize] == eGapAlignSub
+            || op_type[j as usize] == eGapAlignSub
         {
-            *(*esp).op_type.offset(pre_inc!(j) as isize) = *(*esp).op_type.offset(i as isize);
-            *(*esp).num.offset(j as isize) = *(*esp).num.offset(i as isize);
+            j += 1;
+            op_type[j as usize] = op_type[i as usize];
+            num[j as usize] = num[i as usize];
         } else {
-            let d: i32 = *(*esp).num.offset(j as isize) - *(*esp).num.offset(i as isize);
+            let d: i32 = num[j as usize] - num[i as usize];
+            /* The original doesn't check that there is an element before j, and then changes memory before the array. */
             if d > 0 {
-                *(*esp).num.offset((j - 1) as isize) += *(*esp).num.offset(i as isize);
-                *(*esp).num.offset(j as isize) = d;
+                if j > 0 {
+                    num[(j - 1) as usize] += num[i as usize];
+                }
+                num[j as usize] = d;
             } else if d < 0 {
                 if j == 0 && i - j > 0 {
-                    *(*esp).op_type.offset(j as isize) = eGapAlignSub;
+                    op_type[j as usize] = eGapAlignSub;
                     j += 1;
-                } else {
-                    *(*esp).num.offset((j - 1) as isize) += *(*esp).num.offset(j as isize);
+                } else if j > 0 {
+                    num[(j - 1) as usize] += num[j as usize];
                 }
-                *(*esp).num.offset(j as isize) = -d;
-                *(*esp).op_type.offset(j as isize) = *(*esp).op_type.offset(i as isize);
+                num[j as usize] = -d;
+                op_type[j as usize] = op_type[i as usize];
             } else {
-                *(*esp).num.offset((j - 1) as isize) += *(*esp).num.offset(j as isize);
+                if j > 0 {
+                    num[(j - 1) as usize] += num[j as usize];
+                }
                 j -= 1;
             }
         }
         i += 1;
     }
-    (*esp).size = pre_inc!(j);
+    esp.truncate(j + 1);
 }
 
-pub unsafe extern "C-unwind" fn s_reduce_gaps(
-    esp: *mut GapEditScript,
+pub unsafe fn s_reduce_gaps(
+    esp: &mut GapEditScript,
     mut q: *const u8,
     mut s: *const u8,
     qf: *const u8,
@@ -2661,13 +2671,13 @@ pub unsafe extern "C-unwind" fn s_reduce_gaps(
     q1 = q;
     s1 = s;
     i = 0;
-    while i < (*esp).size {
-        if *(*esp).num.offset(i as isize) == 0 {
+    while i < esp.size() {
+        if esp.num()[i as usize] == 0 {
             i += 1;
             continue;
         }
-        if *(*esp).op_type.offset(i as isize) == eGapAlignSub {
-            if *(*esp).num.offset(i as isize) >= 12 {
+        if esp.op_type()[i as usize] == eGapAlignSub {
+            if esp.num()[i as usize] >= 12 {
                 nm1 = 1;
                 if i > 0 {
                     while q1.offset(-(nm1 as isize)) >= q
@@ -2676,10 +2686,10 @@ pub unsafe extern "C-unwind" fn s_reduce_gaps(
                         nm1 += 1;
                     }
                 }
-                q1 = q1.offset(*(*esp).num.offset(i as isize) as isize);
-                s1 = s1.offset(*(*esp).num.offset(i as isize) as isize);
+                q1 = q1.offset(esp.num()[i as usize] as isize);
+                s1 = s1.offset(esp.num()[i as usize] as isize);
                 nm2 = 0;
-                if i < (*esp).size - 1 {
+                if i < esp.size() - 1 {
                     while q1.add(1) < qf && s1.add(1) < sf && *post_inc!(q1) == *post_inc!(s1) {
                         nm2 += 1;
                     }
@@ -2690,39 +2700,40 @@ pub unsafe extern "C-unwind" fn s_reduce_gaps(
                 q1 = q1.sub(1);
                 s1 = s1.sub(1);
             } else {
-                q1 = q1.offset(*(*esp).num.offset(i as isize) as isize);
-                s1 = s1.offset(*(*esp).num.offset(i as isize) as isize);
+                q1 = q1.offset(esp.num()[i as usize] as isize);
+                s1 = s1.offset(esp.num()[i as usize] as isize);
             }
-        } else if *(*esp).op_type.offset(i as isize) == eGapAlignIns {
-            q1 = q1.offset(*(*esp).num.offset(i as isize) as isize);
+        } else if esp.op_type()[i as usize] == eGapAlignIns {
+            q1 = q1.offset(esp.num()[i as usize] as isize);
         } else {
-            s1 = s1.offset(*(*esp).num.offset(i as isize) as isize);
+            s1 = s1.offset(esp.num()[i as usize] as isize);
         }
         i += 1;
     }
     s_rebuild_edit_script(esp);
 
+    let (op_type, num) = esp.arrays();
     i = 0;
-    while i < (*esp).size {
-        if *(*esp).op_type.offset(i as isize) == eGapAlignSub {
-            q = q.offset(*(*esp).num.offset(i as isize) as isize);
-            s = s.offset(*(*esp).num.offset(i as isize) as isize);
+    while i < op_type.len() as i32 {
+        if op_type[i as usize] == eGapAlignSub {
+            q = q.offset(num[i as usize] as isize);
+            s = s.offset(num[i as usize] as isize);
             i += 1;
             continue;
         }
         if i > 1
-            && *(*esp).op_type.offset(i as isize) != *(*esp).op_type.offset((i - 2) as isize)
-            && *(*esp).num.offset((i - 2) as isize) > 0
+            && op_type[i as usize] != op_type[(i - 2) as usize]
+            && num[(i - 2) as usize] > 0
         {
-            d = *(*esp).num.offset(i as isize)
-                + *(*esp).num.offset((i - 1) as isize)
-                + *(*esp).num.offset((i - 2) as isize);
+            d = num[i as usize]
+                + num[(i - 1) as usize]
+                + num[(i - 2) as usize];
             if d == 3 {
                 /* special case, no need to do further testing */
-                *(*esp).num.offset((i - 2) as isize) = 0;
-                *(*esp).num.offset((i - 1) as isize) = 2;
-                *(*esp).num.offset(i as isize) = 0;
-                if *(*esp).op_type.offset(i as isize) == eGapAlignIns {
+                num[(i - 2) as usize] = 0;
+                num[(i - 1) as usize] = 2;
+                num[i as usize] = 0;
+                if op_type[i as usize] == eGapAlignIns {
                     q = q.add(1);
                 } else {
                     s = s.add(1);
@@ -2731,18 +2742,18 @@ pub unsafe extern "C-unwind" fn s_reduce_gaps(
                 /* Try reducing this sub... */
                 nm1 = 0;
                 nm2 = 0;
-                d = MIN(*(*esp).num.offset(i as isize), *(*esp).num.offset((i - 2) as isize));
-                q = q.offset(-(*(*esp).num.offset((i - 1) as isize) as isize));
-                s = s.offset(-(*(*esp).num.offset((i - 1) as isize) as isize));
+                d = MIN(num[i as usize], num[(i - 2) as usize]);
+                q = q.offset(-(num[(i - 1) as usize] as isize));
+                s = s.offset(-(num[(i - 1) as usize] as isize));
                 q1 = q;
                 s1 = s;
-                if *(*esp).op_type.offset(i as isize) == eGapAlignIns {
+                if op_type[i as usize] == eGapAlignIns {
                     s = s.offset(-(d as isize));
                 } else {
                     q = q.offset(-(d as isize));
                 }
                 j = 0;
-                while j < *(*esp).num.offset((i - 1) as isize) {
+                while j < num[(i - 1) as usize] {
                     if *q1 == *s1 {
                         nm1 += 1;
                     }
@@ -2765,19 +2776,19 @@ pub unsafe extern "C-unwind" fn s_reduce_gaps(
                     s = s.add(1);
                 }
                 if nm2 >= nm1 - d {
-                    *(*esp).num.offset((i - 2) as isize) -= d;
-                    *(*esp).num.offset((i - 1) as isize) += d;
-                    *(*esp).num.offset(i as isize) -= d;
+                    num[(i - 2) as usize] -= d;
+                    num[(i - 1) as usize] += d;
+                    num[i as usize] -= d;
                 } else {
                     q = q1;
                     s = s1;
                 }
             }
         }
-        if *(*esp).op_type.offset(i as isize) == eGapAlignIns {
-            q = q.offset(*(*esp).num.offset(i as isize) as isize);
+        if op_type[i as usize] == eGapAlignIns {
+            q = q.offset(num[i as usize] as isize);
         } else {
-            s = s.offset(*(*esp).num.offset(i as isize) as isize);
+            s = s.offset(num[i as usize] as isize);
         }
         i += 1;
     }
@@ -2826,7 +2837,7 @@ pub unsafe extern "C-unwind" fn blast_greedy_gapped_alignment(
     let mut fwd_start_point: SGreedySeed = core::mem::zeroed();
     let mut rev_start_point: SGreedySeed = core::mem::zeroed();
     let mut rem: u8;
-    let mut esp: *mut GapEditScript = null_mut();
+    let mut esp: Option<Box<GapEditScript>> = None;
     let mut q_seed_start: i32 = q_off;
     let mut s_seed_start: i32 = s_off;
 
@@ -2960,7 +2971,7 @@ pub unsafe extern "C-unwind" fn blast_greedy_gapped_alignment(
         esp = blast_prelim_edit_block_to_gap_edit_script(&(*gap_align).rev_prelim_tback, &(*gap_align).fwd_prelim_tback);
         /* check for possible gap elimination */
         debug_assert!(compressed_subject == 0);
-        if !esp.is_null() {
+        if let Some(esp) = &mut esp {
             s_reduce_gaps(
                 esp,
                 query.offset(q_off as isize).offset(-(q_ext_l as isize)),
@@ -4351,7 +4362,7 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
                     query_frame,
                     (*subject).frame,
                     (*gap_align).score,
-                    &raw mut (*gap_align).edit_script,
+                    Some(&mut (*gap_align).edit_script),
                     &raw mut new_hsp,
                 );
                 if status != 0 {
@@ -4371,7 +4382,7 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
                 /* a greedy alignment may have traceback associated with it;
                 free that traceback if the alignment will not be used */
                 if is_greedy != 0 {
-                    (*gap_align).edit_script = gap_edit_script_delete((*gap_align).edit_script);
+                    (*gap_align).edit_script = None;
                 }
             }
         }
@@ -4731,9 +4742,9 @@ pub unsafe fn s_blast_oof_traceback_to_gap_edit_script(
     rev_prelim_tback: &GapPrelimEditBlock,
     fwd_prelim_tback: &mut GapPrelimEditBlock,
     nucl_align_length: i32,
-    edit_script_ptr: *mut *mut GapEditScript,
+    edit_script_ptr: &mut Option<Box<GapEditScript>>,
 ) -> i16 {
-    let mut e_script: *mut GapEditScript;
+    let mut e_script: Box<GapEditScript>;
     let mut last_op: EGapAlignOpType;
     let mut last_num: i32;
     let mut tmp_prelim_tback = GapPrelimEditBlock::default();
@@ -4810,28 +4821,28 @@ pub unsafe fn s_blast_oof_traceback_to_gap_edit_script(
     }
 
     /* form the final edit block */
-    e_script = blast_prelim_edit_block_to_gap_edit_script(&tmp_prelim_tback, fwd_prelim_tback);
+    e_script = blast_prelim_edit_block_to_gap_edit_script(&tmp_prelim_tback, fwd_prelim_tback).expect("the traceback is empty");
 
     /* postprocess the edit script */
     num_nuc = 0;
     i = 0;
-    while i < (*e_script).size {
+    while i < e_script.size() {
         let mut total_actions: i32 = 0;
         /* Count the number of nucleotides in the next
         traceback operation and delete any traceback operations
         that would make the alignment too long. This check is
         not needed for in-frame alignment because the
         traceback is never changed after it is computed */
-        last_op = *(*e_script).op_type.offset(i as isize);
+        last_op = e_script.op_type()[i as usize];
 
         if last_op == eGapAlignIns {
             last_op = eGapAlignSub;
         }
 
-        total_actions = (last_op * *(*e_script).num.offset(i as isize) as u32) as i32;
+        total_actions = (last_op * e_script.num()[i as usize] as u32) as i32;
 
         if num_nuc + total_actions >= nucl_align_length {
-            *(*e_script).num.offset(i as isize) =
+            e_script.num_mut()[i as usize] =
                 (((nucl_align_length - num_nuc) as u32 + last_op - 1) / last_op) as i32;
             break; /* We delete the rest of the script. */
         } else {
@@ -4839,59 +4850,60 @@ pub unsafe fn s_blast_oof_traceback_to_gap_edit_script(
         }
         i += 1;
     }
-    (*e_script).size = MIN(i + 1, (*e_script).size);
+    e_script.truncate(MIN(i + 1, e_script.size()));
     /* If we broke out early then we truncate the edit script. */
     extra_needed = 0;
     i = 0;
-    while i < (*e_script).size {
-        if *(*e_script).op_type.offset(i as isize) % 3 != 0 && *(*e_script).num.offset(i as isize) > 1 {
-            extra_needed += *(*e_script).num.offset(i as isize) - 1;
+    while i < e_script.size() {
+        if e_script.op_type()[i as usize] % 3 != 0 && e_script.num()[i as usize] > 1 {
+            extra_needed += e_script.num()[i as usize] - 1;
         }
         i += 1;
     }
 
     if extra_needed != 0 {
-        let new_esp: *mut GapEditScript = gap_edit_script_new(extra_needed + (*e_script).size);
+        let mut new_esp: Box<GapEditScript> = gap_edit_script_new(extra_needed + e_script.size()).expect("the size is above 0");
+        let (op_type, num) = new_esp.arrays();
         let mut new_esp_i: i32 = 0;
         i = 0;
-        while i < (*e_script).size {
+        while i < e_script.size() {
             /* Only one frame shift operation at a time is
             allowed in a single edit script element. */
-            *(*new_esp).num.offset(new_esp_i as isize) = *(*e_script).num.offset(i as isize);
-            *(*new_esp).op_type.offset(new_esp_i as isize) = *(*e_script).op_type.offset(i as isize);
+            num[new_esp_i as usize] = e_script.num()[i as usize];
+            op_type[new_esp_i as usize] = e_script.op_type()[i as usize];
             new_esp_i += 1;
-            last_op = *(*e_script).op_type.offset(i as isize);
-            if last_op % 3 != 0 && *(*e_script).num.offset(i as isize) > 1 {
-                let num_ops: i32 = *(*e_script).num.offset(i as isize);
+            last_op = e_script.op_type()[i as usize];
+            if last_op % 3 != 0 && e_script.num()[i as usize] > 1 {
+                let num_ops: i32 = e_script.num()[i as usize];
                 let mut esp_index: i32 = 0;
-                *(*new_esp).num.offset((new_esp_i - 1) as isize) = 1;
+                num[(new_esp_i - 1) as usize] = 1;
                 esp_index = 1;
                 while esp_index < num_ops {
-                    *(*new_esp).num.offset(new_esp_i as isize) = 1;
-                    *(*new_esp).op_type.offset(new_esp_i as isize) = last_op;
+                    num[new_esp_i as usize] = 1;
+                    op_type[new_esp_i as usize] = last_op;
                     new_esp_i += 1;
                     esp_index += 1;
                 }
             }
             i += 1;
         }
-        e_script = gap_edit_script_delete(e_script);
         e_script = new_esp;
     }
-    *edit_script_ptr = e_script;
 
     /* finally, add one to the size of any block of substitutions
     that follows a frame shift op */
-    last_op = *(*e_script).op_type.add(0);
+    last_op = e_script.op_type()[0];
     i = 1;
-    while i < (*e_script).size {
-        if *(*e_script).op_type.offset(i as isize) == eGapAlignSub && last_op % 3 != 0 {
-            *(*e_script).num.offset(i as isize) += 1;
+    while i < e_script.size() {
+        if e_script.op_type()[i as usize] == eGapAlignSub && last_op % 3 != 0 {
+            e_script.num_mut()[i as usize] += 1;
         }
 
-        last_op = *(*e_script).op_type.offset(i as isize);
+        last_op = e_script.op_type()[i as usize];
         i += 1;
     }
+
+    *edit_script_ptr = Some(e_script);
 
     0
 }
@@ -5067,11 +5079,10 @@ pub unsafe extern "C-unwind" fn blast_gapped_alignment_with_traceback(
             &(*gap_align).rev_prelim_tback,
             &mut (*gap_align).fwd_prelim_tback,
             nucl_align_length,
-            &raw mut (*gap_align).edit_script,
+            &mut (*gap_align).edit_script,
         );
     } else {
-        let mut i: i32;
-        let esp: *mut GapEditScript =
+        let mut esp: Option<Box<GapEditScript>> =
             blast_prelim_edit_block_to_gap_edit_script(&(*gap_align).rev_prelim_tback, &(*gap_align).fwd_prelim_tback);
 
         /* rarely (typically when the scoring system changes between
@@ -5080,41 +5091,35 @@ pub unsafe extern "C-unwind" fn blast_gapped_alignment_with_traceback(
         optimal alignment with a leading or trailing gap. Prune
         these unneeded gaps here and update the score and
         alignment boundaries */
-        (*gap_align).edit_script = esp;
-        if !esp.is_null() {
-            while (*esp).size != 0 && *(*esp).op_type.add(0) != eGapAlignSub {
-                score_left += (*score_params).gap_open + *(*esp).num.add(0) * (*score_params).gap_extend;
+        if let Some(esp) = &mut esp {
+            while let (Some(&op_type), Some(&num)) = (esp.op_type().first(), esp.num().first())
+                && op_type != eGapAlignSub
+            {
+                score_left += (*score_params).gap_open + num * (*score_params).gap_extend;
 
-                if *(*esp).op_type.add(0) == eGapAlignDel {
-                    (*gap_align).subject_start += *(*esp).num.add(0);
+                if op_type == eGapAlignDel {
+                    (*gap_align).subject_start += num;
                 } else {
-                    (*gap_align).query_start += *(*esp).num.add(0);
+                    (*gap_align).query_start += num;
                 }
 
-                i = 1;
-                while i < (*esp).size {
-                    *(*esp).op_type.offset((i - 1) as isize) = *(*esp).op_type.offset(i as isize);
-                    *(*esp).num.offset((i - 1) as isize) = *(*esp).num.offset(i as isize);
-                    i += 1;
-                }
-                (*esp).size -= 1;
+                esp.remove_first(1);
             }
-            i = (*esp).size;
-            while (*esp).size != 0 && *(*esp).op_type.offset((i - 1) as isize) != eGapAlignSub {
-                score_right += (*score_params).gap_open
-                    + *(*esp).num.offset((i - 1) as isize) * (*score_params).gap_extend;
+            while let (Some(&op_type), Some(&num)) = (esp.op_type().last(), esp.num().last())
+                && op_type != eGapAlignSub
+            {
+                score_right += (*score_params).gap_open + num * (*score_params).gap_extend;
 
-                if *(*esp).op_type.offset((i - 1) as isize) == eGapAlignDel {
-                    (*gap_align).subject_stop -= *(*esp).num.offset((i - 1) as isize);
+                if op_type == eGapAlignDel {
+                    (*gap_align).subject_stop -= num;
                 } else {
-                    (*gap_align).query_stop -= *(*esp).num.offset((i - 1) as isize);
+                    (*gap_align).query_stop -= num;
                 }
 
-                (*esp).size -= 1;
-                i -= 1;
-                debug_assert!((*esp).size == i);
+                esp.truncate(esp.size() - 1);
             }
         }
+        (*gap_align).edit_script = esp;
     }
 
     (*gap_align).score = score_right + score_left;
@@ -5191,7 +5196,7 @@ pub unsafe extern "C-unwind" fn blast_get_ungapped_hsp_list(
             (*(*query_info).contexts.offset(context as isize)).frame as i16,
             (*subject).frame,
             (*ungapped_data).score,
-            null_mut(),
+            None,
             &raw mut new_hsp,
         );
         blast_hsp_list_save_hsp(hsp_list, new_hsp);

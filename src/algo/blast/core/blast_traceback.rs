@@ -24,7 +24,7 @@ use crate::algo::blast::core::blast_stat::{BlastScoreBlk, SBlastScoreMatrix, SPs
 use crate::algo::blast::core::blast_sw::smith_waterman_score_with_traceback;
 use crate::algo::blast::core::blast_traceback_mt_priv::{SThreadLocalDataArray, s_thread_local_data_array_consolidate_results, s_thread_local_data_array_free, s_thread_local_data_array_new, s_thread_local_data_array_setup, s_thread_local_data_array_trim};
 use crate::algo::blast::core::blast_util::{blast_frame_to_context, blast_sequence_blk_free, blast_target_translation_free, blast_target_translation_new};
-use crate::algo::blast::core::gapinfo::{GapEditScript, eGapAlignDel, eGapAlignIns, eGapAlignSub, gap_edit_script_delete};
+use crate::algo::blast::core::gapinfo::{eGapAlignDel, eGapAlignIns, eGapAlignSub};
 use crate::algo::blast::core::gencode_singleton::gen_code_singleton_find;
 use crate::algo::blast::core::link_hsps::blast_link_hsps;
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT4_MIN, MAX, MIN, TRUE, blast_mem_dup};
@@ -59,9 +59,8 @@ pub unsafe extern "C-unwind" fn blast_hsp_update_with_traceback(
     (*hsp).subject.end = (*gap_align).subject_stop;
     /* If editing block is non-NULL, transfer ownership to the HSP structure.
     Then fill the missing infomation in the editing block. */
-    if !(*gap_align).edit_script.is_null() {
-        (*hsp).gap_info = (*gap_align).edit_script;
-        (*gap_align).edit_script = null_mut();
+    if let Some(edit_script) = (*gap_align).edit_script.take() {
+        (*hsp).gap_info = Some(edit_script);
     }
 
     0
@@ -97,21 +96,16 @@ pub unsafe extern "C-unwind" fn s_hsp_list_rescale_scores(hsp_list: *mut BlastHS
 /// traceback alignment, and must be switched back.
 /// @param hsp HSP structure to fix. [in] [out]
 pub unsafe extern "C-unwind" fn s_blast_hsprps_update(hsp: *mut BlastHSP) {
-    let esp: *mut GapEditScript = (*hsp).gap_info;
-    let mut index: i32;
-
-    if (*hsp).gap_info.is_null() {
+    let Some(esp) = &mut (*hsp).gap_info else {
         return;
-    }
+    };
 
-    index = 0;
-    while index < (*esp).size {
-        if *(*esp).op_type.offset(index as isize) == eGapAlignIns {
-            *(*esp).op_type.offset(index as isize) = eGapAlignDel;
-        } else if *(*esp).op_type.offset(index as isize) == eGapAlignDel {
-            *(*esp).op_type.offset(index as isize) = eGapAlignIns;
+    for op_type in esp.arrays().0 {
+        if *op_type == eGapAlignIns {
+            *op_type = eGapAlignDel;
+        } else if *op_type == eGapAlignDel {
+            *op_type = eGapAlignIns;
         }
-        index += 1;
     }
 }
 
@@ -557,7 +551,7 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
             // -RMH- Complexity adjusted scoring
             if (*sbp).complexity_adjusted_scoring != 0
                 && !(*(*sbp).matrix).freqs.is_null()
-                && !(*gap_align).edit_script.is_null()
+                && let Some(esp) = &(*gap_align).edit_script
             {
                 query_idx = 0;
                 t_factor = 0.0;
@@ -573,10 +567,10 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
 
                 // Calculate aligned query composition
                 ridx = 0;
-                while ridx < (*(*gap_align).edit_script).size {
-                    if *(*(*gap_align).edit_script).op_type.offset(ridx as isize) == eGapAlignSub {
+                while ridx < esp.size() {
+                    if esp.op_type()[ridx as usize] == eGapAlignSub {
                         bidx = 0;
-                        while bidx < *(*(*gap_align).edit_script).num.offset(ridx as isize) {
+                        while bidx < esp.num()[ridx as usize] {
                             matcounts[*query
                                 .offset((*gap_align).query_start as isize)
                                 .offset(query_idx as isize)
@@ -584,8 +578,8 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
                             query_idx += 1;
                             bidx += 1;
                         }
-                    } else if *(*(*gap_align).edit_script).op_type.offset(ridx as isize) == eGapAlignIns {
-                        query_idx += *(*(*gap_align).edit_script).num.offset(ridx as isize);
+                    } else if esp.op_type()[ridx as usize] == eGapAlignIns {
+                        query_idx += esp.num()[ridx as usize];
                     }
                     ridx += 1;
                 }
@@ -616,7 +610,7 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
                 // the hit here now.
                 if (*gap_align).score < cutoff {
                     /* Score is below threshold */
-                    (*gap_align).edit_script = gap_edit_script_delete((*gap_align).edit_script);
+                    (*gap_align).edit_script = None;
                     *hsp_array.offset(index as isize) = blast_hsp_free(hsp);
                 }
             }
@@ -777,9 +771,7 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
         blast_hsp_list_swap(hsp_list, orig_hsplist);
         blast_hsp_list_free(orig_hsplist);
 
-        if !(*gap_align).edit_script.is_null() {
-            (*gap_align).edit_script = gap_edit_script_delete((*gap_align).edit_script);
-        }
+        (*gap_align).edit_script = None;
     } else {
         blast_hsp_list_purge_null_hs_ps(hsp_list);
 
@@ -897,7 +889,7 @@ pub unsafe extern "C-unwind" fn s_phi_traceback_from_hsp_list(
             blast_hsp_update_with_traceback(gap_align, hsp);
         } else {
             /* Score is below threshold */
-            (*gap_align).edit_script = gap_edit_script_delete((*gap_align).edit_script);
+            (*gap_align).edit_script = None;
             *hsp_array.offset(index as isize) = blast_hsp_free(hsp);
         }
         index += 1;

@@ -29,7 +29,7 @@ use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_GumbelBlk, Blast
 use crate::algo::blast::core::blast_traceback::{blast_setup_partial_fetching, blast_traceback_get_encoding};
 use crate::algo::blast::core::blast_traceback_mt_priv::{SThreadLocalData, SThreadLocalDataArray, s_thread_local_data_array_consolidate_results, s_thread_local_data_array_new, s_thread_local_data_free};
 use crate::algo::blast::core::blast_util::{blast_get_partial_translation, blast_get_standard_aa_probabilities, blast_sequence_blk_free, blast_target_translation_free, blast_target_translation_new};
-use crate::algo::blast::core::gapinfo::{GapEditScript, gap_edit_script_dup, gap_edit_script_delete, gap_prelim_edit_block_reset};
+use crate::algo::blast::core::gapinfo::{GapEditScript, gap_prelim_edit_block_reset};
 use crate::algo::blast::core::gencode_singleton::gen_code_singleton_find;
 use crate::algo::blast::core::link_hsps::blast_link_hsps;
 use crate::algo::blast::core::matrix_freq_ratios::_psi_matrix_frequency_ratios_new;
@@ -226,25 +226,8 @@ pub unsafe extern "C-unwind" fn s_hitlist_reap_contained(hsp_array: *mut *mut Bl
     }
 }
 
-/// A callback used to free an EditScript that has been stored in a
-/// BlastCompo_Alignment.
-pub unsafe extern "C-unwind" fn s_free_edit_script(edit_script: *mut c_void) {
-    if !edit_script.is_null() {
-        gap_edit_script_delete(edit_script.cast());
-    }
-}
-
 /// The edit script in a BlastCompo_Alignment, which it owns
-pub struct s_Traceback(*mut GapEditScript);
-
-impl Drop for s_Traceback {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            // SAFETY: the edit script is this one's alone
-            unsafe { s_free_edit_script(self.0.cast()) }
-        }
-    }
-}
+pub type s_Traceback = Option<Box<GapEditScript>>;
 
 /// Converts a list of objects of type BlastCompo_Alignment to an
 /// new object of type BlastHSPList and returns the result. Conversion
@@ -278,7 +261,7 @@ pub unsafe fn s_hsp_list_from_distinct_alignments(
     let mut next = alignments.as_deref_mut();
     while let Some(align) = next {
         let mut new_hsp: *mut BlastHSP = null_mut();
-        let mut edit_script: *mut GapEditScript = core::mem::replace(&mut align.context.0, null_mut());
+        let mut edit_script: s_Traceback = align.context.take();
 
         status = blast_hsp_init(
             align.query_start,
@@ -291,7 +274,7 @@ pub unsafe fn s_hsp_list_from_distinct_alignments(
             frame as i16,
             align.frame as i16,
             align.score,
-            &raw mut edit_script,
+            Some(&mut edit_script),
             &raw mut new_hsp,
         ) as i32;
         (*new_hsp).comp_adjustment_method = match align.matrix_adjust_rule {
@@ -1668,7 +1651,7 @@ pub struct BlastKappa_GappingParamsContext {
 /// @return the new alignment on success or NULL on error
 pub unsafe fn s_new_alignment_from_gap_align(
     gap_align: *mut BlastGapAlignStruct,
-    edit_script: *mut *mut GapEditScript,
+    edit_script: &mut Option<Box<GapEditScript>>,
     query_range: &BlastCompo_SequenceRange,
     subject_range: &BlastCompo_SequenceRange,
     matrix_adjust_rule: EMatrixAdjustRule,
@@ -1684,7 +1667,7 @@ pub unsafe fn s_new_alignment_from_gap_align(
         (*gap_align).subject_start + subject_range.begin,
         (*gap_align).subject_stop + subject_range.begin,
         subject_range.context,
-        s_Traceback(core::mem::replace(&mut *edit_script, null_mut())),
+        edit_script.take(),
     ))
 }
 
@@ -1769,12 +1752,12 @@ pub unsafe fn s_new_alignment_using_xdrop(
     *pmatch_end = match_start + match_extent;
 
     /* A structure containing the traceback of a gapped alignment */
-    let edit_script: *mut GapEditScript = blast_prelim_edit_block_to_gap_edit_script(
+    let edit_script: s_Traceback = blast_prelim_edit_block_to_gap_edit_script(
         &(*gap_align).rev_prelim_tback,
         &(*gap_align).fwd_prelim_tback,
     );
     *pnew_align = None;
-    if edit_script.is_null() {
+    if edit_script.is_none() {
         return -1;
     }
     /* Shifted values of the endpoints */
@@ -1787,7 +1770,7 @@ pub unsafe fn s_new_alignment_using_xdrop(
         match_start + subject_range.begin,
         *pmatch_end + subject_range.begin,
         subject_range.context,
-        s_Traceback(edit_script),
+        edit_script,
     ));
     0
 }
@@ -1853,7 +1836,7 @@ pub unsafe fn s_redo_one_alignment(
     if status == 0 {
         s_new_alignment_from_gap_align(
             gap_align,
-            &raw mut (*gap_align).edit_script,
+            &mut (*gap_align).edit_script,
             query_range,
             subject_range,
             matrix_adjust_rule,
@@ -2439,9 +2422,6 @@ pub unsafe fn s_clear_heap(self_: &mut BlastCompo_Heap<*mut BlastHSPList>) {
 ///
 /// @param copy Pointer to BlastGapAlignStruct to be freed
 pub unsafe extern "C-unwind" fn s_blast_gap_align_struct_free(copy: *mut BlastGapAlignStruct) {
-    if !(*copy).edit_script.is_null() {
-        gap_edit_script_delete((*copy).edit_script);
-    }
     sfree!((*copy).sbp);
     drop(Box::from_raw(copy));
 }
@@ -2465,9 +2445,6 @@ pub unsafe extern "C-unwind" fn s_blast_gap_align_struct_copy(
     // Any pointer members will be processed separately.
     let mut copy: Box<BlastGapAlignStruct> = Box::new((*orig).clone());
 
-    if !(*orig).edit_script.is_null() {
-        copy.edit_script = gap_edit_script_dup((*orig).edit_script);
-    }
     copy.sbp = sbp;
 
     Box::into_raw(copy)

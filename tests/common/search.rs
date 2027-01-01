@@ -278,7 +278,7 @@ pub unsafe fn show_hsp(o: &mut String, h: *mut BlastHSP) {
         let h = &*h;
         let seg = |s: &BlastSeg| (s.frame, s.offset, s.end, s.gapped_start);
         write!(o, "  hsp {} id {} pos {} bits {} e {} ctx {} num {} adj {} q{:?} s{:?}", h.score, h.num_ident, h.num_positives, hex(h.bit_score), hex(h.evalue), h.context, h.num, h.comp_adjustment_method, seg(&h.query), seg(&h.subject)).unwrap();
-        if !h.gap_info.is_null() { let g = &*h.gap_info; for i in 0..g.size as usize { write!(o, " {}x{}", *g.op_type.add(i), *g.num.add(i)).unwrap(); } }
+        if let Some(g) = &h.gap_info { for (op, n) in g.op_type().iter().zip(g.num()) { write!(o, " {op}x{n}").unwrap(); } }
         if !h.pat_info.is_null() { write!(o, " pat {} {}", (*h.pat_info).index, (*h.pat_info).length).unwrap(); }
         o.push('\n');
     }

@@ -452,9 +452,6 @@ void oracle_report_aa_ungapped(oracle_sink sink, void* ctx)
     F("BlastInitHitList", "init_hsp_array", (*(BlastInitHitList*)0), init_hsp_array);
     F("BlastInitHitList", "do_not_reallocate", (*(BlastInitHitList*)0), do_not_reallocate);
     R("GapEditScript", sizeof((*(GapEditScript*)0)), 0, _Alignof(__typeof__((*(GapEditScript*)0))));
-    F("GapEditScript", "op_type", (*(GapEditScript*)0), op_type);
-    F("GapEditScript", "num", (*(GapEditScript*)0), num);
-    F("GapEditScript", "size", (*(GapEditScript*)0), size);
     R("GapPrelimEditScript", sizeof((*(GapPrelimEditScript*)0)), 0, _Alignof(__typeof__((*(GapPrelimEditScript*)0))));
     F("GapPrelimEditScript", "op_type", (*(GapPrelimEditScript*)0), op_type);
     F("GapPrelimEditScript", "num", (*(GapPrelimEditScript*)0), num);

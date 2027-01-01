@@ -10,8 +10,8 @@ type AddNew = unsafe extern "C-unwind" fn(*mut Block, EGapAlignOpType, i32) -> i
 type Realloc = unsafe extern "C-unwind" fn(*mut Block, i32) -> i16;
 type Reset = unsafe extern "C-unwind" fn(*mut Block);
 
-unsafe fn script(s: *mut GapEditScript) -> Option<(i32, Vec<(u32, i32)>)> {
-    unsafe { (!s.is_null()).then(|| ((*s).size, (0..(*s).size as usize).map(|i| (*(*s).op_type.add(i), *(*s).num.add(i))).collect())) }
+fn script(s: &Option<Box<GapEditScript>>) -> Option<(i32, Vec<(u32, i32)>)> {
+    s.as_ref().map(|s| (s.size(), s.op_type().iter().copied().zip(s.num().iter().copied()).collect()))
 }
 
 /// The port has a Vec, so the original's allocation of more operations is only run, not compared.
@@ -75,39 +75,66 @@ fn traceback_states() {
     assert!(most > 5 && replaced > 5, "{most} arrays, {replaced} replaced");
 }
 
+/// An edit script is the same in memory for both, and the memory is from `malloc`, so the port's type can own the original's.
 #[test]
 fn edit_scripts() {
-    type Sn = unsafe extern "C-unwind" fn(i32) -> *mut GapEditScript;
-    type Sd = unsafe extern "C-unwind" fn(*const GapEditScript) -> *mut GapEditScript;
-    type Sx = unsafe extern "C-unwind" fn(*mut GapEditScript) -> *mut GapEditScript;
-    type Sp = unsafe extern "C-unwind" fn(*mut GapEditScript, i32, *const GapEditScript, i32, i32) -> i16;
-    let c = (c_fn!(oracle_gapinfo__GapEditScriptNew: Sn), c_fn!(oracle_gapinfo__GapEditScriptDup: Sd), c_fn!(oracle_gapinfo__GapEditScriptDelete: Sx), c_fn!(oracle_gapinfo__GapEditScriptPartialCopy: Sp));
-    let r: (Sn, Sd, Sx, Sp) = (gap_edit_script_new, gap_edit_script_dup, gap_edit_script_delete, gap_edit_script_partial_copy);
+    type Script = Option<Box<GapEditScript>>;
+    type Sn = unsafe extern "C-unwind" fn(i32) -> Script;
+    type Sd = unsafe extern "C-unwind" fn(Option<&GapEditScript>) -> Script;
+    type Sx = unsafe extern "C-unwind" fn(Script) -> *mut c_void;
+    type Sp = unsafe extern "C-unwind" fn(Option<&mut GapEditScript>, i32, Option<&GapEditScript>, i32, i32) -> i16;
+    let (new, dup, delete, copy) = (c_fn!(oracle_gapinfo__GapEditScriptNew: Sn), c_fn!(oracle_gapinfo__GapEditScriptDup: Sd), c_fn!(oracle_gapinfo__GapEditScriptDelete: Sx), c_fn!(oracle_gapinfo__GapEditScriptPartialCopy: Sp));
     for seed in 1..3000 {
-        let run = |f: (Sn, Sd, Sx, Sp)| unsafe {
+        let run = |c: bool| unsafe {
             let mut g = Rng(seed);
             let n = g.range(-1, 40);
-            let a = f.0(n);
-            let mut log = vec![(0, script(a))];
-            for i in 0..n.max(0) as usize {
-                *(*a).op_type.add(i) = g.range(0, 8) as u32;
-                *(*a).num.add(i) = g.range(1, 500);
+            let mut a = if c { new(n) } else { gap_edit_script_new(n) };
+            let mut log = vec![(0, script(&a))];
+            if let Some(a) = &mut a {
+                let (op_type, num) = a.arrays();
+                for i in 0..n as usize { op_type[i] = g.range(0, 8) as u32; num[i] = g.range(1, 500) }
             }
-            let d = f.1(a);
-            log.push((0, script(d)));
-            let e = f.0(g.range(1, 40));
+            let d = if c { dup(a.as_deref()) } else { gap_edit_script_dup(a.as_deref()) };
+            log.push((0, script(&d)));
+            let size = g.range(1, 40);
+            let mut e = if c { new(size) } else { gap_edit_script_new(size) };
             let start = g.range(0, n.max(1) - 1);
             let stop = g.range(start - 1, n.max(1) - 1);
-            let room = (*e).size - (stop - start + 1);
-            let st = f.3(e, if room > 0 { g.range(0, room) } else { 0 }, a, start, stop);
-            log.push((st, script(e)));
-            assert_eq!(f.3(null_mut(), 0, a, 0, 0), -1);
-            for s in [a, d, e] {
-                assert!(f.2(s).is_null());
+            let room = size - (stop - start + 1);
+            let at = if room > 0 { g.range(0, room) } else { 0 };
+            let st = match (&a, &mut e) {
+                (Some(a), Some(e)) if !c => gap_edit_script_partial_copy(e, at, a, start, stop),
+                (None, _) if !c => -1,
+                _ => copy(e.as_deref_mut(), at, a.as_deref(), start, stop),
+            };
+            log.push((st, script(&e)));
+            if c {
+                assert_eq!(copy(None, 0, a.as_deref(), 0, 0), -1);
+                for s in [a, d, e] { assert!(delete(s).is_null()) }
             }
             log
         };
-        assert_eq!(run(c), run(r), "seed {seed}");
+        assert_eq!(run(true), run(false), "seed {seed}");
+    }
+}
+
+/// What the original does with the arrays where it uses them
+#[test]
+fn changes_of_edit_scripts() {
+    for seed in 1..300 {
+        let mut g = Rng(seed);
+        let mut e = gap_edit_script_new(1).unwrap();
+        let mut v = vec![(0, 0)];
+        for _ in 0..60 {
+            let (op, n) = (g.range(0, 3) as u32, g.range(1, 9));
+            match g.below(6) {
+                0 => { let k = g.range(0, e.size()); e.truncate(k); v.truncate(k as usize) }
+                1 => { let k = g.range(0, e.size()); e.remove_first(k); v.drain(..k as usize); }
+                2 => { e.push(op, n); v.push((op, n)) }
+                _ => { e.add(op, n); match v.last_mut() { Some(l) if l.0 == op => l.1 += n, _ => v.push((op, n)) } }
+            }
+            assert_eq!(script(&Some(e.clone())).unwrap(), (v.len() as i32, v.clone()), "seed {seed}");
+        }
     }
 }
 
@@ -127,30 +154,18 @@ fn sfree() {
 /// gapinfo_unit_test.cpp, testGapEditScriptNew
 #[test]
 fn ncbi_gap_edit_script_new() {
-    unsafe {
-        let esp = gap_edit_script_new(3);
-        assert_eq!(3, (*esp).size);
-        gap_edit_script_delete(esp);
-        assert!(gap_edit_script_new(-1).is_null());
-    }
+    assert_eq!(3, gap_edit_script_new(3).unwrap().size());
+    assert!(gap_edit_script_new(-1).is_none());
 }
 
 /// gapinfo_unit_test.cpp, testGapEditScriptDup
 #[test]
 fn ncbi_gap_edit_script_dup() {
     let (nums, ops) = ([7, 11, 13], [eGapAlignSub, eGapAlignDel, eGapAlignIns]);
-    unsafe {
-        let esp = gap_edit_script_new(3);
-        for i in 0..3 {
-            *(*esp).num.add(i) = nums[i];
-            *(*esp).op_type.add(i) = ops[i];
-        }
-        let dup = gap_edit_script_dup(esp);
-        assert_eq!(3, (*dup).size);
-        for i in 0..3 {
-            assert_eq!((nums[i], ops[i]), (*(*dup).num.add(i), *(*dup).op_type.add(i)));
-        }
-        gap_edit_script_delete(esp);
-        gap_edit_script_delete(dup);
-    }
+    let mut esp = gap_edit_script_new(3).unwrap();
+    esp.arrays().0.copy_from_slice(&ops);
+    esp.arrays().1.copy_from_slice(&nums);
+    let dup = esp.clone();
+    drop(esp);
+    assert_eq!((3, &nums[..], &ops[..]), (dup.size(), dup.num(), dup.op_type()));
 }

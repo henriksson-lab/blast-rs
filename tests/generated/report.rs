@@ -443,9 +443,6 @@ pub fn report(out: &mut Report) {
     fld!(out, "BlastInitHitList", "init_hsp_array", blast_rs::algo::blast::core::blast_extend::BlastInitHitList, init_hsp_array);
     fld!(out, "BlastInitHitList", "do_not_reallocate", blast_rs::algo::blast::core::blast_extend::BlastInitHitList, do_not_reallocate);
     rec!(out, "GapEditScript", blast_rs::algo::blast::core::gapinfo::GapEditScript);
-    fld!(out, "GapEditScript", "op_type", blast_rs::algo::blast::core::gapinfo::GapEditScript, op_type);
-    fld!(out, "GapEditScript", "num", blast_rs::algo::blast::core::gapinfo::GapEditScript, num);
-    fld!(out, "GapEditScript", "size", blast_rs::algo::blast::core::gapinfo::GapEditScript, size);
     rec!(out, "GapPrelimEditScript", blast_rs::algo::blast::core::gapinfo::GapPrelimEditScript);
     fld!(out, "GapPrelimEditScript", "op_type", blast_rs::algo::blast::core::gapinfo::GapPrelimEditScript, op_type);
     fld!(out, "GapPrelimEditScript", "num", blast_rs::algo::blast::core::gapinfo::GapPrelimEditScript, num);
