@@ -10,8 +10,9 @@ use super::dbindex_factory::CDbIndex_Factory;
 use super::dbindex_sp::*;
 use super::sequence_istream::{CSequenceIStream, TStreamPos};
 use super::sequence_istream_fasta::CSequenceIStreamFasta;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use crate::algo::blast::core::blast_def::*;
-use crate::algo::blast::core::blast_extend::{BlastInitHitList, blast_init_hit_list_free};
+use crate::algo::blast::core::blast_extend::{BlastInitHitList};
 use crate::algo::blast::core::blast_gapalign::MAX_DBSEQ_LEN;
 use crate::algo::blast::core::blast_hits::DBSEQ_CHUNK_OVERLAP;
 use ncbi_toolkit::corelib::ncbiexpt::CException;
@@ -435,28 +436,25 @@ pub struct CSearchResults {
     /// Logical sequence number of the first sequence.
     start_: TSeqNum,
     /// The combined result set.
-    results_: Vec<*mut BlastInitHitList>,
+    results_: Vec<Mutex<Option<Box<BlastInitHitList>>>>,
     /// (subject,chunk)->(logical sequence) map.
     map_: Vec<u64>,
 }
-
-// The lists of one sequence are only used by the thread that searches this sequence.
-unsafe impl Send for CSearchResults {}
-unsafe impl Sync for CSearchResults {}
 
 impl CSearchResults {
     /// `map` and `map_size`: the subject map
     pub unsafe fn new(word_size: c_ulong, start: TSeqNum, size: TSeqNum, map: *const TWord, map_size: usize) -> Self {
         let map_ = (0..map_size).map(|i| *map.add(i) as u64).collect();
-        CSearchResults { word_size_: word_size, start_: start, results_: vec![null_mut(); size as usize], map_ }
+        CSearchResults { word_size_: word_size, start_: start, results_: (0..size).map(|_| Mutex::default()).collect(), map_ }
     }
 
-    /// Get the result set for a given logical subject; null if there is none.
-    pub fn get_results(&self, seq: TSeqNum) -> *mut BlastInitHitList {
+    /// Get the result set for a given logical subject; None if there is none.
+    pub fn get_results(&self, seq: TSeqNum) -> Option<MutexGuard<'_, Option<Box<BlastInitHitList>>>> {
         if seq == 0 {
-            return null_mut();
+            return None;
         }
-        self.results_.get(seq.wrapping_sub(self.start_).wrapping_sub(1) as usize).copied().unwrap_or(null_mut())
+        let results = self.results_.get(seq.wrapping_sub(self.start_).wrapping_sub(1) as usize)?;
+        Some(results.lock().unwrap_or_else(PoisonError::into_inner)).filter(|results| results.is_some())
     }
 
     /// Get the search word size.
@@ -470,7 +468,7 @@ impl CSearchResults {
     }
 
     /// Get the result set for a given subject and chunk.
-    pub fn get_results_chunk(&self, subj: TSeqNum, chunk: TSeqNum) -> *mut BlastInitHitList {
+    pub fn get_results_chunk(&self, subj: TSeqNum, chunk: TSeqNum) -> Option<MutexGuard<'_, Option<Box<BlastInitHitList>>>> {
         self.get_results(self.map_subject(subj, chunk))
     }
 
@@ -486,31 +484,21 @@ impl CSearchResults {
             end = self.start_ + self.results_.len() as TSeqNum + 1;
         }
 
-        (start..end).any(|chunk| !self.get_results(chunk).is_null())
+        (start..end).any(|chunk| self.get_results(chunk).is_some())
     }
 
     /// Set the result set for a given logical subject.
-    pub fn set_results(&mut self, seq: TSeqNum, res: *mut BlastInitHitList) {
+    pub fn set_results(&mut self, seq: TSeqNum, res: Option<Box<BlastInitHitList>>) {
         if seq > 0
             && let Some(r) = self.results_.get_mut(seq.wrapping_sub(self.start_).wrapping_sub(1) as usize)
         {
-            *r = res;
+            *r = Mutex::new(res);
         }
     }
 
     /// Get the number of logical sequences in the results set.
     pub fn num_seq(&self) -> TSeqNum {
         self.results_.len() as TSeqNum
-    }
-}
-
-impl Drop for CSearchResults {
-    fn drop(&mut self) {
-        for &it in &self.results_ {
-            if !it.is_null() {
-                unsafe { blast_init_hit_list_free(it) };
-            }
-        }
     }
 }
 

@@ -1,6 +1,7 @@
 //! Runs a complete search, database scan to traceback, on the C or the Rust core and
 //! writes everything that comes out as text, floating point numbers as their bits.
 #![allow(dead_code)]
+use blast_rs::algo::blast::core::c_array::CArray;
 use super::messages::{CDiagnostics, FreeDiagnostics, Messages, NewDiagnostics};
 use blast_rs::algo::blast::core::blast_hspfilter::{BlastHSPPipe, BlastHSPWriter};
 use blast_rs::algo::blast::core::blast_diagnostics::BlastDiagnostics;
@@ -85,44 +86,59 @@ unsafe extern "C-unwind" fn get(h: *mut c_void, a: *mut BlastSeqSrcGetSeqArg) ->
     unsafe {
         let (db, a) = (&*(h as *mut Db), &mut *a);
         let Some(s) = db.seqs.get(a.oid as usize) else { return BLAST_SEQSRC_EOF as i16 };
-        if a.seq.is_null() { f!(db.side, blast_util::blast_seq_blk_new, oracle_blast_util__BlastSeqBlkNew, (_))(&mut a.seq); }
-        else { f!(db.side, blast_util::blast_sequence_blk_clean, oracle_blast_util__BlastSequenceBlkClean, (_))(a.seq); }
+        match &mut a.seq {
+            None => { f!(db.side, blast_util::blast_seq_blk_new, oracle_blast_util__BlastSeqBlkNew, (_))(&mut a.seq); }
+            Some(seq) => f!(db.side, blast_util::blast_sequence_blk_clean, oracle_blast_util__BlastSequenceBlkClean, (_))(seq),
+        }
         // "Protein" asks for the form the database stores: packed for nucleotides.
         if !db.protein && (a.encoding == eBlastEncodingNcbi2na || a.encoding == eBlastEncodingProtein) {
             let extra = if let Source::Sra(n) = db.source { n as usize } else { 0 };
             let s: Vec<u8> = std::iter::repeat_n(2, extra).chain(s.iter().copied()).collect();
             let plain: Vec<u8> = s.iter().map(|&b| if b < 4 { b } else { b & 3 }).collect();
-            let mut p: *mut u8 = null_mut();
-            f!(db.side, blast_util::blast_pack_dna, oracle_blast_util__BLAST_PackDNA, (_, _, _, _))(plain.as_ptr(), s.len() as i32, eBlastEncodingNucleotide, &mut p);
+            let mut packed = if db.side == Side::C {
+                let mut p: *mut u8 = null_mut();
+                crate::c_fn!(oracle_blast_util__BLAST_PackDNA: unsafe extern "C-unwind" fn(*const u8, i32, EBlastEncoding, *mut *mut u8) -> i16)(plain.as_ptr(), s.len() as i32, eBlastEncodingNucleotide, &mut p);
+                let packed = std::slice::from_raw_parts(p, s.len() / 4 + 1).to_vec();
+                libc::free(p.cast());
+                packed
+            } else {
+                blast_util::blast_pack_dna(&plain, eBlastEncodingNucleotide).to_vec()
+            };
             // Zeros behind the sequence: s_SaveSubjectOverhangs reads up to 60 bases past the end.
-            p = libc::realloc(p.cast(), s.len() / 4 + 33).cast();
-            std::ptr::write_bytes(p.add(s.len() / 4 + 1), 0, 32);
-            f!(db.side, blast_util::blast_seq_blk_set_compressed_sequence, oracle_blast_util__BlastSeqBlkSetCompressedSequence, (_, _))(a.seq, p);
-            (*a.seq).length = s.len() as i32;
+            packed.resize(s.len() / 4 + 33, 0);
+            let seq = a.seq.as_mut().unwrap();
+            f!(db.side, blast_util::blast_seq_blk_set_compressed_sequence, oracle_blast_util__BlastSeqBlkSetCompressedSequence, (_, _))(seq, array(db.side, &packed));
+            seq.length = s.len() as i32;
         } else if a.encoding == eBlastEncodingNcbi4na {
             // As s_SeqDbGetSequence does: no sentinels, `sequence` is the start of the buffer.
             let mut v: Vec<u8> = s.iter().map(|&b| TO_4NA[b as usize]).chain([0]).collect();
             fence(a, &mut v, s.len());
-            let p = libc::calloc(v.len() + 32, 1) as *mut u8;
-            std::ptr::copy_nonoverlapping(v.as_ptr(), p, v.len());
-            f!(db.side, blast_util::blast_set_up_seq_blk_new, oracle_blast_util__BlastSetUp_SeqBlkNew, (_, _, _, _))(p, s.len() as i32, &mut a.seq, 1);
-            (*a.seq).sequence = (*a.seq).sequence_start;
+            v.resize(v.len() + 32, 0);
+            let p = array(db.side, &v);
+            if db.side == Side::C {
+                crate::c_fn!(oracle_blast_util__BlastSetUp_SeqBlkNew: unsafe extern "C-unwind" fn(CArray<u8>, i32, &mut Option<Box<BLAST_SequenceBlk>>, u8) -> i16)(p, s.len() as i32, &mut a.seq, 1);
+            } else {
+                blast_util::blast_set_up_seq_blk_new(blast_util::SequenceBuffer::Allocated(p), s.len() as i32, &mut a.seq);
+            }
+            let seq = a.seq.as_mut().unwrap();
+            seq.sequence = seq.sequence_start;
         } else {
             let edge = if a.encoding == eBlastEncodingNucleotide { 15 } else { 0 };
             let mut v = s.clone();
             fence(a, &mut v, s.len());
-            f!(db.side, blast_util::blast_seq_blk_set_sequence, oracle_blast_util__BlastSeqBlkSetSequence, (_, _, _))(a.seq, buffer(&v, edge), s.len() as i32);
+            f!(db.side, blast_util::blast_seq_blk_set_sequence, oracle_blast_util__BlastSeqBlkSetSequence, (_, _, _))(a.seq.as_mut().unwrap(), buffer(db.side, &v, edge), s.len() as i32);
         }
-        (*a.seq).oid = a.oid;
-        (*a.seq).bases_offset = 0;
+        let seq = a.seq.as_mut().unwrap();
+        seq.oid = a.oid;
+        seq.bases_offset = 0;
         if a.encoding == eBlastEncodingNcbi2na || a.encoding == eBlastEncodingProtein {
-            if let Source::Sra(n) = db.source { (*a.seq).bases_offset = n }
+            if let Source::Sra(n) = db.source { seq.bases_offset = n }
             if let Source::Masked(kind) = db.source {
                 // What the masks leave: three pieces, each long enough for a word.
                 let n = s.len() as i32;
                 let (p, q) = (n / 3, 2 * n / 3);
                 let mut r = [SSeqRange { left: 0, right: p }, SSeqRange { left: p + 21, right: q }, SSeqRange { left: q + 7, right: n }];
-                f!(db.side, blast_util::blast_seq_blk_set_seq_ranges, oracle_blast_util__BlastSeqBlkSetSeqRanges, (_, _, _, _, _))(a.seq, r.as_mut_ptr(), 3, 1, kind);
+                f!(db.side, blast_util::blast_seq_blk_set_seq_ranges, oracle_blast_util__BlastSeqBlkSetSeqRanges, (_, _, _, _, _))(seq, r.as_mut_ptr(), 3, 1, kind);
             }
         }
         BLAST_SEQSRC_SUCCESS as i16
@@ -131,14 +147,14 @@ unsafe extern "C-unwind" fn get(h: *mut c_void, a: *mut BlastSeqSrcGetSeqArg) ->
 /// Outside the ranges asked for the buffer holds the fence value, as CSeqDB leaves it.
 unsafe fn fence(a: &BlastSeqSrcGetSeqArg, v: &mut [u8], n: usize) {
     unsafe {
-        if a.ranges.is_null() || a.reset_ranges != 0 { return }
-        let r = std::slice::from_raw_parts((*a.ranges).ranges, 2 * (*a.ranges).num_ranges as usize);
+        let Some(ranges) = a.ranges.as_ref().filter(|_| a.reset_ranges == 0) else { return };
+        let r = std::slice::from_raw_parts(ranges.ranges.raw(), 2 * ranges.num_ranges as usize);
         for i in 0..n { if !r.chunks(2).any(|x| i as i32 >= x[0] && (i as i32) < x[1]) { v[i] = 201 } }
     }
 }
 unsafe extern "C-unwind" fn set_ranges(_: *mut c_void, _: *mut BlastSeqSrcSetRangesArg) {}
 unsafe extern "C-unwind" fn release(h: *mut c_void, a: *mut BlastSeqSrcGetSeqArg) {
-    unsafe { f!((*(h as *mut Db)).side, blast_util::blast_sequence_blk_clean, oracle_blast_util__BlastSequenceBlkClean, (_))((*a).seq); }
+    unsafe { f!((*(h as *mut Db)).side, blast_util::blast_sequence_blk_clean, oracle_blast_util__BlastSequenceBlkClean, (_))((*a).seq.as_mut().unwrap()); }
 }
 unsafe extern "C-unwind" fn next(h: *mut c_void, i: *mut BlastSeqSrcIterator) -> i32 {
     unsafe {
@@ -149,8 +165,8 @@ unsafe extern "C-unwind" fn next(h: *mut c_void, i: *mut BlastSeqSrcIterator) ->
     }
 }
 unsafe extern "C-unwind" fn reset(_: *mut c_void) {}
-unsafe extern "C-unwind" fn construct(s: *mut BlastSeqSrc, arg: *mut c_void) -> *mut BlastSeqSrc {
-    unsafe {
+unsafe extern "C-unwind" fn construct(mut s: Box<BlastSeqSrc>, arg: *mut c_void) -> Option<Box<BlastSeqSrc>> {
+    {
         let x = &mut *s;
         x.data_structure = arg;
         x.get_num_seqs = Some(num);
@@ -169,14 +185,15 @@ unsafe extern "C-unwind" fn construct(s: *mut BlastSeqSrc, arg: *mut c_void) -> 
         x.release_sequence = Some(release);
         x.iter_next = Some(next);
         x.reset_chunk_iterator = Some(reset);
-        s
+        Some(s)
     }
 }
 
 pub unsafe fn source(side: Side, db: *mut Db) -> *mut BlastSeqSrc {
     let info = BlastSeqSrcNewInfo { constructor: Some(construct), ctor_argument: db.cast() };
-    unsafe { f!(side, blast_seqsrc::blast_seq_src_new, oracle_blast_seqsrc__BlastSeqSrcNew, (_))(&info) }
+    given(unsafe { f!(side, blast_seqsrc::blast_seq_src_new, oracle_blast_seqsrc__BlastSeqSrcNew, (_))(&info) })
 }
+pub unsafe fn free_source(side: Side, mut src: *mut BlastSeqSrc) { unsafe { give_back(side, blast_oracle::generated::oracle_blast_seqsrc__BlastSeqSrcFree as _, own(&mut src).take()) } }
 
 thread_local! { static INDEX: std::cell::RefCell<(Vec<u8>, Vec<Vec<u8>>, Side, bool)> = const { std::cell::RefCell::new((vec![], vec![], Side::C, false)) }; }
 /// Every fourth sequence counts as outside the index (eNotIndexed).
@@ -191,22 +208,25 @@ unsafe extern "C-unwind" fn index_seeds(oid: i32, _chunk: i32, list: *mut blast_
         for (k, w) in s.windows(16).enumerate() { for &a in at.get(w).into_iter().flatten() {
             // For reads one seed on a byte edge for each stretch.
             if *once && (k % 4 != 0 || k >= 4 && a >= 4 && q.get(a - 4..a) == Some(&s[k - 4..k])) { continue }
-            f!(*side, blast_extend::blast_save_initial_hit, oracle_blast_extend__BLAST_SaveInitialHit, (_, _, _, _))(list, a as i32, k as i32, null_mut());
+            f!(*side, blast_extend::blast_save_initial_hit, oracle_blast_extend__BLAST_SaveInitialHit, (_, _, _, _))(&mut *list, a as i32, k as i32, None);
         } }
         16
     })
 }
 
-/// malloc'ed copy with sentinels at both ends; the core frees it.
-pub unsafe fn buffer(s: &[u8], edge: u8) -> *mut u8 {
+/// An array that the core of this side frees. Nothing here may free that of C, or ask for its length
+pub unsafe fn array(side: Side, s: &[u8]) -> CArray<u8> {
     unsafe {
-        let p = libc::calloc(s.len() + 34, 1) as *mut u8;
-        *p = edge;
-        std::ptr::copy_nonoverlapping(s.as_ptr(), p.add(1), s.len());
-        *p.add(s.len() + 1) = edge;
-        p
+        if side == Side::Rust { return s.into() }
+        let p = libc::malloc(s.len()) as *mut u8;
+        std::ptr::copy_nonoverlapping(s.as_ptr(), p, s.len());
+        std::mem::transmute(p)
     }
 }
+/// The same with sentinels at both ends
+pub unsafe fn buffer(side: Side, s: &[u8], edge: u8) -> CArray<u8> { unsafe { array(side, &[&[edge], s, &[edge], &[0; 32]].concat()) } }
+/// Frees what `setup_queries()` made
+pub unsafe fn free_blk(side: Side, mut blk: *mut BLAST_SequenceBlk) { unsafe { give_back(side, blast_oracle::generated::oracle_blast_util__BlastSequenceBlkFree as _, own(&mut blk).take()) } }
 
 pub struct Opts {
     pub lut: *mut LookupTableOptions, pub qsup: *mut QuerySetUpOptions, pub word: *mut BlastInitialWordOptions, pub ext: *mut BlastExtensionOptions, pub hit: *mut BlastHitSavingOptions,
@@ -256,21 +276,21 @@ pub unsafe fn setup_queries(side: Side, program: EBlastProgramType, queries: &[V
         let mut frames: Vec<Vec<u8>> = vec![];
         for q in queries {
             if translated {
-                let na4 = buffer(&q.iter().map(|&b| TO_4NA[b as usize]).collect::<Vec<_>>(), 0);
+                let na4: Vec<u8> = [0].into_iter().chain(q.iter().map(|&b| TO_4NA[b as usize])).chain([0; 33]).collect();
+                let na4 = &na4[1..];
                 let (mut out, mut off): (*mut u8, *mut u32) = (null_mut(), null_mut());
                 let (mut out_owner, mut off_owner) = (None, None);
                 let (len, code) = (q.len() as i32, genetic_code(side));
                 if side == Side::C {
-                    crate::c_fn!(oracle_blast_util__BLAST_GetAllTranslations: unsafe extern "C-unwind" fn(*const u8, EBlastEncoding, i32, *const u8, *mut *mut u8, *mut *mut u32, *mut *mut u8) -> i16)(na4.add(1), eBlastEncodingNcbi4na, len, code, &mut out, &mut off, null_mut());
+                    crate::c_fn!(oracle_blast_util__BLAST_GetAllTranslations: unsafe extern "C-unwind" fn(*const u8, EBlastEncoding, i32, *const u8, *mut *mut u8, *mut *mut u32, *mut *mut u8) -> i16)(na4.as_ptr(), eBlastEncodingNcbi4na, len, code, &mut out, &mut off, null_mut());
                 } else {
-                    blast_rs::algo::blast::core::blast_util::blast_get_all_translations(na4.add(1), eBlastEncodingNcbi4na, len, code, Some(&mut out_owner), Some(&mut off_owner), null_mut());
+                    blast_rs::algo::blast::core::blast_util::blast_get_all_translations(na4.as_ptr(), eBlastEncodingNcbi4na, len, code, Some(&mut out_owner), Some(&mut off_owner), None);
                     (out, off) = (out_owner.as_mut().unwrap().as_mut_ptr(), off_owner.as_mut().unwrap().as_mut_ptr());
                 }
                 for i in 0..6 {
                     let (a, b) = (*off.add(i) as usize, *off.add(i + 1) as usize);
                     frames.push(std::slice::from_raw_parts(out.add(a + 1), b - a - 1).to_vec());
                 }
-                libc::free(na4 as *mut c_void);
                 if side == Side::C { libc::free(out.cast()); libc::free(off.cast()) }
             } else {
                 frames.push(q.clone());
@@ -284,7 +304,7 @@ pub unsafe fn setup_queries(side: Side, program: EBlastProgramType, queries: &[V
             *contexts = libc::realloc((*contexts).cast(), (n + 6) * size_of::<BlastContextInfo>()).cast();
             std::ptr::write_bytes((*contexts).add(n), 0, 6);
         } else {
-            let contexts = &mut *contexts.cast::<blast_rs::algo::blast::core::c_array::CArray<BlastContextInfo>>();
+            let contexts = &mut *contexts.cast::<CArray<BlastContextInfo>>();
             let mut more = contexts.to_vec();
             more.resize(n + 6, BlastContextInfo::default());
             *contexts = more[..].into();
@@ -299,10 +319,10 @@ pub unsafe fn setup_queries(side: Side, program: EBlastProgramType, queries: &[V
         }
         (*info).max_length = frames.iter().map(|s| s.len()).max().unwrap() as u32;
         (*info).min_length = frames.iter().map(|s| s.len()).min().unwrap() as u32;
-        let mut blk = null_mut();
+        let mut blk: Option<Box<BLAST_SequenceBlk>> = None;
         f!(side, blast_util::blast_seq_blk_new, oracle_blast_util__BlastSeqBlkNew, (_))(&mut blk);
-        f!(side, blast_util::blast_seq_blk_set_sequence, oracle_blast_util__BlastSeqBlkSetSequence, (_, _, _))(blk, buffer(&all, edge), all.len() as i32);
-        (blk, info)
+        f!(side, blast_util::blast_seq_blk_set_sequence, oracle_blast_util__BlastSeqBlkSetSequence, (_, _, _))(blk.as_mut().unwrap(), buffer(side, &all, edge), all.len() as i32);
+        (given(blk), info)
     }
 }
 
@@ -310,10 +330,11 @@ pub fn hex(x: f64) -> String { if x.is_nan() { return "NaN".into() } format!("{x
 
 pub unsafe fn show_hsp(o: &mut String, h: *mut BlastHSP) {
     unsafe {
-        let h = &*h;
+        let h = &mut *h;
         let seg = |s: &BlastSeg| (s.frame, s.offset, s.end, s.gapped_start);
         write!(o, "  hsp {} id {} pos {} bits {} e {} ctx {} num {} adj {} q{:?} s{:?}", h.score, h.num_ident, h.num_positives, hex(h.bit_score), hex(h.evalue), h.context, h.num, h.comp_adjustment_method, seg(&h.query), seg(&h.subject)).unwrap();
-        if let Some(g) = &h.gap_info { for (op, n) in g.op_type().iter().zip(g.num()) { write!(o, " {op}x{n}").unwrap(); } }
+        if let Some(g) = &mut (*h).gap_info { let (ops, nums) = super::gaps::script_arrays(g); for (op, n) in ops.iter().zip(nums) { write!(o, " {op}x{n}").unwrap(); } }
+        let h = &*h;
         if let Some(p) = &h.pat_info { write!(o, " pat {} {}", p.index, p.length).unwrap(); }
         o.push('\n');
     }
@@ -478,9 +499,9 @@ pub fn search(side: Side, spec: &Spec) -> String {
         give_back(side, blast_oracle::generated::oracle_blast_filter__BlastSeqLocFree as _, segs);
         give_back(side, blast_oracle::generated::oracle_blast_filter__BlastMaskLocFree as _, mask);
         f!(side, blast_stat::blast_score_blk_free, oracle_blast_stat__BlastScoreBlkFree, (_))(sbp);
-        f!(side, blast_util::blast_sequence_blk_free, oracle_blast_util__BlastSequenceBlkFree, (_))(blk);
+        free_blk(side, blk);
         free_info(side, info);
-        f!(side, blast_seqsrc::blast_seq_src_free, oracle_blast_seqsrc__BlastSeqSrcFree, (_))(src);
+        free_source(side, src);
     }
     o
 }

@@ -1,4 +1,5 @@
 //! Port of `src/algo/blast/vdb/error_priv.h` and `error_priv.c` (NCBI BLAST+ 2.17.0): the internal error messages.
+use crate::algo::blast::core::c_array::CText;
 use super::vdb_blast::RCExplain;
 use crate::algo::blast::core::ncbi_std::*;
 use core::ffi::{CStr, c_char};
@@ -116,7 +117,7 @@ pub unsafe fn vdbsrc_release_error_msg(vdb_err_msg: *mut TVDBErrMsg) {
 }
 
 /// Format the error message as a user-readable string, to be freed by the caller.
-pub unsafe fn vdbsrc_format_error_msg(err_msg: *mut *mut c_char, vdb_err_msg: *const TVDBErrMsg) {
+pub unsafe fn vdbsrc_format_error_msg(vdb_err_msg: *const TVDBErrMsg) -> CText {
     // Select the message prefix
     let msg_prefix: &str = match (*vdb_err_msg).localCode {
         eVDBSRC_NO_ERROR => "No errors reported",
@@ -163,6 +164,5 @@ pub unsafe fn vdbsrc_format_error_msg(err_msg: *mut *mut c_char, vdb_err_msg: *c
         text.extend_from_slice(b": ");
         text.extend_from_slice(CStr::from_ptr(buffer.as_ptr()).to_bytes());
     }
-    text.push(0);
-    *err_msg = libc::strdup(text.as_ptr().cast());
+    CText::from(&text[..])
 }

@@ -48,6 +48,12 @@ pub union BlastOffsetPair {
     pub phi_offsets: BlastOffsetPair_phi_offsets,
 }
 
+impl Default for BlastOffsetPair {
+    fn default() -> Self {
+        BlastOffsetPair { qs_offsets: BlastOffsetPair_qs_offsets { q_off: 0, s_off: 0 } }
+    }
+}
+
 /// Unnamed struct inside the C type.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -186,7 +192,7 @@ pub const eHardSubjMasking: ESubjectMaskingType = eSoftSubjMasking + 1;
 
 /// Structure to hold a sequence.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Default)]
 pub struct BLAST_SequenceBlk {
     /// Sequence used for search (could be translation).
     pub sequence: *mut u8,

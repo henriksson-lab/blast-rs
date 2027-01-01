@@ -82,3 +82,10 @@ s_ProcessHSPList | y | the new hit is not in the list yet, so its `next` is null
 s_DominateTest | p | may be the new hit, which is not in the list yet, so its `next` is null
 s_ProcessCTree | x | the new hit is not in the list yet, so its `next` is null
 s_CTreeNodeNew | parent | its list is taken out while it is distributed, so `hsplist` is null
+BlastSequenceBlkClean | function | the original calls it from BlastSequenceBlkFree(), the port when a block goes out of scope. Compared directly in tests/diff_direct.rs
+s_BlastSequenceBlkFreeSeqRanges | function | called by BlastSequenceBlkClean(), and compared with it in tests/diff_direct.rs
+s_LinkHSPStructReset | lhsp? | the original allocates it in the first call, the port has it on the stack
+BlastInitHitListReset | function | the original also calls it when it frees a list, the port does not. Compared directly in tests/diff_direct.rs
+s_BlastInitHitListClean | function | as BlastInitHitListReset(); compared through BlastInitHitListMove() in tests/diff_direct.rs
+s_LinkHSPStructReset | return | the same structure, which the port does not return
+s_LinkHSPStructReset | lhsp | there is none yet in the first call of the original; s_BlastEvenGapLinkHSPs() is compared with what it does to the HSPs

@@ -124,16 +124,12 @@ fn s_instance() -> Option<Arc<dyn CIndexedDb>> {
 
 /// `results->GetResults(oid, chunk)` and what to do with them
 fn s_move_results(results: &CSearchResults, oid: TSeqNum, chunk: TSeqNum, init_hitlist: &mut BlastInitHitList) -> c_ulong {
-    let res = results.get_results_chunk(oid, chunk);
-    // Safety: one thread at a time asks for a sequence, so the list of seeds is its own
-    unsafe {
-        if !res.is_null() {
-            blast_init_hit_list_move(init_hitlist, res);
-            results.get_word_size()
-        } else {
-            blast_init_hit_list_reset(init_hitlist);
-            0
-        }
+    if let Some(res) = results.get_results_chunk(oid, chunk).as_mut().and_then(|res| res.as_mut()) {
+        blast_init_hit_list_move(init_hitlist, res);
+        results.get_word_size()
+    } else {
+        blast_init_hit_list_reset(init_hitlist);
+        0
     }
 }
 
@@ -512,17 +508,14 @@ impl CIndexedDb_New {
         }
         let new_vol_idx = self.find_volume(oid as usize);
         let vi = &self.volumes_[new_vol_idx];
-        if !vi.has_index {
-            *vol_idx = new_vol_idx as i32;
-            return Ok(());
-        }
         let _lock = s_lock(&self.mtx_);
         let mut res = s_write(&self.results_holder_[new_vol_idx]);
         let min_vol_idx = if *vol_idx == -1 { 0 } else { *vol_idx as usize };
 
-        if res.ref_count <= 0 {
+        // (The original returns here if the volume has no index, and keeps the results of those before it. The next
+        // queries then get these, which are empty by then: BLAST-B023.)
+        if vi.has_index && res.ref_count <= 0 {
             res.ref_count = res.ref_count.wrapping_add(self.n_threads_.load(Relaxed) as i32);
-            debug_assert!(vi.has_index);
             // (The original also has an exception for a null pointer here, which its Load doesn't return.)
             let index = CDbIndex::load(&vi.name, false)?;
             let locs_wrap = deref(s_lock(&self.m_locs_wrap).clone())?;

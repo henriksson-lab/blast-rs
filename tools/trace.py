@@ -166,9 +166,10 @@ for i, r in enumerate(rows):
                 ptr('trace_r.as_deref().map_or(core::ptr::null(), |p| core::ptr::from_ref(p))', 'trace_r', f'*mut {m.group(1)}')
             else:
                 ptr('trace_r', 'trace_r', ret)
-    # Rust: the body becomes a closure
+    # Rust: the body becomes a closure; what it returns a reference into has to be moved into it
+    own = ' '.join(f'let {a} = {a};' for a, t in ps if '&mut ' in t) if '&mut ' in ret else ''
     e = src[f].index('\n}\n', k.end() - 1)
-    rs.setdefault(f, []).append((k.end(), f'    {" ".join(pre)}\n    unsafe {{ crate::trace::event(1, {i}, 0, &[{", ".join(rv)}], &[]) }};\n    let trace_r{": " + ret if ret else ""} = (move || {("-> " + ret) if ret else ""} {{\n'))
+    rs.setdefault(f, []).append((k.end(), f'    {" ".join(pre)}\n    unsafe {{ crate::trace::event(1, {i}, 0, &[{", ".join(rv)}], &[]) }};\n    let trace_r{": " + ret if ret else ""} = (move || {("-> " + ret) if ret else ""} {{ {own}\n'))
     rs[f].append((e + 1, f'    }})();\n    unsafe {{ crate::trace::event(1, {i}, 1, &[{", ".join(rr)}], &[{", ".join(rp)}]) }};\n    trace_r\n'))
     # C: the body becomes a function of its own
     a, b, z = n['b'][0][1], body['b'][0][1], body['e'][0][1] + 1

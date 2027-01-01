@@ -16,7 +16,7 @@ use crate::algo::blast::core::blast_util::{blast_context_to_frame, blast_get_num
 use crate::algo::blast::core::c_array::{CArray, CText, TextRef};
 use ncbi_toolkit::c_compat::qsort_slice;
 use crate::algo::blast::core::jumper::filter_queries_for_mapping;
-use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, MAX, NULLB, TRUE, blast_mem_dup};
+use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, MAX, NULLB, TRUE};
 
 // ===== include/algo/blast/core/blast_filter.h =====
 
@@ -1238,10 +1238,8 @@ pub unsafe extern "C-unwind" fn blast_set_up_mask_query(
     total_length = (*query_info).contexts()[(*query_info).last_context() as usize].query_offset
         + (*query_info).contexts()[(*query_info).last_context() as usize].query_length
         + 2;
-    (*query_blk).sequence_start_nomask =
-        blast_mem_dup((*query_blk).sequence_start.cast(), total_length as usize).cast();
-    (*query_blk).sequence_nomask = (*query_blk).sequence_start_nomask.add(1);
-    (*query_blk).nomask_allocated = TRUE;
+    let nomask = CArray::from(core::slice::from_raw_parts((*query_blk).sequence_start, total_length as usize));
+    (*query_blk).own_nomask(nomask);
 
     context = (*query_info).first_context;
     while context <= (*query_info).last_context() {

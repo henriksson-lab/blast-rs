@@ -52,12 +52,17 @@ pub const kSeqDBEntryNotFound: TOid = -1;
 /// Several entries found for one id
 pub const kSeqDBEntryDuplicate: TOid = -2;
 
-/// Certain methods have an "Alloc" version. When these methods are used, the following constants
-/// (which mirror `calloc`, `new[]` and SeqDB's own) say which kind of memory to return.
-pub type ESeqDBAllocType = i32;
-pub const eAtlas: ESeqDBAllocType = 0;
-pub const eMalloc: ESeqDBAllocType = 1;
-pub const eNew: ESeqDBAllocType = 2;
+/// What a sequence with ambiguities is written to: an array of the caller's choice, where the original has `ESeqDBAllocType`
+pub trait TSeqDBBuffer: std::ops::DerefMut<Target = [u8]> + Sized {
+    /// None if there isn't enough memory
+    fn with_zeros(length: usize) -> Option<Self>;
+}
+
+impl TSeqDBBuffer for Vec<u8> {
+    fn with_zeros(length: usize) -> Option<Self> {
+        Some(vec![0; length])
+    }
+}
 
 /// Trace ID. `CSeqDBIsam` has its own `TTi`, which is signed.
 pub type TTi = u64;

@@ -1,7 +1,6 @@
 //! Port of `include/algo/blast/core/blast_sw.h` and `src/algo/blast/core/blast_sw.c` (NCBI BLAST+ 2.17.0).
 
 use core::ptr::null_mut;
-use libc::{calloc, free, malloc, memset};
 use crate::algo::blast::core::blast_stat::{lend_pssm_data, pssm_data, score_matrix};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, NUM_FRAMES};
 use crate::algo::blast::core::blast_diagnostics::BlastGappedStats;
@@ -82,8 +81,8 @@ pub unsafe extern "C-unwind" fn s_smith_waterman_score_only(
     if b_size + 1 > dp_mem.len() as i32 {
         *dp_mem = vec![BlastGapDP::default(); MAX(b_size + 100, 2 * dp_mem.len() as i32) as usize];
     }
+    dp_mem[..(b_size + 1) as usize].fill(BlastGapDP::default());
     scores = dp_mem.as_mut_ptr();
-    memset(scores.cast(), 0, (b_size + 1) as usize * size_of::<BlastGapDP>());
     final_best_score = 0;
 
     i = 1;
@@ -185,8 +184,8 @@ pub unsafe extern "C-unwind" fn s_nucl_smith_waterman(
     if a_size + 1 > dp_mem.len() as i32 {
         *dp_mem = vec![BlastGapDP::default(); MAX(a_size + 100, 2 * dp_mem.len() as i32) as usize];
     }
+    dp_mem[..(a_size + 1) as usize].fill(BlastGapDP::default());
     scores = dp_mem.as_mut_ptr();
-    memset(scores.cast(), 0, (a_size + 1) as usize * size_of::<BlastGapDP>());
     final_best_score = 0;
 
     i = 1;
@@ -437,7 +436,7 @@ pub unsafe extern "C-unwind" fn s_get_traceback(
 /// Auxiliary structures for Smith-Waterman alignment
 ///  with traceback
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct BlastGapSW {
     /// Score of best alignment at this position
     pub best: i32,
@@ -522,8 +521,10 @@ pub unsafe extern "C-unwind" fn smith_waterman_score_with_traceback(
     }
 
     /* allocate space for scratch structures */
-    scores = calloc((b_size + 1) as usize, size_of::<BlastGapSW>()).cast();
-    traceback_array = malloc(((a_size + 1) * (b_size + 1)) as usize * size_of::<u8>()).cast();
+    let mut score_row = vec![BlastGapSW::default(); (b_size + 1) as usize];
+    let mut traceback_rows = vec![0u8; ((a_size + 1) * (b_size + 1)) as usize];
+    scores = score_row.as_mut_ptr();
+    traceback_array = traceback_rows.as_mut_ptr();
     traceback_row = traceback_array;
     i = 0;
     while i <= b_size {
@@ -718,9 +719,6 @@ pub unsafe extern "C-unwind" fn smith_waterman_score_with_traceback(
         }
         i += 1;
     }
-
-    free(scores.cast());
-    free(traceback_array.cast());
 }
 
 /// See blast_sw.h for details

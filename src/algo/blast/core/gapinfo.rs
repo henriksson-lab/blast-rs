@@ -1,9 +1,7 @@
 //! Port of `include/algo/blast/core/gapinfo.h` and `src/algo/blast/core/gapinfo.c` (NCBI BLAST+ 2.17.0).
 
+use crate::algo::blast::core::c_array::CArray;
 use core::mem::offset_of;
-use core::ptr::NonNull;
-use core::slice::{from_raw_parts, from_raw_parts_mut};
-use libc::{calloc, free, realloc};
 
 // ===== include/algo/blast/core/gapinfo.h =====
 
@@ -35,32 +33,20 @@ pub const eGapAlignInvalid: EGapAlignOpType = 8;
 #[repr(C)]
 pub struct GapEditScript {
     /// Array of type of operation
-    op_type: NonNull<EGapAlignOpType>,
+    op_type: CArray<EGapAlignOpType>,
     /// Array of number of operations
-    num: NonNull<i32>,
-    /// Size of above arrays.
+    num: CArray<i32>,
+    /// Size of above arrays. They can be longer
     size: i32,
 }
 
 // As in the original; tests/layout.rs can't see the fields.
 const _: () = assert!(offset_of!(GapEditScript, op_type) == 0 && offset_of!(GapEditScript, num) == size_of::<usize>() && offset_of!(GapEditScript, size) == 2 * size_of::<usize>());
 
-// SAFETY: nothing else has the arrays
-unsafe impl Send for GapEditScript {}
-// SAFETY: as above; they only change through `&mut`
-unsafe impl Sync for GapEditScript {}
-
 impl GapEditScript {
     fn with_size(size: i32) -> GapEditScript {
-        // SAFETY: at least one element is asked for, and the memory is set to 0
-        unsafe {
-            let n = size.max(1) as usize;
-            GapEditScript {
-                op_type: NonNull::new(calloc(n, size_of::<EGapAlignOpType>()).cast()).expect("out of memory"),
-                num: NonNull::new(calloc(n, size_of::<i32>()).cast()).expect("out of memory"),
-                size,
-            }
-        }
+        let n = size.max(1) as usize;
+        GapEditScript { op_type: CArray::with_defaults(n), num: CArray::with_defaults(n), size }
     }
 
     pub fn size(&self) -> i32 {
@@ -69,14 +55,12 @@ impl GapEditScript {
 
     /// The type of each operation
     pub fn op_type(&self) -> &[EGapAlignOpType] {
-        // SAFETY: both arrays have at least `size` elements, which were set to 0 or later to something else
-        unsafe { from_raw_parts(self.op_type.as_ptr(), self.size as usize) }
+        &self.op_type[..self.size as usize]
     }
 
     /// The number of operations of each
     pub fn num(&self) -> &[i32] {
-        // SAFETY: as above
-        unsafe { from_raw_parts(self.num.as_ptr(), self.size as usize) }
+        &self.num[..self.size as usize]
     }
 
     pub fn num_mut(&mut self) -> &mut [i32] {
@@ -85,8 +69,7 @@ impl GapEditScript {
 
     /// Both arrays, `op_type` and `num`
     pub fn arrays(&mut self) -> (&mut [EGapAlignOpType], &mut [i32]) {
-        // SAFETY: as above, and the arrays don't overlap
-        unsafe { (from_raw_parts_mut(self.op_type.as_ptr(), self.size as usize), from_raw_parts_mut(self.num.as_ptr(), self.size as usize)) }
+        (&mut self.op_type[..self.size as usize], &mut self.num[..self.size as usize])
     }
 
     /// Leaves only the first `size` elements.
@@ -106,13 +89,12 @@ impl GapEditScript {
     /// Adds an element at the end.
     pub fn push(&mut self, op_type: EGapAlignOpType, num: i32) {
         let n = self.size as usize;
-        // SAFETY: the arrays are from `calloc` or `realloc`, and have room for element n afterwards
-        unsafe {
-            self.op_type = NonNull::new(realloc(self.op_type.as_ptr().cast(), (n + 1) * size_of::<EGapAlignOpType>()).cast()).expect("out of memory");
-            self.num = NonNull::new(realloc(self.num.as_ptr().cast(), (n + 1) * size_of::<i32>()).cast()).expect("out of memory");
-            self.op_type.add(n).write(op_type);
-            self.num.add(n).write(num);
+        if n == self.num.len() {
+            self.op_type.grow(n + 1);
+            self.num.grow(n + 1);
         }
+        self.op_type[n] = op_type;
+        self.num[n] = num;
         self.size += 1;
     }
 
@@ -133,16 +115,6 @@ impl Clone for GapEditScript {
         op_type.copy_from_slice(self.op_type());
         num.copy_from_slice(self.num());
         new
-    }
-}
-
-impl Drop for GapEditScript {
-    fn drop(&mut self) {
-        // SAFETY: the arrays are from `calloc` or `realloc`, and this structure's alone
-        unsafe {
-            free(self.op_type.as_ptr().cast());
-            free(self.num.as_ptr().cast());
-        }
     }
 }
 

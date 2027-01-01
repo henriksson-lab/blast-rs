@@ -2,7 +2,7 @@
 
 use core::ffi::{c_long, c_void};
 use core::ptr::{null, null_mut};
-use libc::{calloc, free, memset};
+use libc::memset;
 use ncbi_toolkit::c_compat::qsort_array;
 use ncbi_toolkit::c_compat::getenv;
 use crate::algo::blast::core::c_array::CArray;
@@ -116,10 +116,9 @@ pub const SUBJECT_INDEX_WORD_LENGTH: i32 = 4;
 
 /// Index for a chunk of a subject sequence
 #[repr(C)]
-#[derive(Clone, Copy)]
 pub struct SubjectIndex {
     /// Array of lookup tables
-    pub lookups: *mut *mut BlastNaLookupTable,
+    pub lookups: CArray<*mut BlastNaLookupTable>,
     /// Number of bases covered by each lookup table
     pub width: i32,
     /// Number of lookup tables used
@@ -3416,7 +3415,7 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                     let mut word: i32;
                     let from: i32;
                     let mut s_pos: i32;
-                    let mut it: *mut SubjectIndexIterator = null_mut();
+                    let mut it: Option<SubjectIndexIterator> = None;
                     let mut i: i32;
 
                     /* skip over ambiguous bases */
@@ -3465,7 +3464,7 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                     );
 
                     /* for each word match position in the subject */
-                    s_pos = subject_index_iterator_next(it);
+                    s_pos = subject_index_iterator_next(it.as_mut());
                     while s_pos >= 0 {
                         let mut qt: i32;
                         let mut st: i32;
@@ -3505,7 +3504,7 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                             debug_assert!(qt - qf == st - sf);
 
                             if qt - qf < 5 || qf > (*new_hsp).query.end + 1 || qf <= (*new_hsp).query.offset {
-                                s_pos = subject_index_iterator_next(it);
+                                s_pos = subject_index_iterator_next(it.as_mut());
                                 continue;
                             }
 
@@ -3522,7 +3521,7 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                             }
 
                             if qf >= qt {
-                                s_pos = subject_index_iterator_next(it);
+                                s_pos = subject_index_iterator_next(it.as_mut());
                                 continue;
                             }
 
@@ -3551,9 +3550,8 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                                 return -1;
                             }
                         }
-                        s_pos = subject_index_iterator_next(it);
+                        s_pos = subject_index_iterator_next(it.as_mut());
                     }
-                    it = subject_index_iterator_free(it);
                     q += 1;
                     round += 1;
                 }
@@ -3610,7 +3608,7 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                     let mut word: i32;
                     let from: i32;
                     let mut s_pos: i32;
-                    let mut it: *mut SubjectIndexIterator = null_mut();
+                    let mut it: Option<SubjectIndexIterator> = None;
                     let mut i: i32;
 
                     /* skip over ambiguous bases */
@@ -3655,7 +3653,7 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                     );
 
                     /* for each word match position in the subject */
-                    s_pos = subject_index_iterator_prev(it);
+                    s_pos = subject_index_iterator_prev(it.as_mut());
                     while s_pos >= 0 {
                         /* try extending left */
                         let mut k: i32 = q;
@@ -3692,7 +3690,7 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                                 || s >= (*new_hsp).subject.offset
                                 || (*new_hsp).query.offset > qt + 1
                             {
-                                s_pos = subject_index_iterator_prev(it);
+                                s_pos = subject_index_iterator_prev(it.as_mut());
                                 continue;
                             }
 
@@ -3709,7 +3707,7 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                             }
 
                             if k >= qt {
-                                s_pos = subject_index_iterator_prev(it);
+                                s_pos = subject_index_iterator_prev(it.as_mut());
                                 continue;
                             }
 
@@ -3737,9 +3735,8 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                                 return -1;
                             }
                         }
-                        s_pos = subject_index_iterator_prev(it);
+                        s_pos = subject_index_iterator_prev(it.as_mut());
                     }
-                    it = subject_index_iterator_free(it);
                     q -= 1;
                     round += 1;
                 }
@@ -3751,113 +3748,50 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
     hits_extended
 }
 
-pub unsafe extern "C-unwind" fn subject_index_free(sindex: *mut SubjectIndex) -> *mut SubjectIndex {
-    if sindex.is_null() {
-        return null_mut();
-    }
-
-    if !(*sindex).lookups.is_null() {
-        let mut i: i32;
-        i = 0;
-        while i < (*sindex).num_lookups {
-            if !(*(*sindex).lookups.offset(i as isize)).is_null() {
-                blast_na_lookup_table_destruct(*(*sindex).lookups.offset(i as isize));
+impl Drop for SubjectIndex {
+    fn drop(&mut self) {
+        for &lookup in &*self.lookups {
+            if !lookup.is_null() {
+                // SAFETY: it is from subject_index_new()
+                unsafe { blast_na_lookup_table_destruct(lookup) };
             }
-            i += 1;
         }
-        free((*sindex).lookups.cast());
     }
-
-    free(sindex.cast());
-    null_mut()
-}
-
-pub unsafe extern "C-unwind" fn s_subject_index_new_cleanup(
-    sequence: *mut BLAST_SequenceBlk,
-    opt: *mut LookupTableOptions,
-    query_opt: *mut QuerySetUpOptions,
-    sindex: *mut SubjectIndex,
-) {
-    if !sequence.is_null() {
-        if !(*sequence).sequence.is_null() {
-            free((*sequence).sequence.cast());
-        }
-        free(sequence.cast());
-    }
-
-    if !opt.is_null() {
-        free(opt.cast());
-    }
-
-    if !query_opt.is_null() {
-        free(query_opt.cast());
-    }
-
-    subject_index_free(sindex);
 }
 
 pub unsafe extern "C-unwind" fn subject_index_new(
     subject: *mut BLAST_SequenceBlk,
     width: i32,
     word_size: i32,
-) -> *mut SubjectIndex {
+) -> Box<SubjectIndex> {
     let mut i: i32;
-    let mut sequence: *mut BLAST_SequenceBlk = null_mut();
-    let mut opt: *mut LookupTableOptions = null_mut();
-    let mut query_opt: *mut QuerySetUpOptions = null_mut();
-    let mut retval: *mut SubjectIndex = null_mut();
     let num_lookups: i32 = (*subject).length / width + 1;
 
-    sequence = calloc(1, size_of::<BLAST_SequenceBlk>()).cast();
-    if sequence.is_null() {
-        return null_mut();
-    }
+    let mut sequence = BLAST_SequenceBlk::default();
 
     /* convert subject sequence to blastna */
-    (*sequence).sequence = calloc((*subject).length as usize, size_of::<u8>()).cast();
-    if (*sequence).sequence.is_null() {
-        free(sequence.cast());
-        return null_mut();
-    }
+    let mut bases = vec![0u8; (*subject).length as usize];
+    sequence.sequence = bases.as_mut_ptr();
 
     i = 0;
     while i < (*subject).length / 4 {
         let mut k: i32;
         k = 0;
         while k < 4 {
-            *(*sequence).sequence.offset((4 * i + k) as isize) =
+            *sequence.sequence.offset((4 * i + k) as isize) =
                 (*(*subject).sequence.offset(i as isize) as i32 >> 2 * (3 - k) & 3) as u8;
             k += 1;
         }
         i += 1;
     }
 
-    retval = calloc(1, size_of::<SubjectIndex>()).cast();
-    if retval.is_null() {
-        s_subject_index_new_cleanup(sequence, opt, query_opt, retval);
-        return null_mut();
-    }
-
-    (*retval).lookups = calloc(num_lookups as usize, size_of::<*mut BlastNaLookupTable>()).cast();
-    if (*retval).lookups.is_null() {
-        s_subject_index_new_cleanup(sequence, opt, query_opt, retval);
-        return null_mut();
-    }
+    let mut retval = Box::new(SubjectIndex { lookups: CArray::new(null_mut(), num_lookups as usize), num_lookups, width });
 
     let mut seqloc = BlastSeqLoc::new(0, 0);
 
-    opt = calloc(1, size_of::<LookupTableOptions>()).cast();
-    if opt.is_null() {
-        s_subject_index_new_cleanup(sequence, opt, query_opt, retval);
-        return null_mut();
-    }
-    (*opt).word_size = 4;
+    let opt = LookupTableOptions { word_size: 4, ..Default::default() };
 
-    query_opt = calloc(1, size_of::<QuerySetUpOptions>()).cast();
-    if query_opt.is_null() {
-        s_subject_index_new_cleanup(sequence, opt, query_opt, retval);
-        return null_mut();
-    }
+    let query_opt = QuerySetUpOptions::default();
 
     i = 0;
     while i < num_lookups {
@@ -3865,193 +3799,173 @@ pub unsafe extern "C-unwind" fn subject_index_new(
         seqloc.ssr.right = MIN(seqloc.ssr.left + width, (*subject).length - 1);
 
         blast_na_lookup_table_new(
-            sequence,
+            &raw mut sequence,
             Some(&seqloc),
-            (*retval).lookups.offset(i as isize),
-            opt,
-            query_opt,
+            &raw mut retval.lookups[i as usize],
+            &opt,
+            &query_opt,
             word_size,
         );
-
-        if (*(*retval).lookups.offset(i as isize)).is_null() {
-            s_subject_index_new_cleanup(sequence, opt, query_opt, retval);
-        }
 
         debug_assert!(i < num_lookups);
         i += 1;
     }
-    (*retval).num_lookups = i;
-    (*retval).width = width;
-
-    s_subject_index_new_cleanup(sequence, opt, query_opt, null_mut());
 
     retval
 }
 
-pub unsafe extern "C-unwind" fn subject_index_iterator_free(
-    it: *mut SubjectIndexIterator,
-) -> *mut SubjectIndexIterator {
-    if !it.is_null() {
-        free(it.cast());
-    }
-
-    null_mut()
-}
-
 /// Create an iterator for positions of a given word in subject sequence between
 /// positions from and to
-pub unsafe extern "C-unwind" fn subject_index_iterator_new(
+pub unsafe fn subject_index_iterator_new(
     s_index: *mut SubjectIndex,
     mut word: i32,
     from: i32,
     to: i32,
-) -> *mut SubjectIndexIterator {
-    let mut retval: *mut SubjectIndexIterator = null_mut();
-
-    if s_index.is_null() || (*(*s_index).lookups.add(0)).is_null() {
-        return null_mut();
+) -> Option<SubjectIndexIterator> {
+    if s_index.is_null() || (&(*s_index).lookups)[0].is_null() {
+        return None;
     }
 
-    retval = calloc(1, size_of::<SubjectIndexIterator>()).cast();
-    if retval.is_null() {
-        return null_mut();
-    }
-
-    (*retval).subject_index = s_index;
-    (*retval).to = to;
-    (*retval).lookup_index = from / (*s_index).width;
-    debug_assert!((*retval).lookup_index < (*s_index).num_lookups);
-    if (*retval).lookup_index >= (*s_index).num_lookups {
-        subject_index_iterator_free(retval);
-        return null_mut();
+    let mut retval = SubjectIndexIterator {
+        subject_index: s_index,
+        word: 0,
+        from: 0,
+        to,
+        lookup_index: from / (*s_index).width,
+        lookup_pos: null_mut(),
+        num_words: 0,
+        word_index: 0,
+    };
+    debug_assert!(retval.lookup_index < (*s_index).num_lookups);
+    if retval.lookup_index >= (*s_index).num_lookups {
+        return None;
     }
 
     /* find the first word with position at least from */
-    while (*retval).lookup_index < (*(*retval).subject_index).num_lookups {
-        let lookup: *mut BlastNaLookupTable = *(*s_index).lookups.offset((*retval).lookup_index as isize);
+    while retval.lookup_index < (*retval.subject_index).num_lookups {
+        let lookup: *mut BlastNaLookupTable = (&(*s_index).lookups)[retval.lookup_index as usize];
         if lookup.is_null() {
-            subject_index_iterator_free(retval);
-            return null_mut();
+            return None;
         }
 
         word = word & (*lookup).mask;
-        (*retval).num_words = (*(*lookup).thick_backbone.offset(word as isize)).num_used;
-        if (*retval).num_words <= NA_HITS_PER_CELL {
-            (*retval).lookup_pos =
+        retval.num_words = (*(*lookup).thick_backbone.offset(word as isize)).num_used;
+        if retval.num_words <= NA_HITS_PER_CELL {
+            retval.lookup_pos =
                 (&raw mut (*(*lookup).thick_backbone.offset(word as isize)).payload.entries).cast();
         } else {
-            (*retval).lookup_pos = (*lookup)
+            retval.lookup_pos = (*lookup)
                 .overflow
                 .offset((*(*lookup).thick_backbone.offset(word as isize)).payload.overflow_cursor as isize);
         }
 
-        (*retval).word = word;
-        (*retval).word_index = 0;
+        retval.word = word;
+        retval.word_index = 0;
 
-        while (*retval).word_index < (*retval).num_words
-            && *(*retval).lookup_pos.offset((*retval).word_index as isize) < from
+        while retval.word_index < retval.num_words
+            && *retval.lookup_pos.offset(retval.word_index as isize) < from
         {
-            (*retval).word_index += 1;
+            retval.word_index += 1;
         }
 
-        if (*retval).word_index >= (*retval).num_words {
-            (*retval).lookup_index += 1;
+        if retval.word_index >= retval.num_words {
+            retval.lookup_index += 1;
         } else {
             break;
         }
     }
 
-    retval
+    Some(retval)
 }
 
 /// Return current position of a word and move iterator to the next position
-pub unsafe extern "C-unwind" fn subject_index_iterator_next(it: *mut SubjectIndexIterator) -> i32 {
+pub unsafe fn subject_index_iterator_next(it: Option<&mut SubjectIndexIterator>) -> i32 {
     let pos: i32;
 
-    if it.is_null() {
+    let Some(it) = it else {
         return -1;
-    }
+    };
 
     /* if all words in the current lookup table were processed, move to the
     next lookup table */
-    if (*it).word_index >= (*it).num_words {
+    if it.word_index >= it.num_words {
         let mut lookup: *mut BlastNaLookupTable = null_mut();
-        (*it).lookup_index += 1;
+        it.lookup_index += 1;
 
         /* if no more lookup table return no positon found */
-        if (*it).lookup_index >= (*(*it).subject_index).num_lookups {
+        if it.lookup_index >= (*it.subject_index).num_lookups {
             return -1;
         }
-        lookup = *(*(*it).subject_index).lookups.offset((*it).lookup_index as isize);
+        lookup = (&(*it.subject_index).lookups)[it.lookup_index as usize];
         debug_assert!(!lookup.is_null());
-        (*it).num_words = (*(*lookup).thick_backbone.offset((*it).word as isize)).num_used;
-        if (*it).num_words <= NA_HITS_PER_CELL {
-            (*it).lookup_pos =
-                (&raw mut (*(*lookup).thick_backbone.offset((*it).word as isize)).payload.entries).cast();
+        it.num_words = (*(*lookup).thick_backbone.offset(it.word as isize)).num_used;
+        if it.num_words <= NA_HITS_PER_CELL {
+            it.lookup_pos =
+                (&raw mut (*(*lookup).thick_backbone.offset(it.word as isize)).payload.entries).cast();
         } else {
-            (*it).lookup_pos = (*lookup).overflow.offset(
-                (*(*lookup).thick_backbone.offset((*it).word as isize)).payload.overflow_cursor as isize,
+            it.lookup_pos = (*lookup).overflow.offset(
+                (*(*lookup).thick_backbone.offset(it.word as isize)).payload.overflow_cursor as isize,
             );
         }
-        debug_assert!(!(*it).lookup_pos.is_null());
-        (*it).word_index = 0;
+        debug_assert!(!it.lookup_pos.is_null());
+        it.word_index = 0;
     }
 
-    if (*it).lookup_pos.is_null() {
+    if it.lookup_pos.is_null() {
         return -1;
     }
 
-    pos = *(*it).lookup_pos.offset((*it).word_index as isize);
-    if pos > (*it).to {
+    pos = *it.lookup_pos.offset(it.word_index as isize);
+    if pos > it.to {
         return -1;
     }
 
     /* move iterator to the next position */
-    (*it).word_index += 1;
+    it.word_index += 1;
 
     pos
 }
 
 /// Return current position of a word and move iterator to the previous
 /// position
-pub unsafe extern "C-unwind" fn subject_index_iterator_prev(it: *mut SubjectIndexIterator) -> i32 {
+pub unsafe fn subject_index_iterator_prev(it: Option<&mut SubjectIndexIterator>) -> i32 {
     let pos: i32;
 
-    if it.is_null() {
+    let Some(it) = it else {
         return -1;
-    }
+    };
 
-    if (*it).word_index < 0 {
+    if it.word_index < 0 {
         let mut lookup: *mut BlastNaLookupTable = null_mut();
-        (*it).lookup_index -= 1;
-        if (*it).lookup_index < 0 {
+        it.lookup_index -= 1;
+        if it.lookup_index < 0 {
             return -1;
         }
-        lookup = *(*(*it).subject_index).lookups.offset((*it).lookup_index as isize);
+        lookup = (&(*it.subject_index).lookups)[it.lookup_index as usize];
         debug_assert!(!lookup.is_null());
-        (*it).num_words = (*(*lookup).thick_backbone.offset((*it).word as isize)).num_used;
-        if (*it).num_words <= NA_HITS_PER_CELL {
-            (*it).lookup_pos =
-                (&raw mut (*(*lookup).thick_backbone.offset((*it).word as isize)).payload.entries).cast();
+        it.num_words = (*(*lookup).thick_backbone.offset(it.word as isize)).num_used;
+        if it.num_words <= NA_HITS_PER_CELL {
+            it.lookup_pos =
+                (&raw mut (*(*lookup).thick_backbone.offset(it.word as isize)).payload.entries).cast();
         } else {
-            (*it).lookup_pos = (*lookup).overflow.offset(
-                (*(*lookup).thick_backbone.offset((*it).word as isize)).payload.overflow_cursor as isize,
+            it.lookup_pos = (*lookup).overflow.offset(
+                (*(*lookup).thick_backbone.offset(it.word as isize)).payload.overflow_cursor as isize,
             );
         }
-        debug_assert!(!(*it).lookup_pos.is_null());
-        (*it).word_index = (*it).num_words - 1;
+        debug_assert!(!it.lookup_pos.is_null());
+        it.word_index = it.num_words - 1;
     }
 
-    if (*it).lookup_pos.is_null() {
+    if it.lookup_pos.is_null() {
         return -1;
     }
 
-    pos = *(*it).lookup_pos.offset((*it).word_index as isize);
-    if pos < (*it).to {
+    pos = *it.lookup_pos.offset(it.word_index as isize);
+    if pos < it.to {
         return -1;
     }
 
-    (*it).word_index -= 1;
+    it.word_index -= 1;
 
     pos
 }

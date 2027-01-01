@@ -224,25 +224,6 @@ impl CSeqDBAtlas {
         val.0
     }
 
-    /// Releases allocated memory; `length` is what `alloc` was given.
-    pub unsafe fn ret_region(datap: *const u8) {
-        libc::free(datap as *mut libc::c_void);
-    }
-
-    /// Allocate memory that the atlas will keep track of.
-    pub fn alloc(mut length: usize, clear: bool) -> Result<*mut u8, CException> {
-        if length == 0 {
-            length = 1;
-        }
-
-        // Allocate/clear
-        let newcp = unsafe { if clear { libc::calloc(1, length) } else { libc::malloc(length) } } as *mut u8;
-        if !newcp.is_null() {
-            return Ok(newcp);
-        }
-        NCBI_THROW!(CSeqDBException, eMemErr, "CSeqDBAtlas::Alloc: allocation failed.");
-    }
-
     pub fn register_external(&self, memreg: &mut CSeqDBMemReg, bytes: usize, locked: &CSeqDBLockHold) {
         if bytes > 0 {
             self.lock(locked);

@@ -191,7 +191,7 @@ impl<'a> CPssmEngine<'a> {
     /// Copies query sequence and adds protein sentinel bytes at the beginning and at the end of the
     /// sequence.
     fn x_guard_protein_query(query: &[u8]) -> Result<TAutoUint1Ptr, CException> {
-        let Some(mut retval) = TAutoUint1Ptr::new(query.len() + 2) else {
+        let Some(mut retval) = TAutoUint1Ptr::zeroed(query.len() + 2) else {
             NCBI_THROW!(CBlastSystemException, eOutOfMemory, "Query with sentinels");
         };
         let sentinel = get_sentinel_byte(eBlastEncodingProtein)?;

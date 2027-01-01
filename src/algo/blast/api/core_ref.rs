@@ -105,15 +105,10 @@ impl CCoreMut<'_, BlastHSPResults> {
 
     /// `PHIBlast_HSPResultsSplit()`: results of their own for each occurrence of the pattern. Empty if there are no results
     pub fn split(&self, pattern_info: CCoreRef<SPHIQueryInfo>) -> Vec<CBlastHSPResults> {
-        // Safety: the function returns an array with its own copies, which has to be freed
+        // Safety: the function returns an array with its own copies
         unsafe {
             let phi_results = phi_blast_hsp_results_split(self.0, pattern_info.0);
-            if phi_results.is_null() {
-                return Vec::new();
-            }
-            let all = (0..pattern_info.num_patterns.max(0) as usize).map(|i| CBlastHSPResults::new(*phi_results.add(i))).collect();
-            libc::free(phi_results.cast());
-            all
+            phi_results.iter().flat_map(|results| results.iter()).map(|&results| CBlastHSPResults::new(results)).collect()
         }
     }
 }

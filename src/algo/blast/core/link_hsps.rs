@@ -2,10 +2,8 @@
 
 use core::ffi::c_void;
 use core::ptr::null_mut;
-use libc::{calloc, malloc, memcpy, memset};
 use ncbi_toolkit::c_compat::qsort_array;
-use crate::algo::blast::core::c_array::free_box;
-use crate::algo::blast::core::blast_def::{CODON_LENGTH, NUM_FRAMES, NUM_STRANDS, sfree};
+use crate::algo::blast::core::blast_def::{CODON_LENGTH, NUM_FRAMES, NUM_STRANDS};
 use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, blast_hsp_list_adjust_odd_blastn_scores, blast_hsp_list_get_evalues, blast_hsp_list_sort_by_score, score_compare_hs_ps};
 use crate::algo::blast::core::blast_parameters::BlastLinkHSPParameters;
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_query_is_nucleotide, blast_query_is_translated, blast_subject_is_translated, eBlastTypeBlastx, eBlastTypeRpsBlast, eBlastTypeRpsTblastn, eBlastTypeTblastx};
@@ -33,7 +31,7 @@ pub const eOrderingMethods: ELinkOrderingMethod = 2;
 /// transferred up to the LinkHSPStruct.  This structure should not be
 /// used outside of the function Blast_EvenGapLinkHSPs.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct BlastHSPLink {
     /// Best
     /// choice of HSP to link with
@@ -52,7 +50,7 @@ pub struct BlastHSPLink {
 /// Structure containing all information internal to the process of linking
 /// HSPs.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct LinkHSPStruct {
     /// Specific HSP this structure corresponds to
     pub hsp: *mut BlastHSP,
@@ -90,7 +88,7 @@ pub struct LinkHSPStruct {
 /// for loops of the HSP linking algorithm.
 /// One array of helpers will be allocated for each thread.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct LinkHelpStruct {
     /// The HSP to which the info belongs
     pub ptr: *mut LinkHSPStruct,
@@ -408,26 +406,11 @@ pub unsafe extern "C" fn s_rev_compare_hs_ps_tbx(v1: *const c_void, v2: *const c
 }
 
 /// Initialize a LinkHSPStruct
-/// @param lhsp Pointer to struct to initialize. If NULL, struct gets
-///              allocated and then initialized [in/modified]
-/// @return Pointer to initialized struct
-pub unsafe extern "C-unwind" fn s_link_hsp_struct_reset(mut lhsp: *mut LinkHSPStruct) -> *mut LinkHSPStruct {
-    let hsp: *mut BlastHSP;
-
-    if lhsp.is_null() {
-        lhsp = calloc(1, size_of::<LinkHSPStruct>()).cast();
-        (*lhsp).hsp = Box::into_raw(Box::default());
-    } else {
-        if (*lhsp).hsp.is_null() {
-            hsp = Box::into_raw(Box::default());
-        } else {
-            hsp = (*lhsp).hsp;
-            *hsp = BlastHSP::default();
-        }
-        memset(lhsp.cast(), 0, size_of::<LinkHSPStruct>());
-        (*lhsp).hsp = hsp;
-    }
-    lhsp
+/// @param lhsp Struct to initialize [in/modified]
+/// @param hsp The HSP that it gets, which is initialized too. In the original the struct allocates it [in/modified]
+pub fn s_link_hsp_struct_reset(lhsp: &mut LinkHSPStruct, hsp: &mut BlastHSP) {
+    *hsp = BlastHSP::default();
+    *lhsp = LinkHSPStruct { hsp, ..Default::default() };
 }
 
 /// Perform even gap linking on a list of HSPs
@@ -455,8 +438,8 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
     let mut best: [*mut LinkHSPStruct; 2] = core::mem::zeroed();
     let mut first_hsp: *mut LinkHSPStruct;
     let mut last_hsp: *mut LinkHSPStruct;
-    let mut hp_frame_start: *mut *mut LinkHSPStruct;
-    let mut hp_start: *mut LinkHSPStruct = null_mut();
+    let (mut start, mut start_hsp) = (LinkHSPStruct::default(), BlastHSP::default());
+    let hp_start: *mut LinkHSPStruct = &raw mut start;
     let mut hsp: *mut BlastHSP;
     let hsp_array: *mut *mut BlastHSP;
     let mut kbp: *mut *mut Blast_KarlinBlk;
@@ -474,7 +457,6 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
     let mut ordering_method: ELinkOrderingMethod;
     let mut num_query_frames: i32;
     let num_subject_frames: i32;
-    let mut hp_frame_number: *mut i32;
     let window_size: i32;
     let trim_size: i32;
     let mut number_of_hsps: i32;
@@ -489,11 +471,9 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
     let mut path_changed: i32; /* will be set if an element is removed that may change an existing path */
     let mut first_pass: i32;
     let mut use_current_max: i32;
-    let mut lh_helper: *mut LinkHelpStruct = null_mut();
     let lh_helper_size: i32;
     let mut query_context: i32; /* AM: to support query concatenation. */
     let k_translated_query: Boolean = blast_query_is_translated(program_number);
-    let mut link_hsp_array: *mut *mut LinkHSPStruct;
 
     if hsp_list.is_null() {
         return -1;
@@ -502,7 +482,8 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
     hsp_array = (*hsp_list).hsps_ptr();
 
     lh_helper_size = MAX(1024, (*hsp_list).hspcnt + 5);
-    lh_helper = calloc(lh_helper_size as usize, size_of::<LinkHelpStruct>()).cast();
+    let mut helpers = vec![LinkHelpStruct::default(); lh_helper_size as usize];
+    let lh_helper = helpers.as_mut_ptr();
     /* q_off_trim, s_off_trim and sum[0] of lh_helper once more, each in one piece, for the loop over H2 (not in the original) */
     let mut offs_sums: Vec<i32> = vec![0; 3 * lh_helper_size as usize];
     let q_offs: *mut i32 = offs_sums.as_mut_ptr();
@@ -524,7 +505,6 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
         let blocks = core::slice::from_raw_parts(kbp, (*sbp).number_of_contexts as usize);
         let valid = blocks.iter().copied().find(|block| !block.is_null()).unwrap_or(null_mut());
         if valid.is_null() {
-            sfree!(lh_helper);
             return -1;
         }
         let contexts = (0..total_number_of_hsps).map(|i| (**hsp_array.offset(i as isize)).context).max().unwrap_or(0) + 1;
@@ -546,13 +526,14 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
         num_subject_frames = 1;
     }
 
-    link_hsp_array = malloc(total_number_of_hsps as usize * size_of::<*mut LinkHSPStruct>()).cast();
-    index = 0;
-    while index < total_number_of_hsps {
-        *link_hsp_array.offset(index as isize) = calloc(1, size_of::<LinkHSPStruct>()).cast();
-        (**link_hsp_array.offset(index as isize)).hsp = *hsp_array.offset(index as isize);
-        index += 1;
-    }
+    let mut links: Vec<LinkHSPStruct> = core::slice::from_raw_parts(hsp_array, total_number_of_hsps as usize)
+        .iter()
+        .map(|&hsp| LinkHSPStruct { hsp, ..Default::default() })
+        .collect();
+    /* they point to each other, and are sorted as pointers */
+    let first_link = links.as_mut_ptr();
+    let mut link_ptrs: Vec<*mut LinkHSPStruct> = (0..links.len()).map(|index| first_link.add(index)).collect();
+    let link_hsp_array = link_ptrs.as_mut_ptr();
 
     /* Sort by (reverse) position. */
     if k_translated_query != 0 {
@@ -573,9 +554,9 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
         num_query_frames = (*query_info).num_queries;
     }
 
-    hp_frame_start =
-        calloc((num_subject_frames * num_query_frames) as usize, size_of::<*mut LinkHSPStruct>()).cast();
-    hp_frame_number = calloc((num_subject_frames * num_query_frames) as usize, size_of::<i32>()).cast();
+    let mut frame_starts = vec![null_mut::<LinkHSPStruct>(); (num_subject_frames * num_query_frames) as usize];
+    let mut frame_numbers = vec![0i32; (num_subject_frames * num_query_frames) as usize];
+    let (hp_frame_start, hp_frame_number) = (frame_starts.as_mut_ptr(), frame_numbers.as_mut_ptr());
 
     /* hook up the HSP's */
     *hp_frame_start.add(0) = *link_hsp_array.add(0);
@@ -633,7 +614,7 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
 
     frame_index = 0;
     while frame_index < num_query_frames {
-        hp_start = s_link_hsp_struct_reset(hp_start);
+        s_link_hsp_struct_reset(&mut *hp_start, &mut start_hsp);
         (*hp_start).next = *hp_frame_start.offset(frame_index as isize);
         (**hp_frame_start.offset(frame_index as isize)).prev = hp_start;
         number_of_hsps = *hp_frame_number.offset(frame_index as isize);
@@ -1147,11 +1128,6 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
         frame_index += 1;
     } /* end for frame_index ... */
 
-    sfree!(hp_frame_start);
-    sfree!(hp_frame_number);
-    free_box((*hp_start).hsp);
-    sfree!(hp_start);
-
     if k_translated_query != 0 {
         qsort_array::<*mut LinkHSPStruct>(link_hsp_array, total_number_of_hsps as usize, |a, b| s_rev_compare_hs_ps_transl(a.cast(), b.cast()));
         qsort_array::<*mut LinkHSPStruct>(link_hsp_array, total_number_of_hsps as usize, |a, b| s_fwd_compare_hs_ps_transl(a.cast(), b.cast()));
@@ -1256,21 +1232,16 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
     h = first_hsp;
     while index < (*hsp_list).hspcnt {
         *(*hsp_list).hsps_ptr().offset(index as isize) = (*h).hsp;
-        /* Free the wrapper structure */
-        h2 = (*h).next;
-        sfree!(h);
-        h = h2;
+        h = (*h).next;
         index += 1;
     }
-    sfree!(link_hsp_array);
-    sfree!(lh_helper);
 
     0
 }
 
 /// Simple doubly linked list of HSPs, used for calculating sum statistics.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct BlastLinkedHSPSet {
     /// HSP for the current link in the chain.
     pub hsp: *mut BlastHSP,
@@ -1510,17 +1481,11 @@ pub unsafe extern "C-unwind" fn s_hsp_offset_end_binary_search(
 /// increasing order of contexts and increasing order of query offsets.
 /// @param hsp_set1 First linked set. [in]
 /// @param hsp_set2 Second linked set. [in]
-/// @param merged_size The total number of HSPs in two sets. [out]
 /// @return The array of pointers to HSPs representing a merged set.
-pub unsafe extern "C-unwind" fn s_merge_linked_hsp_sets(
+pub unsafe fn s_merge_linked_hsp_sets(
     mut hsp_set1: *mut BlastLinkedHSPSet,
     mut hsp_set2: *mut BlastLinkedHSPSet,
-    merged_size: *mut i32,
-) -> *mut *mut BlastLinkedHSPSet {
-    let mut index: i32;
-    let length: i32;
-    let merged_hsps: *mut *mut BlastLinkedHSPSet;
-
+) -> Vec<*mut BlastLinkedHSPSet> {
     /* Find the first link of the old HSP chain. */
     while !(*hsp_set1).prev.is_null() {
         hsp_set1 = (*hsp_set1).prev;
@@ -1530,12 +1495,9 @@ pub unsafe extern "C-unwind" fn s_merge_linked_hsp_sets(
         hsp_set2 = (*hsp_set2).prev;
     }
 
-    length = (*(*hsp_set1).hsp).num + (*(*hsp_set2).hsp).num;
-    *merged_size = length;
+    let length: i32 = (*(*hsp_set1).hsp).num + (*(*hsp_set2).hsp).num;
+    let mut merged_hsps = Vec::with_capacity(length as usize);
 
-    merged_hsps = malloc(length as usize * size_of::<*mut BlastLinkedHSPSet>()).cast();
-
-    index = 0;
     while !hsp_set1.is_null() || !hsp_set2.is_null() {
         /* NB: HSP sets for which some HSPs have identical query offsets cannot
         possibly be admissible, so it doesn't matter how to deal with equal
@@ -1543,14 +1505,14 @@ pub unsafe extern "C-unwind" fn s_merge_linked_hsp_sets(
         if hsp_set2.is_null()
             || !hsp_set1.is_null() && (*(*hsp_set1).hsp).query.offset < (*(*hsp_set2).hsp).query.offset
         {
-            *merged_hsps.offset(index as isize) = hsp_set1;
+            merged_hsps.push(hsp_set1);
             hsp_set1 = (*hsp_set1).next;
         } else {
-            *merged_hsps.offset(index as isize) = hsp_set2;
+            merged_hsps.push(hsp_set2);
             hsp_set2 = (*hsp_set2).next;
         }
-        index += 1;
     }
+    debug_assert!(merged_hsps.len() == length as usize);
     merged_hsps
 }
 
@@ -1566,10 +1528,7 @@ pub unsafe extern "C-unwind" fn s_combine_linked_hsp_sets(
     sum_score: f64,
     evalue: f64,
 ) -> *mut BlastLinkedHSPSet {
-    let mut merged_hsps: *mut *mut BlastLinkedHSPSet;
     let head_hsp: *mut BlastLinkedHSPSet;
-    let mut index: i32;
-    let mut new_num: i32 = 0;
 
     if hsp_set2.is_null() {
         return hsp_set1;
@@ -1577,15 +1536,13 @@ pub unsafe extern "C-unwind" fn s_combine_linked_hsp_sets(
         return hsp_set2;
     }
 
-    merged_hsps = s_merge_linked_hsp_sets(hsp_set1, hsp_set2, &raw mut new_num);
+    let merged_hsps = s_merge_linked_hsp_sets(hsp_set1, hsp_set2);
+    let new_num = merged_hsps.len() as i32;
 
-    head_hsp = *merged_hsps.add(0);
+    head_hsp = merged_hsps[0];
     (*head_hsp).prev = null_mut();
-    index = 0;
-    while index < new_num {
-        let link: *mut BlastLinkedHSPSet = *merged_hsps.offset(index as isize);
-        if index < new_num - 1 {
-            let next_link: *mut BlastLinkedHSPSet = *merged_hsps.offset((index + 1) as isize);
+    for (index, &link) in merged_hsps.iter().enumerate() {
+        if let Some(&next_link) = merged_hsps.get(index + 1) {
             (*link).next = next_link;
             (*next_link).prev = link;
         } else {
@@ -1594,10 +1551,8 @@ pub unsafe extern "C-unwind" fn s_combine_linked_hsp_sets(
         (*link).sum_score = sum_score;
         (*(*link).hsp).evalue = evalue;
         (*(*link).hsp).num = new_num;
-        index += 1;
     }
 
-    sfree!(merged_hsps);
     head_hsp
 }
 
@@ -1622,9 +1577,6 @@ pub unsafe extern "C-unwind" fn s_linked_hsp_sets_admissible(
     let mut gap_s: i32;
     let mut gap_q: i32;
     let overlap: i32;
-    let mut merged_hsps: *mut *mut BlastLinkedHSPSet;
-    let mut combined_size: i32 = 0;
-    let mut index: i32;
 
     if hsp_set1.is_null() || hsp_set2.is_null() || link_hsp_params.is_null() {
         return FALSE;
@@ -1659,7 +1611,7 @@ pub unsafe extern "C-unwind" fn s_linked_hsp_sets_admissible(
 
     /* Merge the two sets into an array with increasing order of query
     offsets. */
-    merged_hsps = s_merge_linked_hsp_sets(hsp_set1, hsp_set2, &raw mut combined_size);
+    let merged_hsps = s_merge_linked_hsp_sets(hsp_set1, hsp_set2);
 
     /* Maximal gap size in
     subject */
@@ -1676,21 +1628,19 @@ pub unsafe extern "C-unwind" fn s_linked_hsp_sets_admissible(
         gap_q = (*link_hsp_params).longest_intron;
     }
 
-    index = 0;
-    while index < combined_size - 1 {
-        let left_hsp: *mut BlastLinkedHSPSet = *merged_hsps.offset(index as isize);
-        let right_hsp: *mut BlastLinkedHSPSet = *merged_hsps.offset((index + 1) as isize);
+    for neighbors in merged_hsps.windows(2) {
+        let (left_hsp, right_hsp) = (neighbors[0], neighbors[1]);
 
         /* If the new HSP is too far to the left from the right_hsp, indicate this by
         setting the boolean output value to TRUE. */
         if (*(*left_hsp).hsp).query.end < (*(*right_hsp).hsp).query.offset - gap_q {
-            break;
+            return FALSE;
         }
 
         /* Check if the left HSP's query offset is to the right of the right HSP's
         offset, i.e. they came in wrong order. */
         if (*(*left_hsp).hsp).query.offset >= (*(*right_hsp).hsp).query.offset {
-            break;
+            return FALSE;
         }
 
         /* Check the remaining condition for query offsets: left HSP cannot end
@@ -1699,7 +1649,7 @@ pub unsafe extern "C-unwind" fn s_linked_hsp_sets_admissible(
         if (*(*left_hsp).hsp).query.end > (*(*right_hsp).hsp).query.offset + overlap
             || (*(*left_hsp).hsp).query.end >= (*(*right_hsp).hsp).query.end
         {
-            break;
+            return FALSE;
         }
 
         /* Check the subject offsets conditions. */
@@ -1708,15 +1658,8 @@ pub unsafe extern "C-unwind" fn s_linked_hsp_sets_admissible(
             || (*(*left_hsp).hsp).subject.offset >= (*(*right_hsp).hsp).subject.offset
             || (*(*left_hsp).hsp).subject.end >= (*(*right_hsp).hsp).subject.end
         {
-            break;
+            return FALSE;
         }
-        index += 1;
-    }
-
-    sfree!(merged_hsps);
-
-    if index < combined_size - 1 {
-        return FALSE;
     }
 
     TRUE
@@ -1729,56 +1672,26 @@ pub unsafe extern "C-unwind" fn s_linked_hsp_sets_admissible(
 ///                  Karlin-Altschul parameters. [in]
 /// @param program BLAST program (tblastn or blastx) [in]
 /// @return Array of wrapper structures, used for linking HSPs.
-pub unsafe extern "C-unwind" fn s_linked_hsp_set_array_set_up(
+pub unsafe fn s_linked_hsp_set_array_set_up(
     hsp_array: *mut *mut BlastHSP,
     hspcnt: i32,
     kbp_array: *mut *mut Blast_KarlinBlk,
     program: EBlastProgramType,
-) -> *mut *mut BlastLinkedHSPSet {
-    let mut index: i32;
-    let link_hsp_array: *mut *mut BlastLinkedHSPSet =
-        malloc(hspcnt as usize * size_of::<*mut BlastLinkedHSPSet>()).cast();
+) -> Vec<BlastLinkedHSPSet> {
+    core::slice::from_raw_parts(hsp_array, hspcnt as usize)
+        .iter()
+        .map(|&hsp| {
+            let kbp = *kbp_array.offset((*hsp).context as isize);
+            (*hsp).num = 1;
 
-    index = 0;
-    while index < hspcnt {
-        let hsp: *mut BlastHSP = *hsp_array.offset(index as isize);
-        *link_hsp_array.offset(index as isize) = calloc(1, size_of::<BlastLinkedHSPSet>()).cast();
-
-        (**link_hsp_array.offset(index as isize)).hsp = hsp;
-        (**link_hsp_array.offset(index as isize)).sum_score =
-            (**kbp_array.offset((*hsp).context as isize)).lambda * (*hsp).score as f64
-                - (**kbp_array.offset((*hsp).context as isize)).log_k;
-        (**link_hsp_array.offset(index as isize)).query_id =
-            (if program == eBlastTypeBlastx { (*hsp).context / 3 } else { (*hsp).context }) as u32;
-
-        (**hsp_array.offset(index as isize)).num = 1;
-        index += 1;
-    }
-
-    link_hsp_array
-}
-
-/// Frees the array of special structures, used for linking HSPs and restores
-/// the original contexts and subject/query order in BlastHSP structures, when
-/// necessary.
-/// @param link_hsp_array Array of wrapper HSP structures, used for linking. [in]
-/// @param hspcnt Size of the array. [in]
-/// @return NULL.
-pub unsafe extern "C-unwind" fn s_linked_hsp_set_array_clean_up(
-    mut link_hsp_array: *mut *mut BlastLinkedHSPSet,
-    hspcnt: i32,
-) -> *mut *mut BlastLinkedHSPSet {
-    let mut index: i32;
-
-    /* Free the BlastLinkedHSPSet wrapper structures. */
-    index = 0;
-    while index < hspcnt {
-        sfree!(*link_hsp_array.offset(index as isize));
-        index += 1;
-    }
-
-    sfree!(link_hsp_array);
-    null_mut()
+            BlastLinkedHSPSet {
+                hsp,
+                sum_score: (*kbp).lambda * (*hsp).score as f64 - (*kbp).log_k,
+                query_id: (if program == eBlastTypeBlastx { (*hsp).context / 3 } else { (*hsp).context }) as u32,
+                ..Default::default()
+            }
+        })
+        .collect()
 }
 
 /// Given an array of HSPs (H), sorted in increasing order of query offsets,
@@ -1787,43 +1700,26 @@ pub unsafe extern "C-unwind" fn s_linked_hsp_set_array_clean_up(
 /// offset of H[i]. This indexing is performed before any of the HSPs in H are
 /// linked.
 /// @param hsp_array Array of wrapper HSP structures. [in]
-/// @param hspcnt Size of the hsp_array. [in]
-/// @param qend_index_ptr Pointer to an array of special structures indexing the
-///                       largest query ends in an HSP array sorting by query
-///                       offset.
-pub unsafe extern "C-unwind" fn s_linked_hsp_set_array_index_query_ends(
-    hsp_array: *mut *mut BlastLinkedHSPSet,
-    hspcnt: i32,
-    qend_index_ptr: *mut *mut i32,
-) -> i16 {
-    let mut index: i32;
-    let mut qend_index_array: *mut i32 = null_mut();
-    let mut link: *mut BlastLinkedHSPSet;
+/// @return An array indexing the largest query ends in an HSP array sorting by query
+///         offset.
+pub unsafe fn s_linked_hsp_set_array_index_query_ends(hsp_array: &[*mut BlastLinkedHSPSet]) -> Vec<i32> {
     let mut current_end: i32 = 0;
     let mut current_index: i32 = 0;
 
     /* Allocate the array. */
-    qend_index_array = calloc(hspcnt as usize, size_of::<i32>()).cast();
-    *qend_index_ptr = qend_index_array;
-    if qend_index_array.is_null() {
-        return -1;
-    }
+    let mut qend_index_array = vec![0; hsp_array.len()];
 
-    current_end = (*(**hsp_array.add(0)).hsp).query.end;
+    current_end = (*(*hsp_array[0]).hsp).query.end;
 
-    index = 1;
-    while index < hspcnt {
-        link = *hsp_array.offset(index as isize);
-        if (*link).query_id > (**hsp_array.offset(current_index as isize)).query_id
-            || (*(*link).hsp).query.end > current_end
-        {
-            current_index = index;
+    for index in 1..hsp_array.len() {
+        let link = hsp_array[index];
+        if (*link).query_id > (*hsp_array[current_index as usize]).query_id || (*(*link).hsp).query.end > current_end {
+            current_index = index as i32;
             current_end = (*(*link).hsp).query.end;
         }
-        *qend_index_array.offset(index as isize) = current_index;
-        index += 1;
+        qend_index_array[index] = current_index;
     }
-    0
+    qend_index_array
 }
 
 /// Greedy algorithm to link HSPs with uneven gaps.
@@ -1851,20 +1747,18 @@ pub unsafe extern "C-unwind" fn s_blast_uneven_gap_link_hs_ps(
     gapped_calculation: Boolean,
 ) -> i16 {
     let hsp_array: *mut *mut BlastHSP;
-    let link_hsp_array: *mut *mut BlastLinkedHSPSet;
     /* an array of HSPs sorted by decreasing
     score */
-    let mut score_hsp_array: *mut *mut BlastLinkedHSPSet;
+    let score_hsp_array: *mut *mut BlastLinkedHSPSet;
     /* an array of HSPs sorted by increasing
     query offset */
-    let mut offset_hsp_array: *mut *mut BlastLinkedHSPSet;
+    let offset_hsp_array: *mut *mut BlastLinkedHSPSet;
     let mut head_hsp: *mut BlastLinkedHSPSet;
     let hspcnt: i32;
     let mut index: i32;
     let mut index1: i32;
     let gap_size: i32;
     let kbp_array: *mut *mut Blast_KarlinBlk;
-    let mut qend_index_array: *mut i32 = null_mut();
 
     /* Check input arguments. */
     if link_hsp_params.is_null() || sbp.is_null() || query_info.is_null() {
@@ -1893,25 +1787,18 @@ pub unsafe extern "C-unwind" fn s_blast_uneven_gap_link_hs_ps(
     hsp_array = (*hsp_list).hsps_ptr();
 
     /* Set up an array of HSP structure wrappers. */
-    link_hsp_array = s_linked_hsp_set_array_set_up(hsp_array, hspcnt, kbp_array, program);
+    let mut link_hsp_array = s_linked_hsp_set_array_set_up(hsp_array, hspcnt, kbp_array, program);
+    let first_link = link_hsp_array.as_mut_ptr();
 
     /* Allocate, fill and sort the auxiliary arrays. */
-    score_hsp_array = malloc(hspcnt as usize * size_of::<*mut BlastLinkedHSPSet>()).cast();
-    memcpy(
-        score_hsp_array.cast(),
-        link_hsp_array.cast(),
-        hspcnt as usize * size_of::<*mut BlastLinkedHSPSet>(),
-    );
+    let mut by_score: Vec<*mut BlastLinkedHSPSet> = (0..hspcnt as usize).map(|index| first_link.add(index)).collect();
+    let mut by_offset = by_score.clone();
+    score_hsp_array = by_score.as_mut_ptr();
     qsort_array::<*mut BlastLinkedHSPSet>(score_hsp_array, hspcnt as usize, |a, b| s_sum_score_compare_linked_hsp_sets(a.cast(), b.cast()));
-    offset_hsp_array = malloc(hspcnt as usize * size_of::<*mut BlastLinkedHSPSet>()).cast();
-    memcpy(
-        offset_hsp_array.cast(),
-        link_hsp_array.cast(),
-        hspcnt as usize * size_of::<*mut BlastLinkedHSPSet>(),
-    );
+    offset_hsp_array = by_offset.as_mut_ptr();
     qsort_array::<*mut BlastLinkedHSPSet>(offset_hsp_array, hspcnt as usize, |a, b| s_fwd_compare_linked_hsp_sets(a.cast(), b.cast()));
 
-    s_linked_hsp_set_array_index_query_ends(offset_hsp_array, hspcnt, &raw mut qend_index_array);
+    let mut qend_index_array = s_linked_hsp_set_array_index_query_ends(&by_offset);
 
     /* head_hsp is set to NULL whenever there is no current linked set that is
     being worked on. */
@@ -1959,7 +1846,7 @@ pub unsafe extern "C-unwind" fn s_blast_uneven_gap_link_hs_ps(
         hsp_index_left = s_hsp_offset_end_binary_search(
             offset_hsp_array,
             hspcnt,
-            qend_index_array,
+            qend_index_array.as_mut_ptr(),
             (*head_hsp).query_id,
             left_offset,
         );
@@ -2016,14 +1903,6 @@ pub unsafe extern "C-unwind" fn s_blast_uneven_gap_link_hs_ps(
             index += 1;
         }
     }
-
-    /* Free the auxiliary arrays. */
-    sfree!(score_hsp_array);
-    sfree!(offset_hsp_array);
-    sfree!(qend_index_array);
-
-    /* Do the final clean up. */
-    s_linked_hsp_set_array_clean_up(link_hsp_array, hspcnt);
 
     0
 }

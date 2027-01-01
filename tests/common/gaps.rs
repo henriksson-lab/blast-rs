@@ -18,3 +18,15 @@ pub unsafe fn block(b: *mut Block) -> Vec<(u32, i32)> { unsafe { ops(std::slice:
 pub struct JumperBlock { pub edit_ops: *mut i16, pub num_ops: i32, pub num_allocated: i32 }
 pub type NewJumper = unsafe extern "C-unwind" fn(i32) -> *mut JumperBlock;
 pub type FreeJumper = unsafe extern "C-unwind" fn(*mut JumperBlock) -> *mut JumperBlock;
+
+/// The operations and their numbers in an edit script of either side: the original's arrays have no length in front, as the port's have.
+#[allow(dead_code)]
+pub fn script_arrays(s: &mut blast_rs::algo::blast::core::gapinfo::GapEditScript) -> (&mut [u32], &mut [i32]) {
+    #[repr(C)]
+    struct View { op_type: *mut u32, num: *mut i32, size: i32 }
+    // Safety: the structure is the same in memory for both, and its arrays have at least `size` elements
+    unsafe {
+        let v = &*(&raw mut *s).cast::<View>();
+        (std::slice::from_raw_parts_mut(v.op_type, v.size as usize), std::slice::from_raw_parts_mut(v.num, v.size as usize))
+    }
+}

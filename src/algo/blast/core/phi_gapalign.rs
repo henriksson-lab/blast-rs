@@ -1,9 +1,8 @@
 //! Port of `include/algo/blast/core/phi_gapalign.h` and `src/algo/blast/core/phi_gapalign.c` (NCBI BLAST+ 2.17.0).
 
 use core::ptr::null_mut;
-use libc::{calloc, malloc};
 use crate::algo::blast::core::c_array::ptr;
-use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, SPHIPatternInfo, sfree};
+use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, SPHIPatternInfo};
 use crate::algo::blast::core::blast_diagnostics::BlastGappedStats;
 use crate::algo::blast::core::blast_extend::{BlastInitHSP, BlastInitHitList};
 use crate::algo::blast::core::blast_gapalign::{BlastGapAlignStruct, BlastGapDP, blast_prelim_edit_block_to_gap_edit_script, blast_semi_gapped_align};
@@ -61,7 +60,7 @@ pub unsafe fn s_align(
     let mut diag_index: i32; /*loop index over diagonals*/
     let mut leftd: i32;
     let mut rightd: i32; /* diagonal indices for CC, DD, CP and DP */
-    let mut score_array: *mut BlastGapDP; /*array for dynamic program information*/
+    let score_array: *mut BlastGapDP; /*array for dynamic program information*/
     let mut curd: i32; /* current index for CC, DD CP and DP */
     let mut i: i32; /*loop index*/
     let mut index1: i32; /*index on seq1*/
@@ -74,16 +73,8 @@ pub unsafe fn s_align(
     let mut state_decoder: i32; /*used to decode the edge information in a state*/
     let mut initial_score: i32; /*score to initialize dynamic program entries*/
     let mut matrix_row: *mut i32; /*row of score matrix*/
-    let mut state: *mut *mut i8; /*stores dynamic program information*/
     let mut state_row: *mut i8; /*holds one row of state*/
-    let mut edit_instructions: *mut i8; /*holds instruction for string-to-string edit*/
     let mut index2: i32; /*index on seq2*/
-    /*counts number of characters involved in
-    optimal edit sequence*/
-    let mut char_counter: i32;
-    /*index over character positions in optimal
-    edit sequence*/
-    let mut char_index: i32;
     let mut edit_step: i32;
     let mut next_edit_step: i32; /*steps in string conversion sequence*/
     let k_min_score: i32 = INT4_MIN / 2;
@@ -93,29 +84,26 @@ pub unsafe fn s_align(
     band = high_diag - low_diag + 1;
 
     /* Allocate array of scores. */
-    score_array = calloc((band + 2) as usize, size_of::<BlastGapDP>()).cast();
+    let mut scores = vec![BlastGapDP::default(); (band + 2) as usize];
+    score_array = scores.as_mut_ptr();
 
-    state = malloc(size_of::<*mut i8>() * (end1 + 1) as usize).cast();
-    *state.add(0) = malloc(((end1 + 1) * (band + 2)) as usize).cast();
-    index1 = 1;
-    while index1 <= end1 {
-        *state.offset(index1 as isize) = (*state.offset((index1 - 1) as isize)).offset(band as isize).add(2);
-        index1 += 1;
-    }
+    let mut states = vec![0i8; ((end1 + 1) * (band + 2)) as usize];
+    /*stores dynamic program information*/
+    let state: Vec<*mut i8> = states.chunks_exact_mut((band + 2) as usize).map(|row| row.as_mut_ptr()).collect();
 
     /* Initialization */
     leftd = 1 - low_diag;
     rightd = high_diag - low_diag + 1;
 
     (*score_array.offset(leftd as isize)).best = 0;
-    *(*state.add(0)).offset(leftd as isize) = -1;
+    *state[0].offset(leftd as isize) = -1;
     initial_score = -gap_open;
     diag_index = leftd + 1;
     while diag_index <= rightd {
         initial_score = initial_score - gap_extend;
         (*score_array.offset(diag_index as isize)).best = initial_score;
         (*score_array.offset((diag_index - 1) as isize)).best_gap = initial_score - gap_cost;
-        *(*state.add(0)).offset(diag_index as isize) = eDiagonalInsert as i8;
+        *state[0].offset(diag_index as isize) = eDiagonalInsert as i8;
         diag_index += 1;
     }
     (*score_array.offset((rightd + 1) as isize)).best = k_min_score;
@@ -155,7 +143,7 @@ pub unsafe fn s_align(
                 (*score_array.offset((leftd - 1) as isize)).best_gap = temp_hor_score;
             }
         }
-        state_row = (*state.offset(i as isize)).offset(leftd as isize);
+        state_row = state[i as usize].offset(leftd as isize);
         *post_inc!(state_row) = next_state as i8;
         (*score_array.offset(leftd as isize)).best = temp_sub_score;
         curd = leftd + 1;
@@ -219,14 +207,14 @@ pub unsafe fn s_align(
     /* decide which path to be traced back */
     score = (*score_row.sub(1)).best;
 
-    edit_instructions = malloc((end1 + end2) as usize).cast();
+    /*holds instruction for string-to-string edit*/
+    let mut edit_instructions = Vec::with_capacity((end1 + end2) as usize);
     index1 = end1;
     diag_index = rightd;
     edit_step = 0;
-    char_counter = 0;
     while index1 >= 0 {
         next_edit_step = ({
-            state_decoder = *(*state.offset(index1 as isize)).offset(diag_index as isize) as i32;
+            state_decoder = *state[index1 as usize].offset(diag_index as isize) as i32;
             state_decoder
         }) % eInsertCode as i32;
         if state_decoder == -1 {
@@ -245,13 +233,11 @@ pub unsafe fn s_align(
             diag_index += 1;
         }
         edit_step = next_edit_step;
-        *edit_instructions.offset(char_counter as isize) = edit_step as i8;
+        edit_instructions.push(edit_step as i8);
         index1 -= 1;
-        char_counter += 1;
     }
-    char_index = char_counter - 1;
-    while char_index >= 0 {
-        match *edit_instructions.offset(char_index as isize) as u32 {
+    for &edit_instruction in edit_instructions.iter().rev() {
+        match edit_instruction as u32 {
             0 => {
                 gap_prelim_edit_block_add(align_script, eGapAlignSub, 1);
             }
@@ -263,12 +249,7 @@ pub unsafe fn s_align(
             }
             _ => {}
         }
-        char_index -= 1;
     }
-    sfree!(edit_instructions);
-    sfree!(*state.add(0));
-    sfree!(state);
-    sfree!(score_array);
 
     score
 }
@@ -877,7 +858,7 @@ pub unsafe extern "C-unwind" fn phi_get_gapped_score(
             let s_pat_offset: i32;
             let s_pat_length: i32;
 
-            init_hsp = (*init_hitlist).init_hsp_array.offset(index as isize);
+            init_hsp = (*init_hitlist).hsps().offset(index as isize);
             s_pat_offset = (*init_hsp).offsets.phi_offsets.s_start as i32;
             s_pat_length =
                 ((*init_hsp).offsets.phi_offsets.s_end - (*init_hsp).offsets.phi_offsets.s_start + 1) as i32;

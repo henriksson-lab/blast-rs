@@ -294,17 +294,17 @@ If sequence N is the start of an earlier one, `x_ValidateQueryInMsa` takes the e
 `-num_threads 4` with `-culling_limit` (blastn), `-best_hit_overhang` (tblastx) or `-seg no` (blastx). Always the same with one thread. For blastx one hit scored 33.1 or 29.6 bits (16 runs, 7 different outputs). Cause not traced; it may be more than one.
 
 ### BLAST-B023: blastn -use_index crashes if a volume other than the first has no index
-- Type: error-handling
-- Effect: crash
+- Type: memory
+- Effect: memory-write
 - Trigger: environment
 - Severity: medium
-- Security: no
+- Security: possible
 - Evidence: reproduced
-- Location: unknown
+- Location: algo/blast/api/blast_dbindex.cpp:826, CIndexedDb_New::UpdateIndex
 - Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
-- Port: unknown
+- Port: fixed
 
-With an index of `makembindex -legacy false`. The first volume without one gives an error message.
+With an index of `makembindex -legacy false`, and more queries than one batch. The first volume without an index gives an error message. Going to a volume without an index, the function returns before it releases the results of the volume before it. The next batch of queries gets these instead of its own. They were moved out, so the list of hits has room for 0; `BLAST_SaveInitialHit` doubles that, and writes past the array. The write is from the source; the crash was reproduced. The port gives for all queries together what NCBI's program gives for one query at a time.
 
 ### BLAST-B024: -mt_mode 1 fails with exit code 0 for a database of several volumes without parsed ids
 - Type: error-handling

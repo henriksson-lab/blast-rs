@@ -346,7 +346,7 @@ struct STwoHitParams {
 /// `CTrackedSeeds` and its base: the seeds of one logical sequence that may still be extended, in order of the diagonal
 struct CTrackedSeeds<N: NHits> {
     /// Hit lists for the chunks of the logical sequence.
-    hitlists_: Vec<*mut BlastInitHitList>,
+    hitlists_: Vec<Option<Box<BlastInitHitList>>>,
     /// List of most recent seed candidates.
     seeds_: CList<STrackedSeed<N>>,
     /// Iterator pointing to the tracked seed that is about to be inspected.
@@ -367,7 +367,7 @@ impl<N: NHits> CTrackedSeeds<N> {
     /// Set the correspondence between this object and a logical sequence.
     unsafe fn set_lid(&mut self, lid: TSeqNum) {
         self.lid_ = lid;
-        self.hitlists_.resize((*self.subject_map_).get_num_chunks_lid(lid) as usize, null_mut());
+        self.hitlists_.resize_with((*self.subject_map_).get_num_chunks_lid(lid) as usize, || None);
     }
 
     /// Prepare for processing of the next query position.
@@ -383,11 +383,8 @@ impl<N: NHits> CTrackedSeeds<N> {
             let qoff = seed.qright_.wrapping_sub(seed.len_).wrapping_add(1);
             let soff = seed.soff_.wrapping_sub(seed.qoff_.wrapping_sub(qoff));
             let mapval = (*self.subject_map_).map_subj_off(self.lid_, soff);
-            let hitlist = &mut self.hitlists_[mapval.0 as usize];
-            if hitlist.is_null() {
-                *hitlist = blast_init_hit_list_new();
-            }
-            blast_save_initial_hit(*hitlist, qoff as i32, mapval.1 as i32, null_mut());
+            let hitlist = self.hitlists_[mapval.0 as usize].get_or_insert_with(blast_init_hit_list_new);
+            blast_save_initial_hit(hitlist, qoff as i32, mapval.1 as i32, None);
         }
     }
 
@@ -426,9 +423,9 @@ impl<N: NHits> CTrackedSeeds<N> {
         }
     }
 
-    /// Get the hit list for the given relative chunk number.
-    fn get_hit_list(&self, num: TSeqNum) -> *mut BlastInitHitList {
-        self.hitlists_[num as usize]
+    /// Hand over the hit list for the given relative chunk number.
+    fn get_hit_list(&mut self, num: TSeqNum) -> Option<Box<BlastInitHitList>> {
+        self.hitlists_[num as usize].take()
     }
 }
 

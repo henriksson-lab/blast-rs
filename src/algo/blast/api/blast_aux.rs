@@ -117,13 +117,13 @@ macro_rules! DECLARE_AUTO_CLASS_WRAPPER {
 use crate::algo::blast::core::c_array::free_box;
 
 DECLARE_AUTO_CLASS_WRAPPER! {
-    CBLAST_SequenceBlk, BLAST_SequenceBlk, blast_sequence_blk_free;
+    CBLAST_SequenceBlk, BLAST_SequenceBlk, free_box;
     CBlastQueryInfo, BlastQueryInfo, free_box;
     CQuerySetUpOptions, QuerySetUpOptions, free_box;
     CLookupTableOptions, LookupTableOptions, free_box;
     CLookupTableWrap, LookupTableWrap, lookup_table_wrap_free;
     CBlastInitialWordOptions, BlastInitialWordOptions, free_box;
-    CBlast_ExtendWord, Blast_ExtendWord, blast_extend_word_free;
+    CBlast_ExtendWord, Blast_ExtendWord, free_box;
     CBlastExtensionOptions, BlastExtensionOptions, free_box;
     CBlastHitSavingOptions, BlastHitSavingOptions, free_box;
     CPSIBlastOptions, PSIBlastOptions, free_box;
@@ -133,8 +133,8 @@ DECLARE_AUTO_CLASS_WRAPPER! {
     CBlastEffectiveLengthsOptions, BlastEffectiveLengthsOptions, free_box;
     CBlastGapAlignStruct, BlastGapAlignStruct, blast_gap_align_struct_free;
     CBlastHSPResults, BlastHSPResults, blast_hsp_results_free;
-    CBlastSeqSrc, BlastSeqSrc, blast_seq_src_free;
-    CBlastSeqSrcIterator, BlastSeqSrcIterator, blast_seq_src_iterator_free;
+    CBlastSeqSrc, BlastSeqSrc, free_box;
+    CBlastSeqSrcIterator, BlastSeqSrcIterator, free_box;
     CBlastMaskLoc, BlastMaskLoc, free_box;
     CSBlastProgress, SBlastProgress, free_box;
     CSPHIQueryInfo, SPHIQueryInfo, free_box;

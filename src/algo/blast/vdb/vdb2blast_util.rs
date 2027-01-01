@@ -108,10 +108,9 @@ fn s_is_wgs_id(id: &[u8]) -> bool {
 
 /// The message of an error, and frees what it has
 unsafe fn s_error_string(err_msg: &mut TVDBErrMsg) -> string {
-    let mut err_string = null_mut();
-    vdbsrc_format_error_msg(&mut err_string, err_msg);
+    let err_string = vdbsrc_format_error_msg(err_msg).to_bytes().to_vec();
     vdbsrc_release_error_msg(err_msg);
-    s_take_string(err_string)
+    err_string
 }
 
 unsafe fn s_take_string(s: *mut c_char) -> string {
@@ -128,7 +127,8 @@ fn s_seq_src_init(runs: &[string], is_csra: bool, include_filtered_reads: bool) 
     let mut rc = 0;
     // Safety: there are as many names and flags as runs
     let seq_src = unsafe {
-        CSeqSrc::from_ptr(sra_blast_seq_src_init(pointers.as_ptr(), runs.len() as u32, FALSE, is_run_excluded.as_mut_ptr(), &mut rc, is_csra as Boolean, include_filtered_reads as Boolean))
+        sra_blast_seq_src_init(pointers.as_ptr(), runs.len() as u32, FALSE, is_run_excluded.as_mut_ptr(), &mut rc, is_csra as Boolean, include_filtered_reads as Boolean)
+            .map(|seq_src| CSeqSrc::new(seq_src))
     };
     let excluded = runs.iter().zip(is_run_excluded).filter(|(_, x)| *x != FALSE).map(|(r, _)| r.clone()).collect();
     (seq_src, excluded, rc)

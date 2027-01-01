@@ -1089,29 +1089,27 @@ impl CSeqDBVol {
         Ok(Some(bioseq))
     }
 
-    /// Allocate memory in one of several ways. Here they are all the same, `free` releases it.
-    /// Returns the first `length` bytes, which are zero.
-    fn x_alloc_type<'a>(&self, length: usize, _alloc_type: ESeqDBAllocType) -> Result<&'a mut [u8], CException> {
-        // Allocate slightly larger than needed, for the reads past the end of the search engine.
-        let buffer = CSeqDBAtlas::alloc(length + 32, true)?;
-        Ok(unsafe { std::slice::from_raw_parts_mut(buffer, length) })
+    /// Allocate memory: `length` zeros, and slightly more than needed, for the reads past the end of the search engine.
+    fn x_alloc_type<B: TSeqDBBuffer>(&self, length: usize) -> Result<B, CException> {
+        let Some(buffer) = B::with_zeros(length + 32) else {
+            NCBI_THROW!(CSeqDBException, eMemErr, "CSeqDBAtlas::Alloc: allocation failed.");
+        };
+        Ok(buffer)
     }
 
-    /// Fetch data as a sequence with ambiguities, in new memory. Returns the length.
+    /// Fetch data as a sequence with ambiguities, in new memory. Returns that, which is longer, and the length.
     ///
     /// For nucleotides `nucl_code` is `kSeqDBNuclNcbiNA8`, or `kSeqDBNuclBlastNA8` which has
     /// sentinels around it. If the oid has offset ranges, only those are filled in. `masks` are
     /// applied, and cleared.
-    pub fn get_ambig_seq(
+    pub fn get_ambig_seq<B: TSeqDBBuffer>(
         &self,
         oid: i32,
-        buffer: &mut *mut u8,
         nucl_code: i32,
-        alloc_type: ESeqDBAllocType,
         region: Option<&SSeqDBSlice>,
         mut masks: Option<&mut TSequenceRanges>,
-    ) -> Result<i32, CException> {
-        *buffer = std::ptr::null_mut();
+    ) -> Result<(B, i32), CException> {
+        let mut buffer: B;
 
         // Note the use of 'region' and 'range'
         // If 'region' is not None, we will operate only on that part of the
@@ -1132,19 +1130,20 @@ impl CSeqDBVol {
         }
 
         if self.m_idx.get_seq_type() == b'p' {
-            let seq = self.x_alloc_type(base_length as usize, alloc_type)?;
+            buffer = self.x_alloc_type(base_length as usize)?;
+            let seq = &mut buffer[..base_length as usize];
 
             seq.copy_from_slice(&tmp[1..][range.begin as usize..range.end as usize]);
 
             s_seq_db_mask_sequence(seq, masks.as_deref(), 21, &range);
-            *buffer = seq.as_mut_ptr();
         } else {
             let sentinel = nucl_code == kSeqDBNuclBlastNA8;
 
             // Get the ambiguities first, so that nothing is lost if that fails.
             let ambchars = self.x_get_amb_char(oid)?;
 
-            let whole = self.x_alloc_type(base_length as usize + if sentinel { 2 } else { 0 }, alloc_type)?;
+            buffer = self.x_alloc_type(base_length as usize + if sentinel { 2 } else { 0 })?;
+            let whole = &mut *buffer;
 
             let seq = &mut whole[sentinel as usize..][..base_length as usize];
 
@@ -1191,7 +1190,6 @@ impl CSeqDBVol {
                 whole[0] = 15;
                 whole[base_length as usize + 1] = 15;
             }
-            *buffer = whole.as_mut_ptr();
         }
 
         // Clear the masks so that they are not applied twice.
@@ -1199,19 +1197,17 @@ impl CSeqDBVol {
             masks.clear();
         }
 
-        Ok(base_length)
+        Ok((buffer, base_length))
     }
 
     /// Like `get_ambig_seq`, but fills in only the given ranges.
-    pub fn get_ambig_partial_seq(
+    pub fn get_ambig_partial_seq<B: TSeqDBBuffer>(
         &self,
         oid: i32,
-        buffer: &mut *mut u8,
         nucl_code: i32,
-        alloc_type: ESeqDBAllocType,
         partial_ranges: &TSequenceRanges,
         mut masks: Option<&mut TSequenceRanges>,
-    ) -> Result<i32, CException> {
+    ) -> Result<(B, i32), CException> {
         if partial_ranges.size() == 0 {
             NCBI_THROW!(CSeqDBException, eFileErr, "Error: Empty partial fetching ranges.");
         }
@@ -1230,7 +1226,8 @@ impl CSeqDBVol {
 
         let sentinel = nucl_code == kSeqDBNuclBlastNA8;
         let ambchars = self.x_get_amb_char(oid)?;
-        let whole = self.x_alloc_type(base_length as usize + if sentinel { 2 } else { 0 }, alloc_type)?;
+        let mut buffer: B = self.x_alloc_type(base_length as usize + if sentinel { 2 } else { 0 })?;
+        let whole = &mut *buffer;
         let seq = &mut whole[sentinel as usize..][..base_length as usize];
 
         for riter in partial_ranges.iter() {
@@ -1247,12 +1244,11 @@ impl CSeqDBVol {
             whole[0] = 15;
             whole[base_length as usize + 1] = 15;
         }
-        *buffer = whole.as_mut_ptr();
 
         if let Some(masks) = masks.as_deref_mut() {
             masks.clear();
         }
-        Ok(base_length)
+        Ok((buffer, base_length))
     }
 
     /// Get sequence data as it is in the file: ncbistdaa or ncbi2na. Returns the length in
@@ -2011,35 +2007,30 @@ impl CSeqDBVol {
 
         // This design could be part of the interface to the object manager's
         // blast database data loader. (jma)
-        unsafe {
-            if self.m_is_aa {
-                let mut buffer: &[u8] = &[];
-                let length = self.x_get_sequence(oid, &mut buffer)? as TSeqPos;
+        if self.m_is_aa {
+            let mut buffer: &[u8] = &[];
+            let length = self.x_get_sequence(oid, &mut buffer)? as TSeqPos;
 
-                if (begin >= end) || (end > length) {
-                    NCBI_THROW!(CSeqDBException, eArgErr, "Begin and end offsets are not valid.");
-                }
-
-                Ok(CSeq_data::e_Ncbistdaa(CNCBIstdaa(buffer[1..][begin as usize..end as usize].to_vec())))
-            } else {
-                // This code builds an array and packs the output in 4 bit
-                // format for NA.  No attempt is made to find an optimal
-                // packing for the data.
-                let nucl_code = kSeqDBNuclNcbiNA8;
-
-                let slice = SSeqDBSlice { begin: begin as i32, end: end as i32 };
-
-                let mut buffer = std::ptr::null_mut();
-                let length = self.get_ambig_seq(oid, &mut buffer, nucl_code, eNew, Some(&slice), None)? as usize;
-                let bases = std::slice::from_raw_parts(buffer, length);
-
-                // The last byte has one base if their number is odd.
-                let v4 = bases.chunks(2).map(|c| (c[0] << 4) | c.get(1).copied().unwrap_or(0)).collect();
-
-                CSeqDBAtlas::ret_region(buffer);
-
-                Ok(CSeq_data::e_Ncbi4na(CNCBI4na(v4)))
+            if (begin >= end) || (end > length) {
+                NCBI_THROW!(CSeqDBException, eArgErr, "Begin and end offsets are not valid.");
             }
+
+            Ok(CSeq_data::e_Ncbistdaa(CNCBIstdaa(buffer[1..][begin as usize..end as usize].to_vec())))
+        } else {
+            // This code builds an array and packs the output in 4 bit
+            // format for NA.  No attempt is made to find an optimal
+            // packing for the data.
+            let nucl_code = kSeqDBNuclNcbiNA8;
+
+            let slice = SSeqDBSlice { begin: begin as i32, end: end as i32 };
+
+            let (buffer, length) = self.get_ambig_seq::<Vec<u8>>(oid, nucl_code, Some(&slice), None)?;
+            let bases = &buffer[..length as usize];
+
+            // The last byte has one base if their number is odd.
+            let v4 = bases.chunks(2).map(|c| (c[0] << 4) | c.get(1).copied().unwrap_or(0)).collect();
+
+            Ok(CSeq_data::e_Ncbi4na(CNCBI4na(v4)))
         }
     }
 

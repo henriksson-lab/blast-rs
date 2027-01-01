@@ -240,3 +240,31 @@ Blast_HSPGetPartialSubjectTranslation | calls | the arrays free themselves
 Blast_HSPGetTargetTranslation | calls | the arrays free themselves
 BLAST_GetAllTranslations | numbers | the slice of the genetic code has a length
 Blast_HSPGetPartialSubjectTranslation | signature | the buffer is an owned array, which is the pointer of C in memory
+BlastSeqBlkSetCompressedSequence | signature | C takes the array as const, and then frees it
+BlastSeqBlkSetSequence | signature | C takes the array as const, and then frees it
+BlastSequenceBlkClean | calls | the arrays free themselves
+BlastSequenceBlkCopy | calls | a new structure with the fields of the other
+BlastSetUp_MaskQuery | calls | the copy is an array that frees itself
+s_AllocateSeqRange | calls | the ranges free themselves
+s_BlastSequenceBlkFreeSeqRanges | calls | the array frees itself
+s_RestoreSubject | calls | the ranges free themselves
+s_release | place | of blast_util.rs: sfree() of an array with a flag
+Blast_IntervalTreeInit | calls | a Box frees itself
+s_Align | calls | the arrays free themselves
+s_BlastEvenGapLinkHSPs | calls | the arrays free themselves
+s_BlastUnevenGapLinkHSPs | calls | the arrays free themselves
+s_CombineLinkedHSPSets | calls | the array frees itself
+s_LinkedHSPSetsAdmissible | calls | the array frees itself
+BLAST_GetGappedScore | calls | the arrays free themselves
+BlastExtendWordNew | calls | a Box frees itself
+BlastInitHitListReset | calls | a Box frees itself
+s_BlastInitHitListClean | calls | the array frees itself
+Blast_HSPResultsApplyMasklevel | calls | a Vec is freed by itself
+PHIBlast_HSPResultsSplit | calls | a Vec is freed by itself
+PHIBlast_HSPResultsSplit | signature | returns an array that owns its memory
+SThreadLocalDataArrayConsolidateResults | calls | a Vec is freed by itself
+s_TrimResultsByTotalHSPLimit | calls | a Vec is freed by itself
+BlastSeqSrcCopy | calls | a Box with a copy of the structure
+BlastSeqSrcIteratorNewEx | calls | a Box doesn't need to be freed on failure
+BlastSeqSrcNew | calls | a Box doesn't need to be freed on failure
+_BlastSeqSrcImpl_GetInitErrorStr | signature | the text stays with the structure

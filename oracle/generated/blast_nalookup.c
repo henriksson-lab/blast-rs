@@ -5,18 +5,6 @@
 
 void oracle_report_blast_nalookup(oracle_sink sink, void* ctx)
 {
-    R("BlastSparseUint1Array", sizeof((*(BlastSparseUint1Array*)0)), 0, _Alignof(__typeof__((*(BlastSparseUint1Array*)0))));
-    F("BlastSparseUint1Array", "bitfield", (*(BlastSparseUint1Array*)0), bitfield);
-    F("BlastSparseUint1Array", "values", (*(BlastSparseUint1Array*)0), values);
-    F("BlastSparseUint1Array", "counts", (*(BlastSparseUint1Array*)0), counts);
-    F("BlastSparseUint1Array", "num_elements", (*(BlastSparseUint1Array*)0), num_elements);
-    F("BlastSparseUint1Array", "length", (*(BlastSparseUint1Array*)0), length);
-    R("NaHashLookupThreadData", sizeof((*(NaHashLookupThreadData*)0)), 0, _Alignof(__typeof__((*(NaHashLookupThreadData*)0))));
-    F("NaHashLookupThreadData", "seq_arg", (*(NaHashLookupThreadData*)0), seq_arg);
-    F("NaHashLookupThreadData", "itr", (*(NaHashLookupThreadData*)0), itr);
-    F("NaHashLookupThreadData", "seq_src", (*(NaHashLookupThreadData*)0), seq_src);
-    F("NaHashLookupThreadData", "word_counts", (*(NaHashLookupThreadData*)0), word_counts);
-    F("NaHashLookupThreadData", "num_threads", (*(NaHashLookupThreadData*)0), num_threads);
     K("NA_HITS_PER_CELL@blast_nalookup", NA_HITS_PER_CELL);
     K("NA_WORDS_PER_HASH@blast_nalookup", NA_WORDS_PER_HASH);
     K("NA_OFFSETS_PER_HASH@blast_nalookup", NA_OFFSETS_PER_HASH);

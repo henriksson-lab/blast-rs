@@ -179,10 +179,9 @@ impl CBlastTracebackSearch {
             // When dealing with PSI-BLAST iterations, we need to keep a larger alignment for the PSSM engine as
             // to replicate blastpgp's behavior
             if memento.m_ProgramType == eBlastTypePsiBlast {
-                let mut bhp: *mut SBlastHitsParameters = null_mut();
+                let mut bhp = None;
                 s_blast_hits_parameters_new(memento.m_HitSaveOpts, memento.m_ExtnOpts, memento.m_ScoringOpts, &mut bhp);
-                (*memento.m_HitSaveOpts).hitlist_size = (*bhp).prelim_hitlist_size;
-                s_blast_hits_parameters_free(bhp);
+                (*memento.m_HitSaveOpts).hitlist_size = deref(bhp.as_ref())?.prelim_hitlist_size;
             }
 
             let seq_src = deref(internal_data.m_SeqSrc.as_ref())?.get_pointer();

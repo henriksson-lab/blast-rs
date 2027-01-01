@@ -1,6 +1,7 @@
 //! Port of `src/algo/blast/vdb/vdbsequtil.h` and `vdbsequtil.c` (NCBI BLAST+ 2.17.0): reading sequences and converting them.
 //!
 //! Buffers that the original doesn't free after an error are freed.
+use crate::algo::blast::core::c_array::CArray;
 use super::error_priv::*;
 use super::vdb_blast::*;
 use super::vdb_priv::*;
@@ -11,11 +12,11 @@ use core::ffi::c_char;
 use core::ptr::{copy_nonoverlapping, null_mut};
 
 /// Structure describing the properties of a byte array holding a sequence.
-#[repr(C)]
-#[derive(Clone, Copy)]
 pub struct TByteArray {
     /// Actual data (starting byte)
     pub data: *mut u8,
+    /// Not in the original: `data` if it is a copy, else the library has it
+    pub copy: Option<CArray<u8>>,
     /// Total data length in bytes
     pub size: u64,
     /// Number of bases per byte (compression ratio)
@@ -62,7 +63,7 @@ static SRASEQUTIL_2NA_BYTE_TO_STRING: [[u8; 4]; 256] = {
 /// Initialize an empty byte array.
 pub unsafe fn vdbsrc_init_byte_array_empty(byte_array: *mut TByteArray) {
     debug_assert!(!byte_array.is_null());
-    *byte_array = TByteArray { data: null_mut(), size: 0, basesPerByte: 1, basesFirstByte: 0, basesLastByte: 0, basesTotal: 0 };
+    *byte_array = TByteArray { data: null_mut(), copy: None, size: 0, basesPerByte: 1, basesFirstByte: 0, basesLastByte: 0, basesTotal: 0 };
 }
 
 /// Initialize the byte array with the given data.
@@ -75,6 +76,7 @@ pub unsafe fn vdbsrc_init_byte_array_data(
     debug_assert!(bases_per_byte == 1 || bases_per_byte == 2 || bases_per_byte == 4);
     *byte_array = TByteArray {
         data,
+        copy: None,
         size,
         basesPerByte: bases_per_byte,
         basesFirstByte: bases_first_byte,
@@ -163,11 +165,11 @@ unsafe fn s_get_seq4na_chunk_seq(vdb_data: *mut TVDBData, data_seq: *mut TByteAr
     debug_assert!((*req4na).read4na != FALSE);
     debug_assert!(!(*vdb_data).reader_4na.is_null());
 
-    let data = libc::calloc(VDB_4NA_CHUNK_BUF_SIZE + if sentinel { 2 } else { 0 }, 1).cast::<u8>();
-    if data.is_null() {
+    let Some(mut copy) = CArray::<u8>::zeroed(VDB_4NA_CHUNK_BUF_SIZE + if sentinel { 2 } else { 0 }) else {
         vdbsrc_init_error_msg(vdb_err_msg, status, eVDBSRC_NO_MEM_FOR_CHUNK_SEQ);
         return FALSE;
-    }
+    };
+    let data = copy.as_mut_ptr();
     if !(*vdb_data).refSet.is_null() {
         read_id |= REF_SEQ_ID_MASK;
     }
@@ -176,7 +178,6 @@ unsafe fn s_get_seq4na_chunk_seq(vdb_data: *mut TVDBData, data_seq: *mut TByteAr
     let seq_length = VdbBlast4naReaderRead((*vdb_data).reader_4na, &mut status, read_id, 0, start_byte, VDB_4NA_CHUNK_BUF_SIZE);
     if status != eVdbBlastNoErr {
         vdbsrc_init_error_msg(vdb_err_msg, status, eVDBSRC_READ_4NA_COPY_ERROR);
-        libc::free(data.cast());
         return FALSE;
     }
     if seq_length == VDB_4NA_CHUNK_BUF_SIZE {
@@ -184,14 +185,12 @@ unsafe fn s_get_seq4na_chunk_seq(vdb_data: *mut TVDBData, data_seq: *mut TByteAr
         let tl = VdbBlast4naReaderRead((*vdb_data).reader_4na, &mut status, read_id, seq_length, tmp.as_mut_ptr(), 2);
         if tl > 0 {
             vdbsrc_init_error_msg(vdb_err_msg, status, eVDBSRC_4NA_REF_SEQ_BUF_OVERFLOW);
-            libc::free(data.cast());
             return FALSE;
         }
     }
     if status != eVdbBlastNoErr || seq_length == 0 {
         let code = if status == eVdbBlastErr && seq_length == 0 { eVDBSRC_ID_OUT_OF_RANGE } else { eVDBSRC_READ_4NA_COPY_ERROR };
         vdbsrc_init_error_msg(vdb_err_msg, status, code);
-        libc::free(data.cast());
         return FALSE;
     }
 
@@ -207,6 +206,7 @@ unsafe fn s_get_seq4na_chunk_seq(vdb_data: *mut TVDBData, data_seq: *mut TByteAr
         }
     }
     vdbsrc_init_byte_array_data(data_seq, data, size_out as u64, 1, 1, 1, seq_length as u64);
+    (*data_seq).copy = Some(copy);
     TRUE
 }
 
@@ -233,11 +233,11 @@ unsafe fn s_get_seq4na_chunk_seq_partial_fetching(
     // Update the end of the last range
     *ranges.add(num_ranges * 2 - 1) = region_end as i32;
 
-    let data = libc::calloc(buffer_length, 1).cast::<u8>();
-    if data.is_null() {
+    let Some(mut copy) = CArray::<u8>::zeroed(buffer_length) else {
         vdbsrc_init_error_msg(vdb_err_msg, status, eVDBSRC_NO_MEM_FOR_CHUNK_SEQ);
         return FALSE;
-    }
+    };
+    let data = copy.as_mut_ptr();
     let seq_start = data.add(sentinel as usize);
 
     // Put fence sentries around all ranges first, since a range's data can overwrite those of the next
@@ -260,12 +260,10 @@ unsafe fn s_get_seq4na_chunk_seq_partial_fetching(
         if (status != eVdbBlastNoErr && status != eVdbBlastCircularSequence) || rl == 0 {
             let code = if status == eVdbBlastErr && rl == 0 { eVDBSRC_ID_OUT_OF_RANGE } else { eVDBSRC_READ_4NA_COPY_ERROR };
             vdbsrc_init_error_msg(vdb_err_msg, status, code);
-            libc::free(data.cast());
             return FALSE;
         }
         if rl != range_length {
             vdbsrc_init_error_msg(vdb_err_msg, status, eVDBSRC_READ_4NA_COPY_ERROR);
-            libc::free(data.cast());
             return FALSE;
         }
         if (*req4na).convertDataToBlastna != FALSE {
@@ -280,6 +278,7 @@ unsafe fn s_get_seq4na_chunk_seq_partial_fetching(
         *data.add(buffer_length - 1) = kNuclSentinel;
     }
     vdbsrc_init_byte_array_data(data_seq, data, buffer_length as u64, 1, 1, 1, seq_length);
+    (*data_seq).copy = Some(copy);
     TRUE
 }
 
@@ -309,11 +308,11 @@ unsafe fn s_get_seq4na(vdb_data: *mut TVDBData, data_seq: *mut TByteArray, req4n
     if (*req4na).hasSentinelBytes != FALSE {
         size_out += 2;
     }
-    let data_out = libc::calloc(size_out, 1).cast::<u8>();
-    if data_out.is_null() {
+    let Some(mut copy) = CArray::<u8>::zeroed(size_out) else {
         vdbsrc_init_error_msg(vdb_err_msg, status, eVDBSRC_NO_MEM_FOR_VDBDATA);
         return FALSE;
-    }
+    };
+    let data_out = copy.as_mut_ptr();
     let mut start_byte = data_out;
     if (*req4na).hasSentinelBytes != FALSE {
         *data_out = kNuclSentinel;
@@ -329,6 +328,7 @@ unsafe fn s_get_seq4na(vdb_data: *mut TVDBData, data_seq: *mut TByteArray, req4n
         copy_nonoverlapping(data, start_byte, seq_length);
     }
     vdbsrc_init_byte_array_data(data_seq, data_out, size_out as u64, 1, 1, 1, seq_length as u64);
+    (*data_seq).copy = Some(copy);
     TRUE
 }
 
@@ -384,11 +384,9 @@ pub unsafe fn vdbsrc_get4na_sequence_as_string(vdb_data: *mut TVDBData, oid: u64
     }
     // Convert it to its string representation
     if vdbsrc_convert4na_to_string(&mut data_seq, &mut req, seq_iupacna) == FALSE {
-        libc::free(data_seq.data.cast());
         vdbsrc_init_local_error_msg(vdb_err_msg, eVDBSRC_4NA_SEQ_STRING_ERROR);
         return FALSE;
     }
-    libc::free(data_seq.data.cast());
     TRUE
 }
 

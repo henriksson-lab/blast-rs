@@ -3,7 +3,6 @@
 use core::ffi::{CStr, c_char, c_long};
 use std::io::BufRead;
 use core::ptr::{null, null_mut};
-use libc::memset;
 use crate::algo::blast::core::blast_def::sfree;
 use crate::algo::blast::core::c_array::{CArray, CText, TextRef, free_box, ptr_mut, text_ptr};
 use crate::algo::blast::core::blast_encoding::{AMINOACID_TO_NCBISTDAA, BLASTAA_SEQ_CODE, BLASTAA_SIZE, BLASTNA_SEQ_CODE, BLASTNA_SIZE, BLASTNA_TO_NCBI4NA, IUPACNA_TO_BLASTNA, IUPACNA_TO_NCBI4NA, NCBI4NA_SEQ_CODE};
@@ -4182,7 +4181,7 @@ pub unsafe extern "C-unwind" fn rps_fill_scores(
 
     (*return_sfp).obs_min = min_score;
     (*return_sfp).obs_max = max_score;
-    memset(score_array.cast(), 0, (max_score - min_score + 1) as usize * size_of::<f64>());
+    core::slice::from_raw_parts_mut(score_array, (max_score - min_score + 1) as usize).fill(0.0);
 
     (*return_sfp).sprob = score_array.offset(-min_score as isize); /*center around 0*/
     recip_length = 1.0 / matrix_length as f64;

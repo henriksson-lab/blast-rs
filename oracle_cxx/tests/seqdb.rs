@@ -8,13 +8,9 @@ use ncbi_toolkit::objects::seqloc::CSeq_id;
 use ncbi_toolkit::objtools::blast::seqdb_reader::{seqdb::*, seqdbblob::*, seqdbcommon::*};
 use ncbi_toolkit::serial::{objistrasnb::eFNP_Replace, objostrasnb::CObjectOStreamAsnBinary};
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::{CString, c_void};
+use std::ffi::CString;
 use std::fmt::Display;
 use std::sync::{Arc, RwLock, atomic::{AtomicUsize, Ordering::Relaxed}};
-
-unsafe extern "C" {
-    fn free(p: *mut c_void);
-}
 
 struct Out(Vec<u8>);
 
@@ -103,18 +99,14 @@ unsafe fn describe_oid(o: &mut Out, db: &CSeqDB, oid: i32, algos: &[i32]) {
     });
     for code in [kSeqDBNuclNcbiNA8, kSeqDBNuclBlastNA8] {
         o.step("residues", |o| {
-            let mut p = std::ptr::null();
-            let n = db.get_ambig_seq(oid, &mut p, code)?;
+            let (seq, n) = db.get_ambig_seq(oid, code)?;
             o.put(n);
-            o.bytes(slice(p, n));
-            Ok(db.ret_ambig_seq(&mut p))
+            Ok(o.bytes(&seq[..n as usize]))
         });
         o.step("part", |o| {
-            let mut p = std::ptr::null();
-            let n = db.get_ambig_seq_range(oid, &mut p, code, 3, 5 + oid % 40)?;
+            let (seq, n) = db.get_ambig_seq_range(oid, code, 3, 5 + oid % 40)?;
             o.put(n);
-            o.bytes(slice(p, n));
-            Ok(db.ret_ambig_seq(&mut p))
+            Ok(o.bytes(&seq[..n as usize]))
         });
     }
     o.step("data", |o| Ok(hex!(o, &db.get_seq_data(oid, 2, 5)?)));
@@ -122,11 +114,9 @@ unsafe fn describe_oid(o: &mut Out, db: &CSeqDB, oid: i32, algos: &[i32]) {
         let mut r = TSequenceRanges::new();
         o.step("mask", |o| Ok({ db.get_mask_data(oid, *algo, &mut r)?; o.ranges(&r) }));
         o.step("masked", |o| {
-            let mut p = std::ptr::null_mut();
-            let n = db.get_ambig_seq_alloc(oid, &mut p, kSeqDBNuclBlastNA8, eMalloc, Some(&mut r))?;
+            let (seq, n) = db.get_ambig_seq_alloc::<Vec<u8>>(oid, kSeqDBNuclBlastNA8, Some(&mut r))?;
             o.items([n as usize, r.size()]);
-            o.bytes(slice(p, n));
-            Ok(free(p as *mut c_void))
+            Ok(o.bytes(&seq[..n as usize]))
         });
         o.step("partial", |o| {
             let (mut parts, mut masks) = (TSequenceRanges::new(), TSequenceRanges::new());
@@ -136,15 +126,14 @@ unsafe fn describe_oid(o: &mut Out, db: &CSeqDB, oid: i32, algos: &[i32]) {
             if len > 40 {
                 parts.push_back(TOffsetPair { first: 17, second: 40 });
             }
-            let mut p = std::ptr::null_mut();
-            let n = db.get_ambig_partial_seq(oid, &mut p, kSeqDBNuclBlastNA8, eMalloc, &mut parts, Some(&mut masks))?;
+            let (seq, n) = db.get_ambig_partial_seq::<Vec<u8>>(oid, kSeqDBNuclBlastNA8, &mut parts, Some(&mut masks))?;
             o.items([n as usize, masks.size()]);
             o.ranges(&parts);
-            o.bytes(slice(p, len.min(4)));
-            if len > 40 && !p.is_null() {
-                o.bytes(slice(p.add(17), 23));
+            o.bytes(&seq[..len.min(4) as usize]);
+            if len > 40 {
+                o.bytes(&seq[17..40]);
             }
-            Ok(free(p as *mut c_void))
+            Ok(())
         });
     }
     let mut hash = 0;

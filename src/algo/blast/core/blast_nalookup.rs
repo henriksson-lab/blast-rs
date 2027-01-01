@@ -1,8 +1,10 @@
 //! Port of `include/algo/blast/core/blast_nalookup.h` and `src/algo/blast/core/blast_nalookup.c` (NCBI BLAST+ 2.17.0).
 
+use std::sync::Arc;
 use core::ffi::c_void;
 use core::ptr::null_mut;
-use libc::{calloc, free, malloc, memcpy, memset};
+use libc::{calloc, free, malloc, memset};
+use crate::algo::blast::core::c_array::ptr_mut;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastSeqLoc, COMPRESSION_RATIO, end_of, ranges, sfree};
 use crate::algo::blast::core::blast_encoding::eBlastEncodingProtein;
 use crate::algo::blast::core::blast_filter::blast_seq_loc_new;
@@ -10,9 +12,9 @@ use crate::algo::blast::core::blast_lookup::{BackboneCell, PV_ARRAY_BTS, PV_ARRA
 use crate::algo::blast::core::blast_message::BLASTERR_MEMORY;
 use crate::algo::blast::core::blast_options::{ELookupTableType, LookupTableOptions, QuerySetUpOptions, eMBLookupTable, eNaHashLookupTable, eNaLookupTable, eSmallNaLookupTable, s_blast_filter_options_mask_at_hash};
 use crate::algo::blast::core::blast_program::blast_program_is_mapping;
-use crate::algo::blast::core::blast_seqsrc::{BLAST_SEQSRC_EOF, BlastSeqSrc, BlastSeqSrcGetSeqArg, blast_seq_src_copy, blast_seq_src_free, blast_seq_src_get_num_seqs, blast_seq_src_get_sequence, blast_seq_src_iterator_free, blast_seq_src_iterator_new_ex, blast_seq_src_iterator_next, blast_seq_src_release_sequence, blast_seq_src_reset_chunk_iterator};
+use crate::algo::blast::core::blast_seqsrc::{BLAST_SEQSRC_EOF, BlastSeqSrc, BlastSeqSrcGetSeqArg, blast_seq_src_copy, blast_seq_src_get_num_seqs, blast_seq_src_get_sequence, blast_seq_src_iterator_new_ex, blast_seq_src_iterator_next, blast_seq_src_release_sequence, blast_seq_src_reset_chunk_iterator};
 use crate::algo::blast::core::blast_seqsrc_impl::BlastSeqSrcIterator;
-use crate::algo::blast::core::blast_util::{blast_compress_blastna_sequence, blast_sequence_blk_free};
+use crate::algo::blast::core::blast_util::{blast_compress_blastna_sequence};
 use crate::algo::blast::core::lookup_util::ilog2;
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, MAX, MIN, TRUE};
 use ncbi_toolkit::c_compat::{post_inc, pre_inc};
@@ -1722,31 +1724,27 @@ pub unsafe extern "C-unwind" fn s_scan_subject_for_word_counts(
     counts: *mut u8,
     max_word_count: u8,
 ) -> i16 {
-    let itr: *mut BlastSeqSrcIterator;
-    let mut seq_arg: BlastSeqSrcGetSeqArg = core::mem::zeroed();
+    let mut itr: Box<BlastSeqSrcIterator>;
+    let mut seq_arg = BlastSeqSrcGetSeqArg::default();
     let pv: *mut u32 = (*mb_lt).pv_array;
 
     if seq_src.is_null() || pv.is_null() || counts.is_null() {
         return -1;
     }
 
-    memset((&raw mut seq_arg).cast(), 0, size_of::<BlastSeqSrcGetSeqArg>());
     seq_arg.encoding = eBlastEncodingProtein;
 
     /* scan subject sequences and update the counters for each */
     blast_seq_src_reset_chunk_iterator(seq_src);
     itr = blast_seq_src_iterator_new_ex(MAX(blast_seq_src_get_num_seqs(seq_src) / 100, 1) as u32);
     while {
-        seq_arg.oid = blast_seq_src_iterator_next(seq_src, itr);
+        seq_arg.oid = blast_seq_src_iterator_next(seq_src, &mut *itr);
         seq_arg.oid != BLAST_SEQSRC_EOF
     } {
         blast_seq_src_get_sequence(seq_src, &raw mut seq_arg);
-        s_mb_count_words_in_subject_16_1(seq_arg.seq, mb_lt, counts, max_word_count);
+        s_mb_count_words_in_subject_16_1(ptr_mut(&mut seq_arg.seq), mb_lt, counts, max_word_count);
         blast_seq_src_release_sequence(seq_src, &raw mut seq_arg);
     }
-
-    blast_sequence_blk_free(seq_arg.seq);
-    blast_seq_src_iterator_free(itr);
 
     0
 }
@@ -2004,83 +2002,48 @@ pub extern "C-unwind" fn s_popcount(mut v: u32) -> u32 {
 /// Sparse array of Uint1 implemented with a bitfield. The implementation
 /// assumes that indices present are known beforehand and the array is used
 /// only to access values with certain indices
-#[repr(C)]
-#[derive(Clone, Copy)]
 pub struct BlastSparseUint1Array {
     /// bitfield with bits set for present indices
     pub bitfield: *mut u32,
     /// array of values for present indices
-    pub values: *mut u8,
-    /// cumulative number of bits set
-    pub counts: *mut i32,
+    pub values: Vec<u8>,
+    /// cumulative number of bits set; the same for all threads
+    pub counts: Arc<[i32]>,
     /// number of values present in the array
     pub num_elements: u32,
     /// length of the bitfield
     pub length: u32,
 }
 
-pub unsafe extern "C-unwind" fn blast_sparse_uint1_array_free(
-    array: *mut BlastSparseUint1Array,
-) -> *mut BlastSparseUint1Array {
-    if array.is_null() {
-        return null_mut();
+/// `bitfield` has `len` bits
+pub unsafe fn blast_sparse_uint1_array_new(bitfield: *mut u32, len: i64) -> Option<BlastSparseUint1Array> {
+    if bitfield.is_null() {
+        return None;
     }
 
-    if !(*array).values.is_null() {
-        free((*array).values.cast());
-    }
+    let length = (len >> PV_ARRAY_BTS) as u32;
+    let mut count: u32 = 0;
+    let counts: Arc<[i32]> = core::slice::from_raw_parts(bitfield, length as usize)
+        .iter()
+        .map(|&bits| {
+            count += s_popcount(bits);
+            count as i32
+        })
+        .collect();
 
-    if !(*array).counts.is_null() {
-        free((*array).counts.cast());
-    }
-
-    free(array.cast());
-
-    null_mut()
-}
-
-pub unsafe extern "C-unwind" fn blast_sparse_uint1_array_new(
-    bitfield: *mut u32,
-    len: i64,
-) -> *mut BlastSparseUint1Array {
-    let mut i: i32;
-    let retval: *mut BlastSparseUint1Array = calloc(1, size_of::<BlastSparseUint1Array>()).cast();
-
-    if retval.is_null() || bitfield.is_null() {
-        return null_mut();
-    }
-
-    (*retval).bitfield = bitfield;
-    (*retval).length = (len >> PV_ARRAY_BTS) as u32;
-    (*retval).counts = calloc((*retval).length as usize, size_of::<i32>()).cast();
-    if (*retval).counts.is_null() {
-        blast_sparse_uint1_array_free(retval);
-        return null_mut();
-    }
-
-    *(*retval).counts.add(0) = s_popcount(*(*retval).bitfield.add(0)) as i32;
-    i = 1;
-    while (i as u32) < (*retval).length {
-        *(*retval).counts.offset(i as isize) = (*(*retval).counts.offset((i - 1) as isize) as u32
-            + s_popcount(*(*retval).bitfield.offset(i as isize)))
-            as i32;
-        i += 1;
-    }
-
-    let num_elements: i32 = *(*retval).counts.add(((*retval).length - 1) as usize);
-    (*retval).num_elements = num_elements as u32;
-    (*retval).values = calloc(num_elements as usize, size_of::<u8>()).cast();
-    if (*retval).values.is_null() {
-        blast_sparse_uint1_array_free(retval);
-        return null_mut();
-    }
-
-    retval
+    let num_elements: i32 = counts[length as usize - 1];
+    Some(BlastSparseUint1Array {
+        bitfield,
+        values: vec![0; num_elements as usize],
+        counts,
+        num_elements: num_elements as u32,
+        length,
+    })
 }
 
 /// Get index into array->values for a given vector index
-pub unsafe extern "C-unwind" fn blast_sparse_uint1_array_get_index(
-    array: *mut BlastSparseUint1Array,
+pub unsafe fn blast_sparse_uint1_array_get_index(
+    array: &BlastSparseUint1Array,
     index: i64,
 ) -> i32 {
     /* index into bitfield */
@@ -2092,17 +2055,17 @@ pub unsafe extern "C-unwind" fn blast_sparse_uint1_array_get_index(
     /* number of bits set before a specified bit */
     let mut bit_count: i32 = 0;
 
-    if array.is_null() || idx as u32 >= (*array).length {
+    if idx as u32 >= array.length {
         return -1;
     }
 
     /* get number of bits set up to idx */
-    bit_count = if idx > 0 { *(*array).counts.offset((idx - 1) as isize) } else { 0 };
-    debug_assert!(*(*array).bitfield.offset(idx as isize) & (1i32 << bit_number) as u32 != 0);
+    bit_count = if idx > 0 { array.counts[(idx - 1) as usize] } else { 0 };
+    debug_assert!(*array.bitfield.offset(idx as isize) & (1i32 << bit_number) as u32 != 0);
 
     /* add number of bits set up to bit number in the cell */
     bit_count = (bit_count as u32
-        + s_popcount(*(*array).bitfield.offset(idx as isize) & (1i32 << bit_number).wrapping_sub(1) as u32))
+        + s_popcount(*array.bitfield.offset(idx as isize) & (1i32 << bit_number).wrapping_sub(1) as u32))
         as i32;
     bit_count += 1;
 
@@ -2111,23 +2074,11 @@ pub unsafe extern "C-unwind" fn blast_sparse_uint1_array_get_index(
 }
 
 /// Get a pointer to a non zero element in the  sparse vector
-pub unsafe extern "C-unwind" fn blast_sparse_uint1_array_get_element(
-    array: *mut BlastSparseUint1Array,
-    index: i64,
-) -> *mut u8 {
-    let sparse_index: i32;
-
-    if array.is_null() {
-        return null_mut();
-    }
-
-    sparse_index = blast_sparse_uint1_array_get_index(array, index);
-    debug_assert!((sparse_index as u32) < (*array).num_elements);
-    if sparse_index < 0 || sparse_index as u32 > (*array).num_elements {
-        return null_mut();
-    }
-
-    (*array).values.offset(sparse_index as isize)
+pub unsafe fn blast_sparse_uint1_array_get_element(array: &mut BlastSparseUint1Array, index: i64) -> Option<&mut u8> {
+    let sparse_index: i32 = blast_sparse_uint1_array_get_index(array, index);
+    debug_assert!((sparse_index as u32) < array.num_elements);
+    /* none if negative */
+    array.values.get_mut(sparse_index as usize)
 }
 
 /// Scan a subject sequecne and update words counters, for 16-base words with
@@ -2136,10 +2087,10 @@ pub unsafe extern "C-unwind" fn blast_sparse_uint1_array_get_element(
 /// @param sequence Subject sequence [in]
 /// @param lookup Hashed lookup table [in|out]
 /// @param counts Word counters [in|out]
-pub unsafe extern "C-unwind" fn s_na_hash_lookup_count_words_in_subject_16_1(
+pub unsafe fn s_na_hash_lookup_count_words_in_subject_16_1(
     sequence: *const BLAST_SequenceBlk,
     lookup: *mut BlastNaHashLookupTable,
-    counts: *mut BlastSparseUint1Array,
+    counts: &mut BlastSparseUint1Array,
     max_word_count: u8,
 ) -> i16 {
     let s: *mut u8;
@@ -2152,9 +2103,9 @@ pub unsafe extern "C-unwind" fn s_na_hash_lookup_count_words_in_subject_16_1(
     let pv: *mut u32 = (*lookup).pv;
     let pv_array_bts: i32 = (*lookup).pv_array_bts;
     let mut shift: i32;
-    let mut pelem: *mut u8;
+    let mut pelem: &mut u8;
 
-    if sequence.is_null() || counts.is_null() || lookup.is_null() || pv.is_null() {
+    if sequence.is_null() || lookup.is_null() || pv.is_null() {
         return -1;
     }
 
@@ -2186,7 +2137,7 @@ pub unsafe extern "C-unwind" fn s_na_hash_lookup_count_words_in_subject_16_1(
         }
 
         /* update the counter */
-        pelem = blast_sparse_uint1_array_get_element(counts, word);
+        pelem = blast_sparse_uint1_array_get_element(counts, word).expect("the word is in the query");
         if *pelem < max_word_count {
             *pelem += 1;
         }
@@ -2198,169 +2149,50 @@ pub unsafe extern "C-unwind" fn s_na_hash_lookup_count_words_in_subject_16_1(
 
 /// Thread local data for database word counting phase of lookup table
 /// generation (for Magic-BLAST)
-#[repr(C)]
-#[derive(Clone, Copy)]
 pub struct NaHashLookupThreadData {
-    pub seq_arg: *mut BlastSeqSrcGetSeqArg,
-    pub itr: *mut *mut BlastSeqSrcIterator,
-    pub seq_src: *mut *mut BlastSeqSrc,
-    pub word_counts: *mut *mut BlastSparseUint1Array,
-    pub num_threads: i32,
+    pub seq_arg: Vec<BlastSeqSrcGetSeqArg>,
+    pub itr: Vec<Box<BlastSeqSrcIterator>>,
+    pub seq_src: Vec<Box<BlastSeqSrc>>,
+    pub word_counts: Vec<BlastSparseUint1Array>,
 }
 
-pub unsafe extern "C-unwind" fn na_hash_lookup_thread_data_free(
-    th: *mut NaHashLookupThreadData,
-) -> *mut NaHashLookupThreadData {
-    if th.is_null() {
-        return null_mut();
-    }
-
-    if !(*th).seq_arg.is_null() {
-        let mut i: i32;
-        i = 0;
-        while i < (*th).num_threads {
-            blast_sequence_blk_free((*(*th).seq_arg.offset(i as isize)).seq);
-            i += 1;
-        }
-        free((*th).seq_arg.cast());
-    }
-
-    if !(*th).itr.is_null() {
-        let mut i: i32;
-        i = 0;
-        while i < (*th).num_threads {
-            blast_seq_src_iterator_free(*(*th).itr.offset(i as isize));
-            i += 1;
-        }
-        free((*th).itr.cast());
-    }
-
-    if !(*th).seq_src.is_null() {
-        let mut i: i32;
-        i = 0;
-        while i < (*th).num_threads {
-            blast_seq_src_free(*(*th).seq_src.offset(i as isize));
-            i += 1;
-        }
-        free((*th).seq_src.cast());
-    }
-
-    if !(*th).word_counts.is_null() {
-        let mut i: i32;
-        i = 1;
-        while i < (*th).num_threads {
-            if !(*(*th).word_counts.offset(i as isize)).is_null() {
-                if !(**(*th).word_counts.offset(i as isize)).values.is_null() {
-                    free((**(*th).word_counts.offset(i as isize)).values.cast());
-                }
-                free((*(*th).word_counts.offset(i as isize)).cast());
-            }
-            i += 1;
-        }
-        blast_sparse_uint1_array_free(*(*th).word_counts.add(0));
-        free((*th).word_counts.cast());
-    }
-
-    free(th.cast());
-
-    null_mut()
-}
-
-pub unsafe extern "C-unwind" fn na_hash_lookup_thread_data_new(
+pub unsafe fn na_hash_lookup_thread_data_new(
     num_threads: i32,
     lookup: *mut BlastNaHashLookupTable,
     seq_src: *mut BlastSeqSrc,
-) -> *mut NaHashLookupThreadData {
-    let mut i: i32;
-
+) -> Option<NaHashLookupThreadData> {
     if num_threads < 1 || lookup.is_null() || seq_src.is_null() {
-        return null_mut();
+        return None;
     }
 
-    let retval: *mut NaHashLookupThreadData = calloc(1, size_of::<NaHashLookupThreadData>()).cast();
-    if retval.is_null() {
-        return null_mut();
-    }
+    let mut retval = NaHashLookupThreadData { seq_arg: vec![], itr: vec![], seq_src: vec![], word_counts: vec![] };
+    for i in 0..num_threads {
+        retval.seq_arg.push(BlastSeqSrcGetSeqArg { encoding: eBlastEncodingProtein, ..Default::default() });
 
-    (*retval).seq_arg = calloc(num_threads as usize, size_of::<BlastSeqSrcGetSeqArg>()).cast();
-    if (*retval).seq_arg.is_null() {
-        na_hash_lookup_thread_data_free(retval);
-        return null_mut();
-    }
-
-    (*retval).itr = calloc(num_threads as usize, size_of::<*mut BlastSeqSrcIterator>()).cast();
-    if (*retval).itr.is_null() {
-        na_hash_lookup_thread_data_free(retval);
-        return null_mut();
-    }
-
-    (*retval).seq_src = calloc(num_threads as usize, size_of::<*mut BlastSeqSrc>()).cast();
-    if (*retval).seq_src.is_null() {
-        na_hash_lookup_thread_data_free(retval);
-        return null_mut();
-    }
-
-    (*retval).word_counts = calloc(num_threads as usize, size_of::<*mut BlastSparseUint1Array>()).cast();
-    if (*retval).word_counts.is_null() {
-        na_hash_lookup_thread_data_free(retval);
-        return null_mut();
-    }
-
-    i = 0;
-    while i < num_threads {
-        (*(*retval).seq_arg.offset(i as isize)).encoding = eBlastEncodingProtein;
-
-        *(*retval).seq_src.offset(i as isize) = blast_seq_src_copy(seq_src);
-        if (*(*retval).seq_src.offset(i as isize)).is_null() {
-            na_hash_lookup_thread_data_free(retval);
-            return null_mut();
-        }
+        retval.seq_src.push(blast_seq_src_copy(seq_src)?);
 
         /* each thread must have its own iterator, the small batch seems to
         work better for work balansing between threads */
-        *(*retval).itr.offset(i as isize) = blast_seq_src_iterator_new_ex(1);
-        if (*(*retval).itr.offset(i as isize)).is_null() {
-            na_hash_lookup_thread_data_free(retval);
-            return null_mut();
-        }
+        retval.itr.push(blast_seq_src_iterator_new_ex(1));
 
-        if i == 0 {
-            *(*retval).word_counts.offset(i as isize) =
-                blast_sparse_uint1_array_new((*lookup).pv, 1i64 << 2 * (*lookup).lut_word_length);
-
-            if (*(*retval).word_counts.offset(i as isize)).is_null() {
-                na_hash_lookup_thread_data_free(retval);
-                return null_mut();
-            }
+        let word_counts = if i == 0 {
+            blast_sparse_uint1_array_new((*lookup).pv, 1i64 << 2 * (*lookup).lut_word_length)?
         } else {
             /* Make shallow copies of the counts array. We do not copy data
             that are read only to save memory. */
-            *(*retval).word_counts.offset(i as isize) = malloc(size_of::<BlastSparseUint1Array>()).cast();
-            if (*(*retval).word_counts.offset(i as isize)).is_null() {
-                na_hash_lookup_thread_data_free(retval);
-                return null_mut();
+            let first = &retval.word_counts[0];
+            BlastSparseUint1Array {
+                bitfield: first.bitfield,
+                values: vec![0; first.num_elements as usize],
+                counts: first.counts.clone(),
+                num_elements: first.num_elements,
+                length: first.length,
             }
-            memcpy(
-                (*(*retval).word_counts.offset(i as isize)).cast(),
-                (*(*retval).word_counts.add(0)).cast(),
-                size_of::<BlastSparseUint1Array>(),
-            );
-
-            (**(*retval).word_counts.offset(i as isize)).values =
-                calloc((**(*retval).word_counts.offset(i as isize)).num_elements as usize, size_of::<u8>())
-                    .cast();
-
-            if (**(*retval).word_counts.offset(i as isize)).values.is_null() {
-                na_hash_lookup_thread_data_free(retval);
-                return null_mut();
-            }
-        }
-        i += 1;
+        };
+        retval.word_counts.push(word_counts);
     }
 
-    (*retval).num_threads = num_threads;
-
-    retval
+    Some(retval)
 }
 
 /// Scan database sequences and count query words that appear in the database.
@@ -2381,7 +2213,6 @@ pub unsafe extern "C-unwind" fn s_na_hash_lookup_scan_subject_for_word_counts(
     let mut b: i32;
     let num_db_seqs: i32;
     let th_batch: i32;
-    let mut th_data: *mut NaHashLookupThreadData = null_mut();
     let num_threads: u32;
 
     if seq_src.is_null() || lookup.is_null() || (*lookup).pv.is_null() {
@@ -2397,10 +2228,9 @@ pub unsafe extern "C-unwind" fn s_na_hash_lookup_scan_subject_for_word_counts(
     num_threads = MIN(in_num_threads, num_db_seqs as u32);
     th_batch = (blast_seq_src_get_num_seqs(seq_src) as u32 / num_threads) as i32;
 
-    th_data = na_hash_lookup_thread_data_new(num_threads as i32, lookup, seq_src);
-    if th_data.is_null() {
+    let Some(mut th_data) = na_hash_lookup_thread_data_new(num_threads as i32, lookup, seq_src) else {
         return -1;
-    }
+    };
 
     /* reset database iterator */
     blast_seq_src_reset_chunk_iterator(seq_src);
@@ -2412,29 +2242,29 @@ pub unsafe extern "C-unwind" fn s_na_hash_lookup_scan_subject_for_word_counts(
         j = 0;
         while j < th_batch {
             {
-                (*(*th_data).seq_arg.offset(i as isize)).oid = blast_seq_src_iterator_next(
-                    *(*th_data).seq_src.offset(i as isize),
-                    *(*th_data).itr.offset(i as isize),
+                th_data.seq_arg[i as usize].oid = blast_seq_src_iterator_next(
+                    &*th_data.seq_src[i as usize],
+                    &mut *th_data.itr[i as usize],
                 );
 
-                if (*(*th_data).seq_arg.offset(i as isize)).oid != BLAST_SEQSRC_EOF {
+                if th_data.seq_arg[i as usize].oid != BLAST_SEQSRC_EOF {
                     blast_seq_src_get_sequence(
-                        *(*th_data).seq_src.offset(i as isize),
-                        (*th_data).seq_arg.offset(i as isize),
+                        &*th_data.seq_src[i as usize],
+                        &mut th_data.seq_arg[i as usize],
                     );
                 }
             }
 
-            if (*(*th_data).seq_arg.offset(i as isize)).oid != BLAST_SEQSRC_EOF {
+            if th_data.seq_arg[i as usize].oid != BLAST_SEQSRC_EOF {
                 s_na_hash_lookup_count_words_in_subject_16_1(
-                    (*(*th_data).seq_arg.offset(i as isize)).seq,
+                    ptr_mut(&mut th_data.seq_arg[i as usize].seq),
                     lookup,
-                    *(*th_data).word_counts.offset(i as isize),
+                    &mut th_data.word_counts[i as usize],
                     max_word_count,
                 );
                 blast_seq_src_release_sequence(
-                    *(*th_data).seq_src.offset(i as isize),
-                    (*th_data).seq_arg.offset(i as isize),
+                    &*th_data.seq_src[i as usize],
+                    &mut th_data.seq_arg[i as usize],
                 );
             }
             j += 1;
@@ -2444,27 +2274,27 @@ pub unsafe extern "C-unwind" fn s_na_hash_lookup_scan_subject_for_word_counts(
 
     /* scan the last sequences */
     while {
-        (*(*th_data).seq_arg.add(0)).oid = blast_seq_src_iterator_next(seq_src, *(*th_data).itr.add(0));
-        (*(*th_data).seq_arg.add(0)).oid != BLAST_SEQSRC_EOF
+        th_data.seq_arg[0].oid = blast_seq_src_iterator_next(seq_src, &mut *th_data.itr[0]);
+        th_data.seq_arg[0].oid != BLAST_SEQSRC_EOF
     } {
-        blast_seq_src_get_sequence(seq_src, (*th_data).seq_arg.add(0));
+        blast_seq_src_get_sequence(seq_src, &mut th_data.seq_arg[0]);
         s_na_hash_lookup_count_words_in_subject_16_1(
-            (*(*th_data).seq_arg.add(0)).seq,
+            ptr_mut(&mut th_data.seq_arg[0].seq),
             lookup,
-            *(*th_data).word_counts.add(0),
+            &mut th_data.word_counts[0],
             max_word_count,
         );
-        blast_seq_src_release_sequence(seq_src, (*th_data).seq_arg.add(0));
+        blast_seq_src_release_sequence(seq_src, &mut th_data.seq_arg[0]);
     }
 
     /* aggregate counts */
     i = 0;
-    while i < (**(*th_data).word_counts.add(0)).num_elements as i64 {
+    while i < th_data.word_counts[0].num_elements as i64 {
         k = 1;
         while (k as u32) < num_threads {
-            *(**(*th_data).word_counts.add(0)).values.offset(i as isize) = MIN(
-                *(**(*th_data).word_counts.add(0)).values.offset(i as isize) as i32
-                    + *(**(*th_data).word_counts.offset(k as isize)).values.offset(i as isize) as i32,
+            th_data.word_counts[0].values[i as usize] = MIN(
+                th_data.word_counts[0].values[i as usize] as i32
+                    + th_data.word_counts[k as usize].values[i as usize] as i32,
                 max_word_count as i32,
             ) as u8;
             k += 1;
@@ -2477,22 +2307,22 @@ pub unsafe extern "C-unwind" fn s_na_hash_lookup_scan_subject_for_word_counts(
     i = 0;
     b = 1;
     k = 0;
-    while i < (**(*th_data).word_counts.add(0)).length as i64 {
+    while i < th_data.word_counts[0].length as i64 {
         /* skip bit field array elements with all bits cleared */
-        if *(**(*th_data).word_counts.add(0)).bitfield.offset(i as isize) == 0 {
+        if *th_data.word_counts[0].bitfield.offset(i as isize) == 0 {
             i += 1;
             b = 1;
             continue;
         }
 
-        if *(**(*th_data).word_counts.add(0)).bitfield.offset(i as isize) & b as u32 != 0 {
-            debug_assert!((k as u32) < (**(*th_data).word_counts.add(0)).num_elements);
+        if *th_data.word_counts[0].bitfield.offset(i as isize) & b as u32 != 0 {
+            debug_assert!((k as u32) < th_data.word_counts[0].num_elements);
 
             /* clear bit if word count is too low or too large */
-            if *(**(*th_data).word_counts.add(0)).values.offset(k as isize) == 0
-                || *(**(*th_data).word_counts.add(0)).values.offset(k as isize) >= max_word_count
+            if th_data.word_counts[0].values[k as usize] == 0
+                || th_data.word_counts[0].values[k as usize] >= max_word_count
             {
-                *(**(*th_data).word_counts.add(0)).bitfield.offset(i as isize) &= !b as u32;
+                *th_data.word_counts[0].bitfield.offset(i as isize) &= !b as u32;
             }
             k += 1;
         }
@@ -2502,8 +2332,6 @@ pub unsafe extern "C-unwind" fn s_na_hash_lookup_scan_subject_for_word_counts(
             b = 1;
         }
     }
-
-    na_hash_lookup_thread_data_free(th_data);
 
     0
 }

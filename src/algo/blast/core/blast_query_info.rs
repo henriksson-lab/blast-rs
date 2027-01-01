@@ -1,9 +1,8 @@
 //! Port of `include/algo/blast/core/blast_query_info.h` and `src/algo/blast/core/blast_query_info.c` (NCBI BLAST+ 2.17.0).
 
 use core::mem::offset_of;
-use core::ptr::{null, null_mut};
+use core::ptr::null;
 use core::slice::{from_raw_parts, from_raw_parts_mut};
-use libc::{calloc, memset};
 use crate::algo::blast::core::c_array::CArray;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, NUM_FRAMES, NUM_STRANDS, SPHIQueryInfo};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_program_is_mapping, blast_query_is_protein, blast_query_is_translated, eBlastTypeBlastn, eBlastTypeMapping, eBlastTypePsiTblastn};
@@ -420,7 +419,7 @@ pub fn offset_array_to_context_offsets(
 /// @return -1 if memory allocation failed; 0 on success
 pub unsafe extern "C-unwind" fn blast_get_one_query_structs(
     one_query_info_ptr: &mut Option<Box<BlastQueryInfo>>,
-    one_query_ptr: *mut *mut BLAST_SequenceBlk,
+    one_query_ptr: &mut Option<Box<BLAST_SequenceBlk>>,
     query_info: *const BlastQueryInfo,
     query: *mut BLAST_SequenceBlk,
     query_index: i32,
@@ -428,10 +427,8 @@ pub unsafe extern "C-unwind" fn blast_get_one_query_structs(
     let num_frames: i32;
     let first_context: i32;
     let query_offset: i32;
-    let mut one_query: *mut BLAST_SequenceBlk = null_mut();
 
-    if one_query_ptr.is_null()
-        || query_info.is_null()
+    if query_info.is_null()
         || query.is_null()
         || query_index >= (*query_info).num_queries
     {
@@ -455,15 +452,8 @@ pub unsafe extern "C-unwind" fn blast_get_one_query_structs(
             pattern_info: None,
         })
     });
-    one_query = *one_query_ptr;
     /* If this hasn't been already done, allocate new sequence block. */
-    if one_query.is_null() {
-        one_query = calloc(1, size_of::<BLAST_SequenceBlk>()).cast();
-        *one_query_ptr = one_query;
-    }
-    if one_query.is_null() {
-        return -1;
-    }
+    let one_query = one_query_ptr.get_or_insert_default();
 
     one_query_info.num_queries = 1;
     one_query_info.last_context = num_frames - 1;
@@ -477,12 +467,12 @@ pub unsafe extern "C-unwind" fn blast_get_one_query_structs(
     }
 
     /* Fill the sequence block information for this one query. */
-    memset(one_query.cast(), 0, size_of::<BLAST_SequenceBlk>());
-    (*one_query).sequence = (*query).sequence.offset(query_offset as isize);
+    **one_query = BLAST_SequenceBlk::default();
+    one_query.sequence = (*query).sequence.offset(query_offset as isize);
     let last = &contexts[(num_frames - 1) as usize];
-    (*one_query).length = last.query_offset + last.query_length;
-    (*one_query).sequence_allocated = FALSE;
-    (*one_query).oid = query_index;
+    one_query.length = last.query_offset + last.query_length;
+    one_query.sequence_allocated = FALSE;
+    one_query.oid = query_index;
 
     0
 }

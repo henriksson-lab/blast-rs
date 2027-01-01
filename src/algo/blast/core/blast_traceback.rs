@@ -1,7 +1,6 @@
 //! Port of `include/algo/blast/core/blast_traceback.h` and `src/algo/blast/core/blast_traceback.c` (NCBI BLAST+ 2.17.0).
 
 use core::ptr::{null, null_mut};
-use libc::memset;
 use ncbi_toolkit::c_compat::getenv;
 use crate::algo::blast::core::c_array::{CArray, ptr, ptr_mut};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, CODON_LENGTH, NUM_FRAMES, SBlastProgress, SBlastTargetTranslation, TInterruptFnPtr, eTracebackSearch};
@@ -10,20 +9,20 @@ use crate::algo::blast::core::blast_gapalign::{BlastGapAlignStruct, adjust_subje
 use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, BlastHSPResults, BlastHitList, BlastSeg, blast_hit_list_purge_null_hsp_lists, blast_hsp_adjust_subject_offset, blast_hsp_free, blast_hsp_get_num_identities_and_positives, blast_hsp_get_target_translation, blast_hsp_list_dup, blast_hsp_list_free, blast_hsp_list_get_bit_scores, blast_hsp_list_get_evalues, blast_hsp_list_is_sorted_by_score, blast_hsp_list_phi_get_bit_scores, blast_hsp_list_phi_get_evalues, blast_hsp_list_purge_hs_ps_with_common_endpoints, blast_hsp_list_purge_null_hs_ps, blast_hsp_list_reap_by_evalue, blast_hsp_list_reap_by_query_coverage, blast_hsp_list_sort_by_score, blast_hsp_list_subject_best_hit, blast_hsp_list_swap, blast_hsp_new, blast_hsp_reevaluate_with_ambiguities_gapped, blast_hsp_results_apply_masklevel, blast_hsp_results_free, blast_hsp_results_insert_hsp_list, blast_hsp_results_new, blast_hsp_results_sort_by_evalue, blast_hsp_test, blast_hsp_test_identity_and_length, blast_trim_hsp_list_by_max_hsps};
 use crate::algo::blast::core::blast_hspstream::{BlastHSPStream, blast_hsp_stream_close, blast_hsp_stream_read, blast_hsp_stream_result_batch_reset, blast_hsp_stream_t_back_close, blast_hspcbs_stream_close, kBlastHSPStream_Eof};
 use crate::algo::blast::core::blast_hspstream_mt_utils::{blast_hsp_stream_results_batch_array_free, blast_hsp_stream_to_hsp_stream_results_batch};
-use crate::algo::blast::core::blast_itree::{BlastIntervalTree, blast_interval_tree_add_hsp, blast_interval_tree_contains_hsp, blast_interval_tree_free, blast_interval_tree_init, blast_interval_tree_reset, eQueryAndSubject};
+use crate::algo::blast::core::blast_itree::{BlastIntervalTree, blast_interval_tree_add_hsp, blast_interval_tree_contains_hsp, blast_interval_tree_init, blast_interval_tree_reset, eQueryAndSubject};
 use crate::algo::blast::core::blast_kappa::{blast_redo_alignment_core, blast_redo_alignment_core_mt};
-use crate::algo::blast::core::blast_message::{BLASTERR_INVALIDPARAM, BLASTERR_INTERRUPTED, BLASTERR_MEMORY};
+use crate::algo::blast::core::blast_message::{BLASTERR_INVALIDPARAM, BLASTERR_INTERRUPTED};
 use crate::algo::blast::core::blast_options::{BlastDatabaseOptions, BlastEffectiveLengthsOptions, BlastExtensionOptions, BlastHitSavingOptions, BlastScoringOptions, PSIBlastOptions, eGreedyTbck, eSmithWatermanTbck, eSmithWatermanTbckFull};
 use crate::algo::blast::core::blast_parameters::{BlastEffectiveLengthsParameters, BlastExtensionParameters, BlastHitSavingParameters, BlastScoringParameters};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_program_is_phi_blast, blast_program_is_rps_blast, blast_subject_is_protein, blast_subject_is_translated, eBlastTypeBlastn, eBlastTypeBlastx, eBlastTypeMapping, eBlastTypeRpsBlast, eBlastTypeRpsTblastn};
 use crate::algo::blast::core::blast_query_info::{BlastQueryInfo, blast_get_one_query_structs, blast_query_info_new, context_offsets_to_offset_array, offset_array_to_context_offsets};
 use crate::algo::blast::core::blast_rps::{BlastRPSFreqRatiosHeader, BlastRPSInfo, BlastRPSProfileHeader, FREQ_RATIO_SCALE, RPS_MAGIC_NUM};
-use crate::algo::blast::core::blast_seqsrc::{BlastSeqSrc, BlastSeqSrcGetSeqArg, BlastSeqSrcSetRangesArg, blast_seq_src_get_seq_len, blast_seq_src_get_sequence, blast_seq_src_get_supports_partial_fetching, blast_seq_src_get_tot_len, blast_seq_src_release_sequence, blast_seq_src_set_ranges_arg_add_range, blast_seq_src_set_ranges_arg_build, blast_seq_src_set_ranges_arg_free, blast_seq_src_set_ranges_arg_new};
+use crate::algo::blast::core::blast_seqsrc::{BlastSeqSrc, BlastSeqSrcGetSeqArg, BlastSeqSrcSetRangesArg, blast_seq_src_get_seq_len, blast_seq_src_get_sequence, blast_seq_src_get_supports_partial_fetching, blast_seq_src_get_tot_len, blast_seq_src_release_sequence, blast_seq_src_set_ranges_arg_add_range, blast_seq_src_set_ranges_arg_build, blast_seq_src_set_ranges_arg_new};
 use crate::algo::blast::core::blast_setup::blast_one_subject_update_parameters;
 use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_KarlinBlk, PssmRows, SPositionMatrix, SPsiBlastScoreMatrix, lend_pssm_data, pssm_rows_new, pssm_rows_ptr, rps_rescale_pssm, score_matrix};
 use crate::algo::blast::core::blast_sw::smith_waterman_score_with_traceback;
-use crate::algo::blast::core::blast_traceback_mt_priv::{SThreadLocalDataArray, s_thread_local_data_array_consolidate_results, s_thread_local_data_array_free, s_thread_local_data_array_new, s_thread_local_data_array_setup, s_thread_local_data_array_trim};
-use crate::algo::blast::core::blast_util::{blast_frame_to_context, blast_sequence_blk_free, blast_target_translation_new};
+use crate::algo::blast::core::blast_traceback_mt_priv::{SThreadLocalDataArray, s_thread_local_data_array_consolidate_results, s_thread_local_data_array_new, s_thread_local_data_array_setup, s_thread_local_data_array_trim};
+use crate::algo::blast::core::blast_util::{blast_frame_to_context, blast_target_translation_new};
 use crate::algo::blast::core::gapinfo::{eGapAlignDel, eGapAlignIns, eGapAlignSub};
 use crate::algo::blast::core::gencode_singleton::gen_code_singleton_find;
 use crate::algo::blast::core::link_hsps::blast_link_hsps;
@@ -277,7 +276,7 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
     let mut stat_length: i32 = (*subject_blk).length;
     let mut offsets: [i32; 2] = [0; 2];
     let num_initial_hsps: i32 = (*hsp_list).hspcnt;
-    let mut tree: *mut BlastIntervalTree = null_mut();
+    let mut tree: Option<Box<BlastIntervalTree>>;
     let mut orig_hsplist: *mut BlastHSPList = null_mut();
     let mut input_hsps: Option<CArray<Option<Box<BlastHSP>>>> = None; /* for Smith-Waterman */
     let mut fence_error: Boolean = FALSE;
@@ -392,7 +391,7 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
          * are applied there. Such corrections should be added.
          */
         if program_number == eBlastTypeRpsBlast
-            || blast_interval_tree_contains_hsp(tree, hsp, query_info, (*hit_options).min_diag_separation)
+            || blast_interval_tree_contains_hsp(ptr_mut(&mut tree), hsp, query_info, (*hit_options).min_diag_separation)
                 == 0
         {
             let mut start_shift: i32 = 0;
@@ -640,7 +639,7 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
                 }
                 if delete_hsp == 0 {
                     blast_hsp_adjust_subject_offset(hsp, start_shift);
-                    status = blast_interval_tree_add_hsp(hsp, tree, query_info, eQueryAndSubject);
+                    status = blast_interval_tree_add_hsp(hsp, ptr_mut(&mut tree), query_info, eQueryAndSubject);
                     if status != 0 {
                         return status;
                     }
@@ -730,17 +729,17 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
         Since the list is sorted by score already, any HSP
         contained by a previous HSP is guaranteed to have a
         lower score, and may be purged. */
-        blast_interval_tree_reset(tree);
+        blast_interval_tree_reset(ptr_mut(&mut tree));
         index = 0;
         while index < (*hsp_list).hspcnt {
             hsp = *hsp_array.offset(index as isize);
 
-            if blast_interval_tree_contains_hsp(tree, hsp, query_info, (*hit_options).min_diag_separation)
+            if blast_interval_tree_contains_hsp(ptr_mut(&mut tree), hsp, query_info, (*hit_options).min_diag_separation)
                 != 0
             {
                 *hsp_array.offset(index as isize) = blast_hsp_free(hsp);
             } else {
-                status = blast_interval_tree_add_hsp(hsp, tree, query_info, eQueryAndSubject);
+                status = blast_interval_tree_add_hsp(hsp, ptr_mut(&mut tree), query_info, eQueryAndSubject);
                 if status != 0 {
                     return status;
                 }
@@ -749,7 +748,6 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
         }
     }
 
-    tree = blast_interval_tree_free(tree);
 
     if fence_error != 0 {
         /* Roll back this function by restoring the input HSP list. */
@@ -1155,9 +1153,9 @@ pub unsafe extern "C-unwind" fn s_rps_compute_traceback(
     let mut rpsblast_freqs: Vec<*mut i32> = vec![];
     let mut db_seq_start: i32;
     let encoding: EBlastEncoding;
-    let mut seq_arg: BlastSeqSrcGetSeqArg = core::mem::zeroed();
+    let mut seq_arg = BlastSeqSrcGetSeqArg::default();
     let mut one_query_info: Option<Box<BlastQueryInfo>> = None;
-    let mut one_query: *mut BLAST_SequenceBlk = null_mut();
+    let mut one_query: Option<Box<BLAST_SequenceBlk>> = None;
     let make_up_kbp: Boolean = FALSE;
     let mut index: i32;
     let mut valid_kb_index: i32 = -1;
@@ -1177,7 +1175,6 @@ pub unsafe extern "C-unwind" fn s_rps_compute_traceback(
     sbp = (*gap_align).sbp;
 
     encoding = blast_traceback_get_encoding(program_number);
-    memset((&raw mut seq_arg).cast(), 0, size_of::<BlastSeqSrcGetSeqArg>());
 
     /* At this point, any of the (concatenated) contexts in query_info
     may be invalid and their corresponding Karlin blocks will be NULL.
@@ -1241,7 +1238,7 @@ pub unsafe extern "C-unwind" fn s_rps_compute_traceback(
         to the one query this HSP list corresponds to. */
         if blast_get_one_query_structs(
             &mut one_query_info,
-            &raw mut one_query,
+            &mut one_query,
             query_info,
             query,
             (*hsp_list).query_index,
@@ -1270,7 +1267,7 @@ pub unsafe extern "C-unwind" fn s_rps_compute_traceback(
             if (*(*ext_params).options).composition_based_stats > 0 {
                 let karlin_k: *const f64 = (*rps_info).aux_info.karlin_k;
 
-                pssm_rows = pssm_rows_new((*seq_arg.seq).length as usize);
+                pssm_rows = pssm_rows_new(seq_arg.seq.as_mut().unwrap().length as usize);
                 lend_pssm_data(sbp, pssm_rows_ptr(&mut pssm_rows));
                 (**(*sbp).kbp_gap.add(0)).k = RPS_K_MULT * *karlin_k.offset((*hsp_list).oid as isize);
                 (**(*sbp).kbp_gap.add(0)).log_k =
@@ -1283,7 +1280,7 @@ pub unsafe extern "C-unwind" fn s_rps_compute_traceback(
 
             /* for CBS only allocate memory for PSSM matrix */
             if (*(*ext_params).options).composition_based_stats > 0 {
-                pssm_rows = pssm_rows_new((*seq_arg.seq).length as usize);
+                pssm_rows = pssm_rows_new(seq_arg.seq.as_mut().unwrap().length as usize);
                 lend_pssm_data(sbp, pssm_rows_ptr(&mut pssm_rows));
             } else {
                 /* for no CBS option rescale PSSM matrix with the half-way CBS */
@@ -1291,9 +1288,9 @@ pub unsafe extern "C-unwind" fn s_rps_compute_traceback(
                 and this query sequence. */
                 let rescaled = rps_rescale_pssm(
                     (*score_params).scale_factor,
-                    (*one_query).length,
-                    (*one_query).sequence,
-                    (*seq_arg.seq).length,
+                    one_query.as_ref().unwrap().length,
+                    one_query.as_ref().unwrap().sequence,
+                    seq_arg.seq.as_mut().unwrap().length,
                     rpsblast_pssms[db_seq_start as usize..].as_mut_ptr(),
                     sbp,
                 );
@@ -1325,22 +1322,22 @@ pub unsafe extern "C-unwind" fn s_rps_compute_traceback(
             s_rps_fill_freq_ratios_in_psi_matrix(
                 (&mut (*sbp).psi_matrix).as_mut().unwrap(),
                 &rpsblast_freqs[db_seq_start as usize..],
-                (*seq_arg.seq).length,
+                seq_arg.seq.as_mut().unwrap().length,
             );
             let one_query_info = one_query_info.as_mut().unwrap();
             one_query_info.set_one_context();
             offsets[0] = 0;
-            offsets[1] = (*seq_arg.seq).length + 1;
-            one_query_info.max_length = (*seq_arg.seq).length as u32;
+            offsets[1] = seq_arg.seq.as_mut().unwrap().length + 1;
+            one_query_info.max_length = seq_arg.seq.as_mut().unwrap().length as u32;
             offset_array_to_context_offsets(one_query_info, &offsets, program_number);
             query_index = (*hsp_list).query_index;
             (*hsp_list).query_index = 0;
             blast_redo_alignment_core(
                 program_number,
-                seq_arg.seq,
+                ptr_mut(&mut seq_arg.seq),
                 &raw mut **one_query_info,
                 sbp,
-                one_query,
+                ptr_mut(&mut one_query),
                 null(),
                 default_db_genetic_code,
                 hsp_list,
@@ -1357,8 +1354,8 @@ pub unsafe extern "C-unwind" fn s_rps_compute_traceback(
             blast_traceback_from_hsp_list(
                 program_number,
                 hsp_list,
-                seq_arg.seq,
-                one_query,
+                ptr_mut(&mut seq_arg.seq),
+                ptr_mut(&mut one_query),
                 ptr_mut(&mut one_query_info),
                 gap_align,
                 sbp,
@@ -1389,10 +1386,8 @@ pub unsafe extern "C-unwind" fn s_rps_compute_traceback(
     }
 
     /* Free the sequence block allocated inside the loop */
-    blast_sequence_blk_free(seq_arg.seq);
 
     /* Free the single-query structures allocated inside the loop. */
-    blast_sequence_blk_free(one_query);
 
     /* The traceback calculated the E values, so it's safe
     to sort the results now */
@@ -1413,12 +1408,11 @@ pub unsafe extern "C-unwind" fn blast_setup_partial_fetching(
     seq_src: *mut BlastSeqSrc,
     hsplist_array: *mut *const BlastHSPList,
     num_hsplists: i32,
-) -> *mut BlastSeqSrcSetRangesArg {
+) -> Option<Box<BlastSeqSrcSetRangesArg>> {
     let mut oid: i32 = (**hsplist_array.add(0)).oid;
     let mut num_hsps: i32 = 0;
     let mut i: i32 = 0;
     let mut j: i32 = 0;
-    let mut arg: *mut BlastSeqSrcSetRangesArg = null_mut();
     let mut succeeded: Boolean = TRUE;
     let len: i32 = blast_seq_src_get_seq_len(seq_src, (&raw mut oid).cast());
     debug_assert!(blast_seq_src_get_supports_partial_fetching(seq_src) != 0);
@@ -1429,8 +1423,8 @@ pub unsafe extern "C-unwind" fn blast_setup_partial_fetching(
         num_hsps += (**hsplist_array.offset(i as isize)).hspcnt;
         i += 1;
     }
-    arg = blast_seq_src_set_ranges_arg_new(num_hsps);
-    (*arg).oid = oid;
+    let mut arg = blast_seq_src_set_ranges_arg_new(num_hsps);
+    arg.oid = oid;
 
     /* iterate through the hsps and add ranges */
     i = 0;
@@ -1453,7 +1447,7 @@ pub unsafe extern "C-unwind" fn blast_setup_partial_fetching(
                     begin = begin_new;
                 }
             }
-            if blast_seq_src_set_ranges_arg_add_range(arg, begin, end, len) != 0 {
+            if blast_seq_src_set_ranges_arg_add_range(&mut arg, begin, end, len) != 0 {
                 succeeded = FALSE;
                 break;
             }
@@ -1463,11 +1457,10 @@ pub unsafe extern "C-unwind" fn blast_setup_partial_fetching(
     }
 
     if succeeded != 0 {
-        blast_seq_src_set_ranges_arg_build(arg);
-        return arg;
+        blast_seq_src_set_ranges_arg_build(&mut arg);
+        return Some(arg);
     }
-    arg = blast_seq_src_set_ranges_arg_free(arg);
-    null_mut()
+    None
 }
 
 /// Given the preliminary alignment results from a database search, redo
@@ -1514,12 +1507,9 @@ pub unsafe extern "C-unwind" fn blast_compute_traceback(
     progress_info: *mut SBlastProgress,
 ) -> i16 {
     let mut status: i16 = 0;
-    let mut thread_data: *mut SThreadLocalDataArray = s_thread_local_data_array_new(1);
-    if thread_data.is_null() {
-        return BLASTERR_MEMORY as i16;
-    }
+    let mut thread_data = s_thread_local_data_array_new(1);
     status = s_thread_local_data_array_setup(
-        thread_data,
+        &mut thread_data,
         program_number,
         (*score_params).options,
         (*eff_len_params).options,
@@ -1537,7 +1527,7 @@ pub unsafe extern "C-unwind" fn blast_compute_traceback(
         hsp_stream,
         query,
         query_info,
-        thread_data,
+        &raw mut *thread_data,
         db_options,
         psi_options,
         rps_info,
@@ -1546,22 +1536,14 @@ pub unsafe extern "C-unwind" fn blast_compute_traceback(
         interrupt_search,
         progress_info,
     );
-    thread_data = s_thread_local_data_array_free(thread_data);
     status
 }
 
 /// Set the raw X-dropoff value for the final gapped extension with traceback
-pub unsafe extern "C-unwind" fn s_s_thread_local_data_array_set_gap_x_dropoff_final(
-    array: *mut SThreadLocalDataArray,
-) {
-    if !array.is_null() {
-        let mut i: u32;
-        i = 0;
-        while i < (*array).num_elems {
-            (*(**(*array).tld.add(i as usize)).gap_align).gap_x_dropoff =
-                (**(*array).tld.add(i as usize)).ext_params.as_ref().unwrap().gap_x_dropoff_final;
-            i += 1;
-        }
+pub unsafe extern "C-unwind" fn s_s_thread_local_data_array_set_gap_x_dropoff_final(array: &mut SThreadLocalDataArray) {
+    for i in 0..array.num_elems as usize {
+        let tld = array.data(i);
+        (*tld.gap_align).gap_x_dropoff = tld.ext_params.as_ref().unwrap().gap_x_dropoff_final;
     }
 }
 
@@ -1594,13 +1576,13 @@ pub unsafe extern "C-unwind" fn blast_compute_traceback_mt(
     }
 
     debug_assert!((*thread_data).num_elems != 0);
-    seq_src = (**(*thread_data).tld.add(0)).seqsrc;
-    gap_align = (**(*thread_data).tld.add(0)).gap_align;
-    score_params = ptr_mut(&mut (**(*thread_data).tld.add(0)).score_params);
-    ext_params = ptr(&(**(*thread_data).tld.add(0)).ext_params);
-    hit_params = ptr(&(**(*thread_data).tld.add(0)).hit_params);
+    seq_src = ptr_mut(&mut (*thread_data).data(0).seqsrc);
+    gap_align = (*thread_data).data(0).gap_align;
+    score_params = ptr_mut(&mut (*thread_data).data(0).score_params);
+    ext_params = ptr(&(*thread_data).data(0).ext_params);
+    hit_params = ptr(&(*thread_data).data(0).hit_params);
 
-    s_s_thread_local_data_array_set_gap_x_dropoff_final(thread_data);
+    s_s_thread_local_data_array_set_gap_x_dropoff_final(&mut *thread_data);
 
     sbp = (*gap_align).sbp;
 
@@ -1671,11 +1653,11 @@ pub unsafe extern "C-unwind" fn blast_compute_traceback_mt(
             actual_num_threads = 1;
         }
         if actual_num_threads != (*thread_data).num_elems {
-            s_thread_local_data_array_trim(thread_data, actual_num_threads);
+            s_thread_local_data_array_trim(&mut *thread_data, actual_num_threads);
         }
         i = 0;
         while (i as usize) < batches.array_of_batches.len() {
-            let mut seq_arg: BlastSeqSrcGetSeqArg = core::mem::zeroed();
+            let mut seq_arg = BlastSeqSrcGetSeqArg::default();
             let mut hsplist_itr: i32 = 0;
             let mut status: i16 = 0;
             let tid: i32 = 0;
@@ -1685,8 +1667,8 @@ pub unsafe extern "C-unwind" fn blast_compute_traceback_mt(
             let mut seqsrc: *mut BlastSeqSrc = null_mut();
             let mut gap_align: *mut BlastGapAlignStruct = null_mut();
             let mut perform_partial_fetch: Boolean = FALSE;
-            seqsrc = (**(*thread_data).tld.offset(tid as isize)).seqsrc;
-            gap_align = (**(*thread_data).tld.offset(tid as isize)).gap_align;
+            seqsrc = ptr_mut(&mut (*thread_data).data(tid as usize).seqsrc);
+            gap_align = (*thread_data).data(tid as usize).gap_align;
             perform_partial_fetch = blast_seq_src_get_supports_partial_fetching(seqsrc);
 
             /* check for interrupt */
@@ -1709,7 +1691,7 @@ pub unsafe extern "C-unwind" fn blast_compute_traceback_mt(
             /* setup traceback: will require fetching the subject sequence */
             if perform_traceback != 0 {
                 /* set up partial fetching */
-                let mut ranges: *mut BlastSeqSrcSetRangesArg = null_mut();
+                let mut ranges: Option<Box<BlastSeqSrcSetRangesArg>> = None;
                 if perform_partial_fetch != 0 {
                     ranges = blast_setup_partial_fetching(
                         program_number,
@@ -1727,7 +1709,7 @@ pub unsafe extern "C-unwind" fn blast_compute_traceback_mt(
 
                 if blast_seq_src_get_sequence(seqsrc, &raw mut seq_arg) < 0 {
                     blast_hsp_stream_result_batch_reset(batch);
-                    seq_arg.ranges = blast_seq_src_set_ranges_arg_free(ranges);
+                    seq_arg.ranges = None;
                     i += 1;
                     continue;
                 }
@@ -1736,24 +1718,24 @@ pub unsafe extern "C-unwind" fn blast_compute_traceback_mt(
                  * doesn't provide a genetic code string, use the default genetic
                  * code for all subjects (as in the C toolkit) */
                 if blast_subject_is_translated(program_number) != 0
-                    && (*seq_arg.seq).gen_code_string.is_null()
+                    && seq_arg.seq.as_mut().unwrap().gen_code_string.is_null()
                 {
                     if actual_num_threads > 1 {
-                        (*seq_arg.seq).gen_code_string =
+                        seq_arg.seq.as_mut().unwrap().gen_code_string =
                             gen_code_singleton_find(default_db_genetic_code as u32).map_or(null_mut(), |s| s.as_ptr().cast_mut());
-                        debug_assert!(!(*seq_arg.seq).gen_code_string.is_null());
+                        debug_assert!(!seq_arg.seq.as_mut().unwrap().gen_code_string.is_null());
                     } else {
-                        (*seq_arg.seq).gen_code_string =
+                        seq_arg.seq.as_mut().unwrap().gen_code_string =
                             gen_code_singleton_find(default_db_genetic_code as u32).map_or(null_mut(), |s| s.as_ptr().cast_mut());
                     }
                 }
 
                 if blast_seq_src_get_tot_len(seqsrc) == 0 {
-                    let qi: *mut BlastQueryInfo = ptr_mut(&mut (**(*thread_data).tld.offset(tid as isize)).query_info);
+                    let qi: *mut BlastQueryInfo = ptr_mut(&mut (*thread_data).data(tid as usize).query_info);
                     let elp: *mut BlastEffectiveLengthsParameters =
-                        ptr_mut(&mut (**(*thread_data).tld.offset(tid as isize)).eff_len_params);
+                        ptr_mut(&mut (*thread_data).data(tid as usize).eff_len_params);
                     let hp: *mut BlastHitSavingParameters =
-                        ptr_mut(&mut (**(*thread_data).tld.offset(tid as isize)).hit_params);
+                        ptr_mut(&mut (*thread_data).data(tid as usize).hit_params);
                     /* This is not a database search, so effective search spaces
                      * need to be recalculated based on this subject sequence
                      * length.
@@ -1766,7 +1748,7 @@ pub unsafe extern "C-unwind" fn blast_compute_traceback_mt(
                      */
                     status = blast_one_subject_update_parameters(
                         program_number,
-                        (*seq_arg.seq).length as u32,
+                        seq_arg.seq.as_mut().unwrap().length as u32,
                         (*score_params).options,
                         qi,
                         sbp,
@@ -1800,7 +1782,7 @@ pub unsafe extern "C-unwind" fn blast_compute_traceback_mt(
                             program_number,
                             hsp_list,
                             query,
-                            seq_arg.seq,
+                            ptr_mut(&mut seq_arg.seq),
                             gap_align,
                             sbp,
                             score_params,
@@ -1814,14 +1796,14 @@ pub unsafe extern "C-unwind" fn blast_compute_traceback_mt(
                             program_number,
                             hsp_list,
                             query,
-                            seq_arg.seq,
+                            ptr_mut(&mut seq_arg.seq),
                             query_info,
                             gap_align,
                             sbp,
                             score_params,
                             (*ext_params).options,
                             hit_params,
-                            (*seq_arg.seq).gen_code_string,
+                            seq_arg.seq.as_mut().unwrap().gen_code_string,
                             &raw mut fence_hit,
                         );
 
@@ -1834,14 +1816,14 @@ pub unsafe extern "C-unwind" fn blast_compute_traceback_mt(
 
                             /* The C toolkit will erase genetic_code, so do it again */
                             if blast_subject_is_translated(program_number) != 0
-                                && (*seq_arg.seq).gen_code_string.is_null()
+                                && seq_arg.seq.as_mut().unwrap().gen_code_string.is_null()
                             {
                                 if actual_num_threads > 1 {
-                                    (*seq_arg.seq).gen_code_string =
+                                    seq_arg.seq.as_mut().unwrap().gen_code_string =
                                         gen_code_singleton_find(default_db_genetic_code as u32).map_or(null_mut(), |s| s.as_ptr().cast_mut());
-                                    debug_assert!(!(*seq_arg.seq).gen_code_string.is_null());
+                                    debug_assert!(!seq_arg.seq.as_mut().unwrap().gen_code_string.is_null());
                                 } else {
-                                    (*seq_arg.seq).gen_code_string =
+                                    seq_arg.seq.as_mut().unwrap().gen_code_string =
                                         gen_code_singleton_find(default_db_genetic_code as u32).map_or(null_mut(), |s| s.as_ptr().cast_mut());
                                 }
                             }
@@ -1851,14 +1833,14 @@ pub unsafe extern "C-unwind" fn blast_compute_traceback_mt(
                                 program_number,
                                 hsp_list,
                                 query,
-                                seq_arg.seq,
+                                ptr_mut(&mut seq_arg.seq),
                                 query_info,
                                 gap_align,
                                 sbp,
                                 score_params,
                                 (*ext_params).options,
                                 hit_params,
-                                (*seq_arg.seq).gen_code_string,
+                                seq_arg.seq.as_mut().unwrap().gen_code_string,
                                 &raw mut fence_hit,
                             );
                             debug_assert!(fence_hit == FALSE);
@@ -1877,7 +1859,7 @@ pub unsafe extern "C-unwind" fn blast_compute_traceback_mt(
                     hsp_list = blast_hsp_list_free(hsp_list);
                 } else {
                     blast_hsp_results_insert_hsp_list(
-                        (**(*thread_data).tld.offset(tid as isize)).results,
+                        (*thread_data).data(tid as usize).results,
                         hsp_list,
                         (*(*hit_params).options).hitlist_size,
                     );
@@ -1886,14 +1868,13 @@ pub unsafe extern "C-unwind" fn blast_compute_traceback_mt(
             } /* loop over one HSPList batch */
             if perform_traceback != 0 {
                 blast_seq_src_release_sequence(seqsrc, &raw mut seq_arg);
-                blast_sequence_blk_free(seq_arg.seq);
             }
             i += 1;
         } /* end of omp parallel for */
         blast_hsp_stream_results_batch_array_free(batches);
 
         /* Reduce results from all threads and continue with business as usual */
-        results = s_thread_local_data_array_consolidate_results(thread_data);
+        results = s_thread_local_data_array_consolidate_results(&mut *thread_data);
         debug_assert!(!results.is_null());
 
         /* post-traceback pipes */
@@ -2081,15 +2062,12 @@ pub unsafe extern "C-unwind" fn blast_run_traceback_search_with_interrupt(
 ) -> i16 {
     let n_t: i32 = if num_threads == 0 { 1 } else { num_threads as i32 };
     let mut status: i16 = 0;
-    let mut thread_data: *mut SThreadLocalDataArray = s_thread_local_data_array_new(n_t as u32);
+    let mut thread_data = s_thread_local_data_array_new(n_t as u32);
     let adaptive_cbs_env: bool = getenv("ADAPTIVE_CBS").is_some();
 
-    if thread_data.is_null() {
-        return BLASTERR_MEMORY as i16;
-    }
 
     status = s_thread_local_data_array_setup(
-        thread_data,
+        &mut thread_data,
         program,
         score_options,
         eff_len_options,
@@ -2118,7 +2096,7 @@ pub unsafe extern "C-unwind" fn blast_run_traceback_search_with_interrupt(
         hsp_stream,
         query,
         query_info,
-        thread_data,
+        &raw mut *thread_data,
         db_options,
         psi_options,
         rps_info,
@@ -2127,6 +2105,5 @@ pub unsafe extern "C-unwind" fn blast_run_traceback_search_with_interrupt(
         interrupt_search,
         progress_info,
     );
-    thread_data = s_thread_local_data_array_free(thread_data);
     status
 }

@@ -316,3 +316,39 @@ BlastTargetTranslationFree | gone | a Box
 SBlastProgressFree | gone | a Box
 GetReverseNuclSequence | -length | the slice has the length
 GetReverseNuclSequence | -rev_sequence_ptr | it returns the sequence
+BlastSequenceBlkFree | gone | the structure frees what its flags say is its own
+BlastSetUp_SeqBlkNew | -buffer_allocated | the buffer says it
+BLAST_PackDNA | -length | the slice has the length
+BLAST_PackDNA | -packed_seq | it returns the array
+s_SubjectIndexNewCleanup | -sequence | the caller owns the sequence block
+SubjectSplitStruct | gone | it owns the ranges that it allocates
+Blast_IntervalTreeFree | gone | a Box
+s_LinkHSPStructReset | +hsp | the structure doesn't own its HSP
+s_MergeLinkedHSPSets | -merged_size | the array has the length
+s_LinkedHSPSetArrayCleanUp | gone | arrays that free themselves
+s_LinkedHSPSetArrayIndexQueryEnds | -hspcnt | the slice has the length
+s_LinkedHSPSetArrayIndexQueryEnds | -qend_index_ptr | it returns the array
+s_BlastDiagTableFree | gone | a Box
+s_BlastDiagHashFree | gone | a Box
+BlastExtendWordFree | gone | a Box
+BLAST_InitHitListFree | gone | a Box
+ir_fp_entry_destroy | gone | a Box
+ir_hash_destroy | gone | a Box
+MapperWordHitsFree | gone | a Box
+SubjectIndexFree | gone | a Box with a Drop
+s_SubjectIndexNewCleanup | gone | everything frees itself
+SubjectIndexIteratorFree | gone | a structure on the stack
+s_BlastCoreAuxStructFree | gone | a Box
+SThreadLocalDataFree | gone | a Box with a Drop
+SThreadLocalDataArrayFree | gone | a Box
+SBlastHitsParametersDup | gone | Clone
+SBlastHitsParametersFree | gone | a Box
+s_SavedParametersFree | gone | a Box
+s_BlastScoreBlk_Free | gone | BlastScoreBlkFree() does it
+BlastSeqSrcFree | gone | a Box with a Drop
+BlastSeqSrcIteratorFree | gone | a Box
+BlastSeqSrcSetRangesArgFree | gone | a Box
+BlastSparseUint1ArrayFree | gone | it owns its memory
+NaHashLookupThreadDataFree | gone | it owns its memory
+BlastSparseUint1Array | gone | the counts are shared with an Arc, where the original has copies of the pointer
+NaHashLookupThreadData | gone | it owns what each thread has

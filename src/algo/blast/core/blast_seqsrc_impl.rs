@@ -1,6 +1,7 @@
 //! Port of `include/algo/blast/core/blast_seqsrc_impl.h` (NCBI BLAST+ 2.17.0).
 
 use core::ffi::{c_char, c_void};
+use crate::algo::blast::core::c_array::CArray;
 use crate::algo::blast::core::blast_seqsrc::{BlastSeqSrc, BlastSeqSrcGetSeqArg, BlastSeqSrcSetRangesArg};
 use crate::algo::blast::core::ncbi_std::Boolean;
 
@@ -19,7 +20,7 @@ use crate::algo::blast::core::ncbi_std::Boolean;
 /// function should initialize all the function pointers and appropriate data
 /// fields for the BlastSeqSrc using the _BlastSeqSrcImpl_* functions
 /// defined by the macros at the end of this file.
-pub type BlastSeqSrcConstructor = Option<unsafe extern "C-unwind" fn(*mut BlastSeqSrc, *mut c_void) -> *mut BlastSeqSrc>;
+pub type BlastSeqSrcConstructor = Option<unsafe extern "C-unwind" fn(Box<BlastSeqSrc>, *mut c_void) -> Option<Box<BlastSeqSrc>>>;
 
 /// Complete type definition of the structure used to create a new
 /// BlastSeqSrc
@@ -37,13 +38,13 @@ pub struct BlastSeqSrcNewInfo {
 /// returns NULL. This function's implementation should free resources allocated
 /// in the BlastSeqSrcConstructor, the BlastSeqSrc structure itself is free'd by
 /// BlastSeqSrcFree
-pub type BlastSeqSrcDestructor = Option<unsafe extern "C-unwind" fn(*mut BlastSeqSrc) -> *mut BlastSeqSrc>;
+pub type BlastSeqSrcDestructor = Option<unsafe extern "C-unwind" fn(&mut BlastSeqSrc)>;
 
 /// Function pointer typedef to modify the contents of a BlastSeqSrc
 /// structure, copied by BlastSeqSrcCopy, to achieve multi-thread safety.
 /// Argument is a pointer to the BlastSeqSrc structure to be modified.
 /// Returns the same structure, with modified contents.
-pub type BlastSeqSrcCopier = Option<unsafe extern "C-unwind" fn(*mut BlastSeqSrc) -> *mut BlastSeqSrc>;
+pub type BlastSeqSrcCopier = Option<unsafe extern "C-unwind" fn(&mut BlastSeqSrc)>;
 
 /// Function pointer typedef to set a 4-byte integer.
 pub type SetInt4FnPtr = Option<unsafe extern "C-unwind" fn(*mut c_void, i32)>;
@@ -85,12 +86,11 @@ pub const eOidRange: BlastSeqSrcItrType = eOidList + 1;
 
 /// Complete type definition of Blast Sequence Source Iterator
 #[repr(C)]
-#[derive(Clone, Copy)]
 pub struct BlastSeqSrcIterator {
     /// Indicates which member to access: oid_list or oid_range
     pub itr_type: BlastSeqSrcItrType,
     /// Array of ordinal ids used when itr_type is eOidList
-    pub oid_list: *mut i32,
+    pub oid_list: CArray<i32>,
     /// This is a half-closed interval [a,b)
     pub oid_range: [i32; 2],
     /// Keep track of this iterator's current position, implementations use

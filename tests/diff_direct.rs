@@ -266,7 +266,7 @@ fn sequence_locations() {
             say!(o, "{}", k!(s, blast_mask_loc_protein_to_dna(m.as_mut(), &*info2)));
             for i in 0..12 { say!(o, "{i}: {}", show_loc(*slot(m, i))) }
             for mut x in [m, d] { give_back(s, oracle_blast_filter__BlastMaskLocFree as _, own(&mut x).take()); }
-            free_info(s, info); free_info(s, info2); k!(s, blast_sequence_blk_free(blk));
+            free_info(s, info); free_info(s, info2); free_blk(s, blk);
         }
         say!(o, "{}", k!(s, blast_mask_loc_dup(None)).is_none());
     });
@@ -609,17 +609,43 @@ fn words_and_sequences() {
             }
         }
     });
+    both("blocks without their sequences", |s, o| unsafe {
+        let (blk, info) = setup_queries(s, eBlastTypeBlastn, &[vec![1; 90]]);
+        let b = &mut *blk;
+        let mut r = [SSeqRange { left: 0, right: 20 }, SSeqRange { left: 41, right: 90 }];
+        f!(s, blast_util::blast_seq_blk_set_seq_ranges, oracle_blast_util__BlastSeqBlkSetSeqRanges, (_, _, _, _, _))(b, r.as_mut_ptr(), 2, 1, eSoftSubjMasking);
+        for _ in 0..3 {
+            say!(o, "{} {:?}", b.length, [b.sequence.is_null(), b.sequence_start.is_null(), b.sequence_start_nomask.is_null(), b.oof_sequence.is_null(), b.seq_ranges.is_null()]);
+            say!(o, "{:?} {}", [b.sequence_allocated, b.sequence_start_allocated, b.nomask_allocated, b.oof_sequence_allocated, b.seq_ranges_allocated], b.num_seq_ranges);
+            f!(s, blast_util::s_blast_sequence_blk_free_seq_ranges, oracle_blast_util__s_BlastSequenceBlkFreeSeqRanges, (_))(b);
+            say!(o, "{} {} {}", b.seq_ranges.is_null(), b.seq_ranges_allocated, b.num_seq_ranges);
+            f!(s, blast_util::blast_sequence_blk_clean, oracle_blast_util__BlastSequenceBlkClean, (_))(b);
+        }
+        free_blk(s, blk); free_info(s, info);
+    });
     both("unsupported letters and copies", |s, o| unsafe {
         let mut g = Rng(3);
         let q: Vec<u8> = (0..200).map(|_| g.below(28) as u8).collect();
         let (blk, info) = setup_queries(s, eBlastTypeBlastp, &[q]);
-        let mut c = null_mut();
-        k!(s, blast_sequence_blk_copy(&mut c, blk));
+        let mut c: *mut BLAST_SequenceBlk = null_mut();
+        if s == Side::C {
+            c_fn!(oracle_blast_util__BlastSequenceBlkCopy: unsafe extern "C-unwind" fn(*mut *mut BLAST_SequenceBlk, *mut BLAST_SequenceBlk))(&mut c, blk);
+        } else {
+            blast_rs::algo::blast::core::blast_util::blast_sequence_blk_copy(own(&mut c), &*blk);
+        }
+        // a second copy goes into the same structure
+        let first = c;
+        if s == Side::C {
+            c_fn!(oracle_blast_util__BlastSequenceBlkCopy: unsafe extern "C-unwind" fn(*mut *mut BLAST_SequenceBlk, *mut BLAST_SequenceBlk))(&mut c, blk);
+        } else {
+            blast_rs::algo::blast::core::blast_util::blast_sequence_blk_copy(own(&mut c), &*blk);
+        }
+        say!(o, "{}", c == first);
         k!(s, blast_mask_unsupported_aa(blk, 26));
         for b in [blk, c] { say!(o, "{:?} {} {} {}", std::slice::from_raw_parts((*b).sequence, 200), (*b).length, (*b).sequence_allocated, (*b).sequence_start_allocated) }
-        libc::free(c.cast());
+        free_blk(s, c);
         for (i, p) in [(0, eBlastTypeBlastp)] { k!(s, blast_query_info_set_eff_search_space(&mut *info, p, i, 123456789012)); say!(o, "{} {}", k!(s, blast_query_info_get_eff_search_space(&*info, p, i)), (*info).contexts()[0].eff_searchsp) }
-        k!(s, blast_sequence_blk_free(blk)); free_info(s, info);
+        free_blk(s, blk); free_info(s, info);
         for p in [eBlastTypeBlastn, eBlastTypeBlastx] {
             let i = given(k!(s, blast_query_info_new(p, 3)));
             for n in 0..=(*i).last_context() as usize { (*i).contexts_mut()[n].is_valid = (n % 4 != 0) as u8 }
@@ -810,7 +836,7 @@ fn sequence_source() {
         let mut db = Db { seqs: (0..150).map(|i| random(&mut g, 20 + i, true)).collect(), protein: true, side: s, source: Source::Plain };
         let src = open(s, &mut db);
         say!(o, "{} {} {} {}", k!(s, blast_seq_src_get_num_seqs(src)), k!(s, blast_seq_src_get_num_seqs_stats(src)), k!(s, blast_seq_src_get_is_prot(src)), text(k!(s, blast_seq_src_get_name(src))));
-        say!(o, "{}", k!(s, blast_seq_src_get_init_error(src)).is_null());
+        say!(o, "{}", k!(s, blast_seq_src_get_init_error(src)).is_none());
         k!(s, blast_seq_src_set_number_of_threads(src, 4));
         k!(s, blast_seq_src_set_number_of_threads(null_mut(), 4));
         let (mut t, mut n) = (-1, -1);
@@ -818,20 +844,21 @@ fn sequence_source() {
         say!(o, "{t} {n}");
         k!(s, blast_get_subject_totals(null(), &mut t, &mut n));
         say!(o, "{t} {n}");
-        let a = k!(s, blast_seq_src_set_ranges_arg_new(3));
-        for (b, e) in [(100, 200), (5000, 5100), (9000, 9100), (0, 10), (150, 3000), (20000, 20001)] { say!(o, "{} {} {}", k!(s, blast_seq_src_set_ranges_arg_add_range(a, b, e, 50000)), (*a).num_ranges, (*a).capacity) }
-        k!(s, blast_seq_src_set_ranges_arg_build(a));
-        say!(o, "{:?}", std::slice::from_raw_parts((*a).ranges, 2 * (*a).num_ranges as usize));
-        k!(s, blast_seq_src_set_seq_ranges(src, a));
-        say!(o, "{}", k!(s, blast_seq_src_set_ranges_arg_free(a)).is_null());
-        let i = k!(s, blast_seq_src_iterator_new());
-        say!(o, "{} {}", (*i).chunk_sz, (*i).itr_type);
-        let mut c = 0; while k!(s, blast_seq_src_iterator_next(src, i)) != BLAST_SEQSRC_EOF { c += 1 }
+        let mut a = k!(s, blast_seq_src_set_ranges_arg_new(3));
+        for (b, e) in [(100, 200), (5000, 5100), (9000, 9100), (0, 10), (150, 3000), (20000, 20001)] { say!(o, "{} {} {}", k!(s, blast_seq_src_set_ranges_arg_add_range(&mut a, b, e, 50000)), a.num_ranges, a.capacity) }
+        k!(s, blast_seq_src_set_ranges_arg_build(&mut a));
+        say!(o, "{:?}", std::slice::from_raw_parts(a.ranges.raw(), 2 * a.num_ranges as usize));
+        k!(s, blast_seq_src_set_seq_ranges(src, &mut *a));
+        give_back(s, blast_oracle::generated::oracle_blast_seqsrc__BlastSeqSrcSetRangesArgFree as _, Some(a));
+        let mut i = k!(s, blast_seq_src_iterator_new());
+        say!(o, "{} {}", i.chunk_sz, i.itr_type);
+        let mut c = 0; while k!(s, blast_seq_src_iterator_next(src, &mut *i)) != BLAST_SEQSRC_EOF { c += 1 }
         say!(o, "{c}");
-        k!(s, blast_seq_src_iterator_free(i));
+        give_back(s, blast_oracle::generated::oracle_blast_seqsrc__BlastSeqSrcIteratorFree as _, Some(i));
         let copy = k!(s, blast_seq_src_copy(src));
-        say!(o, "{}", copy.is_null());
-        k!(s, blast_seq_src_free(src));
+        say!(o, "{}", copy.is_none());
+        free_source(s, given(copy));
+        free_source(s, src);
     });
 }
 #[test]
@@ -840,30 +867,43 @@ fn diagonal_tables_and_hits() {
         let mut opt: BlastInitialWordOptions = std::mem::zeroed();
         opt.window_size = 40;
         let words = blast_rs::algo::blast::core::blast_parameters::BlastInitialWordParameters { options: &mut opt, x_dropoff_max: 0, cutoff_score_min: 0, cutoffs: [][..].into(), container_type: 0, nucl_score_table: [0; 256], matrix_only_scoring: 0, ungapped_extension: 0 };
-        let mut e = null_mut();
+        let mut e = None;
         say!(o, "{}", k!(s, blast_extend_word_new(3000, &words, &mut e)));
-        let d = (*e).diag_table;
-        for i in 0..(*d).diag_array_length as usize { (*(*d).hit_level_array.add(i)).set_last_hit(i as i32); (*(*d).hit_level_array.add(i)).set_flag((i % 2) as u32) }
+        let d: *mut blast_rs::algo::blast::core::blast_extend::BLAST_DiagTable = &raw mut **e.as_mut().unwrap().diag_table.as_mut().unwrap();
+        for i in 0..(*d).diag_array_length as usize { (*(*d).levels().add(i)).set_last_hit(i as i32); (*(*d).levels().add(i)).set_flag((i % 2) as u32) }
         for off in [100, i32::MAX / 4 + 5] {
             (*d).offset = off;
-            say!(o, "{} {}", k!(s, blast_extend_word_exit(e, 777)), (*d).offset);
-            for i in [0, 1, 2, 777] { say!(o, "{} {}", (*(*d).hit_level_array.add(i)).last_hit(), (*(*d).hit_level_array.add(i)).flag()) }
+            say!(o, "{} {}", k!(s, blast_extend_word_exit(e.as_mut().map_or(null_mut(), |e| &raw mut **e), 777)), (*d).offset);
+            for i in [0, 1, 2, 777] { say!(o, "{} {}", (*(*d).levels().add(i)).last_hit(), (*(*d).levels().add(i)).flag()) }
         }
         say!(o, "{}", k!(s, blast_extend_word_exit(null_mut(), 777)));
-        k!(s, blast_extend_word_free(e));
-        let (a, b) = (k!(s, blast_init_hit_list_new()), k!(s, blast_init_hit_list_new()));
+        give_back(s, oracle_blast_extend__BlastExtendWordFree as _, e);
+        let (mut a, mut b) = (Box::into_raw(k!(s, blast_init_hit_list_new())), Box::into_raw(k!(s, blast_init_hit_list_new())));
         let mut g = Rng(3);
-        for _ in 0..300 { let (q, t, n) = (g.range(0, 900), g.range(0, 900), g.range(10, 90)); k!(s, blast_save_init_hsp(a, q, t, q + 3, t + 3, n, g.range(20, 60))); }
-        say!(o, "{}", k!(s, blast_init_hit_list_is_sorted_by_score(a)));
-        k!(s, blast_init_hit_list_sort_by_score(a));
-        say!(o, "{}", k!(s, blast_init_hit_list_is_sorted_by_score(a)));
-        k!(s, blast_init_hit_list_move(b, a));
-        for i in 0..(*b).total as usize { let h = &*(*b).init_hsp_array.add(i); say!(o, "{} {} {}", h.offsets.qs_offsets.q_off, h.offsets.qs_offsets.s_off, (*h.ungapped_data).score) }
+        for _ in 0..300 { let (q, t, n) = (g.range(0, 900), g.range(0, 900), g.range(10, 90)); k!(s, blast_save_init_hsp(&mut *a, q, t, q + 3, t + 3, n, g.range(20, 60))); }
+        say!(o, "{}", k!(s, blast_init_hit_list_is_sorted_by_score(&mut *a)));
+        k!(s, blast_init_hit_list_sort_by_score(&raw mut *a));
+        say!(o, "{}", k!(s, blast_init_hit_list_is_sorted_by_score(&mut *a)));
+        k!(s, blast_init_hit_list_move(&mut *b, &mut *a));
+        for i in 0..(*b).total as usize { let h = &*(*b).hsps().add(i); say!(o, "{} {} {}", h.offsets.qs_offsets.q_off, h.offsets.qs_offsets.s_off, h.ungapped().score) }
         say!(o, "{} {}", (*a).total, (*b).total);
-        k!(s, blast_init_hit_list_free(b));
+        // `b` has hits, which the next move frees
+        k!(s, blast_save_init_hsp(&mut *b, 1, 2, 3, 4, 5, 6));
+        k!(s, blast_init_hit_list_reset(&mut *b));
+        say!(o, "{} {} {}", (*b).total, (*b).allocated, (0..300).all(|i| (*(*b).hsps().add(i)).ungapped_data.is_none()));
+        let mut c = Box::into_raw(k!(s, blast_init_hit_list_new()));
+        k!(s, blast_save_init_hsp(&mut *b, 1, 2, 3, 4, 5, 6));
+        k!(s, blast_init_hit_list_move(&mut *b, &mut *c));
+        say!(o, "{} {} {} {}", (*b).total, (*b).allocated, (*c).allocated, (*c).init_hsp_array.is_none());
+        k!(s, blast_save_init_hsp(&mut *b, 1, 2, 3, 4, 5, 6));
+        f!(s, blast_extend::s_blast_init_hit_list_clean, oracle_blast_extend__s_BlastInitHitListClean, (_))(&mut *b);
+        say!(o, "{}", (*b).init_hsp_array.is_none());
+        give_back(s, oracle_blast_extend__BLAST_InitHitListFree as _, own(&mut c).take());
+        give_back(s, oracle_blast_extend__BLAST_InitHitListFree as _, own(&mut b).take()); give_back(s, oracle_blast_extend__BLAST_InitHitListFree as _, own(&mut a).take());
     });
     both("diagonal hash of the index search", |s, o| unsafe {
-        let h = k!(s, ir_hash_create());
+        use blast_rs::algo::blast::core::index_ungapped::{FP_ENTRY_SIZE, ir_diag_hash, ir_fp_entry, ir_fp_entry_create, ir_hash_create};
+        let mut h: *mut ir_diag_hash = if s == Side::C { c_fn!(oracle_index_ungapped__ir_hash_create: unsafe extern "C-unwind" fn() -> *mut ir_diag_hash)() } else { Box::into_raw(ir_hash_create()) };
         let mut g = Rng(3);
         for i in 0..30000u32 {
             let diag = (g.below(3000) * 64) as u32;
@@ -871,20 +911,22 @@ fn diagonal_tables_and_hits() {
             say!(o, "{} {}", (*e).diag_data.diag, (*e).diag_data.qend);
             (*e).diag_data.qend = i;
         }
-        say!(o, "{}", k!(s, ir_hash_destroy(h)).is_null());
-        let e = k!(s, ir_fp_entry_create());
-        say!(o, "{} {}", e.is_null(), k!(s, ir_fp_entry_destroy(e)).is_null());
+        give_back(s, oracle_index_ungapped__ir_hash_destroy as _, own(&mut h).take());
+        let mut e: *mut ir_fp_entry = if s == Side::C { c_fn!(oracle_index_ungapped__ir_fp_entry_create: unsafe extern "C-unwind" fn() -> *mut ir_fp_entry)() } else { Box::into_raw(ir_fp_entry_create()) };
+        let first = (*e).entries.raw();
+        say!(o, "{} {}", (*e).next.is_none(), (0..FP_ENTRY_SIZE as usize - 1).all(|i| (*first.add(i)).next == first.add(i + 1)));
+        say!(o, "{}", (*first.add(FP_ENTRY_SIZE as usize - 1)).next.is_null());
+        give_back(s, oracle_index_ungapped__ir_fp_entry_destroy as _, own(&mut e).take());
     });
 }
 unsafe fn open(s: Side, db: &mut Db) -> *mut BlastSeqSrc { unsafe { source(s, db) } }
 #[test]
 fn diagnostics_and_batches() {
     both("diagnostics", |s, o| unsafe {
-        let a = k!(s, s_thread_local_data_array_new(6));
-        k!(s, s_thread_local_data_array_trim(a, 2));
-        say!(o, "{}", (*a).num_elems);
-        k!(s, s_thread_local_data_array_trim(null_mut(), 2));
-        k!(s, s_thread_local_data_array_free(a));
+        let mut a = k!(s, s_thread_local_data_array_new(6));
+        k!(s, s_thread_local_data_array_trim(&mut a, 2));
+        say!(o, "{} {}", a.num_elems, (0..6).filter(|&i| (*a.tld.raw().add(i)).is_some()).count());
+        give_back(s, oracle_blast_traceback_mt_priv__SThreadLocalDataArrayFree as _, Some(a));
     });
 }
 /// The functions that C makes with macros.
@@ -905,7 +947,6 @@ fn macro_made_functions() {
             _blast_seq_src_impl_get_delete_fn_ptr _blast_seq_src_impl_set_delete_fn_ptr
             _blast_seq_src_impl_get_copy_fn_ptr _blast_seq_src_impl_set_copy_fn_ptr
             _blast_seq_src_impl_get_data_structure _blast_seq_src_impl_set_data_structure
-            _blast_seq_src_impl_get_init_error_str _blast_seq_src_impl_set_init_error_str
             _blast_seq_src_impl_get_set_number_of_threads _blast_seq_src_impl_set_set_number_of_threads
             _blast_seq_src_impl_get_get_num_seqs _blast_seq_src_impl_set_get_num_seqs
             _blast_seq_src_impl_get_get_num_seqs_stats _blast_seq_src_impl_set_get_num_seqs_stats
@@ -924,6 +965,10 @@ fn macro_made_functions() {
             _blast_seq_src_impl_get_iter_next _blast_seq_src_impl_set_iter_next
             _blast_seq_src_impl_get_reset_chunk_iterator _blast_seq_src_impl_set_reset_chunk_iterator
         );
+        k!(s, _blast_seq_src_impl_set_init_error_str(&mut src, Some(c"wrong".into())));
+        k!(s, _blast_seq_src_impl_set_init_error_str(null_mut(), None));
+        say!(o, "{:?} {}", k!(s, _blast_seq_src_impl_get_init_error_str(&src)).map(|t| t.get()), k!(s, _blast_seq_src_impl_get_init_error_str(null())).is_none());
+        drop(src.init_error_str.take());
         say!(o, "{:x?}", std::mem::transmute::<BlastSeqSrc, [usize; size_of::<BlastSeqSrc>() / 8]>(src));
     });
     both("matrices", |s, o| unsafe {

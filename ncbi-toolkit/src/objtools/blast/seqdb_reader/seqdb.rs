@@ -331,52 +331,31 @@ impl CSeqDB {
         self.m_impl.get_seq_data(oid, begin, end)
     }
 
-    /// Get a sequence with ambiguities, one residue to a byte; give it back to `ret_ambig_seq`.
-    pub fn get_ambig_seq(&self, oid: i32, buffer: &mut *const u8, nucl_code: i32) -> Result<i32, CException> {
-        self.x_get_ambig_seq(oid, buffer, nucl_code, None)
+    /// Get a sequence with ambiguities, one residue to a byte, and its length, which is less than that of the array.
+    pub fn get_ambig_seq(&self, oid: i32, nucl_code: i32) -> Result<(Vec<u8>, i32), CException> {
+        self.m_impl.get_ambig_seq(oid, nucl_code, None, None)
     }
 
     /// The same for a range.
-    pub fn get_ambig_seq_range(&self, oid: i32, buffer: &mut *const u8, nucl_code: i32, begin_offset: i32, end_offset: i32) -> Result<i32, CException> {
+    pub fn get_ambig_seq_range(&self, oid: i32, nucl_code: i32, begin_offset: i32, end_offset: i32) -> Result<(Vec<u8>, i32), CException> {
         let region = SSeqDBSlice { begin: begin_offset, end: end_offset };
-        self.x_get_ambig_seq(oid, buffer, nucl_code, Some(&region))
+        self.m_impl.get_ambig_seq(oid, nucl_code, Some(&region), None)
     }
 
-    fn x_get_ambig_seq(&self, oid: i32, buffer: &mut *const u8, nucl_code: i32, region: Option<&SSeqDBSlice>) -> Result<i32, CException> {
-        let mut b = *buffer as *mut u8;
-        let rv = self.m_impl.get_ambig_seq(oid, &mut b, nucl_code, region, eAtlas, None);
-        *buffer = b;
-        rv
-    }
-
-    pub unsafe fn ret_ambig_seq(&self, buffer: &mut *const u8) {
-        self.m_impl.ret_ambig_seq(buffer);
-    }
-
-    /// The same in memory that the caller frees; what `masks` cover is masked.
-    pub fn get_ambig_seq_alloc(&self, oid: i32, buffer: &mut *mut u8, nucl_code: i32, strategy: ESeqDBAllocType, masks: Option<&mut TSequenceRanges>) -> Result<i32, CException> {
-        if strategy != eMalloc && strategy != eNew {
-            NCBI_THROW!(CSeqDBException, eArgErr, "Invalid allocation strategy specified.");
-        }
-
-        self.m_impl.get_ambig_seq(oid, buffer, nucl_code, None, strategy, masks)
+    /// The same in an array of the caller's choice; what `masks` cover is masked.
+    pub fn get_ambig_seq_alloc<B: TSeqDBBuffer>(&self, oid: i32, nucl_code: i32, masks: Option<&mut TSequenceRanges>) -> Result<(B, i32), CException> {
+        self.m_impl.get_ambig_seq(oid, nucl_code, None, masks)
     }
 
     /// Get parts of a sequence only.
-    pub fn get_ambig_partial_seq(
+    pub fn get_ambig_partial_seq<B: TSeqDBBuffer>(
         &self,
         oid: i32,
-        buffer: &mut *mut u8,
         nucl_code: i32,
-        strategy: ESeqDBAllocType,
         partial_ranges: &mut TSequenceRanges,
         masks: Option<&mut TSequenceRanges>,
-    ) -> Result<i32, CException> {
-        if strategy != eMalloc && strategy != eNew {
-            NCBI_THROW!(CSeqDBException, eArgErr, "Invalid allocation strategy specified.");
-        }
-
-        self.m_impl.get_ambig_partial_seq(oid, buffer, nucl_code, strategy, partial_ranges, masks)
+    ) -> Result<(B, i32), CException> {
+        self.m_impl.get_ambig_partial_seq(oid, nucl_code, partial_ranges, masks)
     }
 
     pub fn get_title(&self) -> Result<string, CException> {
@@ -767,18 +746,12 @@ impl CSeqDB {
     pub fn get_sequence_as_string_coding(&self, oid: i32, coding: ECoding, output: &mut string, range: TSeqRange) -> Result<(), CException> {
         output.clear();
 
-        let mut buffer: *const u8 = std::ptr::null();
-
-        let (raw, length) = unsafe {
-            let length = if !range.empty() {
-                self.get_ambig_seq_range(oid, &mut buffer, kSeqDBNuclNcbiNA8, range.get_from() as i32, range.get_to_open() as i32)?
-            } else {
-                self.get_ambig_seq(oid, &mut buffer, kSeqDBNuclNcbiNA8)?
-            };
-            let raw = if length > 0 { std::slice::from_raw_parts(buffer, length as usize).to_vec() } else { string::new() };
-            self.ret_ambig_seq(&mut buffer);
-            (raw, length)
+        let (mut raw, length) = if !range.empty() {
+            self.get_ambig_seq_range(oid, kSeqDBNuclNcbiNA8, range.get_from() as i32, range.get_to_open() as i32)?
+        } else {
+            self.get_ambig_seq(oid, kSeqDBNuclNcbiNA8)?
         };
+        raw.truncate(length.max(0) as usize);
 
         let code_from = if self.get_sequence_type()? == ESeqType::eProtein { CSeqUtil::e_Ncbistdaa } else { CSeqUtil::e_Ncbi8na };
 

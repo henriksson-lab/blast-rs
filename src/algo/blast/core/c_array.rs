@@ -6,11 +6,14 @@
 use core::alloc::Layout;
 use core::ffi::{CStr, c_char};
 use core::marker::PhantomData;
+use core::mem::{ManuallyDrop, take};
+use crate::algo::blast::core::blast_def::BlastOffsetPair;
 use core::ops::{Deref, DerefMut};
 use core::ptr::{NonNull, drop_in_place, null, null_mut};
 use std::ffi::CString;
 use core::slice::{from_raw_parts, from_raw_parts_mut};
-use std::alloc::{alloc, dealloc, handle_alloc_error};
+use std::alloc::{alloc, alloc_zeroed, dealloc, handle_alloc_error};
+use ncbi_toolkit::objtools::blast::seqdb_reader::seqdbcommon::TSeqDBBuffer;
 
 /// An array that knows its length and is a pointer to the first element, as in C. Its length is in front of that.
 #[repr(transparent)]
@@ -26,7 +29,7 @@ impl<T> CArray<T> {
         Layout::array::<T>(len).and_then(|elements| Layout::new::<usize>().extend(elements)).expect("the array is too large")
     }
 
-    fn with(len: usize, element: impl Fn(usize) -> T) -> Self {
+    fn with(len: usize, mut element: impl FnMut(usize) -> T) -> Self {
         let (layout, offset) = Self::layout(len);
         // SAFETY: the layout has a length, so its size isn't 0. There is room for that at the start and for the elements from `offset`.
         // The elements are aligned for T, and the length may not be right in front of them, so it is written as such
@@ -49,7 +52,62 @@ impl<T: Clone> CArray<T> {
     }
 }
 
+impl<T> CArray<T> {
+    /// Gives up the ownership, for structures that say elsewhere if an array is theirs.
+    pub fn into_raw(self) -> *mut T {
+        ManuallyDrop::new(self).0.as_ptr()
+    }
+
+    /// Where it begins, for structures that are read through raw pointers
+    #[inline]
+    pub fn raw(&self) -> *mut T {
+        self.0.as_ptr()
+    }
+
+    /// # Safety
+    /// `elements` is from `into_raw()`, and nothing else owns it.
+    pub unsafe fn from_raw(elements: *mut T) -> Self {
+        CArray(NonNull::new(elements).expect("an array isn't null"))
+    }
+}
+
+/// Types that are valid, and owners of nothing, if all their bytes are 0
+///
+/// # Safety
+/// They have to be that.
+pub unsafe trait Zeros {}
+
+// SAFETY: numbers, and structures of numbers
+unsafe impl Zeros for u8 {}
+unsafe impl Zeros for i32 {}
+unsafe impl Zeros for u32 {}
+unsafe impl Zeros for BlastOffsetPair {}
+
+impl<T: Zeros> CArray<T> {
+    /// Zeros, which cost nothing where the system has them anyway. None if there isn't enough memory
+    pub fn zeroed(len: usize) -> Option<Self> {
+        let (layout, offset) = Self::layout(len);
+        // SAFETY: as in with(). Zeros are values of T
+        unsafe {
+            let elements = NonNull::new(alloc_zeroed(layout))?.add(offset).cast::<T>();
+            elements.cast::<usize>().sub(1).write_unaligned(len);
+            Some(CArray(elements))
+        }
+    }
+}
+
+impl TSeqDBBuffer for CArray<u8> {
+    fn with_zeros(length: usize) -> Option<Self> {
+        Self::zeroed(length)
+    }
+}
+
 impl<T: Default> CArray<T> {
+    /// As realloc(), with defaults behind the elements there were
+    pub fn grow(&mut self, len: usize) {
+        *self = Self::with(len, |i| self.get_mut(i).map(take).unwrap_or_default());
+    }
+
     /// As from calloc()
     pub fn with_defaults(len: usize) -> Self {
         Self::with(len, |_| T::default())

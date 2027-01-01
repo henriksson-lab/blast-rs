@@ -3,16 +3,17 @@
 //! As in the original, exceptions pass through the C core up to the caller of the search.
 use super::seqsrc_object::*;
 use super::uniform_search::s_unsupported_masking;
+use crate::algo::blast::core::c_array::CArray;
+use crate::algo::blast::core::blast_util::SequenceBuffer;
 use crate::algo::blast::core::blast_def::*;
 use crate::algo::blast::core::blast_encoding::*;
 use crate::algo::blast::core::blast_seqsrc::*;
 use crate::algo::blast::core::blast_seqsrc_impl::*;
-use crate::algo::blast::core::ncbi_std::*;
 use ncbi_toolkit::NCBI_THROW;
 use ncbi_toolkit::corelib::ncbiexpt::CException;
 use ncbi_toolkit::corelib::string;
 use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::*;
-use ncbi_toolkit::objtools::blast::seqdb_reader::seqdbcommon::{CSeqDBException, eMalloc};
+use ncbi_toolkit::objtools::blast::seqdb_reader::seqdbcommon::{CSeqDBException};
 use core::ffi::CStr;
 use core::ptr::{null, null_mut};
 use std::ffi::CString;
@@ -178,10 +179,11 @@ impl ISeqSrc for TSeqDBData {
             args.free_ranges();
         }
 
-        let mut buf: *const u8 = null();
+        let mut lent: *const u8 = null();
+        let mut copy: Option<CArray<u8>> = None;
         let len;
         if datap.copied {
-            let mut copy: *mut u8 = null_mut();
+            let residues;
             let masks = if datap.mask_type == eHardSubjMasking { Some(&mut datap.seq_ranges) } else { None };
             if let Some(ranges) = args.get_ranges()
                 && !datap.isProtein
@@ -190,13 +192,13 @@ impl ISeqSrc for TSeqDBData {
                 for r in ranges {
                     partial_ranges.push_back(TOffsetPair { first: r[0] as u32, second: r[1] as u32 });
                 }
-                len = seqdb.get_ambig_partial_seq(oid, &mut copy, has_sentinel_byte as i32, eMalloc, &mut partial_ranges, masks)?;
+                (residues, len) = seqdb.get_ambig_partial_seq(oid, has_sentinel_byte as i32, &mut partial_ranges, masks)?;
             } else {
-                len = seqdb.get_ambig_seq_alloc(oid, &mut copy, has_sentinel_byte as i32, eMalloc, masks)?;
+                (residues, len) = seqdb.get_ambig_seq_alloc(oid, has_sentinel_byte as i32, masks)?;
             }
-            buf = copy;
+            copy = Some(residues);
         } else {
-            len = seqdb.get_sequence(oid, &mut buf)?;
+            len = seqdb.get_sequence(oid, &mut lent)?;
         }
 
         if len <= 0 {
@@ -204,18 +206,17 @@ impl ISeqSrc for TSeqDBData {
         }
 
         // The tables of the search have nothing for other values, and the original reads outside them.
-        // Safety: the database gave a sequence of this length
-        let residues = unsafe { core::slice::from_raw_parts(if datap.copied && has_sentinel_byte { buf.add(1) } else { buf }, len as usize) };
+        let residues = match &copy {
+            Some(copy) => &copy[has_sentinel_byte as usize..][..len as usize],
+            // Safety: the database gave a sequence of this length
+            None => unsafe { core::slice::from_raw_parts(lent, len as usize) },
+        };
         if datap.isProtein && residues.iter().fold(0, |m, &r| r.max(m)) >= BLASTAA_SIZE as u8 {
-            if datap.copied {
-                // Safety: this is what `eMalloc` is for
-                unsafe { libc::free(buf.cast_mut().cast()) };
-            }
             NCBI_THROW!(CSeqDBException, eFileErr, "Error: the database is damaged, a sequence has unknown residues");
         }
 
         // Safety: the database keeps the buffer until it's given back in `release_sequence()`, and a copy is the structure's
-        unsafe { args.set_sequence(buf, len, datap.copied) };
+        unsafe { args.set_sequence(copy.map_or(SequenceBuffer::Lent(lent), SequenceBuffer::Allocated), len) };
         let copied = datap.copied;
         args.with_seq(|seq| {
             // If there is no sentinel byte, and buffer is allocated, i.e. this is the traceback stage of a
@@ -224,11 +225,8 @@ impl ISeqSrc for TSeqDBData {
                 seq.sequence = seq.sequence_start;
             }
 
-            // For preliminary stage, even though sequence buffer is not allocated, we set
-            // sequence_allocated to TRUE, so that it is released.
-            if !copied {
-                seq.sequence_allocated = TRUE;
-            }
+            // For preliminary stage the original sets sequence_allocated to TRUE, so that it is released.
+            // Here that would mean that the structure frees it.
 
             seq.oid = oid;
         });
@@ -244,24 +242,13 @@ impl ISeqSrc for TSeqDBData {
 
     /// Returns the memory allocated for the sequence buffer to the CSeqDB interface.
     fn release_sequence(&self, args: &mut CSeqSrcArg) {
-        // Safety: `get_sequence()` set the pointers
-        args.with_seq(|seq| unsafe {
+        args.with_seq(|seq| {
             if seq.sequence_start_allocated != 0 {
-                if self.copied {
-                    sfree!(seq.sequence_start);
-                }
-                seq.sequence_start_allocated = FALSE;
-                seq.sequence_start = null_mut();
+                seq.free_sequence_start();
+            } else if !seq.sequence.is_null() {
+                self.x_seqdb().ret_sequence(&mut seq.sequence.cast_const());
             }
-            if seq.sequence_allocated != 0 {
-                if self.copied {
-                    sfree!(seq.sequence);
-                } else {
-                    self.x_seqdb().ret_sequence(&mut seq.sequence.cast_const());
-                }
-                seq.sequence_allocated = FALSE;
-                seq.sequence = null_mut();
-            }
+            seq.sequence = null_mut();
         });
         args.free_ranges();
     }

@@ -618,7 +618,7 @@ pub unsafe fn blast_main_set_up(
     }
 
     if program_number == eBlastTypeBlastx && (*scoring_options).is_ooframe != 0 {
-        blast_create_mixed_frame_dna_translation(query_blk, query_info);
+        blast_create_mixed_frame_dna_translation(&mut *query_blk, query_info);
     }
 
     /* Find complement of the mask locations, for which lookup table will be

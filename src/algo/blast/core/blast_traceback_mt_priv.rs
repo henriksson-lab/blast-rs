@@ -1,17 +1,15 @@
 //! Port of `src/algo/blast/core/blast_traceback_mt_priv.c` and `src/algo/blast/core/blast_traceback_mt_priv.h` (NCBI BLAST+ 2.17.0).
 
 use core::ptr::null_mut;
-use libc::{calloc, malloc};
 use crate::algo::blast::core::c_array::CArray;
-use crate::algo::blast::core::blast_def::sfree;
 use crate::algo::blast::core::blast_gapalign::{BlastGapAlignStruct, blast_gap_align_struct_free};
 use crate::algo::blast::core::blast_hits::{BlastHSPResults, BlastHitList, blast_hit_list_new, blast_hsp_list_is_empty, blast_hsp_results_free, blast_hsp_results_new};
-use crate::algo::blast::core::blast_message::{BLASTERR_INVALIDPARAM, BLASTERR_MEMORY};
+use crate::algo::blast::core::blast_message::BLASTERR_MEMORY;
 use crate::algo::blast::core::blast_options::{BlastEffectiveLengthsOptions, BlastExtensionOptions, BlastHitSavingOptions, BlastScoringOptions};
 use crate::algo::blast::core::blast_parameters::{BlastEffectiveLengthsParameters, BlastExtensionParameters, BlastHitSavingParameters, BlastScoringParameters};
 use crate::algo::blast::core::blast_program::EBlastProgramType;
 use crate::algo::blast::core::blast_query_info::BlastQueryInfo;
-use crate::algo::blast::core::blast_seqsrc::{BlastSeqSrc, blast_seq_src_copy, blast_seq_src_free};
+use crate::algo::blast::core::blast_seqsrc::{BlastSeqSrc, blast_seq_src_copy};
 use crate::algo::blast::core::blast_setup::blast_gap_align_set_up;
 use crate::algo::blast::core::blast_stat::BlastScoreBlk;
 use crate::algo::blast::core::ncbi_std::{MAX, MIN};
@@ -36,42 +34,52 @@ pub struct SThreadLocalData {
     /// The effective search space is modified
     pub query_info: Option<Box<BlastQueryInfo>>,
     /// BlastSeqSrc so that each thread can set its own partial fetching
-    pub seqsrc: *mut BlastSeqSrc,
+    pub seqsrc: Option<Box<BlastSeqSrc>>,
     /// Structure to store results from this thread
     pub results: *mut BlastHSPResults,
 }
 
 /// Array of data structures used by each thread
 #[repr(C)]
-#[derive(Clone, Copy)]
 pub struct SThreadLocalDataArray {
     /// Thread local data
-    pub tld: *mut *mut SThreadLocalData,
+    pub tld: CArray<Option<Box<SThreadLocalData>>>,
     /// This is also the number of threads
     pub num_elems: u32,
 }
 
-pub unsafe extern "C-unwind" fn s_thread_local_data_new() -> *mut SThreadLocalData {
-    calloc(1, size_of::<SThreadLocalData>()).cast()
+impl SThreadLocalDataArray {
+    /// What the thread of this number has
+    pub fn data(&mut self, tid: usize) -> &mut SThreadLocalData {
+        self.tld[tid].as_deref_mut().expect("the thread has data")
+    }
 }
 
-pub unsafe extern "C-unwind" fn s_thread_local_data_free(mut tld: *mut SThreadLocalData) -> *mut SThreadLocalData {
-    if !tld.is_null() {
-        /* Do not destruct score block here, it was just assigned */
-        if !(*tld).gap_align.is_null() {
-            (*(*tld).gap_align).sbp = null_mut();
+impl Drop for SThreadLocalData {
+    fn drop(&mut self) {
+        // SAFETY: they are from s_thread_local_data_array_setup(), or null
+        unsafe {
+            /* Do not destruct score block here, it was just assigned */
+            if !self.gap_align.is_null() {
+                (*self.gap_align).sbp = null_mut();
+            }
+            blast_gap_align_struct_free(self.gap_align);
+            blast_hsp_results_free(self.results);
         }
-        (*tld).gap_align = blast_gap_align_struct_free((*tld).gap_align);
-        (*tld).score_params = None;
-        (*tld).ext_params = None;
-        (*tld).hit_params = None;
-        (*tld).eff_len_params = None;
-        (*tld).query_info = None;
-        (*tld).seqsrc = blast_seq_src_free((*tld).seqsrc);
-        (*tld).results = blast_hsp_results_free((*tld).results);
-        sfree!(tld);
     }
-    null_mut()
+}
+
+pub extern "C-unwind" fn s_thread_local_data_new() -> Box<SThreadLocalData> {
+    Box::new(SThreadLocalData {
+        gap_align: null_mut(),
+        score_params: None,
+        ext_params: None,
+        hit_params: None,
+        eff_len_params: None,
+        query_info: None,
+        seqsrc: None,
+        results: null_mut(),
+    })
 }
 
 /// Reduce the size of the array structure passed in to match the value of the
@@ -79,93 +87,35 @@ pub unsafe extern "C-unwind" fn s_thread_local_data_free(mut tld: *mut SThreadLo
 /// @param array structure to modify [in|out]
 /// @param actual_num_threads number of threads that will be used during the MT
 /// traceback [in]
-pub unsafe extern "C-unwind" fn s_thread_local_data_array_trim(
-    array: *mut SThreadLocalDataArray,
-    actual_num_threads: u32,
-) {
-    let mut i: u32 = 0;
-
-    if array.is_null() {
-        return;
-    }
-
-    debug_assert!(actual_num_threads < (*array).num_elems);
-    i = actual_num_threads;
-    while i < (*array).num_elems {
-        *(*array).tld.add(i as usize) = s_thread_local_data_free(*(*array).tld.add(i as usize));
-        i += 1;
-    }
-    (*array).num_elems = actual_num_threads;
+pub extern "C-unwind" fn s_thread_local_data_array_trim(array: &mut SThreadLocalDataArray, actual_num_threads: u32) {
+    debug_assert!(actual_num_threads < array.num_elems);
+    array.tld[actual_num_threads as usize..array.num_elems as usize].fill_with(|| None);
+    array.num_elems = actual_num_threads;
 }
 
-pub unsafe extern "C-unwind" fn s_thread_local_data_array_new(num_threads: u32) -> *mut SThreadLocalDataArray {
-    let mut retval: *mut SThreadLocalDataArray = null_mut();
-    let mut i: u32 = 0;
-    retval = malloc(size_of::<SThreadLocalDataArray>()).cast();
-    if retval.is_null() {
-        return null_mut();
-    }
-    (*retval).num_elems = num_threads;
-    (*retval).tld = calloc(num_threads as usize, size_of::<*mut SThreadLocalData>()).cast();
-    if (*retval).tld.is_null() {
-        return s_thread_local_data_array_free(retval);
-    }
-    i = 0;
-    while i < (*retval).num_elems {
-        *(*retval).tld.add(i as usize) = s_thread_local_data_new();
-        if (*(*retval).tld.add(i as usize)).is_null() {
-            return s_thread_local_data_array_free(retval);
-        }
-        i += 1;
-    }
+pub extern "C-unwind" fn s_thread_local_data_array_new(num_threads: u32) -> Box<SThreadLocalDataArray> {
+    let mut retval = Box::new(SThreadLocalDataArray { tld: CArray::with_defaults(num_threads as usize), num_elems: num_threads });
+    retval.tld.fill_with(|| Some(s_thread_local_data_new()));
     retval
 }
 
-pub unsafe extern "C-unwind" fn s_thread_local_data_array_free(
-    mut array: *mut SThreadLocalDataArray,
-) -> *mut SThreadLocalDataArray {
-    if !array.is_null() {
-        if !(*array).tld.is_null() {
-            let mut i: u32;
-            i = 0;
-            while i < (*array).num_elems {
-                *(*array).tld.add(i as usize) = s_thread_local_data_free(*(*array).tld.add(i as usize));
-                i += 1;
-            }
-            sfree!((*array).tld);
-        }
-        sfree!(array);
-    }
-    null_mut()
-}
-
-pub unsafe extern "C-unwind" fn s_count_hsp_lists_per_query(
-    data: *const SThreadLocalDataArray,
-    num_queries: *mut i32,
-) -> *mut u32 {
+pub unsafe fn s_count_hsp_lists_per_query(data: &mut SThreadLocalDataArray, num_queries: &mut i32) -> Vec<u32> {
     let mut i: u32 = 0;
-    let mut retval: *mut u32 = null_mut();
 
-    if data.is_null() || num_queries.is_null() {
-        return retval;
-    }
-    *num_queries = (*(**(*data).tld.add(0)).results).num_queries;
+    *num_queries = (*data.data(0).results).num_queries;
 
-    retval = calloc(*num_queries as usize, size_of::<u32>()).cast();
-    if retval.is_null() {
-        return null_mut();
-    }
+    let mut retval = vec![0u32; *num_queries as usize];
 
     i = 0;
-    while i < (*data).num_elems {
+    while i < data.num_elems {
         let mut query_idx: i32;
-        let thread_results: *const BlastHSPResults = (**(*data).tld.add(i as usize)).results;
+        let thread_results: *const BlastHSPResults = data.data(i as usize).results;
         debug_assert!(*num_queries == (*thread_results).num_queries);
         query_idx = 0;
         while query_idx < *num_queries {
             let hitlist: *const BlastHitList = *(*thread_results).hit_lists_ptr().offset(query_idx as isize);
             if !hitlist.is_null() {
-                *retval.offset(query_idx as isize) += (*hitlist).hsplist_count as u32;
+                retval[query_idx as usize] += (*hitlist).hsplist_count as u32;
             }
             query_idx += 1;
         }
@@ -175,25 +125,19 @@ pub unsafe extern "C-unwind" fn s_count_hsp_lists_per_query(
 }
 
 pub unsafe extern "C-unwind" fn s_thread_local_data_array_consolidate_results(
-    array: *mut SThreadLocalDataArray,
+    array: &mut SThreadLocalDataArray,
 ) -> *mut BlastHSPResults {
     let mut retval: *mut BlastHSPResults = null_mut();
     let mut num_queries: i32 = 0;
     let mut query_idx: i32 = 0;
     let mut hitlist_size: i32 = 0;
-    let mut num_hsplists_per_query: *mut u32 = null_mut();
 
-    if array.is_null() {
-        return retval;
-    }
-
-    num_hsplists_per_query = s_count_hsp_lists_per_query(array, &raw mut num_queries);
+    let num_hsplists_per_query = s_count_hsp_lists_per_query(array, &mut num_queries);
     retval = blast_hsp_results_new(num_queries);
     if retval.is_null() {
-        sfree!(num_hsplists_per_query);
         return retval;
     }
-    hitlist_size = (*(**(*array).tld.add(0)).hit_params.as_ref().unwrap().options).hitlist_size;
+    hitlist_size = (*array.data(0).hit_params.as_ref().unwrap().options).hitlist_size;
 
     query_idx = 0;
     while query_idx < num_queries {
@@ -206,12 +150,12 @@ pub unsafe extern "C-unwind" fn s_thread_local_data_array_consolidate_results(
         }
 
         (*hits4query).hsplist_array =
-            Some(CArray::with_defaults(*num_hsplists_per_query.offset(query_idx as isize) as usize));
+            Some(CArray::with_defaults(num_hsplists_per_query[query_idx as usize] as usize));
 
         /* Consolidate the results for query_idx from all threads */
         tid = 0;
-        while tid < (*array).num_elems {
-            let thread_results: *mut BlastHSPResults = (**(*array).tld.add(tid as usize)).results;
+        while tid < array.num_elems {
+            let thread_results: *mut BlastHSPResults = array.data(tid as usize).results;
             let thread_hitlist: *mut BlastHitList =
                 *(*thread_results).hit_lists_ptr().offset(query_idx as isize);
             let mut i: i32;
@@ -245,7 +189,6 @@ pub unsafe extern "C-unwind" fn s_thread_local_data_array_consolidate_results(
         query_idx += 1;
     }
 
-    sfree!(num_hsplists_per_query);
     retval
 }
 
@@ -262,7 +205,7 @@ pub unsafe extern "C-unwind" fn s_thread_local_data_array_consolidate_results(
 /// @param seqsrc sequence source structure to clone [in]
 /// @return 0 on success, otherwise an error code
 pub unsafe extern "C-unwind" fn s_thread_local_data_array_setup(
-    array: *mut SThreadLocalDataArray,
+    array: &mut SThreadLocalDataArray,
     program: EBlastProgramType,
     score_options: *const BlastScoringOptions,
     eff_len_options: *const BlastEffectiveLengthsOptions,
@@ -275,12 +218,9 @@ pub unsafe extern "C-unwind" fn s_thread_local_data_array_setup(
     let mut i: u32;
     let mut status: i16 = 0;
 
-    if array.is_null() {
-        return BLASTERR_INVALIDPARAM as i16;
-    }
-
     i = 0;
-    while i < (*array).num_elems {
+    while i < array.num_elems {
+        let tld = array.data(i as usize);
         status = blast_gap_align_set_up(
             program,
             seqsrc,
@@ -290,22 +230,22 @@ pub unsafe extern "C-unwind" fn s_thread_local_data_array_setup(
             hit_options,
             query_info,
             sbp,
-            &mut (**(*array).tld.add(i as usize)).score_params,
-            &mut (**(*array).tld.add(i as usize)).ext_params,
-            &mut (**(*array).tld.add(i as usize)).hit_params,
-            &mut (**(*array).tld.add(i as usize)).eff_len_params,
-            &raw mut (**(*array).tld.add(i as usize)).gap_align,
+            &mut tld.score_params,
+            &mut tld.ext_params,
+            &mut tld.hit_params,
+            &mut tld.eff_len_params,
+            &raw mut tld.gap_align,
         );
         if status != 0 {
             return status;
         }
-        (**(*array).tld.add(i as usize)).query_info = Some(Box::new((*query_info).clone()));
-        (**(*array).tld.add(i as usize)).seqsrc = blast_seq_src_copy(seqsrc);
-        if (**(*array).tld.add(i as usize)).seqsrc.is_null() {
+        tld.query_info = Some(Box::new((*query_info).clone()));
+        tld.seqsrc = blast_seq_src_copy(seqsrc);
+        if tld.seqsrc.is_none() {
             return BLASTERR_MEMORY as i16;
         }
-        (**(*array).tld.add(i as usize)).results = blast_hsp_results_new((*query_info).num_queries);
-        if (**(*array).tld.add(i as usize)).results.is_null() {
+        tld.results = blast_hsp_results_new((*query_info).num_queries);
+        if tld.results.is_null() {
             return BLASTERR_MEMORY as i16;
         }
         i += 1;

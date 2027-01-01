@@ -2,6 +2,7 @@
 use super::blast_aux::*;
 use super::blast_exception::CBlastException;
 use super::core_ref::*;
+use crate::algo::blast::core::c_array::CArray;
 use crate::algo::blast::core::blast_def::*;
 use crate::algo::blast::core::blast_filter::*;
 use crate::algo::blast::core::blast_program::EBlastProgramType;
@@ -9,58 +10,15 @@ use crate::algo::blast::core::blast_query_info::*;
 use crate::algo::blast::core::blast_setup::blast_setup_validate;
 use crate::algo::blast::core::blast_util::*;
 use crate::algo::blast::core::gencode_singleton::*;
-use crate::algo::blast::core::ncbi_std::{FALSE, TRUE};
+use crate::algo::blast::core::ncbi_std::TRUE;
 use ncbi_toolkit::corelib::ncbiexpt::CException;
 use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::TSequenceRanges;
 use ncbi_toolkit::{NCBI_THROW, STR};
 use core::ffi::c_void;
-use core::ops::{Deref, DerefMut};
 use core::ptr::null_mut;
 
-/// `AutoPtr<Uint1, CDeleter<Uint1> >`: owner of memory allocated with malloc, and its length
-pub struct TAutoUint1Ptr {
-    m_Ptr: *mut u8,
-    m_Length: usize,
-}
-
-unsafe impl Send for TAutoUint1Ptr {}
-unsafe impl Sync for TAutoUint1Ptr {}
-
-impl TAutoUint1Ptr {
-    /// Memory filled with zeros. None if there isn't enough
-    pub fn new(length: usize) -> Option<Self> {
-        // Safety: any size is allowed
-        let m_Ptr: *mut u8 = unsafe { libc::calloc(length, 1) }.cast();
-        (!m_Ptr.is_null()).then_some(TAutoUint1Ptr { m_Ptr, m_Length: length })
-    }
-
-    /// Gives up the ownership.
-    pub fn release(self) -> *mut u8 {
-        core::mem::ManuallyDrop::new(self).m_Ptr
-    }
-}
-
-impl Deref for TAutoUint1Ptr {
-    type Target = [u8];
-    fn deref(&self) -> &[u8] {
-        // Safety: this object has the memory, which is initialized
-        unsafe { core::slice::from_raw_parts(self.m_Ptr, self.m_Length) }
-    }
-}
-
-impl DerefMut for TAutoUint1Ptr {
-    fn deref_mut(&mut self) -> &mut [u8] {
-        // Safety: as above
-        unsafe { core::slice::from_raw_parts_mut(self.m_Ptr, self.m_Length) }
-    }
-}
-
-impl Drop for TAutoUint1Ptr {
-    fn drop(&mut self) {
-        // Safety: it was allocated with calloc
-        unsafe { libc::free(self.m_Ptr.cast()) };
-    }
-}
+/// `AutoPtr<Uint1, CDeleter<Uint1> >`: a buffer for a sequence, and its length
+pub type TAutoUint1Ptr = CArray<u8>;
 
 impl CBlastMaskLoc {
     /// `BlastMaskLocNew()`
@@ -124,11 +82,16 @@ impl CCoreRef<'_, BlastQueryInfo> {
 }
 
 impl CBLAST_SequenceBlk {
+    fn x_get(&mut self) -> &mut BLAST_SequenceBlk {
+        // Safety: this object owns the structure
+        unsafe { self.get().as_mut() }.expect("the structure exists")
+    }
+
     /// `BlastSeqBlkNew()`. None if there isn't enough memory
     pub fn with_nothing() -> Option<Self> {
-        let r = Self::default();
-        // Safety: it only allocates
-        (unsafe { blast_seq_blk_new(r.as_ptr()) } >= 0).then_some(r)
+        let mut blk = None;
+        // Safety: nothing else has it
+        (blast_seq_blk_new(&mut blk) >= 0).then(|| unsafe { Self::new(blk.map_or(null_mut(), Box::into_raw)) })
     }
 
     pub fn length(&self) -> i32 {
@@ -139,14 +102,12 @@ impl CBLAST_SequenceBlk {
     /// this byte: the length has to be right for the use of the sequence.
     pub fn set_sequence(&mut self, sequence: TAutoUint1Ptr, seqlen: i32) {
         assert!(sequence.len() as i64 >= seqlen as i64);
-        // Safety: the structure frees it
-        unsafe { blast_seq_blk_set_sequence(self.get(), sequence.release(), seqlen) };
+        blast_seq_blk_set_sequence(self.x_get(), sequence, seqlen);
     }
 
     /// `BlastSeqBlkSetCompressedSequence()`
     pub fn set_compressed_sequence(&mut self, sequence: TAutoUint1Ptr) {
-        // Safety: the structure frees it
-        unsafe { blast_seq_blk_set_compressed_sequence(self.get(), sequence.release()) };
+        blast_seq_blk_set_compressed_sequence(self.x_get(), sequence);
     }
 
     /// Sets the length, and with `BlastSeqBlkSetSeqRanges()` a copy of the masks
@@ -154,37 +115,30 @@ impl CBLAST_SequenceBlk {
         let num = ranges.size() as u32 + 1;
         // Safety: the array has one more element than the ranges, and its elements have two numbers as `SSeqRange`
         unsafe {
-            (*self.get()).length = length;
-            blast_seq_blk_set_seq_ranges(self.get(), ranges.get_data().cast(), num, TRUE, mask_type);
+            let blk = self.x_get();
+            blk.length = length;
+            blast_seq_blk_set_seq_ranges(blk, ranges.get_data().cast(), num, TRUE, mask_type);
         }
     }
 
     pub fn set_lcase_mask(&mut self, mask: CBlastMaskLoc) {
-        // Safety: the structure frees it
-        unsafe {
-            (*self.get()).lcase_mask = mask.release();
-            (*self.get()).lcase_mask_allocated = TRUE;
-        }
+        let mask = mask.release();
+        // Safety: it owned the structure
+        self.x_get().own_lcase_mask((!mask.is_null()).then(|| unsafe { Box::from_raw(mask) }));
     }
 
     /// For subjects, which don't use them
     pub fn set_no_lcase_mask(&mut self) {
-        // Safety: the structure exists
-        unsafe {
-            (*self.get()).lcase_mask = null_mut();
-            (*self.get()).lcase_mask_allocated = FALSE;
-        }
+        self.x_get().own_lcase_mask(None);
     }
 
     pub fn set_subject_strand(&mut self, strand: i16) {
-        // Safety: the structure exists
-        unsafe { (*self.get()).subject_strand = strand };
+        self.x_get().subject_strand = strand;
     }
 
     /// Sets the genetic code to one in the singleton, which keeps it.
     pub fn set_gen_code(&mut self, genetic_code_id: u32) {
-        // Safety: the structure exists
-        unsafe { (*self.get()).gen_code_string = gen_code_singleton_find(genetic_code_id).map_or(null_mut(), |s| s.as_ptr().cast_mut()) };
+        self.x_get().gen_code_string = gen_code_singleton_find(genetic_code_id).map_or(null_mut(), |s| s.as_ptr().cast_mut());
     }
 }
 

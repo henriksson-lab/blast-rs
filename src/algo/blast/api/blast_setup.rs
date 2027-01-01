@@ -551,7 +551,7 @@ pub fn setup_queries_omf(
     let encoding = get_query_encoding(prog);
 
     let buflen = qinfo.as_ref().seq_buf_len() as i32;
-    let Some(mut buf) = TAutoUint1Ptr::new((buflen + 1) as usize) else {
+    let Some(mut buf) = TAutoUint1Ptr::zeroed((buflen + 1) as usize) else {
         NCBI_THROW!(CBlastSystemException, eOutOfMemory, "Query sequence buffer");
     };
 
@@ -720,7 +720,7 @@ fn s_is_valid_residue(res: u8) -> bool {
 }
 
 fn s_malloc(buflen: TSeqPos, bytes: &str) -> Result<TAutoUint1Ptr, CException> {
-    match TAutoUint1Ptr::new(buflen as usize) {
+    match TAutoUint1Ptr::zeroed(buflen as usize) {
         Some(buf) => Ok(buf),
         None => NCBI_THROW!(CBlastSystemException, eOutOfMemory, STR!("Failed to allocate ", (buflen as i32).to_string(), bytes)),
     }

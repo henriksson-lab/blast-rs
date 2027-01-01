@@ -32,7 +32,8 @@ pub fn case(r: &mut Rng, word: i32, lut_width: i32, query_len: usize, period: us
     let mut packed: Vec<u8> = s.chunks(4).map(|c| (0..4).fold(0, |v, i| v << 2 | c.get(i).copied().unwrap_or(0))).collect();
     packed.push(0);
     unsafe {
-        let mut query: BLAST_SequenceBlk = std::mem::zeroed();
+        // the original allocates a compressed query, which the port must not free
+        let mut query: std::mem::ManuallyDrop<BLAST_SequenceBlk> = std::mem::zeroed();
         query.sequence_start = seq.as_mut_ptr();
         query.sequence = seq.as_mut_ptr().add(1);
         query.length = query_len as i32;
@@ -41,7 +42,7 @@ pub fn case(r: &mut Rng, word: i32, lut_width: i32, query_len: usize, period: us
         opt.word_size = word;
         opt.lut_type = eSmallNaLookupTable;
         let mut lut = std::ptr::null_mut();
-        assert_eq!(new(&mut query, &mut *loc, &mut lut, &opt, std::ptr::null(), lut_width), 0);
+        assert_eq!(new(&mut *query, &mut *loc, &mut lut, &opt, std::ptr::null(), lut_width), 0);
         let mut wrap: LookupTableWrap = std::mem::zeroed();
         wrap.lut_type = eSmallNaLookupTable;
         wrap.lut = lut.cast();

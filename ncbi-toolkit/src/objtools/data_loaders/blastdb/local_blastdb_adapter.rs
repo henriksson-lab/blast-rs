@@ -71,25 +71,21 @@ impl IBlastDbAdapter for CLocalBlastDbAdapter {
     fn get_sequence(&self, oid: i32, begin: i32, end: i32) -> Result<CSeq_data, CException> {
         let is_protein = self.get_sequence_type()? == ESeqType::eProtein;
         let whole = begin == end && begin == 0; // Get full sequence
-        let mut buffer: *const u8 = null();
-        // The buffers are copied before they are given back.
-        unsafe {
-            if is_protein {
-                let length = self.m_SeqDB.get_sequence(oid, &mut buffer)?;
-                let data = std::slice::from_raw_parts(buffer, length as usize);
-                let retval = CSeq_data::e_Ncbistdaa(CNCBIstdaa(if whole { data } else { &data[begin as usize..end as usize] }.to_vec()));
-                self.m_SeqDB.ret_sequence(&mut buffer);
-                Ok(retval)
+        if is_protein {
+            let mut buffer: *const u8 = null();
+            let length = self.m_SeqDB.get_sequence(oid, &mut buffer)?;
+            // The buffer is copied before it is given back.
+            let data = unsafe { std::slice::from_raw_parts(buffer, length as usize) };
+            let retval = CSeq_data::e_Ncbistdaa(CNCBIstdaa(if whole { data } else { &data[begin as usize..end as usize] }.to_vec()));
+            self.m_SeqDB.ret_sequence(&mut buffer);
+            Ok(retval)
+        } else {
+            let (buffer, length) = if whole {
+                self.m_SeqDB.get_ambig_seq(oid, kSeqDBNuclNcbiNA8)?
             } else {
-                let length = if whole {
-                    self.m_SeqDB.get_ambig_seq(oid, &mut buffer, kSeqDBNuclNcbiNA8)?
-                } else {
-                    self.m_SeqDB.get_ambig_seq_range(oid, &mut buffer, kSeqDBNuclNcbiNA8, begin, end)?
-                };
-                let retval = s_assign_buffer_to_seq_data(std::slice::from_raw_parts(buffer, length as usize));
-                self.m_SeqDB.ret_ambig_seq(&mut buffer);
-                Ok(retval)
-            }
+                self.m_SeqDB.get_ambig_seq_range(oid, kSeqDBNuclNcbiNA8, begin, end)?
+            };
+            Ok(s_assign_buffer_to_seq_data(&buffer[..length as usize]))
         }
     }
 

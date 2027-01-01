@@ -2,6 +2,7 @@
 
 use core::ffi::c_void;
 use core::ptr::null_mut;
+use crate::algo::blast::core::c_array::ptr_mut;
 use crate::algo::blast::core::blast_aalookup::{BlastAaLookupTable, BlastCompressedAaLookupTable, BlastRPSLookupTable, RPSBucket};
 use crate::algo::blast::core::blast_aascan::{TAaScanSubjectFunction, blast_rps_scan_subject};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastOffsetPair, NUM_FRAMES};
@@ -43,7 +44,7 @@ pub unsafe extern "C-unwind" fn blast_aa_word_finder(
 ) -> i16 {
     let mut status: i16 = 0;
 
-    if (*(*ewp).diag_table).multiple_hits != 0 {
+    if (&(*ewp).diag_table).as_ref().unwrap().multiple_hits != 0 {
         status = s_blast_aa_word_finder_two_hit(
             subject,
             query,
@@ -117,7 +118,7 @@ pub unsafe extern "C-unwind" fn blast_rps_word_finder(
     }
     cutoffs = (*word_params).cutoffs.as_ptr().offset(context as isize);
 
-    if (*(*ewp).diag_table).multiple_hits != 0 {
+    if (&(*ewp).diag_table).as_ref().unwrap().multiple_hits != 0 {
         status = s_blast_rps_word_finder_two_hit(
             subject,
             query,
@@ -180,12 +181,12 @@ pub unsafe extern "C-unwind" fn s_blast_rps_word_finder_two_hit(
     let diag_array: *mut DiagStruct;
     let mut right_extend: Boolean = 0;
     let mut hits_extended: i32 = 0;
-    let diag: *mut BLAST_DiagTable = (*ewp).diag_table;
+    let diag: *mut BLAST_DiagTable = ptr_mut(&mut (*ewp).diag_table);
 
     debug_assert!(!diag.is_null());
 
     diag_offset = (*diag).offset;
-    diag_array = (*diag).hit_level_array;
+    diag_array = (*diag).levels();
 
     debug_assert!(!diag_array.is_null());
 
@@ -283,7 +284,7 @@ pub unsafe extern "C-unwind" fn s_blast_rps_word_finder_two_hit(
                     /* if the hsp meets the score threshold, report it */
                     if score >= cutoff {
                         blast_save_init_hsp(
-                            ungapped_hsps,
+                            &mut *ungapped_hsps,
                             hsp_q,
                             hsp_s,
                             query_offset as i32,
@@ -358,14 +359,14 @@ pub unsafe extern "C-unwind" fn s_blast_aa_word_finder_two_hit(
     let mut hits_extended: i32 = 0;
     let mut curr_context: i32;
     let mut cutoffs: *const BlastUngappedCutoffs;
-    let diag: *mut BLAST_DiagTable = (*ewp).diag_table;
+    let diag: *mut BLAST_DiagTable = ptr_mut(&mut (*ewp).diag_table);
     let scansub: TAaScanSubjectFunction;
     let mut scan_range: [i32; 3] = [0; 3];
 
     debug_assert!(!diag.is_null());
 
     diag_offset = (*diag).offset;
-    diag_array = (*diag).hit_level_array;
+    diag_array = (*diag).levels();
 
     debug_assert!(!diag_array.is_null());
 
@@ -493,7 +494,7 @@ pub unsafe extern "C-unwind" fn s_blast_aa_word_finder_two_hit(
                 /* if the hsp meets the score threshold, report it */
                 if score >= (*cutoffs).cutoff_score {
                     blast_save_init_hsp(
-                        ungapped_hsps,
+                        &mut *ungapped_hsps,
                         hsp_q,
                         hsp_s,
                         query_offset as i32,
@@ -561,12 +562,12 @@ pub unsafe extern "C-unwind" fn s_blast_rps_word_finder_one_hit(
     let mut diff: i32;
     let diag_array: *mut DiagStruct;
     let mut hits_extended: i32 = 0;
-    let diag: *mut BLAST_DiagTable = (*ewp).diag_table;
+    let diag: *mut BLAST_DiagTable = ptr_mut(&mut (*ewp).diag_table);
 
     debug_assert!(!diag.is_null());
 
     diag_offset = (*diag).offset;
-    diag_array = (*diag).hit_level_array;
+    diag_array = (*diag).levels();
     debug_assert!(!diag_array.is_null());
 
     diag_mask = (*diag).diag_mask;
@@ -621,7 +622,7 @@ pub unsafe extern "C-unwind" fn s_blast_rps_word_finder_one_hit(
                     /* if the hsp meets the score threshold, report it */
                     if score >= cutoff {
                         blast_save_init_hsp(
-                            ungapped_hsps,
+                            &mut *ungapped_hsps,
                             hsp_q,
                             hsp_s,
                             query_offset as i32,
@@ -675,14 +676,14 @@ pub unsafe extern "C-unwind" fn s_blast_aa_word_finder_one_hit(
     let mut diff: i32;
     let diag_array: *mut DiagStruct;
     let mut hits_extended: i32 = 0;
-    let diag: *mut BLAST_DiagTable = (*ewp).diag_table;
+    let diag: *mut BLAST_DiagTable = ptr_mut(&mut (*ewp).diag_table);
     let scansub: TAaScanSubjectFunction;
     let mut scan_range: [i32; 3] = [0; 3];
 
     debug_assert!(!diag.is_null());
 
     diag_offset = (*diag).offset;
-    diag_array = (*diag).hit_level_array;
+    diag_array = (*diag).levels();
     debug_assert!(!diag_array.is_null());
 
     diag_mask = (*diag).diag_mask;
@@ -745,7 +746,7 @@ pub unsafe extern "C-unwind" fn s_blast_aa_word_finder_one_hit(
                 /* if the hsp meets the score threshold, report it */
                 if score >= (*cutoffs).cutoff_score {
                     blast_save_init_hsp(
-                        ungapped_hsps,
+                        &mut *ungapped_hsps,
                         hsp_q,
                         hsp_s,
                         query_offset as i32,

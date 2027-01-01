@@ -1,6 +1,5 @@
 //! Port of `include/algo/blast/core/phi_extend.h` and `src/algo/blast/core/phi_extend.c` (NCBI BLAST+ 2.17.0).
 
-use core::ptr::null_mut;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastOffsetPair};
 use crate::algo::blast::core::blast_diagnostics::{BlastUngappedStats, blast_ungapped_stats_update};
 use crate::algo::blast::core::blast_extend::{BlastInitHitList, Blast_ExtendWord, blast_save_initial_hit};
@@ -20,10 +19,10 @@ pub unsafe extern "C-unwind" fn s_phi_save_initial_hit(
     offsets. Use common function BLAST_SaveInitialHit, with correct order of
     offsets to be saved. */
     blast_save_initial_hit(
-        init_hitlist,
+        &mut *init_hitlist,
         (*offset_pair).phi_offsets.s_start as i32,
         (*offset_pair).phi_offsets.s_end as i32,
-        null_mut(),
+        None,
     ) as i16
 }
 

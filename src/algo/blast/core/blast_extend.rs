@@ -1,10 +1,9 @@
 //! Port of `include/algo/blast/core/blast_extend.h` and `src/algo/blast/core/blast_extend.c` (NCBI BLAST+ 2.17.0).
 
-use core::ffi::c_void;
 use core::ptr::null_mut;
-use libc::{calloc, malloc, memmove, memset, realloc};
 use ncbi_toolkit::c_compat::qsort_array;
-use crate::algo::blast::core::blast_def::{BLAST_CMP, BlastOffsetPair, sfree};
+use crate::algo::blast::core::c_array::{CArray, Zeros};
+use crate::algo::blast::core::blast_def::{BLAST_CMP, BlastOffsetPair, BlastOffsetPair_qs_offsets};
 use crate::algo::blast::core::blast_parameters::{BlastInitialWordParameters, eDiagHash};
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT4_MAX, TRUE};
 
@@ -18,7 +17,7 @@ pub const DIAGHASH_CHAIN_LENGTH: i32 = 256;
 
 /// Structure for keeping last hit information for a diagonal
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct DiagStruct {
     /// C bitfields: `last_hit:31`, `flag:1`.
     pub bits_last_hit_flag: u32,
@@ -48,7 +47,7 @@ impl DiagStruct {
 /// Structure for keeping last hit information for a diagonal in a hash table, when
 /// eRight or eRightAndLeft methods are used for initial hit extension.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct DiagHashCell {
     /// This hit's diagonal
     pub diag: i32,
@@ -85,13 +84,13 @@ impl DiagHashCell {
 /// Only one copy of this structure is needed, regardless of how many
 /// contexts there are.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Default)]
 pub struct BLAST_DiagTable {
     /// Array to hold latest hits and their
     /// lengths for all diagonals
-    pub hit_level_array: *mut DiagStruct,
+    pub hit_level_array: Option<CArray<DiagStruct>>,
     /// Array to hold the lengthof the latest hit
-    pub hit_len_array: *mut u8,
+    pub hit_len_array: Option<CArray<u8>>,
     /// Smallest power of 2 longer than query length
     pub diag_array_length: i32,
     /// Used to mask off everything above
@@ -114,9 +113,26 @@ pub struct BLAST_DiagTable {
     pub actual_window: i32,
 }
 
+// SAFETY: a number
+unsafe impl Zeros for DiagStruct {}
+
+impl BLAST_DiagTable {
+    /// The latest hits, for the word finders
+    #[inline]
+    pub fn levels(&self) -> *mut DiagStruct {
+        self.hit_level_array.as_ref().map_or(null_mut(), CArray::raw)
+    }
+
+    /// The lengths of the latest hits; null if there is no window
+    #[inline]
+    pub fn lengths(&self) -> *mut u8 {
+        self.hit_len_array.as_ref().map_or(null_mut(), CArray::raw)
+    }
+}
+
 /// Track initial word matches using hashing with chaining. Can be used in blastn.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Default)]
 pub struct BLAST_DiagHash {
     /// Number of buckets to be used for storing hit offsets
     pub num_buckets: u32,
@@ -125,23 +141,37 @@ pub struct BLAST_DiagHash {
     /// Total number of elements
     pub capacity: u32,
     /// Array of offsets to heads of chains.
-    pub backbone: *mut u32,
+    pub backbone: Option<CArray<u32>>,
     /// Array of data cells.
-    pub chain: *mut DiagHashCell,
+    pub chain: Option<CArray<DiagHashCell>>,
     /// "offset" added to query and subject position so that "last_hit" doesn't have to be zeroed out every time.
     pub offset: i32,
     /// The "window" size, within which two (or more) hits must be found in order to be extended.
     pub window: i32,
 }
 
+impl BLAST_DiagHash {
+    /// The heads of the chains, for the word finders
+    #[inline]
+    pub fn heads(&self) -> *mut u32 {
+        self.backbone.as_ref().map_or(null_mut(), CArray::raw)
+    }
+
+    /// The cells of the chains, for the word finders
+    #[inline]
+    pub fn cells(&self) -> *mut DiagHashCell {
+        self.chain.as_ref().map_or(null_mut(), CArray::raw)
+    }
+}
+
 /// Structure for keeping initial word extension information
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Default)]
 pub struct Blast_ExtendWord {
     /// Diagonal array and related parameters
-    pub diag_table: *mut BLAST_DiagTable,
+    pub diag_table: Option<Box<BLAST_DiagTable>>,
     /// Hash table and related parameters
-    pub hash_table: *mut BLAST_DiagHash,
+    pub hash_table: Option<Box<BLAST_DiagHash>>,
 }
 
 /// Minimal size of an array of initial word hits, allocated up front.
@@ -149,7 +179,7 @@ pub const MIN_INIT_HITLIST_SIZE: i32 = 100;
 
 /// Structure to hold ungapped alignment information
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct BlastUngappedData {
     /// Start of the ungapped alignment in query
     pub q_start: i32,
@@ -163,19 +193,33 @@ pub struct BlastUngappedData {
 
 /// Structure to hold the initial HSP information
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Default)]
 pub struct BlastInitHSP {
     /// Offsets in query and subject, or, in PHI
     /// BLAST, start and end of pattern in subject.
     pub offsets: BlastOffsetPair,
     /// Pointer to a structure holding
     /// ungapped alignment information
-    pub ungapped_data: *mut BlastUngappedData,
+    pub ungapped_data: Option<Box<BlastUngappedData>>,
+}
+
+impl BlastInitHSP {
+    /// The ungapped alignment, where there has to be one
+    #[inline]
+    pub fn ungapped(&self) -> &BlastUngappedData {
+        self.ungapped_data.as_deref().expect("there is an ungapped alignment")
+    }
+
+    /// As `ungapped()`
+    #[inline]
+    pub fn ungapped_mut(&mut self) -> &mut BlastUngappedData {
+        self.ungapped_data.as_deref_mut().expect("there is an ungapped alignment")
+    }
 }
 
 /// Structure to hold all initial HSPs for a given subject sequence
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Default)]
 pub struct BlastInitHitList {
     /// Total number of hits currently saved
     pub total: i32,
@@ -183,9 +227,23 @@ pub struct BlastInitHitList {
     pub allocated: i32,
     /// Array of offset pairs, possibly with
     /// scores
-    pub init_hsp_array: *mut BlastInitHSP,
+    pub init_hsp_array: Option<CArray<BlastInitHSP>>,
     /// Can the init_hsp_array be reallocated?
     pub do_not_reallocate: Boolean,
+}
+
+impl BlastInitHitList {
+    /// The array, for loops over the first `total`
+    #[inline]
+    pub fn hsps(&self) -> *mut BlastInitHSP {
+        self.init_hsp_array.as_ref().map_or(null_mut(), CArray::raw)
+    }
+
+    /// The hits that are saved
+    #[inline]
+    pub fn saved(&mut self) -> &mut [BlastInitHSP] {
+        self.init_hsp_array.as_deref_mut().map_or(&mut [], |hsps| &mut hsps[..self.total as usize])
+    }
 }
 
 /// Allocates memory for the BLAST_DiagTable*. This function also
@@ -194,72 +252,37 @@ pub struct BlastInitHitList {
 /// @param multiple_hits Specifies whether multiple hits method is used [in]
 /// @param window_size The max. distance between two hits that are extended [in]
 /// @return The allocated BLAST_DiagTable structure
-pub unsafe extern "C-unwind" fn s_blast_diag_table_new(
-    qlen: i32,
-    multiple_hits: Boolean,
-    window_size: i32,
-) -> *mut BLAST_DiagTable {
-    let diag_table: *mut BLAST_DiagTable;
+pub fn s_blast_diag_table_new(qlen: i32, multiple_hits: Boolean, window_size: i32) -> Box<BLAST_DiagTable> {
     let mut diag_array_length: i32;
 
-    diag_table = calloc(1, size_of::<BLAST_DiagTable>()).cast();
-
-    if !diag_table.is_null() {
-        diag_array_length = 1;
-        /* What power of 2 is just longer than the query? */
-        while diag_array_length < qlen + window_size {
-            diag_array_length = diag_array_length << 1;
-        }
-        /* These are used in the word finders to shift and mask
-        rather than dividing and taking the remainder. */
-        (*diag_table).diag_array_length = diag_array_length;
-        (*diag_table).diag_mask = diag_array_length - 1;
-        (*diag_table).multiple_hits = multiple_hits;
-        (*diag_table).offset = window_size;
-        (*diag_table).window = window_size;
+    diag_array_length = 1;
+    /* What power of 2 is just longer than the query? */
+    while diag_array_length < qlen + window_size {
+        diag_array_length = diag_array_length << 1;
     }
-    diag_table
-}
-
-/// Deallocate memory for the diagonal table structure
-/// @param diag_table the object to be freed [in]
-/// @return NULL
-pub unsafe extern "C-unwind" fn s_blast_diag_table_free(
-    mut diag_table: *mut BLAST_DiagTable,
-) -> *mut BLAST_DiagTable {
-    if !diag_table.is_null() {
-        sfree!((*diag_table).hit_level_array);
-        sfree!((*diag_table).hit_len_array);
-        sfree!(diag_table);
-    }
-    null_mut()
+    /* These are used in the word finders to shift and mask
+    rather than dividing and taking the remainder. */
+    Box::new(BLAST_DiagTable {
+        diag_array_length,
+        diag_mask: diag_array_length - 1,
+        multiple_hits,
+        offset: window_size,
+        window: window_size,
+        ..Default::default()
+    })
 }
 
 /// Reset the diagonal array structure. Used when offset has wrapped around.
 /// @param diag pointer to the diagonal array structure [in]
-pub unsafe extern "C-unwind" fn s_blast_diag_clear(diag: *mut BLAST_DiagTable) -> i32 {
-    let mut i: i32;
-    let n: i32;
-    let diag_struct_array: *mut DiagStruct;
+pub fn s_blast_diag_clear(diag: &mut BLAST_DiagTable) -> i32 {
+    diag.offset = diag.window;
 
-    if diag.is_null() {
-        return 0;
+    for diag_struct in diag.hit_level_array.as_deref_mut().unwrap_or_default() {
+        diag_struct.set_flag(0);
+        diag_struct.set_last_hit(-diag.window);
     }
-
-    n = (*diag).diag_array_length;
-
-    (*diag).offset = (*diag).window;
-
-    diag_struct_array = (*diag).hit_level_array;
-
-    i = 0;
-    while i < n {
-        (*diag_struct_array.offset(i as isize)).set_flag(0);
-        (*diag_struct_array.offset(i as isize)).set_last_hit(-(*diag).window);
-        if !(*diag).hit_len_array.is_null() {
-            *(*diag).hit_len_array.offset(i as isize) = 0;
-        }
-        i += 1;
+    if let Some(hit_len_array) = &mut diag.hit_len_array {
+        hit_len_array.fill(0);
     }
     0
 }
@@ -268,50 +291,39 @@ pub unsafe extern "C-unwind" fn s_blast_diag_clear(diag: *mut BLAST_DiagTable) -
 pub unsafe extern "C-unwind" fn blast_extend_word_new(
     query_length: u32,
     word_params: *const BlastInitialWordParameters,
-    ewp_ptr: *mut *mut Blast_ExtendWord,
+    ewp_ptr: &mut Option<Box<Blast_ExtendWord>>,
 ) -> i16 {
-    let mut ewp: *mut Blast_ExtendWord;
+    let mut ewp = Box::<Blast_ExtendWord>::default();
+    let window_size: i32 = (*(*word_params).options).window_size;
 
-    ewp = calloc(1, size_of::<Blast_ExtendWord>()).cast();
-    *ewp_ptr = ewp;
-
-    if ewp.is_null() {
-        return -1;
-    }
+    *ewp_ptr = None;
 
     if (*word_params).container_type == eDiagHash {
-        (*ewp).hash_table = calloc(1, size_of::<BLAST_DiagHash>()).cast();
-
-        (*(*ewp).hash_table).num_buckets = DIAGHASH_NUM_BUCKETS as u32;
-        (*(*ewp).hash_table).backbone =
-            calloc((*(*ewp).hash_table).num_buckets as usize, size_of::<u32>()).cast();
-        (*(*ewp).hash_table).capacity = DIAGHASH_CHAIN_LENGTH as u32;
-        (*(*ewp).hash_table).chain =
-            calloc((*(*ewp).hash_table).capacity as usize, size_of::<DiagHashCell>()).cast();
-        (*(*ewp).hash_table).occupancy = 1;
-        (*(*ewp).hash_table).window = (*(*word_params).options).window_size;
-        (*(*ewp).hash_table).offset = (*(*word_params).options).window_size;
+        ewp.hash_table = Some(Box::new(BLAST_DiagHash {
+            num_buckets: DIAGHASH_NUM_BUCKETS as u32,
+            backbone: Some(CArray::with_defaults(DIAGHASH_NUM_BUCKETS as usize)),
+            capacity: DIAGHASH_CHAIN_LENGTH as u32,
+            chain: Some(CArray::with_defaults(DIAGHASH_CHAIN_LENGTH as usize)),
+            occupancy: 1,
+            window: window_size,
+            offset: window_size,
+        }));
     } else {
         /* container_type == eDiagArray */
-        let multiple_hits: Boolean = ((*(*word_params).options).window_size > 0) as Boolean;
-        let diag_table: *mut BLAST_DiagTable;
+        let multiple_hits: Boolean = (window_size > 0) as Boolean;
 
-        diag_table =
-            s_blast_diag_table_new(query_length as i32, multiple_hits, (*(*word_params).options).window_size);
-        (*ewp).diag_table = diag_table;
+        let mut diag_table = s_blast_diag_table_new(query_length as i32, multiple_hits, window_size);
         /* Allocate the buffer to be used for diagonal array. */
-        (*diag_table).hit_level_array =
-            calloc((*diag_table).diag_array_length as usize, size_of::<DiagStruct>()).cast();
-        if (*(*word_params).options).window_size != 0 {
-            (*diag_table).hit_len_array =
-                calloc((*diag_table).diag_array_length as usize, size_of::<u8>()).cast();
+        diag_table.hit_level_array = CArray::zeroed(diag_table.diag_array_length as usize);
+        if window_size != 0 {
+            diag_table.hit_len_array = CArray::zeroed(diag_table.diag_array_length as usize);
         }
-        if (*diag_table).hit_level_array.is_null() {
-            sfree!(ewp);
+        if diag_table.hit_level_array.is_none() {
             return -1;
         }
+        ewp.diag_table = Some(diag_table);
     }
-    *ewp_ptr = ewp;
+    *ewp_ptr = Some(ewp);
 
     0
 }
@@ -321,154 +333,96 @@ pub unsafe extern "C-unwind" fn blast_extend_word_new(
 /// @param subject_length The length of the subject sequence that has just been
 ///        processed [in]
 pub unsafe extern "C-unwind" fn blast_extend_word_exit(ewp: *mut Blast_ExtendWord, subject_length: i32) -> i16 {
-    if ewp.is_null() {
+    let Some(ewp) = ewp.as_mut() else {
         return -1;
-    }
+    };
 
-    if !(*ewp).diag_table.is_null() {
-        if (*(*ewp).diag_table).offset >= INT4_MAX / 4 {
-            (*(*ewp).diag_table).offset = (*(*ewp).diag_table).window;
-            s_blast_diag_clear((*ewp).diag_table);
+    if let Some(diag_table) = &mut ewp.diag_table {
+        if diag_table.offset >= INT4_MAX / 4 {
+            diag_table.offset = diag_table.window;
+            s_blast_diag_clear(diag_table);
         } else {
-            (*(*ewp).diag_table).offset += subject_length + (*(*ewp).diag_table).window;
+            diag_table.offset += subject_length + diag_table.window;
         }
-    } else if !(*ewp).hash_table.is_null() {
-        if (*(*ewp).hash_table).offset >= INT4_MAX / 4 {
-            (*(*ewp).hash_table).occupancy = 1;
-            (*(*ewp).hash_table).offset = (*(*ewp).hash_table).window;
-            memset(
-                (*(*ewp).hash_table).backbone.cast(),
-                0,
-                (*(*ewp).hash_table).num_buckets as usize * size_of::<i32>(),
-            );
+    } else if let Some(hash_table) = &mut ewp.hash_table {
+        if hash_table.offset >= INT4_MAX / 4 {
+            hash_table.occupancy = 1;
+            hash_table.offset = hash_table.window;
+            hash_table.backbone.as_deref_mut().unwrap_or_default().fill(0);
         } else {
-            (*(*ewp).hash_table).offset += subject_length + (*(*ewp).hash_table).window;
+            hash_table.offset += subject_length + hash_table.window;
         }
     }
     0
 }
 
-/// Deallocate memory for the hash table structure.
-/// @param hash_table The hash table structure to free. [in]
-/// @return NULL.
-pub unsafe extern "C-unwind" fn s_blast_diag_hash_free(mut hash_table: *mut BLAST_DiagHash) -> *mut BLAST_DiagHash {
-    if hash_table.is_null() {
-        return null_mut();
-    }
-
-    sfree!((*hash_table).backbone);
-    sfree!((*hash_table).chain);
-    sfree!(hash_table);
-
-    null_mut()
-}
-
-pub unsafe extern "C-unwind" fn blast_extend_word_free(mut ewp: *mut Blast_ExtendWord) -> *mut Blast_ExtendWord {
-    if ewp.is_null() {
-        return null_mut();
-    }
-
-    s_blast_diag_table_free((*ewp).diag_table);
-    s_blast_diag_hash_free((*ewp).hash_table);
-    sfree!(ewp);
-    null_mut()
-}
-
-pub unsafe extern "C-unwind" fn blast_init_hit_list_new() -> *mut BlastInitHitList {
-    let init_hitlist: *mut BlastInitHitList = calloc(1, size_of::<BlastInitHitList>()).cast();
-
-    (*init_hitlist).allocated = MIN_INIT_HITLIST_SIZE;
-
-    (*init_hitlist).init_hsp_array =
-        malloc(MIN_INIT_HITLIST_SIZE as usize * size_of::<BlastInitHSP>()).cast();
-
-    init_hitlist
+pub extern "C-unwind" fn blast_init_hit_list_new() -> Box<BlastInitHitList> {
+    Box::new(BlastInitHitList {
+        allocated: MIN_INIT_HITLIST_SIZE,
+        init_hsp_array: Some(CArray::with_defaults(MIN_INIT_HITLIST_SIZE as usize)),
+        ..Default::default()
+    })
 }
 
 /// Free the ungapped data substructures and reset initial HSP count to 0
-pub unsafe extern "C-unwind" fn blast_init_hit_list_reset(init_hitlist: *mut BlastInitHitList) {
-    let mut index: i32;
-
-    index = 0;
-    while index < (*init_hitlist).total {
-        sfree!((*(*init_hitlist).init_hsp_array.offset(index as isize)).ungapped_data);
-        index += 1;
+pub extern "C-unwind" fn blast_init_hit_list_reset(init_hitlist: &mut BlastInitHitList) {
+    for init_hsp in init_hitlist.saved() {
+        init_hsp.ungapped_data = None;
     }
-    (*init_hitlist).total = 0;
+    init_hitlist.total = 0;
 }
 
 /// empty an init hitlist but do not deallocate the base structure
 /// @param hi list of initial hits to clean [in][out]
-pub unsafe extern "C-unwind" fn s_blast_init_hit_list_clean(hi: *mut BlastInitHitList) {
+pub extern "C-unwind" fn s_blast_init_hit_list_clean(hi: &mut BlastInitHitList) {
     blast_init_hit_list_reset(hi);
-    sfree!((*hi).init_hsp_array);
+    hi.init_hsp_array = None;
 }
 
 /// Move the contents of a BlastInitHitList structure.
 /// @param dst Destination hitlist [in][out]
 /// @param src Source hitlist (gets emptied of hits) [in][out]
-pub unsafe extern "C-unwind" fn blast_init_hit_list_move(dst: *mut BlastInitHitList, src: *mut BlastInitHitList) {
-    debug_assert!(!dst.is_null());
-    debug_assert!(!src.is_null());
-    debug_assert!((*dst).do_not_reallocate == 0);
+pub extern "C-unwind" fn blast_init_hit_list_move(dst: &mut BlastInitHitList, src: &mut BlastInitHitList) {
+    debug_assert!(dst.do_not_reallocate == 0);
 
     s_blast_init_hit_list_clean(dst);
-    memmove(dst.cast(), src.cast(), size_of::<BlastInitHitList>());
-    (*src).allocated = 0;
-    (*src).total = (*src).allocated;
-    (*src).init_hsp_array = null_mut();
-}
-
-pub unsafe extern "C-unwind" fn blast_init_hit_list_free(
-    mut init_hitlist: *mut BlastInitHitList,
-) -> *mut BlastInitHitList {
-    if init_hitlist.is_null() {
-        return null_mut();
-    }
-
-    s_blast_init_hit_list_clean(init_hitlist);
-    sfree!(init_hitlist);
-    null_mut()
+    *dst = BlastInitHitList { init_hsp_array: src.init_hsp_array.take(), ..*src };
+    src.allocated = 0;
+    src.total = src.allocated;
 }
 
 /// Callback for sorting an array of initial HSP structures (not pointers to
 /// structures!) by score.
-pub unsafe extern "C" fn score_compare_match(v1: *const c_void, v2: *const c_void) -> i32 {
-    let h1: *mut BlastInitHSP;
-    let h2: *mut BlastInitHSP;
+pub fn score_compare_match(h1: &BlastInitHSP, h2: &BlastInitHSP) -> i32 {
     let mut result: i32 = 0;
-
-    h1 = v1.cast_mut().cast();
-    h2 = v2.cast_mut().cast();
 
     /* Check if ungapped_data substructures are initialized. If not, move
     those array elements to the end. In reality this should never happen. */
-    if (*h1).ungapped_data.is_null() && (*h2).ungapped_data.is_null() {
-        return 0;
-    } else if (*h1).ungapped_data.is_null() {
-        return 1;
-    } else if (*h2).ungapped_data.is_null() {
-        return -1;
-    }
+    let (u1, u2) = match (&h1.ungapped_data, &h2.ungapped_data) {
+        (None, None) => return 0,
+        (None, Some(_)) => return 1,
+        (Some(_), None) => return -1,
+        (Some(u1), Some(u2)) => (u1, u2),
+    };
 
     if 0 == ({
-        result = BLAST_CMP((*(*h2).ungapped_data).score, (*(*h1).ungapped_data).score);
+        result = BLAST_CMP(u2.score, u1.score);
         result
     }) && 0
         == ({
-            result = BLAST_CMP((*(*h1).ungapped_data).s_start, (*(*h2).ungapped_data).s_start);
+            result = BLAST_CMP(u1.s_start, u2.s_start);
             result
         })
         && 0 == ({
-            result = BLAST_CMP((*(*h2).ungapped_data).length, (*(*h1).ungapped_data).length);
+            result = BLAST_CMP(u2.length, u1.length);
             result
         })
         && 0 == ({
-            result = BLAST_CMP((*(*h1).ungapped_data).q_start, (*(*h2).ungapped_data).q_start);
+            result = BLAST_CMP(u1.q_start, u2.q_start);
             result
         })
     {
-        result = BLAST_CMP((*(*h2).ungapped_data).length, (*(*h1).ungapped_data).length);
+        result = BLAST_CMP(u2.length, u1.length);
     }
 
     result
@@ -477,30 +431,14 @@ pub unsafe extern "C" fn score_compare_match(v1: *const c_void, v2: *const c_voi
 /// Sort array of initial HSPs by score.
 /// @param init_hitlist Initial hit list structure to check. [in]
 pub unsafe extern "C-unwind" fn blast_init_hit_list_sort_by_score(init_hitlist: *mut BlastInitHitList) {
-    qsort_array::<BlastInitHSP>((*init_hitlist).init_hsp_array, (*init_hitlist).total as usize, |a, b| score_compare_match(a.cast(), b.cast()));
+    qsort_array::<BlastInitHSP>((*init_hitlist).hsps(), (*init_hitlist).total as usize, |a, b| score_compare_match(&*a, &*b));
 }
 
 /// Check if array of initial HSPs is sorted by score.
 /// @param init_hitlist Initial hit list structure to check. [in]
 /// @return TRUE if sorted, FALSE otherwise.
-pub unsafe extern "C-unwind" fn blast_init_hit_list_is_sorted_by_score(
-    init_hitlist: *mut BlastInitHitList,
-) -> Boolean {
-    let mut index: i32;
-    let init_hsp_array: *mut BlastInitHSP = (*init_hitlist).init_hsp_array;
-
-    index = 0;
-    while index < (*init_hitlist).total - 1 {
-        if score_compare_match(
-            init_hsp_array.offset(index as isize).cast(),
-            init_hsp_array.offset((index + 1) as isize).cast(),
-        ) > 0
-        {
-            return FALSE;
-        }
-        index += 1;
-    }
-    TRUE
+pub extern "C-unwind" fn blast_init_hit_list_is_sorted_by_score(init_hitlist: &mut BlastInitHitList) -> Boolean {
+    init_hitlist.saved().windows(2).all(|hsps| score_compare_match(&hsps[0], &hsps[1]) <= 0) as Boolean
 }
 
 /// Save the initial hit data into the initial hit list structure.
@@ -510,40 +448,34 @@ pub unsafe extern "C-unwind" fn blast_init_hit_list_is_sorted_by_score(
 /// @param s_off The subject sequence offset [in]
 /// @param ungapped_data The information about the ungapped extension of this
 ///        hit [in]
-pub unsafe extern "C-unwind" fn blast_save_initial_hit(
-    init_hitlist: *mut BlastInitHitList,
+pub extern "C-unwind" fn blast_save_initial_hit(
+    init_hitlist: &mut BlastInitHitList,
     q_off: i32,
     s_off: i32,
-    ungapped_data: *mut BlastUngappedData,
+    ungapped_data: Option<Box<BlastUngappedData>>,
 ) -> Boolean {
-    let mut match_array: *mut BlastInitHSP;
     let num: i32;
     let mut num_avail: i32;
 
-    num = (*init_hitlist).total;
-    num_avail = (*init_hitlist).allocated;
+    num = init_hitlist.total;
+    num_avail = init_hitlist.allocated;
 
-    match_array = (*init_hitlist).init_hsp_array;
+    let match_array = init_hitlist.init_hsp_array.as_mut().expect("its hits weren't given away");
     if num >= num_avail {
-        if (*init_hitlist).do_not_reallocate != 0 {
+        if init_hitlist.do_not_reallocate != 0 {
             return FALSE;
         }
         num_avail *= 2;
-        match_array = realloc(match_array.cast(), num_avail as usize * size_of::<BlastInitHSP>()).cast();
-        if match_array.is_null() {
-            (*init_hitlist).do_not_reallocate = TRUE;
-            return FALSE;
-        } else {
-            (*init_hitlist).allocated = num_avail;
-            (*init_hitlist).init_hsp_array = match_array;
-        }
+        match_array.grow(num_avail as usize);
+        init_hitlist.allocated = num_avail;
     }
 
-    (*match_array.offset(num as isize)).offsets.qs_offsets.q_off = q_off as u32;
-    (*match_array.offset(num as isize)).offsets.qs_offsets.s_off = s_off as u32;
-    (*match_array.offset(num as isize)).ungapped_data = ungapped_data;
+    match_array[num as usize] = BlastInitHSP {
+        offsets: BlastOffsetPair { qs_offsets: BlastOffsetPair_qs_offsets { q_off: q_off as u32, s_off: s_off as u32 } },
+        ungapped_data,
+    };
 
-    (*init_hitlist).total += 1;
+    init_hitlist.total += 1;
     TRUE
 }
 
@@ -555,8 +487,8 @@ pub unsafe extern "C-unwind" fn blast_save_initial_hit(
 /// @param s_off Offset in subject, where lookup table hit was found. [in]
 /// @param len Length of the ungapped match [in]
 /// @param score Score of the ungapped match [in]
-pub unsafe extern "C-unwind" fn blast_save_init_hsp(
-    ungapped_hsps: *mut BlastInitHitList,
+pub extern "C-unwind" fn blast_save_init_hsp(
+    ungapped_hsps: &mut BlastInitHitList,
     q_start: i32,
     s_start: i32,
     q_off: i32,
@@ -564,14 +496,7 @@ pub unsafe extern "C-unwind" fn blast_save_init_hsp(
     len: i32,
     score: i32,
 ) {
-    let mut ungapped_data: *mut BlastUngappedData = null_mut();
+    let ungapped_data = Box::new(BlastUngappedData { q_start, s_start, length: len, score });
 
-    ungapped_data = malloc(size_of::<BlastUngappedData>()).cast();
-
-    (*ungapped_data).q_start = q_start;
-    (*ungapped_data).s_start = s_start;
-    (*ungapped_data).length = len;
-    (*ungapped_data).score = score;
-
-    blast_save_initial_hit(ungapped_hsps, q_off, s_off, ungapped_data);
+    blast_save_initial_hit(ungapped_hsps, q_off, s_off, Some(ungapped_data));
 }

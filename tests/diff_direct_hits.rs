@@ -106,7 +106,7 @@ fn single_alignments() {
                 }
                 if (*h).gap_info.is_none() {
                     let mut e = k!(s, gap_edit_script_new(5));
-                    let (op_type, num) = e.as_mut().unwrap().arrays();
+                    let (op_type, num) = common::gaps::script_arrays(e.as_mut().unwrap());
                     for i in 0..5 { op_type[i] = [eGapAlignSub, eGapAlignIns, eGapAlignSub, eGapAlignDel, eGapAlignSub][i]; num[i] = g.range(1, 9) }
                     (*h).gap_info = e;
                 }
@@ -173,13 +173,12 @@ fn lists_of_hits() {
             k!(s, blast_hsp_list_free(l));
         }
         say!(o, "{}", k!(s, blast_hsp_list_reap_by_raw_score(null_mut(), t.x.hit)));
-        let mut b = null_mut();
+        let mut b = None;
         for gapped in [0, 1] { for comp in [0, 2] {
             (*t.x.score).gapped_calculation = gapped; (*t.x.ext).composition_based_stats = comp;
             say!(o, "{}", k!(s, s_blast_hits_parameters_new(t.x.hit, t.x.ext, t.x.score, &mut b)));
-            let d = k!(s, s_blast_hits_parameters_dup(b));
-            say!(o, "{} {}", (*d).prelim_hitlist_size, (*d).hsp_num_max);
-            say!(o, "{} {}", k!(s, s_blast_hits_parameters_free(b)).is_null(), k!(s, s_blast_hits_parameters_free(d)).is_null());
+            say!(o, "{:?}", b.as_ref().map(|b| (b.prelim_hitlist_size, b.hsp_num_max)));
+            give_back(s, blast_oracle::generated::oracle_blast_hits__SBlastHitsParametersFree as _, b.take());
         } }
     });
     both("limits on the number of hits", |s, o| unsafe {
@@ -210,7 +209,7 @@ fn lists_of_hits() {
     both("redundant hits", |s, o| unsafe {
         let mut g = Rng(10);
         let t = setup(s, eBlastTypeBlastp, 3, 300);
-        let tree = k!(s, blast_interval_tree_init(0, 903, 0, 700));
+        let mut tree = given(k!(s, blast_interval_tree_init(0, 903, 0, 700)));
         let mut kept = vec![];
         for _ in 0..400 {
             let h = hit(s, g.range(0, 2), g.range(20, 90), g.range(0, 200), g.range(0, 300), g.range(5, 95), 0.);
@@ -218,7 +217,7 @@ fn lists_of_hits() {
             say!(o, "{}", k!(s, blast_interval_tree_add_hsp(h, tree, t.info, eQueryOnly)));
             kept.push(h);
         }
-        k!(s, blast_interval_tree_free(tree));
+        give_back(s, blast_oracle::generated::oracle_blast_itree__Blast_IntervalTreeFree as _, own(&mut tree).take());
         for h in kept { k!(s, blast_hsp_free(h)); }
     });
     both("patterns apart", |s, o| unsafe {
@@ -227,14 +226,14 @@ fn lists_of_hits() {
         let mut n = 0;
         for i in 0..l.hsplist_count as usize { let h = &**l.lists_ptr().add(i); for j in 0..h.hspcnt as usize { (**h.hsps_ptr().add(j)).pat_info = Some(Box::new(SPHIHspInfo { index: n % 4, length: 0 })); n += 3 } }
         let mut q: SPHIQueryInfo = *blast_rs::algo::blast::core::pattern::sphi_query_info_new();
-        say!(o, "{} {}", k!(s, phi_blast_hsp_results_split(r, null())).is_null(), k!(s, phi_blast_hsp_results_split(r, &q)).is_null());
+        say!(o, "{} {}", k!(s, phi_blast_hsp_results_split(r, null())).is_none(), k!(s, phi_blast_hsp_results_split(r, &q)).is_none());
         q.num_patterns = 5;
-        let v = k!(s, phi_blast_hsp_results_split(r, &q));
+        let v = k!(s, phi_blast_hsp_results_split(r, &q)).unwrap().into_raw();
         for i in 0..5 { let p = *v.add(i); if p.is_null() { say!(o, "{i} none") } else { show_results(o, p); k!(s, blast_hsp_results_free(p)); } }
-        libc::free(v.cast());
-        let v = k!(s, phi_blast_hsp_results_split(null(), &q));
+        if s == Side::C { libc::free(v.cast()) } else { drop(CArray::from_raw(v)) }
+        let v = k!(s, phi_blast_hsp_results_split(null(), &q)).unwrap().into_raw();
         say!(o, "{}", (0..5).all(|i| (*v.add(i)).is_null()));
-        libc::free(v.cast());
+        if s == Side::C { libc::free(v.cast()) } else { drop(CArray::from_raw(v)) }
         k!(s, blast_hsp_results_free(r));
     });
     both("hit lists merged", |s, o| unsafe {
@@ -254,7 +253,7 @@ fn lists_of_hits() {
 #[test]
 fn streams() {
     both("results from streams", |s, o| unsafe {
-        let mut b = null_mut();
+        let mut b = None;
         for limit in [0, 1, 40, 100000] { for ex in [false, true] {
             let t = setup(s, eBlastTypeBlastp, 3, 300);
             say!(o, "{}", k!(s, s_blast_hits_parameters_new(t.x.hit, t.x.ext, t.x.score, &mut b)));
@@ -263,9 +262,9 @@ fn streams() {
             let mut g = Rng(30);
             for oid in 0..40 { for q in 0..3 { let v = some_hits(s, &mut g, q, 1); if v.is_empty() { continue } let mut l = list(s, oid, q, &v); say!(o, "{}", k!(s, blast_hsp_stream_write(st, &mut l))) } }
             let mut over = [9u8; 3];
-            let r = if limit == 0 { k!(s, blast_hsp_results_from_hsp_stream(st, 3, b)) }
-                else if ex { k!(s, blast_hsp_results_from_hsp_stream_with_limit_ex(st, 3, b, limit, over.as_mut_ptr())) }
-                else { k!(s, blast_hsp_results_from_hsp_stream_with_limit(st, 3, b, limit, over.as_mut_ptr())) };
+            let r = if limit == 0 { k!(s, blast_hsp_results_from_hsp_stream(st, 3, b.take().unwrap())) }
+                else if ex { k!(s, blast_hsp_results_from_hsp_stream_with_limit_ex(st, 3, b.take().unwrap(), limit, over.as_mut_ptr())) }
+                else { k!(s, blast_hsp_results_from_hsp_stream_with_limit(st, 3, b.take().unwrap(), limit, over.as_mut_ptr())) };
             say!(o, "{over:?}");
             show_results(o, r);
             k!(s, blast_hsp_results_free(r)); k!(s, blast_hsp_stream_free(st));
@@ -391,7 +390,7 @@ unsafe fn mapped(s: Side, query: &[u8], q: i32, t: i32, len: i32, bad: &[i32]) -
         let h = hit(s, 0, len - 5 * bad.len() as i32, q, t, len, 0.);
         (*h).query.frame = 1;
         let mut e = k!(s, gap_edit_script_new(1));
-        let (op_type, num) = e.as_mut().unwrap().arrays();
+        let (op_type, num) = common::gaps::script_arrays(e.as_mut().unwrap());
         (op_type[0], num[0]) = (eGapAlignSub, len);
         (*h).gap_info = e;
         let mut m = k!(s, blast_hsp_mapping_info_new());
@@ -633,7 +632,7 @@ fn word_counts() {
         let src = source(s, &mut db);
         for max in [2, 5] { say!(o, "{}", k!(s, s_scan_subject_for_word_counts(src, &mut lt, counts.as_mut_ptr(), max))); say!(o, "{:?}", words.iter().map(|&w| counts[w / 2]).filter(|&c| c > 0).collect::<Vec<_>>()) }
         say!(o, "{}", k!(s, s_scan_subject_for_word_counts(null_mut(), &mut lt, counts.as_mut_ptr(), 3)));
-        k!(s, blast_seq_src_free(src));
+        free_source(s, src);
     });
 }
 /// BlastChooseNucleotideScanSubject lacks an `else`, so no search ever gets this scanner; here it is called directly.

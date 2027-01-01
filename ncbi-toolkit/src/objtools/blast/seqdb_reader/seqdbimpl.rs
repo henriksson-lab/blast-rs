@@ -698,12 +698,6 @@ impl CSeqDBImpl {
         *buffer = std::ptr::null();
     }
 
-    /// Return a sequence that `get_ambig_seq` allocated.
-    pub unsafe fn ret_ambig_seq(&self, buffer: &mut *const u8) {
-        CSeqDBAtlas::ret_region(*buffer);
-        *buffer = std::ptr::null();
-    }
-
     fn x_ret_seq_buffer(&self, buffer: &mut SSeqResBuffer) -> Result<(), CException> {
         // client must return sequence before getting a new one
         if buffer.checked_out > 0 {
@@ -788,30 +782,26 @@ impl CSeqDBImpl {
     }
 
     /// Get a sequence, or a region of it, with ambiguities, in allocated memory.
-    pub fn get_ambig_seq(
+    pub fn get_ambig_seq<B: TSeqDBBuffer>(
         &self,
         oid: i32,
-        buffer: &mut *mut u8,
         nucl_code: i32,
         region: Option<&SSeqDBSlice>,
-        alloc_type: ESeqDBAllocType,
         masks: Option<&mut TSequenceRanges>,
-    ) -> Result<i32, CException> {
+    ) -> Result<(B, i32), CException> {
         let (vol, vol_oid) = self.x_find_vol(oid)?;
-        vol.get_ambig_seq(vol_oid, buffer, nucl_code, alloc_type, region, masks)
+        vol.get_ambig_seq(vol_oid, nucl_code, region, masks)
     }
 
-    pub fn get_ambig_partial_seq(
+    pub fn get_ambig_partial_seq<B: TSeqDBBuffer>(
         &self,
         oid: i32,
-        buffer: &mut *mut u8,
         nucl_code: i32,
-        alloc_type: ESeqDBAllocType,
         partial_ranges: &mut TSequenceRanges,
         masks: Option<&mut TSequenceRanges>,
-    ) -> Result<i32, CException> {
+    ) -> Result<(B, i32), CException> {
         let (vol, vol_oid) = self.x_find_vol(oid)?;
-        vol.get_ambig_partial_seq(vol_oid, buffer, nucl_code, alloc_type, partial_ranges, masks)
+        vol.get_ambig_partial_seq(vol_oid, nucl_code, partial_ranges, masks)
     }
 
     pub fn get_seq_ids(&self, oid: i32) -> Result<Vec<CSeq_id>, CException> {
@@ -1448,16 +1438,9 @@ impl CSeqDBImpl {
     }
 
     pub fn get_sequence_hash(&self, oid: i32) -> Result<u32, CException> {
-        unsafe {
-            let mut datap = std::ptr::null_mut();
-            let base_len = self.get_ambig_seq(oid, &mut datap, kSeqDBNuclNcbiNA8, None, eAtlas, None)?;
+        let (datap, base_len) = self.get_ambig_seq::<Vec<u8>>(oid, kSeqDBNuclNcbiNA8, None, None)?;
 
-            let h = seq_db_sequence_hash(std::slice::from_raw_parts(datap, base_len as usize));
-            let mut datap = datap as *const u8;
-            self.ret_ambig_seq(&mut datap);
-
-            Ok(h)
-        }
+        Ok(seq_db_sequence_hash(&datap[..base_len as usize]))
     }
 
     pub fn hash_to_oids(&self, hash: u32, oids: &mut Vec<i32>) -> Result<(), CException> {

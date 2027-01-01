@@ -1,12 +1,10 @@
 //! Port of `src/algo/blast/core/blast_itree.c` and `src/algo/blast/core/blast_itree.h` (NCBI BLAST+ 2.17.0).
 
 use core::ptr::{null, null_mut};
-use libc::{malloc, realloc};
-use crate::algo::blast::core::blast_def::sfree;
+use crate::algo::blast::core::c_array::CArray;
 use crate::algo::blast::core::blast_gapalign_priv::MB_HSP_CLOSE;
 use crate::algo::blast::core::blast_hits::BlastHSP;
 use crate::algo::blast::core::blast_hits_priv::CONTAINED_IN_HSP;
-use crate::algo::blast::core::blast_message::BLASTERR_MEMORY;
 use crate::algo::blast::core::blast_query_info::BlastQueryInfo;
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, SIGN, TRUE};
 use ncbi_toolkit::c_compat::post_inc;
@@ -28,7 +26,7 @@ use ncbi_toolkit::c_compat::post_inc;
 /// as tiebreakers for the query offsets. HSPs in a given midpoint tree
 /// that straddle both subtrees are collected into a linked list
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct SIntervalNode {
     /// The left endpoint of the region this node describes
     pub leftend: i32,
@@ -51,10 +49,9 @@ pub struct SIntervalNode {
 
 /// Main structure describing an interval tree.
 #[repr(C)]
-#[derive(Clone, Copy)]
 pub struct BlastIntervalTree {
     /// Pool of tree nodes to allocate from
-    pub nodes: *mut SIntervalNode,
+    pub nodes: CArray<SIntervalNode>,
     /// Number of nodes allocated
     pub num_alloc: i32,
     /// Number of nodes actually in use
@@ -113,13 +110,7 @@ pub unsafe extern "C-unwind" fn s_interval_node_init(
 
     if (*tree).num_used == (*tree).num_alloc {
         (*tree).num_alloc = 2 * (*tree).num_alloc;
-        (*tree).nodes =
-            realloc((*tree).nodes.cast(), (*tree).num_alloc as usize * size_of::<SIntervalNode>()).cast();
-    }
-
-    if (*tree).nodes.is_null() {
-        *ret_status = BLASTERR_MEMORY as i16;
-        return 0;
+        (*tree).nodes.grow((*tree).num_alloc as usize);
     }
 
     new_index = post_inc!((*tree).num_used);
@@ -129,8 +120,8 @@ pub unsafe extern "C-unwind" fn s_interval_node_init(
 
     /* fields in the node are only filled in if a parent
     node is specified */
-    parent_node = (*tree).nodes.offset(parent_index as isize);
-    new_node = (*tree).nodes.offset(new_index as isize);
+    parent_node = (*tree).nodes.raw().offset(parent_index as isize);
+    new_node = (*tree).nodes.raw().offset(new_index as isize);
     (*new_node).leftptr = 0;
     (*new_node).midptr = 0;
     (*new_node).rightptr = 0;
@@ -174,7 +165,7 @@ pub unsafe extern "C-unwind" fn s_interval_root_node_init(
         return 0;
     }
 
-    new_node = (*tree).nodes.offset(new_index as isize);
+    new_node = (*tree).nodes.raw().offset(new_index as isize);
     (*new_node).leftptr = 0;
     (*new_node).midptr = 0;
     (*new_node).rightptr = 0;
@@ -190,59 +181,37 @@ pub unsafe extern "C-unwind" fn s_interval_root_node_init(
 ///               queries, all sequences are combined [in]
 ///  @param s_start Minimum subject offset [in]
 ///  @param s_end Maximum subject offset [in]
-pub unsafe extern "C-unwind" fn blast_interval_tree_init(
+pub extern "C-unwind" fn blast_interval_tree_init(
     q_start: i32,
     q_end: i32,
     s_start: i32,
     s_end: i32,
-) -> *mut BlastIntervalTree {
+) -> Option<Box<BlastIntervalTree>> {
     let size: i32 = 100;
-    let mut tree: *mut BlastIntervalTree;
     let mut retval: i16 = 0;
 
-    tree = malloc(size_of::<BlastIntervalTree>()).cast();
-    if tree.is_null() {
-        return null_mut();
-    }
-    (*tree).nodes = malloc(size as usize * size_of::<SIntervalNode>()).cast();
-    if (*tree).nodes.is_null() {
-        sfree!(tree);
-        return null_mut();
-    }
-    (*tree).num_alloc = size;
-    (*tree).num_used = 0;
-    (*tree).s_min = s_start;
-    (*tree).s_max = s_end;
+    let mut tree = Box::new(BlastIntervalTree {
+        nodes: CArray::with_defaults(size as usize),
+        num_alloc: size,
+        num_used: 0,
+        s_min: s_start,
+        s_max: s_end,
+    });
 
     /* The first structure in tree->nodes is the root */
-    s_interval_root_node_init(tree, q_start, q_end, &raw mut retval);
+    // SAFETY: the tree has room for it
+    unsafe { s_interval_root_node_init(&raw mut *tree, q_start, q_end, &raw mut retval) };
     if retval != 0 {
-        blast_interval_tree_free(tree);
-        return null_mut();
+        return None;
     }
-    tree
-}
-
-/// Deallocate an interval tree structure
-///  @param tree The tree to deallocate [in]
-///  @return Always NULL
-pub unsafe extern "C-unwind" fn blast_interval_tree_free(
-    mut tree: *mut BlastIntervalTree,
-) -> *mut BlastIntervalTree {
-    if tree.is_null() {
-        return null_mut();
-    }
-
-    sfree!((*tree).nodes);
-    sfree!(tree);
-    null_mut()
+    Some(tree)
 }
 
 /// Empty an interval tree structure but do not free it.
 ///  @param tree The tree to reset [in]
 ///  @return Always NULL
 pub unsafe extern "C-unwind" fn blast_interval_tree_reset(tree: *mut BlastIntervalTree) {
-    let root: *mut SIntervalNode = (*tree).nodes;
+    let root: *mut SIntervalNode = (*tree).nodes.raw();
 
     (*tree).num_used = 1;
     (*root).leftptr = 0;
@@ -372,7 +341,7 @@ pub unsafe extern "C-unwind" fn s_midpoint_tree_has_hsp_endpoint(
     in_q_start: i32,
     which_end: EIntervalDirection,
 ) -> Boolean {
-    let mut root_node: *mut SIntervalNode = (*tree).nodes.offset(root_index as isize);
+    let mut root_node: *mut SIntervalNode = (*tree).nodes.raw().offset(root_index as isize);
     let mut list_node: *mut SIntervalNode;
     let mut next_node: *mut SIntervalNode;
     let mut tmp_index: i32;
@@ -398,7 +367,7 @@ pub unsafe extern "C-unwind" fn s_midpoint_tree_has_hsp_endpoint(
         from the list. */
         tmp_index = (*root_node).midptr;
         list_node = root_node;
-        next_node = (*tree).nodes.offset(tmp_index as isize);
+        next_node = (*tree).nodes.raw().offset(tmp_index as isize);
         while tmp_index != 0 {
             let best_hsp: *const BlastHSP = s_hs_ps_have_common_endpoint(
                 in_hsp,
@@ -416,7 +385,7 @@ pub unsafe extern "C-unwind" fn s_midpoint_tree_has_hsp_endpoint(
             }
 
             list_node = next_node;
-            next_node = (*tree).nodes.offset(tmp_index as isize);
+            next_node = (*tree).nodes.raw().offset(tmp_index as isize);
         }
 
         /* Descend to the left or right subtree, whichever one
@@ -436,7 +405,7 @@ pub unsafe extern "C-unwind" fn s_midpoint_tree_has_hsp_endpoint(
             return FALSE;
         }
 
-        next_node = (*tree).nodes.offset(tmp_index as isize);
+        next_node = (*tree).nodes.raw().offset(tmp_index as isize);
         if !(*next_node).hsp.is_null() {
             /* reached a leaf; compare in_hsp with the alignment
             in the leaf. Whether or not there's a match, traversal
@@ -486,7 +455,7 @@ pub unsafe extern "C-unwind" fn s_interval_tree_has_hsp_endpoint(
     in_q_start: i32,
     which_end: EIntervalDirection,
 ) -> Boolean {
-    let mut root_node: *mut SIntervalNode = (*tree).nodes;
+    let mut root_node: *mut SIntervalNode = (*tree).nodes.raw();
     let mut next_node: *mut SIntervalNode;
     let mut tmp_index: i32;
     let target_offset: i32;
@@ -529,7 +498,7 @@ pub unsafe extern "C-unwind" fn s_interval_tree_has_hsp_endpoint(
             return FALSE;
         }
 
-        next_node = (*tree).nodes.offset(tmp_index as isize);
+        next_node = (*tree).nodes.raw().offset(tmp_index as isize);
         if !(*next_node).hsp.is_null() {
             /* reached a leaf; compare in_hsp with the alignment
             in the leaf. Whether or not there's a match, traversal
@@ -608,7 +577,7 @@ pub unsafe extern "C-unwind" fn blast_interval_tree_add_hsp(
         region_end = query_start + (*hsp).query.end;
     }
 
-    nodes = (*tree).nodes;
+    nodes = (*tree).nodes.raw();
     debug_assert!(region_start >= (*nodes).leftend);
     debug_assert!(region_end <= (*nodes).rightend);
     debug_assert!((*hsp).query.offset <= (*hsp).query.end);
@@ -648,7 +617,7 @@ pub unsafe extern "C-unwind" fn blast_interval_tree_add_hsp(
     if retval != 0 {
         return retval;
     }
-    nodes = (*tree).nodes;
+    nodes = (*tree).nodes.raw();
     (*nodes.offset(new_index as isize)).leftptr = query_start;
     (*nodes.offset(new_index as isize)).midptr = 0;
     (*nodes.offset(new_index as isize)).hsp = hsp;
@@ -726,7 +695,7 @@ pub unsafe extern "C-unwind" fn blast_interval_tree_add_hsp(
                     if retval != 0 {
                         return retval;
                     }
-                    nodes = (*tree).nodes;
+                    nodes = (*tree).nodes.raw();
                     (*nodes.offset(root_index as isize)).midptr = mid_index;
                 }
                 root_index = (*nodes.offset(root_index as isize)).midptr;
@@ -748,7 +717,7 @@ pub unsafe extern "C-unwind" fn blast_interval_tree_add_hsp(
         if retval != 0 {
             return retval;
         }
-        nodes = (*tree).nodes;
+        nodes = (*tree).nodes.raw();
         old_hsp = (*nodes.offset(old_index as isize)).hsp;
 
         /* attach the new internal node */
@@ -810,7 +779,7 @@ pub unsafe extern "C-unwind" fn blast_interval_tree_add_hsp(
                 }
                 old_region_start = (*old_hsp).subject.offset;
                 old_region_end = (*old_hsp).subject.end;
-                nodes = (*tree).nodes;
+                nodes = (*tree).nodes.raw();
                 (*nodes.offset(mid_index as isize)).midptr = mid_index2;
                 middle = ((*nodes.offset(mid_index2 as isize)).leftend as i64
                     + (*nodes.offset(mid_index2 as isize)).rightend as i64)
@@ -917,7 +886,7 @@ pub unsafe extern "C-unwind" fn s_midpoint_tree_contains_hsp(
     in_q_start: i32,
     min_diag_separation: i32,
 ) -> Boolean {
-    let mut node: *mut SIntervalNode = (*tree).nodes.offset(root_index as isize);
+    let mut node: *mut SIntervalNode = (*tree).nodes.raw().offset(root_index as isize);
     let region_start: i32 = (*in_hsp).subject.offset;
     let region_end: i32 = (*in_hsp).subject.end;
     let mut middle: i64;
@@ -934,7 +903,7 @@ pub unsafe extern "C-unwind" fn s_midpoint_tree_contains_hsp(
         in the list must be examined */
         tmp_index = (*node).midptr;
         while tmp_index != 0 {
-            let tmp_node: *mut SIntervalNode = (*tree).nodes.offset(tmp_index as isize);
+            let tmp_node: *mut SIntervalNode = (*tree).nodes.raw().offset(tmp_index as isize);
 
             if s_hsp_is_contained(
                 in_hsp,
@@ -967,7 +936,7 @@ pub unsafe extern "C-unwind" fn s_midpoint_tree_contains_hsp(
             return FALSE;
         }
 
-        node = (*tree).nodes.offset(tmp_index as isize);
+        node = (*tree).nodes.raw().offset(tmp_index as isize);
     }
 
     /* Reached a leaf of the tree */
@@ -994,7 +963,7 @@ pub unsafe extern "C-unwind" fn blast_interval_tree_contains_hsp(
     query_info: *const BlastQueryInfo,
     min_diag_separation: i32,
 ) -> Boolean {
-    let mut node: *mut SIntervalNode = (*tree).nodes;
+    let mut node: *mut SIntervalNode = (*tree).nodes.raw();
     let query_start: i32 = s_get_query_strand_offset(query_info, (*hsp).context);
     let region_start: i32 = query_start + (*hsp).query.offset;
     let region_end: i32 = query_start + (*hsp).query.end;
@@ -1040,7 +1009,7 @@ pub unsafe extern "C-unwind" fn blast_interval_tree_contains_hsp(
             return FALSE;
         }
 
-        node = (*tree).nodes.offset(tmp_index as isize);
+        node = (*tree).nodes.raw().offset(tmp_index as isize);
     }
 
     /* Reached a leaf of the tree */
@@ -1163,7 +1132,7 @@ pub unsafe extern "C-unwind" fn blast_interval_tree_masks_hsp(
     let mut middle: i64;
     let mut tmp_index: i32 = 0;
 
-    let mut node: *mut SIntervalNode = (*tree).nodes.offset(subtree_index as isize);
+    let mut node: *mut SIntervalNode = (*tree).nodes.raw().offset(subtree_index as isize);
 
     in_query_start = s_get_query_strand_offset(query_info, (*hsp).context);
 
@@ -1187,7 +1156,7 @@ pub unsafe extern "C-unwind" fn blast_interval_tree_masks_hsp(
         in the list must be examined */
         tmp_index = (*node).midptr;
         while tmp_index != 0 {
-            let tmp_node: *mut SIntervalNode = (*tree).nodes.offset(tmp_index as isize);
+            let tmp_node: *mut SIntervalNode = (*tree).nodes.raw().offset(tmp_index as isize);
             if s_hsp_query_range_is_masklevel_contained(
                 region_start,
                 region_end,
@@ -1235,7 +1204,7 @@ pub unsafe extern "C-unwind" fn blast_interval_tree_masks_hsp(
             return 0;
         }
 
-        node = (*tree).nodes.offset(tmp_index as isize);
+        node = (*tree).nodes.raw().offset(tmp_index as isize);
     }
 
     /* Reached a leaf of the tree */
@@ -1267,7 +1236,7 @@ pub unsafe extern "C-unwind" fn blast_interval_tree_num_redundant(
     hsp: *const BlastHSP,
     query_info: *const BlastQueryInfo,
 ) -> i32 {
-    let mut node: *mut SIntervalNode = (*tree).nodes;
+    let mut node: *mut SIntervalNode = (*tree).nodes.raw();
     let in_query_start: i32 = s_get_query_strand_offset(query_info, (*hsp).context);
     let region_start: i32 = in_query_start + (*hsp).query.offset;
     let region_end: i32 = in_query_start + (*hsp).query.end;
@@ -1290,7 +1259,7 @@ pub unsafe extern "C-unwind" fn blast_interval_tree_num_redundant(
         in the list must be examined */
         tmp_index = (*node).midptr;
         while tmp_index != 0 {
-            let tmp_node: *mut SIntervalNode = (*tree).nodes.offset(tmp_index as isize);
+            let tmp_node: *mut SIntervalNode = (*tree).nodes.raw().offset(tmp_index as isize);
 
             num_redundant +=
                 s_hsp_query_range_is_contained(hsp, in_query_start, (*tmp_node).hsp, (*tmp_node).leftptr);
@@ -1315,7 +1284,7 @@ pub unsafe extern "C-unwind" fn blast_interval_tree_num_redundant(
             return num_redundant;
         }
 
-        node = (*tree).nodes.offset(tmp_index as isize);
+        node = (*tree).nodes.raw().offset(tmp_index as isize);
     }
 
     /* Reached a leaf of the tree */

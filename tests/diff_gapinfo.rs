@@ -10,8 +10,12 @@ type AddNew = unsafe extern "C-unwind" fn(*mut Block, EGapAlignOpType, i32) -> i
 type Realloc = unsafe extern "C-unwind" fn(*mut Block, i32) -> i16;
 type Reset = unsafe extern "C-unwind" fn(*mut Block);
 
-fn script(s: &Option<Box<GapEditScript>>) -> Option<(i32, Vec<(u32, i32)>)> {
-    s.as_ref().map(|s| (s.size(), s.op_type().iter().copied().zip(s.num().iter().copied()).collect()))
+fn script(s: &mut Option<Box<GapEditScript>>) -> Option<(i32, Vec<(u32, i32)>)> {
+    s.as_mut().map(|s| {
+        let size = s.size();
+        let (ops, nums) = gaps::script_arrays(s);
+        (size, ops.iter().copied().zip(nums.iter().copied()).collect())
+    })
 }
 
 /// The port has a Vec, so the original's allocation of more operations is only run, not compared.
@@ -75,7 +79,7 @@ fn traceback_states() {
     assert!(most > 5 && replaced > 5, "{most} arrays, {replaced} replaced");
 }
 
-/// An edit script is the same in memory for both, and the memory is from `malloc`, so the port's type can own the original's.
+/// An edit script is the same in memory for both except for the lengths in front of the port's arrays.
 #[test]
 fn edit_scripts() {
     type Script = Option<Box<GapEditScript>>;
@@ -89,13 +93,13 @@ fn edit_scripts() {
             let mut g = Rng(seed);
             let n = g.range(-1, 40);
             let mut a = if c { new(n) } else { gap_edit_script_new(n) };
-            let mut log = vec![(0, script(&a))];
+            let mut log = vec![(0, script(&mut a))];
             if let Some(a) = &mut a {
-                let (op_type, num) = a.arrays();
+                let (op_type, num) = gaps::script_arrays(a);
                 for i in 0..n as usize { op_type[i] = g.range(0, 8) as u32; num[i] = g.range(1, 500) }
             }
-            let d = if c { dup(a.as_deref()) } else { gap_edit_script_dup(a.as_deref()) };
-            log.push((0, script(&d)));
+            let mut d = if c { dup(a.as_deref()) } else { gap_edit_script_dup(a.as_deref()) };
+            log.push((0, script(&mut d)));
             let size = g.range(1, 40);
             let mut e = if c { new(size) } else { gap_edit_script_new(size) };
             let start = g.range(0, n.max(1) - 1);
@@ -107,7 +111,7 @@ fn edit_scripts() {
                 (None, _) if !c => -1,
                 _ => copy(e.as_deref_mut(), at, a.as_deref(), start, stop),
             };
-            log.push((st, script(&e)));
+            log.push((st, script(&mut e)));
             if c {
                 assert_eq!(copy(None, 0, a.as_deref(), 0, 0), -1);
                 for s in [a, d, e] { assert!(delete(s).is_null()) }
@@ -133,7 +137,7 @@ fn changes_of_edit_scripts() {
                 2 => { e.push(op, n); v.push((op, n)) }
                 _ => { e.add(op, n); match v.last_mut() { Some(l) if l.0 == op => l.1 += n, _ => v.push((op, n)) } }
             }
-            assert_eq!(script(&Some(e.clone())).unwrap(), (v.len() as i32, v.clone()), "seed {seed}");
+            assert_eq!(script(&mut Some(e.clone())).unwrap(), (v.len() as i32, v.clone()), "seed {seed}");
         }
     }
 }

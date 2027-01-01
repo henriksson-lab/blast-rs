@@ -36,7 +36,6 @@ use ncbi_toolkit::objects::seq::seqlocinfo::TSeqLocInfoVector;
 use ncbi_toolkit::objects::seqalign::CStd_seg;
 use ncbi_toolkit::objtools::blast::seqdb_reader::seqdbcommon::CSeqDBException;
 use core::ffi::c_void;
-use core::ptr::null_mut;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -364,9 +363,9 @@ impl CBlastPrelimSearch {
             let num_queries = (*self.m_InternalData.borrow().m_QueryInfo).num_queries;
             debug_assert!(num_queries > 0);
             let mut removed_hsps: Vec<Boolean> = vec![FALSE; num_queries as usize];
-            let mut hit_param: *mut SBlastHitsParameters = null_mut();
+            let mut hit_param = None;
             s_blast_hits_parameters_new(opts_memento.m_HitSaveOpts, opts_memento.m_ExtnOpts, opts_memento.m_ScoringOpts, &mut hit_param);
-            let retval = blast_hsp_results_from_hsp_stream_with_limit_ex(stream.get_pointer(), num_queries as u32, hit_param, max_num_hsps, removed_hsps.as_mut_ptr());
+            let retval = blast_hsp_results_from_hsp_stream_with_limit_ex(stream.get_pointer(), num_queries as u32, hit_param.expect("there are options"), max_num_hsps, removed_hsps.as_mut_ptr());
 
             let mut any_query_hsp_limited = false;
             if let Some(rm_hsps_info) = rm_hsps_info {
