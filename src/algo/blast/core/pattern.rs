@@ -1,13 +1,13 @@
 //! Port of `include/algo/blast/core/pattern.h` and `src/algo/blast/core/pattern.c` (NCBI BLAST+ 2.17.0).
 
-use core::ffi::{CStr, c_char};
+use core::ffi::CStr;
 use core::ptr::null_mut;
 use libc::{calloc, realloc};
+use crate::algo::blast::core::c_array::CText;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastSeqLoc, SPHIPatternInfo, SPHIQueryInfo, sfree};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, eBlastTypePhiBlastn, eBlastTypePhiBlastp};
 use crate::algo::blast::core::blast_query_info::{BlastQueryInfo, blast_query_info_get_query_length};
 use crate::algo::blast::core::ncbi_std::{Boolean, INT4_MAX, MIN, blast_mem_dup};
-use ncbi_toolkit::c_compat::post_inc;
 
 // ===== include/algo/blast/core/pattern.h =====
 
@@ -60,12 +60,11 @@ pub const eVeryLong: EPatternType = eMultiWord + 1;
 /// Structure containing auxiliary items needed for a DNA search with a pattern
 /// that fits in a single word.
 #[repr(C)]
-#[derive(Clone, Copy)]
 pub struct SDNAShortPatternItems {
-    /// Prefix position array for DNA patterns
-    pub dn_awhich_prefix_pos_ptr: *mut u32,
-    /// Suffix position array for DNA patterns
-    pub dn_awhich_suffix_pos_ptr: *mut u32,
+    /// Prefix position array for DNA patterns: an address in C, not used here
+    pub dn_awhich_prefix_pos_ptr: core::sync::atomic::AtomicPtr<u32>,
+    /// Suffix position array for DNA patterns: an address in C, not used here
+    pub dn_awhich_suffix_pos_ptr: core::sync::atomic::AtomicPtr<u32>,
     /// Where prefix of DNA 4-mer matches pattern
     pub dn_awhich_prefix_positions: [u32; PHI_ASCII_SIZE as usize],
     /// Where suffix of DNA 4-mer matches pattern
@@ -75,16 +74,15 @@ pub struct SDNAShortPatternItems {
 /// Auxiliary items needed for a PHI BLAST search with a pattern that fits in a
 /// single word.
 #[repr(C)]
-#[derive(Clone, Copy)]
 pub struct SShortPatternItems {
     /// Bit mask representation of input pattern
     /// for patterns that fit in a word
     pub match_mask: i32,
     /// Array of positions where pattern lettern should
     /// match, for a single word of the pattern.
-    pub which_position_ptr: *mut i32,
+    pub which_position_ptr: Option<Box<[i32; PHI_ASCII_SIZE as usize]>>,
     /// Additional items for a DNA search.
-    pub dna_items: *mut SDNAShortPatternItems,
+    pub dna_items: Option<Box<SDNAShortPatternItems>>,
 }
 
 /// Auxiliary items needed for a PHI BLAST search with pattern that contains
@@ -119,7 +117,6 @@ pub struct SDNALongPatternItems {
 /// Auxiliary items needed for a PHI BLAST search with pattern containing
 /// multiple words.
 #[repr(C)]
-#[derive(Clone, Copy)]
 pub struct SLongPatternItems {
     /// Number of words need to hold bit representation
     /// of pattern
@@ -138,17 +135,16 @@ pub struct SLongPatternItems {
     pub input_pattern_masked: [i32; PHI_MAX_PATTERN_LENGTH as usize],
     /// Additional items necessary for a DNA
     /// pattern.
-    pub dna_items: *mut SDNALongPatternItems,
+    pub dna_items: Option<Box<SDNALongPatternItems>>,
     /// Additional items necessary if
     /// pattern contains pieces longer
     /// than a word.
-    pub extra_long_items: *mut SExtraLongPatternItems,
+    pub extra_long_items: Option<Box<SExtraLongPatternItems>>,
 }
 
 /// Structure containing all auxiliary information needed in a pattern
 /// search.
 #[repr(C)]
-#[derive(Clone, Copy)]
 pub struct SPHIPatternSearchBlk {
     /// Indicates if the whole pattern fits in 1 word, each of several parts of
     /// the pattern fit in a word, or some parts of the pattern are too long to
@@ -161,22 +157,73 @@ pub struct SPHIPatternSearchBlk {
     pub min_pattern_match_length: i32,
     /// Items necessary when pattern fits
     /// in one word.
-    pub one_word_items: *mut SShortPatternItems,
+    pub one_word_items: Option<Box<SShortPatternItems>>,
     /// Additional items, when pattern
     /// requires multiple words.
-    pub multi_word_items: *mut SLongPatternItems,
+    pub multi_word_items: Option<Box<SLongPatternItems>>,
     /// Number of patterns actually found during the
     /// database search.
     pub num_patterns_db: i32,
     /// Pattern used, saved here for error reporting.
-    pub pattern: *mut c_char,
+    pub pattern: Option<CText>,
 }
 
-pub unsafe extern "C-unwind" fn _phi_get_right_one_bits(
+/// The word of a pattern that is searched for. C puts it into `one_word_items`, also for each word of a very long pattern, which
+/// threads share (BLAST-B066).
+#[derive(Clone, Copy)]
+pub struct PatternWord<'a> {
+    pub match_mask: i32,
+    /// for each letter, the positions where it matches
+    pub positions: &'a [i32; PHI_ASCII_SIZE as usize],
+    /// for DNA, where prefixes and suffixes of 4 letters match
+    pub dna: Option<(&'a [u32; PHI_ASCII_SIZE as usize], &'a [u32; PHI_ASCII_SIZE as usize])>,
+}
+
+impl SPHIPatternSearchBlk {
+    /// The pattern, if it fits into one word
+    pub fn short_word(&self) -> PatternWord<'_> {
+        let items = self.one_word_items.as_deref().unwrap();
+        PatternWord {
+            match_mask: items.match_mask,
+            positions: items.which_position_ptr.as_deref().unwrap(),
+            dna: items.dna_items.as_deref().map(|d| (&d.dn_awhich_prefix_positions, &d.dn_awhich_suffix_positions)),
+        }
+    }
+
+    pub fn long_items(&self) -> &SLongPatternItems {
+        self.multi_word_items.as_deref().unwrap()
+    }
+}
+
+impl SLongPatternItems {
+    /// One of the words
+    pub fn long_word(&self, i: i32) -> PatternWord<'_> {
+        let i = i as usize;
+        PatternWord {
+            match_mask: self.match_mask_l[i],
+            positions: &self.sll[i],
+            dna: self.dna_items.as_deref().map(|d| (&d.dn_aprefix_sll[i], &d.dn_asuffix_sll[i])),
+        }
+    }
+}
+
+/// Saves a match, which ends at `to`; false if there is no space for another one. What doesn't fit is left out, as C does it for short
+/// patterns only.
+#[inline(never)]
+fn save_hit(hit_array: &mut [i32], num: &mut i32, to: i32, from: i32) -> bool {
+    let n = *num as usize;
+    if let Some(hit) = hit_array.get_mut(n..n + 2) {
+        hit.copy_from_slice(&[to, from]);
+        *num += 2;
+    }
+    n + 4 <= hit_array.len()
+}
+
+pub extern "C-unwind" fn _phi_get_right_one_bits(
     s: i32,
     mask: i32,
-    right_one: *mut i32,
-    right_mask_only: *mut i32,
+    right_one: &mut i32,
+    right_mask_only: &mut i32,
 ) {
     let k_checking_matches: i32 = s & mask; /*look for 1 bits in same position*/
     let mut right_index: i32; /*loop index looking for 1 in kCheckingMatches*/
@@ -211,22 +258,16 @@ pub unsafe extern "C-unwind" fn _phi_get_right_one_bits(
 /// @param s Some number [in]
 /// @param mask Mask [in]
 /// @return (R - L).
-pub unsafe extern "C-unwind" fn s_len_of(s: i32, mask: i32) -> i32 {
+pub extern "C-unwind" fn s_len_of(s: i32, mask: i32) -> i32 {
     let mut right_one: i32 = 0; /*loop index looking for 1 in kCheckingMatches*/
     let mut right_mask_only: i32 = 0; /*rightmost bit that is 1 in the mask only*/
 
-    _phi_get_right_one_bits(s, mask, &raw mut right_one, &raw mut right_mask_only);
+    _phi_get_right_one_bits(s, mask, &mut right_one, &mut right_mask_only);
 
     right_one - right_mask_only
 }
 
-pub unsafe extern "C-unwind" fn _phi_blast_find_hits_short(
-    hit_array: *mut i32,
-    seq: *const u8,
-    len1: i32,
-    pattern_blk: *const SPHIPatternSearchBlk,
-) -> i32 {
-    let mut i: i32; /*loop index on sequence*/
+pub fn _phi_blast_find_hits_short(hit_array: &mut [i32], seq: &[u8], word: PatternWord) -> i32 {
     /*indicates where pattern aligns
     with seq; e.g., if value is 9 = 0101 then
     last 3 chars of seq match first 3 positions in pattern
@@ -235,26 +276,20 @@ pub unsafe extern "C-unwind" fn _phi_blast_find_hits_short(
     let mut num_matches: i32 = 0; /*number of matches found*/
     /*mask of input pattern positions after which
     a match can be declared*/
-    let mask: i32;
-    let mask_shift_plus1: i32; /*mask shifted left 1 plus 1 */
-    let pattern_items: *const SShortPatternItems = (*pattern_blk).one_word_items;
+    let PatternWord { match_mask: mask, positions, .. } = word;
+    let mask_shift_plus1 = (mask << 1) + 1; /*mask shifted left 1 plus 1 */
 
-    mask = (*pattern_items).match_mask;
-    mask_shift_plus1 = (mask << 1) + 1;
-    i = 0;
-    while i < len1 {
+    let mut i = 0; /*loop index on sequence*/
+    while i < seq.len() {
         /*shift the positions matched by 1 and try to match up against
         the next character, also allow next character to match the
         first position*/
-        prefix_matched_bit_pattern = (prefix_matched_bit_pattern << 1 | mask_shift_plus1)
-            & *(*pattern_items).which_position_ptr.add(*seq.offset(i as isize) as usize);
+        prefix_matched_bit_pattern = (prefix_matched_bit_pattern << 1 | mask_shift_plus1) & positions[seq[i] as usize];
         if prefix_matched_bit_pattern & mask != 0 {
             /*first part of pair is index of place in seq where match
             ends; second part is where match starts*/
-            *hit_array.offset(post_inc!(num_matches) as isize) = i;
-            *hit_array.offset(post_inc!(num_matches) as isize) =
-                i - s_len_of(prefix_matched_bit_pattern, mask) + 1;
-            if num_matches == PHI_MAX_HIT {
+            let more = save_hit(hit_array, &mut num_matches, i as i32, i as i32 - s_len_of(prefix_matched_bit_pattern, mask) + 1);
+            if num_matches == PHI_MAX_HIT || !more {
                 /* @todo FIXME: Pass back an error message saying that
                 numMatches matches are saved, others discarded. */
                 break;
@@ -274,34 +309,25 @@ pub unsafe extern "C-unwind" fn _phi_blast_find_hits_short(
 /// @param pattern_blk Carries variables that keep track of search
 ///                      parameters. [in]
 /// @return Number of hits found.
-pub unsafe extern "C-unwind" fn s_find_hits_short_dna(
-    hit_array: *mut i32,
-    mut seq: *const u8,
-    mut pos: i32,
-    len: i32,
-    pattern_blk: *const SPHIPatternSearchBlk,
-) -> i32 {
+pub fn s_find_hits_short_dna(hit_array: &mut [i32], mut seq: &[u8], mut pos: i32, len: i32, word: PatternWord) -> i32 {
     /*indicates where pattern aligns
     with sequence*/
     let mut prefix_matched_bit_pattern: u32;
     let mut tmp: u32; /*intermediate result of masked comparisons*/
-    let mut i: i32; /*index on seq*/
     let end: i32; /*count of number of 4-mer iterations needed*/
     let remain: i32; /*0,1,2,3 DNA letters left over*/
-    let mut j: i32; /*index on suffixRemnant*/
     let mut twice_num_hits: i32 = 0; /*twice the number of hits*/
-    let pattern_items: *const SShortPatternItems = (*pattern_blk).one_word_items;
-    let k_match_mask: i32 = (*pattern_items).match_mask;
+    let (prefixes, suffixes) = word.dna.unwrap();
+    let k_match_mask: i32 = word.match_mask;
     /* Mask to match agaist */
-    let k_mask2: u32 = (k_match_mask * PHI_BITS_PACKED_PER_WORD + 15) as u32;
+    let k_mask2: u32 = (k_match_mask.wrapping_mul(PHI_BITS_PACKED_PER_WORD)).wrapping_add(15) as u32;
     let k_mask_shift_plus1: i32 = (k_match_mask << 1) + 1; /* kMask2 shifted plus 1*/
 
     if pos != 0 {
         pos = 4 - pos;
-        prefix_matched_bit_pattern = (k_match_mask * ((1i32 << pos + 1) - 1) * 2 + (1i32 << pos + 1) - 1)
-            as u32
-            & *(*(*pattern_items).dna_items).dn_awhich_suffix_pos_ptr.add(*seq.add(0) as usize);
-        seq = seq.add(1);
+        prefix_matched_bit_pattern = (k_match_mask.wrapping_mul((1i32 << pos + 1) - 1).wrapping_mul(2)).wrapping_add((1i32 << pos + 1) - 1) as u32
+            & suffixes[seq[0] as usize];
+        seq = &seq[1..];
         end = (len - pos) / 4;
         remain = (len - pos) % 4;
     } else {
@@ -309,40 +335,20 @@ pub unsafe extern "C-unwind" fn s_find_hits_short_dna(
         end = len / 4;
         remain = len % 4;
     }
-    i = 0;
-    while i < end {
-        tmp = prefix_matched_bit_pattern
-            & *(*(*pattern_items).dna_items).dn_awhich_prefix_pos_ptr.add(*seq.offset(i as isize) as usize);
+    /* In the last byte check bits only up to 'remain' */
+    for i in 0..end + (remain > 0) as i32 {
+        let letters = seq[i as usize] as usize;
+        tmp = prefix_matched_bit_pattern & prefixes[letters];
         if tmp != 0 {
-            j = 0;
-            while j < 4 {
+            for j in 0..if i < end { 4 } else { remain } {
                 if tmp & k_match_mask as u32 != 0 {
-                    *hit_array.offset(post_inc!(twice_num_hits) as isize) = i * 4 + j + pos;
-                    *hit_array.offset(post_inc!(twice_num_hits) as isize) =
-                        i * 4 + j + pos - s_len_of((tmp & k_match_mask as u32) as i32, k_match_mask) + 1;
+                    let to = i * 4 + j + pos;
+                    save_hit(hit_array, &mut twice_num_hits, to, to - s_len_of((tmp & k_match_mask as u32) as i32, k_match_mask) + 1);
                 }
                 tmp = tmp << 1;
-                j += 1;
             }
         }
-        prefix_matched_bit_pattern = (prefix_matched_bit_pattern << 4 | k_mask2)
-            & *(*(*pattern_items).dna_items).dn_awhich_suffix_pos_ptr.add(*seq.offset(i as isize) as usize);
-        i += 1;
-    }
-    /* In the last byte check bits only up to 'remain' */
-    tmp = prefix_matched_bit_pattern
-        & *(*(*pattern_items).dna_items).dn_awhich_prefix_pos_ptr.add(*seq.offset(i as isize) as usize);
-    if tmp != 0 {
-        j = 0;
-        while j < remain {
-            if tmp & k_match_mask as u32 != 0 {
-                *hit_array.offset(post_inc!(twice_num_hits) as isize) = i * 4 + j + pos;
-                *hit_array.offset(post_inc!(twice_num_hits) as isize) =
-                    i * 4 + j + pos - s_len_of((tmp & k_match_mask as u32) as i32, k_match_mask) + 1;
-            }
-            tmp = tmp << 1;
-            j += 1;
-        }
+        prefix_matched_bit_pattern = (prefix_matched_bit_pattern << 4 | k_mask2) & suffixes[letters];
     }
     twice_num_hits
 }
@@ -356,71 +362,43 @@ pub unsafe extern "C-unwind" fn s_find_hits_short_dna(
 /// @param pattern_blk Carries variables that keep track of search
 ///                      parameters. [in]
 /// @return Number of matches found.
-pub unsafe extern "C-unwind" fn s_find_hits_short_head(
-    hit_array: *mut i32,
-    seq: *const u8,
-    start: i32,
-    len: i32,
-    is_dna: u8,
-    pattern_blk: *const SPHIPatternSearchBlk,
-) -> i32 {
+pub fn s_find_hits_short_head(hit_array: &mut [i32], seq: &[u8], start: i32, len: i32, is_dna: u8, word: PatternWord) -> i32 {
     if is_dna != 0 {
-        return s_find_hits_short_dna(
-            hit_array,
-            seq.offset((start / 4) as isize),
-            start % 4,
-            len,
-            pattern_blk,
-        );
+        return s_find_hits_short_dna(hit_array, &seq[(start / 4) as usize..], start % 4, len, word);
     }
-    _phi_blast_find_hits_short(hit_array, seq.offset(start as isize), len, pattern_blk)
+    _phi_blast_find_hits_short(hit_array, &seq[start as usize..][..len as usize], word)
 }
 
-pub unsafe extern "C-unwind" fn _phi_pattern_words_left_shift(a: *mut i32, mut b: u8, num_words: i32) {
-    let mut x: i32;
-    let mut i: i32; /*index on words*/
+pub fn _phi_pattern_words_left_shift(a: &mut [i32], mut b: u8) {
     /* Overflow threshold */
     let k_overflow_threshold: i32 = 1i32 << PHI_BITS_PACKED_PER_WORD;
 
-    i = 0;
-    while i < num_words {
-        x = (*a.offset(i as isize) << 1) + b as i32;
+    for a in a {
+        let x = (*a << 1) + b as i32;
         if x >= k_overflow_threshold {
-            *a.offset(i as isize) = x - k_overflow_threshold;
+            *a = x - k_overflow_threshold;
             b = 1;
         } else {
-            *a.offset(i as isize) = x;
+            *a = x;
             b = 0;
         }
-        i += 1;
     }
 }
 
-pub unsafe extern "C-unwind" fn _phi_pattern_words_bitwise_or(a: *mut i32, b: *mut i32, num_words: i32) {
-    let mut i: i32; /*index over words*/
-    i = 0;
-    while i < num_words {
-        *a.offset(i as isize) = *a.offset(i as isize) | *b.offset(i as isize);
-        i += 1;
+pub fn _phi_pattern_words_bitwise_or(a: &mut [i32], b: &[i32]) {
+    for (a, b) in a.iter_mut().zip(b) {
+        *a |= b;
     }
 }
 
-pub unsafe extern "C-unwind" fn _phi_pattern_words_bitwise_and(
-    result: *mut i32,
-    a: *mut i32,
-    b: *mut i32,
-    num_words: i32,
-) -> i32 {
-    let mut i: i32; /*index over words*/
+pub fn _phi_pattern_words_bitwise_and(result: &mut [i32], b: &[i32]) -> i32 {
     let mut return_value: i32 = 0;
 
-    i = 0;
-    while i < num_words {
-        *result.offset(i as isize) = *a.offset(i as isize) & *b.offset(i as isize);
-        if *result.offset(i as isize) != 0 {
+    for (result, b) in result.iter_mut().zip(b) {
+        *result &= b;
+        if *result != 0 {
             return_value = 1;
         }
-        i += 1;
     }
     return_value
 }
@@ -432,25 +410,19 @@ pub unsafe extern "C-unwind" fn _phi_pattern_words_bitwise_and(
 /// @param mask Array of word masks [in]
 /// @param numWords Number of words in s. [in]
 /// @return F - G, see explanation above.
-pub unsafe extern "C-unwind" fn s_len_of_l(s: *mut i32, mask: *mut i32, num_words: i32) -> i32 {
-    let mut bit_index: i32; /*loop index over bits in a word*/
-    let mut word_index: i32; /*loop index over words*/
-    let mut first_one_in_mask: i32;
+pub fn s_len_of_l(s: &[i32], mask: &[i32]) -> i32 {
+    let mut first_one_in_mask: i32 = -1;
 
-    first_one_in_mask = -1;
-    word_index = 0;
-    while word_index < num_words {
-        bit_index = 0;
-        while bit_index < PHI_BITS_PACKED_PER_WORD {
-            if (*s.offset(word_index as isize) >> bit_index) % 2 == 1 {
-                return word_index * PHI_BITS_PACKED_PER_WORD + bit_index - first_one_in_mask;
+    for (word_index, (s, mask)) in s.iter().zip(mask).enumerate() {
+        for bit_index in 0..PHI_BITS_PACKED_PER_WORD {
+            let at = word_index as i32 * PHI_BITS_PACKED_PER_WORD + bit_index;
+            if (s >> bit_index) % 2 == 1 {
+                return at - first_one_in_mask;
             }
-            if (*mask.offset(word_index as isize) >> bit_index) % 2 == 1 {
-                first_one_in_mask = word_index * PHI_BITS_PACKED_PER_WORD + bit_index;
+            if (mask >> bit_index) % 2 == 1 {
+                first_one_in_mask = at;
             }
-            bit_index += 1;
         }
-        word_index += 1;
     }
     /* This point should never be reached. */
     -1
@@ -464,64 +436,34 @@ pub unsafe extern "C-unwind" fn s_len_of_l(s: *mut i32, mask: *mut i32, num_word
 /// @param len1 Length of seq [in]
 /// @param pattern_blk carries all the pattern variables
 /// @return twice the number of hits.
-pub unsafe extern "C-unwind" fn s_find_hits_long(
-    hit_array: *mut i32,
-    seq: *const u8,
-    len1: i32,
-    pattern_blk: *const SPHIPatternSearchBlk,
-) -> i32 {
-    let mut word_index: i32; /*index on words in mask*/
-    let mut i: i32; /*loop index on seq */
-    /*see similar variable in
-    _PHIBlastFindHitsShort*/
-    let mut prefix_matched_bit_pattern: *mut i32;
+pub fn s_find_hits_long(hit_array: &mut [i32], seq: &[u8], pattern_blk: &SPHIPatternSearchBlk) -> i32 {
     let mut twice_num_hits: i32 = 0; /*counter for hitArray*/
-    /*local copy of match_maskL version of pattern
-    indicates after which positions a match can be declared*/
-    let mut mask: *mut i32;
+    let pattern_items = pattern_blk.long_items();
+    let match_mask = &pattern_items.match_mask_l[..pattern_items.num_words as usize];
     /*Array of words to hold the result of the
     final test for a match*/
-    let mut match_result: *mut i32;
-    let pattern_items: *mut SLongPatternItems = (*pattern_blk).multi_word_items;
-    let num_words: i32 = (*pattern_items).num_words;
+    let mut match_result = vec![0; match_mask.len()];
+    /*local copy of match_maskL version of pattern
+    indicates after which positions a match can be declared*/
+    let mut mask = match_mask.to_vec();
+    /*see similar variable in
+    _PHIBlastFindHitsShort*/
+    let mut prefix_matched_bit_pattern = vec![0; match_mask.len()];
 
-    match_result = calloc(num_words as usize, size_of::<i32>()).cast();
-    mask = calloc(num_words as usize, size_of::<i32>()).cast();
-    prefix_matched_bit_pattern = calloc(num_words as usize, size_of::<i32>()).cast();
-    word_index = 0;
-    while word_index < num_words {
-        *mask.offset(word_index as isize) = (*pattern_items).match_mask_l[word_index as usize];
-        *prefix_matched_bit_pattern.offset(word_index as isize) = 0;
-        word_index += 1;
-    }
     /* This is a multiword version of the algorithm in _PHIBlastFindHitsShort */
-    _phi_pattern_words_left_shift(mask, 1, num_words);
-    i = 0;
-    while i < len1 {
-        _phi_pattern_words_left_shift(prefix_matched_bit_pattern, 0, num_words);
-        _phi_pattern_words_bitwise_or(prefix_matched_bit_pattern, mask, num_words);
-        _phi_pattern_words_bitwise_and(
-            prefix_matched_bit_pattern,
-            prefix_matched_bit_pattern,
-            (&raw mut (*pattern_items).bit_pattern_by_letter[*seq.offset(i as isize) as usize]).cast(),
-            num_words,
-        );
-        if _phi_pattern_words_bitwise_and(
-            match_result,
-            prefix_matched_bit_pattern,
-            (&raw mut (*pattern_items).match_mask_l).cast(),
-            num_words,
-        ) != 0
-        {
-            *hit_array.offset(post_inc!(twice_num_hits) as isize) = i;
-            *hit_array.offset(post_inc!(twice_num_hits) as isize) =
-                i - s_len_of_l(match_result, (&raw mut (*pattern_items).match_mask_l).cast(), num_words) + 1;
+    _phi_pattern_words_left_shift(&mut mask, 1);
+    for (i, &letter) in seq.iter().enumerate() {
+        _phi_pattern_words_left_shift(&mut prefix_matched_bit_pattern, 0);
+        _phi_pattern_words_bitwise_or(&mut prefix_matched_bit_pattern, &mask);
+        _phi_pattern_words_bitwise_and(&mut prefix_matched_bit_pattern, &pattern_items.bit_pattern_by_letter[letter as usize]);
+        match_result.copy_from_slice(&prefix_matched_bit_pattern);
+        if _phi_pattern_words_bitwise_and(&mut match_result, match_mask) != 0 {
+            let i = i as i32;
+            if !save_hit(hit_array, &mut twice_num_hits, i, i - s_len_of_l(&match_result, match_mask) + 1) {
+                break; // C writes after the end (BLAST-B067)
+            }
         }
-        i += 1;
     }
-    sfree!(prefix_matched_bit_pattern);
-    sfree!(match_result);
-    sfree!(mask);
     twice_num_hits
 }
 
@@ -533,151 +475,65 @@ pub unsafe extern "C-unwind" fn s_find_hits_long(
 /// @param is_dna Is sequence DNA or protein? [in]
 /// @param pattern_blk carries all the pattern variables [in]
 /// @return Twice the number of hits found.
-pub unsafe extern "C-unwind" fn s_find_hits_very_long(
-    hit_array: *mut i32,
-    seq: *const u8,
-    len: i32,
-    is_dna: Boolean,
-    pattern_blk: *const SPHIPatternSearchBlk,
-) -> i32 {
+pub fn s_find_hits_very_long(hit_array: &mut [i32], seq: &[u8], len: i32, is_dna: Boolean, pattern_blk: &SPHIPatternSearchBlk) -> i32 {
     let mut twice_num_hits: i32; /*twice the number of matches*/
     /*twice the number of hits in one call to
     _PHIBlastFindHitsShort */
     let mut twice_hits_one_call: i32;
-    let mut word_index: i32; /*index over words in pattern*/
-    let mut start: i32; /*start position in sequence for calls to _PHIBlastFindHitsShort */
-    let mut hit_array1: [i32; PHI_MAX_HIT as usize] = [0; PHI_MAX_HIT as usize]; /*used to get hits against different words*/
+    let mut hit_array1 = vec![0i32; PHI_MAX_HIT as usize]; /*used to get hits against different words*/
     let mut next_pos_in_hit_array: i32; /*next available position in hitArray1 */
-    let mut hit_index1: i32;
-    let mut hit_index2: i32; /*indices over hitArray1*/
-    let multiword_items: *mut SLongPatternItems = (*pattern_blk).multi_word_items;
-    // The word that is searched for goes into copies: C has it in `pattern_blk`, which all threads share, and so loses hits (BLAST-B066)
-    let mut own_word: SShortPatternItems = *(*pattern_blk).one_word_items;
-    let mut own_dna: SDNAShortPatternItems;
-    if !own_word.dna_items.is_null() {
-        own_dna = *own_word.dna_items;
-        own_word.dna_items = &raw mut own_dna;
-    }
-    let word_items: *mut SShortPatternItems = &raw mut own_word;
-    let own_blk = SPHIPatternSearchBlk { one_word_items: word_items, ..*pattern_blk };
-    let pattern_blk: *const SPHIPatternSearchBlk = &raw const own_blk;
-    let extra_items: *mut SExtraLongPatternItems = (*multiword_items).extra_long_items;
-    let most_specific_word: i32 = (*extra_items).which_most_specific;
+    let multiword_items = pattern_blk.long_items();
+    let extra_items = multiword_items.extra_long_items.as_deref().unwrap();
+    let most_specific_word: i32 = extra_items.which_most_specific;
 
-    (*word_items).which_position_ptr = (&raw mut (*multiword_items).sll[most_specific_word as usize]).cast();
-    (*word_items).match_mask = (*multiword_items).match_mask_l[most_specific_word as usize];
-    if is_dna != 0 {
-        (*(*word_items).dna_items).dn_awhich_prefix_pos_ptr =
-            (&raw mut (*(*multiword_items).dna_items).dn_aprefix_sll[most_specific_word as usize]).cast();
-        (*(*word_items).dna_items).dn_awhich_suffix_pos_ptr =
-            (&raw mut (*(*multiword_items).dna_items).dn_asuffix_sll[most_specific_word as usize]).cast();
-    }
     /*find matches to most specific word of pattern*/
-    twice_num_hits = s_find_hits_short_head(hit_array, seq, 0, len, is_dna, pattern_blk);
+    twice_num_hits = s_find_hits_short_head(hit_array, seq, 0, len, is_dna, multiword_items.long_word(most_specific_word));
     if twice_num_hits < 2 {
         return 0;
     }
     /*extend matches word by word*/
-    word_index = most_specific_word + 1;
-    while word_index < (*multiword_items).num_words {
-        (*word_items).which_position_ptr = (&raw mut (*multiword_items).sll[word_index as usize]).cast();
-        (*word_items).match_mask = (*multiword_items).match_mask_l[word_index as usize];
-        if is_dna != 0 {
-            (*(*word_items).dna_items).dn_awhich_prefix_pos_ptr =
-                (&raw mut (*(*multiword_items).dna_items).dn_aprefix_sll[word_index as usize]).cast();
-            (*(*word_items).dna_items).dn_awhich_suffix_pos_ptr =
-                (&raw mut (*(*multiword_items).dna_items).dn_asuffix_sll[word_index as usize]).cast();
-        }
+    for word_index in most_specific_word + 1..multiword_items.num_words {
+        let word = multiword_items.long_word(word_index);
         next_pos_in_hit_array = 0;
-        hit_index2 = 0;
-        while hit_index2 < twice_num_hits {
-            twice_hits_one_call = s_find_hits_short_head(
-                &raw mut hit_array1[next_pos_in_hit_array as usize],
-                seq,
-                *hit_array.offset(hit_index2 as isize) + 1,
-                MIN(
-                    len - *hit_array.offset(hit_index2 as isize) - 1,
-                    (*extra_items).spacing[(word_index - 1) as usize]
-                        + (*extra_items).num_places_in_word[word_index as usize],
-                ),
-                is_dna,
-                pattern_blk,
-            );
-            hit_index1 = 0;
-            while hit_index1 < twice_hits_one_call {
-                hit_array1[(next_pos_in_hit_array + hit_index1) as usize] = *hit_array
-                    .offset(hit_index2 as isize)
-                    + hit_array1[(next_pos_in_hit_array + hit_index1) as usize]
-                    + 1;
-                hit_array1[(next_pos_in_hit_array + hit_index1 + 1) as usize] =
-                    *hit_array.offset((hit_index2 + 1) as isize);
-                hit_index1 += 2;
+        for hit in hit_array[..twice_num_hits as usize].chunks_exact(2) {
+            let new_hits = &mut hit_array1[next_pos_in_hit_array as usize..];
+            let reach = extra_items.spacing[(word_index - 1) as usize] + extra_items.num_places_in_word[word_index as usize];
+            twice_hits_one_call = s_find_hits_short_head(new_hits, seq, hit[0] + 1, MIN(len - hit[0] - 1, reach), is_dna, word);
+            for new_hit in new_hits[..twice_hits_one_call as usize].chunks_exact_mut(2) {
+                new_hit[0] = hit[0] + new_hit[0] + 1;
+                new_hit[1] = hit[1];
             }
             next_pos_in_hit_array += twice_hits_one_call;
-            hit_index2 += 2;
         }
-        twice_num_hits = next_pos_in_hit_array;
+        twice_num_hits = next_pos_in_hit_array.min(hit_array.len() as i32 & !1);
         if twice_num_hits < 2 {
             return 0;
         }
         /*copy back matches that extend */
-        hit_index2 = 0;
-        while hit_index2 < next_pos_in_hit_array {
-            *hit_array.offset(hit_index2 as isize) = hit_array1[hit_index2 as usize];
-            hit_index2 += 1;
-        }
-        word_index += 1;
+        hit_array[..twice_num_hits as usize].copy_from_slice(&hit_array1[..twice_num_hits as usize]);
     }
     /*extend each match back one word at a time*/
-    word_index = most_specific_word - 1;
-    while word_index >= 0 {
-        (*word_items).which_position_ptr = (&raw mut (*multiword_items).sll[word_index as usize]).cast();
-        (*word_items).match_mask = (*multiword_items).match_mask_l[word_index as usize];
-        if is_dna != 0 {
-            (*(*word_items).dna_items).dn_awhich_prefix_pos_ptr =
-                (&raw mut (*(*multiword_items).dna_items).dn_aprefix_sll[word_index as usize]).cast();
-            (*(*word_items).dna_items).dn_awhich_suffix_pos_ptr =
-                (&raw mut (*(*multiword_items).dna_items).dn_asuffix_sll[word_index as usize]).cast();
-        }
+    for word_index in (0..most_specific_word).rev() {
+        let word = multiword_items.long_word(word_index);
         next_pos_in_hit_array = 0;
-        hit_index2 = 0;
-        while hit_index2 < twice_num_hits {
-            start = *hit_array.offset((hit_index2 + 1) as isize)
-                - (*extra_items).spacing[word_index as usize]
-                - (*extra_items).num_places_in_word[word_index as usize];
-            if start < 0 {
-                start = 0;
-            }
-            twice_hits_one_call = s_find_hits_short_head(
-                &raw mut hit_array1[next_pos_in_hit_array as usize],
-                seq,
-                start,
-                *hit_array.offset((hit_index2 + 1) as isize) - start,
-                is_dna,
-                pattern_blk,
-            );
-            hit_index1 = 0;
-            while hit_index1 < twice_hits_one_call {
-                hit_array1[(next_pos_in_hit_array + hit_index1) as usize] =
-                    *hit_array.offset(hit_index2 as isize);
-                hit_array1[(next_pos_in_hit_array + hit_index1 + 1) as usize] =
-                    start + hit_array1[(next_pos_in_hit_array + hit_index1 + 1) as usize];
-                hit_index1 += 2;
+        for hit in hit_array[..twice_num_hits as usize].chunks_exact(2) {
+            let new_hits = &mut hit_array1[next_pos_in_hit_array as usize..];
+            let reach = extra_items.spacing[word_index as usize] + extra_items.num_places_in_word[word_index as usize];
+            /*start position in sequence for calls to _PHIBlastFindHitsShort */
+            let start = (hit[1] - reach).max(0);
+            twice_hits_one_call = s_find_hits_short_head(new_hits, seq, start, hit[1] - start, is_dna, word);
+            for new_hit in new_hits[..twice_hits_one_call as usize].chunks_exact_mut(2) {
+                new_hit[0] = hit[0];
+                new_hit[1] = start + new_hit[1];
             }
             next_pos_in_hit_array += twice_hits_one_call;
-            hit_index2 += 2;
         }
-        twice_num_hits = next_pos_in_hit_array;
+        twice_num_hits = next_pos_in_hit_array.min(hit_array.len() as i32 & !1);
         if twice_num_hits < 2 {
             return 0;
         }
         /*copy back matches that extend*/
-        hit_index2 = 0;
-        while hit_index2 < next_pos_in_hit_array {
-            *hit_array.offset(hit_index2 as isize) = hit_array1[hit_index2 as usize];
-            hit_index2 += 1;
-        }
-        word_index -= 1;
+        hit_array[..twice_num_hits as usize].copy_from_slice(&hit_array1[..twice_num_hits as usize]);
     }
     twice_num_hits
 }
@@ -691,18 +547,12 @@ pub unsafe extern "C-unwind" fn s_find_hits_very_long(
 /// @param is_dna Indicates whether seq is made of DNA or protein letters [in]
 /// @param patternSearch Pattern information [in]
 /// @return Twice the number of hits (length of hitArray filled in)
-pub unsafe extern "C-unwind" fn find_pattern_hits(
-    hit_array: *mut i32,
-    seq: *const u8,
-    len: i32,
-    is_dna: Boolean,
-    pattern_blk: *const SPHIPatternSearchBlk,
-) -> i32 {
-    if (*pattern_blk).flag_pattern_length == eOneWord {
-        return s_find_hits_short_head(hit_array, seq, 0, len, is_dna, pattern_blk);
+pub fn find_pattern_hits(hit_array: &mut [i32], seq: &[u8], len: i32, is_dna: Boolean, pattern_blk: &SPHIPatternSearchBlk) -> i32 {
+    if pattern_blk.flag_pattern_length == eOneWord {
+        return s_find_hits_short_head(hit_array, seq, 0, len, is_dna, pattern_blk.short_word());
     }
-    if (*pattern_blk).flag_pattern_length == eMultiWord {
-        return s_find_hits_long(hit_array, seq, len, pattern_blk);
+    if pattern_blk.flag_pattern_length == eMultiWord {
+        return s_find_hits_long(hit_array, &seq[..len as usize], pattern_blk);
     }
     s_find_hits_very_long(hit_array, seq, len, is_dna, pattern_blk)
 }
@@ -801,15 +651,14 @@ pub unsafe extern "C-unwind" fn s_phi_blast_add_pattern_hit(
 /// @return a negative number is an unknown error, INT4_MAX indicates the
 ///       pattern (illegally) covered the entire query, other non-negative numbers
 ///       indicate the nubmer of pattern occurrences found.
-pub unsafe extern "C-unwind" fn phi_get_pattern_occurrences(
-    pattern_blk: *const SPHIPatternSearchBlk,
+pub unsafe fn phi_get_pattern_occurrences(
+    pattern_blk: &SPHIPatternSearchBlk,
     query: *const BLAST_SequenceBlk,
     location: Option<&BlastSeqLoc>,
     is_dna: Boolean,
     query_info: *mut BlastQueryInfo,
 ) -> i32 {
     let mut loc: Option<&BlastSeqLoc>;
-    let mut hit_array: *mut i32;
     let program: EBlastProgramType =
         (if is_dna != 0 { eBlastTypePhiBlastn as i32 } else { eBlastTypePhiBlastp as i32 })
             as EBlastProgramType;
@@ -817,43 +666,27 @@ pub unsafe extern "C-unwind" fn phi_get_pattern_occurrences(
 
     debug_assert!(!pattern_info.is_null());
 
-    hit_array = calloc((2 * (*query).length) as usize, size_of::<i32>()).cast();
+    let mut hit_array = vec![0i32; 2 * (*query).length as usize];
 
     loc = location;
     while let Some(here) = loc {
-        let mut i: i32;
-        let twice_num_hits: i32;
-        let from: i32;
-        let to: i32;
-        let loc_length: i32;
-        let sequence: *mut u8;
+        let from: i32 = here.ssr.left;
+        let to: i32 = here.ssr.right;
+        let loc_length: i32 = to - from + 1;
+        let bytes = if is_dna != 0 { (loc_length + 3) / 4 } else { loc_length };
+        let sequence = core::slice::from_raw_parts((*query).sequence.offset(from as isize), bytes as usize);
 
-        from = here.ssr.left;
-        to = here.ssr.right;
-        loc_length = to - from + 1;
-        sequence = (*query).sequence.offset(from as isize);
+        let twice_num_hits = find_pattern_hits(&mut hit_array, sequence, loc_length, is_dna, pattern_blk);
 
-        twice_num_hits = find_pattern_hits(hit_array, sequence, loc_length, is_dna, pattern_blk);
-
-        i = 0;
-        while i < twice_num_hits {
-            if *hit_array.offset((i + 1) as isize) + from == 0
-                && *hit_array.offset(i as isize) - *hit_array.offset((i + 1) as isize) + 1
-                    == blast_query_info_get_query_length(&*query_info, program, 0)
-            {
+        for hit in hit_array[..twice_num_hits as usize].chunks_exact(2) {
+            let length = hit[0] - hit[1] + 1;
+            if hit[1] + from == 0 && length == blast_query_info_get_query_length(&*query_info, program, 0) {
                 return INT4_MAX;
             }
-            s_phi_blast_add_pattern_hit(
-                pattern_info,
-                *hit_array.offset((i + 1) as isize) + from,
-                *hit_array.offset(i as isize) - *hit_array.offset((i + 1) as isize) + 1,
-            );
-            i += 2;
+            s_phi_blast_add_pattern_hit(pattern_info, hit[1] + from, length);
         }
         loc = here.next.as_deref();
     }
-
-    sfree!(hit_array);
 
     (*pattern_info).num_patterns
 }

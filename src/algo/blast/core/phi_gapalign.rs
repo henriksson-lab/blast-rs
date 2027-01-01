@@ -14,7 +14,7 @@ use crate::algo::blast::core::blast_query_info::BlastQueryInfo;
 use crate::algo::blast::core::blast_stat::SBlastScoreMatrix;
 use crate::algo::blast::core::gapinfo::{GapPrelimEditBlock, eGapAlignDel, eGapAlignIns, eGapAlignSub, gap_prelim_edit_block_add, gap_prelim_edit_block_append, gap_prelim_edit_block_reset};
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT4_MIN, MAX, MIN, TRUE};
-use crate::algo::blast::core::pattern::{PHI_BITS_PACKED_PER_WORD, PHI_MAX_HIT, SExtraLongPatternItems, SLongPatternItems, SPHIPatternSearchBlk, SShortPatternItems, _phi_blast_find_hits_short, _phi_get_right_one_bits, _phi_pattern_words_bitwise_and, _phi_pattern_words_bitwise_or, _phi_pattern_words_left_shift, eMultiWord, eOneWord};
+use crate::algo::blast::core::pattern::{PHI_BITS_PACKED_PER_WORD, PHI_MAX_HIT, SPHIPatternSearchBlk, _phi_blast_find_hits_short, _phi_get_right_one_bits, _phi_pattern_words_bitwise_and, _phi_pattern_words_bitwise_or, _phi_pattern_words_left_shift, eMultiWord, eOneWord};
 use crate::algo::blast::core::phi_lookup::kMaskAaAlphabetBits;
 use ncbi_toolkit::c_compat::post_inc;
 
@@ -347,40 +347,27 @@ pub unsafe fn s_banded_align(
 /// @param start Start of pattern [out]
 /// @param end End of pattern [out]
 /// @param pattern_blk Pattern information [in]
-pub unsafe extern "C-unwind" fn s_phi_get_short_pattern(
-    seq: *mut u8,
-    len: i32,
-    start: *mut i32,
-    end: *mut i32,
-    pattern_blk: *mut SPHIPatternSearchBlk,
-) -> i16 {
-    /*mask of input pattern positions after which
-    a match can be declared*/
-    let mask: i32;
-    let mask_shift_plus1: i32; /*mask shifted left plus 1*/
+pub fn s_phi_get_short_pattern(seq: &[u8], start: &mut i32, end: &mut i32, pattern_blk: &SPHIPatternSearchBlk) -> i16 {
     /*indicates where pattern aligns
     with seq; e.g., if value is 9 = 0101 then
     last 3 chars of seq match first 3 positions in pattern
     and last 1 char of seq matches 1 position of pattern*/
     let mut prefix_matched_bit_pattern: i32 = 0;
-    let mut i: i32; /*index over seq */
     /*loop index looking for 1 in both mask and
     prefixMatchedBitPattern*/
     let mut right_one: i32 = 0;
     let mut right_mask_only: i32 = 0; /*rightmost bit that is 1 in the mask only*/
-    let word_items: *mut SShortPatternItems = (*pattern_blk).one_word_items;
+    let word = pattern_blk.short_word();
+    /*mask of input pattern positions after which
+    a match can be declared*/
+    let mask = word.match_mask;
+    let mask_shift_plus1 = (mask << 1) + 1; /*mask shifted left plus 1*/
 
-    mask = (*word_items).match_mask;
-    mask_shift_plus1 = (mask << 1) + 1;
-    i = 0;
-    prefix_matched_bit_pattern = 0;
-    while i < len {
-        prefix_matched_bit_pattern = (prefix_matched_bit_pattern << 1 | mask_shift_plus1)
-            & *(*word_items).which_position_ptr.add(*seq.offset(i as isize) as usize);
-        i += 1;
+    for &letter in seq {
+        prefix_matched_bit_pattern = (prefix_matched_bit_pattern << 1 | mask_shift_plus1) & word.positions[letter as usize];
     }
 
-    _phi_get_right_one_bits(prefix_matched_bit_pattern, mask, &raw mut right_one, &raw mut right_mask_only);
+    _phi_get_right_one_bits(prefix_matched_bit_pattern, mask, &mut right_one, &mut right_mask_only);
 
     *start = right_mask_only + 1;
     *end = right_one;
@@ -395,72 +382,44 @@ pub unsafe extern "C-unwind" fn s_phi_get_short_pattern(
 /// @param start Start of pattern [out]
 /// @param end End of pattern [out]
 /// @param pattern_blk Pattern information [in]
-pub unsafe extern "C-unwind" fn s_phi_get_long_pattern(
-    seq: *mut u8,
-    len: i32,
-    start: *mut i32,
-    end: *mut i32,
-    pattern_blk: *mut SPHIPatternSearchBlk,
-) {
-    /*mask of input pattern positions after which
-    a match can be declared*/
-    let mut mask: *mut i32;
-    let mut prefix_matched_bit_pattern: *mut i32; /*indicates where pattern aligns with seq*/
+pub fn s_phi_get_long_pattern(seq: &[u8], start: &mut i32, end: &mut i32, pattern_blk: &SPHIPatternSearchBlk) {
     let mut word_index: i32; /*index over words in pattern*/
-    let mut i: i32; /*index over seq*/
     let mut right_mask_only: i32; /*rightmost bit that is 1 in the mask only*/
     let mut j: i32 = 0; /*index over bits in a word*/
-    let mut found: Boolean = FALSE; /*found match position yet*/
-    let multiword_items: *mut SLongPatternItems = (*pattern_blk).multi_word_items;
-    let num_words: i32 = (*multiword_items).num_words;
+    let mut found = false; /*found match position yet*/
+    let multiword_items = pattern_blk.long_items();
+    let num_words = multiword_items.num_words;
+    let match_mask = &multiword_items.match_mask_l[..num_words as usize];
+    /*mask of input pattern positions after which
+    a match can be declared*/
+    let mut mask = match_mask.to_vec();
+    let mut prefix_matched_bit_pattern = vec![0; match_mask.len()]; /*indicates where pattern aligns with seq*/
 
-    mask = calloc(num_words as usize, size_of::<i32>()).cast();
-    prefix_matched_bit_pattern = calloc(num_words as usize, size_of::<i32>()).cast();
-    word_index = 0;
-    while word_index < num_words {
-        *mask.offset(word_index as isize) = (*multiword_items).match_mask_l[word_index as usize];
-        *prefix_matched_bit_pattern.offset(word_index as isize) = 0;
-        word_index += 1;
+    _phi_pattern_words_left_shift(&mut mask, 1);
+    for &letter in seq {
+        _phi_pattern_words_left_shift(&mut prefix_matched_bit_pattern, 0);
+        _phi_pattern_words_bitwise_or(&mut prefix_matched_bit_pattern, &mask);
+        _phi_pattern_words_bitwise_and(&mut prefix_matched_bit_pattern, &multiword_items.bit_pattern_by_letter[letter as usize]);
     }
-    _phi_pattern_words_left_shift(mask, 1, num_words);
-    i = 0;
-    while i < len {
-        _phi_pattern_words_left_shift(prefix_matched_bit_pattern, 0, num_words);
-        _phi_pattern_words_bitwise_or(prefix_matched_bit_pattern, mask, num_words);
-        _phi_pattern_words_bitwise_and(
-            prefix_matched_bit_pattern,
-            prefix_matched_bit_pattern,
-            (&raw mut (*multiword_items).bit_pattern_by_letter[*seq.offset(i as isize) as usize]).cast(),
-            num_words,
-        );
-        i += 1;
-    }
-    _phi_pattern_words_bitwise_and(
-        prefix_matched_bit_pattern,
-        prefix_matched_bit_pattern,
-        (&raw mut (*multiword_items).match_mask_l).cast(),
-        num_words,
-    );
+    _phi_pattern_words_bitwise_and(&mut prefix_matched_bit_pattern, match_mask);
     right_mask_only = -1;
     word_index = 0;
-    while word_index < num_words && found == 0 {
+    while word_index < num_words && !found {
         j = 0;
-        while j < PHI_BITS_PACKED_PER_WORD && found == 0 {
-            if (*prefix_matched_bit_pattern.offset(word_index as isize) >> j) % 2 == 1 {
-                found = TRUE;
-            } else if ((*multiword_items).match_mask_l[word_index as usize] >> j) % 2 == 1 {
+        while j < PHI_BITS_PACKED_PER_WORD && !found {
+            if (prefix_matched_bit_pattern[word_index as usize] >> j) % 2 == 1 {
+                found = true;
+            } else if (match_mask[word_index as usize] >> j) % 2 == 1 {
                 right_mask_only = word_index * PHI_BITS_PACKED_PER_WORD + j;
             }
             j += 1;
         }
         word_index += 1;
     }
-    if found != 0 {
+    if found {
         word_index -= 1;
         j -= 1;
     }
-    sfree!(prefix_matched_bit_pattern);
-    sfree!(mask);
     *start = right_mask_only + 1;
     *end = word_index * PHI_BITS_PACKED_PER_WORD + j;
 }
@@ -474,88 +433,42 @@ pub const MAX_HITS_IN_WORD: i32 = 64;
 /// @param len Length of seq [in]
 /// @param hitArray Stores pairs of length/position for matches [out]
 /// @param pattern_blk All necessary information about pattern [in]
-pub unsafe extern "C-unwind" fn s_phi_get_extra_long_pattern(
-    seq: *mut u8,
-    len: i32,
-    hit_array: *mut i32,
-    pattern_blk: *mut SPHIPatternSearchBlk,
-) -> i16 {
-    let mut i: i32;
-    let mut j: i32; /*indices on one word hits*/
-    let mut word_index: i32;
-    let mut word_index2: i32; /*indices on words in pattern representation*/
-    /*Twice the number of hits against one
-    word of the pattern*/
-    let mut twice_hits_one_word: i32;
-    let mut hit_index: i32; /*index over hits against one word*/
-    let mut pos: i32 = 0; /*keeps track of how many intermediate hits*/
-    let mut hit_array1: [i32; PHI_MAX_HIT as usize] = [0; PHI_MAX_HIT as usize];
+pub fn s_phi_get_extra_long_pattern(seq: &[u8], hit_array: &mut [i32], pattern_blk: &SPHIPatternSearchBlk) -> i16 {
+    let len = seq.len() as i32;
+    let mut pos: usize = 0; /*keeps track of how many intermediate hits*/
+    let mut hit_array1 = vec![0i32; PHI_MAX_HIT as usize];
     /*hits for one word of
     pattern representation*/
     let mut one_word_hit_array: [i32; MAX_HITS_IN_WORD as usize] = [0; MAX_HITS_IN_WORD as usize];
-    // copies, as in s_find_hits_very_long()
-    let mut own_word: SShortPatternItems = *(*pattern_blk).one_word_items;
-    let one_word_items: *mut SShortPatternItems = &raw mut own_word;
-    let own_blk = SPHIPatternSearchBlk { one_word_items, ..*pattern_blk };
-    let pattern_blk: *const SPHIPatternSearchBlk = &raw const own_blk;
-    let multiword_items: *mut SLongPatternItems = (*pattern_blk).multi_word_items;
-    let extra_items: *mut SExtraLongPatternItems = (*multiword_items).extra_long_items;
-    let num_words: i32 = (*multiword_items).num_words;
+    let multiword_items = pattern_blk.long_items();
+    let extra_items = multiword_items.extra_long_items.as_deref().unwrap();
+    let num_words = multiword_items.num_words as usize;
+    let mut i: usize = 1;
 
-    i = 1;
-
-    *hit_array.add(0) = (*extra_items).num_places_in_word[0];
-    word_index = 1;
-    while word_index < num_words {
-        (*one_word_items).which_position_ptr = (&raw mut (*multiword_items).sll[word_index as usize]).cast();
-        (*one_word_items).match_mask = (*multiword_items).match_mask_l[word_index as usize];
+    hit_array[0] = extra_items.num_places_in_word[0];
+    for word_index in 1..num_words {
+        let word = multiword_items.long_word(word_index as i32);
+        let reach = extra_items.spacing[word_index - 1] + extra_items.num_places_in_word[word_index];
         pos = 0;
-        j = 0;
-        while j < i {
-            let last_offset: i32 = *hit_array.offset((j + word_index - 1) as isize);
-            twice_hits_one_word = _phi_blast_find_hits_short(
-                one_word_hit_array.as_mut_ptr(),
-                seq.offset(last_offset as isize),
-                MIN(
-                    len - last_offset,
-                    (*extra_items).spacing[(word_index - 1) as usize]
-                        + (*extra_items).num_places_in_word[word_index as usize],
-                ),
-                pattern_blk,
-            );
-            hit_index = 0;
-            while hit_index < twice_hits_one_word {
-                word_index2 = 0;
-                while word_index2 < word_index {
-                    hit_array1[(pos + word_index2) as usize] = *hit_array.offset((j + word_index2) as isize);
-                    word_index2 += 1;
-                }
-                hit_array1[(pos + word_index2) as usize] =
-                    hit_array1[(pos + word_index2 - 1) as usize] + one_word_hit_array[hit_index as usize] + 1;
-                hit_index += 2;
+        'hits: for hit in hit_array[..i].chunks_exact(word_index) {
+            let last_offset = hit[word_index - 1];
+            let rest = seq.get(last_offset as usize..).unwrap_or_default();
+            let twice_hits_one_word = _phi_blast_find_hits_short(&mut one_word_hit_array, &rest[..rest.len().min(reach as usize)], word);
+            for one_word_hit in one_word_hit_array[..twice_hits_one_word as usize].chunks_exact(2) {
+                let Some(new_hit) = hit_array1.get_mut(pos..pos + word_index + 1) else { break 'hits };
+                new_hit[..word_index].copy_from_slice(hit);
+                new_hit[word_index] = last_offset + one_word_hit[0] + 1;
                 pos += word_index + 1;
             }
-            j += word_index;
         }
         i = pos;
-        j = 0;
-        while j < pos {
-            *hit_array.offset(j as isize) = hit_array1[j as usize];
-            j += 1;
-        }
-        word_index += 1;
+        hit_array[..pos].copy_from_slice(&hit_array1[..pos]);
     }
-    j = 0;
-    while j < pos {
-        if *hit_array.offset((j + num_words - 1) as isize) == len {
-            i = 0;
-            while i < num_words {
-                *hit_array.offset(i as isize) = *hit_array.offset((i + j) as isize);
-                i += 1;
-            }
+    for j in (0..pos).step_by(num_words) {
+        if hit_array[j + num_words - 1] == len {
+            hit_array.copy_within(j..j + num_words, 0);
             return 0;
         }
-        j += num_words;
     }
     /* This point should never be reached. */
     -1
@@ -604,12 +517,13 @@ pub unsafe fn s_phi_blast_align_patterns(
     let mut pattern_pos_db: i32;
 
     let mut place_index: i32; /*index over places in pattern*/
-    let mut hit_array1: *mut i32 = null_mut();
-    let mut hit_array2: *mut i32 = null_mut();
     let gap_open: i32; /*gap opening penalty*/
     let gap_extend: i32; /*gap extension penalty*/
     let matrix: *mut *mut i32 = (*score_matrix).data;
-    let multiword_items: *mut SLongPatternItems = (*pattern_blk).multi_word_items;
+    let pattern_blk: &SPHIPatternSearchBlk = &*pattern_blk;
+    let multiword_items = pattern_blk.long_items();
+    let query = core::slice::from_raw_parts(query_seq, len_query_seq.max(0) as usize);
+    let db = core::slice::from_raw_parts(db_seq, len_db_seq.max(0) as usize);
 
     gap_open = (*score_options).gap_open;
     gap_extend = (*score_options).gap_extend;
@@ -620,49 +534,25 @@ pub unsafe fn s_phi_blast_align_patterns(
     end_db_match = len_db_seq - 1;
     local_score = 0;
 
-    if (*pattern_blk).flag_pattern_length == eOneWord {
-        s_phi_get_short_pattern(
-            query_seq,
-            len_query_seq,
-            &raw mut start_query_match,
-            &raw mut end_query_match,
-            pattern_blk,
-        );
-        s_phi_get_short_pattern(
-            db_seq,
-            len_db_seq,
-            &raw mut start_db_match,
-            &raw mut end_db_match,
-            pattern_blk,
-        );
-    } else if (*pattern_blk).flag_pattern_length == eMultiWord {
-        s_phi_get_long_pattern(
-            query_seq,
-            len_query_seq,
-            &raw mut start_query_match,
-            &raw mut end_query_match,
-            pattern_blk,
-        );
-        s_phi_get_long_pattern(
-            db_seq,
-            len_db_seq,
-            &raw mut start_db_match,
-            &raw mut end_db_match,
-            pattern_blk,
-        );
+    if pattern_blk.flag_pattern_length == eOneWord {
+        s_phi_get_short_pattern(query, &mut start_query_match, &mut end_query_match, pattern_blk);
+        s_phi_get_short_pattern(db, &mut start_db_match, &mut end_db_match, pattern_blk);
+    } else if pattern_blk.flag_pattern_length == eMultiWord {
+        s_phi_get_long_pattern(query, &mut start_query_match, &mut end_query_match, pattern_blk);
+        s_phi_get_long_pattern(db, &mut start_db_match, &mut end_db_match, pattern_blk);
     } else {
         let mut query_word: i32;
         let mut db_word: i32;
         let mut query_var_size: i32;
         let mut db_var_size: i32;
-        let extra_items: *mut SExtraLongPatternItems = (*multiword_items).extra_long_items;
+        let extra_items = multiword_items.extra_long_items.as_deref().unwrap();
 
-        hit_array1 = calloc(PHI_MAX_HIT as usize, size_of::<i32>()).cast();
-        hit_array2 = calloc(PHI_MAX_HIT as usize, size_of::<i32>()).cast();
+        let mut hit_array1 = vec![0i32; PHI_MAX_HIT as usize];
+        let mut hit_array2 = vec![0i32; PHI_MAX_HIT as usize];
         /* Populate the hit arrays by matching the pattern to the query and
         subject sequence segments. */
-        s_phi_get_extra_long_pattern(query_seq, len_query_seq, hit_array1, pattern_blk);
-        s_phi_get_extra_long_pattern(db_seq, len_db_seq, hit_array2, pattern_blk);
+        s_phi_get_extra_long_pattern(query, &mut hit_array1, pattern_blk);
+        s_phi_get_extra_long_pattern(db, &mut hit_array2, pattern_blk);
 
         db_match_offset = 0;
         query_match_offset = db_match_offset;
@@ -672,16 +562,16 @@ pub unsafe fn s_phi_blast_align_patterns(
         query_var_size = db_var_size;
 
         place_index = 0;
-        while place_index < (*extra_items).highest_place {
-            let pattern_word: i32 = (*multiword_items).input_pattern_masked[place_index as usize];
+        while place_index < extra_items.highest_place {
+            let pattern_word: i32 = multiword_items.input_pattern_masked[place_index as usize];
 
             if pattern_word < 0 {
-                query_var_size += *hit_array1.offset(query_word as isize)
-                    - *hit_array1.offset((query_word - 1) as isize)
-                    - (*extra_items).num_places_in_word[query_word as usize];
-                db_var_size += *hit_array2.offset(db_word as isize)
-                    - *hit_array2.offset((db_word - 1) as isize)
-                    - (*extra_items).num_places_in_word[db_word as usize];
+                query_var_size += hit_array1[(query_word) as usize]
+                    - hit_array1[(query_word - 1) as usize]
+                    - extra_items.num_places_in_word[query_word as usize];
+                db_var_size += hit_array2[(db_word) as usize]
+                    - hit_array2[(db_word - 1) as usize]
+                    - extra_items.num_places_in_word[db_word as usize];
             } else if pattern_word == kMaskAaAlphabetBits {
                 query_var_size += 1;
                 db_var_size += 1;
@@ -718,17 +608,17 @@ pub unsafe fn s_phi_blast_align_patterns(
                 query_var_size = db_var_size;
             }
 
-            if query_match_offset + query_var_size >= *hit_array1.offset(query_word as isize) {
+            if query_match_offset + query_var_size >= hit_array1[(query_word) as usize] {
                 query_word += 1;
             }
-            if db_match_offset + db_var_size >= *hit_array2.offset(db_word as isize) {
+            if db_match_offset + db_var_size >= hit_array2[(db_word) as usize] {
                 db_word += 1;
             }
             place_index += 1;
         }
 
-        sfree!(hit_array1);
-        sfree!(hit_array2);
+        drop(hit_array1);
+        drop(hit_array2);
 
         return local_score;
     }
@@ -736,8 +626,8 @@ pub unsafe fn s_phi_blast_align_patterns(
     pattern_pos_query = start_query_match;
     pattern_pos_db = start_db_match;
     while pattern_pos_query <= end_query_match || pattern_pos_db <= end_db_match {
-        if (*multiword_items).input_pattern_masked[pattern_pos_query as usize] != kMaskAaAlphabetBits
-            && (*multiword_items).input_pattern_masked[pattern_pos_db as usize] != kMaskAaAlphabetBits
+        if multiword_items.input_pattern_masked[pattern_pos_query as usize] != kMaskAaAlphabetBits
+            && multiword_items.input_pattern_masked[pattern_pos_db as usize] != kMaskAaAlphabetBits
         {
             gap_prelim_edit_block_add(align_script, eGapAlignSub, 1);
             pattern_pos_query += 1;
@@ -746,14 +636,14 @@ pub unsafe fn s_phi_blast_align_patterns(
             db_seq = db_seq.add(1);
         } else {
             query_match_offset = 0;
-            while (*multiword_items).input_pattern_masked[pattern_pos_query as usize] == kMaskAaAlphabetBits
+            while multiword_items.input_pattern_masked[pattern_pos_query as usize] == kMaskAaAlphabetBits
                 && pattern_pos_query <= end_query_match
             {
                 pattern_pos_query += 1;
                 query_match_offset += 1;
             }
             db_match_offset = 0;
-            while (*multiword_items).input_pattern_masked[pattern_pos_db as usize] == kMaskAaAlphabetBits
+            while multiword_items.input_pattern_masked[pattern_pos_db as usize] == kMaskAaAlphabetBits
                 && pattern_pos_db <= end_db_match
             {
                 pattern_pos_db += 1;

@@ -777,8 +777,7 @@ fn nucleotide_patterns() {
             (*sbp).reward = 1; (*sbp).penalty = -3;
             let rf = k!(s, blast_res_freq_new(sbp));
             k!(s, blast_res_freq_std_comp(sbp, rf));
-            let mut short: SShortPatternItems = std::mem::zeroed();
-            let mut items: SDNAShortPatternItems = std::mem::zeroed();
+            let mut short = Box::new(SShortPatternItems { match_mask: 0, which_position_ptr: None, dna_items: None });
             // whichPositionPtr as s_ParsePattern leaves it: for each letter, bits of the positions it fits.
             let text = t.to_str().unwrap();
             let mut sets: Vec<u32> = vec![];
@@ -787,14 +786,15 @@ fn nucleotide_patterns() {
                 if let Some(x) = e.strip_prefix("x(") { for _ in 0..x[..1].parse::<i32>().unwrap() { sets.push(15) } }
                 else if e.starts_with('[') { sets.push(e.trim_matches(['[', ']']).chars().map(set).sum()) } else { sets.push(set(e.chars().next().unwrap())) }
             }
-            let mut which = vec![0i32; 256];
+            let mut which = Box::new([0i32; 256]);
             for c in 0..4 { for (i, &p) in sets.iter().enumerate() { if p >> c & 1 != 0 { which[c] |= 1 << i } } }
             short.match_mask = 1 << (sets.len() - 1);
-            short.which_position_ptr = which.as_mut_ptr();
-            short.dna_items = &mut items;
+            short.which_position_ptr = Some(which);
+            short.dna_items = Some(Box::new(std::mem::zeroed()));
             let mut blk: SPHIPatternSearchBlk = std::mem::zeroed();
-            (blk.flag_pattern_length, blk.one_word_items, blk.min_pattern_match_length) = (eOneWord, &mut short, sets.len() as i32);
+            (blk.flag_pattern_length, blk.one_word_items, blk.min_pattern_match_length) = (eOneWord, Some(short), sets.len() as i32);
             k!(s, s_init_dna_pattern(&mut blk));
+            let items = blk.one_word_items.as_ref().unwrap().dna_items.as_ref().unwrap();
             for i in 0..256 { say!(o, "{:x} {:x}", items.dn_awhich_prefix_positions[i], items.dn_awhich_suffix_positions[i]) }
             let mut total = 0;
             for _ in 0..60 {
@@ -802,7 +802,11 @@ fn nucleotide_patterns() {
                 let packed: Vec<u8> = (0..len / 4 + 4).map(|_| g.below(256) as u8).collect();
                 let mut hits = vec![0i32; 4000];
                 for pos in [0, 1] {
-                    let k = k!(s, s_find_hits_short_dna(hits.as_mut_ptr(), packed.as_ptr(), pos, len, &blk));
+                    let k = if s == Side::C {
+                        c_fn!(oracle_pattern__s_FindHitsShortDNA: unsafe extern "C-unwind" fn(*mut i32, *const u8, i32, i32, *const SPHIPatternSearchBlk) -> i32)(hits.as_mut_ptr(), packed.as_ptr(), pos, len, &blk)
+                    } else {
+                        blast_rs::algo::blast::core::pattern::s_find_hits_short_dna(&mut hits, &packed, pos, len, blk.short_word())
+                    };
                     say!(o, "{k} {:?}", &hits[..k as usize]);
                     total += k;
                 }
@@ -815,13 +819,13 @@ fn nucleotide_patterns() {
         }
         // Several words: prefixes and suffixes of each.
         let mut long: Box<SLongPatternItems> = Box::new(std::mem::zeroed());
-        let mut items: Box<SDNALongPatternItems> = Box::new(std::mem::zeroed());
         long.num_words = 3;
-        long.dna_items = &mut *items;
+        long.dna_items = Some(Box::new(std::mem::zeroed()));
         for w in 0..3 { long.match_mask_l[w] = 1 << (5 + w); for c in 0..256 { long.sll[w][c] = (g.next() & 0x3ff) as i32 } }
         let mut blk: SPHIPatternSearchBlk = std::mem::zeroed();
-        (blk.flag_pattern_length, blk.multi_word_items) = (eMultiWord, &mut *long);
+        (blk.flag_pattern_length, blk.multi_word_items) = (eMultiWord, Some(long));
         k!(s, s_init_dna_pattern(&mut blk));
+        let items = blk.long_items().dna_items.as_ref().unwrap();
         for w in 0..3 { say!(o, "{:?} {:?}", items.dn_aprefix_sll[w], items.dn_asuffix_sll[w]) }
     });
 }
@@ -1069,6 +1073,23 @@ fn option_checks() {
 }
 /// Patterns too long for a table of words that are extended over all their variants.
 #[test]
+fn packed_patterns() {
+    both("s_PackPattern", |s, o| {
+        let mut g = Rng(21);
+        for n in 0..=30usize {
+            for _ in 0..20 {
+                let v: Vec<u8> = (0..n).map(|_| g.below(3) as u8).collect();
+                let packed = if s == Side::C {
+                    unsafe { c_fn!(oracle_phi_lookup__s_PackPattern: unsafe extern "C-unwind" fn(*const u8, i32) -> i32)(v.as_ptr(), n as i32) }
+                } else {
+                    blast_rs::algo::blast::core::phi_lookup::s_pack_pattern(&v)
+                };
+                say!(o, "{v:?} {packed}");
+            }
+        }
+    });
+}
+#[test]
 fn very_long_patterns() {
     let mut found = 0;
     for (n, pattern) in ["G-A-C-W-x(35)-H-K-L-Y-x(40)-T-D-R-C", "G-A-x(50)-C-W-H-K-L-x(31)-Y-T", "G-A-C-x(5,30)-W-H-x(10,40)-K-[LIVM]", "G-A-C-W-H-K-L-Y-T-D-R-C-x(100)-G-A-C-W-x(60)-[WF]-{P}-H-K",
@@ -1097,21 +1118,24 @@ fn very_long_patterns() {
             (*sbp).name = Some(c"BLOSUM62".into());
             k!(s, blast_score_blk_matrix_fill(sbp, None));
             k!(s, blast_score_blk_kbp_ideal_calc(sbp));
-            let (mut e, buf, mut blk) = (Messages::new(s), libc::strdup(text.as_ptr()), null_mut());
-            say!(o, "{}", with_messages!(s, phi_lookup::sphi_pattern_search_blk_new, oracle_phi_lookup__SPHIPatternSearchBlkNew, (A buf, B 0, C sbp, D &mut blk; e)));
-            say!(o, "{} {}", blk.is_null(), e.text());
+            let (mut e, mut blk) = (Messages::new(s), None::<Box<SPHIPatternSearchBlk>>);
+            say!(o, "{}", with_messages!(s, phi_lookup::sphi_pattern_search_blk_new, oracle_phi_lookup__SPHIPatternSearchBlkNew, (A text.as_c_str().into(), B 0, C sbp, D &mut blk; e)));
+            say!(o, "{} {}", blk.is_none(), e.text());
             k!(s, blast_score_blk_free(sbp));
-            if !blk.is_null() {
-                say!(o, "length {} probability {}", (*blk).flag_pattern_length, hex((*blk).pattern_probability));
+            if let Some(blk) = blk {
+                say!(o, "length {} probability {}", blk.flag_pattern_length, hex(blk.pattern_probability));
                 let mut v = vec![0i32; 20000];
                 for from in [0, 1, 200] {
-                    let k = k!(s, find_pattern_hits(v.as_mut_ptr(), q.as_ptr().add(from), (q.len() - from) as i32, 0, blk));
+                    let k = if s == Side::C {
+                        c_fn!(oracle_pattern__FindPatternHits: unsafe extern "C-unwind" fn(*mut i32, *const u8, i32, u8, *const SPHIPatternSearchBlk) -> i32)(v.as_mut_ptr(), q.as_ptr().add(from), (q.len() - from) as i32, 0, &*blk)
+                    } else {
+                        blast_rs::algo::blast::core::pattern::find_pattern_hits(&mut v, &q[from..], (q.len() - from) as i32, 0, &blk)
+                    };
                     say!(o, "{k} {:?}", &v[..k as usize]);
                     hits.set(hits.get() + k);
                 }
-                k!(s, sphi_pattern_search_blk_free(blk));
+                give_back(s, oracle_phi_lookup__SPHIPatternSearchBlkFree as _, Some(blk));
             }
-            libc::free(buf.cast());
         });
         println!("{pattern}: {}", hits.get());
         found += hits.get();
@@ -1122,8 +1146,6 @@ fn very_long_patterns() {
 /// C keeps the word that is searched for in the pattern itself, so threads disturb each other (BLAST-B066). Only the port is tested.
 #[test]
 fn very_long_pattern_in_threads() {
-    struct Shared(*mut SPHIPatternSearchBlk);
-    unsafe impl Sync for Shared {}
     let s = Side::Rust;
     let mut g = Rng(77);
     let seqs: Vec<Vec<u8>> = (0..200).map(|_| {
@@ -1142,21 +1164,51 @@ fn very_long_pattern_in_threads() {
         (*sbp).name = Some(c"BLOSUM62".into());
         k!(s, blast_score_blk_matrix_fill(sbp, None));
         k!(s, blast_score_blk_kbp_ideal_calc(sbp));
-        let (buf, mut blk) = (libc::strdup(c"G-A-C-x(3,30)-H-K-L-Y-x(3,30)-D-R-W".as_ptr()), null_mut());
-        assert_eq!(blast_rs::algo::blast::core::phi_lookup::sphi_pattern_search_blk_new(buf, 0, sbp, &mut blk, None), 0);
-        let shared = Shared(blk);
+        let mut blk = None;
+        assert_eq!(blast_rs::algo::blast::core::phi_lookup::sphi_pattern_search_blk_new(c"G-A-C-x(3,30)-H-K-L-Y-x(3,30)-D-R-W".into(), 0, sbp, &mut blk, None), 0);
+        let blk = blk.unwrap();
         let search = |q: &Vec<u8>| {
             let mut v = vec![0i32; 20000];
-            let shared = &shared;
-            let n = blast_rs::algo::blast::core::pattern::find_pattern_hits(v.as_mut_ptr(), q.as_ptr(), q.len() as i32, 0, shared.0);
+            let n = blast_rs::algo::blast::core::pattern::find_pattern_hits(&mut v, q, q.len() as i32, 0, &blk);
             v.truncate(n as usize);
             v
         };
         let alone: Vec<_> = seqs.iter().map(search).collect();
         assert!(alone.iter().filter(|v| !v.is_empty()).count() > 100);
         std::thread::scope(|t| for _ in 0..8 { t.spawn(|| for _ in 0..50 { for (q, v) in seqs.iter().zip(&alone) { assert!(search(q) == *v) } }); });
-        k!(s, sphi_pattern_search_blk_free(blk));
         k!(s, blast_score_blk_free(sbp));
-        libc::free(buf.cast());
     }
+}
+
+/// Where C writes or reads outside of its arrays (BLAST-B067 to B069). Only the port is tested.
+#[test]
+fn patterns_that_c_cannot_take() {
+    use blast_rs::algo::blast::core::pattern::find_pattern_hits;
+    let s = Side::Rust;
+    let sbp = unsafe { k!(s, blast_score_blk_new(BLASTAA_SEQ_CODE as u8, 1)) };
+    unsafe { (*sbp).name = Some(c"BLOSUM62".into()) };
+    unsafe { k!(s, blast_score_blk_matrix_fill(sbp, None)) };
+    let make = |pattern: &CStr| {
+        let (mut blk, mut e) = (None, vec![]);
+        let status = unsafe { blast_rs::algo::blast::core::phi_lookup::sphi_pattern_search_blk_new(pattern.into(), 0, sbp, &mut blk, Some(&mut e)) };
+        (status, blk.unwrap(), e.len())
+    };
+    for p in [c"A-x(", c"A-x(3", c"A-x(3,", c"A-x(3,5", c"A(", c"A(3", c"{A", c"{", c"[A", c"A(331)", c"A(200000)", c"A-x(400,401)-A"] {
+        let (status, _, messages) = make(p);
+        assert_eq!((status, messages), (-1, 1), "{p:?}");
+    }
+    let many = encode(&"A".repeat(35000), true);
+    let mut v = vec![0i32; 20000];
+    for p in [c"-", c"A(-5)"] {
+        let (status, blk, _) = make(p);
+        assert_eq!((status, find_pattern_hits(&mut v, &many, 35000, 0, &blk)), (0, 0), "{p:?}");
+    }
+    for p in [c"A-x(5)-A", c"A-x(35)-A", c"A-x(0,400)-A", c"A-x(1,9)-x(1,9)-x(1,9)-x(1,9)-x(1,9)-x(1,9)-x(1,9)-x(1,9)-A", c"\xe9-A", c"A-x(a,b)-A"] {
+        let (status, blk, _) = make(p);
+        assert_eq!(status, 0, "{p:?}");
+        let n = find_pattern_hits(&mut v, &many, 35000, 0, &blk);
+        println!("{p:?}: {n}");
+        assert!(n % 2 == 0 && v[..n as usize].chunks(2).all(|h| 0 <= h[1] && h[1] <= h[0] && h[0] < 35000), "{p:?}");
+    }
+    unsafe { k!(s, blast_score_blk_free(sbp)) };
 }

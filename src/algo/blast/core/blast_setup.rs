@@ -1162,16 +1162,18 @@ pub unsafe fn blast_set_phi_pattern_info(
     (*query_info).pattern_info = sphi_query_info_new();
 
     /* If pattern is not found in query, return failure status. */
+    let pattern_blk = &*pattern_blk;
+    let pattern = pattern_blk.pattern.as_ref().unwrap();
     num_patterns = phi_get_pattern_occurrences(pattern_blk, query, lookup_segments, k_is_na, query_info);
     if num_patterns == 0 {
         if blast_message.is_some() {
-            let text = STR!("The pattern ", CStr::from_ptr((*pattern_blk).pattern).to_bytes(), " was not found in the query.");
+            let text = STR!("The pattern ", pattern.to_bytes(), " was not found in the query.");
             blast_message_write(blast_message, eBlastSevWarning, kBlastMessageNoContext, &CText::within(text, 512));
         }
         return -1;
     } else if num_patterns == INT4_MAX {
         if blast_message.is_some() {
-            let text = STR!("The pattern (", CStr::from_ptr((*pattern_blk).pattern).to_bytes(), ") may not cover the entire query.");
+            let text = STR!("The pattern (", pattern.to_bytes(), ") may not cover the entire query.");
             blast_message_write(blast_message, eBlastSevWarning, kBlastMessageNoContext, &CText::within(text, 512));
         }
         return -1;
@@ -1185,7 +1187,7 @@ pub unsafe fn blast_set_phi_pattern_info(
 
     /* Also needed for formatting. */
     (*(*query_info).pattern_info).pattern =
-        blast_mem_dup((*pattern_blk).pattern.cast(), 1 + CStr::from_ptr((*pattern_blk).pattern).count_bytes()).cast();
+        blast_mem_dup(pattern.as_ptr().cast(), 1 + pattern.count_bytes()).cast();
 
     /* Save minimal pattern length in the length adjustment field, because
     that is essentially its meaning. */

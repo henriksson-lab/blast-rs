@@ -217,3 +217,23 @@ s_GetNuclValuesArray | -normal | returns them
 s_GetNuclValuesArray | -non_affine | returns them
 s_GetNuclValuesArray | -gap_open_max | returns them
 s_GetNuclValuesArray | -gap_extend_max | returns them
+SPHIPatternSearchBlkFree | gone | SPHIPatternSearchBlk owns its memory
+_PHIBlastFindHitsShort | -len1 | the slice has a length
+_PHIBlastFindHitsShort | -pattern_blk | the word as an argument, as threads share the pattern
+_PHIBlastFindHitsShort | +word | the word as an argument, as threads share the pattern
+s_FindHitsShortDNA | -pattern_blk | the word as an argument, as threads share the pattern
+s_FindHitsShortDNA | +word | the word as an argument, as threads share the pattern
+s_FindHitsShortHead | -pattern_blk | the word as an argument, as threads share the pattern
+s_FindHitsShortHead | +word | the word as an argument, as threads share the pattern
+_PHIPatternWordsLeftShift | -numWords | the slice has a length
+_PHIPatternWordsBitwiseOr | -numWords | the slice has a length
+_PHIPatternWordsBitwiseAnd | -numWords | the slice has a length
+_PHIPatternWordsBitwiseAnd | -a | it is the result, or copied there before
+s_LenOfL | -numWords | the slice has a length
+s_FindHitsLong | -len1 | the slice has a length
+s_PackPattern | -length | the slice has a length
+s_MakePatternUpperCase | -pattern_out | returns the text
+s_MakePatternUpperCase | -length | returns the text
+s_PHIGetShortPattern | -len | the slice has a length
+s_PHIGetLongPattern | -len | the slice has a length
+s_PHIGetExtraLongPattern | -len | the slice has a length

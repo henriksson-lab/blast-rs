@@ -157,3 +157,12 @@ read_line | place | of blast_stat.rs: fgets()
 report_unsupported | place | of blast_stat.rs: messages that are twice in C
 skip_spaces | place | of blast_stat.rs: a loop over isspace() in C
 tokens | place | of blast_stat.rs: strtok()
+PHIBlastScanSubject | numbers | the number of bytes of packed DNA, for the slice
+PHIGetPatternOccurrences | numbers | the number of bytes of packed DNA, for the slice
+PHIGetPatternOccurrences | calls | the array of hits is a Vec
+s_FindHitsLong | calls | the arrays are Vecs
+s_PHIBlastAlignPatterns | calls | the arrays are Vecs
+s_PHIGetLongPattern | calls | the arrays are Vecs
+s_PackLongPattern | calls | the loop that s_PackPattern has too
+save_hit | place | of pattern.rs: checks the size of the array, and has the two lines that are in each search in C
+scan_range | place | of phi_lookup.rs: sscanf() with "%d,%d"

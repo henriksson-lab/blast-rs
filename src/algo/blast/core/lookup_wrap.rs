@@ -9,14 +9,14 @@ use crate::algo::blast::core::blast_encoding::BLASTAA_SIZE;
 use crate::algo::blast::core::blast_filter::blast_mask_unsupported_aa;
 use crate::algo::blast::core::blast_message::{Blast_Message, blast_message_write, eBlastSevError, kBlastMessageNoContext};
 use crate::algo::blast::core::blast_nalookup::{BlastMBLookupTable, BlastNaHashLookupTable, BlastNaLookupTable, BlastSmallNaLookupTable, blast_choose_na_lookup_table, blast_mb_lookup_table_destruct, blast_mb_lookup_table_new, blast_na_hash_lookup_table_destruct, blast_na_hash_lookup_table_new, blast_na_lookup_table_destruct, blast_na_lookup_table_new, blast_small_na_lookup_table_destruct, blast_small_na_lookup_table_new};
-use crate::algo::blast::core::c_array::text_ptr;
 use crate::algo::blast::core::blast_options::{ELookupTableType, LookupTableOptions, QuerySetUpOptions, eAaLookupTable, eCompressedAaLookupTable, eIndexedMBLookupTable, eMBLookupTable, eMixedMBLookupTable, eNaHashLookupTable, eNaLookupTable, ePhiLookupTable, ePhiNaLookupTable, eRPSLookupTable, eSmallNaLookupTable};
 use crate::algo::blast::core::blast_rps::BlastRPSInfo;
 use crate::algo::blast::core::blast_seqsrc::BlastSeqSrc;
 use crate::algo::blast::core::blast_stat::BlastScoreBlk;
 use crate::algo::blast::core::lookup_util::estimate_num_table_entries;
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT2_MAX, TRUE};
-use crate::algo::blast::core::phi_lookup::{sphi_pattern_search_blk_free, sphi_pattern_search_blk_new};
+use crate::algo::blast::core::pattern::SPHIPatternSearchBlk;
+use crate::algo::blast::core::phi_lookup::sphi_pattern_search_blk_new;
 
 // ===== include/algo/blast/core/lookup_wrap.h =====
 
@@ -239,10 +239,10 @@ pub unsafe fn lookup_table_wrap_init_mt(
         ePhiLookupTable | ePhiNaLookupTable => {
             let k_is_dna: Boolean = ((*lookup_options).lut_type == ePhiNaLookupTable) as Boolean;
             status = sphi_pattern_search_blk_new(
-                text_ptr(&(*lookup_options).phi_pattern).cast_mut(),
+                (*lookup_options).phi_pattern.as_ref().unwrap().as_text(),
                 k_is_dna,
                 sbp,
-                (&raw mut (*lookup_wrap).lut).cast(),
+                &mut *(&raw mut (*lookup_wrap).lut).cast::<Option<Box<SPHIPatternSearchBlk>>>(),
                 error_msg,
             );
         }
@@ -280,7 +280,7 @@ pub unsafe extern "C-unwind" fn lookup_table_wrap_free(mut lookup: *mut LookupTa
             (*lookup).lut = null_mut();
         }
         ePhiLookupTable | ePhiNaLookupTable => {
-            (*lookup).lut = sphi_pattern_search_blk_free((*lookup).lut.cast()).cast();
+            drop((*(&raw mut (*lookup).lut).cast::<Option<Box<SPHIPatternSearchBlk>>>()).take());
         }
         eRPSLookupTable => {
             (*lookup).lut = rps_lookup_table_destruct((*lookup).lut.cast()).cast();

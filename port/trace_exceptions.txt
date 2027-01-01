@@ -73,3 +73,5 @@ ListNodeNew | function | C has the list of matrices, which is a constant table i
 ListNodeAdd | function | C has the list of matrices, which is a constant table in the port. Compared directly in tests/diff_direct.rs
 ListNodeAddPointer | function | C has the list of matrices, which is a constant table in the port. Compared directly in tests/diff_direct.rs
 ListNodeFree | function | C has the list of matrices, which is a constant table in the port. Compared directly in tests/diff_direct.rs
+Blast_ResFreqFree | function | in SPHIPatternSearchBlkNew it is called before the pattern is read, so also if that fails. It returns nothing to compare
+s_PackPattern | function | also called by s_PackLongPattern, which has the same loop in C. Compared directly in tests/diff_direct.rs

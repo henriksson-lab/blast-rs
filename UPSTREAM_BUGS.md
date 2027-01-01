@@ -868,3 +868,57 @@ If the text is as long as what is appended, and there is no room, n + n bytes ar
 Patterns that are too long when all variants are written out (`eVeryLong`) are searched word by word, and the current word is put into `pattern_blk->one_word_items`, which all threads share. `phi_gapalign.c:451` (`s_PHIGetExtraLongPattern`) does the same. Workaround: `-num_threads 1`. Suggested fix: local copies of `SShortPatternItems` and, for DNA, of its `dna_items`.
 
 Security: before it was fixed, the port stopped with several threads as an index passed the end of `hitArray1` (`PHI_MAX_HIT` elements, on the stack). C has no check there, so it may write past the array; that wasn't looked for.
+
+### BLAST-B067: PHI-BLAST writes past an array if a long pattern has more than 10000 matches
+- Type: memory (CWE-787)
+- Effect: memory-write
+- Trigger: rare-valid-input
+- Severity: high
+- Security: possible
+- Evidence: reproduced
+- Location: algo/blast/core/pattern.c:347, s_FindHitsLong
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (2027-01-01); reported: unknown
+- Port: fixed
+
+`psiblast -phi_pattern` with `A-x(35)-A`, and a subject that has 11000 times `A` in a row: abort; 35000 times: segfault; 9000 times: fine. `hitArray` of `PHIBlastScanSubject` has `PHI_MAX_HIT` (20000) elements, two for each match, on the stack. Only the search for patterns of one word (`_PHIBlastFindHitsShort`) stops there; `A-x(5)-A` works. The sequence can come from a database of someone else. The pattern `A-x(0,400)-A`, and one with eight times `x(1,9)` and an `A` at both ends, crash with the 9000; by the source that is `hitArray1` of `s_FindHitsVeryLong`, which has no check either.
+
+The port keeps the first 10000 matches of a subject, as the original does for short patterns. Suggested fix: the check of `_PHIBlastFindHitsShort` in all of them.
+
+### BLAST-B068: A PHI-BLAST pattern with a bracket that is not closed is read past its end
+- Type: memory (CWE-125)
+- Effect: memory-read
+- Trigger: malformed-file
+- Severity: medium
+- Security: possible
+- Evidence: sanitizer
+- Location: algo/blast/core/phi_lookup.c:590, SPHIPatternSearchBlkNew
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (2027-01-01); reported: unknown
+- Port: fixed
+
+`psiblast -phi_pattern` with `A-x(3`, `A(3` or `{A`. The loops at lines 477, 517, 572 and 590 look for the closing bracket without a check for the end, in whatever follows in memory. Without the guarded allocator the result depends on that: some are searched as if they were complete, some aren't found. Suggested fix: stop at the 0, as it does for `[`. The port gives an error.
+
+### BLAST-B069: A PHI-BLAST pattern with a large repeat count writes past an array
+- Type: memory (CWE-787)
+- Effect: memory-write
+- Trigger: malformed-file
+- Severity: high
+- Security: possible
+- Evidence: sanitizer
+- Location: algo/blast/core/phi_lookup.c:591, SPHIPatternSearchBlkNew
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (2027-01-01); reported: unknown
+- Port: fixed
+
+`psiblast -phi_pattern` with `A(400)`, `A(5000)` or `A(200000)`: a crash in the guarded allocator. `inputPatternMasked` has 330 elements; the loop writes as many as the pattern says, and the check at line 602 comes after it. Without the guarded allocator the message "Pattern is too long" comes after the write. By the source, a pattern without letters (`-`) writes one byte before `localPattern` at line 635. Suggested fix: the check inside of the loop, as for `x(400,401)`.
+
+### BLAST-B070: A PHI-BLAST pattern without numbers in a range uses variables that were not set
+- Type: uninitialized (CWE-457)
+- Effect: crash
+- Trigger: malformed-file
+- Severity: medium
+- Security: possible
+- Evidence: reproduced
+- Location: algo/blast/core/phi_lookup.c:487, SPHIPatternSearchBlkNew
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (2027-01-01); reported: unknown
+- Port: fixed
+
+`psiblast -phi_pattern` with `A-x(a,b)-A`: segfault. The result of `sscanf` isn't checked, and `minWildcard` and `maxWildcard` have no value; that this is the cause of the crash is from the source. The port takes them as 0. Suggested fix: an error unless `sscanf` returns 2.
