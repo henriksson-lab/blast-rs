@@ -4243,26 +4243,26 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
                     /* remove all HSPs computed for the current query */
                     index2 = 0;
                     while index2 < (*hsp_list).hspcnt {
-                        let context2: i32 = (**(*hsp_list).hsp_array.offset(index2 as isize)).context;
+                        let context2: i32 = (**(*hsp_list).hsps_ptr().offset(index2 as isize)).context;
                         let q_index2: i32 = blast_get_query_index_from_context(context2, program_number);
 
                         if q_index2 != query_index {
                             blast_hsp_list_save_hsp(
                                 new_hsp_list,
-                                *(*hsp_list).hsp_array.offset(index2 as isize),
+                                *(*hsp_list).hsps_ptr().offset(index2 as isize),
                             );
 
                             status = blast_interval_tree_add_hsp(
-                                *(*hsp_list).hsp_array.offset(index2 as isize),
+                                *(*hsp_list).hsps_ptr().offset(index2 as isize),
                                 tree,
                                 query_info,
                                 eQueryAndSubject,
                             );
 
-                            *(*hsp_list).hsp_array.offset(index2 as isize) = null_mut();
+                            *(*hsp_list).hsps_ptr().offset(index2 as isize) = null_mut();
                         } else {
-                            *(*hsp_list).hsp_array.offset(index2 as isize) =
-                                blast_hsp_free(*(*hsp_list).hsp_array.offset(index2 as isize));
+                            *(*hsp_list).hsps_ptr().offset(index2 as isize) =
+                                blast_hsp_free(*(*hsp_list).hsps_ptr().offset(index2 as isize));
                         }
                         index2 += 1;
                     }

@@ -47,7 +47,7 @@ unsafe fn show_list(o: &mut String, l: *mut BlastHSPList) {
     unsafe {
         if l.is_null() { say!(o, "no list"); return }
         say!(o, "oid {} query {} n {} best {}", (*l).oid, (*l).query_index, (*l).hspcnt, hex((*l).best_evalue));
-        for i in 0..(*l).hspcnt as usize { show_hsp(o, *(*l).hsp_array.add(i)) }
+        for i in 0..(*l).hspcnt as usize { show_hsp(o, *(*l).hsps_ptr().add(i)) }
     }
 }
 /// Hits of `queries` queries (`contexts` each) to many sequences, ties included.
@@ -225,7 +225,7 @@ fn lists_of_hits() {
         let r = results(s, 12, 1, 1, 30, 100);
         let l = &**(*r).hitlist_array;
         let mut n = 0;
-        for i in 0..l.hsplist_count as usize { let h = &**l.hsplist_array.add(i); for j in 0..h.hspcnt as usize { (**h.hsp_array.add(j)).pat_info = Some(Box::new(SPHIHspInfo { index: n % 4, length: 0 })); n += 3 } }
+        for i in 0..l.hsplist_count as usize { let h = &**l.hsplist_array.add(i); for j in 0..h.hspcnt as usize { (**h.hsps_ptr().add(j)).pat_info = Some(Box::new(SPHIHspInfo { index: n % 4, length: 0 })); n += 3 } }
         let mut q: SPHIQueryInfo = std::mem::zeroed();
         say!(o, "{} {}", k!(s, phi_blast_hsp_results_split(r, null())).is_null(), k!(s, phi_blast_hsp_results_split(r, &q)).is_null());
         q.num_patterns = 5;
@@ -743,7 +743,7 @@ fn copied_lists() {
             let l = list(s, n, 0, &v);
             let c = k!(s, blast_hsp_list_dup(l));
             say!(o, "{} {} {} {}", (*c).oid, (*c).hspcnt, (*c).hsp_max, (*c).allocated);
-            for i in 0..(*c).hspcnt as usize { assert!(*(*c).hsp_array.add(i) != *(*l).hsp_array.add(i)); show_hsp(o, *(*c).hsp_array.add(i)) }
+            for i in 0..(*c).hspcnt as usize { assert!(*(*c).hsps_ptr().add(i) != *(*l).hsps_ptr().add(i)); show_hsp(o, *(*c).hsps_ptr().add(i)) }
             k!(s, blast_hsp_list_free(l));
             k!(s, blast_hsp_list_free(c));
         }

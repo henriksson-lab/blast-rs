@@ -63,7 +63,7 @@ pub unsafe extern "C-unwind" fn s_hsp_list_normalize_scores(
     let mut hsp_index: i32;
     hsp_index = 0;
     while hsp_index < (*hsp_list).hspcnt {
-        let hsp: *mut BlastHSP = *(*hsp_list).hsp_array.offset(hsp_index as isize);
+        let hsp: *mut BlastHSP = *(*hsp_list).hsps_ptr().offset(hsp_index as isize);
 
         (*hsp).score = blast_nint((*hsp).score as f64 / score_divisor) as i32;
         /* Compute the bit score using the newly computed scaled score. */
@@ -119,7 +119,7 @@ pub unsafe extern "C-unwind" fn s_adjust_evalues_for_composition(
         let combined_p_value: f64; /* combination of two P-values */
 
         /* HSP for this iteration */
-        let hsp: *mut BlastHSP = *(*hsp_list).hsp_array.offset(hsp_index as isize);
+        let hsp: *mut BlastHSP = *(*hsp_list).hsps_ptr().offset(hsp_index as isize);
         /* Original E-value, saved if diagnostics are printed. */
         (*hsp).evalue *= db_to_sequence_scale;
 
@@ -404,7 +404,7 @@ pub unsafe extern "C-unwind" fn s_hitlist_evaluate_and_purge(
         blast_hsp_list_reap_by_evalue(hsp_list, (*hit_params).options);
         if (*hsp_list).hspcnt > 0 {
             *pbest_evalue = (*hsp_list).best_evalue;
-            *pbest_score = (**(*hsp_list).hsp_array.add(0)).score;
+            *pbest_score = (**(*hsp_list).hsps_ptr().add(0)).score;
         }
     }
     if status == 0 { 0 } else { -1 }
@@ -474,7 +474,7 @@ pub unsafe extern "C-unwind" fn s_compute_num_identities(
 
     i = 0;
     while i < (*hsp_list).hspcnt {
-        let hsp: *mut BlastHSP = *(*hsp_list).hsp_array.offset(i as isize);
+        let hsp: *mut BlastHSP = *(*hsp_list).hsps_ptr().offset(i as isize);
 
         /* Initialize the query */
         if program_number == eBlastTypeBlastx && k_is_out_of_frame != 0 {
@@ -3016,7 +3016,7 @@ pub unsafe extern "C-unwind" fn blast_redo_alignment_core_mt(
 
                         local_match = *these_matches.offset(b as isize);
 
-                        if (*local_match).hsp_array.is_null() {
+                        if (*local_match).hsp_array.is_none() {
                             if !seq_src.is_null() {
                                 b += 1;
                                 continue 'l6;
@@ -3086,7 +3086,7 @@ pub unsafe extern "C-unwind" fn blast_redo_alignment_core_mt(
                         *p_status_code = s_result_hsp_to_distinct_align(
                             incoming_align_set,
                             &mut num_aligns,
-                            (*local_match).hsp_array,
+                            (*local_match).hsps_ptr(),
                             (*local_match).hspcnt,
                             context_index,
                             query_info,
@@ -3194,7 +3194,7 @@ pub unsafe extern "C-unwind" fn blast_redo_alignment_core_mt(
                         }
 
                         if (*hsp_list).hspcnt > 1 {
-                            s_hitlist_reap_contained((*hsp_list).hsp_array, &raw mut (*hsp_list).hspcnt);
+                            s_hitlist_reap_contained((*hsp_list).hsps_ptr(), &raw mut (*hsp_list).hspcnt);
                         }
                         *p_status_code = s_hitlist_evaluate_and_purge(
                             &raw mut best_score,

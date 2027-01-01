@@ -3,7 +3,7 @@
 use core::ptr::{null, null_mut};
 use libc::{calloc, malloc, memset};
 use ncbi_toolkit::c_compat::getenv;
-use crate::algo::blast::core::c_array::{ptr, ptr_mut};
+use crate::algo::blast::core::c_array::{CArray, ptr, ptr_mut};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, CODON_LENGTH, NUM_FRAMES, SBlastProgress, SBlastTargetTranslation, SPHIQueryInfo, TInterruptFnPtr, eTracebackSearch, sfree};
 use crate::algo::blast::core::blast_encoding::{BLASTAA_SIZE, EBlastEncoding, eBlastEncodingNcbi4na, eBlastEncodingNucleotide, eBlastEncodingProtein};
 use crate::algo::blast::core::blast_gapalign::{BlastGapAlignStruct, adjust_subject_range, blast_gapped_alignment_with_traceback, blast_get_offsets_for_gapped_alignment, blast_get_start_for_gapped_alignment_nucl, blast_greedy_gapped_alignment};
@@ -78,7 +78,7 @@ pub unsafe extern "C-unwind" fn s_hsp_list_rescale_scores(hsp_list: *mut BlastHS
 
     index = 0;
     while index < (*hsp_list).hspcnt {
-        let hsp: *mut BlastHSP = *(*hsp_list).hsp_array.offset(index as isize);
+        let hsp: *mut BlastHSP = *(*hsp_list).hsps_ptr().offset(index as isize);
 
         /* Remove any scaling of the calculated score */
         (*hsp).score = (((*hsp).score as f64 + 0.5 * scale_factor) / scale_factor) as i32;
@@ -125,7 +125,7 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_list_rps_update(program: EBlastProgr
         return;
     }
 
-    hsp = (*hsplist).hsp_array;
+    hsp = (*hsplist).hsps_ptr();
     i = 0;
     while i < (*hsplist).hspcnt {
         /* switch query and subject (which are already in local coordinates) */
@@ -280,6 +280,7 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
     let num_initial_hsps: i32 = (*hsp_list).hspcnt;
     let mut tree: *mut BlastIntervalTree = null_mut();
     let mut orig_hsplist: *mut BlastHSPList = null_mut();
+    let mut input_hsps: Option<CArray<Option<Box<BlastHSP>>>> = None; /* for Smith-Waterman */
     let mut fence_error: Boolean = FALSE;
     let mut target_t: *mut SBlastTargetTranslation = null_mut();
     let mut status: i16 = 0;
@@ -293,14 +294,15 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
         *fence_hit = FALSE; /* reset fence_hit */
     }
 
-    hsp_array = (*hsp_list).hsp_array;
+    hsp_array = (*hsp_list).hsps_ptr();
 
     /* for Smith-Waterman, the results do not overwrite
     the input list of HSPs one by one; instead, hsp_list
     is rebuilt from scratch */
     if k_smith_waterman != 0 {
+        (*hsp_list).forget_unused();
         (*hsp_list).hspcnt = 0;
-        (*hsp_list).hsp_array = malloc((*hsp_list).allocated as usize * size_of::<*mut BlastHSP>()).cast();
+        input_hsps = (*hsp_list).hsp_array.replace(CArray::with_defaults((*hsp_list).allocated as usize));
     }
 
     if k_translate_subject != 0 {
@@ -665,8 +667,8 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
 
     if k_smith_waterman != 0 {
         /* switch over to the result of the traceback */
-        sfree!(hsp_array);
-        hsp_array = (*hsp_list).hsp_array;
+        drop(input_hsps);
+        hsp_array = (*hsp_list).hsps_ptr();
     }
 
     if !frame_offsets_a.is_null() {
@@ -847,7 +849,7 @@ pub unsafe extern "C-unwind" fn s_phi_traceback_from_hsp_list(
         return 0;
     }
 
-    hsp_array = (*hsp_list).hsp_array;
+    hsp_array = (*hsp_list).hsps_ptr();
 
     query = (*query_blk).sequence;
     query_length = (*query_blk).length;
@@ -1503,7 +1505,7 @@ pub unsafe extern "C-unwind" fn blast_setup_partial_fetching(
         let hsp_list: *const BlastHSPList = *hsplist_array.offset(i as isize);
         j = 0;
         while j < (*hsp_list).hspcnt {
-            let hsp: *mut BlastHSP = *(*hsp_list).hsp_array.offset(j as isize);
+            let hsp: *mut BlastHSP = *(*hsp_list).hsps_ptr().offset(j as isize);
             let mut begin: i32 = (*hsp).subject.offset;
             let mut end: i32 = (*hsp).subject.end;
 

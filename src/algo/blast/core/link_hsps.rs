@@ -499,7 +499,7 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
         return -1;
     }
 
-    hsp_array = (*hsp_list).hsp_array;
+    hsp_array = (*hsp_list).hsps_ptr();
 
     lh_helper_size = MAX(1024, (*hsp_list).hspcnt + 5);
     lh_helper = calloc(lh_helper_size as usize, size_of::<LinkHelpStruct>()).cast();
@@ -1255,7 +1255,7 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
     index = 0;
     h = first_hsp;
     while index < (*hsp_list).hspcnt {
-        *(*hsp_list).hsp_array.offset(index as isize) = (*h).hsp;
+        *(*hsp_list).hsps_ptr().offset(index as isize) = (*h).hsp;
         /* Free the wrapper structure */
         h2 = (*h).next;
         sfree!(h);
@@ -1890,7 +1890,7 @@ pub unsafe extern "C-unwind" fn s_blast_uneven_gap_link_hs_ps(
     };
 
     hspcnt = (*hsp_list).hspcnt;
-    hsp_array = (*hsp_list).hsp_array;
+    hsp_array = (*hsp_list).hsps_ptr();
 
     /* Set up an array of HSP structure wrappers. */
     link_hsp_array = s_linked_hsp_set_array_set_up(hsp_array, hspcnt, kbp_array, program);
@@ -2050,7 +2050,7 @@ pub unsafe extern "C-unwind" fn blast_link_hsps(
     linking. */
     index = 0;
     while index < (*hsp_list).hspcnt {
-        (**(*hsp_list).hsp_array.offset(index as isize)).num = 1;
+        (**(*hsp_list).hsps_ptr().offset(index as isize)).num = 1;
         index += 1;
     }
 
@@ -2103,11 +2103,11 @@ pub unsafe extern "C-unwind" fn blast_link_hsps(
     blast_hsp_list_sort_by_score(hsp_list);
 
     /* Find and fill the best e-value */
-    (*hsp_list).best_evalue = (**(*hsp_list).hsp_array.add(0)).evalue;
+    (*hsp_list).best_evalue = (**(*hsp_list).hsps_ptr().add(0)).evalue;
     index = 1;
     while index < (*hsp_list).hspcnt {
-        if (**(*hsp_list).hsp_array.offset(index as isize)).evalue < (*hsp_list).best_evalue {
-            (*hsp_list).best_evalue = (**(*hsp_list).hsp_array.offset(index as isize)).evalue;
+        if (**(*hsp_list).hsps_ptr().offset(index as isize)).evalue < (*hsp_list).best_evalue {
+            (*hsp_list).best_evalue = (**(*hsp_list).hsps_ptr().offset(index as isize)).evalue;
         }
         index += 1;
     }

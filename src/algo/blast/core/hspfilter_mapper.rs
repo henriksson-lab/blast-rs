@@ -4581,7 +4581,7 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_mapper_spliced_paired_run(
         return -1;
     }
 
-    hsp_array = (*hsp_list).hsp_array;
+    hsp_array = (*hsp_list).hsps_ptr();
 
     path = hsp_path_new();
 

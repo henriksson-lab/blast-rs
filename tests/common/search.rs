@@ -308,7 +308,7 @@ pub unsafe fn show_results(o: &mut String, r: *mut BlastHSPResults) {
             for i in 0..(*l).hsplist_count as usize {
                 let h = &**(*l).hsplist_array.add(i);
                 writeln!(o, " oid {} q {} n {} best {}", h.oid, h.query_index, h.hspcnt, hex(h.best_evalue)).unwrap();
-                for j in 0..h.hspcnt as usize { show_hsp(o, *h.hsp_array.add(j)) }
+                for j in 0..h.hspcnt as usize { show_hsp(o, *h.hsps_ptr().add(j)) }
             }
         }
     }

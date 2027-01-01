@@ -142,7 +142,7 @@ impl CCoreMut<'_, BlastHitList> {
 
 impl CCoreMut<'_, BlastHSPList> {
     pub fn hsps(&mut self) -> impl Iterator<Item = CCoreMut<'_, BlastHSP>> {
-        self.x_array(self.hsp_array, self.hspcnt).flatten()
+        self.x_array(self.hsps_ptr(), self.hspcnt).flatten()
     }
 
     /// `Blast_HSPListSortByEvalue()`
@@ -253,7 +253,7 @@ impl<'a> CCoreRef<'a, BlastEffectiveLengthsOptions> {
 
 impl<'a> CCoreRef<'a, BlastHSPList> {
     pub fn hsps(self) -> impl Iterator<Item = CCoreRef<'a, BlastHSP>> {
-        self.x_array(self.hsp_array, self.hspcnt).flatten()
+        self.x_array(self.hsps_ptr(), self.hspcnt).flatten()
     }
 }
 

@@ -567,15 +567,10 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_culling_final(data: *mut c_void, hsp
                 if id >= (*list).allocated {
                     /* we must increase the list size */
                     new_allocated = 2 * id;
-                    (*list).hsp_array = realloc(
-                        (*list).hsp_array.cast(),
-                        new_allocated as usize * size_of::<*mut BlastHSP>(),
-                    )
-                    .cast();
-                    (*list).allocated = new_allocated;
+                    (*list).reallocate(new_allocated);
                 }
                 p = cull_list;
-                *(*list).hsp_array.offset(id as isize) = (*p).hsp;
+                *(*list).hsps_ptr().offset(id as isize) = (*p).hsp;
                 (*list).hspcnt += 1;
                 cull_list = (*p).next;
                 free(p.cast());
@@ -590,13 +585,13 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_culling_final(data: *mut c_void, hsp
                 best_evalue = INT4_MAX as f64;
                 id = 0;
                 while id < (*list).hspcnt {
-                    best_evalue = MIN((**(*list).hsp_array.offset(id as isize)).evalue, best_evalue);
+                    best_evalue = MIN((**(*list).hsps_ptr().offset(id as isize)).evalue, best_evalue);
                     id += 1;
                 }
                 blast_hsp_list_sort_by_score(list);
                 (*list).best_evalue = best_evalue;
                 worst_evalue = MAX(worst_evalue, best_evalue);
-                low_score = MIN((**(*list).hsp_array.add(0)).score, low_score);
+                low_score = MIN((**(*list).hsps_ptr().add(0)).score, low_score);
                 sid += 1;
             }
             (*hitlist).worst_evalue = worst_evalue;
@@ -631,7 +626,7 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_culling_run(data: *mut c_void, hsp_l
     i = 0;
     while i < (*hsp_list).hspcnt {
         /* wrap the hsp with a LinkedHSP structure */
-        a.hsp = *(*hsp_list).hsp_array.offset(i as isize);
+        a.hsp = *(*hsp_list).hsps_ptr().offset(i as isize);
         a.cid =
             if is_blastn != 0 { (*a.hsp).context - (*a.hsp).context % NUM_STRANDS } else { (*a.hsp).context };
         a.sid = (*hsp_list).oid;
@@ -651,7 +646,7 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_culling_run(data: *mut c_void, hsp_l
         }
 
         if s_save_hsp(*c_tree.offset(a.cid as isize), &raw mut a) != 0 {
-            *(*hsp_list).hsp_array.offset(i as isize) = null_mut();
+            *(*hsp_list).hsps_ptr().offset(i as isize) = null_mut();
         }
         i += 1;
     }
@@ -731,7 +726,7 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_culling_pipe_run(
         while sid < num_list {
             hsp_list = *(**(*results).hitlist_array.offset(qid as isize)).hsplist_array.offset(sid as isize);
             blast_hsp_list_sort_by_evalue(hsp_list);
-            (*hsp_list).best_evalue = (**(*hsp_list).hsp_array.add(0)).evalue;
+            (*hsp_list).best_evalue = (**(*hsp_list).hsps_ptr().add(0)).evalue;
             sid += 1;
         }
         blast_hit_list_sort_by_evalue(*(*results).hitlist_array.offset(qid as isize));

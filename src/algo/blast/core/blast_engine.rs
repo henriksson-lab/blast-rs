@@ -14,7 +14,7 @@ use crate::algo::blast::core::blast_diagnostics::{BlastDiagnostics, BlastGappedS
 use crate::algo::blast::core::blast_encoding::{eBlastEncodingNcbi2na, eBlastEncodingProtein};
 use crate::algo::blast::core::blast_extend::{BlastInitHSP, BlastInitHitList, Blast_ExtendWord, blast_extend_word_free, blast_extend_word_new, blast_init_hit_list_free, blast_init_hit_list_new, blast_init_hit_list_reset, blast_init_hit_list_sort_by_score};
 use crate::algo::blast::core::blast_gapalign::{BlastGapAlignStruct, MAX_DBSEQ_LEN, blast_gap_align_struct_free, blast_get_gapped_score, blast_get_ungapped_hsp_list};
-use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, BlastHSPResults, DBSEQ_CHUNK_OVERLAP, blast_hsp_free, blast_hsp_list_adjust_offsets, blast_hsp_list_append, blast_hsp_list_free, blast_hsp_list_get_bit_scores, blast_hsp_list_get_evalues, blast_hsp_list_purge_hs_ps_with_common_endpoints, blast_hsp_list_reap_by_query_coverage, blast_hsp_list_reap_by_raw_score, blast_hsp_list_reevaluate_ungapped, blast_hsp_list_sort_by_score, blast_hsp_list_subject_best_hit, blast_hsp_lists_merge, blast_hsp_num_max};
+use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, BlastHSPResults, DBSEQ_CHUNK_OVERLAP, blast_hsp_list_adjust_offsets, blast_hsp_list_append, blast_hsp_list_free, blast_hsp_list_get_bit_scores, blast_hsp_list_get_evalues, blast_hsp_list_purge_hs_ps_with_common_endpoints, blast_hsp_list_reap_by_query_coverage, blast_hsp_list_reap_by_raw_score, blast_hsp_list_reevaluate_ungapped, blast_hsp_list_sort_by_score, blast_hsp_list_subject_best_hit, blast_hsp_lists_merge, blast_hsp_num_max};
 use crate::algo::blast::core::blast_hspstream::{BlastHSPStream, blast_hsp_stream_close, blast_hsp_stream_write};
 use crate::algo::blast::core::blast_message::{BLASTERR_INTERRUPTED, BLASTERR_SEQSRC};
 use crate::algo::blast::core::blast_nascan::blast_choose_nucleotide_scan_subject;
@@ -700,37 +700,12 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_list_reap_by_prelim_evalue(
     hsp_list: *mut BlastHSPList,
     hit_params: *const BlastHitSavingParameters,
 ) -> i16 {
-    let mut hsp: *mut BlastHSP;
-    let hsp_array: *mut *mut BlastHSP;
-    let mut hsp_cnt: i32 = 0;
-    let mut index: i32;
-    let cutoff: f64;
-
     if hsp_list.is_null() {
         return 0;
     }
 
-    cutoff = (*hit_params).prelim_evalue;
-
-    hsp_array = (*hsp_list).hsp_array;
-    index = 0;
-    while index < (*hsp_list).hspcnt {
-        hsp = *hsp_array.offset(index as isize);
-
-        debug_assert!(!hsp.is_null());
-
-        if (*hsp).evalue > cutoff {
-            *hsp_array.offset(index as isize) = blast_hsp_free(*hsp_array.offset(index as isize));
-        } else {
-            if index > hsp_cnt {
-                *hsp_array.offset(hsp_cnt as isize) = *hsp_array.offset(index as isize);
-            }
-            hsp_cnt += 1;
-        }
-        index += 1;
-    }
-
-    (*hsp_list).hspcnt = hsp_cnt;
+    let cutoff: f64 = (*hit_params).prelim_evalue;
+    (*hsp_list).retain(|hsp| !(hsp.evalue > cutoff));
 
     0
 }
@@ -1340,7 +1315,7 @@ pub unsafe extern "C-unwind" fn s_adjust_subject_for_translated_sra_search(
     length: i32,
 ) {
     let mut i: i32 = 0;
-    let hsp_array: *mut *mut BlastHSP = (*hsp_list).hsp_array;
+    let hsp_array: *mut *mut BlastHSP = (*hsp_list).hsps_ptr();
     i = 0;
     while i < (*hsp_list).hspcnt {
         let hsp: *mut BlastHSP = *hsp_array.offset(i as isize);
@@ -1401,7 +1376,7 @@ pub unsafe extern "C-unwind" fn s_adjust_subject_for_translated_sra_search(
 
 pub unsafe extern "C-unwind" fn s_adjust_subject_for_sra_search(hsp_list: *mut BlastHSPList, offset: u8) {
     let mut i: i32 = 0;
-    let hsp_array: *mut *mut BlastHSP = (*hsp_list).hsp_array;
+    let hsp_array: *mut *mut BlastHSP = (*hsp_list).hsps_ptr();
 
     i = 0;
     while i < (*hsp_list).hspcnt {

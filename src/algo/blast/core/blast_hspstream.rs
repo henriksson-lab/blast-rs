@@ -540,7 +540,7 @@ pub unsafe fn blast_hsp_stream_merge(
 
             k = 0;
             while k < (*hsplist).hspcnt {
-                let hsp: *mut BlastHSP = *(*hsplist).hsp_array.offset(k as isize);
+                let hsp: *mut BlastHSP = *(*hsplist).hsps_ptr().offset(k as isize);
                 let local_context: i32 = (*hsp).context;
 
                 (*hsp).context = context_list[local_context as usize];

@@ -187,3 +187,10 @@ s_BlastHSPCopy | calls | the pattern information is cloned
 s_ExtendAlignment | calls | the structure is owned
 s_MergeHSPs | calls | memory that can't be allocated ends the program in Rust, and the overhangs are owned
 Blast_HSPFree | calls | a Box owns it
+Blast_HSPListFree | calls | the list owns its HSPs
+Blast_HSPListReapByEvalue | calls | the list owns its HSPs
+Blast_HSPListReapByQueryCoverage | calls | the list owns its HSPs
+Blast_HSPListReapByRawScore | calls | the list owns its HSPs
+s_Blast_HSPListReapByPrelimEvalue | calls | the list owns its HSPs
+Blast_TrimHSPListByMaxHsps | calls | the list owns its HSPs
+s_BlastHSPListsCombineByScore | calls | the lists own their HSPs

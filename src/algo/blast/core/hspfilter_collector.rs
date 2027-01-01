@@ -97,7 +97,7 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_collector_run(data: *mut c_void, hsp
         index = 0;
         while index < (*hsp_list).hspcnt {
             let query_index: i32;
-            hsp = *(*hsp_list).hsp_array.offset(index as isize);
+            hsp = *(*hsp_list).hsps_ptr().offset(index as isize);
             query_index = blast_get_query_index_from_context((*hsp).context, program);
 
             tmp_hsp_list = *hsp_list_array.offset(query_index as isize);
@@ -112,7 +112,7 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_collector_run(data: *mut c_void, hsp
             }
 
             blast_hsp_list_save_hsp(tmp_hsp_list, hsp);
-            *(*hsp_list).hsp_array.offset(index as isize) = null_mut();
+            *(*hsp_list).hsps_ptr().offset(index as isize) = null_mut();
             index += 1;
         }
 
@@ -216,7 +216,7 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_collector_run_rps(
 
     /* Sort the input HSPList with context (i.e. oid) as the first priority,
     and then score, etc. */
-    qsort_array::<*mut BlastHSP>((*hsplist_in).hsp_array, (*hsplist_in).hspcnt as usize, |a, b| s_score_compare_hsp_with_context(a.cast(), b.cast()));
+    qsort_array::<*mut BlastHSP>((*hsplist_in).hsps_ptr(), (*hsplist_in).hspcnt as usize, |a, b| s_score_compare_hsp_with_context(a.cast(), b.cast()));
 
     /* Sequentially extract HSPs corresponding to one subject into a new
     HSPList, and save these new HSPLists in a normal way, as in all other
@@ -226,17 +226,17 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_collector_run_rps(
     index = 0;
     while index < (*hsplist_in).hspcnt {
         let hsp_list: *mut BlastHSPList;
-        let oid: i32 = (**(*hsplist_in).hsp_array.offset(index as isize)).context;
+        let oid: i32 = (**(*hsplist_in).hsps_ptr().offset(index as isize)).context;
         let hspcnt: i32;
         /* Find the first HSP that corresponds to a different subject.
         At the same time, set all HSP contexts to 0, since this is what
         traceback code expects. */
         next_index = index;
         while next_index < (*hsplist_in).hspcnt {
-            if (**(*hsplist_in).hsp_array.offset(next_index as isize)).context != oid {
+            if (**(*hsplist_in).hsps_ptr().offset(next_index as isize)).context != oid {
                 break;
             }
-            (**(*hsplist_in).hsp_array.offset(next_index as isize)).context = 0;
+            (**(*hsplist_in).hsps_ptr().offset(next_index as isize)).context = 0;
             next_index += 1;
         }
         hspcnt = next_index - index;
@@ -246,7 +246,7 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_collector_run_rps(
         (*hsp_list).query_index = (*hsplist_in).query_index;
         /* Save all HSPs corresponding to this subject. */
         while index < next_index {
-            blast_hsp_list_save_hsp(hsp_list, *(*hsplist_in).hsp_array.offset(index as isize));
+            blast_hsp_list_save_hsp(hsp_list, *(*hsplist_in).hsps_ptr().offset(index as isize));
             index += 1;
         }
         /* Check that HSPs are correctly sorted by score, as they should be. */

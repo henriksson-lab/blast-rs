@@ -182,7 +182,7 @@ pub unsafe extern "C-unwind" fn s_import_from_hitlist(
         list = *(*hit_list).hsplist_array.offset(sid as isize);
         id = 0;
         while id < (*list).hspcnt {
-            hsp = *(*list).hsp_array.offset(id as isize);
+            hsp = *(*list).hsps_ptr().offset(id as isize);
             r = malloc(size_of::<LinkedHSP_BH>()).cast();
             (*r).hsp = hsp;
             (*r).sid = (*list).oid;
@@ -200,7 +200,7 @@ pub unsafe extern "C-unwind" fn s_import_from_hitlist(
                 p = (*p).next;
             }
             (*r).next = p;
-            *(*list).hsp_array.offset(id as isize) = null_mut(); /* remove it from hsp_list */
+            *(*list).hsps_ptr().offset(id as isize) = null_mut(); /* remove it from hsp_list */
             if !q.is_null() {
                 (*q).next = r;
             } else {
@@ -310,7 +310,7 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_best_hit_run(data: *mut c_void, hsp_
 
     i = 0;
     while i < (*hsp_list).hspcnt {
-        hsp = *(*hsp_list).hsp_array.offset(i as isize);
+        hsp = *(*hsp_list).hsps_ptr().offset(i as isize);
         qid = blast_get_query_index_from_context((*hsp).context, program);
         qlen = blast_query_info_get_query_length(&*(*bh_data).query_info, program, qid);
 
@@ -411,7 +411,7 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_best_hit_run(data: *mut c_void, hsp_
         (*r).end = end;
         (*r).len = len_a;
         (*r).next = p;
-        *(*hsp_list).hsp_array.offset(i as isize) = null_mut(); /* remove it from hsp_list */
+        *(*hsp_list).hsps_ptr().offset(i as isize) = null_mut(); /* remove it from hsp_list */
         if !q.is_null() {
             (*q).next = r;
         } else {
@@ -471,7 +471,7 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_best_hit_run_rps(data: *mut c_void, 
 
     i = 0;
     while i < (*hsp_list).hspcnt {
-        hsp = *(*hsp_list).hsp_array.offset(i as isize);
+        hsp = *(*hsp_list).hsps_ptr().offset(i as isize);
         qid = (*hsp_list).query_index;
         begin = (*hsp).query.offset;
         len_a = (*hsp).query.end - (*hsp).query.offset;
@@ -566,7 +566,7 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_best_hit_run_rps(data: *mut c_void, 
         (*r).end = end;
         (*r).len = len_a;
         (*r).next = p;
-        *(*hsp_list).hsp_array.offset(i as isize) = null_mut(); /* remove it from hsp_list */
+        *(*hsp_list).hsps_ptr().offset(i as isize) = null_mut(); /* remove it from hsp_list */
         if !q.is_null() {
             (*q).next = r;
         } else {
