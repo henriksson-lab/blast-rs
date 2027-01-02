@@ -1,8 +1,12 @@
 # blast-rs
 
 NCBI BLAST+ 2.17.0 and IgBLAST in Rust: a translation, function by function, of NCBI's C and C++ source. It is not made or endorsed by NCBI.
-The aim of this first pass is the same output as the original, so the code still follows its structure and names, and uses a lot of
-`unsafe`.
+The aim is the same output as the original, so the code still follows its structure and names.
+
+Updates:
+
+- 2027-01-02: nearly all of the code is safe Rust now, at the same speed. One database can be used by several threads. In the toolkit,
+  `CSeqDB::get_sequence` returns a slice instead of a pointer.
 
 ## As a library
 
@@ -44,8 +48,7 @@ let results = Search::new(Task::BlastpShort).run(&queries, &subjects)?;
 - The defaults are those of NCBI's programs, and `Search::option("name", value)` sets any of their other options.
 - Ranges count from 0 and leave out the end, also on the minus strand, so they can be used on the sequence as they are.
 - Everything that can fail returns `blast_rs::Error`. States that the original treats as impossible, where it ends the process, are errors of
-  the kind `ErrorKind::Internal`. That needs `panic = "unwind"`, the default. The translated code still uses raw pointers, so a fault in it
-  can also crash; searches with random options and damaged databases are run to find those.
+  the kind `ErrorKind::Internal`. That needs `panic = "unwind"`, the default. Searches with random options and damaged databases are run to find faults.
 - Nothing is printed, no server is contacted, and searches can run in several threads at the same time.
 
 The translated modules are private. The feature `internals` makes them public for the tests and tools here; they will change without notice.
@@ -110,7 +113,8 @@ comments and, as the order of Magic-BLAST's depends on the threads, sorted. Larg
 ## State
 
 Compared with NCBI's programs on macOS arm64 only, not yet on Linux. Of 82 faults found in the original, 50 are fixed here, three are partly fixed, 22 are still
-reproduced and 7 have not been checked (field `Port` in UPSTREAM_BUGS.md). Much of the code still uses `unsafe`. [`port/README.md`](port/README.md) has the rules of the translation, how it is compared with NCBI's programs, and what
+reproduced and 7 have not been checked (field `Port` in UPSTREAM_BUGS.md). `unsafe` is left in about 120 lines: calls of the system and of SQLite, arrays that have to be in
+memory as in C for the tests, and three inner loops where checks cost time; the optional `vdb` parts, which call a C library, have more. [`port/README.md`](port/README.md) has the rules of the translation, how it is compared with NCBI's programs, and what
 isn't covered. [`UPSTREAM_BUGS.md`](UPSTREAM_BUGS.md) has the faults of the original that were found, and [`DEVIATIONS.md`](DEVIATIONS.md) what differs on
 purpose.
 

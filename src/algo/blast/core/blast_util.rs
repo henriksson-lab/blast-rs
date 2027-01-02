@@ -11,7 +11,6 @@ use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_program_i
 use crate::algo::blast::core::blast_query_info::{BlastQueryInfo, query_info_get_seq_buf_len};
 use crate::algo::blast::core::blast_stat::{BlastScoreBlk, blast_res_freq_new, blast_res_freq_std_comp};
 use crate::algo::blast::core::ncbi_std::{ABS, Boolean, FALSE, INT1_MAX, MIN, NULLB, TRUE};
-use ncbi_toolkit::c_compat::{pre_dec, pre_inc};
 
 // ===== include/algo/blast/core/blast_util.h =====
 
@@ -464,7 +463,11 @@ pub fn blast_compress_blastna_sequence(seq_blk: &mut BLAST_SequenceBlk) -> i16 {
     0
 }
 
-/// Translate a compressed nucleotide sequence without ambiguity codes.
+/// Translate a compressed nucleotide sequence without ambiguity codes. For the reverse strand `translation` is that of the reverse
+/// complement. The residues are between two nulls in `protein`; their number is returned.
+///
+/// The original goes from byte to byte with a state for the place in them. Here three bytes are four codons, and only those before
+/// and after such groups are put together one by one.
 pub fn blast_translate_compressed_sequence(
     translation: &[u8; 64],
     length: i32,
@@ -472,341 +475,69 @@ pub fn blast_translate_compressed_sequence(
     frame: i16,
     protein: &mut [u8],
 ) -> i32 {
-    let mut state: i32;
-    let total_remainder: i16;
-    
-    let mut byte_value: i32;
-    let mut codon: i32 = -1;
-    let last_remainder: u8;
-    let last_byte: u8;
-    let remainder: u8;
-    let nt_seq_end: *const u8;
-    let nt_seq_start: *const u8;
-    let prot_seq_start: *mut u8;
-    let mut byte_value1: i32;
-    let mut byte_value2: i32;
-    let mut byte_value3: i32;
-    let mut byte_value4: i32;
-    let mut byte_value5: i32;
-
-    let prot_length: i32 = 0;
-    let Some(nt_sequence) = nt_sequence else { return prot_length };
-    if length - ABS(frame as i32) + 1 < CODON_LENGTH {
-        return prot_length;
+    let Some(nt_sequence) = nt_sequence else { return 0 };
+    let skipped = ABS(frame as i32) - 1;
+    if length - skipped < CODON_LENGTH {
+        return 0;
     }
+    let (length, skipped) = (length as usize, skipped as usize);
+    let mut num_codons = (length - skipped) / CODON_LENGTH as usize;
 
-    /* SAFETY: it reads the bytes with the bases, and the one before them from a sequence of 3 bases, which then gets one residue too many.
-    With the sentinels there is room for what it writes. */
-    assert!(nt_sequence.len() >= (length as usize).div_ceil(4) && protein.len() >= ((length - ABS(frame as i32) + 1) / CODON_LENGTH + 2 + (length < 4) as i32) as usize);
-    let mut few = [0; 2];
-    let mut nt_seq: *const u8 = if length < 4 {
-        few[1] = nt_sequence[0];
-        few.as_ptr().wrapping_add(1)
-    } else {
-        nt_sequence.as_ptr()
+    /* The codon that begins with this base */
+    let residue_at = |base: usize| {
+        let bytes = u16::from_be_bytes([nt_sequence[base / 4], nt_sequence.get(base / 4 + 1).copied().unwrap_or(0)]);
+        translation[(bytes >> (10 - 2 * (base % 4)) & 63) as usize]
     };
-    let mut prot_seq: *mut u8 = protein.as_mut_ptr();
-    unsafe {
+    let codons_of = |&[a, b, c]: &[u8; 3]| {
+        let bases = u32::from_be_bytes([0, a, b, c]);
+        [18, 12, 6, 0].map(|shift| translation[(bases >> shift & 63) as usize])
+    };
 
-    *prot_seq = NULLB as u8;
-    prot_seq = prot_seq.add(1);
-
-    /* record to determine protein length. */
-    prot_seq_start = prot_seq;
-
-    remainder = (length % 4) as u8;
-
+    protein[0] = NULLB as u8;
+    let residues = &mut protein[1..=num_codons];
     if frame > 0 {
-        nt_seq_end = nt_seq.offset((length / 4) as isize).sub(1);
-        last_remainder = ((4 * (length / 4) - frame as i32 + 1) % CODON_LENGTH) as u8;
-        total_remainder = (last_remainder as i32 + remainder as i32) as i16;
-
-        state = frame as i32 - 1;
-        byte_value = *nt_seq as i32;
-
-        /* If there's lots to do, advance to state 0, then enter fast loop */
-        while nt_seq < nt_seq_end {
-            'sw2: {
-                /* C cases fall through: enter at `case` and run on until a break */
-                let case: i32 = match state {
-                    0 => 0,
-                    3 => 1,
-                    2 => 2,
-                    1 => 3,
-                    _ => 4,
-                };
-                if case <= 0 {
-                    codon = byte_value >> 2;
-                    *prot_seq = translation[(codon & 63) as usize];
-                    prot_seq = prot_seq.add(1);
-                }
-                if case <= 1 {
-                    /* do state = 3 now, break is NOT missing. */
-                    codon = (byte_value & 3) << 4;
-                    nt_seq = nt_seq.add(1);
-                    byte_value = *nt_seq as i32;
-                    codon += byte_value >> 4;
-                    *prot_seq = translation[(codon & 63) as usize];
-                    prot_seq = prot_seq.add(1);
-                    if nt_seq >= nt_seq_end {
-                        state = 2;
-                        break 'sw2;
-                    }
-                }
-                if case <= 2 {
-                    /* Go on to state = 2 if not at end. */
-                    codon = (byte_value & 15) << 2;
-                    nt_seq = nt_seq.add(1);
-                    byte_value = *nt_seq as i32;
-                    codon += byte_value >> 6;
-                    *prot_seq = translation[(codon & 63) as usize];
-                    prot_seq = prot_seq.add(1);
-                    if nt_seq >= nt_seq_end {
-                        state = 1;
-                        break 'sw2;
-                    }
-                }
-                if case <= 3 {
-                    /* Go on to state = 1 if not at end. */
-                    codon = byte_value & 63;
-                    *prot_seq = translation[(codon & 63) as usize];
-                    prot_seq = prot_seq.add(1);
-                    nt_seq = nt_seq.add(1);
-                    byte_value = *nt_seq as i32;
-                    state = 0;
-                }
-            } /* end switch */
-            /* switch ends at state 0, except when at end */
-            /**/
-            /* optimized loop: start in state 0. continue til near end */
-            while nt_seq < nt_seq_end.sub(10) {
-                byte_value1 = *pre_inc!(nt_seq) as i32;
-                byte_value2 = *pre_inc!(nt_seq) as i32;
-                byte_value3 = *pre_inc!(nt_seq) as i32;
-                /* case 0: */
-                codon = byte_value >> 2;
-                *prot_seq = translation[(codon & 63) as usize];
-                prot_seq = prot_seq.add(1);
-
-                /* case 3: */
-                codon = (byte_value & 3) << 4;
-                codon += byte_value1 >> 4;
-                *prot_seq = translation[(codon & 63) as usize];
-                prot_seq = prot_seq.add(1);
-
-                byte_value4 = *pre_inc!(nt_seq) as i32;
-                /* case 2: */
-                codon = (byte_value1 & 15) << 2;
-
-                codon += byte_value2 >> 6;
-                *prot_seq = translation[(codon & 63) as usize];
-                prot_seq = prot_seq.add(1);
-                /* case 1: */
-                codon = byte_value2 & 63;
-                byte_value5 = *pre_inc!(nt_seq) as i32;
-                *prot_seq = translation[(codon & 63) as usize];
-                prot_seq = prot_seq.add(1);
-
-                /* case 0: */
-                codon = byte_value3 >> 2;
-                *prot_seq = translation[(codon & 63) as usize];
-                prot_seq = prot_seq.add(1);
-                /* case 3: */
-                byte_value = *pre_inc!(nt_seq) as i32;
-                codon = (byte_value3 & 3) << 4;
-                codon += byte_value4 >> 4;
-                *prot_seq = translation[(codon & 63) as usize];
-                prot_seq = prot_seq.add(1);
-                /* case 2: */
-                codon = (byte_value4 & 15) << 2;
-                codon += byte_value5 >> 6;
-                *prot_seq = translation[(codon & 63) as usize];
-                prot_seq = prot_seq.add(1);
-                /* case 1: */
-                codon = byte_value5 & 63;
-                *prot_seq = translation[(codon & 63) as usize];
-                prot_seq = prot_seq.add(1);
-                state = 0;
-            } /* end optimized while */
-            /**/
-        } /* end while */
-
-        if state == 1 {
-            /* This doesn't get done above, DON't do the state = 0
-            below if this is done. */
-            byte_value = *nt_seq as i32;
-            codon = byte_value & 63;
-            state = 0;
-            *prot_seq = translation[(codon & 63) as usize];
-            prot_seq = prot_seq.add(1);
-        } else if state == 0 {
-            /* This one doesn't get done above. */
-            byte_value = *nt_seq as i32;
-            codon = byte_value >> 2;
-            state = 3;
-            *prot_seq = translation[(codon & 63) as usize];
-            prot_seq = prot_seq.add(1);
+        let (before, residues) = residues.split_at_mut(skipped.min(num_codons));
+        let mut base = skipped;
+        for residue in before {
+            *residue = residue_at(base);
+            base += 3;
         }
-
-        if total_remainder as i32 >= CODON_LENGTH {
-            byte_value = *nt_seq_end as i32;
-            last_byte = *nt_seq_end.add(1);
-            if state == 0 {
-                codon = last_byte as i32 >> 2;
-            } else if state == 2 {
-                codon = (byte_value & 15) << 2;
-                codon += last_byte as i32 >> 6;
-            } else if state == 3 {
-                codon = (byte_value & 3) << 4;
-                codon += last_byte as i32 >> 4;
-            }
-            *prot_seq = translation[(codon & 63) as usize];
-            prot_seq = prot_seq.add(1);
+        let (groups, after) = residues.as_chunks_mut::<4>();
+        for (group, bytes) in groups.iter_mut().zip(nt_sequence[base / 4..].as_chunks::<3>().0) {
+            *group = codons_of(bytes);
+        }
+        base += 12 * groups.len();
+        for residue in after {
+            *residue = residue_at(base);
+            base += 3;
         }
     } else {
-        nt_seq_start = nt_seq;
-        nt_seq = nt_seq.offset((length / 4) as isize);
-        state = remainder as i32 + frame as i32;
-        /* Do we start in the last byte?  This one has the lowest order
-        bits set to represent the remainder, hence the odd coding here. */
-        if state >= 0 {
-            last_byte = *nt_seq;
-            nt_seq = nt_seq.sub(1);
-            if state == 0 {
-                codon = last_byte as i32 >> 6;
-                byte_value = *nt_seq as i32;
-                codon += (byte_value & 15) << 2;
-                state = 1;
-            } else if state == 1 {
-                codon = last_byte as i32 >> 4;
-                byte_value = *nt_seq as i32;
-                codon += (byte_value & 3) << 4;
-                state = 2;
-            } else if state == 2 {
-                codon = last_byte as i32 >> 2;
-                state = 3;
-            }
-            *prot_seq = translation[(codon & 63) as usize];
-            prot_seq = prot_seq.add(1);
-        } else {
-            state = 3 + (remainder as i32 + frame as i32 + 1);
-            nt_seq = nt_seq.sub(1);
+        /* The end of the next codon */
+        let mut end = length - skipped;
+        let (before, residues) = residues.split_at_mut((end.wrapping_neg() % 4).min(num_codons));
+        for residue in before {
+            end -= 3;
+            *residue = residue_at(end);
         }
-
-        byte_value = *nt_seq as i32;
-
-        /* If there's lots to do, advance to state 3, then enter fast loop */
-        while nt_seq > nt_seq_start {
-            'sw5: {
-                /* C cases fall through: enter at `case` and run on until a break */
-                let case: i32 = match state {
-                    3 => 0,
-                    0 => 1,
-                    1 => 2,
-                    2 => 3,
-                    _ => 4,
-                };
-                if case <= 0 {
-                    codon = byte_value & 63;
-                    *prot_seq = translation[(codon & 63) as usize];
-                    prot_seq = prot_seq.add(1);
-                }
-                if case <= 1 {
-                    /* do state = 0 now, break is NOT missing. */
-                    codon = byte_value >> 6;
-                    nt_seq = nt_seq.sub(1);
-                    byte_value = *nt_seq as i32;
-                    codon += (byte_value & 15) << 2;
-                    *prot_seq = translation[(codon & 63) as usize];
-                    prot_seq = prot_seq.add(1);
-                    if nt_seq <= nt_seq_start {
-                        state = 1;
-                        break 'sw5;
-                    }
-                }
-                if case <= 2 {
-                    /* Go on to state = 2 if not at end. */
-                    codon = byte_value >> 4;
-                    nt_seq = nt_seq.sub(1);
-                    byte_value = *nt_seq as i32;
-                    codon += (byte_value & 3) << 4;
-                    *prot_seq = translation[(codon & 63) as usize];
-                    prot_seq = prot_seq.add(1);
-                    if nt_seq <= nt_seq_start {
-                        state = 2;
-                        break 'sw5;
-                    }
-                }
-                if case <= 3 {
-                    /* Go on to state = 2 if not at end. */
-                    codon = byte_value >> 2;
-                    *prot_seq = translation[(codon & 63) as usize];
-                    prot_seq = prot_seq.add(1);
-                    nt_seq = nt_seq.sub(1);
-                    byte_value = *nt_seq as i32;
-                    state = 3;
-                }
-            } /* end switch */
-            /* switch ends at state 3, except when at end */
-            /**/
-            /* optimized area: start in state 0. continue til near end */
-            while nt_seq > nt_seq_start.add(10) {
-                byte_value1 = *pre_dec!(nt_seq) as i32;
-                byte_value2 = *pre_dec!(nt_seq) as i32;
-                byte_value3 = *pre_dec!(nt_seq) as i32;
-
-                codon = byte_value & 63;
-                *prot_seq = translation[(codon & 63) as usize];
-                prot_seq = prot_seq.add(1);
-                codon = byte_value >> 6;
-                codon += (byte_value1 & 15) << 2;
-                *prot_seq = translation[(codon & 63) as usize];
-                prot_seq = prot_seq.add(1);
-                byte_value4 = *pre_dec!(nt_seq) as i32;
-                codon = byte_value1 >> 4;
-                codon += (byte_value2 & 3) << 4;
-                *prot_seq = translation[(codon & 63) as usize];
-                prot_seq = prot_seq.add(1);
-                codon = byte_value2 >> 2;
-                *prot_seq = translation[(codon & 63) as usize];
-                prot_seq = prot_seq.add(1);
-                byte_value5 = *pre_dec!(nt_seq) as i32;
-
-                codon = byte_value3 & 63;
-                *prot_seq = translation[(codon & 63) as usize];
-                prot_seq = prot_seq.add(1);
-                byte_value = *pre_dec!(nt_seq) as i32;
-                codon = byte_value3 >> 6;
-                codon += (byte_value4 & 15) << 2;
-                *prot_seq = translation[(codon & 63) as usize];
-                prot_seq = prot_seq.add(1);
-                codon = byte_value4 >> 4;
-                codon += (byte_value5 & 3) << 4;
-                *prot_seq = translation[(codon & 63) as usize];
-                prot_seq = prot_seq.add(1);
-                codon = byte_value5 >> 2;
-                *prot_seq = translation[(codon & 63) as usize];
-                prot_seq = prot_seq.add(1);
-            } /* end optimized while */
-            /**/
-        } /* end while */
-
-        byte_value = *nt_seq as i32;
-        if state == 3 {
-            codon = byte_value & 63;
-            *prot_seq = translation[(codon & 63) as usize];
-            prot_seq = prot_seq.add(1);
-        } else if state == 2 {
-            codon = byte_value >> 2;
-            *prot_seq = translation[(codon & 63) as usize];
-            prot_seq = prot_seq.add(1);
+        let (groups, after) = residues.as_chunks_mut::<4>();
+        for (group, bytes) in groups.iter_mut().zip(nt_sequence[..end / 4].as_rchunks::<3>().1.iter().rev()) {
+            *group = codons_of(bytes);
+            group.reverse();
+        }
+        end -= 12 * groups.len();
+        for residue in after {
+            end -= 3;
+            *residue = residue_at(end);
         }
     }
 
-    *prot_seq = NULLB as u8;
-
-    prot_seq.offset_from(prot_seq_start) as i32
+    if length < 4 {
+        /* The original gives one residue too many, for which it takes bases before the sequence. They are zeros here. */
+        protein[num_codons + 1] = translation[if frame > 0 { nt_sequence[0] as usize >> 4 } else { 0 }];
+        num_codons += 1;
     }
+    protein[num_codons + 1] = NULLB as u8;
+    num_codons as i32
 }
 
 /// Reverse a nucleotide sequence in the ncbi4na encoding

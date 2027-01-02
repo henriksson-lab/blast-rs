@@ -1,0 +1,30 @@
+# Only whether it compiles. The tests need NCBI's source and databases, which aren't here.
+name: Build
+
+on:
+  push:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable
+      - name: The library
+        run: cargo build --locked
+      - name: The programs
+        run: cargo build --locked --features cli
+      - name: The toolkit's unit tests
+        run: cargo test --locked -p ncbi-toolkit --no-run

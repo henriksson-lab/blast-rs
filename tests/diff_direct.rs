@@ -182,13 +182,15 @@ fn translation_of_packed_sequences() {
     both("translation", |s, o| unsafe {
         let mut g = Rng(13);
         let table: [u8; 64] = std::array::from_fn(|i| i as u8 + 30);
-        for length in (4..120i32).chain([1000, 1001, 1002, 1003]) {
-            let packed: Vec<u8> = (0..(length as usize).div_ceil(4)).map(|_| g.below(256) as u8).collect();
+        for length in (0..120i32).chain([1000, 1001, 1002, 1003]) {
+            // The original reads the byte before three bases.
+            let packed: Vec<u8> = [0].into_iter().chain((0..(length as usize).div_ceil(4)).map(|_| g.below(256) as u8)).collect();
+            let packed = &packed[1..];
             for frame in [1, 2, 3, -1, -2, -3] {
                 let mut protein = vec![9u8; length as usize / 3 + 3];
                 let n = match s {
                     Side::C => c_fn!(oracle_blast_util__BLAST_TranslateCompressedSequence: Translate)(table.as_ptr(), length, packed.as_ptr(), frame, protein.as_mut_ptr()),
-                    Side::Rust => blast_util::blast_translate_compressed_sequence(&table, length, Some(&packed), frame, &mut protein),
+                    Side::Rust => blast_util::blast_translate_compressed_sequence(&table, length, Some(packed), frame, &mut protein),
                 };
                 say!(o, "{length} {frame} {n} {protein:?}");
             }
