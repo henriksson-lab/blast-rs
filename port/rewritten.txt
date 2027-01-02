@@ -321,7 +321,7 @@ BlastSetUp_SeqBlkNew | -buffer_allocated | the buffer says it
 BLAST_PackDNA | -length | the slice has the length
 BLAST_PackDNA | -packed_seq | it returns the array
 s_SubjectIndexNewCleanup | -sequence | the caller owns the sequence block
-SubjectSplitStruct | gone | it owns the ranges that it allocates
+SubjectSplitStruct | gone | it shares the sequence and owns the ranges
 Blast_IntervalTreeFree | gone | BlastIntervalTree owns its memory
 s_MergeLinkedHSPSets | -merged_size | the array has the length
 s_LinkedHSPSetArrayCleanUp | gone | arrays that free themselves
@@ -446,3 +446,16 @@ s_HSPOffsetEndBinarySearch | +links | the structures are in an array, and refer 
 s_HSPOffsetBinarySearch | -size | the slice has the length
 s_HSPOffsetEndBinarySearch | -size | the slice has the length
 s_LinkedHSPSetArraySetUp | -hspcnt | the slice has the length
+BLAST_SequenceBlk | gone | its sequences are shared views, its ranges a vector and its mask a Box: no flags say what was allocated
+SBlastTargetTranslation | gone | it shares the subject's sequence instead of pointing to the block
+s_BlastSequenceBlkFreeSeqRanges | gone | the ranges are a vector
+s_AllocateSeqRange | gone | Vec::resize()
+BSearchInt4 | -size | the slice has the length
+SSeqRangeArrayLessThanOrEqual | -num_ranges | the slice has the length
+BlastSeqBlkSetSeqRanges | -num_seq_ranges | the slice has the length
+BlastSeqBlkSetSeqRanges | -copy_seq_ranges | the block always gets a copy
+BlastSetUp_Filter | -length | the slice has the length
+FilterQueriesForMapping | -length | the slice has the length
+s_FindDimerEntropy | -length | the slice has the length
+Blast_HSPListReevaluateUngapped | -subject_blk | the sequence source gets the block for a while, and gives it back
+Blast_HSPListReevaluateUngapped | +subject | the sequence source gets the block for a while, and gives it back

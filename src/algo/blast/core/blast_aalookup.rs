@@ -771,7 +771,7 @@ pub unsafe extern "C-unwind" fn s_add_neighboring_words(
     neighboring words for entire lists at a time */
     for offset_list in exact_backbone {
         if !offset_list.is_empty() {
-            s_add_word_hits(lookup, matrix, query.sequence, &offset_list, query_bias, &row_max);
+            s_add_word_hits(lookup, matrix, query.sequence.as_ptr(), &offset_list, query_bias, &row_max);
         }
     }
 }
@@ -1155,7 +1155,7 @@ pub unsafe extern "C-unwind" fn s_compressed_lookup_add_word_hit(
 /// @param query_offset The offset in the query where the word occurs [in]
 pub unsafe extern "C-unwind" fn s_compressed_lookup_add_encoded(
     lookup: &mut BlastCompressedAaLookupTable,
-    w: *mut u8,
+    w: *const u8,
     query_offset: i32,
 ) {
     let index: i32;
@@ -1223,7 +1223,7 @@ pub unsafe extern "C-unwind" fn s_compressed_lookup_add_encoded(
 /// @param query_offset the offset in the query where the word occurs [in]
 pub unsafe extern "C-unwind" fn s_compressed_lookup_add_unencoded(
     lookup: &mut BlastCompressedAaLookupTable,
-    w: *mut u8,
+    w: *const u8,
     query_offset: i32,
 ) {
     let mut skip: i32 = 0;
@@ -1247,7 +1247,7 @@ pub struct CompressedNeighborInfo {
     /// Lookup table
     pub lookup: *mut BlastCompressedAaLookupTable,
     /// the word whose neighbors we are computing
-    pub query_word: *mut u8,
+    pub query_word: *const u8,
     /// the computed neighboring word
     pub subject_word: *mut u8,
     /// for use with compressed alphabet
@@ -1332,11 +1332,11 @@ pub unsafe extern "C-unwind" fn s_compressed_add_word_hits_core(
     mut score: i32,
     current_pos: i32,
 ) {
-    let query_word: *mut u8 = (*info).query_word;
+    let query_word: *const u8 = (*info).query_word;
     let subject_word: *mut u8 = (*info).subject_word;
     let mut i: i32;
     let row_sorted: *mut i32;
-    let char_sorted: *mut u8;
+    let char_sorted: *const u8;
     let curr_query_char: i32 = *query_word.offset(current_pos as isize) as i32;
 
     /* remove the maximum score of letters that align with the query letter
@@ -1385,10 +1385,10 @@ pub unsafe extern "C-unwind" fn s_compressed_add_word_hits_core(
 /// @param query_offset offset where the word occurs in the query
 pub unsafe extern "C-unwind" fn s_compressed_add_word_hits(
     info: &mut CompressedNeighborInfo,
-    query: *mut u8,
+    query: *const u8,
     query_offset: i32,
 ) {
-    let w: *mut u8 = query.offset(query_offset as isize);
+    let w: *const u8 = query.offset(query_offset as isize);
     let mut s: [u8; 32] = [0; 32]; /* larger than any possible wordsize */
     let mut score: i32;
     let mut i: i32;
@@ -1495,7 +1495,7 @@ pub unsafe extern "C-unwind" fn s_compressed_add_neighboring_words(
 
         offset = from;
         while offset <= to {
-            s_compressed_add_word_hits(&mut info, query.sequence, offset);
+            s_compressed_add_word_hits(&mut info, query.sequence.as_ptr(), offset);
             offset += 1;
         }
         loc = here.next.as_deref();

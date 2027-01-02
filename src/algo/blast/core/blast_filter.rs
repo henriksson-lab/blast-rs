@@ -3,7 +3,6 @@
 use ncbi_toolkit::objtools::align_format::align_format_util::snprintf_double;
 use core::ffi::{CStr, c_char};
 use std::ffi::CString;
-use core::ptr::null_mut;
 use ncbi_toolkit::c_number::{atoi, sscanf_int, strtod};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastMaskLoc, BlastSeqLoc, CODON_LENGTH, NUM_FRAMES, SSeqRange, end_of, ranges, ranges_mut};
 use crate::algo::blast::core::blast_message::{Blast_Message, blast_message_write, eBlastSevError, kBlastMessageNoContext};
@@ -948,10 +947,9 @@ pub extern "C-unwind" fn blast_complement_mask_locations(
 /// @param seqloc_retval Resulting locations for filtered region. [out]
 /// @param blast_message error messages on error [out]
 /// @return zero on success
-pub unsafe fn blast_set_up_filter(
+pub fn blast_set_up_filter(
     program_number: EBlastProgramType,
-    sequence: *mut u8,
-    length: i32,
+    sequence: &[u8],
     offset: i32,
     filter_options: &SBlastFilterOptions,
     seqloc_retval: &mut Option<Box<BlastSeqLoc>>,
@@ -979,14 +977,12 @@ pub unsafe fn blast_set_up_filter(
             sparamsp.hicut = seg_options.hicut;
         }
 
-        let sequence = core::slice::from_raw_parts(sequence, length.max(0) as usize);
         *seqloc_retval = seq_buffer_seg(sequence, offset, &mut sparamsp).into_list();
     }
 
     if let Some(read_quality_options) = &filter_options.read_quality_options {
         status = filter_queries_for_mapping(
             sequence,
-            length,
             offset,
             read_quality_options,
             seqloc_retval,
@@ -1015,8 +1011,8 @@ pub extern "C-unwind" fn blast_seq_loc_reverse(masks: Option<&mut BlastSeqLoc>, 
 /// @param filter_out results of filtering operations [out]
 /// @param blast_message any error or warning messages [out]
 /// @return zero on success
-pub unsafe fn s_get_filtering_locations_for_one_context(
-    query_blk: &BLAST_SequenceBlk,
+pub fn s_get_filtering_locations_for_one_context(
+    query_blk: &mut BLAST_SequenceBlk,
     query_info: &BlastQueryInfo,
     context: i32,
     program_number: EBlastProgramType,
@@ -1027,13 +1023,12 @@ pub unsafe fn s_get_filtering_locations_for_one_context(
     let mut status: i16 = 0;
     let mut query_length: i32 = 0; /* Length of query described by SeqLocPtr. */
     let context_offset: i32;
-    let buffer: *mut u8; /* holds sequence for plus strand or protein. */
+    let buffer: &[u8]; /* holds sequence for plus strand or protein. */
 
     let k_is_nucl: Boolean =
         (program_number == eBlastTypeBlastn || program_number == eBlastTypeMapping) as Boolean;
 
     context_offset = query_info.contexts()[context as usize].query_offset;
-    buffer = query_blk.sequence.offset(context_offset as isize);
 
     if query_info.contexts()[context as usize].is_valid == FALSE {
         return 0;
@@ -1041,10 +1036,11 @@ pub unsafe fn s_get_filtering_locations_for_one_context(
 
     query_length = query_info.contexts()[context as usize].query_length;
 
+    buffer = &query_blk.sequence[context_offset as usize..][..query_length.max(0) as usize];
+
     status = blast_set_up_filter(
         program_number,
         buffer,
-        query_length,
         0,
         filter_options,
         filter_out,
@@ -1095,8 +1091,8 @@ pub unsafe fn s_get_filtering_locations_for_one_context(
 /// @param filter_options specifies how filtering is to be done [in]
 /// @param filter_out resulting locations for filtered region. [out]
 /// @param blast_message message that needs to be sent back to user.
-pub unsafe fn blast_set_up_get_filtering_locations(
-    query_blk: &BLAST_SequenceBlk,
+pub fn blast_set_up_get_filtering_locations(
+    query_blk: &mut BLAST_SequenceBlk,
     query_info: &BlastQueryInfo,
     program_number: EBlastProgramType,
     filter_options: &SBlastFilterOptions,
@@ -1151,8 +1147,8 @@ pub unsafe fn blast_set_up_get_filtering_locations(
 /// @param mask_loc the BlastSeqLoc to use for masking [in]
 /// @param reverse minus strand if TRUE [in]
 /// @param offset how far along sequence is 1st residuse in buffer [in]
-pub unsafe extern "C-unwind" fn blast_mask_the_residues(
-    buffer: *mut u8,
+pub fn blast_mask_the_residues(
+    buffer: &mut [u8],
     length: i32,
     is_na: Boolean,
     mask_loc: Option<&BlastSeqLoc>,
@@ -1160,7 +1156,6 @@ pub unsafe extern "C-unwind" fn blast_mask_the_residues(
     offset: i32,
 ) {
     let k_masking_letter: u8 = (if is_na != 0 { kNuclMask as i32 } else { kProtMask as i32 }) as u8;
-    debug_assert!(!buffer.is_null());
     for ssr in ranges(mask_loc) {
         let mut index: i32;
         let mut start: i32;
@@ -1182,7 +1177,7 @@ pub unsafe extern "C-unwind" fn blast_mask_the_residues(
 
         index = start;
         while index <= stop {
-            *buffer.offset(index as isize) = k_masking_letter;
+            buffer[index as usize] = k_masking_letter;
             index += 1;
         }
     }
@@ -1197,18 +1192,16 @@ pub unsafe extern "C-unwind" fn blast_mask_the_residues(
 /// @param min_invalid The first ncbistdaa value that is considered invalid.
 ///            All sequence letters with numerical value >= this number
 ///            are masked [in]
-pub unsafe extern "C-unwind" fn blast_mask_unsupported_aa(seq: &BLAST_SequenceBlk, min_invalid: u8) {
-    let sequence: *mut u8 = seq.sequence;
-    let length: i32 = seq.length;
-    let mut i: i32;
+pub fn blast_mask_unsupported_aa(seq: &mut BLAST_SequenceBlk, min_invalid: u8) {
+    let length: usize = seq.length.max(0) as usize;
 
-    i = 0;
-    while i < length {
-        if *sequence.offset(i as isize) >= min_invalid {
-            *sequence.offset(i as isize) = kProtMask;
+    seq.change_sequence(false, |sequence| {
+        for residue in &mut sequence[..length] {
+            if *residue >= min_invalid {
+                *residue = kProtMask;
+            }
         }
-        i += 1;
-    }
+    });
 }
 
 /// Masks the sequence given a BlastMaskLoc
@@ -1216,7 +1209,7 @@ pub unsafe extern "C-unwind" fn blast_mask_unsupported_aa(seq: &BLAST_SequenceBl
 /// @param query_info info on sequence to be filtered [in]
 /// @param filter_maskloc Locations to filter [in]
 /// @param program_number one of blastn,blastp,blastx,etc. [in]
-pub unsafe extern "C-unwind" fn blast_set_up_mask_query(
+pub fn blast_set_up_mask_query(
     query_blk: &mut BLAST_SequenceBlk,
     query_info: &BlastQueryInfo,
     filter_maskloc: &BlastMaskLoc,
@@ -1224,26 +1217,17 @@ pub unsafe extern "C-unwind" fn blast_set_up_mask_query(
 ) {
     let k_is_nucl: Boolean =
         (program_number == eBlastTypeBlastn || program_number == eBlastTypeMapping) as Boolean;
-    let mut context: i32; /* loop variable. */
-    let total_length: i32;
-
-
     /* Check for whether filter_maskloc is empty. */
     if filter_maskloc.locs().iter().all(|loc| loc.is_none()) {
         return;
     }
 
-    total_length = query_info.contexts()[query_info.last_context() as usize].query_offset
-        + query_info.contexts()[query_info.last_context() as usize].query_length
-        + 2;
-    let nomask = CArray::from(core::slice::from_raw_parts(query_blk.sequence_start, total_length as usize));
-    query_blk.own_nomask(nomask);
-
-    context = query_info.first_context;
+    /* The original copies the sequence without masks, and changes this one in place */
+    query_blk.change_sequence(true, |sequence| {
+    let mut context: i32 = query_info.first_context; /* loop variable. */
     while context <= query_info.last_context() {
         let mut query_length: i32 = 0;
         let mut context_offset: i32 = 0;
-        let mut buffer: *mut u8 = null_mut(); /* holds sequence */
 
         if query_info.contexts()[context as usize].is_valid == FALSE {
             context += 1;
@@ -1253,8 +1237,7 @@ pub unsafe extern "C-unwind" fn blast_set_up_mask_query(
         query_length = query_info.contexts()[context as usize].query_length;
 
         context_offset = query_info.contexts()[context as usize].query_offset;
-        buffer = query_blk.sequence.offset(context_offset as isize);
-        debug_assert!(!buffer.is_null());
+        let buffer = &mut sequence[context_offset as usize..]; /* holds sequence */
 
         blast_mask_the_residues(
             buffer,
@@ -1266,6 +1249,7 @@ pub unsafe extern "C-unwind" fn blast_set_up_mask_query(
         );
         context += 1;
     }
+    });
 }
 
 /// For making a list of `BlastSeqLoc`

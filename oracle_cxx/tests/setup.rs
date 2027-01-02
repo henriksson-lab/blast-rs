@@ -153,60 +153,57 @@ unsafe fn x_setup(out: &mut String, spec: &str, bss: &CBioseq_set) -> Result<(),
             Err(e) => error(out, e),
         }
     }
-    unsafe { x_core(out, &*source, prog, strand, head[3] != 0) }
+    x_core(out, &*source, prog, strand, head[3] != 0)
 }
 
 /// The structures of the core for these queries or subjects.
-unsafe fn x_core(out: &mut String, source: &dyn IBlastQuerySource, prog: EBlastProgramType, strand: ENa_strand, subjects: bool) -> Result<(), CException> {
-    unsafe {
-        if !subjects {
-            let mut messages = TSearchMessages::default();
-            let mut info = setup_query_info_omf(source, prog, strand)?;
-            let buflen = query_info_get_seq_buf_len(&info) as usize;
-            let blk = setup_queries_omf(source, (&mut *info).into(), prog, strand, &mut messages).map_err(|e| error(out, e)).ok();
-            let q = &info;
-            ints(out, &[q.first_context as i64, q.last_context() as i64, q.num_queries as i64, q.max_length as i64, q.min_length as i64]);
+fn x_core(out: &mut String, source: &dyn IBlastQuerySource, prog: EBlastProgramType, strand: ENa_strand, subjects: bool) -> Result<(), CException> {
+    if !subjects {
+        let mut messages = TSearchMessages::default();
+        let mut info = setup_query_info_omf(source, prog, strand)?;
+        let buflen = query_info_get_seq_buf_len(&info) as usize;
+        let blk = setup_queries_omf(source, (&mut *info).into(), prog, strand, &mut messages).map_err(|e| error(out, e)).ok();
+        let q = &info;
+        ints(out, &[q.first_context as i64, q.last_context() as i64, q.num_queries as i64, q.max_length as i64, q.min_length as i64]);
+        *out += "\n";
+        for i in 0..=q.last_context() as usize {
+            let c = &q.contexts()[i];
+            ints(out, &[c.query_offset as i64, c.query_length as i64, c.query_index as i64, c.frame as i64, c.is_valid as i64, c.segment_flags as i64]);
+            if let Some(blk) = &blk && blk.lcase_mask.is_some() {
+                for r in ranges(blk.lcase_mask.as_ref().unwrap().locs()[i].as_deref()) {
+                    ints(out, &[r.left as i64, r.right as i64]);
+                }
+            }
             *out += "\n";
-            for i in 0..=q.last_context() as usize {
-                let c = &q.contexts()[i];
-                ints(out, &[c.query_offset as i64, c.query_length as i64, c.query_index as i64, c.frame as i64, c.is_valid as i64, c.segment_flags as i64]);
-                if let Some(blk) = &blk && !blk.lcase_mask.is_null() {
-                    for r in ranges((&*blk.lcase_mask).locs()[i].as_deref()) {
-                        ints(out, &[r.left as i64, r.right as i64]);
-                    }
-                }
-                *out += "\n";
-            }
-            if let Some(blk) = &blk && !blk.sequence_start.is_null() {
-                ints(out, &[blk.length as i64]);
-                hex(out, "query", blk.sequence_start, buflen);
-            }
-            for it in messages.iter() {
-                *out += &(String::from_utf8(it.get_query_id()).unwrap() + ": ");
-                it.iter().for_each(|m| *out += &(String::from_utf8(m.get_message(true)).unwrap() + "\n"));
-            }
-        } else {
-            let (mut subj, mut longest) = (vec![], 0);
-            let r = setup_subjects_omf(source, prog, &mut subj, &mut longest);
-            if r.is_ok() {
-                ints(out, &[longest as i64]);
-                for b in &subj {
-                    ints(out, &[b.length as i64, b.num_seq_ranges as i64, b.mask_type as i64]);
-                    for i in 0..b.num_seq_ranges as usize {
-                        let s = &*b.seq_ranges.add(i);
-                        ints(out, &[s.left as i64, s.right as i64]);
-                    }
-                    let sentinels = prog != eBlastTypeTblastn && prog != eBlastTypePsiTblastn && prog != eBlastTypeTblastx;
-                    if !b.sequence_start.is_null() {
-                        hex(out, "subject", b.sequence_start, b.length as usize + if sentinels { 2 } else { 0 });
-                    }
-                    if !b.sequence.is_null() && blast_subject_is_nucleotide(prog) != 0 {
-                        hex(out, "compressed", b.sequence, b.length as usize / 4 + 1);
-                    }
-                }
-            }
-            r?;
         }
+        if let Some(blk) = &blk && !blk.sequence_start.is_null() {
+            ints(out, &[blk.length as i64]);
+            hex(out, "query", blk.sequence_start.as_ptr(), buflen);
+        }
+        for it in messages.iter() {
+            *out += &(String::from_utf8(it.get_query_id()).unwrap() + ": ");
+            it.iter().for_each(|m| *out += &(String::from_utf8(m.get_message(true)).unwrap() + "\n"));
+        }
+    } else {
+        let (mut subj, mut longest) = (vec![], 0);
+        let r = setup_subjects_omf(source, prog, &mut subj, &mut longest);
+        if r.is_ok() {
+            ints(out, &[longest as i64]);
+            for b in &subj {
+                ints(out, &[b.length as i64, b.seq_ranges.len() as i64, b.mask_type as i64]);
+                for s in &b.seq_ranges {
+                    ints(out, &[s.left as i64, s.right as i64]);
+                }
+                let sentinels = prog != eBlastTypeTblastn && prog != eBlastTypePsiTblastn && prog != eBlastTypeTblastx;
+                if !b.sequence_start.is_null() {
+                    hex(out, "subject", b.sequence_start.as_ptr(), b.length as usize + if sentinels { 2 } else { 0 });
+                }
+                if !b.sequence.is_null() && blast_subject_is_nucleotide(prog) != 0 {
+                    hex(out, "compressed", b.sequence.as_ptr(), b.length as usize / 4 + 1);
+                }
+            }
+        }
+        r?;
     }
     Ok(())
 }
@@ -468,7 +465,7 @@ fn setup_om(out: &mut String, spec: &str, bss: &CBioseq_set) -> Result<(), CExce
     if head[3] == 0 {
         t_seq_loc_vector2_packed_seqint(&locs)?.unwrap().0.iter().for_each(|x| ints(out, &[x.from as i64, x.to as i64]));
     }
-    unsafe { x_core(out, &source, prog, head[1] as ENa_strand, head[2] != 0) }
+    x_core(out, &source, prog, head[1] as ENa_strand, head[2] != 0)
 }
 
 fn om_id(i: usize) -> CSeq_id {

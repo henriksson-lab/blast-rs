@@ -149,3 +149,4 @@ s_BlastSetUpAuxStructures | calls | LookupTableWrapInit_MT chooses the functions
 array_slice | place | not in the original: helper for arrays without a type
 array_slice_mut | place | not in the original: helper for arrays without a type
 DoAnchoredSearch | calls | the copies of the chains free themselves, which the original does with HSPChainFree
+BlastSequenceBlkCopy | calls | the copy has its own mask, where that of C points to the first one

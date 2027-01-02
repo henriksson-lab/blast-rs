@@ -4,8 +4,8 @@
 use core::cell::{Cell, RefCell};
 use super::seqsrc_object::*;
 use super::uniform_search::s_unsupported_masking;
-use crate::algo::blast::core::c_array::CArray;
-use crate::algo::blast::core::blast_util::SequenceBuffer;
+use crate::algo::blast::core::c_array::{CArray, SeqBytes};
+use crate::algo::blast::core::blast_util::{SequenceBuffer, blast_sequence_blk_clean};
 use crate::algo::blast::core::blast_def::*;
 use crate::algo::blast::core::blast_encoding::*;
 use crate::algo::blast::core::blast_seqsrc::*;
@@ -16,7 +16,7 @@ use ncbi_toolkit::corelib::string;
 use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::*;
 use ncbi_toolkit::objtools::blast::seqdb_reader::seqdbcommon::{CSeqDBException};
 use core::ffi::CStr;
-use core::ptr::{null, null_mut};
+use core::ptr::null;
 use std::ffi::CString;
 use std::sync::{Arc, OnceLock};
 
@@ -219,14 +219,19 @@ impl ISeqSrc for TSeqDBData {
             }
         }
 
-        // Safety: the database keeps the buffer until it's given back in `release_sequence()`, and a copy is the structure's
-        unsafe { args.set_sequence(copy.map_or(SequenceBuffer::Lent(lent), SequenceBuffer::Allocated), len) };
+        let buffer = match copy {
+            Some(copy) => SequenceBuffer::Allocated(copy),
+            // Safety: the database keeps the buffer until it's given back in `release_sequence()`. There is a 0 after a protein, and
+            // after the packed bases their number in the last byte.
+            None => SequenceBuffer::Lent(unsafe { SeqBytes::lent(lent, if datap.isProtein { len } else { len / 4 } as usize + 1) }),
+        };
+        args.set_sequence(buffer, len);
         let copied = datap.copied.get();
         args.with_seq(|seq| {
             // If there is no sentinel byte, and buffer is allocated, i.e. this is the traceback stage of a
             // translated search, set "sequence" to the same position as "sequence_start".
             if copied && !has_sentinel_byte {
-                seq.sequence = seq.sequence_start;
+                seq.sequence = seq.sequence_start.clone();
             }
 
             // For preliminary stage the original sets sequence_allocated to TRUE, so that it is released.
@@ -236,8 +241,7 @@ impl ISeqSrc for TSeqDBData {
         });
 
         // By the time seq_ranges is used, it has a padding element at both ends.
-        // Safety: this object keeps the ranges until the next sequence
-        if datap.mask_type != eNoSubjMasking && !unsafe { args.set_seq_ranges(&mut seq_ranges, datap.mask_type) } {
+        if datap.mask_type != eNoSubjMasking && !args.set_seq_ranges(&seq_ranges, datap.mask_type) {
             return Ok(BLAST_SEQSRC_ERROR);
         }
 
@@ -247,12 +251,13 @@ impl ISeqSrc for TSeqDBData {
     /// Returns the memory allocated for the sequence buffer to the CSeqDB interface.
     fn release_sequence(&self, args: &mut CSeqSrcArg) {
         args.with_seq(|seq| {
-            if seq.sequence_start_allocated != 0 {
-                seq.free_sequence_start();
-            } else if !seq.sequence.is_null() {
-                self.x_seqdb().ret_sequence(&mut seq.sequence.cast_const());
+            if seq.sequence.is_lent() {
+                let mut lent = seq.sequence.as_ptr();
+                blast_sequence_blk_clean(seq);
+                self.x_seqdb().ret_sequence(&mut lent);
+            } else {
+                blast_sequence_blk_clean(seq);
             }
-            seq.sequence = null_mut();
         });
         args.free_ranges();
     }

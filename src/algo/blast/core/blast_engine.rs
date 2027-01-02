@@ -4,10 +4,10 @@ use std::sync::Arc;
 use std::sync::{Mutex, PoisonError};
 use core::ptr::{null, null_mut};
 use ncbi_toolkit::c_compat::getenv;
-use crate::algo::blast::core::c_array::{CArray, array_ptr, ptr, ptr_mut};
+use crate::algo::blast::core::c_array::{CArray, SeqBytes, array_ptr, ptr, ptr_mut};
 use crate::algo::blast::core::aa_ungapped::{blast_aa_word_finder, blast_rps_word_finder};
 use crate::algo::blast::core::blast_aalookup::{BlastAaLookupTable, BlastCompressedAaLookupTable, BlastRPSLookupTable};
-use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastOffsetPair, CODON_LENGTH, COMPRESSION_RATIO, SBlastProgress, SSeqRange, TInterruptFnPtr, eHardSubjMasking, eNoSubjMasking, ePrelimSearch, eSoftSubjMasking};
+use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastOffsetPair, CODON_LENGTH, COMPRESSION_RATIO, ESubjectMaskingType, SBlastProgress, SSeqRange, TInterruptFnPtr, eHardSubjMasking, eNoSubjMasking, ePrelimSearch, eSoftSubjMasking};
 use crate::algo::blast::core::blast_diagnostics::{BlastDiagnostics, BlastGappedStats, BlastRawCutoffs, BlastUngappedStats, blast_diagnostics_update};
 use crate::algo::blast::core::blast_encoding::{eBlastEncodingNcbi2na, eBlastEncodingProtein};
 use crate::algo::blast::core::blast_extend::{BlastInitHSP, BlastInitHitList, Blast_ExtendWord, blast_extend_word_new, blast_init_hit_list_new, blast_init_hit_list_reset, blast_init_hit_list_sort_by_score};
@@ -93,25 +93,15 @@ pub struct BlastCoreAuxStruct {
 #[derive(Default)]
 pub struct SubjectSplitStruct {
     /// backup of original sequence
-    pub sequence: *mut u8,
+    pub sequence: SeqBytes,
     /// full sequence range
     pub full_range: SSeqRange,
-    /// backup of original sequence range
-    pub seq_ranges: *mut SSeqRange,
-    /// backup of original number of items in seq_ranges
-    pub num_seq_ranges: i32,
-    /// seq_range allocated for subject
-    pub allocated: Option<CArray<SSeqRange>>,
-    /// sequence ranges for hard masking
-    pub hard_ranges: *mut SSeqRange,
-    /// number of hard masking ranges
-    pub num_hard_ranges: i32,
+    /// backup of original sequence range, which is empty without masks
+    pub seq_ranges: Vec<SSeqRange>,
+    /// the masks, if there are any: eSoftSubjMasking, eHardSubjMasking or eNoSubjMasking
+    pub mask_type: ESubjectMaskingType,
     /// the current hard masking range index
     pub hm_index: i32,
-    /// sequence ranges for soft masking
-    pub soft_ranges: *mut SSeqRange,
-    /// number of soft masking ranges
-    pub num_soft_ranges: i32,
     /// the current soft masking range index
     pub sm_index: i32,
     /// the offset of current chunk
@@ -120,71 +110,55 @@ pub struct SubjectSplitStruct {
     pub next: i32,
 }
 
-pub unsafe extern "C-unwind" fn s_backup_subject(subject: &mut BLAST_SequenceBlk, backup: &mut SubjectSplitStruct) {
+impl SubjectSplitStruct {
+    /// sequence ranges for hard masking
+    fn hard_ranges(&self) -> &[SSeqRange] {
+        if self.mask_type == eHardSubjMasking { &self.seq_ranges } else { core::slice::from_ref(&self.full_range) }
+    }
+
+    /// sequence ranges for soft masking
+    fn soft_ranges(&self) -> &[SSeqRange] {
+        if self.mask_type == eSoftSubjMasking { &self.seq_ranges } else { core::slice::from_ref(&self.full_range) }
+    }
+}
+
+pub fn s_backup_subject(subject: &mut BLAST_SequenceBlk, backup: &mut SubjectSplitStruct) {
     if !backup.sequence.is_null() {
         return;
     }
 
-    backup.sequence = subject.sequence;
+    backup.sequence = subject.sequence.clone();
     backup.full_range.left = 0;
     backup.full_range.right = subject.length;
 
-    backup.seq_ranges = subject.seq_ranges;
-    backup.num_seq_ranges = subject.num_seq_ranges as i32;
-    backup.allocated = None;
-
-    backup.hard_ranges = &raw mut backup.full_range;
-    backup.num_hard_ranges = 1;
-    backup.hm_index = 0;
-
-    backup.soft_ranges = &raw mut backup.full_range;
-    backup.num_soft_ranges = 1;
-    backup.sm_index = 0;
-
-    if subject.mask_type == eSoftSubjMasking {
-        debug_assert!(!backup.seq_ranges.is_null());
-        debug_assert!(backup.num_seq_ranges >= 1);
-        backup.soft_ranges = backup.seq_ranges;
-        backup.num_soft_ranges = backup.num_seq_ranges;
-    } else if subject.mask_type == eHardSubjMasking {
-        debug_assert!(!backup.seq_ranges.is_null());
-        debug_assert!(backup.num_seq_ranges >= 1);
-        backup.hard_ranges = backup.seq_ranges;
-        backup.num_hard_ranges = backup.num_seq_ranges;
+    /* Without ranges the subject keeps its empty array, whose memory is used again for each subject */
+    if !subject.seq_ranges.is_empty() {
+        backup.seq_ranges = core::mem::take(&mut subject.seq_ranges);
     }
 
-    backup.offset = (*backup.hard_ranges.add(0)).left;
+    backup.mask_type = subject.mask_type;
+    backup.hm_index = 0;
+    backup.sm_index = 0;
+
+    debug_assert!(subject.mask_type == eNoSubjMasking || !backup.seq_ranges.is_empty());
+
+    backup.offset = backup.hard_ranges()[0].left;
     backup.next = backup.offset;
     subject.chunk = -1;
 }
 
-pub extern "C-unwind" fn s_allocate_seq_range(
-    subject: &mut BLAST_SequenceBlk,
-    backup: &mut SubjectSplitStruct,
-    num_seq_ranges: i32,
-) {
-    debug_assert!(num_seq_ranges >= 1);
-    subject.num_seq_ranges = num_seq_ranges as u32;
-    if (&backup.allocated).as_ref().map_or(0, |ranges| ranges.len() as i32) >= num_seq_ranges {
-        return;
-    }
-
-    subject.seq_ranges = backup.allocated.insert(CArray::with_defaults(num_seq_ranges as usize)).as_mut_ptr();
-}
-
-pub extern "C-unwind" fn s_restore_subject(subject: &mut BLAST_SequenceBlk, backup: &mut SubjectSplitStruct) {
+pub fn s_restore_subject(subject: &mut BLAST_SequenceBlk, backup: &mut SubjectSplitStruct) {
     if backup.sequence.is_null() {
         return;
     }
 
-    subject.sequence = backup.sequence;
+    subject.sequence = core::mem::take(&mut backup.sequence);
     subject.length = backup.full_range.right;
 
-    backup.allocated = None;
-    subject.seq_ranges = backup.seq_ranges;
-    subject.num_seq_ranges = backup.num_seq_ranges as u32;
-
-    backup.sequence = null_mut();
+    subject.seq_ranges.clear();
+    if !backup.seq_ranges.is_empty() {
+        subject.seq_ranges = core::mem::take(&mut backup.seq_ranges);
+    }
 }
 
 pub const SUBJECT_SPLIT_DONE: i16 = 0;
@@ -193,7 +167,7 @@ pub const SUBJECT_SPLIT_OK: i16 = 1;
 
 pub const SUBJECT_SPLIT_NO_RANGE: i16 = 2;
 
-pub unsafe extern "C-unwind" fn s_get_next_subject_chunk(
+pub fn s_get_next_subject_chunk(
     subject: &mut BLAST_SequenceBlk,
     backup: &mut SubjectSplitStruct,
     is_nucleotide: Boolean,
@@ -218,53 +192,51 @@ pub unsafe extern "C-unwind" fn s_get_next_subject_chunk(
 
     residual = if is_nucleotide != 0 { backup.next % COMPRESSION_RATIO } else { 0 };
     backup.offset = backup.next - residual;
-    (*subject).sequence = backup.sequence.offset(
-        (if is_nucleotide != 0 { backup.offset / COMPRESSION_RATIO } else { backup.offset }) as isize,
-    );
+    subject.sequence =
+        backup.sequence.after((if is_nucleotide != 0 { backup.offset / COMPRESSION_RATIO } else { backup.offset }) as usize);
 
-    if backup.offset + MAX_DBSEQ_LEN < (*backup.hard_ranges.offset(backup.hm_index as isize)).right {
-        (*subject).length = MAX_DBSEQ_LEN;
+    if backup.offset + MAX_DBSEQ_LEN < backup.hard_ranges()[backup.hm_index as usize].right {
+        subject.length = MAX_DBSEQ_LEN;
         backup.next = backup.offset + MAX_DBSEQ_LEN - dbseq_chunk_overlap;
     } else {
-        (*subject).length =
-            (*backup.hard_ranges.offset(backup.hm_index as isize)).right - backup.offset;
+        subject.length =
+            backup.hard_ranges()[backup.hm_index as usize].right - backup.offset;
         backup.hm_index += 1;
-        backup.next = if backup.hm_index < backup.num_hard_ranges {
-            (*backup.hard_ranges.offset(backup.hm_index as isize)).left
+        backup.next = if backup.hm_index < backup.hard_ranges().len() as i32 {
+            backup.hard_ranges()[backup.hm_index as usize].left
         } else {
             backup.full_range.right
         };
     }
 
-    (*subject).chunk += 1;
+    subject.chunk += 1;
 
     /* if no chunking is performed */
     if backup.offset == 0 && residual == 0 && backup.next == backup.full_range.right {
-        (*subject).seq_ranges = backup.soft_ranges;
-        (*subject).num_seq_ranges = backup.num_soft_ranges as u32;
+        subject.seq_ranges.clear();
+        subject.seq_ranges.extend_from_slice(backup.soft_ranges());
         return SUBJECT_SPLIT_OK;
     }
 
     /* if soft masking is off */
-    if (*subject).mask_type != eSoftSubjMasking {
-        s_allocate_seq_range(subject, backup, 1);
-        (*(*subject).seq_ranges.add(0)).left = residual;
-        (*(*subject).seq_ranges.add(0)).right = (*subject).length;
+    if subject.mask_type != eSoftSubjMasking {
+        subject.seq_ranges.clear();
+        subject.seq_ranges.push(SSeqRange { left: residual, right: subject.length });
         return SUBJECT_SPLIT_OK;
     }
 
     /* soft masking is on, sequence is chunked, must re-allocate and adjust */
     debug_assert!(residual == 0);
     start = backup.offset;
-    len = start + (*subject).length;
+    len = start + subject.length;
     i = backup.sm_index;
 
-    while (*backup.soft_ranges.offset(i as isize)).right < start {
+    while backup.soft_ranges()[i as usize].right < start {
         i += 1;
     }
     start = i;
 
-    while i < backup.num_soft_ranges && (*backup.soft_ranges.offset(i as isize)).left < len {
+    while i < backup.soft_ranges().len() as i32 && backup.soft_ranges()[i as usize].left < len {
         i += 1;
     }
     len = i - start;
@@ -277,22 +249,16 @@ pub unsafe extern "C-unwind" fn s_get_next_subject_chunk(
         return SUBJECT_SPLIT_NO_RANGE;
     }
 
-    s_allocate_seq_range(subject, backup, len);
-
-    i = 0;
-    while i < len {
-        (*(*subject).seq_ranges.offset(i as isize)).left =
-            (*backup.soft_ranges.offset((i + start) as isize)).left - backup.offset;
-        (*(*subject).seq_ranges.offset(i as isize)).right =
-            (*backup.soft_ranges.offset((i + start) as isize)).right - backup.offset;
-        i += 1;
+    subject.seq_ranges.clear();
+    for range in &backup.soft_ranges()[start as usize..][..len as usize] {
+        subject.seq_ranges.push(SSeqRange { left: range.left - backup.offset, right: range.right - backup.offset });
     }
 
-    if (*(*subject).seq_ranges.add(0)).left < 0 {
-        (*(*subject).seq_ranges.add(0)).left = 0;
+    if subject.seq_ranges[0].left < 0 {
+        subject.seq_ranges[0].left = 0;
     }
-    if (*(*subject).seq_ranges.offset((len - 1) as isize)).right > (*subject).length {
-        (*(*subject).seq_ranges.offset((len - 1) as isize)).right = (*subject).length;
+    if subject.seq_ranges[(len - 1) as usize].right > subject.length {
+        subject.seq_ranges[(len - 1) as usize].right = subject.length;
     }
 
     SUBJECT_SPLIT_OK
@@ -442,8 +408,6 @@ pub unsafe fn s_blast_search_engine_one_context(
     let mut overlap: i32;
 
     let mut backup = SubjectSplitStruct::default();
-    backup.sequence = null_mut();
-
     /* increase overlap on db chunks for mapping to 1.5 times the longest
     query */
     if blast_program_is_mapping(program_number) != 0 && (query_info.max_length as i32) < 110 {
@@ -464,8 +428,7 @@ pub unsafe fn s_blast_search_engine_one_context(
             continue;
         }
         debug_assert!(status == SUBJECT_SPLIT_OK);
-        debug_assert!((*subject).num_seq_ranges >= 1);
-        debug_assert!(!(*subject).seq_ranges.is_null());
+        debug_assert!(!(*subject).seq_ranges.is_empty());
 
         /* Delete if not done in last loop iteration to prevent memory leak. */
         drop(hsp_list.take());
@@ -595,7 +558,10 @@ pub unsafe fn s_blast_search_engine_one_context(
         }
 
         blast_hsp_list_adjust_offsets(hsp_list.as_mut().unwrap(), backup.offset);
-        overlap = if backup.offset == (*backup.hard_ranges.offset(backup.hm_index as isize)).left {
+        /* After the last range there is no next one. The original reads past the array then, or, without hard masking, the pointer to the
+        soft masks: null without any. */
+        let next_range = backup.hard_ranges().get(backup.hm_index as usize).map(|range| range.left);
+        overlap = if backup.offset == next_range.unwrap_or(if backup.seq_ranges.is_empty() { 0 } else { -1 }) {
             0
         } else {
             dbseq_chunk_overlap
@@ -692,8 +658,9 @@ pub unsafe fn s_blast_search_engine_core(
     mut progress_info: Option<&mut SBlastProgress>,
 ) -> i16 {
     let mut hsp_list_out: Option<Box<BlastHSPList>> = None;
-    let mut translation_buffer: *mut u8 = null_mut();
-    let mut translation: Option<CArray<u8>> = None; /* except for RPS tblastn, where it is in `subject` */
+    /* begins with a sentinel, except for RPS tblastn, where it is the sequence in `subject` after that */
+    let mut translation_buffer = SeqBytes::default();
+    let mut translation: Option<CArray<u8>> = None;
     let mut frame_offsets: Option<CArray<u32>> = None;
     let mut rps_query_info: Option<Box<BlastQueryInfo>>; /* local, for RPS BLAST */
     let hit_options = hit_params.options;
@@ -717,18 +684,13 @@ pub unsafe fn s_blast_search_engine_core(
         is_rps = TRUE;
     }
 
-    backup.sequence = null_mut();
-
     *hsp_list_out_ptr = None;
 
     if k_translated_subject != 0 {
         s_backup_subject(subject, &mut backup);
+        (*subject).seq_ranges.clear();
         if (*subject).mask_type != eNoSubjMasking {
-            let num_seq_ranges = backup.num_seq_ranges;
-            s_allocate_seq_range(subject, &mut backup, num_seq_ranges);
-        } else {
-            (*subject).num_seq_ranges = 0;
-            (*subject).seq_ranges = null_mut();
+            (*subject).seq_ranges.resize(backup.seq_ranges.len(), SSeqRange::default());
         }
 
         first_context = 0;
@@ -736,35 +698,35 @@ pub unsafe fn s_blast_search_engine_core(
         if (*score_options).is_ooframe != 0 {
             let mut oof_sequence = None;
             blast_get_all_translations(
-                backup.sequence,
+                &backup.sequence,
                 eBlastEncodingNcbi2na,
                 backup.full_range.right,
-                (*subject).gen_code_string,
+                (*subject).gen_code_string.expect("a translated subject has a genetic code"),
                 Some(&mut translation),
                 Some(&mut frame_offsets),
                 Some(&mut oof_sequence),
             );
             if let Some(oof_sequence) = oof_sequence {
-                (*subject).own_oof_sequence(oof_sequence);
+                (*subject).oof_sequence = oof_sequence.into();
             }
-            translation_buffer = translation.as_mut().unwrap().as_mut_ptr();
+            translation_buffer = SeqBytes::from(translation.take().unwrap()).after(1);
         } else if program_number == eBlastTypeRpsTblastn {
             /* For RPS tblastn, subject is actually query, which has already
             been translated during the setup stage. */
-            translation_buffer = backup.sequence.sub(1);
+            translation_buffer = backup.sequence.clone();
             let offsets = context_offsets_to_offset_array(query_info_in);
             frame_offsets = Some(offsets.iter().map(|&offset| offset as u32).collect::<Vec<_>>()[..].into());
         } else {
             blast_get_all_translations(
-                backup.sequence,
+                &backup.sequence,
                 eBlastEncodingNcbi2na,
                 backup.full_range.right,
-                (*subject).gen_code_string,
+                (*subject).gen_code_string.expect("a translated subject has a genetic code"),
                 Some(&mut translation),
                 Some(&mut frame_offsets),
                 None,
             );
-            translation_buffer = translation.as_mut().unwrap().as_mut_ptr();
+            translation_buffer = SeqBytes::from(translation.take().unwrap()).after(1);
             /* The following limits the search to plus or minus strand if desired. */
             if (*subject).subject_strand == 1 {
                 first_context = 0;
@@ -802,7 +764,7 @@ pub unsafe fn s_blast_search_engine_core(
             let mut i: u32;
             (*subject).frame = blast_context_to_frame(eBlastTypeBlastx, context) as i16;
             (*subject).sequence =
-                translation_buffer.add(frame_offsets.as_ref().unwrap()[context as usize] as usize).add(1);
+                translation_buffer.after(frame_offsets.as_ref().unwrap()[context as usize] as usize);
             (*subject).length = (frame_offsets.as_ref().unwrap()[(context + 1) as usize]
                 - frame_offsets.as_ref().unwrap()[context as usize]
                 - 1) as i32;
@@ -814,22 +776,19 @@ pub unsafe fn s_blast_search_engine_core(
             if context == 0 {
                 /* first positive context */
                 i = 0;
-                while i < (*subject).num_seq_ranges {
-                    (*(*subject).seq_ranges.add(i as usize)).left =
-                        (*backup.seq_ranges.add(i as usize)).left / CODON_LENGTH;
-                    (*(*subject).seq_ranges.add(i as usize)).right =
-                        (*backup.seq_ranges.add(i as usize)).right / CODON_LENGTH;
+                while i < (*subject).seq_ranges.len() as u32 {
+                    (*subject).seq_ranges[i as usize].left =
+                        backup.seq_ranges[i as usize].left / CODON_LENGTH;
+                    (*subject).seq_ranges[i as usize].right =
+                        backup.seq_ranges[i as usize].right / CODON_LENGTH;
                     i += 1;
                 }
             } else if context == 3 {
                 /* first negative context */
-                i = 0;
-                while i < (*subject).num_seq_ranges {
-                    (*(*subject).seq_ranges.add(((*subject).num_seq_ranges - i - 1) as usize)).left =
-                        (*subject).length - (*backup.seq_ranges.add(i as usize)).right / CODON_LENGTH;
-                    (*(*subject).seq_ranges.add(((*subject).num_seq_ranges - i - 1) as usize)).right =
-                        (*subject).length - (*backup.seq_ranges.add(i as usize)).left / CODON_LENGTH;
-                    i += 1;
+                let length = (*subject).length;
+                for (range, whole) in (*subject).seq_ranges.iter_mut().rev().zip(&backup.seq_ranges) {
+                    range.left = length - whole.right / CODON_LENGTH;
+                    range.right = length - whole.left / CODON_LENGTH;
                 }
             }
         } else {
@@ -1537,10 +1496,10 @@ pub unsafe fn blast_preliminary_search_engine(
             /* If the subject is translated and the BlastSeqSrc implementation
              * doesn't provide a genetic code string, use the default genetic
              * code for all subjects (as in the C toolkit) */
-            if seq_arg.seq.as_mut().unwrap().gen_code_string.is_null() {
-                seq_arg.seq.as_mut().unwrap().gen_code_string = gen_code_singleton_find(db_options.genetic_code as u32).map_or(null_mut(), |s| s.as_ptr().cast_mut());
+            if seq_arg.seq.as_mut().unwrap().gen_code_string.is_none() {
+                seq_arg.seq.as_mut().unwrap().gen_code_string = gen_code_singleton_find(db_options.genetic_code as u32);
             }
-            debug_assert!(!seq_arg.seq.as_mut().unwrap().gen_code_string.is_null());
+            debug_assert!(!seq_arg.seq.as_mut().unwrap().gen_code_string.is_none());
             stat_length /= CODON_LENGTH;
         }
         status = s_blast_search_engine_core(
@@ -1580,18 +1539,19 @@ pub unsafe fn blast_preliminary_search_engine(
                 }
                 /* The following must be performed for any ungapped
                 search with a nucleotide database. */
+                let gen_code_string = seq_arg.seq.as_ref().unwrap().gen_code_string;
                 status = blast_hsp_list_reevaluate_ungapped(
                     program_number,
                     hsp_list.as_deref_mut(),
                     query,
-                    ptr_mut(&mut seq_arg.seq),
+                    &mut seq_arg.seq,
                     &*word_params,
                     &*hit_params,
                     &*query_info,
                     &*sbp,
                     score_params,
                     Some(seq_src),
-                    seq_arg.seq.as_mut().unwrap().gen_code_string,
+                    gen_code_string,
                 );
                 if status != 0 {
                     /* Tell the indexing library that this thread is done with

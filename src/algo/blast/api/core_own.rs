@@ -9,11 +9,9 @@ use crate::algo::blast::core::blast_query_info::*;
 use crate::algo::blast::core::blast_setup::blast_setup_validate;
 use crate::algo::blast::core::blast_util::*;
 use crate::algo::blast::core::gencode_singleton::*;
-use crate::algo::blast::core::ncbi_std::TRUE;
 use ncbi_toolkit::corelib::ncbiexpt::CException;
 use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::TSequenceRanges;
 use ncbi_toolkit::{NCBI_THROW, STR};
-use core::ptr::null_mut;
 
 /// `AutoPtr<Uint1, CDeleter<Uint1> >`: a buffer for a sequence, and its length
 pub type TAutoUint1Ptr = CArray<u8>;
@@ -43,6 +41,11 @@ impl CCoreRef<'_, BlastQueryInfo> {
     }
 }
 
+/// What the masks leave, with the boundaries of the sequence to fill in
+pub(super) fn s_seq_ranges(ranges: &TSequenceRanges) -> Vec<SSeqRange> {
+    ranges.gaps().map(|(left, right)| SSeqRange { left: left as i32, right: right as i32 }).collect()
+}
+
 impl BLAST_SequenceBlk {
     /// `BlastSeqBlkNew()`. None if there isn't enough memory
     pub fn with_nothing() -> Option<Box<Self>> {
@@ -64,22 +67,18 @@ impl BLAST_SequenceBlk {
     }
 
     /// Sets the length, and with `BlastSeqBlkSetSeqRanges()` a copy of the masks
-    pub fn set_seq_ranges(&mut self, length: i32, ranges: &mut TSequenceRanges, mask_type: ESubjectMaskingType) {
-        let num = ranges.size() as u32 + 1;
-        // Safety: the array has one more element than the ranges, and its elements have two numbers as `SSeqRange`
-        unsafe {
-            self.length = length;
-            blast_seq_blk_set_seq_ranges(self, (ranges.get_data().cast::<SSeqRange>()).as_mut(), num, TRUE, mask_type);
-        }
+    pub fn set_seq_ranges(&mut self, length: i32, ranges: &TSequenceRanges, mask_type: ESubjectMaskingType) {
+        self.length = length;
+        blast_seq_blk_set_seq_ranges(self, Some(&s_seq_ranges(ranges)), mask_type);
     }
 
     pub fn set_lcase_mask(&mut self, mask: Box<BlastMaskLoc>) {
-        self.own_lcase_mask(Some(mask));
+        self.lcase_mask = Some(mask);
     }
 
     /// For subjects, which don't use them
     pub fn set_no_lcase_mask(&mut self) {
-        self.own_lcase_mask(None);
+        self.lcase_mask = None;
     }
 
     pub fn set_subject_strand(&mut self, strand: i16) {
@@ -88,7 +87,7 @@ impl BLAST_SequenceBlk {
 
     /// Sets the genetic code to one in the singleton, which keeps it.
     pub fn set_gen_code(&mut self, genetic_code_id: u32) {
-        self.gen_code_string = gen_code_singleton_find(genetic_code_id).map_or(null_mut(), |s| s.as_ptr().cast_mut());
+        self.gen_code_string = gen_code_singleton_find(genetic_code_id);
     }
 }
 
@@ -114,9 +113,7 @@ pub fn get_translation(query_seq: &[u8], frame: i16, prot_seq: &mut [u8], geneti
     let Some(genetic_code) = gen_code_singleton_find(genetic_code_id) else {
         NCBI_THROW!(CBlastException, eInvalidArgument, STR!("Unknown genetic code ", genetic_code_id.to_string()));
     };
-    // Safety: the sizes were checked. The function adds one to the sequence of the other strand, and uses only one of them.
-    unsafe {
-        let query_seq_rev = query_seq.as_ptr().wrapping_sub(1);
-        Ok(blast_get_translation(query_seq.as_ptr(), query_seq_rev, query_seq.len() as i32, frame, prot_seq.as_mut_ptr(), genetic_code.as_ptr()))
-    }
+    // For the other strand the function begins at the second byte
+    let query_seq_rev = if frame < 0 { [&[0], query_seq].concat() } else { vec![] };
+    Ok(blast_get_translation(query_seq, &query_seq_rev, query_seq.len() as i32, frame, prot_seq, genetic_code))
 }

@@ -1,5 +1,6 @@
 //! Port of `include/algo/blast/vdb/seqsrc_vdb.h` and `src/algo/blast/vdb/seqsrc_vdb.c` (NCBI BLAST+ 2.17.0): the BlastSeqSrc for SRA runs.
 use core::cell::RefCell;
+use crate::algo::blast::core::c_array::SeqBytes;
 use crate::algo::blast::core::c_array::CText;
 use super::common_priv::*;
 use super::error_priv::*;
@@ -102,14 +103,16 @@ impl BlastSeqSrcImpl for SVDBSource {
 
         let mut retval = error;
         // Set up the sequence block
-        let buffer = byte_array.copy.take().map_or(SequenceBuffer::Lent(byte_array.data), SequenceBuffer::Allocated);
+        // Safety: the library keeps the data until the next sequence of this reader
+        let lent = unsafe { SeqBytes::lent(byte_array.data, byte_array.size as usize) };
+        let buffer = byte_array.copy.take().map_or(SequenceBuffer::Lent(lent), SequenceBuffer::Allocated);
         blast_set_up_seq_blk_new(buffer, byte_array.basesTotal as i32, &mut args.seq);
         if let Some(seq) = &mut args.seq {
             seq.oid = oid;
             if buffer_alloc {
                 // If there are no sentinel bytes, the sequence starts with the buffer
                 if !req.hasSentinelBytes {
-                    seq.sequence = seq.sequence_start;
+                    seq.sequence = seq.sequence_start.clone();
                 }
             } else if !req.read4na {
                 seq.bases_offset = 4 - byte_array.basesFirstByte;
@@ -129,7 +132,7 @@ impl BlastSeqSrcImpl for SVDBSource {
     fn release_sequence(&self, args: &mut BlastSeqSrcGetSeqArg) {
         let vdb_data = &mut *self.data.borrow_mut();
         if let Some(seq) = &mut args.seq {
-            seq.free_sequence_start();
+            blast_sequence_blk_clean(seq);
         }
         if vdb_data.range_list.as_ref().is_some_and(|list| args.oid == list.oid) {
             vdb_data.range_list = None;

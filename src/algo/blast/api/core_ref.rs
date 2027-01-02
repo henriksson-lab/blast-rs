@@ -59,14 +59,6 @@ impl<'a, T> CCoreRef<'a, T> {
         // Safety: that of `new()` includes all that the structure leads to
         unsafe { CCoreRef::new(p) }
     }
-
-    fn x_slice<U: 'a>(self, p: *const U, n: i32) -> &'a [U] {
-        if p.is_null() || n <= 0 {
-            return &[];
-        }
-        // Safety: as above
-        unsafe { core::slice::from_raw_parts(p, n as usize) }
-    }
 }
 
 /// A structure of the core that only the view uses while it exists
@@ -163,12 +155,12 @@ impl CCoreMut<'_, BlastHSP> {
 impl<'a> CCoreRef<'a, BLAST_SequenceBlk> {
     /// The sequence, one residue to a byte
     pub fn residues(self) -> &'a [u8] {
-        self.x_slice(self.sequence, self.length)
+        self.get_ref().residues()
     }
 
     /// The same number of bytes from the sentinel before it
     pub fn residues_from_start(self) -> &'a [u8] {
-        self.x_slice(self.sequence_start, self.length)
+        self.get_ref().residues_from_start()
     }
 }
 

@@ -1,6 +1,6 @@
 //! Port of `include/algo/blast/core/blast_aascan.h` and `src/algo/blast/core/blast_aascan.c` (NCBI BLAST+ 2.17.0).
 
-use core::ptr::null_mut;
+use std::ptr::null;
 use crate::algo::blast::core::c_array::array_ptr;
 use crate::algo::blast::core::blast_aalookup::{AA_HITS_PER_CELL, AaLookupBackboneCell, AaLookupSmallboneCell, BlastAaLookupTable, BlastCompressedAaLookupTable, BlastRPSLookupTable, COMPRESSED_HITS_CELL_MASK, COMPRESSED_HITS_PER_BACKBONE_CELL, COMPRESSED_HITS_PER_OVERFLOW_CELL, CompressedLookupBackboneCell, CompressedOverflowCell, RPSBackboneCell, RPSBucket, RPS_BUCKET_SIZE, RPS_HITS_PER_CELL, eBackbone, eSmallbone, s_compute_compressed_index};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastOffsetPair};
@@ -33,9 +33,9 @@ pub unsafe extern "C-unwind" fn s_blast_aa_scan_subject(
     s_range: *mut i32,
 ) -> i32 {
     let mut index: i32;
-    let mut s: *mut u8 = null_mut();
-    let mut s_first: *mut u8 = null_mut();
-    let mut s_last: *mut u8 = null_mut();
+    let mut s: *const u8 = null();
+    let mut s_first: *const u8 = null();
+    let mut s_last: *const u8 = null();
     /* number of hits found for a given subject
     offset */
     let mut numhits: i32 = 0;
@@ -60,8 +60,8 @@ pub unsafe extern "C-unwind" fn s_blast_aa_scan_subject(
     const BLOCK: usize = 128;
 
     while s_determine_scanning_offsets(subject, word_length, word_length, s_range) != 0 {
-        s_first = (*subject).sequence.offset(*s_range.add(1) as isize);
-        s_last = (*subject).sequence.offset(*s_range.add(2) as isize);
+        s_first = (*subject).sequence.as_ptr().offset(*s_range.add(1) as isize);
+        s_last = (*subject).sequence.as_ptr().offset(*s_range.add(2) as isize);
 
         /* prime the index */
         index = compute_table_index(word_length - 1, (*lookup).charsize, s_first);
@@ -70,7 +70,7 @@ pub unsafe extern "C-unwind" fn s_blast_aa_scan_subject(
         /* Not as in the original: first the words with hits are collected without a branch for each word, which often
         would be mispredicted, and then their hits are copied. */
         while s <= s_last {
-            let block: *mut u8 = s;
+            let block: *const u8 = s;
             let mut words: [(i32, u32); BLOCK] = [(0, 0); BLOCK];
             let mut num_words: usize = 0;
             let count = (s_last.offset_from(s) + 1).min(BLOCK as isize) as usize;
@@ -94,7 +94,7 @@ pub unsafe extern "C-unwind" fn s_blast_aa_scan_subject(
                 /* ...and there is enough space in the destination array, */
                 if numhits <= array_size - totalhits {
                     /* ...then copy the hits to the destination */
-                    let s_off = s.offset_from((*subject).sequence) as u32;
+                    let s_off = s.offset_from((*subject).sequence.as_ptr()) as u32;
                     let dest = offset_pairs.offset(totalhits as isize);
                     if numhits <= AA_HITS_PER_CELL && AA_HITS_PER_CELL <= array_size - totalhits {
                         /* hits live in thick_backbone; all places of the cell are copied, whether used or not */
@@ -122,14 +122,14 @@ pub unsafe extern "C-unwind" fn s_blast_aa_scan_subject(
                     totalhits += numhits;
                 } else {
                     /* not enough space in the destination array; return early */
-                    *s_range.add(1) = s.offset_from((*subject).sequence) as i32;
+                    *s_range.add(1) = s.offset_from((*subject).sequence.as_ptr()) as i32;
                     return totalhits;
                 }
                 k += 1;
             }
             s = block.add(count);
         } /* end for */
-        *s_range.add(1) = s.offset_from((*subject).sequence) as i32;
+        *s_range.add(1) = s.offset_from((*subject).sequence.as_ptr()) as i32;
     } /* end while */
 
     /* if we get here, we fell off the end of the sequence */
@@ -145,9 +145,9 @@ pub unsafe extern "C-unwind" fn s_blast_small_aa_scan_subject(
     s_range: *mut i32,
 ) -> i32 {
     let mut index: i32;
-    let mut s: *mut u8 = null_mut();
-    let mut s_first: *mut u8 = null_mut();
-    let mut s_last: *mut u8 = null_mut();
+    let mut s: *const u8 = null();
+    let mut s_first: *const u8 = null();
+    let mut s_last: *const u8 = null();
     /* number of hits found for a given subject
     offset */
     let mut numhits: i32 = 0;
@@ -172,8 +172,8 @@ pub unsafe extern "C-unwind" fn s_blast_small_aa_scan_subject(
     const BLOCK: usize = 128;
 
     while s_determine_scanning_offsets(subject, word_length, word_length, s_range) != 0 {
-        s_first = (*subject).sequence.offset(*s_range.add(1) as isize);
-        s_last = (*subject).sequence.offset(*s_range.add(2) as isize);
+        s_first = (*subject).sequence.as_ptr().offset(*s_range.add(1) as isize);
+        s_last = (*subject).sequence.as_ptr().offset(*s_range.add(2) as isize);
 
         /* prime the index */
         index = compute_table_index(word_length - 1, (*lookup).charsize, s_first);
@@ -182,7 +182,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_aa_scan_subject(
         /* Not as in the original: first the words with hits are collected without a branch for each word, which often
         would be mispredicted, and then their hits are copied. */
         while s <= s_last {
-            let block: *mut u8 = s;
+            let block: *const u8 = s;
             let mut words: [(i32, u32); BLOCK] = [(0, 0); BLOCK];
             let mut num_words: usize = 0;
             let count = (s_last.offset_from(s) + 1).min(BLOCK as isize) as usize;
@@ -206,7 +206,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_aa_scan_subject(
                 /* ...and there is enough space in the destination array, */
                 if numhits <= array_size - totalhits {
                     /* ...then copy the hits to the destination */
-                    let s_off = s.offset_from((*subject).sequence) as u32;
+                    let s_off = s.offset_from((*subject).sequence.as_ptr()) as u32;
                     let dest = offset_pairs.offset(totalhits as isize);
                     if numhits <= AA_HITS_PER_CELL && AA_HITS_PER_CELL <= array_size - totalhits {
                         /* hits live in thick_backbone; all places of the cell are copied, whether used or not */
@@ -234,14 +234,14 @@ pub unsafe extern "C-unwind" fn s_blast_small_aa_scan_subject(
                     totalhits += numhits;
                 } else {
                     /* not enough space in the destination array; return early */
-                    *s_range.add(1) = s.offset_from((*subject).sequence) as i32;
+                    *s_range.add(1) = s.offset_from((*subject).sequence.as_ptr()) as i32;
                     return totalhits;
                 }
                 k += 1;
             }
             s = block.add(count);
         } /* end for */
-        *s_range.add(1) = s.offset_from((*subject).sequence) as i32;
+        *s_range.add(1) = s.offset_from((*subject).sequence.as_ptr()) as i32;
     } /* end while */
     /* if we get here, we fell off the end of the sequence */
     totalhits
@@ -269,9 +269,9 @@ pub unsafe extern "C-unwind" fn s_blast_compressed_aa_scan_subject(
 ) -> i32 {
     let mut index: i32 = 0;
     let mut preshift: i32; /* used for 2-stage index calculation */
-    let mut s: *mut u8 = null_mut();
-    let mut s_first: *mut u8 = null_mut();
-    let mut s_last: *mut u8 = null_mut();
+    let mut s: *const u8 = null();
+    let mut s_first: *const u8 = null();
+    let mut s_last: *const u8 = null();
     let mut numhits: i32 = 0; /* number of hits found for one subject offset */
     let mut totalhits: i32 = 0; /* cumulative number of hits found */
     let mut pv: *mut u32;
@@ -293,8 +293,8 @@ pub unsafe extern "C-unwind" fn s_blast_compressed_aa_scan_subject(
     const BLOCK: usize = 128;
 
     while s_determine_scanning_offsets(subject, word_length, word_length, s_range) != 0 {
-        s_first = (*subject).sequence.offset(*s_range.add(1) as isize);
-        s_last = (*subject).sequence.offset(*s_range.add(2) as isize);
+        s_first = (*subject).sequence.as_ptr().offset(*s_range.add(1) as isize);
+        s_last = (*subject).sequence.as_ptr().offset(*s_range.add(2) as isize);
 
         compressed_alphabet_size = (*lookup).compressed_alphabet_size;
         scaled_compress_table = array_ptr(&(*lookup).scaled_compress_table);
@@ -357,7 +357,7 @@ pub unsafe extern "C-unwind" fn s_blast_compressed_aa_scan_subject(
 
             /* Not as in the original: first the words with hits are collected without a branch for each word, which
             often would be mispredicted, and then their hits are copied. */
-            let block: *mut u8 = s;
+            let block: *const u8 = s;
             let mut words: [(i32, u32); BLOCK] = [(0, 0); BLOCK];
             let mut num_words: usize = 0;
             let count = (s_last.offset_from(s) + 1).min(BLOCK as isize) as usize;
@@ -393,7 +393,7 @@ pub unsafe extern "C-unwind" fn s_blast_compressed_aa_scan_subject(
 
             for &(index, offset) in words.get_unchecked(..num_words) {
                 s = block.add(offset as usize);
-                let s_off: i32 = s.offset_from((*subject).sequence) as i32;
+                let s_off: i32 = s.offset_from((*subject).sequence.as_ptr()) as i32;
 
                 let backbone_cell: *mut CompressedLookupBackboneCell =
                     array_ptr(&(*lookup).backbone).offset(index as isize);
@@ -469,14 +469,14 @@ pub unsafe extern "C-unwind" fn s_blast_compressed_aa_scan_subject(
                         totalhits += numhits;
                     } else {
                         /* not enough space in the destination array */
-                        *s_range.add(1) = s.offset_from((*subject).sequence) as i32;
+                        *s_range.add(1) = s.offset_from((*subject).sequence.as_ptr()) as i32;
                         return totalhits;
                     }
                 }
             }
             s = block.add(k);
         } /* end for */
-        *s_range.add(1) = s.offset_from((*subject).sequence) as i32;
+        *s_range.add(1) = s.offset_from((*subject).sequence.as_ptr()) as i32;
     } /* end while */
 
     /* if we get here, we fell off the end of the sequence */
@@ -518,10 +518,10 @@ pub unsafe extern "C-unwind" fn blast_rps_scan_subject(
 ) -> i32 {
     let mut index: i32;
     let table_correction: i32;
-    let mut s: *mut u8 = null_mut();
-    let abs_start: *mut u8 = sequence.sequence;
-    let mut s_first: *mut u8 = null_mut();
-    let mut s_last: *mut u8 = null_mut();
+    let mut s: *const u8 = null();
+    let abs_start: *const u8 = sequence.sequence.as_ptr();
+    let mut s_first: *const u8 = null();
+    let mut s_last: *const u8 = null();
     /* number of hits found for a given subject
     offset */
     let mut numhits: i32 = 0;

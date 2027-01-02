@@ -4,6 +4,7 @@ use core::slice::from_raw_parts;
 use core::ptr::null_mut;
 use ncbi_toolkit::c_compat::qsort_slice;
 use ncbi_toolkit::c_compat::getenv;
+use std::ptr::null;
 use crate::algo::blast::core::c_array::CArray;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, NUM_STRANDS};
 use crate::algo::blast::core::blast_gapalign::BlastGapAlignStruct;
@@ -815,7 +816,7 @@ pub const MAX_ADAPTER_LEN: i32 = 20;
 pub unsafe extern "C-unwind" fn s_find_adapter_in_sequence(
     hsp_from: i32,
     hsp_to: i32,
-    query: *mut u8,
+    query: *const u8,
     query_len: i32,
 ) -> i32 {
     /* Contaminants from FastQC config file:
@@ -847,7 +848,7 @@ pub unsafe extern "C-unwind" fn s_find_adapter_in_sequence(
 
     adptr_idx = 0;
     while found == 0 && adptr_idx < NUM_ADAPTERS {
-        let adapter: *mut u8 = (&raw mut adapters_tab[adptr_idx as usize]).cast();
+        let adapter: *const u8 = (&raw mut adapters_tab[adptr_idx as usize]).cast();
         let word: u32 = adapter.cast::<u32>().read_unaligned();
         let mut q: i32 = MAX(to - lengths[adptr_idx as usize], from);
         let mut i: i32 = 0;
@@ -1054,7 +1055,7 @@ pub unsafe fn s_find_adapters(
 
     query_idx = 0;
     while query_idx < query_info.num_queries {
-        let mut query: *mut u8 = null_mut();
+        let mut query: *const u8 = null();
         let query_len: i32;
         let mut from: i32 = -1;
         let mut to: i32 = -1;
@@ -1067,7 +1068,7 @@ pub unsafe fn s_find_adapters(
         };
 
         /* we search for adapters and  only in the plus strand of the query */
-        query = query_blk.sequence.offset(
+        query = query_blk.sequence.as_ptr().offset(
             query_info.contexts()[(query_idx * NUM_STRANDS) as usize].query_offset as isize,
         );
         debug_assert!(!query.is_null());
@@ -1147,7 +1148,7 @@ pub unsafe fn s_find_adapters(
 }
 
 /// Search for polyA tail at the end of a sequence and return the start position
-pub unsafe extern "C-unwind" fn s_find_poly_a_in_sequence(sequence: *mut u8, length: i32) -> i32 {
+pub unsafe extern "C-unwind" fn s_find_poly_a_in_sequence(sequence: *const u8, length: i32) -> i32 {
     let mut i: i32;
     let k_base_a: u8 = 0;
     let mut num_a: i32 = 0;
@@ -1235,7 +1236,7 @@ pub unsafe fn s_find_poly_a_tails(
     /* for each query */
     query_idx = 0;
     while query_idx < query_info.num_queries {
-        let mut query: *mut u8 = null_mut();
+        let mut query: *const u8 = null();
         let query_len: i32;
         let mut from: i32 = -1;
         let mut to: i32 = -1;
@@ -1276,13 +1277,13 @@ pub unsafe fn s_find_poly_a_tails(
         }
 
         /* search for polyA tail on the positive strand */
-        query = query_blk.sequence.offset(
+        query = query_blk.sequence.as_ptr().offset(
             query_info.contexts()[(query_idx * NUM_STRANDS) as usize].query_offset as isize,
         );
         positive_start = s_find_poly_a_in_sequence(query, query_len);
 
         /* search for the polyA tail on the negative strand */
-        query = query_blk.sequence.offset(
+        query = query_blk.sequence.as_ptr().offset(
             query_info.contexts()[(query_idx * NUM_STRANDS + 1) as usize].query_offset as isize,
         );
         negative_start = s_find_poly_a_in_sequence(query, query_len);
@@ -2025,7 +2026,7 @@ pub const NUM_SIGNALS_CONSENSUS: i32 = 2;
 pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_overlaps(
     first: &mut BlastHSP,
     second: *mut BlastHSP,
-    query: *mut u8,
+    query: *const u8,
     query_len: i32,
     consensus_only: Boolean,
 ) -> i32 {
@@ -2521,7 +2522,7 @@ pub unsafe extern "C-unwind" fn s_extend_alignment(
 pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_gap(
     first: Option<&mut BlastHSP>,
     second: Option<&mut BlastHSP>,
-    query: *mut u8,
+    query: *const u8,
     _query_len: i32,
     score_options: &ScoringOptions,
 ) -> i32 {
@@ -3026,8 +3027,8 @@ pub unsafe fn s_find_splice_junctions(
     while let Some(ch) = next_chain {
         let ch = &mut chains[ch];
         let context: i32 = ch.first().context;
-        let query: *mut u8 = (*query_blk)
-            .sequence
+        let query: *const u8 = (*query_blk)
+            .sequence.as_ptr()
             .offset(query_info.contexts()[context as usize].query_offset as isize);
         let query_len: i32 = query_info.contexts()[context as usize].query_length;
         let mut h = ch.hsps.as_mut().unwrap();
@@ -3425,8 +3426,8 @@ pub unsafe fn s_trim_chain_start_to_subj_pos(
     }
 
     let chain = &mut *chain;
-    let query: *mut u8 = (*query_blk)
-        .sequence
+    let query: *const u8 = (*query_blk)
+        .sequence.as_ptr()
         .offset(query_info.contexts()[chain.context as usize].query_offset as isize);
 
     /* first remove HSPs that are fully below the subject position */
@@ -3488,8 +3489,8 @@ pub unsafe fn s_trim_chain_end_to_subj_pos(
     }
 
     let chain = &mut *chain;
-    let query: *mut u8 = (*query_blk)
-        .sequence
+    let query: *const u8 = (*query_blk)
+        .sequence.as_ptr()
         .offset(query_info.contexts()[chain.context as usize].query_offset as isize);
 
     /* first remove HSPs that are full above the subject position */

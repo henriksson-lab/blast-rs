@@ -41,8 +41,8 @@ pub const eDeleteCode: EDiagonalState = 20;
 /// @param gapExtend Gap extension cost [in]
 /// @param alignScript Stores traceback information. [out]
 pub unsafe fn s_align(
-    seq1: *mut u8,
-    seq2: *mut u8,
+    seq1: *const u8,
+    seq2: *const u8,
     end1: i32,
     end2: i32,
     low_diag: i32,
@@ -276,8 +276,8 @@ pub extern "C-unwind" fn s_gap_cost(gap_open: i32, gap_extend: i32, length: i32)
 /// @param alignScript Stores traceback information [in] [out]
 /// @return Alignment score.
 pub unsafe fn s_banded_align(
-    seq1: *mut u8,
-    seq2: *mut u8,
+    seq1: *const u8,
+    seq2: *const u8,
     start1: i32,
     start2: i32,
     mut low_diag: i32,
@@ -467,8 +467,8 @@ pub fn s_phi_get_extra_long_pattern(seq: &[u8], hit_array: &mut [i32], pattern_b
 /// @param pattern_blk Structure with information about pattern [in]
 /// @return Score for this alignment.
 pub unsafe fn s_phi_blast_align_patterns(
-    mut query_seq: *mut u8,
-    mut db_seq: *mut u8,
+    mut query_seq: *const u8,
+    mut db_seq: *const u8,
     len_query_seq: i32,
     len_db_seq: i32,
     align_script: &mut GapPrelimEditBlock,
@@ -691,8 +691,8 @@ pub unsafe extern "C-unwind" fn s_phi_gapped_alignment(
     let mut score_left: i32;
     let mut private_q_start: i32 = 0;
     let mut private_s_start: i32 = 0;
-    let query: *mut u8;
-    let subject: *mut u8;
+    let query: *const u8;
+    let subject: *const u8;
 
     let Some(gap_align) = gap_align else {
         return -1;
@@ -700,8 +700,8 @@ pub unsafe extern "C-unwind" fn s_phi_gapped_alignment(
 
     q_length = query_offset;
     s_length = subject_offset;
-    query = query_blk.sequence;
-    subject = subject_blk.sequence;
+    query = query_blk.sequence.as_ptr();
+    subject = subject_blk.sequence.as_ptr();
 
     found_start = FALSE;
     found_end = FALSE;
@@ -921,8 +921,8 @@ pub unsafe extern "C-unwind" fn phi_get_gapped_score(
 /// @param pattern_blk Detailed pattern information. [in]
 /// @return Status, 0 on success, -1 on failure.
 pub unsafe extern "C-unwind" fn phi_gapped_alignment_with_traceback(
-    query: *mut u8,
-    subject: *mut u8,
+    query: *const u8,
+    subject: *const u8,
     gap_align: Option<&mut BlastGapAlignStruct>,
     score_params: Option<&BlastScoringParameters>,
     mut q_start: i32,

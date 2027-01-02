@@ -1,6 +1,8 @@
 //! Port of `include/algo/blast/core/blast_kappa.h` and `src/algo/blast/core/blast_kappa.c` (NCBI BLAST+ 2.17.0).
 
 use std::sync::Arc;
+use std::ptr::null;
+use crate::algo::blast::core::blast_dynarray::GenCodeString;
 use crate::algo::blast::core::blast_stat::KbpArray;
 use crate::algo::blast::core::blast_stat::karlin_blk_of;
 use core::marker::PhantomData;
@@ -15,7 +17,7 @@ use crate::algo::blast::composition_adjustment::redo_alignment::{AlignmentList, 
 use crate::algo::blast::composition_adjustment::smith_waterman::{Blast_ForbiddenRanges, blast_forbidden_ranges_initialize};
 use crate::algo::blast::composition_adjustment::nlm_linear_algebra::{Nlm_DenseMatrix, nlm_rows, nlm_rows_mut};
 use crate::algo::blast::composition_adjustment::unified_pvalues::blast_overall_p_value;
-use crate::algo::blast::core::c_array::{CArray, ptr, ptr_mut, text_ptr};
+use crate::algo::blast::core::c_array::{CArray, SeqBytes, ptr, text_ptr};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastSeqLoc, CODON_LENGTH, SBlastTargetTranslation};
 use crate::algo::blast::core::blast_encoding::{BLASTAA_SIZE, EBlastEncoding, eBlastEncodingNcbi4na, eBlastEncodingProtein};
 use crate::algo::blast::core::blast_filter::{blast_filtering_options_from_string, blast_mask_the_residues, blast_set_up_filter};
@@ -390,17 +392,17 @@ pub unsafe extern "C-unwind" fn s_hitlist_evaluate_and_purge(
 pub unsafe extern "C-unwind" fn s_compute_num_identities(
     query_blk: &BLAST_SequenceBlk,
     query_info: &BlastQueryInfo,
-    mut subject_blk: *mut BLAST_SequenceBlk,
+    subject_blk: Option<&BLAST_SequenceBlk>,
     seq_src: Option<&BlastSeqSrc>,
     hsp_list: Option<&mut BlastHSPList>,
     scoring_options: &BlastScoringOptions,
-    gen_code_string: *const u8,
+    gen_code_string: Option<GenCodeString>,
     sbp: &BlastScoreBlk,
     ranges: Option<&BlastSeqSrcSetRangesArg>,
 ) {
-    let mut query: *mut u8 = null_mut();
-    let mut query_nomask: *mut u8 = null_mut();
-    let mut subject: *mut u8 = null_mut();
+    let mut query: *const u8 = null();
+    let mut query_nomask: *const u8 = null();
+    let mut subject: *const u8 = null();
     let program_number: EBlastProgramType = scoring_options.program_number;
     let k_is_out_of_frame: Boolean = scoring_options.is_ooframe;
     let encoding: EBlastEncoding = blast_traceback_get_encoding(program_number);
@@ -423,19 +425,18 @@ pub unsafe extern "C-unwind" fn s_compute_num_identities(
         let _ = status; /* to pacify compiler warning */
 
         if program_number == eBlastTypeTblastn {
-            subject_blk = ptr_mut(&mut seq_arg.seq);
             blast_target_translation_new(
-                &mut *subject_blk,
-                gen_code_string,
+                seq_arg.seq.as_mut().unwrap(),
+                gen_code_string.expect("translated subjects have a genetic code"),
                 eBlastTypeTblastn,
                 k_is_out_of_frame,
                 &mut target_t,
             );
         } else {
-            subject = seq_arg.seq.as_mut().unwrap().sequence;
+            subject = seq_arg.seq.as_mut().unwrap().sequence.as_ptr();
         }
     } else {
-        subject = (*subject_blk).sequence;
+        subject = subject_blk.expect("there is a subject or a source of it").sequence.as_ptr();
     }
 
     for hsp in hsp_list.hsps_mut().iter_mut().flatten() {
@@ -443,21 +444,21 @@ pub unsafe extern "C-unwind" fn s_compute_num_identities(
         if program_number == eBlastTypeBlastx && k_is_out_of_frame != 0 {
             let context: i32 = hsp.context - hsp.context % CODON_LENGTH;
             let context_offset: i32 = query_info.contexts()[context as usize].query_offset;
-            query = query_blk.oof_sequence.offset(CODON_LENGTH as isize).offset(context_offset as isize);
+            query = query_blk.oof_sequence.as_ptr().offset(CODON_LENGTH as isize).offset(context_offset as isize);
             query_nomask =
-                query_blk.oof_sequence.offset(CODON_LENGTH as isize).offset(context_offset as isize);
+                query_blk.oof_sequence.as_ptr().offset(CODON_LENGTH as isize).offset(context_offset as isize);
         } else {
             query = (*query_blk)
-                .sequence
+                .sequence.as_ptr()
                 .offset(query_info.contexts()[hsp.context as usize].query_offset as isize);
             query_nomask = (*query_blk)
-                .sequence_nomask
+                .nomask().as_ptr()
                 .offset(query_info.contexts()[hsp.context as usize].query_offset as isize);
         }
 
         /* Translate subject if needed. */
         if program_number == eBlastTypeTblastn {
-            let target_sequence: *const u8 = blast_hsp_get_target_translation(target_t.as_mut().unwrap(), Some(hsp), null_mut());
+            let target_sequence: *const u8 = blast_hsp_get_target_translation(target_t.as_mut().unwrap(), Some(hsp), None);
             status = blast_hsp_get_num_identities_and_positives(
                 query,
                 target_sequence,
@@ -799,7 +800,7 @@ pub enum s_LocalData {
     /// if the index of the sequence is not negative
     SequenceInfo(Box<BlastKappa_SequenceInfo>),
     /// otherwise
-    SubjectBlk(*mut BLAST_SequenceBlk),
+    Subject(SeqBytes),
 }
 
 /// Release the resources associated with a matching sequence.
@@ -1282,11 +1283,11 @@ pub unsafe fn s_matching_sequence_initialize(
          * doesn't provide a genetic code string, use the default genetic
          * code for all subjects (as in the C toolkit) */
         if blast_subject_is_translated(program_number) != 0
-            && seq_info.seq_arg.seq.as_mut().unwrap().gen_code_string.is_null()
+            && seq_info.seq_arg.seq.as_mut().unwrap().gen_code_string.is_none()
         {
             seq_info.seq_arg.seq.as_mut().unwrap().gen_code_string =
-                gen_code_singleton_find(default_db_genetic_code as u32).map_or(null_mut(), |s| s.as_ptr().cast_mut());
-            debug_assert!(!seq_info.seq_arg.seq.as_mut().unwrap().gen_code_string.is_null());
+                gen_code_singleton_find(default_db_genetic_code as u32);
+            debug_assert!(!seq_info.seq_arg.seq.as_mut().unwrap().gen_code_string.is_none());
         }
     } else {
         self_.length = 0;
@@ -1313,7 +1314,7 @@ pub const BLASTP_MASK_INSTRUCTIONS: &core::ffi::CStr = c"S 10 1.8 2.1";
 /// @param seqData            data to be filtered
 /// @param program_name       type of search being performed
 /// @return   0 for success; -1 for out-of-memory
-pub unsafe fn s_do_seg_sequence_data(
+pub fn s_do_seg_sequence_data(
     seq_data: &mut BlastCompo_SequenceData,
     program_name: EBlastProgramType,
     is_seq_biased: Option<&mut bool>,
@@ -1331,8 +1332,7 @@ pub unsafe fn s_do_seg_sequence_data(
     if let Some(filter_options) = filter_options.as_deref().filter(|_| status == 0) {
         status = blast_set_up_filter(
             program_name,
-            seq_data.as_mut_ptr(),
-            seq_data.length,
+            seq_data.data(),
             0,
             filter_options,
             &mut mask_seqloc,
@@ -1343,7 +1343,8 @@ pub unsafe fn s_do_seg_sequence_data(
         *is_seq_biased = mask_seqloc.is_some();
     }
     if status == 0 {
-        blast_mask_the_residues(seq_data.as_mut_ptr(), seq_data.length, FALSE, mask_seqloc.as_deref(), FALSE, 0);
+        let length = seq_data.length;
+        blast_mask_the_residues(seq_data.data_mut(), length, FALSE, mask_seqloc.as_deref(), FALSE, 0);
     }
     status
 }
@@ -1361,7 +1362,7 @@ pub unsafe fn s_do_seg_sequence_data(
 ///                        pieces may be near identical
 ///
 /// @return 0 on success; -1 on failure
-pub unsafe fn s_sequence_get_translated_range(
+pub fn s_sequence_get_translated_range(
     self_: &BlastCompo_MatchingSequence<s_LocalData>,
     range: &BlastCompo_SequenceRange,
     seq_data: &mut BlastCompo_SequenceData,
@@ -1392,7 +1393,7 @@ pub unsafe fn s_sequence_get_translated_range(
     let s_LocalData::SequenceInfo(local_data) = &self_.local_data else {
         return -1;
     };
-    let na_sequence: *mut u8 = local_data.seq_arg.seq.as_ref().unwrap().sequence_start; /* the nucleotide sequence */
+    let na_sequence: &[u8] = &local_data.seq_arg.seq.as_ref().unwrap().sequence_start; /* the nucleotide sequence */
 
     let translation_frame: i32 = range.context; /* frame in which to translate */
     if translation_frame > 0 {
@@ -1404,12 +1405,12 @@ pub unsafe fn s_sequence_get_translated_range(
     let num_nucleotides: i32 = 3 * (range.end - range.begin) + ABS(translation_frame) - 1;
 
     status = blast_get_partial_translation(
-        na_sequence.offset(translation_start as isize),
+        &na_sequence[translation_start as usize..],
         num_nucleotides,
         translation_frame as i16,
-        local_data.seq_arg.seq.as_ref().unwrap().gen_code_string,
+        local_data.seq_arg.seq.as_ref().unwrap().gen_code_string.expect("translated subjects have a genetic code"),
         Some(&mut translation_buffer),
-        &raw mut translated_length,
+        Some(&mut translated_length),
         None,
     );
     if status == 0 {
@@ -1447,7 +1448,7 @@ pub unsafe fn s_sequence_get_translated_range(
 ///                        pieces may be near identical [in]
 ///
 /// @return 0 on success; -1 on failure
-pub unsafe fn s_sequence_get_protein_range(
+pub fn s_sequence_get_protein_range(
     self_: &BlastCompo_MatchingSequence<s_LocalData>,
     range: &BlastCompo_SequenceRange,
     seq_data: &mut BlastCompo_SequenceData,
@@ -1463,10 +1464,10 @@ pub unsafe fn s_sequence_get_protein_range(
     let mut status: i32 = 0; /* return status */
 
     /* the unfiltered data for the sequence */
-    let mut orig_data: *mut u8 = match &self_.local_data {
+    let mut orig_data: &[u8] = match &self_.local_data {
         s_LocalData::Nil => return -1,
-        s_LocalData::SequenceInfo(local_data) => local_data.seq_arg.seq.as_ref().unwrap().sequence,
-        s_LocalData::SubjectBlk(seq) => (**seq).sequence,
+        s_LocalData::SequenceInfo(local_data) => &local_data.seq_arg.seq.as_ref().unwrap().sequence,
+        s_LocalData::Subject(sequence) => sequence,
     };
 
     /* Copy the entire sequence (necessary for SEG filtering.) */
@@ -1480,12 +1481,12 @@ pub unsafe fn s_sequence_get_protein_range(
         let nucl_length: i32 = (self_.length - 5) / 2 + 2;
         length = (nucl_length - f % 3) / 3;
         for i in 0..f {
-            orig_data = orig_data.offset(((nucl_length - i % 3) / 3 + 1) as isize);
+            orig_data = &orig_data[((nucl_length - i % 3) / 3 + 1) as usize..];
         }
     }
     /* Copy the sequence data */
     if length > 0 {
-        buffer[1..][..length as usize].copy_from_slice(core::slice::from_raw_parts(orig_data, length as usize));
+        buffer[1..][..length as usize].copy_from_slice(&orig_data[..length as usize]);
     }
     *seq_data = BlastCompo_SequenceData::new(buffer);
     seq_data.length = length;
@@ -1521,7 +1522,7 @@ pub unsafe fn s_sequence_get_protein_range(
 ///                        pieces may be near identical
 ///
 /// @return 0 on success; -1 on failure
-pub unsafe fn s_sequence_get_range(
+pub fn s_sequence_get_range(
     self_: &BlastCompo_MatchingSequence<s_LocalData>,
     s_range: &BlastCompo_SequenceRange,
     seq_data: &mut BlastCompo_SequenceData,
@@ -1973,7 +1974,7 @@ pub unsafe fn s_matrix_info_init(
     self_.matrix_name = matrix_name.to_owned();
 
     if self_.position_based {
-        let query = core::slice::from_raw_parts(query_blk.sequence, query_blk.length as usize);
+        let query = query_blk.residues();
         /* a copy, as the block is changed meanwhile */
         let freq_ratios = sbp.psi_matrix.as_ref().unwrap().freq_ratios.clone().unwrap();
         let freq_ratios: Vec<&[f64]> = freq_ratios.iter().map(|ratios| &ratios[..]).collect();
@@ -2031,7 +2032,7 @@ pub fn s_create_word_array(seq_data: &[u8], words: &mut Vec<u64>) -> i32 {
 ///
 /// @return the new array on success, or NULL on error
 pub unsafe fn s_get_query_info<'a>(
-    query_data: *mut u8,
+    query_data: *const u8,
     blast_query_info: &BlastQueryInfo,
     skip: bool,
 ) -> Vec<BlastCompo_QueryInfo<'a>> {
@@ -2139,7 +2140,7 @@ impl<'a> Blast_RedoAlignCallbacks for s_RedoAlignCallbacks<'a> {
         is_smith_waterman: bool,
         subject_maybe_biased: Option<&mut bool>,
     ) -> i32 {
-        unsafe {
+        {
             s_sequence_get_range(
                 sequence,
                 s_range,
@@ -2461,7 +2462,7 @@ pub unsafe fn blast_redo_alignment_core(
     query_blk: &BLAST_SequenceBlk,
     query_info: &BlastQueryInfo,
     sbp: &mut Arc<BlastScoreBlk>,
-    subject_blk: *mut BLAST_SequenceBlk,
+    subject_blk: Option<&BLAST_SequenceBlk>,
     seq_src: Option<&BlastSeqSrc>,
     default_db_genetic_code: i32,
     this_match: Option<&mut BlastHSPList>,
@@ -2500,7 +2501,7 @@ pub unsafe fn blast_redo_alignment_core_mt(
     query_blk: &BLAST_SequenceBlk,
     query_info: &BlastQueryInfo,
     sbp: &mut Arc<BlastScoreBlk>,
-    subject_blk: *mut BLAST_SequenceBlk,
+    subject_blk: Option<&BLAST_SequenceBlk>,
     seq_src: Option<&BlastSeqSrc>,
     default_db_genetic_code: i32,
     mut this_match: Option<&mut BlastHSPList>,
@@ -2539,7 +2540,7 @@ pub unsafe fn blast_redo_alignment_core_mt(
     let mut num_queries_tld: Vec<i32> = vec![];
     let mut composition_test_index_tld: Vec<i32> = vec![];
     let mut redo_align_params_tld: Vec<Blast_RedoAlignParams> = vec![];
-    let mut subject_blk_tld: Vec<*mut BLAST_SequenceBlk> = vec![];
+    let mut subject_blk_tld: Vec<Option<&BLAST_SequenceBlk>> = vec![];
     let position_based: Boolean = (*sbp).psi_matrix.is_some() as Boolean;
     let mut compo_adjust_mode: ECompoAdjustModes =
         (*extend_params.options).composition_based_stats as ECompoAdjustModes;
@@ -2548,7 +2549,7 @@ pub unsafe fn blast_redo_alignment_core_mt(
     /* which test function do we use to see if a composition-adjusted
     p-value is desired; value needs to be passed in eventually*/
     let composition_test_index: i32 = (*extend_params.options).unified_p;
-    let genetic_code_string: *mut u8 = gen_code_singleton_find(default_db_genetic_code as u32).map_or(null_mut(), |s| s.as_ptr().cast_mut());
+    let genetic_code_string: Option<GenCodeString> = gen_code_singleton_find(default_db_genetic_code as u32);
     let actual_num_threads: i32;
     /* a collection of alignments for each query sequence with
      * sequences from the database */
@@ -2641,7 +2642,7 @@ pub unsafe fn blast_redo_alignment_core_mt(
         status_code = blast_gap_align_struct_new(
             Some(&*scoring_params),
             Some(extend_params),
-            (if let Some(seq_src) = seq_src { blast_seq_src_get_max_seq_len(seq_src) } else { (*subject_blk).length })
+            (if let Some(seq_src) = seq_src { blast_seq_src_get_max_seq_len(seq_src) } else { subject_blk.expect("there is a subject or a source of it").length })
                 as u32,
             sbp,
             &mut gap_align,
@@ -2661,7 +2662,7 @@ pub unsafe fn blast_redo_alignment_core_mt(
         i = 0;
         while i < actual_num_threads {
             query_info_tld.push(s_get_query_info(
-                query_blk.sequence,
+                query_blk.sequence.as_ptr(),
                 query_info,
                 program_number == eBlastTypeBlastx,
             ));
@@ -2806,7 +2807,7 @@ pub unsafe fn blast_redo_alignment_core_mt(
                     let hit_params: &BlastHitSavingParameters;
                     let redone_matches: &mut Vec<BlastCompo_Heap<Box<BlastHSPList>>>;
                     let sbp: Arc<BlastScoreBlk>;
-                    let subject_blk: *mut BLAST_SequenceBlk;
+                    let subject_blk: Option<&BLAST_SequenceBlk>;
                     let num_contexts: i32;
                     let num_queries: i32;
                     let composition_test_index: i32;
@@ -2889,10 +2890,10 @@ pub unsafe fn blast_redo_alignment_core_mt(
                             );
                         }
 
-                        if !subject_blk.is_null() {
-                            matching_seq.length = (*subject_blk).length;
+                        if let Some(subject_blk) = subject_blk {
+                            matching_seq.length = subject_blk.length;
                             matching_seq.index = -1;
-                            matching_seq.local_data = s_LocalData::SubjectBlk(subject_blk);
+                            matching_seq.local_data = s_LocalData::Subject(subject_blk.sequence.clone());
                         } else {
                             *p_status_code = s_matching_sequence_initialize(
                                 &mut matching_seq,

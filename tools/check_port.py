@@ -159,6 +159,7 @@ for key, (s, p, rf) in seen.items():
     sig = sig.replace('( ', '(').replace(', )', ')').replace(',)', ')').replace(' )', ')')
     sig = re.sub(r'Option<CText>', '*mut c_char', re.sub(r'Option<TextRef>|\bTextRef\b', '*const c_char', sig))
     sig = re.sub(r"<'\w+>|'\w+ ", '', sig)
+    sig = re.sub(r'(?:Option<)?\bGenCodeString\b>?', '*const u8', sig)
     sig = re.sub(r'(&(?:mut )?)Arc<(\w+)>', r'\1\2', sig)                                                                         # a shared structure
     sig = re.sub(r'Option<Box<(\w+)>>|Box<(\w+)>', lambda k: '*mut ' + (k[1] or k[2]), sig)                                  # what is passed like a pointer
     sig = re.sub(r'Option<&mut ((?:\*mut )?\w+)>|&mut ((?:\*mut )?\w+)', lambda k: '*mut ' + (k[1] or k[2]), sig)
@@ -167,7 +168,7 @@ for key, (s, p, rf) in seen.items():
     ps = ', '.join(f'{ident(a) if a else "_"}: {e.rs(g.parse_type(t), mod)}' for a, t in fn['params'])
     rt = '' if ret == 'void' else ' -> ' + e.rs(g.parse_type(ret), mod)
     want = f'fn {n}({ps}){rt}'.replace('extern "C-unwind"', 'extern "C"')
-    have = re.escape(re.sub(r'(?<=[(, ])_(?=\w)', '', sig)).replace(re.escape('*ref '), r'\*(?:const|mut)\ ')  # a & also where C forgot const
+    have = re.escape(re.sub(r'(?<=[(, ])_(?=\w)', '', sig)).replace(re.escape('*ref '), r'\*(?:const|mut)\ ').replace(re.escape('*const u8'), r'\*(?:const|mut)\ u8')  # also where C forgot const
     if not re.fullmatch(have, re.sub(r'(?<=[(, ])_(?=\w)', '', want)):        # _x: unused parameter
         why.append(('signature', f'{sig}  expected  {want}'))
     if re.search(r'(?m)^pub (?:unsafe )?$', s[:p]):     # rewritten: tools/trace.py matches the arguments

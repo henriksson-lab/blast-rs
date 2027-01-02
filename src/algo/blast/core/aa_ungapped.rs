@@ -383,8 +383,8 @@ pub unsafe extern "C-unwind" fn s_blast_aa_word_finder_two_hit(
     }
 
     scan_range[0] = 0;
-    scan_range[1] = (*subject.seq_ranges.add(0)).left;
-    scan_range[2] = (*subject.seq_ranges.add(0)).right - wordsize;
+    scan_range[1] = subject.seq_ranges[0].left;
+    scan_range[2] = subject.seq_ranges[0].right - wordsize;
 
     if scan_range[2] < scan_range[1] {
         scan_range[2] = scan_range[1];
@@ -698,8 +698,8 @@ pub unsafe extern "C-unwind" fn s_blast_aa_word_finder_one_hit(
     }
 
     scan_range[0] = 0;
-    scan_range[1] = (*subject.seq_ranges.add(0)).left;
-    scan_range[2] = (*subject.seq_ranges.add(0)).right - wordsize;
+    scan_range[1] = subject.seq_ranges[0].left;
+    scan_range[2] = subject.seq_ranges[0].right - wordsize;
 
     while scan_range[1] <= scan_range[2] {
         /* scan the subject sequence for hits */
@@ -799,12 +799,12 @@ pub unsafe extern "C-unwind" fn s_blast_aa_extend_right(
     let mut best_i: i32 = -1;
     let mut score: i32 = maxscore;
 
-    let s: *mut u8;
-    let q: *mut u8;
+    let s: *const u8;
+    let q: *const u8;
     n = MIN(subject.length - s_off, query.length - q_off);
 
-    s = subject.sequence.offset(s_off as isize);
-    q = query.sequence.offset(q_off as isize);
+    s = subject.sequence.as_ptr().offset(s_off as isize);
+    q = query.sequence.as_ptr().offset(q_off as isize);
 
     i = 0;
     while i < n {
@@ -861,14 +861,14 @@ pub unsafe extern "C-unwind" fn s_blast_aa_extend_left(
     let mut best_i: i32;
     let mut score: i32 = maxscore;
 
-    let s: *mut u8;
-    let q: *mut u8;
+    let s: *const u8;
+    let q: *const u8;
 
     n = MIN(s_off, q_off);
     best_i = n + 1;
 
-    s = subject.sequence.offset(s_off as isize).offset(-(n as isize));
-    q = query.sequence.offset(q_off as isize).offset(-(n as isize));
+    s = subject.sequence.as_ptr().offset(s_off as isize).offset(-(n as isize));
+    q = query.sequence.as_ptr().offset(q_off as isize).offset(-(n as isize));
 
     i = n;
     while i >= 0 {
@@ -921,10 +921,10 @@ pub unsafe extern "C-unwind" fn s_blast_pssm_extend_right(
     let n: i32;
     let mut best_i: i32 = -1;
     let mut score: i32 = maxscore;
-    let s: *mut u8;
+    let s: *const u8;
 
     n = MIN(subject.length - s_off, query_size - q_off);
-    s = subject.sequence.offset(s_off as isize);
+    s = subject.sequence.as_ptr().offset(s_off as isize);
 
     i = 0;
     while i < n {
@@ -975,11 +975,11 @@ pub unsafe extern "C-unwind" fn s_blast_pssm_extend_left(
     let n: i32;
     let mut best_i: i32;
     let mut score: i32 = maxscore;
-    let s: *mut u8;
+    let s: *const u8;
 
     n = MIN(s_off, q_off);
     best_i = n + 1;
-    s = subject.sequence.offset(s_off as isize).offset(-(n as isize));
+    s = subject.sequence.as_ptr().offset(s_off as isize).offset(-(n as isize));
 
     i = n;
     while i >= 0 {
@@ -1031,8 +1031,8 @@ pub unsafe extern "C-unwind" fn s_blast_aa_extend_one_hit(
     let s_right_off: i32;
     let mut init_hit_width: i32 = 0;
     let mut i: i32; /* loop variable. */
-    let q: *mut u8 = query.sequence;
-    let s: *mut u8 = subject.sequence;
+    let q: *const u8 = query.sequence.as_ptr();
+    let s: *const u8 = subject.sequence.as_ptr();
 
     i = 0;
     while i < word_size {
@@ -1137,8 +1137,8 @@ pub unsafe extern "C-unwind" fn s_blast_aa_extend_two_hit(
     let mut right_score: i32 = 0; /* left and right scores */
     let mut i: i32;
     let mut score: i32 = 0;
-    let s: *mut u8 = subject.sequence;
-    let q: *mut u8 = query.sequence;
+    let s: *const u8 = subject.sequence.as_ptr();
+    let q: *const u8 = query.sequence.as_ptr();
 
     /* find one beyond the position (up to word_size-1 letters to the right)
     that gives the largest starting score */

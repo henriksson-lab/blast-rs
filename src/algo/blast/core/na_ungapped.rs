@@ -184,16 +184,16 @@ pub unsafe extern "C-unwind" fn s_nucl_ungapped_extend_exact(
     x: i32,
     ungapped_data: &mut BlastUngappedData,
 ) {
-    let mut q: *mut u8;
+    let mut q: *const u8;
     let mut sum: i32;
     let mut score: i32;
     let mut ch: u8;
-    let subject0: *mut u8;
-    let sf: *mut u8;
-    let mut q_beg: *mut u8;
-    let mut q_end: *mut u8;
-    let mut s: *mut u8;
-    let start: *mut u8;
+    let subject0: *const u8;
+    let sf: *const u8;
+    let mut q_beg: *const u8;
+    let mut q_end: *const u8;
+    let mut s: *const u8;
+    let start: *const u8;
     let mut remainder: i16;
     let mut base: i16;
     let q_avail: i32;
@@ -201,11 +201,11 @@ pub unsafe extern "C-unwind" fn s_nucl_ungapped_extend_exact(
 
     base = (3 - s_off % 4) as i16;
 
-    subject0 = subject.sequence;
+    subject0 = subject.sequence.as_ptr();
     q_avail = query.length - q_off;
     s_avail = subject.length - s_off;
 
-    q_end = query.sequence.offset(q_off as isize);
+    q_end = query.sequence.as_ptr().offset(q_off as isize);
     q_beg = q_end;
     q = q_beg;
     s = subject0.offset((s_off / COMPRESSION_RATIO) as isize);
@@ -250,7 +250,7 @@ pub unsafe extern "C-unwind" fn s_nucl_ungapped_extend_exact(
         }
     }
 
-    ungapped_data.q_start = q_beg.offset_from(query.sequence) as i32;
+    ungapped_data.q_start = q_beg.offset_from(query.sequence.as_ptr()) as i32;
     ungapped_data.s_start = s_off - (q_off - ungapped_data.q_start);
 
     if q_avail < s_avail {
@@ -262,7 +262,7 @@ pub unsafe extern "C-unwind" fn s_nucl_ungapped_extend_exact(
     }
 
     /* extend to the right */
-    q = query.sequence.offset(q_off as isize);
+    q = query.sequence.as_ptr().offset(q_off as isize);
     s = subject0.offset((s_off / COMPRESSION_RATIO) as isize);
     sum = 0;
     base = (3 - s_off % COMPRESSION_RATIO) as i16;
@@ -323,15 +323,15 @@ pub unsafe extern "C-unwind" fn s_nucl_ungapped_extend(
     score_table: *const i32,
     reduced_cutoff: i32,
 ) {
-    let q_start: *mut u8 = (*query).sequence;
-    let s_start: *mut u8 = subject.sequence;
-    let mut q: *mut u8;
-    let mut s: *mut u8;
+    let q_start: *const u8 = (*query).sequence.as_ptr();
+    let s_start: *const u8 = subject.sequence.as_ptr();
+    let mut q: *const u8;
+    let mut s: *const u8;
     let mut sum: i32;
     let mut score: i32;
     let mut i: i32;
     let mut len: i32;
-    let mut new_q: *mut u8;
+    let mut new_q: *const u8;
     let q_ext: i32;
     let s_ext: i32;
 
@@ -530,7 +530,7 @@ pub unsafe extern "C-unwind" fn s_is_seed_masked(
     lut_word_length: i32,
     q_pos: i32,
 ) -> Boolean {
-    let s: *mut u8 = subject.sequence.offset((s_off / COMPRESSION_RATIO) as isize);
+    let s: *const u8 = subject.sequence.as_ptr().offset((s_off / COMPRESSION_RATIO) as isize);
     let shift: i32 = 2 * (16 - s_off % COMPRESSION_RATIO - lut_word_length);
     let index: i32;
     match shift {
@@ -1307,8 +1307,8 @@ pub unsafe extern "C-unwind" fn s_blast_na_extend(
         work backwards */
         let mut ext_left: i32 = 0;
         let mut s_off: i32 = s_offset;
-        let mut q: *mut u8 = query.sequence.offset(q_offset as isize);
-        let mut s: *mut u8 = subject.sequence.offset((s_off / COMPRESSION_RATIO) as isize);
+        let mut q: *const u8 = query.sequence.as_ptr().offset(q_offset as isize);
+        let mut s: *const u8 = subject.sequence.as_ptr().offset((s_off / COMPRESSION_RATIO) as isize);
 
         while ext_left < MIN(ext_to, s_offset) {
             s_off -= 1;
@@ -1332,8 +1332,8 @@ pub unsafe extern "C-unwind" fn s_blast_na_extend(
                 index += 1;
                 continue;
             }
-            q = query.sequence.offset(q_offset as isize).offset(lut_word_length as isize);
-            s = subject.sequence.offset((s_off / COMPRESSION_RATIO) as isize);
+            q = query.sequence.as_ptr().offset(q_offset as isize).offset(lut_word_length as isize);
+            s = subject.sequence.as_ptr().offset((s_off / COMPRESSION_RATIO) as isize);
 
             while ext_right < ext_to - ext_left {
                 if ((*s as i32) << 2 * (s_off % COMPRESSION_RATIO)) as u8 as i32 >> 6 != *q as i32 {
@@ -1474,8 +1474,8 @@ pub unsafe extern "C-unwind" fn s_blast_na_extend_aligned(
         guaranteed to be aligned on a byte boundary) */
         let mut ext_left: i32 = 0;
         let mut ext_max: i32 = MIN(ext_to, s_offset);
-        let mut q: *mut u8 = query.sequence.offset(q_offset as isize);
-        let mut s: *mut u8 = subject.sequence.offset((s_offset / COMPRESSION_RATIO) as isize);
+        let mut q: *const u8 = query.sequence.as_ptr().offset(q_offset as isize);
+        let mut s: *const u8 = subject.sequence.as_ptr().offset((s_offset / COMPRESSION_RATIO) as isize);
 
         while ext_left < ext_max {
             let byte: u8 = *s.sub(1);
@@ -1507,8 +1507,8 @@ pub unsafe extern "C-unwind" fn s_blast_na_extend_aligned(
                 index += 1;
                 continue;
             }
-            q = query.sequence.offset(q_offset as isize).offset(lut_word_length as isize);
-            s = subject.sequence.offset(((s_offset + lut_word_length) / COMPRESSION_RATIO) as isize);
+            q = query.sequence.as_ptr().offset(q_offset as isize).offset(lut_word_length as isize);
+            s = subject.sequence.as_ptr().offset(((s_offset + lut_word_length) / COMPRESSION_RATIO) as isize);
 
             while ext_right < ext_max {
                 let byte: u8 = *s.add(0);
@@ -1661,8 +1661,8 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_extend_aligned_one_byte(
     let word_length: i32 = (*lut).word_length;
     let lut_word_length: i32 = (*lut).lut_word_length;
     let ext_to: i32 = word_length - lut_word_length;
-    let q: *mut u8 = query.compressed_nuc_seq;
-    let s: *mut u8 = subject.sequence;
+    let q: *const u8 = query.compressed_nuc_seq.as_ptr();
+    let s: *const u8 = subject.sequence.as_ptr();
 
     while index < num_hits {
         let mut s_offset: i32 = (*offset_pairs.offset(index as isize)).qs_offsets.s_off as i32;
@@ -1782,8 +1782,8 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_extend(
     let lut = lookup_wrap.table::<BlastSmallNaLookupTable>();
     let word_length: i32 = (*lut).word_length;
     let lut_word_length: i32 = (*lut).lut_word_length;
-    let q: *mut u8 = query.compressed_nuc_seq;
-    let s: *mut u8 = subject.sequence;
+    let q: *const u8 = query.compressed_nuc_seq.as_ptr();
+    let s: *const u8 = subject.sequence.as_ptr();
 
     while index < num_hits {
         let mut s_offset: i32 = (*offset_pairs.offset(index as isize)).qs_offsets.s_off as i32;
@@ -1966,8 +1966,8 @@ pub unsafe extern "C-unwind" fn blast_na_word_finder(
             }
         }
         /* generic scanner permits any (non-aligned) starting offset */
-        scan_range[1] = (*(*subject).seq_ranges.add(0)).left + word_length - lut_word_length;
-        scan_range[2] = (*(*subject).seq_ranges.add(0)).right - lut_word_length;
+        scan_range[1] = subject.seq_ranges[0].left + word_length - lut_word_length;
+        scan_range[2] = subject.seq_ranges[0].right - lut_word_length;
     }
 
     debug_assert!(scansub.is_some());
@@ -2276,8 +2276,8 @@ pub unsafe extern "C-unwind" fn jumper_na_word_finder(
             scansub = blast_choose_nucleotide_scan_subject_any(lookup_wrap);
         }
         /* generic scanner permits any (non-aligned) starting offset */
-        scan_range[1] = (*subject.seq_ranges.add(0)).left + word_length - lut_word_length;
-        scan_range[2] = (*subject.seq_ranges.add(0)).right - lut_word_length;
+        scan_range[1] = subject.seq_ranges[0].left + word_length - lut_word_length;
+        scan_range[2] = subject.seq_ranges[0].right - lut_word_length;
     }
 
     debug_assert!(scansub.is_some());
@@ -2503,7 +2503,7 @@ pub unsafe extern "C-unwind" fn short_read_indexed_word_finder(
                 let context: i32 = b_search_context_info(q_off as i32, query_info);
                 let query_start: i32 = query_info.contexts()[context as usize].query_offset;
                 let query_len: i32 = query_info.contexts()[context as usize].query_length;
-                let query_seq: *mut u8 = query.sequence.offset(query_start as isize);
+                let query_seq: *const u8 = query.sequence.as_ptr().offset(query_start as isize);
 
                 if q_off + word_size - 1 > (*e).diag_data.qend {
                     let mut num_identical: i32 = 0;
@@ -2512,7 +2512,7 @@ pub unsafe extern "C-unwind" fn short_read_indexed_word_finder(
 
                     jumper_gapped_alignment_compressed_with_traceback(
                         query_seq,
-                        subject.sequence,
+                        subject.sequence.as_ptr(),
                         query_len,
                         subject.length,
                         (q_off - query_start as u32) as i32,
@@ -2559,13 +2559,13 @@ pub unsafe extern "C-unwind" fn short_read_indexed_word_finder(
                         new_hsp.num_ident = num_identical;
                         new_hsp.evalue = 0.0;
                         new_hsp.mapping_mut().edits =
-                            jumper_find_edits(query_seq, subject.sequence, &*gap_align);
+                            jumper_find_edits(query_seq, subject.sequence.as_ptr(), &*gap_align);
 
                         if (*hit_params.options).splice != 0 {
                             jumper_find_splice_signals(
                                 Some(&mut new_hsp),
                                 query_len,
-                                subject.sequence,
+                                subject.sequence.as_ptr(),
                                 subject.length,
                             );
                         }

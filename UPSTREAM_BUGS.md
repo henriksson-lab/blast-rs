@@ -993,3 +993,18 @@ IgBLAST 1.22.0, `-outfmt 19 -clonotype_out`, the same command 25 times: the mini
 `RPSRescalePssm` allocates an array for 65535 scores. `RPSFillScores` clears as many entries as the highest and the lowest score of the profile are apart, and then adds to the entries of the scores. The scores come from the `.rps` file as 32-bit numbers, and the argument `range`, which has the size of the array, isn't used.
 
 A database of one profile, with three of its scores changed to 30000000: `rpsblast -comp_based_stats 0` ends with SIGTRAP, `detected buffer overflow` in `memset`, called at the line above. The check is Apple's; without it the heap would be overwritten. The default, `-comp_based_stats 1`, doesn't use the function. The port skips such a profile, like one for which no lambda is found. Suggested fix: return an error if `maxScore - minScore >= range`.
+
+### BLAST-B076: The preliminary search reads past the unmasked ranges of a subject
+- Type: memory
+- Effect: memory-read
+- Trigger: option
+- Severity: medium
+- Security: no
+- Evidence: read
+- Location: algo/blast/core/blast_engine.c:579, s_BlastSearchEngineOneContext
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (2027-01-02); reported: unknown
+- Port: fixed
+
+`s_GetNextSubjectChunk` increments `hm_index` when a chunk reaches the end of its range. After the last range it is the number of ranges, and the line above reads `hard_ranges[hm_index].left` if the chunk has hits.
+
+With `-db_hard_mask` the array has the ranges that the mask leaves of a subject, and 4 bytes behind them are read. Without it `hard_ranges` points to the member `full_range`, and the next member is read, which is a null pointer if there are no soft masks. The value only decides if the overlap of chunks is 0, and it isn't known to change a result. In all other cases the comparison is with the start of the next range, not of this one, so the overlap isn't 0 where it was meant to be. Suggested fix: remember the start of the current range before `hm_index` changes.

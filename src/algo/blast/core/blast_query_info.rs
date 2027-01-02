@@ -7,7 +7,7 @@ use crate::algo::blast::core::c_array::CArray;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, NUM_FRAMES, NUM_STRANDS, SPHIQueryInfo};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_program_is_mapping, blast_query_is_protein, blast_query_is_translated, eBlastTypeBlastn, eBlastTypeMapping, eBlastTypePsiTblastn};
 use crate::algo::blast::core::blast_util::{blast_context_to_frame, blast_get_number_of_contexts};
-use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT1_MAX, MIN, TRUE};
+use crate::algo::blast::core::ncbi_std::{Boolean, INT1_MAX, MIN, TRUE};
 
 // ===== include/algo/blast/core/blast_query_info.h =====
 
@@ -417,7 +417,7 @@ pub fn offset_array_to_context_offsets(
 /// @param query_index Which query index to create the auxiliary structures
 ///                    for? [in]
 /// @return -1 if memory allocation failed; 0 on success
-pub unsafe extern "C-unwind" fn blast_get_one_query_structs(
+pub extern "C-unwind" fn blast_get_one_query_structs(
     one_query_info_ptr: &mut Option<Box<BlastQueryInfo>>,
     one_query_ptr: &mut Option<Box<BLAST_SequenceBlk>>,
     query_info: Option<&BlastQueryInfo>,
@@ -468,10 +468,9 @@ pub unsafe extern "C-unwind" fn blast_get_one_query_structs(
 
     /* Fill the sequence block information for this one query. */
     **one_query = BLAST_SequenceBlk::default();
-    one_query.sequence = query.sequence.offset(query_offset as isize);
+    one_query.sequence = query.sequence.after(query_offset as usize);
     let last = &contexts[(num_frames - 1) as usize];
     one_query.length = last.query_offset + last.query_length;
-    one_query.sequence_allocated = FALSE;
     one_query.oid = query_index;
 
     0

@@ -3,7 +3,8 @@
 //! In the original each source of sequences has C functions that cast the pointer to their data. Here these functions exist once for all types
 //! that implement `ISeqSrc`, and the types need no `unsafe`.
 use super::core_ref::CCoreRef;
-use crate::algo::blast::core::c_array::{CArray, CText, ptr};
+use crate::algo::blast::api::core_own::s_seq_ranges;
+use crate::algo::blast::core::c_array::{CArray, CText, SeqBytes, ptr};
 use crate::algo::blast::core::blast_def::*;
 use crate::algo::blast::core::blast_encoding::*;
 use crate::algo::blast::core::blast_seqsrc::*;
@@ -98,20 +99,14 @@ impl CSeqSrcArg<'_> {
     }
 
     /// `BlastSetUp_SeqBlkNew()`
-    ///
-    /// # Safety
-    /// The sequence has to have the length, after a byte before it if it's the structure's. Else it must exist until `release_sequence()`.
-    pub unsafe fn set_sequence(&mut self, buffer: SequenceBuffer, length: i32) {
+    pub fn set_sequence(&mut self, buffer: SequenceBuffer, length: i32) {
         blast_set_up_seq_blk_new(buffer, length, &mut self.0.seq);
     }
 
-    /// `BlastSeqBlkSetSeqRanges()` without a copy
-    ///
-    /// # Safety
-    /// The ranges must not change or go away before `release_sequence()`.
-    pub unsafe fn set_seq_ranges(&mut self, ranges: &mut TSequenceRanges, mask_type: ESubjectMaskingType) -> bool {
+    /// `BlastSeqBlkSetSeqRanges()`
+    pub fn set_seq_ranges(&mut self, ranges: &TSequenceRanges, mask_type: ESubjectMaskingType) -> bool {
         let Some(seq) = &mut self.0.seq else { return false };
-        blast_seq_blk_set_seq_ranges(seq, (ranges.get_data().cast::<SSeqRange>()).as_mut(), ranges.size() as u32 + 1, FALSE, mask_type) == 0
+        blast_seq_blk_set_seq_ranges(seq, Some(&s_seq_ranges(ranges)), mask_type) == 0
     }
 
     pub fn with_seq<R>(&mut self, f: impl FnOnce(&mut BLAST_SequenceBlk) -> R) -> Option<R> {
@@ -127,14 +122,13 @@ impl CSeqSrcArg<'_> {
             // stored in the 'sequence_start' pointer. That buffer has an extra sentinel byte for blastn, but no
             // sentinel byte for translated programs.
             if encoding == eBlastEncodingNucleotide {
-                seq.sequence = seq.sequence_start.wrapping_add(1);
+                seq.sequence = seq.sequence_start.after(1);
             } else if encoding == eBlastEncodingNcbi4na {
-                seq.sequence = seq.sequence_start;
+                seq.sequence = seq.sequence_start.clone();
             }
 
             // these are not applicable to encode subject masks, instead seq_ranges should be utilized
-            debug_assert!(seq.lcase_mask.is_null());
-            debug_assert!(seq.lcase_mask_allocated == 0);
+            debug_assert!(seq.lcase_mask.is_none());
 
             seq.oid = oid;
         });
@@ -142,7 +136,7 @@ impl CSeqSrcArg<'_> {
 
     /// Deallocates the uncompressed sequence buffer if necessary.
     pub fn free_sequence_start(&mut self) {
-        self.with_seq(|seq| seq.free_sequence_start());
+        self.with_seq(|seq| seq.sequence_start = SeqBytes::default());
     }
 }
 

@@ -1,10 +1,10 @@
 //! Real small-query lookup tables, built by the original C code.
-use super::Rng;
+use super::common::{Rng, blocks::*};
 use blast_rs::algo::blast::core::{blast_def::*, blast_nalookup::*, blast_options::*, lookup_wrap::LookupTableWrap};
 
 pub type Scan = unsafe extern "C-unwind" fn(&LookupTableWrap, &BLAST_SequenceBlk, *mut BlastOffsetPair, i32, *mut i32) -> i32;
 
-pub struct Case { pub wrap: std::mem::ManuallyDrop<LookupTableWrap>, pub subject: BLAST_SequenceBlk, pub bases: i32, pub longest_chain: i32, _own: (Vec<u8>, Vec<u8>) }
+pub struct Case { pub wrap: std::mem::ManuallyDrop<LookupTableWrap>, pub subject: Lent, pub bases: i32, pub longest_chain: i32, _own: (Vec<u8>, Vec<u8>) }
 
 /// `period` > 0 makes a repetitive query, which fills the overflow lists.
 pub fn case(r: &mut Rng, word: i32, lut_width: i32, query_len: usize, period: usize, bases: usize, similar: bool) -> Case {
@@ -33,7 +33,7 @@ pub fn case(r: &mut Rng, word: i32, lut_width: i32, query_len: usize, period: us
     packed.push(0);
     unsafe {
         // the original allocates a compressed query, which the port must not free
-        let mut query: std::mem::ManuallyDrop<BLAST_SequenceBlk> = std::mem::zeroed();
+        let mut query: CSequenceBlk = std::mem::zeroed();
         query.sequence_start = seq.as_mut_ptr();
         query.sequence = seq.as_mut_ptr().add(1);
         query.length = query_len as i32;
@@ -42,12 +42,10 @@ pub fn case(r: &mut Rng, word: i32, lut_width: i32, query_len: usize, period: us
         opt.word_size = word;
         opt.lut_type = eSmallNaLookupTable;
         let mut lut = std::ptr::null_mut();
-        assert_eq!(new(&mut *query, &mut *loc, &mut lut, &opt, std::ptr::null(), lut_width), 0);
+        assert_eq!(new((&raw mut query).cast(), &mut *loc, &mut lut, &opt, std::ptr::null(), lut_width), 0);
         // the table is that of the original
         let wrap = std::mem::ManuallyDrop::new(LookupTableWrap::from_raw(eSmallNaLookupTable, lut.cast()));
-        let mut subject: BLAST_SequenceBlk = std::mem::zeroed();
-        subject.sequence = packed.as_mut_ptr();
-        subject.length = bases as i32;
+        let subject = Lent::new(&packed, bases as i32);
         Case { wrap, subject, bases: bases as i32, longest_chain: (*lut).longest_chain, _own: (seq, packed) }
     }
 }

@@ -11,6 +11,7 @@ use crate::algo::blast::core::blast_def::BlastOffsetPair;
 use core::ops::{Deref, DerefMut};
 use core::ptr::{NonNull, drop_in_place, null, null_mut};
 use std::ffi::CString;
+use std::sync::Arc;
 use core::slice::{from_raw_parts, from_raw_parts_mut};
 use std::alloc::{alloc, alloc_zeroed, dealloc, handle_alloc_error};
 use ncbi_toolkit::objtools::blast::seqdb_reader::seqdbcommon::TSeqDBBuffer;
@@ -312,4 +313,80 @@ const _: () = assert!(size_of::<Option<CText>>() == size_of::<*mut c_char>() && 
 /// For functions that take a pointer
 pub fn text_ptr(text: &Option<CText>) -> *const c_char {
     text.as_ref().map_or(null(), |t| t.as_ptr())
+}
+
+/// A part of an array of bytes that the parts share and free with the last one, or of memory that somebody else keeps, as a database does.
+/// Empty, and without memory, by default.
+#[derive(Clone)]
+pub struct SeqBytes {
+    start: *const u8,
+    len: usize,
+    owner: Option<Arc<CArray<u8>>>,
+}
+
+// SAFETY: nobody changes the bytes as long as there is more than one part of them
+unsafe impl Send for SeqBytes {}
+unsafe impl Sync for SeqBytes {}
+
+impl Default for SeqBytes {
+    #[inline]
+    fn default() -> Self {
+        SeqBytes { start: null(), len: 0, owner: None }
+    }
+}
+
+impl From<CArray<u8>> for SeqBytes {
+    fn from(bytes: CArray<u8>) -> Self {
+        SeqBytes { start: bytes.raw(), len: bytes.len(), owner: Some(Arc::new(bytes)) }
+    }
+}
+
+impl SeqBytes {
+    /// # Safety
+    /// There are `len` bytes, and nothing changes or frees them before this and all its parts are gone.
+    #[inline]
+    pub unsafe fn lent(start: *const u8, len: usize) -> Self {
+        SeqBytes { start, len, owner: None }
+    }
+
+    /// Is there no memory, as in a null pointer?
+    #[inline]
+    pub fn is_null(&self) -> bool {
+        self.start.is_null()
+    }
+
+    /// Is it of memory that somebody else keeps?
+    #[inline]
+    pub fn is_lent(&self) -> bool {
+        !self.start.is_null() && self.owner.is_none()
+    }
+
+    /// What follows the first `offset` bytes, which is nothing if there is no memory: the profiles of an RPS database have no sequence
+    #[inline]
+    pub fn after(&self, offset: usize) -> Self {
+        if self.is_null() {
+            return Self::default();
+        }
+        assert!(offset <= self.len, "a part is within its sequence");
+        // SAFETY: that was checked
+        SeqBytes { start: unsafe { self.start.add(offset) }, len: self.len - offset, owner: self.owner.clone() }
+    }
+
+    /// For the loops that read through raw pointers. Those of a part can also read the bytes before it.
+    #[inline(always)]
+    pub fn as_ptr(&self) -> *const u8 {
+        self.start
+    }
+}
+
+impl Deref for SeqBytes {
+    type Target = [u8];
+    #[inline]
+    fn deref(&self) -> &[u8] {
+        if self.start.is_null() {
+            return &[];
+        }
+        // SAFETY: there are as many bytes, of the owner or as lent() was promised
+        unsafe { from_raw_parts(self.start, self.len) }
+    }
 }

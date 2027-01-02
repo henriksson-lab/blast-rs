@@ -4,7 +4,7 @@ mod common;
 #[path = "../tests/common/nascan.rs"]
 mod nascan;
 use blast_rs::algo::blast::core::{blast_def::BlastOffsetPair, blast_nascan::*, gapinfo::*, ncbi_math::*};
-use common::{Rng, gaps::{Add, Free, New}};
+use common::{Rng, search::Side, gaps::{Add, Free, New}};
 use nascan::{Scan, case};
 use std::hint::black_box;
 use std::time::Instant;
@@ -26,16 +26,16 @@ fn main() {
     let c = c_fn!(oracle_blast_nascan__s_BlastSmallNaScanSubject_8_4: Scan);
     let r: Scan = s_blast_small_na_scan_subject_8_4;
     for (name, qlen, period, similar) in [("scan 8_4, random subject", 1000, 0, false), ("scan 8_4, similar subject", 1000, 0, true), ("scan 8_4, repetitive query", 1000, 7, true)] {
-        let k = case(&mut Rng(3), 11, 8, qlen, period, 40_000_000, similar);
+        let mut k = case(&mut Rng(3), 11, 8, qlen, period, 40_000_000, similar);
         let mut out = vec![unsafe { std::mem::zeroed::<BlastOffsetPair>() }; 4096 + 2 * k.longest_chain as usize];
-        let mut go = |f: Scan| {
+        let mut go = |f: Scan, side| {
             let mut range = [0, k.bases - 8];
             while range[0] <= range[1] {
-                black_box(unsafe { f(&*k.wrap, &k.subject, out.as_mut_ptr(), 4096 + k.longest_chain, range.as_mut_ptr()) });
+                black_box(unsafe { f(&*k.wrap, k.subject.get(side), out.as_mut_ptr(), 4096 + k.longest_chain, range.as_mut_ptr()) });
             }
         };
         let go = std::cell::RefCell::new(&mut go);
-        compare(name, || go.borrow_mut()(black_box(c)), || go.borrow_mut()(black_box(r)));
+        compare(name, || go.borrow_mut()(black_box(c), Side::C), || go.borrow_mut()(black_box(r), Side::Rust));
     }
     type F1 = unsafe extern "C-unwind" fn(f64) -> f64;
     let mut g = Rng(9);

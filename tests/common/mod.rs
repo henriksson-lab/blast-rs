@@ -2,6 +2,7 @@
 #![allow(dead_code)]
 #[macro_use]
 pub mod calls;
+pub mod blocks;
 pub mod gaps;
 pub mod hits;
 #[macro_use]

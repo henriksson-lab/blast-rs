@@ -80,7 +80,6 @@ s_DominateTest | p | may be the new hit, which is not in the list yet, so its `n
 s_ProcessCTree | x | the new hit is not in the list yet, so its `next` is null
 s_CTreeNodeNew | parent | its list is taken out while it is distributed, so `hsplist` is null
 BlastSequenceBlkClean | function | the original calls it from BlastSequenceBlkFree(), the port when a block goes out of scope. Compared directly in tests/diff_direct.rs
-s_BlastSequenceBlkFreeSeqRanges | function | called by BlastSequenceBlkClean(), and compared with it in tests/diff_direct.rs
 s_LinkHSPStructReset | lhsp? | the original allocates it in the first call, the port has it on the stack
 BlastInitHitListReset | function | the original also calls it when it frees a list, the port does not. Compared directly in tests/diff_direct.rs
 s_BlastInitHitListClean | function | as BlastInitHitListReset(); compared through BlastInitHitListMove() in tests/diff_direct.rs
@@ -105,3 +104,6 @@ s_Blast_HSPListInsertHSPInHeap | function | called by Blast_HSPListSaveHSP()
 Blast_HSPStreamResultBatchReset | function | the port empties the batch where it takes the lists out of it. Compared directly in tests/diff_direct_hits.rs
 HSPChainFree | function | results that own their chains do not call it, and the original does. Called for lists of both sides in tests/diff_direct_hits.rs
 RPSFillScores | return | the original has the structure as an argument. The next call, of Blast_KarlinLambdaNR, compares it
+BLAST_GetTranslation | query_seq? | C has NULL for a strand that is not translated, the port an empty slice
+BLAST_GetTranslation | query_seq_rev? | as for query_seq
+BlastGetStartForGappedAlignment | query? | RPS searches have no query sequence: C passes NULL plus an offset, the port NULL. Position-based scoring never reads it

@@ -801,7 +801,7 @@ pub unsafe extern "C-unwind" fn phi_blast_scan_subject(
 
     let length = subject_blk.length;
     let bytes = if k_is_dna != 0 { (length + 3) / 4 } else { length };
-    let subject = core::slice::from_raw_parts(subject_blk.sequence, bytes as usize);
+    let subject = core::slice::from_raw_parts(subject_blk.sequence.as_ptr(), bytes as usize);
     /* It must be guaranteed that all pattern matches for a given
      * subject sequence are processed in one call to this function.
      */

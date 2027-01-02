@@ -80,7 +80,7 @@ pub struct BackboneCell {
 unsafe impl Zeros for BackboneCell {}
 
 /// Hash function type for the lookup table
-pub type TNaLookupHashFunction = Option<unsafe extern "C-unwind" fn(*mut u8, u32) -> u32>;
+pub type TNaLookupHashFunction = Option<unsafe extern "C-unwind" fn(*const u8, u32) -> u32>;
 
 /// Add a single query offset to a generic lookup table
 ///
@@ -124,8 +124,8 @@ pub unsafe fn blast_lookup_index_query_exact_matches(
 ) {
     let mut loc: Option<&BlastSeqLoc>;
     let mut offset: i32;
-    let mut seq: *mut u8;
-    let mut word_target: *mut u8;
+    let mut seq: *const u8;
+    let mut word_target: *const u8;
     let invalid_mask: u8 = (0xffi32 << charsize) as u8;
 
     loc = locations;
@@ -143,7 +143,7 @@ pub unsafe fn blast_lookup_index_query_exact_matches(
         /* Indexing proceeds from the start point to the last offset
         such that a full lookup table word can be created. word_target
         points to the letter beyond which indexing is allowed */
-        seq = query.sequence.offset(from as isize);
+        seq = query.sequence.as_ptr().offset(from as isize);
         word_target = seq.offset(lut_word_length as isize);
 
         offset = from;
@@ -204,7 +204,7 @@ pub unsafe fn s_add_word_hit(
     offsets: &mut [i32],
     wordsize: i32,
     charsize: i32,
-    seq: *mut u8,
+    seq: *const u8,
     mut offset: i32,
     hash_func: TNaLookupHashFunction,
     mask: u32,
@@ -292,8 +292,8 @@ pub unsafe fn blast_hash_lookup_index_query_exact_matches(
 ) {
     let mut loc: Option<&BlastSeqLoc>;
     let mut offset: i32;
-    let mut seq: *mut u8;
-    let mut word_target: *mut u8;
+    let mut seq: *const u8;
+    let mut word_target: *const u8;
     let invalid_mask: u8 = (0xffi32 << charsize) as u8;
 
     loc = locations;
@@ -311,7 +311,7 @@ pub unsafe fn blast_hash_lookup_index_query_exact_matches(
         /* Indexing proceeds from the start point to the last offset
         such that a full lookup table word can be created. word_target
         points to the letter beyond which indexing is allowed */
-        seq = query.sequence.offset(from as isize);
+        seq = query.sequence.as_ptr().offset(from as isize);
         word_target = seq.offset(lut_word_length as isize);
 
         offset = from;

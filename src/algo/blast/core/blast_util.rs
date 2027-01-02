@@ -1,17 +1,17 @@
 //! Port of `include/algo/blast/core/blast_util.h` and `src/algo/blast/core/blast_util.c` (NCBI BLAST+ 2.17.0).
 
 use core::ffi::c_void;
-use core::ptr::null_mut;
 use ncbi_toolkit::corelib::ncbiexpt::abort;
-use std::ptr::null;
-use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastMaskLoc, CODON_LENGTH, COMPRESSION_RATIO, ESubjectMaskingType, GENCODE_STRLEN, NUM_FRAMES, NUM_STRANDS, SBlastProgress, SBlastTargetTranslation, SSeqRange, eNone, ePrelimSearch};
+use crate::algo::blast::core::blast_filter::blast_mask_loc_dup;
+use crate::algo::blast::core::blast_dynarray::GenCodeString;
+use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, CODON_LENGTH, COMPRESSION_RATIO, ESubjectMaskingType, GENCODE_STRLEN, NUM_FRAMES, NUM_STRANDS, SBlastProgress, SBlastTargetTranslation, SSeqRange, eNone, ePrelimSearch};
 use crate::algo::blast::core::blast_encoding::{AMINOACID_TO_NCBISTDAA, BLASTAA_SEQ_CODE, BLASTAA_SIZE, EBlastEncoding, NCBI4NA_TO_BLASTNA, eBlastEncodingNcbi2na, eBlastEncodingNcbi4na, eBlastEncodingNucleotide};
-use crate::algo::blast::core::c_array::{CArray, CText, TextRef, free_box};
+use crate::algo::blast::core::c_array::{CArray, CText, SeqBytes, TextRef};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_program_is_valid, blast_query_is_nucleotide, blast_query_is_protein, blast_query_is_translated, blast_subject_is_nucleotide, blast_subject_is_translated, eBlastTypeBlastn, eBlastTypeBlastp, eBlastTypeBlastx, eBlastTypeMapping, eBlastTypePhiBlastn, eBlastTypePhiBlastp, eBlastTypePsiBlast, eBlastTypePsiTblastn, eBlastTypeRpsBlast, eBlastTypeRpsTblastn, eBlastTypeTblastn, eBlastTypeTblastx, eBlastTypeUndefined};
 use crate::algo::blast::core::blast_query_info::{BlastQueryInfo, query_info_get_seq_buf_len};
 use crate::algo::blast::core::blast_stat::{BlastScoreBlk, blast_res_freq_new, blast_res_freq_std_comp};
 use crate::algo::blast::core::ncbi_std::{ABS, Boolean, FALSE, INT1_MAX, MIN, NULLB, TRUE};
-use ncbi_toolkit::c_compat::{post_inc, pre_dec, pre_inc};
+use ncbi_toolkit::c_compat::{pre_dec, pre_inc};
 
 // ===== include/algo/blast/core/blast_util.h =====
 
@@ -35,32 +35,25 @@ pub const MAX_FULL_TRANSLATION: i32 = 2100;
 /// @note this value is repeated in seqdbgeneral.hpp
 pub const FENCE_SENTRY: i32 = 201;
 
-pub unsafe extern "C-unwind" fn s_seq_range_new(start: i32, stop: i32) -> SSeqRange {
-    let mut retval: SSeqRange = core::mem::zeroed();
-    retval.left = start;
-    retval.right = stop;
-    retval
+pub fn s_seq_range_new(start: i32, stop: i32) -> SSeqRange {
+    SSeqRange { left: start, right: stop }
 }
 
-pub unsafe extern "C-unwind" fn s_seq_range_array_less_than_or_equal(
-    ranges: *const SSeqRange,
-    num_ranges: i32,
-    target: i32,
-) -> i32 {
+pub fn s_seq_range_array_less_than_or_equal(ranges: Option<&[SSeqRange]>, target: i32) -> i32 {
     let retval: i32 = -1; /* assume failure */
-    let mut m: i32 = 0;
-    let mut b: i32 = 0;
-    let mut e: i32 = 0;
+    let mut m: usize;
+    let mut b: usize;
+    let mut e: usize;
 
-    if ranges.is_null() || num_ranges <= 0 {
+    let Some(ranges) = ranges.filter(|ranges| !ranges.is_empty()) else {
         return retval;
-    }
+    };
 
     b = 0;
-    e = num_ranges;
+    e = ranges.len();
     while b < e - 1 {
         m = (b + e) / 2;
-        if (*ranges.offset(m as isize)).left > target {
+        if ranges[m].left > target {
             e = m;
         } else {
             b = m;
@@ -68,111 +61,62 @@ pub unsafe extern "C-unwind" fn s_seq_range_array_less_than_or_equal(
     }
     /* if the target isn't in the range at index b and there is still more
      * data, return the next element */
-    if target > (*ranges.offset(b as isize)).right && b < num_ranges - 1 {
-        return b + 1;
+    if target > ranges[b].right && b < ranges.len() - 1 {
+        return b as i32 + 1;
     } else {
-        return b;
+        return b as i32;
     }
 }
 
-/// Auxiliary function to free the BLAST_SequenceBlk::seq_ranges field if
-/// applicable
-/// @param seq_blk The sequence block structure to manipulate [in|out]
-pub extern "C-unwind" fn s_blast_sequence_blk_free_seq_ranges(seq_blk: &mut BLAST_SequenceBlk) {
-    if seq_blk.seq_ranges_allocated != 0 {
-        s_release(&mut seq_blk.seq_ranges, &mut seq_blk.seq_ranges_allocated);
-        seq_blk.num_seq_ranges = 0;
-    }
-}
-
-/// Frees an array of a sequence block if it's the block's own
-fn s_release<T>(array: &mut *mut T, allocated: &mut Boolean) {
-    if *allocated != 0 {
-        // SAFETY: only the functions below set such a flag, with the array of a CArray that they give to the block
-        drop(unsafe { CArray::from_raw(*array) });
-        *array = null_mut();
-        *allocated = FALSE;
-    }
-}
-
-/// Not in the original: the arrays that the block frees. The others, whose flag is 0, are somebody else's
+/// Not in the original
 impl BLAST_SequenceBlk {
     /// The sequence used for the search
     ///
-    /// # Safety
     /// The sequence has to have a byte for each residue: those of nucleotides from a database are packed.
     pub fn residues(&self) -> &[u8] {
-        if self.length <= 0 { &[] } else { unsafe { core::slice::from_raw_parts(self.sequence, self.length as usize) } }
+        &self.sequence[..self.length.max(0) as usize]
     }
 
-    /// `sequence`, without a byte before it
-    pub fn own_sequence(&mut self, sequence: CArray<u8>) {
-        s_release(&mut self.sequence, &mut self.sequence_allocated);
-        self.sequence = sequence.into_raw();
-        self.sequence_allocated = TRUE;
+    /// `length` in a byte for each residue from `sequence_start`
+    pub fn residues_from_start(&self) -> &[u8] {
+        &self.sequence_start[..self.length.max(0) as usize]
     }
 
-    /// `sequence_start`. `sequence` has to be set to where it begins in that
-    pub fn own_sequence_start(&mut self, sequence_start: CArray<u8>) {
-        self.free_sequence_start();
-        self.sequence_start = sequence_start.into_raw();
-        self.sequence_start_allocated = TRUE;
+    /// The sequence without masks
+    pub fn nomask(&self) -> &SeqBytes {
+        self.unmasked.as_ref().unwrap_or(&self.sequence)
     }
 
-    pub fn free_sequence_start(&mut self) {
-        s_release(&mut self.sequence_start, &mut self.sequence_start_allocated);
-    }
-
-    /// The sequence without masks, as long as `sequence_start`
-    pub fn own_nomask(&mut self, sequence_start: CArray<u8>) {
-        s_release(&mut self.sequence_start_nomask, &mut self.nomask_allocated);
-        self.sequence_start_nomask = sequence_start.into_raw();
-        self.sequence_nomask = self.sequence_start_nomask.wrapping_add(1);
-        self.nomask_allocated = TRUE;
-    }
-
-    pub fn own_oof_sequence(&mut self, oof_sequence: CArray<u8>) {
-        s_release(&mut self.oof_sequence, &mut self.oof_sequence_allocated);
-        self.oof_sequence = oof_sequence.into_raw();
-        self.oof_sequence_allocated = TRUE;
-    }
-
-    /// `compressed_nuc_seq_start`, which is always the block's own
-    pub fn own_compressed_nuc_seq(&mut self, start: Option<CArray<u8>>) {
-        let mut allocated = !self.compressed_nuc_seq_start.is_null() as Boolean;
-        s_release(&mut self.compressed_nuc_seq_start, &mut allocated);
-        self.compressed_nuc_seq_start = start.map_or(null_mut(), CArray::into_raw);
-    }
-
-    pub fn own_lcase_mask(&mut self, lcase_mask: Option<Box<BlastMaskLoc>>) {
-        if self.lcase_mask_allocated != 0 {
-            // SAFETY: this function set it
-            unsafe { free_box(self.lcase_mask) };
+    /// Changes the sequence from `sequence` on, and keeps what it was as the one without masks if `masking`
+    pub fn change_sequence(&mut self, masking: bool, change: impl FnOnce(&mut [u8])) {
+        if masking {
+            self.unmasked = Some(self.sequence.clone());
         }
-        self.lcase_mask_allocated = lcase_mask.is_some() as Boolean;
-        self.lcase_mask = lcase_mask.map_or(null_mut(), Box::into_raw);
+        let whole = if self.sequence_start.is_null() { &self.sequence } else { &self.sequence_start };
+        let offset = whole.len() - self.sequence.len();
+        let mut changed: CArray<u8> = whole[..].into();
+        change(&mut changed[offset..]);
+        let changed = SeqBytes::from(changed);
+        if self.sequence_start.is_null() {
+            self.sequence = changed;
+        } else {
+            self.set_start(changed, offset);
+        }
     }
-}
 
-/// `BlastSequenceBlkFree()`
-// Safety: its pointers are to what it owns, or to what its maker promises to keep without changes
-unsafe impl Send for BLAST_SequenceBlk {}
-unsafe impl Sync for BLAST_SequenceBlk {}
-
-impl Drop for BLAST_SequenceBlk {
-    fn drop(&mut self) {
-        blast_sequence_blk_clean(self);
-        self.own_lcase_mask(None);
-        self.own_compressed_nuc_seq(None);
+    /// The array becomes `sequence_start`, and the sequence begins at `offset`.
+    pub fn set_start(&mut self, sequence_start: SeqBytes, offset: usize) {
+        self.sequence = sequence_start.after(offset);
+        self.sequence_start = sequence_start;
     }
 }
 
 /// The argument of `BlastSetUp_SeqBlkNew()`
 pub enum SequenceBuffer {
-    /// The block frees it. The first byte is a sentinel byte.
+    /// The first byte is a sentinel byte.
     Allocated(CArray<u8>),
-    /// The sequence of somebody else, which has to exist as long as the block has it
-    Lent(*const u8),
+    /// The sequence itself
+    Lent(SeqBytes),
 }
 
 /// Allocates memory for *sequence_blk and then populates it.
@@ -195,20 +139,16 @@ pub fn blast_set_up_seq_blk_new(
 
     match buffer {
         SequenceBuffer::Allocated(buffer) => {
-            seq_blk.own_sequence_start(buffer);
             /* The first byte is a sentinel byte. */
-            seq_blk.sequence = seq_blk.sequence_start.wrapping_add(1);
+            seq_blk.set_start(buffer.into(), 1);
         }
         SequenceBuffer::Lent(buffer) => {
-            seq_blk.free_sequence_start();
-            seq_blk.sequence = buffer.cast_mut();
-            seq_blk.sequence_start = null_mut();
+            seq_blk.sequence = buffer;
+            seq_blk.sequence_start = SeqBytes::default();
         }
     }
 
-    seq_blk.sequence_start_nomask = seq_blk.sequence_start;
-    seq_blk.sequence_nomask = seq_blk.sequence;
-    seq_blk.nomask_allocated = FALSE;
+    seq_blk.unmasked = None;
 
     seq_blk.length = length;
     seq_blk.bases_offset = 0;
@@ -235,13 +175,10 @@ pub extern "C-unwind" fn blast_seq_blk_set_sequence(
     sequence: CArray<u8>,
     seqlen: i32,
 ) -> i16 {
-    seq_blk.own_sequence_start(sequence);
-    seq_blk.sequence = seq_blk.sequence_start.wrapping_add(1);
-    seq_blk.sequence_start_nomask = seq_blk.sequence_start;
-    seq_blk.sequence_nomask = seq_blk.sequence_start_nomask.wrapping_add(1);
-    seq_blk.nomask_allocated = FALSE;
+    seq_blk.set_start(sequence.into(), 1);
+    seq_blk.unmasked = None;
     seq_blk.length = seqlen;
-    seq_blk.oof_sequence = null_mut();
+    seq_blk.oof_sequence = SeqBytes::default();
 
     0
 }
@@ -256,8 +193,8 @@ pub extern "C-unwind" fn blast_seq_blk_set_compressed_sequence(
     seq_blk: &mut BLAST_SequenceBlk,
     sequence: CArray<u8>,
 ) -> i16 {
-    seq_blk.own_sequence(sequence);
-    seq_blk.oof_sequence = null_mut();
+    seq_blk.sequence = sequence.into();
+    seq_blk.oof_sequence = SeqBytes::default();
 
     0
 }
@@ -265,98 +202,60 @@ pub extern "C-unwind" fn blast_seq_blk_set_compressed_sequence(
 /// Sets the seq_range and related fields appropriately in the
 /// BLAST_SequenceBlk structure
 /// @param seq_blk The sequence block structure to modify [in/out]
-/// @param seq_ranges sequence ranges to copy [in]
-/// @param num_seq_ranges number of elements in array above [in]
-/// @param copy_seq_ranges set to TRUE if seq_ranges should be copied to the
+/// @param seq_ranges sequence ranges to copy, with a place for one more [in]
 /// @param mask_type either kSoftDBMask or kHardDBMask [in]
-/// BLAST_SequenceBlk and assume its ownership, set to FALSE if the pointer
-/// should be copied and the ownership of the seq_ranges remains in the caller's
-/// possession.
-/// @note this function will free the memory previously allocated to
-/// BLAST_SequenceBlk::seq_ranges (if applicable) and overwrite it with the
-/// seq_ranges argument. This might invalidate BLAST_SequenceBlk structures that
-/// were copied off of this one.
-pub unsafe extern "C-unwind" fn blast_seq_blk_set_seq_ranges(
+pub fn blast_seq_blk_set_seq_ranges(
     seq_blk: &mut BLAST_SequenceBlk,
-    seq_ranges: Option<&mut SSeqRange>,
-    num_seq_ranges: u32,
-    copy_seq_ranges: Boolean,
+    seq_ranges: Option<&[SSeqRange]>,
     mask_type: ESubjectMaskingType,
 ) -> i16 {
-    let tmp: *mut SSeqRange;
-
     let Some(seq_ranges) = seq_ranges else {
         return -1;
     };
 
-    debug_assert!(num_seq_ranges >= 1);
+    debug_assert!(!seq_ranges.is_empty());
 
-    s_blast_sequence_blk_free_seq_ranges(seq_blk);
-    if copy_seq_ranges != 0 {
-        // allocate one more space for easy complimentary operations
-        seq_blk.seq_ranges_allocated = TRUE;
-        tmp = CArray::from(core::slice::from_raw_parts(seq_ranges, num_seq_ranges as usize)).into_raw();
-    } else {
-        // CSeqDB has allocated one more space before and after seq_range
-        seq_blk.seq_ranges_allocated = FALSE;
-        tmp = seq_ranges;
-    }
+    seq_blk.seq_ranges.clear();
+    seq_blk.seq_ranges.extend_from_slice(seq_ranges);
 
     // Fill out the boundary of the sequence to compliment the masks
-    (*tmp.add(0)).left = 0;
-    (*tmp.add((num_seq_ranges - 1) as usize)).right = seq_blk.length;
-    seq_blk.seq_ranges = tmp;
-    seq_blk.num_seq_ranges = num_seq_ranges;
+    seq_blk.seq_ranges[0].left = 0;
+    seq_blk.seq_ranges[seq_ranges.len() - 1].right = seq_blk.length;
     seq_blk.mask_type = mask_type;
     0
 }
 
 /// Deallocate memory only for the sequence in the sequence block
 pub extern "C-unwind" fn blast_sequence_blk_clean(seq_blk: &mut BLAST_SequenceBlk) {
-    s_release(&mut seq_blk.sequence, &mut seq_blk.sequence_allocated);
-    s_release(&mut seq_blk.sequence_start, &mut seq_blk.sequence_start_allocated);
-    s_release(&mut seq_blk.oof_sequence, &mut seq_blk.oof_sequence_allocated);
-    s_release(&mut seq_blk.sequence_start_nomask, &mut seq_blk.nomask_allocated);
-    s_blast_sequence_blk_free_seq_ranges(seq_blk);
+    seq_blk.sequence = SeqBytes::default();
+    seq_blk.sequence_start = SeqBytes::default();
+    seq_blk.oof_sequence = SeqBytes::default();
+    seq_blk.unmasked = None;
+    seq_blk.seq_ranges.clear();
 }
 
 /// Copies contents of the source sequence block without copying sequence
-/// buffers; sets all "field_allocated" booleans to FALSE, to make sure
-/// fields are not freed on the call to BlastSequenceBlkFree.
+/// buffers, which both share then.
 /// @param copy New sequence block [out]
 /// @param src Input sequence block [in]
 pub fn blast_sequence_blk_copy(copy: &mut Option<Box<BLAST_SequenceBlk>>, src: &BLAST_SequenceBlk) {
-    let blk = BLAST_SequenceBlk {
-        sequence: src.sequence,
-        sequence_start: src.sequence_start,
+    **copy.get_or_insert_default() = BLAST_SequenceBlk {
+        sequence: src.sequence.clone(),
+        sequence_start: src.sequence_start.clone(),
         length: src.length,
         frame: src.frame,
         subject_strand: src.subject_strand,
         oid: src.oid,
-        sequence_allocated: FALSE,
-        sequence_start_allocated: FALSE,
-        sequence_start_nomask: src.sequence_start_nomask,
-        sequence_nomask: src.sequence_nomask,
-        nomask_allocated: FALSE, /* the original leaves this one */
-        oof_sequence: src.oof_sequence,
-        oof_sequence_allocated: FALSE,
-        compressed_nuc_seq: src.compressed_nuc_seq,
-        compressed_nuc_seq_start: null_mut(), /* and this, which only queries have: the copy would free it too */
-        lcase_mask: src.lcase_mask,
-        lcase_mask_allocated: FALSE,
+        unmasked: src.unmasked.clone(),
+        oof_sequence: src.oof_sequence.clone(),
+        compressed_nuc_seq: src.compressed_nuc_seq.clone(),
+        lcase_mask: src.lcase_mask.as_deref().and_then(|mask| blast_mask_loc_dup(Some(mask))),
         chunk: src.chunk,
         gen_code_string: src.gen_code_string,
-        seq_ranges: src.seq_ranges,
-        num_seq_ranges: src.num_seq_ranges,
-        seq_ranges_allocated: FALSE,
+        seq_ranges: src.seq_ranges.clone(),
         mask_type: src.mask_type,
         bases_offset: src.bases_offset,
     };
-    match copy {
-        /* the same structure, as others can have its address; the original doesn't free what it had */
-        Some(copy) => **copy = blk,
-        None => *copy = Some(Box::new(blk)),
-    }
 }
 
 /// Set number for a given program type.  Return is zero on success.
@@ -420,7 +319,7 @@ pub extern "C-unwind" fn blast_number2_program(number: EBlastProgramType, progra
 /// @param codon 3 values in ncbi4na code
 /// @param codes Geneic code string to use (must be in ncbistdaa encoding!)
 /// @return Amino acid in ncbistdaa
-pub unsafe extern "C-unwind" fn s_codon_to_aa(codon: *mut u8, codes: *const u8) -> u8 {
+pub fn s_codon_to_aa(codon: &[u8; CODON_LENGTH as usize], codes: &[u8; GENCODE_STRLEN as usize]) -> u8 {
     let k_x_residue: u8 = AMINOACID_TO_NCBISTDAA[b'X' as usize];
     let mut aa: u8 = 0;
     let mut taa: u8;
@@ -433,16 +332,16 @@ pub unsafe extern "C-unwind" fn s_codon_to_aa(codon: *mut u8, codes: *const u8) 
     /* T in ncbi4na */
     /* C */
     /* A */
-    static mut mapping: [u8; 4] = [8, 2, 1, 4]; /* G */
+    const mapping: [u8; 4] = [8, 2, 1, 4]; /* G */
 
     /* Arithmetic should be faster than conditionals (i.e. with &&s.)
     The OR cannot result in anything larger than 15 unless it is a
     FENCE_SENTRY byte or an error, but I poll the individual bytes
     just in case. */
-    if *codon.add(0) | *codon.add(1) | *codon.add(2) > 15 {
-        if *codon.add(0) as i32 == FENCE_SENTRY
-            || *codon.add(1) as i32 == FENCE_SENTRY
-            || *codon.add(2) as i32 == FENCE_SENTRY
+    if codon[0] | codon[1] | codon[2] > 15 {
+        if codon[0] as i32 == FENCE_SENTRY
+            || codon[1] as i32 == FENCE_SENTRY
+            || codon[2] as i32 == FENCE_SENTRY
         {
             return FENCE_SENTRY as u8;
         }
@@ -450,17 +349,17 @@ pub unsafe extern "C-unwind" fn s_codon_to_aa(codon: *mut u8, codes: *const u8) 
 
     i = 0;
     while i < 4 {
-        if *codon.add(0) & mapping[i as usize] != 0 {
+        if codon[0] & mapping[i as usize] != 0 {
             index0 = i * 16;
             j = 0;
             while j < 4 {
-                if *codon.add(1) & mapping[j as usize] != 0 {
+                if codon[1] & mapping[j as usize] != 0 {
                     index1 = index0 + j * 4;
                     k = 0;
                     while k < 4 {
-                        if *codon.add(2) & mapping[k as usize] != 0 {
+                        if codon[2] & mapping[k as usize] != 0 {
                             index2 = index1 + k;
-                            taa = *codes.offset(index2 as isize);
+                            taa = codes[index2 as usize];
                             if aa == 0 {
                                 aa = taa;
                             } else {
@@ -502,40 +401,35 @@ pub unsafe extern "C-unwind" fn s_codon_to_aa(codon: *mut u8, codes: *const u8) 
 /// @param genetic_code Genetic code to use for translation,
 ///                     in ncbistdaa encoding [in]
 /// @return Length of the translated protein sequence.
-pub unsafe extern "C-unwind" fn blast_get_translation(
-    query_seq: *const u8,
-    query_seq_rev: *const u8,
+pub fn blast_get_translation(
+    query_seq: &[u8],
+    query_seq_rev: &[u8],
     nt_length: i32,
     frame: i16,
-    prot_seq: *mut u8,
-    genetic_code: *const u8,
+    prot_seq: &mut [u8],
+    genetic_code: &[u8; GENCODE_STRLEN as usize],
 ) -> i32 {
-    let mut codon: [u8; CODON_LENGTH as usize] = [0; CODON_LENGTH as usize];
-    let mut index: i32;
-    let mut index_prot: i32;
+    let mut index_prot: usize;
     let mut residue: u8;
-    let nucl_seq: *mut u8;
+    let nucl_seq: &[u8];
 
-    nucl_seq = if frame >= 0 { query_seq.cast_mut() } else { query_seq_rev.add(1).cast_mut() };
+    nucl_seq = if frame >= 0 { query_seq } else { &query_seq_rev[1..] };
 
     /* The first character in the protein is the NULLB sentinel. */
-    *prot_seq.add(0) = NULLB as u8;
+    prot_seq[0] = NULLB as u8;
     index_prot = 1;
-    index = ABS(frame as i32) - 1;
-    while index < nt_length - 2 {
-        codon[0] = *nucl_seq.offset(index as isize);
-        codon[1] = *nucl_seq.offset((index + 1) as isize);
-        codon[2] = *nucl_seq.offset((index + 2) as isize);
-        residue = s_codon_to_aa(codon.as_mut_ptr(), genetic_code);
+    let used = &nucl_seq[..nt_length.max(0) as usize];
+    let (codons, _) = used.get((ABS(frame as i32) - 1) as usize..).unwrap_or_default().as_chunks();
+    for codon in codons {
+        residue = s_codon_to_aa(codon, genetic_code);
         if residue <= 250 || residue as i32 == FENCE_SENTRY {
-            *prot_seq.offset(index_prot as isize) = residue;
+            prot_seq[index_prot] = residue;
             index_prot += 1;
         }
-        index += CODON_LENGTH;
     }
-    *prot_seq.offset(index_prot as isize) = NULLB as u8;
+    prot_seq[index_prot] = NULLB as u8;
 
-    index_prot - 1
+    index_prot as i32 - 1
 }
 
 /// Adds a specialized representation of sequence data to a sequence
@@ -543,64 +437,41 @@ pub unsafe extern "C-unwind" fn blast_get_translation(
 /// packs together nucleotide bases i to i+3
 /// @param seq_blk structure containing sequence data. Data is assumed
 ///          to be in blastna format [in][out]
-pub unsafe extern "C-unwind" fn blast_compress_blastna_sequence(seq_blk: &mut BLAST_SequenceBlk) -> i16 {
-    let mut i: i32;
-    let mut curr_letter: i32;
-    let mut max_start: i32;
-    let len: i32 = seq_blk.length;
-    let old_seq: *mut u8 = seq_blk.sequence;
-    let new_seq: *mut u8;
-
-    seq_blk.own_compressed_nuc_seq(Some(CArray::with_defaults((len + 3) as usize)));
-    seq_blk.compressed_nuc_seq = seq_blk.compressed_nuc_seq_start.add(3);
-    new_seq = seq_blk.compressed_nuc_seq;
-
-    *new_seq.sub(3) = 0;
-    *new_seq.sub(2) = *new_seq.sub(3);
-    *new_seq.sub(1) = *new_seq.sub(2);
-    *new_seq.offset((len - 1) as isize) = 0;
-    *new_seq.offset((len - 2) as isize) = *new_seq.offset((len - 1) as isize);
-    *new_seq.offset((len - 3) as isize) = *new_seq.offset((len - 2) as isize);
+pub fn blast_compress_blastna_sequence(seq_blk: &mut BLAST_SequenceBlk) -> i16 {
+    let len = seq_blk.length.max(0) as usize;
+    let old_seq: &[u8] = seq_blk.residues();
+    /* the sequence begins at the fourth byte */
+    let mut new_seq: CArray<u8> = CArray::with_defaults(len.max(3) + 3);
+    let mut curr_letter: i32 = 0;
 
     /* the first 3 bytes behind new_seq contain right-justified
     versions of the first 3 (or less) bases */
-    max_start = MIN(3, len);
-    curr_letter = 0;
-    i = 0;
-    while i < max_start {
-        curr_letter = curr_letter << 2 | (*old_seq.offset(i as isize) & 3) as i32;
-        *new_seq.offset((i - max_start) as isize) = curr_letter as u8;
-        i += 1;
-    }
-
     /* offset i into new_seq points to bases i to i+3
     packed together into one byte */
-    while i < len {
-        curr_letter = curr_letter << 2 | (*old_seq.offset(i as isize) & 3) as i32;
-        *new_seq.offset((i - max_start) as isize) = curr_letter as u8;
-        i += 1;
+    let max_start = MIN(3, len);
+    for (i, &base) in old_seq.iter().enumerate() {
+        curr_letter = curr_letter << 2 | (base & 3) as i32;
+        new_seq[3 + i - max_start] = curr_letter as u8;
     }
 
     /* the last 3 bytes contain left-justified versions of
     the last 3 (or less) bases */
-    max_start = MIN(3, len);
-    i = 0;
-    while i < max_start {
-        curr_letter = curr_letter << 2;
-        *new_seq.offset((len - (max_start - i)) as isize) = curr_letter as u8;
-        i += 1;
+    for i in 0..max_start {
+        curr_letter <<= 2;
+        new_seq[3 + len - (max_start - i)] = curr_letter as u8;
     }
+    seq_blk.compressed_nuc_seq = SeqBytes::from(new_seq).after(3);
 
     0
 }
 
 /// Translate a compressed nucleotide sequence without ambiguity codes.
-pub unsafe fn blast_translate_compressed_sequence(
+pub fn blast_translate_compressed_sequence(
     translation: &[u8; 64],
     length: i32,
-    mut nt_seq: *const u8,
+    nt_sequence: Option<&[u8]>,
     frame: i16,
-    mut prot_seq: *mut u8,
+    protein: &mut [u8],
 ) -> i32 {
     let mut state: i32;
     let total_remainder: i16;
@@ -610,8 +481,8 @@ pub unsafe fn blast_translate_compressed_sequence(
     let last_remainder: u8;
     let last_byte: u8;
     let remainder: u8;
-    let nt_seq_end: *mut u8;
-    let nt_seq_start: *mut u8;
+    let nt_seq_end: *const u8;
+    let nt_seq_start: *const u8;
     let prot_seq_start: *mut u8;
     let mut byte_value1: i32;
     let mut byte_value2: i32;
@@ -620,9 +491,23 @@ pub unsafe fn blast_translate_compressed_sequence(
     let mut byte_value5: i32;
 
     prot_length = 0;
-    if nt_seq.is_null() || prot_seq.is_null() || length - ABS(frame as i32) + 1 < CODON_LENGTH {
+    let Some(nt_sequence) = nt_sequence else { return prot_length };
+    if length - ABS(frame as i32) + 1 < CODON_LENGTH {
         return prot_length;
     }
+
+    /* SAFETY: it reads the bytes with the bases, and the one before them from a sequence of 3 bases, which then gets one residue too many.
+    With the sentinels there is room for what it writes. */
+    assert!(nt_sequence.len() >= (length as usize).div_ceil(4) && protein.len() >= ((length - ABS(frame as i32) + 1) / CODON_LENGTH + 2 + (length < 4) as i32) as usize);
+    let mut few = [0; 2];
+    let mut nt_seq: *const u8 = if length < 4 {
+        few[1] = nt_sequence[0];
+        few.as_ptr().wrapping_add(1)
+    } else {
+        nt_sequence.as_ptr()
+    };
+    let mut prot_seq: *mut u8 = protein.as_mut_ptr();
+    unsafe {
 
     *prot_seq = NULLB as u8;
     prot_seq = prot_seq.add(1);
@@ -633,7 +518,7 @@ pub unsafe fn blast_translate_compressed_sequence(
     remainder = (length % 4) as u8;
 
     if frame > 0 {
-        nt_seq_end = nt_seq.offset((length / 4) as isize).sub(1).cast_mut();
+        nt_seq_end = nt_seq.offset((length / 4) as isize).sub(1);
         last_remainder = ((4 * (length / 4) - frame as i32 + 1) % CODON_LENGTH) as u8;
         total_remainder = (last_remainder as i32 + remainder as i32) as i16;
 
@@ -641,7 +526,7 @@ pub unsafe fn blast_translate_compressed_sequence(
         byte_value = *nt_seq as i32;
 
         /* If there's lots to do, advance to state 0, then enter fast loop */
-        while nt_seq < nt_seq_end.cast_const() {
+        while nt_seq < nt_seq_end {
             'sw2: {
                 /* C cases fall through: enter at `case` and run on until a break */
                 let case: i32 = match state {
@@ -664,7 +549,7 @@ pub unsafe fn blast_translate_compressed_sequence(
                     codon += byte_value >> 4;
                     *prot_seq = translation[(codon & 63) as usize];
                     prot_seq = prot_seq.add(1);
-                    if nt_seq >= nt_seq_end.cast_const() {
+                    if nt_seq >= nt_seq_end {
                         state = 2;
                         break 'sw2;
                     }
@@ -677,7 +562,7 @@ pub unsafe fn blast_translate_compressed_sequence(
                     codon += byte_value >> 6;
                     *prot_seq = translation[(codon & 63) as usize];
                     prot_seq = prot_seq.add(1);
-                    if nt_seq >= nt_seq_end.cast_const() {
+                    if nt_seq >= nt_seq_end {
                         state = 1;
                         break 'sw2;
                     }
@@ -695,7 +580,7 @@ pub unsafe fn blast_translate_compressed_sequence(
             /* switch ends at state 0, except when at end */
             /**/
             /* optimized loop: start in state 0. continue til near end */
-            while nt_seq < nt_seq_end.sub(10).cast_const() {
+            while nt_seq < nt_seq_end.sub(10) {
                 byte_value1 = *pre_inc!(nt_seq) as i32;
                 byte_value2 = *pre_inc!(nt_seq) as i32;
                 byte_value3 = *pre_inc!(nt_seq) as i32;
@@ -780,7 +665,7 @@ pub unsafe fn blast_translate_compressed_sequence(
             prot_seq = prot_seq.add(1);
         }
     } else {
-        nt_seq_start = nt_seq.cast_mut();
+        nt_seq_start = nt_seq;
         nt_seq = nt_seq.offset((length / 4) as isize);
         state = remainder as i32 + frame as i32;
         /* Do we start in the last byte?  This one has the lowest order
@@ -812,7 +697,7 @@ pub unsafe fn blast_translate_compressed_sequence(
         byte_value = *nt_seq as i32;
 
         /* If there's lots to do, advance to state 3, then enter fast loop */
-        while nt_seq > nt_seq_start.cast_const() {
+        while nt_seq > nt_seq_start {
             'sw5: {
                 /* C cases fall through: enter at `case` and run on until a break */
                 let case: i32 = match state {
@@ -835,7 +720,7 @@ pub unsafe fn blast_translate_compressed_sequence(
                     codon += (byte_value & 15) << 2;
                     *prot_seq = translation[(codon & 63) as usize];
                     prot_seq = prot_seq.add(1);
-                    if nt_seq <= nt_seq_start.cast_const() {
+                    if nt_seq <= nt_seq_start {
                         state = 1;
                         break 'sw5;
                     }
@@ -848,7 +733,7 @@ pub unsafe fn blast_translate_compressed_sequence(
                     codon += (byte_value & 3) << 4;
                     *prot_seq = translation[(codon & 63) as usize];
                     prot_seq = prot_seq.add(1);
-                    if nt_seq <= nt_seq_start.cast_const() {
+                    if nt_seq <= nt_seq_start {
                         state = 2;
                         break 'sw5;
                     }
@@ -866,7 +751,7 @@ pub unsafe fn blast_translate_compressed_sequence(
             /* switch ends at state 3, except when at end */
             /**/
             /* optimized area: start in state 0. continue til near end */
-            while nt_seq > nt_seq_start.add(10).cast_const() {
+            while nt_seq > nt_seq_start.add(10) {
                 byte_value1 = *pre_dec!(nt_seq) as i32;
                 byte_value2 = *pre_dec!(nt_seq) as i32;
                 byte_value3 = *pre_dec!(nt_seq) as i32;
@@ -922,6 +807,7 @@ pub unsafe fn blast_translate_compressed_sequence(
     *prot_seq = NULLB as u8;
 
     prot_seq.offset_from(prot_seq_start) as i32
+    }
 }
 
 /// Reverse a nucleotide sequence in the ncbi4na encoding
@@ -1065,19 +951,18 @@ pub extern "C-unwind" fn blast_get_translated_protein_length(
 ///                  query. The mixed-frame sequence is saved here. [in] [out]
 /// @param query_info Query information structure containing offsets into the*
 ///                   concatenated sequence. [in]
-pub unsafe extern "C-unwind" fn blast_create_mixed_frame_dna_translation(
+pub fn blast_create_mixed_frame_dna_translation(
     query_blk: &mut BLAST_SequenceBlk,
     query_info: &BlastQueryInfo,
 ) -> i16 {
-    let buffer: *mut u8;
-    let mut seq: *mut u8 = null_mut();
+    /* where in the buffer */
+    let mut seq: usize = 0;
     let mut index: i32;
     let mut length: [i32; CODON_LENGTH as usize] = [0; CODON_LENGTH as usize];
     let total_length: i32 = query_info_get_seq_buf_len(query_info) as i32;
 
     /* Allocate 1 extra byte for a final sentinel. */
-    let mut oof_sequence = CArray::with_defaults((total_length + 1) as usize);
-    buffer = oof_sequence.as_mut_ptr();
+    let mut buffer: CArray<u8> = CArray::with_defaults((total_length + 1) as usize);
 
     index = 0;
     while index <= query_info.last_context() {
@@ -1089,40 +974,38 @@ pub unsafe extern "C-unwind" fn blast_create_mixed_frame_dna_translation(
             continue;
         }
 
-        seq = buffer.offset(query_info.contexts()[index as usize].query_offset as isize);
+        seq = query_info.contexts()[index as usize].query_offset as usize;
 
         i = 0;
         while i < CODON_LENGTH {
-            *post_inc!(seq) = NULLB as u8;
+            buffer[seq] = NULLB as u8;
+            seq += 1;
             length[i as usize] = query_info.contexts()[(index + i) as usize].query_length;
             i += 1;
         }
 
         i = 0;
         loop {
-            let tmp_seq: *mut u8;
             let context: i32 = i % 3;
             let offset: i32 = i / 3;
             if offset >= length[context as usize] {
                 /* Once one frame is past its end, we are done */
                 break;
             }
-            tmp_seq = (*query_blk)
-                .sequence
-                .offset(query_info.contexts()[(index + context) as usize].query_offset as isize);
-            *post_inc!(seq) = *tmp_seq.offset(offset as isize);
+            buffer[seq] = query_blk.sequence[(query_info.contexts()[(index + context) as usize].query_offset + offset) as usize];
+            seq += 1;
             i += 1;
         }
         index += CODON_LENGTH;
     }
     /* Add a sentinel null byte at the end. */
-    if !seq.is_null() {
-        *seq = NULLB as u8;
+    if seq != 0 {
+        buffer[seq] = NULLB as u8;
     }
 
     /* The mixed-frame protein sequence buffer will be saved in
     'sequence_start' */
-    query_blk.own_oof_sequence(oof_sequence);
+    query_blk.oof_sequence = buffer.into();
 
     0
 }
@@ -1180,18 +1063,18 @@ pub fn s_blast_get_translation_table(genetic_code: &[u8], reverse_complement: Bo
 /// @param frame_offsets_ptr Offsets into the translation buffer for each
 ///                          frame. [out]
 /// @param mixed_seq_ptr Pointer to buffer for the mixed frame sequence [out]
-pub unsafe fn blast_get_all_translations(
-    nucl_seq: *const u8,
+pub fn blast_get_all_translations(
+    nucl_seq: &[u8],
     encoding: EBlastEncoding,
     nucl_length: i32,
-    genetic_code: *const u8,
+    genetic_code: &[u8; GENCODE_STRLEN as usize],
     translation_buffer_ptr: Option<&mut Option<CArray<u8>>>,
     frame_offsets_ptr: Option<&mut Option<CArray<u32>>>,
     mixed_seq_ptr: Option<&mut Option<CArray<u8>>>,
 ) -> i16 {
     let mut translation_table = [0; 64];
     let mut translation_table_rc = [0; 64];
-    let mut nucl_seq_rev: Option<Vec<u8>> = None;
+    let mut nucl_seq_rev: Vec<u8> = vec![];
     let mut offset: u32 = 0;
     let mut length: u32;
     let mut context: i32;
@@ -1207,9 +1090,8 @@ pub unsafe fn blast_get_all_translations(
 
     if encoding == eBlastEncodingNcbi4na {
         /* First produce the reverse strand of the nucleotide sequence */
-        nucl_seq_rev = Some(get_reverse_nucl_sequence(core::slice::from_raw_parts(nucl_seq, nucl_length as usize)));
+        nucl_seq_rev = get_reverse_nucl_sequence(&nucl_seq[..nucl_length as usize]);
     } else {
-        let genetic_code = core::slice::from_raw_parts(genetic_code, GENCODE_STRLEN as usize);
         translation_table = s_blast_get_translation_table(genetic_code, FALSE);
         translation_table_rc = s_blast_get_translation_table(genetic_code, TRUE);
     }
@@ -1224,26 +1106,26 @@ pub unsafe fn blast_get_all_translations(
                 length = blast_translate_compressed_sequence(
                     &translation_table,
                     nucl_length,
-                    nucl_seq,
+                    Some(nucl_seq),
                     frame,
-                    translation_buffer[offset as usize..].as_mut_ptr(),
+                    &mut translation_buffer[offset as usize..],
                 ) as u32;
             } else {
                 length = blast_translate_compressed_sequence(
                     &translation_table_rc,
                     nucl_length,
-                    nucl_seq,
+                    Some(nucl_seq),
                     frame,
-                    translation_buffer[offset as usize..].as_mut_ptr(),
+                    &mut translation_buffer[offset as usize..],
                 ) as u32;
             }
         } else {
             length = blast_get_translation(
                 nucl_seq,
-                nucl_seq_rev.as_ref().map_or(null(), |s| s.as_ptr()),
+                &nucl_seq_rev,
                 nucl_length,
                 frame,
-                translation_buffer[offset as usize..].as_mut_ptr(),
+                &mut translation_buffer[offset as usize..],
                 genetic_code,
             ) as u32;
         }
@@ -1258,23 +1140,25 @@ pub unsafe fn blast_get_all_translations(
     /* All frames are ready. For the out-of-frame gapping option, allocate
     and fill buffer with the mixed frame sequence */
     if let Some(mixed_seq_ptr) = mixed_seq_ptr {
-        let mut seq: *mut u8;
+        /* where in it */
+        let mut seq: usize = 0;
         let mut index: i32;
         let mut i: i32;
 
-        seq = mixed_seq_ptr.insert(CArray::with_defaults((2 * nucl_length + 3) as usize)).as_mut_ptr();
+        let mixed_seq = mixed_seq_ptr.insert(CArray::with_defaults((2 * nucl_length + 3) as usize));
         index = 0;
         while index < NUM_FRAMES {
             i = 0;
             while i <= nucl_length {
                 context = i % CODON_LENGTH;
                 offset = (i / CODON_LENGTH) as u32;
-                *post_inc!(seq) = translation_buffer[(frame_offsets[(index + context) as usize] + offset) as usize];
+                mixed_seq[seq] = translation_buffer[(frame_offsets[(index + context) as usize] + offset) as usize];
+                seq += 1;
                 i += 1;
             }
             index += CODON_LENGTH;
         }
-        *seq = NULLB as u8;
+        mixed_seq[seq] = NULLB as u8;
     }
     if let Some(out) = translation_buffer_ptr {
         *out = Some(translation_buffer);
@@ -1299,22 +1183,22 @@ pub unsafe fn blast_get_all_translations(
 /// @param mixed_seq_ptr Pointer to buffer with mixed frame sequence, in case
 ///                      of out-of-frame gapping; buffer filled only if argument
 ///                      not NULL. [out]
-pub unsafe fn blast_get_partial_translation(
-    nucl_seq: *const u8,
+pub fn blast_get_partial_translation(
+    nucl_seq: &[u8],
     nucl_length: i32,
     frame: i16,
-    genetic_code: *const u8,
+    genetic_code: &[u8; GENCODE_STRLEN as usize],
     translation_buffer_ptr: Option<&mut Option<CArray<u8>>>,
-    protein_length: *mut i32,
+    protein_length: Option<&mut i32>,
     mixed_seq_ptr: Option<&mut Option<CArray<u8>>>,
 ) -> i32 {
     let mut translation_buffer: CArray<u8>;
-    let mut nucl_seq_rev: Option<Vec<u8>> = None;
+    let mut nucl_seq_rev: Vec<u8> = vec![];
     let mut length: i32;
 
     if frame < 0 {
         /* First produce the reverse strand of the nucleotide sequence */
-        nucl_seq_rev = Some(get_reverse_nucl_sequence(core::slice::from_raw_parts(nucl_seq, nucl_length as usize)));
+        nucl_seq_rev = get_reverse_nucl_sequence(&nucl_seq[..nucl_length as usize]);
     }
 
     if let Some(mixed_seq_ptr) = mixed_seq_ptr {
@@ -1329,10 +1213,10 @@ pub unsafe fn blast_get_partial_translation(
         while (index as i32) <= CODON_LENGTH {
             length = blast_get_translation(
                 nucl_seq,
-                nucl_seq_rev.as_ref().map_or(null(), |s| s.as_ptr()),
+                &nucl_seq_rev,
                 nucl_length,
                 (frame_sign as i32 * index as i32) as i16,
-                translation_buffer[offset as usize..].as_mut_ptr(),
+                &mut translation_buffer[offset as usize..],
                 genetic_code,
             );
             frame_offsets[(index as i32 - 1) as usize] = offset;
@@ -1341,7 +1225,7 @@ pub unsafe fn blast_get_partial_translation(
         }
 
         let mixed_seq = mixed_seq_ptr.insert(CArray::with_defaults((nucl_length + 2) as usize));
-        if !protein_length.is_null() {
+        if let Some(protein_length) = protein_length {
             *protein_length = nucl_length;
         }
         for (index, residue) in mixed_seq[..=nucl_length as usize].iter_mut().enumerate() {
@@ -1352,13 +1236,13 @@ pub unsafe fn blast_get_partial_translation(
 
         length = blast_get_translation(
             nucl_seq,
-            nucl_seq_rev.as_ref().map_or(null(), |s| s.as_ptr()),
+            &nucl_seq_rev,
             nucl_length,
             frame,
-            translation_buffer.as_mut_ptr(),
+            &mut translation_buffer,
             genetic_code,
         );
-        if !protein_length.is_null() {
+        if let Some(protein_length) = protein_length {
             *protein_length = length;
         }
     }
@@ -1395,22 +1279,22 @@ pub extern "C-unwind" fn blast_frame_to_context(frame: i16, program: EBlastProgr
 }
 
 /// The following binary search routine assumes that array A is filled.
-pub unsafe extern "C-unwind" fn b_search_int4(n: i32, a: *mut i32, size: i32) -> i32 {
-    let mut m: i32;
-    let mut b: i32;
-    let mut e: i32;
+pub fn b_search_int4(n: i32, a: &[i32]) -> i32 {
+    let mut m: usize;
+    let mut b: usize;
+    let mut e: usize;
 
     b = 0;
-    e = size;
-    while b < e - 1 {
+    e = a.len();
+    while b + 1 < e {
         m = (b + e) / 2;
-        if *a.offset(m as isize) > n {
+        if a[m] > n {
             e = m;
         } else {
             b = m;
         }
     }
-    b
+    b as i32
 }
 
 /// Sets up structure for target translation.
@@ -1419,9 +1303,9 @@ pub unsafe extern "C-unwind" fn b_search_int4(n: i32, a: *mut i32, size: i32) ->
 /// @param program_number BLAST program [in]
 /// @param is_ooframe Out-of-frame translation if true [in]
 /// @param target Structure being set up. [out]
-pub unsafe extern "C-unwind" fn blast_target_translation_new(
+pub fn blast_target_translation_new(
     subject_blk: &mut BLAST_SequenceBlk,
-    gen_code_string: *const u8,
+    gen_code_string: GenCodeString,
     program_number: EBlastProgramType,
     is_ooframe: Boolean,
     target: &mut Option<Box<SBlastTargetTranslation>>,
@@ -1435,14 +1319,15 @@ pub unsafe extern "C-unwind" fn blast_target_translation_new(
         partial: (is_ooframe == 0) as Boolean,
         num_frames,
         range: None,
-        subject_blk: null_mut(),
+        sequence: SeqBytes::default(),
+        subject_length: 0,
     }));
 
     if retval.partial == 0 {
         if is_ooframe != 0 {
             let mut oof_sequence = None;
             blast_get_all_translations(
-                subject_blk.sequence_start,
+                &subject_blk.sequence_start,
                 eBlastEncodingNcbi4na,
                 subject_blk.length,
                 gen_code_string,
@@ -1451,32 +1336,31 @@ pub unsafe extern "C-unwind" fn blast_target_translation_new(
                 Some(&mut oof_sequence),
             );
             if let Some(oof_sequence) = oof_sequence {
-                subject_blk.own_oof_sequence(oof_sequence);
+                subject_blk.oof_sequence = oof_sequence.into();
             }
         } else {
             /* First produce the reverse strand of the nucleotide sequence */
-            let nucl_seq_rev = get_reverse_nucl_sequence(core::slice::from_raw_parts(
-                subject_blk.sequence_start,
-                subject_blk.length as usize,
-            ));
+            let nucl_seq_rev = get_reverse_nucl_sequence(subject_blk.residues_from_start());
 
             for context in 0..num_frames {
                 let frame: i32 = blast_context_to_frame(eBlastTypeBlastx, context as u32) as i32;
                 let translation = retval.translations[context as usize]
                     .insert(CArray::with_defaults((2 + subject_blk.length / 3) as usize));
                 blast_get_translation(
-                    subject_blk.sequence_start,
-                    nucl_seq_rev.as_ptr(),
+                    &subject_blk.sequence_start,
+                    &nucl_seq_rev,
                     subject_blk.length,
                     frame as i16,
-                    translation.as_mut_ptr(),
+                    translation,
                     gen_code_string,
                 );
             }
         }
     } else {
         retval.range = Some(CArray::with_defaults((2 * num_frames) as usize));
-        retval.subject_blk = subject_blk; /* Get pointer for later translations. */
+        /* Get them for later translations. */
+        retval.sequence = subject_blk.sequence.clone();
+        retval.subject_length = subject_blk.length;
     }
 
     0

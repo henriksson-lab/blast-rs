@@ -742,7 +742,7 @@ pub extern "C-unwind" fn blast_choose_na_lookup_table(
 /// @param lookup the lookup table [in]
 /// @param query the query sequence [in][out]
 /// @return zero if packing process succeeded
-pub unsafe fn s_blast_small_na_lookup_finalize(
+pub fn s_blast_small_na_lookup_finalize(
     thin_backbone: Vec<Vec<i32>>,
     lookup: &mut BlastSmallNaLookupTable,
     query: &mut BLAST_SequenceBlk,
@@ -1162,8 +1162,8 @@ pub unsafe extern "C-unwind" fn s_fill_disc_mb_table(
         let mut accum: u64 = 0;
         let mut ecode1: i32 = 0;
         let mut ecode2: i32 = 0;
-        let mut pos: *mut u8;
-        let mut seq: *mut u8;
+        let mut pos: *const u8;
+        let mut seq: *const u8;
         let mut val: u8;
 
         /* A word is added to the table after the last base
@@ -1173,7 +1173,7 @@ pub unsafe extern "C-unwind" fn s_fill_disc_mb_table(
         lookup table indices are 1-based (offset 0 is reserved). */
         from = here.ssr.left - (template_length - 2);
         to = here.ssr.right - (template_length - 2);
-        seq = query.sequence_start.offset(here.ssr.left as isize);
+        seq = query.sequence_start.as_ptr().offset(here.ssr.left as isize);
         pos = seq.offset(template_length as isize);
 
         index = from;
@@ -1269,8 +1269,8 @@ pub unsafe extern "C-unwind" fn s_fill_pv(
         let to: i32 = here.ssr.right - k_lut_word_length;
         let mut ecode: i64 = 0;
         let last_offset: i32;
-        let mut pos: *mut u8;
-        let mut seq: *mut u8;
+        let mut pos: *const u8;
+        let mut seq: *const u8;
         let mut val: u8;
         //      int counter = 1; /* collect this many adjacent words */
         /* case of unmasked region >=  kLutWordLength but < full_word_size,
@@ -1280,7 +1280,7 @@ pub unsafe extern "C-unwind" fn s_fill_pv(
             continue;
         }
 
-        seq = query.sequence_start.offset(from as isize);
+        seq = query.sequence_start.as_ptr().offset(from as isize);
         pos = seq.offset(k_lut_word_length as isize);
 
         /* Also add 1 to all indices, because lookup table indices count
@@ -1378,7 +1378,7 @@ pub unsafe extern "C-unwind" fn s_fill_contig_mb_table(
     location: Option<&BlastSeqLoc>,
     mb_lt: &mut BlastMBLookupTable,
     lookup_options: &LookupTableOptions,
-    counts: *mut u8,
+    counts: *const u8,
 ) -> i16 {
     let mut loc: Option<&BlastSeqLoc>;
     /* 12-mers (or perhaps 8-mers) are used to build the lookup table
@@ -1427,8 +1427,8 @@ pub unsafe extern "C-unwind" fn s_fill_contig_mb_table(
         let to: i32 = here.ssr.right - k_lut_word_length;
         let mut ecode: i64 = 0;
         let last_offset: i32;
-        let mut pos: *mut u8;
-        let mut seq: *mut u8;
+        let mut pos: *const u8;
+        let mut seq: *const u8;
         let mut val: u8;
         let max_word_count: u8 = lookup_options.max_db_word_count;
         //      int counter = 1; /* collect this many adjacent words */
@@ -1446,7 +1446,7 @@ pub unsafe extern "C-unwind" fn s_fill_contig_mb_table(
             continue;
         }
 
-        seq = query.sequence_start.offset(from as isize);
+        seq = query.sequence_start.as_ptr().offset(from as isize);
         pos = seq.offset(k_lut_word_length as isize);
 
         /* Also add 1 to all indices, because lookup table indices count
@@ -1540,7 +1540,7 @@ pub unsafe extern "C-unwind" fn s_mb_count_words_in_subject_16_1(
     counts: *mut u8,
     max_word_count: u8,
 ) -> i16 {
-    let s: *mut u8;
+    let s: *const u8;
     let mut i: i32;
     let mask: i64 = mb_lt.hashsize - 1;
     let mut word: i64;
@@ -1560,7 +1560,7 @@ pub unsafe extern "C-unwind" fn s_mb_count_words_in_subject_16_1(
 
     /* scan the words in the sequence */
     shift = 8;
-    s = sequence.sequence;
+    s = sequence.sequence.as_ptr();
     w = (*s.add(0) as i64) << 24 | (*s.add(1) as i64) << 16 | (*s.add(2) as i64) << 8 | *s.add(3) as i64;
     i = 0;
     while i < k_num_words {
@@ -1756,7 +1756,7 @@ pub unsafe extern "C-unwind" fn blast_mb_lookup_table_new(
 
 /// Hash function: Fowler-Noll-Vo (FNV) hash
 /// http://www.isthe.com/chongo/tech/comp/fnv/index.html
-pub unsafe extern "C-unwind" fn fnv_hash(seq: *mut u8, mask: u32) -> u32 {
+pub unsafe extern "C-unwind" fn fnv_hash(seq: *const u8, mask: u32) -> u32 {
     let fnv_prime: u32 = 16777619;
     let fnv_offset_basis: u32 = 2166136261;
     let mut i: i32;
@@ -1797,9 +1797,9 @@ pub unsafe extern "C-unwind" fn s_na_hash_lookup_fill_pv(
         let from: i32 = here.ssr.left;
         let to: i32 = here.ssr.right;
         let mut ecode: u32 = 0;
-        let mut pos: *mut u8;
-        let mut seq: *mut u8;
-        let end: *mut u8;
+        let mut pos: *const u8;
+        let mut seq: *const u8;
+        let end: *const u8;
         let mut base: u8;
 
         /* case of unmasked region >=  kLutWordLength but < full_word_size,
@@ -1809,9 +1809,9 @@ pub unsafe extern "C-unwind" fn s_na_hash_lookup_fill_pv(
             continue;
         }
 
-        seq = query.sequence.offset(from as isize);
+        seq = query.sequence.as_ptr().offset(from as isize);
         pos = seq.offset(lut_word_length as isize).sub(1);
-        end = query.sequence.offset(to as isize).add(1);
+        end = query.sequence.as_ptr().offset(to as isize).add(1);
 
         while seq < end {
             base = *seq;
@@ -1950,7 +1950,7 @@ pub unsafe fn s_na_hash_lookup_count_words_in_subject_16_1(
     counts: &mut BlastSparseUint1Array,
     max_word_count: u8,
 ) -> i16 {
-    let s: *mut u8;
+    let s: *const u8;
     let mut i: i32;
     let mask: i64 = ((1u64 << 16 * BITS_PER_NUC) - 1) as i64;
     let mut word: i64;
@@ -1973,7 +1973,7 @@ pub unsafe fn s_na_hash_lookup_count_words_in_subject_16_1(
 
     /* scan the words in the sequence */
     shift = 8;
-    s = sequence.sequence;
+    s = sequence.sequence.as_ptr();
     w = (*s.add(0) as i64) << 24 | (*s.add(1) as i64) << 16 | (*s.add(2) as i64) << 8 | *s.add(3) as i64;
     i = 0;
     while i < k_num_words {

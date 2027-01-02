@@ -21,16 +21,15 @@ pub unsafe extern "C-unwind" fn s_determine_scanning_offsets(
     lut_word_length: i32,
     range: *mut i32,
 ) -> Boolean {
-    debug_assert!(!subject.seq_ranges.is_null());
-    debug_assert!(subject.num_seq_ranges >= 1);
+    debug_assert!(!subject.seq_ranges.is_empty());
     while *range.add(1) > *range.add(2) {
         *range.add(0) += 1;
-        if *range.add(0) >= subject.num_seq_ranges as i32 {
+        if *range.add(0) >= subject.seq_ranges.len() as i32 {
             return FALSE;
         }
         *range.add(1) =
-            (*subject.seq_ranges.offset(*range.add(0) as isize)).left + word_length - lut_word_length;
-        *range.add(2) = (*subject.seq_ranges.offset(*range.add(0) as isize)).right - lut_word_length;
+            subject.seq_ranges[*range.add(0) as usize].left + word_length - lut_word_length;
+        *range.add(2) = subject.seq_ranges[*range.add(0) as usize].right - lut_word_length;
     }
     TRUE
 }

@@ -281,7 +281,7 @@ pub const EDIT_START_GAP_B: i32 = 0x20;
 /// @param start_shift Bias to be applied to subject offsets [in]
 pub unsafe extern "C-unwind" fn s_get_traceback(
     program_number: EBlastProgramType,
-    trace: *mut u8,
+    trace: *const u8,
     mut a: *const u8,
     mut b: *const u8,
     b_size: i32,
@@ -302,7 +302,7 @@ pub unsafe extern "C-unwind" fn s_get_traceback(
     let mut j: i32;
     let mut script: u8;
     let mut next_action: u8;
-    let mut traceback_row: *mut u8;
+    let mut traceback_row: *const u8;
     let mut a_start: i32;
     let mut b_start: i32;
     let matrix: *mut *mut i32;
@@ -791,9 +791,9 @@ pub unsafe extern "C-unwind" fn blast_smith_waterman_get_gapped_score(
 
         if is_prot != 0 {
             score = s_smith_waterman_score_only(
-                (*query).sequence.offset(curr_ctx.query_offset as isize),
+                (*query).sequence.as_ptr().offset(curr_ctx.query_offset as isize),
                 curr_ctx.query_length,
-                subject.sequence,
+                subject.sequence.as_ptr(),
                 subject.length,
                 score_params.gap_open,
                 score_params.gap_extend,
@@ -801,9 +801,9 @@ pub unsafe extern "C-unwind" fn blast_smith_waterman_get_gapped_score(
             );
         } else {
             score = s_nucl_smith_waterman(
-                subject.sequence,
+                subject.sequence.as_ptr(),
                 subject.length,
-                (*query).sequence.offset(curr_ctx.query_offset as isize),
+                (*query).sequence.as_ptr().offset(curr_ctx.query_offset as isize),
                 curr_ctx.query_length,
                 score_params.gap_open,
                 score_params.gap_extend,

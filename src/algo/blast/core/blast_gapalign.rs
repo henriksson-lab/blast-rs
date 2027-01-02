@@ -4,6 +4,8 @@ use std::sync::Arc;
 use core::ptr::null_mut;
 use ncbi_toolkit::c_compat::qsort_array;
 use std::mem::take;
+use std::ptr::null;
+use crate::algo::blast::core::c_array::SeqBytes;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, CODON_LENGTH, COMPRESSION_RATIO, NUM_FRAMES};
 use crate::algo::blast::core::blast_diagnostics::BlastGappedStats;
 use crate::algo::blast::core::blast_extend::{BlastInitHSP, BlastInitHitList, blast_init_hit_list_is_sorted_by_score, blast_init_hit_list_sort_by_score};
@@ -2328,7 +2330,7 @@ pub unsafe extern "C-unwind" fn s_adjust_initial_hsp_offsets(init_hsp: &mut Blas
 /// sequence pointer and sequence length [out]
 /// @param query_start Starting offset of the single query sequence in the
 /// concatenated query [out]
-pub unsafe extern "C-unwind" fn s_set_up_local_blast_sequence_blk(
+pub extern "C-unwind" fn s_set_up_local_blast_sequence_blk(
     concatenated_query: &BLAST_SequenceBlk,
     query_info: &BlastQueryInfo,
     context: i32,
@@ -2348,13 +2350,13 @@ pub unsafe extern "C-unwind" fn s_set_up_local_blast_sequence_blk(
             + query_info.contexts()[(mixed_frame_context + CODON_LENGTH - 1) as usize]
                 .query_length;
         query_length = query_end_pt - *query_start;
-        single_query.sequence = null_mut();
-        single_query.oof_sequence = concatenated_query.oof_sequence.offset(*query_start as isize);
+        single_query.sequence = SeqBytes::default();
+        single_query.oof_sequence = concatenated_query.oof_sequence.after(*query_start as usize);
     } else {
         *query_start = query_info.contexts()[context as usize].query_offset;
         query_length = query_info.contexts()[context as usize].query_length;
-        single_query.sequence = concatenated_query.sequence.offset(*query_start as isize);
-        single_query.oof_sequence = null_mut();
+        single_query.sequence = concatenated_query.sequence.after(*query_start as usize);
+        single_query.oof_sequence = SeqBytes::default();
     }
     single_query.length = query_length;
 }
@@ -3039,8 +3041,8 @@ pub unsafe extern "C-unwind" fn s_blast_dyn_prog_nt_gapped_alignment(
     let mut score_right: i32 = 0;
     let mut score_left: i32 = 0;
     let offset_adjustment: u8;
-    let query: *mut u8 = query_blk.sequence;
-    let subject: *mut u8 = subject_blk.sequence;
+    let query: *const u8 = query_blk.sequence.as_ptr();
+    let subject: *const u8 = subject_blk.sequence.as_ptr();
     let mut x_dropoff: i32 = gap_align.gap_x_dropoff;
 
     if init_hsp.ungapped().score < x_dropoff {
@@ -3130,8 +3132,8 @@ pub unsafe extern "C-unwind" fn s_blast_dyn_prog_nt_gapped_alignment(
 /// @param reverse_sequence Reverse the sequence.
 /// @return The best alignment score found.
 pub unsafe extern "C-unwind" fn s_blast_align_packed_nucl(
-    b: *mut u8,
-    a: *mut u8,
+    b: *const u8,
+    a: *const u8,
     n: i32,
     m: i32,
     b_offset: &mut i32,
@@ -3149,7 +3151,7 @@ pub unsafe extern "C-unwind" fn s_blast_align_packed_nucl(
     let mut first_b_index: i32;
     let mut last_b_index: i32;
     let b_increment: i32;
-    let mut b_ptr: *mut u8;
+    let mut b_ptr: *const u8;
 
     let mut score_array: *mut BlastGapDP;
     let num_extra_cells: i32;
@@ -4140,8 +4142,8 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
 
             if is_prot != 0 && (*score_params.options).is_ooframe == 0 {
                 max_offset = blast_get_start_for_gapped_alignment(
-                    query_tmp.sequence,
-                    (*subject).sequence,
+                    query_tmp.sequence.as_ptr(),
+                    (*subject).sequence.as_ptr(),
                     gap_align.sbp(),
                     (*init_hsp).ungapped().q_start as u32,
                     (*init_hsp).ungapped().length as u32,
@@ -4214,8 +4216,8 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
                         as u32;
                 }
                 status = blast_greedy_gapped_alignment(
-                    query_tmp.sequence,
-                    (*subject).sequence,
+                    query_tmp.sequence.as_ptr(),
+                    (*subject).sequence.as_ptr(),
                     query_tmp.length,
                     (*subject).length,
                     gap_align,
@@ -4462,8 +4464,8 @@ pub unsafe extern "C-unwind" fn s_blast_prot_gapped_alignment(
     let mut score_left: i32;
     let mut private_q_start: i32 = 0;
     let mut private_s_start: i32 = 0;
-    let mut query: *mut u8 = null_mut();
-    let mut subject: *mut u8 = null_mut();
+    let mut query: *const u8 = null();
+    let mut subject: *const u8 = null();
     let mut switch_seq: Boolean = FALSE;
     let mut query_length: i32 = query_blk.length;
     let mut subject_length: i32 = subject_blk.length;
@@ -4487,20 +4489,20 @@ pub unsafe extern "C-unwind" fn s_blast_prot_gapped_alignment(
         s_length = init_hsp.offsets.qs_offsets.s_off as i32;
 
         if program == eBlastTypeBlastx {
-            subject = subject_blk.sequence.offset(s_length as isize);
-            query = query_blk.oof_sequence.offset(CODON_LENGTH as isize).offset(q_length as isize);
+            subject = subject_blk.sequence.as_ptr().offset(s_length as isize);
+            query = query_blk.oof_sequence.as_ptr().offset(CODON_LENGTH as isize).offset(q_length as isize);
             query_length -= CODON_LENGTH - 1;
             switch_seq = TRUE;
         } else if program == eBlastTypeTblastn {
-            subject = subject_blk.oof_sequence.offset(CODON_LENGTH as isize).offset(s_length as isize);
-            query = query_blk.sequence.offset(q_length as isize);
+            subject = subject_blk.oof_sequence.as_ptr().offset(CODON_LENGTH as isize).offset(s_length as isize);
+            query = query_blk.sequence.as_ptr().offset(q_length as isize);
             subject_length -= CODON_LENGTH - 1;
         }
     } else {
         q_length = (init_hsp.offsets.qs_offsets.q_off + 1) as i32;
         s_length = (init_hsp.offsets.qs_offsets.s_off + 1) as i32;
-        query = query_blk.sequence;
-        subject = subject_blk.sequence;
+        query = query_blk.sequence.as_ptr();
+        subject = subject_blk.sequence.as_ptr();
     }
 
     adjust_subject_range(

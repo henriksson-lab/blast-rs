@@ -1,6 +1,7 @@
 //! Port of `include/algo/blast/core/blast_traceback.h` and `src/algo/blast/core/blast_traceback.c` (NCBI BLAST+ 2.17.0).
 
 use std::sync::Arc;
+use crate::algo::blast::core::blast_dynarray::GenCodeString;
 use crate::algo::blast::core::blast_stat::karlin_blk_of;
 use core::borrow::Borrow;
 use core::ptr::{null, null_mut};
@@ -228,12 +229,12 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
     score_params: &BlastScoringParameters,
     ext_options: &BlastExtensionOptions,
     hit_params: &BlastHitSavingParameters,
-    gen_code_string: *const u8,
+    gen_code_string: Option<GenCodeString>,
     mut fence_hit: Option<&mut Boolean>,
 ) -> i16 {
     let mut index: i32;
-    let mut query: *mut u8;
-    let mut query_nomask: *mut u8 = null_mut();
+    let mut query: *const u8;
+    let mut query_nomask: *const u8 = null();
     let mut subject: *const u8 = null();
     let mut query_length: i32;
     let mut subject_length: i32 = 0;
@@ -241,7 +242,7 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
     let mut s_start: i32 = 0;
     let hit_options = hit_params.options;
     let score_options = score_params.options;
-    let mut translation_buffer: *mut u8 = null_mut();
+    let mut translation_buffer: *const u8 = null();
     let mut frame_offsets: Option<CArray<i32>> = None;
     let mut matcounts: [i32; 32] = [0; 32]; // -RMH-
     let mut ridx: i32;
@@ -292,17 +293,17 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
     }
 
     if k_translate_subject != 0 {
-        if gen_code_string.is_null() && program_number != eBlastTypeRpsTblastn {
+        if gen_code_string.is_none() && program_number != eBlastTypeRpsTblastn {
             return -1;
         }
 
         if program_number == eBlastTypeRpsTblastn {
-            translation_buffer = subject_blk.sequence.sub(1);
+            translation_buffer = subject_blk.sequence.as_ptr();
             frame_offsets = Some(context_offsets_to_offset_array(query_info_in));
         } else {
             blast_target_translation_new(
                 subject_blk,
-                gen_code_string,
+                gen_code_string.expect("this was checked"),
                 program_number,
                 k_is_out_of_frame,
                 &mut target_t,
@@ -313,7 +314,7 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
         }
     } else {
         /* Subject is not translated */
-        subject = subject_blk.sequence;
+        subject = subject_blk.sequence.as_ptr();
         subject_length = subject_blk.length;
     }
 
@@ -359,17 +360,17 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
             let context: i32 = hsp.context - hsp.context % CODON_LENGTH;
             let context_offset: i32 = (*query_info).contexts()[context as usize].query_offset;
 
-            query = query_blk.oof_sequence.offset(CODON_LENGTH as isize).offset(context_offset as isize);
+            query = query_blk.oof_sequence.as_ptr().offset(CODON_LENGTH as isize).offset(context_offset as isize);
             query_nomask = query;
             query_length = (*query_info).contexts()[(context + 2) as usize].query_offset
                 + (*query_info).contexts()[(context + 2) as usize].query_length
                 - context_offset;
         } else {
             query = (*query_blk)
-                .sequence
+                .sequence.as_ptr()
                 .offset((*query_info).contexts()[hsp.context as usize].query_offset as isize);
             query_nomask = (*query_blk)
-                .sequence_nomask
+                .nomask().as_ptr()
                 .offset((*query_info).contexts()[hsp.context as usize].query_offset as isize);
             query_length = (*query_info).contexts()[hsp.context as usize].query_length;
         }
@@ -397,14 +398,14 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
                 if program_number == eBlastTypeRpsTblastn {
                     let context: i32 = blast_frame_to_context(hsp.subject.frame, program_number);
                     subject =
-                        translation_buffer.offset(frame_offsets.as_ref().unwrap()[context as usize] as isize).add(1);
+                        translation_buffer.offset(frame_offsets.as_ref().unwrap()[context as usize] as isize);
                     subject_length = frame_offsets.as_ref().unwrap()[(context + 1) as usize]
                         - frame_offsets.as_ref().unwrap()[context as usize]
                         - 1;
                 } else if k_is_out_of_frame != 0 {
                     /* Out-of-frame with full translation; point subject to the
                     start of the right strand in the mixed-frame sequence. */
-                    subject = subject_blk.oof_sequence.offset(CODON_LENGTH as isize);
+                    subject = subject_blk.oof_sequence.as_ptr().offset(CODON_LENGTH as isize);
                     if hsp.subject.frame < 0 {
                         subject = subject.offset((subject_length + 1) as isize);
                     }
@@ -413,9 +414,9 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
                     let mut hsp_new = blast_hsp_new();
                     hsp_new.subject.frame = hsp.subject.frame;
                     hsp_new.subject.offset = -1;
-                    subject = blast_hsp_get_target_translation(target_t.as_mut().unwrap(), Some(&hsp_new), &raw mut subject_length);
+                    subject = blast_hsp_get_target_translation(target_t.as_mut().unwrap(), Some(&hsp_new), Some(&mut subject_length));
                 } else {
-                    subject = blast_hsp_get_target_translation(target_t.as_mut().unwrap(), Some(&hsp), &raw mut subject_length);
+                    subject = blast_hsp_get_target_translation(target_t.as_mut().unwrap(), Some(&hsp), Some(&mut subject_length));
                 }
                 if subject_length > 0 {
                     stat_length = subject_length;
@@ -669,10 +670,10 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
                 continue;
             };
             query = (*query_blk)
-                .sequence
+                .sequence.as_ptr()
                 .offset((*query_info).contexts()[hsp.context as usize].query_offset as isize);
             query_nomask = (*query_blk)
-                .sequence_nomask
+                .nomask().as_ptr()
                 .offset((*query_info).contexts()[hsp.context as usize].query_offset as isize);
             query_length = (*query_info).contexts()[hsp.context as usize].query_length;
             /* the remaining part of the hsp may be extended further */
@@ -774,8 +775,8 @@ pub unsafe extern "C-unwind" fn s_phi_traceback_from_hsp_list(
     query_info: &BlastQueryInfo,
     pattern_blk: &SPHIPatternSearchBlk,
 ) -> i16 {
-    let query: *mut u8;
-    let subject: *mut u8;
+    let query: *const u8;
+    let subject: *const u8;
     let query_length: i32;
     let mut subject_length: i32 = 0;
     let mut q_start: i32;
@@ -790,9 +791,9 @@ pub unsafe extern "C-unwind" fn s_phi_traceback_from_hsp_list(
         return 0;
     }
 
-    query = query_blk.sequence;
+    query = query_blk.sequence.as_ptr();
     query_length = query_blk.length;
-    subject = subject_blk.sequence;
+    subject = subject_blk.sequence.as_ptr();
     subject_length = subject_blk.length;
     let pattern_info = (&query_info.pattern_info).as_ref().unwrap();
 
@@ -1228,7 +1229,7 @@ pub unsafe fn s_rps_compute_traceback(
                 let profile: Vec<&[i32]> = rows.iter().map(|&row| core::slice::from_raw_parts(row, alphabet_size)).collect();
                 let rescaled = rps_rescale_pssm(
                     score_params.scale_factor,
-                    core::slice::from_raw_parts(one_query.sequence, one_query.length as usize),
+                    one_query.residues(),
                     &profile,
                     gap_align.sbp(),
                 );
@@ -1275,7 +1276,7 @@ pub unsafe fn s_rps_compute_traceback(
                 &*ptr_mut(&mut seq_arg.seq),
                 &**one_query_info,
                 gap_align.sbp.as_mut().expect("it has one"),
-                ptr_mut(&mut one_query),
+                one_query.as_deref(),
                 None,
                 default_db_genetic_code,
                 Some(&mut hsp_list),
@@ -1301,7 +1302,7 @@ pub unsafe fn s_rps_compute_traceback(
                 &*score_params,
                 &*ext_params.options,
                 hit_params,
-                null(),
+                None,
                 None,
             );
         }
@@ -1548,7 +1549,7 @@ pub unsafe fn blast_compute_traceback_mt(
             query,
             query_info,
             gap_align.sbp.as_mut().expect("it has one"),
-            null_mut(),
+            None,
             Some(&**seqsrc),
             default_db_genetic_code,
             None,
@@ -1635,15 +1636,15 @@ pub unsafe fn blast_compute_traceback_mt(
                  * doesn't provide a genetic code string, use the default genetic
                  * code for all subjects (as in the C toolkit) */
                 if blast_subject_is_translated(program_number) != 0
-                    && seq_arg.seq.as_mut().unwrap().gen_code_string.is_null()
+                    && seq_arg.seq.as_mut().unwrap().gen_code_string.is_none()
                 {
                     if actual_num_threads > 1 {
                         seq_arg.seq.as_mut().unwrap().gen_code_string =
-                            gen_code_singleton_find(default_db_genetic_code as u32).map_or(null_mut(), |s| s.as_ptr().cast_mut());
-                        debug_assert!(!seq_arg.seq.as_mut().unwrap().gen_code_string.is_null());
+                            gen_code_singleton_find(default_db_genetic_code as u32);
+                        debug_assert!(!seq_arg.seq.as_mut().unwrap().gen_code_string.is_none());
                     } else {
                         seq_arg.seq.as_mut().unwrap().gen_code_string =
-                            gen_code_singleton_find(default_db_genetic_code as u32).map_or(null_mut(), |s| s.as_ptr().cast_mut());
+                            gen_code_singleton_find(default_db_genetic_code as u32);
                     }
                 }
 
@@ -1725,15 +1726,15 @@ pub unsafe fn blast_compute_traceback_mt(
 
                             /* The C toolkit will erase genetic_code, so do it again */
                             if blast_subject_is_translated(program_number) != 0
-                                && seq_arg.seq.as_mut().unwrap().gen_code_string.is_null()
+                                && seq_arg.seq.as_mut().unwrap().gen_code_string.is_none()
                             {
                                 if actual_num_threads > 1 {
                                     seq_arg.seq.as_mut().unwrap().gen_code_string =
-                                        gen_code_singleton_find(default_db_genetic_code as u32).map_or(null_mut(), |s| s.as_ptr().cast_mut());
-                                    debug_assert!(!seq_arg.seq.as_mut().unwrap().gen_code_string.is_null());
+                                        gen_code_singleton_find(default_db_genetic_code as u32);
+                                    debug_assert!(!seq_arg.seq.as_mut().unwrap().gen_code_string.is_none());
                                 } else {
                                     seq_arg.seq.as_mut().unwrap().gen_code_string =
-                                        gen_code_singleton_find(default_db_genetic_code as u32).map_or(null_mut(), |s| s.as_ptr().cast_mut());
+                                        gen_code_singleton_find(default_db_genetic_code as u32);
                                 }
                             }
 

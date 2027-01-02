@@ -1,6 +1,7 @@
 //! Port of `include/algo/blast/core/blast_def.h` (NCBI BLAST+ 2.17.0).
 
-use crate::algo::blast::core::c_array::{CArray, CText};
+use crate::algo::blast::core::blast_dynarray::GenCodeString;
+use crate::algo::blast::core::c_array::{CArray, CText, SeqBytes};
 use core::ffi::c_void;
 use crate::algo::blast::core::blast_program::EBlastProgramType;
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, TRUE};
@@ -182,15 +183,14 @@ pub const eNoSubjMasking: ESubjectMaskingType = 0;
 pub const eSoftSubjMasking: ESubjectMaskingType = eNoSubjMasking + 1;
 pub const eHardSubjMasking: ESubjectMaskingType = eSoftSubjMasking + 1;
 
-/// Structure to hold a sequence.
-#[repr(C)]
+/// Structure to hold a sequence. In the original a flag for each array says if it's the structure's own
 #[derive(Default)]
 pub struct BLAST_SequenceBlk {
-    /// Sequence used for search (could be translation).
-    pub sequence: *mut u8,
+    /// Sequence used for search (could be translation), up to the end of its memory.
+    pub sequence: SeqBytes,
     /// Start of sequence, usually one byte before
     /// sequence as that byte is a NULL sentinel byte.
-    pub sequence_start: *mut u8,
+    pub sequence_start: SeqBytes,
     /// Length of sequence.
     pub length: i32,
     /// Frame of the query, needed for translated searches
@@ -200,57 +200,30 @@ pub struct BLAST_SequenceBlk {
     pub subject_strand: i16,
     /// The ordinal id of the current sequence
     pub oid: i32,
-    /// TRUE if memory has been allocated for
-    /// sequence
-    pub sequence_allocated: Boolean,
-    /// TRUE if memory has been allocated
-    /// for sequence_start
-    pub sequence_start_allocated: Boolean,
-    /// Query sequence without masking.
-    pub sequence_start_nomask: *mut u8,
-    /// Start of query sequence without masking.
-    pub sequence_nomask: *mut u8,
-    /// If false the two above are just pointers to
-    /// sequence and sequence_start.
-    pub nomask_allocated: Boolean,
+    /// Query sequence without masking, if that is another one. See `nomask()`
+    pub unmasked: Option<SeqBytes>,
     /// Mixed-frame protein representation of a
     /// nucleotide sequence for out-of-frame alignment
-    pub oof_sequence: *mut u8,
-    /// TRUE if memory has been allocated
-    /// for oof_sequence
-    pub oof_sequence_allocated: Boolean,
+    pub oof_sequence: SeqBytes,
     /// 4-to-1 compressed version of sequence
-    pub compressed_nuc_seq: *mut u8,
-    /// start of compressed_nuc_seq
-    pub compressed_nuc_seq_start: *mut u8,
+    pub compressed_nuc_seq: SeqBytes,
     /// Locations to be masked from operations on
     /// this sequence: lookup table for query;
     /// scanning for subject.
-    pub lcase_mask: *mut BlastMaskLoc,
-    /// TRUE if memory has been allocated for
-    /// lcase_mask
-    pub lcase_mask_allocated: Boolean,
+    pub lcase_mask: Option<Box<BlastMaskLoc>>,
     /// Used for indexing only: the chunk number within the
     /// subject sequence.
     pub chunk: i32,
     /// for nucleotide subject sequences (tblast[nx]),
     /// the genetic code used to create a translated
-    /// protein sequence (NULL if not applicable). This
-    /// field is NOT owned by this data structure, it's
-    /// owned by the genetic code singleton.
+    /// protein sequence (None if not applicable).
     /// @sa gencode_singleton.h
-    pub gen_code_string: *mut u8,
-    /// BEGIN: Data members needed for masking subjects from a BLAST database
-    /// Ranges of the sequence to search
-    pub seq_ranges: *mut SSeqRange,
-    /// Number of elements in seq_ranges
-    pub num_seq_ranges: u32,
-    /// TRUE if memory has been allocated for
-    /// seq_ranges
-    pub seq_ranges_allocated: Boolean,
+    pub gen_code_string: Option<GenCodeString>,
+    /// Data member needed for masking subjects from a BLAST database:
+    /// ranges of the sequence to search
+    pub seq_ranges: Vec<SSeqRange>,
     /// type of subject masking
     pub mask_type: ESubjectMaskingType,
-    /// END: Data members needed for masking subjects from a BLAST database
     /// Bases offset in first byte for SRA seq
     pub bases_offset: u8,
 }
@@ -284,12 +257,11 @@ pub struct SPHIQueryInfo {
 }
 
 /// Information about target translations.
-#[repr(C)]
 pub struct SBlastTargetTranslation {
     /// Program being run.
     pub program_number: EBlastProgramType,
     /// Genetic code string for translation.
-    pub gen_code_string: *const u8,
+    pub gen_code_string: GenCodeString,
     /// two dimensional array for translations.
     pub translations: CArray<Option<CArray<u8>>>,
     /// specifies that nucleotide sequence is too long to translated.
@@ -298,8 +270,10 @@ pub struct SBlastTargetTranslation {
     pub num_frames: i32,
     /// start and stop of translated sequences.
     pub range: Option<CArray<i32>>,
-    /// target sequence being translated.
-    pub subject_blk: *mut BLAST_SequenceBlk,
+    /// The sequence to translate.
+    pub sequence: SeqBytes,
+    /// Its length.
+    pub subject_length: i32,
 }
 
 /// Enumeration for the stages in the BLAST search

@@ -113,6 +113,10 @@ impl BlastCompo_SequenceData {
         &self.buffer[self.start..][..MAX(self.length, 0) as usize]
     }
 
+    pub fn data_mut(&mut self) -> &mut [u8] {
+        &mut self.buffer[self.start..][..MAX(self.length, 0) as usize]
+    }
+
     /// `length` bytes from `begin`, which may be after the data, but not after its memory
     pub fn part(&self, begin: i32, length: i32) -> &[u8] {
         &self.buffer[self.start..][begin as usize..][..length as usize]

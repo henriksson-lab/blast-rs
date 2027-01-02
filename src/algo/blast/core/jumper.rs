@@ -2890,7 +2890,7 @@ pub unsafe extern "C-unwind" fn jumper_find_splice_signals(
 
 pub unsafe extern "C-unwind" fn s_save_subject_overhangs(
     hsp: &mut BlastHSP,
-    subject: *mut u8,
+    subject: *const u8,
     query_len: i32,
 ) -> i32 {
     let k_min_overhang_length: i32 = 0;
@@ -3045,7 +3045,7 @@ pub unsafe extern "C-unwind" fn s_create_hsp_for_word_hit(
             retval.edits_mut().add(JumperEdit {
                 query_pos: q_offset + i,
                 query_base: *query.offset((q_offset + i) as isize),
-                subject_base: UNPACK_BASE(subject.sequence, s_offset + i) as u8,
+                subject_base: UNPACK_BASE(subject.sequence.as_ptr(), s_offset + i) as u8,
             });
         }
         i += 1;
@@ -3053,15 +3053,15 @@ pub unsafe extern "C-unwind" fn s_create_hsp_for_word_hit(
 
     /* FIXME: This is currently needed because these splice sites are used
     in finding splice signals for overlapping HSPs */
-    jumper_find_splice_signals(Some(&mut retval), query_len, subject.sequence, subject.length);
+    jumper_find_splice_signals(Some(&mut retval), query_len, subject.sequence.as_ptr(), subject.length);
 
-    s_save_subject_overhangs(&mut retval, subject.sequence, query_len);
+    s_save_subject_overhangs(&mut retval, subject.sequence.as_ptr(), query_len);
 
     Some(retval)
 }
 
 pub unsafe extern "C-unwind" fn s_create_hsp(
-    query_seq: *mut u8,
+    query_seq: *const u8,
     query_len: i32,
     context: i32,
     query_info: &BlastQueryInfo,
@@ -3078,7 +3078,7 @@ pub unsafe extern "C-unwind" fn s_create_hsp(
         s_shift_gaps(
             gap_align,
             query_seq,
-            subject.sequence,
+            subject.sequence.as_ptr(),
             query_len,
             subject.length,
             score_params.penalty as i32,
@@ -3114,15 +3114,15 @@ pub unsafe extern "C-unwind" fn s_create_hsp(
 
     new_hsp.num_ident = num_identical;
     new_hsp.evalue = 0.0;
-    new_hsp.mapping_mut().edits = jumper_find_edits(query_seq, subject.sequence, &*gap_align);
+    new_hsp.mapping_mut().edits = jumper_find_edits(query_seq, subject.sequence.as_ptr(), &*gap_align);
 
     if (*hit_params.options).splice != 0 {
         /* FIXME: This is currently needed because these splice
         sites are used in finding splice signals for overlapping
         HSPs */
-        jumper_find_splice_signals(Some(&mut new_hsp), query_len, subject.sequence, subject.length);
+        jumper_find_splice_signals(Some(&mut new_hsp), query_len, subject.sequence.as_ptr(), subject.length);
 
-        s_save_subject_overhangs(&mut new_hsp, subject.sequence, query_len);
+        s_save_subject_overhangs(&mut new_hsp, subject.sequence.as_ptr(), query_len);
     }
 
     Some(new_hsp)
@@ -3191,8 +3191,8 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
         work backwards */
         let mut ext_left: i32 = 0;
         let mut s_off: i32 = s_offset;
-        let mut q: *mut u8 = query.sequence.offset(q_offset as isize);
-        let mut s: *mut u8 = subject.sequence.offset((s_off / COMPRESSION_RATIO) as isize);
+        let mut q: *const u8 = query.sequence.as_ptr().offset(q_offset as isize);
+        let mut s: *const u8 = subject.sequence.as_ptr().offset((s_off / COMPRESSION_RATIO) as isize);
 
         while ext_left < MIN(ext_to, s_offset) {
             s_off -= 1;
@@ -3216,8 +3216,8 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                 index += 1;
                 continue;
             }
-            q = query.sequence.offset(q_offset as isize).offset(lut_word_length as isize);
-            s = subject.sequence.offset((s_off / COMPRESSION_RATIO) as isize);
+            q = query.sequence.as_ptr().offset(q_offset as isize).offset(lut_word_length as isize);
+            s = subject.sequence.as_ptr().offset((s_off / COMPRESSION_RATIO) as isize);
 
             while ext_right < ext_to - ext_left {
                 if ((*s as i32) << 2 * (s_off % COMPRESSION_RATIO)) as u8 as i32 >> 6 != *q as i32 {
@@ -3248,12 +3248,12 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
         debug_assert!(q_offset >= 0);
 
         let query_len: i32 = query_info.contexts()[context as usize].query_length;
-        let query_seq: *mut u8 = query.sequence.offset(query_start as isize);
+        let query_seq: *const u8 = query.sequence.as_ptr().offset(query_start as isize);
         let mut right_ungapped_ext_len: i32 = 0;
 
         jumper_gapped_alignment_compressed_with_traceback(
             query_seq,
-            subject.sequence,
+            subject.sequence.as_ptr(),
             query_len,
             subject.length,
             q_offset,
@@ -3282,7 +3282,7 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
         ) != 0
         {
             let mut new_hsp: Option<Box<BlastHSP>> = None;
-            let query_seq: *mut u8 = query.sequence.offset(query_start as isize);
+            let query_seq: *const u8 = query.sequence.as_ptr().offset(query_start as isize);
             /* minimum length of the unaligned part of the subject to search
             for matching small words */
             let k_min_subject_overhang: i32 = 100;
@@ -3299,7 +3299,7 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                 s_shift_gaps(
                     gap_align,
                     query_seq,
-                    subject.sequence,
+                    subject.sequence.as_ptr(),
                     query_len,
                     subject.length,
                     score_params.penalty as i32,
@@ -3332,15 +3332,15 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
             new_hsp.map_info = Some(blast_hsp_mapping_info_new());
             new_hsp.num_ident = num_identical;
             new_hsp.evalue = 0.0;
-            new_hsp.mapping_mut().edits = jumper_find_edits(query_seq, subject.sequence, &*gap_align);
+            new_hsp.mapping_mut().edits = jumper_find_edits(query_seq, subject.sequence.as_ptr(), &*gap_align);
 
             if (*hit_params.options).splice != 0 {
                 /* FIXME: This is currently needed because these splice
                 sites are used in finding splice signals for overlapping
                 HSPs */
-                jumper_find_splice_signals(Some(&mut new_hsp), query_len, subject.sequence, subject.length);
+                jumper_find_splice_signals(Some(&mut new_hsp), query_len, subject.sequence.as_ptr(), subject.length);
 
-                s_save_subject_overhangs(&mut new_hsp, subject.sequence, query_len);
+                s_save_subject_overhangs(&mut new_hsp, subject.sequence.as_ptr(), query_len);
             }
 
             /* the original still reads its offsets when the list has it */
@@ -3375,7 +3375,7 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                     i = 1;
                     while i < query_len - query_range.end {
                         if *query_seq.offset((query_range.end + i) as isize) as i32
-                            != UNPACK_BASE(subject.sequence, subject_range.end + i)
+                            != UNPACK_BASE(subject.sequence.as_ptr(), subject_range.end + i)
                         {
                             break;
                         }
@@ -3468,7 +3468,7 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                         st = s_pos;
                         while qt < query_len
                             && st < subject.length
-                            && (*query_seq.offset(qt as isize) as i32 == UNPACK_BASE(subject.sequence, st)
+                            && (*query_seq.offset(qt as isize) as i32 == UNPACK_BASE(subject.sequence.as_ptr(), st)
                                 || *query_seq.offset(qt as isize) & 0xfc != 0)
                         {
                             /* skip over ambiguous bases */
@@ -3486,7 +3486,7 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                             while qf >= 0
                                 && sf >= 0
                                 && (*query_seq.offset(qf as isize) as i32
-                                    == UNPACK_BASE(subject.sequence, sf)
+                                    == UNPACK_BASE(subject.sequence.as_ptr(), sf)
                                     || *query_seq.offset(qf as isize) & 0xfc != 0)
                             {
                                 qf -= 1;
@@ -3568,7 +3568,7 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                     i = 2;
                     while i < query_range.offset - 1 {
                         if *query_seq.offset((query_range.offset - i) as isize) as i32
-                            != UNPACK_BASE(subject.sequence, subject_range.offset - i)
+                            != UNPACK_BASE(subject.sequence.as_ptr(), subject_range.offset - i)
                         {
                             break;
                         }
@@ -3652,7 +3652,7 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                         let mut k: i32 = q;
                         let mut s: i32 = s_pos;
                         while k >= 0
-                            && (*query_seq.offset(k as isize) as i32 == UNPACK_BASE(subject.sequence, s)
+                            && (*query_seq.offset(k as isize) as i32 == UNPACK_BASE(subject.sequence.as_ptr(), s)
                                 || *query_seq.offset(k as isize) & 0xfc != 0)
                         {
                             k -= 1;
@@ -3670,7 +3670,7 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                             while qt < query_len
                                 && st < subject.length
                                 && (*query_seq.offset(qt as isize) as i32
-                                    == UNPACK_BASE(subject.sequence, st)
+                                    == UNPACK_BASE(subject.sequence.as_ptr(), st)
                                     || *query_seq.offset(qt as isize) & 0xfc != 0)
                             {
                                 /* skip over ambiguous bases */
@@ -3752,20 +3752,19 @@ pub unsafe extern "C-unwind" fn subject_index_new(
     let mut sequence = BLAST_SequenceBlk::default();
 
     /* convert subject sequence to blastna */
-    let mut bases = vec![0u8; subject.length as usize];
-    sequence.sequence = bases.as_mut_ptr();
+    let mut bases: CArray<u8> = CArray::with_defaults(subject.length as usize);
 
     i = 0;
     while i < subject.length / 4 {
         let mut k: i32;
         k = 0;
         while k < 4 {
-            *sequence.sequence.offset((4 * i + k) as isize) =
-                (*subject.sequence.offset(i as isize) as i32 >> 2 * (3 - k) & 3) as u8;
+            bases[(4 * i + k) as usize] = (subject.sequence[i as usize] as i32 >> 2 * (3 - k) & 3) as u8;
             k += 1;
         }
         i += 1;
     }
+    sequence.sequence = bases.into();
 
     let mut retval = Box::new(SubjectIndex { lookups: CArray::with_defaults(num_lookups as usize), num_lookups, width });
 
@@ -3957,7 +3956,7 @@ pub unsafe fn subject_index_iterator_prev(it: Option<&mut SubjectIndexIterator>)
 pub const MAX_NUM_MATCHES: i32 = 10;
 
 pub unsafe extern "C-unwind" fn do_anchored_scan(
-    query_seq: *mut u8,
+    query_seq: *const u8,
     query_len: i32,
     query_from: i32,
     context: i32,
@@ -3992,7 +3991,7 @@ pub unsafe extern "C-unwind" fn do_anchored_scan(
 
     let mut best_score: i32 = 0;
     let mut num_matches: i32 = 0;
-    let mut s: *mut u8 = null_mut();
+    let mut s: *const u8 = null();
     let mut last_idx: i32 = 0;
     let mut num_bytes: i32 = 0;
     let mut num_words: i32 = 0;
@@ -4131,7 +4130,7 @@ pub unsafe extern "C-unwind" fn do_anchored_scan(
             break;
         }
 
-        s = subject.sequence.offset((i / COMPRESSION_RATIO) as isize);
+        s = subject.sequence.as_ptr().offset((i / COMPRESSION_RATIO) as isize);
 
         w = ((*s.add(0) as i32) << 16 | (*s.add(1) as i32) << 8 | *s.add(2) as i32) as u32;
         last_idx = 3;
@@ -4169,7 +4168,7 @@ pub unsafe extern "C-unwind" fn do_anchored_scan(
         k = word_size;
         while k < big_word_size {
             if *query_seq.offset((q_offset + k) as isize) as i32
-                != UNPACK_BASE(subject.sequence, s_offset + k)
+                != UNPACK_BASE(subject.sequence.as_ptr(), s_offset + k)
             {
                 break;
             }
@@ -4187,7 +4186,7 @@ pub unsafe extern "C-unwind" fn do_anchored_scan(
         num_identical = 0;
         jumper_gapped_alignment_compressed_with_traceback(
             query_seq,
-            subject.sequence,
+            subject.sequence.as_ptr(),
             query_len,
             subject.length,
             q_offset,
@@ -4276,8 +4275,8 @@ pub unsafe fn do_anchored_search(
     for mut ch in chains {
         let first: &BlastHSP = ch.first();
         let context: i32 = first.context;
-        let query_seq: *mut u8 = (*query)
-            .sequence
+        let query_seq: *const u8 = (*query)
+            .sequence.as_ptr()
             .offset((*query_info).contexts()[context as usize].query_offset as isize);
         let query_len: i32 = (*query_info).contexts()[context as usize].query_length;
         let mut num: i32 = 0;
@@ -4365,24 +4364,20 @@ pub fn JOP_TO_NUM(op: JumperOpType) -> i32 {
 }
 
 /// Compute enrtopy of 2-mers in a BLASTNA sequence
-pub unsafe extern "C-unwind" fn s_find_dimer_entropy(sequence: *mut u8, length: i32) -> i32 {
+pub fn s_find_dimer_entropy(sequence: &[u8]) -> i32 {
     let mut counts: [i32; NUM_DIMERS as usize] = [0; NUM_DIMERS as usize];
     let mut num: i32 = 0;
     let mut i: i32;
     let mut sum: f64 = 0.0;
 
     // count dimers
-    i = 0;
-    while i < length - 1 {
-        let base_1: u8 = *sequence.offset(i as isize);
-        let base_2: u8 = *sequence.offset((i + 1) as isize);
+    for &[base_1, base_2] in sequence.array_windows() {
 
         if base_1 & 0xfc == 0 && base_2 & 0xfc == 0 {
             let dimer: i32 = (base_1 as i32) << 2 | base_2 as i32;
             counts[dimer as usize] += 1;
             num += 1;
         }
-        i += 1;
     }
 
     // compute amount of information in the sequence
@@ -4403,25 +4398,22 @@ pub extern "C-unwind" fn s_mask_sequence(offset: i32, length: i32, seq_locs: &mu
     0
 }
 
-pub unsafe extern "C-unwind" fn filter_queries_for_mapping(
-    sequence: *mut u8,
-    length: i32,
+pub fn filter_queries_for_mapping(
+    sequence: &[u8],
     offset: i32,
     options: &SReadQualityOptions,
     seq_loc: &mut Option<Box<BlastSeqLoc>>,
 ) -> i16 {
     let k_max_fraction_of_ambiguous_bases: f64 = options.frac_ambig;
-    let mut i: i32;
+    let length = sequence.len() as i32;
     let mut num: i32 = 0;
     let entropy: i32;
     let mut status: i16 = 0;
 
-    i = 0;
-    while i < length {
-        if *sequence.offset(i as isize) & 0xfc != 0 {
+    for base in sequence {
+        if base & 0xfc != 0 {
             num += 1;
         }
-        i += 1;
     }
 
     if num as f64 / length as f64 > k_max_fraction_of_ambiguous_bases {
@@ -4429,7 +4421,7 @@ pub unsafe extern "C-unwind" fn filter_queries_for_mapping(
         return status;
     }
 
-    entropy = s_find_dimer_entropy(sequence, length);
+    entropy = s_find_dimer_entropy(sequence);
     if entropy <= options.entropy {
         status = s_mask_sequence(offset, length, seq_loc);
     }

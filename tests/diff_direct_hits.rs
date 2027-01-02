@@ -4,6 +4,8 @@
 #[macro_use]
 mod common;
 use blast_rs::algo::blast::core::{blast_def::*, c_array::CArray, blast_hits::*, blast_itree::*, blast_nalookup::*, blast_options::*, blast_program::*, blast_query_info::*, gapinfo::*, blast_hspstream::*, split_query::*, hspfilter_besthit::*, hspfilter_culling::{LinkedHSP, s_add_hs_pto_list}, hspfilter_mapper::*, jumper::*, spliced_hits::*};
+use common::blocks::*;
+use std::ptr::null;
 use common::messages::Messages;
 use common::{Rng, gaps, hits::*, search::*};
 use std::ffi::c_void;
@@ -138,20 +140,18 @@ fn single_alignments() {
     });
     both("partial translation", |s, o| unsafe {
         let mut g = Rng(3);
-        let code: Vec<u8> = (0..64).map(|i| 1 + (i * 7 % 24) as u8).collect();
+        let code: &'static [u8; 64] = Box::leak(Box::new(std::array::from_fn(|i| 1 + (i * 7 % 24) as u8)));
         let raw: Vec<u8> = (0..9000).map(|_| 1 << g.below(4)).collect();
         for n in 0..120 {
-            let mut b: BLAST_SequenceBlk = std::mem::zeroed();
             let len = g.range(600, 8998);
-            (b.sequence_start, b.length) = (raw.as_ptr().add(1).cast_mut(), len);
-            b.sequence = b.sequence_start;
+            let mut b = Lent::new(&raw[1..], len);
             let oof = n % 3 == 0;
             let unit = if oof { 1 } else { 3 };
             let at = g.range(0, len / unit - 60);
             let h = hit(s, 0, 50, 0, at, 50, 0.);
             (*h).subject.frame = [1, 2, 3, -1, -2, -3][n % 6];
-            let (mut buf, mut sub, mut l, mut sh) = (None, null_mut(), 0, 0);
-            say!(o, "{}", k!(s, blast_hsp_get_partial_subject_translation(&mut b, &mut *h, oof as u8, code.as_ptr(), &mut buf, &mut sub, &mut l, &mut sh)));
+            let (mut buf, mut sub, mut l, mut sh) = (None, null(), 0, 0);
+            say!(o, "{}", swapped!(s, blast_hits::blast_hsp_get_partial_subject_translation, oracle_blast_hits__Blast_HSPGetPartialSubjectTranslation, (A b.get(s), B &mut *h, C oof as u8; &'static [u8; 64], code; *const u8, code.as_ptr(); D &mut buf, E &mut sub, F &mut l, G &mut sh)));
             say!(o, "{l} {sh} {} {:?}", sub.offset_from(buf.as_ref().unwrap().raw()), std::slice::from_raw_parts(sub, l as usize - if oof { 2 } else { 0 }));
             show_hsp(o, h);
             if s == Side::C { let buf = std::mem::ManuallyDrop::new(buf); libc::free(buf.as_ref().unwrap().raw().cast()) }
@@ -487,7 +487,7 @@ unsafe fn show_mapped(o: &mut String, h: *mut BlastHSP) {
 fn mapped_chains() {
     both("trimming", |s, o| unsafe {
         let t = setup(s, eBlastTypeMapping, 1, 300);
-        let q = std::slice::from_raw_parts((*t.blk).sequence, 300);
+        let q = residues(s, t.blk);
         for pos in [1, 1005, 1010, 1039, 1040, 1041, 2015, 2031, 2060, 2100, 3020, 3044, 3050, 5000] { for close in [false, true] {
             let mk = || Chains::one(s, 0, 4, &[mapped(s, q, 10, 1000, 40, &[4, 9]), mapped(s, q, 50, 2000, 60, &[31]), mapped(s, q, if close { 100 } else { 110 }, 3000, if close { 10 } else { 50 }, &[5])]);
             let mut c = mk();
@@ -502,7 +502,7 @@ fn mapped_chains() {
     });
     both("introns closed", |s, o| unsafe {
         let t = setup(s, eBlastTypeMapping, 1, 300);
-        let q = std::slice::from_raw_parts((*t.blk).sequence, 300);
+        let q = residues(s, t.blk);
         let intron_to_gap_c = c_fn!(oracle_hspfilter_mapper__s_IntronToGap: unsafe extern "C-unwind" fn(*mut HSPContainer, *mut HSPContainer, *const u8, *const ScoringOptions) -> i32);
         let so = ScoringOptions { reward: 1, penalty: -4, gap_open: 0, gap_extend: 4, no_splice_signal: -2 };
         for (dq, dt) in [(0, 0), (0, 12), (2, 2), (3, 1), (1, 3), (5, 0), (0, 29), (-4, 10), (-4, -4), (3, -3), (10, 25)] { for third in [false, true] {
@@ -712,8 +712,7 @@ fn unreachable_scanner() {
         let any = if let Side::C = s { blast_oracle::generated::oracle_blast_nascan__s_MBScanSubject_Any } else { s_mb_scan_subject_any as *const () as *const c_void };
         assert!(m.scansub_callback.is_some_and(|f| std::ptr::eq(f as *const c_void, any)));
         let packed: Vec<u8> = (0..600).map(|_| g.below(256) as u8).collect();
-        let mut b: BLAST_SequenceBlk = std::mem::zeroed();
-        (b.sequence, b.length) = (packed.as_ptr().cast_mut(), 2360);
+        let mut b = Lent::new(&packed, 2360);
         let mut total = 0;
         for n in 0..200 {
             let start = g.range(0, 2300);
@@ -721,7 +720,7 @@ fn unreachable_scanner() {
             let max = m.longest_chain + if n % 2 == 0 { 5000 } else { g.range(0, 50) };
             let mut v = vec![BlastOffsetPair { qs_offsets: BlastOffsetPair_qs_offsets { q_off: 7, s_off: 7 } }; (max + m.longest_chain + 9) as usize];
             loop {
-                let k = k!(s, s_mb_scan_subject_9_1(&*lut, &b, v.as_mut_ptr(), max, range.as_mut_ptr()));
+                let k = k!(s, s_mb_scan_subject_9_1(&*lut, b.get(s), v.as_mut_ptr(), max, range.as_mut_ptr()));
                 say!(o, "{k} {range:?} {:?}", v[..k as usize].iter().map(|p| (p.qs_offsets.q_off, p.qs_offsets.s_off)).collect::<Vec<_>>());
                 total += k;
                 if k == 0 || range[0] > range[1] { break }
@@ -825,7 +824,7 @@ fn all_nucleotide_scanners() {
                     let mut t = setup(s, eBlastTypeBlastn, 1, len);
                     t.x.blastn().lookup(word >= 12 || template > 0, 0., word);
                     if template > 0 { t.x.template(template, kind); }
-                    if let Some((a, b)) = lower { let m = Box::into_raw(k!(s, blast_mask_loc_new(2))); for i in 0..2 { add_range(s, slot(m, i), a, b); } ((*t.blk).lcase_mask, (*t.blk).lcase_mask_allocated) = (m, 1) }
+                    if let Some((a, b)) = lower { let m = Box::into_raw(k!(s, blast_mask_loc_new(2))); for i in 0..2 { add_range(s, slot(m, i), a, b); } set_lower(s, t.blk, m) }
                     let (mut segs, mut mask, mut sbp, mut lut, mut msg) = (None, None, null_mut(), null_mut::<LookupTableWrap>(), Messages::new(s));
                     (*t.x.qsup).filter_string = Some(c"F".into());
                     with_messages!(s, blast_setup::blast_main_set_up, oracle_blast_setup__BLAST_MainSetUp, (A eBlastTypeBlastn, B &*t.x.qsup, C &*t.x.score, D &mut *t.blk, E &mut *t.info, F 1.0, G Some(&mut segs), H Some(&mut mask), I own(&mut sbp); mut msg; J None));
@@ -853,12 +852,11 @@ fn all_nucleotide_scanners() {
                     say!(o, "type {} step {step} width {width} chain {chain}", (*lut).lut_type());
                     let bases = 6000;
                     let mut sub = random(&mut g, bases, false);
-                    let q = std::slice::from_raw_parts((*t.blk).sequence, 1000.min(len));
+                    let q = &residues(s, t.blk)[..1000.min(len)];
                     for _ in 0..12 { let (a, b, n) = (g.below(q.len() as u64 - 60) as usize, g.below(5900) as usize, g.range(12, 50) as usize); sub[b..b + n].copy_from_slice(&q[a..a + n]) }
                     let mut packed: Vec<u8> = sub.chunks(4).map(|c| c[0] << 6 | c[1] << 4 | c[2] << 2 | c[3]).collect();
                     packed.extend([0; 16]);
-                    let mut b: BLAST_SequenceBlk = std::mem::zeroed();
-                    (b.sequence, b.length) = (packed.as_mut_ptr(), bases as i32);
+                    let mut b = Lent::new(&packed, bases as i32);
                     let any = k!(s, blast_choose_nucleotide_scan_subject_any(&*lut));
                     for f in [chosen, any] {
                         let f = f.unwrap();
@@ -869,7 +867,7 @@ fn all_nucleotide_scanners() {
                             let max = chain + if n % 2 == 0 { 3000 } else { g.range(0, 90) };
                             let mut v = vec![BlastOffsetPair { qs_offsets: BlastOffsetPair_qs_offsets { q_off: 7, s_off: 7 } }; (max + chain + 9) as usize];
                             for _ in 0..400 {
-                                let k = f(&*lut, &b, v.as_mut_ptr(), max, range.as_mut_ptr());
+                                let k = f(&*lut, b.get(s), v.as_mut_ptr(), max, range.as_mut_ptr());
                                 say!(o, "{k} {range:?} {:?}", v[..k as usize].iter().map(|p| (p.qs_offsets.q_off, p.qs_offsets.s_off)).collect::<Vec<_>>());
                                 if k == 0 || range[0] > range[1] { break }
                             }

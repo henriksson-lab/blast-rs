@@ -81,9 +81,9 @@ pub unsafe extern "C-unwind" fn s_blast_na_scan_subject_8_4(
     max_hits: i32,
     scan_range: *mut i32,
 ) -> i32 {
-    let mut s: *mut u8;
-    let abs_start: *mut u8;
-    let s_end: *mut u8;
+    let mut s: *const u8;
+    let abs_start: *const u8;
+    let s_end: *const u8;
     let lookup: &BlastNaLookupTable;
     let mut num_hits: i32;
     let mut total_hits: i32 = 0;
@@ -93,7 +93,7 @@ pub unsafe extern "C-unwind" fn s_blast_na_scan_subject_8_4(
 
     debug_assert!((*lookup).lut_word_length == 8);
 
-    abs_start = subject.sequence;
+    abs_start = subject.sequence.as_ptr();
     s = abs_start.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
     s_end = abs_start.offset((*scan_range.add(1) / COMPRESSION_RATIO) as isize);
 
@@ -141,8 +141,8 @@ pub unsafe extern "C-unwind" fn s_blast_na_scan_subject_any(
     scan_range: *mut i32,
 ) -> i32 {
     let lookup: &BlastNaLookupTable;
-    let mut s: *mut u8;
-    let abs_start: *mut u8;
+    let mut s: *const u8;
+    let abs_start: *const u8;
     let mut num_hits: i32;
     let mut index: i32;
     let mut total_hits: i32 = 0;
@@ -153,7 +153,7 @@ pub unsafe extern "C-unwind" fn s_blast_na_scan_subject_any(
     debug_assert!(lookup_wrap.lut_type() == eNaLookupTable);
     lookup = lookup_wrap.table();
 
-    abs_start = subject.sequence;
+    abs_start = subject.sequence.as_ptr();
     mask = (*lookup).mask;
     scan_step = (*lookup).scan_step;
     lut_word_length = (*lookup).lut_word_length;
@@ -171,7 +171,7 @@ pub unsafe extern "C-unwind" fn s_blast_na_scan_subject_any(
             away). s_end below always points to the second-to-last byte of
             subject, so we will never fetch the byte beyond the end of
             subject */
-            let s_end: *mut u8 = abs_start.offset((*scan_range.add(1) / COMPRESSION_RATIO) as isize);
+            let s_end: *const u8 = abs_start.offset((*scan_range.add(1) / COMPRESSION_RATIO) as isize);
             let shift: i32 = 2 * (8 - lut_word_length);
             s = abs_start.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
             scan_step = scan_step / COMPRESSION_RATIO;
@@ -356,7 +356,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_8_4(lookup_wrap: &
     const kLutWordLength: i32 = 8;
     const kLutWordMask: i32 = (1 << (2 * kLutWordLength)) - 1;
     let num_words: i32 = (*scan_range.add(1) - *scan_range.add(0)) / 4 + 1;
-    let mut s: *mut u8 = subject.sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
+    let mut s: *const u8 = subject.sequence.as_ptr().offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
     let mut total_hits: i32 = 0;
     let backbone: *mut i16 = array_ptr(&(*lookup).final_backbone);
     let overflow: *mut i16 = array_ptr(&(*lookup).overflow);
@@ -434,8 +434,8 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_any(
     scan_range: *mut i32,
 ) -> i32 {
     let lookup = lookup_wrap.table::<BlastSmallNaLookupTable>();
-    let abs_start: *mut u8 = subject.sequence;
-    let mut s: *mut u8;
+    let abs_start: *const u8 = subject.sequence.as_ptr();
+    let mut s: *const u8;
     let mut s_off: i32;
     let mut index: i32;
     let mut total_hits: i32 = 0;
@@ -460,7 +460,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_any(
             away). s_end below always points to the second-to-last byte of
             subject, so we will never fetch the byte beyond the end of
             subject */
-            let s_end: *mut u8 = abs_start.offset((*scan_range.add(1) / COMPRESSION_RATIO) as isize);
+            let s_end: *const u8 = abs_start.offset((*scan_range.add(1) / COMPRESSION_RATIO) as isize);
             let shift: i32 = 2 * (8 - lut_word_length);
             s = abs_start.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
             scan_step = scan_step / COMPRESSION_RATIO;
@@ -545,7 +545,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_4_1(
     let lookup = lookup_wrap.table::<BlastSmallNaLookupTable>();
     let k_lut_word_length: i32 = 4;
     let k_lut_word_mask: i32 = (1i32 << 2 * k_lut_word_length) - 1;
-    let mut s: *mut u8 = subject.sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
+    let mut s: *const u8 = subject.sequence.as_ptr().offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
     let mut total_hits: i32 = 0;
     let backbone: *mut i16 = array_ptr(&(*lookup).final_backbone);
     let overflow: *mut i16 = array_ptr(&(*lookup).overflow);
@@ -641,7 +641,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_5_1(
     let lookup = lookup_wrap.table::<BlastSmallNaLookupTable>();
     let k_lut_word_length: i32 = 5;
     let k_lut_word_mask: i32 = (1i32 << 2 * k_lut_word_length) - 1;
-    let mut s: *mut u8 = subject.sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
+    let mut s: *const u8 = subject.sequence.as_ptr().offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
     let mut total_hits: i32 = 0;
     let backbone: *mut i16 = array_ptr(&(*lookup).final_backbone);
     let overflow: *mut i16 = array_ptr(&(*lookup).overflow);
@@ -735,7 +735,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_6_1(
     let lookup = lookup_wrap.table::<BlastSmallNaLookupTable>();
     let k_lut_word_length: i32 = 6;
     let k_lut_word_mask: i32 = (1i32 << 2 * k_lut_word_length) - 1;
-    let mut s: *mut u8 = subject.sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
+    let mut s: *const u8 = subject.sequence.as_ptr().offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
     let mut total_hits: i32 = 0;
     let backbone: *mut i16 = array_ptr(&(*lookup).final_backbone);
     let overflow: *mut i16 = array_ptr(&(*lookup).overflow);
@@ -830,7 +830,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_6_2(
     let lookup = lookup_wrap.table::<BlastSmallNaLookupTable>();
     let k_lut_word_length: i32 = 6;
     let k_lut_word_mask: i32 = (1i32 << 2 * k_lut_word_length) - 1;
-    let mut s: *mut u8 = subject.sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
+    let mut s: *const u8 = subject.sequence.as_ptr().offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
     let mut total_hits: i32 = 0;
     let backbone: *mut i16 = array_ptr(&(*lookup).final_backbone);
     let overflow: *mut i16 = array_ptr(&(*lookup).overflow);
@@ -893,7 +893,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_7_1(
     let lookup = lookup_wrap.table::<BlastSmallNaLookupTable>();
     let k_lut_word_length: i32 = 7;
     let k_lut_word_mask: i32 = (1i32 << 2 * k_lut_word_length) - 1;
-    let mut s: *mut u8 = subject.sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
+    let mut s: *const u8 = subject.sequence.as_ptr().offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
     let mut total_hits: i32 = 0;
     let backbone: *mut i16 = array_ptr(&(*lookup).final_backbone);
     let overflow: *mut i16 = array_ptr(&(*lookup).overflow);
@@ -988,7 +988,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_7_2(
     let lookup = lookup_wrap.table::<BlastSmallNaLookupTable>();
     let k_lut_word_length: i32 = 7;
     let k_lut_word_mask: i32 = (1i32 << 2 * k_lut_word_length) - 1;
-    let mut s: *mut u8 = subject.sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
+    let mut s: *const u8 = subject.sequence.as_ptr().offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
     let mut total_hits: i32 = 0;
     let backbone: *mut i16 = array_ptr(&(*lookup).final_backbone);
     let overflow: *mut i16 = array_ptr(&(*lookup).overflow);
@@ -1052,7 +1052,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_7_3(
     let lookup = lookup_wrap.table::<BlastSmallNaLookupTable>();
     let k_lut_word_length: i32 = 7;
     let k_lut_word_mask: i32 = (1i32 << 2 * k_lut_word_length) - 1;
-    let mut s: *mut u8 = subject.sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
+    let mut s: *const u8 = subject.sequence.as_ptr().offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
     let mut total_hits: i32 = 0;
     let backbone: *mut i16 = array_ptr(&(*lookup).final_backbone);
     let overflow: *mut i16 = array_ptr(&(*lookup).overflow);
@@ -1153,7 +1153,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_8_1_mod4(
     let k_lut_word_mask: i32 = (1i32 << 2 * k_lut_word_length) - 1;
     let scan_step: i32 = (*lookup).scan_step;
     let scan_step_byte: i32 = scan_step / COMPRESSION_RATIO;
-    let mut s: *mut u8 = subject.sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
+    let mut s: *const u8 = subject.sequence.as_ptr().offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
     let mut total_hits: i32 = 0;
     let backbone: *mut i16 = array_ptr(&(*lookup).final_backbone);
     let overflow: *mut i16 = array_ptr(&(*lookup).overflow);
@@ -1252,7 +1252,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_8_2_mod4(
     let k_lut_word_mask: i32 = (1i32 << 2 * k_lut_word_length) - 1;
     let scan_step: i32 = (*lookup).scan_step;
     let scan_step_byte: i32 = scan_step / COMPRESSION_RATIO;
-    let mut s: *mut u8 = subject.sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
+    let mut s: *const u8 = subject.sequence.as_ptr().offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
     let mut total_hits: i32 = 0;
     let backbone: *mut i16 = array_ptr(&(*lookup).final_backbone);
     let overflow: *mut i16 = array_ptr(&(*lookup).overflow);
@@ -1318,7 +1318,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_8_3_mod4(
     let k_lut_word_mask: i32 = (1i32 << 2 * k_lut_word_length) - 1;
     let scan_step: i32 = (*lookup).scan_step;
     let scan_step_byte: i32 = scan_step / COMPRESSION_RATIO;
-    let mut s: *mut u8 = subject.sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
+    let mut s: *const u8 = subject.sequence.as_ptr().offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
     let mut total_hits: i32 = 0;
     let backbone: *mut i16 = array_ptr(&(*lookup).final_backbone);
     let overflow: *mut i16 = array_ptr(&(*lookup).overflow);
@@ -1592,8 +1592,8 @@ pub unsafe extern "C-unwind" fn s_mb_scan_subject_any(
     scan_range: *mut i32,
 ) -> i32 {
     let mb_lt = lookup_wrap.table::<BlastMBLookupTable>();
-    let mut s: *mut u8;
-    let abs_start: *mut u8 = subject.sequence;
+    let mut s: *const u8;
+    let abs_start: *const u8 = subject.sequence.as_ptr();
     let mut s_off: i32;
     let mut index: i64;
     let mask: i64 = (*mb_lt).hashsize - 1;
@@ -1621,7 +1621,7 @@ pub unsafe extern "C-unwind" fn s_mb_scan_subject_any(
         that must be shifted away). s_end below always points to
         the third-to-last byte of the subject sequence, so we will
         never fetch the byte beyond the end of subject */
-        let s_end: *mut u8 = abs_start.offset((*scan_range.add(1) / COMPRESSION_RATIO) as isize);
+        let s_end: *const u8 = abs_start.offset((*scan_range.add(1) / COMPRESSION_RATIO) as isize);
         let shift: i32 = 2 * (12 - lut_word_length);
         s = abs_start.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
         scan_step = scan_step / COMPRESSION_RATIO;
@@ -1753,7 +1753,7 @@ pub unsafe extern "C-unwind" fn s_mb_scan_subject_9_1(
     let mut index: i32;
     let mut init_index: i32 = 0;
     let mut total_hits: i32 = 0;
-    let mut s: *mut u8 = subject.sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
+    let mut s: *const u8 = subject.sequence.as_ptr().offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
     /* C jumps into the unrolled loop; `entry` is the label to start from */
     let mut entry: i32 = 0;
     'enter: {
@@ -1845,7 +1845,7 @@ pub unsafe extern "C-unwind" fn s_mb_scan_subject_9_2(
     let mut index: i32;
     let mut init_index: i32 = 0;
     let mut total_hits: i32 = 0;
-    let mut s: *mut u8 = subject.sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
+    let mut s: *const u8 = subject.sequence.as_ptr().offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
     /* C jumps into the unrolled loop; `entry` is the label to start from */
     let mut entry: i32 = 0;
     'enter: {
@@ -1906,7 +1906,7 @@ pub unsafe extern "C-unwind" fn s_mb_scan_subject_10_1(
     let mut index: i32;
     let mut init_index: i32 = 0;
     let mut total_hits: i32 = 0;
-    let mut s: *mut u8 = subject.sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
+    let mut s: *const u8 = subject.sequence.as_ptr().offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
     /* C jumps into the unrolled loop; `entry` is the label to start from */
     let mut entry: i32 = 0;
     'enter: {
@@ -1999,7 +1999,7 @@ pub unsafe extern "C-unwind" fn s_mb_scan_subject_10_2(
     let mut index: i32;
     let mut init_index: i32 = 0;
     let mut total_hits: i32 = 0;
-    let mut s: *mut u8 = subject.sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
+    let mut s: *const u8 = subject.sequence.as_ptr().offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
     /* C jumps into the unrolled loop; `entry` is the label to start from */
     let mut entry: i32 = 0;
     'enter: {
@@ -2060,7 +2060,7 @@ pub unsafe extern "C-unwind" fn s_mb_scan_subject_10_3(
     let mut index: i32;
     let mut init_index: i32 = 0;
     let mut total_hits: i32 = 0;
-    let mut s: *mut u8 = subject.sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
+    let mut s: *const u8 = subject.sequence.as_ptr().offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
     /* C jumps into the unrolled loop; `entry` is the label to start from */
     let mut entry: i32 = 0;
     'enter: {
@@ -2155,7 +2155,7 @@ pub unsafe extern "C-unwind" fn s_mb_scan_subject_11_1_mod4(
     let k_lut_word_mask: i32 = (1i32 << 2 * k_lut_word_length) - 1;
     let mut index: i32;
     let mut total_hits: i32 = 0;
-    let mut s: *mut u8 = subject.sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
+    let mut s: *const u8 = subject.sequence.as_ptr().offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
     let scan_step: i32 = (*mb_lt).scan_step;
     let scan_step_byte: i32 = scan_step / COMPRESSION_RATIO;
     /* C jumps into the unrolled loop; `entry` is the label to start from */
@@ -2255,7 +2255,7 @@ pub unsafe extern "C-unwind" fn s_mb_scan_subject_11_2_mod4(
     let k_lut_word_mask: i32 = (1i32 << 2 * k_lut_word_length) - 1;
     let mut index: i32;
     let mut total_hits: i32 = 0;
-    let mut s: *mut u8 = subject.sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
+    let mut s: *const u8 = subject.sequence.as_ptr().offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
     let scan_step: i32 = (*mb_lt).scan_step;
     let scan_step_byte: i32 = scan_step / COMPRESSION_RATIO;
     let top_shift: i32;
@@ -2329,7 +2329,7 @@ pub unsafe extern "C-unwind" fn s_mb_scan_subject_11_3_mod4(
     let k_lut_word_mask: i32 = (1i32 << 2 * k_lut_word_length) - 1;
     let mut index: i32;
     let mut total_hits: i32 = 0;
-    let mut s: *mut u8 = subject.sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
+    let mut s: *const u8 = subject.sequence.as_ptr().offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
     let scan_step: i32 = (*mb_lt).scan_step;
     let scan_step_byte: i32 = scan_step / COMPRESSION_RATIO;
     /* C jumps into the unrolled loop; `entry` is the label to start from */
@@ -2429,7 +2429,7 @@ pub unsafe extern "C-unwind" fn s_mb_disc_word_scan_subject_1(
     scan_range: *mut i32,
 ) -> i32 {
     let mb_lt = lookup_wrap.table::<BlastMBLookupTable>();
-    let mut s: *mut u8 = subject.sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
+    let mut s: *const u8 = subject.sequence.as_ptr().offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
     let mut total_hits: i32 = 0;
     let mut index: i32;
     let mut accum: u64 = 0;
@@ -2532,7 +2532,7 @@ pub unsafe extern "C-unwind" fn s_mb_disc_word_scan_subject_two_templates_1(
     scan_range: *mut i32,
 ) -> i32 {
     let mb_lt = lookup_wrap.table::<BlastMBLookupTable>();
-    let mut s: *mut u8 = subject.sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
+    let mut s: *const u8 = subject.sequence.as_ptr().offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
     let mut total_hits: i32 = 0;
     let mut index: i32;
     let mut index2: i32;
@@ -2640,7 +2640,7 @@ pub unsafe extern "C-unwind" fn s_mb_disc_word_scan_subject_11_18_1(
     scan_range: *mut i32,
 ) -> i32 {
     let mb_lt = lookup_wrap.table::<BlastMBLookupTable>();
-    let mut s: *mut u8 = subject.sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
+    let mut s: *const u8 = subject.sequence.as_ptr().offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
     let mut total_hits: i32 = 0;
     let mut index: i32;
     let k_template_length: i32 = 18;
@@ -2768,7 +2768,7 @@ pub unsafe extern "C-unwind" fn s_mb_disc_word_scan_subject_11_21_1(
     scan_range: *mut i32,
 ) -> i32 {
     let mb_lt = lookup_wrap.table::<BlastMBLookupTable>();
-    let mut s: *mut u8 = subject.sequence.offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
+    let mut s: *const u8 = subject.sequence.as_ptr().offset((*scan_range.add(0) / COMPRESSION_RATIO) as isize);
     let mut total_hits: i32 = 0;
     let mut index: i32;
     let k_template_length: i32 = 21;
@@ -3102,8 +3102,8 @@ pub unsafe extern "C-unwind" fn s_blast_na_hash_scan_subject_any(
     scan_range: *mut i32,
 ) -> i32 {
     let lookup = lookup_wrap.table::<BlastNaHashLookupTable>();
-    let mut s: *mut u8;
-    let abs_start: *mut u8 = subject.sequence;
+    let mut s: *const u8;
+    let abs_start: *const u8 = subject.sequence.as_ptr();
     let mask: i64 = ((1u64 << 32) - 1) as i64;
     let mut total_hits: i32 = 0;
     let lut_word_length: i32 = (*lookup).lut_word_length;

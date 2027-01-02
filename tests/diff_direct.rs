@@ -10,6 +10,8 @@ use blast_rs::algo::blast::core::{blast_def::*, blast_dynarray::*, blast_message
 use blast_rs::algo::blast::composition_adjustment::nlm_linear_algebra::Nlm_DenseMatrix;
 use blast_rs::algo::blast::core::{blast_encoding::*, matrix_freq_ratios::*, lookup_util::debruijn};
 use ncbi_toolkit::util::tables::raw_scoremat::*;
+use common::blocks::{c_blk, residues};
+use blast_rs::algo::blast::core::{blast_filter, blast_util, jumper};
 use common::messages::{CMessage, COrigin, Messages};
 use common::{Rng, search::*};
 use safe::MatrixDataC;
@@ -183,19 +185,19 @@ fn programs_and_ranges() {
         for t in [c"BLASTP", c"blastn", c"phiblastp", c"nonsense", c"mapper", c"rpstblastn"] { let mut n = 7; say!(o, "{} {n}", k!(s, blast_program2_number(Some(t.into()), &mut n))); say!(o, "{n}") }
         for (n, c) in [(0, 0), (1, 0), (100, 0), (100, 1), (100, 2), (100, 3), (100, 4), (101, 5), (3, 2)] { say!(o, "{}", k!(s, blast_get_translated_protein_length(n, c))) }
         let mut a = [1, 5, 9, 9, 30, 77];
-        for n in -1..90 { if n >= 1 { say!(o, "{}", k!(s, b_search_int4(n, a.as_mut_ptr(), 6))) } }
+        for n in -1..90 { if n >= 1 { say!(o, "{}", match s { Side::C => c_fn!(oracle_blast_util__BSearchInt4: unsafe extern "C-unwind" fn(i32, *mut i32, i32) -> i32)(n, a.as_mut_ptr(), 6), Side::Rust => blast_util::b_search_int4(n, &a) }) } }
     });
     both("ranges", |s, o| unsafe {
         let mut g = Rng(1);
         for _ in 0..3000 {
             let (a, b) = (g.range(0, 30), g.range(0, 30));
-            let r = |g: &mut Rng, x: i32| { let n = g.range(0, 15); k!(s, s_seq_range_new(x, x + n)) };
+            let r = |g: &mut Rng, x: i32| { let n = g.range(0, 15); match s { Side::C => c_fn!(oracle_blast_util__SSeqRangeNew: unsafe extern "C-unwind" fn(i32, i32) -> SSeqRange)(x, x + n), Side::Rust => blast_util::s_seq_range_new(x, x + n) } };
             let (x, y) = (r(&mut g, a), r(&mut g, b));
             say!(o, "{} {} {} {} {}", x.left, x.right, y.left, y.right, k!(s, s_seq_range_intersects_with(Some(&x), Some(&y))));
         }
         let r: Vec<SSeqRange> = (0..20).map(|i| SSeqRange { left: 10 * i, right: 10 * i + 6 }).collect();
-        for t in -3..215 { say!(o, "{} {}", k!(s, s_seq_range_array_less_than_or_equal(r.as_ptr(), 20, t)), k!(s, s_seq_range_array_less_than_or_equal(r.as_ptr(), 1, t))) }
-        say!(o, "{} {}", k!(s, s_seq_range_array_less_than_or_equal(null(), 3, 4)), k!(s, s_seq_range_array_less_than_or_equal(r.as_ptr(), 0, 4)));
+        for t in -3..215 { say!(o, "{} {}", search(s, Some(&r), t), search(s, Some(&r[..1]), t)) }
+        say!(o, "{} {}", search(s, None, 4), search(s, Some(&r[..0]), 4));
     });
     both("progress", |s, o| unsafe {
         let mut x = 5i32;
@@ -588,26 +590,23 @@ fn words_and_sequences() {
             let n = g.range(15, 300) as usize;
             let mut q = match i % 4 { 0 => random(&mut g, n, false), 1 => vec![(i % 3) as u8; n], 2 => (0..n).map(|j| [0, 3][j % 2]).collect(), _ => { let u = random(&mut g, 5, false); (0..n).map(|j| u[j % 5]).collect() } };
             for _ in 0..(i % 30) { let at = g.below(n as u64) as usize; q[at] = 14 }
-            say!(o, "{}", k!(s, s_find_dimer_entropy(q.as_mut_ptr(), n as i32)));
+            say!(o, "{}", match s { Side::C => c_fn!(oracle_jumper__s_FindDimerEntropy: unsafe extern "C-unwind" fn(*mut u8, i32) -> i32)(q.as_mut_ptr(), n as i32), Side::Rust => jumper::s_find_dimer_entropy(&q) });
             for (f, e) in [(0.5, 16), (0.1, 20), (0.0, 0), (0.05, 28)] {
                 let mut l = None;
                 let q_opt = SReadQualityOptions { frac_ambig: f, entropy: e };
-                say!(o, "{} {}", k!(s, filter_queries_for_mapping(q.as_mut_ptr(), n as i32, 7, &q_opt, &mut l)), show_loc(l.as_deref().map_or(null(), |l| l)));
+                say!(o, "{} {}", match s { Side::C => c_fn!(oracle_jumper__FilterQueriesForMapping: unsafe extern "C-unwind" fn(*mut u8, i32, i32, &SReadQualityOptions, &mut Option<Box<BlastSeqLoc>>) -> i16)(q.as_mut_ptr(), n as i32, 7, &q_opt, &mut l), Side::Rust => jumper::filter_queries_for_mapping(&q, 7, &q_opt, &mut l) }, show_loc(l.as_deref().map_or(null(), |l| l)));
                 give_back(s, oracle_blast_filter__BlastSeqLocFree as _, l);
             }
         }
     });
     both("blocks without their sequences", |s, o| unsafe {
         let (blk, info) = setup_queries(s, eBlastTypeBlastn, &[vec![1; 90]]);
-        let b = &mut *blk;
         let mut r = [SSeqRange { left: 0, right: 20 }, SSeqRange { left: 41, right: 90 }];
-        f!(s, blast_util::blast_seq_blk_set_seq_ranges, oracle_blast_util__BlastSeqBlkSetSeqRanges, (_, _, _, _, _))(b, r.as_mut_ptr().as_mut(), 2, 1, eSoftSubjMasking);
+        common::blocks::set_ranges(s, blk, &mut r, eSoftSubjMasking);
         for _ in 0..3 {
-            say!(o, "{} {:?}", b.length, [b.sequence.is_null(), b.sequence_start.is_null(), b.sequence_start_nomask.is_null(), b.oof_sequence.is_null(), b.seq_ranges.is_null()]);
-            say!(o, "{:?} {}", [b.sequence_allocated, b.sequence_start_allocated, b.nomask_allocated, b.oof_sequence_allocated, b.seq_ranges_allocated], b.num_seq_ranges);
-            f!(s, blast_util::s_blast_sequence_blk_free_seq_ranges, oracle_blast_util__s_BlastSequenceBlkFreeSeqRanges, (_))(b);
-            say!(o, "{} {} {}", b.seq_ranges.is_null(), b.seq_ranges_allocated, b.num_seq_ranges);
-            f!(s, blast_util::blast_sequence_blk_clean, oracle_blast_util__BlastSequenceBlkClean, (_))(b);
+            say!(o, "{:?}", blk_fields!(s, blk, |b| (b.length, b.sequence_start.is_null(), b.oof_sequence.is_null())));
+            say!(o, "{}", if s == Side::C { c_blk(blk).num_seq_ranges as usize } else { (*blk).seq_ranges.len() });
+            f!(s, blast_util::blast_sequence_blk_clean, oracle_blast_util__BlastSequenceBlkClean, (_))(&mut *blk);
         }
         free_blk(s, blk); free_info(s, info);
     });
@@ -629,8 +628,10 @@ fn words_and_sequences() {
             blast_rs::algo::blast::core::blast_util::blast_sequence_blk_copy(own(&mut c), &*blk);
         }
         say!(o, "{}", c == first);
-        k!(s, blast_mask_unsupported_aa(&*blk, 26));
-        for b in [blk, c] { say!(o, "{:?} {} {} {}", std::slice::from_raw_parts((*b).sequence, 200), (*b).length, (*b).sequence_allocated, (*b).sequence_start_allocated) }
+        // (C's copy has the same sequence as the first block and changes with it)
+        say!(o, "{:?}", residues(s, c));
+        match s { Side::C => c_fn!(oracle_blast_filter__Blast_MaskUnsupportedAA: unsafe extern "C-unwind" fn(*mut BLAST_SequenceBlk, u8))(blk, 26), Side::Rust => blast_filter::blast_mask_unsupported_aa(&mut *blk, 26) }
+        say!(o, "{:?}", residues(s, blk));
         free_blk(s, c);
         for (i, p) in [(0, eBlastTypeBlastp)] { k!(s, blast_query_info_set_eff_search_space(&mut *info, p, i, 123456789012)); say!(o, "{} {}", k!(s, blast_query_info_get_eff_search_space(&*info, p, i)), (*info).contexts()[0].eff_searchsp) }
         free_blk(s, blk); free_info(s, info);
@@ -646,6 +647,10 @@ fn words_and_sequences() {
     both("costs of gaps", |s, o| unsafe {
         for (a, b, c) in [(11, 1, 3), (0, 2, 7), (5, 0, 0)] { say!(o, "{}", k!(s, s_gap_cost(a, b, c))) }
     });
+}
+/// `SSeqRangeArrayLessThanOrEqual()` of either side
+unsafe fn search(s: Side, r: Option<&[SSeqRange]>, t: i32) -> i32 {
+    unsafe { match s { Side::C => c_fn!(oracle_blast_util__SSeqRangeArrayLessThanOrEqual: unsafe extern "C-unwind" fn(*const SSeqRange, i32, i32) -> i32)(r.map_or(null(), <[_]>::as_ptr), r.map_or(3, <[_]>::len) as i32, t), Side::Rust => blast_util::s_seq_range_array_less_than_or_equal(r, t) } }
 }
 /// Low complexity regions of random sequences with few or many kinds of residues, and with all parameters
 #[test]
