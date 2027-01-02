@@ -745,7 +745,7 @@ pub unsafe fn s_blast_search_engine_core(
         /* Since this will really be "subject info", not "query info",
         pass program argument such that all frames will be set to 0. */
         let info = rps_query_info.as_mut().unwrap();
-        s_rps_offset_array_to_context_offsets(info, core::slice::from_raw_parts((*lut).rps_seq_offsets, (*lut).num_profiles as usize + 1));
+        s_rps_offset_array_to_context_offsets(info, lut.rps_profiles.as_ref().expect("the table is that of profiles").start_offsets());
         query_info = info;
     }
 

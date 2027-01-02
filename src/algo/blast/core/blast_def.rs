@@ -331,4 +331,4 @@ pub struct SBlastProgress {
 /// @note In order to avoid undue overhead, this function should not perform any
 /// time consuming operations and should always return (i.e.: it should never
 /// block)
-pub type TInterruptFnPtr = Option<unsafe extern "C-unwind" fn(Option<&mut SBlastProgress>) -> Boolean>;
+pub type TInterruptFnPtr = Option<extern "C-unwind" fn(Option<&mut SBlastProgress>) -> Boolean>;

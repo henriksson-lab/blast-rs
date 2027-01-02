@@ -155,3 +155,5 @@ array_slice_mut | place | not in the original: helper for arrays without a type
 DoAnchoredSearch | calls | the copies of the chains free themselves, which the original does with HSPChainFree
 BlastSequenceBlkCopy | calls | the copy has its own mask, where that of C points to the first one
 BLAST_GreedyAlign | numbers | C divides by 3 as its rows are of another type
+s_BlastAlignPackedNucl | numbers | 15 keeps the letter inside the row of the matrix without a check
+BlastRPSScanSubject | calls | ComputeTableIndexIncremental is written out, with the mask of the table

@@ -386,11 +386,15 @@ pub fn offset_array_to_context_offsets(
         info.contexts = Some(CArray::with_defaults(count));
     }
 
+    /* A search with translated queries has more contexts for its profiles than there are profiles. The original gives the others
+    the numbers that follow the offsets in the file; they are never used. */
     for (i, context) in info.contexts_mut().iter_mut().enumerate() {
-        context.query_offset = new_offsets[i];
+        if let Some(&[start, end]) = new_offsets.get(i..i + 2) {
+            context.query_offset = start;
 
-        let distance: i32 = new_offsets[i + 1] - new_offsets[i];
-        context.query_length = if distance != 0 { distance - 1 } else { 0 };
+            let distance: i32 = end - start;
+            context.query_length = if distance != 0 { distance - 1 } else { 0 };
+        }
 
         /* Set the frame and query index */
         context.frame = blast_context_to_frame(prog, i as u32);

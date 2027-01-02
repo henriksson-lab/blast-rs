@@ -122,10 +122,9 @@ impl BlastCompo_SequenceData {
         &self.buffer[self.start..][begin as usize..][..length as usize]
     }
 
-    /// The data from its first byte to the end of the memory, for the functions of the core that
-    /// get a pointer. There is a byte before it.
-    pub fn as_mut_ptr(&mut self) -> *mut u8 {
-        self.buffer[self.start - 1..].as_mut_ptr().wrapping_add(1)
+    /// The data with the byte before it and what follows in the memory: an alignment can start at the byte after the data
+    pub fn data_and_around(&self) -> &[u8] {
+        &self.buffer[self.start - 1..]
     }
 
     /// Fit the data to the range.

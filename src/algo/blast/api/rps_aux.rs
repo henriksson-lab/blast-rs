@@ -1,6 +1,7 @@
 //! algo/blast/api/rps_aux: the files of an RPS-BLAST database beside those of the sequences.
 use ncbi_toolkit::c_compat::path_of_bytes;
 use super::blast_exception::CBlastException;
+use crate::algo::blast::core::c_array::Shared;
 use crate::algo::blast::core::blast_rps::*;
 use ncbi_toolkit::corelib::ncbiexpt::CException;
 use ncbi_toolkit::corelib::ncbifile::CMemoryFile;
@@ -9,8 +10,8 @@ use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType};
 use ncbi_toolkit::{NCBI_THROW, STR};
 use core::cell::Cell;
 use core::ffi::CStr;
-use core::ptr::null_mut;
-use std::ffi::{CString};
+use std::ffi::CString;
+use std::sync::Arc;
 
 /// `NCBI_RETHROW(e, CBlastException, code, msg)`
 fn s_rethrow(e: CException, code: i32, code_string: &'static str, msg: string) -> CException {
@@ -19,40 +20,9 @@ fn s_rethrow(e: CException, code: i32, code_string: &'static str, msg: string) -
     r
 }
 
-/// Wrapper class to manage the BlastRPSAuxInfo structure, as currently there aren't any allocation or
-/// deallocation functions for this structure in the CORE of BLAST.
-struct CBlastRPSAuxInfo {
-    m_Data: BlastRPSAuxInfo,
-    _orig_score_matrix: CString,
-    _karlin_k: Vec<f64>,
-}
-
-impl CBlastRPSAuxInfo {
-    fn new(matrix: &[u8], gap_open: i32, gap_extend: i32, scale_factor: f64, mut karlin_k: Vec<f64>) -> Self {
-        debug_assert!(!matrix.is_empty());
-        debug_assert!(!karlin_k.is_empty());
-        let orig_score_matrix = CString::new(matrix).unwrap_or_default();
-        CBlastRPSAuxInfo {
-            m_Data: BlastRPSAuxInfo {
-                orig_score_matrix: orig_score_matrix.as_ptr().cast_mut(),
-                gap_open_penalty: gap_open,
-                gap_extend_penalty: gap_extend,
-                ungapped_k: 0.0,
-                ungapped_h: 0.0,
-                max_db_seq_length: 0,
-                db_length: 0,
-                scale_factor,
-                karlin_k: karlin_k.as_mut_ptr(),
-            },
-            _orig_score_matrix: orig_score_matrix,
-            _karlin_k: karlin_k,
-        }
-    }
-}
-
 /// Manages the RPS-BLAST auxiliary file: a single textual file with extension .aux
 struct CRpsAuxFile {
-    m_Data: CBlastRPSAuxInfo,
+    m_Data: BlastRPSAuxInfo,
 }
 
 impl CRpsAuxFile {
@@ -61,13 +31,20 @@ impl CRpsAuxFile {
     fn new(filename_no_extn: &string) -> Result<Self, CException> {
         let file2open = STR!(filename_no_extn, Self::kExtension);
         match std::fs::read(path_of_bytes(&file2open)) {
-            Ok(auxfile) => Ok(CRpsAuxFile { m_Data: Self::x_read_from_file(&auxfile) }),
+            Ok(auxfile) => {
+                let m_Data = Self::x_read_from_file(&auxfile);
+                // The scores are divided by it as an integer.
+                if m_Data.scale_factor as i32 == 0 {
+                    NCBI_THROW!(CBlastException, eRpsInit, STR!("RPS-BLAST auxiliary file is corrupt: ", file2open));
+                }
+                Ok(CRpsAuxFile { m_Data })
+            }
             Err(_) => NCBI_THROW!(CBlastException, eRpsInit, STR!("Cannot open RPS-BLAST auxiliary file: ", file2open)),
         }
     }
 
     /// Reads as `istream >>` does, zero after a failure.
-    fn x_read_from_file(input: &[u8]) -> CBlastRPSAuxInfo {
+    fn x_read_from_file(input: &[u8]) -> BlastRPSAuxInfo {
         let mut words = input.split(u8::is_ascii_whitespace).filter(|w| !w.is_empty());
         let matrix = words.next().unwrap_or_default();
         let failed = Cell::new(false);
@@ -90,7 +67,14 @@ impl CRpsAuxFile {
             number(); // unused sequence size
             karlinK.push(number());
         }
-        CBlastRPSAuxInfo::new(matrix, gap_open, gap_extend, scale_factor, karlinK)
+        BlastRPSAuxInfo {
+            orig_score_matrix: CString::new(matrix).unwrap_or_default(),
+            gap_open_penalty: gap_open,
+            gap_extend_penalty: gap_extend,
+            scale_factor,
+            karlin_k: karlinK,
+            ..Default::default()
+        }
     }
 }
 
@@ -99,8 +83,15 @@ struct CRpsMmappedFile {
     m_MmappedFile: CMemoryFile,
 }
 
+impl AsRef<[u8]> for CRpsMmappedFile {
+    fn as_ref(&self) -> &[u8] {
+        self.m_MmappedFile.get_data()
+    }
+}
+
 impl CRpsMmappedFile {
-    fn new(filename_no_extn: &string, kExtension: &str, kind: &str) -> Result<Self, CException> {
+    /// The numbers in the file, which stays mapped as long as they are used
+    fn new(filename_no_extn: &string, kExtension: &str, kind: &str) -> Result<Shared<i32>, CException> {
         let filename = STR!(filename_no_extn, kExtension);
         let m_MmappedFile = CMemoryFile::new(&filename).map_err(|e| {
             if !e.is_a("CFileException") {
@@ -109,42 +100,35 @@ impl CRpsMmappedFile {
             s_rethrow(e, CBlastException::eRpsInit, "eRpsInit", STR!("Cannot memory map RPS-BLAST database file: ", filename))
         })?;
         // All of these files start with the magic number.
-        let magic_number = unsafe { *m_MmappedFile.get_ptr().cast::<i32>() };
-        if magic_number != RPS_MAGIC_NUM && magic_number != RPS_MAGIC_NUM_28 {
-            let msg = STR!("RPS BLAST ", kind, " file (", filename, ") is either corrupt or constructed for an incompatible architecture");
-            NCBI_THROW!(CBlastException, eRpsInit, msg);
+        let file = Arc::new(CRpsMmappedFile { m_MmappedFile });
+        match Shared::<i32>::of_bytes(file) {
+            Some(words) if matches!(words[..], [RPS_MAGIC_NUM | RPS_MAGIC_NUM_28, ..]) => Ok(words),
+            _ => Err(Self::x_corrupt(&filename, kind)),
         }
-        Ok(CRpsMmappedFile { m_MmappedFile })
     }
 
-    fn get<T>(&self) -> *mut T {
-        self.m_MmappedFile.get_ptr().cast_mut().cast()
+    fn x_corrupt(filename: &string, kind: &str) -> CException {
+        let msg = STR!("RPS BLAST ", kind, " file (", filename, ") is either corrupt or constructed for an incompatible architecture");
+        CException::new(file!(), line!(), "CBlastException", CBlastException::eRpsInit, msg).code_string("eRpsInit")
     }
 
-    /// The numbers in the file
-    fn words(&self) -> Option<&[u32]> {
-        // Safety: the file is mapped from the start of a page as long as this object exists
-        Some(unsafe { core::slice::from_raw_parts(self.get(), self.m_MmappedFile.get_size().ok()? / size_of::<u32>()) })
+    /// A file that has something for each profile
+    fn with_profiles(filename_no_extn: &string, kExtension: &str, kind: &str) -> Result<BlastRPSProfileHeader, CException> {
+        let words = Self::new(filename_no_extn, kExtension, kind)?;
+        BlastRPSProfileHeader::new(words).ok_or_else(|| Self::x_corrupt(&STR!(filename_no_extn, kExtension), kind))
     }
 }
 
 /// A file with something for each position of the profiles
 pub struct CRpsProfiles<'a> {
     /// Where each profile starts, and where the last one ends
-    m_Offsets: &'a [u32],
-    m_Data: &'a [u32],
+    m_Offsets: &'a [i32],
+    m_Data: &'a [i32],
 }
 
 impl<'a> CRpsProfiles<'a> {
-    fn new(file: &'a CRpsMmappedFile) -> Option<Self> {
-        // `BlastRPSProfileHeader`: the magic number, the number of profiles, and the offsets
-        let words = file.words()?;
-        let (m_Offsets, m_Data) = words.get(2..)?.split_at_checked(*words.get(1)? as usize + 1)?;
-        Some(CRpsProfiles { m_Offsets, m_Data })
-    }
-
     /// The data of a profile, with `width` numbers for each unit of the offsets
-    pub fn get(&self, oid: usize, width: usize) -> Result<&'a [u32], CException> {
+    pub fn get(&self, oid: usize, width: usize) -> Result<&'a [i32], CException> {
         let range = || Some(*self.m_Offsets.get(oid)? as usize * width..*self.m_Offsets.get(oid + 1)? as usize * width);
         match range().and_then(|r| self.m_Data.get(r)) {
             Some(data) => Ok(data),
@@ -167,15 +151,10 @@ pub const fDeltaBlast: i32 = fFrequenciesFile | fObservationsFile;
 /// Flags used by RPS-BLAST with composition-based statistics
 pub const fRpsBlastWithCBS: i32 = fRpsBlast | fFreqRatiosFile;
 
-/// Wrapper class to manage the BlastRPSInfo structure. Its files are its other members.
+/// Wrapper class to manage the BlastRPSInfo structure, which has shares in its files.
 pub struct CBlastRPSInfo {
-    _m_AuxFile: Option<CRpsAuxFile>,
-    m_Files: Vec<CRpsMmappedFile>,
     m_RpsInfo: Box<BlastRPSInfo>,
 }
-
-unsafe impl Send for CBlastRPSInfo {}
-unsafe impl Sync for CBlastRPSInfo {}
 
 impl CBlastRPSInfo {
     /// The flags are `fRpsBlast` by default in the original.
@@ -190,39 +169,25 @@ impl CBlastRPSInfo {
         let path = dbpath.swap_remove(0);
         debug_assert!(!path.is_empty());
 
-        let no_aux = BlastRPSAuxInfo { orig_score_matrix: null_mut(), gap_open_penalty: 0, gap_extend_penalty: 0, ungapped_k: 0.0, ungapped_h: 0.0, max_db_seq_length: 0, db_length: 0, scale_factor: 0.0, karlin_k: null_mut() };
-        let mut m_RpsInfo = Box::new(BlastRPSInfo { lookup_header: null_mut(), profile_header: null_mut(), aux_info: no_aux, freq_header: null_mut(), obsr_header: null_mut(), freq_ratios_header: null_mut() });
-        let mut files = vec![];
+        let mut m_RpsInfo = Box::new(BlastRPSInfo::default());
 
-        let mut aux_file = None;
         if flags & fAuxInfoFile != 0 {
-            let f = CRpsAuxFile::new(&path)?;
-            // Note that these pointers belong to the file object
-            m_RpsInfo.aux_info = f.m_Data.m_Data;
-            aux_file = Some(f);
+            m_RpsInfo.aux_info = CRpsAuxFile::new(&path)?.m_Data;
         }
         if flags & fLookupTableFile != 0 {
-            let f = CRpsMmappedFile::new(&path, ".loo", "profile")?;
-            m_RpsInfo.lookup_header = f.get();
-            files.push(f);
+            m_RpsInfo.lookup_header = CRpsMmappedFile::new(&path, ".loo", "profile")?;
         }
         if flags & fPssmFile != 0 {
-            let f = CRpsMmappedFile::new(&path, ".rps", "profile")?;
-            m_RpsInfo.profile_header = f.get();
-            files.push(f);
+            m_RpsInfo.profile_header = Some(CRpsMmappedFile::with_profiles(&path, ".rps", "profile")?);
         }
         if flags & fFrequenciesFile != 0 {
-            let f = CRpsMmappedFile::new(&path, ".wcounts", "profile")?;
-            m_RpsInfo.freq_header = f.get();
-            files.push(f);
+            m_RpsInfo.freq_header = Some(CRpsMmappedFile::with_profiles(&path, ".wcounts", "profile")?);
         }
         if flags & fObservationsFile != 0 {
-            let f = CRpsMmappedFile::new(&path, ".obsr", "profile")?;
-            m_RpsInfo.obsr_header = f.get();
-            files.push(f);
+            m_RpsInfo.obsr_header = Some(CRpsMmappedFile::with_profiles(&path, ".obsr", "profile")?);
         }
         if flags & fFreqRatiosFile != 0 {
-            let f = CRpsMmappedFile::new(&path, ".freq", "freq ratios").map_err(|e| {
+            let f = CRpsMmappedFile::with_profiles(&path, ".freq", "freq ratios").map_err(|e| {
                 if !e.is_a("CBlastException") {
                     return e;
                 }
@@ -235,10 +200,9 @@ impl CBlastRPSInfo {
                 );
                 s_rethrow(e, CBlastException::eRpsInit, "eRpsInit", msg)
             })?;
-            m_RpsInfo.freq_ratios_header = f.get();
-            files.push(f);
+            m_RpsInfo.freq_ratios_header = Some(f);
         }
-        Ok(CBlastRPSInfo { _m_AuxFile: aux_file, m_Files: files, m_RpsInfo })
+        Ok(CBlastRPSInfo { m_RpsInfo })
     }
 
     /// `operator()`: accessor for the underlying C structure (managed by this object)
@@ -246,22 +210,21 @@ impl CBlastRPSInfo {
         &self.m_RpsInfo
     }
 
-    fn x_profiles<T>(&self, header: *const T) -> Result<CRpsProfiles<'_>, CException> {
-        let file = self.m_Files.iter().find(|f| core::ptr::eq(f.get(), header));
-        match file.and_then(CRpsProfiles::new) {
-            Some(profiles) => Ok(profiles),
+    fn x_profiles(header: &Option<BlastRPSProfileHeader>) -> Result<CRpsProfiles<'_>, CException> {
+        match header {
+            Some(header) => Ok(CRpsProfiles { m_Offsets: header.start_offsets(), m_Data: header.data() }),
             None => NCBI_THROW!(CBlastException, eRpsInit, "RPS BLAST profile file is missing or corrupt"),
         }
     }
 
     /// The weighted residue counts, with `fFrequenciesFile`
     pub fn frequencies(&self) -> Result<CRpsProfiles<'_>, CException> {
-        self.x_profiles(self.m_RpsInfo.freq_header)
+        Self::x_profiles(&self.m_RpsInfo.freq_header)
     }
 
     /// The effective numbers of independent observations, with `fObservationsFile`
     pub fn observations(&self) -> Result<CRpsProfiles<'_>, CException> {
-        self.x_profiles(self.m_RpsInfo.obsr_header)
+        Self::x_profiles(&self.m_RpsInfo.obsr_header)
     }
 
     /// Returns the scaling factor used to build RPS-BLAST database
@@ -271,8 +234,7 @@ impl CBlastRPSInfo {
 
     /// Returns the scoring matrix name used to build RPS-BLAST database
     pub fn get_matrix_name(&self) -> Option<&CStr> {
-        let p = self.m_RpsInfo.aux_info.orig_score_matrix;
-        if p.is_null() { None } else { Some(unsafe { CStr::from_ptr(p) }) }
+        Some(&self.m_RpsInfo.aux_info.orig_score_matrix)
     }
 
     /// Returns the gap opening cost associated with the scoring matrix above

@@ -3,8 +3,7 @@
 use crate::algo::blast::core::c_array::{CArray, Shared};
 use crate::algo::blast::core::blast_stat::ScoreRow;
 use crate::algo::blast::core::blast_encoding::BLASTAA_SIZE;
-use core::ffi::c_char;
-use core::slice::from_raw_parts;
+use std::ffi::CString;
 
 // ===== include/algo/blast/core/blast_rps.h =====
 
@@ -39,76 +38,90 @@ pub struct BlastRPSLookupFileHeader {
     pub end_of_overflow: i32,
 }
 
-/// header of RPS blast '.rps' file
-#[repr(C)]
-#[derive(Clone, Copy)]
+impl BlastRPSLookupFileHeader {
+    /// The header at the start of a file, if that has one
+    pub fn of(file: &[i32]) -> Option<Self> {
+        let &[magic_number, num_lookup_tables, num_hits, num_filled_backbone_cells, overflow_hits, unused_0, unused_1, unused_2, start_of_backbone, end_of_overflow] =
+            file.first_chunk()?;
+        let unused = [unused_0, unused_1, unused_2];
+        Some(BlastRPSLookupFileHeader { magic_number, num_lookup_tables, num_hits, num_filled_backbone_cells, overflow_hits, unused, start_of_backbone, end_of_overflow })
+    }
+}
+
+/// An RPS blast '.rps' file, or another one with the same header
+#[derive(Clone)]
 pub struct BlastRPSProfileHeader {
     /// value should be RPS_MAGIC_NUM
     pub magic_number: i32,
     /// number of PSSMs in the file
     pub num_profiles: i32,
-    /// start of an Int4 array that gives the starting
+    /// The rest of the file, which starts with an array that gives the starting
     /// byte offset of each RPS DB sequence. There
     /// are num_profiles+1 entries in the list, and
     /// the last entry effectively contains the length
     /// of all protein sequences combined. Note that
     /// the length of each sequence includes one byte
     /// at the end for an end-of-sequence sentinel
-    pub start_offsets: [i32; 1],
+    offsets_and_data: Shared<i32>,
 }
 
 impl BlastRPSProfileHeader {
+    /// `None` if the file has no profiles or is shorter than its header says
+    pub fn new(file: Shared<i32>) -> Option<Self> {
+        let &[magic_number, num_profiles] = file.first_chunk()?;
+        let offsets_and_data = file.after(2);
+        if num_profiles <= 0 || offsets_and_data.len() <= num_profiles as usize {
+            return None;
+        }
+        Some(BlastRPSProfileHeader { magic_number, num_profiles, offsets_and_data })
+    }
+
+    /// Where each profile starts, and where the last one ends
+    pub fn start_offsets(&self) -> &[i32] {
+        &self.offsets_and_data[..self.num_profiles as usize + 1]
+    }
+
+    /// What follows the offsets
+    pub fn data(&self) -> &[i32] {
+        &self.offsets_and_data[self.num_profiles as usize + 1..]
+    }
+
     /// The numbers of each position of all profiles, which follow the offsets. Those of 28 letters are used where they are. A residue that
     /// the older format with 26 letters doesn't have gets the number that follows the row, as in the original.
-    ///
-    /// # Safety
-    /// This is the start of a complete file in memory, which stays there as long as the rows are used. Nobody changes a database in use.
-    pub unsafe fn rows(&self, alphabet_size: i32) -> Shared<ScoreRow> {
-        // SAFETY: as this function
-        unsafe {
-            let start_offsets = (&raw const self.start_offsets).cast::<i32>();
-            let num_rows = *start_offsets.offset(self.num_profiles as isize) as usize;
-            let first = start_offsets.offset(self.num_profiles as isize).add(1);
-            if alphabet_size == BLASTAA_SIZE {
-                return Shared::lent(first.cast(), num_rows);
-            }
-            let numbers = from_raw_parts(first, num_rows * alphabet_size as usize);
-            let mut rows = CArray::<ScoreRow>::with_defaults(num_rows);
-            for (i, row) in rows.iter_mut().enumerate() {
-                let at = i * alphabet_size as usize;
-                let there = &numbers[at..numbers.len().min(at + BLASTAA_SIZE as usize)];
-                row[..there.len()].copy_from_slice(there);
-            }
-            rows.into()
+    /// `None` if the file is damaged: not all numbers are there, or the profiles are not one after the other.
+    pub fn rows(&self, alphabet_size: i32) -> Option<Shared<ScoreRow>> {
+        let start_offsets = self.start_offsets();
+        if start_offsets[0] < 0 || !start_offsets.is_sorted() {
+            return None;
         }
+        let num_rows = start_offsets[self.num_profiles as usize] as usize;
+        let numbers = self.offsets_and_data.after(start_offsets.len());
+        if alphabet_size == BLASTAA_SIZE {
+            let rows = numbers.groups();
+            return (rows.len() >= num_rows).then(|| rows.first(num_rows));
+        }
+        let numbers = numbers.get(..num_rows * alphabet_size as usize)?;
+        let mut rows = CArray::<ScoreRow>::with_defaults(num_rows);
+        for (i, row) in rows.iter_mut().enumerate() {
+            let at = i * alphabet_size as usize;
+            let there = &numbers[at..numbers.len().min(at + BLASTAA_SIZE as usize)];
+            row[..there.len()].copy_from_slice(there);
+        }
+        Some(rows.into())
     }
 }
 
 /// header for RPS blast frequency ratios ('.freq') file
 pub const FREQ_RATIO_SCALE: i32 = 1000000000;
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct BlastRPSFreqRatiosHeader {
-    pub magic_number: i32,
-    /// number of PSSMs in the file
-    pub num_profiles: i32,
-    /// start of an Int4 array that gives the starting
-    /// byte offset of each RPS DB sequence. There
-    /// are num_profiles+1 entries in the list, and
-    /// the last entry effectively contains the length
-    /// of all protein sequences combined. Note that
-    /// the length of each sequence includes one byte
-    /// at the end for an end-of-sequence sentinel
-    pub start_offsets: [i32; 1],
-}
+/// The same as in the '.rps' file
+pub type BlastRPSFreqRatiosHeader = BlastRPSProfileHeader;
 
 /// information derived from RPS blast '.aux' file
-#[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Default)]
 pub struct BlastRPSAuxInfo {
     /// score matrix used to derive PSSMs
-    pub orig_score_matrix: *mut c_char,
+    pub orig_score_matrix: CString,
     /// gap open penalty used in deriving PSSMs
     pub gap_open_penalty: i32,
     /// gap extend penalty used in deriving PSSMs
@@ -128,25 +141,24 @@ pub struct BlastRPSAuxInfo {
     /// similarly scaled during the search
     pub scale_factor: f64,
     /// one Karlin value for each DB sequence
-    pub karlin_k: *mut f64,
+    pub karlin_k: Vec<f64>,
 }
 
 /// The RPS engine uses this structure to access all of the
 ///  RPS blast related data (assumed to be collected in an
 ///  implementation-specific manner).
-#[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Default)]
 pub struct BlastRPSInfo {
     /// for '.loo' file
-    pub lookup_header: *mut BlastRPSLookupFileHeader,
+    pub lookup_header: Shared<i32>,
     /// for '.rps' file
-    pub profile_header: *mut BlastRPSProfileHeader,
+    pub profile_header: Option<BlastRPSProfileHeader>,
     /// for '.aux' file
     pub aux_info: BlastRPSAuxInfo,
     /// for '.wcounts' file
-    pub freq_header: *mut BlastRPSProfileHeader,
+    pub freq_header: Option<BlastRPSProfileHeader>,
     /// for '.obsr' file
-    pub obsr_header: *mut BlastRPSProfileHeader,
+    pub obsr_header: Option<BlastRPSProfileHeader>,
     /// for '.freq' file
-    pub freq_ratios_header: *mut BlastRPSFreqRatiosHeader,
+    pub freq_ratios_header: Option<BlastRPSFreqRatiosHeader>,
 }

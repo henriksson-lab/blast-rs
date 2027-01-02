@@ -66,7 +66,7 @@ fn traceback_states() {
             let use_ = g.range(1, length);
             let lengths: Vec<usize> = r.iter().map(|s| s.state_array.len()).collect();
             unsafe { (*get(&mut c, length)).used += use_ }
-            s_gap_get_state(&mut r, length).used += use_;
+            { let i = s_gap_get_state(&mut r, length); r[i].used += use_ }
             let mut all = vec![];
             let mut s = c;
             while !s.is_null() { unsafe { all.push(((*s).length as usize, (*s).used)); s = (*s).next } }

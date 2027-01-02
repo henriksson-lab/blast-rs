@@ -1,5 +1,6 @@
 //! Position-specific matrices, RPS databases and the output of the mapper, for the search driver.
 #![allow(dead_code)]
+use blast_rs::algo::blast::core::c_array::{CArray, Shared};
 use super::blocks::CPsiMatrix;
 use super::messages::Messages;
 use super::{Rng, search::*};
@@ -220,7 +221,13 @@ pub unsafe fn use_profile(side: Side, p: &Profile, sbp: *mut BlastScoreBlk) {
 }
 
 /// An RPS database in memory, made as makeprofiledb.cpp makes the files.
-pub struct Rps { pub info: BlastRPSInfo, lookup: Vec<i32>, pssm: Vec<i32>, freq: Vec<i32>, karlin: Vec<f64> }
+pub struct Rps { pub info: BlastRPSInfo, pub for_c: CRpsInfo, _karlin: Vec<f64> }
+/// `BlastRPSAuxInfo` in C
+#[repr(C)]
+pub struct CRpsAuxInfo { orig_score_matrix: *const std::ffi::c_char, gap_open_penalty: i32, gap_extend_penalty: i32, ungapped_k: f64, ungapped_h: f64, max_db_seq_length: i32, db_length: i32, scale_factor: f64, karlin_k: *const f64 }
+/// `BlastRPSInfo` in C
+#[repr(C)]
+pub struct CRpsInfo { lookup_header: *const i32, profile_header: *const i32, aux_info: CRpsAuxInfo, freq_header: *const i32, obsr_header: *const i32, freq_ratios_header: *const i32 }
 pub unsafe fn rps_database(side: Side, domains: &[Vec<u8>], scale: f64) -> Box<Rps> {
     unsafe {
         let n = domains.len();
@@ -291,15 +298,19 @@ pub unsafe fn rps_database(side: Side, domains: &[Vec<u8>], scale: f64) -> Box<R
         give_back(side, blast_oracle::generated::oracle_blast_aalookup__BlastAaLookupTableDestruct as _, own(&mut lut).take());
         give_back(side, blast_oracle::generated::oracle_blast_options__LookupTableOptionsFree as _, own(&mut lo).take());
         give_back(side, blast_oracle::generated::oracle_blast_options__PSIBlastOptionsFree as _, own(&mut opt).take());
-        let mut r = Box::new(Rps { info: std::mem::zeroed(), lookup, pssm: [head.clone(), pssm].concat(), freq: [head, freq].concat(), karlin });
-        r.info.lookup_header = r.lookup.as_mut_ptr().cast();
-        r.info.profile_header = r.pssm.as_mut_ptr().cast();
-        r.info.freq_ratios_header = r.freq.as_mut_ptr().cast();
-        let a = &mut r.info.aux_info;
-        a.orig_score_matrix = c"BLOSUM62".as_ptr().cast_mut();
-        (a.gap_open_penalty, a.gap_extend_penalty, a.scale_factor) = (11, 1, scale);
-        a.karlin_k = r.karlin.as_mut_ptr();
-        r
+        let file = |numbers: Vec<i32>| Shared::from(CArray::from(&numbers[..]));
+        let (lookup, pssm, freq) = (file(lookup), file([head.clone(), pssm].concat()), file([head, freq].concat()));
+        let (gap_open_penalty, gap_extend_penalty, scale_factor) = (11, 1, scale);
+        let for_c = CRpsInfo {
+            lookup_header: lookup.as_ptr(), profile_header: pssm.as_ptr(), freq_header: std::ptr::null(), obsr_header: std::ptr::null(), freq_ratios_header: freq.as_ptr(),
+            aux_info: CRpsAuxInfo { orig_score_matrix: c"BLOSUM62".as_ptr(), gap_open_penalty, gap_extend_penalty, ungapped_k: 0., ungapped_h: 0., max_db_seq_length: 0, db_length: 0, scale_factor, karlin_k: karlin.as_ptr() },
+        };
+        let info = BlastRPSInfo {
+            lookup_header: lookup, profile_header: BlastRPSProfileHeader::new(pssm), freq_ratios_header: BlastRPSProfileHeader::new(freq),
+            aux_info: BlastRPSAuxInfo { orig_score_matrix: c"BLOSUM62".into(), gap_open_penalty, gap_extend_penalty, scale_factor, karlin_k: karlin.clone(), ..Default::default() },
+            ..Default::default()
+        };
+        Box::new(Rps { info, for_c, _karlin: karlin })
     }
 }
 

@@ -15,10 +15,12 @@ Faults of the original that were found by this port. Unless an entry says otherw
 - Security: no
 - Evidence: reproduced
 - Location: algo/blast/core/blast_kappa.c:3675, Blast_RedoAlignmentCore_MT
-- Upstream: found in 2.17.0; latest checked: 2.17.0 (date unknown); reported: unknown
-- Port: unknown
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (2027-01-02); reported: unknown
+- Port: partial
 
 8 runs of one query gave 7 different outputs, one of them empty. By the source: `context_index` is passed to `s_HitlistEvaluateAndPurge` after the loop has moved it past the query. It depends on the data: another query gave the same output 4 of 4 times (2026-12-31).
+
+The index is then that of the next query in the file, whose length, length adjustment and search space are used for the E-values. With a second query the outputs of two runs were the same, but the E-values of the first query changed with the second one: 5.8 and 7.0 for the same hit. After the last query it is memory behind the array: two runs with one query of 200 residues gave 5 hits and none (2027-01-02). The port uses the numbers of the query itself after the last one, and otherwise those the original uses. Suggested fix: pass `context_index - 1`, or the index from before the loop.
 
 ### BLAST-B002: blastx -use_sw_tback -sum_stats false crashes
 - Type: memory

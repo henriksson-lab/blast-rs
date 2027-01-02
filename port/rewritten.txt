@@ -488,3 +488,10 @@ s_GetNextAffineTbackFromMatch | +max_penalty | where distance 0 is in the bounds
 s_GetNextAffineTbackFromIndel | +max_penalty | as s_GetNextAffineTbackFromMatch
 s_ReduceGaps | +query | the other arguments are offsets in it
 s_ReduceGaps | +subject | the other arguments are offsets in it
+ALIGN_EX | +beyond | the letter of B beyond the last one that is aligned, for which the original reads behind or before its pointer; it may be a fence
+BlastKappa_SequenceInfo | gone | without seq_src, which is passed to s_MatchingSequenceRelease
+s_MatchingSequenceRelease | +seq_src | a field of local_data in C
+BlastRPSInfo | gone | shares in the files, whose lengths are checked
+BlastRPSAuxInfo | gone | owns the name of the matrix and the values
+BlastRPSProfileHeader | gone | the whole file with its length
+BlastRPSFreqRatiosHeader | gone | the same type as BlastRPSProfileHeader

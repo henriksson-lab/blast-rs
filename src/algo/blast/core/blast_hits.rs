@@ -625,6 +625,29 @@ impl<'a> SubjectPart<'a> {
         &self.residues[(offset - self.first) as usize..]
     }
 
+    /// Those of the residues from one offset to before another that the memory has: a translated part of a sequence has a fence where
+    /// it ends, and the rest is missing
+    pub fn part(self, from: i32, to: i32) -> &'a [u8] {
+        let at = |offset: i32| ((offset - self.first).max(0) as usize).min(self.residues.len());
+        &self.residues[at(from)..at(to)]
+    }
+
+    /// The residue at this offset, which the memory has
+    #[inline(always)]
+    pub fn at(self, offset: i32) -> u8 {
+        self.residues[(offset - self.first) as usize]
+    }
+
+    /// The residue at this offset, if the memory has it
+    pub fn get(self, offset: i32) -> Option<u8> {
+        self.residues.get(usize::try_from(offset - self.first).ok()?).copied()
+    }
+
+    /// The same residues with offsets from this one on, which may be after some of them
+    pub fn shifted(self, offset: i32) -> Self {
+        SubjectPart { residues: self.residues, first: self.first - offset }
+    }
+
     pub fn is_empty(self) -> bool {
         self.residues.is_empty()
     }
@@ -1199,7 +1222,9 @@ pub fn s_blast_hsp_get_oof_num_identities_and_positives(
     let mut num_ident: i32;
     let mut align_length: i32;
     let mut index: i32;
-    let (protein, nucleotide): (&[u8], &[u8]);
+    let protein: &[u8];
+    /* with offsets from the start of the HSP: a shift of the frame there goes back to before it, which can be the 0 before a sequence */
+    let nucleotide: SubjectPart;
     let mut q: i32 = 0; /* in the protein */
     let mut s: i32 = 0; /* in the mixed-frame sequence */
     let mut matrix: Option<&[ScoreRow]> = None;
@@ -1221,9 +1246,9 @@ pub fn s_blast_hsp_get_oof_num_identities_and_positives(
 
     if program == eBlastTypeTblastn || program == eBlastTypeRpsTblastn {
         protein = &query[hsp.query.offset as usize..];
-        nucleotide = subject.after(hsp.subject.offset);
+        nucleotide = subject.shifted(hsp.subject.offset);
     } else {
-        nucleotide = &query[hsp.query.offset as usize..];
+        nucleotide = SubjectPart::from(query).shifted(hsp.query.offset);
         protein = subject.after(hsp.subject.offset);
     }
     num_ident = 0;
@@ -1238,7 +1263,7 @@ pub fn s_blast_hsp_get_oof_num_identities_and_positives(
                 align_length += num[index as usize];
                 i = 0;
                 while i < num[index as usize] {
-                    let (q_residue, s_residue) = (protein[q as usize], nucleotide[s as usize]);
+                    let (q_residue, s_residue) = (protein[q as usize], nucleotide.get(s).unwrap_or(0));
                     if q_residue == s_residue {
                         num_ident += 1;
                     } else if let Some(matrix) = matrix {

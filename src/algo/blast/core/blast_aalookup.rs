@@ -4,6 +4,7 @@ use ncbi_toolkit::c_compat::{qsort_slice};
 use core::ffi::c_void;
 use core::ptr::null_mut;
 use std::mem::{replace, take};
+use std::sync::Mutex;
 use crate::algo::blast::core::blast_aascan::TAaScanSubjectFunction;
 use crate::algo::blast::core::c_array::{CArray, Shared, Zeros, array_slice, array_slice_mut, free_array};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastOffsetPair, BlastSeqLoc};
@@ -302,6 +303,13 @@ pub struct RPSBackboneCell {
     pub entries: [i32; RPS_HITS_PER_CELL as usize],
 }
 
+impl From<[i32; 1 + RPS_HITS_PER_CELL as usize]> for RPSBackboneCell {
+    #[inline(always)]
+    fn from([num_used, entry_0, entry_1, entry_2]: [i32; 1 + RPS_HITS_PER_CELL as usize]) -> Self {
+        RPSBackboneCell { num_used, entries: [entry_0, entry_1, entry_2] }
+    }
+}
+
 /// The number of regions into which the concatenated RPS blast
 /// database is split via bucket sorting
 pub const RPS_BUCKET_SIZE: i32 = 2048;
@@ -343,16 +351,17 @@ pub struct BlastRPSLookupTable {
     /// number of cells in the backbone
     pub backbone_size: i32,
     /// the lookup table used for RPS blast
-    pub rps_backbone: *mut RPSBackboneCell,
+    /// (each of them is a `RPSBackboneCell`)
+    pub rps_backbone: Shared<[i32; 1 + RPS_HITS_PER_CELL as usize]>,
     /// Pointer to memory-mapped RPS Blast profile file
     pub rps_pssm: Shared<ScoreRow>,
-    /// array of start offsets for each RPS DB seq.
-    pub rps_seq_offsets: *mut i32,
+    /// the profile file, with the array of start offsets for each RPS DB seq.
+    pub rps_profiles: Option<BlastRPSProfileHeader>,
     /// Number of profiles in RPS database.
     pub num_profiles: i32,
     /// the overflow array for the compacted
     /// lookup table
-    pub overflow: *mut i32,
+    pub overflow: Shared<i32>,
     /// Number of elements in the overflow array
     pub overflow_size: i32,
     /// Presence vector bitfield; bit positions that
@@ -363,7 +372,7 @@ pub struct BlastRPSLookupTable {
     /// retrieved from the lookup table
     pub num_buckets: i32,
     /// list of buckets
-    pub bucket_array: Option<CArray<RPSBucket>>,
+    pub bucket_array: Mutex<Vec<RPSBucket>>,
 }
 
 // ===== src/algo/blast/core/blast_aalookup.c =====
@@ -398,26 +407,26 @@ pub struct NeighborInfo<'a> {
 /// @param rps_info pointer to structure with RPS setup information [in]
 /// @param lut handle to lookup table [in/modified]
 /// @return 0 if successful, nonzero on failure
-pub unsafe extern "C-unwind" fn rps_lookup_table_new(
+pub fn rps_lookup_table_new(
     info: &BlastRPSInfo,
     lut: &mut Option<Box<BlastRPSLookupTable>>,
 ) -> i16 {
     let mut i: i32;
-    let lookup_header: *mut BlastRPSLookupFileHeader;
-    let profile_header: *mut BlastRPSProfileHeader;
     let lookup = lut.insert(Box::new(BlastRPSLookupTable::default()));
     let num_pssm_rows: i32;
 
 
     /* Fill in the lookup table information. */
-    lookup_header = info.lookup_header;
-    if (*lookup_header).magic_number != RPS_MAGIC_NUM && (*lookup_header).magic_number != RPS_MAGIC_NUM_28 {
+    let Some(lookup_header) = BlastRPSLookupFileHeader::of(&info.lookup_header) else {
+        return -1;
+    };
+    if lookup_header.magic_number != RPS_MAGIC_NUM && lookup_header.magic_number != RPS_MAGIC_NUM_28 {
         return -1;
     }
 
     /* set the alphabet size. Use hardwired numbers, since we cannot rely on
     #define'd constants matching up to the sizes implicit in disk files */
-    if (*lookup_header).magic_number == RPS_MAGIC_NUM {
+    if lookup_header.magic_number == RPS_MAGIC_NUM {
         lookup.alphabet_size = 26;
     } else {
         lookup.alphabet_size = 28;
@@ -427,42 +436,52 @@ pub unsafe extern "C-unwind" fn rps_lookup_table_new(
     lookup.charsize = ilog2(lookup.alphabet_size as i64) + 1;
     lookup.backbone_size = 1i32 << lookup.wordsize * lookup.charsize;
     lookup.mask = lookup.backbone_size - 1;
-    lookup.rps_backbone =
-        lookup_header.cast::<u8>().offset((*lookup_header).start_of_backbone as isize).cast();
-    lookup.overflow = lookup_header
-        .cast::<u8>()
-        .offset((*lookup_header).start_of_backbone as isize)
-        .add((lookup.backbone_size + 1) as usize * size_of::<RPSBackboneCell>())
-        .cast();
-    lookup.overflow_size = (*lookup_header).overflow_hits;
+    /* the file is damaged if they are not in it */
+    let start_of_backbone = lookup_header.start_of_backbone as usize;
+    if start_of_backbone % size_of::<i32>() != 0 || start_of_backbone / size_of::<i32>() > info.lookup_header.len() {
+        return -1;
+    }
+    let backbone_cells = (lookup.backbone_size + 1) as usize;
+    let backbone = info.lookup_header.after(start_of_backbone / size_of::<i32>());
+    lookup.rps_backbone = backbone.groups();
+    if lookup.rps_backbone.len() < backbone_cells {
+        return -1;
+    }
+    lookup.overflow = backbone.after(backbone_cells * size_of::<RPSBackboneCell>() / size_of::<i32>());
+    lookup.overflow_size = lookup_header.overflow_hits;
 
     /* fill in the pv_array */
     let pv = lookup.pv.insert(CArray::new(0, (lookup.backbone_size >> PV_ARRAY_BTS) as usize));
 
     i = 0;
     while i < lookup.backbone_size {
-        if (*lookup.rps_backbone.offset(i as isize)).num_used > 0 {
+        if lookup.rps_backbone[i as usize][0] > 0 {
             pv[(i >> PV_ARRAY_BTS) as usize] |= 1u32 << (i & PV_ARRAY_MASK);
         }
         i += 1;
     }
 
     /* Fill in the PSSM information */
-    profile_header = info.profile_header;
-    if (*profile_header).magic_number != RPS_MAGIC_NUM && (*profile_header).magic_number != RPS_MAGIC_NUM_28 {
+    let Some(profile_header) = &info.profile_header else {
+        return -2;
+    };
+    if profile_header.magic_number != RPS_MAGIC_NUM && profile_header.magic_number != RPS_MAGIC_NUM_28 {
         return -2;
     }
 
-    lookup.rps_seq_offsets = (&raw mut (*profile_header).start_offsets).cast();
-    lookup.num_profiles = (*profile_header).num_profiles;
-    num_pssm_rows = *lookup.rps_seq_offsets.offset(lookup.num_profiles as isize);
-    lookup.rps_pssm = (*profile_header).rows(lookup.alphabet_size);
+    lookup.num_profiles = profile_header.num_profiles;
+    num_pssm_rows = profile_header.start_offsets()[lookup.num_profiles as usize];
+    let Some(rps_pssm) = profile_header.rows(lookup.alphabet_size) else {
+        return -2;
+    };
+    lookup.rps_pssm = rps_pssm;
+    lookup.rps_profiles = Some(profile_header.clone());
 
     /* divide the concatenated database into regions of size RPS_BUCKET_SIZE.
     bucket_array will then be used to organize offsets retrieved from the
     lookup table in order to increase cache reuse */
     lookup.num_buckets = num_pssm_rows / RPS_BUCKET_SIZE + 1;
-    lookup.bucket_array = Some(CArray::with_defaults(lookup.num_buckets as usize));
+    lookup.bucket_array = Mutex::new((0..lookup.num_buckets).map(|_| RPSBucket::default()).collect());
 
     0
 }

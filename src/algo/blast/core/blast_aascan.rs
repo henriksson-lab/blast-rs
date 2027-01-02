@@ -4,7 +4,7 @@ use std::ptr::null;
 use std::slice::from_raw_parts;
 use crate::algo::blast::core::c_array::array_ptr;
 use crate::algo::blast::core::blast_aalookup::{AA_HITS_PER_CELL, AaLookupBackboneCell, AaLookupSmallboneCell, BlastAaLookupTable, BlastCompressedAaLookupTable, BlastRPSLookupTable, COMPRESSED_HITS_CELL_MASK, COMPRESSED_HITS_PER_BACKBONE_CELL, COMPRESSED_HITS_PER_OVERFLOW_CELL, COMPRESSED_OVERFLOW_HEAD, CompressedLookupBackboneCell, CompressedOverflowCell, NO_OVERFLOW_CELL, RPSBackboneCell, RPSBucket, RPS_BUCKET_SIZE, RPS_HITS_PER_CELL, eBackbone, eSmallbone, s_compute_compressed_index};
-use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastOffsetPair};
+use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastOffsetPair, BlastOffsetPair_qs_offsets};
 use crate::algo::blast::core::blast_lookup::{PV_ARRAY_BTS, PV_ARRAY_MASK, PV_TEST, compute_table_index, compute_table_index_incremental};
 use crate::algo::blast::core::blast_options::{eAaLookupTable, eCompressedAaLookupTable, eRPSLookupTable};
 use crate::algo::blast::core::lookup_wrap::LookupTableWrap;
@@ -488,16 +488,13 @@ pub unsafe extern "C-unwind" fn s_blast_compressed_aa_scan_subject(
 /// @param b the List in which the current pair will be placed [in/out]
 /// @param q_off query offset [in]
 /// @param s_off subject offset [in]
-pub unsafe extern "C-unwind" fn s_add_to_rps_bucket(b: &mut RPSBucket, q_off: u32, s_off: u32) {
-    let mut offset_pairs: *mut BlastOffsetPair = b.offset_pairs.raw();
+pub extern "C-unwind" fn s_add_to_rps_bucket(b: &mut RPSBucket, q_off: u32, s_off: u32) {
     let i: i32 = b.num_filled;
     if i == b.num_alloc {
         b.num_alloc *= 2;
         b.offset_pairs.grow(b.num_alloc as usize);
-        offset_pairs = b.offset_pairs.raw();
     }
-    (*offset_pairs.offset(i as isize)).qs_offsets.q_off = q_off;
-    (*offset_pairs.offset(i as isize)).qs_offsets.s_off = s_off;
+    b.offset_pairs[i as usize].qs_offsets = BlastOffsetPair_qs_offsets { q_off, s_off };
     b.num_filled += 1;
 }
 
@@ -511,25 +508,23 @@ pub unsafe extern "C-unwind" fn s_add_to_rps_bucket(b: &mut RPSBucket, q_off: u3
 /// @param sequence the subject sequence [in]
 /// @param offset the offset in the subject at which to begin scanning [in/out]
 /// @return The number of hits found.
-pub unsafe extern "C-unwind" fn blast_rps_scan_subject(
+pub extern "C-unwind" fn blast_rps_scan_subject(
     lookup_wrap: &LookupTableWrap,
     sequence: &BLAST_SequenceBlk,
     offset: &mut i32,
 ) -> i32 {
     let mut index: i32;
     let table_correction: i32;
-    let mut s: *const u8 = null();
-    let abs_start: *const u8 = sequence.sequence.as_ptr();
-    let mut s_first: *const u8 = null();
-    let mut s_last: *const u8 = null();
+    /* offsets into the sequence, where the original has pointers */
+    let mut s: i32;
+    let letters: &[u8] = &sequence.sequence;
+    let s_first: i32;
+    let s_last: i32;
     /* number of hits found for a given subject
     offset */
     let mut numhits: i32 = 0;
     let mut totalhits: i32 = 0; /* cumulative number of hits found */
-    let lookup: &BlastRPSLookupTable;
-    let mut cell: *mut RPSBackboneCell;
-    let bucket_array: *mut RPSBucket;
-    let pv: *mut u32;
+    let mut cell: RPSBackboneCell;
     /* Buffer a large number of hits at once. The number of hits is
     independent of the search, because the structures that will contain
     them grow dynamically. A large number is needed because cache reuse
@@ -538,53 +533,51 @@ pub unsafe extern "C-unwind" fn blast_rps_scan_subject(
     let max_hits: i32 = 4000000;
 
     debug_assert!(lookup_wrap.lut_type() == eRPSLookupTable);
-    lookup = lookup_wrap.table();
-    bucket_array = array_ptr(&(*lookup).bucket_array);
+    let lookup: &BlastRPSLookupTable = lookup_wrap.table();
+    let bucket_array: &mut [RPSBucket] = &mut lookup.bucket_array.lock().unwrap();
 
     /* empty the previous collection of hits */
     index = 0;
-    while index < (*lookup).num_buckets {
-        (*bucket_array.offset(index as isize)).num_filled = 0;
+    while index < lookup.num_buckets {
+        bucket_array[index as usize].num_filled = 0;
         index += 1;
     }
 
-    s_first = abs_start.offset(*offset as isize);
-    s_last = abs_start.offset(sequence.length as isize).offset(-((*lookup).wordsize as isize));
-    pv = array_ptr(&(*lookup).pv);
+    s_first = *offset;
+    s_last = sequence.length - lookup.wordsize;
+    let pv: &[u32] = lookup.pv.as_deref().unwrap_or_default();
 
     /* Calling code expects the returned sequence offsets to refer to the
     *first letter* in a word. The legacy RPS blast lookup table stores
     offsets to the *last* letter in each word, and so a correction is
     needed */
-    table_correction = (*lookup).wordsize - 1;
+    table_correction = lookup.wordsize - 1;
 
     /* prime the index */
-    index = compute_table_index((*lookup).wordsize - 1, (*lookup).charsize, from_raw_parts(s_first, ((*lookup).wordsize - 1) as usize));
+    index = compute_table_index(lookup.wordsize - 1, lookup.charsize, &letters[s_first as usize..][..lookup.wordsize as usize - 1]);
 
     s = s_first;
     while s <= s_last {
         /* compute the index value */
-        index =
-            compute_table_index_incremental((*lookup).wordsize, (*lookup).charsize, (*lookup).mask, s, index);
+        index = (index << lookup.charsize | letters[(s + table_correction) as usize] as i32) & lookup.mask;
 
         /* if there are hits... */
-        if *pv.offset((index >> PV_ARRAY_BTS) as isize) & 1u32 << (index & PV_ARRAY_MASK) != 0 {
-            cell = (*lookup).rps_backbone.offset(index as isize);
-            numhits = (*cell).num_used;
+        if pv[(index >> PV_ARRAY_BTS) as usize] & 1u32 << (index & PV_ARRAY_MASK) != 0 {
+            cell = lookup.rps_backbone[index as usize].into();
+            numhits = cell.num_used;
 
             debug_assert!(numhits != 0);
 
             if numhits <= max_hits - totalhits {
-                let src: *mut i32;
                 let mut i: i32;
                 let mut q_off: u32;
-                let s_off: u32 = s.offset_from(abs_start) as u32;
+                let s_off: u32 = s as u32;
                 if numhits <= RPS_HITS_PER_CELL {
                     i = 0;
                     while i < numhits {
-                        q_off = ((*cell).entries[i as usize] - table_correction) as u32;
+                        q_off = (cell.entries[i as usize] - table_correction) as u32;
                         s_add_to_rps_bucket(
-                            &mut *bucket_array.add((q_off / RPS_BUCKET_SIZE as u32) as usize),
+                            &mut bucket_array[(q_off / RPS_BUCKET_SIZE as u32) as usize],
                             q_off,
                             s_off,
                         );
@@ -592,18 +585,18 @@ pub unsafe extern "C-unwind" fn blast_rps_scan_subject(
                     }
                 } else {
                     /* hits (past the first) live in overflow array */
-                    src = (*lookup).overflow.add((*cell).entries[1] as usize / size_of::<i32>());
-                    q_off = ((*cell).entries[0] - table_correction) as u32;
+                    let src = &lookup.overflow[cell.entries[1] as usize / size_of::<i32>()..][..numhits as usize - 1];
+                    q_off = (cell.entries[0] - table_correction) as u32;
                     s_add_to_rps_bucket(
-                        &mut *bucket_array.add((q_off / RPS_BUCKET_SIZE as u32) as usize),
+                        &mut bucket_array[(q_off / RPS_BUCKET_SIZE as u32) as usize],
                         q_off,
                         s_off,
                     );
                     i = 0;
                     while i < numhits - 1 {
-                        q_off = (*src.offset(i as isize) - table_correction) as u32;
+                        q_off = (src[i as usize] - table_correction) as u32;
                         s_add_to_rps_bucket(
-                            &mut *bucket_array.add((q_off / RPS_BUCKET_SIZE as u32) as usize),
+                            &mut bucket_array[(q_off / RPS_BUCKET_SIZE as u32) as usize],
                             q_off,
                             s_off,
                         );
@@ -617,11 +610,11 @@ pub unsafe extern "C-unwind" fn blast_rps_scan_subject(
                 break;
             }
         }
-        s = s.add(1);
+        s += 1;
     }
 
     /* if we get here, we fell off the end of the sequence */
-    *offset = s.offset_from(abs_start) as i32;
+    *offset = s;
 
     totalhits
 }

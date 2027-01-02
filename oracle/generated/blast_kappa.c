@@ -40,10 +40,6 @@ void oracle_report_blast_kappa(oracle_sink sink, void* ctx)
     F("BlastCompo_SequenceRange", "begin", (*(BlastCompo_SequenceRange*)0), begin);
     F("BlastCompo_SequenceRange", "end", (*(BlastCompo_SequenceRange*)0), end);
     F("BlastCompo_SequenceRange", "context", (*(BlastCompo_SequenceRange*)0), context);
-    R("BlastKappa_SequenceInfo", sizeof((*(BlastKappa_SequenceInfo*)0)), 0, _Alignof(__typeof__((*(BlastKappa_SequenceInfo*)0))));
-    F("BlastKappa_SequenceInfo", "prog_number", (*(BlastKappa_SequenceInfo*)0), prog_number);
-    F("BlastKappa_SequenceInfo", "seq_src", (*(BlastKappa_SequenceInfo*)0), seq_src);
-    F("BlastKappa_SequenceInfo", "seq_arg", (*(BlastKappa_SequenceInfo*)0), seq_arg);
     K("KAPPA_BLASTP_NO_SEG_SEQUENCE@blast_kappa", KAPPA_BLASTP_NO_SEG_SEQUENCE);
     K("KAPPA_TBLASTN_NO_SEG_SEQUENCE@blast_kappa", KAPPA_TBLASTN_NO_SEG_SEQUENCE);
     K("SCALING_FACTOR@blast_kappa", SCALING_FACTOR);

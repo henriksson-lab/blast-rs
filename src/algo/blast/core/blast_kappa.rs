@@ -5,7 +5,7 @@ use crate::algo::blast::core::blast_dynarray::GenCodeString;
 use crate::algo::blast::core::blast_stat::{KbpArray, ScoreRow};
 use crate::algo::blast::core::blast_stat::karlin_blk_of;
 use core::marker::PhantomData;
-use core::ffi::{CStr, c_char};
+use core::ffi::CStr;
 use crate::algo::blast::core::blast_message::BLASTERR_MEMORY;
 use crate::algo::blast::composition_adjustment::compo_heap::{BlastCompo_Heap, blast_compo_heap_initialize, blast_compo_heap_insert, blast_compo_heap_pop, blast_compo_heap_would_insert};
 use crate::algo::blast::composition_adjustment::composition_adjustment::{Blast_CompositionWorkspace, Blast_MatrixInfo, blast_composition_workspace_init, blast_composition_workspace_new, blast_int4_matrix_from_freq, blast_matrix_info_new, blast_read_aa_composition, eStopChar, eXchar};
@@ -15,7 +15,7 @@ use crate::algo::blast::composition_adjustment::redo_alignment::{AlignmentList, 
 use crate::algo::blast::composition_adjustment::smith_waterman::{Blast_ForbiddenRanges, blast_forbidden_ranges_initialize};
 use crate::algo::blast::composition_adjustment::nlm_linear_algebra::Nlm_DenseMatrix;
 use crate::algo::blast::composition_adjustment::unified_pvalues::blast_overall_p_value;
-use crate::algo::blast::core::c_array::{CArray, SeqBytes, ptr, text_ptr};
+use crate::algo::blast::core::c_array::{CArray, SeqBytes};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastSeqLoc, CODON_LENGTH, SBlastTargetTranslation};
 use crate::algo::blast::core::blast_encoding::{BLASTAA_SIZE, EBlastEncoding, eBlastEncodingNcbi4na, eBlastEncodingProtein};
 use crate::algo::blast::core::blast_filter::{blast_filtering_options_from_string, blast_mask_the_residues, blast_set_up_filter};
@@ -307,7 +307,7 @@ pub extern "C-unwind" fn s_get_subject_length(
 ///
 /// @return 0 on success; -1 on failure (can fail because some methods
 ///         of generating evalues use auxiliary structures)
-pub unsafe extern "C-unwind" fn s_hitlist_evaluate_and_purge(
+pub fn s_hitlist_evaluate_and_purge(
     pbest_score: &mut i32,
     pbest_evalue: &mut f64,
     hsp_list: &mut BlastHSPList,
@@ -332,7 +332,7 @@ pub unsafe extern "C-unwind" fn s_hitlist_evaluate_and_purge(
             query_info,
             subject_length,
             sbp,
-            &*ptr(&hit_params.link_hsp_params),
+            hit_params.link_hsp_params.as_deref().expect("sum statistics have parameters for linking"),
             TRUE,
         ) as i32;
     } else {
@@ -361,8 +361,9 @@ pub unsafe extern "C-unwind" fn s_hitlist_evaluate_and_purge(
                 pvalue_for_this_pair,
                 seq_src,
                 subject_length,
-                // no slice: with a unified P value it may be past the last one, as in the original
-                &*query_info.contexts_ptr().offset(context_index as isize),
+                /* the caller has moved context_index past the query: what the original uses is the context of the next query,
+                which is not in the array after the last one (BLAST-B001). There it is the query's own here. */
+                query_info.contexts().get(context_index as usize).or(query_info.contexts().last()).expect("there is a query"),
                 lambda_ratio,
                 subject_id,
             );
@@ -709,7 +710,7 @@ pub fn s_result_hsp_to_distinct_align<'a>(
 ///                              sequence, as computed by the x-drop algorithm
 /// @param newScore              alignment score computed by the x-drop
 ///                              algorithm
-pub unsafe fn s_sw_find_final_ends_using_xdrop(
+pub fn s_sw_find_final_ends_using_xdrop(
     query: &mut BlastCompo_SequenceData,
     query_start: i32,
     query_end: i32,
@@ -736,8 +737,9 @@ pub unsafe fn s_sw_find_final_ends_using_xdrop(
     loop {
         let mut prelim_tback = core::mem::take(&mut gap_align.fwd_prelim_tback);
         xdrop_align_score = align_ex(
-            query.as_mut_ptr().offset(query_start as isize).sub(1),
-            subject.as_mut_ptr().offset(match_start as isize).sub(1),
+            query.part(query_start, query_end - query_start + 1),
+            subject.part(match_start, match_end - match_start + 1),
+            None,
             query_end - query_start + 1,
             match_end - match_start + 1,
             query_alignment_extent,
@@ -768,15 +770,12 @@ pub unsafe fn s_sw_find_final_ends_using_xdrop(
 
 /// BLAST-specific information that is associated with a
 /// BlastCompo_MatchingSequence.
-#[repr(C)]
 pub struct BlastKappa_SequenceInfo {
     /// identifies the type of blast
     /// search being performed. The type
     /// of search determines how sequence
     /// data should be obtained.
     pub prog_number: EBlastProgramType,
-    /// BLAST sequence data source
-    pub seq_src: *const BlastSeqSrc,
     /// argument to GetSequence method
     /// of the BlastSeqSrc (@todo this
     /// structure was designed to be
@@ -796,11 +795,11 @@ pub enum s_LocalData {
 }
 
 /// Release the resources associated with a matching sequence.
-pub unsafe fn s_matching_sequence_release(self_: &mut BlastCompo_MatchingSequence<s_LocalData>) {
+pub fn s_matching_sequence_release(self_: &mut BlastCompo_MatchingSequence<s_LocalData>, seq_src: Option<&BlastSeqSrc>) {
     if let s_LocalData::SequenceInfo(local_data) = &mut self_.local_data
         && self_.length > 0
     {
-        blast_seq_src_release_sequence(&*local_data.seq_src, &mut local_data.seq_arg);
+        blast_seq_src_release_sequence(seq_src.expect("the sequence is from there"), &mut local_data.seq_arg);
     }
     self_.local_data = s_LocalData::Nil;
 }
@@ -1240,7 +1239,7 @@ pub fn s_test_near_identical<C>(
 ///                          subject sequences are translated and there is
 ///                          no other guidance on what code to use
 /// @param subject_index     index of the matching sequence in the database
-pub unsafe fn s_matching_sequence_initialize(
+pub fn s_matching_sequence_initialize(
     self_: &mut BlastCompo_MatchingSequence<s_LocalData>,
     program_number: EBlastProgramType,
     seq_src: &BlastSeqSrc,
@@ -1255,7 +1254,6 @@ pub unsafe fn s_matching_sequence_initialize(
     information */
     let mut seq_info = Box::new(BlastKappa_SequenceInfo {
         prog_number: program_number,
-        seq_src,
         seq_arg: BlastSeqSrcGetSeqArg::default(),
     });
 
@@ -1287,7 +1285,7 @@ pub unsafe fn s_matching_sequence_initialize(
     self_.local_data = s_LocalData::SequenceInfo(seq_info);
     if self_.length == 0 {
         /* Could not obtain the required data */
-        s_matching_sequence_release(self_);
+        s_matching_sequence_release(self_, Some(seq_src));
         return -1;
     } else {
         return 0;
@@ -1649,7 +1647,7 @@ pub fn s_new_alignment_from_gap_align(
 /// @sa new_xdrop_align_type
 ///
 /// The context is in the parameters of gapping in the original.
-pub unsafe fn s_new_alignment_using_xdrop(
+pub fn s_new_alignment_using_xdrop(
     context: &mut BlastKappa_GappingParamsContext,
     pnew_align: &mut AlignmentList<s_Traceback>,
     pquery_end: &mut i32,
@@ -1736,7 +1734,7 @@ pub unsafe fn s_new_alignment_using_xdrop(
 /// @sa redo_one_alignment_type
 ///
 /// The context is in the parameters of gapping in the original.
-pub unsafe fn s_redo_one_alignment(
+pub fn s_redo_one_alignment(
     context: &mut BlastKappa_GappingParamsContext,
     in_align: &BlastCompo_Alignment<&BlastHSP>,
     matrix_adjust_rule: EMatrixAdjustRule,
@@ -1766,8 +1764,8 @@ pub unsafe fn s_redo_one_alignment(
      */
     let status = blast_gapped_alignment_with_traceback(
         context.prog_number,
-        query_data.as_mut_ptr(),
-        subject_data.as_mut_ptr(),
+        SubjectPart::from(query_data.data_and_around()).shifted(1),
+        SubjectPart::from(subject_data.data_and_around()).shifted(1),
         Some(gap_align),
         context.scoring_params,
         q_start,
@@ -1952,16 +1950,15 @@ pub fn s_restore_search(
 /// @param scale_factor    amount by which ungapped parameters should be
 ///                        scaled
 /// @param matrixName      name of the matrix
-pub unsafe fn s_matrix_info_init(
+pub fn s_matrix_info_init(
     self_: &mut Blast_MatrixInfo,
     query_blk: &BLAST_SequenceBlk,
     sbp: &mut BlastScoreBlk,
     scale_factor: f64,
-    matrix_name: *const c_char,
+    matrix_name: &CStr,
 ) -> i32 {
     let mut status: i32 = 0; /* return status */
 
-    let matrix_name = CStr::from_ptr(matrix_name);
     self_.matrix_name = matrix_name.to_owned();
 
     if self_.position_based {
@@ -2022,8 +2019,8 @@ pub fn s_create_word_array(seq_data: &[u8], words: &mut Vec<u64>) -> i32 {
 ///                          internal blast data structure
 ///
 /// @return the new array on success, or NULL on error
-pub unsafe fn s_get_query_info<'a>(
-    query_data: *const u8,
+pub fn s_get_query_info<'a>(
+    query_data: &'a [u8],
     blast_query_info: &BlastQueryInfo,
     skip: bool,
 ) -> Vec<BlastCompo_QueryInfo<'a>> {
@@ -2036,10 +2033,7 @@ pub unsafe fn s_get_query_info<'a>(
             let origin = query_context.query_offset;
             let mut query_info = BlastCompo_QueryInfo {
                 origin,
-                seq: core::slice::from_raw_parts(
-                    query_data.offset(origin as isize),
-                    query_context.query_length as usize,
-                ),
+                seq: &query_data[origin as usize..][..query_context.query_length as usize],
                 composition: Default::default(),
                 eff_search_space: query_context.eff_searchsp as f64,
                 words: vec![],
@@ -2166,7 +2160,7 @@ impl<'a> Blast_RedoAlignCallbacks for s_RedoAlignCallbacks<'_, '_, 'a> {
         full_subject_length: i32,
         gapping_params: &BlastCompo_GappingParams,
     ) -> AlignmentList<s_Traceback> {
-        unsafe {
+        {
             s_redo_one_alignment(
                 self.context,
                 in_align,
@@ -2199,7 +2193,7 @@ impl<'a> Blast_RedoAlignCallbacks for s_RedoAlignCallbacks<'_, '_, 'a> {
         gapping_params: &BlastCompo_GappingParams,
         matrix_adjust_rule: EMatrixAdjustRule,
     ) -> i32 {
-        unsafe {
+        {
             s_new_alignment_using_xdrop(
                 self.context,
                 pnew_align,
@@ -2228,7 +2222,7 @@ pub const NEAR_IDENTICAL_BITS_PER_POSITION: f64 = 1.74;
 /// Read the parameters required for the Blast_RedoOneMatch* functions from
 /// the corresponding parameters in standard BLAST datatypes.  Return a new
 /// object representing these parameters.
-pub unsafe fn s_get_align_params(
+pub fn s_get_align_params(
     context: &mut BlastKappa_GappingParamsContext,
     query_blk: &BLAST_SequenceBlk,
     query_info: &BlastQueryInfo,
@@ -2285,7 +2279,7 @@ pub unsafe fn s_get_align_params(
         query_blk,
         context.gap_align.sbp_mut(),
         context.local_scaling_factor,
-        text_ptr(&context.scoring_params.options.matrix),
+        context.scoring_params.options.matrix.as_deref().expect("there is a matrix"),
     );
     if status != 0 {
         return None;
@@ -2449,7 +2443,7 @@ pub extern "C-unwind" fn s_blast_score_blk_copy(
 
 ///  Recompute alignments for each match found by the gapped BLAST
 ///  algorithm.  Single-thread adapter to Blast_RedoAlignmentCore_MT.
-pub unsafe fn blast_redo_alignment_core(
+pub fn blast_redo_alignment_core(
     program_number: EBlastProgramType,
     query_blk: &BLAST_SequenceBlk,
     query_info: &BlastQueryInfo,
@@ -2487,7 +2481,7 @@ pub unsafe fn blast_redo_alignment_core(
 
 ///  Recompute alignments for each match found by the gapped BLAST
 ///  algorithm.
-pub unsafe fn blast_redo_alignment_core_mt(
+pub fn blast_redo_alignment_core_mt(
     program_number: EBlastProgramType,
     _num_threads: u32,
     query_blk: &BLAST_SequenceBlk,
@@ -2588,7 +2582,7 @@ pub unsafe fn blast_redo_alignment_core_mt(
         }
 
         if compo_adjust_mode as i32 > 1
-            && !blast_frequency_data_is_available(CStr::from_ptr(text_ptr(&scoring_params.options.matrix)))
+            && !blast_frequency_data_is_available(scoring_params.options.matrix.as_deref().expect("there is a matrix"))
         {
             return -1; /* Unsupported matrix */
         }
@@ -2652,7 +2646,7 @@ pub unsafe fn blast_redo_alignment_core_mt(
         i = 0;
         while i < actual_num_threads {
             query_info_tld.push(s_get_query_info(
-                query_blk.sequence.as_ptr(),
+                &query_blk.sequence,
                 query_info,
                 program_number == eBlastTypeBlastx,
             ));
@@ -2707,7 +2701,7 @@ pub unsafe fn blast_redo_alignment_core_mt(
             if compo_adjust_mode as i32 > 1 && position_based == 0 {
                 status_code = blast_composition_workspace_init(
                     n_rrecord_tld[i as usize].insert(blast_composition_workspace_new()),
-                    CStr::from_ptr(text_ptr(&scoring_params.options.matrix)),
+                    scoring_params.options.matrix.as_deref().expect("there is a matrix"),
                 );
                 if status_code != 0 {
                     break 'function_cleanup;
@@ -2792,7 +2786,7 @@ pub unsafe fn blast_redo_alignment_core_mt(
                     let num_queries: i32;
                     let composition_test_index: i32;
                     let mut callbacks: s_RedoAlignCallbacks<'_, '_, '_>; /* with the score matrix */
-                    let p_status_code: *mut i32;
+                    let p_status_code: &mut i32;
                     let mut forbidden: Option<&mut Blast_ForbiddenRanges>;
 
                     /* p-value for this match
@@ -2822,7 +2816,7 @@ pub unsafe fn blast_redo_alignment_core_mt(
                             cols: redo_align_params.matrix_info.cols,
                             hsps: PhantomData,
                         };
-                        p_status_code = &raw mut status_code_tld[tid as usize];
+                        p_status_code = &mut status_code_tld[tid as usize];
                         query_info_ = &mut query_info_tld[tid as usize];
                         num_contexts = num_contexts_tld[tid as usize];
                         num_queries = num_queries_tld[tid as usize];
@@ -3074,7 +3068,7 @@ pub unsafe fn blast_redo_alignment_core_mt(
                     if *p_status_code != 0 {
                         alignments[..num_contexts as usize].fill_with(|| None);
                     }
-                    s_matching_sequence_release(&mut matching_seq);
+                    s_matching_sequence_release(&mut matching_seq, seq_src);
                     if actual_num_threads > 1 && (*p_status_code != 0 || seq_src.is_none()) {
                         interrupt = TRUE;
                         b += 1;

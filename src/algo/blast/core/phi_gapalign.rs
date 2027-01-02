@@ -1,7 +1,5 @@
 //! Port of `include/algo/blast/core/phi_gapalign.h` and `src/algo/blast/core/phi_gapalign.c` (NCBI BLAST+ 2.17.0).
 
-use core::ptr::null_mut;
-use crate::algo::blast::core::blast_stat::ScoreRows;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, SPHIPatternInfo};
 use crate::algo::blast::core::blast_diagnostics::BlastGappedStats;
 use crate::algo::blast::core::blast_extend::BlastInitHitList;
@@ -16,7 +14,6 @@ use crate::algo::blast::core::gapinfo::{GapPrelimEditBlock, eGapAlignDel, eGapAl
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT4_MIN, MAX, MIN, TRUE};
 use crate::algo::blast::core::pattern::{HitArray, PHI_MAX_HIT, PHI_BITS_PACKED_PER_WORD, SPHIPatternSearchBlk, _phi_blast_find_hits_short, _phi_get_right_one_bits, _phi_pattern_words_bitwise_and, _phi_pattern_words_bitwise_or, _phi_pattern_words_left_shift, eMultiWord, eOneWord};
 use crate::algo::blast::core::phi_lookup::kMaskAaAlphabetBits;
-use ncbi_toolkit::c_compat::post_inc;
 
 // ===== src/algo/blast/core/phi_gapalign.c =====
 
@@ -30,8 +27,8 @@ pub const eDeleteCode: EDiagonalState = 20;
 /// Returns the cost of an optimum conversion within highDiag and lowDiag
 /// between two sequence segments and appends such a conversion to the current
 /// script.
-/// @param seq1 Points 1 byte before the start of the first sequence segment [in]
-/// @param seq2 Points 1 byte before the start of the second sequence segment [in]
+/// @param seq1 The first sequence segment [in]
+/// @param seq2 The second sequence segment [in]
 /// @param end1 Length of the first sequence segment [in]
 /// @param end2 Length of the second sequence segment [in]
 /// @param lowDiag Low diagonal for the alignment [in]
@@ -40,9 +37,9 @@ pub const eDeleteCode: EDiagonalState = 20;
 /// @param gapOpen Gap opening cost [in]
 /// @param gapExtend Gap extension cost [in]
 /// @param alignScript Stores traceback information. [out]
-pub unsafe fn s_align(
-    seq1: *const u8,
-    seq2: *const u8,
+pub fn s_align(
+    seq1: &[u8],
+    seq2: &[u8],
     end1: i32,
     end2: i32,
     low_diag: i32,
@@ -60,7 +57,6 @@ pub unsafe fn s_align(
     let mut diag_index: i32; /*loop index over diagonals*/
     let mut leftd: i32;
     let mut rightd: i32; /* diagonal indices for CC, DD, CP and DP */
-    let score_array: *mut BlastGapDP; /*array for dynamic program information*/
     let mut curd: i32; /* current index for CC, DD CP and DP */
     let mut i: i32; /*loop index*/
     let mut index1: i32; /*index on seq1*/
@@ -69,11 +65,11 @@ pub unsafe fn s_align(
     /*dual of temp_indel_score for the case where a
     horizontal edge (insertion) is the last step*/
     let mut temp_hor_score: i32;
-    let mut score_row: *mut BlastGapDP = null_mut(); /*points to a row of CD*/
+    let mut score_row: usize = 0; /*the entry of a row of CD*/
     let mut state_decoder: i32; /*used to decode the edge information in a state*/
     let mut initial_score: i32; /*score to initialize dynamic program entries*/
     let mut matrix_row: &ScoreRow; /*row of score matrix*/
-    let mut state_row: *mut i8; /*holds one row of state*/
+    let mut state_row: &mut [i8]; /*holds one row of state*/
     let mut index2: i32; /*index on seq2*/
     let mut edit_step: i32;
     let mut next_edit_step: i32; /*steps in string conversion sequence*/
@@ -84,32 +80,31 @@ pub unsafe fn s_align(
     band = high_diag - low_diag + 1;
 
     /* Allocate array of scores. */
-    let mut scores = vec![BlastGapDP::default(); (band + 2) as usize];
-    score_array = scores.as_mut_ptr();
+    let mut score_array = vec![BlastGapDP::default(); (band + 2) as usize]; /*array for dynamic program information*/
 
-    let mut states = vec![0i8; ((end1 + 1) * (band + 2)) as usize];
     /*stores dynamic program information*/
-    let state: Vec<*mut i8> = states.chunks_exact_mut((band + 2) as usize).map(|row| row.as_mut_ptr()).collect();
+    let mut states = vec![0i8; ((end1 + 1) * (band + 2)) as usize];
+    let mut state: Vec<&mut [i8]> = states.chunks_exact_mut((band + 2) as usize).collect();
 
     /* Initialization */
     leftd = 1 - low_diag;
     rightd = high_diag - low_diag + 1;
 
-    (*score_array.offset(leftd as isize)).best = 0;
-    *state[0].offset(leftd as isize) = -1;
+    score_array[leftd as usize].best = 0;
+    state[0][leftd as usize] = -1;
     initial_score = -gap_open;
     diag_index = leftd + 1;
     while diag_index <= rightd {
         initial_score = initial_score - gap_extend;
-        (*score_array.offset(diag_index as isize)).best = initial_score;
-        (*score_array.offset((diag_index - 1) as isize)).best_gap = initial_score - gap_cost;
-        *state[0].offset(diag_index as isize) = eDiagonalInsert as i8;
+        score_array[diag_index as usize].best = initial_score;
+        score_array[(diag_index - 1) as usize].best_gap = initial_score - gap_cost;
+        state[0][diag_index as usize] = eDiagonalInsert as i8;
         diag_index += 1;
     }
-    (*score_array.offset((rightd + 1) as isize)).best = k_min_score;
-    (*score_array.offset(rightd as isize)).best_gap = k_min_score;
-    (*score_array.offset((leftd - 1) as isize)).best_gap = -gap_cost;
-    (*score_array.offset((leftd - 1) as isize)).best = k_min_score;
+    score_array[(rightd + 1) as usize].best = k_min_score;
+    score_array[rightd as usize].best_gap = k_min_score;
+    score_array[(leftd - 1) as usize].best_gap = -gap_cost;
+    score_array[(leftd - 1) as usize].best = k_min_score;
     i = 1;
     while i <= end1 {
         if i > end2 - high_diag {
@@ -118,13 +113,13 @@ pub unsafe fn s_align(
         if leftd > 1 {
             leftd -= 1;
         }
-        matrix_row = matrix.row(*seq1.offset(i as isize) as usize);
-        temp_indel_score = (*score_array.offset(leftd as isize)).best_gap;
+        matrix_row = &matrix[seq1[i as usize - 1] as usize];
+        temp_indel_score = score_array[leftd as usize].best_gap;
         next_state = 0;
         index2 = leftd + low_diag - 1 + i;
         if index2 > 0 {
-            temp_sub_score = (*score_array.offset(leftd as isize)).best
-                + *matrix_row.get_unchecked(*seq2.offset(index2 as isize) as usize);
+            temp_sub_score = score_array[leftd as usize].best
+                + matrix_row[seq2[index2 as usize - 1] as usize];
         }
         if temp_indel_score > temp_sub_score || index2 <= 0 {
             temp_sub_score = temp_indel_score;
@@ -137,43 +132,46 @@ pub unsafe fn s_align(
                 temp_indel_score
             }) >= temp_hor_score
             {
-                (*score_array.offset((leftd - 1) as isize)).best_gap = temp_indel_score;
+                score_array[(leftd - 1) as usize].best_gap = temp_indel_score;
                 next_state += eDeleteCode as i32;
             } else {
-                (*score_array.offset((leftd - 1) as isize)).best_gap = temp_hor_score;
+                score_array[(leftd - 1) as usize].best_gap = temp_hor_score;
             }
         }
-        state_row = state[i as usize].offset(leftd as isize);
-        *post_inc!(state_row) = next_state as i8;
-        (*score_array.offset(leftd as isize)).best = temp_sub_score;
+        state_row = &mut state[i as usize][leftd as usize..];
+        state_row[0] = next_state as i8;
+        score_array[leftd as usize].best = temp_sub_score;
         curd = leftd + 1;
-        score_row = score_array.offset(curd as isize);
+        score_row = curd as usize;
         while curd <= rightd {
-            temp_sub_score = (*score_row).best
-                + *matrix_row.get_unchecked(*seq2.offset((curd + low_diag - 1 + i) as isize) as usize);
-            temp_indel_score = (*score_row).best_gap;
+            temp_sub_score = score_array[score_row].best
+                + matrix_row[seq2[(curd + low_diag - 1 + i) as usize - 1] as usize];
+            temp_indel_score = score_array[score_row].best_gap;
             if temp_indel_score > temp_sub_score {
                 if temp_indel_score > temp_hor_score {
-                    (*score_row).best = temp_indel_score;
+                    score_array[score_row].best = temp_indel_score;
                     temp_hor_score -= gap_extend;
-                    (*post_inc!(score_row).sub(1)).best_gap = temp_indel_score - gap_extend;
-                    *post_inc!(state_row) =
+                    score_array[score_row - 1].best_gap = temp_indel_score - gap_extend;
+                    score_row += 1;
+                    state_row[(curd - leftd) as usize] =
                         (eDeleteCode as i32 + eInsertCode as i32 + eDiagonalDelete as i32) as i8;
                 } else {
-                    (*score_row).best = temp_hor_score;
+                    score_array[score_row].best = temp_hor_score;
                     temp_hor_score -= gap_extend;
-                    (*post_inc!(score_row).sub(1)).best_gap = temp_indel_score - gap_extend;
-                    *post_inc!(state_row) =
+                    score_array[score_row - 1].best_gap = temp_indel_score - gap_extend;
+                    score_row += 1;
+                    state_row[(curd - leftd) as usize] =
                         (eDeleteCode as i32 + eInsertCode as i32 + eDiagonalInsert as i32) as i8;
                 }
             } else if temp_hor_score > temp_sub_score {
-                (*score_row).best = temp_hor_score;
+                score_array[score_row].best = temp_hor_score;
                 temp_hor_score -= gap_extend;
-                (*post_inc!(score_row).sub(1)).best_gap = temp_indel_score - gap_extend;
-                *post_inc!(state_row) =
+                score_array[score_row - 1].best_gap = temp_indel_score - gap_extend;
+                score_row += 1;
+                state_row[(curd - leftd) as usize] =
                     (eDeleteCode as i32 + eInsertCode as i32 + eDiagonalInsert as i32) as i8;
             } else {
-                (*score_row).best = temp_sub_score;
+                score_array[score_row].best = temp_sub_score;
                 if ({
                     temp_sub_score -= gap_cost;
                     temp_sub_score
@@ -192,11 +190,13 @@ pub unsafe fn s_align(
                         temp_indel_score
                     })
                 {
-                    *post_inc!(state_row) = next_state as i8;
-                    (*post_inc!(score_row).sub(1)).best_gap = temp_sub_score;
+                    state_row[(curd - leftd) as usize] = next_state as i8;
+                    score_array[score_row - 1].best_gap = temp_sub_score;
+                    score_row += 1;
                 } else {
-                    *post_inc!(state_row) = (next_state + eDeleteCode as i32) as i8;
-                    (*post_inc!(score_row).sub(1)).best_gap = temp_indel_score;
+                    state_row[(curd - leftd) as usize] = (next_state + eDeleteCode as i32) as i8;
+                    score_array[score_row - 1].best_gap = temp_indel_score;
+                    score_row += 1;
                 }
             }
             curd += 1;
@@ -205,7 +205,7 @@ pub unsafe fn s_align(
     }
 
     /* decide which path to be traced back */
-    score = (*score_row.sub(1)).best;
+    score = score_array[score_row - 1].best;
 
     /*holds instruction for string-to-string edit*/
     let mut edit_instructions = Vec::with_capacity((end1 + end2) as usize);
@@ -214,7 +214,7 @@ pub unsafe fn s_align(
     edit_step = 0;
     while index1 >= 0 {
         next_edit_step = ({
-            state_decoder = *state[index1 as usize].offset(diag_index as isize) as i32;
+            state_decoder = state[index1 as usize][diag_index as usize] as i32;
             state_decoder
         }) % eInsertCode as i32;
         if state_decoder == -1 {
@@ -275,9 +275,9 @@ pub extern "C-unwind" fn s_gap_cost(gap_open: i32, gap_extend: i32, length: i32)
 /// @param gapExtend Gap extension penalty [in]
 /// @param alignScript Stores traceback information [in] [out]
 /// @return Alignment score.
-pub unsafe fn s_banded_align(
-    seq1: *const u8,
-    seq2: *const u8,
+pub fn s_banded_align(
+    seq1: &[u8],
+    seq2: &[u8],
     start1: i32,
     start2: i32,
     mut low_diag: i32,
@@ -309,7 +309,7 @@ pub unsafe fn s_banded_align(
         i = 1;
         while i <= start1 {
             gap_prelim_edit_block_add(align_script, eGapAlignSub, 1);
-            score += matrix.at(*seq1.offset(i as isize) as usize, *seq2.offset(i as isize) as usize);
+            score += matrix[seq1[i as usize - 1] as usize][seq2[i as usize - 1] as usize];
             i += 1;
         }
         return score;
@@ -466,9 +466,9 @@ pub fn s_phi_get_extra_long_pattern(seq: &[u8], hit_array: &mut [i32], pattern_b
 /// @param score_matrix Scoring matrix [in]
 /// @param pattern_blk Structure with information about pattern [in]
 /// @return Score for this alignment.
-pub unsafe fn s_phi_blast_align_patterns(
-    mut query_seq: *const u8,
-    mut db_seq: *const u8,
+pub fn s_phi_blast_align_patterns(
+    mut query_seq: &[u8],
+    mut db_seq: &[u8],
     len_query_seq: i32,
     len_db_seq: i32,
     align_script: &mut GapPrelimEditBlock,
@@ -504,8 +504,8 @@ pub unsafe fn s_phi_blast_align_patterns(
     let matrix: &[ScoreRow] = &score_matrix.data;
     let pattern_blk: &SPHIPatternSearchBlk = &*pattern_blk;
     let multiword_items = pattern_blk.long_items();
-    let query = core::slice::from_raw_parts(query_seq, len_query_seq.max(0) as usize);
-    let db = core::slice::from_raw_parts(db_seq, len_db_seq.max(0) as usize);
+    let query = &query_seq[..len_query_seq.max(0) as usize];
+    let db = &db_seq[..len_db_seq.max(0) as usize];
 
     gap_open = score_options.gap_open;
     gap_extend = score_options.gap_extend;
@@ -563,8 +563,8 @@ pub unsafe fn s_phi_blast_align_patterns(
                         gap_prelim_edit_block_add(align_script, eGapAlignSub, query_var_size);
                     } else {
                         local_score += s_banded_align(
-                            query_seq.sub(1),
-                            db_seq.sub(1),
+                            query_seq,
+                            db_seq,
                             query_var_size,
                             db_var_size,
                             k_band_low,
@@ -576,16 +576,16 @@ pub unsafe fn s_phi_blast_align_patterns(
                         );
                     }
                     query_match_offset += query_var_size;
-                    query_seq = query_seq.offset(query_var_size as isize);
+                    query_seq = &query_seq[query_var_size as usize..];
                     db_match_offset += db_var_size;
-                    db_seq = db_seq.offset(db_var_size as isize);
+                    db_seq = &db_seq[db_var_size as usize..];
                 }
 
                 gap_prelim_edit_block_add(align_script, eGapAlignSub, 1);
                 query_match_offset += 1;
-                query_seq = query_seq.add(1);
+                query_seq = &query_seq[1..];
                 db_match_offset += 1;
-                db_seq = db_seq.add(1);
+                db_seq = &db_seq[1..];
                 db_var_size = 0;
                 query_var_size = db_var_size;
             }
@@ -614,8 +614,8 @@ pub unsafe fn s_phi_blast_align_patterns(
             gap_prelim_edit_block_add(align_script, eGapAlignSub, 1);
             pattern_pos_query += 1;
             pattern_pos_db += 1;
-            query_seq = query_seq.add(1);
-            db_seq = db_seq.add(1);
+            query_seq = &query_seq[1..];
+            db_seq = &db_seq[1..];
         } else {
             query_match_offset = 0;
             while multiword_items.input_pattern_masked[pattern_pos_query as usize] == kMaskAaAlphabetBits
@@ -634,8 +634,8 @@ pub unsafe fn s_phi_blast_align_patterns(
             if query_match_offset == db_match_offset {
                 loop {
                     gap_prelim_edit_block_add(align_script, eGapAlignSub, 1);
-                    query_seq = query_seq.add(1);
-                    db_seq = db_seq.add(1);
+                    query_seq = &query_seq[1..];
+                    db_seq = &db_seq[1..];
                     query_match_offset -= 1;
                     if !(query_match_offset > 0) {
                         break;
@@ -643,8 +643,8 @@ pub unsafe fn s_phi_blast_align_patterns(
                 }
             } else {
                 local_score += s_banded_align(
-                    query_seq.sub(1),
-                    db_seq.sub(1),
+                    query_seq,
+                    db_seq,
                     query_match_offset,
                     db_match_offset,
                     k_band_low,
@@ -654,8 +654,8 @@ pub unsafe fn s_phi_blast_align_patterns(
                     gap_extend,
                     align_script,
                 );
-                query_seq = query_seq.offset(query_match_offset as isize);
-                db_seq = db_seq.offset(db_match_offset as isize);
+                query_seq = &query_seq[query_match_offset as usize..];
+                db_seq = &db_seq[db_match_offset as usize..];
             }
         }
     }
@@ -673,7 +673,7 @@ pub unsafe fn s_phi_blast_align_patterns(
 /// @param subject_offset Start of pattern in subject [in]
 /// @param query_length Length of pattern in query [in]
 /// @param subject_length Length of pattern in subject [in]
-pub unsafe extern "C-unwind" fn s_phi_gapped_alignment(
+pub fn s_phi_gapped_alignment(
     query_blk: &BLAST_SequenceBlk,
     subject_blk: &BLAST_SequenceBlk,
     gap_align: Option<&mut BlastGapAlignStruct>,
@@ -691,8 +691,8 @@ pub unsafe extern "C-unwind" fn s_phi_gapped_alignment(
     let mut score_left: i32;
     let mut private_q_start: i32 = 0;
     let mut private_s_start: i32 = 0;
-    let query: *const u8;
-    let subject: *const u8;
+    let query: &[u8];
+    let subject: &[u8];
 
     let Some(gap_align) = gap_align else {
         return -1;
@@ -700,8 +700,8 @@ pub unsafe extern "C-unwind" fn s_phi_gapped_alignment(
 
     q_length = query_offset;
     s_length = subject_offset;
-    query = query_blk.sequence.as_ptr();
-    subject = subject_blk.sequence.as_ptr();
+    query = &query_blk.sequence;
+    subject = &subject_blk.sequence;
 
     found_start = FALSE;
     found_end = FALSE;
@@ -711,8 +711,8 @@ pub unsafe extern "C-unwind" fn s_phi_gapped_alignment(
     if q_length != 0 && s_length != 0 {
         found_start = TRUE;
         score_left = blast_semi_gapped_align(
-            query,
-            subject,
+            &query[..q_length as usize],
+            &subject[..s_length as usize],
             q_length,
             s_length,
             &mut private_q_start,
@@ -739,8 +739,8 @@ pub unsafe extern "C-unwind" fn s_phi_gapped_alignment(
         found_end = TRUE;
         let (mut query_stop, mut subject_stop) = (gap_align.query_stop, gap_align.subject_stop);
         score_right = blast_semi_gapped_align(
-            query.offset(q_length as isize),
-            subject.offset(s_length as isize),
+            &query[q_length as usize + 1..query_blk.length as usize],
+            &subject[s_length as usize + 1..subject_blk.length as usize],
             query_blk.length - q_length - 1,
             subject_blk.length - s_length - 1,
             &mut query_stop,
@@ -793,7 +793,7 @@ pub unsafe extern "C-unwind" fn s_phi_gapped_alignment(
 ///   for compatiability.  Normally true here indicates that an
 ///   overrun was detected. [out]
 /// @return Status, 0 on success, -1 on failure.
-pub unsafe fn phi_get_gapped_score(
+pub fn phi_get_gapped_score(
     _program_number: EBlastProgramType,
     query: Option<&BLAST_SequenceBlk>,
     query_info: &BlastQueryInfo,
@@ -915,9 +915,9 @@ pub unsafe fn phi_get_gapped_score(
 /// @param s_pat_length Length of this pattern in subject. [in]
 /// @param pattern_blk Detailed pattern information. [in]
 /// @return Status, 0 on success, -1 on failure.
-pub unsafe extern "C-unwind" fn phi_gapped_alignment_with_traceback(
-    query: *const u8,
-    subject: *const u8,
+pub fn phi_gapped_alignment_with_traceback(
+    query: &[u8],
+    subject: &[u8],
     gap_align: Option<&mut BlastGapAlignStruct>,
     score_params: Option<&BlastScoringParameters>,
     mut q_start: i32,
@@ -947,8 +947,8 @@ pub unsafe extern "C-unwind" fn phi_gapped_alignment_with_traceback(
 
     let mut prelim_tback = core::mem::take(&mut (*gap_align).rev_prelim_tback);
     score_left = blast_semi_gapped_align(
-        query,
-        subject,
+        &query[..q_start as usize],
+        &subject[..s_start as usize],
         q_start,
         s_start,
         &mut private_q_length,
@@ -966,8 +966,8 @@ pub unsafe extern "C-unwind" fn phi_gapped_alignment_with_traceback(
     (*gap_align).subject_start = s_start - private_s_length;
 
     s_phi_blast_align_patterns(
-        query.offset(q_start as isize),
-        subject.offset(s_start as isize),
+        &query[q_start as usize..],
+        &subject[s_start as usize..],
         q_pat_length,
         s_pat_length,
         &mut pat_prelim_tback,
@@ -990,8 +990,8 @@ pub unsafe extern "C-unwind" fn phi_gapped_alignment_with_traceback(
         found_end = TRUE;
         let mut prelim_tback = core::mem::take(&mut (*gap_align).fwd_prelim_tback);
         score_right = blast_semi_gapped_align(
-            query.offset(q_start as isize),
-            subject.offset(s_start as isize),
+            &query[q_start as usize + 1..query_length as usize],
+            &subject[s_start as usize + 1..subject_length as usize],
             query_length - q_start - 1,
             subject_length - s_start - 1,
             &mut private_q_length,

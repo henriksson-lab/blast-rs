@@ -147,7 +147,7 @@ pub const OFFSET_ARRAY_SIZE: i32 = 4096;
 /// @param rps_info Structure containing RPS blast setup information [in]
 /// @param error_msg message with warning or errors [in|out]
 /// @param seqsrc Database sequences [in]
-pub unsafe fn lookup_table_wrap_init(
+pub fn lookup_table_wrap_init(
     query: Option<&mut BLAST_SequenceBlk>,
     lookup_options: &LookupTableOptions,
     query_options: Option<&QuerySetUpOptions>,
@@ -185,7 +185,7 @@ pub unsafe fn lookup_table_wrap_init(
 /// @param error_msg message with warning or errors [in|out]
 /// @param seqsrc Database sequences [in]
 /// @param num_threads Number of threads to use [in]
-pub unsafe fn lookup_table_wrap_init_mt(
+pub fn lookup_table_wrap_init_mt(
     query: Option<&mut BLAST_SequenceBlk>,
     lookup_options: &LookupTableOptions,
     query_options: Option<&QuerySetUpOptions>,
@@ -353,7 +353,11 @@ pub unsafe fn lookup_table_wrap_init_mt(
         eRPSLookupTable => {
             {
                 let mut lut = None;
-                rps_lookup_table_new(rps_info.expect("a database of profiles has it"), &mut lut);
+                /* The original goes on without the table if the file is damaged */
+                let status = rps_lookup_table_new(rps_info.expect("a database of profiles has it"), &mut lut);
+                if status != 0 {
+                    return status;
+                }
 
                 /* if the alphabet size from the RPS database is too
                 small, mask all unsupported query letters */

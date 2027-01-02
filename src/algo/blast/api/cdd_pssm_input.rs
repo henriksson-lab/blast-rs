@@ -118,7 +118,7 @@ impl CHitSegment {
 
     fn x_fill_residue_counts(&mut self, db_oid: usize, profile_data: &CBlastRPSInfo) -> Result<(), CException> {
         // Get weighted residue counts for CD
-        let counts: &[TFreqs] = profile_data.frequencies()?.get(db_oid, kAlphabetSize)?;
+        let counts: &[i32] = profile_data.frequencies()?.get(db_oid, kAlphabetSize)?;
         // correct for the extra sentinel column
         debug_assert!(self.m_SubjectRange.get_to() < (counts.len() / kAlphabetSize) as i32);
 
@@ -126,9 +126,9 @@ impl CHitSegment {
         let columns = counts.chunks_exact(kAlphabetSize).skip(self.m_SubjectRange.get_from() as usize);
         for (wfreqs, column) in self.m_WFreqsData.chunks_exact_mut(kAlphabetSize).zip(columns) {
             // column-normalize residue counts
-            let sum_freqs = column.iter().fold(0 as TFreqs, |sum, c| sum.wrapping_add(*c));
+            let sum_freqs = column.iter().fold(0 as TFreqs, |sum, c| sum.wrapping_add(*c as TFreqs));
             for (wfreq, count) in wfreqs.iter_mut().zip(column) {
-                *wfreq = *count as f64 / sum_freqs as f64;
+                *wfreq = *count as TFreqs as f64 / sum_freqs as f64;
             }
         }
         Ok(())
@@ -139,7 +139,7 @@ impl CHitSegment {
         let data = profile_data.observations()?.get(db_oid, 1)?;
         let mut obsr: Vec<TObsr> = vec![];
         for run in data.chunks_exact(2) {
-            obsr.extend(std::iter::repeat_n(run[0], (run[1] as i32).max(0) as usize));
+            obsr.extend(std::iter::repeat_n(run[0] as TObsr, run[1].max(0) as usize));
         }
 
         for (iobsr, obsr) in self.m_Iobsr.iter_mut().zip(&obsr[self.m_SubjectRange.get_from() as usize..]) {

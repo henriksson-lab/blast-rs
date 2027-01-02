@@ -3,6 +3,7 @@
 //! Most structures of the core have arrays as a pointer, whose length is known from something else. The tests give the structures of both
 //! sides to the same functions, so they have to remain the same in memory.
 
+use core::any::Any;
 use core::alloc::Layout;
 use core::ffi::{CStr, c_char};
 use core::marker::PhantomData;
@@ -315,12 +316,23 @@ pub fn text_ptr(text: &Option<CText>) -> *const c_char {
     text.as_ref().map_or(null(), |t| t.as_ptr())
 }
 
+/// Types that are valid with any bytes
+///
+/// # Safety
+/// The type has no padding, and no value that is not allowed.
+pub unsafe trait Number {}
+// SAFETY: they are numbers
+unsafe impl Number for i32 {}
+// SAFETY: as above
+unsafe impl Number for u32 {}
+
 /// A part of an array that the parts share and free with the last one, or of memory that somebody else keeps, as a database does.
 /// Empty, and without memory, by default.
 pub struct Shared<T> {
     start: *const T,
     len: usize,
-    owner: Option<Arc<CArray<T>>>,
+    /// What keeps the memory: an array, or a mapped file
+    owner: Option<Arc<dyn Any + Send + Sync>>,
 }
 
 /// The residues of a sequence
@@ -344,7 +356,7 @@ impl<T> Default for Shared<T> {
     }
 }
 
-impl<T> From<CArray<T>> for Shared<T> {
+impl<T: Send + Sync + 'static> From<CArray<T>> for Shared<T> {
     fn from(bytes: CArray<T>) -> Self {
         Shared { start: bytes.raw(), len: bytes.len(), owner: Some(Arc::new(bytes)) }
     }
@@ -356,6 +368,27 @@ impl<T> Shared<T> {
     #[inline]
     pub unsafe fn lent(start: *const T, len: usize) -> Self {
         Shared { start, len, owner: None }
+    }
+
+    /// The numbers in memory that `owner` keeps, as that of a mapped file. Incomplete ones at the end are left out.
+    /// Nothing if the memory isn't aligned for them.
+    pub fn of_bytes(owner: Arc<impl AsRef<[u8]> + Send + Sync + 'static>) -> Option<Self>
+    where
+        T: Number,
+    {
+        let bytes: &[u8] = (*owner).as_ref();
+        // SAFETY: a `Number` can have any bytes
+        let (before, numbers, _) = unsafe { bytes.align_to::<T>() };
+        if !before.is_empty() {
+            return None;
+        }
+        Some(Shared { start: numbers.as_ptr(), len: numbers.len(), owner: Some(owner.clone()) })
+    }
+
+    /// Groups of `N` elements. Incomplete ones at the end are left out.
+    pub fn groups<const N: usize>(&self) -> Shared<[T; N]> {
+        let (groups, _) = self.as_chunks::<N>();
+        Shared { start: groups.as_ptr(), len: groups.len(), owner: self.owner.clone() }
     }
 
     /// Is there no memory, as in a null pointer?
@@ -379,6 +412,12 @@ impl<T> Shared<T> {
         assert!(offset <= self.len, "a part is within its array");
         // SAFETY: that was checked
         Shared { start: unsafe { self.start.add(offset) }, len: self.len - offset, owner: self.owner.clone() }
+    }
+
+    /// The first `len` elements
+    pub fn first(&self, len: usize) -> Self {
+        assert!(len <= self.len, "a part is within its array");
+        Shared { start: self.start, len, owner: self.owner.clone() }
     }
 
     /// As `after()`, without a share in the memory

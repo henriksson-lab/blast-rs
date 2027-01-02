@@ -2,10 +2,10 @@
 
 use crate::algo::blast::core::blast_stat::ScoreRows;
 use crate::algo::blast::core::blast_stat::ScoreRow;
-use crate::algo::blast::core::c_array::{array_ptr, ptr_mut};
+use crate::algo::blast::core::c_array::ptr_mut;
 use crate::algo::blast::core::blast_aalookup::{BlastAaLookupTable, BlastCompressedAaLookupTable, BlastRPSLookupTable, RPSBucket};
 use crate::algo::blast::core::blast_aascan::{TAaScanSubjectFunction, blast_rps_scan_subject};
-use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastOffsetPair, NUM_FRAMES};
+use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastOffsetPair, BlastOffsetPair_qs_offsets, NUM_FRAMES};
 use crate::algo::blast::core::blast_diagnostics::{BlastUngappedStats, blast_ungapped_stats_update};
 use crate::algo::blast::core::blast_extend::{BLAST_DiagTable, BlastInitHitList, Blast_ExtendWord, DiagStruct, blast_extend_word_exit, blast_init_hit_list_sort_by_score, blast_save_init_hsp};
 use crate::algo::blast::core::blast_options::eAaLookupTable;
@@ -204,10 +204,11 @@ pub unsafe fn s_blast_rps_word_finder_two_hit(
         totalhits += hits;
         /* for each region of the concatenated database */
         i = 0;
-        while i < (*lookup).num_buckets {
-            let curr_bucket: *mut RPSBucket = array_ptr(&(*lookup).bucket_array).offset(i as isize);
-            let offset_pairs: *mut BlastOffsetPair = (*curr_bucket).offset_pairs.raw();
-            hits = (*curr_bucket).num_filled;
+        let bucket_array: &[RPSBucket] = &lookup.bucket_array.lock().unwrap();
+        while i < lookup.num_buckets {
+            let curr_bucket = &bucket_array[i as usize];
+            hits = curr_bucket.num_filled;
+            let offset_pairs = &curr_bucket.offset_pairs[..hits as usize];
 
             /* handle each hit in the neighborhood. Because the neighborhood
             is small and there should be many hits there, proceeding one
@@ -216,8 +217,7 @@ pub unsafe fn s_blast_rps_word_finder_two_hit(
             in the concatenated database, reusing PSSM data as well. */
             j = 0;
             while j < hits {
-                let query_offset: u32 = (*offset_pairs.offset(j as isize)).qs_offsets.q_off;
-                let subject_offset: u32 = (*offset_pairs.offset(j as isize)).qs_offsets.s_off;
+                let BlastOffsetPair_qs_offsets { q_off: query_offset, s_off: subject_offset } = *offset_pairs[j as usize].qs();
 
                 /* calculate the diagonal associated with this query-subject
                 pair */
@@ -582,10 +582,11 @@ pub unsafe fn s_blast_rps_word_finder_one_hit(
 
         totalhits += hits;
         i = 0;
-        while i < (*lookup).num_buckets {
-            let curr_bucket: *mut RPSBucket = array_ptr(&(*lookup).bucket_array).offset(i as isize);
-            let offset_pairs: *mut BlastOffsetPair = (*curr_bucket).offset_pairs.raw();
-            hits = (*curr_bucket).num_filled;
+        let bucket_array: &[RPSBucket] = &lookup.bucket_array.lock().unwrap();
+        while i < lookup.num_buckets {
+            let curr_bucket = &bucket_array[i as usize];
+            hits = curr_bucket.num_filled;
+            let offset_pairs = &curr_bucket.offset_pairs[..hits as usize];
 
             /* handle each hit in the neighborhood. Because the neighborhood
             is small and there should be many hits there, proceeding one
@@ -594,8 +595,7 @@ pub unsafe fn s_blast_rps_word_finder_one_hit(
             in the concatenated database, reusing PSSM data as well. */
             j = 0;
             while j < hits {
-                let query_offset: u32 = (*offset_pairs.offset(j as isize)).qs_offsets.q_off;
-                let subject_offset: u32 = (*offset_pairs.offset(j as isize)).qs_offsets.s_off;
+                let BlastOffsetPair_qs_offsets { q_off: query_offset, s_off: subject_offset } = *offset_pairs[j as usize].qs();
                 diag_coord = (subject_offset.wrapping_sub(query_offset) & diag_mask as u32) as i32;
                 diff = (subject_offset.wrapping_sub(((*diag_array.offset(diag_coord as isize)).last_hit() - diag_offset) as u32))
                     as i32;

@@ -2,9 +2,7 @@
 
 use ncbi_toolkit::c_compat::qsort_slice;
 use std::sync::Arc;
-use std::ptr::null;
 use crate::algo::blast::core::blast_encoding::kNuclSentinel;
-use crate::algo::blast::core::blast_stat::ScoreRows;
 use crate::algo::blast::core::c_array::{SeqBytes, Shared};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, CODON_LENGTH, COMPRESSION_RATIO, NUM_FRAMES};
 use crate::algo::blast::core::blast_diagnostics::BlastGappedStats;
@@ -23,7 +21,6 @@ use crate::algo::blast::core::greedy_align::{GREEDY_MAX_COST, GREEDY_MAX_COST_FR
 use crate::algo::blast::core::jumper::{JumperGapAlign, jumper_gap_align_new};
 use crate::algo::blast::core::ncbi_math::blast_gdb3;
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT4_MIN, MAX, MIN, TRUE};
-use ncbi_toolkit::c_compat::{post_inc, pre_inc};
 
 // ===== include/algo/blast/core/blast_gapalign.h =====
 
@@ -50,9 +47,10 @@ pub struct BlastGapAlignStruct {
     /// Structure to keep extension
     /// state information
     pub state_struct: Vec<GapStateArrayStruct>,
-    /// The rows of the traceback in state_struct, and the offset into the subject of the start of each:
+    /// The rows of the traceback: the number of the array of state_struct, where in it the row begins, and the offset into the
+    /// subject of its start:
     /// kept from one alignment to the next, as the original allocates them for each
-    pub edit_script_rows: Vec<(*mut u8, i32)>,
+    pub edit_script_rows: Vec<(usize, usize, i32)>,
     /// The traceback (gap) information
     pub edit_script: Option<Box<GapEditScript>>,
     /// traceback from right extensions
@@ -153,8 +151,8 @@ pub const CHUNKSIZE: i32 = 2097152;
 ///        array [in]
 /// @param length The length for which the state structure has to be
 ///        found [in]
-/// @return The found or created state structure
-pub fn s_gap_get_state(head: &mut Vec<GapStateArrayStruct>, mut length: i32) -> &mut GapStateArrayStruct {
+/// @return The number of the found or created state structure
+pub fn s_gap_get_state(head: &mut Vec<GapStateArrayStruct>, mut length: i32) -> usize {
     let chunksize: i32 = MAX(CHUNKSIZE, length + length / 3);
 
     length += length / 3; /* Add on about 30% so the end will get reused. */
@@ -167,8 +165,7 @@ pub fn s_gap_get_state(head: &mut Vec<GapStateArrayStruct>, mut length: i32) -> 
         head[index].state_array = vec![0; chunksize as usize];
     }
 
-    let states = head;
-    &mut states[index]
+    index
 }
 
 /// Remove a state from a state structure
@@ -328,9 +325,10 @@ pub const SCRIPT_EXTEND_GAP_A: i32 = 0x10;
 /// continue a gap in B
 pub const SCRIPT_EXTEND_GAP_B: i32 = 0x40;
 
-pub unsafe fn align_ex(
-    a: *const u8,
-    b: *const u8,
+pub fn align_ex(
+    a: &[u8],
+    b: &[u8],
+    beyond: Option<u8>,
     m: i32,
     n: i32,
     a_offset: &mut i32,
@@ -341,53 +339,428 @@ pub unsafe fn align_ex(
     query_offset: i32,
     reversed: Boolean,
     reverse_sequence: Boolean,
+    fence_hit: Option<&mut Boolean>,
+) -> i32 {
+    /// One copy for each direction, as the innermost loop is small
+    #[inline(never)]
+    fn align<const REVERSE: bool>(
+        a: &[u8],
+        b: &[u8],
+        beyond: Option<u8>,
+        m: i32,
+        n: i32,
+        a_offset: &mut i32,
+        b_offset: &mut i32,
+        edit_block: &mut GapPrelimEditBlock,
+        gap_align: &mut BlastGapAlignStruct,
+        score_params: &BlastScoringParameters,
+        query_offset: i32,
+        reversed: Boolean,
+        mut fence_hit: Option<&mut Boolean>,
+    ) -> i32 {
+        /* See Blast_SemiGappedAlign for more general comments on
+        what this code is doing; comments in this function
+        only apply to the traceback computations */
+        let mut i: i32;
+        let mut a_index: i32;
+        let mut b_index: i32;
+        let mut b_size: i32;
+        let mut first_b_index: i32;
+        let mut last_b_index: i32;
+        let gap_open: i32;
+        let gap_extend: i32;
+        let gap_open_extend: i32;
+        let mut x_dropoff: i32;
+        let mut best_score: i32;
+
+        let matrix: &[ScoreRow];
+        let mut pssm: &[ScoreRow] = &[];
+        let mut matrix_row: &ScoreRow = &[0; _];
+
+        let mut score: i32;
+        let mut score_gap_row: i32;
+        let mut score_gap_col: i32;
+        let mut next_score: i32;
+
+        let mut state_struct: &mut GapStateArrayStruct;
+        let mut edit_script_row: &mut [u8];
+        /* the rows, and the offset into B of the start of each */
+        let edit_script: &mut Vec<(usize, usize, i32)>;
+        let mut orig_b_index: i32;
+        let mut script: u8;
+        let mut next_script: u8;
+        let mut script_row: u8;
+        let mut script_col: u8;
+        let num_extra_cells: i32;
+        'done: {
+            matrix = &score_matrix(gap_align.sbp.as_deref().expect("there is scoring information")).data;
+            if gap_align.position_based != 0 {
+                pssm = pssm_data(gap_align.sbp.as_deref().expect("there is scoring information"));
+            }
+
+            *a_offset = 0;
+            *b_offset = 0;
+            gap_open = score_params.gap_open;
+            gap_extend = score_params.gap_extend;
+            gap_open_extend = gap_open + gap_extend;
+            x_dropoff = gap_align.gap_x_dropoff;
+
+            if x_dropoff < gap_open_extend {
+                x_dropoff = gap_open_extend;
+            }
+
+            if n <= 0 || m <= 0 {
+                return 0;
+            }
+
+            /* Initialize traceback information. edit_script[] is
+            a 2-D array which is filled in row by row as the
+            dynamic programming takes place */
+            s_gap_purge_state(&mut gap_align.state_struct);
+
+            /* Conceptually, traceback requires a byte array of size
+            MxN. To save on memory, each row of the array is allocated
+            separately. edit_script[i] points to the storage reserved
+            for row i, and edit_start_offset[i] gives the offset into
+            the B sequence corresponding to element 0 of edit_script[i].
+
+            Also make the number of edit script rows grow dynamically */
+            edit_script = &mut gap_align.edit_script_rows;
+            edit_script.clear();
+
+            /* allocate storage for the first row of the traceback
+            array. Because row elements correspond to gaps in A,
+            the alignment can only go x_dropoff/gap_extend positions
+            at most before failing the X dropoff criterion */
+            if gap_extend > 0 {
+                num_extra_cells = x_dropoff / gap_extend + 3;
+            } else {
+                num_extra_cells = n + 3;
+            }
+
+            let dp_mem = &mut gap_align.dp_mem;
+            if num_extra_cells > dp_mem.len() as i32 {
+                *dp_mem = vec![BlastGapDP::default(); MAX(num_extra_cells + 100, 2 * dp_mem.len() as i32) as usize];
+            }
+
+            let state = s_gap_get_state(&mut gap_align.state_struct, num_extra_cells);
+            state_struct = &mut gap_align.state_struct[state];
+
+            edit_script_row = &mut state_struct.state_array;
+            edit_script.push((state, 0, 0));
+
+            score = -gap_open_extend;
+            dp_mem[0].best = 0;
+            dp_mem[0].best_gap = -gap_open_extend;
+
+            i = 1;
+            while i <= n {
+                if score < -x_dropoff {
+                    break;
+                }
+
+                dp_mem[i as usize].best = score;
+                dp_mem[i as usize].best_gap = score - gap_open_extend;
+                score -= gap_extend;
+                edit_script_row[i as usize] = SCRIPT_GAP_IN_A as u8;
+                i += 1;
+            }
+            state_struct.used = i + 1;
+
+            b_size = i;
+            best_score = 0;
+            first_b_index = 0;
+
+            a_index = 1;
+            while a_index <= m {
+                /* Set up the next row of the edit script; this involves
+                allocating memory for the row, then pointing to it.
+                It is not necessary to allocate space for offsets less
+                than first_b_index (since the inner loop will never
+                look at them);
+
+                It is unknown at this point how far to the right the
+                current traceback row will extend; all that's known for
+                sure is that the previous row fails the X-dropoff test
+                after b_size cells, and that the current row can go at
+                most num_extra_cells beyond that before failing the test */
+                let state = if gap_extend > 0 {
+                    s_gap_get_state(
+                        &mut gap_align.state_struct,
+                        b_size - first_b_index + num_extra_cells,
+                    )
+                } else {
+                    s_gap_get_state(&mut gap_align.state_struct, n + 3 - first_b_index)
+                };
+                state_struct = &mut gap_align.state_struct[state];
+
+                let row_start = state_struct.used as usize + 1;
+                edit_script_row = &mut state_struct.state_array[row_start..];
+                edit_script.push((state, row_start, first_b_index));
+
+                /* the current traceback row begins at offset first_b_index of B */
+                orig_b_index = first_b_index;
+
+                if gap_align.position_based == 0 {
+                    if REVERSE {
+                        matrix_row = &matrix[a[(m - a_index) as usize] as usize];
+                    } else {
+                        matrix_row = &matrix[a[a_index as usize - 1] as usize];
+                    }
+                } else {
+                    if reversed != 0 || REVERSE {
+                        matrix_row = &pssm[(m - a_index) as usize];
+                    } else {
+                        matrix_row = &pssm[(a_index + query_offset) as usize];
+                    }
+                }
+
+                score = MININT;
+                score_gap_row = MININT;
+                last_b_index = first_b_index;
+
+                b_index = first_b_index;
+                'row: {
+                macro_rules! cell {
+                    ($cell:expr, $edit_script_cell:expr, $letter:expr, $next_score:expr) => {
+                    let cell: &mut BlastGapDP = $cell;
+                    score_gap_col = cell.best_gap;
+
+                    if $letter as i32 == FENCE_SENTRY {
+                        if let Some(fence_hit) = &mut fence_hit {
+                            **fence_hit = 1;
+                        }
+                        break 'row;
+                    }
+
+                    next_score = $next_score(cell.best);
+
+                    /* script, script_row and script_col contain the
+                    actions specified by the dynamic programming.
+                    when the inner loop has finished, 'script' con-
+                    tains all of the actions to perform, and is
+                    written to edit_script[a_index][b_index]. Otherwise,
+                    this inner loop is exactly the same as the one
+                    in Blast_SemiGappedAlign() */
+                    script = SCRIPT_SUB as u8;
+                    script_col = SCRIPT_EXTEND_GAP_B as u8;
+                    script_row = SCRIPT_EXTEND_GAP_A as u8;
+
+                    if score < score_gap_col {
+                        script = SCRIPT_GAP_IN_B as u8;
+                        score = score_gap_col;
+                    }
+                    if score < score_gap_row {
+                        script = SCRIPT_GAP_IN_A as u8;
+                        score = score_gap_row;
+                    }
+
+                    if best_score - score > x_dropoff {
+                        if first_b_index == b_index {
+                            first_b_index += 1;
+                        } else {
+                            cell.best = MININT;
+                        }
+                    } else {
+                        last_b_index = b_index;
+                        if score > best_score {
+                            best_score = score;
+                            *a_offset = a_index;
+                            *b_offset = b_index;
+                        }
+
+                        score_gap_row -= gap_extend;
+                        score_gap_col -= gap_extend;
+                        if score_gap_col < score - gap_open_extend {
+                            cell.best_gap = score - gap_open_extend;
+                        } else {
+                            cell.best_gap = score_gap_col;
+                            script = (script as i32 + script_col as i32) as u8;
+                        }
+
+                        if score_gap_row < score - gap_open_extend {
+                            score_gap_row = score - gap_open_extend;
+                        } else {
+                            script = (script as i32 + script_row as i32) as u8;
+                        }
+
+                        cell.best = score;
+                    }
+
+                    score = next_score;
+                    *$edit_script_cell = script;
+                    b_index += 1;
+                    };
+                }
+                /* The last cell, if all letters of B are used up, has the letter beyond the sequence. It counts only if it is a fence,
+                as the score for it is never looked at */
+                let end: i32 = MIN(b_size, MIN(n, b.len() as i32));
+                let cells = &mut dp_mem[b_index as usize..end as usize];
+                let num_letters = cells.len();
+                let letters = if REVERSE { &b[b.len() - end as usize..b.len() - b_index as usize] } else { &b[b_index as usize..end as usize] };
+                let row = &mut edit_script_row[..num_letters];
+                assert!(letters.len() == num_letters);
+                if REVERSE {
+                    for ((cell, edit_script_cell), &letter) in cells.iter_mut().zip(row).zip(letters.iter().rev()) {
+                        cell!(cell, edit_script_cell, letter, |best| best + matrix_row[letter as usize]);
+                    }
+                } else {
+                    for ((cell, edit_script_cell), &letter) in cells.iter_mut().zip(row).zip(letters.iter()) {
+                        cell!(cell, edit_script_cell, letter, |best| best + matrix_row[letter as usize]);
+                    }
+                }
+                if b_index < b_size {
+                    assert!(b_index == n, "a sequence with letters missing has a fence before them");
+                    cell!(&mut dp_mem[b_index as usize], &mut edit_script_row[num_letters], beyond.unwrap_or(0), |best| best);
+                }
+                }
+
+                if first_b_index == b_size || fence_hit.as_deref().is_some_and(|hit| *hit != 0) {
+                    break;
+                }
+
+                if last_b_index + num_extra_cells + 3 >= dp_mem.len() as i32 {
+                    dp_mem.resize(MAX(last_b_index + num_extra_cells + 100, 2 * dp_mem.len() as i32) as usize, BlastGapDP::default());
+                }
+
+                if last_b_index < b_size - 1 {
+                    b_size = last_b_index + 1;
+                } else {
+                    while score_gap_row >= best_score - x_dropoff && b_size <= n {
+                        dp_mem[b_size as usize].best = score_gap_row;
+                        dp_mem[b_size as usize].best_gap = score_gap_row - gap_open_extend;
+                        score_gap_row -= gap_extend;
+                        edit_script_row[(b_size - orig_b_index) as usize] = SCRIPT_GAP_IN_A as u8;
+                        b_size += 1;
+                    }
+                }
+
+                /* update the memory allocator to reflect the exact number
+                of traceback cells this row needed */
+                state_struct.used += MAX(b_index, b_size) - orig_b_index + 1;
+
+                if b_size <= n {
+                    dp_mem[b_size as usize].best = MININT;
+                    dp_mem[b_size as usize].best_gap = MININT;
+                    b_size += 1;
+                }
+                a_index += 1;
+            }
+
+            /* Pick the optimal path through the now complete
+            edit_script[][]. This is equivalent to flattening
+            the 2-D array into a 1-D list of actions. */
+            a_index = *a_offset;
+            b_index = *b_offset;
+            script = SCRIPT_SUB as u8;
+
+            if fence_hit.as_deref().is_some_and(|hit| *hit != 0) {
+                break 'done;
+            }
+
+            while a_index > 0 || b_index > 0 {
+                /* Retrieve the next action to perform. Rows of
+                the traceback array do not necessarily start
+                at offset zero of B, so a correction is needed
+                to point to the correct position */
+                let (state, row_start, start_offset) = edit_script[a_index as usize];
+                next_script = gap_align.state_struct[state].state_array[row_start + (b_index - start_offset) as usize];
+
+                match script as i32 {
+                    SCRIPT_GAP_IN_A => {
+                        script = (next_script as i32 & SCRIPT_OP_MASK) as u8;
+                        if next_script as i32 & SCRIPT_EXTEND_GAP_A != 0 {
+                            script = SCRIPT_GAP_IN_A as u8;
+                        }
+                    }
+                    SCRIPT_GAP_IN_B => {
+                        script = (next_script as i32 & SCRIPT_OP_MASK) as u8;
+                        if next_script as i32 & SCRIPT_EXTEND_GAP_B != 0 {
+                            script = SCRIPT_GAP_IN_B as u8;
+                        }
+                    }
+                    _ => {
+                        script = (next_script as i32 & SCRIPT_OP_MASK) as u8;
+                    }
+                }
+
+                if script as i32 == SCRIPT_GAP_IN_A {
+                    b_index -= 1;
+                } else if script as i32 == SCRIPT_GAP_IN_B {
+                    a_index -= 1;
+                } else {
+                    a_index -= 1;
+                    b_index -= 1;
+                }
+                gap_prelim_edit_block_add(edit_block, script as EGapAlignOpType, 1);
+            }
+        }
+        best_score
+    }
+
+    if reverse_sequence != 0 {
+        align::<true>(a, b, beyond, m, n, a_offset, b_offset, edit_block, gap_align, score_params, query_offset, reversed, fence_hit)
+    } else {
+        align::<false>(a, b, beyond, m, n, a_offset, b_offset, edit_block, gap_align, score_params, query_offset, reversed, fence_hit)
+    }
+}
+
+pub fn blast_semi_gapped_align(
+    a: &[u8],
+    b: &[u8],
+    m: i32,
+    n: i32,
+    a_offset: &mut i32,
+    b_offset: &mut i32,
+    edit_block: Option<&mut GapPrelimEditBlock>,
+    gap_align: &mut BlastGapAlignStruct,
+    score_params: &BlastScoringParameters,
+    query_offset: i32,
+    reversed: Boolean,
+    reverse_sequence: Boolean,
     mut fence_hit: Option<&mut Boolean>,
 ) -> i32 {
-    /* See Blast_SemiGappedAlign for more general comments on
-    what this code is doing; comments in this function
-    only apply to the traceback computations */
-    let mut i: i32;
-    let mut a_index: i32;
-    let mut b_index: i32;
-    let mut b_size: i32;
-    let mut first_b_index: i32;
-    let mut last_b_index: i32;
-    let b_increment: i32;
-    let mut b_ptr: *const u8;
+    /// One copy for each direction, as the innermost loop is small
+    #[inline(never)]
+    fn align<const REVERSE: bool>(
+        a: &[u8],
+        b: &[u8],
+        m: i32,
+        n: i32,
+        a_offset: &mut i32,
+        b_offset: &mut i32,
+        gap_align: &mut BlastGapAlignStruct,
+        score_params: &BlastScoringParameters,
+        query_offset: i32,
+        reversed: Boolean,
+    ) -> i32 {
+        let mut i: i32; /* sequence pointers and indices */
+        let mut a_index: i32;
+        let mut b_index: i32;
+        let mut b_size: i32;
+        let mut first_b_index: i32;
+        let mut last_b_index: i32;
+        let gap_open: i32; /* alignment penalty variables */
+        let gap_extend: i32;
+        let gap_open_extend: i32;
+        let mut x_dropoff: i32;
 
-    let mut score_array: *mut BlastGapDP;
+        let matrix: &[ScoreRow]; /* pointers to the score matrix */
+        let mut pssm: &[ScoreRow] = &[];
+        let mut matrix_row: &ScoreRow = &[0; _];
 
-    let gap_open: i32;
-    let gap_extend: i32;
-    let gap_open_extend: i32;
-    let mut x_dropoff: i32;
-    let mut best_score: i32;
+        let mut score: i32; /* score tracking variables */
+        let mut score_gap_row: i32;
+        let mut score_gap_col: i32;
+        let mut next_score: i32;
+        let mut best_score: i32;
+        let num_extra_cells: i32;
 
-    let matrix: &[ScoreRow];
-    let mut pssm: &[ScoreRow] = &[];
-    let mut matrix_row: &ScoreRow = &[0; _];
-
-    let mut score: i32;
-    let mut score_gap_row: i32;
-    let mut score_gap_col: i32;
-    let mut next_score: i32;
-
-    let mut state_struct: &mut GapStateArrayStruct;
-    let mut edit_script_row: *mut u8;
-    /* the rows, and the offset into B of the start of each */
-    let edit_script: &mut Vec<(*mut u8, i32)>;
-    let mut orig_b_index: i32;
-    let mut script: u8;
-    let mut next_script: u8;
-    let mut script_row: u8;
-    let mut script_col: u8;
-    let num_extra_cells: i32;
-    'done: {
+        /* do initialization and sanity-checking */
         matrix = &score_matrix(gap_align.sbp.as_deref().expect("there is scoring information")).data;
         if gap_align.position_based != 0 {
             pssm = pssm_data(gap_align.sbp.as_deref().expect("there is scoring information"));
         }
-
         *a_offset = 0;
         *b_offset = 0;
         gap_open = score_params.gap_open;
@@ -403,25 +776,11 @@ pub unsafe fn align_ex(
             return 0;
         }
 
-        /* Initialize traceback information. edit_script[] is
-        a 2-D array which is filled in row by row as the
-        dynamic programming takes place */
-        s_gap_purge_state(&mut gap_align.state_struct);
-
-        /* Conceptually, traceback requires a byte array of size
-        MxN. To save on memory, each row of the array is allocated
-        separately. edit_script[i] points to the storage reserved
-        for row i, and edit_start_offset[i] gives the offset into
-        the B sequence corresponding to element 0 of edit_script[i].
-
-        Also make the number of edit script rows grow dynamically */
-        edit_script = &mut gap_align.edit_script_rows;
-        edit_script.clear();
-
-        /* allocate storage for the first row of the traceback
-        array. Because row elements correspond to gaps in A,
-        the alignment can only go x_dropoff/gap_extend positions
-        at most before failing the X dropoff criterion */
+        /* Allocate and fill in the auxiliary bookeeping structures.
+        Since A and B could be very large, maintain a window
+        of auxiliary structures only large enough to contain to current
+        set of DP computations. The initial window size is determined
+        by the number of cells needed to fail the x-dropoff test */
         if gap_extend > 0 {
             num_extra_cells = x_dropoff / gap_extend + 3;
         } else {
@@ -433,15 +792,9 @@ pub unsafe fn align_ex(
             *dp_mem = vec![BlastGapDP::default(); MAX(num_extra_cells + 100, 2 * dp_mem.len() as i32) as usize];
         }
 
-        state_struct = s_gap_get_state(&mut gap_align.state_struct, num_extra_cells);
-
-        edit_script_row = state_struct.state_array.as_mut_ptr();
-        edit_script.push((edit_script_row, 0));
-
         score = -gap_open_extend;
-        score_array = dp_mem.as_mut_ptr();
-        (*score_array.add(0)).best = 0;
-        (*score_array.add(0)).best_gap = -gap_open_extend;
+        dp_mem[0].best = 0;
+        dp_mem[0].best_gap = -gap_open_extend;
 
         i = 1;
         while i <= n {
@@ -449,120 +802,70 @@ pub unsafe fn align_ex(
                 break;
             }
 
-            (*score_array.offset(i as isize)).best = score;
-            (*score_array.offset(i as isize)).best_gap = score - gap_open_extend;
+            dp_mem[i as usize].best = score;
+            dp_mem[i as usize].best_gap = score - gap_open_extend;
             score -= gap_extend;
-            *edit_script_row.wrapping_offset(i as isize) = SCRIPT_GAP_IN_A as u8;
             i += 1;
         }
-        state_struct.used = i + 1;
 
+        /* The inner loop below examines letters of B from
+        index 'first_b_index' to 'b_size' */
         b_size = i;
         best_score = 0;
         first_b_index = 0;
-        if reverse_sequence != 0 {
-            b_increment = -1;
-        } else {
-            b_increment = 1;
-        }
 
         a_index = 1;
         while a_index <= m {
-            /* Set up the next row of the edit script; this involves
-            allocating memory for the row, then pointing to it.
-            It is not necessary to allocate space for offsets less
-            than first_b_index (since the inner loop will never
-            look at them);
-
-            It is unknown at this point how far to the right the
-            current traceback row will extend; all that's known for
-            sure is that the previous row fails the X-dropoff test
-            after b_size cells, and that the current row can go at
-            most num_extra_cells beyond that before failing the test */
-            if gap_extend > 0 {
-                state_struct = s_gap_get_state(
-                    &mut gap_align.state_struct,
-                    b_size - first_b_index + num_extra_cells,
-                );
-            } else {
-                state_struct = s_gap_get_state(&mut gap_align.state_struct, n + 3 - first_b_index);
-            }
-
-            edit_script_row = state_struct.state_array.as_mut_ptr().offset(state_struct.used as isize).add(1);
-            edit_script.push((edit_script_row, first_b_index));
-
-            /* the inner loop assumes the current traceback
-            row begins at offset zero of B */
-            edit_script_row = edit_script_row.wrapping_offset(-(first_b_index as isize));
-            orig_b_index = first_b_index;
-
+            /* pick out the row of the score matrix
+            appropriate for A[a_index] */
             if gap_align.position_based == 0 {
-                if reverse_sequence != 0 {
-                    matrix_row = matrix.row(*a.offset((m - a_index) as isize) as usize);
+                if REVERSE {
+                    matrix_row = &matrix[a[(m - a_index) as usize] as usize];
                 } else {
-                    matrix_row = matrix.row(*a.offset(a_index as isize) as usize);
+                    matrix_row = &matrix[a[a_index as usize - 1] as usize];
                 }
             } else {
-                if reversed != 0 || reverse_sequence != 0 {
-                    matrix_row = pssm.row((m - a_index) as usize);
+                if reversed != 0 || REVERSE {
+                    matrix_row = &pssm[(m - a_index) as usize];
                 } else {
-                    matrix_row = pssm.row((a_index + query_offset) as usize);
+                    matrix_row = &pssm[(a_index + query_offset) as usize];
                 }
             }
 
-            if reverse_sequence != 0 {
-                b_ptr = b.offset((n - first_b_index) as isize);
-            } else {
-                b_ptr = b.offset(first_b_index as isize);
-            }
-
+            /* initialize running-score variables */
             score = MININT;
             score_gap_row = MININT;
             last_b_index = first_b_index;
 
             b_index = first_b_index;
-            while b_index < b_size {
-                let mut matrix_index: i32 = 0;
-
-                b_ptr = b_ptr.offset(b_increment as isize);
-                score_gap_col = (*score_array.offset(b_index as isize)).best_gap;
-
-                matrix_index = *b_ptr as i32;
-
-                if matrix_index == FENCE_SENTRY {
-                    if let Some(fence_hit) = &mut fence_hit {
-                        **fence_hit = 1;
-                    }
-                    break;
-                }
-
-                next_score = (*score_array.offset(b_index as isize)).best + *matrix_row.get_unchecked(*b_ptr as usize);
-
-                /* script, script_row and script_col contain the
-                actions specified by the dynamic programming.
-                when the inner loop has finished, 'script' con-
-                tains all of the actions to perform, and is
-                written to edit_script[a_index][b_index]. Otherwise,
-                this inner loop is exactly the same as the one
-                in Blast_SemiGappedAlign() */
-                script = SCRIPT_SUB as u8;
-                script_col = SCRIPT_EXTEND_GAP_B as u8;
-                script_row = SCRIPT_EXTEND_GAP_A as u8;
+            macro_rules! cell {
+                ($cell:expr, $next_score:expr) => {
+                let cell: &mut BlastGapDP = $cell;
+                score_gap_col = cell.best_gap;
+                next_score = $next_score(cell.best);
 
                 if score < score_gap_col {
-                    script = SCRIPT_GAP_IN_B as u8;
                     score = score_gap_col;
                 }
+
                 if score < score_gap_row {
-                    script = SCRIPT_GAP_IN_A as u8;
                     score = score_gap_row;
                 }
 
                 if best_score - score > x_dropoff {
-                    if first_b_index == b_index {
+                    /* the current best score failed the X-dropoff
+                    criterion. Note that this does not stop the
+                    inner loop, only forces future iterations to
+                    skip this column of B.
+
+                    Also, if the very first letter of B that was
+                    tested failed the X dropoff criterion, make
+                    sure future inner loops start one letter to
+                    the right */
+                    if b_index == first_b_index {
                         first_b_index += 1;
                     } else {
-                        (*score_array.offset(b_index as isize)).best = MININT;
+                        cell.best = MININT;
                     }
                 } else {
                     last_b_index = b_index;
@@ -572,159 +875,87 @@ pub unsafe fn align_ex(
                         *b_offset = b_index;
                     }
 
+                    /* If starting a gap at this position will improve
+                    the best row, or column, score, update them to
+                    reflect that. */
                     score_gap_row -= gap_extend;
                     score_gap_col -= gap_extend;
-                    if score_gap_col < score - gap_open_extend {
-                        (*score_array.offset(b_index as isize)).best_gap = score - gap_open_extend;
-                    } else {
-                        (*score_array.offset(b_index as isize)).best_gap = score_gap_col;
-                        script = (script as i32 + script_col as i32) as u8;
-                    }
-
-                    if score_gap_row < score - gap_open_extend {
-                        score_gap_row = score - gap_open_extend;
-                    } else {
-                        script = (script as i32 + script_row as i32) as u8;
-                    }
-
-                    (*score_array.offset(b_index as isize)).best = score;
+                    cell.best_gap =
+                        MAX(score - gap_open_extend, score_gap_col);
+                    score_gap_row = MAX(score - gap_open_extend, score_gap_row);
+                    cell.best = score;
                 }
 
                 score = next_score;
-                *edit_script_row.wrapping_offset(b_index as isize) = script;
                 b_index += 1;
+                };
+            }
+            /* The last cell, if all letters of B are used up, is without a letter: the original reads one from beyond the sequence,
+            for a score that is never looked at */
+            let end: i32 = MIN(b_size, n);
+            let cells = &mut dp_mem[b_index as usize..end as usize];
+            let letters = if REVERSE { &b[(n - end) as usize..(n - b_index) as usize] } else { &b[b_index as usize..end as usize] };
+            let num_letters = letters.len();
+            assert!(cells.len() == num_letters);
+            if REVERSE {
+                for (cell, &letter) in cells.iter_mut().zip(letters.iter().rev()) {
+                    cell!(cell, |best| best + matrix_row[letter as usize]);
+                }
+            } else {
+                for (cell, &letter) in cells.iter_mut().zip(letters.iter()) {
+                    cell!(cell, |best| best + matrix_row[letter as usize]);
+                }
+            }
+            if b_index < b_size {
+                cell!(&mut dp_mem[b_index as usize], |best| best);
             }
 
-            if first_b_index == b_size || fence_hit.as_deref().is_some_and(|hit| *hit != 0) {
+            /* Finish aligning if the best scores for all positions
+            of B will fail the X-dropoff test, i.e. the inner loop
+            bounds have converged to each other */
+            if first_b_index == b_size {
                 break;
             }
 
+            /* enlarge the window for score data if necessary */
             if last_b_index + num_extra_cells + 3 >= dp_mem.len() as i32 {
                 dp_mem.resize(MAX(last_b_index + num_extra_cells + 100, 2 * dp_mem.len() as i32) as usize, BlastGapDP::default());
-                score_array = dp_mem.as_mut_ptr();
             }
 
             if last_b_index < b_size - 1 {
+                /* This row failed the X-dropoff test earlier than
+                the last row did; just shorten the loop bounds
+                before doing the next row */
                 b_size = last_b_index + 1;
             } else {
+                /* The inner loop finished without failing the X-dropoff
+                test; initialize extra bookkeeping structures until
+                the X dropoff test fails or we run out of letters in B.
+                The next inner loop will have larger bounds */
                 while score_gap_row >= best_score - x_dropoff && b_size <= n {
-                    (*score_array.offset(b_size as isize)).best = score_gap_row;
-                    (*score_array.offset(b_size as isize)).best_gap = score_gap_row - gap_open_extend;
+                    dp_mem[b_size as usize].best = score_gap_row;
+                    dp_mem[b_size as usize].best_gap = score_gap_row - gap_open_extend;
                     score_gap_row -= gap_extend;
-                    *edit_script_row.wrapping_offset(b_size as isize) = SCRIPT_GAP_IN_A as u8;
                     b_size += 1;
                 }
             }
 
-            /* update the memory allocator to reflect the exact number
-            of traceback cells this row needed */
-            state_struct.used += MAX(b_index, b_size) - orig_b_index + 1;
-
             if b_size <= n {
-                (*score_array.offset(b_size as isize)).best = MININT;
-                (*score_array.offset(b_size as isize)).best_gap = MININT;
+                dp_mem[b_size as usize].best = MININT;
+                dp_mem[b_size as usize].best_gap = MININT;
                 b_size += 1;
             }
             a_index += 1;
         }
 
-        /* Pick the optimal path through the now complete
-        edit_script[][]. This is equivalent to flattening
-        the 2-D array into a 1-D list of actions. */
-        a_index = *a_offset;
-        b_index = *b_offset;
-        script = SCRIPT_SUB as u8;
-
-        if fence_hit.as_deref().is_some_and(|hit| *hit != 0) {
-            break 'done;
-        }
-
-        while a_index > 0 || b_index > 0 {
-            /* Retrieve the next action to perform. Rows of
-            the traceback array do not necessarily start
-            at offset zero of B, so a correction is needed
-            to point to the correct position */
-            let (row, start_offset) = edit_script[a_index as usize];
-            next_script = *row.offset((b_index - start_offset) as isize);
-
-            match script as i32 {
-                SCRIPT_GAP_IN_A => {
-                    script = (next_script as i32 & SCRIPT_OP_MASK) as u8;
-                    if next_script as i32 & SCRIPT_EXTEND_GAP_A != 0 {
-                        script = SCRIPT_GAP_IN_A as u8;
-                    }
-                }
-                SCRIPT_GAP_IN_B => {
-                    script = (next_script as i32 & SCRIPT_OP_MASK) as u8;
-                    if next_script as i32 & SCRIPT_EXTEND_GAP_B != 0 {
-                        script = SCRIPT_GAP_IN_B as u8;
-                    }
-                }
-                _ => {
-                    script = (next_script as i32 & SCRIPT_OP_MASK) as u8;
-                }
-            }
-
-            if script as i32 == SCRIPT_GAP_IN_A {
-                b_index -= 1;
-            } else if script as i32 == SCRIPT_GAP_IN_B {
-                a_index -= 1;
-            } else {
-                a_index -= 1;
-                b_index -= 1;
-            }
-            gap_prelim_edit_block_add(edit_block, script as EGapAlignOpType, 1);
-        }
+        best_score
     }
-    best_score
-}
-
-pub unsafe fn blast_semi_gapped_align(
-    a: *const u8,
-    b: *const u8,
-    m: i32,
-    n: i32,
-    a_offset: &mut i32,
-    b_offset: &mut i32,
-    edit_block: Option<&mut GapPrelimEditBlock>,
-    gap_align: &mut BlastGapAlignStruct,
-    score_params: &BlastScoringParameters,
-    query_offset: i32,
-    reversed: Boolean,
-    reverse_sequence: Boolean,
-    mut fence_hit: Option<&mut Boolean>,
-) -> i32 {
-    let mut i: i32; /* sequence pointers and indices */
-    let mut a_index: i32;
-    let mut b_index: i32;
-    let mut b_size: i32;
-    let mut first_b_index: i32;
-    let mut last_b_index: i32;
-    let b_increment: i32;
-    let mut b_ptr: *const u8;
-
-    let mut score_array: *mut BlastGapDP;
-
-    let gap_open: i32; /* alignment penalty variables */
-    let gap_extend: i32;
-    let gap_open_extend: i32;
-    let mut x_dropoff: i32;
-
-    let matrix: &[ScoreRow]; /* pointers to the score matrix */
-    let mut pssm: &[ScoreRow] = &[];
-    let mut matrix_row: &ScoreRow = &[0; _];
-
-    let mut score: i32; /* score tracking variables */
-    let mut score_gap_row: i32;
-    let mut score_gap_col: i32;
-    let mut next_score: i32;
-    let mut best_score: i32;
-    let num_extra_cells: i32;
 
     if let Some(edit_block) = edit_block {
         return align_ex(
             a,
             b,
+            None,
             m,
             n,
             a_offset,
@@ -739,191 +970,11 @@ pub unsafe fn blast_semi_gapped_align(
         );
     }
 
-    /* do initialization and sanity-checking */
-    matrix = &score_matrix(gap_align.sbp.as_deref().expect("there is scoring information")).data;
-    if gap_align.position_based != 0 {
-        pssm = pssm_data(gap_align.sbp.as_deref().expect("there is scoring information"));
-    }
-    *a_offset = 0;
-    *b_offset = 0;
-    gap_open = score_params.gap_open;
-    gap_extend = score_params.gap_extend;
-    gap_open_extend = gap_open + gap_extend;
-    x_dropoff = gap_align.gap_x_dropoff;
-
-    if x_dropoff < gap_open_extend {
-        x_dropoff = gap_open_extend;
-    }
-
-    if n <= 0 || m <= 0 {
-        return 0;
-    }
-
-    /* Allocate and fill in the auxiliary bookeeping structures.
-    Since A and B could be very large, maintain a window
-    of auxiliary structures only large enough to contain to current
-    set of DP computations. The initial window size is determined
-    by the number of cells needed to fail the x-dropoff test */
-    if gap_extend > 0 {
-        num_extra_cells = x_dropoff / gap_extend + 3;
-    } else {
-        num_extra_cells = n + 3;
-    }
-
-    let dp_mem = &mut gap_align.dp_mem;
-    if num_extra_cells > dp_mem.len() as i32 {
-        *dp_mem = vec![BlastGapDP::default(); MAX(num_extra_cells + 100, 2 * dp_mem.len() as i32) as usize];
-    }
-
-    score_array = dp_mem.as_mut_ptr();
-    score = -gap_open_extend;
-    (*score_array.add(0)).best = 0;
-    (*score_array.add(0)).best_gap = -gap_open_extend;
-
-    i = 1;
-    while i <= n {
-        if score < -x_dropoff {
-            break;
-        }
-
-        (*score_array.offset(i as isize)).best = score;
-        (*score_array.offset(i as isize)).best_gap = score - gap_open_extend;
-        score -= gap_extend;
-        i += 1;
-    }
-
-    /* The inner loop below examines letters of B from
-    index 'first_b_index' to 'b_size' */
-    b_size = i;
-    best_score = 0;
-    first_b_index = 0;
     if reverse_sequence != 0 {
-        b_increment = -1;
+        align::<true>(a, b, m, n, a_offset, b_offset, gap_align, score_params, query_offset, reversed)
     } else {
-        b_increment = 1;
+        align::<false>(a, b, m, n, a_offset, b_offset, gap_align, score_params, query_offset, reversed)
     }
-
-    a_index = 1;
-    while a_index <= m {
-        /* pick out the row of the score matrix
-        appropriate for A[a_index] */
-        if gap_align.position_based == 0 {
-            if reverse_sequence != 0 {
-                matrix_row = matrix.row(*a.offset((m - a_index) as isize) as usize);
-            } else {
-                matrix_row = matrix.row(*a.offset(a_index as isize) as usize);
-            }
-        } else {
-            if reversed != 0 || reverse_sequence != 0 {
-                matrix_row = pssm.row((m - a_index) as usize);
-            } else {
-                matrix_row = pssm.row((a_index + query_offset) as usize);
-            }
-        }
-
-        if reverse_sequence != 0 {
-            b_ptr = b.offset((n - first_b_index) as isize);
-        } else {
-            b_ptr = b.offset(first_b_index as isize);
-        }
-
-        /* initialize running-score variables */
-        score = MININT;
-        score_gap_row = MININT;
-        last_b_index = first_b_index;
-
-        b_index = first_b_index;
-        while b_index < b_size {
-            b_ptr = b_ptr.offset(b_increment as isize);
-            score_gap_col = (*score_array.offset(b_index as isize)).best_gap;
-            next_score = (*score_array.offset(b_index as isize)).best + *matrix_row.get_unchecked(*b_ptr as usize);
-
-            if score < score_gap_col {
-                score = score_gap_col;
-            }
-
-            if score < score_gap_row {
-                score = score_gap_row;
-            }
-
-            if best_score - score > x_dropoff {
-                /* the current best score failed the X-dropoff
-                criterion. Note that this does not stop the
-                inner loop, only forces future iterations to
-                skip this column of B.
-
-                Also, if the very first letter of B that was
-                tested failed the X dropoff criterion, make
-                sure future inner loops start one letter to
-                the right */
-                if b_index == first_b_index {
-                    first_b_index += 1;
-                } else {
-                    (*score_array.offset(b_index as isize)).best = MININT;
-                }
-            } else {
-                last_b_index = b_index;
-                if score > best_score {
-                    best_score = score;
-                    *a_offset = a_index;
-                    *b_offset = b_index;
-                }
-
-                /* If starting a gap at this position will improve
-                the best row, or column, score, update them to
-                reflect that. */
-                score_gap_row -= gap_extend;
-                score_gap_col -= gap_extend;
-                (*score_array.offset(b_index as isize)).best_gap =
-                    MAX(score - gap_open_extend, score_gap_col);
-                score_gap_row = MAX(score - gap_open_extend, score_gap_row);
-                (*score_array.offset(b_index as isize)).best = score;
-            }
-
-            score = next_score;
-            b_index += 1;
-        }
-
-        /* Finish aligning if the best scores for all positions
-        of B will fail the X-dropoff test, i.e. the inner loop
-        bounds have converged to each other */
-        if first_b_index == b_size {
-            break;
-        }
-
-        /* enlarge the window for score data if necessary */
-        if last_b_index + num_extra_cells + 3 >= dp_mem.len() as i32 {
-            dp_mem.resize(MAX(last_b_index + num_extra_cells + 100, 2 * dp_mem.len() as i32) as usize, BlastGapDP::default());
-            score_array = dp_mem.as_mut_ptr();
-        }
-
-        if last_b_index < b_size - 1 {
-            /* This row failed the X-dropoff test earlier than
-            the last row did; just shorten the loop bounds
-            before doing the next row */
-            b_size = last_b_index + 1;
-        } else {
-            /* The inner loop finished without failing the X-dropoff
-            test; initialize extra bookkeeping structures until
-            the X dropoff test fails or we run out of letters in B.
-            The next inner loop will have larger bounds */
-            while score_gap_row >= best_score - x_dropoff && b_size <= n {
-                (*score_array.offset(b_size as isize)).best = score_gap_row;
-                (*score_array.offset(b_size as isize)).best_gap = score_gap_row - gap_open_extend;
-                score_gap_row -= gap_extend;
-                b_size += 1;
-            }
-        }
-
-        if b_size <= n {
-            (*score_array.offset(b_size as isize)).best = MININT;
-            (*score_array.offset(b_size as isize)).best_gap = MININT;
-            b_size += 1;
-        }
-        a_index += 1;
-    }
-
-    best_score
 }
 
 /// For restricted gapped alignment, gaps may only start once in
@@ -951,9 +1002,9 @@ pub const RESTRICT_SIZE: i32 = 10;
 /// @param query_offset The starting offset in query [in]
 /// @param reverse_sequence Do reverse the sequence [in]
 /// @return The best alignment score found.
-pub unsafe extern "C-unwind" fn s_restricted_gapped_align(
-    a: *const u8,
-    b: *const u8,
+pub fn s_restricted_gapped_align(
+    a: &[u8],
+    b: &[u8],
     m: i32,
     n: i32,
     a_offset: &mut i32,
@@ -963,301 +1014,333 @@ pub unsafe extern "C-unwind" fn s_restricted_gapped_align(
     query_offset: i32,
     reverse_sequence: Boolean,
 ) -> i32 {
-    /* see Blast_SemiGappedAlign for general details */
-    let mut i: i32;
-    let mut a_index: i32;
-    let mut b_index: i32;
-    let mut b_size: i32;
-    let mut first_b_index: i32;
-    let mut last_b_index: i32;
-    let b_increment: i32;
-    let mut b_ptr: *const u8;
-    let mut b_gap: i32;
+    /// One copy for each direction, as the innermost loop is small
+    #[inline(never)]
+    fn align<const REVERSE: bool>(
+        a: &[u8],
+        b: &[u8],
+        m: i32,
+        n: i32,
+        a_offset: &mut i32,
+        b_offset: &mut i32,
+        gap_align: &mut BlastGapAlignStruct,
+        score_params: &BlastScoringParameters,
+        query_offset: i32,
+    ) -> i32 {
+        /* see Blast_SemiGappedAlign for general details */
+        let mut i: i32;
+        let mut a_index: i32;
+        let mut b_index: i32;
+        let mut b_size: i32;
+        let mut first_b_index: i32;
+        let mut last_b_index: i32;
+        let mut b_gap: i32;
 
-    let mut score_array: *mut BlastGapDP;
+        let gap_open: i32;
+        let gap_extend: i32;
+        let gap_open_extend: i32;
+        let mut x_dropoff: i32;
 
-    let gap_open: i32;
-    let gap_extend: i32;
-    let gap_open_extend: i32;
-    let mut x_dropoff: i32;
+        let matrix: &[ScoreRow];
+        let mut pssm: &[ScoreRow] = &[];
+        let mut matrix_row: &ScoreRow = &[0; _];
 
-    let matrix: &[ScoreRow];
-    let mut pssm: &[ScoreRow] = &[];
-    let mut matrix_row: &ScoreRow = &[0; _];
+        let mut score: i32;
+        let mut score_gap_row: i32;
+        let mut score_gap_col: i32;
+        let mut next_score: i32;
+        let mut best_score: i32;
+        let num_extra_cells: i32;
 
-    let mut score: i32;
-    let mut score_gap_row: i32;
-    let mut score_gap_col: i32;
-    let mut next_score: i32;
-    let mut best_score: i32;
-    let num_extra_cells: i32;
+        matrix = &score_matrix(gap_align.sbp.as_deref().expect("there is scoring information")).data;
+        if gap_align.position_based != 0 {
+            pssm = pssm_data(gap_align.sbp.as_deref().expect("there is scoring information"));
+        }
+        *a_offset = 0;
+        *b_offset = 0;
+        gap_open = score_params.gap_open;
+        gap_extend = score_params.gap_extend;
+        gap_open_extend = gap_open + gap_extend;
+        x_dropoff = gap_align.gap_x_dropoff;
 
-    matrix = &score_matrix(gap_align.sbp.as_deref().expect("there is scoring information")).data;
-    if gap_align.position_based != 0 {
-        pssm = pssm_data(gap_align.sbp.as_deref().expect("there is scoring information"));
-    }
-    *a_offset = 0;
-    *b_offset = 0;
-    gap_open = score_params.gap_open;
-    gap_extend = score_params.gap_extend;
-    gap_open_extend = gap_open + gap_extend;
-    x_dropoff = gap_align.gap_x_dropoff;
-
-    if x_dropoff < gap_open_extend {
-        x_dropoff = gap_open_extend;
-    }
-
-    if n <= 0 || m <= 0 {
-        return 0;
-    }
-
-    if gap_extend > 0 {
-        num_extra_cells = x_dropoff / gap_extend + 3;
-    } else {
-        num_extra_cells = n + 3;
-    }
-
-    let dp_mem = &mut gap_align.dp_mem;
-    if num_extra_cells > dp_mem.len() as i32 {
-        *dp_mem = vec![BlastGapDP::default(); MAX(num_extra_cells + 100, 2 * dp_mem.len() as i32) as usize];
-    }
-
-    score_array = dp_mem.as_mut_ptr();
-    score = -gap_open_extend;
-    (*score_array.add(0)).best = 0;
-    (*score_array.add(0)).best_gap = -gap_open_extend;
-
-    i = 1;
-    while i <= n {
-        if score < -x_dropoff {
-            break;
+        if x_dropoff < gap_open_extend {
+            x_dropoff = gap_open_extend;
         }
 
-        (*score_array.offset(i as isize)).best = score;
-        (*score_array.offset(i as isize)).best_gap = score - gap_open_extend;
-        score -= gap_extend;
-        i += 1;
-    }
+        if n <= 0 || m <= 0 {
+            return 0;
+        }
 
-    b_size = i;
-    best_score = 0;
-    first_b_index = 0;
-    b_gap = 0;
-    if reverse_sequence != 0 {
-        b_increment = -1;
-    } else {
-        b_increment = 1;
-    }
-
-    a_index = 1;
-    while a_index <= m {
-        if gap_align.position_based == 0 {
-            if reverse_sequence != 0 {
-                matrix_row = matrix.row(*a.offset((m - a_index) as isize) as usize);
-            } else {
-                matrix_row = matrix.row(*a.offset(a_index as isize) as usize);
-            }
+        if gap_extend > 0 {
+            num_extra_cells = x_dropoff / gap_extend + 3;
         } else {
-            if reverse_sequence != 0 {
-                matrix_row = pssm.row((m - a_index) as usize);
-            } else {
-                matrix_row = pssm.row((a_index + query_offset) as usize);
+            num_extra_cells = n + 3;
+        }
+
+        let dp_mem = &mut gap_align.dp_mem;
+        if num_extra_cells > dp_mem.len() as i32 {
+            *dp_mem = vec![BlastGapDP::default(); MAX(num_extra_cells + 100, 2 * dp_mem.len() as i32) as usize];
+        }
+
+        score = -gap_open_extend;
+        dp_mem[0].best = 0;
+        dp_mem[0].best_gap = -gap_open_extend;
+
+        i = 1;
+        while i <= n {
+            if score < -x_dropoff {
+                break;
             }
+
+            dp_mem[i as usize].best = score;
+            dp_mem[i as usize].best_gap = score - gap_open_extend;
+            score -= gap_extend;
+            i += 1;
         }
 
-        if reverse_sequence != 0 {
-            b_ptr = b.offset((n - first_b_index) as isize);
-        } else {
-            b_ptr = b.offset(first_b_index as isize);
-        }
+        b_size = i;
+        best_score = 0;
+        first_b_index = 0;
+        b_gap = 0;
 
-        score = MININT;
-        score_gap_row = MININT;
-        last_b_index = first_b_index;
-
-        /* The double loop that computes the alignment is essentially
-        unchanged from that of Blast_SemiGappedAlign. The only
-        real difference is that a gap in A or B is not allowed to
-        start unless the offset of the gap is divisible by
-        RESTRICT_SIZE. This allows the ordinary dynamic programming
-        recurrence relations to be simplified */
-        if a_index % RESTRICT_SIZE != 0 {
-            /* a gap will never start in A; do not bother checking
-            or updating score_gap_row */
-            b_index = first_b_index;
-            while b_index < b_size {
-                b_ptr = b_ptr.offset(b_increment as isize);
-                next_score = (*score_array.offset(b_index as isize)).best + *matrix_row.get_unchecked(*b_ptr as usize);
-
-                if b_index != b_gap {
-                    /* the majority of cases fall here; a gap
-                    may not start in either A or B */
-                    if best_score - score > x_dropoff {
-                        (*score_array.offset(b_index as isize)).best = MININT;
-                        if b_index == first_b_index {
-                            first_b_index += 1;
-                        }
-                    } else {
-                        last_b_index = b_index;
-                        if score > best_score {
-                            best_score = score;
-                            *a_offset = a_index;
-                            *b_offset = b_index;
-                        }
-                        (*score_array.offset(b_index as isize)).best = score;
-                    }
+        a_index = 1;
+        while a_index <= m {
+            if gap_align.position_based == 0 {
+                if REVERSE {
+                    matrix_row = &matrix[a[(m - a_index) as usize] as usize];
                 } else {
-                    /* a gap may start in B. Update b_gap, the
-                    offset when this will next happen, and
-                    compute the two-term recurrence */
-                    b_gap += RESTRICT_SIZE;
-                    score_gap_col = (*score_array.offset(b_index as isize)).best_gap;
-
-                    if score < score_gap_col {
-                        score = score_gap_col;
-                    }
-
-                    if best_score - score > x_dropoff {
-                        (*score_array.offset(b_index as isize)).best = MININT;
-                        if b_index == first_b_index {
-                            first_b_index += 1;
-                        }
-                    } else {
-                        last_b_index = b_index;
-                        if score > best_score {
-                            best_score = score;
-                            *a_offset = a_index;
-                            *b_offset = b_index;
-                        }
-
-                        score_gap_col -= gap_extend;
-                        (*score_array.offset(b_index as isize)).best_gap =
-                            MAX(score - gap_open_extend, score_gap_col);
-                        (*score_array.offset(b_index as isize)).best = score;
-                    }
+                    matrix_row = &matrix[a[a_index as usize - 1] as usize];
                 }
-                score = next_score;
-                b_index += 1;
-            }
-
-            score_gap_row = score;
-        } else {
-            /* gap may start in A */
-            b_index = first_b_index;
-            while b_index < b_size {
-                b_ptr = b_ptr.offset(b_increment as isize);
-                next_score = (*score_array.offset(b_index as isize)).best + *matrix_row.get_unchecked(*b_ptr as usize);
-
-                if b_index != b_gap {
-                    /* gap may not start in B. Compute
-                    the resulting two-term recurrence */
-                    if score < score_gap_row {
-                        score = score_gap_row;
-                    }
-
-                    if best_score - score > x_dropoff {
-                        (*score_array.offset(b_index as isize)).best = MININT;
-                        if b_index == first_b_index {
-                            first_b_index += 1;
-                        }
-                    } else {
-                        last_b_index = b_index;
-                        if score > best_score {
-                            best_score = score;
-                            *a_offset = a_index;
-                            *b_offset = b_index;
-                        }
-
-                        score_gap_row -= gap_extend;
-                        score_gap_row = MAX(score - gap_open_extend, score_gap_row);
-                        (*score_array.offset(b_index as isize)).best = score;
-                    }
+            } else {
+                if REVERSE {
+                    matrix_row = &pssm[(m - a_index) as usize];
                 } else {
-                    /* the ordinary case: a gap may start in A
-                    or B and the full three-term recurrence
-                    must be computed. This happens once every
-                    RESTRICT_SIZE*RESTRICT_SIZE cells */
-                    b_gap += RESTRICT_SIZE;
-                    score_gap_col = (*score_array.offset(b_index as isize)).best_gap;
+                    matrix_row = &pssm[(a_index + query_offset) as usize];
+                }
+            }
 
-                    if score < score_gap_col {
-                        score = score_gap_col;
-                    }
-                    if score < score_gap_row {
-                        score = score_gap_row;
-                    }
+            score = MININT;
+            score_gap_row = MININT;
+            last_b_index = first_b_index;
 
-                    if best_score - score > x_dropoff {
-                        (*score_array.offset(b_index as isize)).best = MININT;
-                        if b_index == first_b_index {
-                            first_b_index += 1;
+            /* The double loop that computes the alignment is essentially
+            unchanged from that of Blast_SemiGappedAlign. The only
+            real difference is that a gap in A or B is not allowed to
+            start unless the offset of the gap is divisible by
+            RESTRICT_SIZE. This allows the ordinary dynamic programming
+            recurrence relations to be simplified */
+            /* The last cell, if all letters of B are used up, is without a letter: the original reads one from beyond the sequence,
+            for a score that is never looked at */
+            b_index = first_b_index;
+            let end: i32 = MIN(b_size, n);
+            let (cells, last_cell) = dp_mem[b_index as usize..b_size as usize].split_at_mut((end - b_index) as usize);
+            let num_letters = cells.len();
+            let letters = if REVERSE { &b[(n - end) as usize..(n - b_index) as usize] } else { &b[b_index as usize..end as usize] };
+            assert!(letters.len() == num_letters);
+            macro_rules! row {
+                ($cell:ident) => {
+                    if REVERSE {
+                        for (cell, &letter) in cells.iter_mut().zip(letters.iter().rev()) {
+                            $cell!(cell, |best| best + matrix_row[letter as usize]);
                         }
                     } else {
-                        last_b_index = b_index;
-                        if score > best_score {
-                            best_score = score;
-                            *a_offset = a_index;
-                            *b_offset = b_index;
+                        for (cell, &letter) in cells.iter_mut().zip(letters.iter()) {
+                            $cell!(cell, |best| best + matrix_row[letter as usize]);
+                        }
+                    }
+                    if let Some(cell) = last_cell.first_mut() {
+                        $cell!(cell, |best| best);
+                    }
+                };
+            }
+
+            if a_index % RESTRICT_SIZE != 0 {
+                /* a gap will never start in A; do not bother checking
+                or updating score_gap_row */
+                macro_rules! cell {
+                    ($cell:expr, $next_score:expr) => {
+                    let cell: &mut BlastGapDP = $cell;
+                    next_score = $next_score(cell.best);
+
+                    if b_index != b_gap {
+                        /* the majority of cases fall here; a gap
+                        may not start in either A or B */
+                        if best_score - score > x_dropoff {
+                            cell.best = MININT;
+                            if b_index == first_b_index {
+                                first_b_index += 1;
+                            }
+                        } else {
+                            last_b_index = b_index;
+                            if score > best_score {
+                                best_score = score;
+                                *a_offset = a_index;
+                                *b_offset = b_index;
+                            }
+                            cell.best = score;
+                        }
+                    } else {
+                        /* a gap may start in B. Update b_gap, the
+                        offset when this will next happen, and
+                        compute the two-term recurrence */
+                        b_gap += RESTRICT_SIZE;
+                        score_gap_col = cell.best_gap;
+
+                        if score < score_gap_col {
+                            score = score_gap_col;
                         }
 
-                        score_gap_row -= gap_extend;
-                        score_gap_col -= gap_extend;
-                        (*score_array.offset(b_index as isize)).best_gap =
-                            MAX(score - gap_open_extend, score_gap_col);
-                        score_gap_row = MAX(score - gap_open_extend, score_gap_row);
-                        (*score_array.offset(b_index as isize)).best = score;
+                        if best_score - score > x_dropoff {
+                            cell.best = MININT;
+                            if b_index == first_b_index {
+                                first_b_index += 1;
+                            }
+                        } else {
+                            last_b_index = b_index;
+                            if score > best_score {
+                                best_score = score;
+                                *a_offset = a_index;
+                                *b_offset = b_index;
+                            }
+
+                            score_gap_col -= gap_extend;
+                            cell.best_gap =
+                                MAX(score - gap_open_extend, score_gap_col);
+                            cell.best = score;
+                        }
                     }
+                    score = next_score;
+                    b_index += 1;
+                    };
                 }
-                score = next_score;
-                b_index += 1;
+                row!(cell);
+
+                score_gap_row = score;
+            } else {
+                /* gap may start in A */
+                macro_rules! cell {
+                    ($cell:expr, $next_score:expr) => {
+                    let cell: &mut BlastGapDP = $cell;
+                    next_score = $next_score(cell.best);
+
+                    if b_index != b_gap {
+                        /* gap may not start in B. Compute
+                        the resulting two-term recurrence */
+                        if score < score_gap_row {
+                            score = score_gap_row;
+                        }
+
+                        if best_score - score > x_dropoff {
+                            cell.best = MININT;
+                            if b_index == first_b_index {
+                                first_b_index += 1;
+                            }
+                        } else {
+                            last_b_index = b_index;
+                            if score > best_score {
+                                best_score = score;
+                                *a_offset = a_index;
+                                *b_offset = b_index;
+                            }
+
+                            score_gap_row -= gap_extend;
+                            score_gap_row = MAX(score - gap_open_extend, score_gap_row);
+                            cell.best = score;
+                        }
+                    } else {
+                        /* the ordinary case: a gap may start in A
+                        or B and the full three-term recurrence
+                        must be computed. This happens once every
+                        RESTRICT_SIZE*RESTRICT_SIZE cells */
+                        b_gap += RESTRICT_SIZE;
+                        score_gap_col = cell.best_gap;
+
+                        if score < score_gap_col {
+                            score = score_gap_col;
+                        }
+                        if score < score_gap_row {
+                            score = score_gap_row;
+                        }
+
+                        if best_score - score > x_dropoff {
+                            cell.best = MININT;
+                            if b_index == first_b_index {
+                                first_b_index += 1;
+                            }
+                        } else {
+                            last_b_index = b_index;
+                            if score > best_score {
+                                best_score = score;
+                                *a_offset = a_index;
+                                *b_offset = b_index;
+                            }
+
+                            score_gap_row -= gap_extend;
+                            score_gap_col -= gap_extend;
+                            cell.best_gap =
+                                MAX(score - gap_open_extend, score_gap_col);
+                            score_gap_row = MAX(score - gap_open_extend, score_gap_row);
+                            cell.best = score;
+                        }
+                    }
+                    score = next_score;
+                    b_index += 1;
+                    };
+                }
+                row!(cell);
             }
-        }
 
-        if first_b_index == b_size {
-            break;
-        }
+            if first_b_index == b_size {
+                break;
+            }
 
-        /* compute the first offset of the next row where a
-        gap in B may start */
-        b_index = first_b_index % RESTRICT_SIZE;
-        b_gap = first_b_index;
-        if b_index > 0 {
-            b_gap += RESTRICT_SIZE - b_index;
-        }
+            /* compute the first offset of the next row where a
+            gap in B may start */
+            b_index = first_b_index % RESTRICT_SIZE;
+            b_gap = first_b_index;
+            if b_index > 0 {
+                b_gap += RESTRICT_SIZE - b_index;
+            }
 
-        if last_b_index + num_extra_cells + 3 >= dp_mem.len() as i32 {
-            dp_mem.resize(MAX(last_b_index + num_extra_cells + 100, 2 * dp_mem.len() as i32) as usize, BlastGapDP::default());
-            score_array = dp_mem.as_mut_ptr();
-        }
+            if last_b_index + num_extra_cells + 3 >= dp_mem.len() as i32 {
+                dp_mem.resize(MAX(last_b_index + num_extra_cells + 100, 2 * dp_mem.len() as i32) as usize, BlastGapDP::default());
+            }
 
-        if last_b_index < b_size - 1 {
-            b_size = last_b_index + 1;
-        } else {
-            /* The inner loop finished without failing the X-dropoff
-            test; initialize extra bookkeeping structures until
-            the X dropoff test fails or we run out of letters in B.
-            The next inner loop will have larger bounds.
+            if last_b_index < b_size - 1 {
+                b_size = last_b_index + 1;
+            } else {
+                /* The inner loop finished without failing the X-dropoff
+                test; initialize extra bookkeeping structures until
+                the X dropoff test fails or we run out of letters in B.
+                The next inner loop will have larger bounds.
 
-            Note that if gaps in A are not allowed for this row, then
-            score_gap_row is -infinity and the loop below will not
-            extend the region to explore */
-            while score_gap_row >= best_score - x_dropoff && b_size <= n {
-                (*score_array.offset(b_size as isize)).best = score_gap_row;
-                (*score_array.offset(b_size as isize)).best_gap = score_gap_row - gap_open_extend;
-                score_gap_row -= gap_extend;
+                Note that if gaps in A are not allowed for this row, then
+                score_gap_row is -infinity and the loop below will not
+                extend the region to explore */
+                while score_gap_row >= best_score - x_dropoff && b_size <= n {
+                    dp_mem[b_size as usize].best = score_gap_row;
+                    dp_mem[b_size as usize].best_gap = score_gap_row - gap_open_extend;
+                    score_gap_row -= gap_extend;
+                    b_size += 1;
+                }
+            }
+
+            if b_size <= n {
+                dp_mem[b_size as usize].best = MININT;
+                dp_mem[b_size as usize].best_gap = MININT;
                 b_size += 1;
             }
+            a_index += 1;
         }
 
-        if b_size <= n {
-            (*score_array.offset(b_size as isize)).best = MININT;
-            (*score_array.offset(b_size as isize)).best_gap = MININT;
-            b_size += 1;
-        }
-        a_index += 1;
+        best_score
     }
 
-    best_score
+    if reverse_sequence != 0 {
+        align::<true>(a, b, m, n, a_offset, b_offset, gap_align, score_params, query_offset)
+    } else {
+        align::<false>(a, b, m, n, a_offset, b_offset, gap_align, score_params, query_offset)
+    }
 }
 
 /// Shift 1 frame in sequence A
@@ -1292,9 +1375,9 @@ pub const SCRIPT_OOF_OPEN_GAP: i32 = 0x08;
 /// @param query_offset The starting offset in query [in]
 /// @param reversed Has the sequence been reversed? Used for psi-blast [in]
 /// @return The best alignment score found.
-pub unsafe fn s_out_of_frame_align_with_traceback(
-    a: *const u8,
-    mut b: *const u8,
+pub fn s_out_of_frame_align_with_traceback(
+    a: SubjectPart,
+    mut b: SubjectPart,
     m: i32,
     n: i32,
     a_offset: &mut i32,
@@ -1313,7 +1396,6 @@ pub unsafe fn s_out_of_frame_align_with_traceback(
     let mut first_b_index: i32;
     let mut last_b_index: i32;
 
-    let mut score_array: *mut BlastGapDP;
 
     let gap_open: i32; /* alignment penalty variables */
     let gap_extend: i32;
@@ -1339,8 +1421,8 @@ pub unsafe fn s_out_of_frame_align_with_traceback(
 
     let mut state_struct: &mut GapStateArrayStruct;
     /* the rows, and the offset into B of the start of each */
-    let edit_script: &mut Vec<(*mut u8, i32)>;
-    let mut edit_script_row: *mut u8;
+    let edit_script: &mut Vec<(usize, usize, i32)>;
+    let mut edit_script_row: &mut [u8];
     let mut orig_b_index: i32;
     let mut script: i8;
     let mut next_script: i8;
@@ -1398,29 +1480,29 @@ pub unsafe fn s_out_of_frame_align_with_traceback(
         *dp_mem = vec![BlastGapDP::default(); MAX(num_extra_cells + 100, 2 * dp_mem.len() as i32) as usize];
     }
 
-    state_struct = s_gap_get_state(&mut gap_align.state_struct, num_extra_cells);
+    let state = s_gap_get_state(&mut gap_align.state_struct, num_extra_cells);
+    state_struct = &mut gap_align.state_struct[state];
 
-    edit_script_row = state_struct.state_array.as_mut_ptr();
-    edit_script.push((edit_script_row, 0));
+    edit_script_row = &mut state_struct.state_array;
+    edit_script.push((state, 0, 0));
 
-    score_array = dp_mem.as_mut_ptr();
     score = -gap_open_extend;
-    (*score_array.add(0)).best = 0;
-    (*score_array.add(0)).best_gap = -gap_open_extend;
+    dp_mem[0].best = 0;
+    dp_mem[0].best_gap = -gap_open_extend;
 
     i = 3;
     while i <= n + 2 {
-        (*score_array.offset(i as isize)).best = score;
-        (*score_array.offset(i as isize)).best_gap = score - gap_open_extend;
-        *edit_script_row.wrapping_offset(i as isize) = SCRIPT_GAP_IN_B as u8;
+        dp_mem[i as usize].best = score;
+        dp_mem[i as usize].best_gap = score - gap_open_extend;
+        edit_script_row[i as usize] = SCRIPT_GAP_IN_B as u8;
 
-        (*score_array.offset((i - 1) as isize)).best = MININT;
-        (*score_array.offset((i - 1) as isize)).best_gap = MININT;
-        *edit_script_row.wrapping_offset((i - 1) as isize) = SCRIPT_GAP_IN_B as u8;
+        dp_mem[(i - 1) as usize].best = MININT;
+        dp_mem[(i - 1) as usize].best_gap = MININT;
+        edit_script_row[(i - 1) as usize] = SCRIPT_GAP_IN_B as u8;
 
-        (*score_array.offset((i - 2) as isize)).best = MININT;
-        (*score_array.offset((i - 2) as isize)).best_gap = MININT;
-        *edit_script_row.wrapping_offset((i - 2) as isize) = SCRIPT_GAP_IN_B as u8;
+        dp_mem[(i - 2) as usize].best = MININT;
+        dp_mem[(i - 2) as usize].best_gap = MININT;
+        edit_script_row[(i - 2) as usize] = SCRIPT_GAP_IN_B as u8;
 
         if score < -x_dropoff {
             break;
@@ -1431,8 +1513,8 @@ pub unsafe fn s_out_of_frame_align_with_traceback(
 
     /* The inner loop below examines letters of B from
     index 'first_b_index' to 'b_size' */
-    (*score_array.offset(i as isize)).best = MININT;
-    (*score_array.offset(i as isize)).best_gap = MININT;
+    dp_mem[i as usize].best = MININT;
+    dp_mem[i as usize].best_gap = MININT;
     b_size = i - 2;
     state_struct.used = b_size + 1;
 
@@ -1442,7 +1524,7 @@ pub unsafe fn s_out_of_frame_align_with_traceback(
         increment = -1;
     } else {
         /* Allow for a backwards frame shift */
-        b = b.sub(2);
+        b = b.shifted(-2);
         increment = 1;
     }
 
@@ -1459,28 +1541,27 @@ pub unsafe fn s_out_of_frame_align_with_traceback(
         sure is that the previous row fails the X-dropoff test
         after b_size cells, and that the current row can go at
         most num_extra_cells beyond that before failing the test */
-        if gap_extend > 0 {
-            state_struct =
-                s_gap_get_state(&mut gap_align.state_struct, b_size - first_b_index + num_extra_cells);
+        let state = if gap_extend > 0 {
+            s_gap_get_state(&mut gap_align.state_struct, b_size - first_b_index + num_extra_cells)
         } else {
-            state_struct = s_gap_get_state(&mut gap_align.state_struct, n + 5 - first_b_index);
-        }
+            s_gap_get_state(&mut gap_align.state_struct, n + 5 - first_b_index)
+        };
+        state_struct = &mut gap_align.state_struct[state];
 
-        edit_script_row = state_struct.state_array.as_mut_ptr().offset(state_struct.used as isize).add(1);
-        edit_script.push((edit_script_row, first_b_index));
+        let row_start = state_struct.used as usize + 1;
+        edit_script_row = &mut state_struct.state_array[row_start..];
+        edit_script.push((state, row_start, first_b_index));
 
-        /* the inner loop assumes the current traceback
-        row begins at offset zero of B */
-        edit_script_row = edit_script_row.wrapping_offset(-(first_b_index as isize));
+        /* the current traceback row begins at offset first_b_index of B */
         orig_b_index = first_b_index;
 
         if gap_align.position_based == 0 {
-            matrix_row = matrix.row(*a.offset((a_index * increment) as isize) as usize);
+            matrix_row = &matrix[a.at(a_index * increment) as usize];
         } else {
             if reversed != 0 {
-                matrix_row = pssm.row((m - a_index) as usize);
+                matrix_row = &pssm[(m - a_index) as usize];
             } else {
-                matrix_row = pssm.row((a_index + query_offset) as usize);
+                matrix_row = &pssm[(a_index + query_offset) as usize];
             }
         }
 
@@ -1518,11 +1599,11 @@ pub unsafe fn s_out_of_frame_align_with_traceback(
                     script = SCRIPT_NEXT_PLUS_ONE_FRAME as i8;
                 }
             }
-            score += *matrix_row.get_unchecked(*b.offset((b_index * increment) as isize) as usize);
+            score += matrix_row[b.at(b_index * increment) as usize];
 
-            score_other_frame1 = MAX(score_col1, (*score_array.offset(b_index as isize)).best);
-            score_col1 = (*score_array.offset(b_index as isize)).best;
-            score_gap_col = (*score_array.offset(b_index as isize)).best_gap;
+            score_other_frame1 = MAX(score_col1, dp_mem[b_index as usize].best);
+            score_col1 = dp_mem[b_index as usize].best;
+            score_gap_col = dp_mem[b_index as usize].best_gap;
 
             if score < MAX(score_gap_col, score_row1) {
                 if score_gap_col > score_row1 {
@@ -1537,12 +1618,12 @@ pub unsafe fn s_out_of_frame_align_with_traceback(
                     if first_b_index == b_index {
                         first_b_index = b_index + 1;
                     } else {
-                        (*score_array.offset(b_index as isize)).best = MININT;
+                        dp_mem[b_index as usize].best = MININT;
                     }
                 } else {
                     last_b_index = b_index;
-                    (*score_array.offset(b_index as isize)).best = score;
-                    (*score_array.offset(b_index as isize)).best_gap = score_gap_col - gap_extend;
+                    dp_mem[b_index as usize].best = score;
+                    dp_mem[b_index as usize].best_gap = score_gap_col - gap_extend;
                     score_row1 -= gap_extend;
                 }
             } else {
@@ -1550,11 +1631,11 @@ pub unsafe fn s_out_of_frame_align_with_traceback(
                     if first_b_index == b_index {
                         first_b_index = b_index + 1;
                     } else {
-                        (*score_array.offset(b_index as isize)).best = MININT;
+                        dp_mem[b_index as usize].best = MININT;
                     }
                 } else {
                     last_b_index = b_index;
-                    (*score_array.offset(b_index as isize)).best = score;
+                    dp_mem[b_index as usize].best = score;
                     if score > best_score {
                         best_score = score;
                         *a_offset = a_index;
@@ -1571,15 +1652,16 @@ pub unsafe fn s_out_of_frame_align_with_traceback(
 
                     score_gap_col -= gap_extend;
                     if score < score_gap_col {
-                        (*score_array.offset(b_index as isize)).best_gap = score_gap_col;
+                        dp_mem[b_index as usize].best_gap = score_gap_col;
                         script |= SCRIPT_EXTEND_GAP_A as i8;
                     } else {
-                        (*score_array.offset(b_index as isize)).best_gap = score;
+                        dp_mem[b_index as usize].best_gap = score;
                     }
                 }
             }
 
-            *edit_script_row.wrapping_offset(post_inc!(b_index) as isize) = script as u8;
+            edit_script_row[(b_index - orig_b_index) as usize] = script as u8;
+            b_index += 1;
             if b_index >= b_size {
                 score = score_row1;
                 score_row1 = score_row2;
@@ -1606,10 +1688,10 @@ pub unsafe fn s_out_of_frame_align_with_traceback(
                     script = SCRIPT_NEXT_PLUS_TWO_FRAMES as i8;
                 }
             }
-            score += *matrix_row.get_unchecked(*b.offset((b_index * increment) as isize) as usize);
-            score_other_frame2 = MAX(score_col2, (*score_array.offset(b_index as isize)).best);
-            score_col2 = (*score_array.offset(b_index as isize)).best;
-            score_gap_col = (*score_array.offset(b_index as isize)).best_gap;
+            score += matrix_row[b.at(b_index * increment) as usize];
+            score_other_frame2 = MAX(score_col2, dp_mem[b_index as usize].best);
+            score_col2 = dp_mem[b_index as usize].best;
+            score_gap_col = dp_mem[b_index as usize].best_gap;
 
             if score < MAX(score_gap_col, score_row2) {
                 score = MAX(score_gap_col, score_row2);
@@ -1617,7 +1699,7 @@ pub unsafe fn s_out_of_frame_align_with_traceback(
                     if first_b_index == b_index {
                         first_b_index = b_index + 1;
                     } else {
-                        (*score_array.offset(b_index as isize)).best = MININT;
+                        dp_mem[b_index as usize].best = MININT;
                     }
                 } else {
                     if score == score_gap_col {
@@ -1627,8 +1709,8 @@ pub unsafe fn s_out_of_frame_align_with_traceback(
                     }
 
                     last_b_index = b_index;
-                    (*score_array.offset(b_index as isize)).best = score;
-                    (*score_array.offset(b_index as isize)).best_gap = score_gap_col - gap_extend;
+                    dp_mem[b_index as usize].best = score;
+                    dp_mem[b_index as usize].best_gap = score_gap_col - gap_extend;
                     score_row2 -= gap_extend;
                 }
             } else {
@@ -1636,11 +1718,11 @@ pub unsafe fn s_out_of_frame_align_with_traceback(
                     if first_b_index == b_index {
                         first_b_index = b_index + 1;
                     } else {
-                        (*score_array.offset(b_index as isize)).best = MININT;
+                        dp_mem[b_index as usize].best = MININT;
                     }
                 } else {
                     last_b_index = b_index;
-                    (*score_array.offset(b_index as isize)).best = score;
+                    dp_mem[b_index as usize].best = score;
                     if score > best_score {
                         best_score = score;
                         *a_offset = a_index;
@@ -1656,15 +1738,16 @@ pub unsafe fn s_out_of_frame_align_with_traceback(
 
                     score_gap_col -= gap_extend;
                     if score < score_gap_col {
-                        (*score_array.offset(b_index as isize)).best_gap = score_gap_col;
+                        dp_mem[b_index as usize].best_gap = score_gap_col;
                         script |= SCRIPT_EXTEND_GAP_A as i8;
                     } else {
-                        (*score_array.offset(b_index as isize)).best_gap = score;
+                        dp_mem[b_index as usize].best_gap = score;
                     }
                 }
             }
 
-            *edit_script_row.wrapping_offset(post_inc!(b_index) as isize) = script as u8;
+            edit_script_row[(b_index - orig_b_index) as usize] = script as u8;
+            b_index += 1;
             if b_index >= b_size {
                 score = score_row2;
                 score_row2 = score_row1;
@@ -1691,11 +1774,11 @@ pub unsafe fn s_out_of_frame_align_with_traceback(
                     script = SCRIPT_NEXT_PLUS_ONE_FRAME as i8;
                 }
             }
-            score += *matrix_row.get_unchecked(*b.offset((b_index * increment) as isize) as usize);
+            score += matrix_row[b.at(b_index * increment) as usize];
             score_other_frame1 = score_other_frame2;
-            score_other_frame2 = MAX(score_col3, (*score_array.offset(b_index as isize)).best);
-            score_col3 = (*score_array.offset(b_index as isize)).best;
-            score_gap_col = (*score_array.offset(b_index as isize)).best_gap;
+            score_other_frame2 = MAX(score_col3, dp_mem[b_index as usize].best);
+            score_col3 = dp_mem[b_index as usize].best;
+            score_gap_col = dp_mem[b_index as usize].best_gap;
 
             if score < MAX(score_gap_col, score_row3) {
                 score = MAX(score_gap_col, score_row3);
@@ -1703,7 +1786,7 @@ pub unsafe fn s_out_of_frame_align_with_traceback(
                     if first_b_index == b_index {
                         first_b_index = b_index + 1;
                     } else {
-                        (*score_array.offset(b_index as isize)).best = MININT;
+                        dp_mem[b_index as usize].best = MININT;
                     }
                 } else {
                     if score == score_gap_col {
@@ -1713,8 +1796,8 @@ pub unsafe fn s_out_of_frame_align_with_traceback(
                     }
 
                     last_b_index = b_index;
-                    (*score_array.offset(b_index as isize)).best = score;
-                    (*score_array.offset(b_index as isize)).best_gap = score_gap_col - gap_extend;
+                    dp_mem[b_index as usize].best = score;
+                    dp_mem[b_index as usize].best_gap = score_gap_col - gap_extend;
                     score_row3 -= gap_extend;
                 }
             } else {
@@ -1722,11 +1805,11 @@ pub unsafe fn s_out_of_frame_align_with_traceback(
                     if first_b_index == b_index {
                         first_b_index = b_index + 1;
                     } else {
-                        (*score_array.offset(b_index as isize)).best = MININT;
+                        dp_mem[b_index as usize].best = MININT;
                     }
                 } else {
                     last_b_index = b_index;
-                    (*score_array.offset(b_index as isize)).best = score;
+                    dp_mem[b_index as usize].best = score;
                     if score > best_score {
                         best_score = score;
                         *a_offset = a_index;
@@ -1742,14 +1825,15 @@ pub unsafe fn s_out_of_frame_align_with_traceback(
 
                     score_gap_col -= gap_extend;
                     if score < score_gap_col {
-                        (*score_array.offset(b_index as isize)).best_gap = score_gap_col;
+                        dp_mem[b_index as usize].best_gap = score_gap_col;
                         script |= SCRIPT_EXTEND_GAP_A as i8;
                     } else {
-                        (*score_array.offset(b_index as isize)).best_gap = score;
+                        dp_mem[b_index as usize].best_gap = score;
                     }
                 }
             }
-            *edit_script_row.wrapping_offset(post_inc!(b_index) as isize) = script as u8;
+            edit_script_row[(b_index - orig_b_index) as usize] = script as u8;
+            b_index += 1;
         }
 
         /* Finish aligning if the best scores for all positions
@@ -1762,7 +1846,6 @@ pub unsafe fn s_out_of_frame_align_with_traceback(
         /* Enlarge the window for score data if necessary */
         if last_b_index + num_extra_cells + 5 >= dp_mem.len() as i32 {
             dp_mem.resize(MAX(last_b_index + num_extra_cells + 100, 2 * dp_mem.len() as i32) as usize, BlastGapDP::default());
-            score_array = dp_mem.as_mut_ptr();
         }
 
         if last_b_index < b_size - 1 {
@@ -1781,21 +1864,21 @@ pub unsafe fn s_out_of_frame_align_with_traceback(
             score = MAX(score_row1, score_row2);
             score = MAX(score, score_row3);
             while score >= best_score - x_dropoff && b_size < n + 1 {
-                (*score_array.offset(b_size as isize)).best = score_row1;
-                (*score_array.offset(b_size as isize)).best_gap = score_row1 - gap_open_extend;
+                dp_mem[b_size as usize].best = score_row1;
+                dp_mem[b_size as usize].best_gap = score_row1 - gap_open_extend;
                 score_row1 -= gap_extend;
-                *edit_script_row.wrapping_offset(b_size as isize) = (SCRIPT_OOF_OPEN_GAP | SCRIPT_GAP_IN_B) as u8;
+                edit_script_row[(b_size - orig_b_index) as usize] = (SCRIPT_OOF_OPEN_GAP | SCRIPT_GAP_IN_B) as u8;
 
-                (*score_array.offset((b_size + 1) as isize)).best = score_row2;
-                (*score_array.offset((b_size + 1) as isize)).best_gap = score_row2 - gap_open_extend;
+                dp_mem[(b_size + 1) as usize].best = score_row2;
+                dp_mem[(b_size + 1) as usize].best_gap = score_row2 - gap_open_extend;
                 score_row2 -= gap_extend;
-                *edit_script_row.wrapping_offset((b_size + 1) as isize) =
+                edit_script_row[(b_size + 1 - orig_b_index) as usize] =
                     (SCRIPT_OOF_OPEN_GAP | SCRIPT_GAP_IN_B) as u8;
 
-                (*score_array.offset((b_size + 2) as isize)).best = score_row3;
-                (*score_array.offset((b_size + 2) as isize)).best_gap = score_row3 - gap_open_extend;
+                dp_mem[(b_size + 2) as usize].best = score_row3;
+                dp_mem[(b_size + 2) as usize].best_gap = score_row3 - gap_open_extend;
                 score_row3 -= gap_extend;
-                *edit_script_row.wrapping_offset((b_size + 2) as isize) =
+                edit_script_row[(b_size + 2 - orig_b_index) as usize] =
                     (SCRIPT_OOF_OPEN_GAP | SCRIPT_GAP_IN_B) as u8;
                 b_size += 3;
                 score -= gap_extend;
@@ -1810,8 +1893,8 @@ pub unsafe fn s_out_of_frame_align_with_traceback(
         /* chop off the best score in each frame */
         last_b_index = MIN(b_size + 4, n + 3);
         while b_size < last_b_index {
-            (*score_array.offset(b_size as isize)).best = MININT;
-            (*score_array.offset(b_size as isize)).best_gap = MININT;
+            dp_mem[b_size as usize].best = MININT;
+            dp_mem[b_size as usize].best_gap = MININT;
             b_size += 1;
         }
         a_index += 1;
@@ -1826,8 +1909,8 @@ pub unsafe fn s_out_of_frame_align_with_traceback(
         the traceback array do not necessarily start
         at offset zero of B, so a correction is needed
         to point to the correct position */
-        let (row, start_offset) = edit_script[a_index as usize];
-            next_script = *row.offset((b_index - start_offset) as isize)
+        let (state, row_start, start_offset) = edit_script[a_index as usize];
+        next_script = gap_align.state_struct[state].state_array[row_start + (b_index - start_offset) as usize]
             as i8;
 
         match script as i32 {
@@ -1881,9 +1964,9 @@ pub unsafe fn s_out_of_frame_align_with_traceback(
 /// @param query_offset The starting offset in query [in]
 /// @param reversed Has the sequence been reversed? Used for psi-blast [in]
 /// @return The best alignment score found.
-pub unsafe fn s_out_of_frame_gapped_align(
-    a: *const u8,
-    mut b: *const u8,
+pub fn s_out_of_frame_gapped_align(
+    a: SubjectPart,
+    mut b: SubjectPart,
     m: i32,
     n: i32,
     a_offset: &mut i32,
@@ -1908,7 +1991,6 @@ pub unsafe fn s_out_of_frame_gapped_align(
     let shift_penalty: i32;
     let mut x_dropoff: i32;
 
-    let mut score_array: *mut BlastGapDP;
     let num_extra_cells: i32;
 
     let matrix: &[ScoreRow]; /* pointers to the score matrix */
@@ -1980,19 +2062,18 @@ pub unsafe fn s_out_of_frame_gapped_align(
         *dp_mem = vec![BlastGapDP::default(); MAX(num_extra_cells + 100, 2 * dp_mem.len() as i32) as usize];
     }
 
-    score_array = dp_mem.as_mut_ptr();
     score = -gap_open_extend;
-    (*score_array.add(0)).best = 0;
-    (*score_array.add(0)).best_gap = -gap_open_extend;
+    dp_mem[0].best = 0;
+    dp_mem[0].best_gap = -gap_open_extend;
 
     i = 3;
     while i <= n + 2 {
-        (*score_array.offset(i as isize)).best = score;
-        (*score_array.offset(i as isize)).best_gap = score - gap_open_extend;
-        (*score_array.offset((i - 1) as isize)).best = MININT;
-        (*score_array.offset((i - 1) as isize)).best_gap = MININT;
-        (*score_array.offset((i - 2) as isize)).best = MININT;
-        (*score_array.offset((i - 2) as isize)).best_gap = MININT;
+        dp_mem[i as usize].best = score;
+        dp_mem[i as usize].best_gap = score - gap_open_extend;
+        dp_mem[(i - 1) as usize].best = MININT;
+        dp_mem[(i - 1) as usize].best_gap = MININT;
+        dp_mem[(i - 2) as usize].best = MININT;
+        dp_mem[(i - 2) as usize].best_gap = MININT;
         if score < -x_dropoff {
             break;
         }
@@ -2003,8 +2084,8 @@ pub unsafe fn s_out_of_frame_gapped_align(
     /* The inner loop below examines letters of B from
     index 'first_b_index' to 'b_size' */
     b_size = i - 2;
-    (*score_array.offset(i as isize)).best = MININT;
-    (*score_array.offset(i as isize)).best_gap = MININT;
+    dp_mem[i as usize].best = MININT;
+    dp_mem[i as usize].best_gap = MININT;
 
     best_score = 0;
     first_b_index = 0;
@@ -2012,7 +2093,7 @@ pub unsafe fn s_out_of_frame_gapped_align(
         increment = -1;
     } else {
         /* Allow for a backwards frame shift */
-        b = b.sub(2);
+        b = b.shifted(-2);
         increment = 1;
     }
 
@@ -2021,12 +2102,12 @@ pub unsafe fn s_out_of_frame_gapped_align(
         /* pick out the row of the score matrix
         appropriate for A[a_index] */
         if gap_align.position_based == 0 {
-            matrix_row = matrix.row(*a.offset((a_index * increment) as isize) as usize);
+            matrix_row = &matrix[a.at(a_index * increment) as usize];
         } else {
             if reversed != 0 {
-                matrix_row = pssm.row((m - a_index) as usize);
+                matrix_row = &pssm[(m - a_index) as usize];
             } else {
-                matrix_row = pssm.row((a_index + query_offset) as usize);
+                matrix_row = &pssm[(a_index + query_offset) as usize];
             }
         }
 
@@ -2049,10 +2130,10 @@ pub unsafe fn s_out_of_frame_gapped_align(
             /* Pick the best score among all frames */
             score = MAX(score_other_frame1, score_other_frame2) - shift_penalty;
             score =
-                MAX(score, score_col1) + *matrix_row.get_unchecked(*b.offset((b_index * increment) as isize) as usize);
-            score_other_frame1 = MAX(score_col1, (*score_array.offset(b_index as isize)).best);
-            score_col1 = (*score_array.offset(b_index as isize)).best;
-            score_gap_col = (*score_array.offset(b_index as isize)).best_gap;
+                MAX(score, score_col1) + matrix_row[b.at(b_index * increment) as usize];
+            score_other_frame1 = MAX(score_col1, dp_mem[b_index as usize].best);
+            score_col1 = dp_mem[b_index as usize].best;
+            score_gap_col = dp_mem[b_index as usize].best_gap;
 
             /* Use the row and column scores if they improve
             the score overall */
@@ -2071,13 +2152,13 @@ pub unsafe fn s_out_of_frame_gapped_align(
                     if first_b_index == b_index {
                         first_b_index = b_index + 1;
                     } else {
-                        (*score_array.offset(b_index as isize)).best = MININT;
+                        dp_mem[b_index as usize].best = MININT;
                     }
                 } else {
                     /* update the row and column running scores */
                     last_b_index = b_index;
-                    (*score_array.offset(b_index as isize)).best = score;
-                    (*score_array.offset(b_index as isize)).best_gap = score_gap_col - gap_extend;
+                    dp_mem[b_index as usize].best = score;
+                    dp_mem[b_index as usize].best_gap = score_gap_col - gap_extend;
                     score_row1 -= gap_extend;
                 }
             } else {
@@ -2087,14 +2168,14 @@ pub unsafe fn s_out_of_frame_gapped_align(
                     if first_b_index == b_index {
                         first_b_index = b_index + 1;
                     } else {
-                        (*score_array.offset(b_index as isize)).best = MININT;
+                        dp_mem[b_index as usize].best = MININT;
                     }
                 } else {
                     /* The current best score exceeds the
                     row and column scores, and thus may
                     improve on the current optimal score */
                     last_b_index = b_index;
-                    (*score_array.offset(b_index as isize)).best = score;
+                    dp_mem[b_index as usize].best = score;
                     if score > best_score {
                         best_score = score;
                         *a_offset = a_index;
@@ -2106,14 +2187,15 @@ pub unsafe fn s_out_of_frame_gapped_align(
                     score -= gap_open_extend;
                     score_row1 -= gap_extend;
                     score_row1 = MAX(score, score_row1);
-                    (*score_array.offset(b_index as isize)).best_gap = MAX(score, score_gap_col - gap_extend);
+                    dp_mem[b_index as usize].best_gap = MAX(score, score_gap_col - gap_extend);
                 }
             }
 
             /* If this was the last letter of B checked, rotate
             the row scores so that code beyond the inner loop
             works correctly */
-            if pre_inc!(b_index) >= b_size {
+            b_index += 1;
+            if b_index >= b_size {
                 score = score_row1;
                 score_row1 = score_row2;
                 score_row2 = score_row3;
@@ -2127,10 +2209,10 @@ pub unsafe fn s_out_of_frame_gapped_align(
             is the updating of the other_frame best scores */
             score = MAX(score_other_frame1, score_other_frame2) - shift_penalty;
             score =
-                MAX(score, score_col2) + *matrix_row.get_unchecked(*b.offset((b_index * increment) as isize) as usize);
-            score_other_frame2 = MAX(score_col2, (*score_array.offset(b_index as isize)).best);
-            score_col2 = (*score_array.offset(b_index as isize)).best;
-            score_gap_col = (*score_array.offset(b_index as isize)).best_gap;
+                MAX(score, score_col2) + matrix_row[b.at(b_index * increment) as usize];
+            score_other_frame2 = MAX(score_col2, dp_mem[b_index as usize].best);
+            score_col2 = dp_mem[b_index as usize].best;
+            score_gap_col = dp_mem[b_index as usize].best_gap;
 
             if score < MAX(score_gap_col, score_row2) {
                 score = MAX(score_gap_col, score_row2);
@@ -2138,12 +2220,12 @@ pub unsafe fn s_out_of_frame_gapped_align(
                     if first_b_index == b_index {
                         first_b_index = b_index + 1;
                     } else {
-                        (*score_array.offset(b_index as isize)).best = MININT;
+                        dp_mem[b_index as usize].best = MININT;
                     }
                 } else {
                     last_b_index = b_index;
-                    (*score_array.offset(b_index as isize)).best = score;
-                    (*score_array.offset(b_index as isize)).best_gap = score_gap_col - gap_extend;
+                    dp_mem[b_index as usize].best = score;
+                    dp_mem[b_index as usize].best_gap = score_gap_col - gap_extend;
                     score_row2 -= gap_extend;
                 }
             } else {
@@ -2151,11 +2233,11 @@ pub unsafe fn s_out_of_frame_gapped_align(
                     if first_b_index == b_index {
                         first_b_index = b_index + 1;
                     } else {
-                        (*score_array.offset(b_index as isize)).best = MININT;
+                        dp_mem[b_index as usize].best = MININT;
                     }
                 } else {
                     last_b_index = b_index;
-                    (*score_array.offset(b_index as isize)).best = score;
+                    dp_mem[b_index as usize].best = score;
                     if score > best_score {
                         best_score = score;
                         *a_offset = a_index;
@@ -2164,11 +2246,12 @@ pub unsafe fn s_out_of_frame_gapped_align(
                     score -= gap_open_extend;
                     score_row2 -= gap_extend;
                     score_row2 = MAX(score, score_row2);
-                    (*score_array.offset(b_index as isize)).best_gap = MAX(score, score_gap_col - gap_extend);
+                    dp_mem[b_index as usize].best_gap = MAX(score, score_gap_col - gap_extend);
                 }
             }
 
-            if pre_inc!(b_index) >= b_size {
+            b_index += 1;
+            if b_index >= b_size {
                 score = score_row2;
                 score_row2 = score_row1;
                 score_row1 = score_row3;
@@ -2179,11 +2262,11 @@ pub unsafe fn s_out_of_frame_gapped_align(
             /* FRAME 2 */
             score = MAX(score_other_frame1, score_other_frame2) - shift_penalty;
             score =
-                MAX(score, score_col3) + *matrix_row.get_unchecked(*b.offset((b_index * increment) as isize) as usize);
+                MAX(score, score_col3) + matrix_row[b.at(b_index * increment) as usize];
             score_other_frame1 = score_other_frame2;
-            score_other_frame2 = MAX(score_col3, (*score_array.offset(b_index as isize)).best);
-            score_col3 = (*score_array.offset(b_index as isize)).best;
-            score_gap_col = (*score_array.offset(b_index as isize)).best_gap;
+            score_other_frame2 = MAX(score_col3, dp_mem[b_index as usize].best);
+            score_col3 = dp_mem[b_index as usize].best;
+            score_gap_col = dp_mem[b_index as usize].best_gap;
 
             if score < MAX(score_gap_col, score_row3) {
                 score = MAX(score_gap_col, score_row3);
@@ -2191,12 +2274,12 @@ pub unsafe fn s_out_of_frame_gapped_align(
                     if first_b_index == b_index {
                         first_b_index = b_index + 1;
                     } else {
-                        (*score_array.offset(b_index as isize)).best = MININT;
+                        dp_mem[b_index as usize].best = MININT;
                     }
                 } else {
                     last_b_index = b_index;
-                    (*score_array.offset(b_index as isize)).best = score;
-                    (*score_array.offset(b_index as isize)).best_gap = score_gap_col - gap_extend;
+                    dp_mem[b_index as usize].best = score;
+                    dp_mem[b_index as usize].best_gap = score_gap_col - gap_extend;
                     score_row3 -= gap_extend;
                 }
             } else {
@@ -2204,11 +2287,11 @@ pub unsafe fn s_out_of_frame_gapped_align(
                     if first_b_index == b_index {
                         first_b_index = b_index + 1;
                     } else {
-                        (*score_array.offset(b_index as isize)).best = MININT;
+                        dp_mem[b_index as usize].best = MININT;
                     }
                 } else {
                     last_b_index = b_index;
-                    (*score_array.offset(b_index as isize)).best = score;
+                    dp_mem[b_index as usize].best = score;
                     if score > best_score {
                         best_score = score;
                         *a_offset = a_index;
@@ -2217,7 +2300,7 @@ pub unsafe fn s_out_of_frame_gapped_align(
                     score -= gap_open_extend;
                     score_row3 -= gap_extend;
                     score_row3 = MAX(score, score_row3);
-                    (*score_array.offset(b_index as isize)).best_gap = MAX(score, score_gap_col - gap_extend);
+                    dp_mem[b_index as usize].best_gap = MAX(score, score_gap_col - gap_extend);
                 }
             }
             b_index += 1;
@@ -2233,7 +2316,6 @@ pub unsafe fn s_out_of_frame_gapped_align(
         /* Enlarge the window for score data, if necessary */
         if b_size + num_extra_cells + 5 >= dp_mem.len() as i32 {
             dp_mem.resize(MAX(b_size + num_extra_cells + 100, 2 * dp_mem.len() as i32) as usize, BlastGapDP::default());
-            score_array = dp_mem.as_mut_ptr();
         }
 
         if last_b_index < b_size - 1 {
@@ -2252,16 +2334,16 @@ pub unsafe fn s_out_of_frame_gapped_align(
             score = MAX(score_row1, score_row2);
             score = MAX(score, score_row3);
             while score >= best_score - x_dropoff && b_size < n + 1 {
-                (*score_array.offset(b_size as isize)).best = score_row1;
-                (*score_array.offset(b_size as isize)).best_gap = score_row1 - gap_open_extend;
+                dp_mem[b_size as usize].best = score_row1;
+                dp_mem[b_size as usize].best_gap = score_row1 - gap_open_extend;
                 score_row1 -= gap_extend;
 
-                (*score_array.offset((b_size + 1) as isize)).best = score_row2;
-                (*score_array.offset((b_size + 1) as isize)).best_gap = score_row2 - gap_open_extend;
+                dp_mem[(b_size + 1) as usize].best = score_row2;
+                dp_mem[(b_size + 1) as usize].best_gap = score_row2 - gap_open_extend;
                 score_row2 -= gap_extend;
 
-                (*score_array.offset((b_size + 2) as isize)).best = score_row3;
-                (*score_array.offset((b_size + 2) as isize)).best_gap = score_row3 - gap_open_extend;
+                dp_mem[(b_size + 2) as usize].best = score_row3;
+                dp_mem[(b_size + 2) as usize].best_gap = score_row3 - gap_open_extend;
                 score_row3 -= gap_extend;
 
                 b_size += 3;
@@ -2273,8 +2355,8 @@ pub unsafe fn s_out_of_frame_gapped_align(
         b_size = MIN(b_size, n + 1);
         last_b_index = MIN(b_size + 4, n + 3);
         while b_size < last_b_index {
-            (*score_array.offset(b_size as isize)).best = MININT;
-            (*score_array.offset(b_size as isize)).best_gap = MININT;
+            dp_mem[b_size as usize].best = MININT;
+            dp_mem[b_size as usize].best_gap = MININT;
             b_size += 1;
         }
         a_index += 1;
@@ -3031,7 +3113,7 @@ pub fn blast_greedy_gapped_alignment(
 /// @param gap_align The auxiliary structure for gapped alignment [in]
 /// @param score_params Parameters related to scoring [in]
 /// @param init_hsp The initial HSP that needs to be extended [in]
-pub unsafe extern "C-unwind" fn s_blast_dyn_prog_nt_gapped_alignment(
+pub fn s_blast_dyn_prog_nt_gapped_alignment(
     query_blk: &BLAST_SequenceBlk,
     subject_blk: &BLAST_SequenceBlk,
     gap_align: &mut BlastGapAlignStruct,
@@ -3045,8 +3127,8 @@ pub unsafe extern "C-unwind" fn s_blast_dyn_prog_nt_gapped_alignment(
     let mut score_right: i32 = 0;
     let mut score_left: i32 = 0;
     let offset_adjustment: u8;
-    let query: *const u8 = query_blk.sequence.as_ptr();
-    let subject: *const u8 = subject_blk.sequence.as_ptr();
+    let query: &[u8] = &query_blk.sequence;
+    let subject: &[u8] = &subject_blk.sequence;
     let mut x_dropoff: i32 = gap_align.gap_x_dropoff;
 
     if init_hsp.ungapped().score < x_dropoff {
@@ -3095,8 +3177,8 @@ pub unsafe extern "C-unwind" fn s_blast_dyn_prog_nt_gapped_alignment(
     if q_length < query_blk.length && s_length < subject_blk.length {
         let (mut query_stop, mut subject_stop) = (gap_align.query_stop, gap_align.subject_stop);
         score_right = s_blast_align_packed_nucl(
-            query.offset(q_length as isize).sub(1),
-            subject.offset(((s_length + 3) / COMPRESSION_RATIO) as isize).sub(1),
+            &query[q_length as usize..],
+            &subject[((s_length + 3) / COMPRESSION_RATIO) as usize..],
             query_blk.length - q_length,
             subject_blk.length - s_length,
             &mut query_stop,
@@ -3135,9 +3217,9 @@ pub unsafe extern "C-unwind" fn s_blast_dyn_prog_nt_gapped_alignment(
 /// @param score_params Parameters related to scoring [in]
 /// @param reverse_sequence Reverse the sequence.
 /// @return The best alignment score found.
-pub unsafe extern "C-unwind" fn s_blast_align_packed_nucl(
-    b: *const u8,
-    a: *const u8,
+pub fn s_blast_align_packed_nucl(
+    b: &[u8],
+    a: &[u8],
     n: i32,
     m: i32,
     b_offset: &mut i32,
@@ -3145,213 +3227,237 @@ pub unsafe extern "C-unwind" fn s_blast_align_packed_nucl(
     gap_align: &mut BlastGapAlignStruct,
     score_params: &BlastScoringParameters,
     reverse_sequence: Boolean,
-    mut x_dropoff: i32,
+    x_dropoff: i32,
 ) -> i32 {
-    let mut i: i32; /* sequence pointers and indices */
-    let mut a_index: i32;
-    let mut a_base_pair: i32;
-    let mut b_index: i32;
-    let mut b_size: i32;
-    let mut first_b_index: i32;
-    let mut last_b_index: i32;
-    let b_increment: i32;
-    let mut b_ptr: *const u8;
+    /// One copy for each direction, as the innermost loop is small
+    #[inline(never)]
+    fn align<const REVERSE: bool>(
+        b: &[u8],
+        a: &[u8],
+        n: i32,
+        m: i32,
+        b_offset: &mut i32,
+        a_offset: &mut i32,
+        gap_align: &mut BlastGapAlignStruct,
+        score_params: &BlastScoringParameters,
+        mut x_dropoff: i32,
+    ) -> i32 {
+        let mut i: i32; /* sequence pointers and indices */
+        let mut a_index: i32;
+        let mut a_base_pair: i32;
+        let mut b_index: i32;
+        let mut b_size: i32;
+        let mut first_b_index: i32;
+        let mut last_b_index: i32;
+        let num_extra_cells: i32;
 
-    let mut score_array: *mut BlastGapDP;
-    let num_extra_cells: i32;
+        let gap_open: i32; /* alignment penalty variables */
+        let gap_extend: i32;
+        let gap_open_extend: i32;
 
-    let gap_open: i32; /* alignment penalty variables */
-    let gap_extend: i32;
-    let gap_open_extend: i32;
+        let matrix: &[ScoreRow]; /* pointers to the score matrix */
+        let mut matrix_row: &ScoreRow;
 
-    let matrix: &[ScoreRow]; /* pointers to the score matrix */
-    let mut matrix_row: &ScoreRow;
+        let mut score: i32; /* score tracking variables */
+        let mut score_gap_row: i32;
+        let mut score_gap_col: i32;
+        let mut next_score: i32;
+        let mut best_score: i32;
 
-    let mut score: i32; /* score tracking variables */
-    let mut score_gap_row: i32;
-    let mut score_gap_col: i32;
-    let mut next_score: i32;
-    let mut best_score: i32;
+        /* do initialization and sanity-checking */
+        matrix = &score_matrix(gap_align.sbp.as_deref().expect("there is scoring information")).data;
+        *a_offset = 0;
+        *b_offset = 0;
+        gap_open = score_params.gap_open;
+        gap_extend = score_params.gap_extend;
+        gap_open_extend = gap_open + gap_extend;
 
-    /* do initialization and sanity-checking */
-    matrix = &score_matrix(gap_align.sbp.as_deref().expect("there is scoring information")).data;
-    *a_offset = 0;
-    *b_offset = 0;
-    gap_open = score_params.gap_open;
-    gap_extend = score_params.gap_extend;
-    gap_open_extend = gap_open + gap_extend;
-
-    if x_dropoff < gap_open_extend {
-        x_dropoff = gap_open_extend;
-    }
-
-    if n <= 0 || m <= 0 {
-        return 0;
-    }
-
-    /* Allocate and fill in the auxiliary bookeeping structures.
-    Since A and B could be very large, maintain a window
-    of auxiliary structures only large enough to contain the current
-    set of DP computations. The initial window size is determined
-    by the number of cells needed to fail the x-dropoff test */
-    if gap_extend > 0 {
-        num_extra_cells = x_dropoff / gap_extend + 3;
-    } else {
-        num_extra_cells = n + 3;
-    }
-
-    let dp_mem = &mut gap_align.dp_mem;
-    if num_extra_cells > dp_mem.len() as i32 {
-        *dp_mem = vec![BlastGapDP::default(); MAX(num_extra_cells + 100, 2 * dp_mem.len() as i32) as usize];
-    }
-
-    score_array = dp_mem.as_mut_ptr();
-    score = -gap_open_extend;
-    (*score_array.add(0)).best = 0;
-    (*score_array.add(0)).best_gap = -gap_open_extend;
-
-    i = 1;
-    while i <= n {
-        if score < -x_dropoff {
-            break;
+        if x_dropoff < gap_open_extend {
+            x_dropoff = gap_open_extend;
         }
 
-        (*score_array.offset(i as isize)).best = score;
-        (*score_array.offset(i as isize)).best_gap = score - gap_open_extend;
-        score -= gap_extend;
-        i += 1;
-    }
+        if n <= 0 || m <= 0 {
+            return 0;
+        }
 
-    /* The inner loop below examines letters of B from
-    index 'first_b_index' to 'b_size' */
-    b_size = i;
-    best_score = 0;
-    first_b_index = 0;
-    if reverse_sequence != 0 {
-        b_increment = -1;
-    } else {
-        b_increment = 1;
-    }
-
-    a_index = 1;
-    while a_index <= m {
-        /* pick out the row of the score matrix
-        appropriate for A[a_index] */
-        if reverse_sequence != 0 {
-            a_base_pair =
-                NCBI2NA_UNPACK_BASE(*a.offset(((m - a_index) / 4) as isize) as i32, (a_index - 1) % 4);
-            matrix_row = matrix.row(a_base_pair as usize);
+        /* Allocate and fill in the auxiliary bookeeping structures.
+        Since A and B could be very large, maintain a window
+        of auxiliary structures only large enough to contain the current
+        set of DP computations. The initial window size is determined
+        by the number of cells needed to fail the x-dropoff test */
+        if gap_extend > 0 {
+            num_extra_cells = x_dropoff / gap_extend + 3;
         } else {
-            a_base_pair = NCBI2NA_UNPACK_BASE(
-                *a.offset((1 + (a_index - 1) / 4) as isize) as i32,
-                3 - (a_index - 1) % 4,
-            );
-            matrix_row = matrix.row(a_base_pair as usize);
+            num_extra_cells = n + 3;
         }
 
-        if reverse_sequence != 0 {
-            b_ptr = b.offset((n - first_b_index) as isize);
-        } else {
-            b_ptr = b.offset(first_b_index as isize);
+        let dp_mem = &mut gap_align.dp_mem;
+        if num_extra_cells > dp_mem.len() as i32 {
+            *dp_mem = vec![BlastGapDP::default(); MAX(num_extra_cells + 100, 2 * dp_mem.len() as i32) as usize];
         }
 
-        /* initialize running-score variables */
-        score = MININT;
-        score_gap_row = MININT;
-        last_b_index = first_b_index;
+        score = -gap_open_extend;
+        dp_mem[0].best = 0;
+        dp_mem[0].best_gap = -gap_open_extend;
 
-        b_index = first_b_index;
-        while b_index < b_size {
-            b_ptr = b_ptr.offset(b_increment as isize);
-            score_gap_col = (*score_array.offset(b_index as isize)).best_gap;
-            next_score = (*score_array.offset(b_index as isize)).best + *matrix_row.get_unchecked(*b_ptr as usize);
-
-            if score < score_gap_col {
-                score = score_gap_col;
+        i = 1;
+        while i <= n {
+            if score < -x_dropoff {
+                break;
             }
 
-            if score < score_gap_row {
-                score = score_gap_row;
+            dp_mem[i as usize].best = score;
+            dp_mem[i as usize].best_gap = score - gap_open_extend;
+            score -= gap_extend;
+            i += 1;
+        }
+
+        /* The inner loop below examines letters of B from
+        index 'first_b_index' to 'b_size' */
+        b_size = i;
+        best_score = 0;
+        first_b_index = 0;
+
+        a_index = 1;
+        while a_index <= m {
+            /* pick out the row of the score matrix
+            appropriate for A[a_index] */
+            if REVERSE {
+                a_base_pair =
+                    NCBI2NA_UNPACK_BASE(a[((m - a_index) / 4) as usize] as i32, (a_index - 1) % 4);
+                matrix_row = &matrix[a_base_pair as usize];
+            } else {
+                a_base_pair = NCBI2NA_UNPACK_BASE(
+                    a[((a_index - 1) / 4) as usize] as i32,
+                    3 - (a_index - 1) % 4,
+                );
+                matrix_row = &matrix[a_base_pair as usize];
             }
 
-            if best_score - score > x_dropoff {
-                /* the current best score failed the X-dropoff
-                criterion. Note that this does not stop the
-                inner loop, only forces future iterations to
-                skip this column of B.
+            /* initialize running-score variables */
+            score = MININT;
+            score_gap_row = MININT;
+            last_b_index = first_b_index;
 
-                Also, if the very first letter of B that was
-                tested failed the X dropoff criterion, make
-                sure future inner loops start one letter to
-                the right */
-                if b_index == first_b_index {
-                    first_b_index += 1;
+            b_index = first_b_index;
+            macro_rules! cell {
+                ($cell:expr, $next_score:expr) => {
+                let cell: &mut BlastGapDP = $cell;
+                score_gap_col = cell.best_gap;
+                next_score = $next_score(cell.best);
+
+                if score < score_gap_col {
+                    score = score_gap_col;
+                }
+
+                if score < score_gap_row {
+                    score = score_gap_row;
+                }
+
+                if best_score - score > x_dropoff {
+                    /* the current best score failed the X-dropoff
+                    criterion. Note that this does not stop the
+                    inner loop, only forces future iterations to
+                    skip this column of B.
+
+                    Also, if the very first letter of B that was
+                    tested failed the X dropoff criterion, make
+                    sure future inner loops start one letter to
+                    the right */
+                    if b_index == first_b_index {
+                        first_b_index += 1;
+                    } else {
+                        cell.best = MININT;
+                    }
                 } else {
-                    (*score_array.offset(b_index as isize)).best = MININT;
+                    last_b_index = b_index;
+                    if score > best_score {
+                        best_score = score;
+                        *a_offset = a_index;
+                        *b_offset = b_index;
+                    }
+
+                    /* If starting a gap at this position will improve
+                    the best row or column score, update them to
+                    reflect that. */
+                    score_gap_row -= gap_extend;
+                    score_gap_col -= gap_extend;
+                    cell.best_gap =
+                        MAX(score - gap_open_extend, score_gap_col);
+                    score_gap_row = MAX(score - gap_open_extend, score_gap_row);
+
+                    cell.best = score;
+                }
+
+                score = next_score;
+                b_index += 1;
+                };
+            }
+            /* The last cell, if all letters of B are used up, is without a letter: the original reads one from beyond the sequence,
+            for a score that is never looked at. A letter in blastna has 4 bits, which saves a check */
+            let end: i32 = MIN(b_size, n);
+            let cells = &mut dp_mem[b_index as usize..end as usize];
+            let num_letters = cells.len();
+            let letters = if REVERSE { &b[(n - end) as usize..(n - b_index) as usize] } else { &b[b_index as usize..end as usize] };
+            assert!(letters.len() == num_letters);
+            if REVERSE {
+                for (cell, &letter) in cells.iter_mut().zip(letters.iter().rev()) {
+                    cell!(cell, |best| best + matrix_row[(letter & 15) as usize]);
                 }
             } else {
-                last_b_index = b_index;
-                if score > best_score {
-                    best_score = score;
-                    *a_offset = a_index;
-                    *b_offset = b_index;
+                for (cell, &letter) in cells.iter_mut().zip(letters.iter()) {
+                    cell!(cell, |best| best + matrix_row[(letter & 15) as usize]);
                 }
-
-                /* If starting a gap at this position will improve
-                the best row or column score, update them to
-                reflect that. */
-                score_gap_row -= gap_extend;
-                score_gap_col -= gap_extend;
-                (*score_array.offset(b_index as isize)).best_gap =
-                    MAX(score - gap_open_extend, score_gap_col);
-                score_gap_row = MAX(score - gap_open_extend, score_gap_row);
-
-                (*score_array.offset(b_index as isize)).best = score;
+            }
+            if b_index < b_size {
+                cell!(&mut dp_mem[b_index as usize], |best| best);
             }
 
-            score = next_score;
-            b_index += 1;
-        }
+            /* Finish aligning if the best scores for all positions
+            of B will fail the X-dropoff test, i.e. the inner loop
+            bounds have converged to each other */
+            if first_b_index == b_size {
+                break;
+            }
 
-        /* Finish aligning if the best scores for all positions
-        of B will fail the X-dropoff test, i.e. the inner loop
-        bounds have converged to each other */
-        if first_b_index == b_size {
-            break;
-        }
+            if last_b_index + num_extra_cells + 3 >= dp_mem.len() as i32 {
+                dp_mem.resize(MAX(last_b_index + num_extra_cells + 100, 2 * dp_mem.len() as i32) as usize, BlastGapDP::default());
+            }
 
-        if last_b_index + num_extra_cells + 3 >= dp_mem.len() as i32 {
-            dp_mem.resize(MAX(last_b_index + num_extra_cells + 100, 2 * dp_mem.len() as i32) as usize, BlastGapDP::default());
-            score_array = dp_mem.as_mut_ptr();
-        }
+            if last_b_index < b_size - 1 {
+                /* This row failed the X-dropoff test earlier than
+                the last row did; just shorten the loop bounds
+                before doing the next row */
+                b_size = last_b_index + 1;
+            } else {
+                /* The inner loop finished without failing the X-dropoff
+                test; initialize extra bookkeeping structures until
+                the X dropoff test fails or we run out of letters in B.
+                The next inner loop will have larger bounds */
+                while score_gap_row >= best_score - x_dropoff && b_size <= n {
+                    dp_mem[b_size as usize].best = score_gap_row;
+                    dp_mem[b_size as usize].best_gap = score_gap_row - gap_open_extend;
+                    score_gap_row -= gap_extend;
+                    b_size += 1;
+                }
+            }
 
-        if last_b_index < b_size - 1 {
-            /* This row failed the X-dropoff test earlier than
-            the last row did; just shorten the loop bounds
-            before doing the next row */
-            b_size = last_b_index + 1;
-        } else {
-            /* The inner loop finished without failing the X-dropoff
-            test; initialize extra bookkeeping structures until
-            the X dropoff test fails or we run out of letters in B.
-            The next inner loop will have larger bounds */
-            while score_gap_row >= best_score - x_dropoff && b_size <= n {
-                (*score_array.offset(b_size as isize)).best = score_gap_row;
-                (*score_array.offset(b_size as isize)).best_gap = score_gap_row - gap_open_extend;
-                score_gap_row -= gap_extend;
+            if b_size <= n {
+                dp_mem[b_size as usize].best = MININT;
+                dp_mem[b_size as usize].best_gap = MININT;
                 b_size += 1;
             }
+            a_index += 1;
         }
 
-        if b_size <= n {
-            (*score_array.offset(b_size as isize)).best = MININT;
-            (*score_array.offset(b_size as isize)).best_gap = MININT;
-            b_size += 1;
-        }
-        a_index += 1;
+        best_score
     }
 
-    best_score
+    if reverse_sequence != 0 {
+        align::<true>(b, a, n, m, b_offset, a_offset, gap_align, score_params, x_dropoff)
+    } else {
+        align::<false>(b, a, n, m, b_offset, a_offset, gap_align, score_params, x_dropoff)
+    }
 }
 
 /// Function to look for the highest scoring window (of size HSP_MAX_WINDOW)
@@ -3827,7 +3933,7 @@ pub fn s_chaining_alignment(
 /// @param hsp_list_ptr Structure containing all saved HSPs [out]
 /// @param gapped_stats Return statistics (not filled if NULL) [out]
 /// @param fence_hit True is returned here if overrun is detected. [in]
-pub unsafe fn blast_get_gapped_score(
+pub fn blast_get_gapped_score(
     program_number: EBlastProgramType,
     query: Option<&BLAST_SequenceBlk>,
     query_info: &BlastQueryInfo,
@@ -4012,7 +4118,7 @@ pub unsafe fn blast_get_gapped_score(
 
     index = 0;
     while index < init_hsp_array.len() as i32 {
-        let mut tmp_hsp: BlastHSP = core::mem::zeroed();
+        let mut tmp_hsp: BlastHSP = BlastHSP::default();
         let mut query_index: i32 = 0;
         let mut restricted_alignment: Boolean = FALSE;
 
@@ -4299,9 +4405,9 @@ pub unsafe fn blast_get_gapped_score(
 /// @param reversed Direction of the extension [in]
 /// @param switch_seq Sequences need to be switched for blastx,
 ///                   but not for tblastn [in]
-pub unsafe fn s_out_of_frame_semi_gapped_align_wrap(
-    query: *const u8,
-    subject: *const u8,
+pub fn s_out_of_frame_semi_gapped_align_wrap(
+    query: SubjectPart,
+    subject: SubjectPart,
     q_off: i32,
     s_off: i32,
     private_q_start: &mut i32,
@@ -4410,7 +4516,7 @@ pub extern "C-unwind" fn adjust_subject_range(
 /// @param fence_hit If not NULL, pointer to a boolean that is set to
 ///                  TRUE if gapped extension reaches a neighborhood
 ///                  of the subject sequence that is not initialized [in][out]
-pub unsafe extern "C-unwind" fn s_blast_prot_gapped_alignment(
+pub fn s_blast_prot_gapped_alignment(
     program: EBlastProgramType,
     query_blk: &BLAST_SequenceBlk,
     subject_blk: &BLAST_SequenceBlk,
@@ -4428,9 +4534,11 @@ pub unsafe extern "C-unwind" fn s_blast_prot_gapped_alignment(
     let mut score_left: i32;
     let mut private_q_start: i32 = 0;
     let mut private_s_start: i32 = 0;
-    let mut query: *const u8 = null();
-    let mut subject: *const u8 = null();
+    let mut query: SubjectPart = SubjectPart::from(&[][..]);
+    let mut subject: SubjectPart = SubjectPart::from(&[][..]);
     let mut switch_seq: Boolean = FALSE;
+    /* the letters in frame; `query` and `subject` are for the mixed-frame sequences */
+    let subject_letters: &[u8] = &subject_blk.sequence;
     let mut query_length: i32 = query_blk.length;
     let mut subject_length: i32 = subject_blk.length;
     let mut subject_shift: i32 = 0;
@@ -4439,6 +4547,9 @@ pub unsafe extern "C-unwind" fn s_blast_prot_gapped_alignment(
     let Some(gap_align) = gap_align else {
         return -1;
     };
+    /* they aren't used with a profile, and an RPS search doesn't have them */
+    let position_based = gap_align.position_based != 0;
+    let query_letters = |from: i32, to: i32| if position_based { &[] } else { &query_blk.sequence[from as usize..to as usize] };
 
     if (*score_options).is_ooframe != 0 {
         debug_assert!(program == eBlastTypeTblastn || program == eBlastTypeBlastx);
@@ -4453,20 +4564,18 @@ pub unsafe extern "C-unwind" fn s_blast_prot_gapped_alignment(
         s_length = init_hsp.offsets.qs().s_off as i32;
 
         if program == eBlastTypeBlastx {
-            subject = subject_blk.sequence.as_ptr().offset(s_length as isize);
-            query = query_blk.oof_sequence.as_ptr().offset(CODON_LENGTH as isize).offset(q_length as isize);
+            subject = SubjectPart::from(&subject_blk.sequence[..]).shifted(s_length);
+            query = SubjectPart::from(&query_blk.oof_sequence[..]).shifted(CODON_LENGTH + q_length);
             query_length -= CODON_LENGTH - 1;
             switch_seq = TRUE;
         } else if program == eBlastTypeTblastn {
-            subject = subject_blk.oof_sequence.as_ptr().offset(CODON_LENGTH as isize).offset(s_length as isize);
-            query = query_blk.sequence.as_ptr().offset(q_length as isize);
+            subject = SubjectPart::from(&subject_blk.oof_sequence[..]).shifted(CODON_LENGTH + s_length);
+            query = SubjectPart::from(&query_blk.sequence[..]).shifted(q_length);
             subject_length -= CODON_LENGTH - 1;
         }
     } else {
         q_length = (init_hsp.offsets.qs().q_off + 1) as i32;
         s_length = (init_hsp.offsets.qs().s_off + 1) as i32;
-        query = query_blk.sequence.as_ptr();
-        subject = subject_blk.sequence.as_ptr();
     }
 
     adjust_subject_range(
@@ -4502,8 +4611,8 @@ pub unsafe extern "C-unwind" fn s_blast_prot_gapped_alignment(
         } else {
             if restricted_alignment != 0 {
                 score_left = s_restricted_gapped_align(
-                    query,
-                    subject.offset(subject_shift as isize),
+                    query_letters(0, q_length),
+                    &subject_letters[subject_shift as usize..][..s_length as usize],
                     q_length,
                     s_length,
                     &mut private_q_start,
@@ -4515,8 +4624,8 @@ pub unsafe extern "C-unwind" fn s_blast_prot_gapped_alignment(
                 );
             } else {
                 score_left = blast_semi_gapped_align(
-                    query,
-                    subject.offset(subject_shift as isize),
+                    query_letters(0, q_length),
+                    &subject_letters[subject_shift as usize..][..s_length as usize],
                     q_length,
                     s_length,
                     &mut private_q_start,
@@ -4541,8 +4650,8 @@ pub unsafe extern "C-unwind" fn s_blast_prot_gapped_alignment(
         if (*score_options).is_ooframe != 0 {
             let (mut query_stop, mut subject_stop) = (gap_align.query_stop, gap_align.subject_stop);
             score_right = s_out_of_frame_semi_gapped_align_wrap(
-                query.sub(1),
-                subject.sub(1),
+                query.shifted(-1),
+                subject.shifted(-1),
                 query_length - q_length + 1,
                 subject_length - s_length + 1,
                 &mut query_stop,
@@ -4561,8 +4670,8 @@ pub unsafe extern "C-unwind" fn s_blast_prot_gapped_alignment(
             if restricted_alignment != 0 {
                 let (mut query_stop, mut subject_stop) = (gap_align.query_stop, gap_align.subject_stop);
                 score_right = s_restricted_gapped_align(
-                    query.add(init_hsp.offsets.qs().q_off as usize),
-                    subject.add(init_hsp.offsets.qs().s_off as usize),
+                    query_letters(q_length, query_length),
+                    &subject_letters[init_hsp.offsets.qs().s_off as usize + 1..][..(subject_length - s_length) as usize],
                     query_length - q_length,
                     subject_length - s_length,
                     &mut query_stop,
@@ -4576,8 +4685,8 @@ pub unsafe extern "C-unwind" fn s_blast_prot_gapped_alignment(
             } else {
                 let (mut query_stop, mut subject_stop) = (gap_align.query_stop, gap_align.subject_stop);
                 score_right = blast_semi_gapped_align(
-                    query.wrapping_add(init_hsp.offsets.qs().q_off as usize),
-                    subject.add(init_hsp.offsets.qs().s_off as usize),
+                    query_letters(q_length, query_length),
+                    &subject_letters[init_hsp.offsets.qs().s_off as usize + 1..][..(subject_length - s_length) as usize],
                     query_length - q_length,
                     subject_length - s_length,
                     &mut query_stop,
@@ -4806,10 +4915,10 @@ pub fn s_blast_oof_traceback_to_gap_edit_script(
 /// @param query_length Maximal allowed extension in query [in]
 /// @param subject_length Maximal allowed extension in subject [in]
 /// @param fence_hit True is returned here if overrun is detected. [in]
-pub unsafe extern "C-unwind" fn blast_gapped_alignment_with_traceback(
+pub fn blast_gapped_alignment_with_traceback(
     program: EBlastProgramType,
-    query: *const u8,
-    subject: *const u8,
+    query: SubjectPart,
+    subject: SubjectPart,
     gap_align: Option<&mut BlastGapAlignStruct>,
     score_params: &BlastScoringParameters,
     q_start: i32,
@@ -4832,6 +4941,10 @@ pub unsafe extern "C-unwind" fn blast_gapped_alignment_with_traceback(
     let Some(gap_align) = gap_align else {
         return -1;
     };
+
+    /* they aren't used with a profile, and an RPS search doesn't have them */
+    let position_based = gap_align.position_based != 0;
+    let query_letters = |from: i32, to: i32| if position_based { &[] } else { query.part(from, to) };
 
     gap_prelim_edit_block_reset(&mut gap_align.fwd_prelim_tback);
     gap_prelim_edit_block_reset(&mut gap_align.rev_prelim_tback);
@@ -4859,8 +4972,8 @@ pub unsafe extern "C-unwind" fn blast_gapped_alignment_with_traceback(
         to the offset pair; the right extension does. */
         let mut prelim_tback = core::mem::take(&mut gap_align.rev_prelim_tback);
         score_left = s_out_of_frame_semi_gapped_align_wrap(
-            query.offset(q_start as isize),
-            subject.offset(s_start as isize),
+            query.shifted(q_start),
+            subject.shifted(s_start),
             q_start,
             s_start,
             &mut private_q_length,
@@ -4887,8 +5000,9 @@ pub unsafe extern "C-unwind" fn blast_gapped_alignment_with_traceback(
         /*reverse_sequence*/
         let mut prelim_tback = core::mem::take(&mut gap_align.rev_prelim_tback);
         score_left = align_ex(
-            query,
-            subject,
+            query_letters(0, q_start + 1),
+            subject.part(0, s_start + 1),
+            subject.get(-1),
             q_start + 1,
             s_start + 1,
             &mut private_q_length,
@@ -4914,8 +5028,8 @@ pub unsafe extern "C-unwind" fn blast_gapped_alignment_with_traceback(
         if is_ooframe != 0 {
             let mut prelim_tback = core::mem::take(&mut gap_align.fwd_prelim_tback);
             score_right = s_out_of_frame_semi_gapped_align_wrap(
-                query.offset(q_start as isize).sub(1),
-                subject.offset(s_start as isize).sub(1),
+                query.shifted(q_start - 1),
+                subject.shifted(s_start - 1),
                 q_length - q_start,
                 s_length - s_start,
                 &mut private_q_length,
@@ -4937,8 +5051,9 @@ pub unsafe extern "C-unwind" fn blast_gapped_alignment_with_traceback(
             //       fence_hit);
             let mut prelim_tback = core::mem::take(&mut gap_align.fwd_prelim_tback);
             score_right = align_ex(
-                query.offset(q_start as isize),
-                subject.offset(s_start as isize),
+                query_letters(q_start + 1, q_length),
+                subject.part(s_start + 1, s_length),
+                subject.get(s_length),
                 q_length - q_start - 1,
                 s_length - s_start - 1,
                 &mut private_q_length,

@@ -121,3 +121,4 @@ s_ReduceGaps | q? | an offset; C has a pointer
 s_ReduceGaps | s? | an offset; C has a pointer
 s_ReduceGaps | qf? | an offset; C has a pointer
 s_ReduceGaps | sf? | an offset; C has a pointer
+s_GapGetState | return | the number of the state in the port, a pointer in the original

@@ -911,16 +911,14 @@ impl CCddDeltaHeadersTest {
     /// Get the header of the .rps file
     fn x_get_header(&mut self, db: &CSeqDB) -> bool {
         match CBlastRPSInfo::new(db.get_db_name_list(), fRpsBlast) {
-            Ok(rps_info) => unsafe {
-                let header = (*rps_info.get()).profile_header;
+            Ok(rps_info) => {
+                let header = rps_info.get().profile_header.as_ref().expect("the file is open");
 
-                self.m_NumProfiles = (*header).num_profiles;
-                self.m_MagicNumber = (*header).magic_number;
+                self.m_NumProfiles = header.num_profiles;
+                self.m_MagicNumber = header.magic_number;
 
-                let start_offsets = (&raw const (*header).start_offsets).cast::<i32>();
-                for i in 0..self.m_NumProfiles as isize {
-                    self.m_Offsets.push(start_offsets.offset(i).read());
-                }
+                let start_offsets = header.start_offsets();
+                self.m_Offsets.extend(&start_offsets[..self.m_NumProfiles as usize]);
             },
             Err(e) => {
                 self.log(db, e_Brief, b"  [ERROR] caught exception while reading rps header \n");
@@ -934,22 +932,22 @@ impl CCddDeltaHeadersTest {
     /// Test the header of the .freq file
     fn x_test_freq_ratios(&mut self, db: &CSeqDB) -> bool {
         match CBlastRPSInfo::new(db.get_db_name_list(), fFreqRatiosFile) {
-            Ok(rps_info) => unsafe {
-                let header = (*rps_info.get()).freq_ratios_header;
+            Ok(rps_info) => {
+                let header = rps_info.get().freq_ratios_header.as_ref().expect("the file is open");
 
-                if (*header).magic_number != self.m_MagicNumber {
+                if header.magic_number != self.m_MagicNumber {
                     self.log(db, e_Brief, b"  [ERROR] Bad magic number of the  .freq file\n");
                     self.m_NumFailures += 1;
                 }
 
-                if (*header).num_profiles != self.m_NumProfiles {
-                    self.log(db, e_Brief, &STR!("  [ERROR] Wrong number of profiles in the  .freq file: ", (*header).num_profiles.to_string(), "\n"));
+                if header.num_profiles != self.m_NumProfiles {
+                    self.log(db, e_Brief, &STR!("  [ERROR] Wrong number of profiles in the  .freq file: ", header.num_profiles.to_string(), "\n"));
                     self.m_NumFailures += 1;
                 }
 
-                let start_offsets = (&raw const (*header).start_offsets).cast::<i32>();
+                let start_offsets = header.start_offsets();
                 for i in 0..self.m_NumProfiles as usize {
-                    if start_offsets.add(i).read() != self.m_Offsets[i] {
+                    if start_offsets.get(i) != self.m_Offsets.get(i) {
                         self.log(db, e_Brief, b"  [ERROR] Header offsets differ between .rps and .freq files\n");
                         self.m_NumFailures += 1;
                     }
@@ -967,22 +965,22 @@ impl CCddDeltaHeadersTest {
     /// Test the header of the .wcounts file
     fn x_test_weighted_counts(&mut self, db: &CSeqDB) -> bool {
         match CBlastRPSInfo::new(db.get_db_name_list(), fFrequenciesFile) {
-            Ok(rps_info) => unsafe {
-                let header = (*rps_info.get()).freq_header;
+            Ok(rps_info) => {
+                let header = rps_info.get().freq_header.as_ref().expect("the file is open");
 
-                if (*header).magic_number != self.m_MagicNumber {
+                if header.magic_number != self.m_MagicNumber {
                     self.log(db, e_Brief, b"  [ERROR] Bad magic number of the  .wcounts file\n");
                     self.m_NumFailures += 1;
                 }
 
-                if (*header).num_profiles != self.m_NumProfiles {
-                    self.log(db, e_Brief, &STR!("  [ERROR] Wrong number of profiles in the  .wcounts file: ", (*header).num_profiles.to_string(), "\n"));
+                if header.num_profiles != self.m_NumProfiles {
+                    self.log(db, e_Brief, &STR!("  [ERROR] Wrong number of profiles in the  .wcounts file: ", header.num_profiles.to_string(), "\n"));
                     self.m_NumFailures += 1;
                 }
 
-                let start_offsets = (&raw const (*header).start_offsets).cast::<i32>();
+                let start_offsets = header.start_offsets();
                 for i in 0..self.m_NumProfiles as usize {
-                    if start_offsets.add(i).read() != self.m_Offsets[i] {
+                    if start_offsets.get(i) != self.m_Offsets.get(i) {
                         self.log(db, e_Brief, b"  [ERROR] Header offsets differ between .rps and .wcounts files\n");
                         self.m_NumFailures += 1;
                     }
@@ -1000,16 +998,16 @@ impl CCddDeltaHeadersTest {
     /// Test the header of the .obsr file
     fn x_test_observations(&mut self, db: &CSeqDB) -> bool {
         match CBlastRPSInfo::new(db.get_db_name_list(), fObservationsFile) {
-            Ok(rps_info) => unsafe {
-                let header = (*rps_info.get()).obsr_header;
+            Ok(rps_info) => {
+                let header = rps_info.get().obsr_header.as_ref().expect("the file is open");
 
-                if (*header).magic_number != self.m_MagicNumber {
+                if header.magic_number != self.m_MagicNumber {
                     self.log(db, e_Brief, b"  [ERROR] Bad magic number of the  .obsr file\n");
                     self.m_NumFailures += 1;
                 }
 
-                if (*header).num_profiles != self.m_NumProfiles {
-                    self.log(db, e_Brief, &STR!("  [ERROR] Wrong number of profiles in the  .obsr file: ", (*header).num_profiles.to_string(), "\n"));
+                if header.num_profiles != self.m_NumProfiles {
+                    self.log(db, e_Brief, &STR!("  [ERROR] Wrong number of profiles in the  .obsr file: ", header.num_profiles.to_string(), "\n"));
                     self.m_NumFailures += 1;
                 }
             },

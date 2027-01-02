@@ -7,6 +7,7 @@ use blast_rs::algo::blast::core::c_array::CArray;
 use super::messages::{CDiagnostics, FreeDiagnostics, Messages, NewDiagnostics};
 use blast_rs::algo::blast::core::blast_hspfilter::{BlastHSPPipe, BlastHSPWriter};
 use blast_rs::algo::blast::core::blast_diagnostics::BlastDiagnostics;
+use blast_rs::algo::blast::core::blast_parameters::BlastEffectiveLengthsParameters;
 use std::sync::{Arc, Mutex};
 use super::{Rng, profiles::*};
 use blast_rs::algo::blast::core::*;
@@ -390,7 +391,9 @@ pub unsafe fn show_results(o: &mut String, r: *mut BlastHSPResults) {
     }
 }
 pub unsafe fn free_score_blk(side: Side, mut p: *mut BlastScoreBlk) { unsafe { give_back(side, blast_oracle::generated::oracle_blast_stat__BlastScoreBlkFree as _, own(&mut p).take()) } }
-unsafe fn show_stats(o: &mut String, sbp: *mut BlastScoreBlk, info: *mut BlastQueryInfo) {
+/// `scale`: the factor of a search for profiles. The original leaves lambda rounded by dividing and multiplying with it, but only once
+/// it had E-values to calculate.
+unsafe fn show_stats(o: &mut String, sbp: *mut BlastScoreBlk, info: *mut BlastQueryInfo, scale: f64) {
     unsafe {
         for i in 0..=(*info).last_context() as usize {
             let c = &(*info).contexts()[i];
@@ -398,7 +401,7 @@ unsafe fn show_stats(o: &mut String, sbp: *mut BlastScoreBlk, info: *mut BlastQu
             for t in [karlin(&(*sbp).kbp_std), karlin(&(*sbp).kbp_gap_std), karlin(&(*sbp).kbp_psi), karlin(&(*sbp).kbp_gap_psi)] {
                 if t.is_null() || (*t.add(i)).is_null() { o.push_str(" -"); continue }
                 let k = &**t.add(i);
-                write!(o, " [{} {} {} {} {}]", hex(k.lambda), hex(k.k), hex(k.log_k), hex(k.h), hex(k.param_c)).unwrap();
+                write!(o, " [{} {} {} {} {}]", hex(k.lambda / scale * scale), hex(k.k), hex(k.log_k), hex(k.h), hex(k.param_c)).unwrap();
             }
             o.push('\n');
         }
@@ -426,6 +429,9 @@ pub fn search(side: Side, spec: &Spec) -> String {
         // The C++ option handles set the thresholds the core leaves at 0 for profiles.
         if p & 64 != 0 { (*x.lut).threshold = if p & 32 != 0 { 13. } else { 11. } }
         (spec.tune)(&mut x);
+        // Between sequences the search space of each subject replaces that of the last, also for the context that NCBI's code uses by
+        // mistake (BLAST-B001; see below): its E-values have no right answer there.
+        if spec.source == Source::Subjects { (*x.ext).unified_p = 0 }
         let mut msg = Messages::new(side);
         let st = with_messages!(side, blast_options::blast_validate_options, oracle_blast_options__BLAST_ValidateOptions, (A p, B &*x.ext, C &*x.score, D &*x.lut, E &*x.word, F &*x.hit; msg));
         writeln!(o, "validate {st}").unwrap();
@@ -442,7 +448,8 @@ pub fn search(side: Side, spec: &Spec) -> String {
             for i in 0..=(*info).last_context() as usize { (*info).contexts_mut()[i].segment_flags = if i / 2 % 2 == 0 { eFirstSegment } else { eLastSegment } as i32 }
         }
         let rps = (p & 128 != 0).then(|| rps_database(side, &spec.db, 100.));
-        let rps_info = rps.as_ref().map(|r| &r.info);
+        // C gets its own structure, as an address that only C reads
+        let rps_info = rps.as_ref().map(|r| if side == Side::C { &*std::ptr::from_ref(&r.for_c).cast::<blast_rs::algo::blast::core::blast_rps::BlastRPSInfo>() } else { &r.info });
         let (mut segs, mut mask, mut sbp, mut lut) = (None, None, null_mut(), null_mut::<lookup_wrap::LookupTableWrap>());
         let st0 = with_messages!(side, blast_setup::blast_main_set_up, oracle_blast_setup__BLAST_MainSetUp, (A p, B &*x.qsup, C &*x.score, D &mut *blk, E &mut *info, F if rps.is_some() { 100. } else { 1.0 }, G Some(&mut segs), H Some(&mut mask), I own(&mut sbp); mut msg; J matrix_dir(side)));
         writeln!(o, "setup {st0}").unwrap();
@@ -479,6 +486,19 @@ pub fn search(side: Side, spec: &Spec) -> String {
             let filt = (&(*x.hit).hsp_filt_opt).as_deref();
             let stage = |s: EBlastStage| s & filt.map_or(0, |f| if f.best_hit.is_none() { f.culling_stage } else { f.best_hit_stage });
             let (cbs, program) = ((*x.ext).composition_based_stats, p);
+            if (*x.ext).unified_p != 0 {
+                // For the last query NCBI's code uses the context after the last one (BLAST-B001), ours that of the query: give the
+                // spare context the numbers that the last one will have. Both sides call the same functions, for the traces.
+                let sizes = BlastEffectiveLengthsParameters { options: &*x.eff, real_db_length: k!(side, blast_seq_src_get_tot_len(&*src)), real_num_seqs: k!(side, blast_seq_src_get_num_seqs(&*src)) };
+                if side == Side::C {
+                    crate::c_fn!(oracle_blast_setup__BLAST_CalcEffLengths: unsafe extern "C-unwind" fn(EBlastProgramType, *const BlastScoringOptions, &BlastEffectiveLengthsParameters, *const BlastScoreBlk, *mut BlastQueryInfo, *mut c_void) -> i16)(p, x.score, &sizes, sbp, info, null_mut());
+                    let n = (*info).last_context() as usize + 1;
+                    let contexts = *info.cast::<*mut BlastContextInfo>().add(2);
+                    for i in 0..6 { *contexts.add(n + i) = *contexts.add(n - 1) }
+                } else {
+                    blast_setup::blast_calc_eff_lengths(p, &*x.score, &sizes, sbp.as_ref(), info.as_mut(), None);
+                }
+            }
             let (best_hit, culling) = (filt.and_then(|f| f.best_hit.as_deref()), filt.and_then(|f| f.culling_opts.as_deref()));
             let best_hit_params = |o| f!(side, hspfilter_besthit::blast_hsp_best_hit_params_new, oracle_hspfilter_besthit__BlastHSPBestHitParamsNew, (_, _, _, _))(&*x.hit, o, cbs, gapped);
             let culling_params = |o| f!(side, hspfilter_culling::blast_hsp_culling_params_new, oracle_hspfilter_culling__BlastHSPCullingParamsNew, (_, _, _, _))(&*x.hit, o, cbs, gapped);
@@ -525,7 +545,7 @@ pub fn search(side: Side, spec: &Spec) -> String {
             } else { swapped!(side, blast_engine::blast_run_full_search, oracle_blast_engine__Blast_RunFullSearch,
                 (A p, B &*blk, C &mut *info, D &*src, E shared_block(&mut sbp, &mut shared_sbp), F &*x.score, G &mut *lut, H &*x.word, I &*x.ext, J &*x.hit, K &*x.eff, L &*x.psi, M &*x.db; &Mutex<BlastHSPStream>, stream.rust(); *mut CStream, stream.c(); O rps_info; &mut BlastDiagnostics, &mut shared.lock().unwrap(); *mut CDiagnostics, cdiag; P own(&mut res), Q None, S None)) as i16 };
             writeln!(o, "search {st}").unwrap();
-            show_stats(&mut o, shared_sbp.as_ref().map_or(sbp, |sbp| Arc::as_ptr(sbp).cast_mut()), info);
+            show_stats(&mut o, shared_sbp.as_ref().map_or(sbp, |sbp| Arc::as_ptr(sbp).cast_mut()), info, if rps.is_some() { 100. } else { 1. });
             let diag = shared.lock().unwrap();
             let (u, g, c) = if side == Side::C { (&*(*cdiag).ungapped_stat, &*(*cdiag).gapped_stat, &*(*cdiag).cutoffs) } else { (&diag.ungapped_stat, &diag.gapped_stat, &diag.cutoffs) };
             writeln!(o, "ungapped {} {} {} {} {}", u.lookup_hits, u.num_seqs_lookup_hits, u.init_extends, u.good_init_extends, u.num_seqs_passed).unwrap();
