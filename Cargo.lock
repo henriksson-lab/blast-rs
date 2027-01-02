@@ -212,7 +212,7 @@ dependencies = [
 [[package]]
 name = "rlmdb"
 version = "0.0.0"
-source = "git+https://github.com/mahogny/rlmdb-fork?rev=12a54256898ab8774bb95b09309582f2c610816a#12a54256898ab8774bb95b09309582f2c610816a"
+source = "git+https://github.com/mahogny/rlmdb-fork?branch=for-upstream#820a4576d48a906c04549ce6acc3f8ed021fd7f3"
 dependencies = [
  "bitflags",
  "libc",

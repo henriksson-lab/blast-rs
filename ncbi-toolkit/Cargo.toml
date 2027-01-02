@@ -21,7 +21,7 @@ flate2 = { version = "1.2.0", default-features = false, features = ["zlib-rs"] }
 libsqlite3-sys = { version = "0.41.0", features = ["bundled"] }
 memmap2 = "0.9"
 # LMDB translated to Rust: reads and writes the same files as the C library
-rlmdb = { git = "https://github.com/mahogny/rlmdb-fork", rev = "12a54256898ab8774bb95b09309582f2c610816a" }
+rlmdb = { git = "https://github.com/mahogny/rlmdb-fork", branch = "for-upstream" }
 rustls = { version = "0.23", optional = true, default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = { version = "0.8", optional = true }
 socket2 = { version = "0.6.7", features = ["all"] }
