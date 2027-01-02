@@ -34,7 +34,7 @@ BLAST_GetGappedScore@src/algo/blast/core/blast_gapalign.rs ea2491675a968cab
 BLAST_GetNucleotideGapExistenceExtendParams@src/algo/blast/core/blast_stat.rs 26b22d5b5f6832cb
 BLAST_GetNumberOfContexts@src/algo/blast/core/blast_util.rs 6be0c6c43d30776e
 BLAST_GetProteinGapExistenceExtendParams@src/algo/blast/core/blast_stat.rs 62036834268aac1f
-BLAST_GetStandardAaProbabilities@src/algo/blast/core/blast_util.rs 23303b649169f057
+BLAST_GetStandardAaProbabilities@src/algo/blast/core/blast_util.rs 54d0af1824b106e3
 BLAST_GetSubjectTotals@src/algo/blast/core/blast_setup.rs 375631a65399e03d
 BLAST_GetSuggestedThreshold@src/algo/blast/core/blast_options.rs 6f8c727526270d39
 BLAST_GetSuggestedWindowSize@src/algo/blast/core/blast_options.rs 82e9b931680aab55
@@ -76,12 +76,12 @@ BLSmithWatermanFindStart@src/algo/blast/composition_adjustment/smith_waterman.rs
 BLbasicSmithWatermanScoreOnly@src/algo/blast/composition_adjustment/smith_waterman.rs ebb15935203ec0ac
 BLspecialSmithWatermanFindStart@src/algo/blast/composition_adjustment/smith_waterman.rs 11818f7f3b62ddbd
 BLspecialSmithWatermanScoreOnly@src/algo/blast/composition_adjustment/smith_waterman.rs 246daf15b0fbea40
-BSearchContextInfo@src/algo/blast/core/blast_query_info.rs 4e65a32f97137f63
+BSearchContextInfo@src/algo/blast/core/blast_query_info.rs 399220d55db1978c
 BSearchInt4@src/algo/blast/core/blast_util.rs dd2c28eb3290d87d
 BackboneCellInit@src/algo/blast/core/blast_lookup.rs a5da02ddf2a2cfc4
 BackboneCellNew@src/algo/blast/core/blast_lookup.rs 0c0767af37b96271
 BeginCompareHSPs@src/algo/blast/core/blast_seqsrc.rs ceea26e56d8ad079
-BlastAaLookupFinalize@src/algo/blast/core/blast_aalookup.rs 695c4fc0953bdd60
+BlastAaLookupFinalize@src/algo/blast/core/blast_aalookup.rs d9a1c4f19b346338
 BlastAaLookupIndexQuery@src/algo/blast/core/blast_aalookup.rs 393ca4223f35f132
 BlastAaLookupTableNew@src/algo/blast/core/blast_aalookup.rs e9003f80c100e3ff
 BlastAaWordFinder@src/algo/blast/core/aa_ungapped.rs 3a9c157dd4a0db8e
@@ -185,7 +185,7 @@ BlastResCompStr@src/algo/blast/core/blast_stat.rs a002a85cdbc0dcbd
 BlastSaveInitHsp@src/algo/blast/core/blast_extend.rs 707f1d2467532eb5
 BlastScoreBlkCheck@src/algo/blast/core/blast_stat.rs 7f86991a2aa5568e
 BlastScoreBlkMaxScoreSet@src/algo/blast/core/blast_stat.rs 1f0699ebd10c9232
-BlastScoreBlkNew@src/algo/blast/core/blast_stat.rs 974827b2aefd29cc
+BlastScoreBlkNew@src/algo/blast/core/blast_stat.rs 5a24e19bfb55328c
 BlastScoreBlkNuclMatrixCreate@src/algo/blast/core/blast_stat.rs 555199054fa0e6e6
 BlastScoreBlkNucleotideMatrixRead@src/algo/blast/core/blast_stat.rs 5300feac51327b42
 BlastScoreBlkProteinMatrixLoad@src/algo/blast/core/blast_stat.rs 2fcb18d2d0a8008a
@@ -436,7 +436,7 @@ GapPrelimEditBlockAppend@src/algo/blast/core/gapinfo.rs b552693afe67916b
 GapPrelimEditBlockReset@src/algo/blast/core/gapinfo.rs 636abb14ed552a13
 GenCodeSingletonFind@src/algo/blast/core/gencode_singleton.rs e0d1aee539abeab6
 GetCutoffScore@src/algo/blast/core/jumper.rs b78ae8fc8881b5f8
-GetOffsetArraySize@src/algo/blast/core/lookup_wrap.rs a53304805e544e1f
+GetOffsetArraySize@src/algo/blast/core/lookup_wrap.rs 3f4d726e9d60815a
 GetPrelimHitlistSize@src/algo/blast/core/blast_hits.rs c80d43534059c336
 GetReverseNuclSequence@src/algo/blast/core/blast_util.rs cb2a5360f5794473
 HSPChainListInsert@src/algo/blast/core/hspfilter_mapper.rs a409681fe5e39945
@@ -470,7 +470,7 @@ Kappa_posSearchItemsNew@src/algo/blast/core/blast_posit.rs f39c5c0eb38a79d3
 LookupTableOptionsNew@src/algo/blast/core/blast_options.rs 21062b224b93b24a
 LookupTableOptionsValidate@src/algo/blast/core/blast_options.rs fd6543e8c72dc15a
 LookupTableWrapInit@src/algo/blast/core/lookup_wrap.rs 91a0bdd2fe48d687
-LookupTableWrapInit_MT@src/algo/blast/core/lookup_wrap.rs 5e9393c8933d7ea5
+LookupTableWrapInit_MT@src/algo/blast/core/lookup_wrap.rs 76878726cb0402cb
 MB_IndexedWordFinder@src/algo/blast/core/na_ungapped.rs d15325d8edbc7753
 MapperWordHitsNew@src/algo/blast/core/na_ungapped.rs 8d0e7278aee259dc
 MultiplyByA@src/algo/blast/composition_adjustment/optimize_target_freq.rs fdc3e636539e537e
@@ -997,7 +997,7 @@ s_NaLookup@src/algo/blast/core/na_ungapped.rs 7c13513cdb953865
 s_NeverAdjustMatrix@src/algo/blast/composition_adjustment/compo_mode_condition.rs 9b8942393ce32938
 s_NewAlignmentFromGapAlign@src/algo/blast/core/blast_kappa.rs 289474e7f1945fb5
 s_NewAlignmentUsingXdrop@src/algo/blast/core/blast_kappa.rs b3897e67d056f3b0
-s_NuclSmithWaterman@src/algo/blast/core/blast_sw.rs f0f5498b0f728597
+s_NuclSmithWaterman@src/algo/blast/core/blast_sw.rs c2671298511465bc
 s_NuclUngappedExtend@src/algo/blast/core/na_ungapped.rs 59d0c480f1a6a17d
 s_NuclUngappedExtendExact@src/algo/blast/core/na_ungapped.rs 71de46d3379a8279
 s_NumOfOne@src/algo/blast/core/phi_lookup.rs 37dab5a83c5eeb31
@@ -1091,7 +1091,7 @@ s_ShiftGaps@src/algo/blast/core/jumper.rs a623ac456d859975
 s_ShiftGapsRight@src/algo/blast/core/jumper.rs 83a607e6f163e372
 s_ShiftWin1@src/algo/blast/core/blast_seg.rs 6d45df0edc46a349
 s_SmallNaLookup@src/algo/blast/core/na_ungapped.rs 2f32450a53a9afb3
-s_SmithWatermanScoreOnly@src/algo/blast/core/blast_sw.rs 33908b9e1ecd3a66
+s_SmithWatermanScoreOnly@src/algo/blast/core/blast_sw.rs f2bc60656b006411
 s_SortChains@src/algo/blast/core/hspfilter_mapper.rs 049dd8e78cd22bcc
 s_SortHSPListByOid@src/algo/blast/core/blast_hits.rs 81c9c4836d968bf7
 s_SortHSPListByOid@src/algo/blast/core/blast_hspstream.rs 7951e8b13b2d597a

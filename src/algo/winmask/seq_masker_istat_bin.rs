@@ -1,4 +1,5 @@
 //! algo/winmask/seq_masker_istat_bin: unit counts from the simple binary format
+use super::words::read_words;
 use super::seq_masker_istat::{CSeqMaskerIstat, SIstat};
 use super::seq_masker_uset_array::CSeqMaskerUsetArray;
 use ncbi_toolkit::corelib::ncbiexpt::CException;
@@ -91,7 +92,7 @@ impl CSeqMaskerIstatBin {
 
             if datalen > 0 {
                 let mut cdata = vec![0u32; datalen as usize / 4];
-                in_stream.read(unsafe { std::slice::from_raw_parts_mut(cdata.as_mut_ptr().cast::<u8>(), datalen as usize) });
+                read_words(&mut in_stream, &mut cdata);
                 r.uset.add_info(cdata, (datalen / 4) as u32)?;
             }
         }

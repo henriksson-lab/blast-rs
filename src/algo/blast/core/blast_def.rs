@@ -32,28 +32,26 @@ pub fn BLAST_CMP<T: PartialOrd>(a: T, b: T) -> i32 {
 /// end of the pattern occurrence in subject, with no query information,
 /// because all pattern occurrences in subjects are aligned to all pattern
 /// occurrences in query.
+///
+/// A union in the original. Here it has the first member, and the second is made from the same two numbers.
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub union BlastOffsetPair {
+pub struct BlastOffsetPair {
     /// Query/subject offset pair
     pub qs_offsets: BlastOffsetPair_qs_offsets,
-    /// Pattern offsets in subject (PHI BLAST only)
-    pub phi_offsets: BlastOffsetPair_phi_offsets,
 }
 
 impl BlastOffsetPair {
     /// The offsets in query and subject
     #[inline(always)]
     pub fn qs(&self) -> &BlastOffsetPair_qs_offsets {
-        // SAFETY: both are two numbers of the same type
-        unsafe { &self.qs_offsets }
+        &self.qs_offsets
     }
 
     /// As `qs()`
     #[inline(always)]
     pub fn qs_mut(&mut self) -> &mut BlastOffsetPair_qs_offsets {
-        // SAFETY: as above
-        unsafe { &mut self.qs_offsets }
+        &mut self.qs_offsets
     }
 
     /// The offsets of a word in query and subject
@@ -65,14 +63,13 @@ impl BlastOffsetPair {
     /// The offsets of a pattern in the subject, for `phi()`
     #[inline(always)]
     pub fn of_pattern(s_start: u32, s_end: u32) -> Self {
-        BlastOffsetPair { phi_offsets: BlastOffsetPair_phi_offsets { s_start, s_end } }
+        Self::of(s_start, s_end)
     }
 
-    /// The offsets of a pattern in the subject
+    /// The offsets of a pattern in the subject (PHI BLAST only)
     #[inline(always)]
-    pub fn phi(&self) -> &BlastOffsetPair_phi_offsets {
-        // SAFETY: as above
-        unsafe { &self.phi_offsets }
+    pub fn phi(&self) -> BlastOffsetPair_phi_offsets {
+        BlastOffsetPair_phi_offsets { s_start: self.qs_offsets.q_off, s_end: self.qs_offsets.s_off }
     }
 }
 

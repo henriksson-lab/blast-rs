@@ -18,7 +18,7 @@ pub const NUM_EXPANSION_WORDS: i32 = 3;
 
 /// header of RPS blast '.loo' file
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct BlastRPSLookupFileHeader {
     /// value should be RPS_MAGIC_NUM
     pub magic_number: i32,
@@ -39,6 +39,12 @@ pub struct BlastRPSLookupFileHeader {
 }
 
 impl BlastRPSLookupFileHeader {
+    /// The numbers in the order of the file
+    pub fn words(&self) -> [i32; 10] {
+        let [unused_0, unused_1, unused_2] = self.unused;
+        [self.magic_number, self.num_lookup_tables, self.num_hits, self.num_filled_backbone_cells, self.overflow_hits, unused_0, unused_1, unused_2, self.start_of_backbone, self.end_of_overflow]
+    }
+
     /// The header at the start of a file, if that has one
     pub fn of(file: &[i32]) -> Option<Self> {
         let &[magic_number, num_lookup_tables, num_hits, num_filled_backbone_cells, overflow_hits, unused_0, unused_1, unused_2, start_of_backbone, end_of_overflow] =

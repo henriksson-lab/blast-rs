@@ -759,7 +759,7 @@ fn unreachable_scanner() {
         say!(o, "{}", with_messages!(s, lookup_wrap::lookup_table_wrap_init, oracle_lookup_wrap__LookupTableWrapInit, (A t.blk.as_mut(), B &*t.x.lut, C t.x.qsup.as_ref(), D segs.as_deref(), E &*sbp, F own(&mut lut), G None; msg; H None)));
         give_back(s, blast_oracle::generated::oracle_blast_filter__BlastSeqLocFree as _, segs);
         give_back(s, blast_oracle::generated::oracle_blast_filter__BlastMaskLocFree as _, mask);
-        let m = &mut *(*lut).table_ptr::<BlastMBLookupTable>();
+        let m = (*lut).table_mut::<BlastMBLookupTable>();
         say!(o, "{} {} {} {}", (*lut).lut_type(), m.lut_word_length, m.scan_step, m.longest_chain);
         k!(s, blast_choose_nucleotide_scan_subject(&mut *lut));
         let any = if let Side::C = s { blast_oracle::generated::oracle_blast_nascan__s_MBScanSubject_Any } else { s_mb_scan_subject_any as *const () as *const c_void };
@@ -828,10 +828,10 @@ unsafe fn extension(s: Side, lut: &blast_rs::algo::blast::core::lookup_wrap::Loo
     use blast_rs::algo::blast::core::na_ungapped::*;
     unsafe {
         let extend = match lut.lut_type() {
-            eMBLookupTable => (*lut.table_ptr::<BlastMBLookupTable>()).extend_callback,
-            eSmallNaLookupTable => (*lut.table_ptr::<BlastSmallNaLookupTable>()).extend_callback,
+            eMBLookupTable => lut.table::<BlastMBLookupTable>().extend_callback,
+            eSmallNaLookupTable => lut.table::<BlastSmallNaLookupTable>().extend_callback,
             eNaHashLookupTable => None,
-            _ => (*lut.table_ptr::<BlastNaLookupTable>()).extend_callback,
+            _ => lut.table::<BlastNaLookupTable>().extend_callback,
         };
         let extend = which!(s, extend; oracle_na_ungapped__s_BlastNaExtend s_blast_na_extend, oracle_na_ungapped__s_BlastNaExtendAligned s_blast_na_extend_aligned, oracle_na_ungapped__s_BlastNaExtendDirect s_blast_na_extend_direct,
             oracle_na_ungapped__s_BlastSmallNaExtend s_blast_small_na_extend, oracle_na_ungapped__s_BlastSmallNaExtendAlignedOneByte s_blast_small_na_extend_aligned_one_byte);
@@ -855,7 +855,7 @@ fn chosen_scanners() {
             give_back(s, blast_oracle::generated::oracle_blast_filter__BlastSeqLocFree as _, segs);
             give_back(s, blast_oracle::generated::oracle_blast_filter__BlastMaskLocFree as _, mask);
             k!(s, blast_choose_protein_scan_subject(&mut *lut));
-            let f = if (*lut).lut_type() == eAaLookupTable { (*(*lut).table_ptr::<BlastAaLookupTable>()).scansub_callback } else if s == Side::C { (*(*lut).table_ptr::<BlastCompressedAaLookupTable>().cast::<CCompressedAaLookupTable>()).scansub_callback } else { (*(*lut).table_ptr::<BlastCompressedAaLookupTable>()).scansub_callback };
+            let f = if (*lut).lut_type() == eAaLookupTable { (*lut).table::<BlastAaLookupTable>().scansub_callback } else if s == Side::C { (*(&raw const *(*lut).table::<BlastCompressedAaLookupTable>()).cast::<CCompressedAaLookupTable>()).scansub_callback } else { (*lut).table::<BlastCompressedAaLookupTable>().scansub_callback };
             let f = which!(s, f; oracle_blast_aascan__s_BlastAaScanSubject s_blast_aa_scan_subject, oracle_blast_aascan__s_BlastSmallAaScanSubject s_blast_small_aa_scan_subject, oracle_blast_aascan__s_BlastCompressedAaScanSubject s_blast_compressed_aa_scan_subject);
             say!(o, "{len} {word} {} {f:?}", (*lut).lut_type());
             kinds.borrow_mut().insert(f);
@@ -864,11 +864,10 @@ fn chosen_scanners() {
     });
     assert_eq!(kinds.borrow().len(), 3);
     both("hash table", |s, o| unsafe {
-        let mut table: BlastNaHashLookupTable = std::mem::zeroed();
-        let mut lut = std::mem::ManuallyDrop::new(LookupTableWrap::from_raw(eNaHashLookupTable, (&raw mut table).cast()));
+        let mut lut = LookupTableWrap::new(eNaHashLookupTable, Box::new(BlastNaHashLookupTable::default()));
         k!(s, s_na_hash_choose_scan_subject(&mut lut));
         k!(s, blast_choose_na_extend(&mut lut));
-        let f = which!(s, table.scansub_callback; oracle_blast_nascan__s_BlastNaHashScanSubject_Any s_blast_na_hash_scan_subject_any);
+        let f = which!(s, lut.table::<BlastNaHashLookupTable>().scansub_callback; oracle_blast_nascan__s_BlastNaHashScanSubject_Any s_blast_na_hash_scan_subject_any);
         say!(o, "{f:?} {}", extension(s, &lut));
     });
 }
@@ -896,18 +895,18 @@ fn all_nucleotide_scanners() {
                     give_back(s, blast_oracle::generated::oracle_blast_filter__BlastMaskLocFree as _, mask);
                     let other: NaScan = no_scanner;
                     let set = |choose: bool| match (*lut).lut_type() {
-                        eMBLookupTable => { let l = &mut *(*lut).table_ptr::<BlastMBLookupTable>(); l.scansub_callback = Some(other); if choose { k!(s, s_mb_choose_scan_subject(&mut *lut)) } (*(*lut).table_ptr::<BlastMBLookupTable>()).scansub_callback }
-                        eSmallNaLookupTable => { let l = &mut *(*lut).table_ptr::<BlastSmallNaLookupTable>(); l.scansub_callback = Some(other); if choose { k!(s, s_small_na_choose_scan_subject(&mut *lut)) } (*(*lut).table_ptr::<BlastSmallNaLookupTable>()).scansub_callback }
-                        _ => { let l = &mut *(*lut).table_ptr::<BlastNaLookupTable>(); l.scansub_callback = Some(other); if choose { k!(s, s_na_choose_scan_subject(&mut *lut)) } (*(*lut).table_ptr::<BlastNaLookupTable>()).scansub_callback }
+                        eMBLookupTable => { let l = (*lut).table_mut::<BlastMBLookupTable>(); l.scansub_callback = Some(other); if choose { k!(s, s_mb_choose_scan_subject(&mut *lut)) } (*lut).table::<BlastMBLookupTable>().scansub_callback }
+                        eSmallNaLookupTable => { let l = (*lut).table_mut::<BlastSmallNaLookupTable>(); l.scansub_callback = Some(other); if choose { k!(s, s_small_na_choose_scan_subject(&mut *lut)) } (*lut).table::<BlastSmallNaLookupTable>().scansub_callback }
+                        _ => { let l = (*lut).table_mut::<BlastNaLookupTable>(); l.scansub_callback = Some(other); if choose { k!(s, s_na_choose_scan_subject(&mut *lut)) } (*lut).table::<BlastNaLookupTable>().scansub_callback }
                     };
                     let alone = set(true);
                     set(false);
                     k!(s, blast_choose_nucleotide_scan_subject(&mut *lut));
                     k!(s, blast_choose_na_extend(&mut *lut));
                     let (chosen, step, width, chain) = match (*lut).lut_type() {
-                        eMBLookupTable => { let l = &*(*lut).table_ptr::<BlastMBLookupTable>(); (l.scansub_callback, l.scan_step, if l.discontiguous != 0 { l.template_length } else { l.lut_word_length }, l.longest_chain) }
-                        eSmallNaLookupTable => { let l = &*(*lut).table_ptr::<BlastSmallNaLookupTable>(); (l.scansub_callback, l.scan_step, l.lut_word_length, l.longest_chain) }
-                        _ => { let l = &*(*lut).table_ptr::<BlastNaLookupTable>(); (l.scansub_callback, l.scan_step, l.lut_word_length, l.longest_chain) }
+                        eMBLookupTable => { let l = (*lut).table::<BlastMBLookupTable>(); (l.scansub_callback, l.scan_step, if l.discontiguous != 0 { l.template_length } else { l.lut_word_length }, l.longest_chain) }
+                        eSmallNaLookupTable => { let l = (*lut).table::<BlastSmallNaLookupTable>(); (l.scansub_callback, l.scan_step, l.lut_word_length, l.longest_chain) }
+                        _ => { let l = (*lut).table::<BlastNaLookupTable>(); (l.scansub_callback, l.scan_step, l.lut_word_length, l.longest_chain) }
                     };
                     assert!(chosen.unwrap() as usize == alone.unwrap() as usize && chosen.unwrap() as usize != other as usize);
                     say!(o, "{}", extension(s, &*lut));

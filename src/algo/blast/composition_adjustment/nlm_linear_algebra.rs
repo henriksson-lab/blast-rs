@@ -60,22 +60,6 @@ impl<T> IndexMut<usize> for Nlm_DenseMatrix<T> {
     }
 }
 
-/// The rows of a matrix of the core
-///
-/// # Safety
-/// There have to be `nrows` rows of `ncols` elements, which nothing else uses during `'a`.
-pub unsafe fn nlm_rows_mut<'a, T>(matrix: *mut *mut T, nrows: i32, ncols: i32) -> Vec<&'a mut [T]> {
-    (0..nrows as usize).map(|i| core::slice::from_raw_parts_mut(*matrix.add(i), ncols as usize)).collect()
-}
-
-/// The same for reading
-///
-/// # Safety
-/// There have to be `nrows` rows of `ncols` elements, which nothing changes during `'a`.
-pub unsafe fn nlm_rows<'a, T>(matrix: *const *mut T, nrows: i32, ncols: i32) -> Vec<&'a [T]> {
-    (0..nrows as usize).map(|i| core::slice::from_raw_parts((*matrix.add(i)).cast_const(), ncols as usize)).collect()
-}
-
 /// `Nlm_LtriangMatrixNew()`: a lower triangular matrix, the rows after each other in one array
 pub struct Nlm_LtriangMatrix {
     m_data: Vec<f64>,

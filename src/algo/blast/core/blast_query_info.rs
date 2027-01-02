@@ -1,7 +1,6 @@
 //! Port of `include/algo/blast/core/blast_query_info.h` and `src/algo/blast/core/blast_query_info.c` (NCBI BLAST+ 2.17.0).
 
 use core::mem::offset_of;
-use core::ptr::null;
 use core::slice::{from_raw_parts, from_raw_parts_mut};
 use crate::algo::blast::core::c_array::CArray;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, NUM_FRAMES, NUM_STRANDS, SPHIQueryInfo};
@@ -104,11 +103,6 @@ impl BlastQueryInfo {
         };
         // SAFETY: as above
         unsafe { from_raw_parts_mut(contexts.raw(), (self.last_context + 1) as usize) }
-    }
-
-    /// The context array without its length
-    pub fn contexts_ptr(&self) -> *const BlastContextInfo {
-        self.contexts.as_ref().map_or(null(), |contexts| contexts.as_ptr())
     }
 
     /// Leaves only the first context, of the only query.
@@ -319,10 +313,10 @@ pub extern "C-unwind" fn b_search_context_info(n: i32, a: &BlastQueryInfo) -> i3
         e = size;
     }
 
+    let contexts = a.contexts();
     while b < e - 1 {
         m = (b + e) / 2;
-        // SAFETY: 0 <= b <= m < e <= size, and there are `size` contexts. This runs for each word hit, so without a check
-        if unsafe { (*a.contexts_ptr().add(m as usize)).query_offset } > n {
+        if contexts[m as usize].query_offset > n {
             e = m;
         } else {
             b = m;

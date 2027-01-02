@@ -1373,19 +1373,13 @@ pub fn blast_target_translation_new(
 /// BLASTAA_SIZE, where each index corresponds to an amino acid as specified in
 /// the NCBIstdaa encoding.
 pub fn blast_get_standard_aa_probabilities() -> [f64; BLASTAA_SIZE as usize] {
-    // Safety: the functions only need the members that are set here
-    unsafe {
-        /* Manually build a BlastScoreBlk, we only need a few fields populated */
-        let mut sbp: BlastScoreBlk = core::mem::zeroed();
-        sbp.alphabet_code = BLASTAA_SEQ_CODE as u8;
-        sbp.alphabet_size = BLASTAA_SIZE as i16;
-        sbp.protein_alphabet = TRUE;
+    /* Manually build a BlastScoreBlk, we only need a few fields populated */
+    let sbp = BlastScoreBlk { alphabet_code: BLASTAA_SEQ_CODE as u8, alphabet_size: BLASTAA_SIZE as i16, protein_alphabet: TRUE, ..Default::default() };
 
-        let mut standard_probabilities = blast_res_freq_new(&sbp);
-        blast_res_freq_std_comp(&sbp, &mut standard_probabilities);
+    let mut standard_probabilities = blast_res_freq_new(&sbp);
+    blast_res_freq_std_comp(&sbp, &mut standard_probabilities);
 
-        core::array::from_fn(|i| standard_probabilities.prob0[i])
-    }
+    core::array::from_fn(|i| standard_probabilities.prob0[i])
 }
 
 /// Returns a copy of the input string with all its characters turned to

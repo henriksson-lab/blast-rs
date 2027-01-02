@@ -352,7 +352,7 @@ impl KbpArray {
 }
 /// Structure used for scoring calculations.
 #[repr(C)]
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct BlastScoreBlk {
     /// TRUE if alphabet_code is for a
     /// protein alphabet (e.g., ncbistdaa etc.), FALSE for nt. alphabets.
@@ -1193,8 +1193,7 @@ pub extern "C-unwind" fn blast_score_blk_check(sbp: Option<&BlastScoreBlk>) -> i
 pub extern "C-unwind" fn blast_score_blk_new(alphabet: u8, number_of_contexts: i32) -> Box<BlastScoreBlk> {
     let use_old_fsc: bool;
 
-    // Safety: 0 is None, null and FALSE
-    let mut sbp: Box<BlastScoreBlk> = Box::new(unsafe { core::mem::zeroed() });
+    let mut sbp: Box<BlastScoreBlk> = Box::default();
 
     sbp.alphabet_code = alphabet;
     if alphabet as i32 != BLASTNA_SEQ_CODE {

@@ -1,12 +1,10 @@
 //! Port of `include/algo/blast/core/blast_aalookup.h` and `src/algo/blast/core/blast_aalookup.c` (NCBI BLAST+ 2.17.0).
 
 use ncbi_toolkit::c_compat::{qsort_slice};
-use core::ffi::c_void;
-use core::ptr::null_mut;
-use std::mem::{replace, take};
+use std::mem::take;
 use std::sync::Mutex;
 use crate::algo::blast::core::blast_aascan::TAaScanSubjectFunction;
-use crate::algo::blast::core::c_array::{CArray, Shared, Zeros, array_slice, array_slice_mut, free_array};
+use crate::algo::blast::core::c_array::{CArray, Shared, Zeros};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastOffsetPair, BlastSeqLoc};
 use crate::algo::blast::core::blast_encoding::BLASTAA_SIZE;
 use crate::algo::blast::core::blast_lookup::{PV_ARRAY_BTS, PV_ARRAY_MASK, PV_SET, blast_lookup_add_word_hit, blast_lookup_index_query_exact_matches};
@@ -110,6 +108,21 @@ pub type EBoneType = u32;
 pub const eBackbone: EBoneType = 0;
 pub const eSmallbone: EBoneType = 1;
 
+/// The "thick" backbone and the overflow array, for each type of bone. In memory it is as in C: the type, and two pointers
+#[repr(C, u32)]
+pub enum AaLookupBones {
+    /// normal backbone (using Int4)
+    Backbone(Option<CArray<AaLookupBackboneCell>>, Option<CArray<i32>>) = eBackbone,
+    /// small backbone  (using Uint2)
+    Smallbone(Option<CArray<AaLookupSmallboneCell>>, Option<CArray<u16>>) = eSmallbone,
+}
+
+impl Default for AaLookupBones {
+    fn default() -> Self {
+        AaLookupBones::Backbone(None, None)
+    }
+}
+
 /// The basic lookup table structure for blastp searches
 #[repr(C)]
 #[derive(Default)]
@@ -137,24 +150,17 @@ pub struct BlastAaLookupTable {
     /// maintain a pointer to a dynamically-allocated
     /// chain of hits.
     pub thin_backbone: Option<CArray<Vec<i32>>>,
-    /// type of bone used:
-    /// 0:  normal backbone (using Int4)
-    /// 1:  small backbone  (using Uint2)
-    /// will be determined in Finalize call
-    bone_type: EBoneType,
-    /// may point to BackboneCell, SmallboneCell,
-    /// or TinyboneCell.
+    /// type of bone used, which
+    /// will be determined in Finalize call, with
     /// the "thick" backbone. after
     /// queries are indexed, compact the
     /// backbone to put at most
     /// AA_HITS_PER_CELL hits on the
     /// backbone, otherwise point to
-    /// some overflow storage
-    thick_backbone: *mut c_void,
-    /// may point to Int4 or Uint2,
+    /// some overflow storage,
     /// the overflow array for the compacted
     /// lookup table
-    overflow: *mut c_void,
+    bones: AaLookupBones,
     /// Number of elements in the overflow array
     pub overflow_size: i32,
     /// Presence vector bitfield; bit positions that
@@ -538,10 +544,15 @@ pub extern "C-unwind" fn blast_aa_lookup_table_new(
 }
 
 /// The two kinds of cells in the "thick" backbone of `BlastAaLookupTable`
-pub trait AaLookupBone {
+pub trait AaLookupBone: Sized {
     const TYPE: EBoneType;
     /// Elements of the overflow array
     type Offset: Copy;
+
+    /// The backbone and the overflow array, if they are of this kind
+    fn of(bones: &AaLookupBones) -> Option<(&[Self], &[Self::Offset])>;
+    fn of_mut(bones: &mut AaLookupBones) -> Option<(&mut [Self], &mut [Self::Offset])>;
+    fn bones(thick_backbone: CArray<Self>, overflow: Option<CArray<Self::Offset>>) -> AaLookupBones;
 
     /// Number of hits of the cell
     fn num_used(&self) -> i32;
@@ -556,6 +567,24 @@ pub trait AaLookupBone {
 impl AaLookupBone for AaLookupBackboneCell {
     const TYPE: EBoneType = eBackbone;
     type Offset = i32;
+
+    fn of(bones: &AaLookupBones) -> Option<(&[Self], &[i32])> {
+        match bones {
+            AaLookupBones::Backbone(cells, overflow) => Some((cells.as_deref().unwrap_or_default(), overflow.as_deref().unwrap_or_default())),
+            _ => None,
+        }
+    }
+
+    fn of_mut(bones: &mut AaLookupBones) -> Option<(&mut [Self], &mut [i32])> {
+        match bones {
+            AaLookupBones::Backbone(cells, overflow) => Some((cells.as_deref_mut().unwrap_or_default(), overflow.as_deref_mut().unwrap_or_default())),
+            _ => None,
+        }
+    }
+
+    fn bones(thick_backbone: CArray<Self>, overflow: Option<CArray<i32>>) -> AaLookupBones {
+        AaLookupBones::Backbone(Some(thick_backbone), overflow)
+    }
 
     #[inline(always)]
     fn num_used(&self) -> i32 {
@@ -582,6 +611,24 @@ impl AaLookupBone for AaLookupSmallboneCell {
     const TYPE: EBoneType = eSmallbone;
     type Offset = u16;
 
+    fn of(bones: &AaLookupBones) -> Option<(&[Self], &[u16])> {
+        match bones {
+            AaLookupBones::Smallbone(cells, overflow) => Some((cells.as_deref().unwrap_or_default(), overflow.as_deref().unwrap_or_default())),
+            _ => None,
+        }
+    }
+
+    fn of_mut(bones: &mut AaLookupBones) -> Option<(&mut [Self], &mut [u16])> {
+        match bones {
+            AaLookupBones::Smallbone(cells, overflow) => Some((cells.as_deref_mut().unwrap_or_default(), overflow.as_deref_mut().unwrap_or_default())),
+            _ => None,
+        }
+    }
+
+    fn bones(thick_backbone: CArray<Self>, overflow: Option<CArray<u16>>) -> AaLookupBones {
+        AaLookupBones::Smallbone(Some(thick_backbone), overflow)
+    }
+
     #[inline(always)]
     fn num_used(&self) -> i32 {
         self.num_used as i32
@@ -605,52 +652,24 @@ impl AaLookupBone for AaLookupSmallboneCell {
 
 impl BlastAaLookupTable {
     pub fn bone_type(&self) -> EBoneType {
-        self.bone_type
+        match self.bones {
+            AaLookupBones::Backbone(..) => eBackbone,
+            AaLookupBones::Smallbone(..) => eSmallbone,
+        }
     }
 
     /// The backbone and the overflow array of a finished table with cells of this kind
     pub fn bones<T: AaLookupBone>(&self) -> (&[T], &[T::Offset]) {
-        assert!(self.bone_type == T::TYPE, "another kind of cells");
-        // Safety: set_bones() put them there
-        unsafe { (array_slice(self.thick_backbone.cast()), array_slice(self.overflow.cast())) }
+        T::of(&self.bones).expect("another kind of cells")
     }
 
     pub fn bones_mut<T: AaLookupBone>(&mut self) -> (&mut [T], &mut [T::Offset]) {
-        assert!(self.bone_type == T::TYPE, "another kind of cells");
-        // Safety: as above
-        unsafe { (array_slice_mut(self.thick_backbone.cast()), array_slice_mut(self.overflow.cast())) }
+        T::of_mut(&mut self.bones).expect("another kind of cells")
     }
 
     /// The same as they are in the structure, also if the original made it
-    pub fn raw_bones(&self) -> (*mut c_void, *mut c_void) {
-        (self.thick_backbone, self.overflow)
-    }
-
-    fn set_bones<T: AaLookupBone>(&mut self, thick_backbone: CArray<T>, overflow: Option<CArray<T::Offset>>) {
-        self.free_bones();
-        self.bone_type = T::TYPE;
-        self.thick_backbone = thick_backbone.into_raw().cast();
-        self.overflow = overflow.map_or(null_mut(), CArray::into_raw).cast();
-    }
-
-    fn free_bones(&mut self) {
-        let (thick_backbone, overflow) = (replace(&mut self.thick_backbone, null_mut()), replace(&mut self.overflow, null_mut()));
-        // Safety: both are null or from set_bones()
-        unsafe {
-            if self.bone_type == eBackbone {
-                free_array::<AaLookupBackboneCell>(thick_backbone.cast());
-                free_array::<i32>(overflow.cast());
-            } else {
-                free_array::<AaLookupSmallboneCell>(thick_backbone.cast());
-                free_array::<u16>(overflow.cast());
-            }
-        }
-    }
-}
-
-impl Drop for BlastAaLookupTable {
-    fn drop(&mut self) {
-        self.free_bones();
+    pub fn bones_enum(&self) -> &AaLookupBones {
+        &self.bones
     }
 }
 
@@ -715,7 +734,7 @@ pub extern "C-unwind" fn blast_aa_lookup_finalize(
                 dest[..chain.len()].copy_from_slice(&chain);
             }
         } /* end for */
-        lookup.set_bones(thick_backbone, overflow);
+        lookup.bones = AaLookupBone::bones(thick_backbone, overflow);
     } else {
         /* end of original scheme*/
         /* Smallbone, using Uint2 as storage unit */
@@ -746,7 +765,7 @@ pub extern "C-unwind" fn blast_aa_lookup_finalize(
                 }
             }
         } /* end for */
-        lookup.set_bones(thick_backbone, overflow);
+        lookup.bones = AaLookupBone::bones(thick_backbone, overflow);
     } /* end of the small backbone */
 
     0

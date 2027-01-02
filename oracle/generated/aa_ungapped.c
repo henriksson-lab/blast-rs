@@ -14,7 +14,6 @@ void oracle_report_aa_ungapped(oracle_sink sink, void* ctx)
     R("BlastOffsetPair_qs_offsets", sizeof((*(BlastOffsetPair*)0).qs_offsets), 0, _Alignof(__typeof__((*(BlastOffsetPair*)0).qs_offsets)));
     F("BlastOffsetPair_qs_offsets", "q_off", (*(BlastOffsetPair*)0).qs_offsets, q_off);
     F("BlastOffsetPair_qs_offsets", "s_off", (*(BlastOffsetPair*)0).qs_offsets, s_off);
-    F("BlastOffsetPair", "phi_offsets", (*(BlastOffsetPair*)0), phi_offsets);
     R("BlastOffsetPair_phi_offsets", sizeof((*(BlastOffsetPair*)0).phi_offsets), 0, _Alignof(__typeof__((*(BlastOffsetPair*)0).phi_offsets)));
     F("BlastOffsetPair_phi_offsets", "s_start", (*(BlastOffsetPair*)0).phi_offsets, s_start);
     F("BlastOffsetPair_phi_offsets", "s_end", (*(BlastOffsetPair*)0).phi_offsets, s_end);

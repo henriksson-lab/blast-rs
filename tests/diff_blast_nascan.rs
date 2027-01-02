@@ -7,7 +7,7 @@ use common::{Rng, search::Side};
 use nascan::{Scan, case};
 
 fn pairs(v: &[BlastOffsetPair]) -> Vec<(u32, u32)> {
-    v.iter().map(|p| unsafe { (p.qs_offsets.q_off, p.qs_offsets.s_off) }).collect()
+    v.iter().map(|p| (p.qs_offsets.q_off, p.qs_offsets.s_off)).collect()
 }
 
 #[test]

@@ -273,8 +273,10 @@ pub unsafe fn rps_database(side: Side, domains: &[Vec<u8>], scale: f64) -> Box<R
         }
         f!(side, blast_aalookup::blast_aa_lookup_finalize, oracle_blast_aalookup__BlastAaLookupFinalize, (_, _))(&mut *lut, eBackbone);
         // The legacy layout: hits point at the end of the word, holes in the overflow array closed.
-        let cells = std::slice::from_raw_parts((*lut).raw_bones().0 as *const [i32; 4], (*lut).backbone_size as usize);
-        let over = (*lut).raw_bones().1 as *const i32;
+        let blast_rs::algo::blast::core::blast_aalookup::AaLookupBones::Backbone(Some(cells), over) = (*lut).bones_enum() else { panic!("another kind of cells") };
+        // those of the original have no length
+        let cells = std::slice::from_raw_parts(cells.raw() as *const [i32; 4], (*lut).backbone_size as usize);
+        let over = blast_rs::algo::blast::core::c_array::array_ptr(over) as *const i32;
         let (mut backbone, mut overflow) = (vec![], vec![]);
         for c in cells {
             let mut c = *c;

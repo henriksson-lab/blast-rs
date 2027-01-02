@@ -29,6 +29,7 @@ fn main() {
         ("blastp, words of 6", Spec::new(eBlastTypeBlastp, aq.clone(), ad.clone(), "F", |x| unsafe { x.lookup(false, 21., 6); (*x.lut).lut_type = eCompressedAaLookupTable; })),
         ("blastp, related sequences", Spec::new(eBlastTypeBlastp, aq.clone(), related.clone(), "F", |x| { x.composition(2); })),
         ("blastp, no composition", Spec::new(eBlastTypeBlastp, aq.clone(), related, "F", |_| {})),
+        ("blastp, scores by Smith-Waterman", { let few = few.clone(); Spec::new(eBlastTypeBlastp, aq.clone(), few, "F", |x| unsafe { (*x.ext).e_prelim_gap_ext = eSmithWatermanScoreOnly; (*x.ext).e_tback_ext = eSmithWatermanTbckFull; }) }),
         ("blastp, Smith-Waterman", { let few = few.clone(); Spec::new(eBlastTypeBlastp, aq.clone(), few, "F", |x| unsafe { x.composition(2); (*x.ext).e_tback_ext = eSmithWatermanTbck; }) }),
         ("blastx", Spec::new(eBlastTypeBlastx, nq.clone(), ad.clone(), "F", |_| {})),
         ("tblastn", Spec::new(eBlastTypeTblastn, aq.clone(), td, "F", |_| {})),

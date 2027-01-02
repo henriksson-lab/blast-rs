@@ -1,4 +1,5 @@
 //! algo/winmask/seq_masker_ostat_opt_bin: writes unit counts in the optimized binary format
+use super::words::write_words;
 use super::seq_masker_ostat::{CSeqMaskerOstat, SOstat};
 use super::seq_masker_ostat_opt::{CSeqMaskerOstatOpt, SOstatOpt, params};
 use super::seq_masker_version::CSeqMaskerVersion;
@@ -93,12 +94,12 @@ impl CSeqMaskerOstatOpt for CSeqMaskerOstatOptBin {
             let total: u64 = if self.o.unit_size() == 16 { 0x100000000 } else { 1 << (2 * self.o.unit_size()) };
             let size = (total / 32) as usize;
             self.write_word(1);
-            out_stream.write(unsafe { std::slice::from_raw_parts(p.cba[..size].as_ptr().cast::<u8>(), size * 4) });
+            write_words(&p.cba[..size], |bytes| { out_stream.write(bytes); });
         }
 
         let sz = (1u64 << p.k) as usize;
-        out_stream.write(unsafe { std::slice::from_raw_parts(p.ht[..sz].as_ptr().cast::<u8>(), sz * 4) });
-        out_stream.write(unsafe { std::slice::from_raw_parts(p.vt[..p.M as usize].as_ptr().cast::<u8>(), p.M as usize * 2) });
+        write_words(&p.ht[..sz], |bytes| { out_stream.write(bytes); });
+        write_words(&p.vt[..p.M as usize], |bytes| { out_stream.write(bytes); });
         out_stream.flush();
     }
 }

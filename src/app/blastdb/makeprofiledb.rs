@@ -6,7 +6,6 @@
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
 use ncbi_toolkit::c_compat::path_of_bytes;
 use ncbi_toolkit::serial::CUnassignedMember;
-use crate::algo::blast::core::c_array::ptr;
 use crate::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParams};
 use crate::algo::blast::api::blast_exception::CBlastException;
 use crate::algo::blast::api::psi_pssm_input::CPsiBlastInputFreqRatios;
@@ -330,9 +329,9 @@ fn s_write_uint4_list(ostr: &mut CNcbiOfstream, l: &[u32]) {
     }
 }
 
-/// The bytes of a structure
-unsafe fn s_bytes<T>(p: *const T, n: usize) -> Vec<u8> {
-    unsafe { std::slice::from_raw_parts(p.cast::<u8>(), n * size_of::<T>()).to_vec() }
+/// Numbers as they are in memory
+fn s_bytes(words: &[i32]) -> Vec<u8> {
+    words.iter().flat_map(|word| word.to_ne_bytes()).collect()
 }
 
 impl CMakeProfileDBApp {
@@ -713,33 +712,31 @@ impl CMakeProfileDBApp {
             self.x_rpsupdate_statistics(rps_db_info, pssm_w_parameters, seq_size)?;
         }
 
-        unsafe {
-            // Init lookup
-            let threshold = rps_db_info.scale_factor as f64 * word_score_threshold;
-            if lookup_table_options_new(eBlastTypeBlastp, &mut rps_db_info.lookup_options) != 0 {
-                NCBI_THROW!(CBlastException, eCoreBlastError, "Cannot create lookup options");
-            }
+        // Init lookup
+        let threshold = rps_db_info.scale_factor as f64 * word_score_threshold;
+        if lookup_table_options_new(eBlastTypeBlastp, &mut rps_db_info.lookup_options) != 0 {
+            NCBI_THROW!(CBlastException, eCoreBlastError, "Cannot create lookup options");
+        }
 
-            if rps_db_info.lookup_options.as_mut().is_none_or(|o| blast_fill_lookup_table_options(o, eBlastTypePsiBlast, 0, threshold, BLAST_WORDSIZE_PROT) != 0) {
-                NCBI_THROW!(CBlastException, eCoreBlastError, "Cannot set lookup table options");
-            }
+        if rps_db_info.lookup_options.as_mut().is_none_or(|o| blast_fill_lookup_table_options(o, eBlastTypePsiBlast, 0, threshold, BLAST_WORDSIZE_PROT) != 0) {
+            NCBI_THROW!(CBlastException, eCoreBlastError, "Cannot set lookup table options");
+        }
 
-            if blast_aa_lookup_table_new(&*ptr(&rps_db_info.lookup_options), &mut rps_db_info.lookup) != 0 {
-                NCBI_THROW!(CBlastException, eCoreBlastError, "Cannot allocate lookup table");
-            }
+        if rps_db_info.lookup_options.as_deref().is_none_or(|o| blast_aa_lookup_table_new(o, &mut rps_db_info.lookup) != 0) {
+            NCBI_THROW!(CBlastException, eCoreBlastError, "Cannot allocate lookup table");
+        }
 
-            if let Some(lookup) = &mut rps_db_info.lookup {
-                lookup.use_pssm = 1;
-            }
+        if let Some(lookup) = &mut rps_db_info.lookup {
+            lookup.use_pssm = 1;
+        }
 
-            if blast_query_set_up_options_new(&mut rps_db_info.query_options) != 0 {
-                NCBI_THROW!(CBlastException, eCoreBlastError, "Generic query setup failed");
-            }
+        if blast_query_set_up_options_new(&mut rps_db_info.query_options) != 0 {
+            NCBI_THROW!(CBlastException, eCoreBlastError, "Generic query setup failed");
+        }
 
-            // no filtering, no strand option
-            if rps_db_info.query_options.as_mut().is_none_or(|o| blast_fill_query_set_up_options(o, eBlastTypeBlastp, None, 0) != 0) {
-                NCBI_THROW!(CBlastException, eCoreBlastError, "Cannot fill query options");
-            }
+        // no filtering, no strand option
+        if rps_db_info.query_options.as_mut().is_none_or(|o| blast_fill_query_set_up_options(o, eBlastTypeBlastp, None, 0) != 0) {
+            NCBI_THROW!(CBlastException, eCoreBlastError, "Cannot fill query options");
         }
 
         // Write aux file
@@ -933,70 +930,68 @@ impl CMakeProfileDBApp {
             NCBI_THROW!(CBlastException, eCoreBlastError, "Empty database");
         };
 
-        unsafe {
-            // Pack the lookup table into its compressed form
-            if blast_aa_lookup_finalize(&mut lut, eBackbone) != 0 {
-                NCBI_THROW!(CBlastException, eCoreBlastError, "Failed to compress lookup table");
-            } else {
-                // Change the lookup table format to match that of the legacy BLAST lookup table
-                let (cells, overflow) = lut.bones_mut::<AaLookupBackboneCell>();
-                let mut header: BlastRPSLookupFileHeader = std::mem::zeroed();
-                header.magic_number = RPS_DATABASE_VERSION;
+        // Pack the lookup table into its compressed form
+        if blast_aa_lookup_finalize(&mut lut, eBackbone) != 0 {
+            NCBI_THROW!(CBlastException, eCoreBlastError, "Failed to compress lookup table");
+        } else {
+            // Change the lookup table format to match that of the legacy BLAST lookup table
+            let (cells, overflow) = lut.bones_mut::<AaLookupBackboneCell>();
+            let mut header = BlastRPSLookupFileHeader::default();
+            header.magic_number = RPS_DATABASE_VERSION;
 
-                // for each lookup table cell
-                let mut cursor = 0i32;
-                for cell in &mut *cells {
-                    if cell.num_used == 0 {
-                        continue;
-                    }
-
-                    // The cell contains hits
-
-                    if cell.num_used <= RPS_HITS_PER_CELL {
-                        // if 3 hits or less, just update each hit offset to point to the end of the word rather than the beginning
-                        for i in 0..cell.num_used as usize {
-                            cell.payload.entries[i] += BLAST_WORDSIZE_PROT - 1;
-                        }
-                    } else {
-                        // if more than 3 hits, pack the first hit into the backbone, and its remaining hits (their offsets updated)
-                        // into the overflow array, closing the gap that the first leaves
-                        let old_cursor = cell.payload.overflow_cursor();
-                        cell.payload.entries[0] = overflow[old_cursor as usize] + BLAST_WORDSIZE_PROT - 1;
-                        cell.payload.entries[1] = cursor.wrapping_mul(size_of::<i32>() as i32);
-                        for i in 1..cell.num_used {
-                            overflow[cursor as usize] = overflow[(old_cursor + i) as usize] + BLAST_WORDSIZE_PROT - 1;
-                            cursor += 1;
-                        }
-                    }
+            // for each lookup table cell
+            let mut cursor = 0i32;
+            for cell in &mut *cells {
+                if cell.num_used == 0 {
+                    continue;
                 }
 
-                // The only fields in the RPS file header that are used by BLAST are the magic number and these offsets
-                header.start_of_backbone = size_of::<BlastRPSLookupFileHeader>() as i32;
-                header.end_of_overflow = header
-                    .start_of_backbone
-                    .wrapping_add((RPS_NUM_LOOKUP_CELLS + 1) * size_of::<RPSBackboneCell>() as i32)
-                    .wrapping_add(cursor.wrapping_mul(size_of::<i32>() as i32));
+                // The cell contains hits
 
-                // write the lookup file header
-                rps_db_info.lookup_file.write(&s_bytes(&header, 1));
-
-                // write the thick backbone
-                rps_db_info.lookup_file.write(&s_bytes(cells.as_ptr(), cells.len()));
-
-                // write extra backbone cells
-                for _ in cells.len() as i32..RPS_NUM_LOOKUP_CELLS + 1 {
-                    rps_db_info.lookup_file.write(&[0; size_of::<RPSBackboneCell>()]);
-                }
-
-                // write the new overflow array
-                if cursor > 0 {
-                    rps_db_info.lookup_file.write(&s_bytes(overflow.as_ptr(), cursor as usize));
+                if cell.num_used <= RPS_HITS_PER_CELL {
+                    // if 3 hits or less, just update each hit offset to point to the end of the word rather than the beginning
+                    for i in 0..cell.num_used as usize {
+                        cell.payload.entries[i] += BLAST_WORDSIZE_PROT - 1;
+                    }
+                } else {
+                    // if more than 3 hits, pack the first hit into the backbone, and its remaining hits (their offsets updated)
+                    // into the overflow array, closing the gap that the first leaves
+                    let old_cursor = cell.payload.overflow_cursor();
+                    cell.payload.entries[0] = overflow[old_cursor as usize] + BLAST_WORDSIZE_PROT - 1;
+                    cell.payload.entries[1] = cursor.wrapping_mul(size_of::<i32>() as i32);
+                    for i in 1..cell.num_used {
+                        overflow[cursor as usize] = overflow[(old_cursor + i) as usize] + BLAST_WORDSIZE_PROT - 1;
+                        cursor += 1;
+                    }
                 }
             }
 
-            // Free data, close files
-            rps_db_info.query_options = None;
+            // The only fields in the RPS file header that are used by BLAST are the magic number and these offsets
+            header.start_of_backbone = size_of::<BlastRPSLookupFileHeader>() as i32;
+            header.end_of_overflow = header
+                .start_of_backbone
+                .wrapping_add((RPS_NUM_LOOKUP_CELLS + 1) * size_of::<RPSBackboneCell>() as i32)
+                .wrapping_add(cursor.wrapping_mul(size_of::<i32>() as i32));
+
+            // write the lookup file header
+            rps_db_info.lookup_file.write(&s_bytes(&header.words()));
+
+            // write the thick backbone
+            rps_db_info.lookup_file.write(&s_bytes(&cells.iter().flat_map(|cell| [cell.num_used, cell.payload.entries[0], cell.payload.entries[1], cell.payload.entries[2]]).collect::<Vec<_>>()));
+
+            // write extra backbone cells
+            for _ in cells.len() as i32..RPS_NUM_LOOKUP_CELLS + 1 {
+                rps_db_info.lookup_file.write(&[0; size_of::<RPSBackboneCell>()]);
+            }
+
+            // write the new overflow array
+            if cursor > 0 {
+                rps_db_info.lookup_file.write(&s_bytes(&overflow[..cursor as usize]));
+            }
         }
+
+        // Free data, close files
+        rps_db_info.query_options = None;
         rps_db_info.lookup_file.flush();
         rps_db_info.lookup_file.close();
         rps_db_info.pssm_file.flush();

@@ -1,4 +1,5 @@
 //! algo/winmask/seq_masker_istat_obinary: unit counts from the optimized binary format
+use super::words::read_words;
 use super::seq_masker_istat::{CSeqMaskerIstat, SIstat, optimization_data};
 use super::seq_masker_uset_hash::CSeqMaskerUsetHash;
 use ncbi_toolkit::corelib::ncbidiag::{eDiag_Warning, err_post};
@@ -135,7 +136,7 @@ impl CSeqMaskerIstatOBinary {
                 let mut cba = Some(vec![0u32; cba_size as usize]);
 
                 let data = cba.as_mut().unwrap();
-                input_stream.read(unsafe { std::slice::from_raw_parts_mut(data.as_mut_ptr().cast::<u8>(), data.len() * 4) });
+                read_words(&mut input_stream, data);
                 if input_stream.fail() {
                     err_post(eDiag_Warning, b"file read failed: bit array optimizations are not used.");
                     cba = None;
@@ -153,7 +154,7 @@ impl CSeqMaskerIstatOBinary {
         let ht_size = (1u64 << k) as u32;
         let mut ht = vec![0u32; ht_size as usize];
 
-        input_stream.read(unsafe { std::slice::from_raw_parts_mut(ht.as_mut_ptr().cast::<u8>(), ht.len() * 4) });
+        read_words(&mut input_stream, &mut ht);
         if input_stream.fail() {
             NCBI_THROW!(Exception, eFormat = "format error", "not enough data to fill the hash table");
         }
@@ -161,7 +162,7 @@ impl CSeqMaskerIstatOBinary {
         r.uset.add_ht_info(k as u8, roff as u8, bc as u8, ht);
         let mut vt = vec![0u16; M as usize];
 
-        input_stream.read(unsafe { std::slice::from_raw_parts_mut(vt.as_mut_ptr().cast::<u8>(), vt.len() * 2) });
+        read_words(&mut input_stream, &mut vt);
         if input_stream.fail() {
             NCBI_THROW!(Exception, eFormat = "format error", "not enough data to fill the values table");
         }

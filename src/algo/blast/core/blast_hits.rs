@@ -4,7 +4,7 @@ use crate::algo::blast::core::blast_dynarray::GenCodeString;
 use crate::algo::blast::core::blast_stat::{ScoreRow, karlin_blk_of};
 use ncbi_toolkit::c_compat::qsort_slice;
 use ncbi_toolkit::c_compat::getenv;
-use crate::algo::blast::core::c_array::CArray;
+use crate::algo::blast::core::c_array::{CArray, array_ptr};
 use crate::algo::blast::core::blast_def::{BLAST_CMP, BLAST_SequenceBlk, CODON_LENGTH, SBlastTargetTranslation, SPHIQueryInfo};
 use crate::algo::blast::core::blast_encoding::{EBlastEncoding, eBlastEncodingNcbi4na, eBlastEncodingNucleotide};
 use crate::algo::blast::core::blast_hits_priv::CONTAINED_IN_HSP;
@@ -202,8 +202,8 @@ impl BlastHSPList {
     /// The array, for functions that take pointers
     #[inline]
     pub fn hsps_ptr(&self) -> *mut *mut BlastHSP {
-        // Safety: that is what it is in memory, for the HSPs as well
-        unsafe { (&raw const self.hsp_array).cast::<*mut *mut BlastHSP>().read() }
+        // in memory an owned HSP is a pointer
+        array_ptr(&self.hsp_array).cast()
     }
 
     /// Makes room for `allocated` HSPs, as realloc()
@@ -275,8 +275,8 @@ impl BlastHitList {
     /// The array, for functions that take pointers
     #[inline]
     pub fn lists_ptr(&self) -> *mut *mut BlastHSPList {
-        // Safety: that is what it is in memory, for the lists as well
-        unsafe { (&raw const self.hsplist_array).cast::<*mut *mut BlastHSPList>().read() }
+        // in memory an owned list is a pointer
+        array_ptr(&self.hsplist_array).cast()
     }
 
     /// Makes room for `allocated` lists, as realloc()
@@ -317,8 +317,8 @@ impl BlastHSPResults {
     /// The array, for functions that take pointers
     #[inline]
     pub fn hit_lists_ptr(&self) -> *mut *mut BlastHitList {
-        // Safety: that is what it is in memory, for the lists as well
-        unsafe { (&raw const self.hitlist_array).cast::<*mut *mut BlastHitList>().read() }
+        // in memory an owned list is a pointer
+        array_ptr(&self.hitlist_array).cast()
     }
 }
 

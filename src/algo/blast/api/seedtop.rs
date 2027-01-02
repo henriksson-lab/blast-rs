@@ -191,7 +191,7 @@ impl CSeedTop {
             while index < hit_count {
                 let mut pos_list = vec![];
                 let mut pos = vec![0; self.m_Units.len()];
-                let hit = *offset_pairs[index as usize].phi();
+                let hit = offset_pairs[index as usize].phi();
                 let start = hit.s_start;
                 let end = hit.s_end + 1;
                 self.x_get_pattern_ranges(&mut pos, 0, &seq.residues()[start as usize..], end.wrapping_sub(start), &mut pos_list);

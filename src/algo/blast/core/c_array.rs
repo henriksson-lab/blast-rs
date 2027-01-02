@@ -169,48 +169,6 @@ pub fn ptr_mut<T>(owner: &mut Option<Box<T>>) -> *mut T {
     owner.as_deref_mut().map_or(null_mut(), core::ptr::from_mut)
 }
 
-/// To free what a `Box` gave away, where a function has to do that
-///
-/// # Safety
-/// `p` is null or from `Box::into_raw()`, and nothing uses it any more.
-pub unsafe fn free_box<T>(p: *mut T) {
-    if !p.is_null() {
-        drop(unsafe { Box::from_raw(p) });
-    }
-}
-
-/// The same for what a `CArray` gave away, where the type of the elements depends on something
-///
-/// # Safety
-/// `p` is null or from `CArray::<T>::into_raw()`, and nothing uses it any more.
-pub unsafe fn free_array<T>(p: *mut T) {
-    if !p.is_null() {
-        drop(unsafe { CArray::from_raw(p) });
-    }
-}
-
-/// The elements of an array from `CArray::into_raw()`, none if it's null
-///
-/// # Safety
-/// It is one with elements of this type, and nothing changes it as long as the slice exists.
-pub unsafe fn array_slice<'a, T>(p: *mut T) -> &'a [T] {
-    if p.is_null() {
-        return &[];
-    }
-    // Safety: it has the length of the array
-    unsafe { from_raw_parts(p, p.cast::<usize>().sub(1).read_unaligned()) }
-}
-
-/// # Safety
-/// As for `array_slice()`, and nothing else uses it meanwhile.
-pub unsafe fn array_slice_mut<'a, T>(p: *mut T) -> &'a mut [T] {
-    if p.is_null() {
-        return &mut [];
-    }
-    // Safety: it has the length of the array
-    unsafe { from_raw_parts_mut(p, p.cast::<usize>().sub(1).read_unaligned()) }
-}
-
 /// Where an array begins, null if there is none. For the loops that read tables through raw pointers
 #[inline(always)]
 pub fn array_ptr<T>(array: &Option<CArray<T>>) -> *mut T {

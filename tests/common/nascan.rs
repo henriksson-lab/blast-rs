@@ -45,13 +45,13 @@ pub fn case(r: &mut Rng, word: i32, lut_width: i32, query_len: usize, period: us
         let mut lut = std::ptr::null_mut();
         assert_eq!(new((&raw mut query).cast(), &mut *loc, &mut lut, &opt, std::ptr::null(), lut_width), 0);
         // the table is that of the original
-        let wrap = std::mem::ManuallyDrop::new(LookupTableWrap::from_raw(eSmallNaLookupTable, lut.cast()));
+        let wrap = std::mem::ManuallyDrop::new(LookupTableWrap::new(eSmallNaLookupTable, Box::from_raw(lut)));
         let (l, copy) = (&*lut, |a: &Option<CArray<i16>>, n: i32| a.as_ref().filter(|_| n > 0).map(|a| std::slice::from_raw_parts(a.raw(), n as usize).into()));
         let table = Box::new(BlastSmallNaLookupTable {
             mask: l.mask, word_length: l.word_length, lut_word_length: l.lut_word_length, scan_step: l.scan_step, longest_chain: l.longest_chain,
             final_backbone: copy(&l.final_backbone, l.backbone_size), overflow: copy(&l.overflow, l.overflow_size), ..Default::default()
         });
-        let ours = std::mem::ManuallyDrop::new(LookupTableWrap::from_raw(eSmallNaLookupTable, Box::into_raw(table).cast()));
+        let ours = std::mem::ManuallyDrop::new(LookupTableWrap::new(eSmallNaLookupTable, table));
         let subject = Lent::new(&packed, bases as i32);
         Case { wrap, ours, subject, bases: bases as i32, longest_chain: (*lut).longest_chain, _own: (seq, packed) }
     }

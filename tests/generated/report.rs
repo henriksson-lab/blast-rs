@@ -5,7 +5,6 @@ pub fn report(out: &mut Report) {
     rec!(out, "BlastOffsetPair_qs_offsets", blast_rs::algo::blast::core::blast_def::BlastOffsetPair_qs_offsets);
     fld!(out, "BlastOffsetPair_qs_offsets", "q_off", blast_rs::algo::blast::core::blast_def::BlastOffsetPair_qs_offsets, q_off);
     fld!(out, "BlastOffsetPair_qs_offsets", "s_off", blast_rs::algo::blast::core::blast_def::BlastOffsetPair_qs_offsets, s_off);
-    fld!(out, "BlastOffsetPair", "phi_offsets", blast_rs::algo::blast::core::blast_def::BlastOffsetPair, phi_offsets);
     rec!(out, "BlastOffsetPair_phi_offsets", blast_rs::algo::blast::core::blast_def::BlastOffsetPair_phi_offsets);
     fld!(out, "BlastOffsetPair_phi_offsets", "s_start", blast_rs::algo::blast::core::blast_def::BlastOffsetPair_phi_offsets, s_start);
     fld!(out, "BlastOffsetPair_phi_offsets", "s_end", blast_rs::algo::blast::core::blast_def::BlastOffsetPair_phi_offsets, s_end);

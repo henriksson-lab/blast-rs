@@ -192,3 +192,5 @@ s_pack_bases | place | of na_ungapped.rs: the expression for q_byte, which C has
 s_query_base | place | of na_ungapped.rs: a base of the query or a sentinel, where C has a pointer
 s_subject_base | place | of na_ungapped.rs: the expression for a base of the subject, which C has twice
 s_four_bases | place | of jumper.rs: four bases of the query as a number, where C casts the pointer
+s_NuclSmithWaterman | numbers | a row of the matrix has room for 32 letters, so that they need no check
+s_SmithWatermanScoreOnly | numbers | a row of the matrix has room for 32 letters, so that they need no check

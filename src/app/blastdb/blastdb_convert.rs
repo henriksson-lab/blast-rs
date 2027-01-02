@@ -100,14 +100,13 @@ fn s_close(out: &mut CWriteDB_File) {
 
 /// Copies an index file, with the header of version 5.
 fn s_convert_v4_to_v5(input_idx_fname: &string, output_idx_basename: &string, lmdb_base: &string, is_prot: bool, vol_num: i32, copy_flags: TCopyFlags) -> Result<(), CException> {
-    let file_size = CFile::new(input_idx_fname).get_length() as u32;
     let mut memfile = CMemoryFile::new(input_idx_fname)?;
     let data = memfile.map(0, 0)?;
     if data.is_null() {
         return Err(CException::new(file!(), line!(), "runtime_error", 0, STR!("Failed to memory map ", input_idx_fname)));
     }
     memfile.mem_map_advise_sequential();
-    let data = unsafe { std::slice::from_raw_parts(data, file_size as usize) };
+    let data = memfile.get_data();
 
     let lmdb_fname = build_lmdb_file_name(lmdb_base, is_prot, false, 0)?;
     let idx_ext = if is_prot { "pin" } else { "nin" };

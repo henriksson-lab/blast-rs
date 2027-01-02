@@ -40,7 +40,6 @@ pub fn s_smith_waterman_score_only<'a>(
     gap_align: &mut BlastGapAlignStruct,
 ) -> i32 {
     let mut i: i32;
-    let mut j: i32;
     let matrix: &[ScoreRow];
     let mut matrix_row: &ScoreRow;
 
@@ -48,7 +47,6 @@ pub fn s_smith_waterman_score_only<'a>(
     let mut best_score: i32;
     let mut insert_score: i32;
     let mut row_score: i32;
-    let scores: *mut BlastGapDP;
 
     let is_pssm: Boolean = gap_align.position_based;
     let gap_open_extend: i32 = gap_open + gap_extend;
@@ -79,65 +77,62 @@ pub fn s_smith_waterman_score_only<'a>(
         *dp_mem = vec![BlastGapDP::default(); MAX(b_size + 100, 2 * dp_mem.len() as i32) as usize];
     }
     dp_mem[..(b_size + 1) as usize].fill(BlastGapDP::default());
-    scores = dp_mem.as_mut_ptr();
     final_best_score = 0;
 
     let b = &b[..b_size as usize];
     assert!(b.iter().all(|&letter| (letter as usize) < BLASTAA_SIZE as usize), "the letters are of the alphabet");
-    // SAFETY: there are b_size letters, all with a score in each row, and b_size + 1 elements of `scores`
-    unsafe {
-        i = 1;
-        while i <= a_size {
-            if is_pssm != 0 {
-                matrix_row = &matrix[(i - 1) as usize];
-            } else {
-                matrix_row = &matrix[a[(i - 1) as usize] as usize];
-            }
-
-            insert_score = 0;
-            row_score = 0;
-
-            j = 1;
-            while j <= b_size {
-                /* score of best alignment ending at (i,j) with gap in B */
-                best_score = (*scores.offset(j as isize)).best_gap - gap_extend;
-                if (*scores.offset(j as isize)).best - gap_open_extend > best_score {
-                    best_score = (*scores.offset(j as isize)).best - gap_open_extend;
-                }
-                (*scores.offset(j as isize)).best_gap = best_score;
-
-                /* score of best alignment ending at (i,j) with gap in A */
-                best_score = insert_score - gap_extend;
-                if row_score - gap_open_extend > best_score {
-                    best_score = row_score - gap_open_extend;
-                }
-                insert_score = best_score;
-
-                /* score of best alignment ending at (i,j) */
-                best_score = MAX(
-                    (*scores.offset((j - 1) as isize)).best
-                        + *matrix_row.get_unchecked(*b.get_unchecked((j - 1) as usize) as usize),
-                    0,
-                );
-                if insert_score > best_score {
-                    best_score = insert_score;
-                }
-                if (*scores.offset(j as isize)).best_gap > best_score {
-                    best_score = (*scores.offset(j as isize)).best_gap;
-                }
-
-                if best_score > final_best_score {
-                    final_best_score = best_score;
-                }
-
-                (*scores.offset((j - 1) as isize)).best = row_score;
-                row_score = best_score;
-                j += 1;
-            }
-
-            (*scores.offset((j - 1) as isize)).best = row_score;
-            i += 1;
+    // The row of the matrix with room for 32 letters, so that no letter has to be checked
+    let mut row = [0i32; 32];
+    let (first, scores) = dp_mem[..(b_size + 1) as usize].split_first_mut().expect("there is one more than letters");
+    i = 1;
+    while i <= a_size {
+        if is_pssm != 0 {
+            matrix_row = &matrix[(i - 1) as usize];
+        } else {
+            matrix_row = &matrix[a[(i - 1) as usize] as usize];
         }
+        row[..BLASTAA_SIZE as usize].copy_from_slice(matrix_row);
+
+        insert_score = 0;
+        row_score = 0;
+        /* the best score one letter before, in the row before */
+        let mut diagonal = first.best;
+
+        for (cell, &letter) in scores.iter_mut().zip(b) {
+            /* score of best alignment ending at (i,j) with gap in B */
+            best_score = cell.best_gap - gap_extend;
+            if cell.best - gap_open_extend > best_score {
+                best_score = cell.best - gap_open_extend;
+            }
+            cell.best_gap = best_score;
+
+            /* score of best alignment ending at (i,j) with gap in A */
+            best_score = insert_score - gap_extend;
+            if row_score - gap_open_extend > best_score {
+                best_score = row_score - gap_open_extend;
+            }
+            insert_score = best_score;
+
+            /* score of best alignment ending at (i,j) */
+            best_score = MAX(diagonal + row[(letter & 31) as usize], 0);
+            if insert_score > best_score {
+                best_score = insert_score;
+            }
+            if cell.best_gap > best_score {
+                best_score = cell.best_gap;
+            }
+
+            if best_score > final_best_score {
+                final_best_score = best_score;
+            }
+
+            diagonal = cell.best;
+            cell.best = best_score;
+            row_score = best_score;
+        }
+
+        first.best = 0;
+        i += 1;
     }
 
     final_best_score
@@ -166,7 +161,6 @@ pub fn s_nucl_smith_waterman(
     gap_align: &mut BlastGapAlignStruct,
 ) -> i32 {
     let mut i: i32;
-    let mut j: i32;
     let matrix: &[ScoreRow];
     let mut matrix_row: &ScoreRow;
 
@@ -174,7 +168,6 @@ pub fn s_nucl_smith_waterman(
     let mut best_score: i32;
     let mut insert_score: i32;
     let mut row_score: i32;
-    let scores: *mut BlastGapDP;
 
     let gap_open_extend: i32 = gap_open + gap_extend;
 
@@ -187,64 +180,62 @@ pub fn s_nucl_smith_waterman(
         *dp_mem = vec![BlastGapDP::default(); MAX(a_size + 100, 2 * dp_mem.len() as i32) as usize];
     }
     dp_mem[..(a_size + 1) as usize].fill(BlastGapDP::default());
-    scores = dp_mem.as_mut_ptr();
     final_best_score = 0;
 
     let a = &a[..a_size as usize];
     assert!(a.iter().all(|&letter| (letter as usize) < BLASTAA_SIZE as usize), "the letters are of the alphabet");
-    // SAFETY: there are a_size letters, all with a score in each row, and a_size + 1 elements of `scores`
-    unsafe {
-        i = 1;
-        while i <= b_size {
-            /* The only real difference between this routine
-            and its unpacked counterpart is the choice of
-            score matrix row in the outer loop */
-            let base_pair: i32 = NCBI2NA_UNPACK_BASE(b[((i - 1) / 4) as usize] as i32, 3 - (i - 1) % 4);
-            matrix_row = &matrix[base_pair as usize];
-            insert_score = 0;
-            row_score = 0;
+    // The row of the matrix with room for 32 letters, so that no letter has to be checked
+    let mut row = [0i32; 32];
+    let (first, scores) = dp_mem[..(a_size + 1) as usize].split_first_mut().expect("there is one more than letters");
+    i = 1;
+    while i <= b_size {
+        /* The only real difference between this routine
+        and its unpacked counterpart is the choice of
+        score matrix row in the outer loop */
+        let base_pair: i32 = NCBI2NA_UNPACK_BASE(b[((i - 1) / 4) as usize] as i32, 3 - (i - 1) % 4);
+        matrix_row = &matrix[base_pair as usize];
+        row[..BLASTAA_SIZE as usize].copy_from_slice(matrix_row);
 
-            j = 1;
-            while j <= a_size {
-                /* score of best alignment ending at (i,j) with gap in A */
-                best_score = (*scores.offset(j as isize)).best_gap - gap_extend;
-                if (*scores.offset(j as isize)).best - gap_open_extend > best_score {
-                    best_score = (*scores.offset(j as isize)).best - gap_open_extend;
-                }
-                (*scores.offset(j as isize)).best_gap = best_score;
+        insert_score = 0;
+        row_score = 0;
+        /* the best score one letter before, in the row before */
+        let mut diagonal = first.best;
 
-                /* score of best alignment ending at (i,j) with gap in B */
-                best_score = insert_score - gap_extend;
-                if row_score - gap_open_extend > best_score {
-                    best_score = row_score - gap_open_extend;
-                }
-                insert_score = best_score;
+        for (cell, &letter) in scores.iter_mut().zip(a) {
+            /* score of best alignment ending at (i,j) with gap in A */
+            best_score = cell.best_gap - gap_extend;
+            if cell.best - gap_open_extend > best_score {
+                best_score = cell.best - gap_open_extend;
+            }
+            cell.best_gap = best_score;
 
-                /* score of best alignment ending at (i,j) */
-                best_score = MAX(
-                    (*scores.offset((j - 1) as isize)).best
-                        + *matrix_row.get_unchecked(*a.get_unchecked((j - 1) as usize) as usize),
-                    0,
-                );
-                if insert_score > best_score {
-                    best_score = insert_score;
-                }
-                if (*scores.offset(j as isize)).best_gap > best_score {
-                    best_score = (*scores.offset(j as isize)).best_gap;
-                }
+            /* score of best alignment ending at (i,j) with gap in B */
+            best_score = insert_score - gap_extend;
+            if row_score - gap_open_extend > best_score {
+                best_score = row_score - gap_open_extend;
+            }
+            insert_score = best_score;
 
-                if best_score > final_best_score {
-                    final_best_score = best_score;
-                }
-
-                (*scores.offset((j - 1) as isize)).best = row_score;
-                row_score = best_score;
-                j += 1;
+            /* score of best alignment ending at (i,j) */
+            best_score = MAX(diagonal + row[(letter & 31) as usize], 0);
+            if insert_score > best_score {
+                best_score = insert_score;
+            }
+            if cell.best_gap > best_score {
+                best_score = cell.best_gap;
             }
 
-            (*scores.offset((j - 1) as isize)).best = row_score;
-            i += 1;
+            if best_score > final_best_score {
+                final_best_score = best_score;
+            }
+
+            diagonal = cell.best;
+            cell.best = best_score;
+            row_score = best_score;
         }
+
+        first.best = 0;
+        i += 1;
     }
 
     final_best_score

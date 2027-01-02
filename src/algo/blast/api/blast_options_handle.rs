@@ -27,7 +27,7 @@ use crate::algo::blast::core::c_array::CText;
 use crate::algo::blast::core::blast_options::*;
 use ncbi_toolkit::corelib::ncbiexpt::CException;
 use ncbi_toolkit::corelib::string;
-use core::cell::Cell;
+use std::sync::Mutex;
 use core::ffi::CStr;
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -75,6 +75,23 @@ pub unsafe trait OptionsHandle: Sized {
     fn into_handle(self) -> CBlastOptionsHandle;
 }
 
+/// A `Cell` for objects that threads share. They are changed before the threads start.
+pub(super) struct Shareable<T>(Mutex<T>);
+
+impl<T: Copy> Shareable<T> {
+    fn new(value: T) -> Self {
+        Shareable(Mutex::new(value))
+    }
+
+    pub(super) fn get(&self) -> T {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(super) fn set(&self, value: T) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = value;
+    }
+}
+
 /// Handle to the options to the BLAST algorithm.
 ///
 /// This abstract base class only defines those options that are truly
@@ -85,13 +102,10 @@ pub unsafe trait OptionsHandle: Sized {
 pub struct CBlastOptionsHandle {
     /// Data type this class controls access to
     pub m_Opts: Arc<CBlastOptions>,
-    m_vtbl: Cell<&'static VTable>,
+    m_vtbl: Shareable<&'static VTable>,
     /// Members of `CBlastpKmerOptionsHandle`: threshold, minimum hits, candidate sequences
-    pub(super) m_Kmer: Cell<(f64, i32, i32)>,
+    pub(super) m_Kmer: Shareable<(f64, i32, i32)>,
 }
-
-unsafe impl Send for CBlastOptionsHandle {}
-unsafe impl Sync for CBlastOptionsHandle {}
 
 unsafe impl OptionsHandle for CBlastOptionsHandle {
     const VTBL: &'static VTable = &VTable {
@@ -249,7 +263,7 @@ impl CBlastOptionsHandle {
 
     /// Create Options Handle from Existing CBlastOptions Object
     pub(super) fn from_options(opt: Arc<CBlastOptions>) -> Self {
-        CBlastOptionsHandle { m_Opts: opt, m_vtbl: Cell::new(Self::VTBL), m_Kmer: Cell::new((0.0, 0, 0)) }
+        CBlastOptionsHandle { m_Opts: opt, m_vtbl: Shareable::new(Self::VTBL), m_Kmer: Shareable::new((0.0, 0, 0)) }
     }
 
     pub(super) fn x_set_class<T: OptionsHandle>(&self) {
