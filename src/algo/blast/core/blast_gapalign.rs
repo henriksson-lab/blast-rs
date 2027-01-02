@@ -1,6 +1,5 @@
 //! Port of `include/algo/blast/core/blast_gapalign.h` and `src/algo/blast/core/blast_gapalign.c` (NCBI BLAST+ 2.17.0).
 
-use core::ffi::{c_long, c_void};
 use core::ptr::null_mut;
 use ncbi_toolkit::c_compat::qsort_array;
 use std::mem::take;
@@ -3509,7 +3508,7 @@ pub unsafe extern "C-unwind" fn blast_get_start_for_gapped_alignment_nucl(
     q = query.offset(q_start as isize);
     s = subject.offset(s_start as isize);
     q_len = (*hsp).query.end;
-    while (q.offset_from(query) as c_long) < q_len as c_long && *post_inc!(q) == *post_inc!(s) {
+    while (q.offset_from(query) as i64) < q_len as i64 && *post_inc!(q) == *post_inc!(s) {
         score += 1;
         if score > hsp_max_ident_run {
             return;
@@ -3648,32 +3647,18 @@ pub unsafe extern "C-unwind" fn blast_get_start_for_gapped_alignment(
     max_offset
 }
 
-pub unsafe extern "C" fn s_compare_init_hs_ps_by_query_offset_score(
-    v1: *const c_void,
-    v2: *const c_void,
-) -> i32 {
-    let h1: *const BlastInitHSP = v1.cast_mut().cast();
-    let h2: *const BlastInitHSP = v2.cast_mut().cast();
-
-    if h1.is_null() && h2.is_null() {
-        return 0;
-    } else if h1.is_null() {
-        return -1;
-    } else if h2.is_null() {
-        return 1;
-    }
-
-    if (*h1).ungapped().q_start < (*h2).ungapped().q_start {
+pub fn s_compare_init_hs_ps_by_query_offset_score(h1: &BlastInitHSP, h2: &BlastInitHSP) -> i32 {
+    if h1.ungapped().q_start < h2.ungapped().q_start {
         return -1;
     }
-    if (*h1).ungapped().q_start > (*h2).ungapped().q_start {
+    if h1.ungapped().q_start > h2.ungapped().q_start {
         return 1;
     }
 
-    if (*h1).ungapped().score < (*h2).ungapped().score {
+    if h1.ungapped().score < h2.ungapped().score {
         return 1;
     }
-    if (*h1).ungapped().score > (*h2).ungapped().score {
+    if h1.ungapped().score > h2.ungapped().score {
         return -1;
     }
 
@@ -3714,7 +3699,7 @@ pub unsafe extern "C-unwind" fn s_chaining_alignment(
 
     /* sort ungapped HSPs by query position, we need to group ungapped
     alignments by context */
-    qsort_array::<BlastInitHSP>((*init_hitlist).hsps(), (*init_hitlist).total as usize, |a, b| s_compare_init_hs_ps_by_query_offset_score(a.cast(), b.cast()));
+    qsort_array::<BlastInitHSP>((*init_hitlist).hsps(), (*init_hitlist).total as usize, |a, b| s_compare_init_hs_ps_by_query_offset_score(&*a, &*b));
 
     while i < (*init_hitlist).total {
         let pctx: *const BlastContextInfo;

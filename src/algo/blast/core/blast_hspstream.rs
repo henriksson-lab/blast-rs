@@ -1,8 +1,7 @@
 //! Port of `include/algo/blast/core/blast_hspstream.h` and `src/algo/blast/core/blast_hspstream.c` (NCBI BLAST+ 2.17.0).
 
-use core::ffi::c_void;
+use ncbi_toolkit::c_compat::{qsort_slice};
 use core::ptr::null_mut;
-use ncbi_toolkit::c_compat::qsort_array;
 use crate::algo::blast::core::c_array::{CArray, free_box};
 use crate::algo::blast::core::blast_def::{EBlastStage, NUM_FRAMES, ePrelimSearch, eTracebackSearch};
 use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, BlastHSPResults, BlastHitList, blast_hit_list_merge, blast_hit_list_sort_by_evalue, blast_hsp_list_free, blast_hsp_list_sort_by_score, blast_hsp_results_free, blast_hsp_results_new, blast_hsp_results_reverse_order, blast_hsp_results_reverse_sort};
@@ -94,10 +93,8 @@ pub unsafe extern "C-unwind" fn blast_hsp_stream_free(hsp_stream: *mut BlastHSPS
 /// @param x First HSP list [in]
 /// @param y Second HSP list [in]
 /// @return compare result
-pub unsafe extern "C" fn s_sort_hsp_list_by_oid(x: *const c_void, y: *const c_void) -> i32 {
-    let xx: *mut *mut BlastHSPList = x.cast_mut().cast();
-    let yy: *mut *mut BlastHSPList = y.cast_mut().cast();
-    (**yy).oid - (**xx).oid
+pub fn s_sort_hsp_list_by_oid(x: &BlastHSPList, y: &BlastHSPList) -> i32 {
+    y.oid - x.oid
 }
 
 /// certain hspstreams (such as besthit and culling) uses its own data structure
@@ -187,7 +184,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_stream_close(hsp_stream: *mut BlastHSP
     read out from the end of hsplist_array later */
     (*hsp_stream).num_hsplists = num_hsplists;
     if num_hsplists > 1 {
-        qsort_array::<Option<Box<BlastHSPList>>>(stream.sorted_hsplists.as_mut().unwrap().as_mut_ptr(), num_hsplists as usize, |a, b| s_sort_hsp_list_by_oid(a.cast(), b.cast()));
+        qsort_slice(&mut stream.sorted_hsplists.as_mut().unwrap()[..num_hsplists as usize], |a, b| s_sort_hsp_list_by_oid(a.as_ref().unwrap(), b.as_ref().unwrap()));
     }
 
     (*hsp_stream).results_sorted = TRUE;

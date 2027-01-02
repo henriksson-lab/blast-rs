@@ -1409,12 +1409,12 @@ pub unsafe extern "C-unwind" fn blast_setup_partial_fetching(
     hsplist_array: *mut *const BlastHSPList,
     num_hsplists: i32,
 ) -> Option<Box<BlastSeqSrcSetRangesArg>> {
-    let mut oid: i32 = (**hsplist_array.add(0)).oid;
+    let oid: i32 = (**hsplist_array.add(0)).oid;
     let mut num_hsps: i32 = 0;
     let mut i: i32 = 0;
     let mut j: i32 = 0;
     let mut succeeded: Boolean = TRUE;
-    let len: i32 = blast_seq_src_get_seq_len(seq_src, (&raw mut oid).cast());
+    let len: i32 = blast_seq_src_get_seq_len(seq_src, oid);
     debug_assert!(blast_seq_src_get_supports_partial_fetching(seq_src) != 0);
 
     /* pre-allocate space for ranges */
@@ -1441,7 +1441,7 @@ pub unsafe extern "C-unwind" fn blast_setup_partial_fetching(
                 begin = (begin - 2) * CODON_LENGTH;
                 end = (end + 2) * CODON_LENGTH;
                 if (*hsp).subject.frame < 0 {
-                    let len: i32 = blast_seq_src_get_seq_len(seq_src, (&raw mut oid).cast());
+                    let len: i32 = blast_seq_src_get_seq_len(seq_src, oid);
                     let begin_new: i32 = len - end;
                     end = len - begin;
                     begin = begin_new;

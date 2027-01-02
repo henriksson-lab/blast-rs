@@ -21,31 +21,29 @@ use ncbi_toolkit::corelib::ncbifile::CFile;
 use ncbi_toolkit::corelib::string;
 use ncbi_toolkit::objects::TSeqPos;
 use ncbi_toolkit::{NCBI_THROW, STR};
-use core::ffi::c_ulong;
 use core::ptr::null_mut;
-use std::ffi::OsStr;
+
 use std::io::{Read, Write};
-use std::os::unix::ffi::OsStrExt;
 
 // Compression values.
 /// No compression.
-pub const UNCOMPRESSED: c_ulong = 0;
+pub const UNCOMPRESSED: u64 = 0;
 
 // Combination of chunk number and in-chunk offset into 32-bit value.
 /// Logical offset combines the two.
-pub const OFFSET_COMBINED: c_ulong = 1;
+pub const OFFSET_COMBINED: u64 = 1;
 
 // Index bit width.
-pub const WIDTH_32: c_ulong = 0;
+pub const WIDTH_32: u64 = 0;
 
 // Values of type template parameter of COffsetData: number of hits
-pub const ONE_HIT: c_ulong = 0;
-pub const TWO_HIT: c_ulong = 1;
+pub const ONE_HIT: u64 = 0;
+pub const TWO_HIT: u64 = 1;
 
 // Levels of reporting
-pub const REPORT_QUIET: c_ulong = 0;
-pub const REPORT_NORMAL: c_ulong = 1;
-pub const REPORT_VERBOSE: c_ulong = 2;
+pub const REPORT_QUIET: u64 = 0;
+pub const REPORT_NORMAL: u64 = 1;
+pub const REPORT_VERBOSE: u64 = 2;
 
 /// Exceptions of reading or writing an index super header. The texts of the codes: see the uses.
 pub struct CIndexSuperHeader_Exception;
@@ -73,7 +71,7 @@ struct CIfstream {
 
 impl CIfstream {
     fn new(fname: &string) -> Self {
-        CIfstream { file: std::fs::File::open(OsStr::from_bytes(fname)).ok().map(std::io::BufReader::new), eof: false, bad: false }
+        CIfstream { file: std::fs::File::open(path_of_bytes(fname)).ok().map(std::io::BufReader::new), eof: false, bad: false }
     }
 
     /// `ReadInt`. The original's value is undefined if there is none; here it is 0.
@@ -103,7 +101,7 @@ impl CIfstream {
 
 /// `std::ofstream`. One that can't be opened loses its data without a message, as the original doesn't check that.
 pub fn s_ofstream(fname: &string) -> std::io::BufWriter<Box<dyn Write>> {
-    std::io::BufWriter::new(match std::fs::File::create(OsStr::from_bytes(fname)) {
+    std::io::BufWriter::new(match std::fs::File::create(path_of_bytes(fname)) {
         Ok(f) => Box::new(f),
         Err(_) => Box::new(std::io::sink()),
     })
@@ -295,15 +293,15 @@ pub struct SIndexHeader {
     /// Whether the index is in legacy format.
     pub legacy_: bool,
     /// Size in bases of the hash key.
-    pub hkey_width_: c_ulong,
+    pub hkey_width_: u64,
     /// Stride used when creating the index.
-    pub stride_: c_ulong,
+    pub stride_: u64,
     /// Minimum word size used when creating the index.
-    pub ws_hint_: c_ulong,
+    pub ws_hint_: u64,
     /// Size in bases of a sequence chunk.
-    pub max_chunk_size_: c_ulong,
+    pub max_chunk_size_: u64,
     /// Overlap of neighbouring chunks.
-    pub chunk_overlap_: c_ulong,
+    pub chunk_overlap_: u64,
     /// OID of the first sequence in the index.
     pub start_: TStreamPos,
     /// Number of the first chunk of the first sequence in the index.
@@ -390,13 +388,13 @@ impl CDbIndex_Exception {
 }
 
 /// Letters per byte in the sequence store.
-pub const CR: c_ulong = 4;
+pub const CR: u64 = 4;
 /// Stride length used in the old style index.
-pub const STRIDE: c_ulong = 5;
+pub const STRIDE: u64 = 5;
 /// Minimum offset used by the index.
-pub const MIN_OFFSET: c_ulong = 64;
+pub const MIN_OFFSET: u64 = 64;
 /// Number of bits to encode special offset prefixes.
-pub const CODE_BITS: c_ulong = 3;
+pub const CODE_BITS: u64 = 3;
 /// Index version that this library handles.
 pub const VERSION: u8 = 5;
 
@@ -408,19 +406,19 @@ pub struct SOptions {
     /// Indicator of the legacy index format.
     pub legacy: bool,
     /// Stride to use for stored database locations.
-    pub stride: c_ulong,
+    pub stride: u64,
     /// Most likely word size to use for searches.
-    pub ws_hint: c_ulong,
+    pub ws_hint: u64,
     /// Width of the hash key in bits.
-    pub hkey_width: c_ulong,
+    pub hkey_width: u64,
     /// Long sequences are split into chunks of this size.
-    pub chunk_size: c_ulong,
+    pub chunk_size: u64,
     /// Amount by which individual chunks overlap.
-    pub chunk_overlap: c_ulong,
+    pub chunk_overlap: u64,
     /// Level of reporting of the index creation progress.
-    pub report_level: c_ulong,
+    pub report_level: u64,
     /// Maximum index size in megabytes.
-    pub max_index_size: c_ulong,
+    pub max_index_size: u64,
     /// File to write index statistics into.
     pub stat_file_name: string,
 }
@@ -433,7 +431,7 @@ pub type TWord = u32;
 /// `CDbIndex::CSearchResults`: a collection of seeds, one list for each chunk of a sequence
 pub struct CSearchResults {
     /// Word size used for the search.
-    word_size_: c_ulong,
+    word_size_: u64,
     /// Logical sequence number of the first sequence.
     start_: TSeqNum,
     /// The combined result set.
@@ -444,7 +442,7 @@ pub struct CSearchResults {
 
 impl CSearchResults {
     /// `map` and `map_size`: the subject map
-    pub unsafe fn new(word_size: c_ulong, start: TSeqNum, size: TSeqNum, map: *const TWord, map_size: usize) -> Self {
+    pub unsafe fn new(word_size: u64, start: TSeqNum, size: TSeqNum, map: *const TWord, map_size: usize) -> Self {
         let map_ = (0..map_size).map(|i| *map.add(i) as u64).collect();
         CSearchResults { word_size_: word_size, start_: start, results_: (0..size).map(|_| Mutex::default()).collect(), map_ }
     }
@@ -459,7 +457,7 @@ impl CSearchResults {
     }
 
     /// Get the search word size.
-    pub fn get_word_size(&self) -> c_ulong {
+    pub fn get_word_size(&self) -> u64 {
         self.word_size_
     }
 
@@ -507,9 +505,9 @@ impl CSearchResults {
 #[derive(Clone, Copy, Default)]
 pub struct SSearchOptions {
     /// Target seed length.
-    pub word_size: c_ulong,
+    pub word_size: u64,
     /// Window for two-hit based search.
-    pub two_hits: c_ulong,
+    pub two_hits: u64,
 }
 
 /// `CDbIndex::SOffsetValue`: decoded representation of an offset list item
@@ -575,8 +573,8 @@ impl CDbIndex {
             stride: STRIDE,
             ws_hint: 28,
             hkey_width: 12,
-            chunk_size: MAX_DBSEQ_LEN as c_ulong,
-            chunk_overlap: DBSEQ_CHUNK_OVERLAP as c_ulong,
+            chunk_size: MAX_DBSEQ_LEN as u64,
+            chunk_overlap: DBSEQ_CHUNK_OVERLAP as u64,
             report_level: REPORT_NORMAL,
             max_index_size: 1536,
             stat_file_name: string::new(),
@@ -614,7 +612,7 @@ impl CDbIndex {
 
     /// Load an index. `nomap`: read the file in place of mapping it
     pub fn load(fname: &string, nomap: bool) -> Result<Box<dyn IDbIndex>, CException> {
-        let Ok(mut index_stream) = std::fs::File::open(OsStr::from_bytes(fname)) else {
+        let Ok(mut index_stream) = std::fs::File::open(path_of_bytes(fname)) else {
             NCBI_THROW!(CDbIndex_Exception, eIO = "I/O error", "can not open index");
         };
 
@@ -675,23 +673,23 @@ impl CDbIndex {
     }
 
     /// Get the hash key width of the index.
-    pub fn get_hkey_width(&self) -> c_ulong {
+    pub fn get_hkey_width(&self) -> u64 {
         self.header_.hkey_width_
     }
 
-    pub fn get_stride(&self) -> c_ulong {
+    pub fn get_stride(&self) -> u64 {
         self.header_.stride_
     }
 
-    pub fn get_ws_hint(&self) -> c_ulong {
+    pub fn get_ws_hint(&self) -> u64 {
         self.header_.ws_hint_
     }
 
-    pub fn get_max_chunk_size(&self) -> c_ulong {
+    pub fn get_max_chunk_size(&self) -> u64 {
         self.header_.max_chunk_size_
     }
 
-    pub fn get_chunk_overlap(&self) -> c_ulong {
+    pub fn get_chunk_overlap(&self) -> u64 {
         self.header_.chunk_overlap_
     }
 
@@ -804,20 +802,20 @@ pub struct COffsetData_Base {
     /// Total number of offsets.
     pub total_: TWord,
     /// Hash key width.
-    pub hkey_width_: c_ulong,
+    pub hkey_width_: u64,
     /// Stride value used by the index.
-    pub stride_: c_ulong,
+    pub stride_: u64,
     /// ws_hint value used by the index.
-    pub ws_hint_: c_ulong,
+    pub ws_hint_: u64,
     /// Minimum offset used by the index.
-    pub min_offset_: c_ulong,
+    pub min_offset_: u64,
     /// Mapping from Nmer values to the corresponding offset lists.
     pub hash_table_: CVectorWrap<TWord>,
 }
 
 impl COffsetData_Base {
     /// `map`: the memory of the index, which is moved behind the hash table
-    pub unsafe fn new(map: &mut *mut TWord, hkey_width: c_ulong, stride: c_ulong, ws_hint: c_ulong) -> Self {
+    pub unsafe fn new(map: &mut *mut TWord, hkey_width: u64, stride: u64, ws_hint: u64) -> Self {
         let mut r = COffsetData_Base { total_: 0, hkey_width_: hkey_width, stride_: stride, ws_hint_: ws_hint, min_offset_: get_min_offset(stride), hash_table_: CVectorWrap::default() };
         if !map.is_null() {
             r.total_ = s_next(map);
@@ -828,19 +826,19 @@ impl COffsetData_Base {
         r
     }
 
-    pub fn hkey_width(&self) -> c_ulong {
+    pub fn hkey_width(&self) -> u64 {
         self.hkey_width_
     }
 
-    pub fn get_min_offset(&self) -> c_ulong {
+    pub fn get_min_offset(&self) -> u64 {
         self.min_offset_
     }
 
-    pub fn get_stride(&self) -> c_ulong {
+    pub fn get_stride(&self) -> u64 {
         self.stride_
     }
 
-    pub fn get_ws_hint(&self) -> c_ulong {
+    pub fn get_ws_hint(&self) -> u64 {
         self.ws_hint_
     }
 }
@@ -865,9 +863,9 @@ pub struct CSubjectMap {
     /// Collection of individual chunk descriptors.
     chunks_: CVectorWrap<TWord>,
     /// Index stride value.
-    stride_: c_ulong,
+    stride_: u64,
     /// Minimum offset used by the index.
-    min_offset_: c_ulong,
+    min_offset_: u64,
     /// Subject lengths storage.
     lengths_: CVectorWrap<TWord>,
     /// Local id -> chunks map storage.
@@ -879,9 +877,9 @@ pub struct CSubjectMap {
     /// CId -> (SId, RCId) map.
     c2s_map_: Vec<(TSeqNum, TSeqNum)>,
     /// Max chunk size in bases.
-    max_chunk_size_: c_ulong,
+    max_chunk_size_: u64,
     /// Length of overlap between consequtive chunks of one sequence.
-    chunk_overlap_: c_ulong,
+    chunk_overlap_: u64,
 }
 
 // The memory behind the pointers belongs to the index and isn't changed.
@@ -908,7 +906,7 @@ impl CSubjectMap {
         r
     }
 
-    pub unsafe fn new(map: &mut *mut TWord, start: TSeqNum, stop: TSeqNum, stride: c_ulong) -> Self {
+    pub unsafe fn new(map: &mut *mut TWord, start: TSeqNum, stop: TSeqNum, stride: u64) -> Self {
         let mut r = CSubjectMap::default();
         let mut nlengths = s_next(map);
         nlengths /= size_of::<TWord>() as TWord;
@@ -925,7 +923,7 @@ impl CSubjectMap {
     }
 
     /// Loads index by mapping to the memory segment.
-    pub unsafe fn load(&mut self, map: &mut *mut TWord, start: TSeqNum, stop: TSeqNum, stride: c_ulong) {
+    pub unsafe fn load(&mut self, map: &mut *mut TWord, start: TSeqNum, stop: TSeqNum, stride: u64) {
         if !map.is_null() {
             self.stride_ = stride;
             self.min_offset_ = get_min_offset(self.stride_);
@@ -1014,7 +1012,7 @@ impl CSubjectMap {
     }
 
     /// Accessor for raw sequence data stride.
-    pub fn get_stride(&self) -> c_ulong {
+    pub fn get_stride(&self) -> u64 {
         self.stride_
     }
 
@@ -1022,7 +1020,7 @@ impl CSubjectMap {
     #[inline]
     pub fn decode_offset(&self, mut offset: TWord) -> (TSeqNum, TSeqPos) {
         offset = offset.wrapping_sub(self.min_offset_ as TWord);
-        (offset >> self.offset_bits_, (self.min_offset_ + (offset & self.offset_mask_) as c_ulong * self.stride_) as TSeqPos)
+        (offset >> self.offset_bits_, (self.min_offset_ + (offset & self.offset_mask_) as u64 * self.stride_) as TSeqPos)
     }
 
     /// Return the start and end of the logical sequence in the sequence store.
@@ -1107,7 +1105,7 @@ impl CSubjectMap {
                 self.max_chunk_size_ as TWord
             }
         } else {
-            (self.get_subject_length((self.subjects_.size() - 2) as TSeqNum) as c_ulong % (self.max_chunk_size_ - self.chunk_overlap_)) as TWord
+            (self.get_subject_length((self.subjects_.size() - 2) as TSeqNum) as u64 % (self.max_chunk_size_ - self.chunk_overlap_)) as TWord
         }
     }
 
@@ -1132,7 +1130,7 @@ impl CSubjectMap {
     pub fn get_soff(&self, sid: TSeqNum, rcid: TSeqNum, coff: TSeqPos) -> TSeqPos {
         debug_assert!((sid as usize) < self.subjects_.size() - 1);
         debug_assert!(((self.subjects_.at(sid as usize) - 1 + rcid) as usize) < self.chunks_.size());
-        let res = (rcid as c_ulong * (self.max_chunk_size_ - self.chunk_overlap_) + coff as c_ulong) as TSeqPos;
+        let res = (rcid as u64 * (self.max_chunk_size_ - self.chunk_overlap_) + coff as u64) as TSeqPos;
         debug_assert!(res < self.lengths_.at(sid as usize));
         res
     }
@@ -1166,7 +1164,7 @@ impl CSubjectMap {
     }
 
     pub fn get_loff(&self, v: &TOffsetValue) -> TSeqPos {
-        ((v.offset & self.offset_mask_) as c_ulong * self.stride_) as TSeqPos
+        ((v.offset & self.offset_mask_) as u64 * self.stride_) as TSeqPos
     }
 }
 
@@ -1193,9 +1191,9 @@ unsafe fn check_index_endianness(map: *const TWord) -> Result<(), CException> {
 pub unsafe fn read_index_header<const LEGACY: bool>(map: *const TWord) -> Result<SIndexHeader, CException> {
     check_index_endianness(map)?;
     let mut ptr = map.add(4) as *mut TWord;
-    let mut result = SIndexHeader { hkey_width_: s_next(&mut ptr) as c_ulong, ..Default::default() };
-    let word1 = s_next(&mut ptr) as c_ulong;
-    let word2 = s_next(&mut ptr) as c_ulong;
+    let mut result = SIndexHeader { hkey_width_: s_next(&mut ptr) as u64, ..Default::default() };
+    let word1 = s_next(&mut ptr) as u64;
+    let word2 = s_next(&mut ptr) as u64;
     if LEGACY {
         result.stride_ = STRIDE;
         result.ws_hint_ = 28;
@@ -1203,8 +1201,8 @@ pub unsafe fn read_index_header<const LEGACY: bool>(map: *const TWord) -> Result
         result.stride_ = word1;
         result.ws_hint_ = word2;
     }
-    result.max_chunk_size_ = MAX_DBSEQ_LEN as c_ulong;
-    result.chunk_overlap_ = DBSEQ_CHUNK_OVERLAP as c_ulong;
+    result.max_chunk_size_ = MAX_DBSEQ_LEN as u64;
+    result.chunk_overlap_ = DBSEQ_CHUNK_OVERLAP as u64;
     result.start_ = s_next(&mut ptr);
     result.start_chunk_ = s_next(&mut ptr);
     result.stop_ = s_next(&mut ptr);
@@ -1214,17 +1212,17 @@ pub unsafe fn read_index_header<const LEGACY: bool>(map: *const TWord) -> Result
 }
 
 /// Get the stride value from the header.
-pub fn get_index_stride<const LEGACY: bool>(header: &SIndexHeader) -> c_ulong {
+pub fn get_index_stride<const LEGACY: bool>(header: &SIndexHeader) -> u64 {
     if LEGACY { STRIDE } else { header.stride_ }
 }
 
 /// Get the ws_hint value from the header.
-pub fn get_index_ws_hint<const LEGACY: bool>(header: &SIndexHeader) -> c_ulong {
+pub fn get_index_ws_hint<const LEGACY: bool>(header: &SIndexHeader) -> u64 {
     if LEGACY { 28 } else { header.ws_hint_ }
 }
 
 /// Get the number of bits to encode special offset prefixes based on the stride value.
-pub fn get_code_bits(mut stride: c_ulong) -> c_ulong {
+pub fn get_code_bits(mut stride: u64) -> u64 {
     let mut result = 0;
     loop {
         stride >>= 1;
@@ -1236,6 +1234,6 @@ pub fn get_code_bits(mut stride: c_ulong) -> c_ulong {
 }
 
 /// Get the minimum offset number used for the given stride value.
-pub fn get_min_offset(stride: c_ulong) -> c_ulong {
-    1i32.wrapping_shl(2 * get_code_bits(stride) as u32) as c_ulong
+pub fn get_min_offset(stride: u64) -> u64 {
+    1i32.wrapping_shl(2 * get_code_bits(stride) as u32) as u64
 }

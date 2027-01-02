@@ -1,6 +1,7 @@
 //! corelib/metareg: finding and loading of configuration files.
 //!
 //! Left out: the cache of files that were loaded, which only saves reading them again, reloading, and other search paths.
+use crate::c_compat::path_of_bytes;
 use super::ncbi_param::get_env;
 use super::ncbiapp::CNcbiApplicationAPI;
 use super::ncbiexpt::CException;
@@ -8,8 +9,7 @@ use super::ncbifile::{CDir, CDirEntry, CFile, eFollowLinks, eIgnoreLinks};
 use super::ncbireg::{CCompoundRWRegistry, s_read_file};
 use super::string;
 use crate::{NCBI_THROW, STR};
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::MetadataExt;
+use super::platform;
 use std::sync::OnceLock;
 
 /// `CMetaRegistry::ENameStyle`; `eName_RcOrIni` is `eName_DotRc` here
@@ -34,7 +34,7 @@ fn get_default_search_path(program: bool) -> Vec<string> {
     let mut path: Vec<string> = Vec::new();
     let mut path_tail = Vec::new();
     if let Some(cfg_path) = std::env::var_os("NCBI_CONFIG_PATH") {
-        path = cfg_path.as_bytes().split(|c| b":;".contains(c)).map(|s| s.to_vec()).collect();
+        path = cfg_path.as_encoded_bytes().split(|c| b":;".contains(c)).map(|s| s.to_vec()).collect();
         let Some(it) = path.iter().position(|p| p.is_empty()) else { return path };
         path_tail = path.split_off(it);
     }
@@ -46,7 +46,7 @@ fn get_default_search_path(program: bool) -> Vec<string> {
     path.push(b"/etc".to_vec());
     // the directory of the program, and that of the file behind its link
     if program {
-        let argv0 = std::env::args_os().next().map(|x| x.into_vec()).unwrap_or_default();
+        let argv0 = std::env::args_os().next().map(|x| x.into_encoded_bytes()).unwrap_or_default();
         let (exe, real) = CNcbiApplicationAPI::find_program_executable_path(&argv0);
         let (dir, dir2) = (s_dir(&exe), s_dir(&real));
         if dir != dir2 {
@@ -95,7 +95,10 @@ pub fn find_registry(name: &[u8], style: ENameStyle, path: &[u8]) -> string {
                 let abs_name = if CDirEntry::is_absolute_path(name) { name.to_vec() } else { STR!(CDir::get_cwd(), "/", name) };
                 let result = CDirEntry::normalize_path(&abs_name, eIgnoreLinks).unwrap_or_default();
                 // IsIdentical
-                let id = |path: &[u8]| std::fs::metadata(std::ffi::OsStr::from_bytes(path)).map(|x| (x.dev(), x.ino())).ok();
+                let id = |path: &[u8]| {
+                    let path = path_of_bytes(path);
+                    std::fs::metadata(&path).ok().and_then(|x| platform::file_id(&path, &x))
+                };
                 return if id(name) == id(&result) { result } else { CDirEntry::normalize_path(&abs_name, eFollowLinks).unwrap_or_default() };
             }
             string::new()

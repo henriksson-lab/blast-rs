@@ -21,7 +21,7 @@ use ncbi_toolkit::corelib::string;
 use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::*;
 use ncbi_toolkit::objtools::blast::seqdb_reader::seqdbcommon::{seq_db_compare_volume, seq_db_resolve_db_path};
 use ncbi_toolkit::{NCBI_THROW, STR};
-use core::ffi::{c_ulong, c_void};
+use core::ffi::c_void;
 use core::ptr::null_mut;
 use std::any::Any;
 use std::cmp::Ordering;
@@ -109,7 +109,7 @@ trait CIndexedDb: Any + Send + Sync {
 
     /// Return results corresponding to a given subject sequence and chunk; they are moved to `init_hitlist`. Returns the word
     /// size used for the search, or 0 if there are none.
-    fn get_results(&self, oid: TSeqNum, chunk: TSeqNum, init_hitlist: &mut BlastInitHitList) -> c_ulong;
+    fn get_results(&self, oid: TSeqNum, chunk: TSeqNum, init_hitlist: &mut BlastInitHitList) -> u64;
 
     /// The minimum word size that the index can be searched with
     fn min_index_word_size(&self) -> Result<i32, CException>;
@@ -123,7 +123,7 @@ fn s_instance() -> Option<Arc<dyn CIndexedDb>> {
 }
 
 /// `results->GetResults(oid, chunk)` and what to do with them
-fn s_move_results(results: &CSearchResults, oid: TSeqNum, chunk: TSeqNum, init_hitlist: &mut BlastInitHitList) -> c_ulong {
+fn s_move_results(results: &CSearchResults, oid: TSeqNum, chunk: TSeqNum, init_hitlist: &mut BlastInitHitList) -> u64 {
     if let Some(res) = results.get_results_chunk(oid, chunk).as_mut().and_then(|res| res.as_mut()) {
         blast_init_hit_list_move(init_hitlist, res);
         results.get_word_size()
@@ -198,8 +198,8 @@ impl CIndexedDb_Old {
 
             for indexname in &dbnames {
                 // Parse the indexname as a comma separated list
-                let mut start_vol: c_ulong = 0;
-                let mut stop_vol: c_ulong = 99;
+                let mut start_vol: u64 = 0;
+                let mut stop_vol: u64 = 99;
                 let mut end = find_first_of(indexname, b',', 0);
                 let index_base = indexname[..end.unwrap_or(indexname.len())].to_vec();
                 // the position behind the comma at `end`, if there is something
@@ -211,14 +211,14 @@ impl CIndexedDb_Old {
                         end = find_first_of(indexname, b',', start);
                         let start_vol_str = &indexname[start..end.unwrap_or(indexname.len())];
                         if !start_vol_str.is_empty() {
-                            start_vol = s_atoi(start_vol_str) as c_ulong;
+                            start_vol = s_atoi(start_vol_str) as u64;
                         }
 
                         if let Some(start) = after(end) {
                             end = find_first_of(indexname, b',', start);
                             let stop_vol_str = &indexname[start..end.unwrap_or(indexname.len())];
                             if !stop_vol_str.is_empty() {
-                                stop_vol = s_atoi(stop_vol_str) as c_ulong;
+                                stop_vol = s_atoi(stop_vol_str) as u64;
                             }
                         }
                     }
@@ -227,7 +227,7 @@ impl CIndexedDb_Old {
                 if start_vol <= stop_vol {
                     let mut last_i: i64 = -1;
                     let mut i = start_vol as i64;
-                    while i as c_ulong <= stop_vol {
+                    while i as u64 <= stop_vol {
                         let os = STR!(index_base, format!(".{i:02}.idx"));
                         let name = seq_db_resolve_db_path(&os)?;
                         if !name.is_empty() {
@@ -254,7 +254,7 @@ impl CIndexedDb_Old {
 
     /// Invoke the seed search procedure on each of the loaded index volumes.
     fn pre_search(&self, queries: *mut BLAST_SequenceBlk, locs: Option<&BlastSeqLoc>, lut_options: &LookupTableOptions, word_options: &BlastInitialWordOptions) -> Result<(), CException> {
-        let sopt = SSearchOptions { word_size: lut_options.word_size as c_ulong, two_hits: word_options.window_size as c_ulong };
+        let sopt = SSearchOptions { word_size: lut_options.word_size as u64, two_hits: word_options.window_size as u64 };
         let mut data = s_write(&self.data);
         let data = &mut *data;
 
@@ -305,7 +305,7 @@ impl CIndexedDb for CIndexedDb_Old {
         Ok(())
     }
 
-    fn get_results(&self, oid: TSeqNum, chunk: TSeqNum, init_hitlist: &mut BlastInitHitList) -> c_ulong {
+    fn get_results(&self, oid: TSeqNum, chunk: TSeqNum, init_hitlist: &mut BlastInitHitList) -> u64 {
         let data = s_read(&self.data);
         let (results, oid) = data.x_find(oid);
         s_move_results(results, oid, chunk, init_hitlist)
@@ -588,11 +588,11 @@ impl CIndexedDb for CIndexedDb_New {
 
     unsafe fn do_pre_search(&self, queries: *mut BLAST_SequenceBlk, lut_options: &LookupTableOptions, word_options: &BlastInitialWordOptions) -> Result<(), CException> {
         self.queries_.store(queries, Relaxed);
-        *s_lock(&self.sopt_) = SSearchOptions { word_size: lut_options.word_size as c_ulong, two_hits: word_options.window_size as c_ulong };
+        *s_lock(&self.sopt_) = SSearchOptions { word_size: lut_options.word_size as u64, two_hits: word_options.window_size as u64 };
         Ok(())
     }
 
-    fn get_results(&self, oid: TSeqNum, chunk: TSeqNum, init_hitlist: &mut BlastInitHitList) -> c_ulong {
+    fn get_results(&self, oid: TSeqNum, chunk: TSeqNum, init_hitlist: &mut BlastInitHitList) -> u64 {
         let i = self.find_volume(oid as usize);
         let vi = &self.volumes_[i];
         debug_assert!(vi.start_oid <= oid as usize);
@@ -634,7 +634,7 @@ fn indexed_db_set_num_threads(n_threads: usize) {
 /// Set information about unmasked query segments.
 fn indexed_db_set_query_info(lt_wrap: &mut LookupTableWrap, locs_wrap: &Arc<CBlastSeqLocWrap>) {
     let Some(idb) = s_instance() else { return };
-    let get_results: unsafe extern "C-unwind" fn(i32, i32, *mut BlastInitHitList) -> c_ulong = s_mb_idb_get_results;
+    let get_results: unsafe extern "C-unwind" fn(i32, i32, *mut BlastInitHitList) -> u64 = s_mb_idb_get_results;
     let check_oid: unsafe extern "C-unwind" fn(i32, *mut i32) -> i32 = s_mb_idb_check_oid;
     let end_search_indication: unsafe extern "C-unwind" fn(i32) = s_mb_idx_end_search_indication;
     lt_wrap.read_indexed_db = get_results as *mut c_void;
@@ -758,7 +758,7 @@ unsafe extern "C-unwind" fn s_mb_idb_check_oid(oid: i32, last_vol_id: *mut i32) 
     idb.check_oid(oid, &mut *last_vol_id).unwrap_or_else(|e| throw(e)) as i32
 }
 
-unsafe extern "C-unwind" fn s_mb_idb_get_results(oid_i: i32, chunk_i: i32, init_hitlist: *mut BlastInitHitList) -> c_ulong {
+unsafe extern "C-unwind" fn s_mb_idb_get_results(oid_i: i32, chunk_i: i32, init_hitlist: *mut BlastInitHitList) -> u64 {
     debug_assert!(oid_i >= 0);
     debug_assert!(chunk_i >= 0);
     debug_assert!(!init_hitlist.is_null());

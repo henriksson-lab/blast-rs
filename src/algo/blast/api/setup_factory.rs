@@ -8,6 +8,7 @@ use super::blast_mtlock::blast_cmt_lockinit;
 use super::blast_options::CBlastOptions;
 use super::blast_setup::blast_find_matrix_path;
 use super::blast_types::*;
+use crate::algo::blast::core::hspfilter_mapper::{blast_hsp_mapper_params_new, s_blast_hsp_mapper_paired_new};
 use crate::algo::blast::core::c_array::free_box;
 use crate::algo::blast::core::blast_filter::CBlastSeqLoc;
 use super::core_ref::{CCoreMut, CCoreRef};
@@ -31,7 +32,6 @@ use crate::algo::blast::core::blast_stat::{BlastScoreBlk, blast_score_blk_check,
 use crate::algo::blast::core::hspfilter_besthit::*;
 use crate::algo::blast::core::hspfilter_collector::*;
 use crate::algo::blast::core::hspfilter_culling::*;
-use crate::algo::blast::core::hspfilter_mapper::*;
 use crate::algo::blast::core::lookup_wrap::*;
 use crate::algo::blast::core::ncbi_std::TRUE;
 use ncbi_toolkit::corelib::ncbidiag::{eDiag_Warning, err_post_x};

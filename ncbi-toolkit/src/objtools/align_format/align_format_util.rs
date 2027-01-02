@@ -5,6 +5,7 @@
 //! `GetAlignedRegionsURL`) or only IgBLAST (`GetFullIDLink`); all that takes a CGI request; filters (`FilterSeqalignBy...`,
 //! `LimitSeqalignByHsps`, `ExtractQuerySeqAlign`, `ExtractSeqAlignForSeqList`) and other functions that the programs
 //! never call. `GetAlnScores` returns the scores, and `GetDisplayIds` what it finds, in a struct.
+use crate::c_compat::path_of_bytes;
 use crate::serial::CUnassignedMember;
 use crate::corelib::ncbi_param::get_env;
 use crate::corelib::ncbiapp::CNcbiApplicationAPI;
@@ -36,8 +37,7 @@ use crate::util::tables::raw_scoremat::*;
 use crate::{NCBI_THROW, STR};
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::ffi::{CStr, OsStr};
-use std::os::unix::ffi::OsStrExt;
+use std::ffi::CStr;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, RwLock};
 
@@ -1330,7 +1330,7 @@ impl CAlignFormatUtil {
         // format found: it may be a file with the text
         let l_format_file = STR!(l_base_dir, l_format);
         if CFile::new(&l_format_file).exists() {
-            let mut l_mem = std::fs::read(OsStr::from_bytes(&l_format_file)).unwrap_or_default();
+            let mut l_mem = std::fs::read(path_of_bytes(&l_format_file)).unwrap_or_default();
             if let Some(nul) = l_mem.iter().position(|&c| c == 0) {
                 l_mem.truncate(nul);
             }

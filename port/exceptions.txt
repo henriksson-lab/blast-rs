@@ -75,7 +75,6 @@ LookupTableOptionsValidate | numbers | the message has no buffer of 256 bytes
 BlastFilteringOptionsToString | numbers | 23 characters fit in C's buffer of 24
 BLAST_ComplementMaskLocations | signature | C takes the masks as const, and then reverses those of a minus strand
 BlastSeqLocListDup | calls | the copy of a node is only its call of blast_seq_loc_new()
-s_SubjectIndexNewCleanup | signature | the caller owns the location
 end_of | place | of blast_def.rs: where the next element of a list goes, for the pointer to the tail in C
 ranges | place | of blast_def.rs: the loop over a list
 ranges_mut | place | of blast_def.rs: the loop over a list
@@ -159,7 +158,6 @@ BlastSeqBlkSetCompressedSequence | signature | C takes the array as const, and t
 BlastSeqBlkSetSequence | signature | C takes the array as const, and then frees it
 s_release | place | of blast_util.rs: sfree() of an array with a flag
 PHIBlast_HSPResultsSplit | signature | returns an array that owns its memory
-_BlastSeqSrcImpl_GetInitErrorStr | signature | the text stays with the structure
 BlastLookupAddWordHit | numbers | the chains are Vecs, which grow themselves
 RPSLookupTableNew | numbers | the size of a bucket is in the Default of RPSBucket
 s_AddPSSMWordHitsCore | signature | a lifetime, as the structure has slices
@@ -168,3 +166,7 @@ s_ComputeCompressedIndex | signature | it only reads the table
 array_ptr | place | of c_array.rs, which isn't in the original: where an array begins, or null
 free_array | place | of c_array.rs, which isn't in the original: frees what a CArray gave away
 chain | place | the cells of a chain in s_BlastNaHashLookupFinalize()
+s_BlastHSPListInsertHSPInHeap | calls | the HSP that loses is dropped with its Box
+s_BlastHitListInsertHSPListInHeap | calls | the worst list is dropped when its place is taken
+s_TrimResultsByTotalHSPLimitEx | calls | the HSPs beyond the limit are dropped with their Box
+BlastSeqSrcGetSeqLen | signature | gets the OID itself, which C passes as the address of a structure or number that begins with it

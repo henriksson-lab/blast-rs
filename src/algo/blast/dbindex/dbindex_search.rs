@@ -11,7 +11,6 @@ use ncbi_toolkit::corelib::ncbidiag::{eDiag_Error, err_post};
 use ncbi_toolkit::corelib::ncbifile::CMemoryFile;
 use ncbi_toolkit::corelib::string;
 use ncbi_toolkit::objects::TSeqPos;
-use core::ffi::c_ulong;
 use core::mem::MaybeUninit;
 use core::ptr::null_mut;
 
@@ -45,14 +44,14 @@ struct CNmerIterator {
     /// Auxiliary data member used to track ambiguities.
     count_: TSeqPos,
     /// Hash key width.
-    hkey_width_: c_ulong,
+    hkey_width_: u64,
     /// Hash key mask.
     hkey_mask_: TWord,
 }
 
 impl CNmerIterator {
     #[inline]
-    unsafe fn new(hkey_width: c_ulong, query: *const u8, start: TSeqPos, stop: TSeqPos) -> Self {
+    unsafe fn new(hkey_width: u64, query: *const u8, start: TSeqPos, stop: TSeqPos) -> Self {
         let hkey_mask_ = (1i32.wrapping_shl(2 * hkey_width as u32) - 1) as TWord;
         CNmerIterator { query_: query.add(start as usize), state_: true, pos_: start, stop_: stop, nmer_: 0, count_: 0, hkey_width_: hkey_width, hkey_mask_ }
     }
@@ -68,7 +67,7 @@ impl CNmerIterator {
                 if letter < 4 {
                     self.nmer_ = ((self.nmer_ << 2) & self.hkey_mask_) + letter;
                     self.count_ += 1;
-                    if self.count_ as c_ulong >= self.hkey_width_ {
+                    if self.count_ as u64 >= self.hkey_width_ {
                         return true;
                     }
                 } else {
@@ -120,25 +119,25 @@ struct CSeedRoots {
     /// Total number of logical subjects.
     num_subjects_: TSeqNum,
     /// Log_2 of n_subj_roots_.
-    subj_roots_len_bits_: c_ulong,
+    subj_roots_len_bits_: u64,
     /// Space (in number of roots) in the preallocated storage per subject.
-    n_subj_roots_: c_ulong,
+    n_subj_roots_: u64,
     /// Primary storage for seed roots.
     roots_: Box<[MaybeUninit<SSeedRoot>]>,
     /// Array of root information for each subject.
     rinfo_: Vec<SSubjRootsInfo>,
     /// Total number of roots currently stored.
-    total_: c_ulong,
+    total_: u64,
     /// Max number of roots in the preallocated storage.
-    total_roots_: c_ulong,
+    total_roots_: u64,
 }
 
 impl CSeedRoots {
     /// The preallocated storage has at least this many bytes.
-    const TOTAL_CACHE: c_ulong = 4 * 1024 * 1024;
+    const TOTAL_CACHE: u64 = 4 * 1024 * 1024;
 
     /// The number of roots after which they have to be processed.
-    const LIMIT_ROOTS: c_ulong = 16 * 1024 * 1024;
+    const LIMIT_ROOTS: u64 = 16 * 1024 * 1024;
 
     /// Allocates the storage.
     fn allocate(&mut self) {
@@ -157,8 +156,8 @@ impl CSeedRoots {
     fn new(num_subjects: TSeqNum) -> Self {
         let mut subj_roots_len_bits_ = 7;
         // the shift is of 32 bits in the original
-        let mut total_roots_ = (num_subjects << subj_roots_len_bits_) as c_ulong;
-        while total_roots_ * (size_of::<SSeedRoot>() as c_ulong) < Self::TOTAL_CACHE {
+        let mut total_roots_ = (num_subjects << subj_roots_len_bits_) as u64;
+        while total_roots_ * (size_of::<SSeedRoot>() as u64) < Self::TOTAL_CACHE {
             subj_roots_len_bits_ += 1;
             total_roots_ <<= 1;
         }
@@ -191,7 +190,7 @@ impl CSeedRoots {
     #[inline]
     unsafe fn add(&mut self, root: &SSeedRoot, subject: TSeqNum) {
         debug_assert!(subject < self.num_subjects_);
-        if (self.rinfo_.get_unchecked(subject as usize).len_ as c_ulong) < self.n_subj_roots_ - 1 {
+        if (self.rinfo_.get_unchecked(subject as usize).len_ as u64) < self.n_subj_roots_ - 1 {
             self.x_put(root, subject);
         } else {
             self.x_extra_roots(subject).push(*root);
@@ -203,7 +202,7 @@ impl CSeedRoots {
     #[inline]
     unsafe fn add2(&mut self, root1: &SSeedRoot, root2: &SSeedRoot, subject: TSeqNum) {
         debug_assert!(subject < self.num_subjects_);
-        if (self.rinfo_.get_unchecked(subject as usize).len_ as c_ulong) < self.n_subj_roots_ - 1 {
+        if (self.rinfo_.get_unchecked(subject as usize).len_ as u64) < self.n_subj_roots_ - 1 {
             self.x_put(root1, subject);
             self.x_put(root2, subject);
         } else {
@@ -336,11 +335,11 @@ struct TwoHit;
 #[derive(Clone, Copy)]
 struct STwoHitParams {
     /// Window size for two-hit search.
-    window_: c_ulong,
+    window_: u64,
     /// Min length of a seed that doesn't need a second hit.
-    contig_len_: c_ulong,
+    contig_len_: u64,
     /// Stride value used by the index.
-    stride_: c_ulong,
+    stride_: u64,
 }
 
 /// `CTrackedSeeds` and its base: the seeds of one logical sequence that may still be extended, in order of the diagonal
@@ -396,7 +395,7 @@ impl<N: NHits> CTrackedSeeds<N> {
 
     /// Add a hit to the list of candidates, or correct the one before on the same diagonal.
     #[inline]
-    unsafe fn append(&mut self, seed: &STrackedSeed<N>, word_size: c_ulong) {
+    unsafe fn append(&mut self, seed: &STrackedSeed<N>, word_size: u64) {
         if self.it_ != self.seeds_.begin() {
             let tmp_node = (*self.it_).prev;
             let tmp_it = (*tmp_node).val.assume_init_mut();
@@ -409,16 +408,16 @@ impl<N: NHits> CTrackedSeeds<N> {
                         tmp_it.len_ = tmp_it.len_.wrapping_sub(tmp_it.qright_ - seed.qright_);
                     }
 
-                    if (tmp_it.len_ as c_ulong) < word_size {
+                    if (tmp_it.len_ as u64) < word_size {
                         self.seeds_.erase(tmp_node);
                     } else {
                         tmp_it.qright_ = seed.qright_;
                     }
                 }
-            } else if seed.len_ as c_ulong >= word_size {
+            } else if seed.len_ as u64 >= word_size {
                 self.seeds_.insert(self.it_, seed);
             }
-        } else if seed.len_ as c_ulong >= word_size {
+        } else if seed.len_ as u64 >= word_size {
             self.seeds_.insert(self.it_, seed);
         }
     }
@@ -473,8 +472,8 @@ impl NHits for OneHit {
 unsafe fn check_and_save_seed(seeds: &mut CTrackedSeeds<TwoHit>, seed: &STrackedSeed<TwoHit>) -> bool {
     if (seed.second_hit_ > 0
         && seed.qright_ >= seed.second_hit_.wrapping_add(seed.len_)
-        && seed.qright_ as c_ulong <= seed.second_hit_.wrapping_add(seed.len_) as c_ulong + seeds.params.window_)
-        || seed.len_ as c_ulong >= seeds.params.contig_len_
+        && seed.qright_ as u64 <= seed.second_hit_.wrapping_add(seed.len_) as u64 + seeds.params.window_)
+        || seed.len_ as u64 >= seeds.params.contig_len_
     {
         seeds.save_seed(seed);
         true
@@ -510,7 +509,7 @@ impl NHits for TwoHit {
                 return true;
             }
 
-            if it.qright_.wrapping_add(seed.len_) as c_ulong + seeds.params.window_ + 3 * seeds.params.stride_ < seed.qright_ as c_ulong {
+            if it.qright_.wrapping_add(seed.len_) as u64 + seeds.params.window_ + 3 * seeds.params.stride_ < seed.qright_ as u64 {
                 check_and_save_seed(seeds, &it);
                 seeds.it_ = seeds.seeds_.erase(seeds.it_);
             } else if it.qright_ < seed.qoff_ {
@@ -562,9 +561,9 @@ struct CSearch<'a, const LEGACY: bool, N: NHits> {
     /// Collection of initial soff/qoff pairs.
     roots_: CSeedRoots,
     /// Number of bits to represent special offset prefix.
-    code_bits_: c_ulong,
+    code_bits_: u64,
     /// Min offset used by the index.
-    min_offset_: c_ulong,
+    min_offset_: u64,
 }
 
 impl<'a, const LEGACY: bool, N: NHits> CSearch<'a, LEGACY, N> {
@@ -617,14 +616,14 @@ impl<'a, const LEGACY: bool, N: NHits> CSearch<'a, LEGACY, N> {
         const CR: u32 = super::dbindex::CR as u32;
         let hkey_width = self.index_impl_.hkey_width();
         let sstart = self.index_impl_.get_seq_store_base().add(self.subj_start_ as usize);
-        let soff = (seed.soff_ as c_ulong).wrapping_sub(hkey_width - 1);
-        let mut spos = sstart.wrapping_add((soff / CR as c_ulong) as usize);
+        let soff = (seed.soff_ as u64).wrapping_sub(hkey_width - 1);
+        let mut spos = sstart.wrapping_add((soff / CR as u64) as usize);
         let mut qstart: *const u8 = (*self.query_).sequence;
         let mut qpos = qstart.wrapping_add(seed.qoff_ as usize).wrapping_sub(hkey_width as usize - 1);
-        let mut incomplete = (soff % CR as c_ulong) as u32;
+        let mut incomplete = (soff % CR as u64) as u32;
         qstart = qstart.add(self.qstart_ as usize);
         let limit = self.options_.word_size.wrapping_sub(hkey_width);
-        nmax = if (nmax as c_ulong) < limit { nmax } else { limit as TSeqPos };
+        nmax = if (nmax as u64) < limit { nmax } else { limit as TSeqPos };
 
         while nmax > 0 && incomplete > 0 && qpos > qstart {
             let sbyte = (*spos >> (2 * (CR - incomplete))) & 0x3;
@@ -720,8 +719,8 @@ impl<'a, const LEGACY: bool, N: NHits> CSearch<'a, LEGACY, N> {
         spos = spos.wrapping_add(1);
         nmax = nmax.min((qend as usize).wrapping_sub(qpos as usize) as TSeqPos);
         // a negative difference counts as a large number
-        let smax = ((send as usize).wrapping_sub(spos as usize) as c_ulong).wrapping_mul(CR as c_ulong);
-        nmax = if nmax as c_ulong <= smax { nmax } else { smax as TSeqPos };
+        let smax = ((send as usize).wrapping_sub(spos as usize) as u64).wrapping_mul(CR as u64);
+        nmax = if nmax as u64 <= smax { nmax } else { smax as TSeqPos };
 
         while nmax >= CR {
             let sbyte = *spos;
@@ -793,7 +792,7 @@ impl<'a, const LEGACY: bool, N: NHits> CSearch<'a, LEGACY, N> {
         }
 
         let subj_seeds = self.seeds_.get_unchecked_mut(self.subject_ as usize);
-        if nmaxleft > 0 && nmaxright == 0 && (seed.len_ as c_ulong) < self.options_.word_size {
+        if nmaxleft > 0 && nmaxright == 0 && (seed.len_ as u64) < self.options_.word_size {
             seed.len_ = 0;
             subj_seeds.append_simple(&seed);
         } else {
@@ -808,7 +807,7 @@ impl<'a, const LEGACY: bool, N: NHits> CSearch<'a, LEGACY, N> {
         if N::eval_and_update(self.seeds_.get_unchecked_mut(self.subject_ as usize), &mut seed) {
             self.extend_left(&mut seed, !0);
             self.extend_right(&mut seed, !0);
-            if seed.len_ as c_ulong >= self.options_.word_size {
+            if seed.len_ as u64 >= self.options_.word_size {
                 self.seeds_.get_unchecked_mut(self.subject_ as usize).append_simple(&seed);
             }
         }
@@ -816,18 +815,18 @@ impl<'a, const LEGACY: bool, N: NHits> CSearch<'a, LEGACY, N> {
 
     /// Process a seed root of the current subject. Returns how many roots were used: 2 for a boundary offset, else 1.
     #[inline]
-    unsafe fn process_root(&mut self, mut root: *const SSeedRoot) -> c_ulong {
+    unsafe fn process_root(&mut self, mut root: *const SSeedRoot) -> u64 {
         if self.qoff_ != (*root).qoff_ {
             self.seeds_.get_unchecked_mut(self.subject_ as usize).reset();
             self.qoff_ = (*root).qoff_;
-        } else if (*root).soff_ as c_ulong >= self.min_offset_ && (*root).soff_ < self.soff_ {
+        } else if (*root).soff_ as u64 >= self.min_offset_ && (*root).soff_ < self.soff_ {
             self.seeds_.get_unchecked_mut(self.subject_ as usize).reset();
         }
 
         self.qstart_ = (*root).qstart_;
         self.qstop_ = (*root).qstop_;
 
-        if ((*root).soff_ as c_ulong) < self.min_offset_ {
+        if ((*root).soff_ as u64) < self.min_offset_ {
             let boundary = (*root).soff_;
             root = root.add(1);
             self.process_boundary_offset((*root).soff_.wrapping_sub(self.min_offset_ as u32), boundary);
@@ -848,10 +847,10 @@ impl<'a, const LEGACY: bool, N: NHits> CSearch<'a, LEGACY, N> {
         while self.subject_ < num_subjects {
             self.set_subj_info();
             let rinfo = &self.roots_.rinfo_[self.subject_ as usize];
-            let len = rinfo.len_ as c_ulong;
+            let len = rinfo.len_ as u64;
 
             if len > 0 {
-                let extra_roots = rinfo.extra_roots_.as_ref().map(|r| (r.as_ptr(), r.len() as c_ulong));
+                let extra_roots = rinfo.extra_roots_.as_ref().map(|r| (r.as_ptr(), r.len() as u64));
                 let roots = self.roots_.get_subj_roots(self.subject_);
                 self.qoff_ = 0;
 
@@ -887,7 +886,7 @@ impl<'a, const LEGACY: bool, N: NHits> CSearch<'a, LEGACY, N> {
 
                 while off_it.next() {
                     let offset = off_it.offset();
-                    if (offset as c_ulong) < self.min_offset_ {
+                    if (offset as u64) < self.min_offset_ {
                         off_it.next();
                         let real_offset = off_it.offset();
                         let soff_ = self.decode_offset(real_offset);

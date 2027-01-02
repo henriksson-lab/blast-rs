@@ -1,23 +1,22 @@
-//! corelib/ncbifile: file names, file sizes, searching for files and memory-mapped files. Unix only.
+//! corelib/ncbifile: file names, file sizes, searching for files and memory-mapped files.
 //!
 //! `Rename` doesn't copy between file systems: it is only used within one directory.
+use crate::c_compat::path_of_bytes;
 use super::ncbidiag::*;
 use super::ncbiexpt::{CException, strerror};
 use super::ncbistr::NStr;
 use super::ncbistre::{CNcbiIstream, CNcbiOstream};
 use super::string;
 use crate::{NCBI_THROW, STR};
-use std::collections::{BTreeMap, VecDeque};
-use std::ffi::{CString, OsStr};
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use memmap2::{Mmap, MmapOptions};
+use std::collections::VecDeque;
+use super::platform;
 
 const NCBI_ERRCODE_Corelib_File: i32 = 108;
 
 const DIR_SEPARATOR: u8 = b'/';
 const DIR_PARENT: &[u8] = b"..";
 const DIR_CURRENT: &[u8] = b".";
-/// `fDefaultDirUser`, `fDefaultDirGroup` and `fDefaultDirOther`
-const kDefaultDirMode: u32 = 0o755;
 
 pub struct CFileException;
 impl CFileException {
@@ -47,52 +46,32 @@ pub const fCF_PreserveAll: TCopyFlags = fCF_PreserveOwner | fCF_PreservePerm | f
 
 /// Copy date/time, owner and permissions of a file.
 fn s_copy_attrs(from: &string, to: &string, flags: TCopyFlags) -> bool {
-    let (Ok(from), Ok(to)) = (CString::new(&from[..]), CString::new(&to[..])) else { return false };
-    unsafe {
-        let mut st: libc::stat = std::mem::zeroed();
-        if libc::lstat(from.as_ptr(), &mut st) != 0 {
-            return false;
-        }
+    let (from, to) = (path_of_bytes(from), path_of_bytes(to));
+    let Ok(st) = std::fs::symlink_metadata(&from) else { return false };
 
-        // Date/time.
-        // Set time before chmod() call, because on some platforms setting time can affect file mode also.
-        if flags & fCF_PreserveTime != 0 {
-            let tvp = [
-                libc::timeval { tv_sec: st.st_atime, tv_usec: (st.st_atime_nsec / 1000) as _ },
-                libc::timeval { tv_sec: st.st_mtime, tv_usec: (st.st_mtime_nsec / 1000) as _ },
-            ];
-            if libc::lutimes(to.as_ptr(), tvp.as_ptr()) != 0 {
-                return false;
-            }
-        }
-
-        // Owner.
-        if flags & fCF_PreserveOwner != 0 {
-            // Changing the ownership will probably fail, unless we're root. The setuid/gid bits can be cleared by OS. If chown()
-            // fails, strip the setuid/gid bits.
-            if libc::chown(to.as_ptr(), st.st_uid, st.st_gid) != 0 {
-                if std::io::Error::last_os_error().raw_os_error() != Some(libc::EPERM) {
-                    return false;
-                }
-                st.st_mode &= !(libc::S_ISUID | libc::S_ISGID);
-            }
-        }
-
-        // Permissions
-        if flags & fCF_PreservePerm != 0 && libc::chmod(to.as_ptr(), st.st_mode) != 0 {
+    // Date/time, as far as the original has them, in microseconds.
+    // Set time before chmod() call, because on some platforms setting time can affect file mode also.
+    if flags & fCF_PreserveTime != 0 {
+        let whole = |time: std::io::Result<std::time::SystemTime>| {
+            let time = time.ok()?;
+            let nanos = time.duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.subsec_nanos() % 1000);
+            time.checked_sub(std::time::Duration::from_nanos(nanos as u64))
+        };
+        let (Some(accessed), Some(modified)) = (whole(st.accessed()), whole(st.modified())) else { return false };
+        let times = std::fs::FileTimes::new().set_accessed(accessed).set_modified(modified);
+        if std::fs::OpenOptions::new().write(true).open(&to).and_then(|file| file.set_times(times)).is_err() {
             return false;
         }
     }
-    true
+    platform::copy_owner_and_permissions(&st, &to, flags & fCF_PreserveOwner != 0, flags & fCF_PreservePerm != 0)
 }
 
 /// Copy file "src" to "dst"
 fn s_copy_file(src: &string, dst: &string) -> std::io::Result<()> {
     use std::io::{ErrorKind, Read, Write};
-    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-    let mut fs = std::fs::File::open(OsStr::from_bytes(src))?;
+    let mut fs = std::fs::File::open(path_of_bytes(src))?;
     let st = fs.metadata()?;
-    let mut fd = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(st.mode() & 0o777).open(OsStr::from_bytes(dst))?;
+    let mut fd = platform::like_file(std::fs::OpenOptions::new().write(true).create(true).truncate(true), &st).open(path_of_bytes(dst))?;
 
     // Copy files. (`kDefaultBufferSize`, but not more than the size of a bigger file)
     let buf_size = if 3 * 4096 >= st.len() { 4096 } else { st.len().min(64 * 1024) as usize };
@@ -206,8 +185,8 @@ impl CDirEntry {
             }
             if follow_links != 0 {
                 let s = if head.is_empty() { next.clone() } else { [&NStr::join(&head, &[DIR_SEPARATOR])[..], &[DIR_SEPARATOR], &next].concat() };
-                if let Ok(link) = std::fs::read_link(OsStr::from_bytes(&s)) {
-                    current = link.into_os_string().into_vec();
+                if let Ok(link) = std::fs::read_link(path_of_bytes(&s)) {
+                    current = link.into_os_string().into_encoded_bytes();
                     link_depth += 1;
                     if link_depth >= 1024 {
                         let msg = [
@@ -288,7 +267,7 @@ impl CDirEntry {
 
     /// `CDirEntry(path).GetType(follow)`; None is `eUnknown`: no such entry
     fn x_get_type(path: &string, follow: bool) -> Option<std::fs::FileType> {
-        let path = OsStr::from_bytes(path);
+        let path = path_of_bytes(path);
         let meta = if follow { std::fs::metadata(path) } else { std::fs::symlink_metadata(path) };
         meta.ok().map(|m| m.file_type())
     }
@@ -303,7 +282,7 @@ impl CDirEntry {
         let mut path = path.clone();
         let mut prev = string::new();
         while Self::x_get_type(&path, false).is_some_and(|t| t.is_symlink()) {
-            let name = std::fs::read_link(OsStr::from_bytes(&path)).map_or(string::new(), |p| p.into_os_string().into_vec());
+            let name = std::fs::read_link(path_of_bytes(&path)).map_or(string::new(), |p| p.into_os_string().into_encoded_bytes());
             if name.is_empty() || name == prev {
                 return Ok(path);
             }
@@ -323,7 +302,7 @@ impl CDirEntry {
         let mut path = path.clone();
         let mut prev = string::new();
         while Self::x_get_type(&path, false).is_some_and(|t| t.is_symlink()) {
-            let name = std::fs::read_link(OsStr::from_bytes(&path)).map_or(string::new(), |p| p.into_os_string().into_vec());
+            let name = std::fs::read_link(path_of_bytes(&path)).map_or(string::new(), |p| p.into_os_string().into_encoded_bytes());
             if name.is_empty() || name == prev {
                 break;
             }
@@ -352,28 +331,27 @@ impl CDirEntry {
 
     /// `CDirEntry(src).Rename(dst, fRF_Overwrite)`. Whether it worked.
     pub fn rename_overwrite(src: &string, dst: &string) -> bool {
-        let (src, dst) = (std::path::Path::new(OsStr::from_bytes(src)), std::path::Path::new(OsStr::from_bytes(dst)));
+        let (src, dst) = (path_of_bytes(src), path_of_bytes(dst));
         // The source entry must exists
-        let Ok(src_type) = std::fs::symlink_metadata(src).map(|st| st.file_type()) else { return false };
+        let Ok(src_type) = std::fs::symlink_metadata(&src).map(|st| st.file_type()) else { return false };
 
         // Try to "move" to the destination: if it does not exist, atomically
-        if src_type.is_file() && std::fs::hard_link(src, dst).is_ok() && std::fs::remove_file(src).is_ok() {
+        if src_type.is_file() && std::fs::hard_link(&src, &dst).is_ok() && std::fs::remove_file(&src).is_ok() {
             return true;
         }
         // Rename only if destination is not a directory
-        if std::fs::metadata(dst).is_ok() {
-            let _ = std::fs::remove_file(dst);
+        if std::fs::metadata(&dst).is_ok() {
+            let _ = std::fs::remove_file(&dst);
         }
-        if std::fs::metadata(dst).is_ok() {
+        if std::fs::metadata(&dst).is_ok() {
             return false;
         }
-        std::fs::rename(src, dst).is_ok()
+        std::fs::rename(&src, &dst).is_ok()
     }
 
     /// `CDirEntry(path).CheckAccess(fWrite)`
     pub fn check_write_access(path: &string) -> bool {
-        let Ok(path) = CString::new(&path[..]) else { return false };
-        unsafe { libc::access(path.as_ptr(), libc::F_OK | libc::W_OK) == 0 }
+        platform::check_write_access(&path_of_bytes(path))
     }
 }
 
@@ -394,9 +372,9 @@ pub fn find_files_in_dir(dir: &string, masks: &[string], masks_subdir: &[string]
     if find_type == 0 {
         flags |= fFF_All;
     }
-    let Ok(contents) = std::fs::read_dir(OsStr::from_bytes(if dir.is_empty() { DIR_CURRENT } else { dir })) else { return };
+    let Ok(contents) = std::fs::read_dir(path_of_bytes(if dir.is_empty() { DIR_CURRENT } else { dir })) else { return };
     let path = CDirEntry::add_trailing_path_separator(dir);
-    let names: Vec<string> = contents.map_while(|e| e.ok()).map(|e| e.file_name().into_vec()).collect();
+    let names: Vec<string> = contents.map_while(|e| e.ok()).map(|e| e.file_name().into_encoded_bytes()).collect();
 
     for name in names {
         let entry = CDirEntry::make_path(&path, &name, b"");
@@ -453,13 +431,13 @@ pub fn find_files(pattern: &string, result: &mut Vec<string>, mut flags: TFindFi
 }
 
 fn s_dir_create(path: &[u8]) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    let path = OsStr::from_bytes(path);
-    if let Err(e) = std::fs::create_dir(path) {
+    let path = path_of_bytes(path);
+    if let Err(e) = std::fs::create_dir(&path) {
         // An error other than that it exists; or that isn't a directory
-        return e.kind() == std::io::ErrorKind::AlreadyExists && std::fs::metadata(path).is_ok_and(|st| st.is_dir());
+        return e.kind() == std::io::ErrorKind::AlreadyExists && std::fs::metadata(&path).is_ok_and(|st| st.is_dir());
     }
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(kDefaultDirMode)).is_ok()
+    // `fDefaultDirUser`, `fDefaultDirGroup` and `fDefaultDirOther`
+    platform::set_default_dir_mode(&path).is_ok()
 }
 
 pub struct CDir;
@@ -467,7 +445,7 @@ pub struct CDir;
 impl CDir {
     /// Get temporary directory.
     pub fn get_tmp_dir() -> string {
-        std::env::var_os("TMPDIR").map_or_else(|| b"/var/tmp/".to_vec(), |tmpdir| tmpdir.as_bytes().to_vec())
+        std::env::var_os("TMPDIR").map_or_else(|| b"/var/tmp/".to_vec(), |tmpdir| tmpdir.into_encoded_bytes())
     }
 
     /// Get application specific temporary directory: the parameter [NCBI] TmpDir, or `get_tmp_dir`.
@@ -478,12 +456,12 @@ impl CDir {
 
     /// Empty if there is none.
     pub fn get_cwd() -> string {
-        std::env::current_dir().map(|p| p.into_os_string().into_vec()).unwrap_or_default()
+        std::env::current_dir().map(|p| p.into_os_string().into_encoded_bytes()).unwrap_or_default()
     }
 
     /// `CDir(path).Exists()`
     pub fn exists(path: &string) -> bool {
-        std::fs::metadata(OsStr::from_bytes(path)).is_ok_and(|st| st.is_dir())
+        std::fs::metadata(path_of_bytes(path)).is_ok_and(|st| st.is_dir())
     }
 
     /// `CDir(path).CreatePath()`: the directory and what is missing above it, with the default access rights whatever
@@ -504,7 +482,7 @@ impl CDir {
         // Find existing part of the path.
         let mut tmp = &path[..];
         let mut missed_parts = VecDeque::new();
-        while !tmp.is_empty() && std::fs::metadata(OsStr::from_bytes(tmp)).is_err() {
+        while !tmp.is_empty() && std::fs::metadata(path_of_bytes(tmp)).is_err() {
             let Some(pos) = tmp.iter().rposition(|c| *c == DIR_SEPARATOR) else { break };
             missed_parts.push_front(&tmp[pos + 1..]);
             tmp = &tmp[..pos];
@@ -536,7 +514,7 @@ impl CFile {
 
     /// -1 if this isn't a regular file.
     pub fn get_length(&self) -> i64 {
-        match std::fs::metadata(OsStr::from_bytes(&self.m_path)) {
+        match std::fs::metadata(path_of_bytes(&self.m_path)) {
             Ok(st) if st.is_file() => st.len() as i64,
             _ => -1,
         }
@@ -573,8 +551,10 @@ impl CFile {
         // If destination exists...
         if CDirEntry::x_get_type(&dst, false).is_some() {
             // check on copying file into yourself.
-            use std::os::unix::fs::MetadataExt;
-            let stat = |path: &string| std::fs::symlink_metadata(OsStr::from_bytes(path)).ok().map(|m| (m.dev(), m.ino()));
+            let stat = |path: &string| {
+                let path = path_of_bytes(path);
+                std::fs::symlink_metadata(&path).ok().and_then(|m| platform::file_id(&path, &m))
+            };
             if stat(&src).is_some_and(|s| Some(s) == stat(&dst)) {
                 return Ok(false);
             }
@@ -599,79 +579,29 @@ impl CFile {
 
     /// `Remove()`: whether it worked
     pub fn remove(&self) -> bool {
-        let Ok(path) = CString::new(&self.m_path[..]) else { return false };
-        unsafe { libc::remove(path.as_ptr()) == 0 }
-    }
-}
-
-const kInvalidHandle: i32 = -1;
-
-/// `CMemoryFileSegment`
-struct CMemoryFileSegment {
-    m_data_ptr: *mut u8,
-    m_length: usize,
-    m_data_ptr_real: *mut libc::c_void,
-    m_length_real: usize,
-}
-
-impl CMemoryFileSegment {
-    fn new(file_name: &string, h_map: i32, offset: i64, length: usize) -> Result<Self, CException> {
-        if offset < 0 {
-            NCBI_THROW!(CFileException, eMemoryMap, "File offset may not be negative");
-        }
-        if length == 0 {
-            NCBI_THROW!(CFileException, eMemoryMap, "File mapping region size must be greater than 0");
-        }
-        // Get system's memory allocation granularity.
-        let vm_gran = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as i64;
-        if vm_gran <= 0 {
-            NCBI_THROW!(CFileException, eMemoryMap, "Cannot determine virtual memory allocation granularity");
-        }
-        // Adjust mapped length and offset.
-        let extra = offset % vm_gran;
-        let offset_real = offset - extra;
-        let length_real = length + extra as usize;
-        // Map file view to memory
-        let p = unsafe { libc::mmap(std::ptr::null_mut(), length_real, libc::PROT_READ, libc::MAP_SHARED, h_map, offset_real) };
-        if p == libc::MAP_FAILED {
-            let errmsg = s_strerror();
-            NCBI_THROW!(
-                CFileException,
-                eMemoryMap,
-                [b"Cannot map file '", &file_name[..], format!("' to memory (offset={offset}, length={length}): ").as_bytes(), &errmsg].concat()
-            );
-        }
-        // Calculate user's pointer to data
-        Ok(CMemoryFileSegment { m_data_ptr: unsafe { (p as *mut u8).add(extra as usize) }, m_length: length, m_data_ptr_real: p, m_length_real: length_real })
-    }
-}
-
-impl Drop for CMemoryFileSegment {
-    fn drop(&mut self) {
-        unsafe { libc::munmap(self.m_data_ptr_real, self.m_length_real) };
+        let path = path_of_bytes(&self.m_path);
+        let is_dir = std::fs::symlink_metadata(&path).is_ok_and(|st| st.is_dir());
+        if is_dir { std::fs::remove_dir(&path) } else { std::fs::remove_file(&path) }.is_ok()
     }
 }
 
 /// `strerror(errno)`
-fn s_strerror() -> string {
-    unsafe { std::ffi::CStr::from_ptr(libc::strerror(std::io::Error::last_os_error().raw_os_error().unwrap_or(0))).to_bytes().to_vec() }
+fn s_strerror(e: &std::io::Error) -> string {
+    e.raw_os_error().map_or_else(|| e.to_string(), strerror).into_bytes()
 }
 
-/// `CMemoryFile` over `CMemoryFileMap`, opened for reading and shared (the default arguments).
+/// `CMemoryFile` over `CMemoryFileMap` and `CMemoryFileSegment`, opened for reading and shared (the default arguments).
 pub struct CMemoryFile {
     m_file_name: string,
-    m_h_map: i32,
-    m_segments: BTreeMap<usize, CMemoryFileSegment>,
-    m_ptr: *mut u8,
+    m_h_map: Option<std::fs::File>,
+    /// The mapped part. (The original can have more than one.)
+    m_segment: Option<Mmap>,
 }
-
-unsafe impl Send for CMemoryFile {}
-unsafe impl Sync for CMemoryFile {}
 
 impl CMemoryFile {
     /// Maps the whole file.
     pub fn new(file_name: &string) -> Result<Self, CException> {
-        let mut f = CMemoryFile { m_file_name: file_name.clone(), m_h_map: kInvalidHandle, m_segments: BTreeMap::new(), m_ptr: std::ptr::null_mut() };
+        let mut f = CMemoryFile { m_file_name: file_name.clone(), m_h_map: None, m_segment: None };
         // Check file size
         let file_size = f.get_file_size();
         if file_size < 0 {
@@ -686,54 +616,42 @@ impl CMemoryFile {
         Ok(f)
     }
 
-    pub fn get_ptr(&self) -> *mut u8 {
-        self.m_ptr
+    /// Where the mapped part begins, or null
+    pub fn get_ptr(&self) -> *const u8 {
+        self.m_segment.as_ref().map_or(std::ptr::null(), |segment| segment.as_ptr())
     }
 
     /// Not in the original: the mapped part, empty if there is none.
     pub fn get_data(&self) -> &[u8] {
-        match self.m_segments.get(&(self.m_ptr as usize)) {
-            // Safety: the segment is mapped for reading until it is taken out of the map, which needs `&mut self`
-            Some(seg) if !self.m_ptr.is_null() => unsafe { std::slice::from_raw_parts(self.m_ptr, seg.m_length) },
-            _ => &[],
-        }
+        self.m_segment.as_deref().unwrap_or_default()
     }
 
     pub fn get_size(&self) -> Result<usize, CException> {
-        // Special case: file is not mapped and its length is zero.
-        if self.m_ptr.is_null() && self.get_file_size() == 0 {
-            return Ok(0);
+        match &self.m_segment {
+            Some(segment) => Ok(segment.len()),
+            // Special case: file is not mapped and its length is zero.
+            None if self.get_file_size() == 0 => Ok(0),
+            None => NCBI_THROW!(CFileException, eMemoryMap, "CMemoryFile: File is not mapped"),
         }
-        self.x_verify()?;
-        Ok(self.m_segments[&(self.m_ptr as usize)].m_length)
     }
 
     pub fn get_file_size(&self) -> i64 {
-        // On Unix -- mapping handle is the same as file handle,
-        // use it to get file size if file is already opened.
-        if self.m_h_map != kInvalidHandle {
-            unsafe {
-                let mut st: libc::stat = std::mem::zeroed();
-                if libc::fstat(self.m_h_map, &mut st) != 0 {
-                    return -1;
-                }
-                return st.st_size;
-            }
+        // Use the handle to get file size if file is already opened.
+        match &self.m_h_map {
+            Some(file) => file.metadata().map_or(-1, |st| st.len() as i64),
+            None => CFile::new(&self.m_file_name).get_length(),
         }
-        CFile::new(&self.m_file_name).get_length()
     }
 
     /// A length of 0 means up to the end of the file.
-    pub fn map(&mut self, offset: i64, mut length: usize) -> Result<*mut u8, CException> {
+    pub fn map(&mut self, offset: i64, mut length: usize) -> Result<*const u8, CException> {
         // Unmap if already mapped
-        if !self.m_ptr.is_null() {
-            self.unmap();
-        }
-        if self.m_h_map == kInvalidHandle {
+        self.unmap();
+        let Some(file) = &self.m_h_map else {
             // Special case.
             // Always return 0 if a file is unmapped or have zero length.
-            return Ok(std::ptr::null_mut());
-        }
+            return Ok(std::ptr::null());
+        };
         // Map file wholly if the length of the mapped region is not specified
         if length == 0 {
             let file_size = self.get_file_size() - offset;
@@ -743,59 +661,46 @@ impl CMemoryFile {
                 NCBI_THROW!(CFileException, eMemoryMap, "Mapping region offset specified beyond file size");
             }
         }
-        // Map file segment
-        let segment = CMemoryFileSegment::new(&self.m_file_name, self.m_h_map, offset, length)?;
-        self.m_ptr = segment.m_data_ptr;
-        self.m_segments.insert(self.m_ptr as usize, segment);
-        Ok(self.m_ptr)
+        if offset < 0 {
+            NCBI_THROW!(CFileException, eMemoryMap, "File offset may not be negative");
+        }
+        // Map file view to memory
+        // Safety: as in the original, nobody must shorten or change the file meanwhile
+        match unsafe { MmapOptions::new().offset(offset as u64).len(length).map(file) } {
+            Ok(segment) => self.m_segment = Some(segment),
+            Err(e) => NCBI_THROW!(
+                CFileException,
+                eMemoryMap,
+                STR!("Cannot map file '", self.m_file_name, format!("' to memory (offset={offset}, length={length}): "), s_strerror(&e))
+            ),
+        }
+        Ok(self.get_ptr())
     }
 
     /// `MemMapAdvise(ptr, eMMA_Sequential)`: expect sequential page references
     pub fn mem_map_advise_sequential(&self) -> bool {
-        let Some(segment) = self.m_segments.get(&(self.m_ptr as usize)) else { return false };
-        unsafe { libc::madvise(segment.m_data_ptr_real.cast(), segment.m_length_real, libc::MADV_SEQUENTIAL) == 0 }
+        #[cfg(unix)]
+        return self.m_segment.as_ref().is_some_and(|segment| segment.advise(memmap2::Advice::Sequential).is_ok());
+        #[cfg(not(unix))]
+        return false;
     }
 
     pub fn unmap(&mut self) -> bool {
-        if self.m_ptr.is_null() {
-            return true;
-        }
-        let status = self.m_segments.remove(&(self.m_ptr as usize)).is_some();
-        self.m_ptr = std::ptr::null_mut();
-        status
+        self.m_segment = None;
+        true
     }
 
     fn x_open(&mut self) -> Result<(), CException> {
-        let errmsg = match CString::new(self.m_file_name.clone()) {
-            Ok(name) => {
-                self.m_h_map = unsafe { libc::open(name.as_ptr(), libc::O_RDONLY) };
-                if self.m_h_map >= 0 {
-                    return Ok(());
-                }
-                s_strerror()
-            }
-            Err(_) => b"No such file or directory".to_vec(),
-        };
-        self.m_h_map = kInvalidHandle;
-        NCBI_THROW!(CFileException, eMemoryMap, [b"CMemoryFile: Cannot memory map file '", &self.m_file_name[..], b"':", &errmsg].concat());
-    }
-
-    fn x_verify(&self) -> Result<(), CException> {
-        if !self.m_ptr.is_null() {
-            return Ok(());
+        match std::fs::File::open(path_of_bytes(&self.m_file_name)) {
+            Ok(file) => self.m_h_map = Some(file),
+            Err(e) => NCBI_THROW!(CFileException, eMemoryMap, STR!("CMemoryFile: Cannot memory map file '", self.m_file_name, "':", s_strerror(&e))),
         }
-        NCBI_THROW!(CFileException, eMemoryMap, "CMemoryFile: File is not mapped");
+        Ok(())
     }
 }
 
-impl Drop for CMemoryFile {
-    fn drop(&mut self) {
-        self.m_segments.clear();
-        if self.m_h_map != kInvalidHandle {
-            unsafe { libc::close(self.m_h_map) };
-        }
-    }
-}
+/// The longest path of the system
+const PATH_MAX: usize = if cfg!(target_os = "linux") { 4096 } else { 1024 };
 
 /// `CFileIO::CreateTemporary(dir, prefix, eDoNotRemove)` and `Close`: creates an empty file and returns its path.
 fn s_create_temporary(dir: &string, prefix: &[u8]) -> Result<string, CException> {
@@ -808,22 +713,29 @@ fn s_create_temporary(dir: &string, prefix: &[u8]) -> Result<string, CException>
     if !x_dir.is_empty() {
         x_dir = CDirEntry::add_trailing_path_separator(&x_dir);
     }
-    let tid = unsafe { libc::pthread_self() } as u32;
+    // (The original has the number of the thread of the system.)
+    let tid = std::hash::BuildHasher::hash_one(&std::hash::BuildHasherDefault::<std::hash::DefaultHasher>::default(), std::thread::current().id()) as u32;
     let count = s_Count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let x_prefix = STR!(prefix, std::process::id().to_string(), count.to_string(), tid.to_string());
     let pattern = STR!(x_dir, x_prefix, "XXXXXX");
-    if pattern.len() > libc::PATH_MAX as usize {
+    if pattern.len() > PATH_MAX {
         NCBI_THROW!(CFileException, eFileIO, STR!("Pattern too long '", pattern, "'"));
     }
-    let mut pathname = pattern.clone();
-    pathname.push(0);
-    let handle = unsafe { libc::mkstemp(pathname.as_mut_ptr().cast()) };
-    if handle == -1 {
-        NCBI_THROW!(CFileException, eFileIO, STR!("mkstemp() failed for '", pattern, "': ", s_strerror()));
+    // `mkstemp()`
+    loop {
+        const LETTERS: &[u8; 62] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+        let mut random = std::hash::BuildHasher::hash_one(&std::collections::hash_map::RandomState::new(), count);
+        let mut pathname = pattern[..pattern.len() - 6].to_vec();
+        for _ in 0..6 {
+            pathname.push(LETTERS[(random % 62) as usize]);
+            random /= 62;
+        }
+        match platform::private_file(std::fs::OpenOptions::new().read(true).write(true).create_new(true)).open(path_of_bytes(&pathname)) {
+            Ok(_) => return Ok(pathname),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => NCBI_THROW!(CFileException, eFileIO, STR!("mkstemp() failed for '", pattern, "': ", s_strerror(&e))),
+        }
     }
-    unsafe { libc::close(handle) };
-    pathname.pop();
-    Ok(pathname)
 }
 
 /// What to do if a file already exists, or a stream is already open
@@ -864,7 +776,7 @@ pub fn file_reader_new(filename: &string) -> Result<CNcbiIstream, CException> {
     if filename == b"-" {
         return Ok(CNcbiIstream::cin());
     }
-    match std::fs::File::open(OsStr::from_bytes(filename)) {
+    match std::fs::File::open(path_of_bytes(filename)) {
         Ok(f) => Ok(CNcbiIstream::from_file(f)),
         Err(e) => {
             let errno = e.raw_os_error().unwrap_or(0);
@@ -908,7 +820,7 @@ impl CTmpFile {
             NCBI_THROW!(CFileException, eTmpFile, "AsInputFile() is already called");
         }
         self.m_InFile = true;
-        Ok(match std::fs::File::open(std::ffi::OsStr::from_bytes(&self.m_FileName)) {
+        Ok(match std::fs::File::open(path_of_bytes(&self.m_FileName)) {
             Ok(f) => CNcbiIstream::from_file(f),
             Err(_) => CNcbiIstream::new(Box::new(SNoFile)),
         })
@@ -918,7 +830,7 @@ impl CTmpFile {
         if self.m_OutFile.is_some() && if_exists == EIfExists::eIfExists_Throw {
             NCBI_THROW!(CFileException, eTmpFile, "AsOutputFile() is already called");
         }
-        let out = match std::fs::File::create(std::ffi::OsStr::from_bytes(&self.m_FileName)) {
+        let out = match std::fs::File::create(path_of_bytes(&self.m_FileName)) {
             Ok(f) => CNcbiOstream::new(Box::new(f)),
             Err(_) => CNcbiOstream::new(Box::new(SNoFile)),
         };
@@ -933,7 +845,7 @@ impl Drop for CTmpFile {
             out.flush();
         }
         if self.m_RemoveOnDestruction == ERemoveMode::eRemove {
-            let _ = std::fs::remove_file(std::ffi::OsStr::from_bytes(&self.m_FileName));
+            let _ = std::fs::remove_file(path_of_bytes(&self.m_FileName));
         }
     }
 }

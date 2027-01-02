@@ -13,7 +13,6 @@ use ncbi_toolkit::corelib::ncbiexpt::CException;
 use ncbi_toolkit::corelib::ncbistre::{CNcbiIstream, CNcbiOstream};
 use ncbi_toolkit::corelib::string;
 use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType};
-use std::ffi::c_ulong;
 use std::sync::Arc;
 
 struct CMkIndexApplication;
@@ -70,7 +69,7 @@ impl CNcbiApplication for CMkIndexApplication {
         }
 
         if args.is_set("volsize") {
-            options.max_index_size = args.get("volsize")?.as_integer()? as c_ulong;
+            options.max_index_size = args.get("volsize")?.as_integer()? as u64;
         }
 
         if args.is_set("stat") {
@@ -78,7 +77,7 @@ impl CNcbiApplication for CMkIndexApplication {
         }
 
         if args.is_set("nmer") {
-            options.hkey_width = args.get("nmer")?.as_integer()? as c_ulong;
+            options.hkey_width = args.get("nmer")?.as_integer()? as u64;
         }
 
         options.legacy = args.get("legacy")?.as_boolean()?;
@@ -88,7 +87,7 @@ impl CNcbiApplication for CMkIndexApplication {
             if options.legacy {
                 err_post(eDiag_Warning, b"-stride has no effect upon legacy index creation");
             } else {
-                options.stride = args.get("stride")?.as_integer()? as c_ulong;
+                options.stride = args.get("stride")?.as_integer()? as u64;
             }
         }
 
@@ -96,7 +95,7 @@ impl CNcbiApplication for CMkIndexApplication {
             if options.legacy {
                 err_post(eDiag_Warning, b"-ws_hint has no effect upon legacy index creation");
             } else {
-                let mut ws_hint = args.get("ws_hint")?.as_integer()? as c_ulong;
+                let mut ws_hint = args.get("ws_hint")?.as_integer()? as u64;
 
                 if ws_hint < options.hkey_width + options.stride - 1 {
                     ws_hint = options.hkey_width + options.stride - 1;

@@ -71,15 +71,37 @@ pub(super) fn x_time() -> u32 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_secs() as u32)
 }
 
+/// `RAND_MAX`
+pub(super) const X_RAND_MAX: u32 = 0x7FFFFFFF;
+static s_Random: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+
 /// Seeds the random numbers, `srand()`
 pub(super) fn x_srand(seed: u32) {
     g_NCBI_ConnectRandomSeed.store(seed, Relaxed);
-    // Safety: takes a number
-    unsafe { libc::srand(seed) }
+    s_Random.store(seed, Relaxed);
 }
 
-/// `rand()`
+/// `rand()`, as in the library of macOS: the "minimal standard" generator of Park and Miller
 pub(super) fn x_rand() -> usize {
-    // Safety: has no parameters
-    unsafe { libc::rand() as usize }
+    let x = match s_Random.load(Relaxed) {
+        0 => 123459876,
+        x => x,
+    };
+    let x = (x as u64 * 16807 % 0x7FFFFFFF) as u32;
+    s_Random.store(x, Relaxed);
+    x as usize
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    #[test]
+    fn random_numbers() {
+        for seed in [0, 1, 2, 12345, 0x7FFFFFFE, 0x7FFFFFFF, u32::MAX] {
+            super::x_srand(seed);
+            unsafe { libc::srand(seed) };
+            for i in 0..1000 {
+                assert_eq!(super::x_rand(), unsafe { libc::rand() } as usize, "{seed} {i}");
+            }
+        }
+    }
 }

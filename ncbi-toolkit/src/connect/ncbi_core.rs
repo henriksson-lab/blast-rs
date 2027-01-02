@@ -79,7 +79,7 @@ pub unsafe extern "C-unwind" fn mt_lock_delete(mut lk: MT_LOCK) -> MT_LOCK {
             }
 
             (*lk).magic += 1;
-            libc::free(lk.cast());
+            drop(Box::from_raw(lk));
             lk = core::ptr::null_mut();
         }
     }
@@ -99,11 +99,7 @@ const kMT_LOCK_magic: u32 = 0x7A96283F;
 
 /// Port of MT_LOCK_Create in `src/connect/ncbi_core.c`.
 pub unsafe extern "C-unwind" fn mt_lock_create(data: *mut c_void, handler: FMT_LOCK_Handler, cleanup: FMT_LOCK_Cleanup) -> MT_LOCK {
-    let lk: MT_LOCK = libc::malloc(size_of::<MT_LOCK_tag>()).cast();
-    if !lk.is_null() {
-        lk.write(MT_LOCK_tag { count: 1, data, handler, cleanup, magic: kMT_LOCK_magic });
-    }
-    lk
+    Box::into_raw(Box::new(MT_LOCK_tag { count: 1, data, handler, cleanup, magic: kMT_LOCK_magic }))
 }
 
 /// I/O direction

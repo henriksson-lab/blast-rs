@@ -1,4 +1,5 @@
 //! algo/blast/dbindex/sequence_istream_fasta: sequences of an index from a FASTA file.
+use ncbi_toolkit::c_compat::path_of_bytes;
 use super::sequence_istream::*;
 use ncbi_toolkit::NCBI_THROW;
 use ncbi_toolkit::corelib::ncbiexpt::CException;
@@ -7,7 +8,6 @@ use ncbi_toolkit::corelib::string;
 use ncbi_toolkit::objects::CSeq_entry;
 use ncbi_toolkit::objtools::readers::fasta::{CFastaReader, IFastaReader, TFlags};
 use ncbi_toolkit::util::line_reader::{CStreamLineReader, EEOLStyle};
-use std::os::unix::ffi::OsStrExt;
 use std::sync::Arc;
 
 /// The original has the flag fAllSeqIds too, which its reader no longer uses.
@@ -35,7 +35,7 @@ pub struct CSequenceIStreamFasta {
 impl CSequenceIStreamFasta {
     /// Object constructor: reads the file `name`. (The original doesn't use its argument `pos`.)
     pub fn from_file(name: &string) -> Result<Self, CException> {
-        match std::fs::File::open(std::ffi::OsStr::from_bytes(name)) {
+        match std::fs::File::open(path_of_bytes(name)) {
             Ok(f) => Self::from_stream(CNcbiIstream::from_file(f)),
             Err(_) => NCBI_THROW!(CSequenceIStream_Exception, eIO = "I/O error", "failed to open input stream"),
         }

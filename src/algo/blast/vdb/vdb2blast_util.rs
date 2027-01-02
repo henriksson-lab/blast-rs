@@ -107,15 +107,13 @@ fn s_is_wgs_id(id: &[u8]) -> bool {
 }
 
 /// Opens the runs. Also returns the names of those that can't be opened, and their number (or -1).
-fn s_seq_src_init(runs: &[string], is_csra: bool, include_filtered_reads: bool) -> (Option<CSeqSrc>, Vec<string>, u32) {
+fn s_seq_src_init(runs: &[string], is_csra: bool, include_filtered_reads: bool) -> (CSeqSrc, Vec<string>, u32) {
     let accessions: Vec<CString> = runs.iter().map(|r| CString::new(r.as_slice()).unwrap_or_default()).collect();
     let mut is_run_excluded = vec![false; runs.len()];
     let mut rc = 0;
     let seq_src = sra_blast_seq_src_init(&accessions, false, &mut is_run_excluded, &mut rc, is_csra, include_filtered_reads);
-    // Safety: it was made for this
-    let seq_src = seq_src.map(|seq_src| unsafe { CSeqSrc::new(seq_src) });
     let excluded = runs.iter().zip(is_run_excluded).filter(|(_, x)| *x).map(|(r, _)| r.clone()).collect();
-    (seq_src, excluded, rc)
+    (CSeqSrc::new(seq_src), excluded, rc)
 }
 
 /// Names, each followed by a space
@@ -181,9 +179,6 @@ impl CVDBBlastUtil {
         if rc > 0 && !excluded_runs.is_empty() {
             NCBI_THROW!(CException, eUnknown, STR!("Error opening the following db(s): ", s_list(&excluded_runs)));
         }
-        let Some(seqSrc) = seqSrc else {
-            NCBI_THROW!(CException, eUnknown, "Failed to construct the VDB BlastSeqSrc object");
-        };
         if let Some(strErrMsg) = seqSrc.get_init_error() {
             NCBI_THROW!(CException, eUnknown, STR!("VDB BlastSeqSrc construction failed: ", strErrMsg));
         }
@@ -224,10 +219,12 @@ impl CVDBBlastUtil {
     }
 
     fn x_vdb_data(&self) -> Result<*mut TVDBData, CException> {
-        let vdbData = unsafe { _blast_seq_src_impl_get_data_structure(self.m_seqSrc.get_pointer()) }.cast::<TVDBData>();
-        if vdbData.is_null() {
+        // Safety: one thread at a time has the source
+        let seqSrc = unsafe { &mut *self.m_seqSrc.get_pointer() };
+        let data = seqSrc.implementation.as_deref_mut().and_then(|data| (data as &mut dyn std::any::Any).downcast_mut::<TVDBData>());
+        let Some(vdbData) = data else {
             NCBI_THROW!(CException, eUnknown, "Invalid VDB BlastSeqSrc");
-        }
+        };
         Ok(vdbData)
     }
 

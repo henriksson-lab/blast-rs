@@ -4,6 +4,7 @@
 //! deltablast is made. `CModifiedFreqs` gives what comes out of that with the library that NCBI's programs for macOS use.
 //! Data with the wrong number of frequencies, for which the original reads after the end of a list, gives an error.
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
+use ncbi_toolkit::c_compat::path_of_bytes;
 use ncbi_toolkit::serial::CUnassignedMember;
 use crate::algo::blast::core::c_array::ptr;
 use crate::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParams};
@@ -46,8 +47,7 @@ use ncbi_toolkit::objtools::blast::seqdb_writer::writedb_files::CWriteDB_File;
 use ncbi_toolkit::serial::objistrasn::CObjectIStreamAsn;
 use ncbi_toolkit::serial::objistrasnb::{CObjectIStreamAsnBinary, eFNP_Default};
 use ncbi_toolkit::{NCBI_THROW, STR};
-use std::ffi::{CString, OsStr};
-use std::os::unix::ffi::OsStrExt;
+use std::ffi::{CString};
 use std::ptr::null_mut;
 use std::sync::Arc;
 
@@ -521,7 +521,7 @@ impl CMakeProfileDBApp {
 
     /// `in_stream >> MSerial_AsnBinary >> pssm_w_parameters`, or `MSerial_AsnText`
     fn x_read_scoremat(&self, filename: &string) -> Result<CPssmWithParameters, CException> {
-        let data = std::fs::read(OsStr::from_bytes(filename)).unwrap_or_default();
+        let data = std::fs::read(path_of_bytes(filename)).unwrap_or_default();
         if self.m_binary_scoremat { CObjectIStreamAsnBinary::new(&data, eFNP_Default).read() } else { CObjectIStreamAsn::new(&data, eFNP_Default).read() }
     }
 
@@ -1406,7 +1406,7 @@ impl CMakeProfileDBApp {
             NCBI_THROW!(CSeqDBException, eFileErr, "Failed to open output .obsr file");
         }
 
-        let read = |f: &CTmpFile| std::fs::read(OsStr::from_bytes(f.get_file_name())).unwrap_or_default();
+        let read = |f: &CTmpFile| std::fs::read(path_of_bytes(f.get_file_name())).unwrap_or_default();
 
         // write RPS BLAST database magic number
         let magic_number = RPS_MAGIC_NUM_28;

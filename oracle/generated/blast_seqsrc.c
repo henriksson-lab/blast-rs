@@ -5,38 +5,12 @@
 
 void oracle_report_blast_seqsrc(oracle_sink sink, void* ctx)
 {
-    R("BlastSeqSrcNewInfo", sizeof((*(struct BlastSeqSrcNewInfo*)0)), 0, _Alignof(__typeof__((*(struct BlastSeqSrcNewInfo*)0))));
-    F("BlastSeqSrcNewInfo", "constructor", (*(struct BlastSeqSrcNewInfo*)0), constructor);
-    F("BlastSeqSrcNewInfo", "ctor_argument", (*(struct BlastSeqSrcNewInfo*)0), ctor_argument);
     R("BlastSeqSrcIterator", sizeof((*(struct BlastSeqSrcIterator*)0)), 0, _Alignof(__typeof__((*(struct BlastSeqSrcIterator*)0))));
     F("BlastSeqSrcIterator", "itr_type", (*(struct BlastSeqSrcIterator*)0), itr_type);
     F("BlastSeqSrcIterator", "oid_list", (*(struct BlastSeqSrcIterator*)0), oid_list);
     F("BlastSeqSrcIterator", "oid_range", (*(struct BlastSeqSrcIterator*)0), oid_range);
     F("BlastSeqSrcIterator", "current_pos", (*(struct BlastSeqSrcIterator*)0), current_pos);
     F("BlastSeqSrcIterator", "chunk_sz", (*(struct BlastSeqSrcIterator*)0), chunk_sz);
-    R("BlastSeqSrc", sizeof((*(struct BlastSeqSrc*)0)), 0, _Alignof(__typeof__((*(struct BlastSeqSrc*)0))));
-    F("BlastSeqSrc", "NewFnPtr", (*(struct BlastSeqSrc*)0), NewFnPtr);
-    F("BlastSeqSrc", "DeleteFnPtr", (*(struct BlastSeqSrc*)0), DeleteFnPtr);
-    F("BlastSeqSrc", "CopyFnPtr", (*(struct BlastSeqSrc*)0), CopyFnPtr);
-    F("BlastSeqSrc", "SetNumberOfThreads", (*(struct BlastSeqSrc*)0), SetNumberOfThreads);
-    F("BlastSeqSrc", "GetNumSeqs", (*(struct BlastSeqSrc*)0), GetNumSeqs);
-    F("BlastSeqSrc", "GetNumSeqsStats", (*(struct BlastSeqSrc*)0), GetNumSeqsStats);
-    F("BlastSeqSrc", "GetMaxSeqLen", (*(struct BlastSeqSrc*)0), GetMaxSeqLen);
-    F("BlastSeqSrc", "GetMinSeqLen", (*(struct BlastSeqSrc*)0), GetMinSeqLen);
-    F("BlastSeqSrc", "GetAvgSeqLen", (*(struct BlastSeqSrc*)0), GetAvgSeqLen);
-    F("BlastSeqSrc", "GetTotLen", (*(struct BlastSeqSrc*)0), GetTotLen);
-    F("BlastSeqSrc", "GetTotLenStats", (*(struct BlastSeqSrc*)0), GetTotLenStats);
-    F("BlastSeqSrc", "GetName", (*(struct BlastSeqSrc*)0), GetName);
-    F("BlastSeqSrc", "GetIsProt", (*(struct BlastSeqSrc*)0), GetIsProt);
-    F("BlastSeqSrc", "GetSupportsPartialFetching", (*(struct BlastSeqSrc*)0), GetSupportsPartialFetching);
-    F("BlastSeqSrc", "SetSeqRange", (*(struct BlastSeqSrc*)0), SetSeqRange);
-    F("BlastSeqSrc", "GetSequence", (*(struct BlastSeqSrc*)0), GetSequence);
-    F("BlastSeqSrc", "GetSeqLen", (*(struct BlastSeqSrc*)0), GetSeqLen);
-    F("BlastSeqSrc", "ReleaseSequence", (*(struct BlastSeqSrc*)0), ReleaseSequence);
-    F("BlastSeqSrc", "IterNext", (*(struct BlastSeqSrc*)0), IterNext);
-    F("BlastSeqSrc", "ResetChunkIterator", (*(struct BlastSeqSrc*)0), ResetChunkIterator);
-    F("BlastSeqSrc", "DataStructure", (*(struct BlastSeqSrc*)0), DataStructure);
-    F("BlastSeqSrc", "InitErrorStr", (*(struct BlastSeqSrc*)0), InitErrorStr);
     K("BLAST_SEQSRC_MINGAP@blast_seqsrc", BLAST_SEQSRC_MINGAP);
     K("BLAST_SEQSRC_OVERHANG@blast_seqsrc", BLAST_SEQSRC_OVERHANG);
     K("BLAST_SEQSRC_MINLENGTH@blast_seqsrc", BLAST_SEQSRC_MINLENGTH);

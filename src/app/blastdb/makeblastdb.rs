@@ -3,6 +3,7 @@
 //! The options `-verbose` and `-limit_defline` of the original's debug version are left out. As in the original, only
 //! sequences of the first object of an ASN.1 file that has any are written.
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
+use ncbi_toolkit::c_compat::path_of_bytes;
 use crate::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParams};
 use crate::algo::blast::api::version::{blast_version_print, version_info_print};
 use crate::algo::blast::blastinput::blast_input_aux::CArgAllowValuesGreaterThanOrEqual;
@@ -44,9 +45,8 @@ use ncbi_toolkit::util::format_guess::{CFormatGuess, EFormat};
 use ncbi_toolkit::{NCBI_THROW, STR};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::ffi::OsStr;
+
 use std::fs::File;
-use std::os::unix::ffi::OsStrExt;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -456,7 +456,7 @@ fn s_open_input(seq_file: &string) -> Result<CNcbiIstreamRef, CException> {
     } else {
         None
     };
-    let file = File::open(OsStr::from_bytes(seq_file));
+    let file = File::open(path_of_bytes(seq_file));
     Ok(match (file, method) {
         (Ok(f), None) => CNcbiIstream::from_file(f),
         (Ok(f), Some(method)) => decompress_istream(f, method)?,
@@ -658,7 +658,7 @@ impl CMakeBlastDBApp {
                 continue;
             }
 
-            let mut mask_file = match File::open(OsStr::from_bytes(file)) {
+            let mut mask_file = match File::open(path_of_bytes(file)) {
                 Ok(f) => CNcbiIstream::from_file(f),
                 Err(_) => CNcbiIstream::from_string(string::new()),
             };

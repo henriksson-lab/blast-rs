@@ -1,4 +1,5 @@
 //! algo/blast/blastinput/blast_input_aux: auxiliary classes and functions for the BLAST input library.
+use ncbi_toolkit::c_compat::path_of_bytes;
 use super::blast_fasta_input::CBlastFastaInputSource;
 use super::blast_input::{CBlastBioseqMaker, CBlastInput, CBlastInputSourceConfig, CInputException};
 use super::blast_scope_src::SDataLoaderConfig;
@@ -20,7 +21,6 @@ use ncbi_toolkit::util::range::TSeqRange;
 use ncbi_toolkit::{NCBI_THROW, STR};
 use std::collections::BTreeSet;
 use std::fs::File;
-use std::os::unix::ffi::OsStrExt;
 
 /// Auxiliary class to store the name of an output file, which is reset every time its GetStream method is invoked.
 /// This is needed to save the PSSM and ASCII PSSM files in PSI-BLAST.
@@ -42,14 +42,14 @@ impl CAutoOutputFileReset {
         let mut filename = self.m_FileName.clone();
         if self.m_Version == 0 {
             // delete the file if it exists
-            _ = std::fs::remove_file(std::ffi::OsStr::from_bytes(&self.m_FileName));
+            _ = std::fs::remove_file(path_of_bytes(&self.m_FileName));
         } else {
             filename = STR!(self.m_FileName, ".", self.m_Version.to_string());
             self.m_Version += 1;
         }
         // drop the old stream first, which writes the rest of its data
         self.m_FileStream = None;
-        let stream = match File::create(std::ffi::OsStr::from_bytes(&filename)) {
+        let stream = match File::create(path_of_bytes(&filename)) {
             Ok(f) => CNcbiOstream::new(Box::new(f)),
             Err(_) => CNcbiOstream::new_failed(),
         };
@@ -186,7 +186,7 @@ DEFINE_CARGALLOW_SET_CLASS!(CArgAllowStringSet, String, |s: &[u8]| Ok::<_, CExce
 pub fn get_query_batch_size(program: EProgram, _is_ungapped: bool, is_remote: bool, use_default: bool, task_name: &[u8], mt_mode: bool) -> Result<i32, CException> {
     // used for experimentation purposes
     if let Some(batch_sz_str) = std::env::var_os("BATCH_SIZE") {
-        return NStr::string_to_int(batch_sz_str.as_bytes(), 0, 10);
+        return NStr::string_to_int(batch_sz_str.as_encoded_bytes(), 0, 10);
     }
     if is_remote {
         return Ok(10000);

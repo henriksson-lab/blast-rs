@@ -27,13 +27,7 @@ impl CDiagContext {
         if !ncbi_host.is_empty() {
             return ncbi_host;
         }
-        unsafe {
-            let mut buf: libc::utsname = std::mem::zeroed();
-            if libc::uname(&mut buf) >= 0 {
-                return std::ffi::CStr::from_ptr(buf.nodename.as_ptr()).to_bytes().to_vec();
-            }
-        }
-        get_env(b"SERVER_ADDR")
+        super::platform::host_name().unwrap_or_else(|| get_env(b"SERVER_ADDR"))
     }
 
     fn x_create_uid() -> u64 {

@@ -82,8 +82,6 @@ impl SSeqDB_SeqSrc_Data {
 }
 
 impl ISeqSrc for TSeqDBData {
-    const kIsDatabase: bool = true;
-
     /// Creates a new reference to the CSeqDB object.
     fn copy(&self) -> Self {
         self.clone()

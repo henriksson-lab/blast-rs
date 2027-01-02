@@ -1,4 +1,5 @@
 //! algo/blast/dbindex/dbindex_sp: the parts of the index that depend on its format.
+use ncbi_toolkit::c_compat::path_of_bytes;
 use super::dbindex::*;
 use super::dbindex_search::{map_file, s_search};
 use ncbi_toolkit::NCBI_THROW;
@@ -9,11 +10,9 @@ use ncbi_toolkit::corelib::ncbiexpt::CException;
 use ncbi_toolkit::corelib::ncbifile::{CFile, CMemoryFile};
 use ncbi_toolkit::corelib::string;
 use ncbi_toolkit::objects::TSeqPos;
-use core::ffi::c_ulong;
 use core::ptr::null;
-use std::ffi::OsStr;
+
 use std::io::{Read, Write};
-use std::os::unix::ffi::OsStrExt;
 
 /// A convenience function for writing a word to a binary stream.
 #[inline]
@@ -35,15 +34,15 @@ pub struct CPreOrderedOffsetIterator {
     /// Cached value of the current offset.
     offset_: TWord,
     /// Flag/divisor for the next sublist: 0 if there is none.
-    more_: c_ulong,
+    more_: u64,
     /// Initial value of `more_`.
-    init_more_: c_ulong,
+    init_more_: u64,
     /// Determines which offsets to consider.
-    mod_: c_ulong,
+    mod_: u64,
     /// Flag indicating the boundary offset.
     boundary_: bool,
     /// Minimum offset used by the index.
-    min_offset_: c_ulong,
+    min_offset_: u64,
     /// End of list flag.
     end_: bool,
 }
@@ -54,7 +53,7 @@ pub type TOffsetIterator = CPreOrderedOffsetIterator;
 impl CPreOrderedOffsetIterator {
     /// `offset_data`: the lists; `key`: the Nmer; `ws`: target word size
     #[inline]
-    pub unsafe fn new(offset_data: &TOffsetData, key: TWord, ws: c_ulong) -> Self {
+    pub unsafe fn new(offset_data: &TOffsetData, key: TWord, ws: u64) -> Self {
         let h = offset_data.base.hkey_width() - 1;
         let s = offset_data.base.get_stride();
         let w = offset_data.base.get_ws_hint();
@@ -111,14 +110,14 @@ impl CPreOrderedOffsetIterator {
             self.more_ = 0;
             self.end_ = true;
             false
-        } else if (self.offset_ as c_ulong) < self.min_offset_ {
+        } else if (self.offset_ as u64) < self.min_offset_ {
             self.boundary_ = true;
             self.special_ = self.offset_;
             true
         } else if self.boundary_ {
             self.boundary_ = false;
             true
-        } else if self.offset_ as c_ulong % self.more_ == 0 {
+        } else if self.offset_ as u64 % self.more_ == 0 {
             true
         } else {
             self.more_ = if self.more_ <= self.mod_ { 0 } else { self.more_ - 1 };
@@ -154,7 +153,7 @@ impl CPreOrderedOffsetIterator {
 
     /// Get the decoded offset value of the current position.
     pub fn get_offset_value(&self) -> TOffsetValue {
-        TOffsetValue { special: self.special_, offset: (self.offset_ as c_ulong).wrapping_sub(self.min_offset_) as u32 }
+        TOffsetValue { special: self.special_, offset: (self.offset_ as u64).wrapping_sub(self.min_offset_) as u32 }
     }
 
     /// Check for the end of the (sub)list.
@@ -174,7 +173,7 @@ pub struct COffsetData {
 
 impl COffsetData {
     /// `map`: the memory of the index, which is moved behind the offset lists
-    pub unsafe fn new(map: &mut *mut TWord, hkey_width: c_ulong, stride: c_ulong, ws_hint: c_ulong) -> Self {
+    pub unsafe fn new(map: &mut *mut TWord, hkey_width: u64, stride: u64, ws_hint: u64) -> Self {
         let base = COffsetData_Base::new(map, hkey_width, stride, ws_hint);
         let mut r = COffsetData { base, offsets_: CVectorWrap::default(), data_start_: core::ptr::null_mut() };
         if !map.is_null() {
@@ -199,9 +198,9 @@ pub struct CDbIndex_Impl<const LEGACY: bool> {
     /// Offset of the subject map in the file.
     subject_map_offset_: usize,
     /// Index format version.
-    version_: c_ulong,
+    version_: u64,
     /// Stride value used during index creation.
-    stride_: c_ulong,
+    stride_: u64,
 }
 
 // The memory that the structures point to belongs to the index and isn't changed.
@@ -225,7 +224,7 @@ impl<const LEGACY: bool> CDbIndex_Impl<LEGACY> {
         let subject_map_offset_ = map.byte_offset_from(map_start) as usize;
         let subject_map_ = CSubjectMap::from_header(&mut map, &header);
         let base = CDbIndex { start_: header.start_, start_chunk_: header.start_chunk_, stop_: header.stop_, stop_chunk_: header.stop_chunk_, header_: header, subject_map_, idmap_: idmap };
-        CDbIndex_Impl { base, mapfile_: mapfile, map_start_: data, offset_data_: Some(offset_data), subject_map_offset_, version_: VERSION as c_ulong, stride_: stride }
+        CDbIndex_Impl { base, mapfile_: mapfile, map_start_: data, offset_data_: Some(offset_data), subject_map_offset_, version_: VERSION as u64, stride_: stride }
     }
 
     fn x_offset_data(&self) -> &TOffsetData {
@@ -233,13 +232,13 @@ impl<const LEGACY: bool> CDbIndex_Impl<LEGACY> {
     }
 
     /// Get the hash key width of the index.
-    pub fn hkey_width(&self) -> c_ulong {
+    pub fn hkey_width(&self) -> u64 {
         self.x_offset_data().base.hkey_width()
     }
 
     /// Create an offset list iterator corresponding to the given Nmer value.
     #[inline]
-    pub unsafe fn offset_iterator(&self, nmer: TWord, r#mod: c_ulong) -> TOffsetIterator {
+    pub unsafe fn offset_iterator(&self, nmer: TWord, r#mod: u64) -> TOffsetIterator {
         TOffsetIterator::new(self.offset_data_.as_ref().unwrap_unchecked(), nmer, r#mod)
     }
 
@@ -265,7 +264,7 @@ impl<const LEGACY: bool> CDbIndex_Impl<LEGACY> {
     }
 
     /// Get the index format version.
-    pub fn version(&self) -> c_ulong {
+    pub fn version(&self) -> u64 {
         self.version_
     }
 }
@@ -302,7 +301,7 @@ impl<const LEGACY: bool> IDbIndex for CDbIndex_Impl<LEGACY> {
 /// `CDbIndex::LoadIndex`: load an index of the given format
 pub fn load_index<const LEGACY: bool>(fname: &string, nomap: bool) -> Result<Box<dyn IDbIndex>, CException> {
     let mut idmap = vec![];
-    if let Ok(idmap_stream) = std::fs::read(OsStr::from_bytes(&STR!(fname, ".map"))) {
+    if let Ok(idmap_stream) = std::fs::read(path_of_bytes(&STR!(fname, ".map"))) {
         idmap.extend(idmap_stream.split(u8::is_ascii_whitespace).filter(|line| !line.is_empty()).map(<[u8]>::to_vec));
         // the attempt to read behind the last one
         if idmap_stream.last().is_none_or(u8::is_ascii_whitespace) {
@@ -322,7 +321,7 @@ pub fn load_index<const LEGACY: bool>(fname: &string, nomap: bool) -> Result<Box
             NCBI_THROW!(CDbIndex_Exception, eIO = "I/O error", "not enough memory for index");
         }
         buf.resize(1 + l / size_of::<TWord>(), 0);
-        if let Ok(mut s) = std::fs::File::open(OsStr::from_bytes(fname)) {
+        if let Ok(mut s) = std::fs::File::open(path_of_bytes(fname)) {
             let _ = s.read_exact(unsafe { core::slice::from_raw_parts_mut(buf.as_mut_ptr() as *mut u8, l) });
         }
         header = unsafe { read_index_header::<LEGACY>(buf.as_ptr()) }?;

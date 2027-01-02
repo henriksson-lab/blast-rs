@@ -1,4 +1,5 @@
 //! algo/blast/api/rps_aux: the files of an RPS-BLAST database beside those of the sequences.
+use ncbi_toolkit::c_compat::path_of_bytes;
 use super::blast_exception::CBlastException;
 use crate::algo::blast::core::blast_rps::*;
 use ncbi_toolkit::corelib::ncbiexpt::CException;
@@ -9,8 +10,7 @@ use ncbi_toolkit::{NCBI_THROW, STR};
 use core::cell::Cell;
 use core::ffi::CStr;
 use core::ptr::null_mut;
-use std::ffi::{CString, OsStr};
-use std::os::unix::ffi::OsStrExt;
+use std::ffi::{CString};
 
 /// `NCBI_RETHROW(e, CBlastException, code, msg)`
 fn s_rethrow(e: CException, code: i32, code_string: &'static str, msg: string) -> CException {
@@ -60,7 +60,7 @@ impl CRpsAuxFile {
 
     fn new(filename_no_extn: &string) -> Result<Self, CException> {
         let file2open = STR!(filename_no_extn, Self::kExtension);
-        match std::fs::read(OsStr::from_bytes(&file2open)) {
+        match std::fs::read(path_of_bytes(&file2open)) {
             Ok(auxfile) => Ok(CRpsAuxFile { m_Data: Self::x_read_from_file(&auxfile) }),
             Err(_) => NCBI_THROW!(CBlastException, eRpsInit, STR!("Cannot open RPS-BLAST auxiliary file: ", file2open)),
         }
@@ -118,7 +118,7 @@ impl CRpsMmappedFile {
     }
 
     fn get<T>(&self) -> *mut T {
-        self.m_MmappedFile.get_ptr().cast()
+        self.m_MmappedFile.get_ptr().cast_mut().cast()
     }
 
     /// The numbers in the file

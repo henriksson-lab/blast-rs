@@ -1,9 +1,8 @@
 //! Port of `include/algo/blast/core/hspfilter_mapper.h` and `src/algo/blast/core/hspfilter_mapper.c` (NCBI BLAST+ 2.17.0).
 
-use core::ffi::c_void;
 use core::slice::from_raw_parts;
 use core::ptr::null_mut;
-use ncbi_toolkit::c_compat::qsort_array;
+use ncbi_toolkit::c_compat::{qsort_array, qsort_slice};
 use ncbi_toolkit::c_compat::getenv;
 use crate::algo::blast::core::c_array::CArray;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, NUM_STRANDS};
@@ -1626,13 +1625,10 @@ pub unsafe extern "C-unwind" fn s_find_rearranged_pairs(
 }
 
 /// Sort chains by score in descending order
-pub unsafe extern "C" fn s_compare_chains_by_score(cha: *const c_void, chb: *const c_void) -> i32 {
-    let a: *const HSPChain = *cha.cast_mut().cast();
-    let b: *const HSPChain = *chb.cast_mut().cast();
-
-    if (*a).score < (*b).score {
+pub fn s_compare_chains_by_score(a: &HSPChain, b: &HSPChain) -> i32 {
+    if a.score < b.score {
         return 1;
-    } else if (*a).score > (*b).score {
+    } else if a.score > b.score {
         return -1;
     } else {
         return 0;
@@ -1745,7 +1741,7 @@ pub unsafe extern "C-unwind" fn s_prune_chains(saved: *mut *mut HSPChain, num_qu
 
         /* sort chains by scores in descending order */
         debug_assert!(array.len() > 1);
-        qsort_array::<*mut HSPChain>(array.as_mut_ptr(), array.len(), |a, b| s_compare_chains_by_score(a.cast(), b.cast()));
+        qsort_slice(&mut array, |&a, &b| s_compare_chains_by_score(&*a, &*b));
 
         /* find multiplicity for each chain: number of chains with same or
         larger score */
@@ -1807,17 +1803,14 @@ pub unsafe extern "C-unwind" fn s_prune_chains(saved: *mut *mut HSPChain, num_qu
 }
 
 /// Compare chains by subject oid and offfset
-pub unsafe extern "C" fn s_compare_chains_by_oid(cha: *const c_void, chb: *const c_void) -> i32 {
-    let a: *const HSPChain = *cha.cast_mut().cast();
-    let b: *const HSPChain = *chb.cast_mut().cast();
-
-    if (*a).oid > (*b).oid {
+pub fn s_compare_chains_by_oid(a: &HSPChain, b: &HSPChain) -> i32 {
+    if a.oid > b.oid {
         return 1;
-    } else if (*a).oid < (*b).oid {
+    } else if a.oid < b.oid {
         return -1;
-    } else if (*a).first().subject.offset > (*b).first().subject.offset {
+    } else if a.first().subject.offset > b.first().subject.offset {
         return 1;
-    } else if (*a).first().subject.offset < (*b).first().subject.offset {
+    } else if a.first().subject.offset < b.first().subject.offset {
         return -1;
     }
 
@@ -1826,10 +1819,10 @@ pub unsafe extern "C" fn s_compare_chains_by_oid(cha: *const c_void, chb: *const
 
 /// Sort chains by subject oid and position and HSPs in the chains by query and
 /// subject positions
-pub unsafe extern "C-unwind" fn s_sort_chains(
+pub unsafe fn s_sort_chains(
     saved: *mut *mut HSPChain,
     num_queries: i32,
-    comp: Option<unsafe extern "C" fn(*const c_void, *const c_void) -> i32>,
+    comp: fn(&HSPChain, &HSPChain) -> i32,
 ) -> i32 {
     if saved.is_null() || num_queries < 0 {
         return -1;
@@ -1849,7 +1842,7 @@ pub unsafe extern "C-unwind" fn s_sort_chains(
 
         if chain_array.len() > 1 {
             /* sort chains */
-            qsort_array::<*mut HSPChain>(chain_array.as_mut_ptr(), chain_array.len(), |a, b| comp.unwrap()(a.cast(), b.cast()));
+            qsort_slice(&mut chain_array, |&a, &b| comp(&*a, &*b));
 
             /* create the list of chains in the new order */
             for pair in chain_array.windows(2) {
@@ -1987,7 +1980,7 @@ pub unsafe fn s_finalize(
     /* sort chains by subject oid to ensure stable results for multithreaded
     runs; sorting must be done here so that compartment numbers are stable */
     /* FIXME: this may not be needed */
-    s_sort_chains(saved, (*query_info).num_queries, Some(s_compare_chains_by_oid));
+    s_sort_chains(saved, (*query_info).num_queries, s_compare_chains_by_oid);
 
     /* separate HSPs that overlap on the query into different chains */
     if getenv("MAPPER_NO_OVERLAPPED_HSP_MERGE").is_some() {
@@ -3371,107 +3364,82 @@ pub unsafe fn s_find_best_path(
 }
 
 /// Compare HSPs by context (accending), and score (descending).
-pub unsafe extern "C" fn s_compare_hs_ps_by_context_score(v1: *const c_void, v2: *const c_void) -> i32 {
-    let h1: *mut BlastHSP;
-    let h2: *mut BlastHSP;
-    let hp1: *mut *mut BlastHSP;
-    let hp2: *mut *mut BlastHSP;
+pub fn s_compare_hs_ps_by_context_score(h1: Option<&BlastHSP>, h2: Option<&BlastHSP>) -> i32 {
+    let (h1, h2) = match (h1, h2) {
+        (Some(h1), Some(h2)) => (h1, h2),
+        (None, None) => return 0,
+        (None, _) => return -1,
+        (_, None) => return 1,
+    };
 
-    hp1 = v1.cast_mut().cast();
-    hp2 = v2.cast_mut().cast();
-    h1 = *hp1;
-    h2 = *hp2;
-
-    if h1.is_null() && h2.is_null() {
-        return 0;
-    } else if h1.is_null() {
-        return -1;
-    } else if h2.is_null() {
-        return 1;
-    }
-
-    if (*h1).context < (*h2).context {
+    if h1.context < h2.context {
         return -1;
     }
-    if (*h1).context > (*h2).context {
+    if h1.context > h2.context {
         return 1;
     }
 
-    if (*h1).score < (*h2).score {
+    if h1.score < h2.score {
         return 1;
     }
-    if (*h1).score > (*h2).score {
+    if h1.score > h2.score {
         return -1;
     }
 
     0
 }
 
-pub unsafe extern "C" fn s_compare_hs_ps_by_context_subject_offset(
-    v1: *const c_void,
-    v2: *const c_void,
-) -> i32 {
-    let h1: *mut BlastHSP;
-    let h2: *mut BlastHSP;
-    let hp1: *mut *mut BlastHSP;
-    let hp2: *mut *mut BlastHSP;
-
-    hp1 = v1.cast_mut().cast();
-    hp2 = v2.cast_mut().cast();
-    h1 = *hp1;
-    h2 = *hp2;
-
-    if h1.is_null() && h2.is_null() {
-        return 0;
-    } else if h1.is_null() {
-        return 1;
-    } else if h2.is_null() {
-        return -1;
-    }
+pub fn s_compare_hs_ps_by_context_subject_offset(h1: Option<&BlastHSP>, h2: Option<&BlastHSP>) -> i32 {
+    let (h1, h2) = match (h1, h2) {
+        (Some(h1), Some(h2)) => (h1, h2),
+        (None, None) => return 0,
+        (None, _) => return 1,
+        (_, None) => return -1,
+    };
 
     /* If these are from different contexts, don't compare offsets */
-    if (*h1).context < (*h2).context {
+    if h1.context < h2.context {
         return -1;
     }
-    if (*h1).context > (*h2).context {
+    if h1.context > h2.context {
         return 1;
     }
 
-    if (*h1).subject.offset < (*h2).subject.offset {
+    if h1.subject.offset < h2.subject.offset {
         return -1;
     }
-    if (*h1).subject.offset > (*h2).subject.offset {
+    if h1.subject.offset > h2.subject.offset {
         return 1;
     }
 
-    if (*h1).query.offset < (*h2).query.offset {
+    if h1.query.offset < h2.query.offset {
         return -1;
     }
-    if (*h1).query.offset > (*h2).query.offset {
+    if h1.query.offset > h2.query.offset {
         return 1;
     }
 
     /* tie breakers: sort by decreasing score, then
     by increasing size of query range, then by
     increasing subject range. */
-    if (*h1).score < (*h2).score {
+    if h1.score < h2.score {
         return 1;
     }
-    if (*h1).score > (*h2).score {
+    if h1.score > h2.score {
         return -1;
     }
 
-    if (*h1).query.end < (*h2).query.end {
+    if h1.query.end < h2.query.end {
         return 1;
     }
-    if (*h1).query.end > (*h2).query.end {
+    if h1.query.end > h2.query.end {
         return -1;
     }
 
-    if (*h1).subject.end < (*h2).subject.end {
+    if h1.subject.end < h2.subject.end {
         return 1;
     }
-    if (*h1).subject.end > (*h2).subject.end {
+    if h1.subject.end > h2.subject.end {
         return -1;
     }
 
@@ -3496,28 +3464,25 @@ pub struct Pairinfo {
 
 /// Compare two HSP chain pairs aligned for the same query and subject
 /// by score and distance
-pub unsafe extern "C" fn s_compare_pairs(v1: *const c_void, v2: *const c_void) -> i32 {
-    let a: *mut Pairinfo = v1.cast_mut().cast();
-    let b: *mut Pairinfo = v2.cast_mut().cast();
-
-    if (*a).score > (*b).score {
+pub fn s_compare_pairs(a: &Pairinfo, b: &Pairinfo) -> i32 {
+    if a.score > b.score {
         return -1;
     }
-    if (*a).score < (*b).score {
+    if a.score < b.score {
         return 1;
     }
 
-    if (*a).conf < (*b).conf {
+    if a.conf < b.conf {
         return -1;
     }
-    if (*a).conf > (*b).conf {
+    if a.conf > b.conf {
         return 1;
     }
 
-    if (*a).distance < (*b).distance {
+    if a.distance < b.distance {
         return -1;
     }
-    if (*a).distance > (*b).distance {
+    if a.distance > b.distance {
         return 1;
     }
 
@@ -3822,7 +3787,7 @@ pub unsafe fn s_find_best_pairs(
         let mut convergent_found: Boolean = FALSE;
 
         /* sort pair information by score, configuration distance */
-        qsort_array::<Pairinfo>(pair_info.as_mut_ptr(), num_pairs, |a, b| s_compare_pairs(a.cast(), b.cast()));
+        qsort_slice(&mut pair_info[..num_pairs], s_compare_pairs);
 
         /* iterate over pair information and collect pairs */
         i = 0;
@@ -4101,10 +4066,10 @@ pub unsafe fn s_blast_hsp_mapper_spliced_paired_run(
 
     /* sort HSPs by query context and subject position for spliced aligments */
     if is_spliced != 0 {
-        qsort_array::<*mut BlastHSP>(hsp_array, hspcnt, |a, b| s_compare_hs_ps_by_context_subject_offset(a.cast(), b.cast()));
+        qsort_array::<*mut BlastHSP>(hsp_array, hspcnt, |a, b| s_compare_hs_ps_by_context_subject_offset((*a).as_ref(), (*b).as_ref()));
     } else {
         /* for non spliced alignments, sort HSPs by query context and score */
-        qsort_array::<*mut BlastHSP>(hsp_array, hspcnt, |a, b| s_compare_hs_ps_by_context_score(a.cast(), b.cast()));
+        qsort_array::<*mut BlastHSP>(hsp_array, hspcnt, |a, b| s_compare_hs_ps_by_context_score((*a).as_ref(), (*b).as_ref()));
     }
 
     let hsps: &mut [Option<Box<BlastHSP>>] = (*hsp_list).hsps_mut();

@@ -123,7 +123,8 @@ fn single_alignments() {
         for _ in 0..3000 {
             let mk = |g: &mut Rng| { let h = hit(s, 0, g.range(20, 24), g.range(0, 20), g.range(0, 20), g.range(5, 25), 0.1); (*h).subject.frame = (g.below(5) == 0) as i16; h };
             let (a, b) = (mk(&mut g), mk(&mut g));
-            let (mut x, mut y) = (BlastHSPwOid { hsp: a, oid: g.range(0, 2) }, BlastHSPwOid { hsp: b, oid: g.range(0, 2) });
+            // (the hits are freed below)
+            let [mut x, mut y] = [a, b].map(|h| std::mem::ManuallyDrop::new(BlastHSPwOid { hsp: Some(Box::from_raw(h)), oid: g.range(0, 2) }));
             let (p, q) = ((&raw mut x).cast::<c_void>(), (&raw mut y).cast::<c_void>());
             say!(o, "{} {}", k!(s, s_compare_oid_hs_pw_oid(p, q)), k!(s, s_compare_score_hs_pw_oid(p, q)));
             let (mut l, mut m): (BlastHSPList, BlastHSPList) = (std::mem::zeroed(), std::mem::zeroed());
@@ -168,7 +169,11 @@ fn lists_of_hits() {
             let mut v: Vec<*mut BlastHSP> = (0..size).map(|_| hit(s, 0, g.range(30, 60), g.range(0, 90), g.range(0, 90), 20, 0.1)).collect();
             v.sort_by_key(|&h| ((*h).score, -(*h).subject.offset, -(*h).query.offset));
             let l = list(s, 3, 0, &v);
-            for _ in 0..60 { let mut h = hit(s, 0, g.range(30, 70), g.range(0, 90), g.range(0, 90), 20, 0.1); k!(s, s_blast_hsp_list_insert_hsp_in_heap(l, &mut h)); show_list(o, l) }
+            for _ in 0..60 { 
+                let mut h = hit(s, 0, g.range(30, 70), g.range(0, 90), g.range(0, 90), 20, 0.1);
+                if s == Side::C { crate::c_fn!(oracle_blast_hits__s_BlastHSPListInsertHSPInHeap: unsafe extern "C-unwind" fn(*mut BlastHSPList, *mut *mut BlastHSP))(l, &mut h) } else { s_blast_hsp_list_insert_hsp_in_heap(&mut *l, Box::from_raw(h)) }
+                show_list(o, l)
+            }
             for c in [0, 62, 65, 99] { (*t.x.hit).cutoff_score = c; say!(o, "{}", k!(s, blast_hsp_list_reap_by_raw_score(l, t.x.hit))); show_list(o, l) }
             k!(s, blast_hsp_list_free(l));
         }

@@ -1,6 +1,8 @@
 //! objtools/blast/seqdb_reader/seqdbatlas
 //!
 //! The SeqDB memory management layer: opened files, their sizes and the search path.
+use crate::corelib::platform;
+use crate::c_compat::path_of_bytes;
 use super::seqdbgeneral::CSeqDB_Path;
 use crate::NCBI_THROW;
 use crate::corelib::ncbiapp::CNcbiApplicationAPI;
@@ -12,7 +14,6 @@ use crate::corelib::string;
 use crate::objtools::blast::seqdb_reader::seqdbcommon::CSeqDBException;
 use std::cell::{Cell, UnsafeCell};
 use std::collections::BTreeMap;
-use std::os::unix::ffi::OsStringExt;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering::Relaxed};
 
@@ -84,13 +85,13 @@ struct CAtlasMappedFile {
     m_version: Option<TFileVersion>,
 }
 
-/// Not in the original: device, inode, size and time of a file, to see if it is still the one that was mapped
-type TFileVersion = (u64, u64, u64, i64, i64);
+/// Not in the original: number, size and time of a file, to see if it is still the one that was mapped
+type TFileVersion = (platform::TFileId, u64, (i64, u32));
 
 fn file_version(filename: &[u8]) -> Option<TFileVersion> {
-    use std::os::unix::{ffi::OsStrExt, fs::MetadataExt};
-    let m = std::fs::metadata(std::ffi::OsStr::from_bytes(filename)).ok()?;
-    Some((m.dev(), m.ino(), m.size(), m.mtime(), m.mtime_nsec()))
+    let path = path_of_bytes(filename);
+    let m = std::fs::metadata(&path).ok()?;
+    Some((platform::file_id(&path, &m)?, m.len(), platform::modification_time(&m)?))
 }
 
 impl CAtlasMappedFile {
@@ -251,7 +252,7 @@ impl CSeqDBAtlas {
     pub fn unlock(&self, locked: &CSeqDBLockHold) {
         if self.m_use_lock && locked.m_locked.get() {
             locked.m_locked.set(false);
-            unsafe { self.m_lock.unlock() };
+            self.m_lock.unlock();
         }
     }
 
@@ -270,7 +271,7 @@ impl CSeqDBAtlas {
         let mut path = CDirEntry::normalize_path(&CDir::get_cwd(), eFollowLinks)?;
         path.push(splitter);
         // Then, BLASTDB;
-        let env = std::env::var_os("BLASTDB").map(|v| v.into_vec()).unwrap_or_default();
+        let env = std::env::var_os("BLASTDB").map(|v| v.into_encoded_bytes()).unwrap_or_default();
         path.extend(CDirEntry::normalize_path(&env, eFollowLinks)?);
         path.push(splitter);
         // Finally, the config file.

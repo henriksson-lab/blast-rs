@@ -1,4 +1,5 @@
 //! algo/blast/api/winmask_filter: masks nucleotide queries by the word counts of a genome.
+use ncbi_toolkit::c_compat::path_of_bytes;
 use super::blast_exception::CBlastException;
 use super::blast_options::CBlastOptions;
 use super::sseqloc::*;
@@ -14,7 +15,6 @@ use ncbi_toolkit::objmgr::bioseq_handle::EVectorCoding;
 use ncbi_toolkit::objmgr::seq_vector::CSeqVector;
 use ncbi_toolkit::{NCBI_THROW, STR};
 use std::collections::BTreeSet;
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Window masker files are assumed to have this name
@@ -238,10 +238,10 @@ fn blast_find_window_masker_loc_tax_id(queries: &TSeqLocVector, taxid: i32) -> R
 
 /// The names in a directory that match `*`, or `*.*` if `dot`
 fn x_entries(path: &string, dot: bool) -> Vec<string> {
-    let Ok(dir) = std::fs::read_dir(std::ffi::OsStr::from_bytes(path)) else {
+    let Ok(dir) = std::fs::read_dir(path_of_bytes(path)) else {
         return vec![];
     };
-    dir.flatten().map(|e| e.file_name().into_vec()).filter(|n| !dot || n.contains(&b'.')).collect()
+    dir.flatten().map(|e| e.file_name().into_encoded_bytes()).filter(|n| !dot || n.contains(&b'.')).collect()
 }
 
 /// This function returns a list of NCBI taxonomy IDs for which there exists windowmasker masking data to support organism

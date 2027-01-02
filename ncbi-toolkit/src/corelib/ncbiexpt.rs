@@ -198,7 +198,12 @@ impl CException {
 
 /// `NcbiSys_strerror(errno)`
 pub fn strerror(errno: i32) -> String {
-    unsafe { std::ffi::CStr::from_ptr(libc::strerror(errno)) }.to_string_lossy().into()
+    let mut text = std::io::Error::from_raw_os_error(errno).to_string();
+    // Without the number that Rust adds
+    if let Some(end) = text.rfind(" (os error ") {
+        text.truncate(end);
+    }
+    text
 }
 
 static s_IsProgram: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

@@ -2,6 +2,7 @@
 //!
 //! Left out: the "new" log format with its context (`NCBI_CONFIG__LOG__*`), traces, filters and limits, as they are for debugging and logs of
 //! NCBI's own services.
+use crate::c_compat::path_of_bytes;
 use super::ncbiexpt::CException;
 use super::ncbithr::CThread;
 use super::ncbitime::CTime;
@@ -204,8 +205,7 @@ pub fn set_diag_handler(handler: Arc<dyn CDiagHandler>) {
 
 /// `SetLogFile(file_name, eDiagFile_All)`: messages go to the end of this file. False if it can't be opened.
 pub fn set_log_file(file_name: &[u8]) -> bool {
-    use std::os::unix::ffi::OsStrExt;
-    match std::fs::OpenOptions::new().append(true).create(true).open(std::ffi::OsStr::from_bytes(file_name)) {
+    match std::fs::OpenOptions::new().append(true).create(true).open(path_of_bytes(file_name)) {
         Ok(f) => {
             set_diag_handler(Arc::new(CFileHandler(Mutex::new(f))));
             true

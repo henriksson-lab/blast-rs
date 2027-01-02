@@ -72,6 +72,14 @@ pub fn getenv(name: &str) -> Option<std::ffi::OsString> {
     std::env::var_os(name)
 }
 
+/// The text of the system with these bytes
+pub fn os_of_bytes(text: &[u8]) -> std::borrow::Cow<'_, std::ffi::OsStr> {
+    match path_of_bytes(text) {
+        std::borrow::Cow::Borrowed(path) => path.as_os_str().into(),
+        std::borrow::Cow::Owned(path) => path.into_os_string().into(),
+    }
+}
+
 /// The path that is written with these bytes
 pub fn path_of_bytes(path: &[u8]) -> std::borrow::Cow<'_, std::path::Path> {
     #[cfg(unix)]

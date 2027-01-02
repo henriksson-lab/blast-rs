@@ -1,6 +1,5 @@
 //! Port of `include/algo/blast/core/ncbi_math.h` and `src/algo/blast/core/ncbi_math.c` (NCBI BLAST+ 2.17.0).
 
-use core::ffi::c_long;
 use crate::algo::blast::core::ncbi_std::{ABS, MAX, MIN};
 use ncbi_toolkit::c_compat::{HUGE_VAL, exp, log, sin};
 
@@ -354,7 +353,7 @@ pub fn blast_romberg_integrate(
     let mut j: i32;
     let mut k: i32;
     let mut npts: i32;
-    let mut n: c_long; /* 4^(error order in romb[i]) */
+    let mut n: i64; /* 4^(error order in romb[i]) */
     let mut epsit_cnt: i32 = 0;
     let epsck: i32;
     let mut y: f64;
@@ -471,9 +470,9 @@ pub fn blast_gdb3(a: &mut i32, b: &mut i32, c: &mut i32) -> i32 {
 ///  @param x Input to round (rounded value must be representable
 ///           as a 32-bit signed integer)
 ///  @return floor(x + 0.5);
-pub extern "C-unwind" fn blast_nint(mut x: f64) -> c_long {
+pub extern "C-unwind" fn blast_nint(mut x: f64) -> i64 {
     x += if x >= 0. { 0.5 } else { -0.5 };
-    x as c_long
+    x as i64
 }
 
 /// Integral power of x

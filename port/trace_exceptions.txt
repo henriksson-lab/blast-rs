@@ -88,3 +88,7 @@ s_BlastInitHitListClean | function | as BlastInitHitListReset(); compared throug
 s_LinkHSPStructReset | return | the same structure, which the port does not return
 s_LinkHSPStructReset | lhsp | there is none yet in the first call of the original; s_BlastEvenGapLinkHSPs() is compared with what it does to the HSPs
 s_BlastNaHashLookupFinalize | thin_backbone | the original frees the chains and leaves the pointers to them, the port has none afterwards. The cells are not used again
+s_Heapify | base? | a place in the slice
+s_Heapify | lim? | a place in the slice
+s_Heapify | last? | a place in the slice
+s_Heapify | base | a place in the slice

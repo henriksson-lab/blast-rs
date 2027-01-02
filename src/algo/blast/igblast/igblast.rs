@@ -6,6 +6,7 @@
 //! `CScope::RemoveBioseq` is not ported; the two scopes in `x_annotate_domain` never hold anything but the one
 //! sequence that is removed, so they are emptied. A line of 256 letters or more in an annotation file makes the
 //! original read forever (its stream has failed, but is not at the end); here it is an error.
+use ncbi_toolkit::c_compat::path_of_bytes;
 use crate::algo::blast::api::bl2seq::CBl2Seq;
 use crate::algo::blast::api::blast_exception::CBlastException;
 use crate::algo::blast::api::blast_options::EAPILocality;
@@ -171,7 +172,7 @@ pub struct CIgAnnotationInfo {
 fn s_read_lines_from_file(r#fn: &string, lines: &mut Vec<string>) -> Result<(), CException> {
     lines.clear();
     if CFile::new(r#fn).exists()
-        && let Ok(data) = std::fs::read(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(r#fn))
+        && let Ok(data) = std::fs::read(path_of_bytes(r#fn))
     {
         // `getline` reaches the end of the file in a last line without '\n', which is then not used
         let mut rest = &data[..];

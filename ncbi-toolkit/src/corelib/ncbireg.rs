@@ -3,6 +3,7 @@
 //! terminates, like a file that inherits from itself. See `metareg` for where the files are.
 //!
 //! Left out: writing, comments, reloading, and names that differ only in case.
+use crate::c_compat::{os_of_bytes, path_of_bytes};
 use super::ncbi_param::get_env;
 use super::ncbidiag::{eDiag_Critical, eDiag_Warning, err_post, err_post_x};
 use super::ncbiexpt::CException;
@@ -12,7 +13,6 @@ use super::ncbistre::{CNcbiIstream, EEncodingForm::*, get_text_encoding_form, nc
 use super::string;
 use crate::{NCBI_THROW2, STR};
 use std::collections::{BTreeMap, BTreeSet};
-use std::os::unix::ffi::OsStrExt;
 use std::sync::atomic::{AtomicBool, Ordering::*};
 
 const Corelib_Reg: i32 = 110;
@@ -148,7 +148,7 @@ fn s_get_env(section: &[u8], name: &[u8]) -> Option<string> {
     for (c, by) in [(".", "_DOT_"), ("-", "_HYPHEN_"), ("/", "_SLASH_"), (" ", "_SPACE_")] {
         var_name = NStr::replace(&var_name, c.as_bytes(), by.as_bytes());
     }
-    let get = |n: &[u8]| std::env::var_os(std::ffi::OsStr::from_bytes(n)).map(|v| v.as_bytes().to_vec());
+    let get = |n: &[u8]| std::env::var_os(os_of_bytes(n)).map(|v| v.into_encoded_bytes());
     get(&var_name).or_else(|| get(&var_name.to_ascii_uppercase()))
 }
 
@@ -358,7 +358,7 @@ impl CNcbiRegistry {
             }
         }
         for (var, _) in std::env::vars_os() {
-            if let Some((parsed_section, parsed_name)) = s_env_to_reg(var.as_bytes()) {
+            if let Some((parsed_section, parsed_name)) = s_env_to_reg(var.as_encoded_bytes()) {
                 match section {
                     None => _ = names.insert(parsed_section.to_ascii_lowercase()),
                     Some(section) if section.eq_ignore_ascii_case(&parsed_section) => _ = names.insert(parsed_name.to_ascii_lowercase()),
@@ -414,7 +414,7 @@ impl CNcbiRegistry {
 
 /// `IRWRegistry::Read` of a file; false if it can't be opened
 pub(super) fn s_read_file(reg: &mut CMemoryRegistry, path: &string) -> Result<bool, CException> {
-    let Ok(f) = std::fs::File::open(std::ffi::OsStr::from_bytes(path)) else { return Ok(false) };
+    let Ok(f) = std::fs::File::open(path_of_bytes(path)) else { return Ok(false) };
     let mut is = CNcbiIstream::new(Box::new(f));
     let ef = get_text_encoding_form(&mut is);
     if matches!(ef, eEncodingForm_Utf16Native | eEncodingForm_Utf16Foreign) {

@@ -13,21 +13,30 @@ use super::ncbi_connutil::CONN_HOST_LEN;
 use super::ncbi_core::*;
 use super::ncbi_priv::*;
 use super::ncbi_types::*;
-use super::ncbi_util::{errno, ncbi_message_plus_error, strerror};
+use super::ncbi_util::{ncbi_message_plus_error, strerror};
 use crate::corelib::string;
 use crate::{CORE_LOG_X, STR};
-use core::ffi::{c_char, c_int};
-use core::ptr::{null, null_mut};
-use libc::timeval;
-use std::ffi::{CStr, CString};
+use crate::corelib::platform::{self, net};
+use socket2::{Domain, SockAddr, Socket, Type};
+use std::io::{Error, Read};
+use std::net::{Ipv4Addr, Shutdown, SocketAddrV4};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::{Once, OnceLock};
 
 /// Minimal size of the data buffer chunk in the socket internal buffer(s)
 const SOCK_BUF_CHUNK_SIZE: usize = 16384;
 
-type TSOCK_Handle = c_int;
-const SOCK_INVALID: TSOCK_Handle = -1;
+/// `struct timeval`
+#[derive(Clone, Copy)]
+struct timeval {
+    tv_sec: i64,
+    tv_usec: i32,
+}
+
+/// The number of an error of the system
+fn errno(error: &Error) -> i32 {
+    error.raw_os_error().unwrap_or(0)
+}
 
 pub const g_kNcbiSockNameAbbr: &str = "SOCK";
 
@@ -55,8 +64,8 @@ pub const fSOCK_InterruptOnSignal: TSOCK_Flags = 0x200;
 
 /// Socket \[it must be in one-piece\]
 pub struct SOCK_struct {
-    /// OS-specific socket handle
-    sock: TSOCK_Handle,
+    /// OS-specific socket handle, which closes it. `None` is the `SOCK_INVALID` of the original
+    sock: Option<Socket>,
     /// the internal ID (cf. "s_ID_Counter")
     id: u32,
 
@@ -122,16 +131,6 @@ pub struct SOCK_struct {
 
 pub type SOCK = Box<SOCK_struct>;
 
-impl Drop for SOCK_struct {
-    /// Usually closed before, `sock_close()`
-    fn drop(&mut self) {
-        if self.sock != SOCK_INVALID {
-            // Safety: nothing else has the descriptor
-            unsafe { libc::close(self.sock) };
-        }
-    }
-}
-
 /// Initial data for a new socket
 #[derive(Default)]
 pub struct SSOCK_Init<'a> {
@@ -160,8 +159,6 @@ static s_SSL: OnceLock<Option<SOCKSSL>> = OnceLock::new();
  *  ERROR REPORTING
  */
 
-const EAI_BASE: i32 = 100000;
-
 fn s_str_error(s: Option<&SOCK_struct>, error: i32) -> string {
     if error == 0 {
         return string::new();
@@ -183,19 +180,7 @@ fn s_str_error(s: Option<&SOCK_struct>, error: i32) -> string {
 
 /// `s_StrErrorInternal()` (ncbi_strerror.c)
 fn s_str_error_internal(error: i32) -> string {
-    let text = match error - EAI_BASE {
-        libc::EAI_AGAIN => "Temporary failure in name resolution",
-        libc::EAI_BADFLAGS => "Invalid value for lookup flags",
-        libc::EAI_FAIL => "Non-recoverable failure in name resolution",
-        libc::EAI_FAMILY => "Address family not supported",
-        libc::EAI_MEMORY => "Memory allocation failure",
-        libc::EAI_NONAME => "Host and/or service name unknown",
-        libc::EAI_OVERFLOW => "Argument buffer overflow",
-        libc::EAI_SERVICE => "Service name not supported for socket type",
-        libc::EAI_SOCKTYPE => "Socket type not supported",
-        _ => return strerror(error),
-    };
-    text.into()
+    net::eai_text(error).map_or_else(|| strerror(error), string::from)
 }
 
 /// `CORE_LOGF_ERRNO_EXX()`
@@ -216,7 +201,7 @@ fn x_id_counter() -> u32 {
 fn s_id(s: &SOCK_struct) -> string {
     let cp = if s.host != 0 || s.port != 0 { sock_host_port_to_string(s.host, s.port) } else { String::new() };
     let sname = if s.sslctx.is_some() { "SSOCK" } else { "SOCK" };
-    let fd = if s.sock != SOCK_INVALID { s.sock.to_string() } else { "?".into() };
+    let fd = s.sock.as_ref().map_or("?".into(), |sock| net::number(sock).to_string());
     let at = if cp.is_empty() { "" } else { "@" };
     STR!(format!("{sname}#{}[{fd}]{at}", s.id), cp, ": ")
 }
@@ -241,15 +226,7 @@ fn is_zero(tv: &Option<timeval>) -> bool {
 
 fn s_init() {
     static s_Initialized: Once = Once::new();
-    // Safety: all pointers are to variables here
-    s_Initialized.call_once(|| unsafe {
-        let mut sa: libc::sigaction = core::mem::zeroed();
-        if libc::sigaction(libc::SIGPIPE, null(), &mut sa) != 0 || sa.sa_sigaction == libc::SIG_DFL {
-            sa = core::mem::zeroed();
-            sa.sa_sigaction = libc::SIG_IGN;
-            libc::sigaction(libc::SIGPIPE, &sa, null_mut());
-        }
-    });
+    s_Initialized.call_once(net::ignore_sigpipe);
 }
 
 /// Returns the functions for secure sockets if `secure` (an error if there are none)
@@ -286,19 +263,15 @@ fn ssl() -> Option<SOCKSSL> {
  */
 
 fn s_gethostname() -> Option<string> {
-    let mut name = vec![0u8; CONN_HOST_LEN + 1];
-    // Safety: the size is that of the buffer
-    let failed = unsafe { libc::gethostname(name.as_mut_ptr().cast(), name.len()) } != 0;
-    if failed {
-        log_errno(None, 103, eLOG_Error, errno(), b"[SOCK_gethostname]  Failed gethostname()");
+    let Some(name) = platform::host_name() else {
+        log_errno(None, 103, eLOG_Error, errno(&Error::last_os_error()), b"[SOCK_gethostname]  Failed gethostname()");
         return None;
-    }
-    let namesize = name.len().to_string();
-    if name.last() != Some(&0) {
+    };
+    if name.len() > CONN_HOST_LEN {
+        let namesize = (CONN_HOST_LEN + 1).to_string();
         CORE_LOG_X!(Connect_Socket, 104, eLOG_Error, "[SOCK_gethostname]  Buffer too small (", namesize, ") for \"", name, "\"");
         return None;
     }
-    name.truncate(cut0(&name).len());
     if ncbi_has_spaces(&name) {
         CORE_LOG_X!(Connect_Socket, 162, eLOG_Error, "[SOCK_gethostname]  Hostname with spaces \"", name, "\"");
         return None;
@@ -308,32 +281,6 @@ fn s_gethostname() -> Option<string> {
 
 fn x_is_apipa(addr: u32) -> bool {
     (addr & 0xFFFF0000) == 0xA9FE0000 /* 169.254/16 per IANA */
-}
-
-/// `getaddrinfo()`: the IPv4 addresses of a host, or the error
-fn x_getaddrinfo(hostname: &CStr) -> Result<Vec<u32>, i32> {
-    let mut addrs = Vec::new();
-    // Safety: zeroes are valid for the structure; all pointers are to variables here, and the list is valid until it is freed
-    unsafe {
-        let mut hints: libc::addrinfo = core::mem::zeroed();
-        let mut out: *mut libc::addrinfo = null_mut();
-        hints.ai_family = libc::AF_INET; /* currently, we only handle IPv4 */
-        let error = libc::getaddrinfo(hostname.as_ptr(), null(), &hints, &mut out);
-        let error = match error {
-            0 => libc::EFAULT,
-            libc::EAI_SYSTEM => errno(),
-            _ => error + EAI_BASE,
-        };
-        let mut ai = out;
-        while !ai.is_null() {
-            addrs.push((*(*ai).ai_addr.cast::<libc::sockaddr_in>()).sin_addr.s_addr);
-            ai = (*ai).ai_next;
-        }
-        if !out.is_null() {
-            libc::freeaddrinfo(out);
-        }
-        if addrs.is_empty() { Err(error) } else { Ok(addrs) }
-    }
 }
 
 /// None is this computer
@@ -362,7 +309,7 @@ fn s_gethostbyname_(hostname: Option<&[u8]>, mut not_ip: bool, self_: bool, log:
             return host;
         }
     }
-    match x_getaddrinfo(&CString::new(&hostname[..]).unwrap_or_default()) {
+    match net::getaddrinfo(&hostname) {
         Ok(addrs) => {
             /* x_ChooseSelfIP() */
             let chosen = addrs.iter().find(|&&ip| self_ && !sock_is_loopback_address(ip) && !x_is_apipa(u32::from_be(ip)));
@@ -378,14 +325,51 @@ fn s_gethostbyname_(hostname: Option<&[u8]>, mut not_ip: bool, self_: bool, log:
     }
 }
 
-/// `inet_addr()`
+/// `inet_addr()`: up to four numbers, the last of which has all the remaining bytes
 fn inet_addr(cp: &[u8]) -> u32 {
-    unsafe extern "C" {
-        fn inet_addr(cp: *const c_char) -> u32;
+    let mut cp = cut0(cp);
+    let mut parts = [0u64; 4];
+    let mut n = 0;
+    loop {
+        if !at(cp, 0).is_ascii_digit() {
+            return u32::MAX;
+        }
+        let (radix, start) = match (at(cp, 0), at(cp, 1)) {
+            (b'0', b'x' | b'X') => (16, 2),
+            (b'0', _) => (8, 1),
+            _ => (10, 0),
+        };
+        let mut end = start;
+        let mut val = 0u64;
+        while let Some(digit) = (at(cp, end) as char).to_digit(radix) {
+            val = val.wrapping_mul(radix.into()).wrapping_add(digit.into());
+            end += 1;
+        }
+        cp = &cp[end..];
+        parts[n] = val;
+        n += 1;
+        if at(cp, 0) != b'.' {
+            if radix == 16 && end == start {
+                return u32::MAX;
+            }
+            break;
+        }
+        if n == 4 || val > 0xFF {
+            return u32::MAX;
+        }
+        cp = &cp[1..];
     }
-    let cp = CString::new(cut0(cp)).unwrap_or_default();
-    // Safety: a string that ends with 0
-    unsafe { inet_addr(cp.as_ptr()) }
+    /* check for trailing characters */
+    if at(cp, 0) != 0 && !isspace(at(cp, 0)) {
+        return u32::MAX;
+    }
+    let last = parts[n - 1];
+    if n > 1 && last > u64::from(u32::MAX >> (8 * (n - 1))) {
+        return u32::MAX;
+    }
+    let before = parts[..n - 1].iter().zip([24, 16, 8]).fold(0, |host, (part, shift)| host | part << shift);
+    /* too large a number on its own is not noticed */
+    ((before | last) as u32).to_be()
 }
 
 /// a non-standard helper
@@ -424,15 +408,7 @@ fn s_gethostbyaddr(host0: u32) -> Option<string> {
     if host == 0 {
         return None;
     }
-    let mut buf = [0u8; CONN_HOST_LEN + 1];
-    let sin = x_sockaddr_in(host, 0);
-    let len = size_of::<libc::sockaddr_in>() as libc::socklen_t;
-    // Safety: the sizes are those of the variables
-    let error = unsafe { libc::getnameinfo((&raw const sin).cast(), len, buf.as_mut_ptr().cast(), buf.len() as _, null_mut(), 0, 0) };
-    let mut name = cut0(&buf).to_vec();
-    if error != 0 || name.is_empty() {
-        name = sock_ntoa(host).into_bytes();
-    }
+    let name = net::getnameinfo(host, CONN_HOST_LEN + 1).filter(|name| !name.is_empty()).unwrap_or_else(|| sock_ntoa(host).into_bytes());
     let is_localhost = starts_with_nocase(&name, b"localhost");
     if ((host0 == sock_get_loopback_address() && !is_localhost) || (host0 == 0 && is_localhost)) && !s_Once.swap(true, Relaxed) {
         let what = if host0 != 0 { "loopback" } else { "local host" };
@@ -445,54 +421,10 @@ fn s_gethostbyaddr(host0: u32) -> Option<string> {
  *  STATIC SOCKET HELPERS
  */
 
-/// Switch the specified socket I/O between blocking and non-blocking mode
-fn s_set_nonblock(sock: TSOCK_Handle, nonblock: bool) -> bool {
-    x_fcntl(sock, libc::F_GETFL, libc::F_SETFL, libc::O_NONBLOCK, nonblock)
+/// The numbers of an error, or 0
+fn x_error(result: std::io::Result<()>) -> i32 {
+    result.map_or_else(|error| errno(&error), |()| 0)
 }
-
-/// Set close-on-exec flag
-fn s_set_cloexec(x_sock: TSOCK_Handle, cloexec: bool) -> bool {
-    x_fcntl(x_sock, libc::F_GETFD, libc::F_SETFD, libc::FD_CLOEXEC, cloexec)
-}
-
-/// Sets or clears a flag of the descriptor
-fn x_fcntl(x_sock: TSOCK_Handle, get: c_int, set: c_int, flag: c_int, on: bool) -> bool {
-    // Safety: these commands only take and return numbers
-    let flags = unsafe { libc::fcntl(x_sock, get, 0) };
-    if flags == -1 {
-        return false;
-    }
-    if on == (flags & flag != 0) {
-        return true;
-    }
-    // Safety: as above
-    unsafe { libc::fcntl(x_sock, set, if on { flags | flag } else { flags & !flag }) == 0 }
-}
-
-fn x_setsockopt<T: Copy>(x_sock: TSOCK_Handle, level: c_int, name: c_int, value: T) -> bool {
-    // Safety: the size is that of the value, which is only read
-    unsafe { libc::setsockopt(x_sock, level, name, (&raw const value).cast(), size_of::<T>() as libc::socklen_t) == 0 }
-}
-
-fn x_sockaddr_in(host: u32, port: u16) -> libc::sockaddr_in {
-    // Safety: zeroes are valid for the structure
-    let mut sin: libc::sockaddr_in = unsafe { core::mem::zeroed() };
-    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
-    {
-        sin.sin_len = size_of::<libc::sockaddr_in>() as u8;
-    }
-    sin.sin_family = libc::AF_INET as _;
-    sin.sin_addr.s_addr = host;
-    sin.sin_port = port.to_be();
-    sin
-}
-
-const POLL_READ: i16 = libc::POLLIN | libc::POLLRDNORM | libc::POLLRDBAND | libc::POLLPRI;
-const POLL_WRITE: i16 = libc::POLLOUT | libc::POLLWRNORM | libc::POLLWRBAND;
-const _POLL_READY: i16 = libc::POLLERR | libc::POLLHUP;
-const POLL_READ_READY: i16 = _POLL_READY | POLL_READ;
-const POLL_WRITE_READY: i16 = _POLL_READY | POLL_WRITE;
-const POLL_ERROR: i16 = libc::POLLNVAL;
 
 /// Select on the socket I/O: `s_Poll_()` for one socket.
 ///
@@ -509,14 +441,13 @@ const POLL_ERROR: i16 = libc::POLLNVAL;
 /// failure.
 fn s_select(s: &mut SOCK_struct, poll: &mut SSOCK_Poll, tv: Option<timeval>, asis: bool) -> EIO_Status {
     let event = poll.event;
-    let fd = s.sock;
-    if fd == SOCK_INVALID {
+    if s.sock.is_none() {
         poll.revent = eIO_Close;
         return eIO_Success;
     }
 
     let wait = match tv {
-        Some(tv) => (tv.tv_sec as i64 * 1000 + (tv.tv_usec as i64 + 500) / 1000) as c_int,
+        Some(tv) => (tv.tv_sec * 1000 + (tv.tv_usec as i64 + 500) / 1000) as i32,
         None => -1,
     };
     loop {
@@ -524,30 +455,31 @@ fn s_select(s: &mut SOCK_struct, poll: &mut SSOCK_Poll, tv: Option<timeval>, asi
         let mut bitset = 0;
         if event & eIO_Write != 0 {
             if s.w_status != eIO_Closed {
-                bitset |= POLL_WRITE;
+                bitset |= net::POLL_WRITE;
             }
         }
         if !(event == eIO_Write && (asis || s.r_on_w == eOff || (s.r_on_w == eDefault && s_ReadOnWrite != eOn))) {
             if s.r_status != eIO_Closed && !s.eof {
-                bitset |= POLL_READ;
+                bitset |= net::POLL_READ;
             }
             if !(asis || event != eIO_Read || s.w_status == eIO_Closed || !(s.pending || s.w_len != 0)) {
-                bitset |= POLL_WRITE;
+                bitset |= net::POLL_WRITE;
             }
         }
 
-        let mut x_poll = libc::pollfd { fd, events: bitset, revents: 0 };
-        let count = if bitset != 0 { 1 } else { 0 };
-        // Safety: there is one structure, or none is used
-        let x_ready = unsafe { libc::poll(&mut x_poll, count, wait) };
+        let Some(sock) = &s.sock else {
+            return eIO_Closed;
+        };
+        let x_ready = net::poll(sock, bitset, wait);
 
-        if x_ready > 0 {
-            let revents = x_poll.revents;
-            if revents & POLL_ERROR == 0 {
-                if bitset & POLL_READ != 0 && revents & POLL_READ_READY != 0 {
+        if let Ok(revents) = x_ready
+            && revents != 0
+        {
+            if revents & net::POLL_ERROR == 0 {
+                if bitset & net::POLL_READ != 0 && revents & net::POLL_READ_READY != 0 {
                     poll.revent |= eIO_Read;
                 }
-                if bitset & POLL_WRITE != 0 && revents & POLL_WRITE_READY != 0 {
+                if bitset & net::POLL_WRITE != 0 && revents & net::POLL_WRITE_READY != 0 {
                     poll.revent |= eIO_Write;
                 }
             } else {
@@ -555,16 +487,15 @@ fn s_select(s: &mut SOCK_struct, poll: &mut SSOCK_Poll, tv: Option<timeval>, asi
             }
             return eIO_Success;
         }
-        if x_ready == 0 {
+        let Err(error) = x_ready else {
             /* timeout has expired */
             if tv.is_none() {
                 continue;
             }
             return eIO_Timeout;
-        }
-        /* x_ready < 0 */
-        let error = errno();
-        if error != libc::EINTR {
+        };
+        let error = errno(&error);
+        if error != net::EINTR {
             log_errno(Some(s), 147, eLOG_Error, error, b"[SOCK::Select]  Failed poll()");
             return eIO_Unknown;
         } else if s.i_on_sig == eOn || (s.i_on_sig == eDefault && s_InterruptOnSignal == eOn) {
@@ -591,7 +522,7 @@ fn s_is_connected_(s: &mut SOCK_struct, tv: Option<timeval>, what: &mut &'static
             return status;
         }
         if status != eIO_Success {
-            *error = errno();
+            *error = errno(&Error::last_os_error());
         }
     } else {
         status = eIO_Success;
@@ -599,18 +530,24 @@ fn s_is_connected_(s: &mut SOCK_struct, tv: Option<timeval>, what: &mut &'static
     }
 
     if !s.connected && status == eIO_Success {
-        let mut len = size_of::<i32>() as libc::socklen_t;
-        // Safety: the size is that of the variable
-        if unsafe { libc::getsockopt(s.sock, libc::SOL_SOCKET, libc::SO_ERROR, (&raw mut *error).cast(), &mut len) } != 0 {
-            *error = errno();
-            status = eIO_Unknown;
+        /* `getsockopt(SO_ERROR)` */
+        match s.sock.as_ref().map(|sock| sock.take_error()) {
+            Some(Ok(pending)) => *error = pending.map_or(0, |pending| errno(&pending)),
+            Some(Err(failed)) => {
+                *error = errno(&failed);
+                status = eIO_Unknown;
+            }
+            None => status = eIO_Unknown,
+        }
+        if status != eIO_Success {
+            /* failed */
         } else if *error != 0 {
             status = eIO_Unknown;
         }
     }
 
     if status != eIO_Success || poll.revent != eIO_Write {
-        if *error == libc::ECONNREFUSED || *error == libc::ETIMEDOUT {
+        if *error == net::ECONNREFUSED || *error == net::ETIMEDOUT {
             status = eIO_Closed;
             s.w_status = status;
             s.r_status = status;
@@ -680,12 +617,11 @@ fn s_recv(s: &mut SOCK_struct, buf: &mut [u8], n_read: &mut usize) -> EIO_Status
     /* read from the socket */
     loop {
         /* optionally auto-resume if interrupted */
-        // Safety: the size is that of the buffer
-        let x_read = unsafe { libc::recv(s.sock, buf.as_mut_ptr().cast(), buf.len(), 0) };
-        let error = if x_read < 0 { errno() } else { 0 };
+        let result = s.sock.as_ref().map_or(Ok(0), |mut sock| sock.read(buf));
+        let (x_read, error) = result.map_or_else(|error| (-1, errno(&error)), |n| (n as isize, 0));
 
         /* success/EOF? */
-        if x_read >= 0 || matches!(error, libc::ENOTCONN | libc::ETIMEDOUT | libc::ENETRESET | libc::ECONNRESET | libc::ECONNABORTED) {
+        if x_read >= 0 || matches!(error, net::ENOTCONN | net::ETIMEDOUT | net::ENETRESET | net::ECONNRESET | net::ECONNABORTED) {
             /* statistics & logging */
             if x_read < 0 && s.log != eOff && s.n_read != 0 && s.n_written != 0 {
                 let strerr = s_str_error(Some(s), error);
@@ -699,7 +635,7 @@ fn s_recv(s: &mut SOCK_struct, buf: &mut [u8], n_read: &mut usize) -> EIO_Status
                 /* catch EOF/failure */
                 s.eof = true;
                 if x_read < 0 {
-                    if error != libc::ENOTCONN {
+                    if error != net::ENOTCONN {
                         s.w_status = eIO_Closed;
                     }
                     s.r_status = eIO_Closed;
@@ -710,7 +646,7 @@ fn s_recv(s: &mut SOCK_struct, buf: &mut [u8], n_read: &mut usize) -> EIO_Status
             break; /* success */
         }
 
-        if error == libc::EWOULDBLOCK || error == libc::EAGAIN {
+        if error == net::EWOULDBLOCK || error == net::EAGAIN {
             /* blocked -- wait for data to come;  return if timeout/error */
             if is_zero(&s.r_tv) {
                 s.r_status = eIO_Timeout;
@@ -731,7 +667,7 @@ fn s_recv(s: &mut SOCK_struct, buf: &mut [u8], n_read: &mut usize) -> EIO_Status
             continue; /* read again */
         }
 
-        if error != libc::EINTR {
+        if error != net::EINTR {
             /* don't want to handle all possible errors... let them be "unknown" */
             s.r_status = eIO_Unknown;
             break; /* unknown */
@@ -957,11 +893,6 @@ fn s_wait(s: &mut SOCK_struct, event: EIO_Event, timeout: Option<STimeout>) -> E
 /// successfully. Otherwise (nothing written), return an error code to indicate the problem.
 /// NOTE: This call is for stream sockets only.
 pub(super) fn s_send(s: &mut SOCK_struct, data: &[u8], n_written: &mut usize) -> EIO_Status {
-    #[cfg(target_os = "linux")]
-    const kFlags: c_int = libc::MSG_NOSIGNAL;
-    #[cfg(not(target_os = "linux"))]
-    const kFlags: c_int = 0;
-
     if s.w_status == eIO_Closed {
         return eIO_Closed;
     }
@@ -969,11 +900,10 @@ pub(super) fn s_send(s: &mut SOCK_struct, data: &[u8], n_written: &mut usize) ->
     /* write to the socket */
     loop {
         /* optionally auto-resume if interrupted */
-        // Safety: the size is that of the data
-        let x_written = unsafe { libc::send(s.sock, data.as_ptr().cast(), data.len(), kFlags) };
-        let error = if x_written < 0 { errno() } else { 0 };
+        let result = s.sock.as_ref().map_or(Ok(0), |sock| sock.send_with_flags(data, net::SEND_FLAGS));
+        let (x_written, error) = result.map_or_else(|error| (-1, errno(&error)), |n| (n as isize, 0));
 
-        if x_written >= 0 || matches!(error, libc::EPIPE | libc::ENOTCONN | libc::ETIMEDOUT | libc::ENETRESET | libc::ECONNRESET | libc::ECONNABORTED) {
+        if x_written >= 0 || matches!(error, net::EPIPE | net::ENOTCONN | net::ETIMEDOUT | net::ENETRESET | net::ECONNRESET | net::ECONNABORTED) {
             /* statistics & logging */
             if x_written <= 0 && s.log != eOff && s.n_read != 0 && s.n_written != 0 {
                 let strerr = s_str_error(Some(s), error);
@@ -987,7 +917,7 @@ pub(super) fn s_send(s: &mut SOCK_struct, data: &[u8], n_written: &mut usize) ->
                 break; /* success */
             }
             if x_written < 0 {
-                if error != libc::EPIPE && error != libc::ENOTCONN {
+                if error != net::EPIPE && error != net::ENOTCONN {
                     s.r_status = eIO_Closed;
                 }
                 s.w_status = eIO_Closed;
@@ -1000,7 +930,7 @@ pub(super) fn s_send(s: &mut SOCK_struct, data: &[u8], n_written: &mut usize) ->
         }
 
         /* blocked -- retry if unblocked before the timeout expires (use stall protection if specified) */
-        if error == libc::EWOULDBLOCK || error == libc::EAGAIN {
+        if error == net::EWOULDBLOCK || error == net::EAGAIN {
             if is_zero(&s.w_tv) {
                 s.w_status = eIO_Timeout;
                 break; /* timeout */
@@ -1021,7 +951,7 @@ pub(super) fn s_send(s: &mut SOCK_struct, data: &[u8], n_written: &mut usize) ->
             continue; /* try to write again */
         }
 
-        if error != libc::EINTR {
+        if error != net::EINTR {
             /* don't want to handle all possible errors... let them be "unknown" */
             s.w_status = eIO_Unknown;
             break; /* unknown */
@@ -1125,7 +1055,7 @@ fn s_write(s: &mut SOCK_struct, data: &[u8], n_written: &mut usize) -> EIO_Statu
 
 fn s_shutdown(s: &mut SOCK_struct, dir: EIO_Event, tv: Option<timeval>) -> EIO_Status {
     let mut status = eIO_Success;
-    let mut how = libc::SHUT_WR;
+    let mut how = Shutdown::Write;
 
     if dir == eIO_Read {
         if s.eof {
@@ -1139,14 +1069,14 @@ fn s_shutdown(s: &mut SOCK_struct, dir: EIO_Event, tv: Option<timeval>) -> EIO_S
             return eIO_Success; /* has been shut down already */
         }
         s.r_status = eIO_Closed;
-        how = libc::SHUT_RD;
+        how = Shutdown::Read;
     } else {
         if dir == eIO_ReadWrite {
             if s.eof {
                 s.eof = false;
                 s.r_status = eIO_Closed;
             } else {
-                how = libc::SHUT_RDWR;
+                how = Shutdown::Both;
             }
             if s.w_status == eIO_Closed && s.r_status == eIO_Closed {
                 return eIO_Success; /* has been shut down already */
@@ -1206,8 +1136,7 @@ fn s_shutdown(s: &mut SOCK_struct, dir: EIO_Event, tv: Option<timeval>) -> EIO_S
         return status;
     }
 
-    // Safety: takes numbers
-    if unsafe { libc::shutdown(s.sock, how) } != 0 {
+    if s.sock.as_ref().is_none_or(|sock| sock.shutdown(how).is_err()) {
         status = eIO_Unknown;
     }
 
@@ -1225,7 +1154,8 @@ const fSOCK_KeepPending: TSOCK_Keep = 4;
 /// abort == -1 to abort the socket internally;
 /// abort ==  1 to abort the socket from SOCK_Abort();
 /// abort ==  2 to re-close the socket when SOCK_CreateOnTop*(sock) failed.
-fn s_close(s: &mut SOCK_struct, mut abort: i32, mut keep: TSOCK_Keep) -> EIO_Status {
+/// The handle stays there if it is to be kept.
+fn s_close(s: &mut SOCK_struct, abort: i32, mut keep: TSOCK_Keep) -> EIO_Status {
     let mut linger = false;
     let mut status;
 
@@ -1233,35 +1163,33 @@ fn s_close(s: &mut SOCK_struct, mut abort: i32, mut keep: TSOCK_Keep) -> EIO_Sta
         keep = fSOCK_KeepNone;
         if s.w_status != eIO_Closed {
             /* set the close()'s linger period be equal to the close timeout */
-            let mut lgr = libc::linger { l_onoff: 0, l_linger: 0 };
+            let mut l_linger = None;
 
             if abort != 0 {
-                lgr.l_linger = 0; /* RFC 793, Abort */
-                lgr.l_onoff = 1;
+                l_linger = Some(0); /* RFC 793, Abort */
             } else {
                 match s.c_tv {
                     None => {
                         linger = true;
-                        lgr.l_linger = 120; /* this is standard TCP TTL, 2 minutes */
-                        lgr.l_onoff = 1;
+                        l_linger = Some(120); /* this is standard TCP TTL, 2 minutes */
                     }
                     Some(tv) if tv.tv_sec != 0 || tv.tv_usec != 0 => {
-                        let seconds = (tv.tv_sec as i64 + (tv.tv_usec as i64 + 500000) / 1000000) as c_int;
+                        let seconds = (tv.tv_sec + (tv.tv_usec as i64 + 500000) / 1000000) as u64;
                         if seconds != 0 {
                             linger = true;
-                            lgr.l_linger = seconds;
-                            lgr.l_onoff = 1;
+                            l_linger = Some(seconds);
                         }
                     }
                     _ => {}
                 }
             }
-            if lgr.l_onoff != 0 {
-                x_setsockopt(s.sock, libc::SOL_SOCKET, libc::SO_LINGER, lgr);
+            if let (Some(sock), Some(seconds)) = (&s.sock, l_linger) {
+                let _ = sock.set_linger(Some(std::time::Duration::from_secs(seconds)));
             }
-            #[cfg(target_os = "linux")]
-            if abort != 0 || is_zero(&s.c_tv) {
-                x_setsockopt(s.sock, libc::IPPROTO_TCP, libc::TCP_LINGER2, -1 as c_int);
+            if let Some(sock) = &s.sock
+                && (abort != 0 || is_zero(&s.c_tv))
+            {
+                net::set_no_linger2(sock);
             }
         }
 
@@ -1292,41 +1220,28 @@ fn s_close(s: &mut SOCK_struct, mut abort: i32, mut keep: TSOCK_Keep) -> EIO_Sta
     }
 
     /* set the socket back to blocking mode */
-    if !s.keep && linger {
-        s_set_nonblock(s.sock, false);
+    if !s.keep
+        && linger
+        && let Some(sock) = &s.sock
+    {
+        let _ = sock.set_nonblocking(false);
     }
 
     if (abort != 0 && abort < 2) || !s.keep {
-        if abort != 0 {
-            abort = 1;
-        }
-        loop {
-            /* close persistently - retry if interrupted by a signal */
-            // Safety: nothing else has the descriptor
-            if unsafe { libc::close(s.sock) } == 0 {
-                break;
-            }
-            /* error */
-            let error = errno();
-            if error == libc::ENOTCONN/*already closed by now*/
-                || (s.n_read | s.n_written == 0 && matches!(error, libc::ENETRESET | libc::ECONNRESET | libc::ECONNABORTED))
-            {
-                break;
-            }
-            if abort != 0 || error != libc::EINTR {
+        if let Some(sock) = s.sock.take()
+            && let Err(error) = net::close(sock)
+        {
+            /* error; (the original tries again if a signal came, which closes what another thread may have opened meanwhile) */
+            let error = errno(&error);
+            let gone = error == net::ENOTCONN /*already closed by now*/
+                || (s.n_read | s.n_written == 0 && matches!(error, net::ENETRESET | net::ECONNRESET | net::ECONNABORTED));
+            if !gone && error != net::EINTR {
                 let func: &[u8] = if abort != 0 { b"[SOCK::Abort]  Failed close()" } else { b"[SOCK::Close]  Failed close()" };
-                log_errno(Some(s), 21, if abort == 1 { eLOG_Warning } else { eLOG_Error }, error, func);
-                if abort > 1 || error != libc::EINTR {
-                    status = if error == libc::ETIMEDOUT { eIO_Timeout } else { eIO_Unknown };
-                    break;
-                }
-                if abort != 0 {
-                    abort = 2;
-                }
+                log_errno(Some(s), 21, if abort != 0 { eLOG_Warning } else { eLOG_Error }, error, func);
+                status = if error == net::ETIMEDOUT { eIO_Timeout } else { eIO_Unknown };
             }
         }
     }
-    s.sock = SOCK_INVALID;
 
     s.myport = 0;
     status
@@ -1351,33 +1266,36 @@ fn s_connect(s: &mut SOCK_struct, host: &[u8], port: u16, timeout: Option<STimeo
         CORE_LOG_X!(Connect_Socket, 22, eLOG_Error, s_id(s), "[SOCK::Connect]  Failed SOCK_gethostbyname(\"", host, "\")");
         return eIO_Unknown;
     }
-    let addr = x_sockaddr_in(s.host, s.port);
+    let addr = SockAddr::from(SocketAddrV4::new(Ipv4Addr::from(s.host.to_ne_bytes()), s.port));
 
-    /* create a new socket */
-    // Safety: takes numbers
-    let fd = unsafe { libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0) };
-    if fd == SOCK_INVALID {
-        log_errno(Some(s), 23, eLOG_Error, errno(), b"[SOCK::Connect]  Cannot create socket");
-        return eIO_Unknown;
-    }
-    s.sock = fd;
+    /* create a new socket, which is closed on exec unless asked otherwise */
+    let sock = match Socket::new(Domain::IPV4, Type::STREAM, None) {
+        Ok(sock) => sock,
+        Err(error) => {
+            log_errno(Some(s), 23, eLOG_Error, errno(&error), b"[SOCK::Connect]  Cannot create socket");
+            return eIO_Unknown;
+        }
+    };
+    /* set non-blocking mode and the options */
+    let nonblock = x_error(sock.set_nonblocking(true));
+    let keepalive = if s.keepalive { x_error(sock.set_keepalive(true)) } else { 0 };
+    let oobinline = x_error(sock.set_out_of_band_inline(true));
+    let cloexec = if s.crossexec && s.sslctx.is_none() { x_error(net::set_cloexec(&sock, false)) } else { 0 };
+    s.sock = Some(sock);
 
-    /* set non-blocking mode */
-    if !s_set_nonblock(fd, true) {
-        log_errno(Some(s), 24, eLOG_Error, errno(), b"[SOCK::Connect]  Cannot set socket to non-blocking mode");
+    if nonblock != 0 {
+        log_errno(Some(s), 24, eLOG_Error, nonblock, b"[SOCK::Connect]  Cannot set socket to non-blocking mode");
         s_close(s, -2 /* silent abort */, fSOCK_KeepNone);
         return eIO_Unknown;
     }
-
-    if s.keepalive && !x_setsockopt(fd, libc::SOL_SOCKET, libc::SO_KEEPALIVE, 1 as c_int) {
-        log_errno(Some(s), 151, eLOG_Warning, errno(), b"[SOCK::Connect]  Failed setsockopt(KEEPALIVE)");
+    if keepalive != 0 {
+        log_errno(Some(s), 151, eLOG_Warning, keepalive, b"[SOCK::Connect]  Failed setsockopt(KEEPALIVE)");
     }
-    if !x_setsockopt(fd, libc::SOL_SOCKET, libc::SO_OOBINLINE, 1 as c_int) {
-        log_errno(Some(s), 135, eLOG_Warning, errno(), b"[SOCK::Connect]  Failed setsockopt(OOBINLINE)");
+    if oobinline != 0 {
+        log_errno(Some(s), 135, eLOG_Warning, oobinline, b"[SOCK::Connect]  Failed setsockopt(OOBINLINE)");
     }
-
-    if (!s.crossexec || s.sslctx.is_some()) && !s_set_cloexec(fd, true) {
-        log_errno(Some(s), 129, eLOG_Warning, errno(), b"[SOCK::Connect]  Cannot set socket close-on-exec mode");
+    if cloexec != 0 {
+        log_errno(Some(s), 129, eLOG_Warning, cloexec, b"[SOCK::Connect]  Cannot set socket close-on-exec mode");
     }
 
     if s.sslctx.is_some() && !x_create_session(s, 131, "Connect") {
@@ -1394,23 +1312,21 @@ fn s_connect(s: &mut SOCK_struct, host: &[u8], port: u16, timeout: Option<STimeo
     let mut n = 0;
     loop {
         /* optionally auto-resume if interrupted */
-        // Safety: the size is that of the address
-        if unsafe { libc::connect(fd, (&raw const addr).cast(), size_of::<libc::sockaddr_in>() as libc::socklen_t) } == 0 {
-            error = 0;
+        error = s.sock.as_ref().map_or(0, |sock| x_error(sock.connect(&addr)));
+        if error == 0 {
             break;
         }
-        error = errno();
-        if error != libc::EINTR || s.i_on_sig == eOn || (s.i_on_sig == eDefault && s_InterruptOnSignal == eOn) {
+        if error != net::EINTR || s.i_on_sig == eOn || (s.i_on_sig == eDefault && s_InterruptOnSignal == eOn) {
             break;
         }
         n = 1;
     }
 
-    if error != 0 && ((n == 0 && error != libc::EINPROGRESS) || (n != 0 && error != libc::EALREADY)) && error != libc::EWOULDBLOCK {
+    if error != 0 && ((n == 0 && error != net::EINPROGRESS) || (n != 0 && error != net::EALREADY)) && error != net::EWOULDBLOCK {
         let status;
-        if error != libc::EINTR {
+        if error != net::EINTR {
             log_errno(Some(s), 25, if s.log != eOff { eLOG_Error } else { eLOG_Trace }, error, b"[SOCK::Connect]  Failed connect()");
-            status = if error == libc::ECONNREFUSED { eIO_Closed } else { eIO_Unknown };
+            status = if error == net::ECONNREFUSED { eIO_Closed } else { eIO_Unknown };
         } else {
             status = eIO_Interrupt;
         }
@@ -1468,7 +1384,7 @@ fn x_ssl_host(init: &SSOCK_Init) -> Option<string> {
 
 fn x_new_sock(x_id: u32, flags: TSOCK_Flags) -> Box<SOCK_struct> {
     Box::new(SOCK_struct {
-        sock: SOCK_INVALID,
+        sock: None,
         id: x_id,
         host: 0,
         port: 0,
@@ -1532,15 +1448,10 @@ pub fn sock_create_on_top_internal(orig: &mut SOCK_struct, init: &SSOCK_Init, fl
 
     let mut keep = fSOCK_KeepEvent;
     let mut keep_ctx = false;
-    let fd = orig.sock;
-    let mut oldfd = SOCK_INVALID;
-    if fd == SOCK_INVALID {
+    if orig.sock.is_none() {
         return (eIO_Closed, None);
     }
-    if !orig.keep {
-        orig.keep = true;
-        oldfd = fd;
-    }
+    let was_kept = core::mem::replace(&mut orig.keep, true);
     if orig.sslctx.is_none() == (flags & fSOCK_Secure == 0) {
         keep |= fSOCK_KeepPending;
         if flags & fSOCK_Secure != 0 {
@@ -1550,14 +1461,13 @@ pub fn sock_create_on_top_internal(orig: &mut SOCK_struct, init: &SSOCK_Init, fl
     }
     let myport = orig.myport;
     s_close(orig, 0, keep);
-    if oldfd != SOCK_INVALID {
-        orig.keep = false;
-    }
+    orig.keep = was_kept;
 
     /* initialize internals */
     if s_init_api(flags & fSOCK_Secure != 0) != eIO_Success {
-        if oldfd != SOCK_INVALID {
-            orig.sock = oldfd;
+        if was_kept {
+            x_let_go(&mut orig.sock);
+        } else {
             s_close(orig, 2 /* re-close */, fSOCK_KeepNone);
         }
         return (eIO_NotSupported, None);
@@ -1573,7 +1483,7 @@ pub fn sock_create_on_top_internal(orig: &mut SOCK_struct, init: &SSOCK_Init, fl
 
     /* create and fill in a socket handle */
     let mut s = x_new_sock(x_id, flags);
-    s.sock = fd;
+    s.sock = orig.sock.take();
     s.host = orig.host;
     s.port = orig.port;
     s.myport = myport;
@@ -1593,8 +1503,8 @@ pub fn sock_create_on_top_internal(orig: &mut SOCK_struct, init: &SSOCK_Init, fl
             s.pending = orig.pending;
             s.x_raw = core::mem::take(&mut orig.x_raw);
         } else if !x_create_session(&mut s, 132, "CreateOnTop") {
-            if oldfd == SOCK_INVALID {
-                s.sock = SOCK_INVALID; /* not to be closed */
+            if was_kept {
+                x_let_go(&mut s.sock); /* not to be closed */
             }
             return (eIO_NotSupported, None);
         }
@@ -1609,17 +1519,24 @@ pub fn sock_create_on_top_internal(orig: &mut SOCK_struct, init: &SSOCK_Init, fl
     s.w_len = buf_size(&s.w_buf);
 
     let cloexec = !s.crossexec || s.sslctx.is_some();
-    if (!orig.crossexec || orig.sslctx.is_some()) != cloexec && !s_set_cloexec(fd, cloexec) {
-        log_errno(Some(&s), 124, eLOG_Warning, errno(), b"[SOCK::CreateOnTop]  Cannot modify socket close-on-exec mode");
+    if (!orig.crossexec || orig.sslctx.is_some()) != cloexec
+        && let Some(Err(error)) = s.sock.as_ref().map(|sock| net::set_cloexec(sock, cloexec))
+    {
+        log_errno(Some(&s), 124, eLOG_Warning, errno(&error), b"[SOCK::CreateOnTop]  Cannot modify socket close-on-exec mode");
     }
 
     /* success */
     (eIO_Success, Some(s))
 }
 
+/// Forgets a handle without closing it
+fn x_let_go(sock: &mut Option<Socket>) {
+    core::mem::forget(sock.take());
+}
+
 /// Shutdown the connection in only one or both directions
 pub fn sock_shutdown(s: &mut SOCK_struct, dir: EIO_Event) -> EIO_Status {
-    if s.sock == SOCK_INVALID {
+    if s.sock.is_none() {
         CORE_LOG_X!(Connect_Socket, 54, eLOG_Error, s_id(s), "[SOCK::Shutdown]  Invalid socket");
         return eIO_Closed;
     }
@@ -1632,13 +1549,18 @@ pub fn sock_shutdown(s: &mut SOCK_struct, dir: EIO_Event) -> EIO_Status {
 
 /// Destroy the SOCK handle, closing the socket: `SOCK_Close()`, aka `SOCK_Destroy()`
 pub fn sock_close(mut sock: SOCK) -> EIO_Status {
-    if sock.sock == SOCK_INVALID { eIO_Closed } else { s_close(&mut sock, 0, fSOCK_KeepNone) }
+    if sock.sock.is_none() {
+        return eIO_Closed;
+    }
+    let status = s_close(&mut sock, 0, fSOCK_KeepNone);
+    x_let_go(&mut sock.sock);
+    status
 }
 
 /// Block on the socket until either read/write (dep. on "event") is available or timeout expires (if "timeout" is NULL then assume it
 /// infinite).
 pub fn sock_wait(s: &mut SOCK_struct, mut event: EIO_Event, timeout: Option<STimeout>) -> EIO_Status {
-    if s.sock == SOCK_INVALID {
+    if s.sock.is_none() {
         CORE_LOG_X!(Connect_Socket, 56, eLOG_Error, s_id(s), "[SOCK::Wait]  Invalid socket");
         return eIO_Unknown;
     }
@@ -1737,7 +1659,7 @@ pub fn sock_read(s: &mut SOCK_struct, buf: &mut [u8], n_read: &mut usize, how: E
     let mut status;
     let mut x_read = 0;
 
-    if s.sock != SOCK_INVALID {
+    if s.sock.is_some() {
         match how {
             eIO_ReadPeek => status = s_read(s, buf, &mut x_read, 1),
             eIO_ReadPlain => status = s_read(s, buf, &mut x_read, 0),
@@ -1767,7 +1689,7 @@ pub fn sock_read(s: &mut SOCK_struct, buf: &mut [u8], n_read: &mut usize, how: E
 
 /// Push the specified data back to the socket input queue (in the socket's internal read buffer).
 pub fn sock_pushback(s: &mut SOCK_struct, data: &[u8]) -> EIO_Status {
-    if s.sock == SOCK_INVALID {
+    if s.sock.is_none() {
         CORE_LOG_X!(Connect_Socket, 67, eLOG_Error, s_id(s), "[SOCK::Pushback]  Invalid socket");
         return eIO_Closed;
     }
@@ -1780,7 +1702,7 @@ pub fn sock_status(s: &SOCK_struct, direction: EIO_Event) -> EIO_Status {
     if !matches!(direction, eIO_Open | eIO_Read | eIO_Write) {
         return eIO_InvalidArg;
     }
-    if s.sock == SOCK_INVALID {
+    if s.sock.is_none() {
         return if direction != eIO_Open { eIO_Unknown } else { eIO_Closed };
     }
     if !s.connected || s.pending {
@@ -1805,7 +1727,7 @@ pub fn sock_write(s: &mut SOCK_struct, data: &[u8], n_written: &mut usize, how: 
     let mut status;
     let mut x_written = 0;
 
-    if s.sock != SOCK_INVALID {
+    if s.sock.is_some() {
         match how {
             eIO_WritePlain => status = s_write(s, data, &mut x_written),
             eIO_WritePersist => {
@@ -1834,7 +1756,7 @@ pub fn sock_write(s: &mut SOCK_struct, data: &[u8], n_written: &mut usize, how: 
 
 /// If there is outstanding connection or output data pending, cancel it.
 pub fn sock_abort(s: &mut SOCK_struct) -> EIO_Status {
-    if s.sock == SOCK_INVALID {
+    if s.sock.is_none() {
         CORE_LOG_X!(Connect_Socket, 71, eLOG_Warning, s_id(s), "[SOCK::Abort]  Invalid socket");
         return eIO_Closed;
     }
@@ -1843,13 +1765,13 @@ pub fn sock_abort(s: &mut SOCK_struct) -> EIO_Status {
 
 /// By default, TCP/IP stack is allowed to delay the sending of incomplete packets; "on_off" disables (or enables) that.
 pub fn sock_disable_os_send_delay(s: &mut SOCK_struct, on_off: bool) {
-    if s.sock == SOCK_INVALID {
+    if s.sock.is_none() {
         CORE_LOG_X!(Connect_Socket, 156, eLOG_Warning, s_id(s), "[SOCK::DisableOSSendDelay]  Invalid socket");
         return;
     }
-    if !x_setsockopt(s.sock, libc::IPPROTO_TCP, libc::TCP_NODELAY, on_off as c_int) {
+    if let Some(Err(error)) = s.sock.as_ref().map(|sock| sock.set_tcp_nodelay(on_off)) {
         let what: &[u8] = if on_off { b"[SOCK::DisableOSSendDelay]  Failed setsockopt(TCP_NODELAY)" } else { b"[SOCK::DisableOSSendDelay]  Failed setsockopt(!TCP_NODELAY)" };
-        log_errno(Some(s), 75, eLOG_Warning, errno(), what);
+        log_errno(Some(s), 75, eLOG_Warning, errno(&error), what);
     }
 }
 
@@ -2022,4 +1944,29 @@ pub fn sock_host_port_to_string(host: u32, port: u16) -> String {
         x_buf += &format!(":{port}");
     }
     x_buf
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    /// Against the function of the system
+    #[test]
+    fn addresses() {
+        unsafe extern "C" {
+            fn inet_addr(cp: *const core::ffi::c_char) -> u32;
+        }
+        let mut random = 1u64;
+        let mut valid = 0;
+        for _ in 0..200000 {
+            let mut text = vec![];
+            for _ in 0..8 {
+                random = random.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                let parts: [&[u8]; 20] = [b".", b".", b".", b".", b"1", b"25", b"0", b"255", b"256", b"0x", b"7f", b"8", b"65536", b"4294967295", b" ", b"", b"", b"", b"", b"010"];
+                text.extend_from_slice(parts[(random >> 33) as usize % parts.len()]);
+            }
+            let expected = unsafe { inet_addr(std::ffi::CString::new(&text[..]).unwrap().as_ptr()) };
+            valid += (expected != u32::MAX) as i32;
+            assert_eq!(super::inet_addr(&text), expected, "{:?}", String::from_utf8_lossy(&text));
+        }
+        assert!(valid > 1000);
+    }
 }

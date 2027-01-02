@@ -2,6 +2,7 @@
 //!
 //! A class that is derived from another with options has that other as its `base`, which the program's arguments have a
 //! reference to as well. `CDebugArgs` has no options, as in NCBI's release builds.
+use ncbi_toolkit::c_compat::path_of_bytes;
 use super::blast_input::CInputException;
 use super::blast_input_aux::*;
 use super::cmdline_flags::*;
@@ -54,7 +55,6 @@ use ncbi_toolkit::{NCBI_THROW, STR};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::CString;
-use std::os::unix::ffi::OsStrExt;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -2081,7 +2081,7 @@ pub struct CBlastDatabaseArgs {
 
 /// `CNcbiIfstream`: a file that can't be opened reads as an empty one
 fn s_open(filename: &[u8]) -> CNcbiIstream {
-    match std::fs::File::open(std::ffi::OsStr::from_bytes(filename)) {
+    match std::fs::File::open(path_of_bytes(filename)) {
         Ok(f) => CNcbiIstream::new(Box::new(f)),
         Err(_) => CNcbiIstream::from_string(string::new()),
     }

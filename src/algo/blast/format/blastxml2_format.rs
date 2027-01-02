@@ -1,4 +1,5 @@
 //! algo/blast/format/blastxml2_format: Formatting of BLAST results as XML2 and JSON, using the BLAST XML2 schema.
+use ncbi_toolkit::c_compat::path_of_bytes;
 use super::blastfmtutil::*;
 use super::blastxml_format::{find_bytes, s_get_blast_publication, s_get_translation_frame, s_next_subject, s_round_double};
 use crate::algo::blast::api::blast_types::EProgram;
@@ -27,9 +28,8 @@ use ncbi_toolkit::serial::objostrjson::CObjectOStreamJson;
 use ncbi_toolkit::serial::objostrxml::CObjectOStreamXml;
 use ncbi_toolkit::{NCBI_THROW, STR};
 use std::borrow::Cow;
-use std::ffi::OsStr;
+
 use std::fs::File;
-use std::os::unix::ffi::OsStrExt;
 
 /// Interface for obtaining data for BLAST XML2 report
 pub trait IBlastXML2ReportData {
@@ -457,7 +457,7 @@ pub fn blast_xml2_format_report(data: &dyn IBlastXML2ReportData, out_stream: &CN
 }
 
 fn s_open_output_file(file_name: &[u8]) -> Result<CNcbiOstream, CException> {
-    match File::create(OsStr::from_bytes(file_name)) {
+    match File::create(path_of_bytes(file_name)) {
         Ok(file) => Ok(CNcbiOstream::new(Box::new(file))),
         Err(_) => NCBI_THROW!(CArgException, eInvalidArg, "Cannot open output file"),
     }

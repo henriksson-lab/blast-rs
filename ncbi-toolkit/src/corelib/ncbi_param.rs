@@ -1,6 +1,7 @@
 //! corelib/ncbi_param: parameters from the environment or the configuration file.
 //!
 //! Left out: the parameter classes, which add a cache to these functions, and setting values.
+use crate::c_compat::os_of_bytes;
 use super::ncbiapp::CNcbiApplicationAPI;
 use super::ncbidiag::{eDiag_Error, err_post};
 use super::ncbiexpt::CException;
@@ -8,12 +9,11 @@ use super::ncbistr::NStr;
 use super::string;
 use crate::{NCBI_THROW, STR};
 use std::collections::BTreeSet;
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::sync::Mutex;
 
 /// `CNcbiEnvironment::Get`: empty if missing.
 pub fn get_env(name: &[u8]) -> string {
-    std::env::var_os(std::ffi::OsStr::from_bytes(name)).map(|v| v.into_vec()).unwrap_or_default()
+    std::env::var_os(os_of_bytes(name)).map(|v| v.into_encoded_bytes()).unwrap_or_default()
 }
 
 fn s_get_env_var_name(section: &str, variable: &str, env_var_name: &str) -> string {

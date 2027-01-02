@@ -107,6 +107,7 @@ for i, r in enumerate(rows):
     ps = [re.match(r'(?:mut )?(\w+): (.*)', p, re.S).groups() for p in split(k.group(1))]
     ps = [(a, re.sub(r'\s+', ' ', t)) for a, t in ps]
     cps = [c.get('name') for c in n['inner'] if c['kind'] == 'ParmVarDecl']
+    void = {c.get('name') for c in n['inner'] if c['kind'] == 'ParmVarDecl' and re.fullmatch(r'(const )?void \*', c['type']['qualType'])}
     left = rewritten.get(r['c_name'], set())
     more = {x[1:] for x in left if x[0] == '+'}
     left = {x for x in left if x[0] == '-'}
@@ -152,7 +153,7 @@ for i, r in enumerate(rows):
             rp.append(f'({ty}, {a} as *const c_void)'); cp.append((ty, c))
 
     for (a, t), c in zip(ps, kept):
-        if c:
+        if c and not (c in void and not t.startswith('*')):          # `void*` may point to a pointer, where the port has a reference
             if a + '?' not in exclude.get(r['c_name'], ()):          # `name?`: not even whether it is null
                 add(a, c, t, rv, cv)
             ptr(a, c, t)

@@ -36,9 +36,8 @@ impl CUsageReportAPI {
             return false;
         }
         let Some(do_not_track) = std::env::var_os("DO_NOT_TRACK") else { return true };
-        use std::os::unix::ffi::OsStrExt;
         // any other value than false is a yes
-        matches!(NStr::string_to_bool(do_not_track.as_bytes()), Ok(false))
+        matches!(NStr::string_to_bool(do_not_track.as_encoded_bytes()), Ok(false))
     }
 
     pub fn set_enabled(enable: bool) {

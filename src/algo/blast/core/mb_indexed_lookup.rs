@@ -1,6 +1,5 @@
 //! Port of `include/algo/blast/core/mb_indexed_lookup.h` (NCBI BLAST+ 2.17.0).
 
-use core::ffi::c_ulong;
 use crate::algo::blast::core::blast_extend::BlastInitHitList;
 
 // ===== include/algo/blast/core/mb_indexed_lookup.h =====
@@ -15,7 +14,7 @@ pub const eHasResults: EOidState = eNoResults + 1;
 pub const eNotIndexed: EOidState = eHasResults + 1;
 
 /// Function pointer type to retrieve hits from an indexed database
-pub type T_MB_IdbGetResults = Option<unsafe extern "C-unwind" fn(i32, i32, *mut BlastInitHitList) -> c_ulong>;
+pub type T_MB_IdbGetResults = Option<unsafe extern "C-unwind" fn(i32, i32, *mut BlastInitHitList) -> u64>;
 
 /// Function pointer type to check index seeds availability for oid.
 pub type T_MB_IdbCheckOid = Option<unsafe extern "C-unwind" fn(i32, *mut i32) -> i32>;

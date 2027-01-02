@@ -103,7 +103,7 @@ impl CChunkInitGuard<'_> {
 
 impl Drop for CChunkInitGuard<'_> {
     fn drop(&mut self) {
-        unsafe { self.0.m_LoadMutex.unlock() };
+        self.0.m_LoadMutex.unlock();
     }
 }
 

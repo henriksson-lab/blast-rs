@@ -2,6 +2,7 @@
 //!
 //! `CSeqDBIter` and `CSeqDBSequence`, which nothing uses, are left out.
 //! `ExtractBlastDefline` is `extract_blast_defline` in `seqdbvol`.
+use crate::c_compat::path_of_bytes;
 use super::r#impl::seqdbatlas::CSeqDBAtlas;
 use super::r#impl::seqdbgeneral::{SSeqDBSlice, seq_db_map_find};
 use super::r#impl::seqdbvol::TRangeList;
@@ -373,7 +374,7 @@ impl CSeqDB {
         let mut retv = CTime::default();
         for vol in &vols {
             let r#fn = STR!(vol, if seqtype == ESeqType::eProtein { ".pin" } else { ".nin" });
-            let Ok(f) = std::fs::read(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(&r#fn)) else {
+            let Ok(f) = std::fs::read(path_of_bytes(&r#fn)) else {
                 continue;
             };
             // The length of the title follows two numbers, then the title, and the same for the date.
@@ -994,7 +995,7 @@ fn s_remove_alias_components(finder: &mut CBlastDbFinder) {
         if path.last() != Some(&b'l') {
             continue;
         }
-        let Ok(r#in) = std::fs::read(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(&path)) else {
+        let Ok(r#in) = std::fs::read(path_of_bytes(&path)) else {
             continue;
         };
         for line in r#in.split(|&c| c == b'\n') {

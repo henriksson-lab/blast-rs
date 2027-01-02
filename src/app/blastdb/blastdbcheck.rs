@@ -2,6 +2,7 @@
 //!
 //! Left out: the number of threads of `CDirTest`, which the original doesn't use either.
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
+use ncbi_toolkit::c_compat::path_of_bytes;
 use crate::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParams};
 use crate::algo::blast::api::rps_aux::*;
 use crate::algo::blast::api::version::{blast_version_print, version_info_print};
@@ -28,8 +29,7 @@ use ncbi_toolkit::util::random_gen::CRandom;
 use ncbi_toolkit::STR;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
-use std::ffi::OsStr;
-use std::os::unix::ffi::OsStrExt;
+
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -489,7 +489,7 @@ impl CAliasTest {
         let (mut oidlist, mut gilist, mut nseq, mut mem_bit, mut first_oid, mut last_oid, mut maxoid, mut maxlen) = (-1, -1, -1, -1, -1, -1, -1, -1);
 
         // open and parse the file
-        let is = match std::fs::File::open(OsStr::from_bytes(name)) {
+        let is = match std::fs::File::open(path_of_bytes(name)) {
             Ok(f) => CNcbiIstream::from_file(f),
             Err(_) => CNcbiIstream::from_string(string::new()),
         };

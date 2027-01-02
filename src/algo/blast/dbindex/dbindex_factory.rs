@@ -15,7 +15,6 @@ use ncbi_toolkit::objmgr::object_manager::CObjectManager;
 use ncbi_toolkit::objmgr::scope::CScope;
 use ncbi_toolkit::objmgr::seq_vector::CSeqVector;
 use ncbi_toolkit::objmgr::util::seqtitle::get_title;
-use core::ffi::c_ulong;
 use core::ptr::null_mut;
 use std::io::Write;
 use std::sync::Arc;
@@ -219,9 +218,9 @@ struct SLIdMapElement {
 struct CSubjectMap_Factory {
     // CSubjectMap_Factory_Base
     /// Max size of a chunk in bases.
-    chunk_size_: c_ulong,
+    chunk_size_: u64,
     /// Length of overlap between consequtive chunks of one sequence.
-    chunk_overlap_: c_ulong,
+    chunk_overlap_: u64,
     /// Number of the last sequence whose data has been comitted.
     committed_: TSeqNum,
     /// Number of the last valid chunk.
@@ -239,9 +238,9 @@ struct CSubjectMap_Factory {
     /// Object to manage masked positions.
     mask_helper_: CMaskHelper,
     /// Stride to use when creating the index.
-    stride_: c_ulong,
+    stride_: u64,
     /// Min offset to be used in the index.
-    min_offset_: c_ulong,
+    min_offset_: u64,
 
     // CSubjectMap_Factory_TBase
     /// Set of chunks.
@@ -389,7 +388,7 @@ impl CSubjectMap_Factory {
     /// `CSubjectMap_Factory_TBase::AddSequenceChunk`: append the next chunk of the input sequence to the subject map.
     /// `seq_off`: start of its data in the sequence store. False if there was no more chunk.
     fn tbase_add_sequence_chunk(&mut self, seq_off: usize) -> Result<bool, CException> {
-        let chunk_start = ((self.chunk_size_ - self.chunk_overlap_) * self.c_chunk_ as c_ulong) as TSeqPos;
+        let chunk_start = ((self.chunk_size_ - self.chunk_overlap_) * self.c_chunk_ as u64) as TSeqPos;
         self.c_chunk_ += 1;
         let c_seq_ = self.c_seq_.as_ref().filter(|seq| chunk_start < seq.size());
         let Some(c_seq_) = c_seq_ else {
@@ -397,7 +396,7 @@ impl CSubjectMap_Factory {
             return Ok(false);
         };
 
-        let chunk_end = ((chunk_start as c_ulong + self.chunk_size_) as TSeqPos).min(c_seq_.size());
+        let chunk_end = ((chunk_start as u64 + self.chunk_size_) as TSeqPos).min(c_seq_.size());
         let chunk_len = chunk_end - chunk_start;
         let mut segs: Vec<SSeqSeg> = vec![];
 
@@ -465,7 +464,7 @@ impl CSubjectMap_Factory {
     fn add_sequence_chunk(&mut self, overflow: &mut bool) -> Result<bool, CException> {
         *overflow = false;
         let starting = self.c_chunk_ == 0;
-        let chunk_start = ((self.chunk_size_ - self.chunk_overlap_) * self.c_chunk_ as c_ulong) as TSeqPos;
+        let chunk_start = ((self.chunk_size_ - self.chunk_overlap_) * self.c_chunk_ as u64) as TSeqPos;
         let seq_off = if starting {
             self.seq_store_.len()
         } else {
@@ -478,7 +477,7 @@ impl CSubjectMap_Factory {
 
         let seqlen = self.x_seq_size();
         let length_limit: TSeqPos = 1 << (self.offset_bits_ - 1);
-        let chunk_end = ((chunk_start as c_ulong + self.chunk_size_) as TSeqPos).min(seqlen);
+        let chunk_end = ((chunk_start as u64 + self.chunk_size_) as TSeqPos).min(seqlen);
         let chunk_len = chunk_end - chunk_start;
 
         if self.lid_map_.is_empty() || self.cur_lid_len_ + chunk_len > length_limit {
@@ -544,15 +543,15 @@ impl CSubjectMap_Factory {
     #[inline]
     fn check_offset(&self, seq: *const u8, off: TSeqPos) -> bool {
         let (_, off) = self.x_find_lid(seq, off);
-        (off as c_ulong).is_multiple_of(self.stride_)
+        (off as u64).is_multiple_of(self.stride_)
     }
 
     /// Encode an offset.
     #[inline]
     fn make_offset(&self, seq: *const u8, off: TSeqPos) -> TWord {
         let (lid, mut off) = self.x_find_lid(seq, off);
-        off = (off as c_ulong / self.stride_) as TSeqPos;
-        off = (off as c_ulong + self.min_offset_) as TSeqPos;
+        off = (off as u64 / self.stride_) as TSeqPos;
+        off = (off as u64 + self.min_offset_) as TSeqPos;
         ((lid << self.offset_bits_) + off as usize) as TWord
     }
 
@@ -820,9 +819,9 @@ struct COffsetList {
     /// Offset list data storage.
     data_: CData,
     /// Minimum offset used by the index.
-    min_offset_: c_ulong,
+    min_offset_: u64,
     /// Max multiple of the stride that lists are sorted by.
-    mult_: c_ulong,
+    mult_: u64,
 }
 
 impl COffsetList {
@@ -847,11 +846,11 @@ impl COffsetList {
         let mut cit = self.data_.begin();
         while !cit.eq(&end) {
             let v = cit.get();
-            if (v as c_ulong) < min_offset {
+            if (v as u64) < min_offset {
                 write_word(os, v);
                 cit.next();
                 write_word(os, cit.get());
-            } else if (v as c_ulong).is_multiple_of(mult) {
+            } else if (v as u64).is_multiple_of(mult) {
                 write_word(os, v);
             }
             cit.next();
@@ -865,7 +864,7 @@ impl COffsetList {
             }
             let mut cit = self.data_.begin();
             while !cit.eq(&end) {
-                let v = cit.get() as c_ulong;
+                let v = cit.get() as u64;
                 if v < min_offset {
                     cit.next();
                 } else {
@@ -905,7 +904,7 @@ impl COffsetList {
         let mut i = 0u32;
         while i < self.data_.size() {
             let v = it.get();
-            if (v as c_ulong) < self.min_offset_ {
+            if (v as u64) < self.min_offset_ {
                 flag = true;
                 i += 1;
                 it.next();
@@ -937,13 +936,13 @@ struct COffsetData_Factory<'a> {
     /// Current total number of offsets.
     total_: TWord,
     /// Hash key width in bases.
-    hkey_width_: c_ulong,
+    hkey_width_: u64,
     /// Last processed chunk.
     last_seq_: TSeqNum,
     /// Index options.
     options_: &'a SOptions,
     /// Number of bits to represent special offset prefix.
-    code_bits_: c_ulong,
+    code_bits_: u64,
 }
 
 impl<'a> COffsetData_Factory<'a> {
@@ -1018,12 +1017,12 @@ impl<'a> COffsetData_Factory<'a> {
         let mut end_diff = stop - curr;
         let stride = self.options_.stride;
 
-        if start_diff as c_ulong <= stride || end_diff as c_ulong <= stride {
-            if start_diff as c_ulong > stride {
+        if start_diff as u64 <= stride || end_diff as u64 <= stride {
+            if start_diff as u64 > stride {
                 start_diff = 0;
             }
 
-            if end_diff as c_ulong > stride {
+            if end_diff as u64 > stride {
                 end_diff = 0;
             }
 
@@ -1039,7 +1038,7 @@ impl<'a> COffsetData_Factory<'a> {
         let nmer_mask: TWord = (1u32.wrapping_shl(2 * self.hkey_width_ as u32)).wrapping_sub(1);
         const letter_mask: u8 = 0x3;
         let mut nmer: TWord = 0;
-        let mut count: c_ulong = 0;
+        let mut count: u64 = 0;
 
         for curr in start..stop {
             let unit = *seq.add((curr / CR) as usize);

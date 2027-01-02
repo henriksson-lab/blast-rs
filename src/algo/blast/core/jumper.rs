@@ -1,6 +1,5 @@
 //! Port of `src/algo/blast/core/jumper.c` and `src/algo/blast/core/jumper.h` (NCBI BLAST+ 2.17.0).
 
-use core::ffi::{c_long, c_void};
 use core::ptr::{null, null_mut};
 use ncbi_toolkit::c_compat::qsort_array;
 use ncbi_toolkit::c_compat::getenv;
@@ -881,7 +880,7 @@ pub unsafe extern "C-unwind" fn jumper_extend_right_compressed(
         /* note that we are not penalizing gaps */
         /* save the length of the ungapped extension */
         if is_ungapped != 0 && (*jp).dcp != (*jp).dcq {
-            *ungapped_ext_len = (cp.offset_from(query) as c_long - 1) as i32;
+            *ungapped_ext_len = (cp.offset_from(query) as i64 - 1) as i32;
             is_ungapped = FALSE;
         }
 
@@ -1099,7 +1098,7 @@ pub unsafe fn jumper_extend_right_compressed_with_traceback(
 
         /* save the length of the ungapped extension */
         if is_ungapped != 0 && (*jp).dcp != (*jp).dcq {
-            *ungapped_ext_len = (cp.offset_from(query) as c_long - 1) as i32;
+            *ungapped_ext_len = (cp.offset_from(query) as i64 - 1) as i32;
             is_ungapped = FALSE;
         }
 
@@ -1355,7 +1354,7 @@ pub unsafe fn jumper_extend_right_compressed_with_traceback_optimal(
 
         /* save the length of the ungapped extension */
         if is_ungapped != 0 && (*jp).dcp != (*jp).dcq {
-            *ungapped_ext_len = (cp.offset_from(query) as c_long - 1) as i32;
+            *ungapped_ext_len = (cp.offset_from(query) as i64 - 1) as i32;
             is_ungapped = FALSE;
         }
 
@@ -1741,7 +1740,7 @@ pub unsafe fn jumper_extend_right_with_traceback(
 
         /* save the length of the ungapped extension */
         if is_ungapped != 0 && (*jp).dcp != (*jp).dcq {
-            *ungapped_ext_len = (cp.offset_from(query) as c_long - 1) as i32;
+            *ungapped_ext_len = (cp.offset_from(query) as i64 - 1) as i32;
             is_ungapped = FALSE;
         }
 
@@ -2946,12 +2945,12 @@ pub unsafe extern "C-unwind" fn s_save_subject_overhangs(
     0
 }
 
-pub unsafe extern "C" fn s_compare_offset_pairs_by_diag_query(a: *const c_void, b: *const c_void) -> i32 {
-    let first: *mut BlastOffsetPair = a.cast_mut().cast();
-    let second: *mut BlastOffsetPair = b.cast_mut().cast();
+pub unsafe fn s_compare_offset_pairs_by_diag_query(a: &BlastOffsetPair, b: &BlastOffsetPair) -> i32 {
+    let first = a.qs_offsets;
+    let second = b.qs_offsets;
 
-    let first_diag: i32 = ((*first).qs_offsets.s_off.wrapping_sub((*first).qs_offsets.q_off)) as i32;
-    let second_diag: i32 = ((*second).qs_offsets.s_off.wrapping_sub((*second).qs_offsets.q_off)) as i32;
+    let first_diag: i32 = first.s_off.wrapping_sub(first.q_off) as i32;
+    let second_diag: i32 = second.s_off.wrapping_sub(second.q_off) as i32;
 
     if first_diag < second_diag {
         return -1;
@@ -2960,17 +2959,17 @@ pub unsafe extern "C" fn s_compare_offset_pairs_by_diag_query(a: *const c_void, 
         return 1;
     }
 
-    if (*first).qs_offsets.q_off < (*second).qs_offsets.q_off {
+    if first.q_off < second.q_off {
         return -1;
     }
-    if (*first).qs_offsets.q_off > (*second).qs_offsets.q_off {
+    if first.q_off > second.q_off {
         return 1;
     }
 
-    if (*first).qs_offsets.s_off < (*second).qs_offsets.s_off {
+    if first.s_off < second.s_off {
         return -1;
     }
-    if (*first).qs_offsets.s_off > (*second).qs_offsets.s_off {
+    if first.s_off > second.s_off {
         return 1;
     }
 
@@ -3177,7 +3176,7 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
     is critical to reduce as much as possible all work that is not the
     actual examination of sequence data */
     /* Sort word hits by diagnal, query, and subject position */
-    qsort_array::<BlastOffsetPair>(offset_pairs, num_hits as usize, |a, b| s_compare_offset_pairs_by_diag_query(a.cast(), b.cast()));
+    qsort_array::<BlastOffsetPair>(offset_pairs, num_hits as usize, |a, b| s_compare_offset_pairs_by_diag_query(&*a, &*b));
 
     while index < num_hits {
         let mut s_offset: i32 = (*offset_pairs.offset(index as isize)).qs_offsets.s_off as i32;

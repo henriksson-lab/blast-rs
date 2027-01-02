@@ -1,6 +1,7 @@
 //! corelib/ncbiapp: the running application: its configuration, arguments and messages.
 //!
 //! Left out: the log of the application's start and stop, limits on memory and time, and `NCBI_CONFIG__LOG__*`.
+use crate::c_compat::path_of_bytes;
 use crate::corelib::ncbithr::CThread;
 use super::ncbi_param::get_env;
 use super::ncbiargs::{CArgDescriptions, CArgException, CArgHelpException, CArgs, THideStdArgs, s_ArgCfgFile, s_ArgDelimiter, s_ArgDryRun, s_ArgFullVersion, s_ArgFullVersionJson, s_ArgFullVersionXml, s_ArgLogFile, s_ArgVersion};
@@ -14,7 +15,6 @@ use super::ncbistre::CNcbiOstream;
 use super::version::CVersionAPI;
 use super::string;
 use crate::{NCBI_THROW, STR};
-use std::os::unix::ffi::OsStrExt;
 use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::{Arc, OnceLock};
 
@@ -259,8 +259,7 @@ fn s_try_main(app: &mut dyn CNcbiApplication, setup: &mut CAppSetup, conf: &stri
 /// `AppMain`: runs the program with the arguments of the process. Returns the exit code. The first argument is the name of the
 /// program, which in the original is that of the executable. The rest is as if it had been called by that name.
 pub fn app_main(app: &mut dyn CNcbiApplication) -> i32 {
-    use std::os::unix::ffi::OsStringExt;
-    let mut argv: Vec<string> = std::env::args_os().map(|a| a.into_vec()).collect();
+    let mut argv: Vec<string> = std::env::args_os().map(|a| a.into_encoded_bytes()).collect();
     let mut exe = CNcbiApplicationAPI::find_program_executable_path(&argv.remove(0));
     for path in [&mut exe.0, &mut exe.1] {
         path.truncate(path.iter().rposition(|&c| c == b'/').map_or(0, |i| i + 1));
@@ -311,7 +310,7 @@ fn s_mac_arg_munging(argv: &mut Vec<string>, exepath: &string) {
         return;
     }
     // arguments are separated by whitespace. Can be on more than one line.
-    if let Ok(text) = std::fs::read(std::ffi::OsStr::from_bytes(&STR!(exepath, ".args"))) {
+    if let Ok(text) = std::fs::read(path_of_bytes(&STR!(exepath, ".args"))) {
         argv.extend(text.split(|c| b" \t\n\r\x0b\x0c".contains(c)).filter(|x| !x.is_empty()).map(|x| x.to_vec()));
     }
 }

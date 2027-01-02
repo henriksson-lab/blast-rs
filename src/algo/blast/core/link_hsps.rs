@@ -1,6 +1,5 @@
 //! Port of `include/algo/blast/core/link_hsps.h` and `src/algo/blast/core/link_hsps.c` (NCBI BLAST+ 2.17.0).
 
-use core::ffi::c_void;
 use core::ptr::null_mut;
 use ncbi_toolkit::c_compat::qsort_array;
 use crate::algo::blast::core::blast_def::{CODON_LENGTH, NUM_FRAMES, NUM_STRANDS};
@@ -113,36 +112,25 @@ pub struct LinkHelpStruct {
 ///  @param v1 first HSP in list [in]
 ///  @param v2 second HSP in list [in]
 ///  @return -1, 0, or 1 depending on HSPs
-pub unsafe extern "C" fn s_fwd_compare_hs_ps(v1: *const c_void, v2: *const c_void) -> i32 {
-    let hp1: *mut *mut LinkHSPStruct;
-    let hp2: *mut *mut LinkHSPStruct;
-    let h1: *mut BlastHSP;
-    let h2: *mut BlastHSP;
-
-    hp1 = v1.cast_mut().cast();
-    hp2 = v2.cast_mut().cast();
-
-    h1 = (**hp1).hsp;
-    h2 = (**hp2).hsp;
-
-    if (*h1).context < (*h2).context {
+pub fn s_fwd_compare_hs_ps(h1: &BlastHSP, h2: &BlastHSP) -> i32 {
+    if h1.context < h2.context {
         return -1;
     }
-    if (*h1).context > (*h2).context {
+    if h1.context > h2.context {
         return 1;
     }
 
-    if (*h1).query.offset < (*h2).query.offset {
+    if h1.query.offset < h2.query.offset {
         return -1;
     }
-    if (*h1).query.offset > (*h2).query.offset {
+    if h1.query.offset > h2.query.offset {
         return 1;
     }
     /* Necessary in case both HSP's have the same query offset. */
-    if (*h1).subject.offset < (*h2).subject.offset {
+    if h1.subject.offset < h2.subject.offset {
         return -1;
     }
-    if (*h1).subject.offset > (*h2).subject.offset {
+    if h1.subject.offset > h2.subject.offset {
         return 1;
     }
 
@@ -155,21 +143,9 @@ pub unsafe extern "C" fn s_fwd_compare_hs_ps(v1: *const c_void, v2: *const c_voi
 ///  @param v1 first HSP in list [in]
 ///  @param v2 second HSP in list [in]
 ///  @return -1, 0, or 1 depending on HSPs
-pub unsafe extern "C" fn s_fwd_compare_hs_ps_transl(v1: *const c_void, v2: *const c_void) -> i32 {
-    let h1: *mut BlastHSP;
-    let h2: *mut BlastHSP;
-    let hp1: *mut *mut LinkHSPStruct;
-    let hp2: *mut *mut LinkHSPStruct;
-    let context1: i32;
-    let context2: i32;
-
-    hp1 = v1.cast_mut().cast();
-    hp2 = v2.cast_mut().cast();
-    h1 = (**hp1).hsp;
-    h2 = (**hp2).hsp;
-
-    context1 = (*h1).context / (NUM_FRAMES / 2);
-    context2 = (*h2).context / (NUM_FRAMES / 2);
+pub fn s_fwd_compare_hs_ps_transl(h1: &BlastHSP, h2: &BlastHSP) -> i32 {
+    let context1: i32 = h1.context / (NUM_FRAMES / 2);
+    let context2: i32 = h2.context / (NUM_FRAMES / 2);
 
     if context1 < context2 {
         return -1;
@@ -177,17 +153,17 @@ pub unsafe extern "C" fn s_fwd_compare_hs_ps_transl(v1: *const c_void, v2: *cons
         return 1;
     }
 
-    if (*h1).query.offset < (*h2).query.offset {
+    if h1.query.offset < h2.query.offset {
         return -1;
     }
-    if (*h1).query.offset > (*h2).query.offset {
+    if h1.query.offset > h2.query.offset {
         return 1;
     }
     /* Necessary in case both HSP's have the same query offset. */
-    if (*h1).subject.offset < (*h2).subject.offset {
+    if h1.subject.offset < h2.subject.offset {
         return -1;
     }
-    if (*h1).subject.offset > (*h2).subject.offset {
+    if h1.subject.offset > h2.subject.offset {
         return 1;
     }
 
@@ -201,34 +177,24 @@ pub unsafe extern "C" fn s_fwd_compare_hs_ps_transl(v1: *const c_void, v2: *cons
 ///  @param v1 first HSP in list [in]
 ///  @param v2 second HSP in list [in]
 ///  @return -1, 0, or 1 depending on HSPs
-pub unsafe extern "C" fn s_rev_compare_hs_ps(v1: *const c_void, v2: *const c_void) -> i32 {
-    let h1: *mut BlastHSP;
-    let h2: *mut BlastHSP;
-    let hp1: *mut *mut LinkHSPStruct;
-    let hp2: *mut *mut LinkHSPStruct;
-
-    hp1 = v1.cast_mut().cast();
-    hp2 = v2.cast_mut().cast();
-    h1 = (**hp1).hsp;
-    h2 = (**hp2).hsp;
-
-    if (*h1).context < (*h2).context {
+pub fn s_rev_compare_hs_ps(h1: &BlastHSP, h2: &BlastHSP) -> i32 {
+    if h1.context < h2.context {
         return -1;
-    } else if (*h1).context > (*h2).context {
+    } else if h1.context > h2.context {
         return 1;
     }
 
-    if (*h1).query.offset < (*h2).query.offset {
+    if h1.query.offset < h2.query.offset {
         return 1;
     }
-    if (*h1).query.offset > (*h2).query.offset {
+    if h1.query.offset > h2.query.offset {
         return -1;
     }
     /* Necessary in case both HSP's have the same query offset. */
-    if (*h1).subject.offset < (*h2).subject.offset {
+    if h1.subject.offset < h2.subject.offset {
         return 1;
     }
-    if (*h1).subject.offset > (*h2).subject.offset {
+    if h1.subject.offset > h2.subject.offset {
         return -1;
     }
     0
@@ -240,21 +206,9 @@ pub unsafe extern "C" fn s_rev_compare_hs_ps(v1: *const c_void, v2: *const c_voi
 ///  @param v1 first HSP in list [in]
 ///  @param v2 second HSP in list [in]
 ///  @return -1, 0, or 1 depending on HSPs
-pub unsafe extern "C" fn s_rev_compare_hs_ps_transl(v1: *const c_void, v2: *const c_void) -> i32 {
-    let h1: *mut BlastHSP;
-    let h2: *mut BlastHSP;
-    let hp1: *mut *mut LinkHSPStruct;
-    let hp2: *mut *mut LinkHSPStruct;
-    let context1: i32;
-    let context2: i32;
-
-    hp1 = v1.cast_mut().cast();
-    hp2 = v2.cast_mut().cast();
-    h1 = (**hp1).hsp;
-    h2 = (**hp2).hsp;
-
-    context1 = (*h1).context / (NUM_FRAMES / 2);
-    context2 = (*h2).context / (NUM_FRAMES / 2);
+pub fn s_rev_compare_hs_ps_transl(h1: &BlastHSP, h2: &BlastHSP) -> i32 {
+    let context1: i32 = h1.context / (NUM_FRAMES / 2);
+    let context2: i32 = h2.context / (NUM_FRAMES / 2);
 
     if context1 < context2 {
         return -1;
@@ -262,17 +216,17 @@ pub unsafe extern "C" fn s_rev_compare_hs_ps_transl(v1: *const c_void, v2: *cons
         return 1;
     }
 
-    if (*h1).query.offset < (*h2).query.offset {
+    if h1.query.offset < h2.query.offset {
         return 1;
     }
-    if (*h1).query.offset > (*h2).query.offset {
+    if h1.query.offset > h2.query.offset {
         return -1;
     }
     /* Necessary in case both HSP's have the same query offset. */
-    if (*h1).subject.offset < (*h2).subject.offset {
+    if h1.subject.offset < h2.subject.offset {
         return 1;
     }
-    if (*h1).subject.offset > (*h2).subject.offset {
+    if h1.subject.offset > h2.subject.offset {
         return -1;
     }
     0
@@ -287,53 +241,43 @@ pub unsafe extern "C" fn s_rev_compare_hs_ps_transl(v1: *const c_void, v2: *cons
 ///  @param v1 first HSP in list [in]
 ///  @param v2 second HSP in list [in]
 ///  @return -1, 0, or 1 depending on HSPs
-pub unsafe extern "C" fn s_rev_compare_hs_ps_tbn(v1: *const c_void, v2: *const c_void) -> i32 {
-    let h1: *mut BlastHSP;
-    let h2: *mut BlastHSP;
-    let hp1: *mut *mut LinkHSPStruct;
-    let hp2: *mut *mut LinkHSPStruct;
-
-    hp1 = v1.cast_mut().cast();
-    hp2 = v2.cast_mut().cast();
-    h1 = (**hp1).hsp;
-    h2 = (**hp2).hsp;
-
-    if (*h1).context < (*h2).context {
+pub fn s_rev_compare_hs_ps_tbn(h1: &BlastHSP, h2: &BlastHSP) -> i32 {
+    if h1.context < h2.context {
         return -1;
-    } else if (*h1).context > (*h2).context {
+    } else if h1.context > h2.context {
         return 1;
     }
 
-    if SIGN((*h1).subject.frame as i32) != SIGN((*h2).subject.frame as i32) {
-        if (*h1).subject.frame > (*h2).subject.frame {
+    if SIGN(h1.subject.frame as i32) != SIGN(h2.subject.frame as i32) {
+        if h1.subject.frame > h2.subject.frame {
             return 1;
         } else {
             return -1;
         }
     }
 
-    if (*h1).query.offset < (*h2).query.offset {
+    if h1.query.offset < h2.query.offset {
         return 1;
     }
-    if (*h1).query.offset > (*h2).query.offset {
+    if h1.query.offset > h2.query.offset {
         return -1;
     }
-    if (*h1).query.end < (*h2).query.end {
+    if h1.query.end < h2.query.end {
         return 1;
     }
-    if (*h1).query.end > (*h2).query.end {
+    if h1.query.end > h2.query.end {
         return -1;
     }
-    if (*h1).subject.offset < (*h2).subject.offset {
+    if h1.subject.offset < h2.subject.offset {
         return 1;
     }
-    if (*h1).subject.offset > (*h2).subject.offset {
+    if h1.subject.offset > h2.subject.offset {
         return -1;
     }
-    if (*h1).subject.end < (*h2).subject.end {
+    if h1.subject.end < h2.subject.end {
         return 1;
     }
-    if (*h1).subject.end > (*h2).subject.end {
+    if h1.subject.end > h2.subject.end {
         return -1;
     }
     0
@@ -348,21 +292,9 @@ pub unsafe extern "C" fn s_rev_compare_hs_ps_tbn(v1: *const c_void, v2: *const c
 ///  @param v1 first HSP in list [in]
 ///  @param v2 second HSP in list [in]
 ///  @return -1, 0, or 1 depending on HSPs
-pub unsafe extern "C" fn s_rev_compare_hs_ps_tbx(v1: *const c_void, v2: *const c_void) -> i32 {
-    let h1: *mut BlastHSP;
-    let h2: *mut BlastHSP;
-    let hp1: *mut *mut LinkHSPStruct;
-    let hp2: *mut *mut LinkHSPStruct;
-    let context1: i32;
-    let context2: i32;
-
-    hp1 = v1.cast_mut().cast();
-    hp2 = v2.cast_mut().cast();
-    h1 = (**hp1).hsp;
-    h2 = (**hp2).hsp;
-
-    context1 = (*h1).context / (NUM_FRAMES / 2);
-    context2 = (*h2).context / (NUM_FRAMES / 2);
+pub fn s_rev_compare_hs_ps_tbx(h1: &BlastHSP, h2: &BlastHSP) -> i32 {
+    let context1: i32 = h1.context / (NUM_FRAMES / 2);
+    let context2: i32 = h2.context / (NUM_FRAMES / 2);
 
     if context1 < context2 {
         return -1;
@@ -370,36 +302,36 @@ pub unsafe extern "C" fn s_rev_compare_hs_ps_tbx(v1: *const c_void, v2: *const c
         return 1;
     }
 
-    if SIGN((*h1).subject.frame as i32) != SIGN((*h2).subject.frame as i32) {
-        if (*h1).subject.frame > (*h2).subject.frame {
+    if SIGN(h1.subject.frame as i32) != SIGN(h2.subject.frame as i32) {
+        if h1.subject.frame > h2.subject.frame {
             return 1;
         } else {
             return -1;
         }
     }
 
-    if (*h1).query.offset < (*h2).query.offset {
+    if h1.query.offset < h2.query.offset {
         return 1;
     }
-    if (*h1).query.offset > (*h2).query.offset {
+    if h1.query.offset > h2.query.offset {
         return -1;
     }
-    if (*h1).query.end < (*h2).query.end {
+    if h1.query.end < h2.query.end {
         return 1;
     }
-    if (*h1).query.end > (*h2).query.end {
+    if h1.query.end > h2.query.end {
         return -1;
     }
-    if (*h1).subject.offset < (*h2).subject.offset {
+    if h1.subject.offset < h2.subject.offset {
         return 1;
     }
-    if (*h1).subject.offset > (*h2).subject.offset {
+    if h1.subject.offset > h2.subject.offset {
         return -1;
     }
-    if (*h1).subject.end < (*h2).subject.end {
+    if h1.subject.end < h2.subject.end {
         return 1;
     }
-    if (*h1).subject.end > (*h2).subject.end {
+    if h1.subject.end > h2.subject.end {
         return -1;
     }
     0
@@ -537,9 +469,9 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
 
     /* Sort by (reverse) position. */
     if k_translated_query != 0 {
-        qsort_array::<*mut LinkHSPStruct>(link_hsp_array, total_number_of_hsps as usize, |a, b| s_rev_compare_hs_ps_tbx(a.cast(), b.cast()));
+        qsort_array::<*mut LinkHSPStruct>(link_hsp_array, total_number_of_hsps as usize, |a, b| s_rev_compare_hs_ps_tbx(&*(**a).hsp, &*(**b).hsp));
     } else {
-        qsort_array::<*mut LinkHSPStruct>(link_hsp_array, total_number_of_hsps as usize, |a, b| s_rev_compare_hs_ps_tbn(a.cast(), b.cast()));
+        qsort_array::<*mut LinkHSPStruct>(link_hsp_array, total_number_of_hsps as usize, |a, b| s_rev_compare_hs_ps_tbn(&*(**a).hsp, &*(**b).hsp));
     }
 
     cutoff[0] = (*link_hsp_params).cutoff_small_gap;
@@ -1129,11 +1061,11 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
     } /* end for frame_index ... */
 
     if k_translated_query != 0 {
-        qsort_array::<*mut LinkHSPStruct>(link_hsp_array, total_number_of_hsps as usize, |a, b| s_rev_compare_hs_ps_transl(a.cast(), b.cast()));
-        qsort_array::<*mut LinkHSPStruct>(link_hsp_array, total_number_of_hsps as usize, |a, b| s_fwd_compare_hs_ps_transl(a.cast(), b.cast()));
+        qsort_array::<*mut LinkHSPStruct>(link_hsp_array, total_number_of_hsps as usize, |a, b| s_rev_compare_hs_ps_transl(&*(**a).hsp, &*(**b).hsp));
+        qsort_array::<*mut LinkHSPStruct>(link_hsp_array, total_number_of_hsps as usize, |a, b| s_fwd_compare_hs_ps_transl(&*(**a).hsp, &*(**b).hsp));
     } else {
-        qsort_array::<*mut LinkHSPStruct>(link_hsp_array, total_number_of_hsps as usize, |a, b| s_rev_compare_hs_ps(a.cast(), b.cast()));
-        qsort_array::<*mut LinkHSPStruct>(link_hsp_array, total_number_of_hsps as usize, |a, b| s_fwd_compare_hs_ps(a.cast(), b.cast()));
+        qsort_array::<*mut LinkHSPStruct>(link_hsp_array, total_number_of_hsps as usize, |a, b| s_rev_compare_hs_ps(&*(**a).hsp, &*(**b).hsp));
+        qsort_array::<*mut LinkHSPStruct>(link_hsp_array, total_number_of_hsps as usize, |a, b| s_fwd_compare_hs_ps(&*(**a).hsp, &*(**b).hsp));
     }
 
     /* Sort by starting position. */
@@ -1325,34 +1257,26 @@ pub unsafe extern "C-unwind" fn s_sum_hsp_evalue(
 /// @param v1 first HSP in list [in]
 /// @param v2 second HSP in list [in]
 /// @return -1, 0, or 1 depending on HSPs
-pub unsafe extern "C" fn s_fwd_compare_linked_hsp_sets(v1: *const c_void, v2: *const c_void) -> i32 {
-    let hp1: *mut *mut BlastLinkedHSPSet;
-    let hp2: *mut *mut BlastLinkedHSPSet;
-    let hsp1: *mut BlastHSP;
-    let hsp2: *mut BlastHSP;
-
-    hp1 = v1.cast_mut().cast();
-    hp2 = v2.cast_mut().cast();
-
+pub unsafe fn s_fwd_compare_linked_hsp_sets(hp1: &BlastLinkedHSPSet, hp2: &BlastLinkedHSPSet) -> i32 {
     /* check to see if hsp are within the same context */
-    if (**hp1).query_id != (**hp2).query_id {
-        return (**hp1).query_id.wrapping_sub((**hp2).query_id) as i32;
+    if hp1.query_id != hp2.query_id {
+        return hp1.query_id.wrapping_sub(hp2.query_id) as i32;
     }
 
-    hsp1 = (**hp1).hsp;
-    hsp2 = (**hp2).hsp;
+    let hsp1: &BlastHSP = &*hp1.hsp;
+    let hsp2: &BlastHSP = &*hp2.hsp;
 
-    if (*hsp1).query.offset < (*hsp2).query.offset {
+    if hsp1.query.offset < hsp2.query.offset {
         return -1;
     }
-    if (*hsp1).query.offset > (*hsp2).query.offset {
+    if hsp1.query.offset > hsp2.query.offset {
         return 1;
     }
     /* Necessary in case both HSP's have the same query offset. */
-    if (*hsp1).subject.offset < (*hsp2).subject.offset {
+    if hsp1.subject.offset < hsp2.subject.offset {
         return -1;
     }
-    if (*hsp1).subject.offset > (*hsp2).subject.offset {
+    if hsp1.subject.offset > hsp2.subject.offset {
         return 1;
     }
 
@@ -1364,33 +1288,25 @@ pub unsafe extern "C" fn s_fwd_compare_linked_hsp_sets(v1: *const c_void, v2: *c
 ///  @param v1 first HSP in list [in]
 ///  @param v2 second HSP in list [in]
 ///  @return -1, 0, or 1 depending on HSPs
-pub unsafe extern "C" fn s_sum_score_compare_linked_hsp_sets(v1: *const c_void, v2: *const c_void) -> i32 {
-    let h1: *mut BlastLinkedHSPSet;
-    let h2: *mut BlastLinkedHSPSet;
-    let hp1: *mut *mut BlastLinkedHSPSet;
-    let hp2: *mut *mut BlastLinkedHSPSet;
+pub unsafe fn s_sum_score_compare_linked_hsp_sets(
+    h1: Option<&BlastLinkedHSPSet>,
+    h2: Option<&BlastLinkedHSPSet>,
+) -> i32 {
+    let (h1, h2) = match (h1, h2) {
+        (Some(h1), Some(h2)) => (h1, h2),
+        (None, None) => return 0,
+        (None, _) => return 1,
+        (_, None) => return -1,
+    };
 
-    hp1 = v1.cast_mut().cast();
-    hp2 = v2.cast_mut().cast();
-    h1 = *hp1;
-    h2 = *hp2;
-
-    if h1.is_null() && h2.is_null() {
-        return 0;
-    } else if h1.is_null() {
+    if h1.sum_score < h2.sum_score {
         return 1;
-    } else if h2.is_null() {
+    }
+    if h1.sum_score > h2.sum_score {
         return -1;
     }
 
-    if (*h1).sum_score < (*h2).sum_score {
-        return 1;
-    }
-    if (*h1).sum_score > (*h2).sum_score {
-        return -1;
-    }
-
-    score_compare_hs_ps((&raw mut (*h1).hsp).cast(), (&raw mut (*h2).hsp).cast())
+    score_compare_hs_ps(h1.hsp.as_ref(), h2.hsp.as_ref())
 }
 
 /// Find an HSP on the same queryId as the one given, with closest start offset
@@ -1794,9 +1710,9 @@ pub unsafe extern "C-unwind" fn s_blast_uneven_gap_link_hs_ps(
     let mut by_score: Vec<*mut BlastLinkedHSPSet> = (0..hspcnt as usize).map(|index| first_link.add(index)).collect();
     let mut by_offset = by_score.clone();
     score_hsp_array = by_score.as_mut_ptr();
-    qsort_array::<*mut BlastLinkedHSPSet>(score_hsp_array, hspcnt as usize, |a, b| s_sum_score_compare_linked_hsp_sets(a.cast(), b.cast()));
+    qsort_array::<*mut BlastLinkedHSPSet>(score_hsp_array, hspcnt as usize, |a, b| s_sum_score_compare_linked_hsp_sets((*a).as_ref(), (*b).as_ref()));
     offset_hsp_array = by_offset.as_mut_ptr();
-    qsort_array::<*mut BlastLinkedHSPSet>(offset_hsp_array, hspcnt as usize, |a, b| s_fwd_compare_linked_hsp_sets(a.cast(), b.cast()));
+    qsort_array::<*mut BlastLinkedHSPSet>(offset_hsp_array, hspcnt as usize, |a, b| s_fwd_compare_linked_hsp_sets(&**a, &**b));
 
     let mut qend_index_array = s_linked_hsp_set_array_index_query_ends(&by_offset);
 

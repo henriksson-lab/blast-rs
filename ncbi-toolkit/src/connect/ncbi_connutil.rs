@@ -2,6 +2,7 @@
 //!
 //! Left out: what BLAST never calls (`URL_Connect()`, `ConnNetInfo_AddPath()`, `ConnNetInfo_DeleteAllArgs()` of an own list, decoding of
 //! URLs), and the printout of connections for debugging (`CONN_DEBUG_PRINTOUT`, `ConnNetInfo_Log()`).
+use crate::c_compat::os_of_bytes;
 use super::ncbi_ansi_ext::*;
 use super::ncbi_buffer::*;
 use super::ncbi_connection::g_NcbiDefConnTimeout;
@@ -252,8 +253,7 @@ fn x_get_value(svc: &[u8], param: &[u8], value: &mut string, value_size: usize, 
 
 /// `getenv()`
 pub(super) fn x_getenv(name: &[u8]) -> Option<string> {
-    use std::os::unix::ffi::{OsStrExt, OsStringExt};
-    std::env::var_os(std::ffi::OsStr::from_bytes(name)).map(|value| value.into_vec())
+    std::env::var_os(os_of_bytes(name)).map(|value| value.into_encoded_bytes())
 }
 
 /// Trim leading and trailing spaces first, then drop enveloping quotes, if any. Do not trim any spaces within the quotes, though.

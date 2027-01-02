@@ -1,5 +1,5 @@
 //! connect/ncbi_lb: Generic LB (load balancing) API
-use super::ncbi_core_cxx::x_rand;
+use super::ncbi_core_cxx::{X_RAND_MAX, x_rand};
 use super::ncbi_server_info::*;
 use super::ncbi_service::SSERV_IterTag;
 
@@ -84,7 +84,7 @@ pub fn lb_select(iter: &SSERV_IterTag, cand: &mut [SLB_Candidate], bonus: f64) -
         than p% of the average remaining status; otherwise, we ignore
         the server, and apply the generic procedure by random seeding.*/
         if point <= 0.0 || access * (n as f64 - 1.0) < p * 0.01 * (total - access) {
-            point = (total * x_rand() as f64) / libc::RAND_MAX as f64;
+            point = (total * x_rand() as f64) / X_RAND_MAX as f64;
         }
 
         total = 0.0;

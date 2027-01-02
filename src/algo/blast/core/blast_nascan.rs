@@ -1,7 +1,7 @@
 //! Port of `include/algo/blast/core/blast_nascan.h` and `src/algo/blast/core/blast_nascan.c` (NCBI BLAST+ 2.17.0).
 
 #![allow(unused_comparisons)] // of the original's assertions
-use core::ffi::{c_long, c_void};
+use core::ffi::c_void;
 use crate::algo::blast::core::c_array::array_ptr;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastOffsetPair, COMPRESSION_RATIO, eNoSubjMasking};
 use crate::algo::blast::core::blast_lookup::{PV_ARRAY_BTS, PV_ARRAY_MASK, PV_TEST, TNaLookupHashFunction};
@@ -114,12 +114,12 @@ pub unsafe extern "C-unwind" fn s_blast_na_scan_subject_8_4(
             lookup,
             index,
             offset_pairs.offset(total_hits as isize),
-            (s.offset_from(abs_start) as c_long * COMPRESSION_RATIO as c_long) as i32,
+            (s.offset_from(abs_start) as i64 * COMPRESSION_RATIO as i64) as i32,
         );
         total_hits += num_hits;
         s = s.add(1);
     }
-    *scan_range.add(0) = (s.offset_from(abs_start) as c_long * COMPRESSION_RATIO as c_long) as i32;
+    *scan_range.add(0) = (s.offset_from(abs_start) as i64 * COMPRESSION_RATIO as i64) as i32;
 
     total_hits
 }
@@ -194,12 +194,12 @@ pub unsafe extern "C-unwind" fn s_blast_na_scan_subject_any(
                     lookup,
                     index,
                     offset_pairs.offset(total_hits as isize),
-                    (s.offset_from(abs_start) as c_long * COMPRESSION_RATIO as c_long) as i32,
+                    (s.offset_from(abs_start) as i64 * COMPRESSION_RATIO as i64) as i32,
                 );
                 total_hits += num_hits;
                 s = s.offset(scan_step as isize);
             }
-            *scan_range.add(0) = (s.offset_from(abs_start) as c_long * COMPRESSION_RATIO as c_long) as i32;
+            *scan_range.add(0) = (s.offset_from(abs_start) as i64 * COMPRESSION_RATIO as i64) as i32;
         } else {
             /* when the stride is not a multiple of 4, extra bases may occur
             both before and after every word read from the subject
@@ -474,13 +474,13 @@ pub unsafe extern "C-unwind" fn s_blast_small_na_scan_subject_any(
                         break;
                     }
 
-                    s_off = (s.offset_from(abs_start) as c_long * COMPRESSION_RATIO as c_long) as i32;
+                    s_off = (s.offset_from(abs_start) as i64 * COMPRESSION_RATIO as i64) as i32;
                     total_hits +=
                         s_blast_small_na_retrieve_hits(offset_pairs, index, s_off, total_hits, overflow);
                 }
                 s = s.offset(scan_step as isize);
             }
-            *scan_range.add(0) = (s.offset_from(abs_start) as c_long * COMPRESSION_RATIO as c_long) as i32;
+            *scan_range.add(0) = (s.offset_from(abs_start) as i64 * COMPRESSION_RATIO as i64) as i32;
         } else {
             /* when the stride is not a multiple of 4, extra bases may occur
             both before and after every word read from the subject
@@ -1635,13 +1635,13 @@ pub unsafe extern "C-unwind" fn s_mb_scan_subject_any(
                 if total_hits >= max_hits {
                     break;
                 }
-                s_off = (s.offset_from(abs_start) as c_long * COMPRESSION_RATIO as c_long) as i32;
+                s_off = (s.offset_from(abs_start) as i64 * COMPRESSION_RATIO as i64) as i32;
                 total_hits +=
                     s_blast_mb_lookup_retrieve(mb_lt, index, offset_pairs.offset(total_hits as isize), s_off);
             }
             s = s.offset(scan_step as isize);
         }
-        *scan_range.add(0) = (s.offset_from(abs_start) as c_long * COMPRESSION_RATIO as c_long) as i32;
+        *scan_range.add(0) = (s.offset_from(abs_start) as i64 * COMPRESSION_RATIO as i64) as i32;
     } else if lut_word_length == 16 && scan_step == 1 {
         /* scan for lookup table width 16 and stride 1 */
         let mut w: i64;

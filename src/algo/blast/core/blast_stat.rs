@@ -1,6 +1,6 @@
 //! Port of `include/algo/blast/core/blast_stat.h` and `src/algo/blast/core/blast_stat.c` (NCBI BLAST+ 2.17.0).
 
-use core::ffi::{CStr, c_char, c_long};
+use core::ffi::{CStr, c_char};
 use std::io::BufRead;
 use core::ptr::{null, null_mut};
 use crate::algo::blast::core::c_array::{CArray, CText, TextRef, free_box, ptr_mut, text_ptr};
@@ -2390,7 +2390,7 @@ pub unsafe extern "C-unwind" fn blast_karlin_l_hto_k(sfp: *mut Blast_ScoreFreq, 
             if first != 0 {
                 first -= 1;
             }
-            if (ptr_p.offset_from(alignment_score_probabilities) as c_long) <= range as c_long {
+            if (ptr_p.offset_from(alignment_score_probabilities) as i64) <= range as i64 {
                 last -= 1;
             }
             *post_dec!(ptr_p) = inner_sum;
@@ -3204,7 +3204,7 @@ pub fn blast_karlin_report_allowed_values(
 ) -> i16 {
     for v in blast_get_matrix_values(matrix_name, FALSE).map_or(&[][..], |m| m.values) {
         let (open, extend, decline) = (blast_nint(v[0]), blast_nint(v[1]), blast_nint(v[2]));
-        let text = if decline == INT2_MAX as c_long {
+        let text = if decline == INT2_MAX as i64 {
             format!("Gap existence and extension values of {open} and {extend} are supported")
         } else {
             format!("Gap existence, extension and decline-to-align values of {open}, {extend} and {decline} are supported")
@@ -3291,7 +3291,7 @@ pub extern "C-unwind" fn blast_karlin_blk_gapped_load_from_tables(
 }
 
 fn find_gap_costs(m: &MatrixInfo, gap_open: i32, gap_extend: i32) -> Option<&array_of_8> {
-    m.values.iter().find(|v| blast_nint(v[0]) == gap_open as c_long && blast_nint(v[1]) == gap_extend as c_long)
+    m.values.iter().find(|v| blast_nint(v[0]) == gap_open as i64 && blast_nint(v[1]) == gap_extend as i64)
 }
 
 /// Supplies Gumbel parameters for p-value estimation with FSC
@@ -3389,7 +3389,7 @@ pub extern "C-unwind" fn blast_print_allowed_values(matrix_name: Option<TextRef>
     );
     for v in blast_get_matrix_values(matrix_name, FALSE).map_or(&[][..], |m| m.values) {
         let (open, extend, decline) = (blast_nint(v[0]), blast_nint(v[1]), blast_nint(v[2]));
-        buffer.add(&if decline == INT2_MAX as c_long {
+        buffer.add(&if decline == INT2_MAX as i64 {
             format!("{open}, {extend}\n")
         } else {
             format!("{open}, {extend}, {decline}\n")
@@ -3460,7 +3460,7 @@ pub fn blast_karlin_blk_nucl_gapped_calc(
         for v in &normal {
             buffer.add(&format!(
                 "{} and {} are supported existence and extension values\n",
-                v[k_gap_open_index] as c_long, v[k_gap_ext_index] as c_long
+                v[k_gap_open_index] as i64, v[k_gap_ext_index] as i64
             ));
         }
         buffer.add(&format!("{gap_open_max} and {gap_extend_max} are supported existence and extension values\n"));

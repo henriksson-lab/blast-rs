@@ -1,8 +1,8 @@
 //! Port of `include/algo/blast/core/blast_aalookup.h` and `src/algo/blast/core/blast_aalookup.c` (NCBI BLAST+ 2.17.0).
 
+use ncbi_toolkit::c_compat::{qsort_slice};
 use core::ffi::c_void;
 use core::ptr::null_mut;
-use ncbi_toolkit::c_compat::qsort_array;
 use std::mem::take;
 use std::slice::from_raw_parts;
 use crate::algo::blast::core::c_array::{CArray, Zeros, array_ptr, free_array};
@@ -1234,9 +1234,8 @@ pub struct LetterAndScoreDifferencePair {
 }
 
 /// callback for the "sort"
-pub unsafe extern "C" fn score_difference_sort(a: *const c_void, b: *const c_void) -> i32 {
-    (*a.cast_mut().cast::<LetterAndScoreDifferencePair>()).diff
-        - (*b.cast_mut().cast::<LetterAndScoreDifferencePair>()).diff
+pub fn score_difference_sort(a: &LetterAndScoreDifferencePair, b: &LetterAndScoreDifferencePair) -> i32 {
+    a.diff - b.diff
 }
 
 /// Prepare "score sorted" version of the substitution matrix"
@@ -1258,7 +1257,7 @@ pub unsafe extern "C-unwind" fn s_load_sorted_matrix(info: *mut CompressedNeighb
             short_char += 1;
         }
 
-        qsort_array::<LetterAndScoreDifferencePair>(sort_table.as_mut_ptr(), (*info).compressed_alphabet_size as usize, |a, b| score_difference_sort(a.cast(), b.cast()));
+        qsort_slice(&mut sort_table[..(*info).compressed_alphabet_size as usize], score_difference_sort);
 
         i = 0;
         while i < (*info).compressed_alphabet_size {

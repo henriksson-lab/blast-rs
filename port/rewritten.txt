@@ -364,3 +364,9 @@ LookupTableWrapFree | gone | a Box with a Drop
 NeighborInfo | gone | it has slices
 __sfree | gone | everything frees itself
 BlastMemDup | gone | the types have Clone
+s_Heapify | -width | the elements have a type
+s_CreateHeap | -nel | the slice has the length
+s_CreateHeap | -width | the elements have a type
+BlastSeqSrcNew | gone | BlastSeqSrc::new() gets the implementation instead of a constructor for it
+BlastSeqSrc | gone | has an implementation of a trait in place of function pointers and data
+BlastSeqSrcNewInfo | gone | there is no constructor to call

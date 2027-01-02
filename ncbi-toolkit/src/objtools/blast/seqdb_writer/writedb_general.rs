@@ -12,7 +12,15 @@ pub fn s_round_up(value: i32, blocksize: i32) -> i32 {
     s_divide_round_up(value, blocksize) * blocksize
 }
 
-/// Buffer that packs strings, each with a NUL byte after it. They stay where they are until `clear()`.
+/// Where a string is in a `CWriteDB_PackedBuffer`
+#[derive(Clone, Copy)]
+pub struct SPackedString {
+    block: u32,
+    pos: u32,
+    len: u32,
+}
+
+/// Buffer that packs strings. They stay where they are until `clear()`.
 pub struct CWriteDB_PackedBuffer<const ALLOCSIZE: usize> {
     m_Packed: Vec<Vec<u8>>,
 }
@@ -23,16 +31,24 @@ impl<const ALLOCSIZE: usize> CWriteDB_PackedBuffer<ALLOCSIZE> {
     }
 
     /// Add string data to the buffer. A string that doesn't fit in a block gets one of its own size.
-    pub fn insert(&mut self, data: &[u8]) -> *const u8 {
-        if self.m_Packed.last().is_none_or(|back| back.len() + data.len() + 1 > back.capacity()) {
-            self.x_add_block(data.len() + 1);
+    pub fn insert(&mut self, data: &[u8]) -> SPackedString {
+        // (The original has strings that end with a NUL byte.)
+        let data = data.split(|c| *c == 0).next().unwrap_or_default();
+        if self.m_Packed.last().is_none_or(|back| back.len() + data.len() > back.capacity()) {
+            self.x_add_block(data.len());
         }
-        let back = self.m_Packed.last_mut().unwrap();
+        let block = self.m_Packed.len() - 1;
+        let back = &mut self.m_Packed[block];
         let pos = back.len();
         back.extend_from_slice(data);
-        back.push(0);
-        unsafe { back.as_ptr().add(pos) }
+        SPackedString { block: block as u32, pos: pos as u32, len: data.len() as u32 }
     }
+
+    /// The string that is there
+    pub fn get(&self, string: SPackedString) -> &[u8] {
+        &self.m_Packed[string.block as usize][string.pos as usize..][..string.len as usize]
+    }
+
 
     /// Clear all objects from this container.
     pub fn clear(&mut self) {
@@ -46,7 +62,7 @@ impl<const ALLOCSIZE: usize> CWriteDB_PackedBuffer<ALLOCSIZE> {
 
 /// Strings that lie in a packed buffer, which the caller gives to `insert()`.
 pub struct CWriteDB_PackedStrings<const ALLOCSIZE: usize> {
-    m_KeyLoc: Vec<*const u8>,
+    m_KeyLoc: Vec<SPackedString>,
 }
 
 impl<const ALLOCSIZE: usize> CWriteDB_PackedStrings<ALLOCSIZE> {
@@ -59,15 +75,15 @@ impl<const ALLOCSIZE: usize> CWriteDB_PackedStrings<ALLOCSIZE> {
     }
 
     /// Sort all strings.
-    pub fn sort(&mut self) {
-        self.m_KeyLoc.sort_unstable_by(|a, b| unsafe { libc::strcmp(a.cast(), b.cast()) }.cmp(&0));
+    pub fn sort(&mut self, buffer: &CWriteDB_PackedBuffer<ALLOCSIZE>) {
+        self.m_KeyLoc.sort_unstable_by(|a, b| buffer.get(*a).cmp(buffer.get(*b)));
     }
 
     pub fn size(&self) -> i32 {
         self.m_KeyLoc.len() as i32
     }
 
-    pub fn get_list(&self) -> &[*const u8] {
+    pub fn get_list(&self) -> &[SPackedString] {
         &self.m_KeyLoc
     }
 }
@@ -138,8 +154,6 @@ pub struct CWriteDB_PackedSemiTree {
     m_Packed: TPackedMap,
     m_Buffer: CWriteDB_PackedBuffer<BLOCK>,
 }
-// The pointers lead into m_Buffer.
-unsafe impl Send for CWriteDB_PackedSemiTree {}
 
 impl CWriteDB_PackedSemiTree {
     pub fn new() -> Self {
@@ -161,7 +175,7 @@ impl CWriteDB_PackedSemiTree {
     /// Sort all contained data.
     pub fn sort(&mut self) {
         for packed in self.m_Packed.values_mut() {
-            packed.sort();
+            packed.sort(&self.m_Buffer);
         }
     }
 
@@ -174,7 +188,7 @@ impl CWriteDB_PackedSemiTree {
     pub fn begin(&self) -> Iterator<'_> {
         let mut m_Rest = self.m_Packed.iter();
         let m_Pos1 = m_Rest.next();
-        Iterator { m_Rest, m_Pos1, m_Pos2: 0 }
+        Iterator { m_Buffer: &self.m_Buffer, m_Rest, m_Pos1, m_Pos2: 0 }
     }
 
     /// Clear all owned objects.
@@ -187,6 +201,7 @@ impl CWriteDB_PackedSemiTree {
 
 /// Iterator for the packed semi tree
 pub struct Iterator<'a> {
+    m_Buffer: &'a CWriteDB_PackedBuffer<BLOCK>,
     m_Rest: btree_map::Iter<'a, CArrayString<PREFIX>, TPacked>,
     m_Pos1: Option<(&'a CArrayString<PREFIX>, &'a TPacked)>,
     m_Pos2: usize,
@@ -209,7 +224,7 @@ impl Iterator<'_> {
         let Some((prefix, packed)) = self.m_Pos1 else { return false };
         data.clear();
         prefix.append_to(data);
-        data.extend_from_slice(unsafe { std::ffi::CStr::from_ptr(packed.get_list()[self.m_Pos2].cast()) }.to_bytes());
+        data.extend_from_slice(self.m_Buffer.get(packed.get_list()[self.m_Pos2]));
         true
     }
 }

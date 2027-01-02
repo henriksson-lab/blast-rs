@@ -14,14 +14,11 @@ use crate::algo::blast::core::ncbi_std::*;
 use ncbi_toolkit::corelib::ncbiexpt::{CException, throw};
 use ncbi_toolkit::corelib::string;
 use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::TSequenceRanges;
-use core::ffi::{CStr, c_char, c_void};
+use core::ffi::CStr;
 use core::ops::Deref;
 
 /// The functions of a source of sequences. Exceptions go through the C core to `catch_thrown` in the C++ code that called it, as in the original.
 pub trait ISeqSrc: Sized {
-    /// Has it the functions for parts of sequences and for threads?
-    const kIsDatabase: bool = false;
-
     /// The object for another thread
     fn copy(&self) -> Self;
     /// Retrieves the length of the longest sequence.
@@ -206,123 +203,69 @@ fn s_throw<T>(r: Result<T, CException>) -> T {
     r.unwrap_or_else(|e| throw(e))
 }
 
-/// The functions for the core. Safety: it calls them with the object of the `BlastSeqSrc`, with one thread at a time for a copy, and with valid
-/// arguments.
+/// The functions for the core, with an object
 struct SFunctions<T>(T);
 
-impl<T: ISeqSrc> SFunctions<T> {
-    unsafe fn data<'a>(handle: *mut c_void) -> &'a T {
-        &*handle.cast()
+impl<T: ISeqSrc + 'static> BlastSeqSrcImpl for SFunctions<T> {
+    fn copy(&self) -> Option<Box<dyn BlastSeqSrcImpl>> {
+        Some(Box::new(SFunctions(self.0.copy())))
     }
-    unsafe extern "C-unwind" fn get_max_length(handle: *mut c_void, _: *mut c_void) -> i32 {
-        Self::data(handle).get_max_length()
+    fn set_number_of_threads(&mut self, n_threads: i32) {
+        s_throw(self.0.set_number_of_threads(n_threads));
     }
-    unsafe extern "C-unwind" fn get_min_length(handle: *mut c_void, _: *mut c_void) -> i32 {
-        Self::data(handle).get_min_length()
+    fn get_num_seqs(&self) -> i32 {
+        self.0.get_num_seqs()
     }
-    unsafe extern "C-unwind" fn get_avg_length(handle: *mut c_void, _: *mut c_void) -> i32 {
-        Self::data(handle).get_avg_length()
+    fn get_num_seqs_stats(&self) -> i32 {
+        self.0.get_num_seqs_stats()
     }
-    unsafe extern "C-unwind" fn get_num_seqs(handle: *mut c_void, _: *mut c_void) -> i32 {
-        Self::data(handle).get_num_seqs()
+    fn get_max_seq_len(&self) -> i32 {
+        self.0.get_max_length()
     }
-    unsafe extern "C-unwind" fn get_num_seqs_stats(handle: *mut c_void, _: *mut c_void) -> i32 {
-        Self::data(handle).get_num_seqs_stats()
+    fn get_min_seq_len(&self) -> i32 {
+        self.0.get_min_length()
     }
-    unsafe extern "C-unwind" fn get_tot_len(handle: *mut c_void, _: *mut c_void) -> i64 {
-        Self::data(handle).get_tot_len()
+    fn get_avg_seq_len(&self) -> i32 {
+        self.0.get_avg_length()
     }
-    unsafe extern "C-unwind" fn get_tot_len_stats(handle: *mut c_void, _: *mut c_void) -> i64 {
-        Self::data(handle).get_tot_len_stats()
+    fn get_tot_len(&self) -> i64 {
+        self.0.get_tot_len()
     }
-    unsafe extern "C-unwind" fn get_name(handle: *mut c_void, _: *mut c_void) -> *const c_char {
-        Self::data(handle).get_name().as_ptr()
+    fn get_tot_len_stats(&self) -> i64 {
+        self.0.get_tot_len_stats()
     }
-    unsafe extern "C-unwind" fn get_is_prot(handle: *mut c_void, _: *mut c_void) -> Boolean {
-        Self::data(handle).get_is_prot() as Boolean
+    fn get_name(&self) -> &CStr {
+        self.0.get_name()
     }
-    unsafe extern "C-unwind" fn get_supports_partial_fetching(handle: *mut c_void, _: *mut c_void) -> Boolean {
-        Self::data(handle).get_supports_partial_fetching() as Boolean
+    fn get_is_prot(&self) -> Boolean {
+        self.0.get_is_prot() as Boolean
     }
-    unsafe extern "C-unwind" fn set_ranges(handle: *mut c_void, args: *mut BlastSeqSrcSetRangesArg) {
-        if let Some(args) = args.as_ref() {
-            s_throw(Self::data(handle).set_ranges(args.oid, s_ranges(args)));
-        }
+    fn get_supports_partial_fetching(&self) -> Boolean {
+        self.0.get_supports_partial_fetching() as Boolean
     }
-    unsafe extern "C-unwind" fn get_sequence(handle: *mut c_void, args: *mut BlastSeqSrcGetSeqArg) -> i16 {
-        match (handle.cast::<T>().as_mut(), args.as_mut()) {
-            (Some(data), Some(args)) => s_throw(data.get_sequence(&mut CSeqSrcArg(args))) as i16,
-            _ => BLAST_SEQSRC_ERROR as i16,
-        }
+    fn set_seq_range(&mut self, arg: &mut BlastSeqSrcSetRangesArg) {
+        s_throw(self.0.set_ranges(arg.oid, s_ranges(arg)));
     }
-    unsafe extern "C-unwind" fn release_sequence(handle: *mut c_void, args: *mut BlastSeqSrcGetSeqArg) {
-        Self::data(handle).release_sequence(&mut CSeqSrcArg(&mut *args))
+    fn get_sequence(&mut self, arg: &mut BlastSeqSrcGetSeqArg) -> i16 {
+        s_throw(self.0.get_sequence(&mut CSeqSrcArg(arg))) as i16
     }
-    unsafe extern "C-unwind" fn get_seq_len(handle: *mut c_void, args: *mut c_void) -> i32 {
-        s_throw(Self::data(handle).get_seq_len(*args.cast()))
+    fn get_seq_len(&mut self, oid: i32) -> i32 {
+        s_throw(self.0.get_seq_len(oid))
     }
-    unsafe extern "C-unwind" fn iterator_next(handle: *mut c_void, itr: *mut BlastSeqSrcIterator) -> i32 {
-        s_throw(Self::data(handle).iterator_next(&mut CSeqSrcItr(&mut *itr)))
+    fn release_sequence(&mut self, arg: &mut BlastSeqSrcGetSeqArg) {
+        self.0.release_sequence(&mut CSeqSrcArg(arg));
     }
-    unsafe extern "C-unwind" fn reset_chunk_iterator(handle: *mut c_void) {
-        Self::data(handle).reset_chunk_iterator();
+    fn iter_next(&mut self, itr: &mut BlastSeqSrcIterator) -> i32 {
+        s_throw(self.0.iterator_next(&mut CSeqSrcItr(itr)))
     }
-    unsafe extern "C-unwind" fn set_number_of_threads(handle: *mut c_void, n: i32) {
-        s_throw(Self::data(handle).set_number_of_threads(n));
-    }
-
-    /// Destructor: frees the object
-    unsafe extern "C-unwind" fn free(seq_src: &mut BlastSeqSrc) {
-        drop(Box::from_raw(_blast_seq_src_impl_get_data_structure(seq_src).cast::<T>()));
-    }
-
-    /// Copier: `seq_src` is a copy of the structure, which gets an object of its own.
-    unsafe extern "C-unwind" fn copy(seq_src: &mut BlastSeqSrc) {
-        let data = Self::data(_blast_seq_src_impl_get_data_structure(seq_src)).copy();
-        _blast_seq_src_impl_set_data_structure(seq_src, Box::into_raw(Box::new(data)).cast());
-    }
-
-    /// Constructor. `args` is an `Option` with the object and an error message.
-    unsafe extern "C-unwind" fn new(mut retval: Box<BlastSeqSrc>, args: *mut c_void) -> Option<Box<BlastSeqSrc>> {
-        {
-            let retval = &mut *retval;
-            let (data, error) = (*args.cast::<Option<(T, Option<string>)>>()).take().expect("called once");
-            if let Some(error) = error {
-                _blast_seq_src_impl_set_init_error_str(retval, Some(CText::from(&error[..])));
-            }
-            _blast_seq_src_impl_set_data_structure(retval, Box::into_raw(Box::new(data)).cast());
-            _blast_seq_src_impl_set_delete_fn_ptr(retval, Some(Self::free));
-            _blast_seq_src_impl_set_copy_fn_ptr(retval, Some(Self::copy));
-            _blast_seq_src_impl_set_get_num_seqs(retval, Some(Self::get_num_seqs));
-            _blast_seq_src_impl_set_get_num_seqs_stats(retval, Some(Self::get_num_seqs_stats));
-            _blast_seq_src_impl_set_get_max_seq_len(retval, Some(Self::get_max_length));
-            _blast_seq_src_impl_set_get_min_seq_len(retval, Some(Self::get_min_length));
-            _blast_seq_src_impl_set_get_avg_seq_len(retval, Some(Self::get_avg_length));
-            _blast_seq_src_impl_set_get_tot_len(retval, Some(Self::get_tot_len));
-            _blast_seq_src_impl_set_get_tot_len_stats(retval, Some(Self::get_tot_len_stats));
-            _blast_seq_src_impl_set_get_name(retval, Some(Self::get_name));
-            _blast_seq_src_impl_set_get_is_prot(retval, Some(Self::get_is_prot));
-            _blast_seq_src_impl_set_get_sequence(retval, Some(Self::get_sequence));
-            _blast_seq_src_impl_set_get_seq_len(retval, Some(Self::get_seq_len));
-            _blast_seq_src_impl_set_iter_next(retval, Some(Self::iterator_next));
-            _blast_seq_src_impl_set_reset_chunk_iterator(retval, Some(Self::reset_chunk_iterator));
-            _blast_seq_src_impl_set_release_sequence(retval, Some(Self::release_sequence));
-            if T::kIsDatabase {
-                _blast_seq_src_impl_set_get_supports_partial_fetching(retval, Some(Self::get_supports_partial_fetching));
-                _blast_seq_src_impl_set_set_seq_range(retval, Some(Self::set_ranges));
-                _blast_seq_src_impl_set_set_number_of_threads(retval, Some(Self::set_number_of_threads));
-            }
-        }
-        Some(retval)
+    fn reset_chunk_iterator(&mut self) {
+        self.0.reset_chunk_iterator();
     }
 }
 
 /// `BlastSeqSrcNew()`. If there is an `error`, the core gives it to its callers and only frees the object.
-pub fn seq_src_new<T: ISeqSrc>(data: T, error: Option<string>) -> CSeqSrc {
-    let mut args = Some((data, error));
-    let bssn_info = BlastSeqSrcNewInfo { constructor: Some(SFunctions::<T>::new), ctor_argument: (&raw mut args).cast() };
-    // Safety: the constructor gets the type it expects
-    CSeqSrc(unsafe { blast_seq_src_new(&bssn_info) }.expect("the constructor gives it back"))
+pub fn seq_src_new<T: ISeqSrc + 'static>(data: T, error: Option<string>) -> CSeqSrc {
+    CSeqSrc(BlastSeqSrc::new(Some(Box::new(SFunctions(data))), error.map(|error| CText::from(&error[..]))))
 }
 
 /// `CStructWrapper<BlastSeqSrc>`: owner of a source of sequences.
@@ -330,11 +273,8 @@ pub fn seq_src_new<T: ISeqSrc>(data: T, error: Option<string>) -> CSeqSrc {
 /// One thread at a time can use it: it isn't `Sync`. `copy()` makes one for another thread.
 pub struct CSeqSrc(Box<BlastSeqSrc>);
 
-// Safety of the functions: that of `new()`
 impl CSeqSrc {
-    /// # Safety
-    /// It has to come from `BlastSeqSrcNew()`, with all functions that the core needs.
-    pub unsafe fn new(seq_src: Box<BlastSeqSrc>) -> Self {
+    pub fn new(seq_src: Box<BlastSeqSrc>) -> Self {
         CSeqSrc(seq_src)
     }
 
@@ -345,44 +285,42 @@ impl CSeqSrc {
 
     /// `BlastSeqSrcCopy()`
     pub fn copy(&self) -> Self {
-        CSeqSrc(unsafe { blast_seq_src_copy(self.get_pointer()) }.expect("there is one"))
+        // Safety: there is one
+        CSeqSrc(unsafe { blast_seq_src_copy(&*self.0) }.expect("there is one"))
     }
 
     /// `BlastSeqSrcGetInitError()`. A source with an error has nothing else.
     pub fn get_init_error(&self) -> Option<string> {
-        unsafe { blast_seq_src_get_init_error(self.get_pointer()) }.map(|error| error.to_bytes().to_vec())
+        self.0.init_error_str.as_ref().map(|error| error.to_bytes().to_vec())
     }
 
     /// `BlastSeqSrcGetName()`. Empty if it has none
     pub fn get_name(&self) -> string {
-        unsafe {
-            let name = blast_seq_src_get_name(self.get_pointer());
-            if name.is_null() { string::new() } else { CStr::from_ptr(name).to_bytes().to_vec() }
-        }
+        self.0.get().get_name().to_bytes().to_vec()
     }
 
     pub fn get_is_prot(&self) -> bool {
-        unsafe { blast_seq_src_get_is_prot(self.get_pointer()) != 0 }
+        self.0.get().get_is_prot() != 0
     }
 
     pub fn get_num_seqs(&self) -> i32 {
-        unsafe { blast_seq_src_get_num_seqs(self.get_pointer()) }
+        self.0.get().get_num_seqs()
     }
 
     pub fn get_num_seqs_stats(&self) -> i32 {
-        unsafe { blast_seq_src_get_num_seqs_stats(self.get_pointer()) }
+        self.0.get().get_num_seqs_stats()
     }
 
     pub fn get_tot_len(&self) -> i64 {
-        unsafe { blast_seq_src_get_tot_len(self.get_pointer()) }
+        self.0.get().get_tot_len()
     }
 
     pub fn get_tot_len_stats(&self) -> i64 {
-        unsafe { blast_seq_src_get_tot_len_stats(self.get_pointer()) }
+        self.0.get().get_tot_len_stats()
     }
 
-    pub fn get_seq_len(&self, mut oid: i32) -> i32 {
-        unsafe { blast_seq_src_get_seq_len(self.get_pointer(), (&raw mut oid).cast()) }
+    pub fn get_seq_len(&self, oid: i32) -> i32 {
+        unsafe { blast_seq_src_get_seq_len(self.get_pointer(), oid) }
     }
 
     pub fn reset_chunk_iterator(&self) {

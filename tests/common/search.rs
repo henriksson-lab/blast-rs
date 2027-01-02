@@ -165,33 +165,62 @@ unsafe extern "C-unwind" fn next(h: *mut c_void, i: *mut BlastSeqSrcIterator) ->
     }
 }
 unsafe extern "C-unwind" fn reset(_: *mut c_void) {}
-unsafe extern "C-unwind" fn construct(mut s: Box<BlastSeqSrc>, arg: *mut c_void) -> Option<Box<BlastSeqSrc>> {
-    {
+/// `BlastSeqSrc` of the original, whose function pointers the port has as a trait
+#[repr(C)]
+#[allow(non_snake_case)]
+struct CBlastSeqSrc { NewFnPtr: *const c_void, DeleteFnPtr: *const c_void, CopyFnPtr: *const c_void, SetNumberOfThreads: *const c_void, GetNumSeqs: *const c_void, GetNumSeqsStats: *const c_void, GetMaxSeqLen: *const c_void, GetMinSeqLen: *const c_void, GetAvgSeqLen: *const c_void, GetTotLen: *const c_void, GetTotLenStats: *const c_void, GetName: *const c_void, GetIsProt: *const c_void, GetSupportsPartialFetching: *const c_void, SetSeqRange: *const c_void, GetSequence: *const c_void, GetSeqLen: *const c_void, ReleaseSequence: *const c_void, IterNext: *const c_void, ResetChunkIterator: *const c_void, DataStructure: *const c_void, InitErrorStr: *const c_void }
+#[repr(C)]
+struct CNewInfo { constructor: unsafe extern "C-unwind" fn(*mut CBlastSeqSrc, *mut c_void) -> *mut CBlastSeqSrc, argument: *mut c_void }
+unsafe extern "C-unwind" fn construct(s: *mut CBlastSeqSrc, arg: *mut c_void) -> *mut CBlastSeqSrc {
+    unsafe {
         let x = &mut *s;
-        x.data_structure = arg;
-        x.get_num_seqs = Some(num);
-        x.get_num_seqs_stats = Some(zero);
-        x.get_max_seq_len = Some(maxlen);
-        x.get_min_seq_len = Some(minlen);
-        x.get_avg_seq_len = Some(avglen);
-        x.get_tot_len = Some(total);
-        x.get_tot_len_stats = Some(zero8);
-        x.get_name = Some(name);
-        x.get_is_prot = Some(is_prot);
-        x.get_supports_partial_fetching = Some(partial);
-        x.set_seq_range = Some(set_ranges);
-        x.get_sequence = Some(get);
-        x.get_seq_len = Some(seqlen);
-        x.release_sequence = Some(release);
-        x.iter_next = Some(next);
-        x.reset_chunk_iterator = Some(reset);
-        Some(s)
+        x.DataStructure = arg;
+        x.GetNumSeqs = num as *const c_void;
+        x.GetNumSeqsStats = zero as *const c_void;
+        x.GetMaxSeqLen = maxlen as *const c_void;
+        x.GetMinSeqLen = minlen as *const c_void;
+        x.GetAvgSeqLen = avglen as *const c_void;
+        x.GetTotLen = total as *const c_void;
+        x.GetTotLenStats = zero8 as *const c_void;
+        x.GetName = name as *const c_void;
+        x.GetIsProt = is_prot as *const c_void;
+        x.GetSupportsPartialFetching = partial as *const c_void;
+        x.SetSeqRange = set_ranges as *const c_void;
+        x.GetSequence = get as *const c_void;
+        x.GetSeqLen = seqlen as *const c_void;
+        x.ReleaseSequence = release as *const c_void;
+        x.IterNext = next as *const c_void;
+        x.ResetChunkIterator = reset as *const c_void;
+        s
     }
 }
+/// The same functions for the port
+struct Ours(*mut Db);
+impl Ours { fn at(&self) -> *mut c_void { self.0.cast() } }
+impl BlastSeqSrcImpl for Ours {
+    fn copy(&self) -> Option<Box<dyn BlastSeqSrcImpl>> { Some(Box::new(Ours(self.0))) }
+    fn get_num_seqs(&self) -> i32 { unsafe { num(self.at(), null_mut()) } }
+    fn get_num_seqs_stats(&self) -> i32 { 0 }
+    fn get_max_seq_len(&self) -> i32 { unsafe { maxlen(self.at(), null_mut()) } }
+    fn get_min_seq_len(&self) -> i32 { unsafe { minlen(self.at(), null_mut()) } }
+    fn get_avg_seq_len(&self) -> i32 { unsafe { avglen(self.at(), null_mut()) } }
+    fn get_tot_len(&self) -> i64 { unsafe { total(self.at(), null_mut()) } }
+    fn get_tot_len_stats(&self) -> i64 { 0 }
+    fn get_name(&self) -> &std::ffi::CStr { c"mem" }
+    fn get_is_prot(&self) -> u8 { unsafe { is_prot(self.at(), null_mut()) } }
+    fn get_supports_partial_fetching(&self) -> u8 { unsafe { partial(self.at(), null_mut()) } }
+    fn get_sequence(&mut self, a: &mut BlastSeqSrcGetSeqArg) -> i16 { unsafe { get(self.at(), a) } }
+    fn get_seq_len(&mut self, mut oid: i32) -> i32 { unsafe { seqlen(self.at(), (&raw mut oid).cast()) } }
+    fn release_sequence(&mut self, a: &mut BlastSeqSrcGetSeqArg) { unsafe { release(self.at(), a) } }
+    fn iter_next(&mut self, i: &mut BlastSeqSrcIterator) -> i32 { unsafe { next(self.at(), i) } }
+    fn reset_chunk_iterator(&mut self) {}
+}
 
+/// For C's side this is a `CBlastSeqSrc`, which only C looks into
 pub unsafe fn source(side: Side, db: *mut Db) -> *mut BlastSeqSrc {
-    let info = BlastSeqSrcNewInfo { constructor: Some(construct), ctor_argument: db.cast() };
-    given(unsafe { f!(side, blast_seqsrc::blast_seq_src_new, oracle_blast_seqsrc__BlastSeqSrcNew, (_))(&info) })
+    if side == Side::Rust { return Box::into_raw(BlastSeqSrc::new(Some(Box::new(Ours(db))), None)) }
+    let info = CNewInfo { constructor: construct, argument: db.cast() };
+    unsafe { crate::c_fn!(oracle_blast_seqsrc__BlastSeqSrcNew: unsafe extern "C-unwind" fn(*const CNewInfo) -> *mut BlastSeqSrc)(&info) }
 }
 pub unsafe fn free_source(side: Side, mut src: *mut BlastSeqSrc) { unsafe { give_back(side, blast_oracle::generated::oracle_blast_seqsrc__BlastSeqSrcFree as _, own(&mut src).take()) } }
 

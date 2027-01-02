@@ -1,5 +1,6 @@
 //! include/util/lmdbxx/lmdb++.h: the classes around the LMDB library that the database reader and writer use.
 //! LMDB itself is the same C library (0.9.24) as in the original.
+use crate::c_compat::path_of_bytes;
 use crate::STR;
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::string;
@@ -60,7 +61,7 @@ impl env {
         if flags & MDB_RDONLY != 0 {
             // LMDB doesn't notice that a file was cut off until it reads there, which ends the process.
             let pages = env_info(self.handle)?.me_last_pgno as u64 + 1;
-            let size = std::fs::metadata(std::path::Path::new(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(path.to_bytes()))).map_or(0, |m| m.len());
+            let size = std::fs::metadata(path_of_bytes(path.to_bytes())).map_or(0, |m| m.len());
             if size < pages.saturating_mul(env_stat(self.handle)?.ms_psize as u64) {
                 return Err(raise("mdb_env_open", MDB_CORRUPTED));
             }

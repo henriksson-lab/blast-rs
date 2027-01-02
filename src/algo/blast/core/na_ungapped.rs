@@ -1,6 +1,6 @@
 //! Port of `include/algo/blast/core/na_ungapped.h` and `src/algo/blast/core/na_ungapped.c` (NCBI BLAST+ 2.17.0).
 
-use core::ffi::{c_long, c_void};
+use core::ffi::c_void;
 use core::ptr::{null, null_mut};
 use ncbi_toolkit::c_compat::getenv;
 use std::mem::take;
@@ -419,8 +419,8 @@ pub unsafe extern "C-unwind" fn s_nucl_ungapped_extend(
         alignment extends at least to s_match_end */
         (*ungapped_data).score = score;
         (*ungapped_data).length = MAX(
-            (s_match_end - (*ungapped_data).s_start) as c_long,
-            new_q.offset_from(q_start) as c_long - (*ungapped_data).q_start as c_long + 1,
+            (s_match_end - (*ungapped_data).s_start) as i64,
+            new_q.offset_from(q_start) as i64 - (*ungapped_data).q_start as i64 + 1,
         ) as i32;
     }
 }

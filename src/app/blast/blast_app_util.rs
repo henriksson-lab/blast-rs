@@ -48,7 +48,6 @@ use ncbi_toolkit::util::range::TSeqRange;
 use ncbi_toolkit::{NCBI_THROW, STR};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::os::unix::ffi::OsStrExt;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -466,7 +465,7 @@ fn s_is_prefetch_format(format_type: EOutputFormat) -> bool {
 
 fn s_pre_fetch_seqs(results: &CSearchResultSet, format_type: EOutputFormat) -> Result<bool, CException> {
     if let Some(pre_fetch_limit_str) = std::env::var_os("PRE_FETCH_SEQS_LIMIT") {
-        let pre_fetch_limit = NStr::string_to_int(pre_fetch_limit_str.as_bytes(), 0, 10)?;
+        let pre_fetch_limit = NStr::string_to_int(pre_fetch_limit_str.as_encoded_bytes(), 0, 10)?;
         if pre_fetch_limit == 0 {
             return Ok(false);
         }
@@ -629,7 +628,7 @@ pub fn log_cmd_options(report: &mut CBlastUsageReport, args: &dyn IBlastAppArgs)
 
 pub fn get_mt_by_queries_batch_size(p: EProgram, _num_threads: i32, task: &[u8]) -> Result<i32, CException> {
     let mut batch_size = match std::env::var_os("BLAST_MT_QUERY_BATCH_SIZE") {
-        Some(mt_query_batch_env) => NStr::string_to_int(mt_query_batch_env.as_bytes(), 0, 10)?,
+        Some(mt_query_batch_env) => NStr::string_to_int(mt_query_batch_env.as_encoded_bytes(), 0, 10)?,
         None => get_query_batch_size(p, false, false, true, b"", false)?,
     };
     if task == b"blastx-fast" {

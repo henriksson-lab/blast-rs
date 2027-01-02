@@ -1,6 +1,7 @@
 //! objtools/blast/seqdb_writer/writedb: writes BLAST databases, their alias files and lists of ids.
 //!
 //! What can't be written to an alias file isn't noticed, as in the original.
+use crate::c_compat::path_of_bytes;
 use super::writedb_convert::*;
 use super::writedb_error::CWriteDBException;
 use super::writedb_impl::CWriteDB_Impl;
@@ -333,8 +334,7 @@ fn s_alias_file_header() -> Result<string, CException> {
 /// `ofstream out(fname, ios::out|ios::app)`
 fn s_append_to_file(fname: &string, text: &[u8]) {
     use std::io::Write;
-    use std::os::unix::ffi::OsStrExt;
-    if let Ok(mut out) = std::fs::OpenOptions::new().append(true).create(true).open(std::ffi::OsStr::from_bytes(fname)) {
+    if let Ok(mut out) = std::fs::OpenOptions::new().append(true).create(true).open(path_of_bytes(fname)) {
         let _ = out.write_all(text);
     }
 }
@@ -436,7 +436,6 @@ pub fn write_db_create_alias_file_oid_range(file_name: &string, db_names: &[stri
 
 /// `CWriteDB_ConsolidateAliasFiles` for the given files: writes a group alias file to the working directory.
 pub fn write_db_consolidate_alias_files_list(alias_files: &[string], delete_source_alias_files: bool) -> Result<(), CException> {
-    use std::os::unix::ffi::OsStrExt;
 
     if alias_files.is_empty() {
         NCBI_THROW!(CWriteDBException, eArgErr, "No alias files available to create group alias file.");
@@ -451,7 +450,7 @@ pub fn write_db_consolidate_alias_files_list(alias_files: &[string], delete_sour
     ));
 
     for itr in alias_files {
-        let Ok(r#in) = std::fs::read(std::ffi::OsStr::from_bytes(itr)) else {
+        let Ok(r#in) = std::fs::read(path_of_bytes(itr)) else {
             log_post(eDiag_Warning, &STR!(itr, " does not exist, omitting from group alias file"));
             continue;
         };

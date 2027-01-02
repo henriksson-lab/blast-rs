@@ -2,6 +2,7 @@
 //!
 //! Formats are simple ones; the fraction symbols and offsets of time zones are not here, `Z` can only be read, and to read a date all of
 //! year, month and day must be in the format.
+use crate::c_compat::path_of_bytes;
 use super::ncbiexpt::CException;
 use super::ncbistr::NStr;
 use super::string;
@@ -251,26 +252,30 @@ impl CTime {
 
     /// `CTime(CTime::eCurrent)`: local time
     pub fn current() -> Self {
-        unsafe {
-            let timer = libc::time(std::ptr::null_mut());
-            let mut t: libc::tm = std::mem::zeroed();
-            libc::localtime_r(&timer, &mut t);
-            CTime { year: t.tm_year as u32 + 1900, month: t.tm_mon as u8 + 1, day: t.tm_mday as u8, hour: t.tm_hour as u8, min: t.tm_min as u8, sec: t.tm_sec as u8, nanosec: 0 }
-        }
+        let t = super::platform::local_time();
+        CTime { year: t.year, month: t.month, day: t.day, hour: t.hour, min: t.min, sec: t.sec, nanosec: 0 }
     }
 
     /// The time of `CDirEntry(path).GetTime()`, `ToUniversalTime()`
     pub fn from_file(path: &[u8]) -> Option<Self> {
-        use std::os::unix::{ffi::OsStrExt, fs::MetadataExt};
-        let st = std::fs::metadata(std::ffi::OsStr::from_bytes(path)).ok()?;
-        unsafe {
-            let mut t: libc::tm = std::mem::zeroed();
-            libc::gmtime_r(&st.mtime(), &mut t);
-            Some(CTime {
-                year: t.tm_year as u32 + 1900, month: t.tm_mon as u8 + 1, day: t.tm_mday as u8, hour: t.tm_hour as u8, min: t.tm_min as u8, sec: t.tm_sec as u8,
-                nanosec: st.mtime_nsec() as u32,
-            })
-        }
+        let st = std::fs::metadata(path_of_bytes(path)).ok()?;
+        let (seconds, nanosec) = super::platform::modification_time(&st)?;
+        Some(Self::from_seconds(seconds, nanosec))
+    }
+
+    /// `gmtime()`
+    fn from_seconds(seconds: i64, nanosec: u32) -> Self {
+        let (days, rest) = (seconds.div_euclid(86400), seconds.rem_euclid(86400) as u32);
+        // Years from March on, in eras of 400 years, which have 146097 days
+        let days = days + 719468;
+        let (era, day) = (days.div_euclid(146097), days.rem_euclid(146097));
+        let year = (day - day / 1460 + day / 36524 - day / 146096) / 365;
+        let day = day - (365 * year + year / 4 - year / 100);
+        let month = (5 * day + 2) / 153;
+        let day = day - (153 * month + 2) / 5 + 1;
+        let month = if month < 10 { month + 3 } else { month - 9 };
+        let year = era * 400 + year + (month <= 2) as i64;
+        CTime { year: year as u32, month: month as u8, day: day as u8, hour: (rest / 3600) as u8, min: (rest / 60 % 60) as u8, sec: (rest % 60) as u8, nanosec }
     }
 
     /// `AsString()`; the default format of the original is `kDefaultFormatTime`.
@@ -673,6 +678,16 @@ impl CTimeSpan {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seconds() {
+        for (seconds, time) in [
+            (0, "1970-01-01 00:00:00"), (-1, "1969-12-31 23:59:59"), (951782399, "2000-02-28 23:59:59"), (951782400, "2000-02-29 00:00:00"), (951868800, "2000-03-01 00:00:00"),
+            (4107542399, "2100-02-28 23:59:59"), (4107542400, "2100-03-01 00:00:00"), (1798761599, "2026-12-31 23:59:59"), (-2208988800, "1900-01-01 00:00:00"),
+        ] {
+            assert_eq!(CTime::from_seconds(seconds, 0).as_string(b"Y-M-D h:m:s").unwrap(), time.as_bytes(), "{seconds}");
+        }
+    }
 
     #[test]
     fn weekdays() {

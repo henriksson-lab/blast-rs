@@ -427,7 +427,7 @@ impl CTSE_LoadLock<'_> {
 
     pub fn release_load_lock(&mut self) {
         if std::mem::take(&mut self.m_LoadLock) {
-            unsafe { self.m_Info.m_LoadMutex.unlock() };
+            self.m_Info.m_LoadMutex.unlock();
         }
     }
 }

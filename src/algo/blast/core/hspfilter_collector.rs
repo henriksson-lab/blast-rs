@@ -1,8 +1,7 @@
 //! Port of `include/algo/blast/core/hspfilter_collector.h` and `src/algo/blast/core/hspfilter_collector.c` (NCBI BLAST+ 2.17.0).
 
-use core::ffi::c_void;
+use ncbi_toolkit::c_compat::{qsort_slice};
 use core::ptr::null_mut;
-use ncbi_toolkit::c_compat::qsort_array;
 use crate::algo::blast::core::blast_def::BLAST_CMP;
 use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, BlastHSPResults, BlastHitList, blast_hit_list_new, blast_hit_list_update, blast_hsp_list_free, blast_hsp_list_is_sorted_by_score, blast_hsp_list_new, blast_hsp_list_save_hsp, blast_hsp_num_max, get_prelim_hitlist_size, score_compare_hs_ps};
 use crate::algo::blast::core::blast_hspfilter::BlastHSPWriter;
@@ -127,25 +126,17 @@ pub unsafe fn s_blast_hsp_collector_run(data: &mut BlastHSPCollectorData, hsp_li
 
 /// Callback used for sorting HSPs by score, with HSPs
 ///  from different contexts segregated from each other
-pub unsafe extern "C" fn s_score_compare_hsp_with_context(h1: *const c_void, h2: *const c_void) -> i32 {
-    let hsp1: *mut BlastHSP;
-    let hsp2: *mut BlastHSP; /* the HSPs to be compared */
-    let mut result: i32 = 0; /* the result of the comparison */
-
-    hsp1 = *h1.cast_mut().cast();
-    hsp2 = *h2.cast_mut().cast();
-
+pub fn s_score_compare_hsp_with_context(h1: Option<&BlastHSP>, h2: Option<&BlastHSP>) -> i32 {
     /* Null HSPs are "greater" than any non-null ones, so they go to the end
     of a sorted list. */
-    if hsp1.is_null() && hsp2.is_null() {
-        return 0;
-    } else if hsp1.is_null() {
-        return 1;
-    } else if hsp2.is_null() {
-        return -1;
-    }
+    let (hsp1, hsp2) = match (h1, h2) {
+        (Some(hsp1), Some(hsp2)) => (hsp1, hsp2),
+        (None, None) => return 0,
+        (None, _) => return 1,
+        (_, None) => return -1,
+    };
 
-    result = BLAST_CMP((*hsp1).context, (*hsp2).context);
+    let result: i32 = BLAST_CMP(hsp1.context, hsp2.context);
     if result != 0 {
         return result;
     }
@@ -188,7 +179,7 @@ pub unsafe fn s_blast_hsp_collector_run_rps(
 
     /* Sort the input HSPList with context (i.e. oid) as the first priority,
     and then score, etc. */
-    qsort_array::<*mut BlastHSP>((*hsplist_in).hsps_ptr(), (*hsplist_in).hspcnt as usize, |a, b| s_score_compare_hsp_with_context(a.cast(), b.cast()));
+    qsort_slice((*hsplist_in).hsps_mut(), |a, b| s_score_compare_hsp_with_context(a.as_deref(), b.as_deref()));
 
     /* Sequentially extract HSPs corresponding to one subject into a new
     HSPList, and save these new HSPLists in a normal way, as in all other

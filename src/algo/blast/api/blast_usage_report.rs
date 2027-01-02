@@ -12,7 +12,6 @@ use ncbi_toolkit::corelib::ncbistr::NStr;
 use ncbi_toolkit::corelib::string;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::os::unix::ffi::OsStringExt;
 
 const kNcbiAppName: &str = "standalone-blast";
 /// Whether reports are sent if nothing says so. It is true in the original.
@@ -113,7 +112,7 @@ pub struct CBlastUsageReport {
 }
 
 fn s_getenv(name: &str) -> Option<string> {
-    std::env::var_os(name).map(OsString::into_vec)
+    std::env::var_os(name).map(OsString::into_encoded_bytes)
 }
 
 impl CBlastUsageReport {

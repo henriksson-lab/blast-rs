@@ -103,7 +103,7 @@ for f in sorted({f"{ROOT}/{r['rust_file']}" for r in rows.values()} | set(glob.g
             files[rf].append(n)
         elif n in exc:
             raw -= bool(re.search(r'(?m)^pub (?:unsafe )?extern "C" $', s[:k.start()]))      # accepted by name, with a reason
-        elif rf != 'src/c_compat.rs' and n not in exc and (tuple(rf.removeprefix('ncbi-toolkit/')[4:-3].split('/')), n) not in c_macros and max(s.rfind('impl ', 0, k.start()), s.rfind('impl<', 0, k.start())) <= s.rfind('\n}\n', 0, k.start()):
+        elif rf != 'src/c_compat.rs' and n not in exc and (tuple(rf.removeprefix('ncbi-toolkit/')[4:-3].split('/')), n) not in c_macros and max(s.rfind(x, 0, k.start()) for x in ('impl ', 'impl<', 'trait ')) <= s.rfind('\n}\n', 0, k.start()):
             bad.append((rf + ':' + n, 'has no C counterpart'))
 if raw != len(seen) and not bad:
     sys.exit(f'checker lost track: {raw} functions in src/, {len(seen)} matched to C')

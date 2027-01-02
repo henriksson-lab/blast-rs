@@ -24,6 +24,7 @@ pub mod ncbithr;
 pub mod ncbitime;
 pub mod request_ctx;
 pub mod ncbiutil;
+pub(crate) mod platform;
 
 /// `std::string`: bytes, not UTF-8. File names and deflines can hold anything.
 pub type string = Vec<u8>;

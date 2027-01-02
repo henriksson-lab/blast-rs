@@ -4,6 +4,7 @@
 //! dependency groups, commands, CGI, the argument types IntId, IOFile, Directory, DataSize and DateTime, the flags for
 //! separators, multiple values, confidential values and invalid values, own error handlers, negated constraints,
 //! environment variables and display texts for defaults, and sorting of the help.
+use crate::c_compat::path_of_bytes;
 use super::ncbidiag::{eDiag_Warning, err_post_x};
 use super::ncbiexpt::CException;
 use super::ncbistr::NStr;
@@ -12,7 +13,6 @@ use super::string;
 use crate::{NCBI_THROW, STR};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions};
-use std::os::unix::ffi::OsStrExt;
 use std::sync::Mutex;
 
 /// `NCBI_USE_ERRCODE_X`
@@ -200,7 +200,7 @@ impl CArgValue {
         if self.m_String == b"-" {
             return Ok(CNcbiIstream::cin());
         }
-        match File::open(std::ffi::OsStr::from_bytes(&self.m_String)) {
+        match File::open(path_of_bytes(&self.m_String)) {
             Ok(f) => Ok(CNcbiIstream::from_file(f)),
             Err(_) => self.x_no_file(),
         }
@@ -237,7 +237,7 @@ impl CArgValue {
             let append = ios.m_CurrentFlags & CArgDescriptions::fAppend != 0;
             let mut options = OpenOptions::new();
             options.create(true).write(true).append(append).truncate(!append);
-            match options.open(std::ffi::OsStr::from_bytes(&self.m_String)) {
+            match options.open(path_of_bytes(&self.m_String)) {
                 Ok(f) => CNcbiOstream::new(Box::new(f)),
                 Err(_) => return self.x_no_file(),
             }

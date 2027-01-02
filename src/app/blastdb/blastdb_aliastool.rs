@@ -2,6 +2,7 @@
 //!
 //! `process_as_tis` is only an option of the original's internal build (`NCBI_TI`), so ids are always read as GIs.
 #![allow(non_camel_case_types, non_upper_case_globals, non_snake_case)]
+use ncbi_toolkit::c_compat::path_of_bytes;
 use crate::algo::blast::api::blast_usage_report::{CBlastUsageReport, EUsageParams};
 use crate::algo::blast::api::version::{blast_version_print, version_info_print};
 use crate::algo::blast::blastinput::blast_input::CInputException;
@@ -25,8 +26,7 @@ use ncbi_toolkit::objtools::blast::seqdb_reader::seqidlist_reader::CBlastSeqidli
 use ncbi_toolkit::objtools::blast::seqdb_writer::seqidlist_writer::write_blast_seqidlist_file;
 use ncbi_toolkit::objtools::blast::seqdb_writer::writedb::{self, *};
 use ncbi_toolkit::{NCBI_THROW, STR};
-use std::ffi::OsStr;
-use std::os::unix::ffi::OsStrExt;
+
 use std::sync::Arc;
 
 /// Operation modes supported by this program
@@ -181,7 +181,7 @@ impl CBlastDBAliasApp {
                 debug_assert!(mol_type == b'p' || mol_type == b'n');
                 gilist = STR!(s_string(args, kOutput)?, ".", [mol_type], ".gil");
                 let ifname = s_string(args, kArgGiList)?;
-                let mut input = match std::fs::File::open(OsStr::from_bytes(&ifname)) {
+                let mut input = match std::fs::File::open(path_of_bytes(&ifname)) {
                     Ok(f) => CNcbiIstream::from_file(f),
                     Err(_) => CNcbiIstream::from_string(string::new()),
                 };

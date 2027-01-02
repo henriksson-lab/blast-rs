@@ -1,41 +1,50 @@
 //! corelib/ncbimtx: `CMutex`, which its owner may lock again. `CFastMutex` is `std::sync::Mutex`.
-use std::cell::UnsafeCell;
+use std::sync::{Condvar, Mutex, PoisonError};
 
+#[derive(Default)]
 pub struct CMutex {
-    m: Box<UnsafeCell<libc::pthread_mutex_t>>,
+    m_State: Mutex<SOwner>,
+    m_Free: Condvar,
 }
 
-unsafe impl Send for CMutex {}
-unsafe impl Sync for CMutex {}
+#[derive(Default)]
+struct SOwner {
+    /// Of the owner
+    thread: usize,
+    /// How often the owner has it
+    count: u32,
+}
+
+/// A number that no other thread has at the same time: an address in its memory
+fn s_this_thread() -> usize {
+    thread_local!(static sm_Here: u8 = const { 0 });
+    sm_Here.with(|here| std::ptr::from_ref(here) as usize)
+}
 
 impl CMutex {
     pub fn new() -> Self {
-        unsafe {
-            let m = Box::new(UnsafeCell::new(std::mem::zeroed()));
-            let mut attr: libc::pthread_mutexattr_t = std::mem::zeroed();
-            libc::pthread_mutexattr_init(&mut attr);
-            libc::pthread_mutexattr_settype(&mut attr, libc::PTHREAD_MUTEX_RECURSIVE);
-            assert_eq!(libc::pthread_mutex_init(m.get(), &attr), 0);
-            libc::pthread_mutexattr_destroy(&mut attr);
-            CMutex { m }
-        }
+        Self::default()
     }
 
     pub fn lock(&self) {
-        let r = unsafe { libc::pthread_mutex_lock(self.m.get()) };
-        debug_assert_eq!(r, 0);
+        let me = s_this_thread();
+        let mut state = self.m_State.lock().unwrap_or_else(PoisonError::into_inner);
+        while state.count > 0 && state.thread != me {
+            state = self.m_Free.wait(state).unwrap_or_else(PoisonError::into_inner);
+        }
+        state.thread = me;
+        state.count += 1;
     }
 
     /// The calling thread must hold the lock.
-    pub unsafe fn unlock(&self) {
-        let r = libc::pthread_mutex_unlock(self.m.get());
-        debug_assert_eq!(r, 0);
-    }
-}
-
-impl Drop for CMutex {
-    fn drop(&mut self) {
-        unsafe { libc::pthread_mutex_destroy(self.m.get()) };
+    pub fn unlock(&self) {
+        let mut state = self.m_State.lock().unwrap_or_else(PoisonError::into_inner);
+        debug_assert!(state.count > 0 && state.thread == s_this_thread());
+        state.count -= 1;
+        if state.count == 0 {
+            drop(state);
+            self.m_Free.notify_one();
+        }
     }
 }
 
@@ -51,6 +60,6 @@ impl<'a> CMutexGuard<'a> {
 
 impl Drop for CMutexGuard<'_> {
     fn drop(&mut self) {
-        unsafe { self.0.unlock() };
+        self.0.unlock();
     }
 }

@@ -1314,7 +1314,7 @@ pub unsafe fn s_matching_sequence_initialize(
         seq_info.seq_arg.encoding = eBlastEncodingProtein;
     }
     if blast_seq_src_get_sequence(seq_src, &raw mut seq_info.seq_arg) >= 0 {
-        self_.length = blast_seq_src_get_seq_len(seq_src, (&raw mut seq_info.seq_arg).cast());
+        self_.length = blast_seq_src_get_seq_len(seq_src, seq_info.seq_arg.oid);
 
         /* If the subject is translated and the BlastSeqSrc implementation
          * doesn't provide a genetic code string, use the default genetic

@@ -1,6 +1,6 @@
 //! Port of `include/algo/blast/composition_adjustment/composition_adjustment.h` and `src/algo/blast/composition_adjustment/composition_adjustment.c` (NCBI BLAST+ 2.17.0).
 
-use core::ffi::{CStr, c_long};
+use core::ffi::CStr;
 use std::ffi::CString;
 use std::io::{Write, stderr};
 use ncbi_toolkit::corelib::ncbiexpt::exit;
@@ -668,9 +668,9 @@ pub fn s_set_xuo_scores(m: &mut Nlm_DenseMatrix<f64>, alphsize: i32, row_probs: 
 }
 
 /// Return the nearest integer to x.
-pub fn nint(mut x: f64) -> c_long {
+pub fn nint(mut x: f64) -> i64 {
     x += if x >= 0.0 { 0.5 } else { -0.5 };
-    x as c_long
+    x as i64
 }
 
 /// Round a floating point matrix of scores to produce an integer matrix of

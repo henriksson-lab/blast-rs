@@ -134,7 +134,7 @@ impl CInfoManager {
         if let Some(mutex) = lock.m_Mutex.borrow_mut().take() {
             debug_assert!(mutex.m_LoadingRequestor.load(Acquire) as *const _ == lock.m_Requestor);
             mutex.m_LoadingRequestor.store(std::ptr::null_mut(), Release);
-            unsafe { mutex.m_Mutex.unlock() };
+            mutex.m_Mutex.unlock();
         }
     }
 
@@ -187,7 +187,7 @@ impl CInfoManager {
         drop(guard);
         if let Some(mutex) = &mutex {
             mutex.m_Mutex.lock();
-            unsafe { mutex.m_Mutex.unlock() };
+            mutex.m_Mutex.unlock();
         }
         let reset_waiting = || {
             let _guard2 = self.x_deadlock_mutex();

@@ -2,9 +2,10 @@
 //! `NcbiGetline`.
 //!
 //! Left out: positions in the stream, which only the readers that index a FASTA file ask for.
+use crate::c_compat::path_of_bytes;
 use super::ncbiexpt::CException;
 use super::string;
-use std::io::{Read, Write};
+use std::io::{BufRead, Read, Write};
 use std::sync::{Arc, Mutex, OnceLock};
 
 const NcbiEofbit: u8 = 1;
@@ -79,8 +80,7 @@ impl CNcbiIstream {
 
     /// `ifstream` of an open file
     pub fn from_file(f: std::fs::File) -> Self {
-        use std::os::fd::AsRawFd;
-        let seekable = unsafe { libc::lseek(f.as_raw_fd(), 0, libc::SEEK_CUR) } >= 0;
+        let seekable = std::io::Seek::stream_position(&mut &f).is_ok();
         let mut r = Self::new(Box::new(f));
         r.m_Seekable = seekable;
         r
@@ -88,8 +88,7 @@ impl CNcbiIstream {
 
     /// `ifstream(name)`. If the file can't be opened the stream is in the state of a failure.
     pub fn ifstream(name: &string) -> Self {
-        use std::os::unix::ffi::OsStrExt;
-        match std::fs::File::open(std::ffi::OsStr::from_bytes(name)) {
+        match std::fs::File::open(path_of_bytes(name)) {
             Ok(f) => Self::from_file(f),
             Err(_) => {
                 let mut r = Self::new(Box::new(std::io::empty()));
@@ -375,15 +374,24 @@ impl CNcbiIstream {
             let rest = &self.m_Buf[self.m_Pos..];
             let found = match *delims {
                 [d] => {
-                    let p = unsafe { libc::memchr(rest.as_ptr().cast(), d as i32, rest.len()) };
-                    (!p.is_null()).then(|| p as usize - rest.as_ptr() as usize)
+                    // (The standard library searches faster than a loop, but only has it in this form.)
+                    let n = (&mut &rest[..]).read_until(d, str).unwrap_or_default();
+                    let found = n > 0 && rest[n - 1] == d;
+                    if found {
+                        str.pop();
+                    }
+                    self.m_Pos += n - found as usize;
+                    found
                 }
-                _ => rest.iter().position(|c| delims.contains(c)),
+                _ => {
+                    let found = rest.iter().position(|c| delims.contains(c));
+                    let n = found.unwrap_or(rest.len());
+                    str.extend_from_slice(&rest[..n]);
+                    self.m_Pos += n;
+                    found.is_some()
+                }
             };
-            let n = found.unwrap_or(rest.len());
-            str.extend_from_slice(&rest[..n]);
-            self.m_Pos += n;
-            if found.is_some() {
+            if found {
                 return true;
             }
         }
@@ -490,14 +498,12 @@ impl CNcbiOfstream {
 
     /// Opened with `IOS_BASE::out | IOS_BASE::app`
     pub fn new_append(name: &string) -> Self {
-        use std::os::unix::ffi::OsStrExt;
-        let m_File = std::fs::OpenOptions::new().append(true).create(true).open(std::ffi::OsStr::from_bytes(name)).ok().map(std::io::BufWriter::new);
+        let m_File = std::fs::OpenOptions::new().append(true).create(true).open(path_of_bytes(name)).ok().map(std::io::BufWriter::new);
         CNcbiOfstream { m_Bad: m_File.is_none(), m_File }
     }
 
     pub fn open(&mut self, name: &string) {
-        use std::os::unix::ffi::OsStrExt;
-        self.m_File = std::fs::File::create(std::ffi::OsStr::from_bytes(name)).ok().map(std::io::BufWriter::new);
+        self.m_File = std::fs::File::create(path_of_bytes(name)).ok().map(std::io::BufWriter::new);
         self.m_Bad = self.m_File.is_none();
     }
 
@@ -588,8 +594,7 @@ impl CNcbiOstream {
 
     /// `ofstream(name)`. If the file can't be opened the stream is in the state of a failure.
     pub fn ofstream(name: &string) -> Self {
-        use std::os::unix::ffi::OsStrExt;
-        match std::fs::File::create(std::ffi::OsStr::from_bytes(name)) {
+        match std::fs::File::create(path_of_bytes(name)) {
             Ok(f) => Self::new(Box::new(f)),
             Err(_) => Self::new_failed(),
         }

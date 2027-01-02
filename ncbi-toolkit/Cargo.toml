@@ -18,8 +18,13 @@ vdb = []
 [dependencies]
 bzip2 = "0.6.1"
 flate2 = { version = "1.2.0", default-features = false, features = ["zlib-rs"] }
-libc = "0.2"
 libsqlite3-sys = { version = "0.41.0", features = ["bundled"] }
 lmdb-rkv-sys = "0.11.2"
+memmap2 = "0.9"
 rustls = { version = "0.23", optional = true, default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = { version = "0.8", optional = true }
+socket2 = { version = "0.6.7", features = ["all"] }
+
+[target.'cfg(unix)'.dependencies]
+# Only for src/corelib/platform.rs (and a comparison with the C library in the tests)
+libc = "0.2"

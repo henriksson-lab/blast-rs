@@ -19,7 +19,6 @@ use ncbi_toolkit::serial::objostrjson::CObjectOStreamJson;
 use ncbi_toolkit::util::range::TSeqRange;
 use ncbi_toolkit::util::sequtil::sequtil::CSeqUtil;
 use ncbi_toolkit::{NCBI_THROW, STR};
-use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -37,7 +36,7 @@ fn seq_type(molecule: Molecule) -> ESeqType {
 
 /// Names with spaces stand for several databases unless they are quoted.
 fn database_name(path: &Path) -> Result<string> {
-    let name = path.as_os_str().as_bytes();
+    let name = path.as_os_str().as_encoded_bytes();
     if name.is_empty() || name.iter().any(|c| b"\"\n\r\0".contains(c)) {
         return Err(Error::new(ErrorKind::Database, format!("{path:?} can't be the name of a database")));
     }
@@ -48,8 +47,8 @@ fn database_name(path: &Path) -> Result<string> {
 fn absolute(path: &Path) -> string {
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     match (parent.canonicalize(), path.file_name()) {
-        (Ok(parent), Some(name)) => parent.join(name).as_os_str().as_bytes().to_vec(),
-        _ => path.as_os_str().as_bytes().to_vec(),
+        (Ok(parent), Some(name)) => parent.join(name).as_os_str().as_encoded_bytes().to_vec(),
+        _ => path.as_os_str().as_encoded_bytes().to_vec(),
     }
 }
 
@@ -248,7 +247,7 @@ impl DatabaseBuilder {
     }
 
     fn write(&self, quoted_name: &string, fasta: string) -> Result<bool, CException> {
-        let name = self.path.as_os_str().as_bytes().to_vec();
+        let name = self.path.as_os_str().as_encoded_bytes().to_vec();
         let title = self.title.as_ref().map_or(name.clone(), |t| t.clone().into_bytes());
         let is_protein = self.molecule == Molecule::Protein;
         let indexing = if self.index_ids { CWriteDB::eFullIndex } else { CWriteDB::eNoIndex };

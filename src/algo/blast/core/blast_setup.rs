@@ -885,8 +885,8 @@ pub unsafe extern "C-unwind" fn blast_get_subject_totals(
     } else {
         /* Not a database search; each subject sequence is considered
         individually */
-        let mut oid: i32 = 0; /* Get length of first sequence. */
-        *total_length = blast_seq_src_get_seq_len(seqsrc, (&raw mut oid).cast()) as i64;
+        let oid: i32 = 0; /* Get length of first sequence. */
+        *total_length = blast_seq_src_get_seq_len(seqsrc, oid) as i64;
         if *total_length < 0 {
             *total_length = -1;
             *num_seqs = -1;
@@ -958,8 +958,8 @@ pub unsafe extern "C-unwind" fn blast_gap_align_set_up(
         } else {
             /* Not a database search; each subject sequence is considered
             individually */
-            let mut oid: i32 = 0; /* Get length of first sequence. */
-            total_length = blast_seq_src_get_seq_len(seq_src, (&raw mut oid).cast()) as i64;
+            let oid: i32 = 0; /* Get length of first sequence. */
+            total_length = blast_seq_src_get_seq_len(seq_src, oid) as i64;
             if total_length < 0 {
                 total_length = -1;
                 num_seqs = -1;
