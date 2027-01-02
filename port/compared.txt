@@ -1,5 +1,5 @@
 # Functions whose calls were identical in traced tests, and a hash of the Rust code. Written by tools/trace_all.sh.
-ALIGN_EX@src/algo/blast/core/blast_gapalign.rs cab31826f4ed7e74
+ALIGN_EX@src/algo/blast/core/blast_gapalign.rs aa81f132916eb9e1
 AdjustSubjectRange@src/algo/blast/core/blast_gapalign.rs 87045b27af5065a8
 BLAST_AffineGreedyAlign@src/algo/blast/core/greedy_align.rs ce2085b6f9711248
 BLAST_CalcEffLengths@src/algo/blast/core/blast_setup.rs cd887334b41b5aba

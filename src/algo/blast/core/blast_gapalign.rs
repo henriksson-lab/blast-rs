@@ -522,18 +522,21 @@ pub fn align_ex(
                 b_index = first_b_index;
                 'row: {
                 macro_rules! cell {
-                    ($cell:expr, $edit_script_cell:expr, $letter:expr, $next_score:expr) => {
+                    /* $score: the score for the letter, none for a fence. A fence is not in the row of the matrix, so that one
+                    comparison finds it and checks the letter */
+                    ($cell:expr, $edit_script_cell:expr, $letter:expr, $score:expr) => {
                     let cell: &mut BlastGapDP = $cell;
                     score_gap_col = cell.best_gap;
 
-                    if $letter as i32 == FENCE_SENTRY {
+                    let Some(&letter_score) = $score else {
+                        assert!($letter as i32 == FENCE_SENTRY, "a letter that the matrix doesn't have");
                         if let Some(fence_hit) = &mut fence_hit {
                             **fence_hit = 1;
                         }
                         break 'row;
-                    }
+                    };
 
-                    next_score = $next_score(cell.best);
+                    next_score = cell.best + letter_score;
 
                     /* script, script_row and script_col contain the
                     actions specified by the dynamic programming.
@@ -602,16 +605,17 @@ pub fn align_ex(
                 assert!(letters.len() == num_letters);
                 if REVERSE {
                     for ((cell, edit_script_cell), &letter) in cells.iter_mut().zip(row).zip(letters.iter().rev()) {
-                        cell!(cell, edit_script_cell, letter, |best| best + matrix_row[letter as usize]);
+                        cell!(cell, edit_script_cell, letter, matrix_row.get(letter as usize));
                     }
                 } else {
                     for ((cell, edit_script_cell), &letter) in cells.iter_mut().zip(row).zip(letters.iter()) {
-                        cell!(cell, edit_script_cell, letter, |best| best + matrix_row[letter as usize]);
+                        cell!(cell, edit_script_cell, letter, matrix_row.get(letter as usize));
                     }
                 }
                 if b_index < b_size {
                     assert!(b_index == n, "a sequence with letters missing has a fence before them");
-                    cell!(&mut dp_mem[b_index as usize], &mut edit_script_row[num_letters], beyond.unwrap_or(0), |best| best);
+                    let letter = beyond.unwrap_or(0);
+                    cell!(&mut dp_mem[b_index as usize], &mut edit_script_row[num_letters], letter, if letter as i32 == FENCE_SENTRY { None } else { Some(&0) });
                 }
                 }
 
