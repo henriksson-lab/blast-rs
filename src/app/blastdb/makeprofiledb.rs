@@ -21,7 +21,7 @@ use crate::algo::blast::core::blast_encoding::BLASTAA_SIZE;
 use crate::algo::blast::core::blast_def::BlastSeqLoc;
 use crate::algo::blast::core::blast_options::*;
 use crate::algo::blast::core::blast_rps::{BlastRPSLookupFileHeader, FREQ_RATIO_SCALE, RPS_MAGIC_NUM_28};
-use crate::algo::blast::core::blast_stat::{BLAST_SCORE_MAX, blast_get_protein_gap_existence_extend_params};
+use crate::algo::blast::core::blast_stat::{BLAST_SCORE_MAX, ScoreRow, blast_get_protein_gap_existence_extend_params};
 use crate::algo::blast::core::blast_program::{eBlastTypeBlastp, eBlastTypePsiBlast};
 use crate::algo::blast::core::ncbi_math::blast_nint;
 use crate::algo::blast::core::ncbi_std::INT2_MIN;
@@ -48,7 +48,6 @@ use ncbi_toolkit::serial::objistrasn::CObjectIStreamAsn;
 use ncbi_toolkit::serial::objistrasnb::{CObjectIStreamAsnBinary, eFNP_Default};
 use ncbi_toolkit::{NCBI_THROW, STR};
 use std::ffi::{CString};
-use std::ptr::null_mut;
 use std::sync::Arc;
 
 // Input args specify to makeprofiledb
@@ -111,23 +110,20 @@ fn s_exists(filename: &string) -> Result<(), CException> {
 #[derive(Default)]
 struct CMakeDbPosMatrix {
     m_rows: Vec<[i32; kNumRes]>,
-    m_posMatrix: Vec<*mut i32>,
 }
 
 impl CMakeDbPosMatrix {
     fn create(&mut self, size: i32) {
         self.delete();
         self.m_rows = vec![[0; kNumRes]; size as usize];
-        self.m_posMatrix = self.m_rows.iter_mut().map(|row| row.as_mut_ptr()).collect();
     }
 
     fn delete(&mut self) {
-        self.m_posMatrix.clear();
         self.m_rows.clear();
     }
 
-    fn get(&mut self) -> *mut *mut i32 {
-        if self.m_posMatrix.is_empty() { null_mut() } else { self.m_posMatrix.as_mut_ptr() }
+    fn get(&self) -> &[ScoreRow] {
+        &self.m_rows
     }
 }
 
@@ -829,21 +825,19 @@ impl CMakeProfileDBApp {
 
     /// Incrementally update the BLAST lookup table with words derived from the current sequence
     fn x_rpsupdate_lookup(&self, rps_db_info: &mut CRPS_DbInfo, seq_size: i32) -> Result<(), CException> {
-        unsafe {
-            // Tell the blast engine to index the entire input sequence. Since only the PSSM matters for lookup table creation,
-            // the process does not require actually extracting the sequence data
-            let lookup_segment = BlastSeqLoc::new(0, seq_size - 1);
+        // Tell the blast engine to index the entire input sequence. Since only the PSSM matters for lookup table creation,
+        // the process does not require actually extracting the sequence data
+        let lookup_segment = BlastSeqLoc::new(0, seq_size - 1);
 
-            let pos_matrix = rps_db_info.pos_matrix.get();
-            if pos_matrix.is_null() {
-                NCBI_THROW!(CBlastException, eCoreBlastError, "Empty pos matrix");
-            }
-
-            let Some(lookup) = &mut rps_db_info.lookup else {
-                NCBI_THROW!(CBlastException, eCoreBlastError, "Empty database");
-            };
-            blast_aa_lookup_index_query(lookup, pos_matrix, None, Some(&lookup_segment), rps_db_info.curr_seq_offset);
+        let pos_matrix = rps_db_info.pos_matrix.get();
+        if pos_matrix.is_empty() {
+            NCBI_THROW!(CBlastException, eCoreBlastError, "Empty pos matrix");
         }
+
+        let Some(lookup) = &mut rps_db_info.lookup else {
+            NCBI_THROW!(CBlastException, eCoreBlastError, "Empty database");
+        };
+        blast_aa_lookup_index_query(lookup, pos_matrix, None, Some(&lookup_segment), rps_db_info.curr_seq_offset);
         Ok(())
     }
 

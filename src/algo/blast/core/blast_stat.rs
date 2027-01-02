@@ -1,9 +1,10 @@
 //! Port of `include/algo/blast/core/blast_stat.h` and `src/algo/blast/core/blast_stat.c` (NCBI BLAST+ 2.17.0).
 
 use core::num::NonZeroUsize;
+use std::ops::Deref;
 use core::ffi::{CStr, c_char};
 use std::io::BufRead;
-use crate::algo::blast::core::c_array::{CArray, CText, TextRef};
+use crate::algo::blast::core::c_array::{CArray, CText, Shared, TextRef};
 use crate::algo::blast::core::blast_encoding::{AMINOACID_TO_NCBISTDAA, BLASTAA_SEQ_CODE, BLASTAA_SIZE, BLASTNA_SEQ_CODE, BLASTNA_SIZE, BLASTNA_TO_NCBI4NA, IUPACNA_TO_BLASTNA, IUPACNA_TO_NCBI4NA, NCBI4NA_SEQ_CODE};
 use crate::algo::blast::core::blast_message::{Blast_Message, blast_message_write, eBlastSevError, eBlastSevWarning, kBlastErrMsg_CantCalculateUngappedKAParams, kBlastMessageNoContext};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_query_is_pssm, blast_query_is_translated, eBlastTypeBlastx, eBlastTypeRpsTblastn, eBlastTypeTblastx};
@@ -142,134 +143,121 @@ impl Blast_ScoreFreq {
     }
 }
 
+/// The scores of one letter or position with each letter
+pub type ScoreRow = [i32; BLASTAA_SIZE as usize];
+
+/// How the loops of the searches read the scores, in `[ScoreRow]`
+pub trait ScoreRows {
+    /// The row of a letter or position
+    ///
+    /// # Safety
+    /// There has to be one.
+    unsafe fn row(&self, row: usize) -> &ScoreRow;
+
+    /// One score
+    ///
+    /// # Safety
+    /// As for `row()`, and `letter` is one of the alphabet.
+    unsafe fn at(&self, row: usize, letter: usize) -> i32;
+}
+
+impl ScoreRows for [ScoreRow] {
+    #[inline(always)]
+    unsafe fn row(&self, row: usize) -> &ScoreRow {
+        debug_assert!(row < self.len());
+        // SAFETY: as this function
+        unsafe { self.get_unchecked(row) }
+    }
+
+    #[inline(always)]
+    unsafe fn at(&self, row: usize, letter: usize) -> i32 {
+        debug_assert!(letter < BLASTAA_SIZE as usize);
+        // SAFETY: as this function
+        unsafe { *self.row(row).get_unchecked(letter) }
+    }
+}
+
 /// Scoring matrix used in BLAST
-#[repr(C)]
 #[derive(Clone)]
 pub struct SBlastScoreMatrix {
     /// actual scoring matrix data, stored in row-major
     /// form
-    pub data: Option<CArray<CArray<i32>>>,
+    pub data: Vec<ScoreRow>,
     /// number of columns
     pub ncols: usize,
     /// number of rows
     pub nrows: usize,
     /// array of assumed matrix background frequencies -RMH-
-    pub freqs: Option<CArray<f64>>,
+    pub freqs: Vec<f64>,
     /// derived value of the matrix lambda -RMH-
     pub lambda: f64,
 }
 
-impl SBlastScoreMatrix {
-    /// The rows of the scores
-    #[inline]
-    pub fn rows(&self) -> &[CArray<i32>] {
-        self.data.as_ref().expect("the matrix has scores")
-    }
-
-    pub fn rows_mut(&mut self) -> &mut [CArray<i32>] {
-        self.data.as_mut().expect("the matrix has scores")
-    }
-
-    /// For functions that take pointers
-    #[inline]
-    pub fn rows_ptr(&self) -> *mut *mut i32 {
-        // Safety: that is what it is in memory, for the arrays as well
-        unsafe { (&raw const self.data).cast::<*mut *mut i32>().read() }
-    }
-}
-
 /// The scoring matrix, which there always is
-///
-/// # Safety
-/// `sbp` points to a score block, whose matrix isn't replaced meanwhile.
 #[inline]
 pub fn score_matrix(sbp: &BlastScoreBlk) -> &SBlastScoreMatrix {
     sbp.matrix.as_deref().expect("a score block has a matrix")
 }
 
-/// Scores of each position of a query or profile, the row of each position after the other
-pub type PssmRows<T> = CArray<CArray<T>>;
-
-/// For `ncols` positions, all 0
-pub fn pssm_rows_new<T: Clone + Default>(ncols: usize) -> PssmRows<T> {
-    CArray::new(CArray::with_defaults(BLASTAA_SIZE as usize), ncols)
+/// The scores of each position of a query or profile
+#[derive(Clone)]
+pub enum PositionScores {
+    Own(Vec<ScoreRow>),
+    /// those of an RPS database
+    Lent(Shared<ScoreRow>),
 }
 
-/// For functions that take pointers
-pub fn pssm_rows_ptr<T>(rows: &mut PssmRows<T>) -> *mut *mut T {
-    // That is what they are in memory
-    rows.as_mut_ptr().cast()
+impl Deref for PositionScores {
+    type Target = [ScoreRow];
+    #[inline]
+    fn deref(&self) -> &[ScoreRow] {
+        match self {
+            PositionScores::Own(rows) => rows,
+            PositionScores::Lent(rows) => rows,
+        }
+    }
 }
 
-/// `SBlastScoreMatrix` with scores for each position. In RPS searches `data` are those of somebody else, such as a part of the database.
-#[repr(C)]
+impl PositionScores {
+    /// To change them, which those of a database can't be
+    pub fn own_mut(&mut self) -> &mut [ScoreRow] {
+        match self {
+            PositionScores::Own(rows) => rows,
+            PositionScores::Lent(_) => panic!("the scores are those of the database"),
+        }
+    }
+}
+
+/// `SBlastScoreMatrix` with scores for each position
+#[derive(Clone)]
 pub struct SPositionMatrix {
     /// actual scoring matrix data, stored in row-major
     /// form
-    pub data: *mut *mut i32,
+    pub data: PositionScores,
     /// number of columns
     pub ncols: usize,
     /// number of rows
     pub nrows: usize,
-    /// array of assumed matrix background frequencies -RMH-: only there if `data` is its own
-    pub freqs: Option<CArray<f64>>,
+    /// array of assumed matrix background frequencies -RMH-
+    pub freqs: Vec<f64>,
     /// derived value of the matrix lambda -RMH-
     pub lambda: f64,
 }
 
-// Safety: `data` is this structure's own, or those of a database or of the function that lent them, which outlive the use of the
-// structure; only the owner of the structure changes them
-unsafe impl Send for SPositionMatrix {}
-unsafe impl Sync for SPositionMatrix {}
-
-impl Clone for SPositionMatrix {
-    /// With scores of its own, unless they are somebody else's
-    fn clone(&self) -> Self {
-        let mut data = self.data;
-        if self.freqs.is_some() && !data.is_null() {
-            // Safety: as for `drop()`
-            let own = unsafe { &*(&raw const self.data).cast::<PssmRows<i32>>() };
-            data = pssm_rows_ptr(&mut core::mem::ManuallyDrop::new(own.clone()));
-        }
-        SPositionMatrix { data, ncols: self.ncols, nrows: self.nrows, freqs: self.freqs.clone(), lambda: self.lambda }
-    }
-}
-
-impl Drop for SPositionMatrix {
-    fn drop(&mut self) {
-        if self.freqs.is_some() && !self.data.is_null() {
-            // SAFETY: with `freqs` it is from s_psi_blast_score_matrix_new(), which forgot the PssmRows
-            drop(unsafe { core::mem::transmute::<*mut *mut i32, PssmRows<i32>>(self.data) });
-        }
-    }
-}
-
 /// The scores of each position of the PSSM, which there has to be
-///
-/// # Safety
-/// `sbp` has to be valid.
 #[inline]
-pub fn pssm_data(sbp: &BlastScoreBlk) -> *mut *mut i32 {
-    sbp.psi_matrix.as_ref().unwrap().pssm.as_ref().unwrap().data
-}
-
-/// Lets the PSSM have the scores of somebody else, for RPS searches
-///
-/// # Safety
-/// As for `pssm_data()`, the PSSM has to be from `rps_psi_matrix_attach()`, and `data` is valid until the next call.
-pub fn lend_pssm_data(sbp: &mut BlastScoreBlk, data: *mut *mut i32) {
-    sbp.psi_matrix.as_mut().unwrap().pssm.as_mut().unwrap().data = data;
+pub fn pssm_data(sbp: &BlastScoreBlk) -> &[ScoreRow] {
+    &sbp.psi_matrix.as_ref().unwrap().pssm.as_ref().unwrap().data
 }
 
 /// Scoring matrix data used in PSI-BLAST
-#[repr(C)]
 #[derive(Clone)]
 pub struct SPsiBlastScoreMatrix {
     /// position-specific score matrix
     pub pssm: Option<Box<SPositionMatrix>>,
     /// PSSM's frequency ratios, dimensions are
     /// specified in pssm data above
-    pub freq_ratios: Option<PssmRows<f64>>,
+    pub freq_ratios: Option<Vec<[f64; BLASTAA_SIZE as usize]>>,
     /// Karlin-Altschul block associated with this
     /// PSSM
     pub kbp: Option<Box<Blast_KarlinBlk>>,
@@ -450,13 +438,26 @@ pub struct BlastScoreBlk {
 
 impl BlastScoreBlk {
     /// The rows of the matrix
-    pub fn matrix_rows(&self) -> &[CArray<i32>] {
-        score_matrix(self).rows()
+    pub fn matrix_rows(&self) -> &[ScoreRow] {
+        &score_matrix(self).data
+    }
+
+    /// Lets the PSSM have other scores, for RPS searches
+    pub fn set_pssm_data(&mut self, data: PositionScores) {
+        self.psi_matrix.as_mut().unwrap().pssm.as_mut().unwrap().data = data;
+    }
+
+    /// The scores of the database, which the PSSM of an RPS search has
+    pub fn lent_pssm(&self) -> Shared<ScoreRow> {
+        match &self.psi_matrix.as_ref().unwrap().pssm.as_ref().unwrap().data {
+            PositionScores::Lent(rows) => rows.clone(),
+            PositionScores::Own(_) => panic!("the scores are not those of a database"),
+        }
     }
 
     /// The rows of the matrix, which there has to be
-    pub fn matrix_rows_mut(&mut self) -> &mut [CArray<i32>] {
-        self.matrix.as_mut().expect("a score block has a matrix").rows_mut()
+    pub fn matrix_rows_mut(&mut self) -> &mut [ScoreRow] {
+        &mut self.matrix.as_mut().expect("a score block has a matrix").data
     }
 }
 
@@ -1122,13 +1123,13 @@ pub static blastn_values_5_4: [array_of_8; 2] = [
 /// SBlastScoreMatrix structure
 pub fn s_blast_score_matrix_new(ncols: usize, nrows: usize) -> Box<SBlastScoreMatrix> {
     Box::new(SBlastScoreMatrix {
-        data: Some(CArray::new(CArray::with_defaults(nrows), ncols)),
+        data: vec![[0; _]; ncols],
         ncols,
         nrows,
         /* Allocate additional attributes for use with custom
          * nucleotide matrices. -RMH-
          */
-        freqs: Some(CArray::with_defaults(ncols)),
+        freqs: vec![0.0; ncols],
         lambda: 0.0,
     })
 }
@@ -1139,18 +1140,17 @@ pub fn s_blast_score_matrix_new(ncols: usize, nrows: usize) -> Box<SBlastScoreMa
 /// @return NULL in case of memory allocation failure, else new
 /// SPsiBlastScoreMatrix structure
 pub extern "C-unwind" fn s_psi_blast_score_matrix_new(ncols: usize) -> Box<SPsiBlastScoreMatrix> {
-    let mut data = core::mem::ManuallyDrop::new(pssm_rows_new(ncols));
     let pssm = SPositionMatrix {
-        data: pssm_rows_ptr(&mut data),
+        data: PositionScores::Own(vec![[0; _]; ncols]),
         ncols,
         nrows: BLASTAA_SIZE as usize,
-        freqs: Some(CArray::with_defaults(ncols)),
+        freqs: vec![0.0; ncols],
         lambda: 0.0,
     };
 
     Box::new(SPsiBlastScoreMatrix {
         pssm: Some(Box::new(pssm)),
-        freq_ratios: Some(pssm_rows_new(ncols)),
+        freq_ratios: Some(vec![[0.0; _]; ncols]),
         kbp: Some(Box::default()),
     })
 }
@@ -1427,7 +1427,7 @@ pub fn blast_score_blk_nucleotide_matrix_read(
 
     // Initialize matrix to default values
     let score_matrix = sbp.matrix.as_mut().expect("a score block has a matrix");
-    let matrix = &mut score_matrix.data.as_mut().expect("the matrix has scores")[..];
+    let matrix = &mut score_matrix.data[..];
     index1 = 0;
     while index1 < sbp.alphabet_size as i32 {
         index2 = 0;
@@ -1439,7 +1439,7 @@ pub fn blast_score_blk_nucleotide_matrix_read(
     }
 
     // Initialize matrix freqs to default values
-    let freqs = &mut score_matrix.freqs.as_mut().expect("the matrix has frequencies")[..];
+    let freqs = &mut score_matrix.freqs[..];
     index1 = 0;
     while index1 < sbp.alphabet_size as i32 {
         freqs[index1 as usize] = 0.0;
@@ -1635,7 +1635,7 @@ pub fn blast_score_blk_protein_matrix_read(
     debug_assert!(score_matrix(sbp).ncols == BLASTAA_SIZE as usize);
     debug_assert!(score_matrix(sbp).nrows == BLASTAA_SIZE as usize);
 
-    let matrix = &mut sbp.matrix.as_mut().expect("a score block has a matrix").rows_mut()[..];
+    let matrix = &mut sbp.matrix.as_mut().expect("a score block has a matrix").data[..];
 
     if sbp.alphabet_code as i32 != BLASTNA_SEQ_CODE {
         index1 = 0;
@@ -1769,7 +1769,7 @@ pub extern "C-unwind" fn blast_score_blk_max_score_set(sbp: &mut BlastScoreBlk) 
 
     sbp.loscore = BLAST_SCORE_MAX;
     sbp.hiscore = BLAST_SCORE_MIN;
-    let matrix = sbp.matrix.as_ref().expect("a score block has a matrix").rows();
+    let matrix = &sbp.matrix.as_ref().expect("a score block has a matrix").data[..];
     index1 = 0;
     while index1 < sbp.alphabet_size {
         index2 = 0;
@@ -1823,7 +1823,7 @@ pub extern "C-unwind" fn blast_score_blk_protein_matrix_load(sbp: &mut BlastScor
     debug_assert!(score_matrix(sbp).ncols == BLASTAA_SIZE as usize);
     debug_assert!(score_matrix(sbp).nrows == BLASTAA_SIZE as usize);
 
-    let matrix = &mut sbp.matrix.as_mut().expect("a score block has a matrix").rows_mut()[..];
+    let matrix = &mut sbp.matrix.as_mut().expect("a score block has a matrix").data[..];
 
     /* Initialize with BLAST_SCORE_MIN */
     i = 0;
@@ -4204,7 +4204,7 @@ pub extern "C-unwind" fn rp_sfind_ungapped_lambda(matrix_name: Option<TextRef>) 
 /// @param alphabet_size Number of letters in the alphabet of the input
 ///                  score matrix [in]
 pub fn rps_fill_scores(
-    matrix: &[&[i32]],
+    matrix: &[ScoreRow],
     query_prob_array: &[f64; BLASTAA_SIZE as usize],
     range: i32,
     alphabet_size: i32,
@@ -4254,9 +4254,9 @@ pub fn rps_fill_scores(
 pub fn rps_rescale_pssm(
     scaling_factor: f64,
     rps_query_seq: &[u8],
-    pos_matrix: &[&[i32]],
+    pos_matrix: &[ScoreRow],
     sbp: &BlastScoreBlk,
-) -> Option<PssmRows<i32>> {
+) -> Option<Vec<ScoreRow>> {
     let initial_ungapped_lambda: f64;
     let scaled_initial_ungapped_lambda: f64;
     let correct_ungapped_lambda: f64;
@@ -4285,7 +4285,7 @@ pub fn rps_rescale_pssm(
     /* note that the final score matrix returned has an
     alphabet size of BLASTAA_SIZE, even if the initial
     PSSM has a smaller alphabet*/
-    let mut return_matrix: PssmRows<i32> = pssm_rows_new(pos_matrix.len()); /*the PSSM to return */
+    let mut return_matrix: Vec<ScoreRow> = vec![[0; _]; pos_matrix.len()]; /*the PSSM to return */
 
     for (return_row, row) in return_matrix.iter_mut().zip(pos_matrix) {
         for (inner_index, (returned, &score)) in return_row.iter_mut().zip(&row[..alphabet_size as usize]).enumerate() {
@@ -4447,7 +4447,7 @@ pub fn s_build_compressed_score_matrix(
 
     {
         let new_matrix = new_alphabet.matrix.insert(s_blast_score_matrix_new(BLASTAA_SIZE as usize, compressed_alphabet_size as usize));
-        let scores = new_matrix.rows_mut();
+        let scores = &mut new_matrix.data[..];
         let mut i: i32;
         let mut q: i32;
         let mut s: i32;

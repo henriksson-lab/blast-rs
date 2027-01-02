@@ -5,18 +5,6 @@
 
 void oracle_report_blast_aalookup(oracle_sink sink, void* ctx)
 {
-    R("CompressedNeighborInfo", sizeof((*(CompressedNeighborInfo*)0)), 0, _Alignof(__typeof__((*(CompressedNeighborInfo*)0))));
-    F("CompressedNeighborInfo", "lookup", (*(CompressedNeighborInfo*)0), lookup);
-    F("CompressedNeighborInfo", "query_word", (*(CompressedNeighborInfo*)0), query_word);
-    F("CompressedNeighborInfo", "subject_word", (*(CompressedNeighborInfo*)0), subject_word);
-    F("CompressedNeighborInfo", "compressed_alphabet_size", (*(CompressedNeighborInfo*)0), compressed_alphabet_size);
-    F("CompressedNeighborInfo", "wordsize", (*(CompressedNeighborInfo*)0), wordsize);
-    F("CompressedNeighborInfo", "matrix", (*(CompressedNeighborInfo*)0), matrix);
-    F("CompressedNeighborInfo", "row_max", (*(CompressedNeighborInfo*)0), row_max);
-    F("CompressedNeighborInfo", "query_offset", (*(CompressedNeighborInfo*)0), query_offset);
-    F("CompressedNeighborInfo", "threshold", (*(CompressedNeighborInfo*)0), threshold);
-    F("CompressedNeighborInfo", "matrixSorted", (*(CompressedNeighborInfo*)0), matrixSorted);
-    F("CompressedNeighborInfo", "matrixSortedChar", (*(CompressedNeighborInfo*)0), matrixSortedChar);
     R("LetterAndScoreDifferencePair", sizeof((*(LetterAndScoreDifferencePair*)0)), 0, _Alignof(__typeof__((*(LetterAndScoreDifferencePair*)0))));
     F("LetterAndScoreDifferencePair", "diff", (*(LetterAndScoreDifferencePair*)0), diff);
     F("LetterAndScoreDifferencePair", "letter", (*(LetterAndScoreDifferencePair*)0), letter);
@@ -24,8 +12,6 @@ void oracle_report_blast_aalookup(oracle_sink sink, void* ctx)
     K("COMPRESSED_HITS_PER_BACKBONE_CELL@blast_aalookup", COMPRESSED_HITS_PER_BACKBONE_CELL);
     K("COMPRESSED_HITS_CELL_MASK@blast_aalookup", COMPRESSED_HITS_CELL_MASK);
     K("COMPRESSED_HITS_PER_OVERFLOW_CELL@blast_aalookup", COMPRESSED_HITS_PER_OVERFLOW_CELL);
-    K("COMPRESSED_OVERFLOW_CELLS_IN_BANK@blast_aalookup", COMPRESSED_OVERFLOW_CELLS_IN_BANK);
-    K("COMPRESSED_OVERFLOW_MAX_BANKS@blast_aalookup", COMPRESSED_OVERFLOW_MAX_BANKS);
     K("RPS_HITS_PER_CELL@blast_aalookup", RPS_HITS_PER_CELL);
     K("RPS_BUCKET_SIZE@blast_aalookup", RPS_BUCKET_SIZE);
 }

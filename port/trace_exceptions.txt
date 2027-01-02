@@ -107,3 +107,5 @@ RPSFillScores | return | the original has the structure as an argument. The next
 BLAST_GetTranslation | query_seq? | C has NULL for a strand that is not translated, the port an empty slice
 BLAST_GetTranslation | query_seq_rev? | as for query_seq
 BlastGetStartForGappedAlignment | query? | RPS searches have no query sequence: C passes NULL plus an offset, the port NULL. Position-based scoring never reads it
+s_CompressedListGetNewCell | return | the number of the cell; C returns its address
+s_FillContigMBTable | counts? | C has NULL if there are no counts, the port an empty slice

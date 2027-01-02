@@ -1,17 +1,17 @@
 //! Port of `include/algo/blast/core/phi_gapalign.h` and `src/algo/blast/core/phi_gapalign.c` (NCBI BLAST+ 2.17.0).
 
 use core::ptr::null_mut;
-use crate::algo::blast::core::c_array::ptr;
+use crate::algo::blast::core::blast_stat::ScoreRows;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, SPHIPatternInfo};
 use crate::algo::blast::core::blast_diagnostics::BlastGappedStats;
-use crate::algo::blast::core::blast_extend::{BlastInitHSP, BlastInitHitList};
+use crate::algo::blast::core::blast_extend::BlastInitHitList;
 use crate::algo::blast::core::blast_gapalign::{BlastGapAlignStruct, BlastGapDP, blast_prelim_edit_block_to_gap_edit_script, blast_semi_gapped_align};
 use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, SPHIHspInfo, blast_hsp_init, blast_hsp_list_new, blast_hsp_list_save_hsp, blast_hsp_list_sort_by_score, blast_hsp_num_max};
 use crate::algo::blast::core::blast_options::BlastScoringOptions;
 use crate::algo::blast::core::blast_parameters::{BlastExtensionParameters, BlastHitSavingParameters, BlastInitialWordParameters, BlastScoringParameters};
 use crate::algo::blast::core::blast_program::EBlastProgramType;
 use crate::algo::blast::core::blast_query_info::BlastQueryInfo;
-use crate::algo::blast::core::blast_stat::SBlastScoreMatrix;
+use crate::algo::blast::core::blast_stat::{SBlastScoreMatrix, ScoreRow, score_matrix};
 use crate::algo::blast::core::gapinfo::{GapPrelimEditBlock, eGapAlignDel, eGapAlignIns, eGapAlignSub, gap_prelim_edit_block_add, gap_prelim_edit_block_append, gap_prelim_edit_block_reset};
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT4_MIN, MAX, MIN, TRUE};
 use crate::algo::blast::core::pattern::{HitArray, PHI_MAX_HIT, PHI_BITS_PACKED_PER_WORD, SPHIPatternSearchBlk, _phi_blast_find_hits_short, _phi_get_right_one_bits, _phi_pattern_words_bitwise_and, _phi_pattern_words_bitwise_or, _phi_pattern_words_left_shift, eMultiWord, eOneWord};
@@ -47,7 +47,7 @@ pub unsafe fn s_align(
     end2: i32,
     low_diag: i32,
     high_diag: i32,
-    matrix: *mut *mut i32,
+    matrix: &[ScoreRow],
     gap_open: i32,
     gap_extend: i32,
     align_script: &mut GapPrelimEditBlock,
@@ -72,7 +72,7 @@ pub unsafe fn s_align(
     let mut score_row: *mut BlastGapDP = null_mut(); /*points to a row of CD*/
     let mut state_decoder: i32; /*used to decode the edge information in a state*/
     let mut initial_score: i32; /*score to initialize dynamic program entries*/
-    let mut matrix_row: *mut i32; /*row of score matrix*/
+    let mut matrix_row: &ScoreRow; /*row of score matrix*/
     let mut state_row: *mut i8; /*holds one row of state*/
     let mut index2: i32; /*index on seq2*/
     let mut edit_step: i32;
@@ -118,13 +118,13 @@ pub unsafe fn s_align(
         if leftd > 1 {
             leftd -= 1;
         }
-        matrix_row = *matrix.add(*seq1.offset(i as isize) as usize);
+        matrix_row = matrix.row(*seq1.offset(i as isize) as usize);
         temp_indel_score = (*score_array.offset(leftd as isize)).best_gap;
         next_state = 0;
         index2 = leftd + low_diag - 1 + i;
         if index2 > 0 {
             temp_sub_score = (*score_array.offset(leftd as isize)).best
-                + *matrix_row.add(*seq2.offset(index2 as isize) as usize);
+                + *matrix_row.get_unchecked(*seq2.offset(index2 as isize) as usize);
         }
         if temp_indel_score > temp_sub_score || index2 <= 0 {
             temp_sub_score = temp_indel_score;
@@ -150,7 +150,7 @@ pub unsafe fn s_align(
         score_row = score_array.offset(curd as isize);
         while curd <= rightd {
             temp_sub_score = (*score_row).best
-                + *matrix_row.add(*seq2.offset((curd + low_diag - 1 + i) as isize) as usize);
+                + *matrix_row.get_unchecked(*seq2.offset((curd + low_diag - 1 + i) as isize) as usize);
             temp_indel_score = (*score_row).best_gap;
             if temp_indel_score > temp_sub_score {
                 if temp_indel_score > temp_hor_score {
@@ -282,7 +282,7 @@ pub unsafe fn s_banded_align(
     start2: i32,
     mut low_diag: i32,
     mut high_diag: i32,
-    matrix: *mut *mut i32,
+    matrix: &[ScoreRow],
     gap_open: i32,
     gap_extend: i32,
     align_script: &mut GapPrelimEditBlock,
@@ -309,7 +309,7 @@ pub unsafe fn s_banded_align(
         i = 1;
         while i <= start1 {
             gap_prelim_edit_block_add(align_script, eGapAlignSub, 1);
-            score += *(*matrix.add(*seq1.offset(i as isize) as usize)).add(*seq2.offset(i as isize) as usize);
+            score += matrix.at(*seq1.offset(i as isize) as usize, *seq2.offset(i as isize) as usize);
             i += 1;
         }
         return score;
@@ -501,7 +501,7 @@ pub unsafe fn s_phi_blast_align_patterns(
     let mut place_index: i32; /*index over places in pattern*/
     let gap_open: i32; /*gap opening penalty*/
     let gap_extend: i32; /*gap extension penalty*/
-    let matrix: *mut *mut i32 = score_matrix.rows_ptr();
+    let matrix: &[ScoreRow] = &score_matrix.data;
     let pattern_blk: &SPHIPatternSearchBlk = &*pattern_blk;
     let multiword_items = pattern_blk.long_items();
     let query = core::slice::from_raw_parts(query_seq, len_query_seq.max(0) as usize);
@@ -808,8 +808,6 @@ pub unsafe extern "C-unwind" fn phi_get_gapped_score(
     mut gapped_stats: Option<&mut BlastGappedStats>,
     fence_hit: Option<&mut Boolean>,
 ) -> i16 {
-    let mut init_hsp: *mut BlastInitHSP;
-    let mut index: i32;
     let mut status: i16 = 0;
     let mut pattern_index: i32;
     let num_patterns: i32;
@@ -824,7 +822,7 @@ pub unsafe extern "C-unwind" fn phi_get_gapped_score(
         return -1;
     };
 
-    if init_hitlist.total == 0 {
+    if init_hitlist.total() == 0 {
         return 0;
     }
 
@@ -842,16 +840,14 @@ pub unsafe extern "C-unwind" fn phi_get_gapped_score(
         let q_pat_offset: u32 = query_pattern.offset as u32;
         let q_pat_length: u32 = query_pattern.length as u32;
 
-        index = 0;
-        while index < init_hitlist.total {
+        for init_hsp in &init_hitlist.init_hsp_array {
             let mut new_hsp: Option<Box<BlastHSP>> = None;
             let s_pat_offset: i32;
             let s_pat_length: i32;
 
-            init_hsp = init_hitlist.hsps().offset(index as isize);
-            s_pat_offset = (*init_hsp).offsets.phi_offsets.s_start as i32;
+            s_pat_offset = init_hsp.offsets.phi().s_start as i32;
             s_pat_length =
-                ((*init_hsp).offsets.phi_offsets.s_end - (*init_hsp).offsets.phi_offsets.s_start + 1) as i32;
+                (init_hsp.offsets.phi().s_end - init_hsp.offsets.phi().s_start + 1) as i32;
 
             if let Some(gapped_stats) = &mut gapped_stats {
                 gapped_stats.extensions += 1;
@@ -896,7 +892,6 @@ pub unsafe extern "C-unwind" fn phi_get_gapped_score(
 
                 blast_hsp_list_save_hsp(hsp_list, new_hsp);
             }
-            index += 1;
         }
         pattern_index += 1;
     }
@@ -977,7 +972,7 @@ pub unsafe extern "C-unwind" fn phi_gapped_alignment_with_traceback(
         s_pat_length,
         &mut pat_prelim_tback,
         &*score_params.options,
-        &*ptr(&(*gap_align).sbp().matrix),
+        score_matrix((*gap_align).sbp()),
         pattern_blk,
     );
 

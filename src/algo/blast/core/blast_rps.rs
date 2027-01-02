@@ -1,6 +1,10 @@
 //! Port of `include/algo/blast/core/blast_rps.h` (NCBI BLAST+ 2.17.0).
 
+use crate::algo::blast::core::c_array::{CArray, Shared};
+use crate::algo::blast::core::blast_stat::ScoreRow;
+use crate::algo::blast::core::blast_encoding::BLASTAA_SIZE;
 use core::ffi::c_char;
+use core::slice::from_raw_parts;
 
 // ===== include/algo/blast/core/blast_rps.h =====
 
@@ -51,6 +55,33 @@ pub struct BlastRPSProfileHeader {
     /// the length of each sequence includes one byte
     /// at the end for an end-of-sequence sentinel
     pub start_offsets: [i32; 1],
+}
+
+impl BlastRPSProfileHeader {
+    /// The numbers of each position of all profiles, which follow the offsets. Those of 28 letters are used where they are. A residue that
+    /// the older format with 26 letters doesn't have gets the number that follows the row, as in the original.
+    ///
+    /// # Safety
+    /// This is the start of a complete file in memory, which stays there as long as the rows are used.
+    pub fn rows(&self, alphabet_size: i32) -> Shared<ScoreRow> {
+        // SAFETY: as this function
+        unsafe {
+            let start_offsets = (&raw const self.start_offsets).cast::<i32>();
+            let num_rows = *start_offsets.offset(self.num_profiles as isize) as usize;
+            let first = start_offsets.offset(self.num_profiles as isize).add(1);
+            if alphabet_size == BLASTAA_SIZE {
+                return Shared::lent(first.cast(), num_rows);
+            }
+            let numbers = from_raw_parts(first, num_rows * alphabet_size as usize);
+            let mut rows = CArray::<ScoreRow>::with_defaults(num_rows);
+            for (i, row) in rows.iter_mut().enumerate() {
+                let at = i * alphabet_size as usize;
+                let there = &numbers[at..numbers.len().min(at + BLASTAA_SIZE as usize)];
+                row[..there.len()].copy_from_slice(there);
+            }
+            rows.into()
+        }
+    }
 }
 
 /// header for RPS blast frequency ratios ('.freq') file

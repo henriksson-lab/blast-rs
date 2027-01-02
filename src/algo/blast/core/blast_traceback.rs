@@ -2,11 +2,11 @@
 
 use std::sync::Arc;
 use crate::algo::blast::core::blast_dynarray::GenCodeString;
-use crate::algo::blast::core::blast_stat::karlin_blk_of;
+use crate::algo::blast::core::blast_stat::{PositionScores, ScoreRow, karlin_blk_of};
 use core::borrow::Borrow;
-use core::ptr::{null, null_mut};
+use core::ptr::null;
 use ncbi_toolkit::c_compat::getenv;
-use crate::algo::blast::core::c_array::{CArray, ptr, ptr_mut};
+use crate::algo::blast::core::c_array::{CArray, Shared, ptr, ptr_mut};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, CODON_LENGTH, NUM_FRAMES, SBlastProgress, SBlastTargetTranslation, TInterruptFnPtr, eTracebackSearch};
 use crate::algo::blast::core::blast_encoding::{EBlastEncoding, eBlastEncodingNcbi4na, eBlastEncodingNucleotide, eBlastEncodingProtein};
 use crate::algo::blast::core::blast_gapalign::{BlastGapAlignStruct, adjust_subject_range, blast_gapped_alignment_with_traceback, blast_get_offsets_for_gapped_alignment, blast_get_start_for_gapped_alignment_nucl, blast_greedy_gapped_alignment};
@@ -23,7 +23,7 @@ use crate::algo::blast::core::blast_query_info::{BlastQueryInfo, blast_get_one_q
 use crate::algo::blast::core::blast_rps::{BlastRPSFreqRatiosHeader, BlastRPSInfo, BlastRPSProfileHeader, FREQ_RATIO_SCALE, RPS_MAGIC_NUM};
 use crate::algo::blast::core::blast_seqsrc::{BlastSeqSrc, BlastSeqSrcGetSeqArg, BlastSeqSrcSetRangesArg, blast_seq_src_get_seq_len, blast_seq_src_get_sequence, blast_seq_src_get_supports_partial_fetching, blast_seq_src_get_tot_len, blast_seq_src_release_sequence, blast_seq_src_set_ranges_arg_add_range, blast_seq_src_set_ranges_arg_build, blast_seq_src_set_ranges_arg_new};
 use crate::algo::blast::core::blast_setup::blast_one_subject_update_parameters;
-use crate::algo::blast::core::blast_stat::{BlastScoreBlk, PssmRows, SPositionMatrix, SPsiBlastScoreMatrix, lend_pssm_data, pssm_rows_new, pssm_rows_ptr, rps_rescale_pssm, score_matrix};
+use crate::algo::blast::core::blast_stat::{BlastScoreBlk, SPositionMatrix, SPsiBlastScoreMatrix, rps_rescale_pssm, score_matrix};
 use crate::algo::blast::core::blast_sw::smith_waterman_score_with_traceback;
 use crate::algo::blast::core::blast_traceback_mt_priv::{SThreadLocalData, SThreadLocalDataArray, s_thread_local_data_array_consolidate_results, s_thread_local_data_array_new, s_thread_local_data_array_setup, s_thread_local_data_array_trim};
 use crate::algo::blast::core::blast_util::{blast_frame_to_context, blast_target_translation_new};
@@ -546,7 +546,7 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
             // -RMH- Complexity adjusted scoring
             let mut below_cutoff = false;
             if sbp.complexity_adjusted_scoring != 0
-                && score_matrix(sbp).freqs.is_some()
+                && !score_matrix(sbp).freqs.is_empty()
                 && let Some(esp) = &gap_align.edit_script
             {
                 query_idx = 0;
@@ -583,12 +583,12 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
                 ridx = 0;
                 while ridx < sbp.alphabet_size as i32 {
                     if matcounts[ridx as usize] != 0
-                        && score_matrix(sbp).freqs.as_ref().unwrap()[ridx as usize] > 0.0
-                        && log(score_matrix(sbp).freqs.as_ref().unwrap()[ridx as usize]) != 0.0
+                        && score_matrix(sbp).freqs[ridx as usize] > 0.0
+                        && log(score_matrix(sbp).freqs[ridx as usize]) != 0.0
                     {
                         count = matcounts[ridx as usize];
                         t_factor += count as f64 * log(count as f64);
-                        t_sum += count as f64 * log(score_matrix(sbp).freqs.as_ref().unwrap()[ridx as usize]);
+                        t_sum += count as f64 * log(score_matrix(sbp).freqs[ridx as usize]);
                         t_counts += count;
                     }
                     ridx += 1;
@@ -918,9 +918,9 @@ pub fn s_blast_prune_extra_hits(results: &mut BlastHSPResults, hitlist_size: i32
     }
 }
 
-pub extern "C-unwind" fn rps_psi_matrix_attach(
+pub fn rps_psi_matrix_attach(
     sbp: &mut BlastScoreBlk,
-    rps_pssm: *mut *mut i32,
+    rps_pssm: Shared<ScoreRow>,
     alphabet_size: i32,
 ) {
 
@@ -928,7 +928,7 @@ pub extern "C-unwind" fn rps_psi_matrix_attach(
      * like to piggy back on the already created structure to use the gapped
      * alignment routines */
     /* The only data fields that RPS-BLAST really needs */
-    let pssm = SPositionMatrix { data: rps_pssm, ncols: 0, nrows: alphabet_size as usize, freqs: None, lambda: 0.0 };
+    let pssm = SPositionMatrix { data: PositionScores::Lent(rps_pssm), ncols: 0, nrows: alphabet_size as usize, freqs: vec![], lambda: 0.0 };
     sbp.psi_matrix = Some(Box::new(SPsiBlastScoreMatrix { pssm: Some(Box::new(pssm)), freq_ratios: None, kbp: None }));
 }
 
@@ -947,16 +947,11 @@ pub unsafe fn s_rps_gap_align_data_prepare(
     concat_db_info: &mut BlastQueryInfo,
     gap_align: &mut BlastGapAlignStruct,
     rps_info: Option<&BlastRPSInfo>,
-    rps_pssm: &mut Vec<*mut i32>,
-    rps_freq: &mut Vec<*mut i32>,
+    rps_pssm: &mut Shared<ScoreRow>,
+    rps_freq: &mut Shared<ScoreRow>,
 ) -> i16 {
-    let num_profiles: i32;
-    let num_pssm_rows: i32;
-    let mut pssm_start: *mut i32;
-    let mut freq_start: *mut i32 = null_mut();
     let profile_header: *mut BlastRPSProfileHeader;
     let freq_header: *mut BlastRPSFreqRatiosHeader;
-    let mut index: i32;
     let alphabet_size: i32;
 
     let Some(rps_info) = rps_info else {
@@ -966,7 +961,6 @@ pub unsafe fn s_rps_gap_align_data_prepare(
 
     profile_header = rps_info.profile_header;
     freq_header = rps_info.freq_ratios_header;
-    num_profiles = (*profile_header).num_profiles;
 
     /* force the alphabet size to match up to the on-disk format */
     if (*profile_header).magic_number == RPS_MAGIC_NUM {
@@ -984,43 +978,27 @@ pub unsafe fn s_rps_gap_align_data_prepare(
         eBlastTypeRpsBlast,
     );
 
-    num_pssm_rows = *(&raw const (*profile_header).start_offsets).cast::<i32>().offset(num_profiles as isize);
-    rps_pssm.reserve_exact((num_pssm_rows + 1) as usize);
-    pssm_start =
-        (&raw mut (*profile_header).start_offsets).cast::<i32>().offset(num_profiles as isize).add(1);
-
+    *rps_pssm = (*profile_header).rows(alphabet_size);
     if !freq_header.is_null() {
-        rps_freq.reserve_exact((num_pssm_rows + 1) as usize);
-        freq_start =
-            (&raw mut (*freq_header).start_offsets).cast::<i32>().offset(num_profiles as isize).add(1);
-    }
-
-    index = 0;
-    while index < num_pssm_rows + 1 {
-        rps_pssm.push(pssm_start);
-        pssm_start = pssm_start.wrapping_offset(alphabet_size as isize); // after the last row, it is outside
-        if !freq_header.is_null() {
-            rps_freq.push(freq_start);
-            freq_start = freq_start.wrapping_offset(alphabet_size as isize);
-        }
-        index += 1;
+        // Safety: both files have the same layout, and as many rows
+        *rps_freq = (*freq_header.cast::<BlastRPSProfileHeader>()).rows(alphabet_size);
     }
 
     gap_align.position_based = TRUE;
-    rps_psi_matrix_attach(gap_align.sbp_mut(), rps_pssm.as_mut_ptr(), alphabet_size);
+    rps_psi_matrix_attach(gap_align.sbp_mut(), rps_pssm.clone(), alphabet_size);
     0
 }
 
-pub unsafe fn s_rps_fill_freq_ratios_in_psi_matrix(
+pub fn s_rps_fill_freq_ratios_in_psi_matrix(
     psi_matrix: &mut SPsiBlastScoreMatrix,
-    freq: &[*mut i32],
+    freq: &[ScoreRow],
     ncol: i32,
 ) {
     let pssm = psi_matrix.pssm.as_mut().unwrap();
     pssm.ncols = ncol as usize;
-    let freq_ratios: &mut PssmRows<f64> = psi_matrix.freq_ratios.insert(pssm_rows_new(ncol as usize));
-    for (ratios, &freq) in freq_ratios.iter_mut().zip(freq) {
-        for (ratio, &freq) in ratios.iter_mut().zip(core::slice::from_raw_parts(freq, pssm.nrows)) {
+    let freq_ratios = psi_matrix.freq_ratios.insert(vec![[0.0; _]; ncol as usize]);
+    for (ratios, freq) in freq_ratios.iter_mut().zip(freq) {
+        for (ratio, &freq) in ratios.iter_mut().zip(&freq[..pssm.nrows]) {
             *ratio = freq as f64 / FREQ_RATIO_SCALE as f64;
         }
     }
@@ -1080,8 +1058,8 @@ pub unsafe fn s_rps_compute_traceback(
 ) -> i16 {
     let mut status: i16 = 0;
     let mut hsp_list: Option<Box<BlastHSPList>> = None;
-    let mut rpsblast_pssms: Vec<*mut i32> = vec![];
-    let mut rpsblast_freqs: Vec<*mut i32> = vec![];
+    let mut rpsblast_pssms: Shared<ScoreRow> = Shared::default();
+    let mut rpsblast_freqs: Shared<ScoreRow> = Shared::default();
     let mut db_seq_start: i32;
     let encoding: EBlastEncoding;
     let mut seq_arg = BlastSeqSrcGetSeqArg::default();
@@ -1193,7 +1171,6 @@ pub unsafe fn s_rps_compute_traceback(
             continue;
         }
 
-        let mut pssm_rows: PssmRows<i32>; /* the matrix of this sequence, unless that in the database is used as it is */
         db_seq_start = concat_db_info.contexts()[hsp_list.oid as usize].query_offset;
 
         /* Update the statistics for this database sequence
@@ -1202,35 +1179,29 @@ pub unsafe fn s_rps_compute_traceback(
             if (*ext_params.options).composition_based_stats > 0 {
                 let karlin_k: *const f64 = rps_info.aux_info.karlin_k;
 
-                pssm_rows = pssm_rows_new(seq_arg.seq.as_mut().unwrap().length as usize);
-                lend_pssm_data(gap_align.sbp_mut(), pssm_rows_ptr(&mut pssm_rows));
+                gap_align.sbp_mut().set_pssm_data(PositionScores::Own(vec![[0; _]; seq_arg.seq.as_mut().unwrap().length as usize]));
                 let kbp = gap_align.sbp_mut().kbp_gap_mut().unwrap()[0].as_mut().unwrap();
                 kbp.k = RPS_K_MULT * *karlin_k.offset(hsp_list.oid as isize);
                 kbp.log_k = log(RPS_K_MULT * *karlin_k.offset(hsp_list.oid as isize));
             } else {
-                lend_pssm_data(gap_align.sbp_mut(), rpsblast_pssms[db_seq_start as usize..].as_mut_ptr());
+                gap_align.sbp_mut().set_pssm_data(PositionScores::Lent(rpsblast_pssms.after(db_seq_start as usize)));
             }
         } else {
             let karlin_k: *const f64 = rps_info.aux_info.karlin_k;
 
             /* for CBS only allocate memory for PSSM matrix */
             if (*ext_params.options).composition_based_stats > 0 {
-                pssm_rows = pssm_rows_new(seq_arg.seq.as_mut().unwrap().length as usize);
-                lend_pssm_data(gap_align.sbp_mut(), pssm_rows_ptr(&mut pssm_rows));
+                gap_align.sbp_mut().set_pssm_data(PositionScores::Own(vec![[0; _]; seq_arg.seq.as_mut().unwrap().length as usize]));
             } else {
                 /* for no CBS option rescale PSSM matrix with the half-way CBS */
                 /* replace the PSSM and the Karlin values for this DB sequence
                 and this query sequence. */
                 let one_query = one_query.as_ref().unwrap();
                 let db_seq_length = seq_arg.seq.as_ref().unwrap().length as usize;
-                let alphabet_size = gap_align.sbp().psi_matrix.as_ref().unwrap().pssm.as_ref().unwrap().nrows;
-                let rows = &rpsblast_pssms[db_seq_start as usize..][..db_seq_length];
-                // Safety: a row of the database has a score of each letter of its alphabet
-                let profile: Vec<&[i32]> = rows.iter().map(|&row| core::slice::from_raw_parts(row, alphabet_size)).collect();
                 let rescaled = rps_rescale_pssm(
                     score_params.scale_factor,
                     one_query.residues(),
-                    &profile,
+                    &rpsblast_pssms[db_seq_start as usize..][..db_seq_length],
                     gap_align.sbp(),
                 );
                 /* The composition of the query could have caused this one
@@ -1244,8 +1215,7 @@ pub unsafe fn s_rps_compute_traceback(
                     blast_seq_src_release_sequence(seq_src, &mut seq_arg);
                     continue;
                 };
-                pssm_rows = rescaled;
-                lend_pssm_data(gap_align.sbp_mut(), pssm_rows_ptr(&mut pssm_rows));
+                gap_align.sbp_mut().set_pssm_data(PositionScores::Own(rescaled));
             }
 
             let kbp = gap_align.sbp_mut().kbp_gap_mut().unwrap()[0].as_mut().unwrap();
@@ -1260,7 +1230,7 @@ pub unsafe fn s_rps_compute_traceback(
             let query_index: i32;
             s_rps_fill_freq_ratios_in_psi_matrix(
                 gap_align.sbp_mut().psi_matrix.as_mut().unwrap(),
-                &rpsblast_freqs[db_seq_start as usize..],
+                &rpsblast_freqs.after(db_seq_start as usize),
                 seq_arg.seq.as_mut().unwrap().length,
             );
             let one_query_info = one_query_info.as_mut().unwrap();

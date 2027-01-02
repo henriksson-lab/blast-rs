@@ -46,7 +46,7 @@ for l in open(f'{ROOT}/port/rewritten.txt'):
 gone = {k: v for k, v in gone.items() if k in {r['c_name'] for r in rows.values()}}
 for k in [k for k, r in rows.items() if r['c_name'] in gone]:
     del rows[k]
-tests = '\n'.join(open(f).read() for f in glob.glob(f'{ROOT}/tests/diff_*.rs'))
+tests = '\n'.join(open(f).read() for f in glob.glob(f'{ROOT}/tests/diff_*.rs') + [f'{ROOT}/tests/common/blocks.rs'])  # which has both sides of a structure
 
 
 def strip(s):

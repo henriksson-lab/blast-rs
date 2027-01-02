@@ -1,16 +1,16 @@
 //! Port of `src/algo/blast/core/jumper.c` and `src/algo/blast/core/jumper.h` (NCBI BLAST+ 2.17.0).
 
-use core::ptr::{null, null_mut};
+use core::ptr::null;
 use ncbi_toolkit::c_compat::qsort_array;
 use ncbi_toolkit::c_compat::getenv;
 use std::sync::{Mutex, PoisonError};
-use crate::algo::blast::core::c_array::{CArray, array_ptr, ptr};
+use crate::algo::blast::core::c_array::CArray;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastOffsetPair, BlastSeqLoc, COMPRESSION_RATIO};
 use crate::algo::blast::core::blast_gapalign::BlastGapAlignStruct;
 use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, blast_hsp_init, blast_hsp_list_new, blast_hsp_list_save_hsp, blast_hsp_mapping_info_new};
 use crate::algo::blast::core::blast_hspfilter::BlastHSPWriter;
 use crate::algo::blast::core::blast_hspstream::{BlastHSPStream, blast_hsp_stream_write};
-use crate::algo::blast::core::blast_nalookup::{BlastNaLookupTable, NA_HITS_PER_CELL, blast_na_lookup_table_new};
+use crate::algo::blast::core::blast_nalookup::{BlastNaLookupTable, blast_na_lookup_table_new};
 use crate::algo::blast::core::blast_options::{LookupTableOptions, QuerySetUpOptions, SReadQualityOptions};
 use crate::algo::blast::core::blast_parameters::{BlastHitSavingParameters, BlastInitialWordParameters, BlastScoringParameters};
 use crate::algo::blast::core::blast_query_info::{BlastContextInfo, BlastQueryInfo, b_search_context_info};
@@ -112,7 +112,6 @@ impl JumperEditsBlock {
 pub const SUBJECT_INDEX_WORD_LENGTH: i32 = 4;
 
 /// Index for a chunk of a subject sequence
-#[repr(C)]
 pub struct SubjectIndex {
     /// Array of lookup tables
     pub lookups: CArray<Option<Box<BlastNaLookupTable>>>,
@@ -123,17 +122,37 @@ pub struct SubjectIndex {
 }
 
 /// Iterator over word locations in subject index
-#[repr(C)]
 #[derive(Clone, Copy)]
-pub struct SubjectIndexIterator {
-    pub subject_index: *mut SubjectIndex,
+pub struct SubjectIndexIterator<'a> {
+    pub subject_index: &'a SubjectIndex,
     pub word: i32,
     pub from: i32,
     pub to: i32,
     pub lookup_index: i32,
-    pub lookup_pos: *mut i32,
+    /// the table whose positions these are
+    pub lookup: &'a BlastNaLookupTable,
+    pub lookup_pos: &'a [i32],
     pub num_words: i32,
     pub word_index: i32,
+}
+
+impl<'a> SubjectIndexIterator<'a> {
+    /// Go to the positions of the word in one of the tables
+    fn set_lookup(&mut self, lookup: &'a BlastNaLookupTable) {
+        self.lookup = lookup;
+        self.lookup_pos = lookup.hits(self.word);
+        self.num_words = self.lookup_pos.len() as i32;
+    }
+
+    /// The position at `word_index`. As the original, this doesn't check whether there is one: then it is the number
+    /// before the positions, which is how many there are, 0; or the number after them, which may be anything.
+    fn position(&self) -> i32 {
+        match self.lookup_pos.get(self.word_index as usize) {
+            Some(&pos) => pos,
+            None if self.word_index < 0 => 0,
+            None => self.lookup.after_hits(self.word).unwrap_or(-1),
+        }
+    }
 }
 
 pub const MAPPER_SPLICE_SIGNAL: i32 = 0x80;
@@ -3142,7 +3161,7 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
     gap_align: &mut BlastGapAlignStruct,
     hsp_list: &mut BlastHSPList,
     s_range: u32,
-    s_index: *mut SubjectIndex,
+    s_index: Option<&SubjectIndex>,
 ) -> i32 {
     let mut index: i32 = 0;
     let mut hits_extended: i32 = 0;
@@ -3365,7 +3384,7 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                 let mut q: i32 = query_range.end;
                 let mut round: i32 = 0;
                 let found: Boolean = FALSE;
-                debug_assert!(!s_index.is_null());
+                debug_assert!(s_index.is_some());
 
                 /* if number of unaligned query bases is smaller than
                 mismatch penalty, then try extending the alignment past the
@@ -3450,7 +3469,7 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                     the end of subject less query overhang bases (so that
                     we can extend to the end of the query) */
                     it = subject_index_iterator_new(
-                        s_index.as_mut(),
+                        s_index,
                         word,
                         from,
                         MIN(from + k_max_intron_length, subject.length - (query_len - q + 1)),
@@ -3558,7 +3577,7 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                 let mut q: i32 = MAX(query_range.offset - SUBJECT_INDEX_WORD_LENGTH, 0);
                 let mut round: i32 = 0;
                 let found: Boolean = FALSE;
-                debug_assert!(!s_index.is_null());
+                debug_assert!(s_index.is_some());
 
                 /* if number of unaligned query bases is smaller than
                 mismatch penalty, then try extending the alignment past the
@@ -3639,7 +3658,7 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                     from = subject_range.offset - SUBJECT_INDEX_WORD_LENGTH;
 
                     it = subject_index_iterator_new(
-                        s_index.as_mut(),
+                        s_index,
                         word,
                         from,
                         MAX(from - k_max_intron_length, q + 1),
@@ -3741,7 +3760,7 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
     hits_extended
 }
 
-pub unsafe extern "C-unwind" fn subject_index_new(
+pub fn subject_index_new(
     subject: &BLAST_SequenceBlk,
     width: i32,
     word_size: i32,
@@ -3797,16 +3816,18 @@ pub unsafe extern "C-unwind" fn subject_index_new(
 
 /// Create an iterator for positions of a given word in subject sequence between
 /// positions from and to
-pub unsafe fn subject_index_iterator_new(
-    s_index: Option<&mut SubjectIndex>,
+pub fn subject_index_iterator_new(
+    s_index: Option<&SubjectIndex>,
     mut word: i32,
     from: i32,
     to: i32,
-) -> Option<SubjectIndexIterator> {
-    let Some(s_index) = s_index else {
-        return None;
-    };
-    if (&s_index.lookups)[0].is_none() {
+) -> Option<SubjectIndexIterator<'_>> {
+    let s_index = s_index?;
+    s_index.lookups[0].as_ref()?;
+
+    let lookup_index = from / s_index.width;
+    debug_assert!(lookup_index < s_index.num_lookups);
+    if lookup_index >= s_index.num_lookups {
         return None;
     }
 
@@ -3815,39 +3836,23 @@ pub unsafe fn subject_index_iterator_new(
         word: 0,
         from: 0,
         to,
-        lookup_index: from / s_index.width,
-        lookup_pos: null_mut(),
+        lookup_index,
+        lookup: s_index.lookups[lookup_index as usize].as_deref()?,
+        lookup_pos: &[],
         num_words: 0,
         word_index: 0,
     };
-    debug_assert!(retval.lookup_index < s_index.num_lookups);
-    if retval.lookup_index >= s_index.num_lookups {
-        return None;
-    }
 
     /* find the first word with position at least from */
-    while retval.lookup_index < (*retval.subject_index).num_lookups {
-        let lookup: *const BlastNaLookupTable = ptr(&(&s_index.lookups)[retval.lookup_index as usize]);
-        if lookup.is_null() {
-            return None;
-        }
+    while retval.lookup_index < retval.subject_index.num_lookups {
+        let lookup = s_index.lookups[retval.lookup_index as usize].as_deref()?;
 
-        word = word & (*lookup).mask;
-        retval.num_words = (*array_ptr(&(*lookup).thick_backbone).offset(word as isize)).num_used;
-        if retval.num_words <= NA_HITS_PER_CELL {
-            retval.lookup_pos =
-                (&raw mut (*array_ptr(&(*lookup).thick_backbone).offset(word as isize)).payload.entries).cast();
-        } else {
-            retval.lookup_pos = array_ptr(&(*lookup).overflow)
-                .offset((*array_ptr(&(*lookup).thick_backbone).offset(word as isize)).payload.overflow_cursor as isize);
-        }
-
+        word = word & lookup.mask;
         retval.word = word;
+        retval.set_lookup(lookup);
         retval.word_index = 0;
 
-        while retval.word_index < retval.num_words
-            && *retval.lookup_pos.offset(retval.word_index as isize) < from
-        {
+        while retval.word_index < retval.num_words && retval.lookup_pos[retval.word_index as usize] < from {
             retval.word_index += 1;
         }
 
@@ -3862,7 +3867,7 @@ pub unsafe fn subject_index_iterator_new(
 }
 
 /// Return current position of a word and move iterator to the next position
-pub unsafe fn subject_index_iterator_next(it: Option<&mut SubjectIndexIterator>) -> i32 {
+pub fn subject_index_iterator_next(it: Option<&mut SubjectIndexIterator>) -> i32 {
     let pos: i32;
 
     let Some(it) = it else {
@@ -3872,33 +3877,18 @@ pub unsafe fn subject_index_iterator_next(it: Option<&mut SubjectIndexIterator>)
     /* if all words in the current lookup table were processed, move to the
     next lookup table */
     if it.word_index >= it.num_words {
-        let lookup: *const BlastNaLookupTable;
         it.lookup_index += 1;
 
         /* if no more lookup table return no positon found */
-        if it.lookup_index >= (*it.subject_index).num_lookups {
+        if it.lookup_index >= it.subject_index.num_lookups {
             return -1;
         }
-        lookup = ptr(&(&(*it.subject_index).lookups)[it.lookup_index as usize]);
-        debug_assert!(!lookup.is_null());
-        it.num_words = (*array_ptr(&(*lookup).thick_backbone).offset(it.word as isize)).num_used;
-        if it.num_words <= NA_HITS_PER_CELL {
-            it.lookup_pos =
-                (&raw mut (*array_ptr(&(*lookup).thick_backbone).offset(it.word as isize)).payload.entries).cast();
-        } else {
-            it.lookup_pos = array_ptr(&(*lookup).overflow).offset(
-                (*array_ptr(&(*lookup).thick_backbone).offset(it.word as isize)).payload.overflow_cursor as isize,
-            );
-        }
-        debug_assert!(!it.lookup_pos.is_null());
+        let lookup = it.subject_index.lookups[it.lookup_index as usize].as_deref().expect("there is a table");
+        it.set_lookup(lookup);
         it.word_index = 0;
     }
 
-    if it.lookup_pos.is_null() {
-        return -1;
-    }
-
-    pos = *it.lookup_pos.offset(it.word_index as isize);
+    pos = it.position();
     if pos > it.to {
         return -1;
     }
@@ -3911,7 +3901,7 @@ pub unsafe fn subject_index_iterator_next(it: Option<&mut SubjectIndexIterator>)
 
 /// Return current position of a word and move iterator to the previous
 /// position
-pub unsafe fn subject_index_iterator_prev(it: Option<&mut SubjectIndexIterator>) -> i32 {
+pub fn subject_index_iterator_prev(it: Option<&mut SubjectIndexIterator>) -> i32 {
     let pos: i32;
 
     let Some(it) = it else {
@@ -3919,31 +3909,16 @@ pub unsafe fn subject_index_iterator_prev(it: Option<&mut SubjectIndexIterator>)
     };
 
     if it.word_index < 0 {
-        let lookup: *const BlastNaLookupTable;
         it.lookup_index -= 1;
         if it.lookup_index < 0 {
             return -1;
         }
-        lookup = ptr(&(&(*it.subject_index).lookups)[it.lookup_index as usize]);
-        debug_assert!(!lookup.is_null());
-        it.num_words = (*array_ptr(&(*lookup).thick_backbone).offset(it.word as isize)).num_used;
-        if it.num_words <= NA_HITS_PER_CELL {
-            it.lookup_pos =
-                (&raw mut (*array_ptr(&(*lookup).thick_backbone).offset(it.word as isize)).payload.entries).cast();
-        } else {
-            it.lookup_pos = array_ptr(&(*lookup).overflow).offset(
-                (*array_ptr(&(*lookup).thick_backbone).offset(it.word as isize)).payload.overflow_cursor as isize,
-            );
-        }
-        debug_assert!(!it.lookup_pos.is_null());
+        let lookup = it.subject_index.lookups[it.lookup_index as usize].as_deref().expect("there is a table");
+        it.set_lookup(lookup);
         it.word_index = it.num_words - 1;
     }
 
-    if it.lookup_pos.is_null() {
-        return -1;
-    }
-
-    pos = *it.lookup_pos.offset(it.word_index as isize);
+    pos = it.position();
     if pos < it.to {
         return -1;
     }

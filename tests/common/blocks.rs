@@ -2,7 +2,7 @@
 //! which nothing may look through.
 #![allow(dead_code)]
 use super::search::{Side, buffer};
-use blast_rs::algo::blast::core::{blast_def::*, blast_util::*, c_array::SeqBytes};
+use blast_rs::algo::blast::core::{blast_def::*, blast_stat::{BlastScoreBlk, Blast_KarlinBlk, score_matrix}, blast_extend::*, blast_util::*, c_array::SeqBytes};
 use std::ffi::c_void;
 
 /// `BLAST_SequenceBlk` of the original
@@ -68,5 +68,102 @@ impl Lent {
     }
     pub fn get(&mut self, side: Side) -> &mut BLAST_SequenceBlk {
         match side { Side::C => unsafe { &mut *(&raw mut self.c).cast::<c_void>().cast() }, Side::Rust => &mut self.rust }
+    }
+}
+
+/// `BlastCompressedAaLookupTable` of the original, as far as its function
+#[repr(C)]
+pub struct CCompressedAaLookupTable {
+    pub threshold: i32, pub word_length: i32, pub alphabet_size: i32, pub compressed_alphabet_size: i32, pub reciprocal_alphabet_size: i32, pub longest_chain: i32, pub backbone_size: i32,
+    pub backbone: *mut c_void, pub overflow_banks: *mut c_void, pub curr_overflow_cell: i32, pub curr_overflow_bank: i32,
+    pub pv: *mut u32, pub pv_array_bts: i32, pub compress_table: *mut u8, pub scaled_compress_table: *mut i32, pub scansub_callback: blast_rs::algo::blast::core::blast_aascan::TAaScanSubjectFunction,
+}
+
+/// `BlastInitHSP` of the original
+#[repr(C)]
+pub struct CInitHSP { pub offsets: BlastOffsetPair, pub ungapped_data: *mut BlastUngappedData }
+
+/// `BlastInitHitList` of the original
+#[repr(C)]
+pub struct CInitHitList { pub total: i32, pub allocated: i32, pub init_hsp_array: *mut CInitHSP, pub do_not_reallocate: u8 }
+
+/// A list of initial hits of either side
+pub enum InitHits { C(*mut CInitHitList), Rust(Box<BlastInitHitList>) }
+type OnList = unsafe extern "C-unwind" fn(*mut CInitHitList);
+impl InitHits {
+    pub fn new(side: Side) -> InitHits {
+        match side {
+            Side::C => InitHits::C(crate::c_fn!(oracle_blast_extend__BLAST_InitHitListNew: extern "C-unwind" fn() -> *mut CInitHitList)()),
+            Side::Rust => InitHits::Rust(blast_init_hit_list_new()),
+        }
+    }
+    /// One hit: `v` = start in query and subject, offset in query and subject, length, score
+    pub fn save(&mut self, v: [i32; 6]) {
+        let [q, s, q_off, s_off, n, score] = v;
+        match self {
+            InitHits::C(l) => unsafe { crate::c_fn!(oracle_blast_extend__BlastSaveInitHsp: unsafe extern "C-unwind" fn(*mut CInitHitList, i32, i32, i32, i32, i32, i32))(*l, q, s, q_off, s_off, n, score) },
+            InitHits::Rust(l) => blast_save_init_hsp(l, q, s, q_off, s_off, n, score),
+        }
+    }
+    pub fn sort(&mut self) {
+        match self { InitHits::C(l) => unsafe { crate::c_fn!(oracle_blast_extend__Blast_InitHitListSortByScore: OnList)(*l) }, InitHits::Rust(l) => blast_init_hit_list_sort_by_score(l) }
+    }
+    pub fn is_sorted(&self) -> u8 {
+        match self {
+            InitHits::C(l) => unsafe { crate::c_fn!(oracle_blast_extend__Blast_InitHitListIsSortedByScore: unsafe extern "C-unwind" fn(*mut CInitHitList) -> u8)(*l) },
+            InitHits::Rust(l) => blast_init_hit_list_is_sorted_by_score(l),
+        }
+    }
+    pub fn reset(&mut self) {
+        match self { InitHits::C(l) => unsafe { crate::c_fn!(oracle_blast_extend__BlastInitHitListReset: OnList)(*l) }, InitHits::Rust(l) => blast_init_hit_list_reset(l) }
+    }
+    pub fn clean(&mut self) {
+        match self { InitHits::C(l) => unsafe { crate::c_fn!(oracle_blast_extend__s_BlastInitHitListClean: OnList)(*l) }, InitHits::Rust(l) => s_blast_init_hit_list_clean(l) }
+    }
+    /// The hits of `from` come here
+    pub fn take(&mut self, from: &mut InitHits) {
+        match (self, from) {
+            (InitHits::C(to), InitHits::C(from)) => unsafe { crate::c_fn!(oracle_blast_extend__BlastInitHitListMove: unsafe extern "C-unwind" fn(*mut CInitHitList, *mut CInitHitList))(*to, *from) },
+            (InitHits::Rust(to), InitHits::Rust(from)) => blast_init_hit_list_move(to, from),
+            _ => panic!("lists of different sides"),
+        }
+    }
+    /// Offsets in query and subject, start in query and subject, length and score of each
+    pub fn hits(&self) -> Vec<[i32; 6]> {
+        let all = |o: &BlastOffsetPair, u: &BlastUngappedData| [o.qs().q_off as i32, o.qs().s_off as i32, u.q_start, u.s_start, u.length, u.score];
+        match self {
+            InitHits::C(l) => unsafe { (0..(**l).total as usize).map(|i| { let h = &*(**l).init_hsp_array.add(i); all(&h.offsets, &*h.ungapped_data) }).collect() },
+            InitHits::Rust(l) => l.init_hsp_array.iter().map(|h| all(&h.offsets, h.ungapped())).collect(),
+        }
+    }
+    /// Has it given its array away?
+    pub fn is_empty(&self) -> bool {
+        match self { InitHits::C(l) => unsafe { (**l).init_hsp_array.is_null() }, InitHits::Rust(l) => l.init_hsp_array.capacity() == 0 }
+    }
+}
+impl Drop for InitHits {
+    fn drop(&mut self) {
+        if let InitHits::C(l) = self { unsafe { crate::c_fn!(oracle_blast_extend__BLAST_InitHitListFree: unsafe extern "C-unwind" fn(*mut CInitHitList) -> *mut c_void)(*l); } }
+    }
+}
+
+/// `SBlastScoreMatrix` of the original, with the rows of the letters or positions
+#[repr(C)]
+pub struct CScoreMatrix { pub data: *mut *mut i32, pub ncols: usize, pub nrows: usize, pub freqs: *mut f64, pub lambda: f64 }
+
+/// `SPsiBlastScoreMatrix` of the original
+#[repr(C)]
+pub struct CPsiMatrix { pub pssm: *mut CScoreMatrix, pub freq_ratios: *mut *mut f64, pub kbp: *mut Blast_KarlinBlk }
+
+/// The matrix of a score block that the original made
+pub unsafe fn c_matrix<'a>(sbp: *const BlastScoreBlk) -> &'a CScoreMatrix { unsafe { &*(&raw const (*sbp).matrix).cast::<*const CScoreMatrix>().read() } }
+
+/// Lambda and scores of the matrix in a score block of either side
+pub unsafe fn scores(side: Side, sbp: *const BlastScoreBlk) -> (f64, Vec<Vec<i32>>) {
+    unsafe {
+        match side {
+            Side::C => { let m = c_matrix(sbp); (m.lambda, (0..m.ncols).map(|i| std::slice::from_raw_parts(*m.data.add(i), m.nrows).to_vec()).collect()) }
+            Side::Rust => { let m = score_matrix(&*sbp); (m.lambda, m.data.iter().map(|r| r[..m.nrows].to_vec()).collect()) }
+        }
     }
 }

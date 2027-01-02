@@ -1008,3 +1008,33 @@ A database of one profile, with three of its scores changed to 30000000: `rpsbla
 `s_GetNextSubjectChunk` increments `hm_index` when a chunk reaches the end of its range. After the last range it is the number of ranges, and the line above reads `hard_ranges[hm_index].left` if the chunk has hits.
 
 With `-db_hard_mask` the array has the ranges that the mask leaves of a subject, and 4 bytes behind them are read. Without it `hard_ranges` points to the member `full_range`, and the next member is read, which is a null pointer if there are no soft masks. The value only decides if the overlap of chunks is 0, and it isn't known to change a result. In all other cases the comparison is with the start of the next range, not of this one, so the overlap isn't 0 where it was meant to be. Suggested fix: remember the start of the current range before `hm_index` changes.
+
+### BLAST-B077: Magic-BLAST's search for short exons to the left misses words that are there
+- Type: logic
+- Effect: wrong-result
+- Trigger: environment
+- Severity: medium
+- Security: no
+- Evidence: reproduced
+- Location: algo/blast/core/jumper.c:4126, SubjectIndexIteratorPrev
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (2027-01-02); reported: unknown
+- Port: reproduced
+
+Only with the variable `MAPPER_USE_SMALL_WORDS` in the environment, which isn't documented. `SubjectIndexIteratorNew` looks for the first position of the word that is at least `from`. If there is none up to the end of the subject, `word_index` is `num_words`, and `SubjectIndexIteratorPrev` reads `lookup_pos[num_words]`, the number after the positions. That usually is less than `to`, which ends the search before the first position. In the same way a table without the word ends it, because there the number before the positions is read, which is 0.
+
+Called directly with random subjects, and words that occur in the 5000 bases before `from`, the function found nothing in 79 of 130 cases for a subject of 300 bases, 10 of 251 for 1500 bases, and 3 of 284 for 30000 bases. From the source: for the last list of the overflow array the number read is behind the array. There the port ends the search; otherwise it gives what the original gives. Suggested fix: start with the last position if none is at least `from`, and go on to the table before as long as the list is empty.
+
+### BLAST-B078: The check of masked seeds reads a byte after the subject
+- Type: memory
+- Effect: memory-read
+- Trigger: rare-valid-input
+- Severity: medium
+- Security: no
+- Evidence: read
+- Location: algo/blast/core/na_ungapped.c:541, s_TypeOfWord
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (2027-01-02); reported: unknown
+- Port: fixed
+
+The extension functions for the small lookup table don't compare the letters to the right of a seed that ends with the query, so that such a seed goes on to `s_TypeOfWord` although it is shorter than a word. `s_TypeOfWord` then looks up the last letters of the whole word, which for a seed at the end of the subject too are behind it, in `s_IsSeedMasked`. The sequences of a BLAST database have another byte there, those that `blastn_vdb` gets from an SRA run don't. From the source this doesn't change results: no word of the query begins at the offset that is looked up, so that the seed is rejected whatever the byte is.
+
+The port has the same calls and checks its reads: `blastn_vdb -db SRR1300019 -task blastn` with one of its reads as the query gets there. It takes 0 for what isn't there. The original wasn't run with a sanitizer. Suggested fix: reject the seed if `q_end` is greater than `q_range`, or `s_end` than `s_range`, before the lookup.

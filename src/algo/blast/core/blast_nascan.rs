@@ -4,7 +4,7 @@
 use crate::algo::blast::core::c_array::array_ptr;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastOffsetPair, COMPRESSION_RATIO, eNoSubjMasking};
 use crate::algo::blast::core::blast_lookup::{PV_ARRAY_BTS, PV_ARRAY_MASK, PV_TEST, TNaLookupHashFunction};
-use crate::algo::blast::core::blast_nalookup::{BlastMBLookupTable, BlastNaHashLookupTable, BlastNaLookupTable, BlastSmallNaLookupTable, EDiscTemplateType, NA_HITS_PER_CELL, NA_OFFSETS_PER_HASH, NA_WORDS_PER_HASH, NaHashLookupBackboneCell, compute_discontiguous_index, eDiscTemplate_11_18_Coding, eDiscTemplate_11_21_Coding};
+use crate::algo::blast::core::blast_nalookup::{BlastMBLookupTable, BlastNaHashLookupTable, BlastNaLookupTable, BlastSmallNaLookupTable, EDiscTemplateType, NA_OFFSETS_PER_HASH, NA_WORDS_PER_HASH, NaHashLookupBackboneCell, compute_discontiguous_index, eDiscTemplate_11_18_Coding, eDiscTemplate_11_21_Coding};
 use crate::algo::blast::core::blast_options::{eMBLookupTable, eNaHashLookupTable, eNaLookupTable, eSmallNaLookupTable};
 use crate::algo::blast::core::lookup_wrap::LookupTableWrap;
 use crate::algo::blast::core::ncbi_std::INT4_MAX;
@@ -37,30 +37,16 @@ pub unsafe extern "C-unwind" fn s_blast_lookup_get_num_hits(lookup: &BlastNaLook
 /// @param offset_pairs A pointer into the destination array. [out]
 /// @param s_off The subject offset to be associated with the retrieved query offset(s). [in]
 #[inline]
-pub unsafe extern "C-unwind" fn s_blast_lookup_retrieve(
+pub unsafe fn s_blast_lookup_retrieve(
     lookup: &BlastNaLookupTable,
     index: i32,
     offset_pairs: *mut BlastOffsetPair,
     s_off: i32,
 ) {
-    let lookup_pos: *mut i32;
-    let num_hits: i32 = (*array_ptr(&lookup.thick_backbone).offset(index as isize)).num_used;
-    let mut i: i32;
-
-    /* determine if hits live in the backbone or the overflow array */
-    if num_hits <= NA_HITS_PER_CELL {
-        lookup_pos = (&raw mut (*array_ptr(&lookup.thick_backbone).offset(index as isize)).payload.entries).cast();
-    } else {
-        lookup_pos = array_ptr(&lookup.overflow)
-            .offset((*array_ptr(&lookup.thick_backbone).offset(index as isize)).payload.overflow_cursor as isize);
-    }
-
     /* Copy the (query,subject) offset pairs to the destination. */
-    i = 0;
-    while i < num_hits {
-        (*offset_pairs.offset(i as isize)).qs_offsets.q_off = *lookup_pos.offset(i as isize) as u32;
-        (*offset_pairs.offset(i as isize)).qs_offsets.s_off = s_off as u32;
-        i += 1;
+    for (i, &q_off) in lookup.hits(index).iter().enumerate() {
+        (*offset_pairs.add(i)).qs_offsets.q_off = q_off as u32;
+        (*offset_pairs.add(i)).qs_offsets.s_off = s_off as u32;
     }
 }
 
@@ -2974,7 +2960,7 @@ pub struct SNaHashLookupScanDiags {
 
 pub unsafe extern "C-unwind" fn s_blast_na_hash_lookup_retieve_hits(
     lookup: &BlastNaHashLookupTable,
-    mut index: u32,
+    index: u32,
     s_off: i32,
     offset_pairs: *mut BlastOffsetPair,
     _diags: &SNaHashLookupScanDiags,
@@ -2992,7 +2978,7 @@ pub unsafe extern "C-unwind" fn s_blast_na_hash_lookup_retieve_hits(
     }
 
     /* access words in lookup table */
-    hashed_index = (hash_func.unwrap_unchecked())((&raw mut index).cast(), k_mask) as i64;
+    hashed_index = hash_func.expect("there is a hash function")(&index.to_ne_bytes(), k_mask) as i64;
     if (*array_ptr(&lookup.thick_backbone).offset(hashed_index as isize)).num_words > 0 {
         let cell: *mut NaHashLookupBackboneCell = array_ptr(&lookup.thick_backbone).offset(hashed_index as isize);
         let mut cursor: i32 = -1;

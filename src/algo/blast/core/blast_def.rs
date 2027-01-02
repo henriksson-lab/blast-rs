@@ -41,6 +41,29 @@ pub union BlastOffsetPair {
     pub phi_offsets: BlastOffsetPair_phi_offsets,
 }
 
+impl BlastOffsetPair {
+    /// The offsets in query and subject
+    #[inline(always)]
+    pub fn qs(&self) -> &BlastOffsetPair_qs_offsets {
+        // SAFETY: both are two numbers of the same type
+        unsafe { &self.qs_offsets }
+    }
+
+    /// As `qs()`
+    #[inline(always)]
+    pub fn qs_mut(&mut self) -> &mut BlastOffsetPair_qs_offsets {
+        // SAFETY: as above
+        unsafe { &mut self.qs_offsets }
+    }
+
+    /// The offsets of a pattern in the subject
+    #[inline(always)]
+    pub fn phi(&self) -> &BlastOffsetPair_phi_offsets {
+        // SAFETY: as above
+        unsafe { &self.phi_offsets }
+    }
+}
+
 impl Default for BlastOffsetPair {
     fn default() -> Self {
         BlastOffsetPair { qs_offsets: BlastOffsetPair_qs_offsets { q_off: 0, s_off: 0 } }

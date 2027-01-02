@@ -1,8 +1,9 @@
 //! Port of `include/algo/blast/core/blast_aascan.h` and `src/algo/blast/core/blast_aascan.c` (NCBI BLAST+ 2.17.0).
 
 use std::ptr::null;
+use std::slice::from_raw_parts;
 use crate::algo::blast::core::c_array::array_ptr;
-use crate::algo::blast::core::blast_aalookup::{AA_HITS_PER_CELL, AaLookupBackboneCell, AaLookupSmallboneCell, BlastAaLookupTable, BlastCompressedAaLookupTable, BlastRPSLookupTable, COMPRESSED_HITS_CELL_MASK, COMPRESSED_HITS_PER_BACKBONE_CELL, COMPRESSED_HITS_PER_OVERFLOW_CELL, CompressedLookupBackboneCell, CompressedOverflowCell, RPSBackboneCell, RPSBucket, RPS_BUCKET_SIZE, RPS_HITS_PER_CELL, eBackbone, eSmallbone, s_compute_compressed_index};
+use crate::algo::blast::core::blast_aalookup::{AA_HITS_PER_CELL, AaLookupBackboneCell, AaLookupSmallboneCell, BlastAaLookupTable, BlastCompressedAaLookupTable, BlastRPSLookupTable, COMPRESSED_HITS_CELL_MASK, COMPRESSED_HITS_PER_BACKBONE_CELL, COMPRESSED_HITS_PER_OVERFLOW_CELL, COMPRESSED_OVERFLOW_HEAD, CompressedLookupBackboneCell, CompressedOverflowCell, NO_OVERFLOW_CELL, RPSBackboneCell, RPSBucket, RPS_BUCKET_SIZE, RPS_HITS_PER_CELL, eBackbone, eSmallbone, s_compute_compressed_index};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastOffsetPair};
 use crate::algo::blast::core::blast_lookup::{PV_ARRAY_BTS, PV_ARRAY_MASK, PV_TEST, compute_table_index, compute_table_index_incremental};
 use crate::algo::blast::core::blast_options::{eAaLookupTable, eCompressedAaLookupTable, eRPSLookupTable};
@@ -64,7 +65,7 @@ pub unsafe extern "C-unwind" fn s_blast_aa_scan_subject(
         s_last = (*subject).sequence.as_ptr().offset(*s_range.add(2) as isize);
 
         /* prime the index */
-        index = compute_table_index(word_length - 1, (*lookup).charsize, s_first);
+        index = compute_table_index(word_length - 1, charsize, from_raw_parts(s_first, (word_length - 1) as usize));
 
         s = s_first;
         /* Not as in the original: first the words with hits are collected without a branch for each word, which often
@@ -176,7 +177,7 @@ pub unsafe extern "C-unwind" fn s_blast_small_aa_scan_subject(
         s_last = (*subject).sequence.as_ptr().offset(*s_range.add(2) as isize);
 
         /* prime the index */
-        index = compute_table_index(word_length - 1, (*lookup).charsize, s_first);
+        index = compute_table_index(word_length - 1, charsize, from_raw_parts(s_first, (word_length - 1) as usize));
 
         s = s_first;
         /* Not as in the original: first the words with hits are collected without a branch for each word, which often
@@ -307,7 +308,7 @@ pub unsafe extern "C-unwind" fn s_blast_compressed_aa_scan_subject(
         while s <= s_last {
             index = s_compute_compressed_index(
                 word_length - 1,
-                s,
+                from_raw_parts(s, (word_length - 1) as usize),
                 compressed_alphabet_size,
                 &mut skip,
                 &*lookup,
@@ -395,10 +396,9 @@ pub unsafe extern "C-unwind" fn s_blast_compressed_aa_scan_subject(
                 s = block.add(offset as usize);
                 let s_off: i32 = s.offset_from((*subject).sequence.as_ptr()) as i32;
 
-                let backbone_cell: *mut CompressedLookupBackboneCell =
-                    array_ptr(&(*lookup).backbone).offset(index as isize);
+                let backbone_cell: &CompressedLookupBackboneCell = &*array_ptr(&(*lookup).backbone).offset(index as isize);
 
-                numhits = (*backbone_cell).num_used;
+                numhits = backbone_cell.num_used;
 
                 /* and there is enough space in the destination array */
                 if numhits != 0 {
@@ -407,7 +407,7 @@ pub unsafe extern "C-unwind" fn s_blast_compressed_aa_scan_subject(
                         let mut i: i32;
                         let mut dest: *mut BlastOffsetPair = offset_pairs.offset(totalhits as isize);
 
-                        (*dest.add(0)).qs_offsets.q_off = (*backbone_cell).query_offset as u32;
+                        (*dest.add(0)).qs_offsets.q_off = backbone_cell.query_offset as u32;
                         (*dest.add(0)).qs_offsets.s_off = s_off as u32;
 
                         if numhits <= COMPRESSED_HITS_PER_BACKBONE_CELL + 1 {
@@ -416,14 +416,14 @@ pub unsafe extern "C-unwind" fn s_blast_compressed_aa_scan_subject(
                             i = 0;
                             while i < numhits - 1 {
                                 (*dest.offset(i as isize)).qs_offsets.q_off =
-                                    (*backbone_cell).payload.query_offsets[i as usize] as u32;
+                                    backbone_cell.query_offsets[i as usize] as u32;
                                 (*dest.offset(i as isize)).qs_offsets.s_off = s_off as u32;
                                 i += 1;
                             }
                         } else {
                             /* hits are in the backbone cell and in the overflow list */
-                            let mut curr_cell: *mut CompressedOverflowCell =
-                                (*backbone_cell).payload.overflow_list.head;
+                            let overflow: *const CompressedOverflowCell = (*lookup).overflow.as_ptr();
+                            let mut curr_cell: i32 = backbone_cell.query_offsets[COMPRESSED_OVERFLOW_HEAD];
 
                             /* the number of hits in the linked list of cells has
                             1 added to it; the extra hit was spilled from the
@@ -432,10 +432,10 @@ pub unsafe extern "C-unwind" fn s_blast_compressed_aa_scan_subject(
 
                             /* copy hits from backbone */
                             (*dest.add(1)).qs_offsets.q_off =
-                                (*backbone_cell).payload.overflow_list.query_offsets[0] as u32;
+                                backbone_cell.query_offsets[0] as u32;
                             (*dest.add(1)).qs_offsets.s_off = s_off as u32;
                             (*dest.add(2)).qs_offsets.q_off =
-                                (*backbone_cell).payload.overflow_list.query_offsets[1] as u32;
+                                backbone_cell.query_offsets[1] as u32;
                             (*dest.add(2)).qs_offsets.s_off = s_off as u32;
 
                             /* handle the overflow list */
@@ -444,25 +444,25 @@ pub unsafe extern "C-unwind" fn s_blast_compressed_aa_scan_subject(
                             i = 0;
                             while i < first_cell_entries {
                                 (*dest.offset(i as isize)).qs_offsets.q_off =
-                                    (*curr_cell).query_offsets[i as usize] as u32;
+                                    (*overflow.add(curr_cell as usize)).query_offsets[i as usize] as u32;
                                 (*dest.offset(i as isize)).qs_offsets.s_off = s_off as u32;
                                 i += 1;
                             }
 
                             /* handle the rest of the list */
                             if first_cell_entries != 0 {
-                                curr_cell = (*curr_cell).next;
+                                curr_cell = (*overflow.add(curr_cell as usize)).next;
                             }
-                            while !curr_cell.is_null() {
+                            while curr_cell != NO_OVERFLOW_CELL {
                                 dest = dest.offset(i as isize);
                                 i = 0;
                                 while i < COMPRESSED_HITS_PER_OVERFLOW_CELL {
                                     (*dest.offset(i as isize)).qs_offsets.q_off =
-                                        (*curr_cell).query_offsets[i as usize] as u32;
+                                        (*overflow.add(curr_cell as usize)).query_offsets[i as usize] as u32;
                                     (*dest.offset(i as isize)).qs_offsets.s_off = s_off as u32;
                                     i += 1;
                                 }
-                                curr_cell = (*curr_cell).next; /* prefetch */
+                                curr_cell = (*overflow.add(curr_cell as usize)).next; /* prefetch */
                             }
                         }
 
@@ -559,7 +559,7 @@ pub unsafe extern "C-unwind" fn blast_rps_scan_subject(
     table_correction = (*lookup).wordsize - 1;
 
     /* prime the index */
-    index = compute_table_index((*lookup).wordsize - 1, (*lookup).charsize, s_first);
+    index = compute_table_index((*lookup).wordsize - 1, (*lookup).charsize, from_raw_parts(s_first, ((*lookup).wordsize - 1) as usize));
 
     s = s_first;
     while s <= s_last {

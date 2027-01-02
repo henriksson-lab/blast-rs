@@ -240,7 +240,10 @@ unsafe extern "C-unwind" fn index_seeds(oid: i32, _chunk: i32, list: &mut blast_
         for (k, w) in s.windows(16).enumerate() { for &a in at.get(w).into_iter().flatten() {
             // For reads one seed on a byte edge for each stretch.
             if *once && (k % 4 != 0 || k >= 4 && a >= 4 && q.get(a - 4..a) == Some(&s[k - 4..k])) { continue }
-            f!(*side, blast_extend::blast_save_initial_hit, oracle_blast_extend__BLAST_SaveInitialHit, (_, _, _, _))(&mut *list, a as i32, k as i32, None);
+            match side {
+                Side::C => { crate::c_fn!(oracle_blast_extend__BLAST_SaveInitialHit: unsafe extern "C-unwind" fn(*mut c_void, i32, i32, *mut c_void) -> u8)((&raw mut *list).cast(), a as i32, k as i32, null_mut()); }
+                Side::Rust => { blast_extend::blast_save_initial_hit(list, a as i32, k as i32, None); }
+            }
         } }
         16
     })

@@ -666,6 +666,7 @@ fn jumper_extensions() {
 }
 #[test]
 fn word_counts() {
+    use blast_rs::algo::blast::core::{blast_nalookup, blast_options::LookupTableOptions, blast_seqsrc::BlastSeqSrc};
     both("words of 16 in the database", |s, o| unsafe {
         let mut g = Rng(80);
         let q = random(&mut g, 4000, false);
@@ -682,14 +683,62 @@ fn word_counts() {
         lt.pv_array = Some(CArray::from_raw(pv.raw()));
         let mut l = null_mut();
         for (a, b) in [(0, 1500), (1600, 1610), (1700, 3999), (4001, 8000)] { add_range(s, &mut l, a, b); }
-        say!(o, "{}", k!(s, s_fill_pv(&*blk, l.as_ref(), &mut lt, &std::mem::zeroed())));
+        type FillPv = unsafe extern "C-unwind" fn(*const BLAST_SequenceBlk, *const BlastSeqLoc, *mut BlastMBLookupTable, *const LookupTableOptions) -> i16;
+        type CountWords = unsafe extern "C-unwind" fn(*const BlastSeqSrc, *mut BlastMBLookupTable, *mut u8, u8) -> i16;
+        let options = LookupTableOptions::default();
+        say!(o, "{}", match s { Side::C => c_fn!(oracle_blast_nalookup__s_FillPV: FillPv)(blk, l, &mut *lt, &options), Side::Rust => blast_nalookup::s_fill_pv(&*blk, l.as_ref(), &mut lt, &options) });
         say!(o, "{}", pv.iter().map(|x| x.count_ones()).sum::<u32>());
         let mut counts = vec![0u8; 1 << 31];
         let mut db = Db { seqs, protein: false, side: s, source: Source::Plain };
         let src = source(s, &mut db);
-        for max in [2, 5] { say!(o, "{}", k!(s, s_scan_subject_for_word_counts(src.as_ref(), &mut lt, counts.as_mut_ptr(), max))); say!(o, "{:?}", words.iter().map(|&w| counts[w / 2]).filter(|&c| c > 0).collect::<Vec<_>>()) }
-        say!(o, "{}", k!(s, s_scan_subject_for_word_counts(None, &mut lt, counts.as_mut_ptr(), 3)));
+        let mut count = |src: *const BlastSeqSrc, counts: &mut [u8], max| match s {
+            Side::C => c_fn!(oracle_blast_nalookup__s_ScanSubjectForWordCounts: CountWords)(src, &mut *lt, counts.as_mut_ptr(), max),
+            Side::Rust => blast_nalookup::s_scan_subject_for_word_counts(src.as_ref(), &lt, counts, max),
+        };
+        for max in [2, 5] { say!(o, "{}", count(src, &mut counts, max)); say!(o, "{:?}", words.iter().map(|&w| counts[w / 2]).filter(|&c| c > 0).collect::<Vec<_>>()) }
+        say!(o, "{}", count(null(), &mut counts, 3));
         free_source(s, src);
+    });
+}
+/// The positions of words in a subject, for the ends of reads
+#[test]
+fn subject_index() {
+    use blast_rs::algo::blast::core::jumper::*;
+    type New = unsafe extern "C-unwind" fn(*const BLAST_SequenceBlk, i32, i32) -> *mut c_void;
+    type Start = unsafe extern "C-unwind" fn(*mut c_void, i32, i32, i32) -> *mut c_void;
+    type Move = unsafe extern "C-unwind" fn(*mut c_void) -> i32;
+    type Free = unsafe extern "C-unwind" fn(*mut c_void) -> *mut c_void;
+    both("index of a subject", |s, o| unsafe {
+        let mut g = Rng(91);
+        for length in [7, 60, 300, 1500, 12000] {
+            let packed: Vec<u8> = (0..length / 4 + 1).map(|_| g.below(256) as u8).collect();
+            let mut block = Lent::new(&packed, length);
+            let (mut c, mut rust) = (null_mut(), None);
+            match s {
+                Side::C => c = c_fn!(oracle_jumper__SubjectIndexNew: New)(block.get(s), 1000, 4),
+                Side::Rust => rust = Some(subject_index_new(block.get(s), 1000, 4)),
+            }
+            for _ in 0..600 {
+                let (word, from, back) = (g.below(256) as i32, g.below(length as u64) as i32, g.below(2) == 1);
+                let to = if back { 1.max(from - 500) } else { length.min(from + 500) };
+                let mut found = vec![];
+                match s {
+                    Side::C => {
+                        let it = c_fn!(oracle_jumper__SubjectIndexIteratorNew: Start)(c, word, from, to);
+                        let next = if back { c_fn!(oracle_jumper__SubjectIndexIteratorPrev: Move) } else { c_fn!(oracle_jumper__SubjectIndexIteratorNext: Move) };
+                        while { found.push(next(it)); *found.last().unwrap() >= 0 } {}
+                        c_fn!(oracle_jumper__SubjectIndexIteratorFree: Free)(it);
+                    }
+                    Side::Rust => {
+                        let mut it = subject_index_iterator_new(rust.as_deref(), word, from, to);
+                        let next = if back { subject_index_iterator_prev } else { subject_index_iterator_next };
+                        while { found.push(next(it.as_mut())); *found.last().unwrap() >= 0 } {}
+                    }
+                }
+                say!(o, "{length} {word} {from} {to} {found:?}");
+            }
+            if let Side::C = s { c_fn!(oracle_jumper__SubjectIndexFree: Free)(c); }
+        }
     });
 }
 /// BlastChooseNucleotideScanSubject lacks an `else`, so no search ever gets this scanner; here it is called directly.
@@ -792,7 +841,7 @@ fn chosen_scanners() {
             give_back(s, blast_oracle::generated::oracle_blast_filter__BlastSeqLocFree as _, segs);
             give_back(s, blast_oracle::generated::oracle_blast_filter__BlastMaskLocFree as _, mask);
             k!(s, blast_choose_protein_scan_subject(&mut *lut));
-            let f = if (*lut).lut_type() == eAaLookupTable { (*(*lut).table_ptr::<BlastAaLookupTable>()).scansub_callback } else { (*(*lut).table_ptr::<BlastCompressedAaLookupTable>()).scansub_callback };
+            let f = if (*lut).lut_type() == eAaLookupTable { (*(*lut).table_ptr::<BlastAaLookupTable>()).scansub_callback } else if s == Side::C { (*(*lut).table_ptr::<BlastCompressedAaLookupTable>().cast::<CCompressedAaLookupTable>()).scansub_callback } else { (*(*lut).table_ptr::<BlastCompressedAaLookupTable>()).scansub_callback };
             let f = which!(s, f; oracle_blast_aascan__s_BlastAaScanSubject s_blast_aa_scan_subject, oracle_blast_aascan__s_BlastSmallAaScanSubject s_blast_small_aa_scan_subject, oracle_blast_aascan__s_BlastCompressedAaScanSubject s_blast_compressed_aa_scan_subject);
             say!(o, "{len} {word} {} {f:?}", (*lut).lut_type());
             kinds.borrow_mut().insert(f);

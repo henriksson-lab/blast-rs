@@ -1,5 +1,7 @@
 //! Port of `include/algo/blast/core/aa_ungapped.h` and `src/algo/blast/core/aa_ungapped.c` (NCBI BLAST+ 2.17.0).
 
+use crate::algo::blast::core::blast_stat::ScoreRows;
+use crate::algo::blast::core::blast_stat::ScoreRow;
 use crate::algo::blast::core::c_array::{array_ptr, ptr_mut};
 use crate::algo::blast::core::blast_aalookup::{BlastAaLookupTable, BlastCompressedAaLookupTable, BlastRPSLookupTable, RPSBucket};
 use crate::algo::blast::core::blast_aascan::{TAaScanSubjectFunction, blast_rps_scan_subject};
@@ -27,12 +29,12 @@ use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, MAX, MIN, TRUE};
 /// @param offset_array_size the number of elements in each offset array [in]
 /// @param init_hitlist hsps resulting from the ungapped extension [out]
 /// @param ungapped_stats Various hit counts. Not filled if NULL [out]
-pub unsafe extern "C-unwind" fn blast_aa_word_finder(
+pub unsafe fn blast_aa_word_finder(
     subject: &BLAST_SequenceBlk,
     query: &BLAST_SequenceBlk,
     query_info: &BlastQueryInfo,
     lut_wrap: &LookupTableWrap,
-    matrix: *mut *mut i32,
+    matrix: &[ScoreRow],
     word_params: &BlastInitialWordParameters,
     ewp: &mut Blast_ExtendWord,
     offset_pairs: *mut BlastOffsetPair,
@@ -72,7 +74,7 @@ pub unsafe extern "C-unwind" fn blast_aa_word_finder(
         );
     }
 
-    blast_init_hit_list_sort_by_score(&*init_hitlist);
+    blast_init_hit_list_sort_by_score(init_hitlist);
     status
 }
 
@@ -89,12 +91,12 @@ pub unsafe extern "C-unwind" fn blast_aa_word_finder(
 /// @param offset_array_size the number of elements in each offset array [in]
 /// @param init_hitlist hsps resulting from the ungapped extension [out]
 /// @param ungapped_stats Various hit counts. Not filled if NULL [out]
-pub unsafe extern "C-unwind" fn blast_rps_word_finder(
+pub unsafe fn blast_rps_word_finder(
     subject: &BLAST_SequenceBlk,
     query: &BLAST_SequenceBlk,
     _query_info: &BlastQueryInfo,
     lut_wrap: &LookupTableWrap,
-    matrix: *mut *mut i32,
+    matrix: &[ScoreRow],
     word_params: &BlastInitialWordParameters,
     ewp: &mut Blast_ExtendWord,
     _offset_pairs: *mut BlastOffsetPair,
@@ -142,16 +144,16 @@ pub unsafe extern "C-unwind" fn blast_rps_word_finder(
         );
     }
 
-    blast_init_hit_list_sort_by_score(&*init_hitlist);
+    blast_init_hit_list_sort_by_score(init_hitlist);
     status
 }
 
-pub unsafe extern "C-unwind" fn s_blast_rps_word_finder_two_hit(
+pub unsafe fn s_blast_rps_word_finder_two_hit(
     subject: &BLAST_SequenceBlk,
     query: &BLAST_SequenceBlk,
     lookup_wrap: &LookupTableWrap,
     ewp: &mut Blast_ExtendWord,
-    matrix: *mut *mut i32,
+    matrix: &[ScoreRow],
     cutoff: i32,
     dropoff: i32,
     ungapped_hsps: &mut BlastInitHitList,
@@ -319,16 +321,16 @@ pub unsafe extern "C-unwind" fn s_blast_rps_word_finder_two_hit(
     /* increment the offset in the diagonal array */
     blast_extend_word_exit(ewp, subject.length);
 
-    blast_ungapped_stats_update(ungapped_stats, totalhits, hits_extended, ungapped_hsps.total);
+    blast_ungapped_stats_update(ungapped_stats, totalhits, hits_extended, ungapped_hsps.total());
     0
 }
 
-pub unsafe extern "C-unwind" fn s_blast_aa_word_finder_two_hit(
+pub unsafe fn s_blast_aa_word_finder_two_hit(
     subject: &BLAST_SequenceBlk,
     query: &BLAST_SequenceBlk,
     lookup_wrap: &LookupTableWrap,
     ewp: &mut Blast_ExtendWord,
-    matrix: *mut *mut i32,
+    matrix: &[ScoreRow],
     word_params: &BlastInitialWordParameters,
     query_info: &BlastQueryInfo,
     offset_pairs: *mut BlastOffsetPair,
@@ -526,16 +528,16 @@ pub unsafe extern "C-unwind" fn s_blast_aa_word_finder_two_hit(
     /* increment the offset in the diagonal array */
     blast_extend_word_exit(ewp, subject.length);
 
-    blast_ungapped_stats_update(ungapped_stats, totalhits, hits_extended, ungapped_hsps.total);
+    blast_ungapped_stats_update(ungapped_stats, totalhits, hits_extended, ungapped_hsps.total());
     0
 }
 
-pub unsafe extern "C-unwind" fn s_blast_rps_word_finder_one_hit(
+pub unsafe fn s_blast_rps_word_finder_one_hit(
     subject: &BLAST_SequenceBlk,
     query: &BLAST_SequenceBlk,
     lookup_wrap: &LookupTableWrap,
     ewp: &mut Blast_ExtendWord,
-    matrix: *mut *mut i32,
+    matrix: &[ScoreRow],
     cutoff: i32,
     dropoff: i32,
     ungapped_hsps: &mut BlastInitHitList,
@@ -641,16 +643,16 @@ pub unsafe extern "C-unwind" fn s_blast_rps_word_finder_one_hit(
     /* increment the offset in the diagonal array (no windows used) */
     blast_extend_word_exit(ewp, subject.length);
 
-    blast_ungapped_stats_update(ungapped_stats, totalhits, hits_extended, ungapped_hsps.total);
+    blast_ungapped_stats_update(ungapped_stats, totalhits, hits_extended, ungapped_hsps.total());
     0
 }
 
-pub unsafe extern "C-unwind" fn s_blast_aa_word_finder_one_hit(
+pub unsafe fn s_blast_aa_word_finder_one_hit(
     subject: &BLAST_SequenceBlk,
     query: &BLAST_SequenceBlk,
     lookup_wrap: &LookupTableWrap,
     ewp: &mut Blast_ExtendWord,
-    matrix: *mut *mut i32,
+    matrix: &[ScoreRow],
     word_params: &BlastInitialWordParameters,
     query_info: &BlastQueryInfo,
     offset_pairs: *mut BlastOffsetPair,
@@ -764,7 +766,7 @@ pub unsafe extern "C-unwind" fn s_blast_aa_word_finder_one_hit(
     /* increment the offset in the diagonal array (no windows used) */
     blast_extend_word_exit(ewp, subject.length);
 
-    blast_ungapped_stats_update(ungapped_stats, totalhits, hits_extended, ungapped_hsps.total);
+    blast_ungapped_stats_update(ungapped_stats, totalhits, hits_extended, ungapped_hsps.total());
     0
 }
 
@@ -783,8 +785,8 @@ pub unsafe extern "C-unwind" fn s_blast_aa_word_finder_one_hit(
 /// @param maxscore the score derived from a previous left extension [in]
 /// @param s_last_off the rightmost subject offset examined [out]
 /// @return The score of the extension
-pub unsafe extern "C-unwind" fn s_blast_aa_extend_right(
-    matrix: *mut *mut i32,
+pub unsafe fn s_blast_aa_extend_right(
+    matrix: &[ScoreRow],
     subject: &BLAST_SequenceBlk,
     query: &BLAST_SequenceBlk,
     s_off: i32,
@@ -808,7 +810,7 @@ pub unsafe extern "C-unwind" fn s_blast_aa_extend_right(
 
     i = 0;
     while i < n {
-        score += *(*matrix.add(*q.offset(i as isize) as usize)).add(*s.offset(i as isize) as usize);
+        score += matrix.at(*q.offset(i as isize) as usize, *s.offset(i as isize) as usize);
 
         if score > maxscore {
             maxscore = score;
@@ -846,8 +848,8 @@ pub unsafe extern "C-unwind" fn s_blast_aa_extend_right(
 ///                 the running score of the current extension must exceed
 ///                 this value if the extension is to be of nonzero size [in]
 /// @return The score of the extension
-pub unsafe extern "C-unwind" fn s_blast_aa_extend_left(
-    matrix: *mut *mut i32,
+pub unsafe fn s_blast_aa_extend_left(
+    matrix: &[ScoreRow],
     subject: &BLAST_SequenceBlk,
     query: &BLAST_SequenceBlk,
     s_off: i32,
@@ -872,7 +874,7 @@ pub unsafe extern "C-unwind" fn s_blast_aa_extend_left(
 
     i = n;
     while i >= 0 {
-        score += *(*matrix.add(*q.offset(i as isize) as usize)).add(*s.offset(i as isize) as usize);
+        score += matrix.at(*q.offset(i as isize) as usize, *s.offset(i as isize) as usize);
 
         if score > maxscore {
             maxscore = score;
@@ -906,8 +908,8 @@ pub unsafe extern "C-unwind" fn s_blast_aa_extend_left(
 /// @param maxscore the score derived from a previous left extension [in]
 /// @param s_last_off the rightmost subject offset examined [out]
 /// @return The score of the extension
-pub unsafe extern "C-unwind" fn s_blast_pssm_extend_right(
-    matrix: *mut *mut i32,
+pub unsafe fn s_blast_pssm_extend_right(
+    matrix: &[ScoreRow],
     subject: &BLAST_SequenceBlk,
     query_size: i32,
     s_off: i32,
@@ -928,7 +930,7 @@ pub unsafe extern "C-unwind" fn s_blast_pssm_extend_right(
 
     i = 0;
     while i < n {
-        score += *(*matrix.offset((q_off + i) as isize)).add(*s.offset(i as isize) as usize);
+        score += matrix.at((q_off + i) as usize, *s.offset(i as isize) as usize);
 
         if score > maxscore {
             maxscore = score;
@@ -962,8 +964,8 @@ pub unsafe extern "C-unwind" fn s_blast_pssm_extend_right(
 /// @param length the length of the extension [out]
 /// @param maxscore the score so far (probably from initial word hit) [in]
 /// @return The score of the extension
-pub unsafe extern "C-unwind" fn s_blast_pssm_extend_left(
-    matrix: *mut *mut i32,
+pub unsafe fn s_blast_pssm_extend_left(
+    matrix: &[ScoreRow],
     subject: &BLAST_SequenceBlk,
     s_off: i32,
     q_off: i32,
@@ -983,7 +985,7 @@ pub unsafe extern "C-unwind" fn s_blast_pssm_extend_left(
 
     i = n;
     while i >= 0 {
-        score += *(*matrix.offset((q_off - n + i) as isize)).add(*s.offset(i as isize) as usize);
+        score += matrix.at((q_off - n + i) as usize, *s.offset(i as isize) as usize);
 
         if score > maxscore {
             maxscore = score;
@@ -1004,8 +1006,8 @@ pub unsafe extern "C-unwind" fn s_blast_pssm_extend_left(
     maxscore
 }
 
-pub unsafe extern "C-unwind" fn s_blast_aa_extend_one_hit(
-    matrix: *mut *mut i32,
+pub unsafe fn s_blast_aa_extend_one_hit(
+    matrix: &[ScoreRow],
     subject: &BLAST_SequenceBlk,
     query: &BLAST_SequenceBlk,
     s_off: i32,
@@ -1037,10 +1039,9 @@ pub unsafe extern "C-unwind" fn s_blast_aa_extend_one_hit(
     i = 0;
     while i < word_size {
         if use_pssm != 0 {
-            sum += *(*matrix.offset((q_off + i) as isize)).add(*s.offset((s_off + i) as isize) as usize);
+            sum += matrix.at((q_off + i) as usize, *s.offset((s_off + i) as isize) as usize);
         } else {
-            sum += *(*matrix.add(*q.offset((q_off + i) as isize) as usize))
-                .add(*s.offset((s_off + i) as isize) as usize);
+            sum += matrix.at(*q.offset((q_off + i) as isize) as usize, *s.offset((s_off + i) as isize) as usize);
         }
 
         if sum > score {
@@ -1115,8 +1116,8 @@ pub unsafe extern "C-unwind" fn s_blast_aa_extend_one_hit(
     total_score
 }
 
-pub unsafe extern "C-unwind" fn s_blast_aa_extend_two_hit(
-    matrix: *mut *mut i32,
+pub unsafe fn s_blast_aa_extend_two_hit(
+    matrix: &[ScoreRow],
     subject: &BLAST_SequenceBlk,
     query: &BLAST_SequenceBlk,
     s_left_off: i32,
@@ -1147,11 +1148,9 @@ pub unsafe extern "C-unwind" fn s_blast_aa_extend_two_hit(
     i = 0;
     while i < word_size {
         if use_pssm != 0 {
-            score += *(*matrix.offset((q_right_off + i) as isize))
-                .add(*s.offset((s_right_off + i) as isize) as usize);
+            score += matrix.at((q_right_off + i) as usize, *s.offset((s_right_off + i) as isize) as usize);
         } else {
-            score += *(*matrix.add(*q.offset((q_right_off + i) as isize) as usize))
-                .add(*s.offset((s_right_off + i) as isize) as usize);
+            score += matrix.at(*q.offset((q_right_off + i) as isize) as usize, *s.offset((s_right_off + i) as isize) as usize);
         }
 
         if score > left_score {

@@ -1,5 +1,6 @@
 //! Port of `include/algo/blast/core/phi_extend.h` and `src/algo/blast/core/phi_extend.c` (NCBI BLAST+ 2.17.0).
 
+use crate::algo::blast::core::blast_stat::ScoreRow;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastOffsetPair};
 use crate::algo::blast::core::blast_diagnostics::{BlastUngappedStats, blast_ungapped_stats_update};
 use crate::algo::blast::core::blast_extend::{BlastInitHitList, Blast_ExtendWord, blast_save_initial_hit};
@@ -42,12 +43,12 @@ pub unsafe extern "C-unwind" fn s_phi_save_initial_hit(
 /// @param init_hitlist Structure for saving initial hits. [in]
 /// @param ungapped_stats Structure for saving hit counts [in] [out]
 /// @return always zero
-pub unsafe extern "C-unwind" fn phi_blast_word_finder(
+pub unsafe fn phi_blast_word_finder(
     subject: &BLAST_SequenceBlk,
     query: &BLAST_SequenceBlk,
     _query_info: &BlastQueryInfo,
     lookup_wrap: &LookupTableWrap,
-    _matrix: *mut *mut i32,
+    _matrix: &[ScoreRow],
     _word_params: &BlastInitialWordParameters,
     _ewp: &mut Blast_ExtendWord,
     offset_pairs: *mut BlastOffsetPair,

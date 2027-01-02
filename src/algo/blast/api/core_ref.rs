@@ -4,10 +4,8 @@
 //! to its structure for the plain members, but can't replace pointers in it.
 use crate::algo::blast::core::blast_stat::karlin_blk_of;
 use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, BlastHSPMappingInfo, BlastHSPResults, BlastHitList, blast_hsp_get_query_coverage, blast_hsp_list_get_bit_scores, blast_hsp_list_sort_by_evalue, phi_blast_hsp_results_split};
-use crate::algo::blast::composition_adjustment::nlm_linear_algebra::nlm_rows_mut;
 use crate::algo::blast::core::c_array::ptr;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, SPHIPatternInfo, SPHIQueryInfo};
-use crate::algo::blast::core::blast_encoding::BLASTAA_SIZE;
 use crate::algo::blast::core::blast_options::BlastEffectiveLengthsOptions;
 use crate::algo::blast::core::blast_query_info::{BlastContextInfo, BlastQueryInfo};
 use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_GumbelBlk, Blast_KarlinBlk, karlin_blk, s_psi_blast_score_matrix_new};
@@ -211,8 +209,7 @@ impl CCoreMut<'_, BlastScoreBlk> {
     /// ratios of each position.
     pub fn make_psi_matrix(&mut self, ncols: usize) -> Option<(Vec<&mut [i32]>, Vec<&mut [f64]>)> {
         let psi_matrix = self.0.psi_matrix.insert(s_psi_blast_score_matrix_new(ncols));
-        // Safety: the matrix has `ncols` positions of `BLASTAA_SIZE` elements
-        let scores = unsafe { nlm_rows_mut(psi_matrix.pssm.as_ref()?.data, ncols as i32, BLASTAA_SIZE) };
+        let scores = psi_matrix.pssm.as_mut()?.data.own_mut().iter_mut().map(|row| &mut row[..]).collect();
         Some((scores, psi_matrix.freq_ratios.as_mut()?.iter_mut().map(|ratios| &mut ratios[..]).collect()))
     }
 }

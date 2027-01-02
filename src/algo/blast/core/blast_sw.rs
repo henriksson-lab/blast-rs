@@ -1,7 +1,8 @@
 //! Port of `include/algo/blast/core/blast_sw.h` and `src/algo/blast/core/blast_sw.c` (NCBI BLAST+ 2.17.0).
 
-use core::ptr::null_mut;
-use crate::algo::blast::core::blast_stat::{lend_pssm_data, pssm_data, score_matrix};
+use crate::algo::blast::core::blast_stat::ScoreRows;
+use crate::algo::blast::core::c_array::Shared;
+use crate::algo::blast::core::blast_stat::{PositionScores, ScoreRow, pssm_data, score_matrix};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, NUM_FRAMES};
 use crate::algo::blast::core::blast_diagnostics::BlastGappedStats;
 use crate::algo::blast::core::blast_extend::BlastInitHitList;
@@ -40,8 +41,8 @@ pub unsafe extern "C-unwind" fn s_smith_waterman_score_only(
 ) -> i32 {
     let mut i: i32;
     let mut j: i32;
-    let matrix: *mut *mut i32;
-    let mut matrix_row: *mut i32;
+    let matrix: &[ScoreRow];
+    let mut matrix_row: &ScoreRow;
 
     let mut final_best_score: i32;
     let mut best_score: i32;
@@ -54,7 +55,7 @@ pub unsafe extern "C-unwind" fn s_smith_waterman_score_only(
 
     /* choose the score matrix */
     if is_pssm != 0 {
-        matrix = pssm_data(gap_align.sbp());
+        matrix = pssm_data(gap_align.sbp.as_deref().expect("there is scoring information"));
     } else {
         /* for square score matrices, assume the matrix
         is symmetric. This means that A and B can be
@@ -73,7 +74,7 @@ pub unsafe extern "C-unwind" fn s_smith_waterman_score_only(
                 b_size = tmp;
             }
         }
-        matrix = score_matrix(gap_align.sbp()).rows_ptr();
+        matrix = &score_matrix(gap_align.sbp.as_deref().expect("there is scoring information")).data;
     }
 
     /* allocate space for scratch structures */
@@ -88,9 +89,9 @@ pub unsafe extern "C-unwind" fn s_smith_waterman_score_only(
     i = 1;
     while i <= a_size {
         if is_pssm != 0 {
-            matrix_row = *matrix.offset((i - 1) as isize);
+            matrix_row = matrix.row((i - 1) as usize);
         } else {
-            matrix_row = *matrix.add(*a.offset((i - 1) as isize) as usize);
+            matrix_row = matrix.row(*a.offset((i - 1) as isize) as usize);
         }
 
         insert_score = 0;
@@ -115,7 +116,7 @@ pub unsafe extern "C-unwind" fn s_smith_waterman_score_only(
             /* score of best alignment ending at (i,j) */
             best_score = MAX(
                 (*scores.offset((j - 1) as isize)).best
-                    + *matrix_row.add(*b.offset((j - 1) as isize) as usize),
+                    + *matrix_row.get_unchecked(*b.offset((j - 1) as isize) as usize),
                 0,
             );
             if insert_score > best_score {
@@ -165,8 +166,8 @@ pub unsafe extern "C-unwind" fn s_nucl_smith_waterman(
 ) -> i32 {
     let mut i: i32;
     let mut j: i32;
-    let matrix: *mut *mut i32;
-    let mut matrix_row: *mut i32;
+    let matrix: &[ScoreRow];
+    let mut matrix_row: &ScoreRow;
 
     let mut final_best_score: i32;
     let mut best_score: i32;
@@ -178,7 +179,7 @@ pub unsafe extern "C-unwind" fn s_nucl_smith_waterman(
 
     /* position-specific scoring is not allowed, because
     the loops below assume the score matrix is symmetric */
-    matrix = score_matrix(gap_align.sbp()).rows_ptr();
+    matrix = &score_matrix(gap_align.sbp.as_deref().expect("there is scoring information")).data;
 
     let dp_mem = &mut gap_align.dp_mem;
     if a_size + 1 > dp_mem.len() as i32 {
@@ -194,7 +195,7 @@ pub unsafe extern "C-unwind" fn s_nucl_smith_waterman(
         and its unpacked counterpart is the choice of
         score matrix row in the outer loop */
         let base_pair: i32 = NCBI2NA_UNPACK_BASE(*b.offset(((i - 1) / 4) as isize) as i32, 3 - (i - 1) % 4);
-        matrix_row = *matrix.offset(base_pair as isize);
+        matrix_row = matrix.row(base_pair as usize);
         insert_score = 0;
         row_score = 0;
 
@@ -217,7 +218,7 @@ pub unsafe extern "C-unwind" fn s_nucl_smith_waterman(
             /* score of best alignment ending at (i,j) */
             best_score = MAX(
                 (*scores.offset((j - 1) as isize)).best
-                    + *matrix_row.add(*a.offset((j - 1) as isize) as usize),
+                    + *matrix_row.get_unchecked(*a.offset((j - 1) as isize) as usize),
                 0,
             );
             if insert_score > best_score {
@@ -305,7 +306,7 @@ pub unsafe extern "C-unwind" fn s_get_traceback(
     let mut traceback_row: *const u8;
     let mut a_start: i32;
     let mut b_start: i32;
-    let matrix: *mut *mut i32;
+    let matrix: &[ScoreRow];
     let mut curr_score: i32 = -best_score;
     let is_pssm: Boolean = gap_align.position_based;
     let prelim_tback = &mut gap_align.fwd_prelim_tback;
@@ -320,7 +321,7 @@ pub unsafe extern "C-unwind" fn s_get_traceback(
     if is_pssm != 0 {
         matrix = pssm_data(gap_align.sbp.as_deref().expect("there is scoring information"));
     } else {
-        matrix = score_matrix(gap_align.sbp.as_deref().expect("there is scoring information")).rows_ptr();
+        matrix = &score_matrix(gap_align.sbp.as_deref().expect("there is scoring information")).data;
     }
 
     /* Only the start point of the alignment is unknown, but
@@ -337,10 +338,9 @@ pub unsafe extern "C-unwind" fn s_get_traceback(
             EDIT_SUB => {
                 if is_pssm != 0 {
                     curr_score +=
-                        *(*matrix.offset((i - 1) as isize)).add(*b.offset((j - 1) as isize) as usize);
+                        matrix.at((i - 1) as usize, *b.offset((j - 1) as isize) as usize);
                 } else {
-                    curr_score += *(*matrix.add(*a.offset((i - 1) as isize) as usize))
-                        .add(*b.offset((j - 1) as isize) as usize);
+                    curr_score += matrix.at(*a.offset((i - 1) as isize) as usize, *b.offset((j - 1) as isize) as usize);
                 }
 
                 i -= 1;
@@ -472,8 +472,7 @@ pub unsafe extern "C-unwind" fn smith_waterman_score_with_traceback(
 ) {
     let mut i: i32;
     let mut j: i32;
-    let mut matrix_row: *mut i32;
-    let matrix: *mut *mut i32;
+    let mut matrix_row: ScoreRow; /* a copy, as the traceback changes `gap_align` */
     let mut swapped: Boolean = FALSE;
 
     let mut best_score: i32;
@@ -497,9 +496,7 @@ pub unsafe extern "C-unwind" fn smith_waterman_score_with_traceback(
     let mut script: u8;
 
     /* choose the score matrix */
-    if is_pssm != 0 {
-        matrix = pssm_data(gap_align.sbp());
-    } else {
+    if is_pssm == 0 {
         /* for square score matrices, assume the matrix
         is symmetric. This means that A and B can be
         switched without changing the score, and this
@@ -518,7 +515,6 @@ pub unsafe extern "C-unwind" fn smith_waterman_score_with_traceback(
                 b_size = tmp;
             }
         }
-        matrix = score_matrix(gap_align.sbp()).rows_ptr();
     }
 
     /* allocate space for scratch structures */
@@ -537,9 +533,9 @@ pub unsafe extern "C-unwind" fn smith_waterman_score_with_traceback(
     i = 1;
     while i <= a_size {
         if is_pssm != 0 {
-            matrix_row = *matrix.offset((i - 1) as isize);
+            matrix_row = *pssm_data(gap_align.sbp()).row((i - 1) as usize);
         } else {
-            matrix_row = *matrix.add(*a.offset((i - 1) as isize) as usize);
+            matrix_row = *score_matrix(gap_align.sbp()).data.row(*a.offset((i - 1) as isize) as usize);
         }
 
         insert_score = 0;
@@ -577,7 +573,7 @@ pub unsafe extern "C-unwind" fn smith_waterman_score_with_traceback(
             assuming (i,j) extends the substitution path */
             best_score = MAX(
                 (*scores.offset((j - 1) as isize)).best
-                    + *matrix_row.add(*b.offset((j - 1) as isize) as usize),
+                    + *matrix_row.get_unchecked(*b.offset((j - 1) as isize) as usize),
                 0,
             );
             *traceback_row.offset(j as isize) = (script as i32 | EDIT_SUB) as u8;
@@ -743,7 +739,7 @@ pub unsafe extern "C-unwind" fn blast_smith_waterman_get_gapped_score(
     let mut context: i32;
     /* Pointer to concatenated PSSMs in
     RPS-BLAST database */
-    let mut rpsblast_pssms: *mut *mut i32 = null_mut();
+    let mut rpsblast_pssms: Option<Shared<ScoreRow>> = None;
 
     let (Some(query), Some(subject), Some(gap_align), Some(score_params), Some(_), Some(hit_params), Some(_)) =
         (query, subject, gap_align, score_params, ext_params, hit_params, init_hitlist)
@@ -759,7 +755,7 @@ pub unsafe extern "C-unwind" fn blast_smith_waterman_get_gapped_score(
 
     if blast_program_is_rps_blast(program_number) != 0 {
         let mut rps_context: i32 = subject.oid;
-        rpsblast_pssms = pssm_data(gap_align.sbp());
+        rpsblast_pssms = Some(gap_align.sbp().lent_pssm());
         if program_number == eBlastTypeRpsTblastn {
             rps_context = rps_context * NUM_FRAMES + blast_frame_to_context(subject.frame, program_number);
         }
@@ -783,8 +779,8 @@ pub unsafe extern "C-unwind" fn blast_smith_waterman_get_gapped_score(
             continue;
         }
 
-        if !rpsblast_pssms.is_null() {
-            lend_pssm_data(gap_align.sbp_mut(), rpsblast_pssms.offset(curr_ctx.query_offset as isize));
+        if let Some(rpsblast_pssms) = &rpsblast_pssms {
+            gap_align.sbp_mut().set_pssm_data(PositionScores::Lent(rpsblast_pssms.after(curr_ctx.query_offset as usize)));
         } else {
             cutoff_score = (&hit_params.cutoffs)[context as usize].cutoff_score;
         }
@@ -834,8 +830,8 @@ pub unsafe extern "C-unwind" fn blast_smith_waterman_get_gapped_score(
         context += 1;
     }
 
-    if !rpsblast_pssms.is_null() {
-        lend_pssm_data(gap_align.sbp_mut(), rpsblast_pssms);
+    if let Some(rpsblast_pssms) = rpsblast_pssms {
+        gap_align.sbp_mut().set_pssm_data(PositionScores::Lent(rpsblast_pssms));
     }
 
     0

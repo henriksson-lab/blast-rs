@@ -1,10 +1,13 @@
 //! Position-specific matrices, RPS databases and the output of the mapper, for the search driver.
 #![allow(dead_code)]
+use super::blocks::CPsiMatrix;
 use super::messages::Messages;
 use super::{Rng, search::*};
 use crate::{c_fn, f};
 use blast_rs::algo::blast::composition_adjustment::nlm_linear_algebra::Nlm_DenseMatrix;
 use blast_rs::algo::blast::core::{blast_aalookup::*, blast_options::*, blast_program::*, blast_psi::*, blast_rps::*, blast_stat::*};
+use blast_rs::algo::blast::core::blast_def::BlastSeqLoc;
+use std::ffi::c_void;
 use std::fmt::Write;
 use std::ptr::null_mut;
 
@@ -196,15 +199,19 @@ pub unsafe fn profile(side: Side, q: &[u8], seed: u64, rows: usize, from: From, 
 /// As PsiBlastSetupScoreBlock does; the statistics of the setup are kept.
 pub unsafe fn use_profile(side: Side, p: &Profile, sbp: *mut BlastScoreBlk) {
     unsafe {
-        let m = f!(side, blast_stat::s_psi_blast_score_matrix_new, oracle_blast_stat__SPsiBlastScoreMatrixNew, (_))(p.pssm.len());
-        let (data, ratios) = (m.pssm.as_ref().unwrap().data, (&raw const m.freq_ratios).cast::<*mut *mut f64>().read());
-        for (i, r) in p.pssm.iter().enumerate() {
-            for (j, &v) in r.iter().enumerate() {
-                *(*data.add(i)).add(j) = v;
-                *(*ratios.add(i)).add(j) = p.ratios[i][j];
+        if side == Side::C {
+            let m = crate::c_fn!(oracle_blast_stat__SPsiBlastScoreMatrixNew: unsafe extern "C-unwind" fn(usize) -> *mut CPsiMatrix)(p.pssm.len());
+            for (i, (scores, ratios)) in p.pssm.iter().zip(&p.ratios).enumerate() {
+                std::slice::from_raw_parts_mut(*(*(*m).pssm).data.add(i), 28).copy_from_slice(scores);
+                std::slice::from_raw_parts_mut(*(*m).freq_ratios.add(i), 28).copy_from_slice(ratios);
             }
+            (&raw mut (*sbp).psi_matrix).cast::<*mut CPsiMatrix>().write(m);
+        } else {
+            let mut m = s_psi_blast_score_matrix_new(p.pssm.len());
+            for (to, from) in m.pssm.as_mut().unwrap().data.own_mut().iter_mut().zip(&p.pssm) { to.copy_from_slice(from) }
+            for (to, from) in m.freq_ratios.as_mut().unwrap().iter_mut().zip(&p.ratios) { to.copy_from_slice(from) }
+            (*sbp).psi_matrix = Some(m);
         }
-        (*sbp).psi_matrix = Some(m);
         for (to, of) in [(karlin(&(*sbp).kbp_psi), karlin(&(*sbp).kbp_std)), (karlin(&(*sbp).kbp_gap_psi), karlin(&(*sbp).kbp_gap_std))] {
             if to.is_null() || (*to).is_null() || (*of).is_null() { continue }          // ungapped searches have no gapped block
             f!(side, blast_stat::blast_karlin_blk_copy, oracle_blast_stat__Blast_KarlinBlkCopy, (_, _))((*to).as_mut(), (*of).as_ref());
@@ -238,10 +245,15 @@ pub unsafe fn rps_database(side: Side, domains: &[Vec<u8>], scale: f64) -> Box<R
             karlin.push(p.kappa);
             let mut rows: Vec<Vec<i32>> = p.pssm.clone();
             rows.push(vec![-BLAST_SCORE_MAX; 28]);
-            let mut ptrs: Vec<*mut i32> = rows.iter_mut().map(|r| r.as_mut_ptr()).collect();
             let mut loc = null_mut();
             add_range(side, &mut loc, 0, d.len() as i32 - 1);
-            f!(side, blast_aalookup::blast_aa_lookup_index_query, oracle_blast_aalookup__BlastAaLookupIndexQuery, (_, _, _, _, _))(&mut *lut, ptrs.as_mut_ptr(), None, loc.as_ref(), *offsets.last().unwrap());
+            if side == Side::C {
+                let mut ptrs: Vec<*mut i32> = rows.iter_mut().map(|r| r.as_mut_ptr()).collect();
+                crate::c_fn!(oracle_blast_aalookup__BlastAaLookupIndexQuery: unsafe extern "C-unwind" fn(*mut BlastAaLookupTable, *mut *mut i32, *mut c_void, *mut BlastSeqLoc, i32))(lut, ptrs.as_mut_ptr(), null_mut(), loc, *offsets.last().unwrap());
+            } else {
+                let rows: Vec<ScoreRow> = rows.iter().map(|r| r[..].try_into().unwrap()).collect();
+                blast_aa_lookup_index_query(&mut *lut, &rows, None, loc.as_ref(), *offsets.last().unwrap());
+            }
             give_back(side, blast_oracle::generated::oracle_blast_filter__BlastSeqLocFree as _, own(&mut loc).take());
             pssm.extend(rows.concat());
             for r in &p.ratios { freq.extend(r.iter().map(|&v| (v * 1e9).round() as i32)) }

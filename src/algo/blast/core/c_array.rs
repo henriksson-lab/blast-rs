@@ -315,38 +315,47 @@ pub fn text_ptr(text: &Option<CText>) -> *const c_char {
     text.as_ref().map_or(null(), |t| t.as_ptr())
 }
 
-/// A part of an array of bytes that the parts share and free with the last one, or of memory that somebody else keeps, as a database does.
+/// A part of an array that the parts share and free with the last one, or of memory that somebody else keeps, as a database does.
 /// Empty, and without memory, by default.
-#[derive(Clone)]
-pub struct SeqBytes {
-    start: *const u8,
+pub struct Shared<T> {
+    start: *const T,
     len: usize,
-    owner: Option<Arc<CArray<u8>>>,
+    owner: Option<Arc<CArray<T>>>,
 }
 
-// SAFETY: nobody changes the bytes as long as there is more than one part of them
-unsafe impl Send for SeqBytes {}
-unsafe impl Sync for SeqBytes {}
+/// The residues of a sequence
+pub type SeqBytes = Shared<u8>;
 
-impl Default for SeqBytes {
+// SAFETY: nobody changes the elements as long as there is more than one part of them
+unsafe impl<T: Send + Sync> Send for Shared<T> {}
+unsafe impl<T: Send + Sync> Sync for Shared<T> {}
+
+impl<T> Clone for Shared<T> {
+    #[inline]
+    fn clone(&self) -> Self {
+        Shared { start: self.start, len: self.len, owner: self.owner.clone() }
+    }
+}
+
+impl<T> Default for Shared<T> {
     #[inline]
     fn default() -> Self {
-        SeqBytes { start: null(), len: 0, owner: None }
+        Shared { start: null(), len: 0, owner: None }
     }
 }
 
-impl From<CArray<u8>> for SeqBytes {
-    fn from(bytes: CArray<u8>) -> Self {
-        SeqBytes { start: bytes.raw(), len: bytes.len(), owner: Some(Arc::new(bytes)) }
+impl<T> From<CArray<T>> for Shared<T> {
+    fn from(bytes: CArray<T>) -> Self {
+        Shared { start: bytes.raw(), len: bytes.len(), owner: Some(Arc::new(bytes)) }
     }
 }
 
-impl SeqBytes {
+impl<T> Shared<T> {
     /// # Safety
-    /// There are `len` bytes, and nothing changes or frees them before this and all its parts are gone.
+    /// There are `len` elements, and nothing changes or frees them before this and all its parts are gone.
     #[inline]
-    pub unsafe fn lent(start: *const u8, len: usize) -> Self {
-        SeqBytes { start, len, owner: None }
+    pub unsafe fn lent(start: *const T, len: usize) -> Self {
+        Shared { start, len, owner: None }
     }
 
     /// Is there no memory, as in a null pointer?
@@ -361,32 +370,32 @@ impl SeqBytes {
         !self.start.is_null() && self.owner.is_none()
     }
 
-    /// What follows the first `offset` bytes, which is nothing if there is no memory: the profiles of an RPS database have no sequence
+    /// What follows the first `offset` elements, which is nothing if there is no memory: the profiles of an RPS database have no sequence
     #[inline]
     pub fn after(&self, offset: usize) -> Self {
         if self.is_null() {
             return Self::default();
         }
-        assert!(offset <= self.len, "a part is within its sequence");
+        assert!(offset <= self.len, "a part is within its array");
         // SAFETY: that was checked
-        SeqBytes { start: unsafe { self.start.add(offset) }, len: self.len - offset, owner: self.owner.clone() }
+        Shared { start: unsafe { self.start.add(offset) }, len: self.len - offset, owner: self.owner.clone() }
     }
 
-    /// For the loops that read through raw pointers. Those of a part can also read the bytes before it.
+    /// For the loops that read through raw pointers. Those of a part can also read the elements before it.
     #[inline(always)]
-    pub fn as_ptr(&self) -> *const u8 {
+    pub fn as_ptr(&self) -> *const T {
         self.start
     }
 }
 
-impl Deref for SeqBytes {
-    type Target = [u8];
+impl<T> Deref for Shared<T> {
+    type Target = [T];
     #[inline]
-    fn deref(&self) -> &[u8] {
+    fn deref(&self) -> &[T] {
         if self.start.is_null() {
             return &[];
         }
-        // SAFETY: there are as many bytes, of the owner or as lent() was promised
+        // SAFETY: there are as many elements, of the owner or as lent() was promised
         unsafe { from_raw_parts(self.start, self.len) }
     }
 }

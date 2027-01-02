@@ -459,3 +459,20 @@ FilterQueriesForMapping | -length | the slice has the length
 s_FindDimerEntropy | -length | the slice has the length
 Blast_HSPListReevaluateUngapped | -subject_blk | the sequence source gets the block for a while, and gives it back
 Blast_HSPListReevaluateUngapped | +subject | the sequence source gets the block for a while, and gives it back
+BlastInitHSP | gone | the ungapped alignment is part of the hit, not an allocation of its own
+BlastInitHitList | gone | its array is a vector, which knows how many hits there are and how many fit
+SBlastScoreMatrix | gone | its rows are arrays in one vector, without pointers to them
+SPsiBlastScoreMatrix | gone | as SBlastScoreMatrix; in RPS searches the scores are a view of the database
+SCompressedAlphabet | gone | as SBlastScoreMatrix
+BlastRPSLookupTable | gone | its scores are a view of the database, without pointers to the rows
+CompressedNeighborInfo | gone | the matrix is a slice
+CompressedOverflowCell | gone | the next cell is a number, not a pointer
+CompressedMixedOffsets | gone | the head of the list is a number in one of the four places for offsets
+CompressedLookupBackboneCell | gone | as CompressedMixedOffsets, without a union
+BlastCompressedAaLookupTable | gone | the overflow cells are in one vector
+COMPRESSED_OVERFLOW_CELLS_IN_BANK | gone | the overflow cells are in one vector
+COMPRESSED_OVERFLOW_MAX_BANKS | gone | the overflow cells are in one vector
+NaLookupBackboneCell | gone | the place in the overflow array is the first entry, without a union
+SubjectIndex | gone | its tables are BlastNaLookupTable with other cells
+SubjectIndexIterator | gone | it borrows the index and the table
+BLAST_DiagHash | gone | vectors

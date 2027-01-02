@@ -16,7 +16,7 @@ use crate::algo::blast::core::blast_nalookup::{BlastMBLookupTable, BlastNaHashLo
 use crate::algo::blast::core::blast_options::{ELookupTableType, LookupTableOptions, QuerySetUpOptions, eAaLookupTable, eCompressedAaLookupTable, eIndexedMBLookupTable, eMBLookupTable, eMixedMBLookupTable, eNaHashLookupTable, eNaLookupTable, ePhiLookupTable, ePhiNaLookupTable, eRPSLookupTable, eSmallNaLookupTable};
 use crate::algo::blast::core::blast_rps::BlastRPSInfo;
 use crate::algo::blast::core::blast_seqsrc::BlastSeqSrc;
-use crate::algo::blast::core::blast_stat::{BlastScoreBlk, pssm_data, score_matrix};
+use crate::algo::blast::core::blast_stat::{BlastScoreBlk, ScoreRow, pssm_data, score_matrix};
 use crate::algo::blast::core::lookup_util::estimate_num_table_entries;
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT2_MAX, TRUE};
 use crate::algo::blast::core::pattern::SPHIPatternSearchBlk;
@@ -131,7 +131,7 @@ impl LookupTableWrap {
 }
 
 /// Function pointer type to check the presence of index->q_off pair
-pub type T_Lookup_Callback = Option<unsafe extern "C-unwind" fn(&LookupTableWrap, i32, i32) -> Boolean>;
+pub type T_Lookup_Callback = Option<fn(&LookupTableWrap, i32, i32) -> Boolean>;
 
 /// Default size of offset arrays filled in a single ScanSubject call.
 pub const OFFSET_ARRAY_SIZE: i32 = 4096;
@@ -212,13 +212,13 @@ pub unsafe fn lookup_table_wrap_init_mt(
         eAaLookupTable => {
             let query = query.unwrap();
             {
-                let mut matrix: *mut *mut i32 = null_mut();
+                let matrix: &[ScoreRow];
                 let mut has_pssm: Boolean = FALSE;
                 if (&sbp.psi_matrix).as_ref().is_some_and(|m| m.pssm.is_some()) {
                     matrix = pssm_data(sbp);
                     has_pssm = TRUE;
                 } else {
-                    matrix = score_matrix(sbp).rows_ptr();
+                    matrix = &score_matrix(sbp).data;
                 }
                 let mut lut = None;
                 blast_aa_lookup_table_new(lookup_options, &mut lut);

@@ -1,7 +1,8 @@
 //! Port of `include/algo/blast/core/blast_hits.h` and `src/algo/blast/core/blast_hits.c` (NCBI BLAST+ 2.17.0).
 
+use crate::algo::blast::core::blast_stat::ScoreRows;
 use crate::algo::blast::core::blast_dynarray::GenCodeString;
-use crate::algo::blast::core::blast_stat::karlin_blk_of;
+use crate::algo::blast::core::blast_stat::{ScoreRow, karlin_blk_of};
 use core::ptr::{null, null_mut};
 use ncbi_toolkit::c_compat::qsort_slice;
 use ncbi_toolkit::c_compat::getenv;
@@ -731,12 +732,12 @@ pub unsafe extern "C-unwind" fn blast_hsp_reevaluate_with_ambiguities_gapped(
 
     let mut query: *const u8;
     let mut subject: *const u8;
-    let matrix: *mut *mut i32;
+    let matrix: &[ScoreRow];
     let mut factor: i16 = 1;
     let k_residue_mask: u8 = 0x0f;
     let cutoff_score: i32 = (&hit_params.cutoffs)[hsp.context as usize].cutoff_score;
 
-    matrix = score_matrix(sbp).rows_ptr();
+    matrix = &score_matrix(sbp).data;
 
     /* For a non-affine greedy case, calculate the real value of the gap
     extension penalty. Multiply all scores by 2 if it is not integer. */
@@ -777,7 +778,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_reevaluate_with_ambiguities_gapped(
             /* Process substitutions one operation at a time, full gaps in one step. */
             if op_type[index as usize] == eGapAlignSub {
                 sum +=
-                    factor as i32 * *(*matrix.add((*query & k_residue_mask) as usize)).add(*subject as usize);
+                    factor as i32 * matrix.at((*query & k_residue_mask) as usize, *subject as usize);
                 query = query.add(1);
                 subject = subject.add(1);
                 op_index += 1;
@@ -964,7 +965,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_reevaluate_with_ambiguities_ungapped(
 ) -> Boolean {
     let mut sum: i32;
     let mut score: i32;
-    let matrix: *mut *mut i32;
+    let matrix: &[ScoreRow];
     let mut query: *const u8;
     let mut subject: *const u8;
     let mut best_q_start: *const u8;
@@ -978,7 +979,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_reevaluate_with_ambiguities_ungapped(
     let hsp_length: i32 = hsp.query.end - hsp.query.offset;
     let cutoff_score: i32 = (&word_params.cutoffs)[hsp.context as usize].cutoff_score;
 
-    matrix = score_matrix(sbp).rows_ptr();
+    matrix = &score_matrix(sbp).data;
 
     query = query_start.offset(hsp.query.offset as isize);
     // where the translation of a part of the subject would start may be before the memory
@@ -994,7 +995,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_reevaluate_with_ambiguities_ungapped(
 
     index = 0;
     while index < hsp_length {
-        sum += *(*matrix.add((*query & k_residue_mask) as usize)).add(*subject as usize);
+        sum += matrix.at((*query & k_residue_mask) as usize, *subject as usize);
         query = query.add(1);
         subject = subject.add(1);
         if sum < 0 {
@@ -1066,7 +1067,7 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_get_num_identities_and_positives(
     let mut s: *const u8;
     let q_length: i32 = (*hsp).query.end - (*hsp).query.offset;
     let s_length: i32 = (*hsp).subject.end - (*hsp).subject.offset;
-    let mut matrix: *mut *mut i32 = null_mut();
+    let mut matrix: Option<&[ScoreRow]> = None;
     let mut num_pos: i32 = 0;
 
     q_off = (*hsp).query.offset;
@@ -1085,7 +1086,7 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_get_num_identities_and_positives(
 
     if let Some(sbp) = sbp {
         if sbp.protein_alphabet != 0 {
-            matrix = score_matrix(sbp).rows_ptr();
+            matrix = Some(&score_matrix(sbp).data);
         }
     }
 
@@ -1101,8 +1102,8 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_get_num_identities_and_positives(
                     while i < num[index as usize] {
                         if *q == *s {
                             num_ident += 1;
-                        } else if !matrix.is_null() {
-                            if *(*matrix.add(*q as usize)).add(*s as usize) > 0 {
+                        } else if let Some(matrix) = matrix {
+                            if matrix.at(*q as usize, *s as usize) > 0 {
                                 num_pos += 1;
                             }
                         }
@@ -1135,8 +1136,8 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_get_num_identities_and_positives(
         while i < align_length {
             if *q == *s {
                 num_ident += 1;
-            } else if !matrix.is_null() {
-                if *(*matrix.add(*q as usize)).add(*s as usize) > 0 {
+            } else if let Some(matrix) = matrix {
+                if matrix.at(*q as usize, *s as usize) > 0 {
                     num_pos += 1;
                 }
             }
@@ -1151,7 +1152,7 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_get_num_identities_and_positives(
     }
     *num_ident_ptr = num_ident;
 
-    if !matrix.is_null() {
+    if matrix.is_some() {
         *num_pos_ptr = num_pos + num_ident;
     }
 
@@ -1183,7 +1184,7 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_get_oof_num_identities_and_positives
     let mut index: i32;
     let mut q: *const u8;
     let mut s: *const u8;
-    let mut matrix: *mut *mut i32 = null_mut();
+    let mut matrix: Option<&[ScoreRow]> = None;
     let mut num_pos: i32 = 0;
 
     let Some(esp) = &hsp.gap_info else {
@@ -1196,7 +1197,7 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_get_oof_num_identities_and_positives
 
     if let Some(sbp) = sbp {
         if sbp.protein_alphabet != 0 {
-            matrix = score_matrix(sbp).rows_ptr();
+            matrix = Some(&score_matrix(sbp).data);
         }
     }
 
@@ -1221,8 +1222,8 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_get_oof_num_identities_and_positives
                 while i < num[index as usize] {
                     if *q == *s {
                         num_ident += 1;
-                    } else if !matrix.is_null() {
-                        if *(*matrix.add(*q as usize)).add(*s as usize) > 0 {
+                    } else if let Some(matrix) = matrix {
+                        if matrix.at(*q as usize, *s as usize) > 0 {
                             num_pos += 1;
                         }
                     }
@@ -1270,7 +1271,7 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_get_oof_num_identities_and_positives
     }
     *num_ident_ptr = num_ident;
 
-    if !matrix.is_null() {
+    if matrix.is_some() {
         *num_pos_ptr = num_pos + num_ident;
     }
 

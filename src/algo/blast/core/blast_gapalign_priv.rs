@@ -1,7 +1,6 @@
 //! Port of `src/algo/blast/core/blast_gapalign_priv.h` (NCBI BLAST+ 2.17.0).
 
 use crate::algo::blast::core::ncbi_std::ABS;
-use crate::algo::blast::core::blast_extend::BlastInitHSP;
 
 // ===== src/algo/blast/core/blast_gapalign_priv.h =====
 
@@ -13,7 +12,7 @@ pub const HSP_MAX_WINDOW: i32 = 11;
 #[derive(Clone, Copy)]
 pub struct BlastInitHSPNode {
     /// Ungapped alignment
-    pub init_hsp: *mut BlastInitHSP,
+    pub init_hsp: usize,
     /// Best score for paths that start at this node
     pub best_score: i32,
     /// Next node in the path

@@ -10,7 +10,7 @@ use blast_rs::algo::blast::core::{blast_def::*, blast_dynarray::*, blast_message
 use blast_rs::algo::blast::composition_adjustment::nlm_linear_algebra::Nlm_DenseMatrix;
 use blast_rs::algo::blast::core::{blast_encoding::*, matrix_freq_ratios::*, lookup_util::debruijn};
 use ncbi_toolkit::util::tables::raw_scoremat::*;
-use common::blocks::{c_blk, residues};
+use common::blocks::{CScoreMatrix, InitHits, c_blk, c_matrix, residues, scores};
 use blast_rs::algo::blast::core::{blast_filter, blast_util, jumper};
 use common::messages::{CMessage, COrigin, Messages};
 use common::{Rng, search::*};
@@ -169,6 +169,40 @@ fn word_index() {
             }
         }
     });
+}
+/// Packed sequences without a byte after the last base, as of SRA runs
+#[test]
+fn translation_of_packed_sequences() {
+    type Translate = unsafe extern "C-unwind" fn(*const u8, i32, *const u8, i16, *mut u8) -> i32;
+    both("translation", |s, o| unsafe {
+        let mut g = Rng(13);
+        let table: [u8; 64] = std::array::from_fn(|i| i as u8 + 30);
+        for length in (4..120i32).chain([1000, 1001, 1002, 1003]) {
+            let packed: Vec<u8> = (0..(length as usize).div_ceil(4)).map(|_| g.below(256) as u8).collect();
+            for frame in [1, 2, 3, -1, -2, -3] {
+                let mut protein = vec![9u8; length as usize / 3 + 3];
+                let n = match s {
+                    Side::C => c_fn!(oracle_blast_util__BLAST_TranslateCompressedSequence: Translate)(table.as_ptr(), length, packed.as_ptr(), frame, protein.as_mut_ptr()),
+                    Side::Rust => blast_util::blast_translate_compressed_sequence(&table, length, Some(&packed), frame, &mut protein),
+                };
+                say!(o, "{length} {frame} {n} {protein:?}");
+            }
+        }
+    });
+}
+/// The original reads on behind packed sequences that end with their last letter, see BLAST-B078: the port takes zeros.
+#[test]
+fn masked_seed_at_the_end() {
+    use blast_rs::algo::blast::core::{c_array::CArray, lookup_wrap::LookupTableWrap, na_ungapped::s_is_seed_masked};
+    let mut subject = BLAST_SequenceBlk { length: 8, ..Default::default() };
+    subject.sequence = CArray::from(&[0b00_01_10_11u8, 0b11_10_01_00][..]).into();
+    let mut lookup = LookupTableWrap::default();
+    // The index that the eight letters give, as the "position". The letters before them are still in the bits above.
+    lookup.lookup_callback = Some(|_, index, position| (index & 0xFFFF == position) as _);
+    for (offset, index) in [(0, 0b00_01_10_11_11_10_01_00), (1, 0b01_10_11_11_10_01_00_00), (3, 0b11_11_10_01_00_00_00_00), (4, 0b11_10_01_00_00_00_00_00), (8, 0), (11, 0)] {
+        assert_eq!(s_is_seed_masked(&lookup, &subject, offset, 8, index), 0, "{offset}");
+        assert_eq!(s_is_seed_masked(&lookup, &subject, offset, 8, index + 1), 1, "{offset}");
+    }
 }
 #[test]
 fn programs_and_ranges() {
@@ -512,7 +546,7 @@ fn matrix_reports() {
             std::fs::write(&f, t).unwrap();
             let sbp = Box::into_raw(k!(s, blast_score_blk_new(BLASTAA_SEQ_CODE as u8, 1)));
             say!(o, "{i} {}", read_matrix(s, sbp, &f, true));
-            if i < 2 { for r in 0..28 { say!(o, "{:?}", std::slice::from_raw_parts(*score_matrix(&*sbp).rows_ptr().add(r), 28)) } }
+            if i < 2 { for r in scores(s, sbp).1 { say!(o, "{r:?}") } }
             say!(o, "{}", k!(s, blast_score_blk_check(sbp.as_ref())));
             free_score_blk(s, sbp);
         }
@@ -529,7 +563,7 @@ fn matrix_reports() {
             let sbp = Box::into_raw(k!(s, blast_score_blk_new(BLASTNA_SEQ_CODE as u8, 1)));
             let status = read_matrix(s, sbp, &f, false);
             say!(o, "{i} {status}");
-            if status == 0 { say!(o, "{}", hex(score_matrix(&*sbp).lambda)); for r in 0..16 { say!(o, "{:?}", std::slice::from_raw_parts(*score_matrix(&*sbp).rows_ptr().add(r), 16)) } }
+            if status == 0 { let (lambda, rows) = scores(s, sbp); say!(o, "{}", hex(lambda)); for r in rows { say!(o, "{r:?}") } }
             if s == Side::C {
                 let mut c = (&raw const (*sbp).comments).cast::<*mut ListNode>().read();
                 while !c.is_null() { say!(o, "{:?}", CStr::from_ptr((*c).ptr.cast())); c = (*c).next }
@@ -735,7 +769,7 @@ fn composition_helpers() {
         let bg: Vec<f64> = (0..28).map(|i| if std.is_null() { 0.05 } else { 0.03 + 0.001 * i as f64 }).collect();
         let r = match s {
             Side::C => {
-                let r = c_fn!(oracle_blast_psi_priv___PSICalculateInformationContentFromScoreMatrix: unsafe extern "C-unwind" fn(*mut *mut i32, *const f64, *const u8, u32, u32, f64) -> *mut f64)(score_matrix(&*sbp).rows_ptr(), bg.as_ptr(), q.as_ptr(), 60, 28, 0.3176);
+                let r = c_fn!(oracle_blast_psi_priv___PSICalculateInformationContentFromScoreMatrix: unsafe extern "C-unwind" fn(*mut *mut i32, *const f64, *const u8, u32, u32, f64) -> *mut f64)(c_matrix(sbp).data, bg.as_ptr(), q.as_ptr(), 60, 28, 0.3176);
                 let v = std::slice::from_raw_parts(r, 60).to_vec();
                 libc::free(r.cast());
                 v
@@ -863,28 +897,25 @@ fn diagonal_tables_and_hits() {
         }
         say!(o, "{}", k!(s, blast_extend_word_exit(null_mut(), 777)));
         give_back(s, oracle_blast_extend__BlastExtendWordFree as _, e);
-        let (mut a, mut b) = (Box::into_raw(k!(s, blast_init_hit_list_new())), Box::into_raw(k!(s, blast_init_hit_list_new())));
+        let (mut a, mut b) = (InitHits::new(s), InitHits::new(s));
         let mut g = Rng(3);
-        for _ in 0..300 { let (q, t, n) = (g.range(0, 900), g.range(0, 900), g.range(10, 90)); k!(s, blast_save_init_hsp(&mut *a, q, t, q + 3, t + 3, n, g.range(20, 60))); }
-        say!(o, "{}", k!(s, blast_init_hit_list_is_sorted_by_score(&mut *a)));
-        k!(s, blast_init_hit_list_sort_by_score(&*a));
-        say!(o, "{}", k!(s, blast_init_hit_list_is_sorted_by_score(&mut *a)));
-        k!(s, blast_init_hit_list_move(&mut *b, &mut *a));
-        for i in 0..(*b).total as usize { let h = &*(*b).hsps().add(i); say!(o, "{} {} {}", h.offsets.qs_offsets.q_off, h.offsets.qs_offsets.s_off, h.ungapped().score) }
-        say!(o, "{} {}", (*a).total, (*b).total);
+        for _ in 0..300 { let (q, t, n) = (g.range(0, 900), g.range(0, 900), g.range(10, 90)); a.save([q, t, q + 3, t + 3, n, g.range(20, 60)]); }
+        say!(o, "{}", a.is_sorted());
+        a.sort();
+        say!(o, "{}", a.is_sorted());
+        b.take(&mut a);
+        say!(o, "{:?} {} {} {}", b.hits(), a.hits().len(), a.is_empty(), b.is_empty());
         // `b` has hits, which the next move frees
-        k!(s, blast_save_init_hsp(&mut *b, 1, 2, 3, 4, 5, 6));
-        k!(s, blast_init_hit_list_reset(&mut *b));
-        say!(o, "{} {} {}", (*b).total, (*b).allocated, (0..300).all(|i| (*(*b).hsps().add(i)).ungapped_data.is_none()));
-        let mut c = Box::into_raw(k!(s, blast_init_hit_list_new()));
-        k!(s, blast_save_init_hsp(&mut *b, 1, 2, 3, 4, 5, 6));
-        k!(s, blast_init_hit_list_move(&mut *b, &mut *c));
-        say!(o, "{} {} {} {}", (*b).total, (*b).allocated, (*c).allocated, (*c).init_hsp_array.is_none());
-        k!(s, blast_save_init_hsp(&mut *b, 1, 2, 3, 4, 5, 6));
-        f!(s, blast_extend::s_blast_init_hit_list_clean, oracle_blast_extend__s_BlastInitHitListClean, (_))(&mut *b);
-        say!(o, "{}", (*b).init_hsp_array.is_none());
-        give_back(s, oracle_blast_extend__BLAST_InitHitListFree as _, own(&mut c).take());
-        give_back(s, oracle_blast_extend__BLAST_InitHitListFree as _, own(&mut b).take()); give_back(s, oracle_blast_extend__BLAST_InitHitListFree as _, own(&mut a).take());
+        b.save([1, 2, 3, 4, 5, 6]);
+        b.reset();
+        say!(o, "{:?} {}", b.hits(), b.is_empty());
+        let mut c = InitHits::new(s);
+        b.save([1, 2, 3, 4, 5, 6]);
+        b.take(&mut c);
+        say!(o, "{:?} {} {}", b.hits(), b.is_empty(), c.is_empty());
+        b.save([1, 2, 3, 4, 5, 6]);
+        b.clean();
+        say!(o, "{:?} {}", b.hits(), b.is_empty());
     });
     both("diagonal hash of the index search", |s, o| unsafe {
         use blast_rs::algo::blast::core::index_ungapped::{FP_ENTRY_SIZE, ir_diag_hash, ir_fp_entry, ir_fp_entry_create, ir_hash_create};
@@ -1190,15 +1221,19 @@ fn patterns_that_c_cannot_take() {
 fn new_score_matrix() {
     both("new score matrix", |side, o| unsafe {
         for (ncols, nrows) in [(28usize, 28usize), (16, 16), (28, 10), (28, 15), (1, 28), (300, 28)] {
-            let c = c_fn!(oracle_blast_stat__SBlastScoreMatrixNew: unsafe extern "C-unwind" fn(usize, usize) -> *mut SPositionMatrix);
-            let free = c_fn!(oracle_blast_stat__SBlastScoreMatrixFree: unsafe extern "C-unwind" fn(*mut SPositionMatrix) -> *mut SPositionMatrix);
-            let owned = s_blast_score_matrix_new(ncols, nrows);
-            let m: *const SPositionMatrix = match side { Side::C => c(ncols, nrows), Side::Rust => (&raw const *owned).cast() };
-            say!(o, "{} {} {}", (*m).ncols, (*m).nrows, hex((*m).lambda));
-            for i in 0..ncols {
-                say!(o, "{} {:?}", hex(*(*m).freqs.as_ref().unwrap().raw().add(i)), std::slice::from_raw_parts(*(*m).data.add(i), nrows));
+            let c = c_fn!(oracle_blast_stat__SBlastScoreMatrixNew: unsafe extern "C-unwind" fn(usize, usize) -> *mut CScoreMatrix);
+            let free = c_fn!(oracle_blast_stat__SBlastScoreMatrixFree: unsafe extern "C-unwind" fn(*mut CScoreMatrix) -> *mut CScoreMatrix);
+            if side == Side::C {
+                let m = c(ncols, nrows);
+                say!(o, "{} {} {}", (*m).ncols, (*m).nrows, hex((*m).lambda));
+                for i in 0..ncols { say!(o, "{} {:?}", hex(*(*m).freqs.add(i)), std::slice::from_raw_parts(*(*m).data.add(i), nrows)); }
+                free(m);
+            } else {
+                let m = s_blast_score_matrix_new(ncols, nrows);
+                say!(o, "{} {} {}", m.ncols, m.nrows, hex(m.lambda));
+                assert_eq!((m.data.len(), m.freqs.len()), (ncols, ncols));
+                for (row, f) in m.data.iter().zip(&m.freqs) { say!(o, "{} {:?}", hex(*f), &row[..nrows]); }
             }
-            if let Side::C = side { free(m.cast_mut()); }
         }
     });
 }
