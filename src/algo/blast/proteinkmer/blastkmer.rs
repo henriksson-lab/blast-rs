@@ -158,15 +158,18 @@ impl CBlastKmer {
     }
 
     /// Search individual kmer file.
-    fn x_run_kmer_file(opts: &CBlastKmerOptions, query_hash: &[Vec<u32>], query_lsh_hash: &[Vec<u32>], mhfile: &CMinHashFile, score_vector: &mut TBlastKmerPrelimScoreVector, kmer_stats: &mut BlastKmerStats) {
+    fn x_run_kmer_file(opts: &CBlastKmerOptions, query_hash: &[Vec<u32>], query_lsh_hash: &[Vec<u32>], mhfile: &CMinHashFile, score_vector: &mut TBlastKmerPrelimScoreVector, kmer_stats: &mut BlastKmerStats) -> Option<()> {
         // LSH parameters per http://infolab.stanford.edu/~ullman/mmds/ch3.pdf
         let num_hashes = mhfile.get_num_hashes();
-        // populate LSH tables
-        let lsh = mhfile.get_lsh_array();
+        // the signatures of the query are made for the first volume
+        if num_hashes < 1 || query_hash.iter().any(|hashes| hashes.len() < num_hashes as usize) {
+            return None;
+        }
 
+        // populate LSH tables
         let kmer_ver = mhfile.get_version();
         let mut candidates: Vec<BTreeSet<u32>> = vec![BTreeSet::new(); query_hash.len()];
-        unsafe { get_lsh_match_from_hash(query_lsh_hash, lsh, &mut candidates) };
+        get_lsh_match_from_hash(query_lsh_hash, mhfile, &mut candidates)?;
 
         let mut min_hits = opts.get_min_hits();
         if min_hits == 0 {
@@ -178,8 +181,9 @@ impl CBlastKmer {
             }
         }
 
-        unsafe { neighbor_query(query_hash, lsh, &candidates, mhfile, num_hashes, min_hits, opts.get_thresh(), score_vector, kmer_stats, kmer_ver) };
+        neighbor_query(query_hash, &candidates, mhfile, num_hashes, min_hits, opts.get_thresh(), score_vector, kmer_stats, kmer_ver)?;
         kmer_stats.num_sequences = mhfile.get_num_seqs();
+        Some(())
     }
 
     /// Search multiple queries.
@@ -234,7 +238,7 @@ impl CBlastKmer {
                 let mut score_vector = TBlastKmerPrelimScoreVector::new();
                 let mut kmer_stats = BlastKmerStats::default();
                 if kmer_search.status == 0 {
-                    Self::x_run_kmer_file(opts, &kmer_search.query_hash, &kmer_search.query_lsh_hash, &mhfile, &mut score_vector, &mut kmer_stats);
+                    Self::x_run_kmer_file(opts, &kmer_search.query_hash, &kmer_search.query_lsh_hash, &mhfile, &mut score_vector, &mut kmer_stats).ok_or_else(|| mhfile.incomplete())?;
                 }
                 retval.push((score_vector, kmer_stats));
             }
@@ -332,42 +336,38 @@ impl CBlastKmer {
         let samples = mhfile.get_seg_status();
         let kmer_num = mhfile.get_kmer_size();
         let alphabet_choice = mhfile.get_alphabet();
-        let random_nums = mhfile.get_random_numbers();
         let rows_per_band = mhfile.get_rows();
 
+        // What the functions for the query need. The key of a band has room for two rows, and version 2 has the rows in its LSH points.
+        let max_rows = if kmer_ver == 2 { num_hashes } else { num_hashes.min(2) };
+        if mhfile.get_num_signatures() < 1 || !(1..=max_rows).contains(&rows_per_band) || kmer_num < 1 || !(0..=1).contains(&alphabet_choice) || (kmer_ver == 2 && samples < 0) {
+            return Err(mhfile.incomplete());
+        }
+
         let mut bad_mers = vec![];
-        mhfile.get_bad_mers(&mut bad_mers);
+        mhfile.get_bad_mers(&mut bad_mers).ok_or_else(|| mhfile.incomplete())?;
+
+        let num_random = if kmer_ver == 3 { 2 } else { 2 * num_hashes as usize };
+        let random_nums = mhfile.get_random_numbers(num_random).ok_or_else(|| mhfile.incomplete())?;
 
         // hash coefficients
         let mut a = vec![0u32; num_hashes as usize];
         let mut b = vec![0u32; num_hashes as usize];
 
         // obtain random coefficients for hashing
-        unsafe {
-            if kmer_ver == 3 {
-                a[0] = *random_nums;
-                b[0] = *random_nums.add(1);
-            } else {
-                for i in 0..num_hashes as usize {
-                    a[i] = *random_nums.add(i);
-                }
-                for i in 0..num_hashes as usize {
-                    b[i] = *random_nums.add(i + num_hashes as usize);
-                }
-            }
-        }
+        let (random_a, random_b) = random_nums.split_at(num_random / 2);
+        a[..random_a.len()].copy_from_slice(random_a);
+        b[..random_b.len()].copy_from_slice(random_b);
 
         let mut k_values = vec![];
         if kmer_ver == 2 {
-            let mut total = 0;
-            let kvalues_array = mhfile.get_k_values();
-            for _ in 0..samples {
-                let mut temp = vec![];
-                for _ in 0..rows_per_band {
-                    temp.push(unsafe { *kvalues_array.add(total) } as i32);
-                    total += 1;
-                }
-                k_values.push(temp);
+            let num = samples as usize * rows_per_band as usize;
+            let kvalues_array = mhfile.get_k_values(num).ok_or_else(|| mhfile.incomplete())?;
+            if kvalues_array.iter().any(|k| *k as i32 >= num_hashes) {
+                return Err(mhfile.incomplete());
+            }
+            for temp in kvalues_array.chunks(rows_per_band as usize) {
+                k_values.push(temp.iter().map(|k| *k as i32).collect());
             }
         }
 

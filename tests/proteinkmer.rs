@@ -17,6 +17,7 @@ use ncbi_toolkit::serial::objistrasnb::eFNP_Default;
 use ncbi_toolkit::util::random_gen::CRandom;
 use ncbi_toolkit::util::sequtil::sequtil::CSeqUtil;
 use ncbi_toolkit::util::sequtil::sequtil_convert::CSeqConvert;
+use std::os::unix::fs::FileExt;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -176,8 +177,16 @@ fn check_query_hashes_version3() {
 
 fn s_get_num_lsh_hits(mhfile: &CMinHashFile) -> usize {
     assert_eq!(0x1000001, mhfile.get_lsh_size());
-    let lsh = unsafe { std::slice::from_raw_parts(mhfile.get_lsh_array(), mhfile.get_lsh_size() as usize - 1) };
-    lsh.iter().filter(|x| **x != 0).count()
+    (0..mhfile.get_lsh_size() as usize - 1).filter(|i| mhfile.get_lsh(*i).unwrap() != 0).count()
+}
+
+/// Indexes are written to the working directory, which all tests share.
+fn in_directory(dir: &std::path::Path, f: impl FnOnce()) {
+    static DIRECTORY: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = DIRECTORY.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_current_dir(dir).unwrap();
+    f();
+    std::env::set_current_dir(std::env::temp_dir()).unwrap();
 }
 
 /// The tests that make an index: BuildIndex, BuildIndexRepeats, BuildIndexNotValidSequence, BuildIndexWidth4Kmer4, BuildIndexFewerBands,
@@ -186,7 +195,11 @@ fn s_get_num_lsh_hits(mhfile: &CMinHashFile) -> usize {
 fn build_index() {
     let work = std::env::temp_dir().join(format!("proteinkmer_unit_{}", std::process::id()));
     std::fs::create_dir_all(&work).unwrap();
-    std::env::set_current_dir(&work).unwrap();
+    in_directory(&work, build_indexes);
+    std::fs::remove_dir_all(work).unwrap();
+}
+
+fn build_indexes() {
     let build = |db: &str, args: &SBuildIndexArgs| -> Result<CMinHashFile, CException> {
         CBlastKmerBuildIndex::new(open_db(db), args).build(1).unwrap();
         CMinHashFile::new(&db.as_bytes().to_vec())
@@ -214,8 +227,45 @@ fn build_index() {
         }
     }
     assert_eq!(build("manyXs", &default).err().unwrap().class, "CMinHashException");
-    std::env::set_current_dir(std::env::temp_dir()).unwrap();
-    std::fs::remove_dir_all(work).unwrap();
+}
+
+/// BLAST-B081
+#[test]
+fn damaged_index() {
+    let work = std::env::temp_dir().join(format!("proteinkmer_damaged_{}", std::process::id()));
+    std::fs::create_dir_all(&work).unwrap();
+    let path = |ext: &str| work.join(format!("t.{ext}"));
+    let search = || {
+        let name = work.join("t").to_str().unwrap().as_bytes().to_vec();
+        CBlastKmer::new(&query("129295.ncbieaa"), Arc::new(CBlastKmerOptions::new()), open_db("nr_test"), &name).unwrap().run().map(|_| ())
+    };
+    for version in [1, 2, 3] {
+        let args = SBuildIndexArgs { version, samples: if version == 2 { 30 } else { 0 }, alphabet: (version == 3) as i32, ..SBuildIndexArgs::default() };
+        in_directory(&work, || CBlastKmerBuildIndex::new(open_db("nr_test"), &args).build(1).ok().unwrap());
+        let (index, data) = (std::fs::read(work.join("nr_test.pki")).unwrap(), std::fs::read(work.join("nr_test.pkd")).unwrap());
+        std::fs::write(path("pkd"), &data).unwrap();
+        std::fs::write(path("pki"), &index).unwrap();
+        search().ok().unwrap();
+        for len in [0, 1, 40, 55, 60, 200, 400, 5000, index.len() / 2] {
+            std::fs::write(path("pki"), &index[..len]).unwrap();
+            assert_eq!(search().err().unwrap().class, "CMinHashException", "version {version}, {len} bytes");
+        }
+        // each number of the header
+        std::fs::write(path("pki"), &index).unwrap();
+        for field in 0..14 {
+            for value in [-1i32, 0, 1, 7, i32::MAX, i32::MIN] {
+                let file = std::fs::OpenOptions::new().write(true).open(path("pki")).unwrap();
+                file.write_all_at(&value.to_ne_bytes(), 4 * field as u64).unwrap();
+                let _ = search();
+                file.write_all_at(&index[..56], 0).unwrap();
+            }
+        }
+        for len in [1, 3] {
+            std::fs::write(path("pkd"), &data[..len]).unwrap();
+            let _ = search();
+        }
+    }
+    std::fs::remove_dir_all(&work).unwrap();
 }
 
 #[test]

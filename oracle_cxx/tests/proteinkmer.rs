@@ -101,20 +101,19 @@ fn file(out: &mut String, name: &str) -> Result<(), CException> {
     )
     .unwrap();
     let mut bad = vec![];
-    f.get_bad_mers(&mut bad);
+    f.get_bad_mers(&mut bad).unwrap();
     list(out, bad);
-    unsafe {
-        (0..2 * f.get_num_hashes() as usize).for_each(|i| write!(out, "{} ", *f.get_random_numbers().add(i)).unwrap());
-        (0..if f.get_version() == 2 { 2 * f.get_seg_status() as usize } else { 0 }).for_each(|i| write!(out, "{} ", *f.get_k_values().add(i)).unwrap());
-        *out += "\n";
-        for i in 0..f.get_num_signatures() {
-            let (mut oid, mut hits) = (0, vec![]);
-            f.get_min_hits(i, &mut oid, &mut hits);
-            write!(out, "{oid}: ").unwrap();
-            list(out, hits);
-            if f.get_data_width() == 4 {
-                writeln!(out, "{}", *f.get_min_hits_ptr(i).add(1)).unwrap();
-            }
+    f.get_random_numbers(2 * f.get_num_hashes() as usize).unwrap().iter().for_each(|x| write!(out, "{x} ").unwrap());
+    f.get_k_values(if f.get_version() == 2 { 2 * f.get_seg_status() as usize } else { 0 }).unwrap().iter().for_each(|x| write!(out, "{x} ").unwrap());
+    *out += "\n";
+    for i in 0..f.get_num_signatures() {
+        let (mut oid, mut hits) = (0, vec![]);
+        f.get_min_hits(i, &mut oid, &mut hits).unwrap();
+        write!(out, "{oid}: ").unwrap();
+        let second = hits[1];
+        list(out, hits);
+        if f.get_data_width() == 4 {
+            writeln!(out, "{second}").unwrap();
         }
     }
     Ok(())

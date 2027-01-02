@@ -629,19 +629,17 @@ pub fn get_lsh_hashes2(query_hash: &[Vec<u32>], lsh_hash_vec: &mut Vec<Vec<u32>>
     }
 }
 
-/// Find candidate matches with LSH (based on array in index)
-///
-/// # Safety
-/// `lsh_array` is that of a KMER index.
-pub unsafe fn get_lsh_match_from_hash(query_lsh_hash: &[Vec<u32>], lsh_array: *const u64, candidates: &mut [BTreeSet<u32>]) {
+/// Find candidate matches with LSH (based on array in index). None if the index doesn't have all of the array.
+pub fn get_lsh_match_from_hash(query_lsh_hash: &[Vec<u32>], mhfile: &CMinHashFile, candidates: &mut [BTreeSet<u32>]) -> Option<()> {
     let num = query_lsh_hash.len();
     for i in 0..num {
         for iter in &query_lsh_hash[i] {
-            if unsafe { *lsh_array.add(*iter as usize) } != 0 {
+            if mhfile.get_lsh(*iter as usize)? != 0 {
                 candidates[i].insert(*iter);
             }
         }
     }
+    Some(())
 }
 
 /// Hashes the values of the query's signatures like those in the index, if it has fewer than four bytes for each.
@@ -681,13 +679,9 @@ fn s_hash_hash_query(query_hash: &[Vec<u32>], query_hash_hash: &mut Vec<Vec<u32>
     }
 }
 
-/// find candidate matches with LSH
-///
-/// # Safety
-/// `lsh` is the array of `mhfile`.
-pub unsafe fn neighbor_query(
+/// find candidate matches with LSH. None if the index is incomplete.
+pub fn neighbor_query(
     query_hash: &[Vec<u32>],
-    lsh: *const u64,
     candidates: &[BTreeSet<u32>],
     mhfile: &CMinHashFile,
     num_hashes: i32,
@@ -696,28 +690,21 @@ pub unsafe fn neighbor_query(
     score_vector: &mut TBlastKmerPrelimScoreVector,
     kmer_stats: &mut BlastKmerStats,
     kmer_ver: i32,
-) {
+) -> Option<()> {
     let num_chunks = query_hash.len();
     let mut candidate_oids: Vec<Vec<u32>> = vec![vec![]; num_chunks];
     for num in 0..num_chunks {
         for i in &candidates[num] {
-            unsafe {
-                let offset = *lsh.add(*i as usize);
-                if offset != 0 {
-                    let mut index = *i as usize + 1;
-                    while *lsh.add(index) == 0 {
-                        index += 1;
+            let offset = mhfile.get_lsh(*i as usize)?;
+            if offset != 0 {
+                let mut index = *i as usize + 1;
+                let end = loop {
+                    match mhfile.get_lsh(index)? {
+                        0 => index += 1,
+                        end => break end,
                     }
-                    let read_size = (*lsh.add(index) - offset) / 4;
-                    let remaining = read_size as i32;
-                    let oid_offset = mhfile.get_hits(offset);
-                    let mut index = 0;
-                    while index < remaining {
-                        let oid = *oid_offset.add(index as usize);
-                        candidate_oids[num].push(oid as u32);
-                        index += 1;
-                    }
-                }
+                };
+                candidate_oids[num].extend(mhfile.get_hits(offset, end)?);
             }
         }
     }
@@ -757,7 +744,7 @@ pub unsafe fn neighbor_query(
             kmer_stats.jd_oid_count += 1;
             let oid = *i as i32;
             let mut subject_oid = 0;
-            mhfile.get_min_hits(oid, &mut subject_oid, &mut subject_hash);
+            mhfile.get_min_hits(oid, &mut subject_oid, &mut subject_hash)?;
             let current_score = if kmer_ver < 3 {
                 estimate_jaccard(&query_hash_hash[n], &subject_hash, num_hashes)
             } else {
@@ -781,64 +768,73 @@ pub unsafe fn neighbor_query(
             kmer_stats.total_matches += 1;
         }
     }
+    Some(())
 }
 
 fn s_blast_kmer_verify_volume(mhfile: &CMinHashFile, error_msg: &mut string, volume: i32) -> i32 {
+    s_blast_kmer_verify_volume_checked(mhfile, error_msg, volume).unwrap_or_else(|| {
+        *error_msg = mhfile.incomplete().get_msg().to_vec();
+        1
+    })
+}
+
+/// None if the index is incomplete
+fn s_blast_kmer_verify_volume_checked(mhfile: &CMinHashFile, error_msg: &mut string, volume: i32) -> Option<i32> {
     let volume = volume.to_string();
     let num_hashes = mhfile.get_num_hashes();
     if num_hashes < 32 {
         *error_msg = STR!("Only ", num_hashes.to_string(), " hashes in volume ", volume);
-        return 1;
+        return Some(1);
     }
     let kmer_num = mhfile.get_kmer_size();
     if kmer_num < 4 {
         *error_msg = STR!("Kmer size is only ", kmer_num.to_string(), " in volume ", volume);
-        return 1;
+        return Some(1);
     }
     let num_seqs = mhfile.get_num_seqs();
     if num_seqs < 1 {
         *error_msg = STR!("Only ", num_seqs.to_string(), " sequences in volume ", volume);
-        return 1;
+        return Some(1);
     }
     let lsh_size = mhfile.get_lsh_size();
     if lsh_size < 1000 {
         *error_msg = STR!("LSH size is only ", lsh_size.to_string(), " in volume ", volume);
-        return 1;
+        return Some(1);
     }
-    let lsh_array = mhfile.get_lsh_array();
     let mut i = 0;
     while i < lsh_size {
-        if unsafe { *lsh_array.add(i as usize) } > 0 {
+        if mhfile.get_lsh(i as usize)? > 0 {
             break;
         }
         i += 1;
     }
     if i == lsh_size {
         *error_msg = STR!("LSH array is empty in volume ", volume);
-        return 1;
+        return Some(1);
     }
     let mut subject_oid = 0;
     let mut hits = vec![];
-    mhfile.get_min_hits(3, &mut subject_oid, &mut hits);
+    // The original always reads the fourth signature, which a small index doesn't have: BLAST-B082.
+    mhfile.get_min_hits(3.min(mhfile.get_num_signatures() - 1), &mut subject_oid, &mut hits)?;
     if subject_oid < 0 {
         *error_msg = STR!("Subject OID is less than zero: ", subject_oid.to_string(), " in volume ", volume);
-        return 1;
+        return Some(1);
     }
     if hits.len() != num_hashes as usize {
         *error_msg = STR!("Signature array only has only ", hits.len().to_string(), " entries in volume ", volume);
-        return 1;
+        return Some(1);
     }
     if mhfile.get_version() == 3 {
         let mut last = 0;
         for iter in &hits {
             if last > *iter {
                 *error_msg = STR!("Signature array for version 3 index not in ascending order in volume ", volume);
-                return 1;
+                return Some(1);
             }
             last = *iter;
         }
     }
-    0
+    Some(0)
 }
 
 /// Verify the integrity of a KMER index. Returns 0 if it is good, or else 1 with the reason in `error_msg`.
