@@ -211,7 +211,7 @@ impl CSetupFactory {
 
             // The query data look at the options when they are made, so that they come first.
             let mut queries = query_data.set_sequence_blk()?;
-            let query_info = query_data.get_query_info()?;
+            let mut query_info = query_data.set_query_info()?;
             let opts = opts_memento.read();
             let mut retval = None;
             let mut segments = None;
@@ -220,7 +220,7 @@ impl CSetupFactory {
                 &opts.m_QueryOpts,
                 &opts.m_ScoringOpts,
                 &mut *queries,
-                &*query_info,
+                &mut *query_info,
                 rps_scale_factor,
                 lookup_segments.is_some().then_some(&mut segments),
                 Some(&mut core_masked_query_regions),

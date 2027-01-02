@@ -304,7 +304,7 @@ pub unsafe fn s_phi_score_blk_fill(
 /// @param scoring_options Scoring_options [in]
 /// @param sbp Contains fields to be set, should not be NULL. [out]
 /// @param get_path callback function to get matrix path [in]
-pub unsafe extern "C-unwind" fn blast_score_blk_matrix_init(
+pub extern "C-unwind" fn blast_score_blk_matrix_init(
     program_number: EBlastProgramType,
     scoring_options: Option<&BlastScoringOptions>,
     sbp: Option<&mut BlastScoreBlk>,
@@ -431,7 +431,7 @@ pub fn s_jumper_score_blk_fill(
 /// @param get_path callback function to get matrix path [in]
 pub unsafe fn blast_setup_score_blk_init(
     query_blk: Option<&BLAST_SequenceBlk>,
-    query_info: &BlastQueryInfo,
+    query_info: &mut BlastQueryInfo,
     scoring_options: &BlastScoringOptions,
     program_number: EBlastProgramType,
     sbpp: &mut Option<Box<BlastScoreBlk>>,
@@ -478,7 +478,8 @@ pub unsafe fn blast_setup_score_blk_init(
         status = blast_score_blk_kbp_ungapped_calc(
             program_number,
             sbp,
-            query_blk.unwrap().sequence,
+            /* Safety: the queries of a search have a byte for each residue */
+            query_blk.expect("there are queries").residues(),
             query_info,
             Some(blast_message),
         );
@@ -556,7 +557,7 @@ pub unsafe fn blast_main_set_up(
     qsup_options: &QuerySetUpOptions,
     scoring_options: &BlastScoringOptions,
     query_blk: &mut BLAST_SequenceBlk,
-    query_info: &BlastQueryInfo,
+    query_info: &mut BlastQueryInfo,
     scale_factor: f64,
     lookup_segments: Option<&mut Option<Box<BlastSeqLoc>>>,
     mut mask: Option<&mut Option<Box<BlastMaskLoc>>>,

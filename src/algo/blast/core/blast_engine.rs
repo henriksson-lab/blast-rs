@@ -12,7 +12,7 @@ use crate::algo::blast::core::blast_diagnostics::{BlastDiagnostics, BlastGappedS
 use crate::algo::blast::core::blast_encoding::{eBlastEncodingNcbi2na, eBlastEncodingProtein};
 use crate::algo::blast::core::blast_extend::{BlastInitHSP, BlastInitHitList, Blast_ExtendWord, blast_extend_word_new, blast_init_hit_list_new, blast_init_hit_list_reset, blast_init_hit_list_sort_by_score};
 use crate::algo::blast::core::blast_gapalign::{BlastGapAlignStruct, MAX_DBSEQ_LEN, blast_get_gapped_score, blast_get_ungapped_hsp_list};
-use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, BlastHSPResults, DBSEQ_CHUNK_OVERLAP, blast_hsp_list_adjust_offsets, blast_hsp_list_append, blast_hsp_list_get_bit_scores, blast_hsp_list_get_evalues, blast_hsp_list_purge_hs_ps_with_common_endpoints, blast_hsp_list_reap_by_query_coverage, blast_hsp_list_reap_by_raw_score, blast_hsp_list_reevaluate_ungapped, blast_hsp_list_sort_by_score, blast_hsp_list_subject_best_hit, blast_hsp_lists_merge, blast_hsp_num_max};
+use crate::algo::blast::core::blast_hits::{BlastHSPList, BlastHSPResults, DBSEQ_CHUNK_OVERLAP, blast_hsp_list_adjust_offsets, blast_hsp_list_append, blast_hsp_list_get_bit_scores, blast_hsp_list_get_evalues, blast_hsp_list_purge_hs_ps_with_common_endpoints, blast_hsp_list_reap_by_query_coverage, blast_hsp_list_reap_by_raw_score, blast_hsp_list_reevaluate_ungapped, blast_hsp_list_sort_by_score, blast_hsp_list_subject_best_hit, blast_hsp_lists_merge, blast_hsp_num_max};
 use crate::algo::blast::core::blast_hspstream::{BlastHSPStream, blast_hsp_stream_close, blast_hsp_stream_write};
 use crate::algo::blast::core::blast_message::{BLASTERR_INTERRUPTED, BLASTERR_SEQSRC};
 use crate::algo::blast::core::blast_options::{BlastDatabaseOptions, BlastEffectiveLengthsOptions, BlastExtensionOptions, BlastHitSavingOptions, BlastInitialWordOptions, BlastScoringOptions, PSIBlastOptions, eAaLookupTable, eCompressedAaLookupTable, eJumperWithTraceback, ePhiLookupTable, ePhiNaLookupTable, eRPSLookupTable, eSmithWatermanScoreOnly};
@@ -1235,39 +1235,35 @@ pub unsafe fn s_rps_preliminary_search_engine(
     status
 }
 
-pub unsafe extern "C-unwind" fn s_adjust_subject_for_translated_sra_search(
-    hsp_list: &BlastHSPList,
+pub extern "C-unwind" fn s_adjust_subject_for_translated_sra_search(
+    hsp_list: &mut BlastHSPList,
     offset: u8,
     length: i32,
 ) {
-    let mut i: i32 = 0;
-    let hsp_array: *mut *mut BlastHSP = hsp_list.hsps_ptr();
-    i = 0;
-    while i < hsp_list.hspcnt {
-        let hsp: *mut BlastHSP = *hsp_array.offset(i as isize);
+    for hsp in hsp_list.hsps_mut().iter_mut().flatten() {
         let mut fix_co: Boolean = FALSE;
 
-        if (*hsp).subject.frame > 0 {
+        if hsp.subject.frame > 0 {
             match offset {
                 1 => {
-                    if (*hsp).subject.frame == 1 {
-                        (*hsp).subject.frame = 3;
+                    if hsp.subject.frame == 1 {
+                        hsp.subject.frame = 3;
                         fix_co = TRUE;
-                    } else if (*hsp).subject.frame == 2 {
-                        (*hsp).subject.frame = 1;
-                    } else if (*hsp).subject.frame == 3 {
-                        (*hsp).subject.frame = 2;
+                    } else if hsp.subject.frame == 2 {
+                        hsp.subject.frame = 1;
+                    } else if hsp.subject.frame == 3 {
+                        hsp.subject.frame = 2;
                     }
                 }
                 2 => {
-                    if (*hsp).subject.frame == 1 {
-                        (*hsp).subject.frame = 2;
+                    if hsp.subject.frame == 1 {
+                        hsp.subject.frame = 2;
                         fix_co = TRUE;
-                    } else if (*hsp).subject.frame == 2 {
-                        (*hsp).subject.frame = 3;
+                    } else if hsp.subject.frame == 2 {
+                        hsp.subject.frame = 3;
                         fix_co = TRUE;
-                    } else if (*hsp).subject.frame == 3 {
-                        (*hsp).subject.frame = 1;
+                    } else if hsp.subject.frame == 3 {
+                        hsp.subject.frame = 1;
                     }
                 }
                 3 => {
@@ -1277,61 +1273,54 @@ pub unsafe extern "C-unwind" fn s_adjust_subject_for_translated_sra_search(
             }
 
             if fix_co != 0 {
-                if (*hsp).subject.offset == 0 {
-                    (*hsp).query.offset += 1;
+                if hsp.subject.offset == 0 {
+                    hsp.query.offset += 1;
                 }
 
-                if (*hsp).subject.offset > 0 {
-                    (*hsp).subject.offset -= 1;
+                if hsp.subject.offset > 0 {
+                    hsp.subject.offset -= 1;
                 }
 
-                (*hsp).subject.end -= 1;
-                (*hsp).subject.gapped_start -= 1;
+                hsp.subject.end -= 1;
+                hsp.subject.gapped_start -= 1;
             }
         } else {
             let max_end: i32 = length - offset as i32;
-            let subj_end: i32 = ((*hsp).subject.end + 1) * CODON_LENGTH - (*hsp).subject.frame as i32 - 2;
+            let subj_end: i32 = (hsp.subject.end + 1) * CODON_LENGTH - hsp.subject.frame as i32 - 2;
             if subj_end > max_end {
-                (*hsp).subject.end -= 1;
-                (*hsp).query.end -= 1;
+                hsp.subject.end -= 1;
+                hsp.query.end -= 1;
             }
         }
-        i += 1;
     }
 }
 
-pub unsafe extern "C-unwind" fn s_adjust_subject_for_sra_search(hsp_list: &BlastHSPList, offset: u8) {
-    let mut i: i32 = 0;
-    let hsp_array: *mut *mut BlastHSP = hsp_list.hsps_ptr();
+pub extern "C-unwind" fn s_adjust_subject_for_sra_search(hsp_list: &mut BlastHSPList, offset: u8) {
+    for hsp in hsp_list.hsps_mut().iter_mut().flatten() {
 
-    i = 0;
-    while i < hsp_list.hspcnt {
-        let hsp: *mut BlastHSP = *hsp_array.offset(i as isize);
+        if hsp.subject.offset <= offset as i32 {
+            let q_offset: u32 = (offset as i32 - hsp.subject.offset) as u32;
+            hsp.subject.offset = 0;
+            hsp.query.offset = (hsp.query.offset as u32 + q_offset) as i32;
 
-        if (*hsp).subject.offset <= offset as i32 {
-            let q_offset: u32 = (offset as i32 - (*hsp).subject.offset) as u32;
-            (*hsp).subject.offset = 0;
-            (*hsp).query.offset = ((*hsp).query.offset as u32 + q_offset) as i32;
-
-            if (*hsp).subject.gapped_start <= offset as i32 {
-                (*hsp).subject.gapped_start = 0;
+            if hsp.subject.gapped_start <= offset as i32 {
+                hsp.subject.gapped_start = 0;
             } else {
-                (*hsp).subject.gapped_start -= offset as i32;
+                hsp.subject.gapped_start -= offset as i32;
             }
 
-            if (*hsp).query.gapped_start < (*hsp).query.offset {
-                (*hsp).query.gapped_start = ((*hsp).query.gapped_start as u32 + q_offset) as i32;
+            if hsp.query.gapped_start < hsp.query.offset {
+                hsp.query.gapped_start = (hsp.query.gapped_start as u32 + q_offset) as i32;
             }
         } else {
-            (*hsp).subject.offset -= offset as i32;
-            (*hsp).subject.gapped_start -= offset as i32;
+            hsp.subject.offset -= offset as i32;
+            hsp.subject.gapped_start -= offset as i32;
         }
 
-        (*hsp).subject.end -= offset as i32;
+        hsp.subject.end -= offset as i32;
 
-        debug_assert!((*hsp).subject.offset < (*hsp).subject.end);
-        debug_assert!((*hsp).query.offset < (*hsp).query.end);
-        i += 1;
+        debug_assert!(hsp.subject.offset < hsp.subject.end);
+        debug_assert!(hsp.query.offset < hsp.query.end);
     }
 }
 
@@ -1661,7 +1650,7 @@ pub unsafe fn blast_preliminary_search_engine(
                 );
                 /* Calculate and fill the bit scores, since there will be no
                 traceback stage where this can be done. */
-                blast_hsp_list_get_bit_scores(hsp_list.as_deref(), gapped_calculation, &*sbp);
+                blast_hsp_list_get_bit_scores(hsp_list.as_deref_mut(), gapped_calculation, &*sbp);
             }
 
             // This should only happen for sra searches

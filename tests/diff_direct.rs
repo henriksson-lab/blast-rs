@@ -735,7 +735,7 @@ fn composition_helpers() {
                 libc::free(r.cast());
                 v
             }
-            Side::Rust => _psi_calculate_information_content_from_score_matrix(&(*sbp).matrix_rows(), &bg.try_into().unwrap(), &q, 0.3176),
+            Side::Rust => _psi_calculate_information_content_from_score_matrix(&(*sbp).matrix_rows().iter().map(|row| &row[..]).collect::<Vec<_>>(), &bg.try_into().unwrap(), &q, 0.3176),
         };
         for x in r { say!(o, "{}", hex(x)) }
         free_score_blk(s, sbp);

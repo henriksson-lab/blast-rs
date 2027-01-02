@@ -3,7 +3,7 @@
 //!
 //! Left out, as only NCBI's unit tests call it: `FindBlastDbPath`.
 use crate::algo::blast::core::blast_filter::blast_mask_loc_new;
-use crate::algo::blast::core::c_array::CText;
+use crate::algo::blast::core::c_array::{CText, TextRef};
 use crate::algo::blast::core::blast_filter::CBlastSeqLoc;
 use super::blast_aux::*;
 use super::blast_exception::{CBlastException, CBlastSystemException};
@@ -31,7 +31,6 @@ use ncbi_toolkit::objects::TSeqPos;
 use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::{TOffsetPair, TSequenceRanges};
 use ncbi_toolkit::util::util_misc::g_find_data_file;
 use ncbi_toolkit::{NCBI_THROW, STR};
-use core::ffi::{CStr, c_char};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -967,12 +966,8 @@ fn s_get_c_string_of_matrix_path(mut full_path: string, matrix_name: &[u8]) -> O
 
 /// Returns the path (including a trailing path separator) to the location where the BLAST matrices
 /// can be found; None if there is no such file. For use as `GET_MATRIX_PATH`.
-pub extern "C-unwind" fn blast_find_matrix_path(matrix_name: *const c_char, is_prot: Boolean) -> Option<CText> {
-    if matrix_name.is_null() {
-        return None;
-    }
-    // Safety: the core gives the name of a matrix
-    x_find_matrix_path(unsafe { CStr::from_ptr(matrix_name) }.to_bytes(), is_prot)
+pub extern "C-unwind" fn blast_find_matrix_path(matrix_name: TextRef, is_prot: Boolean) -> Option<CText> {
+    x_find_matrix_path(matrix_name.get().to_bytes(), is_prot)
 }
 
 fn x_find_matrix_path(matrix_name: &[u8], is_prot: Boolean) -> Option<CText> {

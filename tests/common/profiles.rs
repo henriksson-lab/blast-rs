@@ -232,7 +232,7 @@ pub unsafe fn rps_database(side: Side, domains: &[Vec<u8>], scale: f64) -> Box<R
             let mut so = null_mut();
             f!(side, blast_options::blast_scoring_options_new, oracle_blast_options__BlastScoringOptionsNew, (_, _))(eBlastTypePsiBlast, own(&mut so));
             let (mut sbp, mut msg) = (null_mut(), Messages::new(side));
-            let st = with_messages!(side, blast_setup::blast_setup_score_blk_init, oracle_blast_setup__BlastSetup_ScoreBlkInit, (A blk.as_ref(), B &*info, C &*so, D eBlastTypePsiBlast, E own(&mut sbp), F 1.0; mut msg; G None));
+            let st = with_messages!(side, blast_setup::blast_setup_score_blk_init, oracle_blast_setup__BlastSetup_ScoreBlkInit, (A blk.as_ref(), B &mut *info, C &*so, D eBlastTypePsiBlast, E own(&mut sbp), F 1.0; mut msg; G None));
             assert_eq!(st, 0);
             let p = profile(side, d, 77 + k as u64, 12, From::Msa, sbp, opt);
             karlin.push(p.kappa);

@@ -323,7 +323,6 @@ BLAST_PackDNA | -packed_seq | it returns the array
 s_SubjectIndexNewCleanup | -sequence | the caller owns the sequence block
 SubjectSplitStruct | gone | it owns the ranges that it allocates
 Blast_IntervalTreeFree | gone | BlastIntervalTree owns its memory
-s_LinkHSPStructReset | +hsp | the structure doesn't own its HSP
 s_MergeLinkedHSPSets | -merged_size | the array has the length
 s_LinkedHSPSetArrayCleanUp | gone | arrays that free themselves
 s_LinkedHSPSetArrayIndexQueryEnds | -hspcnt | the slice has the length
@@ -433,3 +432,17 @@ RPSFillScores | -matrixLength | the slice has the length
 RPSRescalePssm | -rps_query_length | the slice has the length
 RPSRescalePssm | -db_seq_length | the slice has the length
 fillSfp | -scoreArray | the array is in return_sfp
+Blast_GetStdAlphabet | -residues_size | the slice has the length
+BlastHSPLink | gone | the structures are in an array, and refer to each other by number
+LinkHSPStruct | gone | the structures are in an array, and refer to each other by number
+LinkHelpStruct | gone | the structures are in an array, and refer to each other by number
+BlastLinkedHSPSet | gone | the structures are in an array, and refer to each other by number
+s_CombineLinkedHSPSets | +links | the structures are in an array, and refer to each other by number
+s_LinkedHSPSetArrayIndexQueryEnds | +links | the structures are in an array, and refer to each other by number
+s_LinkedHSPSetsAdmissible | +links | the structures are in an array, and refer to each other by number
+s_MergeLinkedHSPSets | +links | the structures are in an array, and refer to each other by number
+s_HSPOffsetBinarySearch | +links | the structures are in an array, and refer to each other by number
+s_HSPOffsetEndBinarySearch | +links | the structures are in an array, and refer to each other by number
+s_HSPOffsetBinarySearch | -size | the slice has the length
+s_HSPOffsetEndBinarySearch | -size | the slice has the length
+s_LinkedHSPSetArraySetUp | -hspcnt | the slice has the length

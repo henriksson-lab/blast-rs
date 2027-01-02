@@ -146,8 +146,7 @@ impl CCoreMut<'_, BlastHSPList> {
 
     /// `Blast_HSPListGetBitScores()`
     pub fn get_bit_scores(&mut self, gapped_calculation: bool, sbp: CCoreRef<BlastScoreBlk>) {
-        // Safety: it sets the bit scores of the HSPs
-        unsafe { blast_hsp_list_get_bit_scores(Some(self.0), gapped_calculation as Boolean, sbp.0) };
+        blast_hsp_list_get_bit_scores(Some(self.0), gapped_calculation as Boolean, sbp.0);
     }
 }
 

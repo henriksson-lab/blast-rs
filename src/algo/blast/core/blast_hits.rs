@@ -5,7 +5,7 @@ use core::ptr::{null, null_mut};
 use ncbi_toolkit::c_compat::qsort_slice;
 use ncbi_toolkit::c_compat::getenv;
 use std::mem::ManuallyDrop;
-use crate::algo::blast::core::c_array::{CArray, ptr};
+use crate::algo::blast::core::c_array::CArray;
 use crate::algo::blast::core::blast_def::{BLAST_CMP, BLAST_SequenceBlk, CODON_LENGTH, SBlastTargetTranslation, SPHIQueryInfo};
 use crate::algo::blast::core::blast_encoding::{EBlastEncoding, eBlastEncodingNcbi4na, eBlastEncodingNucleotide};
 use crate::algo::blast::core::blast_hits_priv::CONTAINED_IN_HSP;
@@ -2169,7 +2169,7 @@ pub extern "C-unwind" fn blast_hsp_list_save_hsp(hsp_list: &mut BlastHSPList, ne
 /// performing multiple tests when linking HSPs. No adjustment is made if 0. [in]
 /// @param scaling_factor Scaling factor by which Lambda should be divided. Used in
 ///                       RPS BLAST only; should be set to 1.0 in other cases. [in]
-pub unsafe extern "C-unwind" fn blast_hsp_list_get_evalues(
+pub extern "C-unwind" fn blast_hsp_list_get_evalues(
     program_number: EBlastProgramType,
     query_info: &BlastQueryInfo,
     subject_length: i32,
@@ -2231,13 +2231,13 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_get_evalues(
             score &= !1i32;
         }
 
-        if sbp.gbp.is_some() {
+        if let Some(gbp) = &sbp.gbp {
             /* Only try Spouge's method if gumbel parameters are available */
             if is_rps == 0 {
                 hsp.evalue = blast_spouge_sto_e(
                     score,
                     &kbp,
-                    &*ptr(&sbp.gbp).cast_mut(),
+                    gbp,
                     query_info.contexts()[hsp.context as usize].query_length,
                     subject_length,
                 );
@@ -2246,7 +2246,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_get_evalues(
                 hsp.evalue = blast_spouge_sto_e(
                     score,
                     &kbp,
-                    &*ptr(&sbp.gbp).cast_mut(),
+                    gbp,
                     subject_length,
                     query_info.contexts()[hsp.context as usize].query_length,
                 );
@@ -2276,29 +2276,22 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_get_evalues(
 /// @param hsp_list List of HSPs [in] [out]
 /// @param gapped_calculation Is this a gapped search? [in]
 /// @param sbp Scoring block with statistical parameters [in]
-pub unsafe extern "C-unwind" fn blast_hsp_list_get_bit_scores(
-    hsp_list: Option<&BlastHSPList>,
+pub extern "C-unwind" fn blast_hsp_list_get_bit_scores(
+    hsp_list: Option<&mut BlastHSPList>,
     gapped_calculation: Boolean,
     sbp: &BlastScoreBlk,
 ) -> i16 {
-    let mut hsp: *mut BlastHSP;
-    let mut index: i32;
-
     let Some(hsp_list) = hsp_list else {
         return 1;
     };
 
     let kbp_array = sbp.kbp_for(gapped_calculation).unwrap_or_default();
 
-    index = 0;
-    while index < hsp_list.hspcnt {
-        hsp = *hsp_list.hsps_ptr().offset(index as isize);
-        debug_assert!(!hsp.is_null());
-        let kbp = karlin_blk_of(kbp_array, (*hsp).context).expect("contexts with hits have statistics");
-        (*hsp).bit_score = ((*hsp).score as f64 * kbp.lambda
+    for hsp in hsp_list.hsps_mut().iter_mut().flatten() {
+        let kbp = karlin_blk_of(kbp_array, hsp.context).expect("contexts with hits have statistics");
+        hsp.bit_score = (hsp.score as f64 * kbp.lambda
             - kbp.log_k)
             / NCBIMATH_LN2;
-        index += 1;
     }
 
     0
@@ -2307,12 +2300,10 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_get_bit_scores(
 /// Calculate bit scores from raw scores in an HSP list for a PHI BLAST search.
 /// @param hsp_list List of HSPs [in] [out]
 /// @param sbp Scoring block with statistical parameters [in]
-pub unsafe extern "C-unwind" fn blast_hsp_list_phi_get_bit_scores(
-    hsp_list: &BlastHSPList,
+pub extern "C-unwind" fn blast_hsp_list_phi_get_bit_scores(
+    hsp_list: &mut BlastHSPList,
     sbp: &BlastScoreBlk,
 ) {
-    let mut index: i32;
-
     let lambda: f64;
     let log_c: f64;
 
@@ -2321,13 +2312,9 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_phi_get_bit_scores(
     lambda = kbp.lambda;
     log_c = log(kbp.param_c);
 
-    index = 0;
-    while index < hsp_list.hspcnt {
-        let hsp: *mut BlastHSP = *hsp_list.hsps_ptr().offset(index as isize);
-        debug_assert!(!hsp.is_null());
-        (*hsp).bit_score =
-            ((*hsp).score as f64 * lambda - log_c - log(1.0 + (*hsp).score as f64 * lambda)) / NCBIMATH_LN2;
-        index += 1;
+    for hsp in hsp_list.hsps_mut().iter_mut().flatten() {
+        hsp.bit_score =
+            (hsp.score as f64 * lambda - log_c - log(1.0 + hsp.score as f64 * lambda)) / NCBIMATH_LN2;
     }
 }
 
@@ -2336,15 +2323,12 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_phi_get_bit_scores(
 /// @param sbp Scoring block with statistical parameters [in]
 /// @param query_info Structure containing information about pattern counts [in]
 /// @param pattern_blk Structure containing information about pattern hits in db [in]
-pub unsafe extern "C-unwind" fn blast_hsp_list_phi_get_evalues(
+pub extern "C-unwind" fn blast_hsp_list_phi_get_evalues(
     hsp_list: Option<&mut BlastHSPList>,
     sbp: &BlastScoreBlk,
     query_info: &BlastQueryInfo,
     pattern_blk: &SPHIPatternSearchBlk,
 ) {
-    let mut index: i32;
-    let mut hsp: *mut BlastHSP;
-
     let Some(hsp_list) = hsp_list else {
         return;
     };
@@ -2352,11 +2336,8 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_phi_get_evalues(
         return;
     }
 
-    index = 0;
-    while index < hsp_list.hspcnt {
-        hsp = *hsp_list.hsps_ptr().offset(index as isize);
-        s_hspphi_get_evalue(&mut *hsp, sbp, query_info, pattern_blk);
-        index += 1;
+    for hsp in hsp_list.hsps_mut().iter_mut().flatten() {
+        s_hspphi_get_evalue(hsp, sbp, query_info, pattern_blk);
     }
     /* The best e-value is the one for the highest scoring HSP, which
     must be the first in the list. Check that HSPs are sorted by score
@@ -2387,7 +2368,7 @@ pub extern "C-unwind" fn blast_hsp_list_reap_by_evalue(
 /// @param hit_options Options block containing the min query coverage pct [in]
 /// @param query_info Structure containing information about the queries  [in]
 /// @param program_number Type of BLAST program.
-pub unsafe extern "C-unwind" fn blast_hsp_list_reap_by_query_coverage(
+pub extern "C-unwind" fn blast_hsp_list_reap_by_query_coverage(
     hsp_list: Option<&mut BlastHSPList>,
     hit_options: &BlastHitSavingOptions,
     query_info: &BlastQueryInfo,
@@ -2402,7 +2383,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_reap_by_query_coverage(
 
     let removed = hsp_list.retain(|hsp| {
         blast_hsp_query_coverage_test(
-            &*(&raw const *hsp).cast_mut(),
+            hsp,
             hit_options.query_cov_hsp_perc,
             query_info.contexts()[hsp.context as usize].query_length,
         ) == 0
@@ -3388,20 +3369,15 @@ pub fn blast_hsp_lists_merge(
 /// chunks.
 /// @param hsp_list List of HSPs from a chunk of a subject sequence [in]
 /// @param offset Offset where the chunk starts [in]
-pub unsafe extern "C-unwind" fn blast_hsp_list_adjust_offsets(hsp_list: &BlastHSPList, offset: i32) {
-    let mut index: i32;
-
+pub extern "C-unwind" fn blast_hsp_list_adjust_offsets(hsp_list: &mut BlastHSPList, offset: i32) {
     if offset == 0 {
         return;
     }
 
-    index = 0;
-    while index < hsp_list.hspcnt {
-        let hsp: *mut BlastHSP = *hsp_list.hsps_ptr().offset(index as isize);
-        (*hsp).subject.offset += offset;
-        (*hsp).subject.end += offset;
-        (*hsp).subject.gapped_start += offset;
-        index += 1;
+    for hsp in hsp_list.hsps_mut().iter_mut().flatten() {
+        hsp.subject.offset += offset;
+        hsp.subject.end += offset;
+        hsp.subject.gapped_start += offset;
     }
 }
 
@@ -3413,13 +3389,11 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_adjust_offsets(hsp_list: &BlastHS
 /// @param hsp_list HSP list structure to adjust scores for. [in] [out]
 /// @param gapped_calculation not an ungapped alignment [in]
 /// @param sbp used for round_down Boolean
-pub unsafe extern "C-unwind" fn blast_hsp_list_adjust_odd_blastn_scores(
+pub extern "C-unwind" fn blast_hsp_list_adjust_odd_blastn_scores(
     hsp_list: Option<&mut BlastHSPList>,
     gapped_calculation: Boolean,
     sbp: &BlastScoreBlk,
 ) {
-    let mut index: i32;
-
     let Some(hsp_list) = hsp_list else {
         return;
     };
@@ -3427,10 +3401,8 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_adjust_odd_blastn_scores(
         return;
     }
 
-    index = 0;
-    while index < hsp_list.hspcnt {
-        (**hsp_list.hsps_ptr().offset(index as isize)).score &= !1i32;
-        index += 1;
+    for hsp in hsp_list.hsps_mut().iter_mut().flatten() {
+        hsp.score &= !1i32;
     }
 
     /* Sort the HSPs again, since the order may have to be different now. */

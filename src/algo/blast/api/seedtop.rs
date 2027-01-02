@@ -155,8 +155,8 @@ impl CSeedTop {
         let mut msg = vec![];
         // Safety: there is no query, for which PHI-BLAST doesn't look here
         unsafe {
-            let query_info = blast_query_info_new(m_Program, 1).unwrap();
-            blast_setup_score_blk_init(None, &query_info, score_options.as_deref().expect("made above"), m_Program, &mut self.m_ScoreBlk, 1.0, &mut msg, Some(blast_find_matrix_path));
+            let mut query_info = blast_query_info_new(m_Program, 1).unwrap();
+            blast_setup_score_blk_init(None, &mut query_info, score_options.as_deref().expect("made above"), m_Program, &mut self.m_ScoreBlk, 1.0, &mut msg, Some(blast_find_matrix_path));
         }
     }
 

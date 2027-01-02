@@ -3,18 +3,16 @@
 use core::num::NonZeroUsize;
 use core::ffi::{CStr, c_char};
 use std::io::BufRead;
-use core::ptr::null_mut;
-use crate::algo::blast::core::c_array::{CArray, CText, TextRef, text_ptr};
+use crate::algo::blast::core::c_array::{CArray, CText, TextRef};
 use crate::algo::blast::core::blast_encoding::{AMINOACID_TO_NCBISTDAA, BLASTAA_SEQ_CODE, BLASTAA_SIZE, BLASTNA_SEQ_CODE, BLASTNA_SIZE, BLASTNA_TO_NCBI4NA, IUPACNA_TO_BLASTNA, IUPACNA_TO_NCBI4NA, NCBI4NA_SEQ_CODE};
 use crate::algo::blast::core::blast_message::{Blast_Message, blast_message_write, eBlastSevError, eBlastSevWarning, kBlastErrMsg_CantCalculateUngappedKAParams, kBlastMessageNoContext};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_query_is_pssm, blast_query_is_translated, eBlastTypeBlastx, eBlastTypeRpsTblastn, eBlastTypeTblastx};
-use crate::algo::blast::composition_adjustment::nlm_linear_algebra::nlm_rows;
-use crate::algo::blast::core::blast_query_info::{BlastContextInfo, BlastQueryInfo};
+use crate::algo::blast::core::blast_query_info::BlastQueryInfo;
 use crate::algo::blast::core::boost_erf::erf_c;
 use crate::algo::blast::core::matrix_freq_ratios::_psi_matrix_frequency_ratios_new;
 use crate::algo::blast::core::ncbi_math::{blast_expm1, blast_gcd, blast_ln_factorial, blast_ln_gamma_int, blast_log1p, blast_nint, blast_powi, blast_romberg_integrate};
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT2_MAX, INT2_MIN, INT4_MAX, INT4_MIN, MAX, TRUE};
-use ncbi_toolkit::c_compat::{HUGE_VAL, exp, getenv, log, path_of_bytes, post_inc};
+use ncbi_toolkit::c_compat::{HUGE_VAL, exp, getenv, log, path_of_bytes};
 use ncbi_toolkit::c_number::{sscanf_int, strtod};
 use ncbi_toolkit::STR;
 use ncbi_toolkit::util::tables::raw_scoremat::{ncbism_get_score, ncbism_get_standard_matrix};
@@ -36,7 +34,7 @@ pub const BLAST_MATRIX_BEST: i32 = 2;
 pub const BLASTMAT_DIR: &core::ffi::CStr = c"/usr/ncbi/blast/matrix";
 
 /// callback to resolve the path to blast score matrices
-pub type GET_MATRIX_PATH = Option<unsafe extern "C-unwind" fn(*const c_char, Boolean) -> Option<CText>>;
+pub type GET_MATRIX_PATH = Option<extern "C-unwind" fn(TextRef, Boolean) -> Option<CText>>;
 
 /// Structure to hold the Karlin-Altschul parameters.
 #[repr(C)]
@@ -162,6 +160,16 @@ pub struct SBlastScoreMatrix {
 }
 
 impl SBlastScoreMatrix {
+    /// The rows of the scores
+    #[inline]
+    pub fn rows(&self) -> &[CArray<i32>] {
+        self.data.as_ref().expect("the matrix has scores")
+    }
+
+    pub fn rows_mut(&mut self) -> &mut [CArray<i32>] {
+        self.data.as_mut().expect("the matrix has scores")
+    }
+
     /// For functions that take pointers
     #[inline]
     pub fn rows_ptr(&self) -> *mut *mut i32 {
@@ -442,11 +450,13 @@ pub struct BlastScoreBlk {
 
 impl BlastScoreBlk {
     /// The rows of the matrix
-    ///
-    /// # Safety
-    /// There has to be a matrix, of `alphabet_size` rows and columns.
-    pub unsafe fn matrix_rows(&self) -> Vec<&[i32]> {
-        nlm_rows(score_matrix(self).rows_ptr(), self.alphabet_size as i32, self.alphabet_size as i32)
+    pub fn matrix_rows(&self) -> &[CArray<i32>] {
+        score_matrix(self).rows()
+    }
+
+    /// The rows of the matrix, which there has to be
+    pub fn matrix_rows_mut(&mut self) -> &mut [CArray<i32>] {
+        self.matrix.as_mut().expect("a score block has a matrix").rows_mut()
     }
 }
 
@@ -1262,14 +1272,13 @@ pub fn blast_score_set_ambig_res(sbp: Option<&mut BlastScoreBlk>, ambiguous_res:
 /// and the first four elements of blastna are identical to ncbi2na.
 /// @param sbp the BlastScoreBlk on which reward, penalty, and matrix will be set [in|out]
 /// @return zero on success.
-pub unsafe extern "C-unwind" fn blast_score_blk_nucl_matrix_create(sbp: &BlastScoreBlk) -> i16 {
+pub extern "C-unwind" fn blast_score_blk_nucl_matrix_create(sbp: &mut BlastScoreBlk) -> i16 {
     let mut index1: i16;
     let mut index2: i16;
     let mut degen: i16;
     let mut degeneracy: [i16; (BLASTNA_SIZE + 1) as usize] = [0; (BLASTNA_SIZE + 1) as usize];
     let reward: i32; /* reward for match of bases. */
     let penalty: i32; /* cost for mismatch of bases. */
-    let matrix: *mut *mut i32; /* matrix to be populated. */
     /* How many of the first bases are ambiguous (four, of course). */
     let k_number_non_ambig_bp: i32 = 4;
 
@@ -1280,13 +1289,13 @@ pub unsafe extern "C-unwind" fn blast_score_blk_nucl_matrix_create(sbp: &BlastSc
 
     reward = sbp.reward;
     penalty = sbp.penalty;
-    matrix = score_matrix(sbp).rows_ptr();
+    let matrix = sbp.matrix_rows_mut(); /* matrix to be populated. */
 
     index1 = 0;
     while (index1 as i32) < BLASTNA_SIZE {
         index2 = 0;
         while (index2 as i32) < BLASTNA_SIZE {
-            *(*matrix.offset(index1 as isize)).offset(index2 as isize) = 0;
+            matrix[index1 as usize][index2 as usize] = 0;
             index2 += 1;
         }
         index1 += 1;
@@ -1323,17 +1332,17 @@ pub unsafe extern "C-unwind" fn blast_score_blk_nucl_matrix_create(sbp: &BlastSc
         while (index2 as i32) < BLASTNA_SIZE {
             if BLASTNA_TO_NCBI4NA[index1 as usize] & BLASTNA_TO_NCBI4NA[index2 as usize] != 0 {
                 /* round up for positive scores, down for negatives. */
-                *(*matrix.offset(index1 as isize)).offset(index2 as isize) = blast_nint(
+                matrix[index1 as usize][index2 as usize] = blast_nint(
                     ((degeneracy[index2 as usize] as i32 - 1) * penalty + reward) as f64
                         / degeneracy[index2 as usize] as f64,
                 ) as i32;
                 if index1 != index2 {
-                    *(*matrix.offset(index2 as isize)).offset(index1 as isize) =
-                        *(*matrix.offset(index1 as isize)).offset(index2 as isize);
+                    matrix[index2 as usize][index1 as usize] =
+                        matrix[index1 as usize][index2 as usize];
                 }
             } else {
-                *(*matrix.offset(index1 as isize)).offset(index2 as isize) = penalty;
-                *(*matrix.offset(index2 as isize)).offset(index1 as isize) = penalty;
+                matrix[index1 as usize][index2 as usize] = penalty;
+                matrix[index2 as usize][index1 as usize] = penalty;
             }
             index2 += 1;
         }
@@ -1344,12 +1353,12 @@ pub unsafe extern "C-unwind" fn blast_score_blk_nucl_matrix_create(sbp: &BlastSc
     the ungapped extension algorithm */
     index1 = 0;
     while (index1 as i32) < BLASTNA_SIZE {
-        *(*matrix.offset((BLASTNA_SIZE - 1) as isize)).offset(index1 as isize) = INT4_MIN / 2;
+        matrix[(BLASTNA_SIZE - 1) as usize][index1 as usize] = INT4_MIN / 2;
         index1 += 1;
     }
     index1 = 0;
     while (index1 as i32) < BLASTNA_SIZE {
-        *(*matrix.offset(index1 as isize)).offset((BLASTNA_SIZE - 1) as isize) = INT4_MIN / 2;
+        matrix[index1 as usize][(BLASTNA_SIZE - 1) as usize] = INT4_MIN / 2;
         index1 += 1;
     }
 
@@ -1399,12 +1408,10 @@ fn before_comment(line: &[u8]) -> &[u8] {
 /// @return zero on success
 ///
 /// -RMH-
-pub unsafe fn blast_score_blk_nucleotide_matrix_read(
+pub fn blast_score_blk_nucleotide_matrix_read(
     sbp: &mut BlastScoreBlk,
     fp: &mut dyn BufRead,
 ) -> i16 {
-    let matrix: *mut *mut i32;
-    let freqs: *mut f64;
     let mut i: i32 = 0;
     let mut j: i32 = 0;
     let mut num_freqs: i32 = 0;
@@ -1419,22 +1426,23 @@ pub unsafe fn blast_score_blk_nucleotide_matrix_read(
     let mut check: f64;
 
     // Initialize matrix to default values
-    matrix = score_matrix(sbp).rows_ptr();
+    let score_matrix = sbp.matrix.as_mut().expect("a score block has a matrix");
+    let matrix = &mut score_matrix.data.as_mut().expect("the matrix has scores")[..];
     index1 = 0;
     while index1 < sbp.alphabet_size as i32 {
         index2 = 0;
         while index2 < sbp.alphabet_size as i32 {
-            *(*matrix.offset(index1 as isize)).offset(index2 as isize) = BLAST_SCORE_MIN;
+            matrix[index1 as usize][index2 as usize] = BLAST_SCORE_MIN;
             index2 += 1;
         }
         index1 += 1;
     }
 
     // Initialize matrix freqs to default values
-    freqs = (&mut sbp.matrix).as_mut().unwrap().freqs.as_mut().unwrap().as_mut_ptr();
+    let freqs = &mut score_matrix.freqs.as_mut().expect("the matrix has frequencies")[..];
     index1 = 0;
     while index1 < sbp.alphabet_size as i32 {
-        *freqs.offset(index1 as isize) = 0.0;
+        freqs[index1 as usize] = 0.0;
         index1 += 1;
     }
 
@@ -1472,7 +1480,7 @@ pub unsafe fn blast_score_blk_nucleotide_matrix_read(
                     }
 
                     // Store base/fval
-                    *freqs.add(base as usize) = fval;
+                    freqs[base as usize] = fval;
                     num_freqs += 1;
                 }
             } else {
@@ -1488,7 +1496,8 @@ pub unsafe fn blast_score_blk_nucleotide_matrix_read(
         if is_letter && alphabet[0] == 0 {
             j = 0;
             for letter in tokens(text) {
-                alphabet[post_inc!(j) as usize] = letter[0].to_ascii_uppercase();
+                alphabet[j as usize] = letter[0].to_ascii_uppercase();
+                j += 1;
             }
             alphabet[j as usize] = 0;
             alpha_size = j;
@@ -1506,8 +1515,9 @@ pub unsafe fn blast_score_blk_nucleotide_matrix_read(
                 let Some(val) = sscanf_int(value) else {
                     return 2;
                 };
-                let col_idx = IUPACNA_TO_BLASTNA[alphabet[post_inc!(j) as usize] as usize];
-                *(*matrix.add(row_idx as usize)).add(col_idx as usize) = val as i32;
+                let col_idx = IUPACNA_TO_BLASTNA[alphabet[j as usize] as usize];
+                j += 1;
+                matrix[row_idx as usize][col_idx as usize] = val as i32;
             }
             /* We should have as many values as we do characters in the
             alphabet */
@@ -1535,11 +1545,11 @@ pub unsafe fn blast_score_blk_nucleotide_matrix_read(
         while i < sbp.alphabet_size as i32 {
             j = 0;
             while j < sbp.alphabet_size as i32 {
-                if *freqs.offset(i as isize) != 0.0 && *freqs.offset(j as isize) != 0.0 {
-                    sum += *freqs.offset(i as isize)
-                        * *freqs.offset(j as isize)
-                        * exp(lambda * *(*matrix.offset(i as isize)).offset(j as isize) as f64);
-                    check += *freqs.offset(i as isize) * *freqs.offset(j as isize);
+                if freqs[i as usize] != 0.0 && freqs[j as usize] != 0.0 {
+                    sum += freqs[i as usize]
+                        * freqs[j as usize]
+                        * exp(lambda * matrix[i as usize][j as usize] as f64);
+                    check += freqs[i as usize] * freqs[j as usize];
                 }
                 j += 1;
             }
@@ -1565,11 +1575,11 @@ pub unsafe fn blast_score_blk_nucleotide_matrix_read(
         while i < sbp.alphabet_size as i32 {
             j = 0;
             while j < sbp.alphabet_size as i32 {
-                if *freqs.offset(i as isize) != 0.0 && *freqs.offset(j as isize) != 0.0 {
-                    sum += *freqs.offset(i as isize)
-                        * *freqs.offset(j as isize)
-                        * exp(lambda * *(*matrix.offset(i as isize)).offset(j as isize) as f64);
-                    check += *freqs.offset(i as isize) * *freqs.offset(j as isize);
+                if freqs[i as usize] != 0.0 && freqs[j as usize] != 0.0 {
+                    sum += freqs[i as usize]
+                        * freqs[j as usize]
+                        * exp(lambda * matrix[i as usize][j as usize] as f64);
+                    check += freqs[i as usize] * freqs[j as usize];
                 }
                 j += 1;
             }
@@ -1582,18 +1592,18 @@ pub unsafe fn blast_score_blk_nucleotide_matrix_read(
             lambda_lower = lambda;
         }
     }
-    (&mut sbp.matrix).as_mut().unwrap().lambda = lambda;
+    score_matrix.lambda = lambda;
 
     /* The value of 15 is a gap, which is a sentinel between strands in
     the ungapped extension algorithm. */
     index1 = 0;
     while index1 < BLASTNA_SIZE {
-        *(*matrix.offset((BLASTNA_SIZE - 1) as isize)).offset(index1 as isize) = INT4_MIN / 2;
+        matrix[(BLASTNA_SIZE - 1) as usize][index1 as usize] = INT4_MIN / 2;
         index1 += 1;
     }
     index1 = 0;
     while index1 < BLASTNA_SIZE {
-        *(*matrix.offset(index1 as isize)).offset((BLASTNA_SIZE - 1) as isize) = INT4_MIN / 2;
+        matrix[index1 as usize][(BLASTNA_SIZE - 1) as usize] = INT4_MIN / 2;
         index1 += 1;
     }
 
@@ -1605,11 +1615,10 @@ pub unsafe fn blast_score_blk_nucleotide_matrix_read(
 /// @param sbp the BlastScoreBlk with the matrix to be populated [in|out]
 /// @param fp the file pointer to read from [in]
 /// @return zero on success
-pub unsafe fn blast_score_blk_protein_matrix_read(
+pub fn blast_score_blk_protein_matrix_read(
     sbp: &mut BlastScoreBlk,
     fp: &mut dyn BufRead,
 ) -> i16 {
-    let matrix: *mut *mut i32;
     let mut a1cnt: u32 = 0;
     let mut a2cnt: u32 = 0;
     let mut a1chars: [c_char; BLASTAA_SIZE as usize] = [0; BLASTAA_SIZE as usize];
@@ -1626,14 +1635,14 @@ pub unsafe fn blast_score_blk_protein_matrix_read(
     debug_assert!(score_matrix(sbp).ncols == BLASTAA_SIZE as usize);
     debug_assert!(score_matrix(sbp).nrows == BLASTAA_SIZE as usize);
 
-    matrix = score_matrix(sbp).rows_ptr();
+    let matrix = &mut sbp.matrix.as_mut().expect("a score block has a matrix").rows_mut()[..];
 
     if sbp.alphabet_code as i32 != BLASTNA_SEQ_CODE {
         index1 = 0;
         while index1 < sbp.alphabet_size as i32 {
             index2 = 0;
             while index2 < sbp.alphabet_size as i32 {
-                *(*matrix.offset(index1 as isize)).offset(index2 as isize) = BLAST_SCORE_MIN;
+                matrix[index1 as usize][index2 as usize] = BLAST_SCORE_MIN;
                 index2 += 1;
             }
             index1 += 1;
@@ -1663,7 +1672,8 @@ pub unsafe fn blast_score_blk_protein_matrix_read(
             continue;
         }
         for letter in tokens(before_comment(&line)) {
-            a2chars[post_inc!(a2cnt) as usize] = code(letter[0]);
+            a2chars[a2cnt as usize] = code(letter[0]);
+            a2cnt += 1;
         }
         if a2cnt == 0 {
             /* skip blank lines */
@@ -1693,8 +1703,9 @@ pub unsafe fn blast_score_blk_protein_matrix_read(
         }
 
         let ch: c_char = code(letter[0]);
-        a1chars[post_inc!(a1cnt) as usize] = ch;
-        let m: *mut i32 = *matrix.offset(ch as isize);
+        a1chars[a1cnt as usize] = ch;
+        a1cnt += 1;
+        let m = &mut matrix[ch as usize];
         let mut index2: u32 = 0;
         for value in tokens {
             if index2 >= a2cnt {
@@ -1715,7 +1726,8 @@ pub unsafe fn blast_score_blk_protein_matrix_read(
                 xscore as i32
             };
 
-            *m.offset(a2chars[post_inc!(index2) as usize] as isize) = score;
+            m[a2chars[index2 as usize] as usize] = score;
+            index2 += 1;
         }
     }
 
@@ -1731,14 +1743,14 @@ pub unsafe fn blast_score_blk_protein_matrix_read(
     c_index = AMINOACID_TO_NCBISTDAA[b'C' as usize] as i32;
     index1 = 0;
     while index1 < sbp.alphabet_size as i32 {
-        *(*matrix.offset(u_index as isize)).offset(index1 as isize) =
-            *(*matrix.offset(c_index as isize)).offset(index1 as isize);
-        *(*matrix.offset(index1 as isize)).offset(u_index as isize) =
-            *(*matrix.offset(index1 as isize)).offset(c_index as isize);
-        *(*matrix.offset(o_index as isize)).offset(index1 as isize) =
-            *(*matrix.offset(x_index as isize)).offset(index1 as isize);
-        *(*matrix.offset(index1 as isize)).offset(o_index as isize) =
-            *(*matrix.offset(index1 as isize)).offset(x_index as isize);
+        matrix[u_index as usize][index1 as usize] =
+            matrix[c_index as usize][index1 as usize];
+        matrix[index1 as usize][u_index as usize] =
+            matrix[index1 as usize][c_index as usize];
+        matrix[o_index as usize][index1 as usize] =
+            matrix[x_index as usize][index1 as usize];
+        matrix[index1 as usize][o_index as usize] =
+            matrix[index1 as usize][x_index as usize];
         index1 += 1;
     }
 
@@ -1750,20 +1762,19 @@ pub unsafe fn blast_score_blk_protein_matrix_read(
 /// @param sbp the BlastScoreBlk on which loscore and hiscore
 ///   will be set [in|out]
 /// @return zero on success
-pub unsafe extern "C-unwind" fn blast_score_blk_max_score_set(sbp: &mut BlastScoreBlk) -> i16 {
+pub extern "C-unwind" fn blast_score_blk_max_score_set(sbp: &mut BlastScoreBlk) -> i16 {
     let mut score: i32;
-    let matrix: *mut *mut i32;
     let mut index1: i16;
     let mut index2: i16;
 
     sbp.loscore = BLAST_SCORE_MAX;
     sbp.hiscore = BLAST_SCORE_MIN;
-    matrix = score_matrix(sbp).rows_ptr();
+    let matrix = sbp.matrix.as_ref().expect("a score block has a matrix").rows();
     index1 = 0;
     while index1 < sbp.alphabet_size {
         index2 = 0;
         while index2 < sbp.alphabet_size {
-            score = *(*matrix.offset(index1 as isize)).offset(index2 as isize);
+            score = matrix[index1 as usize][index2 as usize];
             if score <= BLAST_SCORE_MIN || score >= BLAST_SCORE_MAX {
                 index2 += 1;
                 continue;
@@ -1794,9 +1805,8 @@ pub unsafe extern "C-unwind" fn blast_score_blk_max_score_set(sbp: &mut BlastSco
 /// the matrices in the toolkit (util/tables/raw_scoremat.h).
 /// @param sbp the object containing matrix and name [in|out]
 /// @return 0 on success, 1 if matrix could not be loaded
-pub unsafe extern "C-unwind" fn blast_score_blk_protein_matrix_load(sbp: &BlastScoreBlk) -> i16 {
+pub extern "C-unwind" fn blast_score_blk_protein_matrix_load(sbp: &mut BlastScoreBlk) -> i16 {
     let status: i16 = 0;
-    let mut matrix: *mut *mut i32 = null_mut();
     let mut i: i32;
     let mut j: i32; /* loop indices */
     let x_index: i32;
@@ -1813,14 +1823,14 @@ pub unsafe extern "C-unwind" fn blast_score_blk_protein_matrix_load(sbp: &BlastS
     debug_assert!(score_matrix(sbp).ncols == BLASTAA_SIZE as usize);
     debug_assert!(score_matrix(sbp).nrows == BLASTAA_SIZE as usize);
 
-    matrix = score_matrix(sbp).rows_ptr();
+    let matrix = &mut sbp.matrix.as_mut().expect("a score block has a matrix").rows_mut()[..];
 
     /* Initialize with BLAST_SCORE_MIN */
     i = 0;
     while i < sbp.alphabet_size as i32 {
         j = 0;
         while j < sbp.alphabet_size as i32 {
-            *(*matrix.offset(i as isize)).offset(j as isize) = BLAST_SCORE_MIN;
+            matrix[i as usize][j as usize] = BLAST_SCORE_MIN;
             j += 1;
         }
         i += 1;
@@ -1841,7 +1851,7 @@ pub unsafe extern "C-unwind" fn blast_score_blk_protein_matrix_load(sbp: &BlastS
                 j += 1;
                 continue;
             }
-            *(*matrix.offset(i as isize)).offset(j as isize) = ncbism_get_score(psm, i, j);
+            matrix[i as usize][j as usize] = ncbism_get_score(psm, i, j);
             j += 1;
         }
         i += 1;
@@ -1855,14 +1865,14 @@ pub unsafe extern "C-unwind" fn blast_score_blk_protein_matrix_load(sbp: &BlastS
     c_index = AMINOACID_TO_NCBISTDAA[b'C' as usize] as i32;
     i = 0;
     while i < sbp.alphabet_size as i32 {
-        *(*matrix.offset(u_index as isize)).offset(i as isize) =
-            *(*matrix.offset(c_index as isize)).offset(i as isize);
-        *(*matrix.offset(i as isize)).offset(u_index as isize) =
-            *(*matrix.offset(i as isize)).offset(c_index as isize);
-        *(*matrix.offset(o_index as isize)).offset(i as isize) =
-            *(*matrix.offset(x_index as isize)).offset(i as isize);
-        *(*matrix.offset(i as isize)).offset(o_index as isize) =
-            *(*matrix.offset(i as isize)).offset(x_index as isize);
+        matrix[u_index as usize][i as usize] =
+            matrix[c_index as usize][i as usize];
+        matrix[i as usize][u_index as usize] =
+            matrix[i as usize][c_index as usize];
+        matrix[o_index as usize][i as usize] =
+            matrix[x_index as usize][i as usize];
+        matrix[i as usize][o_index as usize] =
+            matrix[i as usize][x_index as usize];
         i += 1;
     }
 
@@ -1876,7 +1886,7 @@ pub unsafe extern "C-unwind" fn blast_score_blk_protein_matrix_load(sbp: &BlastS
 /// @param sbp Scoring block [in] [out]
 /// @param get_path pointer to function that will return path to matrix.  Only called
 ///  if built-in matrix not found [in]
-pub unsafe extern "C-unwind" fn blast_score_blk_matrix_fill(
+pub extern "C-unwind" fn blast_score_blk_matrix_fill(
     sbp: &mut BlastScoreBlk,
     get_path: GET_MATRIX_PATH,
 ) -> i16 {
@@ -1895,7 +1905,7 @@ pub unsafe extern "C-unwind" fn blast_score_blk_matrix_fill(
             // Read in custom rmblastn matrix
             matrix_found = FALSE;
         } else {
-            status = blast_score_blk_nucl_matrix_create(&*sbp);
+            status = blast_score_blk_nucl_matrix_create(sbp);
             if status != 0 {
                 return status;
             }
@@ -1903,17 +1913,20 @@ pub unsafe extern "C-unwind" fn blast_score_blk_matrix_fill(
         }
     } else {
         /* Try to get compiled in matrix for proteins. */
-        status = blast_score_blk_protein_matrix_load(&*sbp);
+        status = blast_score_blk_protein_matrix_load(sbp);
         if status == 0 {
             matrix_found = TRUE;
         }
     }
 
-    if matrix_found == FALSE && sbp.read_in_matrix != 0 && get_path.is_some() {
+    if matrix_found == FALSE
+        && sbp.read_in_matrix != 0
+        && let Some(get_path) = get_path
+    {
         // -RMH- Changed to FALSE
-        let name = text_ptr(&sbp.name);
-        if let Some(matrix_path) = (get_path.unwrap_unchecked())(name, FALSE) {
-            let full_matrix_path = [matrix_path.to_bytes(), CStr::from_ptr(name).to_bytes()].concat();
+        let name = sbp.name.as_ref().expect("the matrix has a name");
+        if let Some(matrix_path) = get_path(name.as_text(), FALSE) {
+            let full_matrix_path = [matrix_path.to_bytes(), name.to_bytes()].concat();
 
             let Ok(file) = std::fs::File::open(path_of_bytes(&full_matrix_path)) else {
                 return -1;
@@ -2039,24 +2052,23 @@ pub extern "C-unwind" fn blast_res_freq_normalize(
 /// @param residues buffer to be filled in [in|out]
 /// @param residue_size size of "residues" buffer [in]
 /// @return Number of residues in alphabet or negative returns upon error.
-pub unsafe extern "C-unwind" fn blast_get_std_alphabet(
+pub fn blast_get_std_alphabet(
     alphabet_code: u8,
-    residues: *mut u8,
-    residues_size: u32,
+    residues: &mut [u8],
 ) -> i16 {
     let mut index: i16;
 
-    if (residues_size as usize) < size_of_val(&Robinson_prob) / size_of::<BLAST_LetterProb>() {
+    if residues.len() < size_of_val(&Robinson_prob) / size_of::<BLAST_LetterProb>() {
         return -2;
     }
 
     index = 0;
     while (index as i32) < (size_of_val(&Robinson_prob) / size_of::<BLAST_LetterProb>()) as i32 {
         if alphabet_code as i32 == BLASTAA_SEQ_CODE {
-            *residues.offset(index as isize) =
+            residues[index as usize] =
                 AMINOACID_TO_NCBISTDAA[(Robinson_prob[index as usize].ch as u8).to_ascii_uppercase() as usize];
         } else {
-            *residues.offset(index as isize) = Robinson_prob[index as usize].ch as u8;
+            residues[index as usize] = Robinson_prob[index as usize].ch as u8;
         }
         index += 1;
     }
@@ -2071,8 +2083,7 @@ pub unsafe extern "C-unwind" fn blast_get_std_alphabet(
 pub extern "C-unwind" fn blast_res_freq_std_comp(sbp: &BlastScoreBlk, rfp: &mut Blast_ResFreq) -> i16 {
     if sbp.protein_alphabet == TRUE {
         let mut residues = [0u8; Robinson_prob.len()];
-        // SAFETY: the array has the length that is given
-        let retval: i16 = unsafe { blast_get_std_alphabet(sbp.alphabet_code, residues.as_mut_ptr(), residues.len() as u32) };
+        let retval: i16 = blast_get_std_alphabet(sbp.alphabet_code, &mut residues);
         if retval < 1 {
             return retval;
         }
@@ -2261,7 +2272,7 @@ pub extern "C-unwind" fn blast_score_freq_calc(
 
     sfp.sprob0.fill(0.0);
 
-    let matrix = score_matrix(sbp).data.as_ref().expect("the matrix has scores");
+    let matrix = sbp.matrix_rows();
 
     alphabet_start = sbp.alphabet_start;
     alphabet_end = (alphabet_start as i32 + sbp.alphabet_size as i32) as i16;
@@ -2866,23 +2877,21 @@ pub extern "C-unwind" fn blast_karlin_blk_ungapped_calc(
 /// @return 0 if ungapped Karlin-Altschul parameters could be calculated for
 ///        all of the query sequence's contexts; 1 if any of the contexts
 ///        failed (but all others will be populated).
-pub unsafe fn blast_score_blk_kbp_ungapped_calc(
+pub fn blast_score_blk_kbp_ungapped_calc(
     program: EBlastProgramType,
     sbp: &mut BlastScoreBlk,
-    query: *mut u8,
-    query_info: &BlastQueryInfo,
+    query: &[u8],
+    query_info: &mut BlastQueryInfo,
     mut blast_message: Option<&mut Vec<Blast_Message>>,
 ) -> i16 {
     let mut status: i16 = 0;
     let mut context: i32; /* loop variable. */
-    /* As the original, this changes `is_valid` though `query_info` is const. */
-    let contexts: *mut BlastContextInfo = query_info.contexts_ptr().cast_mut();
     let check_ideal: Boolean = (program == eBlastTypeBlastx
         || program == eBlastTypeTblastx
         || program == eBlastTypeRpsTblastn) as Boolean;
     let mut valid_context: Boolean = FALSE;
 
-    debug_assert!(!contexts.is_null());
+    debug_assert!(!query_info.contexts().is_empty());
 
     /* Ideal Karlin block is filled unconditionally. */
     status = blast_score_blk_kbp_ideal_calc(Some(sbp));
@@ -2898,26 +2907,25 @@ pub unsafe fn blast_score_blk_kbp_ungapped_calc(
     while context <= query_info.last_context() {
         let context_offset: i32;
         let query_length: i32;
-        let buffer: *mut u8; /* holds sequence */
         let mut kbp: Box<Blast_KarlinBlk> = Box::default();
         let mut kbp_psi: Box<Blast_KarlinBlk> = Box::default();
         let mut loop_status: i16; /* status flag for functions in this loop. */
 
-        if (*contexts.offset(context as isize)).is_valid == 0 {
+        if query_info.contexts()[context as usize].is_valid == 0 {
             context += 1;
             continue;
         }
 
-        query_length = (*contexts.offset(context as isize)).query_length;
-        context_offset = (*contexts.offset(context as isize)).query_offset;
-        buffer = query.offset(context_offset as isize);
+        query_length = query_info.contexts()[context as usize].query_length;
+        context_offset = query_info.contexts()[context as usize].query_offset;
+        let buffer = &query[context_offset as usize..][..query_length as usize]; /* holds sequence */
 
-        blast_res_freq_string(&*sbp, &mut rfp, core::slice::from_raw_parts(buffer, query_length as usize));
+        blast_res_freq_string(&*sbp, &mut rfp, buffer);
         let mut sfp = blast_score_freq_new(sbp.loscore, sbp.hiscore);
         blast_score_freq_calc(Some(&*sbp), sfp.as_deref_mut(), &rfp, &stdrfp);
         loop_status = blast_karlin_blk_ungapped_calc(Some(&mut kbp), sfp.as_deref());
         if loop_status != 0 {
-            (*contexts.offset(context as isize)).is_valid = FALSE;
+            query_info.contexts_mut()[context as usize].is_valid = FALSE;
             if blast_query_is_translated(program) == 0 {
                 blast_message_write(
                     blast_message.as_deref_mut(),
@@ -2938,7 +2946,7 @@ pub unsafe fn blast_score_blk_kbp_ungapped_calc(
 
         loop_status = blast_karlin_blk_ungapped_calc(Some(&mut kbp_psi), sfp.as_deref());
         if loop_status != 0 {
-            (*contexts.offset(context as isize)).is_valid = FALSE;
+            query_info.contexts_mut()[context as usize].is_valid = FALSE;
             context += 1;
             continue;
         }
@@ -3936,7 +3944,7 @@ pub extern "C-unwind" fn s_blast_sum_p_calc(r: i32, s: f64) -> f64 {
 /// @param r number of segments [in]
 /// @param s total score (in nats), adjusted by -r*log(KN) [in]
 /// @return p-value
-pub unsafe extern "C-unwind" fn s_blast_sum_p(r: i32, s: f64) -> f64 {
+pub extern "C-unwind" fn s_blast_sum_p(r: i32, s: f64) -> f64 {
     /* table for r == 2 */
     static k_tab2: [f64; 19] = [
         0.01669, 0.0249, 0.03683, 0.05390, 0.07794, 0.1111, 0.1559, 0.2146, 0.2890, 0.3794, 0.4836, 0.5965,
@@ -3958,7 +3966,7 @@ pub unsafe extern "C-unwind" fn s_blast_sum_p(r: i32, s: f64) -> f64 {
         0.2157, 0.2669, 0.3254, 0.3906, 0.4612, 0.5355, 0.6110, 0.6849, 0.7544, 0.8168, 0.8699, 0.9127,
         0.9451, 0.9679, 0.9827, 0.9915, 0.9963,
     ];
-    let k_table: [*const f64; 3] = [k_tab2.as_ptr(), k_tab3.as_ptr(), k_tab4.as_ptr()];
+    let k_table: [&[f64]; 3] = [&k_tab2, &k_tab3, &k_tab4];
     let k_tabsize: [i32; 3] = [
         (size_of_val(&k_tab2) / size_of::<f64>() - 1) as i32,
         (size_of_val(&k_tab3) / size_of::<f64>() - 1) as i32,
@@ -3993,8 +4001,8 @@ pub unsafe extern "C-unwind" fn s_blast_sum_p(r: i32, s: f64) -> f64 {
                 r2
             }) as usize]
                 - i;
-            return a * *k_table[r2 as usize].offset((i - 1) as isize)
-                + (1.0 - a) * *k_table[r2 as usize].offset(i as isize);
+            return a * k_table[r2 as usize][(i - 1) as usize]
+                + (1.0 - a) * k_table[r2 as usize][i as usize];
         }
         return 1.0;
     }
@@ -4004,7 +4012,7 @@ pub unsafe extern "C-unwind" fn s_blast_sum_p(r: i32, s: f64) -> f64 {
 
 /// Calculates the e-value for alignments with "small" gaps (typically
 /// under fifty residues/basepairs) following ideas of Stephen Altschul's.
-pub unsafe extern "C-unwind" fn blast_small_gap_sum_e(
+pub extern "C-unwind" fn blast_small_gap_sum_e(
     starting_points: i32,
     num: i16,
     mut xsum: f64,
@@ -4067,7 +4075,7 @@ pub unsafe extern "C-unwind" fn blast_small_gap_sum_e(
 ///                       collections of alignments are being considered by
 ///                       the calling routine [in]
 /// @return Resulting e-value of a combined set.
-pub unsafe extern "C-unwind" fn blast_uneven_gap_sum_e(
+pub extern "C-unwind" fn blast_uneven_gap_sum_e(
     query_start_points: i32,
     subject_start_points: i32,
     num: i16,
@@ -4110,7 +4118,7 @@ pub unsafe extern "C-unwind" fn blast_uneven_gap_sum_e(
 
 /// Calculates the e-value if a collection of distinct alignments with
 /// arbitrarily large gaps between the alignments
-pub unsafe extern "C-unwind" fn blast_large_gap_sum_e(
+pub extern "C-unwind" fn blast_large_gap_sum_e(
     num: i16,
     mut xsum: f64,
     query_length: i32,
@@ -4309,11 +4317,11 @@ pub type CompressedReverseLookup = [[i8; (BLASTAA_SIZE+1) as usize]; (BLASTAA_SI
 /// @param rev_table A (one-to-many) mapping from compressed letter to
 ///              protein letter. The list of protein letters in each
 ///              row of the table ends with a negative value [out]
-pub unsafe fn s_build_compressed_translation(
-    trans_string: *const c_char,
+pub fn s_build_compressed_translation(
+    trans_string: &CStr,
     table: &mut CArray<u8>,
     compressed_alphabet_size: i32,
-    rev_table: *mut [i8; 29],
+    rev_table: &mut CompressedReverseLookup,
 ) {
     let mut i: i32;
     let mut j: i32;
@@ -4327,20 +4335,18 @@ pub unsafe fn s_build_compressed_translation(
 
     compressed_letter = 0;
     j = compressed_letter;
-    i = j;
-    while *trans_string.offset(i as isize) != 0 {
-        let c: i32 = *trans_string.offset(i as isize) as i32;
+    for &c in trans_string.to_bytes() {
 
-        if is_space(c as u8) {
+        if is_space(c) {
             compressed_letter += 1;
             j = 0;
-        } else if (c as u8).is_ascii_alphabetic() {
+        } else if c.is_ascii_alphabetic() {
             let aa_letter: i32 = AMINOACID_TO_NCBISTDAA[c as usize] as i32;
             table[aa_letter as usize] = compressed_letter as u8;
-            (*rev_table.offset(compressed_letter as isize))[post_inc!(j) as usize] = aa_letter as i8;
-            (*rev_table.offset(compressed_letter as isize))[j as usize] = -1;
+            rev_table[compressed_letter as usize][j as usize] = aa_letter as i8;
+            j += 1;
+            rev_table[compressed_letter as usize][j as usize] = -1;
         }
-        i += 1;
     }
 
     debug_assert!(compressed_letter == compressed_alphabet_size - 1);
@@ -4353,11 +4359,11 @@ pub unsafe fn s_build_compressed_translation(
 /// @param rev_table A (one-to-many) mapping from compressed letter to
 ///              protein letter. The list of protein letters in each
 ///              row of the table ends with a negative value [in]
-pub unsafe extern "C-unwind" fn s_get_compressed_probs(
+pub fn s_get_compressed_probs(
     sbp: &BlastScoreBlk,
-    compressed_prob: *mut f64,
+    compressed_prob: &mut [f64; BLASTAA_SIZE as usize],
     compressed_alphabet_size: i32,
-    rev_table: *mut [i8; 29],
+    rev_table: &CompressedReverseLookup,
 ) -> i16 {
     let mut i: i32;
     let mut letter: i32;
@@ -4367,11 +4373,7 @@ pub unsafe extern "C-unwind" fn s_get_compressed_probs(
     for the protein alphabet */
     blast_res_freq_std_comp(sbp, &mut rfp);
 
-    i = 0;
-    while i < BLASTAA_SIZE {
-        *compressed_prob.offset(i as isize) = 0.0;
-        i += 1;
-    }
+    compressed_prob.fill(0.0);
 
     letter = 0;
     while letter < compressed_alphabet_size {
@@ -4381,7 +4383,7 @@ pub unsafe extern "C-unwind" fn s_get_compressed_probs(
         up this compressed letter */
         i = 0;
         while i < BLASTAA_SIZE {
-            let aa: i32 = (*rev_table.offset(letter as isize))[i as usize] as i32;
+            let aa: i32 = rev_table[letter as usize][i as usize] as i32;
 
             if aa < 0 {
                 break;
@@ -4393,12 +4395,12 @@ pub unsafe extern "C-unwind" fn s_get_compressed_probs(
         /* compute P(i | letter) */
         i = 0;
         while i < BLASTAA_SIZE {
-            let aa: i32 = (*rev_table.offset(letter as isize))[i as usize] as i32;
+            let aa: i32 = rev_table[letter as usize][i as usize] as i32;
 
             if aa < 0 {
                 break;
             }
-            *compressed_prob.offset(aa as isize) = rfp.prob0[aa as usize] / prob_sum;
+            compressed_prob[aa as usize] = rfp.prob0[aa as usize] / prob_sum;
             i += 1;
         }
         letter += 1;
@@ -4415,11 +4417,11 @@ pub unsafe extern "C-unwind" fn s_get_compressed_probs(
 /// @param rev_table A (one-to-many) mapping from compressed letter to
 ///              protein letter. The list of protein letters in each
 ///              row of the table ends with a negative value [in]
-pub unsafe extern "C-unwind" fn s_build_compressed_score_matrix(
+pub fn s_build_compressed_score_matrix(
     sbp: &BlastScoreBlk,
     new_alphabet: &mut SCompressedAlphabet,
     mut matrix_scale_factor: f64,
-    rev_table: *mut [i8; 29],
+    rev_table: &CompressedReverseLookup,
 ) -> i16 {
     let mut compressed_prob: [f64; BLASTAA_SIZE as usize] = [0.0; BLASTAA_SIZE as usize];
     let lambda: f64;
@@ -4434,18 +4436,18 @@ pub unsafe extern "C-unwind" fn s_build_compressed_score_matrix(
     matrix_scale_factor /= lambda;
 
     /* get the frequency ratios for the protein score matrix */
-    let Some(std_freqs) = _psi_matrix_frequency_ratios_new((&(*sbp).name).as_deref().unwrap()) else {
+    let Some(std_freqs) = _psi_matrix_frequency_ratios_new(sbp.name.as_deref().unwrap()) else {
         return -2;
     };
 
     /* sum the background frequencies of each compressed letter */
-    if s_get_compressed_probs(sbp, compressed_prob.as_mut_ptr(), compressed_alphabet_size, rev_table) < 0 {
+    if s_get_compressed_probs(sbp, &mut compressed_prob, compressed_alphabet_size, rev_table) < 0 {
         return -3;
     }
 
     {
         let new_matrix = new_alphabet.matrix.insert(s_blast_score_matrix_new(BLASTAA_SIZE as usize, compressed_alphabet_size as usize));
-        let scores: *mut *mut i32 = new_matrix.rows_ptr();
+        let scores = new_matrix.rows_mut();
         let mut i: i32;
         let mut q: i32;
         let mut s: i32;
@@ -4459,7 +4461,7 @@ pub unsafe extern "C-unwind" fn s_build_compressed_score_matrix(
 
                 i = 0;
                 while i < BLASTAA_SIZE {
-                    let aa: i32 = (*rev_table.offset(s as isize))[i as usize] as i32;
+                    let aa: i32 = rev_table[s as usize][i as usize] as i32;
                     if aa < 0 {
                         break;
                     }
@@ -4472,7 +4474,7 @@ pub unsafe extern "C-unwind" fn s_build_compressed_score_matrix(
                 }
 
                 val = if val < 1e-8 { min_freq } else { log(val) };
-                *(*scores.offset(q as isize)).offset(s as isize) =
+                scores[q as usize][s as usize] =
                     blast_nint(val * matrix_scale_factor) as i32;
                 s += 1;
             }
@@ -4484,10 +4486,10 @@ pub unsafe extern "C-unwind" fn s_build_compressed_score_matrix(
 }
 
 /// 23-to-10 letter compressed alphabet. Based on SE-V(10)
-pub const s_alphabet10: *const c_char = c"IJLMV AST BDENZ KQR G FY P H C W".as_ptr();
+pub const s_alphabet10: &CStr = c"IJLMV AST BDENZ KQR G FY P H C W";
 
 /// 23-to-15 letter compressed alphabet. Based on SE_B(14)
-pub const s_alphabet15: *const c_char = c"ST IJV LM KR EQZ A G BD P N F Y H C W".as_ptr();
+pub const s_alphabet15: &CStr = c"ST IJV LM KR EQZ A G BD P N F Y H C W";
 
 /// Allocate a new compressed alphabet and score matrix
 /// @param sbp Current score matrix information [in]
@@ -4495,14 +4497,13 @@ pub const s_alphabet15: *const c_char = c"ST IJV LM KR EQZ A G BD P N F Y H C W"
 ///                  alphabet (current choices are limited to 10 or 15) [in]
 /// @param scale_factor Score matrix entries are scaled by this value [in]
 /// @return the new alphabet, or NULL on failure
-pub unsafe extern "C-unwind" fn s_compressed_alphabet_new(
+pub extern "C-unwind" fn s_compressed_alphabet_new(
     sbp: &BlastScoreBlk,
     compressed_alphabet_size: i32,
     matrix_scale_factor: f64,
 ) -> Option<Box<SCompressedAlphabet>> {
-    let mut rev_table: CompressedReverseLookup = core::mem::zeroed();
-    let alphabet_string: *const c_char =
-        if compressed_alphabet_size == 10 { s_alphabet10 } else { s_alphabet15 };
+    let mut rev_table: CompressedReverseLookup = [[0; _]; _];
+    let alphabet_string = if compressed_alphabet_size == 10 { s_alphabet10 } else { s_alphabet15 };
 
     debug_assert!(compressed_alphabet_size == 10 || compressed_alphabet_size == 15);
 
@@ -4513,11 +4514,11 @@ pub unsafe extern "C-unwind" fn s_compressed_alphabet_new(
         alphabet_string,
         &mut new_alphabet.compress_table,
         compressed_alphabet_size,
-        rev_table.as_mut_ptr(),
+        &mut rev_table,
     );
 
     /* build the corresponding score matrix */
-    if s_build_compressed_score_matrix(sbp, &mut new_alphabet, matrix_scale_factor, rev_table.as_mut_ptr()) < 0 {
+    if s_build_compressed_score_matrix(sbp, &mut new_alphabet, matrix_scale_factor, &rev_table) < 0 {
         return None;
     }
 

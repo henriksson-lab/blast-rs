@@ -181,7 +181,7 @@ pub struct PSIDiagnosticsResponse {
 ///
 /// # Safety
 /// `sbp` has to be set up for a search with this query: with a matrix, its name and Karlin-Altschul parameters.
-pub unsafe fn psi_create_pssm(msap: &PSIMsa, options: &PSIBlastOptions, sbp: &mut BlastScoreBlk) -> Result<PSIMatrix, i32> {
+pub fn psi_create_pssm(msap: &PSIMsa, options: &PSIBlastOptions, sbp: &mut BlastScoreBlk) -> Result<PSIMatrix, i32> {
     psi_create_pssm_with_diagnostics(msap, options, sbp, None).map(|(pssm, _)| pssm)
 }
 
@@ -197,7 +197,7 @@ pub unsafe fn psi_create_pssm(msap: &PSIMsa, options: &PSIBlastOptions, sbp: &mu
 ///
 /// # Safety
 /// `sbp` has to be set up for a search with this query: with a matrix, its name and Karlin-Altschul parameters.
-pub unsafe fn psi_create_pssm_with_diagnostics(
+pub fn psi_create_pssm_with_diagnostics(
     msap: &PSIMsa,
     options: &PSIBlastOptions,
     sbp: &mut BlastScoreBlk,
@@ -274,7 +274,7 @@ fn s_check(status: i32) -> Result<(), i32> {
 ///
 /// # Safety
 /// `sbp` has to be set up for a search with this query: with a matrix, its name and Karlin-Altschul parameters.
-pub unsafe fn psi_create_pssm_from_cdd(
+pub fn psi_create_pssm_from_cdd(
     cd_msa: &PSICdMsa,
     options: &PSIBlastOptions,
     sbp: &mut BlastScoreBlk,
@@ -331,7 +331,7 @@ pub unsafe fn psi_create_pssm_from_cdd(
 ///
 /// # Safety
 /// `sbp` has to be set up for a search with this query: with a matrix, its name and Karlin-Altschul parameters.
-pub unsafe fn psi_create_pssm_from_frequency_ratios(
+pub fn psi_create_pssm_from_frequency_ratios(
     query: &[u8],
     sbp: &mut BlastScoreBlk,
     freq_ratios: &Nlm_DenseMatrix<f64>,
@@ -363,7 +363,7 @@ pub unsafe fn psi_create_pssm_from_frequency_ratios(
 ///
 /// # Safety
 /// That of `psi_create_pssm()`
-pub unsafe fn _psi_create_and_scale_pssm_from_frequency_ratios(
+pub fn _psi_create_and_scale_pssm_from_frequency_ratios(
     internal_pssm: &mut _PSIInternalPssmData,
     query: &[u8],
     std_prob: &[f64; BLASTAA_SIZE as usize],

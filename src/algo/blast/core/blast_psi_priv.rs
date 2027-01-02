@@ -1200,7 +1200,7 @@ pub const PSEUDO_MAX: i32 = 1000000;
 ///
 /// # Safety
 /// The matrix of `sbp` and its name have to be set.
-pub unsafe fn _psi_compute_freq_ratios(
+pub fn _psi_compute_freq_ratios(
     msa: &_PSIMsa,
     seq_weights: &mut _PSISequenceWeights,
     sbp: &BlastScoreBlk,
@@ -1312,7 +1312,7 @@ pub unsafe fn _psi_compute_freq_ratios(
 ///
 /// # Safety
 /// The matrix of `sbp` and its name have to be set.
-pub unsafe fn _psi_compute_freq_ratios_from_c_ds(
+pub fn _psi_compute_freq_ratios_from_c_ds(
     cd_msa: &PSICdMsa,
     seq_weights: &_PSISequenceWeights,
     sbp: &BlastScoreBlk,
@@ -1469,7 +1469,7 @@ pub fn _psi_calculate_information_content_from_freq_ratios(
 ///
 /// # Safety
 /// The matrix of `sbp`, its name and the ideal parameters have to be set.
-pub unsafe fn _psi_convert_freq_ratios_to_pssm(
+pub fn _psi_convert_freq_ratios_to_pssm(
     internal_pssm: &mut _PSIInternalPssmData,
     query: &[u8],
     sbp: &BlastScoreBlk,
@@ -1729,8 +1729,7 @@ pub fn _psi_compute_score_probabilities(
 
     debug_assert!(sbp.alphabet_code as i32 == BLASTAA_SEQ_CODE);
 
-    // Safety: the size is that of the array
-    let alphabet_size = unsafe { blast_get_std_alphabet(sbp.alphabet_code, aa_alphabet.as_mut_ptr(), BLASTAA_SIZE as u32) };
+    let alphabet_size = blast_get_std_alphabet(sbp.alphabet_code, &mut aa_alphabet);
     if alphabet_size <= 0 {
         return None;
     }

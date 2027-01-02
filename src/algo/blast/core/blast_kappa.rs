@@ -58,21 +58,16 @@ pub const KAPPA_TBLASTN_NO_SEG_SEQUENCE: i32 = 0;
 /// @param logK              Karlin-Altschul statistical parameter [in]
 /// @param lambda            Karlin-Altschul statistical parameter [in]
 /// @param scoreDivisor      the value by which reported scores are to be
-pub unsafe extern "C-unwind" fn s_hsp_list_normalize_scores(
-    hsp_list: &BlastHSPList,
+pub extern "C-unwind" fn s_hsp_list_normalize_scores(
+    hsp_list: &mut BlastHSPList,
     lambda: f64,
     log_k: f64,
     score_divisor: f64,
 ) {
-    let mut hsp_index: i32;
-    hsp_index = 0;
-    while hsp_index < hsp_list.hspcnt {
-        let hsp: *mut BlastHSP = *hsp_list.hsps_ptr().offset(hsp_index as isize);
-
-        (*hsp).score = blast_nint((*hsp).score as f64 / score_divisor) as i32;
+    for hsp in hsp_list.hsps_mut().iter_mut().flatten() {
+        hsp.score = blast_nint(hsp.score as f64 / score_divisor) as i32;
         /* Compute the bit score using the newly computed scaled score. */
-        (*hsp).bit_score = ((*hsp).score as f64 * lambda * score_divisor - log_k) / NCBIMATH_LN2;
-        hsp_index += 1;
+        hsp.bit_score = (hsp.score as f64 * lambda * score_divisor - log_k) / NCBIMATH_LN2;
     }
 }
 
@@ -90,7 +85,7 @@ pub unsafe extern "C-unwind" fn s_hsp_list_normalize_scores(
 ///                          diagnostics)
 /// @param subject_id        the subject id of this sequence (used to print
 ///                          diagnostics)
-pub unsafe extern "C-unwind" fn s_adjust_evalues_for_composition(
+pub extern "C-unwind" fn s_adjust_evalues_for_composition(
     hsp_list: &mut BlastHSPList,
     comp_p_value: f64,
     seq_src: Option<&BlastSeqSrc>,
@@ -115,29 +110,24 @@ pub unsafe extern "C-unwind" fn s_adjust_evalues_for_composition(
     /* Scale factor to convert the database E-value to the sequence E-value */
     let db_to_sequence_scale: f64 = subject_eff / dblen_eff;
 
-    let mut hsp_index: i32;
-    hsp_index = 0;
-    while hsp_index < hsp_list.hspcnt {
+    for hsp in hsp_list.hsps_mut().iter_mut().flatten() {
         /* for all HSPs */
         let align_p_value: f64; /* P-value for the alignment score */
         let combined_p_value: f64; /* combination of two P-values */
 
-        /* HSP for this iteration */
-        let hsp: *mut BlastHSP = *hsp_list.hsps_ptr().offset(hsp_index as isize);
         /* Original E-value, saved if diagnostics are printed. */
-        (*hsp).evalue *= db_to_sequence_scale;
+        hsp.evalue *= db_to_sequence_scale;
 
-        align_p_value = blast_karlin_eto_p((*hsp).evalue);
+        align_p_value = blast_karlin_eto_p(hsp.evalue);
         combined_p_value = blast_overall_p_value(comp_p_value, align_p_value);
-        (*hsp).evalue = blast_karlin_pto_e(combined_p_value);
-        (*hsp).evalue /= db_to_sequence_scale;
+        hsp.evalue = blast_karlin_pto_e(combined_p_value);
+        hsp.evalue /= db_to_sequence_scale;
 
-        if (*hsp).evalue < best_evalue {
-            best_evalue = (*hsp).evalue;
+        if hsp.evalue < best_evalue {
+            best_evalue = hsp.evalue;
         }
         /*GI of a sequence*/
         /*list of GI's for a sequence*/
-        hsp_index += 1;
     } /* end for all HSPs */
 
     hsp_list.best_evalue = best_evalue;
@@ -402,7 +392,7 @@ pub unsafe extern "C-unwind" fn s_compute_num_identities(
     query_info: &BlastQueryInfo,
     mut subject_blk: *mut BLAST_SequenceBlk,
     seq_src: Option<&BlastSeqSrc>,
-    hsp_list: Option<&BlastHSPList>,
+    hsp_list: Option<&mut BlastHSPList>,
     scoring_options: &BlastScoringOptions,
     gen_code_string: *const u8,
     sbp: &BlastScoreBlk,
@@ -416,7 +406,6 @@ pub unsafe extern "C-unwind" fn s_compute_num_identities(
     let encoding: EBlastEncoding = blast_traceback_get_encoding(program_number);
     let mut seq_arg = BlastSeqSrcGetSeqArg::default();
     let mut status: i16 = 0;
-    let mut i: i32;
     let mut target_t: Option<Box<SBlastTargetTranslation>> = None;
 
     let Some(hsp_list) = hsp_list else {
@@ -449,13 +438,10 @@ pub unsafe extern "C-unwind" fn s_compute_num_identities(
         subject = (*subject_blk).sequence;
     }
 
-    i = 0;
-    while i < hsp_list.hspcnt {
-        let hsp: *mut BlastHSP = *hsp_list.hsps_ptr().offset(i as isize);
-
+    for hsp in hsp_list.hsps_mut().iter_mut().flatten() {
         /* Initialize the query */
         if program_number == eBlastTypeBlastx && k_is_out_of_frame != 0 {
-            let context: i32 = (*hsp).context - (*hsp).context % CODON_LENGTH;
+            let context: i32 = hsp.context - hsp.context % CODON_LENGTH;
             let context_offset: i32 = query_info.contexts()[context as usize].query_offset;
             query = query_blk.oof_sequence.offset(CODON_LENGTH as isize).offset(context_offset as isize);
             query_nomask =
@@ -463,19 +449,19 @@ pub unsafe extern "C-unwind" fn s_compute_num_identities(
         } else {
             query = (*query_blk)
                 .sequence
-                .offset(query_info.contexts()[(*hsp).context as usize].query_offset as isize);
+                .offset(query_info.contexts()[hsp.context as usize].query_offset as isize);
             query_nomask = (*query_blk)
                 .sequence_nomask
-                .offset(query_info.contexts()[(*hsp).context as usize].query_offset as isize);
+                .offset(query_info.contexts()[hsp.context as usize].query_offset as isize);
         }
 
         /* Translate subject if needed. */
         if program_number == eBlastTypeTblastn {
-            let target_sequence: *const u8 = blast_hsp_get_target_translation(target_t.as_mut().unwrap(), hsp.as_ref(), null_mut());
+            let target_sequence: *const u8 = blast_hsp_get_target_translation(target_t.as_mut().unwrap(), Some(hsp), null_mut());
             status = blast_hsp_get_num_identities_and_positives(
                 query,
                 target_sequence,
-                &mut *hsp,
+                hsp,
                 scoring_options,
                 null_mut(),
                 Some(sbp),
@@ -484,7 +470,7 @@ pub unsafe extern "C-unwind" fn s_compute_num_identities(
             status = blast_hsp_get_num_identities_and_positives(
                 query_nomask,
                 subject,
-                &mut *hsp,
+                hsp,
                 scoring_options,
                 null_mut(),
                 Some(sbp),
@@ -492,7 +478,6 @@ pub unsafe extern "C-unwind" fn s_compute_num_identities(
         }
 
         debug_assert!(status == 0);
-        i += 1;
     }
     if let Some(seq_src) = seq_src {
         // ranges allocated outside of this fcuntion
@@ -617,7 +602,7 @@ pub const SCALING_FACTOR: i32 = 32;
 ///
 /// # Safety
 /// The matrix of `sbp`, its name and the Karlin-Altschul parameters have to be set.
-pub unsafe fn s_scale_pos_matrix(
+pub fn s_scale_pos_matrix(
     fill_pos_matrix: &mut Nlm_DenseMatrix<i32>,
     matrix_name: &CStr,
     pos_freqs: &[&[f64]],

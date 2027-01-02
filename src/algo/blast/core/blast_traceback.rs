@@ -841,7 +841,7 @@ pub unsafe extern "C-unwind" fn s_phi_traceback_from_hsp_list(
     blast_hsp_list_phi_get_evalues(Some(hsp_list), sbp, query_info, pattern_blk);
     blast_hsp_list_reap_by_evalue(Some(hsp_list), &*hit_params.options);
 
-    blast_hsp_list_phi_get_bit_scores(&*hsp_list, sbp);
+    blast_hsp_list_phi_get_bit_scores(hsp_list, sbp);
 
     0
 }
@@ -863,7 +863,7 @@ pub extern "C-unwind" fn blast_traceback_get_encoding(program_number: EBlastProg
 /// @param hit_options hits options [in]
 /// @param query_info  query info [in]
 /// @param program_number  blast program number [in]
-pub unsafe fn s_filter_blast_results(
+pub fn s_filter_blast_results(
     results: &mut BlastHSPResults,
     hit_options: &BlastHitSavingOptions,
     query_info: &BlastQueryInfo,
@@ -1759,7 +1759,7 @@ pub unsafe fn blast_compute_traceback_mt(
                     /* traceback skipped; compute bit scores for searches
                     where the traceback phase is seperated from the
                     preliminary search. */
-                    blast_hsp_list_get_bit_scores(Some(&hsp_list), FALSE, &*sbp);
+                    blast_hsp_list_get_bit_scores(Some(&mut hsp_list), FALSE, &*sbp);
                 }
 
                 /* Free HSP list if all HSPs have been deleted. */

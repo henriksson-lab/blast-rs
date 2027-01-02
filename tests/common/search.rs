@@ -408,9 +408,9 @@ unsafe fn show_stats(o: &mut String, sbp: *mut BlastScoreBlk, info: *mut BlastQu
 fn matrix_dir(side: Side) -> blast_stat::GET_MATRIX_PATH {
     use blast_rs::algo::blast::core::c_array::CText;
     const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/");
-    unsafe extern "C-unwind" fn ours(_: *const std::ffi::c_char, _: u8) -> Option<CText> { Some(DIR.as_bytes().into()) }
+    extern "C-unwind" fn ours(_: blast_rs::algo::blast::core::c_array::TextRef, _: u8) -> Option<CText> { Some(DIR.as_bytes().into()) }
     unsafe extern "C-unwind" fn c(_: *const std::ffi::c_char, _: u8) -> *mut std::ffi::c_char { unsafe { libc::strdup(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/\0").as_ptr().cast()) } }
-    Some(if side == Side::C { unsafe { std::mem::transmute::<unsafe extern "C-unwind" fn(*const std::ffi::c_char, u8) -> *mut std::ffi::c_char, unsafe extern "C-unwind" fn(*const std::ffi::c_char, u8) -> Option<CText>>(c) } } else { ours })
+    Some(if side == Side::C { unsafe { std::mem::transmute::<unsafe extern "C-unwind" fn(*const std::ffi::c_char, u8) -> *mut std::ffi::c_char, extern "C-unwind" fn(blast_rs::algo::blast::core::c_array::TextRef, u8) -> Option<CText>>(c) } } else { ours })
 }
 pub fn search(side: Side, spec: &Spec) -> String {
     let mut o = String::new();
@@ -442,7 +442,7 @@ pub fn search(side: Side, spec: &Spec) -> String {
         let rps = (p & 128 != 0).then(|| rps_database(side, &spec.db, 100.));
         let rps_info = rps.as_ref().map(|r| &r.info);
         let (mut segs, mut mask, mut sbp, mut lut) = (None, None, null_mut(), null_mut::<lookup_wrap::LookupTableWrap>());
-        let st0 = with_messages!(side, blast_setup::blast_main_set_up, oracle_blast_setup__BLAST_MainSetUp, (A p, B &*x.qsup, C &*x.score, D &mut *blk, E &*info, F if rps.is_some() { 100. } else { 1.0 }, G Some(&mut segs), H Some(&mut mask), I own(&mut sbp); mut msg; J matrix_dir(side)));
+        let st0 = with_messages!(side, blast_setup::blast_main_set_up, oracle_blast_setup__BLAST_MainSetUp, (A p, B &*x.qsup, C &*x.score, D &mut *blk, E &mut *info, F if rps.is_some() { 100. } else { 1.0 }, G Some(&mut segs), H Some(&mut mask), I own(&mut sbp); mut msg; J matrix_dir(side)));
         writeln!(o, "setup {st0}").unwrap();
         for (severity, context, message, _) in msg.list() { writeln!(o, "message {severity} {context} {message:?}").unwrap() }
         if st == 0 && st0 == 0 {
@@ -451,7 +451,7 @@ pub fn search(side: Side, spec: &Spec) -> String {
                 let mut so = (*x.score).clone();
                 so.gapped_calculation = 1;
                 let mut own = null_mut();
-                let st = with_messages!(side, blast_setup::blast_setup_score_blk_init, oracle_blast_setup__BlastSetup_ScoreBlkInit, (A blk.as_ref(), B &*info, C &so, D eBlastTypePsiBlast, E crate::common::search::own(&mut own), F 1.0; mut msg; G None));
+                let st = with_messages!(side, blast_setup::blast_setup_score_blk_init, oracle_blast_setup__BlastSetup_ScoreBlkInit, (A blk.as_ref(), B &mut *info, C &so, D eBlastTypePsiBlast, E crate::common::search::own(&mut own), F 1.0; mut msg; G None));
                 writeln!(o, "own scores {st}").unwrap();
                 let made = profile(side, &spec.queries[0], 5, 14, spec.from, own, x.psi);
                 free_score_blk(side, own);

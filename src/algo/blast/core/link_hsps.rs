@@ -1,8 +1,8 @@
 //! Port of `include/algo/blast/core/link_hsps.h` and `src/algo/blast/core/link_hsps.c` (NCBI BLAST+ 2.17.0).
 
 use crate::algo::blast::core::blast_stat::karlin_blk_of;
-use core::ptr::null_mut;
-use ncbi_toolkit::c_compat::qsort_array;
+use core::ops::{Index, IndexMut};
+use ncbi_toolkit::c_compat::qsort_slice;
 use crate::algo::blast::core::blast_def::{CODON_LENGTH, NUM_FRAMES, NUM_STRANDS};
 use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, blast_hsp_list_adjust_odd_blastn_scores, blast_hsp_list_get_evalues, blast_hsp_list_sort_by_score, score_compare_hs_ps};
 use crate::algo::blast::core::blast_parameters::BlastLinkHSPParameters;
@@ -10,7 +10,6 @@ use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_query_is_
 use crate::algo::blast::core::blast_query_info::BlastQueryInfo;
 use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_KarlinBlk, blast_gap_decay_divisor, blast_large_gap_sum_e, blast_small_gap_sum_e, blast_uneven_gap_sum_e};
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT4_MAX, MAX, MIN, SIGN, TRUE};
-use ncbi_toolkit::c_compat::pre_inc;
 
 // ===== src/algo/blast/core/link_hsps.c =====
 
@@ -24,18 +23,46 @@ pub const eLinkLargeGaps: ELinkOrderingMethod = 1;
 /// number of methods (last in list)
 pub const eOrderingMethods: ELinkOrderingMethod = 2;
 
+/// Number of a structure in the array of those that are linked to each other. The original has pointers
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct LinkId(u32);
+
+impl<T> Index<LinkId> for Links<T> {
+    type Output = T;
+    #[inline]
+    fn index(&self, id: LinkId) -> &T {
+        &self.0[id.0 as usize]
+    }
+}
+
+impl<T> IndexMut<LinkId> for Links<T> {
+    #[inline]
+    fn index_mut(&mut self, id: LinkId) -> &mut T {
+        &mut self.0[id.0 as usize]
+    }
+}
+
+/// The structures that are linked to each other
+pub struct Links<T>(Vec<T>);
+
+impl<T> Links<T> {
+    /// The numbers of the first `len` of them, for arrays of them in another order
+    fn ids(len: usize) -> Vec<LinkId> {
+        (0..len as u32).map(LinkId).collect()
+    }
+}
+
 /// The following structure is used in "link_hsps" to decide between
 /// two different "gapping" models.  Here link is used to hook up
 /// a chain of HSP's, num is the number of links, and sum is the sum score.
 /// Once the best gapping model has been found, this information is
 /// transferred up to the LinkHSPStruct.  This structure should not be
 /// used outside of the function Blast_EvenGapLinkHSPs.
-#[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct BlastHSPLink {
     /// Best
     /// choice of HSP to link with
-    pub link: [*mut LinkHSPStruct; eOrderingMethods as usize],
+    pub link: [Option<LinkId>; eOrderingMethods as usize],
     /// number of HSP in the ordering.
     pub num: [i16; eOrderingMethods as usize],
     /// Sum-Score of HSP.
@@ -49,15 +76,13 @@ pub struct BlastHSPLink {
 
 /// Structure containing all information internal to the process of linking
 /// HSPs.
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct LinkHSPStruct {
+pub struct LinkHSPStruct<'a> {
     /// Specific HSP this structure corresponds to
-    pub hsp: *mut BlastHSP,
+    pub hsp: &'a mut BlastHSP,
     /// Previous HSP in a set, if any
-    pub prev: *mut LinkHSPStruct,
+    pub prev: Option<LinkId>,
     /// Next HSP in a set, if any
-    pub next: *mut LinkHSPStruct,
+    pub next: Option<LinkId>,
     /// Auxiliary structure for keeping track of sum
     /// scores, etc.
     pub hsp_link: BlastHSPLink,
@@ -87,11 +112,10 @@ pub struct LinkHSPStruct {
 /// The helper array contains the info used frequently in the inner
 /// for loops of the HSP linking algorithm.
 /// One array of helpers will be allocated for each thread.
-#[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct LinkHelpStruct {
     /// The HSP to which the info belongs
-    pub ptr: *mut LinkHSPStruct,
+    pub ptr: Option<LinkId>,
     /// query start of trimmed HSP
     pub q_off_trim: i32,
     /// subject start of trimmed HSP
@@ -338,12 +362,42 @@ pub fn s_rev_compare_hs_ps_tbx(h1: &BlastHSP, h2: &BlastHSP) -> i32 {
     0
 }
 
-/// Initialize a LinkHSPStruct
+impl<'a> LinkHSPStruct<'a> {
+    pub fn new(hsp: &'a mut BlastHSP) -> Self {
+        LinkHSPStruct {
+            hsp,
+            prev: None,
+            next: None,
+            hsp_link: BlastHSPLink::default(),
+            linked_set: FALSE,
+            start_of_chain: FALSE,
+            linked_to: 0,
+            xsum: 0.0,
+            ordering_method: eLinkSmallGaps,
+            q_offset_trim: 0,
+            q_end_trim: 0,
+            s_offset_trim: 0,
+            s_end_trim: 0,
+        }
+    }
+}
+
+/// Initialize a LinkHSPStruct, and its HSP
 /// @param lhsp Struct to initialize [in/modified]
-/// @param hsp The HSP that it gets, which is initialized too. In the original the struct allocates it [in/modified]
-pub fn s_link_hsp_struct_reset(lhsp: &mut LinkHSPStruct, hsp: &mut BlastHSP) {
-    *hsp = BlastHSP::default();
-    *lhsp = LinkHSPStruct { hsp, ..Default::default() };
+pub fn s_link_hsp_struct_reset(lhsp: &mut LinkHSPStruct) {
+    *lhsp.hsp = BlastHSP::default();
+    lhsp.prev = None;
+    lhsp.next = None;
+    lhsp.hsp_link = BlastHSPLink::default();
+    lhsp.linked_set = FALSE;
+    lhsp.start_of_chain = FALSE;
+    lhsp.linked_to = 0;
+    lhsp.xsum = 0.0;
+    lhsp.ordering_method = eLinkSmallGaps;
+    lhsp.q_offset_trim = 0;
+    lhsp.q_end_trim = 0;
+    lhsp.s_offset_trim = 0;
+    lhsp.s_end_trim = 0;
 }
 
 /// Perform even gap linking on a list of HSPs
@@ -355,9 +409,9 @@ pub fn s_link_hsp_struct_reset(lhsp: &mut LinkHSPStruct, hsp: &mut BlastHSP) {
 /// @param link_hsp_params Configuration information for the linking process [in]
 /// @param gapped_calculation TRUE if the HSPs are from a gapped search [in]
 /// @return 0 if linking succeeded, nonzero otherwise
-pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
+pub fn s_blast_even_gap_link_hs_ps(
     program_number: EBlastProgramType,
-    hsp_list: Option<&BlastHSPList>,
+    hsp_list: Option<&mut BlastHSPList>,
     query_info: &BlastQueryInfo,
     mut subject_length: i32,
     sbp: &BlastScoreBlk,
@@ -366,15 +420,13 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
 ) -> i16 {
     /// HSPs that are tested at once
     const BLOCK: usize = 16;
-    let mut h: *mut LinkHSPStruct;
-    let mut h2: *mut LinkHSPStruct;
-    let mut best: [*mut LinkHSPStruct; 2] = core::mem::zeroed();
-    let mut first_hsp: *mut LinkHSPStruct;
-    let mut last_hsp: *mut LinkHSPStruct;
-    let (mut start, mut start_hsp) = (LinkHSPStruct::default(), BlastHSP::default());
-    let hp_start: *mut LinkHSPStruct = &raw mut start;
-    let mut hsp: *mut BlastHSP;
-    let hsp_array: *mut *mut BlastHSP;
+    /* where a loop is in a list */
+    let mut at: Option<LinkId>;
+    let mut h2: Option<LinkId>;
+    let mut best: [Option<LinkId>; 2] = [None; 2];
+    let mut first_hsp: Option<LinkId>;
+    let mut last_hsp: Option<LinkId>;
+    let mut start_hsp = BlastHSP::default();
     let mut maxscore: i32;
     let mut cutoff: [i32; 2] = [0; 2];
     let mut linked_set: Boolean;
@@ -383,7 +435,6 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
     let gap_prob: f64;
     let mut prob: [f64; 2] = [0.0; 2];
     let mut index: i32;
-    let mut index1: i32;
     let mut num_links: i32;
     let mut frame_index: i32;
     let mut ordering_method: ELinkOrderingMethod;
@@ -396,7 +447,7 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
     let mut query_length: i32;
     let mut length_adjustment: i32;
     let subject_length_orig: i32 = subject_length;
-    let mut link: *mut LinkHSPStruct;
+    let mut link: Option<LinkId>;
     let mut h2_index: i32;
     let mut h_index: i32;
     let mut i: i32;
@@ -411,16 +462,12 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
         return -1;
     };
 
-    hsp_array = hsp_list.hsps_ptr();
-
     lh_helper_size = MAX(1024, hsp_list.hspcnt + 5);
-    let mut helpers = vec![LinkHelpStruct::default(); lh_helper_size as usize];
-    let lh_helper = helpers.as_mut_ptr();
+    let mut lh_helper = vec![LinkHelpStruct::default(); lh_helper_size as usize];
     /* q_off_trim, s_off_trim and sum[0] of lh_helper once more, each in one piece, for the loop over H2 (not in the original) */
-    let mut offs_sums: Vec<i32> = vec![0; 3 * lh_helper_size as usize];
-    let q_offs: *mut i32 = offs_sums.as_mut_ptr();
-    let s_offs: *mut i32 = q_offs.add(lh_helper_size as usize);
-    let sums: *mut i32 = s_offs.add(lh_helper_size as usize);
+    let mut q_offs = vec![0i32; lh_helper_size as usize];
+    let mut s_offs = vec![0i32; lh_helper_size as usize];
+    let mut sums = vec![0i32; lh_helper_size as usize];
 
     let blocks = sbp.kbp_for(gapped_calculation).unwrap_or_default();
 
@@ -451,20 +498,17 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
         num_subject_frames = 1;
     }
 
-    let mut links: Vec<LinkHSPStruct> = core::slice::from_raw_parts(hsp_array, total_number_of_hsps as usize)
-        .iter()
-        .map(|&hsp| LinkHSPStruct { hsp, ..Default::default() })
-        .collect();
-    /* they point to each other, and are sorted as pointers */
-    let first_link = links.as_mut_ptr();
-    let mut link_ptrs: Vec<*mut LinkHSPStruct> = (0..links.len()).map(|index| first_link.add(index)).collect();
-    let link_hsp_array = link_ptrs.as_mut_ptr();
+    /* the last one is that before the first one of each frame */
+    let hsps = hsp_list.hsps_mut().iter_mut().map(|hsp| LinkHSPStruct::new(hsp.as_mut().expect("the list has no gaps")));
+    let mut links = Links(hsps.chain([LinkHSPStruct::new(&mut start_hsp)]).collect());
+    let hp_start = LinkId(total_number_of_hsps as u32);
+    let mut link_hsp_array = Links::<LinkHSPStruct>::ids(total_number_of_hsps as usize);
 
     /* Sort by (reverse) position. */
     if k_translated_query != 0 {
-        qsort_array::<*mut LinkHSPStruct>(link_hsp_array, total_number_of_hsps as usize, |a, b| s_rev_compare_hs_ps_tbx(&*(**a).hsp, &*(**b).hsp));
+        qsort_slice(&mut link_hsp_array, |&a, &b| s_rev_compare_hs_ps_tbx(links[a].hsp, links[b].hsp));
     } else {
-        qsort_array::<*mut LinkHSPStruct>(link_hsp_array, total_number_of_hsps as usize, |a, b| s_rev_compare_hs_ps_tbn(&*(**a).hsp, &*(**b).hsp));
+        qsort_slice(&mut link_hsp_array, |&a, &b| s_rev_compare_hs_ps_tbn(links[a].hsp, links[b].hsp));
     }
 
     cutoff[0] = link_hsp_params.cutoff_small_gap;
@@ -479,12 +523,11 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
         num_query_frames = query_info.num_queries;
     }
 
-    let mut frame_starts = vec![null_mut::<LinkHSPStruct>(); (num_subject_frames * num_query_frames) as usize];
-    let mut frame_numbers = vec![0i32; (num_subject_frames * num_query_frames) as usize];
-    let (hp_frame_start, hp_frame_number) = (frame_starts.as_mut_ptr(), frame_numbers.as_mut_ptr());
+    let mut hp_frame_start = vec![None::<LinkId>; (num_subject_frames * num_query_frames) as usize];
+    let mut hp_frame_number = vec![0i32; (num_subject_frames * num_query_frames) as usize];
 
     /* hook up the HSP's */
-    *hp_frame_start.add(0) = *link_hsp_array.add(0);
+    hp_frame_start[0] = Some(link_hsp_array[0]);
 
     /* Put entries from different strands into separate 'query_frame's. */
     {
@@ -492,27 +535,23 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
         let strand_factor: i32 = if k_translated_query != 0 { 3 } else { 1 };
         index = 0;
         while index < number_of_hsps {
-            h = *link_hsp_array.offset(index as isize);
-            (*h).start_of_chain = FALSE;
-            *hp_frame_number.offset(cur_frame as isize) += 1;
+            let h = link_hsp_array[index as usize];
+            links[h].start_of_chain = FALSE;
+            hp_frame_number[cur_frame as usize] += 1;
 
-            (*h).prev = if index != 0 { *link_hsp_array.offset((index - 1) as isize) } else { null_mut() };
-            (*h).next = if index < number_of_hsps - 1 {
-                *link_hsp_array.offset((index + 1) as isize)
-            } else {
-                null_mut()
-            };
-            if !(*h).prev.is_null()
-                && ((*(*h).hsp).context / strand_factor != (*(*(*h).prev).hsp).context / strand_factor
-                    || SIGN((*(*h).hsp).subject.frame as i32)
-                        != SIGN((*(*(*h).prev).hsp).subject.frame as i32))
+            links[h].prev = if index != 0 { Some(link_hsp_array[(index - 1) as usize]) } else { None };
+            links[h].next = if index < number_of_hsps - 1 { Some(link_hsp_array[(index + 1) as usize]) } else { None };
+            if let Some(prev) = links[h].prev
+                && (links[h].hsp.context / strand_factor != links[prev].hsp.context / strand_factor
+                    || SIGN(links[h].hsp.subject.frame as i32) != SIGN(links[prev].hsp.subject.frame as i32))
             {
                 /* If frame switches, then start new list. */
-                *hp_frame_number.offset(cur_frame as isize) -= 1;
-                *hp_frame_number.offset(pre_inc!(cur_frame) as isize) += 1;
-                *hp_frame_start.offset(cur_frame as isize) = h;
-                (*(*h).prev).next = null_mut();
-                (*h).prev = null_mut();
+                hp_frame_number[cur_frame as usize] -= 1;
+                cur_frame += 1;
+                hp_frame_number[cur_frame as usize] += 1;
+                hp_frame_start[cur_frame as usize] = Some(h);
+                links[prev].next = None;
+                links[h].prev = None;
             }
             index += 1;
         }
@@ -526,24 +565,25 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
     while index < number_of_hsps {
         let q_length: i32;
         let s_length: i32;
-        h = *link_hsp_array.offset(index as isize);
-        hsp = (*h).hsp;
-        q_length = ((*hsp).query.end - (*hsp).query.offset) / 4;
-        s_length = ((*hsp).subject.end - (*hsp).subject.offset) / 4;
-        (*h).q_offset_trim = (*hsp).query.offset + MIN(q_length, trim_size);
-        (*h).q_end_trim = (*hsp).query.end - MIN(q_length, trim_size);
-        (*h).s_offset_trim = (*hsp).subject.offset + MIN(s_length, trim_size);
-        (*h).s_end_trim = (*hsp).subject.end - MIN(s_length, trim_size);
+        let h = &mut links[link_hsp_array[index as usize]];
+        let hsp = &*h.hsp;
+        q_length = (hsp.query.end - hsp.query.offset) / 4;
+        s_length = (hsp.subject.end - hsp.subject.offset) / 4;
+        h.q_offset_trim = hsp.query.offset + MIN(q_length, trim_size);
+        h.q_end_trim = hsp.query.end - MIN(q_length, trim_size);
+        h.s_offset_trim = hsp.subject.offset + MIN(s_length, trim_size);
+        h.s_end_trim = hsp.subject.end - MIN(s_length, trim_size);
         index += 1;
     }
 
     frame_index = 0;
     while frame_index < num_query_frames {
-        s_link_hsp_struct_reset(&mut *hp_start, &mut start_hsp);
-        (*hp_start).next = *hp_frame_start.offset(frame_index as isize);
-        (**hp_frame_start.offset(frame_index as isize)).prev = hp_start;
-        number_of_hsps = *hp_frame_number.offset(frame_index as isize);
-        query_context = (*(*(*hp_start).next).hsp).context;
+        s_link_hsp_struct_reset(&mut links[hp_start]);
+        let frame_start = hp_frame_start[frame_index as usize].expect("each frame has an HSP");
+        links[hp_start].next = Some(frame_start);
+        links[frame_start].prev = Some(hp_start);
+        number_of_hsps = hp_frame_number[frame_index as usize];
+        query_context = links[frame_start].hsp.context;
         length_adjustment = query_info.contexts()[query_context as usize].length_adjustment;
         query_length = query_info.contexts()[query_context as usize].query_length;
         query_length = MAX(query_length - length_adjustment, 1);
@@ -556,11 +596,11 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
         }
         subject_length = MAX(subject_length - length_adjustment, 1);
 
-        (*lh_helper.add(0)).ptr = hp_start;
-        (*lh_helper.add(0)).q_off_trim = 0;
-        (*lh_helper.add(0)).s_off_trim = 0;
-        (*lh_helper.add(0)).maxsum1 = -10000;
-        (*lh_helper.add(0)).next_larger = 0;
+        lh_helper[0].ptr = Some(hp_start);
+        lh_helper[0].q_off_trim = 0;
+        lh_helper[0].s_off_trim = 0;
+        lh_helper[0].maxsum1 = -10000;
+        lh_helper[0].next_larger = 0;
 
         /* lh_helper[0]  = empty     = additional end marker
          * lh_helper[1]  = hsp_start = empty entry used in original code
@@ -569,10 +609,10 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
          */
         first_pass = 1; /* do full search */
         path_changed = 1;
-        h = (*hp_start).next;
-        while !h.is_null() {
-            (*h).hsp_link.changed = 1;
-            h = (*h).next;
+        at = links[hp_start].next;
+        while let Some(h) = at {
+            links[h].hsp_link.changed = 1;
+            at = links[h].next;
         }
 
         while number_of_hsps > 0 {
@@ -581,8 +621,7 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
             max[1] = max[2];
             max[0] = max[1];
             /* Initialize the 'best' parameter */
-            best[1] = null_mut();
-            best[0] = best[1];
+            best = [None; 2];
 
             /* See if we can avoid recomputing all scores:
              *  - Find the max paths (based on old scores).
@@ -598,30 +637,30 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
                 if ignore_small_gaps == 0 {
                     max0 = -cutoff[0];
                     max1 = -cutoff[1];
-                    h = (*hp_start).next;
-                    while !h.is_null() {
-                        let sum0: i32 = (*h).hsp_link.sum[0];
-                        let sum1: i32 = (*h).hsp_link.sum[1];
+                    at = links[hp_start].next;
+                    while let Some(h) = at {
+                        let sum0: i32 = links[h].hsp_link.sum[0];
+                        let sum1: i32 = links[h].hsp_link.sum[1];
                         if sum0 >= max0 {
                             max0 = sum0;
-                            best[0] = h;
+                            best[0] = Some(h);
                         }
                         if sum1 >= max1 {
                             max1 = sum1;
-                            best[1] = h;
+                            best[1] = Some(h);
                         }
-                        h = (*h).next;
+                        at = links[h].next;
                     }
                 } else {
                     maxscore = -cutoff[1];
-                    h = (*hp_start).next;
-                    while !h.is_null() {
-                        let sum: i32 = (*h).hsp_link.sum[1];
+                    at = links[hp_start].next;
+                    while let Some(h) = at {
+                        let sum: i32 = links[h].hsp_link.sum[1];
                         if sum >= maxscore {
                             maxscore = sum;
-                            best[1] = h;
+                            best[1] = Some(h);
                         }
-                        h = (*h).next;
+                        at = links[h].next;
                     }
                 }
                 if path_changed == 0 {
@@ -632,23 +671,23 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
                     /* Walk down best, give up if we find a removed item in path */
                     use_current_max = 1;
                     if ignore_small_gaps == 0 {
-                        h = best[0];
-                        while !h.is_null() {
-                            if (*h).linked_to == -1000 {
+                        at = best[0];
+                        while let Some(h) = at {
+                            if links[h].linked_to == -1000 {
                                 use_current_max = 0;
                                 break;
                             }
-                            h = (*h).hsp_link.link[0];
+                            at = links[h].hsp_link.link[0];
                         }
                     }
                     if use_current_max != 0 {
-                        h = best[1];
-                        while !h.is_null() {
-                            if (*h).linked_to == -1000 {
+                        at = best[1];
+                        while let Some(h) = at {
+                            if links[h].linked_to == -1000 {
                                 use_current_max = 0;
                                 break;
                             }
-                            h = (*h).hsp_link.link[1];
+                            at = links[h].hsp_link.link[1];
                         }
                     }
                 }
@@ -660,59 +699,59 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
              * and in this loop we access these arrays instead of the actual list
              */
             if use_current_max == 0 {
-                h = hp_start;
+                at = Some(hp_start);
                 h_index = 1;
-                while !h.is_null() {
-                    let s_frame: i32 = (*(*h).hsp).subject.frame as i32;
-                    let s_off_t: i32 = (*h).s_offset_trim;
-                    let q_off_t: i32 = (*h).q_offset_trim;
-                    (*lh_helper.offset(h_index as isize)).ptr = h;
-                    (*lh_helper.offset(h_index as isize)).q_off_trim = q_off_t;
-                    (*lh_helper.offset(h_index as isize)).s_off_trim = s_off_t;
-                    *q_offs.offset(h_index as isize) = q_off_t;
-                    *s_offs.offset(h_index as isize) = s_off_t;
+                while let Some(h) = at {
+                    let s_frame: i32 = links[h].hsp.subject.frame as i32;
+                    let s_off_t: i32 = links[h].s_offset_trim;
+                    let q_off_t: i32 = links[h].q_offset_trim;
+                    lh_helper[h_index as usize].ptr = Some(h);
+                    lh_helper[h_index as usize].q_off_trim = q_off_t;
+                    lh_helper[h_index as usize].s_off_trim = s_off_t;
+                    q_offs[h_index as usize] = q_off_t;
+                    s_offs[h_index as usize] = s_off_t;
                     i = 0;
                     while i < eOrderingMethods as i32 {
-                        (*lh_helper.offset(h_index as isize)).sum[i as usize] = (*h).hsp_link.sum[i as usize];
+                        lh_helper[h_index as usize].sum[i as usize] = links[h].hsp_link.sum[i as usize];
                         i += 1;
                     }
                     max[(SIGN(s_frame) + 1) as usize] =
-                        MAX(max[(SIGN(s_frame) + 1) as usize], (*h).hsp_link.sum[1]);
-                    (*lh_helper.offset(h_index as isize)).maxsum1 = max[(SIGN(s_frame) + 1) as usize];
+                        MAX(max[(SIGN(s_frame) + 1) as usize], links[h].hsp_link.sum[1]);
+                    lh_helper[h_index as usize].maxsum1 = max[(SIGN(s_frame) + 1) as usize];
 
                     /* set next_larger to link back to closest entry with a sum1
                     larger than this */
                     {
-                        let cur_sum: i32 = (*lh_helper.offset(h_index as isize)).sum[1];
+                        let cur_sum: i32 = lh_helper[h_index as usize].sum[1];
                         let mut prev: i32 = h_index - 1;
-                        let mut prev_sum: i32 = (*lh_helper.offset(prev as isize)).sum[1];
+                        let mut prev_sum: i32 = lh_helper[prev as usize].sum[1];
                         while cur_sum >= prev_sum && prev > 0 {
-                            prev = (*lh_helper.offset(prev as isize)).next_larger;
-                            prev_sum = (*lh_helper.offset(prev as isize)).sum[1];
+                            prev = lh_helper[prev as usize].next_larger;
+                            prev_sum = lh_helper[prev as usize].sum[1];
                         }
-                        (*lh_helper.offset(h_index as isize)).next_larger = prev;
+                        lh_helper[h_index as usize].next_larger = prev;
                     }
-                    (*h).linked_to = 0;
-                    h = (*h).next;
+                    links[h].linked_to = 0;
+                    at = links[h].next;
                     h_index += 1;
                 }
 
-                (*lh_helper.add(1)).maxsum1 = -10000;
+                lh_helper[1].maxsum1 = -10000;
 
                 /* loop iter for index = 0  **************************/
                 if ignore_small_gaps == 0 {
                     index = 0;
                     maxscore = -cutoff[index as usize];
                     h_index = 2;
-                    h = (*hp_start).next;
-                    while !h.is_null() {
+                    at = links[hp_start].next;
+                    while let Some(h) = at {
                         let mut h_hsp_num: i32 = 0;
                         let mut h_hsp_sum: i32 = 0;
                         let mut h_hsp_xsum: f64 = 0.0;
-                        let mut h_hsp_link: *mut LinkHSPStruct = null_mut();
-                        if (*(*h).hsp).score > cutoff[index as usize] {
-                            let h_query_etrim: i32 = (*h).q_end_trim;
-                            let h_sub_etrim: i32 = (*h).s_end_trim;
+                        let mut h_hsp_link: Option<LinkId> = None;
+                        if links[h].hsp.score > cutoff[index as usize] {
+                            let h_query_etrim: i32 = links[h].q_end_trim;
+                            let h_sub_etrim: i32 = links[h].s_end_trim;
                             let h_q_et_gap: i32 = h_query_etrim + window_size;
                             let h_s_et_gap: i32 = h_sub_etrim + window_size;
 
@@ -723,9 +762,9 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
                                 /* Pass a block of HSPs if the loop would neither stop nor take any of them. */
                                 if h2_index > BLOCK as i32 {
                                     let first = (h2_index + 1 - BLOCK as i32) as usize;
-                                    let q = &*q_offs.add(first).cast::<[i32; BLOCK]>();
-                                    let s = &*s_offs.add(first).cast::<[i32; BLOCK]>();
-                                    let sum = &*sums.add(first).cast::<[i32; BLOCK]>();
+                                    let q = &q_offs[first..first + BLOCK];
+                                    let s = &s_offs[first..first + BLOCK];
+                                    let sum = &sums[first..first + BLOCK];
                                     let mut any: i32 = 0;
                                     let mut k = 0;
                                     while k < BLOCK {
@@ -751,13 +790,13 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
                                 let sum: i32;
 
                                 /* s_frame = lh_helper[H2_index].s_frame; */
-                                q_off_t = (*lh_helper.offset(h2_index as isize)).q_off_trim;
-                                s_off_t = (*lh_helper.offset(h2_index as isize)).s_off_trim;
+                                q_off_t = lh_helper[h2_index as usize].q_off_trim;
+                                s_off_t = lh_helper[h2_index as usize].s_off_trim;
 
                                 /* combine tests to reduce mispredicts -cfj */
                                 b1 = (q_off_t <= h_query_etrim) as i32;
                                 b2 = (s_off_t <= h_sub_etrim) as i32;
-                                sum = (*lh_helper.offset(h2_index as isize)).sum[index as usize];
+                                sum = lh_helper[h2_index as usize].sum[index as usize];
 
                                 b4 = (q_off_t > h_q_et_gap) as i32;
                                 b5 = (s_off_t > h_s_et_gap) as i32;
@@ -777,37 +816,37 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
                                 }
 
                                 if sum > h_hsp_sum {
-                                    h2 = (*lh_helper.offset(h2_index as isize)).ptr;
-                                    h_hsp_num = (*h2).hsp_link.num[index as usize] as i32;
-                                    h_hsp_sum = (*h2).hsp_link.sum[index as usize];
-                                    h_hsp_xsum = (*h2).hsp_link.xsum[index as usize];
-                                    h_hsp_link = h2;
+                                    h_hsp_link = lh_helper[h2_index as usize].ptr;
+                                    let h2 = &links[h_hsp_link.expect("the helper has an HSP")].hsp_link;
+                                    h_hsp_num = h2.num[index as usize] as i32;
+                                    h_hsp_sum = h2.sum[index as usize];
+                                    h_hsp_xsum = h2.xsum[index as usize];
                                 }
                                 h2_index = h2_index - 1;
                             } /* end for H2... */
                         }
                         {
-                            let score: i32 = (*(*h).hsp).score;
+                            let score: i32 = links[h].hsp.score;
                             let new_xsum: f64 = h_hsp_xsum
-                                + score as f64 * kbp_of((*(*h).hsp).context).lambda
-                                - kbp_of((*(*h).hsp).context).log_k;
+                                + score as f64 * kbp_of(links[h].hsp.context).lambda
+                                - kbp_of(links[h].hsp.context).log_k;
                             let new_sum: i32 = h_hsp_sum + (score - cutoff[index as usize]);
 
-                            (*h).hsp_link.sum[index as usize] = new_sum;
-                            (*h).hsp_link.num[index as usize] = (h_hsp_num + 1) as i16;
-                            (*h).hsp_link.link[index as usize] = h_hsp_link;
-                            (*lh_helper.offset(h_index as isize)).sum[index as usize] = new_sum;
-                            *sums.offset(h_index as isize) = new_sum;
+                            links[h].hsp_link.sum[index as usize] = new_sum;
+                            links[h].hsp_link.num[index as usize] = (h_hsp_num + 1) as i16;
+                            links[h].hsp_link.link[index as usize] = h_hsp_link;
+                            lh_helper[h_index as usize].sum[index as usize] = new_sum;
+                            sums[h_index as usize] = new_sum;
                             if new_sum >= maxscore {
                                 maxscore = new_sum;
-                                best[index as usize] = h;
+                                best[index as usize] = Some(h);
                             }
-                            (*h).hsp_link.xsum[index as usize] = new_xsum;
-                            if !h_hsp_link.is_null() {
-                                (*h_hsp_link).linked_to += 1;
+                            links[h].hsp_link.xsum[index as usize] = new_xsum;
+                            if let Some(h_hsp_link) = h_hsp_link {
+                                links[h_hsp_link].linked_to += 1;
                             }
                         }
-                        h = (*h).next;
+                        at = links[h].next;
                         h_index += 1;
                     } /* end for H=... */
                 }
@@ -815,29 +854,29 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
                 index = 1;
                 maxscore = -cutoff[index as usize];
                 h_index = 2;
-                h = (*hp_start).next;
-                while !h.is_null() {
+                at = links[hp_start].next;
+                while let Some(h) = at {
                     let mut h_hsp_num: i32 = 0;
                     let mut h_hsp_sum: i32 = 0;
                     let mut h_hsp_xsum: f64 = 0.0;
-                    let mut h_hsp_link: *mut LinkHSPStruct = null_mut();
+                    let mut h_hsp_link: Option<LinkId> = None;
 
-                    (*h).hsp_link.changed = 1;
-                    h2 = (*h).hsp_link.link[index as usize];
-                    if first_pass == 0 && (h2.is_null() || (*h2).hsp_link.changed == 0) {
+                    links[h].hsp_link.changed = 1;
+                    h2 = links[h].hsp_link.link[index as usize];
+                    if first_pass == 0 && h2.is_none_or(|h2| links[h2].hsp_link.changed == 0) {
                         /* If the best choice last time has not been changed, then
                         it is still the best choice, so no need to walk down list.
                         */
-                        if !h2.is_null() {
-                            h_hsp_num = (*h2).hsp_link.num[index as usize] as i32;
-                            h_hsp_sum = (*h2).hsp_link.sum[index as usize];
-                            h_hsp_xsum = (*h2).hsp_link.xsum[index as usize];
+                        if let Some(h2) = h2 {
+                            h_hsp_num = links[h2].hsp_link.num[index as usize] as i32;
+                            h_hsp_sum = links[h2].hsp_link.sum[index as usize];
+                            h_hsp_xsum = links[h2].hsp_link.xsum[index as usize];
                         }
                         h_hsp_link = h2;
-                        (*h).hsp_link.changed = 0;
-                    } else if (*(*h).hsp).score > cutoff[index as usize] {
-                        let h_query_etrim: i32 = (*h).q_end_trim;
-                        let h_sub_etrim: i32 = (*h).s_end_trim;
+                        links[h].hsp_link.changed = 0;
+                    } else if links[h].hsp.score > cutoff[index as usize] {
+                        let h_query_etrim: i32 = links[h].q_end_trim;
+                        let h_sub_etrim: i32 = links[h].s_end_trim;
 
                         /* Here we look at what was the best choice last time, if it's
                          * still around, and set this to the initial choice. By
@@ -849,16 +888,19 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
                          * this ensures that in the case of a tie, we make the same
                          * selection the original code did.
                          */
-                        if first_pass == 0 && !h2.is_null() && (*h2).linked_to >= 0 {
+                        if first_pass == 0
+                            && let Some(h2) = h2
+                            && links[h2].linked_to >= 0
+                        {
                             if true {
                                 /* We set this to less than the real value to keep the
                                 original ordering in case of ties. */
-                                h_hsp_sum = (*h2).hsp_link.sum[index as usize] - 1;
+                                h_hsp_sum = links[h2].hsp_link.sum[index as usize] - 1;
                             } else {
-                                h_hsp_num = (*h2).hsp_link.num[index as usize] as i32;
-                                h_hsp_sum = (*h2).hsp_link.sum[index as usize];
-                                h_hsp_xsum = (*h2).hsp_link.xsum[index as usize];
-                                h_hsp_link = h2;
+                                h_hsp_num = links[h2].hsp_link.num[index as usize] as i32;
+                                h_hsp_sum = links[h2].hsp_link.sum[index as usize];
+                                h_hsp_xsum = links[h2].hsp_link.xsum[index as usize];
+                                h_hsp_link = Some(h2);
                             }
                         }
 
@@ -873,12 +915,12 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
                             let s_off_t: i32;
                             let sum: i32;
                             let next_larger: i32;
-                            let h2_helper: *mut LinkHelpStruct = lh_helper.offset(h2_index as isize);
-                            sum = (*h2_helper).sum[index as usize];
-                            next_larger = (*h2_helper).next_larger;
+                            let h2_helper = &lh_helper[h2_index as usize];
+                            sum = h2_helper.sum[index as usize];
+                            next_larger = h2_helper.next_larger;
 
-                            s_off_t = (*h2_helper).s_off_trim;
-                            q_off_t = (*h2_helper).q_off_trim;
+                            s_off_t = h2_helper.s_off_trim;
+                            q_off_t = h2_helper.q_off_trim;
 
                             b0 = (sum <= h_hsp_sum) as i32;
 
@@ -894,81 +936,83 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
                             b2 = (s_off_t <= h_sub_etrim) as i32;
 
                             if false {
-                                if (*h2_helper).maxsum1 <= h_hsp_sum {
+                                if h2_helper.maxsum1 <= h_hsp_sum {
                                     break;
                                 }
                             }
 
                             if b0 | b1 | b2 == 0 {
-                                h2 = (*h2_helper).ptr;
+                                h_hsp_link = h2_helper.ptr;
 
-                                h_hsp_num = (*h2).hsp_link.num[index as usize] as i32;
-                                h_hsp_sum = (*h2).hsp_link.sum[index as usize];
-                                h_hsp_xsum = (*h2).hsp_link.xsum[index as usize];
-                                h_hsp_link = h2;
+                                let h2 = &links[h_hsp_link.expect("the helper has an HSP")].hsp_link;
+                                h_hsp_num = h2.num[index as usize] as i32;
+                                h_hsp_sum = h2.sum[index as usize];
+                                h_hsp_xsum = h2.xsum[index as usize];
                             }
                         } /* end for H2_index... */
                     } /* end if(H->score>cuttof[]) */
                     {
-                        let score: i32 = (*(*h).hsp).score;
+                        let score: i32 = links[h].hsp.score;
                         let new_xsum: f64 = h_hsp_xsum
-                            + score as f64 * kbp_of((*(*h).hsp).context).lambda
-                            - kbp_of((*(*h).hsp).context).log_k;
+                            + score as f64 * kbp_of(links[h].hsp.context).lambda
+                            - kbp_of(links[h].hsp.context).log_k;
                         let new_sum: i32 = h_hsp_sum + (score - cutoff[index as usize]);
 
-                        (*h).hsp_link.sum[index as usize] = new_sum;
-                        (*h).hsp_link.num[index as usize] = (h_hsp_num + 1) as i16;
-                        (*h).hsp_link.link[index as usize] = h_hsp_link;
-                        (*lh_helper.offset(h_index as isize)).sum[index as usize] = new_sum;
-                        (*lh_helper.offset(h_index as isize)).maxsum1 =
-                            MAX((*lh_helper.offset((h_index - 1) as isize)).maxsum1, new_sum);
+                        links[h].hsp_link.sum[index as usize] = new_sum;
+                        links[h].hsp_link.num[index as usize] = (h_hsp_num + 1) as i16;
+                        links[h].hsp_link.link[index as usize] = h_hsp_link;
+                        lh_helper[h_index as usize].sum[index as usize] = new_sum;
+                        lh_helper[h_index as usize].maxsum1 =
+                            MAX(lh_helper[(h_index - 1) as usize].maxsum1, new_sum);
                         /* Update this entry's 'next_larger' field */
                         {
-                            let cur_sum: i32 = (*lh_helper.offset(h_index as isize)).sum[1];
+                            let cur_sum: i32 = lh_helper[h_index as usize].sum[1];
                             let mut prev: i32 = h_index - 1;
-                            let mut prev_sum: i32 = (*lh_helper.offset(prev as isize)).sum[1];
+                            let mut prev_sum: i32 = lh_helper[prev as usize].sum[1];
                             while cur_sum >= prev_sum && prev > 0 {
-                                prev = (*lh_helper.offset(prev as isize)).next_larger;
-                                prev_sum = (*lh_helper.offset(prev as isize)).sum[1];
+                                prev = lh_helper[prev as usize].next_larger;
+                                prev_sum = lh_helper[prev as usize].sum[1];
                             }
-                            (*lh_helper.offset(h_index as isize)).next_larger = prev;
+                            lh_helper[h_index as usize].next_larger = prev;
                         }
 
                         if new_sum >= maxscore {
                             maxscore = new_sum;
-                            best[index as usize] = h;
+                            best[index as usize] = Some(h);
                         }
-                        (*h).hsp_link.xsum[index as usize] = new_xsum;
-                        if !h_hsp_link.is_null() {
-                            (*h_hsp_link).linked_to += 1;
+                        links[h].hsp_link.xsum[index as usize] = new_xsum;
+                        if let Some(h_hsp_link) = h_hsp_link {
+                            links[h_hsp_link].linked_to += 1;
                         }
                     }
-                    h = (*h).next;
+                    at = links[h].next;
                     h_index += 1;
                 }
                 path_changed = 0;
                 first_pass = 0;
             }
             /**/
+            let best1 = best[1].expect("there are HSPs left");
             if ignore_small_gaps == 0 {
                 /* Select the best ordering method.
                 First we add back in the value cutoff[index] * the number
                 of links, as this was subtracted out for purposes of the
                 comparison above. */
-                (*best[0]).hsp_link.sum[0] += (*best[0]).hsp_link.num[0] as i32 * cutoff[0];
+                let best0 = best[0].expect("there are HSPs left");
+                links[best0].hsp_link.sum[0] += links[best0].hsp_link.num[0] as i32 * cutoff[0];
 
                 prob[0] = blast_small_gap_sum_e(
                     window_size,
-                    (*best[0]).hsp_link.num[0],
-                    (*best[0]).hsp_link.xsum[0],
+                    links[best0].hsp_link.num[0],
+                    links[best0].hsp_link.xsum[0],
                     query_length,
                     subject_length,
                     query_info.contexts()[query_context as usize].eff_searchsp,
-                    blast_gap_decay_divisor(gap_decay_rate, (*best[0]).hsp_link.num[0] as u32),
+                    blast_gap_decay_divisor(gap_decay_rate, links[best0].hsp_link.num[0] as u32),
                 );
 
                 /* Adjust the e-value because we are performing multiple tests */
-                if (*best[0]).hsp_link.num[0] > 1 {
+                if links[best0].hsp_link.num[0] > 1 {
                     if gap_prob == 0.0
                         || ({
                             prob[0] /= gap_prob;
@@ -980,15 +1024,15 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
                 }
 
                 prob[1] = blast_large_gap_sum_e(
-                    (*best[1]).hsp_link.num[1],
-                    (*best[1]).hsp_link.xsum[1],
+                    links[best1].hsp_link.num[1],
+                    links[best1].hsp_link.xsum[1],
                     query_length,
                     subject_length,
                     query_info.contexts()[query_context as usize].eff_searchsp,
-                    blast_gap_decay_divisor(gap_decay_rate, (*best[1]).hsp_link.num[1] as u32),
+                    blast_gap_decay_divisor(gap_decay_rate, links[best1].hsp_link.num[1] as u32),
                 );
 
-                if (*best[1]).hsp_link.num[1] > 1 {
+                if links[best1].hsp_link.num[1] > 1 {
                     if 1.0 - gap_prob == 0.0
                         || ({
                             prob[1] /= 1.0 - gap_prob;
@@ -1003,179 +1047,149 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
                         as ELinkOrderingMethod;
             } else {
                 /* We only consider the case of big gaps. */
-                (*best[1]).hsp_link.sum[1] += (*best[1]).hsp_link.num[1] as i32 * cutoff[1];
+                links[best1].hsp_link.sum[1] += links[best1].hsp_link.num[1] as i32 * cutoff[1];
 
                 prob[1] = blast_large_gap_sum_e(
-                    (*best[1]).hsp_link.num[1],
-                    (*best[1]).hsp_link.xsum[1],
+                    links[best1].hsp_link.num[1],
+                    links[best1].hsp_link.xsum[1],
                     query_length,
                     subject_length,
                     query_info.contexts()[query_context as usize].eff_searchsp,
-                    blast_gap_decay_divisor(gap_decay_rate, (*best[1]).hsp_link.num[1] as u32),
+                    blast_gap_decay_divisor(gap_decay_rate, links[best1].hsp_link.num[1] as u32),
                 );
                 ordering_method = eLinkLargeGaps;
             }
 
-            (*best[ordering_method as usize]).start_of_chain = TRUE;
-            (*(*best[ordering_method as usize]).hsp).evalue = prob[ordering_method as usize];
+            let first = best[ordering_method as usize].expect("there are HSPs left");
+            links[first].start_of_chain = TRUE;
+            links[first].hsp.evalue = prob[ordering_method as usize];
 
             /* remove the links that have been ordered already. */
-            if !(*best[ordering_method as usize]).hsp_link.link[ordering_method as usize].is_null() {
+            if links[first].hsp_link.link[ordering_method as usize].is_some() {
                 linked_set = TRUE;
             } else {
                 linked_set = FALSE;
             }
 
-            if (*best[ordering_method as usize]).linked_to > 0 {
+            if links[first].linked_to > 0 {
                 path_changed = 1;
             }
-            h = best[ordering_method as usize];
-            while !h.is_null() {
-                if (*h).linked_to > 1 {
+            at = best[ordering_method as usize];
+            while let Some(h) = at {
+                if links[h].linked_to > 1 {
                     path_changed = 1;
                 }
-                (*h).linked_to = -1000;
-                (*h).hsp_link.changed = 1;
+                links[h].linked_to = -1000;
+                links[h].hsp_link.changed = 1;
                 /* record whether this is part of a linked set. */
-                (*h).linked_set = linked_set;
-                (*h).ordering_method = ordering_method;
-                (*(*h).hsp).evalue = prob[ordering_method as usize];
-                if !(*h).next.is_null() {
-                    (*(*h).next).prev = (*h).prev;
+                links[h].linked_set = linked_set;
+                links[h].ordering_method = ordering_method;
+                links[h].hsp.evalue = prob[ordering_method as usize];
+                let (prev, next) = (links[h].prev, links[h].next);
+                if let Some(next) = next {
+                    links[next].prev = prev;
                 }
-                if !(*h).prev.is_null() {
-                    (*(*h).prev).next = (*h).next;
+                if let Some(prev) = prev {
+                    links[prev].next = next;
                 }
                 number_of_hsps -= 1;
-                h = (*h).hsp_link.link[ordering_method as usize];
+                at = links[h].hsp_link.link[ordering_method as usize];
             }
         } /* end while num_hsps... */
         frame_index += 1;
     } /* end for frame_index ... */
 
     if k_translated_query != 0 {
-        qsort_array::<*mut LinkHSPStruct>(link_hsp_array, total_number_of_hsps as usize, |a, b| s_rev_compare_hs_ps_transl(&*(**a).hsp, &*(**b).hsp));
-        qsort_array::<*mut LinkHSPStruct>(link_hsp_array, total_number_of_hsps as usize, |a, b| s_fwd_compare_hs_ps_transl(&*(**a).hsp, &*(**b).hsp));
+        qsort_slice(&mut link_hsp_array, |&a, &b| s_rev_compare_hs_ps_transl(links[a].hsp, links[b].hsp));
+        qsort_slice(&mut link_hsp_array, |&a, &b| s_fwd_compare_hs_ps_transl(links[a].hsp, links[b].hsp));
     } else {
-        qsort_array::<*mut LinkHSPStruct>(link_hsp_array, total_number_of_hsps as usize, |a, b| s_rev_compare_hs_ps(&*(**a).hsp, &*(**b).hsp));
-        qsort_array::<*mut LinkHSPStruct>(link_hsp_array, total_number_of_hsps as usize, |a, b| s_fwd_compare_hs_ps(&*(**a).hsp, &*(**b).hsp));
+        qsort_slice(&mut link_hsp_array, |&a, &b| s_rev_compare_hs_ps(links[a].hsp, links[b].hsp));
+        qsort_slice(&mut link_hsp_array, |&a, &b| s_fwd_compare_hs_ps(links[a].hsp, links[b].hsp));
     }
 
     /* Sort by starting position. */
-    index = 0;
-    last_hsp = null_mut();
-    while index < total_number_of_hsps {
-        h = *link_hsp_array.offset(index as isize);
-        (*h).prev = null_mut();
-        (*h).next = null_mut();
-        index += 1;
+    for &h in &link_hsp_array {
+        links[h].prev = None;
+        links[h].next = None;
     }
 
+    /* The next HSP that is not part of a chain or the start of a chain */
+    let next_start = |links: &Links<LinkHSPStruct>, index: i32| {
+        let later = &link_hsp_array[index as usize + 1..];
+        later.iter().copied().find(|&h2| !(links[h2].linked_set == TRUE && links[h2].start_of_chain == FALSE))
+    };
+
     /* hook up the HSP's. */
-    first_hsp = null_mut();
+    first_hsp = None;
     index = 0;
-    last_hsp = null_mut();
+    last_hsp = None;
     while index < total_number_of_hsps {
-        h = *link_hsp_array.offset(index as isize);
+        let mut h = link_hsp_array[index as usize];
 
         /* If this is not a single piece or the start of a chain, then Skip it. */
-        if (*h).linked_set == TRUE && (*h).start_of_chain == FALSE {
+        if links[h].linked_set == TRUE && links[h].start_of_chain == FALSE {
             index += 1;
             continue;
         }
 
         /* If the HSP has no "link" connect the "next", otherwise follow the "link"
         chain down, connecting them with "next" and "prev". */
-        if last_hsp.is_null() {
-            first_hsp = h;
+        if last_hsp.is_none() {
+            first_hsp = Some(h);
         }
-        (*h).prev = last_hsp;
-        ordering_method = (*h).ordering_method;
-        if (*h).hsp_link.link[ordering_method as usize].is_null() {
+        links[h].prev = last_hsp;
+        ordering_method = links[h].ordering_method;
+        if links[h].hsp_link.link[ordering_method as usize].is_none() {
             /* Grab the next HSP that is not part of a chain or the start of a chain */
             /* The "next" pointers are not hooked up yet in HSP's further down array. */
-            index1 = index;
-            h2 = if index1 < total_number_of_hsps - 1 {
-                *link_hsp_array.offset((index1 + 1) as isize)
-            } else {
-                null_mut()
-            };
-            while !h2.is_null() && (*h2).linked_set == TRUE && (*h2).start_of_chain == FALSE {
-                index1 += 1;
-                h2 = if index1 < total_number_of_hsps - 1 {
-                    *link_hsp_array.offset((index1 + 1) as isize)
-                } else {
-                    null_mut()
-                };
-            }
-            (*h).next = h2;
+            links[h].next = next_start(&links, index);
         } else {
             /* The first one has the number of links correct. */
-            num_links = (*h).hsp_link.num[ordering_method as usize] as i32;
-            link = (*h).hsp_link.link[ordering_method as usize];
-            while !link.is_null() {
-                (*(*h).hsp).num = num_links;
-                (*h).xsum = (*h).hsp_link.xsum[ordering_method as usize];
-                (*h).next = link;
-                (*h).prev = last_hsp;
-                last_hsp = h;
-                h = (*h).next;
-                if !h.is_null() {
-                    link = (*h).hsp_link.link[ordering_method as usize];
-                } else {
-                    break;
-                }
+            num_links = links[h].hsp_link.num[ordering_method as usize] as i32;
+            link = links[h].hsp_link.link[ordering_method as usize];
+            while let Some(linked) = link {
+                links[h].hsp.num = num_links;
+                links[h].xsum = links[h].hsp_link.xsum[ordering_method as usize];
+                links[h].next = link;
+                links[h].prev = last_hsp;
+                last_hsp = Some(h);
+                h = linked;
+                link = links[h].hsp_link.link[ordering_method as usize];
             }
             /* Set these for last link in chain. */
-            (*(*h).hsp).num = num_links;
-            (*h).xsum = (*h).hsp_link.xsum[ordering_method as usize];
+            links[h].hsp.num = num_links;
+            links[h].xsum = links[h].hsp_link.xsum[ordering_method as usize];
             /* Grab the next HSP that is not part of a chain or the start of a chain */
-            index1 = index;
-            h2 = if index1 < total_number_of_hsps - 1 {
-                *link_hsp_array.offset((index1 + 1) as isize)
-            } else {
-                null_mut()
-            };
-            while !h2.is_null() && (*h2).linked_set == TRUE && (*h2).start_of_chain == FALSE {
-                index1 += 1;
-                h2 = if index1 < total_number_of_hsps - 1 {
-                    *link_hsp_array.offset((index1 + 1) as isize)
-                } else {
-                    null_mut()
-                };
-            }
-            (*h).next = h2;
-            (*h).prev = last_hsp;
+            links[h].next = next_start(&links, index);
+            links[h].prev = last_hsp;
         }
-        last_hsp = h;
+        last_hsp = Some(h);
         index += 1;
     }
 
     /* The HSP's may be in a different order than they were before,
     but first_hsp contains the first one. */
-    index = 0;
-    h = first_hsp;
-    while index < hsp_list.hspcnt {
-        *hsp_list.hsps_ptr().offset(index as isize) = (*h).hsp;
-        h = (*h).next;
-        index += 1;
+    let order: Vec<LinkId> = core::iter::successors(first_hsp, |&h| links[h].next).take(total_number_of_hsps as usize).collect();
+    assert!(order.len() == total_number_of_hsps as usize, "each HSP is in the list");
+    drop(links);
+    let mut hsps: Vec<Option<Box<BlastHSP>>> = hsp_list.hsps_mut().iter_mut().map(Option::take).collect();
+    for (place, h) in hsp_list.hsps_mut().iter_mut().zip(order) {
+        *place = hsps[h.0 as usize].take();
     }
 
     0
 }
 
 /// Simple doubly linked list of HSPs, used for calculating sum statistics.
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct BlastLinkedHSPSet {
+pub struct BlastLinkedHSPSet<'a> {
     /// HSP for the current link in the chain.
-    pub hsp: *mut BlastHSP,
+    pub hsp: &'a mut BlastHSP,
     /// Used for support of OOF linking
     pub query_id: u32,
     /// Next link in the chain.
-    pub next: *mut BlastLinkedHSPSet,
+    pub next: Option<LinkId>,
     /// Previous link in the chain.
-    pub prev: *mut BlastLinkedHSPSet,
+    pub prev: Option<LinkId>,
     /// Sum bit score for the linked set.
     pub sum_score: f64,
 }
@@ -1189,7 +1203,7 @@ pub struct BlastLinkedHSPSet {
 /// @param new_hsp New HSP candidate to join the set [in]
 /// @param sum_score Normalized score for the collection if HSPs[out]
 /// @return E-value of all the HSPs together
-pub unsafe extern "C-unwind" fn s_sum_hsp_evalue(
+pub fn s_sum_hsp_evalue(
     program_number: EBlastProgramType,
     query_info: &BlastQueryInfo,
     subject_length: i32,
@@ -1204,7 +1218,7 @@ pub unsafe extern "C-unwind" fn s_sum_hsp_evalue(
     let mut subject_eff_length: i32;
     let query_eff_length: i32;
     let len_adj: i32;
-    let context: i32 = (*head_hsp.hsp).context;
+    let context: i32 = head_hsp.hsp.context;
     let query_window_size: i32;
     let subject_window_size: i32;
 
@@ -1215,7 +1229,7 @@ pub unsafe extern "C-unwind" fn s_sum_hsp_evalue(
 
     gap_decay_rate = link_hsp_params.gap_decay_rate;
 
-    num = ((*head_hsp.hsp).num + (*new_hsp.hsp).num) as i16;
+    num = (head_hsp.hsp.num + new_hsp.hsp.num) as i16;
 
     len_adj = query_info.contexts()[context as usize].length_adjustment;
 
@@ -1250,14 +1264,14 @@ pub unsafe extern "C-unwind" fn s_sum_hsp_evalue(
 /// @param v1 first HSP in list [in]
 /// @param v2 second HSP in list [in]
 /// @return -1, 0, or 1 depending on HSPs
-pub unsafe fn s_fwd_compare_linked_hsp_sets(hp1: &BlastLinkedHSPSet, hp2: &BlastLinkedHSPSet) -> i32 {
+pub fn s_fwd_compare_linked_hsp_sets(hp1: &BlastLinkedHSPSet, hp2: &BlastLinkedHSPSet) -> i32 {
     /* check to see if hsp are within the same context */
     if hp1.query_id != hp2.query_id {
         return hp1.query_id.wrapping_sub(hp2.query_id) as i32;
     }
 
-    let hsp1: &BlastHSP = &*hp1.hsp;
-    let hsp2: &BlastHSP = &*hp2.hsp;
+    let hsp1: &BlastHSP = hp1.hsp;
+    let hsp2: &BlastHSP = hp2.hsp;
 
     if hsp1.query.offset < hsp2.query.offset {
         return -1;
@@ -1281,7 +1295,7 @@ pub unsafe fn s_fwd_compare_linked_hsp_sets(hp1: &BlastLinkedHSPSet, hp2: &Blast
 ///  @param v1 first HSP in list [in]
 ///  @param v2 second HSP in list [in]
 ///  @return -1, 0, or 1 depending on HSPs
-pub unsafe fn s_sum_score_compare_linked_hsp_sets(
+pub fn s_sum_score_compare_linked_hsp_sets(
     h1: Option<&BlastLinkedHSPSet>,
     h2: Option<&BlastLinkedHSPSet>,
 ) -> i32 {
@@ -1299,7 +1313,7 @@ pub unsafe fn s_sum_score_compare_linked_hsp_sets(
         return -1;
     }
 
-    score_compare_hs_ps(h1.hsp.as_ref(), h2.hsp.as_ref())
+    score_compare_hs_ps(Some(h1.hsp), Some(h2.hsp))
 }
 
 /// Find an HSP on the same queryId as the one given, with closest start offset
@@ -1312,9 +1326,9 @@ pub unsafe fn s_sum_score_compare_linked_hsp_sets(
 /// @param offset The target offset to search for [in]
 /// @return The index in the array of the HSP whose start/end offset
 ///         is closest to but >= the value 'offset'
-pub unsafe extern "C-unwind" fn s_hsp_offset_binary_search(
-    hsp_array: *mut *mut BlastLinkedHSPSet,
-    size: i32,
+pub fn s_hsp_offset_binary_search(
+    links: &Links<BlastLinkedHSPSet>,
+    hsp_array: &[LinkId],
     query_id: u32,
     offset: i32,
 ) -> i32 {
@@ -1323,16 +1337,16 @@ pub unsafe extern "C-unwind" fn s_hsp_offset_binary_search(
     let mut end: i32;
 
     begin = 0;
-    end = size;
+    end = hsp_array.len() as i32;
     while begin < end {
         index = (begin + end) / 2;
 
-        if (**hsp_array.offset(index as isize)).query_id < query_id {
+        if links[hsp_array[index as usize]].query_id < query_id {
             begin = index + 1;
-        } else if (**hsp_array.offset(index as isize)).query_id > query_id {
+        } else if links[hsp_array[index as usize]].query_id > query_id {
             end = index;
         } else {
-            if (*(**hsp_array.offset(index as isize)).hsp).query.offset >= offset {
+            if links[hsp_array[index as usize]].hsp.query.offset >= offset {
                 end = index;
             } else {
                 begin = index + 1;
@@ -1354,10 +1368,10 @@ pub unsafe extern "C-unwind" fn s_hsp_offset_binary_search(
 /// @param queryId Context of the target HSP [in]
 /// @param offset The target offset to search for [in]
 /// @return The found index in the hsp_array.
-pub unsafe extern "C-unwind" fn s_hsp_offset_end_binary_search(
-    hsp_array: *mut *mut BlastLinkedHSPSet,
-    size: i32,
-    qend_index_array: *mut i32,
+pub fn s_hsp_offset_end_binary_search(
+    links: &Links<BlastLinkedHSPSet>,
+    hsp_array: &[LinkId],
+    qend_index_array: &[i32],
     query_id: u32,
     offset: i32,
 ) -> i32 {
@@ -1365,17 +1379,17 @@ pub unsafe extern "C-unwind" fn s_hsp_offset_end_binary_search(
     let mut end: i32;
 
     begin = 0;
-    end = size;
+    end = hsp_array.len() as i32;
     while begin < end {
         let right_index: i32 = (begin + end) / 2;
-        let left_index: i32 = *qend_index_array.offset(right_index as isize);
+        let left_index: i32 = qend_index_array[right_index as usize];
 
-        if (**hsp_array.offset(right_index as isize)).query_id < query_id {
+        if links[hsp_array[right_index as usize]].query_id < query_id {
             begin = right_index + 1;
-        } else if (**hsp_array.offset(right_index as isize)).query_id > query_id {
+        } else if links[hsp_array[right_index as usize]].query_id > query_id {
             end = left_index;
         } else {
-            if (*(**hsp_array.offset(left_index as isize)).hsp).query.end >= offset {
+            if links[hsp_array[left_index as usize]].hsp.query.end >= offset {
                 end = left_index;
             } else {
                 begin = right_index + 1;
@@ -1391,34 +1405,36 @@ pub unsafe extern "C-unwind" fn s_hsp_offset_end_binary_search(
 /// @param hsp_set1 First linked set. [in]
 /// @param hsp_set2 Second linked set. [in]
 /// @return The array of pointers to HSPs representing a merged set.
-pub unsafe fn s_merge_linked_hsp_sets(
-    mut hsp_set1: *mut BlastLinkedHSPSet,
-    mut hsp_set2: *mut BlastLinkedHSPSet,
-) -> Vec<*mut BlastLinkedHSPSet> {
+pub fn s_merge_linked_hsp_sets(
+    links: &Links<BlastLinkedHSPSet>,
+    mut hsp_set1: LinkId,
+    mut hsp_set2: LinkId,
+) -> Vec<LinkId> {
     /* Find the first link of the old HSP chain. */
-    while !(*hsp_set1).prev.is_null() {
-        hsp_set1 = (*hsp_set1).prev;
+    while let Some(prev) = links[hsp_set1].prev {
+        hsp_set1 = prev;
     }
     /* Find first and last link in the new HSP chain. */
-    while !(*hsp_set2).prev.is_null() {
-        hsp_set2 = (*hsp_set2).prev;
+    while let Some(prev) = links[hsp_set2].prev {
+        hsp_set2 = prev;
     }
 
-    let length: i32 = (*(*hsp_set1).hsp).num + (*(*hsp_set2).hsp).num;
+    let length: i32 = links[hsp_set1].hsp.num + links[hsp_set2].hsp.num;
     let mut merged_hsps = Vec::with_capacity(length as usize);
 
-    while !hsp_set1.is_null() || !hsp_set2.is_null() {
+    let (mut left1, mut left2) = (Some(hsp_set1), Some(hsp_set2));
+    while let Some(first) = left1.or(left2) {
         /* NB: HSP sets for which some HSPs have identical query offsets cannot
         possibly be admissible, so it doesn't matter how to deal with equal
         offsets. */
-        if hsp_set2.is_null()
-            || !hsp_set1.is_null() && (*(*hsp_set1).hsp).query.offset < (*(*hsp_set2).hsp).query.offset
+        if left1.is_some()
+            && left2.is_none_or(|hsp_set2| links[first].hsp.query.offset < links[hsp_set2].hsp.query.offset)
         {
-            merged_hsps.push(hsp_set1);
-            hsp_set1 = (*hsp_set1).next;
-        } else {
+            merged_hsps.push(first);
+            left1 = links[first].next;
+        } else if let Some(hsp_set2) = left2 {
             merged_hsps.push(hsp_set2);
-            hsp_set2 = (*hsp_set2).next;
+            left2 = links[hsp_set2].next;
         }
     }
     debug_assert!(merged_hsps.len() == length as usize);
@@ -1431,38 +1447,37 @@ pub unsafe fn s_merge_linked_hsp_sets(
 /// @param sum_score The sum score of the combined linked set
 /// @param evalue The E-value of the combined linked set
 /// @return Combined linked set.
-pub unsafe extern "C-unwind" fn s_combine_linked_hsp_sets(
-    hsp_set1: *mut BlastLinkedHSPSet,
-    hsp_set2: *mut BlastLinkedHSPSet,
+pub fn s_combine_linked_hsp_sets(
+    links: &mut Links<BlastLinkedHSPSet>,
+    hsp_set1: Option<LinkId>,
+    hsp_set2: Option<LinkId>,
     sum_score: f64,
     evalue: f64,
-) -> *mut BlastLinkedHSPSet {
-    let head_hsp: *mut BlastLinkedHSPSet;
+) -> Option<LinkId> {
+    let head_hsp: LinkId;
 
-    if hsp_set2.is_null() {
-        return hsp_set1;
-    } else if hsp_set1.is_null() {
-        return hsp_set2;
-    }
+    let (hsp_set1, hsp_set2) = match (hsp_set1, hsp_set2) {
+        (Some(hsp_set1), Some(hsp_set2)) => (hsp_set1, hsp_set2),
+        (only, None) | (None, only) => return only,
+    };
 
-    let merged_hsps = s_merge_linked_hsp_sets(hsp_set1, hsp_set2);
+    let merged_hsps = s_merge_linked_hsp_sets(links, hsp_set1, hsp_set2);
     let new_num = merged_hsps.len() as i32;
 
     head_hsp = merged_hsps[0];
-    (*head_hsp).prev = null_mut();
+    links[head_hsp].prev = None;
     for (index, &link) in merged_hsps.iter().enumerate() {
-        if let Some(&next_link) = merged_hsps.get(index + 1) {
-            (*link).next = next_link;
-            (*next_link).prev = link;
-        } else {
-            (*link).next = null_mut();
+        let next_link = merged_hsps.get(index + 1).copied();
+        links[link].next = next_link;
+        if let Some(next_link) = next_link {
+            links[next_link].prev = Some(link);
         }
-        (*link).sum_score = sum_score;
-        (*(*link).hsp).evalue = evalue;
-        (*(*link).hsp).num = new_num;
+        links[link].sum_score = sum_score;
+        links[link].hsp.evalue = evalue;
+        links[link].hsp.num = new_num;
     }
 
-    head_hsp
+    Some(head_hsp)
 }
 
 /// Checks if new candidate HSP is admissible to be linked to a set of HSPs on
@@ -1477,9 +1492,10 @@ pub unsafe extern "C-unwind" fn s_combine_linked_hsp_sets(
 /// @param program Type of BLAST program (blastx or tblastn) [in]
 /// @return Do the two sets satisfy the admissibility criteria to form a
 ///         combined set?
-pub unsafe extern "C-unwind" fn s_linked_hsp_sets_admissible(
-    hsp_set1: *mut BlastLinkedHSPSet,
-    mut hsp_set2: *mut BlastLinkedHSPSet,
+pub fn s_linked_hsp_sets_admissible(
+    links: &Links<BlastLinkedHSPSet>,
+    hsp_set1: Option<LinkId>,
+    hsp_set2: Option<LinkId>,
     link_hsp_params: Option<&BlastLinkHSPParameters>,
     program: EBlastProgramType,
 ) -> Boolean {
@@ -1490,19 +1506,19 @@ pub unsafe extern "C-unwind" fn s_linked_hsp_sets_admissible(
     let Some(link_hsp_params) = link_hsp_params else {
         return FALSE;
     };
-    if hsp_set1.is_null() || hsp_set2.is_null() {
+    let (Some(hsp_set1), Some(mut hsp_set2)) = (hsp_set1, hsp_set2) else {
         return FALSE;
-    }
+    };
 
     /* The first input HSP must be the head of its set. */
-    if !(*hsp_set1).prev.is_null() {
+    if links[hsp_set1].prev.is_some() {
         return FALSE;
     }
 
     /* The second input HSP may not be the head of its set. Hence follow the
     previous pointers to get to the head. */
-    while !(*hsp_set2).prev.is_null() {
-        hsp_set2 = (*hsp_set2).prev;
+    while let Some(prev) = links[hsp_set2].prev {
+        hsp_set2 = prev;
     }
 
     /* If left and right HSP are the same, return inadmissible status. */
@@ -1511,19 +1527,19 @@ pub unsafe extern "C-unwind" fn s_linked_hsp_sets_admissible(
     }
 
     /* Check if these HSPs are for the same protein sequence (same queryId) */
-    if (*hsp_set1).query_id != (*hsp_set2).query_id {
+    if links[hsp_set1].query_id != links[hsp_set2].query_id {
         return FALSE;
     }
 
     /* Check if new HSP and hsp_set2 are on the same nucleotide sequence strand.
     (same sign of subject frame) */
-    if SIGN((*(*hsp_set1).hsp).subject.frame as i32) != SIGN((*(*hsp_set2).hsp).subject.frame as i32) {
+    if SIGN(links[hsp_set1].hsp.subject.frame as i32) != SIGN(links[hsp_set2].hsp.subject.frame as i32) {
         return FALSE;
     }
 
     /* Merge the two sets into an array with increasing order of query
     offsets. */
-    let merged_hsps = s_merge_linked_hsp_sets(hsp_set1, hsp_set2);
+    let merged_hsps = s_merge_linked_hsp_sets(links, hsp_set1, hsp_set2);
 
     /* Maximal gap size in
     subject */
@@ -1541,34 +1557,34 @@ pub unsafe extern "C-unwind" fn s_linked_hsp_sets_admissible(
     }
 
     for neighbors in merged_hsps.windows(2) {
-        let (left_hsp, right_hsp) = (neighbors[0], neighbors[1]);
+        let (left_hsp, right_hsp) = (&links[neighbors[0]], &links[neighbors[1]]);
 
         /* If the new HSP is too far to the left from the right_hsp, indicate this by
         setting the boolean output value to TRUE. */
-        if (*(*left_hsp).hsp).query.end < (*(*right_hsp).hsp).query.offset - gap_q {
+        if left_hsp.hsp.query.end < right_hsp.hsp.query.offset - gap_q {
             return FALSE;
         }
 
         /* Check if the left HSP's query offset is to the right of the right HSP's
         offset, i.e. they came in wrong order. */
-        if (*(*left_hsp).hsp).query.offset >= (*(*right_hsp).hsp).query.offset {
+        if left_hsp.hsp.query.offset >= right_hsp.hsp.query.offset {
             return FALSE;
         }
 
         /* Check the remaining condition for query offsets: left HSP cannot end
         further than the maximal allowed overlap from the right HSP's offset;
         and left HSP must end before the right HSP. */
-        if (*(*left_hsp).hsp).query.end > (*(*right_hsp).hsp).query.offset + overlap
-            || (*(*left_hsp).hsp).query.end >= (*(*right_hsp).hsp).query.end
+        if left_hsp.hsp.query.end > right_hsp.hsp.query.offset + overlap
+            || left_hsp.hsp.query.end >= right_hsp.hsp.query.end
         {
             return FALSE;
         }
 
         /* Check the subject offsets conditions. */
-        if (*(*left_hsp).hsp).subject.end > (*(*right_hsp).hsp).subject.offset + overlap
-            || (*(*left_hsp).hsp).subject.end < (*(*right_hsp).hsp).subject.offset - gap_s
-            || (*(*left_hsp).hsp).subject.offset >= (*(*right_hsp).hsp).subject.offset
-            || (*(*left_hsp).hsp).subject.end >= (*(*right_hsp).hsp).subject.end
+        if left_hsp.hsp.subject.end > right_hsp.hsp.subject.offset + overlap
+            || left_hsp.hsp.subject.end < right_hsp.hsp.subject.offset - gap_s
+            || left_hsp.hsp.subject.offset >= right_hsp.hsp.subject.offset
+            || left_hsp.hsp.subject.end >= right_hsp.hsp.subject.end
         {
             return FALSE;
         }
@@ -1584,26 +1600,28 @@ pub unsafe extern "C-unwind" fn s_linked_hsp_sets_admissible(
 ///                  Karlin-Altschul parameters. [in]
 /// @param program BLAST program (tblastn or blastx) [in]
 /// @return Array of wrapper structures, used for linking HSPs.
-pub unsafe fn s_linked_hsp_set_array_set_up(
-    hsp_array: *mut *mut BlastHSP,
-    hspcnt: i32,
+pub fn s_linked_hsp_set_array_set_up<'a>(
+    hsp_array: &'a mut [Option<Box<BlastHSP>>],
     kbp_array: &[Option<Box<Blast_KarlinBlk>>],
     program: EBlastProgramType,
-) -> Vec<BlastLinkedHSPSet> {
-    core::slice::from_raw_parts(hsp_array, hspcnt as usize)
-        .iter()
-        .map(|&hsp| {
-            let kbp = karlin_blk_of(kbp_array, (*hsp).context).expect("contexts with hits have statistics");
-            (*hsp).num = 1;
+) -> Links<BlastLinkedHSPSet<'a>> {
+    let links = hsp_array
+        .iter_mut()
+        .map(|hsp| {
+            let hsp = hsp.as_mut().expect("the list has no gaps");
+            let kbp = karlin_blk_of(kbp_array, hsp.context).expect("contexts with hits have statistics");
+            hsp.num = 1;
 
             BlastLinkedHSPSet {
+                sum_score: kbp.lambda * hsp.score as f64 - kbp.log_k,
+                query_id: (if program == eBlastTypeBlastx { hsp.context / 3 } else { hsp.context }) as u32,
+                next: None,
+                prev: None,
                 hsp,
-                sum_score: kbp.lambda * (*hsp).score as f64 - kbp.log_k,
-                query_id: (if program == eBlastTypeBlastx { (*hsp).context / 3 } else { (*hsp).context }) as u32,
-                ..Default::default()
             }
         })
-        .collect()
+        .collect();
+    Links(links)
 }
 
 /// Given an array of HSPs (H), sorted in increasing order of query offsets,
@@ -1614,20 +1632,20 @@ pub unsafe fn s_linked_hsp_set_array_set_up(
 /// @param hsp_array Array of wrapper HSP structures. [in]
 /// @return An array indexing the largest query ends in an HSP array sorting by query
 ///         offset.
-pub unsafe fn s_linked_hsp_set_array_index_query_ends(hsp_array: &[*mut BlastLinkedHSPSet]) -> Vec<i32> {
+pub fn s_linked_hsp_set_array_index_query_ends(links: &Links<BlastLinkedHSPSet>, hsp_array: &[LinkId]) -> Vec<i32> {
     let mut current_end: i32 = 0;
     let mut current_index: i32 = 0;
 
     /* Allocate the array. */
     let mut qend_index_array = vec![0; hsp_array.len()];
 
-    current_end = (*(*hsp_array[0]).hsp).query.end;
+    current_end = links[hsp_array[0]].hsp.query.end;
 
     for index in 1..hsp_array.len() {
-        let link = hsp_array[index];
-        if (*link).query_id > (*hsp_array[current_index as usize]).query_id || (*(*link).hsp).query.end > current_end {
+        let link = &links[hsp_array[index]];
+        if link.query_id > links[hsp_array[current_index as usize]].query_id || link.hsp.query.end > current_end {
             current_index = index as i32;
-            current_end = (*(*link).hsp).query.end;
+            current_end = link.hsp.query.end;
         }
         qend_index_array[index] = current_index;
     }
@@ -1649,7 +1667,7 @@ pub unsafe fn s_linked_hsp_set_array_index_query_ends(hsp_array: &[*mut BlastLin
 /// @param sbp Scoring and statistical parameters [in]
 /// @param link_hsp_params Parameters for linking HSPs [in]
 /// @param gapped_calculation TRUE if input HSPs are from a gapped search [in]
-pub unsafe extern "C-unwind" fn s_blast_uneven_gap_link_hs_ps(
+pub fn s_blast_uneven_gap_link_hs_ps(
     program: EBlastProgramType,
     hsp_list: Option<&mut BlastHSPList>,
     query_info: Option<&BlastQueryInfo>,
@@ -1658,14 +1676,13 @@ pub unsafe extern "C-unwind" fn s_blast_uneven_gap_link_hs_ps(
     link_hsp_params: Option<&BlastLinkHSPParameters>,
     gapped_calculation: Boolean,
 ) -> i16 {
-    let hsp_array: *mut *mut BlastHSP;
     /* an array of HSPs sorted by decreasing
     score */
-    let score_hsp_array: *mut *mut BlastLinkedHSPSet;
+    let mut score_hsp_array: Vec<LinkId>;
     /* an array of HSPs sorted by increasing
     query offset */
-    let offset_hsp_array: *mut *mut BlastLinkedHSPSet;
-    let mut head_hsp: *mut BlastLinkedHSPSet;
+    let mut offset_hsp_array: Vec<LinkId>;
+    let mut head_hsp: Option<LinkId>;
     let hspcnt: i32;
     let mut index: i32;
     let mut index1: i32;
@@ -1691,110 +1708,108 @@ pub unsafe extern "C-unwind" fn s_blast_uneven_gap_link_hs_ps(
     };
 
     hspcnt = hsp_list.hspcnt;
-    hsp_array = hsp_list.hsps_ptr();
 
     /* Set up an array of HSP structure wrappers. */
-    let mut link_hsp_array = s_linked_hsp_set_array_set_up(hsp_array, hspcnt, kbp_array, program);
-    let first_link = link_hsp_array.as_mut_ptr();
+    let mut links = s_linked_hsp_set_array_set_up(hsp_list.hsps_mut(), kbp_array, program);
 
     /* Allocate, fill and sort the auxiliary arrays. */
-    let mut by_score: Vec<*mut BlastLinkedHSPSet> = (0..hspcnt as usize).map(|index| first_link.add(index)).collect();
-    let mut by_offset = by_score.clone();
-    score_hsp_array = by_score.as_mut_ptr();
-    qsort_array::<*mut BlastLinkedHSPSet>(score_hsp_array, hspcnt as usize, |a, b| s_sum_score_compare_linked_hsp_sets((*a).as_ref(), (*b).as_ref()));
-    offset_hsp_array = by_offset.as_mut_ptr();
-    qsort_array::<*mut BlastLinkedHSPSet>(offset_hsp_array, hspcnt as usize, |a, b| s_fwd_compare_linked_hsp_sets(&**a, &**b));
+    score_hsp_array = Links::<BlastLinkedHSPSet>::ids(hspcnt as usize);
+    offset_hsp_array = score_hsp_array.clone();
+    qsort_slice(&mut score_hsp_array, |&a, &b| s_sum_score_compare_linked_hsp_sets(Some(&links[a]), Some(&links[b])));
+    qsort_slice(&mut offset_hsp_array, |&a, &b| s_fwd_compare_linked_hsp_sets(&links[a], &links[b]));
 
-    let mut qend_index_array = s_linked_hsp_set_array_index_query_ends(&by_offset);
+    let qend_index_array = s_linked_hsp_set_array_index_query_ends(&links, &offset_hsp_array);
 
     /* head_hsp is set to NULL whenever there is no current linked set that is
     being worked on. */
-    head_hsp = null_mut();
+    head_hsp = None;
     index = 0;
-    while index < hspcnt && !(*score_hsp_array.offset(index as isize)).is_null() {
+    while index < hspcnt {
         let mut best_evalue: f64;
         let mut best_sum_score: f64 = 0.0;
-        let mut best_hsp: *mut BlastLinkedHSPSet = null_mut();
-        let mut tail_hsp: *mut BlastLinkedHSPSet = null_mut();
+        let mut best_hsp: Option<LinkId> = None;
+        let mut tail_hsp: LinkId;
         let hsp_index_left: i32;
         let hsp_index_right: i32;
         let left_offset: i32;
 
-        if head_hsp.is_null() {
-            /* Find the highest scoring HSP that is not yet part of a linked set.
-            An HSP is part of a linked set if and only if either prev or next
-            pointer is not NULL. */
-            while index < hspcnt
-                && !(*score_hsp_array.offset(index as isize)).is_null()
-                && (!(**score_hsp_array.offset(index as isize)).next.is_null()
-                    || !(**score_hsp_array.offset(index as isize)).prev.is_null())
-            {
-                index += 1;
+        let head = match head_hsp {
+            Some(head) => head,
+            None => {
+                /* Find the highest scoring HSP that is not yet part of a linked set.
+                An HSP is part of a linked set if and only if either prev or next
+                pointer is not NULL. */
+                while index < hspcnt
+                    && (links[score_hsp_array[index as usize]].next.is_some()
+                        || links[score_hsp_array[index as usize]].prev.is_some())
+                {
+                    index += 1;
+                }
+                if index == hspcnt {
+                    break;
+                }
+                score_hsp_array[index as usize]
             }
-            if index == hspcnt {
-                break;
-            }
-            head_hsp = *score_hsp_array.offset(index as isize);
-        }
+        };
         /* Find the last link in the current HSP set. */
-        tail_hsp = head_hsp;
-        while !(*tail_hsp).next.is_null() {
-            tail_hsp = (*tail_hsp).next;
+        tail_hsp = head;
+        while let Some(next) = links[tail_hsp].next {
+            tail_hsp = next;
         }
 
-        best_evalue = (*(*head_hsp).hsp).evalue;
-        best_sum_score = (*head_hsp).sum_score;
+        best_evalue = links[head].hsp.evalue;
+        best_sum_score = links[head].sum_score;
         /* left_offset is the leftmost point where an HSP can end to be
         admissible for linking with head_hsp. */
-        left_offset = (*(*head_hsp).hsp).query.offset - gap_size;
+        left_offset = links[head].hsp.query.offset - gap_size;
 
         /* Find the smallest index in the offset array, for which an HSP can
         possibly be added to the set currently being explored. */
         hsp_index_left = s_hsp_offset_end_binary_search(
-            offset_hsp_array,
-            hspcnt,
-            qend_index_array.as_mut_ptr(),
-            (*head_hsp).query_id,
+            &links,
+            &offset_hsp_array,
+            &qend_index_array,
+            links[head].query_id,
             left_offset,
         );
 
         /* Find the largest index in the offset array, for which an HSP can be
         possibly added to the currently explored set. */
         hsp_index_right = s_hsp_offset_binary_search(
-            offset_hsp_array,
-            hspcnt,
-            (*tail_hsp).query_id,
-            (*(*tail_hsp).hsp).query.end + gap_size,
+            &links,
+            &offset_hsp_array,
+            links[tail_hsp].query_id,
+            links[tail_hsp].hsp.query.end + gap_size,
         );
 
         index1 = hsp_index_left;
         while index1 < hsp_index_right {
-            let lhsp: *mut BlastLinkedHSPSet = *offset_hsp_array.offset(index1 as isize);
+            let lhsp: LinkId = offset_hsp_array[index1 as usize];
 
             /* From each previously linked HSP set consider only one
             representative - the leftmost HSP whose query end is
             >= left_offset. */
-            if !(*lhsp).prev.is_null() && (*(*(*lhsp).prev).hsp).query.end >= left_offset {
+            if links[lhsp].prev.is_some_and(|prev| links[prev].hsp.query.end >= left_offset) {
                 index1 += 1;
                 continue;
             }
 
-            if s_linked_hsp_sets_admissible(head_hsp, lhsp, Some(link_hsp_params), program) != 0 {
+            if s_linked_hsp_sets_admissible(&links, Some(head), Some(lhsp), Some(link_hsp_params), program) != 0 {
                 let evalue: f64;
                 let mut sum_score: f64 = 0.0;
                 /* Check if the e-value for the new combined HSP set is better
                 than for the previously obtained set. */
                 evalue = s_sum_hsp_evalue(
                     program,
-                    &*query_info,
+                    query_info,
                     subject_length,
                     link_hsp_params,
-                    &*head_hsp,
-                    &*lhsp,
+                    &links[head],
+                    &links[lhsp],
                     &mut sum_score,
                 );
-                if evalue < MIN(best_evalue, (*(*lhsp).hsp).evalue) {
-                    best_hsp = lhsp;
+                if evalue < MIN(best_evalue, links[lhsp].hsp.evalue) {
+                    best_hsp = Some(lhsp);
                     best_evalue = evalue;
                     best_sum_score = sum_score;
                 }
@@ -1803,10 +1818,10 @@ pub unsafe extern "C-unwind" fn s_blast_uneven_gap_link_hs_ps(
         }
 
         /* Link the new HSP to the set, if it qualified. */
-        if !best_hsp.is_null() {
-            head_hsp = s_combine_linked_hsp_sets(head_hsp, best_hsp, best_sum_score, best_evalue);
+        if best_hsp.is_some() {
+            head_hsp = s_combine_linked_hsp_sets(&mut links, Some(head), best_hsp, best_sum_score, best_evalue);
         } else {
-            head_hsp = null_mut();
+            head_hsp = None;
             index += 1;
         }
     }
@@ -1815,7 +1830,7 @@ pub unsafe extern "C-unwind" fn s_blast_uneven_gap_link_hs_ps(
 }
 
 /// see description in link_hsps.h
-pub unsafe extern "C-unwind" fn blast_link_hsps(
+pub fn blast_link_hsps(
     program_number: EBlastProgramType,
     hsp_list: Option<&mut BlastHSPList>,
     query_info: &BlastQueryInfo,
@@ -1824,8 +1839,6 @@ pub unsafe extern "C-unwind" fn blast_link_hsps(
     link_hsp_params: &BlastLinkHSPParameters,
     gapped_calculation: Boolean,
 ) -> i16 {
-    let mut index: i32;
-
     let Some(hsp_list) = hsp_list else {
         return 0;
     };
@@ -1833,13 +1846,10 @@ pub unsafe extern "C-unwind" fn blast_link_hsps(
         return 0;
     }
 
-
     /* Remove any information on number of linked HSPs from previous
     linking. */
-    index = 0;
-    while index < hsp_list.hspcnt {
-        (**hsp_list.hsps_ptr().offset(index as isize)).num = 1;
-        index += 1;
+    for hsp in hsp_list.hsps_mut().iter_mut().flatten() {
+        hsp.num = 1;
     }
 
     /* Link up the HSP's for this hsp_list. */
@@ -1891,14 +1901,14 @@ pub unsafe extern "C-unwind" fn blast_link_hsps(
     blast_hsp_list_sort_by_score(Some(hsp_list));
 
     /* Find and fill the best e-value */
-    hsp_list.best_evalue = (**hsp_list.hsps_ptr().add(0)).evalue;
-    index = 1;
-    while index < hsp_list.hspcnt {
-        if (**hsp_list.hsps_ptr().offset(index as isize)).evalue < hsp_list.best_evalue {
-            hsp_list.best_evalue = (**hsp_list.hsps_ptr().offset(index as isize)).evalue;
+    let evalue = |hsp: &Option<Box<BlastHSP>>| hsp.as_ref().expect("the list has no gaps").evalue;
+    let mut best_evalue = evalue(&hsp_list.hsps()[0]);
+    for hsp in &hsp_list.hsps()[1..] {
+        if evalue(hsp) < best_evalue {
+            best_evalue = evalue(hsp);
         }
-        index += 1;
     }
+    hsp_list.best_evalue = best_evalue;
 
     0
 }

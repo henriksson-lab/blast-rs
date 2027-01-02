@@ -5,39 +5,6 @@
 
 void oracle_report_link_hsps(oracle_sink sink, void* ctx)
 {
-    R("BlastHSPLink", sizeof((*(BlastHSPLink*)0)), 0, _Alignof(__typeof__((*(BlastHSPLink*)0))));
-    F("BlastHSPLink", "link", (*(BlastHSPLink*)0), link);
-    F("BlastHSPLink", "num", (*(BlastHSPLink*)0), num);
-    F("BlastHSPLink", "sum", (*(BlastHSPLink*)0), sum);
-    F("BlastHSPLink", "xsum", (*(BlastHSPLink*)0), xsum);
-    F("BlastHSPLink", "changed", (*(BlastHSPLink*)0), changed);
-    R("LinkHSPStruct", sizeof((*(LinkHSPStruct*)0)), 0, _Alignof(__typeof__((*(LinkHSPStruct*)0))));
-    F("LinkHSPStruct", "hsp", (*(LinkHSPStruct*)0), hsp);
-    F("LinkHSPStruct", "prev", (*(LinkHSPStruct*)0), prev);
-    F("LinkHSPStruct", "next", (*(LinkHSPStruct*)0), next);
-    F("LinkHSPStruct", "hsp_link", (*(LinkHSPStruct*)0), hsp_link);
-    F("LinkHSPStruct", "linked_set", (*(LinkHSPStruct*)0), linked_set);
-    F("LinkHSPStruct", "start_of_chain", (*(LinkHSPStruct*)0), start_of_chain);
-    F("LinkHSPStruct", "linked_to", (*(LinkHSPStruct*)0), linked_to);
-    F("LinkHSPStruct", "xsum", (*(LinkHSPStruct*)0), xsum);
-    F("LinkHSPStruct", "ordering_method", (*(LinkHSPStruct*)0), ordering_method);
-    F("LinkHSPStruct", "q_offset_trim", (*(LinkHSPStruct*)0), q_offset_trim);
-    F("LinkHSPStruct", "q_end_trim", (*(LinkHSPStruct*)0), q_end_trim);
-    F("LinkHSPStruct", "s_offset_trim", (*(LinkHSPStruct*)0), s_offset_trim);
-    F("LinkHSPStruct", "s_end_trim", (*(LinkHSPStruct*)0), s_end_trim);
-    R("LinkHelpStruct", sizeof((*(LinkHelpStruct*)0)), 0, _Alignof(__typeof__((*(LinkHelpStruct*)0))));
-    F("LinkHelpStruct", "ptr", (*(LinkHelpStruct*)0), ptr);
-    F("LinkHelpStruct", "q_off_trim", (*(LinkHelpStruct*)0), q_off_trim);
-    F("LinkHelpStruct", "s_off_trim", (*(LinkHelpStruct*)0), s_off_trim);
-    F("LinkHelpStruct", "sum", (*(LinkHelpStruct*)0), sum);
-    F("LinkHelpStruct", "maxsum1", (*(LinkHelpStruct*)0), maxsum1);
-    F("LinkHelpStruct", "next_larger", (*(LinkHelpStruct*)0), next_larger);
-    R("BlastLinkedHSPSet", sizeof((*(BlastLinkedHSPSet*)0)), 0, _Alignof(__typeof__((*(BlastLinkedHSPSet*)0))));
-    F("BlastLinkedHSPSet", "hsp", (*(BlastLinkedHSPSet*)0), hsp);
-    F("BlastLinkedHSPSet", "queryId", (*(BlastLinkedHSPSet*)0), queryId);
-    F("BlastLinkedHSPSet", "next", (*(BlastLinkedHSPSet*)0), next);
-    F("BlastLinkedHSPSet", "prev", (*(BlastLinkedHSPSet*)0), prev);
-    F("BlastLinkedHSPSet", "sum_score", (*(BlastLinkedHSPSet*)0), sum_score);
     K("eLinkSmallGaps@link_hsps", eLinkSmallGaps);
     K("eLinkLargeGaps@link_hsps", eLinkLargeGaps);
     K("eOrderingMethods@link_hsps", eOrderingMethods);

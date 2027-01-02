@@ -97,6 +97,14 @@ fn s_release<T>(array: &mut *mut T, allocated: &mut Boolean) {
 
 /// Not in the original: the arrays that the block frees. The others, whose flag is 0, are somebody else's
 impl BLAST_SequenceBlk {
+    /// The sequence used for the search
+    ///
+    /// # Safety
+    /// The sequence has to have a byte for each residue: those of nucleotides from a database are packed.
+    pub fn residues(&self) -> &[u8] {
+        if self.length <= 0 { &[] } else { unsafe { core::slice::from_raw_parts(self.sequence, self.length as usize) } }
+    }
+
     /// `sequence`, without a byte before it
     pub fn own_sequence(&mut self, sequence: CArray<u8>) {
         s_release(&mut self.sequence, &mut self.sequence_allocated);
