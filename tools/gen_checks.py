@@ -25,11 +25,14 @@ def private(mod, name, field):
 
 def record(tu, mod, name, e_, cexpr):
     """cexpr: C lvalue of the record, from a null pointer."""
-    C[tu].append(f'R("{name}", sizeof({cexpr}), 0, _Alignof(__typeof__({cexpr})))')
     path = rust(mod, name)
-    R.append(f'    rec!(out, "{name}", {path});')
-    count['records'] += 1
+    if name not in shorter:
+        C[tu].append(f'R("{name}", sizeof({cexpr}), 0, _Alignof(__typeof__({cexpr})))')
+        R.append(f'    rec!(out, "{name}", {path});')
+        count['records'] += 1
     for f in e_['fields']:
+        if f['name'] in shorter.get(name, ()):
+            continue
         if 'bits' in f:
             C[tu].append(f'B("{name}", "{f["name"]}", __typeof__({cexpr}), {f["name"]})')
             R.append(f'    bits!(out, "{name}", "{f["name"]}", {path}, set_{ident(f["name"])}, {ident(f["name"])});')
@@ -53,6 +56,11 @@ def same_layout(mod, name):
     return not k or 'repr(C' in k.group(1)
 
 
+shorter = {}                                            # structures without some of the last fields of C
+for l in open(f'{ROOT}/port/rewritten.txt'):
+    p = [x.strip() for x in l.split('|')]
+    if len(p) > 1 and p[1].startswith('-') and any(name == p[0] for _, name in m.records):
+        shorter.setdefault(p[0], set()).add(p[1][1:])
 gone = {l.split('|')[0].strip() for l in open(f'{ROOT}/port/rewritten.txt') if '| gone |' in l}
 for (mod, name), r in m.records.items():
     if name not in gone and e.keep(mod, name) and same_layout(mod, name):

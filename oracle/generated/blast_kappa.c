@@ -44,12 +44,6 @@ void oracle_report_blast_kappa(oracle_sink sink, void* ctx)
     F("BlastKappa_SequenceInfo", "prog_number", (*(BlastKappa_SequenceInfo*)0), prog_number);
     F("BlastKappa_SequenceInfo", "seq_src", (*(BlastKappa_SequenceInfo*)0), seq_src);
     F("BlastKappa_SequenceInfo", "seq_arg", (*(BlastKappa_SequenceInfo*)0), seq_arg);
-    R("BlastKappa_GappingParamsContext", sizeof((*(BlastKappa_GappingParamsContext*)0)), 0, _Alignof(__typeof__((*(BlastKappa_GappingParamsContext*)0))));
-    F("BlastKappa_GappingParamsContext", "scoringParams", (*(BlastKappa_GappingParamsContext*)0), scoringParams);
-    F("BlastKappa_GappingParamsContext", "gap_align", (*(BlastKappa_GappingParamsContext*)0), gap_align);
-    F("BlastKappa_GappingParamsContext", "sbp", (*(BlastKappa_GappingParamsContext*)0), sbp);
-    F("BlastKappa_GappingParamsContext", "localScalingFactor", (*(BlastKappa_GappingParamsContext*)0), localScalingFactor);
-    F("BlastKappa_GappingParamsContext", "prog_number", (*(BlastKappa_GappingParamsContext*)0), prog_number);
     K("KAPPA_BLASTP_NO_SEG_SEQUENCE@blast_kappa", KAPPA_BLASTP_NO_SEG_SEQUENCE);
     K("KAPPA_TBLASTN_NO_SEG_SEQUENCE@blast_kappa", KAPPA_TBLASTN_NO_SEG_SEQUENCE);
     K("SCALING_FACTOR@blast_kappa", SCALING_FACTOR);

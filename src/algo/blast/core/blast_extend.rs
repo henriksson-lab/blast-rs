@@ -288,7 +288,7 @@ pub fn s_blast_diag_clear(diag: &mut BLAST_DiagTable) -> i32 {
 }
 
 /// Description in blast_extend.h
-pub unsafe extern "C-unwind" fn blast_extend_word_new(
+pub extern "C-unwind" fn blast_extend_word_new(
     query_length: u32,
     word_params: &BlastInitialWordParameters,
     ewp_ptr: &mut Option<Box<Blast_ExtendWord>>,

@@ -195,9 +195,9 @@ pub fn blast_setup_preliminary_search_ex(qf: &Arc<dyn IQueryFactory>, options: &
         if query_data.get_num_queries() > 1 {
             NCBI_THROW!(CBlastException, eNotSupported, "Multiple queries cannot be specified with a PSSM");
         }
-        psi_blast_setup_score_block(sbp.view_mut(), pssm, &mut retval.m_Messages, options)?;
+        psi_blast_setup_score_block(CCoreMut::from(&mut *sbp), pssm, &mut retval.m_Messages, options)?;
     }
-    let sbp = Arc::new(sbp);
+    let sbp: Arc<TBlastScoreBlk> = Arc::from(sbp);
     internal_data.m_ScoreBlk = Some(sbp.clone());
 
     // Initialize callbacks needed for indexed search.
@@ -207,7 +207,7 @@ pub fn blast_setup_preliminary_search_ex(qf: &Arc<dyn IQueryFactory>, options: &
 
     if !retval.m_QuerySplitter.is_query_split() {
         let lut = CSetupFactory::create_lookup_table(&*query_data, &opts_memento, &sbp, &lookup_segments_wrap, internal_data.m_RpsData.as_deref(), seqsrc, num_threads)?;
-        internal_data.m_LookupTable = Some(Arc::new(lut));
+        internal_data.m_LookupTable = Some(Arc::from(lut));
     }
 
     internal_data.m_Diagnostics = Some(Arc::default());

@@ -48,6 +48,11 @@ pub struct LookupTableWrap {
     pub lookup_callback: T_Lookup_Callback,
 }
 
+// Safety: it owns the table like a `Box`. The pointers in the tables are to memory of the table itself, or of the database of an RPS
+// search, which nobody changes.
+unsafe impl Send for LookupTableWrap {}
+unsafe impl Sync for LookupTableWrap {}
+
 /// A structure that `LookupTableWrap` can have
 ///
 /// # Safety

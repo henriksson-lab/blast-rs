@@ -23,7 +23,6 @@ use ncbi_toolkit::corelib::ncbiexpt::{CException, catch_thrown};
 use ncbi_toolkit::corelib::ncbiobj::deref;
 use ncbi_toolkit::corelib::string;
 use ncbi_toolkit::objects::scoremat::CPssmWithParameters;
-use core::ptr::null_mut;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -137,7 +136,7 @@ impl CBlastTracebackSearch {
         let mut lookup_segments = CBlastSeqLoc::default();
         let mut sbp = CSetupFactory::create_score_block(&opts_memento, &*query_data, kIsPhiBlast.then_some(&mut lookup_segments), messages, None, internal_data.m_RpsData.as_deref())?;
         if let Some(pssm) = pssm {
-            psi_blast_setup_score_block(sbp.view_mut(), pssm, messages, opts)?;
+            psi_blast_setup_score_block(CCoreMut::from(&mut *sbp), pssm, messages, opts)?;
         }
 
         // 5. Create lookup table for PHI-BLAST
@@ -145,10 +144,10 @@ impl CBlastTracebackSearch {
             debug_assert!(!lookup_segments.is_empty());
             debug_assert!(internal_data.m_RpsData.is_none());
             let lut = CSetupFactory::create_lookup_table(&*query_data, &opts_memento, &sbp, &Arc::new(CBlastSeqLocWrap::new(lookup_segments)), None, None, 1)?;
-            internal_data.m_LookupTable = Some(Arc::new(lut));
+            internal_data.m_LookupTable = Some(Arc::from(lut));
         }
 
-        internal_data.m_ScoreBlk = Some(Arc::new(sbp));
+        internal_data.m_ScoreBlk = Some(Arc::from(sbp));
 
         // 6. Create diagnostics
         internal_data.m_Diagnostics = Some(Arc::default());
@@ -162,7 +161,6 @@ impl CBlastTracebackSearch {
     pub fn run_simple(&mut self) -> Result<Option<Box<BlastHSPResults>>, CException> {
         let mut internal_data = self.m_InternalData.borrow_mut();
         let memento = &self.m_OptsMemento;
-        let mut phi_lookup_table: *mut SPHIPatternSearchBlk = null_mut();
         let mut hsp_results = None;
         // Safety: this object keeps all these structures, and they are complete
         unsafe {
@@ -170,8 +168,8 @@ impl CBlastTracebackSearch {
             if blast_program_is_phi_blast(memento.m_ProgramType) != 0 {
                 let num_patterns_db = deref(self.m_DBscanInfo.as_ref())?.m_NumPatOccurInDB;
                 debug_assert!(num_patterns_db != kNoPhiBlastPattern);
-                phi_lookup_table = (*deref(internal_data.m_LookupTable.as_ref())?.get_pointer()).table_ptr();
-                (*phi_lookup_table).num_patterns_db = num_patterns_db;
+                let lookup_table = Arc::get_mut(deref(internal_data.m_LookupTable.as_mut())?).expect("the threads of the search have ended");
+                lookup_table.table_mut::<SPHIPatternSearchBlk>().num_patterns_db = num_patterns_db;
             } else {
                 internal_data.m_LookupTable = None;
             }
@@ -186,7 +184,7 @@ impl CBlastTracebackSearch {
             }
 
             let seq_src = deref(internal_data.m_SeqSrc.as_ref())?.get();
-            let score_blk = deref(internal_data.m_ScoreBlk.as_ref())?.get_pointer();
+            let mut score_blk = deref(internal_data.m_ScoreBlk.clone())?;
             let queries = deref(internal_data.m_Queries.as_ref())?.get_sequence_blk()?;
             let mut query_info = deref(internal_data.m_QueryInfo.as_ref())?.set_query_info()?;
             let mut hsp_stream = s_hsp_stream(deref(internal_data.m_HspStream.as_ref())?);
@@ -203,15 +201,17 @@ impl CBlastTracebackSearch {
                 &opts.m_EffLenOpts,
                 &opts.m_DbOpts,
                 Some(&opts.m_PSIBlastOpts),
-                score_blk,
+                &mut score_blk,
                 &mut hsp_stream,
                 internal_data.m_RpsData.as_ref().map(|r| r.get()),
-                phi_lookup_table.as_ref(),
+                internal_data.m_LookupTable.as_ref().map(|lookup_table| lookup_table.table::<SPHIPatternSearchBlk>()),
                 &mut hsp_results,
                 internal_data.m_FnInterrupt,
                 progress.as_mut(),
                 self.base.get_number_of_threads(),
             ));
+            drop((queries, query_info, hsp_stream));
+            internal_data.m_ScoreBlk = Some(score_blk);
             if status? != 0 {
                 NCBI_THROW!(CBlastException, eCoreBlastError, "Traceback failed");
             }
@@ -248,7 +248,7 @@ impl CBlastTracebackSearch {
         let internal_data = self.m_InternalData.borrow();
         blast_build_search_result_set(
             &query_ids,
-            deref(internal_data.m_ScoreBlk.as_ref())?.view(),
+            (&**deref(internal_data.m_ScoreBlk.as_ref())?).into(),
             (&*deref(internal_data.m_QueryInfo.as_ref())?.get_query_info()?).into(),
             program,
             aligns,

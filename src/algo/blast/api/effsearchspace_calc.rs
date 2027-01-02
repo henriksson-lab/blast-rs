@@ -81,7 +81,7 @@ impl CEffectiveSearchSpaceCalculator {
         blast_effective_lengths_parameters_new(&opts.m_EffLenOpts, db_num_bases, db_num_seqs, &mut eff_len_params);
         // Safety: the options, the statistics and the query data are complete
         let status = unsafe {
-            blast_calc_eff_lengths(m_Program, &opts.m_ScoringOpts, &*ptr(&eff_len_params), sbp.get_pointer().as_ref(), Some(&mut *query_info), None)
+            blast_calc_eff_lengths(m_Program, &opts.m_ScoringOpts, &*ptr(&eff_len_params), Some(sbp), Some(&mut *query_info), None)
         };
         drop(query_info);
         if status != 0 {

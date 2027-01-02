@@ -229,14 +229,12 @@ pub fn report(out: &mut Report) {
     fld!(out, "Blast_GumbelBlk", "Tau", blast_rs::algo::blast::core::blast_stat::Blast_GumbelBlk, tau);
     fld!(out, "Blast_GumbelBlk", "db_length", blast_rs::algo::blast::core::blast_stat::Blast_GumbelBlk, db_length);
     fld!(out, "Blast_GumbelBlk", "filled", blast_rs::algo::blast::core::blast_stat::Blast_GumbelBlk, filled);
-    rec!(out, "Blast_ScoreFreq", blast_rs::algo::blast::core::blast_stat::Blast_ScoreFreq);
     fld!(out, "Blast_ScoreFreq", "score_min", blast_rs::algo::blast::core::blast_stat::Blast_ScoreFreq, score_min);
     fld!(out, "Blast_ScoreFreq", "score_max", blast_rs::algo::blast::core::blast_stat::Blast_ScoreFreq, score_max);
     fld!(out, "Blast_ScoreFreq", "obs_min", blast_rs::algo::blast::core::blast_stat::Blast_ScoreFreq, obs_min);
     fld!(out, "Blast_ScoreFreq", "obs_max", blast_rs::algo::blast::core::blast_stat::Blast_ScoreFreq, obs_max);
     fld!(out, "Blast_ScoreFreq", "score_avg", blast_rs::algo::blast::core::blast_stat::Blast_ScoreFreq, score_avg);
     fld!(out, "Blast_ScoreFreq", "sprob0", blast_rs::algo::blast::core::blast_stat::Blast_ScoreFreq, sprob0);
-    fld!(out, "Blast_ScoreFreq", "sprob", blast_rs::algo::blast::core::blast_stat::Blast_ScoreFreq, sprob);
     rec!(out, "SBlastScoreMatrix", blast_rs::algo::blast::core::blast_stat::SBlastScoreMatrix);
     fld!(out, "SBlastScoreMatrix", "data", blast_rs::algo::blast::core::blast_stat::SBlastScoreMatrix, data);
     fld!(out, "SBlastScoreMatrix", "ncols", blast_rs::algo::blast::core::blast_stat::SBlastScoreMatrix, ncols);
@@ -805,12 +803,6 @@ pub fn report(out: &mut Report) {
     fld!(out, "BlastKappa_SequenceInfo", "prog_number", blast_rs::algo::blast::core::blast_kappa::BlastKappa_SequenceInfo, prog_number);
     fld!(out, "BlastKappa_SequenceInfo", "seq_src", blast_rs::algo::blast::core::blast_kappa::BlastKappa_SequenceInfo, seq_src);
     fld!(out, "BlastKappa_SequenceInfo", "seq_arg", blast_rs::algo::blast::core::blast_kappa::BlastKappa_SequenceInfo, seq_arg);
-    rec!(out, "BlastKappa_GappingParamsContext", blast_rs::algo::blast::core::blast_kappa::BlastKappa_GappingParamsContext);
-    fld!(out, "BlastKappa_GappingParamsContext", "scoringParams", blast_rs::algo::blast::core::blast_kappa::BlastKappa_GappingParamsContext, scoring_params);
-    fld!(out, "BlastKappa_GappingParamsContext", "gap_align", blast_rs::algo::blast::core::blast_kappa::BlastKappa_GappingParamsContext, gap_align);
-    fld!(out, "BlastKappa_GappingParamsContext", "sbp", blast_rs::algo::blast::core::blast_kappa::BlastKappa_GappingParamsContext, sbp);
-    fld!(out, "BlastKappa_GappingParamsContext", "localScalingFactor", blast_rs::algo::blast::core::blast_kappa::BlastKappa_GappingParamsContext, local_scaling_factor);
-    fld!(out, "BlastKappa_GappingParamsContext", "prog_number", blast_rs::algo::blast::core::blast_kappa::BlastKappa_GappingParamsContext, prog_number);
     rec!(out, "SNaHashLookupScanDiags", blast_rs::algo::blast::core::blast_nascan::SNaHashLookupScanDiags);
     fld!(out, "SNaHashLookupScanDiags", "not_pv", blast_rs::algo::blast::core::blast_nascan::SNaHashLookupScanDiags, not_pv);
     fld!(out, "SNaHashLookupScanDiags", "not_backbone", blast_rs::algo::blast::core::blast_nascan::SNaHashLookupScanDiags, not_backbone);

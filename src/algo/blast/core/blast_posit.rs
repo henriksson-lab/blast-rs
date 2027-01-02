@@ -1,6 +1,7 @@
 //! Port of `src/algo/blast/core/blast_posit.c` and `src/algo/blast/core/blast_posit.h` (NCBI BLAST+ 2.17.0).
 
 use core::ffi::CStr;
+use crate::algo::blast::core::c_array::CArray;
 use crate::algo::blast::composition_adjustment::nlm_linear_algebra::Nlm_DenseMatrix;
 use crate::algo::blast::core::blast_encoding::{BLASTAA_SEQ_CODE, BLASTAA_SIZE};
 use crate::algo::blast::core::blast_psi_priv::{_psi_update_lambda_k, kPSIScaleFactor, kPositScalingNumIterations, kPositScalingPercent};
@@ -106,12 +107,11 @@ pub fn kappa_compact_search_items_new<'a>(query: &'a [u8], sbp: &BlastScoreBlk) 
 /// (blast_psi_priv.c) or BlastScoreFreqCalc (blast_stat.c) or RPSFillScores
 /// (blast_stat.c)
 ///
-/// The probabilities in `return_sfp` are those in `score_array`. False if there are too many scores for it.
+/// False if there are too many scores for the array in `return_sfp`.
 pub fn fill_sfp(
     matrix: &Nlm_DenseMatrix<i32>,
     matrix_length: i32,
     query_prob_array: &[f64; BLASTAA_SIZE as usize],
-    score_array: &mut [f64; kScoreMatrixScoreRange as usize],
     return_sfp: &mut Blast_ScoreFreq,
 ) -> bool {
     let mut min_score: i32;
@@ -140,20 +140,21 @@ pub fn fill_sfp(
     if max_score - min_score >= kScoreMatrixScoreRange {
         return false;
     }
-    score_array.fill(0.0);
-    return_sfp.sprob = score_array.as_mut_ptr().wrapping_offset(-min_score as isize); /* center around 0 */
+    return_sfp.score_min = min_score;
+    return_sfp.score_max = max_score;
+    return_sfp.sprob0.fill(0.0);
     one_pos_frac = 1.0 / matrix_length as f64;
     for i in 0..matrix_length as usize {
         for k in trueCharPositions {
             let score = matrix[i][k as usize];
             if score >= min_score {
-                score_array[(score - min_score) as usize] += one_pos_frac * query_prob_array[k as usize];
+                *return_sfp.sprob_mut(score) += one_pos_frac * query_prob_array[k as usize];
             }
         }
     }
     return_sfp.score_avg = 0.0;
-    for (i, sprob) in (min_score..=max_score).zip(&*score_array) {
-        return_sfp.score_avg += i as f64 * sprob;
+    for score in min_score..=max_score {
+        return_sfp.score_avg += score as f64 * return_sfp.sprob(score);
     }
     true
 }
@@ -170,7 +171,7 @@ pub fn fill_sfp(
 ///
 /// # Safety
 /// The Karlin-Altschul parameters of `sbp` have to be set.
-pub unsafe fn impala_scale_matrix(
+pub fn impala_scale_matrix(
     compact_search: &Kappa_compactSearchItems,
     pos_matrix: &mut Nlm_DenseMatrix<i32>,
     pos_private_matrix: &mut Nlm_DenseMatrix<i32>,
@@ -192,8 +193,14 @@ pub unsafe fn impala_scale_matrix(
     let div_factor: f64; /* 1/scalefacor */
     /* score frequency pointers
     to compute lambda */
-    let mut return_sfp: Blast_ScoreFreq = core::mem::zeroed();
-    let mut score_array = Box::new([0.0; kScoreMatrixScoreRange as usize]); /* array of score probabilities */
+    let mut return_sfp = Blast_ScoreFreq {
+        score_min: 0,
+        score_max: 0,
+        obs_min: 0,
+        obs_max: 0,
+        score_avg: 0.0,
+        sprob0: CArray::with_defaults(kScoreMatrixScoreRange as usize),
+    };
 
     /* Bracket the values. */
     dim1 = compact_search.query.len() as i32;
@@ -214,10 +221,8 @@ pub unsafe fn impala_scale_matrix(
                 };
             }
 
-            fill_sfp(pos_matrix, dim1, &compact_search.standard_prob, &mut score_array, &mut return_sfp).then(|| {
-                // Safety: `score_array` has the probabilities
-                unsafe { blast_karlin_lambda_nr(&return_sfp, initial_lambda_guess) }
-            })
+            fill_sfp(pos_matrix, dim1, &compact_search.standard_prob, &mut return_sfp)
+                .then(|| blast_karlin_lambda_nr(&return_sfp, initial_lambda_guess))
         };
 
         first_time = true;
@@ -296,7 +301,7 @@ pub unsafe fn impala_scale_matrix(
 ///
 /// # Safety
 /// The Karlin-Altschul parameters of `sbp` have to be set.
-pub unsafe fn kappa_impala_scaling(
+pub fn kappa_impala_scaling(
     pos_search: &mut Kappa_posSearchItems,
     compact_search: &Kappa_compactSearchItems,
     scaling_factor: f64,

@@ -1,9 +1,7 @@
 //! Port of `src/algo/blast/core/blast_psi_priv.c` and `src/algo/blast/core/blast_psi_priv.h` (NCBI BLAST+ 2.17.0).
 
-use core::ptr::null_mut;
 use crate::algo::blast::composition_adjustment::matrix_frequency_data::blast_get_matrix_background_freq;
 use crate::algo::blast::composition_adjustment::nlm_linear_algebra::Nlm_DenseMatrix;
-use crate::algo::blast::core::c_array::ptr_mut;
 use crate::algo::blast::core::blast_def::SSeqRange;
 use crate::algo::blast::core::blast_dynarray::SDynamicUint4Array;
 use crate::algo::blast::core::blast_encoding::{AMINOACID_TO_NCBISTDAA, BLASTAA_SEQ_CODE, BLASTAA_SIZE};
@@ -1596,7 +1594,7 @@ pub fn _psi_scale_matrix(
             };
         }
         // Safety: that of this function
-        unsafe {
+        {
             _psi_update_lambda_k(pssm, query, std_probs, sbp);
             karlin_blk(&sbp.kbp_psi, 0).unwrap().lambda
         }
@@ -1665,7 +1663,7 @@ pub fn _psi_scale_matrix(
 ///
 /// # Safety
 /// The matrix of `sbp`, its name and the Karlin-Altschul parameters have to be set.
-pub unsafe fn _impala_scale_matrix(
+pub fn _impala_scale_matrix(
     query: &[u8],
     _std_probs: &[f64; BLASTAA_SIZE as usize],
     internal_pssm: &mut _PSIInternalPssmData,
@@ -1763,21 +1761,18 @@ pub fn _psi_compute_score_probabilities(
 
     let mut score_freqs = blast_score_freq_new(min_score, max_score)?; /* score frequencies */
     let freqs = &mut *score_freqs;
-    let sprob = freqs.sprob0.as_mut()?;
 
     freqs.obs_min = min_score;
     freqs.obs_max = max_score;
     for (aa, k_score) in scores() {
         /* Increment the weight for the score in position p, residue r */
-        sprob[(k_score - min_score) as usize] += std_probs[aa as usize] / effective_length as f64;
+        *freqs.sprob_mut(k_score) += std_probs[aa as usize] / effective_length as f64;
     }
 
     debug_assert!(freqs.score_avg == 0.0);
-    for (s, sprob) in (min_score..=max_score).zip(&sprob[..]) {
-        freqs.score_avg += s as f64 * *sprob;
+    for s in min_score..=max_score {
+        freqs.score_avg += s as f64 * freqs.sprob(s);
     }
-    /* the writes above went through the array itself, so the pointer is taken again */
-    freqs.sprob = sprob.as_mut_ptr().wrapping_offset(-(min_score as isize));
 
     Some(score_freqs)
 }
@@ -1794,16 +1789,16 @@ pub fn _psi_compute_score_probabilities(
 ///
 /// # Safety
 /// The Karlin-Altschul parameters of `sbp` have to be set.
-pub unsafe fn _psi_update_lambda_k(
+pub fn _psi_update_lambda_k(
     pssm: &Nlm_DenseMatrix<i32>,
     query: &[u8],
     std_probs: &[f64; BLASTAA_SIZE as usize],
     sbp: &mut BlastScoreBlk,
 ) {
-    let mut score_freqs = _psi_compute_score_probabilities(pssm, query, std_probs, sbp);
+    let score_freqs = _psi_compute_score_probabilities(pssm, query, std_probs, sbp);
 
     /* Calculate lambda and K */
-    blast_karlin_blk_ungapped_calc(sbp.kbp_psi.as_mut().map_or(null_mut(), |blks| ptr_mut(&mut blks[0])), ptr_mut(&mut score_freqs));
+    blast_karlin_blk_ungapped_calc(sbp.kbp_psi.as_mut().and_then(|blks| blks[0].as_deref_mut()), score_freqs.as_deref());
 
     debug_assert!(sbp.kbp_ideal.is_some());
     debug_assert!(karlin_blk(&sbp.kbp_psi, 0).is_some());

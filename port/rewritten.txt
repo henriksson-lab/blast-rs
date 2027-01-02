@@ -425,3 +425,11 @@ s_SortChains | -num_queries | the slice has the length
 s_WindowInfoFree | gone | the window owns its alignments
 BlastHSPMapperData | gone | it owns the chains as BlastMappingResults
 s_BlastFindValidKarlinBlk | -kbp_ret | the result of the function, as the number of the error otherwise is
+Blast_ScoreFreq | -sprob | the last field of the structure: a pointer into sprob0, to before its beginning. The method sprob() takes a score
+Blast_FillResidueProbability | -length | the slice has the length
+RPSFillScores | -scoreArray | the array is in the structure returned
+RPSFillScores | -return_sfp | returned
+RPSFillScores | -matrixLength | the slice has the length
+RPSRescalePssm | -rps_query_length | the slice has the length
+RPSRescalePssm | -db_seq_length | the slice has the length
+fillSfp | -scoreArray | the array is in return_sfp

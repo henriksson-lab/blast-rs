@@ -1,5 +1,6 @@
 //! Port of `include/algo/blast/core/blast_setup.h` and `src/algo/blast/core/blast_setup.c` (NCBI BLAST+ 2.17.0).
 
+use std::sync::Arc;
 use crate::algo::blast::core::blast_stat::KbpArray;
 use crate::algo::blast::core::blast_stat::karlin_blk_of;
 use core::ffi::CStr;
@@ -364,7 +365,7 @@ pub unsafe extern "C-unwind" fn blast_score_blk_matrix_init(
     status
 }
 
-pub unsafe fn s_jumper_score_blk_fill(
+pub fn s_jumper_score_blk_fill(
     sbp: &mut BlastScoreBlk,
     query_info: &BlastQueryInfo,
     error_return: Option<&mut Vec<Blast_Message>>,
@@ -507,7 +508,7 @@ pub unsafe fn blast_setup_score_blk_init(
 /// @param score_blk optional properly set up BlastScoreBlk structure (may be
 /// NULL)[in]
 /// @return If no valid queries are found, 1 is returned, otherwise 0.
-pub unsafe extern "C-unwind" fn blast_setup_validate(
+pub extern "C-unwind" fn blast_setup_validate(
     query_info: &BlastQueryInfo,
     score_blk: Option<&BlastScoreBlk>,
 ) -> i16 {
@@ -701,7 +702,7 @@ pub fn s_get_effective_search_space_for_context(
 /// @param query_info The query information block, which stores the effective
 ///                   search spaces for all queries [in] [out]
 /// @param blast_message Error message [out]
-pub unsafe fn blast_calc_eff_lengths(
+pub fn blast_calc_eff_lengths(
     program_number: EBlastProgramType,
     scoring_options: &BlastScoringOptions,
     eff_len_params: &BlastEffectiveLengthsParameters,
@@ -714,7 +715,7 @@ pub unsafe fn blast_calc_eff_lengths(
     let mut index: i32; /* loop index. */
     let db_num_seqs: i32; /* number of sequences in database. */
     let mut db_length: i64; /* total length of database. */
-    let eff_len_options: *const BlastEffectiveLengthsOptions = eff_len_params.options;
+    let eff_len_options = eff_len_params.options;
 
     let Some(sbp) = sbp else {
         return -1;
@@ -737,7 +738,7 @@ pub unsafe fn blast_calc_eff_lengths(
      * This situation can occur in the initial set up for a non-database search,
      * where each subject is treated as an individual database.
      */
-    if db_length == 0 && blast_effective_lengths_options_is_search_space_set(eff_len_options.as_ref()) == 0 {
+    if db_length == 0 && blast_effective_lengths_options_is_search_space_set(Some(eff_len_options)) == 0 {
         return 0;
     }
 
@@ -909,19 +910,19 @@ pub extern "C-unwind" fn blast_get_subject_totals(
 /// @param hit_params Parameters for saving hits [out]
 /// @param eff_len_params Parameters for search space calculations [out]
 /// @param gap_align Gapped alignment information and allocated memory [out]
-pub unsafe extern "C-unwind" fn blast_gap_align_set_up(
+pub unsafe extern "C-unwind" fn blast_gap_align_set_up<'a>(
     program_number: EBlastProgramType,
     seq_src: Option<&BlastSeqSrc>,
-    scoring_options: &BlastScoringOptions,
-    eff_len_options: &BlastEffectiveLengthsOptions,
-    ext_options: &BlastExtensionOptions,
-    hit_options: &BlastHitSavingOptions,
+    scoring_options: &'a BlastScoringOptions,
+    eff_len_options: &'a BlastEffectiveLengthsOptions,
+    ext_options: &'a BlastExtensionOptions,
+    hit_options: &'a BlastHitSavingOptions,
     query_info: &mut BlastQueryInfo,
-    sbp: *mut BlastScoreBlk,
-    score_params: &mut Option<Box<BlastScoringParameters>>,
-    ext_params: &mut Option<Box<BlastExtensionParameters>>,
-    hit_params: &mut Option<Box<BlastHitSavingParameters>>,
-    eff_len_params: &mut Option<Box<BlastEffectiveLengthsParameters>>,
+    sbp: &mut Arc<BlastScoreBlk>,
+    score_params: &mut Option<Box<BlastScoringParameters<'a>>>,
+    ext_params: &mut Option<Box<BlastExtensionParameters<'a>>>,
+    hit_params: &mut Option<Box<BlastHitSavingParameters<'a>>>,
+    eff_len_params: &mut Option<Box<BlastEffectiveLengthsParameters<'a>>>,
     gap_align: &mut Option<Box<BlastGapAlignStruct>>,
 ) -> i16 {
     let mut status: i16 = 0;
@@ -937,14 +938,17 @@ pub unsafe extern "C-unwind" fn blast_gap_align_set_up(
         }
 
         /* Set the database length for new FSC */
-        if (*sbp).gbp.is_some() {
+        if sbp.gbp.is_some() {
             let mut dbl: i64 = total_length;
             /* Override the database length or set one (e.g., blast2seq). */
             if (*eff_len_options).db_length != 0 {
                 dbl = (*eff_len_options).db_length;
             }
-            (&mut (*sbp).gbp).as_mut().unwrap().db_length =
-                if blast_subject_is_translated(program_number) != 0 { dbl / 3 } else { dbl };
+            let dbl = if blast_subject_is_translated(program_number) != 0 { dbl / 3 } else { dbl };
+            /* C writes it in each thread; here the first change gives each its own block */
+            if sbp.gbp.as_ref().is_some_and(|gbp| gbp.db_length != dbl) {
+                Arc::make_mut(sbp).gbp.as_mut().unwrap().db_length = dbl;
+            }
         }
 
         if total_length > 0 {
@@ -970,7 +974,7 @@ pub unsafe extern "C-unwind" fn blast_gap_align_set_up(
     blast_effective_lengths_parameters_new(eff_len_options, total_length, num_seqs, eff_len_params);
     /* Effective lengths are calculated for all programs except PHI BLAST. */
     status =
-        blast_calc_eff_lengths(program_number, scoring_options, &*ptr(eff_len_params), sbp.as_ref(), Some(query_info), None);
+        blast_calc_eff_lengths(program_number, scoring_options, &*ptr(eff_len_params), Some(sbp), Some(query_info), None);
     if status != 0 {
         *eff_len_params = None;
         return status;
@@ -991,7 +995,7 @@ pub unsafe extern "C-unwind" fn blast_gap_align_set_up(
         return status;
     }
 
-    if (*sbp).gbp.is_some() {
+    if sbp.gbp.is_some() {
         min_subject_length = blast_seq_src_get_min_seq_len(seq_src.expect("there are subjects")) as u32;
         if blast_subject_is_translated(program_number) != 0 {
             min_subject_length /= 3;
@@ -1050,7 +1054,7 @@ pub unsafe extern "C-unwind" fn blast_one_subject_update_parameters(
     query_info: &mut BlastQueryInfo,
     sbp: &BlastScoreBlk,
     hit_params: &mut BlastHitSavingParameters,
-    word_params: *mut BlastInitialWordParameters,
+    word_params: Option<&mut BlastInitialWordParameters>,
     eff_len_params: &mut BlastEffectiveLengthsParameters,
 ) -> i16 {
     let mut status: i16 = 0;
@@ -1064,7 +1068,7 @@ pub unsafe extern "C-unwind" fn blast_one_subject_update_parameters(
     /* FIXME */
     blast_hit_saving_parameters_update(program_number, sbp, &*query_info, subject_length as i32, 0, hit_params);
 
-    if !word_params.is_null() {
+    if let Some(word_params) = word_params {
         /* Update cutoff scores in initial word parameters */
         blast_initial_word_parameters_update(
             program_number,
@@ -1072,10 +1076,10 @@ pub unsafe extern "C-unwind" fn blast_one_subject_update_parameters(
             sbp,
             &*query_info,
             subject_length,
-            &mut *word_params,
+            word_params,
         );
         /* Update the parameters for linking HSPs, if necessary. */
-        blast_link_hsp_parameters_update(&*word_params, hit_params, scoring_options.gapped_calculation);
+        blast_link_hsp_parameters_update(word_params, hit_params, scoring_options.gapped_calculation);
     }
     status
 }

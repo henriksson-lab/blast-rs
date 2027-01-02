@@ -25,7 +25,7 @@ use crate::algo::blast::core::blast_def::TInterruptFnPtr;
 use crate::algo::blast::core::blast_engine::blast_run_preliminary_search_with_interrupt;
 use crate::algo::blast::core::blast_hspstream::*;
 use crate::algo::blast::core::blast_message::*;
-use crate::algo::blast::core::blast_stat::BlastScoreBlk;
+use crate::algo::blast::core::blast_stat::{BlastScoreBlk, blast_score_blk_check};
 use crate::algo::blast::core::blast_util::{s_blast_progress_new, s_blast_progress_reset};
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE};
 use ncbi_toolkit::corelib::ncbiexpt::{CException, catch_thrown};
@@ -40,11 +40,13 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 /// `CPrelimSearchRunner`: Functor to run the preliminary stage of the BLAST search
-fn c_prelim_search_runner(internal_data: &SInternalData, query_info: &mut BlastQueryInfo, opts_memento: &CBlastOptionsMemento) -> Result<i32, CException> {
+///
+/// The core changes the scoring block: `internal_data` has the result afterwards.
+fn c_prelim_search_runner(internal_data: &mut SInternalData, query_info: &mut BlastQueryInfo, opts_memento: &CBlastOptionsMemento) -> Result<i32, CException> {
     catch_thrown(|| x_prelim_search_runner(internal_data, query_info, opts_memento))?
 }
 
-fn x_prelim_search_runner(internal_data: &SInternalData, query_info: &mut BlastQueryInfo, opts_memento: &CBlastOptionsMemento) -> Result<i32, CException> {
+fn x_prelim_search_runner(internal_data: &mut SInternalData, query_info: &mut BlastQueryInfo, opts_memento: &CBlastOptionsMemento) -> Result<i32, CException> {
     let mut progress = internal_data.m_ProgressMonitor;
     let queries = deref(internal_data.m_Queries.as_ref())?.get_sequence_blk()?;
     let opts = opts_memento.read();
@@ -57,8 +59,8 @@ fn x_prelim_search_runner(internal_data: &SInternalData, query_info: &mut BlastQ
             query_info,
             deref(internal_data.m_SeqSrc.as_ref())?.get(),
             &opts.m_ScoringOpts,
-            deref(internal_data.m_ScoreBlk.as_ref())?.get_pointer(),
-            &*deref(internal_data.m_LookupTable.as_ref())?.get_pointer(),
+            deref(internal_data.m_ScoreBlk.as_mut())?,
+            deref(internal_data.m_LookupTable.as_ref())?,
             &opts.m_InitWordOpts,
             &opts.m_ExtnOpts,
             &opts.m_HitSaveOpts,
@@ -98,12 +100,14 @@ impl CPrelimSearchThread {
         Ok(CPrelimSearchThread { m_InternalData, m_QueryInfo })
     }
 
-    fn main(mut self, opts_memento: &CBlastOptionsMemento) -> Result<i32, CException> {
-        match c_prelim_search_runner(&self.m_InternalData, &mut self.m_QueryInfo, opts_memento) {
+    /// The status, and the scoring block as the core left it
+    fn main(mut self, opts_memento: &CBlastOptionsMemento) -> (Result<i32, CException>, Option<Arc<TBlastScoreBlk>>) {
+        let result = match c_prelim_search_runner(&mut self.m_InternalData, &mut self.m_QueryInfo, opts_memento) {
             Err(e) if e.is("CSeqDBException", CSeqDBException::eTooManyOpenFiles) => Ok(BLASTERR_DB_TOO_MANY_OPEN_FILES),
             Err(e) if e.is_a("CSeqDBException") => Ok(BLASTERR_DB_MEMORY_MAP),
             result => result,
-        }
+        };
+        (result, self.m_InternalData.m_ScoreBlk)
     }
 }
 
@@ -202,7 +206,7 @@ impl CBlastPrelimSearch {
     }
 
     /// Runs the preliminary search in multi-threaded mode
-    fn x_launch_multi_threaded_search(&self, internal_data: &SInternalData) -> Result<(), CException> {
+    fn x_launch_multi_threaded_search(&self, internal_data: &mut SInternalData) -> Result<(), CException> {
         let num_threads = self.get_number_of_threads();
         let opts_memento = self.m_Options.create_snapshot();
         let seqsrc = deref(self.m_InternalData.borrow().m_SeqSrc.clone())?;
@@ -228,7 +232,8 @@ impl CBlastPrelimSearch {
 
         // Thread is guaranteed to return NULL unless there was an error; the last error counts
         let mut err_code = 0;
-        for result in results {
+        for (result, score_blk) in results {
+            internal_data.m_ScoreBlk = score_blk;
             let result = result? as i16;
             if result != 0 {
                 err_code = result;
@@ -249,11 +254,12 @@ impl CBlastPrelimSearch {
     }
 
     /// Searches with one or more threads
-    fn x_search(&self, internal_data: &SInternalData, opts_memento: &CBlastOptionsMemento) -> Result<(), CException> {
+    fn x_search(&self, internal_data: &mut SInternalData, opts_memento: &CBlastOptionsMemento) -> Result<(), CException> {
         if self.is_multi_threaded() {
             return self.x_launch_multi_threaded_search(internal_data);
         }
-        let mut query_info = deref(internal_data.m_QueryInfo.as_ref())?.set_query_info()?;
+        let query_data = deref(internal_data.m_QueryInfo.clone())?;
+        let mut query_info = query_data.set_query_info()?;
         let retval = c_prelim_search_runner(internal_data, &mut query_info, opts_memento)?;
         if retval != 0 {
             NCBI_THROW!(CBlastException, eCoreBlastError, blast_error_code2_string(retval as i16));
@@ -294,8 +300,8 @@ impl CBlastPrelimSearch {
                     unsafe { get_db_index_run_search_fn()(&chunk_queries, &opts.m_LutOpts, &opts.m_InitWordOpts)? };
                     drop(opts);
 
-                    let chunk_data = chunk_data.borrow().clone();
-                    self.x_search(&chunk_data, &opts_memento)?;
+                    let mut chunk_data = chunk_data.borrow().clone();
+                    self.x_search(&mut chunk_data, &opts_memento)?;
                     drop(chunk_queries);
 
                     let from = deref(chunk_data.m_HspStream.as_ref())?;
@@ -332,21 +338,24 @@ impl CBlastPrelimSearch {
                 self.m_InternalData.borrow_mut().m_Queries = Some(query_data);
             }
         } else {
-            let internal_data = self.m_InternalData.borrow().clone();
+            let mut internal_data = self.m_InternalData.borrow().clone();
             get_db_index_set_using_threads_fn()(self.is_multi_threaded());
             let opts = opts_memento.read();
             // Safety: the sequences exist until the search below ends
-            let queries = deref(internal_data.m_Queries.as_ref())?.get_sequence_blk()?;
+            let query_data = deref(internal_data.m_Queries.clone())?;
+            let queries = query_data.get_sequence_blk()?;
             unsafe { get_db_index_run_search_fn()(&queries, &opts.m_LutOpts, &opts.m_InitWordOpts)? };
             drop(opts);
-            self.x_search(&internal_data, &opts_memento)?;
+            self.x_search(&mut internal_data, &opts_memento)?;
+            self.m_InternalData.borrow_mut().m_ScoreBlk = internal_data.m_ScoreBlk;
         }
         Ok(self.m_InternalData.clone())
     }
 
     /// Checks that internal data is adequate to run the preliminary search; 0 if so
     pub fn check_internal_data(&self) -> Result<i32, CException> {
-        Ok(deref(self.m_InternalData.borrow().m_ScoreBlk.as_ref())?.check())
+        // Safety: it only reads the structure
+        Ok(blast_score_blk_check(self.m_InternalData.borrow().m_ScoreBlk.as_deref()))
     }
 
     /// Return HSPs computed in the preliminary search.
@@ -409,7 +418,7 @@ impl CBlastPrelimSearch {
             let query_loc = local_query_data.get_seq_loc(i)?;
             let query_length = local_query_data.get_seq_length(i)? as TSeqPos;
             if let Some(mut hit_list) = hit_list {
-                s_get_bit_scores(&mut hit_list, gapped_cal, sbp.view());
+                s_get_bit_scores(&mut hit_list, gapped_cal, (&*sbp).into());
                 blast_prelmin_search_hit_list_to_std_seg(program, &mut hit_list, &query_loc, query_length, &*s_seqInfoSrc, seg_list)?;
             }
         }

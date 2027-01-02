@@ -37,11 +37,12 @@ for f, s in src.items():
     mod = ('ncbi_toolkit::' if '/ncbi-toolkit/' in f else 'crate::') + f.rpartition('/src/')[2][:-3].replace('/', '::').removesuffix('::mod')
     for n, t in re.findall(r'(?m)^pub type (\w+) = (\w+);', s):
         alias[n] = t
-    for k in re.finditer(r'(?ms)^pub (struct|union) (\w+) \{\n(.*?)^\}', s):
+    for k in re.finditer(r'(?ms)^pub (struct|union) (\w+)(?:<\'a>)? \{\n(.*?)^\}', s):
         if k.group(1) == 'struct' and '#[repr(C)]' in s[s.rfind('\n\n', 0, k.start()):k.start()]:
             structs[k.group(2)] = (mod, [(a, t.strip()) for a, t in re.findall(r'(?m)^    pub (\w+): (.*),$', k.group(3))])
 
 
+structs['Blast_ScoreFreq'][1][:] = [x for x in structs['Blast_ScoreFreq'][1] if x[0] not in ('score_min', 'score_max')]  # C does not always set these
 structs['GapEditScript'][1].append(('size()', 'i32'))  # its fields are private
 
 
@@ -66,7 +67,7 @@ for n, i in TYPES.items():
         b = base(t)
         if b in SCALAR:
             dump.append(f'            o("{n}.{a}", {bits(f"(*p).{a}", t)});')
-        elif t.startswith('*') or t.startswith('Option<') or b.startswith('Option<'):
+        elif t[0] in '*&' or t.startswith('Option<') or b.startswith('Option<'):
             dump.append(f'            o("{n}.{a}?", (*(&raw const (*p).{a} as *const usize) != 0) as u64);')
         elif b in structs:
             dump.append(f'            dump({TYPES[b]}, (&raw const (*p).{a}).cast(), o);')
@@ -105,7 +106,7 @@ for i, r in enumerate(rows):
         untraced.append(r['c_name'])
         continue
     ps = [re.match(r'(?:mut )?(\w+): (.*)', p, re.S).groups() for p in split(k.group(1))]
-    ps = [(a, re.sub(r'\s+', ' ', t)) for a, t in ps]
+    ps = [(a, re.sub(r"<'\w+>", '', re.sub(r'\s+', ' ', t))) for a, t in ps]
     cps = [c.get('name') for c in n['inner'] if c['kind'] == 'ParmVarDecl']
     void = {c.get('name') for c in n['inner'] if c['kind'] == 'ParmVarDecl' and re.fullmatch(r'(const )?void \*', c['type']['qualType'])}
     left = rewritten.get(r['c_name'], set())
@@ -133,6 +134,9 @@ for i, r in enumerate(rows):
 
     def ref(a, t):
         """For a reference: its address, taken before the call, and the type of pointer it would be in C"""
+        if m := re.match(r'&(?:mut )?Arc<(\w+)>$', t):
+            pre.append(f'let trace_{a}: *const std::sync::Arc<_> = core::ptr::from_ref(&*{a});')        # the structure may be another one afterwards
+            return f'std::sync::Arc::as_ptr(&*trace_{a})', f'*mut {m.group(1)}'
         m = re.match(r'(Option<)?&(?:\'\w+ )?(mut )?(?:\[(\w+)(?:; [^]]*)?\]|(\w+))>?$', t)
         if not m or m.group(4) == 'CStr':
             return a, t

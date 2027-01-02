@@ -2702,7 +2702,7 @@ pub unsafe extern "C-unwind" fn jumper_gapped_alignment_compressed_with_tracebac
 }
 
 /// Test whether an HSP should be saved
-pub unsafe extern "C-unwind" fn jumper_good_align(
+pub extern "C-unwind" fn jumper_good_align(
     gap_align: &BlastGapAlignStruct,
     hit_params: &BlastHitSavingParameters,
     num_identical: i32,

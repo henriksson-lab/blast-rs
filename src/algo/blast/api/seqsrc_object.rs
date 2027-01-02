@@ -266,7 +266,7 @@ pub fn seq_src_new<T: ISeqSrc + 'static>(data: T, error: Option<string>) -> CSeq
     CSeqSrc(BlastSeqSrc::new(Some(Box::new(SFunctions(data))), error.map(|error| CText::from(&error[..]))))
 }
 
-/// `CStructWrapper<BlastSeqSrc>`: owner of a source of sequences.
+/// Owner of a source of sequences.
 ///
 /// One thread at a time can use it: it isn't `Sync`. `copy()` makes one for another thread.
 pub struct CSeqSrc(Box<BlastSeqSrc>);

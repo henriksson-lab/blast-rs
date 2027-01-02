@@ -158,6 +158,8 @@ for key, (s, p, rf) in seen.items():
     sig = re.sub(r'\s+', ' ', re.sub(r'\bmut (?=\w+:)', '', s[p:s.index('{', p)])).strip()
     sig = sig.replace('( ', '(').replace(', )', ')').replace(',)', ')').replace(' )', ')')
     sig = re.sub(r'Option<CText>', '*mut c_char', re.sub(r'Option<TextRef>|\bTextRef\b', '*const c_char', sig))
+    sig = re.sub(r"<'\w+>|'\w+ ", '', sig)
+    sig = re.sub(r'(&(?:mut )?)Arc<(\w+)>', r'\1\2', sig)                                                                         # a shared structure
     sig = re.sub(r'Option<Box<(\w+)>>|Box<(\w+)>', lambda k: '*mut ' + (k[1] or k[2]), sig)                                  # what is passed like a pointer
     sig = re.sub(r'Option<&mut ((?:\*mut )?\w+)>|&mut ((?:\*mut )?\w+)', lambda k: '*mut ' + (k[1] or k[2]), sig)
     sig = re.sub(r'Option<&(\w+)>|&(\w+)', lambda k: '*ref ' + (k[1] or k[2]), sig)

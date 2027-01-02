@@ -4,7 +4,7 @@ use core::num::NonZeroUsize;
 use core::ffi::{CStr, c_char};
 use std::io::BufRead;
 use core::ptr::null_mut;
-use crate::algo::blast::core::c_array::{CArray, CText, TextRef, ptr_mut, text_ptr};
+use crate::algo::blast::core::c_array::{CArray, CText, TextRef, text_ptr};
 use crate::algo::blast::core::blast_encoding::{AMINOACID_TO_NCBISTDAA, BLASTAA_SEQ_CODE, BLASTAA_SIZE, BLASTNA_SEQ_CODE, BLASTNA_SIZE, BLASTNA_TO_NCBI4NA, IUPACNA_TO_BLASTNA, IUPACNA_TO_NCBI4NA, NCBI4NA_SEQ_CODE};
 use crate::algo::blast::core::blast_message::{Blast_Message, blast_message_write, eBlastSevError, eBlastSevWarning, kBlastErrMsg_CantCalculateUngappedKAParams, kBlastMessageNoContext};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_query_is_pssm, blast_query_is_translated, eBlastTypeBlastx, eBlastTypeRpsTblastn, eBlastTypeTblastx};
@@ -14,7 +14,7 @@ use crate::algo::blast::core::boost_erf::erf_c;
 use crate::algo::blast::core::matrix_freq_ratios::_psi_matrix_frequency_ratios_new;
 use crate::algo::blast::core::ncbi_math::{blast_expm1, blast_gcd, blast_ln_factorial, blast_ln_gamma_int, blast_log1p, blast_nint, blast_powi, blast_romberg_integrate};
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT2_MAX, INT2_MIN, INT4_MAX, INT4_MIN, MAX, TRUE};
-use ncbi_toolkit::c_compat::{HUGE_VAL, exp, getenv, log, path_of_bytes, post_inc, pre_inc};
+use ncbi_toolkit::c_compat::{HUGE_VAL, exp, getenv, log, path_of_bytes, post_inc};
 use ncbi_toolkit::c_number::{sscanf_int, strtod};
 use ncbi_toolkit::STR;
 use ncbi_toolkit::util::tables::raw_scoremat::{ncbism_get_score, ncbism_get_standard_matrix};
@@ -111,6 +111,7 @@ pub const BLAST_SCORE_MAX: i32 = INT2_MAX;
 /// Holds score frequencies used in calculation
 /// of Karlin-Altschul parameters for an ungapped search.
 #[repr(C)]
+#[derive(Clone)]
 pub struct Blast_ScoreFreq {
     /// lowest allowed scores
     pub score_min: i32,
@@ -123,9 +124,24 @@ pub struct Blast_ScoreFreq {
     /// average score, must be negative for local alignment.
     pub score_avg: f64,
     /// arrays for frequency of given score
-    pub sprob0: Option<CArray<f64>>,
-    /// arrays for frequency of given score, shifted down by score_min.
-    pub sprob: *mut f64,
+    /// (`sprob()` has them by score)
+    pub sprob0: CArray<f64>,
+}
+
+impl Blast_ScoreFreq {
+    /// frequency of given score
+    pub fn sprob(&self, score: i32) -> f64 {
+        self.sprob0[(score - self.score_min) as usize]
+    }
+
+    pub fn sprob_mut(&mut self, score: i32) -> &mut f64 {
+        &mut self.sprob0[(score - self.score_min) as usize]
+    }
+
+    /// The frequencies of the scores from `low` to `high`
+    pub fn sprobs(&self, low: i32, high: i32) -> &[f64] {
+        &self.sprob0[(low - self.score_min) as usize..=(high - self.score_min) as usize]
+    }
 }
 
 /// Scoring matrix used in BLAST
@@ -193,6 +209,24 @@ pub struct SPositionMatrix {
     pub lambda: f64,
 }
 
+// Safety: `data` is this structure's own, or those of a database or of the function that lent them, which outlive the use of the
+// structure; only the owner of the structure changes them
+unsafe impl Send for SPositionMatrix {}
+unsafe impl Sync for SPositionMatrix {}
+
+impl Clone for SPositionMatrix {
+    /// With scores of its own, unless they are somebody else's
+    fn clone(&self) -> Self {
+        let mut data = self.data;
+        if self.freqs.is_some() && !data.is_null() {
+            // Safety: as for `drop()`
+            let own = unsafe { &*(&raw const self.data).cast::<PssmRows<i32>>() };
+            data = pssm_rows_ptr(&mut core::mem::ManuallyDrop::new(own.clone()));
+        }
+        SPositionMatrix { data, ncols: self.ncols, nrows: self.nrows, freqs: self.freqs.clone(), lambda: self.lambda }
+    }
+}
+
 impl Drop for SPositionMatrix {
     fn drop(&mut self) {
         if self.freqs.is_some() && !self.data.is_null() {
@@ -221,6 +255,7 @@ pub fn lend_pssm_data(sbp: &mut BlastScoreBlk, data: *mut *mut i32) {
 
 /// Scoring matrix data used in PSI-BLAST
 #[repr(C)]
+#[derive(Clone)]
 pub struct SPsiBlastScoreMatrix {
     /// position-specific score matrix
     pub pssm: Option<Box<SPositionMatrix>>,
@@ -321,6 +356,7 @@ impl KbpArray {
 }
 /// Structure used for scoring calculations.
 #[repr(C)]
+#[derive(Clone)]
 pub struct BlastScoreBlk {
     /// TRUE if alphabet_code is for a
     /// protein alphabet (e.g., ncbistdaa etc.), FALSE for nt. alphabets.
@@ -1112,7 +1148,7 @@ pub extern "C-unwind" fn s_psi_blast_score_matrix_new(ncols: usize) -> Box<SPsiB
 /// Check that score blk is valid, returns zero if it is.
 /// @param sbp ScoreBlk to check [in]
 /// @return zero if valid
-pub unsafe extern "C-unwind" fn blast_score_blk_check(sbp: Option<&BlastScoreBlk>) -> i32 {
+pub extern "C-unwind" fn blast_score_blk_check(sbp: Option<&BlastScoreBlk>) -> i32 {
     let mut index: i32 = 0;
     let mut found: Boolean = FALSE;
 
@@ -2188,9 +2224,8 @@ pub extern "C-unwind" fn blast_score_freq_new(score_min: i32, score_max: i32) ->
         return None;
     }
 
-    let mut sprob0: CArray<f64> = CArray::with_defaults((score_max - score_min + 1) as usize);
-    let sprob = sprob0.as_mut_ptr().wrapping_offset(-(score_min as isize)); /* center around 0 */
-    Some(Box::new(Blast_ScoreFreq { score_min, score_max, obs_min: 0, obs_max: 0, score_avg: 0.0, sprob0: Some(sprob0), sprob }))
+    let sprob0 = CArray::with_defaults((score_max - score_min + 1) as usize);
+    Some(Box::new(Blast_ScoreFreq { score_min, score_max, obs_min: 0, obs_max: 0, score_avg: 0.0, sprob0 }))
 }
 
 /// Calculates the score frequencies.
@@ -2200,13 +2235,12 @@ pub extern "C-unwind" fn blast_score_freq_new(score_min: i32, score_max: i32) ->
 /// @param rfp1 letter frequencies for first sequence (query) [in]
 /// @param rfp2 letter frequencies for second sequence (database) [in]
 /// @return zero on success
-pub unsafe extern "C-unwind" fn blast_score_freq_calc(
+pub extern "C-unwind" fn blast_score_freq_calc(
     sbp: Option<&BlastScoreBlk>,
     sfp: Option<&mut Blast_ScoreFreq>,
     rfp1: &Blast_ResFreq,
     rfp2: &Blast_ResFreq,
 ) -> i16 {
-    let matrix: *mut *mut i32;
     let mut score: i32;
     let mut obs_min: i32;
     let mut obs_max: i32;
@@ -2221,27 +2255,23 @@ pub unsafe extern "C-unwind" fn blast_score_freq_calc(
         return 1;
     };
 
-    if (*sbp).loscore < sfp.score_min || (*sbp).hiscore > sfp.score_max {
+    if sbp.loscore < sfp.score_min || sbp.hiscore > sfp.score_max {
         return 1;
     }
 
-    score = sfp.score_min;
-    while score <= sfp.score_max {
-        *sfp.sprob.wrapping_offset(score as isize) = 0.0;
-        score += 1;
-    }
+    sfp.sprob0.fill(0.0);
 
-    matrix = score_matrix(sbp).rows_ptr();
+    let matrix = score_matrix(sbp).data.as_ref().expect("the matrix has scores");
 
-    alphabet_start = (*sbp).alphabet_start;
-    alphabet_end = (alphabet_start as i32 + (*sbp).alphabet_size as i32) as i16;
+    alphabet_start = sbp.alphabet_start;
+    alphabet_end = (alphabet_start as i32 + sbp.alphabet_size as i32) as i16;
     index1 = alphabet_start;
     while index1 < alphabet_end {
         index2 = alphabet_start;
         while index2 < alphabet_end {
-            score = *(*matrix.offset(index1 as isize)).offset(index2 as isize);
-            if score >= (*sbp).loscore {
-                *sfp.sprob.wrapping_offset(score as isize) +=
+            score = matrix[index1 as usize][index2 as usize];
+            if score >= sbp.loscore {
+                *sfp.sprob_mut(score) +=
                     rfp1.prob0[index1 as usize] * rfp2.prob0[index2 as usize];
             }
             index2 += 1;
@@ -2254,8 +2284,8 @@ pub unsafe extern "C-unwind" fn blast_score_freq_calc(
     obs_min = obs_max;
     score = sfp.score_min;
     while score <= sfp.score_max {
-        if *sfp.sprob.wrapping_offset(score as isize) > 0.0 {
-            score_sum += *sfp.sprob.wrapping_offset(score as isize);
+        if sfp.sprob(score) > 0.0 {
+            score_sum += sfp.sprob(score);
             obs_max = score;
             if obs_min == BLAST_SCORE_MIN {
                 obs_min = score;
@@ -2270,8 +2300,8 @@ pub unsafe extern "C-unwind" fn blast_score_freq_calc(
     if score_sum > 0.0001 || score_sum < -0.0001 {
         score = obs_min;
         while score <= obs_max {
-            *sfp.sprob.wrapping_offset(score as isize) /= score_sum;
-            score_avg += score as f64 * *sfp.sprob.wrapping_offset(score as isize);
+            *sfp.sprob_mut(score) /= score_sum;
+            score_avg += score as f64 * sfp.sprob(score);
             score += 1;
         }
     }
@@ -2310,7 +2340,7 @@ pub unsafe extern "C-unwind" fn blast_score_freq_calc(
 /// @param lambda a Karlin-Altschul parameter [in]
 /// @param H a Karlin-Altschul parameter [in]
 /// @return K, another Karlin-Altschul parameter
-pub unsafe extern "C-unwind" fn blast_karlin_l_hto_k(sfp: &Blast_ScoreFreq, mut lambda: f64, h: f64) -> f64 {
+pub extern "C-unwind" fn blast_karlin_l_hto_k(sfp: &Blast_ScoreFreq, mut lambda: f64, h: f64) -> f64 {
     /*The next array stores the probabilities of getting each possible
     score in an alignment of fixed length; the array is shifted
     during part of the computation, so that
@@ -2371,7 +2401,7 @@ pub unsafe extern "C-unwind" fn blast_karlin_l_hto_k(sfp: &Blast_ScoreFreq, mut 
     high = sfp.obs_max;
     range = high - low;
 
-    prob_array_start_low = core::slice::from_raw_parts(sfp.sprob.wrapping_offset(low as isize), range as usize + 1);
+    prob_array_start_low = sfp.sprobs(low, high);
     /* Look for the greatest common divisor ("delta" in Appendix of PNAS 87 of
     Karlin&Altschul (1990) */
     i = 1;
@@ -2393,11 +2423,11 @@ pub unsafe extern "C-unwind" fn blast_karlin_l_hto_k(sfp: &Blast_ScoreFreq, mut 
     exp_minus_lambda = exp(-lambda);
 
     if low == -1 && high == 1 {
-        k = (*sfp.sprob.wrapping_offset((low * divisor) as isize)
-            - *sfp.sprob.wrapping_offset((high * divisor) as isize))
-            * (*sfp.sprob.wrapping_offset((low * divisor) as isize)
-                - *sfp.sprob.wrapping_offset((high * divisor) as isize))
-            / *sfp.sprob.wrapping_offset((low * divisor) as isize);
+        k = (sfp.sprob(low * divisor)
+            - sfp.sprob(high * divisor))
+            * (sfp.sprob(low * divisor)
+                - sfp.sprob(high * divisor))
+            / sfp.sprob(low * divisor);
         return k;
     }
 
@@ -2462,10 +2492,9 @@ pub unsafe extern "C-unwind" fn blast_karlin_l_hto_k(sfp: &Blast_ScoreFreq, mut 
         }
         oldsum2 = oldsum;
         oldsum = inner_sum;
-        outer_sum += {
-            inner_sum /= pre_inc!(iter_counter) as f64;
-            inner_sum
-        };
+        iter_counter += 1;
+        inner_sum /= iter_counter as f64;
+        outer_sum += inner_sum;
     }
     /*old code assumed that the later terms in sum were
     asymptotically comparable to those of a geometric
@@ -2549,8 +2578,8 @@ pub unsafe extern "C-unwind" fn blast_karlin_l_hto_k(sfp: &Blast_ScoreFreq, mut 
 /// converge to lambda = 0 and that is protected against overflow is
 /// more difficult.  So (despite the length of this comment) the Newton
 /// iteration on f(x) is the simpler solution.
-pub unsafe extern "C-unwind" fn nlm_karlin_lambda_nr(
-    probs: *mut f64,
+pub fn nlm_karlin_lambda_nr(
+    probs: &[f64],
     d: i32,
     low: i32,
     high: i32,
@@ -2569,6 +2598,9 @@ pub unsafe extern "C-unwind" fn nlm_karlin_lambda_nr(
     let mut is_newton: i32 = 0; /* we haven't yet taken a Newton step. */
 
     debug_assert!(d > 0);
+    debug_assert!(probs.len() as i32 == high - low + 1);
+    /* those of scores below zero, and the others */
+    let (below, from_zero) = probs.split_at(-low as usize);
 
     x0 = exp(-lambda0);
     x = if 0.0 < x0 && x0 < 1.0 { x0 } else { 0.5 };
@@ -2576,7 +2608,6 @@ pub unsafe extern "C-unwind" fn nlm_karlin_lambda_nr(
     k = 0;
     while k < itmax {
         /* all iteration indices k */
-        let mut i: i32;
         let mut g: f64;
         let fold: f64 = f;
         let was_newton: i32 = is_newton; /* If true, then the previous step was a */
@@ -2585,20 +2616,16 @@ pub unsafe extern "C-unwind" fn nlm_karlin_lambda_nr(
 
         /* Horner's rule for evaluating a polynomial and its derivative */
         g = 0.0;
-        f = *probs.offset(low as isize);
-        i = low + d;
-        while i < 0 {
+        f = below[0];
+        for prob in below.iter().step_by(d as usize).skip(1) {
             g = x * g + f;
-            f = f * x + *probs.offset(i as isize);
-            i += d;
+            f = f * x + prob;
         }
         g = x * g + f;
-        f = f * x + *probs.add(0) - 1.0;
-        i = d;
-        while i <= high {
+        f = f * x + from_zero[0] - 1.0;
+        for prob in from_zero.iter().step_by(d as usize).skip(1) {
             g = x * g + f;
-            f = f * x + *probs.offset(i as isize);
-            i += d;
+            f = f * x + prob;
         }
         /* End Horner's rule */
         if f > 0.0 {
@@ -2646,13 +2673,12 @@ pub unsafe extern "C-unwind" fn nlm_karlin_lambda_nr(
 }
 
 /// Calculates the parameter Lambda given an initial guess for its value
-pub unsafe extern "C-unwind" fn blast_karlin_lambda_nr(sfp: &Blast_ScoreFreq, initial_lambda_guess: f64) -> f64 {
+pub extern "C-unwind" fn blast_karlin_lambda_nr(sfp: &Blast_ScoreFreq, initial_lambda_guess: f64) -> f64 {
     let low: i32; /* Lowest score (must be negative)  */
     let high: i32; /* Highest score (must be positive) */
     let mut itn: i32 = 0;
     let mut i: i32;
     let mut d: i32;
-    let sprob: *mut f64;
     let return_value: f64;
 
     low = sfp.obs_min;
@@ -2665,12 +2691,12 @@ pub unsafe extern "C-unwind" fn blast_karlin_lambda_nr(sfp: &Blast_ScoreFreq, in
         return -1.0;
     }
 
-    sprob = sfp.sprob;
+    let sprob = sfp.sprobs(low, high);
     /* Find greatest common divisor of all scores */
     i = 1;
     d = -low;
     while i <= high - low && d > 1 {
-        if *sprob.wrapping_offset((i + low) as isize) != 0.0 {
+        if sprob[i as usize] != 0.0 {
             d = blast_gcd(d, i);
         }
         i += 1;
@@ -2695,14 +2721,13 @@ pub unsafe extern "C-unwind" fn blast_karlin_lambda_nr(sfp: &Blast_ScoreFreq, in
 /// @param sfp object containing scoring frequency information [in]
 /// @param lambda a Karlin-Altschul parameter [in]
 /// @return H, a Karlin-Altschul parameter
-pub unsafe extern "C-unwind" fn blast_karlin_lto_h(sfp: &Blast_ScoreFreq, lambda: f64) -> f64 {
+pub extern "C-unwind" fn blast_karlin_lto_h(sfp: &Blast_ScoreFreq, lambda: f64) -> f64 {
     let mut score: i32;
     let h: f64;
     let etonlam: f64;
     let mut sum: f64;
     let scale: f64;
 
-    let probs: *mut f64 = sfp.sprob;
     let low: i32 = sfp.obs_min;
     let high: i32 = sfp.obs_max;
 
@@ -2714,10 +2739,10 @@ pub unsafe extern "C-unwind" fn blast_karlin_lto_h(sfp: &Blast_ScoreFreq, lambda
     }
 
     etonlam = exp(-lambda);
-    sum = low as f64 * *probs.offset(low as isize);
+    sum = low as f64 * sfp.sprob(low);
     score = low + 1;
     while score <= high {
-        sum = score as f64 * *probs.offset(score as isize) + etonlam * sum;
+        sum = score as f64 * sfp.sprob(score) + etonlam * sum;
         score += 1;
     }
 
@@ -2792,41 +2817,41 @@ pub unsafe extern "C-unwind" fn blast_karlin_lto_h(sfp: &Blast_ScoreFreq, lambda
 ///
 /// Notice that for m=1 this formula reduces to 1-exp(-y), which is the same
 /// as the previous formula.
-pub unsafe extern "C-unwind" fn blast_karlin_blk_ungapped_calc(
-    kbp: *mut Blast_KarlinBlk,
-    sfp: *mut Blast_ScoreFreq,
+pub extern "C-unwind" fn blast_karlin_blk_ungapped_calc(
+    kbp: Option<&mut Blast_KarlinBlk>,
+    sfp: Option<&Blast_ScoreFreq>,
 ) -> i16 {
-    'err_exit: {
-        if kbp.is_null() || sfp.is_null() {
-            return 1;
-        }
+    let (Some(kbp), Some(sfp)) = (kbp, sfp) else {
+        return 1;
+    };
 
+    'err_exit: {
         /* Calculate the parameter Lambda */
-        (*kbp).lambda = blast_karlin_lambda_nr(&*sfp, BLAST_KARLIN_LAMBDA0_DEFAULT);
-        if (*kbp).lambda < 0.0 {
+        kbp.lambda = blast_karlin_lambda_nr(sfp, BLAST_KARLIN_LAMBDA0_DEFAULT);
+        if kbp.lambda < 0.0 {
             break 'err_exit;
         }
 
         /* Calculate H */
-        (*kbp).h = blast_karlin_lto_h(&*sfp, (*kbp).lambda);
-        if (*kbp).h < 0.0 {
+        kbp.h = blast_karlin_lto_h(sfp, kbp.lambda);
+        if kbp.h < 0.0 {
             break 'err_exit;
         }
 
         /* Calculate K and log(K) */
-        (*kbp).k = blast_karlin_l_hto_k(&*sfp, (*kbp).lambda, (*kbp).h);
-        if (*kbp).k < 0.0 {
+        kbp.k = blast_karlin_l_hto_k(sfp, kbp.lambda, kbp.h);
+        if kbp.k < 0.0 {
             break 'err_exit;
         }
-        (*kbp).log_k = log((*kbp).k);
+        kbp.log_k = log(kbp.k);
 
         /* Normal return */
         return 0;
     }
-    (*kbp).k = -1.0;
-    (*kbp).h = (*kbp).k;
-    (*kbp).lambda = (*kbp).h;
-    (*kbp).log_k = HUGE_VAL;
+    kbp.k = -1.0;
+    kbp.h = kbp.k;
+    kbp.lambda = kbp.h;
+    kbp.log_k = HUGE_VAL;
     1
 }
 
@@ -2890,7 +2915,7 @@ pub unsafe fn blast_score_blk_kbp_ungapped_calc(
         blast_res_freq_string(&*sbp, &mut rfp, core::slice::from_raw_parts(buffer, query_length as usize));
         let mut sfp = blast_score_freq_new(sbp.loscore, sbp.hiscore);
         blast_score_freq_calc(Some(&*sbp), sfp.as_deref_mut(), &rfp, &stdrfp);
-        loop_status = blast_karlin_blk_ungapped_calc(&mut *kbp, ptr_mut(&mut sfp));
+        loop_status = blast_karlin_blk_ungapped_calc(Some(&mut kbp), sfp.as_deref());
         if loop_status != 0 {
             (*contexts.offset(context as isize)).is_valid = FALSE;
             if blast_query_is_translated(program) == 0 {
@@ -2911,7 +2936,7 @@ pub unsafe fn blast_score_blk_kbp_ungapped_calc(
             blast_karlin_blk_copy(Some(&mut *kbp), sbp.kbp_ideal.as_deref());
         }
 
-        loop_status = blast_karlin_blk_ungapped_calc(&mut *kbp_psi, ptr_mut(&mut sfp));
+        loop_status = blast_karlin_blk_ungapped_calc(Some(&mut kbp_psi), sfp.as_deref());
         if loop_status != 0 {
             (*contexts.offset(context as isize)).is_valid = FALSE;
             context += 1;
@@ -2952,7 +2977,7 @@ pub unsafe fn blast_score_blk_kbp_ungapped_calc(
 /// non-coding regions.
 /// @param sbp ScoreBlk used to calculate "ideal" values. [in|out]
 /// @return 0 on success, 1 on failure
-pub unsafe extern "C-unwind" fn blast_score_blk_kbp_ideal_calc(sbp: Option<&mut BlastScoreBlk>) -> i16 {
+pub extern "C-unwind" fn blast_score_blk_kbp_ideal_calc(sbp: Option<&mut BlastScoreBlk>) -> i16 {
     let mut status: i16 = 0;
 
     let Some(sbp) = sbp else {
@@ -2964,8 +2989,7 @@ pub unsafe extern "C-unwind" fn blast_score_blk_kbp_ideal_calc(sbp: Option<&mut 
     blast_res_freq_std_comp(&*sbp, &mut stdrfp);
     let mut sfp = blast_score_freq_new(sbp.loscore, sbp.hiscore);
     blast_score_freq_calc(Some(&*sbp), sfp.as_deref_mut(), &stdrfp, &stdrfp);
-    sbp.kbp_ideal = Some(Box::default());
-    blast_karlin_blk_ungapped_calc(ptr_mut(&mut sbp.kbp_ideal), ptr_mut(&mut sfp));
+    blast_karlin_blk_ungapped_calc(Some(sbp.kbp_ideal.insert(Box::default())), sfp.as_deref());
 
     status
 }
@@ -4126,40 +4150,21 @@ pub unsafe extern "C-unwind" fn blast_large_gap_sum_e(
 }
 
 /// Please see comment in blast_stat.h
-pub unsafe extern "C-unwind" fn blast_fill_residue_probability(
-    sequence: *const u8,
-    length: i32,
-    res_prob: *mut f64,
-) {
+pub fn blast_fill_residue_probability(sequence: &[u8], res_prob: &mut [f64; BLASTAA_SIZE as usize]) {
     let mut frequency: [i32; BLASTAA_SIZE as usize] = [0; BLASTAA_SIZE as usize]; /*frequency of each letter*/
-    let mut i: i32; /*index*/
     let mut denominator: i32; /*length not including X's*/
 
-    denominator = length;
-    i = 0;
-    while i < BLASTAA_SIZE {
-        frequency[i as usize] = 0;
-        i += 1;
-    }
-
-    i = 0;
-    while i < length {
-        if *sequence.offset(i as isize) != AMINOACID_TO_NCBISTDAA[b'X' as usize] {
-            frequency[*sequence.offset(i as isize) as usize] += 1;
+    denominator = sequence.len() as i32;
+    for &residue in sequence {
+        if residue != AMINOACID_TO_NCBISTDAA[b'X' as usize] {
+            frequency[residue as usize] += 1;
         } else {
             denominator -= 1;
         }
-        i += 1;
     }
 
-    i = 0;
-    while i < BLASTAA_SIZE {
-        if frequency[i as usize] == 0 {
-            *res_prob.offset(i as isize) = 0.0;
-        } else {
-            *res_prob.offset(i as isize) = frequency[i as usize] as f64 / denominator as f64;
-        }
-        i += 1;
+    for (res_prob, frequency) in res_prob.iter_mut().zip(frequency) {
+        *res_prob = if frequency == 0 { 0.0 } else { frequency as f64 / denominator as f64 };
     }
 }
 
@@ -4190,113 +4195,79 @@ pub extern "C-unwind" fn rp_sfind_ungapped_lambda(matrix_name: Option<TextRef>) 
 ///       difference between maximum score and minimum score in the matrix [in]
 /// @param alphabet_size Number of letters in the alphabet of the input
 ///                  score matrix [in]
-pub unsafe extern "C-unwind" fn rps_fill_scores(
-    matrix: *mut *mut i32,
-    matrix_length: i32,
-    query_prob_array: *mut f64,
-    score_array: *mut f64,
-    return_sfp: &mut Blast_ScoreFreq,
-    _range: i32,
+pub fn rps_fill_scores(
+    matrix: &[&[i32]],
+    query_prob_array: &[f64; BLASTAA_SIZE as usize],
+    range: i32,
     alphabet_size: i32,
-) {
+) -> Option<Blast_ScoreFreq> {
     let mut min_score: i32;
     let mut max_score: i32; /*observed minimum and maximum scores */
-    let mut i: i32;
-    let mut j: i32; /* indices */
     let recip_length: f64; /* 1/matrix length as a double */
+
+    /* the scores of all residues but X */
+    let scores = || {
+        let rows = matrix.iter().map(|row| &row[..alphabet_size as usize]);
+        rows.flat_map(|row| row.iter().copied().enumerate()).filter(|&(residue, _)| residue != AMINOACID_TO_NCBISTDAA[b'X' as usize] as usize)
+    };
 
     max_score = 0;
     min_score = max_score;
-    i = 0;
-    while i < matrix_length {
-        j = 0;
-        while j < alphabet_size {
-            if j == AMINOACID_TO_NCBISTDAA[b'X' as usize] as i32 {
-                j += 1;
-                continue;
-            }
-            if *(*matrix.offset(i as isize)).offset(j as isize) > BLAST_SCORE_MIN
-                && *(*matrix.offset(i as isize)).offset(j as isize) < min_score
-            {
-                min_score = *(*matrix.offset(i as isize)).offset(j as isize);
-            }
-            if *(*matrix.offset(i as isize)).offset(j as isize) > max_score {
-                max_score = *(*matrix.offset(i as isize)).offset(j as isize);
-            }
-            j += 1;
+    for (_, score) in scores() {
+        if score > BLAST_SCORE_MIN && score < min_score {
+            min_score = score;
         }
-        i += 1;
-    }
-
-    return_sfp.obs_min = min_score;
-    return_sfp.obs_max = max_score;
-    core::slice::from_raw_parts_mut(score_array, (max_score - min_score + 1) as usize).fill(0.0);
-
-    return_sfp.sprob = score_array.offset(-min_score as isize); /*center around 0*/
-    recip_length = 1.0 / matrix_length as f64;
-    i = 0;
-    while i < matrix_length {
-        j = 0;
-        while j < alphabet_size {
-            if j == AMINOACID_TO_NCBISTDAA[b'X' as usize] as i32 {
-                j += 1;
-                continue;
-            }
-            if *(*matrix.offset(i as isize)).offset(j as isize) >= min_score {
-                *return_sfp.sprob.wrapping_offset(*(*matrix.offset(i as isize)).offset(j as isize) as isize) +=
-                    recip_length * *query_prob_array.offset(j as isize);
-            }
-            j += 1;
+        if score > max_score {
+            max_score = score;
         }
-        i += 1;
     }
 
-    return_sfp.score_avg = 0.0;
-    i = min_score;
-    while i <= max_score {
-        return_sfp.score_avg += i as f64 * *return_sfp.sprob.wrapping_offset(i as isize);
-        i += 1;
+    /* The original writes past the end of the array */
+    if max_score - min_score >= range {
+        return None;
     }
+
+    let sprob0 = CArray::with_defaults((max_score - min_score + 1) as usize);
+    let mut return_sfp =
+        Blast_ScoreFreq { score_min: min_score, score_max: max_score, obs_min: min_score, obs_max: max_score, score_avg: 0.0, sprob0 };
+    recip_length = 1.0 / matrix.len() as f64;
+    for (residue, score) in scores() {
+        if score >= min_score {
+            *return_sfp.sprob_mut(score) += recip_length * query_prob_array[residue];
+        }
+    }
+
+    for score in min_score..=max_score {
+        return_sfp.score_avg += score as f64 * return_sfp.sprob(score);
+    }
+    Some(return_sfp)
 }
 
-pub unsafe fn rps_rescale_pssm(
+pub fn rps_rescale_pssm(
     scaling_factor: f64,
-    rps_query_length: i32,
-    rps_query_seq: *const u8,
-    db_seq_length: i32,
-    pos_matrix: *mut *mut i32,
+    rps_query_seq: &[u8],
+    pos_matrix: &[&[i32]],
     sbp: &BlastScoreBlk,
 ) -> Option<PssmRows<i32>> {
-    let mut return_sfp: Blast_ScoreFreq = core::mem::zeroed(); /*score frequency pointers to compute lambda*/
     let initial_ungapped_lambda: f64;
     let scaled_initial_ungapped_lambda: f64;
     let correct_ungapped_lambda: f64;
     let final_lambda: f64;
     let mut temp: f64; /*intermediate variable for adjusting matrix*/
-    let mut index: i32;
-    let mut inner_index: i32;
     let alphabet_size: i32;
 
     let mut res_prob = [0.0f64; BLASTAA_SIZE as usize]; /*array of probabilities for each residue*/
-    let mut score_array = vec![0.0f64; BLAST_SCORE_RANGE_MAX as usize]; /*array of score probabilities*/
 
-    blast_fill_residue_probability(rps_query_seq, rps_query_length, res_prob.as_mut_ptr());
+    blast_fill_residue_probability(rps_query_seq, &mut res_prob);
 
     alphabet_size = (&sbp.psi_matrix).as_ref().unwrap().pssm.as_ref().unwrap().nrows as i32;
-    rps_fill_scores(
-        pos_matrix,
-        db_seq_length,
-        res_prob.as_mut_ptr(),
-        score_array.as_mut_ptr(),
-        &mut return_sfp,
-        BLAST_SCORE_RANGE_MAX,
-        alphabet_size,
-    );
+    /*score frequencies to compute lambda*/
+    let return_sfp = rps_fill_scores(pos_matrix, &res_prob, BLAST_SCORE_RANGE_MAX, alphabet_size)?;
 
     initial_ungapped_lambda = rp_sfind_ungapped_lambda(matrix_name(sbp));
     debug_assert!(initial_ungapped_lambda > 0.0);
     scaled_initial_ungapped_lambda = initial_ungapped_lambda / scaling_factor;
-    correct_ungapped_lambda = blast_karlin_lambda_nr(&mut return_sfp, scaled_initial_ungapped_lambda);
+    correct_ungapped_lambda = blast_karlin_lambda_nr(&return_sfp, scaled_initial_ungapped_lambda);
     if correct_ungapped_lambda == -1.0 {
         return None;
     }
@@ -4306,30 +4277,18 @@ pub unsafe fn rps_rescale_pssm(
     /* note that the final score matrix returned has an
     alphabet size of BLASTAA_SIZE, even if the initial
     PSSM has a smaller alphabet*/
-    let mut return_matrix: PssmRows<i32> = pssm_rows_new(db_seq_length as usize); /*the PSSM to return */
+    let mut return_matrix: PssmRows<i32> = pssm_rows_new(pos_matrix.len()); /*the PSSM to return */
 
-    index = 0;
-    while index < db_seq_length {
-        inner_index = 0;
-        while inner_index < alphabet_size {
-            if *(*pos_matrix.offset(index as isize)).offset(inner_index as isize) <= BLAST_SCORE_MIN
-                || inner_index == AMINOACID_TO_NCBISTDAA[b'X' as usize] as i32
-            {
-                return_matrix[index as usize][inner_index as usize] =
-                    *(*pos_matrix.offset(index as isize)).offset(inner_index as isize);
+    for (return_row, row) in return_matrix.iter_mut().zip(pos_matrix) {
+        for (inner_index, (returned, &score)) in return_row.iter_mut().zip(&row[..alphabet_size as usize]).enumerate() {
+            *returned = if score <= BLAST_SCORE_MIN || inner_index == AMINOACID_TO_NCBISTDAA[b'X' as usize] as usize {
+                score
             } else {
-                temp =
-                    *(*pos_matrix.offset(index as isize)).offset(inner_index as isize) as f64 * final_lambda;
-                return_matrix[index as usize][inner_index as usize] =
-                    blast_nint(temp) as i32;
-            }
-            inner_index += 1;
+                temp = score as f64 * final_lambda;
+                blast_nint(temp) as i32
+            };
         }
-        while inner_index < BLASTAA_SIZE {
-            return_matrix[index as usize][inner_index as usize] = BLAST_SCORE_MIN;
-            inner_index += 1;
-        }
-        index += 1;
+        return_row[alphabet_size as usize..].fill(BLAST_SCORE_MIN);
     }
 
     Some(return_matrix)

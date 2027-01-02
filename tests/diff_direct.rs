@@ -846,7 +846,7 @@ fn diagonal_tables_and_hits() {
     both("diagonals", |s, o| unsafe {
         let mut opt: BlastInitialWordOptions = std::mem::zeroed();
         opt.window_size = 40;
-        let words = blast_rs::algo::blast::core::blast_parameters::BlastInitialWordParameters { options: &mut opt, x_dropoff_max: 0, cutoff_score_min: 0, cutoffs: [][..].into(), container_type: 0, nucl_score_table: [0; 256], matrix_only_scoring: 0, ungapped_extension: 0 };
+        let words = blast_rs::algo::blast::core::blast_parameters::BlastInitialWordParameters { options: &opt, x_dropoff_max: 0, cutoff_score_min: 0, cutoffs: [][..].into(), container_type: 0, nucl_score_table: [0; 256], matrix_only_scoring: 0, ungapped_extension: 0 };
         let mut e = None;
         say!(o, "{}", k!(s, blast_extend_word_new(3000, &words, &mut e)));
         let d: *mut blast_rs::algo::blast::core::blast_extend::BLAST_DiagTable = &raw mut **e.as_mut().unwrap().diag_table.as_mut().unwrap();
@@ -916,7 +916,7 @@ fn macro_made_functions() {
         for (min, max) in [(-4, 11), (3, 2)] {
             let f = k!(s, blast_score_freq_new(min, max));
             say!(o, "{}", f.is_some());
-            if let Some(f) = &f { say!(o, "{} {} {} {}", f.score_min, f.score_max, *f.sprob.offset(min as isize), f.sprob.offset(min as isize) == (&raw const f.sprob0).cast::<*mut f64>().read()) }
+            if let Some(f) = &f { say!(o, "{} {} {}", f.score_min, f.score_max, *f.sprob0.raw()) }
             give_back(s, blast_oracle::generated::oracle_blast_stat__Blast_ScoreFreqFree as _, f);
         }
     });

@@ -7,7 +7,7 @@ use blast_rs::algo::blast::core::c_array::CArray;
 use super::messages::{CDiagnostics, FreeDiagnostics, Messages, NewDiagnostics};
 use blast_rs::algo::blast::core::blast_hspfilter::{BlastHSPPipe, BlastHSPWriter};
 use blast_rs::algo::blast::core::blast_diagnostics::BlastDiagnostics;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use super::{Rng, profiles::*};
 use blast_rs::algo::blast::core::*;
 use blast_rs::algo::blast::core::{blast_def::*, blast_encoding::*, blast_hits::*, blast_options::*, blast_program::*, blast_query_info::*, blast_seqsrc::*, blast_seqsrc_impl::*, blast_stat::*};
@@ -31,6 +31,8 @@ macro_rules! f {
 }
 /// What functions that create a structure take
 pub unsafe fn own<T>(p: &mut *mut T) -> &mut Option<Box<T>> { unsafe { &mut *(&raw mut *p).cast() } }
+/// The scoring block of a search: the port shares it, and C's function gets the pointer
+pub unsafe fn shared_block<'a>(c: &'a mut *mut BlastScoreBlk, rust: &'a mut Option<Arc<BlastScoreBlk>>) -> &'a mut Arc<BlastScoreBlk> { unsafe { match rust { Some(rust) => rust, None => &mut *(*c).cast() } } }
 /// Adds a range to a list
 pub unsafe fn add_range(side: Side, list: *mut *mut BlastSeqLoc, a: i32, b: i32) {
     unsafe { if side == Side::C { let new: unsafe extern "C-unwind" fn(*mut *mut BlastSeqLoc, i32, i32) -> *mut BlastSeqLoc = crate::c_fn!(oracle_blast_filter__BlastSeqLocNew: _); new(list, a, b); } else { blast_filter::blast_seq_loc_new(own(&mut *list), a, b) } }
@@ -505,22 +507,23 @@ pub fn search(side: Side, spec: &Spec) -> String {
             let shared = Mutex::new(BlastDiagnostics::default());
             let mut res = null_mut();
             let mut map = mapping.then(|| super::hits::Mapping::new(side));
+            let mut shared_sbp = if side == Side::Rust { own(&mut sbp).take().map(Arc::from) } else { None };
             let st = if mapping {
                 let st = swapped!(side, blast_engine::blast_run_preliminary_search, oracle_blast_engine__Blast_RunPreliminarySearch,
-                    (A p, B &*blk, C &mut *info, D &*src, E &*x.score, F sbp, G &*lut, H &*x.word, I &*x.ext, J &*x.hit, K &*x.eff, L &*x.psi, M &*x.db; &Mutex<BlastHSPStream>, stream.rust(); *mut CStream, stream.c(); ; &Mutex<BlastDiagnostics>, &shared; *mut CDiagnostics, cdiag; ));
+                    (A p, B &*blk, C &mut *info, D &*src, E &*x.score, F shared_block(&mut sbp, &mut shared_sbp), G &*lut, H &*x.word, I &*x.ext, J &*x.hit, K &*x.eff, L &*x.psi, M &*x.db; &Mutex<BlastHSPStream>, stream.rust(); *mut CStream, stream.c(); ; &Mutex<BlastDiagnostics>, &shared; *mut CDiagnostics, cdiag; ));
                 stream.mapping_close(map.as_mut().unwrap());
                 st
             } else if spec.steps == Steps::Two {
                 let a = swapped!(side, blast_engine::blast_run_preliminary_search, oracle_blast_engine__Blast_RunPreliminarySearch,
-                    (A p, B &*blk, C &mut *info, D &*src, E &*x.score, F sbp, G &*lut, H &*x.word, I &*x.ext, J &*x.hit, K &*x.eff, L &*x.psi, M &*x.db; &Mutex<BlastHSPStream>, stream.rust(); *mut CStream, stream.c(); ; &Mutex<BlastDiagnostics>, &shared; *mut CDiagnostics, cdiag; ));
+                    (A p, B &*blk, C &mut *info, D &*src, E &*x.score, F shared_block(&mut sbp, &mut shared_sbp), G &*lut, H &*x.word, I &*x.ext, J &*x.hit, K &*x.eff, L &*x.psi, M &*x.db; &Mutex<BlastHSPStream>, stream.rust(); *mut CStream, stream.c(); ; &Mutex<BlastDiagnostics>, &shared; *mut CDiagnostics, cdiag; ));
                 writeln!(o, "preliminary {a}").unwrap();
                 let mut guard = if side == Side::Rust { Some(stream.rust().lock().unwrap()) } else { None };
                 swapped!(side, blast_traceback::blast_run_traceback_search, oracle_blast_traceback__Blast_RunTracebackSearch,
-                    (A p, B &*blk, C &mut *info, D &*src, E &*x.score, F &*x.ext, G &*x.hit, H &*x.eff, I &*x.db, J x.psi.as_ref(), K sbp; &mut BlastHSPStream, guard.as_mut().unwrap(); *mut CStream, stream.c(); M rps_info, N if p & 256 != 0 { Some(&*(*lut).table_ptr()) } else { None }, O own(&mut res), P 1))
+                    (A p, B &*blk, C &mut *info, D &*src, E &*x.score, F &*x.ext, G &*x.hit, H &*x.eff, I &*x.db, J x.psi.as_ref(), K shared_block(&mut sbp, &mut shared_sbp); &mut BlastHSPStream, guard.as_mut().unwrap(); *mut CStream, stream.c(); M rps_info, N if p & 256 != 0 { Some(&*(*lut).table_ptr()) } else { None }, O own(&mut res), P 1))
             } else { swapped!(side, blast_engine::blast_run_full_search, oracle_blast_engine__Blast_RunFullSearch,
-                (A p, B &*blk, C &mut *info, D &*src, E sbp, F &*x.score, G &mut *lut, H &*x.word, I &*x.ext, J &*x.hit, K &*x.eff, L &*x.psi, M &*x.db; &Mutex<BlastHSPStream>, stream.rust(); *mut CStream, stream.c(); O rps_info; &mut BlastDiagnostics, &mut shared.lock().unwrap(); *mut CDiagnostics, cdiag; P own(&mut res), Q None, S None)) as i16 };
+                (A p, B &*blk, C &mut *info, D &*src, E shared_block(&mut sbp, &mut shared_sbp), F &*x.score, G &mut *lut, H &*x.word, I &*x.ext, J &*x.hit, K &*x.eff, L &*x.psi, M &*x.db; &Mutex<BlastHSPStream>, stream.rust(); *mut CStream, stream.c(); O rps_info; &mut BlastDiagnostics, &mut shared.lock().unwrap(); *mut CDiagnostics, cdiag; P own(&mut res), Q None, S None)) as i16 };
             writeln!(o, "search {st}").unwrap();
-            show_stats(&mut o, sbp, info);
+            show_stats(&mut o, shared_sbp.as_ref().map_or(sbp, |sbp| Arc::as_ptr(sbp).cast_mut()), info);
             let diag = shared.lock().unwrap();
             let (u, g, c) = if side == Side::C { (&*(*cdiag).ungapped_stat, &*(*cdiag).gapped_stat, &*(*cdiag).cutoffs) } else { (&diag.ungapped_stat, &diag.gapped_stat, &diag.cutoffs) };
             writeln!(o, "ungapped {} {} {} {} {}", u.lookup_hits, u.num_seqs_lookup_hits, u.init_extends, u.good_init_extends, u.num_seqs_passed).unwrap();

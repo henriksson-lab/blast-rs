@@ -1,5 +1,6 @@
 //! Port of `include/algo/blast/core/blast_kappa.h` and `src/algo/blast/core/blast_kappa.c` (NCBI BLAST+ 2.17.0).
 
+use std::sync::Arc;
 use crate::algo::blast::core::blast_stat::KbpArray;
 use crate::algo::blast::core::blast_stat::karlin_blk_of;
 use core::marker::PhantomData;
@@ -22,7 +23,7 @@ use crate::algo::blast::core::blast_gapalign::{BlastGapAlignStruct, align_ex, bl
 use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, BlastHSPResults, blast_hit_list_new, blast_hit_list_update, blast_hsp_get_num_identities_and_positives, blast_hsp_get_target_translation, blast_hsp_init, blast_hsp_list_get_evalues, blast_hsp_list_new, blast_hsp_list_reap_by_evalue, blast_hsp_list_save_hsp, blast_hsp_list_sort_by_score, blast_hsp_list_swap, blast_hsp_results_new, blast_hsp_results_reverse_order};
 use crate::algo::blast::core::blast_hits_priv::CONTAINED_IN_HSP;
 use crate::algo::blast::core::blast_hspstream::{BlastHSPStream, blast_hsp_stream_read, blast_hsp_stream_t_back_close, kBlastHSPStream_Eof};
-use crate::algo::blast::core::blast_options::{BlastExtensionOptions, BlastScoringOptions, PSIBlastOptions, PSI_INCLUSION_ETHRESH, SBlastFilterOptions, eSmithWatermanTbck};
+use crate::algo::blast::core::blast_options::{BlastScoringOptions, PSIBlastOptions, PSI_INCLUSION_ETHRESH, SBlastFilterOptions, eSmithWatermanTbck};
 use crate::algo::blast::core::blast_parameters::{BlastExtensionParameters, BlastHitSavingParameters, BlastScoringParameters};
 use crate::algo::blast::core::blast_posit::{kappa_compact_search_items_new, kappa_impala_scaling, kappa_pos_search_items_new};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_query_is_pssm, blast_subject_is_translated, eBlastTypeBlastp, eBlastTypeBlastx, eBlastTypePsiBlast, eBlastTypeRpsBlast, eBlastTypeRpsTblastn, eBlastTypeTblastn};
@@ -503,7 +504,7 @@ pub unsafe extern "C-unwind" fn s_compute_num_identities(
 /// A callback routine: compute lambda for the given score
 /// probabilities.
 /// (@sa calc_lambda_type).
-pub fn s_calc_lambda(probs: &mut [f64], min_score: i32, max_score: i32, lambda0: f64) -> f64 {
+pub fn s_calc_lambda(probs: &[f64], min_score: i32, max_score: i32, lambda0: f64) -> f64 {
     let mut avg: f64; /* expected score of aligning two characters */
 
     assert!(min_score <= 0 && probs.len() == (max_score - min_score + 1) as usize);
@@ -511,19 +512,17 @@ pub fn s_calc_lambda(probs: &mut [f64], min_score: i32, max_score: i32, lambda0:
     for (i, prob) in probs.iter().enumerate() {
         avg += (min_score + i as i32) as f64 * prob;
     }
-    /* score frequency data, whose array is that of the caller */
+    /* score frequency data */
     let freq = Blast_ScoreFreq {
         score_min: min_score,
         score_max: max_score,
         obs_min: min_score,
         obs_max: max_score,
         score_avg: avg,
-        sprob0: None,
-        sprob: probs.as_mut_ptr().wrapping_offset(-min_score as isize),
+        sprob0: probs.into(),
     };
 
-    /* SAFETY: there is a probability of each score from obs_min to obs_max */
-    unsafe { blast_karlin_lambda_nr(&freq, lambda0) }
+    blast_karlin_lambda_nr(&freq, lambda0)
 }
 
 /// Fill a two-dimensional array with the frequency ratios that
@@ -771,7 +770,7 @@ pub unsafe fn s_sw_find_final_ends_using_xdrop(
             query_start - 1,
             FALSE,
             FALSE,
-            null_mut(),
+            None,
         );
         gap_align.fwd_prelim_tback = prelim_tback;
 
@@ -1584,17 +1583,14 @@ pub unsafe fn s_sequence_get_range(
 }
 
 /// Data and data-structures needed to perform a gapped alignment
-#[repr(C)]
 #[derive(Clone, Copy)]
-pub struct BlastKappa_GappingParamsContext {
+pub struct BlastKappa_GappingParamsContext<'a> {
     /// scoring parameters for a
     /// gapped alignment
-    pub scoring_params: *const BlastScoringParameters,
+    pub scoring_params: &'a BlastScoringParameters<'a>,
     /// additional parameters for a
     /// gapped alignment
     pub gap_align: *mut BlastGapAlignStruct,
-    /// the score block for this search
-    pub sbp: *mut BlastScoreBlk,
     /// the amount by which this
     /// search has been scaled
     pub local_scaling_factor: f64,
@@ -1712,7 +1708,7 @@ pub unsafe fn s_new_alignment_using_xdrop(
         match_start,
         *pmatch_end,
         &mut *gap_align,
-        &*context.scoring_params,
+        context.scoring_params,
         score,
         &mut query_extent,
         &mut match_extent,
@@ -1796,12 +1792,12 @@ pub unsafe fn s_redo_one_alignment(
         query_data.as_mut_ptr(),
         subject_data.as_mut_ptr(),
         gap_align.as_mut(),
-        &*context.scoring_params,
+        context.scoring_params,
         q_start,
         s_start,
         query_data.length,
         subject_data.length,
-        &raw mut fence_hit,
+        Some(&mut fence_hit),
     );
     if status == 0 {
         let mut edit_script = (*gap_align).edit_script.take();
@@ -1982,7 +1978,7 @@ pub unsafe fn s_restore_search(
 pub unsafe fn s_matrix_info_init(
     self_: &mut Blast_MatrixInfo,
     query_blk: &BLAST_SequenceBlk,
-    sbp: *mut BlastScoreBlk,
+    sbp: &mut BlastScoreBlk,
     scale_factor: f64,
     matrix_name: *const c_char,
 ) -> i32 {
@@ -1993,14 +1989,16 @@ pub unsafe fn s_matrix_info_init(
 
     if self_.position_based {
         let query = core::slice::from_raw_parts(query_blk.sequence, query_blk.length as usize);
-        let freq_ratios: Vec<&[f64]> = (&(*sbp).psi_matrix).as_ref().unwrap().freq_ratios.as_ref().unwrap().iter().map(|ratios| &ratios[..]).collect();
+        /* a copy, as the block is changed meanwhile */
+        let freq_ratios = sbp.psi_matrix.as_ref().unwrap().freq_ratios.clone().unwrap();
+        let freq_ratios: Vec<&[f64]> = freq_ratios.iter().map(|ratios| &ratios[..]).collect();
         status = s_get_pos_based_start_freq_ratios(&mut self_.start_freq_ratios, query, matrix_name, &freq_ratios);
         if status == 0 {
-            status = s_scale_pos_matrix(&mut self_.start_matrix, matrix_name, &freq_ratios, query, &mut *sbp, scale_factor);
-            self_.ungapped_lambda = karlin_blk(&(*sbp).kbp_psi, 0).unwrap().lambda / scale_factor;
+            status = s_scale_pos_matrix(&mut self_.start_matrix, matrix_name, &freq_ratios, query, sbp, scale_factor);
+            self_.ungapped_lambda = karlin_blk(&sbp.kbp_psi, 0).unwrap().lambda / scale_factor;
         }
     } else {
-        self_.ungapped_lambda = (&(*sbp).kbp_ideal).as_ref().unwrap().lambda / scale_factor;
+        self_.ungapped_lambda = (&sbp.kbp_ideal).as_ref().unwrap().lambda / scale_factor;
         status = s_get_start_freq_ratios(&mut self_.start_freq_ratios, matrix_name);
         if status == 0 {
             blast_int4_matrix_from_freq(
@@ -2093,10 +2091,10 @@ pub unsafe fn s_gapping_params_new(
     num_queries: i32,
 ) -> BlastCompo_GappingParams {
     let mut min_lambda: f64 = f64::MAX; /* smallest gapped Lambda */
-    let scoring: *const BlastScoringParameters = context.scoring_params;
-    let options: *const BlastExtensionOptions = extend_params.options;
+    let scoring = context.scoring_params;
+    let options = extend_params.options;
 
-    let sbp = &*context.sbp;
+    let sbp = (*context.gap_align).sbp();
     for kbp in sbp.kbp_gap().unwrap_or_default().iter().take(num_queries as usize).flatten() {
         if kbp.lambda < min_lambda {
             min_lambda = kbp.lambda;
@@ -2118,7 +2116,7 @@ pub unsafe fn s_gapping_params_new(
 
 /// What the callbacks need, which the original has behind the `void*` of the structures
 pub struct s_RedoAlignCallbacks<'a> {
-    pub context: BlastKappa_GappingParamsContext,
+    pub context: BlastKappa_GappingParamsContext<'a>,
     /// the scoring matrix, with its rows and columns
     pub matrix: *mut *mut i32,
     pub rows: i32,
@@ -2265,7 +2263,7 @@ pub unsafe fn s_get_align_params(
         || context.prog_number == eBlastTypeRpsTblastn;
     let query_is_translated = context.prog_number == eBlastTypeBlastx;
     /* is this a positiion-based search */
-    let position_based = (*context.sbp).psi_matrix.is_some();
+    let position_based = (*context.gap_align).sbp().psi_matrix.is_some();
     /* will BLAST_LinkHsps be called to assign e-values */
     let do_link_hsps: Boolean = hit_params.do_sum_stats;
     let compo_adjust_mode: ECompoAdjustModes =
@@ -2281,7 +2279,7 @@ pub unsafe fn s_get_align_params(
     index = query_info.first_context;
     while index <= query_info.last_context() {
         if query_info.contexts()[index as usize].is_valid != 0 {
-            let sbp = &*context.sbp;
+            let sbp = (*context.gap_align).sbp();
             let kbp = sbp.kbp_gap().and_then(|kbp| karlin_blk_of(kbp, index)).expect("valid contexts have statistics");
             near_identical_cutoff = near_identical_cutoff_bits * NCBIMATH_LN2
                 / kbp.lambda;
@@ -2303,9 +2301,9 @@ pub unsafe fn s_get_align_params(
     status = s_matrix_info_init(
         &mut scaled_matrix_info,
         query_blk,
-        context.sbp,
+        (*context.gap_align).sbp_mut(),
         context.local_scaling_factor,
-        text_ptr(&(*(*context.scoring_params).options).matrix),
+        text_ptr(&context.scoring_params.options.matrix),
     );
     if status != 0 {
         return None;
@@ -2370,15 +2368,15 @@ pub fn s_clear_heap(self_: &mut BlastCompo_Heap<Box<BlastHSPList>>) {
 /// @param sbp  Pointer to BlastScoreBlk structure, required to set copy->sbp
 ///
 /// @return Pointer to copy of original BlastGapAlignStruct structure
-pub extern "C-unwind" fn s_blast_gap_align_struct_copy(
+pub fn s_blast_gap_align_struct_copy(
     orig: &BlastGapAlignStruct,
-    sbp: *mut BlastScoreBlk,
+    sbp: Arc<BlastScoreBlk>,
 ) -> Box<BlastGapAlignStruct> {
     // Copy plain old data (ints, doubles, booleans, ...) and what the structure owns.
     // Any pointer members will be processed separately.
     let mut copy: Box<BlastGapAlignStruct> = Box::new(orig.clone());
 
-    copy.sbp = sbp;
+    copy.sbp = Some(sbp);
 
     copy
 }
@@ -2458,9 +2456,7 @@ pub unsafe extern "C-unwind" fn s_blast_score_blk_copy(
             sfp.obs_min = orig_sfp.obs_min;
             sfp.obs_max = orig_sfp.obs_max;
             sfp.score_avg = orig_sfp.score_avg;
-            if let (Some(to), Some(from)) = (&mut sfp.sprob0, &orig_sfp.sprob0) {
-                to.copy_from_slice(from);
-            }
+            sfp.sprob0.copy_from_slice(&orig_sfp.sprob0);
             *copy_sfp = Some(sfp);
         }
     }
@@ -2479,7 +2475,7 @@ pub unsafe fn blast_redo_alignment_core(
     program_number: EBlastProgramType,
     query_blk: &BLAST_SequenceBlk,
     query_info: &BlastQueryInfo,
-    sbp: *mut BlastScoreBlk,
+    sbp: &mut Arc<BlastScoreBlk>,
     subject_blk: *mut BLAST_SequenceBlk,
     seq_src: Option<&BlastSeqSrc>,
     default_db_genetic_code: i32,
@@ -2518,15 +2514,15 @@ pub unsafe fn blast_redo_alignment_core_mt(
     _num_threads: u32,
     query_blk: &BLAST_SequenceBlk,
     query_info: &BlastQueryInfo,
-    sbp: *mut BlastScoreBlk,
+    sbp: &mut Arc<BlastScoreBlk>,
     subject_blk: *mut BLAST_SequenceBlk,
     seq_src: Option<&BlastSeqSrc>,
     default_db_genetic_code: i32,
     mut this_match: Option<&mut BlastHSPList>,
     mut hsp_stream: Option<&mut BlastHSPStream>,
-    scoring_params: *mut BlastScoringParameters,
+    scoring_params: &mut BlastScoringParameters,
     extend_params: &BlastExtensionParameters,
-    hit_params: *const BlastHitSavingParameters,
+    hit_params: &BlastHitSavingParameters,
     psi_options: Option<&PSIBlastOptions>,
     results: Option<&mut BlastHSPResults>,
 ) -> i16 {
@@ -2575,14 +2571,13 @@ pub unsafe fn blast_redo_alignment_core_mt(
     let mut redone_matches_tld: Vec<Vec<BlastCompo_Heap<Box<BlastHSPList>>>> = vec![];
     let mut alignments_tld: Vec<Vec<AlignmentList<s_Traceback>>> = vec![];
     let mut saved_params_tld: Vec<Box<BlastKappa_SavedParameters>> = vec![];
-    let mut sbp_tld: Vec<Box<BlastScoreBlk>> = vec![];
     let mut gapping_params_context_tld: Vec<BlastKappa_GappingParamsContext> = vec![];
     let mut matrix_tld: Vec<*mut *mut i32> = vec![];
     let mut status_code_tld: Vec<i32> = vec![];
     let mut seqsrc_tld: Vec<Option<Box<BlastSeqSrc>>> = vec![];
     let mut gap_align_tld: Vec<Box<BlastGapAlignStruct>> = vec![];
-    let mut score_params_tld: Vec<*mut BlastScoringParameters> = vec![];
-    let mut hit_params_tld: Vec<*mut BlastHitSavingParameters> = vec![];
+    let mut score_params_tld: Vec<&BlastScoringParameters> = vec![];
+    let mut hit_params_tld: Vec<&BlastHitSavingParameters> = vec![];
     let mut results_tld: Vec<Box<BlastHSPResults>> = vec![];
     /* forbidden ranges for each database position (used in
      * Smith-Waterman alignments) */
@@ -2598,7 +2593,7 @@ pub unsafe fn blast_redo_alignment_core_mt(
                 || program_number == eBlastTypeRpsTblastn
         );
 
-        if (&(*(*scoring_params).options).matrix).as_deref() == Some(c"BLOSUM62_20")
+        if (&scoring_params.options.matrix).as_deref() == Some(c"BLOSUM62_20")
             && compo_adjust_mode == eNoCompositionBasedStats
         {
             /* BLOSUM62_20 only makes sense if
@@ -2617,7 +2612,7 @@ pub unsafe fn blast_redo_alignment_core_mt(
         }
 
         if compo_adjust_mode as i32 > 1
-            && !blast_frequency_data_is_available(CStr::from_ptr(text_ptr(&(*(*scoring_params).options).matrix)))
+            && !blast_frequency_data_is_available(CStr::from_ptr(text_ptr(&scoring_params.options.matrix)))
         {
             return -1; /* Unsupported matrix */
         }
@@ -2649,7 +2644,7 @@ pub unsafe fn blast_redo_alignment_core_mt(
         }
 
         if compo_adjust_mode != eNoCompositionBasedStats {
-            if (&(*(*scoring_params).options).matrix).as_deref() == Some(c"BLOSUM62_20") {
+            if (&scoring_params.options.matrix).as_deref() == Some(c"BLOSUM62_20") {
                 local_scaling_factor = (SCALING_FACTOR / 10) as f64;
             } else {
                 local_scaling_factor = SCALING_FACTOR as f64;
@@ -2657,9 +2652,9 @@ pub unsafe fn blast_redo_alignment_core_mt(
         } else {
             local_scaling_factor = 1.0;
         }
-        s_rescale_search(&mut *sbp, &mut *scoring_params, num_contexts, local_scaling_factor);
+        s_rescale_search(Arc::make_mut(sbp), scoring_params, num_contexts, local_scaling_factor);
         status_code = blast_gap_align_struct_new(
-            scoring_params.as_ref(),
+            Some(&*scoring_params),
             Some(extend_params),
             (if let Some(seq_src) = seq_src { blast_seq_src_get_max_seq_len(seq_src) } else { (*subject_blk).length })
                 as u32,
@@ -2671,7 +2666,7 @@ pub unsafe fn blast_redo_alignment_core_mt(
         }
 
         redone_matches = (0..num_queries)
-            .map(|_| blast_compo_heap_initialize((*(*hit_params).options).hitlist_size, inclusion_ethresh))
+            .map(|_| blast_compo_heap_initialize(hit_params.options.hitlist_size, inclusion_ethresh))
             .collect();
 
 
@@ -2691,8 +2686,6 @@ pub unsafe fn blast_redo_alignment_core_mt(
                 status_code = BLASTERR_MEMORY;
                 break 'function_cleanup;
             };
-            sbp_tld.push(sbp_copy);
-            let sbp_copy: *mut BlastScoreBlk = &raw mut *sbp_tld[i as usize];
 
             if smith_waterman != 0 {
                 forbidden_tld.push(blast_forbidden_ranges_initialize(query_info.max_length as i32));
@@ -2702,16 +2695,16 @@ pub unsafe fn blast_redo_alignment_core_mt(
             num_queries_tld.push(num_queries);
             composition_test_index_tld.push(composition_test_index);
             seqsrc_tld.push(blast_seq_src_copy(seq_src));
-            gap_align_tld.push(s_blast_gap_align_struct_copy(gap_align.as_deref().unwrap(), sbp_copy));
-            score_params_tld.push(scoring_params);
-            hit_params_tld.push(hit_params.cast_mut());
+            gap_align_tld.push(s_blast_gap_align_struct_copy(gap_align.as_deref().unwrap(), Arc::from(sbp_copy)));
+            score_params_tld.push(&*scoring_params);
+            hit_params_tld.push(hit_params);
             results_tld.push(blast_hsp_results_new(query_info.num_queries));
             subject_blk_tld.push(subject_blk);
 
             redone_matches_tld.push(
                 (0..num_queries)
                     .map(|_| {
-                        blast_compo_heap_initialize((*(*hit_params).options).hitlist_size, inclusion_ethresh)
+                        blast_compo_heap_initialize(hit_params.options.hitlist_size, inclusion_ethresh)
                     })
                     .collect(),
             );
@@ -2738,7 +2731,7 @@ pub unsafe fn blast_redo_alignment_core_mt(
             if compo_adjust_mode as i32 > 1 && position_based == 0 {
                 status_code = blast_composition_workspace_init(
                     n_rrecord_tld[i as usize].insert(blast_composition_workspace_new()),
-                    CStr::from_ptr(text_ptr(&(*(*scoring_params).options).matrix)),
+                    CStr::from_ptr(text_ptr(&scoring_params.options.matrix)),
                 );
                 if status_code != 0 {
                     break 'function_cleanup;
@@ -2748,7 +2741,6 @@ pub unsafe fn blast_redo_alignment_core_mt(
             gapping_params_context_tld.push(BlastKappa_GappingParamsContext {
                 gap_align: &raw mut *gap_align_tld[i as usize],
                 scoring_params: score_params_tld[i as usize],
-                sbp: sbp_copy,
                 local_scaling_factor,
                 prog_number: program_number,
             });
@@ -2757,7 +2749,7 @@ pub unsafe fn blast_redo_alignment_core_mt(
                 &gapping_params_context_tld[i as usize],
                 query_blk,
                 query_info,
-                &*hit_params,
+                hit_params,
                 extend_params,
             ) else {
                 status_code = -1;
@@ -2766,9 +2758,9 @@ pub unsafe fn blast_redo_alignment_core_mt(
             redo_align_params_tld.push(redo_align_params);
 
             if position_based != 0 {
-                matrix_tld.push(pssm_data(&*sbp_copy));
+                matrix_tld.push(pssm_data(gap_align_tld[i as usize].sbp()));
             } else {
-                matrix_tld.push(score_matrix(&*sbp_copy).rows_ptr());
+                matrix_tld.push(score_matrix(gap_align_tld[i as usize].sbp()).rows_ptr());
             }
             /* Validate parameters *************/
             if matrix_tld[i as usize].is_null() {
@@ -2825,10 +2817,10 @@ pub unsafe fn blast_redo_alignment_core_mt(
                     let mut frame_index: i32;
                     let mut discarded_aligns: Option<Box<BlastHSPList>> = None;
                     let seq_src: Option<&BlastSeqSrc>;
-                    let scoring_params: *mut BlastScoringParameters;
-                    let hit_params: *mut BlastHitSavingParameters;
+                    let scoring_params: &BlastScoringParameters;
+                    let hit_params: &BlastHitSavingParameters;
                     let redone_matches: &mut Vec<BlastCompo_Heap<Box<BlastHSPList>>>;
-                    let sbp: *mut BlastScoreBlk;
+                    let sbp: Arc<BlastScoreBlk>;
                     let subject_blk: *mut BLAST_SequenceBlk;
                     let num_contexts: i32;
                     let num_queries: i32;
@@ -2857,7 +2849,7 @@ pub unsafe fn blast_redo_alignment_core_mt(
                         alignments = &mut alignments_tld[tid as usize];
                         let mut incoming_align_set: [AlignmentList<&BlastHSP>; 6] = Default::default();
                         n_rrecord = n_rrecord_tld[tid as usize].as_mut();
-                        sbp = gapping_params_context_tld[tid as usize].sbp;
+                        sbp = (*gapping_params_context_tld[tid as usize].gap_align).shared_sbp();
                         redo_align_params = &redo_align_params_tld[tid as usize];
                         callbacks = s_RedoAlignCallbacks {
                             context: gapping_params_context_tld[tid as usize],
@@ -2965,7 +2957,7 @@ pub unsafe fn blast_redo_alignment_core_mt(
                             /*
                              * All alignments in thisMatch should be to the same query
                              */
-                            kbp = (&*sbp).kbp_gap().and_then(|kbp| karlin_blk_of(kbp, context_index)).copied();
+                            kbp = sbp.kbp_gap().and_then(|kbp| karlin_blk_of(kbp, context_index)).copied();
                             if let Some(forbidden) = &mut forbidden {
                                 *p_status_code = blast_redo_one_match_smith_waterman(
                                     alignments,
@@ -3062,7 +3054,7 @@ pub unsafe fn blast_redo_alignment_core_mt(
                             query_info,
                             context_index,
                             &*sbp,
-                            &*hit_params,
+                            hit_params,
                             pvalue_for_this_pair,
                             lambda_ratio,
                             matching_seq.index,
@@ -3070,7 +3062,7 @@ pub unsafe fn blast_redo_alignment_core_mt(
                         if *p_status_code != 0 {
                             break 'query_loop_cleanup;
                         }
-                        if best_evalue <= (*(*hit_params).options).expect_value {
+                        if best_evalue <= hit_params.options.expect_value {
                             /* The best alignment is significant */
                             s_hsp_list_normalize_scores(
                                 hsp_list,
@@ -3145,7 +3137,7 @@ pub unsafe fn blast_redo_alignment_core_mt(
             s_fill_results_from_compo_heaps(
                 &mut results_tld[i as usize],
                 &mut redone_matches_tld[i as usize],
-                (*(*hit_params).options).hitlist_size,
+                hit_params.options.hitlist_size,
             );
         } else if let Some(redone_matches) = redone_matches_tld.get_mut(i as usize) {
             /* An error can leave matches here. C frees the arrays under them, and crashes in s_ClearHeap. */
@@ -3187,9 +3179,10 @@ pub unsafe fn blast_redo_alignment_core_mt(
         }
     }
 
+    drop(gap_align);
     s_restore_search(
-        &mut *sbp,
-        &mut *scoring_params,
+        Arc::make_mut(sbp),
+        scoring_params,
         &saved_params,
         query_blk.length,
         position_based,

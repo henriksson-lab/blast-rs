@@ -67,7 +67,6 @@ s_SplitArrayOf8 | return | the values in the port
 s_PackPattern | function | also called by s_PackLongPattern, which has the same loop in C. Compared directly in tests/diff_direct.rs
 Blast_KarlinBlkCopy | function | the blocks are cloned in most places where C copies them. Compared directly in tests/diff_direct.rs
 Blast_QueryIsPssm | function | s_BlastScoreBlk_Copy asks once, and C again for each context. Compared directly in tests/diff_direct.rs
-Blast_KarlinLambdaNR | sfp | that of s_CalcLambda has no array of its own, and the function only reads it
 SBlastScoreMatrixNew | function | in C SPsiBlastScoreMatrixNew calls it, the port allocates that matrix in place. Compared directly in tests/diff_direct.rs
 BLAST_GapAlignStructFree | function | s_ExtendAlignment owns the structure, and the original frees it. It returns only null; called with null in tests/diff_direct_hits.rs
 Blast_HSPFree | function | lists that own their HSPs do not call it, and the original does. Compared directly in tests/diff_direct_hits.rs
@@ -105,3 +104,4 @@ Blast_HSPListSaveHSP | function | the port adds an HSP to the interval tree befo
 s_Blast_HSPListInsertHSPInHeap | function | called by Blast_HSPListSaveHSP()
 Blast_HSPStreamResultBatchReset | function | the port empties the batch where it takes the lists out of it. Compared directly in tests/diff_direct_hits.rs
 HSPChainFree | function | results that own their chains do not call it, and the original does. Called for lists of both sides in tests/diff_direct_hits.rs
+RPSFillScores | return | the original has the structure as an argument. The next call, of Blast_KarlinLambdaNR, compares it

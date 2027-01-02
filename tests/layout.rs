@@ -11,8 +11,8 @@ fn kind(t: &str) -> u8 {
         "i64" => b'q', "u64" => b'Q', "f32" => b'f', "f64" => b'd', "usize" => b'Q', _ => b'o',
     }
 }
-fn kind_of<T, F>(_: fn(*const T) -> *const F) -> u8 { kind(std::any::type_name::<F>()) }
-fn size_of_field<T, F>(_: fn(*const T) -> *const F) -> usize { size_of::<F>() }
+fn kind_of<F>(_: *const F) -> u8 { kind(std::any::type_name::<F>()) }
+fn size_of_field<F>(_: *const F) -> usize { size_of::<F>() }
 trait Num { fn put(self) -> (&'static str, Vec<u8>); }
 macro_rules! ints { ($($t:ty)*) => { $(impl Num for $t { fn put(self) -> (&'static str, Vec<u8>) { ("i", (self as i64).to_ne_bytes().to_vec()) } })* } }
 ints!(i8 u8 i16 u16 i32 u32 i64 u64 usize);
@@ -28,8 +28,9 @@ fn put(out: &mut Report, k: (char, &str, &str), v: (usize, usize, Vec<u8>)) {
 
 macro_rules! rec { ($o:ident, $n:literal, $t:ty) => { put($o, ('R', $n, ""), (size_of::<$t>(), align_of::<$t>(), vec![])) } }
 macro_rules! fld { ($o:ident, $n:literal, $f:literal, $t:ty, $i:ident) => {{
-    let a = |p: *const $t| unsafe { &raw const (*p).$i };
-    put($o, ('F', $n, $f), (std::mem::offset_of!($t, $i), size_of_field::<$t, _>(a), vec![kind_of::<$t, _>(a)]))
+    let t = std::mem::MaybeUninit::<$t>::uninit();
+    let a = unsafe { &raw const (*t.as_ptr()).$i };
+    put($o, ('F', $n, $f), (std::mem::offset_of!($t, $i), size_of_field(a), vec![kind_of(a)]))
 }} }
 macro_rules! bits { ($o:ident, $n:literal, $f:literal, $t:ty, $set:ident, $get:ident) => {{
     let mut b = vec![];

@@ -583,7 +583,7 @@ pub extern "C-unwind" fn phi_blast_get_effective_number_of_patterns(query_info: 
 /// @param sbp Scoring block with statistical parameters [in]
 /// @param query_info Structure containing information about pattern counts [in]
 /// @param pattern_blk Structure containing counts of PHI pattern hits [in]
-pub unsafe extern "C-unwind" fn s_hspphi_get_evalue(
+pub extern "C-unwind" fn s_hspphi_get_evalue(
     hsp: &mut BlastHSP,
     sbp: &BlastScoreBlk,
     query_info: &BlastQueryInfo,

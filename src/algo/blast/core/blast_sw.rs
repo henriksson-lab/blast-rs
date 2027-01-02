@@ -54,7 +54,7 @@ pub unsafe extern "C-unwind" fn s_smith_waterman_score_only(
 
     /* choose the score matrix */
     if is_pssm != 0 {
-        matrix = pssm_data(&*gap_align.sbp);
+        matrix = pssm_data(gap_align.sbp());
     } else {
         /* for square score matrices, assume the matrix
         is symmetric. This means that A and B can be
@@ -73,7 +73,7 @@ pub unsafe extern "C-unwind" fn s_smith_waterman_score_only(
                 b_size = tmp;
             }
         }
-        matrix = score_matrix(&*gap_align.sbp).rows_ptr();
+        matrix = score_matrix(gap_align.sbp()).rows_ptr();
     }
 
     /* allocate space for scratch structures */
@@ -178,7 +178,7 @@ pub unsafe extern "C-unwind" fn s_nucl_smith_waterman(
 
     /* position-specific scoring is not allowed, because
     the loops below assume the score matrix is symmetric */
-    matrix = score_matrix(&*gap_align.sbp).rows_ptr();
+    matrix = score_matrix(gap_align.sbp()).rows_ptr();
 
     let dp_mem = &mut gap_align.dp_mem;
     if a_size + 1 > dp_mem.len() as i32 {
@@ -318,9 +318,9 @@ pub unsafe extern "C-unwind" fn s_get_traceback(
     gap_prelim_edit_block_reset(prelim_tback);
 
     if is_pssm != 0 {
-        matrix = pssm_data(&*gap_align.sbp);
+        matrix = pssm_data(gap_align.sbp.as_deref().expect("there is scoring information"));
     } else {
-        matrix = score_matrix(&*gap_align.sbp).rows_ptr();
+        matrix = score_matrix(gap_align.sbp.as_deref().expect("there is scoring information")).rows_ptr();
     }
 
     /* Only the start point of the alignment is unknown, but
@@ -498,7 +498,7 @@ pub unsafe extern "C-unwind" fn smith_waterman_score_with_traceback(
 
     /* choose the score matrix */
     if is_pssm != 0 {
-        matrix = pssm_data(&*gap_align.sbp);
+        matrix = pssm_data(gap_align.sbp());
     } else {
         /* for square score matrices, assume the matrix
         is symmetric. This means that A and B can be
@@ -518,7 +518,7 @@ pub unsafe extern "C-unwind" fn smith_waterman_score_with_traceback(
                 b_size = tmp;
             }
         }
-        matrix = score_matrix(&*gap_align.sbp).rows_ptr();
+        matrix = score_matrix(gap_align.sbp()).rows_ptr();
     }
 
     /* allocate space for scratch structures */
@@ -736,7 +736,7 @@ pub unsafe extern "C-unwind" fn blast_smith_waterman_get_gapped_score(
     init_hitlist: Option<&mut BlastInitHitList>,
     hsp_list_ptr: &mut Option<Box<BlastHSPList>>,
     _gapped_stats: Option<&mut BlastGappedStats>,
-    _fence_hit: *mut Boolean,
+    _fence_hit: Option<&mut Boolean>,
 ) -> i16 {
     let is_prot: Boolean;
     let mut cutoff_score: i32 = 0;
@@ -750,7 +750,7 @@ pub unsafe extern "C-unwind" fn blast_smith_waterman_get_gapped_score(
     else {
         return 1;
     };
-    let hit_options: *const BlastHitSavingOptions = hit_params.options;
+    let hit_options = hit_params.options;
     let k_hsp_num_max: i32 = blast_hsp_num_max(TRUE, &*hit_options);
 
     is_prot = (program_number != eBlastTypeBlastn
@@ -759,7 +759,7 @@ pub unsafe extern "C-unwind" fn blast_smith_waterman_get_gapped_score(
 
     if blast_program_is_rps_blast(program_number) != 0 {
         let mut rps_context: i32 = subject.oid;
-        rpsblast_pssms = pssm_data(&*gap_align.sbp);
+        rpsblast_pssms = pssm_data(gap_align.sbp());
         if program_number == eBlastTypeRpsTblastn {
             rps_context = rps_context * NUM_FRAMES + blast_frame_to_context(subject.frame, program_number);
         }
@@ -784,7 +784,7 @@ pub unsafe extern "C-unwind" fn blast_smith_waterman_get_gapped_score(
         }
 
         if !rpsblast_pssms.is_null() {
-            lend_pssm_data(&mut *gap_align.sbp, rpsblast_pssms.offset(curr_ctx.query_offset as isize));
+            lend_pssm_data(gap_align.sbp_mut(), rpsblast_pssms.offset(curr_ctx.query_offset as isize));
         } else {
             cutoff_score = (&hit_params.cutoffs)[context as usize].cutoff_score;
         }
@@ -835,7 +835,7 @@ pub unsafe extern "C-unwind" fn blast_smith_waterman_get_gapped_score(
     }
 
     if !rpsblast_pssms.is_null() {
-        lend_pssm_data(&mut *gap_align.sbp, rpsblast_pssms);
+        lend_pssm_data(gap_align.sbp_mut(), rpsblast_pssms);
     }
 
     0

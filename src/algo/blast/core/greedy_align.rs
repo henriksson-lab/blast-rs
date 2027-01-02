@@ -369,7 +369,7 @@ unsafe fn unpack_eight(seq: *const u8, pos: i32) -> u64 {
 ///            the offset within a byte of seq2[0]. Set to 4 if seq2
 ///            is uncompressed [in]
 /// @return Number of exact matches found before a mismatch was encountered
-#[inline]
+#[inline(always)]
 pub unsafe extern "C-unwind" fn s_find_first_mismatch(
     seq1: *const u8,
     seq2: *const u8,
@@ -377,7 +377,7 @@ pub unsafe extern "C-unwind" fn s_find_first_mismatch(
     len2: i32,
     mut seq1_index: i32,
     mut seq2_index: i32,
-    fence_hit: *mut Boolean,
+    fence_hit: Option<&mut Boolean>,
     reverse: Boolean,
     rem: u8,
 ) -> i32 {
@@ -414,8 +414,7 @@ pub unsafe extern "C-unwind" fn s_find_first_mismatch(
             }
 
             if seq2_index < len2 && *seq2.offset((len2 - 1 - seq2_index) as isize) as i32 == FENCE_SENTRY {
-                debug_assert!(!fence_hit.is_null());
-                *fence_hit = TRUE;
+                *fence_hit.expect("the sequence is a part of one, so there is somebody to tell") = TRUE;
             }
         } else {
             while seq1_index + 8 <= len1 && seq2_index + 8 <= len2 {
@@ -465,8 +464,7 @@ pub unsafe extern "C-unwind" fn s_find_first_mismatch(
             }
 
             if seq2_index < len2 && *seq2.offset(seq2_index as isize) as i32 == FENCE_SENTRY {
-                debug_assert!(!fence_hit.is_null());
-                *fence_hit = TRUE;
+                *fence_hit.expect("the sequence is a part of one, so there is somebody to tell") = TRUE;
             }
         } else {
             while seq1_index + 8 <= len1 && seq2_index + 8 <= len2 {
@@ -531,7 +529,7 @@ pub unsafe fn blast_greedy_align(
     aux_data: &mut SGreedyAlignMem,
     mut edit_block: Option<&mut GapPrelimEditBlock>,
     rem: u8,
-    fence_hit: *mut Boolean,
+    mut fence_hit: Option<&mut Boolean>,
     seed: &mut SGreedySeed,
 ) -> i32 {
     let mut seq1_index: i32;
@@ -597,7 +595,7 @@ pub unsafe fn blast_greedy_align(
         xdrop_offset = (xdrop_threshold + match_cost / 2) / (match_cost + mismatch_cost) + 1;
 
         /* find the offset of the first mismatch between seq1 and seq2 */
-        index = s_find_first_mismatch(seq1, seq2, len1, len2, 0, 0, fence_hit, reverse, rem);
+        index = s_find_first_mismatch(seq1, seq2, len1, len2, 0, 0, fence_hit.as_deref_mut(), reverse, rem);
 
         /* update the extents of the alignment, and bail out
         early if no further work is needed */
@@ -705,9 +703,9 @@ pub unsafe fn blast_greedy_align(
                 occurs. As long as only matches are encountered,
                 the current distance d will not change */
                 index = s_find_first_mismatch(
-                    seq1, seq2, len1, len2, seq1_index, seq2_index, fence_hit, reverse, rem,
+                    seq1, seq2, len1, len2, seq1_index, seq2_index, fence_hit.as_deref_mut(), reverse, rem,
                 );
-                if !fence_hit.is_null() && *fence_hit != 0 {
+                if fence_hit.as_deref().is_some_and(|hit| *hit != 0) {
                     return 0;
                 }
 
@@ -817,7 +815,7 @@ pub unsafe fn blast_greedy_align(
         seq2_index = *seq2_align_len;
 
         /* for all positive distances */
-        if !fence_hit.is_null() && *fence_hit != 0 {
+        if fence_hit.as_deref().is_some_and(|hit| *hit != 0) {
             break 'done;
         }
 
@@ -905,7 +903,7 @@ pub unsafe fn blast_affine_greedy_align(
     aux_data: &mut SGreedyAlignMem,
     edit_block: Option<&mut GapPrelimEditBlock>,
     rem: u8,
-    fence_hit: *mut Boolean,
+    mut fence_hit: Option<&mut Boolean>,
     seed: &mut SGreedySeed,
 ) -> i32 {
     let mut seq1_index: i32;
@@ -968,7 +966,7 @@ pub unsafe fn blast_affine_greedy_align(
             aux_data,
             edit_block,
             rem,
-            fence_hit,
+            fence_hit.as_deref_mut(),
             seed,
         );
     }
@@ -1024,9 +1022,9 @@ pub unsafe fn blast_affine_greedy_align(
     xdrop_offset = (xdrop_threshold + match_score_half) / score_common_factor + 1;
 
     /* find the offset of the first mismatch between seq1 and seq2 */
-    index = s_find_first_mismatch(seq1, seq2, len1, len2, 0, 0, fence_hit, reverse, rem);
+    index = s_find_first_mismatch(seq1, seq2, len1, len2, 0, 0, fence_hit.as_deref_mut(), reverse, rem);
 
-    if !fence_hit.is_null() && *fence_hit != 0 {
+    if fence_hit.as_deref().is_some_and(|hit| *hit != 0) {
         return -1;
     }
 
@@ -1221,10 +1219,10 @@ pub unsafe fn blast_affine_greedy_align(
             occurs. As long as only matches are encountered,
             the current distance d will not change */
             index = s_find_first_mismatch(
-                seq1, seq2, len1, len2, seq1_index, seq2_index, fence_hit, reverse, rem,
+                seq1, seq2, len1, len2, seq1_index, seq2_index, fence_hit.as_deref_mut(), reverse, rem,
             );
 
-            if !fence_hit.is_null() && *fence_hit != 0 {
+            if fence_hit.as_deref().is_some_and(|hit| *hit != 0) {
                 return -1;
             }
 

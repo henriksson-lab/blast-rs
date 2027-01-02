@@ -1,5 +1,6 @@
 //! Port of `src/algo/blast/core/blast_traceback_mt_priv.c` and `src/algo/blast/core/blast_traceback_mt_priv.h` (NCBI BLAST+ 2.17.0).
 
+use std::sync::Arc;
 use crate::algo::blast::core::c_array::CArray;
 use crate::algo::blast::core::blast_gapalign::{BlastGapAlignStruct};
 use crate::algo::blast::core::blast_hits::{BlastHSPResults, blast_hit_list_new, blast_hsp_list_is_empty, blast_hsp_results_new};
@@ -18,17 +19,17 @@ use crate::algo::blast::core::ncbi_std::{MAX, MIN};
 /// Data structure to support MT traceback: this encapsulates the data that
 /// each thread modifies
 #[repr(C)]
-pub struct SThreadLocalData {
+pub struct SThreadLocalData<'a> {
     /// Gapped alignment structure
     pub gap_align: Option<Box<BlastGapAlignStruct>>,
     /// Scoring parameters, allocated anew in BLAST_GapAlignSetUp
-    pub score_params: Option<Box<BlastScoringParameters>>,
+    pub score_params: Option<Box<BlastScoringParameters<'a>>>,
     /// Gapped extension parameters, allocated anew in BLAST_GapAlignSetUp
-    pub ext_params: Option<Box<BlastExtensionParameters>>,
+    pub ext_params: Option<Box<BlastExtensionParameters<'a>>>,
     /// Hit saving parameters
-    pub hit_params: Option<Box<BlastHitSavingParameters>>,
+    pub hit_params: Option<Box<BlastHitSavingParameters<'a>>>,
     /// Parameters for effective lengths calculations
-    pub eff_len_params: Option<Box<BlastEffectiveLengthsParameters>>,
+    pub eff_len_params: Option<Box<BlastEffectiveLengthsParameters<'a>>>,
     /// The effective search space is modified
     pub query_info: Option<Box<BlastQueryInfo>>,
     /// BlastSeqSrc so that each thread can set its own partial fetching
@@ -39,21 +40,21 @@ pub struct SThreadLocalData {
 
 /// Array of data structures used by each thread
 #[repr(C)]
-pub struct SThreadLocalDataArray {
+pub struct SThreadLocalDataArray<'a> {
     /// Thread local data
-    pub tld: CArray<Option<Box<SThreadLocalData>>>,
+    pub tld: CArray<Option<Box<SThreadLocalData<'a>>>>,
     /// This is also the number of threads
     pub num_elems: u32,
 }
 
-impl SThreadLocalDataArray {
+impl<'a> SThreadLocalDataArray<'a> {
     /// What the thread of this number has
-    pub fn data(&mut self, tid: usize) -> &mut SThreadLocalData {
+    pub fn data(&mut self, tid: usize) -> &mut SThreadLocalData<'a> {
         self.tld[tid].as_deref_mut().expect("the thread has data")
     }
 }
 
-pub extern "C-unwind" fn s_thread_local_data_new() -> Box<SThreadLocalData> {
+pub extern "C-unwind" fn s_thread_local_data_new<'a>() -> Box<SThreadLocalData<'a>> {
     Box::new(SThreadLocalData {
         gap_align: None,
         score_params: None,
@@ -77,7 +78,7 @@ pub extern "C-unwind" fn s_thread_local_data_array_trim(array: &mut SThreadLocal
     array.num_elems = actual_num_threads;
 }
 
-pub extern "C-unwind" fn s_thread_local_data_array_new(num_threads: u32) -> Box<SThreadLocalDataArray> {
+pub extern "C-unwind" fn s_thread_local_data_array_new<'a>(num_threads: u32) -> Box<SThreadLocalDataArray<'a>> {
     let mut retval = Box::new(SThreadLocalDataArray { tld: CArray::with_defaults(num_threads as usize), num_elems: num_threads });
     retval.tld.fill_with(|| Some(s_thread_local_data_new()));
     retval
@@ -100,7 +101,7 @@ pub fn s_count_hsp_lists_per_query(data: &mut SThreadLocalDataArray, num_queries
     retval
 }
 
-pub unsafe fn s_thread_local_data_array_consolidate_results(array: &mut SThreadLocalDataArray) -> Box<BlastHSPResults> {
+pub fn s_thread_local_data_array_consolidate_results(array: &mut SThreadLocalDataArray) -> Box<BlastHSPResults> {
     let mut num_queries: i32 = 0;
 
     let num_hsplists_per_query = s_count_hsp_lists_per_query(array, &mut num_queries);
@@ -153,15 +154,15 @@ pub unsafe fn s_thread_local_data_array_consolidate_results(array: &mut SThreadL
 /// @param sbp BlastScoreBlk structure to refer to (not cloned) [in]
 /// @param seqsrc sequence source structure to clone [in]
 /// @return 0 on success, otherwise an error code
-pub unsafe extern "C-unwind" fn s_thread_local_data_array_setup(
-    array: &mut SThreadLocalDataArray,
+pub unsafe extern "C-unwind" fn s_thread_local_data_array_setup<'a>(
+    array: &mut SThreadLocalDataArray<'a>,
     program: EBlastProgramType,
-    score_options: &BlastScoringOptions,
-    eff_len_options: &BlastEffectiveLengthsOptions,
-    ext_options: &BlastExtensionOptions,
-    hit_options: &BlastHitSavingOptions,
+    score_options: &'a BlastScoringOptions,
+    eff_len_options: &'a BlastEffectiveLengthsOptions,
+    ext_options: &'a BlastExtensionOptions,
+    hit_options: &'a BlastHitSavingOptions,
     query_info: &mut BlastQueryInfo,
-    sbp: *mut BlastScoreBlk,
+    sbp: &mut Arc<BlastScoreBlk>,
     seqsrc: &BlastSeqSrc,
 ) -> i16 {
     let mut i: u32;

@@ -7,7 +7,7 @@ use crate::algo::blast::core::blast_diagnostics::BlastGappedStats;
 use crate::algo::blast::core::blast_extend::{BlastInitHSP, BlastInitHitList};
 use crate::algo::blast::core::blast_gapalign::{BlastGapAlignStruct, BlastGapDP, blast_prelim_edit_block_to_gap_edit_script, blast_semi_gapped_align};
 use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, SPHIHspInfo, blast_hsp_init, blast_hsp_list_new, blast_hsp_list_save_hsp, blast_hsp_list_sort_by_score, blast_hsp_num_max};
-use crate::algo::blast::core::blast_options::{BlastHitSavingOptions, BlastScoringOptions};
+use crate::algo::blast::core::blast_options::BlastScoringOptions;
 use crate::algo::blast::core::blast_parameters::{BlastExtensionParameters, BlastHitSavingParameters, BlastInitialWordParameters, BlastScoringParameters};
 use crate::algo::blast::core::blast_program::EBlastProgramType;
 use crate::algo::blast::core::blast_query_info::BlastQueryInfo;
@@ -723,7 +723,7 @@ pub unsafe extern "C-unwind" fn s_phi_gapped_alignment(
             query_offset,
             FALSE,
             TRUE,
-            null_mut(),
+            None,
         );
 
         gap_align.query_start = q_length - private_q_start + 1;
@@ -751,7 +751,7 @@ pub unsafe extern "C-unwind" fn s_phi_gapped_alignment(
             q_length,
             FALSE,
             FALSE,
-            null_mut(),
+            None,
         );
         (gap_align.query_stop, gap_align.subject_stop) = (query_stop, subject_stop);
         gap_align.query_stop += q_length;
@@ -806,18 +806,17 @@ pub unsafe extern "C-unwind" fn phi_get_gapped_score(
     init_hitlist: Option<&mut BlastInitHitList>,
     hsp_list_ptr: &mut Option<Box<BlastHSPList>>,
     mut gapped_stats: Option<&mut BlastGappedStats>,
-    fence_hit: *mut Boolean,
+    fence_hit: Option<&mut Boolean>,
 ) -> i16 {
     let mut init_hsp: *mut BlastInitHSP;
     let mut index: i32;
     let mut status: i16 = 0;
-    let hit_options: *mut BlastHitSavingOptions;
     let mut pattern_index: i32;
     let num_patterns: i32;
     let mut hsp_num_max: i32 = 0;
 
     /* PHI does not support partial fetching at the moment. */
-    debug_assert!(fence_hit.is_null());
+    debug_assert!(fence_hit.is_none());
 
     let (Some(query), Some(subject), Some(gap_align), Some(score_params), Some(hit_params), Some(init_hitlist)) =
         (query, subject, gap_align, score_params, hit_params, init_hitlist)
@@ -829,7 +828,7 @@ pub unsafe extern "C-unwind" fn phi_get_gapped_score(
         return 0;
     }
 
-    hit_options = hit_params.options;
+    let hit_options = hit_params.options;
     hsp_num_max = blast_hsp_num_max((*score_params.options).gapped_calculation, &*hit_options);
 
     let hsp_list = hsp_list_ptr.get_or_insert_with(|| blast_hsp_list_new(hsp_num_max));
@@ -965,7 +964,7 @@ pub unsafe extern "C-unwind" fn phi_gapped_alignment_with_traceback(
         q_start,
         FALSE,
         TRUE,
-        null_mut(),
+        None,
     );
     (*gap_align).rev_prelim_tback = prelim_tback;
     (*gap_align).query_start = q_start - private_q_length;
@@ -978,7 +977,7 @@ pub unsafe extern "C-unwind" fn phi_gapped_alignment_with_traceback(
         s_pat_length,
         &mut pat_prelim_tback,
         &*score_params.options,
-        &*ptr(&(*(*gap_align).sbp).matrix),
+        &*ptr(&(*gap_align).sbp().matrix),
         pattern_blk,
     );
 
@@ -1008,7 +1007,7 @@ pub unsafe extern "C-unwind" fn phi_gapped_alignment_with_traceback(
             q_start,
             FALSE,
             FALSE,
-            null_mut(),
+            None,
         );
         (*gap_align).fwd_prelim_tback = prelim_tback;
 

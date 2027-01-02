@@ -238,14 +238,12 @@ void oracle_report_aa_ungapped(oracle_sink sink, void* ctx)
     F("Blast_GumbelBlk", "Tau", (*(Blast_GumbelBlk*)0), Tau);
     F("Blast_GumbelBlk", "db_length", (*(Blast_GumbelBlk*)0), db_length);
     F("Blast_GumbelBlk", "filled", (*(Blast_GumbelBlk*)0), filled);
-    R("Blast_ScoreFreq", sizeof((*(Blast_ScoreFreq*)0)), 0, _Alignof(__typeof__((*(Blast_ScoreFreq*)0))));
     F("Blast_ScoreFreq", "score_min", (*(Blast_ScoreFreq*)0), score_min);
     F("Blast_ScoreFreq", "score_max", (*(Blast_ScoreFreq*)0), score_max);
     F("Blast_ScoreFreq", "obs_min", (*(Blast_ScoreFreq*)0), obs_min);
     F("Blast_ScoreFreq", "obs_max", (*(Blast_ScoreFreq*)0), obs_max);
     F("Blast_ScoreFreq", "score_avg", (*(Blast_ScoreFreq*)0), score_avg);
     F("Blast_ScoreFreq", "sprob0", (*(Blast_ScoreFreq*)0), sprob0);
-    F("Blast_ScoreFreq", "sprob", (*(Blast_ScoreFreq*)0), sprob);
     R("SBlastScoreMatrix", sizeof((*(SBlastScoreMatrix*)0)), 0, _Alignof(__typeof__((*(SBlastScoreMatrix*)0))));
     F("SBlastScoreMatrix", "data", (*(SBlastScoreMatrix*)0), data);
     F("SBlastScoreMatrix", "ncols", (*(SBlastScoreMatrix*)0), ncols);

@@ -978,3 +978,18 @@ IgBLAST 1.22.0, `-outfmt 19 -clonotype_out`, the same command 25 times: the mini
 `psiblast -out_pssm` names the sequence of the profile `Query_1` (a local ID) if the query has none of its own. `makeprofiledb` keeps that name, and `rpsblast` and `rpstblastn` give their first query the same one. The sequence of the profile is then taken from the query.
 
 `psiblast -query q.fa -db p -num_iterations 2 -out_pssm p.smp -save_pssm_after_last_round`, `makeprofiledb -in p.pn -dbtype rps`, then `rpsblast`: the subject line shows the residues of the query where the two differ. With `rpstblastn -outfmt 0` the subject line has nucleotides, and `-outfmt 6` ends with `CSeq_align::CreateTranslatedDensegFromNADenseg(): Widths already exist for the original alignment`. After a change of the name in the file to `profile1` all three are right. Suggested fix: another prefix for the local IDs of one of them, or an error from `makeprofiledb`.
+
+### BLAST-B075: rpsblast -comp_based_stats 0 writes past an array if the scores of a profile are far apart
+- Type: memory
+- Effect: memory-write
+- Trigger: malformed-file
+- Severity: high
+- Security: possible
+- Evidence: reproduced
+- Location: algo/blast/core/blast_stat.c:4673, RPSFillScores
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (2027-01-02); reported: unknown
+- Port: fixed
+
+`RPSRescalePssm` allocates an array for 65535 scores. `RPSFillScores` clears as many entries as the highest and the lowest score of the profile are apart, and then adds to the entries of the scores. The scores come from the `.rps` file as 32-bit numbers, and the argument `range`, which has the size of the array, isn't used.
+
+A database of one profile, with three of its scores changed to 30000000: `rpsblast -comp_based_stats 0` ends with SIGTRAP, `detected buffer overflow` in `memset`, called at the line above. The check is Apple's; without it the heap would be overwritten. The default, `-comp_based_stats 1`, doesn't use the function. The port skips such a profile, like one for which no lambda is found. Suggested fix: return an error if `maxScore - minScore >= range`.

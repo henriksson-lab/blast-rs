@@ -9,7 +9,6 @@ use super::blast_setup::blast_find_matrix_path;
 use super::blast_types::*;
 use crate::algo::blast::core::hspfilter_mapper::{blast_hsp_mapper_params_new, s_blast_hsp_mapper_paired_new};
 use crate::algo::blast::core::blast_filter::CBlastSeqLoc;
-use super::core_ref::{CCoreMut, CCoreRef};
 use super::query_data::ILocalQueryData;
 use super::rps_aux::*;
 use super::seqsrc_object::CSeqSrc;
@@ -25,7 +24,7 @@ use crate::algo::blast::core::blast_options::*;
 use crate::algo::blast::core::blast_program::*;
 use crate::algo::blast::core::blast_setup::{blast_main_set_up, blast_set_phi_pattern_info};
 use crate::algo::blast::core::pattern::SPHIPatternSearchBlk;
-use crate::algo::blast::core::blast_stat::{BlastScoreBlk, blast_score_blk_check};
+use crate::algo::blast::core::blast_stat::BlastScoreBlk;
 use crate::algo::blast::core::hspfilter_besthit::*;
 use crate::algo::blast::core::hspfilter_collector::*;
 use crate::algo::blast::core::hspfilter_culling::*;
@@ -39,38 +38,9 @@ use ncbi_toolkit::objects::seq::seqlocinfo::TSeqLocInfoVector;
 use ncbi_toolkit::objects::seqloc::*;
 use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::CSeqDB;
 use ncbi_toolkit::{NCBI_THROW, STR};
-use core::ptr::NonNull;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-
-/// Owns a structure of the core, which several objects and threads use through its pointer
-pub struct CStructWrapper<T> {
-    m_Data: NonNull<T>,
-}
-
-unsafe impl<T> Send for CStructWrapper<T> {}
-unsafe impl<T> Sync for CStructWrapper<T> {}
-
-impl<T> CStructWrapper<T> {
-    /// The pointer managed by this object
-    pub fn get_pointer(&self) -> *mut T {
-        self.m_Data.as_ptr()
-    }
-}
-
-impl<T> From<Box<T>> for CStructWrapper<T> {
-    fn from(obj: Box<T>) -> Self {
-        CStructWrapper { m_Data: NonNull::from(Box::leak(obj)) }
-    }
-}
-
-impl<T> Drop for CStructWrapper<T> {
-    fn drop(&mut self) {
-        // Safety: it is from the box in `from()`
-        drop(unsafe { Box::from_raw(self.get_pointer()) });
-    }
-}
 
 /// Mix-in class to be used by classes which can support multi-threaded operation
 pub struct CThreadable {
@@ -104,33 +74,15 @@ impl CThreadable {
     }
 }
 
-pub type TBlastScoreBlk = CStructWrapper<BlastScoreBlk>;
-pub type TLookupTableWrap = CStructWrapper<LookupTableWrap>;
+/// The stages of a search share it. Who changes it has one of its own after `Arc::make_mut()`
+pub type TBlastScoreBlk = BlastScoreBlk;
+pub type TLookupTableWrap = LookupTableWrap;
 pub type TBlastDiagnostics = Mutex<BlastDiagnostics>;
 /// The threads of a search write to it
 pub type TBlastHSPStream = Mutex<BlastHSPStream>;
 pub type TBlastHSPWriter = Box<BlastHSPWriter>;
 pub type TBlastHSPPipe = Box<BlastHSPPipe>;
 pub type TBlastSeqSrc = CSeqSrc;
-
-impl TBlastScoreBlk {
-    /// The statistics. They don't change after the setup, except in the core while a stage of the search runs.
-    pub fn view(&self) -> CCoreRef<'_, BlastScoreBlk> {
-        // Safety: this object owns the structure, and nobody looks at it while a stage runs
-        unsafe { CCoreRef::new(self.get_pointer()) }.expect("it's never null")
-    }
-
-    pub fn view_mut(&mut self) -> CCoreMut<'_, BlastScoreBlk> {
-        // Safety: this object owns the structure
-        unsafe { CCoreMut::new(self.get_pointer()) }.expect("it's never null")
-    }
-
-    /// `BlastScoreBlkCheck()`: 0 if there are statistics
-    pub fn check(&self) -> i32 {
-        // Safety: it only reads the structure
-        unsafe { blast_score_blk_check(self.get_pointer().as_ref()) }
-    }
-}
 
 /// The numbers of the ungapped stage, as they are now
 pub fn s_ungapped_stat(diagnostics: &TBlastDiagnostics) -> BlastUngappedStats {
@@ -237,7 +189,7 @@ impl CSetupFactory {
     ///
     /// `lookup_segments` gets the segments of the query for the lookup table;
     /// `masked_query_regions` those that were filtered out.
-    pub fn create_score_block(opts_memento: &CBlastOptionsMemento, query_data: &dyn ILocalQueryData, lookup_segments: Option<&mut CBlastSeqLoc>, search_messages: &mut TSearchMessages, masked_query_regions: Option<&mut TSeqLocInfoVector>, rps_info: Option<&CBlastRPSInfo>) -> Result<TBlastScoreBlk, CException> {
+    pub fn create_score_block(opts_memento: &CBlastOptionsMemento, query_data: &dyn ILocalQueryData, lookup_segments: Option<&mut CBlastSeqLoc>, search_messages: &mut TSearchMessages, masked_query_regions: Option<&mut TSeqLocInfoVector>, rps_info: Option<&CBlastRPSInfo>) -> Result<Box<TBlastScoreBlk>, CException> {
         let mut rps_scale_factor = 1.0;
         if let Some(rps_info) = rps_info {
             debug_assert!(blast_program_is_rps_blast(opts_memento.m_ProgramType) != 0);
@@ -299,12 +251,12 @@ impl CSetupFactory {
             if let Some(lookup_segments) = lookup_segments {
                 *lookup_segments = segments;
             }
-            Ok(retval.expect("the core made the structure").into())
+            Ok(retval.expect("the core made the structure"))
         }
     }
 
     /// Initializes the lookup table.
-    pub fn create_lookup_table(query_data: &dyn ILocalQueryData, opts_memento: &CBlastOptionsMemento, score_blk: &TBlastScoreBlk, lookup_segments_wrap: &Arc<CBlastSeqLocWrap>, rps_info: Option<&CBlastRPSInfo>, seqsrc: Option<&TBlastSeqSrc>, num_threads: usize) -> Result<TLookupTableWrap, CException> {
+    pub fn create_lookup_table(query_data: &dyn ILocalQueryData, opts_memento: &CBlastOptionsMemento, score_blk: &TBlastScoreBlk, lookup_segments_wrap: &Arc<CBlastSeqLocWrap>, rps_info: Option<&CBlastRPSInfo>, seqsrc: Option<&TBlastSeqSrc>, num_threads: usize) -> Result<Box<TLookupTableWrap>, CException> {
         let mut queries = query_data.set_sequence_blk()?;
         let mut blast_msg = vec![];
         let mut retval = None;
@@ -317,7 +269,7 @@ impl CSetupFactory {
                 &opts.m_LutOpts,
                 Some(&opts.m_QueryOpts),
                 lookup_segments,
-                &*score_blk.get_pointer(),
+                score_blk,
                 &mut retval,
                 rps_info.map(CBlastRPSInfo::get),
                 Some(&mut blast_msg),
