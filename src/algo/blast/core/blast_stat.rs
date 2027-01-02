@@ -3021,9 +3021,6 @@ pub extern "C-unwind" fn blast_karlin_blk_copy(kbp_to: Option<&mut Blast_KarlinB
 }
 
 /// The name of the matrix, for functions that take one
-///
-/// # Safety
-/// `sbp` points to a score block, which isn't changed while the name is used.
 pub fn matrix_name(sbp: &BlastScoreBlk) -> Option<TextRef<'_>> {
     sbp.name.as_ref().map(CText::as_text)
 }

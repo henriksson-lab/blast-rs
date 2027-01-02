@@ -793,7 +793,7 @@ pub unsafe extern "C-unwind" fn s_phi_gapped_alignment(
 ///   for compatiability.  Normally true here indicates that an
 ///   overrun was detected. [out]
 /// @return Status, 0 on success, -1 on failure.
-pub unsafe extern "C-unwind" fn phi_get_gapped_score(
+pub unsafe fn phi_get_gapped_score(
     _program_number: EBlastProgramType,
     query: Option<&BLAST_SequenceBlk>,
     query_info: &BlastQueryInfo,

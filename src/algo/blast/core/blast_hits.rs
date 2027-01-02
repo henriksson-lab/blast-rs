@@ -1,9 +1,7 @@
 //! Port of `include/algo/blast/core/blast_hits.h` and `src/algo/blast/core/blast_hits.c` (NCBI BLAST+ 2.17.0).
 
-use crate::algo::blast::core::blast_stat::ScoreRows;
 use crate::algo::blast::core::blast_dynarray::GenCodeString;
 use crate::algo::blast::core::blast_stat::{ScoreRow, karlin_blk_of};
-use core::ptr::{null, null_mut};
 use ncbi_toolkit::c_compat::qsort_slice;
 use ncbi_toolkit::c_compat::getenv;
 use crate::algo::blast::core::c_array::CArray;
@@ -23,7 +21,7 @@ use crate::algo::blast::core::gapinfo::{GapEditScript, eGapAlignDel, eGapAlignDe
 use crate::algo::blast::core::jumper::{JumperEdit, JumperEditsBlock, SequenceOverhangs, jumper_edits_block_dup};
 use crate::algo::blast::core::ncbi_std::{ABS, Boolean, FALSE, INT4_MAX, MAX, MIN, NCBIMATH_LN2, TRUE};
 use crate::algo::blast::core::pattern::SPHIPatternSearchBlk;
-use ncbi_toolkit::c_compat::{exp, log, post_inc, pre_dec};
+use ncbi_toolkit::c_compat::{exp, log};
 
 // ===== include/algo/blast/core/blast_hits.h =====
 
@@ -606,6 +604,37 @@ pub extern "C-unwind" fn s_hspphi_get_evalue(
         * exp(-lambda * hsp.score as f64);
 }
 
+/// The residues of a subject, of which there may be only a part: of a long one only the surroundings of a hit are translated.
+/// Offsets are those in the whole sequence.
+#[derive(Clone, Copy, Default)]
+pub struct SubjectPart<'a> {
+    residues: &'a [u8],
+    /// Offset of the first of them, which is -1 for the sentinel before a sequence
+    first: i32,
+}
+
+impl<'a> From<&'a [u8]> for SubjectPart<'a> {
+    fn from(residues: &'a [u8]) -> Self {
+        SubjectPart { residues, first: 0 }
+    }
+}
+
+impl<'a> SubjectPart<'a> {
+    /// What begins at this offset
+    pub fn after(self, offset: i32) -> &'a [u8] {
+        &self.residues[(offset - self.first) as usize..]
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.residues.is_empty()
+    }
+
+    /// Where the sequence would begin, which may be before the memory: for the alignments, which read through raw pointers
+    pub fn as_ptr(self) -> *const u8 {
+        self.residues.as_ptr().wrapping_offset(-(self.first as isize))
+    }
+}
+
 /// Update HSP data after reevaluation with ambiguities. In particular this
 /// function calculates number of identities and checks if the percent identity
 /// criterion is satisfied.
@@ -626,17 +655,15 @@ pub extern "C-unwind" fn s_hspphi_get_evalue(
 /// @param best_end_esp_num Number of edit operations in the last edit script,
 ///                         that are included in the alignment. [in]
 /// @return TRUE if HSP is scheduled to be deleted.
-pub unsafe extern "C-unwind" fn s_update_reevaluated_hsp(
+pub fn s_update_reevaluated_hsp(
     hsp: &mut BlastHSP,
     gapped: Boolean,
     cutoff_score: i32,
     score: i32,
-    query_start: *const u8,
-    subject_start: *const u8,
-    best_q_start: *const u8,
-    best_q_end: *const u8,
-    best_s_start: *const u8,
-    best_s_end: *const u8,
+    best_q_start: i32,
+    best_q_end: i32,
+    best_s_start: i32,
+    best_s_end: i32,
     best_start_esp_index: i32,
     best_end_esp_index: i32,
     best_end_esp_num: i32,
@@ -647,12 +674,10 @@ pub unsafe extern "C-unwind" fn s_update_reevaluated_hsp(
 
     if hsp.score >= cutoff_score {
         /* Update all HSP offsets. */
-        hsp.query.offset = best_q_start.offset_from(query_start) as i32;
-        hsp.query.end = hsp.query.offset + best_q_end.offset_from(best_q_start) as i32;
-        /* the subject may begin outside the piece of it that there is */
-        hsp.subject.offset = best_s_start.addr().wrapping_sub(subject_start.addr()) as i32;
-        hsp.subject.end =
-            hsp.subject.offset + best_s_end.offset_from(best_s_start) as i32;
+        hsp.query.offset = best_q_start;
+        hsp.query.end = best_q_end;
+        hsp.subject.offset = best_s_start;
+        hsp.subject.end = best_s_end;
 
         if gapped != 0 {
             let mut last_num: i32 = hsp.gaps().size() - 1;
@@ -694,11 +719,11 @@ pub unsafe extern "C-unwind" fn s_update_reevaluated_hsp(
 /// @param score_params Scoring parameters [in]
 /// @param sbp Score block with Karlin-Altschul parameters [in]
 /// @return Should this HSP be deleted after the score reevaluation?
-pub unsafe extern "C-unwind" fn blast_hsp_reevaluate_with_ambiguities_gapped(
+pub fn blast_hsp_reevaluate_with_ambiguities_gapped(
     hsp: &mut BlastHSP,
-    q: *const u8,
+    q: &[u8],
     qlen: i32,
-    s: *const u8,
+    s: &[u8],
     slen: i32,
     hit_params: &BlastHitSavingParameters,
     score_params: &BlastScoringParameters,
@@ -718,20 +743,20 @@ pub unsafe extern "C-unwind" fn blast_hsp_reevaluate_with_ambiguities_gapped(
     let mut current_start_esp_index: i32 = 0;
     let mut best_end_esp_num: i32 = 0;
 
-    let mut best_q_start: *const u8; /* Start of the best scoring part in query. */
-    let mut best_s_start: *const u8; /* Start of the best scoring part in subject. */
-    let mut best_q_end: *const u8; /* End of the best scoring part in query. */
-    let mut best_s_end: *const u8; /* End of the best scoring part in subject. */
+    let mut best_q_start: i32; /* Start of the best scoring part in query. */
+    let mut best_s_start: i32; /* Start of the best scoring part in subject. */
+    let mut best_q_end: i32; /* End of the best scoring part in query. */
+    let mut best_s_end: i32; /* End of the best scoring part in subject. */
 
     /* Start of the current part of the alignment in
     query. */
-    let mut current_q_start: *const u8;
+    let mut current_q_start: i32;
     /* Start of the current part of the alignment in
     subject. */
-    let mut current_s_start: *const u8;
+    let mut current_s_start: i32;
 
-    let mut query: *const u8;
-    let mut subject: *const u8;
+    let mut query: i32;
+    let mut subject: i32;
     let matrix: &[ScoreRow];
     let mut factor: i16 = 1;
     let k_residue_mask: u8 = 0x0f;
@@ -752,8 +777,8 @@ pub unsafe extern "C-unwind" fn blast_hsp_reevaluate_with_ambiguities_gapped(
         gap_extend = score_params.gap_extend;
     }
 
-    query = q.offset(hsp.query.offset as isize);
-    subject = s.offset(hsp.subject.offset as isize);
+    query = hsp.query.offset;
+    subject = hsp.subject.offset;
     score = 0;
     sum = 0;
 
@@ -778,17 +803,17 @@ pub unsafe extern "C-unwind" fn blast_hsp_reevaluate_with_ambiguities_gapped(
             /* Process substitutions one operation at a time, full gaps in one step. */
             if op_type[index as usize] == eGapAlignSub {
                 sum +=
-                    factor as i32 * matrix.at((*query & k_residue_mask) as usize, *subject as usize);
-                query = query.add(1);
-                subject = subject.add(1);
+                    factor as i32 * matrix[(q[query as usize] & k_residue_mask) as usize][s[subject as usize] as usize];
+                query += 1;
+                subject += 1;
                 op_index += 1;
             } else if op_type[index as usize] == eGapAlignDel {
                 sum -= gap_open + gap_extend * num[index as usize];
-                subject = subject.offset(num[index as usize] as isize);
+                subject += num[index as usize];
                 op_index += num[index as usize];
             } else if op_type[index as usize] == eGapAlignIns {
                 sum -= gap_open + gap_extend * num[index as usize];
-                query = query.offset(num[index as usize] as isize);
+                query += num[index as usize];
                 op_index += num[index as usize];
             }
 
@@ -851,36 +876,42 @@ pub unsafe extern "C-unwind" fn blast_hsp_reevaluate_with_ambiguities_gapped(
         debug_assert!(op_type[best_start_esp_index as usize] == eGapAlignSub);
         debug_assert!(op_type[best_end_esp_index as usize] == eGapAlignSub);
 
-        qp = best_q_start.offset_from(q) as i32;
-        sp = best_s_start.offset_from(s) as i32;
+        qp = best_q_start;
+        sp = best_s_start;
         ext = 0;
         while qp > 0
             && sp > 0
-            && *q.offset(pre_dec!(qp) as isize) == *s.offset(pre_dec!(sp) as isize)
-            && *q.offset(qp as isize) < 4
+            && {
+                qp -= 1;
+                sp -= 1;
+                q[qp as usize] == s[sp as usize]
+            }
+            && q[qp as usize] < 4
         {
             ext += 1;
         }
-        best_q_start = best_q_start.offset(-(ext as isize));
-        best_s_start = best_s_start.offset(-(ext as isize));
+        best_q_start -= ext;
+        best_s_start -= ext;
         num[best_start_esp_index as usize] += ext;
         if best_end_esp_index == best_start_esp_index {
             best_end_esp_num += ext;
         }
         score += ext * score_params.reward as i32;
 
-        qp = best_q_end.offset_from(q) as i32;
-        sp = best_s_end.offset_from(s) as i32;
+        qp = best_q_end;
+        sp = best_s_end;
         ext = 0;
         while qp < qlen
             && sp < slen
-            && *q.offset(qp as isize) < 4
-            && *q.offset(post_inc!(qp) as isize) == *s.offset(post_inc!(sp) as isize)
+            && q[qp as usize] < 4
+            && q[qp as usize] == s[sp as usize]
         {
+            qp += 1;
+            sp += 1;
             ext += 1;
         }
-        best_q_end = best_q_end.offset(ext as isize);
-        best_s_end = best_s_end.offset(ext as isize);
+        best_q_end += ext;
+        best_s_end += ext;
         num[best_end_esp_index as usize] += ext;
         best_end_esp_num += ext;
         score += ext * score_params.reward as i32;
@@ -892,8 +923,6 @@ pub unsafe extern "C-unwind" fn blast_hsp_reevaluate_with_ambiguities_gapped(
         TRUE,
         cutoff_score,
         score,
-        q,
-        s,
         best_q_start,
         best_q_end,
         best_s_start,
@@ -917,24 +946,20 @@ pub unsafe extern "C-unwind" fn blast_hsp_reevaluate_with_ambiguities_gapped(
 /// @param best_s_start Pointer to start of the new alignment in subject [in]
 /// @param best_s_end Pointer to end of the new alignment in subject [in]
 /// @return TRUE if HSP is scheduled to be deleted.
-pub unsafe extern "C-unwind" fn s_update_reevaluated_hsp_ungapped(
+pub fn s_update_reevaluated_hsp_ungapped(
     hsp: &mut BlastHSP,
     cutoff_score: i32,
     score: i32,
-    query_start: *const u8,
-    subject_start: *const u8,
-    best_q_start: *const u8,
-    best_q_end: *const u8,
-    best_s_start: *const u8,
-    best_s_end: *const u8,
+    best_q_start: i32,
+    best_q_end: i32,
+    best_s_start: i32,
+    best_s_end: i32,
 ) -> Boolean {
     s_update_reevaluated_hsp(
         hsp,
         FALSE,
         cutoff_score,
         score,
-        query_start,
-        subject_start,
         best_q_start,
         best_q_end,
         best_s_start,
@@ -955,10 +980,10 @@ pub unsafe extern "C-unwind" fn s_update_reevaluated_hsp_ungapped(
 /// @param sbp Score block with Karlin-Altschul parameters [in]
 /// @param translated Are sequences protein (with a translated subject)? [in]
 /// @return Should this HSP be deleted after the score reevaluation?
-pub unsafe extern "C-unwind" fn blast_hsp_reevaluate_with_ambiguities_ungapped(
+pub fn blast_hsp_reevaluate_with_ambiguities_ungapped(
     hsp: &mut BlastHSP,
-    query_start: *const u8,
-    subject_start: *const u8,
+    query_start: &[u8],
+    subject_start: SubjectPart,
     word_params: &BlastInitialWordParameters,
     sbp: &BlastScoreBlk,
     translated: Boolean,
@@ -966,14 +991,14 @@ pub unsafe extern "C-unwind" fn blast_hsp_reevaluate_with_ambiguities_ungapped(
     let mut sum: i32;
     let mut score: i32;
     let matrix: &[ScoreRow];
-    let mut query: *const u8;
-    let mut subject: *const u8;
-    let mut best_q_start: *const u8;
-    let mut best_s_start: *const u8;
-    let mut best_q_end: *const u8;
-    let mut best_s_end: *const u8;
-    let mut current_q_start: *const u8;
-    let mut current_s_start: *const u8;
+    let mut query: i32;
+    let mut subject: i32;
+    let mut best_q_start: i32;
+    let mut best_s_start: i32;
+    let mut best_q_end: i32;
+    let mut best_s_end: i32;
+    let mut current_q_start: i32;
+    let mut current_s_start: i32;
     let mut index: i32;
     let k_residue_mask: u8 = (if translated != 0 { 0xff } else { 0x0f }) as u8;
     let hsp_length: i32 = hsp.query.end - hsp.query.offset;
@@ -981,9 +1006,8 @@ pub unsafe extern "C-unwind" fn blast_hsp_reevaluate_with_ambiguities_ungapped(
 
     matrix = &score_matrix(sbp).data;
 
-    query = query_start.offset(hsp.query.offset as isize);
-    // where the translation of a part of the subject would start may be before the memory
-    subject = subject_start.wrapping_offset(hsp.subject.offset as isize);
+    query = hsp.query.offset;
+    subject = hsp.subject.offset;
     score = 0;
     sum = 0;
     current_q_start = query;
@@ -993,11 +1017,13 @@ pub unsafe extern "C-unwind" fn blast_hsp_reevaluate_with_ambiguities_ungapped(
     best_s_end = current_s_start;
     best_s_start = best_s_end;
 
+    let query_residues = &query_start[query as usize..][..hsp_length as usize];
+    let subject_residues = &subject_start.after(subject)[..hsp_length as usize];
     index = 0;
     while index < hsp_length {
-        sum += matrix.at((*query & k_residue_mask) as usize, *subject as usize);
-        query = query.add(1);
-        subject = subject.add(1);
+        sum += matrix[(query_residues[index as usize] & k_residue_mask) as usize][subject_residues[index as usize] as usize];
+        query += 1;
+        subject += 1;
         if sum < 0 {
             /* Start from new offset */
             sum = 0;
@@ -1031,8 +1057,6 @@ pub unsafe extern "C-unwind" fn blast_hsp_reevaluate_with_ambiguities_ungapped(
         hsp,
         cutoff_score,
         score,
-        query_start,
-        subject_start,
         best_q_start,
         best_q_end,
         best_s_start,
@@ -1049,37 +1073,35 @@ pub unsafe extern "C-unwind" fn blast_hsp_reevaluate_with_ambiguities_ungapped(
 /// @param sbp Blast score blk [in]
 /// @param num_pos_ptr Number of Positives [out]
 /// @return 0 on success, -1 on invalid parameters or error
-pub unsafe extern "C-unwind" fn s_blast_hsp_get_num_identities_and_positives(
-    query: *const u8,
-    subject: *const u8,
-    hsp: *const BlastHSP,
+pub fn s_blast_hsp_get_num_identities_and_positives(
+    query: &[u8],
+    subject: SubjectPart,
+    hsp: &BlastHSP,
     num_ident_ptr: &mut i32,
-    align_length_ptr: *mut i32,
+    align_length_ptr: Option<&mut i32>,
     sbp: Option<&BlastScoreBlk>,
-    num_pos_ptr: *mut i32,
+    num_pos_ptr: Option<&mut i32>,
 ) -> i16 {
-    let mut i: i32;
     let mut num_ident: i32;
     let mut align_length: i32;
     let q_off: i32;
     let s_off: i32;
-    let mut q: *const u8;
-    let mut s: *const u8;
-    let q_length: i32 = (*hsp).query.end - (*hsp).query.offset;
-    let s_length: i32 = (*hsp).subject.end - (*hsp).subject.offset;
+    let mut q: &[u8];
+    let mut s: &[u8];
+    let q_length: i32 = hsp.query.end - hsp.query.offset;
+    let s_length: i32 = hsp.subject.end - hsp.subject.offset;
     let mut matrix: Option<&[ScoreRow]> = None;
     let mut num_pos: i32 = 0;
 
-    q_off = (*hsp).query.offset;
-    s_off = (*hsp).subject.offset;
+    q_off = hsp.query.offset;
+    s_off = hsp.subject.offset;
 
-    if subject.is_null() || query.is_null() || hsp.is_null() {
+    if subject.is_empty() || query.is_empty() {
         return -1;
     }
 
-    q = query.offset(q_off as isize).cast_mut();
-    /* the subject may begin outside the piece of it that there is */
-    s = subject.wrapping_offset(s_off as isize).cast_mut();
+    q = &query[q_off as usize..];
+    s = subject.after(s_off);
 
     num_ident = 0;
     align_length = 0;
@@ -1090,7 +1112,7 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_get_num_identities_and_positives(
         }
     }
 
-    if let Some(esp) = &(*hsp).gap_info {
+    if let Some(esp) = &hsp.gap_info {
         let mut index: i32;
         let (op_type, num) = (esp.op_type(), esp.num());
         index = 0;
@@ -1098,29 +1120,28 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_get_num_identities_and_positives(
             align_length += num[index as usize];
             match op_type[index as usize] {
                 eGapAlignSub => {
-                    i = 0;
-                    while i < num[index as usize] {
-                        if *q == *s {
+                    let (q_part, s_part): (&[u8], &[u8]);
+                    (q_part, q) = q.split_at(num[index as usize] as usize);
+                    (s_part, s) = s.split_at(num[index as usize] as usize);
+                    for (&q, &s) in q_part.iter().zip(s_part) {
+                        if q == s {
                             num_ident += 1;
                         } else if let Some(matrix) = matrix {
-                            if matrix.at(*q as usize, *s as usize) > 0 {
+                            if matrix[q as usize][s as usize] > 0 {
                                 num_pos += 1;
                             }
                         }
-                        q = q.add(1);
-                        s = s.add(1);
-                        i += 1;
                     }
                 }
                 eGapAlignDel => {
-                    s = s.offset(num[index as usize] as isize);
+                    s = &s[num[index as usize] as usize..];
                 }
                 eGapAlignIns => {
-                    q = q.offset(num[index as usize] as isize);
+                    q = &q[num[index as usize] as usize..];
                 }
                 _ => {
-                    s = s.offset(num[index as usize] as isize);
-                    q = q.offset(num[index as usize] as isize);
+                    s = &s[num[index as usize] as usize..];
+                    q = &q[num[index as usize] as usize..];
                 }
             }
             index += 1;
@@ -1132,27 +1153,23 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_get_num_identities_and_positives(
             return -1;
         }
         align_length = q_length;
-        i = 0;
-        while i < align_length {
-            if *q == *s {
+        for (&q, &s) in q[..align_length as usize].iter().zip(&s[..align_length as usize]) {
+            if q == s {
                 num_ident += 1;
             } else if let Some(matrix) = matrix {
-                if matrix.at(*q as usize, *s as usize) > 0 {
+                if matrix[q as usize][s as usize] > 0 {
                     num_pos += 1;
                 }
             }
-            q = q.add(1);
-            s = s.add(1);
-            i += 1;
         }
     }
 
-    if !align_length_ptr.is_null() {
+    if let Some(align_length_ptr) = align_length_ptr {
         *align_length_ptr = align_length;
     }
     *num_ident_ptr = num_ident;
 
-    if matrix.is_some() {
+    if let (Some(_), Some(num_pos_ptr)) = (matrix, num_pos_ptr) {
         *num_pos_ptr = num_pos + num_ident;
     }
 
@@ -1169,28 +1186,29 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_get_num_identities_and_positives(
 /// @param sbp Blast score blk [in]
 /// @param num_pos_ptr Number of Positives [out]
 /// @return 0 on success, -1 on invalid parameters or error
-pub unsafe extern "C-unwind" fn s_blast_hsp_get_oof_num_identities_and_positives(
-    query: *const u8,
-    subject: *const u8,
+pub fn s_blast_hsp_get_oof_num_identities_and_positives(
+    query: &[u8],
+    subject: SubjectPart,
     hsp: &BlastHSP,
     program: EBlastProgramType,
     num_ident_ptr: &mut i32,
-    align_length_ptr: *mut i32,
+    align_length_ptr: Option<&mut i32>,
     sbp: Option<&BlastScoreBlk>,
-    num_pos_ptr: *mut i32,
+    num_pos_ptr: Option<&mut i32>,
 ) -> i16 {
     let mut num_ident: i32;
     let mut align_length: i32;
     let mut index: i32;
-    let mut q: *const u8;
-    let mut s: *const u8;
+    let (protein, nucleotide): (&[u8], &[u8]);
+    let mut q: i32 = 0; /* in the protein */
+    let mut s: i32 = 0; /* in the mixed-frame sequence */
     let mut matrix: Option<&[ScoreRow]> = None;
     let mut num_pos: i32 = 0;
 
     let Some(esp) = &hsp.gap_info else {
         return -1;
     };
-    if subject.is_null() || query.is_null() {
+    if subject.is_empty() || query.is_empty() {
         return -1;
     }
     let (op_type, num) = (esp.op_type(), esp.num());
@@ -1202,11 +1220,11 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_get_oof_num_identities_and_positives
     }
 
     if program == eBlastTypeTblastn || program == eBlastTypeRpsTblastn {
-        q = query.offset(hsp.query.offset as isize).cast_mut();
-        s = subject.offset(hsp.subject.offset as isize).cast_mut();
+        protein = &query[hsp.query.offset as usize..];
+        nucleotide = subject.after(hsp.subject.offset);
     } else {
-        s = query.offset(hsp.query.offset as isize).cast_mut();
-        q = subject.offset(hsp.subject.offset as isize).cast_mut();
+        nucleotide = &query[hsp.query.offset as usize..];
+        protein = subject.after(hsp.subject.offset);
     }
     num_ident = 0;
     align_length = 0;
@@ -1220,58 +1238,59 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_get_oof_num_identities_and_positives
                 align_length += num[index as usize];
                 i = 0;
                 while i < num[index as usize] {
-                    if *q == *s {
+                    let (q_residue, s_residue) = (protein[q as usize], nucleotide[s as usize]);
+                    if q_residue == s_residue {
                         num_ident += 1;
                     } else if let Some(matrix) = matrix {
-                        if matrix.at(*q as usize, *s as usize) > 0 {
+                        if matrix[q_residue as usize][s_residue as usize] > 0 {
                             num_pos += 1;
                         }
                     }
-                    q = q.add(1);
-                    s = s.offset(CODON_LENGTH as isize);
+                    q += 1;
+                    s += CODON_LENGTH;
                     i += 1;
                 }
             }
             eGapAlignIns => {
                 /* Insertion */
                 align_length += num[index as usize];
-                s = s.offset((num[index as usize] * CODON_LENGTH) as isize);
+                s += num[index as usize] * CODON_LENGTH;
             }
             eGapAlignDel => {
                 /* Deletion */
                 align_length += num[index as usize];
-                q = q.offset(num[index as usize] as isize);
+                q += num[index as usize];
             }
             eGapAlignDel2 => {
                 /* Gap of two nucleotides. */
-                s = s.sub(2);
+                s -= 2;
             }
             eGapAlignDel1 => {
                 /* Gap of one nucleotide. */
-                s = s.sub(1);
+                s -= 1;
             }
             eGapAlignIns1 => {
                 /* Insertion of one nucleotide. */
-                s = s.add(1);
+                s += 1;
             }
             eGapAlignIns2 => {
                 /* Insertion of two nucleotides. */
-                s = s.add(2);
+                s += 2;
             }
             _ => {
-                s = s.offset((num[index as usize] * CODON_LENGTH) as isize);
-                q = q.offset(num[index as usize] as isize);
+                s += num[index as usize] * CODON_LENGTH;
+                q += num[index as usize];
             }
         }
         index += 1;
     }
 
-    if !align_length_ptr.is_null() {
+    if let Some(align_length_ptr) = align_length_ptr {
         *align_length_ptr = align_length;
     }
     *num_ident_ptr = num_ident;
 
-    if matrix.is_some() {
+    if let (Some(_), Some(num_pos_ptr)) = (matrix, num_pos_ptr) {
         *num_pos_ptr = num_pos + num_ident;
     }
 
@@ -1287,12 +1306,12 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_get_oof_num_identities_and_positives
 /// @param score_options Scoring options [in]
 /// @param align_length_ptr The alignment length, including gaps (optional) [out]
 /// @return 0 on success, -1 on invalid parameters or error
-pub unsafe extern "C-unwind" fn blast_hsp_get_num_identities(
-    query: *const u8,
-    subject: *const u8,
+pub fn blast_hsp_get_num_identities(
+    query: &[u8],
+    subject: SubjectPart,
     hsp: &mut BlastHSP,
     score_options: &BlastScoringOptions,
-    align_length_ptr: *mut i32,
+    align_length_ptr: Option<&mut i32>,
 ) -> i16 {
     let retval: i16;
     let mut num_ident = hsp.num_ident;
@@ -1308,7 +1327,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_get_num_identities(
             &mut num_ident,
             align_length_ptr,
             None,
-            null_mut(),
+            None,
         );
     } else {
         retval = s_blast_hsp_get_num_identities_and_positives(
@@ -1318,7 +1337,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_get_num_identities(
             &mut num_ident,
             align_length_ptr,
             None,
-            null_mut(),
+            None,
         );
     }
     hsp.num_ident = num_ident;
@@ -1336,12 +1355,12 @@ pub unsafe extern "C-unwind" fn blast_hsp_get_num_identities(
 /// @param align_length_ptr The alignment length, including gaps (optional) [out]
 /// @param sbp Score blk containing the matrix for counting positives [in]
 /// @return 0 on success, -1 on invalid parameters or error
-pub unsafe extern "C-unwind" fn blast_hsp_get_num_identities_and_positives(
-    query: *const u8,
-    subject: *const u8,
+pub fn blast_hsp_get_num_identities_and_positives(
+    query: &[u8],
+    subject: SubjectPart,
     hsp: &mut BlastHSP,
     score_options: &BlastScoringOptions,
-    align_length_ptr: *mut i32,
+    align_length_ptr: Option<&mut i32>,
     sbp: Option<&BlastScoreBlk>,
 ) -> i16 {
     let retval: i16;
@@ -1359,7 +1378,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_get_num_identities_and_positives(
             &mut num_ident,
             align_length_ptr,
             sbp,
-            &raw mut num_positives,
+            Some(&mut num_positives),
         );
     } else {
         retval = s_blast_hsp_get_num_identities_and_positives(
@@ -1369,7 +1388,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_get_num_identities_and_positives(
             &mut num_ident,
             align_length_ptr,
             sbp,
-            &raw mut num_positives,
+            Some(&mut num_positives),
         );
     }
     hsp.num_ident = num_ident;
@@ -1399,11 +1418,11 @@ pub extern "C-unwind" fn s_hsp_test(
 /// @param hit_options Hit saving options containing percent identity and
 ///                    HSP length thresholds.
 /// @return FALSE if HSP passes the test, TRUE if it should be deleted.
-pub unsafe extern "C-unwind" fn blast_hsp_test_identity_and_length(
+pub fn blast_hsp_test_identity_and_length(
     _program_number: EBlastProgramType,
     hsp: &mut BlastHSP,
-    query: *const u8,
-    subject: *const u8,
+    query: &[u8],
+    subject: SubjectPart,
     score_options: &BlastScoringOptions,
     hit_options: &BlastHitSavingOptions,
 ) -> Boolean {
@@ -1411,9 +1430,9 @@ pub unsafe extern "C-unwind" fn blast_hsp_test_identity_and_length(
     let mut delete_hsp: Boolean = FALSE;
     let mut status: i16 = 0;
 
-    debug_assert!(!query.is_null() && !subject.is_null());
+    debug_assert!(!query.is_empty() && !subject.is_empty());
 
-    status = blast_hsp_get_num_identities(query, subject, hsp, score_options, &raw mut align_length);
+    status = blast_hsp_get_num_identities(query, subject, hsp, score_options, Some(&mut align_length));
     debug_assert!(status == 0);
     let _ = status; /* to pacify compiler warning */
 
@@ -1588,17 +1607,17 @@ pub extern "C-unwind" fn blast_hsp_get_adjusted_offsets(
 /// @param target_t SBlastTargetTranslation* with information about translation [in]
 /// @param hsp The hit to work on [in]
 /// @param translated_length length of the protein sequence [in]
-pub fn blast_hsp_get_target_translation(
-    target_t: &mut SBlastTargetTranslation,
+pub fn blast_hsp_get_target_translation<'a>(
+    target_t: &'a mut SBlastTargetTranslation,
     hsp: Option<&BlastHSP>,
     translated_length: Option<&mut i32>,
-) -> *const u8 {
+) -> SubjectPart<'a> {
     let mut context: i32 = -1;
     let start: i32;
     let stop: i32;
 
     let Some(hsp) = hsp else {
-        return null();
+        return SubjectPart::default();
     };
 
     context = blast_frame_to_context(hsp.subject.frame, target_t.program_number);
@@ -1682,8 +1701,8 @@ pub fn blast_hsp_get_target_translation(
         *translated_length = range[1];
     }
 
-    /* +1 as the first byte is a sentinel. */
-    target_t.translations[context as usize].as_ref().unwrap().as_ptr().wrapping_offset(1 - range[0] as isize)
+    /* -1 as the first byte is a sentinel. */
+    SubjectPart { residues: target_t.translations[context as usize].as_ref().unwrap(), first: range[0] - 1 }
 }
 
 /// Performs the translation and coordinates adjustment, if only part of the
@@ -2940,7 +2959,7 @@ pub extern "C-unwind" fn blast_hsp_list_subject_best_hit(
 ///             sequence) [in]
 /// @param gen_code_string Genetic code string in case of a translated
 ///                        database search. [in]
-pub unsafe fn blast_hsp_list_reevaluate_ungapped(
+pub fn blast_hsp_list_reevaluate_ungapped(
     program: EBlastProgramType,
     hsp_list: Option<&mut BlastHSPList>,
     query_blk: &BLAST_SequenceBlk,
@@ -2953,8 +2972,8 @@ pub unsafe fn blast_hsp_list_reevaluate_ungapped(
     seq_src: Option<&BlastSeqSrc>,
     gen_code_string: Option<GenCodeString>,
 ) -> i16 {
-    let mut subject_start: *const u8 = null();
-    let mut query_start: *const u8;
+    let mut subject_start: SubjectPart = SubjectPart::default();
+    let mut query_start: &[u8];
     let mut context: i32;
     let mut purge: Boolean;
     let status: i16 = 0;
@@ -2962,7 +2981,7 @@ pub unsafe fn blast_hsp_list_reevaluate_ungapped(
     let k_nucleotide_subject: Boolean = blast_subject_is_nucleotide(program);
     let mut target_t: Option<Box<SBlastTargetTranslation>> = None;
 
-    debug_assert!((*score_params.options).gapped_calculation == 0);
+    debug_assert!(score_params.options.gapped_calculation == 0);
 
     let Some(hsp_list) = hsp_list else {
         return status;
@@ -3016,15 +3035,15 @@ pub unsafe fn blast_hsp_list_reevaluate_ungapped(
             subject_blk,
             gen_code_string,
             program,
-            (*score_params.options).is_ooframe,
+            score_params.options.is_ooframe,
             &mut target_t,
         );
     } else {
         /* Store sequence in blastna encoding in sequence_start */
         if !subject_blk.sequence_start.is_null() {
-            subject_start = subject_blk.sequence_start.as_ptr().add(1);
+            subject_start = SubjectPart { residues: &subject_blk.sequence_start, first: -1 };
         } else {
-            subject_start = subject_blk.sequence.as_ptr();
+            subject_start = SubjectPart::from(&subject_blk.sequence[..]);
         }
     }
 
@@ -3037,9 +3056,7 @@ pub unsafe fn blast_hsp_list_reevaluate_ungapped(
 
         context = hsp.context;
 
-        query_start = (*query_blk)
-            .sequence.as_ptr()
-            .offset(query_info.contexts()[context as usize].query_offset as isize);
+        query_start = &query_blk.sequence[query_info.contexts()[context as usize].query_offset as usize..];
 
         if k_translate_subject != 0 {
             subject_start = blast_hsp_get_target_translation(target_t.as_mut().unwrap(), Some(hsp), None);
@@ -3057,20 +3074,19 @@ pub unsafe fn blast_hsp_list_reevaluate_ungapped(
         }
 
         if delete_hsp == 0 {
-            let query_nomask: *const u8 = (*query_blk)
-                .nomask().as_ptr()
-                .offset(query_info.contexts()[context as usize].query_offset as isize);
+            let query_nomask: &[u8] =
+                &query_blk.nomask()[query_info.contexts()[context as usize].query_offset as usize..];
             let mut align_length: i32 = 0;
             blast_hsp_get_num_identities_and_positives(
                 query_nomask,
                 subject_start,
                 hsp,
-                &*score_params.options,
-                &raw mut align_length,
+                &score_params.options,
+                Some(&mut align_length),
                 Some(sbp),
             );
 
-            delete_hsp = blast_hsp_test(hsp, &*hit_params.options, align_length);
+            delete_hsp = blast_hsp_test(hsp, &hit_params.options, align_length);
         }
         if delete_hsp != 0 {
             /* This HSP is now below the cutoff */

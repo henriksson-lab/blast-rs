@@ -109,3 +109,15 @@ BLAST_GetTranslation | query_seq_rev? | as for query_seq
 BlastGetStartForGappedAlignment | query? | RPS searches have no query sequence: C passes NULL plus an offset, the port NULL. Position-based scoring never reads it
 s_CompressedListGetNewCell | return | the number of the cell; C returns its address
 s_FillContigMBTable | counts? | C has NULL if there are no counts, the port an empty slice
+s_UpdateReevaluatedHSP | best_q_start? | an offset; C has a pointer
+s_UpdateReevaluatedHSP | best_q_end? | an offset; C has a pointer
+s_UpdateReevaluatedHSP | best_s_start? | an offset; C has a pointer
+s_UpdateReevaluatedHSP | best_s_end? | an offset; C has a pointer
+s_UpdateReevaluatedHSPUngapped | best_q_start? | an offset; C has a pointer
+s_UpdateReevaluatedHSPUngapped | best_q_end? | an offset; C has a pointer
+s_UpdateReevaluatedHSPUngapped | best_s_start? | an offset; C has a pointer
+s_UpdateReevaluatedHSPUngapped | best_s_end? | an offset; C has a pointer
+s_ReduceGaps | q? | an offset; C has a pointer
+s_ReduceGaps | s? | an offset; C has a pointer
+s_ReduceGaps | qf? | an offset; C has a pointer
+s_ReduceGaps | sf? | an offset; C has a pointer

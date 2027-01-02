@@ -179,7 +179,6 @@ pub struct PSIDiagnosticsResponse {
 
 /// The same without diagnostics
 ///
-/// # Safety
 /// `sbp` has to be set up for a search with this query: with a matrix, its name and Karlin-Altschul parameters.
 pub fn psi_create_pssm(msap: &PSIMsa, options: &PSIBlastOptions, sbp: &mut BlastScoreBlk) -> Result<PSIMatrix, i32> {
     psi_create_pssm_with_diagnostics(msap, options, sbp, None).map(|(pssm, _)| pssm)
@@ -195,7 +194,6 @@ pub fn psi_create_pssm(msap: &PSIMsa, options: &PSIBlastOptions, sbp: &mut Blast
 /// in the sbp->kbp_gap_psi[0]), and the diagnostics that were requested,
 /// otherwise one of the PSIERR_* constants
 ///
-/// # Safety
 /// `sbp` has to be set up for a search with this query: with a matrix, its name and Karlin-Altschul parameters.
 pub fn psi_create_pssm_with_diagnostics(
     msap: &PSIMsa,
@@ -272,7 +270,6 @@ fn s_check(status: i32) -> Result<(), i32> {
 /// @param request diagnostics information request [in]
 /// @return PSSM and the diagnostics that were requested, otherwise one of the PSIERR_* constants
 ///
-/// # Safety
 /// `sbp` has to be set up for a search with this query: with a matrix, its name and Karlin-Altschul parameters.
 pub fn psi_create_pssm_from_cdd(
     cd_msa: &PSICdMsa,
@@ -329,7 +326,6 @@ pub fn psi_create_pssm_from_cdd(
 /// @return PSSM and statistical information, otherwise one of the PSIERR_* constants
 /// @todo FIXME change scalePosMatrix (blast_kappa.c) to use this function
 ///
-/// # Safety
 /// `sbp` has to be set up for a search with this query: with a matrix, its name and Karlin-Altschul parameters.
 pub fn psi_create_pssm_from_frequency_ratios(
     query: &[u8],
@@ -361,7 +357,6 @@ pub fn psi_create_pssm_from_frequency_ratios(
 
 /// The last two stages
 ///
-/// # Safety
 /// That of `psi_create_pssm()`
 pub fn _psi_create_and_scale_pssm_from_frequency_ratios(
     internal_pssm: &mut _PSIInternalPssmData,
@@ -382,7 +377,6 @@ pub fn _psi_create_and_scale_pssm_from_frequency_ratios(
     }
 }
 
-/// # Safety
 /// The Karlin-Altschul parameters of `sbp` for PSI-BLAST have to be set.
 pub fn s_psi_save_pssm(internal_pssm: &_PSIInternalPssmData, sbp: &BlastScoreBlk, pssm: &mut PSIMatrix) {
     let (ncols, nrows) = (pssm.ncols, pssm.nrows);

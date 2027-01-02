@@ -86,7 +86,7 @@ LOOKUP_TABLES! {
 impl LookupTableWrap {
     /// # Safety
     /// `lut` is null or a table for `lut_type` that came from a `Box`, and nothing else frees it.
-    pub fn from_raw(lut_type: ELookupTableType, lut: *mut c_void) -> Self {
+    pub unsafe fn from_raw(lut_type: ELookupTableType, lut: *mut c_void) -> Self {
         LookupTableWrap { lut_type, lut, ..Default::default() }
     }
 
@@ -388,14 +388,14 @@ impl Drop for LookupTableWrap {
         ///
         /// # Safety
         /// Nobody uses it any more.
-        fn free_table<T: LookupTable>(wrap: &LookupTableWrap) {
+        unsafe fn free_table<T: LookupTable>(wrap: &LookupTableWrap) {
             if T::TYPES.contains(&wrap.lut_type) {
                 // Safety: it is from set_table() or as from_raw() requires
                 unsafe { free_box(wrap.lut.cast::<T>()) };
             }
         }
         // Safety: this was its owner
-        {
+        unsafe {
             free_table::<BlastMBLookupTable>(self);
             free_table::<SPHIPatternSearchBlk>(self);
             free_table::<BlastRPSLookupTable>(self);

@@ -2,15 +2,15 @@
 
 use ncbi_toolkit::c_compat::qsort_slice;
 use std::sync::Arc;
-use core::ptr::null_mut;
 use std::ptr::null;
+use crate::algo::blast::core::blast_encoding::kNuclSentinel;
 use crate::algo::blast::core::blast_stat::ScoreRows;
 use crate::algo::blast::core::c_array::{SeqBytes, Shared};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, CODON_LENGTH, COMPRESSION_RATIO, NUM_FRAMES};
 use crate::algo::blast::core::blast_diagnostics::BlastGappedStats;
 use crate::algo::blast::core::blast_extend::{BlastInitHSP, BlastInitHitList, blast_init_hit_list_is_sorted_by_score, blast_init_hit_list_sort_by_score};
 use crate::algo::blast::core::blast_gapalign_priv::{BlastInitHSPNode, ChainingStruct, HSP_MAX_WINDOW};
-use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, blast_hsp_init, blast_hsp_list_new, blast_hsp_list_save_hsp, blast_hsp_list_sort_by_score, blast_hsp_num_max};
+use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, SubjectPart, blast_hsp_init, blast_hsp_list_new, blast_hsp_list_save_hsp, blast_hsp_list_sort_by_score, blast_hsp_num_max};
 use crate::algo::blast::core::blast_itree::{BlastIntervalTree, blast_interval_tree_add_hsp, blast_interval_tree_contains_hsp, blast_interval_tree_init, blast_interval_tree_reset, eQueryAndSubject};
 use crate::algo::blast::core::blast_options::{BlastHitSavingOptions, eDynProgScoreOnly, eGreedyScoreOnly, eJumperWithTraceback};
 use crate::algo::blast::core::blast_parameters::{BlastExtensionParameters, BlastHitSavingParameters, BlastInitialWordParameters, BlastScoringParameters};
@@ -19,11 +19,11 @@ use crate::algo::blast::core::blast_query_info::{BlastContextInfo, BlastQueryInf
 use crate::algo::blast::core::blast_stat::{BlastScoreBlk, PositionScores, ScoreRow, pssm_data, score_matrix};
 use crate::algo::blast::core::blast_util::{FENCE_SENTRY, NCBI2NA_UNPACK_BASE, blast_frame_to_context};
 use crate::algo::blast::core::gapinfo::{EGapAlignOpType, GapEditScript, GapPrelimEditBlock, GapStateArrayStruct, eGapAlignDel, eGapAlignIns, eGapAlignSub, gap_edit_script_new, gap_prelim_edit_block_add, gap_prelim_edit_block_reset};
-use crate::algo::blast::core::greedy_align::{GREEDY_MAX_COST, GREEDY_MAX_COST_FRACTION, SGreedyAlignMem, SGreedyOffset, SGreedySeed, blast_affine_greedy_align, mb_space_new};
+use crate::algo::blast::core::greedy_align::{GREEDY_MAX_COST, GREEDY_MAX_COST_FRACTION, GreedyRows, SGreedyAlignMem, SGreedySeed, blast_affine_greedy_align};
 use crate::algo::blast::core::jumper::{JumperGapAlign, jumper_gap_align_new};
 use crate::algo::blast::core::ncbi_math::blast_gdb3;
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT4_MIN, MAX, MIN, TRUE};
-use ncbi_toolkit::c_compat::{post_dec, post_inc, pre_inc};
+use ncbi_toolkit::c_compat::{post_inc, pre_inc};
 
 // ===== include/algo/blast/core/blast_gapalign.h =====
 
@@ -231,20 +231,16 @@ pub fn s_blast_greedy_align_mem_alloc(
     let mut gamp = Box::new(SGreedyAlignMem {
         max_dist: max_d,
         xdrop,
-        last_seq2_off: Vec::new(),
-        last_seq2_off_rows: Vec::new(),
+        last_seq2_off: GreedyRows::new(0, 0, 0),
         max_score: Vec::new(),
-        last_seq2_off_affine: Vec::new(),
-        last_seq2_off_affine_rows: Vec::new(),
+        last_seq2_off_affine: GreedyRows::new(0, 0, 0),
         diag_bounds: Vec::new(),
-        space: Vec::new(),
     });
 
     if score_params.gap_open == 0 && score_params.gap_extend == 0 {
         d_diff = (xdrop + reward / 2) / (penalty + reward) + 1;
 
-        gamp.last_seq2_off_rows = vec![0; ((max_d + max_d + 6) * 2) as usize];
-        gamp.last_seq2_off = vec![null_mut(); (max_d + 2) as usize];
+        gamp.last_seq2_off = GreedyRows::new(max_d + 2, 2, max_d + max_d + 6);
     } else {
         mis_cost = reward + penalty;
         ge_cost = gap_extend + reward / 2;
@@ -254,14 +250,9 @@ pub fn s_blast_greedy_align_mem_alloc(
         gd = blast_gdb3(&mut mis_cost, &mut gap_open, &mut ge_cost);
         d_diff = (xdrop + reward / 2) / gd + 1;
         gamp.diag_bounds = vec![0; (2 * (max_d + 1 + max_cost)) as usize];
-        gamp.last_seq2_off_affine_rows =
-            vec![SGreedyOffset::default(); (2 * max_d_1 + 6) as usize * (max_cost + 1) as usize];
-        gamp.last_seq2_off_affine = vec![null_mut(); (MAX(max_d, max_cost) + 2) as usize];
+        gamp.last_seq2_off_affine = GreedyRows::new(MAX(max_d, max_cost) + 2, max_cost + 1, 2 * max_d_1 + 6);
     }
-    gamp.set_rows();
     gamp.max_score = vec![0; (max_d + 1 + d_diff) as usize];
-
-    gamp.space.push(mb_space_new(0));
 
     Some(gamp)
 }
@@ -2642,20 +2633,24 @@ pub fn s_rebuild_edit_script(esp: &mut GapEditScript) {
     esp.truncate(j + 1);
 }
 
-pub unsafe fn s_reduce_gaps(
+pub fn s_reduce_gaps(
     esp: &mut GapEditScript,
-    mut q: *const u8,
-    mut s: *const u8,
-    qf: *const u8,
-    sf: *const u8,
+    query: &[u8],
+    subject: &[u8],
+    mut q: i32,
+    mut s: i32,
+    qf: i32,
+    sf: i32,
 ) {
     let mut i: i32;
     let mut j: i32;
     let mut nm1: i32;
     let mut nm2: i32;
     let mut d: i32;
-    let mut q1: *const u8;
-    let mut s1: *const u8;
+    let mut q1: i32;
+    let mut s1: i32;
+    /* there is a sentinel on both sides of a nucleotide sequence */
+    let residue = |sequence: &[u8], index: i32| sequence.get(index as usize).copied().unwrap_or(kNuclSentinel);
 
     q1 = q;
     s1 = s;
@@ -2669,33 +2664,37 @@ pub unsafe fn s_reduce_gaps(
             if esp.num()[i as usize] >= 12 {
                 nm1 = 1;
                 if i > 0 {
-                    while q1.offset(-(nm1 as isize)) >= q
-                        && *q1.offset(-(nm1 as isize)) == *s1.offset(-(nm1 as isize))
+                    while q1 - nm1 >= q
+                        && residue(query, q1 - nm1) == residue(subject, s1 - nm1)
                     {
                         nm1 += 1;
                     }
                 }
-                q1 = q1.offset(esp.num()[i as usize] as isize);
-                s1 = s1.offset(esp.num()[i as usize] as isize);
+                q1 += esp.num()[i as usize];
+                s1 += esp.num()[i as usize];
                 nm2 = 0;
                 if i < esp.size() - 1 {
-                    while q1.add(1) < qf && s1.add(1) < sf && *post_inc!(q1) == *post_inc!(s1) {
+                    while q1 + 1 < qf && s1 + 1 < sf && {
+                        q1 += 1;
+                        s1 += 1;
+                        residue(query, q1 - 1) == residue(subject, s1 - 1)
+                    } {
                         nm2 += 1;
                     }
                 }
                 if nm1 > 1 || nm2 > 0 {
                     s_update_edit_script(esp, i, nm1 - 1, nm2);
                 }
-                q1 = q1.sub(1);
-                s1 = s1.sub(1);
+                q1 -= 1;
+                s1 -= 1;
             } else {
-                q1 = q1.offset(esp.num()[i as usize] as isize);
-                s1 = s1.offset(esp.num()[i as usize] as isize);
+                q1 += esp.num()[i as usize];
+                s1 += esp.num()[i as usize];
             }
         } else if esp.op_type()[i as usize] == eGapAlignIns {
-            q1 = q1.offset(esp.num()[i as usize] as isize);
+            q1 += esp.num()[i as usize];
         } else {
-            s1 = s1.offset(esp.num()[i as usize] as isize);
+            s1 += esp.num()[i as usize];
         }
         i += 1;
     }
@@ -2705,8 +2704,8 @@ pub unsafe fn s_reduce_gaps(
     i = 0;
     while i < op_type.len() as i32 {
         if op_type[i as usize] == eGapAlignSub {
-            q = q.offset(num[i as usize] as isize);
-            s = s.offset(num[i as usize] as isize);
+            q += num[i as usize];
+            s += num[i as usize];
             i += 1;
             continue;
         }
@@ -2723,46 +2722,46 @@ pub unsafe fn s_reduce_gaps(
                 num[(i - 1) as usize] = 2;
                 num[i as usize] = 0;
                 if op_type[i as usize] == eGapAlignIns {
-                    q = q.add(1);
+                    q += 1;
                 } else {
-                    s = s.add(1);
+                    s += 1;
                 }
             } else if d < 12 {
                 /* Try reducing this sub... */
                 nm1 = 0;
                 nm2 = 0;
                 d = MIN(num[i as usize], num[(i - 2) as usize]);
-                q = q.offset(-(num[(i - 1) as usize] as isize));
-                s = s.offset(-(num[(i - 1) as usize] as isize));
+                q -= num[(i - 1) as usize];
+                s -= num[(i - 1) as usize];
                 q1 = q;
                 s1 = s;
                 if op_type[i as usize] == eGapAlignIns {
-                    s = s.offset(-(d as isize));
+                    s -= d;
                 } else {
-                    q = q.offset(-(d as isize));
+                    q -= d;
                 }
                 j = 0;
                 while j < num[(i - 1) as usize] {
-                    if *q1 == *s1 {
+                    if residue(query, q1) == residue(subject, s1) {
                         nm1 += 1;
                     }
-                    if *q == *s {
+                    if residue(query, q) == residue(subject, s) {
                         nm2 += 1;
                     }
                     j += 1;
-                    q1 = q1.add(1);
-                    s1 = s1.add(1);
-                    q = q.add(1);
-                    s = s.add(1);
+                    q1 += 1;
+                    s1 += 1;
+                    q += 1;
+                    s += 1;
                 }
                 j = 0;
                 while j < d {
-                    if *q == *s {
+                    if residue(query, q) == residue(subject, s) {
                         nm2 += 1;
                     }
                     j += 1;
-                    q = q.add(1);
-                    s = s.add(1);
+                    q += 1;
+                    s += 1;
                 }
                 if nm2 >= nm1 - d {
                     num[(i - 2) as usize] -= d;
@@ -2775,9 +2774,9 @@ pub unsafe fn s_reduce_gaps(
             }
         }
         if op_type[i as usize] == eGapAlignIns {
-            q = q.offset(num[i as usize] as isize);
+            q += num[i as usize];
         } else {
-            s = s.offset(num[i as usize] as isize);
+            s += num[i as usize];
         }
         i += 1;
     }
@@ -2800,9 +2799,9 @@ pub unsafe fn s_reduce_gaps(
 /// @param compressed_subject Is subject sequence compressed? [in]
 /// @param do_traceback Should traceback be saved? [in]
 /// @param fence_hit True is returned here if overrun is detected. [in]
-pub unsafe extern "C-unwind" fn blast_greedy_gapped_alignment(
-    query: *const u8,
-    subject: *const u8,
+pub fn blast_greedy_gapped_alignment(
+    query: &[u8],
+    subject: &[u8],
     query_length: i32,
     subject_length: i32,
     gap_align: &mut BlastGapAlignStruct,
@@ -2813,8 +2812,8 @@ pub unsafe extern "C-unwind" fn blast_greedy_gapped_alignment(
     do_traceback: Boolean,
     mut fence_hit: Option<&mut Boolean>,
 ) -> i16 {
-    let q: *const u8;
-    let s: *const u8;
+    let q: &[u8];
+    let s: &[u8];
     let mut score: i32 = 0;
     let x: i32;
     let q_avail: i32;
@@ -2823,8 +2822,8 @@ pub unsafe extern "C-unwind" fn blast_greedy_gapped_alignment(
     let mut q_ext_r: i32 = 0;
     let mut s_ext_l: i32 = 0;
     let mut s_ext_r: i32 = 0;
-    let mut fwd_start_point: SGreedySeed = core::mem::zeroed();
-    let mut rev_start_point: SGreedySeed = core::mem::zeroed();
+    let mut fwd_start_point: SGreedySeed = SGreedySeed::default();
+    let mut rev_start_point: SGreedySeed = SGreedySeed::default();
     let mut rem: u8;
     let mut esp: Option<Box<GapEditScript>> = None;
     let mut q_seed_start: i32 = q_off;
@@ -2833,14 +2832,14 @@ pub unsafe extern "C-unwind" fn blast_greedy_gapped_alignment(
     q_avail = query_length - q_off;
     s_avail = subject_length - s_off;
 
-    q = query.offset(q_off as isize);
+    q = &query[q_off as usize..];
     if compressed_subject == 0 {
-        s = subject.offset(s_off as isize);
+        s = &subject[s_off as usize..];
         /* Special value to indicate that sequence is already
         uncompressed */
         rem = 4;
     } else {
-        s = subject.offset((s_off / 4) as isize);
+        s = &subject[(s_off / 4) as usize..];
         rem = (s_off % 4) as u8;
     }
 
@@ -2961,10 +2960,12 @@ pub unsafe extern "C-unwind" fn blast_greedy_gapped_alignment(
         if let Some(esp) = &mut esp {
             s_reduce_gaps(
                 esp,
-                query.offset(q_off as isize).offset(-(q_ext_l as isize)),
-                subject.offset(s_off as isize).offset(-(s_ext_l as isize)),
-                query.offset(q_off as isize).offset(q_ext_r as isize),
-                subject.offset(s_off as isize).offset(s_ext_r as isize),
+                query,
+                subject,
+                q_off - q_ext_l,
+                s_off - s_ext_l,
+                q_off + q_ext_r,
+                s_off + s_ext_r,
             );
         }
     } else {
@@ -3363,9 +3364,9 @@ pub unsafe extern "C-unwind" fn s_blast_align_packed_nucl(
 /// @param hsp start and stops of HSP [in]
 /// @param q_retval query offset to use [out]
 /// @param s_retval subject offset to use [out]
-pub unsafe extern "C-unwind" fn blast_get_offsets_for_gapped_alignment(
-    query: *const u8,
-    subject: *const u8,
+pub fn blast_get_offsets_for_gapped_alignment(
+    query: &[u8],
+    subject: SubjectPart,
     sbp: &BlastScoreBlk,
     hsp: &BlastHSP,
     q_retval: &mut i32,
@@ -3376,8 +3377,6 @@ pub unsafe extern "C-unwind" fn blast_get_offsets_for_gapped_alignment(
     let mut score: i32;
     let mut max_score: i32;
     let mut hsp_end: i32;
-    let mut query_var: *const u8;
-    let mut subject_var: *const u8;
     let position_based: Boolean = sbp.psi_matrix.is_some() as Boolean;
     let pssm: &[ScoreRow] = if position_based != 0 { pssm_data(sbp) } else { &[] };
     let q_length: i32 = hsp.query.end - hsp.query.offset;
@@ -3391,19 +3390,22 @@ pub unsafe extern "C-unwind" fn blast_get_offsets_for_gapped_alignment(
         return TRUE;
     }
 
+    let subject_var: &[u8] = subject.after(s_start);
+    /* of the residues at an offset in the query and as far from the start in the subject */
+    let score_at = |index: i32| -> i32 {
+        let residue = subject_var[(index - q_start) as usize] as usize;
+        if position_based == 0 {
+            score_matrix(sbp).data[query[index as usize] as usize][residue]
+        } else {
+            pssm[index as usize][residue]
+        }
+    };
+
     hsp_end = q_start + HSP_MAX_WINDOW;
-    query_var = query.wrapping_offset(q_start as isize);
-    subject_var = subject.offset(s_start as isize);
     score = 0;
     index1 = q_start;
     while index1 < hsp_end {
-        if position_based == 0 {
-            score += score_matrix(sbp).data.at(*query_var as usize, *subject_var as usize);
-        } else {
-            score += pssm.at(index1 as usize, *subject_var as usize);
-        }
-        query_var = query_var.wrapping_add(1);
-        subject_var = subject_var.add(1);
+        score += score_at(index1);
         index1 += 1;
     }
     max_score = score;
@@ -3411,19 +3413,12 @@ pub unsafe extern "C-unwind" fn blast_get_offsets_for_gapped_alignment(
     hsp_end = q_start + MIN(q_length, s_length);
     index1 = q_start + HSP_MAX_WINDOW;
     while index1 < hsp_end {
-        if position_based == 0 {
-            score -= score_matrix(sbp).data.at(*query_var.offset(-(HSP_MAX_WINDOW as isize)) as usize, *subject_var.offset(-(HSP_MAX_WINDOW as isize)) as usize);
-            score += score_matrix(sbp).data.at(*query_var as usize, *subject_var as usize);
-        } else {
-            score -= pssm.at((index1 - HSP_MAX_WINDOW) as usize, *subject_var.offset(-(HSP_MAX_WINDOW as isize)) as usize);
-            score += pssm.at(index1 as usize, *subject_var as usize);
-        }
+        score -= score_at(index1 - HSP_MAX_WINDOW);
+        score += score_at(index1);
         if score > max_score {
             max_score = score;
             max_offset = index1;
         }
-        query_var = query_var.wrapping_add(1);
-        subject_var = subject_var.add(1);
         index1 += 1;
     }
 
@@ -3434,20 +3429,14 @@ pub unsafe extern "C-unwind" fn blast_get_offsets_for_gapped_alignment(
     } else {
         /* Test the window around the ends of the HSP. */
         score = 0;
-        query_var =
-            query.wrapping_offset(q_start as isize + q_length as isize - HSP_MAX_WINDOW as isize);
-        subject_var =
-            subject.offset(s_start as isize).offset(s_length as isize).offset(-(HSP_MAX_WINDOW as isize));
+        let subject_var: &[u8] = subject.after(s_start + s_length - HSP_MAX_WINDOW);
         index1 = hsp.query.end - HSP_MAX_WINDOW;
-        while index1 < hsp.query.end {
+        for &residue in &subject_var[..HSP_MAX_WINDOW as usize] {
             if position_based == 0 {
-                score += score_matrix(sbp).data.at(*query_var as usize, *subject_var as usize);
+                score += score_matrix(sbp).data[query[index1 as usize] as usize][residue as usize];
             } else {
-                score +=
-                    pssm.at(index1 as usize, *subject_var as usize);
+                score += pssm[index1 as usize][residue as usize];
             }
-            query_var = query_var.wrapping_add(1);
-            subject_var = subject_var.add(1);
             index1 += 1;
         }
         if score > 0 {
@@ -3465,15 +3454,17 @@ pub unsafe extern "C-unwind" fn blast_get_offsets_for_gapped_alignment(
 /// @param query The query sequence [in]
 /// @param subject The subject sequence [in]
 /// @param hsp On return, the gapped_start will be filled. [in][out]
-pub unsafe extern "C-unwind" fn blast_get_start_for_gapped_alignment_nucl(
-    query: *const u8,
-    subject: *const u8,
+pub fn blast_get_start_for_gapped_alignment_nucl(
+    query: &[u8],
+    subject: &[u8],
     hsp: &mut BlastHSP,
 ) {
     /* We will stop when the identity count reaches to this number */
     let mut hsp_max_ident_run: i32 = 10;
-    let mut q: *const u8;
-    let mut s: *const u8;
+    let mut q: i32;
+    let mut s: i32;
+    /* there is a sentinel on both sides of a nucleotide sequence */
+    let residue = |sequence: &[u8], index: i32| sequence.get(index as usize).copied().unwrap_or(kNuclSentinel);
     let mut index: i32;
     let mut max_offset: i32;
     let mut score: i32;
@@ -3491,18 +3482,22 @@ pub unsafe extern "C-unwind" fn blast_get_start_for_gapped_alignment_nucl(
     q_start = hsp.query.gapped_start;
     s_start = hsp.subject.gapped_start;
     score = -1;
-    q = query.offset(q_start as isize);
-    s = subject.offset(s_start as isize);
+    q = q_start;
+    s = s_start;
     q_len = hsp.query.end;
-    while (q.offset_from(query) as i64) < q_len as i64 && *post_inc!(q) == *post_inc!(s) {
+    while q < q_len && residue(query, q) == residue(subject, s) {
+        q += 1;
+        s += 1;
         score += 1;
         if score > hsp_max_ident_run {
             return;
         }
     }
-    q = query.offset(q_start as isize);
-    s = subject.offset(s_start as isize);
-    while q.offset_from(query) >= 0 && *post_dec!(q) == *post_dec!(s) {
+    q = q_start;
+    s = s_start;
+    while q >= 0 && residue(query, q) == residue(subject, s) {
+        q -= 1;
+        s -= 1;
         score += 1;
         if score > hsp_max_ident_run {
             return;
@@ -3513,8 +3508,8 @@ pub unsafe extern "C-unwind" fn blast_get_start_for_gapped_alignment_nucl(
     q_start = hsp.query.gapped_start - offset;
     s_start = hsp.subject.gapped_start - offset;
     q_len = MIN(hsp.subject.end - s_start, hsp.query.end - q_start);
-    q = query.offset(q_start as isize);
-    s = subject.offset(s_start as isize);
+    q = q_start;
+    s = s_start;
     max_score = 0;
     max_offset = q_start;
     score = 0;
@@ -3522,7 +3517,9 @@ pub unsafe extern "C-unwind" fn blast_get_start_for_gapped_alignment_nucl(
     prev_match = FALSE;
     index = q_start;
     while index < q_start + q_len {
-        match_ = (*post_inc!(q) == *post_inc!(s)) as Boolean;
+        match_ = (residue(query, q) == residue(subject, s)) as Boolean;
+        q += 1;
+        s += 1;
         if match_ != prev_match {
             prev_match = match_;
             if match_ != 0 {
@@ -3563,9 +3560,9 @@ pub unsafe extern "C-unwind" fn blast_get_start_for_gapped_alignment_nucl(
 /// @param s_start Starting offset in subject [in]
 /// @param s_length Length of HSP in subject [in]
 /// @return The offset at which alignment should be started [out]
-pub unsafe extern "C-unwind" fn blast_get_start_for_gapped_alignment(
-    query: *const u8,
-    subject: *const u8,
+pub fn blast_get_start_for_gapped_alignment(
+    query: &[u8],
+    subject: &[u8],
     sbp: &BlastScoreBlk,
     q_start: u32,
     q_length: u32,
@@ -3577,8 +3574,6 @@ pub unsafe extern "C-unwind" fn blast_get_start_for_gapped_alignment(
     let mut score: i32;
     let mut max_score: i32;
     let mut hsp_end: i32;
-    let mut query_var: *const u8;
-    let mut subject_var: *const u8;
     let position_based: Boolean = sbp.psi_matrix.is_some() as Boolean;
     let pssm: &[ScoreRow] = if position_based != 0 { pssm_data(sbp) } else { &[] };
 
@@ -3588,18 +3583,20 @@ pub unsafe extern "C-unwind" fn blast_get_start_for_gapped_alignment(
     }
 
     hsp_end = (q_start + HSP_MAX_WINDOW as u32) as i32;
-    query_var = query.wrapping_add(q_start as usize);
-    subject_var = subject.add(s_start as usize);
+    let subject_var: &[u8] = &subject[s_start as usize..];
+    /* of the residues at an offset in the query and as far from the start in the subject */
+    let score_at = |index: i32| -> i32 {
+        let residue = subject_var[(index - q_start as i32) as usize] as usize;
+        if position_based == 0 {
+            score_matrix(sbp).data[query[index as usize] as usize][residue]
+        } else {
+            pssm[index as usize][residue]
+        }
+    };
     score = 0;
     index1 = q_start as i32;
     while index1 < hsp_end {
-        if position_based == 0 {
-            score += score_matrix(sbp).data.at(*query_var as usize, *subject_var as usize);
-        } else {
-            score += pssm.at(index1 as usize, *subject_var as usize);
-        }
-        query_var = query_var.wrapping_add(1);
-        subject_var = subject_var.add(1);
+        score += score_at(index1);
         index1 += 1;
     }
     max_score = score;
@@ -3607,19 +3604,12 @@ pub unsafe extern "C-unwind" fn blast_get_start_for_gapped_alignment(
     hsp_end = (q_start + MIN(q_length, s_length)) as i32;
     index1 = (q_start + HSP_MAX_WINDOW as u32) as i32;
     while index1 < hsp_end {
-        if position_based == 0 {
-            score -= score_matrix(sbp).data.at(*query_var.offset(-(HSP_MAX_WINDOW as isize)) as usize, *subject_var.offset(-(HSP_MAX_WINDOW as isize)) as usize);
-            score += score_matrix(sbp).data.at(*query_var as usize, *subject_var as usize);
-        } else {
-            score -= pssm.at((index1 - HSP_MAX_WINDOW) as usize, *subject_var.offset(-(HSP_MAX_WINDOW as isize)) as usize);
-            score += pssm.at(index1 as usize, *subject_var as usize);
-        }
+        score -= score_at(index1 - HSP_MAX_WINDOW);
+        score += score_at(index1);
         if score > max_score {
             max_score = score;
             max_offset = index1;
         }
-        query_var = query_var.wrapping_add(1);
-        subject_var = subject_var.add(1);
         index1 += 1;
     }
     if max_score > 0 {
@@ -3837,7 +3827,7 @@ pub fn s_chaining_alignment(
 /// @param hsp_list_ptr Structure containing all saved HSPs [out]
 /// @param gapped_stats Return statistics (not filled if NULL) [out]
 /// @param fence_hit True is returned here if overrun is detected. [in]
-pub unsafe extern "C-unwind" fn blast_get_gapped_score(
+pub unsafe fn blast_get_gapped_score(
     program_number: EBlastProgramType,
     query: Option<&BLAST_SequenceBlk>,
     query_info: &BlastQueryInfo,
@@ -4116,8 +4106,8 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
 
             if is_prot != 0 && (*score_params.options).is_ooframe == 0 {
                 max_offset = blast_get_start_for_gapped_alignment(
-                    query_tmp.sequence.as_ptr(),
-                    (*subject).sequence.as_ptr(),
+                    &query_tmp.sequence,
+                    &subject.sequence,
                     gap_align.sbp(),
                     init_hsp.ungapped().q_start as u32,
                     init_hsp.ungapped().length as u32,
@@ -4190,8 +4180,8 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
                         as u32;
                 }
                 status = blast_greedy_gapped_alignment(
-                    query_tmp.sequence.as_ptr(),
-                    (*subject).sequence.as_ptr(),
+                    &query_tmp.sequence,
+                    &subject.sequence,
                     query_tmp.length,
                     (*subject).length,
                     gap_align,

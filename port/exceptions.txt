@@ -97,6 +97,10 @@ s_HSPQueryRangeIsContained | signature | the tree has copies of what it needs of
 s_HSPQueryRangeIsMasklevelContained | signature | the tree has copies of what it needs of an HSP
 s_HSPListFromDistinctAlignments | calls | an empty list takes the place of the one that C frees while the caller still has it
 unpack_eight | place | splits the word comparison of s_FindFirstMismatch, for speed
+read_eight | place | splits the word comparison of s_FindFirstMismatch, for speed
+has_lengths | place | the lengths that s_FindFirstMismatch relies on, checked once for an alignment
+align | place | one copy of the greedy aligners for each kind of sequence and direction, for speed
+BLAST_AffineGreedyAlign | numbers | rem is 4 for a sequence that isn't packed and below 4 otherwise, as s_FindFirstMismatch has it
 s_context_of | place | the sums that Blast_TargetFreqEntropy and Blast_EntropyOldFreqNewContext both compute
 s_copy_stop_scores | place | the end of s_ScoresStdAlphabet and s_ScaleSquareMatrix
 s_not_supported | place | the message of the functions of matrix_frequency_data.c
@@ -150,3 +154,4 @@ array_slice | place | not in the original: helper for arrays without a type
 array_slice_mut | place | not in the original: helper for arrays without a type
 DoAnchoredSearch | calls | the copies of the chains free themselves, which the original does with HSPChainFree
 BlastSequenceBlkCopy | calls | the copy has its own mask, where that of C points to the first one
+BLAST_GreedyAlign | numbers | C divides by 3 as its rows are of another type

@@ -381,6 +381,12 @@ impl<T> Shared<T> {
         Shared { start: unsafe { self.start.add(offset) }, len: self.len - offset, owner: self.owner.clone() }
     }
 
+    /// As `after()`, without a share in the memory
+    #[inline]
+    pub fn part(&self, offset: usize) -> &[T] {
+        if self.is_null() { &[] } else { &self[offset..] }
+    }
+
     /// For the loops that read through raw pointers. Those of a part can also read the elements before it.
     #[inline(always)]
     pub fn as_ptr(&self) -> *const T {

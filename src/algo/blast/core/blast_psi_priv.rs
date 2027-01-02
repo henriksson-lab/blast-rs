@@ -1198,7 +1198,6 @@ pub const PSEUDO_MAX: i32 = 1000000;
 
 /// Compute residue frequencies stage of PSSM creation
 ///
-/// # Safety
 /// The matrix of `sbp` and its name have to be set.
 pub fn _psi_compute_freq_ratios(
     msa: &_PSIMsa,
@@ -1310,7 +1309,6 @@ pub fn _psi_compute_freq_ratios(
 /// @param internal_pssm PSSM [out]
 /// @return status
 ///
-/// # Safety
 /// The matrix of `sbp` and its name have to be set.
 pub fn _psi_compute_freq_ratios_from_c_ds(
     cd_msa: &PSICdMsa,
@@ -1467,7 +1465,6 @@ pub fn _psi_calculate_information_content_from_freq_ratios(
 /// FIXME: need ideal_labmda, regular scoring matrix, length of query
 /// port of posFreqsToMatrix
 ///
-/// # Safety
 /// The matrix of `sbp`, its name and the ideal parameters have to be set.
 pub fn _psi_convert_freq_ratios_to_pssm(
     internal_pssm: &mut _PSIInternalPssmData,
@@ -1543,7 +1540,6 @@ pub fn _psi_convert_freq_ratios_to_pssm(
 
 /// False if a parameter that _psi_update_lambda_k() reads isn't there
 ///
-/// # Safety
 /// The arrays of Karlin-Altschul parameters of `sbp` have to be set, with null pointers for those that are missing.
 fn s_has_karlin_blks(sbp: &BlastScoreBlk) -> bool {
     sbp.kbp_ideal.is_some() && [&sbp.kbp_psi, &sbp.kbp_gap_std, &sbp.kbp_gap_psi].into_iter().all(|kbp| karlin_blk(kbp, 0).is_some())
@@ -1553,7 +1549,6 @@ fn s_has_karlin_blks(sbp: &BlastScoreBlk) -> bool {
 /// the matrix and kappa is calculated before returning from this function.
 /// Scaling factor should be optional argument to accomodate kappa.c's needs?
 ///
-/// # Safety
 /// The Karlin-Altschul parameters of `sbp` for PSI-BLAST, and the ideal ones, have to be set.
 pub fn _psi_scale_matrix(
     query: &[u8],
@@ -1661,7 +1656,6 @@ pub fn _psi_scale_matrix(
 /// blast_kappa.c's scalePosMatrix also does something very similar.
 /// @todo remove std_probs as it's not used
 ///
-/// # Safety
 /// The matrix of `sbp`, its name and the Karlin-Altschul parameters have to be set.
 pub fn _impala_scale_matrix(
     query: &[u8],
@@ -1786,7 +1780,6 @@ pub fn _psi_compute_score_probabilities(
 /// @param sbp Score block structure where the calculated lambda and K will be
 /// returned [in|out]
 ///
-/// # Safety
 /// The Karlin-Altschul parameters of `sbp` have to be set.
 pub fn _psi_update_lambda_k(
     pssm: &Nlm_DenseMatrix<i32>,

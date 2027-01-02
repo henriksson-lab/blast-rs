@@ -86,7 +86,6 @@ pub fn kappa_pos_search_items_new<'a>(
 /// bytes [in]
 /// @param sbp BLAST scoring block structure [in]
 ///
-/// # Safety
 /// The ideal Karlin-Altschul parameters of `sbp` have to be set.
 pub fn kappa_compact_search_items_new<'a>(query: &'a [u8], sbp: &BlastScoreBlk) -> Kappa_compactSearchItems<'a> {
     debug_assert!(sbp.alphabet_code as i32 == BLASTAA_SEQ_CODE);
@@ -169,7 +168,6 @@ pub fn fill_sfp(
 /// @param sbp BLAST scoring block structure, Karlin-Altschul parameters are
 /// updated [in|out]
 ///
-/// # Safety
 /// The Karlin-Altschul parameters of `sbp` have to be set.
 pub fn impala_scale_matrix(
     compact_search: &Kappa_compactSearchItems,
@@ -299,7 +297,6 @@ pub fn impala_scale_matrix(
 /// Copied from posit2.c
 /// @return 0 on success, 1 on failure
 ///
-/// # Safety
 /// The Karlin-Altschul parameters of `sbp` have to be set.
 pub fn kappa_impala_scaling(
     pos_search: &mut Kappa_posSearchItems,

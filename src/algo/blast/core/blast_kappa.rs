@@ -1,13 +1,11 @@
 //! Port of `include/algo/blast/core/blast_kappa.h` and `src/algo/blast/core/blast_kappa.c` (NCBI BLAST+ 2.17.0).
 
 use std::sync::Arc;
-use std::ptr::null;
 use crate::algo::blast::core::blast_dynarray::GenCodeString;
 use crate::algo::blast::core::blast_stat::{KbpArray, ScoreRow};
 use crate::algo::blast::core::blast_stat::karlin_blk_of;
 use core::marker::PhantomData;
-use core::ffi::{CStr, c_char, c_void};
-use core::ptr::null_mut;
+use core::ffi::{CStr, c_char};
 use crate::algo::blast::core::blast_message::BLASTERR_MEMORY;
 use crate::algo::blast::composition_adjustment::compo_heap::{BlastCompo_Heap, blast_compo_heap_initialize, blast_compo_heap_insert, blast_compo_heap_pop, blast_compo_heap_would_insert};
 use crate::algo::blast::composition_adjustment::composition_adjustment::{Blast_CompositionWorkspace, Blast_MatrixInfo, blast_composition_workspace_init, blast_composition_workspace_new, blast_int4_matrix_from_freq, blast_matrix_info_new, blast_read_aa_composition, eStopChar, eXchar};
@@ -22,7 +20,7 @@ use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastSeqLoc, CODON_
 use crate::algo::blast::core::blast_encoding::{BLASTAA_SIZE, EBlastEncoding, eBlastEncodingNcbi4na, eBlastEncodingProtein};
 use crate::algo::blast::core::blast_filter::{blast_filtering_options_from_string, blast_mask_the_residues, blast_set_up_filter};
 use crate::algo::blast::core::blast_gapalign::{BlastGapAlignStruct, align_ex, blast_gap_align_struct_new, blast_gapped_alignment_with_traceback, blast_prelim_edit_block_to_gap_edit_script};
-use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, BlastHSPResults, blast_hit_list_new, blast_hit_list_update, blast_hsp_get_num_identities_and_positives, blast_hsp_get_target_translation, blast_hsp_init, blast_hsp_list_get_evalues, blast_hsp_list_new, blast_hsp_list_reap_by_evalue, blast_hsp_list_save_hsp, blast_hsp_list_sort_by_score, blast_hsp_list_swap, blast_hsp_results_new, blast_hsp_results_reverse_order};
+use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, BlastHSPResults, SubjectPart, blast_hit_list_new, blast_hit_list_update, blast_hsp_get_num_identities_and_positives, blast_hsp_get_target_translation, blast_hsp_init, blast_hsp_list_get_evalues, blast_hsp_list_new, blast_hsp_list_reap_by_evalue, blast_hsp_list_save_hsp, blast_hsp_list_sort_by_score, blast_hsp_list_swap, blast_hsp_results_new, blast_hsp_results_reverse_order};
 use crate::algo::blast::core::blast_hits_priv::CONTAINED_IN_HSP;
 use crate::algo::blast::core::blast_hspstream::{BlastHSPStream, blast_hsp_stream_read, blast_hsp_stream_t_back_close, kBlastHSPStream_Eof};
 use crate::algo::blast::core::blast_options::{BlastScoringOptions, PSIBlastOptions, PSI_INCLUSION_ETHRESH, SBlastFilterOptions, eSmithWatermanTbck};
@@ -389,7 +387,7 @@ pub unsafe extern "C-unwind" fn s_hitlist_evaluate_and_purge(
 /// @param hsp_list list of HSPs to be processed [in|out]
 /// @param scoring_options scoring options [in]
 /// @gen_code_string Genetic code for tblastn [in]
-pub unsafe extern "C-unwind" fn s_compute_num_identities(
+pub fn s_compute_num_identities(
     query_blk: &BLAST_SequenceBlk,
     query_info: &BlastQueryInfo,
     subject_blk: Option<&BLAST_SequenceBlk>,
@@ -400,9 +398,9 @@ pub unsafe extern "C-unwind" fn s_compute_num_identities(
     sbp: &BlastScoreBlk,
     ranges: Option<&BlastSeqSrcSetRangesArg>,
 ) {
-    let mut query: *const u8 = null();
-    let mut query_nomask: *const u8 = null();
-    let mut subject: *const u8 = null();
+    let mut query: &[u8];
+    let mut query_nomask: &[u8];
+    let mut subject: SubjectPart = SubjectPart::default();
     let program_number: EBlastProgramType = scoring_options.program_number;
     let k_is_out_of_frame: Boolean = scoring_options.is_ooframe;
     let encoding: EBlastEncoding = blast_traceback_get_encoding(program_number);
@@ -420,7 +418,7 @@ pub unsafe extern "C-unwind" fn s_compute_num_identities(
         seq_arg.encoding = encoding;
         seq_arg.check_oid_exclusion = TRUE;
         seq_arg.ranges = ranges.map(|ranges| Box::new(ranges.clone()));
-        status = blast_seq_src_get_sequence(seq_src, &mut *(&raw mut seq_arg).cast::<c_void>().cast());
+        status = blast_seq_src_get_sequence(seq_src, &mut seq_arg);
         debug_assert!(status == 0);
         let _ = status; /* to pacify compiler warning */
 
@@ -433,10 +431,10 @@ pub unsafe extern "C-unwind" fn s_compute_num_identities(
                 &mut target_t,
             );
         } else {
-            subject = seq_arg.seq.as_mut().unwrap().sequence.as_ptr();
+            subject = SubjectPart::from(&seq_arg.seq.as_ref().unwrap().sequence[..]);
         }
     } else {
-        subject = subject_blk.expect("there is a subject or a source of it").sequence.as_ptr();
+        subject = SubjectPart::from(&subject_blk.expect("there is a subject or a source of it").sequence[..]);
     }
 
     for hsp in hsp_list.hsps_mut().iter_mut().flatten() {
@@ -444,27 +442,22 @@ pub unsafe extern "C-unwind" fn s_compute_num_identities(
         if program_number == eBlastTypeBlastx && k_is_out_of_frame != 0 {
             let context: i32 = hsp.context - hsp.context % CODON_LENGTH;
             let context_offset: i32 = query_info.contexts()[context as usize].query_offset;
-            query = query_blk.oof_sequence.as_ptr().offset(CODON_LENGTH as isize).offset(context_offset as isize);
-            query_nomask =
-                query_blk.oof_sequence.as_ptr().offset(CODON_LENGTH as isize).offset(context_offset as isize);
+            query = &query_blk.oof_sequence[(CODON_LENGTH + context_offset) as usize..];
+            query_nomask = query;
         } else {
-            query = (*query_blk)
-                .sequence.as_ptr()
-                .offset(query_info.contexts()[hsp.context as usize].query_offset as isize);
-            query_nomask = (*query_blk)
-                .nomask().as_ptr()
-                .offset(query_info.contexts()[hsp.context as usize].query_offset as isize);
+            query = &query_blk.sequence[query_info.contexts()[hsp.context as usize].query_offset as usize..];
+            query_nomask = &query_blk.nomask()[query_info.contexts()[hsp.context as usize].query_offset as usize..];
         }
 
         /* Translate subject if needed. */
         if program_number == eBlastTypeTblastn {
-            let target_sequence: *const u8 = blast_hsp_get_target_translation(target_t.as_mut().unwrap(), Some(hsp), None);
+            let target_sequence: SubjectPart = blast_hsp_get_target_translation(target_t.as_mut().unwrap(), Some(hsp), None);
             status = blast_hsp_get_num_identities_and_positives(
                 query,
                 target_sequence,
                 hsp,
                 scoring_options,
-                null_mut(),
+                None,
                 Some(sbp),
             );
         } else {
@@ -473,7 +466,7 @@ pub unsafe extern "C-unwind" fn s_compute_num_identities(
                 subject,
                 hsp,
                 scoring_options,
-                null_mut(),
+                None,
                 Some(sbp),
             );
         }
@@ -483,7 +476,7 @@ pub unsafe extern "C-unwind" fn s_compute_num_identities(
     if let Some(seq_src) = seq_src {
         // ranges allocated outside of this fcuntion
         seq_arg.ranges = None;
-        blast_seq_src_release_sequence(seq_src, &mut *(&raw mut seq_arg).cast::<c_void>().cast());
+        blast_seq_src_release_sequence(seq_src, &mut seq_arg);
     }
 }
 
@@ -601,7 +594,6 @@ pub const SCALING_FACTOR: i32 = 32;
 ///                          scaled.
 /// @return 0 on success; -1 on failure
 ///
-/// # Safety
 /// The matrix of `sbp`, its name and the Karlin-Altschul parameters have to be set.
 pub fn s_scale_pos_matrix(
     fill_pos_matrix: &mut Nlm_DenseMatrix<i32>,

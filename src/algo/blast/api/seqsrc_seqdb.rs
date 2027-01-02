@@ -222,7 +222,7 @@ impl ISeqSrc for TSeqDBData {
         let buffer = match copy {
             Some(copy) => SequenceBuffer::Allocated(copy),
             // Safety: the database keeps the buffer until it's given back in `release_sequence()`. There is a 0 after a protein, and
-            // after the packed bases their number in the last byte.
+            // after the packed bases their number in the last byte. Nobody changes or rebuilds a database in use.
             None => SequenceBuffer::Lent(unsafe { SeqBytes::lent(lent, if datap.isProtein { len } else { len / 4 } as usize + 1) }),
         };
         args.set_sequence(buffer, len);

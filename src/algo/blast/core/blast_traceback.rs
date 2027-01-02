@@ -4,13 +4,12 @@ use std::sync::Arc;
 use crate::algo::blast::core::blast_dynarray::GenCodeString;
 use crate::algo::blast::core::blast_stat::{PositionScores, ScoreRow, karlin_blk_of};
 use core::borrow::Borrow;
-use core::ptr::null;
 use ncbi_toolkit::c_compat::getenv;
-use crate::algo::blast::core::c_array::{CArray, Shared, ptr, ptr_mut};
+use crate::algo::blast::core::c_array::{CArray, Shared, ptr_mut};
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, CODON_LENGTH, NUM_FRAMES, SBlastProgress, SBlastTargetTranslation, TInterruptFnPtr, eTracebackSearch};
 use crate::algo::blast::core::blast_encoding::{EBlastEncoding, eBlastEncodingNcbi4na, eBlastEncodingNucleotide, eBlastEncodingProtein};
 use crate::algo::blast::core::blast_gapalign::{BlastGapAlignStruct, adjust_subject_range, blast_gapped_alignment_with_traceback, blast_get_offsets_for_gapped_alignment, blast_get_start_for_gapped_alignment_nucl, blast_greedy_gapped_alignment};
-use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, BlastHSPResults, blast_hit_list_purge_null_hsp_lists, blast_hsp_adjust_subject_offset, blast_hsp_get_num_identities_and_positives, blast_hsp_get_target_translation, blast_hsp_list_dup, blast_hsp_list_get_bit_scores, blast_hsp_list_get_evalues, blast_hsp_list_is_sorted_by_score, blast_hsp_list_phi_get_bit_scores, blast_hsp_list_phi_get_evalues, blast_hsp_list_purge_hs_ps_with_common_endpoints, blast_hsp_list_purge_null_hs_ps, blast_hsp_list_reap_by_evalue, blast_hsp_list_reap_by_query_coverage, blast_hsp_list_sort_by_score, blast_hsp_list_subject_best_hit, blast_hsp_list_swap, blast_hsp_new, blast_hsp_reevaluate_with_ambiguities_gapped, blast_hsp_results_apply_masklevel, blast_hsp_results_insert_hsp_list, blast_hsp_results_new, blast_hsp_results_sort_by_evalue, blast_hsp_test, blast_hsp_test_identity_and_length, blast_trim_hsp_list_by_max_hsps};
+use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, BlastHSPResults, SubjectPart, blast_hit_list_purge_null_hsp_lists, blast_hsp_adjust_subject_offset, blast_hsp_get_num_identities_and_positives, blast_hsp_get_target_translation, blast_hsp_list_dup, blast_hsp_list_get_bit_scores, blast_hsp_list_get_evalues, blast_hsp_list_is_sorted_by_score, blast_hsp_list_phi_get_bit_scores, blast_hsp_list_phi_get_evalues, blast_hsp_list_purge_hs_ps_with_common_endpoints, blast_hsp_list_purge_null_hs_ps, blast_hsp_list_reap_by_evalue, blast_hsp_list_reap_by_query_coverage, blast_hsp_list_sort_by_score, blast_hsp_list_subject_best_hit, blast_hsp_list_swap, blast_hsp_new, blast_hsp_reevaluate_with_ambiguities_gapped, blast_hsp_results_apply_masklevel, blast_hsp_results_insert_hsp_list, blast_hsp_results_new, blast_hsp_results_sort_by_evalue, blast_hsp_test, blast_hsp_test_identity_and_length, blast_trim_hsp_list_by_max_hsps};
 use crate::algo::blast::core::blast_hspstream::{BlastHSPStream, blast_hsp_stream_close, blast_hsp_stream_read, blast_hsp_stream_result_batch_reset, blast_hsp_stream_t_back_close, blast_hspcbs_stream_close, kBlastHSPStream_Eof};
 use crate::algo::blast::core::blast_hspstream_mt_utils::{blast_hsp_stream_to_hsp_stream_results_batch};
 use crate::algo::blast::core::blast_itree::{BlastIntervalTree, blast_interval_tree_add_hsp, blast_interval_tree_contains_hsp, blast_interval_tree_init, blast_interval_tree_reset, eQueryAndSubject};
@@ -148,7 +147,7 @@ pub fn s_blast_hsp_list_rps_update(program: EBlastProgramType, hsplist: &mut Bla
 /// @param sbp Scoring block [in]
 /// @param subject_length Length of the subject sequence - needed for linking
 ///                       HSPs [in]
-pub unsafe extern "C-unwind" fn s_hsp_list_post_traceback_update(
+pub fn s_hsp_list_post_traceback_update(
     program_number: EBlastProgramType,
     hsp_list: &mut BlastHSPList,
     query_info: &BlastQueryInfo,
@@ -157,8 +156,8 @@ pub unsafe extern "C-unwind" fn s_hsp_list_post_traceback_update(
     sbp: &BlastScoreBlk,
     subject_length: i32,
 ) -> i16 {
-    let score_options = score_params.options;
-    let k_gapped: Boolean = (*score_options).gapped_calculation;
+    let score_options = &score_params.options;
+    let k_gapped: Boolean = score_options.gapped_calculation;
 
     /* Revert query and subject to their traditional meanings.
     This involves switching the offsets around and reversing
@@ -173,7 +172,7 @@ pub unsafe extern "C-unwind" fn s_hsp_list_post_traceback_update(
             query_info,
             subject_length,
             sbp,
-            &*ptr(&hit_params.link_hsp_params),
+            hit_params.link_hsp_params.as_ref().unwrap(),
             k_gapped,
         );
     } else {
@@ -201,7 +200,7 @@ pub unsafe extern "C-unwind" fn s_hsp_list_post_traceback_update(
         );
     }
 
-    blast_hsp_list_reap_by_evalue(Some(hsp_list), &*hit_params.options);
+    blast_hsp_list_reap_by_evalue(Some(hsp_list), &hit_params.options);
 
     /* Rescale the scores by scaling factor, if necessary. This rescaling
      * should be done for all programs where scaling factor is not 1.
@@ -218,7 +217,7 @@ pub unsafe extern "C-unwind" fn s_hsp_list_post_traceback_update(
 }
 
 /// Comments in blast_traceback.h
-pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
+pub fn blast_traceback_from_hsp_list(
     program_number: EBlastProgramType,
     hsp_list: &mut BlastHSPList,
     query_blk: &BLAST_SequenceBlk,
@@ -233,16 +232,17 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
     mut fence_hit: Option<&mut Boolean>,
 ) -> i16 {
     let mut index: i32;
-    let mut query: *const u8;
-    let mut query_nomask: *const u8 = null();
-    let mut subject: *const u8 = null();
+    let mut query: &[u8];
+    let mut query_nomask: &[u8];
+    /* what is not translated, and below the sequence that the current HSP is in */
+    let mut whole_subject: SubjectPart = SubjectPart::default();
     let mut query_length: i32;
     let mut subject_length: i32 = 0;
     let mut q_start: i32 = 0;
     let mut s_start: i32 = 0;
-    let hit_options = hit_params.options;
-    let score_options = score_params.options;
-    let mut translation_buffer: *const u8 = null();
+    let hit_options = &hit_params.options;
+    let score_options = &score_params.options;
+    let mut translation_buffer: &[u8] = &[];
     let mut frame_offsets: Option<CArray<i32>> = None;
     let mut matcounts: [i32; 32] = [0; 32]; // -RMH-
     let mut ridx: i32;
@@ -254,7 +254,7 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
     let mut t_sum: f64;
     let mut adj_score: f64; // -RMH-
     let is_rpsblast: Boolean = blast_program_is_rps_blast(program_number);
-    let k_is_out_of_frame: Boolean = (*score_options).is_ooframe;
+    let k_is_out_of_frame: Boolean = score_options.is_ooframe;
     let k_greedy_traceback: Boolean = (ext_options.e_tback_ext == eGreedyTbck) as Boolean;
     let k_translate_subject: Boolean = (blast_subject_is_translated(program_number) != 0
         || program_number == eBlastTypeRpsTblastn) as Boolean;
@@ -298,7 +298,7 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
         }
 
         if program_number == eBlastTypeRpsTblastn {
-            translation_buffer = subject_blk.sequence.as_ptr();
+            translation_buffer = &subject_blk.sequence;
             frame_offsets = Some(context_offsets_to_offset_array(query_info_in));
         } else {
             blast_target_translation_new(
@@ -314,7 +314,7 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
         }
     } else {
         /* Subject is not translated */
-        subject = subject_blk.sequence.as_ptr();
+        whole_subject = SubjectPart::from(&subject_blk.sequence[..]);
         subject_length = subject_blk.length;
     }
 
@@ -351,6 +351,7 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
     index = 0;
     while index < num_initial_hsps {
         /* The HSP is taken out of its place, and put back if it stays */
+        let mut subject: SubjectPart = whole_subject;
         let mut hsp: Box<BlastHSP> = if k_smith_waterman != 0 {
             input_hsps[index as usize].take().unwrap()
         } else {
@@ -358,21 +359,17 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
         };
         if program_number == eBlastTypeBlastx && k_is_out_of_frame != 0 {
             let context: i32 = hsp.context - hsp.context % CODON_LENGTH;
-            let context_offset: i32 = (*query_info).contexts()[context as usize].query_offset;
+            let context_offset: i32 = query_info.contexts()[context as usize].query_offset;
 
-            query = query_blk.oof_sequence.as_ptr().offset(CODON_LENGTH as isize).offset(context_offset as isize);
+            query = &query_blk.oof_sequence[(CODON_LENGTH + context_offset) as usize..];
             query_nomask = query;
-            query_length = (*query_info).contexts()[(context + 2) as usize].query_offset
-                + (*query_info).contexts()[(context + 2) as usize].query_length
+            query_length = query_info.contexts()[(context + 2) as usize].query_offset
+                + query_info.contexts()[(context + 2) as usize].query_length
                 - context_offset;
         } else {
-            query = (*query_blk)
-                .sequence.as_ptr()
-                .offset((*query_info).contexts()[hsp.context as usize].query_offset as isize);
-            query_nomask = (*query_blk)
-                .nomask().as_ptr()
-                .offset((*query_info).contexts()[hsp.context as usize].query_offset as isize);
-            query_length = (*query_info).contexts()[hsp.context as usize].query_length;
+            query = &query_blk.sequence[query_info.contexts()[hsp.context as usize].query_offset as usize..];
+            query_nomask = &query_blk.nomask()[query_info.contexts()[hsp.context as usize].query_offset as usize..];
+            query_length = query_info.contexts()[hsp.context as usize].query_length;
         }
 
         /* preliminary RPS blast alignments have not had
@@ -385,30 +382,32 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
          * are applied there. Such corrections should be added.
          */
         if program_number == eBlastTypeRpsBlast
-            || blast_interval_tree_contains_hsp(&tree, &hsp, &*query_info, (*hit_options).min_diag_separation)
+            || blast_interval_tree_contains_hsp(&tree, &hsp, query_info, hit_options.min_diag_separation)
                 == 0
         {
             let mut start_shift: i32 = 0;
             let mut adjusted_s_length: i32;
-            let mut adjusted_subject: *const u8;
+            let mut adjusted_subject: SubjectPart;
             let cutoff: i32;
             let mut delete_hsp: Boolean = FALSE;
 
             if k_translate_subject != 0 {
                 if program_number == eBlastTypeRpsTblastn {
                     let context: i32 = blast_frame_to_context(hsp.subject.frame, program_number);
-                    subject =
-                        translation_buffer.offset(frame_offsets.as_ref().unwrap()[context as usize] as isize);
+                    subject = SubjectPart::from(
+                        &translation_buffer[frame_offsets.as_ref().unwrap()[context as usize] as usize..],
+                    );
                     subject_length = frame_offsets.as_ref().unwrap()[(context + 1) as usize]
                         - frame_offsets.as_ref().unwrap()[context as usize]
                         - 1;
                 } else if k_is_out_of_frame != 0 {
                     /* Out-of-frame with full translation; point subject to the
                     start of the right strand in the mixed-frame sequence. */
-                    subject = subject_blk.oof_sequence.as_ptr().offset(CODON_LENGTH as isize);
+                    let mut start: i32 = CODON_LENGTH;
                     if hsp.subject.frame < 0 {
-                        subject = subject.offset((subject_length + 1) as isize);
+                        start += subject_length + 1;
                     }
+                    subject = SubjectPart::from(&subject_blk.oof_sequence[start as usize..]);
                 } else if k_full_translation != 0 {
                     /* previous traceback has hit the fence, will do full translation */
                     let mut hsp_new = blast_hsp_new();
@@ -447,7 +446,7 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
                     gap_align.query_start = 0;
                 } else if program_number == eBlastTypeBlastn || program_number == eBlastTypeMapping {
                     /* Find the optimal starting offset */
-                    blast_get_start_for_gapped_alignment_nucl(query, subject, &mut hsp);
+                    blast_get_start_for_gapped_alignment_nucl(query, subject.after(0), &mut hsp);
                 }
                 q_start = hsp.query.gapped_start;
                 s_start = hsp.subject.gapped_start;
@@ -464,7 +463,7 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
                     query_length,
                     &mut start_shift,
                 );
-                adjusted_subject = subject.offset(start_shift as isize);
+                adjusted_subject = SubjectPart::from(subject.after(start_shift));
                 /* Shift the gapped start in HSP structure, to compensate for
                 a shift in the other direction later. */
                 hsp.subject.gapped_start = s_start;
@@ -492,7 +491,7 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
                     program_number,
                     query,
                     query_length,
-                    adjusted_subject,
+                    adjusted_subject.after(0),
                     adjusted_s_length,
                     &hsp,
                     hsp_list,
@@ -507,7 +506,7 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
             } else if k_greedy_traceback != 0 {
                 blast_greedy_gapped_alignment(
                     query,
-                    adjusted_subject,
+                    adjusted_subject.after(0),
                     query_length,
                     adjusted_s_length,
                     gap_align,
@@ -519,18 +518,21 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
                     fence_hit.as_deref_mut(),
                 );
             } else {
-                blast_gapped_alignment_with_traceback(
-                    program_number,
-                    query,
-                    adjusted_subject,
-                    Some(gap_align),
-                    score_params,
-                    q_start,
-                    s_start,
-                    query_length,
-                    adjusted_s_length,
-                    fence_hit.as_deref_mut(),
-                );
+                // SAFETY: both sequences have these lengths, and an incomplete one ends with a fence
+                unsafe {
+                    blast_gapped_alignment_with_traceback(
+                        program_number,
+                        query.as_ptr(),
+                        adjusted_subject.as_ptr(),
+                        Some(gap_align),
+                        score_params,
+                        q_start,
+                        s_start,
+                        query_length,
+                        adjusted_s_length,
+                        fence_hit.as_deref_mut(),
+                    );
+                }
                 debug_assert!(!(k_full_translation != 0 && fence_hit.as_deref().is_some_and(|hit| *hit != 0)));
             }
 
@@ -567,10 +569,7 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
                     if esp.op_type()[ridx as usize] == eGapAlignSub {
                         bidx = 0;
                         while bidx < esp.num()[ridx as usize] {
-                            matcounts[*query
-                                .offset(gap_align.query_start as isize)
-                                .offset(query_idx as isize)
-                                as usize] += 1;
+                            matcounts[query[(gap_align.query_start + query_idx) as usize] as usize] += 1;
                             query_idx += 1;
                             bidx += 1;
                         }
@@ -626,16 +625,16 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
                         query_nomask,
                         adjusted_subject,
                         &mut hsp,
-                        &*score_options,
-                        &raw mut align_length,
+                        score_options,
+                        Some(&mut align_length),
                         Some(sbp),
                     );
 
-                    delete_hsp = blast_hsp_test(&hsp, &*hit_options, align_length);
+                    delete_hsp = blast_hsp_test(&hsp, hit_options, align_length);
                 }
                 if delete_hsp == 0 {
                     blast_hsp_adjust_subject_offset(&mut hsp, start_shift);
-                    status = blast_interval_tree_add_hsp(&hsp, &mut tree, &*query_info, eQueryAndSubject);
+                    status = blast_interval_tree_add_hsp(&hsp, &mut tree, query_info, eQueryAndSubject);
                     if status != 0 {
                         return status;
                     }
@@ -669,19 +668,15 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
             let Some(hsp) = slot else {
                 continue;
             };
-            query = (*query_blk)
-                .sequence.as_ptr()
-                .offset((*query_info).contexts()[hsp.context as usize].query_offset as isize);
-            query_nomask = (*query_blk)
-                .nomask().as_ptr()
-                .offset((*query_info).contexts()[hsp.context as usize].query_offset as isize);
-            query_length = (*query_info).contexts()[hsp.context as usize].query_length;
+            query = &query_blk.sequence[query_info.contexts()[hsp.context as usize].query_offset as usize..];
+            query_nomask = &query_blk.nomask()[query_info.contexts()[hsp.context as usize].query_offset as usize..];
+            query_length = query_info.contexts()[hsp.context as usize].query_length;
             /* the remaining part of the hsp may be extended further */
             delete_hsp = blast_hsp_reevaluate_with_ambiguities_gapped(
                 hsp,
                 query,
                 query_length,
-                subject,
+                whole_subject.after(0),
                 subject_length,
                 hit_params,
                 score_params,
@@ -692,9 +687,9 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
                     program_number,
                     hsp,
                     query_nomask,
-                    subject,
-                    &*score_options,
-                    &*hit_options,
+                    whole_subject,
+                    score_options,
+                    hit_options,
                 );
             }
             if delete_hsp != 0 {
@@ -717,10 +712,10 @@ pub unsafe extern "C-unwind" fn blast_traceback_from_hsp_list(
         for slot in hsp_list.hsps_mut() {
             let hsp = slot.as_deref().unwrap();
 
-            if blast_interval_tree_contains_hsp(&tree, hsp, &*query_info, (*hit_options).min_diag_separation) != 0 {
+            if blast_interval_tree_contains_hsp(&tree, hsp, query_info, hit_options.min_diag_separation) != 0 {
                 *slot = None;
             } else {
-                status = blast_interval_tree_add_hsp(hsp, &mut tree, &*query_info, eQueryAndSubject);
+                status = blast_interval_tree_add_hsp(hsp, &mut tree, query_info, eQueryAndSubject);
                 if status != 0 {
                     return status;
                 }

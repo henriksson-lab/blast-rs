@@ -476,3 +476,15 @@ NaLookupBackboneCell | gone | the place in the overflow array is the first entry
 SubjectIndex | gone | its tables are BlastNaLookupTable with other cells
 SubjectIndexIterator | gone | it borrows the index and the table
 BLAST_DiagHash | gone | vectors
+s_UpdateReevaluatedHSP | -query_start | the ends of the alignment are offsets, not pointers
+s_UpdateReevaluatedHSP | -subject_start | the ends of the alignment are offsets, not pointers
+s_UpdateReevaluatedHSPUngapped | -query_start | the ends of the alignment are offsets, not pointers
+s_UpdateReevaluatedHSPUngapped | -subject_start | the ends of the alignment are offsets, not pointers
+SMBSpace | gone | the rows of GreedyRows are in one vector
+MBSpaceNew | gone | GreedyRows gets its memory by itself
+s_RefreshMBSpace | gone | GreedyRows::refresh()
+s_GetMBSpace | gone | GreedyRows::add()
+s_GetNextAffineTbackFromMatch | +max_penalty | where distance 0 is in the bounds, to which C has biased pointers
+s_GetNextAffineTbackFromIndel | +max_penalty | as s_GetNextAffineTbackFromMatch
+s_ReduceGaps | +query | the other arguments are offsets in it
+s_ReduceGaps | +subject | the other arguments are offsets in it

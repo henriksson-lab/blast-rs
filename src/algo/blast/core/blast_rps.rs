@@ -62,8 +62,8 @@ impl BlastRPSProfileHeader {
     /// the older format with 26 letters doesn't have gets the number that follows the row, as in the original.
     ///
     /// # Safety
-    /// This is the start of a complete file in memory, which stays there as long as the rows are used.
-    pub fn rows(&self, alphabet_size: i32) -> Shared<ScoreRow> {
+    /// This is the start of a complete file in memory, which stays there as long as the rows are used. Nobody changes a database in use.
+    pub unsafe fn rows(&self, alphabet_size: i32) -> Shared<ScoreRow> {
         // SAFETY: as this function
         unsafe {
             let start_offsets = (&raw const self.start_offsets).cast::<i32>();
