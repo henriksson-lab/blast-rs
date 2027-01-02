@@ -4,6 +4,7 @@
 //! The original changes its objects when a part of an entry (a chunk) is loaded. Here the objects of an entry are never
 //! changed: what was loaded is in `CBioseq_Base_Info`, in lists that only grow, and is read after what the object itself has.
 //! Only entries that are split have one for each sequence and set. Editing is left out.
+use super::shared_part::{CGrowingList, CPart};
 use super::tse_chunk_info::*;
 use super::tse_info::{CTSE_Info, SEntry};
 use crate::corelib::ncbiexpt::CException;
@@ -21,13 +22,53 @@ pub fn s_desc_mask(choice: CSeqdesc_E_Choice) -> TDescTypeMask {
     1 << (choice as u32)
 }
 
-/// A sequence or a set of an entry, by its address
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub enum EBaseObject {
-    Seq(*const CBioseq),
-    Set(*const CBioseq_set),
+/// A sequence or a set of an entry
+#[derive(Clone, Copy)]
+pub enum EBaseObject<'a> {
+    Seq(&'a CBioseq),
+    Set(&'a CBioseq_set),
 }
 pub(super) use EBaseObject::*;
+
+impl<'a> EBaseObject<'a> {
+    /// Objects are told apart by their addresses.
+    pub(super) fn key(self) -> (bool, usize) {
+        match self {
+            Seq(seq) => (false, std::ptr::from_ref(seq) as usize),
+            Set(set) => (true, std::ptr::from_ref(set) as usize),
+        }
+    }
+
+    fn descr(self) -> Option<&'a CSeq_descr> {
+        match self {
+            Seq(seq) => seq.descr.as_ref(),
+            Set(set) => set.descr.as_ref(),
+        }
+    }
+}
+
+/// The same with a share of the entry
+#[derive(Clone)]
+pub(super) enum EBasePart {
+    Seq(CPart<CBioseq>),
+    Set(CPart<CBioseq_set>),
+}
+
+impl EBasePart {
+    pub(super) fn get(&self) -> EBaseObject<'_> {
+        match self {
+            EBasePart::Seq(seq) => Seq(seq),
+            EBasePart::Set(set) => Set(set),
+        }
+    }
+
+    pub(super) fn annots(&self) -> Option<CPart<Vec<CSeq_annot>>> {
+        match self {
+            EBasePart::Seq(seq) => seq.find(|seq| seq.annot.as_ref()),
+            EBasePart::Set(set) => set.find(|set| set.annot.as_ref()),
+        }
+    }
+}
 
 /// `StructuredComment|` and the prefix that it has, if it is such an object with a prefix
 pub fn s_get_structured_comment_prefix(user: &CUser_object) -> Result<Option<string>, CException> {
@@ -73,30 +114,28 @@ struct SBaseData {
     /// for sequences: parts of the data, by position and length
     m_Seq_data: Vec<(Arc<CTSE_Chunk_Info>, TSeqPos, TSeqPos)>,
     m_AssemblyChunk: Option<TChunkId>,
-    m_Descr: Vec<Arc<CSeqdesc>>,
-    m_Annot: Vec<Arc<CSeq_annot>>,
     m_Assembly: Option<CSeq_hist_C_Assembly>,
-    /// `m_ChunkSeqSets`: those that were loaded, by nucleotide or not, and by chunk
-    m_ChunkSeqs: Vec<((i32, TChunkId), Arc<CBioseq>)>,
+    /// `m_ChunkSeqSets`: numbers in `m_LoadedSeqs`, by nucleotide or not, and by chunk
+    m_ChunkSeqs: Vec<((i32, TChunkId), usize)>,
 }
 
 type CSeq_hist_C_Assembly = Vec<CSeq_align>;
 
 pub struct CBioseq_Base_Info {
-    pub(super) m_Object: EBaseObject,
+    pub(super) m_Object: EBasePart,
     /// the sets around it, from the inside out
-    pub(super) m_Parents: Vec<*const CBioseq_set>,
+    pub(super) m_Parents: Vec<CPart<CBioseq_set>>,
     pub(super) m_Path: Vec<SEntry>,
     m_Data: RwLock<SBaseData>,
+    // what was loaded
+    m_Descr: CGrowingList<CSeqdesc>,
+    m_Annot: CGrowingList<CPart<CSeq_annot>>,
+    m_LoadedSeqs: CGrowingList<CPart<CBioseq>>,
 }
 
-// The pointers are into the entry, which nobody changes.
-unsafe impl Send for CBioseq_Base_Info {}
-unsafe impl Sync for CBioseq_Base_Info {}
-
 impl CBioseq_Base_Info {
-    pub(super) fn new(m_Object: EBaseObject, m_Parents: Vec<*const CBioseq_set>, m_Path: Vec<SEntry>) -> Self {
-        CBioseq_Base_Info { m_Object, m_Parents, m_Path, m_Data: RwLock::default() }
+    pub(super) fn new(m_Object: EBasePart, m_Parents: Vec<CPart<CBioseq_set>>, m_Path: Vec<SEntry>) -> Self {
+        CBioseq_Base_Info { m_Object, m_Parents, m_Path, m_Data: RwLock::default(), m_Descr: Default::default(), m_Annot: Default::default(), m_LoadedSeqs: Default::default() }
     }
 
     fn x_read(&self) -> RwLockReadGuard<'_, SBaseData> {
@@ -107,14 +146,9 @@ impl CBioseq_Base_Info {
         self.m_Data.write().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// The object's own descriptions, those that are not in chunks
-    fn x_own_descr(&self) -> Option<&CSeq_descr> {
-        unsafe {
-            match self.m_Object {
-                Seq(seq) => (*seq).descr.as_ref(),
-                Set(set) => (*set).descr.as_ref(),
-            }
-        }
+    /// `m_ChunkSeqSets`
+    fn x_get_chunk_seqs(&self) -> Vec<&CBioseq> {
+        self.x_read().m_ChunkSeqs.iter().filter_map(|x| self.m_LoadedSeqs.get(x.1).map(|seq| &**seq)).collect()
     }
 
     pub fn x_add_descr_chunk_id(&self, types: TDescTypeMask, id: TChunkId) {
@@ -164,11 +198,13 @@ impl CBioseq_Base_Info {
 
     /// `x_RealLoadDescr`
     pub fn x_real_load_descr(&self, v: Vec<CSeqdesc>) {
-        self.x_write().m_Descr.extend(v.into_iter().map(Arc::new));
+        for desc in v {
+            self.m_Descr.push(desc);
+        }
     }
 
-    pub(super) fn x_load_annot(&self, annot: Arc<CSeq_annot>) {
-        self.x_write().m_Annot.push(annot);
+    pub(super) fn x_load_annot(&self, annot: CPart<CSeq_annot>) {
+        self.m_Annot.push(annot);
     }
 
     pub(super) fn x_load_assembly(&self, assembly: Vec<CSeq_align>) {
@@ -176,23 +212,20 @@ impl CBioseq_Base_Info {
     }
 
     /// `x_SetChunkBioseqs`: nucleotides before others, each sorted by chunk
-    pub(super) fn x_set_chunk_bioseqs(&self, bioseqs: &[Arc<CBioseq>], chunk_id: TChunkId) {
+    pub(super) fn x_set_chunk_bioseqs(&self, bioseqs: &[CPart<CBioseq>], chunk_id: TChunkId) {
         let mut data = self.x_write();
         for seq in bioseqs {
             let key = (if seq.inst.is_na() { 0 } else { 1 }, chunk_id);
             let pos = data.m_ChunkSeqs.partition_point(|x| x.0 <= key);
-            data.m_ChunkSeqs.insert(pos, (key, seq.clone()));
+            data.m_ChunkSeqs.insert(pos, (key, self.m_LoadedSeqs.push(seq.clone())));
         }
     }
 
     /// The descriptions that are there now; the original's list with an iterator is a number here.
     fn x_get_desc(&self, index: usize) -> Option<&CSeqdesc> {
-        let own = self.x_own_descr().map_or(&[][..], |x| &x.0);
-        own.get(index).or_else(|| {
-            let desc: Option<*const CSeqdesc> = self.x_read().m_Descr.get(index - own.len()).map(Arc::as_ptr);
-            // nothing is removed from the list
-            desc.map(|x| unsafe { &*x })
-        })
+        // first those that are not in chunks
+        let own = self.m_Object.get().descr().map_or(&[][..], |x| &x.0);
+        own.get(index).or_else(|| self.m_Descr.get(index - own.len()))
     }
 
     /// `x_GetDescr().Get()`: nothing is loaded
@@ -203,12 +236,11 @@ impl CBioseq_Base_Info {
     /// `GetBioseqCore`: a copy with what is loaded, without sequence data
     pub(super) fn x_make_bioseq_core(&self, seq: &CBioseq) -> CBioseq {
         let mut ret = seq.clone();
-        let data = self.x_read();
-        if !data.m_Descr.is_empty() {
-            ret.descr.get_or_insert_with(|| CSeq_descr(vec![])).0.extend(data.m_Descr.iter().map(|x| (**x).clone()));
+        if !self.m_Descr.is_empty() {
+            ret.descr.get_or_insert_with(|| CSeq_descr(vec![])).0.extend(self.m_Descr.iter().cloned());
         }
-        if !data.m_Annot.is_empty() {
-            ret.annot.get_or_insert_default().extend(data.m_Annot.iter().map(|x| (**x).clone()));
+        if !self.m_Annot.is_empty() {
+            ret.annot.get_or_insert_default().extend(self.m_Annot.iter().map(|x| (**x).clone()));
         }
         ret
     }
@@ -219,12 +251,12 @@ impl CBioseq_Base_Info {
 #[derive(Clone, Copy)]
 pub struct CBaseInfo_Ref<'a> {
     m_TSE: &'a CTSE_Info,
-    m_Object: EBaseObject,
+    m_Object: EBaseObject<'a>,
 }
 
 impl<'a> CBaseInfo_Ref<'a> {
     /// The object must be one of the entry.
-    pub fn new(m_TSE: &'a CTSE_Info, m_Object: EBaseObject) -> Self {
+    pub fn new(m_TSE: &'a CTSE_Info, m_Object: EBaseObject<'a>) -> Self {
         CBaseInfo_Ref { m_TSE, m_Object }
     }
 
@@ -245,27 +277,22 @@ impl<'a> CBaseInfo_Ref<'a> {
             Some(CSeq_entry::e_Seq(seq)) => Seq(seq),
             Some(CSeq_entry::e_Set(set)) => Set(set),
             Some(CSeq_entry::e_not_set) => return None,
-            None => Seq(self.x_get_base()?.x_read().m_ChunkSeqs.first().map(|x| Arc::as_ptr(&x.1))?),
+            None => Seq(self.x_get_base()?.x_get_chunk_seqs().first()?),
         };
         Some(CBaseInfo_Ref::new(self.m_TSE, object))
     }
 
     /// `x_GetObject()` of a set
     pub fn as_set(&self) -> Option<&'a CBioseq_set> {
-        if let Set(set) = self.m_Object { Some(unsafe { &*set }) } else { None }
+        if let Set(set) = self.m_Object { Some(set) } else { None }
     }
 
     fn x_own_descr(&self) -> Option<&'a CSeq_descr> {
-        unsafe {
-            match self.m_Object {
-                Seq(seq) => (*seq).descr.as_ref(),
-                Set(set) => (*set).descr.as_ref(),
-            }
-        }
+        self.m_Object.descr()
     }
 
     pub fn is_set_descr(&self) -> bool {
-        self.x_own_descr().is_some() || self.x_get_base().is_some_and(|x| !x.x_read().m_DescrChunks.is_empty() || !x.x_read().m_Descr.is_empty())
+        self.x_own_descr().is_some() || self.x_get_base().is_some_and(|x| !x.x_read().m_DescrChunks.is_empty() || !x.m_Descr.is_empty())
     }
 
     /// The description with this number, if there are so many
@@ -337,17 +364,15 @@ impl<'a> CBaseInfo_Ref<'a> {
 
     /// `x_Update(fNeedUpdate_annot)`, and all annotations
     pub fn get_annot(&self) -> Result<Vec<&'a CSeq_annot>, CException> {
-        let own = unsafe {
-            match self.m_Object {
-                Seq(seq) => &(*seq).annot,
-                Set(set) => &(*set).annot,
-            }
+        let own = match self.m_Object {
+            Seq(seq) => &seq.annot,
+            Set(set) => &set.annot,
         };
         let mut ret: Vec<&'a CSeq_annot> = own.iter().flatten().collect();
         if let Some(base) = self.x_get_base() {
             let chunks = base.x_read().m_AnnotChunks.clone();
             self.m_TSE.x_load_chunks(&chunks)?;
-            ret.extend(base.x_read().m_Annot.iter().map(|x| unsafe { &*Arc::as_ptr(x) }));
+            ret.extend(base.m_Annot.iter().map(|x| &**x));
         }
         Ok(ret)
     }
@@ -356,14 +381,14 @@ impl<'a> CBaseInfo_Ref<'a> {
     pub fn get_bioseqs(&self) -> Result<Vec<&'a CBioseq>, CException> {
         let mut ret = vec![];
         match self.m_Object {
-            Seq(seq) => ret.push(unsafe { &*seq }),
+            Seq(seq) => ret.push(seq),
             Set(set) => {
                 let base = self.x_get_base();
                 if let Some(base) = base {
                     let chunks = base.x_read().m_BioseqChunks.clone();
                     self.m_TSE.x_load_chunks(&chunks)?;
                 }
-                for entry in unsafe { &(*set).seq_set } {
+                for entry in &set.seq_set {
                     match entry {
                         CSeq_entry::e_Seq(seq) => ret.push(seq),
                         CSeq_entry::e_Set(set) => ret.extend(CBaseInfo_Ref::new(self.m_TSE, Set(set)).get_bioseqs()?),
@@ -371,7 +396,7 @@ impl<'a> CBaseInfo_Ref<'a> {
                     }
                 }
                 if let Some(base) = base {
-                    ret.extend(base.x_read().m_ChunkSeqs.iter().map(|x| unsafe { &*Arc::as_ptr(&x.1) }));
+                    ret.extend(base.x_get_chunk_seqs());
                 }
             }
         }
@@ -383,7 +408,7 @@ impl<'a> CBaseInfo_Ref<'a> {
         match self.m_Object {
             Seq(seq) => {
                 if let Some(base) = self.x_get_base() {
-                    self.x_make_complete_bioseq(base, unsafe { &*seq })?;
+                    self.x_make_complete_bioseq(base, seq)?;
                 }
             }
             Set(_) => {
@@ -405,7 +430,8 @@ impl<'a> CBaseInfo_Ref<'a> {
             let chunks = base.x_read().m_BioseqChunks.clone();
             self.m_TSE.x_load_chunks(&chunks)?;
         }
-        let mut ret: Vec<EBaseObject> = unsafe { &(*set).seq_set }
+        let mut ret: Vec<EBaseObject> = set
+            .seq_set
             .iter()
             .filter_map(|entry| match entry {
                 CSeq_entry::e_Seq(seq) => Some(Seq(seq)),
@@ -414,7 +440,7 @@ impl<'a> CBaseInfo_Ref<'a> {
             })
             .collect();
         if let Some(base) = base {
-            ret.extend(base.x_read().m_ChunkSeqs.iter().map(|x| Seq(Arc::as_ptr(&x.1))));
+            ret.extend(base.x_get_chunk_seqs().into_iter().map(Seq));
         }
         Ok(ret.into_iter().map(|object| CBaseInfo_Ref::new(self.m_TSE, object)).collect())
     }
@@ -424,7 +450,7 @@ impl<'a> CBaseInfo_Ref<'a> {
     pub fn x_get_complete_feats(&self) -> Result<Vec<&'a CSeq_feat>, CException> {
         fn walk<'a>(info: &CBaseInfo_Ref<'a>, ret: &mut Vec<&'a CSeq_feat>) -> Result<(), CException> {
             if let Seq(seq) = info.m_Object
-                && let Some(CSeq_ext::e_Map(map)) = unsafe { &(*seq).inst.ext }
+                && let Some(CSeq_ext::e_Map(map)) = &seq.inst.ext
             {
                 ret.extend(&map.0);
             }

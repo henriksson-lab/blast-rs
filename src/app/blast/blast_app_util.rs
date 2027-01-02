@@ -391,7 +391,7 @@ fn s_import_search_strategy(r#in: &mut CNcbiIstream, cmdline_args: &mut dyn IBla
 
 /// Recover search strategy from input file. Returns whether there was one.
 pub fn recover_search_strategy(args: &CArgs, cmdline_args: &mut dyn IBlastAppArgs) -> Result<bool, CException> {
-    let Some(mut r#in) = cmdline_args.get_import_search_strategy_stream(args)? else {
+    let Some(r#in) = cmdline_args.get_import_search_strategy_stream(args)? else {
         return Ok(false);
     };
     let is_remote_search = args.is_set(kArgRemote) && args.get(kArgRemote)?.as_boolean()?;
@@ -403,7 +403,7 @@ pub fn recover_search_strategy(args: &CArgs, cmdline_args: &mut dyn IBlastAppArg
         err_post(eDiag_Warning, b"Overriding megablast BLAST DB indexed options in saved strategy");
     }
 
-    s_import_search_strategy(&mut r#in, cmdline_args, is_remote_search, override_query, override_subject)?;
+    s_import_search_strategy(&mut r#in.lock(), cmdline_args, is_remote_search, override_query, override_subject)?;
     Ok(true)
 }
 

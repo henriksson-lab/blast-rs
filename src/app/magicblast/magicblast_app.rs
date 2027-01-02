@@ -122,8 +122,8 @@ impl CMagicBlastApp {
         set_diag_post_level(eDiag_Warning);
         set_diag_post_prefix(b"magicblast");
 
-        // Prefer accessions to gis when generating reports. There are no other threads yet.
-        unsafe { std::env::set_var("SEQ_ID_PREFER_ACCESSION_OVER_GI", "1") };
+        // Prefer accessions to gis when generating reports.
+        ncbi_toolkit::c_compat::setenv("SEQ_ID_PREFER_ACCESSION_OVER_GI", "1");
 
         /*** Get the BLAST options ***/
         let opts_hndl = cmd_line_args.set_options(args)?;
@@ -141,7 +141,7 @@ impl CMagicBlastApp {
         let is_sra = query_opts.get_input_format() == EMapperInputFormat::eSra;
         self.m_UsageReport.add_param(EUsageParams::eSRA, &is_sra);
 
-        if !is_sra && is_istream_empty(&mut cmd_line_args.get_input_stream()) {
+        if !is_sra && is_istream_empty(&mut cmd_line_args.get_input_stream().lock()) {
             NCBI_THROW!(CArgException, eNoValue, "Query is Empty!");
         }
 

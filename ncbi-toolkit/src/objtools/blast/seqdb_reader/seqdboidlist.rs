@@ -218,17 +218,17 @@ impl CSeqDBOIDList {
                 }
             };
 
-            for j in 0..gis.get_num_gis() {
-                set(gis.get_gi_oid(j).oid);
+            for id in &gis.m().m_gis_oids {
+                set(id.oid);
             }
-            for j in 0..gis.get_num_sis() {
-                set(gis.get_si_oid(j).oid);
+            for id in &gis.m().m_sis_oids {
+                set(id.oid);
             }
-            for j in 0..gis.get_num_tis() {
-                set(gis.get_ti_oid(j).oid);
+            for id in &gis.m().m_tis_oids {
+                set(id.oid);
             }
-            for j in 0..gis.get_num_pigs() {
-                set(gis.get_pig_oid(j).oid);
+            for id in &gis.m().m_pigs_oids {
+                set(id.oid);
             }
             self.m_all_bits.intersect_with(&mut gilist_oids, true);
         }
@@ -236,7 +236,7 @@ impl CSeqDBOIDList {
         let oids_tax = gis.get_oids_for_tax_ids_list();
         if !oids_tax.is_empty() {
             let mut taxlist_oids = CSeqDB_BitSet::from_range(0, num_oids as usize, ESpecialCase::eNone);
-            for oid in oids_tax {
+            for oid in oids_tax.iter() {
                 if *oid < num_oids {
                     taxlist_oids.set_bit(*oid as usize);
                 }
@@ -252,7 +252,7 @@ impl CSeqDBOIDList {
         // Of a version 5 database of which only some volumes are used, the list has -1 for the
         // sequences of the others. The original passes these on to `ClearBit` as well, which is
         // then outside the bits.
-        for oid in nlist.get_excluded_oids() {
+        for oid in nlist.get_excluded_oids().iter() {
             if *oid != -1 {
                 self.m_all_bits.clear_bit(*oid as usize);
             }
@@ -277,8 +277,9 @@ impl CSeqDBOIDList {
             // If a 'get next included oid' method was added to the negative list, the following
             // loop could be made a bit faster.
 
+            let list = nlist.m();
             for oid in 0..max {
-                if !nlist.get_oid_status(oid) {
+                if !list.get_oid_status(oid) {
                     self.m_all_bits.clear_bit(oid as usize);
                 }
             }
@@ -298,14 +299,14 @@ impl CSeqDBOIDList {
             }
         };
 
-        for i in 0..gilist.get_num_gis() {
-            set(gilist.get_gi_oid(i).oid);
+        for id in &gilist.m().m_gis_oids {
+            set(id.oid);
         }
-        for i in 0..gilist.get_num_tis() {
-            set(gilist.get_ti_oid(i).oid);
+        for id in &gilist.m().m_tis_oids {
+            set(id.oid);
         }
-        for i in 0..gilist.get_num_sis() {
-            set(gilist.get_si_oid(i).oid);
+        for id in &gilist.m().m_sis_oids {
+            set(id.oid);
         }
         bitset
     }
@@ -502,9 +503,8 @@ fn s_process_tax_id_filters(
         return Ok(());
     }
 
-    let none = BTreeSet::new();
-    let user_taxids = user_list.map_or(&none, |l| l.get_tax_ids_list());
-    let neg_user_taxids = neg_user_list.map_or(&none, |l| l.get_tax_ids_list());
+    let user_taxids = user_list.map(|l| l.get_tax_ids_list().clone()).unwrap_or_default();
+    let neg_user_taxids = neg_user_list.map(|l| l.get_tax_ids_list().clone()).unwrap_or_default();
 
     for k in 0..fnames.len() {
         let mut excluded_vols = Vec::new();
@@ -517,13 +517,13 @@ fn s_process_tax_id_filters(
             continue;
         }
         if !user_taxids.is_empty() {
-            taxids = taxids.intersection(user_taxids).copied().collect();
+            taxids = taxids.intersection(&user_taxids).copied().collect();
             if taxids.is_empty() {
                 continue;
             }
         }
         if !neg_user_taxids.is_empty() {
-            taxids = taxids.difference(neg_user_taxids).copied().collect();
+            taxids = taxids.difference(&neg_user_taxids).copied().collect();
             if taxids.is_empty() {
                 continue;
             }

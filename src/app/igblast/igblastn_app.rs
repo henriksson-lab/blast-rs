@@ -59,8 +59,6 @@ struct CIgBlastContext {
     m_results: TIgBlastResultSet,
     m_scope: CScope,
 }
-// The worker that made the context keeps nothing of it.
-unsafe impl Send for CIgBlastContext {}
 
 /// The queries, used by one worker at a time
 struct SInput {
@@ -68,7 +66,6 @@ struct SInput {
     /// total number of batches in output
     m_max_batch: i32,
 }
-unsafe impl Send for SInput {}
 
 struct SOutput {
     m_all_results: BTreeMap<i32, CIgBlastContext>,

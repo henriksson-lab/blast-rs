@@ -152,8 +152,8 @@ impl CTblastnApp {
                 iconfig.set_lowercase_mask(query_opts.use_lowercase_masks());
                 iconfig.set_believe_deflines(query_opts.get_parse_deflines());
                 iconfig.set_range(query_opts.get_range());
-                let mut input_stream = cmd_line_args.get_input_stream();
-                if is_istream_empty(&mut input_stream) {
+                let input_stream = cmd_line_args.get_input_stream();
+                if is_istream_empty(&mut input_stream.lock()) {
                     err_post(eDiag_Warning, b"Query is Empty!");
                     return Ok(Some(BLAST_EXIT_SUCCESS));
                 }
@@ -294,8 +294,8 @@ impl CTblastnApp {
         let bah = &self.m_Bah;
         let opts_hndl = self.m_OptsHndl.as_ref().expect("Run was called");
         let mut run = || -> Result<Option<i32>, CException> {
-            let mut input_stream = cmd_line_args.get_input_stream();
-            if is_istream_empty(&mut input_stream) {
+            let input_stream = cmd_line_args.get_input_stream();
+            if is_istream_empty(&mut input_stream.lock()) {
                 err_post(eDiag_Warning, b"Query is Empty!");
                 return Ok(Some(BLAST_EXIT_SUCCESS));
             }

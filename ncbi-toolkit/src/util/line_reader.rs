@@ -60,7 +60,7 @@ impl CStreamLineReader {
 
     fn x_advance_eol_unknown(&mut self) -> EEOLStyle {
         debug_assert!(self.m_AutoEOL);
-        ncbi_getline_delims(&mut self.m_Stream, &mut self.m_Line, b"\r\n");
+        ncbi_getline_delims(&mut self.m_Stream.lock(), &mut self.m_Line, b"\r\n");
         self.m_Stream.unget();
         let eol = self.m_Stream.get();
         if eol == Some(b'\r') {
@@ -73,7 +73,7 @@ impl CStreamLineReader {
     }
 
     fn x_advance_eol_simple(&mut self, eol: u8, alt_eol: u8) -> EEOLStyle {
-        ncbi_getline(&mut self.m_Stream, &mut self.m_Line, eol);
+        ncbi_getline(&mut self.m_Stream.lock(), &mut self.m_Line, eol);
         if self.m_AutoEOL
             && let Some(mut pos) = self.m_Line.iter().position(|&c| c == alt_eol)
         {
@@ -103,10 +103,10 @@ impl CStreamLineReader {
             }
         } else {
             let mut extra = string::new();
-            ncbi_getline(&mut self.m_Stream, &mut self.m_Line, b'\n');
+            ncbi_getline(&mut self.m_Stream.lock(), &mut self.m_Line, b'\n');
             while !self.at_eof() && !self.m_Line.ends_with(b"\r") {
                 self.m_Line.push(b'\n');
-                ncbi_getline(&mut self.m_Stream, &mut extra, b'\n');
+                ncbi_getline(&mut self.m_Stream.lock(), &mut extra, b'\n');
                 self.m_Line.extend_from_slice(&extra);
             }
             if self.m_Line.ends_with(b"\r") {
@@ -160,7 +160,7 @@ impl ILineReader for CStreamLineReader {
             eEOL_cr => _ = self.x_advance_eol_simple(b'\r', b'\n'),
             eEOL_lf => _ = self.x_advance_eol_simple(b'\n', b'\r'),
             eEOL_crlf => _ = self.x_advance_eol_crlf(),
-            eEOL_mixed => ncbi_getline_delims(&mut self.m_Stream, &mut self.m_Line, b"\r\n"),
+            eEOL_mixed => ncbi_getline_delims(&mut self.m_Stream.lock(), &mut self.m_Line, b"\r\n"),
         }
     }
 

@@ -1360,7 +1360,7 @@ fn x_get_label_content(id: &CSeq_id, label: &mut string, flags: TLabelFlags, ver
 /// Members of the parameter section [SeqId], which are off unless configured.
 fn param(name: &str, env: &str) -> bool {
     use crate::corelib::ncbiapp::CNcbiApplicationAPI;
-    let value = std::env::var_os(env).map(|v| v.into_encoded_bytes()).filter(|v| !v.is_empty()).or_else(|| {
+    let value = crate::c_compat::getenv(env).map(|v| v.into_encoded_bytes()).filter(|v| !v.is_empty()).or_else(|| {
         let app = CNcbiApplicationAPI::instance()?;
         Some(app.get_config().get(b"SeqId", name.as_bytes()))
     });

@@ -577,8 +577,12 @@ impl SSNPRow {
 /// `CTSE_SetObjectInfo`: tables of variations of the annotations of an entry
 pub type CTSE_SetObjectInfo = BTreeMap<SAnnotPtr, Arc<CSeq_annot_SNP_Info>>;
 
-/// The annotation is only compared. It must not move: it is in a vector of the entry.
+/// The address of an annotation, to tell which one it is. It must not move: it is in a vector of the entry.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct SAnnotPtr(pub *const CSeq_annot);
-unsafe impl Send for SAnnotPtr {}
-unsafe impl Sync for SAnnotPtr {}
+pub struct SAnnotPtr(usize);
+
+impl SAnnotPtr {
+    pub fn new(annot: &CSeq_annot) -> Self {
+        SAnnotPtr(std::ptr::from_ref(annot) as usize)
+    }
+}

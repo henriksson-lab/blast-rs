@@ -13,6 +13,7 @@ unsafe extern "C" {
     pub safe fn pow(x: f64, y: f64) -> f64;
     pub safe fn log10(x: f64) -> f64;
     pub safe fn acos(x: f64) -> f64;
+    pub safe fn ldexp(x: f64, exp: i32) -> f64;
 
     // stdio, with FILE as an opaque pointer.
     #[link_name = "erf"]
@@ -29,6 +30,7 @@ mod miri_math {
     }
     methods!(exp = exp(); log = ln(); sin = sin(); pow = powf(y); log10 = log10(); acos = acos(););
     unsafe extern "C" {
+        pub safe fn ldexp(x: f64, exp: i32) -> f64;
         #[link_name = "erf"]
         pub safe fn libm_erf(x: f64) -> f64;
         #[link_name = "erfc"]
@@ -83,11 +85,22 @@ macro_rules! pre_dec {
 }
 pub use {post_dec, post_inc, pre_dec, pre_inc};
 
-pub use crate::c_qsort::{qsort_array, qsort_slice};
+pub use crate::c_qsort::qsort_slice;
+
+/// What the programs set for themselves. The environment of the process can't be changed safely while there are other threads.
+static OWN_ENVIRONMENT: std::sync::RwLock<Vec<(&str, &str)>> = std::sync::RwLock::new(vec![]);
+
+/// `setenv()`, for `getenv()` below
+pub fn setenv(name: &'static str, value: &'static str) {
+    let mut own = OWN_ENVIRONMENT.write().unwrap_or_else(|e| e.into_inner());
+    own.retain(|x| x.0 != name);
+    own.push((name, value));
+}
 
 /// `getenv()`
 pub fn getenv(name: &str) -> Option<std::ffi::OsString> {
-    std::env::var_os(name)
+    let own = OWN_ENVIRONMENT.read().unwrap_or_else(|e| e.into_inner());
+    own.iter().find(|x| x.0 == name).map(|x| x.1.into()).or_else(|| std::env::var_os(name))
 }
 
 /// The text of the system with these bytes

@@ -4,6 +4,7 @@
 use super::bioseq_base_info::*;
 use super::data_loader::{CBlobIdKey, CDataLoader};
 use super::objmgr_exception::CObjMgrException;
+use super::shared_part::{CGrowingList, CPart};
 use super::tse_chunk_info::*;
 use super::tse_info::{CTSE_Info, SEntry, SRoot, s_for_each_object, s_get_xref_tse, s_make_table_info};
 use super::seq_table_info::CSeqTableInfo;
@@ -23,35 +24,33 @@ pub trait CBioseqUpdater: Send + Sync {
 
 #[derive(Default)]
 struct SContents {
-    m_Bases: HashMap<EBaseObject, Box<CBioseq_Base_Info>>,
-    /// by local id
+    /// Numbers in `m_Bases`, by `EBaseObject::key`
+    m_BaseNumbers: HashMap<(bool, usize), usize>,
+    /// The same by local id
     m_Bioseq_sets: BTreeMap<i32, usize>,
-    /// `CTSE_Info::m_Bioseqs`
+    /// `CTSE_Info::m_Bioseqs`: the same
     m_Bioseqs: BTreeMap<CSeq_id_Handle, usize>,
-    /// sequences from chunks, in the order they were loaded
-    m_ChunkBioseqs: Vec<Arc<CBioseq>>,
     /// number of the next entry, see `s_get_xref_tse`
     m_EntryCount: usize,
 }
 
 /// with the number of the entry
-type TChunkAnnot = (*const CSeq_annot, Option<Arc<CSeqTableInfo>>, usize);
+type TChunkAnnot = (CPart<CSeq_annot>, Option<Arc<CSeqTableInfo>>, usize);
 
 pub struct CTSE_Split_Info {
-    m_TSE: *const CTSE_Info,
+    /// This is a part of it.
+    m_TSE: Weak<CTSE_Info>,
     m_DataLoader: Weak<dyn CDataLoader>,
     m_SplitVersion: AtomicI32,
     m_Chunks: RwLock<BTreeMap<TChunkId, Arc<CTSE_Chunk_Info>>>,
     m_SeqIdToChunks: Mutex<BTreeMap<CSeq_id_Handle, BTreeSet<TChunkId>>>,
     m_ContainsBioseqs: AtomicBool,
     m_Contents: RwLock<SContents>,
+    m_Bases: CGrowingList<CBioseq_Base_Info>,
     /// annotations from chunks, with the number of the entry they are in
     m_Annots: RwLock<Vec<TChunkAnnot>>,
     m_BioseqUpdater: Mutex<Option<Arc<dyn CBioseqUpdater>>>,
 }
-
-unsafe impl Send for CTSE_Split_Info {}
-unsafe impl Sync for CTSE_Split_Info {}
 
 const limit_chunks_request: usize = 200;
 
@@ -63,7 +62,7 @@ fn s_load_chunks(loader: &dyn CDataLoader, chunks: &[Arc<CTSE_Chunk_Info>]) -> R
         if chunk.is_loaded() {
             continue;
         }
-        let guard = chunk.get_load_init_guard();
+        let guard = CChunkInitGuard::new(&**chunk);
         if !guard.need_init() {
             continue;
         }
@@ -82,23 +81,28 @@ fn s_load_chunks(loader: &dyn CDataLoader, chunks: &[Arc<CTSE_Chunk_Info>]) -> R
 }
 
 impl CTSE_Split_Info {
-    /// This becomes a part of `tse`.
-    pub(super) fn new(tse: &CTSE_Info, m_DataLoader: Weak<dyn CDataLoader>) -> Self {
+    /// This becomes a part of `m_TSE`.
+    pub(super) fn new(m_TSE: Weak<CTSE_Info>, m_DataLoader: Weak<dyn CDataLoader>) -> Self {
         CTSE_Split_Info {
-            m_TSE: tse,
+            m_TSE,
             m_DataLoader,
             m_SplitVersion: AtomicI32::new(-1),
             m_Chunks: RwLock::default(),
             m_SeqIdToChunks: Mutex::default(),
             m_ContainsBioseqs: AtomicBool::new(false),
             m_Contents: RwLock::default(),
+            m_Bases: CGrowingList::default(),
             m_Annots: RwLock::default(),
             m_BioseqUpdater: Mutex::new(None),
         }
     }
 
-    pub fn get_tse_info(&self) -> &CTSE_Info {
-        unsafe { &*self.m_TSE }
+    pub fn get_tse_info(&self) -> Arc<CTSE_Info> {
+        self.m_TSE.upgrade().expect("who uses a part of an entry keeps the entry")
+    }
+
+    pub(super) fn x_get_tse_weak(&self) -> Weak<CTSE_Info> {
+        self.m_TSE.clone()
     }
 
     pub fn get_data_loader(&self) -> Result<Arc<dyn CDataLoader>, CException> {
@@ -131,41 +135,55 @@ impl CTSE_Split_Info {
     /// `x_SetObject`: the entry itself was set
     pub(super) fn x_set_contents(&self, root: &SRoot) -> Result<(), CException> {
         let mut contents = SContents::default();
+        let mut seqs = vec![];
         s_for_each_object(root, &mut |object, parents, path| {
-            if let Set(set) = object
-                && let Some(CObject_id::e_Id(id)) = unsafe { &(*set).id }
-            {
-                contents.m_Bioseq_sets.insert(*id, set as usize);
-            }
             contents.m_EntryCount = contents.m_EntryCount.max(path.last().map_or(0, |x| x.m_Number) + 1);
-            contents.m_Bases.insert(object, Box::new(CBioseq_Base_Info::new(object, parents.to_vec(), path.to_vec())));
+            let number = self.x_add_base(&mut contents, CBioseq_Base_Info::new(object.clone(), parents.to_vec(), path.to_vec()));
+            match object.get() {
+                Seq(_) => seqs.push(number),
+                Set(set) => {
+                    if let Some(CObject_id::e_Id(id)) = &set.id {
+                        contents.m_Bioseq_sets.insert(*id, number);
+                    }
+                }
+            }
         });
-        for &seq in &root.m_Bioseqs {
-            Self::x_set_bioseq_ids(&mut contents, seq)?;
+        for &seq in &seqs {
+            self.x_set_bioseq_ids(&mut contents, seq)?;
         }
         *self.m_Contents.write().unwrap_or_else(|e| e.into_inner()) = contents;
-        self.x_update_bioseqs(&root.m_Bioseqs)
+        self.x_update_bioseqs(&seqs)
+    }
+
+    fn x_add_base(&self, contents: &mut SContents, base: CBioseq_Base_Info) -> usize {
+        let key = base.m_Object.get().key();
+        let number = self.m_Bases.push(base);
+        contents.m_BaseNumbers.insert(key, number);
+        number
+    }
+
+    /// The base with this number, if it is that of a sequence
+    fn x_get_seq_base(&self, number: usize) -> Option<(&CPart<CBioseq>, &CBioseq_Base_Info)> {
+        let base = self.m_Bases.get(number)?;
+        if let EBasePart::Seq(seq) = &base.m_Object { Some((seq, base)) } else { None }
     }
 
     /// `CTSE_Info::x_SetBioseqIds`
-    fn x_set_bioseq_ids(contents: &mut SContents, seq: *const CBioseq) -> Result<(), CException> {
-        let info = unsafe { &*seq };
+    fn x_set_bioseq_ids(&self, contents: &mut SContents, number: usize) -> Result<(), CException> {
+        let Some((info, _)) = self.x_get_seq_base(number) else { return Ok(()) };
         for id in &info.id {
-            if let Some(other) = contents.m_Bioseqs.insert(CSeq_id_Handle::get_handle(id), seq as usize) {
-                let other = unsafe { &*(other as *const CBioseq) };
+            if let Some((other, _)) = contents.m_Bioseqs.insert(CSeq_id_Handle::get_handle(id), number).and_then(|other| self.x_get_seq_base(other)) {
                 NCBI_THROW!(CObjMgrException, eAddDataError, s_duplicate_id_message(id, other, info));
             }
         }
         Ok(())
     }
 
-    fn x_update_bioseqs(&self, seqs: &[*const CBioseq]) -> Result<(), CException> {
+    fn x_update_bioseqs(&self, seqs: &[usize]) -> Result<(), CException> {
         let updater = self.m_BioseqUpdater.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if let Some(updater) = updater {
-            for &seq in seqs {
-                if let Some(base) = self.x_get_base(Seq(seq)) {
-                    updater.update(unsafe { &*seq }, base)?;
-                }
+            for (seq, base) in seqs.iter().filter_map(|seq| self.x_get_seq_base(*seq)) {
+                updater.update(seq, base)?;
             }
         }
         Ok(())
@@ -176,13 +194,12 @@ impl CTSE_Split_Info {
         *self.m_BioseqUpdater.lock().unwrap_or_else(|e| e.into_inner()) = Some(updater);
         // set<CBioseq_Info*>
         let seqs: BTreeSet<usize> = self.x_contents().m_Bioseqs.values().copied().collect();
-        self.x_update_bioseqs(&seqs.into_iter().map(|x| x as *const CBioseq).collect::<Vec<_>>())
+        self.x_update_bioseqs(&seqs.into_iter().collect::<Vec<_>>())
     }
 
     pub(super) fn x_get_base(&self, object: EBaseObject) -> Option<&CBioseq_Base_Info> {
-        let base: *const CBioseq_Base_Info = &**self.x_contents().m_Bases.get(&object)?;
-        // The contents are only replaced before the entry is loaded.
-        Some(unsafe { &*base })
+        let number = *self.x_contents().m_BaseNumbers.get(&object.key())?;
+        self.m_Bases.get(number)
     }
 
     /// The annotations that were loaded in chunks, after the first `from`
@@ -206,24 +223,24 @@ impl CTSE_Split_Info {
     // assigner
 
     fn x_get_place(&self, place: &TPlace) -> Result<&CBioseq_Base_Info, CException> {
-        let object = match place {
-            (Some(id), _) => Seq(self.x_get_bioseq(id)?),
-            (None, kTSE_Place_id) => match self.get_tse_info().x_get_base_object() {
-                Some(object) => object,
-                None => NCBI_THROW!(CObjMgrException, eOtherError, "the split entry has no contents"),
+        let base = match place {
+            (Some(id), _) => {
+                let seq = self.x_get_bioseq(id)?;
+                self.x_get_base(Seq(&seq))
             },
+            (None, kTSE_Place_id) => self.get_tse_info().x_get_base_object().and_then(|object| self.x_get_base(object)),
             (None, id) => match self.x_contents().m_Bioseq_sets.get(id) {
-                Some(set) => Set(*set as *const CBioseq_set),
+                Some(set) => self.m_Bases.get(*set),
                 None => NCBI_THROW!(CObjMgrException, eRegisterError, "cannot find Bioseq-set by local id"),
             },
         };
-        match self.x_get_base(object) {
+        match base {
             Some(base) => Ok(base),
             None => NCBI_THROW!(CObjMgrException, eOtherError, "the split entry has no contents"),
         }
     }
 
-    pub(super) fn x_get_bioseq(&self, id: &CSeq_id_Handle) -> Result<&CBioseq, CException> {
+    pub(super) fn x_get_bioseq(&self, id: &CSeq_id_Handle) -> Result<CPart<CBioseq>, CException> {
         match self.x_find_bioseq(id) {
             Some(seq) => Ok(seq),
             None => NCBI_THROW!(CObjMgrException, eRegisterError, STR!("cannot find Bioseq by Seq-id ", id.get_seq_id().as_fasta_string())),
@@ -231,9 +248,9 @@ impl CTSE_Split_Info {
     }
 
     /// The sequence with this id, if it is there
-    pub(super) fn x_find_bioseq(&self, id: &CSeq_id_Handle) -> Option<&CBioseq> {
+    pub(super) fn x_find_bioseq(&self, id: &CSeq_id_Handle) -> Option<CPart<CBioseq>> {
         let seq = *self.x_contents().m_Bioseqs.get(id)?;
-        Some(unsafe { &*(seq as *const CBioseq) })
+        self.x_get_seq_base(seq).map(|x| x.0.clone())
     }
 
     pub fn x_add_desc_info(&self, types: TDescTypeMask, place: &TPlace, chunk_id: TChunkId) -> Result<(), CException> {
@@ -388,18 +405,17 @@ impl CTSE_Split_Info {
         Ok(())
     }
 
-    /// They must live as long as this.
-    fn x_register_annots<'a>(&self, annots: impl IntoIterator<Item = &'a CSeq_annot>, xref_tse: usize) -> Result<(), CException> {
-        let annots = annots.into_iter().map(|x| Ok((x as *const _, s_make_table_info(x)?, xref_tse))).collect::<Result<Vec<_>, CException>>()?;
+    fn x_register_annots(&self, annots: impl IntoIterator<Item = CPart<CSeq_annot>>, xref_tse: usize) -> Result<(), CException> {
+        let annots = annots.into_iter().map(|x| Ok((x.clone(), s_make_table_info(&x)?, xref_tse))).collect::<Result<Vec<_>, CException>>()?;
         self.m_Annots.write().unwrap_or_else(|e| e.into_inner()).extend(annots);
         Ok(())
     }
 
     pub(super) fn x_load_annot(&self, place: &TPlace, annot: CSeq_annot) -> Result<(), CException> {
         let base = self.x_get_place(place)?;
-        let annot = Arc::new(annot);
+        let annot = CPart::new(Arc::new(annot));
         base.x_load_annot(annot.clone());
-        self.x_register_annots([&*annot], s_get_xref_tse(&base.m_Path, matches!(base.m_Object, Set(_))))
+        self.x_register_annots([annot], s_get_xref_tse(&base.m_Path, matches!(base.m_Object, EBasePart::Set(_))))
     }
 
     /// `LoadChunkBioseqs`
@@ -412,30 +428,30 @@ impl CTSE_Split_Info {
             NCBI_THROW!(CObjMgrException, eOtherError, "Gi where Bioseq-set id is expected");
         }
         let base = self.x_get_place(place)?;
-        let Set(set) = base.m_Object else {
+        let EBasePart::Set(set) = &base.m_Object else {
             NCBI_THROW!(CObjMgrException, eOtherError, "Gi where Bioseq-set id is expected");
         };
-        let parents: Vec<*const CBioseq_set> = std::iter::once(set).chain(base.m_Parents.iter().copied()).collect();
-        let bioseqs: Vec<Arc<CBioseq>> = bioseqs.into_iter().map(Arc::new).collect();
+        let parents: Vec<CPart<CBioseq_set>> = std::iter::once(set).chain(&base.m_Parents).cloned().collect();
+        let bioseqs: Vec<CPart<CBioseq>> = bioseqs.into_iter().map(|seq| CPart::new(Arc::new(seq))).collect();
+        let mut numbers = vec![];
         let mut annots = vec![];
         {
             let mut contents = self.m_Contents.write().unwrap_or_else(|e| e.into_inner());
             for seq in &bioseqs {
-                let ptr = Arc::as_ptr(seq);
-                Self::x_set_bioseq_ids(&mut contents, ptr)?;
                 let mut path = base.m_Path.clone();
                 path.push(SEntry { m_Number: contents.m_EntryCount, m_Class: None });
                 contents.m_EntryCount += 1;
                 annots.push(s_get_xref_tse(&path, false));
-                contents.m_Bases.insert(Seq(ptr), Box::new(CBioseq_Base_Info::new(Seq(ptr), parents.clone(), path)));
-                contents.m_ChunkBioseqs.push(seq.clone());
+                let number = self.x_add_base(&mut contents, CBioseq_Base_Info::new(EBasePart::Seq(seq.clone()), parents.clone(), path));
+                self.x_set_bioseq_ids(&mut contents, number)?;
+                numbers.push(number);
             }
         }
         base.x_set_chunk_bioseqs(&bioseqs, chunk_id);
         for (seq, xref_tse) in bioseqs.iter().zip(annots) {
-            self.x_register_annots(seq.annot.iter().flatten(), xref_tse)?;
+            self.x_register_annots(seq.find(|seq| seq.annot.as_ref()).iter().flat_map(|x| x.elements()), xref_tse)?;
         }
-        self.x_update_bioseqs(&bioseqs.iter().map(Arc::as_ptr).collect::<Vec<_>>())
+        self.x_update_bioseqs(&numbers)
     }
 
     pub(super) fn x_load_assembly(&self, seq_id: &CSeq_id_Handle, assembly: Vec<CSeq_align>) -> Result<(), CException> {

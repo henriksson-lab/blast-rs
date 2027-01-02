@@ -23,7 +23,7 @@ use crate::objmgr::tse_info::{fState_no_data, fState_not_found};
 use crate::util::incr_time::*;
 use std::cell::Cell;
 use std::collections::VecDeque;
-use std::ptr::null;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicI32, AtomicU32, Ordering::Relaxed};
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::thread::sleep;
@@ -520,61 +520,75 @@ pub trait CReader: Send + Sync {
     }
 }
 
-pub struct CReaderAllocatedConnection<'r> {
-    m_Result: Cell<Option<&'r CReaderRequestResult<'r>>>,
-    m_Reader: Cell<Option<&'r dyn CReader>>,
+/// The connection of a request. A later `CReaderAllocatedConnection` of the same request takes it from the one before.
+pub(super) struct SAllocatedConnection {
     m_Conn: Cell<TConn>,
+    /// Only compared
+    m_Reader: *const (),
+    m_IsOwned: Cell<bool>,
+}
+
+pub struct CReaderAllocatedConnection<'r> {
+    m_Result: &'r CReaderRequestResult<'r>,
+    m_Reader: &'r dyn CReader,
+    m_Allocated: Rc<SAllocatedConnection>,
     m_Restart: Cell<bool>,
 }
 
 impl<'r> CReaderAllocatedConnection<'r> {
-    /// The result has the address of this until it is dropped or released.
-    pub fn new(result: &'r CReaderRequestResult<'r>, reader: &'r dyn CReader) -> Result<Box<Self>, CException> {
-        let ret = Box::new(CReaderAllocatedConnection { m_Result: Cell::new(None), m_Reader: Cell::new(None), m_Conn: Cell::new(0), m_Restart: Cell::new(false) });
-        let pconn = result.m_AllocatedConnection.get();
-        if pconn.is_null() {
-            ret.m_Conn.set(reader.x_alloc_connection(false)?);
-            result.clear_retry_delay();
-        } else {
-            // Safety: it unsets this when it is dropped
-            let pconn = unsafe { &*pconn };
-            if pconn.m_Reader.get().is_none_or(|x| !std::ptr::addr_eq(x, reader)) {
-                crate::NCBI_THROW!(CLoaderException, eLoaderFailed, "Only one reader can allocate connection for a result");
+    pub fn new(result: &'r CReaderRequestResult<'r>, reader: &'r dyn CReader) -> Result<Self, CException> {
+        let reader_ptr = std::ptr::from_ref(reader).cast();
+        let previous = result.m_AllocatedConnection.borrow().clone();
+        let conn = match previous {
+            None => {
+                let conn = reader.x_alloc_connection(false)?;
+                result.clear_retry_delay();
+                conn
             }
-            // take ownership of the connection
-            ret.m_Conn.set(pconn.m_Conn.replace(0));
-            pconn.m_Reader.set(None);
-            pconn.m_Result.set(None);
-        }
-        ret.m_Reader.set(Some(reader));
-        ret.m_Result.set(Some(result));
-        result.m_AllocatedConnection.set((&raw const *ret).cast());
-        Ok(ret)
+            Some(previous) => {
+                if previous.m_Reader != reader_ptr {
+                    crate::NCBI_THROW!(CLoaderException, eLoaderFailed, "Only one reader can allocate connection for a result");
+                }
+                // take ownership of the connection
+                previous.m_IsOwned.set(false);
+                previous.m_Conn.replace(0)
+            }
+        };
+        let m_Allocated = Rc::new(SAllocatedConnection { m_Conn: Cell::new(conn), m_Reader: reader_ptr, m_IsOwned: Cell::new(true) });
+        result.m_AllocatedConnection.replace(Some(m_Allocated.clone()));
+        Ok(CReaderAllocatedConnection { m_Result: result, m_Reader: reader, m_Allocated, m_Restart: Cell::new(false) })
     }
 
     /// `operator TConn()`
     pub fn get(&self) -> TConn {
-        self.m_Conn.get()
+        self.m_Allocated.m_Conn.get()
     }
 
     pub fn restart(&self) {
         self.m_Restart.set(true);
     }
 
+    /// Whether this still had the connection
+    fn x_give_up(&self) -> bool {
+        let is_owned = self.m_Allocated.m_IsOwned.replace(false);
+        if is_owned {
+            self.m_Result.m_AllocatedConnection.take();
+        }
+        is_owned
+    }
+
     pub fn release(&self) {
-        if let Some(result) = self.m_Result.take() {
-            let retry_delay = result.get_retry_delay();
-            result.m_AllocatedConnection.set(null());
-            self.m_Reader.get().unwrap().base().x_release_connection(self.m_Conn.get(), retry_delay.min(60.0));
+        let retry_delay = self.m_Result.get_retry_delay();
+        if self.x_give_up() {
+            self.m_Reader.base().x_release_connection(self.get(), retry_delay.min(60.0));
         }
     }
 }
 
 impl Drop for CReaderAllocatedConnection<'_> {
     fn drop(&mut self) {
-        if let Some(result) = self.m_Result.take() {
-            result.m_AllocatedConnection.set(null());
-            self.m_Reader.get().unwrap().x_abort_connection(self.m_Conn.get(), !self.m_Restart.get());
+        if self.x_give_up() {
+            self.m_Reader.x_abort_connection(self.get(), !self.m_Restart.get());
         }
     }
 }

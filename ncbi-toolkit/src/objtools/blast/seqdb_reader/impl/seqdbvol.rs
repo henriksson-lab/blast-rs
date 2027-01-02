@@ -22,9 +22,9 @@ use crate::objects::*;
 use crate::serial::objistrasnb::{CObjectIStreamAsnBinary, eFNP_Default};
 use crate::serial::objostrasnb::CObjectOStreamAsnBinary;
 use crate::{NCBI_THROW, STR};
-use std::cell::{Cell, UnsafeCell};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 pub const INVALID_GI: TGi = -1;
 
@@ -131,17 +131,20 @@ macro_rules! DEFINE_ISAM_FILE {
 
 type TDeflineCacheItem = (Option<Arc<CBlast_def_line_set>>, bool);
 
-/// Members that change while the database is opened, in one thread, or that only the main
-/// thread uses.
-struct SVolData {
+/// Which sequences and deflines the database has. This changes while it is opened.
+struct SVolFilters {
     /// The user's GI list; reset if the volumes' own lists do all that is needed.
     m_user_gi_list: Option<Arc<CSeqDBGiList>>,
     m_negative_list: Option<Arc<CSeqDBNegativeList>>,
     m_volume_gi_lists: Vec<Arc<CSeqDBGiList>>,
     m_mem_bit: i32,
     m_oid_mask_type: i32,
-    m_tax_cache: CSeqDBIntCache<Option<CSeqdesc>>,
-    m_defline_cache: CSeqDBIntCache<TDeflineCacheItem>,
+}
+
+impl SVolFilters {
+    fn x_have_id_filter(&self) -> bool {
+        self.m_user_gi_list.is_some() || !self.m_volume_gi_lists.is_empty() || self.m_negative_list.is_some()
+    }
 }
 
 /// One volume of a database. Several can be used together, by a `CSeqDBVolSet`.
@@ -149,7 +152,7 @@ pub struct CSeqDBVol {
     m_atlas: Arc<CSeqDBAtlas>,
     m_is_aa: bool,
     m_vol_name: string,
-    m_has_gis: Cell<bool>,
+    m_has_gis: AtomicBool,
 
     m_idx: CSeqDBIdxFile,
     // Empty until they are opened; None if there is no such file.
@@ -163,7 +166,10 @@ pub struct CSeqDBVol {
     m_isam_hash: OnceLock<Option<Arc<CSeqDBIsam>>>,
     m_gi_index: OnceLock<Option<CSeqDBGiIndex>>,
 
-    d: UnsafeCell<SVolData>,
+    m_filters: RwLock<SVolFilters>,
+    /// Only the main thread uses the caches.
+    m_tax_cache: Mutex<CSeqDBIntCache<Option<CSeqdesc>>>,
+    m_defline_cache: Mutex<CSeqDBIntCache<TDeflineCacheItem>>,
     /// Cached/partial sequence range lists of OIDs.
     m_range_cache: Mutex<BTreeMap<i32, CSeqDBRangeList>>,
 
@@ -177,8 +183,6 @@ pub struct CSeqDBVol {
     /// Set of columns defined for this volume.
     m_columns: OnceLock<Vec<CSeqDBColumn>>,
 }
-unsafe impl Send for CSeqDBVol {}
-unsafe impl Sync for CSeqDBVol {}
 
 // ---------------------------------------------------------------- nucleotide tables
 
@@ -705,7 +709,7 @@ impl CSeqDBVol {
             m_atlas: atlas.clone(),
             m_is_aa: prot_nucl == b'p',
             m_vol_name: name.clone(),
-            m_has_gis: Cell::new(true),
+            m_has_gis: AtomicBool::new(true),
             m_vol_start: vol_start,
             m_vol_end: vol_start + m_idx.get_num_oids(),
             m_idx,
@@ -717,15 +721,15 @@ impl CSeqDBVol {
             m_isam_ti: isam(),
             m_isam_hash: OnceLock::new(),
             m_gi_index: OnceLock::new(),
-            d: UnsafeCell::new(SVolData {
+            m_filters: RwLock::new(SVolFilters {
                 m_oid_mask_type: user_list.map_or(0, |l| l.get_mask_opts() as i32),
                 m_user_gi_list: user_list.cloned(),
                 m_negative_list: neg_list.cloned(),
                 m_volume_gi_lists: Vec::new(),
                 m_mem_bit: 0,
-                m_tax_cache: CSeqDBIntCache::new(256),
-                m_defline_cache: CSeqDBIntCache::new(256),
             }),
+            m_tax_cache: Mutex::new(CSeqDBIntCache::new(256)),
+            m_defline_cache: Mutex::new(CSeqDBIntCache::new(256)),
             m_range_cache: Mutex::new(BTreeMap::new()),
             m_mtx_seq: Mutex::new(()),
             m_mtx_hdr: Mutex::new(()),
@@ -733,8 +737,12 @@ impl CSeqDBVol {
         })
     }
 
-    fn m(&self) -> &mut SVolData {
-        unsafe { &mut *self.d.get() }
+    fn x_filters(&self) -> RwLockReadGuard<'_, SVolFilters> {
+        self.m_filters.read().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn x_filters_mut(&self) -> RwLockWriteGuard<'_, SVolFilters> {
+        self.m_filters.write().unwrap_or_else(|e| e.into_inner())
     }
 
     fn x_prot_nucl(&self) -> u8 {
@@ -788,11 +796,11 @@ impl CSeqDBVol {
     DEFINE_ISAM_FILE!(x_open_str_file, x_unlease_str_file, m_isam_str, |s| s.x_new_isam(b's', eStringId)?);
     DEFINE_ISAM_FILE!(x_open_ti_file, x_unlease_ti_file, m_isam_ti, |s| s.x_new_isam(b't', eTiId)?);
     DEFINE_ISAM_FILE!(x_open_gi_file, x_unlease_gi_file, m_isam_gi, |s| {
-        if s.m_idx.get_num_oids() != 0 && s.m_has_gis.get() {
+        if s.m_idx.get_num_oids() != 0 && s.m_has_gis.load(Relaxed) {
             match CSeqDBIsam::new(&s.m_atlas, &s.m_vol_name, s.x_prot_nucl(), b'n', eGiId) {
                 Ok(isam) => Some(Arc::new(isam)),
                 Err(_) => {
-                    s.m_has_gis.set(false);
+                    s.m_has_gis.store(false, Relaxed);
                     None
                 }
             }
@@ -940,8 +948,8 @@ impl CSeqDBVol {
             }
 
             if use_taxinfo_cache
-                && let Some(desc) = self.m().m_tax_cache.lookup(taxid) {
-                    taxonomy.push(desc.clone());
+                && let Some(desc) = self.m_tax_cache.lock().unwrap_or_else(|e| e.into_inner()).lookup(taxid).clone() {
+                    taxonomy.push(desc);
                     continue;
                 }
 
@@ -962,7 +970,7 @@ impl CSeqDBVol {
             let desc = CSeqdesc::e_Source(CBioSource { org, ..Default::default() });
 
             if use_taxinfo_cache {
-                *self.m().m_tax_cache.lookup(taxid) = Some(desc.clone());
+                *self.m_tax_cache.lock().unwrap_or_else(|e| e.into_inner()).lookup(taxid) = Some(desc.clone());
             }
             taxonomy.push(desc);
         }
@@ -1244,18 +1252,14 @@ impl CSeqDBVol {
     }
 
     /// Get sequence data as it is in the file: ncbistdaa or ncbi2na. Returns the length in
-    /// residues, or -1 if there is no such sequence.
-    pub fn get_sequence(&self, oid: i32, buffer: &mut *const u8) -> Result<i32, CException> {
+    /// residues, or -1 if there is no such sequence, and the data: residues with the 0 after them, or
+    /// packed bases, of which the last byte has the number of bases in it.
+    pub fn get_sequence(&self, oid: i32) -> Result<(i32, &[u8]), CException> {
         let mut data: &[u8] = &[];
         let length = self.x_get_sequence(oid, &mut data)?;
 
-        if length != -1 {
-            // The normal consumer of this data relies on one byte before and after it, and can
-            // walk off memory if a sequence ends on a slice boundary.
-            *buffer = data.as_ptr().wrapping_add(self.m_is_aa as usize);
-        }
-
-        Ok(length)
+        // The 0 before a protein isn't needed.
+        Ok((length, if self.m_is_aa { data.get(1..).unwrap_or_default() } else { data }))
     }
 
     /// The sequence data of `get_sequence`, for proteins with the null bytes before and after it.
@@ -1338,27 +1342,14 @@ impl CSeqDBVol {
     /// that the change is seen when the header is asked for again.
     pub fn set_cached_header(&self, oid: i32, bdls: Arc<CBlast_def_line_set>) {
         if CThread::get_self() == 0 {
-            self.m().m_defline_cache.lookup(oid).0 = Some(bdls);
+            self.m_defline_cache.lock().unwrap_or_else(|e| e.into_inner()).lookup(oid).0 = Some(bdls);
         }
     }
 
     // Filtering
 
-    fn x_have_gi_list(&self) -> bool {
-        self.m().m_user_gi_list.is_some() || !self.m().m_volume_gi_lists.is_empty()
-    }
-
-    fn x_have_negative_list(&self) -> bool {
-        self.m().m_negative_list.is_some()
-    }
-
-    fn x_have_id_filter(&self) -> bool {
-        self.x_have_gi_list() || self.x_have_negative_list()
-    }
-
     /// Determine if a user list and the volume's lists have the Seq-id.
-    fn x_filter_has_id(&self, id: &CSeq_id, have_user: &mut bool, have_vol: &mut bool) -> Result<(), CException> {
-        let m = self.m();
+    fn x_filter_has_id(m: &SVolFilters, id: &CSeq_id, have_user: &mut bool, have_vol: &mut bool) -> Result<(), CException> {
         if !*have_user {
             if let Some(l) = m.m_user_gi_list.as_ref().filter(|l| l.has_id_filters()) {
                 *have_user |= l.find_id(id)?;
@@ -1393,8 +1384,7 @@ impl CSeqDBVol {
     }
 
     /// Whether a defline passes all filters.
-    fn x_have_memb(&self, defline: &CBlast_def_line, id_filter: bool) -> Result<bool, CException> {
-        let m = self.m();
+    fn x_have_memb(m: &SVolFilters, defline: &CBlast_def_line, id_filter: bool) -> Result<bool, CException> {
         let mut have_memb = true;
 
         if m.m_mem_bit != 0 {
@@ -1414,7 +1404,7 @@ impl CSeqDBVol {
                 let mut have_volume = false;
 
                 for seqid in &defline.seqid {
-                    self.x_filter_has_id(seqid, &mut have_user, &mut have_volume)?;
+                    Self::x_filter_has_id(m, seqid, &mut have_user, &mut have_volume)?;
 
                     if have_user && have_volume {
                         break;
@@ -1426,12 +1416,12 @@ impl CSeqDBVol {
 
             if have_memb
                 && let Some(l) = m.m_user_gi_list.as_ref().filter(|l| l.get_num_tax_ids() > 0) {
-                    have_memb = s_include_defline_taxid(defline, l.get_tax_ids_list());
+                    have_memb = s_include_defline_taxid(defline, &l.get_tax_ids_list());
                 }
             if !have_memb && !m.m_volume_gi_lists.is_empty() {
                 for vtaxid in &m.m_volume_gi_lists {
                     if vtaxid.get_num_tax_ids() > 0 {
-                        have_memb = s_include_defline_taxid(defline, vtaxid.get_tax_ids_list());
+                        have_memb = s_include_defline_taxid(defline, &vtaxid.get_tax_ids_list());
                         if have_memb {
                             break;
                         }
@@ -1440,7 +1430,7 @@ impl CSeqDBVol {
             }
             if have_memb
                 && let Some(l) = m.m_negative_list.as_ref().filter(|l| l.get_num_tax_ids() > 0) {
-                    have_memb = s_include_defline_negative_taxid(defline, l.get_tax_ids_list());
+                    have_memb = s_include_defline_negative_taxid(defline, &l.get_tax_ids_list());
                 }
             if have_memb && m.m_oid_mask_type != 0 {
                 have_memb = s_include_defline_mask_filter(defline, m.m_oid_mask_type);
@@ -1455,10 +1445,10 @@ impl CSeqDBVol {
         let use_cache = CThread::get_self() == 0;
 
         if use_cache {
-            let cached = self.m().m_defline_cache.lookup(oid);
-            if let Some(bdls) = &cached.0 {
+            let mut cache = self.m_defline_cache.lock().unwrap_or_else(|e| e.into_inner());
+            if let (Some(bdls), asn_changed) = cache.lookup(oid) {
                 if let Some(changed) = changed {
-                    *changed = cached.1;
+                    *changed = *asn_changed;
                 }
                 return Ok(Some(bdls.clone()));
             }
@@ -1468,15 +1458,16 @@ impl CSeqDBVol {
 
         let mut bdls = self.x_get_hdr_asn1(oid, true, Some(&mut asn_changed))?;
 
-        let id_filter = self.x_have_id_filter();
+        let filters = self.x_filters();
+        let id_filter = filters.x_have_id_filter();
 
-        if id_filter || self.m().m_mem_bit != 0 || self.m().m_oid_mask_type != 0 {
+        if id_filter || filters.m_mem_bit != 0 || filters.m_oid_mask_type != 0 {
             // Create the memberships mask (should this be fixed to allow
             // membership bits greater than 32?)
             let dl = &mut deref(bdls.as_mut())?.0;
             let before = dl.len();
             let mut err = None;
-            dl.retain(|defline| match self.x_have_memb(defline, id_filter) {
+            dl.retain(|defline| match Self::x_have_memb(&filters, defline, id_filter) {
                 Ok(have_memb) => have_memb,
                 Err(e) => {
                     err.get_or_insert(e);
@@ -1488,10 +1479,11 @@ impl CSeqDBVol {
             }
             asn_changed |= dl.len() != before;
         }
+        drop(filters);
 
         let bdls = bdls.map(Arc::new);
         if use_cache {
-            *self.m().m_defline_cache.lookup(oid) = (bdls.clone(), asn_changed);
+            *self.m_defline_cache.lock().unwrap_or_else(|e| e.into_inner()).lookup(oid) = (bdls.clone(), asn_changed);
         }
 
         // The original sets `changed` only when the header comes from the cache.
@@ -1904,23 +1896,6 @@ impl CSeqDBVol {
         self.x_string_to_oids(&seqid.as_fasta_string(), id_type, ident, &str_id, simpler, oids)
     }
 
-    /// Return expendable resources held by this volume.
-    pub fn un_lease(&self) {
-        self.m_idx.un_lease();
-
-        if let Some(Some(f)) = self.m_seq.get() {
-            f.un_lease();
-        }
-        if let Some(Some(f)) = self.m_hdr.get() {
-            f.un_lease();
-        }
-        for isam in [&self.m_isam_pig, &self.m_isam_gi, &self.m_isam_str] {
-            if let Some(isam) = &isam.lock().unwrap_or_else(|e| e.into_inner()).isam {
-                isam.un_lease();
-            }
-        }
-    }
-
     /// Find the OID at a given index into the volume's residues.
     pub fn get_oid_at_offset(&self, first_seq: i32, mut residue: u64) -> Result<i32, CException> {
         // This method compensates for this approximation by adjusting for
@@ -2137,7 +2112,7 @@ impl CSeqDBVol {
     /// Simplify the GI list configuration: if there are both a user list and volume lists of GIs
     /// only, the volume lists have been intersected with the user's, which is not needed any more.
     pub fn optimize_gi_lists(&self) {
-        let m = self.m();
+        let mut m = self.x_filters_mut();
         let Some(user) = &m.m_user_gi_list else {
             return;
         };
@@ -2173,12 +2148,12 @@ impl CSeqDBVol {
 
     /// Attach a volume-level GI list.
     pub fn attach_volume_gi_list(&self, gilist: &Arc<CSeqDBGiList>) {
-        self.m().m_volume_gi_lists.push(gilist.clone());
+        self.x_filters_mut().m_volume_gi_lists.push(gilist.clone());
     }
 
     /// Set the MEMB_BIT filter for this volume.
     pub fn set_mem_bit(&self, mbit: i32) -> Result<(), CException> {
-        let m = self.m();
+        let mut m = self.x_filters_mut();
         if m.m_mem_bit != 0 && mbit != m.m_mem_bit {
             NCBI_THROW!(CSeqDBException, eFileErr, "MEMB_BIT error: conflicting bit found.");
         }
@@ -2189,11 +2164,11 @@ impl CSeqDBVol {
 
     /// Set the OID mask type, e.g. exclude models.
     pub fn set_oid_mask_type(&self, oid_masks: i32) {
-        self.m().m_oid_mask_type = oid_masks;
+        self.x_filters_mut().m_oid_mask_type = oid_masks;
     }
 
     pub fn get_oid_mask_type(&self) -> i32 {
-        self.m().m_oid_mask_type
+        self.x_filters().m_oid_mask_type
     }
 
     /// Fetch the data blob for the given column and oid; it stays empty if there is none.

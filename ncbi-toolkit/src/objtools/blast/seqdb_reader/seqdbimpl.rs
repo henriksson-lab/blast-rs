@@ -26,10 +26,11 @@ use crate::corelib::string;
 use crate::objects::*;
 use crate::serial::{CEnumeratedTypeValues, CSerialException};
 use crate::{NCBI_THROW, STR};
-use std::cell::UnsafeCell;
+use crate::objmgr::shared_part::CGrowingList;
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::SeqCst};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering::SeqCst};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock};
 
 /// The same as in algo/blast/core/blast_seqsrc
 pub const BLAST_SEQSRC_MINLENGTH: i32 = 10;
@@ -169,52 +170,35 @@ impl Default for CSeqDB_IdRemapper {
 const kUnknownTitle: i32 = -1;
 const kColumnNotFound: i32 = -2;
 
-/// A sequence in memory
-#[derive(Clone, Copy)]
-struct SSeqRes {
-    length: i32,
-    address: *const u8,
-}
-
-/// The sequences that a thread is given in one go
+/// The sequences that a thread is given in one go. The original keeps their lengths and addresses as well.
+#[derive(Default)]
+#[repr(align(128))] // in a cache line of its own, as each thread has one
 struct SSeqResBuffer {
     /// starting oid for this buffer
     oid_start: i32,
     /// number of sequences checked out
     checked_out: i32,
-    results: Vec<SSeqRes>,
+    /// number of sequences
+    results: i32,
 }
 
-impl SSeqResBuffer {
-    fn new() -> Self {
-        SSeqResBuffer { oid_start: 0, checked_out: 0, results: Vec::with_capacity(2 << 20) }
-    }
-}
-
-/// What changes after construction. The original protects most of it by the atlas lock, and each
-/// buffer of `m_cached_seqs` is used by one thread.
-struct SImplData {
-    m_oid_list: Option<CSeqDBOIDList>,
-    /// Start and end of the range of OIDs to iterate over
-    m_restrict_begin: i32,
-    m_restrict_end: i32,
-    /// "Next" OID to return from `get_next_oid_chunk`
-    m_next_chunk_oid: i32,
-    m_num_seqs: i32,
-    m_exact_total_length: u64,
-    m_max_length: i32,
-    m_min_length: i32,
-    m_date: string,
-    m_id_set: CSeqDBIdSet,
-    m_column_info: Vec<CSeqDB_ColumnEntry>,
+/// The columns that were asked for
+#[derive(Default)]
+struct SColumns {
+    m_column_info: Vec<Arc<SColumn>>,
     m_column_title_map: BTreeMap<string, i32>,
-    m_gi_mask: Option<CSeqDBGiMask>,
-    /// Column ID for masking data column
-    m_mask_data_column: i32,
-    m_algorithm_ids: CSeqDB_IdRemapper,
-    /// Number of threads that search; 0 if there are no buffers
-    m_num_threads: i32,
-    m_cached_seqs: Vec<SSeqResBuffer>,
+}
+
+struct SColumn {
+    entry: CSeqDB_ColumnEntry,
+    /// The metadata, once they are asked for
+    map: OnceLock<Arc<BTreeMap<string, string>>>,
+}
+
+/// For `m_cache_id_key`. 0 is none.
+fn s_new_cache_id_key() -> u64 {
+    static LAST_KEY: AtomicU64 = AtomicU64::new(0);
+    LAST_KEY.fetch_add(1, SeqCst) + 1
 }
 
 /// The totals of `x_ScanTotals`
@@ -226,14 +210,33 @@ struct SScanTotals {
 }
 
 pub struct CSeqDBImpl {
-    d: UnsafeCell<SImplData>,
+    m_oid_list: OnceLock<CSeqDBOIDList>,
+    /// Start and end of the range of OIDs to iterate over
+    m_restrict_begin: AtomicI32,
+    m_restrict_end: AtomicI32,
+    m_num_seqs: AtomicI32,
+    m_exact_total_length: AtomicU64,
+    m_max_length: AtomicI32,
+    m_min_length: AtomicI32,
+    m_date: OnceLock<string>,
+    m_id_set: CSeqDBIdSet,
+    m_columns: Mutex<SColumns>,
+    m_gi_mask: Option<Mutex<CSeqDBGiMask>>,
+    /// Column ID for masking data column
+    m_mask_data_column: AtomicI32,
+    m_algorithm_ids: Mutex<CSeqDB_IdRemapper>,
+    /// Number of threads that search; 0 if there are no buffers
+    m_num_threads: AtomicI32,
+    /// At least `m_num_threads`. Those of fewer threads are kept for the next time.
+    m_cached_seqs: CGrowingList<Mutex<SSeqResBuffer>>,
     m_db_names: string,
     /// Alias node hierarchy management object
     m_aliases: CSeqDBAliasFile,
     /// Set of volumes used by this database instance
     m_vol_set: CSeqDBVolSet,
     m_lmdb_set: CSeqDBLMDBSet,
-    m_oid_lock: Mutex<()>,
+    /// "Next" OID to return from `get_next_oid_chunk`
+    m_next_chunk_oid: Mutex<i32>,
     m_num_seqs_stats: i32,
     m_num_oids: i32,
     m_total_length: u64,
@@ -250,6 +253,8 @@ pub struct CSeqDBImpl {
     m_use_gi_mask: bool,
     /// The buffer of each thread
     m_cache_id: RwLock<BTreeMap<i32, i32>>,
+    /// A number for the contents of `m_cache_id`, which no other database has
+    m_cache_id_key: AtomicU64,
     /// -1 when all buffers are assigned
     m_next_cache_id: AtomicI32,
     m_atlas: Arc<CSeqDBAtlas>,
@@ -257,9 +262,6 @@ pub struct CSeqDBImpl {
     #[allow(dead_code)] // only kept alive
     m_atlas_holder: CSeqDBAtlasHolder,
 }
-
-unsafe impl Send for CSeqDBImpl {}
-unsafe impl Sync for CSeqDBImpl {}
 
 impl CSeqDBImpl {
     pub fn new(
@@ -280,30 +282,26 @@ impl CSeqDBImpl {
         let use_gi_mask = aliases.has_gi_mask();
 
         let mut s = CSeqDBImpl {
-            d: UnsafeCell::new(SImplData {
-                m_oid_list: None,
-                m_restrict_begin: oid_begin,
-                m_restrict_end: oid_end,
-                m_next_chunk_oid: 0,
-                m_num_seqs: 0,
-                m_exact_total_length: 0,
-                m_max_length: 0,
-                m_min_length: 0,
-                m_date: string::new(),
-                m_id_set: idset,
-                m_column_info: Vec::new(),
-                m_column_title_map: BTreeMap::new(),
-                m_gi_mask: None,
-                m_mask_data_column: kUnknownTitle,
-                m_algorithm_ids: CSeqDB_IdRemapper::new(),
-                m_num_threads: 0,
-                m_cached_seqs: Vec::new(),
-            }),
+            m_oid_list: OnceLock::new(),
+            m_restrict_begin: AtomicI32::new(oid_begin),
+            m_restrict_end: AtomicI32::new(oid_end),
+            m_num_seqs: AtomicI32::new(0),
+            m_exact_total_length: AtomicU64::new(0),
+            m_max_length: AtomicI32::new(0),
+            m_min_length: AtomicI32::new(0),
+            m_date: OnceLock::new(),
+            m_id_set: idset,
+            m_columns: Default::default(),
+            m_gi_mask: None,
+            m_mask_data_column: AtomicI32::new(kUnknownTitle),
+            m_algorithm_ids: Mutex::new(CSeqDB_IdRemapper::new()),
+            m_num_threads: AtomicI32::new(0),
+            m_cached_seqs: Default::default(),
             m_db_names: db_name_list.clone(),
             m_aliases: aliases,
             m_vol_set: vol_set,
             m_lmdb_set: lmdb_set,
-            m_oid_lock: Mutex::new(()),
+            m_next_chunk_oid: Mutex::new(0),
             m_num_seqs_stats: 0,
             m_num_oids: 0,
             m_total_length: 0,
@@ -316,6 +314,7 @@ impl CSeqDBImpl {
             m_need_totals_scan: false,
             m_use_gi_mask: use_gi_mask,
             m_cache_id: RwLock::new(BTreeMap::new()),
+            m_cache_id_key: AtomicU64::new(s_new_cache_id_key()),
             m_next_cache_id: AtomicI32::new(0),
             m_atlas: atlas.clone(),
             m_atlas_holder: atlas_holder,
@@ -324,7 +323,7 @@ impl CSeqDBImpl {
         if s.m_use_gi_mask {
             let mut mask_list = Vec::new();
             s.m_aliases.get_mask_list(&mut mask_list);
-            s.m().m_gi_mask = Some(CSeqDBGiMask::new(atlas, &mask_list));
+            s.m_gi_mask = Some(Mutex::new(CSeqDBGiMask::new(atlas, &mask_list)));
         }
 
         s.m_vol_set.optimize_gi_lists();
@@ -357,52 +356,47 @@ impl CSeqDBImpl {
             let locked = CSeqDBLockHold::new(atlas);
             let t = s.x_scan_totals(true, true, &locked)?;
             drop(locked);
-            s.m().m_num_seqs = t.oid_count;
+            *s.m_num_seqs.get_mut() = t.oid_count;
             s.m_total_length = t.base_count;
-            s.m().m_max_length = t.max_count;
-            s.m().m_min_length = t.min_count;
+            *s.m_max_length.get_mut() = t.max_count;
+            *s.m_min_length.get_mut() = t.min_count;
         } else {
-            s.m().m_num_seqs = s.x_get_num_seqs()?;
+            *s.m_num_seqs.get_mut() = s.x_get_num_seqs()?;
             s.m_total_length = s.m_aliases.get_total_length(&s.m_vol_set)?;
-            s.m().m_max_length = s.m_vol_set.get_max_length();
-            s.m().m_min_length = s.m_aliases.get_min_length(&s.m_vol_set)?;
-            if s.m().m_min_length <= 0 {
-                s.m().m_min_length = BLAST_SEQSRC_MINLENGTH;
-            }
+            *s.m_max_length.get_mut() = s.m_vol_set.get_max_length();
+            let min_length = s.m_aliases.get_min_length(&s.m_vol_set)?;
+            *s.m_min_length.get_mut() = if min_length <= 0 { BLAST_SEQSRC_MINLENGTH } else { min_length };
         }
         s.m_num_seqs_stats = s.x_get_num_seqs_stats()?;
         s.m_total_length_stats = s.m_aliases.get_total_length_stats(&s.m_vol_set)?;
-        log_post(eDiag_Info, &STR!("Num of Seqs: ", s.m().m_num_seqs.to_string()));
+        log_post(eDiag_Info, &STR!("Num of Seqs: ", s.get_num_seqs().to_string()));
         log_post(eDiag_Info, &STR!("Total Length: ", s.m_total_length.to_string()));
 
         s.set_iteration_range(oid_begin, oid_end);
         Ok(s)
     }
 
-    fn m(&self) -> &mut SImplData {
-        unsafe { &mut *self.d.get() }
-    }
-
     /// Set the range of OIDs over which iteration goes; 0 and 0 mean all.
     pub fn set_iteration_range(&self, oid_begin: i32, oid_end: i32) {
         let locked = CSeqDBLockHold::new(&self.m_atlas);
         self.m_atlas.lock(&locked);
-        let m = self.m();
         let num_oids = self.m_vol_set.get_num_oids();
 
-        m.m_restrict_begin = oid_begin.max(0);
-        m.m_restrict_end = oid_end.max(0);
+        let mut restrict_begin = oid_begin.max(0);
+        let mut restrict_end = oid_end.max(0);
 
         if oid_begin == 0 && oid_end == 0 {
-            m.m_restrict_end = num_oids;
+            restrict_end = num_oids;
         } else {
-            if oid_end == 0 || m.m_restrict_end > num_oids {
-                m.m_restrict_end = num_oids;
+            if oid_end == 0 || restrict_end > num_oids {
+                restrict_end = num_oids;
             }
-            if m.m_restrict_begin > m.m_restrict_end {
-                m.m_restrict_begin = m.m_restrict_end;
+            if restrict_begin > restrict_end {
+                restrict_begin = restrict_end;
             }
         }
+        self.m_restrict_begin.store(restrict_begin, SeqCst);
+        self.m_restrict_end.store(restrict_end, SeqCst);
     }
 
     /// Build the OID list. This unlocks the atlas.
@@ -410,12 +404,12 @@ impl CSeqDBImpl {
         self.m_atlas.lock(locked);
 
         if !self.m_oid_list_setup.load(SeqCst) {
-            let m = self.m();
             // It's possible that several databases will be given, each of which has filters.
             let ft = self.m_aliases.get_filter_tree()?;
 
-            if m.m_oid_list.is_none() {
-                m.m_oid_list = Some(CSeqDBOIDList::new(&self.m_atlas, &self.m_vol_set, &ft, self.m_user_gi_list.as_ref(), self.m_negative_list.as_ref(), &self.m_lmdb_set)?);
+            if self.m_oid_list.get().is_none() {
+                let oid_list = CSeqDBOIDList::new(&self.m_atlas, &self.m_vol_set, &ft, self.m_user_gi_list.as_ref(), self.m_negative_list.as_ref(), &self.m_lmdb_set)?;
+                self.m_oid_list.get_or_init(|| oid_list);
             }
             self.m_oid_list_setup.store(true, SeqCst);
 
@@ -453,19 +447,19 @@ impl CSeqDBImpl {
         // First check the range. As in the original this comes before the OID list is made,
         // which can change it.
 
-        *next_oid = (*next_oid).max(self.m().m_restrict_begin);
+        *next_oid = (*next_oid).max(self.m_restrict_begin.load(SeqCst));
 
-        if *next_oid >= self.m().m_restrict_end {
+        if *next_oid >= self.m_restrict_end.load(SeqCst) {
             success = false;
         }
 
         self.x_need_oid_list(locked)?;
 
         if success
-            && let Some(oid_list) = &self.m().m_oid_list {
+            && let Some(oid_list) = self.m_oid_list.get() {
                 success = oid_list.check_or_find_oid(next_oid);
 
-                if *next_oid > self.m().m_restrict_end {
+                if *next_oid > self.m_restrict_end.load(SeqCst) {
                     success = false;
                 }
             }
@@ -485,23 +479,31 @@ impl CSeqDBImpl {
     ) -> Result<EOidListType, CException> {
         let locked = CSeqDBLockHold::new(&self.m_atlas);
 
-        let cache_id = if self.m().m_num_threads != 0 { self.x_get_cache_id() } else { 0 };
+        let num_threads = self.m_num_threads.load(SeqCst);
+        let cache_id = if num_threads != 0 { self.x_get_cache_id() } else { 0 };
 
         self.x_need_oid_list(&locked)?;
         self.m_atlas.lock(&locked);
 
-        let m = self.m();
-        let state_obj = state_obj.unwrap_or(&mut m.m_next_chunk_oid);
+        let (restrict_begin, restrict_end) = (self.m_restrict_begin.load(SeqCst), self.m_restrict_end.load(SeqCst));
+        let mut next_chunk_oid;
+        let state_obj = match state_obj {
+            Some(state_obj) => state_obj,
+            None => {
+                next_chunk_oid = self.m_next_chunk_oid.lock().unwrap_or_else(|e| e.into_inner());
+                &mut *next_chunk_oid
+            }
+        };
 
         // This has to be done before ">=end" check, to insure correctness in empty-range cases.
 
-        if *state_obj < m.m_restrict_begin {
-            *state_obj = m.m_restrict_begin;
+        if *state_obj < restrict_begin {
+            *state_obj = restrict_begin;
         }
 
         // Case 1: Iteration's End.
 
-        if *state_obj >= m.m_restrict_end {
+        if *state_obj >= restrict_end {
             *begin_chunk = 0;
             *end_chunk = 0;
 
@@ -511,29 +513,29 @@ impl CSeqDBImpl {
         *begin_chunk = *state_obj;
 
         // fill the cache for all sequence in mmaped slice
-        if m.m_num_threads != 0 {
-            let buffer = &mut m.m_cached_seqs[cache_id as usize];
+        if num_threads != 0 {
+            let buffer = &mut *self.x_buffer(cache_id);
             self.x_fill_seq_buffer(buffer, *begin_chunk)?;
-            *end_chunk = *begin_chunk + buffer.results.len() as i32;
+            *end_chunk = *begin_chunk + buffer.results;
         } else {
             *end_chunk = begin_chunk.wrapping_add(oid_size);
         }
 
-        if *end_chunk > m.m_restrict_end {
-            *end_chunk = m.m_restrict_end;
+        if *end_chunk > restrict_end {
+            *end_chunk = restrict_end;
         }
         *state_obj = *end_chunk;
 
         // Case 2: Return a range
 
-        let Some(list) = &m.m_oid_list else {
+        let Some(list) = self.m_oid_list.get() else {
             return Ok(EOidListType::eOidRange);
         };
 
         // Case 3: Ones and Zeros
 
         let mut next_oid = *begin_chunk;
-        if m.m_num_threads != 0 {
+        if num_threads != 0 {
             oid_list.clear();
             while next_oid < *end_chunk {
                 // Find next ordinal id, and save it if it falls within iteration range.
@@ -547,15 +549,15 @@ impl CSeqDBImpl {
         } else {
             oid_list.clear();
             while (oid_list.len() as i32) < oid_size {
-                if next_oid >= m.m_restrict_end {
+                if next_oid >= restrict_end {
                     break;
                 }
                 // Find next ordinal id, and save it if it falls within iteration range.
-                if list.check_or_find_oid(&mut next_oid) && next_oid < m.m_restrict_end {
+                if list.check_or_find_oid(&mut next_oid) && next_oid < restrict_end {
                     oid_list.push(next_oid);
                     next_oid += 1;
                 } else {
-                    next_oid = m.m_restrict_end;
+                    next_oid = restrict_end;
                     break;
                 }
             }
@@ -565,8 +567,7 @@ impl CSeqDBImpl {
     }
 
     pub fn reset_internal_chunk_bookmark(&self) {
-        let _guard = self.m_oid_lock.lock().unwrap_or_else(|e| e.into_inner());
-        self.m().m_next_chunk_oid = 0;
+        *self.m_next_chunk_oid.lock().unwrap_or_else(|e| e.into_inner()) = 0;
     }
 
     /// Find the volume of an OID, and the OID in it.
@@ -691,14 +692,11 @@ impl CSeqDBImpl {
     }
 
     /// Return a sequence that `get_sequence` gave.
-    pub fn ret_sequence(&self, buffer: &mut *const u8) {
-        let m = self.m();
-        if m.m_num_threads != 0 {
+    pub fn ret_sequence(&self) {
+        if self.m_num_threads.load(SeqCst) != 0 {
             let cache_id = self.x_get_cache_id();
-            m.m_cached_seqs[cache_id as usize].checked_out -= 1;
+            self.x_buffer(cache_id).checked_out -= 1;
         }
-
-        *buffer = std::ptr::null();
     }
 
     fn x_ret_seq_buffer(&self, buffer: &mut SSeqResBuffer) -> Result<(), CException> {
@@ -708,25 +706,8 @@ impl CSeqDBImpl {
         }
 
         buffer.checked_out = 0;
-        buffer.results.clear();
+        buffer.results = 0;
         Ok(())
-    }
-
-    /// The address is good until the sequence is returned and another one is fetched.
-    fn x_get_seq_buffer(&self, buffer: &mut SSeqResBuffer, oid: i32, seq: &mut *const u8) -> Result<i32, CException> {
-        // Search local cache for oid
-        let index = oid.wrapping_sub(buffer.oid_start) as u32 as usize;
-        if index < buffer.results.len() {
-            buffer.checked_out += 1;
-            *seq = buffer.results[index].address;
-            return Ok(buffer.results[index].length);
-        }
-
-        // Not in cache, fill the cache
-        self.x_fill_seq_buffer(buffer, oid)?;
-        buffer.checked_out += 1;
-        *seq = buffer.results[0].address;
-        Ok(buffer.results[0].length)
     }
 
     /// Fill a buffer with an OID's sequence and those that follow, up to a slice's length.
@@ -738,42 +719,44 @@ impl CSeqDBImpl {
         buffer.oid_start = oid;
 
         let (vol, mut vol_oid) = self.x_find_vol(oid)?;
-        let m = self.m();
-        let mut seq: *const u8 = std::ptr::null();
-        let mut tot_length = (self.m_atlas.get_slice_size() / (4 * m.m_num_threads) as u64 + 1) as i64;
+        let mut tot_length = (self.m_atlas.get_slice_size() / (4 * self.m_num_threads.load(SeqCst).max(1)) as u64 + 1) as i64;
+        let restrict_end = self.m_restrict_end.load(SeqCst);
 
-        let mut next = |vol_oid: &mut i32| -> Result<SSeqRes, CException> {
-            let length = vol.get_sequence(*vol_oid, &mut seq)?;
+        let next = |vol_oid: &mut i32| -> Result<i32, CException> {
+            let (length, _) = vol.get_sequence(*vol_oid)?;
             *vol_oid += 1;
-            Ok(SSeqRes { length, address: seq })
+            Ok(length)
         };
 
-        let mut res = next(&mut vol_oid)?;
+        let mut length = next(&mut vol_oid)?;
         // must return at least one sequence
-        if res.length < 0 {
+        if length < 0 {
             return Ok(());
         }
         loop {
-            tot_length -= res.length as i64;
-            buffer.results.push(res);
-            res = next(&mut vol_oid)?;
-            if !(res.length >= 0 && tot_length >= res.length as i64 && vol_oid < m.m_restrict_end) {
+            tot_length -= length as i64;
+            buffer.results += 1;
+            length = next(&mut vol_oid)?;
+            if !(length >= 0 && tot_length >= length as i64 && vol_oid < restrict_end) {
                 break;
             }
         }
         Ok(())
     }
 
-    /// Get a sequence as the database has it, in memory that is mapped. Its length is returned.
-    pub fn get_sequence(&self, oid: i32, buffer: &mut *const u8) -> Result<i32, CException> {
-        let m = self.m();
-        if m.m_num_threads != 0 {
+    /// Get a sequence as the database has it: its length, and the data as `CSeqDBVol::get_sequence` gives them.
+    pub fn get_sequence(&self, oid: i32) -> Result<(i32, &[u8]), CException> {
+        if self.m_num_threads.load(SeqCst) != 0 {
             let cache_id = self.x_get_cache_id();
-            return self.x_get_seq_buffer(&mut m.m_cached_seqs[cache_id as usize], oid, buffer);
+            let buffer = &mut *self.x_buffer(cache_id);
+            if oid.wrapping_sub(buffer.oid_start) as u32 >= buffer.results as u32 {
+                self.x_fill_seq_buffer(buffer, oid)?;
+            }
+            buffer.checked_out += 1;
         }
 
         let (vol, vol_oid) = self.x_find_vol(oid)?;
-        vol.get_sequence(vol_oid, buffer)
+        vol.get_sequence(vol_oid)
     }
 
     pub fn get_seq_data(&self, oid: i32, begin: TSeqPos, end: TSeqPos) -> Result<CSeq_data, CException> {
@@ -848,7 +831,7 @@ impl CSeqDBImpl {
     }
 
     pub fn get_num_seqs(&self) -> i32 {
-        self.m().m_num_seqs
+        self.m_num_seqs.load(SeqCst)
     }
     pub fn get_num_seqs_stats(&self) -> i32 {
         self.m_num_seqs_stats
@@ -861,22 +844,23 @@ impl CSeqDBImpl {
     }
 
     pub fn get_exact_total_length(&self) -> Result<u64, CException> {
-        let m = self.m();
-        if m.m_exact_total_length != 0 {
-            return Ok(m.m_exact_total_length);
+        let mut total_length = self.m_exact_total_length.load(SeqCst);
+        if total_length != 0 {
+            return Ok(total_length);
         }
 
         if self.m_need_totals_scan {
             let locked = CSeqDBLockHold::new(&self.m_atlas);
             let t = self.x_scan_totals(false, true, &locked)?;
-            m.m_num_seqs = t.oid_count;
-            m.m_exact_total_length = t.base_count;
-            m.m_max_length = t.max_count;
-            m.m_min_length = t.min_count;
+            self.m_num_seqs.store(t.oid_count, SeqCst);
+            total_length = t.base_count;
+            self.m_max_length.store(t.max_count, SeqCst);
+            self.m_min_length.store(t.min_count, SeqCst);
         } else {
-            m.m_exact_total_length = self.m_total_length;
+            total_length = self.m_total_length;
         }
-        Ok(m.m_exact_total_length)
+        self.m_exact_total_length.store(total_length, SeqCst);
+        Ok(total_length)
     }
 
     pub fn get_total_length_stats(&self) -> u64 {
@@ -922,9 +906,8 @@ impl CSeqDBImpl {
         let locked = CSeqDBLockHold::new(&self.m_atlas);
         self.m_atlas.lock(&locked);
 
-        let m = self.m();
-        if !m.m_date.is_empty() {
-            return Ok(m.m_date.clone());
+        if let Some(date) = self.m_date.get() {
+            return Ok(date.clone());
         }
 
         // Date format: "Mar 24, 2006  4:32 AM"
@@ -950,8 +933,7 @@ impl CSeqDBImpl {
             }
         }
 
-        m.m_date = date.clone();
-        Ok(date)
+        Ok(self.m_date.get_or_init(|| date).clone())
     }
 
     pub fn get_hdr(&self, oid: i32) -> Result<Option<Arc<CBlast_def_line_set>>, CException> {
@@ -977,10 +959,10 @@ impl CSeqDBImpl {
     }
 
     pub fn get_max_length(&self) -> i32 {
-        self.m().m_max_length
+        self.m_max_length.load(SeqCst)
     }
     pub fn get_min_length(&self) -> i32 {
-        self.m().m_min_length
+        self.m_min_length.load(SeqCst)
     }
     pub fn get_db_name_list(&self) -> &string {
         &self.m_db_names
@@ -997,10 +979,6 @@ impl CSeqDBImpl {
     /// of the length bug.
     fn x_fix_string(&self, s: &string) -> string {
         s[..s.iter().position(|c| *c == 0).unwrap_or(s.len())].to_vec()
-    }
-
-    pub fn flush_seq_memory(&self) {
-        self.m_vol_set.un_lease();
     }
 
     pub fn pig_to_oid(&self, pig: i32, oid: &mut i32) -> Result<bool, CException> {
@@ -1153,7 +1131,7 @@ impl CSeqDBImpl {
         if !self.m_lmdb_set.is_blast_db_version5() {
             NCBI_THROW!(CSeqDBException, eArgErr, "Taxonomy list is not supported in v4 BLAST db");
         }
-        if self.m().m_oid_list.is_some() {
+        if self.m_oid_list.get().is_some() {
             let mut oids = Vec::new();
             let mut oid = 0;
             while self.check_or_find_oid(&mut oid)? {
@@ -1476,9 +1454,8 @@ impl CSeqDBImpl {
         Ok(())
     }
 
-    fn x_init_id_set(&self) {
-        let m = self.m();
-        if !m.m_id_set.blank() {
+    fn x_init_id_set(&mut self) {
+        if !self.m_id_set.blank() {
             return;
         }
         if let Some(l) = &self.m_user_gi_list {
@@ -1488,25 +1465,25 @@ impl CSeqDBImpl {
             if l.get_num_gis() != 0 {
                 let mut gis = Vec::new();
                 l.get_gi_list(&mut gis);
-                m.m_id_set = CSeqDBIdSet::from_ids(&gis, EIdSetType::eGi, true);
+                self.m_id_set = CSeqDBIdSet::from_ids(&gis, EIdSetType::eGi, true);
             } else if l.get_num_tis() != 0 {
                 let mut tis = Vec::new();
                 l.get_ti_list(&mut tis);
-                m.m_id_set = CSeqDBIdSet::from_ids(&tis, EIdSetType::eTi, true);
+                self.m_id_set = CSeqDBIdSet::from_ids(&tis, EIdSetType::eTi, true);
             }
         } else if let Some(l) = &self.m_negative_list {
             if !l.get_gi_list().is_empty() {
-                m.m_id_set = CSeqDBIdSet::from_ids(l.get_gi_list(), EIdSetType::eGi, false);
+                self.m_id_set = CSeqDBIdSet::from_ids(&l.get_gi_list(), EIdSetType::eGi, false);
             } else if !l.get_ti_list().is_empty() {
-                m.m_id_set = CSeqDBIdSet::from_ids(l.get_ti_list(), EIdSetType::eTi, false);
+                self.m_id_set = CSeqDBIdSet::from_ids(&l.get_ti_list(), EIdSetType::eTi, false);
             } else if !l.get_si_list().is_empty() {
-                m.m_id_set = CSeqDBIdSet::from_seq_ids(l.get_si_list(), EIdSetType::eSi, false);
+                self.m_id_set = CSeqDBIdSet::from_seq_ids(&l.get_si_list(), EIdSetType::eSi, false);
             }
         }
     }
 
     pub fn get_id_set(&self) -> &CSeqDBIdSet {
-        &self.m().m_id_set
+        &self.m_id_set
     }
 
     pub fn list_columns(&self, titles: &mut Vec<string>) -> Result<(), CException> {
@@ -1532,7 +1509,7 @@ impl CSeqDBImpl {
     fn x_get_column_id(&self, title: &string, locked: &CSeqDBLockHold) -> Result<i32, CException> {
         self.m_atlas.lock(locked);
 
-        let m = self.m();
+        let m = &mut *self.m_columns.lock().unwrap_or_else(|e| e.into_inner());
         let mut col_id = m.m_column_title_map.get(title).copied().unwrap_or(kUnknownTitle);
 
         if col_id == kUnknownTitle {
@@ -1551,7 +1528,7 @@ impl CSeqDBImpl {
 
             if found {
                 col_id = m.m_column_info.len() as i32;
-                m.m_column_info.push(CSeqDB_ColumnEntry::new(&vol_ids));
+                m.m_column_info.push(Arc::new(SColumn { entry: CSeqDB_ColumnEntry::new(&vol_ids), map: OnceLock::new() }));
             } else {
                 col_id = kColumnNotFound;
             }
@@ -1565,29 +1542,34 @@ impl CSeqDBImpl {
     }
 
     /// Get all column metadata; of volumes that define a key differently the last counts.
-    pub fn get_column_meta_data(&self, column_id: i32) -> Result<&BTreeMap<string, string>, CException> {
+    pub fn get_column_meta_data(&self, column_id: i32) -> Result<Arc<BTreeMap<string, string>>, CException> {
         let locked = CSeqDBLockHold::new(&self.m_atlas);
         self.m_atlas.lock(&locked);
 
-        let entry = &mut self.m().m_column_info[column_id as usize];
+        let column = self.x_column(column_id);
 
-        if !entry.have_map() {
+        if column.map.get().is_none() {
+            let mut map = BTreeMap::new();
             for (vol_idx, volp) in self.m_vol_set.vols().enumerate() {
-                let vol_col_id = entry.get_volume_index(vol_idx as i32);
+                let vol_col_id = column.entry.get_volume_index(vol_idx as i32);
 
                 if vol_col_id < 0 {
                     continue;
                 }
 
                 for (k, v) in volp.get_column_meta_data(vol_col_id)? {
-                    entry.set_map_value(k, v);
+                    map.entry(k.clone()).or_insert_with(|| v.clone());
                 }
             }
 
-            entry.set_have_map();
+            column.map.get_or_init(|| Arc::new(map));
         }
 
-        Ok(entry.get_map())
+        Ok(column.map.get().unwrap().clone())
+    }
+
+    fn x_column(&self, column_id: i32) -> Arc<SColumn> {
+        self.m_columns.lock().unwrap_or_else(|e| e.into_inner()).m_column_info[column_id as usize].clone()
     }
 
     /// Get column metadata of one volume.
@@ -1595,7 +1577,7 @@ impl CSeqDBImpl {
         let locked = CSeqDBLockHold::new(&self.m_atlas);
         self.m_atlas.lock(&locked);
 
-        let entry = &self.m().m_column_info[column_id as usize];
+        let entry = &self.x_column(column_id).entry;
 
         for (vol_idx, volp) in self.m_vol_set.vols().enumerate() {
             if volname != volp.get_vol_name() {
@@ -1617,7 +1599,7 @@ impl CSeqDBImpl {
         let locked = CSeqDBLockHold::new(&self.m_atlas);
         self.m_atlas.lock(&locked);
 
-        let entry = &self.m().m_column_info[col_id as usize];
+        let entry = &self.x_column(col_id).entry;
 
         // Find the volume for this OID.
 
@@ -1636,17 +1618,26 @@ impl CSeqDBImpl {
     fn x_get_mask_data_column(&self, locked: &CSeqDBLockHold) -> Result<i32, CException> {
         self.m_atlas.lock(locked);
 
-        let m = self.m();
-        if m.m_mask_data_column == kUnknownTitle {
-            m.m_mask_data_column = self.x_get_column_id(&b"BlastDb/MaskData".to_vec(), locked)?;
+        let mut mask_data_column = self.m_mask_data_column.load(SeqCst);
+        if mask_data_column == kUnknownTitle {
+            mask_data_column = self.x_get_column_id(&b"BlastDb/MaskData".to_vec(), locked)?;
+            self.m_mask_data_column.store(mask_data_column, SeqCst);
         }
 
-        debug_assert!(m.m_mask_data_column != kUnknownTitle);
-        Ok(m.m_mask_data_column)
+        debug_assert!(mask_data_column != kUnknownTitle);
+        Ok(mask_data_column)
+    }
+
+    fn x_gi_mask(&self) -> Option<MutexGuard<'_, CSeqDBGiMask>> {
+        Some(self.m_gi_mask.as_ref()?.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    fn x_algorithm_ids(&self) -> MutexGuard<'_, CSeqDB_IdRemapper> {
+        self.m_algorithm_ids.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn get_available_mask_algorithms(&self, algorithms: &mut Vec<i32>) -> Result<(), CException> {
-        if let Some(gi_mask) = &self.m().m_gi_mask {
+        if let Some(gi_mask) = self.x_gi_mask() {
             gi_mask.get_available_mask_algorithms(algorithms);
             return Ok(());
         }
@@ -1657,12 +1648,12 @@ impl CSeqDBImpl {
         self.x_build_mask_algorithm_list(&locked)?;
 
         algorithms.clear();
-        self.m().m_algorithm_ids.get_id_list(algorithms);
+        self.x_algorithm_ids().get_id_list(algorithms);
         Ok(())
     }
 
     pub fn get_mask_algorithm_id(&self, algo: &string) -> Result<i32, CException> {
-        if let Some(gi_mask) = &self.m().m_gi_mask {
+        if let Some(gi_mask) = self.x_gi_mask() {
             return gi_mask.get_algorithm_id(algo);
         }
 
@@ -1671,7 +1662,7 @@ impl CSeqDBImpl {
 
         self.x_build_mask_algorithm_list(&locked)?;
 
-        self.m().m_algorithm_ids.get_algo_id(algo)
+        self.x_algorithm_ids().get_algo_id(algo)
     }
 
     /// A table of the masking algorithms; empty if there are none.
@@ -1708,12 +1699,11 @@ impl CSeqDBImpl {
         let locked = CSeqDBLockHold::new(&self.m_atlas);
         self.m_atlas.lock(&locked);
 
-        let m = self.m();
-        let s = if let Some(gi_mask) = &mut m.m_gi_mask {
-            Some(gi_mask.get_desc(algorithm_id)?)
+        let s = if let Some(mut gi_mask) = self.x_gi_mask() {
+            Some(gi_mask.get_desc(algorithm_id)?.clone())
         } else {
             self.x_build_mask_algorithm_list(&locked)?;
-            m.m_algorithm_ids.get_desc(algorithm_id)
+            self.x_algorithm_ids().get_desc(algorithm_id).cloned()
         };
 
         let Some(s) = s else {
@@ -1724,15 +1714,15 @@ impl CSeqDBImpl {
             );
         };
 
-        s_get_details(s, program, program_name, algo_opts)
+        s_get_details(&s, program, program_name, algo_opts)
     }
 
     /// Build the algorithm list, unless it is there.
     fn x_build_mask_algorithm_list(&self, locked: &CSeqDBLockHold) -> Result<(), CException> {
         self.m_atlas.lock(locked);
 
-        let m = self.m();
-        if !m.m_algorithm_ids.empty() {
+        let mut algorithm_ids = self.x_algorithm_ids();
+        if !algorithm_ids.empty() {
             return Ok(());
         }
 
@@ -1743,7 +1733,7 @@ impl CSeqDBImpl {
             return Ok(());
         }
 
-        let entry = &m.m_column_info[col_id as usize];
+        let entry = &self.x_column(col_id).entry;
 
         for (vol_idx, volp) in self.m_vol_set.vols().enumerate() {
             let vol_col_id = entry.get_volume_index(vol_idx as i32);
@@ -1765,14 +1755,14 @@ impl CSeqDBImpl {
             for (id, desc1) in volmap {
                 let id1 = NStr::string_to_int(id, 0, 10)?;
 
-                m.m_algorithm_ids.add_mapping(vol_idx as i32, id1, desc1)?;
+                algorithm_ids.add_mapping(vol_idx as i32, id1, desc1)?;
             }
         }
 
         // Mark the algorithm IDs as non-empty, even if no algorithms were found, so that this
         // method is not called again.
 
-        m.m_algorithm_ids.set_not_empty();
+        algorithm_ids.set_not_empty();
         Ok(())
     }
 
@@ -1785,10 +1775,9 @@ impl CSeqDBImpl {
         let locked = CSeqDBLockHold::new(&self.m_atlas);
         self.m_atlas.lock(&locked);
 
-        let m = self.m();
-        if let Some(gi_mask) = &mut m.m_gi_mask {
+        if self.m_gi_mask.is_some() {
             let gi = self.x_get_seq_gi(oid, &locked)?;
-            return gi_mask.get_mask_data(algo_id, gi, ranges);
+            return self.x_gi_mask().unwrap().get_mask_data(algo_id, gi, ranges);
         }
 
         self.x_build_mask_algorithm_list(&locked)?;
@@ -1807,7 +1796,7 @@ impl CSeqDBImpl {
         // If there is mask data for this oid, find the correct algorithm.
 
         if blob.size() != 0 {
-            let vol_algo_id = match m.m_algorithm_ids.get_vol_algo(vol_idx, algo_id) {
+            let vol_algo_id = match self.x_algorithm_ids().get_vol_algo(vol_idx, algo_id) {
                 Ok(id) => id,
                 // indicates that masking algo not in this volume (should not be fatal)
                 Err(e) if e.is_a("CSeqDBException") => return Ok(()),
@@ -1831,21 +1820,17 @@ impl CSeqDBImpl {
             num_threads = if force_mt { 1 } else { 0 };
         }
 
-        let m = self.m();
-        if num_threads > m.m_num_threads {
-            for _ in m.m_num_threads..num_threads {
-                m.m_cached_seqs.push(SSeqResBuffer::new());
-            }
-        } else if num_threads < m.m_num_threads {
-            for _ in num_threads..m.m_num_threads {
-                self.x_ret_seq_buffer(m.m_cached_seqs.last_mut().unwrap())?;
-                m.m_cached_seqs.pop();
-            }
+        for buffer in self.m_cached_seqs.iter().skip(num_threads as usize) {
+            self.x_ret_seq_buffer(&mut buffer.lock().unwrap_or_else(|e| e.into_inner()))?;
+        }
+        for _ in self.m_cached_seqs.iter().count()..num_threads as usize {
+            self.m_cached_seqs.push(Default::default());
         }
 
         self.m_cache_id.write().unwrap_or_else(|e| e.into_inner()).clear();
+        self.m_cache_id_key.store(s_new_cache_id_key(), SeqCst);
         self.m_next_cache_id.store(0, SeqCst);
-        m.m_num_threads = num_threads;
+        self.m_num_threads.store(num_threads, SeqCst);
         Ok(())
     }
 
@@ -1853,14 +1838,29 @@ impl CSeqDBImpl {
         let mut cache_id = self.m_cache_id.write().unwrap_or_else(|e| e.into_inner());
         let id = self.m_next_cache_id.fetch_add(1, SeqCst);
         cache_id.insert(thread_id, id);
-        if id + 1 == self.m().m_num_threads {
+        if id + 1 == self.m_num_threads.load(SeqCst) {
             self.m_next_cache_id.store(-1, SeqCst);
         }
         id
     }
 
-    /// The buffer of this thread; the first to ask get one each.
+    /// The number of the buffer of this thread; the first to ask get one each.
     fn x_get_cache_id(&self) -> i32 {
+        thread_local! {
+            /// What the last call returned, and for which `m_cache_id_key`: most threads use one database.
+            static LAST: Cell<(u64, i32)> = const { Cell::new((0, 0)) };
+        }
+        let key = self.m_cache_id_key.load(SeqCst);
+        let (last_key, last_id) = LAST.get();
+        if last_key == key {
+            return last_id;
+        }
+        let id = self.x_find_cache_id();
+        LAST.set((key, id));
+        id
+    }
+
+    fn x_find_cache_id(&self) -> i32 {
         let thread_id = CThread::get_self() as i32;
         {
             let cache_id = self.m_cache_id.read().unwrap_or_else(|e| e.into_inner());
@@ -1873,6 +1873,10 @@ impl CSeqDBImpl {
             }
         }
         self.x_set_cache_id(thread_id)
+    }
+
+    fn x_buffer(&self, cache_id: i32) -> MutexGuard<'_, SSeqResBuffer> {
+        self.m_cached_seqs.get(cache_id as usize).expect("there is one for each thread").lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Set the membership bit of all volumes.
@@ -1926,12 +1930,8 @@ impl Drop for CSeqDBImpl {
     fn drop(&mut self) {
         // Prevent GetSequence() calls on this object; sequences not returned are an error in the
         // original, which a destructor can't report.
+        // The volumes give back their files when they are dropped.
         let _ = self.set_number_of_threads(0, false);
-
-        let locked = CSeqDBLockHold::new(&self.m_atlas);
-        self.m_atlas.lock(&locked);
-
-        self.m_vol_set.un_lease();
     }
 }
 

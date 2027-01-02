@@ -14,9 +14,9 @@ use crate::corelib::ncbistr::NStr;
 use crate::corelib::ncbiutil::std_list_sort;
 use crate::corelib::string;
 use crate::{NCBI_THROW, STR};
-use std::cell::{Cell, UnsafeCell};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering::Relaxed};
+use std::sync::{Arc, OnceLock, RwLock, RwLockReadGuard};
 
 /// Type of set of values as found in a config file.
 type TVarList = BTreeMap<string, string>;
@@ -1041,43 +1041,46 @@ impl CSeqDB_AliasExplorer for CSeqDB_IdListValuesTest {
     }
 }
 
-struct SAliasFileData {
-    /// The top of the tree; none if there is no database name.
-    m_node: Option<CSeqDBAliasNode>,
-    m_top_tree: Option<Arc<CSeqDB_FilterTree>>,
-    m_has_filters: bool,
+/// The top node, locked for reading
+struct SNodeRef<'a>(RwLockReadGuard<'a, Option<CSeqDBAliasNode>>);
+
+impl std::ops::Deref for SNodeRef<'_> {
+    type Target = CSeqDBAliasNode;
+    fn deref(&self) -> &CSeqDBAliasNode {
+        self.0.as_ref().expect("there is a database name")
+    }
 }
 
 /// The alias files of a database, and values they define, which are kept once computed.
-///
-/// The original changes it only while it holds the atlas lock.
 pub struct CSeqDBAliasFile {
-    d: UnsafeCell<SAliasFileData>,
+    /// The top of the tree; none if there is no database name.
+    m_node: RwLock<Option<CSeqDBAliasNode>>,
+    m_top_tree: OnceLock<Arc<CSeqDB_FilterTree>>,
+    m_has_filters: AtomicBool,
     m_volume_names: Vec<string>,
     m_alias_names: Vec<string>,
     m_is_protein: bool,
-    m_min_length: Cell<i32>,
-    m_num_seqs: Cell<i64>,
-    m_num_seqs_stats: Cell<i32>,
-    m_num_oids: Cell<i64>,
-    m_total_length: Cell<i64>,
-    m_total_length_stats: Cell<i64>,
-    m_volume_length: Cell<i64>,
-    m_memb_bit: Cell<i32>,
-    m_need_totals_scan: Cell<i32>,
+    m_min_length: AtomicI64,
+    m_num_seqs: AtomicI64,
+    m_num_seqs_stats: AtomicI64,
+    m_num_oids: AtomicI64,
+    m_total_length: AtomicI64,
+    m_total_length_stats: AtomicI64,
+    m_volume_length: AtomicI64,
+    m_memb_bit: AtomicI64,
+    m_need_totals_scan: AtomicI64,
 }
-
-unsafe impl Send for CSeqDBAliasFile {}
-unsafe impl Sync for CSeqDBAliasFile {}
 
 /// A value that is found once; -1 means that it isn't yet, as in the original.
 macro_rules! DEFINE_CACHED_VALUE {
     ($name:ident, $field:ident, $cached:ty => $type:ty) => {
         pub fn $name(&self, volset: &CSeqDBVolSet) -> Result<$type, CException> {
-            if self.$field.get() == -1 {
-                self.$field.set(self.node().$name(volset)? as $cached);
+            let mut value = self.$field.load(Relaxed);
+            if value == -1 {
+                value = self.node().$name(volset)? as $cached as i64;
+                self.$field.store(value, Relaxed);
             }
-            Ok(self.$field.get() as $type)
+            Ok(value as $type)
         }
     };
 }
@@ -1095,28 +1098,30 @@ impl CSeqDBAliasFile {
             node = Some(n);
         }
         Ok(CSeqDBAliasFile {
-            d: UnsafeCell::new(SAliasFileData { m_node: node, m_top_tree: None, m_has_filters: false }),
+            m_node: RwLock::new(node),
+            m_top_tree: OnceLock::new(),
+            m_has_filters: AtomicBool::new(false),
             m_volume_names: volume_names,
             m_alias_names: alias_names,
             m_is_protein: prot_nucl == b'p',
-            m_min_length: Cell::new(-1),
-            m_num_seqs: Cell::new(-1),
-            m_num_seqs_stats: Cell::new(-1),
-            m_num_oids: Cell::new(-1),
-            m_total_length: Cell::new(-1),
-            m_total_length_stats: Cell::new(-1),
-            m_volume_length: Cell::new(-1),
-            m_memb_bit: Cell::new(-1),
-            m_need_totals_scan: Cell::new(-1),
+            m_min_length: AtomicI64::new(-1),
+            m_num_seqs: AtomicI64::new(-1),
+            m_num_seqs_stats: AtomicI64::new(-1),
+            m_num_oids: AtomicI64::new(-1),
+            m_total_length: AtomicI64::new(-1),
+            m_total_length_stats: AtomicI64::new(-1),
+            m_volume_length: AtomicI64::new(-1),
+            m_memb_bit: AtomicI64::new(-1),
+            m_need_totals_scan: AtomicI64::new(-1),
         })
     }
 
-    fn m(&self) -> &mut SAliasFileData {
-        unsafe { &mut *self.d.get() }
+    fn node(&self) -> SNodeRef<'_> {
+        SNodeRef(self.m_node.read().unwrap_or_else(|e| e.into_inner()))
     }
 
-    fn node(&self) -> &mut CSeqDBAliasNode {
-        self.m().m_node.as_mut().unwrap()
+    fn x_change_node<R>(&self, change: impl FnOnce(&mut CSeqDBAliasNode) -> R) -> R {
+        change(self.m_node.write().unwrap_or_else(|e| e.into_inner()).as_mut().expect("there is a database name"))
     }
 
     /// Get the list of volume names.
@@ -1152,10 +1157,10 @@ impl CSeqDBAliasFile {
 
     /// Check if a totals scan is needed.
     pub fn need_totals_scan(&self, volset: &CSeqDBVolSet) -> bool {
-        if self.m_need_totals_scan.get() == -1 {
-            self.m_need_totals_scan.set(self.node().need_totals_scan(volset) as i32);
+        if self.m_need_totals_scan.load(Relaxed) == -1 {
+            self.m_need_totals_scan.store(self.node().need_totals_scan(volset) as i64, Relaxed);
         }
-        self.m_need_totals_scan.get() == 1
+        self.m_need_totals_scan.load(Relaxed) == 1
     }
 
     pub fn get_oid_mask_type(&self, volset: &CSeqDBVolSet) -> Result<i32, CException> {
@@ -1165,28 +1170,31 @@ impl CSeqDBAliasFile {
     /// Does anything restrict the volumes?
     pub fn has_filters(&self) -> Result<bool, CException> {
         self.x_compute_masks()?;
-        Ok(self.m().m_has_filters)
+        Ok(self.m_has_filters.load(Relaxed))
     }
 
     fn x_compute_masks(&self) -> Result<(), CException> {
-        self.node().compute_masks(&mut self.m().m_has_filters)
+        let mut has_filters = self.m_has_filters.load(Relaxed);
+        let r = self.x_change_node(|node| node.compute_masks(&mut has_filters));
+        self.m_has_filters.store(has_filters, Relaxed);
+        r
     }
 
     /// Get the filter tree of the database.
     pub fn get_filter_tree(&self) -> Result<Arc<CSeqDB_FilterTree>, CException> {
-        if self.m().m_top_tree.is_none() {
-            self.x_compute_masks()?;
-
-            let mut top_tree = CSeqDB_FilterTree::new();
-            self.node().build_filter_tree(&mut top_tree);
-            self.m().m_top_tree = Some(Arc::new(top_tree));
+        if let Some(top_tree) = self.m_top_tree.get() {
+            return Ok(top_tree.clone());
         }
-        Ok(self.m().m_top_tree.clone().unwrap())
+        self.x_compute_masks()?;
+
+        let mut top_tree = CSeqDB_FilterTree::new();
+        self.node().build_filter_tree(&mut top_tree);
+        Ok(self.m_top_tree.get_or_init(|| Arc::new(top_tree)).clone())
     }
 
     /// Get the values of alias files, and the titles of volumes.
     pub fn get_alias_file_values(&self, afv: &mut TSeqDBAliasFileValues, volset: &CSeqDBVolSet) -> Result<(), CException> {
-        self.node().complete_alias_file_values(volset)?;
+        self.x_change_node(|node| node.complete_alias_file_values(volset))?;
 
         // Add volumes first (allows alias files to override).
 

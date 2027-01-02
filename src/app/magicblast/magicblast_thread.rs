@@ -26,9 +26,6 @@ const Corelib_Threads: i32 = 117;
 /// The input of all threads, with `input_mutex`
 pub struct SInput(pub Mutex<CBlastInputOMF>);
 
-// The streams are only used with the mutex
-unsafe impl Send for SInput {}
-unsafe impl Sync for SInput {}
 
 /// What the threads need of the arguments, and the output with `output_mutex`
 pub struct SThreadArgs {

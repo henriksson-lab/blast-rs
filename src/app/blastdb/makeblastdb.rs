@@ -428,7 +428,7 @@ impl IRawSequenceSource for CRawSeqDBSource {
     }
 
     fn get_column_meta_data(&mut self, id: i32) -> Result<BTreeMap<string, string>, CException> {
-        self.m_Source.get_column_meta_data(id).cloned()
+        Ok(self.m_Source.get_column_meta_data(id)?.as_ref().clone())
     }
 }
 
@@ -497,9 +497,9 @@ impl CMakeBlastDBApp {
         Ok(())
     }
 
-    fn x_add_seq_entries(&mut self, mut data: CNcbiIstreamRef, fmt: EFormat) -> Result<(), CException> {
+    fn x_add_seq_entries(&mut self, data: CNcbiIstreamRef, fmt: EFormat) -> Result<(), CException> {
         let mut found = false;
-        let mut objects = SObjects::new(&mut data);
+        let mut objects = SObjects::new(&mut data.lock());
         let skip_unver = self.m_SkipUnver;
         let mut add = || -> Result<(), CException> {
             while objects.m_Pos < objects.m_Data.len() {
@@ -569,9 +569,9 @@ impl CMakeBlastDBApp {
                 NCBI_THROW!(CInvalidDataException, eInvalidInput, STR!("File ", seq_file, " is empty"));
             }
 
-            let mut data_in = s_open_input(seq_file)?;
+            let data_in = s_open_input(seq_file)?;
 
-            if input_type == eFasta && Self::x_convert_to_supported_type(Self::x_guess_file_type(&mut data_in)) != eFasta {
+            if input_type == eFasta && Self::x_convert_to_supported_type(Self::x_guess_file_type(&mut data_in.lock())) != eFasta {
                 let msg = STR!(
                     "\nInput file ",
                     seq_file,
@@ -905,7 +905,7 @@ impl CMakeBlastDBApp {
             self.db().set_taxids(taxids);
         } else if args.get("taxid_map")?.has_value() {
             let mut taxids = CTaxIdSet::new(kTaxIdNotSet);
-            taxids.set_mapping_from_file(&mut *args.get("taxid_map")?.as_input_file()?)?;
+            taxids.set_mapping_from_file(&mut args.get("taxid_map")?.as_input_file()?.lock())?;
             self.db().set_taxids(taxids);
         }
 

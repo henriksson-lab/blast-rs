@@ -4,7 +4,7 @@
 //! `ExtractBlastDefline` is `extract_blast_defline` in `seqdbvol`.
 use crate::c_compat::path_of_bytes;
 use super::r#impl::seqdbatlas::CSeqDBAtlas;
-use super::r#impl::seqdbgeneral::{SSeqDBSlice, seq_db_map_find};
+use super::r#impl::seqdbgeneral::SSeqDBSlice;
 use super::r#impl::seqdbvol::TRangeList;
 use super::seqdbblob::CBlastDbBlob;
 use super::seqdbcommon::*;
@@ -321,17 +321,15 @@ impl CSeqDB {
         self.m_impl.get_bioseq(oid, target_gi, target_id, false)
     }
 
-    /// Return a sequence that `get_sequence` gave.
-    pub fn ret_sequence(&self, buffer: &mut *const u8) {
-        self.m_impl.ret_sequence(buffer);
+    /// Return a sequence that `get_sequence` gave. This is only needed after `set_number_of_threads`.
+    pub fn ret_sequence(&self) {
+        self.m_impl.ret_sequence();
     }
 
-    /// Get a pointer to raw sequence data: residues with a 0 on either side for proteins, else
-    /// packed bases. The length is returned.
-    ///
-    /// The data must not be used after the database is dropped.
-    pub fn get_sequence(&self, oid: i32, buffer: &mut *const u8) -> Result<i32, CException> {
-        self.m_impl.get_sequence(oid, buffer)
+    /// Get raw sequence data: the length, or -1 if there is no such sequence, and the residues with a 0 after them, or packed bases, the
+    /// last byte of which also has the number of bases in it.
+    pub fn get_sequence(&self, oid: i32) -> Result<(i32, &[u8]), CException> {
+        self.m_impl.get_sequence(oid)
     }
 
     pub fn get_seq_data(&self, oid: i32, begin: TSeqPos, end: TSeqPos) -> Result<CSeq_data, CException> {
@@ -631,14 +629,13 @@ impl CSeqDB {
         self.m_impl.get_column_id(title)
     }
 
-    pub fn get_column_meta_data(&self, column_id: i32) -> Result<&BTreeMap<string, string>, CException> {
+    pub fn get_column_meta_data(&self, column_id: i32) -> Result<Arc<BTreeMap<string, string>>, CException> {
         self.m_impl.get_column_meta_data(column_id)
     }
 
     /// Look up the value for a specific column metadata key; empty if there is none.
-    pub fn get_column_value(&self, column_id: i32, key: &string) -> Result<&string, CException> {
-        static mt: string = string::new();
-        Ok(seq_db_map_find(self.get_column_meta_data(column_id)?, key, &mt))
+    pub fn get_column_value(&self, column_id: i32, key: &string) -> Result<string, CException> {
+        Ok(self.get_column_meta_data(column_id)?.get(key).cloned().unwrap_or_default())
     }
 
     pub fn get_column_meta_data_volume(&self, column_id: i32, volname: &string) -> Result<&BTreeMap<string, string>, CException> {

@@ -6,7 +6,6 @@ use crate::objects::*;
 use crate::objtools::blast::seqdb_reader::seqdb::{CSeqDB, ESeqType};
 use crate::objtools::blast::seqdb_reader::seqdbcommon::kSeqDBNuclNcbiNA8;
 use std::collections::BTreeMap;
-use std::ptr::null;
 use std::sync::Arc;
 
 /// This class allows retrieval of sequence data from locally installed BLAST databases via CSeqDB
@@ -72,12 +71,10 @@ impl IBlastDbAdapter for CLocalBlastDbAdapter {
         let is_protein = self.get_sequence_type()? == ESeqType::eProtein;
         let whole = begin == end && begin == 0; // Get full sequence
         if is_protein {
-            let mut buffer: *const u8 = null();
-            let length = self.m_SeqDB.get_sequence(oid, &mut buffer)?;
-            // The buffer is copied before it is given back.
-            let data = unsafe { std::slice::from_raw_parts(buffer, length as usize) };
+            let (length, data) = self.m_SeqDB.get_sequence(oid)?;
+            let data = data.get(..length as usize).unwrap_or_default();
             let retval = CSeq_data::e_Ncbistdaa(CNCBIstdaa(if whole { data } else { &data[begin as usize..end as usize] }.to_vec()));
-            self.m_SeqDB.ret_sequence(&mut buffer);
+            self.m_SeqDB.ret_sequence();
             Ok(retval)
         } else {
             let (buffer, length) = if whole {

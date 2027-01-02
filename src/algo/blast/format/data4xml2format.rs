@@ -17,7 +17,6 @@ use ncbi_toolkit::objects::*;
 use ncbi_toolkit::objmgr::scope::CScope;
 use ncbi_toolkit::objtools::align_format::align_format_util::*;
 use ncbi_toolkit::objtools::blast::seqdb_reader::seqdbcommon::seq_db_resolve_db_path;
-use std::rc::Rc;
 use std::sync::Arc;
 
 /// What was searched
@@ -54,7 +53,7 @@ pub struct CCmdLineBlastXML2ReportData<'a> {
 
 impl<'a> CCmdLineBlastXML2ReportData<'a> {
     /// The four constructors: `results` has one element, or those of the iterations or subjects.
-    pub fn new(query: &Arc<CBlastSearchQuery>, results: &[Rc<CSearchResults>], opts: &'a CBlastOptions, scope: &CScope, subjects: ESubjects) -> Result<Self, CException> {
+    pub fn new(query: &Arc<CBlastSearchQuery>, results: &[Arc<CSearchResults>], opts: &'a CBlastOptions, scope: &CScope, subjects: ESubjects) -> Result<Self, CException> {
         let mut r = CCmdLineBlastXML2ReportData {
             m_Query: query.clone(),
             m_Options: opts,

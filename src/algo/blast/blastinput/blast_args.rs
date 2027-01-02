@@ -34,6 +34,7 @@ use ncbi_toolkit::corelib::ncbidiag::{eDiag_Warning, err_post};
 use ncbi_toolkit::corelib::ncbiexpt::CException;
 use ncbi_toolkit::corelib::ncbifile::{CDir, CDirEntry, CFile, CTmpFile, EIfExists, eFollowLinks};
 use ncbi_toolkit::corelib::ncbistr::{CStringException, NStr};
+use ncbi_toolkit::c_compat::setenv;
 use ncbi_toolkit::corelib::ncbistre::{CNcbiIstream, CNcbiIstreamRef, CNcbiOstream, ncbi_getline};
 use ncbi_toolkit::corelib::string;
 use ncbi_toolkit::objects::*;
@@ -582,8 +583,7 @@ impl IBlastCmdLineArgs for CGenericSearchArgs {
         }
 
         if args.is_set(kArgEffSearchSpace) {
-            // SAFETY: as in the original, before the search starts its threads
-            unsafe { std::env::set_var("OLD_FSC", "true") };
+            setenv("OLD_FSC", "true");
             opt.set_effective_search_space(args.get(kArgEffSearchSpace)?.as_int8()?)?;
         }
 
@@ -1293,19 +1293,19 @@ impl CPsiBlastArgs {
     }
 
     /// Auxiliary function to create a PSSM from a multiple sequence alignment file
-    fn x_create_pssm_from_msa(mut input_stream: CNcbiIstreamRef, opt: &CBlastOptions, save_ascii_pssm: bool, msa_master_idx: u32, ignore_pssm_tmplt_seq: bool) -> Result<Arc<CPssmWithParameters>, CException> {
+    fn x_create_pssm_from_msa(input_stream: CNcbiIstreamRef, opt: &CBlastOptions, save_ascii_pssm: bool, msa_master_idx: u32, ignore_pssm_tmplt_seq: bool) -> Result<Arc<CPssmWithParameters>, CException> {
         let mut psiblast_opts = None;
         psi_blast_options_new(&mut psiblast_opts);
         let mut psiblast_opts = psiblast_opts.unwrap_or_default();
         let diags = psi_diagnostics_request_new_ex(save_ascii_pssm as u8);
         psiblast_opts.nsg_compatibility_mode = ignore_pssm_tmplt_seq as u8;
         let mut pssm_input =
-            CPsiBlastInputClustalW::new(&mut input_stream, &psiblast_opts, opt.get_matrix_name().as_deref(), Some(&diags), None, opt.get_gap_opening_cost(), opt.get_gap_extension_cost(), msa_master_idx)?;
+            CPsiBlastInputClustalW::new(&mut input_stream.lock(), &psiblast_opts, opt.get_matrix_name().as_deref(), Some(&diags), None, opt.get_gap_opening_cost(), opt.get_gap_extension_cost(), msa_master_idx)?;
         Ok(Arc::new(CPssmEngine::from_data(&mut pssm_input)?.run()?))
     }
 
-    fn x_read_pssm(mut in_: CNcbiIstreamRef) -> Result<CPssmWithParameters, CException> {
-        let format = CFormatGuess::format(&mut in_);
+    fn x_read_pssm(in_: CNcbiIstreamRef) -> Result<CPssmWithParameters, CException> {
+        let format = CFormatGuess::format(&mut in_.lock());
         let data = in_.read_rest();
         match format {
             EFormat::eBinaryASN => CObjectIStreamAsnBinary::new(&data, eFNP_Default).read(),
@@ -1455,11 +1455,11 @@ impl IBlastCmdLineArgs for CPhiBlastArgs {
 
     fn extract_algorithm_options(&mut self, args: &CArgs, opt: &CBlastOptions) -> Result<(), CException> {
         if args.is_set(kArgPHIPatternFile) {
-            let mut in_ = args.get(kArgPHIPatternFile)?.as_input_file()?;
+            let in_ = args.get(kArgPHIPatternFile)?.as_input_file()?;
             let mut pattern = string::new();
             let mut line = string::new();
             loop {
-                ncbi_getline(&mut in_, &mut line, b'\n');
+                ncbi_getline(&mut in_.lock(), &mut line, b'\n');
                 // `getline` with a buffer of 4096 characters fails for longer lines
                 if in_.fail() || line.len() > 4095 {
                     break;
@@ -3222,8 +3222,7 @@ impl IBlastCmdLineArgs for CMapperFormattingArgs {
         if base.m_OutputFormat != eTabular {
             // FIXME: This is a hack. Merging should be done by the formatter, but is currently done by HSP stream writer.
             // This is an easy switch until merging is implemented properly.
-            // The program has no other threads yet.
-            unsafe { std::env::set_var("MAPPER_NO_OVERLAPPED_HSP_MERGE", "1") };
+            setenv("MAPPER_NO_OVERLAPPED_HSP_MERGE", "1");
         }
 
         if args.is_set(kArgUserTag) {

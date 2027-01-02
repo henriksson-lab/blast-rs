@@ -126,6 +126,12 @@ fn find_value<V: CEnumeratedTypeValues>(name: &[u8]) -> R<i32> {
 }
 
 impl<'a> CObjectIStreamXml<'a> {
+    /// The same reader with its data somewhere else
+    pub fn with_buffer(self, buffer: &[u8]) -> CObjectIStreamXml<'_> {
+        let CObjectIStreamXml { m_input: _, m_pos, m_line, m_fix_method, m_stack, m_enforced_std_xml, m_bad, m_tag_state, m_last_tag, m_rejected_tag, m_leading_ws, m_attlist, m_last_primitive, m_encoding, m_curr_ns_prefix, m_ns_prefix_to_name, m_utf8_buf, m_utf8_pos } = self;
+        CObjectIStreamXml { m_input: buffer, m_pos, m_line, m_fix_method, m_stack, m_enforced_std_xml, m_bad, m_tag_state, m_last_tag, m_rejected_tag, m_leading_ws, m_attlist, m_last_primitive, m_encoding, m_curr_ns_prefix, m_ns_prefix_to_name, m_utf8_buf, m_utf8_pos }
+    }
+
     pub fn new(buffer: &'a [u8], how: EFixNonPrint) -> Self {
         CObjectIStreamXml {
             m_input: buffer,

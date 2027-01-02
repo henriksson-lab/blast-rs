@@ -732,7 +732,7 @@ impl CBlastFormat {
     }
 
     /// Prints XML, ASN.1 and JSON
-    fn x_print_structured_report(&mut self, results: &Rc<CSearchResults>, queries: &CBlastQueryVector) -> Result<(), CException> {
+    fn x_print_structured_report(&mut self, results: &Arc<CSearchResults>, queries: &CBlastQueryVector) -> Result<(), CException> {
         let titles: Vec<&[u8]> = self.m_DbInfo.iter().map(|i| &i.definition[..]).collect();
         let db_title = titles.join(&b"; "[..]);
 
@@ -1002,7 +1002,7 @@ impl CBlastFormat {
     /// Print all alignment information for a single query sequence along with any errors or warnings (errors are deemed
     /// fatal). `itr_num`: iteration number (psiblast), or kNoIteration; `prev_seqids`: sequences found in the previous
     /// round
-    pub fn print_one_result_set(&mut self, results: &Rc<CSearchResults>, queries: &CBlastQueryVector, itr_num: u32, prev_seqids: &TSeqIds, is_deltablast_domain_result: bool) -> Result<(), CException> {
+    pub fn print_one_result_set(&mut self, results: &Arc<CSearchResults>, queries: &CBlastQueryVector, itr_num: u32, prev_seqids: &TSeqIds, is_deltablast_domain_result: bool) -> Result<(), CException> {
         // For remote searches, we don't retrieve the sequence data for the query sequence when initially sending the
         // request to the BLAST server (if it's a GI/accession/TI), so we flush the scope so that it can be retrieved
         // (needed if a self-hit is found) again. This is not applicable if the query sequence(s) are specified as FASTA
@@ -1633,7 +1633,7 @@ impl CBlastFormat {
     }
 
     /// Writes the results of a query: `query` may be missing, which then is an error, as in the original
-    fn x_write_xml2_results(&mut self, query: Option<&Arc<CBlastSearchQuery>>, results: &[Rc<CSearchResults>]) -> Result<(), CException> {
+    fn x_write_xml2_results(&mut self, query: Option<&Arc<CBlastSearchQuery>>, results: &[Arc<CSearchResults>]) -> Result<(), CException> {
         let query = deref(query)?.clone();
         let options = self.m_Options.clone();
         let mut count = self.m_XMLFileCount;
@@ -1650,7 +1650,7 @@ impl CBlastFormat {
     fn x_write_accumulated_xml2(&mut self) -> Result<(), CException> {
         if self.m_IsBl2Seq || self.m_IsIterative {
             let query = self.m_AccumulatedQueries.iter().next().cloned();
-            let results: Vec<Rc<CSearchResults>> = self.m_AccumulatedResults.iter().cloned().collect();
+            let results: Vec<Arc<CSearchResults>> = self.m_AccumulatedResults.iter().cloned().collect();
             self.x_write_xml2_results(query.as_ref(), &results)?;
         }
         self.m_AccumulatedResults.clear();
@@ -1658,7 +1658,7 @@ impl CBlastFormat {
         Ok(())
     }
 
-    fn x_print_xml2_report(&mut self, results: &Rc<CSearchResults>, queries: &CBlastQueryVector) -> Result<(), CException> {
+    fn x_print_xml2_report(&mut self, results: &Arc<CSearchResults>, queries: &CBlastQueryVector) -> Result<(), CException> {
         results.trim_seq_align(self.m_HitlistSize as usize)?;
         if self.m_IsIterative || self.m_IsBl2Seq {
             if !self.m_AccumulatedResults.empty() {

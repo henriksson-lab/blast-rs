@@ -327,7 +327,7 @@ impl CIgAnnotationInfo {
 
 pub struct CIgBlastResults {
     /// the base class
-    m_Results: Rc<CSearchResults>,
+    m_Results: Arc<CSearchResults>,
     pub m_NumActualV: i32,
     pub m_NumActualD: i32,
     pub m_NumActualJ: i32,
@@ -336,8 +336,8 @@ pub struct CIgBlastResults {
 }
 
 impl std::ops::Deref for CIgBlastResults {
-    type Target = Rc<CSearchResults>;
-    fn deref(&self) -> &Rc<CSearchResults> {
+    type Target = Arc<CSearchResults>;
+    fn deref(&self) -> &Arc<CSearchResults> {
         &self.m_Results
     }
 }
@@ -369,8 +369,8 @@ impl CIgBlastResults {
 /// The results of `CIgBlast::Run`, one for each query
 pub type TIgBlastResultSet = Vec<CIgBlastResults>;
 
-fn s_new_search_results(query: Option<CSeq_id>, align: Option<Arc<CSeq_align_set>>, errs: TQueryMessages, ancillary_data: Option<Arc<CBlastAncillaryData>>) -> Rc<CSearchResults> {
-    Rc::new(CSearchResults::new(query, align, errs, ancillary_data, None, None))
+fn s_new_search_results(query: Option<CSeq_id>, align: Option<Arc<CSeq_align_set>>, errs: TQueryMessages, ancillary_data: Option<Arc<CBlastAncillaryData>>) -> Arc<CSearchResults> {
+    Arc::new(CSearchResults::new(query, align, errs, ancillary_data, None, None))
 }
 
 /// `scope.GetBioseqHandle(id).GetBioseqLength()`

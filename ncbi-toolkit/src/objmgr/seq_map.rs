@@ -3,8 +3,10 @@
 //! Left out, as BLAST only reads sequences: the editing functions and the changes they track, sub-maps
 //! (`eSeqSubMap`, made for long delta sequences only as a cache), and the feature policy.
 //!
-//! Segments point into the Bioseq or location they were made from, which `m_Owner` keeps alive. A map
+//! Segments have parts of the Bioseq or location they were made from. A map
 //! made from a location has its own copy of it.
+use super::shared_part::{CPart, PART};
+use super::tse_info::CTSE_Info;
 use super::tse_chunk_info::CTSE_Chunk_Info;
 use super::bioseq_info::*;
 use super::objmgr_exception::*;
@@ -14,7 +16,6 @@ use crate::corelib::ncbiexpt::CException;
 use crate::objects::*;
 use crate::serial::CUnassignedMember;
 use crate::{NCBI_THROW, STR};
-use std::any::Any;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::*};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -101,12 +102,12 @@ impl CChunk {
 #[derive(Clone)]
 pub(super) enum ERefObject {
     Null,
-    Data(*const CSeq_data),
-    Literal(*const CSeq_literal),
-    Id(*const CSeq_id),
+    Data(CPart<CSeq_data>),
+    Literal(CPart<CSeq_literal>),
+    Id(CPart<CSeq_id>),
     Chunk(Arc<CChunk>),
-    /// Data in a part of the entry: the sequence that it is of
-    SplitChunk(Arc<CTSE_Chunk_Info>, *const CBioseq),
+    /// Data in a part of the entry: the address of the sequence that it is of
+    SplitChunk(Arc<CTSE_Chunk_Info>, usize),
 }
 
 pub struct CSegment {
@@ -177,14 +178,9 @@ pub struct CSeqMap {
     pub(super) m_SequenceClass: ESequenceClass,
     /// Sequence length
     m_SeqLength: AtomicU32,
-    /// what the segments point into
-    #[allow(dead_code)] // only kept alive
-    m_Owner: Arc<dyn Any + Send + Sync>,
+    /// the entry of the chunks, which can't be loaded without it
+    m_TSE: Option<Arc<CTSE_Info>>,
 }
-
-// The pointers are to data that is not changed any more and that m_Owner keeps.
-unsafe impl Send for CSeqMap {}
-unsafe impl Sync for CSeqMap {}
 
 impl CSeqMap {
     // SSeqMapSelector flags
@@ -210,42 +206,40 @@ impl CSeqMap {
         self.m_Segments.iter().any(|it| it.seg_type() == r#type)
     }
 
-    fn empty(owner: Arc<dyn Any + Send + Sync>) -> Self {
+    fn empty() -> Self {
         CSeqMap {
             m_Segments: vec![],
             m_Resolved: AtomicUsize::new(0),
             m_Mol: CSeq_inst::eMol_not_set,
             m_SequenceClass: eSequenceClass_none,
             m_SeqLength: AtomicU32::new(kInvalidSeqPos),
-            m_Owner: owner,
+            m_TSE: None,
         }
     }
 
     /// `CSeqMap(const CSeq_loc& ref)`
     fn from_loc(r#ref: &CSeq_loc) -> Result<Self, CException> {
-        let owner = Arc::new(r#ref.clone());
-        let mut ret = Self::empty(owner.clone());
+        let mut ret = Self::empty();
         ret.x_add_end();
-        ret.x_add_loc(&owner)?;
+        ret.x_add_loc(&CPart::new(Arc::new(r#ref.clone())))?;
         ret.x_add_end();
         Ok(ret)
     }
 
     /// `CreateSeqMapForBioseq`, `CSeqMap(const CSeq_inst& inst)`. `chunks` stand for the literals without
     /// data of a sequence that is loaded in parts, or for the data of one without `seq_data`.
-    /// `owner` keeps `seq`.
-    pub fn create_seq_map_for_bioseq(seq: &CBioseq, owner: Arc<dyn Any + Send + Sync>, chunks: Vec<Arc<CChunk>>) -> Result<Self, CException> {
+    pub fn create_seq_map_for_bioseq(seq: &CPart<CBioseq>, chunks: Vec<Arc<CChunk>>) -> Result<Self, CException> {
         let inst = &seq.inst;
-        let mut ret = Self::empty(owner);
+        let mut ret = Self::empty();
         ret.x_add_end();
         ret.m_Mol = inst.mol;
         ret.m_SequenceClass = CBioseq_Info::get_sequence_class(seq);
         let mut seq_length = inst.length.unwrap_or(kInvalidSeqPos);
         let is_set_length = inst.length.is_some();
         let mut chunks = chunks.into_iter();
-        if let Some(data) = &inst.seq_data {
+        if let Some(data) = seq.find(|seq| seq.inst.seq_data.as_ref()) {
             let length = *CUnassignedMember::get(&inst.length, "CSeq_inst::GetLength()", "NCBI-Sequence::Seq-inst.length")?;
-            if !matches!(data, CSeq_data::e_Gap(_)) {
+            if !matches!(&*data, CSeq_data::e_Gap(_)) {
                 ret.x_add_data(data, length);
             } else {
                 ret.x_add_gap(length, false, ERefObject::Data(data));
@@ -253,16 +247,16 @@ impl CSeqMap {
         } else if let Some(ext) = &inst.ext {
             match ext {
                 CSeq_ext::e_Seg(seg) => {
-                    for iter in &seg.0 {
-                        ret.x_add_loc(iter)?;
+                    for i in 0..seg.0.len() {
+                        ret.x_add_loc(&PART!(seq, seq => Some(CSeq_ext::e_Seg(seg)) = &seq.inst.ext, &seg.0[i]))?;
                     }
                 }
-                CSeq_ext::e_Ref(r) => ret.x_add_loc(&r.0)?,
+                CSeq_ext::e_Ref(_) => ret.x_add_loc(&PART!(seq, seq => Some(CSeq_ext::e_Ref(r)) = &seq.inst.ext, &r.0))?,
                 CSeq_ext::e_Delta(delta) => {
-                    for iter in &delta.0 {
+                    for (i, iter) in delta.0.iter().enumerate() {
                         match (iter, chunks.next()) {
                             (CDelta_seq::e_Literal(lit), Some(chunk)) => ret.x_add_chunk(lit.length, chunk),
-                            _ => ret.x_add_delta_seq(iter)?,
+                            _ => ret.x_add_delta_seq(&PART!(seq, seq => Some(CSeq_ext::e_Delta(delta)) = &seq.inst.ext, &delta.0[i]))?,
                         }
                     }
                 }
@@ -304,7 +298,8 @@ impl CSeqMap {
     }
 
     /// `SetRegionInChunk`: this part of the sequence is in a chunk
-    pub(super) fn set_region_in_chunk(&mut self, seq: &CBioseq, chunk: &Arc<CTSE_Chunk_Info>, mut pos: TSeqPos, mut length: TSeqPos) -> Result<(), CException> {
+    pub(super) fn set_region_in_chunk(&mut self, tse: &Arc<CTSE_Info>, seq: usize, chunk: &Arc<CTSE_Chunk_Info>, mut pos: TSeqPos, mut length: TSeqPos) -> Result<(), CException> {
+        self.m_TSE = Some(tse.clone());
         if length == kInvalidSeqPos {
             length = self.m_SeqLength.load(Relaxed);
         }
@@ -486,36 +481,34 @@ impl CSeqMap {
         }
     }
 
-    pub(super) fn x_get_seq_data(&self, seg: &CSegment) -> Result<&CSeq_data, CException> {
-        unsafe {
-            match (&seg.m_RefObject, seg.seg_type()) {
-                (ERefObject::Data(data), eSeqData | eSeqGap) => return Ok(&**data),
-                (ERefObject::Chunk(chunk), eSeqData) => return (*Arc::as_ptr(chunk)).get(),
-                (ERefObject::SplitChunk(chunk, seq), eSeqData) => {
-                    return (*Arc::as_ptr(chunk)).x_get_seq_data(*seq, seg.m_Position.load(Relaxed), seg.m_Length.load(Relaxed));
-                }
-                (_, eSeqData) => NCBI_THROW!(CSeqMapException, eNullPointer, "null object pointer"),
-                (ERefObject::Literal(literal), eSeqGap) => {
-                    if let Some(data) = &(**literal).seq_data {
-                        return Ok(data);
-                    }
-                }
-                _ => {}
+    pub(super) fn x_get_seq_data<'a>(&self, seg: &'a CSegment) -> Result<&'a CSeq_data, CException> {
+        match (&seg.m_RefObject, seg.seg_type()) {
+            (ERefObject::Data(data), eSeqData | eSeqGap) => return Ok(data),
+            (ERefObject::Chunk(chunk), eSeqData) => return chunk.get(),
+            (ERefObject::SplitChunk(chunk, seq), eSeqData) => {
+                return chunk.x_get_seq_data(*seq, seg.m_Position.load(Relaxed), seg.m_Length.load(Relaxed));
             }
+            (_, eSeqData) => NCBI_THROW!(CSeqMapException, eNullPointer, "null object pointer"),
+            (ERefObject::Literal(literal), eSeqGap) => {
+                if let Some(data) = &literal.seq_data {
+                    return Ok(data);
+                }
+            }
+            _ => {}
         }
         NCBI_THROW!(CSeqMapException, eSegmentTypeError, "Invalid segment type")
     }
 
-    pub(super) fn x_get_seq_literal(&self, seg: &CSegment) -> Option<&CSeq_literal> {
-        match seg.m_RefObject {
-            ERefObject::Literal(literal) => Some(unsafe { &*literal }),
+    pub(super) fn x_get_seq_literal<'a>(&self, seg: &'a CSegment) -> Option<&'a CSeq_literal> {
+        match &seg.m_RefObject {
+            ERefObject::Literal(literal) => Some(literal),
             _ => None,
         }
     }
 
-    pub(super) fn x_get_ref_seqid(&self, seg: &CSegment) -> Result<&CSeq_id, CException> {
-        match seg.m_RefObject {
-            ERefObject::Id(id) if seg.m_SegType == eSeqRef => Ok(unsafe { &*id }),
+    pub(super) fn x_get_ref_seqid<'a>(&self, seg: &'a CSegment) -> Result<&'a CSeq_id, CException> {
+        match &seg.m_RefObject {
+            ERefObject::Id(id) if seg.m_SegType == eSeqRef => Ok(id),
             _ => NCBI_THROW!(CSeqMapException, eSegmentTypeError, "Invalid segment type"),
         }
     }
@@ -681,7 +674,7 @@ impl CSeqMap {
         Ok(Arc::new(ret))
     }
 
-    fn x_add_ref(&mut self, id: &CSeq_id, ref_pos: TSeqPos, len: TSeqPos, strand: Option<ENa_strand>) {
+    fn x_add_ref(&mut self, id: CPart<CSeq_id>, ref_pos: TSeqPos, len: TSeqPos, strand: Option<ENa_strand>) {
         let mut ret = CSegment::new(eSeqRef, len, false);
         ret.m_RefObject = ERefObject::Id(id);
         ret.m_RefPosition = ref_pos;
@@ -703,7 +696,7 @@ impl CSeqMap {
         self.m_Segments.push(ret);
     }
 
-    fn x_add_data(&mut self, data: &CSeq_data, len: TSeqPos) {
+    fn x_add_data(&mut self, data: CPart<CSeq_data>, len: TSeqPos) {
         let mut ret = CSegment::new(eSeqData, len, false);
         ret.m_RefObject = ERefObject::Data(data);
         self.m_Segments.push(ret);
@@ -715,46 +708,41 @@ impl CSeqMap {
         self.m_Segments.push(ret);
     }
 
-    fn x_add_interval(&mut self, r#ref: &CSeq_interval) {
-        self.x_add_ref(&r#ref.id, r#ref.from, r#ref.get_length(), r#ref.strand);
+    fn x_add_interval(&mut self, r#ref: &CPart<CSeq_interval>) {
+        self.x_add_ref(r#ref.map(|int| &int.id), r#ref.from, r#ref.get_length(), r#ref.strand);
     }
 
-    fn x_add_literal(&mut self, seq: &CSeq_literal) {
+    fn x_add_literal(&mut self, seq: CPart<CSeq_literal>) {
         let is_unknown_len = matches!(&seq.fuzz, Some(CInt_fuzz::e_Lim(lim)) if *lim == CInt_fuzz::eLim_unk);
-        match &seq.seq_data {
-            None | Some(CSeq_data::e_Gap(_)) => self.x_add_gap(seq.length, is_unknown_len, ERefObject::Literal(seq)),
+        match seq.find(|seq| seq.seq_data.as_ref().filter(|data| !matches!(data, CSeq_data::e_Gap(_)))) {
+            None => self.x_add_gap(seq.length, is_unknown_len, ERefObject::Literal(seq)),
             Some(data) => self.x_add_data(data, seq.length),
         }
     }
 
-    fn x_add_loc(&mut self, loc: &CSeq_loc) -> Result<(), CException> {
-        match loc {
+    fn x_add_loc(&mut self, loc: &CPart<CSeq_loc>) -> Result<(), CException> {
+        match &**loc {
             CSeq_loc::e_not_set | CSeq_loc::e_Null(_) | CSeq_loc::e_Empty(_) => self.x_add_gap(0, false, ERefObject::Null),
-            CSeq_loc::e_Whole(id) => self.x_add_ref(id, 0, kInvalidSeqPos, None),
-            CSeq_loc::e_Int(int) => self.x_add_interval(int),
-            CSeq_loc::e_Pnt(pnt) => self.x_add_ref(&pnt.id, pnt.point, 1, pnt.strand),
-            CSeq_loc::e_Packed_int(ints) => ints.0.iter().for_each(|it| self.x_add_interval(it)),
-            CSeq_loc::e_Packed_pnt(pnts) => pnts.points.iter().for_each(|it| self.x_add_ref(&pnts.id, *it, 1, pnts.strand)),
-            CSeq_loc::e_Mix(mix) => {
-                for it in &mix.0 {
-                    self.x_add_loc(it)?;
-                }
+            CSeq_loc::e_Whole(_) => self.x_add_ref(PART!(loc, loc => CSeq_loc::e_Whole(id) = loc, id), 0, kInvalidSeqPos, None),
+            CSeq_loc::e_Int(_) => self.x_add_interval(&PART!(loc, loc => CSeq_loc::e_Int(int) = loc, int)),
+            CSeq_loc::e_Pnt(pnt) => self.x_add_ref(PART!(loc, loc => CSeq_loc::e_Pnt(pnt) = loc, &pnt.id), pnt.point, 1, pnt.strand),
+            CSeq_loc::e_Packed_int(_) => PART!(loc, loc => CSeq_loc::e_Packed_int(ints) = loc, &ints.0).elements().for_each(|it| self.x_add_interval(&it)),
+            CSeq_loc::e_Packed_pnt(pnts) => {
+                let id = PART!(loc, loc => CSeq_loc::e_Packed_pnt(pnts) = loc, &pnts.id);
+                pnts.points.iter().for_each(|it| self.x_add_ref(id.clone(), *it, 1, pnts.strand));
             }
-            CSeq_loc::e_Equiv(equiv) => {
-                for it in &equiv.0 {
-                    self.x_add_loc(it)?;
-                }
-            }
+            CSeq_loc::e_Mix(_) => PART!(loc, loc => CSeq_loc::e_Mix(mix) = loc, &mix.0).elements().try_for_each(|it| self.x_add_loc(&it))?,
+            CSeq_loc::e_Equiv(_) => PART!(loc, loc => CSeq_loc::e_Equiv(equiv) = loc, &equiv.0).elements().try_for_each(|it| self.x_add_loc(&it))?,
             CSeq_loc::e_Bond(_) => NCBI_THROW!(CSeqMapException, eDataError = "eSeqDataError", "e_Bond is not allowed as a reference type"),
             CSeq_loc::e_Feat(_) => NCBI_THROW!(CSeqMapException, eDataError = "eSeqDataError", "e_Feat is not allowed as a reference type"),
         }
         Ok(())
     }
 
-    fn x_add_delta_seq(&mut self, seq: &CDelta_seq) -> Result<(), CException> {
-        match seq {
-            CDelta_seq::e_Loc(loc) => self.x_add_loc(loc)?,
-            CDelta_seq::e_Literal(literal) => self.x_add_literal(literal),
+    fn x_add_delta_seq(&mut self, seq: &CPart<CDelta_seq>) -> Result<(), CException> {
+        match &**seq {
+            CDelta_seq::e_Loc(_) => self.x_add_loc(&PART!(seq, seq => CDelta_seq::e_Loc(loc) = seq, loc))?,
+            CDelta_seq::e_Literal(_) => self.x_add_literal(PART!(seq, seq => CDelta_seq::e_Literal(literal) = seq, literal)),
             CDelta_seq::e_not_set => NCBI_THROW!(CSeqMapException, eDataError = "eSeqDataError", "Can not add empty Delta-seq"),
         }
         Ok(())

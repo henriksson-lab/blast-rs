@@ -85,7 +85,7 @@ impl CSeedTopApp {
         set_diag_post_prefix(b"seedtop");
 
         /*** Process the command line arguments ***/
-        let mut f_pattern = args.get(kPattern)?.as_input_file()?;
+        let f_pattern = args.get(kPattern)?.as_input_file()?;
         let f_output = args.get(kOutput)?.as_output_file(0)?;
 
         /*** Initialize the scope ***/
@@ -115,7 +115,7 @@ impl CSeedTopApp {
 
         /*** Process the input ***/
         loop {
-            let pattern = s_read_pattern(&mut f_pattern)?;
+            let pattern = s_read_pattern(&mut f_pattern.lock())?;
             if pattern.pattern.is_empty() {
                 break;
             }

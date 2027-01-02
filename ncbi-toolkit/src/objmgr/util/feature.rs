@@ -889,7 +889,7 @@ impl CFeatTree {
         for xref in xrefs {
             let Some(CFeat_id::e_Local(id)) = &xref.id else { continue };
             for it in tse.x_get_features_by_id(CSeqFeatData_E_Choice::e_not_set, parent_type, id, eFeatId_id, src_annot)? {
-                let Some(parent) = find_info(it) else { continue };
+                let Some(parent) = find_info(&it) else { continue };
                 let quality = sx_get_parent_type_quality(self.m_InfoArray[parent].get_subtype(), info.get_subtype());
                 if quality > ret.0 {
                     ret = (quality, Some(parent));
@@ -910,7 +910,7 @@ impl CFeatTree {
                             genes.extend(tse.x_get_features_by_locus(locus, tag, src_annot)?);
                         }
                     }
-                    return Ok((kByLocusParentQuality, genes.into_iter().find_map(find_info)));
+                    return Ok((kByLocusParentQuality, genes.iter().find_map(|x| find_info(x))));
                 }
             }
         }

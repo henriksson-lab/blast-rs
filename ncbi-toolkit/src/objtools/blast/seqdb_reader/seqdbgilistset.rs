@@ -39,8 +39,7 @@ impl CSeqDBNodeFileIdList {
 
         let file = memlease.get_file_data();
 
-        let list = CSeqDBGiList::new();
-        let m = list.m();
+        let mut m = SGiListData::default();
         let mut in_order = false;
 
         match list_type {
@@ -52,7 +51,7 @@ impl CSeqDBNodeFileIdList {
         if in_order {
             m.m_current_order = ESortOrder::eGi;
         }
-        Ok(list)
+        Ok(CSeqDBGiList::from_data(m))
     }
 }
 
@@ -238,7 +237,7 @@ impl CSeqDBGiListSet {
             return Ok(());
         }
         let is_v5 = lmdb_set.is_blast_db_version5();
-        if user_list.get_num_sis() > 0 && s_verify_seqidlist(user_list.get_list_info(), volset, lmdb_set)? {
+        if user_list.get_num_sis() > 0 && s_verify_seqidlist(&user_list.get_list_info(), volset, lmdb_set)? {
             s_process_positive_seq_ids_for_v5(user_list)?;
         }
         if user_list.get_num_tax_ids() > 0 && !is_v5 {
@@ -256,9 +255,9 @@ impl CSeqDBGiListSet {
                 }
             }
             if user_list.get_num_tax_ids() > 0 {
-                let oids = user_list.set_oids_for_tax_ids_list();
-                let tax_ids = user_list.set_tax_ids_list();
-                lmdb_set.tax_ids_to_oids(tax_ids, oids)?;
+                let list = &mut user_list.m_mut().m_tax_ids_oids;
+                list.oids.clear();
+                lmdb_set.tax_ids_to_oids(&mut list.tax_ids, &mut list.oids)?;
             }
             if user_list.get_num_gis() == 0 && user_list.get_num_tis() == 0 && user_list.get_num_pigs() == 0 {
                 return Ok(());
@@ -293,7 +292,7 @@ impl CSeqDBGiListSet {
             return Ok(());
         }
         let is_v5 = lmdb_set.is_blast_db_version5();
-        if neg_list.get_num_sis() > 0 && s_verify_seqidlist(neg_list.get_list_info(), volset, lmdb_set)? {
+        if neg_list.get_num_sis() > 0 && s_verify_seqidlist(&neg_list.get_list_info(), volset, lmdb_set)? {
             s_process_negative_seq_ids_for_v5(neg_list)?;
         }
         if neg_list.get_num_tax_ids() > 0 && !is_v5 {
@@ -303,13 +302,12 @@ impl CSeqDBGiListSet {
         if is_v5 {
             // As in the original, either of these replaces what is in the list of OIDs.
             if neg_list.get_num_sis() > 0 {
-                let oids = neg_list.set_excluded_oids();
-                lmdb_set.negative_seq_ids_to_oids(neg_list.get_si_list(), oids)?;
+                let m = &mut *neg_list.m_mut();
+                lmdb_set.negative_seq_ids_to_oids(&m.m_sis, &mut m.m_excluded_oids)?;
             }
             if neg_list.get_num_tax_ids() > 0 {
-                let oids = neg_list.set_excluded_oids();
-                let tax_ids = neg_list.set_tax_ids_list();
-                lmdb_set.negative_tax_ids_to_oids(tax_ids, oids)?;
+                let m = &mut *neg_list.m_mut();
+                lmdb_set.negative_tax_ids_to_oids(&mut m.m_tax_ids, &mut m.m_excluded_oids)?;
             }
             if neg_list.get_num_gis() == 0 && neg_list.get_num_tis() == 0 && neg_list.get_num_pigs() == 0 {
                 return Ok(());
@@ -323,19 +321,13 @@ impl CSeqDBGiListSet {
         if neg_list.get_num_pigs() > 0 {
             let pigs = CSeqDBGiList::new();
             pigs.reserve_pigs(neg_list.get_num_pigs() as usize);
-            for p in neg_list.get_pig_list() {
+            for p in neg_list.get_pig_list().iter() {
                 pigs.add_pig(*p);
             }
             for v in volset.vols() {
                 v.ids_to_oids(&pigs)?;
             }
-            let exclude_oid_list = neg_list.set_excluded_oids();
-            for o in 0..pigs.get_num_pigs() {
-                let pig = pigs.get_pig_oid(o);
-                if pig.oid != -1 {
-                    exclude_oid_list.push(pig.oid);
-                }
-            }
+            neg_list.m_mut().m_excluded_oids.extend(pigs.m().m_pigs_oids.iter().map(|pig| pig.oid).filter(|oid| *oid != -1));
         }
 
         // We don't bother to sort these since every volume must be examined for all ids.

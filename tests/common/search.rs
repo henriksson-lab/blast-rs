@@ -202,6 +202,9 @@ unsafe extern "C-unwind" fn construct(s: *mut CBlastSeqSrc, arg: *mut c_void) ->
 }
 /// The same functions for the port
 struct Ours(*mut Db);
+// SAFETY: both sides search in one thread with it
+unsafe impl Send for Ours {}
+unsafe impl Sync for Ours {}
 impl Ours { fn at(&self) -> *mut c_void { self.0.cast() } }
 impl BlastSeqSrcImpl for Ours {
     fn copy(&self) -> Option<Box<dyn BlastSeqSrcImpl>> { Some(Box::new(Ours(self.0))) }

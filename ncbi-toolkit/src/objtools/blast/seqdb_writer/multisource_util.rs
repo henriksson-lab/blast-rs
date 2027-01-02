@@ -33,15 +33,15 @@ impl CInputGiList {
     pub fn new(capacity: i32) -> Self {
         let m_List = Arc::new(CSeqDBGiList::new());
         if capacity > 0 {
-            m_List.m().m_gis_oids.reserve(capacity as usize);
+            m_List.m_mut().m_gis_oids.reserve(capacity as usize);
         }
-        m_List.m().m_current_order = ESortOrder::eGi;
+        m_List.m_mut().m_current_order = ESortOrder::eGi;
         CInputGiList { m_List, m_Last: ZERO_GI }
     }
 
     /// Append a GI, with its OID or -1. Keeps track of whether the list is sorted.
     pub fn append_gi(&mut self, gi: TGi, oid: i32) {
-        let m = self.m_List.m();
+        let mut m = self.m_List.m_mut();
         if m.m_current_order == ESortOrder::eGi {
             if self.m_Last > gi {
                 m.m_current_order = ESortOrder::eNone;
@@ -55,7 +55,7 @@ impl CInputGiList {
 
     /// Append a Seq-id, with its OID or -1.
     pub fn append_si(&mut self, si: &string, oid: i32) -> Result<(), CException> {
-        let m = self.m_List.m();
+        let mut m = self.m_List.m_mut();
         m.m_current_order = ESortOrder::eNone;
         let str_id = seq_db_simplify_accession_string(si)?;
         if !str_id.is_empty() {

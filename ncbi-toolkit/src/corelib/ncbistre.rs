@@ -405,30 +405,86 @@ impl CNcbiIstream {
     }
 }
 
-/// `CNcbiIstream&`, or the pointer to one, that is kept: all copies are the same stream. As in the original only one
-/// thread may use it.
+/// `CNcbiIstream&`, or the pointer to one, that is kept: all copies are the same stream.
 #[derive(Clone)]
-pub struct CNcbiIstreamRef(std::sync::Arc<std::cell::UnsafeCell<CNcbiIstream>>);
-
-unsafe impl Send for CNcbiIstreamRef {}
-unsafe impl Sync for CNcbiIstreamRef {}
+pub struct CNcbiIstreamRef(std::sync::Arc<std::sync::Mutex<CNcbiIstream>>);
 
 impl From<CNcbiIstream> for CNcbiIstreamRef {
     fn from(is: CNcbiIstream) -> Self {
-        CNcbiIstreamRef(std::sync::Arc::new(std::cell::UnsafeCell::new(is)))
+        CNcbiIstreamRef(std::sync::Arc::new(std::sync::Mutex::new(is)))
     }
 }
 
-impl std::ops::Deref for CNcbiIstreamRef {
-    type Target = CNcbiIstream;
-    fn deref(&self) -> &CNcbiIstream {
-        unsafe { &*self.0.get() }
+impl CNcbiIstreamRef {
+    /// The stream, for functions that take one. Nothing else may use a copy of this until the result is dropped: that would wait forever.
+    pub fn lock(&self) -> std::sync::MutexGuard<'_, CNcbiIstream> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
-}
 
-impl std::ops::DerefMut for CNcbiIstreamRef {
-    fn deref_mut(&mut self) -> &mut CNcbiIstream {
-        unsafe { &mut *self.0.get() }
+    // The same as in the stream; each has the lock only for itself
+
+    pub fn is_seekable(&self) -> bool {
+        self.lock().is_seekable()
+    }
+
+    pub fn is_blank(&self) -> bool {
+        self.lock().is_blank()
+    }
+
+    pub fn good(&self) -> bool {
+        self.lock().good()
+    }
+
+    pub fn eof(&self) -> bool {
+        self.lock().eof()
+    }
+
+    pub fn fail(&self) -> bool {
+        self.lock().fail()
+    }
+
+    pub fn bad(&self) -> bool {
+        self.lock().bad()
+    }
+
+    pub fn check_failure(&self) -> Result<(), CException> {
+        self.lock().check_failure()
+    }
+
+    pub fn clear(&self) {
+        self.lock().clear();
+    }
+
+    pub fn read_rest(&self) -> string {
+        self.lock().read_rest()
+    }
+
+    pub fn sgetn(&self, buf: &mut [u8]) -> usize {
+        self.lock().sgetn(buf)
+    }
+
+    pub fn read(&self, buf: &mut [u8]) -> usize {
+        self.lock().read(buf)
+    }
+
+    pub fn peek(&self) -> Option<u8> {
+        self.lock().peek()
+    }
+
+    pub fn get(&self) -> Option<u8> {
+        self.lock().get()
+    }
+
+    pub fn getline_n(&self, n: usize) -> (string, usize) {
+        self.lock().getline_n(n)
+    }
+
+    pub fn unget(&self) {
+        self.lock().unget();
+    }
+
+    pub fn pushback(&self, data: &[u8]) {
+        self.lock().pushback(data);
     }
 }
 

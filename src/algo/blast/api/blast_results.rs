@@ -17,9 +17,7 @@ use ncbi_toolkit::objects::seq::seqlocinfo::{TMaskedQueryRegions, TSeqLocInfoVec
 use ncbi_toolkit::objects::seqalign::*;
 use ncbi_toolkit::objects::seqloc::{CSeq_id, seq_id::E_SIC};
 use ncbi_toolkit::{NCBI_THROW, STR};
-use std::cell::{Ref, RefCell, RefMut};
-use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 /// Class used to return ancillary data from a blast search, i.e. information that is not the list of
 /// hits/scores but rather some of the statistics
@@ -119,22 +117,46 @@ impl Clone for CBlastAncillaryData {
     }
 }
 
+fn x_read<T>(data: &RwLock<T>) -> RwLockReadGuard<'_, T> {
+    data.read().unwrap_or_else(|e| e.into_inner())
+}
+
+fn x_write<T>(data: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
+    data.write().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The alignments of a query, to modify: nothing else can use them until this is dropped.
+pub struct CSeqAlignSet_Ref<'a>(RwLockWriteGuard<'a, Option<Arc<CSeq_align_set>>>);
+
+impl std::ops::Deref for CSeqAlignSet_Ref<'_> {
+    type Target = CSeq_align_set;
+    fn deref(&self) -> &CSeq_align_set {
+        self.0.as_ref().expect("there are alignments")
+    }
+}
+
+impl std::ops::DerefMut for CSeqAlignSet_Ref<'_> {
+    fn deref_mut(&mut self) -> &mut CSeq_align_set {
+        Arc::make_mut(self.0.as_mut().expect("there are alignments"))
+    }
+}
+
 /// Search Results for One Query.
 pub struct CSearchResults {
     /// this query's id
     m_QueryId: Option<CSeq_id>,
     /// alignments for this query
-    m_Alignment: RefCell<Option<Arc<CSeq_align_set>>>,
+    m_Alignment: RwLock<Option<Arc<CSeq_align_set>>>,
     /// error/warning messages for this query
     m_Errors: TQueryMessages,
     /// this query's masked regions
-    m_Masks: RefCell<TMaskedQueryRegions>,
+    m_Masks: RwLock<TMaskedQueryRegions>,
     /// the matching subject masks
-    m_SubjectMasks: RefCell<TSeqLocInfoVector>,
+    m_SubjectMasks: RwLock<TSeqLocInfoVector>,
     /// non-alignment ancillary data for this query
     m_AncillaryData: Option<Arc<CBlastAncillaryData>>,
     /// RID.
-    m_RID: RefCell<string>,
+    m_RID: RwLock<string>,
     /// PHI-BLAST information.
     m_PhiQueryInfo: Option<SPHIQueryInfo>,
 }
@@ -144,39 +166,39 @@ impl CSearchResults {
     pub fn new(query: Option<CSeq_id>, align: Option<Arc<CSeq_align_set>>, errs: TQueryMessages, ancillary_data: Option<Arc<CBlastAncillaryData>>, query_masks: Option<&TMaskedQueryRegions>, phi_query_info: Option<CCoreRef<SPHIQueryInfo>>) -> Self {
         CSearchResults {
             m_QueryId: query,
-            m_Alignment: RefCell::new(align),
+            m_Alignment: RwLock::new(align),
             m_Errors: errs,
-            m_Masks: RefCell::new(query_masks.cloned().unwrap_or_default()),
-            m_SubjectMasks: RefCell::default(),
+            m_Masks: RwLock::new(query_masks.cloned().unwrap_or_default()),
+            m_SubjectMasks: RwLock::default(),
             m_AncillaryData: ancillary_data,
-            m_RID: RefCell::default(),
+            m_RID: RwLock::default(),
             m_PhiQueryInfo: phi_query_info.map(|info| SPHIQueryInfo::clone(&info)),
         }
     }
 
     /// Sets the RID for these results.
     pub fn set_rid(&self, rid: &string) {
-        self.m_RID.borrow_mut().clone_from(rid);
+        x_write(&self.m_RID).clone_from(rid);
     }
 
     /// Returns the RID
     pub fn get_rid(&self) -> string {
-        self.m_RID.borrow().clone()
+        x_read(&self.m_RID).clone()
     }
 
     /// Accessor for the Seq-align results
     pub fn get_seq_align(&self) -> Option<Arc<CSeq_align_set>> {
-        self.m_Alignment.borrow().clone()
+        x_read(&self.m_Alignment).clone()
     }
 
     /// Accessor for the Seq-align results to modify; copies them if somebody else has them too.
-    pub fn set_seq_align(&self) -> Option<RefMut<'_, CSeq_align_set>> {
-        RefMut::filter_map(self.m_Alignment.borrow_mut(), |a| a.as_mut().map(Arc::make_mut)).ok()
+    pub fn set_seq_align(&self) -> Option<CSeqAlignSet_Ref<'_>> {
+        Some(x_write(&self.m_Alignment)).filter(|a| a.is_some()).map(CSeqAlignSet_Ref)
     }
 
     /// Return true if there are any alignments for this query
     pub fn has_alignments(&self) -> bool {
-        self.m_Alignment.borrow().as_ref().and_then(|a| a.first()).is_some_and(|a| !matches!(a.segs, CSeq_align_C_Segs::e_not_set))
+        x_read(&self.m_Alignment).as_ref().and_then(|a| a.first()).is_some_and(|a| !matches!(a.segs, CSeq_align_C_Segs::e_not_set))
     }
 
     /// Accessor for the query's sequence identifier
@@ -232,23 +254,23 @@ impl CSearchResults {
     }
 
     /// Retrieve the masked query regions
-    pub fn get_masked_query_regions(&self) -> Ref<'_, TMaskedQueryRegions> {
-        self.m_Masks.borrow()
+    pub fn get_masked_query_regions(&self) -> RwLockReadGuard<'_, TMaskedQueryRegions> {
+        x_read(&self.m_Masks)
     }
 
     /// Mutator for the masked query regions, intended to be used by CSearchResultSet
     pub fn set_masked_query_regions(&self, flt_query_regions: &TMaskedQueryRegions) {
-        self.m_Masks.borrow_mut().clone_from(flt_query_regions);
+        x_write(&self.m_Masks).clone_from(flt_query_regions);
     }
 
     /// Retrieve the subject masks: one element per subject that has any
-    pub fn get_subject_masks(&self) -> Ref<'_, TSeqLocInfoVector> {
-        self.m_SubjectMasks.borrow()
+    pub fn get_subject_masks(&self) -> RwLockReadGuard<'_, TSeqLocInfoVector> {
+        x_read(&self.m_SubjectMasks)
     }
 
     /// Load the subject masks
     pub fn set_subject_masks(&self, subj_masks: &TSeqLocInfoVector) {
-        self.m_SubjectMasks.borrow_mut().clone_from(subj_masks);
+        x_write(&self.m_SubjectMasks).clone_from(subj_masks);
     }
 
     /// Accessor for the pattern information
@@ -261,7 +283,7 @@ impl CSearchResults {
         if !self.has_alignments() {
             return Ok(());
         }
-        let mut alignment = self.m_Alignment.borrow_mut();
+        let mut alignment = x_write(&self.m_Alignment);
         if max_size == 0 {
             *alignment = None;
             return Ok(());
@@ -311,7 +333,7 @@ pub struct CSearchResultSet {
     /// Number of queries
     m_NumQueries: usize,
     /// Vector of results.
-    m_Results: Vec<Rc<CSearchResults>>,
+    m_Results: Vec<Arc<CSearchResults>>,
     /// True if this is a PHI BLAST search
     m_IsPhiBlast: bool,
     /// Vector of all the query masks
@@ -375,7 +397,7 @@ impl CSearchResultSet {
 
         let msg_vec = msg_vec.0.into_iter().chain(std::iter::repeat_with(TQueryMessages::default));
         for (((query, align), msg), ancillary) in queries.into_iter().zip(aligns).zip(msg_vec).zip(ancillary_data) {
-            r.m_Results.push(Rc::new(CSearchResults::new(query, align, msg, ancillary, None, phi_query_info)));
+            r.m_Results.push(Arc::new(CSearchResults::new(query, align, msg, ancillary, None, phi_query_info)));
         }
 
         if let Some(query_masks) = query_masks {
@@ -385,12 +407,12 @@ impl CSearchResultSet {
     }
 
     /// `operator[](size_type)`: Allow array-like access with integer indices to CSearchResults contained by this object
-    pub fn at(&self, i: usize) -> &Rc<CSearchResults> {
+    pub fn at(&self, i: usize) -> &Arc<CSearchResults> {
         &self.m_Results[i]
     }
 
     /// Retrieve results for a query-subject pair
-    pub fn get_results(&self, qi: usize, si: usize) -> Result<&Rc<CSearchResults>, CException> {
+    pub fn get_results(&self, qi: usize, si: usize) -> Result<&Arc<CSearchResults>, CException> {
         if self.m_ResultType != eSequenceComparison {
             NCBI_THROW!(CBlastException, eNotSupported, "Invalid method accessed");
         }
@@ -398,7 +420,7 @@ impl CSearchResultSet {
     }
 
     /// `operator[](const CSeq_id&)`: Allow array-like access with CSeq_id indices to CSearchResults contained by this object
-    pub fn by_id(&self, ident: &CSeq_id) -> Result<Option<&Rc<CSearchResults>>, CException> {
+    pub fn by_id(&self, ident: &CSeq_id) -> Result<Option<&Arc<CSearchResults>>, CException> {
         if self.m_ResultType != eDatabaseSearch {
             NCBI_THROW!(CBlastException, eNotSupported, "Invalid method accessed");
         }
@@ -460,7 +482,7 @@ impl CSearchResultSet {
         self.size() == 0
     }
 
-    pub fn iter(&self) -> std::slice::Iter<'_, Rc<CSearchResults>> {
+    pub fn iter(&self) -> std::slice::Iter<'_, Arc<CSearchResults>> {
         self.m_Results.iter()
     }
 
@@ -471,7 +493,7 @@ impl CSearchResultSet {
     }
 
     /// Add a value to the back of this container
-    pub fn push_back(&mut self, element: Rc<CSearchResults>) {
+    pub fn push_back(&mut self, element: Arc<CSearchResults>) {
         self.m_Results.push(element);
         self.m_NumQueries += 1;
     }

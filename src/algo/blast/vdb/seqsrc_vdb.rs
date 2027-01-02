@@ -1,5 +1,5 @@
 //! Port of `include/algo/blast/vdb/seqsrc_vdb.h` and `src/algo/blast/vdb/seqsrc_vdb.c` (NCBI BLAST+ 2.17.0): the BlastSeqSrc for SRA runs.
-use core::cell::RefCell;
+use std::sync::Mutex;
 use crate::algo::blast::core::c_array::SeqBytes;
 use crate::algo::blast::core::c_array::CText;
 use super::common_priv::*;
@@ -22,37 +22,37 @@ fn s_overflow4(retval: u64) -> i32 {
 /// The data, which the core's reads change, and the names of the runs, which it borrows
 pub struct SVDBSource {
     names: Option<CText>,
-    pub data: RefCell<TVDBData>,
+    pub data: Mutex<TVDBData>,
 }
 
 impl From<Box<TVDBData>> for SVDBSource {
     fn from(data: Box<TVDBData>) -> Self {
-        SVDBSource { names: if data.isInitialized { data.names.clone() } else { None }, data: RefCell::new(*data) }
+        SVDBSource { names: if data.isInitialized { data.names.clone() } else { None }, data: Mutex::new(*data) }
     }
 }
 
 impl BlastSeqSrcImpl for SVDBSource {
     /// Retrieves the number of sequences.
     fn get_num_seqs(&self) -> i32 {
-        let vdb_data = &*self.data.borrow();
+        let vdb_data = &*self.data.lock().unwrap_or_else(|e| e.into_inner());
         s_overflow4(if vdb_data.isInitialized { vdb_data.numSeqs } else { 0 })
     }
 
     /// Retrieves the length of the longest sequence.
     fn get_max_seq_len(&self) -> i32 {
-        let vdb_data = &*self.data.borrow();
+        let vdb_data = &*self.data.lock().unwrap_or_else(|e| e.into_inner());
         s_overflow4(if vdb_data.isInitialized { vdbsrc_get_max_seq_len(vdb_data) } else { 0 })
     }
 
     /// Retrieves the average length of the sequences.
     fn get_avg_seq_len(&self) -> i32 {
-        let vdb_data = &*self.data.borrow();
+        let vdb_data = &*self.data.lock().unwrap_or_else(|e| e.into_inner());
         s_overflow4(if vdb_data.isInitialized { vdbsrc_get_avg_seq_len(vdb_data) } else { 0 })
     }
 
     /// Retrieves the total length of the sequences.
     fn get_tot_len(&self) -> i64 {
-        let vdb_data = &*self.data.borrow();
+        let vdb_data = &*self.data.lock().unwrap_or_else(|e| e.into_inner());
         let retval = if vdb_data.isInitialized { vdbsrc_get_tot_seq_len(vdb_data) } else { 0 };
         if retval > i64::MAX as u64 { VDBSRC_OVERFLOW_RV as i64 } else { retval as i64 }
     }
@@ -65,7 +65,7 @@ impl BlastSeqSrcImpl for SVDBSource {
     /// Retrieves the sequence with the OID and in the encoding of `args`.
     fn get_sequence(&self, args: &mut BlastSeqSrcGetSeqArg) -> i16 {
         let error = BLAST_SEQSRC_ERROR as i16;
-        let vdb_data = &mut *self.data.borrow_mut();
+        let vdb_data = &mut *self.data.lock().unwrap_or_else(|e| e.into_inner());
         let mut vdb_err_msg = kEmptyErrorMsg;
         let oid: oid_t = args.oid;
         let encoding = args.encoding;
@@ -125,12 +125,12 @@ impl BlastSeqSrcImpl for SVDBSource {
 
     /// Retrieves the length of the sequence with the given OID.
     fn get_seq_len(&self, oid: i32) -> i32 {
-        s_overflow4(vdbsrc_get_seq_len(&mut self.data.borrow_mut(), oid as i64 as u64))
+        s_overflow4(vdbsrc_get_seq_len(&mut self.data.lock().unwrap_or_else(|e| e.into_inner()), oid as i64 as u64))
     }
 
     /// Deallocates the sequence buffer.
     fn release_sequence(&self, args: &mut BlastSeqSrcGetSeqArg) {
-        let vdb_data = &mut *self.data.borrow_mut();
+        let vdb_data = &mut *self.data.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(seq) = &mut args.seq {
             blast_sequence_blk_clean(seq);
         }
@@ -141,7 +141,7 @@ impl BlastSeqSrcImpl for SVDBSource {
 
     /// Gets the next sequence for the iterator, whose data the 2na reader then has.
     fn iter_next(&self, itr: &mut BlastSeqSrcIterator) -> i32 {
-        let vdb_data = &mut *self.data.borrow_mut();
+        let vdb_data = &mut *self.data.lock().unwrap_or_else(|e| e.into_inner());
         if !vdb_data.isInitialized {
             return BLAST_SEQSRC_ERROR;
         }
@@ -189,22 +189,22 @@ impl BlastSeqSrcImpl for SVDBSource {
 
     /// Whether the sequences are proteins
     fn get_is_prot(&self) -> Boolean {
-        vdbsrc_get_is_protein(&self.data.borrow()) as Boolean
+        vdbsrc_get_is_protein(&self.data.lock().unwrap_or_else(|e| e.into_inner())) as Boolean
     }
 
     /// Copies the data of the source, for another thread.
     fn copy(&self) -> Option<Box<dyn BlastSeqSrcImpl>> {
-        Some(Box::new(SVDBSource::from(vdbsrc_copy_data(&self.data.borrow(), &mut kEmptyErrorMsg.clone())?)))
+        Some(Box::new(SVDBSource::from(vdbsrc_copy_data(&self.data.lock().unwrap_or_else(|e| e.into_inner()), &mut kEmptyErrorMsg.clone())?)))
     }
 
     /// Whether parts of sequences can be read: only for reference sequences
     fn get_supports_partial_fetching(&self) -> Boolean {
-        self.data.borrow().refSet.is_some() as Boolean
+        self.data.lock().unwrap_or_else(|e| e.into_inner()).refSet.is_some() as Boolean
     }
 
     /// Sets the parts to read of a sequence.
     fn set_seq_range(&self, args: &mut BlastSeqSrcSetRangesArg) {
-        let vdb_data = &mut *self.data.borrow_mut();
+        let vdb_data = &mut *self.data.lock().unwrap_or_else(|e| e.into_inner());
         let num_ranges = args.num_ranges;
         vdb_data.range_list =
             (num_ranges > 0).then(|| TVDBPartialFetchingRanges { oid: args.oid, ranges: args.ranges[..2 * num_ranges as usize].to_vec() });

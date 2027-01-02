@@ -261,10 +261,10 @@ impl CBlastDBAliasApp {
         if args.is_set(dbs) {
             NStr::split(&s_string(args, dbs)?, b" ", &mut retval, 0)?;
         } else if args.is_set(file) {
-            let mut input = args.get(file)?.as_input_file()?;
+            let input = args.get(file)?.as_input_file()?;
             let mut line = string::new();
             loop {
-                ncbi_getline_delims(&mut input, &mut line, b"\n");
+                ncbi_getline_delims(&mut input.lock(), &mut line, b"\n");
                 if input.fail() {
                     break;
                 }
@@ -281,7 +281,7 @@ impl CBlastDBAliasApp {
     }
 
     fn x_convert_seq_idfile(&self, args: &CArgs) -> Result<i32, CException> {
-        let mut input = args.get("seqid_file_in")?.as_input_file()?;
+        let input = args.get("seqid_file_in")?.as_input_file()?;
         let in_filename = s_string(args, "seqid_file_in")?;
         let out_filename = if args.is_set("seqid_file_out") { s_string(args, "seqid_file_out")? } else { STR!(in_filename, ".bsl") };
 
@@ -297,7 +297,7 @@ impl CBlastDBAliasApp {
         let mut seqid_list = Vec::new();
         while !input.fail() {
             let mut line = string::new();
-            ncbi_getline_eol(&mut input, &mut line);
+            ncbi_getline_eol(&mut input.lock(), &mut line);
             input.check_failure()?;
             if !line.is_empty() {
                 if line[0] == b'#' {
@@ -329,12 +329,12 @@ impl CBlastDBAliasApp {
     fn x_run(&self, args: &CArgs, status: &mut i32) -> Result<(), CException> {
         match self.x_get_operation_mode(args) {
             eConvertGiFile => {
-                let mut input = args.get("gi_file_in")?.as_input_file()?;
+                let input = args.get("gi_file_in")?.as_input_file()?;
                 let gi_file_out = if args.is_set("gi_file_out") { s_string(args, "gi_file_out")? } else { STR!(s_string(args, "gi_file_in")?, ".bgl") };
                 // Add scope to ensure the output file is closed (and written) before the check
                 {
                     let mut output = CNcbiOfstream::new(&gi_file_out);
-                    *status = self.convert_gi_file(&mut input, &mut output, None)?;
+                    *status = self.convert_gi_file(&mut input.lock(), &mut output, None)?;
                 }
                 if !CFile::new(&gi_file_out).exists() {
                     NCBI_THROW!(CSeqDBException, eFileErr, STR!(gi_file_out, " not written"));

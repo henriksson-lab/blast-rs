@@ -2,11 +2,12 @@
 //!
 //! What is loaded goes to the lists of `CBioseq_Base_Info`, sequence data stays in the chunk. The index of annotations asks
 //! for the contents (`x_UpdateAnnotIndexContents` is in `tse_info`). Left out: the costs of loading.
+use super::shared_part::CGrowingList;
 use super::annot_type_index::CAnnotType_Index;
 use super::bioseq_base_info::TDescTypeMask;
 use super::objmgr_exception::*;
 use super::snp_annot_info::CTSE_SetObjectInfo;
-use super::tse_info::{CAnnotName, EFeatIdType, TFeatId, eFeatId_id};
+use super::tse_info::{CAnnotName, CTSE_Info, EFeatIdType, TFeatId, eFeatId_id};
 use super::tse_split_info::CTSE_Split_Info;
 use crate::NCBI_THROW;
 use crate::corelib::ncbidiag::{eDiag_Error, err_post};
@@ -17,9 +18,8 @@ use crate::objects::*;
 use crate::util::range::TSeqRange;
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet};
-use std::ptr::null_mut;
-use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering::*};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::atomic::{AtomicBool, Ordering::*};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 pub type TChunkId = i32;
 /// not a chunk, but main Seq-entry
@@ -66,7 +66,7 @@ pub trait CTSEChunkLoadListener: Send + Sync {
 
 pub struct CTSE_Chunk_Info {
     m_ChunkId: TChunkId,
-    m_SplitInfo: AtomicPtr<CTSE_Split_Info>,
+    m_TSE: OnceLock<Weak<CTSE_Info>>,
 
     pub(super) m_DescInfos: Vec<(TDescTypeMask, TPlace)>,
     pub(super) m_AssemblyInfos: Vec<CSeq_id_Handle>,
@@ -84,24 +84,41 @@ pub struct CTSE_Chunk_Info {
     m_LoadMutex: CMutex,
     m_LoadListener: Mutex<Option<Arc<dyn CTSEChunkLoadListener>>>,
     /// loaded sequence data, by sequence and position
-    m_Sequence: RwLock<Vec<(usize, TSeqPos, Arc<CSeq_literal>)>>,
+    m_Sequence: CGrowingList<(usize, TSeqPos, CSeq_literal)>,
     /// whether there is a gap in it
     m_HasGapData: AtomicBool,
     /// what a derived class of the original has
     pub m_Extra: Option<Arc<dyn Any + Send + Sync>>,
 }
 
-/// `CInitGuard` for loading: the chunk is locked until this is dropped.
-pub struct CChunkInitGuard<'a>(&'a CTSE_Chunk_Info);
+/// The split info of an entry, with a share of the entry
+pub struct CSplitInfo_Ref(Arc<CTSE_Info>);
 
-impl CChunkInitGuard<'_> {
+impl std::ops::Deref for CSplitInfo_Ref {
+    type Target = CTSE_Split_Info;
+
+    fn deref(&self) -> &CTSE_Split_Info {
+        self.0.x_get_split_info().expect("an entry with chunks")
+    }
+}
+
+/// `CInitGuard` for loading: the chunk, which is borrowed or shared, is locked until this is dropped.
+pub struct CChunkInitGuard<T: std::ops::Deref<Target = CTSE_Chunk_Info>>(T);
+
+impl<T: std::ops::Deref<Target = CTSE_Chunk_Info>> CChunkInitGuard<T> {
+    /// `GetLoadInitGuard`
+    pub fn new(chunk: T) -> Self {
+        chunk.m_LoadMutex.lock();
+        CChunkInitGuard(chunk)
+    }
+
     /// The chunk must be loaded by the owner of this.
     pub fn need_init(&self) -> bool {
         self.0.not_loaded()
     }
 }
 
-impl Drop for CChunkInitGuard<'_> {
+impl<T: std::ops::Deref<Target = CTSE_Chunk_Info>> Drop for CChunkInitGuard<T> {
     fn drop(&mut self) {
         self.0.m_LoadMutex.unlock();
     }
@@ -111,7 +128,7 @@ impl CTSE_Chunk_Info {
     pub fn new(id: TChunkId) -> Self {
         CTSE_Chunk_Info {
             m_ChunkId: id,
-            m_SplitInfo: AtomicPtr::new(null_mut()),
+            m_TSE: OnceLock::new(),
             m_DescInfos: vec![],
             m_AssemblyInfos: vec![],
             m_AnnotPlaces: vec![],
@@ -125,7 +142,7 @@ impl CTSE_Chunk_Info {
             m_Loaded: AtomicBool::new(false),
             m_LoadMutex: CMutex::new(),
             m_LoadListener: Mutex::new(None),
-            m_Sequence: RwLock::default(),
+            m_Sequence: CGrowingList::default(),
             m_HasGapData: AtomicBool::new(false),
             m_Extra: None,
         }
@@ -136,13 +153,12 @@ impl CTSE_Chunk_Info {
     }
 
     fn x_attached(&self) -> bool {
-        !self.m_SplitInfo.load(Acquire).is_null()
+        self.m_TSE.get().is_some()
     }
 
-    /// The entry lives as long as anything uses its chunks.
-    pub fn get_split_info(&self) -> &CTSE_Split_Info {
-        debug_assert!(self.x_attached());
-        unsafe { &*self.m_SplitInfo.load(Acquire) }
+    /// The entry must still be there.
+    pub fn get_split_info(&self) -> CSplitInfo_Ref {
+        CSplitInfo_Ref(self.m_TSE.get().and_then(Weak::upgrade).expect("who uses a chunk keeps its entry"))
     }
 
     pub fn is_loaded(&self) -> bool {
@@ -155,7 +171,7 @@ impl CTSE_Chunk_Info {
 
     /// `x_SplitAttach`, `x_TSEAttach`
     pub(super) fn x_split_attach(self: &Arc<Self>, split_info: &CTSE_Split_Info) -> Result<(), CException> {
-        self.m_SplitInfo.store(split_info as *const _ as *mut _, Release);
+        let _ = self.m_TSE.set(split_info.x_get_tse_weak());
         for (types, place) in &self.m_DescInfos {
             split_info.x_add_desc_info(*types, place, self.m_ChunkId)?;
         }
@@ -190,17 +206,11 @@ impl CTSE_Chunk_Info {
         Ok(())
     }
 
-    /// `GetLoadInitGuard`
-    pub fn get_load_init_guard(&self) -> CChunkInitGuard<'_> {
-        self.m_LoadMutex.lock();
-        CChunkInitGuard(self)
-    }
-
     pub fn load(&self) -> Result<(), CException> {
         if self.is_loaded() {
             return Ok(());
         }
-        let init = self.get_load_init_guard();
+        let init = CChunkInitGuard::new(self);
         if init.need_init() {
             let split_info = self.get_split_info();
             split_info.get_data_loader()?.get_chunk(&split_info.get_chunk(self.m_ChunkId)?)?;
@@ -314,8 +324,7 @@ impl CTSE_Chunk_Info {
         let Some(id) = &place.0 else {
             NCBI_THROW!(CObjMgrException, eOtherError, "Bioseq-set id where gi is expected");
         };
-        let seq = self.get_split_info().x_get_bioseq(id)? as *const CBioseq as usize;
-        let mut data = self.m_Sequence.write().unwrap_or_else(|e| e.into_inner());
+        let seq = self.get_split_info().x_get_bioseq(id)?.address();
         for literal in sequence {
             let length = literal.length;
             // `CSeqMap::x_SetSeq_data`
@@ -323,34 +332,29 @@ impl CTSE_Chunk_Info {
                 err_post(eDiag_Error, b"CSeqMap: gap Seq-data was split as real data");
                 self.m_HasGapData.store(true, Release);
             }
-            data.push((seq, pos, Arc::new(literal)));
+            self.m_Sequence.push((seq, pos, literal));
             pos = pos.wrapping_add(length);
         }
         Ok(())
     }
 
     /// Whether the data of this segment is loaded and turned out to be a gap: the original makes it a segment of that type then.
-    pub(super) fn x_is_gap(&self, seq: *const CBioseq, pos: TSeqPos) -> bool {
-        self.m_HasGapData.load(Acquire) && {
-            let pieces = self.m_Sequence.read().unwrap_or_else(|e| e.into_inner());
-            pieces.iter().any(|x| x.0 == seq as usize && x.1 == pos && matches!(x.2.seq_data, Some(CSeq_data::e_Gap(_))))
-        }
+    pub(super) fn x_is_gap(&self, seq: usize, pos: TSeqPos) -> bool {
+        self.m_HasGapData.load(Acquire) && self.m_Sequence.iter().any(|x| x.0 == seq && x.1 == pos && matches!(x.2.seq_data, Some(CSeq_data::e_Gap(_))))
     }
 
     /// The data of a segment, which is loaded first if necessary. The checks are those of `CSeqMap::LoadSeq_data`, which the
     /// original makes when the chunk is loaded.
-    pub(super) fn x_get_seq_data(&self, seq: *const CBioseq, pos: TSeqPos, length: TSeqPos) -> Result<&CSeq_data, CException> {
+    pub(super) fn x_get_seq_data(&self, seq: usize, pos: TSeqPos, length: TSeqPos) -> Result<&CSeq_data, CException> {
         self.load()?;
-        let pieces = self.m_Sequence.read().unwrap_or_else(|e| e.into_inner());
-        let Some((_, _, literal)) = pieces.iter().find(|x| x.0 == seq as usize && x.1 == pos) else {
+        let Some((_, _, literal)) = self.m_Sequence.iter().find(|x| x.0 == seq && x.1 == pos) else {
             NCBI_THROW!(CSeqMapException, eNullPointer, "null object pointer");
         };
         if literal.length != length {
             NCBI_THROW!(CSeqMapException, eDataError = "eSeqDataError", "Invalid segment size");
         }
         match &literal.seq_data {
-            // the pieces are never removed
-            Some(data) => Ok(unsafe { &*(data as *const CSeq_data) }),
+            Some(data) => Ok(data),
             None => NCBI_THROW!(CSeqMapException, eNullPointer, "null object pointer"),
         }
     }

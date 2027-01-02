@@ -211,7 +211,7 @@ impl CInputBioseq_CI {
         } else {
             let mut id = string::new();
             loop {
-                ncbi_getline_eol(&mut self.m_InputFile, &mut id);
+                ncbi_getline_eol(&mut self.m_InputFile.lock(), &mut id);
                 if self.m_InputFile.fail() {
                     break;
                 }

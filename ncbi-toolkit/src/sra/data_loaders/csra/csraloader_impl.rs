@@ -481,7 +481,8 @@ impl CCSRADataLoader_Impl {
 
     /// `GetChunk`
     pub(super) fn get_chunk(&self, chunk_info: &CTSE_Chunk_Info) -> R<()> {
-        let blob_id = s_get_blob_id(chunk_info.get_split_info().get_tse_info().get_blob_id().expect("an entry of this loader"));
+        let tse = chunk_info.get_split_info().get_tse_info();
+        let blob_id = s_get_blob_id(tse.get_blob_id().expect("an entry of this loader"));
         self.call_with_retry("GetChunk", || {
             let file_info = self.get_file_info(blob_id)?;
             // reads have no chunks

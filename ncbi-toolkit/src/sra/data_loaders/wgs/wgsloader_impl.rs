@@ -322,7 +322,7 @@ impl CWGSFileInfo {
         for lock in &locks {
             let SLoadedTSE::Tse(tse) = lock else { continue };
             let Some(seq) = tse.find_matching_bioseq(&id)? else { continue };
-            let bs_info = CBaseInfo_Ref::new(tse, EBaseObject::Seq(seq));
+            let bs_info = CBaseInfo_Ref::new(tse, EBaseObject::Seq(&seq));
             if bs_info.is_set_descr() {
                 let descr: Vec<CSeqdesc> = bs_info.get_descr()?.into_iter().cloned().collect();
                 self.m_WGSDb.set_master_descr(&descr);
@@ -727,7 +727,8 @@ impl CWGSDataLoader_Impl {
 
     /// `GetChunk`
     pub(super) fn get_chunk(&self, chunk_info: &CTSE_Chunk_Info) -> R<()> {
-        let blob_id = s_get_blob_id(chunk_info.get_split_info().get_tse_info().get_blob_id().expect("an entry of this loader"));
+        let tse = chunk_info.get_split_info().get_tse_info();
+        let blob_id = s_get_blob_id(tse.get_blob_id().expect("an entry of this loader"));
         self.call_with_retry("GetChunk", || self.get_blob_file_info(blob_id)?.load_chunk(blob_id, chunk_info))
     }
 

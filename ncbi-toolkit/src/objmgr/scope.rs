@@ -6,6 +6,7 @@
 //! of the data loader for BLAST databases, which has none, editing, scopes within scopes (`AddScope`), and history of unresolved ids.
 pub use super::bioseq_handle::CBioseq_Handle;
 pub use super::bioseq_info::CBioseq_Info;
+use super::shared_part::CPart;
 use super::annot_selector::SAnnotSelector;
 use super::data_loader::{CDataLoader, SLoadedTSE};
 use super::data_source::*;
@@ -15,7 +16,6 @@ use super::seq_id_sort::CSortedSeq_ids;
 use super::seq_map::*;
 use super::snp_annot_info::CTSE_SetObjectInfo;
 pub use super::tse_info::CTSE_Info;
-use super::tse_info::collect_bioseqs;
 use crate::{NCBI_THROW, STR};
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::ncbiobj::deref;
@@ -150,12 +150,12 @@ impl CDataSource_ScopeInfo {
     /// `x_SetMatch`: the sequence of an entry of the loader's data source
     fn x_set_match(&self, tse: &Arc<CTSE_Info>, id: &CSeq_id) -> Result<Option<Arc<CBioseq_Info>>, CException> {
         let Some(seq) = tse.find_bioseq(&CSeq_id_Handle::get_handle(id))? else { return Ok(None) };
-        Ok(Some(self.x_get_bioseq_info(tse, seq)))
+        Ok(Some(self.x_get_bioseq_info(tse, &seq)))
     }
 
     /// `GetTSE_Lock`: the entry is part of the scope from now on; and the information about its sequence
-    fn x_get_bioseq_info(&self, tse: &Arc<CTSE_Info>, seq: &CBioseq) -> Arc<CBioseq_Info> {
-        let (tse_key, seq_key) = (Arc::as_ptr(tse) as usize, seq as *const CBioseq as usize);
+    fn x_get_bioseq_info(&self, tse: &Arc<CTSE_Info>, seq: &CPart<CBioseq>) -> Arc<CBioseq_Info> {
+        let (tse_key, seq_key) = (Arc::as_ptr(tse) as usize, seq.address());
         if let Some(info) = self.x_read().m_TSE_Bioseqs.get(&tse_key).and_then(|x| x.get(&seq_key)) {
             return info.clone();
         }
@@ -163,7 +163,7 @@ impl CDataSource_ScopeInfo {
         if !index.m_TSE_Bioseqs.contains_key(&tse_key) {
             tse.get_bioseqs_ids().iter().for_each(|id| index.m_TSE_BySeqId.add(id.get_seq_id(), tse));
         }
-        let new_info = || Arc::new(CBioseq_Info::new(seq, tse.x_get_parents(seq), tse.clone(), vec![]));
+        let new_info = || Arc::new(CBioseq_Info::new(seq.clone(), tse.x_get_parents(seq), tse.clone(), vec![]));
         index.m_TSE_Bioseqs.entry(tse_key).or_default().entry(seq_key).or_insert_with(new_info).clone()
     }
 
@@ -240,9 +240,7 @@ impl CDataSource_ScopeInfo {
     }
 
     fn add_tse(&self, entry: &Arc<CSeq_entry>, chunks: Vec<Arc<CChunk>>, set_info: CTSE_SetObjectInfo) -> Result<Vec<Arc<CBioseq_Info>>, CException> {
-        let mut seqs = vec![];
-        collect_bioseqs(entry, &mut |seq| seqs.push(seq as *const CBioseq));
-        let tse = CTSE_Info::from_entry(entry, seqs, set_info)?;
+        let tse = CTSE_Info::from_entry(entry, set_info)?;
         self.x_add_static_tse(&tse);
         let ret = tse.x_get_bioseqs().into_iter().map(|(seq, parents)| self.add_bioseq(CBioseq_Info::new(seq, parents, tse.clone(), chunks.clone()))).collect();
         // x_ClearCacheOnNewData: this indexes the annotations
@@ -261,19 +259,19 @@ impl CDataSource_ScopeInfo {
         let Some((tse, id)) = ds.x_get_loaded_match(idh)? else { return Ok(None) };
         // not in the scope
         let Some(seq) = tse.find_bioseq(&CSeq_id_Handle::get_handle(&id))? else { return Ok(None) };
-        Ok(Some(Arc::new(CBioseq_Info::new(seq, tse.x_get_parents(seq), tse.clone(), vec![]))))
+        Ok(Some(Arc::new(CBioseq_Info::new(seq.clone(), tse.x_get_parents(&seq), tse.clone(), vec![]))))
     }
 
     /// The sequence that is this object
     fn x_find_object(&self, seq: &CBioseq) -> Option<Arc<CBioseq_Info>> {
-        let tse = {
+        let (tse, seq) = {
             let index = self.x_read();
             if let Some(info) = index.find_object(seq) {
                 return Some(info);
             }
-            index.m_TSE_BySeqId.find(seq.id.first()?).find(|tse| tse.x_has_object(seq)).cloned()?
+            index.m_TSE_BySeqId.find(seq.id.first()?).find_map(|tse| Some((tse.clone(), tse.x_find_part(seq)?)))?
         };
-        Some(self.x_get_bioseq_info(&tse, seq))
+        Some(self.x_get_bioseq_info(&tse, &seq))
     }
 
     /// Whether the entry of this sequence is one of this data source
@@ -560,7 +558,7 @@ impl CScope {
         let tse = CTSE_Info::from_bioseq(bioseq)?;
         let ds = self.x_get_static_ds(priority, is_const);
         ds.x_add_static_tse(&tse);
-        let info = ds.add_bioseq(CBioseq_Info::new(&**bioseq, vec![], tse.clone(), vec![]));
+        let info = ds.add_bioseq(CBioseq_Info::new(CPart::new(bioseq.clone()), vec![], tse.clone(), vec![]));
         info.m_Resolved.store(true, Relaxed);
         if tse.has_annot() {
             drop(tse.get_annot_index()?);
@@ -633,7 +631,7 @@ impl CScope {
         let in_tse = |info: &Arc<CBioseq_Info>| Arc::ptr_eq(info.get_tse_info(), tse);
         let info = match self.x_find_loaded(idh)?.filter(in_tse) {
             Some(info) => Some(info),
-            None => tse.find_matching_bioseq(idh)?.and_then(|seq| self.x_find_object(seq)),
+            None => tse.find_matching_bioseq(idh)?.and_then(|seq| self.x_find_object(&seq)),
         };
         Ok(info.map(|info| CBioseq_Handle::new(Some(idh.clone()), self.clone(), info)))
     }
@@ -672,7 +670,7 @@ impl CScope {
         let mut valid = true;
         if let Some(master) = tse.get_seg_set_master() {
             let segs = tse.get_master_seq_segments();
-            let mut master = Some(unsafe { &*master });
+            let mut master = Some(master);
             // Segmented set - check if all ids are parts of the segset, return master sequence.
             for id in &ids {
                 if deref(segs.as_deref())?.find_seg(id).is_none() {
@@ -687,7 +685,7 @@ impl CScope {
                 }
             }
             if valid && let Some(master) = master {
-                return Ok(self.x_get_handle_of(master));
+                return Ok(self.x_get_handle_of(&master));
             }
         } else if ids.len() > 1 {
             // Multiple ids, not a segset.

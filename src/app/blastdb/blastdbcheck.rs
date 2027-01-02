@@ -171,14 +171,13 @@ fn s_test_oid(db: &CSeqDB, flags: i32, oid: i32, r#where: &mut &'static str) -> 
 
     *r#where = "sequence";
 
-    let mut p = std::ptr::null();
-    let length = db.get_sequence(oid, &mut p)?;
+    let (length, data) = db.get_sequence(oid)?;
 
-    if length == 0 || p.is_null() {
+    if length == 0 || data.is_empty() {
         return runtime_error(b"sequence data is empty");
     }
 
-    db.ret_sequence(&mut p);
+    db.ret_sequence();
 
     *r#where = "bioseq";
 

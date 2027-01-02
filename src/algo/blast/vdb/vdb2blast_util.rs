@@ -2,7 +2,7 @@
 //!
 //! Left out, since no program calls them: `AddSubjectsToScope`, `FillVDBInfo`, `GetOidsFromSeqIds_WGS`, `IsWGS`, `IsCSRAUtil`.
 use super::seqsrc_vdb::SVDBSource;
-use core::cell::RefMut;
+use std::sync::MutexGuard;
 use super::common_priv::*;
 use super::error_priv::*;
 use super::seqsrc_vdb::sra_blast_seq_src_init;
@@ -220,12 +220,12 @@ impl CVDBBlastUtil {
         Rc::new(CVDBSeqInfoSrc { m_sraBlastUtil: self.clone() })
     }
 
-    fn x_vdb_data(&self) -> Result<RefMut<'_, TVDBData>, CException> {
+    fn x_vdb_data(&self) -> Result<MutexGuard<'_, TVDBData>, CException> {
         let data = self.m_seqSrc.get().implementation.as_deref().and_then(|data| (data as &dyn std::any::Any).downcast_ref::<SVDBSource>());
         let Some(vdbData) = data else {
             NCBI_THROW!(CException, eUnknown, "Invalid VDB BlastSeqSrc");
         };
-        Ok(vdbData.data.borrow_mut())
+        Ok(vdbData.data.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
     /// Get the ordinal number for the VDB sequence ID.

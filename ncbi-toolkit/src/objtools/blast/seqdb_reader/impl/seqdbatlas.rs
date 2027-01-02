@@ -12,9 +12,9 @@ use crate::corelib::ncbifile::{CDir, CDirEntry, CFile, CFileException, CMemoryFi
 use crate::corelib::ncbimtx::CMutex;
 use crate::corelib::string;
 use crate::objtools::blast::seqdb_reader::seqdbcommon::CSeqDBException;
-use std::cell::{Cell, UnsafeCell};
+use std::cell::Cell;
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering::Relaxed};
 
 /// `CSeqDBAtlas::TIndx`: file offsets and lengths.
@@ -84,7 +84,7 @@ const e_MaxSlice64: u64 = 1 << 30;
 
 /// A mapped file and the number of its users.
 struct CAtlasMappedFile {
-    file: CMemoryFile,
+    file: Arc<CMemoryFile>,
     m_count: i32,
     m_is_isam: bool,
     /// What `file_version` returned when it was mapped
@@ -103,7 +103,7 @@ fn file_version(filename: &[u8]) -> Option<TFileVersion> {
 impl CAtlasMappedFile {
     fn new(filename: &string) -> Result<Self, CException> {
         let m_version = file_version(filename);
-        let file = CMemoryFile::new(filename)?;
+        let file = Arc::new(CMemoryFile::new(filename)?);
         let exts = b"hd|hi|nd|ni|pd|pi|si|sd|ti|td";
         let ext = &filename[filename.len() - 2..];
         Ok(CAtlasMappedFile { file, m_count: 1, m_is_isam: exts.windows(2).any(|w| w == ext), m_version })
@@ -119,8 +119,7 @@ pub struct CSeqDBAtlas {
     m_file_size: Mutex<BTreeMap<string, (bool, TIndx)>>,
     /// Maximum file size.
     m_max_file_size: AtomicU64,
-    // Boxed: users keep pointers to the files.
-    m_file_mem_map: Mutex<BTreeMap<string, Box<CAtlasMappedFile>>>,
+    m_file_mem_map: Mutex<BTreeMap<string, CAtlasMappedFile>>,
     m_opened_files_count: AtomicI32,
     m_max_opened_files_count: AtomicI32,
     /// BlastDB search path.
@@ -142,21 +141,21 @@ impl CSeqDBAtlas {
     }
 
     /// Maps a file, or finds it among the mapped ones, and counts one more user.
-    pub fn get_memory_file(&self, file_name: &string) -> Result<*const CMemoryFile, CException> {
+    pub fn get_memory_file(&self, file_name: &string) -> Result<Arc<CMemoryFile>, CException> {
         let mut map = self.m_file_mem_map.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(it) = map.get_mut(file_name) {
             it.m_count += 1;
-            return Ok(&it.file);
+            return Ok(it.file.clone());
         }
-        let file = Box::new(CAtlasMappedFile::new(file_name)?);
-        let p: *const CMemoryFile = &file.file;
+        let file = CAtlasMappedFile::new(file_name)?;
+        let p = file.file.clone();
         map.insert(file_name.clone(), file);
         self.change_opened_filse_count(eFileCounterIncrement);
         Ok(p)
     }
 
-    /// Counts one user less. The file stays mapped, unless too many are open. Always null.
-    pub fn return_memory_file(&self, file_name: &string) -> Result<*const CMemoryFile, CException> {
+    /// Counts one user less. The file stays mapped, unless too many are open.
+    pub fn return_memory_file(&self, file_name: &string) -> Result<(), CException> {
         let mut map = self.m_file_mem_map.lock().unwrap_or_else(|e| e.into_inner());
         let Some(it) = map.get_mut(file_name) else {
             NCBI_THROW!(CSeqDBException, eMemErr, [b"File not in mapped file list: ", &file_name[..]].concat());
@@ -167,7 +166,7 @@ impl CSeqDBAtlas {
             log_post(eDiag_Info, &[b"Unmap max file descriptor reached: ", &file_name[..]].concat());
             self.change_opened_filse_count(eFileCounterDecrement);
         }
-        Ok(std::ptr::null())
+        Ok(())
     }
 
     /// Not in the original, where a file stays as it was at first until no database is open any more. For users of the library, who can
@@ -339,30 +338,22 @@ impl CSeqDBAtlasHolder {
     }
 }
 
-/// A user's hold on one mapped file (the file can change).
-///
-/// As in the original, only `init` and `clear` lock; reads rely on nobody switching files.
-pub struct CSeqDBFileMemMap {
-    m_atlas: Arc<CSeqDBAtlas>,
-    m_mtx: Mutex<()>,
-    /// The contents of the file; empty when none is mapped.
-    m_data: Cell<*const [u8]>,
-    m_filename: UnsafeCell<string>,
-    m_mapped_file: Cell<*const CMemoryFile>,
+/// The file of a `CSeqDBFileMemMap`
+struct SLeasedFile {
+    m_filename: string,
+    m_mapped_file: Arc<CMemoryFile>,
 }
 
-unsafe impl Send for CSeqDBFileMemMap {}
-unsafe impl Sync for CSeqDBFileMemMap {}
+/// A user's hold on one mapped file. In the original the file can change; here it stays the one that was mapped first, so that its
+/// contents can be lent for as long as the hold is.
+pub struct CSeqDBFileMemMap {
+    m_atlas: Arc<CSeqDBAtlas>,
+    m_file: OnceLock<SLeasedFile>,
+}
 
 impl CSeqDBFileMemMap {
     pub fn new(atlas: &Arc<CSeqDBAtlas>) -> Self {
-        CSeqDBFileMemMap {
-            m_atlas: atlas.clone(),
-            m_mtx: Mutex::new(()),
-            m_data: Cell::new(&[]),
-            m_filename: UnsafeCell::new(string::new()),
-            m_mapped_file: Cell::new(std::ptr::null()),
-        }
+        CSeqDBFileMemMap { m_atlas: atlas.clone(), m_file: OnceLock::new() }
     }
 
     pub fn from_filename(atlas: &Arc<CSeqDBAtlas>, filename: &string) -> Result<Self, CException> {
@@ -373,55 +364,55 @@ impl CSeqDBFileMemMap {
 
     /// Initializes the memory map object.
     pub fn init(&self, filename: &string) -> Result<(), CException> {
-        let _guard = self.m_mtx.lock().unwrap_or_else(|e| e.into_inner());
-        let m_filename = unsafe { &mut *self.m_filename.get() };
-        if self.m_mapped_file.get().is_null() || m_filename != filename {
-            if !self.m_mapped_file.get().is_null() {
-                self.m_mapped_file.set(self.m_atlas.return_memory_file(m_filename)?);
-                self.m_data.set(&[]);
+        self.x_init(filename).map(|_| ())
+    }
+
+    fn x_init(&self, filename: &string) -> Result<&SLeasedFile, CException> {
+        if let Some(file) = self.m_file.get() {
+            if file.m_filename != *filename {
+                NCBI_THROW!(CSeqDBException, eFileErr, [b"Another file is mapped already: ", &filename[..]].concat());
             }
-            m_filename.clone_from(filename);
-            match self.m_atlas.get_memory_file(m_filename) {
-                Ok(f) => self.m_mapped_file.set(f),
-                Err(e) => {
-                    let msg = e.get_msg().clone();
-                    if e.is("CFileException", CFileException::eMemoryMap) && msg.windows(19).any(|w| w == b"Too many open files") {
-                        NCBI_THROW!(CSeqDBException, eTooManyOpenFiles, msg);
-                    } else if e.is_a("CFileException") {
-                        NCBI_THROW!(CSeqDBException, eMemoryMappingFailure, msg);
-                    }
-                    return Err(e);
-                }
-            }
-            self.m_data.set(unsafe { (*self.m_mapped_file.get()).get_data() });
+            return Ok(file);
         }
-        Ok(())
+        let m_mapped_file = match self.m_atlas.get_memory_file(filename) {
+            Ok(f) => f,
+            Err(e) => {
+                let msg = e.get_msg().clone();
+                if e.is("CFileException", CFileException::eMemoryMap) && msg.windows(19).any(|w| w == b"Too many open files") {
+                    NCBI_THROW!(CSeqDBException, eTooManyOpenFiles, msg);
+                } else if e.is_a("CFileException") {
+                    NCBI_THROW!(CSeqDBException, eMemoryMappingFailure, msg);
+                }
+                return Err(e);
+            }
+        };
+        if self.m_file.set(SLeasedFile { m_filename: filename.clone(), m_mapped_file }).is_err() {
+            // another thread was faster
+            self.m_atlas.return_memory_file(filename)?;
+        }
+        self.x_init(filename)
     }
 
     /// Clears the memory map object.
-    pub fn clear(&self) {
-        let _guard = self.m_mtx.lock().unwrap_or_else(|e| e.into_inner());
-        if !self.m_mapped_file.get().is_null() {
-            let r = self.m_atlas.return_memory_file(unsafe { &*self.m_filename.get() });
+    pub fn clear(&mut self) {
+        if let Some(file) = self.m_file.take() {
+            let r = self.m_atlas.return_memory_file(&file.m_filename);
             debug_assert!(r.is_ok());
-            self.m_mapped_file.set(std::ptr::null());
-            self.m_data.set(&[]);
         }
     }
 
     pub fn is_mapped(&self) -> bool {
-        !self.m_mapped_file.get().is_null()
+        self.m_file.get().is_some()
     }
 
     /// `GetFileDataPtr` with a file name: the contents of a file, which is mapped first if needed.
     pub fn get_file_data_name(&self, fname: &string) -> Result<&[u8], CException> {
-        self.init(fname)?;
-        Ok(self.get_file_data())
+        Ok(self.x_init(fname)?.m_mapped_file.get_data())
     }
 
-    /// `GetFileDataPtr`: the contents of the mapped file. Don't call `init` for another file or `clear` while you use them.
+    /// `GetFileDataPtr`: the contents of the mapped file; empty if none is.
     pub fn get_file_data(&self) -> &[u8] {
-        unsafe { &*self.m_data.get() }
+        self.m_file.get().map_or(&[], |file| file.m_mapped_file.get_data())
     }
 }
 

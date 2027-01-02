@@ -2,6 +2,7 @@
 //!
 //! Left out, as nothing here uses them: alignments and graphs, reversed order and comparison functions of the caller, sorting without far locations, limits other than
 //! to one entry, search limits, collecting names, types or costs.
+use super::shared_part::CPart;
 use super::annot_selector::*;
 use super::annot_type_index::CAnnotType_Index;
 use super::bioseq_info::*;
@@ -70,31 +71,27 @@ impl CAnnotMapping_Info {
 #[derive(Clone)]
 pub struct CAnnotObject_Ref {
     m_TSE: Arc<CTSE_Info>,
-    m_Info: *const CAnnotObject_Info,
+    m_Info: CPart<CAnnotObject_Info>,
     pub(super) m_MappingInfo: CAnnotMapping_Info,
 }
 
-/// The pointer is into the entry, which nobody changes.
-unsafe impl Send for CAnnotObject_Ref {}
-unsafe impl Sync for CAnnotObject_Ref {}
-
 impl CAnnotObject_Ref {
     /// `info` must be of this entry.
-    pub(super) fn new(tse: &Arc<CTSE_Info>, info: &CAnnotObject_Info) -> Result<Self, CException> {
-        let mut ret = CAnnotObject_Ref { m_TSE: tse.clone(), m_Info: info, m_MappingInfo: CAnnotMapping_Info::new() };
+    pub(super) fn new(tse: &Arc<CTSE_Info>, info: &CPart<CAnnotObject_Info>) -> Result<Self, CException> {
+        let mut ret = CAnnotObject_Ref { m_TSE: tse.clone(), m_Info: info.clone(), m_MappingInfo: CAnnotMapping_Info::new() };
         ret.m_MappingInfo.m_Partial = info.get_partial()?;
         Ok(ret)
     }
 
     /// A row of a sorted table, on the sequence it is on or converted
-    fn from_sorted(tse: &Arc<CTSE_Info>, info: &CAnnotObject_Info, row: &STableRow, src_range: TSeqRange, cvt: Option<&mut CSeq_loc_Conversion>) -> Result<Self, CException> {
+    fn from_sorted(tse: &Arc<CTSE_Info>, info: &CPart<CAnnotObject_Info>, row: &STableRow, src_range: TSeqRange, cvt: Option<&mut CSeq_loc_Conversion>) -> Result<Self, CException> {
         let location = row.m_Table.get_location();
         let src_strand = location.get_strand(row.m_Row)?;
         Self::x_from_range(tse, info, src_range, src_strand, &|| deref(location.get_id(row.m_Row)?).cloned(), cvt)
     }
 
     /// A variation of a table, on the sequence it is on or converted
-    fn from_snp(tse: &Arc<CTSE_Info>, info: &CAnnotObject_Info, row: &SSNPRow, cvt: Option<&mut CSeq_loc_Conversion>) -> Result<Self, CException> {
+    fn from_snp(tse: &Arc<CTSE_Info>, info: &CPart<CAnnotObject_Info>, row: &SSNPRow, cvt: Option<&mut CSeq_loc_Conversion>) -> Result<Self, CException> {
         let snp = row.get_info();
         let src_strand = if snp.minus_strand() {
             eNa_strand_minus
@@ -106,8 +103,8 @@ impl CAnnotObject_Ref {
         Self::x_from_range(tse, info, TSeqRange::new(snp.get_from(), snp.get_to()), src_strand, &|| row.m_Table.get_seq_id().cloned(), cvt)
     }
 
-    fn x_from_range(tse: &Arc<CTSE_Info>, info: &CAnnotObject_Info, src_range: TSeqRange, src_strand: ENa_strand, get_id: &dyn Fn() -> Result<CSeq_id, CException>, cvt: Option<&mut CSeq_loc_Conversion>) -> Result<Self, CException> {
-        let mut ret = CAnnotObject_Ref { m_TSE: tse.clone(), m_Info: info, m_MappingInfo: CAnnotMapping_Info::new() };
+    fn x_from_range(tse: &Arc<CTSE_Info>, info: &CPart<CAnnotObject_Info>, src_range: TSeqRange, src_strand: ENa_strand, get_id: &dyn Fn() -> Result<CSeq_id, CException>, cvt: Option<&mut CSeq_loc_Conversion>) -> Result<Self, CException> {
+        let mut ret = CAnnotObject_Ref { m_TSE: tse.clone(), m_Info: info.clone(), m_MappingInfo: CAnnotMapping_Info::new() };
         // `m_MappedStrand` is a Uint1
         let mapped_strand = src_strand & 0xff;
         let map_info = &mut ret.m_MappingInfo;
@@ -140,9 +137,8 @@ impl CAnnotObject_Ref {
         &self.m_MappingInfo
     }
 
-    /// The result does not depend on this object: the feature lives as long as the entry, which the caller must keep.
-    pub(super) fn get_annot_object_info<'a>(&self) -> &'a CAnnotObject_Info {
-        unsafe { &*self.m_Info }
+    pub(super) fn get_annot_object_info(&self) -> &CAnnotObject_Info {
+        &self.m_Info
     }
 
     /// Order of `operator<`: by entry, annotation, and place in it
@@ -446,7 +442,7 @@ pub struct CAnnot_Collector<'a> {
     m_CollectAnnotTypes: Vec<bool>,
     m_FromOtherTSE: bool,
     /// `Seq-annot.locs` that were processed already
-    m_AnnotLocsSet: BTreeSet<*const CSeq_loc>,
+    m_AnnotLocsSet: BTreeSet<usize>,
 }
 
 /// Where `x_SearchRange` goes on after it was interrupted
@@ -461,11 +457,11 @@ struct SSearchState {
 }
 
 /// What has to be done without the lock of the index before `x_SearchRange` can go on
-enum EInterrupted<'a> {
+enum EInterrupted {
     /// Load the parts with the annotations that were found, and search again
     Stubs(Vec<TChunkId>),
     /// Search annotations on the referenced location: the interval, the place of the reference, and the range of the search
-    Locs(&'a CSeq_interval, TSeqRange, TSeqRange),
+    Locs(CPart<CSeq_interval>, TSeqRange, TSeqRange),
 }
 
 impl<'a> CAnnot_Collector<'a> {
@@ -826,7 +822,7 @@ impl<'a> CAnnot_Collector<'a> {
                 drop(index);
                 match interrupted {
                     EInterrupted::Stubs(stubs) => tse.x_load_chunks(&stubs)?,
-                    EInterrupted::Locs(ref_int, loc, range) => self.x_search_locs(tse, id, ref_int, &loc, &range, cvt.as_deref_mut())?,
+                    EInterrupted::Locs(ref_int, loc, range) => self.x_search_locs(tse, id, &ref_int, &loc, &range, cvt.as_deref_mut())?,
                 }
                 index = tse.get_annot_index()?;
             }
@@ -904,7 +900,7 @@ impl<'a> CAnnot_Collector<'a> {
     }
 
     /// The rows of a sorted table in this range
-    fn x_search_sorted_table(&mut self, tse: &Arc<CTSE_Info>, annot_index: &SAnnotIndex, info: &CAnnotObject_Info, hr: &CHandleRange, mut cvt: Option<&mut CSeq_loc_Conversion>) -> Result<(), CException> {
+    fn x_search_sorted_table(&mut self, tse: &Arc<CTSE_Info>, annot_index: &SAnnotIndex, info: &CPart<CAnnotObject_Info>, hr: &CHandleRange, mut cvt: Option<&mut CSeq_loc_Conversion>) -> Result<(), CException> {
         let Some(whole) = info.get_table_row() else { return Ok(()) };
         let request = hr.get_overlapping_range(eStrandAny);
         let table = &whole.m_Table;
@@ -945,7 +941,7 @@ impl<'a> CAnnot_Collector<'a> {
     /// Goes on from `state`. After an interruption by chunks nothing was added for this index.
     fn x_search_range(
         &mut self, tse: &Arc<CTSE_Info>, annot_index: &SAnnotIndex, objs: &SIdAnnotObjs, id: &CSeq_id_Handle, hr: &CHandleRange, mut cvt: Option<&mut CSeq_loc_Conversion>, state: &mut SSearchState,
-    ) -> Result<Option<EInterrupted<'static>>, CException> {
+    ) -> Result<Option<EInterrupted>, CException> {
         let by_product = self.m_Selector.m_FeatProduct;
         let mut stubs: Vec<TChunkId> = vec![];
         for (index, rmap) in objs.range_maps() {
@@ -980,10 +976,10 @@ impl<'a> CAnnot_Collector<'a> {
                     }
                     if let Some(ref_loc) = annot_info.get_locs() {
                         // Check if the stub has been already processed
-                        if !self.m_AnnotLocsSet.insert(ref_loc) {
+                        if !self.m_AnnotLocsSet.insert(ref_loc.address()) {
                             continue;
                         }
-                        let CSeq_loc::e_Int(ref_int) = ref_loc else {
+                        let Some(ref_int) = ref_loc.find(|loc| if let CSeq_loc::e_Int(int) = loc { Some(int) } else { None }) else {
                             err_post_x(1208, 1, eDiag_Error, b"CAnnot_Collector: Seq-annot.locs is not Seq-interval");
                             continue;
                         };

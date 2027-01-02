@@ -9,7 +9,7 @@ use super::blob_id::*;
 use super::dispatcher::CReadDispatcher;
 use super::r#impl::info_cache::*;
 use super::processors::CProcessor_ExtAnnot;
-use super::reader::CReaderAllocatedConnection;
+use super::reader::SAllocatedConnection;
 use crate::corelib::ncbidiag::{eDiag_Error, eDiag_Warning, err_post, log_post};
 use crate::corelib::ncbiexpt::CException;
 use crate::corelib::string;
@@ -31,7 +31,7 @@ use crate::{NCBI_THROW, STR};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::ops::Deref;
-use std::ptr::null;
+use std::rc::Rc;
 use std::sync::Arc;
 
 pub type TBlobState = i32;
@@ -218,7 +218,7 @@ impl CFixedBlob_ids {
 type TBlobData = Option<Arc<CTSE_Info>>;
 
 pub struct CGBInfoManager {
-    base: CInfoManager,
+    base: Arc<CInfoManager>,
     m_CacheAcc: CInfoCache<CSeq_id_Handle, SAccVerFound>,
     m_CacheSeqIds: CInfoCache<CSeq_id_Handle, CFixedSeq_ids>,
     m_CacheGi: CInfoCache<CSeq_id_Handle, SGiFound>,
@@ -234,7 +234,7 @@ pub struct CGBInfoManager {
 impl CGBInfoManager {
     pub fn new(gc_size: usize) -> Self {
         CGBInfoManager {
-            base: CInfoManager::new(),
+            base: Arc::new(CInfoManager::new()),
             m_CacheAcc: CInfoCache::new(gc_size),
             m_CacheSeqIds: CInfoCache::new(gc_size),
             m_CacheGi: CInfoCache::new(gc_size),
@@ -461,7 +461,7 @@ impl<'r> CLoadLockBlob<'r> {
 /// The right to load an entry, or one of its parts
 pub struct CLoadLockSetter<'r> {
     /// before the chunk it is for
-    m_ChunkLoadLock: Option<CChunkInitGuard<'static>>,
+    m_ChunkLoadLock: Option<CChunkInitGuard<Arc<CTSE_Chunk_Info>>>,
     m_Chunk: Option<Arc<CTSE_Chunk_Info>>,
     base: CInfoLock<CBlob_id, TBlobData>,
     m_Result: &'r CReaderRequestResult<'r>,
@@ -473,9 +473,7 @@ impl<'r> CLoadLockSetter<'r> {
     pub fn new(lock: &CLoadLockBlob<'r>) -> Result<Self, CException> {
         let result = lock.m_Result;
         if let Some(chunk) = &lock.m_Chunk {
-            let guard = chunk.get_load_init_guard();
-            // Safety: the chunk is kept, and its address doesn't change
-            let guard = guard.need_init().then(|| unsafe { std::mem::transmute::<CChunkInitGuard<'_>, CChunkInitGuard<'static>>(guard) });
+            let guard = Some(CChunkInitGuard::new(chunk.clone())).filter(|guard| guard.need_init());
             let m_TSE = lock.x_get_tse()?;
             return Ok(CLoadLockSetter { m_ChunkLoadLock: guard, m_Chunk: Some(chunk.clone()), base: lock.base.clone(), m_Result: result, m_TSE_LoadLock: None, m_TSE });
         }
@@ -573,30 +571,28 @@ impl Drop for CTSE_LockSet {
 }
 
 pub struct CReaderRequestResult<'a> {
-    /// The locks have its address.
-    base: Box<CInfoRequestor>,
+    base: CInfoRequestor,
     m_Manager: Arc<CGBInfoManager>,
     m_ReadDispatcher: &'a CReadDispatcher,
     pub m_Loader: &'a dyn IResultLoader,
     m_TSE_LockSet: CTSE_LockSet,
     m_RequestedId: Option<CSeq_id_Handle>,
-    pub(super) m_AllocatedConnection: Cell<*const CReaderAllocatedConnection<'static>>,
+    pub(super) m_AllocatedConnection: RefCell<Option<Rc<SAllocatedConnection>>>,
     m_RetryDelay: Cell<f64>,
 }
 
 impl<'a> CReaderRequestResult<'a> {
     pub fn new(requested_id: Option<CSeq_id_Handle>, loader: &'a dyn IResultLoader, dispatcher: &'a CReadDispatcher, manager: &Arc<CGBInfoManager>) -> Self {
         let start_time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |x| x.as_secs() as TExpirationTime);
-        // Safety: the manager, with all its caches, is kept by this
-        let base = unsafe { CInfoRequestor::new(&manager.base, start_time, [loader.get_id_expiration_timeout(), 5]) };
+        let base = CInfoRequestor::new(&manager.base, start_time, [loader.get_id_expiration_timeout(), 5]);
         CReaderRequestResult {
-            base: Box::new(base),
+            base,
             m_Manager: manager.clone(),
             m_ReadDispatcher: dispatcher,
             m_Loader: loader,
             m_TSE_LockSet: Default::default(),
             m_RequestedId: requested_id,
-            m_AllocatedConnection: Cell::new(null()),
+            m_AllocatedConnection: Default::default(),
             m_RetryDelay: Cell::new(0.0),
         }
     }
@@ -610,7 +606,7 @@ impl<'a> CReaderRequestResult<'a> {
     }
 
     fn x_has_connection(&self) -> bool {
-        !self.m_AllocatedConnection.get().is_null()
+        self.m_AllocatedConnection.borrow().is_some()
     }
 
     /// `GetLoadLockBlob`

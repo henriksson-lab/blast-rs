@@ -487,7 +487,7 @@ impl CMakeProfileDBApp {
             self.m_UserTaxIds = true;
         } else if args.is_set("taxid_map") {
             debug_assert!(!args.is_set("taxid"));
-            self.m_Taxids.set_mapping_from_file(&mut *args.get("taxid_map")?.as_input_file()?)?;
+            self.m_Taxids.set_mapping_from_file(&mut args.get("taxid_map")?.as_input_file()?.lock())?;
             self.m_UserTaxIds = true;
         }
         Ok(())
@@ -500,7 +500,7 @@ impl CMakeProfileDBApp {
         while !list.eof() {
             let mut line = string::new();
             let mut tmp = Vec::new();
-            ncbi_getline_eol(list, &mut line);
+            ncbi_getline_eol(&mut list.lock(), &mut line);
             list.check_failure()?;
             NStr::split(&line, b" \t\r", &mut tmp, NStr::fSplit_MergeDelimiters | NStr::fSplit_Truncate)?;
 

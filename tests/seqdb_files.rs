@@ -2,7 +2,7 @@
 //! from and with what `blastdbcmd -info` prints.
 use ncbi_toolkit::corelib::string;
 use ncbi_toolkit::objtools::blast::seqdb_reader::r#impl::{seqdbatlas::*, seqdbfile::*, seqdbgeneral::*};
-use ncbi_toolkit::objtools::blast::seqdb_reader::seqdbcommon::*;
+use ncbi_toolkit::objtools::blast::seqdb_reader::{seqdb::*, seqdbcommon::*};
 
 fn path(name: &str) -> string {
     format!("{}/tests/data/seqdb/{name}", env!("CARGO_MANIFEST_DIR")).into_bytes()
@@ -118,4 +118,56 @@ fn names() {
     let mut all = string::new();
     seq_db_combine_and_quote(&[b"nr".to_vec(), b"my db".to_vec()], &mut all);
     assert_eq!(all, b"nr \"my db\"");
+}
+
+/// Everything that a database keeps for later is made by threads that the library didn't start, at the same time.
+#[test]
+fn one_database_in_many_threads() {
+    use std::sync::Arc;
+    let describe = |db: &CSeqDB| {
+        let mut all = Vec::new();
+        let mut oid = 0;
+        while db.check_or_find_oid(&mut oid).unwrap() {
+            let (length, data) = db.get_sequence(oid).unwrap();
+            let ids: Vec<_> = db.get_seq_ids(oid).unwrap().iter().map(|id| id.as_fasta_string()).collect();
+            all.push((oid, length, data.to_vec(), ids, db.get_bioseq(oid, 0, None).unwrap().is_some()));
+            oid += 1;
+        }
+        (all, db.get_num_seqs(), db.get_total_length(), db.get_title().unwrap(), db.get_date().unwrap())
+    };
+    let check = |open: &dyn Fn() -> CSeqDB, sequences: i32| {
+        let want = describe(&open());
+        assert_eq!(want.0.len() as i32, sequences);
+        for _ in 0..10 {
+            let db = open();
+            std::thread::scope(|s| {
+                for _ in 0..8 {
+                    s.spawn(|| assert!(describe(&db) == want));
+                }
+            });
+        }
+    };
+    check(&|| CSeqDB::new(&path("prot"), ESeqType::eProtein, None, None).unwrap(), 400);
+    check(&|| CSeqDB::new(&path("nuc"), ESeqType::eNucleotide, None, None).unwrap(), 150);
+
+    // with lists of every third sequence's GIs, out of order
+    let name = path("../proteinkmer/nr_test");
+    let open = |list, not| CSeqDB::new(&name, ESeqType::eProtein, list, not).unwrap();
+    let all = open(None, None);
+    let listed: Vec<i32> = (0..all.get_num_oids()).rev().filter(|oid| oid % 3 == 0).collect();
+    let mut gis = Vec::new();
+    listed.iter().for_each(|oid| all.get_gis(*oid, &mut gis, true).unwrap());
+    assert!(gis.len() >= listed.len() && listed.len() > 1);
+    let list = || {
+        let list = CSeqDBGiList::new();
+        gis.iter().for_each(|gi| list.add_gi(*gi));
+        Some(Arc::new(list))
+    };
+    let not = || {
+        let not = CSeqDBNegativeList::new();
+        gis.iter().for_each(|gi| not.add_gi(*gi));
+        Some(Arc::new(not))
+    };
+    check(&|| open(list(), None), listed.len() as i32);
+    check(&|| open(None, not()), all.get_num_oids() - listed.len() as i32);
 }

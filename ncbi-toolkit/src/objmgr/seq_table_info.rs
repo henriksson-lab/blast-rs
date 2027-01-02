@@ -2,6 +2,7 @@
 //!
 //! Left out: finding of columns by id or name, which only callers of the toolkit do, and the filter on quality bits, which
 //! nothing here sets.
+use super::shared_part::CPart;
 use super::objmgr_exception::CAnnotException;
 use super::seq_table_setters::*;
 use super::tse_info::SAnnotObject_Index;
@@ -25,18 +26,17 @@ const NCBI_ERRCODE_ObjMgr_SeqTable: i32 = 1213;
 /// information about Seq-table column
 #[derive(Clone)]
 pub struct CSeqTableColumnInfo {
-    m_Column: *const CSeqTable_column,
+    m_Column: CPart<CSeqTable_column>,
     m_Cache: Arc<CColumnCache>,
 }
 
 impl CSeqTableColumnInfo {
-    /// The column must live as long as this.
-    fn new(column: &CSeqTable_column) -> Self {
-        CSeqTableColumnInfo { m_Column: column, m_Cache: Arc::default() }
+    fn new(column: &CPart<CSeqTable_column>) -> Self {
+        CSeqTableColumnInfo { m_Column: column.clone(), m_Cache: Arc::default() }
     }
 
     pub fn get(&self) -> &CSeqTable_column {
-        unsafe { &*self.m_Column }
+        &self.m_Column
     }
 
     fn is_singular(&self) -> bool {
@@ -188,7 +188,7 @@ impl CSeqTableLocColumns {
         NCBI_THROW!(CAnnotException, eBadLocation, msg)
     }
 
-    fn set_column(&mut self, field: fn(&mut Self) -> &mut Option<CSeqTableColumnInfo>, column: &CSeqTable_column) -> Result<bool, CException> {
+    fn set_column(&mut self, field: fn(&mut Self) -> &mut Option<CSeqTableColumnInfo>, column: &CPart<CSeqTable_column>) -> Result<bool, CException> {
         if field(self).is_some() {
             return Self::x_throw(STR!("Duplicate ", self.m_FieldName, " column"));
         }
@@ -197,14 +197,14 @@ impl CSeqTableLocColumns {
         Ok(true)
     }
 
-    fn add_extra_column(&mut self, column: &CSeqTable_column, setter: CSeqTableSetLocField) -> Result<bool, CException> {
+    fn add_extra_column(&mut self, column: &CPart<CSeqTable_column>, setter: CSeqTableSetLocField) -> Result<bool, CException> {
         self.m_ExtraColumns.push((CSeqTableColumnInfo::new(column), setter));
         self.m_Is_set = true;
         Ok(true)
     }
 
     /// Whether the column is one of this location
-    fn add_column(&mut self, column: &CSeqTable_column) -> Result<bool, CException> {
+    fn add_column(&mut self, column: &CPart<CSeqTable_column>) -> Result<bool, CException> {
         type T = CSeqTable_column_info;
         let header = &column.header;
         if let Some(field_id) = header.field_id {
@@ -405,7 +405,7 @@ impl CSeqTableLocColumns {
 }
 
 pub struct CSeqTableInfo {
-    m_Seq_table: *const CSeq_table,
+    m_Seq_table: CPart<CSeq_table>,
     m_IsFeatTable: bool,
     m_IsSorted: bool,
     m_Disabled: Option<CSeqTableColumnInfo>,
@@ -416,10 +416,6 @@ pub struct CSeqTableInfo {
     m_TableLocation: Option<CSeq_loc>,
     m_SortedMaxLength: TSeqPos,
 }
-
-// The pointers are into the table, which nobody changes.
-unsafe impl Send for CSeqTableInfo {}
-unsafe impl Sync for CSeqTableInfo {}
 
 impl CSeqTableInfo {
     fn is_good_feat_table(table: &CSeq_table) -> bool {
@@ -434,10 +430,9 @@ impl CSeqTableInfo {
         true
     }
 
-    /// The table must live as long as this.
-    pub fn new(feat_table: &CSeq_table) -> Result<Self, CException> {
+    pub fn new(feat_table: &CPart<CSeq_table>) -> Result<Self, CException> {
         let mut ret = CSeqTableInfo {
-            m_Seq_table: feat_table,
+            m_Seq_table: feat_table.clone(),
             m_IsFeatTable: Self::is_good_feat_table(feat_table),
             m_IsSorted: false,
             m_Disabled: None,
@@ -452,7 +447,7 @@ impl CSeqTableInfo {
         Ok(ret)
     }
 
-    fn x_set_once(field: &mut Option<CSeqTableColumnInfo>, col: &CSeqTable_column, msg: &str) -> Result<(), CException> {
+    fn x_set_once(field: &mut Option<CSeqTableColumnInfo>, col: &CPart<CSeqTable_column>, msg: &str) -> Result<(), CException> {
         if field.is_some() {
             NCBI_THROW!(CAnnotException, eOtherError, msg);
         }
@@ -460,10 +455,10 @@ impl CSeqTableInfo {
         Ok(())
     }
 
-    fn x_initialize(&mut self, feat_table: &CSeq_table) -> Result<(), CException> {
+    fn x_initialize(&mut self, feat_table: &CPart<CSeq_table>) -> Result<(), CException> {
         type T = CSeqTable_column_info;
         const kDuplicatePartial: &str = "Duplicate partial column";
-        for col in &feat_table.columns {
+        for col in &feat_table.map(|table| &table.columns).elements().collect::<Vec<_>>() {
             let header = &col.header;
             if header.field_name.as_deref() == Some(b"Seq-table location") {
                 if self.m_TableLocation.is_some() {
@@ -620,7 +615,7 @@ impl CSeqTableInfo {
     }
 
     pub fn get_num_rows(&self) -> usize {
-        unsafe { &*self.m_Seq_table }.num_rows.max(0) as usize
+        self.m_Seq_table.num_rows.max(0) as usize
     }
 
     pub fn get_table_location(&self) -> Option<&CSeq_loc> {
@@ -637,7 +632,7 @@ impl CSeqTableInfo {
 
     /// `GetType`: a subtype has a type of its own
     pub fn get_type(&self) -> (CSeqFeatData_E_Choice, CSeqFeatData_ESubtype) {
-        let table = unsafe { &*self.m_Seq_table };
+        let table = &self.m_Seq_table;
         match table.feat_subtype {
             Some(subtype) => (CSeqFeatData::get_type_from_subtype(subtype as CSeqFeatData_ESubtype), subtype as CSeqFeatData_ESubtype),
             None => (super::tse_chunk_info::s_get_feat_type(table.feat_type), CSeqFeatData::eSubtype_any),

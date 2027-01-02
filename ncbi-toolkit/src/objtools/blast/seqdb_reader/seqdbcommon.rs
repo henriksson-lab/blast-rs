@@ -13,9 +13,8 @@ use crate::objects::general::CObject_id;
 use crate::objects::seqloc::CSeq_id;
 use crate::objects::{TGi, TTaxId};
 use crate::{NCBI_THROW, STR};
-use std::cell::UnsafeCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Mutex;
+use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 /// Exceptions thrown by SeqDB.
 pub struct CSeqDBException;
@@ -510,14 +509,16 @@ pub struct STaxIdsOids {
 }
 
 /// Possible sorting states
-#[derive(Clone, Copy, PartialEq, PartialOrd, Debug)]
+#[derive(Clone, Copy, Default, PartialEq, PartialOrd, Debug)]
 pub enum ESortOrder {
     /// The array is unsorted or the sortedness is unknown.
+    #[default]
     eNone,
     /// The array is sorted by GI.
     eGi,
 }
 
+#[derive(Default)]
 pub(in crate::objtools::blast) struct SGiListData {
     pub(in crate::objtools::blast) m_current_order: ESortOrder,
     pub(in crate::objtools::blast) m_gis_oids: Vec<SGiOid>,
@@ -532,38 +533,49 @@ pub(in crate::objtools::blast) struct SGiListData {
 /// List of GIs, TIs, Seq-ids, PIGs and taxonomy ids to which a database is restricted.
 ///
 /// The original shares one list between the user, the database and its volumes, which all sort
-/// and translate it. So here too every method takes `&self`; as in the original only the sorting
-/// is locked, and translation happens while a database is opened, in one thread.
+/// and translate it. So here too every method takes `&self`, and locks the list. References to parts of it
+/// are locks as well: drop them before changing the list.
+#[derive(Default)]
 pub struct CSeqDBGiList {
-    d: UnsafeCell<SGiListData>,
+    d: RwLock<SGiListData>,
 }
 
-unsafe impl Send for CSeqDBGiList {}
-unsafe impl Sync for CSeqDBGiList {}
+/// A part of a list, locked for reading
+struct SListPart<'a, D, T> {
+    data: RwLockReadGuard<'a, D>,
+    part: fn(&D) -> &T,
+}
+
+impl<D, T> std::ops::Deref for SListPart<'_, D, T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        (self.part)(&self.data)
+    }
+}
 
 /// The key types of the member templates `GetSize<T>`, `GetKey<T>`, `IsValueSet<T>` and
 /// `SetValue<T>`. Their general form, which `i64` gets, works on the GIs.
-pub trait SGiListKey: Clone + PartialOrd {
-    fn size(gis: &CSeqDBGiList) -> i32;
-    fn key(gis: &CSeqDBGiList, index: i32) -> &Self;
-    fn is_value_set(gis: &CSeqDBGiList, index: i32) -> bool;
-    fn set_value(gis: &CSeqDBGiList, index: i32, oid: i32);
+pub(in crate::objtools::blast) trait SGiListKey: Clone + PartialOrd {
+    fn size(gis: &SGiListData) -> i32;
+    fn key(gis: &SGiListData, index: i32) -> &Self;
+    fn is_value_set(gis: &SGiListData, index: i32) -> bool;
+    fn set_value(gis: &mut SGiListData, index: i32, oid: i32);
 }
 
 macro_rules! DEFINE_GILIST_KEY {
     ($t:ty, $list:ident, $key:ident) => {
         impl SGiListKey for $t {
-            fn size(gis: &CSeqDBGiList) -> i32 {
-                gis.m().$list.len() as i32
+            fn size(gis: &SGiListData) -> i32 {
+                gis.$list.len() as i32
             }
-            fn key(gis: &CSeqDBGiList, index: i32) -> &Self {
-                &gis.m().$list[index as usize].$key
+            fn key(gis: &SGiListData, index: i32) -> &Self {
+                &gis.$list[index as usize].$key
             }
-            fn is_value_set(gis: &CSeqDBGiList, index: i32) -> bool {
-                gis.m().$list[index as usize].oid != -1
+            fn is_value_set(gis: &SGiListData, index: i32) -> bool {
+                gis.$list[index as usize].oid != -1
             }
-            fn set_value(gis: &CSeqDBGiList, index: i32, oid: i32) {
-                gis.m().$list[index as usize].oid = oid;
+            fn set_value(gis: &mut SGiListData, index: i32, oid: i32) {
+                gis.$list[index as usize].oid = oid;
             }
         }
     };
@@ -608,7 +620,8 @@ macro_rules! DEFINE_ID_TO_OID {
         pub fn $to_oid_index(&self, id: &$t, oid: &mut i32, index: &mut i32) -> bool {
             self.x_insure_order_gi();
 
-            let list = &self.m().$list;
+            let data = self.m();
+            let list = &data.$list;
             let (mut b, mut e) = (0, list.len());
 
             while b < e {
@@ -635,27 +648,24 @@ macro_rules! DEFINE_ID_TO_OID {
 
 impl CSeqDBGiList {
     pub fn new() -> Self {
-        CSeqDBGiList {
-            d: UnsafeCell::new(SGiListData {
-                m_current_order: ESortOrder::eNone,
-                m_gis_oids: Vec::new(),
-                m_tis_oids: Vec::new(),
-                m_sis_oids: Vec::new(),
-                m_pigs_oids: Vec::new(),
-                m_tax_ids_oids: STaxIdsOids::default(),
-                m_list_info: SBlastSeqIdListInfo::default(),
-                m_mask_opts: 0,
-            }),
-        }
+        Self::default()
     }
 
-    pub(in crate::objtools::blast) fn m(&self) -> &mut SGiListData {
-        unsafe { &mut *self.d.get() }
+    pub(in crate::objtools::blast) fn from_data(data: SGiListData) -> Self {
+        CSeqDBGiList { d: RwLock::new(data) }
+    }
+
+    pub(in crate::objtools::blast) fn m(&self) -> RwLockReadGuard<'_, SGiListData> {
+        self.d.read().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(in crate::objtools::blast) fn m_mut(&self) -> RwLockWriteGuard<'_, SGiListData> {
+        self.d.write().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Simplifies the Seq-ids to the form that the string index has.
     pub fn preprocess_ids_for_isam_si_lookup(&self) -> Result<(), CException> {
-        for itr in &mut self.m().m_sis_oids {
+        for itr in &mut self.m_mut().m_sis_oids {
             itr.si = seq_db_simplify_accession_string(&itr.si)?.to_ascii_lowercase();
         }
         Ok(())
@@ -665,17 +675,16 @@ impl CSeqDBGiList {
     pub fn insure_order(&self, order: ESortOrder) -> Result<(), CException> {
         // Code depends on OID order after translation, because various
         // methods of SeqDB use this class for filtering purposes.
-        static mtx: Mutex<()> = Mutex::new(());
-        let _mtx_gurad = mtx.lock().unwrap_or_else(|e| e.into_inner());
-        let m = self.m();
-        if order < m.m_current_order || order == ESortOrder::eNone {
+        let current_order = self.m().m_current_order;
+        if order < current_order || order == ESortOrder::eNone {
             NCBI_THROW!(CSeqDBException, eFileErr, "Out of sequence sort order requested.");
         }
 
         // Input is usually sorted by GI, so we first test for sortedness.
         // If it will fail it will probably do so almost immediately.
 
-        if order != m.m_current_order {
+        if order != current_order {
+            let m = &mut *self.m_mut();
             s_insure_order(&mut m.m_gis_oids, |x| &x.gi);
             s_insure_order(&mut m.m_tis_oids, |x| &x.ti);
             s_insure_order(&mut m.m_sis_oids, |x| &x.si);
@@ -732,17 +741,17 @@ impl CSeqDBGiList {
     }
 
     /// Access an element of the array.
-    pub fn get_gi_oid(&self, index: i32) -> &SGiOid {
-        &self.m().m_gis_oids[index as usize]
+    pub fn get_gi_oid(&self, index: i32) -> SGiOid {
+        self.m().m_gis_oids[index as usize]
     }
-    pub fn get_ti_oid(&self, index: i32) -> &STiOid {
-        &self.m().m_tis_oids[index as usize]
+    pub fn get_ti_oid(&self, index: i32) -> STiOid {
+        self.m().m_tis_oids[index as usize]
     }
-    pub fn get_si_oid(&self, index: i32) -> &SSiOid {
-        &self.m().m_sis_oids[index as usize]
+    pub fn get_si_oid(&self, index: i32) -> SSiOid {
+        self.m().m_sis_oids[index as usize].clone()
     }
-    pub fn get_pig_oid(&self, index: i32) -> &SPigOid {
-        &self.m().m_pigs_oids[index as usize]
+    pub fn get_pig_oid(&self, index: i32) -> SPigOid {
+        self.m().m_pigs_oids[index as usize]
     }
 
     pub fn get_num_gis(&self) -> i32 {
@@ -785,16 +794,16 @@ impl CSeqDBGiList {
 
     /// Specify the correct OID for a GI.
     pub fn set_gi_translation(&self, index: i32, oid: i32) {
-        self.m().m_gis_oids[index as usize].oid = oid;
+        self.m_mut().m_gis_oids[index as usize].oid = oid;
     }
     pub fn set_ti_translation(&self, index: i32, oid: i32) {
-        self.m().m_tis_oids[index as usize].oid = oid;
+        self.m_mut().m_tis_oids[index as usize].oid = oid;
     }
     pub fn set_si_translation(&self, index: i32, oid: i32) {
-        self.m().m_sis_oids[index as usize].oid = oid;
+        self.m_mut().m_sis_oids[index as usize].oid = oid;
     }
     pub fn set_pig_translation(&self, index: i32, oid: i32) {
-        self.m().m_pigs_oids[index as usize].oid = oid;
+        self.m_mut().m_pigs_oids[index as usize].oid = oid;
     }
 
     /// Get the number of GIs in the array.
@@ -818,33 +827,24 @@ impl CSeqDBGiList {
     pub fn get_si_list(&self, sis: &mut Vec<string>) {
         *sis = self.m().m_sis_oids.iter().map(|x| x.si.clone()).collect();
     }
-    pub fn get_tax_ids_list(&self) -> &BTreeSet<TTaxId> {
-        &self.m().m_tax_ids_oids.tax_ids
+    pub fn get_tax_ids_list(&self) -> impl std::ops::Deref<Target = BTreeSet<TTaxId>> + '_ {
+        SListPart { data: self.m(), part: |m| &m.m_tax_ids_oids.tax_ids }
     }
-    /// The same, to be changed: `GetTaxIdsList()` of a list that isn't const.
-    pub fn set_tax_ids_list(&self) -> &mut BTreeSet<TTaxId> {
-        &mut self.m().m_tax_ids_oids.tax_ids
-    }
-    pub fn get_oids_for_tax_ids_list(&self) -> &Vec<TOid> {
-        &self.m().m_tax_ids_oids.oids
-    }
-    /// Clears the list and returns it for filling.
-    pub fn set_oids_for_tax_ids_list(&self) -> &mut Vec<TOid> {
-        self.m().m_tax_ids_oids.oids.clear();
-        &mut self.m().m_tax_ids_oids.oids
+    pub fn get_oids_for_tax_ids_list(&self) -> impl std::ops::Deref<Target = Vec<TOid>> + '_ {
+        SListPart { data: self.m(), part: |m| &m.m_tax_ids_oids.oids }
     }
 
     pub fn add_gi(&self, gi: TGi) {
-        self.m().m_gis_oids.push(SGiOid { gi, oid: -1 });
+        self.m_mut().m_gis_oids.push(SGiOid { gi, oid: -1 });
     }
     pub fn add_ti(&self, ti: TTi) {
-        self.m().m_tis_oids.push(STiOid { ti, oid: -1 });
+        self.m_mut().m_tis_oids.push(STiOid { ti, oid: -1 });
     }
     pub fn add_si(&self, si: &[u8]) {
-        self.m().m_sis_oids.push(SSiOid { si: si.to_vec(), oid: -1 });
+        self.m_mut().m_sis_oids.push(SSiOid { si: si.to_vec(), oid: -1 });
     }
     pub fn add_tax_ids(&self, tax_ids: &BTreeSet<TTaxId>) {
-        self.m().m_tax_ids_oids.tax_ids.extend(tax_ids);
+        self.m_mut().m_tax_ids_oids.tax_ids.extend(tax_ids);
     }
     pub fn set_pig_list(&self, list: &[TPig]) {
         for &pig in list {
@@ -852,40 +852,34 @@ impl CSeqDBGiList {
         }
     }
     pub fn add_pig(&self, pig: TPig) {
-        self.m().m_pigs_oids.push(SPigOid { pig, oid: -1 });
+        self.m_mut().m_pigs_oids.push(SPigOid { pig, oid: -1 });
     }
 
     /// Reserve space for GIs.
     pub fn reserve_gis(&self, n: usize) {
-        self.m().m_gis_oids.reserve(n);
+        self.m_mut().m_gis_oids.reserve(n);
     }
     pub fn reserve_tis(&self, n: usize) {
-        self.m().m_tis_oids.reserve(n);
+        self.m_mut().m_tis_oids.reserve(n);
     }
     pub fn reserve_sis(&self, n: usize) {
-        self.m().m_sis_oids.reserve(n);
+        self.m_mut().m_sis_oids.reserve(n);
     }
     pub fn reserve_pigs(&self, n: usize) {
-        self.m().m_pigs_oids.reserve(n);
+        self.m_mut().m_pigs_oids.reserve(n);
     }
 
     pub fn set_list_info(&self, list_info: &SBlastSeqIdListInfo) {
-        self.m().m_list_info = list_info.clone();
+        self.m_mut().m_list_info = list_info.clone();
     }
-    pub fn get_list_info(&self) -> &SBlastSeqIdListInfo {
-        &self.m().m_list_info
+    pub fn get_list_info(&self) -> SBlastSeqIdListInfo {
+        self.m().m_list_info.clone()
     }
     pub fn set_si_list(&self, new_list: &[string]) {
-        self.m().m_sis_oids = new_list.iter().map(|si| SSiOid { si: si.clone(), oid: -1 }).collect();
+        self.m_mut().m_sis_oids = new_list.iter().map(|si| SSiOid { si: si.clone(), oid: -1 }).collect();
     }
     pub fn set_mask_opts(&self, mask_opts: EOidMaskType) {
-        self.m().m_mask_opts |= mask_opts as u64;
-    }
-}
-
-impl Default for CSeqDBGiList {
-    fn default() -> Self {
-        Self::new()
+        self.m_mut().m_mask_opts |= mask_opts as u64;
     }
 }
 
@@ -969,31 +963,40 @@ impl CSeqDBBitVector {
 }
 
 #[derive(Default)]
-struct SNegativeListData {
+pub(super) struct SNegativeListData {
     /// Set of GIs, TIs, PIGs or Seq-ids to exclude.
-    m_gis: Vec<TGi>,
-    m_tis: Vec<TTi>,
-    m_pigs: Vec<TPig>,
-    m_sis: Vec<string>,
-    m_tax_ids: BTreeSet<TTaxId>,
+    pub(super) m_gis: Vec<TGi>,
+    pub(super) m_tis: Vec<TTi>,
+    pub(super) m_pigs: Vec<TPig>,
+    pub(super) m_sis: Vec<string>,
+    pub(super) m_tax_ids: BTreeSet<TTaxId>,
     /// Included OID bitmap.
-    m_included: CSeqDBBitVector,
+    pub(super) m_included: CSeqDBBitVector,
     /// OIDs visible to the ISAM file.
-    m_visible: CSeqDBBitVector,
+    pub(super) m_visible: CSeqDBBitVector,
     /// Zero if unsorted, or the size it had after the last sort.
-    m_last_sort_size: usize,
-    m_list_info: SBlastSeqIdListInfo,
-    m_excluded_oids: Vec<TOid>,
+    pub(super) m_last_sort_size: usize,
+    pub(super) m_list_info: SBlastSeqIdListInfo,
+    pub(super) m_excluded_oids: Vec<TOid>,
 }
 
 /// List of ids that a database must leave out. Shared like [`CSeqDBGiList`].
 #[derive(Default)]
 pub struct CSeqDBNegativeList {
-    d: UnsafeCell<SNegativeListData>,
+    d: RwLock<SNegativeListData>,
 }
 
-unsafe impl Send for CSeqDBNegativeList {}
-unsafe impl Sync for CSeqDBNegativeList {}
+impl SNegativeListData {
+    /// The length of the first list that isn't empty.
+    pub(super) fn list_size(&self) -> i32 {
+        [self.m_gis.len(), self.m_sis.len(), self.m_tis.len(), self.m_pigs.len()].into_iter().find(|n| *n != 0).unwrap_or(0) as i32
+    }
+
+    /// An OID is iterated if one of its ids isn't in the list, or if it has no ids at all.
+    pub(super) fn get_oid_status(&self, oid: i32) -> bool {
+        self.m_included.get_bit(oid) || !self.m_visible.get_bit(oid)
+    }
+}
 
 /// `FindGi`, `FindTi`, `FindSi` of the negative list.
 macro_rules! DEFINE_NEGATIVE_FIND {
@@ -1002,7 +1005,8 @@ macro_rules! DEFINE_NEGATIVE_FIND {
         pub fn $find(&self, id: &$t) -> bool {
             self.insure_order();
 
-            let list = &self.m().$list;
+            let data = self.m();
+            let list = &data.$list;
             let (mut b, mut e) = (0, list.len());
 
             while b < e {
@@ -1028,12 +1032,16 @@ impl CSeqDBNegativeList {
         Self::default()
     }
 
-    fn m(&self) -> &mut SNegativeListData {
-        unsafe { &mut *self.d.get() }
+    pub(super) fn m(&self) -> RwLockReadGuard<'_, SNegativeListData> {
+        self.d.read().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(super) fn m_mut(&self) -> RwLockWriteGuard<'_, SNegativeListData> {
+        self.d.write().unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn preprocess_ids_for_isam_si_lookup(&self) -> Result<(), CException> {
-        for itr in &mut self.m().m_sis {
+        for itr in &mut self.m_mut().m_sis {
             *itr = seq_db_simplify_accession_string(itr)?.to_ascii_lowercase();
         }
         Ok(())
@@ -1041,10 +1049,10 @@ impl CSeqDBNegativeList {
 
     /// Sort list if not already sorted.
     pub fn insure_order(&self) {
-        static mtx: Mutex<()> = Mutex::new(());
-        let _mtx_gurad = mtx.lock().unwrap_or_else(|e| e.into_inner());
-        let m = self.m();
-        if m.m_last_sort_size != m.m_gis.len() + m.m_tis.len() + m.m_sis.len() {
+        let is_sorted = |m: &SNegativeListData| m.m_last_sort_size == m.m_gis.len() + m.m_tis.len() + m.m_sis.len();
+        let sorted = is_sorted(&self.m());
+        if !sorted {
+            let m = &mut *self.m_mut();
             m.m_gis.sort_unstable();
             m.m_tis.sort_unstable();
             m.m_sis.sort_unstable();
@@ -1054,13 +1062,13 @@ impl CSeqDBNegativeList {
     }
 
     pub fn add_gi(&self, gi: TGi) {
-        self.m().m_gis.push(gi);
+        self.m_mut().m_gis.push(gi);
     }
     pub fn add_ti(&self, ti: TTi) {
-        self.m().m_tis.push(ti);
+        self.m_mut().m_tis.push(ti);
     }
     pub fn add_si(&self, si: &[u8]) {
-        self.m().m_sis.push(si.to_vec());
+        self.m_mut().m_sis.push(si.to_vec());
     }
 
     DEFINE_NEGATIVE_FIND!(find_gi, TGi, m_gis);
@@ -1126,8 +1134,8 @@ impl CSeqDBNegativeList {
     pub fn get_ti(&self, index: i32) -> TTi {
         self.m().m_tis[index as usize]
     }
-    pub fn get_si(&self, index: i32) -> &string {
-        &self.m().m_sis[index as usize]
+    pub fn get_si(&self, index: i32) -> string {
+        self.m().m_sis[index as usize].clone()
     }
 
     pub fn get_num_gis(&self) -> i32 {
@@ -1158,17 +1166,7 @@ impl CSeqDBNegativeList {
 
     /// The length of the first list that isn't empty.
     pub fn list_size(&self) -> i32 {
-        let mut size = self.get_num_gis();
-        if size == 0 {
-            size = self.get_num_sis();
-        }
-        if size == 0 {
-            size = self.get_num_tis();
-        }
-        if size == 0 {
-            size = self.get_num_pigs();
-        }
-        size
+        self.m().list_size()
     }
 
     pub fn has_id_filters(&self) -> bool {
@@ -1189,79 +1187,74 @@ impl CSeqDBNegativeList {
 
     /// Include an OID in the iteration.
     pub fn add_included_oid(&self, oid: i32) {
-        self.m().m_included.set_bit(oid);
+        self.m_mut().m_included.set_bit(oid);
     }
 
     /// Indicate a visible OID: one with an id in the ISAM file, though perhaps not included.
     pub fn add_visible_oid(&self, oid: i32) {
-        self.m().m_visible.set_bit(oid);
+        self.m_mut().m_visible.set_bit(oid);
     }
 
     /// An OID is iterated if one of its ids isn't in the list, or if it has no ids at all.
     pub fn get_oid_status(&self, oid: i32) -> bool {
-        self.m().m_included.get_bit(oid) || !self.m().m_visible.get_bit(oid)
+        self.m().get_oid_status(oid)
     }
 
     /// Get the size of the OID arrays.
     pub fn get_num_oids(&self) -> i32 {
-        self.m().m_visible.size().max(self.m().m_included.size())
+        let m = self.m();
+        m.m_visible.size().max(m.m_included.size())
     }
 
     pub fn reserve_gis(&self, n: usize) {
-        self.m().m_gis.reserve(n);
+        self.m_mut().m_gis.reserve(n);
     }
     pub fn reserve_tis(&self, n: usize) {
-        self.m().m_tis.reserve(n);
+        self.m_mut().m_tis.reserve(n);
     }
     pub fn reserve_sis(&self, n: usize) {
-        self.m().m_sis.reserve(n);
+        self.m_mut().m_sis.reserve(n);
     }
 
-    pub fn get_gi_list(&self) -> &Vec<TGi> {
-        &self.m().m_gis
+    pub fn get_gi_list(&self) -> impl std::ops::Deref<Target = Vec<TGi>> + '_ {
+        SListPart { data: self.m(), part: |m| &m.m_gis }
     }
     pub fn set_gi_list(&self, new_list: &[TGi]) {
-        self.m().m_gis = new_list.to_vec();
+        self.m_mut().m_gis = new_list.to_vec();
     }
     pub fn set_pig_list(&self, new_list: &[TPig]) {
-        self.m().m_pigs = new_list.to_vec();
+        self.m_mut().m_pigs = new_list.to_vec();
     }
     pub fn set_si_list(&self, new_list: &[string]) {
-        self.m().m_sis = new_list.to_vec();
+        self.m_mut().m_sis = new_list.to_vec();
     }
-    pub fn get_ti_list(&self) -> &Vec<TTi> {
-        &self.m().m_tis
+    pub fn get_ti_list(&self) -> impl std::ops::Deref<Target = Vec<TTi>> + '_ {
+        SListPart { data: self.m(), part: |m| &m.m_tis }
     }
-    pub fn get_pig_list(&self) -> &Vec<TPig> {
-        &self.m().m_pigs
+    pub fn get_pig_list(&self) -> impl std::ops::Deref<Target = Vec<TPig>> + '_ {
+        SListPart { data: self.m(), part: |m| &m.m_pigs }
     }
-    pub fn get_si_list(&self) -> &Vec<string> {
-        &self.m().m_sis
+    pub fn get_si_list(&self) -> impl std::ops::Deref<Target = Vec<string>> + '_ {
+        SListPart { data: self.m(), part: |m| &m.m_sis }
     }
     pub fn size(&self) -> i32 {
         self.m().m_gis.len() as i32
     }
 
-    pub fn get_list_info(&self) -> &SBlastSeqIdListInfo {
-        &self.m().m_list_info
+    pub fn get_list_info(&self) -> SBlastSeqIdListInfo {
+        self.m().m_list_info.clone()
     }
     pub fn set_list_info(&self, list_info: &SBlastSeqIdListInfo) {
-        self.m().m_list_info = list_info.clone();
+        self.m_mut().m_list_info = list_info.clone();
     }
-    pub fn get_excluded_oids(&self) -> &Vec<TOid> {
-        &self.m().m_excluded_oids
-    }
-    pub fn set_excluded_oids(&self) -> &mut Vec<TOid> {
-        &mut self.m().m_excluded_oids
+    pub fn get_excluded_oids(&self) -> impl std::ops::Deref<Target = Vec<TOid>> + '_ {
+        SListPart { data: self.m(), part: |m| &m.m_excluded_oids }
     }
     pub fn add_tax_ids(&self, tax_ids: &BTreeSet<TTaxId>) {
-        self.m().m_tax_ids.extend(tax_ids);
+        self.m_mut().m_tax_ids.extend(tax_ids);
     }
-    pub fn get_tax_ids_list(&self) -> &BTreeSet<TTaxId> {
-        &self.m().m_tax_ids
-    }
-    pub fn set_tax_ids_list(&self) -> &mut BTreeSet<TTaxId> {
-        &mut self.m().m_tax_ids
+    pub fn get_tax_ids_list(&self) -> impl std::ops::Deref<Target = BTreeSet<TTaxId>> + '_ {
+        SListPart { data: self.m(), part: |m| &m.m_tax_ids }
     }
 }
 
@@ -1662,8 +1655,7 @@ pub struct CSeqDBFileGiList;
 
 impl CSeqDBFileGiList {
     pub fn new(fname: &string, idtype: EIdType) -> Result<CSeqDBGiList, CException> {
-        let list = CSeqDBGiList::new();
-        let m = list.m();
+        let mut m = SGiListData::default();
         let mut in_order = false;
         match idtype {
             EIdType::eGiList => seq_db_read_gi_list(fname, &mut m.m_gis_oids, Some(&mut in_order))?,
@@ -1677,7 +1669,7 @@ impl CSeqDBFileGiList {
             }
         }
         m.m_current_order = if in_order { ESortOrder::eGi } else { ESortOrder::eNone };
-        Ok(list)
+        Ok(CSeqDBGiList::from_data(m))
     }
 }
 
@@ -1773,8 +1765,7 @@ pub struct CIntersectionGiList;
 
 impl CIntersectionGiList {
     pub fn from_gi_list(gilist: &CSeqDBGiList, gis: &mut [TGi]) -> CSeqDBGiList {
-        let list = CSeqDBGiList::new();
-        let m = list.m();
+        let mut m = SGiListData::default();
         gilist.x_insure_order_gi();
         gis.sort_unstable();
 
@@ -1797,20 +1788,19 @@ impl CIntersectionGiList {
                 continue;
             }
 
-            m.m_gis_oids.push(*gilist.get_gi_oid(list_i));
+            m.m_gis_oids.push(gilist.get_gi_oid(list_i));
 
             list_i += 1;
             gis_i += 1;
         }
 
         m.m_current_order = if !m.m_gis_oids.is_empty() { ESortOrder::eGi } else { ESortOrder::eNone };
-        list
+        CSeqDBGiList::from_data(m)
     }
 
     /// The GIs that are not in the negative list.
     pub fn from_negative_list(neg_gilist: &CSeqDBNegativeList, gis: &mut [TGi]) -> CSeqDBGiList {
-        let list = CSeqDBGiList::new();
-        let m = list.m();
+        let mut m = SGiListData::default();
         neg_gilist.insure_order();
         gis.sort_unstable();
 
@@ -1852,7 +1842,7 @@ impl CIntersectionGiList {
         }
 
         m.m_current_order = if !m.m_gis_oids.is_empty() { ESortOrder::eGi } else { ESortOrder::eNone };
-        list
+        CSeqDBGiList::from_data(m)
     }
 }
 

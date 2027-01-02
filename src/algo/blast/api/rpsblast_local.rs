@@ -114,7 +114,7 @@ fn s_combine_search_sets(t: &[CSearchResultSet]) -> Result<CSearchResultSet, CEx
         let query_mask: TMaskedQueryRegions = first.get_masked_query_regions().clone();
         let aggregate_search_results = CSearchResults::new(first.get_seq_id().cloned(), Some(Arc::new(align_set)), aggregate_messages, first.get_ancillary_data().cloned(), Some(&query_mask), None);
         aggregate_search_results.set_rid(&first.get_rid());
-        aggregate_search_result_set.push_back(Rc::new(aggregate_search_results));
+        aggregate_search_result_set.push_back(Arc::new(aggregate_search_results));
     }
     Ok(aggregate_search_result_set)
 }
@@ -163,16 +163,12 @@ fn s_run_local_rps_search(db: &string, query_vector: &Arc<CBlastQueryVector>, op
     CLocalBlast::from_adapter(queries, opt_handle, db_adapter)?.run()
 }
 
-/// Results that a thread made and keeps no reference to
-struct SThreadResults(CSearchResultSet);
-unsafe impl Send for SThreadResults {}
-
 /// `CRPSThread::Main`
-fn x_rps_thread(query_vector: &Arc<CBlastQueryVector>, db: &[u8], options: Arc<CBlastOptions>) -> Result<SThreadResults, CException> {
+fn x_rps_thread(query_vector: &Arc<CBlastQueryVector>, db: &[u8], options: Arc<CBlastOptions>) -> Result<CSearchResultSet, CException> {
     let opt_handle = CBlastRPSOptionsHandle::from_options(options);
     let mut m_db = vec![];
     s_convert_concat_string_to_vector_of_string(db, &mut m_db);
-    Ok(SThreadResults(if m_db.len() == 1 { s_run_local_rps_search(&m_db[0], query_vector, &opt_handle)? } else { x_run_tandem_searches(&m_db, query_vector, &opt_handle)? }))
+    if m_db.len() == 1 { s_run_local_rps_search(&m_db[0], query_vector, &opt_handle) } else { x_run_tandem_searches(&m_db, query_vector, &opt_handle) }
 }
 
 fn x_run_tandem_searches(m_db: &[string], query_vector: &Arc<CBlastQueryVector>, opt_handle: &CBlastOptionsHandle) -> Result<CSearchResultSet, CException> {
@@ -267,7 +263,7 @@ impl CLocalRPSBlast {
                 .collect();
             threads.into_iter().map(|t| t.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
         });
-        let results = results.into_iter().map(|r| r.map(|r| r.0)).collect::<Result<Vec<_>, _>>()?;
+        let results = results.into_iter().collect::<Result<Vec<_>, _>>()?;
 
         // Sets the options that come from the database
         CSetupFactory::create_rps_structures(&self.m_db_name, self.m_opt_handle.get_options())?;

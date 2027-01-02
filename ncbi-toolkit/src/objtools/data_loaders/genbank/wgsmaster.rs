@@ -171,7 +171,7 @@ fn s_get_wgs_master_descr(loader: &dyn CDataLoader, master_idh: &CSeq_id_Handle)
         if let SLoadedTSE::Tse(tse) = lock
             && let Some(seq) = tse.find_matching_bioseq(master_idh.get_seq_id())?
         {
-            let info = CBaseInfo_Ref::new(tse, EBaseObject::Seq(seq));
+            let info = CBaseInfo_Ref::new(tse, EBaseObject::Seq(&seq));
             if info.is_set_descr() {
                 return Ok(Some(info.get_descr()?.into_iter().cloned().collect()));
             }
@@ -259,7 +259,7 @@ impl CTSEChunkLoadListener for CWGSMasterDescrSetter {
         // all chunks are loaded, filter and add descriptors
         let Some(master_descr) = self.m_MasterInfo.m_OriginalMasterDescr.get() else { return Ok(()) };
         let tse = chunk.get_split_info().get_tse_info();
-        let bioseq_set = CBaseInfo_Ref::new(tse, deref(tse.x_get_base_object())?);
+        let bioseq_set = CBaseInfo_Ref::new(&tse, deref(tse.x_get_base_object())?);
 
         let force_descr = s_get_force_descr_mask(s_is_refseq(&self.m_MasterInfo.m_MasterId));
         let mut mask = kGoodDescrMask & (!s_get_actual_existing_descr_mask(&bioseq_set) | force_descr);

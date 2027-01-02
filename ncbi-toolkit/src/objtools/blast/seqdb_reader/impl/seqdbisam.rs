@@ -19,7 +19,7 @@ use crate::{NCBI_THROW, STR};
 /// Use Parabolic Binary Search to find the first gilist that
 /// is greater-than-or-equal-to the key
 #[inline]
-fn s_advance_gi_list<T: SGiListKey>(gis: &CSeqDBGiList, gi_index: &mut i32, gis_size: i32, key: &T) {
+fn s_advance_gi_list<T: SGiListKey>(gis: &SGiListData, gi_index: &mut i32, gis_size: i32, key: &T) {
     while *gi_index < gis_size && T::key(gis, *gi_index) < key {
         *gi_index += 1;
 
@@ -55,7 +55,7 @@ fn s_advance_key_list<T: PartialOrd>(keys: &[T], index: &mut i32, num_keys: i32,
 
 /// apply the translation (if we have it) for those GIs.
 #[inline]
-fn s_set_translation<T: SGiListKey>(gis: &CSeqDBGiList, gi_index: &mut i32, gis_size: i32, key: &T, value: i32) {
+fn s_set_translation<T: SGiListKey>(gis: &mut SGiListData, gi_index: &mut i32, gis_size: i32, key: &T, value: i32) {
     while *gi_index < gis_size && T::key(gis, *gi_index) == key {
         T::set_value(gis, *gi_index, value);
         *gi_index += 1;
@@ -596,7 +596,7 @@ impl CSeqDBIsam {
 
     /// Iterate over the whole ISAM file, noting for each OID whether it has ids that are not in
     /// the negative list.
-    fn x_search_negative_multi(&self, vol_start: i32, vol_end: i32, ids: &CSeqDBNegativeList, use_tis: bool) -> Result<(), CException> {
+    fn x_search_negative_multi(&self, vol_start: i32, vol_end: i32, ids: &mut SNegativeListData, use_tis: bool) -> Result<(), CException> {
         if !self.m_initialized {
             NCBI_THROW!(CSeqDBException, eArgErr, "Error: Unable to use ISAM index in batch mode.");
         }
@@ -609,9 +609,8 @@ impl CSeqDBIsam {
 
         // Translate the entire Gi List.
 
-        let gilist_size = if use_tis { ids.get_num_tis() } else { ids.get_num_gis() };
+        let gilist_size = if use_tis { ids.m_tis.len() } else { ids.m_gis.len() } as i32;
         let ids_size = ids.list_size();
-        let get_id = |index| if use_tis { ids.get_ti(index) as i64 } else { ids.get_gi(index) };
 
         let mut gilist_index = 0;
 
@@ -632,6 +631,7 @@ impl CSeqDBIsam {
                 let mut found = false;
 
                 if gilist_index < gilist_size {
+                    let get_id = |index| if use_tis { ids.m_tis[index as usize] as i64 } else { ids.m_gis[index as usize] };
                     found = Self::x_find_in_negative_list(ids_size, get_id, &mut gilist_index, isam_key);
                 }
 
@@ -640,10 +640,10 @@ impl CSeqDBIsam {
                 if isam_data < vol_end {
                     if found {
                         // OID is found, but may not be included yet.
-                        ids.add_visible_oid(isam_data + vol_start);
+                        ids.m_visible.set_bit(isam_data + vol_start);
                     } else {
                         // OID is included for iteration.
-                        ids.add_included_oid(isam_data + vol_start);
+                        ids.m_included.set_bit(isam_data + vol_start);
                     }
                 }
             }
@@ -658,7 +658,7 @@ impl CSeqDBIsam {
     }
 
     /// The same for a list of Seq-ids.
-    fn x_search_negative_multi_seq(&self, vol_start: i32, vol_end: i32, ids: &CSeqDBNegativeList) -> Result<(), CException> {
+    fn x_search_negative_multi_seq(&self, vol_start: i32, vol_end: i32, ids: &mut SNegativeListData) -> Result<(), CException> {
         let gilist_size = ids.list_size();
         if gilist_size == 0 {
             return Ok(());
@@ -700,13 +700,13 @@ impl CSeqDBIsam {
 
                 let mut found = false;
                 if gilist_index < gilist_size {
-                    found = Self::x_find_in_negative_list(gilist_size, |index| ids.get_si(index), &mut gilist_index, &keys[i as usize]);
+                    found = Self::x_find_in_negative_list(gilist_size, |index| &ids.m_sis[index as usize], &mut gilist_index, &keys[i as usize]);
                 }
                 let val = vals[i as usize];
                 if val < vol_end {
                     if found {
                         // OID is found, but may not be included yet.
-                        ids.add_visible_oid(val + vol_start);
+                        ids.m_visible.set_bit(val + vol_start);
                         // If next accession is the same as current, but with version
                         if s_is_same_accession_next(&keys, num_keys, i) {
                             i += 1; // skip next check - sequence already excluded
@@ -716,7 +716,7 @@ impl CSeqDBIsam {
                         // Only include next accession if it is not the same as current (but with version)
                         // because it may be in exclude list. The check will be done in the next step
                         if !s_is_same_accession_next(&keys, num_keys, i) {
-                            ids.add_included_oid(val + vol_start);
+                            ids.m_included.set_bit(val + vol_start);
                         }
                     }
                 }
@@ -1266,7 +1266,7 @@ impl CSeqDBIsam {
     }
 
     /// Return any memory held by this object to the atlas.
-    pub fn un_lease(&self) {
+    pub fn un_lease(&mut self) {
         self.m_index_lease.clear();
         self.m_data_lease.clear();
     }
@@ -1405,7 +1405,7 @@ impl CSeqDBIsam {
 
     /// Translate a GI list: finds the OID of each key by walking through both sorted lists.
     fn x_translate_gi_list<T: TIsamKey>(&self, vol_start: i32, gis: &CSeqDBGiList) -> Result<(), CException> {
-        let gilist_size = T::size(gis);
+        let gilist_size = T::size(&gis.m());
         if gilist_size == 0 {
             return Ok(());
         }
@@ -1427,6 +1427,7 @@ impl CSeqDBIsam {
 
         T::x_load_index(self, &mut sample_keys, &mut page_offs)?;
 
+        let gis = &mut *gis.m_mut();
         let mut gilist_index = 0;
         let mut sample_index = 0;
 
@@ -1491,16 +1492,17 @@ impl CSeqDBIsam {
         debug_assert!(self.m_ident_type == eGiId || self.m_ident_type == eTiId || self.m_ident_type == eStringId);
 
         ids.insure_order();
+        let ids = &mut *ids.m_mut();
 
-        if self.m_ident_type == eGiId && ids.get_num_gis() != 0 {
+        if self.m_ident_type == eGiId && !ids.m_gis.is_empty() {
             self.x_search_negative_multi(vol_start, vol_end, ids, false)?;
         }
 
-        if self.m_ident_type == eTiId && ids.get_num_tis() != 0 {
+        if self.m_ident_type == eTiId && !ids.m_tis.is_empty() {
             self.x_search_negative_multi(vol_start, vol_end, ids, true)?;
         }
 
-        if self.m_ident_type == eStringId && ids.get_num_sis() != 0 {
+        if self.m_ident_type == eStringId && !ids.m_sis.is_empty() {
             self.x_search_negative_multi_seq(vol_start, vol_end, ids)?;
         }
         Ok(())

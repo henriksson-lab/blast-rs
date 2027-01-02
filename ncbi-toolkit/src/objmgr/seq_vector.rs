@@ -2,6 +2,7 @@
 //!
 //! Left out, as BLAST never calls them: packed output (`GetPackedSeqData`) and random bases for
 //! ambiguities. The iterator behind `operator[]` is in a `RefCell`, so a vector is for one thread.
+use super::shared_part::CPart;
 use super::bioseq_handle::EVectorCoding::{self, *};
 use super::scope::{CBioseq_Handle, CScope};
 use super::seq_map::CSeqMap;
@@ -53,7 +54,7 @@ impl CSeqVector {
 
     /// `CSeqVector(const CBioseq&, CScope*, coding, strand)`
     pub fn from_bioseq(bioseq: &Arc<CBioseq>, scope: Option<&CScope>, coding: EVectorCoding, strand: ENa_strand) -> Result<Self, CException> {
-        let seq_map = Arc::new(CSeqMap::create_seq_map_for_bioseq(bioseq, bioseq.clone(), Vec::new())?);
+        let seq_map = Arc::new(CSeqMap::create_seq_map_for_bioseq(&CPart::new(bioseq.clone()), Vec::new())?);
         let size = seq_map.get_length(scope)?;
         Ok(Self::x_new(scope.cloned(), seq_map, false, size, bioseq.inst.mol, coding, strand))
     }

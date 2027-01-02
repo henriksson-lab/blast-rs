@@ -10,7 +10,7 @@ use crate::algo::blast::core::ncbi_std::{Boolean, FALSE};
 
 /// What an implementation of a BlastSeqSrc provides. In the original these are function pointers that get
 /// the address of the data, and `_BlastSeqSrcImpl_*` functions to set each of them; freeing is `Drop` here.
-pub trait BlastSeqSrcImpl: Any {
+pub trait BlastSeqSrcImpl: Any + Send + Sync {
     /// The data for a copy of the structure, to achieve multi-thread safety. `None` if that fails.
     fn copy(&self) -> Option<Box<dyn BlastSeqSrcImpl>>;
 

@@ -154,13 +154,6 @@ impl CSeqDBVolSet {
         self.m_vol_list.last().map_or(0, |v| v.oid_end())
     }
 
-    /// Return storage held by the volumes.
-    pub fn un_lease(&self) {
-        for v in self.vols() {
-            v.un_lease();
-        }
-    }
-
     /// Get the first OID in a volume.
     pub fn get_vol_oid_start(&self, i: i32) -> i32 {
         self.get_vol_entry(i).map_or(0, |v| v.oid_start())

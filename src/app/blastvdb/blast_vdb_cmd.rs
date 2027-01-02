@@ -240,10 +240,10 @@ impl CBlastVdbCmdApp {
                 retval.push(entry.clone());
             }
         } else if args.is_set("entry_batch") {
-            let mut input = args.get("entry_batch")?.as_input_file()?;
+            let input = args.get("entry_batch")?.as_input_file()?;
             while !input.fail() {
                 let mut line = string::new();
-                ncbi_getline_eol(&mut input, &mut line);
+                ncbi_getline_eol(&mut input.lock(), &mut line);
                 if !line.is_empty() {
                     retval.push(line);
                 }
@@ -317,10 +317,10 @@ impl CBlastVdbCmdApp {
         if args.is_set("db") {
             strAllRuns = args.get("db")?.as_string()?.clone();
         } else {
-            let mut input = args.get("dbs_file")?.as_input_file()?;
+            let input = args.get("dbs_file")?.as_input_file()?;
             loop {
                 let mut line = string::new();
-                ncbi_getline(&mut input, &mut line, b'\n');
+                ncbi_getline(&mut input.lock(), &mut line, b'\n');
                 if input.fail() {
                     break;
                 }

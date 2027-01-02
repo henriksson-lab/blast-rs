@@ -93,7 +93,7 @@ fn s_combine_search_sets(t: &[CSearchResultSet], list_size: i32) -> Result<CSear
         let query_mask: TMaskedQueryRegions = first.get_masked_query_regions().clone();
         let aggregate_search_results =
             CSearchResults::new(first.get_seq_id().cloned(), Some(Arc::new(align_set)), aggregate_messages, first.get_ancillary_data().cloned(), Some(&query_mask), None);
-        aggregate_search_result_set.push_back(Rc::new(aggregate_search_results));
+        aggregate_search_result_set.push_back(Arc::new(aggregate_search_results));
     }
     Ok(aggregate_search_result_set)
 }

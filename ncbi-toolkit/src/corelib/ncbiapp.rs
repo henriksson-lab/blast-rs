@@ -15,7 +15,7 @@ use super::ncbistre::CNcbiOstream;
 use super::version::CVersionAPI;
 use super::string;
 use crate::{NCBI_THROW, STR};
-use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::RwLock;
 use std::sync::{Arc, OnceLock};
 
 const Corelib_App: i32 = 106;
@@ -38,17 +38,17 @@ pub struct CNcbiApplicationAPI {
     pub m_ProgramDisplayName: string,
 }
 
-static m_Instance: AtomicPtr<CNcbiApplicationAPI> = AtomicPtr::new(std::ptr::null_mut());
+static m_Instance: RwLock<Option<&'static CNcbiApplicationAPI>> = RwLock::new(None);
 
 impl CNcbiApplicationAPI {
     /// The running application; none when BLAST is used as a library.
     pub fn instance() -> Option<&'static CNcbiApplicationAPI> {
-        unsafe { m_Instance.load(Ordering::Acquire).as_ref() }
+        *m_Instance.read().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Makes this the running application, for the rest of the process.
     pub fn set_instance(self) {
-        m_Instance.store(Box::into_raw(Box::new(self)), Ordering::Release);
+        *m_Instance.write().unwrap_or_else(|e| e.into_inner()) = Some(Box::leak(Box::new(self)));
     }
 
     pub fn get_config(&self) -> &CNcbiRegistry {

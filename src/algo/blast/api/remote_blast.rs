@@ -108,46 +108,43 @@ const eNeedAll: ENeedConfig = 0xF;
 const kNoRIDSpecified: &str = "Cannot fetch query info: No RID was specified.";
 const kNoArchiveFile: &str = "Cannot fetch query info: No archive file.";
 
-/// `m_ObjectStream`. The readers borrow the data they read, which is kept here with them.
+/// `m_ObjectStream`
 enum EArchiveStream {
     eText(CObjectIStreamAsn<'static>),
     eBinary(CObjectIStreamAsnBinary<'static>),
     eXml(CObjectIStreamXml<'static>),
 }
 
+/// The reader only has its data while it reads.
 struct SArchiveStream {
-    /// Must be dropped before the data
     m_Reader: EArchiveStream,
-    #[allow(dead_code)] // only kept alive
-    m_Data: Box<[u8]>,
+    m_Data: string,
 }
 
 impl SArchiveStream {
-    fn new(format: EFormat, data: string) -> Self {
-        let m_Data = data.into_boxed_slice();
-        // Safety: the box isn't changed, and it lives as long as the reader
-        let buffer: &'static [u8] = unsafe { core::slice::from_raw_parts(m_Data.as_ptr(), m_Data.len()) };
+    fn new(format: EFormat, m_Data: string) -> Self {
         let m_Reader = match format {
-            EFormat::eBinaryASN => EArchiveStream::eBinary(CObjectIStreamAsnBinary::new(buffer, eFNP_Default)),
-            EFormat::eTextASN => EArchiveStream::eText(CObjectIStreamAsn::new(buffer, eFNP_Default)),
-            _ => EArchiveStream::eXml(CObjectIStreamXml::new(buffer, eFNP_Default)),
+            EFormat::eBinaryASN => EArchiveStream::eBinary(CObjectIStreamAsnBinary::new(&[], eFNP_Default)),
+            EFormat::eTextASN => EArchiveStream::eText(CObjectIStreamAsn::new(&[], eFNP_Default)),
+            _ => EArchiveStream::eXml(CObjectIStreamXml::new(&[], eFNP_Default)),
         };
         SArchiveStream { m_Reader, m_Data }
     }
 
-    fn end_of_data(&mut self) -> bool {
-        match &mut self.m_Reader {
-            EArchiveStream::eText(r) => r.end_of_data(),
-            EArchiveStream::eBinary(r) => r.end_of_data(),
-            EArchiveStream::eXml(r) => r.end_of_data(),
+    /// The object that follows; none at the end of the data
+    fn read(&mut self) -> Result<Option<CBlast4_archive>, CException> {
+        macro_rules! READ {
+            ($reader:ident, $class:ident) => {{
+                let mut reader = std::mem::replace($reader, $class::new(&[], eFNP_Default)).with_buffer(&self.m_Data);
+                let archive = if reader.end_of_data() { Ok(None) } else { reader.read().map(Some) };
+                *$reader = reader.with_buffer(&[]);
+                archive
+            }};
         }
-    }
-
-    fn read(&mut self) -> Result<CBlast4_archive, CException> {
         match &mut self.m_Reader {
-            EArchiveStream::eText(r) => r.read(),
-            EArchiveStream::eBinary(r) => r.read(),
-            EArchiveStream::eXml(r) => r.read(),
+            EArchiveStream::eText(r) => READ!(r, CObjectIStreamAsn),
+            EArchiveStream::eBinary(r) => READ!(r, CObjectIStreamAsnBinary),
+            EArchiveStream::eXml(r) => READ!(r, CObjectIStreamXml),
         }
     }
 }
@@ -1081,10 +1078,7 @@ impl CRemoteBlast {
     /// Loads next chunk of archive from file.
     pub fn load_from_archive(&mut self) -> Result<bool, CException> {
         let stream = deref(self.m_ObjectStream.as_mut())?;
-        if stream.end_of_data() {
-            return Ok(false);
-        }
-        let archive = stream.read()?;
+        let Some(archive) = stream.read()? else { return Ok(false) };
 
         for itr in archive.messages.iter().flatten() {
             if let Some(msg) = &itr.message {

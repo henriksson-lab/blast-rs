@@ -264,7 +264,7 @@ impl CSearchDatabase {
                 let mut sis = vec![];
                 list.get_si_list(&mut sis);
                 let seq_ids = CSeqDBNegativeList::new();
-                seq_ids.set_list_info(list.get_list_info());
+                seq_ids.set_list_info(&list.get_list_info());
                 seq_ids.reserve_sis(sis.len());
                 for iter in &sis {
                     seq_ids.add_si(iter);
@@ -272,7 +272,7 @@ impl CSearchDatabase {
                 m.m_SeqDb = Some(Arc::new(open(Some(seq_ids))?));
             } else if list.get_num_tax_ids() > 0 {
                 let tax_ids = CSeqDBNegativeList::new();
-                tax_ids.add_tax_ids(list.get_tax_ids_list());
+                tax_ids.add_tax_ids(&list.get_tax_ids_list());
                 m.m_SeqDb = Some(Arc::new(open(Some(tax_ids))?));
             } else if list.get_num_pigs() > 0 {
                 let pigs = CSeqDBNegativeList::new();

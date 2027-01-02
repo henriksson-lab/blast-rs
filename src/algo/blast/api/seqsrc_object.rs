@@ -18,7 +18,7 @@ use core::ffi::CStr;
 use core::ops::Deref;
 
 /// The functions of a source of sequences. Exceptions go through the C core to `catch_thrown` in the C++ code that called it, as in the original.
-pub trait ISeqSrc: Sized {
+pub trait ISeqSrc: Sized + Send + Sync {
     /// The object for another thread
     fn copy(&self) -> Self;
     /// Retrieves the length of the longest sequence.

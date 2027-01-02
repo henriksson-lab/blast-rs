@@ -33,6 +33,12 @@ impl<'a> CObjectIStreamAsn<'a> {
         CObjectIStreamAsn { m_input: buffer, m_pos: 0, m_line: 1, m_fix_method: how, m_block_start: false, m_bad: false }
     }
 
+    /// The same reader with its data somewhere else
+    pub fn with_buffer(self, buffer: &[u8]) -> CObjectIStreamAsn<'_> {
+        let CObjectIStreamAsn { m_input: _, m_pos, m_line, m_fix_method, m_block_start, m_bad } = self;
+        CObjectIStreamAsn { m_input: buffer, m_pos, m_line, m_fix_method, m_block_start, m_bad }
+    }
+
     /// `GetStreamPos()`
     pub fn get_stream_pos(&self) -> usize {
         self.m_pos
@@ -531,10 +537,7 @@ impl CObjectIStream for CObjectIStreamAsn<'_> {
         if is_negative {
             mantissa = -mantissa;
         }
-        unsafe extern "C" {
-            fn ldexp(x: f64, exp: i32) -> f64;
-        }
-        let mut result = unsafe { if base == 10 { mantissa * crate::c_compat::pow(10.0, exp as f64) } else { ldexp(mantissa, exp) } };
+        let mut result = if base == 10 { mantissa * crate::c_compat::pow(10.0, exp as f64) } else { crate::c_compat::ldexp(mantissa, exp) };
         if (0.0..=f64::MIN_POSITIVE).contains(&result) {
             result = f64::MIN_POSITIVE;
         } else if !result.is_finite() {

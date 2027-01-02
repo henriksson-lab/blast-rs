@@ -176,7 +176,7 @@ impl CInputException {
 }
 
 /// Base class representing a source of biological sequences
-pub trait CBlastInputSource {
+pub trait CBlastInputSource: Send {
     /// Retrieve a single sequence (in an SSeqLoc container)
     fn get_next_s_seq_loc(&mut self, scope: &CScope) -> Result<SSeqLoc, CException>;
     /// Retrieve a single sequence (in a CBlastSearchQuery container)
@@ -375,7 +375,7 @@ impl CBlastBioseqMaker {
 }
 
 /// Input of sequences in a form that needs no object manager, for Magic-BLAST
-pub trait CBlastInputSourceOMF {
+pub trait CBlastInputSourceOMF: Send {
     /// Get one sequence (or a pair for NGS reads); returns number of bases added
     fn get_next_sequence(&mut self, bioseq_set: &mut CBioseq_set) -> Result<i32, CException>;
     /// Return true if no more sequences are available

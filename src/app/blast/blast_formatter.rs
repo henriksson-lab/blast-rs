@@ -362,8 +362,8 @@ impl CBlastFormatterApp {
         set_diag_post_level(eDiag_Warning);
         let archive = args.get(kArgArchive)?;
         if archive.has_value() {
-            let mut istr = archive.as_input_file()?;
-            match CRemoteBlast::from_archive(&mut istr) {
+            let istr = archive.as_input_file()?;
+            match CRemoteBlast::from_archive(&mut istr.lock()) {
                 Ok(rmt_blast) => self.m_RmtBlast = Some(rmt_blast),
                 Err(e) if e.is_a("CBlastException") => {
                     if e.is("CBlastException", CBlastException::eInvalidArgument) {

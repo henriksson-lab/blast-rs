@@ -61,6 +61,9 @@ pub struct TVDBData {
     pub isInitialized: bool,
 }
 
+// SAFETY: as in the original a thread gets a copy with references of its own to the objects of the library, which counts them for all threads
+unsafe impl Send for TVDBData {}
+
 /// Structure containing arguments needed to create a new source.
 pub struct TVDBNewArgs<'a> {
     /// Array of VDB run accessions to open.

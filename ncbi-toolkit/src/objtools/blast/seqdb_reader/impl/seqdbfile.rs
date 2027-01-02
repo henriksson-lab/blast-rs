@@ -142,7 +142,7 @@ impl CSeqDBExtFile {
     }
 
     /// Release memory held in the atlas layer by this object.
-    pub fn un_lease(&self) {
+    pub fn un_lease(&mut self) {
         self.m_lease.clear();
     }
 

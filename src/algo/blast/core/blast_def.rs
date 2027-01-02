@@ -334,6 +334,11 @@ pub struct SBlastProgress {
     pub user_data: *mut c_void,
 }
 
+// SAFETY: the library never looks at the user's data. Who gives a callback to a search with threads made it for all of them, as in the
+// original
+unsafe impl Send for SBlastProgress {}
+unsafe impl Sync for SBlastProgress {}
+
 /// Prototype for function pointer to determine whether the BLAST search
 /// should proceed or be interrupted. If this function returns true, all
 /// processing must stop and the search must discard all interim results

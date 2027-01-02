@@ -93,8 +93,8 @@ impl CRPSBlastApp {
             iconfig.set_lowercase_mask(query_opts.use_lowercase_masks());
             iconfig.set_believe_deflines(query_opts.get_parse_deflines());
             iconfig.set_range(query_opts.get_range());
-            let mut input_stream = cmd_line_args.get_input_stream();
-            if is_istream_empty(&mut input_stream) {
+            let input_stream = cmd_line_args.get_input_stream();
+            if is_istream_empty(&mut input_stream.lock()) {
                 err_post(eDiag_Warning, b"Query is Empty!");
                 return Ok(Some(BLAST_EXIT_SUCCESS));
             }
@@ -215,8 +215,8 @@ impl CRPSBlastApp {
             } else {
                 cmd_line_args.set_options(args)?
             };
-            let mut input_stream = cmd_line_args.get_input_stream();
-            if is_istream_empty(&mut input_stream) {
+            let input_stream = cmd_line_args.get_input_stream();
+            if is_istream_empty(&mut input_stream.lock()) {
                 err_post(eDiag_Warning, b"Query is Empty!");
                 return Ok(Some(BLAST_EXIT_SUCCESS));
             }

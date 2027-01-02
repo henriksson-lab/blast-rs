@@ -282,7 +282,7 @@ impl IRawSequenceSource for CClusterDBSource<'_> {
     }
 
     fn get_column_meta_data(&mut self, id: i32) -> Result<BTreeMap<string, string>, CException> {
-        self.m_Source.get_column_meta_data(id).cloned()
+        Ok(self.m_Source.get_column_meta_data(id)?.as_ref().clone())
     }
 }
 

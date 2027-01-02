@@ -84,13 +84,11 @@ unsafe fn describe_oid(o: &mut Out, db: &CSeqDB, oid: i32, algos: &[i32]) {
             o.step("bioseq for gi", |o| Ok(if let Some(h) = db.get_bioseq_no_data(oid, *gi, None)? { hex!(o, &h) }));
         }
     }
-    let slice = |p: *const u8, n: i32| unsafe { if p.is_null() { &[][..] } else { std::slice::from_raw_parts(p, n as usize) } };
     o.step("sequence", |o| {
-        let mut p = std::ptr::null();
-        let n = db.get_sequence(oid, &mut p)?;
+        let (n, data) = db.get_sequence(oid)?;
         o.put(n);
-        o.bytes(slice(p, if nucl { (n + 3) / 4 } else { n }));
-        Ok(db.ret_sequence(&mut p))
+        o.bytes(if data.is_empty() { data } else { &data[..if nucl { (n + 3) / 4 } else { n } as usize] });
+        Ok(db.ret_sequence())
     });
     o.step("raw", |o| {
         let (s, a) = db.get_raw_seq_and_ambig(oid)?;
@@ -169,8 +167,8 @@ fn describe(o: &mut Out, c: &Case) -> Result<(), CException> {
             if !sis.is_empty() {
                 n.set_si_list(&sis);
             }
-            n.set_list_info(l.get_list_info());
-            n.add_tax_ids(l.get_tax_ids_list());
+            n.set_list_info(&l.get_list_info());
+            n.add_tax_ids(&l.get_tax_ids_list());
             neg = Some(Arc::new(n));
         }
     }
@@ -218,9 +216,9 @@ fn describe(o: &mut Out, c: &Case) -> Result<(), CException> {
             (0..l.get_num_tis()).for_each(|i| o.put(format!("{}={}", l.get_ti_oid(i).ti, l.get_ti_oid(i).oid)));
         } else if !s.blank() {
             let l = s.get_negative_list()?;
-            o.items(l.get_gi_list());
-            o.items(l.get_ti_list());
-            o.strings(l.get_si_list());
+            o.items(l.get_gi_list().iter());
+            o.items(l.get_ti_list().iter());
+            o.strings(&*l.get_si_list());
         }
         Ok(())
     });
@@ -235,7 +233,7 @@ fn describe(o: &mut Out, c: &Case) -> Result<(), CException> {
             if id < 0 {
                 continue;
             }
-            o.map(db.get_column_meta_data(id)?);
+            o.map(&*db.get_column_meta_data(id)?);
             let mut v = Vec::new();
             db.find_volume_paths(&mut v, true);
             for vol in &v {
@@ -313,10 +311,9 @@ fn describe(o: &mut Out, c: &Case) -> Result<(), CException> {
         o.step("sequences in slices", |o| {
             let mut sum = 0usize;
             for oid in &all {
-                let mut p = std::ptr::null();
-                let n = db.get_sequence(*oid, &mut p)?;
-                sum = sum.wrapping_mul(31).wrapping_add(n as usize).wrapping_add(unsafe { *p } as i8 as usize);
-                db.ret_sequence(&mut p);
+                let (n, data) = db.get_sequence(*oid)?;
+                sum = sum.wrapping_mul(31).wrapping_add(n as usize).wrapping_add(data[0] as i8 as usize);
+                db.ret_sequence();
             }
             o.put(sum);
             let (mut b, mut e, mut v) = (0, 0, Vec::new());

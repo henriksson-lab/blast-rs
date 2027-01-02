@@ -248,19 +248,6 @@ pub fn qsort_slice<T, F: FnMut(&T, &T) -> i32>(elements: &mut [T], mut compare: 
     qsort_limited(elements, &mut compare, depth);
 }
 
-/// [`qsort_slice`] for an array given by a pointer and a comparison of pointers, as C's `qsort` takes them.
-///
-/// # Safety
-/// `base` points to `nmemb` elements nobody else uses, and `compare` can be called with pointers to them.
-#[inline]
-pub unsafe fn qsort_array<T>(base: *mut T, nmemb: usize, compare: impl Fn(*const T, *const T) -> i32) {
-    if nmemb > 1 {
-        // SAFETY: the caller's promise
-        let elements = unsafe { core::slice::from_raw_parts_mut(base, nmemb) };
-        qsort_slice(elements, |a, b| compare(a, b));
-    }
-}
-
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::qsort_slice;

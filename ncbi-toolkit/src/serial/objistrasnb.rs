@@ -124,6 +124,12 @@ pub struct CObjectIStreamAsnBinary<'a> {
 type R<T> = Result<T, CException>;
 
 impl<'a> CObjectIStreamAsnBinary<'a> {
+    /// The same reader with its data somewhere else
+    pub fn with_buffer(self, buffer: &[u8]) -> CObjectIStreamAsnBinary<'_> {
+        let CObjectIStreamAsnBinary { m_input: _, m_pos, m_fix_method, m_current_data_limit, m_data_limits, m_skip_unknown, m_bad } = self;
+        CObjectIStreamAsnBinary { m_input: buffer, m_pos, m_fix_method, m_current_data_limit, m_data_limits, m_skip_unknown, m_bad }
+    }
+
     pub fn new(buffer: &'a [u8], how: EFixNonPrint) -> Self {
         CObjectIStreamAsnBinary { m_input: buffer, m_pos: 0, m_fix_method: how, m_current_data_limit: 0, m_data_limits: Vec::with_capacity(16), m_skip_unknown: false, m_bad: false }
     }

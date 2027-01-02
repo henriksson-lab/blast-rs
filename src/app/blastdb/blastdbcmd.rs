@@ -332,8 +332,8 @@ impl CBlastDBCmdApp {
         if args.is_set(kArgTaxIdList) {
             NStr::split(args.get(kArgTaxIdList)?.as_string()?, b",", &mut ids, 0)?;
         } else {
-            let mut input = args.get(kArgTaxIdListFile)?.as_input_file()?;
-            while let Some(line) = s_next_line(&mut input)? {
+            let input = args.get(kArgTaxIdListFile)?.as_input_file()?;
+            while let Some(line) = s_next_line(&mut input.lock())? {
                 ids.push(line);
             }
         }
@@ -377,11 +377,11 @@ impl CBlastDBCmdApp {
     /// Process batch entry with range, strand and filter id; no duplicates
     fn x_process_batch_entry_no_dup(&mut self, blastdb: &CSeqDB, args: &CArgs, fmt: &mut dyn CBlastDB_Formatter) -> Result<i32, CException> {
         let mut err_found = false;
-        let mut input = args.get("entry_batch")?.as_input_file()?;
+        let input = args.get("entry_batch")?.as_input_file()?;
 
         let (mut ids, mut formats) = (Vec::new(), Vec::new());
         let mut oids = Vec::new();
-        while let Some(line) = s_next_line(&mut input)? {
+        while let Some(line) = s_next_line(&mut input.lock())? {
             let (id, format, _) = NStr::split_in_two_flags(&line, b" \t", NStr::fSplit_MergeDelimiters | NStr::fSplit_Truncate);
             if id.is_empty() {
                 continue;
@@ -436,9 +436,9 @@ impl CBlastDBCmdApp {
     /// Process batch entry with range, strand and filter id
     fn x_process_batch_entry(&mut self, blastdb: &CSeqDB, args: &CArgs, fmt: &mut dyn CBlastDB_Formatter) -> Result<i32, CException> {
         let mut err_found = false;
-        let mut input = args.get("entry_batch")?.as_input_file()?;
+        let input = args.get("entry_batch")?.as_input_file()?;
 
-        while let Some(line) = s_next_line(&mut input)? {
+        while let Some(line) = s_next_line(&mut input.lock())? {
             let (id, format, _) = NStr::split_in_two_flags(&line, b" \t", NStr::fSplit_MergeDelimiters | NStr::fSplit_Truncate);
             if id.is_empty() {
                 continue;
@@ -472,9 +472,9 @@ impl CBlastDBCmdApp {
     /// Process batch of PIGs with range, strand and filter id
     fn x_process_batch_pig(&mut self, blastdb: &CSeqDB, args: &CArgs, fmt: &mut dyn CBlastDB_Formatter) -> Result<i32, CException> {
         let mut err_found = false;
-        let mut input = args.get("ipg_batch")?.as_input_file()?;
+        let input = args.get("ipg_batch")?.as_input_file()?;
 
-        while let Some(line) = s_next_line(&mut input)? {
+        while let Some(line) = s_next_line(&mut input.lock())? {
             let (id, format, _) = NStr::split_in_two_flags(&line, b" \t", NStr::fSplit_MergeDelimiters | NStr::fSplit_Truncate);
             if id.is_empty() {
                 continue;

@@ -1,7 +1,7 @@
 //! algo/blast/api/seqsrc_seqdb: BlastSeqSrc for a BLAST database.
 //!
 //! As in the original, exceptions pass through the C core up to the caller of the search.
-use core::cell::{Cell, RefCell};
+use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use super::seqsrc_object::*;
 use super::uniform_search::s_unsupported_masking;
 use crate::algo::blast::core::c_array::{CArray, SeqBytes};
@@ -16,9 +16,8 @@ use ncbi_toolkit::corelib::string;
 use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::*;
 use ncbi_toolkit::objtools::blast::seqdb_reader::seqdbcommon::{CSeqDBException};
 use core::ffi::CStr;
-use core::ptr::null;
 use std::ffi::CString;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// Encapsulates the information that this sequence source needs
 struct SSeqDB_SeqSrc_Data {
@@ -28,11 +27,11 @@ struct SSeqDB_SeqSrc_Data {
     mask_algo_id: i32,
     mask_type: ESubjectMaskingType,
     /// whether the sequence being processed is a copy
-    copied: Cell<bool>,
+    copied: AtomicBool,
     /// Is this a protein database?
     isProtein: bool,
     /// Ranges of the sequence to mask
-    seq_ranges: RefCell<TSequenceRanges>,
+    seq_ranges: Mutex<TSequenceRanges>,
     /// The name of the database, after it was asked for
     name: OnceLock<CString>,
 }
@@ -40,7 +39,7 @@ type TSeqDBData = SSeqDB_SeqSrc_Data;
 
 impl SSeqDB_SeqSrc_Data {
     fn new(seqdb: Option<Arc<CSeqDB>>, mask_algo_id: i32, mask_type: ESubjectMaskingType, isProtein: bool) -> Self {
-        SSeqDB_SeqSrc_Data { seqdb, mask_algo_id, mask_type, copied: Cell::new(false), isProtein, seq_ranges: RefCell::new(TSequenceRanges::new()), name: OnceLock::new() }
+        SSeqDB_SeqSrc_Data { seqdb, mask_algo_id, mask_type, copied: AtomicBool::new(false), isProtein, seq_ranges: Mutex::new(TSequenceRanges::new()), name: OnceLock::new() }
     }
 
     /// Make a copy of this object, sharing the same SeqDB object.
@@ -150,7 +149,7 @@ impl ISeqSrc for TSeqDBData {
         let datap = self;
         let seqdb = datap.seqdb.as_deref().expect("the core doesn't use sources with errors");
         let oid = args.oid;
-        let mut seq_ranges = datap.seq_ranges.borrow_mut();
+        let mut seq_ranges = datap.seq_ranges.lock().unwrap_or_else(|e| e.into_inner());
 
         // If we are asked to check for OID exclusion, and if the database has a GI list, then we check
         // whether all the seqids have been removed by filtering. If so, we return an error. The preliminary
@@ -164,10 +163,11 @@ impl ISeqSrc for TSeqDBData {
             seqdb.get_mask_data(oid, datap.mask_algo_id, &mut seq_ranges)?;
         }
 
-        datap.copied.set(
+        datap.copied.store(
             args.encoding == eBlastEncodingNucleotide
                 || args.encoding == eBlastEncodingNcbi4na
                 || (datap.mask_type == eHardSubjMasking && !seq_ranges.empty() && args.check_oid_exclusion != 0),
+            Relaxed,
         );
 
         let has_sentinel_byte = args.encoding == eBlastEncodingNucleotide;
@@ -181,10 +181,10 @@ impl ISeqSrc for TSeqDBData {
             args.free_ranges();
         }
 
-        let mut lent: *const u8 = null();
+        let mut lent: &[u8] = &[];
         let mut copy: Option<CArray<u8>> = None;
         let len;
-        if datap.copied.get() {
+        if datap.copied.load(Relaxed) {
             let residues;
             let masks = if datap.mask_type == eHardSubjMasking { Some(&mut *seq_ranges) } else { None };
             if let Some(ranges) = args.get_ranges()
@@ -200,7 +200,7 @@ impl ISeqSrc for TSeqDBData {
             }
             copy = Some(residues);
         } else {
-            len = seqdb.get_sequence(oid, &mut lent)?;
+            (len, lent) = seqdb.get_sequence(oid)?;
         }
 
         if len <= 0 {
@@ -211,8 +211,7 @@ impl ISeqSrc for TSeqDBData {
         if datap.isProtein {
             let residues = match &copy {
                 Some(copy) => &copy[has_sentinel_byte as usize..][..len as usize],
-                // Safety: the database gave a sequence of this length
-                None => unsafe { core::slice::from_raw_parts(lent, len as usize) },
+                None => &lent[..len as usize],
             };
             if residues.iter().fold(0, |m, &r| r.max(m)) >= BLASTAA_SIZE as u8 {
                 NCBI_THROW!(CSeqDBException, eFileErr, "Error: the database is damaged, a sequence has unknown residues");
@@ -223,10 +222,10 @@ impl ISeqSrc for TSeqDBData {
             Some(copy) => SequenceBuffer::Allocated(copy),
             // Safety: the database keeps the buffer until it's given back in `release_sequence()`. There is a 0 after a protein, and
             // after the packed bases their number in the last byte. Nobody changes or rebuilds a database in use.
-            None => SequenceBuffer::Lent(unsafe { SeqBytes::lent(lent, if datap.isProtein { len } else { len / 4 } as usize + 1) }),
+            None => SequenceBuffer::Lent(unsafe { SeqBytes::lent(lent.as_ptr(), lent.len()) }),
         };
         args.set_sequence(buffer, len);
-        let copied = datap.copied.get();
+        let copied = datap.copied.load(Relaxed);
         args.with_seq(|seq| {
             // If there is no sentinel byte, and buffer is allocated, i.e. this is the traceback stage of a
             // translated search, set "sequence" to the same position as "sequence_start".
@@ -252,9 +251,8 @@ impl ISeqSrc for TSeqDBData {
     fn release_sequence(&self, args: &mut CSeqSrcArg) {
         args.with_seq(|seq| {
             if seq.sequence.is_lent() {
-                let mut lent = seq.sequence.as_ptr();
                 blast_sequence_blk_clean(seq);
-                self.x_seqdb().ret_sequence(&mut lent);
+                self.x_seqdb().ret_sequence();
             } else {
                 blast_sequence_blk_clean(seq);
             }

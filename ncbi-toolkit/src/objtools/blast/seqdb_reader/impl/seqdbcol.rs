@@ -208,39 +208,18 @@ impl CSeqDBColumn {
     }
 }
 
-/// Column of a whole database: its index in each volume, and the volumes' metadata combined.
+/// Column of a whole database: its index in each volume
 pub struct CSeqDB_ColumnEntry {
     m_vol_indices: Vec<i32>,
-    m_have_map: bool,
-    m_map: BTreeMap<string, string>,
 }
 
 impl CSeqDB_ColumnEntry {
     pub fn new(indices: &[i32]) -> Self {
-        CSeqDB_ColumnEntry { m_vol_indices: indices.to_vec(), m_have_map: false, m_map: BTreeMap::new() }
+        CSeqDB_ColumnEntry { m_vol_indices: indices.to_vec() }
     }
 
     /// The column's index in the volume, or -1 if the volume does not have it.
     pub fn get_volume_index(&self, volnum: i32) -> i32 {
         self.m_vol_indices[volnum as usize]
-    }
-
-    pub fn have_map(&self) -> bool {
-        self.m_have_map
-    }
-
-    pub fn set_have_map(&mut self) {
-        debug_assert!(!self.m_have_map);
-        self.m_have_map = true;
-    }
-
-    pub fn get_map(&self) -> &BTreeMap<string, string> {
-        debug_assert!(self.m_have_map);
-        &self.m_map
-    }
-
-    /// Add a value unless the key is there already.
-    pub fn set_map_value(&mut self, k: &string, v: &string) {
-        self.m_map.entry(k.clone()).or_insert_with(|| v.clone());
     }
 }

@@ -39,7 +39,7 @@ impl CSeq_annot_SNP_Info_Reader {
         ftable.retain(|feat| snp_info.add_seq_feat(feat) != ESNP_Type::eSNP_Simple);
         snp_info.x_finish_parsing();
         if !snp_info.empty() {
-            set_info.insert(SAnnotPtr(annot), Arc::new(snp_info));
+            set_info.insert(SAnnotPtr::new(annot), Arc::new(snp_info));
         }
     }
 }

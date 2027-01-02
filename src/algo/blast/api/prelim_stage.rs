@@ -80,8 +80,6 @@ struct CPrelimSearchThread {
     m_QueryInfo: BlastQueryInfo,
 }
 
-// Safety: the only pointer is that to the data of the interrupt function, which the caller made for all threads
-unsafe impl Send for CPrelimSearchThread {}
 
 impl CPrelimSearchThread {
     fn new(internal_data: &SInternalData) -> Result<Self, CException> {
