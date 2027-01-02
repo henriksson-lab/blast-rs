@@ -11,7 +11,7 @@ use crate::objects::{CSeq_id, TTaxId};
 use crate::util::lmdbxx::{self as lmdb, *};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
 use std::collections::BTreeSet;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 pub const volinfo_str: &str = "volinfo";
 pub const volname_str: &str = "volname";
@@ -36,21 +36,19 @@ const eDbiAcc2oid: EDbiType = 2;
 const eDbiTaxid2offset: EDbiType = 3;
 const eDbiMax: usize = 4;
 
-pub type MDB_env = lmdb_sys::MDB_env;
-
 /// One open file, shared by all who read it.
 struct CBlastEnv {
     m_filename: string,
     m_env: lmdb::env,
     m_count: u32,
-    m_dbis: [MDB_dbi; eDbiMax],
+    m_dbis: [Option<MDB_dbi>; eDbiMax],
 }
 
 impl CBlastEnv {
     fn new(fname: &string, file_type: ELMDBFileType) -> Result<Self, CException> {
-        let mut e = CBlastEnv { m_filename: fname.clone(), m_env: lmdb::env::create()?, m_count: 1, m_dbis: [u32::MAX; eDbiMax] };
-        const num_db: MDB_dbi = 3;
-        e.m_env.set_max_dbs(num_db)?;
+        let mut e = CBlastEnv { m_filename: fname.clone(), m_env: lmdb::env::create(), m_count: 1, m_dbis: [None; eDbiMax] };
+        const num_db: u32 = 3;
+        e.m_env.set_max_dbs(num_db);
 
         let tf = CFile::new(fname);
         // The map size is set to the file size, rounded up.
@@ -66,8 +64,8 @@ impl CBlastEnv {
                 )
             );
         }
-        e.m_env.set_mapsize(read_map_size)?;
-        if let Err(err) = e.m_env.open(&e.m_filename, lmdb_sys::MDB_NOSUBDIR | lmdb_sys::MDB_NOLOCK | lmdb_sys::MDB_RDONLY, 0o664) {
+        e.m_env.set_mapsize(read_map_size);
+        if let Err(err) = e.m_env.open(&e.m_filename, EnvironmentFlags::NO_SUB_DIR | EnvironmentFlags::NO_LOCK | EnvironmentFlags::READ_ONLY, 0o664) {
             NCBI_THROW!(CSeqDBException, eFileErr, STR!("LMDB runtime error: ", err.m_msg));
         }
         e.init_dbi(file_type)?;
@@ -76,32 +74,33 @@ impl CBlastEnv {
 
     /// An environment for writing
     fn new_write(fname: &string, map_size: u64) -> Result<Self, CException> {
-        let e = CBlastEnv { m_filename: fname.clone(), m_env: lmdb::env::create()?, m_count: 1, m_dbis: [u32::MAX; eDbiMax] };
-        const num_db: MDB_dbi = 3;
-        e.m_env.set_max_dbs(num_db)?;
+        let mut e = CBlastEnv { m_filename: fname.clone(), m_env: lmdb::env::create(), m_count: 1, m_dbis: [None; eDbiMax] };
+        const num_db: u32 = 3;
+        e.m_env.set_max_dbs(num_db);
 
         log_post(eDiag_Info, &STR!("Initial Map Size: ", map_size.to_string()));
         // map_size 0 means use lmdb default
         if map_size != 0 {
-            e.m_env.set_mapsize(map_size)?;
+            e.m_env.set_mapsize(map_size);
         }
-        if let Err(err) = e.m_env.open(&e.m_filename, lmdb_sys::MDB_NOSUBDIR, 0o664) {
+        if let Err(err) = e.m_env.open(&e.m_filename, EnvironmentFlags::NO_SUB_DIR, 0o664) {
             NCBI_THROW!(CSeqDBException, eFileErr, STR!("LMDB runtime error: ", err.m_msg));
         }
         Ok(e)
     }
 
     fn init_dbi(&mut self, file_type: ELMDBFileType) -> Result<(), CException> {
-        let txn = lmdb::txn::begin_rdonly(self.m_env.handle())?;
+        let env = self.m_env.handle();
+        let txn = lmdb::txn::begin_rdonly(&env)?;
         if file_type == eLMDB {
             // A database made without parsing Seq-ids has no table of accessions.
-            if let Ok(dbi) = txn.dbi_open(acc2oid_str, lmdb_sys::MDB_DUPSORT | lmdb_sys::MDB_DUPFIXED) {
-                self.m_dbis[eDbiAcc2oid] = dbi;
+            if let Ok(dbi) = txn.dbi_open(acc2oid_str) {
+                self.m_dbis[eDbiAcc2oid] = Some(dbi);
             }
-            self.m_dbis[eDbiVolname] = txn.dbi_open(volname_str, lmdb_sys::MDB_INTEGERKEY)?;
-            self.m_dbis[eDbiVolinof] = txn.dbi_open(volinfo_str, lmdb_sys::MDB_INTEGERKEY)?;
+            self.m_dbis[eDbiVolname] = Some(txn.dbi_open(volname_str)?);
+            self.m_dbis[eDbiVolinof] = Some(txn.dbi_open(volinfo_str)?);
         } else if file_type == eTaxId2Offsets {
-            self.m_dbis[eDbiTaxid2offset] = txn.dbi_open(taxid2offset_str, 0)?;
+            self.m_dbis[eDbiTaxid2offset] = Some(txn.dbi_open(taxid2offset_str)?);
         } else {
             NCBI_THROW!(CSeqDBException, eArgErr, "Invalid lmdb file type");
         }
@@ -110,7 +109,7 @@ impl CBlastEnv {
     }
 
     fn get_dbi(&self, dbi_type: EDbiType) -> Result<MDB_dbi, CException> {
-        if self.m_dbis[dbi_type] == u32::MAX {
+        let Some(dbi) = self.m_dbis[dbi_type] else {
             let mut err: string = b"DB contains no ".to_vec();
             err.extend_from_slice(match dbi_type {
                 eDbiVolinof | eDbiVolname => &b"vol info."[..],
@@ -119,8 +118,8 @@ impl CBlastEnv {
                 _ => NCBI_THROW!(CSeqDBException, eArgErr, "Invalid dbi type"),
             });
             NCBI_THROW!(CSeqDBException, eArgErr, err);
-        }
-        Ok(self.m_dbis[dbi_type])
+        };
+        Ok(dbi)
     }
 }
 
@@ -135,7 +134,7 @@ impl CBlastLMDBManager {
         &LMDB_MANAGER
     }
 
-    pub fn get_read_env_vol(&self, fname: &string) -> Result<(*mut MDB_env, MDB_dbi, MDB_dbi), CException> {
+    pub fn get_read_env_vol(&self, fname: &string) -> Result<(Arc<MDB_env>, MDB_dbi, MDB_dbi), CException> {
         self.x_with_blast_env(fname, eLMDB, None, |p| {
             let db_volinfo = p.get_dbi(eDbiVolinof)?;
             let db_volname = p.get_dbi(eDbiVolname)?;
@@ -143,11 +142,11 @@ impl CBlastLMDBManager {
         })
     }
 
-    pub fn get_read_env_acc(&self, fname: &string, opened: Option<&AtomicBool>) -> Result<(*mut MDB_env, MDB_dbi), CException> {
+    pub fn get_read_env_acc(&self, fname: &string, opened: Option<&AtomicBool>) -> Result<(Arc<MDB_env>, MDB_dbi), CException> {
         self.x_with_blast_env(fname, eLMDB, opened, |p| Ok((p.m_env.handle(), p.get_dbi(eDbiAcc2oid)?)))
     }
 
-    pub fn get_read_env_tax(&self, fname: &string, opened: Option<&AtomicBool>) -> Result<(*mut MDB_env, MDB_dbi), CException> {
+    pub fn get_read_env_tax(&self, fname: &string, opened: Option<&AtomicBool>) -> Result<(Arc<MDB_env>, MDB_dbi), CException> {
         self.x_with_blast_env(fname, eTaxId2Offsets, opened, |p| Ok((p.m_env.handle(), p.get_dbi(eDbiTaxid2offset)?)))
     }
 
@@ -181,7 +180,7 @@ impl CBlastLMDBManager {
     }
 
     /// The environment stays until `close_env()`.
-    pub fn get_write_env(&self, fname: &string, map_size: u64) -> Result<*mut MDB_env, CException> {
+    pub fn get_write_env(&self, fname: &string, map_size: u64) -> Result<Arc<MDB_env>, CException> {
         let mut list = self.m_env_list.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(e) = list.iter_mut().find(|e| e.m_filename == *fname) {
             e.m_count += 1;
@@ -266,10 +265,10 @@ impl CSeqDBLMDB {
 
         {
             let (env, dbi) = CBlastLMDBManager::get_instance().get_read_env_acc(&self.m_lmdb_file, Some(&self.m_lmdb_file_opened))?;
-            let txn = lmdb::txn::begin_rdonly(env)?;
-            let cursor = lmdb::cursor::open(&txn, dbi)?;
+            let txn = lmdb::txn::begin_rdonly(&env)?;
+            let mut cursor = lmdb::cursor::open(&txn, dbi)?;
 
-            if cursor.find(accession, MDB_SET)? {
+            if cursor.find(accession)? {
                 if let Some((_k, val)) = cursor.get(MDB_GET_CURRENT)? {
                     oids.push(s_get_oid(val));
                 }
@@ -290,7 +289,7 @@ impl CSeqDBLMDB {
         vol_names.clear();
         vol_num_oids.clear();
         {
-            let txn = lmdb::txn::begin_rdonly(env)?;
+            let txn = lmdb::txn::begin_rdonly(&env)?;
 
             let volinfo_entries = txn.dbi_entries(db_volinfo)?;
             let volname_entries = txn.dbi_entries(db_volname)?;
@@ -300,15 +299,15 @@ impl CSeqDBLMDB {
             vol_names.resize(volinfo_entries, string::new());
             vol_num_oids.resize(volinfo_entries, 0);
 
-            let cursor_volname = lmdb::cursor::open(&txn, db_volname)?;
-            let cursor_volinfo = lmdb::cursor::open(&txn, db_volinfo)?;
+            let mut cursor_volname = lmdb::cursor::open(&txn, db_volname)?;
+            let mut cursor_volinfo = lmdb::cursor::open(&txn, db_volinfo)?;
             for i in 0..volinfo_entries {
                 let data2find = (i as i32).to_ne_bytes();
-                if cursor_volname.find(&data2find, MDB_SET)? {
+                if cursor_volname.find(&data2find)? {
                     if let Some((_k, val)) = cursor_volname.get(MDB_GET_CURRENT)? {
                         vol_names[i] = val.to_vec();
                     }
-                    if cursor_volinfo.find(&data2find, MDB_SET)? {
+                    if cursor_volinfo.find(&data2find)? {
                         if let Some((_k, val)) = cursor_volinfo.get(MDB_GET_CURRENT)? {
                             vol_num_oids[i] = s_get_oid(val);
                         }
@@ -336,10 +335,10 @@ impl CSeqDBLMDB {
 
         let (env, dbi) = CBlastLMDBManager::get_instance().get_read_env_acc(&self.m_lmdb_file, Some(&self.m_lmdb_file_opened))?;
         {
-            let txn = lmdb::txn::begin_rdonly(env)?;
-            let cursor = lmdb::cursor::open(&txn, dbi)?;
+            let txn = lmdb::txn::begin_rdonly(&env)?;
+            let mut cursor = lmdb::cursor::open(&txn, dbi)?;
             for i in 0..accessions.len() {
-                if cursor.find(&accessions[i], MDB_SET)? {
+                if cursor.find(&accessions[i])? {
                     if let Some((_k, val)) = cursor.get(MDB_GET_CURRENT)? {
                         oids[i] = s_get_oid(val);
                     }
@@ -398,8 +397,8 @@ impl CSeqDBLMDB {
     fn x_get_db_tax_ids(&self, tax_ids: &mut Vec<TTaxId>) -> Result<(), CException> {
         tax_ids.clear();
         let (env, dbi) = CBlastLMDBManager::get_instance().get_read_env_tax(&self.m_tax_id2offsets_file, None)?;
-        let txn = lmdb::txn::begin_rdonly(env)?;
-        let cursor = lmdb::cursor::open(&txn, dbi)?;
+        let txn = lmdb::txn::begin_rdonly(&env)?;
+        let mut cursor = lmdb::cursor::open(&txn, dbi)?;
         while let Some((key, _)) = cursor.get(MDB_NEXT)? {
             tax_ids.push(TTaxId::from_ne_bytes(key[..4].try_into().unwrap()));
         }
@@ -418,11 +417,11 @@ impl CSeqDBLMDB {
 
         let (env, dbi) = CBlastLMDBManager::get_instance().get_read_env_tax(&self.m_tax_id2offsets_file, None)?;
         {
-            let txn = lmdb::txn::begin_rdonly(env)?;
-            let cursor = lmdb::cursor::open(&txn, dbi)?;
+            let txn = lmdb::txn::begin_rdonly(&env)?;
+            let mut cursor = lmdb::cursor::open(&txn, dbi)?;
 
             for itr in tax_ids {
-                if cursor.find(&itr.to_ne_bytes(), MDB_SET)? {
+                if cursor.find(&itr.to_ne_bytes())? {
                     if let Some((_k, val)) = cursor.get(MDB_GET_CURRENT)? {
                         offsets.push(s_get_offset(val));
                     }

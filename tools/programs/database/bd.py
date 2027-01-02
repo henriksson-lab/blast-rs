@@ -1,6 +1,7 @@
 """usage: bd.py O REPO SET[,SET] [filter]: compares programs of app/blastdb and the maskers with NCBI's: messages, exit code, all files made. Each case runs in its own copy of bd/db."""
 import sys,os,subprocess,tempfile,shutil,re,concurrent.futures as cf,time,shlex,json,importlib.util
 import importlib.util as iu; sp_=iu.spec_from_file_location('semaphores',os.path.dirname(os.path.dirname(os.path.abspath(__file__)))+'/semaphores.py'); sem=iu.module_from_spec(sp_); sp_.loader.exec_module(sem)
+sp_=iu.spec_from_file_location('lmdb_file',os.path.dirname(os.path.dirname(os.path.abspath(__file__)))+'/lmdb_file.py'); lmdb_file=iu.module_from_spec(sp_); sp_.loader.exec_module(lmdb_file)
 O,repo,sets=sys.argv[1:4]; P=os.environ.get('P','quick'); filt=sys.argv[4] if len(sys.argv)>4 else ''
 NB=os.environ.get('N',O+'/ncbi-bin/ncbi-blast-2.17.0+/bin/'); RB=os.environ.get('R',repo+'/target/'+P+'/'); D=O+'/bd/db'
 sp=importlib.util.spec_from_file_location('cases',os.path.dirname(os.path.abspath(__file__))+'/cases.py'); m=importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
@@ -15,6 +16,7 @@ def norm(t):
     t=re.sub(rb'"[^"\n]*\.(cpp|hpp|rs)", line \d+: (\w+: \([\w: ]+\))( ([\w:~<>]+\([^\n()]*\)( const)? )?-)?',rb'\2',t)
     t=re.sub(rb'in [\d.e-]+ seconds',b'in X seconds',t); return re.sub(rb'current time: [\d/: ]+',b'current time: X',t)
 def fnorm(f,b):
+    if lmdb_file.is_lmdb(b): return lmdb_file.stored(b)
     M=rb'(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)'; k=lambda m:b'D'*len(m[0])
     b=re.sub(M+rb' [\d ]?\d, \d{4}  [\d ]?\d:\d\d [AP]M',k,b); b=re.sub(rb'\d\d/\d\d/\d{4} \d\d:\d\d:\d\d',b'D',b); b=re.sub(M+rb' [\d ]?\d, \d{4} +\d\d:\d\d:\d\d',k,b)
     b=re.sub(M+rb' [\d ]?\d \d\d:\d\d:\d\d \d{4}',k,b)

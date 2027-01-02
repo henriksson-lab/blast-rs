@@ -15,6 +15,7 @@ use crate::objtools::blast::seqdb_reader::seqdbcommon::*;
 use crate::util::lmdbxx::{self as lmdb, *};
 use crate::{NCBI_THROW, STR};
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 /// For writing to lmdb
 pub const DEFAULT_LMDB_MAP_SIZE: u64 = 700000000;
@@ -48,7 +49,8 @@ impl SAccKeyValuePair {
 /// This class supports creation of the string accession to integer OID lmdb database.
 pub struct CWriteDB_LMDB {
     m_Db: string,
-    m_Env: *mut MDB_env,
+    /// none once it is closed
+    m_Env: Option<Arc<MDB_env>>,
     m_ListCapacity: u64,
     m_MaxEntryPerTxn: u32,
     m_TotalIdsLength: usize,
@@ -56,9 +58,13 @@ pub struct CWriteDB_LMDB {
 }
 
 impl CWriteDB_LMDB {
+    fn x_env(&self) -> &MDB_env {
+        self.m_Env.as_deref().expect("it is open until the end")
+    }
+
     /// `dbname`: Database name; `map_size`: Map size; `capacity`: number of entries to reserve room for
     pub fn new(dbname: &string, map_size: u64, capacity: u64) -> Result<Self, CException> {
-        let m_Env = CBlastLMDBManager::get_instance().get_write_env(dbname, map_size)?;
+        let m_Env = Some(CBlastLMDBManager::get_instance().get_write_env(dbname, map_size)?);
         let m_MaxEntryPerTxn = s_get_max_entry_per_txn()?;
         Ok(CWriteDB_LMDB { m_Db: dbname.clone(), m_Env, m_ListCapacity: capacity, m_MaxEntryPerTxn, m_TotalIdsLength: 0, m_list: Vec::with_capacity(capacity as usize) })
     }
@@ -66,15 +72,15 @@ impl CWriteDB_LMDB {
     /// Create volume table.
     pub fn insert_volumes_info(&mut self, vol_names: &[string], vol_num_oids: &[TOid]) -> Result<(), CException> {
         self.x_increase_env_map_size_volumes(vol_names)?;
-        let txn = lmdb::txn::begin(self.m_Env)?;
-        let volinfo = txn.dbi_open(volinfo_str, MDB_CREATE | MDB_INTEGERKEY)?;
-        let volname = txn.dbi_open(volname_str, MDB_CREATE | MDB_INTEGERKEY)?;
+        let mut txn = lmdb::txn::begin(self.x_env())?;
+        let volinfo = txn.dbi_open(volinfo_str, DatabaseFlags::CREATE | DatabaseFlags::INTEGER_KEY)?;
+        let volname = txn.dbi_open(volname_str, DatabaseFlags::CREATE | DatabaseFlags::INTEGER_KEY)?;
         for (i, name) in vol_names.iter().enumerate() {
             let key = (i as u32).to_le_bytes();
-            if !txn.dbi_put(volname, &key, s_c_str(name), 0)? {
+            if !txn.dbi_put(volname, &key, s_c_str(name), WriteFlags::empty())? {
                 NCBI_THROW!(CSeqDBException, eArgErr, "VolNames error ");
             }
-            if !txn.dbi_put(volinfo, &key, &vol_num_oids[i].to_le_bytes(), 0)? {
+            if !txn.dbi_put(volinfo, &key, &vol_num_oids[i].to_le_bytes(), WriteFlags::empty())? {
                 NCBI_THROW!(CSeqDBException, eArgErr, "VolInfo error ");
             }
         }
@@ -150,16 +156,16 @@ impl CWriteDB_LMDB {
         let vol_name_size = (vol_names[0].len() + 24) * vol_names.len();
         let vol_info_size = 24 * vol_names.len();
 
-        let stat = lmdb::env_stat(self.m_Env)?;
-        let info = lmdb::env_info(self.m_Env)?;
+        let stat = lmdb::env_stat(self.x_env())?;
+        let info = lmdb::env_info(self.x_env())?;
         // For each page 16 byte header
-        let page_size = stat.ms_psize as usize;
+        let page_size = stat.page_size as usize;
         let page_max_size = page_size - 16;
-        let last_page_num = info.me_last_pgno as usize;
-        let max_num_pages = info.me_mapsize as usize / page_size;
+        let last_page_num = info.last_pgno;
+        let max_num_pages = info.map_size / page_size;
         let leaf_pages_needed = vol_name_size / page_max_size + vol_info_size / page_max_size + 2;
         let total_pages_needed = MIN_PAGES + BRANCH_PAGES + leaf_pages_needed;
-        s_set_mapsize(self.m_Env, total_pages_needed + last_page_num, max_num_pages, page_size)
+        s_set_mapsize(self.x_env(), total_pages_needed + last_page_num, max_num_pages, page_size)
     }
 
     /// `x_IncreaseEnvMapSize()`
@@ -168,19 +174,19 @@ impl CWriteDB_LMDB {
         let size = self.m_TotalIdsLength + self.m_list.len() * 16;
         let avg_id_length = self.m_TotalIdsLength / self.m_list.len();
 
-        let stat = lmdb::env_stat(self.m_Env)?;
-        let info = lmdb::env_info(self.m_Env)?;
+        let stat = lmdb::env_stat(self.x_env())?;
+        let info = lmdb::env_info(self.x_env())?;
         // For each page 16 byte header
-        let page_size = stat.ms_psize as usize;
+        let page_size = stat.page_size as usize;
         let page_max_size = page_size - 16;
-        let last_page_num = info.me_last_pgno as usize;
-        let max_num_pages = info.me_mapsize as usize / page_size;
+        let last_page_num = info.last_pgno;
+        let max_num_pages = info.map_size / page_size;
         let leaf_pages_needed = size / page_max_size + 1;
         // extra pages for dups
         let dup_pages = if leaf_pages_needed > 200 { 14 } else { 7 };
         let branch_pages_needed = (avg_id_length + 16) * leaf_pages_needed / page_max_size + 1;
         let total_pages_needed = leaf_pages_needed + branch_pages_needed + dup_pages;
-        s_set_mapsize(self.m_Env, total_pages_needed + last_page_num, max_num_pages, page_size)
+        s_set_mapsize(self.x_env(), total_pages_needed + last_page_num, max_num_pages, page_size)
     }
 
     fn x_commit_transaction(&mut self) -> Result<(), CException> {
@@ -192,8 +198,8 @@ impl CWriteDB_LMDB {
 
         let mut j = 0;
         while j < self.m_list.len() {
-            let txn = lmdb::txn::begin(self.m_Env)?;
-            let dbi = txn.dbi_open(acc2oid_str, MDB_CREATE | MDB_DUPSORT | MDB_DUPFIXED)?;
+            let mut txn = lmdb::txn::begin(self.x_env())?;
+            let dbi = txn.dbi_open(acc2oid_str, DatabaseFlags::CREATE | DatabaseFlags::DUP_SORT | DatabaseFlags::DUP_FIXED)?;
             let i = j;
             j = (i as u32).wrapping_add(self.m_MaxEntryPerTxn) as usize;
             if j > self.m_list.len() {
@@ -207,7 +213,7 @@ impl CWriteDB_LMDB {
                         continue;
                     }
                 }
-                if !txn.dbi_put(dbi, s_c_str(&kv.id), &kv.oid.to_le_bytes(), MDB_APPENDDUP)? {
+                if !txn.dbi_put(dbi, s_c_str(&kv.id), &kv.oid.to_le_bytes(), WriteFlags::APPEND_DUP)? {
                     NCBI_THROW!(CSeqDBException, eArgErr, STR!("acc2oid error for id ", kv.id));
                 }
             }
@@ -262,7 +268,7 @@ impl CWriteDB_LMDB {
     }
 }
 
-fn s_set_mapsize(env: *mut MDB_env, pages: usize, max_num_pages: usize, page_size: usize) -> Result<(), CException> {
+fn s_set_mapsize(env: &MDB_env, pages: usize, max_num_pages: usize, page_size: usize) -> Result<(), CException> {
     if pages > max_num_pages {
         let new_map_size = pages * page_size;
         lmdb::env_set_mapsize(env, new_map_size)?;
@@ -308,6 +314,7 @@ impl Drop for CWriteDB_LMDB {
     fn drop(&mut self) {
         terminate_in_destructor(self.x_create_oid_to_seqids_lookup_file());
         terminate_in_destructor(self.x_commit_transaction());
+        self.m_Env = None;
         CBlastLMDBManager::get_instance().close_env(&self.m_Db);
         CFile::new(&STR!(self.m_Db, "-lock")).remove();
     }
@@ -316,7 +323,8 @@ impl Drop for CWriteDB_LMDB {
 /// This class supports creation of tax id list lookup files.
 pub struct CWriteDB_TaxID {
     m_Db: string,
-    m_Env: *mut MDB_env,
+    /// none once it is closed
+    m_Env: Option<Arc<MDB_env>>,
     m_ListCapacity: u64,
     m_MaxEntryPerTxn: u32,
     m_TaxId2OidList: Vec<(TTaxId, TOid)>,
@@ -324,8 +332,12 @@ pub struct CWriteDB_TaxID {
 }
 
 impl CWriteDB_TaxID {
+    fn x_env(&self) -> &MDB_env {
+        self.m_Env.as_deref().expect("it is open until the end")
+    }
+
     pub fn new(dbname: &string, map_size: u64, capacity: u64) -> Result<Self, CException> {
-        let m_Env = CBlastLMDBManager::get_instance().get_write_env(dbname, map_size)?;
+        let m_Env = Some(CBlastLMDBManager::get_instance().get_write_env(dbname, map_size)?);
         let m_MaxEntryPerTxn = s_get_max_entry_per_txn()?;
         Ok(CWriteDB_TaxID { m_Db: dbname.clone(), m_Env, m_ListCapacity: capacity, m_MaxEntryPerTxn, m_TaxId2OidList: Vec::with_capacity(capacity as usize), m_TaxId2OffsetsList: Vec::new() })
     }
@@ -347,18 +359,18 @@ impl CWriteDB_TaxID {
     fn x_increase_env_map_size(&self) -> Result<(), CException> {
         // 2 meta pages, 1 main table page, 1 extra
         const MIN_PAGES: usize = 4;
-        let stat = lmdb::env_stat(self.m_Env)?;
-        let info = lmdb::env_info(self.m_Env)?;
+        let stat = lmdb::env_stat(self.x_env())?;
+        let info = lmdb::env_info(self.x_env())?;
         // Each entry needs 8 byte node header, 4 byte key, 8 byte data, and room for alignment
         let size = self.m_TaxId2OffsetsList.len() * 32;
-        let page_size = stat.ms_psize as usize;
+        let page_size = stat.page_size as usize;
         let page_max_size = page_size - 16;
-        let last_page_num = info.me_last_pgno as usize;
-        let max_num_pages = info.me_mapsize as usize / page_size;
+        let last_page_num = info.last_pgno;
+        let max_num_pages = info.map_size / page_size;
         let leaf_pages_needed = size / page_max_size + 1;
         let branch_pages_needed = 24 * leaf_pages_needed / page_max_size + 1;
         let total_pages_needed = leaf_pages_needed + branch_pages_needed + MIN_PAGES;
-        s_set_mapsize(self.m_Env, total_pages_needed + last_page_num, max_num_pages, page_size)
+        s_set_mapsize(self.x_env(), total_pages_needed + last_page_num, max_num_pages, page_size)
     }
 
     fn x_commit_transaction(&mut self) -> Result<(), CException> {
@@ -368,15 +380,15 @@ impl CWriteDB_TaxID {
 
         let mut j = 0;
         while j < self.m_TaxId2OffsetsList.len() {
-            let txn = lmdb::txn::begin(self.m_Env)?;
-            let dbi = txn.dbi_open(taxid2offset_str, MDB_CREATE | MDB_DUPSORT | MDB_DUPFIXED)?;
+            let mut txn = lmdb::txn::begin(self.x_env())?;
+            let dbi = txn.dbi_open(taxid2offset_str, DatabaseFlags::CREATE | DatabaseFlags::DUP_SORT | DatabaseFlags::DUP_FIXED)?;
             let i = j;
             j = (i as u32).wrapping_add(self.m_MaxEntryPerTxn) as usize;
             if j > self.m_TaxId2OffsetsList.len() {
                 j = self.m_TaxId2OffsetsList.len();
             }
             for (tax_id, offset) in &self.m_TaxId2OffsetsList[i..j] {
-                if !txn.dbi_put(dbi, &tax_id.to_le_bytes(), &offset.to_le_bytes(), MDB_APPENDDUP)? {
+                if !txn.dbi_put(dbi, &tax_id.to_le_bytes(), &offset.to_le_bytes(), WriteFlags::APPEND_DUP)? {
                     NCBI_THROW!(CSeqDBException, eArgErr, STR!("taxid2offset error for tax id ", tax_id.to_string()));
                 }
             }
@@ -478,6 +490,7 @@ impl Drop for CWriteDB_TaxID {
         terminate_in_destructor(self.x_create_oid_to_tax_ids_lookup_file());
         terminate_in_destructor(self.x_create_tax_id_to_oids_lookup_file());
         terminate_in_destructor(self.x_commit_transaction());
+        self.m_Env = None;
         CBlastLMDBManager::get_instance().close_env(&self.m_Db);
         CFile::new(&STR!(self.m_Db, "-lock")).remove();
     }

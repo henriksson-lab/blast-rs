@@ -148,17 +148,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "lmdb-rkv-sys"
-version = "0.11.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "61b9ce6b3be08acefa3003c57b7565377432a89ec24476bbe72e11d101f852fe"
-dependencies = [
- "cc",
- "libc",
- "pkg-config",
-]
-
-[[package]]
 name = "memmap2"
 version = "0.9.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -175,8 +164,8 @@ dependencies = [
  "flate2",
  "libc",
  "libsqlite3-sys",
- "lmdb-rkv-sys",
  "memmap2",
+ "rlmdb",
  "rustls",
  "rustls-native-certs",
  "socket2",
@@ -218,6 +207,16 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "rlmdb"
+version = "0.0.0"
+source = "git+https://github.com/mahogny/rlmdb-fork?rev=12a54256898ab8774bb95b09309582f2c610816a#12a54256898ab8774bb95b09309582f2c610816a"
+dependencies = [
+ "bitflags",
+ "libc",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

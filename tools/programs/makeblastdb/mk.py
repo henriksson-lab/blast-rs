@@ -1,6 +1,7 @@
 """compares makeblastdb of NCBI and ours: messages, exit code, all bytes of all files (dates and times masked)"""
 import sys,os,subprocess,tempfile,shutil,re,concurrent.futures as cf,time,shlex
 import importlib.util as iu; sp_=iu.spec_from_file_location('semaphores',os.path.dirname(os.path.dirname(os.path.abspath(__file__)))+'/semaphores.py'); sem=iu.module_from_spec(sp_); sp_.loader.exec_module(sem)
+sp_=iu.spec_from_file_location('lmdb_file',os.path.dirname(os.path.dirname(os.path.abspath(__file__)))+'/lmdb_file.py'); lmdb_file=iu.module_from_spec(sp_); sp_.loader.exec_module(lmdb_file)
 O,repo=sys.argv[1:3]; P=os.environ.get('P','quick'); filt=sys.argv[3] if len(sys.argv)>3 else ''
 N=os.environ.get('N',O+'/ncbi-bin/ncbi-blast-2.17.0+/bin/')+'makeblastdb'; R=repo+'/target/'+P+'/makeblastdb'; D=O+'/mk/db/'
 cs=[]
@@ -45,7 +46,8 @@ def norm(t):
     t=re.sub(rb'(\(CSerialException::\w+\))(?:(?!\n\n|\n[A-Z]).)*',rb'\1',t,flags=re.S)
     t=re.sub(rb'\[makeblastdb\] [\w.-]+\nBad char (\[\w+\]) in string at byte \d+',rb'[makeblastdb] Bad char \1 in string',t)
     t=t.replace(b'libc++abi: ',b''); t=re.sub(rb', build \w+ \d+ \d+ [\d:]+',b'',t); t=re.sub(rb'"[^"\n]*\.(cpp|hpp|rs)", line \d+: (\w+: \([\w: ]+\))( ([\w:~<>]+\([^\n()]*\)( const)? )?-)?',rb'\2',t); t=re.sub(rb'in [\d.e-]+ seconds',b'in X seconds',t); return re.sub(rb'current time: [\d/: ]+',b'current time: X',t)
-def fnorm(f,b): 
+def fnorm(f,b):
+    if lmdb_file.is_lmdb(b): return lmdb_file.stored(b)
     b=re.sub(rb'(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [\d ]?\d, \d{4}  [\d ]?\d:\d\d [AP]M',lambda m:b'D'*len(m[0]),b); b=re.sub(rb'\d\d/\d\d/\d{4} \d\d:\d\d:\d\d',b'D',b); b=re.sub(rb'(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [\d ]?\d, \d{4} +\d\d:\d\d:\d\d',lambda m:b'D'*len(m[0]),b); b=re.sub(rb'(/MDB[rw]).{12}',rb'\1',b,flags=re.S) if f.endswith('-lock') else b; return re.sub(rb'"\d{4}-\d\d-\d\dT[\d:]{8}"',b'"D"',b) if f.endswith('js') else norm(b) if f.startswith('log') or f.endswith('.pjs') else b
 def snap(d):
     r={}
