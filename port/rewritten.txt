@@ -331,7 +331,9 @@ s_BlastDiagTableFree | gone | a Box
 s_BlastDiagHashFree | gone | a Box
 BlastExtendWordFree | gone | a Box
 BLAST_InitHitListFree | gone | a Box
-ir_fp_entry_destroy | gone | a Box
+ir_fp_entry_create | gone | the entries after the first of a key are in a Vec too
+ir_fp_entry_destroy | gone | as above
+FP_ENTRY_SIZE | gone | as above
 ir_hash_destroy | gone | a Box
 MapperWordHitsFree | gone | a Box
 SubjectIndexFree | gone | a Box with a Drop
@@ -476,6 +478,9 @@ NaLookupBackboneCell | gone | the place in the overflow array is the first entry
 SubjectIndex | gone | its tables are BlastNaLookupTable with other cells
 SubjectIndexIterator | gone | it borrows the index and the table
 BLAST_DiagHash | gone | vectors
+ir_hash_entry_ | gone | the next entry of a key is an index
+ir_fp_entry_ | gone | the entries are in one Vec
+ir_diag_hash_ | gone | a Vec
 s_UpdateReevaluatedHSP | -query_start | the ends of the alignment are offsets, not pointers
 s_UpdateReevaluatedHSP | -subject_start | the ends of the alignment are offsets, not pointers
 s_UpdateReevaluatedHSPUngapped | -query_start | the ends of the alignment are offsets, not pointers

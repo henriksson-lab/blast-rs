@@ -1,10 +1,8 @@
 //! Views of the C core's structures for the C++ side: the original uses the pointers.
 //!
-//! A view is made once from a pointer, which is the unsafe step; what the structure points to is then reached without `unsafe`. A view derefs
-//! to its structure for the plain members, but can't replace pointers in it.
+//! A view derefs to its structure for the plain members, but can't replace what it owns.
 use crate::algo::blast::core::blast_stat::karlin_blk_of;
 use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, BlastHSPMappingInfo, BlastHSPResults, BlastHitList, blast_hsp_get_query_coverage, blast_hsp_list_get_bit_scores, blast_hsp_list_sort_by_evalue, phi_blast_hsp_results_split};
-use crate::algo::blast::core::c_array::ptr;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, SPHIPatternInfo, SPHIQueryInfo};
 use crate::algo::blast::core::blast_options::BlastEffectiveLengthsOptions;
 use crate::algo::blast::core::blast_query_info::{BlastContextInfo, BlastQueryInfo};
@@ -38,25 +36,12 @@ impl<T> Deref for CCoreRef<'_, T> {
 }
 
 impl<'a, T> CCoreRef<'a, T> {
-    /// None if the pointer is null.
-    ///
-    /// # Safety
-    /// The structure and all that its pointers lead to must be as the core makes them: pointers are valid or null, and counts are right.
-    /// All of it must exist for `'a`, and nothing may change it in this time.
-    pub unsafe fn new(p: *const T) -> Option<Self> {
-        unsafe { p.as_ref() }.map(CCoreRef)
-    }
 
     /// The structure for as long as the view can exist
     pub fn get_ref(self) -> &'a T {
         self.0
     }
 
-    /// For members of a structure that there is a view of
-    fn x_ref<U: 'a>(self, p: *const U) -> Option<CCoreRef<'a, U>> {
-        // Safety: that of `new()` includes all that the structure leads to
-        unsafe { CCoreRef::new(p) }
-    }
 }
 
 /// A structure of the core that only the view uses while it exists
@@ -70,13 +55,6 @@ impl<T> Deref for CCoreMut<'_, T> {
 }
 
 impl<'a, T> CCoreMut<'a, T> {
-    /// None if the pointer is null.
-    ///
-    /// # Safety
-    /// As for `CCoreRef::new()`, but nothing else may even read it in this time.
-    pub unsafe fn new(p: *mut T) -> Option<Self> {
-        unsafe { p.as_mut() }.map(CCoreMut)
-    }
 
     pub fn as_ref(&self) -> CCoreRef<'_, T> {
         CCoreRef(self.0)
@@ -130,7 +108,6 @@ impl CCoreMut<'_, BlastHSPList> {
 
     /// `Blast_HSPListSortByEvalue()`
     pub fn sort_by_evalue(&mut self) {
-        // Safety: it reorders the array
         blast_hsp_list_sort_by_evalue(Some(self.0))
     }
 
@@ -236,7 +213,7 @@ impl<'a> CCoreRef<'a, BlastHSP> {
     }
 
     pub fn mapping(self) -> Option<CCoreRef<'a, BlastHSPMappingInfo>> {
-        self.x_ref(ptr(&self.get_ref().map_info))
+        self.get_ref().map_info.as_deref().map(CCoreRef)
     }
 
     /// Mismatches and gaps of a mapped read
@@ -249,7 +226,6 @@ impl<'a> CCoreRef<'a, BlastHSP> {
 
     /// `Blast_HSPGetQueryCoverage()`
     pub fn query_coverage(self, query_length: i32) -> f64 {
-        // Safety: it only reads the structure
         blast_hsp_get_query_coverage(self.0, query_length)
     }
 }
@@ -260,7 +236,7 @@ impl<'a> CCoreRef<'a, BlastQueryInfo> {
     }
 
     pub fn pattern_info(self) -> Option<CCoreRef<'a, SPHIQueryInfo>> {
-        self.x_ref(ptr(&self.0.pattern_info).cast_mut())
+        self.0.pattern_info.as_deref().map(CCoreRef)
     }
 }
 

@@ -1,10 +1,11 @@
 //! Real small-query lookup tables, built by the original C code.
 use super::common::{Rng, blocks::*};
-use blast_rs::algo::blast::core::{blast_def::*, blast_nalookup::*, blast_options::*, lookup_wrap::LookupTableWrap};
+use blast_rs::algo::blast::core::{blast_def::*, c_array::CArray, blast_nalookup::*, blast_options::*, lookup_wrap::LookupTableWrap};
 
 pub type Scan = unsafe extern "C-unwind" fn(&LookupTableWrap, &BLAST_SequenceBlk, *mut BlastOffsetPair, i32, *mut i32) -> i32;
 
-pub struct Case { pub wrap: std::mem::ManuallyDrop<LookupTableWrap>, pub subject: Lent, pub bases: i32, pub longest_chain: i32, _own: (Vec<u8>, Vec<u8>) }
+/// `wrap` has the table of the original, and `ours` the same in arrays of the port, which know their length
+pub struct Case { pub wrap: std::mem::ManuallyDrop<LookupTableWrap>, pub ours: std::mem::ManuallyDrop<LookupTableWrap>, pub subject: Lent, pub bases: i32, pub longest_chain: i32, _own: (Vec<u8>, Vec<u8>) }
 
 /// `period` > 0 makes a repetitive query, which fills the overflow lists.
 pub fn case(r: &mut Rng, word: i32, lut_width: i32, query_len: usize, period: usize, bases: usize, similar: bool) -> Case {
@@ -45,7 +46,13 @@ pub fn case(r: &mut Rng, word: i32, lut_width: i32, query_len: usize, period: us
         assert_eq!(new((&raw mut query).cast(), &mut *loc, &mut lut, &opt, std::ptr::null(), lut_width), 0);
         // the table is that of the original
         let wrap = std::mem::ManuallyDrop::new(LookupTableWrap::from_raw(eSmallNaLookupTable, lut.cast()));
+        let (l, copy) = (&*lut, |a: &Option<CArray<i16>>, n: i32| a.as_ref().filter(|_| n > 0).map(|a| std::slice::from_raw_parts(a.raw(), n as usize).into()));
+        let table = Box::new(BlastSmallNaLookupTable {
+            mask: l.mask, word_length: l.word_length, lut_word_length: l.lut_word_length, scan_step: l.scan_step, longest_chain: l.longest_chain,
+            final_backbone: copy(&l.final_backbone, l.backbone_size), overflow: copy(&l.overflow, l.overflow_size), ..Default::default()
+        });
+        let ours = std::mem::ManuallyDrop::new(LookupTableWrap::from_raw(eSmallNaLookupTable, Box::into_raw(table).cast()));
         let subject = Lent::new(&packed, bases as i32);
-        Case { wrap, subject, bases: bases as i32, longest_chain: (*lut).longest_chain, _own: (seq, packed) }
+        Case { wrap, ours, subject, bases: bases as i32, longest_chain: (*lut).longest_chain, _own: (seq, packed) }
     }
 }

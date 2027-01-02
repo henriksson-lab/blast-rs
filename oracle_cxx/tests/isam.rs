@@ -171,7 +171,7 @@ fn list_files() {
             1 => {
                 for x in numbers {
                     data.extend(x.to_string().bytes());
-                    data.extend_from_slice(*r.pick(&[&b"\n"[..], b"\r\n", b" ", b"\n\n", b"\n"]));
+                    data.extend_from_slice(r.pick(&[&b"\n"[..], b"\r\n", b" ", b"\n\n", b"\n"]));
                 }
                 if r.below(20) == 0 {
                     data.extend_from_slice(*r.pick(&[&b"#x\n"[..], b"abc", b"-4", b"\t5"]));

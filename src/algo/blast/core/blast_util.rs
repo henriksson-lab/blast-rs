@@ -248,7 +248,7 @@ pub fn blast_sequence_blk_copy(copy: &mut Option<Box<BLAST_SequenceBlk>>, src: &
         oid: src.oid,
         unmasked: src.unmasked.clone(),
         oof_sequence: src.oof_sequence.clone(),
-        compressed_nuc_seq: src.compressed_nuc_seq.clone(),
+        compressed_nuc_seq_start: src.compressed_nuc_seq_start.clone(),
         lcase_mask: src.lcase_mask.as_deref().and_then(|mask| blast_mask_loc_dup(Some(mask))),
         chunk: src.chunk,
         gen_code_string: src.gen_code_string,
@@ -460,7 +460,7 @@ pub fn blast_compress_blastna_sequence(seq_blk: &mut BLAST_SequenceBlk) -> i16 {
         curr_letter <<= 2;
         new_seq[3 + len - (max_start - i)] = curr_letter as u8;
     }
-    seq_blk.compressed_nuc_seq = SeqBytes::from(new_seq).after(3);
+    seq_blk.compressed_nuc_seq_start = new_seq.into();
 
     0
 }

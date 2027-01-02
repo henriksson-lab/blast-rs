@@ -1,7 +1,6 @@
 //! Port of `src/algo/blast/core/jumper.c` and `src/algo/blast/core/jumper.h` (NCBI BLAST+ 2.17.0).
 
-use core::ptr::null;
-use ncbi_toolkit::c_compat::qsort_array;
+use ncbi_toolkit::c_compat::qsort_slice;
 use ncbi_toolkit::c_compat::getenv;
 use std::sync::{Mutex, PoisonError};
 use crate::algo::blast::core::c_array::CArray;
@@ -10,6 +9,8 @@ use crate::algo::blast::core::blast_gapalign::BlastGapAlignStruct;
 use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, blast_hsp_init, blast_hsp_list_new, blast_hsp_list_save_hsp, blast_hsp_mapping_info_new};
 use crate::algo::blast::core::blast_hspfilter::BlastHSPWriter;
 use crate::algo::blast::core::blast_hspstream::{BlastHSPStream, blast_hsp_stream_write};
+use crate::algo::blast::core::blast_nascan::s_byte;
+use crate::algo::blast::core::na_ungapped::s_query_base;
 use crate::algo::blast::core::blast_nalookup::{BlastNaLookupTable, blast_na_lookup_table_new};
 use crate::algo::blast::core::blast_options::{LookupTableOptions, QuerySetUpOptions, SReadQualityOptions};
 use crate::algo::blast::core::blast_parameters::{BlastHitSavingParameters, BlastInitialWordParameters, BlastScoringParameters};
@@ -20,7 +21,7 @@ use crate::algo::blast::core::hspfilter_mapper::find_partialy_covered_queries;
 use crate::algo::blast::core::lookup_wrap::LookupTableWrap;
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, MAX, MIN, TRUE};
 use crate::algo::blast::core::spliced_hits::HSPContainer;
-use ncbi_toolkit::c_compat::{log, post_dec, post_inc, pre_inc};
+use ncbi_toolkit::c_compat::log;
 
 // ===== src/algo/blast/core/jumper.h =====
 
@@ -299,10 +300,10 @@ pub fn s_get_seq_positions(edit_script: &[JumperOpType], query_pos: &mut i32, su
 /// Shift gaps to the right using the forward edit script (right extension).
 /// Alignment score and number of matches may improve if input the alignment
 /// is not optimal
-pub unsafe fn s_shift_gaps_right(
+pub fn s_shift_gaps_right(
     edit_script: &mut JumperPrelimEditBlock,
-    query: *const u8,
-    subject: *const u8,
+    query: &[u8],
+    subject: &[u8],
     query_offset: i32,
     subject_offset: i32,
     query_length: i32,
@@ -355,7 +356,7 @@ pub unsafe fn s_shift_gaps_right(
                     q_pos = query_offset;
                     s_pos = subject_offset;
                     s_get_seq_positions(&edit_script.edit_ops[..(i - 1) as usize], &mut q_pos, &mut s_pos);
-                    if *query.offset(q_pos as isize) as i32 == UNPACK_BASE(subject, s_pos) {
+                    if query[q_pos as usize] as i32 == UNPACK_BASE(subject, s_pos) {
                         edit_script.edit_ops[(i - 1) as usize] = 1;
                         *score += 1;
                         *num_identical += 1;
@@ -382,7 +383,7 @@ pub unsafe fn s_shift_gaps_right(
                     q_pos = query_offset;
                     s_pos = subject_offset;
                     s_get_seq_positions(&edit_script.edit_ops[..(i - 1) as usize], &mut q_pos, &mut s_pos);
-                    if *query.offset(q_pos as isize) as i32 == UNPACK_BASE(subject, s_pos) {
+                    if query[q_pos as usize] as i32 == UNPACK_BASE(subject, s_pos) {
                         edit_script.edit_ops[(i - 1) as usize] = 1;
                         *score -= err_score;
                         *score += 1;
@@ -404,7 +405,7 @@ pub unsafe fn s_shift_gaps_right(
 
                     /* find how many bases match */
                     while b < edit_script.edit_ops[k as usize] as i32
-                        && *query.offset(q_pos as isize) as i32 == UNPACK_BASE(subject, s_pos)
+                        && query[q_pos as usize] as i32 == UNPACK_BASE(subject, s_pos)
                     {
                         b += 1;
                         q_pos += 1;
@@ -466,10 +467,10 @@ pub unsafe fn s_shift_gaps_right(
 }
 
 /// Shift gaps to the right and update scores and identities
-pub unsafe fn s_shift_gaps(
+pub fn s_shift_gaps(
     gap_align: &mut BlastGapAlignStruct,
-    query: *const u8,
-    subject: *const u8,
+    query: &[u8],
+    subject: &[u8],
     query_length: i32,
     subject_length: i32,
     err_score: i32,
@@ -531,10 +532,10 @@ pub unsafe fn s_shift_gaps(
 
 /// trimm the extension so that there is at least -mismatch penalty matches
 /// after the last mismatch
-pub unsafe fn s_trim_extension(
+pub fn s_trim_extension(
     jops: &mut JumperPrelimEditBlock,
     margin: i32,
-    cp: *mut *const u8,
+    cp: &mut i32,
     cq: &mut i32,
     num_identical: &mut i32,
     is_right_ext: Boolean,
@@ -567,22 +568,22 @@ pub unsafe fn s_trim_extension(
         match JOP_TO_OP(op) {
             eGapAlignSub => {
                 if op > 0 {
-                    *cp = (*cp).offset((if is_right_ext != 0 { -(op as i32) } else { op as i32 }) as isize);
+                    *cp += if is_right_ext != 0 { -(op as i32) } else { op as i32 };
                     *cq += if is_right_ext != 0 { -(op as i32) } else { op as i32 };
                     *num_identical -= op as i32;
                 } else if is_right_ext != 0 {
-                    *cp = (*cp).sub(1);
+                    *cp -= 1;
                     *cq -= 1;
                 } else {
-                    *cp = (*cp).add(1);
+                    *cp += 1;
                     *cq += 1;
                 }
             }
             eGapAlignIns => {
                 if is_right_ext != 0 {
-                    *cp = (*cp).sub(1);
+                    *cp -= 1;
                 } else {
-                    *cp = (*cp).add(1);
+                    *cp += 1;
                 }
             }
             eGapAlignDel => {
@@ -752,9 +753,9 @@ pub fn s_compute_extension_score(
 
 /// query is one base per byte, subject is 2NA, we assume that initial seed is
 /// at byte edge
-pub unsafe extern "C-unwind" fn jumper_extend_right_compressed(
-    query: *const u8,
-    subject: *const u8,
+pub fn jumper_extend_right_compressed(
+    query: &[u8],
+    subject: &[u8],
     query_length: i32,
     subject_length: i32,
     match_score: i32,
@@ -763,17 +764,17 @@ pub unsafe extern "C-unwind" fn jumper_extend_right_compressed(
     _gap_extend_score: i32,
     max_mismatches: i32,
     window: i32,
-    table: *mut u32,
+    table: &[u32; 256],
     query_ext_len: &mut i32,
     subject_ext_len: &mut i32,
     num_identical: &mut i32,
     ungapped_ext_len: &mut i32,
 ) -> i32 {
-    let mut cp: *const u8;
-    let mut cp1: *const u8;
-    let cpmax: *const u8;
-    let cpmax4: *const u8;
-    let mut cpstop: *const u8 = null();
+    let mut cp: i32;
+    let mut cp1: i32;
+    let cpmax: i32;
+    let cpmax4: i32;
+    let mut cpstop: i32 = 0;
     let mut cq: i32;
     let mut cq1: i32;
     let cqmax: i32;
@@ -781,7 +782,8 @@ pub unsafe extern "C-unwind" fn jumper_extend_right_compressed(
     let mut cqstop: i32 = 0;
     let mut i: i32;
     let mut n: i32;
-    let mut jp: *mut JUMP;
+    let mut jp: &JUMP;
+    let mut row: usize;
     let mut num_mismatches: i32 = 0;
     let mut new_matches: i32 = 0;
     let mut trace: u32 = 0;
@@ -789,79 +791,81 @@ pub unsafe extern "C-unwind" fn jumper_extend_right_compressed(
     let mut score: i32 = 0;
     let mut best_score: i32 = 0;
     let mut is_ungapped: Boolean = TRUE;
-    let jumper: *mut JUMP = jumper_default.as_ptr().cast_mut();
+    let jumper: &[JUMP] = &jumper_default;
 
-    if query.is_null() || subject.is_null() {
-        return -1;
-    }
-
-    cp = query;
-    cpmax = cp.offset(query_length as isize);
+    cp = 0;
+    cpmax = query_length;
 
     /* or assume matches up to byte edge */
     cq = 0;
     cqmax = subject_length;
 
-    cpmax4 = cpmax.sub(4);
+    cpmax4 = cpmax - 4;
     cqmax4 = cqmax - 4;
 
     /* skip the first pair as it is compared by the left extension */
-    cp = cp.add(1);
+    cp += 1;
     cq += 1;
 
     while cp < cpmax && cq < cqmax && num_mismatches < max_mismatches {
         if cq & 3 == 0 && cp < cpmax4 && cq < cqmax4 {
-            if *table.add(*subject.offset((cq / 4) as isize) as usize) == cp.cast::<u32>().read_unaligned() {
-                cp = cp.add(4);
+            if table[s_byte(subject, cq / 4) as usize] == s_four_bases(query, cp) {
+                cp += 4;
                 cq += 4;
                 new_matches += 4;
                 continue;
             }
         }
 
-        if *cp as i32 == UNPACK_BASE(subject, cq) {
-            cp = cp.add(1);
+        if query[cp as usize] as i32 == UNPACK_BASE(subject, cq) {
+            cp += 1;
             cq += 1;
             new_matches += 1;
             continue;
         }
 
-        jp = jumper;
-        jp = jp.sub(1);
-        'l2: while !post_inc!(jp).is_null() {
+        row = 0;
+        'l2: loop {
+            jp = &jumper[row];
+            row += 1;
             'next_jp: {
                 /* 1, 1, 0, 0 = last always accepted */
-                if (*jp).lng == 0 {
+                if jp.lng == 0 {
                     break 'l2;
                 }
 
                 n = 0;
-                i = (*jp).ok;
-                cp1 = cp.offset((*jp).dcp as isize);
-                cq1 = cq + (*jp).dcq;
-                while post_dec!(i) != 0 {
-                    if cp1 >= cpmax || cq1 >= cqmax || *post_inc!(cp1) as i32 != UNPACK_BASE(subject, cq1) {
+                i = jp.ok;
+                cp1 = cp + jp.dcp;
+                cq1 = cq + jp.dcq;
+                while i != 0 {
+                    i -= 1;
+                    if cp1 >= cpmax || cq1 >= cqmax || query[cp1 as usize] as i32 != UNPACK_BASE(subject, cq1) {
                         break 'next_jp;
                     }
+                    cp1 += 1;
                     cq1 += 1;
                 }
 
                 n = 0;
-                i = (*jp).lng;
-                cp1 = cp.offset((*jp).dcp as isize);
-                cq1 = cq + (*jp).dcq;
-                if cp1.offset(i as isize) >= cpmax || i + cq1 >= cqmax {
+                i = jp.lng;
+                cp1 = cp + jp.dcp;
+                cq1 = cq + jp.dcq;
+                if cp1 + i >= cpmax || i + cq1 >= cqmax {
                     continue 'l2;
                 }
-                while post_dec!(i) != 0 {
+                while i != 0 {
+                    i -= 1;
                     if cp1 >= cpmax || cq1 >= cqmax {
                         break 'next_jp;
                     }
-                    if *post_inc!(cp1) as i32 != UNPACK_BASE(subject, cq1) {
-                        if pre_inc!(n) > (*jp).ok {
+                    if query[cp1 as usize] as i32 != UNPACK_BASE(subject, cq1) {
+                        n += 1;
+                        if n > jp.ok {
                             break 'next_jp;
                         }
                     }
+                    cp1 += 1;
                     cq1 += 1;
                 }
                 /* current jumper row works */
@@ -884,35 +888,35 @@ pub unsafe extern "C-unwind" fn jumper_extend_right_compressed(
         }
 
         /* update recent errors and score */
-        if (*jp).dcp == (*jp).dcq {
-            score += mismatch_score * (*jp).dcp;
+        if jp.dcp == jp.dcq {
+            score += mismatch_score * jp.dcp;
             if trace & trace_mask != 0 {
-                num_mismatches += (*jp).dcp;
-                trace <<= (*jp).dcp;
-                trace |= ((1i32 << (*jp).dcp) - 1) as u32;
+                num_mismatches += jp.dcp;
+                trace <<= jp.dcp;
+                trace |= ((1i32 << jp.dcp) - 1) as u32;
             } else {
-                num_mismatches = (*jp).dcp;
-                trace = ((1i32 << (*jp).dcp) - 1) as u32;
+                num_mismatches = jp.dcp;
+                trace = ((1i32 << jp.dcp) - 1) as u32;
             }
         }
         /* note that we are not penalizing gaps */
         /* save the length of the ungapped extension */
-        if is_ungapped != 0 && (*jp).dcp != (*jp).dcq {
-            *ungapped_ext_len = (cp.offset_from(query) as i64 - 1) as i32;
+        if is_ungapped != 0 && jp.dcp != jp.dcq {
+            *ungapped_ext_len = cp - 1;
             is_ungapped = FALSE;
         }
 
         /* update cp and cq */
-        cp = cp.offset((*jp).dcp as isize);
-        cq += (*jp).dcq;
+        cp += jp.dcp;
+        cq += jp.dcq;
 
         /* we have already checked that these are matches */
-        if (*jp).ok == 0 && (*jp).lng != 0 {
-            cp = cp.offset((*jp).lng as isize);
-            cq += (*jp).lng;
-            trace <<= (*jp).lng;
-            *num_identical += (*jp).lng;
-            score += (*jp).lng * match_score;
+        if jp.ok == 0 && jp.lng != 0 {
+            cp += jp.lng;
+            cq += jp.lng;
+            trace <<= jp.lng;
+            *num_identical += jp.lng;
+            score += jp.lng * match_score;
         }
 
         /* update optimal alignment extent */
@@ -933,7 +937,7 @@ pub unsafe extern "C-unwind" fn jumper_extend_right_compressed(
         }
     }
 
-    *query_ext_len = cpstop.offset_from(query) as i32;
+    *query_ext_len = cpstop;
     *subject_ext_len = cqstop;
 
     if is_ungapped != 0 {
@@ -943,9 +947,9 @@ pub unsafe extern "C-unwind" fn jumper_extend_right_compressed(
     best_score
 }
 
-pub unsafe fn jumper_extend_right_compressed_with_traceback(
-    query: *const u8,
-    subject: *const u8,
+pub fn jumper_extend_right_compressed_with_traceback(
+    query: &[u8],
+    subject: &[u8],
     query_length: i32,
     subject_length: i32,
     match_score: i32,
@@ -954,48 +958,45 @@ pub unsafe fn jumper_extend_right_compressed_with_traceback(
     gap_extend_score: i32,
     max_mismatches: i32,
     window: i32,
-    table: *mut u32,
+    table: &[u32; 256],
     query_ext_len: &mut i32,
     subject_ext_len: &mut i32,
     edit_script: &mut JumperPrelimEditBlock,
     num_identical: &mut i32,
     left_extension: Boolean,
     ungapped_ext_len: &mut i32,
-    jumper: &mut JUMP,
+    jumper: &[JUMP],
 ) -> i32 {
-    let mut cp: *const u8;
-    let mut cp1: *const u8;
-    let cpmax: *const u8;
-    let cpmax4: *const u8;
+    let mut cp: i32;
+    let mut cp1: i32;
+    let cpmax: i32;
+    let cpmax4: i32;
     let mut cq: i32;
     let mut cq1: i32;
     let cqmax: i32;
     let cqmax4: i32;
     let mut i: i32;
     let mut n: i32;
-    let mut jp: *mut JUMP;
+    let mut jp: &JUMP;
+    let mut row: usize;
     let mut num_mismatches: i32 = 0;
     let mut new_matches: i32 = 0;
     let mut trace: u32 = 0;
     let trace_mask: u32 = ((1i32 << max_mismatches) - 1) as u32;
     let mut is_ungapped: Boolean = TRUE;
 
-    if query.is_null() || subject.is_null() {
-        return -1;
-    }
-
-    cp = query;
-    cpmax = cp.offset(query_length as isize);
+    cp = 0;
+    cpmax = query_length;
 
     /* or assume matches up to byte edge */
     cq = 0;
     cqmax = subject_length;
 
-    cpmax4 = cpmax.sub(4);
+    cpmax4 = cpmax - 4;
     cqmax4 = cqmax - 4;
 
     /* skip the first pair as it is compared by the left extension */
-    cp = cp.add(1);
+    cp += 1;
     cq += 1;
     if left_extension == 0 {
         new_matches += 1;
@@ -1003,57 +1004,63 @@ pub unsafe fn jumper_extend_right_compressed_with_traceback(
 
     while cp < cpmax && cq < cqmax && num_mismatches < max_mismatches {
         if cq & 3 == 0 && cp < cpmax4 && cq < cqmax4 {
-            if *table.add(*subject.offset((cq / 4) as isize) as usize) == cp.cast::<u32>().read_unaligned() {
-                cp = cp.add(4);
+            if table[s_byte(subject, cq / 4) as usize] == s_four_bases(query, cp) {
+                cp += 4;
                 cq += 4;
                 new_matches += 4;
                 continue;
             }
         }
 
-        if *cp as i32 == UNPACK_BASE(subject, cq) {
-            cp = cp.add(1);
+        if query[cp as usize] as i32 == UNPACK_BASE(subject, cq) {
+            cp += 1;
             cq += 1;
             new_matches += 1;
             continue;
         }
 
-        jp = jumper;
-        jp = jp.sub(1);
-        'l2: while !post_inc!(jp).is_null() {
+        row = 0;
+        'l2: loop {
+            jp = &jumper[row];
+            row += 1;
             'next_jp: {
                 /* 1, 1, 0, 0 = last always accepted */
-                if (*jp).lng == 0 {
+                if jp.lng == 0 {
                     break 'l2;
                 }
 
                 n = 0;
-                i = (*jp).ok;
-                cp1 = cp.offset((*jp).dcp as isize);
-                cq1 = cq + (*jp).dcq;
-                while post_dec!(i) != 0 {
-                    if cp1 >= cpmax || cq1 >= cqmax || *post_inc!(cp1) as i32 != UNPACK_BASE(subject, cq1) {
+                i = jp.ok;
+                cp1 = cp + jp.dcp;
+                cq1 = cq + jp.dcq;
+                while i != 0 {
+                    i -= 1;
+                    if cp1 >= cpmax || cq1 >= cqmax || query[cp1 as usize] as i32 != UNPACK_BASE(subject, cq1) {
                         break 'next_jp;
                     }
+                    cp1 += 1;
                     cq1 += 1;
                 }
 
                 n = 0;
-                i = (*jp).lng;
-                cp1 = cp.offset((*jp).dcp as isize);
-                cq1 = cq + (*jp).dcq;
-                if cp1.offset(i as isize) >= cpmax || i + cq1 >= cqmax {
+                i = jp.lng;
+                cp1 = cp + jp.dcp;
+                cq1 = cq + jp.dcq;
+                if cp1 + i >= cpmax || i + cq1 >= cqmax {
                     continue 'l2;
                 }
-                while post_dec!(i) != 0 {
+                while i != 0 {
+                    i -= 1;
                     if cp1 >= cpmax || cq1 >= cqmax {
                         break 'next_jp;
                     }
-                    if *post_inc!(cp1) as i32 != UNPACK_BASE(subject, cq1) {
-                        if pre_inc!(n) > (*jp).ok {
+                    if query[cp1 as usize] as i32 != UNPACK_BASE(subject, cq1) {
+                        n += 1;
+                        if n > jp.ok {
                             break 'next_jp;
                         }
                     }
+                    cp1 += 1;
                     cq1 += 1;
                 }
                 /* current jumper row works */
@@ -1076,38 +1083,38 @@ pub unsafe fn jumper_extend_right_compressed_with_traceback(
         }
 
         /* update recent errors */
-        if (*jp).dcp == (*jp).dcq {
+        if jp.dcp == jp.dcq {
             if trace & trace_mask != 0 {
-                num_mismatches += (*jp).dcp;
-                trace <<= (*jp).dcp;
-                trace |= ((1i32 << (*jp).dcp) - 1) as u32;
+                num_mismatches += jp.dcp;
+                trace <<= jp.dcp;
+                trace |= ((1i32 << jp.dcp) - 1) as u32;
             } else {
-                num_mismatches = (*jp).dcp;
-                trace = ((1i32 << (*jp).dcp) - 1) as u32;
+                num_mismatches = jp.dcp;
+                trace = ((1i32 << jp.dcp) - 1) as u32;
             }
             i = 0;
-            while i < (*jp).dcp {
+            while i < jp.dcp {
                 JUMPER_EDIT_BLOCK_ADD(edit_script, JUMPER_MISMATCH as JumperOpType);
                 i += 1;
             }
-        } else if (*jp).dcp > (*jp).dcq {
+        } else if jp.dcp > jp.dcq {
             i = 0;
-            while i < (*jp).dcp - (*jp).dcq {
+            while i < jp.dcp - jp.dcq {
                 JUMPER_EDIT_BLOCK_ADD(edit_script, JUMPER_INSERTION as JumperOpType);
                 i += 1;
             }
-            if (*jp).dcq != 0 {
+            if jp.dcq != 0 {
                 /* either jp->dcp r jp->dcq must be zero or jp->dcp == jp->dcq
                 otherwise number of mismatches must be updated here */
                 debug_assert!(false);
             }
         } else {
             i = 0;
-            while i < (*jp).dcq - (*jp).dcp {
+            while i < jp.dcq - jp.dcp {
                 JUMPER_EDIT_BLOCK_ADD(edit_script, JUMPER_DELETION as JumperOpType);
                 i += 1;
             }
-            if (*jp).dcp != 0 {
+            if jp.dcp != 0 {
                 /* either jp->dcp r jp->dcq must be zero or jp->dcp == jp->dcq
                 otherwise number of mismatches must be updated here */
                 debug_assert!(false);
@@ -1115,22 +1122,22 @@ pub unsafe fn jumper_extend_right_compressed_with_traceback(
         }
 
         /* save the length of the ungapped extension */
-        if is_ungapped != 0 && (*jp).dcp != (*jp).dcq {
-            *ungapped_ext_len = (cp.offset_from(query) as i64 - 1) as i32;
+        if is_ungapped != 0 && jp.dcp != jp.dcq {
+            *ungapped_ext_len = cp - 1;
             is_ungapped = FALSE;
         }
 
         /* update cp and cq */
-        cp = cp.offset((*jp).dcp as isize);
-        cq += (*jp).dcq;
+        cp += jp.dcp;
+        cq += jp.dcq;
 
         /* we have already checked that these are matches */
-        if (*jp).ok == 0 && (*jp).lng != 0 {
-            cp = cp.offset((*jp).lng as isize);
-            cq += (*jp).lng;
-            JUMPER_EDIT_BLOCK_ADD(edit_script, (*jp).lng as JumperOpType);
-            trace <<= (*jp).lng;
-            *num_identical += (*jp).lng;
+        if jp.ok == 0 && jp.lng != 0 {
+            cp += jp.lng;
+            cq += jp.lng;
+            JUMPER_EDIT_BLOCK_ADD(edit_script, jp.lng as JumperOpType);
+            trace <<= jp.lng;
+            *num_identical += jp.lng;
             /* reset number of mismatches (we assume that error window is
             smaller than jp->lng) */
             num_mismatches = 0;
@@ -1144,9 +1151,9 @@ pub unsafe fn jumper_extend_right_compressed_with_traceback(
     }
 
     /* find optimal length of the extension */
-    s_trim_extension(edit_script, -mismatch_score, &raw mut cp, &mut cq, num_identical, TRUE);
+    s_trim_extension(edit_script, -mismatch_score, &mut cp, &mut cq, num_identical, TRUE);
 
-    *query_ext_len = cp.offset_from(query) as i32;
+    *query_ext_len = cp;
     *subject_ext_len = cq;
 
     if is_ungapped != 0 {
@@ -1157,9 +1164,9 @@ pub unsafe fn jumper_extend_right_compressed_with_traceback(
     s_compute_extension_score(edit_script, match_score, mismatch_score, gap_open_score, gap_extend_score)
 }
 
-pub unsafe fn jumper_extend_right_compressed_with_traceback_optimal(
-    query: *const u8,
-    subject: *const u8,
+pub fn jumper_extend_right_compressed_with_traceback_optimal(
+    query: &[u8],
+    subject: &[u8],
     query_length: i32,
     subject_length: i32,
     match_score: i32,
@@ -1169,7 +1176,7 @@ pub unsafe fn jumper_extend_right_compressed_with_traceback_optimal(
     max_mismatches: i32,
     window: i32,
     x_drop: i32,
-    table: *mut u32,
+    table: &[u32; 256],
     query_ext_len: &mut i32,
     subject_ext_len: &mut i32,
     edit_script: &mut JumperPrelimEditBlock,
@@ -1177,11 +1184,11 @@ pub unsafe fn jumper_extend_right_compressed_with_traceback_optimal(
     left_extension: Boolean,
     ungapped_ext_len: &mut i32,
 ) -> i32 {
-    let mut cp: *const u8;
-    let mut cp1: *const u8;
-    let cpmax: *const u8;
-    let cpmax4: *const u8;
-    let mut cpstop: *const u8 = null();
+    let mut cp: i32;
+    let mut cp1: i32;
+    let cpmax: i32;
+    let cpmax4: i32;
+    let mut cpstop: i32 = 0;
     let mut cq: i32;
     let mut cq1: i32;
     let cqmax: i32;
@@ -1189,7 +1196,8 @@ pub unsafe fn jumper_extend_right_compressed_with_traceback_optimal(
     let mut cqstop: i32 = 0;
     let mut i: i32;
     let mut n: i32;
-    let mut jp: *mut JUMP;
+    let mut jp: &JUMP;
+    let mut row: usize;
     let mut num_mismatches: i32 = 0;
     let mut new_matches: i32 = 0;
     let mut trace: u32 = 0;
@@ -1202,25 +1210,21 @@ pub unsafe fn jumper_extend_right_compressed_with_traceback_optimal(
     /* 0 - no gap, JUMPER_INSERTION, JUMPER_DELETION for open insertion  or
     deletion */
     let mut last_gap_open: i32 = 0;
-    let jumper: *mut JUMP = jumper_default.as_ptr().cast_mut();
+    let jumper: &[JUMP] = &jumper_default;
 
-    if query.is_null() || subject.is_null() {
-        return -1;
-    }
-
-    cp = query;
-    cpmax = cp.offset(query_length as isize);
+    cp = 0;
+    cpmax = query_length;
     cp1 = cpmax;
 
     /* or assume matches up to byte edge */
     cq = 0;
     cqmax = subject_length;
 
-    cpmax4 = cpmax.sub(4);
+    cpmax4 = cpmax - 4;
     cqmax4 = cqmax - 4;
 
     /* skip the first pair as it is compared by the left extension */
-    cp = cp.add(1);
+    cp += 1;
     cq += 1;
     if left_extension == 0 {
         new_matches += 1;
@@ -1228,50 +1232,54 @@ pub unsafe fn jumper_extend_right_compressed_with_traceback_optimal(
 
     while cp < cpmax && cq < cqmax && num_mismatches < max_mismatches {
         if cq & 3 == 0 && cp < cpmax4 && cq < cqmax4 {
-            if *table.add(*subject.offset((cq / 4) as isize) as usize) == cp.cast::<u32>().read_unaligned() {
-                cp = cp.add(4);
+            if table[s_byte(subject, cq / 4) as usize] == s_four_bases(query, cp) {
+                cp += 4;
                 cq += 4;
                 new_matches += 4;
                 continue;
             }
         }
 
-        if *cp as i32 == UNPACK_BASE(subject, cq) {
-            cp = cp.add(1);
+        if query[cp as usize] as i32 == UNPACK_BASE(subject, cq) {
+            cp += 1;
             cq += 1;
             new_matches += 1;
             continue;
         }
 
-        jp = jumper;
-        jp = jp.sub(1);
-        'l2: while !post_inc!(jp).is_null() {
+        row = 0;
+        'l2: loop {
+            jp = &jumper[row];
+            row += 1;
             'next_jp: {
                 /* 1, 1, 0, 0 = last always accepted */
-                if (*jp).lng == 0 {
+                if jp.lng == 0 {
                     break 'l2;
                 }
 
                 n = 0;
-                i = (*jp).ok;
-                cp1 = cp.offset((*jp).dcp as isize);
-                cq1 = cq + (*jp).dcq;
-                while post_dec!(i) != 0 {
-                    if cp1 >= cpmax || cq1 >= cqmax || *post_inc!(cp1) as i32 != UNPACK_BASE(subject, cq1) {
+                i = jp.ok;
+                cp1 = cp + jp.dcp;
+                cq1 = cq + jp.dcq;
+                while i != 0 {
+                    i -= 1;
+                    if cp1 >= cpmax || cq1 >= cqmax || query[cp1 as usize] as i32 != UNPACK_BASE(subject, cq1) {
                         break 'next_jp;
                     }
+                    cp1 += 1;
                     cq1 += 1;
                 }
 
                 n = 0;
-                i = (*jp).lng;
-                cp1 = cp.offset((*jp).dcp as isize);
-                cq1 = cq + (*jp).dcq;
+                i = jp.lng;
+                cp1 = cp + jp.dcp;
+                cq1 = cq + jp.dcq;
 
                 if cp1 >= cpmax || i + cq1 >= cqmax {
                     continue 'l2;
                 }
-                while post_dec!(i) != 0 {
+                while i != 0 {
+                    i -= 1;
                     if cp1 >= cpmax {
                         break;
                     }
@@ -1279,11 +1287,13 @@ pub unsafe fn jumper_extend_right_compressed_with_traceback_optimal(
                         /*cp1 >= cpmax ||*/
                         break 'next_jp;
                     }
-                    if *post_inc!(cp1) as i32 != UNPACK_BASE(subject, cq1) {
-                        if pre_inc!(n) > (*jp).ok {
+                    if query[cp1 as usize] as i32 != UNPACK_BASE(subject, cq1) {
+                        n += 1;
+                        if n > jp.ok {
                             break 'next_jp;
                         }
                     }
+                    cp1 += 1;
                     cq1 += 1;
                 }
                 /* current jumper row works */
@@ -1321,24 +1331,24 @@ pub unsafe fn jumper_extend_right_compressed_with_traceback_optimal(
         }
 
         /* update recent errors */
-        if (*jp).dcp == (*jp).dcq {
-            score += (*jp).dcp * mismatch_score;
+        if jp.dcp == jp.dcq {
+            score += jp.dcp * mismatch_score;
             if trace & trace_mask != 0 {
-                num_mismatches += (*jp).dcp;
-                trace <<= (*jp).dcp;
-                trace |= ((1i32 << (*jp).dcp) - 1) as u32;
+                num_mismatches += jp.dcp;
+                trace <<= jp.dcp;
+                trace |= ((1i32 << jp.dcp) - 1) as u32;
             } else {
-                num_mismatches = (*jp).dcp;
-                trace = ((1i32 << (*jp).dcp) - 1) as u32;
+                num_mismatches = jp.dcp;
+                trace = ((1i32 << jp.dcp) - 1) as u32;
             }
             i = 0;
-            while i < (*jp).dcp {
+            while i < jp.dcp {
                 JUMPER_EDIT_BLOCK_ADD(edit_script, JUMPER_MISMATCH as JumperOpType);
                 i += 1;
             }
-        } else if (*jp).dcp > (*jp).dcq {
+        } else if jp.dcp > jp.dcq {
             i = 0;
-            while i < (*jp).dcp - (*jp).dcq {
+            while i < jp.dcp - jp.dcq {
                 JUMPER_EDIT_BLOCK_ADD(edit_script, JUMPER_INSERTION as JumperOpType);
                 score += gap_extend_score;
                 i += 1;
@@ -1347,14 +1357,14 @@ pub unsafe fn jumper_extend_right_compressed_with_traceback_optimal(
                 score += gap_open_score;
             }
             last_gap_open = JUMPER_INSERTION;
-            if (*jp).dcq != 0 {
+            if jp.dcq != 0 {
                 /* either jp->dcp r jp->dcq must be zero or jp->dcp == jp->dcq
                 otherwise number of mismatches must be updated here */
                 debug_assert!(false);
             }
         } else {
             i = 0;
-            while i < (*jp).dcq - (*jp).dcp {
+            while i < jp.dcq - jp.dcp {
                 JUMPER_EDIT_BLOCK_ADD(edit_script, JUMPER_DELETION as JumperOpType);
                 score += gap_extend_score;
                 i += 1;
@@ -1363,7 +1373,7 @@ pub unsafe fn jumper_extend_right_compressed_with_traceback_optimal(
                 score += gap_open_score;
             }
             last_gap_open = JUMPER_DELETION;
-            if (*jp).dcp != 0 {
+            if jp.dcp != 0 {
                 /* either jp->dcp r jp->dcq must be zero or jp->dcp == jp->dcq
                 otherwise number of mismatches must be updated here */
                 debug_assert!(false);
@@ -1371,23 +1381,23 @@ pub unsafe fn jumper_extend_right_compressed_with_traceback_optimal(
         }
 
         /* save the length of the ungapped extension */
-        if is_ungapped != 0 && (*jp).dcp != (*jp).dcq {
-            *ungapped_ext_len = (cp.offset_from(query) as i64 - 1) as i32;
+        if is_ungapped != 0 && jp.dcp != jp.dcq {
+            *ungapped_ext_len = cp - 1;
             is_ungapped = FALSE;
         }
 
         /* update cp and cq */
-        cp = cp.offset((*jp).dcp as isize);
-        cq += (*jp).dcq;
+        cp += jp.dcp;
+        cq += jp.dcq;
 
         /* we have already checked that these are matches */
-        if cp1 < cpmax && (*jp).ok == 0 && (*jp).lng != 0 {
-            cp = cp.offset((*jp).lng as isize);
-            cq += (*jp).lng;
-            JUMPER_EDIT_BLOCK_ADD(edit_script, (*jp).lng as JumperOpType);
-            trace <<= (*jp).lng;
-            num_identical += (*jp).lng;
-            score += (*jp).lng * match_score;
+        if cp1 < cpmax && jp.ok == 0 && jp.lng != 0 {
+            cp += jp.lng;
+            cq += jp.lng;
+            JUMPER_EDIT_BLOCK_ADD(edit_script, jp.lng as JumperOpType);
+            trace <<= jp.lng;
+            num_identical += jp.lng;
+            score += jp.lng * match_score;
             last_gap_open = 0;
         }
 
@@ -1417,7 +1427,7 @@ pub unsafe fn jumper_extend_right_compressed_with_traceback_optimal(
         *best_num_identical = num_identical;
     }
 
-    *query_ext_len = cpstop.offset_from(query) as i32;
+    *query_ext_len = cpstop;
     *subject_ext_len = cqstop;
     edit_script.edit_ops.truncate(num_ops as usize);
 
@@ -1428,9 +1438,9 @@ pub unsafe fn jumper_extend_right_compressed_with_traceback_optimal(
     best_score
 }
 
-pub unsafe fn jumper_extend_right(
-    query: *const u8,
-    subject: *const u8,
+pub fn jumper_extend_right(
+    query: &[u8],
+    subject: &[u8],
     query_length: i32,
     subject_length: i32,
     match_score: i32,
@@ -1444,44 +1454,41 @@ pub unsafe fn jumper_extend_right(
     edit_script: &mut GapPrelimEditBlock,
     left_extension: Boolean,
 ) -> i32 {
-    let mut cp: *const u8;
-    let mut cp1: *const u8;
-    let cpmax: *const u8;
+    let mut cp: i32;
+    let mut cp1: i32;
+    let cpmax: i32;
     let mut cq: i32;
     let mut cq1: i32;
     let cqmax: i32;
     let mut i: i32;
     let mut n: i32;
-    let mut jp: *mut JUMP;
+    let mut jp: &JUMP;
+    let mut row: usize;
     let mut score: i32 = 0;
     let mut num_mismatches: i32 = 0;
     let mut new_matches: i32 = 0;
     let mut trace: u32 = 0;
     let trace_mask: u32 = ((1i32 << max_mismatches) - 1) as u32;
-    let jumper: *mut JUMP = jumper_default.as_ptr().cast_mut();
+    let jumper: &[JUMP] = &jumper_default;
 
-    if query.is_null() || subject.is_null() {
-        return -1;
-    }
-
-    cp = query;
-    cpmax = cp.offset(query_length as isize);
+    cp = 0;
+    cpmax = query_length;
 
     /* or assume matches up to byte edge */
     cq = 0;
     cqmax = subject_length;
 
     /* skip the first pair as it is compared by the left extension */
-    cp = cp.add(1);
+    cp += 1;
     cq += 1;
     if left_extension == 0 {
         new_matches += 1;
     }
 
     while cp < cpmax && cq < cqmax && num_mismatches < max_mismatches {
-        if *cp == *subject.offset(cq as isize) {
+        if query[cp as usize] == subject[cq as usize] {
             score += match_score;
-            cp = cp.add(1);
+            cp += 1;
             cq += 1;
             new_matches += 1;
             continue;
@@ -1491,42 +1498,48 @@ pub unsafe fn jumper_extend_right(
         /* this is only for 454
         jp = (cqmax - cq > 80) ? jumper : jumper_edge;
         */
-        jp = jumper;
-        jp = jp.sub(1);
-        'l2: while !post_inc!(jp).is_null() {
+        row = 0;
+        'l2: loop {
+            jp = &jumper[row];
+            row += 1;
             'next_jp: {
                 /* 1, 1, 0, 0 = last always accepted */
-                if (*jp).lng == 0 {
+                if jp.lng == 0 {
                     break 'l2;
                 }
 
                 n = 0;
-                i = (*jp).ok;
-                cp1 = cp.offset((*jp).dcp as isize);
-                cq1 = cq + (*jp).dcq;
-                while post_dec!(i) != 0 {
-                    if cp1 >= cpmax || cq1 >= cqmax || *post_inc!(cp1) != *subject.offset(cq1 as isize) {
+                i = jp.ok;
+                cp1 = cp + jp.dcp;
+                cq1 = cq + jp.dcq;
+                while i != 0 {
+                    i -= 1;
+                    if cp1 >= cpmax || cq1 >= cqmax || query[cp1 as usize] != subject[cq1 as usize] {
                         break 'next_jp;
                     }
+                    cp1 += 1;
                     cq1 += 1;
                 }
 
                 n = 0;
-                i = (*jp).lng;
-                cp1 = cp.offset((*jp).dcp as isize);
-                cq1 = cq + (*jp).dcq;
-                if cp1.offset(i as isize) >= cpmax || i + cq1 >= cqmax {
+                i = jp.lng;
+                cp1 = cp + jp.dcp;
+                cq1 = cq + jp.dcq;
+                if cp1 + i >= cpmax || i + cq1 >= cqmax {
                     continue 'l2;
                 }
-                while post_dec!(i) != 0 {
+                while i != 0 {
+                    i -= 1;
                     if cp1 >= cpmax || cq1 >= cqmax {
                         break 'next_jp;
                     }
-                    if *post_inc!(cp1) != *subject.offset(cq1 as isize) {
-                        if pre_inc!(n) > (*jp).ok {
+                    if query[cp1 as usize] != subject[cq1 as usize] {
+                        n += 1;
+                        if n > jp.ok {
                             break 'next_jp;
                         }
                     }
+                    cp1 += 1;
                     cq1 += 1;
                 }
                 /* current jumper row works */
@@ -1553,39 +1566,39 @@ pub unsafe fn jumper_extend_right(
         }
         */
         /* update score */
-        if (*jp).dcp == (*jp).dcq {
-            score += mismatch_score * (*jp).dcp;
+        if jp.dcp == jp.dcq {
+            score += mismatch_score * jp.dcp;
             if trace & trace_mask != 0 {
-                num_mismatches += (*jp).dcp;
-                trace <<= (*jp).dcp;
-                trace |= ((1i32 << (*jp).dcp) - 1) as u32;
+                num_mismatches += jp.dcp;
+                trace <<= jp.dcp;
+                trace |= ((1i32 << jp.dcp) - 1) as u32;
             } else {
-                num_mismatches = (*jp).dcp;
-                trace = ((1i32 << (*jp).dcp) - 1) as u32;
+                num_mismatches = jp.dcp;
+                trace = ((1i32 << jp.dcp) - 1) as u32;
             }
-            gap_prelim_edit_block_add(edit_script, eGapAlignSub, (*jp).dcp);
-        } else if (*jp).dcp > (*jp).dcq {
-            score += gap_open_score + gap_extend_score * ((*jp).dcp - (*jp).dcq);
-            gap_prelim_edit_block_add(edit_script, eGapAlignIns, (*jp).dcp - (*jp).dcq);
-            debug_assert!((*jp).dcq == 0);
+            gap_prelim_edit_block_add(edit_script, eGapAlignSub, jp.dcp);
+        } else if jp.dcp > jp.dcq {
+            score += gap_open_score + gap_extend_score * (jp.dcp - jp.dcq);
+            gap_prelim_edit_block_add(edit_script, eGapAlignIns, jp.dcp - jp.dcq);
+            debug_assert!(jp.dcq == 0);
         } else {
-            score += gap_open_score + gap_extend_score * ((*jp).dcq - (*jp).dcp);
-            gap_prelim_edit_block_add(edit_script, eGapAlignDel, (*jp).dcq - (*jp).dcp);
-            debug_assert!((*jp).dcp == 0);
+            score += gap_open_score + gap_extend_score * (jp.dcq - jp.dcp);
+            gap_prelim_edit_block_add(edit_script, eGapAlignDel, jp.dcq - jp.dcp);
+            debug_assert!(jp.dcp == 0);
         }
 
         /* update cp and cq */
-        cp = cp.offset((*jp).dcp as isize);
-        cq += (*jp).dcq;
+        cp += jp.dcp;
+        cq += jp.dcq;
 
         /* we have already checked that these are matches */
-        if (*jp).ok == 0 && (*jp).lng != 0 {
-            score += match_score * (*jp).lng;
-            cp = cp.offset((*jp).lng as isize);
-            cq += (*jp).lng;
+        if jp.ok == 0 && jp.lng != 0 {
+            score += match_score * jp.lng;
+            cp += jp.lng;
+            cq += jp.lng;
 
-            gap_prelim_edit_block_add(edit_script, eGapAlignSub, (*jp).lng);
-            trace <<= (*jp).lng;
+            gap_prelim_edit_block_add(edit_script, eGapAlignSub, jp.lng);
+            trace <<= jp.lng;
         }
     }
 
@@ -1594,16 +1607,16 @@ pub unsafe fn jumper_extend_right(
         gap_prelim_edit_block_add(edit_script, eGapAlignSub, new_matches);
     }
 
-    *query_ext_len = cp.offset_from(query) as i32;
+    *query_ext_len = cp;
     *subject_ext_len = cq;
 
     score
 }
 
 /// Right extension with traceback
-pub unsafe fn jumper_extend_right_with_traceback(
-    query: *const u8,
-    subject: *const u8,
+pub fn jumper_extend_right_with_traceback(
+    query: &[u8],
+    subject: &[u8],
     query_length: i32,
     subject_length: i32,
     match_score: i32,
@@ -1618,29 +1631,26 @@ pub unsafe fn jumper_extend_right_with_traceback(
     num_identical: &mut i32,
     left_extension: Boolean,
     ungapped_ext_len: &mut i32,
-    jumper: &mut JUMP,
+    jumper: &[JUMP],
 ) -> i32 {
-    let mut cp: *const u8;
-    let mut cp1: *const u8;
-    let cpmax: *const u8;
+    let mut cp: i32;
+    let mut cp1: i32;
+    let cpmax: i32;
     let mut cq: i32;
     let mut cq1: i32;
     let cqmax: i32;
     let mut i: i32;
     let mut n: i32;
-    let mut jp: *mut JUMP;
+    let mut jp: &JUMP;
+    let mut row: usize;
     let mut num_mismatches: i32 = 0;
     let mut new_matches: i32 = 0;
     let mut trace: u32 = 0;
     let trace_mask: u32 = ((1i32 << max_mismatches) - 1) as u32;
     let mut is_ungapped: Boolean = TRUE;
 
-    if query.is_null() || subject.is_null() {
-        return -1;
-    }
-
-    cp = query;
-    cpmax = cp.offset(query_length as isize);
+    cp = 0;
+    cpmax = query_length;
 
     /* or assume matches up to byte edge */
     cq = 0;
@@ -1648,54 +1658,60 @@ pub unsafe fn jumper_extend_right_with_traceback(
 
     /* skip the first pair as it is compared by the left extension */
     if left_extension != 0 {
-        cp = cp.add(1);
+        cp += 1;
         cq += 1;
     }
 
     while cp < cpmax && cq < cqmax && num_mismatches < max_mismatches {
-        if *cp == *subject.offset(cq as isize) {
-            cp = cp.add(1);
+        if query[cp as usize] == subject[cq as usize] {
+            cp += 1;
             cq += 1;
             new_matches += 1;
             continue;
         }
 
-        jp = jumper;
-        jp = jp.sub(1);
-        'l2: while !post_inc!(jp).is_null() {
+        row = 0;
+        'l2: loop {
+            jp = &jumper[row];
+            row += 1;
             'next_jp: {
                 /* 1, 1, 0, 0 = last always accepted */
-                if (*jp).lng == 0 {
+                if jp.lng == 0 {
                     break 'l2;
                 }
 
                 n = 0;
-                i = (*jp).ok;
-                cp1 = cp.offset((*jp).dcp as isize);
-                cq1 = cq + (*jp).dcq;
-                while post_dec!(i) != 0 {
-                    if cp1 >= cpmax || cq1 >= cqmax || *post_inc!(cp1) != *subject.offset(cq1 as isize) {
+                i = jp.ok;
+                cp1 = cp + jp.dcp;
+                cq1 = cq + jp.dcq;
+                while i != 0 {
+                    i -= 1;
+                    if cp1 >= cpmax || cq1 >= cqmax || query[cp1 as usize] != subject[cq1 as usize] {
                         break 'next_jp;
                     }
+                    cp1 += 1;
                     cq1 += 1;
                 }
 
                 n = 0;
-                i = (*jp).lng;
-                cp1 = cp.offset((*jp).dcp as isize);
-                cq1 = cq + (*jp).dcq;
-                if cp1.offset(i as isize) >= cpmax || i + cq1 >= cqmax {
+                i = jp.lng;
+                cp1 = cp + jp.dcp;
+                cq1 = cq + jp.dcq;
+                if cp1 + i >= cpmax || i + cq1 >= cqmax {
                     continue 'l2;
                 }
-                while post_dec!(i) != 0 {
+                while i != 0 {
+                    i -= 1;
                     if cp1 >= cpmax || cq1 >= cqmax {
                         break 'next_jp;
                     }
-                    if *post_inc!(cp1) != *subject.offset(cq1 as isize) {
-                        if pre_inc!(n) > (*jp).ok {
+                    if query[cp1 as usize] != subject[cq1 as usize] {
+                        n += 1;
+                        if n > jp.ok {
                             break 'next_jp;
                         }
                     }
+                    cp1 += 1;
                     cq1 += 1;
                 }
                 /* current jumper row works */
@@ -1718,38 +1734,38 @@ pub unsafe fn jumper_extend_right_with_traceback(
         }
 
         /* update recent errors */
-        if (*jp).dcp == (*jp).dcq {
+        if jp.dcp == jp.dcq {
             if trace & trace_mask != 0 {
-                num_mismatches += (*jp).dcp;
-                trace <<= (*jp).dcp;
-                trace |= ((1i32 << (*jp).dcp) - 1) as u32;
+                num_mismatches += jp.dcp;
+                trace <<= jp.dcp;
+                trace |= ((1i32 << jp.dcp) - 1) as u32;
             } else {
-                num_mismatches = (*jp).dcp;
-                trace = ((1i32 << (*jp).dcp) - 1) as u32;
+                num_mismatches = jp.dcp;
+                trace = ((1i32 << jp.dcp) - 1) as u32;
             }
             i = 0;
-            while i < (*jp).dcp {
+            while i < jp.dcp {
                 JUMPER_EDIT_BLOCK_ADD(edit_script, JUMPER_MISMATCH as JumperOpType);
                 i += 1;
             }
-        } else if (*jp).dcp > (*jp).dcq {
+        } else if jp.dcp > jp.dcq {
             i = 0;
-            while i < (*jp).dcp - (*jp).dcq {
+            while i < jp.dcp - jp.dcq {
                 JUMPER_EDIT_BLOCK_ADD(edit_script, JUMPER_INSERTION as JumperOpType);
                 i += 1;
             }
-            if (*jp).dcq != 0 {
+            if jp.dcq != 0 {
                 /* either jp->dcp r jp->dcq must be zero or jp->dcp == jp->dcq
                 otherwise number of mismatches must be updated here */
                 debug_assert!(false);
             }
         } else {
             i = 0;
-            while i < (*jp).dcq - (*jp).dcp {
+            while i < jp.dcq - jp.dcp {
                 JUMPER_EDIT_BLOCK_ADD(edit_script, JUMPER_DELETION as JumperOpType);
                 i += 1;
             }
-            if (*jp).dcp != 0 {
+            if jp.dcp != 0 {
                 /* either jp->dcp r jp->dcq must be zero or jp->dcp == jp->dcq
                 otherwise number of mismatches must be updated here */
                 debug_assert!(false);
@@ -1757,22 +1773,22 @@ pub unsafe fn jumper_extend_right_with_traceback(
         }
 
         /* save the length of the ungapped extension */
-        if is_ungapped != 0 && (*jp).dcp != (*jp).dcq {
-            *ungapped_ext_len = (cp.offset_from(query) as i64 - 1) as i32;
+        if is_ungapped != 0 && jp.dcp != jp.dcq {
+            *ungapped_ext_len = cp - 1;
             is_ungapped = FALSE;
         }
 
         /* update cp and cq */
-        cp = cp.offset((*jp).dcp as isize);
-        cq += (*jp).dcq;
+        cp += jp.dcp;
+        cq += jp.dcq;
 
         /* we have already checked that these are matches */
-        if (*jp).ok == 0 && (*jp).lng != 0 {
-            cp = cp.offset((*jp).lng as isize);
-            cq += (*jp).lng;
-            JUMPER_EDIT_BLOCK_ADD(edit_script, (*jp).lng as JumperOpType);
-            trace <<= (*jp).lng;
-            *num_identical += (*jp).lng;
+        if jp.ok == 0 && jp.lng != 0 {
+            cp += jp.lng;
+            cq += jp.lng;
+            JUMPER_EDIT_BLOCK_ADD(edit_script, jp.lng as JumperOpType);
+            trace <<= jp.lng;
+            *num_identical += jp.lng;
             /* reset number of mismatches (we assume that error window is
             smaller than jp->lng) */
             num_mismatches = 0;
@@ -1786,9 +1802,9 @@ pub unsafe fn jumper_extend_right_with_traceback(
     }
 
     /* find optimal length of the extension */
-    s_trim_extension(edit_script, -mismatch_score, &raw mut cp, &mut cq, num_identical, TRUE);
+    s_trim_extension(edit_script, -mismatch_score, &mut cp, &mut cq, num_identical, TRUE);
 
-    *query_ext_len = cp.offset_from(query) as i32;
+    *query_ext_len = cp;
     *subject_ext_len = cq;
 
     if is_ungapped != 0 {
@@ -1799,9 +1815,9 @@ pub unsafe fn jumper_extend_right_with_traceback(
     s_compute_extension_score(edit_script, match_score, mismatch_score, gap_open_score, gap_extend_score)
 }
 
-pub unsafe extern "C-unwind" fn jumper_extend_left_compressed(
-    query: *const u8,
-    subject: *const u8,
+pub fn jumper_extend_left_compressed(
+    query: &[u8],
+    subject: &[u8],
     query_offset: i32,
     subject_offset: i32,
     match_score: i32,
@@ -1810,16 +1826,16 @@ pub unsafe extern "C-unwind" fn jumper_extend_left_compressed(
     _gap_extend_score: i32,
     max_mismatches: i32,
     window: i32,
-    table: *mut u32,
+    table: &[u32; 256],
     query_ext_len: &mut i32,
     subject_ext_len: &mut i32,
     num_identical: &mut i32,
 ) -> i32 {
-    let mut cp: *const u8;
-    let mut cp1: *const u8;
-    let cpmin: *const u8;
-    let cpmin4: *const u8;
-    let mut cpstop: *const u8 = null();
+    let mut cp: i32;
+    let mut cp1: i32;
+    let cpmin: i32;
+    let cpmin4: i32;
+    let mut cpstop: i32 = query_offset;
     let mut cq: i32;
     let mut cq1: i32;
     let cqmin: i32;
@@ -1827,84 +1843,86 @@ pub unsafe extern "C-unwind" fn jumper_extend_left_compressed(
     let mut cqstop: i32 = 0;
     let mut i: i32;
     let mut n: i32;
-    let mut jp: *mut JUMP;
+    let mut jp: &JUMP;
+    let mut row: usize;
     let mut num_mismatches: i32 = 0;
     let mut new_matches: i32 = 0;
     let mut trace: u32 = 0;
     let trace_mask: u32 = ((1i32 << max_mismatches) - 1) as u32;
     let mut score: i32 = 0;
     let mut best_score: i32 = 0;
-    let jumper: *mut JUMP = jumper_default.as_ptr().cast_mut();
+    let jumper: &[JUMP] = &jumper_default;
 
-    if query.is_null() || subject.is_null() {
-        return -1;
-    }
-
-    cp = query.offset(query_offset as isize);
-    cpmin = query;
+    cp = query_offset;
+    cpmin = 0;
 
     /* or assume matches up to byte edge */
     cq = subject_offset;
     cqmin = 0;
 
-    cpmin4 = query.add(4);
+    cpmin4 = 4;
     cqmin4 = 4;
 
     while cp >= cpmin && cq >= cqmin && num_mismatches < max_mismatches {
         if cq & 3 == 3 && cp >= cpmin4 && cq >= cqmin4 {
-            if *table.add(*subject.offset((cq / 4) as isize) as usize) == cp.sub(3).cast::<u32>().read_unaligned()
-            {
-                cp = cp.sub(4);
+            if table[s_byte(subject, cq / 4) as usize] == s_four_bases(query, cp - 3) {
+                cp -= 4;
                 cq -= 4;
                 new_matches += 4;
                 continue;
             }
         }
 
-        if *cp as i32 == UNPACK_BASE(subject, cq) {
-            cp = cp.sub(1);
+        if query[cp as usize] as i32 == UNPACK_BASE(subject, cq) {
+            cp -= 1;
             cq -= 1;
             new_matches += 1;
             continue;
         }
 
         /* handle ambiguous bases */
-        jp = jumper;
-        jp = jp.sub(1);
-        'l2: while !post_inc!(jp).is_null() {
+        row = 0;
+        'l2: loop {
+            jp = &jumper[row];
+            row += 1;
             'next_jp: {
                 /* 1, 1, 0, 0 = last always accepted */
-                if (*jp).lng == 0 {
+                if jp.lng == 0 {
                     break 'l2;
                 }
 
                 n = 0;
-                i = (*jp).ok;
-                cp1 = cp.offset(-((*jp).dcp as isize));
-                cq1 = cq - (*jp).dcq;
-                while post_dec!(i) != 0 {
-                    if cp1 < cpmin || cq1 < cqmin || *post_dec!(cp1) as i32 != UNPACK_BASE(subject, cq1) {
+                i = jp.ok;
+                cp1 = cp - jp.dcp;
+                cq1 = cq - jp.dcq;
+                while i != 0 {
+                    i -= 1;
+                    if cp1 < cpmin || cq1 < cqmin || query[cp1 as usize] as i32 != UNPACK_BASE(subject, cq1) {
                         break 'next_jp;
                     }
+                    cp1 -= 1;
                     cq1 -= 1;
                 }
 
                 n = 0;
-                i = (*jp).lng;
-                cp1 = cp.offset(-((*jp).dcp as isize));
-                cq1 = cq - (*jp).dcq;
-                if cp1.offset(-(i as isize)) < cpmin || cq1 - i < cqmin {
+                i = jp.lng;
+                cp1 = cp - jp.dcp;
+                cq1 = cq - jp.dcq;
+                if cp1 - i < cpmin || cq1 - i < cqmin {
                     continue 'l2;
                 }
-                while post_dec!(i) != 0 {
+                while i != 0 {
+                    i -= 1;
                     if cp1 < cpmin || cq1 < cqmin {
                         break 'next_jp;
                     }
-                    if *post_dec!(cp1) as i32 != UNPACK_BASE(subject, cq1) {
-                        if pre_inc!(n) > (*jp).ok {
+                    if query[cp1 as usize] as i32 != UNPACK_BASE(subject, cq1) {
+                        n += 1;
+                        if n > jp.ok {
                             break 'next_jp;
                         }
                     }
+                    cp1 -= 1;
                     cq1 -= 1;
                 }
                 /* current jumper row works */
@@ -1927,29 +1945,29 @@ pub unsafe extern "C-unwind" fn jumper_extend_left_compressed(
         }
 
         /* update recent errors and score */
-        if (*jp).dcp == (*jp).dcq {
-            score += mismatch_score * (*jp).dcp;
+        if jp.dcp == jp.dcq {
+            score += mismatch_score * jp.dcp;
             if trace & trace_mask != 0 {
-                num_mismatches += (*jp).dcp;
-                trace <<= (*jp).dcp;
-                trace |= ((1i32 << (*jp).dcp) - 1) as u32;
+                num_mismatches += jp.dcp;
+                trace <<= jp.dcp;
+                trace |= ((1i32 << jp.dcp) - 1) as u32;
             } else {
-                num_mismatches = (*jp).dcp;
-                trace = ((1i32 << (*jp).dcp) - 1) as u32;
+                num_mismatches = jp.dcp;
+                trace = ((1i32 << jp.dcp) - 1) as u32;
             }
         }
         /* note that we are not penalizing gaps */
         /* update cp and cq */
-        cp = cp.offset(-((*jp).dcp as isize));
-        cq -= (*jp).dcq;
+        cp -= jp.dcp;
+        cq -= jp.dcq;
 
         /* we have already checked that these are matches */
-        if (*jp).ok == 0 && (*jp).lng != 0 {
-            cp = cp.offset(-((*jp).lng as isize));
-            cq -= (*jp).lng;
-            trace <<= (*jp).lng;
-            *num_identical += (*jp).lng;
-            score += (*jp).lng * match_score;
+        if jp.ok == 0 && jp.lng != 0 {
+            cp -= jp.lng;
+            cq -= jp.lng;
+            trace <<= jp.lng;
+            *num_identical += jp.lng;
+            score += jp.lng * match_score;
         }
 
         /* update optimal alignment extent */
@@ -1970,15 +1988,15 @@ pub unsafe extern "C-unwind" fn jumper_extend_left_compressed(
         }
     }
 
-    *query_ext_len = query.offset(query_offset as isize).offset_from(cpstop) as i32;
+    *query_ext_len = query_offset - cpstop;
     *subject_ext_len = subject_offset - cqstop;
 
     best_score
 }
 
-pub unsafe fn jumper_extend_left_compressed_with_traceback(
-    query: *const u8,
-    subject: *const u8,
+pub fn jumper_extend_left_compressed_with_traceback(
+    query: &[u8],
+    subject: &[u8],
     query_offset: i32,
     subject_offset: i32,
     match_score: i32,
@@ -1987,98 +2005,100 @@ pub unsafe fn jumper_extend_left_compressed_with_traceback(
     gap_extend_score: i32,
     max_mismatches: i32,
     window: i32,
-    table: *mut u32,
+    table: &[u32; 256],
     query_ext_len: &mut i32,
     subject_ext_len: &mut i32,
     edit_script: &mut JumperPrelimEditBlock,
     num_identical: &mut i32,
-    jumper: &mut JUMP,
+    jumper: &[JUMP],
 ) -> i32 {
-    let mut cp: *const u8;
-    let mut cp1: *const u8;
-    let cpmin: *const u8;
-    let cpmin4: *const u8;
+    let mut cp: i32;
+    let mut cp1: i32;
+    let cpmin: i32;
+    let cpmin4: i32;
     let mut cq: i32;
     let mut cq1: i32;
     let cqmin: i32;
     let cqmin4: i32;
     let mut i: i32;
     let mut n: i32;
-    let mut jp: *mut JUMP;
+    let mut jp: &JUMP;
+    let mut row: usize;
     let mut num_mismatches: i32 = 0;
     let mut new_matches: i32 = 0;
     let mut trace: u32 = 0;
     let trace_mask: u32 = ((1i32 << max_mismatches) - 1) as u32;
 
-    if query.is_null() || subject.is_null() {
-        return -1;
-    }
-
-    cp = query.offset(query_offset as isize);
-    cpmin = query;
+    cp = query_offset;
+    cpmin = 0;
 
     /* or assume matches up to byte edge */
     cq = subject_offset;
     cqmin = 0;
 
-    cpmin4 = query.add(4);
+    cpmin4 = 4;
     cqmin4 = 4;
 
     while cp >= cpmin && cq >= cqmin && num_mismatches < max_mismatches {
         if cq & 3 == 3 && cp >= cpmin4 && cq >= cqmin4 {
-            if *table.add(*subject.offset((cq / 4) as isize) as usize) == cp.sub(3).cast::<u32>().read_unaligned()
-            {
-                cp = cp.sub(4);
+            if table[s_byte(subject, cq / 4) as usize] == s_four_bases(query, cp - 3) {
+                cp -= 4;
                 cq -= 4;
                 new_matches += 4;
                 continue;
             }
         }
 
-        if *cp as i32 == UNPACK_BASE(subject, cq) {
-            cp = cp.sub(1);
+        if query[cp as usize] as i32 == UNPACK_BASE(subject, cq) {
+            cp -= 1;
             cq -= 1;
             new_matches += 1;
             continue;
         }
 
         /* handle ambiguous bases */
-        jp = jumper;
-        jp = jp.sub(1);
-        'l2: while !post_inc!(jp).is_null() {
+        row = 0;
+        'l2: loop {
+            jp = &jumper[row];
+            row += 1;
             'next_jp: {
                 /* 1, 1, 0, 0 = last always accepted */
-                if (*jp).lng == 0 {
+                if jp.lng == 0 {
                     break 'l2;
                 }
 
                 n = 0;
-                i = (*jp).ok;
-                cp1 = cp.offset(-((*jp).dcp as isize));
-                cq1 = cq - (*jp).dcq;
-                while post_dec!(i) != 0 {
-                    if cp1 < cpmin || cq1 < cqmin || *post_dec!(cp1) as i32 != UNPACK_BASE(subject, cq1) {
+                i = jp.ok;
+                cp1 = cp - jp.dcp;
+                cq1 = cq - jp.dcq;
+                while i != 0 {
+                    i -= 1;
+                    if cp1 < cpmin || cq1 < cqmin || query[cp1 as usize] as i32 != UNPACK_BASE(subject, cq1) {
                         break 'next_jp;
                     }
+                    cp1 -= 1;
                     cq1 -= 1;
                 }
 
                 n = 0;
-                i = (*jp).lng;
-                cp1 = cp.offset(-((*jp).dcp as isize));
-                cq1 = cq - (*jp).dcq;
-                if cp1.offset(-(i as isize)) < cpmin || cq1 - i < cqmin {
+                i = jp.lng;
+                cp1 = cp - jp.dcp;
+                cq1 = cq - jp.dcq;
+                if cp1 - i < cpmin || cq1 - i < cqmin {
                     continue 'l2;
                 }
-                while post_dec!(i) != 0 {
+                while i != 0 {
+                    i -= 1;
                     if cp1 < cpmin || cq1 < cqmin {
                         break 'next_jp;
                     }
-                    if *post_dec!(cp1) as i32 != UNPACK_BASE(subject, cq1) {
-                        if pre_inc!(n) > (*jp).ok {
+                    if query[cp1 as usize] as i32 != UNPACK_BASE(subject, cq1) {
+                        n += 1;
+                        if n > jp.ok {
                             break 'next_jp;
                         }
                     }
+                    cp1 -= 1;
                     cq1 -= 1;
                 }
                 /* current jumper row works */
@@ -2101,38 +2121,38 @@ pub unsafe fn jumper_extend_left_compressed_with_traceback(
         }
 
         /* update recent errors */
-        if (*jp).dcp == (*jp).dcq {
+        if jp.dcp == jp.dcq {
             if trace & trace_mask != 0 {
-                num_mismatches += (*jp).dcp;
-                trace <<= (*jp).dcp;
-                trace |= ((1i32 << (*jp).dcp) - 1) as u32;
+                num_mismatches += jp.dcp;
+                trace <<= jp.dcp;
+                trace |= ((1i32 << jp.dcp) - 1) as u32;
             } else {
-                num_mismatches = (*jp).dcp;
-                trace = ((1i32 << (*jp).dcp) - 1) as u32;
+                num_mismatches = jp.dcp;
+                trace = ((1i32 << jp.dcp) - 1) as u32;
             }
             i = 0;
-            while i < (*jp).dcp {
+            while i < jp.dcp {
                 JUMPER_EDIT_BLOCK_ADD(edit_script, JUMPER_MISMATCH as JumperOpType);
                 i += 1;
             }
-        } else if (*jp).dcp > (*jp).dcq {
+        } else if jp.dcp > jp.dcq {
             i = 0;
-            while i < (*jp).dcp - (*jp).dcq {
+            while i < jp.dcp - jp.dcq {
                 JUMPER_EDIT_BLOCK_ADD(edit_script, JUMPER_INSERTION as JumperOpType);
                 i += 1;
             }
-            if (*jp).dcq != 0 {
+            if jp.dcq != 0 {
                 /* either jp->dcp r jp->dcq must be zero or jp->dcp == jp->dcq
                 otherwise number of mismatches must be updated here */
                 debug_assert!(false);
             }
         } else {
             i = 0;
-            while i < (*jp).dcq - (*jp).dcp {
+            while i < jp.dcq - jp.dcp {
                 JUMPER_EDIT_BLOCK_ADD(edit_script, JUMPER_DELETION as JumperOpType);
                 i += 1;
             }
-            if (*jp).dcp != 0 {
+            if jp.dcp != 0 {
                 /* either jp->dcp r jp->dcq must be zero or jp->dcp == jp->dcq
                 otherwise number of mismatches must be updated here */
                 debug_assert!(false);
@@ -2140,16 +2160,16 @@ pub unsafe fn jumper_extend_left_compressed_with_traceback(
         }
 
         /* update cp and cq */
-        cp = cp.offset(-((*jp).dcp as isize));
-        cq -= (*jp).dcq;
+        cp -= jp.dcp;
+        cq -= jp.dcq;
 
         /* we have already checked that these are matches */
-        if (*jp).ok == 0 && (*jp).lng != 0 {
-            cp = cp.offset(-((*jp).lng as isize));
-            cq -= (*jp).lng;
-            JUMPER_EDIT_BLOCK_ADD(edit_script, (*jp).lng as JumperOpType);
-            trace <<= (*jp).lng;
-            *num_identical += (*jp).lng;
+        if jp.ok == 0 && jp.lng != 0 {
+            cp -= jp.lng;
+            cq -= jp.lng;
+            JUMPER_EDIT_BLOCK_ADD(edit_script, jp.lng as JumperOpType);
+            trace <<= jp.lng;
+            *num_identical += jp.lng;
             /* reset number of mismatches (we assume that error window is
             smaller than jp->lng) */
             num_mismatches = 0;
@@ -2163,18 +2183,18 @@ pub unsafe fn jumper_extend_left_compressed_with_traceback(
     }
 
     /* find optimal extension length */
-    s_trim_extension(edit_script, -mismatch_score, &raw mut cp, &mut cq, num_identical, FALSE);
+    s_trim_extension(edit_script, -mismatch_score, &mut cp, &mut cq, num_identical, FALSE);
 
-    *query_ext_len = query.offset(query_offset as isize).offset_from(cp) as i32;
+    *query_ext_len = query_offset - cp;
     *subject_ext_len = subject_offset - cq;
 
     /* return extension score */
     s_compute_extension_score(edit_script, match_score, mismatch_score, gap_open_score, gap_extend_score)
 }
 
-pub unsafe fn jumper_extend_left_compressed_with_traceback_optimal(
-    query: *const u8,
-    subject: *const u8,
+pub fn jumper_extend_left_compressed_with_traceback_optimal(
+    query: &[u8],
+    subject: &[u8],
     query_offset: i32,
     subject_offset: i32,
     match_score: i32,
@@ -2184,17 +2204,17 @@ pub unsafe fn jumper_extend_left_compressed_with_traceback_optimal(
     max_mismatches: i32,
     window: i32,
     x_drop: i32,
-    table: *mut u32,
+    table: &[u32; 256],
     query_ext_len: &mut i32,
     subject_ext_len: &mut i32,
     edit_script: &mut JumperPrelimEditBlock,
     best_num_identical: &mut i32,
 ) -> i32 {
-    let mut cp: *const u8;
-    let mut cp1: *const u8;
-    let cpmin: *const u8;
-    let cpmin4: *const u8;
-    let mut cpstop: *const u8 = null();
+    let mut cp: i32;
+    let mut cp1: i32;
+    let cpmin: i32;
+    let cpmin4: i32;
+    let mut cpstop: i32 = query_offset;
     let mut cq: i32;
     let mut cq1: i32;
     let cqmin: i32;
@@ -2202,7 +2222,8 @@ pub unsafe fn jumper_extend_left_compressed_with_traceback_optimal(
     let mut cqstop: i32 = 0;
     let mut i: i32;
     let mut n: i32;
-    let mut jp: *mut JUMP;
+    let mut jp: &JUMP;
+    let mut row: usize;
     let mut num_mismatches: i32 = 0;
     let mut new_matches: i32 = 0;
     let mut trace: u32 = 0;
@@ -2214,71 +2235,70 @@ pub unsafe fn jumper_extend_left_compressed_with_traceback_optimal(
     /* 0 - no gap, JUMPER_INSERTION, JUMPER_DELETION for open insertion  or
     deletion */
     let mut last_gap_open: i32 = 0;
-    let jumper: *mut JUMP = jumper_default.as_ptr().cast_mut();
+    let jumper: &[JUMP] = &jumper_default;
 
-    if query.is_null() || subject.is_null() {
-        return -1;
-    }
-
-    cp = query.offset(query_offset as isize);
-    cpmin = query;
+    cp = query_offset;
+    cpmin = 0;
     cp1 = cpmin;
 
     /* or assume matches up to byte edge */
     cq = subject_offset;
     cqmin = 0;
 
-    cpmin4 = query.add(4);
+    cpmin4 = 4;
     cqmin4 = 4;
 
     while cp >= cpmin && cq >= cqmin && num_mismatches < max_mismatches {
         if cq & 3 == 3 && cp >= cpmin4 && cq >= cqmin4 {
-            if *table.add(*subject.offset((cq / 4) as isize) as usize) == cp.sub(3).cast::<u32>().read_unaligned()
-            {
-                cp = cp.sub(4);
+            if table[s_byte(subject, cq / 4) as usize] == s_four_bases(query, cp - 3) {
+                cp -= 4;
                 cq -= 4;
                 new_matches += 4;
                 continue;
             }
         }
 
-        if *cp as i32 == UNPACK_BASE(subject, cq) {
-            cp = cp.sub(1);
+        if query[cp as usize] as i32 == UNPACK_BASE(subject, cq) {
+            cp -= 1;
             cq -= 1;
             new_matches += 1;
             continue;
         }
 
         /* handle ambiguous bases */
-        jp = jumper;
-        jp = jp.sub(1);
-        'l2: while !post_inc!(jp).is_null() {
+        row = 0;
+        'l2: loop {
+            jp = &jumper[row];
+            row += 1;
             'next_jp: {
                 /* 1, 1, 0, 0 = last always accepted */
-                if (*jp).lng == 0 {
+                if jp.lng == 0 {
                     break 'l2;
                 }
 
                 n = 0;
-                i = (*jp).ok;
-                cp1 = cp.offset(-((*jp).dcp as isize));
-                cq1 = cq - (*jp).dcq;
-                while post_dec!(i) != 0 {
-                    if cp1 < cpmin || cq1 < cqmin || *post_dec!(cp1) as i32 != UNPACK_BASE(subject, cq1) {
+                i = jp.ok;
+                cp1 = cp - jp.dcp;
+                cq1 = cq - jp.dcq;
+                while i != 0 {
+                    i -= 1;
+                    if cp1 < cpmin || cq1 < cqmin || query[cp1 as usize] as i32 != UNPACK_BASE(subject, cq1) {
                         break 'next_jp;
                     }
+                    cp1 -= 1;
                     cq1 -= 1;
                 }
 
                 n = 0;
-                i = (*jp).lng;
-                cp1 = cp.offset(-((*jp).dcp as isize));
-                cq1 = cq - (*jp).dcq;
+                i = jp.lng;
+                cp1 = cp - jp.dcp;
+                cq1 = cq - jp.dcq;
 
                 if cp1 <= cpmin || cq1 - i < cqmin {
                     continue 'l2;
                 }
-                while post_dec!(i) != 0 {
+                while i != 0 {
+                    i -= 1;
                     if cp1 < cpmin {
                         break;
                     }
@@ -2286,11 +2306,13 @@ pub unsafe fn jumper_extend_left_compressed_with_traceback_optimal(
                         /*cp1 < cpmin ||*/
                         break 'next_jp;
                     }
-                    if *post_dec!(cp1) as i32 != UNPACK_BASE(subject, cq1) {
-                        if pre_inc!(n) > (*jp).ok {
+                    if query[cp1 as usize] as i32 != UNPACK_BASE(subject, cq1) {
+                        n += 1;
+                        if n > jp.ok {
                             break 'next_jp;
                         }
                     }
+                    cp1 -= 1;
                     cq1 -= 1;
                 }
                 /* current jumper row works */
@@ -2328,24 +2350,24 @@ pub unsafe fn jumper_extend_left_compressed_with_traceback_optimal(
         }
 
         /* update recent errors */
-        if (*jp).dcp == (*jp).dcq {
-            score += (*jp).dcp * mismatch_score;
+        if jp.dcp == jp.dcq {
+            score += jp.dcp * mismatch_score;
             if trace & trace_mask != 0 {
-                num_mismatches += (*jp).dcp;
-                trace <<= (*jp).dcp;
-                trace |= ((1i32 << (*jp).dcp) - 1) as u32;
+                num_mismatches += jp.dcp;
+                trace <<= jp.dcp;
+                trace |= ((1i32 << jp.dcp) - 1) as u32;
             } else {
-                num_mismatches = (*jp).dcp;
-                trace = ((1i32 << (*jp).dcp) - 1) as u32;
+                num_mismatches = jp.dcp;
+                trace = ((1i32 << jp.dcp) - 1) as u32;
             }
             i = 0;
-            while i < (*jp).dcp {
+            while i < jp.dcp {
                 JUMPER_EDIT_BLOCK_ADD(edit_script, JUMPER_MISMATCH as JumperOpType);
                 i += 1;
             }
-        } else if (*jp).dcp > (*jp).dcq {
+        } else if jp.dcp > jp.dcq {
             i = 0;
-            while i < (*jp).dcp - (*jp).dcq {
+            while i < jp.dcp - jp.dcq {
                 JUMPER_EDIT_BLOCK_ADD(edit_script, JUMPER_INSERTION as JumperOpType);
                 score += gap_extend_score;
                 i += 1;
@@ -2354,14 +2376,14 @@ pub unsafe fn jumper_extend_left_compressed_with_traceback_optimal(
                 score += gap_open_score;
             }
             last_gap_open = JUMPER_INSERTION;
-            if (*jp).dcq != 0 {
+            if jp.dcq != 0 {
                 /* either jp->dcp r jp->dcq must be zero or jp->dcp == jp->dcq
                 otherwise number of mismatches must be updated here */
                 debug_assert!(false);
             }
         } else {
             i = 0;
-            while i < (*jp).dcq - (*jp).dcp {
+            while i < jp.dcq - jp.dcp {
                 JUMPER_EDIT_BLOCK_ADD(edit_script, JUMPER_DELETION as JumperOpType);
                 score += gap_extend_score;
                 i += 1;
@@ -2370,7 +2392,7 @@ pub unsafe fn jumper_extend_left_compressed_with_traceback_optimal(
                 score += gap_open_score;
             }
             last_gap_open = JUMPER_DELETION;
-            if (*jp).dcp != 0 {
+            if jp.dcp != 0 {
                 /* either jp->dcp r jp->dcq must be zero or jp->dcp == jp->dcq
                 otherwise number of mismatches must be updated here */
                 debug_assert!(false);
@@ -2378,17 +2400,17 @@ pub unsafe fn jumper_extend_left_compressed_with_traceback_optimal(
         }
 
         /* update cp and cq */
-        cp = cp.offset(-((*jp).dcp as isize));
-        cq -= (*jp).dcq;
+        cp -= jp.dcp;
+        cq -= jp.dcq;
 
         /* we have already checked that these are matches */
-        if cp1 > cpmin && (*jp).ok == 0 && (*jp).lng != 0 {
-            cp = cp.offset(-((*jp).lng as isize));
-            cq -= (*jp).lng;
-            JUMPER_EDIT_BLOCK_ADD(edit_script, (*jp).lng as JumperOpType);
-            trace <<= (*jp).lng;
-            num_identical += (*jp).lng;
-            score += (*jp).lng * match_score;
+        if cp1 > cpmin && jp.ok == 0 && jp.lng != 0 {
+            cp -= jp.lng;
+            cq -= jp.lng;
+            JUMPER_EDIT_BLOCK_ADD(edit_script, jp.lng as JumperOpType);
+            trace <<= jp.lng;
+            num_identical += jp.lng;
+            score += jp.lng * match_score;
             last_gap_open = 0;
         }
 
@@ -2418,7 +2440,7 @@ pub unsafe fn jumper_extend_left_compressed_with_traceback_optimal(
         *best_num_identical = num_identical;
     }
 
-    *query_ext_len = query.offset(query_offset as isize).offset_from(cpstop) as i32;
+    *query_ext_len = query_offset - cpstop;
     *subject_ext_len = subject_offset - cqstop;
     edit_script.edit_ops.truncate(num_ops as usize);
 
@@ -2426,9 +2448,9 @@ pub unsafe fn jumper_extend_left_compressed_with_traceback_optimal(
     best_score
 }
 
-pub unsafe fn jumper_extend_left(
-    query: *const u8,
-    subject: *const u8,
+pub fn jumper_extend_left(
+    query: &[u8],
+    subject: &[u8],
     query_offset: i32,
     subject_offset: i32,
     match_score: i32,
@@ -2441,79 +2463,82 @@ pub unsafe fn jumper_extend_left(
     subject_ext_len: &mut i32,
     edit_script: &mut GapPrelimEditBlock,
 ) -> i32 {
-    let mut cp: *const u8;
-    let mut cp1: *const u8;
-    let cpmin: *const u8;
+    let mut cp: i32;
+    let mut cp1: i32;
+    let cpmin: i32;
     let mut cq: i32;
     let mut cq1: i32;
     let cqmin: i32;
     let mut i: i32;
     let mut n: i32;
-    let mut jp: *mut JUMP;
+    let mut jp: &JUMP;
+    let mut row: usize;
     let mut score: i32 = 0;
     let mut num_mismatches: i32 = 0;
     let mut new_matches: i32 = 0;
     let mut trace: u32 = 0;
     let trace_mask: u32 = ((1i32 << max_mismatches) - 1) as u32;
-    let jumper: *mut JUMP = jumper_default.as_ptr().cast_mut();
+    let jumper: &[JUMP] = &jumper_default;
 
-    if query.is_null() || subject.is_null() {
-        return -1;
-    }
-
-    cp = query.offset(query_offset as isize);
-    cpmin = query;
+    cp = query_offset;
+    cpmin = 0;
 
     /* or assume matches up to byte edge */
     cq = subject_offset;
     cqmin = 0;
 
     while cp >= cpmin && cq >= cqmin && num_mismatches < max_mismatches {
-        if *cp == *subject.offset(cq as isize) {
+        if query[cp as usize] == subject[cq as usize] {
             score += match_score;
-            cp = cp.sub(1);
+            cp -= 1;
             cq -= 1;
             new_matches += 1;
             continue;
         }
 
         /* handle ambiguous bases */
-        jp = jumper;
-        jp = jp.sub(1);
-        'l2: while !post_inc!(jp).is_null() {
+        row = 0;
+        'l2: loop {
+            jp = &jumper[row];
+            row += 1;
             'next_jp: {
                 /* 1, 1, 0, 0 = last always accepted */
-                if (*jp).lng == 0 {
+                if jp.lng == 0 {
                     break 'l2;
                 }
 
                 n = 0;
-                i = (*jp).ok;
-                cp1 = cp.offset(-((*jp).dcp as isize));
-                cq1 = cq - (*jp).dcq;
-                while post_dec!(i) != 0 {
-                    if cp1 < cpmin || cq1 < cqmin || *post_dec!(cp1) != *subject.offset(cq1 as isize) {
+                i = jp.ok;
+                cp1 = cp - jp.dcp;
+                cq1 = cq - jp.dcq;
+                while i != 0 {
+                    i -= 1;
+                    if cp1 < cpmin || cq1 < cqmin || query[cp1 as usize] != subject[cq1 as usize] {
                         break 'next_jp;
                     }
+                    cp1 -= 1;
                     cq1 -= 1;
                 }
 
                 n = 0;
-                i = (*jp).lng;
-                cp1 = cp.offset(-((*jp).dcp as isize));
-                cq1 = cq - (*jp).dcq;
-                if cp1.offset(-(i as isize)) < cpmin || cq1 - i < cqmin {
+                i = jp.lng;
+                cp1 = cp - jp.dcp;
+                cq1 = cq - jp.dcq;
+                if cp1 - i < cpmin || cq1 - i < cqmin {
                     continue 'l2;
                 }
-                while post_dec!(i) != 0 {
+                while i != 0 {
+                    i -= 1;
                     if cp1 < cpmin || cq1 < cqmin {
                         break 'next_jp;
                     }
-                    if *post_dec!(cp1) != *subject.offset(cq1 as isize) {
-                        if pre_inc!(n) > (*jp).ok {
+                    if query[cp1 as usize] != subject[cq1 as usize] {
+                        n += 1;
+                        if n > jp.ok {
                             break 'next_jp;
                         }
                     }
+                    cp1 -= 1;
                     cq1 -= 1;
                 }
                 /* current jumper row works */
@@ -2540,39 +2565,39 @@ pub unsafe fn jumper_extend_left(
         }
         */
         /* update score */
-        if (*jp).dcp == (*jp).dcq {
-            score += mismatch_score * (*jp).dcp;
+        if jp.dcp == jp.dcq {
+            score += mismatch_score * jp.dcp;
             if trace & trace_mask != 0 {
-                num_mismatches += (*jp).dcp;
-                trace <<= (*jp).dcp;
-                trace |= ((1i32 << (*jp).dcp) - 1) as u32;
+                num_mismatches += jp.dcp;
+                trace <<= jp.dcp;
+                trace |= ((1i32 << jp.dcp) - 1) as u32;
             } else {
-                num_mismatches = (*jp).dcp;
-                trace = ((1i32 << (*jp).dcp) - 1) as u32;
+                num_mismatches = jp.dcp;
+                trace = ((1i32 << jp.dcp) - 1) as u32;
             }
-            gap_prelim_edit_block_add(edit_script, eGapAlignSub, (*jp).dcp);
-        } else if (*jp).dcp > (*jp).dcq {
-            score += gap_open_score + gap_extend_score * ((*jp).dcp - (*jp).dcq);
-            gap_prelim_edit_block_add(edit_script, eGapAlignIns, (*jp).dcp - (*jp).dcq);
-            debug_assert!((*jp).dcq == 0);
+            gap_prelim_edit_block_add(edit_script, eGapAlignSub, jp.dcp);
+        } else if jp.dcp > jp.dcq {
+            score += gap_open_score + gap_extend_score * (jp.dcp - jp.dcq);
+            gap_prelim_edit_block_add(edit_script, eGapAlignIns, jp.dcp - jp.dcq);
+            debug_assert!(jp.dcq == 0);
         } else {
-            score += gap_open_score + gap_extend_score * ((*jp).dcq - (*jp).dcp);
-            gap_prelim_edit_block_add(edit_script, eGapAlignDel, (*jp).dcq - (*jp).dcp);
-            debug_assert!((*jp).dcp == 0);
+            score += gap_open_score + gap_extend_score * (jp.dcq - jp.dcp);
+            gap_prelim_edit_block_add(edit_script, eGapAlignDel, jp.dcq - jp.dcp);
+            debug_assert!(jp.dcp == 0);
         }
 
         /* update cp and cq */
-        cp = cp.offset(-((*jp).dcp as isize));
-        cq -= (*jp).dcq;
+        cp -= jp.dcp;
+        cq -= jp.dcq;
 
         /* we have already checked that these are matches */
-        if (*jp).ok == 0 && (*jp).lng != 0 {
-            score += match_score * (*jp).lng;
-            cp = cp.offset(-((*jp).lng as isize));
-            cq -= (*jp).lng;
+        if jp.ok == 0 && jp.lng != 0 {
+            score += match_score * jp.lng;
+            cp -= jp.lng;
+            cq -= jp.lng;
 
-            gap_prelim_edit_block_add(edit_script, eGapAlignSub, (*jp).lng);
-            trace <<= (*jp).lng;
+            gap_prelim_edit_block_add(edit_script, eGapAlignSub, jp.lng);
+            trace <<= jp.lng;
         }
     }
 
@@ -2581,7 +2606,7 @@ pub unsafe fn jumper_extend_left(
         gap_prelim_edit_block_add(edit_script, eGapAlignSub, new_matches);
     }
 
-    *query_ext_len = query.offset(query_offset as isize).offset_from(cp) as i32;
+    *query_ext_len = query_offset - cp;
     *subject_ext_len = subject_offset - cq;
 
     score
@@ -2589,9 +2614,9 @@ pub unsafe fn jumper_extend_left(
 
 /// Jumper gapped alignment with traceback; 1 base per byte in query, 4 bases
 /// per byte in subject
-pub unsafe extern "C-unwind" fn jumper_gapped_alignment_compressed_with_traceback(
-    query: *const u8,
-    subject: *const u8,
+pub fn jumper_gapped_alignment_compressed_with_traceback(
+    query: &[u8],
+    subject: &[u8],
     query_length: i32,
     subject_length: i32,
     query_start: i32,
@@ -2647,7 +2672,7 @@ pub unsafe extern "C-unwind" fn jumper_gapped_alignment_compressed_with_tracebac
             gap_align.max_mismatches,
             gap_align.mismatch_window,
             gap_align.gap_x_dropoff,
-            jumper.table.as_mut_ptr(),
+            &jumper.table,
             &mut q_ext_len,
             &mut s_ext_len,
             rev_prelim_block,
@@ -2666,8 +2691,8 @@ pub unsafe extern "C-unwind" fn jumper_gapped_alignment_compressed_with_tracebac
 
     if query_start < query_length - 1 && subject_start < subject_length - 1 {
         score_right = jumper_extend_right_compressed_with_traceback_optimal(
-            query.offset(q_length as isize),
-            subject.offset(((s_length + 3) / 4) as isize),
+            &query[q_length as usize..],
+            subject.get(((s_length + 3) / 4) as usize..).unwrap_or_default(),
             query_length - q_length,
             subject_length - s_length,
             score_params.reward as i32,
@@ -2677,7 +2702,7 @@ pub unsafe extern "C-unwind" fn jumper_gapped_alignment_compressed_with_tracebac
             gap_align.max_mismatches,
             gap_align.mismatch_window,
             gap_align.gap_x_dropoff,
-            jumper.table.as_mut_ptr(),
+            &jumper.table,
             &mut q_ext_len,
             &mut s_ext_len,
             fwd_prelim_block,
@@ -2711,7 +2736,7 @@ pub unsafe extern "C-unwind" fn jumper_gapped_alignment_compressed_with_tracebac
     has a larger score than one covering a part. */
     i = gap_align.query_start;
     while i < gap_align.query_stop {
-        if *query.offset(i as isize) == k_base_n {
+        if query[i as usize] == k_base_n {
             gap_align.score -= score_params.penalty as i32;
         }
         i += 1;
@@ -2785,9 +2810,9 @@ pub extern "C-unwind" fn jumper_edits_block_dup(block: Option<&JumperEditsBlock>
     Some(retval)
 }
 
-pub unsafe extern "C-unwind" fn jumper_find_edits(
-    query: *const u8,
-    subject: *const u8,
+pub fn jumper_find_edits(
+    query: &[u8],
+    subject: &[u8],
     gap_align: &BlastGapAlignStruct,
 ) -> Option<Box<JumperEditsBlock>> {
     let k_gap: u8 = 15;
@@ -2804,7 +2829,7 @@ pub unsafe extern "C-unwind" fn jumper_find_edits(
     for &edit_op in left_ops.iter().rev().chain(right_ops) {
         match edit_op as i32 {
             JUMPER_MISMATCH => {
-                retval.add(JumperEdit { query_pos: q_pos, query_base: *query.offset(q_pos as isize), subject_base: UNPACK_BASE(subject, s_pos) as u8 });
+                retval.add(JumperEdit { query_pos: q_pos, query_base: query[q_pos as usize], subject_base: UNPACK_BASE(subject, s_pos) as u8 });
                 q_pos += 1;
                 s_pos += 1;
             }
@@ -2813,7 +2838,7 @@ pub unsafe extern "C-unwind" fn jumper_find_edits(
                 s_pos += 1;
             }
             JUMPER_INSERTION => {
-                retval.add(JumperEdit { query_pos: q_pos, query_base: *query.offset(q_pos as isize), subject_base: k_gap });
+                retval.add(JumperEdit { query_pos: q_pos, query_base: query[q_pos as usize], subject_base: k_gap });
                 q_pos += 1;
             }
             _ => {
@@ -2877,18 +2902,15 @@ pub const NUM_SIGNALS: i32 = 8;
 
 /// Record subject bases pre and post alignment in HSP as possible splice
 /// signals and set a flag for recognized signals
-pub unsafe extern "C-unwind" fn jumper_find_splice_signals(
+pub fn jumper_find_splice_signals(
     hsp: Option<&mut BlastHSP>,
     query_len: i32,
-    subject: *const u8,
+    subject: &[u8],
     subject_len: i32,
 ) -> i32 {
     let Some(hsp) = hsp else {
         return -1;
     };
-    if subject.is_null() {
-        return -1;
-    }
 
     if hsp.query.offset == 0 || hsp.subject.offset < 2 {
         hsp.mapping_mut().left_edge = MAPPER_EXON as u8;
@@ -2907,9 +2929,9 @@ pub unsafe extern "C-unwind" fn jumper_find_splice_signals(
     0
 }
 
-pub unsafe extern "C-unwind" fn s_save_subject_overhangs(
+pub fn s_save_subject_overhangs(
     hsp: &mut BlastHSP,
-    subject: *const u8,
+    subject: &[u8],
     query_len: i32,
 ) -> i32 {
     let k_min_overhang_length: i32 = 0;
@@ -2966,9 +2988,9 @@ pub unsafe extern "C-unwind" fn s_save_subject_overhangs(
     0
 }
 
-pub unsafe fn s_compare_offset_pairs_by_diag_query(a: &BlastOffsetPair, b: &BlastOffsetPair) -> i32 {
-    let first = a.qs_offsets;
-    let second = b.qs_offsets;
+pub fn s_compare_offset_pairs_by_diag_query(a: &BlastOffsetPair, b: &BlastOffsetPair) -> i32 {
+    let first = a.qs();
+    let second = b.qs();
 
     let first_diag: i32 = first.s_off.wrapping_sub(first.q_off) as i32;
     let second_diag: i32 = second.s_off.wrapping_sub(second.q_off) as i32;
@@ -2998,12 +3020,12 @@ pub unsafe fn s_compare_offset_pairs_by_diag_query(a: &BlastOffsetPair, b: &Blas
 }
 
 /// Create an HSP from a word hit
-pub unsafe extern "C-unwind" fn s_create_hsp_for_word_hit(
+pub fn s_create_hsp_for_word_hit(
     q_offset: i32,
     s_offset: i32,
     length: i32,
     context: i32,
-    query: *const u8,
+    query: &[u8],
     query_info: &BlastQueryInfo,
     subject: &BLAST_SequenceBlk,
     query_len: i32,
@@ -3047,7 +3069,7 @@ pub unsafe extern "C-unwind" fn s_create_hsp_for_word_hit(
     so there can be Ns within the word hit */
     i = 0;
     while i < length {
-        if *query.offset((q_offset + i) as isize) & 0xfc != 0 {
+        if query[(q_offset + i) as usize] & 0xfc != 0 {
             num_ns += 1;
         }
         i += 1;
@@ -3060,11 +3082,11 @@ pub unsafe extern "C-unwind" fn s_create_hsp_for_word_hit(
     /* add edits for ambiguous bases */
     i = 0;
     while i < length {
-        if *query.offset((q_offset + i) as isize) & 0xfc != 0 {
+        if query[(q_offset + i) as usize] & 0xfc != 0 {
             retval.edits_mut().add(JumperEdit {
                 query_pos: q_offset + i,
-                query_base: *query.offset((q_offset + i) as isize),
-                subject_base: UNPACK_BASE(subject.sequence.as_ptr(), s_offset + i) as u8,
+                query_base: query[(q_offset + i) as usize],
+                subject_base: UNPACK_BASE(&subject.sequence, s_offset + i) as u8,
             });
         }
         i += 1;
@@ -3072,15 +3094,15 @@ pub unsafe extern "C-unwind" fn s_create_hsp_for_word_hit(
 
     /* FIXME: This is currently needed because these splice sites are used
     in finding splice signals for overlapping HSPs */
-    jumper_find_splice_signals(Some(&mut retval), query_len, subject.sequence.as_ptr(), subject.length);
+    jumper_find_splice_signals(Some(&mut retval), query_len, &subject.sequence, subject.length);
 
-    s_save_subject_overhangs(&mut retval, subject.sequence.as_ptr(), query_len);
+    s_save_subject_overhangs(&mut retval, &subject.sequence, query_len);
 
     Some(retval)
 }
 
-pub unsafe extern "C-unwind" fn s_create_hsp(
-    query_seq: *const u8,
+pub fn s_create_hsp(
+    query_seq: &[u8],
     query_len: i32,
     context: i32,
     query_info: &BlastQueryInfo,
@@ -3097,7 +3119,7 @@ pub unsafe extern "C-unwind" fn s_create_hsp(
         s_shift_gaps(
             gap_align,
             query_seq,
-            subject.sequence.as_ptr(),
+            &subject.sequence,
             query_len,
             subject.length,
             score_params.penalty as i32,
@@ -3133,23 +3155,23 @@ pub unsafe extern "C-unwind" fn s_create_hsp(
 
     new_hsp.num_ident = num_identical;
     new_hsp.evalue = 0.0;
-    new_hsp.mapping_mut().edits = jumper_find_edits(query_seq, subject.sequence.as_ptr(), &*gap_align);
+    new_hsp.mapping_mut().edits = jumper_find_edits(query_seq, &subject.sequence, &*gap_align);
 
-    if (*hit_params.options).splice != 0 {
+    if hit_params.options.splice != 0 {
         /* FIXME: This is currently needed because these splice
         sites are used in finding splice signals for overlapping
         HSPs */
-        jumper_find_splice_signals(Some(&mut new_hsp), query_len, subject.sequence.as_ptr(), subject.length);
+        jumper_find_splice_signals(Some(&mut new_hsp), query_len, &subject.sequence, subject.length);
 
-        s_save_subject_overhangs(&mut new_hsp, subject.sequence.as_ptr(), query_len);
+        s_save_subject_overhangs(&mut new_hsp, &subject.sequence, query_len);
     }
 
     Some(new_hsp)
 }
 
 /// for mapping this may only work if we hash genome and scan reads
-pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
-    offset_pairs: *mut BlastOffsetPair,
+pub fn blast_na_extend_jumper(
+    offset_pairs: &mut [BlastOffsetPair],
     num_hits: i32,
     _word_params: &BlastInitialWordParameters,
     score_params: &BlastScoringParameters,
@@ -3189,11 +3211,11 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
     is critical to reduce as much as possible all work that is not the
     actual examination of sequence data */
     /* Sort word hits by diagnal, query, and subject position */
-    qsort_array::<BlastOffsetPair>(offset_pairs, num_hits as usize, |a, b| s_compare_offset_pairs_by_diag_query(&*a, &*b));
+    qsort_slice(&mut offset_pairs[..num_hits as usize], s_compare_offset_pairs_by_diag_query);
 
     while index < num_hits {
-        let mut s_offset: i32 = (*offset_pairs.offset(index as isize)).qs_offsets.s_off as i32;
-        let mut q_offset: i32 = (*offset_pairs.offset(index as isize)).qs_offsets.q_off as i32;
+        let mut s_offset: i32 = offset_pairs[index as usize].qs().s_off as i32;
+        let mut q_offset: i32 = offset_pairs[index as usize].qs().q_off as i32;
         let query_start: i32;
         /* FIXME: this may need to be Int8 for 10M queries or long reads */
         let diag: i32 = s_offset - q_offset;
@@ -3210,16 +3232,12 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
         work backwards */
         let mut ext_left: i32 = 0;
         let mut s_off: i32 = s_offset;
-        let mut q: *const u8 = query.sequence.as_ptr().offset(q_offset as isize);
-        let mut s: *const u8 = subject.sequence.as_ptr().offset((s_off / COMPRESSION_RATIO) as isize);
+        let mut q: i32 = q_offset;
 
         while ext_left < MIN(ext_to, s_offset) {
             s_off -= 1;
-            q = q.sub(1);
-            if s_off % COMPRESSION_RATIO == 3 {
-                s = s.sub(1);
-            }
-            if ((*s as i32) << 2 * (s_off % COMPRESSION_RATIO)) as u8 as i32 >> 6 != *q as i32 {
+            q -= 1;
+            if UNPACK_BASE(&subject.sequence, s_off) != s_query_base(&query.sequence, q) as i32 {
                 break;
             }
             ext_left += 1;
@@ -3235,18 +3253,14 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                 index += 1;
                 continue;
             }
-            q = query.sequence.as_ptr().offset(q_offset as isize).offset(lut_word_length as isize);
-            s = subject.sequence.as_ptr().offset((s_off / COMPRESSION_RATIO) as isize);
+            q = q_offset + lut_word_length;
 
             while ext_right < ext_to - ext_left {
-                if ((*s as i32) << 2 * (s_off % COMPRESSION_RATIO)) as u8 as i32 >> 6 != *q as i32 {
+                if UNPACK_BASE(&subject.sequence, s_off) != s_query_base(&query.sequence, q) as i32 {
                     break;
                 }
                 s_off += 1;
-                q = q.add(1);
-                if s_off % COMPRESSION_RATIO == 0 {
-                    s = s.add(1);
-                }
+                q += 1;
                 ext_right += 1;
             }
 
@@ -3267,12 +3281,12 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
         debug_assert!(q_offset >= 0);
 
         let query_len: i32 = query_info.contexts()[context as usize].query_length;
-        let query_seq: *const u8 = query.sequence.as_ptr().offset(query_start as isize);
+        let query_seq: &[u8] = &query.sequence[query_start as usize..];
         let mut right_ungapped_ext_len: i32 = 0;
 
         jumper_gapped_alignment_compressed_with_traceback(
             query_seq,
-            subject.sequence.as_ptr(),
+            &subject.sequence,
             query_len,
             subject.length,
             q_offset,
@@ -3301,13 +3315,13 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
         ) != 0
         {
             let mut new_hsp: Option<Box<BlastHSP>> = None;
-            let query_seq: *const u8 = query.sequence.as_ptr().offset(query_start as isize);
+            let query_seq: &[u8] = &query.sequence[query_start as usize..];
             /* minimum length of the unaligned part of the subject to search
             for matching small words */
             let k_min_subject_overhang: i32 = 100;
             /* maximum intron length, i.e. gap between two hsps that can be
             combined */
-            let k_max_intron_length: i32 = (*hit_params.options).longest_intron;
+            let k_max_intron_length: i32 = hit_params.options.longest_intron;
 
             /* shift gaps the right */
             /* When several gap positions give the same alignment score,
@@ -3318,7 +3332,7 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                 s_shift_gaps(
                     gap_align,
                     query_seq,
-                    subject.sequence.as_ptr(),
+                    &subject.sequence,
                     query_len,
                     subject.length,
                     score_params.penalty as i32,
@@ -3351,15 +3365,15 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
             new_hsp.map_info = Some(blast_hsp_mapping_info_new());
             new_hsp.num_ident = num_identical;
             new_hsp.evalue = 0.0;
-            new_hsp.mapping_mut().edits = jumper_find_edits(query_seq, subject.sequence.as_ptr(), &*gap_align);
+            new_hsp.mapping_mut().edits = jumper_find_edits(query_seq, &subject.sequence, &*gap_align);
 
-            if (*hit_params.options).splice != 0 {
+            if hit_params.options.splice != 0 {
                 /* FIXME: This is currently needed because these splice
                 sites are used in finding splice signals for overlapping
                 HSPs */
-                jumper_find_splice_signals(Some(&mut new_hsp), query_len, subject.sequence.as_ptr(), subject.length);
+                jumper_find_splice_signals(Some(&mut new_hsp), query_len, &subject.sequence, subject.length);
 
-                s_save_subject_overhangs(&mut new_hsp, subject.sequence.as_ptr(), query_len);
+                s_save_subject_overhangs(&mut new_hsp, &subject.sequence, query_len);
             }
 
             /* the original still reads its offsets when the list has it */
@@ -3393,8 +3407,8 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                     let mut i: i32;
                     i = 1;
                     while i < query_len - query_range.end {
-                        if *query_seq.offset((query_range.end + i) as isize) as i32
-                            != UNPACK_BASE(subject.sequence.as_ptr(), subject_range.end + i)
+                        if query_seq[(query_range.end + i) as usize] as i32
+                            != UNPACK_BASE(&subject.sequence, subject_range.end + i)
                         {
                             break;
                         }
@@ -3434,7 +3448,7 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                     while q + SUBJECT_INDEX_WORD_LENGTH <= query_len {
                         i = 0;
                         while i < SUBJECT_INDEX_WORD_LENGTH {
-                            if *query_seq.offset((q + i) as isize) & 0xfc != 0 {
+                            if query_seq[(q + i) as usize] & 0xfc != 0 {
                                 q = q + i + 1;
                                 break;
                             }
@@ -3451,13 +3465,13 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                     }
 
                     /* this is query word */
-                    word = (*query_seq.offset(q as isize) as i32) << 6
-                        | (*query_seq.offset((q + 1) as isize) as i32) << 4
-                        | (*query_seq.offset((q + 2) as isize) as i32) << 2
-                        | *query_seq.offset((q + 3) as isize) as i32;
+                    word = (query_seq[q as usize] as i32) << 6
+                        | (query_seq[(q + 1) as usize] as i32) << 4
+                        | (query_seq[(q + 2) as usize] as i32) << 2
+                        | query_seq[(q + 3) as usize] as i32;
                     i = 4;
                     while i < SUBJECT_INDEX_WORD_LENGTH {
-                        word = word << 2 | *query_seq.offset((q + i) as isize) as i32;
+                        word = word << 2 | query_seq[(q + i) as usize] as i32;
                         i += 1;
                     }
 
@@ -3487,8 +3501,8 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                         st = s_pos;
                         while qt < query_len
                             && st < subject.length
-                            && (*query_seq.offset(qt as isize) as i32 == UNPACK_BASE(subject.sequence.as_ptr(), st)
-                                || *query_seq.offset(qt as isize) & 0xfc != 0)
+                            && (query_seq[qt as usize] as i32 == UNPACK_BASE(&subject.sequence, st)
+                                || query_seq[qt as usize] & 0xfc != 0)
                         {
                             /* skip over ambiguous bases */
                             qt += 1;
@@ -3504,9 +3518,9 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
 
                             while qf >= 0
                                 && sf >= 0
-                                && (*query_seq.offset(qf as isize) as i32
-                                    == UNPACK_BASE(subject.sequence.as_ptr(), sf)
-                                    || *query_seq.offset(qf as isize) & 0xfc != 0)
+                                && (query_seq[qf as usize] as i32
+                                    == UNPACK_BASE(&subject.sequence, sf)
+                                    || query_seq[qf as usize] & 0xfc != 0)
                             {
                                 qf -= 1;
                                 sf -= 1;
@@ -3522,12 +3536,12 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
 
                             /* trim ambiguous bases at the ends of the word
                             match */
-                            while qf < qt && *query_seq.offset(qf as isize) & 0xfc != 0 {
+                            while qf < qt && query_seq[qf as usize] & 0xfc != 0 {
                                 qf += 1;
                                 sf += 1;
                             }
 
-                            while qt > qf && *query_seq.offset((qt - 1) as isize) & 0xfc != 0 {
+                            while qt > qf && query_seq[(qt - 1) as usize] & 0xfc != 0 {
                                 qt -= 1;
                                 st -= 1;
                             }
@@ -3586,8 +3600,8 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                     let mut i: i32;
                     i = 2;
                     while i < query_range.offset - 1 {
-                        if *query_seq.offset((query_range.offset - i) as isize) as i32
-                            != UNPACK_BASE(subject.sequence.as_ptr(), subject_range.offset - i)
+                        if query_seq[(query_range.offset - i) as usize] as i32
+                            != UNPACK_BASE(&subject.sequence, subject_range.offset - i)
                         {
                             break;
                         }
@@ -3627,7 +3641,7 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                     while q >= 0 {
                         i = 0;
                         while i < SUBJECT_INDEX_WORD_LENGTH {
-                            if *query_seq.offset((q + i) as isize) & 0xfc != 0 {
+                            if query_seq[(q + i) as usize] & 0xfc != 0 {
                                 q = q + i - SUBJECT_INDEX_WORD_LENGTH;
                                 break;
                             }
@@ -3644,13 +3658,13 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                     }
 
                     /* this is query word */
-                    word = (*query_seq.offset(q as isize) as i32) << 6
-                        | (*query_seq.offset((q + 1) as isize) as i32) << 4
-                        | (*query_seq.offset((q + 2) as isize) as i32) << 2
-                        | *query_seq.offset((q + 3) as isize) as i32;
+                    word = (query_seq[q as usize] as i32) << 6
+                        | (query_seq[(q + 1) as usize] as i32) << 4
+                        | (query_seq[(q + 2) as usize] as i32) << 2
+                        | query_seq[(q + 3) as usize] as i32;
                     i = 4;
                     while i < SUBJECT_INDEX_WORD_LENGTH {
-                        word = word << 2 | *query_seq.offset((q + i) as isize) as i32;
+                        word = word << 2 | query_seq[(q + i) as usize] as i32;
                         i += 1;
                     }
 
@@ -3671,8 +3685,8 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                         let mut k: i32 = q;
                         let mut s: i32 = s_pos;
                         while k >= 0
-                            && (*query_seq.offset(k as isize) as i32 == UNPACK_BASE(subject.sequence.as_ptr(), s)
-                                || *query_seq.offset(k as isize) & 0xfc != 0)
+                            && (query_seq[k as usize] as i32 == UNPACK_BASE(&subject.sequence, s)
+                                || query_seq[k as usize] & 0xfc != 0)
                         {
                             k -= 1;
                             s -= 1;
@@ -3688,9 +3702,9 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
                             s += 1;
                             while qt < query_len
                                 && st < subject.length
-                                && (*query_seq.offset(qt as isize) as i32
-                                    == UNPACK_BASE(subject.sequence.as_ptr(), st)
-                                    || *query_seq.offset(qt as isize) & 0xfc != 0)
+                                && (query_seq[qt as usize] as i32
+                                    == UNPACK_BASE(&subject.sequence, st)
+                                    || query_seq[qt as usize] & 0xfc != 0)
                             {
                                 /* skip over ambiguous bases */
                                 qt += 1;
@@ -3708,12 +3722,12 @@ pub unsafe extern "C-unwind" fn blast_na_extend_jumper(
 
                             /* trim ambiguous bases at the ends of the word
                             match */
-                            while k < qt && *query_seq.offset(k as isize) & 0xfc != 0 {
+                            while k < qt && query_seq[k as usize] & 0xfc != 0 {
                                 k += 1;
                                 s += 1;
                             }
 
-                            while qt > k && *query_seq.offset(qt as isize) & 0xfc != 0 {
+                            while qt > k && query_seq[qt as usize] & 0xfc != 0 {
                                 qt -= 1;
                                 st -= 1;
                             }
@@ -3930,8 +3944,8 @@ pub fn subject_index_iterator_prev(it: Option<&mut SubjectIndexIterator>) -> i32
 
 pub const MAX_NUM_MATCHES: i32 = 10;
 
-pub unsafe extern "C-unwind" fn do_anchored_scan(
-    query_seq: *const u8,
+pub fn do_anchored_scan(
+    query_seq: &[u8],
     query_len: i32,
     query_from: i32,
     context: i32,
@@ -3966,7 +3980,6 @@ pub unsafe extern "C-unwind" fn do_anchored_scan(
 
     let mut best_score: i32 = 0;
     let mut num_matches: i32 = 0;
-    let mut s: *const u8 = null();
     let mut last_idx: i32 = 0;
     let mut num_bytes: i32 = 0;
     let mut num_words: i32 = 0;
@@ -3992,7 +4005,7 @@ pub unsafe extern "C-unwind" fn do_anchored_scan(
             while q + big_word_size <= query_len {
                 i = 0;
                 while i < big_word_size {
-                    if *query_seq.offset((q + i) as isize) & 0xfc != 0 {
+                    if query_seq[(q + i) as usize] & 0xfc != 0 {
                         q = q + i + 1;
                         break;
                     }
@@ -4013,14 +4026,14 @@ pub unsafe extern "C-unwind" fn do_anchored_scan(
             }
 
             /* this is query word */
-            word[num_words as usize] = ((*query_seq.offset(q as isize) as i32) << 6
-                | (*query_seq.offset((q + 1) as isize) as i32) << 4
-                | (*query_seq.offset((q + 2) as isize) as i32) << 2
-                | *query_seq.offset((q + 3) as isize) as i32) as u32;
+            word[num_words as usize] = ((query_seq[q as usize] as i32) << 6
+                | (query_seq[(q + 1) as usize] as i32) << 4
+                | (query_seq[(q + 2) as usize] as i32) << 2
+                | query_seq[(q + 3) as usize] as i32) as u32;
             i = 4;
             while i < word_size {
                 word[num_words as usize] =
-                    word[num_words as usize] << 2 | *query_seq.offset((q + i) as isize) as u32;
+                    word[num_words as usize] << 2 | query_seq[(q + i) as usize] as u32;
                 i += 1;
             }
 
@@ -4041,7 +4054,7 @@ pub unsafe extern "C-unwind" fn do_anchored_scan(
             while q >= 0 {
                 i = 0;
                 while i < big_word_size {
-                    if *query_seq.offset((q + i) as isize) & 0xfc != 0 {
+                    if query_seq[(q + i) as usize] & 0xfc != 0 {
                         q = q - big_word_size + i;
                         break;
                     }
@@ -4062,14 +4075,14 @@ pub unsafe extern "C-unwind" fn do_anchored_scan(
             }
 
             /* this is query word */
-            word[num_words as usize] = ((*query_seq.offset(q as isize) as i32) << 6
-                | (*query_seq.offset((q + 1) as isize) as i32) << 4
-                | (*query_seq.offset((q + 2) as isize) as i32) << 2
-                | *query_seq.offset((q + 3) as isize) as i32) as u32;
+            word[num_words as usize] = ((query_seq[q as usize] as i32) << 6
+                | (query_seq[(q + 1) as usize] as i32) << 4
+                | (query_seq[(q + 2) as usize] as i32) << 2
+                | query_seq[(q + 3) as usize] as i32) as u32;
             i = 4;
             while i < word_size {
                 word[num_words as usize] =
-                    word[num_words as usize] << 2 | *query_seq.offset((q + i) as isize) as u32;
+                    word[num_words as usize] << 2 | query_seq[(q + i) as usize] as u32;
                 i += 1;
             }
 
@@ -4105,19 +4118,21 @@ pub unsafe extern "C-unwind" fn do_anchored_scan(
             break;
         }
 
-        s = subject.sequence.as_ptr().offset((i / COMPRESSION_RATIO) as isize);
+        let s: i32 = i / COMPRESSION_RATIO;
 
-        w = ((*s.add(0) as i32) << 16 | (*s.add(1) as i32) << 8 | *s.add(2) as i32) as u32;
+        w = (s_byte(&subject.sequence, s) as u32) << 16
+            | (s_byte(&subject.sequence, s + 1) as u32) << 8
+            | s_byte(&subject.sequence, s + 2) as u32;
         last_idx = 3;
         num_bytes = word_size / COMPRESSION_RATIO;
         debug_assert!(num_bytes < 9);
         while last_idx < num_bytes {
-            w = w << 8 | *s.offset(last_idx as isize) as u32;
+            w = w << 8 | s_byte(&subject.sequence, s + last_idx) as u32;
             last_idx += 1;
         }
 
         if i % COMPRESSION_RATIO != 0 {
-            w = w << 8 | *s.offset(last_idx as isize) as u32;
+            w = w << 8 | s_byte(&subject.sequence, s + last_idx) as u32;
             shift = 2 * (COMPRESSION_RATIO - i % COMPRESSION_RATIO);
             index = w >> shift & mask;
         } else {
@@ -4142,8 +4157,8 @@ pub unsafe extern "C-unwind" fn do_anchored_scan(
 
         k = word_size;
         while k < big_word_size {
-            if *query_seq.offset((q_offset + k) as isize) as i32
-                != UNPACK_BASE(subject.sequence.as_ptr(), s_offset + k)
+            if query_seq[(q_offset + k) as usize] as i32
+                != UNPACK_BASE(&subject.sequence, s_offset + k)
             {
                 break;
             }
@@ -4161,7 +4176,7 @@ pub unsafe extern "C-unwind" fn do_anchored_scan(
         num_identical = 0;
         jumper_gapped_alignment_compressed_with_traceback(
             query_seq,
-            subject.sequence.as_ptr(),
+            &subject.sequence,
             query_len,
             subject.length,
             q_offset,
@@ -4218,7 +4233,7 @@ pub unsafe extern "C-unwind" fn do_anchored_scan(
 ///  @param hsp_stream Queries will be selected based on hits in hsp_stream and
 ///  new hits will be written to it [in|out]
 ///  @return Status
-pub unsafe fn do_anchored_search(
+pub fn do_anchored_search(
     query: &BLAST_SequenceBlk,
     subject: &BLAST_SequenceBlk,
     word_size: i32,
@@ -4234,7 +4249,7 @@ pub unsafe fn do_anchored_search(
         return -1;
     };
 
-    let mut hsp_list = blast_hsp_list_new(MAX((*query_info).num_queries, 100));
+    let mut hsp_list = blast_hsp_list_new(MAX(query_info.num_queries, 100));
     hsp_list.oid = subject.oid;
 
     /* Collect HSPs for HSP chains with that cover queries partially */
@@ -4250,10 +4265,8 @@ pub unsafe fn do_anchored_search(
     for mut ch in chains {
         let first: &BlastHSP = ch.first();
         let context: i32 = first.context;
-        let query_seq: *const u8 = (*query)
-            .sequence.as_ptr()
-            .offset((*query_info).contexts()[context as usize].query_offset as isize);
-        let query_len: i32 = (*query_info).contexts()[context as usize].query_length;
+        let query_seq: &[u8] = &query.sequence[query_info.contexts()[context as usize].query_offset as usize..];
+        let query_len: i32 = query_info.contexts()[context as usize].query_length;
         let mut num: i32 = 0;
 
         if first.query.offset >= 12 {
@@ -4264,7 +4277,7 @@ pub unsafe fn do_anchored_search(
                 context,
                 subject,
                 first.subject.offset - 1,
-                first.subject.offset - 1 - (*hit_params.options).longest_intron,
+                first.subject.offset - 1 - hit_params.options.longest_intron,
                 &*query_info,
                 gap_align,
                 score_params,
@@ -4283,7 +4296,7 @@ pub unsafe fn do_anchored_search(
                 context,
                 subject,
                 last.subject.end,
-                last.subject.end + (*hit_params.options).longest_intron,
+                last.subject.end + hit_params.options.longest_intron,
                 &*query_info,
                 gap_align,
                 score_params,
@@ -4308,10 +4321,17 @@ pub unsafe fn do_anchored_search(
 
 pub const NUM_DIMERS: i32 = 1 << 4;
 
-/// Extract base pos of a compressed sequence
+/// Extract base pos of a compressed sequence. The original also reads bases after the end of a
+/// subject: those of the next sequence, and here 0 where the memory ends
 #[inline(always)]
-pub unsafe fn UNPACK_BASE(seq: *const u8, pos: i32) -> i32 {
-    NCBI2NA_UNPACK_BASE(*seq.offset((pos / 4) as isize) as i32, 3 - (pos & 3))
+pub fn UNPACK_BASE(seq: &[u8], pos: i32) -> i32 {
+    NCBI2NA_UNPACK_BASE(s_byte(seq, pos / 4) as i32, 3 - (pos & 3))
+}
+
+/// Four bases of the query, to compare with an entry of the jumper's table
+#[inline(always)]
+fn s_four_bases(query: &[u8], pos: i32) -> u32 {
+    u32::from_le_bytes(*query[pos as usize..].first_chunk().expect("the query has four more bases"))
 }
 
 /// Add an operation to a preliminary edit block

@@ -109,7 +109,7 @@ comments and, as the order of Magic-BLAST's depends on the threads, sorted. Larg
 
 ## State
 
-Compared with NCBI's programs on macOS arm64 only, not yet on Linux. Of 78 faults found in the original, 46 are fixed here, three are partly fixed, 22 are still
+Compared with NCBI's programs on macOS arm64 only, not yet on Linux. Of 82 faults found in the original, 50 are fixed here, three are partly fixed, 22 are still
 reproduced and 7 have not been checked (field `Port` in UPSTREAM_BUGS.md). Much of the code still uses `unsafe`. [`port/README.md`](port/README.md) has the rules of the translation, how it is compared with NCBI's programs, and what
 isn't covered. [`UPSTREAM_BUGS.md`](UPSTREAM_BUGS.md) has the faults of the original that were found, and [`DEVIATIONS.md`](DEVIATIONS.md) what differs on
 purpose.

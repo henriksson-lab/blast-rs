@@ -1118,3 +1118,61 @@ Called directly with random subjects, and words that occur in the 5000 bases bef
 The extension functions for the small lookup table don't compare the letters to the right of a seed that ends with the query, so that such a seed goes on to `s_TypeOfWord` although it is shorter than a word. `s_TypeOfWord` then looks up the last letters of the whole word, which for a seed at the end of the subject too are behind it, in `s_IsSeedMasked`. The sequences of a BLAST database have another byte there, those that `blastn_vdb` gets from an SRA run don't. From the source this doesn't change results: no word of the query begins at the offset that is looked up, so that the seed is rejected whatever the byte is.
 
 The port has the same calls and checks its reads: `blastn_vdb -db SRR1300019 -task blastn` with one of its reads as the query gets there. It takes 0 for what isn't there. The original wasn't run with a sanitizer. Suggested fix: reject the seed if `q_end` is greater than `q_range`, or `s_end` than `s_range`, before the lookup.
+
+### BLAST-B079: blastn -use_index -db_hard_mask reads behind a database sequence
+- Type: memory
+- Effect: memory-read
+- Trigger: option
+- Input: database
+- Severity: medium
+- Security: possible
+- Evidence: read
+- Location: algo/blast/core/na_ungapped.c:262, s_NuclUngappedExtend; called at algo/blast/core/na_ungapped.c:1697, MB_IndexedWordFinder
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (2027-01-02); reported: unknown
+- Port: fixed
+
+With a hard mask the engine searches the parts of a sequence between the masks one by one, with `subject->sequence` at the start of the part. The index knows nothing of these: its hits are those of the whole sequence, or of a chunk with the same number, and their offsets are not from the start of the part. `MB_IndexedWordFinder` extends them as they are, so that the extension to the left can begin behind the end of the sequence. The same happens with an index that is of another database (`-index_name`).
+
+The port had the same calls and stopped there, in a check of the bounds, with `blastn -use_index true -db_hard_mask 40` for a small database; NCBI's program gives a result. The port now takes it that there is nothing to extend, and its output was the same as NCBI's in all cases of that kind that were run. Hits within the sequence but in another part are still extended, as in the original; if that gives wrong results wasn't examined. Suggested fix: refuse an index together with a hard mask, or subtract the start of the part and leave out the hits outside of it.
+
+### BLAST-B080: An incomplete index file crashes blastn -use_index
+- Type: validation
+- Effect: memory-read
+- Trigger: malformed-file
+- Input: database
+- Severity: medium
+- Security: possible
+- Evidence: reproduced
+- Location: algo/blast/dbindex/dbindex.cpp:458, CSubjectMap::Load; also algo/blast/dbindex/dbindex.cpp:492, 505, 516, 532, 543, 557
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (2027-01-02); reported: unknown
+- Port: fixed
+
+The sizes in the index are not compared with the size of the file. With an index that is cut off after 1000 bytes, or empty, NCBI's blastn ends with a segmentation fault or bus error. The port gives the error "the index is incomplete", or doesn't use the index, with a warning, if that is found while its word size is read. Offsets in the lists are checked when they are used. Suggested fix: pass the end of the mapped memory along, and throw `CDbIndex_Exception::eBadData`.
+
+### BLAST-B081: KMER-BLASTP reads behind a damaged index
+- Type: validation
+- Effect: memory-read
+- Trigger: malformed-file
+- Input: database
+- Severity: medium
+- Security: possible
+- Evidence: read
+- Location: algo/blast/proteinkmer/mhfile.cpp:73, CMinHashFile::GetMinHits; also algo/blast/proteinkmer/mhfile.cpp:102, 112, 128, and algo/blast/proteinkmer/blastkmerutils.cpp:772
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (2027-01-02); reported: unknown
+- Port: fixed
+
+Only that the files of the index (`.pki`, `.pkd`) aren't empty is checked. The header, the numbers of hashes and of overrepresented KMERs, the offsets in the LSH array and the numbers of sequences are used as they are, so that an index that is cut off or changed leads to reads outside of the mapped files. The port checks each position, and the numbers of the header that the hashing of the query depends on, and gives a `CMinHashException`. Suggested fix: the same.
+
+### BLAST-B082: BlastKmerVerifyIndex reads the fourth signature of an index with fewer
+- Type: memory
+- Effect: memory-read
+- Trigger: rare-valid-input
+- Input: database
+- Severity: medium
+- Security: possible
+- Evidence: read
+- Location: algo/blast/proteinkmer/blastkmerutils.cpp:895, s_BlastKmerVerifyVolume
+- Upstream: found in 2.17.0; latest checked: 2.17.0 (2027-01-02); reported: unknown
+- Port: fixed
+
+The check reads the signature of number 3 without looking at how many there are. For a volume with one to three signatures that is behind the end of the file; within the last page of the mapping there are zeros, which pass as a good signature. None of the released programs calls the function. The port takes the last signature if there are fewer than four. Suggested fix: the same.

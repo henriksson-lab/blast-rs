@@ -164,3 +164,31 @@ part | place | of aa_ungapped.rs: a part of a sequence or matrix, where the orig
 collect_compressed | place | of blast_aascan.rs: the first loop of s_BlastCompressedAaScanSubject
 collect_words | place | of blast_aascan.rs: the first loop of scan_bones()
 scan_bones | place | of blast_aascan.rs: s_BlastAaScanSubject and s_BlastSmallAaScanSubject, which are the same for two kinds of cells
+s_BlastNaExtend | numbers | s_subject_base() has the arithmetic for one base
+s_BlastNaHashScanSubject_Any | numbers | s_bytes() puts the bytes of a word together
+s_BlastNaScanSubject_Any | numbers | s_bytes() puts the bytes of a word together
+s_BlastSmallNaExtend | numbers | the query begins 3 bytes into its compressed version, where C has a pointer
+s_BlastSmallNaExtendAlignedOneByte | numbers | the query begins 3 bytes into its compressed version, where C has a pointer
+s_BlastSmallNaScanSubject_5_1 | numbers | s_bytes() puts the bytes of a word together
+s_BlastSmallNaScanSubject_6_2 | numbers | s_bytes() puts the bytes of a word together
+s_BlastSmallNaScanSubject_7_1 | numbers | s_bytes() puts the bytes of a word together
+s_BlastSmallNaScanSubject_8_1Mod4 | numbers | s_bytes() puts the bytes of a word together
+s_BlastSmallNaScanSubject_8_2Mod4 | numbers | s_bytes() puts the bytes of a word together
+s_BlastSmallNaScanSubject_Any | numbers | s_bytes() puts the bytes of a word together
+s_MBScanSubject_10_1 | numbers | s_bytes() puts the bytes of a word together
+s_MBScanSubject_10_2 | numbers | s_bytes() puts the bytes of a word together
+s_MBScanSubject_10_3 | numbers | s_bytes() puts the bytes of a word together
+s_MBScanSubject_11_1Mod4 | numbers | s_bytes() puts the bytes of a word together
+s_MBScanSubject_11_2Mod4 | numbers | s_bytes() puts the bytes of a word together
+s_MBScanSubject_9_1 | numbers | s_bytes() puts the bytes of a word together
+s_MBScanSubject_9_2 | numbers | s_bytes() puts the bytes of a word together
+s_MBScanSubject_Any | numbers | s_bytes() puts the bytes of a word together
+s_NuclUngappedExtendExact | numbers | the matrix is a slice of 16 rows, and a byte of the subject is shifted instead of NCBI2NA_UNPACK_BASE
+s_NuclUngappedExtend | numbers | the four bases are an array in s_pack_bases()
+at_end | place | of blast_nascan.rs: s_bytes() at the end of a sequence
+s_byte | place | of blast_nascan.rs: a byte of the subject, where C has a pointer
+s_bytes | place | of blast_nascan.rs: the bytes of a word, which C puts together in each place
+s_pack_bases | place | of na_ungapped.rs: the expression for q_byte, which C has twice
+s_query_base | place | of na_ungapped.rs: a base of the query or a sentinel, where C has a pointer
+s_subject_base | place | of na_ungapped.rs: the expression for a base of the subject, which C has twice
+s_four_bases | place | of jumper.rs: four bases of the query as a number, where C casts the pointer

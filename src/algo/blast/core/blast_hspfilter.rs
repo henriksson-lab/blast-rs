@@ -27,23 +27,19 @@ impl BlastHSPWriter {
             Self::Collector(data) | Self::CollectorRps(data) => s_blast_hsp_collector_init(data, results),
             Self::BestHit(data) | Self::BestHitRps(data) => s_blast_hsp_best_hit_init(data, results),
             Self::Culling(data) => s_blast_hsp_culling_init(data, results),
-            // SAFETY: what the search has given it is valid as long as the search runs
             Self::Mapper(data) => s_blast_hsp_mapper_paired_init(data, results),
         }
     }
 
     /// Saves the hits of a list, in `results` if it doesn't keep them itself until the end
     pub fn run(&mut self, results: &mut BlastHSPResults, hsp_list: Option<Box<BlastHSPList>>) -> i32 {
-        // SAFETY: what the search has given them is valid as long as the search runs
-        unsafe {
-            match self {
-                Self::Collector(data) => s_blast_hsp_collector_run(data, results, hsp_list),
-                Self::CollectorRps(data) => s_blast_hsp_collector_run_rps(data, results, hsp_list),
-                Self::BestHit(data) => s_blast_hsp_best_hit_run(data, hsp_list),
-                Self::BestHitRps(data) => s_blast_hsp_best_hit_run_rps(data, hsp_list),
-                Self::Culling(data) => s_blast_hsp_culling_run(data, hsp_list),
-                Self::Mapper(data) => s_blast_hsp_mapper_spliced_paired_run(data, hsp_list),
-            }
+        match self {
+            Self::Collector(data) => s_blast_hsp_collector_run(data, results, hsp_list),
+            Self::CollectorRps(data) => s_blast_hsp_collector_run_rps(data, results, hsp_list),
+            Self::BestHit(data) => s_blast_hsp_best_hit_run(data, hsp_list),
+            Self::BestHitRps(data) => s_blast_hsp_best_hit_run_rps(data, hsp_list),
+            Self::Culling(data) => s_blast_hsp_culling_run(data, hsp_list),
+            Self::Mapper(data) => s_blast_hsp_mapper_spliced_paired_run(data, hsp_list),
         }
     }
 
@@ -59,8 +55,7 @@ impl BlastHSPWriter {
     /// The same for a mapping
     pub fn finalize_mapping(&mut self, results: &mut BlastMappingResults) -> i32 {
         let Self::Mapper(data) = self else { panic!("only a mapping has BlastMappingResults") };
-        // SAFETY: what the search has given it is valid as long as the search runs
-        unsafe { s_blast_hsp_mapper_final(data, results) }
+        s_blast_hsp_mapper_final(data, results)
     }
 }
 
@@ -79,12 +74,9 @@ pub struct BlastHSPPipe {
 
 impl BlastHSPPipe {
     pub fn run(&mut self, results: &mut BlastHSPResults) -> i32 {
-        // SAFETY: the query information is valid as long as the search runs
-        {
-            match &mut self.filter {
-                BlastHSPPipeFilter::BestHit(data) => s_blast_hsp_best_hit_pipe_run(data, results),
-                BlastHSPPipeFilter::Culling(data) => s_blast_hsp_culling_pipe_run(data, results),
-            }
+        match &mut self.filter {
+            BlastHSPPipeFilter::BestHit(data) => s_blast_hsp_best_hit_pipe_run(data, results),
+            BlastHSPPipeFilter::Culling(data) => s_blast_hsp_culling_pipe_run(data, results),
         }
     }
 }

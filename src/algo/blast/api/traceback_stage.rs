@@ -162,59 +162,56 @@ impl CBlastTracebackSearch {
         let mut internal_data = self.m_InternalData.borrow_mut();
         let memento = &self.m_OptsMemento;
         let mut hsp_results = None;
-        // Safety: this object keeps all these structures, and they are complete
-        unsafe {
-            // For PHI BLAST we need to pass the pattern search items structure to the traceback code
-            if blast_program_is_phi_blast(memento.m_ProgramType) != 0 {
-                let num_patterns_db = deref(self.m_DBscanInfo.as_ref())?.m_NumPatOccurInDB;
-                debug_assert!(num_patterns_db != kNoPhiBlastPattern);
-                let lookup_table = Arc::get_mut(deref(internal_data.m_LookupTable.as_mut())?).expect("the threads of the search have ended");
-                lookup_table.table_mut::<SPHIPatternSearchBlk>().num_patterns_db = num_patterns_db;
-            } else {
-                internal_data.m_LookupTable = None;
-            }
+        // For PHI BLAST we need to pass the pattern search items structure to the traceback code
+        if blast_program_is_phi_blast(memento.m_ProgramType) != 0 {
+            let num_patterns_db = deref(self.m_DBscanInfo.as_ref())?.m_NumPatOccurInDB;
+            debug_assert!(num_patterns_db != kNoPhiBlastPattern);
+            let lookup_table = Arc::get_mut(deref(internal_data.m_LookupTable.as_mut())?).expect("the threads of the search have ended");
+            lookup_table.table_mut::<SPHIPatternSearchBlk>().num_patterns_db = num_patterns_db;
+        } else {
+            internal_data.m_LookupTable = None;
+        }
 
-            // When dealing with PSI-BLAST iterations, we need to keep a larger alignment for the PSSM engine as
-            // to replicate blastpgp's behavior
-            if memento.m_ProgramType == eBlastTypePsiBlast {
-                let mut bhp = None;
-                let opts = &mut *memento.write();
-                s_blast_hits_parameters_new(Some(&opts.m_HitSaveOpts), Some(&opts.m_ExtnOpts), Some(&opts.m_ScoringOpts), &mut bhp);
-                opts.m_HitSaveOpts.hitlist_size = deref(bhp.as_ref())?.prelim_hitlist_size;
-            }
+        // When dealing with PSI-BLAST iterations, we need to keep a larger alignment for the PSSM engine as
+        // to replicate blastpgp's behavior
+        if memento.m_ProgramType == eBlastTypePsiBlast {
+            let mut bhp = None;
+            let opts = &mut *memento.write();
+            s_blast_hits_parameters_new(Some(&opts.m_HitSaveOpts), Some(&opts.m_ExtnOpts), Some(&opts.m_ScoringOpts), &mut bhp);
+            opts.m_HitSaveOpts.hitlist_size = deref(bhp.as_ref())?.prelim_hitlist_size;
+        }
 
-            let seq_src = deref(internal_data.m_SeqSrc.as_ref())?.get();
-            let mut score_blk = deref(internal_data.m_ScoreBlk.clone())?;
-            let queries = deref(internal_data.m_Queries.as_ref())?.get_sequence_blk()?;
-            let mut query_info = deref(internal_data.m_QueryInfo.as_ref())?.set_query_info()?;
-            let mut hsp_stream = s_hsp_stream(deref(internal_data.m_HspStream.as_ref())?);
-            let mut progress = internal_data.m_ProgressMonitor;
-            let opts = memento.read();
-            let status = catch_thrown(|| blast_run_traceback_search_with_interrupt(
-                memento.m_ProgramType,
-                &*queries,
-                &mut *query_info,
-                seq_src,
-                &opts.m_ScoringOpts,
-                &opts.m_ExtnOpts,
-                &opts.m_HitSaveOpts,
-                &opts.m_EffLenOpts,
-                &opts.m_DbOpts,
-                Some(&opts.m_PSIBlastOpts),
-                &mut score_blk,
-                &mut hsp_stream,
-                internal_data.m_RpsData.as_ref().map(|r| r.get()),
-                internal_data.m_LookupTable.as_ref().map(|lookup_table| lookup_table.table::<SPHIPatternSearchBlk>()),
-                &mut hsp_results,
-                internal_data.m_FnInterrupt,
-                progress.as_mut(),
-                self.base.get_number_of_threads(),
-            ));
-            drop((queries, query_info, hsp_stream));
-            internal_data.m_ScoreBlk = Some(score_blk);
-            if status? != 0 {
-                NCBI_THROW!(CBlastException, eCoreBlastError, "Traceback failed");
-            }
+        let seq_src = deref(internal_data.m_SeqSrc.as_ref())?.get();
+        let mut score_blk = deref(internal_data.m_ScoreBlk.clone())?;
+        let queries = deref(internal_data.m_Queries.as_ref())?.get_sequence_blk()?;
+        let mut query_info = deref(internal_data.m_QueryInfo.as_ref())?.set_query_info()?;
+        let mut hsp_stream = s_hsp_stream(deref(internal_data.m_HspStream.as_ref())?);
+        let mut progress = internal_data.m_ProgressMonitor;
+        let opts = memento.read();
+        let status = catch_thrown(|| blast_run_traceback_search_with_interrupt(
+            memento.m_ProgramType,
+            &*queries,
+            &mut *query_info,
+            seq_src,
+            &opts.m_ScoringOpts,
+            &opts.m_ExtnOpts,
+            &opts.m_HitSaveOpts,
+            &opts.m_EffLenOpts,
+            &opts.m_DbOpts,
+            Some(&opts.m_PSIBlastOpts),
+            &mut score_blk,
+            &mut hsp_stream,
+            internal_data.m_RpsData.as_ref().map(|r| r.get()),
+            internal_data.m_LookupTable.as_ref().map(|lookup_table| lookup_table.table::<SPHIPatternSearchBlk>()),
+            &mut hsp_results,
+            internal_data.m_FnInterrupt,
+            progress.as_mut(),
+            self.base.get_number_of_threads(),
+        ));
+        drop((queries, query_info, hsp_stream));
+        internal_data.m_ScoreBlk = Some(score_blk);
+        if status? != 0 {
+            NCBI_THROW!(CBlastException, eCoreBlastError, "Traceback failed");
         }
         Ok(hsp_results)
     }

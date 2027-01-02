@@ -8,17 +8,6 @@ void oracle_report_index_ungapped(oracle_sink sink, void* ctx)
     R("ir_diag_data_", sizeof((*(struct ir_diag_data_*)0)), 0, _Alignof(__typeof__((*(struct ir_diag_data_*)0))));
     F("ir_diag_data_", "diag", (*(struct ir_diag_data_*)0), diag);
     F("ir_diag_data_", "qend", (*(struct ir_diag_data_*)0), qend);
-    R("ir_hash_entry_", sizeof((*(struct ir_hash_entry_*)0)), 0, _Alignof(__typeof__((*(struct ir_hash_entry_*)0))));
-    F("ir_hash_entry_", "diag_data", (*(struct ir_hash_entry_*)0), diag_data);
-    F("ir_hash_entry_", "next", (*(struct ir_hash_entry_*)0), next);
-    R("ir_fp_entry_", sizeof((*(struct ir_fp_entry_*)0)), 0, _Alignof(__typeof__((*(struct ir_fp_entry_*)0))));
-    F("ir_fp_entry_", "entries", (*(struct ir_fp_entry_*)0), entries);
-    F("ir_fp_entry_", "next", (*(struct ir_fp_entry_*)0), next);
-    R("ir_diag_hash_", sizeof((*(struct ir_diag_hash_*)0)), 0, _Alignof(__typeof__((*(struct ir_diag_hash_*)0))));
-    F("ir_diag_hash_", "entries", (*(struct ir_diag_hash_*)0), entries);
-    F("ir_diag_hash_", "free_pool", (*(struct ir_diag_hash_*)0), free_pool);
-    F("ir_diag_hash_", "free", (*(struct ir_diag_hash_*)0), free);
-    K("FP_ENTRY_SIZE@index_ungapped", FP_ENTRY_SIZE);
     K("IR_HASH_SIZE@index_ungapped", IR_HASH_SIZE);
 }
 

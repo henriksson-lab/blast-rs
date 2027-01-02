@@ -325,6 +325,8 @@ pub unsafe trait Number {}
 unsafe impl Number for i32 {}
 // SAFETY: as above
 unsafe impl Number for u32 {}
+// SAFETY: as above
+unsafe impl Number for u8 {}
 
 /// A part of an array that the parts share and free with the last one, or of memory that somebody else keeps, as a database does.
 /// Empty, and without memory, by default.

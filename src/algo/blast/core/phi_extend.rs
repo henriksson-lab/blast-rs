@@ -12,7 +12,7 @@ use crate::algo::blast::core::phi_lookup::phi_blast_scan_subject;
 /// Saves a pattern hit in a BlastInitHitList.
 /// @param offset_pair Pattern start and stop in subject [in]
 /// @param init_hitlist Initial hit list structure to save the hit in. [in] [out]
-pub unsafe extern "C-unwind" fn s_phi_save_initial_hit(
+pub fn s_phi_save_initial_hit(
     init_hitlist: &mut BlastInitHitList,
     offset_pair: &BlastOffsetPair,
 ) -> i16 {
@@ -21,8 +21,8 @@ pub unsafe extern "C-unwind" fn s_phi_save_initial_hit(
     offsets to be saved. */
     blast_save_initial_hit(
         init_hitlist,
-        offset_pair.phi_offsets.s_start as i32,
-        offset_pair.phi_offsets.s_end as i32,
+        offset_pair.phi().s_start as i32,
+        offset_pair.phi().s_end as i32,
         None,
     ) as i16
 }
@@ -43,7 +43,7 @@ pub unsafe extern "C-unwind" fn s_phi_save_initial_hit(
 /// @param init_hitlist Structure for saving initial hits. [in]
 /// @param ungapped_stats Structure for saving hit counts [in] [out]
 /// @return always zero
-pub unsafe fn phi_blast_word_finder(
+pub fn phi_blast_word_finder(
     subject: &BLAST_SequenceBlk,
     query: &BLAST_SequenceBlk,
     _query_info: &BlastQueryInfo,
@@ -56,7 +56,6 @@ pub unsafe fn phi_blast_word_finder(
     init_hitlist: &mut BlastInitHitList,
     ungapped_stats: Option<&mut BlastUngappedStats>,
 ) -> i16 {
-    let offset_pairs: *mut BlastOffsetPair = offset_pairs.as_mut_ptr();
     let mut hits: i32 = 0;
     let mut totalhits: i32 = 0;
     let mut first_offset: i32 = 0;
@@ -79,7 +78,7 @@ pub unsafe fn phi_blast_word_finder(
         /* Save all database pattern hits. */
         hit_index = 0;
         while hit_index < hits {
-            s_phi_save_initial_hit(init_hitlist, &*offset_pairs.offset(hit_index as isize));
+            s_phi_save_initial_hit(init_hitlist, &offset_pairs[hit_index as usize]);
             hit_index += 1;
         } /* End loop over hits. */
     } /* end while */

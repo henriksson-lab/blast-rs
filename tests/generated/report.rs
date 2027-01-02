@@ -735,16 +735,6 @@ pub fn report(out: &mut Report) {
     rec!(out, "ir_diag_data_", blast_rs::algo::blast::core::index_ungapped::ir_diag_data_);
     fld!(out, "ir_diag_data_", "diag", blast_rs::algo::blast::core::index_ungapped::ir_diag_data_, diag);
     fld!(out, "ir_diag_data_", "qend", blast_rs::algo::blast::core::index_ungapped::ir_diag_data_, qend);
-    rec!(out, "ir_hash_entry_", blast_rs::algo::blast::core::index_ungapped::ir_hash_entry_);
-    fld!(out, "ir_hash_entry_", "diag_data", blast_rs::algo::blast::core::index_ungapped::ir_hash_entry_, diag_data);
-    fld!(out, "ir_hash_entry_", "next", blast_rs::algo::blast::core::index_ungapped::ir_hash_entry_, next);
-    rec!(out, "ir_fp_entry_", blast_rs::algo::blast::core::index_ungapped::ir_fp_entry_);
-    fld!(out, "ir_fp_entry_", "entries", blast_rs::algo::blast::core::index_ungapped::ir_fp_entry_, entries);
-    fld!(out, "ir_fp_entry_", "next", blast_rs::algo::blast::core::index_ungapped::ir_fp_entry_, next);
-    rec!(out, "ir_diag_hash_", blast_rs::algo::blast::core::index_ungapped::ir_diag_hash_);
-    fld!(out, "ir_diag_hash_", "entries", blast_rs::algo::blast::core::index_ungapped::ir_diag_hash_, entries);
-    fld!(out, "ir_diag_hash_", "free_pool", blast_rs::algo::blast::core::index_ungapped::ir_diag_hash_, free_pool);
-    fld!(out, "ir_diag_hash_", "free", blast_rs::algo::blast::core::index_ungapped::ir_diag_hash_, free);
     konst!(out, "AA_HITS_PER_CELL@blast_aalookup", blast_rs::algo::blast::core::blast_aalookup::AA_HITS_PER_CELL);
     konst!(out, "COMPRESSED_HITS_PER_BACKBONE_CELL@blast_aalookup", blast_rs::algo::blast::core::blast_aalookup::COMPRESSED_HITS_PER_BACKBONE_CELL);
     konst!(out, "COMPRESSED_HITS_CELL_MASK@blast_aalookup", blast_rs::algo::blast::core::blast_aalookup::COMPRESSED_HITS_CELL_MASK);
@@ -993,7 +983,6 @@ pub fn report(out: &mut Report) {
     konst!(out, "NUM_SIGNALS@jumper", blast_rs::algo::blast::core::jumper::NUM_SIGNALS);
     konst!(out, "NUM_SIGNALS_CONSENSUS@hspfilter_mapper", blast_rs::algo::blast::core::hspfilter_mapper::NUM_SIGNALS_CONSENSUS);
     konst!(out, "NUM_SINGLE_SIGNALS@hspfilter_mapper", blast_rs::algo::blast::core::hspfilter_mapper::NUM_SINGLE_SIGNALS);
-    konst!(out, "FP_ENTRY_SIZE@index_ungapped", blast_rs::algo::blast::core::index_ungapped::FP_ENTRY_SIZE);
     konst!(out, "IR_HASH_SIZE@index_ungapped", blast_rs::algo::blast::core::index_ungapped::IR_HASH_SIZE);
     konst!(out, "MAX_NUM_MATCHES@jumper", blast_rs::algo::blast::core::jumper::MAX_NUM_MATCHES);
     konst!(out, "NUM_DIMERS@jumper", blast_rs::algo::blast::core::jumper::NUM_DIMERS);

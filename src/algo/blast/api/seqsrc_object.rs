@@ -4,7 +4,7 @@
 //! that implement `ISeqSrc`, and the types need no `unsafe`.
 use super::core_ref::CCoreRef;
 use crate::algo::blast::api::core_own::s_seq_ranges;
-use crate::algo::blast::core::c_array::{CArray, CText, SeqBytes, ptr};
+use crate::algo::blast::core::c_array::{CArray, CText, SeqBytes};
 use crate::algo::blast::core::blast_def::*;
 use crate::algo::blast::core::blast_encoding::*;
 use crate::algo::blast::core::blast_seqsrc::*;
@@ -357,15 +357,12 @@ impl CSeqSrcReader<'_> {
     /// `BlastSeqSrcGetSequence()`, and `BlastSeqSrcReleaseSequence()` after `f` is done with it. None if there is no such sequence.
     pub fn with_sequence<R>(&mut self, oid: i32, f: impl FnOnce(CCoreRef<BLAST_SequenceBlk>) -> R) -> Option<R> {
         self.m_Arg.oid = oid;
-        // Safety: the source fills the structure, which is only read until the sequence is released
-        unsafe {
-            if blast_seq_src_get_sequence(self.m_SeqSrc.get(), &mut self.m_Arg) < 0 {
-                return None;
-            }
-            let r = CCoreRef::new(ptr(&self.m_Arg.seq)).map(f);
-            blast_seq_src_release_sequence(self.m_SeqSrc.get(), &mut self.m_Arg);
-            r
+        if blast_seq_src_get_sequence(self.m_SeqSrc.get(), &mut self.m_Arg) < 0 {
+            return None;
         }
+        let r = self.m_Arg.seq.as_deref().map(CCoreRef::from).map(f);
+        blast_seq_src_release_sequence(self.m_SeqSrc.get(), &mut self.m_Arg);
+        r
     }
 }
 

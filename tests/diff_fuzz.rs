@@ -80,7 +80,8 @@ fn set_options(x: &mut Opts) {
             let (t, w) = (g.range(9, 22) as f64, pick(g, &[2, 3, 3, 3, 3, 4, 5, 6, 7]));
             if p != eBlastTypePhiBlastp && p & 128 == 0 && odds(g, 2) { x.lookup(false, t, w); if w > 4 { (*x.lut).lut_type = eCompressedAaLookupTable } }
             if odds(g, 3) { (*x.word).window_size = pick(g, &[0, 10, 40, 60, 100]) }
-            if p != eBlastTypeTblastx && p != eBlastTypePhiBlastp { if p != eBlastTypePsiTblastn && odds(g, 2) { let c = g.range(0, if p & (64 | 128) != 0 { 1 } else { 3 }); x.composition(c); } if odds(g, 6) { (*x.ext).unified_p = 1 } }
+            if p != eBlastTypeTblastx && p != eBlastTypePhiBlastp { if p != eBlastTypePsiTblastn && odds(g, 2) { let c = g.range(0, if p & (64 | 128) != 0 { 1 } else { 3 }); x.composition(c); }
+                if odds(g, 6) { (*x.ext).unified_p = 1 } }
             if odds(g, 6) && p != eBlastTypeBlastx && p != eBlastTypePsiTblastn && p != eBlastTypePhiBlastp && p != eBlastTypeTblastx { (*x.ext).e_tback_ext = eSmithWatermanTbck }
             if odds(g, 8) && matches!(p, eBlastTypeBlastx | eBlastTypeTblastn) { (*x.score).is_ooframe = 1; (*x.score).shift_pen = g.range(1, 30); x.composition(0); (*x.ext).e_tback_ext = eDynProgTbck }
             if odds(g, 8) && p & 128 == 0 { (*x.ext).chaining = 1 }            // reads past the cutoffs of RPS searches

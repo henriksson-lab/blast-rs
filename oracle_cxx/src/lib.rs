@@ -51,6 +51,7 @@ pub fn text(f: impl FnOnce(*mut usize) -> *const u8) -> Vec<u8> {
 pub struct Rng(pub u64);
 
 impl Rng {
+    #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;

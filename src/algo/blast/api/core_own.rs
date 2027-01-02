@@ -16,7 +16,6 @@ use ncbi_toolkit::{NCBI_THROW, STR};
 /// `AutoPtr<Uint1, CDeleter<Uint1> >`: a buffer for a sequence, and its length
 pub type TAutoUint1Ptr = CArray<u8>;
 
-// Safety of the functions: that of `CCoreRef::new()`
 impl CCoreRef<'_, BlastQueryInfo> {
     /// `BlastQueryInfoGetEffSearchSpace()`
     pub fn eff_search_space(self, program: EBlastProgramType, query_index: i32) -> i64 {

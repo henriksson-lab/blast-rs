@@ -139,7 +139,7 @@ impl<'a> CPssmEngine<'a> {
 
     /// Runs the PSSM engine to compute the PSSM
     pub fn run(&mut self) -> Result<CPssmWithParameters, CException> {
-        let sbp: *mut BlastScoreBlk = &raw mut *self.m_ScoreBlk;
+        let sbp: &mut BlastScoreBlk = &mut self.m_ScoreBlk;
         fn check<T>(pssm: Result<T, i32>) -> Result<T, CException> {
             match pssm {
                 Ok(pssm) => Ok(pssm),
@@ -152,8 +152,7 @@ impl<'a> CPssmEngine<'a> {
                 input.process()?;
                 s_validate(input.get_data().is_none(), input.get_options())?;
                 let (data, options) = (deref(input.get_data())?, deref(input.get_options())?);
-                // Safety: the score block was made for the query of the input
-                let (pssm, diagnostics) = check(unsafe { psi_create_pssm_with_diagnostics(data, options, &mut *sbp, input.get_diagnostics_request()) })?;
+                let (pssm, diagnostics) = check(psi_create_pssm_with_diagnostics(data, options, sbp, input.get_diagnostics_request()))?;
                 (Self::x_psi_matrix2_asn1(pssm, input.get_matrix_name(), Some(options), diagnostics), input.get_query_for_pssm())
             }
             // x_CreatePssmFromFreqRatios
@@ -170,8 +169,7 @@ impl<'a> CPssmEngine<'a> {
                         *ratio = data[(r, c)];
                     }
                 }
-                // Safety: the score block was made for the query of the input
-                let pssm = check(unsafe { psi_create_pssm_from_frequency_ratios(input.get_query(), &mut *sbp, &freq_ratios, input.get_impala_scale_factor()) })?;
+                let pssm = check(psi_create_pssm_from_frequency_ratios(input.get_query(), sbp, &freq_ratios, input.get_impala_scale_factor()))?;
                 (Self::x_psi_matrix2_asn1(pssm, input.get_matrix_name(), None, None), input.get_query_for_pssm())
             }
             // x_CreatePssmFromCDD
@@ -180,8 +178,7 @@ impl<'a> CPssmEngine<'a> {
                 let data = input.get_data();
                 s_validate(data.is_none(), input.get_options())?;
                 let (data, options) = (deref(data)?, deref(input.get_options())?);
-                // Safety: the score block was made for the query of the input
-                let (pssm, diagnostics) = check(unsafe { psi_create_pssm_from_cdd(&data, options, &mut *sbp, input.get_diagnostics_request()) })?;
+                let (pssm, diagnostics) = check(psi_create_pssm_from_cdd(&data, options, sbp, input.get_diagnostics_request()))?;
                 (Self::x_psi_matrix2_asn1(pssm, input.get_matrix_name(), Some(options), diagnostics), input.get_query_for_pssm())
             }
         };
@@ -219,8 +216,7 @@ impl<'a> CPssmEngine<'a> {
 
     /// Set the ungapped statistical parameters of the score block, which are used to compute the PSSM
     pub fn set_ungapped_statistical_params(&mut self, ancillary_data: &CBlastAncillaryData) {
-        // Safety: the core made it
-        let mut sbp = unsafe { CCoreMut::new(&raw mut *self.m_ScoreBlk) }.expect("not null");
+        let mut sbp = CCoreMut::from(&mut *self.m_ScoreBlk);
         let from = [ancillary_data.get_psi_ungapped_karlin_blk(), ancillary_data.get_psi_gapped_karlin_blk()];
         for (to, from) in sbp.psi_karlin_blks_mut().into_iter().zip(from) {
             if let (Some(to), Some(from)) = (to, from) {

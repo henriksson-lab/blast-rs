@@ -1,10 +1,9 @@
 //! Port of `include/algo/blast/core/na_ungapped.h` and `src/algo/blast/core/na_ungapped.c` (NCBI BLAST+ 2.17.0).
 
 use std::mem::replace;
-use core::ptr::{null, null_mut};
 use ncbi_toolkit::c_compat::getenv;
-use crate::algo::blast::core::blast_stat::{ScoreRow, ScoreRows};
-use crate::algo::blast::core::c_array::{CArray, ptr_mut};
+use crate::algo::blast::core::blast_stat::ScoreRow;
+use crate::algo::blast::core::c_array::CArray;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, BlastOffsetPair, BlastSeqLoc, COMPRESSION_RATIO, eNoSubjMasking};
 use crate::algo::blast::core::blast_diagnostics::{BlastGappedStats, BlastUngappedStats, blast_ungapped_stats_update};
 use crate::algo::blast::core::blast_extend::{BLAST_DiagHash, BLAST_DiagTable, BlastInitHSP, BlastInitHitList, BlastUngappedData, Blast_ExtendWord, DIAGHASH_NUM_BUCKETS, DiagHashCell, DiagStruct, blast_extend_word_exit, blast_init_hit_list_sort_by_score, blast_save_initial_hit};
@@ -14,22 +13,20 @@ use crate::algo::blast::core::blast_lookup::{PV_ARRAY_BTS, PV_ARRAY_MASK};
 use crate::algo::blast::core::blast_nalookup::{BlastMBLookupTable, BlastNaHashLookupTable, BlastNaLookupTable, BlastSmallNaLookupTable};
 use crate::algo::blast::core::blast_nascan::{TNaScanSubjectFunction, blast_choose_nucleotide_scan_subject_any};
 use crate::algo::blast::core::blast_options::{eMBLookupTable, eNaHashLookupTable, eSmallNaLookupTable};
-use crate::algo::blast::core::blast_parameters::{BlastHitSavingParameters, BlastInitialWordParameters, BlastScoringParameters, BlastUngappedCutoffs, eDiagHash};
+use crate::algo::blast::core::blast_parameters::{BlastHitSavingParameters, BlastInitialWordParameters, BlastScoringParameters, eDiagHash};
 use crate::algo::blast::core::blast_program::eBlastTypeBlastn;
 use crate::algo::blast::core::blast_query_info::{BlastQueryInfo, b_search_context_info};
-use crate::algo::blast::core::blast_util::NCBI2NA_UNPACK_BASE;
-use crate::algo::blast::core::index_ungapped::{IR_DIAG, IR_KEY, IR_LOCATE, ir_hash_create, ir_hash_entry};
+use crate::algo::blast::core::index_ungapped::{IR_DIAG, IR_KEY, IR_LOCATE, ir_hash_create};
 use crate::algo::blast::core::jumper::{SUBJECT_INDEX_WORD_LENGTH, SubjectIndex, blast_na_extend_jumper, jumper_find_edits, jumper_find_splice_signals, jumper_gapped_alignment_compressed_with_traceback, jumper_good_align, jumper_prelim_edit_block_to_gap_edit_script, subject_index_new};
 use crate::algo::blast::core::lookup_wrap::LookupTableWrap;
 use crate::algo::blast::core::masksubj::s_determine_scanning_offsets;
 use crate::algo::blast::core::mb_indexed_lookup::{LAST_VOL_IDX_NULL, T_MB_IdbCheckOid, T_MB_IdbGetResults, eNotIndexed};
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT4_MIN, MAX, MIN, TRUE};
-use ncbi_toolkit::c_compat::{post_inc, pre_dec, pre_inc};
 
 // ===== include/algo/blast/core/na_ungapped.h =====
 
 /// Signature of function used to compute ungapped alignments
-pub type TNaExtendFunction = Option<unsafe fn(*const BlastOffsetPair, i32, &BlastInitialWordParameters, &LookupTableWrap, &BLAST_SequenceBlk, &BLAST_SequenceBlk, &[ScoreRow], &BlastQueryInfo, &mut Blast_ExtendWord, &mut BlastInitHitList, i32) -> i32>;
+pub type TNaExtendFunction = Option<fn(&[BlastOffsetPair], i32, &BlastInitialWordParameters, &LookupTableWrap, &BLAST_SequenceBlk, &BLAST_SequenceBlk, &[ScoreRow], &BlastQueryInfo, &mut Blast_ExtendWord, &mut BlastInitHitList, i32) -> i32>;
 
 /// A structure to hold several lists of word hits for groups of queries
 #[repr(C)]
@@ -160,7 +157,7 @@ pub fn s_na_lookup(
 /// @param s_off The offset of a word in subject [in]
 /// @param X The drop-off parameter for the ungapped extension [in]
 /// @param ungapped_data The ungapped extension information [out]
-pub unsafe fn s_nucl_ungapped_extend_exact(
+pub fn s_nucl_ungapped_extend_exact(
     query: &BLAST_SequenceBlk,
     subject: &BLAST_SequenceBlk,
     matrix: &[ScoreRow],
@@ -169,41 +166,24 @@ pub unsafe fn s_nucl_ungapped_extend_exact(
     x: i32,
     ungapped_data: &mut BlastUngappedData,
 ) {
-    let mut q: *const u8;
-    let mut sum: i32;
-    let mut score: i32;
-    let mut ch: u8;
-    let subject0: *const u8;
-    let sf: *const u8;
-    let mut q_beg: *const u8;
-    let mut q_end: *const u8;
-    let mut s: *const u8;
-    let start: *const u8;
-    let mut remainder: i16;
-    let mut base: i16;
-    let q_avail: i32;
-    let s_avail: i32;
-
-    base = (3 - s_off % 4) as i16;
-
-    subject0 = subject.sequence.as_ptr();
-    q_avail = query.length - q_off;
-    s_avail = subject.length - s_off;
-
-    q_end = query.sequence.as_ptr().offset(q_off as isize);
-    q_beg = q_end;
-    q = q_beg;
-    s = subject0.offset((s_off / COMPRESSION_RATIO) as isize);
-    if q_off < s_off {
-        start = subject0.offset(((s_off - q_off) / COMPRESSION_RATIO) as isize);
-        remainder = (3 - (s_off - q_off) % COMPRESSION_RATIO) as i16;
-    } else {
-        start = subject0;
-        remainder = 3;
-    }
-
-    score = 0;
-    sum = 0;
+    let query_seq: &[u8] = &query.sequence;
+    let subject0: &[u8] = &subject.sequence;
+    /* a row for each letter of BLASTNA, so that none has to be checked below */
+    let matrix: &[ScoreRow; 16] = matrix.first_chunk().expect("a row for each nucleotide");
+    let row = |letter: u8| {
+        debug_assert!(letter < 16);
+        &matrix[(letter & 15) as usize]
+    };
+    let q_avail: i32 = query.length - q_off;
+    let s_avail: i32 = subject.length - s_off;
+    let mut q_beg: i32 = q_off;
+    let mut q_end: i32 = q_off;
+    let mut score: i32 = 0;
+    let mut sum: i32 = 0;
+    /* C takes each base out of the sequence. Here the next one is always in the same bits of `ch`, which is read for every fourth. */
+    let mut s: usize = (s_off / COMPRESSION_RATIO) as usize;
+    let mut left_in_ch: i32 = s_off % COMPRESSION_RATIO;
+    let mut ch: u8 = if left_in_ch > 0 { subject0[s] >> 2 * (COMPRESSION_RATIO - left_in_ch) } else { 0 };
 
     /*
     There is a trick in the loop below that you can't see from the code.
@@ -213,20 +193,18 @@ pub unsafe fn s_nucl_ungapped_extend_exact(
     that you get a big negative value.
     */
     /* extend to the left */
-    while s > start || s == start && base < remainder {
-        if base == 3 {
-            s = s.sub(1);
-            base = 0;
-        } else {
-            base += 1;
+    let left: &[u8] = &query_seq[(q_off - MIN(q_off, s_off)) as usize..q_off as usize];
+    for (i, &letter) in left.iter().enumerate().rev() {
+        if left_in_ch == 0 {
+            s -= 1;
+            ch = subject0[s];
+            left_in_ch = COMPRESSION_RATIO;
         }
-        ch = *s;
-        if ({
-            sum += matrix.at(*pre_dec!(q) as usize, NCBI2NA_UNPACK_BASE(ch as i32, base as i32) as usize);
-            sum
-        }) > 0
-        {
-            q_beg = q;
+        sum += row(letter)[(ch & 3) as usize];
+        ch >>= 2;
+        left_in_ch -= 1;
+        if sum > 0 {
+            q_beg = q_off - (left.len() - i) as i32;
             score += sum;
             sum = 0;
         } else if sum < x {
@@ -234,48 +212,42 @@ pub unsafe fn s_nucl_ungapped_extend_exact(
         }
     }
 
-    ungapped_data.q_start = q_beg.offset_from(query.sequence.as_ptr()) as i32;
+    ungapped_data.q_start = q_beg;
     ungapped_data.s_start = s_off - (q_off - ungapped_data.q_start);
 
-    if q_avail < s_avail {
-        sf = subject0.offset(((s_off + q_avail) / COMPRESSION_RATIO) as isize);
-        remainder = (3 - (s_off + q_avail) % COMPRESSION_RATIO) as i16;
-    } else {
-        sf = subject0.offset((subject.length / COMPRESSION_RATIO) as isize);
-        remainder = (3 - subject.length % COMPRESSION_RATIO) as i16;
-    }
-
     /* extend to the right */
-    q = query.sequence.as_ptr().offset(q_off as isize);
-    s = subject0.offset((s_off / COMPRESSION_RATIO) as isize);
     sum = 0;
-    base = (3 - s_off % COMPRESSION_RATIO) as i16;
+    let right: &[u8] = &query_seq[q_off as usize..][..MAX(MIN(q_avail, s_avail), 0) as usize];
+    s = (s_off / COMPRESSION_RATIO) as usize;
+    left_in_ch = 0;
+    if s_off % COMPRESSION_RATIO > 0 && !right.is_empty() {
+        left_in_ch = COMPRESSION_RATIO - s_off % COMPRESSION_RATIO;
+        ch = subject0[s] << 2 * (s_off % COMPRESSION_RATIO);
+        s += 1;
+    }
 
     /* X_current is used to break out of loop if score goes negative */
     let mut x_current: i32 = x;
-    while s < sf || s == sf && base > remainder {
-        ch = *s;
-        if ({
-            sum += matrix.at(*post_inc!(q) as usize, NCBI2NA_UNPACK_BASE(ch as i32, base as i32) as usize);
-            sum
-        }) > 0
-        {
-            q_end = q;
+    for (i, &letter) in right.iter().enumerate() {
+        if left_in_ch == 0 {
+            ch = subject0[s];
+            s += 1;
+            left_in_ch = COMPRESSION_RATIO;
+        }
+        sum += row(letter)[(ch >> 6) as usize];
+        ch <<= 2;
+        left_in_ch -= 1;
+        if sum > 0 {
+            q_end = q_off + i as i32 + 1;
             score += sum;
             x_current = if -score > x { -score } else { x };
             sum = 0;
         } else if sum < x_current {
             break;
         }
-        if base == 0 {
-            base = 3;
-            s = s.add(1);
-        } else {
-            base -= 1;
-        }
     }
 
-    ungapped_data.length = q_end.offset_from(q_beg) as i32;
+    ungapped_data.length = q_end - q_beg;
     ungapped_data.score = score;
 }
 
@@ -294,7 +266,7 @@ pub unsafe fn s_nucl_ungapped_extend_exact(
 /// @param score_table Array containing precompute sums of
 ///                    match and mismatch scores [in]
 /// @param reduced_cutoff Score beyond which a rigorous extension is used [in]
-pub unsafe fn s_nucl_ungapped_extend(
+pub fn s_nucl_ungapped_extend(
     query: &BLAST_SequenceBlk,
     subject: &BLAST_SequenceBlk,
     matrix: &[ScoreRow],
@@ -303,18 +275,14 @@ pub unsafe fn s_nucl_ungapped_extend(
     s_off: i32,
     x: i32,
     ungapped_data: &mut BlastUngappedData,
-    score_table: *const i32,
+    score_table: &[i32; 256],
     reduced_cutoff: i32,
 ) {
-    let q_start: *const u8 = (*query).sequence.as_ptr();
-    let s_start: *const u8 = subject.sequence.as_ptr();
-    let mut q: *const u8;
-    let mut s: *const u8;
     let mut sum: i32;
     let mut score: i32;
-    let mut i: i32;
     let mut len: i32;
-    let mut new_q: *const u8;
+    /* an offset in the query */
+    let mut new_q: i32;
     let q_ext: i32;
     let s_ext: i32;
 
@@ -323,66 +291,52 @@ pub unsafe fn s_nucl_ungapped_extend(
     len = (COMPRESSION_RATIO - s_off % COMPRESSION_RATIO) % COMPRESSION_RATIO;
     q_ext = q_off + len;
     s_ext = s_off + len;
-    q = q_start.offset(q_ext as isize);
-    s = s_start.offset((s_ext / COMPRESSION_RATIO) as isize);
-    len = MIN(q_ext, s_ext) / COMPRESSION_RATIO;
+    let (q_before, q_after) = query.sequence.split_at(q_ext as usize);
+    /* A database index has hits in all of a sequence, also if this is only the part of it between two masks. Behind the end of the
+    sequence, where the original reads on, there is nothing to extend (BLAST-B079) */
+    let (s_before, s_after) = subject.sequence.split_at_checked((s_ext / COMPRESSION_RATIO) as usize).unwrap_or_default();
 
     score = 0;
     sum = 0;
-    new_q = q;
+    new_q = q_ext;
 
-    i = 0;
-    while i < len {
-        let s_byte: u8 = *s.sub(1);
-        let q_byte: u8 =
-            ((*q.sub(4) as i32) << 6 | (*q.sub(3) as i32) << 4 | (*q.sub(2) as i32) << 2 | *q.sub(1) as i32)
-                as u8;
-
-        sum += *score_table.add((q_byte ^ s_byte) as usize);
+    let mut q = q_ext;
+    /* as long as there are 4 bases in both */
+    for (bases, &s_byte) in q_before.as_rchunks().1.iter().rev().zip(s_before.iter().rev()) {
+        q -= 4;
+        sum += score_table[(s_pack_bases(bases) ^ s_byte) as usize];
         if sum > 0 {
-            new_q = q.sub(4);
+            new_q = q;
             score += sum;
             sum = 0;
         }
         if sum < x {
             break;
         }
-        s = s.sub(1);
-        q = q.sub(4);
-        i += 1;
     }
 
     /* record the start point of the extension */
-    ungapped_data.q_start = new_q.offset_from(q_start) as i32;
+    ungapped_data.q_start = new_q;
     ungapped_data.s_start = s_ext - (q_ext - ungapped_data.q_start);
 
     /* the right extension begins at the first bases not examined by the
     previous loop */
-    q = q_start.offset(q_ext as isize);
-    s = s_start.offset((s_ext / COMPRESSION_RATIO) as isize);
-    len = MIN((*query).length - q_ext, subject.length - s_ext) / COMPRESSION_RATIO;
+    len = MIN(query.length - q_ext, subject.length - s_ext) / COMPRESSION_RATIO;
     sum = 0;
-    new_q = q;
+    new_q = q_ext;
 
-    i = 0;
-    while i < len {
-        let s_byte: u8 = *s.add(0);
-        let q_byte: u8 =
-            ((*q.add(0) as i32) << 6 | (*q.add(1) as i32) << 4 | (*q.add(2) as i32) << 2 | *q.add(3) as i32)
-                as u8;
-
-        sum += *score_table.add((q_byte ^ s_byte) as usize);
+    q = q_ext;
+    for (bases, &s_byte) in q_after.as_chunks().0.iter().zip(s_after).take(MAX(len, 0) as usize) {
+        sum += score_table[(s_pack_bases(bases) ^ s_byte) as usize];
         if sum > 0 {
-            new_q = q.add(3);
+            new_q = q + 3;
             score += sum;
             sum = 0;
         }
         if sum < x {
             break;
         }
-        s = s.add(1);
-        q = q.add(4);
-        i += 1;
+        q += 4;
     }
 
     if score >= reduced_cutoff {
@@ -393,11 +347,14 @@ pub unsafe fn s_nucl_ungapped_extend(
         /* record the length and score of the extension. Make sure the
         alignment extends at least to s_match_end */
         ungapped_data.score = score;
-        ungapped_data.length = MAX(
-            (s_match_end - ungapped_data.s_start) as i64,
-            new_q.offset_from(q_start) as i64 - ungapped_data.q_start as i64 + 1,
-        ) as i32;
+        ungapped_data.length = MAX(s_match_end - ungapped_data.s_start, new_q - ungapped_data.q_start + 1);
     }
+}
+
+/// Four bases of the query in one byte, as in the subject
+#[inline(always)]
+fn s_pack_bases(q: &[u8; 4]) -> u8 {
+    ((q[0] as i32) << 6 | (q[1] as i32) << 4 | (q[2] as i32) << 2 | q[3] as i32) as u8
 }
 
 /// Attempt to retrieve information associated with diagonal diag.
@@ -686,7 +643,7 @@ pub fn s_type_of_word(
 /// @param init_hitlist The structure containing information about all
 ///                     initial hits [in] [out]
 /// @return 1 if hit was extended, 0 if not
-pub unsafe fn s_blastn_diag_table_extend_initial_hit(
+pub fn s_blastn_diag_table_extend_initial_hit(
     query: &BLAST_SequenceBlk,
     subject: &BLAST_SequenceBlk,
     mut q_off: i32,
@@ -699,7 +656,7 @@ pub unsafe fn s_blastn_diag_table_extend_initial_hit(
     lut: &LookupTableWrap,
     word_params: &BlastInitialWordParameters,
     matrix: &[ScoreRow],
-    diag_table: &BLAST_DiagTable,
+    diag_table: &mut BLAST_DiagTable,
     init_hitlist: &mut BlastInitHitList,
     check_masks: Boolean,
 ) -> i32 {
@@ -710,25 +667,24 @@ pub unsafe fn s_blastn_diag_table_extend_initial_hit(
     let mut s_end_pos: i32;
     let mut word_type: i32 = 0;
     let mut extended: i32 = 0;
-    let ungapped_data: *mut BlastUngappedData;
-    let mut dummy_ungapped_data: BlastUngappedData = core::mem::zeroed();
+    let mut ungapped_data = BlastUngappedData::default();
     let window_size: i32 = (*word_params.options).window_size;
     let mut hit_ready: i32 = 1;
     let last_hit: i32;
     let hit_saved: i32;
-    let hit_level_array: *mut DiagStruct;
-    let mut cutoffs: *const BlastUngappedCutoffs = null();
+    let hit_level_array: &mut [DiagStruct];
     let two_hits: Boolean = (window_size > 0) as Boolean;
     let mut off_found: Boolean = FALSE;
     let mut delta: i32 = MIN((*word_params.options).scan_range, window_size - word_length);
 
-    hit_level_array = diag_table.levels();
-    debug_assert!(!hit_level_array.is_null());
+    hit_level_array = diag_table.hit_level_array.as_deref_mut().expect("the table has been made");
+    /* there are none without a window */
+    let hit_len_array: &mut [u8] = diag_table.hit_len_array.as_deref_mut().unwrap_or_default();
 
     diag = s_off + diag_table.diag_array_length - q_off;
     real_diag = diag & diag_table.diag_mask;
-    last_hit = (*hit_level_array.offset(real_diag as isize)).last_hit();
-    hit_saved = (*hit_level_array.offset(real_diag as isize)).flag() as i32;
+    last_hit = hit_level_array[real_diag as usize].last_hit();
+    hit_saved = hit_level_array[real_diag as usize].flag() as i32;
     s_end = s_off + word_length;
     s_off_pos = s_off + diag_table.offset;
     s_end_pos = s_end + diag_table.offset;
@@ -775,15 +731,15 @@ pub unsafe fn s_blastn_diag_table_extend_initial_hit(
             delta_ = 1;
             while delta_ <= delta {
                 let mut off_diag: i32 = orig_diag + delta_ & diag_table.diag_mask;
-                let mut off_s_end: i32 = (*hit_level_array.offset(off_diag as isize)).last_hit();
-                let mut off_s_l: i32 = *diag_table.lengths().offset(off_diag as isize) as i32;
+                let mut off_s_end: i32 = hit_level_array[off_diag as usize].last_hit();
+                let mut off_s_l: i32 = hit_len_array[off_diag as usize] as i32;
                 if off_s_l != 0 && off_s_end - delta_ >= s_a && off_s_end - off_s_l <= s_b {
                     off_found = TRUE;
                     break;
                 }
                 off_diag = orig_diag - delta_ & diag_table.diag_mask;
-                off_s_end = (*hit_level_array.offset(off_diag as isize)).last_hit();
-                off_s_l = *diag_table.lengths().offset(off_diag as isize) as i32;
+                off_s_end = hit_level_array[off_diag as usize].last_hit();
+                off_s_l = hit_len_array[off_diag as usize] as i32;
                 if off_s_l != 0 && off_s_end >= s_a && off_s_end - off_s_l + delta_ <= s_b {
                     off_found = TRUE;
                     break;
@@ -822,8 +778,7 @@ pub unsafe fn s_blastn_diag_table_extend_initial_hit(
     if hit_ready != 0 {
         if word_params.ungapped_extension != 0 {
             let context: i32 = b_search_context_info(q_off, query_info);
-            cutoffs = word_params.cutoffs.as_ptr().offset(context as isize);
-            ungapped_data = &raw mut dummy_ungapped_data;
+            let cutoffs = &word_params.cutoffs[context as usize];
 
             /*
              * Skip use of the scoring table and go straight to the matrix
@@ -840,8 +795,8 @@ pub unsafe fn s_blastn_diag_table_extend_initial_hit(
                     matrix,
                     q_off,
                     s_off,
-                    -(*cutoffs).x_dropoff,
-                    &mut *ungapped_data,
+                    -cutoffs.x_dropoff,
+                    &mut ungapped_data,
                 );
             } else {
                 s_nucl_ungapped_extend(
@@ -851,16 +806,16 @@ pub unsafe fn s_blastn_diag_table_extend_initial_hit(
                     q_off,
                     s_end,
                     s_off,
-                    -(*cutoffs).x_dropoff,
-                    &mut *ungapped_data,
-                    (&raw const word_params.nucl_score_table).cast(),
-                    (*cutoffs).reduced_nucl_cutoff_score,
+                    -cutoffs.x_dropoff,
+                    &mut ungapped_data,
+                    &word_params.nucl_score_table,
+                    cutoffs.reduced_nucl_cutoff_score,
                 );
             }
 
-            if off_found != 0 || (*ungapped_data).score >= (*cutoffs).cutoff_score {
-                blast_save_initial_hit(init_hitlist, q_off, s_off, Some(*ungapped_data));
-                s_end_pos = (*ungapped_data).length + (*ungapped_data).s_start + diag_table.offset;
+            if off_found != 0 || ungapped_data.score >= cutoffs.cutoff_score {
+                blast_save_initial_hit(init_hitlist, q_off, s_off, Some(ungapped_data));
+                s_end_pos = ungapped_data.length + ungapped_data.s_start + diag_table.offset;
             } else {
                 hit_ready = 0;
             }
@@ -869,10 +824,10 @@ pub unsafe fn s_blastn_diag_table_extend_initial_hit(
         }
     }
 
-    (*hit_level_array.offset(real_diag as isize)).set_last_hit(s_end_pos);
-    (*hit_level_array.offset(real_diag as isize)).set_flag(hit_ready as u32);
+    hit_level_array[real_diag as usize].set_last_hit(s_end_pos);
+    hit_level_array[real_diag as usize].set_flag(hit_ready as u32);
     if two_hits != 0 {
-        *diag_table.lengths().offset(real_diag as isize) =
+        hit_len_array[real_diag as usize] =
             (if hit_ready != 0 { 0 } else { s_end_pos - s_off_pos }) as u8;
     }
 
@@ -899,7 +854,7 @@ pub unsafe fn s_blastn_diag_table_extend_initial_hit(
 /// @param init_hitlist The structure containing information about all
 ///                     initial hits [in] [out]
 /// @return 1 if hit was extended, 0 if not
-pub unsafe fn s_blastn_diag_hash_extend_initial_hit(
+pub fn s_blastn_diag_hash_extend_initial_hit(
     query: &BLAST_SequenceBlk,
     subject: &BLAST_SequenceBlk,
     mut q_off: i32,
@@ -923,13 +878,11 @@ pub unsafe fn s_blastn_diag_hash_extend_initial_hit(
     let mut s_l: i32 = 0;
     let mut word_type: i32 = 0;
     let mut extended: i32 = 0;
-    let ungapped_data: *mut BlastUngappedData;
-    let mut dummy_ungapped_data: BlastUngappedData = core::mem::zeroed();
+    let mut ungapped_data = BlastUngappedData::default();
     let window_size: i32 = (*word_params.options).window_size;
     let mut hit_ready: i32 = 1;
     let mut last_hit: i32 = 0;
     let mut hit_saved: i32 = 0;
-    let mut cutoffs: *const BlastUngappedCutoffs = null();
     let two_hits: Boolean = (window_size > 0) as Boolean;
     let mut off_found: Boolean = FALSE;
     let mut delta: i32 = MIN((*word_params.options).scan_range, window_size - word_length);
@@ -1047,8 +1000,7 @@ pub unsafe fn s_blastn_diag_hash_extend_initial_hit(
         if word_params.ungapped_extension != 0 {
             /* Perform ungapped extension */
             let context: i32 = b_search_context_info(q_off, query_info);
-            cutoffs = word_params.cutoffs.as_ptr().offset(context as isize);
-            ungapped_data = &raw mut dummy_ungapped_data;
+            let cutoffs = &word_params.cutoffs[context as usize];
 
             /*
              * Skip use of the scoring table and go straight to the matrix
@@ -1065,8 +1017,8 @@ pub unsafe fn s_blastn_diag_hash_extend_initial_hit(
                     matrix,
                     q_off,
                     s_off,
-                    -(*cutoffs).x_dropoff,
-                    &mut *ungapped_data,
+                    -cutoffs.x_dropoff,
+                    &mut ungapped_data,
                 );
             } else {
                 s_nucl_ungapped_extend(
@@ -1076,16 +1028,16 @@ pub unsafe fn s_blastn_diag_hash_extend_initial_hit(
                     q_off,
                     s_end,
                     s_off,
-                    -(*cutoffs).x_dropoff,
-                    &mut *ungapped_data,
-                    (&raw const word_params.nucl_score_table).cast(),
-                    (*cutoffs).reduced_nucl_cutoff_score,
+                    -cutoffs.x_dropoff,
+                    &mut ungapped_data,
+                    &word_params.nucl_score_table,
+                    cutoffs.reduced_nucl_cutoff_score,
                 );
             }
 
-            if off_found != 0 || (*ungapped_data).score >= (*cutoffs).cutoff_score {
-                blast_save_initial_hit(init_hitlist, q_off, s_off, Some(*ungapped_data));
-                s_end_pos = (*ungapped_data).length + (*ungapped_data).s_start + hash_table.offset;
+            if off_found != 0 || ungapped_data.score >= cutoffs.cutoff_score {
+                blast_save_initial_hit(init_hitlist, q_off, s_off, Some(ungapped_data));
+                s_end_pos = ungapped_data.length + ungapped_data.s_start + hash_table.offset;
             } else {
                 hit_ready = 0;
             }
@@ -1123,8 +1075,8 @@ pub unsafe fn s_blastn_diag_hash_extend_initial_hit(
 ///                     Must be allocated outside of this function [in] [out]
 /// @param s_range The subject range [in]
 /// @return Number of hits extended.
-pub unsafe fn s_blast_na_extend_direct(
-    offset_pairs: *const BlastOffsetPair,
+pub fn s_blast_na_extend_direct(
+    offset_pairs: &[BlastOffsetPair],
     num_hits: i32,
     word_params: &BlastInitialWordParameters,
     lookup_wrap: &LookupTableWrap,
@@ -1157,8 +1109,8 @@ pub unsafe fn s_blast_na_extend_direct(
 
     if word_params.container_type == eDiagHash {
         while index < num_hits {
-            let s_offset: i32 = (*offset_pairs.offset(index as isize)).qs_offsets.s_off as i32;
-            let q_offset: i32 = (*offset_pairs.offset(index as isize)).qs_offsets.q_off as i32;
+            let s_offset: i32 = offset_pairs[index as usize].qs().s_off as i32;
+            let q_offset: i32 = offset_pairs[index as usize].qs().q_off as i32;
 
             hits_extended += s_blastn_diag_hash_extend_initial_hit(
                 query,
@@ -1173,7 +1125,7 @@ pub unsafe fn s_blast_na_extend_direct(
                 lookup_wrap,
                 word_params,
                 matrix,
-                &mut *ptr_mut(&mut ewp.hash_table),
+                ewp.hash_table.as_deref_mut().expect("the parameters say so"),
                 init_hitlist,
                 check_masks,
             );
@@ -1181,8 +1133,8 @@ pub unsafe fn s_blast_na_extend_direct(
         }
     } else {
         while index < num_hits {
-            let s_offset: i32 = (*offset_pairs.offset(index as isize)).qs_offsets.s_off as i32;
-            let q_offset: i32 = (*offset_pairs.offset(index as isize)).qs_offsets.q_off as i32;
+            let s_offset: i32 = offset_pairs[index as usize].qs().s_off as i32;
+            let q_offset: i32 = offset_pairs[index as usize].qs().q_off as i32;
 
             hits_extended += s_blastn_diag_table_extend_initial_hit(
                 query,
@@ -1197,7 +1149,7 @@ pub unsafe fn s_blast_na_extend_direct(
                 lookup_wrap,
                 word_params,
                 matrix,
-                &*ptr_mut(&mut ewp.diag_table),
+                ewp.diag_table.as_deref_mut().expect("there is no hash table"),
                 init_hitlist,
                 check_masks,
             );
@@ -1205,6 +1157,18 @@ pub unsafe fn s_blast_na_extend_direct(
         }
     }
     hits_extended
+}
+
+/// A base of the query. Beyond its ends are sentinels, which are not a base of the subject.
+#[inline(always)]
+pub fn s_query_base(query: &[u8], at: i32) -> u8 {
+    query.get(at as usize).copied().unwrap_or(15)
+}
+
+/// A base of the compressed subject
+#[inline(always)]
+fn s_subject_base(subject: &[u8], at: i32) -> u8 {
+    subject[at as usize / COMPRESSION_RATIO as usize] << 2 * (at % COMPRESSION_RATIO) >> 6
 }
 
 /// Perform exact match extensions on the hits retrieved from
@@ -1225,8 +1189,8 @@ pub unsafe fn s_blast_na_extend_direct(
 ///                     Must be allocated outside of this function [in] [out]
 /// @param s_range The subject range [in]
 /// @return Number of hits extended.
-pub unsafe fn s_blast_na_extend(
-    offset_pairs: *const BlastOffsetPair,
+pub fn s_blast_na_extend(
+    offset_pairs: &[BlastOffsetPair],
     num_hits: i32,
     word_params: &BlastInitialWordParameters,
     lookup_wrap: &LookupTableWrap,
@@ -1271,24 +1235,20 @@ pub unsafe fn s_blast_na_extend(
     is critical to reduce as much as possible all work that is not the
     actual examination of sequence data */
     while index < num_hits {
-        let mut s_offset: i32 = (*offset_pairs.offset(index as isize)).qs_offsets.s_off as i32;
-        let mut q_offset: i32 = (*offset_pairs.offset(index as isize)).qs_offsets.q_off as i32;
+        let mut s_offset: i32 = offset_pairs[index as usize].qs().s_off as i32;
+        let mut q_offset: i32 = offset_pairs[index as usize].qs().q_off as i32;
 
         /* begin with the left extension; the initialization is slightly
         faster. Point to the first base of the lookup table hit and
         work backwards */
         let mut ext_left: i32 = 0;
         let mut s_off: i32 = s_offset;
-        let mut q: *const u8 = query.sequence.as_ptr().offset(q_offset as isize);
-        let mut s: *const u8 = subject.sequence.as_ptr().offset((s_off / COMPRESSION_RATIO) as isize);
+        let mut q: i32 = q_offset;
 
         while ext_left < MIN(ext_to, s_offset) {
             s_off -= 1;
-            q = q.sub(1);
-            if s_off % COMPRESSION_RATIO == 3 {
-                s = s.sub(1);
-            }
-            if ((*s as i32) << 2 * (s_off % COMPRESSION_RATIO)) as u8 as i32 >> 6 != *q as i32 {
+            q -= 1;
+            if s_subject_base(&subject.sequence, s_off) != s_query_base(&query.sequence, q) {
                 break;
             }
             ext_left += 1;
@@ -1304,18 +1264,14 @@ pub unsafe fn s_blast_na_extend(
                 index += 1;
                 continue;
             }
-            q = query.sequence.as_ptr().offset(q_offset as isize).offset(lut_word_length as isize);
-            s = subject.sequence.as_ptr().offset((s_off / COMPRESSION_RATIO) as isize);
+            q = q_offset + lut_word_length;
 
             while ext_right < ext_to - ext_left {
-                if ((*s as i32) << 2 * (s_off % COMPRESSION_RATIO)) as u8 as i32 >> 6 != *q as i32 {
+                if s_subject_base(&subject.sequence, s_off) != s_query_base(&query.sequence, q) {
                     break;
                 }
                 s_off += 1;
-                q = q.add(1);
-                if s_off % COMPRESSION_RATIO == 0 {
-                    s = s.add(1);
-                }
+                q += 1;
                 ext_right += 1;
             }
 
@@ -1345,7 +1301,7 @@ pub unsafe fn s_blast_na_extend(
                 lookup_wrap,
                 word_params,
                 matrix,
-                &mut *ptr_mut(&mut ewp.hash_table),
+                ewp.hash_table.as_deref_mut().expect("the parameters say so"),
                 init_hitlist,
                 check_masks,
             );
@@ -1363,7 +1319,7 @@ pub unsafe fn s_blast_na_extend(
                 lookup_wrap,
                 word_params,
                 matrix,
-                &*ptr_mut(&mut ewp.diag_table),
+                ewp.diag_table.as_deref_mut().expect("there is no hash table"),
                 init_hitlist,
                 check_masks,
             );
@@ -1391,8 +1347,8 @@ pub unsafe fn s_blast_na_extend(
 ///                     Must be allocated outside of this function [in] [out]
 /// @param s_range The subject range [in]
 /// @return Number of hits extended.
-pub unsafe fn s_blast_na_extend_aligned(
-    offset_pairs: *const BlastOffsetPair,
+pub fn s_blast_na_extend_aligned(
+    offset_pairs: &[BlastOffsetPair],
     num_hits: i32,
     word_params: &BlastInitialWordParameters,
     lookup_wrap: &LookupTableWrap,
@@ -1437,8 +1393,8 @@ pub unsafe fn s_blast_na_extend_aligned(
     is critical to reduce as much as possible all work that is not the
     actual examination of sequence data */
     while index < num_hits {
-        let mut s_offset: i32 = (*offset_pairs.offset(index as isize)).qs_offsets.s_off as i32;
-        let mut q_offset: i32 = (*offset_pairs.offset(index as isize)).qs_offsets.q_off as i32;
+        let mut s_offset: i32 = offset_pairs[index as usize].qs().s_off as i32;
+        let mut q_offset: i32 = offset_pairs[index as usize].qs().q_off as i32;
 
         /* begin with the left extension; the initialization is slightly
         faster. q below points to the first base of the lookup table hit
@@ -1446,26 +1402,26 @@ pub unsafe fn s_blast_na_extend_aligned(
         guaranteed to be aligned on a byte boundary) */
         let mut ext_left: i32 = 0;
         let mut ext_max: i32 = MIN(ext_to, s_offset);
-        let mut q: *const u8 = query.sequence.as_ptr().offset(q_offset as isize);
-        let mut s: *const u8 = subject.sequence.as_ptr().offset((s_offset / COMPRESSION_RATIO) as isize);
+        let mut q: i32 = q_offset;
+        let mut s: usize = (s_offset / COMPRESSION_RATIO) as usize;
 
         while ext_left < ext_max {
-            let byte: u8 = *s.sub(1);
+            let byte: u8 = subject.sequence[s - 1];
 
-            if byte & 3 != *q.sub(1) || pre_inc!(ext_left) == ext_max {
+            if byte & 3 != s_query_base(&query.sequence, q - 1) || { ext_left += 1; ext_left == ext_max } {
                 break;
             }
-            if byte as i32 >> 2 & 3 != *q.sub(2) as i32 || pre_inc!(ext_left) == ext_max {
+            if byte >> 2 & 3 != s_query_base(&query.sequence, q - 2) || { ext_left += 1; ext_left == ext_max } {
                 break;
             }
-            if byte as i32 >> 4 & 3 != *q.sub(3) as i32 || pre_inc!(ext_left) == ext_max {
+            if byte >> 4 & 3 != s_query_base(&query.sequence, q - 3) || { ext_left += 1; ext_left == ext_max } {
                 break;
             }
-            if byte as i32 >> 6 != *q.sub(4) as i32 {
+            if byte >> 6 != s_query_base(&query.sequence, q - 4) {
                 break;
             }
-            s = s.sub(1);
-            q = q.sub(4);
+            s -= 1;
+            q -= 4;
             ext_left += 1;
         }
 
@@ -1479,26 +1435,26 @@ pub unsafe fn s_blast_na_extend_aligned(
                 index += 1;
                 continue;
             }
-            q = query.sequence.as_ptr().offset(q_offset as isize).offset(lut_word_length as isize);
-            s = subject.sequence.as_ptr().offset(((s_offset + lut_word_length) / COMPRESSION_RATIO) as isize);
+            q = q_offset + lut_word_length;
+            s = ((s_offset + lut_word_length) / COMPRESSION_RATIO) as usize;
 
             while ext_right < ext_max {
-                let byte: u8 = *s.add(0);
+                let byte: u8 = subject.sequence[s];
 
-                if byte as i32 >> 6 != *q.add(0) as i32 || pre_inc!(ext_right) == ext_max {
+                if byte >> 6 != s_query_base(&query.sequence, q) || { ext_right += 1; ext_right == ext_max } {
                     break;
                 }
-                if byte as i32 >> 4 & 3 != *q.add(1) as i32 || pre_inc!(ext_right) == ext_max {
+                if byte >> 4 & 3 != s_query_base(&query.sequence, q + 1) || { ext_right += 1; ext_right == ext_max } {
                     break;
                 }
-                if byte as i32 >> 2 & 3 != *q.add(2) as i32 || pre_inc!(ext_right) == ext_max {
+                if byte >> 2 & 3 != s_query_base(&query.sequence, q + 2) || { ext_right += 1; ext_right == ext_max } {
                     break;
                 }
-                if byte & 3 != *q.add(3) {
+                if byte & 3 != s_query_base(&query.sequence, q + 3) {
                     break;
                 }
-                s = s.add(1);
-                q = q.add(4);
+                s += 1;
+                q += 4;
                 ext_right += 1;
             }
 
@@ -1528,7 +1484,7 @@ pub unsafe fn s_blast_na_extend_aligned(
                 lookup_wrap,
                 word_params,
                 matrix,
-                &mut *ptr_mut(&mut ewp.hash_table),
+                ewp.hash_table.as_deref_mut().expect("the parameters say so"),
                 init_hitlist,
                 check_masks,
             );
@@ -1546,7 +1502,7 @@ pub unsafe fn s_blast_na_extend_aligned(
                 lookup_wrap,
                 word_params,
                 matrix,
-                &*ptr_mut(&mut ewp.diag_table),
+                ewp.diag_table.as_deref_mut().expect("there is no hash table"),
                 init_hitlist,
                 check_masks,
             );
@@ -1613,8 +1569,8 @@ pub static s_ExactMatchExtendRight: [u8; 256] = [
 ///                     Must be allocated outside of this function [in] [out]
 /// @param s_range The subject range [in]
 /// @return Number of hits extended.
-pub unsafe fn s_blast_small_na_extend_aligned_one_byte(
-    offset_pairs: *const BlastOffsetPair,
+pub fn s_blast_small_na_extend_aligned_one_byte(
+    offset_pairs: &[BlastOffsetPair],
     num_hits: i32,
     word_params: &BlastInitialWordParameters,
     lookup_wrap: &LookupTableWrap,
@@ -1633,12 +1589,13 @@ pub unsafe fn s_blast_small_na_extend_aligned_one_byte(
     let word_length: i32 = (*lut).word_length;
     let lut_word_length: i32 = (*lut).lut_word_length;
     let ext_to: i32 = word_length - lut_word_length;
-    let q: *const u8 = query.compressed_nuc_seq.as_ptr();
-    let s: *const u8 = subject.sequence.as_ptr();
+    /* begins with the 3 bytes before the sequence */
+    let q: &[u8] = &query.compressed_nuc_seq_start;
+    let s: &[u8] = &subject.sequence;
 
     while index < num_hits {
-        let mut s_offset: i32 = (*offset_pairs.offset(index as isize)).qs_offsets.s_off as i32;
-        let mut q_offset: i32 = (*offset_pairs.offset(index as isize)).qs_offsets.q_off as i32;
+        let mut s_offset: i32 = offset_pairs[index as usize].qs().s_off as i32;
+        let mut q_offset: i32 = offset_pairs[index as usize].qs().q_off as i32;
         let mut ext_left: i32 = 0;
 
         let context: i32 = b_search_context_info(q_offset, query_info);
@@ -1651,16 +1608,17 @@ pub unsafe fn s_blast_small_na_extend_aligned_one_byte(
         technically be negative, but the compressed version
         of the query has extra pad bytes before q[0] */
         if s_offset > 0 && q_offset > 0 {
-            let q_byte: u8 = *q.offset((q_offset - 4) as isize);
-            let s_byte: u8 = *s.offset((s_offset / COMPRESSION_RATIO - 1) as isize);
+            let q_byte: u8 = q[(q_offset - 4 + 3) as usize];
+            let s_byte: u8 = s[(s_offset / COMPRESSION_RATIO - 1) as usize];
             ext_left = s_ExactMatchExtendLeft[(q_byte ^ s_byte) as usize] as i32;
             ext_left = MIN(MIN(ext_left, ext_to), q_offset - q_start);
         }
 
         /* look for up to 4 exact matches to the right of the seed */
         if ext_left < ext_to && q_offset + lut_word_length < query.length {
-            let q_byte: u8 = *q.offset((q_offset + lut_word_length) as isize);
-            let s_byte: u8 = *s.offset(((s_offset + lut_word_length) / COMPRESSION_RATIO) as isize);
+            let q_byte: u8 = q[(q_offset + lut_word_length + 3) as usize];
+            /* of no consequence at the end of the sequence, where the original reads the next byte */
+            let s_byte: u8 = s.get(((s_offset + lut_word_length) / COMPRESSION_RATIO) as usize).copied().unwrap_or(0);
             let mut ext_right: i32 = s_ExactMatchExtendRight[(q_byte ^ s_byte) as usize] as i32;
             ext_right = MIN(
                 MIN(ext_right as u32, s_range - (s_offset + lut_word_length) as u32),
@@ -1689,7 +1647,7 @@ pub unsafe fn s_blast_small_na_extend_aligned_one_byte(
                 lookup_wrap,
                 word_params,
                 matrix,
-                &mut *ptr_mut(&mut ewp.hash_table),
+                ewp.hash_table.as_deref_mut().expect("the parameters say so"),
                 init_hitlist,
                 TRUE,
             );
@@ -1707,7 +1665,7 @@ pub unsafe fn s_blast_small_na_extend_aligned_one_byte(
                 lookup_wrap,
                 word_params,
                 matrix,
-                &*ptr_mut(&mut ewp.diag_table),
+                ewp.diag_table.as_deref_mut().expect("there is no hash table"),
                 init_hitlist,
                 TRUE,
             );
@@ -1735,8 +1693,8 @@ pub unsafe fn s_blast_small_na_extend_aligned_one_byte(
 ///                     Must be allocated outside of this function [in] [out]
 /// @param s_range The subject range [in]
 /// @return Number of hits extended.
-pub unsafe fn s_blast_small_na_extend(
-    offset_pairs: *const BlastOffsetPair,
+pub fn s_blast_small_na_extend(
+    offset_pairs: &[BlastOffsetPair],
     num_hits: i32,
     word_params: &BlastInitialWordParameters,
     lookup_wrap: &LookupTableWrap,
@@ -1754,12 +1712,13 @@ pub unsafe fn s_blast_small_na_extend(
     let lut = lookup_wrap.table::<BlastSmallNaLookupTable>();
     let word_length: i32 = (*lut).word_length;
     let lut_word_length: i32 = (*lut).lut_word_length;
-    let q: *const u8 = query.compressed_nuc_seq.as_ptr();
-    let s: *const u8 = subject.sequence.as_ptr();
+    /* begins with the 3 bytes before the sequence */
+    let q: &[u8] = &query.compressed_nuc_seq_start;
+    let s: &[u8] = &subject.sequence;
 
     while index < num_hits {
-        let mut s_offset: i32 = (*offset_pairs.offset(index as isize)).qs_offsets.s_off as i32;
-        let mut q_offset: i32 = (*offset_pairs.offset(index as isize)).qs_offsets.q_off as i32;
+        let mut s_offset: i32 = offset_pairs[index as usize].qs().s_off as i32;
+        let mut q_offset: i32 = offset_pairs[index as usize].qs().q_off as i32;
         let mut s_off: i32;
         let mut q_off: i32;
         let mut ext_left: i32 = 0;
@@ -1785,8 +1744,8 @@ pub unsafe fn s_blast_small_na_extend(
         q_off = q_offset;
 
         while ext_left < ext_max {
-            let q_byte: u8 = *q.offset((q_off - 4) as isize);
-            let s_byte: u8 = *s.offset((s_off / COMPRESSION_RATIO - 1) as isize);
+            let q_byte: u8 = q[(q_off - 4 + 3) as usize];
+            let s_byte: u8 = s[(s_off / COMPRESSION_RATIO - 1) as usize];
             let bases: u8 = s_ExactMatchExtendLeft[(q_byte ^ s_byte) as usize];
             ext_left += bases as i32;
             if bases < 4 {
@@ -1804,8 +1763,8 @@ pub unsafe fn s_blast_small_na_extend(
         ext_max = MIN(MIN((word_length - ext_left) as u32, s_range - s_off as u32), (q_range - q_off) as u32)
             as i32;
         while ext_right < ext_max {
-            let q_byte: u8 = *q.offset(q_off as isize);
-            let s_byte: u8 = *s.offset((s_off / COMPRESSION_RATIO) as isize);
+            let q_byte: u8 = q[(q_off + 3) as usize];
+            let s_byte: u8 = s[(s_off / COMPRESSION_RATIO) as usize];
             let bases: u8 = s_ExactMatchExtendRight[(q_byte ^ s_byte) as usize];
             ext_right += bases as i32;
             if bases < 4 {
@@ -1838,7 +1797,7 @@ pub unsafe fn s_blast_small_na_extend(
                 lookup_wrap,
                 word_params,
                 matrix,
-                &mut *ptr_mut(&mut ewp.hash_table),
+                ewp.hash_table.as_deref_mut().expect("the parameters say so"),
                 init_hitlist,
                 TRUE,
             );
@@ -1856,7 +1815,7 @@ pub unsafe fn s_blast_small_na_extend(
                 lookup_wrap,
                 word_params,
                 matrix,
-                &*ptr_mut(&mut ewp.diag_table),
+                ewp.diag_table.as_deref_mut().expect("there is no hash table"),
                 init_hitlist,
                 TRUE,
             );
@@ -1867,7 +1826,7 @@ pub unsafe fn s_blast_small_na_extend(
 }
 
 /// Description in na_ungapped.h
-pub unsafe fn blast_na_word_finder(
+pub fn blast_na_word_finder(
     subject: &BLAST_SequenceBlk,
     query: &BLAST_SequenceBlk,
     query_info: &BlastQueryInfo,
@@ -1880,7 +1839,6 @@ pub unsafe fn blast_na_word_finder(
     init_hitlist: &mut BlastInitHitList,
     ungapped_stats: Option<&mut BlastUngappedStats>,
 ) -> i16 {
-    let offset_pairs: *mut BlastOffsetPair = offset_pairs.as_mut_ptr();
     let mut hitsfound: i32;
     let mut total_hits: i32 = 0;
     let mut hits_extended: i32 = 0;
@@ -1947,12 +1905,12 @@ pub unsafe fn blast_na_word_finder(
     debug_assert!(extend.is_some());
 
     while s_determine_scanning_offsets(subject, word_length, lut_word_length, &mut scan_range) != 0 {
-        hitsfound = (scansub.unwrap_unchecked())(
+        hitsfound = (scansub.unwrap())(
             lookup_wrap,
             subject,
             offset_pairs,
             max_hits,
-            &raw mut scan_range[1],
+            scan_range.last_chunk_mut().unwrap(),
         );
 
         if hitsfound == 0 {
@@ -1960,8 +1918,8 @@ pub unsafe fn blast_na_word_finder(
         }
 
         total_hits += hitsfound;
-        hits_extended += (extend.unwrap_unchecked())(
-            &*offset_pairs,
+        hits_extended += (extend.unwrap())(
+            offset_pairs,
             hitsfound,
             word_params,
             lookup_wrap,
@@ -1986,7 +1944,7 @@ pub unsafe fn blast_na_word_finder(
     0
 }
 
-pub unsafe fn mb_indexed_word_finder(
+pub fn mb_indexed_word_finder(
     subject: &BLAST_SequenceBlk,
     query: &BLAST_SequenceBlk,
     query_info: &BlastQueryInfo,
@@ -2001,8 +1959,7 @@ pub unsafe fn mb_indexed_word_finder(
 ) -> i16 {
     /* index of the next hit to keep */
     let mut new_hsp: usize = 0;
-    let mut dummy_ungapped_data: BlastUngappedData = core::mem::zeroed();
-    let mut e: *mut ir_hash_entry = null_mut();
+    let mut dummy_ungapped_data = BlastUngappedData::default();
     let word_size: u32;
     let mut q_off: u32;
     let mut s_off: u32;
@@ -2011,7 +1968,6 @@ pub unsafe fn mb_indexed_word_finder(
     let oid: i32 = subject.oid;
     let chunk: i32 = subject.chunk;
     let mut context: i32;
-    let mut cutoffs: *const BlastUngappedCutoffs;
     let check_oid: T_MB_IdbCheckOid =
         lookup_wrap.check_index_oid;
     let get_results: T_MB_IdbGetResults =
@@ -2021,7 +1977,7 @@ pub unsafe fn mb_indexed_word_finder(
     /* In the case oid belongs to the non-indexed part of the
     database, route the call to the original word finder.
     */
-    if (check_oid.unwrap_unchecked())(oid, &raw mut last_vol_idx) == eNotIndexed as i32 {
+    if (check_oid.expect("there is an index"))(oid, &mut last_vol_idx) == eNotIndexed as i32 {
         return blast_na_word_finder(
             subject,
             query,
@@ -2039,7 +1995,7 @@ pub unsafe fn mb_indexed_word_finder(
 
     debug_assert!(get_results.is_some());
     /*lookup_wrap->lut, */
-    word_size = (get_results.unwrap_unchecked())(oid, chunk, init_hitlist) as u32;
+    word_size = (get_results.expect("there is an index"))(oid, chunk, init_hitlist) as u32;
 
     if word_size > 0 && word_params.ungapped_extension != 0 {
         let mut hash = ir_hash_create();
@@ -2051,11 +2007,11 @@ pub unsafe fn mb_indexed_word_finder(
             s_off = hsp.offsets.qs().s_off;
             diag = IR_DIAG(q_off, s_off);
             key = IR_KEY(diag);
-            e = IR_LOCATE(&raw mut *hash, diag, key);
-            if !e.is_null() {
-                if q_off + word_size - 1 > (*e).diag_data.qend {
+            {
+                let e = IR_LOCATE(&mut hash, diag, key);
+                if q_off + word_size - 1 > e.diag_data.qend {
                     context = b_search_context_info(q_off as i32, query_info);
-                    cutoffs = word_params.cutoffs.as_ptr().offset(context as isize);
+                    let cutoffs = &word_params.cutoffs[context as usize];
                     s_nucl_ungapped_extend(
                         query,
                         subject,
@@ -2063,26 +2019,23 @@ pub unsafe fn mb_indexed_word_finder(
                         q_off as i32,
                         (s_off + word_size) as i32,
                         s_off as i32,
-                        -(*cutoffs).x_dropoff,
+                        -cutoffs.x_dropoff,
                         &mut dummy_ungapped_data,
-                        (&raw const word_params.nucl_score_table).cast(),
-                        (*cutoffs).reduced_nucl_cutoff_score,
+                        &word_params.nucl_score_table,
+                        cutoffs.reduced_nucl_cutoff_score,
                     );
 
-                    if dummy_ungapped_data.score >= (*cutoffs).cutoff_score {
+                    if dummy_ungapped_data.score >= cutoffs.cutoff_score {
                         hsps[new_hsp] = BlastInitHSP { ungapped_data: Some(dummy_ungapped_data), ..hsp };
                         new_hsp += 1;
                     }
 
-                    if (*e).diag_data.diag != diag {
-                        (*e).diag_data.diag = diag;
+                    if e.diag_data.diag != diag {
+                        e.diag_data.diag = diag;
                     }
-                    (*e).diag_data.qend =
+                    e.diag_data.qend =
                         (dummy_ungapped_data.q_start + dummy_ungapped_data.length - 1) as u32;
                 }
-            } else {
-                hsps[new_hsp] = hsp;
-                new_hsp += 1;
             }
         }
 
@@ -2165,7 +2118,7 @@ pub fn mapper_word_hits_new(query: &BLAST_SequenceBlk, query_info: &BlastQueryIn
     })
 }
 
-pub unsafe fn jumper_na_word_finder(
+pub fn jumper_na_word_finder(
     subject: &BLAST_SequenceBlk,
     query: &BLAST_SequenceBlk,
     query_info: &BlastQueryInfo,
@@ -2174,7 +2127,7 @@ pub unsafe fn jumper_na_word_finder(
     score_params: &BlastScoringParameters,
     hit_params: &BlastHitSavingParameters,
     offset_pairs: &mut [BlastOffsetPair],
-    word_hits: *mut MapperWordHits,
+    mut word_hits: Option<&mut MapperWordHits>,
     max_hits: i32,
     gap_align: &mut BlastGapAlignStruct,
     _init_hitlist: &mut BlastInitHitList,
@@ -2182,7 +2135,6 @@ pub unsafe fn jumper_na_word_finder(
     mut ungapped_stats: Option<&mut BlastUngappedStats>,
     mut gapped_stats: Option<&mut BlastGappedStats>,
 ) -> i16 {
-    let offset_pairs: *mut BlastOffsetPair = offset_pairs.as_mut_ptr();
     let mut hitsfound: i32;
     let mut total_hits: i32 = 0;
     let mut hits_extended: i32 = 0;
@@ -2196,7 +2148,7 @@ pub unsafe fn jumper_na_word_finder(
 
     let hsp_list = hsp_list_ptr.get_or_insert_with(|| blast_hsp_list_new(blast_hsp_num_max(TRUE, &*hit_params.options)));
 
-    if let Some(word_hits) = word_hits.as_mut() {
+    if let Some(word_hits) = &mut word_hits {
         word_hits.num.fill(0);
     }
 
@@ -2248,7 +2200,7 @@ pub unsafe fn jumper_na_word_finder(
 
     debug_assert!(scansub.is_some());
 
-    if let Some(word_hits) = word_hits.as_mut() {
+    if let Some(word_hits) = &mut word_hits {
         word_hits.last_pos.fill(0);
     }
 
@@ -2257,24 +2209,24 @@ pub unsafe fn jumper_na_word_finder(
     }
     let s_index: Option<&SubjectIndex> = subject_index.as_deref();
     while s_determine_scanning_offsets(subject, word_length, lut_word_length, &mut scan_range) != 0 {
-        hitsfound = (scansub.unwrap_unchecked())(
+        hitsfound = (scansub.unwrap())(
             lookup_wrap,
             subject,
             offset_pairs,
             max_hits,
-            &raw mut scan_range[1],
+            scan_range.last_chunk_mut().unwrap(),
         );
 
         if hitsfound >= 0 {
             /* if the extended word hits structure is allocated */
-            if let Some(word_hits) = word_hits.as_mut() {
+            if let Some(word_hits) = &mut word_hits {
                 /* Distribute each word hit into lists that correspond to
                 a group of queries, ensuring that most word hits for each
                 query are extended in the same batch. */
                 i = 0;
                 while i < hitsfound {
-                    let q_off: i32 = (*offset_pairs.offset(i as isize)).qs_offsets.q_off as i32;
-                    let s_off: i32 = (*offset_pairs.offset(i as isize)).qs_offsets.s_off as i32;
+                    let q_off: i32 = offset_pairs[i as usize].qs().q_off as i32;
+                    let s_off: i32 = offset_pairs[i as usize].qs().s_off as i32;
                     let index: i32 = q_off / word_hits.divisor;
 
                     let context: i32 = b_search_context_info(q_off, query_info);
@@ -2303,7 +2255,7 @@ pub unsafe fn jumper_na_word_finder(
                     then extend hits from this list */
                     if word_hits.num[index as usize] >= word_hits.array_size {
                         hits_extended += blast_na_extend_jumper(
-                            word_hits.pair_arrays[index as usize].as_mut_ptr(),
+                            &mut word_hits.pair_arrays[index as usize],
                             word_hits.num[index as usize],
                             word_params,
                             score_params,
@@ -2322,8 +2274,9 @@ pub unsafe fn jumper_na_word_finder(
                     }
 
                     /* add new word hit */
-                    let num = post_inc!(word_hits.num[index as usize]);
-                    word_hits.pair_arrays[index as usize][num as usize] = *offset_pairs.offset(i as isize);
+                    let num = word_hits.num[index as usize];
+                    word_hits.num[index as usize] += 1;
+                    word_hits.pair_arrays[index as usize][num as usize] = offset_pairs[i as usize];
                     i += 1;
                 }
             } else {
@@ -2352,13 +2305,13 @@ pub unsafe fn jumper_na_word_finder(
         }
     }
 
-    if let Some(word_hits) = word_hits.as_mut() {
+    if let Some(word_hits) = &mut word_hits {
         /* extend word hits from all lists */
         i = 0;
         while i < word_hits.num_arrays {
             if word_hits.num[i as usize] > 0 {
                 hits_extended += blast_na_extend_jumper(
-                    word_hits.pair_arrays[i as usize].as_mut_ptr(),
+                    &mut word_hits.pair_arrays[i as usize],
                     word_hits.num[i as usize],
                     word_params,
                     score_params,
@@ -2390,7 +2343,7 @@ pub unsafe fn jumper_na_word_finder(
 }
 
 /// read is a qurey, reference is a subject
-pub unsafe fn short_read_indexed_word_finder(
+pub fn short_read_indexed_word_finder(
     subject: &BLAST_SequenceBlk,
     query: &BLAST_SequenceBlk,
     query_info: &BlastQueryInfo,
@@ -2399,7 +2352,7 @@ pub unsafe fn short_read_indexed_word_finder(
     score_params: &BlastScoringParameters,
     hit_params: &BlastHitSavingParameters,
     offset_pairs: &mut [BlastOffsetPair],
-    word_hits: *mut MapperWordHits,
+    word_hits: Option<&mut MapperWordHits>,
     max_hits: i32,
     gap_align: &mut BlastGapAlignStruct,
     init_hitlist: &mut BlastInitHitList,
@@ -2408,7 +2361,6 @@ pub unsafe fn short_read_indexed_word_finder(
     mut gapped_stats: Option<&mut BlastGappedStats>,
 ) -> i16 {
     /* *new_hsp,*/
-    let mut e: *mut ir_hash_entry = null_mut();
     let word_size: u32;
     let mut q_off: u32;
     let mut s_off: u32;
@@ -2425,7 +2377,7 @@ pub unsafe fn short_read_indexed_word_finder(
     /* In the case oid belongs to the non-indexed part of the
     database, route the call to the original word finder.
     */
-    if (check_oid.unwrap_unchecked())(oid, &raw mut last_vol_idx) == eNotIndexed as i32 {
+    if (check_oid.expect("there is an index"))(oid, &mut last_vol_idx) == eNotIndexed as i32 {
         return jumper_na_word_finder(
             subject,
             query,
@@ -2446,7 +2398,7 @@ pub unsafe fn short_read_indexed_word_finder(
     }
 
     debug_assert!(get_results.is_some());
-    word_size = (get_results.unwrap_unchecked())(oid, chunk, init_hitlist) as u32;
+    word_size = (get_results.expect("there is an index"))(oid, chunk, init_hitlist) as u32;
 
     let hsp_list = hsp_list.get_or_insert_with(|| blast_hsp_list_new(blast_hsp_num_max(TRUE, &*hit_params.options)));
 
@@ -2459,22 +2411,21 @@ pub unsafe fn short_read_indexed_word_finder(
 
             diag = IR_DIAG(q_off, s_off);
             key = IR_KEY(diag);
-            e = IR_LOCATE(&raw mut *hash, diag, key);
-
-            if !e.is_null() {
+            {
+                let e = IR_LOCATE(&mut hash, diag, key);
                 let context: i32 = b_search_context_info(q_off as i32, query_info);
                 let query_start: i32 = query_info.contexts()[context as usize].query_offset;
                 let query_len: i32 = query_info.contexts()[context as usize].query_length;
-                let query_seq: *const u8 = query.sequence.as_ptr().offset(query_start as isize);
+                let query_seq: &[u8] = &query.sequence[query_start as usize..];
 
-                if q_off + word_size - 1 > (*e).diag_data.qend {
+                if q_off + word_size - 1 > e.diag_data.qend {
                     let mut num_identical: i32 = 0;
                     let mut right_ungapped_ext_len: i32 = 0;
                     gapped_stats.as_mut().expect("the engine gives them").extensions += 1;
 
                     jumper_gapped_alignment_compressed_with_traceback(
                         query_seq,
-                        subject.sequence.as_ptr(),
+                        &subject.sequence,
                         query_len,
                         subject.length,
                         (q_off - query_start as u32) as i32,
@@ -2521,13 +2472,13 @@ pub unsafe fn short_read_indexed_word_finder(
                         new_hsp.num_ident = num_identical;
                         new_hsp.evalue = 0.0;
                         new_hsp.mapping_mut().edits =
-                            jumper_find_edits(query_seq, subject.sequence.as_ptr(), &*gap_align);
+                            jumper_find_edits(query_seq, &subject.sequence, &*gap_align);
 
                         if (*hit_params.options).splice != 0 {
                             jumper_find_splice_signals(
                                 Some(&mut new_hsp),
                                 query_len,
-                                subject.sequence.as_ptr(),
+                                &subject.sequence,
                                 subject.length,
                             );
                         }
@@ -2538,10 +2489,10 @@ pub unsafe fn short_read_indexed_word_finder(
                         }
                     }
 
-                    if (*e).diag_data.diag != diag {
-                        (*e).diag_data.diag = diag;
+                    if e.diag_data.diag != diag {
+                        e.diag_data.diag = diag;
                     }
-                    (*e).diag_data.qend = q_off + right_ungapped_ext_len as u32 - 1;
+                    e.diag_data.qend = q_off + right_ungapped_ext_len as u32 - 1;
                 }
             }
             /*

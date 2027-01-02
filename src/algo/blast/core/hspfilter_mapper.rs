@@ -1,10 +1,7 @@
 //! Port of `include/algo/blast/core/hspfilter_mapper.h` and `src/algo/blast/core/hspfilter_mapper.c` (NCBI BLAST+ 2.17.0).
 
-use core::slice::from_raw_parts;
-use core::ptr::null_mut;
 use ncbi_toolkit::c_compat::qsort_slice;
 use ncbi_toolkit::c_compat::getenv;
-use std::ptr::null;
 use crate::algo::blast::core::c_array::CArray;
 use crate::algo::blast::core::blast_def::{BLAST_SequenceBlk, NUM_STRANDS};
 use crate::algo::blast::core::blast_gapalign::BlastGapAlignStruct;
@@ -15,13 +12,14 @@ use crate::algo::blast::core::blast_program::EBlastProgramType;
 use crate::algo::blast::core::blast_query_info::{BlastQueryInfo, eFirstSegment};
 use crate::algo::blast::core::gapinfo::{eGapAlignDel, eGapAlignIns, eGapAlignSub};
 use crate::algo::blast::core::jumper::{JUMP, JUMPER_DELETION, JUMPER_INSERTION, JumperEdit, JumperOpType, MAPPER_ADAPTER, MAPPER_EXON, MAPPER_POLY_A, MAPPER_SPLICE_SIGNAL, gap_edit_script_combine, get_cutoff_score, jumper_edits_block_combine, jumper_extend_right_with_traceback, jumper_find_edits, jumper_gap_align_new, jumper_prelim_edit_block_add, jumper_prelim_edit_block_to_gap_edit_script};
+use crate::algo::blast::core::na_ungapped::s_query_base;
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, MAX, MIN, SIGN, TRUE};
 use crate::algo::blast::core::spliced_hits::{BlastMappingResults, ChainId, HSPChain, HSPChains, HSPContainer, clone_chain, hsp_chain_free, hsp_chain_new, hsp_container_new};
 
 // ===== include/algo/blast/core/hspfilter_mapper.h =====
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct ScoringOptions {
     pub reward: i32,
     pub penalty: i32,
@@ -33,7 +31,7 @@ pub struct ScoringOptions {
 
 /// Keeps prelim_hitlist_size and HitSavingOptions together.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct BlastHSPMapperParams {
     /// program type
     pub program: EBlastProgramType,
@@ -313,8 +311,8 @@ pub fn s_test_chains(chains: &HSPChains, chain: Option<ChainId>) -> Boolean {
 pub struct BlastHSPMapperData {
     /// how many hits to save
     pub params: Option<Box<BlastHSPMapperParams>>,
-    /// query sequence
-    pub query: *const BLAST_SequenceBlk,
+    /// query sequence, which shares its residues with that of the search
+    pub query: BLAST_SequenceBlk,
     /// information about queries
     pub query_info: BlastQueryInfo,
     /// HSP chains are stored here
@@ -452,7 +450,7 @@ pub extern "C-unwind" fn s_compute_alignment_score(
 
 /// Find the cost of chain HSPs overlapping on the query, as the smaller score
 /// of the overlapping region
-pub unsafe extern "C-unwind" fn s_get_overlap_cost(
+pub fn s_get_overlap_cost(
     a: &BlastHSP,
     b: &BlastHSP,
     edit_penalty: i32,
@@ -460,8 +458,8 @@ pub unsafe extern "C-unwind" fn s_get_overlap_cost(
     let mut i: i32;
     let mut overlap_f: i32;
     let mut overlap_s: i32;
-    let f: *const BlastHSP;
-    let s: *const BlastHSP;
+    let f: &BlastHSP;
+    let s: &BlastHSP;
 
     /* if one HSP in contained within the other on the query, return the
     smaller score */
@@ -565,39 +563,39 @@ pub fn s_compute_chain_score(
 
 /// Trim HSP by a number of bases on query or subject, either from the start or
 /// from the end
-pub unsafe extern "C-unwind" fn s_trim_hsp(
-    hsp: *mut BlastHSP,
+pub fn s_trim_hsp(
+    hsp: &mut BlastHSP,
     num: i32,
     is_query: Boolean,
     is_start: Boolean,
     mismatch_score: i32,
     gap_open_score: i32,
     gap_extend_score: i32,
-    query_seq: *const u8,
+    query_seq: &[u8],
 ) -> i32 {
     let mut num_left: i32 = num;
-    let mut i: i32 = if is_start != 0 { 0 } else { (*hsp).gaps().size() - 1 };
+    let mut i: i32 = if is_start != 0 { 0 } else { hsp.gaps().size() - 1 };
     let d: i32 = if is_start != 0 { 1 } else { -1 };
-    let end: i32 = if is_start != 0 { (*hsp).gaps().size() } else { -1 };
+    let end: i32 = if is_start != 0 { hsp.gaps().size() } else { -1 };
     let mut delta_query: i32 = 0;
     let mut delta_subject: i32 = 0;
     let is_subject: Boolean = (is_query == 0) as Boolean;
     let is_end: Boolean = (is_start == 0) as Boolean;
     let k_gap: u8 = 15;
 
-    debug_assert!(!hsp.is_null() && num > 0);
+    debug_assert!(num > 0);
     /* */
     /* */
     debug_assert!(
-        is_query != 0 && num <= (*hsp).query.end - (*hsp).query.offset
-            || is_query == 0 && num <= (*hsp).subject.end - (*hsp).subject.offset
+        is_query != 0 && num <= hsp.query.end - hsp.query.offset
+            || is_query == 0 && num <= hsp.subject.end - hsp.subject.offset
     );
 
     if num == 0 {
         return 0;
     }
 
-    let esp = (*hsp).gap_info.as_deref_mut().expect("the HSP has no edit script");
+    let esp = hsp.gap_info.as_deref_mut().expect("the HSP has no edit script");
     let (op_type, num) = esp.arrays();
 
     /* itereate over the edit script and remove the required number
@@ -666,7 +664,11 @@ pub unsafe extern "C-unwind" fn s_trim_hsp(
         esp.truncate(i + 1);
     }
 
-    let info = (*hsp).mapping_mut();
+    /* there may be more subject bases than are left of the query */
+    let bases_from = |from: i32| (from..from + delta_subject).map(|q| s_query_base(query_seq, q)).collect::<Vec<u8>>();
+    let (query_offset, query_end) = (hsp.query.offset, hsp.query.end);
+
+    let info = hsp.mapping_mut();
     let edits = info.edits.as_deref().expect("the HSP has no edits").edits();
     let overhangs = info.subject_overhangs.get_or_insert_default();
 
@@ -678,11 +680,11 @@ pub unsafe extern "C-unwind" fn s_trim_hsp(
 
         /* where the new bases begin */
         let subject_bases: i32 = overhangs.left_len;
-        let new_bases = from_raw_parts(query_seq.offset((*hsp).query.offset as isize), delta_subject as usize);
-        let mut left = CArray::from(&[&overhangs.left()[..overhangs.left_len as usize], new_bases].concat()[..]);
+        let new_bases = bases_from(query_offset);
+        let mut left = CArray::from(&[&overhangs.left()[..overhangs.left_len as usize], &new_bases].concat()[..]);
         overhangs.left_len += delta_subject;
 
-        for edit in edits.iter().take_while(|edit| edit.query_pos < (*hsp).query.offset) {
+        for edit in edits.iter().take_while(|edit| edit.query_pos < query_offset) {
             if edit.subject_base == k_gap {
                 offset -= 1;
             } else {
@@ -701,15 +703,12 @@ pub unsafe extern "C-unwind" fn s_trim_hsp(
 
         debug_assert!(overhangs.right.is_some() == (overhangs.right_len > 0));
 
-        let new_bases = from_raw_parts(
-            query_seq.offset((*hsp).query.end as isize).offset(-(delta_subject as isize)),
-            delta_subject as usize,
-        );
-        let mut right = CArray::from(&[new_bases, &overhangs.right()[..overhangs.right_len as usize]].concat()[..]);
+        let new_bases = bases_from(query_end - delta_subject);
+        let mut right = CArray::from(&[&new_bases, &overhangs.right()[..overhangs.right_len as usize]].concat()[..]);
 
-        offset = -((*hsp).query.end - delta_query);
-        for edit in edits.iter().skip_while(|edit| edit.query_pos < (*hsp).query.end - delta_query) {
-            if edit.query_pos >= (*hsp).query.end {
+        offset = -(query_end - delta_query);
+        for edit in edits.iter().skip_while(|edit| edit.query_pos < query_end - delta_query) {
+            if edit.query_pos >= query_end {
                 debug_assert!(edit.query_base == k_gap);
                 continue;
             }
@@ -730,25 +729,25 @@ pub unsafe extern "C-unwind" fn s_trim_hsp(
 
     /* update the Jumper edit script */
     if is_start != 0 {
-        let mut k: i32 = (*hsp).num_edits() - 1;
-        let mut p: i32 = (*hsp).query.end - 1;
-        i = (*hsp).gaps().size() - 1;
+        let mut k: i32 = hsp.num_edits() - 1;
+        let mut p: i32 = hsp.query.end - 1;
+        i = hsp.gaps().size() - 1;
         while i >= 0 {
-            if (*hsp).gaps().op_type()[i as usize] != eGapAlignDel {
-                p -= (*hsp).gaps().num()[i as usize];
+            if hsp.gaps().op_type()[i as usize] != eGapAlignDel {
+                p -= hsp.gaps().num()[i as usize];
                 while k >= 0
-                    && (*hsp).edits()[k as usize].query_pos > p
-                    && (*hsp).edits()[k as usize].query_base != k_gap
+                    && hsp.edits()[k as usize].query_pos > p
+                    && hsp.edits()[k as usize].query_base != k_gap
                 {
                     k -= 1;
                 }
             } else {
                 let mut j: i32;
                 j = 0;
-                while j < (*hsp).gaps().num()[i as usize] {
+                while j < hsp.gaps().num()[i as usize] {
                     debug_assert!(k >= 0);
                     debug_assert!(
-                        (*hsp).edits()[k as usize].query_base == k_gap
+                        hsp.edits()[k as usize].query_base == k_gap
                     );
                     k -= 1;
                     j += 1;
@@ -758,30 +757,30 @@ pub unsafe extern "C-unwind" fn s_trim_hsp(
         }
         k += 1;
         if k > 0 {
-            (*hsp).edits_mut().remove_first(k);
-            debug_assert!((*hsp).num_edits() >= 0);
+            hsp.edits_mut().remove_first(k);
+            debug_assert!(hsp.num_edits() >= 0);
         }
     } else {
         let mut k: i32 = 0;
-        let mut p: i32 = (*hsp).query.offset;
+        let mut p: i32 = hsp.query.offset;
         let k_gap: u8 = 15;
 
         i = 0;
-        while i < (*hsp).gaps().size() {
-            if (*hsp).gaps().op_type()[i as usize] != eGapAlignDel {
-                p += (*hsp).gaps().num()[i as usize];
-                while k < (*hsp).num_edits()
-                    && (*hsp).edits()[k as usize].query_pos < p
-                    && (*hsp).edits()[k as usize].query_base != k_gap
+        while i < hsp.gaps().size() {
+            if hsp.gaps().op_type()[i as usize] != eGapAlignDel {
+                p += hsp.gaps().num()[i as usize];
+                while k < hsp.num_edits()
+                    && hsp.edits()[k as usize].query_pos < p
+                    && hsp.edits()[k as usize].query_base != k_gap
                 {
                     k += 1;
                 }
             } else {
                 let mut j: i32;
                 j = 0;
-                while j < (*hsp).gaps().num()[i as usize] {
+                while j < hsp.gaps().num()[i as usize] {
                     debug_assert!(
-                        (*hsp).edits()[k as usize].query_base == k_gap
+                        hsp.edits()[k as usize].query_base == k_gap
                     );
                     k += 1;
                     j += 1;
@@ -789,20 +788,20 @@ pub unsafe extern "C-unwind" fn s_trim_hsp(
             }
             i += 1;
         }
-        (*hsp).edits_mut().num_edits = k;
+        hsp.edits_mut().num_edits = k;
     }
 
     /* update HSP start positions */
     if is_start != 0 {
-        (*hsp).query.offset += delta_query;
-        (*hsp).subject.offset += delta_subject;
+        hsp.query.offset += delta_query;
+        hsp.subject.offset += delta_subject;
     } else {
-        (*hsp).query.end -= delta_query;
-        (*hsp).subject.end -= delta_subject;
+        hsp.query.end -= delta_query;
+        hsp.subject.end -= delta_subject;
     }
 
     /* update HSP score */
-    (*hsp).score = s_compute_alignment_score(&mut *hsp, mismatch_score, gap_open_score, gap_extend_score);
+    hsp.score = s_compute_alignment_score(hsp, mismatch_score, gap_open_score, gap_extend_score);
 
     0
 }
@@ -813,10 +812,10 @@ pub const MAX_ADAPTER_LEN: i32 = 20;
 
 /// Find adapeter on the 5' end in a single sequence. The search will start
 /// towards the end of the last HSP (from, to)
-pub unsafe extern "C-unwind" fn s_find_adapter_in_sequence(
+pub fn s_find_adapter_in_sequence(
     hsp_from: i32,
     hsp_to: i32,
-    query: *const u8,
+    query: &[u8],
     query_len: i32,
 ) -> i32 {
     /* Contaminants from FastQC config file:
@@ -825,7 +824,7 @@ pub unsafe extern "C-unwind" fn s_find_adapter_in_sequence(
     /* Illumina small RNA adapter: ATGGAATTCTCG */
     /* Nextera transosase sequence: CTGTCTCTTATA */
     /* Illumina multiplexing adapter 1: GATCGGAAGAGCACACGTCT */
-    let mut adapters_tab: [[u8; MAX_ADAPTER_LEN as usize]; NUM_ADAPTERS as usize] = [
+    let adapters_tab: [[u8; MAX_ADAPTER_LEN as usize]; NUM_ADAPTERS as usize] = [
         [0, 2, 0, 3, 1, 2, 2, 0, 0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0],
         [0, 3, 2, 2, 0, 0, 3, 3, 1, 3, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0],
         [1, 3, 2, 3, 1, 3, 1, 3, 3, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -842,25 +841,21 @@ pub unsafe extern "C-unwind" fn s_find_adapter_in_sequence(
     the adapter sequence + 1*/
     let k_max_errors: i32 = 1;
 
-    if query.is_null() {
-        return -1;
-    }
-
     adptr_idx = 0;
     while found == 0 && adptr_idx < NUM_ADAPTERS {
-        let adapter: *const u8 = (&raw mut adapters_tab[adptr_idx as usize]).cast();
-        let word: u32 = adapter.cast::<u32>().read_unaligned();
+        let adapter: &[u8] = &adapters_tab[adptr_idx as usize];
+        let word: &[u8] = &adapter[..4];
         let mut q: i32 = MAX(to - lengths[adptr_idx as usize], from);
         let mut i: i32 = 0;
         while q < query_len - 4 && q + i < query_len && i < lengths[adptr_idx as usize] {
-            while q < query_len - 4 && query.offset(q as isize).cast::<u32>().read_unaligned() != word {
+            while q < query_len - 4 && &query[q as usize..][..4] != word {
                 q += 1;
             }
             if q < query_len - 4 {
                 let mut errors: i32 = k_max_errors + 1;
                 i = 0;
                 while q + i < query_len && i < lengths[adptr_idx as usize] && errors != 0 {
-                    if *query.offset((q + i) as isize) != *adapter.offset(i as isize) {
+                    if query[(q + i) as usize] != adapter[i as usize] {
                         errors -= 1;
                     }
                     i += 1;
@@ -883,11 +878,11 @@ pub unsafe extern "C-unwind" fn s_find_adapter_in_sequence(
 
 /// Set adapter position in the chain and trim alignments that span beyond
 /// adapter start position
-pub unsafe fn s_set_adapter(
+pub fn s_set_adapter(
     chains: &mut HSPChains,
     chains_ptr: &mut Option<ChainId>,
     adapter_pos: i32,
-    query: *const u8,
+    query: &[u8],
     query_len: i32,
     scores: &ScoringOptions,
 ) -> i16 {
@@ -953,9 +948,10 @@ pub unsafe fn s_set_adapter(
                 if hsp.query.offset < adapter_pos {
                     let old_score: i32 = hsp.score;
                     debug_assert!(hsp.query.end - adapter_pos > 0);
+                    let num: i32 = hsp.query.end - adapter_pos;
                     s_trim_hsp(
                         hsp,
-                        hsp.query.end - adapter_pos,
+                        num,
                         TRUE,
                         FALSE,
                         scores.penalty,
@@ -1020,9 +1016,10 @@ pub unsafe fn s_set_adapter(
             if pos_minus >= hsp.query.offset {
                 let old_score: i32 = hsp.score;
                 debug_assert!(pos_minus - hsp.query.offset + 1 > 0);
+                let num: i32 = pos_minus - hsp.query.offset + 1;
                 s_trim_hsp(
                     hsp,
-                    pos_minus - hsp.query.offset + 1,
+                    num,
                     TRUE,
                     TRUE,
                     scores.penalty,
@@ -1044,7 +1041,7 @@ pub unsafe fn s_set_adapter(
     0
 }
 
-pub unsafe fn s_find_adapters(
+pub fn s_find_adapters(
     chains: &mut HSPChains,
     saved: &mut [Option<ChainId>],
     query_blk: &BLAST_SequenceBlk,
@@ -1055,7 +1052,7 @@ pub unsafe fn s_find_adapters(
 
     query_idx = 0;
     while query_idx < query_info.num_queries {
-        let mut query: *const u8 = null();
+        let query: &[u8];
         let query_len: i32;
         let mut from: i32 = -1;
         let mut to: i32 = -1;
@@ -1068,10 +1065,7 @@ pub unsafe fn s_find_adapters(
         };
 
         /* we search for adapters and  only in the plus strand of the query */
-        query = query_blk.sequence.as_ptr().offset(
-            query_info.contexts()[(query_idx * NUM_STRANDS) as usize].query_offset as isize,
-        );
-        debug_assert!(!query.is_null());
+        query = &query_blk.sequence[query_info.contexts()[(query_idx * NUM_STRANDS) as usize].query_offset as usize..];
         query_len = query_info.contexts()[(query_idx * NUM_STRANDS) as usize].query_length;
 
         /* find the best scoring chain */
@@ -1148,21 +1142,17 @@ pub unsafe fn s_find_adapters(
 }
 
 /// Search for polyA tail at the end of a sequence and return the start position
-pub unsafe extern "C-unwind" fn s_find_poly_a_in_sequence(sequence: *const u8, length: i32) -> i32 {
+pub fn s_find_poly_a_in_sequence(sequence: &[u8], length: i32) -> i32 {
     let mut i: i32;
     let k_base_a: u8 = 0;
     let mut num_a: i32 = 0;
     let mut err: i32 = 0;
     let k_max_errors: i32 = 3;
 
-    if sequence.is_null() {
-        return -1;
-    }
-
     /* iterate over positions untile kMaxErrors non A bases are found */
     i = length - 1;
     while i >= 0 && err < k_max_errors {
-        if *sequence.offset(i as isize) != k_base_a {
+        if sequence[i as usize] != k_base_a {
             err += 1;
         }
 
@@ -1172,9 +1162,9 @@ pub unsafe extern "C-unwind" fn s_find_poly_a_in_sequence(sequence: *const u8, l
 
     /* find the beginnig of the string of As */
     while i < length - 1
-        && (*sequence.offset(i as isize) != k_base_a || *sequence.offset((i + 1) as isize) != k_base_a)
+        && (sequence[i as usize] != k_base_a || sequence[(i + 1) as usize] != k_base_a)
     {
-        if *sequence.offset(i as isize) != k_base_a {
+        if sequence[i as usize] != k_base_a {
             err -= 1;
         }
         i += 1;
@@ -1225,7 +1215,7 @@ pub fn s_set_poly_a_tail(
     0
 }
 
-pub unsafe fn s_find_poly_a_tails(
+pub fn s_find_poly_a_tails(
     chains: &mut HSPChains,
     saved: &[Option<ChainId>],
     query_blk: &BLAST_SequenceBlk,
@@ -1236,7 +1226,7 @@ pub unsafe fn s_find_poly_a_tails(
     /* for each query */
     query_idx = 0;
     while query_idx < query_info.num_queries {
-        let mut query: *const u8 = null();
+        let mut query: &[u8];
         let query_len: i32;
         let mut from: i32 = -1;
         let mut to: i32 = -1;
@@ -1277,15 +1267,11 @@ pub unsafe fn s_find_poly_a_tails(
         }
 
         /* search for polyA tail on the positive strand */
-        query = query_blk.sequence.as_ptr().offset(
-            query_info.contexts()[(query_idx * NUM_STRANDS) as usize].query_offset as isize,
-        );
+        query = &query_blk.sequence[query_info.contexts()[(query_idx * NUM_STRANDS) as usize].query_offset as usize..];
         positive_start = s_find_poly_a_in_sequence(query, query_len);
 
         /* search for the polyA tail on the negative strand */
-        query = query_blk.sequence.as_ptr().offset(
-            query_info.contexts()[(query_idx * NUM_STRANDS + 1) as usize].query_offset as isize,
-        );
+        query = &query_blk.sequence[query_info.contexts()[(query_idx * NUM_STRANDS + 1) as usize].query_offset as usize..];
         negative_start = s_find_poly_a_in_sequence(query, query_len);
 
         /* set polyA start positions and HSP flags in the saved chains */
@@ -1300,13 +1286,12 @@ pub unsafe fn s_find_poly_a_tails(
 
 /// Merge two HSPs into one. The two HSPs may only be separated by at most
 /// one gap or mismatch. Function returns NULL is the HSPs cannon be merged
-pub unsafe extern "C-unwind" fn s_merge_hs_ps(
+pub fn s_merge_hs_ps(
     first: Option<&BlastHSP>,
-    second: *const BlastHSP,
-    query: *const u8,
+    second: Option<&BlastHSP>,
+    query: &[u8],
     score_opts: Option<&ScoringOptions>,
 ) -> Option<Box<BlastHSP>> {
-    let hsp: *const BlastHSP = second;
     let mut query_gap: i32;
     let mut subject_gap: i32;
     let mut mismatches: i32 = 0;
@@ -1316,18 +1301,16 @@ pub unsafe extern "C-unwind" fn s_merge_hs_ps(
     let mut offset: i32;
     let k_gap: u8 = 15;
 
-    let (Some(first), Some(score_opts)) = (first, score_opts) else {
+    let (Some(first), Some(hsp), Some(score_opts)) = (first, second, score_opts) else {
         return None;
     };
-    if second.is_null() || query.is_null() {
-        return None;
-    }
+    let second: &BlastHSP = hsp;
 
     /* this will be the result */
     let mut merged_hsp = blast_hsp_clone(Some(first))?;
 
-    query_gap = (*second).subject.offset - (*first).subject.end;
-    subject_gap = (*second).query.offset - (*first).query.end;
+    query_gap = second.subject.offset - first.subject.end;
+    subject_gap = second.query.offset - first.query.end;
 
     if query_gap < 0 || subject_gap < 0 {
         return None;
@@ -1339,10 +1322,10 @@ pub unsafe extern "C-unwind" fn s_merge_hs_ps(
         subject_gap -= mismatches;
     }
 
-    gap_info_size = (*first).gaps().size() + (*second).gaps().size() + 3;
+    gap_info_size = first.gaps().size() + second.gaps().size() + 3;
 
-    edits_size = (*first).num_edits()
-        + (*second).num_edits()
+    edits_size = first.num_edits()
+        + second.num_edits()
         + mismatches
         + query_gap
         + subject_gap;
@@ -1369,7 +1352,7 @@ pub unsafe extern "C-unwind" fn s_merge_hs_ps(
     }
 
     /* merge gap_info */
-    for (&op_type, &num) in (*hsp).gaps().op_type().iter().zip((*hsp).gaps().num()) {
+    for (&op_type, &num) in hsp.gaps().op_type().iter().zip(hsp.gaps().num()) {
         gap_info.add(op_type, num);
     }
     debug_assert!(gap_info.size() <= gap_info_size);
@@ -1397,7 +1380,7 @@ pub unsafe extern "C-unwind" fn s_merge_hs_ps(
             edit.query_pos = merged_hsp.query.end + k;
             /* FIXME: Mismatch bases cannot be currently set because there is
             no access to query or subject sequence in this function. */
-            edit.query_base = *query.offset(edit.query_pos as isize);
+            edit.query_base = query[edit.query_pos as usize];
 
             subject_pos = edit.query_pos + offset - merged_hsp.subject.end;
             if let Some(overhangs) = &merged_hsp.mapping().subject_overhangs
@@ -1453,7 +1436,7 @@ pub unsafe extern "C-unwind" fn s_merge_hs_ps(
             edit.query_pos = merged_hsp.query.end + mismatches + k;
             /* FIXME: Mismatch bases cannot be currently set because there is
             no access to query or subject sequence in this function. */
-            edit.query_base = *query.offset(edit.query_pos as isize);
+            edit.query_base = query[edit.query_pos as usize];
             edit.subject_base = k_gap;
             merged_hsp.edits_mut().add(edit);
 
@@ -1463,13 +1446,13 @@ pub unsafe extern "C-unwind" fn s_merge_hs_ps(
     }
 
     /* merge jumper edits */
-    for &edit in (*hsp).edits() {
+    for &edit in hsp.edits() {
         merged_hsp.edits_mut().add(edit);
     }
 
     /* update alignment extents, scores, etc */
-    merged_hsp.query.end = (*hsp).query.end;
-    merged_hsp.subject.end = (*hsp).subject.end;
+    merged_hsp.query.end = hsp.query.end;
+    merged_hsp.subject.end = hsp.subject.end;
     merged_hsp.score = s_compute_alignment_score(
         &mut *merged_hsp,
         score_opts.penalty,
@@ -1477,12 +1460,12 @@ pub unsafe extern "C-unwind" fn s_merge_hs_ps(
         score_opts.gap_extend,
     );
 
-    merged_hsp.mapping_mut().right_edge = (*hsp).mapping().right_edge;
+    merged_hsp.mapping_mut().right_edge = hsp.mapping().right_edge;
     let Some(overhangs) = &mut merged_hsp.mapping_mut().subject_overhangs else {
         return Some(merged_hsp);
     };
 
-    match &(*hsp).mapping().subject_overhangs {
+    match &hsp.mapping().subject_overhangs {
         Some(new) if new.right_len != 0 && new.right.is_some() => {
             let new_right = &new.right()[..new.right_len as usize];
             /* `right_len` isn't updated in the original either */
@@ -1867,7 +1850,7 @@ pub fn s_filter_chains(
 }
 
 /// Populate HSP data and save final results
-pub unsafe fn s_finalize(
+pub fn s_finalize(
     mut saved_chains: BlastMappingResults,
     results: &mut BlastMappingResults,
     query_info: &BlastQueryInfo,
@@ -1965,7 +1948,7 @@ pub unsafe fn s_finalize(
 /// Perform post-run clean-ups
 /// @param data The buffered data structure [in]
 /// @param results The HSP results to propagate [in][out]
-pub unsafe fn s_blast_hsp_mapper_final(data: &mut BlastHSPMapperData, mapping_results: &mut BlastMappingResults) -> i32 {
+pub fn s_blast_hsp_mapper_final(data: &mut BlastHSPMapperData, mapping_results: &mut BlastMappingResults) -> i32 {
     let spl_data = data;
     let params: &BlastHSPMapperParams = spl_data.params.as_deref().unwrap();
 
@@ -1976,7 +1959,7 @@ pub unsafe fn s_blast_hsp_mapper_final(data: &mut BlastHSPMapperData, mapping_re
             saved_chains,
             mapping_results,
             &spl_data.query_info,
-            &*spl_data.query,
+            &spl_data.query,
             &params.scoring_options,
             params.paired,
             params.cutoff_score,
@@ -2023,10 +2006,10 @@ pub const NUM_SIGNALS_CONSENSUS: i32 = 2;
 /// @param second HSP with larger query offset [in|out]
 /// @param query Query sequence [in]
 /// @return Status
-pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_overlaps(
+pub fn s_find_splice_junctions_for_overlaps(
     first: &mut BlastHSP,
-    second: *mut BlastHSP,
-    query: *const u8,
+    second: &mut BlastHSP,
+    query: &[u8],
     query_len: i32,
     consensus_only: Boolean,
 ) -> i32 {
@@ -2067,18 +2050,18 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_overlaps(
     let num_signals: i32 = if consensus_only != 0 { NUM_SIGNALS_CONSENSUS } else { NUM_SIGNALS };
 
     /* HSPs must be sorted and must overlap only on the query */
-    debug_assert!((*first).query.offset < (*second).query.offset);
-    debug_assert!((*second).query.offset <= (*first).query.end);
-    debug_assert!((*first).subject.offset < (*second).subject.offset);
+    debug_assert!(first.query.offset < second.query.offset);
+    debug_assert!(second.query.offset <= first.query.end);
+    debug_assert!(first.subject.offset < second.subject.offset);
 
     /* if there are edits within the overlap region, then try to maximize
     the chain score by assigning a part of the overlap region to the
     HSP that has fewer edits in the overlap */
-    if (*first).num_edits() > 0
-        && (*first).edits()[((*first).num_edits() - 1) as usize].query_pos
-            >= (*second).query.offset
-        || (*second).num_edits() > 0
-            && (*second).edits()[0].query_pos <= (*first).query.end
+    if first.num_edits() > 0
+        && first.edits()[(first.num_edits() - 1) as usize].query_pos
+            >= second.query.offset
+        || second.num_edits() > 0
+            && second.edits()[0].query_pos <= first.query.end
     {
         /* find nummer of  edits in both HSPs within the overlap and assign
         overlap to the HSP that has fewer edits */
@@ -2086,10 +2069,10 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_overlaps(
         let mut num_second: i32 = 0;
 
         /* find number of edits */
-        i = (*first).num_edits() - 1;
+        i = first.num_edits() - 1;
         while i >= 0 {
-            let edits = (*first).edits();
-            if edits[i as usize].query_pos < (*second).query.offset {
+            let edits = first.edits();
+            if edits[i as usize].query_pos < second.query.offset {
                 break;
             }
             num_first += 1;
@@ -2097,9 +2080,9 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_overlaps(
         }
 
         i = 0;
-        while i < (*second).num_edits() {
-            let edits = (*second).edits();
-            if edits[i as usize].query_pos >= (*first).query.end {
+        while i < second.num_edits() {
+            let edits = second.edits();
+            if edits[i as usize].query_pos >= first.query.end {
                 break;
             }
             num_second += 1;
@@ -2107,16 +2090,16 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_overlaps(
         }
 
         if num_first > num_second {
-            while (*first).num_edits() > 0
-                && (*first).edits()[((*first).num_edits() - 1) as usize].query_pos
-                    >= (*second).query.offset
+            while first.num_edits() > 0
+                && first.edits()[(first.num_edits() - 1) as usize].query_pos
+                    >= second.query.offset
             {
-                let edits = (*first).edits();
-                let mut edge: u8 = (*first).mapping().right_edge;
-                let num_edits: i32 = (*first).num_edits();
+                let edits = first.edits();
+                let mut edge: u8 = first.mapping().right_edge;
+                let num_edits: i32 = first.num_edits();
                 let mut trim_by: i32;
 
-                if edits[(num_edits - 1) as usize].query_pos >= (*first).query.end - 1 {
+                if edits[(num_edits - 1) as usize].query_pos >= first.query.end - 1 {
                     if edits[(num_edits - 1) as usize].subject_base != k_gap {
                         edge = (edge as i32 >> 2) as u8;
                         edge |= ((edits[(num_edits - 1) as usize].subject_base as i32) << 2) as u8;
@@ -2124,31 +2107,28 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_overlaps(
                 } else if edits[(num_edits - 1) as usize].query_pos == query_len - 2
                     && edits[(num_edits - 1) as usize].subject_base == k_gap
                 {
-                    edge = ((edge as i32) << 2 | *query.offset((query_len - 1) as isize) as i32) as u8;
+                    edge = ((edge as i32) << 2 | query[(query_len - 1) as usize] as i32) as u8;
                 } else {
                     if edits[(num_edits - 1) as usize].subject_base != k_gap
                         && edits[(num_edits - 1) as usize].query_base != k_gap
                     {
                         edge = ((edits[(num_edits - 1) as usize].subject_base as i32) << 2
-                            | *query
-                                .offset((edits[(num_edits - 1) as usize].query_pos + 1) as isize)
+                            | query[(edits[(num_edits - 1) as usize].query_pos + 1) as usize]
                                 as i32) as u8;
                     } else if edits[(num_edits - 1) as usize].subject_base == k_gap {
-                        edge = ((*query
-                            .offset((edits[(num_edits - 1) as usize].query_pos + 1) as isize)
+                        edge = ((query[(edits[(num_edits - 1) as usize].query_pos + 1) as usize]
                             as i32)
                             << 2
-                            | *query
-                                .offset((edits[(num_edits - 1) as usize].query_pos + 2) as isize)
+                            | query[(edits[(num_edits - 1) as usize].query_pos + 2) as usize]
                                 as i32) as u8;
                     } else {
                         edge = ((edits[(num_edits - 1) as usize].subject_base as i32) << 2
-                            | *query.offset(edits[(num_edits - 1) as usize].query_pos as isize)
+                            | query[edits[(num_edits - 1) as usize].query_pos as usize]
                                 as i32) as u8;
                     }
                 }
 
-                trim_by = (*first).query.end
+                trim_by = first.query.end
                     - edits[(num_edits - 1) as usize].query_pos;
                 /* if the edit is an insert in the genome, count genome bases
                 when trimming the HSP */
@@ -2159,14 +2139,14 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_overlaps(
                 } else {
                     s_trim_hsp(first, trim_by, TRUE, FALSE, -4, -4, -4, query);
                 }
-                (*first).mapping_mut().right_edge = edge;
+                first.mapping_mut().right_edge = edge;
             }
         } else if num_second > num_first {
-            while (*second).num_edits() > 0
-                && (*second).edits()[0].query_pos < (*first).query.end
+            while second.num_edits() > 0
+                && second.edits()[0].query_pos < first.query.end
             {
-                let edits = (*second).edits();
-                let mut edge: u8 = (*second).mapping().left_edge;
+                let edits = second.edits();
+                let mut edge: u8 = second.mapping().left_edge;
                 #[allow(unused_variables)] // as in the original
                 let mut trim_by: i32;
 
@@ -2176,19 +2156,20 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_overlaps(
                         edge |= edits[0].subject_base;
                     }
                 } else if edits[0].query_pos == 1 && edits[0].subject_base == k_gap {
-                    edge = ((edge as i32) << 2 | *query.add(0) as i32) as u8;
+                    edge = ((edge as i32) << 2 | query[0] as i32) as u8;
                 } else {
-                    edge = ((*query.offset((edits[0].query_pos - 1) as isize) as i32) << 2
+                    edge = ((query[(edits[0].query_pos - 1) as usize] as i32) << 2
                         | edits[0].subject_base as i32) as u8;
 
                     if edits[0].subject_base == k_gap {
-                        edge = ((*query.offset((edits[0].query_pos - 2) as isize) as i32) << 2
-                            | *query.offset((edits[0].query_pos - 1) as isize) as i32)
+                        edge = ((query[(edits[0].query_pos - 2) as usize] as i32) << 2
+                            | query[(edits[0].query_pos - 1) as usize] as i32)
                             as u8;
                     }
                 }
 
-                trim_by = edits[0].query_pos - (*second).query.offset + 1;
+                trim_by = edits[0].query_pos - second.query.offset + 1;
+                let num: i32 = trim_by;
                 /* if the edit is an insert in the genome, count genome bases
                 when trimming the HSP */
                 if edits[0].query_base == k_gap {
@@ -2196,7 +2177,7 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_overlaps(
                     /* FIXME: use proper scores here */
                     s_trim_hsp(
                         second,
-                        edits[0].query_pos - (*second).query.offset + 1,
+                        num,
                         FALSE,
                         TRUE,
                         -4,
@@ -2207,7 +2188,7 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_overlaps(
                 } else {
                     s_trim_hsp(
                         second,
-                        edits[0].query_pos - (*second).query.offset + 1,
+                        num,
                         TRUE,
                         TRUE,
                         -4,
@@ -2216,44 +2197,41 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_overlaps(
                         query,
                     );
                 }
-                (*second).mapping_mut().left_edge = edge;
+                second.mapping_mut().left_edge = edge;
             }
         } else {
             /* if the number of edits is the same we do not know how to
             divide the overlap */
-            (*first).mapping_mut().right_edge &= !MAPPER_SPLICE_SIGNAL as u8;
-            (*second).mapping_mut().left_edge &= !MAPPER_SPLICE_SIGNAL as u8;
+            first.mapping_mut().right_edge &= !MAPPER_SPLICE_SIGNAL as u8;
+            second.mapping_mut().left_edge &= !MAPPER_SPLICE_SIGNAL as u8;
             return 0;
         }
     }
 
     /* give up if there are gaps in the alignments or mismatches still left in
     the overlapping parts */
-    if (*first).num_edits() > 0
-        && (*first).edits()[((*first).num_edits() - 1) as usize].query_pos
-            >= (*second).query.offset
-        || (*second).num_edits() > 0
-            && (*second).edits()[0].query_pos <= (*first).query.end
+    if first.num_edits() > 0
+        && first.edits()[(first.num_edits() - 1) as usize].query_pos
+            >= second.query.offset
+        || second.num_edits() > 0
+            && second.edits()[0].query_pos <= first.query.end
     {
-        (*first).mapping_mut().right_edge &= !MAPPER_SPLICE_SIGNAL as u8;
-        (*second).mapping_mut().left_edge &= !MAPPER_SPLICE_SIGNAL as u8;
+        first.mapping_mut().right_edge &= !MAPPER_SPLICE_SIGNAL as u8;
+        second.mapping_mut().left_edge &= !MAPPER_SPLICE_SIGNAL as u8;
         return 0;
     }
 
     /* recreate the subject sequence plus two bases on each side */
-    overlap_len = (*first).query.end - (*second).query.offset;
+    overlap_len = first.query.end - second.query.offset;
     let mut subject: Vec<u8> = vec![0; (overlap_len + 4) as usize];
 
     /* FIXME: lef_edge and right_edge should be changed to subject_overhangs */
-    subject[0] = (((*second).mapping().left_edge & 0xf) as i32 >> 2) as u8;
-    subject[1] = (*second).mapping().left_edge & 3;
-    subject[2..][..overlap_len as usize].copy_from_slice(core::slice::from_raw_parts(
-        query.offset((*second).query.offset as isize),
-        overlap_len as usize,
-    ));
+    subject[0] = ((second.mapping().left_edge & 0xf) as i32 >> 2) as u8;
+    subject[1] = second.mapping().left_edge & 3;
+    subject[2..][..overlap_len as usize].copy_from_slice(&query[second.query.offset as usize..][..overlap_len as usize]);
 
-    subject[(2 + overlap_len) as usize] = (((*first).mapping().right_edge & 0xf) as i32 >> 2) as u8;
-    subject[(2 + overlap_len + 1) as usize] = (*first).mapping().right_edge & 3;
+    subject[(2 + overlap_len) as usize] = ((first.mapping().right_edge & 0xf) as i32 >> 2) as u8;
+    subject[(2 + overlap_len + 1) as usize] = first.mapping().right_edge & 3;
 
     /* search for matching splice signals in the subject sequence */
     k = 0;
@@ -2267,34 +2245,34 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_overlaps(
 
             /* if splice signals are found, update HSPs */
             if seq == signals[k as usize] {
-                let mut d: i32 = (*first).query.end - ((*second).query.offset + i);
-                (*first).query.end -= d;
-                (*first).subject.end -= d;
-                *(*first).gaps_mut().num_mut().last_mut().expect("the edit script is empty") -= d;
-                (*first).score -= d;
-                (*first).num_ident -= d;
-                (*first).mapping_mut().right_edge = ((seq & 0xf0) as i32 >> 4) as u8;
-                (*first).mapping_mut().right_edge |= MAPPER_SPLICE_SIGNAL as u8;
+                let mut d: i32 = first.query.end - (second.query.offset + i);
+                first.query.end -= d;
+                first.subject.end -= d;
+                *first.gaps_mut().num_mut().last_mut().expect("the edit script is empty") -= d;
+                first.score -= d;
+                first.num_ident -= d;
+                first.mapping_mut().right_edge = ((seq & 0xf0) as i32 >> 4) as u8;
+                first.mapping_mut().right_edge |= MAPPER_SPLICE_SIGNAL as u8;
 
                 d = i;
-                (*second).query.offset += d;
-                (*second).subject.offset += d;
-                (*second).gaps_mut().num_mut()[0] -= d;
-                (*second).score -= d;
-                (*second).num_ident -= d;
-                (*second).mapping_mut().left_edge = seq & 0xf;
-                (*second).mapping_mut().left_edge |= MAPPER_SPLICE_SIGNAL as u8;
+                second.query.offset += d;
+                second.subject.offset += d;
+                second.gaps_mut().num_mut()[0] -= d;
+                second.score -= d;
+                second.num_ident -= d;
+                second.mapping_mut().left_edge = seq & 0xf;
+                second.mapping_mut().left_edge |= MAPPER_SPLICE_SIGNAL as u8;
 
                 debug_assert!(
-                    (*first).gaps().size() > 1
-                        || (*first).query.end - (*first).query.offset
-                            == (*first).subject.end - (*first).subject.offset
+                    first.gaps().size() > 1
+                        || first.query.end - first.query.offset
+                            == first.subject.end - first.subject.offset
                 );
 
                 debug_assert!(
-                    (*second).gaps().size() > 1
-                        || (*second).query.end - (*second).query.offset
-                            == (*second).subject.end - (*second).subject.offset
+                    second.gaps().size() > 1
+                        || second.query.end - second.query.offset
+                            == second.subject.end - second.subject.offset
                 );
 
                 found = TRUE;
@@ -2306,20 +2284,20 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_overlaps(
     }
 
     if found == 0 {
-        (*first).mapping_mut().right_edge &= !MAPPER_SPLICE_SIGNAL as u8;
-        (*second).mapping_mut().left_edge &= !MAPPER_SPLICE_SIGNAL as u8;
+        first.mapping_mut().right_edge &= !MAPPER_SPLICE_SIGNAL as u8;
+        second.mapping_mut().left_edge &= !MAPPER_SPLICE_SIGNAL as u8;
     }
 
-    debug_assert!((*first).query.offset < (*first).query.end);
-    debug_assert!((*second).query.offset < (*second).query.end);
+    debug_assert!(first.query.offset < first.query.end);
+    debug_assert!(second.query.offset < second.query.end);
 
     0
 }
 
 /// Extend alignment on one side of an HSP up to a given point (a splice site)
-pub unsafe extern "C-unwind" fn s_extend_alignment(
-    hsp: *mut BlastHSP,
-    query: *const u8,
+pub fn s_extend_alignment(
+    hsp: Option<&mut BlastHSP>,
+    query: &[u8],
     query_from: i32,
     query_to: i32,
     subject_from: i32,
@@ -2340,38 +2318,37 @@ pub unsafe extern "C-unwind" fn s_extend_alignment(
     let mut subject_ext_len: i32 = 0;
     let mut ungapped_ext_len: i32 = 0;
 
-    let mut jumper_table: *mut JUMP = null_mut();
+    let jumper_table: &[JUMP];
 
-    let mut jumper_mismatch: [JUMP; 1] = [JUMP { dcp: 1, dcq: 1, lng: 0, ok: 0 }];
+    let jumper_mismatch: [JUMP; 1] = [JUMP { dcp: 1, dcq: 1, lng: 0, ok: 0 }];
 
-    let mut jumper_insertion: [JUMP; 3] = [
+    let jumper_insertion: [JUMP; 3] = [
         JUMP { dcp: 1, dcq: 1, lng: 2, ok: 0 },
         JUMP { dcp: 1, dcq: 0, lng: 1, ok: 0 },
         JUMP { dcp: 1, dcq: 1, lng: 0, ok: 0 },
     ];
 
-    let mut jumper_deletion: [JUMP; 3] = [
+    let jumper_deletion: [JUMP; 3] = [
         JUMP { dcp: 1, dcq: 1, lng: 2, ok: 0 },
         JUMP { dcp: 0, dcq: 1, lng: 1, ok: 0 },
         JUMP { dcp: 1, dcq: 1, lng: 0, ok: 0 },
     ];
 
-    if hsp.is_null()
-        || query.is_null()
-        || (*hsp).map_info.is_none()
-        || (*hsp).mapping().subject_overhangs.is_none()
-    {
+    let Some(hsp) = hsp else {
+        return -1;
+    };
+    if hsp.map_info.is_none() || hsp.mapping().subject_overhangs.is_none() {
         return -1;
     }
 
     /* length of the subject overgang sequence saved in the HSP */
     o_len = if is_left != 0 {
-        (*hsp).overhangs().left_len
+        hsp.overhangs().left_len
     } else {
-        (*hsp).overhangs().right_len
+        hsp.overhangs().right_len
     };
     /* subject sequence */
-    let o_seq = if is_left != 0 { (*hsp).overhangs().left() } else { (*hsp).overhangs().right() };
+    let o_seq = if is_left != 0 { hsp.overhangs().left() } else { hsp.overhangs().right() };
     debug_assert!(!o_seq.is_empty());
 
     /* compressed subject sequence (needed for computig jumper edits) */
@@ -2400,13 +2377,13 @@ pub unsafe extern "C-unwind" fn s_extend_alignment(
     only insertions or only deletions */
     match SIGN(query_gap - subject_gap) {
         0 => {
-            jumper_table = jumper_mismatch.as_mut_ptr();
+            jumper_table = &jumper_mismatch;
         }
         -1 => {
-            jumper_table = jumper_deletion.as_mut_ptr();
+            jumper_table = &jumper_deletion;
         }
         1 => {
-            jumper_table = jumper_insertion.as_mut_ptr();
+            jumper_table = &jumper_insertion;
         }
         _ => {
             debug_assert!(false);
@@ -2420,8 +2397,8 @@ pub unsafe extern "C-unwind" fn s_extend_alignment(
     specifies costs for alignment errors. The penalty socres specify
     required number of macthes at the ends of the alignment. */
     jumper_extend_right_with_traceback(
-        query.offset(query_from as isize),
-        o_seq.as_ptr().offset(subject_from as isize),
+        &query[query_from as usize..],
+        &o_seq[subject_from as usize..],
         query_gap,
         subject_gap,
         1,
@@ -2436,7 +2413,7 @@ pub unsafe extern "C-unwind" fn s_extend_alignment(
         &mut num_identical,
         FALSE,
         &mut ungapped_ext_len,
-        &mut *jumper_table,
+        jumper_table,
     );
 
     debug_assert!(query_ext_len <= query_gap);
@@ -2467,13 +2444,13 @@ pub unsafe extern "C-unwind" fn s_extend_alignment(
     }
 
     if is_left != 0 {
-        (*hsp).gap_info = gap_edit_script_combine(&mut edit_script, &mut (*hsp).gap_info);
+        hsp.gap_info = gap_edit_script_combine(&mut edit_script, &mut hsp.gap_info);
     } else {
-        (*hsp).gap_info = gap_edit_script_combine(&mut (*hsp).gap_info, &mut edit_script);
+        hsp.gap_info = gap_edit_script_combine(&mut hsp.gap_info, &mut edit_script);
         debug_assert!(edit_script.is_none());
     }
-    debug_assert!((*hsp).gap_info.is_some());
-    if (*hsp).gap_info.is_none() {
+    debug_assert!(hsp.gap_info.is_some());
+    if hsp.gap_info.is_none() {
         return -1;
     }
 
@@ -2482,10 +2459,10 @@ pub unsafe extern "C-unwind" fn s_extend_alignment(
     gap_align.query_stop = query_from + query_ext_len;
     gap_align.subject_start = subject_from;
     gap_align.subject_stop = subject_from + subject_ext_len;
-    let mut edits = jumper_find_edits(query, subject.as_ptr(), &*gap_align);
+    let mut edits = jumper_find_edits(query, &subject, &*gap_align);
     debug_assert!(edits.is_some());
 
-    let info = (*hsp).mapping_mut();
+    let info = hsp.mapping_mut();
     if is_left != 0 {
         info.edits = jumper_edits_block_combine(&mut edits, &mut info.edits);
     } else {
@@ -2498,31 +2475,31 @@ pub unsafe extern "C-unwind" fn s_extend_alignment(
     }
 
     if is_left != 0 {
-        (*hsp).query.offset -= query_ext_len;
-        (*hsp).subject.offset -= subject_ext_len;
+        hsp.query.offset -= query_ext_len;
+        hsp.subject.offset -= subject_ext_len;
     } else {
-        (*hsp).query.end += query_ext_len;
-        (*hsp).subject.end += subject_ext_len;
+        hsp.query.end += query_ext_len;
+        hsp.subject.end += subject_ext_len;
     }
 
     /* compute new HSP score */
-    (*hsp).score = s_compute_alignment_score(
-        &mut *hsp,
+    hsp.score = s_compute_alignment_score(
+        hsp,
         score_options.penalty,
         score_options.gap_open,
         score_options.gap_extend,
     );
 
-    debug_assert!((*hsp).gap_info.is_some());
+    debug_assert!(hsp.gap_info.is_some());
     0
 }
 
 /// Find splcie junctions and extend HSP alignment if there are unaligned query
 /// bases in the middle of a chain.
-pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_gap(
+pub fn s_find_splice_junctions_for_gap(
     first: Option<&mut BlastHSP>,
     second: Option<&mut BlastHSP>,
-    query: *const u8,
+    query: &[u8],
     _query_len: i32,
     score_options: &ScoringOptions,
 ) -> i32 {
@@ -2550,8 +2527,8 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_gap(
         return -1;
     };
 
-    if (*first).mapping().subject_overhangs.is_none()
-        || (*first).overhangs().right.is_none()
+    if first.mapping().subject_overhangs.is_none()
+        || first.overhangs().right.is_none()
         || second.mapping().subject_overhangs.is_none()
         || second.overhangs().left.is_none()
     {
@@ -2559,24 +2536,24 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_gap(
     }
 
     /* number of query bases that fall between the HSPs */
-    query_gap = second.query.offset - (*first).query.end;
+    query_gap = second.query.offset - first.query.end;
 
     /* we do not have enough subject sequence saved (-1 because we allow up to
     one indel) */
-    if query_gap > (*first).overhangs().right_len - 2
+    if query_gap > first.overhangs().right_len - 2
         || query_gap > second.overhangs().left_len - 2
     {
         return 0;
     }
 
-    first_len = (*first).overhangs().right_len;
+    first_len = first.overhangs().right_len;
     second_len = second.overhangs().left_len;
 
     /* assume that the begining of intron was found, search for the splice
     signal at the end of the first HSP */
     q = 0;
     while found == 0 && q < 4 {
-        if (*first).query.end - q <= (*first).query.offset {
+        if first.query.end - q <= first.query.offset {
             break;
         }
 
@@ -2588,16 +2565,16 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_gap(
             let mut seq: u8;
 
             if q == 0 {
-                seq = (((*first).overhangs().right()[0] as i32) << 6
-                    | ((*first).overhangs().right()[1] as i32) << 4)
+                seq = ((first.overhangs().right()[0] as i32) << 6
+                    | (first.overhangs().right()[1] as i32) << 4)
                     as u8;
             } else if q == 1 {
-                seq = ((*query.offset(((*first).query.end - 1) as isize) as i32) << 6
-                    | ((*first).overhangs().right()[0] as i32) << 4)
+                seq = ((query[(first.query.end - 1) as usize] as i32) << 6
+                    | (first.overhangs().right()[0] as i32) << 4)
                     as u8;
             } else if q > 1 {
-                seq = ((*query.offset(((*first).query.end - q) as isize) as i32) << 6
-                    | (*query.offset(((*first).query.end - q + 1) as isize) as i32) << 4)
+                seq = ((query[(first.query.end - q) as usize] as i32) << 6
+                    | (query[(first.query.end - q + 1) as usize] as i32) << 4)
                     as u8;
             } else {
                 return -1;
@@ -2643,13 +2620,14 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_gap(
                         );
                     }
 
+                    let (query_to, subject_to) = (second.query.offset - 1, second.overhangs().left_len - 1);
                     status = s_extend_alignment(
-                        second,
+                        Some(second),
                         query,
-                        (*first).query.end,
-                        second.query.offset - 1,
+                        first.query.end,
+                        query_to,
                         i + 2,
-                        second.overhangs().left_len - 1,
+                        subject_to,
                         score_options,
                         TRUE,
                     );
@@ -2692,7 +2670,7 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_gap(
                 seq = ((second.overhangs().left()[(second_len - 1) as usize]
                     as i32)
                     << 2
-                    | *query.offset(second.query.offset as isize) as i32) as u8;
+                    | query[second.query.offset as usize] as i32) as u8;
             } else if q > 1 {
                 if second.num_edits() > 0
                     && second.edits()[0].query_pos < q - 2
@@ -2700,8 +2678,8 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_gap(
                     break;
                 }
 
-                seq = ((*query.offset((second.query.offset + q - 2) as isize) as i32) << 2
-                    | *query.offset((second.query.offset + q + 1 - 2) as isize) as i32)
+                seq = ((query[(second.query.offset + q - 2) as usize] as i32) << 2
+                    | query[(second.query.offset + q + 1 - 2) as usize] as i32)
                     as u8;
             } else {
                 return -1;
@@ -2720,8 +2698,8 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_gap(
             i = MAX(end - 1, 0);
             while i <= MIN(end + 1, first_len - 2) {
                 seq &= 0xf;
-                seq |= (((*first).overhangs().right()[i as usize] as i32) << 6
-                    | ((*first).overhangs().right()[(i + 1) as usize] as i32) << 4)
+                seq |= ((first.overhangs().right()[i as usize] as i32) << 6
+                    | (first.overhangs().right()[(i + 1) as usize] as i32) << 4)
                     as u8;
 
                 if seq == signals[k as usize] {
@@ -2746,10 +2724,11 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_gap(
                         );
                     }
 
+                    let query_from: i32 = first.query.end;
                     status = s_extend_alignment(
-                        first,
+                        Some(first),
                         query,
-                        (*first).query.end,
+                        query_from,
                         second.query.offset - 1,
                         0,
                         i - 1,
@@ -2772,15 +2751,15 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_gap(
     }
 
     if found != 0 {
-        (*first).mapping_mut().right_edge = ((signal & 0xf0) as i32 >> 4) as u8;
-        (*first).mapping_mut().right_edge |= MAPPER_SPLICE_SIGNAL as u8;
+        first.mapping_mut().right_edge = ((signal & 0xf0) as i32 >> 4) as u8;
+        first.mapping_mut().right_edge |= MAPPER_SPLICE_SIGNAL as u8;
         second.mapping_mut().left_edge = signal & 0xf;
         second.mapping_mut().left_edge |= MAPPER_SPLICE_SIGNAL as u8;
 
         debug_assert!(
-            (*first).gaps().size() > 1
-                || (*first).query.end - (*first).query.offset
-                    == (*first).subject.end - (*first).subject.offset
+            first.gaps().size() > 1
+                || first.query.end - first.query.offset
+                    == first.subject.end - first.subject.offset
         );
 
         debug_assert!(
@@ -2789,7 +2768,7 @@ pub unsafe extern "C-unwind" fn s_find_splice_junctions_for_gap(
                     == second.subject.end - second.subject.offset
         );
     } else {
-        (*first).mapping_mut().right_edge &= !MAPPER_SPLICE_SIGNAL as u8;
+        first.mapping_mut().right_edge &= !MAPPER_SPLICE_SIGNAL as u8;
         second.mapping_mut().left_edge &= !MAPPER_SPLICE_SIGNAL as u8;
     }
 
@@ -2947,52 +2926,52 @@ pub const NUM_SINGLE_SIGNALS: i32 = 8;
 ///
 /// return 0;
 /// }
-pub unsafe extern "C-unwind" fn s_trim_overlap(
+pub fn s_trim_overlap(
     first: &mut BlastHSP,
     second: &mut BlastHSP,
-    query: *const u8,
+    query: &[u8],
 ) -> i32 {
-    if (*second).query.offset - (*first).query.end < 0 {
-        let overlap: i32 = (*first).query.end - (*second).query.offset;
+    if second.query.offset - first.query.end < 0 {
+        let overlap: i32 = first.query.end - second.query.offset;
         debug_assert!(overlap >= 0);
 
-        if (*second).query.end - (*second).query.offset > overlap {
+        if second.query.end - second.query.offset > overlap {
             s_trim_hsp(second, overlap, TRUE, TRUE, -4, -4, -4, query);
         } else {
             s_trim_hsp(first, overlap, TRUE, FALSE, -4, -4, -4, query);
         }
 
-        debug_assert!((*first).query.end == (*second).query.offset);
+        debug_assert!(first.query.end == second.query.offset);
     }
 
-    if (*second).subject.offset - (*first).subject.end < 0 {
-        let overlap: i32 = (*first).subject.end - (*second).subject.offset;
+    if second.subject.offset - first.subject.end < 0 {
+        let overlap: i32 = first.subject.end - second.subject.offset;
         debug_assert!(overlap >= 0);
 
-        if (*second).subject.end - (*second).subject.offset > overlap {
+        if second.subject.end - second.subject.offset > overlap {
             s_trim_hsp(second, overlap, FALSE, TRUE, -4, -4, -4, query);
         } else {
             s_trim_hsp(first, overlap, FALSE, FALSE, -4, -4, -4, query);
         }
 
-        debug_assert!((*first).subject.end == (*second).subject.offset);
+        debug_assert!(first.subject.end == second.subject.offset);
     }
 
-    debug_assert!((*first).query.end <= (*second).query.offset);
-    debug_assert!((*first).subject.end <= (*second).subject.offset);
+    debug_assert!(first.query.end <= second.query.offset);
+    debug_assert!(first.subject.end <= second.subject.offset);
 
     0
 }
 
 /// Relpace an intron with a gap
-pub unsafe fn s_intron_to_gap(h: &mut HSPContainer, query: *const u8, scoring_opts: &ScoringOptions) -> i32 {
+pub fn s_intron_to_gap(h: &mut HSPContainer, query: &[u8], scoring_opts: &ScoringOptions) -> i32 {
     let HSPContainer { hsp: Some(first), next: Some(next) } = h else { panic!("there is an intron between two HSPs") };
     let second = next.hsp_mut();
 
     s_trim_overlap(&mut **first, second, query);
 
     /* merge HSPs */
-    let new_hsp = s_merge_hs_ps(Some(&**first), second, query, Some(scoring_opts));
+    let new_hsp = s_merge_hs_ps(Some(&**first), Some(second), query, Some(scoring_opts));
 
     if new_hsp.is_some() {
         /* replace the two processed HSPs with the combined one */
@@ -3011,7 +2990,7 @@ pub unsafe fn s_intron_to_gap(h: &mut HSPContainer, query: *const u8, scoring_op
 
 /// Search for splice signals between two HSPs in a chain. The HSPs in the
 /// chain must be sorted by query position in asceding order.
-pub unsafe fn s_find_splice_junctions(
+pub fn s_find_splice_junctions(
     chains: &mut HSPChains,
     first: Option<ChainId>,
     query_blk: Option<&BLAST_SequenceBlk>,
@@ -3027,9 +3006,7 @@ pub unsafe fn s_find_splice_junctions(
     while let Some(ch) = next_chain {
         let ch = &mut chains[ch];
         let context: i32 = ch.first().context;
-        let query: *const u8 = (*query_blk)
-            .sequence.as_ptr()
-            .offset(query_info.contexts()[context as usize].query_offset as isize);
+        let query: &[u8] = &query_blk.sequence[query_info.contexts()[context as usize].query_offset as usize..];
         let query_len: i32 = query_info.contexts()[context as usize].query_length;
         let mut h = ch.hsps.as_mut().unwrap();
 
@@ -3049,20 +3026,21 @@ pub unsafe fn s_find_splice_junctions(
 
                 /* extend the first HSP to cover the gap between HSPs */
                 if second.query.offset - first.query.end > 1 {
+                    let (query_from, subject_to) = (first.query.end, second.subject.offset - 1 - first.subject.end);
                     s_extend_alignment(
-                        first,
+                        Some(first),
                         query,
-                        first.query.end,
+                        query_from,
                         second.query.offset - 1,
                         0,
-                        second.subject.offset - 1 - first.subject.end,
+                        subject_to,
                         scoring_opts,
                         FALSE,
                     );
                 }
 
                 /* merge HSPs */
-                let new_hsp = s_merge_hs_ps(Some(first), second, query, Some(scoring_opts));
+                let new_hsp = s_merge_hs_ps(Some(first), Some(second), query, Some(scoring_opts));
 
                 if new_hsp.is_some() {
                     /* replace the two processed HSPs with the combined one */
@@ -3125,7 +3103,7 @@ pub unsafe fn s_find_splice_junctions(
 
 /// Find the best scoring chain of HSPs for aligning a single RNA-Seq read to
 /// a genome on a single strand, returns all top scoring chains
-pub unsafe fn s_find_best_path(
+pub fn s_find_best_path(
     chains: &mut HSPChains,
     nodes: &mut [HSPNode],
     hsps: &mut [Option<Box<BlastHSP>>],
@@ -3408,7 +3386,7 @@ pub fn s_compare_pairs(a: &Pairinfo, b: &Pairinfo) -> i32 {
 }
 
 /// Trim beginning of a chain alignment up to the given subject position
-pub unsafe fn s_trim_chain_start_to_subj_pos(
+pub fn s_trim_chain_start_to_subj_pos(
     chain: Option<&mut HSPChain>,
     subj_pos: i32,
     mismatch_score: i32,
@@ -3426,9 +3404,7 @@ pub unsafe fn s_trim_chain_start_to_subj_pos(
     }
 
     let chain = &mut *chain;
-    let query: *const u8 = (*query_blk)
-        .sequence.as_ptr()
-        .offset(query_info.contexts()[chain.context as usize].query_offset as isize);
+    let query: &[u8] = &query_blk.sequence[query_info.contexts()[chain.context as usize].query_offset as usize..];
 
     /* first remove HSPs that are fully below the subject position */
     while let Some(mut h) = chain.hsps.take_if(|h| h.hsp().subject.end < subj_pos) {
@@ -3471,7 +3447,7 @@ pub unsafe fn s_trim_chain_start_to_subj_pos(
 }
 
 /// Trim chain alignment end up the the given subject position
-pub unsafe fn s_trim_chain_end_to_subj_pos(
+pub fn s_trim_chain_end_to_subj_pos(
     chain: Option<&mut HSPChain>,
     subj_pos: i32,
     mismatch_score: i32,
@@ -3489,9 +3465,7 @@ pub unsafe fn s_trim_chain_end_to_subj_pos(
     }
 
     let chain = &mut *chain;
-    let query: *const u8 = (*query_blk)
-        .sequence.as_ptr()
-        .offset(query_info.contexts()[chain.context as usize].query_offset as isize);
+    let query: &[u8] = &query_blk.sequence[query_info.contexts()[chain.context as usize].query_offset as usize..];
 
     /* first remove HSPs that are full above the subject position */
     let mut h = chain.hsps.as_mut().unwrap();
@@ -3544,7 +3518,7 @@ pub unsafe fn s_trim_chain_end_to_subj_pos(
 }
 
 /// Find optimal pairs
-pub unsafe fn s_find_best_pairs(
+pub fn s_find_best_pairs(
     chains: &mut HSPChains,
     first_list: &mut Option<ChainId>,
     second_list: &mut Option<ChainId>,
@@ -3911,19 +3885,19 @@ pub fn find_partialy_covered_queries(
 /// ownership of the HSP list and sets the dereferenced pointer to NULL.
 /// @param data To store results to [in][out]
 /// @param hsp_list Pointer to the HSP list to save in the collector. [in]
-pub unsafe fn s_blast_hsp_mapper_spliced_paired_run(
+pub fn s_blast_hsp_mapper_spliced_paired_run(
     data: &mut BlastHSPMapperData,
     hsp_list: Option<Box<BlastHSPList>>,
 ) -> i32 {
     let spl_data = data;
     let params: &BlastHSPMapperParams = spl_data.params.as_deref().unwrap();
-    let scoring_opts: *const ScoringOptions = &params.scoring_options;
+    let scoring_opts: &ScoringOptions = &params.scoring_options;
     let is_spliced: Boolean = params.splice;
     let k_longest_intron: i32 = params.longest_intron;
     let mut cutoff_score: i32 = params.cutoff_score;
     let cutoff_score_fun: [i32; 2] = params.cutoff_score_fun;
     let cutoff_edit_dist: i32 = params.cutoff_edit_dist;
-    let query_blk: &BLAST_SequenceBlk = &*spl_data.query;
+    let query_blk: &BLAST_SequenceBlk = &spl_data.query;
     let query_info: &BlastQueryInfo = &spl_data.query_info;
     let k_default_max_hsps: usize = 1000;
     let mut i: usize;
@@ -4018,7 +3992,7 @@ pub unsafe fn s_blast_hsp_mapper_spliced_paired_run(
                 cutoff_score,
                 query_blk,
                 query_info,
-                &*scoring_opts,
+                scoring_opts,
             );
 
             debug_assert!(new_chains.is_some());
@@ -4039,11 +4013,11 @@ pub unsafe fn s_blast_hsp_mapper_spliced_paired_run(
         }
 
         if is_spliced != 0 && chain_array[0].is_some() {
-            s_find_splice_junctions(chains, chain_array[0], Some(query_blk), Some(query_info), scoring_opts.as_ref());
+            s_find_splice_junctions(chains, chain_array[0], Some(query_blk), Some(query_info), Some(scoring_opts));
         }
 
         if is_spliced != 0 && chain_array[1].is_some() {
-            s_find_splice_junctions(chains, chain_array[1], Some(query_blk), Some(query_info), scoring_opts.as_ref());
+            s_find_splice_junctions(chains, chain_array[1], Some(query_blk), Some(query_info), Some(scoring_opts));
         }
 
         /* this makes the temporary lists empty */
@@ -4060,7 +4034,7 @@ pub unsafe fn s_blast_hsp_mapper_spliced_paired_run(
                 0,
                 &mut pair_workspace,
                 is_spliced,
-                &*scoring_opts,
+                scoring_opts,
                 query_blk,
                 query_info,
             );
@@ -4108,13 +4082,14 @@ pub unsafe fn s_blast_hsp_mapper_spliced_paired_run(
 pub fn s_blast_hsp_mapper_paired_new(
     params: Box<BlastHSPMapperParams>,
     query_info: &BlastQueryInfo,
-    query: *const BLAST_SequenceBlk,
+    query: &BLAST_SequenceBlk,
 ) -> Box<BlastHSPWriter> {
+    let query = BLAST_SequenceBlk { sequence: query.sequence.clone(), length: query.length, ..Default::default() };
     Box::new(BlastHSPWriter::Mapper(BlastHSPMapperData { params: Some(params), query, query_info: query_info.clone(), saved_chains: None }))
 }
 
 /// The following are exported functions to be used by APP
-pub unsafe extern "C-unwind" fn blast_hsp_mapper_params_new(
+pub extern "C-unwind" fn blast_hsp_mapper_params_new(
     hit_options: Option<&BlastHitSavingOptions>,
     scoring_options: &BlastScoringOptions,
 ) -> Option<Box<BlastHSPMapperParams>> {
@@ -4122,7 +4097,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_mapper_params_new(
         return None;
     };
 
-    let mut retval: Box<BlastHSPMapperParams> = Box::new(core::mem::zeroed());
+    let mut retval: Box<BlastHSPMapperParams> = Box::default();
     retval.hitlist_size = MAX(hit_options.hitlist_size, 10);
     retval.paired = hit_options.paired;
     retval.splice = hit_options.splice;

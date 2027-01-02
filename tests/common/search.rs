@@ -36,7 +36,7 @@ pub unsafe fn own<T>(p: &mut *mut T) -> &mut Option<Box<T>> { unsafe { &mut *(&r
 pub unsafe fn shared_block<'a>(c: &'a mut *mut BlastScoreBlk, rust: &'a mut Option<Arc<BlastScoreBlk>>) -> &'a mut Arc<BlastScoreBlk> { unsafe { match rust { Some(rust) => rust, None => &mut *(*c).cast() } } }
 /// Adds a range to a list
 pub unsafe fn add_range(side: Side, list: *mut *mut BlastSeqLoc, a: i32, b: i32) {
-    unsafe { if side == Side::C { let new: unsafe extern "C-unwind" fn(*mut *mut BlastSeqLoc, i32, i32) -> *mut BlastSeqLoc = crate::c_fn!(oracle_blast_filter__BlastSeqLocNew: _); new(list, a, b); } else { blast_filter::blast_seq_loc_new(own(&mut *list), a, b) } }
+    unsafe { if side == Side::C { crate::c_fn!(oracle_blast_filter__BlastSeqLocNew: unsafe extern "C-unwind" fn(*mut *mut BlastSeqLoc, i32, i32) -> *mut BlastSeqLoc)(list, a, b); } else { blast_filter::blast_seq_loc_new(own(&mut *list), a, b) } }
 }
 /// The list of a context, of either side
 pub unsafe fn slot(m: *mut BlastMaskLoc, i: usize) -> *mut *mut BlastSeqLoc { unsafe { (*(&raw const (*m).seqloc_array).cast::<*mut *mut BlastSeqLoc>()).add(i) } }
@@ -126,7 +126,9 @@ unsafe extern "C-unwind" fn get(h: *mut c_void, a: *mut BlastSeqSrcGetSeqArg) ->
                 blast_util::blast_set_up_seq_blk_new(blast_util::SequenceBuffer::Allocated(p), s.len() as i32, &mut a.seq);
             }
             let seq = a.seq.as_mut().unwrap();
-            crate::blk_fields!(db.side, &mut **seq, |b| b.sequence = b.sequence_start.clone());
+            // a pointer in the structure of C, and shared memory in ours
+            #[allow(clippy::clone_on_copy)]
+            { crate::blk_fields!(db.side, &mut **seq, |b| b.sequence = b.sequence_start.clone()); }
         } else {
             let edge = if a.encoding == eBlastEncodingNucleotide { 15 } else { 0 };
             let mut v = s.clone();
@@ -153,7 +155,7 @@ unsafe fn fence(a: &BlastSeqSrcGetSeqArg, v: &mut [u8], n: usize) {
     unsafe {
         let Some(ranges) = a.ranges.as_ref().filter(|_| a.reset_ranges == 0) else { return };
         let r = std::slice::from_raw_parts(ranges.ranges.raw(), 2 * ranges.num_ranges as usize);
-        for i in 0..n { if !r.chunks(2).any(|x| i as i32 >= x[0] && (i as i32) < x[1]) { v[i] = 201 } }
+        for (i, v) in (0i32..).zip(&mut v[..n]) { if !r.chunks(2).any(|x| i >= x[0] && i < x[1]) { *v = 201 } }
     }
 }
 unsafe extern "C-unwind" fn set_ranges(_: *mut c_void, _: *mut BlastSeqSrcSetRangesArg) {}
@@ -228,11 +230,12 @@ pub unsafe fn source(side: Side, db: *mut Db) -> *mut BlastSeqSrc {
 }
 pub unsafe fn free_source(side: Side, mut src: *mut BlastSeqSrc) { unsafe { give_back(side, blast_oracle::generated::oracle_blast_seqsrc__BlastSeqSrcFree as _, own(&mut src).take()) } }
 
-thread_local! { static INDEX: std::cell::RefCell<(Vec<u8>, Vec<Vec<u8>>, Side, bool)> = const { std::cell::RefCell::new((vec![], vec![], Side::C, false)) }; }
+type IndexOf = (Vec<u8>, Vec<Vec<u8>>, Side, bool);
+thread_local! { static INDEX: std::cell::RefCell<IndexOf> = const { std::cell::RefCell::new((vec![], vec![], Side::C, false)) }; }
 /// Every fourth sequence counts as outside the index (eNotIndexed).
-unsafe extern "C-unwind" fn index_check(oid: i32, last: *mut i32) -> i32 { unsafe { *last = 0; if oid % 4 == 3 { 2 } else { 1 } } }
-unsafe extern "C-unwind" fn index_end(_last: i32) {}
-unsafe extern "C-unwind" fn index_seeds(oid: i32, _chunk: i32, list: &mut blast_extend::BlastInitHitList) -> std::ffi::c_ulong {
+extern "C-unwind" fn index_check(oid: i32, last: &mut i32) -> i32 { *last = 0; if oid % 4 == 3 { 2 } else { 1 } }
+extern "C-unwind" fn index_end(_last: i32) {}
+extern "C-unwind" fn index_seeds(oid: i32, _chunk: i32, list: &mut blast_extend::BlastInitHitList) -> std::ffi::c_ulong {
     INDEX.with(|i| unsafe {
         let (q, db, side, once) = &*i.borrow();
         let s = &db[oid as usize];
@@ -369,7 +372,7 @@ pub unsafe fn show_hsp(o: &mut String, h: *mut BlastHSP) {
         let h = &mut *h;
         let seg = |s: &BlastSeg| (s.frame, s.offset, s.end, s.gapped_start);
         write!(o, "  hsp {} id {} pos {} bits {} e {} ctx {} num {} adj {} q{:?} s{:?}", h.score, h.num_ident, h.num_positives, hex(h.bit_score), hex(h.evalue), h.context, h.num, h.comp_adjustment_method, seg(&h.query), seg(&h.subject)).unwrap();
-        if let Some(g) = &mut (*h).gap_info { let (ops, nums) = super::gaps::script_arrays(g); for (op, n) in ops.iter().zip(nums) { write!(o, " {op}x{n}").unwrap(); } }
+        if let Some(g) = &mut h.gap_info { let (ops, nums) = super::gaps::script_arrays(g); for (op, n) in ops.iter().zip(nums) { write!(o, " {op}x{n}").unwrap(); } }
         let h = &*h;
         if let Some(p) = &h.pat_info { write!(o, " pat {} {}", p.index, p.length).unwrap(); }
         o.push('\n');
@@ -471,7 +474,7 @@ pub fn search(side: Side, spec: &Spec) -> String {
             writeln!(o, "lookup {st} type {}", if lut.is_null() { 99 } else { (*lut).lut_type() }).unwrap();
             if p & 256 != 0 {
                 let st = with_messages!(side, blast_setup::blast_set_phi_pattern_info, oracle_blast_setup__Blast_SetPHIPatternInfo, (A p, B &*(*lut).table_ptr(), C &*blk, D segs.as_deref(), E &mut *info; msg));
-                let i = (&(*info).pattern_info).as_ref().unwrap();
+                let i = (&*info).pattern_info.as_ref().unwrap();
                 let occurrences = i.occurrences.raw();
                 writeln!(o, "pattern {st} {} {}", i.num_patterns, hex(i.probability)).unwrap();
                 for k in 0..i.num_patterns as usize { writeln!(o, "  at {} {}", (*occurrences.add(k)).offset, (*occurrences.add(k)).length).unwrap() }
@@ -483,7 +486,7 @@ pub fn search(side: Side, spec: &Spec) -> String {
                 INDEX.with(|i| *i.borrow_mut() = (super::blocks::residues(side, blk).to_vec(), spec.db.clone(), side, mapping));
             }
             let gapped = (*x.score).gapped_calculation;
-            let filt = (&(*x.hit).hsp_filt_opt).as_deref();
+            let filt = (&*x.hit).hsp_filt_opt.as_deref();
             let stage = |s: EBlastStage| s & filt.map_or(0, |f| if f.best_hit.is_none() { f.culling_stage } else { f.best_hit_stage });
             let (cbs, program) = ((*x.ext).composition_based_stats, p);
             if (*x.ext).unified_p != 0 {
@@ -504,7 +507,7 @@ pub fn search(side: Side, spec: &Spec) -> String {
             let culling_params = |o| f!(side, hspfilter_culling::blast_hsp_culling_params_new, oracle_hspfilter_culling__BlastHSPCullingParamsNew, (_, _, _, _))(&*x.hit, o, cbs, gapped);
             let writer = if mapping {
                 let q = f!(side, hspfilter_mapper::blast_hsp_mapper_params_new, oracle_hspfilter_mapper__BlastHSPMapperParamsNew, (_, _))(x.hit.as_ref(), &*x.score).unwrap();
-                if side == Side::C { c_writer(crate::c_fn!(oracle_hspfilter_mapper__BlastHSPMapperInfoNew: CInfo<_>)(q), info, blk) } else { hspfilter_mapper::s_blast_hsp_mapper_paired_new(q, &*info, blk) }
+                if side == Side::C { c_writer(crate::c_fn!(oracle_hspfilter_mapper__BlastHSPMapperInfoNew: CInfo<_>)(q), info, blk) } else { hspfilter_mapper::s_blast_hsp_mapper_paired_new(q, &*info, &*blk) }
             } else if let Some(best_hit) = best_hit.filter(|_| stage(ePrelimSearch) != 0) {
                 let q = best_hit_params(best_hit);
                 if side == Side::C { c_writer(crate::c_fn!(oracle_hspfilter_besthit__BlastHSPBestHitInfoNew: CInfo<_>)(q), info, blk) } else { hspfilter_besthit::s_blast_hsp_best_hit_new(q, &*info) }
@@ -640,7 +643,7 @@ impl Opts {
     fn filtering(&mut self) -> &mut BlastHSPFilteringOptions {
         unsafe {
             if (*self.hit).hsp_filt_opt.is_none() { (*self.hit).hsp_filt_opt = Some(f!(self.side, blast_options::blast_hsp_filtering_options_new, oracle_blast_options__BlastHSPFilteringOptionsNew, ())()); }
-            (&mut (*self.hit).hsp_filt_opt).as_deref_mut().unwrap()
+            (&mut *self.hit).hsp_filt_opt.as_deref_mut().unwrap()
         }
     }
     /// Frees all of them.
@@ -691,7 +694,7 @@ impl Opts {
         unsafe {
             let (l, e, h) = (&mut *self.lut, &mut *self.ext, &mut *self.hit);
             (l.lut_type, l.word_size, l.threshold, l.max_db_word_count, l.stride, l.db_filter) = (eNaHashLookupTable, 18, 0., 30, 0, 1);
-            (&mut (*self.qsup).filtering_options).as_mut().unwrap().mask_at_hash = 1;
+            (&mut *self.qsup).filtering_options.as_mut().unwrap().mask_at_hash = 1;
             (e.e_prelim_gap_ext, e.max_mismatches, e.mismatch_window, e.gap_x_dropoff) = (eJumperWithTraceback, 5, 10, 0.);
             let s = &mut *self.score;
             (s.gap_open, s.gap_extend, s.reward, s.penalty, s.gapped_calculation, s.complexity_adjusted_scoring) = (0, 4, 1, -4, 1, 0);

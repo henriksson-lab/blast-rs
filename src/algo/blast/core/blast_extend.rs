@@ -1,7 +1,6 @@
 //! Port of `include/algo/blast/core/blast_extend.h` and `src/algo/blast/core/blast_extend.c` (NCBI BLAST+ 2.17.0).
 
 use ncbi_toolkit::c_compat::qsort_slice;
-use core::ptr::null_mut;
 use std::mem::take;
 use crate::algo::blast::core::c_array::{CArray, Zeros};
 use crate::algo::blast::core::blast_def::{BLAST_CMP, BlastOffsetPair, BlastOffsetPair_qs_offsets};
@@ -116,20 +115,6 @@ pub struct BLAST_DiagTable {
 
 // SAFETY: a number
 unsafe impl Zeros for DiagStruct {}
-
-impl BLAST_DiagTable {
-    /// The latest hits, for the word finders
-    #[inline]
-    pub fn levels(&self) -> *mut DiagStruct {
-        self.hit_level_array.as_ref().map_or(null_mut(), CArray::raw)
-    }
-
-    /// The lengths of the latest hits; null if there is no window
-    #[inline]
-    pub fn lengths(&self) -> *mut u8 {
-        self.hit_len_array.as_ref().map_or(null_mut(), CArray::raw)
-    }
-}
 
 /// Track initial word matches using hashing with chaining. Can be used in blastn.
 #[derive(Default)]

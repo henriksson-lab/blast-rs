@@ -1,7 +1,6 @@
 //! Port of `src/algo/blast/core/index_ungapped.c` and `src/algo/blast/core/index_ungapped.h` (NCBI BLAST+ 2.17.0).
 
-use crate::algo::blast::core::c_array::CArray;
-use core::ptr::null_mut;
+use core::num::NonZeroU32;
 
 // ===== src/algo/blast/core/index_ungapped.h =====
 
@@ -25,43 +24,20 @@ pub struct ir_diag_data_ {
 pub type ir_hash_entry = ir_hash_entry_;
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct ir_hash_entry_ {
     /// Diagonal information.
     pub diag_data: ir_diag_data,
     /// Next entry for the same hash key.
-    pub next: *mut ir_hash_entry_,
-}
-
-impl Default for ir_hash_entry_ {
-    fn default() -> Self {
-        ir_hash_entry_ { diag_data: ir_diag_data::default(), next: null_mut() }
-    }
-}
-
-/// Free memory block structure.
-pub type ir_fp_entry = ir_fp_entry_;
-
-#[repr(C)]
-pub struct ir_fp_entry_ {
-    /// Storage for hash table entries.
-    pub entries: CArray<ir_hash_entry>,
-    /// Next free memory block.
-    pub next: Option<Box<ir_fp_entry_>>,
+    pub next: Option<NonZeroU32>,
 }
 
 /// Hash table structure.
 pub type ir_diag_hash = ir_diag_hash_;
 
-#[repr(C)]
 pub struct ir_diag_hash_ {
-    /// Array of hash table entries
-    /// (one per hash table key).
-    pub entries: CArray<ir_hash_entry>,
-    /// Pointer to the first free memory block.
-    pub free_pool: Option<Box<ir_fp_entry>>,
-    /// Start of the free list of hash table entries.
-    pub free: *mut ir_hash_entry,
+    /// Hash table entries: one per hash table key, and after them those that do not fit there.
+    pub entries: Vec<ir_hash_entry>,
 }
 
 /// Compute diagonal identifier from subject and query offsets.
@@ -78,64 +54,35 @@ pub fn IR_KEY(diag: u32) -> u32 {
 
 /// Find a hash table entry for the given diagonal.
 #[inline(always)]
-pub unsafe fn IR_LOCATE(hash: *mut ir_diag_hash, diag: u32, key: u32) -> *mut ir_hash_entry {
-    if (*(*hash).entries.raw().add(key as usize)).diag_data.qend == 0
-        || diag == (*(*hash).entries.raw().add(key as usize)).diag_data.diag
-    {
-        (*hash).entries.raw().add(key as usize)
-    } else {
-        ir_locate(hash, diag, key)
-    }
+pub fn IR_LOCATE(hash: &mut ir_diag_hash, diag: u32, key: u32) -> &mut ir_hash_entry {
+    let first = &hash.entries[key as usize].diag_data;
+    if first.qend == 0 || diag == first.diag { &mut hash.entries[key as usize] } else { ir_locate(hash, diag, key) }
 }
 
 // ===== src/algo/blast/core/index_ungapped.c =====
 
-pub const FP_ENTRY_SIZE: i32 = 1024*1024;
-
-/// Free memory block constructor.
-///
-/// @return Pointer to a newly allocated free memory block.
-pub fn ir_fp_entry_create() -> Box<ir_fp_entry> {
-    let mut result = Box::new(ir_fp_entry { entries: CArray::with_defaults(FP_ENTRY_SIZE as usize), next: None });
-
-    let entries = result.entries.as_mut_ptr();
-    for (i, entry) in result.entries[..(FP_ENTRY_SIZE - 1) as usize].iter_mut().enumerate() {
-        entry.next = entries.wrapping_add(i + 1);
-    }
-
-    result
-}
-
 pub fn ir_hash_create() -> Box<ir_diag_hash> {
-    Box::new(ir_diag_hash { entries: CArray::with_defaults(IR_HASH_SIZE as usize), free: null_mut(), free_pool: None })
+    Box::new(ir_diag_hash { entries: vec![ir_hash_entry::default(); IR_HASH_SIZE as usize] })
 }
 
-pub unsafe extern "C-unwind" fn ir_locate(hash: *mut ir_diag_hash, diag: u32, key: u32) -> *mut ir_hash_entry {
-    let e: *mut ir_hash_entry = (*hash).entries.raw().add(key as usize);
-    let mut ce: *mut ir_hash_entry = (*e).next;
+pub fn ir_locate(hash: &mut ir_diag_hash, diag: u32, key: u32) -> &mut ir_hash_entry {
+    let e = key as usize;
+    let mut ce = hash.entries[e].next;
 
-    while !ce.is_null() {
-        if (*ce).diag_data.diag == diag {
-            let tmp: ir_diag_data = (*ce).diag_data;
-            (*ce).diag_data = (*e).diag_data;
-            (*e).diag_data = tmp;
-            return e;
+    while let Some(next) = ce {
+        let next = next.get() as usize;
+        if hash.entries[next].diag_data.diag == diag {
+            let tmp: ir_diag_data = hash.entries[next].diag_data;
+            hash.entries[next].diag_data = hash.entries[e].diag_data;
+            hash.entries[e].diag_data = tmp;
+            return &mut hash.entries[e];
         }
 
-        ce = (*ce).next;
+        ce = hash.entries[next].next;
     }
 
-    if (*hash).free.is_null() {
-        let mut fp = ir_fp_entry_create();
-        fp.next = (*hash).free_pool.take();
-        (*hash).free = fp.entries.raw();
-        (*hash).free_pool = Some(fp);
-    }
-
-    ce = (*hash).free;
-    (*hash).free = (*ce).next;
-    (*ce).next = (*e).next;
-    (*e).next = ce;
-    (*ce).diag_data.diag = diag;
-    ce
+    let new = hash.entries.len();
+    hash.entries.push(ir_hash_entry { diag_data: ir_diag_data { diag, qend: 0 }, next: hash.entries[e].next });
+    hash.entries[e].next = NonZeroU32::new(new as u32);
+    &mut hash.entries[new]
 }

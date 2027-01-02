@@ -1,0 +1,2 @@
+# CException of the toolkit has 176 bytes. It is rare, and boxing it would change every function that returns one.
+large-error-threshold = 192

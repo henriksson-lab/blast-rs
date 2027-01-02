@@ -50,29 +50,26 @@ fn x_prelim_search_runner(internal_data: &mut SInternalData, query_info: &mut Bl
     let mut progress = internal_data.m_ProgressMonitor;
     let queries = deref(internal_data.m_Queries.as_ref())?.get_sequence_blk()?;
     let opts = opts_memento.read();
-    // Safety: the caller has all these structures, and they are complete
-    let retval = unsafe {
-        s_blast_progress_reset(progress.as_mut());
-        blast_run_preliminary_search_with_interrupt(
-            opts_memento.m_ProgramType,
-            &*queries,
-            query_info,
-            deref(internal_data.m_SeqSrc.as_ref())?.get(),
-            &opts.m_ScoringOpts,
-            deref(internal_data.m_ScoreBlk.as_mut())?,
-            deref(internal_data.m_LookupTable.as_ref())?,
-            &opts.m_InitWordOpts,
-            &opts.m_ExtnOpts,
-            &opts.m_HitSaveOpts,
-            &opts.m_EffLenOpts,
-            &opts.m_PSIBlastOpts,
-            &opts.m_DbOpts,
-            deref(internal_data.m_HspStream.as_ref())?,
-            deref(internal_data.m_Diagnostics.as_ref())?,
-            internal_data.m_FnInterrupt,
-            progress.as_mut(),
-        )
-    };
+    s_blast_progress_reset(progress.as_mut());
+    let retval = blast_run_preliminary_search_with_interrupt(
+        opts_memento.m_ProgramType,
+        &*queries,
+        query_info,
+        deref(internal_data.m_SeqSrc.as_ref())?.get(),
+        &opts.m_ScoringOpts,
+        deref(internal_data.m_ScoreBlk.as_mut())?,
+        deref(internal_data.m_LookupTable.as_ref())?,
+        &opts.m_InitWordOpts,
+        &opts.m_ExtnOpts,
+        &opts.m_HitSaveOpts,
+        &opts.m_EffLenOpts,
+        &opts.m_PSIBlastOpts,
+        &opts.m_DbOpts,
+        deref(internal_data.m_HspStream.as_ref())?,
+        deref(internal_data.m_Diagnostics.as_ref())?,
+        internal_data.m_FnInterrupt,
+        progress.as_mut(),
+    );
     Ok(retval as i32)
 }
 
@@ -296,8 +293,7 @@ impl CBlastPrelimSearch {
                     let chunk_queries = query_data.get_sequence_blk()?;
                     get_db_index_set_using_threads_fn()(self.is_multi_threaded());
                     let opts = opts_memento.read();
-                    // Safety: the sequences exist until the search below ends
-                    unsafe { get_db_index_run_search_fn()(&chunk_queries, &opts.m_LutOpts, &opts.m_InitWordOpts)? };
+                    get_db_index_run_search_fn()(&chunk_queries, &opts.m_LutOpts, &opts.m_InitWordOpts)?;
                     drop(opts);
 
                     let mut chunk_data = chunk_data.borrow().clone();
@@ -341,10 +337,9 @@ impl CBlastPrelimSearch {
             let mut internal_data = self.m_InternalData.borrow().clone();
             get_db_index_set_using_threads_fn()(self.is_multi_threaded());
             let opts = opts_memento.read();
-            // Safety: the sequences exist until the search below ends
             let query_data = deref(internal_data.m_Queries.clone())?;
             let queries = query_data.get_sequence_blk()?;
-            unsafe { get_db_index_run_search_fn()(&queries, &opts.m_LutOpts, &opts.m_InitWordOpts)? };
+            get_db_index_run_search_fn()(&queries, &opts.m_LutOpts, &opts.m_InitWordOpts)?;
             drop(opts);
             self.x_search(&mut internal_data, &opts_memento)?;
             self.m_InternalData.borrow_mut().m_ScoreBlk = internal_data.m_ScoreBlk;

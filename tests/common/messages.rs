@@ -13,10 +13,12 @@ pub struct COrigin { pub filename: *mut c_char, pub lineno: i32 }
 pub struct CMessage { pub next: *mut CMessage, pub severity: u32, pub message: *mut c_char, pub origin: *mut COrigin, pub context: i32 }
 
 pub struct Messages { side: Side, pub c: *mut CMessage, pub rust: Vec<Blast_Message> }
+/// Severity, code, text, and where it is from
+pub type Listed = (u32, i32, String, Option<(String, i32)>);
 impl Messages {
     pub fn new(side: Side) -> Self { Messages { side, c: null_mut(), rust: vec![] } }
     /// Severity, context, text and origin of each
-    pub fn list(&self) -> Vec<(u32, i32, String, Option<(String, i32)>)> {
+    pub fn list(&self) -> Vec<Listed> {
         let text = |p: &CStr| p.to_string_lossy().into_owned();
         match self.side {
             Side::C => std::iter::successors(unsafe { self.c.as_ref() }, |m| unsafe { m.next.as_ref() })

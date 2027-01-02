@@ -640,6 +640,13 @@ pub struct CMemoryFile {
     m_segment: Option<Mmap>,
 }
 
+/// Not in the original: for those who share the mapped part
+impl AsRef<[u8]> for CMemoryFile {
+    fn as_ref(&self) -> &[u8] {
+        self.get_data()
+    }
+}
+
 impl CMemoryFile {
     /// Maps the whole file.
     pub fn new(file_name: &string) -> Result<Self, CException> {

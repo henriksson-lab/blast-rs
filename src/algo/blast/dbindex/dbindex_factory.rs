@@ -15,7 +15,6 @@ use ncbi_toolkit::objmgr::object_manager::CObjectManager;
 use ncbi_toolkit::objmgr::scope::CScope;
 use ncbi_toolkit::objmgr::seq_vector::CSeqVector;
 use ncbi_toolkit::objmgr::util::seqtitle::get_title;
-use core::ptr::null_mut;
 use std::io::Write;
 use std::sync::Arc;
 
@@ -339,8 +338,8 @@ impl CSubjectMap_Factory {
     }
 
     /// Return the start of the raw storage for compressed subject sequence data.
-    fn seq_store_start(&self) -> *const u8 {
-        self.seq_store_.as_ptr()
+    fn seq_store(&self) -> &[u8] {
+        &self.seq_store_
     }
 
     /// Get the total memory usage by the subject map in bytes.
@@ -528,10 +527,10 @@ impl CSubjectMap_Factory {
         Ok(true)
     }
 
-    /// The logical sequence that has the data at `seq`: its index, and the offset of `off` in it
+    /// The logical sequence that has the data at `seq` in the sequence store: its index, and the offset of `off` in it
     #[inline]
-    fn x_find_lid(&self, seq: *const u8, off: TSeqPos) -> (usize, TSeqPos) {
-        let soff = (seq as usize - self.seq_store_.as_ptr() as usize) as TSeqPos;
+    fn x_find_lid(&self, seq: usize, off: TSeqPos) -> (usize, TSeqPos) {
+        let soff = seq as TSeqPos;
         let mut iter = self.lid_map_.len() - 1;
         while self.lid_map_[iter].seq_start_ > soff {
             iter -= 1;
@@ -539,16 +538,16 @@ impl CSubjectMap_Factory {
         (iter, off.wrapping_add((soff - self.lid_map_[iter].seq_start_).wrapping_mul(CR)))
     }
 
-    /// Check if the offset is a multiple of the stride. `seq`: points to the start of the sequence, `off`: offset in it
+    /// Check if the offset is a multiple of the stride. `seq`: where the sequence starts in the store, `off`: offset in it
     #[inline]
-    fn check_offset(&self, seq: *const u8, off: TSeqPos) -> bool {
+    fn check_offset(&self, seq: usize, off: TSeqPos) -> bool {
         let (_, off) = self.x_find_lid(seq, off);
         (off as u64).is_multiple_of(self.stride_)
     }
 
     /// Encode an offset.
     #[inline]
-    fn make_offset(&self, seq: *const u8, off: TSeqPos) -> TWord {
+    fn make_offset(&self, seq: usize, off: TSeqPos) -> TWord {
         let (lid, mut off) = self.x_find_lid(seq, off);
         off = (off as u64 / self.stride_) as TSeqPos;
         off = (off as u64 + self.min_offset_) as TSeqPos;
@@ -557,7 +556,7 @@ impl CSubjectMap_Factory {
 
     /// The same, for the chunk number `seqnum`
     fn make_offset_chunk(&self, seqnum: TSeqNum, off: TSeqPos) -> TWord {
-        let seq = self.seq_store_.as_ptr().wrapping_add(self.chunks_[seqnum as usize].seq_start_ as usize);
+        let seq = self.chunks_[seqnum as usize].seq_start_ as usize;
         self.make_offset(seq, off)
     }
 
@@ -581,16 +580,19 @@ impl CSubjectMap_Factory {
 }
 
 /// Size of the data in one unit of an offset list, in words
-const DATA_UNIT_SIZE: u32 = (1 + 10 * size_of::<*mut SDataUnit>() / size_of::<TWord>()) as u32;
+const DATA_UNIT_SIZE: u32 = (1 + 10 * size_of::<*const u8>() / size_of::<TWord>()) as u32;
 
-/// `COffsetList::SDataUnit`: element of the linked list that has the data of an offset list
-#[repr(C)]
-struct SDataUnit {
-    /// Data storage.
-    data: [TWord; DATA_UNIT_SIZE as usize],
-    /// Next data unit.
-    next: *mut SDataUnit,
-}
+/// `SDataUnit`: the words of a unit of an offset list, and behind them the number of the next unit. An array, as the memory for many
+/// that are zero takes no time
+type SDataUnit = [TWord; DATA_UNIT_SIZE as usize + 1];
+
+/// Where a unit has the number of the next one
+const NEXT: usize = DATA_UNIT_SIZE as usize;
+
+/// Number of a unit in the pool, from 1, where the original has a pointer
+type TUnit = TWord;
+/// The null pointer
+const NO_UNIT: TUnit = 0;
 
 /// Number of units allocated at once
 const BLOCK_SIZE: u32 = 1024 * 1024;
@@ -598,105 +600,99 @@ const BLOCK_SIZE: u32 = 1024 * 1024;
 /// `COffsetList::CDataPool`: allocates the data units.
 struct CDataPool {
     /// Start of the list of free units.
-    free_: *mut SDataUnit,
+    free_: TUnit,
     /// First unit in the last block that was never used.
     first_unused_: u32,
     /// Collection of allocated blocks.
-    pool_: Vec<*mut SDataUnit>,
+    pool_: Vec<Vec<SDataUnit>>,
 }
 
 impl CDataPool {
     fn new() -> Self {
-        let mut r = CDataPool { free_: null_mut(), first_unused_: 0, pool_: vec![] };
+        let mut r = CDataPool { free_: NO_UNIT, first_unused_: 0, pool_: vec![] };
         r.new_block();
         r
     }
 
-    fn x_layout() -> std::alloc::Layout {
-        std::alloc::Layout::array::<SDataUnit>(BLOCK_SIZE as usize).unwrap()
+    #[inline(always)]
+    fn unit(&self, unit: TUnit) -> &SDataUnit {
+        let unit = unit - 1;
+        &self.pool_[(unit / BLOCK_SIZE) as usize][(unit % BLOCK_SIZE) as usize]
     }
 
-    /// Get a unit.
-    fn alloc(&mut self) -> *mut SDataUnit {
-        if !self.free_.is_null() {
+    #[inline(always)]
+    fn unit_mut(&mut self, unit: TUnit) -> &mut SDataUnit {
+        let unit = unit - 1;
+        &mut self.pool_[(unit / BLOCK_SIZE) as usize][(unit % BLOCK_SIZE) as usize]
+    }
+
+    /// Get a unit. There is none after it.
+    fn alloc(&mut self) -> TUnit {
+        if self.free_ != NO_UNIT {
             let result = self.free_;
-            self.free_ = unsafe { (*self.free_).next };
+            self.free_ = core::mem::replace(&mut self.unit_mut(result)[NEXT], NO_UNIT);
             return result;
         }
         if self.first_unused_ >= BLOCK_SIZE {
             self.new_block();
         }
-        let result = unsafe { self.pool_[self.pool_.len() - 1].add(self.first_unused_ as usize) };
         self.first_unused_ += 1;
-        result
+        (self.pool_.len() as u32 - 1) * BLOCK_SIZE + self.first_unused_
+    }
+
+    #[cold]
+    fn new_block(&mut self) {
+        assert!(self.pool_.len() < (TUnit::MAX / BLOCK_SIZE) as usize, "the offset lists are too large");
+        self.pool_.push(vec![[0; DATA_UNIT_SIZE as usize + 1]; BLOCK_SIZE as usize]);
+        self.first_unused_ = 0;
     }
 
     /// Give back a list of units.
-    unsafe fn free(&mut self, mut d: *mut SDataUnit) {
-        if d.is_null() {
+    fn free(&mut self, mut d: TUnit) {
+        if d == NO_UNIT {
             return;
         }
         let t = self.free_;
         self.free_ = d;
-        while !(*d).next.is_null() {
-            d = (*d).next;
+        while self.unit(d)[NEXT] != NO_UNIT {
+            d = self.unit(d)[NEXT];
         }
-        (*d).next = t;
-    }
-
-    fn new_block(&mut self) {
-        let block = unsafe { std::alloc::alloc_zeroed(Self::x_layout()) } as *mut SDataUnit;
-        if block.is_null() {
-            std::alloc::handle_alloc_error(Self::x_layout());
-        }
-        self.pool_.push(block);
-        self.first_unused_ = 0;
-    }
-}
-
-impl Drop for CDataPool {
-    fn drop(&mut self) {
-        for &block in &self.pool_ {
-            unsafe { std::alloc::dealloc(block.cast(), Self::x_layout()) };
-        }
+        self.unit_mut(d)[NEXT] = t;
     }
 }
 
 /// `COffsetList::CData::CDataIterator`
 #[derive(Clone, Copy)]
-struct CDataIterator {
+struct CDataIterator<'a> {
+    pool_: &'a CDataPool,
     /// Current unit.
-    cunit_: *mut SDataUnit,
+    cunit_: TUnit,
     /// Index in it, from 1. 0 after going back from its first element.
     cindex_: u32,
     /// Number of elements left.
     size_: u32,
     /// The last element of the unit before.
-    prev_: *mut TWord,
+    prev_: Option<TWord>,
 }
 
-impl CDataIterator {
-    fn new(cunit: *mut SDataUnit, cindex: u32, size: u32) -> Self {
-        debug_assert!(cindex != 0);
-        CDataIterator { cunit_: cunit, cindex_: cindex, size_: size, prev_: null_mut() }
-    }
-
+impl CDataIterator<'_> {
     /// `operator++()`
     #[inline]
-    unsafe fn next(&mut self) {
+    fn next(&mut self) {
         if self.size_ != 0 {
             if self.cindex_ >= DATA_UNIT_SIZE {
-                self.prev_ = &raw mut (*self.cunit_).data[self.cindex_ as usize - 1];
-                self.cunit_ = (*self.cunit_).next;
+                let unit = self.pool_.unit(self.cunit_);
+                self.prev_ = Some(unit[self.cindex_ as usize - 1]);
+                self.cunit_ = unit[NEXT];
                 self.cindex_ = 1;
             } else {
                 self.cindex_ += 1;
             }
             self.size_ -= 1;
             if self.size_ == 0 {
-                self.cunit_ = null_mut();
+                self.cunit_ = NO_UNIT;
                 self.cindex_ = 1;
-                self.prev_ = null_mut();
+                self.prev_ = None;
             }
         }
     }
@@ -712,27 +708,18 @@ impl CDataIterator {
 
     /// `operator*()`
     #[inline]
-    unsafe fn get(&self) -> TWord {
+    fn get(&self) -> TWord {
         debug_assert!(self.size_ != 0);
-        debug_assert!(self.cindex_ != 0 || !self.prev_.is_null());
-        debug_assert!(self.cindex_ == 0 || !self.cunit_.is_null());
-        if self.cindex_ != 0 { (&(*self.cunit_).data)[self.cindex_ as usize - 1] } else { *self.prev_ }
-    }
-
-    /// `operator==`
-    #[inline]
-    fn eq(&self, lhs: &CDataIterator) -> bool {
-        if self.cunit_ == lhs.cunit_ { self.cunit_.is_null() || self.cindex_ == lhs.cindex_ } else { false }
+        if self.cindex_ != 0 { self.pool_.unit(self.cunit_)[self.cindex_ as usize - 1] } else { self.prev_.expect("there is an element before") }
     }
 }
 
-/// `COffsetList::CData`: a list of words in units from a pool
+/// `COffsetList::CData`: a list of words in units from a pool, which is an argument here
 struct CData {
-    pool_: *mut CDataPool,
     /// First unit.
-    start_: *mut SDataUnit,
+    start_: TUnit,
     /// Current unit.
-    curr_: *mut SDataUnit,
+    curr_: TUnit,
     /// First unused index in the current unit.
     last_: u32,
     /// Number of elements.
@@ -740,16 +727,25 @@ struct CData {
 }
 
 impl CData {
-    fn new(pool: *mut CDataPool) -> Self {
-        CData { pool_: pool, start_: null_mut(), curr_: null_mut(), last_: 0, size_: 0 }
+    fn new() -> Self {
+        CData { start_: NO_UNIT, curr_: NO_UNIT, last_: 0, size_: 0 }
     }
 
-    fn begin(&self) -> CDataIterator {
-        CDataIterator::new(self.start_, 1, self.size_)
+    fn begin<'a>(&self, pool: &'a CDataPool) -> CDataIterator<'a> {
+        CDataIterator { pool_: pool, cunit_: self.start_, cindex_: 1, size_: self.size_, prev_: None }
     }
 
-    fn end(&self) -> CDataIterator {
-        CDataIterator::new(null_mut(), 1, 0)
+    /// All elements, in place of what `list` has
+    fn copy_to(&self, pool: &CDataPool, list: &mut Vec<TWord>) {
+        list.clear();
+        let (mut unit, mut left) = (self.start_, self.size_ as usize);
+        while left > 0 {
+            let data = pool.unit(unit);
+            let n = left.min(NEXT);
+            list.extend_from_slice(&data[..n]);
+            left -= n;
+            unit = data[NEXT];
+        }
     }
 
     fn size(&self) -> u32 {
@@ -760,21 +756,19 @@ impl CData {
         self.size() == 0
     }
 
-    #[inline]
-    unsafe fn push_back(&mut self, d: TWord) {
-        if self.start_.is_null() {
-            self.curr_ = (*self.pool_).alloc();
+    #[inline(always)]
+    fn push_back(&mut self, pool: &mut CDataPool, d: TWord) {
+        if self.start_ == NO_UNIT {
+            self.curr_ = pool.alloc();
             self.start_ = self.curr_;
-            (*self.start_).next = null_mut();
         }
 
-        (&mut (*self.curr_).data)[self.last_ as usize] = d;
+        pool.unit_mut(self.curr_)[self.last_ as usize] = d;
         self.last_ += 1;
 
         if self.last_ >= DATA_UNIT_SIZE {
-            let t = (*self.pool_).alloc();
-            (*t).next = null_mut();
-            (*self.curr_).next = t;
+            let t = pool.alloc();
+            pool.unit_mut(self.curr_)[NEXT] = t;
             self.curr_ = t;
             self.last_ = 0;
         }
@@ -783,30 +777,30 @@ impl CData {
     }
 
     /// The position for the next `push_back` is one too low afterwards, as in the original. No index is added to after this.
-    unsafe fn resize(&mut self, newsize: u32) {
+    fn resize(&mut self, pool: &mut CDataPool, newsize: u32) {
         if newsize == 0 {
-            (*self.pool_).free(self.start_);
-            self.start_ = null_mut();
-            self.curr_ = null_mut();
+            pool.free(self.start_);
+            self.start_ = NO_UNIT;
+            self.curr_ = NO_UNIT;
             self.size_ = 0;
             self.last_ = 0;
             return;
         }
 
         while newsize > self.size() {
-            self.push_back(0);
+            self.push_back(pool, 0);
         }
         let mut t = 0;
-        let mut tp = null_mut::<SDataUnit>();
+        let mut tp = NO_UNIT;
         let mut tn = self.start_;
 
         while t < newsize {
             t += DATA_UNIT_SIZE;
             tp = tn;
-            tn = (*tp).next;
+            tn = pool.unit(tp)[NEXT];
         }
 
-        (*self.pool_).free(tn);
+        pool.free(tn);
         // The original leaves the pointer to the units it has given back; so the free list and this one share them.
         self.curr_ = tp;
         self.last_ = DATA_UNIT_SIZE - (t - newsize) - 1;
@@ -825,10 +819,10 @@ struct COffsetList {
 }
 
 impl COffsetList {
-    /// The original's constructor, `SetIndexParams` and `SetDataPool`
-    fn new(options: &SOptions, pool: *mut CDataPool) -> Self {
+    /// The original's constructor and `SetIndexParams`
+    fn new(options: &SOptions) -> Self {
         COffsetList {
-            data_: CData::new(pool),
+            data_: CData::new(),
             min_offset_: get_min_offset(options.stride),
             mult_: (options.ws_hint.wrapping_sub(options.hkey_width).wrapping_add(1)) / options.stride,
         }
@@ -839,21 +833,18 @@ impl COffsetList {
         self.data_.size()
     }
 
-    /// Save the offset list.
-    unsafe fn save(&self, os: &mut impl Write) {
+    /// Save the offset list. `list`: memory for it, as it is read several times and its units are far apart
+    fn save(&self, pool: &CDataPool, list: &mut Vec<TWord>, os: &mut impl Write) {
         let (min_offset, mult) = (self.min_offset_, self.mult_);
-        let end = self.data_.end();
-        let mut cit = self.data_.begin();
-        while !cit.eq(&end) {
-            let v = cit.get();
+        self.data_.copy_to(pool, list);
+        let mut cit = list.iter();
+        while let Some(&v) = cit.next() {
             if (v as u64) < min_offset {
                 write_word(os, v);
-                cit.next();
-                write_word(os, cit.get());
+                write_word(os, *cit.next().expect("an offset follows its prefix"));
             } else if (v as u64).is_multiple_of(mult) {
                 write_word(os, v);
             }
-            cit.next();
         }
 
         let mut m = mult;
@@ -862,9 +853,9 @@ impl COffsetList {
             if m == 0 {
                 break;
             }
-            let mut cit = self.data_.begin();
-            while !cit.eq(&end) {
-                let v = cit.get() as u64;
+            let mut cit = list.iter();
+            while let Some(&v) = cit.next() {
+                let v = v as u64;
                 if v < min_offset {
                     cit.next();
                 } else {
@@ -881,7 +872,6 @@ impl COffsetList {
                         write_word(os, v as TWord);
                     }
                 }
-                cit.next();
             }
         }
 
@@ -891,16 +881,16 @@ impl COffsetList {
     }
 
     /// Append an item to the list. `total`: is increased with it
-    #[inline]
-    unsafe fn add_data(&mut self, item: TWord, total: &mut TWord) {
-        self.data_.push_back(item);
+    #[inline(always)]
+    fn add_data(&mut self, pool: &mut CDataPool, item: TWord, total: &mut TWord) {
+        self.data_.push_back(pool, item);
         *total = total.wrapping_add(1);
     }
 
     /// Remove all offsets from `offset` on.
-    unsafe fn truncate_list(&mut self, offset: TWord, total: &mut TWord) {
+    fn truncate_list(&mut self, pool: &mut CDataPool, offset: TWord, total: &mut TWord) {
         let mut flag = false;
-        let mut it = self.data_.begin();
+        let mut it = self.data_.begin(pool);
         let mut i = 0u32;
         while i < self.data_.size() {
             let v = it.get();
@@ -918,7 +908,7 @@ impl COffsetList {
                 }
 
                 let diff = self.data_.size() - i;
-                self.data_.resize(i);
+                self.data_.resize(pool, i);
                 *total = total.wrapping_sub(diff);
                 return;
             }
@@ -931,6 +921,8 @@ impl COffsetList {
 
 /// Class responsible for creation and management of Nmer offset lists. The subject map that it works for is an argument here.
 struct COffsetData_Factory<'a> {
+    /// The memory of the offset lists
+    pool_: CDataPool,
     /// Hash table: Nmer -> offset list
     hash_table_: Vec<COffsetList>,
     /// Current total number of offsets.
@@ -946,11 +938,11 @@ struct COffsetData_Factory<'a> {
 }
 
 impl<'a> COffsetData_Factory<'a> {
-    /// `pool` must live as long as this object.
-    fn new(options: &'a SOptions, pool: *mut CDataPool) -> Self {
+    fn new(options: &'a SOptions) -> Self {
         let size = 1usize << (2 * options.hkey_width);
         COffsetData_Factory {
-            hash_table_: (0..size).map(|_| COffsetList::new(options, pool)).collect(),
+            pool_: CDataPool::new(),
+            hash_table_: (0..size).map(|_| COffsetList::new(options)).collect(),
             total_: 0,
             hkey_width_: options.hkey_width,
             last_seq_: 0,
@@ -965,7 +957,7 @@ impl<'a> COffsetData_Factory<'a> {
     }
 
     /// Save the offset lists.
-    unsafe fn save(&mut self, os: &mut impl Write) {
+    fn save(&mut self, os: &mut impl Write) {
         self.total_ = self.total_.wrapping_add(1);
 
         for cit in &self.hash_table_ {
@@ -1002,8 +994,9 @@ impl<'a> COffsetData_Factory<'a> {
         write_word(os, self.total());
         write_word(os, 0);
 
+        let mut list = vec![];
         for cit in &self.hash_table_ {
-            cit.save(os);
+            cit.save(&self.pool_, &mut list, os);
         }
 
         let _ = os.flush();
@@ -1011,8 +1004,8 @@ impl<'a> COffsetData_Factory<'a> {
 
     /// Append the offset to the list of `nmer`. Close to the ends of a segment a prefix with the distances to them comes first.
     /// `start`, `stop`: the segment; `curr`: position of the last letter of the nmer
-    #[inline]
-    unsafe fn encode_and_add_offset(&mut self, nmer: TWord, start: TSeqPos, stop: TSeqPos, curr: TSeqPos, offset: TWord) {
+    #[inline(always)]
+    fn encode_and_add_offset(&mut self, nmer: TWord, start: TSeqPos, stop: TSeqPos, curr: TSeqPos, offset: TWord) {
         let mut start_diff = (curr + 2).wrapping_sub(self.hkey_width_ as TSeqPos).wrapping_sub(start);
         let mut end_diff = stop - curr;
         let stride = self.options_.stride;
@@ -1027,21 +1020,21 @@ impl<'a> COffsetData_Factory<'a> {
             }
 
             let code = (start_diff << self.code_bits_) + end_diff;
-            self.hash_table_[nmer as usize].add_data(code, &mut self.total_);
+            self.hash_table_[nmer as usize].add_data(&mut self.pool_, code, &mut self.total_);
         }
 
-        self.hash_table_[nmer as usize].add_data(offset, &mut self.total_);
+        self.hash_table_[nmer as usize].add_data(&mut self.pool_, offset, &mut self.total_);
     }
 
     /// Update the offset lists with the offsets of one valid segment.
-    unsafe fn add_seq_seg(&mut self, subject_map: &CSubjectMap_Factory, seq: *const u8, start: TSeqPos, stop: TSeqPos) {
+    fn add_seq_seg(&mut self, subject_map: &CSubjectMap_Factory, seq: usize, start: TSeqPos, stop: TSeqPos) {
         let nmer_mask: TWord = (1u32.wrapping_shl(2 * self.hkey_width_ as u32)).wrapping_sub(1);
         const letter_mask: u8 = 0x3;
         let mut nmer: TWord = 0;
         let mut count: u64 = 0;
 
         for curr in start..stop {
-            let unit = *seq.add((curr / CR) as usize);
+            let unit = subject_map.seq_store()[seq + (curr / CR) as usize];
             let letter = (unit >> (6 - 2 * (curr % CR))) & letter_mask;
             nmer = ((nmer << 2) & nmer_mask) + letter as TWord;
 
@@ -1054,23 +1047,23 @@ impl<'a> COffsetData_Factory<'a> {
     }
 
     /// Update the offset lists with the offsets of one chunk.
-    unsafe fn add_seq_info(&mut self, subject_map: &CSubjectMap_Factory, sinfo: &SSeqInfo) {
+    fn add_seq_info(&mut self, subject_map: &CSubjectMap_Factory, sinfo: &SSeqInfo) {
         for it in &sinfo.segs_ {
-            self.add_seq_seg(subject_map, subject_map.seq_store_start().wrapping_add(sinfo.seq_start_ as usize), it.start_, it.stop_);
+            self.add_seq_seg(subject_map, sinfo.seq_start_ as usize, it.start_, it.stop_);
         }
     }
 
     /// Truncate the offset lists according to the information from the subject map.
-    unsafe fn truncate(&mut self, subject_map: &CSubjectMap_Factory) {
+    fn truncate(&mut self, subject_map: &CSubjectMap_Factory) {
         self.last_seq_ = subject_map.last_good_sequence();
         let offset = subject_map.make_offset_chunk(self.last_seq_, 0);
         for it in &mut self.hash_table_ {
-            it.truncate_list(offset, &mut self.total_);
+            it.truncate_list(&mut self.pool_, offset, &mut self.total_);
         }
     }
 
     /// Bring the offset lists up to date with the subject map.
-    unsafe fn update(&mut self, subject_map: &CSubjectMap_Factory) {
+    fn update(&mut self, subject_map: &CSubjectMap_Factory) {
         if subject_map.last_good_sequence() < self.last_seq_ {
             self.truncate(subject_map);
         }
@@ -1119,9 +1112,8 @@ impl CDbIndex_Factory {
         stop_chunk: &mut TSeqNum,
         options: &SOptions,
     ) -> Result<(), CException> {
-        let mut pool = CDataPool::new();
         let mut subject_map = CSubjectMap_Factory::new(options);
-        let mut offset_data = COffsetData_Factory::new(options, &raw mut pool);
+        let mut offset_data = COffsetData_Factory::new(options);
         let mut i = start;
 
         if i >= *stop {
@@ -1151,7 +1143,7 @@ impl CDbIndex_Factory {
 
             while subject_map.add_sequence_chunk(&mut overflow)? {
                 if !overflow {
-                    unsafe { offset_data.update(&subject_map) };
+                    offset_data.update(&subject_map);
                 } else {
                     eprintln!("WARNING: logical sequence id overflow. Starting new volume.");
                 }
@@ -1161,7 +1153,7 @@ impl CDbIndex_Factory {
                 if total > MEGABYTE * options.max_index_size || overflow {
                     input.putback();
                     subject_map.roll_back();
-                    unsafe { offset_data.update(&subject_map) };
+                    offset_data.update(&subject_map);
                     subject_map.commit();
                     *stop = start + subject_map.get_last_sequence() - 1;
                     *stop_chunk = subject_map.get_last_sequence_chunk();
@@ -1176,7 +1168,7 @@ impl CDbIndex_Factory {
 
         let mut os = s_ofstream(oname);
         Self::save_header(&mut os, options, start, start_chunk, *stop, *stop_chunk);
-        unsafe { offset_data.save(&mut os) };
+        offset_data.save(&mut os);
         subject_map.save(&mut os);
 
         if options.idmap {

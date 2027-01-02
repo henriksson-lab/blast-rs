@@ -9,7 +9,7 @@ use super::query_data::{ILocalQueryData, IQueryFactory};
 use super::setup_factory::{CSetupFactory, TBlastScoreBlk};
 use ncbi_toolkit::NCBI_THROW;
 use crate::algo::blast::core::blast_options::*;
-use crate::algo::blast::core::c_array::{CText, ptr};
+use crate::algo::blast::core::c_array::CText;
 use crate::algo::blast::core::blast_parameters::blast_effective_lengths_parameters_new;
 use crate::algo::blast::core::blast_program::EBlastProgramType;
 use crate::algo::blast::core::blast_query_info::*;
@@ -79,10 +79,7 @@ impl CEffectiveSearchSpaceCalculator {
         let mut eff_len_params = None;
         // Initialize the effective length parameters with real values of database length and number of sequences
         blast_effective_lengths_parameters_new(&opts.m_EffLenOpts, db_num_bases, db_num_seqs, &mut eff_len_params);
-        // Safety: the options, the statistics and the query data are complete
-        let status = unsafe {
-            blast_calc_eff_lengths(m_Program, &opts.m_ScoringOpts, &*ptr(&eff_len_params), Some(sbp), Some(&mut *query_info), None)
-        };
+        let status = blast_calc_eff_lengths(m_Program, &opts.m_ScoringOpts, eff_len_params.as_deref().expect("made above"), Some(sbp), Some(&mut *query_info), None);
         drop(query_info);
         if status != 0 {
             NCBI_THROW!(CBlastException, eCoreBlastError, "BLAST_CalcEffLengths failed");

@@ -784,12 +784,12 @@ pub fn sphi_pattern_search_blk_new(
 /// @param offset_pairs Starts and stops for pattern occurrences in subject [out]
 /// @param array_size Not used.
 /// @return Number of pattern occurrences found.
-pub unsafe extern "C-unwind" fn phi_blast_scan_subject(
+pub fn phi_blast_scan_subject(
     lookup_wrap: &LookupTableWrap,
     _query_blk: &BLAST_SequenceBlk,
     subject_blk: &BLAST_SequenceBlk,
     offset_ptr: &mut i32,
-    offset_pairs: *mut BlastOffsetPair,
+    offset_pairs: &mut [BlastOffsetPair],
     _array_size: i32,
 ) -> i32 {
     let mut hit_array = HitArray::new();
@@ -801,7 +801,7 @@ pub unsafe extern "C-unwind" fn phi_blast_scan_subject(
 
     let length = subject_blk.length;
     let bytes = if k_is_dna != 0 { (length + 3) / 4 } else { length };
-    let subject = core::slice::from_raw_parts(subject_blk.sequence.as_ptr(), bytes as usize);
+    let subject = &subject_blk.sequence[..bytes as usize];
     /* It must be guaranteed that all pattern matches for a given
      * subject sequence are processed in one call to this function.
      */
@@ -810,8 +810,7 @@ pub unsafe extern "C-unwind" fn phi_blast_scan_subject(
     let twice_num_hits = find_pattern_hits(&mut hit_array, subject, length, k_is_dna, pattern_blk);
 
     for (count, hit) in hit_array[..twice_num_hits as usize].chunks_exact(2).enumerate() {
-        (*offset_pairs.add(count)).phi_offsets.s_start = hit[1] as u32;
-        (*offset_pairs.add(count)).phi_offsets.s_end = hit[0] as u32;
+        offset_pairs[count] = BlastOffsetPair::of_pattern(hit[1] as u32, hit[0] as u32);
     }
     twice_num_hits / 2
 }

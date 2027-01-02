@@ -14,7 +14,6 @@ use crate::algo::blast::core::blast_stat::BlastScoreBlk;
 use crate::algo::blast::core::blast_def::*;
 use crate::algo::blast::core::blast_encoding::{NCBISTDAA_TO_AMINOACID, eBlastEncodingProtein};
 use crate::algo::blast::core::blast_options::*;
-use crate::algo::blast::core::c_array::ptr;
 use crate::algo::blast::core::blast_program::*;
 use crate::algo::blast::core::blast_query_info::blast_query_info_new;
 use crate::algo::blast::core::blast_seqsrc::*;
@@ -143,10 +142,7 @@ impl CSeedTop {
         if let Some(lookup_options) = &mut lookup_options {
             lookup_options.phi_pattern = Some(self.m_Pattern[..].into());
         }
-        // Safety: the table of PHI-BLAST needs the pattern and the scores only
-        unsafe {
-            lookup_table_wrap_init(None, &*ptr(&lookup_options), None, None, self.m_ScoreBlk.as_deref().unwrap(), &mut self.m_Lookup, None, None, None);
-        }
+        lookup_table_wrap_init(None, lookup_options.as_deref().expect("made above"), None, None, self.m_ScoreBlk.as_deref().unwrap(), &mut self.m_Lookup, None, None, None);
     }
 
     fn x_make_score_blk(&mut self) {
@@ -164,8 +160,7 @@ impl CSeedTop {
 
     fn x_run(&self, db: &CLocalDbAdapter) -> Result<TSeedTopResults, CException> {
         let mut retv = vec![];
-        // Safety: the elements are numbers, and the function reads the table
-        let mut offset_pairs = unsafe { vec![core::mem::zeroed::<BlastOffsetPair>(); get_offset_array_size(self.m_Lookup.as_deref().unwrap()) as usize] };
+        let mut offset_pairs = vec![BlastOffsetPair::default(); get_offset_array_size(self.m_Lookup.as_deref().unwrap()) as usize];
 
         let seq_src = db.make_seq_src()?;
         let seq_info_src = db.make_seq_info_src()?;
@@ -187,8 +182,7 @@ impl CSeedTop {
         let mut start_offset = 0;
         let (sid, _slen) = get_sequence_length_and_id(seq_info_src, oid)?;
         while start_offset < seq.length {
-            // Safety: there are as many offset pairs as the table says
-            let hit_count = unsafe { phi_blast_scan_subject(self.m_Lookup.as_deref().unwrap(), &BLAST_SequenceBlk::default(), &*seq.as_ptr(), &mut start_offset, offset_pairs.as_mut_ptr(), 0) };
+            let hit_count = phi_blast_scan_subject(self.m_Lookup.as_deref().unwrap(), &BLAST_SequenceBlk::default(), &seq, &mut start_offset, offset_pairs, 0);
             if hit_count == 0 {
                 break;
             }
@@ -197,8 +191,7 @@ impl CSeedTop {
             while index < hit_count {
                 let mut pos_list = vec![];
                 let mut pos = vec![0; self.m_Units.len()];
-                // Safety: the function for PHI-BLAST writes this member
-                let hit = unsafe { offset_pairs[index as usize].phi_offsets };
+                let hit = *offset_pairs[index as usize].phi();
                 let start = hit.s_start;
                 let end = hit.s_end + 1;
                 self.x_get_pattern_ranges(&mut pos, 0, &seq.residues()[start as usize..], end.wrapping_sub(start), &mut pos_list);

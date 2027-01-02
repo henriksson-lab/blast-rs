@@ -12,6 +12,7 @@ use crate::algo::blast::core::blast_extend::{BlastInitHitList, blast_init_hit_li
 use crate::algo::blast::core::blast_options::{BlastInitialWordOptions, LookupTableOptions};
 use crate::algo::blast::core::lookup_wrap::LookupTableWrap;
 use crate::algo::blast::core::mb_indexed_lookup::*;
+use crate::algo::blast::core::c_array::SeqBytes;
 use crate::algo::blast::dbindex::dbindex::*;
 use ncbi_toolkit::corelib::ncbidiag::*;
 use ncbi_toolkit::corelib::ncbiexpt::{CException, throw};
@@ -21,10 +22,9 @@ use ncbi_toolkit::corelib::string;
 use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::*;
 use ncbi_toolkit::objtools::blast::seqdb_reader::seqdbcommon::{seq_db_compare_volume, seq_db_resolve_db_path};
 use ncbi_toolkit::{NCBI_THROW, STR};
-use core::ptr::null_mut;
 use std::any::Any;
 use std::cmp::Ordering;
-use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 /// Exceptions of indexed searches. The texts of the codes: "eIndexInitError", "inconsistent database".
@@ -55,10 +55,7 @@ pub type DbIndexSetNumThreadsFnType = fn(usize);
 /// Function type to set the query information: the lookup table, and the unmasked segments of the queries.
 pub type DbIndexSetQueryInfoFnType = fn(&mut LookupTableWrap, &Arc<CBlastSeqLocWrap>);
 /// Function type to run the seed search, for the sequences of the queries.
-///
-/// # Safety
-/// The sequences must exist until the search ends.
-pub type DbIndexRunSearchFnType = unsafe fn(&BLAST_SequenceBlk, &LookupTableOptions, &BlastInitialWordOptions) -> Result<(), CException>;
+pub type DbIndexRunSearchFnType = fn(&BLAST_SequenceBlk, &LookupTableOptions, &BlastInitialWordOptions) -> Result<(), CException>;
 
 /// No-op callback functions, for searches without an index
 fn null_set_using_threads(_: bool) {}
@@ -99,7 +96,7 @@ trait CIndexedDb: Any + Send + Sync {
     fn end_search_indication(&self, last_vol_id: i32);
 
     /// Run preliminary indexed search functionality.
-    unsafe fn do_pre_search(&self, queries: &BLAST_SequenceBlk, lut_options: &LookupTableOptions, word_options: &BlastInitialWordOptions) -> Result<(), CException>;
+    fn do_pre_search(&self, queries: &BLAST_SequenceBlk, lut_options: &LookupTableOptions, word_options: &BlastInitialWordOptions) -> Result<(), CException>;
 
     /// Set the current set of unmasked query segments.
     fn set_query_info(&self, locs_wrap: &Arc<CBlastSeqLocWrap>) {
@@ -271,8 +268,7 @@ impl CIndexedDb_Old {
             let s = data.seqmap_.last().copied().unwrap_or(0);
             data.seqmap_.push(s.wrapping_add(index.base().stop_seq().wrapping_sub(index.base().start_seq())));
             // for the chunks of a split query after the first one, this replaces the results of the chunk before
-            // Safety: the caller has the sequences and the locations
-            data.results_[v] = Some(unsafe { index.search(queries, locs, &sopt) });
+            data.results_[v] = Some(index.search(&queries.sequence, locs, &sopt));
         }
         Ok(())
     }
@@ -297,7 +293,7 @@ impl CIndexedDb for CIndexedDb_Old {
     /// Not used for old style index.
     fn end_search_indication(&self, _: i32) {}
 
-    unsafe fn do_pre_search(&self, queries: &BLAST_SequenceBlk, lut_options: &LookupTableOptions, word_options: &BlastInitialWordOptions) -> Result<(), CException> {
+    fn do_pre_search(&self, queries: &BLAST_SequenceBlk, lut_options: &LookupTableOptions, word_options: &BlastInitialWordOptions) -> Result<(), CException> {
         let locs_wrap = deref(s_lock(&self.m_locs_wrap).clone())?;
         self.pre_search(queries, locs_wrap.get_locs(), lut_options, word_options)?;
         *s_lock(&self.m_locs_wrap) = None;
@@ -354,7 +350,7 @@ struct CIndexedDb_New {
     /// Mutex used for thread sync when loading and unloading volumes
     mtx_: Mutex<()>,
     /// Queries descriptor.
-    queries_: AtomicPtr<BLAST_SequenceBlk>,
+    queries_: Mutex<SeqBytes>,
     /// Common search parameters.
     sopt_: Mutex<SSearchOptions>,
     /// Number of search threads.
@@ -478,7 +474,7 @@ impl CIndexedDb_New {
             results_holder_: volumes_.iter().map(|_| RwLock::default()).collect(),
             volumes_,
             mtx_: Mutex::new(()),
-            queries_: AtomicPtr::new(null_mut()),
+            queries_: Mutex::default(),
             sopt_: Mutex::default(),
             n_threads_: AtomicUsize::new(1),
         })
@@ -519,8 +515,8 @@ impl CIndexedDb_New {
             let index = CDbIndex::load(&vi.name, false)?;
             let locs_wrap = deref(s_lock(&self.m_locs_wrap).clone())?;
             let sopt = *s_lock(&self.sopt_);
-            // Safety: the sequences of `do_pre_search` exist until the search ends
-            res.res = Some(unsafe { index.search(&*self.queries_.load(Relaxed), locs_wrap.get_locs(), &sopt) });
+            let queries = s_lock(&self.queries_).clone();
+            res.res = Some(index.search(&queries, locs_wrap.get_locs(), &sopt));
         }
         drop(res);
 
@@ -585,8 +581,8 @@ impl CIndexedDb for CIndexedDb_New {
         }
     }
 
-    unsafe fn do_pre_search(&self, queries: &BLAST_SequenceBlk, lut_options: &LookupTableOptions, word_options: &BlastInitialWordOptions) -> Result<(), CException> {
-        self.queries_.store(core::ptr::from_ref(queries).cast_mut(), Relaxed);
+    fn do_pre_search(&self, queries: &BLAST_SequenceBlk, lut_options: &LookupTableOptions, word_options: &BlastInitialWordOptions) -> Result<(), CException> {
+        *s_lock(&self.queries_) = queries.sequence.clone();
         *s_lock(&self.sopt_) = SSearchOptions { word_size: lut_options.word_size as u64, two_hits: word_options.window_size as u64 };
         Ok(())
     }
@@ -606,7 +602,7 @@ impl CIndexedDb for CIndexedDb_New {
 }
 
 /// Run preliminary indexed search functionality.
-unsafe fn indexed_db_run_search(queries: &BLAST_SequenceBlk, lut_options: &LookupTableOptions, word_options: &BlastInitialWordOptions) -> Result<(), CException> {
+fn indexed_db_run_search(queries: &BLAST_SequenceBlk, lut_options: &LookupTableOptions, word_options: &BlastInitialWordOptions) -> Result<(), CException> {
     let Some(idb) = s_instance() else { return Ok(()) };
     idb.do_pre_search(queries, lut_options, word_options)
 }
@@ -641,7 +637,7 @@ fn indexed_db_set_query_info(lt_wrap: &mut LookupTableWrap, locs_wrap: &Arc<CBla
 
 fn s_get_minimum_supported_word_size_by_index(fname: &string) -> Result<i32, CException> {
     let index_map = CMemoryFile::new(fname)?;
-    let header = unsafe { read_index_header::<false>(index_map.get_ptr() as *const TWord) }?;
+    let header = read_index_header::<false>(&mut CIndexMap::from_file(&Arc::new(index_map))?)?;
     let rv = header.hkey_width_.wrapping_add(header.stride_).wrapping_sub(1) as i32;
     err_post(eDiag_Info, &STR!("Minimal supported word size in ", fname, " is ", rv.to_string()));
     Ok(rv)
@@ -748,13 +744,13 @@ extern "C-unwind" fn s_mb_idx_end_search_indication(last_vol_id: i32) {
     }
 }
 
-unsafe extern "C-unwind" fn s_mb_idb_check_oid(oid: i32, last_vol_id: *mut i32) -> i32 {
+extern "C-unwind" fn s_mb_idb_check_oid(oid: i32, last_vol_id: &mut i32) -> i32 {
     debug_assert!(oid >= 0);
     let idb = s_instance().expect("an index is loaded");
-    idb.check_oid(oid, &mut *last_vol_id).unwrap_or_else(|e| throw(e)) as i32
+    idb.check_oid(oid, last_vol_id).unwrap_or_else(|e| throw(e)) as i32
 }
 
-unsafe extern "C-unwind" fn s_mb_idb_get_results(oid_i: i32, chunk_i: i32, init_hitlist: &mut BlastInitHitList) -> u64 {
+extern "C-unwind" fn s_mb_idb_get_results(oid_i: i32, chunk_i: i32, init_hitlist: &mut BlastInitHitList) -> u64 {
     debug_assert!(oid_i >= 0);
     debug_assert!(chunk_i >= 0);
     s_instance().expect("an index is loaded").get_results(oid_i as TSeqNum, chunk_i as TSeqNum, init_hitlist)

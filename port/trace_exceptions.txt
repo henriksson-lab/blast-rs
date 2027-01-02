@@ -123,3 +123,7 @@ s_ReduceGaps | qf? | an offset; C has a pointer
 s_ReduceGaps | sf? | an offset; C has a pointer
 s_GapGetState | return | the number of the state in the port, a pointer in the original
 s_LoadOptionsToBuffer | return | how many of the instructions were read; a pointer behind them in C
+s_TrimExtension | cp? | a position in the query, where C has a pointer to a pointer
+s_TrimExtension | cp | as for cp?
+JumperExtendRightCompressed | query_ext_len | if nothing was found, C subtracts from a null pointer, and the port gives 0; the callers do not use it then
+JumperExtendLeftCompressed | query_ext_len | as for JumperExtendRightCompressed

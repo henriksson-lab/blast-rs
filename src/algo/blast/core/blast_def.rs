@@ -56,6 +56,18 @@ impl BlastOffsetPair {
         unsafe { &mut self.qs_offsets }
     }
 
+    /// The offsets of a word in query and subject
+    #[inline(always)]
+    pub fn of(q_off: u32, s_off: u32) -> Self {
+        BlastOffsetPair { qs_offsets: BlastOffsetPair_qs_offsets { q_off, s_off } }
+    }
+
+    /// The offsets of a pattern in the subject, for `phi()`
+    #[inline(always)]
+    pub fn of_pattern(s_start: u32, s_end: u32) -> Self {
+        BlastOffsetPair { phi_offsets: BlastOffsetPair_phi_offsets { s_start, s_end } }
+    }
+
     /// The offsets of a pattern in the subject
     #[inline(always)]
     pub fn phi(&self) -> &BlastOffsetPair_phi_offsets {
@@ -228,8 +240,8 @@ pub struct BLAST_SequenceBlk {
     /// Mixed-frame protein representation of a
     /// nucleotide sequence for out-of-frame alignment
     pub oof_sequence: SeqBytes,
-    /// 4-to-1 compressed version of sequence
-    pub compressed_nuc_seq: SeqBytes,
+    /// 4-to-1 compressed version of sequence, which begins with 3 bytes more: the original has a pointer to what follows them too
+    pub compressed_nuc_seq_start: SeqBytes,
     /// Locations to be masked from operations on
     /// this sequence: lookup table for query;
     /// scanning for subject.

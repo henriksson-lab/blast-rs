@@ -23,6 +23,8 @@ fn both(name: &str, f: impl Fn(Side, &mut String)) {
 }
 type PackedRight = unsafe extern "C-unwind" fn(*const u8, *const u8, i32, i32, i32, i32, i32, i32, i32, i32, *mut u32, *mut i32, *mut i32, *mut gaps::JumperBlock, *mut i32, u8, *mut i32, *mut JUMP) -> i32;
 type PackedLeft = unsafe extern "C-unwind" fn(*const u8, *const u8, i32, i32, i32, i32, i32, i32, i32, i32, *mut u32, *mut i32, *mut i32, *mut gaps::JumperBlock, *mut i32, *mut JUMP) -> i32;
+type FastRight = unsafe extern "C-unwind" fn(*const u8, *const u8, i32, i32, i32, i32, i32, i32, i32, i32, *mut u32, *mut i32, *mut i32, *mut i32, *mut i32) -> i32;
+type FastLeft = unsafe extern "C-unwind" fn(*const u8, *const u8, i32, i32, i32, i32, i32, i32, i32, i32, *mut u32, *mut i32, *mut i32, *mut i32) -> i32;
 type ExtendRight = unsafe extern "C-unwind" fn(*const u8, *const u8, i32, i32, i32, i32, i32, i32, i32, i32, *mut i32, *mut i32, *mut gaps::Block, u8) -> i32;
 type ExtendLeft = unsafe extern "C-unwind" fn(*const u8, *const u8, i32, i32, i32, i32, i32, i32, i32, i32, *mut i32, *mut i32, *mut gaps::Block) -> i32;
 macro_rules! say { ($o:expr, $($t:tt)*) => { writeln!($o, $($t)*).unwrap() } }
@@ -116,7 +118,7 @@ fn single_alignments() {
             if n % 2 == 0 { (*h).pat_info = Some(Box::new(SPHIHspInfo { index: n, length: 0 })) }
             let c = Box::into_raw(k!(s, s_blast_hsp_copy(&*h)));
             show_hsp(o, c);
-            say!(o, "{}", (&(*c).pat_info).as_ref().map_or(-1, |p| p.index));
+            say!(o, "{}", (&*c).pat_info.as_ref().map_or(-1, |p| p.index));
             free_hsp(s, c); free_hsp(s, h);
         }
     });
@@ -302,6 +304,7 @@ fn streams() {
 }
 /// The block of a split query, on either side
 enum Chunks { C(*mut c_void), R(SSplitQueryBlk) }
+type AllOfChunk = ((usize, usize), usize, Vec<u32>, Vec<i32>, Vec<u32>);
 impl Chunks {
     fn new(s: Side) -> Self {
         if s == Side::C { Chunks::C(unsafe { c_fn!(oracle_split_query__SplitQueryBlkNew: unsafe extern "C-unwind" fn(u32, u8) -> *mut c_void)(2, 1) }) } else { Chunks::R(split_query_blk_new(2, 1).unwrap()) }
@@ -328,7 +331,7 @@ impl Chunks {
         match self { Chunks::C(b) => unsafe { c_fn!(oracle_split_query__SplitQueryBlk_SetChunkBounds: unsafe extern "C-unwind" fn(*mut c_void, u32, u32, u32) -> i16)(*b, chunk, from, to) }, Chunks::R(b) => split_query_blk_set_chunk_bounds(b, chunk, from, to) }
     }
     /// Bounds, number of queries, queries, contexts and offsets of a chunk
-    fn all(&self, chunk: u32) -> Option<((usize, usize), usize, Vec<u32>, Vec<i32>, Vec<u32>)> {
+    fn all(&self, chunk: u32) -> Option<AllOfChunk> {
         match self {
             Chunks::C(b) => unsafe {
                 type G<T> = unsafe extern "C-unwind" fn(*mut c_void, u32, *mut T) -> i16;
@@ -457,7 +460,7 @@ impl Chains {
     }
     fn c(&self) -> *mut CChain { let Chains::C(c) = self else { unreachable!() }; *c }
     fn rust(&mut self) -> &mut HSPChain { let Chains::Rust(chains, first) = self else { unreachable!() }; &mut chains[first.unwrap()] }
-    fn first_container(&mut self) -> *mut HSPContainer { match self { Chains::C(c) => unsafe { (&mut (**c).hsps).as_deref_mut().unwrap() }, _ => self.rust().hsps.as_deref_mut().unwrap() } }
+    fn first_container(&mut self) -> *mut HSPContainer { match self { Chains::C(c) => unsafe { (&mut **c).hsps.as_deref_mut().unwrap() }, _ => self.rust().hsps.as_deref_mut().unwrap() } }
     unsafe fn list(&self) -> Vec<ChainView<'_>> { match self { Chains::C(c) => unsafe { c_list(*c) }, Chains::Rust(chains, first) => rust_list(chains, *first) } }
     unsafe fn show(&self, o: &mut String) {
         for c in unsafe { self.list() } {
@@ -511,7 +514,7 @@ fn mapped_chains() {
             let mut c = Chains::one(s, 0, 4, &v);
             let h: *mut HSPContainer = c.first_container();
             let next: *mut HSPContainer = (*h).next.as_deref_mut().unwrap();
-            say!(o, "{dq} {dt} {}", if s == Side::C { intron_to_gap_c(h, next, q.as_ptr(), &so) } else { s_intron_to_gap(&mut *h, q.as_ptr(), &so) });
+            say!(o, "{dq} {dt} {}", if s == Side::C { intron_to_gap_c(h, next, q.as_ptr(), &so) } else { s_intron_to_gap(&mut *h, q, &so) });
             c.show(o);
         } }
     });
@@ -620,44 +623,45 @@ fn jumper_extensions() {
             let packed: Vec<u8> = t.chunks(4).map(|c| c[0] << 6 | c[1] << 4 | c[2] << 2 | c[3]).chain([0; 16]).collect();
             let mut pad = vec![15u8; 16]; pad.extend(&q); pad.extend([15; 16]);
             let mut pt = vec![14u8; 16]; pt.extend(&t); pt.extend([14; 16]);
-            let (qp, tp) = (pad.as_ptr().add(16), pt.as_ptr().add(16));
+            let (qs, ts) = (&pad[16..], &pt[16..]);
+            let (qp, tp) = (qs.as_ptr(), ts.as_ptr());
             let (ql, tl) = (q.len() as i32, t.len() as i32);
             let (mism, win) = ([5, 3, 9][n % 3], [10, 8][n % 2]);
             let (mut a, mut b, mut id, mut un) = (0, 0, 0, 0);
-            say!(o, "{}", k!(s, jumper_extend_right_compressed(qp, packed.as_ptr(), ql, tl, 1, -4, -4, -4, mism, win, table.as_mut_ptr(), &mut a, &mut b, &mut id, &mut un)));
+            say!(o, "{}", if s == Side::C { c_fn!(oracle_jumper__JumperExtendRightCompressed: FastRight)(qp, packed.as_ptr(), ql, tl, 1, -4, -4, -4, mism, win, table.as_mut_ptr(), &mut a, &mut b, &mut id, &mut un) } else { jumper_extend_right_compressed(qs, &packed, ql, tl, 1, -4, -4, -4, mism, win, &table, &mut a, &mut b, &mut id, &mut un) });
             say!(o, "{a} {b} {id} {un}");
             let left = (t.len() / 4 * 4 - 1) as i32;
             (a, b, id) = (0, 0, 0);
-            say!(o, "{}", k!(s, jumper_extend_left_compressed(qp, packed.as_ptr(), ql - 1, left, 1, -4, -4, -4, mism, win, table.as_mut_ptr(), &mut a, &mut b, &mut id)));
-            // Nothing found: C subtracts a null pointer and returns part of an address.
-            if a.abs() > 1000 { a = -1 }
+            say!(o, "{}", if s == Side::C { c_fn!(oracle_jumper__JumperExtendLeftCompressed: FastLeft)(qp, packed.as_ptr(), ql - 1, left, 1, -4, -4, -4, mism, win, table.as_mut_ptr(), &mut a, &mut b, &mut id) } else { jumper_extend_left_compressed(qs, &packed, ql - 1, left, 1, -4, -4, -4, mism, win, &table, &mut a, &mut b, &mut id) });
+            // Nothing found: C subtracts a null pointer and returns part of an address, and this one nothing.
+            if a.abs() > 1000 { a = 0 }
             say!(o, "{a} {b} {id}");
             for right in [true, false] {
                 (a, b, id, un) = (0, 0, 0, 0);
                 let j = jumper_default.as_ptr().cast_mut();
-                macro_rules! extend { ($e:expr, $right:expr, $left:expr) => { if right { $right(qp, packed.as_ptr(), ql, tl, 1, -4, -4, -4, mism, win, table.as_mut_ptr(), &mut a, &mut b, $e, &mut id, (n % 2) as u8, &mut un, &mut *j) }
-                    else { $left(qp, packed.as_ptr(), ql - 1, left, 1, -4, -4, -4, mism, win, table.as_mut_ptr(), &mut a, &mut b, $e, &mut id, &mut *j) } } }
+                macro_rules! extend { ($q:expr, $t:expr, $table:expr, $j:expr, $e:expr, $right:expr, $left:expr) => { if right { $right($q, $t, ql, tl, 1, -4, -4, -4, mism, win, $table, &mut a, &mut b, $e, &mut id, (n % 2) as u8, &mut un, $j) }
+                    else { $left($q, $t, ql - 1, left, 1, -4, -4, -4, mism, win, $table, &mut a, &mut b, $e, &mut id, $j) } } }
                 let (r, ops) = if s == Side::C {
                     let e = c_fn!(oracle_jumper__JumperPrelimEditBlockNew: gaps::NewJumper)(200);
-                    let r = extend!(e, c_fn!(oracle_jumper__JumperExtendRightCompressedWithTraceback: PackedRight), c_fn!(oracle_jumper__JumperExtendLeftCompressedWithTraceback: PackedLeft));
+                    let r = extend!(qp, packed.as_ptr(), table.as_mut_ptr(), j, e, c_fn!(oracle_jumper__JumperExtendRightCompressedWithTraceback: PackedRight), c_fn!(oracle_jumper__JumperExtendLeftCompressedWithTraceback: PackedLeft));
                     let ops = std::slice::from_raw_parts((*e).edit_ops, (*e).num_ops as usize).to_vec();
                     c_fn!(oracle_jumper__JumperPrelimEditBlockFree: gaps::FreeJumper)(e);
                     (r, ops)
                 } else {
                     let mut e = JumperPrelimEditBlock::default();
-                    (extend!(&mut e, jumper_extend_right_compressed_with_traceback, jumper_extend_left_compressed_with_traceback), e.edit_ops)
+                    (extend!(qs, &packed, &table, &jumper_default, &mut e, jumper_extend_right_compressed_with_traceback, jumper_extend_left_compressed_with_traceback), e.edit_ops)
                 };
                 say!(o, "{r} {a} {b} {id} {un} {ops:?}");
-                macro_rules! extend { ($e:expr, $right:expr, $left:expr) => { if right { $right(qp, tp, ql, tl, 1, -4, -4, -4, mism, win, &mut a, &mut b, $e, (n % 2) as u8) } else { $left(qp, tp, ql - 1, left, 1, -4, -4, -4, mism, win, &mut a, &mut b, $e) } } }
+                macro_rules! extend { ($q:expr, $t:expr, $e:expr, $right:expr, $left:expr) => { if right { $right($q, $t, ql, tl, 1, -4, -4, -4, mism, win, &mut a, &mut b, $e, (n % 2) as u8) } else { $left($q, $t, ql - 1, left, 1, -4, -4, -4, mism, win, &mut a, &mut b, $e) } } }
                 let (r, ops) = if s == Side::C {
                     let e = c_fn!(oracle_gapinfo__GapPrelimEditBlockNew: gaps::New)();
-                    let r = extend!(e, c_fn!(oracle_jumper__JumperExtendRight: ExtendRight), c_fn!(oracle_jumper__JumperExtendLeft: ExtendLeft));
+                    let r = extend!(qp, tp, e, c_fn!(oracle_jumper__JumperExtendRight: ExtendRight), c_fn!(oracle_jumper__JumperExtendLeft: ExtendLeft));
                     let ops = gaps::block(e);
                     c_fn!(oracle_gapinfo__GapPrelimEditBlockFree: gaps::Free)(e);
                     (r, ops)
                 } else {
                     let mut e = GapPrelimEditBlock::default();
-                    (extend!(&mut e, jumper_extend_right, jumper_extend_left), gaps::ops(&e.edit_ops))
+                    (extend!(qs, ts, &mut e, jumper_extend_right, jumper_extend_left), gaps::ops(&e.edit_ops))
                 };
                 say!(o, "{r} {a} {b} {ops:?}");
             }
@@ -769,7 +773,8 @@ fn unreachable_scanner() {
             let max = m.longest_chain + if n % 2 == 0 { 5000 } else { g.range(0, 50) };
             let mut v = vec![BlastOffsetPair { qs_offsets: BlastOffsetPair_qs_offsets { q_off: 7, s_off: 7 } }; (max + m.longest_chain + 9) as usize];
             loop {
-                let k = k!(s, s_mb_scan_subject_9_1(&*lut, b.get(s), v.as_mut_ptr(), max, range.as_mut_ptr()));
+                let f: NaScan = if s == Side::C { c_fn!(oracle_blast_nascan__s_MBScanSubject_9_1: NaScan) } else { s_mb_scan_subject_9_1 };
+                let k = scan_na(s, f, &*lut, b.get(s), &mut v, max, &mut range);
                 say!(o, "{k} {range:?} {:?}", v[..k as usize].iter().map(|p| (p.qs_offsets.q_off, p.qs_offsets.s_off)).collect::<Vec<_>>());
                 total += k;
                 if k == 0 || range[0] > range[1] { break }
@@ -778,7 +783,16 @@ fn unreachable_scanner() {
         assert!(total > 1000);
     });
 }
-unsafe extern "C-unwind" fn no_scanner(_: &blast_rs::algo::blast::core::lookup_wrap::LookupTableWrap, _: &BLAST_SequenceBlk, _: *mut BlastOffsetPair, _: i32, _: *mut i32) -> i32 { panic!("not chosen") }
+type NaScan = fn(&blast_rs::algo::blast::core::lookup_wrap::LookupTableWrap, &BLAST_SequenceBlk, &mut [BlastOffsetPair], i32, &mut [i32; 2]) -> i32;
+/// Calls a scanner of nucleotide words, which for NCBI's side is one of NCBI's: it takes pointers
+unsafe fn scan_na(s: Side, f: NaScan, lut: &blast_rs::algo::blast::core::lookup_wrap::LookupTableWrap, subject: &BLAST_SequenceBlk, pairs: &mut [BlastOffsetPair], max: i32, range: &mut [i32; 2]) -> i32 {
+    type CNaScan = unsafe extern "C-unwind" fn(&blast_rs::algo::blast::core::lookup_wrap::LookupTableWrap, &BLAST_SequenceBlk, *mut BlastOffsetPair, i32, *mut i32) -> i32;
+    match s {
+        Side::C => unsafe { std::mem::transmute::<NaScan, CNaScan>(f)(lut, subject, pairs.as_mut_ptr(), max, range.as_mut_ptr()) },
+        Side::Rust => f(lut, subject, pairs, max, range),
+    }
+}
+fn no_scanner(_: &blast_rs::algo::blast::core::lookup_wrap::LookupTableWrap, _: &BLAST_SequenceBlk, _: &mut [BlastOffsetPair], _: i32, _: &mut [i32; 2]) -> i32 { panic!("not chosen") }
 #[test]
 fn batch_emptied() {
     both("a batch", |s, o| unsafe {
@@ -880,7 +894,7 @@ fn all_nucleotide_scanners() {
                     say!(o, "{}", with_messages!(s, lookup_wrap::lookup_table_wrap_init, oracle_lookup_wrap__LookupTableWrapInit, (A t.blk.as_mut(), B &*t.x.lut, C t.x.qsup.as_ref(), D segs.as_deref(), E &*sbp, F own(&mut lut), G None; msg; H None)));
                     give_back(s, blast_oracle::generated::oracle_blast_filter__BlastSeqLocFree as _, segs);
                     give_back(s, blast_oracle::generated::oracle_blast_filter__BlastMaskLocFree as _, mask);
-                    let other: unsafe extern "C-unwind" fn(&LookupTableWrap, &BLAST_SequenceBlk, *mut BlastOffsetPair, i32, *mut i32) -> i32 = no_scanner;
+                    let other: NaScan = no_scanner;
                     let set = |choose: bool| match (*lut).lut_type() {
                         eMBLookupTable => { let l = &mut *(*lut).table_ptr::<BlastMBLookupTable>(); l.scansub_callback = Some(other); if choose { k!(s, s_mb_choose_scan_subject(&mut *lut)) } (*(*lut).table_ptr::<BlastMBLookupTable>()).scansub_callback }
                         eSmallNaLookupTable => { let l = &mut *(*lut).table_ptr::<BlastSmallNaLookupTable>(); l.scansub_callback = Some(other); if choose { k!(s, s_small_na_choose_scan_subject(&mut *lut)) } (*(*lut).table_ptr::<BlastSmallNaLookupTable>()).scansub_callback }
@@ -906,7 +920,10 @@ fn all_nucleotide_scanners() {
                     let mut packed: Vec<u8> = sub.chunks(4).map(|c| c[0] << 6 | c[1] << 4 | c[2] << 2 | c[3]).collect();
                     packed.extend([0; 16]);
                     let mut b = Lent::new(&packed, bases as i32);
-                    let any = k!(s, blast_choose_nucleotide_scan_subject_any(&*lut));
+                    let any = match s {
+                        Side::C => c_fn!(oracle_blast_nascan__BlastChooseNucleotideScanSubjectAny: unsafe extern "C-unwind" fn(&LookupTableWrap) -> Option<NaScan>)(&*lut),
+                        Side::Rust => blast_rs::algo::blast::core::blast_nascan::blast_choose_nucleotide_scan_subject_any(&*lut),
+                    };
                     for f in [chosen, any] {
                         let f = f.unwrap();
                         for n in 0..14 {
@@ -916,7 +933,7 @@ fn all_nucleotide_scanners() {
                             let max = chain + if n % 2 == 0 { 3000 } else { g.range(0, 90) };
                             let mut v = vec![BlastOffsetPair { qs_offsets: BlastOffsetPair_qs_offsets { q_off: 7, s_off: 7 } }; (max + chain + 9) as usize];
                             for _ in 0..400 {
-                                let k = f(&*lut, b.get(s), v.as_mut_ptr(), max, range.as_mut_ptr());
+                                let k = scan_na(s, f, &*lut, b.get(s), &mut v, max, &mut range);
                                 say!(o, "{k} {range:?} {:?}", v[..k as usize].iter().map(|p| (p.qs_offsets.q_off, p.qs_offsets.s_off)).collect::<Vec<_>>());
                                 if k == 0 || range[0] > range[1] { break }
                             }

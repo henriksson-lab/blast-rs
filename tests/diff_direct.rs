@@ -125,7 +125,8 @@ fn genetic_code_nodes() {
         let mut g = Rng(5);
         let codes: Vec<(u32, &'static [u8; 64])> = (0..70u32).map(|i| ([1, 11, 4, 11, 90, 3][i as usize % 6] + i / 6 * 100, &*Box::leak(Box::new([(); 64].map(|_| g.below(26) as u8))))).collect();
         let ids = [0, 1, 2, 11, 111, 999, 1190, u32::MAX];
-        let (nodes, found): (Vec<(u32, [u8; 64])>, Vec<Option<[u8; 64]>>) = if s == Side::C {
+        type Code = [u8; 64];
+        let (nodes, found): (Vec<(u32, Code)>, Vec<Option<Code>>) = if s == Side::C {
             let new = c_fn!(oracle_blast_dynarray__DynamicSGenCodeNodeArrayNew: unsafe extern "C-unwind" fn() -> *mut Array);
             let append = c_fn!(oracle_blast_dynarray__DynamicSGenCodeNodeArray_Append: unsafe extern "C-unwind" fn(*mut Array, Node) -> i16);
             let find = c_fn!(oracle_blast_dynarray__DynamicSGenCodeNodeArray_Find: unsafe extern "C-unwind" fn(*const Array, u32) -> *const [u8; 64]);
@@ -386,7 +387,7 @@ fn search_options() {
             say!(o, "{} {} {} {:?}", e.db_length, e.dbseq_num, e.num_searchspaces, std::slice::from_raw_parts(*(&raw const e.searchsp_eff).cast::<*const i64>(), e.num_searchspaces as usize));
             say!(o, "{}", k!(s, blast_effective_lengths_options_is_search_space_set(x.eff.as_ref())));
             x.culling(3).best_hit(0.1, 0.2).subject_best_hit();
-            say!(o, "{}", k!(s, blast_hsp_subject_best_hit_options_validate((&(*x.hit).hsp_filt_opt).as_ref().unwrap())));
+            say!(o, "{}", k!(s, blast_hsp_subject_best_hit_options_validate((&*x.hit).hsp_filt_opt.as_ref().unwrap())));
             for (i, bad) in [(0, 0.), (1, -1.), (2, 0.)] {
                 let mut m = Messages::new(s);
                 if i == 1 { (*x.psi).pseudo_count = -3 }
@@ -671,7 +672,7 @@ fn words_and_sequences() {
         match s { Side::C => c_fn!(oracle_blast_filter__Blast_MaskUnsupportedAA: unsafe extern "C-unwind" fn(*mut BLAST_SequenceBlk, u8))(blk, 26), Side::Rust => blast_filter::blast_mask_unsupported_aa(&mut *blk, 26) }
         say!(o, "{:?}", residues(s, blk));
         free_blk(s, c);
-        for (i, p) in [(0, eBlastTypeBlastp)] { k!(s, blast_query_info_set_eff_search_space(&mut *info, p, i, 123456789012)); say!(o, "{} {}", k!(s, blast_query_info_get_eff_search_space(&*info, p, i)), (*info).contexts()[0].eff_searchsp) }
+        { let (i, p) = (0, eBlastTypeBlastp); k!(s, blast_query_info_set_eff_search_space(&mut *info, p, i, 123456789012)); say!(o, "{} {}", k!(s, blast_query_info_get_eff_search_space(&*info, p, i)), (*info).contexts()[0].eff_searchsp) }
         free_blk(s, blk); free_info(s, info);
         for p in [eBlastTypeBlastn, eBlastTypeBlastx] {
             let i = given(k!(s, blast_query_info_new(p, 3)));
@@ -844,7 +845,7 @@ fn nucleotide_patterns() {
         let mut long: Box<SLongPatternItems> = Box::new(std::mem::zeroed());
         long.num_words = 3;
         long.dna_items = Some(Box::new(std::mem::zeroed()));
-        for w in 0..3 { long.match_mask_l[w] = 1 << (5 + w); for c in 0..256 { long.sll[w][c] = (g.next() & 0x3ff) as i32 } }
+        for w in 0..3 { long.match_mask_l[w] = 1 << (5 + w); for cell in &mut long.sll[w][..256] { *cell = (g.next() & 0x3ff) as i32 } }
         let mut blk: SPHIPatternSearchBlk = std::mem::zeroed();
         (blk.flag_pattern_length, blk.multi_word_items) = (eMultiWord, Some(long));
         k!(s, s_init_dna_pattern(&mut blk));
@@ -897,11 +898,13 @@ fn diagonal_tables_and_hits() {
         let mut e = None;
         say!(o, "{}", k!(s, blast_extend_word_new(3000, &words, &mut e)));
         let d: *mut blast_rs::algo::blast::core::blast_extend::BLAST_DiagTable = &raw mut **e.as_mut().unwrap().diag_table.as_mut().unwrap();
-        for i in 0..(*d).diag_array_length as usize { (*(*d).levels().add(i)).set_last_hit(i as i32); (*(*d).levels().add(i)).set_flag((i % 2) as u32) }
+        // NCBI's array has no length in front of it
+        let levels = (&*d).hit_level_array.as_ref().unwrap().raw();
+        for i in 0..(*d).diag_array_length as usize { let level = &mut *levels.add(i); level.set_last_hit(i as i32); level.set_flag((i % 2) as u32) }
         for off in [100, i32::MAX / 4 + 5] {
             (*d).offset = off;
             say!(o, "{} {}", exit(e.as_deref_mut()), (*d).offset);
-            for i in [0, 1, 2, 777] { say!(o, "{} {}", (*(*d).levels().add(i)).last_hit(), (*(*d).levels().add(i)).flag()) }
+            for i in [0, 1, 2, 777] { let level = &*levels.add(i); say!(o, "{} {}", level.last_hit(), level.flag()) }
         }
         say!(o, "{}", exit(None));
         give_back(s, oracle_blast_extend__BlastExtendWordFree as _, e);
@@ -926,21 +929,31 @@ fn diagonal_tables_and_hits() {
         say!(o, "{:?} {}", b.hits(), b.is_empty());
     });
     both("diagonal hash of the index search", |s, o| unsafe {
-        use blast_rs::algo::blast::core::index_ungapped::{FP_ENTRY_SIZE, ir_diag_hash, ir_fp_entry, ir_fp_entry_create, ir_hash_create};
-        let mut h: *mut ir_diag_hash = if s == Side::C { c_fn!(oracle_index_ungapped__ir_hash_create: unsafe extern "C-unwind" fn() -> *mut ir_diag_hash)() } else { Box::into_raw(ir_hash_create()) };
+        use blast_rs::algo::blast::core::index_ungapped::{ir_hash_create, ir_locate};
+        /// NCBI's entry, which has a pointer to the next one
+        #[repr(C)]
+        struct CEntry { diag: u32, qend: u32, next: *mut CEntry }
         let mut g = Rng(3);
-        for i in 0..30000u32 {
-            let diag = (g.below(3000) * 64) as u32;
-            let e = k!(s, ir_locate(h, diag, diag & 0xff));
-            say!(o, "{} {}", (*e).diag_data.diag, (*e).diag_data.qend);
-            (*e).diag_data.qend = i;
+        let diags = (0..30000).map(|_| (g.below(3000) * 64) as u32);
+        match s {
+            Side::C => {
+                let h = c_fn!(oracle_index_ungapped__ir_hash_create: unsafe extern "C-unwind" fn() -> *mut c_void)();
+                for (i, diag) in diags.enumerate() {
+                    let e = &mut *c_fn!(oracle_index_ungapped__ir_locate: unsafe extern "C-unwind" fn(*mut c_void, u32, u32) -> *mut CEntry)(h, diag, diag & 0xff);
+                    say!(o, "{} {}", e.diag, e.qend);
+                    e.qend = i as u32;
+                }
+                c_fn!(oracle_index_ungapped__ir_hash_destroy: unsafe extern "C-unwind" fn(*mut c_void) -> *mut c_void)(h);
+            }
+            Side::Rust => {
+                let mut h = ir_hash_create();
+                for (i, diag) in diags.enumerate() {
+                    let e = ir_locate(&mut h, diag, diag & 0xff);
+                    say!(o, "{} {}", e.diag_data.diag, e.diag_data.qend);
+                    e.diag_data.qend = i as u32;
+                }
+            }
         }
-        give_back(s, oracle_index_ungapped__ir_hash_destroy as _, own(&mut h).take());
-        let mut e: *mut ir_fp_entry = if s == Side::C { c_fn!(oracle_index_ungapped__ir_fp_entry_create: unsafe extern "C-unwind" fn() -> *mut ir_fp_entry)() } else { Box::into_raw(ir_fp_entry_create()) };
-        let first = (*e).entries.raw();
-        say!(o, "{} {}", (*e).next.is_none(), (0..FP_ENTRY_SIZE as usize - 1).all(|i| (*first.add(i)).next == first.add(i + 1)));
-        say!(o, "{}", (*first.add(FP_ENTRY_SIZE as usize - 1)).next.is_null());
-        give_back(s, oracle_index_ungapped__ir_fp_entry_destroy as _, own(&mut e).take());
     });
 }
 unsafe fn open(s: Side, db: &mut Db) -> *mut BlastSeqSrc { unsafe { source(s, db) } }

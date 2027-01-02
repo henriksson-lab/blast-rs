@@ -50,7 +50,7 @@ fn main() -> Result<(), CException> {
         let data = std::fs::read(path).unwrap_or_default();
         let mut entry: CSeq_entry = CObjectIStreamAsn::new(&data, eFNP_Default).read()?;
         let set_info = if std::env::var_os("SNP").is_some() { CSeq_annot_SNP_Info_Reader::parse(&mut entry)? } else { Default::default() };
-        attempt(&mut out, "entry", |_| Ok(entries.push(scope.add_top_level_seq_entry_with_info(&Arc::new(entry), 9, set_info)?)));
+        attempt(&mut out, "entry", |_| { entries.push(scope.add_top_level_seq_entry_with_info(&Arc::new(entry), 9, set_info)?); Ok(()) });
     }
     let mut shared = CDeflineGenerator::new();
     for bh in entries.iter().flatten() {
@@ -127,7 +127,7 @@ fn main() -> Result<(), CException> {
                     }
                     let found = CFeat_CI::from_loc(&scope, &all, &sel)?;
                     out.extend(STR!("parts ", mode.to_string(), ": ", found.len().to_string(), "\n"));
-                    found.iter().try_for_each(|f| Ok(out.extend(asn(f)?)))
+                    found.iter().try_for_each(|f| { out.extend(asn(f)?); Ok(()) })
                 });
             }
         }

@@ -64,6 +64,10 @@ name = "bitset"
 required-features = ["internals"]
 
 [[test]]
+name = "index"
+required-features = ["internals"]
+
+[[test]]
 name = "diff_blast_nascan"
 required-features = ["internals"]
 

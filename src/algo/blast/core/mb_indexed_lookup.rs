@@ -14,11 +14,11 @@ pub const eHasResults: EOidState = eNoResults + 1;
 pub const eNotIndexed: EOidState = eHasResults + 1;
 
 /// Function pointer type to retrieve hits from an indexed database
-pub type T_MB_IdbGetResults = Option<unsafe extern "C-unwind" fn(i32, i32, &mut BlastInitHitList) -> u64>;
+pub type T_MB_IdbGetResults = Option<extern "C-unwind" fn(i32, i32, &mut BlastInitHitList) -> u64>;
 
 /// Function pointer type to check index seeds availability for oid.
-pub type T_MB_IdbCheckOid = Option<unsafe extern "C-unwind" fn(i32, *mut i32) -> i32>;
+pub type T_MB_IdbCheckOid = Option<extern "C-unwind" fn(i32, &mut i32) -> i32>;
 
 /// Function pointer type to indicate end of preliminary search by the
 /// thread to the indexing library.
-pub type T_MB_IdxEndSearchIndication = Option<unsafe extern "C-unwind" fn(i32)>;
+pub type T_MB_IdxEndSearchIndication = Option<extern "C-unwind" fn(i32)>;

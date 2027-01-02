@@ -18,7 +18,7 @@ struct CCheckApp {
 
 impl CNcbiApplication for CCheckApp {
     fn get_version(&self) -> string {
-        blast_version_print().into()
+        blast_version_print()
     }
 
     fn init(&mut self, app: &mut CAppSetup) -> Result<(), CException> {

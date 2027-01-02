@@ -289,12 +289,12 @@ pub unsafe fn rps_database(side: Side, domains: &[Vec<u8>], scale: f64) -> Box<R
         backbone.resize((32768 + 1) * 4, 0);
         let h = size_of::<BlastRPSLookupFileHeader>() / 4;
         let mut lookup = vec![0i32; h];
-        lookup[0] = RPS_MAGIC_NUM_28 as i32;
+        lookup[0] = RPS_MAGIC_NUM_28;
         lookup[h - 2] = 4 * h as i32;
         lookup[h - 1] = 4 * (h + backbone.len() + overflow.len()) as i32;
         lookup.extend(backbone);
         lookup.extend(overflow);
-        let head = [vec![RPS_MAGIC_NUM_28 as i32, n as i32], offsets].concat();
+        let head = [vec![RPS_MAGIC_NUM_28, n as i32], offsets].concat();
         give_back(side, blast_oracle::generated::oracle_blast_aalookup__BlastAaLookupTableDestruct as _, own(&mut lut).take());
         give_back(side, blast_oracle::generated::oracle_blast_options__LookupTableOptionsFree as _, own(&mut lo).take());
         give_back(side, blast_oracle::generated::oracle_blast_options__PSIBlastOptionsFree as _, own(&mut opt).take());

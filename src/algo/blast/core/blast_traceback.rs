@@ -1376,7 +1376,7 @@ pub fn blast_setup_partial_fetching(
 /// @param progress_info contains information about the progress of the current
 /// BLAST search [in|out]
 /// @return nonzero indicates failure, otherwise zero
-pub unsafe fn blast_compute_traceback(
+pub fn blast_compute_traceback(
     program_number: EBlastProgramType,
     hsp_stream: &mut BlastHSPStream,
     query: &BLAST_SequenceBlk,
@@ -1438,7 +1438,7 @@ pub extern "C-unwind" fn s_s_thread_local_data_array_set_gap_x_dropoff_final(arr
     }
 }
 
-pub unsafe fn blast_compute_traceback_mt(
+pub fn blast_compute_traceback_mt(
     program_number: EBlastProgramType,
     hsp_stream: &mut BlastHSPStream,
     query: &BLAST_SequenceBlk,
@@ -1812,7 +1812,7 @@ pub unsafe fn blast_compute_traceback_mt(
 /// @param pattern_blk PHI BLAST auxiliary data structure [in]
 /// @param results Where to save the results after traceback. [out]
 /// @param num_threads Maximum number of threads to spawn [in]
-pub unsafe fn blast_run_traceback_search(
+pub fn blast_run_traceback_search(
     program: EBlastProgramType,
     query: &BLAST_SequenceBlk,
     query_info: &mut BlastQueryInfo,
@@ -1876,7 +1876,7 @@ pub unsafe fn blast_run_traceback_search(
 /// @param interrupt_search User specified function to interrupt search [in]
 /// @param progress_info User supplied data structure to aid interrupt [in]
 /// @param num_threads Maximum number of threads to spawn [in]
-pub unsafe fn blast_run_traceback_search_with_interrupt(
+pub fn blast_run_traceback_search_with_interrupt(
     program: EBlastProgramType,
     query: &BLAST_SequenceBlk,
     query_info: &mut BlastQueryInfo,

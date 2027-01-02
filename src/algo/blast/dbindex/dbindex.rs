@@ -1,8 +1,9 @@
 //! algo/blast/dbindex/dbindex: the index, its super header, and the map of its sequences.
 //!
 //! `CDbIndex` holds the data of the original's base class; its virtual methods are in the trait `IDbIndex`, which
-//! `CDbIndex_Impl` (dbindex_sp) implements. The structures point into the mapped index file, so there are raw pointers.
-//! An index that is damaged behind its header is read as it is, like in the original.
+//! `CDbIndex_Impl` (dbindex_sp) implements. The structures share the mapped index file, which `CIndexMap` divides among them.
+//! Of an index that is damaged behind its header only the sizes are checked: an incomplete one is an error, where the original
+//! reads past its end.
 //!
 //! Different from the original: if a file can't be mapped, `load` fails, where the original goes on with an index that has
 //! no data and crashes.
@@ -10,18 +11,18 @@ use super::dbindex_factory::CDbIndex_Factory;
 use super::dbindex_sp::*;
 use super::sequence_istream::{CSequenceIStream, TStreamPos};
 use super::sequence_istream_fasta::CSequenceIStreamFasta;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use crate::algo::blast::core::blast_def::*;
 use ncbi_toolkit::c_compat::path_of_bytes;
 use crate::algo::blast::core::blast_extend::{BlastInitHitList};
 use crate::algo::blast::core::blast_gapalign::MAX_DBSEQ_LEN;
 use crate::algo::blast::core::blast_hits::DBSEQ_CHUNK_OVERLAP;
 use ncbi_toolkit::corelib::ncbiexpt::CException;
-use ncbi_toolkit::corelib::ncbifile::CFile;
+use ncbi_toolkit::corelib::ncbifile::{CFile, CMemoryFile};
 use ncbi_toolkit::corelib::string;
 use ncbi_toolkit::objects::TSeqPos;
 use ncbi_toolkit::{NCBI_THROW, STR};
-use core::ptr::null_mut;
+use crate::algo::blast::core::c_array::{CArray, SeqBytes, Shared};
 
 use std::io::{Read, Write};
 
@@ -312,62 +313,69 @@ pub struct SIndexHeader {
     pub stop_chunk_: TStreamPos,
 }
 
-/// A vector or pointer based sequence wrapper. Serves as either a wrapper around `std::vector` or holds a constant size
-/// sequence pointed to by an external pointer.
-pub struct CVectorWrap<T> {
-    /// Pointer to the first element of the sequence.
-    base_: *mut T,
-    /// `std::vector` object wrapped by this object.
-    data_: Vec<T>,
-    /// Flag indicating whether it is a wrapper or a holder of external sequence.
-    vec_: bool,
-    /// Size of the external sequence.
-    size_: usize,
+/// The memory of an index, and how far it has been read. In the original this is a pointer, and the arrays in it are `CVectorWrap`s.
+pub struct CIndexMap {
+    words_: Shared<TWord>,
+    /// The same memory
+    bytes_: SeqBytes,
+    /// The next word
+    pos_: usize,
 }
 
-impl<T: Copy> CVectorWrap<T> {
-    /// Object constructor: initializes the object as a wrapper of `sz` elements `v`.
-    pub fn new(sz: usize, v: T) -> Self {
-        let mut data_ = vec![v; sz];
-        CVectorWrap { base_: if data_.is_empty() { null_mut() } else { data_.as_mut_ptr() }, data_, vec_: true, size_: 0 }
-    }
-
-    /// Make the object hold an external sequence.
-    pub fn set_ptr(&mut self, base: *mut T, sz: usize) {
-        self.base_ = base;
-        self.vec_ = false;
-        self.size_ = sz;
-    }
-
-    /// `operator[]`: not checked
-    #[inline(always)]
-    pub fn at(&self, n: usize) -> T {
-        unsafe { *self.base_.add(n) }
-    }
-
-    /// Change the size of the sequence. Only works when the object is a wrapper.
-    pub fn resize(&mut self, n: usize, v: T) {
-        if self.vec_ {
-            self.data_.resize(n, v);
-            self.base_ = self.data_.as_mut_ptr();
+impl CIndexMap {
+    /// Of a mapped file, which stays mapped as long as a part is in use
+    pub fn from_file(file: &Arc<CMemoryFile>) -> Result<Self, CException> {
+        match (Shared::of_bytes(file.clone()), Shared::of_bytes(file.clone())) {
+            (Some(words_), Some(bytes_)) => Ok(CIndexMap { words_, bytes_, pos_: 0 }),
+            _ => Err(Self::x_incomplete()),
         }
     }
 
-    #[inline(always)]
-    pub fn size(&self) -> usize {
-        if self.vec_ { self.data_.len() } else { self.size_ }
+    /// Of the contents of a file
+    pub fn from_bytes(bytes: &[u8]) -> Self {
+        let words: Vec<TWord> = bytes.as_chunks().0.iter().map(|&word| TWord::from_ne_bytes(word)).collect();
+        CIndexMap { words_: CArray::from(&words[..]).into(), bytes_: CArray::from(bytes).into(), pos_: 0 }
     }
 
-    /// `begin()`
-    #[inline(always)]
-    pub fn begin(&self) -> *const T {
-        self.base_
+    fn x_incomplete() -> CException {
+        CException::new(file!(), line!(), "CDbIndex_Exception", CDbIndex_Exception::eBadData, b"the index is incomplete".to_vec()).code_string("corrupt index data")
     }
-}
 
-impl<T: Copy + Default> Default for CVectorWrap<T> {
-    fn default() -> Self {
-        Self::new(0, T::default())
+    /// Number of words before the next one
+    pub fn pos(&self) -> usize {
+        self.pos_
+    }
+
+    pub fn skip(&mut self, words: usize) {
+        self.pos_ += words;
+    }
+
+    /// `*map++`
+    #[inline]
+    pub fn next(&mut self) -> Result<TWord, CException> {
+        let word = *self.words_.get(self.pos_).ok_or_else(Self::x_incomplete)?;
+        self.pos_ += 1;
+        Ok(word)
+    }
+
+    /// The next `len` words
+    pub fn words(&mut self, len: usize) -> Result<Shared<TWord>, CException> {
+        if self.words_.len().checked_sub(self.pos_).is_none_or(|rest| rest < len) {
+            return Err(Self::x_incomplete());
+        }
+        let words = self.words_.after(self.pos_).first(len);
+        self.pos_ += len;
+        Ok(words)
+    }
+
+    /// The next `len` bytes, and what is left of the last word; one more word if nothing is, as in the original
+    pub fn bytes(&mut self, len: usize) -> Result<SeqBytes, CException> {
+        let start = self.pos_ * size_of::<TWord>();
+        if self.bytes_.len().checked_sub(start).is_none_or(|rest| rest < len) {
+            return Err(Self::x_incomplete());
+        }
+        self.pos_ += 1 + len / size_of::<TWord>();
+        Ok(self.bytes_.after(start).first(len))
     }
 }
 
@@ -441,9 +449,9 @@ pub struct CSearchResults {
 }
 
 impl CSearchResults {
-    /// `map` and `map_size`: the subject map
-    pub unsafe fn new(word_size: u64, start: TSeqNum, size: TSeqNum, map: *const TWord, map_size: usize) -> Self {
-        let map_ = (0..map_size).map(|i| *map.add(i) as u64).collect();
+    /// `map`: the subject map
+    pub fn new(word_size: u64, start: TSeqNum, size: TSeqNum, map: &[TWord]) -> Self {
+        let map_ = map.iter().map(|&i| i as u64).collect();
         CSearchResults { word_size_: word_size, start_: start, results_: (0..size).map(|_| Mutex::default()).collect(), map_ }
     }
 
@@ -544,9 +552,9 @@ pub struct CDbIndex {
 pub trait IDbIndex: Send + Sync {
     fn base(&self) -> &CDbIndex;
 
-    /// Search the index: `query` and `locs` tell what to search, seeds go to the results. (In the original this method isn't
+    /// Search the index: `query`, in BLASTNA, and `locs` tell what to search, seeds go to the results. (In the original this method isn't
     /// virtual, but looks at the type of the index.)
-    unsafe fn search(&self, query: &BLAST_SequenceBlk, locs: Option<&BlastSeqLoc>, search_options: &SSearchOptions) -> CSearchResults;
+    fn search(&self, query: &[u8], locs: Option<&BlastSeqLoc>, search_options: &SSearchOptions) -> CSearchResults;
 
     /// Get the length of the subject sequence.
     fn get_seq_len(&self, _oid: TSeqNum) -> Result<TSeqPos, CException> {
@@ -554,7 +562,7 @@ pub trait IDbIndex: Send + Sync {
     }
 
     /// Get the sequence data of the subject sequence.
-    fn get_seq_data(&self, _oid: TSeqNum) -> Result<*const u8, CException> {
+    fn get_seq_data(&self, _oid: TSeqNum) -> Result<&[u8], CException> {
         NCBI_THROW!(CDbIndex_Exception, eBadVersion = "wrong versin", "GetSeqData() is not supported in this index version.")
     }
 
@@ -774,7 +782,7 @@ impl CDbIndex {
     }
 
     /// Get the start of the sequence data of a subject.
-    pub fn get_subject_data(&self, sid: TSeqNum) -> *const u8 {
+    pub fn get_subject_data(&self, sid: TSeqNum) -> &[u8] {
         self.subject_map_.get_subject_data(sid)
     }
 
@@ -810,20 +818,16 @@ pub struct COffsetData_Base {
     /// Minimum offset used by the index.
     pub min_offset_: u64,
     /// Mapping from Nmer values to the corresponding offset lists.
-    pub hash_table_: CVectorWrap<TWord>,
+    pub hash_table_: Shared<TWord>,
 }
 
 impl COffsetData_Base {
     /// `map`: the memory of the index, which is moved behind the hash table
-    pub unsafe fn new(map: &mut *mut TWord, hkey_width: u64, stride: u64, ws_hint: u64) -> Self {
-        let mut r = COffsetData_Base { total_: 0, hkey_width_: hkey_width, stride_: stride, ws_hint_: ws_hint, min_offset_: get_min_offset(stride), hash_table_: CVectorWrap::default() };
-        if !map.is_null() {
-            r.total_ = s_next(map);
-            let hash_table_size: TWord = 1 << (2 * r.hkey_width_);
-            r.hash_table_.set_ptr(*map, (hash_table_size + 1) as usize);
-            *map = map.add((hash_table_size + 1) as usize);
-        }
-        r
+    pub fn new(map: &mut CIndexMap, hkey_width: u64, stride: u64, ws_hint: u64) -> Result<Self, CException> {
+        let total_ = map.next()?;
+        let hash_table_size: TWord = 1 << (2 * hkey_width);
+        let hash_table_ = map.words((hash_table_size + 1) as usize)?;
+        Ok(COffsetData_Base { total_, hkey_width_: hkey_width, stride_: stride, ws_hint_: ws_hint, min_offset_: get_min_offset(stride), hash_table_ })
     }
 
     pub fn hkey_width(&self) -> u64 {
@@ -843,33 +847,25 @@ impl COffsetData_Base {
     }
 }
 
-/// `*(*map)++`
-#[inline(always)]
-pub unsafe fn s_next(map: &mut *mut TWord) -> TWord {
-    let r = **map;
-    *map = map.add(1);
-    r
-}
-
 /// Type for mapping subjects and chunks to logical sequences, and back
 #[derive(Default)]
 pub struct CSubjectMap {
     /// Mapping from subject ids to chunk info.
-    subjects_: CVectorWrap<TWord>,
+    subjects_: Shared<TWord>,
     /// Storage for the raw subject sequence data.
-    seq_store_: CVectorWrap<u8>,
+    seq_store_: SeqBytes,
     /// Size in bytes of the raw sequence storage. (Only while loading.)
     total_: TWord,
     /// Collection of individual chunk descriptors.
-    chunks_: CVectorWrap<TWord>,
+    chunks_: Shared<TWord>,
     /// Index stride value.
     stride_: u64,
     /// Minimum offset used by the index.
     min_offset_: u64,
     /// Subject lengths storage.
-    lengths_: CVectorWrap<TWord>,
-    /// Local id -> chunks map storage.
-    lid_map_: CVectorWrap<TWord>,
+    lengths_: Shared<TWord>,
+    /// Local id -> chunks map storage: for each logical sequence its first chunk, one past the last, and where its data begins and ends.
+    lid_map_: Shared<[TWord; 4]>,
     /// Number of bits used to encode offset.
     offset_bits_: u8,
     /// Mask to extract offsets.
@@ -882,15 +878,10 @@ pub struct CSubjectMap {
     chunk_overlap_: u64,
 }
 
-// The memory behind the pointers belongs to the index and isn't changed.
-unsafe impl Send for CSubjectMap {}
-unsafe impl Sync for CSubjectMap {}
-
 /// `std::upper_bound(siter, eiter, v)`, and one back: the last chunk that starts at `v` or before, as (index, start)
 #[inline]
-unsafe fn s_find_chunk(siter: *const TWord, len: usize, v: TWord) -> (usize, TWord) {
-    debug_assert!(len != 0);
-    let chunks = core::slice::from_raw_parts(siter, len);
+fn s_find_chunk(chunks: &[TWord], v: TWord) -> (usize, TWord) {
+    debug_assert!(!chunks.is_empty());
     let res = chunks.partition_point(|&c| c <= v);
     debug_assert!(res != 0);
     let res = res - 1;
@@ -899,89 +890,80 @@ unsafe fn s_find_chunk(siter: *const TWord, len: usize, v: TWord) -> (usize, TWo
 
 impl CSubjectMap {
     /// Constructs an instance from the memory of an index; `map` is moved behind the data of this object.
-    pub unsafe fn from_header(map: &mut *mut TWord, header: &SIndexHeader) -> Self {
-        let mut r = Self::new(map, header.start_, header.stop_, header.stride_);
+    pub fn from_header(map: &mut CIndexMap, header: &SIndexHeader) -> Result<Self, CException> {
+        let mut r = Self::new(map, header.start_, header.stop_, header.stride_)?;
         r.max_chunk_size_ = header.max_chunk_size_;
         r.chunk_overlap_ = header.chunk_overlap_;
-        r
+        Ok(r)
     }
 
-    pub unsafe fn new(map: &mut *mut TWord, start: TSeqNum, stop: TSeqNum, stride: u64) -> Self {
+    pub fn new(map: &mut CIndexMap, start: TSeqNum, stop: TSeqNum, stride: u64) -> Result<Self, CException> {
         let mut r = CSubjectMap::default();
-        let mut nlengths = s_next(map);
-        nlengths /= size_of::<TWord>() as TWord;
-        r.offset_bits_ = s_next(map) as u8;
+        let nlengths = map.next()? as usize / size_of::<TWord>();
+        r.offset_bits_ = map.next()? as u8;
         r.offset_mask_ = (1u32.wrapping_shl(r.offset_bits_ as u32)).wrapping_sub(1);
-        r.lengths_.set_ptr(*map, nlengths as usize);
-        *map = map.add(nlengths as usize);
-        let mut nlidmap = s_next(map);
-        nlidmap /= size_of::<TWord>() as TWord;
-        r.lid_map_.set_ptr(*map, nlidmap as usize);
-        *map = map.add(nlidmap as usize);
-        r.load(map, start, stop, stride);
-        r
+        r.lengths_ = map.words(nlengths)?;
+        let nlidmap = map.next()? as usize / size_of::<TWord>();
+        r.lid_map_ = map.words(nlidmap)?.groups();
+        r.load(map, start, stop, stride)?;
+        Ok(r)
     }
 
     /// Loads index by mapping to the memory segment.
-    pub unsafe fn load(&mut self, map: &mut *mut TWord, start: TSeqNum, stop: TSeqNum, stride: u64) {
-        if !map.is_null() {
-            self.stride_ = stride;
-            self.min_offset_ = get_min_offset(self.stride_);
-            let n_subjects = stop.wrapping_sub(start).wrapping_add(1) as usize;
-            self.total_ = s_next(map);
-            self.subjects_.set_ptr(*map, n_subjects);
-            self.total_ = self.total_.wrapping_sub((size_of::<TWord>() * n_subjects) as TWord);
-            *map = map.add(n_subjects);
-            let chunks_size = 1 + self.total_ as usize / size_of::<TWord>();
-            self.chunks_.set_ptr(*map, chunks_size);
-            *map = map.add(self.chunks_.size());
-            self.set_seq_data_from_map(map);
+    pub fn load(&mut self, map: &mut CIndexMap, start: TSeqNum, stop: TSeqNum, stride: u64) -> Result<(), CException> {
+        self.stride_ = stride;
+        self.min_offset_ = get_min_offset(self.stride_);
+        let n_subjects = stop.wrapping_sub(start).wrapping_add(1) as usize;
+        self.total_ = map.next()?;
+        self.subjects_ = map.words(n_subjects)?;
+        self.total_ = self.total_.wrapping_sub((size_of::<TWord>() * n_subjects) as TWord);
+        self.chunks_ = map.words(1 + self.total_ as usize / size_of::<TWord>())?;
+        self.set_seq_data_from_map(map)?;
 
-            let mut j = 0;
-            let mut i: TSeqNum = 1;
-            while (i as usize) < self.subjects_.size() - 1 {
-                let mut chunk = 0;
-                while j < self.subjects_.at(i as usize).wrapping_sub(1) {
-                    self.c2s_map_.push((i - 1, chunk));
-                    chunk += 1;
-                    j += 1;
-                }
-                i += 1;
-            }
-
+        let num_chunks = self.chunks_.len() as TWord;
+        let mut j = 0;
+        let mut i: TSeqNum = 1;
+        while (i as usize) + 1 < self.subjects_.len() {
             let mut chunk = 0;
-            while (j as usize) < self.chunks_.size() {
-                self.c2s_map_.push(((self.subjects_.size() as u32).wrapping_sub(2), chunk));
+            while j < self.subjects_[i as usize].wrapping_sub(1).min(num_chunks) {
+                self.c2s_map_.push((i - 1, chunk));
                 chunk += 1;
                 j += 1;
             }
+            i += 1;
         }
+
+        let mut chunk = 0;
+        while j < num_chunks {
+            self.c2s_map_.push(((self.subjects_.len() as u32).wrapping_sub(2), chunk));
+            chunk += 1;
+            j += 1;
+        }
+        Ok(())
     }
 
     /// Set up the sequence store from the memory segment.
-    unsafe fn set_seq_data_from_map(&mut self, map: &mut *mut TWord) {
-        if !map.is_null() {
-            self.total_ = s_next(map);
-            self.seq_store_.set_ptr(*map as *mut u8, self.total_ as usize);
-            *map = map.add(1 + self.total_ as usize / size_of::<TWord>());
-        }
+    fn set_seq_data_from_map(&mut self, map: &mut CIndexMap) -> Result<(), CException> {
+        self.total_ = map.next()?;
+        self.seq_store_ = map.bytes(self.total_ as usize)?;
+        Ok(())
     }
 
     /// `(TWord *)&lid_map_[0] + (lid<<2)`: the four numbers of a logical sequence
     #[inline(always)]
-    fn x_lid(&self, lid: TSeqNum) -> *const TWord {
-        self.lid_map_.begin().wrapping_add((lid << 2) as usize)
+    fn x_lid(&self, lid: TSeqNum) -> &[TWord; 4] {
+        &self.lid_map_[lid as usize]
     }
 
     /// Provides a mapping from real subject ids and chunk numbers to internal logical subject ids.
-    pub fn get_subject_map(&self) -> *const TWord {
-        self.subjects_.begin()
+    pub fn get_subject_map(&self) -> &[TWord] {
+        &self.subjects_
     }
 
-    /// Return the start of the raw storage for compressed subject sequence data.
+    /// Return the raw storage for compressed subject sequence data.
     #[inline(always)]
-    pub fn get_seq_store_base(&self) -> *const u8 {
-        self.seq_store_.begin()
+    pub fn get_seq_store_base(&self) -> &[u8] {
+        &self.seq_store_
     }
 
     /// Return the size in bytes of the raw sequence storage.
@@ -991,20 +973,20 @@ impl CSubjectMap {
 
     /// Get the total number of sequence chunks in the map.
     pub fn num_chunks(&self) -> TSeqNum {
-        self.chunks_.size() as TSeqNum
+        self.chunks_.len() as TSeqNum
     }
 
     /// Get number of chunks combined into a given logical sequence.
     pub fn get_num_chunks_lid(&self, lid: TSeqNum) -> TSeqNum {
-        let ptr = self.x_lid(lid);
-        unsafe { (*ptr.add(1)).wrapping_sub(*ptr) }
+        let &[start, end, ..] = self.x_lid(lid);
+        end.wrapping_sub(start)
     }
 
     /// Get the logical sequence id from the database oid and the chunk number.
     pub fn map_subject(&self, subject: TSeqNum, chunk: TSeqNum) -> TSeqNum {
-        if (subject as usize) < self.subjects_.size() {
-            let result = self.subjects_.at(subject as usize).wrapping_add(chunk);
-            if (result as usize) < self.chunks_.size() {
+        if (subject as usize) < self.subjects_.len() {
+            let result = self.subjects_[subject as usize].wrapping_add(chunk);
+            if (result as usize) < self.chunks_.len() {
                 return result;
             }
         }
@@ -1026,76 +1008,67 @@ impl CSubjectMap {
     /// Return the start and end of the logical sequence in the sequence store.
     #[inline]
     pub fn set_subj_info(&self, subj: TSeqNum, start: &mut TWord, end: &mut TWord) {
-        let ptr = self.x_lid(subj);
-        unsafe {
-            *start = *ptr.add(2);
-            *end = *ptr.add(3);
-        }
+        [_, _, *start, *end] = *self.x_lid(subj);
     }
 
     /// Map logical sequence id and logical sequence offset to relative chunk number and chunk offset.
     #[inline]
     pub fn map_subj_off(&self, lid: TSeqNum, soff: TSeqPos) -> (TSeqNum, TSeqPos) {
-        let ptr = self.x_lid(lid);
-        unsafe {
-            let start = *ptr;
-            let end = *ptr.add(1);
-            let lid_start = *ptr.add(2);
-            let abs_offset = lid_start.wrapping_add(soff / CR as TWord);
-            let (res, chunk_start) = s_find_chunk(self.chunks_.begin().add(start as usize), (end - start) as usize, abs_offset);
-            (res as TSeqNum, soff.wrapping_sub((chunk_start - lid_start).wrapping_mul(CR as u32)))
-        }
+        let &[start, end, lid_start, _] = self.x_lid(lid);
+        let abs_offset = lid_start.wrapping_add(soff / CR as TWord);
+        let (res, chunk_start) = s_find_chunk(&self.chunks_[start as usize..end as usize], abs_offset);
+        (res as TSeqNum, soff.wrapping_sub((chunk_start - lid_start).wrapping_mul(CR as u32)))
     }
 
     /// Map logical id and relative chunk to absolute chunk id.
     pub fn map_lid2_chunk(&self, lid: TSeqNum, lchunk: TSeqNum) -> TSeqNum {
-        unsafe { *self.x_lid(lid) + lchunk }
+        self.x_lid(lid)[0] + lchunk
     }
 
     /// Get the total number of logical sequences in the map, and one.
     pub fn num_subjects(&self) -> TSeqNum {
-        (1 + (self.lid_map_.size() >> 2)) as TSeqNum
+        (1 + self.lid_map_.len()) as TSeqNum
     }
 
     /// Get the length of the subject sequence.
     pub fn get_seq_len(&self, oid: TSeqNum) -> TSeqPos {
-        self.lengths_.at(oid as usize)
+        self.lengths_[oid as usize]
     }
 
     /// Get the sequence data of the subject sequence.
-    pub fn get_seq_data(&self, oid: TSeqNum) -> *const u8 {
-        let chunk = self.subjects_.at(oid as usize) - 1;
-        let start_index = self.chunks_.at(chunk as usize);
-        self.seq_store_.begin().wrapping_add(start_index as usize)
+    pub fn get_seq_data(&self, oid: TSeqNum) -> &[u8] {
+        let chunk = self.subjects_[oid as usize] - 1;
+        let start_index = self.chunks_[chunk as usize];
+        &self.seq_store_[start_index as usize..]
     }
 
     /// Get the length of the subject by source id.
     pub fn get_subject_length(&self, sid: TSeqNum) -> TWord {
-        debug_assert!(sid as usize <= self.subjects_.size());
-        self.lengths_.at(sid as usize)
+        debug_assert!(sid as usize <= self.subjects_.len());
+        self.lengths_[sid as usize]
     }
 
     /// Return the chunk id corresponding to the given source id and relative chunk id.
     pub fn get_cid(&self, sid: TSeqNum, rcid: TSeqNum) -> TSeqNum {
-        debug_assert!(sid as usize <= self.subjects_.size());
-        let result = self.subjects_.at(sid as usize) + rcid - 1;
-        debug_assert!(result as usize <= self.chunks_.size());
+        debug_assert!(sid as usize <= self.subjects_.len());
+        let result = self.subjects_[sid as usize] + rcid - 1;
+        debug_assert!(result as usize <= self.chunks_.len());
         result
     }
 
     /// Return source id and relative chunk id by chunk id.
     pub fn get_srcid(&self, cid: TSeqNum) -> (TSeqNum, TSeqNum) {
-        debug_assert!((cid as usize) < self.chunks_.size());
+        debug_assert!((cid as usize) < self.chunks_.len());
         self.c2s_map_[cid as usize]
     }
 
     /// Get the length of the chunk. (As in the original, this isn't right for all chunks.)
     pub fn get_chunk_length(&self, cid: TSeqNum) -> TWord {
-        debug_assert!((cid as usize) < self.chunks_.size());
-        if (cid as usize) < self.chunks_.size() - 1 {
+        debug_assert!((cid as usize) < self.chunks_.len());
+        if (cid as usize) < self.chunks_.len() - 1 {
             let t = self.get_srcid(cid);
-            if (t.0 as usize) < self.subjects_.size() - 1 {
-                let nc = self.subjects_.at(t.0 as usize + 1).wrapping_sub(self.subjects_.at(t.0 as usize));
+            if (t.0 as usize) < self.subjects_.len() - 1 {
+                let nc = self.subjects_[t.0 as usize + 1].wrapping_sub(self.subjects_[t.0 as usize]);
                 if t.1 == nc.wrapping_sub(1) {
                     self.max_chunk_size_ as TWord
                 } else {
@@ -1105,57 +1078,54 @@ impl CSubjectMap {
                 self.max_chunk_size_ as TWord
             }
         } else {
-            (self.get_subject_length((self.subjects_.size() - 2) as TSeqNum) as u64 % (self.max_chunk_size_ - self.chunk_overlap_)) as TWord
+            (self.get_subject_length((self.subjects_.len() - 2) as TSeqNum) as u64 % (self.max_chunk_size_ - self.chunk_overlap_)) as TWord
         }
     }
 
     /// Get the chunk id from a logical sequence id and relative chunk number.
     pub fn get_cid_by_lrcid(&self, lid: TSeqNum, rcid: TSeqNum) -> TSeqNum {
-        debug_assert!((lid as usize) < self.lid_map_.size());
-        let ptr = self.x_lid(lid);
-        unsafe {
-            let start = *ptr;
-            debug_assert!(rcid < *ptr.add(1) - start);
-            start + rcid
-        }
+        debug_assert!((lid as usize) < self.lid_map_.len());
+        let &[start, end, ..] = self.x_lid(lid);
+        debug_assert!(rcid < end - start);
+        start + rcid
     }
 
     /// Get the relative chunk id and chunk offset by logical id and offset.
     pub fn get_rcid_off_by_lid_off(&self, lid: TSeqNum, loff: TSeqPos) -> (TSeqNum, TSeqPos) {
-        debug_assert!((lid as usize) < self.lid_map_.size());
+        debug_assert!((lid as usize) < self.lid_map_.len());
         self.map_subj_off(lid, loff)
     }
 
     /// Get the subject offset by source id, relative chunk id, and chunk offset.
     pub fn get_soff(&self, sid: TSeqNum, rcid: TSeqNum, coff: TSeqPos) -> TSeqPos {
-        debug_assert!((sid as usize) < self.subjects_.size() - 1);
-        debug_assert!(((self.subjects_.at(sid as usize) - 1 + rcid) as usize) < self.chunks_.size());
+        debug_assert!((sid as usize) < self.subjects_.len() - 1);
+        debug_assert!(((self.subjects_[sid as usize] - 1 + rcid) as usize) < self.chunks_.len());
         let res = (rcid as u64 * (self.max_chunk_size_ - self.chunk_overlap_) + coff as u64) as TSeqPos;
-        debug_assert!(res < self.lengths_.at(sid as usize));
+        debug_assert!(res < self.lengths_[sid as usize]);
         res
     }
 
     pub fn get_num_subjects(&self) -> TSeqNum {
-        (self.subjects_.size() - 1) as TSeqNum
+        (self.subjects_.len() - 1) as TSeqNum
     }
 
     pub fn get_num_chunks(&self) -> TSeqNum {
-        self.chunks_.size() as TSeqNum
+        self.chunks_.len() as TSeqNum
     }
 
     /// Get the number of chunks of a subject.
     pub fn get_num_chunks_sid(&self, sid: TSeqNum) -> TSeqNum {
-        debug_assert!((sid as usize) < self.subjects_.size() - 1);
-        if (sid as usize) < self.subjects_.size() - 2 {
-            self.subjects_.at(sid as usize + 1) - self.subjects_.at(sid as usize)
+        debug_assert!((sid as usize) < self.subjects_.len() - 1);
+        if (sid as usize) < self.subjects_.len() - 2 {
+            self.subjects_[sid as usize + 1] - self.subjects_[sid as usize]
         } else {
-            (self.chunks_.size() + 1 - self.subjects_.at(sid as usize) as usize) as TSeqNum
+            (self.chunks_.len() + 1 - self.subjects_[sid as usize] as usize) as TSeqNum
         }
     }
 
     /// `getSeqData`: get the start of the sequence data of a subject.
-    pub fn get_subject_data(&self, sid: TSeqNum) -> *const u8 {
-        debug_assert!((sid as usize) < self.subjects_.size() - 1);
+    pub fn get_subject_data(&self, sid: TSeqNum) -> &[u8] {
+        debug_assert!((sid as usize) < self.subjects_.len() - 1);
         self.get_seq_data(sid)
     }
 
@@ -1169,9 +1139,8 @@ impl CSubjectMap {
 }
 
 /// Check that the index has the byte order of this machine.
-unsafe fn check_index_endianness(map: *const TWord) -> Result<(), CException> {
+fn check_index_endianness(key_size: TWord) -> Result<(), CException> {
     const MAX_KEY_SIZE: TWord = 15;
-    let key_size = *map.add(4);
     if key_size <= MAX_KEY_SIZE {
         return Ok(());
     }
@@ -1188,12 +1157,13 @@ unsafe fn check_index_endianness(map: *const TWord) -> Result<(), CException> {
 }
 
 /// Read the index header information from the given memory. `LEGACY`: the format of the index
-pub unsafe fn read_index_header<const LEGACY: bool>(map: *const TWord) -> Result<SIndexHeader, CException> {
-    check_index_endianness(map)?;
-    let mut ptr = map.add(4) as *mut TWord;
-    let mut result = SIndexHeader { hkey_width_: s_next(&mut ptr) as u64, ..Default::default() };
-    let word1 = s_next(&mut ptr) as u64;
-    let word2 = s_next(&mut ptr) as u64;
+pub fn read_index_header<const LEGACY: bool>(map: &mut CIndexMap) -> Result<SIndexHeader, CException> {
+    map.skip(4);
+    let key_size = map.next()?;
+    check_index_endianness(key_size)?;
+    let mut result = SIndexHeader { hkey_width_: key_size as u64, ..Default::default() };
+    let word1 = map.next()? as u64;
+    let word2 = map.next()? as u64;
     if LEGACY {
         result.stride_ = STRIDE;
         result.ws_hint_ = 28;
@@ -1203,10 +1173,10 @@ pub unsafe fn read_index_header<const LEGACY: bool>(map: *const TWord) -> Result
     }
     result.max_chunk_size_ = MAX_DBSEQ_LEN as u64;
     result.chunk_overlap_ = DBSEQ_CHUNK_OVERLAP as u64;
-    result.start_ = s_next(&mut ptr);
-    result.start_chunk_ = s_next(&mut ptr);
-    result.stop_ = s_next(&mut ptr);
-    result.stop_chunk_ = s_next(&mut ptr);
+    result.start_ = map.next()?;
+    result.start_chunk_ = map.next()?;
+    result.stop_ = map.next()?;
+    result.stop_chunk_ = map.next()?;
     result.legacy_ = LEGACY;
     Ok(result)
 }

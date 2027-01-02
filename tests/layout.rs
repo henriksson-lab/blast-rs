@@ -57,7 +57,7 @@ extern "C" fn sink(ctx: *mut c_void, what: c_char, item: *const c_char, field: *
     let s = |p| unsafe { CStr::from_ptr(p) }.to_str().unwrap().to_string();
     let mut d = if data.is_null() { vec![] } else { unsafe { std::slice::from_raw_parts(data, len) }.to_vec() };
     let what = what as u8 as char;
-    if what == 'F' && d == [b'c'] {
+    if what == 'F' && d == *b"c" {
         d = vec![kind(std::any::type_name::<c_char>())];
     }
     let old = unsafe { &mut *ctx.cast::<Report>() }.insert((what, s(item), s(field)), (a, b, d));

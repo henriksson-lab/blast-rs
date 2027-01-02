@@ -142,7 +142,7 @@ fn filters_after_traceback() {
     for p in [eBlastTypeBlastp, eBlastTypeBlastx, eBlastTypeBlastn] {
         let (l, n) = if p == eBlastTypeBlastn { (700, 2) } else { (240, 2) };
         let mut cases: Vec<(&str, &'static str, Tune)> = vec![("best hit", "F", |x| { base(x).best_hit(0.1, 0.1); }), ("best hit, wide", "F", |x| { base(x).best_hit(0.25, 0.05); })];
-        cases.extend([("culling", "F", (|x| { base(x).culling(1); }) as Tune), ("culling 2 after", "F", |x| unsafe { base(x).culling(2); (&mut (*x.hit).hsp_filt_opt).as_mut().unwrap().culling_stage = eTracebackSearch }), ("best hit after", "F", |x| unsafe { base(x).best_hit(0.1, 0.1); (&mut (*x.hit).hsp_filt_opt).as_mut().unwrap().best_hit_stage = eTracebackSearch })]);
+        cases.extend([("culling", "F", (|x| { base(x).culling(1); }) as Tune), ("culling 2 after", "F", |x| unsafe { base(x).culling(2); (&mut *x.hit).hsp_filt_opt.as_mut().unwrap().culling_stage = eTracebackSearch }), ("best hit after", "F", |x| unsafe { base(x).best_hit(0.1, 0.1); (&mut *x.hit).hsp_filt_opt.as_mut().unwrap().best_hit_stage = eTracebackSearch })]);
         for (i, &(name, filter, tune)) in cases.iter().enumerate() {
             let (mut q, db) = data(3000 + 10 * p as u64 + i as u64, n, l, p & 3 != 0);
             if p == eBlastTypeBlastx { let mut g = Rng(1); q = q.iter().map(|s| to_dna(&mut g, s)).collect() }
@@ -198,7 +198,7 @@ fn rps_one_hit() {
     let mut g = Rng(17);
     let db: Vec<Vec<u8>> = (0..12).map(|_| random(&mut g, 150, true)).collect();
     let mut q = random(&mut g, 60, true);
-    for k in 0..4 { q.extend(mutate(&mut g, &db[k], 0.15 * k as f64, 0.01, true)) }
+    for (k, d) in db[..4].iter().enumerate() { q.extend(mutate(&mut g, d, 0.15 * k as f64, 0.01, true)) }
     check("rps, one hit", &Spec::new(eBlastTypeRpsBlast, vec![q], db, "F", |x| unsafe { (*x.word).window_size = 0 }), 3);
 }
 #[test]
@@ -209,5 +209,5 @@ fn deep_culling() {
     let db: Vec<Vec<u8>> = (0..400).map(|k| { let n = if k % 3 == 0 { 599 } else { g.range(60, 500) as usize }; let at = g.below(600 - n as u64) as usize; let r = 0.1 + 0.6 * (k % 40) as f64 / 40.; mutate(&mut g, &q[at..at + n], r, 0.005, true) }).collect();
     check("culling 5", &Spec::new(eBlastTypeBlastp, vec![q.clone()], db.clone(), "F", |x| { x.culling(5); }), 5);
     check("culling 25", &Spec::new(eBlastTypeBlastp, vec![q.clone()], db.clone(), "F", |x| { x.culling(25); }), 25);
-    check("culling 40 after", &Spec::new(eBlastTypeBlastp, vec![q], db, "F", |x| unsafe { x.culling(40); (&mut (*x.hit).hsp_filt_opt).as_mut().unwrap().culling_stage = eTracebackSearch }), 40);
+    check("culling 40 after", &Spec::new(eBlastTypeBlastp, vec![q], db, "F", |x| unsafe { x.culling(40); (&mut *x.hit).hsp_filt_opt.as_mut().unwrap().culling_stage = eTracebackSearch }), 40);
 }
