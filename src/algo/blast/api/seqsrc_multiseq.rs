@@ -130,7 +130,7 @@ impl ISeqSrc for THandle {
         s_seq_info(self).m_ibIsProt
     }
 
-    fn get_sequence(&mut self, args: &mut CSeqSrcArg) -> Result<i32, CException> {
+    fn get_sequence(&self, args: &mut CSeqSrcArg) -> Result<i32, CException> {
         let seq_info = s_seq_info(self);
         if seq_info.get_num_seqs() == 0 {
             return Ok(BLAST_SEQSRC_ERROR);

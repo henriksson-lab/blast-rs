@@ -39,7 +39,7 @@ impl CCoreRef<'_, BlastQueryInfo> {
 
     /// `BlastSetup_Validate()` without statistics: is there a valid context?
     pub fn is_any_valid(self) -> bool {
-        unsafe { blast_setup_validate(&*self, core::ptr::null()) == 0 }
+        unsafe { blast_setup_validate(&*self, None) == 0 }
     }
 }
 

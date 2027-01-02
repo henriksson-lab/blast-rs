@@ -44,7 +44,7 @@ pub trait ISeqSrc: Sized {
     /// Answers whether this object is for protein or nucleotide sequences.
     fn get_is_prot(&self) -> bool;
     /// Retrieves the sequence for `args.oid`; the result is one of `BLAST_SEQSRC_*`.
-    fn get_sequence(&mut self, args: &mut CSeqSrcArg) -> Result<i32, CException>;
+    fn get_sequence(&self, args: &mut CSeqSrcArg) -> Result<i32, CException>;
     fn release_sequence(&self, args: &mut CSeqSrcArg);
     /// Retrieves the length of a sequence.
     fn get_seq_len(&self, oid: i32) -> Result<i32, CException>;
@@ -208,7 +208,7 @@ impl<T: ISeqSrc + 'static> BlastSeqSrcImpl for SFunctions<T> {
     fn copy(&self) -> Option<Box<dyn BlastSeqSrcImpl>> {
         Some(Box::new(SFunctions(self.0.copy())))
     }
-    fn set_number_of_threads(&mut self, n_threads: i32) {
+    fn set_number_of_threads(&self, n_threads: i32) {
         s_throw(self.0.set_number_of_threads(n_threads));
     }
     fn get_num_seqs(&self) -> i32 {
@@ -241,22 +241,22 @@ impl<T: ISeqSrc + 'static> BlastSeqSrcImpl for SFunctions<T> {
     fn get_supports_partial_fetching(&self) -> Boolean {
         self.0.get_supports_partial_fetching() as Boolean
     }
-    fn set_seq_range(&mut self, arg: &mut BlastSeqSrcSetRangesArg) {
+    fn set_seq_range(&self, arg: &mut BlastSeqSrcSetRangesArg) {
         s_throw(self.0.set_ranges(arg.oid, s_ranges(arg)));
     }
-    fn get_sequence(&mut self, arg: &mut BlastSeqSrcGetSeqArg) -> i16 {
+    fn get_sequence(&self, arg: &mut BlastSeqSrcGetSeqArg) -> i16 {
         s_throw(self.0.get_sequence(&mut CSeqSrcArg(arg))) as i16
     }
-    fn get_seq_len(&mut self, oid: i32) -> i32 {
+    fn get_seq_len(&self, oid: i32) -> i32 {
         s_throw(self.0.get_seq_len(oid))
     }
-    fn release_sequence(&mut self, arg: &mut BlastSeqSrcGetSeqArg) {
+    fn release_sequence(&self, arg: &mut BlastSeqSrcGetSeqArg) {
         self.0.release_sequence(&mut CSeqSrcArg(arg));
     }
-    fn iter_next(&mut self, itr: &mut BlastSeqSrcIterator) -> i32 {
+    fn iter_next(&self, itr: &mut BlastSeqSrcIterator) -> i32 {
         s_throw(self.0.iterator_next(&mut CSeqSrcItr(itr)))
     }
-    fn reset_chunk_iterator(&mut self) {
+    fn reset_chunk_iterator(&self) {
         self.0.reset_chunk_iterator();
     }
 }
@@ -276,15 +276,14 @@ impl CSeqSrc {
         CSeqSrc(seq_src)
     }
 
-    /// For the core, which only changes what the structure points to
-    pub fn get_pointer(&self) -> *mut BlastSeqSrc {
-        core::ptr::from_ref(&*self.0).cast_mut()
+    /// For the core
+    pub fn get(&self) -> &BlastSeqSrc {
+        &self.0
     }
 
     /// `BlastSeqSrcCopy()`
     pub fn copy(&self) -> Self {
-        // Safety: there is one
-        CSeqSrc(unsafe { blast_seq_src_copy(&*self.0) }.expect("there is one"))
+        CSeqSrc(blast_seq_src_copy(Some(&self.0)).expect("there is one"))
     }
 
     /// `BlastSeqSrcGetInitError()`. A source with an error has nothing else.
@@ -318,15 +317,15 @@ impl CSeqSrc {
     }
 
     pub fn get_seq_len(&self, oid: i32) -> i32 {
-        unsafe { blast_seq_src_get_seq_len(self.get_pointer(), oid) }
+        self.0.get().get_seq_len(oid)
     }
 
     pub fn reset_chunk_iterator(&self) {
-        unsafe { blast_seq_src_reset_chunk_iterator(self.get_pointer()) };
+        self.0.get().reset_chunk_iterator();
     }
 
     pub fn set_number_of_threads(&self, n_threads: i32) {
-        unsafe { blast_seq_src_set_number_of_threads(self.get_pointer(), n_threads) };
+        self.0.get().set_number_of_threads(n_threads);
     }
 
     /// `BlastSeqSrcIteratorNewEx()`; 0 is the default size of a chunk.
@@ -350,7 +349,7 @@ impl CSeqSrcIterator<'_> {
     /// `BlastSeqSrcIteratorNext()`: the next number, `BLAST_SEQSRC_EOF` or `BLAST_SEQSRC_ERROR`
     pub fn next_oid(&mut self) -> i32 {
         // Safety: both exist
-        unsafe { blast_seq_src_iterator_next(self.m_SeqSrc.get_pointer(), &mut *self.m_Itr) }
+        self.m_SeqSrc.0.get().iter_next(&mut self.m_Itr)
     }
 }
 
@@ -366,11 +365,11 @@ impl CSeqSrcReader<'_> {
         self.m_Arg.oid = oid;
         // Safety: the source fills the structure, which is only read until the sequence is released
         unsafe {
-            if blast_seq_src_get_sequence(self.m_SeqSrc.get_pointer(), &mut self.m_Arg) < 0 {
+            if blast_seq_src_get_sequence(self.m_SeqSrc.get(), &mut self.m_Arg) < 0 {
                 return None;
             }
             let r = CCoreRef::new(ptr(&self.m_Arg.seq)).map(f);
-            blast_seq_src_release_sequence(self.m_SeqSrc.get_pointer(), &mut self.m_Arg);
+            blast_seq_src_release_sequence(self.m_SeqSrc.get(), &mut self.m_Arg);
             r
         }
     }

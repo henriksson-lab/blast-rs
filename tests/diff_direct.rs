@@ -404,7 +404,7 @@ unsafe fn read_matrix(s: Side, sbp: *mut BlastScoreBlk, file: &std::path::Path, 
     unsafe {
         if s == Side::Rust {
             let mut fp = std::io::BufReader::new(std::fs::File::open(file).unwrap());
-            return if protein { blast_rs::algo::blast::core::blast_stat::blast_score_blk_protein_matrix_read(sbp, &mut fp) } else { blast_rs::algo::blast::core::blast_stat::blast_score_blk_nucleotide_matrix_read(sbp, &mut fp) };
+            return if protein { blast_rs::algo::blast::core::blast_stat::blast_score_blk_protein_matrix_read(&mut *sbp, &mut fp) } else { blast_rs::algo::blast::core::blast_stat::blast_score_blk_nucleotide_matrix_read(&mut *sbp, &mut fp) };
         }
         type Read = unsafe extern "C-unwind" fn(*mut BlastScoreBlk, *mut libc::FILE) -> i16;
         let read = if protein { c_fn!(oracle_blast_stat__BlastScoreBlkProteinMatrixRead: Read) } else { c_fn!(oracle_blast_stat__BlastScoreBlkNucleotideMatrixRead: Read) };
@@ -510,7 +510,7 @@ fn matrix_reports() {
             std::fs::write(&f, t).unwrap();
             let sbp = Box::into_raw(k!(s, blast_score_blk_new(BLASTAA_SEQ_CODE as u8, 1)));
             say!(o, "{i} {}", read_matrix(s, sbp, &f, true));
-            if i < 2 { for r in 0..28 { say!(o, "{:?}", std::slice::from_raw_parts(*score_matrix(sbp).rows_ptr().add(r), 28)) } }
+            if i < 2 { for r in 0..28 { say!(o, "{:?}", std::slice::from_raw_parts(*score_matrix(&*sbp).rows_ptr().add(r), 28)) } }
             say!(o, "{}", k!(s, blast_score_blk_check(sbp.as_ref())));
             free_score_blk(s, sbp);
         }
@@ -527,7 +527,7 @@ fn matrix_reports() {
             let sbp = Box::into_raw(k!(s, blast_score_blk_new(BLASTNA_SEQ_CODE as u8, 1)));
             let status = read_matrix(s, sbp, &f, false);
             say!(o, "{i} {status}");
-            if status == 0 { say!(o, "{}", hex(score_matrix(sbp).lambda)); for r in 0..16 { say!(o, "{:?}", std::slice::from_raw_parts(*score_matrix(sbp).rows_ptr().add(r), 16)) } }
+            if status == 0 { say!(o, "{}", hex(score_matrix(&*sbp).lambda)); for r in 0..16 { say!(o, "{:?}", std::slice::from_raw_parts(*score_matrix(&*sbp).rows_ptr().add(r), 16)) } }
             if s == Side::C {
                 let mut c = (&raw const (*sbp).comments).cast::<*mut ListNode>().read();
                 while !c.is_null() { say!(o, "{:?}", CStr::from_ptr((*c).ptr.cast())); c = (*c).next }
@@ -724,13 +724,13 @@ fn composition_helpers() {
         }
         let sbp = Box::into_raw(k!(s, blast_score_blk_new(BLASTAA_SEQ_CODE as u8, 1)));
         (*sbp).name = Some(c"BLOSUM62".into());
-        say!(o, "{}", k!(s, blast_score_blk_matrix_fill(sbp, None)));
+        say!(o, "{}", k!(s, blast_score_blk_matrix_fill(&mut *sbp, None)));
         let std = calls_fn!(s, crate::safe::background, oracle_matrix_frequency_data__Blast_GetMatrixBackgroundFreq, (_))(c"BLOSUM62".as_ptr());
         let q = random(&mut g, 60, true);
         let bg: Vec<f64> = (0..28).map(|i| if std.is_null() { 0.05 } else { 0.03 + 0.001 * i as f64 }).collect();
         let r = match s {
             Side::C => {
-                let r = c_fn!(oracle_blast_psi_priv___PSICalculateInformationContentFromScoreMatrix: unsafe extern "C-unwind" fn(*mut *mut i32, *const f64, *const u8, u32, u32, f64) -> *mut f64)(score_matrix(sbp).rows_ptr(), bg.as_ptr(), q.as_ptr(), 60, 28, 0.3176);
+                let r = c_fn!(oracle_blast_psi_priv___PSICalculateInformationContentFromScoreMatrix: unsafe extern "C-unwind" fn(*mut *mut i32, *const f64, *const u8, u32, u32, f64) -> *mut f64)(score_matrix(&*sbp).rows_ptr(), bg.as_ptr(), q.as_ptr(), 60, 28, 0.3176);
                 let v = std::slice::from_raw_parts(r, 60).to_vec();
                 libc::free(r.cast());
                 v
@@ -815,27 +815,27 @@ fn sequence_source() {
         let mut g = Rng(1);
         let mut db = Db { seqs: (0..150).map(|i| random(&mut g, 20 + i, true)).collect(), protein: true, side: s, source: Source::Plain };
         let src = open(s, &mut db);
-        say!(o, "{} {} {} {}", k!(s, blast_seq_src_get_num_seqs(src)), k!(s, blast_seq_src_get_num_seqs_stats(src)), k!(s, blast_seq_src_get_is_prot(src)), text(k!(s, blast_seq_src_get_name(src))));
-        say!(o, "{}", k!(s, blast_seq_src_get_init_error(src)).is_none());
-        k!(s, blast_seq_src_set_number_of_threads(src, 4));
-        k!(s, blast_seq_src_set_number_of_threads(null_mut(), 4));
+        say!(o, "{} {} {} {}", k!(s, blast_seq_src_get_num_seqs(&*src)), k!(s, blast_seq_src_get_num_seqs_stats(&*src)), k!(s, blast_seq_src_get_is_prot(&*src)), text(k!(s, blast_seq_src_get_name(&*src))));
+        say!(o, "{}", k!(s, blast_seq_src_get_init_error(src.as_ref())).is_none());
+        k!(s, blast_seq_src_set_number_of_threads(src.as_ref(), 4));
+        k!(s, blast_seq_src_set_number_of_threads(None, 4));
         let (mut t, mut n) = (-1, -1);
-        k!(s, blast_get_subject_totals(src, &mut t, &mut n));
+        k!(s, blast_get_subject_totals(src.as_ref(), &mut t, &mut n));
         say!(o, "{t} {n}");
-        k!(s, blast_get_subject_totals(null(), &mut t, &mut n));
+        k!(s, blast_get_subject_totals(None, &mut t, &mut n));
         say!(o, "{t} {n}");
         let mut a = k!(s, blast_seq_src_set_ranges_arg_new(3));
         for (b, e) in [(100, 200), (5000, 5100), (9000, 9100), (0, 10), (150, 3000), (20000, 20001)] { say!(o, "{} {} {}", k!(s, blast_seq_src_set_ranges_arg_add_range(&mut a, b, e, 50000)), a.num_ranges, a.capacity) }
         k!(s, blast_seq_src_set_ranges_arg_build(&mut a));
         say!(o, "{:?}", std::slice::from_raw_parts(a.ranges.raw(), 2 * a.num_ranges as usize));
-        k!(s, blast_seq_src_set_seq_ranges(src, &mut *a));
+        k!(s, blast_seq_src_set_seq_ranges(&*src, &mut *a));
         give_back(s, blast_oracle::generated::oracle_blast_seqsrc__BlastSeqSrcSetRangesArgFree as _, Some(a));
         let mut i = k!(s, blast_seq_src_iterator_new());
         say!(o, "{} {}", i.chunk_sz, i.itr_type);
-        let mut c = 0; while k!(s, blast_seq_src_iterator_next(src, &mut *i)) != BLAST_SEQSRC_EOF { c += 1 }
+        let mut c = 0; while k!(s, blast_seq_src_iterator_next(&*src, &mut *i)) != BLAST_SEQSRC_EOF { c += 1 }
         say!(o, "{c}");
         give_back(s, blast_oracle::generated::oracle_blast_seqsrc__BlastSeqSrcIteratorFree as _, Some(i));
-        let copy = k!(s, blast_seq_src_copy(src));
+        let copy = k!(s, blast_seq_src_copy(src.as_ref()));
         say!(o, "{}", copy.is_none());
         free_source(s, given(copy));
         free_source(s, src);
@@ -982,10 +982,10 @@ fn statistics_tables() {
             k!(s, blast_scoring_options_new(eBlastTypePhiBlastp, own(&mut x.score)));
             x.scores(false, 0, 0, Some(m), open, extend);
             let sbp = Box::into_raw(k!(s, blast_score_blk_new(BLASTAA_SEQ_CODE as u8, 2)));
-            say!(o, "{}", k!(s, blast_score_blk_matrix_init(eBlastTypePhiBlastp, x.score.as_ref(), sbp, None)));
+            say!(o, "{}", k!(s, blast_score_blk_matrix_init(eBlastTypePhiBlastp, x.score.as_ref(), sbp.as_mut(), None)));
             if m == c"NOSUCH" || m == c"" { free_score_blk(s, sbp); x.free(); continue }
             let mut e = Messages::new(s);
-            say!(o, "{m:?} {open} {extend} {}", with_messages!(s, blast_setup::s_phi_score_blk_fill, oracle_blast_setup__s_PHIScoreBlkFill, (A sbp, B &*x.score; e; C None)));
+            say!(o, "{m:?} {open} {extend} {}", with_messages!(s, blast_setup::s_phi_score_blk_fill, oracle_blast_setup__s_PHIScoreBlkFill, (A &mut *sbp, B &*x.score; e; C None)));
             say!(o, "{}", e.text());
             for v in [karlin(&(*sbp).kbp_std), karlin(&(*sbp).kbp_gap_std)] { for i in 0..2 { let k = *v.add(i); if k.is_null() { say!(o, "-") } else { say!(o, "{:?}", [(*k).lambda, (*k).k, (*k).h, (*k).log_k, (*k).param_c].map(hex)) } } }
             free_score_blk(s, sbp); x.free();
@@ -1083,8 +1083,8 @@ fn very_long_patterns() {
             let text = CString::new(*pattern).unwrap();
             let sbp = Box::into_raw(k!(s, blast_score_blk_new(BLASTAA_SEQ_CODE as u8, 1)));
             (*sbp).name = Some(c"BLOSUM62".into());
-            k!(s, blast_score_blk_matrix_fill(sbp, None));
-            k!(s, blast_score_blk_kbp_ideal_calc(sbp));
+            k!(s, blast_score_blk_matrix_fill(&mut *sbp, None));
+            k!(s, blast_score_blk_kbp_ideal_calc(sbp.as_mut()));
             let (mut e, mut blk) = (Messages::new(s), None::<Box<SPHIPatternSearchBlk>>);
             say!(o, "{}", with_messages!(s, phi_lookup::sphi_pattern_search_blk_new, oracle_phi_lookup__SPHIPatternSearchBlkNew, (A text.as_c_str().into(), B 0, C &*sbp, D &mut blk; e)));
             say!(o, "{} {}", blk.is_none(), e.text());
@@ -1129,8 +1129,8 @@ fn very_long_pattern_in_threads() {
     unsafe {
         let sbp = Box::into_raw(k!(s, blast_score_blk_new(BLASTAA_SEQ_CODE as u8, 1)));
         (*sbp).name = Some(c"BLOSUM62".into());
-        k!(s, blast_score_blk_matrix_fill(sbp, None));
-        k!(s, blast_score_blk_kbp_ideal_calc(sbp));
+        k!(s, blast_score_blk_matrix_fill(&mut *sbp, None));
+        k!(s, blast_score_blk_kbp_ideal_calc(sbp.as_mut()));
         let mut blk = None;
         assert_eq!(blast_rs::algo::blast::core::phi_lookup::sphi_pattern_search_blk_new(c"G-A-C-x(3,30)-H-K-L-Y-x(3,30)-D-R-W".into(), 0, &*sbp, &mut blk, None), 0);
         let blk = blk.unwrap();
@@ -1154,7 +1154,7 @@ fn patterns_that_c_cannot_take() {
     let s = Side::Rust;
     let sbp = unsafe { Box::into_raw(k!(s, blast_score_blk_new(BLASTAA_SEQ_CODE as u8, 1))) };
     unsafe { (*sbp).name = Some(c"BLOSUM62".into()) };
-    unsafe { k!(s, blast_score_blk_matrix_fill(sbp, None)) };
+    unsafe { k!(s, blast_score_blk_matrix_fill(&mut *sbp, None)) };
     let make = |pattern: &CStr| {
         let (mut blk, mut e) = (None, vec![]);
         let status = unsafe { blast_rs::algo::blast::core::phi_lookup::sphi_pattern_search_blk_new(pattern.into(), 0, &*sbp, &mut blk, Some(&mut e)) };

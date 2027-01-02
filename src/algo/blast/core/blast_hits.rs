@@ -1,5 +1,6 @@
 //! Port of `include/algo/blast/core/blast_hits.h` and `src/algo/blast/core/blast_hits.c` (NCBI BLAST+ 2.17.0).
 
+use crate::algo::blast::core::blast_stat::karlin_blk_of;
 use core::ptr::{null, null_mut};
 use ncbi_toolkit::c_compat::qsort_slice;
 use ncbi_toolkit::c_compat::getenv;
@@ -15,7 +16,7 @@ use crate::algo::blast::core::blast_parameters::{BlastHitSavingParameters, Blast
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_program_is_phi_blast, blast_program_is_rps_blast, blast_query_is_translated, blast_subject_is_nucleotide, blast_subject_is_translated, eBlastTypeBlastn, eBlastTypeRpsTblastn, eBlastTypeTblastn};
 use crate::algo::blast::core::blast_query_info::BlastQueryInfo;
 use crate::algo::blast::core::blast_seqsrc::{BLAST_SEQSRC_EXCLUDED, BlastSeqSrc, BlastSeqSrcGetSeqArg, blast_seq_src_get_sequence, blast_seq_src_release_sequence};
-use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_KarlinBlk, blast_gap_decay_divisor, blast_karlin_sto_e_simple, blast_spouge_sto_e, score_matrix};
+use crate::algo::blast::core::blast_stat::{BlastScoreBlk, blast_gap_decay_divisor, blast_karlin_sto_e_simple, blast_spouge_sto_e, score_matrix};
 use crate::algo::blast::core::blast_util::{FENCE_SENTRY, MAX_FULL_TRANSLATION, blast_frame_to_context, blast_get_partial_translation, blast_get_translation, blast_target_translation_new, get_reverse_nucl_sequence};
 use crate::algo::blast::core::gapinfo::{GapEditScript, eGapAlignDel, eGapAlignDel1, eGapAlignDel2, eGapAlignIns, eGapAlignIns1, eGapAlignIns2, eGapAlignSub, gap_edit_script_dup, gap_edit_script_new, gap_edit_script_partial_copy};
 use crate::algo::blast::core::jumper::{JumperEdit, JumperEditsBlock, SequenceOverhangs, jumper_edits_block_dup};
@@ -592,8 +593,9 @@ pub unsafe extern "C-unwind" fn s_hspphi_get_evalue(
     let lambda: f64;
 
 
-    param_c = (**sbp.kbp.add(0)).param_c;
-    lambda = (**sbp.kbp.add(0)).lambda;
+    let kbp = sbp.kbp().and_then(|kbp| karlin_blk_of(kbp, 0)).expect("a pattern search has statistics");
+    param_c = kbp.param_c;
+    lambda = kbp.lambda;
 
     /* We have the actual number of occurrences of pattern in db. */
     hsp.evalue = param_c
@@ -1052,7 +1054,7 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_get_num_identities_and_positives(
     hsp: *const BlastHSP,
     num_ident_ptr: &mut i32,
     align_length_ptr: *mut i32,
-    sbp: *const BlastScoreBlk,
+    sbp: Option<&BlastScoreBlk>,
     num_pos_ptr: *mut i32,
 ) -> i16 {
     let mut i: i32;
@@ -1081,8 +1083,8 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_get_num_identities_and_positives(
     num_ident = 0;
     align_length = 0;
 
-    if !sbp.is_null() {
-        if (*sbp).protein_alphabet != 0 {
+    if let Some(sbp) = sbp {
+        if sbp.protein_alphabet != 0 {
             matrix = score_matrix(sbp).rows_ptr();
         }
     }
@@ -1173,7 +1175,7 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_get_oof_num_identities_and_positives
     program: EBlastProgramType,
     num_ident_ptr: &mut i32,
     align_length_ptr: *mut i32,
-    sbp: *const BlastScoreBlk,
+    sbp: Option<&BlastScoreBlk>,
     num_pos_ptr: *mut i32,
 ) -> i16 {
     let mut num_ident: i32;
@@ -1192,8 +1194,8 @@ pub unsafe extern "C-unwind" fn s_blast_hsp_get_oof_num_identities_and_positives
     }
     let (op_type, num) = (esp.op_type(), esp.num());
 
-    if !sbp.is_null() {
-        if (*sbp).protein_alphabet != 0 {
+    if let Some(sbp) = sbp {
+        if sbp.protein_alphabet != 0 {
             matrix = score_matrix(sbp).rows_ptr();
         }
     }
@@ -1304,7 +1306,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_get_num_identities(
             score_options.program_number,
             &mut num_ident,
             align_length_ptr,
-            null(),
+            None,
             null_mut(),
         );
     } else {
@@ -1314,7 +1316,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_get_num_identities(
             hsp,
             &mut num_ident,
             align_length_ptr,
-            null(),
+            None,
             null_mut(),
         );
     }
@@ -1339,7 +1341,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_get_num_identities_and_positives(
     hsp: &mut BlastHSP,
     score_options: &BlastScoringOptions,
     align_length_ptr: *mut i32,
-    sbp: *const BlastScoreBlk,
+    sbp: Option<&BlastScoreBlk>,
 ) -> i16 {
     let retval: i16;
     let mut num_ident = hsp.num_ident;
@@ -2178,7 +2180,6 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_get_evalues(
     gap_decay_rate: f64,
     scaling_factor: f64,
 ) -> i16 {
-    let kbp: *mut *mut Blast_KarlinBlk;
     let mut kbp_context: i32;
     let mut score: i32;
     let mut gap_decay_divisor: f64 = 1.0;
@@ -2191,7 +2192,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_get_evalues(
         return 0;
     }
 
-    kbp = if gapped_calculation != 0 { sbp.kbp_gap } else { sbp.kbp };
+    let kbp_array = sbp.kbp_for(gapped_calculation).unwrap_or_default();
 
     if gap_decay_rate != 0.0 {
         gap_decay_divisor = blast_gap_decay_divisor(gap_decay_rate, 1);
@@ -2211,15 +2212,17 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_get_evalues(
             let mut i: i32;
             i = 0;
             while i < sbp.number_of_contexts {
-                if !(*kbp.offset(i as isize)).is_null() {
+                if karlin_blk_of(kbp_array, i).is_some() {
                     break;
                 }
                 i += 1;
             }
             kbp_context = i;
         }
-        debug_assert!(!(*kbp.offset(kbp_context as isize)).is_null());
-        (**kbp.offset(kbp_context as isize)).lambda /= scaling_factor;
+        /* C divides the one in the scoring block, and puts it back below, while other threads may read it.
+        See `round_lambda_as_scaled()` for the rounding of that. */
+        let mut kbp = *karlin_blk_of(kbp_array, kbp_context).expect("contexts with hits have statistics");
+        kbp.lambda /= scaling_factor;
 
         /* Round score down to even number for E-value calculations only. */
         /* Added 2018/5/16 by rackerst, SB-2303 */
@@ -2233,7 +2236,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_get_evalues(
             if is_rps == 0 {
                 hsp.evalue = blast_spouge_sto_e(
                     score,
-                    &**kbp.offset(kbp_context as isize),
+                    &kbp,
                     &*ptr(&sbp.gbp).cast_mut(),
                     query_info.contexts()[hsp.context as usize].query_length,
                     subject_length,
@@ -2242,7 +2245,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_get_evalues(
                 /* for RPS blast, query and subject is swapped */
                 hsp.evalue = blast_spouge_sto_e(
                     score,
-                    &**kbp.offset(kbp_context as isize),
+                    &kbp,
                     &*ptr(&sbp.gbp).cast_mut(),
                     subject_length,
                     query_info.contexts()[hsp.context as usize].query_length,
@@ -2252,14 +2255,12 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_get_evalues(
             /* Get effective search space from the query information block */
             hsp.evalue = blast_karlin_sto_e_simple(
                 score,
-                &**kbp.offset(kbp_context as isize),
+                &kbp,
                 query_info.contexts()[hsp.context as usize].eff_searchsp,
             );
         }
 
         hsp.evalue /= gap_decay_divisor;
-        /* Put back the unscaled value of Lambda. */
-        (**kbp.offset(kbp_context as isize)).lambda *= scaling_factor;
     }
 
     /* Assign the best e-value field. Here the best e-value will always be
@@ -2281,21 +2282,21 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_get_bit_scores(
     sbp: &BlastScoreBlk,
 ) -> i16 {
     let mut hsp: *mut BlastHSP;
-    let kbp: *mut *mut Blast_KarlinBlk;
     let mut index: i32;
 
     let Some(hsp_list) = hsp_list else {
         return 1;
     };
 
-    kbp = if gapped_calculation != 0 { sbp.kbp_gap } else { sbp.kbp };
+    let kbp_array = sbp.kbp_for(gapped_calculation).unwrap_or_default();
 
     index = 0;
     while index < hsp_list.hspcnt {
         hsp = *hsp_list.hsps_ptr().offset(index as isize);
         debug_assert!(!hsp.is_null());
-        (*hsp).bit_score = ((*hsp).score as f64 * (**kbp.offset((*hsp).context as isize)).lambda
-            - (**kbp.offset((*hsp).context as isize)).log_k)
+        let kbp = karlin_blk_of(kbp_array, (*hsp).context).expect("contexts with hits have statistics");
+        (*hsp).bit_score = ((*hsp).score as f64 * kbp.lambda
+            - kbp.log_k)
             / NCBIMATH_LN2;
         index += 1;
     }
@@ -2315,10 +2316,10 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_phi_get_bit_scores(
     let lambda: f64;
     let log_c: f64;
 
-    debug_assert!(!sbp.kbp_gap.is_null() && !(*sbp.kbp_gap.add(0)).is_null());
+    let kbp = sbp.kbp_gap().and_then(|kbp| karlin_blk_of(kbp, 0)).expect("a pattern search has statistics");
 
-    lambda = (**sbp.kbp_gap.add(0)).lambda;
-    log_c = log((**sbp.kbp_gap.add(0)).param_c);
+    lambda = kbp.lambda;
+    log_c = log(kbp.param_c);
 
     index = 0;
     while index < hsp_list.hspcnt {
@@ -2967,9 +2968,9 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_reevaluate_ungapped(
     word_params: &BlastInitialWordParameters,
     hit_params: &BlastHitSavingParameters,
     query_info: &BlastQueryInfo,
-    sbp: *mut BlastScoreBlk,
+    sbp: &BlastScoreBlk,
     score_params: &BlastScoringParameters,
-    seq_src: *const BlastSeqSrc,
+    seq_src: Option<&BlastSeqSrc>,
     gen_code_string: *const u8,
 ) -> i16 {
     let mut subject_start: *const u8 = null();
@@ -2996,7 +2997,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_reevaluate_ungapped(
     sequence_start element of the subject structure.
     NB: for the BLAST 2 Sequences case, the uncompressed sequence must
     already be there */
-    if !seq_src.is_null() {
+    if let Some(seq_src) = seq_src {
         /* Wrap subject sequence block into a BlastSeqSrcGetSeqArg structure, which is
         needed by the BlastSeqSrc API. */
         /* If this was a protein subject, leave as is. */
@@ -3068,7 +3069,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_reevaluate_ungapped(
                 query_start,
                 subject_start,
                 word_params,
-                &*sbp,
+                sbp,
                 k_translate_subject,
             );
         }
@@ -3084,7 +3085,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_reevaluate_ungapped(
                 hsp,
                 &*score_params.options,
                 &raw mut align_length,
-                sbp,
+                Some(sbp),
             );
 
             delete_hsp = blast_hsp_test(hsp, &*hit_params.options, align_length);
@@ -3102,7 +3103,7 @@ pub unsafe extern "C-unwind" fn blast_hsp_list_reevaluate_ungapped(
 
     /* Sort the HSP array by score (scores may have changed!) */
     blast_hsp_list_sort_by_score(Some(hsp_list));
-    blast_hsp_list_adjust_odd_blastn_scores(Some(hsp_list), FALSE, &*sbp);
+    blast_hsp_list_adjust_odd_blastn_scores(Some(hsp_list), FALSE, sbp);
     0
 }
 

@@ -3873,7 +3873,7 @@ pub unsafe fn s_find_best_pairs(
 
 /// Find HSP chains that do not cover full extend of queries for a given
 /// subject
-pub unsafe fn find_partialy_covered_queries(
+pub fn find_partialy_covered_queries(
     data: &BlastHSPMapperData,
     oid: i32,
     word_size: i32,

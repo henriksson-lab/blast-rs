@@ -166,7 +166,7 @@ pub extern "C-unwind" fn s_export_to_hitlist(
 /// @param qid The query index [in]
 /// @param data The buffered data structure [in][out]
 /// @param hit_list The hitlist to be populated [in][out]
-pub unsafe extern "C-unwind" fn s_import_from_hitlist(
+pub extern "C-unwind" fn s_import_from_hitlist(
     qid: i32,
     bh_data: &mut BlastHSPBestHitData,
     hit_list: &mut BlastHitList,
@@ -233,7 +233,7 @@ pub fn s_blast_hsp_best_hit_final(data: &mut BlastHSPBestHitData, hsp_results: &
 /// Perform writing task, will save best hits to best_list
 /// @param data To store results to [in][out]
 /// @param hsp_list Pointer to the HSP list to save in the collector. [in]
-pub unsafe fn s_blast_hsp_best_hit_run(data: &mut BlastHSPBestHitData, hsp_list: Option<Box<BlastHSPList>>) -> i32 {
+pub fn s_blast_hsp_best_hit_run(data: &mut BlastHSPBestHitData, hsp_list: Option<Box<BlastHSPList>>) -> i32 {
     let bh_data = data;
     let params: BlastHSPBestHitParams = **bh_data.params.as_ref().unwrap();
     let program: EBlastProgramType = params.program;
@@ -441,7 +441,7 @@ pub fn s_blast_hsp_best_hit_new(params: Box<BlastHSPBestHitParams>, query_info: 
 /// The pipe version of best-hit writer.
 /// @param data To store results to [in][out]
 /// @param hsp_list Pointer to the HSP list to save in the collector. [in]
-pub unsafe fn s_blast_hsp_best_hit_pipe_run(
+pub fn s_blast_hsp_best_hit_pipe_run(
     data: &mut BlastHSPBestHitData,
     results: &mut BlastHSPResults,
 ) -> i32 {

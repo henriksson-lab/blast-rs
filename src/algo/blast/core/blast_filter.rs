@@ -1236,8 +1236,8 @@ pub unsafe extern "C-unwind" fn blast_set_up_mask_query(
     total_length = query_info.contexts()[query_info.last_context() as usize].query_offset
         + query_info.contexts()[query_info.last_context() as usize].query_length
         + 2;
-    let nomask = CArray::from(core::slice::from_raw_parts((*query_blk).sequence_start, total_length as usize));
-    (*query_blk).own_nomask(nomask);
+    let nomask = CArray::from(core::slice::from_raw_parts(query_blk.sequence_start, total_length as usize));
+    query_blk.own_nomask(nomask);
 
     context = query_info.first_context;
     while context <= query_info.last_context() {
@@ -1253,7 +1253,7 @@ pub unsafe extern "C-unwind" fn blast_set_up_mask_query(
         query_length = query_info.contexts()[context as usize].query_length;
 
         context_offset = query_info.contexts()[context as usize].query_offset;
-        buffer = (*query_blk).sequence.offset(context_offset as isize);
+        buffer = query_blk.sequence.offset(context_offset as isize);
         debug_assert!(!buffer.is_null());
 
         blast_mask_the_residues(

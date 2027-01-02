@@ -4,7 +4,6 @@
 //! An exception in a thread that isn't about the database (none is known) is thrown after all threads have
 //! ended; the original's threads only report it, and the search goes on.
 use crate::algo::blast::core::blast_query_info::BlastQueryInfo;
-use core::ptr::null_mut;
 use ncbi_toolkit::corelib::ncbithr::CThread;
 use super::blast_dbindex::*;
 use super::blast_aux_priv::*;
@@ -56,7 +55,7 @@ fn x_prelim_search_runner(internal_data: &SInternalData, query_info: &mut BlastQ
             opts_memento.m_ProgramType,
             &*queries,
             query_info,
-            deref(internal_data.m_SeqSrc.as_ref())?.get_pointer(),
+            deref(internal_data.m_SeqSrc.as_ref())?.get(),
             &opts.m_ScoringOpts,
             deref(internal_data.m_ScoreBlk.as_ref())?.get_pointer(),
             &*deref(internal_data.m_LookupTable.as_ref())?.get_pointer(),
@@ -69,7 +68,7 @@ fn x_prelim_search_runner(internal_data: &SInternalData, query_info: &mut BlastQ
             deref(internal_data.m_HspStream.as_ref())?,
             deref(internal_data.m_Diagnostics.as_ref())?,
             internal_data.m_FnInterrupt,
-            progress.as_mut().map_or(null_mut(), core::ptr::from_mut),
+            progress.as_mut(),
         )
     };
     Ok(retval as i32)

@@ -2,6 +2,7 @@
 //!
 //! A view is made once from a pointer, which is the unsafe step; what the structure points to is then reached without `unsafe`. A view derefs
 //! to its structure for the plain members, but can't replace pointers in it.
+use crate::algo::blast::core::blast_stat::karlin_blk_of;
 use crate::algo::blast::core::blast_hits::{BlastHSP, BlastHSPList, BlastHSPMappingInfo, BlastHSPResults, BlastHitList, blast_hsp_get_query_coverage, blast_hsp_list_get_bit_scores, blast_hsp_list_sort_by_evalue, phi_blast_hsp_results_split};
 use crate::algo::blast::composition_adjustment::nlm_linear_algebra::nlm_rows_mut;
 use crate::algo::blast::core::c_array::ptr;
@@ -65,10 +66,6 @@ impl<'a, T> CCoreRef<'a, T> {
         }
         // Safety: as above
         unsafe { core::slice::from_raw_parts(p, n as usize) }
-    }
-
-    fn x_array<U: 'a>(self, p: *mut *mut U, n: i32) -> impl ExactSizeIterator<Item = Option<CCoreRef<'a, U>>> + Clone {
-        self.x_slice(p.cast_const(), n).iter().map(move |&p| self.x_ref(p.cast_const()))
     }
 }
 
@@ -195,7 +192,7 @@ impl<'a> CCoreRef<'a, BlastScoreBlk> {
             EKarlinBlk::ePsi => &score_blk.kbp_psi,
             EKarlinBlk::eGapStd => &score_blk.kbp_gap_std,
             EKarlinBlk::eGapPsi => &score_blk.kbp_gap_psi,
-            EKarlinBlk::eGap => return self.x_array(self.kbp_gap, self.number_of_contexts).nth(context).flatten().map(CCoreRef::get_ref),
+            EKarlinBlk::eGap => return karlin_blk_of(score_blk.kbp_gap()?, context as i32),
         };
         karlin_blk(kbp, context)
     }

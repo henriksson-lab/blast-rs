@@ -669,10 +669,10 @@ pub unsafe fn phi_get_pattern_occurrences(
             if hit[1] + from == 0 && length == blast_query_info_get_query_length(&*query_info, program, 0) {
                 return INT4_MAX;
             }
-            s_phi_blast_add_pattern_hit((&mut (*query_info).pattern_info).as_mut().unwrap(), hit[1] + from, length);
+            s_phi_blast_add_pattern_hit((&mut query_info.pattern_info).as_mut().unwrap(), hit[1] + from, length);
         }
         loc = here.next.as_deref();
     }
 
-    (&(*query_info).pattern_info).as_ref().unwrap().num_patterns
+    (&query_info.pattern_info).as_ref().unwrap().num_patterns
 }

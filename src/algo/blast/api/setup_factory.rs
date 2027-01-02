@@ -39,7 +39,7 @@ use ncbi_toolkit::objects::seq::seqlocinfo::TSeqLocInfoVector;
 use ncbi_toolkit::objects::seqloc::*;
 use ncbi_toolkit::objtools::blast::seqdb_reader::seqdb::CSeqDB;
 use ncbi_toolkit::{NCBI_THROW, STR};
-use core::ptr::{NonNull, null_mut};
+use core::ptr::NonNull;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -315,13 +315,13 @@ impl CSetupFactory {
             let status = catch_thrown(|| lookup_table_wrap_init_mt(
                 Some(&mut *queries),
                 &opts.m_LutOpts,
-                &opts.m_QueryOpts,
+                Some(&opts.m_QueryOpts),
                 lookup_segments,
                 &*score_blk.get_pointer(),
                 &mut retval,
-                rps_info.map_or(core::ptr::null(), |r| r.get()),
+                rps_info.map(CBlastRPSInfo::get),
                 Some(&mut blast_msg),
-                seqsrc.map_or(null_mut(), |s| s.get_pointer()),
+                seqsrc.map(|s| s.get()),
                 num_threads as u32,
             ));
             let status = status?;
@@ -334,7 +334,7 @@ impl CSetupFactory {
             // For PHI BLAST, save information about pattern occurrences in query in the BlastQueryInfo structure
             if blast_program_is_phi_blast(opts_memento.m_ProgramType) != 0 {
                 let phi_lookup_table = retval.table_ptr::<SPHIPatternSearchBlk>();
-                let status = blast_set_phi_pattern_info(opts_memento.m_ProgramType, phi_lookup_table, &*queries, lookup_segments, &mut *query_data.set_query_info()?, Some(&mut blast_msg));
+                let status = blast_set_phi_pattern_info(opts_memento.m_ProgramType, &*phi_lookup_table, &*queries, lookup_segments, &mut *query_data.set_query_info()?, Some(&mut blast_msg));
                 if status != 0 {
                     NCBI_THROW!(CBlastException, eCoreBlastError, s_error_text(&blast_msg, query_data, "Blast_SetPHIPatternInfo", status)?);
                 }

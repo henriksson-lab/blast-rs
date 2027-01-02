@@ -73,7 +73,7 @@ pub unsafe extern "C-unwind" fn s_smith_waterman_score_only(
                 b_size = tmp;
             }
         }
-        matrix = score_matrix(gap_align.sbp).rows_ptr();
+        matrix = score_matrix(&*gap_align.sbp).rows_ptr();
     }
 
     /* allocate space for scratch structures */
@@ -178,7 +178,7 @@ pub unsafe extern "C-unwind" fn s_nucl_smith_waterman(
 
     /* position-specific scoring is not allowed, because
     the loops below assume the score matrix is symmetric */
-    matrix = score_matrix(gap_align.sbp).rows_ptr();
+    matrix = score_matrix(&*gap_align.sbp).rows_ptr();
 
     let dp_mem = &mut gap_align.dp_mem;
     if a_size + 1 > dp_mem.len() as i32 {
@@ -320,7 +320,7 @@ pub unsafe extern "C-unwind" fn s_get_traceback(
     if is_pssm != 0 {
         matrix = pssm_data(&*gap_align.sbp);
     } else {
-        matrix = score_matrix(gap_align.sbp).rows_ptr();
+        matrix = score_matrix(&*gap_align.sbp).rows_ptr();
     }
 
     /* Only the start point of the alignment is unknown, but
@@ -518,7 +518,7 @@ pub unsafe extern "C-unwind" fn smith_waterman_score_with_traceback(
                 b_size = tmp;
             }
         }
-        matrix = score_matrix(gap_align.sbp).rows_ptr();
+        matrix = score_matrix(&*gap_align.sbp).rows_ptr();
     }
 
     /* allocate space for scratch structures */
@@ -735,7 +735,7 @@ pub unsafe extern "C-unwind" fn blast_smith_waterman_get_gapped_score(
     _word_params: &BlastInitialWordParameters,
     init_hitlist: Option<&mut BlastInitHitList>,
     hsp_list_ptr: &mut Option<Box<BlastHSPList>>,
-    _gapped_stats: *mut BlastGappedStats,
+    _gapped_stats: Option<&mut BlastGappedStats>,
     _fence_hit: *mut Boolean,
 ) -> i16 {
     let is_prot: Boolean;
@@ -784,7 +784,7 @@ pub unsafe extern "C-unwind" fn blast_smith_waterman_get_gapped_score(
         }
 
         if !rpsblast_pssms.is_null() {
-            lend_pssm_data(gap_align.sbp, rpsblast_pssms.offset(curr_ctx.query_offset as isize));
+            lend_pssm_data(&mut *gap_align.sbp, rpsblast_pssms.offset(curr_ctx.query_offset as isize));
         } else {
             cutoff_score = (&hit_params.cutoffs)[context as usize].cutoff_score;
         }
@@ -835,7 +835,7 @@ pub unsafe extern "C-unwind" fn blast_smith_waterman_get_gapped_score(
     }
 
     if !rpsblast_pssms.is_null() {
-        lend_pssm_data(gap_align.sbp, rpsblast_pssms);
+        lend_pssm_data(&mut *gap_align.sbp, rpsblast_pssms);
     }
 
     0

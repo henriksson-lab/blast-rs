@@ -23,7 +23,7 @@ use ncbi_toolkit::corelib::ncbiexpt::{CException, catch_thrown};
 use ncbi_toolkit::corelib::ncbiobj::deref;
 use ncbi_toolkit::corelib::string;
 use ncbi_toolkit::objects::scoremat::CPssmWithParameters;
-use core::ptr::{null, null_mut};
+use core::ptr::null_mut;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -185,7 +185,7 @@ impl CBlastTracebackSearch {
                 opts.m_HitSaveOpts.hitlist_size = deref(bhp.as_ref())?.prelim_hitlist_size;
             }
 
-            let seq_src = deref(internal_data.m_SeqSrc.as_ref())?.get_pointer();
+            let seq_src = deref(internal_data.m_SeqSrc.as_ref())?.get();
             let score_blk = deref(internal_data.m_ScoreBlk.as_ref())?.get_pointer();
             let queries = deref(internal_data.m_Queries.as_ref())?.get_sequence_blk()?;
             let mut query_info = deref(internal_data.m_QueryInfo.as_ref())?.set_query_info()?;
@@ -202,14 +202,14 @@ impl CBlastTracebackSearch {
                 &opts.m_HitSaveOpts,
                 &opts.m_EffLenOpts,
                 &opts.m_DbOpts,
-                &opts.m_PSIBlastOpts,
+                Some(&opts.m_PSIBlastOpts),
                 score_blk,
                 &mut hsp_stream,
-                internal_data.m_RpsData.as_ref().map_or(null(), |r| r.get()),
-                phi_lookup_table,
+                internal_data.m_RpsData.as_ref().map(|r| r.get()),
+                phi_lookup_table.as_ref(),
                 &mut hsp_results,
                 internal_data.m_FnInterrupt,
-                progress.as_mut().map_or(null_mut(), core::ptr::from_mut),
+                progress.as_mut(),
                 self.base.get_number_of_threads(),
             ));
             if status? != 0 {

@@ -1,6 +1,7 @@
 //! algo/blast/api/seqsrc_seqdb: BlastSeqSrc for a BLAST database.
 //!
 //! As in the original, exceptions pass through the C core up to the caller of the search.
+use core::cell::{Cell, RefCell};
 use super::seqsrc_object::*;
 use super::uniform_search::s_unsupported_masking;
 use crate::algo::blast::core::c_array::CArray;
@@ -27,11 +28,11 @@ struct SSeqDB_SeqSrc_Data {
     mask_algo_id: i32,
     mask_type: ESubjectMaskingType,
     /// whether the sequence being processed is a copy
-    copied: bool,
+    copied: Cell<bool>,
     /// Is this a protein database?
     isProtein: bool,
     /// Ranges of the sequence to mask
-    seq_ranges: TSequenceRanges,
+    seq_ranges: RefCell<TSequenceRanges>,
     /// The name of the database, after it was asked for
     name: OnceLock<CString>,
 }
@@ -39,7 +40,7 @@ type TSeqDBData = SSeqDB_SeqSrc_Data;
 
 impl SSeqDB_SeqSrc_Data {
     fn new(seqdb: Option<Arc<CSeqDB>>, mask_algo_id: i32, mask_type: ESubjectMaskingType, isProtein: bool) -> Self {
-        SSeqDB_SeqSrc_Data { seqdb, mask_algo_id, mask_type, copied: false, isProtein, seq_ranges: TSequenceRanges::new(), name: OnceLock::new() }
+        SSeqDB_SeqSrc_Data { seqdb, mask_algo_id, mask_type, copied: Cell::new(false), isProtein, seq_ranges: RefCell::new(TSequenceRanges::new()), name: OnceLock::new() }
     }
 
     /// Make a copy of this object, sharing the same SeqDB object.
@@ -145,10 +146,11 @@ impl ISeqSrc for TSeqDBData {
         self.x_seqdb().set_offset_ranges(oid, &ranges.iter().map(|r| (r[0], r[1])).collect(), false, false)
     }
 
-    fn get_sequence(&mut self, args: &mut CSeqSrcArg) -> Result<i32, CException> {
+    fn get_sequence(&self, args: &mut CSeqSrcArg) -> Result<i32, CException> {
         let datap = self;
         let seqdb = datap.seqdb.as_deref().expect("the core doesn't use sources with errors");
         let oid = args.oid;
+        let mut seq_ranges = datap.seq_ranges.borrow_mut();
 
         // If we are asked to check for OID exclusion, and if the database has a GI list, then we check
         // whether all the seqids have been removed by filtering. If so, we return an error. The preliminary
@@ -159,12 +161,14 @@ impl ISeqSrc for TSeqDBData {
 
         if datap.mask_type != eNoSubjMasking {
             debug_assert!(datap.mask_algo_id != -1);
-            seqdb.get_mask_data(oid, datap.mask_algo_id, &mut datap.seq_ranges)?;
+            seqdb.get_mask_data(oid, datap.mask_algo_id, &mut seq_ranges)?;
         }
 
-        datap.copied = args.encoding == eBlastEncodingNucleotide
-            || args.encoding == eBlastEncodingNcbi4na
-            || (datap.mask_type == eHardSubjMasking && !datap.seq_ranges.empty() && args.check_oid_exclusion != 0);
+        datap.copied.set(
+            args.encoding == eBlastEncodingNucleotide
+                || args.encoding == eBlastEncodingNcbi4na
+                || (datap.mask_type == eHardSubjMasking && !seq_ranges.empty() && args.check_oid_exclusion != 0),
+        );
 
         let has_sentinel_byte = args.encoding == eBlastEncodingNucleotide;
 
@@ -180,9 +184,9 @@ impl ISeqSrc for TSeqDBData {
         let mut lent: *const u8 = null();
         let mut copy: Option<CArray<u8>> = None;
         let len;
-        if datap.copied {
+        if datap.copied.get() {
             let residues;
-            let masks = if datap.mask_type == eHardSubjMasking { Some(&mut datap.seq_ranges) } else { None };
+            let masks = if datap.mask_type == eHardSubjMasking { Some(&mut *seq_ranges) } else { None };
             if let Some(ranges) = args.get_ranges()
                 && !datap.isProtein
             {
@@ -217,7 +221,7 @@ impl ISeqSrc for TSeqDBData {
 
         // Safety: the database keeps the buffer until it's given back in `release_sequence()`, and a copy is the structure's
         unsafe { args.set_sequence(copy.map_or(SequenceBuffer::Lent(lent), SequenceBuffer::Allocated), len) };
-        let copied = datap.copied;
+        let copied = datap.copied.get();
         args.with_seq(|seq| {
             // If there is no sentinel byte, and buffer is allocated, i.e. this is the traceback stage of a
             // translated search, set "sequence" to the same position as "sequence_start".
@@ -233,7 +237,7 @@ impl ISeqSrc for TSeqDBData {
 
         // By the time seq_ranges is used, it has a padding element at both ends.
         // Safety: this object keeps the ranges until the next sequence
-        if datap.mask_type != eNoSubjMasking && !unsafe { args.set_seq_ranges(&mut datap.seq_ranges, datap.mask_type) } {
+        if datap.mask_type != eNoSubjMasking && !unsafe { args.set_seq_ranges(&mut seq_ranges, datap.mask_type) } {
             return Ok(BLAST_SEQSRC_ERROR);
         }
 

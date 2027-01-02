@@ -374,7 +374,7 @@ pub unsafe fn align_ex(
     let mut script_col: u8;
     let num_extra_cells: i32;
     'done: {
-        matrix = score_matrix(gap_align.sbp).rows_ptr();
+        matrix = score_matrix(&*gap_align.sbp).rows_ptr();
         if gap_align.position_based != 0 {
             pssm = pssm_data(&*gap_align.sbp);
         }
@@ -731,7 +731,7 @@ pub unsafe fn blast_semi_gapped_align(
     }
 
     /* do initialization and sanity-checking */
-    matrix = score_matrix(gap_align.sbp).rows_ptr();
+    matrix = score_matrix(&*gap_align.sbp).rows_ptr();
     if gap_align.position_based != 0 {
         pssm = pssm_data(&*gap_align.sbp);
     }
@@ -983,7 +983,7 @@ pub unsafe extern "C-unwind" fn s_restricted_gapped_align(
     let mut best_score: i32;
     let num_extra_cells: i32;
 
-    matrix = score_matrix(gap_align.sbp).rows_ptr();
+    matrix = score_matrix(&*gap_align.sbp).rows_ptr();
     if gap_align.position_based != 0 {
         pssm = pssm_data(&*gap_align.sbp);
     }
@@ -1338,7 +1338,7 @@ pub unsafe fn s_out_of_frame_align_with_traceback(
     let num_extra_cells: i32;
 
     /* do initialization and sanity-checking */
-    matrix = score_matrix(gap_align.sbp).rows_ptr();
+    matrix = score_matrix(&*gap_align.sbp).rows_ptr();
     if gap_align.position_based != 0 {
         pssm = pssm_data(&*gap_align.sbp);
     }
@@ -1935,7 +1935,7 @@ pub unsafe fn s_out_of_frame_gapped_align(
     }
 
     /* do initialization and sanity-checking */
-    matrix = score_matrix(gap_align.sbp).rows_ptr();
+    matrix = score_matrix(&*gap_align.sbp).rows_ptr();
     if gap_align.position_based != 0 {
         pssm = pssm_data(&*gap_align.sbp);
     }
@@ -2320,7 +2320,7 @@ pub unsafe extern "C-unwind" fn s_set_up_local_blast_sequence_blk(
     query_start: &mut i32,
 ) {
     let mut query_length: i32 = 0;
-    if !(*concatenated_query).oof_sequence.is_null() {
+    if !concatenated_query.oof_sequence.is_null() {
         /* Out-of-frame blastx case: all frames of the same parity are mixed
         together in a special sequence. */
         let mut query_end_pt: i32 = 0;
@@ -2332,15 +2332,15 @@ pub unsafe extern "C-unwind" fn s_set_up_local_blast_sequence_blk(
             + query_info.contexts()[(mixed_frame_context + CODON_LENGTH - 1) as usize]
                 .query_length;
         query_length = query_end_pt - *query_start;
-        (*single_query).sequence = null_mut();
-        (*single_query).oof_sequence = (*concatenated_query).oof_sequence.offset(*query_start as isize);
+        single_query.sequence = null_mut();
+        single_query.oof_sequence = concatenated_query.oof_sequence.offset(*query_start as isize);
     } else {
         *query_start = query_info.contexts()[context as usize].query_offset;
         query_length = query_info.contexts()[context as usize].query_length;
-        (*single_query).sequence = (*concatenated_query).sequence.offset(*query_start as isize);
-        (*single_query).oof_sequence = null_mut();
+        single_query.sequence = concatenated_query.sequence.offset(*query_start as isize);
+        single_query.oof_sequence = null_mut();
     }
-    (*single_query).length = query_length;
+    single_query.length = query_length;
 }
 
 /// Find the HSP offsets relative to the individual query sequence instead of
@@ -3152,7 +3152,7 @@ pub unsafe extern "C-unwind" fn s_blast_align_packed_nucl(
     let mut best_score: i32;
 
     /* do initialization and sanity-checking */
-    matrix = score_matrix(gap_align.sbp).rows_ptr();
+    matrix = score_matrix(&*gap_align.sbp).rows_ptr();
     *a_offset = 0;
     *b_offset = 0;
     gap_open = score_params.gap_open;
@@ -3844,7 +3844,7 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
     word_params: &BlastInitialWordParameters,
     init_hitlist: Option<&mut BlastInitHitList>,
     hsp_list_ptr: &mut Option<Box<BlastHSPList>>,
-    gapped_stats: *mut BlastGappedStats,
+    mut gapped_stats: Option<&mut BlastGappedStats>,
     fence_hit: *mut Boolean,
 ) -> i16 {
     let mut index: i32;
@@ -4069,7 +4069,7 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
         }
 
         if !rpsblast_pssms.is_null() {
-            lend_pssm_data(gap_align.sbp, rpsblast_pssms
+            lend_pssm_data(&mut *gap_align.sbp, rpsblast_pssms
                 .offset((*query_info).contexts()[context as usize].query_offset as isize));
         }
 
@@ -4118,8 +4118,8 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
                 restricted_cutoff = (k_restricted_mult * cutoff as f64) as i32;
             }
 
-            if !gapped_stats.is_null() {
-                (*gapped_stats).extensions += 1;
+            if let Some(gapped_stats) = &mut gapped_stats {
+                gapped_stats.extensions += 1;
             }
 
             if is_prot != 0 && (*score_params.options).is_ooframe == 0 {
@@ -4238,7 +4238,7 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
 
             if status != 0 {
                 if !rpsblast_pssms.is_null() {
-                    lend_pssm_data(gap_align.sbp, rpsblast_pssms);
+                    lend_pssm_data(&mut *gap_align.sbp, rpsblast_pssms);
                 }
                 return status;
             }
@@ -4295,7 +4295,7 @@ pub unsafe extern "C-unwind" fn blast_get_gapped_score(
     }
 
     if !rpsblast_pssms.is_null() {
-        lend_pssm_data(gap_align.sbp, rpsblast_pssms);
+        lend_pssm_data(&mut *gap_align.sbp, rpsblast_pssms);
     }
 
     status

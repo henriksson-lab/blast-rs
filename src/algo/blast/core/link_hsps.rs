@@ -1,5 +1,6 @@
 //! Port of `include/algo/blast/core/link_hsps.h` and `src/algo/blast/core/link_hsps.c` (NCBI BLAST+ 2.17.0).
 
+use crate::algo::blast::core::blast_stat::karlin_blk_of;
 use core::ptr::null_mut;
 use ncbi_toolkit::c_compat::qsort_array;
 use crate::algo::blast::core::blast_def::{CODON_LENGTH, NUM_FRAMES, NUM_STRANDS};
@@ -374,7 +375,6 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
     let hp_start: *mut LinkHSPStruct = &raw mut start;
     let mut hsp: *mut BlastHSP;
     let hsp_array: *mut *mut BlastHSP;
-    let mut kbp: *mut *mut Blast_KarlinBlk;
     let mut maxscore: i32;
     let mut cutoff: [i32; 2] = [0; 2];
     let mut linked_set: Boolean;
@@ -422,27 +422,20 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
     let s_offs: *mut i32 = q_offs.add(lh_helper_size as usize);
     let sums: *mut i32 = s_offs.add(lh_helper_size as usize);
 
-    if gapped_calculation != 0 {
-        kbp = sbp.kbp_gap;
-    } else {
-        kbp = sbp.kbp;
-    }
+    let blocks = sbp.kbp_for(gapped_calculation).unwrap_or_default();
 
     total_number_of_hsps = hsp_list.hspcnt;
 
     /* For RPS BLAST the contexts are those of the profiles, but the blocks those of the queries. C reads past their end. All valid ones
     are equal, so the first is used, as in Blast_HSPListGetEvalues. */
-    let mut rps_kbp: Vec<*mut Blast_KarlinBlk> = Vec::new();
+    let mut rps_kbp: Option<&Blast_KarlinBlk> = None;
     if program_number == eBlastTypeRpsBlast || program_number == eBlastTypeRpsTblastn {
-        let blocks = core::slice::from_raw_parts(kbp, sbp.number_of_contexts as usize);
-        let valid = blocks.iter().copied().find(|block| !block.is_null()).unwrap_or(null_mut());
-        if valid.is_null() {
+        rps_kbp = blocks.iter().find_map(|block| block.as_deref());
+        if rps_kbp.is_none() {
             return -1;
         }
-        let contexts = (0..total_number_of_hsps).map(|i| (**hsp_array.offset(i as isize)).context).max().unwrap_or(0) + 1;
-        rps_kbp.resize(contexts as usize, valid);
-        kbp = rps_kbp.as_mut_ptr();
     }
+    let kbp_of = |context: i32| rps_kbp.or_else(|| karlin_blk_of(blocks, context)).expect("contexts with hits have statistics");
 
     number_of_hsps = total_number_of_hsps;
 
@@ -796,8 +789,8 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
                         {
                             let score: i32 = (*(*h).hsp).score;
                             let new_xsum: f64 = h_hsp_xsum
-                                + score as f64 * (**kbp.offset((*(*h).hsp).context as isize)).lambda
-                                - (**kbp.offset((*(*h).hsp).context as isize)).log_k;
+                                + score as f64 * kbp_of((*(*h).hsp).context).lambda
+                                - kbp_of((*(*h).hsp).context).log_k;
                             let new_sum: i32 = h_hsp_sum + (score - cutoff[index as usize]);
 
                             (*h).hsp_link.sum[index as usize] = new_sum;
@@ -919,8 +912,8 @@ pub unsafe extern "C-unwind" fn s_blast_even_gap_link_hs_ps(
                     {
                         let score: i32 = (*(*h).hsp).score;
                         let new_xsum: f64 = h_hsp_xsum
-                            + score as f64 * (**kbp.offset((*(*h).hsp).context as isize)).lambda
-                            - (**kbp.offset((*(*h).hsp).context as isize)).log_k;
+                            + score as f64 * kbp_of((*(*h).hsp).context).lambda
+                            - kbp_of((*(*h).hsp).context).log_k;
                         let new_sum: i32 = h_hsp_sum + (score - cutoff[index as usize]);
 
                         (*h).hsp_link.sum[index as usize] = new_sum;
@@ -1594,18 +1587,18 @@ pub unsafe extern "C-unwind" fn s_linked_hsp_sets_admissible(
 pub unsafe fn s_linked_hsp_set_array_set_up(
     hsp_array: *mut *mut BlastHSP,
     hspcnt: i32,
-    kbp_array: *mut *mut Blast_KarlinBlk,
+    kbp_array: &[Option<Box<Blast_KarlinBlk>>],
     program: EBlastProgramType,
 ) -> Vec<BlastLinkedHSPSet> {
     core::slice::from_raw_parts(hsp_array, hspcnt as usize)
         .iter()
         .map(|&hsp| {
-            let kbp = *kbp_array.offset((*hsp).context as isize);
+            let kbp = karlin_blk_of(kbp_array, (*hsp).context).expect("contexts with hits have statistics");
             (*hsp).num = 1;
 
             BlastLinkedHSPSet {
                 hsp,
-                sum_score: (*kbp).lambda * (*hsp).score as f64 - (*kbp).log_k,
+                sum_score: kbp.lambda * (*hsp).score as f64 - kbp.log_k,
                 query_id: (if program == eBlastTypeBlastx { (*hsp).context / 3 } else { (*hsp).context }) as u32,
                 ..Default::default()
             }
@@ -1677,7 +1670,6 @@ pub unsafe extern "C-unwind" fn s_blast_uneven_gap_link_hs_ps(
     let mut index: i32;
     let mut index1: i32;
     let gap_size: i32;
-    let kbp_array: *mut *mut Blast_KarlinBlk;
 
     /* Check input arguments. */
     let (Some(query_info), Some(sbp), Some(link_hsp_params)) = (query_info, sbp, link_hsp_params) else {
@@ -1689,11 +1681,7 @@ pub unsafe extern "C-unwind" fn s_blast_uneven_gap_link_hs_ps(
         return 0;
     };
 
-    if gapped_calculation != 0 {
-        kbp_array = sbp.kbp_gap;
-    } else {
-        kbp_array = sbp.kbp;
-    }
+    let kbp_array = sbp.kbp_for(gapped_calculation).unwrap_or_default();
 
     /* max gap size in query */
     gap_size = if program == eBlastTypeBlastx {

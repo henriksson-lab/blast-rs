@@ -38,7 +38,7 @@ pub unsafe extern "C-unwind" fn blast_aa_word_finder(
     offset_pairs: *mut BlastOffsetPair,
     offset_array_size: i32,
     init_hitlist: &mut BlastInitHitList,
-    ungapped_stats: *mut BlastUngappedStats,
+    ungapped_stats: Option<&mut BlastUngappedStats>,
 ) -> i16 {
     let mut status: i16 = 0;
 
@@ -100,7 +100,7 @@ pub unsafe extern "C-unwind" fn blast_rps_word_finder(
     _offset_pairs: *mut BlastOffsetPair,
     _offset_array_size: i32,
     init_hitlist: &mut BlastInitHitList,
-    ungapped_stats: *mut BlastUngappedStats,
+    ungapped_stats: Option<&mut BlastUngappedStats>,
 ) -> i16 {
     let mut status: i16 = 0;
     let cutoffs: *const BlastUngappedCutoffs;
@@ -155,7 +155,7 @@ pub unsafe extern "C-unwind" fn s_blast_rps_word_finder_two_hit(
     cutoff: i32,
     dropoff: i32,
     ungapped_hsps: &mut BlastInitHitList,
-    ungapped_stats: *mut BlastUngappedStats,
+    ungapped_stats: Option<&mut BlastUngappedStats>,
 ) -> i16 {
     let lookup: &BlastRPSLookupTable;
     let wordsize: i32;
@@ -319,7 +319,7 @@ pub unsafe extern "C-unwind" fn s_blast_rps_word_finder_two_hit(
     /* increment the offset in the diagonal array */
     blast_extend_word_exit(ewp, subject.length);
 
-    blast_ungapped_stats_update(ungapped_stats.as_mut(), totalhits, hits_extended, ungapped_hsps.total);
+    blast_ungapped_stats_update(ungapped_stats, totalhits, hits_extended, ungapped_hsps.total);
     0
 }
 
@@ -334,7 +334,7 @@ pub unsafe extern "C-unwind" fn s_blast_aa_word_finder_two_hit(
     offset_pairs: *mut BlastOffsetPair,
     array_size: i32,
     ungapped_hsps: &mut BlastInitHitList,
-    ungapped_stats: *mut BlastUngappedStats,
+    ungapped_stats: Option<&mut BlastUngappedStats>,
 ) -> i16 {
     let mut use_pssm: Boolean = FALSE;
     let wordsize: i32;
@@ -526,7 +526,7 @@ pub unsafe extern "C-unwind" fn s_blast_aa_word_finder_two_hit(
     /* increment the offset in the diagonal array */
     blast_extend_word_exit(ewp, subject.length);
 
-    blast_ungapped_stats_update(ungapped_stats.as_mut(), totalhits, hits_extended, ungapped_hsps.total);
+    blast_ungapped_stats_update(ungapped_stats, totalhits, hits_extended, ungapped_hsps.total);
     0
 }
 
@@ -539,7 +539,7 @@ pub unsafe extern "C-unwind" fn s_blast_rps_word_finder_one_hit(
     cutoff: i32,
     dropoff: i32,
     ungapped_hsps: &mut BlastInitHitList,
-    ungapped_stats: *mut BlastUngappedStats,
+    ungapped_stats: Option<&mut BlastUngappedStats>,
 ) -> i16 {
     let lookup: &BlastRPSLookupTable;
     let wordsize: i32;
@@ -641,7 +641,7 @@ pub unsafe extern "C-unwind" fn s_blast_rps_word_finder_one_hit(
     /* increment the offset in the diagonal array (no windows used) */
     blast_extend_word_exit(ewp, subject.length);
 
-    blast_ungapped_stats_update(ungapped_stats.as_mut(), totalhits, hits_extended, ungapped_hsps.total);
+    blast_ungapped_stats_update(ungapped_stats, totalhits, hits_extended, ungapped_hsps.total);
     0
 }
 
@@ -656,7 +656,7 @@ pub unsafe extern "C-unwind" fn s_blast_aa_word_finder_one_hit(
     offset_pairs: *mut BlastOffsetPair,
     array_size: i32,
     ungapped_hsps: &mut BlastInitHitList,
-    ungapped_stats: *mut BlastUngappedStats,
+    ungapped_stats: Option<&mut BlastUngappedStats>,
 ) -> i16 {
     let mut use_pssm: Boolean = FALSE;
     let wordsize: i32;
@@ -764,7 +764,7 @@ pub unsafe extern "C-unwind" fn s_blast_aa_word_finder_one_hit(
     /* increment the offset in the diagonal array (no windows used) */
     blast_extend_word_exit(ewp, subject.length);
 
-    blast_ungapped_stats_update(ungapped_stats.as_mut(), totalhits, hits_extended, ungapped_hsps.total);
+    blast_ungapped_stats_update(ungapped_stats, totalhits, hits_extended, ungapped_hsps.total);
     0
 }
 

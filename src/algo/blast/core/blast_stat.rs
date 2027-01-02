@@ -1,8 +1,9 @@
 //! Port of `include/algo/blast/core/blast_stat.h` and `src/algo/blast/core/blast_stat.c` (NCBI BLAST+ 2.17.0).
 
+use core::num::NonZeroUsize;
 use core::ffi::{CStr, c_char};
 use std::io::BufRead;
-use core::ptr::{null, null_mut};
+use core::ptr::null_mut;
 use crate::algo::blast::core::c_array::{CArray, CText, TextRef, ptr_mut, text_ptr};
 use crate::algo::blast::core::blast_encoding::{AMINOACID_TO_NCBISTDAA, BLASTAA_SEQ_CODE, BLASTAA_SIZE, BLASTNA_SEQ_CODE, BLASTNA_SIZE, BLASTNA_TO_NCBI4NA, IUPACNA_TO_BLASTNA, IUPACNA_TO_NCBI4NA, NCBI4NA_SEQ_CODE};
 use crate::algo::blast::core::blast_message::{Blast_Message, blast_message_write, eBlastSevError, eBlastSevWarning, kBlastErrMsg_CantCalculateUngappedKAParams, kBlastMessageNoContext};
@@ -158,8 +159,8 @@ impl SBlastScoreMatrix {
 /// # Safety
 /// `sbp` points to a score block, whose matrix isn't replaced meanwhile.
 #[inline]
-pub unsafe fn score_matrix<'a>(sbp: *const BlastScoreBlk) -> &'a SBlastScoreMatrix {
-    (&(*sbp).matrix).as_deref().expect("a score block has a matrix")
+pub fn score_matrix(sbp: &BlastScoreBlk) -> &SBlastScoreMatrix {
+    sbp.matrix.as_deref().expect("a score block has a matrix")
 }
 
 /// Scores of each position of a query or profile, the row of each position after the other
@@ -207,15 +208,15 @@ impl Drop for SPositionMatrix {
 /// `sbp` has to be valid.
 #[inline]
 pub fn pssm_data(sbp: &BlastScoreBlk) -> *mut *mut i32 {
-    (&sbp.psi_matrix).as_ref().unwrap().pssm.as_ref().unwrap().data
+    sbp.psi_matrix.as_ref().unwrap().pssm.as_ref().unwrap().data
 }
 
 /// Lets the PSSM have the scores of somebody else, for RPS searches
 ///
 /// # Safety
 /// As for `pssm_data()`, the PSSM has to be from `rps_psi_matrix_attach()`, and `data` is valid until the next call.
-pub unsafe fn lend_pssm_data(sbp: *mut BlastScoreBlk, data: *mut *mut i32) {
-    (&mut (*sbp).psi_matrix).as_mut().unwrap().pssm.as_mut().unwrap().data = data;
+pub fn lend_pssm_data(sbp: &mut BlastScoreBlk, data: *mut *mut i32) {
+    sbp.psi_matrix.as_mut().unwrap().pssm.as_mut().unwrap().data = data;
 }
 
 /// Scoring matrix data used in PSI-BLAST
@@ -239,16 +240,85 @@ pub fn karlin_blk(blks: &KarlinBlks, context: usize) -> Option<&Blast_KarlinBlk>
     blks.as_ref()?.get(context)?.as_deref()
 }
 
-/// For `kbp` and `kbp_gap` of `BlastScoreBlk`, which are one of the other arrays
-pub fn karlin_blks_alias(blks: &mut KarlinBlks) -> *mut *mut Blast_KarlinBlk {
-    blks.as_deref_mut().map_or(null_mut(), |blks| blks.as_mut_ptr().cast())
+/// Those of one context of `BlastScoreBlk::kbp()` or `kbp_gap()`
+pub fn karlin_blk_of(blks: &[Option<Box<Blast_KarlinBlk>>], context: i32) -> Option<&Blast_KarlinBlk> {
+    blks.get(context as usize)?.as_deref()
 }
 
-/// As `karlin_blks_alias()`, to read them only
-pub fn karlin_blks_ptr(blks: &KarlinBlks) -> *const *mut Blast_KarlinBlk {
-    blks.as_deref().map_or(null(), |blks| blks.as_ptr().cast())
+impl BlastScoreBlk {
+    fn x_array(&self, array: KbpArray) -> &KarlinBlks {
+        match array {
+            KbpArray::STD => &self.kbp_std,
+            KbpArray::PSI => &self.kbp_psi,
+            KbpArray::GAP_STD => &self.kbp_gap_std,
+            KbpArray::GAP_PSI => &self.kbp_gap_psi,
+            _ => panic!("the structure is C's"),
+        }
+    }
+
+    fn x_array_mut(&mut self, array: KbpArray) -> &mut KarlinBlks {
+        match array {
+            KbpArray::STD => &mut self.kbp_std,
+            KbpArray::PSI => &mut self.kbp_psi,
+            KbpArray::GAP_STD => &mut self.kbp_gap_std,
+            KbpArray::GAP_PSI => &mut self.kbp_gap_psi,
+            _ => panic!("the structure is C's"),
+        }
+    }
+
+    /// Sets `kbp`, to null if there is no such array
+    pub fn set_kbp(&mut self, array: KbpArray) {
+        self.kbp = self.x_array(array).is_some().then_some(array);
+    }
+
+    /// Sets `kbp_gap`, to null if there is no such array
+    pub fn set_kbp_gap(&mut self, array: KbpArray) {
+        self.kbp_gap = self.x_array(array).is_some().then_some(array);
+    }
+
+    /// Karlin-Altschul parameters of each context, `kbp` in C
+    pub fn kbp(&self) -> Option<&[Option<Box<Blast_KarlinBlk>>]> {
+        self.x_array(self.kbp?).as_deref()
+    }
+
+    /// Those for gapped alignments, `kbp_gap` in C
+    pub fn kbp_gap(&self) -> Option<&[Option<Box<Blast_KarlinBlk>>]> {
+        self.x_array(self.kbp_gap?).as_deref()
+    }
+
+    /// As `kbp_gap()`, to change them
+    pub fn kbp_gap_mut(&mut self) -> Option<&mut [Option<Box<Blast_KarlinBlk>>]> {
+        self.x_array_mut(self.kbp_gap?).as_deref_mut()
+    }
+
+    /// What C's division and multiplication of lambda by the scaling factor in `Blast_HSPListGetEvalues()` leave of it, for the
+    /// contexts below `num_contexts`: it can differ in the last digit. Doing it again changes nothing, and the quotient is the same.
+    /// Only RPS searches have a factor other than 1.
+    pub fn round_lambda_as_scaled(&mut self, gapped_calculation: Boolean, num_contexts: usize, scaling_factor: f64) {
+        let alias = if gapped_calculation != 0 { self.kbp_gap } else { self.kbp };
+        for kbp in alias.and_then(|array| self.x_array_mut(array).as_deref_mut()).unwrap_or_default().iter_mut().take(num_contexts).flatten() {
+            kbp.lambda = kbp.lambda / scaling_factor * scaling_factor;
+        }
+    }
+
+    /// The parameters for gapped or ungapped alignments
+    pub fn kbp_for(&self, gapped_calculation: Boolean) -> Option<&[Option<Box<Blast_KarlinBlk>>]> {
+        if gapped_calculation != 0 { self.kbp_gap() } else { self.kbp() }
+    }
 }
 
+/// Which of the arrays of `BlastScoreBlk` `kbp` and `kbp_gap` are: C has a second pointer to the array there. `Option` has the size
+/// of the pointer, and accepts those of C.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(transparent)]
+pub struct KbpArray(NonZeroUsize);
+
+impl KbpArray {
+    pub const STD: KbpArray = KbpArray(NonZeroUsize::new(1).unwrap());
+    pub const PSI: KbpArray = KbpArray(NonZeroUsize::new(2).unwrap());
+    pub const GAP_STD: KbpArray = KbpArray(NonZeroUsize::new(3).unwrap());
+    pub const GAP_PSI: KbpArray = KbpArray(NonZeroUsize::new(4).unwrap());
+}
 /// Structure used for scoring calculations.
 #[repr(C)]
 pub struct BlastScoreBlk {
@@ -299,9 +369,9 @@ pub struct BlastScoreBlk {
     pub sfp: Option<CArray<Option<Box<Blast_ScoreFreq>>>>,
     /// kbp & kbp_gap are ptrs that should be set to kbp_std, kbp_psi, etc.
     /// Karlin-Altschul parameters. Actually just a placeholder.
-    pub kbp: *mut *mut Blast_KarlinBlk,
+    pub kbp: Option<KbpArray>,
     /// K-A parameters for gapped alignments.  Actually just a placeholder.
-    pub kbp_gap: *mut *mut Blast_KarlinBlk,
+    pub kbp_gap: Option<KbpArray>,
     /// Gumbel parameters for FSC.
     pub gbp: Option<Box<Blast_GumbelBlk>>,
     /// Below are the Karlin-Altschul parameters for non-position based ('std')
@@ -1053,13 +1123,13 @@ pub unsafe extern "C-unwind" fn blast_score_blk_check(sbp: Option<&BlastScoreBlk
     let Some(sfp) = &sbp.sfp else {
         return 1;
     };
-    if sbp.kbp.is_null() {
+    let Some(kbp) = sbp.kbp() else {
         return 1;
-    }
+    };
 
     index = 0;
     while index < sbp.number_of_contexts {
-        if !(*sbp.kbp.offset(index as isize)).is_null() || sfp[index as usize].is_some() {
+        if karlin_blk_of(kbp, index).is_some() || sfp[index as usize].is_some() {
             found = TRUE;
             break;
         }
@@ -1294,7 +1364,7 @@ fn before_comment(line: &[u8]) -> &[u8] {
 ///
 /// -RMH-
 pub unsafe fn blast_score_blk_nucleotide_matrix_read(
-    sbp: *mut BlastScoreBlk,
+    sbp: &mut BlastScoreBlk,
     fp: &mut dyn BufRead,
 ) -> i16 {
     let matrix: *mut *mut i32;
@@ -1315,9 +1385,9 @@ pub unsafe fn blast_score_blk_nucleotide_matrix_read(
     // Initialize matrix to default values
     matrix = score_matrix(sbp).rows_ptr();
     index1 = 0;
-    while index1 < (*sbp).alphabet_size as i32 {
+    while index1 < sbp.alphabet_size as i32 {
         index2 = 0;
-        while index2 < (*sbp).alphabet_size as i32 {
+        while index2 < sbp.alphabet_size as i32 {
             *(*matrix.offset(index1 as isize)).offset(index2 as isize) = BLAST_SCORE_MIN;
             index2 += 1;
         }
@@ -1325,9 +1395,9 @@ pub unsafe fn blast_score_blk_nucleotide_matrix_read(
     }
 
     // Initialize matrix freqs to default values
-    freqs = (&mut (*sbp).matrix).as_mut().unwrap().freqs.as_mut().unwrap().as_mut_ptr();
+    freqs = (&mut sbp.matrix).as_mut().unwrap().freqs.as_mut().unwrap().as_mut_ptr();
     index1 = 0;
-    while index1 < (*sbp).alphabet_size as i32 {
+    while index1 < sbp.alphabet_size as i32 {
         *freqs.offset(index1 as isize) = 0.0;
         index1 += 1;
     }
@@ -1371,7 +1441,7 @@ pub unsafe fn blast_score_blk_nucleotide_matrix_read(
                 }
             } else {
                 /* save the comment line in a linked list */
-                (*sbp).comments.get_or_insert_default().push(text.strip_suffix(b"\n").unwrap_or(text).into());
+                sbp.comments.get_or_insert_default().push(text.strip_suffix(b"\n").unwrap_or(text).into());
             }
             continue;
         }
@@ -1426,9 +1496,9 @@ pub unsafe fn blast_score_blk_nucleotide_matrix_read(
         sum = 0.0;
         check = 0.0;
         i = 0;
-        while i < (*sbp).alphabet_size as i32 {
+        while i < sbp.alphabet_size as i32 {
             j = 0;
-            while j < (*sbp).alphabet_size as i32 {
+            while j < sbp.alphabet_size as i32 {
                 if *freqs.offset(i as isize) != 0.0 && *freqs.offset(j as isize) != 0.0 {
                     sum += *freqs.offset(i as isize)
                         * *freqs.offset(j as isize)
@@ -1456,9 +1526,9 @@ pub unsafe fn blast_score_blk_nucleotide_matrix_read(
         sum = 0.0;
         check = 0.0;
         i = 0;
-        while i < (*sbp).alphabet_size as i32 {
+        while i < sbp.alphabet_size as i32 {
             j = 0;
-            while j < (*sbp).alphabet_size as i32 {
+            while j < sbp.alphabet_size as i32 {
                 if *freqs.offset(i as isize) != 0.0 && *freqs.offset(j as isize) != 0.0 {
                     sum += *freqs.offset(i as isize)
                         * *freqs.offset(j as isize)
@@ -1476,7 +1546,7 @@ pub unsafe fn blast_score_blk_nucleotide_matrix_read(
             lambda_lower = lambda;
         }
     }
-    (&mut (*sbp).matrix).as_mut().unwrap().lambda = lambda;
+    (&mut sbp.matrix).as_mut().unwrap().lambda = lambda;
 
     /* The value of 15 is a gap, which is a sentinel between strands in
     the ungapped extension algorithm. */
@@ -1500,7 +1570,7 @@ pub unsafe fn blast_score_blk_nucleotide_matrix_read(
 /// @param fp the file pointer to read from [in]
 /// @return zero on success
 pub unsafe fn blast_score_blk_protein_matrix_read(
-    sbp: *mut BlastScoreBlk,
+    sbp: &mut BlastScoreBlk,
     fp: &mut dyn BufRead,
 ) -> i16 {
     let matrix: *mut *mut i32;
@@ -1515,18 +1585,18 @@ pub unsafe fn blast_score_blk_protein_matrix_read(
     let o_index: i32;
     let c_index: i32;
 
-    debug_assert!((*sbp).alphabet_size as i32 == BLASTAA_SIZE);
-    debug_assert!((*sbp).matrix.is_some());
+    debug_assert!(sbp.alphabet_size as i32 == BLASTAA_SIZE);
+    debug_assert!(sbp.matrix.is_some());
     debug_assert!(score_matrix(sbp).ncols == BLASTAA_SIZE as usize);
     debug_assert!(score_matrix(sbp).nrows == BLASTAA_SIZE as usize);
 
     matrix = score_matrix(sbp).rows_ptr();
 
-    if (*sbp).alphabet_code as i32 != BLASTNA_SEQ_CODE {
+    if sbp.alphabet_code as i32 != BLASTNA_SEQ_CODE {
         index1 = 0;
-        while index1 < (*sbp).alphabet_size as i32 {
+        while index1 < sbp.alphabet_size as i32 {
             index2 = 0;
-            while index2 < (*sbp).alphabet_size as i32 {
+            while index2 < sbp.alphabet_size as i32 {
                 *(*matrix.offset(index1 as isize)).offset(index2 as isize) = BLAST_SCORE_MIN;
                 index2 += 1;
             }
@@ -1534,7 +1604,7 @@ pub unsafe fn blast_score_blk_protein_matrix_read(
         }
     }
 
-    let alphabet_code = (*sbp).alphabet_code as i32;
+    let alphabet_code = sbp.alphabet_code as i32;
     let code = |letter: u8| -> c_char {
         if alphabet_code == BLASTAA_SEQ_CODE {
             AMINOACID_TO_NCBISTDAA[letter.to_ascii_uppercase() as usize] as c_char
@@ -1553,7 +1623,7 @@ pub unsafe fn blast_score_blk_protein_matrix_read(
 
         if line[0] == b'#' {
             /* save the comment line in a linked list */
-            (*sbp).comments.get_or_insert_default().push(line[1..line.len() - 1].into());
+            sbp.comments.get_or_insert_default().push(line[1..line.len() - 1].into());
             continue;
         }
         for letter in tokens(before_comment(&line)) {
@@ -1624,7 +1694,7 @@ pub unsafe fn blast_score_blk_protein_matrix_read(
     o_index = AMINOACID_TO_NCBISTDAA[b'O' as usize] as i32;
     c_index = AMINOACID_TO_NCBISTDAA[b'C' as usize] as i32;
     index1 = 0;
-    while index1 < (*sbp).alphabet_size as i32 {
+    while index1 < sbp.alphabet_size as i32 {
         *(*matrix.offset(u_index as isize)).offset(index1 as isize) =
             *(*matrix.offset(c_index as isize)).offset(index1 as isize);
         *(*matrix.offset(index1 as isize)).offset(u_index as isize) =
@@ -1644,29 +1714,29 @@ pub unsafe fn blast_score_blk_protein_matrix_read(
 /// @param sbp the BlastScoreBlk on which loscore and hiscore
 ///   will be set [in|out]
 /// @return zero on success
-pub unsafe extern "C-unwind" fn blast_score_blk_max_score_set(sbp: *mut BlastScoreBlk) -> i16 {
+pub unsafe extern "C-unwind" fn blast_score_blk_max_score_set(sbp: &mut BlastScoreBlk) -> i16 {
     let mut score: i32;
     let matrix: *mut *mut i32;
     let mut index1: i16;
     let mut index2: i16;
 
-    (*sbp).loscore = BLAST_SCORE_MAX;
-    (*sbp).hiscore = BLAST_SCORE_MIN;
+    sbp.loscore = BLAST_SCORE_MAX;
+    sbp.hiscore = BLAST_SCORE_MIN;
     matrix = score_matrix(sbp).rows_ptr();
     index1 = 0;
-    while index1 < (*sbp).alphabet_size {
+    while index1 < sbp.alphabet_size {
         index2 = 0;
-        while index2 < (*sbp).alphabet_size {
+        while index2 < sbp.alphabet_size {
             score = *(*matrix.offset(index1 as isize)).offset(index2 as isize);
             if score <= BLAST_SCORE_MIN || score >= BLAST_SCORE_MAX {
                 index2 += 1;
                 continue;
             }
-            if (*sbp).loscore > score {
-                (*sbp).loscore = score;
+            if sbp.loscore > score {
+                sbp.loscore = score;
             }
-            if (*sbp).hiscore < score {
-                (*sbp).hiscore = score;
+            if sbp.hiscore < score {
+                sbp.hiscore = score;
             }
             index2 += 1;
         }
@@ -1674,11 +1744,11 @@ pub unsafe extern "C-unwind" fn blast_score_blk_max_score_set(sbp: *mut BlastSco
     }
     /* If the lo/hi-scores are BLAST_SCORE_MIN/BLAST_SCORE_MAX, (i.e., for
     gaps), then use other scores. */
-    if (*sbp).loscore < BLAST_SCORE_MIN {
-        (*sbp).loscore = BLAST_SCORE_MIN;
+    if sbp.loscore < BLAST_SCORE_MIN {
+        sbp.loscore = BLAST_SCORE_MIN;
     }
-    if (*sbp).hiscore > BLAST_SCORE_MAX {
-        (*sbp).hiscore = BLAST_SCORE_MAX;
+    if sbp.hiscore > BLAST_SCORE_MAX {
+        sbp.hiscore = BLAST_SCORE_MAX;
     }
 
     0
@@ -1771,7 +1841,7 @@ pub unsafe extern "C-unwind" fn blast_score_blk_protein_matrix_load(sbp: &BlastS
 /// @param get_path pointer to function that will return path to matrix.  Only called
 ///  if built-in matrix not found [in]
 pub unsafe extern "C-unwind" fn blast_score_blk_matrix_fill(
-    sbp: *mut BlastScoreBlk,
+    sbp: &mut BlastScoreBlk,
     get_path: GET_MATRIX_PATH,
 ) -> i16 {
     let mut matrix_found: Boolean = FALSE;
@@ -1779,13 +1849,13 @@ pub unsafe extern "C-unwind" fn blast_score_blk_matrix_fill(
 
     /* For nucleotide case we first create a default matrix, based on the
     match and mismatch scores. */
-    if (*sbp).alphabet_code as i32 == BLASTNA_SEQ_CODE {
+    if sbp.alphabet_code as i32 == BLASTNA_SEQ_CODE {
         /* RMBLASTN supports reading a custom matrix.  Currently
          * I am using the sbp->read_in_matrix parameter to tell if
          * we should invoke the matrix reader.
          * -RMH-
          */
-        if (*sbp).read_in_matrix != 0 && get_path.is_some() {
+        if sbp.read_in_matrix != 0 && get_path.is_some() {
             // Read in custom rmblastn matrix
             matrix_found = FALSE;
         } else {
@@ -1803,9 +1873,9 @@ pub unsafe extern "C-unwind" fn blast_score_blk_matrix_fill(
         }
     }
 
-    if matrix_found == FALSE && (*sbp).read_in_matrix != 0 && get_path.is_some() {
+    if matrix_found == FALSE && sbp.read_in_matrix != 0 && get_path.is_some() {
         // -RMH- Changed to FALSE
-        let name = text_ptr(&(*sbp).name);
+        let name = text_ptr(&sbp.name);
         if let Some(matrix_path) = (get_path.unwrap_unchecked())(name, FALSE) {
             let full_matrix_path = [matrix_path.to_bytes(), CStr::from_ptr(name).to_bytes()].concat();
 
@@ -1814,7 +1884,7 @@ pub unsafe extern "C-unwind" fn blast_score_blk_matrix_fill(
             };
             let mut fp = std::io::BufReader::new(file);
 
-            if (*sbp).alphabet_code as i32 == BLASTNA_SEQ_CODE {
+            if sbp.alphabet_code as i32 == BLASTNA_SEQ_CODE {
                 /* nucleotide blast ( rmblastn ) which can utilize a
                  * a custom matrix -RMH-
                  */
@@ -2773,7 +2843,7 @@ pub unsafe extern "C-unwind" fn blast_karlin_blk_ungapped_calc(
 ///        failed (but all others will be populated).
 pub unsafe fn blast_score_blk_kbp_ungapped_calc(
     program: EBlastProgramType,
-    sbp: *mut BlastScoreBlk,
+    sbp: &mut BlastScoreBlk,
     query: *mut u8,
     query_info: &BlastQueryInfo,
     mut blast_message: Option<&mut Vec<Blast_Message>>,
@@ -2790,7 +2860,7 @@ pub unsafe fn blast_score_blk_kbp_ungapped_calc(
     debug_assert!(!contexts.is_null());
 
     /* Ideal Karlin block is filled unconditionally. */
-    status = blast_score_blk_kbp_ideal_calc(sbp);
+    status = blast_score_blk_kbp_ideal_calc(Some(sbp));
     if status != 0 {
         return status;
     }
@@ -2818,8 +2888,8 @@ pub unsafe fn blast_score_blk_kbp_ungapped_calc(
         buffer = query.offset(context_offset as isize);
 
         blast_res_freq_string(&*sbp, &mut rfp, core::slice::from_raw_parts(buffer, query_length as usize));
-        let mut sfp = blast_score_freq_new((*sbp).loscore, (*sbp).hiscore);
-        blast_score_freq_calc(sbp.as_ref(), sfp.as_deref_mut(), &rfp, &stdrfp);
+        let mut sfp = blast_score_freq_new(sbp.loscore, sbp.hiscore);
+        blast_score_freq_calc(Some(&*sbp), sfp.as_deref_mut(), &rfp, &stdrfp);
         loop_status = blast_karlin_blk_ungapped_calc(&mut *kbp, ptr_mut(&mut sfp));
         if loop_status != 0 {
             (*contexts.offset(context as isize)).is_valid = FALSE;
@@ -2837,8 +2907,8 @@ pub unsafe fn blast_score_blk_kbp_ungapped_calc(
         /* For searches with translated queries, check whether ideal values
         should be substituted instead of calculated values, so a more
         conservative (smaller) Lambda is used. */
-        if check_ideal != 0 && kbp.lambda >= (&(*sbp).kbp_ideal).as_ref().unwrap().lambda {
-            blast_karlin_blk_copy(Some(&mut *kbp), (*sbp).kbp_ideal.as_deref());
+        if check_ideal != 0 && kbp.lambda >= (&sbp.kbp_ideal).as_ref().unwrap().lambda {
+            blast_karlin_blk_copy(Some(&mut *kbp), sbp.kbp_ideal.as_deref());
         }
 
         loop_status = blast_karlin_blk_ungapped_calc(&mut *kbp_psi, ptr_mut(&mut sfp));
@@ -2848,9 +2918,9 @@ pub unsafe fn blast_score_blk_kbp_ungapped_calc(
             continue;
         }
         let i = context as usize;
-        (&mut (*sbp).sfp).as_mut().unwrap()[i] = sfp;
-        (&mut (*sbp).kbp_std).as_mut().unwrap()[i] = Some(kbp);
-        (&mut (*sbp).kbp_psi).as_mut().unwrap()[i] = Some(kbp_psi);
+        (&mut sbp.sfp).as_mut().unwrap()[i] = sfp;
+        (&mut sbp.kbp_std).as_mut().unwrap()[i] = Some(kbp);
+        (&mut sbp.kbp_psi).as_mut().unwrap()[i] = Some(kbp_psi);
         valid_context = TRUE;
         context += 1;
     }
@@ -2870,7 +2940,7 @@ pub unsafe fn blast_score_blk_kbp_ungapped_calc(
     }
 
     /* Set ungapped Blast_KarlinBlk* alias */
-    (*sbp).kbp = karlin_blks_alias(if blast_query_is_pssm(program) != 0 { &mut (*sbp).kbp_psi } else { &mut (*sbp).kbp_std });
+    sbp.set_kbp(if blast_query_is_pssm(program) != 0 { KbpArray::PSI } else { KbpArray::STD });
 
     status
 }
@@ -2882,20 +2952,20 @@ pub unsafe fn blast_score_blk_kbp_ungapped_calc(
 /// non-coding regions.
 /// @param sbp ScoreBlk used to calculate "ideal" values. [in|out]
 /// @return 0 on success, 1 on failure
-pub unsafe extern "C-unwind" fn blast_score_blk_kbp_ideal_calc(sbp: *mut BlastScoreBlk) -> i16 {
+pub unsafe extern "C-unwind" fn blast_score_blk_kbp_ideal_calc(sbp: Option<&mut BlastScoreBlk>) -> i16 {
     let mut status: i16 = 0;
 
-    if sbp.is_null() {
+    let Some(sbp) = sbp else {
         status = 1;
         return status;
-    }
+    };
 
     let mut stdrfp = blast_res_freq_new(&*sbp);
     blast_res_freq_std_comp(&*sbp, &mut stdrfp);
-    let mut sfp = blast_score_freq_new((*sbp).loscore, (*sbp).hiscore);
-    blast_score_freq_calc(sbp.as_ref(), sfp.as_deref_mut(), &stdrfp, &stdrfp);
-    (*sbp).kbp_ideal = Some(Box::default());
-    blast_karlin_blk_ungapped_calc(ptr_mut(&mut (*sbp).kbp_ideal), ptr_mut(&mut sfp));
+    let mut sfp = blast_score_freq_new(sbp.loscore, sbp.hiscore);
+    blast_score_freq_calc(Some(&*sbp), sfp.as_deref_mut(), &stdrfp, &stdrfp);
+    sbp.kbp_ideal = Some(Box::default());
+    blast_karlin_blk_ungapped_calc(ptr_mut(&mut sbp.kbp_ideal), ptr_mut(&mut sfp));
 
     status
 }
@@ -2922,8 +2992,8 @@ pub extern "C-unwind" fn blast_karlin_blk_copy(kbp_to: Option<&mut Blast_KarlinB
 ///
 /// # Safety
 /// `sbp` points to a score block, which isn't changed while the name is used.
-pub unsafe fn matrix_name<'a>(sbp: *const BlastScoreBlk) -> Option<TextRef<'a>> {
-    (&(*sbp).name).as_ref().map(CText::as_text)
+pub fn matrix_name(sbp: &BlastScoreBlk) -> Option<TextRef<'_>> {
+    sbp.name.as_ref().map(CText::as_text)
 }
 
 /// The values of all matrices, or of those that aren't for special purposes

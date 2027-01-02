@@ -1,5 +1,7 @@
 //! Port of `include/algo/blast/core/blast_kappa.h` and `src/algo/blast/core/blast_kappa.c` (NCBI BLAST+ 2.17.0).
 
+use crate::algo::blast::core::blast_stat::KbpArray;
+use crate::algo::blast::core::blast_stat::karlin_blk_of;
 use core::marker::PhantomData;
 use core::ffi::{CStr, c_char, c_void};
 use core::ptr::null_mut;
@@ -27,7 +29,7 @@ use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_query_is_
 use crate::algo::blast::core::blast_psi_priv::{_psi_convert_freq_ratios_to_pssm, _psi_copy_matrix_int, _psi_internal_pssm_data_new};
 use crate::algo::blast::core::blast_query_info::{BlastContextInfo, BlastQueryInfo};
 use crate::algo::blast::core::blast_seqsrc::{BlastSeqSrc, BlastSeqSrcGetSeqArg, BlastSeqSrcSetRangesArg, blast_seq_src_copy, blast_seq_src_get_max_seq_len, blast_seq_src_get_seq_len, blast_seq_src_get_sequence, blast_seq_src_get_supports_partial_fetching, blast_seq_src_release_sequence};
-use crate::algo::blast::core::blast_stat::{pssm_data, BlastScoreBlk, Blast_KarlinBlk, Blast_ScoreFreq, blast_karlin_blk_copy, blast_karlin_eto_p, blast_karlin_lambda_nr, blast_karlin_pto_e, blast_score_blk_new, blast_score_freq_new, karlin_blk, karlin_blks_alias, s_psi_blast_score_matrix_new, score_matrix};
+use crate::algo::blast::core::blast_stat::{pssm_data, BlastScoreBlk, Blast_KarlinBlk, Blast_ScoreFreq, blast_karlin_blk_copy, blast_karlin_eto_p, blast_karlin_lambda_nr, blast_karlin_pto_e, blast_score_blk_new, blast_score_freq_new, karlin_blk, s_psi_blast_score_matrix_new, score_matrix};
 use crate::algo::blast::core::blast_traceback::{blast_setup_partial_fetching, blast_traceback_get_encoding};
 use crate::algo::blast::core::blast_traceback_mt_priv::{s_thread_local_data_array_consolidate_results, s_thread_local_data_array_new};
 use crate::algo::blast::core::blast_util::{blast_get_partial_translation, blast_get_standard_aa_probabilities, blast_target_translation_new};
@@ -90,7 +92,7 @@ pub unsafe extern "C-unwind" fn s_hsp_list_normalize_scores(
 pub unsafe extern "C-unwind" fn s_adjust_evalues_for_composition(
     hsp_list: &mut BlastHSPList,
     comp_p_value: f64,
-    seq_src: *const BlastSeqSrc,
+    seq_src: Option<&BlastSeqSrc>,
     subject_length: i32,
     query_context: &BlastContextInfo,
     lambda_ratio: f64,
@@ -318,7 +320,7 @@ pub unsafe extern "C-unwind" fn s_hitlist_evaluate_and_purge(
     pbest_score: &mut i32,
     pbest_evalue: &mut f64,
     hsp_list: &mut BlastHSPList,
-    seq_src: *const BlastSeqSrc,
+    seq_src: Option<&BlastSeqSrc>,
     subject_length: i32,
     program_number: EBlastProgramType,
     query_info: &BlastQueryInfo,
@@ -398,11 +400,11 @@ pub unsafe extern "C-unwind" fn s_compute_num_identities(
     query_blk: &BLAST_SequenceBlk,
     query_info: &BlastQueryInfo,
     mut subject_blk: *mut BLAST_SequenceBlk,
-    seq_src: *const BlastSeqSrc,
+    seq_src: Option<&BlastSeqSrc>,
     hsp_list: Option<&BlastHSPList>,
     scoring_options: &BlastScoringOptions,
     gen_code_string: *const u8,
-    sbp: *const BlastScoreBlk,
+    sbp: &BlastScoreBlk,
     ranges: Option<&BlastSeqSrcSetRangesArg>,
 ) {
     let mut query: *mut u8 = null_mut();
@@ -421,7 +423,7 @@ pub unsafe extern "C-unwind" fn s_compute_num_identities(
     };
 
     /* Initialize the subject */
-    if !seq_src.is_null() {
+    if let Some(seq_src) = seq_src {
         seq_arg.oid = hsp_list.oid;
         seq_arg.encoding = encoding;
         seq_arg.check_oid_exclusion = TRUE;
@@ -475,7 +477,7 @@ pub unsafe extern "C-unwind" fn s_compute_num_identities(
                 &mut *hsp,
                 scoring_options,
                 null_mut(),
-                sbp,
+                Some(sbp),
             );
         } else {
             status = blast_hsp_get_num_identities_and_positives(
@@ -484,14 +486,14 @@ pub unsafe extern "C-unwind" fn s_compute_num_identities(
                 &mut *hsp,
                 scoring_options,
                 null_mut(),
-                sbp,
+                Some(sbp),
             );
         }
 
         debug_assert!(status == 0);
         i += 1;
     }
-    if !seq_src.is_null() {
+    if let Some(seq_src) = seq_src {
         // ranges allocated outside of this fcuntion
         seq_arg.ranges = None;
         blast_seq_src_release_sequence(seq_src, &mut *(&raw mut seq_arg).cast::<c_void>().cast());
@@ -821,7 +823,7 @@ pub unsafe fn s_matching_sequence_release(self_: &mut BlastCompo_MatchingSequenc
     if let s_LocalData::SequenceInfo(local_data) = &mut self_.local_data
         && self_.length > 0
     {
-        blast_seq_src_release_sequence(local_data.seq_src, &mut local_data.seq_arg);
+        blast_seq_src_release_sequence(&*local_data.seq_src, &mut local_data.seq_arg);
     }
     self_.local_data = s_LocalData::Nil;
 }
@@ -1264,7 +1266,7 @@ pub fn s_test_near_identical<C>(
 pub unsafe fn s_matching_sequence_initialize(
     self_: &mut BlastCompo_MatchingSequence<s_LocalData>,
     program_number: EBlastProgramType,
-    seq_src: *const BlastSeqSrc,
+    seq_src: &BlastSeqSrc,
     default_db_genetic_code: i32,
     subject_index: i32,
     ranges: Option<Box<BlastSeqSrcSetRangesArg>>,
@@ -1880,9 +1882,10 @@ pub unsafe fn s_record_initial_search(
     search_params.gap_extend = scoring.gap_extend;
     search_params.scale_factor = scoring.scale_factor;
 
+    let kbp_gap = sbp.kbp_gap().unwrap_or_default();
     for (i, kbp_gap_orig) in search_params.kbp_gap_orig.iter_mut().enumerate() {
         /* If there is a kbp_gap for query i it must be copied */
-        *kbp_gap_orig = (*sbp.kbp_gap.add(i)).as_ref().map(|kbp| Box::new(*kbp));
+        *kbp_gap_orig = kbp_gap[i].clone();
     }
 
     if let Some(orig_matrix) = &mut search_params.orig_matrix {
@@ -1910,21 +1913,15 @@ pub unsafe fn s_record_initial_search(
 /// @param sp                scoring parameters to be rescaled
 /// @param num_queries       number of queries in this search
 /// @param scale_factor      amount by which to scale this search
-pub unsafe extern "C-unwind" fn s_rescale_search(
-    sbp: &BlastScoreBlk,
+pub extern "C-unwind" fn s_rescale_search(
+    sbp: &mut BlastScoreBlk,
     sp: &mut BlastScoringParameters,
     num_queries: i32,
     scale_factor: f64,
 ) {
-    let mut i: i32;
-    i = 0;
-    while i < num_queries {
-        if !(*sbp.kbp_gap.offset(i as isize)).is_null() {
-            let kbp: *mut Blast_KarlinBlk = *sbp.kbp_gap.offset(i as isize);
-            (*kbp).lambda /= scale_factor;
-            (*kbp).log_k = log((*kbp).k);
-        }
-        i += 1;
+    for kbp in sbp.kbp_gap_mut().unwrap_or_default().iter_mut().take(num_queries as usize).flatten() {
+        kbp.lambda /= scale_factor;
+        kbp.log_k = log(kbp.k);
     }
 
     sp.gap_open = blast_nint(sp.gap_open as f64 * scale_factor) as i32;
@@ -1941,7 +1938,7 @@ pub unsafe extern "C-unwind" fn s_rescale_search(
 /// @param positionBased      is this search position-based
 /// @param compo_adjust_mode  mode of composition adjustment
 pub unsafe fn s_restore_search(
-    sbp: &BlastScoreBlk,
+    sbp: &mut BlastScoreBlk,
     scoring: &mut BlastScoringParameters,
     search_params: &BlastKappa_SavedParameters,
     query_length: i32,
@@ -1952,9 +1949,9 @@ pub unsafe fn s_restore_search(
     scoring.gap_extend = search_params.gap_extend;
     scoring.scale_factor = search_params.scale_factor;
 
-    for (i, kbp_gap_orig) in search_params.kbp_gap_orig.iter().enumerate() {
-        if !(*sbp.kbp_gap.add(i)).is_null() {
-            blast_karlin_blk_copy((*sbp.kbp_gap.add(i)).as_mut(), kbp_gap_orig.as_deref());
+    for (kbp_gap, kbp_gap_orig) in sbp.kbp_gap_mut().unwrap_or_default().iter_mut().zip(&search_params.kbp_gap_orig) {
+        if kbp_gap.is_some() {
+            blast_karlin_blk_copy(kbp_gap.as_deref_mut(), kbp_gap_orig.as_deref());
         }
     }
     if let Some(orig_matrix) = &search_params.orig_matrix {
@@ -2099,10 +2096,10 @@ pub unsafe fn s_gapping_params_new(
     let scoring: *const BlastScoringParameters = context.scoring_params;
     let options: *const BlastExtensionOptions = extend_params.options;
 
-    for i in 0..num_queries {
-        let kbp: *mut Blast_KarlinBlk = *(*context.sbp).kbp_gap.offset(i as isize);
-        if !kbp.is_null() && (*kbp).lambda < min_lambda {
-            min_lambda = (*kbp).lambda;
+    let sbp = &*context.sbp;
+    for kbp in sbp.kbp_gap().unwrap_or_default().iter().take(num_queries as usize).flatten() {
+        if kbp.lambda < min_lambda {
+            min_lambda = kbp.lambda;
         }
     }
     /* The new object */
@@ -2284,8 +2281,10 @@ pub unsafe fn s_get_align_params(
     index = query_info.first_context;
     while index <= query_info.last_context() {
         if query_info.contexts()[index as usize].is_valid != 0 {
+            let sbp = &*context.sbp;
+            let kbp = sbp.kbp_gap().and_then(|kbp| karlin_blk_of(kbp, index)).expect("valid contexts have statistics");
             near_identical_cutoff = near_identical_cutoff_bits * NCBIMATH_LN2
-                / (**(*context.sbp).kbp_gap.offset(index as isize)).lambda;
+                / kbp.lambda;
             break;
         }
         index += 1;
@@ -2443,13 +2442,10 @@ pub unsafe extern "C-unwind" fn s_blast_score_blk_copy(
     copy.kbp_gap_std = (&orig.kbp_gap_std).clone();
     copy.kbp_psi = (&orig.kbp_psi).clone();
     copy.kbp_gap_psi = (&orig.kbp_gap_psi).clone();
-    let (kbp, kbp_gap) = if blast_query_is_pssm(program) != 0 {
-        (&mut copy.kbp_psi, &mut copy.kbp_gap_psi)
-    } else {
-        (&mut copy.kbp_std, &mut copy.kbp_gap_std)
-    };
-    copy.kbp = karlin_blks_alias(kbp);
-    copy.kbp_gap = karlin_blks_alias(kbp_gap);
+    let (kbp, kbp_gap) =
+        if blast_query_is_pssm(program) != 0 { (KbpArray::PSI, KbpArray::GAP_PSI) } else { (KbpArray::STD, KbpArray::GAP_STD) };
+    copy.set_kbp(kbp);
+    copy.set_kbp_gap(kbp_gap);
     if let Some(gbp) = &orig.gbp {
         copy.gbp = Some(gbp.clone());
     }
@@ -2485,14 +2481,14 @@ pub unsafe fn blast_redo_alignment_core(
     query_info: &BlastQueryInfo,
     sbp: *mut BlastScoreBlk,
     subject_blk: *mut BLAST_SequenceBlk,
-    seq_src: *const BlastSeqSrc,
+    seq_src: Option<&BlastSeqSrc>,
     default_db_genetic_code: i32,
     this_match: Option<&mut BlastHSPList>,
     hsp_stream: Option<&mut BlastHSPStream>,
     scoring_params: &mut BlastScoringParameters,
     extend_params: &BlastExtensionParameters,
     hit_params: &BlastHitSavingParameters,
-    psi_options: *const PSIBlastOptions,
+    psi_options: Option<&PSIBlastOptions>,
     results: Option<&mut BlastHSPResults>,
 ) -> i16 {
     /* number of threads */
@@ -2524,14 +2520,14 @@ pub unsafe fn blast_redo_alignment_core_mt(
     query_info: &BlastQueryInfo,
     sbp: *mut BlastScoreBlk,
     subject_blk: *mut BLAST_SequenceBlk,
-    seq_src: *const BlastSeqSrc,
+    seq_src: Option<&BlastSeqSrc>,
     default_db_genetic_code: i32,
     mut this_match: Option<&mut BlastHSPList>,
     mut hsp_stream: Option<&mut BlastHSPStream>,
     scoring_params: *mut BlastScoringParameters,
     extend_params: &BlastExtensionParameters,
     hit_params: *const BlastHitSavingParameters,
-    psi_options: *const PSIBlastOptions,
+    psi_options: Option<&PSIBlastOptions>,
     results: Option<&mut BlastHSPResults>,
 ) -> i16 {
     let mut status_code: i32 = 0; /* return value code */
@@ -2628,7 +2624,7 @@ pub unsafe fn blast_redo_alignment_core_mt(
         /**/
         /* this can be NULL for CBl2Seq */
         inclusion_ethresh =
-            if !psi_options.is_null() { (*psi_options).inclusion_ethresh } else { PSI_INCLUSION_ETHRESH };
+            psi_options.map_or(PSI_INCLUSION_ETHRESH, |o| o.inclusion_ethresh);
         debug_assert!(inclusion_ethresh != 0.0);
 
         actual_num_threads = 1;
@@ -2661,11 +2657,11 @@ pub unsafe fn blast_redo_alignment_core_mt(
         } else {
             local_scaling_factor = 1.0;
         }
-        s_rescale_search(&*sbp, &mut *scoring_params, num_contexts, local_scaling_factor);
+        s_rescale_search(&mut *sbp, &mut *scoring_params, num_contexts, local_scaling_factor);
         status_code = blast_gap_align_struct_new(
             scoring_params.as_ref(),
             Some(extend_params),
-            (if !seq_src.is_null() { blast_seq_src_get_max_seq_len(seq_src) } else { (*subject_blk).length })
+            (if let Some(seq_src) = seq_src { blast_seq_src_get_max_seq_len(seq_src) } else { (*subject_blk).length })
                 as u32,
             sbp,
             &mut gap_align,
@@ -2772,7 +2768,7 @@ pub unsafe fn blast_redo_alignment_core_mt(
             if position_based != 0 {
                 matrix_tld.push(pssm_data(&*sbp_copy));
             } else {
-                matrix_tld.push(score_matrix(sbp_copy).rows_ptr());
+                matrix_tld.push(score_matrix(&*sbp_copy).rows_ptr());
             }
             /* Validate parameters *************/
             if matrix_tld[i as usize].is_null() {
@@ -2817,7 +2813,7 @@ pub unsafe fn blast_redo_alignment_core_mt(
                     let query_info_: &mut Vec<BlastCompo_QueryInfo>;
 
                     let mut num_aligns: [i32; 6] = [0; 6];
-                    let mut kbp: *mut Blast_KarlinBlk = null_mut();
+                    let mut kbp: Option<Blast_KarlinBlk> = None;
                     let mut matching_seq =
                         BlastCompo_MatchingSequence { length: 0, index: 0, local_data: s_LocalData::Nil };
                     let mut new_list: Option<Box<BlastHSPList>> = None;
@@ -2828,7 +2824,7 @@ pub unsafe fn blast_redo_alignment_core_mt(
                     let mut context_index: i32;
                     let mut frame_index: i32;
                     let mut discarded_aligns: Option<Box<BlastHSPList>> = None;
-                    let seq_src: *mut BlastSeqSrc;
+                    let seq_src: Option<&BlastSeqSrc>;
                     let scoring_params: *mut BlastScoringParameters;
                     let hit_params: *mut BlastHitSavingParameters;
                     let redone_matches: &mut Vec<BlastCompo_Heap<Box<BlastHSPList>>>;
@@ -2854,7 +2850,7 @@ pub unsafe fn blast_redo_alignment_core_mt(
                         None => this_match.as_deref_mut().unwrap(),
                     };
                     'query_loop_cleanup: {
-                        seq_src = ptr_mut(&mut seqsrc_tld[tid as usize]);
+                        seq_src = seqsrc_tld[tid as usize].as_deref();
                         scoring_params = score_params_tld[tid as usize];
                         hit_params = hit_params_tld[tid as usize];
                         redone_matches = &mut redone_matches_tld[tid as usize];
@@ -2879,7 +2875,7 @@ pub unsafe fn blast_redo_alignment_core_mt(
                         forbidden = forbidden_tld.get_mut(tid as usize);
 
                         if local_match.hsp_array.is_none() {
-                            if !seq_src.is_null() {
+                            if seq_src.is_some() {
                                 b += 1;
                                 continue 'l6;
                             }
@@ -2891,7 +2887,7 @@ pub unsafe fn blast_redo_alignment_core_mt(
                         }
 
                         if blast_compo_early_termination(local_match.best_evalue, redone_matches) {
-                            if !seq_src.is_null() {
+                            if seq_src.is_some() {
                                 b += 1;
                                 continue 'l6;
                             }
@@ -2906,7 +2902,9 @@ pub unsafe fn blast_redo_alignment_core_mt(
                         context_index = query_index * num_frames;
                         let mut ranges: Option<Box<BlastSeqSrcSetRangesArg>> = None;
                         /* Get the sequence for this match */
-                        if !seq_src.is_null() && blast_seq_src_get_supports_partial_fetching(seq_src) != 0 {
+                        if let Some(seq_src) = seq_src
+                            && blast_seq_src_get_supports_partial_fetching(seq_src) != 0
+                        {
                             ranges = blast_setup_partial_fetching(
                                 program_number,
                                 seq_src,
@@ -2922,7 +2920,7 @@ pub unsafe fn blast_redo_alignment_core_mt(
                             *p_status_code = s_matching_sequence_initialize(
                                 &mut matching_seq,
                                 program_number,
-                                seq_src,
+                                seq_src.expect("there is one without a subject"),
                                 default_db_genetic_code,
                                 local_match.oid,
                                 ranges,
@@ -2967,15 +2965,15 @@ pub unsafe fn blast_redo_alignment_core_mt(
                             /*
                              * All alignments in thisMatch should be to the same query
                              */
-                            kbp = *(*sbp).kbp_gap.offset(context_index as isize);
+                            kbp = (&*sbp).kbp_gap().and_then(|kbp| karlin_blk_of(kbp, context_index)).copied();
                             if let Some(forbidden) = &mut forbidden {
                                 *p_status_code = blast_redo_one_match_smith_waterman(
                                     alignments,
                                     redo_align_params,
                                     &incoming_aligns,
                                     num_aligns[frame_index as usize],
-                                    (*kbp).lambda,
-                                    (*kbp).log_k,
+                                    kbp.unwrap().lambda,
+                                    kbp.unwrap().log_k,
                                     &matching_seq,
                                     query_info_,
                                     num_queries,
@@ -3009,7 +3007,7 @@ pub unsafe fn blast_redo_alignment_core_mt(
                                     redo_align_params,
                                     &incoming_aligns,
                                     num_aligns[frame_index as usize],
-                                    (*kbp).lambda,
+                                    kbp.unwrap().lambda,
                                     &matching_seq,
                                     -1,
                                     query_info_,
@@ -3076,8 +3074,8 @@ pub unsafe fn blast_redo_alignment_core_mt(
                             /* The best alignment is significant */
                             s_hsp_list_normalize_scores(
                                 hsp_list,
-                                (*kbp).lambda,
-                                (*kbp).log_k,
+                                kbp.unwrap().lambda,
+                                kbp.unwrap().log_k,
                                 local_scaling_factor,
                             );
                             s_compute_num_identities(
@@ -3088,13 +3086,13 @@ pub unsafe fn blast_redo_alignment_core_mt(
                                 Some(hsp_list),
                                 &*(*scoring_params).options,
                                 genetic_code_string,
-                                sbp,
+                                &*sbp,
                                 match &matching_seq.local_data {
                                     s_LocalData::SequenceInfo(seq_info) => seq_info.seq_arg.ranges.as_deref(),
                                     _ => None,
                                 },
                             );
-                            if seq_src.is_null() {
+                            if seq_src.is_none() {
                                 break 'query_loop_cleanup;
                             }
                             let heap = &mut redone_matches[query_index as usize];
@@ -3110,7 +3108,7 @@ pub unsafe fn blast_redo_alignment_core_mt(
                             }
                         }
                     }
-                    if seq_src.is_null()
+                    if seq_src.is_none()
                         && let Some(hsp_list) = &mut new_list
                     {
                         blast_hsp_list_swap(local_match, hsp_list);
@@ -3121,7 +3119,7 @@ pub unsafe fn blast_redo_alignment_core_mt(
                         alignments[..num_contexts as usize].fill_with(|| None);
                     }
                     s_matching_sequence_release(&mut matching_seq);
-                    if actual_num_threads > 1 && (*p_status_code != 0 || seq_src.is_null()) {
+                    if actual_num_threads > 1 && (*p_status_code != 0 || seq_src.is_none()) {
                         interrupt = TRUE;
                         b += 1;
                         continue;
@@ -3143,7 +3141,7 @@ pub unsafe fn blast_redo_alignment_core_mt(
     }
     i = 0;
     while i < actual_num_threads {
-        if !seq_src.is_null() && status_code == 0 {
+        if seq_src.is_some() && status_code == 0 {
             s_fill_results_from_compo_heaps(
                 &mut results_tld[i as usize],
                 &mut redone_matches_tld[i as usize],
@@ -3190,7 +3188,7 @@ pub unsafe fn blast_redo_alignment_core_mt(
     }
 
     s_restore_search(
-        &*sbp,
+        &mut *sbp,
         &mut *scoring_params,
         &saved_params,
         query_blk.length,

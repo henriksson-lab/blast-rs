@@ -162,7 +162,7 @@ pub unsafe extern "C-unwind" fn s_thread_local_data_array_setup(
     hit_options: &BlastHitSavingOptions,
     query_info: &mut BlastQueryInfo,
     sbp: *mut BlastScoreBlk,
-    seqsrc: *const BlastSeqSrc,
+    seqsrc: &BlastSeqSrc,
 ) -> i16 {
     let mut i: u32;
     let mut status: i16 = 0;
@@ -172,7 +172,7 @@ pub unsafe extern "C-unwind" fn s_thread_local_data_array_setup(
         let tld = array.data(i as usize);
         status = blast_gap_align_set_up(
             program,
-            seqsrc,
+            Some(seqsrc),
             score_options,
             eff_len_options,
             ext_options,
@@ -188,12 +188,12 @@ pub unsafe extern "C-unwind" fn s_thread_local_data_array_setup(
         if status != 0 {
             return status;
         }
-        tld.query_info = Some(Box::new((*query_info).clone()));
-        tld.seqsrc = blast_seq_src_copy(seqsrc);
+        tld.query_info = Some(Box::new(query_info.clone()));
+        tld.seqsrc = blast_seq_src_copy(Some(seqsrc));
         if tld.seqsrc.is_none() {
             return BLASTERR_MEMORY as i16;
         }
-        tld.results = Some(blast_hsp_results_new((*query_info).num_queries));
+        tld.results = Some(blast_hsp_results_new(query_info.num_queries));
         i += 1;
     }
     0

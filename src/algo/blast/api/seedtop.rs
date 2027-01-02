@@ -27,7 +27,6 @@ use ncbi_toolkit::corelib::ncbistr::NStr;
 use ncbi_toolkit::corelib::{NPOS, string};
 use ncbi_toolkit::objects::*;
 use ncbi_toolkit::objmgr::bioseq_handle::CBioseq_Handle;
-use core::ptr::{null, null_mut};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -146,7 +145,7 @@ impl CSeedTop {
         }
         // Safety: the table of PHI-BLAST needs the pattern and the scores only
         unsafe {
-            lookup_table_wrap_init(None, &*ptr(&lookup_options), null(), None, self.m_ScoreBlk.as_deref().unwrap(), &mut self.m_Lookup, null(), None, null_mut());
+            lookup_table_wrap_init(None, &*ptr(&lookup_options), None, None, self.m_ScoreBlk.as_deref().unwrap(), &mut self.m_Lookup, None, None, None);
         }
     }
 
@@ -157,7 +156,7 @@ impl CSeedTop {
         // Safety: there is no query, for which PHI-BLAST doesn't look here
         unsafe {
             let query_info = blast_query_info_new(m_Program, 1).unwrap();
-            blast_setup_score_blk_init(None, &query_info, ptr(&score_options), m_Program, &mut self.m_ScoreBlk, 1.0, &mut msg, Some(blast_find_matrix_path));
+            blast_setup_score_blk_init(None, &query_info, score_options.as_deref().expect("made above"), m_Program, &mut self.m_ScoreBlk, 1.0, &mut msg, Some(blast_find_matrix_path));
         }
     }
 

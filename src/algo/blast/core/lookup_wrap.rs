@@ -145,13 +145,13 @@ pub const OFFSET_ARRAY_SIZE: i32 = 4096;
 pub unsafe fn lookup_table_wrap_init(
     query: Option<&mut BLAST_SequenceBlk>,
     lookup_options: &LookupTableOptions,
-    query_options: *const QuerySetUpOptions,
+    query_options: Option<&QuerySetUpOptions>,
     lookup_segments: Option<&BlastSeqLoc>,
     sbp: &BlastScoreBlk,
     lookup_wrap_ptr: &mut Option<Box<LookupTableWrap>>,
-    rps_info: *const BlastRPSInfo,
+    rps_info: Option<&BlastRPSInfo>,
     error_msg: Option<&mut Vec<Blast_Message>>,
-    seqsrc: *mut BlastSeqSrc,
+    seqsrc: Option<&BlastSeqSrc>,
 ) -> i16 {
     lookup_table_wrap_init_mt(
         query,
@@ -183,13 +183,13 @@ pub unsafe fn lookup_table_wrap_init(
 pub unsafe fn lookup_table_wrap_init_mt(
     query: Option<&mut BLAST_SequenceBlk>,
     lookup_options: &LookupTableOptions,
-    query_options: *const QuerySetUpOptions,
+    query_options: Option<&QuerySetUpOptions>,
     lookup_segments: Option<&BlastSeqLoc>,
     sbp: &BlastScoreBlk,
     lookup_wrap_ptr: &mut Option<Box<LookupTableWrap>>,
-    rps_info: *const BlastRPSInfo,
+    rps_info: Option<&BlastRPSInfo>,
     mut error_msg: Option<&mut Vec<Blast_Message>>,
-    seqsrc: *mut BlastSeqSrc,
+    seqsrc: Option<&BlastSeqSrc>,
     num_threads: u32,
 ) -> i16 {
     let mut status: i16 = 0;
@@ -288,7 +288,7 @@ pub unsafe fn lookup_table_wrap_init_mt(
                         lookup_segments,
                         &mut lut,
                         lookup_options,
-                        &*query_options,
+                        query_options.expect("the engine gives them"),
                         lut_width,
                     ) as i16;
                     if status == 0 {
@@ -348,7 +348,7 @@ pub unsafe fn lookup_table_wrap_init_mt(
         eRPSLookupTable => {
             {
                 let mut lut = None;
-                rps_lookup_table_new(&*rps_info, &mut lut);
+                rps_lookup_table_new(rps_info.expect("a database of profiles has it"), &mut lut);
 
                 /* if the alphabet size from the RPS database is too
                 small, mask all unsupported query letters */

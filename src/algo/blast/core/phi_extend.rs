@@ -53,7 +53,7 @@ pub unsafe extern "C-unwind" fn phi_blast_word_finder(
     offset_pairs: *mut BlastOffsetPair,
     max_hits: i32,
     init_hitlist: &mut BlastInitHitList,
-    ungapped_stats: *mut BlastUngappedStats,
+    ungapped_stats: Option<&mut BlastUngappedStats>,
 ) -> i16 {
     let mut hits: i32 = 0;
     let mut totalhits: i32 = 0;
@@ -82,6 +82,6 @@ pub unsafe extern "C-unwind" fn phi_blast_word_finder(
         } /* End loop over hits. */
     } /* end while */
 
-    blast_ungapped_stats_update(ungapped_stats.as_mut(), totalhits, 0, 0);
+    blast_ungapped_stats_update(ungapped_stats, totalhits, 0, 0);
     0
 }

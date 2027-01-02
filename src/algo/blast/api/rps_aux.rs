@@ -242,8 +242,8 @@ impl CBlastRPSInfo {
     }
 
     /// `operator()`: accessor for the underlying C structure (managed by this object)
-    pub fn get(&self) -> *const BlastRPSInfo {
-        &*self.m_RpsInfo
+    pub fn get(&self) -> &BlastRPSInfo {
+        &self.m_RpsInfo
     }
 
     fn x_profiles<T>(&self, header: *const T) -> Result<CRpsProfiles<'_>, CException> {

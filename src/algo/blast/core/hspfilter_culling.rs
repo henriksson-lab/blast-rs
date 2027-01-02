@@ -440,7 +440,7 @@ pub fn s_blast_hsp_culling_final(data: &mut BlastHSPCullingData, hsp_results: &m
 /// the culling function.
 /// @param data To store results to [in][out]
 /// @param hsplist Pointer to the HSP list to save in the collector. [in]
-pub unsafe fn s_blast_hsp_culling_run(data: &mut BlastHSPCullingData, hsp_list: Option<Box<BlastHSPList>>) -> i32 {
+pub fn s_blast_hsp_culling_run(data: &mut BlastHSPCullingData, hsp_list: Option<Box<BlastHSPList>>) -> i32 {
     let cull_data = data;
     let params: BlastHSPCullingParams = **cull_data.params.as_ref().unwrap();
     let query_info = &*cull_data.query_info;
@@ -488,7 +488,7 @@ pub fn s_blast_hsp_culling_new(params: Box<BlastHSPCullingParams>, query_info: &
 /// The pipe version of best-hit writer.
 /// @param data To store results to [in][out]
 /// @param hsp_list Pointer to the HSP list to save in the collector. [in]
-pub unsafe fn s_blast_hsp_culling_pipe_run(
+pub fn s_blast_hsp_culling_pipe_run(
     data: &mut BlastHSPCullingData,
     results: &mut BlastHSPResults,
 ) -> i32 {

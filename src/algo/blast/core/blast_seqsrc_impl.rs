@@ -16,7 +16,7 @@ pub trait BlastSeqSrcImpl: Any {
 
     /* Functions to set the number of threads in MT mode */
     /// Set number of threads
-    fn set_number_of_threads(&mut self, _n_threads: i32) {}
+    fn set_number_of_threads(&self, _n_threads: i32) {}
 
     /* Functions to get information about database as a whole */
     /// Get number of sequences in set
@@ -46,23 +46,23 @@ pub trait BlastSeqSrcImpl: Any {
         FALSE
     }
     /// Setting ranges for partial fetching
-    fn set_seq_range(&mut self, _arg: &mut BlastSeqSrcSetRangesArg) {}
+    fn set_seq_range(&self, _arg: &mut BlastSeqSrcSetRangesArg) {}
 
     /* Functions that deal with individual sequences */
     /// Retrieve individual sequence. Return value is one of the BLAST_SEQSRC_* defines
-    fn get_sequence(&mut self, arg: &mut BlastSeqSrcGetSeqArg) -> i16;
+    fn get_sequence(&self, arg: &mut BlastSeqSrcGetSeqArg) -> i16;
     /// Retrieve given sequence length
-    fn get_seq_len(&mut self, oid: i32) -> i32;
+    fn get_seq_len(&self, oid: i32) -> i32;
     /// Deallocate individual sequence (if applicable)
-    fn release_sequence(&mut self, arg: &mut BlastSeqSrcGetSeqArg);
+    fn release_sequence(&self, arg: &mut BlastSeqSrcGetSeqArg);
 
     /* Functions to iterate over sequences in the database */
     /// Gets next oid from the iterator, or BLAST_SEQSRC_EOF if no more sequences are available. This is to be
     /// used in the oid field of the BlastSeqSrcGetSeqArg structure to indicate an index into the BlastSeqSrc
     /// from which the next sequence should be retrieved using BlastSeqSrcGetSequence
-    fn iter_next(&mut self, itr: &mut BlastSeqSrcIterator) -> i32;
+    fn iter_next(&self, itr: &mut BlastSeqSrcIterator) -> i32;
     /// Reset the implementation's chunk "bookmark"
-    fn reset_chunk_iterator(&mut self);
+    fn reset_chunk_iterator(&self);
 }
 
 /// Defines the type of data contained in the BlastSeqSrcIterator structure

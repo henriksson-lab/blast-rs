@@ -1906,7 +1906,7 @@ pub unsafe extern "C-unwind" fn blast_na_word_finder(
     offset_pairs: *mut BlastOffsetPair,
     max_hits: i32,
     init_hitlist: &mut BlastInitHitList,
-    ungapped_stats: *mut BlastUngappedStats,
+    ungapped_stats: Option<&mut BlastUngappedStats>,
 ) -> i16 {
     let mut hitsfound: i32;
     let mut total_hits: i32 = 0;
@@ -2004,7 +2004,7 @@ pub unsafe extern "C-unwind" fn blast_na_word_finder(
 
     blast_extend_word_exit(ewp, (*subject).length);
 
-    blast_ungapped_stats_update(ungapped_stats.as_mut(), total_hits, hits_extended, init_hitlist.total);
+    blast_ungapped_stats_update(ungapped_stats, total_hits, hits_extended, init_hitlist.total);
 
     if word_params.ungapped_extension != 0 {
         blast_init_hit_list_sort_by_score(&*init_hitlist);
@@ -2024,7 +2024,7 @@ pub unsafe extern "C-unwind" fn mb_indexed_word_finder(
     offset_pairs: *mut BlastOffsetPair,
     max_hits: i32,
     init_hitlist: &mut BlastInitHitList,
-    ungapped_stats: *mut BlastUngappedStats,
+    ungapped_stats: Option<&mut BlastUngappedStats>,
 ) -> i16 {
     let mut hsp: *mut BlastInitHSP;
     let mut new_hsp: *mut BlastInitHSP;
@@ -2214,8 +2214,8 @@ pub unsafe extern "C-unwind" fn jumper_na_word_finder(
     gap_align: &mut BlastGapAlignStruct,
     _init_hitlist: &mut BlastInitHitList,
     hsp_list_ptr: &mut Option<Box<BlastHSPList>>,
-    ungapped_stats: *mut BlastUngappedStats,
-    gapped_stats: *mut BlastGappedStats,
+    mut ungapped_stats: Option<&mut BlastUngappedStats>,
+    mut gapped_stats: Option<&mut BlastGappedStats>,
 ) -> i16 {
     let mut hitsfound: i32;
     let mut total_hits: i32 = 0;
@@ -2224,7 +2224,7 @@ pub unsafe extern "C-unwind" fn jumper_na_word_finder(
     let mut scan_range: [i32; 3] = [0; 3];
     let word_length: i32;
     let lut_word_length: i32;
-    let read_is_query: Boolean = (query_info.max_length < (*subject).length as u32) as Boolean;
+    let read_is_query: Boolean = (query_info.max_length < subject.length as u32) as Boolean;
     let mut subject_index: Option<Box<SubjectIndex>> = None;
     let mut i: i32;
 
@@ -2264,10 +2264,10 @@ pub unsafe extern "C-unwind" fn jumper_na_word_finder(
 
     scan_range[0] = 0; /* subject seq mask index */
     scan_range[1] = 0; /* start pos of scan */
-    scan_range[2] = (*subject).length - lut_word_length; /*end pos (inclusive) of scan*/
+    scan_range[2] = subject.length - lut_word_length; /*end pos (inclusive) of scan*/
 
     /* if sequence is masked, fall back to generic scanner and extender */
-    if (*subject).mask_type != eNoSubjMasking {
+    if subject.mask_type != eNoSubjMasking {
         if lookup_wrap.lut_type() == eMBLookupTable
             && lookup_wrap.table::<BlastMBLookupTable>().discontiguous != 0
         {
@@ -2276,8 +2276,8 @@ pub unsafe extern "C-unwind" fn jumper_na_word_finder(
             scansub = blast_choose_nucleotide_scan_subject_any(lookup_wrap);
         }
         /* generic scanner permits any (non-aligned) starting offset */
-        scan_range[1] = (*(*subject).seq_ranges.add(0)).left + word_length - lut_word_length;
-        scan_range[2] = (*(*subject).seq_ranges.add(0)).right - lut_word_length;
+        scan_range[1] = (*subject.seq_ranges.add(0)).left + word_length - lut_word_length;
+        scan_range[2] = (*subject.seq_ranges.add(0)).right - lut_word_length;
     }
 
     debug_assert!(scansub.is_some());
@@ -2287,13 +2287,13 @@ pub unsafe extern "C-unwind" fn jumper_na_word_finder(
     }
 
     if getenv("MAPPER_USE_SMALL_WORDS").is_some() {
-        subject_index = Some(subject_index_new(&*subject, 10000, SUBJECT_INDEX_WORD_LENGTH));
+        subject_index = Some(subject_index_new(subject, 10000, SUBJECT_INDEX_WORD_LENGTH));
     }
     let s_index: *mut SubjectIndex = ptr_mut(&mut subject_index);
-    while s_determine_scanning_offsets(&*subject, word_length, lut_word_length, scan_range.as_mut_ptr()) != 0 {
+    while s_determine_scanning_offsets(subject, word_length, lut_word_length, scan_range.as_mut_ptr()) != 0 {
         hitsfound = (scansub.unwrap_unchecked())(
             lookup_wrap,
-            &*subject,
+            subject,
             offset_pairs,
             max_hits,
             &raw mut scan_range[1],
@@ -2412,12 +2412,12 @@ pub unsafe extern "C-unwind" fn jumper_na_word_finder(
         }
     }
 
-    blast_ungapped_stats_update(ungapped_stats.as_mut(), total_hits, 0, 0);
+    blast_ungapped_stats_update(ungapped_stats.as_deref_mut(), total_hits, 0, 0);
 
-    if !gapped_stats.is_null() {
-        (*gapped_stats).extensions = hits_extended;
+    if let Some(gapped_stats) = &mut gapped_stats {
+        gapped_stats.extensions = hits_extended;
         /* this is needed for adaptive batch size */
-        (*ungapped_stats).good_init_extends = hits_extended;
+        ungapped_stats.expect("given with the others").good_init_extends = hits_extended;
     }
 
     0
@@ -2438,8 +2438,8 @@ pub unsafe extern "C-unwind" fn short_read_indexed_word_finder(
     gap_align: &mut BlastGapAlignStruct,
     init_hitlist: &mut BlastInitHitList,
     hsp_list: &mut Option<Box<BlastHSPList>>,
-    ungapped_stats: *mut BlastUngappedStats,
-    gapped_stats: *mut BlastGappedStats,
+    ungapped_stats: Option<&mut BlastUngappedStats>,
+    mut gapped_stats: Option<&mut BlastGappedStats>,
 ) -> i16 {
     /* *new_hsp,*/
     let mut hsp: *mut BlastInitHSP;
@@ -2450,8 +2450,8 @@ pub unsafe extern "C-unwind" fn short_read_indexed_word_finder(
     let mut s_off: u32;
     let mut diag: u32;
     let mut key: u32;
-    let oid: i32 = (*subject).oid;
-    let chunk: i32 = (*subject).chunk;
+    let oid: i32 = subject.oid;
+    let chunk: i32 = subject.chunk;
     let check_oid: T_MB_IdbCheckOid =
         lookup_wrap.check_index_oid;
     let get_results: T_MB_IdbGetResults =
@@ -2503,18 +2503,18 @@ pub unsafe extern "C-unwind" fn short_read_indexed_word_finder(
                 let context: i32 = b_search_context_info(q_off as i32, query_info);
                 let query_start: i32 = query_info.contexts()[context as usize].query_offset;
                 let query_len: i32 = query_info.contexts()[context as usize].query_length;
-                let query_seq: *mut u8 = (*query).sequence.offset(query_start as isize);
+                let query_seq: *mut u8 = query.sequence.offset(query_start as isize);
 
                 if q_off + word_size - 1 > (*e).diag_data.qend {
                     let mut num_identical: i32 = 0;
                     let mut right_ungapped_ext_len: i32 = 0;
-                    (*gapped_stats).extensions += 1;
+                    gapped_stats.as_mut().expect("the engine gives them").extensions += 1;
 
                     jumper_gapped_alignment_compressed_with_traceback(
                         query_seq,
-                        (*subject).sequence,
+                        subject.sequence,
                         query_len,
-                        (*subject).length,
+                        subject.length,
                         (q_off - query_start as u32) as i32,
                         s_off as i32,
                         gap_align,
@@ -2547,7 +2547,7 @@ pub unsafe extern "C-unwind" fn short_read_indexed_word_finder(
                             s_off as i32,
                             context,
                             query_info.contexts()[context as usize].frame as i16,
-                            (*subject).frame,
+                            subject.frame,
                             gap_align.score,
                             Some(&mut gap_align.edit_script),
                             &mut new_hsp,
@@ -2559,14 +2559,14 @@ pub unsafe extern "C-unwind" fn short_read_indexed_word_finder(
                         new_hsp.num_ident = num_identical;
                         new_hsp.evalue = 0.0;
                         new_hsp.mapping_mut().edits =
-                            jumper_find_edits(query_seq, (*subject).sequence, &*gap_align);
+                            jumper_find_edits(query_seq, subject.sequence, &*gap_align);
 
                         if (*hit_params.options).splice != 0 {
                             jumper_find_splice_signals(
                                 Some(&mut new_hsp),
                                 query_len,
-                                (*subject).sequence,
-                                (*subject).length,
+                                subject.sequence,
+                                subject.length,
                             );
                         }
 

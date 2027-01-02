@@ -907,7 +907,7 @@ pub unsafe extern "C-unwind" fn blast_small_na_lookup_table_new(
     );
     if locations.is_some() && lookup.word_length > lookup.lut_word_length {
         /* because we use compressed query, we must always check masked location*/
-        lookup.masked_locations = s_seq_loc_list_invert(locations, (*query).length);
+        lookup.masked_locations = s_seq_loc_list_invert(locations, query.length);
     }
 
     let status: i32 = s_blast_small_na_lookup_finalize(thin_backbone, &mut lookup, query);
@@ -990,7 +990,7 @@ pub unsafe extern "C-unwind" fn blast_na_lookup_table_new(
     locations: Option<&BlastSeqLoc>,
     lut: &mut Option<Box<BlastNaLookupTable>>,
     opt: &LookupTableOptions,
-    query_options: *const QuerySetUpOptions,
+    query_options: Option<&QuerySetUpOptions>,
     lut_width: i32,
 ) -> i32 {
     let lookup = lut.insert(Box::new(BlastNaLookupTable::default()));
@@ -1013,7 +1013,7 @@ pub unsafe extern "C-unwind" fn blast_na_lookup_table_new(
     );
     if locations.is_some()
         && lookup.word_length > lookup.lut_word_length
-        && s_has_mask_at_hash_enabled(query_options.as_ref()) != 0
+        && s_has_mask_at_hash_enabled(query_options) != 0
     {
         lookup.masked_locations = s_seq_loc_list_invert(locations, query.length);
     }
@@ -1546,7 +1546,7 @@ pub unsafe extern "C-unwind" fn s_mb_count_words_in_subject_16_1(
     let mut word: i64;
     let mut index: i64;
     let mut w: i64;
-    let k_num_words: i32 = (*sequence).length - mb_lt.lut_word_length;
+    let k_num_words: i32 = sequence.length - mb_lt.lut_word_length;
 
     let pv: *mut u32 = array_ptr(&mb_lt.pv_array);
     let pv_array_bts: i32 = mb_lt.pv_array_bts;
@@ -1560,7 +1560,7 @@ pub unsafe extern "C-unwind" fn s_mb_count_words_in_subject_16_1(
 
     /* scan the words in the sequence */
     shift = 8;
-    s = (*sequence).sequence;
+    s = sequence.sequence;
     w = (*s.add(0) as i64) << 24 | (*s.add(1) as i64) << 16 | (*s.add(2) as i64) << 8 | *s.add(3) as i64;
     i = 0;
     while i < k_num_words {
@@ -1604,7 +1604,7 @@ pub unsafe extern "C-unwind" fn s_mb_count_words_in_subject_16_1(
 /// @param seq_src Source for subject sequences [in]
 /// @param mb_lt Megablast lookuptable [in|out]
 pub unsafe extern "C-unwind" fn s_scan_subject_for_word_counts(
-    seq_src: *mut BlastSeqSrc,
+    seq_src: Option<&BlastSeqSrc>,
     mb_lt: &mut BlastMBLookupTable,
     counts: *mut u8,
     max_word_count: u8,
@@ -1613,7 +1613,10 @@ pub unsafe extern "C-unwind" fn s_scan_subject_for_word_counts(
     let mut seq_arg = BlastSeqSrcGetSeqArg::default();
     let pv: *mut u32 = array_ptr(&mb_lt.pv_array);
 
-    if seq_src.is_null() || pv.is_null() || counts.is_null() {
+    let Some(seq_src) = seq_src else {
+        return -1;
+    };
+    if pv.is_null() || counts.is_null() {
         return -1;
     }
 
@@ -1640,10 +1643,10 @@ pub unsafe extern "C-unwind" fn blast_mb_lookup_table_new(
     location: Option<&BlastSeqLoc>,
     mb_lt_ptr: &mut Option<Box<BlastMBLookupTable>>,
     lookup_options: &LookupTableOptions,
-    query_options: *const QuerySetUpOptions,
+    query_options: Option<&QuerySetUpOptions>,
     approx_table_entries: i32,
     lut_width: i32,
-    seqsrc: *mut BlastSeqSrc,
+    seqsrc: Option<&BlastSeqSrc>,
 ) -> i16 {
     let mut pv_size: i32;
     let mut status: i16 = 0;
@@ -1675,9 +1678,9 @@ pub unsafe extern "C-unwind" fn blast_mb_lookup_table_new(
 
     if location.is_some()
         && mb_lt.word_length > mb_lt.lut_word_length
-        && s_has_mask_at_hash_enabled(query_options.as_ref()) != 0
+        && s_has_mask_at_hash_enabled(query_options) != 0
     {
-        mb_lt.masked_locations = s_seq_loc_list_invert(location, (*query).length);
+        mb_lt.masked_locations = s_seq_loc_list_invert(location, query.length);
     }
 
     /* Allocate the PV array. To fit in the external cache of
@@ -1724,18 +1727,18 @@ pub unsafe extern "C-unwind" fn blast_mb_lookup_table_new(
     }
 
     if lookup_options.db_filter != 0 {
-        s_fill_pv(&*query, location, &mut mb_lt, lookup_options);
+        s_fill_pv(query, location, &mut mb_lt, lookup_options);
         s_scan_subject_for_word_counts(seqsrc, &mut mb_lt, array_ptr(&counts), lookup_options.max_db_word_count);
     }
 
     if lookup_options.mb_template_length > 0 {
         /* discontiguous megablast */
         mb_lt.scan_step = 1;
-        status = s_fill_disc_mb_table(&*query, location, &mut mb_lt, lookup_options);
+        status = s_fill_disc_mb_table(query, location, &mut mb_lt, lookup_options);
     } else {
         /* contiguous megablast */
         mb_lt.scan_step = mb_lt.word_length - mb_lt.lut_word_length + 1;
-        status = s_fill_contig_mb_table(&*query, location, &mut mb_lt, lookup_options, array_ptr(&counts));
+        status = s_fill_contig_mb_table(query, location, &mut mb_lt, lookup_options, array_ptr(&counts));
 
         if status != 0 {
             return -1;
@@ -1952,7 +1955,7 @@ pub unsafe fn s_na_hash_lookup_count_words_in_subject_16_1(
     let mask: i64 = ((1u64 << 16 * BITS_PER_NUC) - 1) as i64;
     let mut word: i64;
     let mut w: i64;
-    let k_num_words: i32 = (*sequence).length - lookup.lut_word_length;
+    let k_num_words: i32 = sequence.length - lookup.lut_word_length;
 
     let pv: *mut u32 = array_ptr(&lookup.pv);
     let pv_array_bts: i32 = lookup.pv_array_bts;
@@ -1964,13 +1967,13 @@ pub unsafe fn s_na_hash_lookup_count_words_in_subject_16_1(
     }
 
     debug_assert!(lookup.lut_word_length == 16);
-    if (*sequence).length < lookup.lut_word_length {
+    if sequence.length < lookup.lut_word_length {
         return -1;
     }
 
     /* scan the words in the sequence */
     shift = 8;
-    s = (*sequence).sequence;
+    s = sequence.sequence;
     w = (*s.add(0) as i64) << 24 | (*s.add(1) as i64) << 16 | (*s.add(2) as i64) << 8 | *s.add(3) as i64;
     i = 0;
     while i < k_num_words {
@@ -2013,9 +2016,9 @@ pub struct NaHashLookupThreadData {
 pub unsafe fn na_hash_lookup_thread_data_new(
     num_threads: i32,
     lookup: &mut BlastNaHashLookupTable,
-    seq_src: *mut BlastSeqSrc,
+    seq_src: Option<&BlastSeqSrc>,
 ) -> Option<NaHashLookupThreadData> {
-    if num_threads < 1 || seq_src.is_null() {
+    if num_threads < 1 || seq_src.is_none() {
         return None;
     }
 
@@ -2057,7 +2060,7 @@ pub unsafe fn na_hash_lookup_thread_data_new(
 /// @param lookup Hashed lookuptable [in|out]
 /// @param num_threads Number of threads to use [in]
 pub unsafe extern "C-unwind" fn s_na_hash_lookup_scan_subject_for_word_counts(
-    seq_src: *mut BlastSeqSrc,
+    seq_src: Option<&BlastSeqSrc>,
     lookup: &mut BlastNaHashLookupTable,
     in_num_threads: u32,
     max_word_count: u8,
@@ -2069,7 +2072,10 @@ pub unsafe extern "C-unwind" fn s_na_hash_lookup_scan_subject_for_word_counts(
     let th_batch: i32;
     let num_threads: u32;
 
-    if seq_src.is_null() || lookup.pv.is_none() {
+    let Some(seq_src) = seq_src else {
+        return -1;
+    };
+    if lookup.pv.is_none() {
         return -1;
     }
 
@@ -2082,7 +2088,7 @@ pub unsafe extern "C-unwind" fn s_na_hash_lookup_scan_subject_for_word_counts(
     num_threads = MIN(in_num_threads, num_db_seqs as u32);
     th_batch = (blast_seq_src_get_num_seqs(seq_src) as u32 / num_threads) as i32;
 
-    let Some(mut th_data) = na_hash_lookup_thread_data_new(num_threads as i32, lookup, seq_src) else {
+    let Some(mut th_data) = na_hash_lookup_thread_data_new(num_threads as i32, lookup, Some(seq_src)) else {
         return -1;
     };
 
@@ -2360,8 +2366,8 @@ pub unsafe extern "C-unwind" fn blast_na_hash_lookup_table_new(
     locations: Option<&BlastSeqLoc>,
     lut: &mut Option<Box<BlastNaHashLookupTable>>,
     opt: &LookupTableOptions,
-    query_options: *const QuerySetUpOptions,
-    seqsrc: *mut BlastSeqSrc,
+    query_options: Option<&QuerySetUpOptions>,
+    seqsrc: Option<&BlastSeqSrc>,
     num_threads: u32,
 ) -> i32 {
     let lookup = lut.insert(Box::new(BlastNaHashLookupTable::default()));
@@ -2369,7 +2375,7 @@ pub unsafe extern "C-unwind" fn blast_na_hash_lookup_table_new(
     let k_num_words: i64 = 1i64 << 32;
     let mut num_hash_bits: i32 = 8;
 
-    if opt.db_filter != 0 && seqsrc.is_null() {
+    if opt.db_filter != 0 && seqsrc.is_none() {
         return -1;
     }
 
@@ -2436,7 +2442,7 @@ pub unsafe extern "C-unwind" fn blast_na_hash_lookup_table_new(
 
     if locations.is_some()
         && lookup.word_length > lookup.lut_word_length
-        && s_has_mask_at_hash_enabled(query_options.as_ref()) != 0
+        && s_has_mask_at_hash_enabled(query_options) != 0
     {
         lookup.masked_locations = s_seq_loc_list_invert(locations, (*query).length);
     }

@@ -1,6 +1,6 @@
 //! Port of `include/algo/blast/core/blast_parameters.h` and `src/algo/blast/core/blast_parameters.c` (NCBI BLAST+ 2.17.0).
 
-use core::ptr::null_mut;
+use crate::algo::blast::core::blast_stat::karlin_blk_of;
 use ncbi_toolkit::corelib::ncbiexpt::abort;
 use std::io::Write;
 use crate::algo::blast::core::c_array::{CArray, CText, ptr};
@@ -10,7 +10,7 @@ use crate::algo::blast::core::blast_message::BLASTERR_NOVALIDKARLINALTSCHUL;
 use crate::algo::blast::core::blast_options::{BlastEffectiveLengthsOptions, BlastExtensionOptions, BlastHitSavingOptions, BlastInitialWordOptions, BlastScoringOptions};
 use crate::algo::blast::core::blast_program::{EBlastProgramType, blast_program_is_nucleotide, blast_program_is_phi_blast, blast_program_is_rps_blast, blast_query_is_pattern, blast_query_is_translated, blast_subject_is_translated, eBlastTypeBlastn, eBlastTypeBlastp, eBlastTypeBlastx, eBlastTypeMapping, eBlastTypePsiTblastn, eBlastTypeRpsBlast, eBlastTypeRpsTblastn, eBlastTypeTblastn, eBlastTypeTblastx};
 use crate::algo::blast::core::blast_query_info::BlastQueryInfo;
-use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_KarlinBlk, blast_cutoffs, blast_spouge_eto_s, karlin_blk, karlin_blks_ptr};
+use crate::algo::blast::core::blast_stat::{BlastScoreBlk, Blast_KarlinBlk, blast_cutoffs, blast_spouge_eto_s, karlin_blk};
 use crate::algo::blast::core::lookup_wrap::LookupTableWrap;
 use crate::algo::blast::core::ncbi_math::blast_nint;
 use crate::algo::blast::core::ncbi_std::{Boolean, FALSE, INT4_MAX, MAX, MIN, NCBIMATH_LN2, TRUE};
@@ -266,32 +266,20 @@ pub extern "C-unwind" fn s_blast_karlin_blk_is_valid(kbp: Option<&Blast_KarlinBl
 /// elements in above array) [in]
 /// @param kbp_ret the object to be pointed at [out]
 /// @return zero on success, 1 if no valid block found
-pub unsafe extern "C-unwind" fn s_blast_find_valid_karlin_blk(
-    kbp_in: *mut *mut Blast_KarlinBlk,
+pub fn s_blast_find_valid_karlin_blk<'a>(
+    kbp_in: &'a [Option<Box<Blast_KarlinBlk>>],
     query_info: &BlastQueryInfo,
-    kbp_ret: *mut *mut Blast_KarlinBlk,
-) -> i16 {
-    let mut i: i32; /* Look for the first valid kbp. */
-
-    /* BLASTERR_NOVALIDKARLINALTSCHUL means no valid block found (blast_message.h) */
-    let mut status: i16 = BLASTERR_NOVALIDKARLINALTSCHUL as i16;
-
-    debug_assert!(!kbp_in.is_null() && !kbp_ret.is_null());
-
-    i = query_info.first_context;
-    while i <= query_info.last_context() {
-        debug_assert!(
-            s_blast_karlin_blk_is_valid((*kbp_in.offset(i as isize)).as_ref())
-                == query_info.contexts()[i as usize].is_valid
-        );
-        if s_blast_karlin_blk_is_valid((*kbp_in.offset(i as isize)).as_ref()) != 0 {
-            *kbp_ret = *kbp_in.offset(i as isize);
-            status = 0;
-            break;
+) -> Result<&'a Blast_KarlinBlk, i16> {
+    /* Look for the first valid kbp. */
+    for i in query_info.first_context..=query_info.last_context() {
+        let kbp = karlin_blk_of(kbp_in, i);
+        debug_assert!(s_blast_karlin_blk_is_valid(kbp) == query_info.contexts()[i as usize].is_valid);
+        if let Some(kbp) = kbp.filter(|kbp| s_blast_karlin_blk_is_valid(Some(kbp)) != 0) {
+            return Ok(kbp);
         }
-        i += 1;
     }
-    status
+    /* BLASTERR_NOVALIDKARLINALTSCHUL means no valid block found (blast_message.h) */
+    Err(BLASTERR_NOVALIDKARLINALTSCHUL as i16)
 }
 
 /// Returns the smallest lambda value from a collection
@@ -301,31 +289,28 @@ pub unsafe extern "C-unwind" fn s_blast_find_valid_karlin_blk(
 /// elements in above array) [in]
 /// @param kbp_out Karlin blocks with smallest lambda [out]
 /// @return The smallest lambda value
-pub unsafe extern "C-unwind" fn s_blast_find_smallest_lambda(
-    kbp_in: *mut *mut Blast_KarlinBlk,
+pub fn s_blast_find_smallest_lambda<'a>(
+    kbp_in: &'a [Option<Box<Blast_KarlinBlk>>],
     query_info: &BlastQueryInfo,
-    kbp_out: *mut *mut Blast_KarlinBlk,
+    kbp_out: Option<&mut Option<&'a Blast_KarlinBlk>>,
 ) -> f64 {
-    let mut i: i32;
     let mut min_lambda: f64 = INT4_MAX as f64;
+    let mut smallest = None;
 
-    debug_assert!(!kbp_in.is_null());
-
-    i = query_info.first_context;
-    while i <= query_info.last_context() {
-        debug_assert!(
-            s_blast_karlin_blk_is_valid((*kbp_in.offset(i as isize)).as_ref())
-                == query_info.contexts()[i as usize].is_valid
-        );
-        if s_blast_karlin_blk_is_valid((*kbp_in.offset(i as isize)).as_ref()) != 0 {
-            if min_lambda > (**kbp_in.offset(i as isize)).lambda {
-                min_lambda = (**kbp_in.offset(i as isize)).lambda;
-                if !kbp_out.is_null() {
-                    *kbp_out = *kbp_in.offset(i as isize);
-                }
-            }
+    for i in query_info.first_context..=query_info.last_context() {
+        let kbp = karlin_blk_of(kbp_in, i);
+        debug_assert!(s_blast_karlin_blk_is_valid(kbp) == query_info.contexts()[i as usize].is_valid);
+        if let Some(kbp) = kbp.filter(|kbp| s_blast_karlin_blk_is_valid(Some(kbp)) != 0)
+            && min_lambda > kbp.lambda
+        {
+            min_lambda = kbp.lambda;
+            smallest = Some(kbp);
         }
-        i += 1;
+    }
+    if let Some(kbp_out) = kbp_out
+        && smallest.is_some()
+    {
+        *kbp_out = smallest;
     }
 
     debug_assert!(min_lambda > 0.0);
@@ -387,8 +372,7 @@ pub unsafe extern "C-unwind" fn blast_initial_word_parameters_new(
     subject_length: u32,
     parameters: &mut Option<Box<BlastInitialWordParameters>>,
 ) -> i16 {
-    let mut kbp: *mut Blast_KarlinBlk = core::ptr::null_mut();
-    let mut status: i16 = 0;
+    let status: i16;
     let mut context: i32;
     /* For blastn, use hash table rather
     than diag array for any query longer
@@ -396,8 +380,8 @@ pub unsafe extern "C-unwind" fn blast_initial_word_parameters_new(
     let k_query_len_for_hash_table: i32 = 8000;
 
     debug_assert!(!word_options.is_null());
-    status = s_blast_find_valid_karlin_blk(sbp.kbp, query_info, &raw mut kbp);
-    if status != 0 {
+    let kbp_array = sbp.kbp().unwrap_or_default();
+    if let Err(status) = s_blast_find_valid_karlin_blk(kbp_array, query_info) {
         return status;
     }
 
@@ -425,8 +409,8 @@ pub unsafe extern "C-unwind" fn blast_initial_word_parameters_new(
             context += 1;
             continue;
         }
-        kbp = *sbp.kbp.offset(context as isize);
-        debug_assert!(s_blast_karlin_blk_is_valid(kbp.as_ref()) != 0);
+        let kbp = karlin_blk_of(kbp_array, context).expect("valid contexts have statistics");
+        debug_assert!(s_blast_karlin_blk_is_valid(Some(kbp)) != 0);
         if program_number == eBlastTypeBlastn && sbp.matrix_only_scoring != 0 {
             /* In this mode our scoring system is matrix only.  Reward/Penalty
              * parameters are shutoff.  Also as the matrix parameters of
@@ -438,7 +422,7 @@ pub unsafe extern "C-unwind" fn blast_initial_word_parameters_new(
             p.cutoffs[context as usize].x_dropoff_init = (*word_options).x_dropoff as i32;
         } else {
             p.cutoffs[context as usize].x_dropoff_init = (sbp.scale_factor
-                * ((*word_options).x_dropoff * NCBIMATH_LN2 / (*kbp).lambda).ceil())
+                * ((*word_options).x_dropoff * NCBIMATH_LN2 / kbp.lambda).ceil())
                 as i32;
         }
         context += 1;
@@ -533,7 +517,7 @@ pub unsafe extern "C-unwind" fn blast_initial_word_parameters_update(
     subj_length: u32,
     parameters: &mut BlastInitialWordParameters,
 ) -> i16 {
-    let kbp_array: *mut *mut Blast_KarlinBlk;
+    let kbp_array: &[Option<Box<Blast_KarlinBlk>>];
     let mut gapped_calculation: Boolean = TRUE;
     let mut gap_decay_rate: f64 = 0.0;
     let mut cutoff_min: i32 = INT4_MAX;
@@ -542,10 +526,10 @@ pub unsafe extern "C-unwind" fn blast_initial_word_parameters_update(
     let k_options: *const BlastInitialWordOptions = parameters.options;
 
 
-    if !sbp.kbp_gap.is_null() {
-        kbp_array = sbp.kbp_gap;
-    } else if sbp.kbp_std.is_some() {
-        kbp_array = karlin_blks_ptr(&sbp.kbp_std).cast_mut();
+    if let Some(kbp_gap) = sbp.kbp_gap() {
+        kbp_array = kbp_gap;
+    } else if let Some(kbp_std) = &sbp.kbp_std {
+        kbp_array = &kbp_std[..];
         gapped_calculation = FALSE;
     } else {
         return -1;
@@ -562,7 +546,6 @@ pub unsafe extern "C-unwind" fn blast_initial_word_parameters_update(
     context = query_info.first_context;
     while context <= query_info.last_context() {
         let mut gap_trigger: i32 = INT4_MAX;
-        let kbp: *mut Blast_KarlinBlk;
         let mut new_cutoff: i32 = 1;
         let curr_cutoffs: &mut BlastUngappedCutoffs = &mut parameters.cutoffs[context as usize];
 
@@ -599,12 +582,12 @@ pub unsafe extern "C-unwind" fn blast_initial_word_parameters_update(
                 query_length *= 2;
             }
 
-            kbp = *kbp_array.offset(context as isize);
-            debug_assert!(s_blast_karlin_blk_is_valid(kbp.as_ref()) != 0);
+            let kbp = karlin_blk_of(kbp_array, context).expect("valid contexts have statistics");
+            debug_assert!(s_blast_karlin_blk_is_valid(Some(kbp)) != 0);
             blast_cutoffs(
                 &mut new_cutoff,
                 &mut cutoff_e,
-                &*kbp,
+                kbp,
                 (MIN(subj_length as u64, query_length as u64) * subj_length as u64) as i64,
                 TRUE,
                 gap_decay_rate,
@@ -679,11 +662,8 @@ pub unsafe extern "C-unwind" fn blast_extension_parameters_new(
     query_info: &BlastQueryInfo,
     parameters: &mut Option<Box<BlastExtensionParameters>>,
 ) -> i16 {
-    if !sbp.kbp.is_null() {
-        let mut kbp: *mut Blast_KarlinBlk = null_mut();
-        let mut status: i16 = 0;
-        status = s_blast_find_valid_karlin_blk(sbp.kbp, query_info, &raw mut kbp);
-        if status != 0 {
+    if let Some(kbp) = sbp.kbp() {
+        if let Err(status) = s_blast_find_valid_karlin_blk(kbp, query_info) {
             return status;
         }
     } else {
@@ -699,8 +679,8 @@ pub unsafe extern "C-unwind" fn blast_extension_parameters_new(
      * because the gapped lambda values happen to be the same for
      * all contexts. That may change in the future
      */
-    if !sbp.kbp_gap.is_null() {
-        let min_lambda: f64 = s_blast_find_smallest_lambda(sbp.kbp_gap, query_info, null_mut());
+    if let Some(kbp_gap) = sbp.kbp_gap() {
+        let min_lambda: f64 = s_blast_find_smallest_lambda(kbp_gap, query_info, None);
         params.gap_x_dropoff = ((*options).gap_x_dropoff * NCBIMATH_LN2 / min_lambda) as i32;
         /* Note that this conversion from bits to raw score is done prematurely
         when rescaling and composition based statistics is applied, as we
@@ -881,8 +861,9 @@ pub unsafe extern "C-unwind" fn s_get_estimated_phi_expect(
     let evalue: f64;
     let pattern_space: i64;
 
-    param_c = (**sbp.kbp.add(0)).param_c;
-    lambda = (**sbp.kbp.add(0)).lambda;
+    let kbp = sbp.kbp().and_then(|kbp| karlin_blk_of(kbp, 0)).expect("a pattern search has statistics");
+    param_c = kbp.param_c;
+    lambda = kbp.lambda;
 
     pattern_space = query_info.contexts()[0].eff_searchsp;
 
@@ -966,7 +947,7 @@ pub unsafe extern "C-unwind" fn blast_hit_saving_parameters_new(
 
     debug_assert!(!options.is_null());
 
-    if sbp.kbp_gap.is_null() {
+    if sbp.kbp_gap().is_none() {
         gapped_calculation = FALSE;
     }
 
@@ -1059,7 +1040,7 @@ pub unsafe extern "C-unwind" fn blast_hit_saving_parameters_update(
     params: &mut BlastHitSavingParameters,
 ) -> i16 {
     let options: *mut BlastHitSavingOptions;
-    let kbp_array: *mut *mut Blast_KarlinBlk;
+    let kbp_array: &[Option<Box<Blast_KarlinBlk>>];
     let scale_factor: f64 = sbp.scale_factor;
     let mut gapped_calculation: Boolean = TRUE;
     let mut context: i32;
@@ -1081,10 +1062,10 @@ pub unsafe extern "C-unwind" fn blast_hit_saving_parameters_update(
     /* Scoring options are not available here, but we can determine whether
     this is a gapped or ungapped search by checking whether gapped
     Karlin blocks have been set. */
-    if !sbp.kbp_gap.is_null() {
-        kbp_array = sbp.kbp_gap;
-    } else if !sbp.kbp.is_null() {
-        kbp_array = sbp.kbp;
+    if let Some(kbp_gap) = sbp.kbp_gap() {
+        kbp_array = kbp_gap;
+    } else if let Some(kbp) = sbp.kbp() {
+        kbp_array = kbp;
         gapped_calculation = FALSE;
     } else {
         return -1;
@@ -1132,7 +1113,6 @@ pub unsafe extern "C-unwind" fn blast_hit_saving_parameters_update(
         params.cutoff_score_min = new_cutoff;
     } else {
         let mut cutoff_min: i32 = INT4_MAX;
-        let mut kbp: *mut Blast_KarlinBlk;
 
         context = query_info.first_context;
         while context <= query_info.last_context() {
@@ -1146,8 +1126,8 @@ pub unsafe extern "C-unwind" fn blast_hit_saving_parameters_update(
                 continue;
             }
 
-            kbp = *kbp_array.offset(context as isize);
-            debug_assert!(s_blast_karlin_blk_is_valid(kbp.as_ref()) != 0);
+            let kbp = karlin_blk_of(kbp_array, context).expect("valid contexts have statistics");
+            debug_assert!(s_blast_karlin_blk_is_valid(Some(kbp)) != 0);
             searchsp = query_info.contexts()[context as usize].eff_searchsp;
 
             /* translated RPS searches must scale the search space down */
@@ -1164,13 +1144,13 @@ pub unsafe extern "C-unwind" fn blast_hit_saving_parameters_update(
                 params.prelim_evalue = cbs_stretch as f64 * evalue;
                 new_cutoff = blast_spouge_eto_s(
                     cbs_stretch as f64 * evalue,
-                    &*kbp,
+                    kbp,
                     &*ptr(&sbp.gbp).cast_mut(),
                     query_info.contexts()[context as usize].query_length,
                     avg_subject_length,
                 );
             } else {
-                blast_cutoffs(&mut new_cutoff, &mut evalue, &*kbp, searchsp, FALSE, 0.0);
+                blast_cutoffs(&mut new_cutoff, &mut evalue, kbp, searchsp, FALSE, 0.0);
             }
             params.cutoffs[context as usize].cutoff_score = new_cutoff;
             params.cutoffs[context as usize].cutoff_score_max = new_cutoff;
@@ -1197,12 +1177,12 @@ pub unsafe extern "C-unwind" fn blast_hit_saving_parameters_update(
                     continue;
                 }
 
-                kbp = *kbp_array.offset(context as isize);
-                debug_assert!(s_blast_karlin_blk_is_valid(kbp.as_ref()) != 0);
+                let kbp = karlin_blk_of(kbp_array, context).expect("valid contexts have statistics");
+                debug_assert!(s_blast_karlin_blk_is_valid(Some(kbp)) != 0);
                 blast_cutoffs(
                     &mut new_cutoff,
                     &mut evalue_hsp,
-                    &*kbp,
+                    kbp,
                     searchsp,
                     TRUE,
                     gap_decay_rate,
@@ -1239,7 +1219,7 @@ pub unsafe extern "C-unwind" fn calculate_link_hsp_cutoffs(
     mut db_length: i64,
     mut subject_length: i32,
 ) {
-    let mut kbp: *mut Blast_KarlinBlk = null_mut();
+    let mut kbp: Option<&Blast_KarlinBlk> = None;
     let gap_prob: f64;
     let gap_decay_rate: f64;
     let mut x_variable: f64;
@@ -1255,10 +1235,10 @@ pub unsafe extern "C-unwind" fn calculate_link_hsp_cutoffs(
     };
 
     /* Get KarlinBlk for context with smallest lambda (still greater than zero) */
-    s_blast_find_smallest_lambda(sbp.kbp, query_info, &raw mut kbp);
-    if kbp.is_null() {
+    s_blast_find_smallest_lambda(sbp.kbp().unwrap_or_default(), query_info, Some(&mut kbp));
+    let Some(kbp) = kbp else {
         return;
-    }
+    };
 
     window_size = link_hsp_params.gap_size + link_hsp_params.overlap_size + 1;
     link_hsp_params.gap_prob = BLAST_GAP_PROB;
@@ -1278,7 +1258,7 @@ pub unsafe extern "C-unwind" fn calculate_link_hsp_cutoffs(
 
     /* Subtract off the expected score. */
     expected_length =
-        blast_nint(log((*kbp).k * query_length as f64 * subject_length as f64) / (*kbp).h) as i32;
+        blast_nint(log(kbp.k * query_length as f64 * subject_length as f64) / kbp.h) as i32;
     query_length = query_length - expected_length;
 
     subject_length = subject_length - expected_length;
@@ -1288,9 +1268,9 @@ pub unsafe extern "C-unwind" fn calculate_link_hsp_cutoffs(
     /* If this is a database search, use database length, else the single
     subject sequence length */
     if db_length > subject_length as i64 {
-        y_variable = log(db_length as f64 / subject_length as f64) * (*kbp).k / gap_decay_rate;
+        y_variable = log(db_length as f64 / subject_length as f64) * kbp.k / gap_decay_rate;
     } else {
-        y_variable = log((subject_length + expected_length) as f64 / subject_length as f64) * (*kbp).k
+        y_variable = log((subject_length + expected_length) as f64 / subject_length as f64) * kbp.k
             / gap_decay_rate;
     }
 
@@ -1303,13 +1283,13 @@ pub unsafe extern "C-unwind" fn calculate_link_hsp_cutoffs(
     are being checked for. */
     if search_sp > (8 * window_size * window_size) as i64 {
         x_variable /= 1.0 - gap_prob + k_epsilon;
-        link_hsp_params.cutoff_big_gap = (log(x_variable) / (*kbp).lambda).floor() as i32 + 1;
+        link_hsp_params.cutoff_big_gap = (log(x_variable) / kbp.lambda).floor() as i32 + 1;
         x_variable = y_variable * (window_size * window_size) as f64;
         x_variable /= gap_prob + k_epsilon;
         link_hsp_params.cutoff_small_gap =
-            MAX(word_params.cutoff_score_min, (log(x_variable) / (*kbp).lambda).floor() as i32 + 1);
+            MAX(word_params.cutoff_score_min, (log(x_variable) / kbp.lambda).floor() as i32 + 1);
     } else {
-        link_hsp_params.cutoff_big_gap = (log(x_variable) / (*kbp).lambda).floor() as i32 + 1;
+        link_hsp_params.cutoff_big_gap = (log(x_variable) / kbp.lambda).floor() as i32 + 1;
         /* The following is equivalent to forcing small gap rule to be ignored
         when linking HSPs. */
         link_hsp_params.gap_prob = 0.0;

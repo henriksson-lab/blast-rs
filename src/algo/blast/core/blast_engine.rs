@@ -40,13 +40,13 @@ use crate::algo::blast::core::phi_gapalign::phi_get_gapped_score;
 // ===== include/algo/blast/core/blast_engine.h =====
 
 /// Gapped extension function pointer type
-pub type BlastGetGappedScoreType = Option<unsafe extern "C-unwind" fn(EBlastProgramType, Option<&BLAST_SequenceBlk>, &BlastQueryInfo, Option<&BLAST_SequenceBlk>, Option<&mut BlastGapAlignStruct>, Option<&BlastScoringParameters>, Option<&BlastExtensionParameters>, Option<&BlastHitSavingParameters>, &BlastInitialWordParameters, Option<&mut BlastInitHitList>, &mut Option<Box<BlastHSPList>>, *mut BlastGappedStats, *mut Boolean) -> i16>;
+pub type BlastGetGappedScoreType = Option<unsafe extern "C-unwind" fn(EBlastProgramType, Option<&BLAST_SequenceBlk>, &BlastQueryInfo, Option<&BLAST_SequenceBlk>, Option<&mut BlastGapAlignStruct>, Option<&BlastScoringParameters>, Option<&BlastExtensionParameters>, Option<&BlastHitSavingParameters>, &BlastInitialWordParameters, Option<&mut BlastInitHitList>, &mut Option<Box<BlastHSPList>>, Option<&mut BlastGappedStats>, *mut Boolean) -> i16>;
 
 /// Word finder function pointer type
-pub type BlastWordFinderType = Option<unsafe extern "C-unwind" fn(&BLAST_SequenceBlk, &BLAST_SequenceBlk, &BlastQueryInfo, &LookupTableWrap, *mut *mut i32, &BlastInitialWordParameters, &mut Blast_ExtendWord, *mut BlastOffsetPair, i32, &mut BlastInitHitList, *mut BlastUngappedStats) -> i16>;
+pub type BlastWordFinderType = Option<unsafe extern "C-unwind" fn(&BLAST_SequenceBlk, &BLAST_SequenceBlk, &BlastQueryInfo, &LookupTableWrap, *mut *mut i32, &BlastInitialWordParameters, &mut Blast_ExtendWord, *mut BlastOffsetPair, i32, &mut BlastInitHitList, Option<&mut BlastUngappedStats>) -> i16>;
 
 /// Short read mapper function pointer type
-pub type JumperGappedType = Option<unsafe extern "C-unwind" fn(&BLAST_SequenceBlk, &BLAST_SequenceBlk, &BlastQueryInfo, &LookupTableWrap, &BlastInitialWordParameters, &BlastScoringParameters, &BlastHitSavingParameters, *mut BlastOffsetPair, *mut MapperWordHits, i32, &mut BlastGapAlignStruct, &mut BlastInitHitList, &mut Option<Box<BlastHSPList>>, *mut BlastUngappedStats, *mut BlastGappedStats) -> i16>;
+pub type JumperGappedType = Option<unsafe extern "C-unwind" fn(&BLAST_SequenceBlk, &BLAST_SequenceBlk, &BlastQueryInfo, &LookupTableWrap, &BlastInitialWordParameters, &BlastScoringParameters, &BlastHitSavingParameters, *mut BlastOffsetPair, *mut MapperWordHits, i32, &mut BlastGapAlignStruct, &mut BlastInitHitList, &mut Option<Box<BlastHSPList>>, Option<&mut BlastUngappedStats>, Option<&mut BlastGappedStats>) -> i16>;
 
 // ===== src/algo/blast/core/blast_engine.c =====
 
@@ -420,19 +420,17 @@ pub unsafe fn s_blast_search_engine_one_context(
     aux_struct: &mut BlastCoreAuxStruct,
     hsp_list_out_ptr: &mut Option<Box<BlastHSPList>>,
     interrupt_search: TInterruptFnPtr,
-    progress_info: *mut SBlastProgress,
+    mut progress_info: Option<&mut SBlastProgress>,
 ) -> i16 {
     let mut status: i16 = 0; /* return value */
     let mut combined_hsp_list: Option<Box<BlastHSPList>> = None;
     let mut hsp_list: Option<Box<BlastHSPList>> = None;
     let init_hitlist: *mut BlastInitHitList = ptr_mut(&mut aux_struct.init_hitlist);
     let score_options: *mut BlastScoringOptions = score_params.options;
-    let ungapped_stats = &raw mut diagnostics.ungapped_stat;
-    let gapped_stats = &raw mut diagnostics.gapped_stat;
     let matrix: *mut *mut i32 = if gap_align.position_based != 0 {
         pssm_data(&*gap_align.sbp)
     } else {
-        score_matrix(gap_align.sbp).rows_ptr()
+        score_matrix(&*gap_align.sbp).rows_ptr()
     };
     let k_translated_subject: Boolean = (blast_subject_is_translated(program_number) != 0
         || program_number == eBlastTypeRpsTblastn) as Boolean;
@@ -476,7 +474,7 @@ pub unsafe fn s_blast_search_engine_one_context(
         if aux_struct.word_finder.is_some() {
             (aux_struct.word_finder.unwrap_unchecked())(
                 &*subject,
-                &*query,
+                query,
                 query_info,
                 lookup,
                 matrix,
@@ -485,7 +483,7 @@ pub unsafe fn s_blast_search_engine_one_context(
                 aux_struct.offset_pairs.as_ref().map_or(null_mut(), CArray::raw),
                 k_scan_subject_offset_array_size,
                 &mut *init_hitlist,
-                ungapped_stats,
+                Some(&mut diagnostics.ungapped_stat),
             );
 
             if (*init_hitlist).total == 0 {
@@ -531,7 +529,7 @@ pub unsafe fn s_blast_search_engine_one_context(
                     word_params,
                     Some(&mut *init_hitlist),
                     &mut hsp_list,
-                    gapped_stats,
+                    Some(&mut diagnostics.gapped_stat),
                     null_mut(),
                 );
             } else if aux_struct.jumper_gapped.is_some() {
@@ -549,8 +547,8 @@ pub unsafe fn s_blast_search_engine_one_context(
                     gap_align,
                     &mut *init_hitlist,
                     &mut hsp_list,
-                    ungapped_stats,
-                    gapped_stats,
+                    Some(&mut diagnostics.ungapped_stat),
+                    Some(&mut diagnostics.gapped_stat),
                 );
             }
             if status != 0 {
@@ -588,7 +586,7 @@ pub unsafe fn s_blast_search_engine_one_context(
         new_hsps.oid = (*subject).oid;
 
         /* check for interrupt */
-        if interrupt_search.is_some() && (interrupt_search.unwrap_unchecked())(progress_info) == TRUE {
+        if interrupt_search.is_some() && (interrupt_search.unwrap_unchecked())(progress_info.as_deref_mut()) == TRUE {
             combined_hsp_list = None;
             blast_init_hit_list_reset(&mut *init_hitlist);
             status = BLASTERR_INTERRUPTED as i16;
@@ -690,7 +688,7 @@ pub unsafe fn s_blast_search_engine_core(
     aux_struct: &mut BlastCoreAuxStruct,
     hsp_list_out_ptr: &mut Option<Box<BlastHSPList>>,
     interrupt_search: TInterruptFnPtr,
-    progress_info: *mut SBlastProgress,
+    mut progress_info: Option<&mut SBlastProgress>,
 ) -> i16 {
     let mut hsp_list_out: Option<Box<BlastHSPList>> = None;
     let mut translation_buffer: *mut u8 = null_mut();
@@ -755,7 +753,7 @@ pub unsafe fn s_blast_search_engine_core(
             /* For RPS tblastn, subject is actually query, which has already
             been translated during the setup stage. */
             translation_buffer = backup.sequence.sub(1);
-            let offsets = context_offsets_to_offset_array(&*query_info_in);
+            let offsets = context_offsets_to_offset_array(query_info_in);
             frame_offsets = Some(offsets.iter().map(|&offset| offset as u32).collect::<Vec<_>>()[..].into());
         } else {
             blast_get_all_translations(
@@ -855,7 +853,7 @@ pub unsafe fn s_blast_search_engine_core(
             aux_struct,
             &mut hsp_list_for_chunks,
             interrupt_search,
-            progress_info,
+            progress_info.as_deref_mut(),
         );
         if status != 0 {
             break;
@@ -868,7 +866,7 @@ pub unsafe fn s_blast_search_engine_core(
 
         /* if searching was interrupted, delete accumulated results
         but continue execution so temporary structures get freed */
-        if interrupt_search.is_some() && (interrupt_search.unwrap_unchecked())(progress_info) == TRUE {
+        if interrupt_search.is_some() && (interrupt_search.unwrap_unchecked())(progress_info.as_deref_mut()) == TRUE {
             status = BLASTERR_INTERRUPTED as i16;
             break;
         }
@@ -993,7 +991,7 @@ pub extern "C-unwind" fn s_fill_return_cutoffs_info(
 /// @param aux_struct_ptr Placeholder joining various auxiliary memory
 ///                       structures [out]
 pub unsafe extern "C-unwind" fn s_blast_set_up_aux_structures(
-    seq_src: *const BlastSeqSrc,
+    _seq_src: &BlastSeqSrc,
     lookup_wrap: &LookupTableWrap,
     word_params: &BlastInitialWordParameters,
     ext_options: &BlastExtensionOptions,
@@ -1019,7 +1017,6 @@ pub unsafe extern "C-unwind" fn s_blast_set_up_aux_structures(
     if phi_lookup != 0 {
         offset_array_size = PHI_MAX_HIT;
     }
-    debug_assert!(!seq_src.is_null());
 
     *aux_struct_ptr = Some(Box::default());
     aux_struct = ptr_mut(aux_struct_ptr);
@@ -1112,7 +1109,7 @@ pub unsafe fn s_rps_preliminary_search_engine(
     program_number: EBlastProgramType,
     query: &BLAST_SequenceBlk,
     query_info: &BlastQueryInfo,
-    seq_src: *const BlastSeqSrc,
+    seq_src: &BlastSeqSrc,
     score_params: &BlastScoringParameters,
     lookup_wrap: &LookupTableWrap,
     aux_struct: &mut BlastCoreAuxStruct,
@@ -1123,7 +1120,7 @@ pub unsafe fn s_rps_preliminary_search_engine(
     hsp_stream: &Mutex<BlastHSPStream>,
     diagnostics: &mut BlastDiagnostics,
     interrupt_search: TInterruptFnPtr,
-    progress_info: *mut SBlastProgress,
+    mut progress_info: Option<&mut SBlastProgress>,
 ) -> i16 {
     let mut hsp_list: Option<Box<BlastHSPList>> = None;
     let mut status: i16 = 0;
@@ -1142,7 +1139,15 @@ pub unsafe fn s_rps_preliminary_search_engine(
     /* modify scoring and gap alignment structures for
     use with RPS blast. */
     gap_align.position_based = TRUE;
-    rps_psi_matrix_attach(gap_align.sbp, array_ptr(&(*lookup).rps_pssm), (*lookup).alphabet_size);
+    rps_psi_matrix_attach(&mut *gap_align.sbp, array_ptr(&(*lookup).rps_pssm), (*lookup).alphabet_size);
+
+    /* the E-values are calculated with the first valid block */
+    if hit_params.link_hsp_params.is_none() && (*gap_align.sbp).gbp.is_some() {
+        let sbp = &mut *gap_align.sbp;
+        let gapped_calculation = (*score_params.options).gapped_calculation;
+        let first_valid = sbp.kbp_for(gapped_calculation).unwrap_or_default().iter().position(Option::is_some).unwrap_or(0);
+        sbp.round_lambda_as_scaled(gapped_calculation, first_valid + 1, score_params.scale_factor);
+    }
 
     /* determine the total number of residues in the db.
     This figure must also include one trailing NULL for
@@ -1202,10 +1207,10 @@ pub unsafe fn s_rps_preliminary_search_engine(
             aux_struct,
             &mut hsp_list,
             interrupt_search,
-            progress_info,
+            progress_info.as_deref_mut(),
         );
 
-        if interrupt_search.is_some() && (interrupt_search.unwrap_unchecked())(progress_info) == TRUE {
+        if interrupt_search.is_some() && (interrupt_search.unwrap_unchecked())(progress_info.as_deref_mut()) == TRUE {
             status = BLASTERR_INTERRUPTED as i16;
             break;
         }
@@ -1222,7 +1227,7 @@ pub unsafe fn s_rps_preliminary_search_engine(
 
 
     /* Restore original settings in the gapped alignment structure. */
-    rps_psi_matrix_detach(gap_align.sbp);
+    rps_psi_matrix_detach(&mut *gap_align.sbp);
     gap_align.position_based = FALSE;
 
     /* Fill the cutoff values in the diagnostics structure */
@@ -1372,7 +1377,7 @@ pub unsafe fn blast_preliminary_search_engine(
     program_number: EBlastProgramType,
     query: &BLAST_SequenceBlk,
     query_info: &mut BlastQueryInfo,
-    seq_src: *const BlastSeqSrc,
+    seq_src: &BlastSeqSrc,
     gap_align: &mut BlastGapAlignStruct,
     score_params: &BlastScoringParameters,
     lookup_wrap: &LookupTableWrap,
@@ -1385,7 +1390,7 @@ pub unsafe fn blast_preliminary_search_engine(
     hsp_stream: &Mutex<BlastHSPStream>,
     diagnostics: &mut BlastDiagnostics,
     interrupt_search: TInterruptFnPtr,
-    progress_info: *mut SBlastProgress,
+    mut progress_info: Option<&mut SBlastProgress>,
 ) -> i32 {
     let mut aux_struct: Option<Box<BlastCoreAuxStruct>> = None;
     let mut hsp_list: Option<Box<BlastHSPList>> = None;
@@ -1428,7 +1433,7 @@ pub unsafe fn blast_preliminary_search_engine(
         &*word_params,
         &*ext_options,
         &*hit_options,
-        &*query,
+        query,
         &*query_info,
         &mut aux_struct,
     );
@@ -1437,8 +1442,8 @@ pub unsafe fn blast_preliminary_search_engine(
     }
 
     /* remember the current search state */
-    if !progress_info.is_null() {
-        (*progress_info).stage = ePrelimSearch;
+    if let Some(progress_info) = &mut progress_info {
+        progress_info.stage = ePrelimSearch;
     }
 
     /* For RPS BLAST, there is no loop over subject sequences, so the preliminary
@@ -1446,7 +1451,7 @@ pub unsafe fn blast_preliminary_search_engine(
     if blast_program_is_rps_blast(program_number) != 0 {
         status = s_rps_preliminary_search_engine(
             program_number,
-            &*query,
+            query,
             &*query_info,
             seq_src,
             score_params,
@@ -1459,7 +1464,7 @@ pub unsafe fn blast_preliminary_search_engine(
             hsp_stream,
             diagnostics,
             interrupt_search,
-            progress_info,
+            progress_info.as_deref_mut(),
         );
         return status as i32;
     }
@@ -1565,7 +1570,7 @@ pub unsafe fn blast_preliminary_search_engine(
             &mut *ptr_mut(&mut aux_struct),
             &mut hsp_list,
             interrupt_search,
-            progress_info,
+            progress_info.as_deref_mut(),
         );
         if status != 0 {
             break;
@@ -1589,14 +1594,14 @@ pub unsafe fn blast_preliminary_search_engine(
                 status = blast_hsp_list_reevaluate_ungapped(
                     program_number,
                     hsp_list.as_deref_mut(),
-                    &*query,
+                    query,
                     ptr_mut(&mut seq_arg.seq),
                     &*word_params,
                     &*hit_params,
                     &*query_info,
-                    sbp,
+                    &*sbp,
                     score_params,
-                    seq_src,
+                    Some(seq_src),
                     seq_arg.seq.as_mut().unwrap().gen_code_string,
                 );
                 if status != 0 {
@@ -1709,7 +1714,7 @@ pub unsafe fn blast_preliminary_search_engine(
         blast_seq_src_release_sequence(seq_src, &mut seq_arg);
 
         /* check for interrupt */
-        if interrupt_search.is_some() && (interrupt_search.unwrap_unchecked())(progress_info) == TRUE {
+        if interrupt_search.is_some() && (interrupt_search.unwrap_unchecked())(progress_info.as_deref_mut()) == TRUE {
             status = BLASTERR_INTERRUPTED as i16;
             break;
         }
@@ -1753,7 +1758,7 @@ pub unsafe fn blast_run_preliminary_search(
     program: EBlastProgramType,
     query: &BLAST_SequenceBlk,
     query_info: &mut BlastQueryInfo,
-    seq_src: *const BlastSeqSrc,
+    seq_src: &BlastSeqSrc,
     score_options: &BlastScoringOptions,
     sbp: *mut BlastScoreBlk,
     lookup_wrap: &LookupTableWrap,
@@ -1783,7 +1788,7 @@ pub unsafe fn blast_run_preliminary_search(
         hsp_stream,
         diagnostics,
         None,
-        null_mut(),
+        None,
     )
 }
 
@@ -1810,7 +1815,7 @@ pub unsafe fn blast_run_preliminary_search_with_interrupt(
     program: EBlastProgramType,
     query: &BLAST_SequenceBlk,
     query_info: &mut BlastQueryInfo,
-    seq_src: *const BlastSeqSrc,
+    seq_src: &BlastSeqSrc,
     score_options: &BlastScoringOptions,
     sbp: *mut BlastScoreBlk,
     lookup_wrap: &LookupTableWrap,
@@ -1823,7 +1828,7 @@ pub unsafe fn blast_run_preliminary_search_with_interrupt(
     hsp_stream: &Mutex<BlastHSPStream>,
     diagnostics: &Mutex<BlastDiagnostics>,
     interrupt_search: TInterruptFnPtr,
-    progress_info: *mut SBlastProgress,
+    mut progress_info: Option<&mut SBlastProgress>,
 ) -> i16 {
     let mut status: i16 = 0;
     let mut score_params: Option<Box<BlastScoringParameters>> = None; /*< Scoring parameters */
@@ -1843,7 +1848,7 @@ pub unsafe fn blast_run_preliminary_search_with_interrupt(
 
     status = blast_gap_align_set_up(
         program,
-        seq_src,
+        Some(seq_src),
         score_options,
         eff_len_options,
         ext_options,
@@ -1878,7 +1883,7 @@ pub unsafe fn blast_run_preliminary_search_with_interrupt(
         hsp_stream,
         &mut local_diagnostics,
         interrupt_search,
-        progress_info,
+        progress_info.as_deref_mut(),
     ) as i16;
     if status != 0 {
         /* Blast_DiagnosticsUpdate(diagnostics, local_diagnostics); */
@@ -1920,7 +1925,7 @@ pub unsafe fn blast_run_full_search(
     program_number: EBlastProgramType,
     query: &BLAST_SequenceBlk,
     query_info: &mut BlastQueryInfo,
-    seq_src: *const BlastSeqSrc,
+    seq_src: &BlastSeqSrc,
     sbp: *mut BlastScoreBlk,
     score_options: &BlastScoringOptions,
     lookup_wrap: &mut LookupTableWrap,
@@ -1928,14 +1933,14 @@ pub unsafe fn blast_run_full_search(
     ext_options: &BlastExtensionOptions,
     hit_options: &BlastHitSavingOptions,
     eff_len_options: &BlastEffectiveLengthsOptions,
-    psi_options: *const PSIBlastOptions,
+    psi_options: &PSIBlastOptions,
     db_options: &BlastDatabaseOptions,
     hsp_stream: &Mutex<BlastHSPStream>,
-    rps_info: *const BlastRPSInfo,
+    rps_info: Option<&BlastRPSInfo>,
     diagnostics: &mut BlastDiagnostics,
     results: &mut Option<Box<BlastHSPResults>>,
     interrupt_search: TInterruptFnPtr,
-    progress_info: *mut SBlastProgress,
+    mut progress_info: Option<&mut SBlastProgress>,
 ) -> i32 {
     let mut status: i32 = 0;
     let mut score_params: Option<Box<BlastScoringParameters>> = None;
@@ -1943,11 +1948,11 @@ pub unsafe fn blast_run_full_search(
     let mut hit_params: Option<Box<BlastHitSavingParameters>> = None;
     let mut eff_len_params: Option<Box<BlastEffectiveLengthsParameters>> = None;
     let mut gap_align: Option<Box<BlastGapAlignStruct>> = None;
-    let mut pattern_blk: *mut SPHIPatternSearchBlk = null_mut();
+    let mut pattern_blk: Option<&SPHIPatternSearchBlk> = None;
 
     status = blast_gap_align_set_up(
         program_number,
-        seq_src,
+        Some(seq_src),
         score_options,
         eff_len_options,
         ext_options,
@@ -1976,12 +1981,12 @@ pub unsafe fn blast_run_full_search(
         &*ptr_mut(&mut ext_params),
         &mut *ptr_mut(&mut hit_params),
         &mut *ptr_mut(&mut eff_len_params),
-        &*psi_options,
+        psi_options,
         db_options,
         hsp_stream,
         diagnostics,
         interrupt_search,
-        progress_info,
+        progress_info.as_deref_mut(),
     );
     if status != 0 {
         return status;
@@ -1992,14 +1997,15 @@ pub unsafe fn blast_run_full_search(
     blast_hsp_stream_close(&mut hsp_stream);
 
     if blast_program_is_phi_blast(program_number) != 0 {
-        pattern_blk = lookup_wrap.table_mut();
-        (*pattern_blk).num_patterns_db = diagnostics.ungapped_stat.lookup_hits as i32;
+        let pattern: &mut SPHIPatternSearchBlk = &mut *lookup_wrap.table_mut();
+        pattern.num_patterns_db = diagnostics.ungapped_stat.lookup_hits as i32;
+        pattern_blk = Some(pattern);
     }
 
     status = blast_compute_traceback(
         program_number,
         &mut hsp_stream,
-        &*query,
+        query,
         query_info,
         seq_src,
         gap_align.as_deref().unwrap(),
@@ -2008,12 +2014,12 @@ pub unsafe fn blast_run_full_search(
         &*ptr_mut(&mut hit_params),
         &*ptr_mut(&mut eff_len_params),
         db_options,
-        psi_options,
+        Some(psi_options),
         rps_info,
         pattern_blk,
         results,
         interrupt_search,
-        progress_info,
+        progress_info.as_deref_mut(),
     ) as i32;
     if status != 0 {
         return status;

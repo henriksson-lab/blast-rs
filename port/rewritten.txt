@@ -424,3 +424,4 @@ HSPChainFree | +chains | chains are kept in HSPChains, and lists and pairs are t
 s_SortChains | -num_queries | the slice has the length
 s_WindowInfoFree | gone | the window owns its alignments
 BlastHSPMapperData | gone | it owns the chains as BlastMappingResults
+s_BlastFindValidKarlinBlk | -kbp_ret | the result of the function, as the number of the error otherwise is

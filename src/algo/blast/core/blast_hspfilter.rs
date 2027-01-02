@@ -80,7 +80,7 @@ pub struct BlastHSPPipe {
 impl BlastHSPPipe {
     pub fn run(&mut self, results: &mut BlastHSPResults) -> i32 {
         // SAFETY: the query information is valid as long as the search runs
-        unsafe {
+        {
             match &mut self.filter {
                 BlastHSPPipeFilter::BestHit(data) => s_blast_hsp_best_hit_pipe_run(data, results),
                 BlastHSPPipeFilter::Culling(data) => s_blast_hsp_culling_pipe_run(data, results),

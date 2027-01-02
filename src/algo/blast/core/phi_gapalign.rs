@@ -805,7 +805,7 @@ pub unsafe extern "C-unwind" fn phi_get_gapped_score(
     _word_params: &BlastInitialWordParameters,
     init_hitlist: Option<&mut BlastInitHitList>,
     hsp_list_ptr: &mut Option<Box<BlastHSPList>>,
-    gapped_stats: *mut BlastGappedStats,
+    mut gapped_stats: Option<&mut BlastGappedStats>,
     fence_hit: *mut Boolean,
 ) -> i16 {
     let mut init_hsp: *mut BlastInitHSP;
@@ -854,8 +854,8 @@ pub unsafe extern "C-unwind" fn phi_get_gapped_score(
             s_pat_length =
                 ((*init_hsp).offsets.phi_offsets.s_end - (*init_hsp).offsets.phi_offsets.s_start + 1) as i32;
 
-            if !gapped_stats.is_null() {
-                (*gapped_stats).extensions += 1;
+            if let Some(gapped_stats) = &mut gapped_stats {
+                gapped_stats.extensions += 1;
             }
 
             status = s_phi_gapped_alignment(

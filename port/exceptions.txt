@@ -135,8 +135,7 @@ tokens | place | of blast_stat.rs: strtok()
 save_hit | place | of pattern.rs: checks the size of the array, and has the two lines that are in each search in C
 scan_range | place | of phi_lookup.rs: sscanf() with "%d,%d"
 karlin_blk | place | of blast_stat.rs: an element of an owned array
-karlin_blks_alias | place | of blast_stat.rs: an owned array as the pointer of `kbp` and `kbp_gap`
-karlin_blks_ptr | place | of blast_stat.rs: an owned array as a pointer
+karlin_blk_of | place | of blast_stat.rs: an element of the array that `kbp` or `kbp_gap` is
 score_matrix | place | of blast_stat.rs: the field of a score block
 pssm_rows_new | place | of blast_stat.rs: _PSIAllocateMatrix with a type
 pssm_rows_ptr | place | of blast_stat.rs: owned rows as the pointer of C
